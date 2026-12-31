@@ -525,7 +525,7 @@ function isInMarkedSet(rel, markedFolders, markedFiles) {
   return false;
 }
 
-export async function runWeekSeed(seed, { steps = 220, passIntervalMs = 0, retireHoldMs = null } = {}) {
+export async function runWeekSeed(seed, { steps = 220, passIntervalMs = 0, postHoldChecks = false } = {}) {
   const t0 = performance.now();
   const rng = makeRng(seed);
   const pick = (arr) => arr[Math.floor(rng() * arr.length)];
@@ -542,8 +542,10 @@ export async function runWeekSeed(seed, { steps = 220, passIntervalMs = 0, retir
 
   const problems = [];
   const ruleFinds = [];
-  const personRemovedRels = new Set();
-  const personRemovedFolders = new Set();
+  const personRemovedRels = new Map();
+  const personRemovedFolders = new Map();
+  const postHoldWatchedCopies = [];
+  let postHoldRetired = 0;
 
   try {
     await seedLibrary(pcDir);
@@ -771,7 +773,7 @@ export async function runWeekSeed(seed, { steps = 220, passIntervalMs = 0, retir
             const mv = await api[side]('POST', '/api/notes/move', { from: targetFolder.path, to: nextName });
             if (mv.ok) {
               markedFolders.add(nextName);
-              personRemovedFolders.add(`memory/notes/${targetFolder.path.normalize('NFC').toLowerCase()}`);
+              personRemovedFolders.set(`memory/notes/${targetFolder.path.normalize('NFC').toLowerCase()}`, Date.now());
             }
           }
         } else if (subRoll < 0.55 && copiedFileCount < 2) {
@@ -805,7 +807,7 @@ export async function runWeekSeed(seed, { steps = 220, passIntervalMs = 0, retir
             const dest = `Reading/Moved-${seed}-${step}-${side}.md`;
             const mv = await api[side]('POST', '/api/notes/move', { from: chosen.path, to: dest });
             if (mv.ok) {
-              personRemovedRels.add(`memory/notes/${chosen.path.normalize('NFC').toLowerCase()}`);
+              personRemovedRels.set(`memory/notes/${chosen.path.normalize('NFC').toLowerCase()}`, Date.now());
             }
           }
         }
@@ -821,7 +823,7 @@ export async function runWeekSeed(seed, { steps = 220, passIntervalMs = 0, retir
           const body = got.data?.note?.content || '';
           const del = await api[side]('POST', '/api/notes/trash', { path: victim.path });
           if (del.ok) {
-            personRemovedRels.add(`memory/notes/${victim.path.normalize('NFC').toLowerCase()}`);
+            personRemovedRels.set(`memory/notes/${victim.path.normalize('NFC').toLowerCase()}`, Date.now());
             for (const [tok, meta] of sentences) {
               if (meta.kind === 'note' && body.includes(tok)) meta.deleted = true;
             }
@@ -890,64 +892,121 @@ export async function runWeekSeed(seed, { steps = 220, passIntervalMs = 0, retir
         const budget = 1 + Math.floor(rng() * 5);
         await sync.syncStep({ budget, step });
       }
-      if (typeof retireHoldMs === 'number' && (step === 45 || step === 105 || step === 165)) {
-        // Drop a settled identical duplicate on one side, retire it after the hold, then let
-        // ordinary edits/renames/moves/deletions happen on that note and verify nothing comes back.
-        const list = await api[side]('GET', '/api/notes/list?sync=1&limit=200');
-        const openNotes = (list.data?.notes || []).filter(
-          (n) => n.path && /^(?:Field|Reading)\//.test(n.path) && n.path.endsWith('.md') && !isInMarkedSet(n.path, markedFolders, markedFiles)
-        );
-        if (openNotes.length) {
-          const target = pick(openNotes);
-          const pAbs = path.join(dirs[side], 'memory', 'notes', ...target.path.split('/'));
+      if (postHoldChecks && (step === 35 || step === 75 || step === 115 || step === 155 || step === 195)) {
+        // Retire a settled identical duplicate on this side, then perform an ordinary edit,
+        // rename, folder move, deletion, or mark update and verify nothing comes back.
+        await sync.deliverPendingWrites({ step, flush: true });
+        const retireCopyNow = async (targetSide, targetRel) => {
+          const pAbs = path.join(dirs[targetSide], ...targetRel.split('/'));
           const buf = await fs.readFile(pAbs).catch(() => null);
-          if (buf) {
-            const copyRel = conflictRelName(`memory/notes/${target.path}`, HOST_TAG[side]);
-            const copyAbs = path.join(dirs[side], ...copyRel.split('/'));
-            if (!(await fs.stat(copyAbs).then(() => true, () => false))) {
-              const past = new Date(Date.now() - Math.max(500, retireHoldMs * 3));
-              await atomicWriteFile(copyAbs, buf);
-              await fs.utimes(pAbs, past, past).catch(() => {});
-              await fs.utimes(copyAbs, past, past).catch(() => {});
+          if (!buf || !buf.length) return null;
+          const ext = path.posix.extname(targetRel);
+          const stem = ext ? targetRel.slice(0, -ext.length) : targetRel;
+          const copyRel = `${stem}.sync-conflict-20261230-1200${String(step).padStart(2, '0')}-${targetSide === 'pc' ? 'PC01' : 'MAC1'}${ext}`;
+          const copyAbs = path.join(dirs[targetSide], ...copyRel.split('/'));
+          if (await fs.stat(copyAbs).then(() => true, () => false)) return null;
+          const past = new Date(Date.now() - 5000);
+          await atomicWriteFile(copyAbs, buf);
+          await fs.utimes(pAbs, past, past).catch(() => {});
+          await fs.utimes(copyAbs, past, past).catch(() => {});
+          setIdenticalCopyQuietMs(30);
+          try {
+            await api[targetSide]('GET', '/api/sync/status');
+            await new Promise((r) => setTimeout(r, 45));
+            await api[targetSide]('GET', '/api/sync/status');
+          } finally {
+            setIdenticalCopyQuietMs(null);
+          }
+          const gone = !(await fs.stat(copyAbs).then(() => true, () => false));
+          if (!gone) return null;
+          postHoldRetired += 1;
+          return copyRel;
+        };
+
+        if (step === 195) {
+          const corpusRes = await api[side]('GET', '/api/corpus.json');
+          const marks = (corpusRes.data?.annotations || []).filter((a) => a.workId === WORK_ID && !a.deleted);
+          if (marks.length >= 2) {
+            const copyRel = await retireCopyNow(side, `notes/${WORK_ID}.jsonl`);
+            if (copyRel) {
+              const delM = marks[0];
+              const updM = marks[1];
+              const dRes = await api[side]('DELETE', `/api/annotations/${encodeURIComponent(delM.id)}`);
+              if (dRes.ok) {
+                for (const [tok, meta] of sentences) {
+                  if (meta.kind === 'annotation' && meta.target === delM.id) meta.deleted = true;
+                }
+              }
+              await api[side]('PATCH', `/api/annotations/${encodeURIComponent(updM.id)}`, {
+                note: `${updM.note || ''} [revised]`.trim(),
+              });
               await api[side]('GET', '/api/sync/status');
-              await new Promise((r) => setTimeout(r, retireHoldMs + 25));
-              await api[side]('GET', '/api/sync/status');
-              // Perform an ordinary change right after the hold: edit, rename, or delete.
-              const act = step === 45 ? 'edit' : step === 105 ? 'rename' : 'delete';
-              if (act === 'edit') {
+              postHoldWatchedCopies.push({ side, copyRel, primaryRel: `notes/${WORK_ID}.jsonl`, act: 'marks' });
+            }
+          }
+        } else {
+          const list = await api[side]('GET', '/api/notes/list?sync=1&limit=200');
+          const openNotes = (list.data?.notes || []).filter(
+            (n) =>
+              n.path &&
+              /^(?:Field|Reading)\//.test(n.path) &&
+              n.path.endsWith('.md') &&
+              !isInMarkedSet(n.path, markedFolders, markedFiles) &&
+              !sync.hasPendingMainFor(side, `memory/notes/${n.path}`)
+          );
+          if (openNotes.length) {
+            const target = pick(openNotes);
+            const primaryRel = `memory/notes/${target.path}`;
+            const copyRel = await retireCopyNow(side, primaryRel);
+            if (copyRel) {
+              if (step === 35) {
+                // Ordinary in-app edit removing old lines
                 const got = await api[side]('GET', '/api/notes/file?path=' + encodeURIComponent(target.path));
                 if (got.ok && got.data?.note) {
                   const tok = `OPEN-POSTHOLD-${seed}-${step}-${side}`;
+                  const prevBody = got.data.note.content || '';
                   const put = await api[side]('PUT', '/api/notes/file', {
                     path: target.path,
-                    content: `${got.data.note.content.split('\n')[0] || '# Note'}\n\nRewritten after hold ${tok}.\n`,
+                    content: `# Revised ${step}\n\nRewritten after hold ${tok}.\n`,
                     expectedRev: got.data.note.rev,
                   });
                   if (put.ok) {
-                    const prevBody = got.data.note.content || '';
                     for (const [oldTok, meta] of sentences) {
-                      if (meta.kind === 'note' && prevBody.includes(oldTok) && !(`${prevBody.split('\n')[0]}`).includes(oldTok)) {
-                        meta.deleted = true;
-                      }
+                      if (meta.kind === 'note' && prevBody.includes(oldTok)) meta.deleted = true;
                     }
                     sentences.set(tok, { kind: 'note', deleted: false, step, side, target: target.path });
                   }
                 }
-              } else if (act === 'rename') {
+              } else if (step === 75) {
+                // Ordinary in-app note rename/move
                 const dest = `Reading/PostHold-${seed}-${step}-${side}.md`;
                 const mv = await api[side]('POST', '/api/notes/move', { from: target.path, to: dest });
-                if (mv.ok) personRemovedRels.add(`memory/notes/${target.path.normalize('NFC').toLowerCase()}`);
-              } else if (act === 'delete' && /^Field\/Note-|^Reading\/Note-/.test(target.path)) {
+                if (mv.ok) personRemovedRels.set(primaryRel.normalize('NFC').toLowerCase(), Date.now());
+              } else if (step === 115) {
+                // Ordinary in-app deletion
                 const got = await api[side]('GET', '/api/notes/file?path=' + encodeURIComponent(target.path));
                 const body = got.data?.note?.content || '';
                 const del = await api[side]('POST', '/api/notes/trash', { path: target.path });
                 if (del.ok) {
-                  personRemovedRels.add(`memory/notes/${target.path.normalize('NFC').toLowerCase()}`);
+                  personRemovedRels.set(primaryRel.normalize('NFC').toLowerCase(), Date.now());
                   for (const [oldTok, meta] of sentences) {
                     if (meta.kind === 'note' && body.includes(oldTok)) meta.deleted = true;
                   }
                 }
+              } else if (step === 155) {
+                // Ordinary later external edit (fresh mtime after retirement)
+                const pAbs = path.join(dirs[side], ...primaryRel.split('/'));
+                const prevBody = await fs.readFile(pAbs, 'utf8').catch(() => '');
+                const tok = `OPEN-EXTHOLD-${seed}-${step}-${side}`;
+                await new Promise((r) => setTimeout(r, 25));
+                await atomicWriteFile(pAbs, `# External ${step}\n\nEdited on other computer ${tok}.\n`, 'utf8');
+                for (const [oldTok, meta] of sentences) {
+                  if (meta.kind === 'note' && prevBody.includes(oldTok)) meta.deleted = true;
+                }
+                sentences.set(tok, { kind: 'note', deleted: false, step, side, target: target.path });
               }
+              await api[side]('GET', '/api/sync/status');
+              postHoldWatchedCopies.push({ side, copyRel, primaryRel, act: `step-${step}` });
             }
           }
         }
@@ -1064,6 +1123,15 @@ export async function runWeekSeed(seed, { steps = 220, passIntervalMs = 0, retir
     }
 
     let falseRestores = 0;
+    for (const w of postHoldWatchedCopies) {
+      for (const s of ['pc', 'mac']) {
+        const cAbs = path.join(dirs[s], ...w.copyRel.split('/'));
+        if (await fs.stat(cAbs).then(() => true, () => false)) {
+          falseRestores += 1;
+          problems.push(`false restore on ${s}: ${w.copyRel} reappeared after ${w.act} on ${w.primaryRel}`);
+        }
+      }
+    }
     for (const side of ['pc', 'mac']) {
       const rawLedger = await fs.readFile(retiredLedgerPath(dirs[side]), 'utf8').catch(() => null);
       if (!rawLedger) continue;
@@ -1071,12 +1139,17 @@ export async function runWeekSeed(seed, { steps = 220, passIntervalMs = 0, retir
         const parsed = JSON.parse(rawLedger);
         for (const link of parsed.restoredLinks || []) {
           const pLow = String(link.primaryRel || '').normalize('NFC').toLowerCase();
-          if (
-            personRemovedRels.has(pLow) ||
-            [...personRemovedFolders].some((f) => pLow === f || pLow.startsWith(`${f}/`))
-          ) {
+          const restoredAtMs = Date.parse(link.restoredAt || 0) || 0;
+          const removedAt = personRemovedRels.get(pLow);
+          if (removedAt !== undefined && restoredAtMs >= removedAt) {
             falseRestores += 1;
             problems.push(`false restore on ${side}: ${link.restoredRel} for person-removed ${link.primaryRel}`);
+          }
+          for (const [folderLow, fRemovedAt] of personRemovedFolders) {
+            if ((pLow === folderLow || pLow.startsWith(`${folderLow}/`)) && restoredAtMs >= fRemovedAt) {
+              falseRestores += 1;
+              problems.push(`false restore on ${side}: ${link.restoredRel} for renamed folder ${folderLow}`);
+            }
           }
         }
       } catch {}
@@ -1090,6 +1163,7 @@ export async function runWeekSeed(seed, { steps = 220, passIntervalMs = 0, retir
       sentences: sentences.size,
       conflictsMade: sync.conflictCopiesMade,
       openConflicts: pcView.conflicts.length,
+      postHoldRetired,
       falseRestores,
       problems,
       ruleFinds,
@@ -1106,21 +1180,22 @@ export async function runWeekSeed(seed, { steps = 220, passIntervalMs = 0, retir
   }
 }
 
-export async function runWeekSeeds(defaultSeeds, { passIntervalMs: defaultPassIntervalMs = 0, retireHoldMs: defaultRetireHoldMs = null } = {}) {
+export async function runWeekSeeds(defaultSeeds, { passIntervalMs: defaultPassIntervalMs = 0, postHoldChecks: defaultPostHold = false } = {}) {
   const args = process.argv.slice(2);
   let seeds = null;
   let steps = 220;
   let passIntervalMs = defaultPassIntervalMs;
-  let retireHoldMs = defaultRetireHoldMs;
+  let postHoldChecks = defaultPostHold;
   let concurrency = Math.min(2, Math.max(1, os.cpus().length));
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] === '--seed') seeds = [Number(args[++i])];
     else if (args[i] === '--seeds') seeds = String(args[++i]).split(',').map(Number).filter(Number.isFinite);
     else if (args[i] === '--steps') steps = Number(args[++i]) || 220;
     else if (args[i] === '--pass-interval') passIntervalMs = Math.max(0, Number(args[++i]) || 0);
-    else if (args[i] === '--retire-hold') retireHoldMs = Math.max(0, Number(args[++i]) || 0);
+    else if (args[i] === '--post-hold') postHoldChecks = true;
     else if (args[i] === '--concurrency') concurrency = Math.max(1, Number(args[++i]) || 2);
   }
+  if (postHoldChecks) concurrency = 1;
   if (!seeds || !seeds.length) {
     const envSeeds = process.env.ALEX_WEEK_SEEDS;
     seeds = envSeeds ? envSeeds.split(',').map(Number).filter(Number.isFinite) : defaultSeeds;
@@ -1132,10 +1207,10 @@ export async function runWeekSeeds(defaultSeeds, { passIntervalMs: defaultPassIn
     while (nextIdx < seeds.length) {
       const s = seeds[nextIdx++];
       try {
-        const r = await runWeekSeed(s, { steps, passIntervalMs, retireHoldMs });
+        const r = await runWeekSeed(s, { steps, passIntervalMs, postHoldChecks });
         results.push(r);
         if (r.ok) {
-          console.log(`PASS: week on two computers (seed=${r.seed}, ${steps} steps${passIntervalMs ? `, pass=${passIntervalMs}ms` : ''}, ${r.sentences} sentences, ${r.conflictsMade} copies, ${r.openConflicts} open conflicts, falseRestores=${r.falseRestores || 0}, ${r.sec}s)`);
+          console.log(`PASS: week on two computers (seed=${r.seed}, ${steps} steps${passIntervalMs ? `, pass=${passIntervalMs}ms` : ''}, ${r.sentences} sentences, ${r.conflictsMade} copies, ${r.openConflicts} open conflicts, postHold=${r.postHoldRetired || 0}, falseRestores=${r.falseRestores || 0}, ${r.sec}s)`);
         } else {
           const detail = [
             ...r.problems.slice(0, 4),
@@ -1149,16 +1224,7 @@ export async function runWeekSeeds(defaultSeeds, { passIntervalMs: defaultPassIn
       }
     }
   };
-  if (typeof retireHoldMs === 'number' && Number.isFinite(retireHoldMs)) {
-    setIdenticalCopyQuietMs(retireHoldMs);
-  }
-  try {
-    await Promise.all(Array.from({ length: Math.min(concurrency, seeds.length) }, worker));
-  } finally {
-    if (typeof retireHoldMs === 'number' && Number.isFinite(retireHoldMs)) {
-      setIdenticalCopyQuietMs(null);
-    }
-  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, seeds.length) }, worker));
 
   const failed = results.filter((r) => !r.ok);
   console.log(`week seeds: ${results.length}, failed: ${failed.length}`);
