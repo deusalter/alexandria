@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import {
   authenticateContext, startRealServer, launchBrowser,
-  createRunner, createSampleEpub, importEpubApi, nav,
+  createRunner, createSampleEpub, importEpubApi, nav, waitInPage,
 } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -282,10 +282,10 @@ try {
     await page.keyboard.press('End');
     await page.keyboard.type(' and edited');
     await page.keyboard.press('Escape');
-    await page.waitForFunction(async (id) => {
+    await waitInPage(page, async (id) => {
       const c = await (await fetch('/api/corpus.json')).json();
       return (c.annotations || []).some((a) => a.textId === id && a.note === 'Sent while away and edited');
-    }, textsA[0]);
+    }, textsA[0], 'reconciled note edit saved');
     const corpusAfter = await (await fetch(`${srv.baseUrl}/api/corpus.json`, { headers: srv.headers })).json();
     const notesOnA = (corpusAfter.annotations || []).filter((a) => a.textId === textsA[0] && a.note);
     assert.equal(notesOnA.length, 1, `expected single reconciled note, got ${JSON.stringify(notesOnA)}`);
