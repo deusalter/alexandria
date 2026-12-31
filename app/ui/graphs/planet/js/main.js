@@ -1188,6 +1188,12 @@ const joinApp = () => mine.join({
     dirty = true;
   },
   atMaxZoom: () => C.D <= C.Dmin * 1.08,
+  atWhole: () => {
+    const d = Math.exp(S.tLogD);
+    if (d < C.orbitD() * 0.96 || S.wantSheet || S.morph > 0.05) return false;
+    const h = homeT();
+    return dot(C.T, h) >= 0.985 && dot(C.N, north(h)) >= 0.985;
+  },
   hovered: () => S.hover,
   whole: () => { S.free = null; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); home(false); },
 });

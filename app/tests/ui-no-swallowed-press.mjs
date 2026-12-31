@@ -2,12 +2,11 @@
 // No press is ever swallowed on the bar, the foot, or the way back — even while hidden
 // during reading/writing or while coming back into sight. Pressing the paper still only wakes the page.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as filled from '../scripts/look-full.mjs';
-import { REPO_ROOT, authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { REPO_ROOT, authenticateContext, createRunner, launchBrowser, seedStarterArchive, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner();
 const app = path.join(REPO_ROOT, 'app');
@@ -31,11 +30,9 @@ async function clickCenter(page, locator) {
 }
 
 try {
-  const seed = spawnSync(process.execPath, ['scripts/seed.mjs', '--archive', dir], { cwd: app, encoding: 'utf8' });
-  assert.equal(seed.status, 0, seed.stderr);
+  seedStarterArchive(dir);
   await filled.files(dir, app);
-  srv = await startRealServer({ archiveDir: dir, keepArchive: true });
-  browser = await launchBrowser();
+  [srv, browser] = await Promise.all([startRealServer({ archiveDir: dir, keepArchive: true }), launchBrowser()]);
 
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce', hasTouch: true });
   await authenticateContext(ctx, srv);

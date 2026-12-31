@@ -108,6 +108,10 @@ function findExistingQuick(anchorPayload, question) {
 
 let active = null;
 let savedDraft = '';
+let unloading = false;
+if (typeof addEventListener === 'function') {
+  for (const ev of ['beforeunload', 'pagehide']) addEventListener(ev, () => { unloading = true; });
+}
 const cleanDraft = (s) => String(s || '').replace(/\r\n?/g, '\n').trim();
 const takeDraft = () => { const prev = savedDraft; savedDraft = ''; return prev; };
 const mergeDraft = (...parts) => parts.map(cleanDraft).filter(Boolean).join('\n');
@@ -134,15 +138,21 @@ export function closeQuickAsk() {
  *   onKeep        (savedThread) => void — called when the reader clicks Keep
  *   onClose       ({ kept }) => void
  */
-export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, preferFacing = false, marginRects = null, initialWords = null, onSaveDraft = null, anchorPayload, book, place = 'reader', from = null, onKeep, onRemove, onOpenConversation, onClose } = {}) {
+export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, preferFacing = false, marginRects = null, initialWords = null, onDraftChange = null, onSent = null, onSaveDraft = null, anchorPayload, book, place = 'reader', from = null, onKeep, onRemove, onOpenConversation, onClose } = {}) {
   closeQuickAsk();
   closeModelPicker(false);
 
+  let hadDraft = false;
   const persistDraft = (words) => {
     const clean = cleanDraft(words);
-    if (!clean) return;
-    if (onSaveDraft) onSaveDraft(clean);
-    else savedDraft = mergeDraft(clean, savedDraft);
+    if (clean) {
+      hadDraft = true;
+      if (onSaveDraft) onSaveDraft(clean);
+      else savedDraft = mergeDraft(clean, savedDraft);
+    } else if (hadDraft) {
+      hadDraft = false;
+      if (onSaveDraft) onSaveDraft('');
+    }
   };
 
   if (!agent) {
@@ -191,12 +201,20 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     spellcheck: 'true',
   });
   line.value = mergeDraft(initialWords, takeDraft());
+  hadDraft = Boolean(cleanDraft(line.value));
   const fitLine = () => {
     line.style.height = 'auto';
     if (line.scrollHeight > 0) line.style.height = Math.min(120, line.scrollHeight) + 'px';
   };
   line.addEventListener('input', () => {
     fitLine();
+    if (cleanDraft(line.value)) {
+      hadDraft = true;
+      onDraftChange?.(line.value);
+    } else if (hadDraft) {
+      hadDraft = false;
+      onDraftChange?.('');
+    }
     const have = usableAgents(knownAgentList() || []);
     const named = addressee(line.value, have);
     if (named && named !== agent) {
@@ -442,6 +460,8 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
         retryRow.replaceChildren();
         answerEl.hidden = false;
         renderAnswerInto(answerEl, lastAnswer);
+        hadDraft = false;
+        onSent?.();
         drawFoot();
         announce(`${agentName(agent)} answered earlier.`);
         return;
@@ -465,6 +485,8 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     const name = newRun();
     const ctrl = new AbortController();
     run = { name, ctrl };
+    hadDraft = false;
+    onSent?.();
     drawFoot();
 
     const chosen = modelOverride !== undefined ? modelOverride : chosenModel(agent, place);
@@ -583,6 +605,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
         errorEl.hidden = false;
         retryRow.replaceChildren(...buttons);
         retryRow.hidden = false;
+        if (!lastAnswer && !unloading) persistDraft(lastRawQuestion || lastQuestion);
         drawFoot();
       },
       unfinished() {
@@ -592,6 +615,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
           failed = true;
           errorEl.textContent = 'No answer came.';
           errorEl.hidden = false;
+          if (!unloading) persistDraft(lastRawQuestion || lastQuestion);
           retryRow.replaceChildren(
             h('button', { type: 'button', class: 'mbt', onclick: () => ask(q, { trigger, quick, modelOverride }) }, 'Try again'),
             h('button', { type: 'button', class: 'mbt qk-remove', onclick: removeQuick }, 'Remove'),
@@ -621,6 +645,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
             rememberQuick(anchorPayload, lastQuestion, { agent, model: lastModel, answer: lastAnswer, route: lastRoute, kept, escalated });
           }
           renderAnswerInto(answerEl, lastAnswer);
+          onSent?.();
           drawFoot();
           announce(`${agentName(agent)} answered.`);
           return true;
