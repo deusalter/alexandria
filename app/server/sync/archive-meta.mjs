@@ -33,7 +33,16 @@ function archiveKey(archiveDir) {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
-export function localMarkerKey(archiveDir) {
+export function localComputerKey() {
+  return crypto
+    .createHash('sha256')
+    .update(`${process.platform}\0${os.hostname()}\0${os.homedir()}`)
+    .digest('hex')
+    .slice(0, 12);
+}
+
+/** Legacy path-keyed marker from earlier versions (for single-computer upgrades and links). */
+export function legacyLocalMarkerKey(archiveDir) {
   const base = archiveKey(archiveDir);
   return crypto
     .createHash('sha256')
@@ -42,10 +51,27 @@ export function localMarkerKey(archiveDir) {
     .slice(0, 12);
 }
 
+/** Return legacy path-keyed marker keys matching `archiveDir` (both given path and realpath). */
+export function legacyLocalKeysFor(archiveDir) {
+  const keys = new Set();
+  if (!archiveDir) return keys;
+  const base = path.resolve(archiveDir);
+  keys.add(legacyLocalMarkerKey(base));
+  try {
+    const real = fsSync.realpathSync(base);
+    if (real) keys.add(legacyLocalMarkerKey(real));
+  } catch {}
+  return keys;
+}
+
+export function localMarkerKey(_archiveDir) {
+  return localComputerKey();
+}
+
 /** Path to this computer's local settled/arrival state marker for `archiveDir`. */
 export function localSettingsStatePath(archiveDir) {
   const base = path.resolve(archiveDir);
-  return path.join(base, '.alexandria', `settings-state-${localMarkerKey(base)}.json`);
+  return path.join(base, '.alexandria', `settings-state-${localComputerKey()}.json`);
 }
 
 function countOf(doc) {
@@ -465,9 +491,27 @@ async function detectArrivingSigns(base) {
 export function noteArchiveOpeningSync(archiveDir) {
   if (!archiveDir) return false;
   const base = path.resolve(archiveDir);
+  const computer = localComputerKey();
   const markerPath = localSettingsStatePath(base);
-  const existing = readLocalStateSync(markerPath);
-  if (existing) return Boolean(existing.settled);
+  let existing = readLocalStateSync(markerPath);
+  for (const legacyKey of legacyLocalKeysFor(base)) {
+    if (legacyKey === computer) continue;
+    const legacyPath = path.join(base, '.alexandria', `settings-state-${legacyKey}.json`);
+    const legacyState = readLocalStateSync(legacyPath);
+    if (legacyState) {
+      if (!existing) {
+        existing = { ...legacyState, computer };
+        writeLocalStateSync(markerPath, existing);
+      }
+      try { fsSync.unlinkSync(legacyPath); } catch {}
+    }
+  }
+  if (existing) {
+    if (existing.computer !== computer) {
+      writeLocalStateSync(markerPath, { ...existing, computer });
+    }
+    return Boolean(existing.settled);
+  }
 
   const indexDb = path.join(base, '.alexandria', 'index.db');
   let hadPriorIndex = false;
@@ -496,8 +540,8 @@ export function noteArchiveOpeningSync(archiveDir) {
   }
 
   const state = settled
-    ? { version: 1, settled: true, at: nowIso }
-    : { version: 1, settled: false, firstSeenAt: now, lastChangedAt: now, snapshot };
+    ? { version: 1, computer, settled: true, at: nowIso }
+    : { version: 1, computer, settled: false, firstSeenAt: now, lastChangedAt: now, snapshot };
   writeLocalStateSync(markerPath, state);
   pendingCache.delete(archiveKey(base));
   return settled;
@@ -527,7 +571,7 @@ export async function initArchiveSettingsMark(archiveDir) {
     const markerPath = localSettingsStatePath(base);
     const cur = await readLocalState(markerPath);
     if (!cur?.settled) {
-      await writeLocalState(markerPath, { version: 1, settled: true, at: new Date().toISOString() });
+      await writeLocalState(markerPath, { version: 1, computer: localComputerKey(), settled: true, at: new Date().toISOString() });
     }
   }
 }
@@ -572,7 +616,7 @@ export async function settingsPending(archiveDir) {
   if (rules.hasValidRules) {
     const cur = await readLocalState(markerPath);
     if (!cur?.settled) {
-      await writeLocalState(markerPath, { version: 1, settled: true, at: new Date(now).toISOString() });
+      await writeLocalState(markerPath, { version: 1, computer: localComputerKey(), settled: true, at: new Date(now).toISOString() });
     }
     return remember(false);
   }
@@ -584,7 +628,7 @@ export async function settingsPending(archiveDir) {
     if (countOf(meta.doc) > 0) return remember(true);
     const cur = await readLocalState(markerPath);
     if (!cur?.settled) {
-      await writeLocalState(markerPath, { version: 1, settled: true, at: new Date(now).toISOString() });
+      await writeLocalState(markerPath, { version: 1, computer: localComputerKey(), settled: true, at: new Date(now).toISOString() });
     }
     return remember(false);
   }
@@ -602,6 +646,7 @@ export async function settingsPending(archiveDir) {
   if (rules.hasAnyPlaceholder || !local || local.snapshot !== snapshot) {
     const next = {
       version: 1,
+      computer: localComputerKey(),
       settled: false,
       firstSeenAt: typeof local?.firstSeenAt === 'number' ? local.firstSeenAt : now,
       lastChangedAt: now,
@@ -615,7 +660,7 @@ export async function settingsPending(archiveDir) {
   if (now - lastChangedAt >= settleWaitMs) {
     // Quiet for the full wall-clock settle window with no placeholder in privacy/:
     // settle ONLY this computer's local marker (never write count: 0 into shared archive.json).
-    await writeLocalState(markerPath, { version: 1, settled: true, at: new Date(now).toISOString() });
+    await writeLocalState(markerPath, { version: 1, computer: localComputerKey(), settled: true, at: new Date(now).toISOString() });
     return remember(false);
   }
 

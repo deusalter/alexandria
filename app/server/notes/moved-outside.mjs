@@ -368,10 +368,11 @@ function followed(rules, come, { names, folders }, prints, { keepOld = false, cl
 
   // Copied or out-of-order renamed closed folders whose original folder is still on disk:
   // when a brand-new folder arrives holding a copy of a closed folder's note, close it too
-  // while keeping the original folder's rule intact.
+  // while keeping the original folder's rules and any explicit exceptions on it untouched.
   const presentFolders = foldersIn(rules).filter((folder) => dirs.has(low(folder)))
     .sort((a, b) => a.length - b.length);
   if (presentFolders.length) {
+    const copied = new Set();
     const presentNotes = new Map();
     const pushPrint = (rel, print) => {
       if (!print || !speaks(print) || print.common) return;
@@ -389,10 +390,18 @@ function followed(rules, come, { names, folders }, prints, { keepOld = false, cl
           for (const folder of its) {
             const to = folderNow(folder, from, rel);
             if (!to || !dirs.has(low(to)) || dirsBefore.has(low(to)) || low(to) === low(folder)) continue;
-            if (moves.has(`${folder}\n${to}`)) continue;
-            moves.set(`${folder}\n${to}`, [folder, to]);
-            const moved = movedRules(next, folder, to, true, true, { keepOld });
-            if (moved.items !== next.items) next = { ...next, ...closedWhereItIs(moved, folder, to) };
+            const pairKey = `${folder}\n${to}`;
+            if (moves.has(pairKey) || copied.has(pairKey)) continue;
+            copied.add(pairKey);
+            const moved = movedRules({ items: next.items, allow: [] }, folder, to, true, true, { keepOld });
+            if (moved.items !== next.items) {
+              const toLow = low(to);
+              const allow = next.allow.filter((x) => {
+                const p = /^note(?:-folder)?:(.*)$/s.exec(low(x.ref))?.[1];
+                return p !== toLow && !p?.startsWith(`${toLow}/`);
+              });
+              next = { ...next, items: moved.items, allow };
+            }
           }
         }
       }

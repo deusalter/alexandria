@@ -25,9 +25,11 @@ import {
   setFolderAgentAccess,
 } from '../server/notes/privacy.mjs';
 import { importObsidianVault } from '../server/notes/obsidian.mjs';
-import { setExclusion } from '../server/memory/privacy.mjs';
+import { setAllowance, setExclusion } from '../server/memory/privacy.mjs';
+import { legacyLocalMarkerKey, localComputerKey } from '../server/sync/archive-meta.mjs';
 import { reconcileSyncArchive } from '../server/sync/engine.mjs';
 import { setExternalFolderHoldMs } from '../server/sync/folder-arrival.mjs';
+import { hasOtherComputerMark } from '../server/sync/shared.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -564,6 +566,75 @@ try {
     assert.equal(await isNoteAllowedForAgents(copyDir, 'Open/CopiedFolder/Sibling.md'), false, 'edited sibling inside copied folder is closed');
     assert.equal(await isFolderAllowedForAgents(copyDir, 'Closed'), false, 'original closed folder stays closed');
     assert.equal(await isNoteAllowedForAgents(copyDir, 'Open/Regular.md'), true, 'unrelated open note stays open');
+
+    // 3. Copying a closed folder that contains an opened note keeps the original opened note open
+    //    and keeps the copied note inside the new folder closed.
+    await atomicWriteFile(
+      path.join(copyDir, 'memory', 'notes', 'Closed', 'Exception.md'),
+      '# Exception\n\nThis note was opened by hand inside the closed folder.\n',
+      'utf8'
+    );
+    await setAllowance(copyDir, 'note:Closed/Exception.md', true);
+    assert.equal(await isNoteAllowedForAgents(copyDir, 'Closed/Exception.md'), true, 'exception note is open');
+    await fs.cp(
+      path.join(copyDir, 'memory', 'notes', 'Closed'),
+      path.join(copyDir, 'memory', 'notes', 'CopiedWithException'),
+      { recursive: true }
+    );
+    assert.equal(await isNoteAllowedForAgents(copyDir, 'Closed/Exception.md'), true, 'original exception note stays open after folder copy');
+    assert.equal(await isNoteAllowedForAgents(copyDir, 'CopiedWithException/Exception.md'), false, 'copied exception note inside copied folder stays closed');
+    assert.equal(await isNoteAllowedForAgents(copyDir, 'CopiedWithException/Diary.md'), false, 'copied closed note stays closed');
+  });
+
+  await check('moving, renaming, or opening a single-computer library via link keeps it single-computer', async () => {
+    const dirA = path.join(root, 'SingleOriginal');
+    const dirB = path.join(root, 'SingleRenamed');
+    const dirLink = path.join(root, 'SingleLink');
+    await ensureArchiveLayout(dirA);
+    await atomicWriteFile(path.join(dirA, 'memory', 'notes', 'Open', 'One.md'), '# One\n\nOpen note.\n', 'utf8');
+    await atomicWriteFile(path.join(dirA, 'memory', 'notes', 'Box', 'Item.md'), '# Item\n\nFolder item.\n', 'utf8');
+    await setFolderAgentAccess(dirA, 'Box', false);
+    await atomicWriteJson(path.join(dirA, '.alexandria', `settings-state-${legacyLocalMarkerKey(dirA)}.json`), {
+      version: 1,
+      settled: true,
+      at: new Date().toISOString(),
+    });
+
+    const srvA = await startServer({ archiveDir: dirA, port: 0 });
+    try {
+      await reconcileSyncArchive(dirA, { autoMerge: false, force: true });
+      assert.equal(await hasOtherComputerMark(dirA), false);
+      assert.equal(Boolean((await readPrivacyDoc(dirA)).sharedNotesClosedOnce), false);
+      const alexFiles = await fs.readdir(path.join(dirA, '.alexandria'));
+      assert.ok(alexFiles.includes(`settings-state-${localComputerKey()}.json`));
+    } finally {
+      await srvA.close();
+      closeNoteIndex(dirA);
+    }
+
+    await fs.rename(dirA, dirB);
+    const srvB = await startServer({ archiveDir: dirB, port: 0 });
+    try {
+      await reconcileSyncArchive(dirB, { autoMerge: false, force: true });
+      assert.equal(await hasOtherComputerMark(dirB), false);
+      assert.equal(Boolean((await readPrivacyDoc(dirB)).sharedNotesClosedOnce), false);
+      await atomicWriteFile(path.join(dirB, 'memory', 'notes', 'NewRoot.md'), '# NewRoot\n\nOpen.\n', 'utf8');
+      assert.equal(await isNoteAllowedForAgents(dirB, 'NewRoot.md'), true);
+    } finally {
+      await srvB.close();
+      closeNoteIndex(dirB);
+    }
+
+    await fs.symlink(dirB, dirLink, process.platform === 'win32' ? 'junction' : 'dir');
+    const srvL = await startServer({ archiveDir: dirLink, port: 0 });
+    try {
+      await reconcileSyncArchive(dirLink, { autoMerge: false, force: true });
+      assert.equal(await hasOtherComputerMark(dirLink), false);
+      assert.equal(Boolean((await readPrivacyDoc(dirLink)).sharedNotesClosedOnce), false);
+    } finally {
+      await srvL.close();
+      closeNoteIndex(dirLink);
+    }
   });
 } finally {
   setExternalFolderHoldMs(null);
