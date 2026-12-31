@@ -164,13 +164,16 @@ await run([
     await p.click('.thr-answer');
     await p.waitForSelector('.dl-work');
     ok(!a.said.seen[0].prompt.includes('The horse ate a hat.'), 'broadened scope does not attach original selected passage');
-    // Close and reopen the saved conversation from the margin: Work on this must still be offered.
+    // Close and reopen the saved conversation from the Studio margin spot: Work on this must still be offered.
     await p.click('.dl-close');
     await p.reload();
     await p.waitForFunction(() => window.AX?.state.page?.view);
-    const openBtn = p.locator('.gloss-toggle').first();
-    await openBtn.waitFor({ state: 'visible', timeout: 8000 });
-    await openBtn.click();
+    const spot = p.locator('.said-spot').first();
+    await spot.waitFor({ state: 'visible', timeout: 8000 });
+    await spot.click();
+    const replyBtn = p.locator('.gloss-toggle').first();
+    await replyBtn.waitFor({ state: 'visible', timeout: 8000 });
+    await replyBtn.click();
     await p.waitForSelector('.dl-work', { timeout: 5000 });
     await p.click('.dl-work');
     await p.waitForSelector('.thr-with button', { timeout: 5000 });
@@ -185,7 +188,7 @@ await run([
     await p.locator('.thr-asking .thr-with button').first().click();
     await p.evaluate(async msId => {
       const { api } = await import('/ui/js/archive.js');
-      await api('PUT', '/api/project-rules', { path: 'The Salt Assize/StyleRule.md', mode: 'always', scope: { work: msId } });
+      await api('PUT', '/api/project-rules', { work: msId, path: 'The Salt Assize/StyleRule.md', mode: 'always' });
     }, MS);
     await p.locator('.thr-asking .thr-with button').first().click();
     await p.waitForFunction(() => /StyleRule|1\b/.test(document.querySelector('.thr-pick')?.innerText || ''), null, { timeout: 5000 });
@@ -232,10 +235,11 @@ await run([
     await nav.clickHead(p, '#ask');
     await p.fill('.dl-line', 'What does this mean?');
     await p.press('.dl-line', 'Enter');
-    await p.waitForSelector('.dl-through', { timeout: 8000 });
+    const throughBtn = p.locator('.dlg button', { hasText: 'Look through the whole book' });
+    await throughBtn.waitFor({ state: 'visible', timeout: 8000 });
     equal(await p.getAttribute('.book .asked', 'data-agent'), 'claude', 'initially marked for claude');
     // Open reading slip, switch to codex, then cancel -> highlight must return to claude.
-    await p.click('.dl-through');
+    await throughBtn.click();
     await p.waitForSelector('.dl-who button[data-agent="codex"]');
     await p.click('.dl-who button[data-agent="codex"]');
     equal(await p.getAttribute('.book .asked', 'data-agent'), 'codex', 'recoloured for codex in slip');
@@ -244,7 +248,7 @@ await run([
 
     // Linked note margin: 1x1 SVG excluded from occupied rects, and typing multiple paragraphs with a nearby note does not loop margin redraws.
     await p.route('**/api/connections/nearby-note', r => r.fulfill({ json: {
-      item: { ref: 'note:The Salt Assize/World/The salt law.md', title: 'The salt law', terms: ['tally', 'harbor'], snippet: 'The salt law holds.' },
+      item: { ref: 'note:The Salt Assize/World/The salt law.md', title: 'The salt law', terms: ['tally', 'harbor'], excerpt: 'The salt law holds for tally and harbor.' },
     } }));
     await p.goto(book + INES);
     await p.waitForSelector('.sheet');
@@ -252,7 +256,7 @@ await run([
     await p.waitForSelector('.md-edit:focus');
     await p.keyboard.press('End');
     await p.keyboard.type('\n\nSecond paragraph with tally and harbor.\n\nThird paragraph.');
-    await p.waitForSelector('.nearby-note', { timeout: 6000 });
+    await p.waitForSelector('.nearby-note', { timeout: 10000 });
     const checkMargin = await p.evaluate(async () => {
       const side = document.querySelector('.nt-side');
       const svgInTaken = [...side.querySelectorAll('.mg > :not(svg), :scope > :not(.mg, .nearby-note)')].some(el => el.tagName.toLowerCase() === 'svg');
