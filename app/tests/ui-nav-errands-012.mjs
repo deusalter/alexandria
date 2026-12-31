@@ -50,9 +50,52 @@ try {
       await page.waitForSelector(sel);
       assert.ok(await page.locator(sel).isVisible(), `${key} must open ${label} from Studio dashboard`);
     }
+
+    // Clicking another project in the left bar keeps focus in the bar; Alt+O must still open People on that project.
+    await openHome();
+    const otherProj = page.locator('#rail-here .rh-proj-list a').first();
+    await otherProj.waitFor({ state: 'visible' });
+    const otherHref = await otherProj.getAttribute('href');
+    const otherId = otherHref.split('/')[1];
+    await otherProj.click();
+    await page.waitForFunction((id) => location.hash.startsWith(`#studio/${id}/home`), otherId);
+    await page.waitForSelector('.page.studio-table .tb-write-btn');
+    await page.keyboard.press('Alt+o');
+    await page.waitForSelector('.people-page:not([hidden])');
+    assert.ok((await page.evaluate(() => location.hash)).startsWith(`#studio/${otherId}/`), 'Alt+O after clicking another project in bar opens People on that project');
+
+    // Focus on each kind of control in the left bar (#head): Alt+O / Alt+J / Alt+V / Alt+S still work.
+    const barControls = [
+      ['#rail-fold', 'Alt+o', '.people-page:not([hidden])', 'fold button'],
+      ['#places a[href="#studio"]', 'Alt+j', '.desk-days:not([hidden])', 'place link'],
+      ['#rail-here .rh-tools-grid button', 'Alt+v', '.desk-panel[aria-label="Versions"]:not([hidden])', 'rail tool button'],
+      ['#rail-here .rh-proj-list a', 'Alt+s', '.src-panel:not([hidden])', 'project link'],
+      ['#to-search', 'Alt+o', '.people-page:not([hidden])', 'Search button'],
+      ['#to-settings', 'Alt+v', '.desk-panel[aria-label="Versions"]:not([hidden])', 'Settings link'],
+    ];
+    for (const [ctrlSel, key, panelSel, desc] of barControls) {
+      await openHome();
+      await page.locator(ctrlSel).first().focus();
+      await page.keyboard.press(key);
+      await page.waitForSelector(panelSel);
+      assert.ok(await page.locator(panelSel).isVisible(), `${key} must work with focus on ${desc} in #head`);
+    }
+
+    // Inside a text field on the front page (plan editor), Alt+O must leave you where you are.
+    await openHome();
+    const planBtn = page.locator('.tb-plan-add, .tb-plan-edit-link').first();
+    if (await planBtn.count()) {
+      await planBtn.click();
+      await page.waitForSelector('.tb-slip-editor');
+      await page.locator('.tb-slip-editor').focus();
+      await page.keyboard.press('Alt+o');
+      await page.waitForTimeout(150);
+      assert.equal(await page.locator('.people-page:not([hidden])').count(), 0, 'Alt+O inside plan textarea must not leave the field');
+      await page.keyboard.press('Escape');
+    }
   });
 
-  await runner.check('Studio dashboard: Ctrl+K opens People, Days, and Versions by keyboard', async () => {
+  await runner.check('Studio dashboard: Ctrl+K opens People, Days, and Versions by keyboard, and choosing People while already open keeps it open', async () => {
     for (const [word, sel] of [
       ['People', '.people-page:not([hidden])'],
       ['Versions', '.desk-panel[aria-label="Versions"]:not([hidden])'],
@@ -69,6 +112,21 @@ try {
       await page.waitForSelector(sel);
       assert.ok(await page.locator(sel).isVisible(), `Ctrl+K -> ${word} must open ${word} from Studio dashboard`);
     }
+
+    // Choosing People in Ctrl+K while People is already open must keep People open (never toggle it closed).
+    await page.evaluate((id) => AX.go(`#studio/${id}/home`), MS);
+    await page.waitForSelector('.page.studio-table .tb-write-btn');
+    await page.keyboard.press('Alt+o');
+    await page.waitForSelector('.people-page:not([hidden])');
+    await page.keyboard.press('Control+k');
+    await page.waitForSelector('#finder:not([hidden]) input');
+    await page.keyboard.type('People');
+    const peopleOpt = page.locator('#finder [role="option"]').filter({ has: page.locator('.fi-name', { hasText: /^People$/ }) }).first();
+    await peopleOpt.waitFor({ state: 'visible' });
+    await peopleOpt.click();
+    await page.waitForSelector('#finder', { state: 'hidden' });
+    await page.waitForTimeout(150);
+    assert.ok(await page.locator('.people-page:not([hidden])').isVisible(), 'Ctrl+K -> People while People is already open must keep People open');
   });
 
   await runner.check('Studio left-rail tool buttons stay >= 24px tall at 1280x800 and 1920x1080', async () => {

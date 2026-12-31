@@ -171,7 +171,7 @@ const studioMs = () => {
 };
 const openStudioTool = (ms, which) => {
   if (state.route?.surface === 'studio' && document.querySelector('#main .writing-page:not(.blank-sheet)')) {
-    emit('studio:panel', which);
+    emit('studio:panel', { which, open: true });
     return;
   }
   const saved = String(store.get('last.studio', '') || '');
