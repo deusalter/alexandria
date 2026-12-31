@@ -258,6 +258,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nc-list .nc-make { margin-left: 0; padding: var(--s-1) var(--s-3); height: auto; min-height: var(--control-h); max-width: 100%; box-sizing: border-box; white-space: normal; color: var(--ground-soft); }
 .nc-list a.nc-make { display: flex; width: fit-content; }
 .mind .nc-none, #rail-here.is-notes .nc-none { font: var(--t-2)/1.5 var(--f-label); color: var(--ground-soft); padding: var(--s-3) 0; margin: 0; }
+.mind .nc-pane > .nc-none, #rail-here.is-notes .nc-pane > .nc-none { padding-inline: var(--s-3); }
 .nc-empty-folder { margin-left: var(--s-3); }
 .nc-none + .mbt { margin-left: calc(-1 * var(--s-3)); }
 .nc-find-sec { margin: var(--s-3) 0 var(--s-1) var(--s-3); font: var(--t-1)/1.35 var(--f-label); color: var(--ground-soft); text-transform: var(--label-case, none); letter-spacing: var(--label-track, 0); }
