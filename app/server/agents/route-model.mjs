@@ -33,7 +33,7 @@ export function classifyQuestionKind(prompt) {
 // A false positive costs context. A false negative can lose a requested edit.
 export function asksForAction(prompt) {
   const q = String(prompt || '').trim();
-  if (!/[?？؟]$/.test(q) && /\bundo\b/i.test(q)) return true;
+  if (isUndoRequest(q) || (!/[?？؟]$/.test(q) && /\bundo\b/i.test(q))) return true;
   return /\b(?:remember|forget|memorize|memorise|unlearn|correct|update|change|save|keep|store|delete|remove|add|create|make|write|edit|rewrite|revise|rename|move|copy|replace|insert|append|erase|clear\s+(?:the|my|all|this|that|memory|list|notes?|marks?|filter|search|history|draft|everything)|restore|open|close|show|hide|draw|arrange|rearrange|organize|organise|sort|filter|group|pin|highlight|mark|bookmark|connect|link|zoom|export|import|send|run|work on|take (?:a )?note|go to|switch|turn|set|put|fix|amend|record|note down|bring up|lay out)\b/i.test(q);
 }
 
@@ -146,8 +146,18 @@ const POLITE_CLAUSE = String.raw`(?:[,;]\s*(?:and\s+)?|\band\s+)(?:(?:can|could|
 const REQ_LEAD = String.raw`(?:${START_LEAD}|${POLITE_CLAUSE})`;
 const POLITE_LEAD = String.raw`(?:^|(?:[,;]\s*(?:and\s+)?|\band\s+))(?:(?:can|could|would|will)\s+(?:you|we|i)|(?:i(?:'d|\s+would)\s+like|i\s+want|let(?:'s|\s+us)|please))\b`;
 
-// Non-question messages beginning with undo/revert/take back/put back always carry rearrange actions.
-const UNDO_START_RE = /^\s*(?:(?:please|(?:can|could|would|will)\s+(?:you|we))\s+)?(?:undo|revert|take\s+back|put\s+back)\b/i;
+// Messages beginning with undo/revert/take ... back/put ... back (optionally after please/ok/and/hey
+// and can/could/would/will you [please] or can we [please]) always carry rearrange actions, question mark or not,
+// unless they end in a third-party tag question ("Undo the treaty, could they?").
+const UNDO_LEAD = String.raw`^\s*(?:(?:please|ok(?:ay)?|and|hey)\s*[,:;—–-]?\s*)*(?:(?:(?:can|could|would|will)\s+you(?:\s+please)?|can\s+we(?:\s+please)?)\s+)?`;
+const UNDO_ACTION = String.raw`(?:undo|revert|(?:take|put)\s+(?:back\b|(?:it|that|this|those|these|the\s+(?:[a-z]+\s+){0,2}[a-z]+)\s+back\b))`;
+const UNDO_REQUEST_RE = new RegExp(`${UNDO_LEAD}${UNDO_ACTION}`, 'i');
+const THIRD_PARTY_TAG_Q_RE = /,\s*(?:could|would|can|will|did|do|does|should)\s+(?:he|she|they|it)\s*[?？؟]+$/i;
+
+function isUndoRequest(q) {
+  const norm = normalizeUiSlips(q);
+  return UNDO_REQUEST_RE.test(norm) && !THIRD_PARTY_TAG_Q_RE.test(norm);
+}
 
 // Matches when the utterance has the shape of a request, command, or page complaint addressed to the interface —
 // never on bare ordinary words inside a question about a book.
@@ -176,7 +186,7 @@ const PAGE_REQUEST_RE = new RegExp(
     String.raw`^\s*which\s+of\s+my\s+notes\b`,
     `${REQ_LEAD}(?:set|change|update)\\s+(?:my|the|a\\s+(?:daily|weekly))\\s+(?:word\\s+)?(?:goal|target)\\b`,
     `${REQ_LEAD}(?:reset|bring\\s+back|restore|go\\s+back\\s+to)\\s+(?:the\\s+)?(?:way\\s+(?:the\\s+page|it)\\s+looked|how\\s+it\\s+was|previous\\s+(?:view|layout|theme)|view|layout|page|default|defaults|original(?:\\s+look)?)\\b`,
-    `${REQ_LEAD}(?:fade|dim|quiet|mute)\\s+(?:out\\s+)?(?:the\\s+rest|everything(?:\\s+else)?|all\\s+the\\s+rest|the\\s+others?|unrelated)\\b`,
+    `${REQ_LEAD}(?:fade|dim|quiet|mute)\\s+(?:out\\s+)?(?:it|this|the\\s+(?:screen|page|light|lights|rest)|everything(?:\\s+else)?|all\\s+the\\s+rest|the\\s+others?|unrelated)\\b`,
     `${REQ_LEAD}(?:zoom|pan)\\s+(?:in|out|to|on)\\b`,
     `${REQ_LEAD}highlight\\s+(?:everything\\s+linked|all\\s+(?:links?|connections?|notes?)|the\\s+(?:links?|connections?|cluster|motif)|my\\s+notes?)\\b`,
     `${REQ_LEAD}center\\s+on\\s+(?!(?:what|why|how|whether)\\b|(?:the\\s+)?(?:meaning|symbolism|theme|irony|passage|sentence|line|paragraph|word|dialogue|scene)\\b)\\S+`,
@@ -210,8 +220,8 @@ function isPageRearrangeRequest(q, place = '') {
   if (!q) return false;
   const norm = normalizeUiSlips(q);
   const isQuestion = /[?？؟]$/.test(norm);
-  // 1. Messages starting with undo / revert / take back / put back (no question mark) always carry actions.
-  if (!isQuestion && UNDO_START_RE.test(norm)) return true;
+  // 1. Messages starting with undo / revert / take ... back / put ... back (with optional polite lead) always carry actions.
+  if (UNDO_REQUEST_RE.test(norm) && !THIRD_PARTY_TAG_Q_RE.test(norm)) return true;
   if (PAGE_REQUEST_RE.test(norm)) {
     // Never let a question about centering/zooming in the text slip through.
     if (isQuestion && /\b(?:center\s+on|zoom\s+(?:in|out|to|on))\b/i.test(norm) && !/^(?:can|could|would|will)\s+(?:you|we)\b/i.test(norm)) {

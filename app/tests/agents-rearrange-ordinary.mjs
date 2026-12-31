@@ -616,14 +616,30 @@ try {
       'too busy', 'shwo notes', 'notes on the right', 'two pages side by side', 'one column',
       'justify text', 'spred the dots', 'bigger dots', 'only books', 'colour by author', 'wider editor',
     ];
+    const reviewPoliteUndoQuestions = [
+      'can you undo that?',
+      'could you undo that?',
+      'can you undo that for me?',
+      'undo that?',
+      'could you revert the font?',
+      'can you undo the dark mode?',
+      'can you undo that please?',
+      'can you take that back?',
+      'can you dim it?',
+      'please, can you undo that?',
+      'ok, could you please put the sidebar back?',
+      'hey, can we undo that?',
+      'and will you revert that?',
+    ];
     const reviewAndQuestions = [
       'Why did he gamble and lose everything?',
       'Did they sail away and lose the rest?',
       'Did the ship turn and drop all its sails?',
       'Why does she get up and switch off the light?',
+      'did she undo it?',
     ];
 
-    for (const q of [...ownHurriedRequests, ...reviewHurriedRequests, ...reviewUndoBlocking, ...reviewNewHurried]) {
+    for (const q of [...ownHurriedRequests, ...reviewHurriedRequests, ...reviewUndoBlocking, ...reviewNewHurried, ...reviewPoliteUndoQuestions]) {
       assert.equal(asksForRearrange(q, { place: 'reader' }), true, `Hurried/undo request missed asksForRearrange: "${q}"`);
       const r = routeQuestion({ prompt: q, quote: 'Alden stood on the quay.', place: 'reader', agent: 'claude' });
       assert.notEqual(r.tier, 'quick', `Hurried/undo request downgraded to quick (${r.reason}): "${q}"`);
@@ -637,7 +653,7 @@ try {
     }
     assert.deepEqual(leaked, [], `Plain book questions leaked to rearrange: ${leaked.join(' | ')}`);
 
-    for (const fp of ['Focus on the second sentence: what is it saying?', 'Undo the treaty, could they?']) {
+    for (const fp of ['Focus on the second sentence: what is it saying?', 'Undo the treaty, could they?', 'did she undo it?']) {
       assert.equal(asksForRearrange(fp, { place: 'reader' }), false, `Must stay off asksForRearrange: "${fp}"`);
       const r = routeQuestion({ prompt: fp, quote: 'Alden stood on the quay.', place: 'reader', agent: 'claude' });
       assert.equal(r.tier, 'quick', `Must stay quick (${r.tier}/${r.reason}): "${fp}"`);
@@ -645,7 +661,13 @@ try {
   });
 
   await check('End-to-end /api/conversations delivers full vocab for hurried/misspelt and undo requests under auto', async () => {
-    for (const q of ['text bigger', 'font too smal', 'drak mode pls', 'cant read this', 'get rid of the bar', 'fade the rest', 'centre on faulkner', 'undo what you did', 'revert the font', 'dim it', 'txt biger', 'two pages side by side']) {
+    for (const q of [
+      'text bigger', 'font too smal', 'drak mode pls', 'cant read this', 'get rid of the bar', 'fade the rest',
+      'centre on faulkner', 'undo what you did', 'revert the font', 'dim it', 'txt biger', 'two pages side by side',
+      'can you undo that?', 'could you undo that?', 'can you undo that for me?', 'undo that?',
+      'could you revert the font?', 'can you undo the dark mode?', 'can you undo that please?',
+      'can you dim it?', 'can you take that back?',
+    ]) {
       const idx = seen.length;
       await post('/api/conversations', {
         agent: 'claude',
