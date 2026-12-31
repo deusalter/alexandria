@@ -1,6 +1,23 @@
 // Shared lookup & page-number helpers for cached chapter headings discovered in
 // books whose stored contents are only synthetic page ranges or a single entry.
-import { createBookPageModel } from './places/book-pages-count.js';
+let bookPageModelFn = null;
+let bookPageModelLoading = null;
+
+export function registerBookPageModel(fn) {
+  if (typeof fn === 'function') bookPageModelFn = fn;
+}
+
+export function loadBookPageModel(onReady) {
+  if (bookPageModelFn) return bookPageModelFn;
+  if (!bookPageModelLoading) {
+    bookPageModelLoading = import('./places/book-pages-count.js').then(
+      (m) => (bookPageModelFn = m.createBookPageModel),
+      () => { bookPageModelLoading = null; return null; },
+    );
+  }
+  if (onReady) bookPageModelLoading.then((fn) => { if (fn) onReady(fn); });
+  return null;
+}
 
 export const headingsOf = (work) => (Array.isArray(work?.foundHeadings) && work.foundHeadings.length ? work.foundHeadings : []);
 
@@ -81,9 +98,11 @@ export function headingAtFraction(work, textId, frac = 0) {
 }
 
 /** Estimate whole-book page number for a heading or place using the shared book page model. */
-export function estimatePageAt(work, place, model = null) {
+export function estimatePageAt(work, place, model = null, onReady = null) {
   if (!work || !place?.textId) return '';
-  const m = model || createBookPageModel(work);
+  const make = model ? null : loadBookPageModel(onReady);
+  const m = model || (make ? make(work) : null);
+  if (!m) return '';
   const ch = m.chapters?.find((c) => c.id === place.textId);
   if (!ch) return '';
   const frac = Number.isFinite(place.frac) ? Math.max(0, Math.min(0.9999, place.frac)) : 0;

@@ -24,7 +24,7 @@ const kept = (key, want, msg) => waitForCondition(async () => JSON.stringify((aw
 try {
   await runner.check('leaving before the book page arrives keeps its editor and keys off the shelf', async () => {
     await open('library');
-    await page.waitForSelector('.lib-title');
+    await page.waitForSelector('.shelf [role=option]');
     let release;
     const held = new Promise(resolve => { release = resolve; });
     const url = '**/ui/js/places/details.js';
@@ -33,7 +33,7 @@ try {
       const requested = page.waitForRequest(url);
       await page.evaluate(id => window.AX.go('#library/' + id + '/details?edit=1'), work.id);
       await requested;
-      assert.ok(await page.locator('.lib-title').isVisible(), 'the shelf disappeared before the book was ready');
+      assert.ok(await page.locator('.shelf [role=option]').first().isVisible(), 'the shelf disappeared before the book was ready');
       await page.evaluate(() => window.AX.go('#library'));
       release();
       await page.evaluate(async () => { await import('/ui/js/places/details.js'); await new Promise(requestAnimationFrame); });
@@ -63,16 +63,16 @@ try {
     } finally { await p.close(); }
   });
   await runner.check('E opens the book page, Edit details opens the form, and Esc closes each in turn back to the same book', async () => {
-    await open('library'); await page.waitForSelector('.shelf [role=option][aria-selected=true]');
+    await open('library'); await page.waitForSelector('.shelf [role=option]');
     await page.keyboard.press('e'); await page.waitForSelector('.page.book-sheet .bs-title');
     ok(await page.locator('.bs-title').innerText() === work.title, 'not its title');
     await openEdit();
     ok(await page.locator('#det-title').inputValue() === work.title, 'not its title in form');
     await page.keyboard.press('Escape'); await page.locator('.det-sheet').waitFor({ state: 'hidden' });
     ok(await page.locator('.bs-title').isVisible(), 'book page closed with edit sheet');
-    await page.keyboard.press('Escape'); await page.waitForSelector('.lib-lead .menu-word');
+    await page.keyboard.press('Escape'); await page.waitForSelector('.lib-flap:not([hidden]) .lib-title');
     ok(await page.locator('.lib-title').innerText() === work.title, 'not the same book');
-    await page.locator('a.lib-about').click(); await page.waitForSelector('.page.book-sheet .bs-title');
+    await page.locator('.lib-flap a.lib-about').click(); await page.waitForSelector('.page.book-sheet .bs-title');
     await openEdit();
   });
   await runner.check('a title keeps itself, shows on the book page at once, and Undo puts the old one back', async () => {
@@ -126,7 +126,7 @@ try {
   });
   await runner.check('a file that names no author shows none', async () => {
     const { author } = await meta(); const put = (to) => fetch(`${srv.baseUrl}/api/works/${work.id}`, { method: 'PATCH', headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ author: to }) });
-    ok((await put('Unknown')).ok, 'refused'); await open('library'); await page.waitForSelector('.lib-title'); ok(!/Unknown/i.test(await page.locator('#main').innerText()), 'the Library calls somebody Unknown');
+    ok((await put('Unknown')).ok, 'refused'); await open(`library/${work.id}`); await page.waitForSelector('.lib-title'); ok(!/Unknown/i.test(await page.locator('#main').innerText()), 'the Library calls somebody Unknown');
     await open(`library/${work.id}/details`); await openEdit(); ok(await page.inputValue('#det-author') === '', 'so do the details'); await put(author);
   });
   await runner.check('Done keeps what you typed and the primary button opens Reader', async () => {
@@ -160,7 +160,7 @@ try {
   });
   await runner.check('Remove takes it off the shelf, and Undo puts it back', async () => {
     await page.getByRole('button', { name: 'Remove' }).click(); await page.waitForSelector('.lib-start'); ok(!(await fs.readdir(path.join(srv.archiveDir, 'books'))).length, 'it is still in books');
-    await page.locator('#toast').getByRole('button', { name: 'Undo' }).click(); await waitForCondition(async () => await page.locator('.lib-title').innerText() === work.title, 'it did not come back'); ok((await meta()).note.endsWith('Yes.') && (await meta()).language === 'fr', 'without its note, or what you wrote last');
+    await page.locator('#toast').getByRole('button', { name: 'Undo' }).click(); await waitForCondition(async () => (await page.locator('.shelf [role=option]').count()) === 1, 'it did not come back'); ok((await meta()).note.endsWith('Yes.') && (await meta()).language === 'fr', 'without its note, or what you wrote last');
   });
   await runner.check('what was removed can be put back from Settings later', async () => {
     await open(`library/${work.id}/details`); await openEdit(); await page.getByRole('button', { name: 'Remove' }).click(); await page.waitForSelector('.lib-start'); await open('settings/archive'); const holds = () => page.locator('.set-line').filter({ hasText: 'Holds' }).innerText(); await waitForCondition(async () => /Nothing yet|manuscript|note/.test(await holds()) && !/book/.test(await holds()), 'it still counts it');
@@ -168,9 +168,9 @@ try {
   });
   await runner.check('with one book removed you are at the next on the shelf, and Put back in Settings leaves the keyboard there', async () => {
     for (const title of ['Alpha', 'Beta', 'Gamma']) await importEpubApi(srv.baseUrl, createSampleEpub({ title }), title + '.epub');
-    const hand = (title) => page.waitForFunction((t) => document.querySelector('.lib-title')?.innerText === t && !document.querySelector('.page.details'), title).catch(async () => { throw new Error(`not at ${title} but at ${await page.locator('.lib-title').innerText()}`); });
-    await open('library'); await page.waitForSelector('.shelf [aria-selected=true]'); await page.locator('.shelf').focus(); await page.keyboard.press('End'); await page.keyboard.press('ArrowLeft'); await hand('Beta');
-    for (const next of ['Gamma', 'Alpha']) { await page.waitForTimeout(750); await page.keyboard.press('e'); await page.waitForSelector('.page.book-sheet'); await openEdit(); await page.getByRole('button', { name: 'Remove' }).click(); await hand(next); }
+    const hand = (title) => page.waitForFunction((t) => document.querySelector('.lib-title')?.innerText === t && !document.querySelector('.page.details'), title).catch(async () => { throw new Error(`not at ${title} but at ${await page.locator('.lib-title').innerText().catch(() => 'none')}`); });
+    await open('library'); await page.waitForSelector('.shelf [role=option]'); await page.locator('.shelf').focus(); await page.keyboard.press('Enter'); await page.waitForSelector('.lib-flap:not([hidden])'); await page.keyboard.press('End'); await page.keyboard.press('ArrowLeft'); await hand('Beta');
+    for (const next of ['Gamma', 'Alpha']) { await page.waitForTimeout(750); await page.keyboard.press('e'); await page.waitForSelector('.page.book-sheet'); await openEdit(); await page.getByRole('button', { name: 'Remove' }).click(); await page.waitForSelector('.shelf [role=option]'); await page.locator('.shelf').focus(); await page.keyboard.press('Enter'); await hand(next); }
     await open('settings/archive'); const back = page.getByRole('button', { name: 'Put back' }), on = () => page.evaluate(() => document.activeElement.innerText); await back.first().waitFor(); ok(await back.count() === 2, 'not both are listed');
     await back.first().press('Enter'); await waitForCondition(async () => await back.count() === 1, 'it is still listed'); ok(await on() === 'Put back', 'the keyboard is at ' + (await on()).slice(0, 40)); await back.press('Enter'); await waitForCondition(async () => await back.count() === 0, 'the other is still listed'); ok(await on() === 'Archive', 'with none left it is at ' + (await on()).slice(0, 40));
   });
@@ -189,12 +189,12 @@ try {
     });
     ok(!overflow.length, `choice button overflowed details box at 150%: ${overflow.join(', ')}`);
     await page.evaluate(() => { document.documentElement.style.fontSize = ''; window.dispatchEvent(new Event('resize')); });
-    await page.goto(`${srv.baseUrl}/ui/index.html?theme=legenda&light=night&nohint#library`);
-    await page.waitForSelector('.lib-journal .lib-by .lib-who');
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=legenda&light=night&nohint#library/${work.id}`);
+    await page.waitForSelector('.lib-flap .lib-by');
     await page.evaluate(() => document.fonts.ready);
     const gap = await page.evaluate(() => {
-      const who = document.querySelector('.lib-journal .lib-by .lib-who');
-      const det = document.querySelector('.lib-journal .lib-title');
+      const who = document.querySelector('.lib-flap .lib-by');
+      const det = document.querySelector('.lib-flap .lib-title');
       const rng = document.createRange();
       rng.selectNodeContents(who); const wr = rng.getBoundingClientRect();
       rng.selectNodeContents(det); const dr = rng.getBoundingClientRect();

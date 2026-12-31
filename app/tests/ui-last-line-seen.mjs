@@ -7,7 +7,7 @@ import { poem } from './looks/last-line-seen.mjs';
 const t = await openReader([]), { work: { id } } = await importEpubApi(t.base, poem(), 'Salt Wind.epub');
 const go = (p, hash) => p.evaluate(hash => AX.go(hash), hash);
 const shelf = p => go(p, '#library/' + id);
-const undo = '.lib-title-row .lib-about + .still-reading';
+const undo = '.lib-flap-go .lib-about + .still-reading';
 const status = p => p.evaluate(id => {
   const w = ALEXANDRIA.get(id);
   return [w.status, w.progress];
@@ -66,6 +66,6 @@ await t.runner.check('a poem on one spread needs time in front, stays read and c
   ok((await p.innerText('.bs-actions .primary')).startsWith('Continue'), 'also on the book page');
   await p.evaluate(async id => { (await import('/ui/js/read.js')).youSay(ALEXANDRIA.get(id), 'read'); }, id);
   await shelf(p); await p.waitForSelector('.lib-about');
-  equal(await p.locator('.lib-hand .still-reading').count(), 0, 'a finish you chose is yours');
+  equal(await p.locator('.lib-flap .still-reading').count(), 0, 'a finish you chose is yours');
 });
 await t.finish();

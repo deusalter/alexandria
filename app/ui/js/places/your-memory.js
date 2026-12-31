@@ -19,6 +19,7 @@ import { hand } from '../hand.js';
 import { daybook } from '../mind/daybook.js';
 import { column, contents, hasDaybookEntries, isMoving, knownHasNotes, lastOpenedNote, lookFor, newNote, nowOpen, openDefault, parent, setOpen, trash } from '../mind/folders.js';
 import { note } from '../mind/note.js';
+import { attachPair } from '../mind/pair.js';
 import { placeName } from '../router.js';
 import { state } from '../state.js';
 import { decorate } from '../themes.js';
@@ -62,7 +63,11 @@ export function mount(main, r, ctx) {
   };
   if (isLeft()) adoptNotesCol(col);
   column(P);
-  if (kind === 'n' || kind === 'new') note(P, r.query.get('at'));
+  let pair = null;
+  if (kind === 'n' || kind === 'new') {
+    pair = attachPair(P, r.query.get('beside'));
+    note(P, r.query.get('at'));
+  }
   else if (kind === 'trash') trash(P);
   else if (kind === 'templates') fetched(import('../mind/template-page.js'), m => m.templates(P, path, r.query.has('name')));
   else if (kind === 'words') fetched(Promise.all([import('../mind/words.js'), looks('words')]).then(([m]) => m), m => m.words(P, ctx));
@@ -100,7 +105,7 @@ export function mount(main, r, ctx) {
   return {
     leaf: own ? leaf : null,
     key: e => Boolean(P.key?.(e)),
-    closeOne: () => Boolean(P.closeOne?.()),
+    closeOne: () => Boolean(P.closeOne?.() || pair?.closeOne?.()),
     destroy() {
       for (const f of P.stop) f();
       page.remove();
