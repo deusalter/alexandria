@@ -612,9 +612,9 @@ html[data-theme=zwischenraum] .page.library .lib-journal { --ink: var(--ground-i
 .lib-passage.is-bare .lib-rest { font-size: min(2vw, 3.4vh); margin-top: 0; }
 .lib-passage.is-bare .lib-rule, .lib-passage:has(.lib-rest:empty) .lib-rule { display: none; }
 .lib-passage:hover { color: var(--accent-ink); }
-.shelf .face:has(.lib-ink) { container-type: size; }
+.shelf .face:has(.lib-ink) { container-type: size; gap: calc(10 * var(--u)); }
 .shelf .face:has(.lib-ink) :is(.m-author,.st-author) { order: 1; }
-.shelf .lib-ink { position: relative; font: italic 400 clamp(14px, 9cqw, 27px)/1.34 var(--f-you); margin: auto 0; text-wrap: pretty; transform: rotate(-2deg); color: inherit; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.shelf .lib-ink { position: relative; flex: 0 1 auto; min-height: 0; font: italic 400 clamp(14px, 9cqw, 27px)/1.34 var(--f-you); margin: auto 0; text-wrap: pretty; transform: rotate(-2deg); color: inherit; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
 /* Keep the tilted cover and its engraving on the same layer as the page mask lifts. */
 html[data-theme=legenda] .lib-paired .st-book.face[aria-selected=true] { will-change: transform; }
 html[data-theme=legenda] .shelf .lib-ink { font-size: clamp(16px, 10cqw, 32px); color: var(--ink-you); }

@@ -12,10 +12,11 @@ import { createMcpDispatcher } from '../server/mcp/server.mjs';
 import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
 import { importObsidianVault } from '../server/notes/obsidian.mjs';
 import { beginMove, finishMove } from '../server/notes/half-moved.mjs';
-import { rulesAtBothNames, setFoldersAgentAccess } from '../server/notes/privacy.mjs';
+import { makeNote } from '../server/notes/filing.mjs';
+import { isNoteAllowedForAgents, readPrivacyDoc, rulesAtBothNames, setEntityAgentAccess, setFoldersAgentAccess } from '../server/notes/privacy.mjs';
 import { safePath } from '../server/notes/safe-names.mjs';
 import { createFolder, createNote, getNote, getNotesTree, keepBeside, listNotes, moveNoteOrFolder, readAttachment, restoreTrash, saveNote, trashPath } from '../server/notes/store.mjs';
-import { getTemplate, listTemplates, restoreTemplate, trashTemplate } from '../server/notes/templates.mjs';
+import { createTemplate, getTemplate, listTemplates, renderSavedTemplate, restoreTemplate, saveTemplate, trashTemplate } from '../server/notes/templates.mjs';
 import { enc, NAMES, said } from './helpers/any-name.mjs';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alexandria-any-name-'));
@@ -159,6 +160,129 @@ try {
     const from = path.join(root, `Vault ${i}`), to = path.join(root, `moved ${i}`); fs.mkdirSync(path.join(from, '.obsidian'), { recursive: true }); fs.mkdirSync(to); put(path.join(from, 'Open/y.md'), 'Open.\n'); put(path.join(from, n, 'sub/x.md'), 'Closed.\n');
     await importObsidianVault(to, { vaultPath: from, folders: ['', 'Open', n, `${n}/sub`].map((p) => ({ path: p, action: 'notes', allowAgents: !p.startsWith(n) })) });
     assert.deepEqual([(await getNote(to, `${safePath(n)}/sub/x.md`)).allowAgents, (await getNote(to, 'Open/y.md')).allowAgents], [false, true]);
+  });
+  await check('copies, renames, restores, and templates keep note access rules accurate', async () => {
+    // 1. Default-closed shared library: copy beside, rename, and trash+restore all keep the note's rule
+    const shared = path.join(root, 'shared-beside');
+    fs.mkdirSync(path.join(shared, 'memory', 'notes', 'Box'), { recursive: true });
+    fs.mkdirSync(path.join(shared, 'memory', 'notes', 'OpenDir'), { recursive: true });
+    fs.mkdirSync(path.join(shared, 'privacy'), { recursive: true });
+    fs.writeFileSync(path.join(shared, 'privacy', 'exclusions.json'), JSON.stringify({
+      version: 1,
+      updated: new Date().toISOString(),
+      sharedNotesClosedOnce: true,
+      items: [
+        { ref: 'all:linked-notes', kind: 'scope', label: '', added: '2026-12-30' },
+        { ref: 'note:OpenDir/Named.md', kind: 'linked-note', label: 'OpenDir/Named.md', added: '2026-12-30' },
+      ],
+      allow: [
+        { ref: 'note:Open.md', kind: 'linked-note', label: 'Open.md', added: '2026-12-30' },
+        { ref: 'note-folder:OpenDir', kind: 'note-folder', label: 'OpenDir', added: '2026-12-30' },
+      ],
+    }));
+    put(path.join(shared, 'memory', 'notes', 'Arrived.md'), 'Arrived outside.\n');
+    put(path.join(shared, 'memory', 'notes', 'Open.md'), 'Opened before.\n');
+    put(path.join(shared, 'memory', 'notes', 'Box', 'Inside.md'), 'Inside default-closed folder.\n');
+    put(path.join(shared, 'memory', 'notes', 'OpenDir', 'Named.md'), 'Closed by name.\n');
+
+    const copyClosed = await keepBeside(shared, 'Arrived.md', 'Edited arrived copy.\n');
+    const copyOpen = await keepBeside(shared, 'Open.md', 'Edited open copy.\n');
+    const copyFolder = await keepBeside(shared, 'Box/Inside.md', 'Edited folder copy.\n');
+    const copyNamed = await keepBeside(shared, 'OpenDir/Named.md', 'Edited named copy.\n');
+    assert.equal(copyClosed.allowAgents, false, 'copy beside default-closed top note stays closed');
+    assert.equal(copyOpen.allowAgents, true, 'copy beside open note stays open');
+    assert.equal(copyFolder.allowAgents, false, 'copy beside default-closed folder note stays closed');
+    assert.equal(copyNamed.allowAgents, false, 'copy beside name-closed note stays closed');
+
+    // Renaming a default-closed top-level copy or note must not open it; renaming an open note keeps it open
+    await moveNoteOrFolder(shared, copyClosed.path, 'Arrived Copy Renamed.md');
+    assert.equal(await isNoteAllowedForAgents(shared, 'Arrived Copy Renamed.md'), false, 'renamed default-closed copy stays closed');
+    await moveNoteOrFolder(shared, 'Arrived.md', 'Arrived Renamed.md');
+    assert.equal(await isNoteAllowedForAgents(shared, 'Arrived Renamed.md'), false, 'renamed default-closed note stays closed');
+    await moveNoteOrFolder(shared, copyOpen.path, 'Open Copy Renamed.md');
+    assert.equal(await isNoteAllowedForAgents(shared, 'Open Copy Renamed.md'), true, 'renamed open copy stays open');
+
+    // Trashing and restoring a default-closed note must not open it; an open note stays open
+    const trClosed = await trashPath(shared, 'Arrived Copy Renamed.md');
+    const resClosed = await restoreTrash(shared, trClosed.trashed.id);
+    assert.equal(await isNoteAllowedForAgents(shared, resClosed.restored.path), false, 'restored default-closed note stays closed');
+    const trOpen = await trashPath(shared, 'Open Copy Renamed.md');
+    const resOpen = await restoreTrash(shared, trOpen.trashed.id);
+    assert.equal(await isNoteAllowedForAgents(shared, resOpen.restored.path), true, 'restored open note stays open');
+
+    // 2. Temporary hold (settings still arriving): keepBeside must NOT write a lasting rule, and must NOT open the copy while held
+    const pending = path.join(root, 'pending-settings');
+    fs.mkdirSync(path.join(pending, 'memory', 'notes'), { recursive: true });
+    fs.writeFileSync(path.join(pending, 'archive.json'), JSON.stringify({
+      version: 1,
+      settings: { count: 1, updated: new Date().toISOString() },
+    }));
+    put(path.join(pending, 'memory', 'notes', 'Waiting.md'), 'Waiting for settings.\n');
+    assert.equal(await isNoteAllowedForAgents(pending, 'Waiting.md'), false, 'source is held while settings are pending');
+    const copyWaiting = await keepBeside(pending, 'Waiting.md', 'Copy while settings pending.\n');
+    assert.equal(await isNoteAllowedForAgents(pending, copyWaiting.path), false, 'copy stays held while settings are pending');
+    assert.equal(fs.existsSync(path.join(pending, 'privacy', 'exclusions.json')), false, 'no lasting rule file written for temporary hold');
+    // Once settings arrive with zero blocking rules for Waiting.md, both source and copy are allowed
+    fs.mkdirSync(path.join(pending, 'privacy'), { recursive: true });
+    fs.writeFileSync(path.join(pending, 'privacy', 'exclusions.json'), JSON.stringify({
+      version: 1,
+      updated: new Date().toISOString(),
+      items: [{ ref: 'note:Other.md', kind: 'linked-note', label: 'Other.md', added: '2026-12-30' }],
+    }));
+    assert.equal(await isNoteAllowedForAgents(pending, 'Waiting.md'), true, 'source opens once settings arrive');
+    assert.equal(await isNoteAllowedForAgents(pending, copyWaiting.path), true, 'copy opens once settings arrive (no lasting rule added)');
+
+    // 3. Template made from a closed note starts new notes closed; template from an open note starts them open
+    const tplDir = path.join(root, 'tpl-access');
+    fs.mkdirSync(path.join(tplDir, 'memory', 'notes', 'Desk'), { recursive: true });
+    put(path.join(tplDir, 'memory', 'notes', 'Desk', 'PrivateNote.md'), '# Private\n\nKeep quiet.\n');
+    put(path.join(tplDir, 'memory', 'notes', 'Desk', 'OpenNote.md'), '# Open\n\nRegular draft.\n');
+    await setEntityAgentAccess(tplDir, [{ ref: 'note:Desk/PrivateNote.md', kind: 'linked-note', label: 'Desk/PrivateNote.md', allowAgents: false }]);
+
+    const closedTpl = await createTemplate(tplDir, {
+      kind: 'note',
+      name: 'Quiet Plan',
+      content: '# Private\n\nKeep quiet.\n',
+      fromPage: true,
+      fromNote: 'Desk/PrivateNote.md',
+    });
+    assert.equal(closedTpl.startClosed, true, 'template from closed note records startClosed');
+    const editedTpl = await saveTemplate(tplDir, closedTpl.id, { page: '# Private\n\nKeep quiet and calm.\n' });
+    assert.equal(editedTpl.startClosed, true, 'saving template page preserves startClosed');
+    const renderedClosed = await renderSavedTemplate(tplDir, { id: closedTpl.id });
+    assert.equal(renderedClosed.template.startClosed, true, 'rendered template reports startClosed');
+    assert.ok(!renderedClosed.text.includes('agents: off'), 'template control line stripped from rendered text');
+
+    const newFromClosed = await makeNote(tplDir, {
+      folder: 'Desk',
+      title: 'From Quiet Plan',
+      content: renderedClosed.text,
+      startClosed: renderedClosed.template.startClosed,
+    });
+    assert.equal(newFromClosed.allowAgents, false, 'new note from closed-note template starts closed');
+    assert.equal(await isNoteAllowedForAgents(tplDir, newFromClosed.path), false, 'new note from closed-note template stays closed on disk');
+
+    const openTpl = await createTemplate(tplDir, {
+      kind: 'note',
+      name: 'Regular Plan',
+      content: '# Open\n\nRegular draft.\n',
+      fromPage: true,
+      fromNote: 'Desk/OpenNote.md',
+    });
+    assert.equal(openTpl.startClosed, false, 'template from open note is not marked startClosed');
+    const renderedOpen = await renderSavedTemplate(tplDir, { id: openTpl.id });
+    const newFromOpen = await makeNote(tplDir, {
+      folder: 'Desk',
+      title: 'From Regular Plan',
+      content: renderedOpen.text,
+      startClosed: renderedOpen.template.startClosed,
+    });
+    assert.equal(newFromOpen.allowAgents, true, 'new note from open-note template starts open');
+
+    // Also verify closed-note template under normal open settings leaves exclusions untouched for open notes
+    const docAfter = await readPrivacyDoc(tplDir);
+    assert.ok(docAfter.items.some((x) => x.ref === `note:${newFromClosed.path}`), 'closed-template note has explicit rule');
+    assert.ok(!docAfter.items.some((x) => x.ref === `note:${newFromOpen.path}`), 'open-template note has no exclusion rule');
   });
 } finally {
   await mcp.close(); closeAllNoteIndexes(); fs.rmSync(root, { recursive: true, force: true });

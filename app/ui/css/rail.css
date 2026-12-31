@@ -821,20 +821,24 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-notes
 }
 html[data-nav="left"] #rail-here.is-studio .rh-pinned {
   flex: none;
-  max-height: 45%;
+  max-height: 52%;
   overflow-y: auto;
   overflow-x: hidden;
   padding: var(--s-1) var(--s-2) var(--s-1);
   border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent);
   scrollbar-width: thin;
 }
+html[data-nav="left"] #rail-here.is-studio .rh-pinned .rh-label {
+  margin-bottom: calc(2 * var(--u));
+}
 html[data-nav="left"] #rail-here.is-studio .rh-pinned .rh-group + .rh-group {
   margin-top: var(--s-1);
   padding-top: var(--s-1);
 }
 html[data-nav="left"] #rail-here.is-studio .rh-pinned .rh-item {
-  min-height: calc(22 * var(--u));
-  padding-block: calc(1 * var(--u));
+  min-height: calc(26 * var(--u));
+  line-height: calc(26 * var(--u));
+  padding-block: 0;
 }
 html[data-nav="left"] #rail-here.is-studio .rh-tools-grid {
   display: grid;
@@ -1357,6 +1361,7 @@ html[data-nav="left"] #win-drag {
   html[data-nav="left"] .rh-item { min-height: calc(25 * var(--u)); padding-block: calc(3 * var(--u)); }
   html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row { padding-block: calc(4 * var(--u)); }
   html[data-nav="left"] #rail-here.is-studio .rh-pinned { padding-block: var(--s-1); }
+  html[data-nav="left"] #rail-here.is-studio .rh-pinned .rh-item { min-height: max(26px, calc(26 * var(--u))); line-height: max(26px, calc(26 * var(--u))); }
   html[data-nav="left"] .rh-foot { padding: var(--s-1) var(--rail-pad); }
   html[data-nav="left"] #tools { padding-top: var(--s-2); }
 }
@@ -1380,7 +1385,7 @@ html.low-window[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedde
 }
 html.low-window[data-nav="left"] #rail-here.is-studio .rh-pinned { max-height: 36%; padding-block: var(--s-1); }
 html.low-window[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row { padding-block: calc(3 * var(--u)); }
-html.low-window[data-nav="left"] .rh-item { min-height: calc(22 * var(--u)); padding-block: calc(2 * var(--u)); }
+html.low-window[data-nav="left"] .rh-item { min-height: max(24px, calc(24 * var(--u))); padding-block: calc(2 * var(--u)); }
 html.low-window[data-nav="left"] #tools { padding-top: var(--s-1); }
 
 /* ---------- High Contrast & Reduced Motion ---------- */

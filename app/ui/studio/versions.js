@@ -100,8 +100,21 @@ export function makeVersions(o) {
   };
   box.addEventListener('keydown', (e) => { const its = e.key === 'Enter' && e.target === line() && box.querySelector('.vs-ch[aria-pressed=true]'); if (its) { e.preventDefault(); e.stopPropagation(); its.focus({ preventScroll: true }); } }, true);
   el.addEventListener('keydown', keys); then.addEventListener('keydown', keys);
-  function shut(focusBack = true) { if (!open) return; open = false; asked++; turn++; strip?.destroy(); strip = null; el.hidden = then.hidden = true; then.replaceChildren(); shown = null; o.onClose(focusBack ? from : null, { focus: focusBack }); }
-  const reg = registerOverlay({ el, group: 'panel', dismissOutside: true, ignoreOutside: (target) => !then.hidden && then.contains(target), handleFocus: false, isOpen: () => open, onClose: ({ reason }) => shut(reason !== 'outside-control') });
+  function shut(focusBack = true, { reason = 'program', event = null } = {}) {
+    if (!open) return;
+    let clickedPos = null;
+    if (reason === 'outside-page' && event?.button === 0 && then.hidden && event.target?.closest?.('.writing-page .cm-content')) {
+      const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+      if (pos != null) clickedPos = pos;
+    }
+    open = false; asked++; turn++; strip?.destroy(); strip = null; el.hidden = then.hidden = true; then.replaceChildren(); shown = null;
+    o.onClose(focusBack ? from : null, { focus: clickedPos != null ? false : focusBack });
+    if (clickedPos != null) {
+      view.dispatch({ selection: { anchor: clickedPos } });
+      view.focus();
+    }
+  }
+  const reg = registerOverlay({ el, group: 'panel', dismissOutside: true, ignoreOutside: (target) => !then.hidden && then.contains(target), handleFocus: false, isOpen: () => open, onClose: ({ reason, event }) => shut(reason !== 'outside-control', { reason, event }) });
   function resize() { if (open) el.style.width = o.width() + 'px'; }
   function show(by, more = null) { from = by || null; wanted = more; open = true; el.hidden = false; reg.open({ from }); got.clear(); on = null; list = []; strip?.destroy(); strip = null; box.replaceChildren(); foot.hidden = true; resize(); load(); el.focus({ preventScroll: true }); }
   function close() { if (!open) return; if (!reg.close({ reason: 'program' })) shut(true); }
