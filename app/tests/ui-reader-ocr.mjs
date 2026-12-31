@@ -411,7 +411,8 @@ try {
     });
     await page.route(`**/api/texts/${tid}`, (r) => r.fulfill({ json: chapterFor() }));
 
-    const inspectPage12 = () => page.evaluate((id) => {
+    const inspectPage12 = () => page.evaluate(async ([id, w]) => {
+      const { store } = await import('/ui/js/store.js');
       const scroller = window.AX.state.page.flow.scroller;
       const sr = scroller.getBoundingClientRect();
       const el = document.querySelector(`.book .blk[data-block="${id}:p12-b1"]`);
@@ -420,9 +421,9 @@ try {
         scrollTop: Math.round(scroller.scrollTop),
         inView: Boolean(er && er.top >= sr.top - 48 && er.top < sr.bottom),
         orig: document.querySelector('.orig-n')?.textContent?.trim() || '',
-        atBlock: window.AX.state.page.at?.block || '',
+        savedBlock: store.get('place.' + w, null)?.block || '',
       };
-    }, tid);
+    }, [tid, wid]);
 
     try {
       await page.goto('about:blank');
@@ -444,14 +445,14 @@ try {
       await page.waitForSelector(`.book .blk[data-block="${tid}:p12-b1"]`, { timeout: patient(8000) });
       await page.waitForTimeout(150);
       const afterP12 = await inspectPage12();
-      ok(afterP12.inView && /12 of 24/.test(afterP12.orig) && afterP12.atBlock === `${tid}:p12-b1`, `Lost page 12 when first text arrived: ${JSON.stringify(afterP12)}`);
+      ok(afterP12.inView && /12 of 24/.test(afterP12.orig) && afterP12.savedBlock === `${tid}:p12-b1`, `Lost page 12 when first text arrived: ${JSON.stringify(afterP12)}`);
 
       // 2. Recognition wraps around and page 1's tall text arrives above page 12: must NOT jump to page 1
       phase = 'wrap-p1';
       await page.waitForSelector(`.book .blk[data-block="${tid}:p1-b1"]`, { timeout: patient(8000) });
       await page.waitForTimeout(150);
       const afterWrap = await inspectPage12();
-      ok(afterWrap.inView && afterWrap.scrollTop > 200 && /12 of 24/.test(afterWrap.orig) && afterWrap.atBlock === `${tid}:p12-b1`, `Jumped away from page 12 after wrap: ${JSON.stringify(afterWrap)}`);
+      ok(afterWrap.inView && afterWrap.scrollTop > 200 && /12 of 24/.test(afterWrap.orig) && afterWrap.savedBlock === `${tid}:p12-b1`, `Jumped away from page 12 after wrap: ${JSON.stringify(afterWrap)}`);
 
       // Stopping by keyboard must return focus to Read the text (not document.body)
       await page.locator('.ocr-foot .ocr-stop').focus();
@@ -461,12 +462,21 @@ try {
 
       // 3. Full run completes (all 24 pages recognised) and stays on page 12, including after reopening the book
       phase = 'done';
+      await page.locator('.ocr-foot .ocr-start').click();
+      await page.waitForSelector(`.book .blk[data-block="${tid}:p11-b1"]`, { timeout: patient(8000) });
+      await page.waitForTimeout(150);
+      const afterDone = await inspectPage12();
+      ok(afterDone.inView && afterDone.scrollTop > 400 && afterDone.savedBlock === `${tid}:p12-b1`, `Lost page 12 after full run completed: ${JSON.stringify(afterDone)}`);
+
+      await page.evaluate(() => window.AX.go('#library'));
+      await page.waitForSelector('.page.library', { timeout: patient(5000) });
+      await page.waitForTimeout(450);
       await page.goto('about:blank');
       await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#reader/${wid}`, { waitUntil: 'load' });
       await page.waitForSelector(`.book .blk[data-block="${tid}:p12-b1"]`, { timeout: patient(8000) });
       await page.waitForTimeout(150);
       const afterReopen = await inspectPage12();
-      ok(afterReopen.inView && afterReopen.scrollTop > 400 && afterReopen.atBlock === `${tid}:p12-b1`, `Reopening book did not stay on page 12: ${JSON.stringify(afterReopen)}`);
+      ok(afterReopen.inView && afterReopen.scrollTop > 400 && afterReopen.savedBlock === `${tid}:p12-b1`, `Reopening book did not stay on page 12: ${JSON.stringify(afterReopen)}`);
     } finally {
       await page.unroute(`**/api/works/${wid}/ocr`);
       await page.unroute(`**/api/works/${wid}/ocr/start`);
