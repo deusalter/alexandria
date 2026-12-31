@@ -152,13 +152,42 @@ export function mount(host, route, ctx) {
   }
   const bookHref = !ctx.quote && !book.work.guide ? `#library/${encodeURIComponent(book.work.id)}/details` : null;
   const openBookPage = bookHref ? () => ctx.go(bookHref) : null;
-  let ocrPinPage = 0;
-  const clearOcrPin = () => { ocrPinPage = 0; };
-  const pinTargetBlock = (P, pageNum) => (P && pageNum > 1 ? [...P.blocks.values()].find((x) => Number(x.b?.page) === pageNum) || null : null);
+  // While a scanned PDF is being recognised page by page, hold the block/page the person is reading.
+  // Touching or scrolling moves this hold to where they now are; background page arrivals never overwrite it.
+  let ocrHold = null; // { page: number, block: string | null }
+  let ocrUpdating = false;
+  let ocrSettledAt = 0;
+  const pinTargetBlock = (P, pageNum) => (P && pageNum > 0 ? [...P.blocks.values()].find((x) => Number(x.b?.page) === pageNum) || null : null);
+  const heldBlockOf = (P) => {
+    if (!P || !ocrHold) return null;
+    if (ocrHold.block && P.blocks.has(ocrHold.block)) return P.blocks.get(ocrHold.block);
+    return pinTargetBlock(P, ocrHold.page);
+  };
   const pinPlace = (p) => {
-    if (!p || ocrPinPage <= 1 || !flow.active) return p;
-    const pinned = pinTargetBlock(flow.active, ocrPinPage);
-    return pinned ? { ...p, block: pinned.b.id, at: 0 } : p;
+    if (!p || !ocrHold || !flow.active) return p;
+    const held = heldBlockOf(flow.active);
+    if (!held) return p;
+    const cur = p.block ? flow.active.blocks.get(p.block) : null;
+    if (ocrUpdating || (performance.now() - ocrSettledAt < 250) || !cur || cur.b?.kind === 'pdf-page') {
+      return { ...p, block: held.b.id, at: 0 };
+    }
+    return p;
+  };
+  const onOcrUserMove = () => { ocrSettledAt = 0; };
+  const onOcrPointerDown = (e) => {
+    if (!ocrHold || scan || !flow.active) return;
+    const blkEl = e.target?.closest?.('.blk[data-block]');
+    const entry = blkEl ? flow.active.blocks.get(blkEl.dataset.block) : null;
+    if (entry && entry.b?.kind !== 'pdf-page') {
+      const pg = Number(entry.b.page) || ocrHold.page;
+      const moved = ocrHold.block !== entry.b.id || ocrHold.page !== pg;
+      ocrHold = { page: pg, block: entry.b.id };
+      ocrSettledAt = 0;
+      if (moved && at) {
+        at = { ...at, textId: flow.active.id, block: entry.b.id, at: 0 };
+        tellPlace();
+      }
+    }
   };
   const flow = makeFlow(scroller, {
     said: ctx.announce, beside: Boolean(ctx.quote),
@@ -186,20 +215,34 @@ export function mount(host, route, ctx) {
     onChapter(P) { notes.leaf.close(); if (flow.type.turned) ctx.closeExplain?.({ silent: true }); P.flow = flow; P.bookPages = bookPages; bookPages?.sync(P, pageTarget?.textId === P.id ? 'goto' : 'settle'); syncPrintPages({ settle: true }); setTimeout(() => { if (!dead) original?.leaves(P.col); }); setTimeout(notes.left); returns.then((r) => r?.opened(P)); quoting.then((q) => q?.opened(P)); for (const b of file ? P.chapter.blocks : []) for (const x of [b, ...(b.pageBreaks || [])]) if (x.page && x.pageLabel) leaves.set(x.page, x.pageLabel); ctx.opened?.(P); if (visit.on) late = true; else opened(P.id); if (trail.length && trail.at(-1).to !== P.id) { if (visit.on) trail.at(-1).to = P.id; else trail = []; } paint(); },
     // Reading on puts the app's bar out of the way; turning back brings it. Being put somewhere is neither.
     onPlace(p, went) {
-      p = pinPlace(p);
-      const prevAt = at; if (!flow.type.turned) { if (p.read && at && p.book !== at.book) ctx.quiet?.(p.block != null && p.book > at.book); else if (p.block == null) ctx.quiet?.(false); } at = p; bookPages?.sync(flow.active, pageTarget?.textId === flow.active?.id ? 'goto' : 'settle'); if (p.read && prevAt && p.book !== prevAt.book) bookPages?.noteMove?.(flow.active, p.book > prevAt.book ? 1 : -1); passage.moved(went); tellPlace();
+      const fromOcr = ocrUpdating || (ocrHold && performance.now() - ocrSettledAt < 250);
+      if (ocrHold && !scan && flow.active) {
+        if (fromOcr) {
+          p = pinPlace(p);
+        } else {
+          const anchor = flow.readingAnchor?.();
+          if (anchor) {
+            ocrHold = { page: anchor.page, block: anchor.kind === 'pdf-page' ? null : anchor.block };
+            const cur = p.block ? flow.active.blocks.get(p.block) : null;
+            if (!cur || cur.b?.kind === 'pdf-page') {
+              p = { ...p, block: anchor.block, at: 0 };
+            }
+          }
+        }
+      }
+      const prevAt = at; if (!flow.type.turned) { if (p.read && at && p.book !== at.book) ctx.quiet?.(p.block != null && p.book > at.book); else if (p.block == null) ctx.quiet?.(false); } at = p; bookPages?.sync(flow.active, pageTarget?.textId === flow.active?.id ? 'goto' : 'settle'); if (p.read && prevAt && p.book !== prevAt.book) bookPages?.noteMove?.(flow.active, p.book > prevAt.book ? 1 : -1); passage.moved(went); tellPlace(null, { counted: Boolean(fromOcr) });
     }, onTrouble: (e, again) => trouble(e, again),
-    onTurn() { clearOcrPin(); putOut(); notes.leaf.close(); ctx.closeExplain?.({ silent: true }); ctx.askOnTurn?.(); look?.close(); noteActivity(); if (flow.type.turned) away(true); },
+    onTurn() { onOcrUserMove(); putOut(); notes.leaf.close(); ctx.closeExplain?.({ silent: true }); ctx.askOnTurn?.(); look?.close(); noteActivity(); if (flow.type.turned) away(true); },
     onSet(gone) { notes.leaf.resize(); noteActivity(); panel.resize(); look?.resize(); passage.set(gone); fitFoot(); },   // a face that came late moves the margin the panel stands on
   });
   let lastActiveAt = performance.now();
   const noteActivity = () => { lastActiveAt = performance.now(); bookPages?.pause(); };
   const onBookScroll = () => noteActivity();
-  const onPinKey = (e) => { if (ocrPinPage && ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', ' ', 'Home', 'End', '[', ']'].includes(e.key) && !ocrFoot?.contains(e.target)) clearOcrPin(); };
+  const onPinKey = (e) => { if (ocrHold && ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', ' ', 'Home', 'End', '[', ']'].includes(e.key) && !ocrFoot?.contains(e.target)) onOcrUserMove(); };
   scroller.addEventListener('scroll', onBookScroll, { passive: true });
-  scroller.addEventListener('wheel', clearOcrPin, { passive: true });
-  scroller.addEventListener('pointerdown', clearOcrPin, { passive: true });
-  scroller.addEventListener('touchstart', clearOcrPin, { passive: true });
+  scroller.addEventListener('wheel', onOcrUserMove, { passive: true });
+  scroller.addEventListener('pointerdown', onOcrPointerDown, { passive: true });
+  scroller.addEventListener('touchstart', onOcrUserMove, { passive: true });
   document.addEventListener('keydown', onPinKey, { capture: true, passive: true });
   document.addEventListener('keydown', noteActivity, { capture: true, passive: true });
   document.addEventListener('pointerdown', noteActivity, { capture: true, passive: true });
@@ -1547,32 +1590,47 @@ export function mount(host, route, ctx) {
           if (dead) return;
           ocrAppliedDone = Math.max(ocrAppliedDone, done);
           const wasScan = scan;
-          const keepPage = ocrPinPage > 1 ? ocrPinPage : (wasScan && original ? original.page : (flow.scanPage?.() || 1));
-          if (wasScan && keepPage > 1) ocrPinPage = keepPage;
-          if (wasScan) {
-            scan = false;
-            ensureOriginalButton();
-            original?.setScan(false);
-          }
-          for (const b of fresh.blocks) for (const x of [b, ...(b.pageBreaks || [])]) if (x.page && x.pageLabel) leaves.set(x.page, x.pageLabel);
-          const P = flow.pageOf(chId);
-          if (P) { flow.updateChapter(P, fresh, { fromScan: wasScan, scanPage: ocrPinPage || keepPage }); bookPages.refreshText(P); flow.syncFolios(); }
-          if (wasScan) {
-            flow.setType(tuned());
-            if (keepPage > 1 && P) {
-              const target = pinTargetBlock(P, keepPage);
-              if (target) flow.reveal(P, target.el, { top: 0.05 });
+          const keepPage = ocrHold?.page || (wasScan && original ? original.page : (flow.scanPage?.() || 1));
+          if (wasScan && keepPage > 0) ocrHold = { page: keepPage, block: ocrHold?.block || null };
+          const prevBlock = ocrHold?.block || null;
+          ocrUpdating = true;
+          try {
+            if (wasScan) {
+              scan = false;
+              ensureOriginalButton();
+              original?.setScan(false);
             }
-            syncPages();
-          } else if (ocrPinPage > 1 && P) {
-            const target = pinTargetBlock(P, ocrPinPage);
-            if (target) flow.reveal(P, target.el, { top: 0.05 });
+            for (const b of fresh.blocks) for (const x of [b, ...(b.pageBreaks || [])]) if (x.page && x.pageLabel) leaves.set(x.page, x.pageLabel);
+            const P = flow.pageOf(chId);
+            if (P) {
+              flow.updateChapter(P, fresh, { fromScan: wasScan, scanPage: ocrHold?.page || keepPage, anchorBlock: ocrHold?.block || null });
+              bookPages.refreshText(P);
+              flow.syncFolios();
+            }
+            if (wasScan) {
+              flow.setType(tuned());
+              if (keepPage > 1 && P) {
+                const target = pinTargetBlock(P, keepPage);
+                if (target) flow.reveal(P, target.el, { top: 0.05 });
+              }
+              syncPages();
+            }
+            if (ocrHold && P) {
+              const held = heldBlockOf(P);
+              if (held) ocrHold = { page: Number(held.b?.page) || ocrHold.page, block: held.b?.kind === 'pdf-page' ? null : held.b.id };
+            }
+            const now = pinPlace(flow.place()); if (now) at = now;   // the pages that came count too
+            hear(); spoken?.anew();
+            paint();
+            // Save the reading place on the initial transition from scan (or when the held page first turns into real text),
+            // never overwriting what the person did on subsequent background page arrivals.
+            const firstTextForHeld = Boolean(ocrHold?.block && ocrHold.block !== prevBlock);
+            tellPlace(null, { counted: !(wasScan || firstTextForHeld) });
+            aloud?.draw();
+          } finally {
+            ocrSettledAt = performance.now();
+            ocrUpdating = false;
           }
-          const now = pinPlace(flow.place()); if (now) at = now;   // the pages that came count too
-          hear(); spoken?.anew();
-          paint();
-          tellPlace();
-          aloud?.draw();
         } catch {
           // Next poll tick retries quietly
         }
@@ -1621,8 +1679,9 @@ export function mount(host, route, ctx) {
     hideOcrNotice();
     ocrFocusPending = Boolean(ocrFoot.contains(document.activeElement));
     if (ocrStartBtn) ocrStartBtn.disabled = true;
-    const pageNum = ocrPinPage > 1 ? ocrPinPage : ((scan && original ? original.page : flow.scanPage?.()) || 1);
-    if (pageNum > 1) ocrPinPage = pageNum;
+    const anchor = !scan ? flow.readingAnchor?.() : null;
+    const pageNum = (scan && original ? original.page : (ocrHold?.page || anchor?.page || flow.scanPage?.())) || 1;
+    if (!ocrHold) ocrHold = { page: pageNum, block: anchor && anchor.kind !== 'pdf-page' ? anchor.block : null };
     try {
       const res = await ctx.api('POST', `/api/works/${encodeURIComponent(book.work.id)}/ocr/start`, pageNum > 1 ? { page: pageNum } : {});
       if (dead || mine !== ocrSeq) return;
@@ -1834,6 +1893,6 @@ export function mount(host, route, ctx) {
     follow() { flow.stay(() => { for (const c of book.chapters) { const P = flow.pageOf(c.id); if (P) { notes.follow(P, book.marks(P.id, P.chapter.blocks)); if (voices(P)) flow.settle(P); } } }); aloud?.draw(); },
     retune() { setFace(); flow.setType(tuned(), at); }, relayout() { flow.reflow(); },
     focus() { (flow.active?.col || scroller).focus({ preventScroll: true }); },
-    destroy() { dead = true; cancelAnimationFrame(fitFrame); document.fonts?.removeEventListener('loadingdone', fitFoot); document.removeEventListener('selectionchange', onSelClear); chosenWord?.clear(); ctx.closeExplain?.({ silent: true }); cancelAnimationFrame(edgeWakeRaf); clearTimeout(edgeHoverTimer); document.removeEventListener('pointerdown', onDocPointerDown, { capture: true }); document.removeEventListener('click', onDocChromeClick, { capture: true }); document.removeEventListener('keydown', onDocKeyClearAway, { capture: true }); window.removeEventListener('resize', onWinResize); document.removeEventListener('keydown', onPinKey, { capture: true }); document.removeEventListener('keydown', noteActivity, { capture: true }); document.removeEventListener('pointerdown', noteActivity, { capture: true }); document.removeEventListener('selectionchange', noteActivity); document.removeEventListener('selectionchange', onSelCancel); scroller.removeEventListener('scroll', onBookScroll); scroller.removeEventListener('wheel', clearOcrPin); scroller.removeEventListener('pointerdown', clearOcrPin); scroller.removeEventListener('touchstart', clearOcrPin); bookPages?.destroy(); pace?.destroy(); leaveFullReader?.(); removeEventListener('alexandria:closing', closing); document.removeEventListener('focusin', onFocusChrome); scroller.removeEventListener('pointerdown', onBookDown); scroller.removeEventListener('pointerup', onBookUp); if (!ctx.quote) document.body.classList.remove('book-away'); for (const b of bars) b.removeEventListener('wheel', overBar); clearTimeout(resting); clearTimeout(tapTimer); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); hideCrop(); if (at && !suspended) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); clearTimeout(dimmed); if (words) CSS.highlights.delete('page-find'); if (chosenWord) CSS.highlights.delete('page-find-here'); if (came) CSS.highlights.delete('page-came'); gotoEl.remove(); passage.destroy(); notes.destroy(); returns.then((r) => r?.destroy()); quoting.then((q) => q?.destroy()); aloud?.destroy(); panel.destroy(); look?.destroy(); line.destroy(); plate.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
+    destroy() { dead = true; cancelAnimationFrame(fitFrame); document.fonts?.removeEventListener('loadingdone', fitFoot); document.removeEventListener('selectionchange', onSelClear); chosenWord?.clear(); ctx.closeExplain?.({ silent: true }); cancelAnimationFrame(edgeWakeRaf); clearTimeout(edgeHoverTimer); document.removeEventListener('pointerdown', onDocPointerDown, { capture: true }); document.removeEventListener('click', onDocChromeClick, { capture: true }); document.removeEventListener('keydown', onDocKeyClearAway, { capture: true }); window.removeEventListener('resize', onWinResize); document.removeEventListener('keydown', onPinKey, { capture: true }); document.removeEventListener('keydown', noteActivity, { capture: true }); document.removeEventListener('pointerdown', noteActivity, { capture: true }); document.removeEventListener('selectionchange', noteActivity); document.removeEventListener('selectionchange', onSelCancel); scroller.removeEventListener('scroll', onBookScroll); scroller.removeEventListener('wheel', onOcrUserMove); scroller.removeEventListener('pointerdown', onOcrPointerDown); scroller.removeEventListener('touchstart', onOcrUserMove); bookPages?.destroy(); pace?.destroy(); leaveFullReader?.(); removeEventListener('alexandria:closing', closing); document.removeEventListener('focusin', onFocusChrome); scroller.removeEventListener('pointerdown', onBookDown); scroller.removeEventListener('pointerup', onBookUp); if (!ctx.quote) document.body.classList.remove('book-away'); for (const b of bars) b.removeEventListener('wheel', overBar); clearTimeout(resting); clearTimeout(tapTimer); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); hideCrop(); if (at && !suspended) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); clearTimeout(dimmed); if (words) CSS.highlights.delete('page-find'); if (chosenWord) CSS.highlights.delete('page-find-here'); if (came) CSS.highlights.delete('page-came'); gotoEl.remove(); passage.destroy(); notes.destroy(); returns.then((r) => r?.destroy()); quoting.then((q) => q?.destroy()); aloud?.destroy(); panel.destroy(); look?.destroy(); line.destroy(); plate.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
   };
 }

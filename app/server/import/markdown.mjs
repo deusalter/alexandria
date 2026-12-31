@@ -510,6 +510,9 @@ function parseYamlMapping(lines, startIdx, baseIndent, depth, meta) {
  * stay in the book. When in doubt, it stays text.
  */
 const PLAIN_ASCII_KEY_RE = /^[a-z][a-z0-9_.-]*$/;
+const STRUCTURED_META_SCALAR_RE = /(?:\d|:\/\/|^\/|[_#-])/;
+const isStructuredMetaValue = (v) => v === null || typeof v !== 'string' || STRUCTURED_META_SCALAR_RE.test(v);
+const isPlainSingleWordValue = (v) => typeof v === 'string' && /^[a-z][a-z0-9_.-]*$/.test(v);
 
 function parseFrontmatter(text) {
   const match = /^---[ \t]*\n([\s\S]*?)\n(---|\.\.\.)[ \t]*(?:\n|$)/.exec(text);
@@ -539,11 +542,16 @@ function parseFrontmatter(text) {
   if (keys.length === 1 && (keys[0] === 'date' || keys[0] === 'year') && typeof res.value[keys[0]] === 'string' && !/\d/.test(res.value[keys[0]])) {
     return { fm: {}, body: text };
   }
-  // Without a known key, only multiple lowercase ASCII single-word keys are plainly metadata;
-  // names in any script (Маша:, Zoë:, 太郎:, Korean), lowercase phrases (`for my mother:`),
-  // capitalized speakers (`Alice:`), and lone unknown keys stay in the book.
-  if (!hasKnownKey && (keys.length < 2 || typed.some((name) => !PLAIN_ASCII_KEY_RE.test(name)))) {
-    return { fm: {}, body: text };
+  // Without a known key, only plainly structured lowercase ASCII properties count as metadata;
+  // names in any script (Маша:, Zoë:, 太郎:, Korean), lowercase speakers (mom:/dad:, he:/she:),
+  // lowercase phrases (for my mother:), capitalized labels (Alice:), and lone unknown keys stay text.
+  if (!hasKnownKey) {
+    const vals = Object.values(res.value);
+    const hasSpokenPunct = vals.some((v) => typeof v === 'string' && /[?!？！]["'”’»]?$/u.test(v));
+    const hasMetaShape = vals.some(isStructuredMetaValue) || (keys.length >= 3 && vals.some(isPlainSingleWordValue));
+    if (keys.length < 2 || typed.some((name) => !PLAIN_ASCII_KEY_RE.test(name)) || hasSpokenPunct || !hasMetaShape) {
+      return { fm: {}, body: text };
+    }
   }
 
   return { fm: res.value, body: text.slice(match[0].length) };
