@@ -4,14 +4,14 @@ import { openClock, removeReading, restoreReading, sessions, trimReading } from 
 import { sittingPhrases } from '../reading/phrases.mjs';
 
 const live = new Map(), paused = new Set();
-const openReaders = new Map(); // server -> { clients: Map<clientId, { book, at }>, listeners: Set<(book) => void> }
+const openReaders = new Map(); // server -> { clients: Map<clientId, { book, at }>, explicitBooks: Map<clientId, string | null>, listeners: Set<(book) => void> }
 const OPEN_TTL_MS = 30 * 60 * 1000;
 
 function openState(server) {
   if (!server) return null;
   let st = openReaders.get(server);
   if (!st) {
-    st = { clients: new Map(), explicitClients: new Set(), listeners: new Set() };
+    st = { clients: new Map(), explicitBooks: new Map(), listeners: new Set() };
     openReaders.set(server, st);
     server.once('close', () => openReaders.delete(server));
   }
@@ -21,15 +21,25 @@ function openState(server) {
 function noteOpenBook(server, client, book, { explicit = false } = {}) {
   const st = openState(server);
   if (!st || !client) return;
-  if (explicit) st.explicitClients.add(client);
-  else if (book && st.explicitClients.has(client)) return;
+  const next = book && typeof book === 'string' ? book : null;
+  if (explicit) {
+    st.explicitBooks.set(client, next);
+  } else if (st.explicitBooks.has(client)) {
+    const openBook = st.explicitBooks.get(client);
+    // Keep the window's explicitly open book: a clock end on chapter turn does not clear it,
+    // and only events for that same open book refresh its timestamp.
+    if (openBook && next === openBook) {
+      st.clients.set(client, { book: openBook, at: Date.now() });
+    }
+    return;
+  }
   const prev = st.clients.get(client)?.book || null;
-  if (book && typeof book === 'string') {
-    st.clients.set(client, { book, at: Date.now() });
+  if (next) {
+    st.clients.set(client, { book: next, at: Date.now() });
   } else {
     st.clients.delete(client);
   }
-  if (prev && prev !== book && !isBookOpenInReader(server, prev)) {
+  if (prev && prev !== next && !isBookOpenInReader(server, prev)) {
     for (const fn of st.listeners) {
       try { fn(prev); } catch {}
     }
