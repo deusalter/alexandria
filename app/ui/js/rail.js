@@ -2760,6 +2760,16 @@ export function initRail() {
   head.addEventListener('focusout', onBarFocusOut);
   document.getElementById('rail-corner')?.addEventListener('focusout', onBarFocusOut);
 
+  // Choosing a place from an overlaid bar on a narrow window dismisses the overlay so it does not stay parked over the destination.
+  head.addEventListener('click', (e) => {
+    if (!isLeft() || !peeking || swallowHeadClick || !isOverlayMode()) return;
+    if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (e.target?.closest?.('#rail-fold, #back, #forward, #ask, #open-finder')) return;
+    if (e.target?.closest?.('a[href], #places .rail-fill')) {
+      setTimeout(() => { if (peeking && isOverlayMode()) setPeek(false); }, 0);
+    }
+  });
+
   // The bar waits under the pointer after Back or Forward only until you go on by keyboard (including chords like Ctrl+End, Ctrl+Z, Alt+Left, and AltGr). What you write in the page is never under it.
   document.addEventListener('keydown', (e) => {
     if (!onWays || /^(Shift|Control|Alt|Meta|AltGraph)$/.test(e.key)) return;

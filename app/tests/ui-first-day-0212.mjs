@@ -37,7 +37,7 @@ try {
     const emptyRail = await page.evaluate(() => ({
       labels: [...document.querySelectorAll('#rail-here .rh-label')].map((el) => el.textContent.trim()),
       sorts: document.querySelectorAll('#rail-here [data-lib-sort]').length,
-      morningHidden: document.querySelector('#places .rail-morning')?.hidden === true,
+      morningHidden: document.querySelector('#places .rail-morning')?.checkVisibility() === false,
       morningHere: document.querySelector('#places .rail-morning')?.classList.contains('here') || false,
     }));
     assert.equal(emptyRail.sorts, 0, `empty archive bar must have no Order buttons: ${JSON.stringify(emptyRail)}`);
