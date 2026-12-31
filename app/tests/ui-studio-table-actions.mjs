@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
-import { nav } from './ui-harness.mjs';
+import { nav, waitInPage } from './ui-harness.mjs';
 
 const t = await openStudio();
 const { check } = t.runner;
@@ -268,10 +268,10 @@ await check('dashboard plan card closes and keeps changes on a press beside, whi
   await p.mouse.click(headBox.x + headBox.width / 2, headBox.y + headBox.height / 2);
   await p.waitForSelector('.tb-plan-card .tb-card-readonly');
   ok((await p.locator('.tb-plan-card .tb-card-readonly').textContent()).includes('Ines checks the outer tide mark.'), 'focal plan card closed and displays saved words');
-  await p.waitForFunction(async (url) => {
+  await waitInPage(p, async (url) => {
     const r = await fetch(url).then((x) => x.json());
     return r?.plans?.['01']?.plan?.includes('Ines checks the outer tide mark.');
-  }, `/api/manuscripts/${t.MS}/plans`);
+  }, `/api/manuscripts/${t.MS}/plans`, 'focal plan card saved');
 
   // Spread chapter inline plan card: open, edit, press beside -> closes and keeps.
   await p.locator('.tb-slot[data-n="2"] .tb-empty-act', { hasText: 'Plan' }).click();
