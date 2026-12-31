@@ -4,6 +4,9 @@ import { isolateHistory } from '../vendor/codemirror/commands.js';
 import { EditorState, Prec, StateEffect, StateField } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, keymap, WidgetType } from '../vendor/codemirror/view.js';
 import { offer, OPEN, SPOT, withName } from '../js/mind/templates.js';
+import { chapterId } from '../js/address.js';
+import { api } from '../js/archive.js';
+import { toast } from '../js/pieces.js';
 import { h } from '../reader/set.js';
 import { beginning, lets } from './caret.js';
 import { indexAt, section, sectionOf, structural } from './text.js';
@@ -46,13 +49,37 @@ const named = EditorState.transactionFilter.of((tr) => {
 // From the name on into the chapter: to the place its template left for you.
 const into = (view) => { const at = view.state.selection.main.head, s = section(view.state, indexAt(view.state, at)), to = s && at <= s.head ? beginIn(view.state, s) : null; if (to == null) return false; view.dispatch({ selection: { anchor: to }, scrollIntoView: true, userEvent: 'select' }); return true; };
 
+/** Closes a chapter for a closed template so agents cannot read it. */
+export async function closeChapterForTemplate(apiFn, msId, s) {
+  const ref = chapterId(msId, s.n);
+  await apiFn('POST', '/api/privacy/exclusions', { ref, kind: 'chapter', label: s.title || '', excluded: true });
+  return ref;
+}
+
 // meta(): the manuscript. Up and Down pass the names by; Tab goes to them and Esc comes back.
 export function blank(meta) {
   let names = null;
   const lying = (view) => names ||= offer('chapter', {
     empty: () => !!emptyHere(view.state),
     vars: () => ({ chapter: OPEN.chapter, manuscript: meta().title }),
-    give: (text, at) => { const s = emptyHere(view.state); if (s) { writeIn(view, s, text, at, { scrollIntoView: true }); view.focus(); } },
+    give: async (text, at, own, which, template, startClosed = false) => {
+      let s = emptyHere(view.state);
+      if (!s) return;
+      if (startClosed) {
+        const msId = meta()?.id;
+        if (!msId) return;
+        try {
+          await closeChapterForTemplate(api, msId, s);
+        } catch {
+          toast('That chapter could not be kept private.');
+          return;
+        }
+        s = emptyHere(view.state);
+        if (!s || !view.dom.isConnected) return;
+      }
+      writeIn(view, s, text, at, { scrollIntoView: true });
+      view.focus();
+    },
     back: () => view.focus(),
     drawn: () => view.requestMeasure(),
   });

@@ -269,6 +269,7 @@ export const routes = [
           expectedMtimeMs: mtime,
           priorContent: typeof body.priorContent === 'string' ? body.priorContent : null,
           allowEncodingConversion: Boolean(body.allowEncodingConversion),
+          startClosed: Boolean(body.startClosed),
         });
         await followRules(archiveDir, note.path, null, rev, note.rev).catch(() => {});
         if (typeof body.moveTo === 'string' && body.moveTo.trim() && body.moveTo.trim() !== note.path) {
@@ -304,7 +305,7 @@ export const routes = [
           }
         }
         if (body.beside === true && (err?.conflict || [404, 422].includes(err?.statusCode)) && typeof body.content === 'string' && body.content.trim()) {
-          sendJson(res, 200, { note: await keepBeside(archiveDir, body.path, body.content, { closed: body.closed === true }), beside: true });
+          sendJson(res, 200, { note: await keepBeside(archiveDir, body.path, body.content, { closed: body.closed === true || body.startClosed === true }), beside: true });
           return;
         }
         if (err && err.statusCode === 409 && err.conflict) {
