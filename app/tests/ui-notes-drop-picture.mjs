@@ -559,6 +559,123 @@ try {
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await ctx.close();
   });
+
+  await runner.check('typing straight after drop or paste with no pause saves every word, also when dropping onto another paragraph while writing', async () => {
+    await fs.writeFile(
+      path.join(notesDir, 'Field', 'Drawings', 'StraightDrop.md'),
+      'Opening note paragraph.\n',
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(notesDir, 'Field', 'Drawings', 'StraightPaste.md'),
+      'Existing line before paste.\n',
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(notesDir, 'Field', 'Drawings', 'OtherPara.md'),
+      'Upper harbour wall.\n\nMiddle jetty notes.\n\nLower tide mark.\n',
+      'utf8',
+    );
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+
+    // (a) Drop onto .ns (no block open), type immediately with NO pause, read file on disk.
+    await page.goto(`${srv.baseUrl}/#human-memory/n/Field/Drawings/StraightDrop.md`, { waitUntil: 'domcontentloaded' });
+    await page.locator('.sheet .md-block').first().waitFor({ state: 'visible', timeout: 10000 });
+    await dispatchDrop(page, '.ns', [
+      { name: 'breakwater.png', type: 'image/png', b64: PNG_A.toString('base64') },
+    ]);
+    await page.keyboard.type('Dusk over the outer breakwater.');
+
+    await waitForCondition(async () => {
+      const text = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'StraightDrop.md'), 'utf8');
+      return text.includes('![[breakwater.png]]') && text.includes('Dusk over the outer breakwater.');
+    }, 10000);
+    const dropDisk = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'StraightDrop.md'), 'utf8');
+    assert.ok(
+      dropDisk.indexOf('Opening note paragraph.') < dropDisk.indexOf('![[breakwater.png]]') &&
+        dropDisk.indexOf('![[breakwater.png]]') < dropDisk.indexOf('Dusk over the outer breakwater.'),
+      `expected Opening -> picture -> caption, got:\n${dropDisk}`,
+    );
+
+    // (b) Paste onto page with NO block open, type immediately with NO pause, read file on disk.
+    await page.goto(`${srv.baseUrl}/#human-memory/n/Field/Drawings/StraightPaste.md`, { waitUntil: 'domcontentloaded' });
+    await page.locator('.sheet .md-block').first().waitFor({ state: 'visible', timeout: 10000 });
+    await dispatchPaste(page, '.ns', [
+      { name: 'straight-paste.png', type: 'image/png', b64: PNG_B.toString('base64') },
+    ]);
+    await page.keyboard.type('Caption right after bare paste.');
+
+    await waitForCondition(async () => {
+      const text = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'StraightPaste.md'), 'utf8');
+      return text.includes('![[straight-paste.png]]') && text.includes('Caption right after bare paste.');
+    }, 10000);
+    const pasteDisk = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'StraightPaste.md'), 'utf8');
+    assert.ok(
+      pasteDisk.includes('Existing line before paste.') &&
+        pasteDisk.includes('![[straight-paste.png]]') &&
+        pasteDisk.includes('Caption right after bare paste.'),
+      `bare paste lost words:\n${pasteDisk}`,
+    );
+
+    // (c) While actively writing in paragraph 2, drop onto paragraph 0 (above) AND keep typing with NO pause;
+    // then drop onto paragraph 2 (below) AND keep typing with NO pause. Existing words stay intact, nothing lost or moved.
+    await page.goto(`${srv.baseUrl}/#human-memory/n/Field/Drawings/OtherPara.md`, { waitUntil: 'domcontentloaded' });
+    await page.locator('.sheet .md-block', { hasText: 'Middle jetty notes.' }).click();
+    await page.locator('.sheet .md-edit:focus').waitFor({ state: 'visible', timeout: 5000 });
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Wind turning west');
+
+    await dispatchDrop(page, '.sheet .md-block[data-i="0"]', [
+      { name: 'above-drop.png', type: 'image/png', b64: PNG_A.toString('base64') },
+    ]);
+    await page.keyboard.type(' before midnight.');
+
+    await waitForCondition(async () => {
+      const text = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'OtherPara.md'), 'utf8');
+      return text.includes('![[above-drop.png]]') && text.includes('Middle jetty notes. Wind turning west before midnight.');
+    }, 10000);
+
+    // Editor must still be open and focused on Middle jetty notes, and Upper harbour wall must precede above-drop.png.
+    assert.equal(
+      await page.evaluate(() => document.activeElement?.matches('.sheet .md-edit') && document.activeElement.value),
+      'Middle jetty notes. Wind turning west before midnight.',
+      'editor lost focus or moved words after dropping on paragraph above',
+    );
+
+    // Now drop onto the paragraph BELOW while still editing Middle jetty notes, and keep typing with NO pause.
+    const lowerIdx = await page.evaluate(() => {
+      const el = [...document.querySelectorAll('.sheet .md-block')].find(d => d.textContent.includes('Lower tide mark.'));
+      return el ? el.dataset.i : null;
+    });
+    assert.ok(lowerIdx != null, 'missing Lower tide mark block');
+    await dispatchDrop(page, `.sheet .md-block[data-i="${lowerIdx}"]`, [
+      { name: 'below-drop.png', type: 'image/png', b64: PNG_B.toString('base64') },
+    ]);
+    await page.keyboard.type(' Lantern lit.');
+
+    await waitForCondition(async () => {
+      const text = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'OtherPara.md'), 'utf8');
+      return text.includes('![[below-drop.png]]') && text.includes('Middle jetty notes. Wind turning west before midnight. Lantern lit.');
+    }, 10000);
+
+    const otherDisk = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'OtherPara.md'), 'utf8');
+    assert.ok(
+      otherDisk.indexOf('Upper harbour wall.') < otherDisk.indexOf('![[above-drop.png]]') &&
+        otherDisk.indexOf('![[above-drop.png]]') < otherDisk.indexOf('Middle jetty notes. Wind turning west before midnight. Lantern lit.') &&
+        otherDisk.indexOf('Middle jetty notes. Wind turning west before midnight. Lantern lit.') < otherDisk.indexOf('Lower tide mark.') &&
+        otherDisk.indexOf('Lower tide mark.') < otherDisk.indexOf('![[below-drop.png]]'),
+      `unexpected ordering on disk after drops on other paragraphs:\n${otherDisk}`,
+    );
+
+    assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
+    await ctx.close();
+  });
 } finally {
   await browser.close().catch(() => {});
   await srv.stop().catch(() => {});

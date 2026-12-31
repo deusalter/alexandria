@@ -229,6 +229,23 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
     open.was = was; // nothing written there: nothing changed
     open.gap = src.slice(was.length);
   }
+  /** Opens a clean empty writing room right after source offset `pos` (or at the end of the note). */
+  function openRoomAfter(pos) {
+    if (pos == null || pos >= src.length) return atEnd();
+    close();
+    const was = src;
+    const at = Math.max(0, Math.min(pos, was.length));
+    const tail = was.slice(at);
+    const pad = tail.startsWith('\n\n') ? '\n\n' : tail.startsWith('\n') ? '\n\n\n' : '\n\n\n\n';
+    const nextIdx = blocks.findIndex(b => b.start >= at);
+    const room = h('div');
+    el.insertBefore(room, nextIdx >= 0 ? el.children[nextIdx] : end);
+    say(was.slice(0, at) + pad + tail);
+    const start = at + 2;
+    edit({ start, end: start, kind: 'text' }, 0, room);
+    open.was = was;
+    open.gap = '\n\n';
+  }
   /** Writes for you, so that Ctrl+Z takes it back like anything you typed. */
   function put(box, text, from, to) {
     box.setSelectionRange(from, to);
@@ -522,14 +539,18 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
     } else if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key) && !e.altKey && box.value === open.first) {
       // nothing left to take back here: on to what was done before it
       const back = /z/i.test(e.key) && !e.shiftKey;
-      if (!back || open.steps.left()) return; // you wrote in it and took it out again: that comes back first
+      if (open.steps.left()) return; // you wrote in it and took it out again: that comes back first
+      if (!back && !bare()) return;
+      if (!back && !after.some(x => x.src !== src)) return;
       e.preventDefault();
       e.stopPropagation(); // the page would hear it too, and take back one more
-      const last = open.cell ? null : open.steps.last(), on = last === null ? null : src.slice(0, open.start) + last + src.slice(open.end);
-      if (on !== null) after.push({ src: on, ends: carry(ends, src, on) }); // the field goes, and Ctrl+Y still leads to it
+      if (back) {
+        const last = open.cell ? null : open.steps.last(), on = last === null ? null : src.slice(0, open.start) + last + src.slice(open.end);
+        if (on !== null) after.push({ src: on, ends: carry(ends, src, on) }); // the field goes, and Ctrl+Y still leads to it
+      }
       close();
       el.focus({ preventScroll: true });
-      undo(before, after);
+      undo(...(back ? [before, after] : [after, before]));
     }
   }
   function undo(from, to) {
@@ -815,7 +836,7 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
     hide();
     put(box, shaped(found[i].insert, more), from, to);
     closed = closedAt(box, from);
-    announce(`Linked to ${found[i].label}.`);
+    announce(`Linked to ${found[i].isNew ? found[i].insert : found[i].label}.`);
   }
   /** "]]" typed by habit where the link is closed already: behind a name you have just chosen, or at the end of one you
       mended. It is not written twice. */
@@ -859,7 +880,7 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
     put(box, linked, from, at);
     box.setSelectionRange(...kept);
     if (still) Object.assign(closed, { value: box.value, at: kept[0] });
-    announce(`Linked to ${first.label}.`);
+    announce(`Linked to ${first.isNew ? first.insert : first.label}.`);
   }
   function pick(e) {
     if (open.box.selectionStart !== caret || open.box.selectionEnd !== caret) return hide(); // you went elsewhere
@@ -968,8 +989,31 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
       copy.remove();
       return { box, lines };
     },
-    /** Captures the current editing paragraph before an async upload so text typed meanwhile is never lost or split. */
-    mark() {
+    /** Captures the current editing paragraph (or opens a room at the drop spot) before an async upload so text typed meanwhile is never lost or split. */
+    mark({ mode = 'paste', afterIndex = null } = {}) {
+      let dropRoom = false;
+      let dropRoomPos = null;
+      let dropTarget = null;
+      if (mode === 'drop') {
+        if (!open || bare()) {
+          if (bare()) close();
+          dropRoomPos = typeof afterIndex === 'number' && blocks[afterIndex] ? blocks[afterIndex].end : src.length;
+          openRoomAfter(dropRoomPos);
+          dropRoom = true;
+        } else if (typeof afterIndex === 'number' && blocks[afterIndex]) {
+          const b = blocks[afterIndex];
+          const bStart = moved(b.start), bEnd = moved(b.end);
+          if (bEnd <= open.start || bStart >= open.end) {
+            dropTarget = {
+              idx: afterIndex,
+              fromEnd: Math.max(0, blocks.length - 1 - afterIndex),
+              text: src.slice(bStart, bEnd),
+            };
+          }
+        }
+      } else if (mode === 'paste' && !open) {
+        atEnd();
+      }
       if (!open) return null;
       const box = open.box;
       const val = box.value;
@@ -983,6 +1027,9 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
         box,
         cell: Boolean(open.cell),
         bare: bare(),
+        dropRoom,
+        dropRoomPos,
+        dropTarget,
         at: caret,
         blockText: open.cell ? open.block : val.slice(paraStart, paraEnd),
         blockIdxFromEnd: Math.max(0, blocks.length - 1 - blockIdx),
@@ -1031,6 +1078,24 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
         const idx = Math.max(0, Math.min(blocks.length - 1, blocks.length - 1 - (a.blockIdxFromEnd || 0)));
         return blocks[idx].end;
       };
+      const resolveDropTargetPos = () => {
+        const t = anchor?.dropTarget;
+        const curBlocks = blocksOf(src);
+        if (t?.text && t.text.trim()) {
+          const matches = curBlocks.filter(b => src.slice(b.start, b.end) === t.text && (b.end <= open.start || b.start >= open.end));
+          if (matches.length === 1) return matches[0].end;
+        }
+        if (typeof afterIndex === 'number' && curBlocks[afterIndex]) {
+          const b = curBlocks[afterIndex];
+          if (b.end <= open.start || b.start >= open.end) return b.end;
+        }
+        if (t && curBlocks.length) {
+          const idx = Math.max(0, Math.min(curBlocks.length - 1, curBlocks.length - 1 - t.fromEnd));
+          const b = curBlocks[idx];
+          if (b && (b.end <= open.start || b.start >= open.end)) return b.end;
+        }
+        return null;
+      };
 
       // Quiet late arrival after navigating back to the note: never steal focus, never split a word, never touch the caret.
       if (quiet) {
@@ -1063,8 +1128,116 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
         return;
       }
 
+      // Drop onto the page (no block was open, so a room was opened at the drop spot right away).
+      if (mode === 'drop' && anchor?.dropRoom && open && open.box === anchor.box) {
+        if (bare()) {
+          const atPos = anchor.dropRoomPos;
+          close();
+          const atFrom = atPos == null ? src.length : Math.min(atPos, src.length);
+          remember();
+          const head = src.slice(0, atFrom),
+            tail = src.slice(atFrom),
+            lead = !head ? '' : head.endsWith('\n\n') ? '' : head.endsWith('\n') ? '\n' : '\n\n',
+            trail = !tail ? '' : tail.startsWith('\n\n') ? '' : tail.startsWith('\n') ? '\n' : '\n\n';
+          const picEnd = head.length + lead.length + snippet.length;
+          say(head + lead + snippet + trail + tail);
+          paint();
+          change();
+          openRoomAfter(tail ? picEnd : null);
+          return;
+        }
+        // User already typed a caption during the upload: place the picture cleanly above the open caption field without moving the caret.
+        const beforeBox = src.slice(0, open.start);
+        const fromBox = src.slice(open.start);
+        const trimmed = beforeBox.replace(/\n+$/, '');
+        const newBefore = (trimmed ? trimmed + '\n\n' : '') + snippet + '\n\n';
+        const delta = newBefore.length - beforeBox.length;
+        remember();
+        say(newBefore + fromBox);
+        open.start += delta;
+        open.end += delta;
+        editedAt = open.start;
+        const afterBox = src.slice(open.end).replace(/^\n+/, '');
+        open.was = (trimmed ? trimmed + '\n\n' : '') + snippet + (afterBox ? '\n\n' + afterBox : '');
+        open.gap = '\n\n';
+        paint();
+        change();
+        return;
+      }
+
+      // Dropping onto another paragraph while actively writing in this one: embed after that paragraph without closing or disturbing the open field.
+      if (mode === 'drop' && open && !open.cell && !bare() && typeof afterIndex === 'number') {
+        const pos = resolveDropTargetPos();
+        if (pos != null) {
+          const head = src.slice(0, pos),
+            tail = src.slice(pos),
+            lead = !head ? '' : head.endsWith('\n\n') ? '' : head.endsWith('\n') ? '\n' : '\n\n',
+            trail = !tail ? '' : tail.startsWith('\n\n') ? '' : tail.startsWith('\n') ? '\n' : '\n\n',
+            ins = lead + snippet + trail;
+          remember();
+          say(head + ins + tail);
+          if (pos <= open.start) {
+            open.start += ins.length;
+            open.end += ins.length;
+            editedAt = open.start;
+            if (open.was != null) open.was = head + ins + open.was.slice(pos);
+          } else if (open.was != null) {
+            const diff = open.end - open.start;
+            const wasPos = Math.max(0, Math.min(open.was.length, pos - diff));
+            const wh = open.was.slice(0, wasPos), wt = open.was.slice(wasPos);
+            const wl = !wh ? '' : wh.endsWith('\n\n') ? '' : wh.endsWith('\n') ? '\n' : '\n\n';
+            const wr = !wt ? '' : wt.startsWith('\n\n') ? '' : wt.startsWith('\n') ? '\n' : '\n\n';
+            open.was = wh + wl + snippet + wr + wt;
+          }
+          paint();
+          change();
+          return;
+        }
+      }
+
+      // Dropping onto the open canvas (.ns) while writing in a paragraph: keep typing ready without losing words.
+      if (mode === 'drop' && afterIndex === null && open && !open.cell) {
+        const box = open.box;
+        const stillAtEnd = !anchor?.moved && open.end >= src.length && box.selectionStart === box.value.length && box.selectionEnd === box.value.length;
+        if (bare() || stillAtEnd) {
+          close();
+          remember();
+          const lead = !src ? '' : src.endsWith('\n\n') ? '' : src.endsWith('\n') ? '\n' : '\n\n';
+          say(src + lead + snippet);
+          paint();
+          change();
+          atEnd();
+          return;
+        }
+        const lead = !src ? '' : src.endsWith('\n\n') ? '' : src.endsWith('\n') ? '\n' : '\n\n';
+        remember();
+        say(src + lead + snippet);
+        if (open.was != null) {
+          const wl = !open.was ? '' : open.was.endsWith('\n\n') ? '' : open.was.endsWith('\n') ? '\n' : '\n\n';
+          open.was = open.was + wl + snippet;
+        }
+        paint();
+        change();
+        return;
+      }
+
+      // Dropping a picture onto the paragraph currently being edited: always land after the paragraph, never splitting a word.
+      if (mode === 'drop' && afterIndex === 'open' && open && !open.cell) {
+        const box = open.box;
+        const curStart = box.selectionStart;
+        const curEnd = box.selectionEnd;
+        const at = box.value.length;
+        const atEndOfBox = curStart === at && curEnd === at;
+        const lead = !box.value ? '' : box.value.endsWith('\n\n') ? '' : box.value.endsWith('\n') ? '\n' : '\n\n';
+        const ins = lead + snippet + (atEndOfBox ? '\n\n' : '');
+        const nextStart = atEndOfBox ? at + ins.length : curStart;
+        const nextEnd = atEndOfBox ? at + ins.length : curEnd;
+        applyInBox(box, ins, at, nextStart, nextEnd);
+        return;
+      }
+
       // Same writing field is still open (including empty "Write at the end", empty note, or new note).
-      if (anchor && open && open.box === anchor.box) {
+      if (mode === 'paste' && anchor && open && open.box === anchor.box) {
         const box = open.box;
         const curStart = box.selectionStart;
         const curEnd = box.selectionEnd;
@@ -1133,25 +1306,10 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
         return;
       }
 
-      // Dropping a picture onto the paragraph currently being edited: always land after the paragraph, never splitting a word.
-      if (mode === 'drop' && afterIndex === 'open' && open && !open.cell) {
-        const box = open.box;
-        const curStart = box.selectionStart;
-        const curEnd = box.selectionEnd;
-        const at = box.value.length;
-        const atEndOfBox = curStart === at && curEnd === at;
-        const lead = !box.value ? '' : box.value.endsWith('\n\n') ? '' : box.value.endsWith('\n') ? '\n' : '\n\n';
-        const ins = lead + snippet + (atEndOfBox ? '\n\n' : '');
-        const nextStart = atEndOfBox ? at + ins.length : curStart;
-        const nextEnd = atEndOfBox ? at + ins.length : curEnd;
-        applyInBox(box, ins, at, nextStart, nextEnd);
-        return;
-      }
-
       // Slow upload whose original writing field was already closed (or another block is now open).
       let atFrom, atTo;
       if (anchor) {
-        const pos = resolveClosedAnchorPos(anchor);
+        const pos = anchor.dropRoom && anchor.dropRoomPos != null ? Math.min(anchor.dropRoomPos, src.length) : resolveClosedAnchorPos(anchor);
         if (open && !bare()) {
           const head = src.slice(0, pos), tail = src.slice(pos);
           const lead = !head ? '' : head.endsWith('\n\n') ? '' : head.endsWith('\n') ? '\n' : '\n\n';
@@ -1182,10 +1340,12 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
         tail = src.slice(atTo),
         lead = !head ? '' : head.endsWith('\n\n') ? '' : head.endsWith('\n') ? '\n' : '\n\n',
         trail = !tail ? '' : tail.startsWith('\n\n') ? '' : tail.startsWith('\n') ? '\n' : '\n\n';
+      const picEnd = head.length + lead.length + snippet.length;
       say(head + lead + snippet + trail + tail);
       paint();
       change();
-      el.focus({ preventScroll: true });
+      if (mode === 'drop') openRoomAfter(tail ? picEnd : null);
+      else el.focus({ preventScroll: true });
     },
     /** One step back, or on again. */
     undo(on) {
@@ -1195,6 +1355,8 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
     text: words,
     /** Whether nothing you could go back to stands behind what is there. */
     atFirst: () => !open && !before.some(x => x.src !== src),
+    /** Whether there is a step to redo. */
+    canRedo: () => !open && after.some(x => x.src !== src),
     /** The words you have chosen, as places in the source, or null. */
     picked() {
       if (open) return open.cell || open.box.selectionStart === open.box.selectionEnd ? null : { from: open.start + open.box.selectionStart, to: open.start + open.box.selectionEnd };

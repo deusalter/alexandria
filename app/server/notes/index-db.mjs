@@ -2603,6 +2603,67 @@ export function queryListSearch(
 }
 
 /**
+ * Name-only search for `[[` wikilink completion: matches title, file stem, aliases, and folder only,
+ * never note bodies. An exact name always stands first.
+ */
+export function queryNameMatches(db, rawQuery, { limit = 40 } = {}) {
+  const q = String(rawQuery || '').trim();
+  if (!q) return { total: 0, rows: [] };
+  const qf = fold(q);
+  if (!qf) return { total: 0, rows: [] };
+  const terms = termsOf(q).filter(Boolean);
+  const words = terms.length ? terms : qf.split(/\s+/).filter(Boolean);
+  const cap = Math.max(1, Math.min(200, Number(limit) || 40));
+
+  const all = db.prepare(`
+    SELECT path, folder, name, ext, kind, title, opening, words, mtime_ms, size, has_frontmatter, tags_json, aliases_json, stem_lower
+    FROM files
+    WHERE kind IN ('markdown', 'text')
+  `).all();
+
+  const stemCounts = new Map();
+  for (const r of all) {
+    const k = String(r.stem_lower || '');
+    stemCounts.set(k, (stemCounts.get(k) || 0) + 1);
+  }
+
+  const hits = [];
+  for (const r of all) {
+    const stemName = String(r.name || '').replace(/\.(md|markdown|txt)$/i, '');
+    const title = r.title || stemName;
+    const tf = fold(title);
+    const sf = fold(stemName);
+    const ff = fold(r.folder || '');
+    const pf = ff ? `${ff}/${sf}` : sf;
+    const ptf = ff ? `${ff}/${tf}` : tf;
+    let aliases = [];
+    if (r.aliases_json && r.aliases_json !== '[]') {
+      try { aliases = JSON.parse(r.aliases_json); } catch { aliases = []; }
+    }
+    const afs = Array.isArray(aliases) ? aliases.map(a => fold(String(a || ''))).filter(Boolean) : [];
+
+    let rank = -1;
+    if (tf === qf || sf === qf || pf === qf || ptf === qf) rank = 0;
+    else if (afs.some(a => a === qf)) rank = 1;
+    else if (tf.startsWith(qf) || sf.startsWith(qf) || pf.startsWith(qf) || ptf.startsWith(qf)) rank = 2;
+    else if (afs.some(a => a.startsWith(qf))) rank = 3;
+    else if (tf.includes(qf) || sf.includes(qf) || afs.some(a => a.includes(qf)) || pf.includes(qf) || ptf.includes(qf)) rank = 4;
+    else if (words.length > 1 && words.every(w => tf.includes(w) || sf.includes(w) || afs.some(a => a.includes(w)) || ff.includes(w))) rank = 5;
+    else if (ff && ff.includes(qf)) rank = 6;
+    if (rank < 0) continue;
+
+    hits.push({ r, rank });
+  }
+
+  hits.sort((a, b) => a.rank - b.rank || (b.r.mtime_ms || 0) - (a.r.mtime_ms || 0) || a.r.path.localeCompare(b.r.path));
+  const rows = hits.slice(0, cap).map(({ r }) => ({
+    ...r,
+    shared: (stemCounts.get(String(r.stem_lower || '')) || 0) > 1,
+  }));
+  return { total: hits.length, rows };
+}
+
+/**
  * Full-text search over indexed notes using FTS5 (local fallback & direct notes search).
  */
 export function querySearchNotes(db, rawQuery, { folder = null, tag = null, limit = 50 } = {}) {
