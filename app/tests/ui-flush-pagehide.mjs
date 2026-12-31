@@ -28,6 +28,49 @@ const must = (ok, what) => {
   if (!ok) throw new Error(what);
 };
 
+/** Keeps a reloaded note page open until its surface has mounted, all /api/notes/ requests and store writes have settled,
+    a quiet window has passed with no further note requests, and the folder still holds exactly one file with all expected text. */
+async function settleReloadedNote(page, folderDir, expectedParts, label) {
+  let inflight = 0;
+  let lastActivity = Date.now();
+  const isNoteReq = (r) => r.url().includes('/api/notes/');
+  const onReq = (r) => { if (isNoteReq(r)) { inflight++; lastActivity = Date.now(); } };
+  const onDone = (r) => { if (isNoteReq(r)) { inflight = Math.max(0, inflight - 1); lastActivity = Date.now(); } };
+  page.on('request', onReq);
+  page.on('requestfinished', onDone);
+  page.on('requestfailed', onDone);
+  try {
+    await page.waitForSelector('.sheet-end, .ns-title, .nts', { timeout: 10000 }).catch(() => {});
+    await page.evaluate(() => window.AX?.store?.settled?.()).catch(() => {});
+    await waitForCondition(async () => {
+      const files = (await fs.readdir(folderDir)).filter((f) => f.endsWith('.md'));
+      if (!files.length) return false;
+      const bodies = await Promise.all(files.map((f) => fs.readFile(path.join(folderDir, f), 'utf8')));
+      return expectedParts.every((part) => bodies.some((b) => b.includes(part)));
+    }, `${label}: note saved with full text`, 6000);
+    // Wait until no note requests are in flight, nothing is marked unsent, and 500 ms pass quietly so any late duplicate POST fires while the page is still open.
+    await waitForCondition(async () => {
+      if (inflight > 0) return false;
+      if (Date.now() - lastActivity < 500) return false;
+      const clean = await page.evaluate(() => {
+        const unsent = document.getElementById('unsent');
+        return !unsent || unsent.hidden;
+      }).catch(() => true);
+      return clean;
+    }, `${label}: reloaded note settled`, 6000);
+    const filesAfter = (await fs.readdir(folderDir)).filter((f) => f.endsWith('.md'));
+    must(filesAfter.length === 1, `${label}: expected 1 file after reload settled, got ${filesAfter.length}: ${filesAfter.join(', ')}`);
+    const body = await fs.readFile(path.join(folderDir, filesAfter[0]), 'utf8');
+    for (const part of expectedParts) {
+      must(body.includes(part), `${label}: final file missing "${part}"`);
+    }
+  } finally {
+    page.off('request', onReq);
+    page.off('requestfinished', onDone);
+    page.off('requestfailed', onDone);
+  }
+}
+
 async function openAuthedPage(viewport = { width: 1280, height: 800 }) {
   const ctx = await browser.newContext({ viewport, reducedMotion: 'reduce' });
   await authenticateContext(ctx, srv);
@@ -270,17 +313,9 @@ try {
       await page.keyboard.type(firstLine, { delay: 0 });
       await page.waitForTimeout(delayMs);
       if (extra) await page.keyboard.type(extra, { delay: 0 });
-      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.reload({ waitUntil: 'load' });
+      await settleReloadedNote(page, folderDir, [fullLine], `New note reload (${label})`);
       await ctx.close();
-
-      await waitForCondition(async () => {
-        const files = (await fs.readdir(folderDir)).filter((f) => f.endsWith('.md'));
-        if (files.length !== 1) return false;
-        const body = await fs.readFile(path.join(folderDir, files[0]), 'utf8');
-        return body.includes(fullLine);
-      }, `New note reload (${label}) keeps exactly 1 file with full text`, 5000);
-      const filesAfter = (await fs.readdir(folderDir)).filter((f) => f.endsWith('.md'));
-      must(filesAfter.length === 1, `Expected 1 file for ${label} reload, got ${filesAfter.length}: ${filesAfter.join(', ')}`);
     }
   });
 
@@ -556,18 +591,12 @@ try {
       await page.click('.sheet-end'); // blurs title -> starts rename()
       await moveStarted;
       await page.keyboard.type(' lantern', { delay: 0 });
-      const reloading = page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
+      const reloading = page.reload({ waitUntil: 'load' }).catch(() => {});
       await page.waitForTimeout(120);
       releaseMove?.();
       await reloading;
+      await settleReloadedNote(page, folderDir, ['Harbour watch', 'lantern'], 'In-flight rename reload');
       await ctx.close();
-
-      await waitForCondition(async () => {
-        const files = (await fs.readdir(folderDir)).filter((f) => f.endsWith('.md'));
-        if (files.length !== 1) return false;
-        const body = await fs.readFile(path.join(folderDir, files[0]), 'utf8');
-        return body.includes('Harbour watch') && body.includes('lantern');
-      }, 'Last word kept across reload during in-flight rename', 5000);
     }
 
     // 2. Slowed filing (POST /api/notes/filing) in flight while typing the final word and reloading
@@ -594,18 +623,12 @@ try {
       await page.keyboard.type(' mark', { delay: 0 });
       await filingStarted;
       await page.keyboard.type(' dusk', { delay: 0 });
-      const reloading = page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
+      const reloading = page.reload({ waitUntil: 'load' }).catch(() => {});
       await page.waitForTimeout(120);
       releaseFiling?.();
       await reloading;
+      await settleReloadedNote(page, folderDir, ['Tide table', 'dusk'], 'In-flight filing reload');
       await ctx.close();
-
-      await waitForCondition(async () => {
-        const files = (await fs.readdir(folderDir)).filter((f) => f.endsWith('.md'));
-        if (files.length !== 1) return false;
-        const body = await fs.readFile(path.join(folderDir, files[0]), 'utf8');
-        return body.includes('Tide table') && body.includes('dusk');
-      }, 'Last word kept across reload during in-flight filing', 5000);
     }
 
     // 3. Natural timing: new note in folder, type a few words, wait 1.5s, type one more word, reload within 1s and accept
@@ -622,15 +645,9 @@ try {
       await page.waitForTimeout(1500);
       await page.keyboard.type(' kept', { delay: 0 });
       await page.waitForTimeout(150);
-      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.reload({ waitUntil: 'load' });
+      await settleReloadedNote(page, folderDir, [`Beacon log ${i}`, 'kept'], `Natural 1.5s reload (run ${i + 1})`);
       await ctx.close();
-
-      await waitForCondition(async () => {
-        const files = (await fs.readdir(folderDir)).filter((f) => f.endsWith('.md'));
-        if (files.length !== 1) return false;
-        const body = await fs.readFile(path.join(folderDir, files[0]), 'utf8');
-        return body.includes(`Beacon log ${i}`) && body.includes('kept');
-      }, `Natural 1.5s reload kept final word (run ${i + 1})`, 5000);
     }
   });
 

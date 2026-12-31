@@ -285,7 +285,8 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
 
 let starterCacheDir = null;
 /** Populates `dir` with the ten starter books from scripts/seed.mjs, caching one clean copy per
-    day+starters signature in os.tmpdir() so suites do not re-parse ten EPUBs every time. */
+    day+inputs signature (starter-library, seed.mjs, starters/archive/import code) in os.tmpdir()
+    so suites do not re-parse ten EPUBs every time. */
 export function seedStarterArchive(dir) {
   const appDir = path.join(REPO_ROOT, 'app');
   const runFresh = (target) => {
@@ -294,11 +295,24 @@ export function seedStarterArchive(dir) {
   };
   if (!starterCacheDir) {
     try {
-      const startersDir = path.join(appDir, 'starters');
       const h = crypto.createHash('sha1').update(new Date().toISOString().slice(0, 10));
-      for (const name of fs.readdirSync(startersDir).sort()) {
-        const st = fs.statSync(path.join(startersDir, name));
-        h.update(`${name}:${st.size}:${Math.trunc(st.mtimeMs)};`);
+      const hashPath = (p) => {
+        const st = fs.statSync(p);
+        if (st.isDirectory()) {
+          for (const name of fs.readdirSync(p).sort()) hashPath(path.join(p, name));
+        } else {
+          h.update(`${path.relative(appDir, p)}:${st.size}:${Math.trunc(st.mtimeMs)};`);
+        }
+      };
+      for (const rel of [
+        'starter-library',
+        'scripts/seed.mjs',
+        'server/starters.mjs',
+        'server/archive.mjs',
+        'server/epub.mjs',
+        'server/import',
+      ]) {
+        hashPath(path.join(appDir, rel));
       }
       starterCacheDir = path.join(os.tmpdir(), `alex-starters-${h.digest('hex').slice(0, 12)}`);
     } catch {

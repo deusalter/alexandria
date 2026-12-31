@@ -174,7 +174,8 @@ try {
       const before = await worn(page);
       await page.locator('#places a[href="#graph"]').focus(); await page.evaluate(change);
       await page.waitForFunction((was) => document.documentElement.dataset.light !== was.light || document.documentElement.dataset.theme !== was.theme, before);
-      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      await page.evaluate(() => document.fonts.ready);
+      await page.waitForTimeout(250);
       const on = await page.evaluate(() => document.activeElement.getAttribute('href') || document.activeElement.tagName); ok(on === '#graph', `after ${what} it is on ${on}`);
     }
     // From Search, too, which is closed before the light changes.

@@ -172,12 +172,23 @@ export async function buildAuditArchive({ extraBooks = 0, env } = {}) {
   };
 }
 
-async function settle(page, waitMs = 0) {
+async function settle(page, waitMs = 40) {
   await page.evaluate(async (ms) => {
     await document.fonts.ready;
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     if (ms > 0) {
-      await new Promise((r) => setTimeout(r, ms));
+      await new Promise((done) => {
+        let last = performance.now();
+        const start = last;
+        const limit = Math.max(300, ms * 4);
+        const obs = new MutationObserver(() => { last = performance.now(); });
+        obs.observe(document.body, { subtree: true, childList: true, attributes: true });
+        (function check() {
+          const now = performance.now();
+          if (now - last >= ms || now - start >= limit) { obs.disconnect(); done(); }
+          else setTimeout(check, 20);
+        })();
+      });
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     }
   }, waitMs);
@@ -676,13 +687,13 @@ export async function runThemeAudit(theme) {
       await page.click('#to-search');
       await page.waitForSelector('#finder:not([hidden]) input');
       await page.fill('#finder input', 'Soundings');
-      await page.waitForSelector('#finder .fi-hit', { timeout: 5000 }).catch(() => {});
+      await page.waitForSelector('#finder:not([hidden]) .fi-hit, #finder:not([hidden]) .fi-empty', { timeout: 5000 });
       await settle(page);
       found.push(...await sweepPlace('search'));
       await page.keyboard.press('Escape');
 
       await page.click('#ask');
-      await page.waitForSelector('.dl-dock, section.dlg, .summon.composer', { timeout: 5000 }).catch(() => {});
+      await page.waitForSelector('.dl-dock:not([hidden]), section.dlg:not([hidden]), .summon.composer:not([hidden])', { timeout: 5000 });
       await settle(page);
       found.push(...await sweepPlace('ask'));
       await page.keyboard.press('Escape');
