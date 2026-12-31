@@ -269,7 +269,12 @@ export function makeContents(o) {
     const tr = oldState.update({ ...t, scrollIntoView: false });
     view.dispatch(tr);
     if (was && (one || t.goes)) {
-      const goes = (pos) => t.goes?.(pos) ?? (one && !t.goes && pos >= one.from && pos <= one.to ? st().selection.main.head + pos - one.from : tr.changes.mapPos(pos, pos === section(oldState, indexAt(oldState, pos))?.end ? -1 : 1));   // what comes in at the end of the chapter comes after you
+      const stays = (pos) => {   // what comes in after the last words of the chapter comes after you, also when its footnotes stand below them
+        const s = section(oldState, indexAt(oldState, pos)), last = scenes(oldState, s).at(-1)?.to ?? s?.end;
+        if (last == null || pos < last || oldState.sliceDoc(last, pos).trim()) return tr.changes.mapPos(pos, 1);
+        const words = tr.changes.mapPos(last, -1), now = tr.changes.mapPos(pos, -1); return now - words === pos - last ? now : words;
+      };
+      const goes = (pos) => t.goes?.(pos) ?? (one && !t.goes && pos >= one.from && pos <= one.to ? st().selection.main.head + pos - one.from : stays(pos));
       const spot = (pos) => { const at = Math.min(pos, st().doc.length), s = section(st(), indexAt(st(), at)); return s && { kind: s.kind, n: s.n, at: Math.max(0, at - s.pos) }; };
       const now = at < 0 ? null : goes(at), nextPlace = oldPlacePos < 0 ? null : goes(oldPlacePos);
       if (now != null) { was.sel = EditorSelection.single(Math.min(now, st().doc.length)); was.selRef = spot(now) || was.selRef; }

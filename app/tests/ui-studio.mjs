@@ -4,6 +4,13 @@ import fs from 'node:fs';
 import { equal, ok } from './helpers/studio.mjs';
 import { studioSuite } from './helpers/studio-app.mjs';
 
+// Down the contents to a scene: its row is there once you have come to its chapter.
+const toScene = async (p, scene) => {
+  const chosen = () => p.textContent('.desk-panel:not([hidden]) .pp-row[aria-selected=true] .pp-t'); await p.waitForFunction(() => document.activeElement?.closest('.desk-panel:not([hidden])')); await p.keyboard.press('Home');
+  for (let i = 0, was = ''; i < 60; i++) { const now = await chosen(); if (now.includes(scene)) return; await p.keyboard.press(now === was ? 'Home' : 'ArrowDown'); was = now; await p.waitForTimeout(40); }
+  throw new Error(`${scene} is not in the contents: ${JSON.stringify(await p.evaluate(() => [document.activeElement.className, ...[...document.querySelectorAll('.desk-panel:not([hidden]) .pp-row')].map((x) => x.className + '|' + x.textContent.slice(0, 20))]))}`);
+};
+
 await studioSuite(({ t, check, open, here, words, caret, settle, within, put }) => [
   () => check('undoing all of a new piece leaves its chapter, so that what you type next is kept', async () => {
     const a = await t.archive(null), p = await open(a); await p.fill('.blank-title', 'Ebb'); await p.focus('.blank-title'); await p.keyboard.press('Enter'); await here(p); await p.waitForFunction(() => document.activeElement.closest('.cm-content'));
@@ -92,9 +99,18 @@ await studioSuite(({ t, check, open, here, words, caret, settle, within, put }) 
     for (const [mine, scene, way, want] of [['Scene 1b ends.', 'Scene 1a', 'Alt+PageDown', '01'], ['Scene 2c ends.', 'Scene 2a', 'Alt+PageUp', '02'], ['Scene 1c ends.', 'Scene 1b', 'Alt+ArrowUp', '01']]) {
       const a = await t.archive({ title: 'Scenes', chapters: [{ n: 1, title: 'One', text: said(1, ['a', 'b', 'c']) }, { n: 2, title: 'Two', text: said(2, ['a', 'b', 'c']) }, { n: 3, title: 'Three', text: said(3, ['a']) }] }), p = await open(a, `/${t.MS}/01`);
       await here(p); await put(p, mine); await p.keyboard.press('Alt+c'); await p.waitForSelector('.desk-panel .pp-row.here'); await p.locator('.desk-panel:not([hidden]) .pp-row[aria-selected=true]').waitFor(); await p.keyboard.press('Home');
-      const chosen = () => p.textContent('.desk-panel:not([hidden]) .pp-row[aria-selected=true] .pp-t'); for (let i = 0; i < 12 && !(await chosen()).includes(scene); i++) await p.keyboard.press('ArrowDown'); ok((await chosen()).includes(scene), scene + ' is chosen'); await p.keyboard.press(way);
+      await toScene(p, scene); await p.keyboard.press(way);
       await within(() => a.files()['0' + scene.at(-2)].trim() !== said(scene.at(-2), ['a', 'b', 'c']), 'moved'); await p.keyboard.press('Escape'); await p.waitForSelector('.desk-panel', { state: 'hidden' }); await p.keyboard.type('!');
       await within(() => a.files()[want].includes(mine + '!'), `"${mine}!" when ${scene} went with ${way}: ${await caret(p)}`);
+    }
+  }),
+  () => check('and to the last words of the chapter, above its footnotes, when a scene comes in after them', async () => {
+    for (const [foot, lines] of [['\n\n[^1]: A note at the foot.', 0], ['\n\n\n\n[^1]: A note at the foot.', 1], ['', 0]]) {
+      const a = await t.archive({ title: 'Feet', chapters: [{ n: 1, title: 'One', text: 'Scene 1a.' }, { n: 2, title: 'Two', text: `Scene 2a.${foot && '[^1]'}\n\n***\n\nScene 2b ends.${foot}` }, { n: 3, title: 'Three', text: 'Scene 3a.\n\n***\n\nScene 3b.' }] }), p = await open(a, `/${t.MS}/02`);
+      await here(p); await put(p, 'Scene 2b ends.'); for (let i = 0; i < lines; i++) await p.keyboard.press('ArrowDown'); await p.keyboard.press('Alt+c'); await p.waitForSelector('.desk-panel .pp-row.here'); await p.locator('.desk-panel:not([hidden]) .pp-row[aria-selected=true]').waitFor(); await p.keyboard.press('Home');
+      await toScene(p, 'Scene 3a'); await p.keyboard.press('Alt+ArrowUp');
+      await within(() => a.files()['02'].includes('Scene 3a.'), 'it came'); ok(a.files()['02'].indexOf('Scene 3a.') > a.files()['02'].indexOf('Scene 2b ends.'), 'after the last scene'); await p.keyboard.press('Escape'); await p.waitForSelector('.desk-panel', { state: 'hidden' }); await p.keyboard.type('!');
+      await within(() => a.files()['02'].includes('Scene 2b ends.!'), `"Scene 2b ends.!" with ${JSON.stringify(foot)}, ${lines} lines below: ${await caret(p)} in ${JSON.stringify(a.files()['02'])}`);
     }
   }),
   () => check('the contents stay as they are under your hand while your own words are being saved', async () => {
