@@ -6,6 +6,7 @@
 //   6. Other projects: scaled piles with name & last line, plus New and Bring in.
 import { planningIndex, noteLabel } from './table-notes.js';
 import { enc } from '../js/address.js';
+import { altKey } from '../js/commands.js';
 import { h } from '../js/dom.js';
 import { placeIn } from './laid.js';
 import { planKeeper } from './plan-keeper.js';
@@ -1200,6 +1201,17 @@ export function mountTable(host, route, ctx) {
     if (switcher.handleKey(e)) return;
     if (e.key === 'Escape' && notesLeafOpen) { e.preventDefault(); e.stopImmediatePropagation(); closeNotesLeaf(); return; }
     const target = e.target;
+    const alt = altKey(e);
+    if ((alt === 'o' || alt === 'j' || alt === 'v' || alt === 's') && !notesLeafOpen) {
+      if (!target?.closest?.('#hand, #finder, .dlg, .menu, [role="menu"], input, textarea, select, [contenteditable]') && !document.querySelector('.menu:not([hidden]), [role="menu"]:not([hidden])')) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const which = { o: 'people', j: 'days', v: 'versions', s: 'sources' }[alt];
+        const chCode = nn(stoppedN || draft.chapters?.[0]?.n || 1);
+        ctx.go(`#studio/${msId}/${chCode}?panel=${which}&from=home`);
+        return;
+      }
+    }
     if (target?.closest?.('#head, #hand, #finder, .dlg, input, textarea, select, [contenteditable]')) return;
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && undoStack.length) { e.preventDefault(); e.stopImmediatePropagation(); runUndo(); return; }
     if (e.key === 'Escape') {

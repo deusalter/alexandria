@@ -474,6 +474,7 @@ async function markReady(gid) {
   G.ready = true; host.dataset.state = 'ready'; hand.redraw();
   applyPendingRestore(gid);
   days?.ready();
+  if (G.shown) find?.replay?.();
   keepLook(gid, rec);
 }
 
