@@ -101,7 +101,7 @@ try {
     await page.waitForSelector('.page.bringin .bring-none .primary');
 
     await page.evaluate(() => document.querySelector('.page.bringin').classList.add('reading'));
-    const themes = ['tacet', 'selvedge', 'habitus', 'fairsheet', 'glossa'];
+    const themes = ['mordant', 'proof', 'tacet', 'selvedge', 'habitus', 'fairsheet', 'glossa'];
     for (const id of themes) {
       await page.evaluate(async (themeId) => {
         const { dress } = await import('/ui/js/loader.js');
@@ -115,6 +115,8 @@ try {
         const btn = document.querySelector('.page.bringin .bring-none .primary');
         const cs = getComputedStyle(btn);
         return {
+          bg: cs.backgroundColor,
+          color: cs.color,
           image: cs.backgroundImage,
           repeat: cs.backgroundRepeat,
           size: cs.backgroundSize,
@@ -122,6 +124,7 @@ try {
         };
       });
       ok(style.image.includes('linear-gradient') && !style.image.includes('repeating-linear-gradient'), `${id} keeps linear-gradient progress line: ${JSON.stringify(style)}`);
+      ok(style.image.includes(style.color) && !style.image.includes(style.bg), `${id} progress line on primary uses ink (--on-act), not button fill: ${JSON.stringify(style)}`);
       equal(style.repeat, 'no-repeat', `${id} progress line no-repeat`);
       ok(style.size.includes('2px'), `${id} progress line height 2px: ${style.size}`);
       equal(style.anim, 'bring-run', `${id} progress animation active`);
@@ -140,46 +143,102 @@ try {
     await page.emulateMedia({ forcedColors: 'none' });
   });
 
-  await runner.check('Obsidian canvas Ctrl + mouse wheel zooms smoothly (~1.1x/notch) while trackpad pinch stays responsive', async () => {
+  await runner.check('Ctrl + mouse wheel (~1.13x/notch) and real Chromium touchpad pinch work on canvas, pictures, and graphs', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&nopharos&theme=mordant&light=day#human-memory/n/Board.canvas`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.cv .cv-node[data-node-id="n1"]');
+    const cdp = await page.context().newCDPSession(page);
+    const pinchAt = (x, y, scaleFactor) => cdp.send('Input.synthesizePinchGesture', {
+      x: Math.round(x), y: Math.round(y), scaleFactor, relativeSpeed: 300, gestureSourceType: 'mouse',
+    });
 
-    const getScale = () => page.evaluate(() => {
+    const getCanvasScale = () => page.evaluate(() => {
       const t = document.querySelector('.cv-stage')?.style.transform || '';
       const m = /scale\(([^)]+)\)/.exec(t);
       return m ? parseFloat(m[1]) : NaN;
     });
-    const sendWheel = (opts) => page.evaluate((o) => {
-      const vp = document.querySelector('.cv');
-      const r = vp.getBoundingClientRect();
-      vp.dispatchEvent(new WheelEvent('wheel', {
-        clientX: r.left + r.width / 2,
-        clientY: r.top + r.height / 2,
-        bubbles: true,
-        cancelable: true,
-        ...o,
-      }));
-    }, opts);
+    const vpBox = await page.locator('.cv').boundingBox();
+    const cx = vpBox.x + vpBox.width / 2, cy = vpBox.y + vpBox.height / 2;
 
-    // 1. Discrete Ctrl + mouse wheel notch (deltaY = -100, deltaMode = 0).
-    const s0 = await getScale();
+    // 1. Real Ctrl + mouse wheel notch on canvas: capped to ~1.13x.
+    const s0 = await getCanvasScale();
     ok(Number.isFinite(s0) && s0 > 0, `initial canvas scale: ${s0}`);
-    await sendWheel({ deltaY: -100, deltaMode: 0, ctrlKey: true });
-    const s1 = await getScale();
+    await page.mouse.move(cx, cy);
+    await page.keyboard.down('Control');
+    await page.mouse.wheel(0, -100);
+    await page.keyboard.up('Control');
+    const s1 = await getCanvasScale();
     const rMouse = s1 / s0;
-    ok(rMouse > 1.05 && rMouse < 1.25, `Ctrl + mouse wheel notch should zoom ~1.12x, got ${rMouse.toFixed(3)}x`);
+    ok(rMouse > 1.06 && rMouse < 1.20, `canvas Ctrl + mouse wheel notch should zoom ~1.13x, got ${rMouse.toFixed(3)}x`);
 
-    // 2. Line-mode Ctrl + mouse wheel notch (deltaY = -3, deltaMode = 1).
-    await sendWheel({ deltaY: -3, deltaMode: 1, ctrlKey: true });
-    const s2 = await getScale();
-    const rLine = s2 / s1;
-    ok(rLine > 1.02 && rLine < 1.20, `Ctrl + line-mode wheel notch should zoom ~1.06x, got ${rLine.toFixed(3)}x`);
+    // 2. Real Chromium touchpad pinch out (x2) and pinch in (x0.67) on canvas.
+    await pinchAt(cx, cy, 2);
+    const s2 = await getCanvasScale();
+    const rPinchIn = s2 / s1;
+    ok(rPinchIn > 1.5 && rPinchIn < 2.3, `canvas Chromium pinch x2 should zoom responsively, got ${rPinchIn.toFixed(3)}x`);
 
-    // 3. Trackpad pinch tick (small deltaY = -10, deltaMode = 0, ctrlKey = true).
-    await sendWheel({ deltaY: -10, deltaMode: 0, ctrlKey: true });
-    const s3 = await getScale();
-    const rPinch = s3 / s2;
-    ok(rPinch > 1.06 && rPinch < 1.15, `Trackpad pinch tick should keep responsive ~1.09x rate, got ${rPinch.toFixed(3)}x`);
+    await pinchAt(cx, cy, 0.67);
+    const s3 = await getCanvasScale();
+    const rPinchOut = s3 / s2;
+    ok(rPinchOut > 0.50 && rPinchOut < 0.82, `canvas Chromium pinch x0.67 should zoom out responsively, got ${rPinchOut.toFixed(3)}x`);
+
+    // 3. Pictures (plate.js): Ctrl + mouse wheel notch capped (~1.13x) and Chromium pinch x2 stays responsive.
+    const plateBox = await page.evaluate(async () => {
+      const { makePlate } = await import('/ui/reader/plate.js');
+      const host = document.createElement('div');
+      host.id = 'test-plate-host';
+      host.style.cssText = 'position:fixed;inset:0;z-index:200;';
+      document.body.append(host);
+      const img = document.createElement('img');
+      img.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600"><rect width="800" height="600" fill="#888"/></svg>');
+      img.width = 400; img.height = 300; img.dataset.drawn = '';
+      document.body.append(img);
+      await img.decode().catch(() => {});
+      window.__testPlate = { plate: makePlate({ host, scale: () => 1, onClose: () => {} }), host, img };
+      window.__testPlate.plate.show(img, { said: 'Engraving' });
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const r = host.querySelector('.near-stage').getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    const getPlateScale = () => page.evaluate(() => {
+      const m = /scale\(([^)]+)\)/.exec(document.querySelector('#test-plate-host .near-pic')?.style.transform || '');
+      return m ? parseFloat(m[1]) : NaN;
+    });
+    const p0 = await getPlateScale();
+    await page.mouse.move(plateBox.x, plateBox.y);
+    await page.keyboard.down('Control');
+    await page.mouse.wheel(0, -100);
+    await page.keyboard.up('Control');
+    const p1 = await getPlateScale();
+    const rPlateWheel = p1 / p0;
+    ok(rPlateWheel > 1.06 && rPlateWheel < 1.20, `picture Ctrl + mouse wheel notch should zoom ~1.13x, got ${rPlateWheel.toFixed(3)}x`);
+
+    await pinchAt(plateBox.x, plateBox.y, 2);
+    const p2 = await getPlateScale();
+    const rPlatePinch = p2 / p1;
+    ok(rPlatePinch > 1.5 && rPlatePinch < 2.3, `picture Chromium pinch x2 should zoom responsively, got ${rPlatePinch.toFixed(3)}x`);
+    await page.evaluate(() => { window.__testPlate?.plate.destroy(); window.__testPlate?.host.remove(); window.__testPlate?.img.remove(); delete window.__testPlate; });
+
+    // 4. Graph (Atlas): Ctrl + mouse wheel notch capped (~1.13x) and Chromium pinch x2 stays responsive.
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&nopharos&theme=mordant&light=day#graph`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => Boolean(document.querySelector('#graph-host iframe')?.contentWindow?.graph?.view?.()));
+    const gBox = await page.locator('#graph-host iframe').boundingBox();
+    const gx = gBox.x + gBox.width / 2, gy = gBox.y + gBox.height / 2;
+    const getGraphScale = () => page.evaluate(() => document.querySelector('#graph-host iframe')?.contentWindow?.graph?.view?.()?.k ?? NaN);
+    const g0 = await getGraphScale();
+    await page.mouse.move(gx, gy);
+    await page.keyboard.down('Control');
+    await page.mouse.wheel(0, -100);
+    await page.keyboard.up('Control');
+    const g1 = await getGraphScale();
+    const rGraphWheel = g1 / g0;
+    ok(rGraphWheel > 1.06 && rGraphWheel < 1.20, `graph Ctrl + mouse wheel notch should zoom ~1.13x, got ${rGraphWheel.toFixed(3)}x`);
+
+    await pinchAt(gx, gy, 2);
+    const g2 = await getGraphScale();
+    const rGraphPinch = g2 / g1;
+    ok(rGraphPinch > 1.5 && rGraphPinch < 2.3, `graph Chromium pinch x2 should zoom responsively, got ${rGraphPinch.toFixed(3)}x`);
+
+    await cdp.detach();
   });
 
   await runner.check('zero uncaught page errors', () => equal(errors, [], 'page errors'));

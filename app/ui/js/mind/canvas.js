@@ -1035,12 +1035,10 @@ export async function canvasView(P, n, tools, before = null) {
       if (!e.ctrlKey && Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
       const dy = e.deltaY * ([1, 16, 120][e.deltaMode] || 1);
       if (!dy) return;
-      const step = Math.max(-120, Math.min(120, dy));
-      const wdy = typeof e.wheelDeltaY === 'number' ? e.wheelDeltaY : 0;
-      const hasNotchWdy = wdy !== 0 && wdy * e.deltaY < 0 && Math.abs(wdy) % 120 === 0 && Math.abs(wdy + 3 * e.deltaY) > 3;
-      const mouseCtrlWheel = e.ctrlKey && (e.deltaMode !== 0 || hasNotchWdy || (Number.isInteger(dy) && Math.abs(dy) >= 50));
-      const rate = e.ctrlKey && !mouseCtrlWheel ? 0.009 : 0.00113;
-      zoomAt(Math.exp(Math.max(-0.35, Math.min(0.35, -step * rate))), e.clientX, e.clientY);
+      const dz = e.ctrlKey
+        ? Math.max(-0.12, Math.min(0.12, -dy * 0.009))
+        : Math.max(-0.35, Math.min(0.35, -Math.max(-120, Math.min(120, dy)) * 0.00113));
+      zoomAt(Math.exp(dz), e.clientX, e.clientY);
     },
     { passive: false },
   );
