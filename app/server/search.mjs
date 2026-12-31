@@ -934,7 +934,7 @@ function foundHeadingForHit(idx, workId, textId, blockId, blocks = null, cache =
       break;
     }
   }
-  return best ? { heading: best, frac: frac != null ? frac : best.frac } : null;
+  return best ? { heading: best, frac: frac != null ? frac : (best.textId === textId ? best.frac : null) } : null;
 }
 
 /** One find as it is told. `near`: the paragraph that nearly says it, where it is known. `lacking` is given those whose passage has not all that their chapter has. */
@@ -1076,7 +1076,16 @@ function hydrateHit(row, parsed, chapterMap, idx, near = null, lacking = null, h
       hit.subtitle = disp;
       hit.foundHeading = disp;
       if (resolved.frac != null) hit.frac = resolved.frac;
-      if (resolved.heading.pageLabel) hit.pageLabel = resolved.heading.pageLabel;
+      if (resolved.heading.pageLabel && resolved.heading.textId === row.text_id) hit.pageLabel = resolved.heading.pageLabel;
+    } else if (Array.isArray(chBody?.blocks) && chBody.blocks.length && (hit.blockId || hit.block)) {
+      const bid = hit.blockId || hit.block;
+      let total = 0, before = 0, found = false;
+      for (let i = 0; i < chBody.blocks.length; i++) {
+        const len = Math.max(1, blockPlainText(chBody.blocks[i]).length);
+        if (!found && chBody.blocks[i]?.id === bid) { found = true; before = total; }
+        total += len;
+      }
+      if (found && total > 0) hit.frac = Number((before / total).toFixed(6));
     }
   }
   hit.open = buildOpenRoute(hit);

@@ -178,6 +178,54 @@ fs.writeFileSync(path.join(longDir, '01-chapter.json'), JSON.stringify({
   id: longTid, workId: longId, seq: 1, title: 'Section 1', label: 'Section 1', blocks: longBlocks, footnotes: [],
 }));
 
+// Seed a page-range book (Pages 1-40 with ALPHA & BETA, Pages 41-80 continuing Beta & starting GAMMA, plus Epilogue)
+const rangeId = 'w-range-one';
+const rangeDir = path.join(tmp, 'books', rangeId, 'text');
+fs.mkdirSync(rangeDir, { recursive: true });
+const r1Id = 't-range-one-1', r2Id = 't-range-one-2', r3Id = 't-range-one-3';
+const mkPara = (tid, n, extra = '') => ({
+  id: `${tid}:b${n}`, n, kind: 'p',
+  text: `${extra ? extra + ' ' : ''}[${tid}.${n}] ${SENT[n % SENT.length]} ${SENT[(n + 2) % SENT.length]}`,
+});
+const r1Blocks = [
+  { id: `${r1Id}:b1`, n: 1, kind: 'h', level: 2, text: 'ALPHA' },
+  ...Array.from({ length: 14 }, (_, i) => mkPara(r1Id, i + 2)),
+  { id: `${r1Id}:b16`, n: 16, kind: 'h', level: 2, text: 'BETA' },
+  mkPara(r1Id, 17),
+  mkPara(r1Id, 18),
+];
+const r2Blocks = [
+  mkPara(r2Id, 1),
+  mkPara(r2Id, 2, 'The cobalt astrolabe rested beside the brass compass on the chart table.'),
+  ...Array.from({ length: 10 }, (_, i) => mkPara(r2Id, i + 3)),
+  { id: `${r2Id}:b13`, n: 13, kind: 'h', level: 2, text: 'GAMMA' },
+  ...Array.from({ length: 10 }, (_, i) => mkPara(r2Id, i + 14)),
+];
+const r3Blocks = [
+  { id: `${r3Id}:b1`, n: 1, kind: 'h', level: 1, text: 'Epilogue' },
+  mkPara(r3Id, 2, 'A vermilion sextant hung above the harbour logbook by the south window.'),
+  ...Array.from({ length: 6 }, (_, i) => mkPara(r3Id, i + 3)),
+];
+fs.writeFileSync(path.join(tmp, 'books', rangeId, 'meta.json'), JSON.stringify({
+  id: rangeId, title: 'Soundings by Range', short: 'Soundings by Range',
+  author: 'H. Marlowe', authorSort: 'Marlowe, H.', year: 1902, kind: 'history',
+  status: 'reading', progress: 0, acquired: '2026-01-14', spineColor: '#3B6E5C',
+  chapters: [
+    { id: r1Id, file: '01-pages-1-40.json', title: 'Pages 1-40', seq: 1 },
+    { id: r2Id, file: '02-pages-41-80.json', title: 'Pages 41-80', seq: 2 },
+    { id: r3Id, file: '03-epilogue.json', title: 'Epilogue', seq: 3 },
+  ],
+}, null, 2));
+fs.writeFileSync(path.join(rangeDir, '01-pages-1-40.json'), JSON.stringify({
+  id: r1Id, workId: rangeId, seq: 1, title: 'Pages 1-40', label: 'Pages 1-40', blocks: r1Blocks, footnotes: [],
+}));
+fs.writeFileSync(path.join(rangeDir, '02-pages-41-80.json'), JSON.stringify({
+  id: r2Id, workId: rangeId, seq: 2, title: 'Pages 41-80', label: 'Pages 41-80', blocks: r2Blocks, footnotes: [],
+}));
+fs.writeFileSync(path.join(rangeDir, '03-epilogue.json'), JSON.stringify({
+  id: r3Id, workId: rangeId, seq: 3, title: 'Epilogue', label: 'Epilogue', blocks: r3Blocks, footnotes: [],
+}));
+
 // Seed reading sessions so Your reading shows remaining pages for whichever book was read last.
 const sessionsDir = path.join(tmp, 'reading', 'sessions');
 fs.mkdirSync(sessionsDir, { recursive: true });
@@ -578,6 +626,126 @@ try {
     const newLayoutTotal = await p2.evaluate(() => window.AX.state.page.bookPages.total);
     must(newLayoutTotal > atB90.total, `expected more pages at 1366x800 (${newLayoutTotal}) than 1920x1080 (${atB90.total})`);
     await ctx2.close();
+  });
+
+  // ---- 4. Page-range book: Search (Marked + In books) agrees with Book's page and Reader foot ----
+  await runner.check('page-range book shows the same page in Search as on the book page and Reader foot, cold and after reading', async () => {
+    const postAnn = (body) => fetch(`${srv.baseUrl}/api/annotations`, {
+      method: 'POST',
+      headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }).then((r) => r.json());
+    await postAnn({
+      workId: rangeId, textId: r2Id, target: `${r2Id}:b2`, start: 4, end: 20,
+      quote: 'cobalt astrolabe', note: 'Beta after range break', kind: 'note',
+    });
+    await postAnn({
+      workId: rangeId, textId: r3Id, target: `${r3Id}:b2`, start: 2, end: 19,
+      quote: 'vermilion sextant', note: 'Epilogue trailing text', kind: 'note',
+    });
+
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    page.on('pageerror', (e) => pageErrors.push(e.message));
+
+    const readSearchPages = async (query, chapterWord) => {
+      await page.keyboard.press('Control+k');
+      await page.waitForSelector('#finder .fi-field input', { timeout: 10000 });
+      const inp = page.locator('#finder .fi-field input').first();
+      await inp.fill(query);
+      await waitForCondition(async () => {
+        const rows = await page.evaluate(() => {
+          const out = [];
+          let group = '';
+          for (const el of document.querySelectorAll('#finder .fi-group, #finder .fi-hit')) {
+            if (el.classList.contains('fi-group')) { group = el.textContent.trim(); continue; }
+            out.push({ group, under: el.querySelector('.fi-under')?.textContent?.trim() || '' });
+          }
+          return out;
+        });
+        const hasMarked = rows.some((r) => r.group === 'Marked' && r.under.includes('Soundings by Range') && /p\.\s*\d+/.test(r.under) && r.under.includes(chapterWord));
+        const hasWords = rows.some((r) => r.group === 'In books' && r.under.includes('Soundings by Range') && /p\.\s*\d+/.test(r.under) && r.under.includes(chapterWord));
+        return hasMarked && hasWords;
+      }, `Search results (Marked + In books) for "${query}" with ${chapterWord} page`, 10000);
+      const hits = await page.evaluate(() => {
+        const out = [];
+        let group = '';
+        for (const el of document.querySelectorAll('#finder .fi-group, #finder .fi-hit')) {
+          if (el.classList.contains('fi-group')) { group = el.textContent.trim(); continue; }
+          const under = el.querySelector('.fi-under')?.textContent?.trim() || '';
+          const m = /p\.\s*([\d,]+)/.exec(under);
+          out.push({ group, under, page: m ? Number(m[1].replace(/,/g, '')) : 0 });
+        }
+        return out;
+      });
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('#finder .fi-sheet'), null, { timeout: 5000 }).catch(() => {});
+      return hits;
+    };
+
+    const readBookPageMarkPages = async () => {
+      await page.evaluate((id) => { location.hash = `#library/${id}/details`; }, rangeId);
+      await page.waitForSelector('.bs-tab', { timeout: 10000 });
+      await page.click('.bs-tab:has-text("Marks")');
+      await page.waitForSelector('.bs-item .bs-pg', { timeout: 10000 });
+      await page.waitForTimeout(200);
+      return page.evaluate(() => {
+        const out = {};
+        for (const row of document.querySelectorAll('.bs-item')) {
+          const txt = row.innerText || '';
+          const m = /p\.\s*([\d,]+)/.exec(row.querySelector('.bs-pg')?.textContent || '');
+          const pg = m ? Number(m[1].replace(/,/g, '')) : 0;
+          if (txt.includes('cobalt astrolabe') || txt.includes('Beta after range break')) out.beta = pg;
+          if (txt.includes('vermilion sextant') || txt.includes('Epilogue trailing text')) out.epilogue = pg;
+        }
+        return out;
+      });
+    };
+
+    // Cold (before opening book in Reader): verify Search vs Book page agree for Beta and Epilogue!
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' });
+    await page.waitForSelector(`#book-${rangeId}`, { timeout: 15000 });
+    const coldBetaHits = await readSearchPages('cobalt astrolabe', 'Beta');
+    const coldEpiHits = await readSearchPages('vermilion sextant', 'Epilogue');
+    const coldBook = await readBookPageMarkPages();
+    must(coldBook.beta > 1 && coldBook.epilogue > coldBook.beta, `expected distinct Book page numbers, got ${JSON.stringify(coldBook)}`);
+    for (const h of coldBetaHits.filter((x) => x.under.includes('Soundings by Range') && x.page)) {
+      eq(h.page, coldBook.beta, `cold Search (${h.group}) Beta page disagrees with Book page (${JSON.stringify({ h, coldBook })})`);
+    }
+    for (const h of coldEpiHits.filter((x) => x.under.includes('Soundings by Range') && x.page)) {
+      eq(h.page, coldBook.epilogue, `cold Search (${h.group}) Epilogue page disagrees with Book page (${JSON.stringify({ h, coldBook })})`);
+    }
+
+    // Warm (after opening and counting in Reader): verify Book page, Search (Marked + In books), and Reader foot all agree!
+    await page.evaluate((id) => { location.hash = `#reader/${id}`; }, r1Id);
+    await page.waitForSelector('.book.turned.spread .blk', { timeout: 15000 });
+    await page.waitForFunction(() => window.AX?.state?.page?.bookPages?.complete, null, { timeout: 20000 });
+
+    const footAt = async (tid, bid) => {
+      await page.evaluate(async ({ t, b }) => { await window.AX.state.page.flow.go(t, { block: b, at: 0 }); }, { t: tid, b: bid });
+      await page.waitForFunction((t) => window.AX?.state?.page?.id === t, tid, { timeout: 10000 });
+      await page.waitForTimeout(80);
+      return page.evaluate(() => window.AX.state.page.bookPages.position(window.AX.state.page).page);
+    };
+    const readerBeta = await footAt(r2Id, `${r2Id}:b2`);
+    const readerEpi = await footAt(r3Id, `${r3Id}:b2`);
+    const warmBook = await readBookPageMarkPages();
+    const warmBetaHits = await readSearchPages('cobalt astrolabe', 'Beta');
+    const warmEpiHits = await readSearchPages('vermilion sextant', 'Epilogue');
+
+    eq(warmBook.beta, readerBeta, `warm Book page Beta disagrees with Reader foot (${JSON.stringify({ warmBook, readerBeta })})`);
+    eq(warmBook.epilogue, readerEpi, `warm Book page Epilogue disagrees with Reader foot (${JSON.stringify({ warmBook, readerEpi })})`);
+    const warmBetaMarked = warmBetaHits.find((x) => x.group === 'Marked' && x.under.includes('Soundings by Range'));
+    const warmBetaWords = warmBetaHits.find((x) => x.group === 'In books' && x.under.includes('Soundings by Range'));
+    const warmEpiMarked = warmEpiHits.find((x) => x.group === 'Marked' && x.under.includes('Soundings by Range'));
+    const warmEpiWords = warmEpiHits.find((x) => x.group === 'In books' && x.under.includes('Soundings by Range'));
+    must(warmBetaMarked?.page === readerBeta && warmBetaWords?.page === readerBeta,
+      `warm Search Beta disagrees with Reader/Book page (${JSON.stringify({ readerBeta, warmBook, warmBetaHits })})`);
+    must(warmEpiMarked?.page === readerEpi && warmEpiWords?.page === readerEpi,
+      `warm Search Epilogue disagrees with Reader/Book page (${JSON.stringify({ readerEpi, warmBook, warmEpiHits })})`);
+
+    await ctx.close();
   });
 
   must(pageErrors.length === 0, `page errors: ${pageErrors.join('; ')}`);

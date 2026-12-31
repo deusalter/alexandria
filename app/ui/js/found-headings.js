@@ -267,12 +267,26 @@ export function estimatePageAt(work, place, model = null, onReady = null) {
   if (!work || !place?.textId) return '';
   const make = model ? null : loadBookPageModel(onReady);
   const m = model || (make ? make(work) : null);
-  if (!m) return '';
-  if (place.blockId && typeof m.headingPage === 'function') {
+  if (!m || !m.hasPages) return '';
+  if (place.blockId && !place.block && typeof m.headingPage === 'function') {
     return m.formatPage(m.headingPage(place));
   }
   const ch = m.chapters?.find((c) => c.id === place.textId);
   if (!ch) return '';
+  const bid = place.block || place.blockId || null;
+  if (bid) {
+    const off = Math.max(0, Number(place.start ?? place.at) || 0);
+    const fromBreak = typeof m.breakPageFor === 'function' ? m.breakPageFor(ch.id, bid, off) : 0;
+    if (fromBreak >= 1) return m.formatPage(fromBreak);
+    if (Number.isFinite(place.frac)) {
+      const frac = Math.max(0, Math.min(0.9999, place.frac));
+      return m.formatPage(ch.startPage + Math.min(ch.pages - 1, Math.floor(frac * ch.pages)));
+    }
+    if (typeof m.locateAnnotation === 'function') {
+      const loc = m.locateAnnotation({ textId: ch.id, target: bid, start: off }, 0, 1);
+      if (loc?.page) return m.formatPage(loc.page);
+    }
+  }
   const frac = Number.isFinite(place.frac) ? Math.max(0, Math.min(0.9999, place.frac)) : 0;
   const pg = ch.startPage + Math.min(ch.pages - 1, Math.floor(frac * ch.pages));
   return m.formatPage(pg);
