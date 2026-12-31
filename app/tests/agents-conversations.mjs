@@ -1141,6 +1141,35 @@ async function main() {
           else { await assert.rejects(() => again, (err) => err && err.statusCode === 403, `${scope}: ${question}`); assert.equal(asked, '', `${scope}: ${question}`); }
           for (const ref of [scope].flat()) await setExclusion(deepDir, ref, false);
         }
+
+        // An MCP read recorded immediately before a turn starts does not taint that turn,
+        // while an MCP read made while the turn is running still holds it back once closed.
+        for (let k = 0; k < 5; k++) {
+          await recordOutbound(deepDir, { agent: 'claude', purpose: 'mcp:read_passage', place: 'mcp', items: [{ ref: createdAnn.annotation.id, workId: 'w-sea-log', kind: 'note', title: 'Note', text: `Quote: "${bookLine}"` }] });
+          const clean = await runConversationTurn(deepDir, {
+            agent: 'claude', prompt: quoting, place: 'library',
+            runner: async ({ onDelta }) => { onDelta('Just the harbour.'); },
+          });
+          await setExclusion(deepDir, 'all:notes', true, { label: 'all:notes' });
+          let sent = '';
+          await runConversationTurn(deepDir, { threadId: clean.thread.id, agent: 'codex', prompt: '', blind: true, place: 'library', runner: async ({ prompt, onDelta }) => { sent = prompt; onDelta('Open.'); } });
+          assert.ok(sent.includes(quoting), `prior MCP read before turn ${k} must not hold back question`);
+          await setExclusion(deepDir, 'all:notes', false);
+        }
+        const during = await runConversationTurn(deepDir, {
+          agent: 'claude', prompt: quoting, place: 'library',
+          runner: async ({ onDelta }) => {
+            await recordOutbound(deepDir, { agent: 'claude', purpose: 'mcp:read_passage', place: 'mcp', items: [{ ref: createdAnn.annotation.id, workId: 'w-sea-log', kind: 'note', title: 'Note', text: `Quote: "${bookLine}"` }] });
+            onDelta('Read during the turn.');
+          },
+        });
+        await setExclusion(deepDir, 'all:notes', true, { label: 'all:notes' });
+        await assert.rejects(
+          () => runConversationTurn(deepDir, { threadId: during.thread.id, agent: 'codex', prompt: '', blind: true, place: 'library', runner: async () => {} }),
+          (err) => err && err.statusCode === 403,
+          'MCP read during turn must still hold back blind reuse once closed',
+        );
+        await setExclusion(deepDir, 'all:notes', false);
       } finally {
         await fs.rm(deepDir, { recursive: true, force: true }).catch(() => {});
       }
