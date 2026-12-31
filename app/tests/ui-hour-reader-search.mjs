@@ -278,20 +278,26 @@ try {
       // Restore width and jump to another chapter via Contents (left bar or panel), then leave the book to Graph and return -> .way-back must be GONE!
       await page.setViewportSize({ width: prof.width, height: prof.height });
       await page.waitForTimeout(160);
-      const jumpViaContents = async (idx, label) => {
+      const jumpViaContents = async (titleRe, label) => {
         await moveClick(page, page.locator('.reading-host > .read-foot button:text-is("Contents")'));
         await page.waitForFunction(() => {
-          if (document.querySelector('.page-panel:not([hidden]) .pp-row.chapter')) return true;
+          const p = document.querySelector('.page-panel:not([hidden])');
+          if (p && p.querySelector('.pp-row.chapter')) {
+            const r = p.getBoundingClientRect();
+            return r.left >= -1 && r.width > 100;
+          }
           const h = document.getElementById('head')?.getBoundingClientRect();
           return Boolean(h && h.left >= -1 && document.querySelector('#rail-here .rh-ch'));
         }, null, { timeout: 10000 }).catch(async (e) => {
           throw new Error(`${label}: Contents did not open: ${e.message}`);
         });
         const usePanel = (await page.locator('.page-panel:not([hidden]) .pp-row.chapter').count()) > 0;
-        const row = (usePanel ? page.locator('.page-panel:not([hidden]) .pp-row.chapter') : page.locator('#rail-here .rh-ch')).nth(idx);
+        const row = (usePanel ? page.locator('.page-panel:not([hidden]) .pp-row.chapter') : page.locator('#rail-here .rh-ch')).filter({ hasText: titleRe }).first();
+        await row.scrollIntoViewIfNeeded();
+        await page.waitForTimeout(120);
         await moveClick(page, row);
       };
-      await jumpViaContents(2, 'jump to ch3');
+      await jumpViaContents(/Where I Lived/, 'jump to ch3');
       await page.waitForFunction((ch2) => window.AX?.state?.page?.id && window.AX.state.page.id !== ch2, CH2, { timeout: 10000 }).catch(async (e) => {
         throw new Error(`jump to ch3 did not change chapter (at ${await page.evaluate(() => window.AX?.state?.page?.id)}): ${e.message}`);
       });
@@ -304,7 +310,7 @@ try {
       assert.equal(await page.locator('.reading-host > .read-foot .way-back').count(), 0, 'leaving the book after a jump must clear .way-back');
 
       // Jump via Contents again and read on for several pages -> .way-back must disappear!
-      await jumpViaContents(1, 'jump back to ch2');
+      await jumpViaContents(/^Economy$|\bEconomy\b/, 'jump back to ch2');
       await page.waitForFunction((ch2) => window.AX?.state?.page?.id === ch2, CH2, { timeout: 10000 }).catch(async (e) => {
         throw new Error(`jump back to ch2 did not land on ${CH2} (at ${await page.evaluate(() => window.AX?.state?.page?.id)}): ${e.message}`);
       });

@@ -41,7 +41,8 @@ export function noteLeaf(flow) {
   function show(page, it, ref, toggle = false, { allowUnder = false } = {}) {
     const { geo } = flow();
     if (!geo.narrow || !ref) return false;
-    if (it.el.classList.contains('under') && (!allowUnder || geo.fullBook)) return false;
+    if (!geo.fullBook && !allowUnder) return false;
+    if (geo.fullBook && it.el.classList.contains('under')) return false;
     if (current === it) {
       if (toggle) it.leaf.close();
       return true;
