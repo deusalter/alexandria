@@ -148,7 +148,7 @@ try {
     await page.waitForSelector('.cv .cv-node[data-node-id="n1"]');
     const cdp = await page.context().newCDPSession(page);
     const pinchAt = (x, y, scaleFactor) => cdp.send('Input.synthesizePinchGesture', {
-      x: Math.round(x), y: Math.round(y), scaleFactor, relativeSpeed: 300, gestureSourceType: 'mouse',
+      x: Math.round(x), y: Math.round(y), scaleFactor, relativeSpeed: 150, gestureSourceType: 'mouse',
     });
 
     const getCanvasScale = () => page.evaluate(() => {
@@ -221,6 +221,10 @@ try {
     // 4. Graph (Atlas): Ctrl + mouse wheel notch capped (~1.13x) and Chromium pinch x2 stays responsive.
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&nopharos&theme=mordant&light=day#graph`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => Boolean(document.querySelector('#graph-host iframe')?.contentWindow?.graph?.view?.()));
+    await page.evaluate(() => new Promise((done) => {
+      const win = document.querySelector('#graph-host iframe').contentWindow;
+      win.requestAnimationFrame(() => win.requestAnimationFrame(done));
+    }));
     const gBox = await page.locator('#graph-host iframe').boundingBox();
     const gx = gBox.x + gBox.width / 2, gy = gBox.y + gBox.height / 2;
     const getGraphScale = () => page.evaluate(() => document.querySelector('#graph-host iframe')?.contentWindow?.graph?.view?.()?.k ?? NaN);
@@ -231,12 +235,12 @@ try {
     await page.keyboard.up('Control');
     const g1 = await getGraphScale();
     const rGraphWheel = g1 / g0;
-    ok(rGraphWheel > 1.06 && rGraphWheel < 1.20, `graph Ctrl + mouse wheel notch should zoom ~1.13x, got ${rGraphWheel.toFixed(3)}x`);
+    ok(rGraphWheel > 1.06 && rGraphWheel < 1.20, `graph Ctrl + mouse wheel notch should zoom ~1.13x, got ${rGraphWheel.toFixed(3)}x (g0=${g0}, g1=${g1})`);
 
     await pinchAt(gx, gy, 2);
     const g2 = await getGraphScale();
     const rGraphPinch = g2 / g1;
-    ok(rGraphPinch > 1.5 && rGraphPinch < 2.3, `graph Chromium pinch x2 should zoom responsively, got ${rGraphPinch.toFixed(3)}x`);
+    ok(rGraphPinch > 1.5 && rGraphPinch < 2.3, `graph Chromium pinch x2 should zoom responsively, got ${rGraphPinch.toFixed(3)}x (g1=${g1}, g2=${g2})`);
 
     await cdp.detach();
   });
