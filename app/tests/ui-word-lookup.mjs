@@ -506,9 +506,9 @@ try {
     await lookUp(p, 't-old-1:1', 'o’er');
     ok((await p.locator(`${leaf} .lw-head`).textContent()).toLowerCase().includes('over'), 'o’er leads straight to Over');
     ok(/above|higher/i.test(await p.locator(`${leaf} .lw-text`).first().textContent()), 'Over definition shown directly');
-    // Any word inside a meaning can be pressed to look it up in turn, and Back returns.
-    const innerWord = p.locator(`${leaf} .lw-w`, { hasText: /^higher$/i }).first();
-    equal(await innerWord.count(), 1, 'word inside meaning is clickable');
+    // Any word inside a meaning can be followed by pointer or keyboard (Tab + Enter), and Backspace returns.
+    const innerWord = p.locator(`${leaf} button.lw-w`, { hasText: /^higher$/i }).first();
+    equal(await innerWord.count(), 1, 'word inside meaning is a focusable button');
     await innerWord.click();
     await p.waitForFunction(() => document.querySelector('.word-leaf .lw-head')?.textContent?.toLowerCase().includes('high'));
     const back = p.locator(`${leaf} .lw-back`);
@@ -516,6 +516,29 @@ try {
     await back.click();
     await p.waitForFunction(() => document.querySelector('.word-leaf .lw-head')?.textContent?.toLowerCase().includes('over'));
     await p.keyboard.press('Escape');
+
+    // Keyboard-only: Tab reaches a word inside a meaning card, Enter looks it up, Backspace returns, Escape closes back to the page.
+    await lookUp(p, 't-old-1:1', 'spleen');
+    let reached = '';
+    for (let i = 0; i < 20; i++) {
+      await p.keyboard.press('Tab');
+      const cur = await p.evaluate(() => {
+        const a = document.activeElement;
+        return a?.matches?.('.word-leaf button.lw-w') ? a.textContent.trim() : '';
+      });
+      if (/^resentful$/i.test(cur)) { reached = cur; break; }
+    }
+    ok(/^resentful$/i.test(reached), 'Tab reached "resentful" inside the meaning: ' + reached);
+    await p.keyboard.press('Enter');
+    await p.waitForFunction(() => document.querySelector('.word-leaf .lw-head')?.textContent?.toLowerCase().includes('resentful'));
+    ok(await p.evaluate(() => !!document.activeElement?.closest('.word-leaf')), 'focus stays inside the word leaf after following by keyboard');
+    ok((await p.locator(`${leaf} .lw-back`).textContent()).includes('spleen'), 'back button names spleen');
+    await p.keyboard.press('Backspace');
+    await p.waitForFunction(() => document.querySelector('.word-leaf .lw-head')?.textContent?.toLowerCase().includes('spleen'));
+    ok(await p.evaluate(() => !!document.activeElement?.closest('.word-leaf')), 'focus stays inside the word leaf after Backspace');
+    await p.keyboard.press('Escape');
+    equal(await p.locator(leaf).count(), 0, 'Escape closes word leaf after keyboard navigation');
+    ok(await p.evaluate(() => !!document.activeElement?.closest('.column')), 'Escape returns focus to the page');
 
     // Old main meanings ("without let or hindrance") put the old sense first and mark it plainly as old.
     await lookUp(p, 't-old-1:1', 'let');

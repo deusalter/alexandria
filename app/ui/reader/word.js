@@ -22,7 +22,7 @@ export const shortSource = (src) => {
   return src;
 };
 
-/** Wraps plain alphabetic words inside a meaning in quiet clickable spans so any word can be looked up in turn. */
+/** Wraps plain alphabetic words inside a meaning in quiet focusable inline buttons so any word can be followed by pointer or keyboard. */
 function wrapWords(text) {
   if (!text) return [];
   const out = [];
@@ -30,7 +30,7 @@ function wrapWords(text) {
   let at = 0;
   for (const m of String(text).matchAll(re)) {
     if (m.index > at) out.push(text.slice(at, m.index));
-    out.push(h('span', { class: 'lw-w', 'data-w': m[0] }, m[0]));
+    out.push(h('button', { type: 'button', class: 'lw-w', 'data-w': m[0] }, m[0]));
     at = m.index + m[0].length;
   }
   if (at < text.length) out.push(text.slice(at));
@@ -108,24 +108,27 @@ function texts(entry, onRef = null) {
 /** First IPA string on the entry's selected primary part-of-speech group, if any. */
 const ipaOf = (entry) => entry?.groups?.[0]?.ipa?.[0]?.value || '';
 
+const capWord = (w) => (w ? w[0].toUpperCase() + w.slice(1) : w);
+
 /** Head element for one entry: optional "form → ", word, IPA, and unambiguous plain pronunciation. */
 function headOf(entry, fallbackWord = '') {
   if (!entry) return h('h3', { class: 'lw-head' }, fallbackWord);
   const said = ipaOf(entry);
   const plain = entry.plain || '';
+  const word = entry.contraction ? capWord(entry.word) : entry.word;
   return h('h3', { class: 'lw-head' },
     entry.form && !entry.contraction && entry.form.toLowerCase() !== entry.word.toLowerCase() ? h('span', { class: 'lw-of' }, entry.form + ' → ') : null,
-    entry.word,
+    word,
     said ? h('span', { class: 'lw-ipa' }, ' /' + said + '/') : null,
     plain ? h('span', { class: 'lw-plain' }, ' · ' + plain) : null);
 }
 
-/** First entry for each distinct headword (case-insensitive), keeping the dictionary's order. */
+/** First entry for each distinct headword (case- and diacritic-insensitive), keeping the dictionary's order. */
 function distinctParts(entries, limit = 3) {
   const seen = new Set();
   const out = [];
   for (const e of entries) {
-    const k = e.word.toLowerCase();
+    const k = e.word.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     if (seen.has(k)) continue;
     seen.add(k);
     out.push(e);
@@ -284,7 +287,7 @@ export function makeWord(o) {
     if (!first) return [...(leaf?.bodyEl.querySelectorAll('.lw-none, .lw-how') || [])].map((x) => x.textContent).join(' ');
     if (first.contraction) {
       const parts = distinctParts(answer.entries, 3);
-      if (parts.length > 1) return `${chosen || current || first.form}: ${parts.map((e) => e.word).join(', ')}.${meanings.length > parts.length ? ` ${meanings.length} meanings.` : ''}`;
+      if (parts.length > 1) return `${chosen || current || first.form}: ${parts.map((e) => capWord(e.word)).join(', ')}.${meanings.length > parts.length ? ` ${meanings.length} meanings.` : ''}`;
     }
     const what = first.groups ? `${first.groups[0].pos}, ${first.groups[0].senses[0].definition}` : (first.brief || leaf?.bodyEl.querySelector('.lw-text')?.textContent);
     const short = what?.length > 160 ? what.slice(0, 160).replace(/\s+\S*$/, '') + ' …' : String(what || '').replace(/\.$/, '') + '.';
@@ -399,7 +402,12 @@ export function makeWord(o) {
     list.scrollTop = held;
     leaf.place();
     if (focusAll) list.querySelectorAll(':scope > .pp-row')[5]?.focus({ preventScroll: true });
-    else if (announceNow) announce(told(answer));
+    else if (announceNow) {
+      if (leaf.el.isConnected && (!document.activeElement || document.activeElement === document.body)) {
+        leaf.bodyEl.focus({ preventScroll: true });
+      }
+      announce(told(answer));
+    }
   }
 
   function toggleExpand(yes) {
@@ -561,12 +569,15 @@ export function makeWord(o) {
     leaf.bodyEl.setAttribute('role', 'group');
     leaf.bodyEl.setAttribute('aria-label', 'Meanings');
     leaf.bodyEl.addEventListener('click', (e) => {
-      if (e.target.closest?.('button, a')) return;
-      if (getSelection()?.toString().trim()) return;
       const wEl = e.target.closest?.('.lw-w');
-      if (!wEl) return;
-      const target = cleanWord(wEl.dataset.w || wEl.textContent || '');
-      if (target && target.length >= 2 && target.toLowerCase() !== current) followRef(target);
+      if (wEl) {
+        const sel = getSelection();
+        if (e.detail && sel?.toString().trim() && leaf.bodyEl.contains(sel.anchorNode)) return;
+        const target = cleanWord(wEl.dataset.w || wEl.textContent || '');
+        if (target && target.length >= 2 && target.toLowerCase() !== current) followRef(target);
+        return;
+      }
+      if (e.target.closest?.('button, a')) return;
     });
 
     if (cleaned) ask(cleaned);
