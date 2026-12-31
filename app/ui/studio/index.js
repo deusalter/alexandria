@@ -1,7 +1,7 @@
 import { chosenFace, family, resolveFace } from '../js/typefaces.js';
 // The Studio: one manuscript, open where you left it. mount(host, route, ctx) puts it in a place and returns
 // { ready, destroy, focus, show(route) }. Everything it needs from the app comes in ctx; it knows no theme and no server.
-import { StateEffect, StateField, Transaction } from '../vendor/codemirror/state.js';
+import { EditorSelection, StateEffect, StateField, Transaction } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, WidgetType } from '../vendor/codemirror/view.js';
 import { redo, undo } from '../vendor/codemirror/commands.js';
 import { fitLow } from '../js/scale.js';
@@ -458,7 +458,7 @@ export function mount(host, route, ctx) {
     return s.end;
   }
   function go(pos, { focus = true, to = pos, markTo = null, y, jumpFrom = null, immediate = false } = {}) {
-    coverTop = null;
+    coverSpot = null; cancelAnimationFrame(restoreFrame); restoreFrame = 0;
     pos = Math.min(pos, st().doc.length); const s = section(st(), indexAt(st(), pos)), opening = s && pos <= s.body, props = s && pos === s.body && to === pos && markTo == null ? propsEnd(st(), s) : 0; if (props) pos = to = wordsFrom(props, s);   // to the words below the properties and the name, which stay folded
     const a = { pos: opening ? s.pos : pos, how: { y: 'start', yMargin: y ?? (opening ? air(s) : geo.H * .3) } };
     const effects = [EditorView.scrollIntoView(a.pos, a.how)];
@@ -476,8 +476,60 @@ export function mount(host, route, ctx) {
   }
   // Coming to the writing with Tab, the caret is where you see it.
   function sight() { if (dead || !shown()) return; const pos = st().selection.main.head, r = view.coordsAtPos(pos), box = page.getBoundingClientRect(); if (r && r.top >= box.top && r.bottom <= box.bottom) return; const a = { pos, how: { y: 'start', yMargin: geo.H * .42 } }; view.dispatch({ effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); }
-  let kept = null; const spot = () => (kept = { sel: st().selection, top: view.scrollDOM.scrollTop });   // it follows what changes meanwhile
-  function back(p) { if (p.top == null) return go(p.sel.main.head, { focus: false, y: geo.H * .42 }); /* it has gone elsewhere */ view.dispatch({ selection: p.sel }); view.scrollDOM.scrollTop = p.top; }
+  let restoreFrame = 0;
+  function wordPlace() {
+    const { from, off } = stood(), s = section(st(), indexAt(st(), from));
+    return s ? { kind: s.kind, n: s.n, at: Math.max(0, from - s.pos), off } : null;
+  }
+  function mapWordPlace(p, u) {
+    if (!p || !u.docChanged || u.transactions.some((t) => t.annotation(structural))) return p;
+    const oldS = sectionOf(u.startState, p.kind, p.n), newS = sectionOf(u.state, p.kind, p.n);
+    if (!oldS || !newS) return p;
+    const mapped = u.changes.mapPos(Math.min(oldS.end, oldS.pos + p.at), 1);
+    return { ...p, at: Math.max(0, Math.min(newS.end - newS.pos, mapped - newS.pos)) };
+  }
+  function restoreWordPlace(place) {
+    if (!place || !view) return;
+    const s = sectionOf(st(), place.kind, place.n);
+    if (!s) return;
+    const pos = Math.min(s.end, s.pos + place.at);
+    cancelAnimationFrame(aiming); aimed = null;
+    cancelAnimationFrame(restoreFrame); restoreFrame = 0;
+    const setTop = () => {
+      if (dead || !view || !shown()) return;
+      const cur = sectionOf(st(), place.kind, place.n);
+      if (!cur) return;
+      const p = Math.min(cur.end, cur.pos + place.at);
+      view.coordsAtPos(p);
+      const target = view.lineBlockAt(p).top + inset() + place.off * geo.line;
+      if (Math.abs(target - view.scrollDOM.scrollTop) >= 1) view.scrollDOM.scrollTop = target;
+      anchored = { top: view.scrollDOM.scrollTop, from: p, off: place.off };
+    };
+    view.requestMeasure();
+    if (pos < view.viewport.from || pos > view.viewport.to) {
+      view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'start', yMargin: 0 }) });
+    }
+    setTop();
+    restoreFrame = requestAnimationFrame(() => { restoreFrame = 0; setTop(); });
+  }
+  let kept = null;
+  const spot = () => {
+    const head = st().selection.main.head, s = section(st(), indexAt(st(), head));
+    return (kept = { sel: st().selection, selRef: s ? { kind: s.kind, n: s.n, at: Math.max(0, head - s.pos) } : null, place: wordPlace() });
+  };
+  function back(p) {
+    let sel = p.sel;
+    if (p.selRef) {
+      const s = sectionOf(st(), p.selRef.kind, p.selRef.n);
+      if (s && sel.main.empty) sel = EditorSelection.single(Math.min(s.end, s.pos + p.selRef.at));
+    }
+    if (p.place && sectionOf(st(), p.place.kind, p.place.n)) {
+      view.dispatch({ selection: sel });
+      restoreWordPlace(p.place);
+      return;
+    }
+    go(sel.main.head, { focus: false, y: geo.H * .42 });
+  }
   function hold() { const r = view.coordsAtPos(st().selection.main.head); if (r) view.scrollDOM.scrollTop += r.top - page.getBoundingClientRect().top - geo.H * .42; }
 
   // ---- what stays while you write ----
@@ -582,17 +634,17 @@ export function mount(host, route, ctx) {
     at.setSelectionRange(end + queued.length, end + queued.length);
     at.dispatchEvent(new Event('input', { bubbles: true }));
   }
-  let coverTop = null, switchingCover = false;
+  let coverSpot = null, switchingCover = false;
   const COVER_NAV_KEYS = new Set(['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End']);
-  const onCoverWheel = (e) => { if (coverTop != null && view?.scrollDOM.contains(e.target)) coverTop = null; };
-  const onCoverTouch = (e) => { if (coverTop != null && view?.scrollDOM.contains(e.target)) coverTop = null; };
-  const onCoverPointer = (e) => { if (coverTop != null && view && (e.target === view.scrollDOM || e.target === page)) coverTop = null; };
+  const onCoverWheel = (e) => { if (coverSpot != null && view?.scrollDOM.contains(e.target)) coverSpot = null; };
+  const onCoverTouch = (e) => { if (coverSpot != null && view?.scrollDOM.contains(e.target)) coverSpot = null; };
+  const onCoverPointer = (e) => { if (coverSpot != null && view && (e.target === view.scrollDOM || e.target === page)) coverSpot = null; };
   const onCoverKey = (e) => {
-    if (coverTop == null || !view || !COVER_NAV_KEYS.has(e.key)) return;
+    if (coverSpot == null || !view || !COVER_NAV_KEYS.has(e.key)) return;
     if (e.target?.closest?.('input, textarea')) return;
     const inPanel = e.target?.closest?.('.desk-panel, .people-page, .desk-days');
     if (inPanel && !(e.ctrlKey || e.metaKey)) return;
-    coverTop = null;
+    coverSpot = null;
   };
   document.addEventListener('wheel', onCoverWheel, { capture: true, passive: true });
   document.addEventListener('touchstart', onCoverTouch, { capture: true, passive: true });
@@ -603,7 +655,7 @@ export function mount(host, route, ctx) {
   function toggle(what, by, more) {
     if (!view) return; asked = null; pendingKeys = [];
     const isCover = what === 'people' || what === 'versions' || what === 'days';
-    if (isCover && coverTop == null && !people?.open && !versions?.open && !days?.open) coverTop = view.scrollDOM.scrollTop;
+    if (isCover && coverSpot == null && !people?.open && !versions?.open && !days?.open) coverSpot = wordPlace();
     if (later[what] && !{ people, versions, days }[what]) {
       if (view.hasFocus) view.contentDOM.blur();
       else if (document.activeElement && page.contains(document.activeElement)) document.activeElement.blur();
@@ -615,7 +667,7 @@ export function mount(host, route, ctx) {
         flushPending(queued);
       }, () => {
         if (!still(mine)) return;
-        asked = null; pendingKeys = []; coverTop = null;
+        asked = null; pendingKeys = []; coverSpot = null;
         say((buttons[what]?.textContent || (what[0].toUpperCase() + what.slice(1))) + ' could not be opened.');
         if (document.activeElement === document.body) view.focus();
       });
@@ -851,7 +903,12 @@ export function mount(host, route, ctx) {
   function update(u) {
     selection?.update(u);
     if (u.docChanged) beside?.follow(u);
-    if (kept && u.docChanged) kept.sel = kept.sel.map(u.changes);
+    if (kept && u.docChanged) {
+      kept.sel = kept.sel.map(u.changes);
+      kept.place = mapWordPlace(kept.place, u);
+      if (kept.selRef) kept.selRef = mapWordPlace(kept.selRef, u);
+    }
+    if (coverSpot && u.docChanged) coverSpot = mapWordPlace(coverSpot, u);
     keepUp(u);
     if ((asked || days?.open || versions?.covers) && u.transactions.some(seen)) uncover();
     if (u.docChanged && draft && chapterless()) queueMicrotask(aChapter); // an undo history kept from before it was so
@@ -961,15 +1018,10 @@ export function mount(host, route, ctx) {
     const out = (what) => (from, opts) => {
       press(buttons[what], false);
       const isCover = what === 'people' || what === 'versions' || what === 'days';
-      const keepTop = isCover && !switchingCover && !people?.open && !versions?.open && !days?.open ? coverTop : null;
-      if (keepTop != null) coverTop = null;
+      const keepSpot = isCover && !switchingCover && !people?.open && !versions?.open && !days?.open ? coverSpot : null;
+      if (keepSpot != null) coverSpot = null;
       if (opts?.focus !== false) refocus(from);
-      if (keepTop != null && view) {
-        cancelAnimationFrame(aiming); aimed = null;
-        if (Math.abs(view.scrollDOM.scrollTop - keepTop) >= 1) view.scrollDOM.scrollTop = keepTop;
-        anchored = null;
-        anchored = { ...stood(), top: view.scrollDOM.scrollTop };
-      }
+      if (keepSpot && view) restoreWordPlace(keepSpot);
     };
     later = {
       people: fetched(() => Promise.all([import('./people.js'), looks('people', 'aloud'), ctx.coming?.('strand')?.catch(() => { /* then the plain one */ })]), ([m]) => { people = m.makePeople({ ...room, newNote: beside && ((called, cast) => { shut(null); wake(); noteAside('beside'); besides(() => beside.bring({ called, cast })); press(buttons.beside, true); store.set('beside.' + ms.id, true); }), api: ctx.api, id: ms.id, store, scale: () => geo.scale, slot: ctx.slot || ((_name, el, c, plain) => plain(el, c)), coming: ctx.coming, agents: ctx.agents, open: () => { if (!people.open) toggle('people'); }, onClose: out('people') }); }),
@@ -1122,6 +1174,6 @@ export function mount(host, route, ctx) {
       return true;
     },
     leave() { if (view) contents?.commit(); if (view && telling && !dead && now()) keepPlace(now()); }, again() { if (!view) return; if (!store.get('studio.selectionBar', true)) selection?.hide(); setFace(); desk?.pictures.back(); aloud?.draw(); contents?.commit(true); beside?.resize(); dress(anchored); beside?.again(); sides.remarks(); arranged(); desk?.asked?.again(); exportPress?.redraw?.(); ctx.only?.(!!only); }, retune() { setFace(); if (view) dress(); }, focus() { view ? view.focus() : page.focus?.(); }, save: () => { if (!draft || !view) return null; contents?.commit(); const more = desk?.pictures.still(); const draftSave = more ? draft.last().then(() => more).then(() => draft.last()) : draft.last(); return plans ? Promise.all([draftSave, plans.settle()]).then(([a, b]) => Boolean(a) && Boolean(b)) : draftSave; },
-    destroy() { if (view) contents?.commit(); plans?.destroy(); closeExport(true); removeEventListener('pagehide', going, true); removeEventListener('alexandria:closing', closing); dead = true; const closed = draft?.close(), late = desk?.pictures.leave(closed), left = late ? Promise.all([closed, late]).then(([ok]) => ok) : closed; cancelAnimationFrame(aiming); cancelAnimationFrame(drawing); cancelAnimationFrame(dressFrame); cancelAnimationFrame(resizeFrame); aloud?.destroy(); clearTimeout(resting); clearTimeout(typing); clearTimeout(telling); clearTimeout(asking); clearTimeout(sayTimer); document.removeEventListener('pointermove', onMove); document.removeEventListener('mousedown', onDown, true); document.removeEventListener('click', onTap, true); document.removeEventListener('wheel', onCoverWheel, true); document.removeEventListener('touchstart', onCoverTouch, true); document.removeEventListener('touchmove', onCoverTouch, true); document.removeEventListener('pointerdown', onCoverPointer, true); document.removeEventListener('mousedown', onCoverPointer, true); document.removeEventListener('keydown', onCoverKey, true); view?.scrollDOM?.removeEventListener('scroll', onScroll); clearTimeout(waking); document.removeEventListener('keydown', onKey, true); document.fonts.removeEventListener('loadingdone', faces); ro.disconnect(); full.disconnect(); wider.disconnect(); beside?.destroy(); contents?.destroy(); people?.destroy(); find?.destroy(); versions?.destroy(); days?.destroy(); selection?.destroy(); desk?.destroy(); line.destroy(); sides?.destroy(); ed?.destroy(); ctx.quiet?.(false); ctx.only?.(false); root.remove(); return left; },
+    destroy() { if (view) contents?.commit(); plans?.destroy(); closeExport(true); removeEventListener('pagehide', going, true); removeEventListener('alexandria:closing', closing); dead = true; const closed = draft?.close(), late = desk?.pictures.leave(closed), left = late ? Promise.all([closed, late]).then(([ok]) => ok) : closed; cancelAnimationFrame(aiming); cancelAnimationFrame(drawing); cancelAnimationFrame(dressFrame); cancelAnimationFrame(resizeFrame); cancelAnimationFrame(restoreFrame); aloud?.destroy(); clearTimeout(resting); clearTimeout(typing); clearTimeout(telling); clearTimeout(asking); clearTimeout(sayTimer); document.removeEventListener('pointermove', onMove); document.removeEventListener('mousedown', onDown, true); document.removeEventListener('click', onTap, true); document.removeEventListener('wheel', onCoverWheel, true); document.removeEventListener('touchstart', onCoverTouch, true); document.removeEventListener('touchmove', onCoverTouch, true); document.removeEventListener('pointerdown', onCoverPointer, true); document.removeEventListener('mousedown', onCoverPointer, true); document.removeEventListener('keydown', onCoverKey, true); view?.scrollDOM?.removeEventListener('scroll', onScroll); clearTimeout(waking); document.removeEventListener('keydown', onKey, true); document.fonts.removeEventListener('loadingdone', faces); ro.disconnect(); full.disconnect(); wider.disconnect(); beside?.destroy(); contents?.destroy(); people?.destroy(); find?.destroy(); versions?.destroy(); days?.destroy(); selection?.destroy(); desk?.destroy(); line.destroy(); sides?.destroy(); ed?.destroy(); ctx.quiet?.(false); ctx.only?.(false); root.remove(); return left; },
   };
 }
