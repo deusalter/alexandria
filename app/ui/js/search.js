@@ -404,8 +404,9 @@ function askFor(words) {
   asking = setTimeout(async () => {
     const ctrl = new AbortController();
     inflight = ctrl;
-    let got = sofar = { typed: words, chapters: [], notes: [], plans: [], words: [], total: 0 }, left = 3; const many = stood?.words === words ? Math.max(FIRST_PART, Math.min(PART, stood.got.words.length)) : FIRST_PART; // as many as are shown
-    const here = part => { if (ctrl.signal.aborted) return; Object.assign(got, part); if (--left && searching() && field.value === words) look(false); };
+    const wantPlans = A.manuscripts.length > 0;
+    let got = sofar = { typed: words, chapters: [], notes: [], plans: [], words: [], total: 0 }, left = wantPlans ? 4 : 3; const many = stood?.words === words ? Math.max(FIRST_PART, Math.min(PART, stood.got.words.length)) : FIRST_PART; // as many as are shown
+    const here = (part, quiet = false) => { if (ctrl.signal.aborted) return; Object.assign(got, part); if (--left && !quiet && searching() && field.value === words) look(false); };
     // Indexing can change the snapshot while a passage worker is reading it.
     // Retry that read once. A busy index must not erase a known chapter name.
     const read = () => passages(words, 0, many, ctrl.signal, asTyped.has(words) || onPage(words) ? '' : words);
@@ -419,9 +420,10 @@ function askFor(words) {
       }
     };
     try {
-      await Promise.all([ // the books are asked first, and do not wait for the notes
+      await Promise.all([ // the books are asked first, and do not wait for the notes or chapter plans
         chapters(words, ctrl.signal).then(chapters => here({ chapters })),
-        Promise.all([inBooks(), planHits(words, ctrl.signal).catch(() => [])]).then(([found, plans]) => here({ why: found.why, instead: found.instead, guess: found.guess, told: found.told, plans, words: found.hits.map(hitOf), total: found.total })),
+        inBooks().then(found => here({ why: found.why, instead: found.instead, guess: found.guess, told: found.told, words: found.hits.map(hitOf), total: found.total })),
+        wantPlans ? planHits(words, ctrl.signal).catch(() => []).then(plans => here({ plans }, !plans.length)) : null,
         notes(words, ctrl.signal).catch(() => []).then(yours => here({ notes: yours })), studying,
         // The earlier days may take a second when there are thousands of pages: the rest does not wait for them that long.
         Promise.race([earlier(words, ctrl.signal).catch(() => { if (ctrl.signal.aborted && asked.get(words) === got) asked.delete(words); return []; }).then(cut => { if (ctrl.signal.aborted || !cut.length) return; got.earlier = cut; if (searching() && field.value === words) look(false); }), new Promise(r => setTimeout(r, 300))])]); late = ctrl;
