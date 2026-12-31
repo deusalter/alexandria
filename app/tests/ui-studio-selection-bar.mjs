@@ -40,7 +40,7 @@ await run([
     equal(a.record().about.part.words, 'carts', 'the request identifies the passage');
     ok(a.text(2).includes('The horse ate a hat.'), 'the rest of the chapter stands');
     // The answer card close button × is visible without hovering or focusing the card
-    await p.mouse.move(10, 10);
+    await p.mouse.move(900, 100);
     await p.evaluate(() => AX.state.page.view.focus());
     const closeOpacity = await p.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.thr:not(.thr-asking) > .thr-close')).opacity));
     ok(closeOpacity >= 0.4, `answer card × must be visible without hover (opacity=${closeOpacity})`);
