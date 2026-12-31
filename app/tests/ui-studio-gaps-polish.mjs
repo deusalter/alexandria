@@ -195,7 +195,7 @@ try {
     await page.evaluate(() => {
       const st = document.querySelector('.tb-status, .sh-status');
       if (st) st.textContent = '';
-      const s2 = document.querySelector('.tb-slot[data-n="2"]');
+      const s2 = document.querySelector('.tb-slot[data-n="2"]') || document.querySelector('.tb-open-sheet');
       const add = document.querySelector('.tb-slot.form-add');
       const dt = new DataTransfer();
       s2.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
