@@ -58,7 +58,8 @@ export const dressed = () => (on()?.id ? on() : null);
 /** The graph of that picture (mind/compositions.js), the one you chose with this theme, or the theme's own. */
 export function currentGraph() {
   if (on()?.graph) return on().graph;
-  const chosen = store.get('graph.of.' + currentTheme().id, null); // before the Atlas it was kept as graph.<theme>: that choice was among pictures
+  const themeId = currentTheme().id;
+  const chosen = store.get('graph.of.' + themeId, null) ?? store.get('graph.' + themeId, null);
   return GRAPHS[chosen] ? chosen : 'atlas';
 }
 /** When each thing came: asked for in the shape the graph on the screen was asked for, whose ties are counted differently. */
