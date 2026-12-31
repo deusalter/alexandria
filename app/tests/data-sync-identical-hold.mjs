@@ -12,8 +12,8 @@ import { ensureArchiveLayout } from '../server/archive.mjs';
 import { atomicWriteFile, atomicWriteJson } from '../server/fs-atomic.mjs';
 import { startServer } from '../server/index.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
-import { exclusionsForAgents } from '../server/memory/privacy.mjs';
-import { agentAccess } from '../server/notes/privacy.mjs';
+import { exclusionsForAgents, setExclusion } from '../server/memory/privacy.mjs';
+import { agentAccess, isNoteAllowedForAgents, setFolderAgentAccess } from '../server/notes/privacy.mjs';
 import { reconcileSyncArchive } from '../server/sync/engine.mjs';
 import { initKnownFolders, setExternalFolderHoldMs } from '../server/sync/folder-arrival.mjs';
 import {
@@ -139,7 +139,7 @@ try {
     }
   });
 
-  await check('safety net restores a retired copy from trash as a conflict copy when its words vanish externally', async () => {
+  await check('safety net restores a retired copy only when replaced by an older-written sync half, matching settings', async () => {
     const dir = path.join(root, 'safety-net');
     await ensureArchiveLayout(dir);
     const primary = path.join(dir, 'memory', 'notes', 'Reading', 'Ledger.md');
@@ -147,6 +147,10 @@ try {
     const originalText = '# Ledger\n\nUnique retired sentence 42.\n';
     await atomicWriteFile(primary, originalText, 'utf8');
     await atomicWriteFile(copy, originalText, 'utf8');
+
+    const olderWritten = new Date(Date.now() - 60_000);
+    await fs.utimes(primary, olderWritten, olderWritten);
+    await fs.utimes(copy, olderWritten, olderWritten);
 
     setIdenticalCopyQuietMs(50);
     try {
@@ -158,92 +162,246 @@ try {
       setIdenticalCopyQuietMs(null);
     }
 
-    // Simulate an external overwrite replacing Ledger.md with text lacking the retired sentence.
+    // Replace Ledger.md with an older-written other half of the same sync (mtime before copy first appeared).
     await atomicWriteFile(primary, '# Ledger\n\nOther computer words only.\n', 'utf8');
+    const otherHalfWritten = new Date(Date.now() - 30_000);
+    await fs.utimes(primary, otherHalfWritten, otherHalfWritten);
 
     const after = await reconcileSyncArchive(dir, { autoMerge: true, cleanCache: false });
     assert.equal(after.conflicts.length, 1, 'safety net must restore the missing words as a conflict copy');
-    const restoredAbs = path.join(dir, ...after.conflicts[0].otherRelPath.split('/'));
+    const restoredRel = after.conflicts[0].otherRelPath;
+    const restoredAbs = path.join(dir, ...restoredRel.split('/'));
     assert.equal(await fs.readFile(restoredAbs, 'utf8'), originalText, 'restored conflict copy must match original bytes');
+
+    // Follow-up: renaming the original in the app and then changing its folder/note setting
+    // must apply the same setting to the restored copy as well (whether moved along or left at old name).
+    srv = await startServer({ archiveDir: dir, port: 0 });
+    try {
+      const base = `http://${srv.host}:${srv.port}`;
+      const headers = { 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' };
+      const mv = await fetch(`${base}/api/notes/move`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ from: 'Reading/Ledger.md', to: 'Reading/LedgerRenamed.md' }),
+      });
+      assert.equal(mv.status, 200);
+      await setExclusion(dir, 'note:Reading/LedgerRenamed.md', true);
+      const readingFiles = await fs.readdir(path.join(dir, 'memory', 'notes', 'Reading'));
+      const copyOnDisk = readingFiles.find((f) => f !== 'LedgerRenamed.md');
+      assert.ok(copyOnDisk, 'restored copy remains on disk beside renamed original');
+      assert.equal(await isNoteAllowedForAgents(dir, 'Reading/LedgerRenamed.md'), false);
+      assert.equal(await isNoteAllowedForAgents(dir, `Reading/${copyOnDisk}`), false, 'setting on renamed original must apply to restored copy');
+    } finally {
+      await srv.close();
+      srv = null;
+      closeNoteIndex(dir);
+    }
+
+    // A copy restored for a note in a closed folder stays closed immediately upon restore.
+    const dirClosed = path.join(root, 'safety-net-closed');
+    await ensureArchiveLayout(dirClosed);
+    const pClosed = path.join(dirClosed, 'memory', 'notes', 'Box', 'Item.md');
+    const cClosed = path.join(dirClosed, 'memory', 'notes', 'Box', 'Item-DESKTOP-PC12345.md');
+    const closedText = '# Item\n\nClosed folder retired line.\n';
+    await atomicWriteFile(pClosed, closedText, 'utf8');
+    await atomicWriteFile(cClosed, closedText, 'utf8');
+    await setFolderAgentAccess(dirClosed, 'Box', false);
+    await fs.utimes(pClosed, olderWritten, olderWritten);
+    await fs.utimes(cClosed, olderWritten, olderWritten);
+    setIdenticalCopyQuietMs(50);
+    try {
+      await reconcileSyncArchive(dirClosed, { autoMerge: true, cleanCache: false, force: true });
+      await sleep(70);
+      await reconcileSyncArchive(dirClosed, { autoMerge: true, cleanCache: false, force: true });
+      assert.equal(await exists(cClosed), false);
+    } finally {
+      setIdenticalCopyQuietMs(null);
+    }
+    await atomicWriteFile(pClosed, '# Item\n\nOlder half from other computer.\n', 'utf8');
+    await fs.utimes(pClosed, otherHalfWritten, otherHalfWritten);
+    const afterClosed = await reconcileSyncArchive(dirClosed, { autoMerge: true, cleanCache: false, force: true });
+    assert.equal(afterClosed.conflicts.length, 1);
+    const closedRestoredNoteRel = afterClosed.conflicts[0].otherRelPath.slice('memory/notes/'.length);
+    assert.equal(await isNoteAllowedForAgents(dirClosed, closedRestoredNoteRel), false, 'restored copy keeps original setting');
   });
 
-  await check('safety net does not falsely restore when words stay in active note, kept history, or local app edit', async () => {
-    // (a) Active note appended externally (all original lines still present)
-    const dirA = path.join(root, 'no-false-append');
-    await ensureArchiveLayout(dirA);
-    const pA = path.join(dirA, 'memory', 'notes', 'Field', 'Append.md');
-    const cA = path.join(dirA, 'memory', 'notes', 'Field', 'Append-DESKTOP-PC12345.md');
-    const textA = '# Append\n\nOriginal kept line.\n';
-    await atomicWriteFile(pA, textA, 'utf8');
-    await atomicWriteFile(cA, textA, 'utf8');
-    setIdenticalCopyQuietMs(50);
-    try {
-      await reconcileSyncArchive(dirA, { autoMerge: true, cleanCache: false, force: true });
-      await sleep(70);
-      await reconcileSyncArchive(dirA, { autoMerge: true, cleanCache: false, force: true });
-      assert.equal(await exists(cA), false);
-    } finally {
-      setIdenticalCopyQuietMs(null);
-    }
-    await atomicWriteFile(pA, `${textA}Second line added later.\n`, 'utf8');
-    const resA = await reconcileSyncArchive(dirA, { autoMerge: true, cleanCache: false, force: true });
-    assert.equal(resA.conflicts.length, 0, 'appended active note keeps all lines and must not resurrect copy');
+  await check('ordinary edits, renames, moves, deletions, setting changes, and mark updates never bring a retired copy back', async () => {
+    const retirePair = async (dir, rel, copyRel, text) => {
+      await ensureArchiveLayout(dir);
+      const pAbs = path.join(dir, ...rel.split('/'));
+      const cAbs = path.join(dir, ...copyRel.split('/'));
+      await atomicWriteFile(pAbs, text, 'utf8');
+      await atomicWriteFile(cAbs, text, 'utf8');
+      setIdenticalCopyQuietMs(50);
+      try {
+        await reconcileSyncArchive(dir, { autoMerge: true, cleanCache: false, force: true });
+        await sleep(70);
+        await reconcileSyncArchive(dir, { autoMerge: true, cleanCache: false, force: true });
+        assert.equal(await exists(cAbs), false, `copy should retire: ${copyRel}`);
+      } finally {
+        setIdenticalCopyQuietMs(null);
+      }
+      return { pAbs, cAbs };
+    };
 
-    // (b) Exact version exists in history/objects/
-    const dirB = path.join(root, 'no-false-history');
-    await ensureArchiveLayout(dirB);
-    const pB = path.join(dirB, 'memory', 'notes', 'Field', 'Kept.md');
-    const cB = path.join(dirB, 'memory', 'notes', 'Field', 'Kept-DESKTOP-PC12345.md');
-    const textB = '# Kept\n\nSaved in history snapshot.\n';
-    await atomicWriteFile(pB, textB, 'utf8');
-    await atomicWriteFile(cB, textB, 'utf8');
-    setIdenticalCopyQuietMs(50);
+    // (a) Rename or move a note in the app -> nothing restored at old or new place
+    const dirRename = path.join(root, 'ord-rename-note');
+    await retirePair(dirRename, 'memory/notes/Open/Renamed.md', 'memory/notes/Open/Renamed.sync-conflict-20261229-120000-MAC01.md', '# Renamed\n\nOriginal words.\n');
+    srv = await startServer({ archiveDir: dirRename, port: 0 });
     try {
-      await reconcileSyncArchive(dirB, { autoMerge: true, cleanCache: false, force: true });
-      await sleep(70);
-      await reconcileSyncArchive(dirB, { autoMerge: true, cleanCache: false, force: true });
-      assert.equal(await exists(cB), false);
+      const res = await fetch(`http://${srv.host}:${srv.port}/api/notes/move`, {
+        method: 'POST',
+        headers: { 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from: 'Open/Renamed.md', to: 'Open/MovedName.md' }),
+      });
+      assert.equal(res.status, 200);
+      const pass = await reconcileSyncArchive(dirRename, { autoMerge: true, cleanCache: false, force: true });
+      assert.equal(pass.conflicts.length, 0, 'renaming note in app must not restore retired copy');
+      const openFiles = await fs.readdir(path.join(dirRename, 'memory', 'notes', 'Open'));
+      assert.deepEqual(openFiles, ['MovedName.md'], 'no stray copy left beside moved note');
     } finally {
-      setIdenticalCopyQuietMs(null);
+      await srv.close();
+      srv = null;
+      closeNoteIndex(dirRename);
     }
-    const hB = sha256(textB);
-    await atomicWriteFile(path.join(dirB, 'history', 'objects', hB.slice(0, 2), `${hB}.md`), textB, 'utf8');
-    await atomicWriteFile(pB, '# Kept\n\nCompletely rewritten externally.\n', 'utf8');
-    const resB = await reconcileSyncArchive(dirB, { autoMerge: true, cleanCache: false, force: true });
-    assert.equal(resB.conflicts.length, 0, 'words present in kept history object must not resurrect copy');
 
-    // (c) Intentional local edit via PUT /api/notes/file
-    const dirC = path.join(root, 'no-false-local-edit');
-    await ensureArchiveLayout(dirC);
-    const pC = path.join(dirC, 'memory', 'notes', 'Field', 'Edited.md');
-    const cC = path.join(dirC, 'memory', 'notes', 'Field', 'Edited-DESKTOP-PC12345.md');
-    const textC = '# Edited\n\nLine I choose to remove.\n';
-    await atomicWriteFile(pC, textC, 'utf8');
-    await atomicWriteFile(cC, textC, 'utf8');
-    setIdenticalCopyQuietMs(50);
+    // (b) Rename its folder in the app -> old folder is not recreated and nothing restored
+    const dirFolder = path.join(root, 'ord-rename-folder');
+    await retirePair(dirFolder, 'memory/notes/OldFolder/Page.md', 'memory/notes/OldFolder/Page.sync-conflict-20261229-120000-MAC01.md', '# Page\n\nIn folder.\n');
+    srv = await startServer({ archiveDir: dirFolder, port: 0 });
     try {
-      await reconcileSyncArchive(dirC, { autoMerge: true, cleanCache: false, force: true });
-      await sleep(70);
-      await reconcileSyncArchive(dirC, { autoMerge: true, cleanCache: false, force: true });
-      assert.equal(await exists(cC), false);
+      const res = await fetch(`http://${srv.host}:${srv.port}/api/notes/move`, {
+        method: 'POST',
+        headers: { 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from: 'OldFolder', to: 'NewFolder' }),
+      });
+      assert.equal(res.status, 200);
+      const pass = await reconcileSyncArchive(dirFolder, { autoMerge: true, cleanCache: false, force: true });
+      assert.equal(pass.conflicts.length, 0, 'renaming folder in app must not restore retired copy');
+      assert.equal(await exists(path.join(dirFolder, 'memory', 'notes', 'OldFolder')), false, 'old folder must not be recreated');
     } finally {
-      setIdenticalCopyQuietMs(null);
+      await srv.close();
+      srv = null;
+      closeNoteIndex(dirFolder);
     }
-    srv = await startServer({ archiveDir: dirC, port: 0 });
-    const base = `http://${srv.host}:${srv.port}`;
-    const headers = { 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' };
-    const got = await (await fetch(`${base}/api/notes/file?path=Field/Edited.md`, { headers })).json();
-    const put = await fetch(`${base}/api/notes/file`, {
-      method: 'PUT',
-      headers,
-      body: JSON.stringify({ path: 'Field/Edited.md', content: '# Edited\n\nShortened by hand.\n', expectedRev: got.note.rev }),
-    });
-    assert.equal(put.status, 200);
-    const resC = await reconcileSyncArchive(dirC, { autoMerge: true, cleanCache: false, force: true });
-    assert.equal(resC.conflicts.length, 0, 'intentional edit through app must not resurrect retired copy');
-    await srv.close();
-    srv = null;
-    closeNoteIndex(dirC);
+
+    // (c) Edit or delete a line on the other computer (later mtime on disk) -> nothing restored
+    const dirExtEdit = path.join(root, 'ord-ext-edit');
+    const { pAbs: pExt } = await retirePair(
+      dirExtEdit,
+      'memory/notes/Open/Edit.md',
+      'memory/notes/Open/Edit.sync-conflict-20261229-120000-MAC01.md',
+      '# Edit\n\nKeep this.\nA line I will delete.\n'
+    );
+    await sleep(30);
+    await atomicWriteFile(pExt, '# Edit\n\nKeep this.\n', 'utf8');
+    const passExtEdit = await reconcileSyncArchive(dirExtEdit, { autoMerge: true, cleanCache: false, force: true });
+    assert.equal(passExtEdit.conflicts.length, 0, 'later edit or line removal from outside must not restore retired copy');
+    assert.deepEqual(await fs.readdir(path.join(dirExtEdit, 'memory', 'notes', 'Open')), ['Edit.md']);
+
+    // (d) Delete the note on the other computer (file gone from disk) -> nothing restored
+    const dirExtDel = path.join(root, 'ord-ext-del');
+    const { pAbs: pDel } = await retirePair(
+      dirExtDel,
+      'memory/notes/Open/Gone.md',
+      'memory/notes/Open/Gone.sync-conflict-20261229-120000-MAC01.md',
+      '# Gone\n\nDeleted on the other computer.\n'
+    );
+    await fs.unlink(pDel);
+    const passExtDel = await reconcileSyncArchive(dirExtDel, { autoMerge: true, cleanCache: false, force: true });
+    assert.equal(passExtDel.conflicts.length, 0, 'external deletion must not restore retired copy');
+    assert.deepEqual(await fs.readdir(path.join(dirExtDel, 'memory', 'notes', 'Open')), []);
+
+    // (e) Local save via PUT /api/notes/file and setting change -> nothing restored
+    const dirLocal = path.join(root, 'ord-local-edit');
+    await retirePair(dirLocal, 'memory/notes/Field/Edited.md', 'memory/notes/Field/Edited-DESKTOP-PC12345.md', '# Edited\n\nLine I choose to remove.\n');
+    srv = await startServer({ archiveDir: dirLocal, port: 0 });
+    try {
+      const base = `http://${srv.host}:${srv.port}`;
+      const headers = { 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' };
+      const got = await (await fetch(`${base}/api/notes/file?path=Field/Edited.md`, { headers })).json();
+      const put = await fetch(`${base}/api/notes/file`, {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ path: 'Field/Edited.md', content: '# Edited\n\nShortened by hand.\n', expectedRev: got.note.rev }),
+      });
+      assert.equal(put.status, 200);
+      const resLocal = await reconcileSyncArchive(dirLocal, { autoMerge: true, cleanCache: false, force: true });
+      assert.equal(resLocal.conflicts.length, 0, 'intentional edit through app must not resurrect retired copy');
+    } finally {
+      await srv.close();
+      srv = null;
+      closeNoteIndex(dirLocal);
+    }
+
+    // (f) Kept history version -> nothing restored even with older mtime
+    const dirHist = path.join(root, 'ord-history');
+    const textHist = '# Kept\n\nSaved in history snapshot.\n';
+    const { pAbs: pHist } = await retirePair(dirHist, 'memory/notes/Field/Kept.md', 'memory/notes/Field/Kept-DESKTOP-PC12345.md', textHist);
+    const hB = sha256(textHist);
+    await atomicWriteFile(path.join(dirHist, 'history', 'objects', hB.slice(0, 2), `${hB}.md`), textHist, 'utf8');
+    const earlierTime = new Date(Date.now() - 60_000);
+    await atomicWriteFile(pHist, '# Kept\n\nDifferent words.\n', 'utf8');
+    await fs.utimes(pHist, earlierTime, earlierTime);
+    const resHist = await reconcileSyncArchive(dirHist, { autoMerge: true, cleanCache: false, force: true });
+    assert.equal(resHist.conflicts.length, 0, 'words present in kept history object must not resurrect copy');
+
+    // (g) Highlights / book marks (`notes/<book>.jsonl`): deleting or rewording in app or later elsewhere brings nothing back;
+    //     only an older-written sync half missing a record id restores.
+    const dirMarks = path.join(root, 'ord-marks-jsonl');
+    const mark1 = { id: 'a-mark-1', workId: 'w-book', textId: 't-book-1', block: 't-book-1:1', quote: 'First line.', note: 'Note one.', kind: 'note', date: '2026-12-20' };
+    const mark2 = { id: 'a-mark-2', workId: 'w-book', textId: 't-book-1', block: 't-book-1:2', quote: 'Second line.', note: 'Note two.', kind: 'note', date: '2026-12-20' };
+    const marksText = `${JSON.stringify(mark1)}\n${JSON.stringify(mark2)}\n`;
+    await retirePair(dirMarks, 'notes/w-book.jsonl', 'notes/w-book.sync-conflict-20261229-120000-MAC01.jsonl', marksText);
+    srv = await startServer({ archiveDir: dirMarks, port: 0 });
+    try {
+      const base = `http://${srv.host}:${srv.port}`;
+      const headers = { 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' };
+      const delRes = await fetch(`${base}/api/annotations/a-mark-1`, { method: 'DELETE', headers });
+      assert.equal(delRes.status, 200);
+      const updRes = await fetch(`${base}/api/annotations/a-mark-2`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ note: 'Reworded note two.' }),
+      });
+      assert.equal(updRes.status, 200);
+      const passMarks = await reconcileSyncArchive(dirMarks, { autoMerge: true, cleanCache: false, force: true });
+      assert.equal(passMarks.conflicts.length, 0, 'deleting and rewording highlights in app must not restore retired jsonl copy');
+      assert.deepEqual(await fs.readdir(path.join(dirMarks, 'notes')), ['w-book.jsonl']);
+    } finally {
+      await srv.close();
+      srv = null;
+      closeNoteIndex(dirMarks);
+    }
+
+    // External rewording of same record id (even with earlier mtime) brings nothing back
+    const dirMarksReword = path.join(root, 'ord-marks-reword-ext');
+    const { pAbs: pMarksReword } = await retirePair(
+      dirMarksReword,
+      'notes/w-book.jsonl',
+      'notes/w-book.sync-conflict-20261229-120000-MAC01.jsonl',
+      marksText
+    );
+    const reworded2 = { ...mark2, note: 'Reworded externally.' };
+    await atomicWriteFile(pMarksReword, `${JSON.stringify(mark1)}\n${JSON.stringify(reworded2)}\n`, 'utf8');
+    await fs.utimes(pMarksReword, earlierTime, earlierTime);
+    const passReword = await reconcileSyncArchive(dirMarksReword, { autoMerge: true, cleanCache: false, force: true });
+    assert.equal(passReword.conflicts.length, 0, 'reworded record with same id must not restore retired jsonl copy');
+
+    // Older-written sync half of notes/w-book.jsonl missing record a-mark-2 DOES restore
+    const dirMarksSync = path.join(root, 'ord-marks-sync-half');
+    const { pAbs: pMarksSync } = await retirePair(
+      dirMarksSync,
+      'notes/w-book.jsonl',
+      'notes/w-book.sync-conflict-20261229-120000-MAC01.jsonl',
+      marksText
+    );
+    await atomicWriteFile(pMarksSync, `${JSON.stringify(mark1)}\n`, 'utf8');
+    await fs.utimes(pMarksSync, earlierTime, earlierTime);
+    const passMarksSync = await reconcileSyncArchive(dirMarksSync, { autoMerge: true, cleanCache: false, force: true });
+    assert.equal(passMarksSync.conflicts.length, 0, 'restored jsonl copy is record-merged back cleanly');
+    const mergedMarks = await fs.readFile(pMarksSync, 'utf8');
+    assert.ok(mergedMarks.includes('a-mark-2'), 'missing highlight record id from older sync half is recovered');
   });
 
   await check('settling an already-present settings copy keeps arriving subfolders waiting and skips brand-new identical settings copies', async () => {

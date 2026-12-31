@@ -22,6 +22,7 @@ import { copyOfNote, idsOfEntries, naturalSort, originalsOfNote } from '../sync/
 import { readRules, withRules } from '../sync/rules.mjs';
 import { SETTINGS_ARRIVING_MESSAGE, settingsPending, writeArchiveSettingsMark } from '../sync/archive-meta.mjs';
 import { heldExternalPaths, releaseArrivedFiles, releaseArrivedFolders } from '../sync/folder-arrival.mjs';
+import { settleRetiredForClosedRefs } from '../sync/identical-hold.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
 import { formerRefs, learnNoteRules, notesNow } from '../notes/moved-outside.mjs';
 import { agentAccess, ensureSharedNotesClosedOnce, isFiledRefPresent, withoutHidden } from '../notes/privacy.mjs';
@@ -771,6 +772,17 @@ async function changeExclusions(archiveDir, all, excluded) {
     let rules = { items: current.items, allow: current.allow };
     const ids = all.length > 1 ? await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours')) : null; // read once for all of them
     for (const { ref, ...said } of all) rules = await withOne(archiveDir, rules, ref, excluded, said, ids);
+    if (excluded) {
+      const extraCopies = await settleRetiredForClosedRefs(archiveDir, all.map((x) => x.ref)).catch(() => []);
+      for (const extra of extraCopies) {
+        const extraName = sameName(extra.ref);
+        rules.allow = rules.allow.filter((x) => sameName(x.ref) !== extraName);
+        if (!rules.items.some((x) => sameName(x.ref) === extraName)) {
+          rules.items.push({ ref: extra.ref, kind: 'linked-note', label: extra.label, added: todayIso() });
+        }
+      }
+      if (extraCopies.length) rules.items.sort((a, b) => a.ref.localeCompare(b.ref));
+    }
     const next = {
       version: 1,
       updated: new Date().toISOString(),

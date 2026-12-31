@@ -662,6 +662,8 @@ export async function reconcileSyncArchive(
                     domain: classifyArchiveFile(relA).domain,
                     bytes: infoB.buf.length,
                     kind: 'name-collision',
+                    firstSeenAt: readyRes.firstSeenAt,
+                    quietMs: readyRes.quietMs,
                   }).catch(() => {});
                 }
                 autoMerged += 1;
@@ -867,6 +869,8 @@ export async function reconcileSyncArchive(
                     domain: cls.domain,
                     bytes: conflictInfo.buf.length,
                     kind: 'file-copy',
+                    firstSeenAt: readyRes.firstSeenAt,
+                    quietMs: readyRes.quietMs,
                   }).catch(() => {});
                 }
                 autoMerged += 1;

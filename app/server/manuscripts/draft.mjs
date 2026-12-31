@@ -1,4 +1,5 @@
 import { formerFiles } from './former-files.mjs';
+import { acknowledgeLocalFileChange } from '../sync/identical-hold.mjs';
 import fs from 'node:fs/promises';
 import {
   atomicWriteFile,
@@ -1070,6 +1071,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
 
     // 5. Write manuscript.json atomically LAST.
     await atomicWriteJson(metaPath, updatedMeta);
+    await acknowledgeLocalFileChange(archiveDir, `manuscripts/${msId}`, { prefix: true }).catch(() => {});
 
     if (typeof options.afterMetaWrite === 'function') {
       await options.afterMetaWrite({ updatedMeta, filesToTrashAfterMeta });
@@ -1222,6 +1224,7 @@ export async function patchManuscript(archiveDir, msId, body) {
       ...patch,
     };
     await atomicWriteJson(metaPath, updated);
+    await acknowledgeLocalFileChange(archiveDir, `manuscripts/${msId}`, { prefix: true }).catch(() => {});
     return { manuscript: updated };
   });
 }
@@ -1519,6 +1522,7 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
 
       await atomicWriteJson(metaPath, updatedMeta);
     }
+    await acknowledgeLocalFileChange(archiveDir, `manuscripts/${msId}`, { prefix: true }).catch(() => {});
 
     for (const oldFile of filesToTrashAfterMeta) {
       if (!oldFile) continue;

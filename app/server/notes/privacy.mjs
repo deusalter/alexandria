@@ -12,6 +12,7 @@ import { originalsOfNote } from '../sync/pages.mjs';
 import { readRules, withRules } from '../sync/rules.mjs';
 import { writeArchiveSettingsMark, settingsPending } from '../sync/archive-meta.mjs';
 import { isArchiveSeenShared, listNoteFolders, releaseArrivedFiles, releaseArrivedFolders } from '../sync/folder-arrival.mjs';
+import { settleRetiredForClosedRefs } from '../sync/identical-hold.mjs';
 import { isSharedArchive } from '../sync/shared.mjs';
 import { byName, closedBy, isOfTwo, looseRef, onDisk, openedName, renameFirst, restOf, sameName, wholeRef } from './same-name.mjs';
 
@@ -316,6 +317,18 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
       }
     }
 
+    const closedFolderRefs = normalized.filter((e) => !e.allowAgents).map((e) => folderRef(e.folder));
+    if (closedFolderRefs.length) {
+      const extraCopies = await settleRetiredForClosedRefs(archiveDir, closedFolderRefs).catch(() => []);
+      for (const extra of extraCopies) {
+        const extraName = sameName(extra.ref);
+        for (const [key, x] of allowMap) if (sameName(x.ref) === extraName) allowMap.delete(key);
+        if (!itemsMap.has(extraName)) {
+          itemsMap.set(extraName, { ref: extra.ref, kind: 'linked-note', label: extra.label, added: today });
+        }
+      }
+    }
+
     const { items, allow } = withoutHidden({ items: [...itemsMap.values()], allow: [...allowMap.values()] });
     for (const list of [items, allow]) list.sort((a, b) => a.ref.localeCompare(b.ref));
 
@@ -569,6 +582,19 @@ export async function setEntityAgentAccess(archiveDir, entries) {
             ...(prevItem?.files ? { files: prevItem.files } : {}),
             ...(had ? had.numbered && { numbered: had.numbered } : await numberedNow(archiveDir, ref, [...doc.items, ...doc.allow])),
           });
+          changed = true;
+        }
+      }
+    }
+
+    const closedEntityRefs = list.filter((e) => !e.allowAgents).map((e) => e.ref);
+    if (closedEntityRefs.length) {
+      const extraCopies = await settleRetiredForClosedRefs(archiveDir, closedEntityRefs).catch(() => []);
+      for (const extra of extraCopies) {
+        const extraName = sameName(extra.ref);
+        for (const [key, x] of allowMap) if (sameName(x.ref) === extraName) { allowMap.delete(key); changed = true; }
+        if (!itemsMap.has(extraName)) {
+          itemsMap.set(extraName, { ref: extra.ref, kind: 'linked-note', label: extra.label, added: today });
           changed = true;
         }
       }

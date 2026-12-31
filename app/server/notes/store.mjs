@@ -73,7 +73,7 @@ import {
   openIfNeededForAppLocked,
 } from './privacy.mjs';
 import { isFileHeldArrived, isFolderHeldArrived, listNotePaths, noteOwnAppFile, noteOwnAppFolder, noteOwnAppPaths } from '../sync/folder-arrival.mjs';
-import { acknowledgeLocalFileChange } from '../sync/identical-hold.mjs';
+import { acknowledgeLocalFileChange, noteLocalFileMove } from '../sync/identical-hold.mjs';
 import { fieldsIn } from './fields.mjs';
 import { getMachineHistoryTag, hadName } from '../history/engine.mjs';
 import { wasRenamed } from '../history/renamed.mjs';
@@ -1443,6 +1443,7 @@ export async function createNote(
       await noteOwnAppFile(archiveDir, relPath).catch(() => {});
     }
     const writtenMs = Math.round((await fsp.stat(absPath)).mtimeMs);
+    await acknowledgeLocalFileChange(archiveDir, `memory/notes/${relPath}`).catch(() => {});
     await began(archiveDir, absPath, content);
     await indexSingleFile(archiveDir, relPath, { reResolveAll: true });
     const note = await getNote(archiveDir, relPath, { alreadyQueued: true, written: { content, mtimeMs: writtenMs } });
@@ -1656,6 +1657,7 @@ export async function saveAttachment(archiveDir, relPath, buffer, { overwrite = 
         await noteOwnAppFile(archiveDir, normPath).catch(() => {});
       }
     }
+    await acknowledgeLocalFileChange(archiveDir, `memory/notes/${normPath}`).catch(() => {});
     await indexSingleFile(archiveDir, normPath, { reResolveAll: true });
     safeNotifyDataIndex(archiveDir, [normPath]);
     return getNote(archiveDir, normPath, { alreadyQueued: true });
@@ -2350,6 +2352,10 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     const atlasFollowed = isDir
       ? await followAtlasFolderRename(archiveDir, fromPath, toPath).catch(() => false)
       : false;
+    await noteLocalFileMove(archiveDir, `memory/notes/${fromPath}`, `memory/notes/${toPath}`, {
+      isFolder: isDir,
+      extraMoves: versions.map(([f, t]) => [`memory/notes/${f}`, `memory/notes/${t}`]),
+    }).catch(() => {});
 
     return {
       moved: {
@@ -2539,7 +2545,7 @@ export async function trashPath(
     } else {
       await removeIndexedPaths(archiveDir, [normPath]);
     }
-    await acknowledgeLocalFileChange(archiveDir, `memory/notes/${normPath}`).catch(() => {});
+    await acknowledgeLocalFileChange(archiveDir, `memory/notes/${normPath}`, { prefix: isDir }).catch(() => {});
     safeNotifyDataIndex(archiveDir, isDir ? null : [normPath]);
 
     return { trashed: entry };
