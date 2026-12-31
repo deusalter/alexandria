@@ -1,6 +1,5 @@
 /* Legenda — theme manifest, graph registration, and slots. Ported from design/directions/06-codex. */
 import * as kit from '../../js/theme-kit.js';
-import { H, skin, W } from './skins.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 
@@ -39,7 +38,7 @@ const ragged = seed => { let top = ''; for (let i = 0; i <= 8; i++) top += `${i 
 // large data-URI custom properties on a fresh .shelf element.
 const wornSkins = new Map();
 let skinStyleEl = null, skinRuleKey = '';
-function wearGenus(g, night, dyed) {
+function wearGenus(g, night, dyed, W, H) {
   const key = `${night ? 1 : 0},${kit.scale}`;
   if (skinRuleKey !== key) { wornSkins.clear(); skinRuleKey = key; }
   if (wornSkins.has(g.id)) return;
@@ -58,7 +57,7 @@ function wearGenus(g, night, dyed) {
 }
 
 // Deterministic inline SVG specimen for Corpus Libri, coloured left-to-right strictly to progress.
-function specimenSVG(w, g, dyed) {
+function specimenSVG(w, g, dyed, W, H) {
   const prog = Math.max(0, Math.min(1, w.progress || 0));
   const seed = hashStr(w.id || 'w');
   const cid = 'lg-clip-' + (seed % 999999);
@@ -224,10 +223,10 @@ kit.registerTheme({
     balance: kit.later(() => import('./twoheaded.js').then((m) => m.balance)),
     // Corpus Libri: every book wears the skin of its beast in pen, and coloured pencil as far up as you have read. The head of
     // each is coloured in any case: it says the kind. One that faces you shows the whole beast.
-    shelf(el, ctx) {
+    shelf: kit.later(() => import('./skins.js').then(({ H, skin, W }) => (el, ctx) => {
       const { h } = kit, far = w => Math.max(0, Math.min(1, w.progress || 0));
       const dyed = (g, night, give) => skin(g.id, [g.col.slice(4, -1), g.over], night, give);
-      const wear = (g, night) => wearGenus(g, night, dyed);
+      const wear = (g, night) => wearGenus(g, night, dyed, W, H);
       kit.stand(el, ctx, {
         spine: { font: '500 "Junicode"' }, cover: { font: 'italic 400 "Bodoni Moda"' }, air: 60,
         dress(book, w, b, { u, night }) {
@@ -240,7 +239,7 @@ kit.registerTheme({
             const p = far(w), hatch = part('lg-hatch', 'height'); if (p > 0 && p < 1) hatch.style.clipPath = ragged(seed);
             book.prepend(...(outline ? [] : [hatch, h('i', { class: 'lg-head' })]), ...(b.face ? [h('i', { class: 'lg-leaf' })] : []));
             if (!b.face && far(w)) book.append(part('lg-wash', 'height'));
-            if (b.face && b.h > 260 * u) book.append(h('div', { class: 'lg-beast' }, specimenSVG(w, g, give => dyed(g, night, give))));
+            if (b.face && b.h > 260 * u) book.append(h('div', { class: 'lg-beast' }, specimenSVG(w, g, give => dyed(g, night, give), W, H)));
           }
           if (outline) return;
           const n = Math.min(5, Math.ceil((w.annotationCount || 0) / 40));
@@ -250,7 +249,7 @@ kit.registerTheme({
         // One book beside its details, or on the morning page, stands on nothing.
         row: (at, { floor }) => { if (!ctx.plate && !ctx.alone) at.append(h('i', { class: 'lg-line', style: { top: floor + 'px' } })); },
       });
-    },
+    })),
 
     // The shadow in the fold of an open leaf.
     ornament(el, ctx) {

@@ -2,6 +2,7 @@
 // drew a small white one. `title` stays in the HTML. While the pointer is over its element it is only lent, so that the
 // system has nothing to draw, and it is given back when the pointer leaves.
 export const WAIT = 500;
+export const RAIL_WAIT = 700;
 
 const lent = new Map(); // element → { text, added, watch }
 let label = null, timer = 0;
@@ -12,6 +13,30 @@ let walked = false; // the keys last moved the focus, as Tab and the arrows do
 
 const titled = (el) => lent.has(el) || el.hasAttribute('title');
 const textOf = (el) => (lent.get(el)?.text ?? el.getAttribute('title') ?? '').trim();
+const inLeftRail = (el) => Boolean(
+  el?.ownerDocument === document
+  && document.documentElement.dataset.nav === 'left'
+  && (el.closest?.('#head')
+    || (el.closest?.('#rail-corner')
+      && (document.documentElement.dataset.railFolded !== 'true' || document.documentElement.dataset.railPeek === 'true')))
+);
+const isRailNameRow = (el) => Boolean(
+  el?.matches?.('.rail-resume, #rail-here :is(.rh-item, .rh-ch, .rh-title, .rh-title-link, .pp-row, .nc-note, .nc-dir, .nc-recent a, .rh-link)')
+);
+function isTruncated(el) {
+  const candidates = el.matches('.rail-resume')
+    ? [el.firstElementChild || el]
+    : [el, ...el.querySelectorAll('span, b, a')];
+  for (const node of candidates) {
+    if (!node || node.offsetParent === null) continue;
+    const cs = getComputedStyle(node);
+    if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+    if ((cs.overflowX === 'hidden' || cs.overflowX === 'clip' || cs.textOverflow === 'ellipsis') && node.scrollWidth > node.clientWidth + 1) return true;
+    if ((cs.overflowY === 'hidden' || cs.overflowY === 'clip' || (cs.webkitLineClamp && cs.webkitLineClamp !== 'none')) && node.scrollHeight > node.clientHeight + 1) return true;
+  }
+  return false;
+}
+const suppressedInRail = (el) => inLeftRail(el) && isRailNameRow(el) && !isTruncated(el);
 
 function chain(node) {
   const out = [];
@@ -104,10 +129,22 @@ function show() {
     document.body.append(label);
   }
   putAway();
+  const rail = inLeftRail(el);
+  label.classList.toggle('is-rail', rail);
   label.textContent = textOf(el);
   label.style.left = label.style.top = '0px';
   label.showPopover();
   const w = label.offsetWidth, ht = label.offsetHeight;
+  if (rail) {
+    const head = document.getElementById('head');
+    const hr = head?.getBoundingClientRect();
+    const [, top, , height] = boxOf(el, frame);
+    const x = Math.min((hr ? hr.right : at.x) + 8, Math.max(4, innerWidth - w - 4));
+    const y = Math.max(4, Math.min(top + (height - ht) / 2, innerHeight - ht - 4));
+    label.style.left = `${Math.round(x)}px`;
+    label.style.top = `${Math.round(y)}px`;
+    return;
+  }
   let x = at.x, y = at.y + 20, above = at.y - ht - 8;
   if (byKeys) {
     const [left, top, width, height] = boxOf(el, frame);
@@ -151,7 +188,7 @@ function look() {
     return scheduleLook();
   }
   // What the pointer rests on is in sight; what the keys came to may since have been scrolled away from.
-  if (!textOf(el) || !box[2] || !box[3] || (byKeys && !seen(el)) || (frame && !frame.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true }))) {
+  if (!textOf(el) || !box[2] || !box[3] || suppressedInRail(el) || (byKeys && !seen(el)) || (frame && !frame.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true }))) {
     if (shown()) {
       owed.since = performance.now();
       owed.shownAt = 0;
@@ -159,12 +196,13 @@ function look() {
     putAway();
     return scheduleLook();
   }
+  const waitMs = inLeftRail(el) ? RAIL_WAIT : WAIT;
   if (shown()) {
     if (label.textContent !== textOf(el)) {
       show();
       owed.shownAt = performance.now();
     }
-  } else if (performance.now() - owed.since >= WAIT) {
+  } else if (performance.now() - owed.since >= waitMs) {
     show();
     owed.shownAt = performance.now();
   }
@@ -173,6 +211,7 @@ function look() {
 
 function wait(el, frame, byKeys) {
   hush();
+  if (suppressedInRail(el)) return;
   owed = { el, frame, byKeys, box: boxOf(el, frame), since: performance.now(), shownAt: 0 };
   scheduleLook();
 }

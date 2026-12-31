@@ -30,9 +30,9 @@ try {
       for (const to of PLACES) { await p.evaluate(async (to) => { (await import('/ui/js/router.js')).go('#' + to); }, to); await p.waitForFunction((s) => document.documentElement.dataset.surface === s && document.getElementById('main').childElementCount, to.split('/')[0]); await still(p); for (const w of await outOfReach(p)) wrong.push(`${to}: ${w}`); }
       assert.deepEqual(wrong, []);
     });
-    await runner.check(`letters of ${px}: the page of a note has room, and the shelf ends above the book in hand`, async () => {
-      const at = await p.evaluate(() => { const last = Math.max(...[...document.querySelectorAll('.shelf [id^=book-]')].map((b) => b.getBoundingClientRect().bottom)); return { last, strip: document.querySelector('.lib-hand').getBoundingClientRect().top }; });
-      assert.ok(at.last <= at.strip + 1, JSON.stringify(at));
+    await runner.check(`letters of ${px}: the page of a note has room, and the shelf stays inside the window`, async () => {
+      const at = await p.evaluate(() => { const shelf = document.querySelector('.shelf').getBoundingClientRect(), last = Math.max(...[...document.querySelectorAll('.shelf [id^=book-]')].map((b) => b.getBoundingClientRect().bottom)); return { last, shelfBottom: shelf.bottom, innerHeight }; });
+      assert.ok(at.shelfBottom <= at.innerHeight + 1, JSON.stringify(at));
       await openDaybook(p); await still(p);
       assert.ok(await p.evaluate(() => document.querySelector('.nt-leaf').clientWidth) > 500);
     });

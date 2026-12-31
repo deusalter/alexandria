@@ -85,6 +85,279 @@ try {
     );
     assert.deepEqual(narrowKeys, [], `Settings Keys buttons narrower than 24px: ${narrowKeys.join(', ')}`);
   });
+  await runner.check('choosing across blocks in a note: Backspace, Step back, Ctrl+Z, typing over, Ctrl+C and Ctrl+X keep outside bytes exact', async () => {
+    const KEEP_HEAD = [
+      '---',
+      'by: claude',
+      'status: draft',
+      'tags: [audit, harbour]',
+      '---',
+      '',
+      '## Keep Section',
+      '',
+      '| Instrument | State |',
+      '| --- | --- |',
+      '| Brass quadrant | Oiled |',
+      '',
+      '- [x] Checked low-water datum',
+      '- [ ] Inspect north pier bolts',
+      '',
+      '```js',
+      'const datumShift = 14;',
+      '```',
+      '',
+      'Cross-reference [[Cellar]] and [Harbour Chart](https://example.org/chart).',
+      '',
+      '',
+    ].join('\n');
+    const DISCARD = [
+      '## Discard Section',
+      '',
+      'First cuttable paragraph with *italics* inside.',
+      '',
+      'Second cuttable paragraph with **bold** words.',
+    ].join('\n');
+    const TAIL = '\n\nFinal closing note stays intact.\n';
+    const FULL = KEEP_HEAD + DISCARD + TAIL;
+    const notePath = path.join(root, 'Audit-Report.md');
+    fs.writeFileSync(notePath, FULL);
+    const onDisk = () => fs.readFileSync(notePath, 'utf8');
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await open('human-memory/n/Audit-Report.md');
+    await page.waitForSelector('.sheet .md-block');
+
+    const dragSpan = async (startText, endText) => {
+      const pts = await page.evaluate(([a, b]) => {
+        const sheet = document.querySelector('.sheet');
+        const findPoint = (needle, atEnd) => {
+          const w = document.createTreeWalker(sheet, NodeFilter.SHOW_TEXT);
+          for (let n = w.nextNode(); n; n = w.nextNode()) {
+            const idx = n.data.indexOf(needle);
+            if (idx < 0) continue;
+            const r = document.createRange();
+            r.setStart(n, idx);
+            r.setEnd(n, idx + needle.length);
+            const rect = r.getBoundingClientRect();
+            return { x: atEnd ? rect.right - 1 : rect.left + 1, y: rect.top + rect.height / 2 };
+          }
+          return null;
+        };
+        return { a: findPoint(a, false), b: findPoint(b, true) };
+      }, [startText, endText]);
+      assert.ok(pts.a && pts.b, `could not locate drag endpoints "${startText}" .. "${endText}"`);
+      await page.mouse.move(pts.a.x, pts.a.y);
+      await page.mouse.down();
+      await page.mouse.move((pts.a.x + pts.b.x) / 2, (pts.a.y + pts.b.y) / 2, { steps: 4 });
+      await page.mouse.move(pts.b.x, pts.b.y, { steps: 4 });
+      await page.mouse.up();
+    };
+
+    // 1. Ctrl+C copies plain Markdown and changes zero bytes
+    await dragSpan('Discard Section', 'words.');
+    const copied = await page.evaluate(() => {
+      const dt = new DataTransfer();
+      document.activeElement.dispatchEvent(new ClipboardEvent('copy', { clipboardData: dt, bubbles: true, cancelable: true }));
+      return dt.getData('text/plain');
+    });
+    assert.equal(copied, DISCARD, 'Ctrl+C must take the exact plain Markdown');
+    assert.equal(onDisk(), FULL, 'Ctrl+C must not alter the note');
+
+    // 2. Backspace removes the chosen blocks while leaving front matter, table, ticks, code block, links and tail byte-for-byte identical
+    const expectedRemoved = KEEP_HEAD + 'Final closing note stays intact.\n';
+    await page.keyboard.press('Backspace');
+    await page.waitForSelector('#toast:not([hidden]) button:has-text("Step back")');
+    await waitForCondition(() => onDisk() === expectedRemoved, 'Backspace did not remove only the chosen span byte-for-byte');
+    assert.equal(onDisk(), expectedRemoved, 'nothing outside the Backspace choice may change by a byte');
+
+    // 3. One Step back brings back the whole piece at once, byte for byte
+    await page.click('#toast button:has-text("Step back")');
+    await waitForCondition(() => onDisk() === FULL, 'Step back did not restore the full note byte-for-byte');
+    assert.equal(onDisk(), FULL, 'Step back restored exact bytes');
+
+    // 4. Backspace again + one Ctrl+Z brings back the whole piece at once, byte for byte
+    await dragSpan('Discard Section', 'words.');
+    await page.keyboard.press('Backspace');
+    await waitForCondition(() => onDisk() === expectedRemoved, 'second Backspace failed');
+    await page.keyboard.press('Control+z');
+    await waitForCondition(() => onDisk() === FULL, 'Ctrl+Z did not restore the full note byte-for-byte');
+    assert.equal(onDisk(), FULL, 'Ctrl+Z restored exact bytes');
+
+    // 5. Ctrl+X takes exact plain Markdown, removes only the chosen span, and Step back restores it byte for byte
+    await page.keyboard.press('Escape');
+    await dragSpan('Discard Section', 'words.');
+    const cutText = await page.evaluate(() => {
+      const dt = new DataTransfer();
+      document.activeElement.dispatchEvent(new ClipboardEvent('cut', { clipboardData: dt, bubbles: true, cancelable: true }));
+      return dt.getData('text/plain');
+    });
+    assert.equal(cutText, DISCARD, 'Ctrl+X must take exact plain Markdown');
+    await page.waitForSelector('#toast:not([hidden]) button:has-text("Step back")');
+    await waitForCondition(() => onDisk() === expectedRemoved, 'Ctrl+X did not save exact remaining bytes');
+    await page.click('#toast button:has-text("Step back")');
+    await waitForCondition(() => onDisk() === FULL, 'Step back after Ctrl+X did not restore exact bytes');
+
+    // 6. Typing over the chosen words (starting with shortcut letter "t") replaces them without triggering theme switch or altering outside bytes
+    const themeBefore = await page.evaluate(() => document.documentElement.dataset.theme);
+    await dragSpan('Discard Section', 'words.');
+    await page.keyboard.type('the tide turned');
+    await page.keyboard.press('Escape');
+    const expectedTyped = KEEP_HEAD + 'the tide turned' + TAIL;
+    await waitForCondition(() => onDisk() === expectedTyped, 'typing over chosen words did not replace exact span');
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), themeBefore, 'typing over chosen words must not trigger theme shortcut');
+    assert.equal(onDisk(), expectedTyped, 'typing over chosen words left every outside byte intact');
+  });
+
+  await runner.check('sideways release beside the page clamps to that line, and Step back merges over external edits, later typing, and page changes without making a copy', async () => {
+    const EIGHT = [
+      'Paragraph one stays whole.',
+      'Paragraph two has middle words here.',
+      'Paragraph three ends the drag.',
+      'Paragraph four stays untouched.',
+      'Paragraph five stays untouched.',
+      'Paragraph six stays untouched.',
+      'Paragraph seven stays untouched.',
+      'Paragraph eight closes the note.',
+    ].join('\n\n') + '\n';
+    const noteRel = 'Drag/Eight.md';
+    const otherRel = 'Drag/Other.md';
+    const noteAbs = path.join(root, noteRel);
+    const otherAbs = path.join(root, otherRel);
+    fs.mkdirSync(path.dirname(noteAbs), { recursive: true });
+    fs.writeFileSync(noteAbs, EIGHT);
+    fs.writeFileSync(otherAbs, 'Other note body.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+
+    const onDisk = () => fs.readFileSync(noteAbs, 'utf8');
+    const folderFiles = () => fs.readdirSync(path.dirname(noteAbs)).sort();
+    const openEight = async () => {
+      await open(`human-memory/n/${encodeURIComponent(noteRel)}`);
+      await page.waitForSelector('.sheet .md-block');
+      await page.waitForFunction(() => document.querySelector('.sheet')?.textContent?.includes('Paragraph eight'));
+    };
+
+    await openEight();
+
+    const paraPoint = (needle, where = 'mid') => page.evaluate(([s, w]) => {
+      const sheet = document.querySelector('.sheet');
+      const tw = document.createTreeWalker(sheet, NodeFilter.SHOW_TEXT);
+      for (let n = tw.nextNode(); n; n = tw.nextNode()) {
+        const idx = n.data.indexOf(s);
+        if (idx < 0) continue;
+        const r = document.createRange();
+        r.setStart(n, idx);
+        r.setEnd(n, idx + s.length);
+        const rect = r.getBoundingClientRect();
+        const x = w === 'start' ? rect.left + 1 : w === 'end' ? rect.right - 1 : rect.left + rect.width / 2;
+        return { x, y: rect.top + rect.height / 2 };
+      }
+      return null;
+    }, [needle, where]);
+
+    // 1a. Press middle of paragraph 2, drag to paragraph 3, carry on right and release beside the page (x=1270)
+    const p2Mid = await paraPoint('middle words', 'mid');
+    const p3Mid = await paraPoint('Paragraph three', 'mid');
+    await page.mouse.move(p2Mid.x, p2Mid.y);
+    await page.mouse.down();
+    await page.mouse.move(p3Mid.x, p3Mid.y, { steps: 4 });
+    await page.mouse.move(1270, p3Mid.y, { steps: 4 });
+    await page.mouse.up();
+    await page.keyboard.press('Delete');
+    await waitForCondition(() => onDisk() !== EIGHT, 'right-release Delete did not edit note');
+    const afterRight = onDisk();
+    assert.ok(afterRight.includes('Paragraph one stays whole.'), 'right release must keep paragraph 1: ' + afterRight);
+    assert.ok(afterRight.includes('Paragraph four stays untouched.') && afterRight.includes('Paragraph eight closes the note.'), 'right release must NOT select to end of note: ' + afterRight);
+    await page.keyboard.press('Control+z');
+    await waitForCondition(() => onDisk() === EIGHT, 'Ctrl+Z after right release failed');
+
+    // 1b. Press middle of paragraph 2, drag to paragraph 3, carry on left over the rail and release (x=120)
+    await page.keyboard.press('Escape');
+    await page.mouse.move(p2Mid.x, p2Mid.y);
+    await page.mouse.down();
+    await page.mouse.move(p3Mid.x, p3Mid.y, { steps: 4 });
+    await page.mouse.move(120, p3Mid.y, { steps: 4 });
+    await page.mouse.up();
+    await page.keyboard.press('Delete');
+    await waitForCondition(() => onDisk() !== EIGHT, 'left-release Delete did not edit note');
+    const afterLeft = onDisk();
+    assert.ok(afterLeft.includes('Paragraph one stays whole.'), 'left release must NOT turn around and take paragraph 1: ' + afterLeft);
+    assert.ok(afterLeft.includes('Paragraph two has '), 'left release must NOT take start of paragraph 2: ' + afterLeft);
+    assert.ok(afterLeft.includes('Paragraph four stays untouched.') && afterLeft.includes('Paragraph eight closes the note.'), 'left release must keep paragraphs 4..8: ' + afterLeft);
+    await page.keyboard.press('Control+z');
+    await waitForCondition(() => onDisk() === EIGHT, 'Ctrl+Z after left release failed');
+
+    const deleteTwoAndThree = async () => {
+      await page.keyboard.press('Escape');
+      const a = await paraPoint('Paragraph two', 'start');
+      const b = await paraPoint('the drag.', 'end');
+      await page.mouse.move(a.x, a.y);
+      await page.mouse.down();
+      await page.mouse.move(b.x, b.y, { steps: 5 });
+      await page.mouse.up();
+      await page.keyboard.press('Delete');
+      await page.waitForSelector('#toast:not([hidden]) button:has-text("Step back")');
+      await waitForCondition(() => !onDisk().includes('Paragraph two') && !onDisk().includes('Paragraph three'), 'paragraphs 2-3 not removed');
+    };
+
+    // 2. External edit on disk before Step back -> both removed paragraphs AND external line stand on disk
+    await deleteTwoAndThree();
+    fs.appendFileSync(noteAbs, '\nAdded by another program.\n');
+    await page.click('#toast button:has-text("Step back")');
+    await waitForCondition(() => onDisk().includes('Paragraph two') && onDisk().includes('Added by another program.'), 'Step back failed to merge over external disk edit: ' + onDisk());
+    assert.ok(onDisk().includes('Paragraph three ends the drag.'), 'paragraph 3 missing after external merge');
+    assert.deepEqual(folderFiles(), ['Eight.md', 'Other.md'], 'no conflict copy after external merge');
+
+    // Reset note to EIGHT cleanly
+    fs.writeFileSync(noteAbs, EIGHT);
+    await openEight();
+
+    // 3. Type more words in paragraph 8 before pressing Step back -> removed paragraphs return AND newly typed words stay
+    await deleteTwoAndThree();
+    await page.locator('.sheet .md-block', { hasText: 'Paragraph eight' }).click();
+    await page.waitForSelector('.sheet textarea.md-edit');
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Typed later.');
+    await page.locator('.ns-title').click();
+    await waitForCondition(() => onDisk().includes('Typed later.'), 'later typing did not save');
+    await page.click('#toast button:has-text("Step back")');
+    await waitForCondition(() => onDisk().includes('Paragraph two') && onDisk().includes('Typed later.'), 'Step back dropped later typing or did not restore removal: ' + onDisk());
+    assert.ok(onDisk().includes('Paragraph three ends the drag.'), 'paragraph 3 missing after typing merge');
+    assert.deepEqual(folderFiles(), ['Eight.md', 'Other.md'], 'no conflict copy after typing merge');
+
+    // Reset note to EIGHT cleanly
+    fs.writeFileSync(noteAbs, EIGHT);
+    await openEight();
+
+    // 4a. Leave to Other.md, return to Eight.md, type at the end, then press Step back -> merges into Eight.md with ZERO "(yours)" copy
+    await deleteTwoAndThree();
+    await page.evaluate(h => { location.hash = h; }, `#human-memory/n/${encodeURIComponent(otherRel)}`);
+    await page.waitForFunction(() => document.querySelector('.sheet')?.textContent?.includes('Other note body'));
+    await page.evaluate(h => { location.hash = h; }, `#human-memory/n/${encodeURIComponent(noteRel)}`);
+    await page.waitForFunction(() => document.querySelector('.sheet')?.textContent?.includes('Paragraph eight'));
+    await page.locator('.sheet .md-block', { hasText: 'Paragraph eight' }).click();
+    await page.waitForSelector('.sheet textarea.md-edit');
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Returned edit.');
+    await page.locator('.ns-title').click();
+    await waitForCondition(() => onDisk().includes('Returned edit.'), 'returned edit did not save');
+    await page.click('#toast button:has-text("Step back")');
+    await waitForCondition(() => onDisk().includes('Paragraph two') && onDisk().includes('Returned edit.'), 'Step back after return failed: ' + onDisk());
+    assert.deepEqual(folderFiles(), ['Eight.md', 'Other.md'], 'Step back after return must NEVER create a (yours) copy');
+
+    // Reset note to EIGHT cleanly
+    fs.writeFileSync(noteAbs, EIGHT);
+    await openEight();
+
+    // 4b. Leave to Other.md and press Step back while still on Other.md -> restores Eight.md on disk and hides toast
+    await deleteTwoAndThree();
+    await page.evaluate(h => { location.hash = h; }, `#human-memory/n/${encodeURIComponent(otherRel)}`);
+    await page.waitForFunction(() => document.querySelector('.sheet')?.textContent?.includes('Other note body'));
+    await page.click('#toast button:has-text("Step back")');
+    await waitForCondition(() => onDisk() === EIGHT, 'off-page Step back did not restore Eight.md');
+    await page.waitForSelector('#toast[hidden]', { state: 'attached' });
+    assert.deepEqual(folderFiles(), ['Eight.md', 'Other.md'], 'off-page Step back must NEVER create a (yours) copy');
+  });
+
   await runner.check('no script error', async () => { assert.deepEqual(errors, []); });
 } finally { await browser?.close(); await srv?.stop(); }
 process.exitCode = runner.finish() ? 1 : 0;
