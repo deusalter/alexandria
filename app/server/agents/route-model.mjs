@@ -63,6 +63,7 @@ const PAGE_REQUEST_RE = new RegExp(
     `${REQ_LEAD}(?:sort|group|order|filter)\\s+(?:my|the)\\s+(?:notes?|books?|library|shelf|shelves|chapters?|graph|list)\\b`,
     `${REQ_LEAD}(?:show|display|keep)\\s+(?:me\\s+)?(?:only|just)\\s+(?:the\\s+|my\\s+|what\\s+)?(?:text|words|page|chapters?|notes?|character|what\\s+connects|links?|book)\\b`,
     `${REQ_LEAD}(?:gather|lay\\s+out|collect)\\s+(?:everything\\s+i\\s+(?:wrote|have)|all\\s+my\\s+notes?|my\\s+notes?)\\b`,
+    String.raw`^\s*which\s+of\s+my\s+notes\b`,
     `${REQ_LEAD}(?:set|change|update)\\s+(?:my|the|a\\s+(?:daily|weekly))\\s+(?:word\\s+)?(?:goal|target)\\b`,
     `${REQ_LEAD}(?:undo|revert)\\s+(?:that|this|the|my)?\\s*(?:change|layout|view|arrangement|graph|theme)?\\b`,
     `${REQ_LEAD}(?:bring\\s+back|restore|go\\s+back\\s+to)\\s+(?:the\\s+)?(?:way\\s+(?:the\\s+page|it)\\s+looked|how\\s+it\\s+was|previous\\s+(?:view|layout|theme))\\b`,
