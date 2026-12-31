@@ -903,6 +903,10 @@ html[data-theme=zwischenraum] :is(.gc, .gfoot) {
   box-shadow: 0 calc(18 * var(--u)) calc(50 * var(--u)) rgba(0, 0, 0, .65);
 }
 
+/* Settings Look graph plate footer sits on warm cream by day: keep "On your graph" legible in leaf ink. */
+html[data-theme=zwischenraum] .sgp-foot .look-try { color: var(--ink-soft); }
+html[data-theme=zwischenraum] .sgp-foot .look-try:is(:hover, :focus-visible) { color: var(--ink); }
+
 /* Left navigation bar face (bar.js): 35mm contact-sheet film rebate & chinagraph red mark. */
 html[data-nav="left"][data-theme=zwischenraum] #head {
   background: #080807;
@@ -913,7 +917,8 @@ html[data-nav="left"][data-theme=zwischenraum] #places { border-bottom-color: tr
 /* Keep marked rows inside the 35mm film frame (clear of 14px left sprockets and 10px right rebate) without shifting text alignment. */
 html[data-nav="left"][data-theme=zwischenraum] #rail-here { padding-right: 6px; }
 html[data-nav="left"][data-theme=zwischenraum] #rail-here .rh-item {
-  width: auto;
+  width: calc(100% - 6px);
+  max-width: calc(100% - 6px);
   margin-inline-start: 6px;
   padding-inline-start: calc(var(--rail-pad) - var(--s-2) - 6px);
 }
