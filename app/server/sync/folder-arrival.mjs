@@ -264,52 +264,150 @@ async function writeOwnState(base, identity, state) {
 }
 
 /**
- * Collect ONLY what other `known-folders-*.json` files are genuinely holding back
- * (`arrived`, `arrivedFiles`, and `sharedSeen`). Never adopts or intersects another
- * computer's `known` / `knownFiles` lists so open folders and notes on disk stay open.
+ * Collect the UNION of what every `known-folders-*.json` file on disk is still waiting for
+ * (`arrived` and `arrivedFiles`, old legacy markers and newer lists alike). An item leaves
+ * the union only when a strictly newer non-legacy `sharedSeen` list records it as settled in
+ * `known` / `knownFiles`. Also collects known paths from `sharedSeen` lists for unwritable
+ * app-data fallback.
  */
-async function collectHeldFromOtherFiles(base, { onlyKeys = null } = {}) {
+async function collectHeldFromOtherFiles(base, legacyKeys) {
   const alexDir = path.join(base, '.alexandria');
   const entries = await fs.readdir(alexDir, { withFileTypes: true }).catch(() => []);
-  const arrivedMap = new Map();
-  const arrivedFileMap = new Map();
-  let sharedSeen = false;
-  let foundAny = false;
+  const loaded = [];
 
   for (const e of entries) {
     if (!e.isFile() || !e.name.startsWith('known-folders-') || !e.name.endsWith('.json')) continue;
     const key = e.name.slice('known-folders-'.length, -'.json'.length);
-    if (onlyKeys && !onlyKeys.has(key)) continue;
-    const other = await readState(path.join(alexDir, e.name));
+    const fullPath = path.join(alexDir, e.name);
+    const other = await readState(fullPath);
     if (!other) continue;
-    foundAny = true;
-    if (other.sharedSeen) sharedSeen = true;
+    const st = await fs.stat(fullPath).catch(() => null);
+    const mtimeMs = st ? st.mtimeMs : 0;
+    const isLegacy = legacyKeys.has(key);
+    loaded.push({ key, other, mtimeMs, isLegacy });
+  }
+
+  if (!loaded.length) return null;
+  loaded.sort((a, b) => a.mtimeMs - b.mtimeMs || Number(b.isLegacy) - Number(a.isLegacy));
+
+  const arrivedMap = new Map();
+  const arrivedFileMap = new Map();
+  const sharedKnownFolders = new Set();
+  const sharedKnownFiles = new Set();
+  let hasSharedKnownList = false;
+  let hasSharedKnownFiles = false;
+  let sharedSeen = false;
+
+  for (const { other, mtimeMs, isLegacy } of loaded) {
+    if (other.sharedSeen) {
+      sharedSeen = true;
+      hasSharedKnownList = true;
+      for (const f of other.known || []) sharedKnownFolders.add(f);
+      if (Array.isArray(other.knownFiles)) {
+        hasSharedKnownFiles = true;
+        for (const f of other.knownFiles) sharedKnownFiles.add(f);
+      }
+    }
     for (const [k, v] of Object.entries(other.arrived || {})) {
       if (!isObject(v)) continue;
       const normKey = sameName(k);
       const prev = arrivedMap.get(normKey);
-      arrivedMap.set(normKey, prev ? { rel: prev.rel, entry: mergeArrivedEntry(prev.entry, v) } : { rel: k, entry: { ...v } });
+      if (prev) {
+        arrivedMap.set(normKey, {
+          rel: prev.rel,
+          entry: mergeArrivedEntry(prev.entry, v),
+          mtimeMs: Math.max(prev.mtimeMs, mtimeMs),
+          isLegacy: prev.isLegacy && isLegacy,
+        });
+      } else {
+        arrivedMap.set(normKey, { rel: k, entry: { ...v }, mtimeMs, isLegacy });
+      }
     }
     for (const [k, v] of Object.entries(other.arrivedFiles || {})) {
       if (!isObject(v)) continue;
       const normKey = sameName(k);
       const prev = arrivedFileMap.get(normKey);
-      arrivedFileMap.set(normKey, prev ? { rel: prev.rel, entry: mergeArrivedEntry(prev.entry, v) } : { rel: k, entry: { ...v } });
+      if (prev) {
+        arrivedFileMap.set(normKey, {
+          rel: prev.rel,
+          entry: mergeArrivedEntry(prev.entry, v),
+          mtimeMs: Math.max(prev.mtimeMs, mtimeMs),
+          isLegacy: prev.isLegacy && isLegacy,
+        });
+      } else {
+        arrivedFileMap.set(normKey, { rel: k, entry: { ...v }, mtimeMs, isLegacy });
+      }
     }
   }
 
-  if (!foundAny) return null;
+  // An item leaves the union only when a strictly newer non-legacy `sharedSeen` list has
+  // settled it into `known` / `knownFiles` (and is no longer holding it).
+  for (const { other, mtimeMs, isLegacy } of loaded) {
+    if (isLegacy || !other.sharedSeen) continue;
+    const otherArrFolderKeys = new Set(Object.keys(other.arrived || {}).map(sameName));
+    const otherArrFileKeys = new Set(Object.keys(other.arrivedFiles || {}).map(sameName));
+    const otherKnownKeys = new Set((other.known || []).map(sameName));
+    for (const [normKey, rec] of [...arrivedMap]) {
+      if (mtimeMs > rec.mtimeMs && otherKnownKeys.has(normKey) && !isUnderFolderSet(rec.rel, otherArrFolderKeys)) {
+        arrivedMap.delete(normKey);
+      }
+    }
+    if (Array.isArray(other.knownFiles)) {
+      const otherKnownFileKeys = new Set(other.knownFiles.map(sameName));
+      for (const [normKey, rec] of [...arrivedFileMap]) {
+        if (
+          mtimeMs > rec.mtimeMs
+          && otherKnownFileKeys.has(normKey)
+          && !otherArrFileKeys.has(normKey)
+          && !isFileUnderFolderSet(rec.rel, otherArrFolderKeys)
+        ) {
+          arrivedFileMap.delete(normKey);
+        }
+      }
+    }
+  }
+
   const arrived = Object.fromEntries([...arrivedMap.values()].map(({ rel, entry }) => [rel, entry]));
   const arrivedFiles = Object.fromEntries([...arrivedFileMap.values()].map(({ rel, entry }) => [rel, entry]));
-  return { sharedSeen, arrived, arrivedFiles };
+  return {
+    sharedSeen,
+    arrived,
+    arrivedFiles,
+    hasSharedKnownList,
+    hasSharedKnownFiles,
+    sharedKnownFolders: [...sharedKnownFolders],
+    sharedKnownFiles: [...sharedKnownFiles],
+  };
 }
 
-async function buildInitialStateWithHeld(base, held, sharedNow) {
-  const { folders, files } = await listNotePaths(base);
+async function buildInitialStateWithHeld(base, held, sharedNow, { useSharedKnownOnly = false } = {}) {
   const arrived = held?.arrived ? { ...held.arrived } : {};
   const arrivedFiles = held?.arrivedFiles ? { ...held.arrivedFiles } : {};
   const arrivedKeys = new Set(Object.keys(arrived).map(sameName));
   const arrivedFileKeys = new Set(Object.keys(arrivedFiles).map(sameName));
+
+  if (useSharedKnownOnly && held?.hasSharedKnownList) {
+    const known = held.sharedKnownFolders.filter((f) => !isUnderFolderSet(f, arrivedKeys));
+    let knownFiles;
+    if (held.hasSharedKnownFiles) {
+      knownFiles = held.sharedKnownFiles.filter(
+        (f) => !arrivedFileKeys.has(sameName(f)) && !isFileUnderFolderSet(f, arrivedKeys)
+      );
+    } else {
+      const { files } = await listNotePaths(base);
+      knownFiles = files.filter((f) => !arrivedFileKeys.has(sameName(f)) && !isFileUnderFolderSet(f, arrivedKeys));
+    }
+    return {
+      version: 1,
+      sharedSeen: Boolean(sharedNow || held?.sharedSeen),
+      known,
+      arrived,
+      knownFiles,
+      arrivedFiles,
+    };
+  }
+
+  const { folders, files } = await listNotePaths(base);
   return {
     version: 1,
     sharedSeen: Boolean(sharedNow || held?.sharedSeen),
@@ -323,11 +421,13 @@ async function buildInitialStateWithHeld(base, held, sharedNow) {
 /**
  * Read this installation's `known-folders-<key>.json` (or in-memory state when the app data
  * folder is unwritable). If this installation has no list of its own yet:
- * - For read-only checks (`materialize: false`), returns any held `arrived`/`arrivedFiles` and
- *   `sharedSeen` from existing `known-folders-*.json` files without writing anything.
- * - For state-writing operations (`materialize: true`), copies ONLY `arrived`/`arrivedFiles`
- *   and `sharedSeen` from matching legacy files (without deleting them) or other `known-folders-*.json`
- *   files, and treats all other folders and files currently on disk as known so open notes stay open.
+ * - For read-only checks (`materialize: false`), returns the union of held `arrived`/`arrivedFiles`
+ *   and `sharedSeen` across all existing `known-folders-*.json` files without writing anything.
+ * - For state-writing operations (`materialize: true`), takes the union of held `arrived`/`arrivedFiles`
+ *   across all existing lists (old legacy markers and newer lists alike, never letting an old marker
+ *   override a newer list) and treats other paths on disk as known (or, when app data cannot be written
+ *   on an already-shared library, uses only what existing shared lists already knew so arrivals while
+ *   closed stay held).
  */
 async function readOrMigrateState(base, { materialize = false, sharedNow = false } = {}) {
   const identity = localComputerIdentity();
@@ -340,12 +440,9 @@ async function readOrMigrateState(base, { materialize = false, sharedNow = false
     return { identity, state: existing };
   }
 
-  // First prefer matching legacy path-keyed files (copy without deleting so another computer on
-  // the same path keeps its files), then fall back to any other known-folders-*.json files.
   const legacyKeys = legacyLocalKeysFor(base);
   legacyKeys.delete(computer);
-  const held = (legacyKeys.size ? await collectHeldFromOtherFiles(base, { onlyKeys: legacyKeys }) : null)
-    || (await collectHeldFromOtherFiles(base));
+  const held = await collectHeldFromOtherFiles(base, legacyKeys);
 
   if (!materialize) {
     if (!held) return { identity, state: null };
@@ -363,7 +460,8 @@ async function readOrMigrateState(base, { materialize = false, sharedNow = false
   }
 
   if (!held) return { identity, state: null };
-  const initial = await buildInitialStateWithHeld(base, held, sharedNow);
+  const useSharedKnownOnly = !persisted && Boolean(sharedNow || held.sharedSeen) && held.hasSharedKnownList;
+  const initial = await buildInitialStateWithHeld(base, held, sharedNow, { useSharedKnownOnly });
   await writeOwnState(base, identity, initial);
   return { identity, state: initial };
 }

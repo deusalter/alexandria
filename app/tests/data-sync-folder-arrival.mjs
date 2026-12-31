@@ -1138,6 +1138,162 @@ try {
         [],
         'no marker files left behind when app data folder cannot be written'
       );
+
+      // On a shared library with an existing shared list, an unwritable app data start still
+      // holds folders that arrived while the app was closed (and keeps already-known folders open).
+      const sharedUnw = path.join(root, 'UnwritableSharedLib');
+      await ensureArchiveLayout(sharedUnw);
+      await atomicWriteFile(path.join(sharedUnw, 'memory', 'notes', 'Open', 'o.md'), '# O\n\nKnown open.\n', 'utf8');
+      await atomicWriteFile(path.join(sharedUnw, 'memory', 'notes', 'Shut', 'a.md'), '# A\n\nClosed.\n', 'utf8');
+      await setFolderAgentAccess(sharedUnw, 'Shut', false);
+      await atomicWriteJson(path.join(sharedUnw, '.alexandria', 'settings-state-otherpc11111111.json'), {
+        version: 1,
+        settled: true,
+        at: new Date().toISOString(),
+      });
+      await atomicWriteJson(path.join(sharedUnw, '.alexandria', 'known-folders-otherpc11111111.json'), {
+        version: 1,
+        sharedSeen: true,
+        known: ['Open', 'Shut'],
+        arrived: {},
+        knownFiles: ['Open/o.md', 'Shut/a.md'],
+        arrivedFiles: {},
+      });
+      // Arrives while the app is closed
+      await atomicWriteFile(path.join(sharedUnw, 'memory', 'notes', 'Open', 'ArrivedWhileClosed', 'n.md'), '# N\n\nArrived closed.\n', 'utf8');
+
+      const srvSU = await startServer({ archiveDir: sharedUnw, port: 0 });
+      try {
+        await reconcileSyncArchive(sharedUnw, { autoMerge: false, force: true });
+        assert.equal(await isFolderAllowedForAgents(sharedUnw, 'Open/ArrivedWhileClosed'), false, 'arrived while closed stays held with unwritable app data');
+        assert.equal(await isNoteAllowedForAgents(sharedUnw, 'Open/ArrivedWhileClosed/n.md'), false);
+        assert.equal(await isNoteAllowedForAgents(sharedUnw, 'Open/o.md'), true, 'previously known open note stays open');
+      } finally {
+        await srvSU.close();
+        closeNoteIndex(sharedUnw);
+      }
+    } finally {
+      process.env.ALEXANDRIA_APP_DATA = savedAppData;
+    }
+  });
+
+  await check('new install after an upgrade keeps union of waiting items across legacy and newer markers', async () => {
+    const savedAppData = process.env.ALEXANDRIA_APP_DATA;
+    const appDataUp = path.join(root, 'upgrade-then-reinstall');
+    const upThenRe = path.join(root, 'UpgradeThenHoldThenReinstall');
+    try {
+      process.env.ALEXANDRIA_APP_DATA = appDataUp;
+      await ensureArchiveLayout(upThenRe);
+      await atomicWriteFile(path.join(upThenRe, 'memory', 'notes', 'Shut', 'a.md'), '# A\n\nClosed.\n', 'utf8');
+      await atomicWriteFile(path.join(upThenRe, 'memory', 'notes', 'Open', 'o.md'), '# O\n\nOpen.\n', 'utf8');
+      await setFolderAgentAccess(upThenRe, 'Shut', false);
+
+      // Simulate path-keyed files from an earlier build (with empty arrived)
+      const legacyKey = legacyLocalMarkerKey(upThenRe);
+      const oldTime = new Date(Date.now() - 10_000);
+      const legSettings = path.join(upThenRe, '.alexandria', `settings-state-${legacyKey}.json`);
+      const legFolders = path.join(upThenRe, '.alexandria', `known-folders-${legacyKey}.json`);
+      await atomicWriteJson(legSettings, { version: 1, settled: true, at: oldTime.toISOString() });
+      await atomicWriteJson(legFolders, {
+        version: 1,
+        sharedSeen: false,
+        known: ['Open', 'Shut'],
+        arrived: {},
+        knownFiles: ['Open/o.md', 'Shut/a.md'],
+        arrivedFiles: {},
+      });
+      await fs.utimes(legFolders, oldTime, oldTime);
+
+      // Step 1: Upgrade (start head once)
+      const srv1 = await startServer({ archiveDir: upThenRe, port: 0 });
+      try {
+        await reconcileSyncArchive(upThenRe, { autoMerge: false, force: true });
+      } finally {
+        await srv1.close();
+        closeNoteIndex(upThenRe);
+      }
+
+      // Step 2: Add another computer's mark, start, then write Open/arrive/n.md and Open/new.md from outside
+      await atomicWriteJson(path.join(upThenRe, '.alexandria', 'settings-state-aaaaaaaaaaaaaaaa.json'), {
+        version: 1,
+        settled: true,
+        at: new Date().toISOString(),
+      });
+      const srv2 = await startServer({ archiveDir: upThenRe, port: 0 });
+      try {
+        await reconcileSyncArchive(upThenRe, { autoMerge: false, force: true });
+      } finally {
+        await srv2.close();
+        closeNoteIndex(upThenRe);
+      }
+
+      await atomicWriteFile(path.join(upThenRe, 'memory', 'notes', 'Open', 'arrive', 'n.md'), '# N\n\nArrived folder.\n', 'utf8');
+      await atomicWriteFile(path.join(upThenRe, 'memory', 'notes', 'Open', 'new.md'), '# New\n\nArrived file.\n', 'utf8');
+      const srv3 = await startServer({ archiveDir: upThenRe, port: 0 });
+      try {
+        await reconcileSyncArchive(upThenRe, { autoMerge: false, force: true });
+        assert.equal(await isNoteAllowedForAgents(upThenRe, 'Open/arrive/n.md'), false, 'arrived subfolder held before app data reset');
+        assert.equal(await isNoteAllowedForAgents(upThenRe, 'Open/new.md'), false, 'arrived file held before app data reset');
+      } finally {
+        await srv3.close();
+        closeNoteIndex(upThenRe);
+      }
+
+      // Step 3: Delete app data folder (new install) -> both must stay held even though legacy marker is empty
+      await fs.rm(appDataUp, { recursive: true, force: true });
+      const srv4 = await startServer({ archiveDir: upThenRe, port: 0 });
+      try {
+        await reconcileSyncArchive(upThenRe, { autoMerge: false, force: true });
+        assert.equal(await isNoteAllowedForAgents(upThenRe, 'Open/arrive/n.md'), false, 'arrived subfolder stays held after new app data');
+        assert.equal(await isNoteAllowedForAgents(upThenRe, 'Open/new.md'), false, 'arrived file stays held after new app data');
+        assert.equal(await isNoteAllowedForAgents(upThenRe, 'Open/o.md'), true, 'existing open note stays open');
+        assert.equal(await isNoteAllowedForAgents(upThenRe, 'Shut/a.md'), false, 'closed note stays closed');
+      } finally {
+        await srv4.close();
+        closeNoteIndex(upThenRe);
+      }
+
+      // Step 4: Verify an item settled by a strictly newer list leaves the union on a subsequent new install
+      const curDoc = await readPrivacyDoc(upThenRe);
+      await atomicWriteJson(path.join(upThenRe, 'privacy', 'exclusions.json'), {
+        ...curDoc,
+        updated: new Date(Date.now() + 2000).toISOString(),
+      });
+      // Put a stale entry into the old legacy file with an old mtime, then settle in the current install
+      await atomicWriteJson(legFolders, {
+        version: 1,
+        sharedSeen: true,
+        known: ['Open', 'Shut'],
+        arrived: {
+          'Open/arrive': {
+            firstSeenAt: oldTime.getTime(),
+            lastChangedAt: oldTime.getTime(),
+            rulesSig: 'stale',
+            snapshot: 'stale',
+          },
+        },
+        knownFiles: ['Open/o.md', 'Shut/a.md'],
+        arrivedFiles: {},
+      });
+      await fs.utimes(legFolders, oldTime, oldTime);
+
+      const srv5 = await startServer({ archiveDir: upThenRe, port: 0 });
+      try {
+        assert.equal(await isNoteAllowedForAgents(upThenRe, 'Open/arrive/n.md'), true, 'settled once rules updated');
+      } finally {
+        await srv5.close();
+        closeNoteIndex(upThenRe);
+      }
+
+      await fs.rm(appDataUp, { recursive: true, force: true });
+      const srv6 = await startServer({ archiveDir: upThenRe, port: 0 });
+      try {
+        await reconcileSyncArchive(upThenRe, { autoMerge: false, force: true });
+        assert.equal(await isNoteAllowedForAgents(upThenRe, 'Open/arrive/n.md'), true, 'settled item does not return to held from older legacy file');
+      } finally {
+        await srv6.close();
+        closeNoteIndex(upThenRe);
+      }
     } finally {
       process.env.ALEXANDRIA_APP_DATA = savedAppData;
     }
