@@ -15,8 +15,10 @@ import { generateSyntheticArchive } from '../scripts/seed-generator.mjs';
 import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner();
-// In two parts, side by side: the foot here, the project, the card and the ornaments of every theme in ui-bar-project-and-ornaments.
-const second = globalThis.BAR_PART === 2, check = async (name, run) => { if (/PROJECT|Explain card|ornaments/.test(name) === second) await runner.check(name, run); };
+// In four parts, side by side: the foot here, its narrow and wide bar in ui-bar-foot-widths, the project and the card in
+// ui-bar-project-and-card, the ornaments of every theme in ui-bar-project-and-ornaments.
+const partOf = (name) => (/ornaments/.test(name) ? 2 : /PROJECT|Explain card/.test(name) ? 3 : /^Narrow/.test(name) ? 4 : 1);
+const check = async (name, run) => { if (partOf(name) === (globalThis.BAR_PART ?? 1)) await runner.check(name, run); };
 const archive = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-bar-foot-proj-'));
 await generateSyntheticArchive({ archiveDir: archive, books: 4, chapters: 4, notes: 4, manuscripts: 1, memories: 2, seed: 91, force: true });
 
