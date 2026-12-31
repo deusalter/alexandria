@@ -228,7 +228,7 @@ export function mount(main, route, shell) {
   if (wantHome && !route.arg) {
     const msId = homeManuscriptId();
     if (msId) {
-      shell.replace('#studio/' + msId + '/home');
+      shell.replace('#studio/' + msId + '/home', { picked: false });
       route = state.route;
     }
   }

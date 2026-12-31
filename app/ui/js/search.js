@@ -17,7 +17,7 @@ import { blocksOf, draw } from './mind/markdown.js';
 import { hasTag, tagsAsked } from './mind/tags.js';
 import { capitals, languageOf, runs, together } from './script.js';
 import { toast } from './pieces.js';
-import { PLACES, chapterCount, go, goToTrail, lastText, openLabel, openTarget, parse, placeName, trail } from './router.js';
+import { PLACES, chapterCount, go, goToTrail, isAutoPicked, lastText, openLabel, openTarget, parse, placeName, trail } from './router.js';
 import { scale as uiScale } from './scale.js';
 import { state } from './state.js';
 import { store } from './store.js';
@@ -601,6 +601,7 @@ const noteAt = hash => {
   return m && dec(m[1]);
 };
 const noteIt = () => {
+  if (isAutoPicked()) return;
   const r = state.route;
   if (!r?.arg || (r.surface !== 'reader' && r.surface !== 'studio')) return;
   const at = r.hash.split('?')[0];
@@ -609,7 +610,7 @@ const noteIt = () => {
   // An address may name a book, not a chapter of it: the Reader moves on to the chapter, and that is what is asked for.
   if (r.surface === 'reader' && isChapter(r.arg)) A.loadText(r.arg, { prefetch: false }).then(t => store.set('lately.book', { at, work: t.workId || t.id, title: t.title || t.label || '' }), () => {});
 };
-on('route', noteIt); on('address', noteIt); // a Reader and a draft run on into the next chapter
+on('route', noteIt); on('address', noteIt); on('picked:touched', noteIt); // a Reader and a draft run on into the next chapter
 /** What stands at an address, by its own name: a book, a chapter of yours, a note. Null for any other place. */
 function thingAt(hash) {
   const path = noteAt(hash);
