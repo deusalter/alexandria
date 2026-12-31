@@ -5,7 +5,7 @@ import { buildArchiveRefIndex, THREAD_STOP_REF_TYPES } from './archive-index.mjs
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-export const GRAPH_IDS = ['celestial', 'cloisonne', 'murmuration', 'pixelfield', 'planet'];
+export const GRAPH_IDS = ['atlas', 'celestial', 'cloisonne', 'murmuration', 'pixelfield', 'planet'];
 
 const VALID_VOCAB_IDS = new Set(['shell', ...GRAPH_IDS]);
 
@@ -206,8 +206,15 @@ function validateValue(val, rawSpec, paramPath, verb, index, extraRefused) {
           });
         }
       }
-      if (itemRefused.length > 0 && extraRefused) {
-        extraRefused.push(...itemRefused);
+      if (itemRefused.length > 0) {
+        if (extraRefused) {
+          extraRefused.push(...itemRefused);
+        } else {
+          return {
+            ok: false,
+            reason: itemRefused[0].reason || `Invalid element in "${paramPath}".`,
+          };
+        }
       }
       if (val.length > 0 && cleaned.length === 0) {
         return {
@@ -571,6 +578,59 @@ function checkTargetMotifsAgainstState(target, verb, matcher) {
     const missing = target[key].filter((item) => !matcher.has(item));
     if (missing.length > 0) {
       return `Target ${key} contains name(s) not in the live graph state (${missing.map((x) => `"${x}"`).join(', ')}). Available: ${availableList}.`;
+    }
+  }
+  return null;
+}
+
+function buildKnownLandMatcher(state) {
+  if (!isPlainObject(state) || !Array.isArray(state.lands)) return null;
+  const names = [];
+  const exact = new Set();
+  const exactLower = new Set();
+  for (const item of state.lands) {
+    if (typeof item === 'string') {
+      const t = item.trim();
+      if (!t) continue;
+      names.push(t);
+      exact.add(t);
+      exactLower.add(t.toLowerCase());
+    } else if (isPlainObject(item)) {
+      const id = typeof item.id === 'string' ? item.id.trim() : '';
+      const name = typeof item.name === 'string' ? item.name.trim() : '';
+      if (id) {
+        names.push(id);
+        exact.add(id);
+        exactLower.add(id.toLowerCase());
+      }
+      if (name) {
+        exact.add(name);
+        exactLower.add(name.toLowerCase());
+      }
+    }
+  }
+  if (names.length === 0) return null;
+  return {
+    names,
+    has(candidate) {
+      if (typeof candidate !== 'string') return false;
+      const t = candidate.trim();
+      if (!t) return false;
+      return exact.has(t) || exactLower.has(t.toLowerCase());
+    },
+  };
+}
+
+function checkTargetLandsAgainstState(target, verb, matcher) {
+  if (!matcher || !isPlainObject(target)) return null;
+  const availableList = matcher.names.slice(0, 12).join(', ');
+  if (typeof target.land === 'string' && !matcher.has(target.land)) {
+    return `Target land "${target.land}" for ${verb} is not in the live graph state. Available: ${availableList}.`;
+  }
+  if (Array.isArray(target.lands)) {
+    const missing = target.lands.filter((item) => !matcher.has(item));
+    if (missing.length > 0) {
+      return `Target lands contains name(s) not in the live graph state (${missing.map((x) => `"${x}"`).join(', ')}). Available: ${availableList}.`;
     }
   }
   return null;
@@ -943,6 +1003,7 @@ export function validateDirectives(list, options = {}) {
   const defaultAgentOpt = opts.agent ?? null;
   const stateOpt = isPlainObject(opts.state) ? opts.state : null;
   const motifMatcher = buildKnownMotifMatcher(stateOpt);
+  const landMatcher = buildKnownLandMatcher(stateOpt);
   const archiveIdx = resolveArchiveIndex(opts);
 
   let vocabId = null;
@@ -1170,11 +1231,18 @@ export function validateDirectives(list, options = {}) {
     }
     const cleanTarget = targetCheck.value;
 
-    // 5b. When live graph state carries a motif/cluster list, refuse unknown target motif names.
+    // 5b. When live graph state carries a motif/cluster or land list, refuse unknown targets.
     if (isGraph && motifMatcher) {
       const stateMotifErr = checkTargetMotifsAgainstState(cleanTarget, verb, motifMatcher);
       if (stateMotifErr) {
         refused.push({ index, verb, value: cleanTarget, reason: stateMotifErr });
+        continue;
+      }
+    }
+    if (isGraph && landMatcher) {
+      const stateLandErr = checkTargetLandsAgainstState(cleanTarget, verb, landMatcher);
+      if (stateLandErr) {
+        refused.push({ index, verb, value: cleanTarget, reason: stateLandErr });
         continue;
       }
     }
