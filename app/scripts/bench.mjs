@@ -655,10 +655,9 @@ async function measureOpen(appDir, archiveDir, browser, theme, runs) {
       const p0 = performance.now();
       await page.goto(targetUrl, { waitUntil: 'domcontentloaded' });
       await page.waitForFunction(() => {
-        const title = document.querySelector('.page.library .lib-title');
-        const book = document.querySelector('.page.library .shelf [role=option][aria-selected=true]');
+        const book = document.querySelector('.page.library .shelf [role=option]:is([aria-selected=true], [data-cursor=true])');
         const empty = document.querySelector('.page.library [data-empty]');
-        return Boolean((title && title.textContent.trim() && book) || empty);
+        return Boolean((book && book.getBoundingClientRect().height > 0) || empty);
       }, null, { timeout: 30000, polling: 16 });
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
       const pageMs = performance.now() - p0;
