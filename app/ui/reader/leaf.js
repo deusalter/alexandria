@@ -211,9 +211,11 @@ export function makeLeaf(scroller, o) {
     next.classList.toggle('edge-off', !canRight);
   }
 
+  let lastBox = null, lastBoxP = null, lastBoxGeo = null;
   function boxOf(P) {
     const g = o.geo();
     if (!P?.col || !g) return null;
+    if (lastBox && lastBoxP === P && lastBoxGeo === g) return lastBox;
     const hr = host().getBoundingClientRect();
     const cr = P.col.getBoundingClientRect();
     if (!cr.width || !cr.height) return null;
@@ -222,13 +224,16 @@ export function makeLeaf(scroller, o) {
     const padBot = g.padBot ?? Math.round(48 * g.scale);
     if (g.edgeBook) {
       const colX = cr.left - hr.left, colY = cr.top - hr.top;
-      return { left: 0, top: 0, w: hr.width, h: hr.height, hostW: hr.width, leafW: g.spread ? hr.width / 2 : hr.width, colX, colY, colW: cr.width, colH: cr.height, padOut, padTop, padBot, spread: g.spread, edge: true, scale: g.scale };
+      lastBox = { left: 0, top: 0, w: hr.width, h: hr.height, hostW: hr.width, leafW: g.spread ? hr.width / 2 : hr.width, colX, colY, colW: cr.width, colH: cr.height, padOut, padTop, padBot, spread: g.spread, edge: true, scale: g.scale };
+    } else {
+      const left = cr.left - hr.left - padOut;
+      const top = cr.top - hr.top - padTop;
+      const w = cr.width + 2 * padOut;
+      const hPx = cr.height + padTop + padBot;
+      lastBox = { left, top, w, h: hPx, hostW: hr.width, leafW: g.spread ? w / 2 : w, colX: padOut, colY: padTop, colW: cr.width, colH: cr.height, padOut, padTop, padBot, spread: g.spread, edge: false, scale: g.scale };
     }
-    const left = cr.left - hr.left - padOut;
-    const top = cr.top - hr.top - padTop;
-    const w = cr.width + 2 * padOut;
-    const hPx = cr.height + padTop + padBot;
-    return { left, top, w, h: hPx, hostW: hr.width, leafW: g.spread ? w / 2 : w, colX: padOut, colY: padTop, colW: cr.width, colH: cr.height, padOut, padTop, padBot, spread: g.spread, edge: false, scale: g.scale };
+    lastBoxP = P; lastBoxGeo = g;
+    return lastBox;
   }
 
   function ensureBed() {
@@ -650,6 +655,7 @@ export function makeLeaf(scroller, o) {
   }
 
   function invalidate({ defer = false, delay = 0 } = {}) {
+    lastBox = null;
     cancelWarm();
     mirrorDirty = true;
     mirrorReady = false;

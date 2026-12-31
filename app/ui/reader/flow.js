@@ -1586,7 +1586,7 @@ export function makeFlow(scroller, o) {
     }
     if (moved && type.turned && P === active) { P.sheets = count(P); sheet = clamp(sheet, 0, Math.max(0, P.sheets - 1)); P.col.scrollLeft = to(P, sheet); leafBed.invalidate(); }
   }
-  function settle(P = active, { syncLeaf = true } = {}) {
+  function settle(P = active, { syncLeaf = true, turn = false } = {}) {
     if (!P || dead || !P.page.isConnected) return;
     under(P); P.page.classList.toggle('folded-left', !!o.foldLeft?.());
     P.progress = progress(P);
@@ -1669,10 +1669,18 @@ export function makeFlow(scroller, o) {
       }
       P.tethers.replaceChildren();
     }
-    if (P.furniture.childNodes.length) P.furniture.replaceChildren();
-    o.furniture?.(P); o.opens?.(P); P.end?.placed();
-    // What a theme fixes to the window's edge is there for one chapter at a time: the one you read.
-    for (const e of P.furniture.children) e.classList.toggle('at-edge', getComputedStyle(e).position === 'fixed');
+    const furnKey = `${geo.W}|${geo.H}|${geo.pageH}|${type.turned ? 1 : 0}|${geo.spread ? 1 : 0}|${geo.edgeBook ? 1 : 0}|${document.documentElement.dataset.theme || ''}|${document.documentElement.dataset.light || ''}`;
+    if (turn && P._furnKey === furnKey) {
+      P.onProgress?.(P.progress);
+    } else {
+      if (P.furniture.childNodes.length) P.furniture.replaceChildren();
+      o.furniture?.(P);
+      P._furnKey = furnKey;
+      // What a theme fixes to the window's edge is there for one chapter at a time: the one you read.
+      for (const e of P.furniture.children) e.classList.toggle('at-edge', getComputedStyle(e).position === 'fixed');
+    }
+    if (!type.turned || !turn || sheet === 0) o.opens?.(P);
+    P.end?.placed();
     if (syncLeaf && P === active) leafBed.sync();
   }
   // A turned page is cut at its edges, and the numbers of its paragraphs stand beyond them: those are drawn once more, on what lies under the page.
@@ -2348,7 +2356,7 @@ export function makeFlow(scroller, o) {
     },
     onFinish(P, committed = true) {
       if (committed) { held = null; known = null; endCarry(); }
-      settle(P, { syncLeaf: false }); tellNow();
+      settle(P, { syncLeaf: false, turn: true }); tellNow();
       if (pendingFaces && !dead && !suspended) {
         clearTimeout(facesTimer);
         facesTimer = setTimeout(flushPendingFaces, 0);
@@ -2605,6 +2613,7 @@ export function makeFlow(scroller, o) {
     if (P.furniture) {
       for (const c of P.furniture.querySelectorAll('canvas')) { c.width = 0; c.height = 0; }
       P.furniture.replaceChildren();
+      P._furnKey = '';
       P.onProgress = null;
     }
   }
