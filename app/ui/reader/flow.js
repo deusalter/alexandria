@@ -2057,7 +2057,8 @@ export function makeFlow(scroller, o) {
       if (P.page.isConnected && P.setting === null) stay(() => { compose(P); settle(P); });
       if (prevActive && P.page.isConnected) pruneFar(P.id);
       const activeId = P.id;
-      afterPaint(() => { if (active?.id === activeId && !type.turned) surround(); }, prevActive ? 0 : 220);
+      const shortPage = P.page.isConnected && P.page.offsetHeight < geo.H * 1.5;
+      afterPaint(() => { if (active?.id === activeId && !type.turned) surround(); }, prevActive || shortPage ? 0 : 220);
     }
     if (!again) o.onChapter?.(P);
   }

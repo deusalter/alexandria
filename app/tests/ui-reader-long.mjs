@@ -47,7 +47,7 @@ await check('the place is the first words in sight, wherever you jump', async ()
   await p.evaluate(async (id) => { await AX.state.page.flow.go(id, { block: id + ':2000', at: 12 }); }, ID); const there = await p.evaluate(() => AX.state.page.flow.place()); equal(there.block + ' ' + there.at, ID + ':2000 12', 'the words you asked for'); await p.close();
 });
 await check('a chapter without a word in it can be scrolled past its title', async () => {
-  const p = await t.page('#reader/' + EMPTY, { ready: `.book[data-text="${EMPTY}"] .text-title` }); await still(p);
+  const p = await t.page('#reader/' + EMPTY, { ready: `.book[data-text="${EMPTY}"] .text-title` }); await p.waitForFunction(() => { const s = document.querySelector('.page-run'); return s && s.scrollHeight > s.clientHeight; }); await still(p);
   const said = await p.evaluate(async (id) => { const s = document.querySelector('.page-run'), P = document.querySelector(`.book[data-text="${id}"]`), title = P.querySelector('.text-title'); s.scrollTop += title.getBoundingClientRect().bottom - s.getBoundingClientRect().top + 4; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r)))); if (title.getBoundingClientRect().bottom > s.getBoundingClientRect().top) return 'the title is still in sight'; const { textId, block } = AX.state.page.flow.place(); return [textId, block]; }, EMPTY);
   equal(JSON.stringify(said), JSON.stringify([EMPTY, null]), 'where you are'); await p.close();
 });
