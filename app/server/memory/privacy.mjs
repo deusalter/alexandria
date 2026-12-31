@@ -23,7 +23,7 @@ import { readRules, withRules } from '../sync/rules.mjs';
 import { SETTINGS_ARRIVING_MESSAGE, settingsPending, writeArchiveSettingsMark } from '../sync/archive-meta.mjs';
 import { heldExternalPaths, releaseArrivedFiles, releaseArrivedFolders } from '../sync/folder-arrival.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
-import { formerRefs, learnNoteRules, notesNow, takeRecentNotesWalk } from '../notes/moved-outside.mjs';
+import { formerRefs, learnNoteRules, notesNow, takeRecentNotesWalk, waitForNoteRules } from '../notes/moved-outside.mjs';
 import { agentAccess, ensureSharedNotesClosedOnce, isFiledRefPresent, withoutHidden } from '../notes/privacy.mjs';
 import { numberedNow } from '../manuscripts/chapter-numbers.mjs';
 import { byName, isOfTwo, looseRef, onDisk, openedName, renameFirst, sameName, wholeRef, withoutPlace } from '../notes/same-name.mjs';
@@ -183,11 +183,51 @@ export async function loadArchiveExclusionMap(archiveDir, first = null) {
     }
   }
 
+  const trashedAnnotationToWork = await loadTrashedAnnotations(archiveDir, annotationToWork);
+
   const rules = await getExclusions(archiveDir);
   const entries = await entriesForRules(archiveDir, rules);
   const chapters = await chaptersForRules(archiveDir, rules);
   const former = await formerRefs(archiveDir);
-  return { textToWork, annotationToWork, footnoteToBlock, knownWorks, entries, chapters, former, anchorBlocks, anchorFootnotes };
+  return { textToWork, annotationToWork, trashedAnnotationToWork, footnoteToBlock, knownWorks, entries, chapters, former, anchorBlocks, anchorFootnotes };
+}
+
+/** Load removed margin notes from `.trash/*.jsonl` for annotations not present in `liveAnnotations`. */
+export async function loadTrashedAnnotations(archiveDir, liveAnnotations = null) {
+  const out = new Map();
+  const trashDir = safeResolve(archiveDir, '.trash');
+  const trashFiles = (await fs.readdir(trashDir).catch(() => []))
+    .filter((f) => f.endsWith('.jsonl'))
+    .sort()
+    .reverse();
+  for (const f of trashFiles) {
+    if (isSyncTempFile(f)) continue;
+    const workMatch = /-notes__([^_][^.]*?)(?:__a-|\.jsonl$)/i.exec(f);
+    const fallbackWorkId = workMatch ? workMatch[1] : null;
+    const raw = await fs.readFile(safeResolve(trashDir, f), 'utf8').catch(() => '');
+    for (const line of raw.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      try {
+        const obj = JSON.parse(line);
+        if (
+          obj &&
+          typeof obj.id === 'string' &&
+          obj.id.startsWith('a-') &&
+          (obj.target || obj.block || obj.textId || obj.workId) &&
+          !liveAnnotations?.has(obj.id) &&
+          !out.has(obj.id)
+        ) {
+          out.set(obj.id, {
+            workId: obj.workId || fallbackWorkId || null,
+            textId: obj.textId || null,
+            target: obj.target || obj.block || null,
+            ...notePlace(obj),
+          });
+        }
+      } catch {}
+    }
+  }
+  return out;
 }
 
 /** Which chapters shared a number, for the `chapters` of a map given to `matchExclusion`; null when no rule is about a chapter. */
@@ -198,7 +238,10 @@ export const chaptersForRules = async (archiveDir, rules) => ([...rules.items, .
  * chapters of which you closed a part. `chapters` gives chapters with their footnotes, by their ids.
  */
 export async function footnotesBesideRules(rules, chapters) {
-  const ids = [...new Set(rules.items.map((x) => /^(t-[^:#]+)[:#]/.exec(x.ref)?.[1]).filter(Boolean))];
+  const ids = [...new Set(rules.items
+    .filter((x) => !/^(?:note|note-folder|all):|^ms-/.test(x.ref))
+    .map((x) => /^([^:#]+)[:#]/.exec(x.ref)?.[1])
+    .filter(Boolean))];
   const texts = ids.length ? await chapters(ids) : [];
   return texts.flatMap((t) => (t.footnotes || []).filter((f) => f?.id && f.block).map((f) => [f.id, f.block]));
 }
@@ -321,8 +364,11 @@ export function ancestorChainOf(ref, meta = {}, archiveMap = null, excludedWorkI
   }
 
   // Block / footnote -> text -> work
-  const colonIdx = cleanRef.indexOf(':');
-  const baseTextFromRef = (colonIdx > 0 && cleanRef.startsWith('t-')) ? cleanRef.slice(0, colonIdx) : (cleanRef.startsWith('t-') ? cleanRef : '');
+  const sepIdx = cleanRef.search(/[:#]/);
+  const refHead = sepIdx > 0 ? cleanRef.slice(0, sepIdx) : cleanRef;
+  const baseTextFromRef = refHead && !/^(?:note|note-folder|all):|^ms-/.test(cleanRef) && (cleanRef.startsWith('t-') || archiveMap?.textToWork?.has(refHead))
+    ? refHead
+    : '';
   if (baseTextFromRef && baseTextFromRef !== cleanRef) {
     push(baseTextFromRef);
   }
@@ -332,11 +378,13 @@ export function ancestorChainOf(ref, meta = {}, archiveMap = null, excludedWorkI
     push(metaTextId);
   }
 
-  // Annotation lookup in archive map
-  if (cleanRef.startsWith('a-') && archiveMap?.annotationToWork?.has(cleanRef)) {
-    const annInfo = archiveMap.annotationToWork.get(cleanRef);
-    if (annInfo.textId) push(annInfo.textId);
-    if (annInfo.workId) push(annInfo.workId);
+  // Annotation lookup in archive map (live notes, then removed notes in .trash/)
+  if (cleanRef.startsWith('a-')) {
+    const annInfo = archiveMap?.annotationToWork?.get(cleanRef) || archiveMap?.trashedAnnotationToWork?.get(cleanRef);
+    if (annInfo) {
+      if (annInfo.textId) push(annInfo.textId);
+      if (annInfo.workId) push(annInfo.workId);
+    }
   }
 
   // Paragraph of a manuscript (`ms-…/01:5`) -> chapter -> manuscript
@@ -674,7 +722,8 @@ export async function exclusionsForAgents(archiveDir) {
   }
   await ensureSharedNotesClosedOnce(dir).catch(() => false);
   const entries = await entriesReady(dir).catch(() => false);
-  const notes = await notesRead(dir).catch(() => false);
+  const waited = await waitForNoteRules(dir).catch(() => false);
+  const notes = waited ? await notesRead(dir).catch(() => false) : false;
   const rules = await getExclusions(dir);
   const hold = (ref, prefix) => {
     rules.items.push({ ref, kind: 'scope', label: '', added: '' });
@@ -1149,7 +1198,7 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
   const chain = ancestorChainOf(ref, meta, archiveMap, excludedWorkIds);
   // Closing a passage closes the margin note beside it, also one on a footnote of that passage. Opening one passage
   // does not open the note: that passage is asked only whether it is closed.
-  const beside = meta.annotation || archiveMap?.annotationToWork?.get(chain[0]);
+  const beside = meta.annotation || archiveMap?.annotationToWork?.get(chain[0]) || archiveMap?.trashedAnnotationToWork?.get(chain[0]);
   const atBlock = id => {
     const under = archiveMap?.footnoteToBlock?.get(id);
     const direct = findExcluded(id) || (under && findExcluded(under));

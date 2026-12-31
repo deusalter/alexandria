@@ -71,6 +71,7 @@ import {
   isNoteAllowedForAgents,
   noteRef,
   rulesIn,
+  takeAllowToTrash,
   setEntityAgentAccess,
   openIfNeededForApp,
   openIfNeededForAppLocked,
@@ -81,7 +82,7 @@ import { getMachineHistoryTag, hadName } from '../history/engine.mjs';
 import { wasRenamed } from '../history/renamed.mjs';
 import { followAtlasFolderRename } from '../graph-places.mjs';
 import { beginMove, endMove, finishMove, namesChanged } from './half-moved.mjs';
-import { comesBack, movedInApp, wroteHere } from './moved-outside.mjs';
+import { comesBack, movedInApp, rememberNoteAliases, wroteHere } from './moved-outside.mjs';
 import { cannotBeHere, notForWindows } from './same-name.mjs';
 import { versionsGoAlong } from '../sync/pages.mjs';
 import { withRules } from '../sync/rules.mjs';
@@ -1575,6 +1576,7 @@ export async function saveNote(
 
     // Write the closing rule before the new words appear on disk.
     if (startClosed) await closeAsBefore(archiveDir, normPath, normPath, false, { closed: true });
+    if (existingDecoded.ok && isMarkdownPath(normPath)) await rememberNoteAliases(archiveDir, normPath, existingDecoded.text).catch(() => {});
     // Write the person's words verbatim, atomically.
     await wroteHere(archiveDir, normPath, content).catch(() => {});
     const write = () => atomicWriteFile(absPath, content, 'utf8', { lastLook });
@@ -2550,6 +2552,7 @@ export async function trashPath(
       throw err;
     }
     wentTo(srcAbs);
+    await takeAllowToTrash(archiveDir, normPath, isDir).catch(() => {});
 
     if (isDir) {
       await syncNoteIndex(archiveDir, { alreadyQueued: true });

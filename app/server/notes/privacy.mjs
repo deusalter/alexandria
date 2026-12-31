@@ -764,8 +764,25 @@ const isWithin = (rel, isFolder, name) => {
 
 /** What agents may see of a note or a folder. closed: not the thing itself, by whatever rule; items and allow: the refs of the rules for it and for what is in it. */
 export function rulesIn(doc, rel, isFolder) {
+  const clean = withoutHidden(doc);
   const refs = (list, name) => list.map((x) => x.ref).filter(isWithin(rel, isFolder, name));
-  return { closed: !evaluateAgentAccess(doc, rel, { isFolder }).allowed, items: refs(doc.items, sameName), allow: refs(doc.allow, openedName) };
+  return { closed: !evaluateAgentAccess(clean, rel, { isFolder }).allowed, items: refs(clean.items, sameName), allow: refs(clean.allow, openedName) };
+}
+
+/** When a note or folder goes into the trash, any explicit permission for it (or for what is inside it) goes with it. */
+export async function takeAllowToTrash(archiveDir, rel, isFolder) {
+  return withRules(archiveDir, async () => {
+    const doc = await readPrivacyDoc(archiveDir);
+    const opens = isWithin(rel, isFolder, openedName);
+    const allow = doc.allow.filter((x) => !opens(x.ref));
+    if (allow.length === doc.allow.length) return false;
+    const next = { ...doc, version: 1, updated: new Date().toISOString(), allow };
+    if (!allow.length) delete next.allow;
+    await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), next);
+    await writeArchiveSettingsMark(archiveDir, next.items.length).catch(() => {});
+    rulesChanged.emit('change', archiveDir);
+    return true;
+  });
 }
 
 /** Before something comes out of the trash: what was private when it went there is private where it comes back, whatever
@@ -776,14 +793,27 @@ export async function closeAsBefore(archiveDir, fromRel, toRel, isFolder, was) {
   if (back && !was) return;
   return withRules(archiveDir, async () => {
     const doc = await readPrivacyDoc(archiveDir), now = rulesIn(doc, fromRel, isFolder), [about, opens] = [sameName, openedName].map((name) => isWithin(toRel, isFolder, name));
-    const then = new Set(back ? known(was.allow).map(openedName) : []), allow = doc.allow.filter((x) => !opens(x.ref) || then.has(openedName(x.ref))), items = [...doc.items];
+    const wasAllow = back ? known(was.allow) : [];
+    const then = new Set(wasAllow.map(openedName));
+    let allow = doc.allow.filter((x) => !opens(x.ref) || then.has(openedName(x.ref)));
+    const items = [...doc.items];
     const close = (ref) => {
       if (!items.some((x) => sameName(x.ref) === sameName(ref))) items.push({ ref, kind: ref.startsWith('note-folder:') ? 'note-folder' : 'linked-note', label: ref.slice(ref.indexOf(':') + 1), added: todayIso() });
     };
     movedRules({ items: [...known(was?.items), ...now.items].map((ref) => ({ ref })), allow: [] }, fromRel, toRel, isFolder).items.map((x) => x.ref).filter(about).forEach(close);
-    if ((was?.closed || now.closed) && evaluateAgentAccess({ items, allow }, toRel, { isFolder }).allowed) close(isFolder ? folderRef(toRel) : noteRef(toRel));
-    if (items.length === doc.items.length && allow.length === doc.allow.length) return;
-    const next = { ...doc, version: 1, updated: new Date().toISOString(), items: items.sort((a, b) => a.ref.localeCompare(b.ref)), allow };
+    if (wasAllow.length) {
+      for (const ref of wasAllow) {
+        if (!opens(ref)) continue;
+        if (items.some((x) => sameName(x.ref) === sameName(ref))) continue;
+        if (allow.some((x) => openedName(x.ref) === openedName(ref))) continue;
+        allow.push({ ref, kind: ref.startsWith('note-folder:') ? 'note-folder' : 'linked-note', label: ref.slice(ref.indexOf(':') + 1), added: todayIso() });
+      }
+      allow = withoutHidden({ items, allow }).allow;
+    }
+    if ((was?.closed || (!back && now.closed)) && evaluateAgentAccess({ items, allow }, toRel, { isFolder }).allowed) close(isFolder ? folderRef(toRel) : noteRef(toRel));
+    const sameSet = (a, b) => a.length === b.length && a.every((x) => b.some((y) => y.ref === x.ref));
+    if (sameSet(items, doc.items) && sameSet(allow, doc.allow)) return;
+    const next = { ...doc, version: 1, updated: new Date().toISOString(), items: items.sort((a, b) => a.ref.localeCompare(b.ref)), allow: allow.sort((a, b) => a.ref.localeCompare(b.ref)) };
     if (!allow.length) delete next.allow;
     await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), next);
     await writeArchiveSettingsMark(archiveDir, next.items.length).catch(() => {});
