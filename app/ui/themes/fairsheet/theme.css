@@ -902,7 +902,6 @@ html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"])[data-them
 }
 html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]):not(.desktop-mac)[data-theme=fairsheet]:not([data-surface="graph"]):not(.book-pages) #rail-corner {
   left: 26px;
-  top: calc(var(--s-4) + 10px);
 }
 html[data-nav="left"][data-theme=fairsheet] #head {
   background-color: var(--ground);
