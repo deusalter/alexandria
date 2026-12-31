@@ -1353,6 +1353,7 @@ async function begin() {
       goTo(v);
     },
     at: i => { const x = X(i), y = Y(i); return x < 0 || y < 0 || x > W || y > H ? null : [x, y]; },
+    freed: () => { placeWay(); sched.wake(); },
     view,
     giveBack: v => v && (mine(), goTo([v.x, v.y, v.k])),
     restore: v => v && (mine(), jump([v.x, v.y, v.k])),
