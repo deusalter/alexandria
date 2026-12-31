@@ -38,26 +38,30 @@ export function noteLeaf(flow) {
     const l = clearRoom(leftRects), r = clearRoom(rightRects);
     return r.room >= l.room ? { line: r.line, right: true } : { line: l.line, right: false };
   }
-  function show(page, it, ref, toggle = false) {
+  function show(page, it, ref, toggle = false, { allowUnder = false } = {}) {
     const { geo } = flow();
-    if (!geo.fullBook || !geo.narrow || !ref || it.el.classList.contains('under')) return false;
+    if (!geo.narrow || !ref) return false;
+    if (!geo.fullBook && !allowUnder) return false;
+    if (geo.fullBook && it.el.classList.contains('under')) return false;
     if (current === it) {
       if (toggle) it.leaf.close();
       return true;
     }
     close();
-    const printed = it.kind === 'book', { el } = it;
+    const printed = it.kind === 'book', { el } = it, wasUnder = el.classList.contains('under');
     // A passage with italics in it, or over several paragraphs, is marked in several pieces.
     const pieces = () => { const all = printed ? [ref] : [...it.marks()]; return all.length ? all : [ref]; };
     const foot = () => innerHeight - 54 * flow().geo.scale;
     const spot = () => {
-      const rects = pieces().flatMap(m => [...m.getClientRects()]).filter(r => r.right > 0 && r.left < innerWidth && r.width);
-      return spreadSpot(rects, null, foot);
+      const raw = pieces().flatMap(m => [...m.getClientRects()]).filter(r => r.right > 0 && r.left < innerWidth && r.width);
+      const visible = geo.fullBook ? raw : raw.filter(r => r.bottom > 0 && r.top < innerHeight);
+      return spreadSpot(visible.length ? visible : raw, null, foot);
     };
     const line = () => spot()?.line;
     if (!line()) return false;
     current = it;
     if (it._fold) fold(it, false);
+    if (wasUnder) el.classList.remove('under');
     el.hidden = false; el.style.top = '';
     it.open = true;
     const note = printed ? 'Note ' + ref.textContent : 'Your note';
@@ -82,8 +86,15 @@ export function noteLeaf(flow) {
         if (el.parentNode === leaf.bodyEl) {
           // Leave the same words on the fading paper without a second editor.
           leaf.bodyEl.textContent = el.innerText;
-          el.hidden = true;
-          if (page.items.right.includes(it)) page.right.append(el);
+          if (wasUnder) {
+            el.classList.add('under');
+            el.hidden = false;
+            if (page.items.right.includes(it)) page.right.append(el);
+            flow().settle(page);
+          } else {
+            el.hidden = true;
+            if (page.items.right.includes(it)) page.right.append(el);
+          }
         }
         const quiet = !!it._fromMouse;
         it._fromMouse = false;
@@ -102,7 +113,7 @@ export function noteLeaf(flow) {
   /** Opens a non-Ask narrow edge-sign card (taken agent note, two-agent discussion, returning/quoting mark) in the shared leaf. */
   function showCard(page, it, signBtn) {
     const { geo } = flow();
-    if (!geo.fullBook || !geo.narrow || !it?.el || it.el.classList.contains('under')) return false;
+    if (!geo.narrow || !it?.el || it.el.classList.contains('under')) return false;
     if (current === it) {
       it.leaf?.close();
       return true;
@@ -118,8 +129,9 @@ export function noteLeaf(flow) {
     const spot = () => {
       const target = anchorTarget();
       const col = page.col.getBoundingClientRect();
+      const topLim = Math.max(col.top, 0), botLim = Math.min(col.bottom, innerHeight);
       const raw = target?.getClientRects ? [...target.getClientRects()] : target?.getBoundingClientRect ? [target.getBoundingClientRect()] : [];
-      const rects = raw.filter(r => r.width > 0 && r.height > 0 && r.right > col.left + 1 && r.left < col.right - 1 && r.bottom > col.top && r.top < col.bottom);
+      const rects = raw.filter(r => r.width > 0 && r.height > 0 && r.right > col.left + 1 && r.left < col.right - 1 && r.bottom > topLim && r.top < botLim);
       return spreadSpot(rects, signBtn?.getBoundingClientRect() || null, foot);
     };
     const line = () => spot()?.line;
@@ -177,7 +189,7 @@ export function noteLeaf(flow) {
   }
   function resize() {
     if (!current) return;
-    if (!flow().geo.fullBook || !flow().geo.narrow) close();
+    if (!flow().geo.narrow) close();
     else requestAnimationFrame(() => current?.leaf?.place({ refit: true }));
   }
   return { show, showCard, close, resize, get open() { return Boolean(current); } };

@@ -364,6 +364,20 @@ html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) #rai
 html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) #rail-corner:is(:hover, :focus-within) {
   opacity: .96;
 }
+/* The morning picture stands at the left on some days. Where it is dense, the folded signs stand at full strength on a slip of the ground.
+   Glossa's lines are open enough for the signs alone, and a slip would cut into its letter. */
+html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]):is([data-theme=proof], [data-theme=selvedge], [data-theme=fairsheet], [data-theme=glossa]):has(.page.morning[data-side=r]) #rail-corner {
+  opacity: 1;
+  color: var(--ground-ink, var(--ink));
+}
+html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]):is([data-theme=proof], [data-theme=selvedge], [data-theme=fairsheet]):has(.page.morning[data-side=r]) #rail-corner {
+  background: var(--ground);
+  box-shadow: 0 0 0 calc(6 * var(--u)) var(--ground);
+}
+html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"])[data-theme=fairsheet]:has(.page.morning[data-side=r]) #rail-corner {
+  outline: 1px solid var(--ground-soft);
+  outline-offset: calc(6 * var(--u));
+}
 /* Hide folded corner ONLY where a panel or overlay truly covers the top-left corner. */
 html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) body.only-page #rail-corner,
 html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]).reader-full #rail-corner,
@@ -371,10 +385,19 @@ html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]):has(
 html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) body:has(.desk-beside.whole:not([hidden])) #rail-corner {
   display: none;
 }
-/* Pure paper while reading/writing quietly (folded & not peeking); wakes on hover, focus, or peek. */
-html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) body:is(.writing, .quiet, .chrome-quiet, .book-away) #rail-corner:not(:hover):not(:focus-within) {
+/* Pure paper while reading/writing quietly (folded & not peeking); visible whenever .read-foot is visible or anything is chosen, looked up, explained, asked, or noted. */
+html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) body:is(.writing, .chrome-quiet, .book-away):not(:has(.selbar:not([hidden]), .word-leaf:not([hidden]), .lookup:not([hidden]), .ex-card:not([hidden]), .dlg:not([hidden]), .ask-box:not([hidden]), .reference-leaf:not([hidden]), .note:focus-within)) #rail-corner:not(:hover):not(:focus-within),
+html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) body.quiet:not(:has(.reading-host:not(.away), .selbar:not([hidden]), .word-leaf:not([hidden]), .lookup:not([hidden]), .ex-card:not([hidden]), .dlg:not([hidden]), .ask-box:not([hidden]), .reference-leaf:not([hidden]), .note:focus-within)) #rail-corner:not(:hover):not(:focus-within) {
   opacity: 0;
   pointer-events: none;
+}
+/* Studio with Beside open while the left bar is folded: start the writing viewport below #rail-corner so the corner
+   never sits on manuscript lines at 1280x800, while the paper leaf still reaches the top edge. */
+html[data-nav="left"][data-rail-folded="true"] .desk-host:has(~ .desk-beside:not([hidden]):not(.whole)) > .page.writing-page > .desk-run {
+  top: calc(56 * var(--u));
+}
+html.desktop-mac[data-nav="left"][data-rail-folded="true"]:not(.desktop-fullscreen) .desk-host:has(~ .desk-beside:not([hidden]):not(.whole)) > .page.writing-page > .desk-run {
+  top: calc(54 * var(--u));
 }
 html[data-nav="left"] body.in-pharos #rail-corner,
 html.desktop-focus-mode #rail-corner {
