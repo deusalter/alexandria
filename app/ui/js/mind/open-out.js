@@ -4,7 +4,8 @@ import { questionWords } from '../project-rules.js';
 import { agentName } from '../archive.js';
 import { keyed } from '../commands.js';
 import { h } from '../dom.js';
-import { exchanges, paragraphs, settled } from './dialogue.js';
+import { renderAnswerInto } from './answer-md.js';
+import { exchanges, settled } from './dialogue.js';
 import { keepSettled, leaf, readFor, settleLeaf, thread, threads } from './join.js';
 
 const back = o =>
@@ -112,7 +113,7 @@ export function apart(o) {
             'div',
             { class: 'mk-agent summon answer', 'data-agent': answers[i].by },
             h('div', { class: 'who label' }, h('b', { class: 'mk-name' }, agentName(answers[i].by))),
-            h('div', { class: 'ans-body' }, paragraphs(answers[i].text)),
+            renderAnswerInto(h('div', { class: 'ans-body' }), answers[i].text),
           ),
         ),
       );

@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
+import { startRealServer, launchBrowser, authenticateContext, createRunner, waitInPage } from './ui-harness.mjs';
 
 const runner = createRunner();
 let srv = null;
@@ -154,10 +154,10 @@ try {
       await f.locator('#land-menu .lm-act', { hasText: 'Shut' }).click();
 
       // Wait until PUT /api/state has persisted both colours and shut
-      await page.waitForFunction(async () => {
+      await waitInPage(page, async () => {
         const r = await fetch('/api/state', { cache: 'no-store' }).then(x => x.json());
         return r?.state?.atlas?.colours?.Quarry === 2 && r?.state?.atlas?.shut?.Harbor === true;
-      }, null, { timeout: 8000 });
+      }, undefined, 'atlas colours and shut persisted', 8000);
 
       // Reload page -> Quarry colour & Harbor shut island persist!
       await page.reload({ waitUntil: 'domcontentloaded' });
