@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout, loadArchive, searchTextsByName } from '../server/archive.mjs';
 import { collapseLetterspacing, detectBookHeadings } from '../server/book-headings.mjs';
+import { mendBlockText } from '../server/import/mend-words.mjs';
 import { searchArchive } from '../server/search.mjs';
 import { addStarter, listStarters } from '../server/starters.mjs';
 
@@ -318,6 +319,82 @@ await check('unconvincing cases: fewer than 3 headings or many short stub chapte
     chapters: [{ id: 't-st-1', title: 'Pages 1-40', blocks: makeBlocks('t-st-1', stubLines, 1) }],
   });
   assert.deepEqual(stubFound, [], 'repeated tiny stub sections must be rejected');
+});
+
+await check('play speaker names (HAMLET, HORATIO) and lone uppercase lines (SALT, NOTICE) are not taken for chapters, and "M A R Y  A N N" keeps its word space through mend-words', async () => {
+  // 1. Play without kind: 'drama' — single-block speeches & stage directions
+  const speech = (who) => `${who} spoke at length across the battlements, recounting how the watchmen had seen the cold mist rise over the moat and the guards whisper beneath the parapet while the bells of Elsinore struck the midnight hour and nobody dared stir until the dawn broke grey over the eastern wall of the castle.`;
+  const playLines = [
+    '[Enter Bernardo and Francisco.]',
+    'HAMLET', speech('Hamlet'),
+    'HORATIO', speech('Horatio'),
+    '[Enter Ghost.]',
+    'MARCELLUS', speech('Marcellus'),
+    'HAMLET', speech('Hamlet again'),
+    'HORATIO', speech('Horatio again'),
+    'Exit.',
+  ];
+  const playFound = detectBookHeadings({
+    work: { id: 'w-play', title: 'Tragedy of the Rampart', author: 'W. Quill' },
+    chapters: [{ id: 't-pl-1', title: 'Pages 1-40', blocks: makeBlocks('t-pl-1', playLines, 1) }],
+  });
+  assert.deepEqual(playFound, [], 'play speaker names must not become chapters');
+
+  // 2. Play with ACT headings AND many speaker names -> ACT headings win, speaker names ignored
+  const actPlayLines = [
+    'ACT I',
+    'HAMLET', ...prose('act1-h', 2),
+    'HORATIO', ...prose('act1-ho', 2),
+    'MARCELLUS', ...prose('act1-m', 2),
+    'ACT II',
+    'HAMLET', ...prose('act2-h', 2),
+    'HORATIO', ...prose('act2-ho', 2),
+    'MARCELLUS', ...prose('act2-m', 2),
+    'ACT III',
+    'HAMLET', ...prose('act3-h', 2),
+    'HORATIO', ...prose('act3-ho', 2),
+    'MARCELLUS', ...prose('act3-m', 2),
+  ];
+  const actFound = detectBookHeadings({
+    work: { id: 'w-act-play', title: 'Three Acts', author: 'W. Quill' },
+    chapters: [{ id: 't-ap-1', title: 'Pages 1-40', blocks: makeBlocks('t-ap-1', actPlayLines, 1) }],
+  });
+  assert.deepEqual(actFound.map((h) => h.title), ['ACT I', 'ACT II', 'ACT III'], 'ACT headings win over speaker cues');
+
+  // 3. Incidental lone uppercase signs/labels ("SALT", "NOTICE", "CLOSED", "HARBOUR OFFICE") mid-page in prose
+  const signLines = [
+    ...prose('p1', 5),
+    'On the tin canister stood a single stenciled word.',
+    { text: 'SALT', page: 3 },
+    ...prose('p2', 5),
+    'Nailed to the boathouse door was a weathered placard.',
+    { text: 'NOTICE', page: 7 },
+    ...prose('p3', 5),
+    'Across the shuttered window hung a faded card.',
+    { text: 'CLOSED', page: 11 },
+    ...prose('p4', 5),
+    'Above the stone archway was carved the name of the depot.',
+    { text: 'CUSTOMS HOUSE', page: 15 },
+    ...prose('p5', 5),
+  ];
+  const signFound = detectBookHeadings({
+    work: { id: 'w-signs', title: 'Harbour Tales', author: 'M. Reed' },
+    chapters: [
+      { id: 't-sg-1', title: 'Pages 1-20', blocks: makeBlocks('t-sg-1', signLines, 1) },
+    ],
+  });
+  assert.deepEqual(signFound, [], 'incidental lone uppercase signs/labels must not become chapters');
+
+  // 4. Letterspaced two-word name "M A R Y  A N N" keeps its double space through mendBlockText -> "MARY ANN" (not "MARYANN")
+  const mended = mendBlockText('M A R Y  A N N', {
+    isEnglish: true,
+    keepPunctSpace: false,
+    bookWords: new Map(),
+    bookHyphenated: new Map(),
+    dict: { word: () => false, hyphenated: () => false, hasSyllableBreak: () => false },
+  });
+  assert.equal(mended.text, 'M A R Y  A N N', 'mendBlockText must preserve word-separating double space in letterspaced caps');
+  assert.equal(collapseLetterspacing(mended.text), 'MARY ANN', 'collapseLetterspacing produces MARY ANN, not MARYANN');
 });
 
 await check('all public-domain starter books keep their exact original contents unchanged', async () => {
