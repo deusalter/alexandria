@@ -12,10 +12,15 @@ let srv = null, browser = null, agents = null;
 const must = (ok, what) => { if (!ok) throw new Error(what); };
 
 let next = { text: 'A concise answer about the passage.' };
-const standin = async ({ prompt, onDelta }) => {
+let onSummonDone = null;
+const standin = async ({ prompt, onDelta, signal }) => {
   if (prompt.includes('Compare their two answers')) return JSON.stringify({ crux: null });
+  if (next.wait) await next.wait;
   if (next.fail) throw new Error(next.fail);
   onDelta(next.text || 'An answer.');
+  if (next.hold) {
+    await new Promise((done) => signal.addEventListener('abort', done, { once: true }));
+  }
 };
 
 const startStandin = () => new Promise((resolve) => {
@@ -32,7 +37,13 @@ const startStandin = () => new Promise((resolve) => {
     }
     let raw = '';
     req.on('data', c => (raw += c));
-    req.on('end', () => handleSummon(req, res, srv.archiveDir, JSON.parse(raw), { runner: standin }));
+    req.on('end', () => {
+      Promise.resolve(handleSummon(req, res, srv.archiveDir, JSON.parse(raw), { runner: standin })).finally(() => {
+        const cb = onSummonDone;
+        onSummonDone = null;
+        cb?.();
+      });
+    });
   }).listen(0, '127.0.0.1', () => resolve(agents.address().port));
 });
 
@@ -122,7 +133,7 @@ try {
     await page.waitForFunction(() => document.querySelectorAll('.margin .ex-sign').length === 1);
   });
 
-  await runner.check('failed Ask conversation can still be removed', async () => {
+  await runner.check('failed Ask conversation shows Try again first and can be removed', async () => {
     await page.keyboard.press('a');
     await page.waitForSelector('.dl-line');
     next = { fail: 'Connection dropped.' };
@@ -130,9 +141,115 @@ try {
     await page.locator('.dl-line').press('Enter');
     await page.waitForSelector('.dl-failed');
     await page.waitForSelector('.dl-remove');
+    const order = await page.evaluate(() => {
+      const again = document.querySelector('.dl-again button');
+      const rem = document.querySelector('.dl-remove');
+      return {
+        againText: again?.textContent?.trim(),
+        tryFirst: Boolean(again && rem && (again.compareDocumentPosition(rem) & Node.DOCUMENT_POSITION_FOLLOWING)),
+      };
+    });
+    must(order.againText === 'Try again' && order.tryFirst, `Failed Ask must show Try again before Remove: ${JSON.stringify(order)}`);
     await page.locator('.dl-remove').click();
     await page.waitForSelector('#toast:not([hidden]) button');
     must(await page.locator('.dlg').count() === 0, 'failed Ask dialogue should close on Remove');
+  });
+
+  await runner.check('stopped Ask conversation can be removed', async () => {
+    await page.keyboard.press('a');
+    await page.waitForSelector('.dl-line');
+    const doneStop = new Promise((r) => { onSummonDone = r; });
+    next = { text: 'Partial stopped reply.', hold: true };
+    await page.locator('.dl-line').fill('Stop mid-stream?');
+    await page.locator('.dl-line').press('Enter');
+    await page.waitForFunction(() => (document.querySelector('.dlg .ans-body')?.textContent || '').includes('Partial stopped reply.'));
+    await page.locator('.dl-foot button:text-is("Stop")').click();
+    await doneStop;
+    await page.waitForSelector('.dl-remove');
+    await page.locator('.dl-remove').click();
+    await page.waitForSelector('.dlg', { state: 'detached' });
+    await page.waitForSelector('#toast:not([hidden]) button');
+  });
+
+  await runner.check('Quick Ask Keep -> Remove -> Step back restores gloss, and failed Quick Ask shows Try again first then Remove', async () => {
+    await page.evaluate(() => {
+      const b = document.querySelectorAll('.book .column [data-block]')[1] || document.querySelector('.book .column [data-block]');
+      const w = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+      let n = null;
+      while (w.nextNode()) {
+        if (!w.currentNode.parentElement?.closest('.pn') && w.currentNode.nodeValue.trim().length > 10) { n = w.currentNode; break; }
+      }
+      const r = document.createRange();
+      r.setStart(n, 0);
+      r.setEnd(n, Math.min(24, n.length));
+      const s = getSelection();
+      s.removeAllRanges();
+      s.addRange(r);
+    });
+    next = { text: 'A quick margin answer.' };
+    await page.keyboard.press('Shift+A');
+    await page.waitForSelector('.qk-leaf .qk-line:focus');
+    await page.locator('.qk-leaf .qk-line').fill('Quick meaning?');
+    await page.locator('.qk-leaf .qk-line').press('Enter');
+    await page.waitForSelector('.qk-leaf .qk-keep');
+    const glossesBefore = await page.locator('.margin .gloss').count();
+    await page.locator('.qk-leaf .qk-keep').click();
+    await page.waitForFunction(() => document.querySelector('.qk-leaf .qk-keep')?.textContent?.trim() === 'Kept');
+    await page.waitForFunction((n) => document.querySelectorAll('.margin .gloss').length === n + 1, glossesBefore);
+
+    await page.locator('.qk-leaf .qk-remove').click();
+    await page.waitForSelector('.qk-leaf', { state: 'detached' });
+    await page.waitForSelector('#toast:not([hidden]) button');
+    const afterRemove = await page.evaluate(() => [...document.querySelectorAll('.margin .gloss')].map(e => ({ cls: e.className, text: e.textContent.slice(0, 60) })));
+    must(afterRemove.length === glossesBefore, `Quick Ask gloss should be gone after Remove (before=${glossesBefore}, after=${JSON.stringify(afterRemove)})`);
+
+    await page.locator('#toast button', { hasText: 'Step back' }).click();
+    await page.waitForFunction((n) => document.querySelectorAll('.margin .gloss').length === n + 1, glossesBefore);
+
+    // Failed Quick Ask: Try again is first, followed by Remove.
+    next = { fail: 'Quick network drop.' };
+    await page.keyboard.press('Shift+A');
+    await page.waitForSelector('.qk-leaf .qk-line:focus');
+    await page.locator('.qk-leaf .qk-line').fill('Will quick fail?');
+    await page.locator('.qk-leaf .qk-line').press('Enter');
+    await page.waitForSelector('.qk-leaf .qk-retry .qk-remove');
+    const qkBtns = await page.locator('.qk-leaf .qk-retry button').allTextContents();
+    must(qkBtns[0] === 'Try again' && qkBtns.includes('Remove'), `Failed Quick Ask must put Try again first and offer Remove: ${JSON.stringify(qkBtns)}`);
+    await page.locator('.qk-leaf .qk-retry .qk-remove').click();
+    await page.waitForSelector('.qk-leaf', { state: 'detached' });
+  });
+
+  await runner.check('failed Explain shows Try again first and can be removed', async () => {
+    await page.evaluate(() => {
+      const b = document.querySelectorAll('.book .column [data-block]')[2] || document.querySelector('.book .column [data-block]');
+      const w = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+      let n = null;
+      while (w.nextNode()) {
+        if (!w.currentNode.parentElement?.closest('.pn') && w.currentNode.nodeValue.trim().length > 10) { n = w.currentNode; break; }
+      }
+      const r = document.createRange();
+      r.setStart(n, 0);
+      r.setEnd(n, Math.min(20, n.length));
+      const s = getSelection();
+      s.removeAllRanges();
+      s.addRange(r);
+      document.querySelector('.book .column')?.focus();
+    });
+    next = { fail: 'Explain dropped.' };
+    await page.keyboard.press('e');
+    await page.waitForSelector(':is(.ex-card, .ex-leaf) .ex-retry');
+    await page.waitForSelector(':is(.ex-card, .ex-leaf) .ex-remove');
+    const exOrder = await page.evaluate(() => {
+      const retry = document.querySelector(':is(.ex-card, .ex-leaf) .ex-retry');
+      const rem = document.querySelector(':is(.ex-card, .ex-leaf) .ex-remove');
+      return {
+        retryText: retry?.textContent?.trim(),
+        tryFirst: Boolean(retry && rem && (retry.compareDocumentPosition(rem) & Node.DOCUMENT_POSITION_FOLLOWING)),
+      };
+    });
+    must(exOrder.retryText === 'Try again' && exOrder.tryFirst, `Failed Explain must put Try again before Remove: ${JSON.stringify(exOrder)}`);
+    await page.locator(':is(.ex-card, .ex-leaf) .ex-remove').click();
+    await page.waitForSelector(':is(.ex-card, .ex-leaf)', { state: 'detached' });
   });
 
   must(errors.length === 0, 'page errors: ' + errors.join('; '));

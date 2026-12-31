@@ -993,6 +993,7 @@ async function keepAskAsNote(o) {
 
 async function removeAsk(o) {
   if (o.run || o.removed) return;
+  if (o.stopping) await o.stopping.catch(() => {});
   const id = o.id;
   if (!id) {
     o.removed = true;
@@ -1001,22 +1002,33 @@ async function removeAsk(o) {
     else leave(o);
     return;
   }
-  try {
-    await api('DELETE', '/api/conversations/' + encodeURIComponent(id));
-  } catch (e) {
-    if (open === o) draw(o, e?.message || 'Could not remove this conversation.');
-    else toast(e?.message || 'Could not remove this conversation.', 6000);
-    return;
+  let deleted = false;
+  for (let tries = 0; tries < 8; tries += 1) {
+    try {
+      await api('DELETE', '/api/conversations/' + encodeURIComponent(id));
+      deleted = true;
+      break;
+    } catch (e) {
+      if (e?.status === 409 && performance.now() < letGoBy && tries < 7) {
+        await new Promise(r => setTimeout(r, 150));
+        continue;
+      }
+      if (open === o) draw(o, e?.message || 'Could not remove this conversation.');
+      else toast(e?.message || 'Could not remove this conversation.', 6000);
+      return;
+    }
   }
+  if (!deleted) return;
   o.removed = true;
   putSummons(id, null);
   const { P } = o.at || {};
   if (P) {
-    for (const old of [...P.items.left].filter(i => i.summons === id)) {
+    for (const old of [...P.items.left].filter(i => i.summons === id || i.said === id)) {
       const idx = P.items.left.indexOf(old);
       if (idx >= 0) P.items.left.splice(idx, 1);
       if (old.el && old.el !== o.view.el) old.el.remove();
     }
+    P.flow?.settle?.(P);
   }
   emit('archive:changed', { changes: [{ kind: 'summons', id }] });
   if (open === o) closeAsk({ soft: true });
@@ -1117,29 +1129,34 @@ export async function openQuickAsk() {
         followups: [],
         residue: saved.residue || { gloss: '', crossrefs: [], memory: [] },
       });
-      if (about.P && about.P.col.isConnected) {
+      if (about.P && about.P.col.isConnected && !about.P.items.left.some(i => i.summons === saved.id || i.said === saved.id)) {
         mark ||= markWords(wordsIn(about.P, about.block, about), saved.agent);
         const item = {
           summons: saved.id,
+          said: saved.id,
+          kind: 'agent',
           anchor: mark || about.block,
+          block: about.blockId,
           start: about.from,
           agent: saved.agent,
           el: glossOf({ id: saved.id, turns: saved.turns, anchor: saved.anchor }),
         };
         about.P.items.left.push(item);
         about.P.left.append(item.el);
+        about.P.flow?.settle?.(about.P);
         about.P.lay?.();
       }
       refresh().catch(() => {});
     },
     onRemove(removedId) {
       if (about.P && about.P.col.isConnected) {
-        for (const old of [...about.P.items.left].filter(i => i.summons === removedId)) {
+        for (const old of [...about.P.items.left].filter(i => i.summons === removedId || i.said === removedId)) {
           const idx = about.P.items.left.indexOf(old);
           if (idx >= 0) about.P.items.left.splice(idx, 1);
           old.el?.remove();
         }
         if (mark) mark = unmark(mark);
+        about.P.flow?.settle?.(about.P);
         about.P.lay?.();
       }
     },
@@ -1400,7 +1417,10 @@ function hear(o, { turn, question = null, before = '', name, url, payload = null
   // Letting go of it is not enough: it goes on without a window.
   run.stop = () => {
     if (follows) { stopRun(name).catch(e => draw(o, e.message)); return; }
-    ctrl.abort(); stopRun(name).catch(e => toast(e.message, 6000));
+    ctrl.abort();
+    o.stopping = stopRun(name).then(res => {
+      if (res?.threadId && !o.id) { o.id = res.threadId; if (open === o) draw(o); }
+    }).catch(e => toast(e.message, 6000));
     letGoBy = performance.now() + 10000; if (o.id) letGo.set(o.id, { id: /^theirs-/.test(turn.id) ? null : turn.id, text: turn.text || before, by: letGoBy }); ended('stopped');
   };
   // A sentence near the caret and words selected by the writer may have the same quote.
