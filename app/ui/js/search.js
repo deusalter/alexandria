@@ -29,7 +29,7 @@ const FROM_RIGHT = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Scrip
 const joined = parts => parts.map(x => String(x == null || x === false ? '' : x).trim()).filter(Boolean).map(x => (FROM_RIGHT.test(x) ? `\u2068${x}\u2069` : x)).join(', ');
 const foldAll = s => fold(unbroken(s)); // to look through, not to cut: its places are not those of the text
 const workPageInfo = new WeakMap();
-const warmBookPageModel = () => loadBookPageModel(() => { if (searching()) look(false); });
+const warmBookPageModel = () => loadBookPageModel(() => { if (searching() && !soon) look(false); });
 function pageInfoFor(w) {
   if (!w || typeof w !== 'object') return null;
   const make = warmBookPageModel();
@@ -90,7 +90,7 @@ let things = null, draft = '', mentioned = new Map();
 let ten = null;
 function theTen() {
   if (ten) return ten; ten = [];
-  api('GET', '/api/starters').then(({ books }) => { ten = books; things = null; if (searching()) look(false); }, () => { ten = null; });
+  api('GET', '/api/starters').then(({ books }) => { ten = books; things = null; if (searching() && !soon) look(false); }, () => { ten = null; });
   return ten;
 }
 function gather() {
@@ -1434,8 +1434,8 @@ function refreshResults() {
   if (!searching()) stood = null;
   else if (got) stood = { words: typed, got };
   cancelAsking(); things = null; line?.it?.stop?.(); line = null; whereOf.clear(); asked.clear();
-  if (searching()) { look(false); wanted = enter; }
+  if (searching()) { if (!soon) look(false); wanted = enter; }
 } // what was found stands until the new answer is here: you stay where you are in the list, and an Enter still waits
 on('theme', () => { if (line?.it.el.isConnected && searching()) line.it.again(); else { line?.it?.stop?.(); line = null; } if (searching()) underline(list.querySelector('.fi-hit[aria-selected=true]'), true); }); // each theme draws them in its own hand
 on('elsewhere', ({ changes }) => { if (searching() && (!changes || changes.some(c => c.kind === 'research'))) study(); });
-on('manuscripts:changed', () => { things = null; line?.it?.stop?.(); line = null; if (searching()) look(false); });
+on('manuscripts:changed', () => { things = null; line?.it?.stop?.(); line = null; if (searching() && !soon) look(false); });
