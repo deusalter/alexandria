@@ -56,9 +56,16 @@ export const facesFor = (list) => [declared(), ...Object.entries(LANGS).map(([k,
 let base = null, style = null;
 /** After a theme was put on. */
 export function faces() {
-  if (!base) { base = document.head.appendChild(document.createElement('style')); base.textContent = declared(); style = document.head.appendChild(document.createElement('style')); }
-  style.textContent = '';
+  if (style) style.textContent = '';
   const now = getComputedStyle(document.documentElement), had = FACES.map((f) => [f, now.getPropertyValue(f).trim()]).filter(([, v]) => v);
+  if (!base) {
+    base = document.createElement('style');
+    base.setAttribute('data-ax-faces', '');
+    base.textContent = declared();
+    style = document.createElement('style');
+    style.setAttribute('data-ax-faces', '');
+    document.head.append(base, style);
+  }
   const rule = (sel, first) => `${sel} { ${had.map(([f, v]) => `${f}: ${around(v, first)};`).join(' ')} }`;
   style.textContent = [rule('html[data-theme][data-light]'), ...Object.entries(LANGS).map(([k, sel]) => rule('html[data-theme][data-light] ' + sel, k))].join('\n');
 }

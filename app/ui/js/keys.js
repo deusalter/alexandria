@@ -1,13 +1,12 @@
 /* The keyboard: it runs commands, then the keys the open place answers to. While you type, only keys held
    with Ctrl or Alt are heard: Alt with a key does what the key does alone. */
-import { arrangeOpen, closeArrange } from './arrange.js';
-import { askOpen, backOutOfAsk } from './ask.js';
+import { arrangeOpen, askOpen, backOutOfAsk, closeArrange } from './ask-door.js';
 import { commandFor, commandOf, heldKey, isMac, keyName } from './commands.js';
-import { searchFor, searching } from './search.js';
+import { searchFor, searching } from './search-door.js';
 import { hand } from './hand.js';
 import { closeMenu, menuOpen } from './menu.js';
 import { closeTopOverlay } from './overlay.js';
-import { closeGraphSelection, graphHost } from './places/graph.js';
+import { closeGraphSelection, graphHost } from './graph-door.js';
 import { back, behind, go, trail } from './router.js';
 import { state } from './state.js';
 import { isTrying } from './try-look.js';

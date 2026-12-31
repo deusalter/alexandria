@@ -327,11 +327,13 @@ let waitingAt = 0;
 let waitingTotal = null;
 const resetWaiting = () => { waitingPromise = null; waitingAt = 0; waitingTotal = null; };
 on('archive:changed', resetWaiting);
-on('elsewhere', resetWaiting);
+on('elsewhere', ({ changes } = {}) => {
+  if (!changes || changes.some(c => c.kind === 'work' || c.kind === 'annotation' || c.kind === 'highlights' || c.kind === 'import')) resetWaiting();
+});
 /** How many highlights wait, for their book or their place in it: the last that is known, and told(n) once the server has said. */
 export function howMany(told) {
   const now = Date.now();
-  const req = waitingTotal !== null && now - waitingAt < 1500
+  const req = waitingTotal !== null && now - waitingAt < 5000
     ? Promise.resolve({ total: waitingTotal })
     : (waitingPromise ||= api('GET', '/api/import/highlights/waiting').then(
         got => { waitingTotal = got.total; waitingAt = Date.now(); waitingPromise = null; return got; },

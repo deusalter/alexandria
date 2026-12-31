@@ -1,7 +1,7 @@
 /* A rearrangement is watched, not found afterwards: what stays on the screen travels to its new place, all at once,
    so that you can follow any one thing with your eye. What is new fades in. Books, notes, passages and paragraphs
    are known by their data-id or data-block, a book on a shelf by its id. Without View Transitions, or when you want less motion, it just happens. */
-import { graphHost } from '../places/graph.js';
+import { graphHost } from '../graph-door.js';
 import { moves, quick, watched } from '../themes.js';
 
 const seen = el => {

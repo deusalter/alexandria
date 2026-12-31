@@ -1543,8 +1543,9 @@ export async function loadGraphLinkedNotes(archiveDir, graph) {
     const cached = readCachedJson(idx, 'graph_node_notes', rev);
     if (Array.isArray(cached)) return cached;
 
-    const resolved = typeof graph === 'function' ? graph() : graph;
+    const resolved = typeof graph === 'function' ? await graph() : graph;
     if (!resolved || !Array.isArray(resolved.nodes) || resolved.nodes.length === 0) return [];
+    const revNow = idx.getRevision();
     const noteIds = [];
     for (const nd of resolved.nodes) {
       if (nd && typeof nd.id === 'string' && nd.id.startsWith('note:')) {
@@ -1604,7 +1605,7 @@ export async function loadGraphLinkedNotes(archiveDir, graph) {
       });
     }
 
-    writeCachedJson(idx, 'graph_node_notes', rev, out);
+    writeCachedJson(idx, 'graph_node_notes', revNow, out);
     return out;
   });
 }
@@ -1623,8 +1624,9 @@ export async function loadGraphNodeTexts(archiveDir, graph) {
     const cached = readCachedJson(idx, 'graph_node_texts', rev);
     if (Array.isArray(cached)) return cached;
 
-    const resolved = typeof graph === 'function' ? graph() : graph;
+    const resolved = typeof graph === 'function' ? await graph() : graph;
     if (!resolved || !Array.isArray(resolved.nodes) || resolved.nodes.length === 0) return [];
+    const revNow = idx.getRevision();
 
     const chapterIds = new Set();
     const blockNodesByText = new Map(); // textId -> Set<blockOrFnId>
@@ -1762,7 +1764,7 @@ export async function loadGraphNodeTexts(archiveDir, graph) {
     }
     if (markedTextIds.length > 0) {
       const marked = [...pickedByText].filter(([tid]) => wantedNow.get(tid)).map(([tid, item]) => [tid, { wanted: wantedNow.get(tid), item }]);
-      writeCachedJson(idx, 'graph_node_marked', rev, Object.fromEntries(marked));
+      writeCachedJson(idx, 'graph_node_marked', revNow, Object.fromEntries(marked));
     }
 
     const out = [];
@@ -1805,7 +1807,7 @@ export async function loadGraphNodeTexts(archiveDir, graph) {
       });
     }
 
-    writeCachedJson(idx, 'graph_node_texts', rev, out);
+    writeCachedJson(idx, 'graph_node_texts', revNow, out);
     return out;
   });
 }

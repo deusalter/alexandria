@@ -1,10 +1,10 @@
 /* The guide is a book. F1 opens it at the chapter about the place you are in, and puts it on your shelf first if it is not there yet.
    F1 again brings you back. */
 import { A, api, refresh } from './archive.js';
-import { askOpen, closeAsk } from './ask.js';
+import { askOpen, closeAsk } from './ask-door.js';
 import { toast } from './pieces.js';
 import { back, behind, currentSurface, go, openTarget, redraw } from './router.js';
-import { searchFor, searching } from './search.js';
+import { searchFor, searching } from './search-door.js';
 import { state } from './state.js';
 import { store } from './store.js';
 

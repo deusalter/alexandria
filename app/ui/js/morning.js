@@ -1,6 +1,7 @@
 /* What can stand on the morning page, and the page the app makes of it by itself. The page is places/morning.js;
    why it is as it is: docs/design/morning.md. Every word here is yours, a book's or an agent's, as it stands in the archive. */
 import { A, api, chapterOf, date, firstChapterOf } from './archive.js';
+import { dayOf } from './day-of.js';
 import { sentences } from '../desk/sentences.js';
 import { closed, NOTES, struck } from '../desk/withheld.js';
 import { FORMULA, read } from './formula.js';
@@ -8,18 +9,12 @@ import { through } from './read.js';
 import { bookName, hrefFor, parse } from './router.js';
 import { store } from './store.js';
 import { calledOf } from './mind/dates.js';
-import { stem, toNote } from './mind/folders.js';
+import { stem, toNote } from './mind/note-ref.js';
 import { allKept } from './mind/keeping.js';
 import { workOf } from './mind/things.js';
 
+export { dayOf };
 export const KINDS = ['writing', 'reading', 'marked', 'question'];
-
-/** The day a moment belongs to, 'YYYY-MM-DD'. A day begins at four in the morning. */
-export function dayOf(now = new Date()) {
-  const d = new Date(now);
-  d.setHours(d.getHours() - 4);
-  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
-}
 
 /** The page an agent made for a day while you were away, or null: { day, agent, do }. */
 export const madeFor = async day => (await api('GET', '/api/morning?day=' + day).catch(() => ({}))).page || null;

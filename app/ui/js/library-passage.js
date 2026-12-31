@@ -1,11 +1,16 @@
 // A few books leave room for one passage. Read it on demand, without recording a visit.
-import { sentences } from '../desk/sentences.js';
 import { closed, struck } from '../desk/withheld.js';
 import { A, api } from './archive.js';
 import { endsWith, finished } from './how-far.js';
 import { h } from './dom.js';
-import { asReadLines } from './mind/folders.js';
+import { asReadLines } from './mind/as-read.js';
 import { store } from './store.js';
+
+let sentencesFn = null;
+async function loadSentences() {
+  if (!sentencesFn) sentencesFn = (await import('../desk/sentences.js')).sentences;
+  return sentencesFn;
+}
 
 // One local read per shelf. Until it succeeds there are no excerpts. A hidden
 // paragraph suppresses its draft chapter because raw lines are not paragraph IDs.
@@ -68,7 +73,7 @@ export function firstLine(w, may) {
   return '';
 }
 
-function ending(w, may) {
+async function ending(w, may) {
   const cs = [...(w.chapters || [])].reverse().sort((a, b) => String(b.lastEdited || '').localeCompare(String(a.lastEdited || '')));
   for (const c of cs) {
     if (!may(c.id, w.id, 'all:manuscripts')) continue;
@@ -79,6 +84,7 @@ function ending(w, may) {
       const before = lines.pop();
       text = before.text + '\n' + text; line = before.line;
     }
+    const sentences = await loadSentences();
     const start = sentences(text).find(([at]) => text.length - at <= 280)?.[0] || 0;
     return { text: text.slice(start), href: '#studio/' + c.id + '?line=' + line };
   }
@@ -92,6 +98,7 @@ export async function passage(w, may) {
   if (w.id.startsWith('ms-')) return ending(w, may);
   if (!may(w.id)) return;
   if (w.scanned && !w.machineReading) return;
+  const sentences = await loadSentences();
   const kept = store.get('place.' + w.id, null);
   // The Library rounds up near the end. Keep the Reader's place until the last page.
   const done = kept ? finished(w, kept, store.get('said.' + w.id, null)) : w.status === 'read' || w.progress >= 1;
@@ -146,7 +153,8 @@ export async function passage(w, may) {
 
 // Try the whole first sentence, then complete phrases. Measure in the theme's own face.
 export function setPassage(head, rest, text) {
-  const sentence = text.slice(...sentences(text)[0]).trim();
+  const first = sentencesFn ? sentencesFn(text)[0] : null;
+  const sentence = (first ? text.slice(...first) : text).trim();
   const ends = [0, ...Array.from(sentence.matchAll(/[,;，；、،؛–—]|(?<=\s)-(?=\s)/gu), m => m.index + 1), sentence.length];
   const line = parseFloat(getComputedStyle(head).lineHeight);
   let left = 0, right = ends.length;

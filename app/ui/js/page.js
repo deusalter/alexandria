@@ -1,7 +1,7 @@
 /* Beside a page of words: what agents said about them, and what a theme draws around the page. The pages themselves are
    ui/reader and ui/studio. Position is identity: no agent word on the right, no word of yours on the left. */
 import { A, agentName } from './archive.js';
-import { glossOf } from './ask.js';
+import { glossOf } from './ask-door.js';
 import { h, md } from './dom.js';
 import { state } from './state.js';
 import { coming, slot } from './themes.js';

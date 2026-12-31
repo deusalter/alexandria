@@ -19,6 +19,7 @@ import { capitals, languageOf, runs, together } from './script.js';
 import { toast } from './pieces.js';
 import { PLACES, chapterCount, go, lastText, openLabel, openTarget, parse, placeName, trail } from './router.js';
 import { scale as uiScale } from './scale.js';
+import { registerSearch } from './search-door.js';
 import { state } from './state.js';
 import { store } from './store.js';
 
@@ -1439,3 +1440,4 @@ function refreshResults() {
 on('theme', () => { if (line?.it.el.isConnected && searching()) line.it.again(); else { line?.it?.stop?.(); line = null; } if (searching()) underline(list.querySelector('.fi-hit[aria-selected=true]'), true); }); // each theme draws them in its own hand
 on('elsewhere', ({ changes }) => { if (searching() && (!changes || changes.some(c => c.kind === 'research'))) study(); });
 on('manuscripts:changed', () => { things = null; line?.it?.stop?.(); line = null; if (searching()) look(false); });
+registerSearch({ searching, searchFor, openNoteFinder, warmTitles });

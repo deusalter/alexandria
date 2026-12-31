@@ -35,22 +35,10 @@ const slashTo = find => e => {
   return !!field;
 };
 
+import { GRAPHS, graphHost, registerGraph } from '../graph-door.js';
+export { GRAPHS, graphHost };
+
 const isNight = () => document.documentElement.dataset.light === 'night';
-const graph = (id, name) => ({ id, name, embed: true, url: () => `graphs/${id}/index.html?embed=1&hosted=1` });
-export const GRAPHS = {
-  atlas: graph('atlas', 'Atlas'),
-  celestial: graph('celestial', 'Uranographia'),
-  cloisonne: graph('cloisonne', 'Cloisonné'),
-  murmuration: graph('murmuration', 'Murmuration'),
-  pixelfield: graph('pixelfield', 'Pixelfield'),
-  planet: graph('planet', 'Planet'),
-};
-// Pixelfield has a plate for the night, and Murmuration an evening. They are opened as it is outside, and turn when they are told.
-for (const id of ['pixelfield', 'murmuration'])
-  Object.assign(GRAPHS[id], {
-    url: () => `graphs/${id}/index.html?embed=1&hosted=1${isNight() ? '&theme=night' : ''}`,
-    told: () => G.post({ type: 'graph.control', op: 'late', on: isNight() }, id),
-  });
 
 /** The picture the graph has on: the one an agent put there, or yours; or null. */
 const on = () => hand.layout.laid.worn || worn();
@@ -77,7 +65,6 @@ function late(main, app, fetched) {
 
 // ---------- the one frame, kept alive ----------
 const KEEP = 3;
-export const graphHost = { gid: null, frame: null, ready: false, shown: false, frames: {} };
 const G = graphHost;
 let host, veil;
 /** Under Search the graph is still the page you are on: it rests, and one that is still loading goes on loading. */
@@ -929,3 +916,5 @@ export function mount(main, route, app) {
     },
   };
 }
+
+registerGraph({ currentGraph, readLegend, closeGraphSelection });

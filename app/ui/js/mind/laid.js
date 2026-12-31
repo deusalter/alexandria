@@ -3,13 +3,15 @@
    shelved by an idea, and the page the day begins with. The server has checked every reference; they are looked at once more here, because
    anything outside may call window.alexandria.direct. What each is for is in docs/design/mind.md. */
 import { A, chapterOf, isChapter } from '../archive.js';
-import { KINDS, dayOf } from '../morning.js';
-import { bookName, workOf } from './things.js';
+import { dayOf } from '../day-of.js';
+import { workOf, bookName } from './work-of.js';
 import { known } from './compositions.js';
 import { hrefFor } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
-import { isNote } from './note-leaf.js';
+
+const KINDS = ['writing', 'reading', 'marked', 'question'];
+const isNote = ref => String(ref || '').startsWith('note:');
 
 const whole = id => String(id || '').split('/')[0];
 

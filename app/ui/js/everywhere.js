@@ -1,13 +1,13 @@
 /* What you can do from every place, in the order it is shown. The keys of a single place are listed at the
    foot, for Settings; the place itself answers to them (ctx.onKey). */
 import { chooseFiles } from './adding.js';
-import { openAsk, openQuickAsk } from './ask.js';
+import { openAsk, openQuickAsk } from './ask-door.js';
 import { emit } from './bus.js';
 import { command, isMac } from './commands.js';
-import { openNoteFinder, searchFor } from './search.js';
+import { openNoteFinder, searchFor } from './search-door.js';
 import { guideHere } from './guide.js';
 import { hand } from './hand.js';
-import { graphHost, readLegend } from './places/graph.js';
+import { graphHost, readLegend } from './graph-door.js';
 import { PLACES, ahead, back, behind, forward, go, goPlace, lastText } from './router.js';
 import { isLeft, toggleFold } from './rail.js';
 import { state } from './state.js';

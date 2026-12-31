@@ -1,12 +1,12 @@
 /* What something else writes to the archive while this window is open: another window, an agent, your own
    editor. The server tells of it (GET /api/events); it is read here, and the open place is drawn again as
    soon as that cannot take anything from under your hands. What this window writes, it already knows. */
-import { askOpen } from './ask.js';
+import { askOpen } from './ask-door.js';
 import { A, WINDOW, api, refresh } from './archive.js';
 import { afterYou, emit, on, pressing } from './bus.js';
 import { PAGE, inPage, pageAll, pageOne } from './dom.js';
 import { redraw } from './router.js';
-import { searching } from './search.js';
+import { searching } from './search-door.js';
 import { state } from './state.js';
 import { store } from './store.js';
 

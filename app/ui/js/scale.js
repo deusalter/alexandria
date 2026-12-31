@@ -7,12 +7,25 @@ let cachedZoom = 0;
 let cachedInlineFontSize = null;
 const dropZoom = () => { cachedZoom = 0; };
 
-if (typeof MutationObserver === 'function' && typeof document !== 'undefined') {
-  new MutationObserver(dropZoom).observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ['style', 'class', 'data-theme', 'data-light'],
-  });
-  if (document.head) new MutationObserver(dropZoom).observe(document.head, { childList: true });
+if (typeof MutationObserver === 'function' && typeof document !== 'undefined' && document.head) {
+  // No theme/app stylesheet sets font-size on html/:root; only watch for dynamically injected <style>
+  // rules that might change root font-size (avoid invalidating on lazy <link>s or faces.js @font-face tags).
+  new MutationObserver(records => {
+    for (const r of records) {
+      for (const n of r.addedNodes) {
+        if (n.nodeName === 'STYLE' && !n.hasAttribute('data-ax-faces') && /font-size/i.test(n.textContent || '')) {
+          dropZoom();
+          return;
+        }
+      }
+      for (const n of r.removedNodes) {
+        if (n.nodeName === 'STYLE' && !n.hasAttribute('data-ax-faces')) {
+          dropZoom();
+          return;
+        }
+      }
+    }
+  }).observe(document.head, { childList: true });
 }
 if (typeof addEventListener === 'function') addEventListener('resize', dropZoom, { passive: true });
 

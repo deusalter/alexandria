@@ -15,8 +15,8 @@ import { h } from './dom.js';
 import { hand } from './hand.js';
 import { menuOpen } from './menu.js';
 import { announce } from './pieces.js';
-import { readLegend } from './places/graph.js';
-import { invalidateLastNote, lastNoteKnown, lastOpenedNote, peekLastNote, resolveLastNote, stem, toNote } from './mind/folders.js';
+import { readLegend } from './graph-door.js';
+import { invalidateLastNote, lastNoteKnown, lastOpenedNote, peekLastNote, resolveLastNote, stem, toNote } from './mind/note-ref.js';
 import { go, goPlace, lastChapterOf, lastText, openTarget, readerTarget, redraw, studioTarget } from './router.js';
 import { textZoom } from './scale.js';
 import { state } from './state.js';
@@ -795,7 +795,7 @@ export function syncRailState() {
     requestAnimationFrame(() => revealActiveInRail());
   }
   if (nowOpen) {
-    if (!wasOpen) drawRailFace();
+    if (!wasOpen && !document.documentElement.hasAttribute('data-first')) drawRailFace();
     queueRailFace();
   }
 }
@@ -1877,7 +1877,7 @@ function syncRailFades(host = document.getElementById('rail-here')) {
   for (const el of host.querySelectorAll(RAIL_SCROLLERS)) updateFade(el);
 }
 function revealActiveInPane(pane, selector = '.on, .here') {
-  if (!pane || !pane.isConnected || !isRailOpen()) return;
+  if (!pane || !pane.isConnected || !isRailOpen() || document.documentElement.hasAttribute('data-first')) return;
   if (pane.scrollHeight <= pane.clientHeight + 2) { updateFade(pane); return; }
   const active = pane.querySelector(selector);
   if (!active || active.offsetParent === null) { updateFade(pane); return; }

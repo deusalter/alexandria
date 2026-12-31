@@ -346,8 +346,15 @@ export async function buildCorpusScript(archiveDir, opts = {}) {
     await yieldToRequests();
     const isBuf = Buffer.isBuffer(built);
     const precomputedJson = isBuf ? built.toString('utf8') : null;
-    let parsedGraph = isBuf ? null : built;
-    const resolveGraph = () => (parsedGraph ??= JSON.parse(precomputedJson));
+    let parsedGraphPromise = isBuf ? null : Promise.resolve(built);
+    // Decode at most once on a cache miss, yielding right after JSON.parse so pending
+    // requests never wait behind both graph decoding and the SQLite openings lookups.
+    const resolveGraph = () => (parsedGraphPromise ??= (async () => {
+      await Promise.resolve();
+      const parsed = JSON.parse(precomputedJson);
+      await yieldToRequests();
+      return parsed;
+    })());
     const [graphTexts, graphLinkedNotes] = await Promise.all([
       loadGraphNodeTexts(archiveDir, resolveGraph),
       loadGraphLinkedNotes(archiveDir, resolveGraph),

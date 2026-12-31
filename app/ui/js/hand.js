@@ -26,10 +26,10 @@ function layDesk(laid) {
 }
 import { walk } from './mind/path.js';
 import { travel } from './mind/travel.js';
-import { dayOf } from './morning.js';
+import { dayOf } from './day-of.js';
 import { calm, registerOverlay } from './overlay.js';
 import { announce, toast } from './pieces.js';
-import { GRAPHS, currentGraph, graphHost } from './places/graph.js';
+import { GRAPHS, currentGraph as rawCurrentGraph, graphHost } from './graph-door.js';
 import { backTo, go, redraw } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
@@ -37,6 +37,7 @@ import { dress } from './loader.js';
 import { followsComputer, lightFor, themeOrder, themes, userSetTheme, wear } from './themes.js';
 
 const AGENT_ALIAS = { 'claude-code': 'claude', claude: 'claude', codex: 'codex', antigravity: 'antigravity' };
+const currentGraph = () => rawCurrentGraph(hand.layout.laid.worn);
 const whose = id => agentName(AGENT_ALIAS[id] || id || 'An agent'); // one with no hand here goes by the name it gave
 
 // The limits (docs/THEMES.md). An agent may move within these, never past them.

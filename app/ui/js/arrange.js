@@ -1,6 +1,7 @@
 /* Asking an agent to arrange the page or the graph: which requests those are, what the agent is told,
    and carrying out what it asks for through the agents' hand. */
 import { A, agentName } from './archive.js';
+import { registerArrange } from './ask-door.js';
 import { blockIn, buildCard, cameFrom, cardButton, giveBack, marginPage, settleCard, standCard, takeCardAway, waiting, withoutHandle } from './card.js';
 import { h, md } from './dom.js';
 import { AGENT_KEY } from './graph-looks.js';
@@ -394,3 +395,5 @@ export function startArrange({ agent, request, place, blockId = null, lost = nul
     },
   });
 }
+
+registerArrange({ arrangeOpen, closeArrange });

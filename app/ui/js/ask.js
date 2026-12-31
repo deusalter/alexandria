@@ -1,6 +1,7 @@
 /* Asking an agent. A question is asked beside what it is about, the answer comes back there, and the two grow down
    the margin (mind/dialogue.js). Everything said is in the archive's summons/ as it is said; closing loses nothing. */
 import { A, AGENTS, agentName, api, putSummons, refresh } from './archive.js';
+import { registerAsk } from './ask-door.js';
 import { arrangeOnRedraw, arrangeOpen, arrangeState, closeArrange, handName, ordersCome, shouldArrange, startArrange, takeUpMorning } from './arrange.js';
 import { emit, on, onFiles } from './bus.js';
 import { addressee, blockIn, cameFrom, giveBack, marginPage, settleCard, takeCardAway, unfolds, withoutHandle } from './card.js';
@@ -1668,8 +1669,8 @@ async function openAt(hash, saved) {
 let left = []; // conversations whose answers were finished, or go on, since the window that asked closed: each opens where it was asked, once you are there
 const alone = new Set(); // of these, the ones nobody else hears
 /** At the start: answers that went on without a window are where they were asked, whole or still being said, and so is a morning page. */
-export async function takeUp() {
-  const { conversations, morning } = await api('POST', '/api/answers/left');
+export async function takeUp(prefetched = null) {
+  const { conversations, morning } = prefetched || await api('POST', '/api/answers/left');
   if (morning) takeUpMorning(morning);
   for (const id of conversations) alone.add(id);
   left = (await Promise.all(conversations.map(id => api('GET', '/api/conversations/' + encodeURIComponent(id)).then(got => got.conversation, () => null)))).filter(Boolean);
@@ -1695,3 +1696,5 @@ function isHere({ place, anchor }) {
   const its = arg?.startsWith('n/') ? 'note:' + plain(arg.slice(2)) : A.get(arg) ? arg : null;
   return !its || its === ref;
 }
+
+registerAsk({ askOpen, closeAsk, backOutOfAsk, askOnRedraw, openAsk, openQuickAsk, takeUp, glossOf });

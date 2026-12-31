@@ -2,11 +2,10 @@
    What a place must provide, and what it is given, is in docs/PLACES.md. */
 import { goOnAdding } from './adding.js';
 import { A, api } from './archive.js';
-import { askOnRedraw, askOpen, takeUp } from './ask.js';
+import { askOnRedraw, askOpen, takeUp } from './ask-door.js';
 import { on } from './bus.js';
 import { commands, run, keyed } from './commands.js';
 import { h, inPage, pageAll, pageOne, pageRoots, twin } from './dom.js';
-import { move } from '../reader/margin.js';
 import { addEverywhere } from './everywhere.js';
 import { facesHere } from './faces.js';
 import { fullscreen, startFullscreen } from './fullscreen.js';
@@ -20,7 +19,7 @@ import { comes } from './mind/travel.js';
 import { drawFurniture } from './page.js';
 import { announce, breathing, clearToastOnSurface, nothing } from './pieces.js';
 import { places } from './places/index.js';
-import { dayOf, opensHere } from './morning.js';
+import { dayOf } from './day-of.js';
 import { PLACES, back, go, goPlace, parse, placeName, push, replace, savedScroll, standing, startRouter, trail } from './router.js';
 import { placeOf } from './where.js';
 import { fitScale, textZoom } from './scale.js';
@@ -28,7 +27,7 @@ import { state } from './state.js';
 import { store } from './store.js';
 import { placesFollow } from './went.js';
 import { decorate, drew, lightFor, slot, coming as comingSlot, themeOrder, themes, wear } from './themes.js';
-import { warmTitles } from './search.js';
+import { warmTitles } from './search-door.js';
 import { abortTrial, isTrying, wireTrialRenderer } from './try-look.js';
 import { drawUnsent, startUnsent } from './unsent.js';
 import { drawRailContext, initRail, isLeft, syncRailHighlight, syncRailState } from './rail.js';
@@ -162,7 +161,7 @@ async function afterOpening(runs = []) {
   await new Promise(requestAnimationFrame);
   const idle = fn => (window.requestIdleCallback ? window.requestIdleCallback(fn, { timeout: 600 }) : requestAnimationFrame(fn));
   idle(watchVersions);
-  if (window.requestIdleCallback) window.requestIdleCallback(warmTitles);
+  if (window.requestIdleCallback) setTimeout(() => window.requestIdleCallback(warmTitles, { timeout: 4000 }), 2500);
 }
 
 /** A page is seen when its faces are here, and the first one when its words are too, with the bar: nothing then changes its shape before your
@@ -175,7 +174,10 @@ async function whole(main, ornament, another) {
   const arriving = Promise.resolve(state.place.arriving).catch(() => {}), within = ms => new Promise(r => setTimeout(r, ms));
   if (first) {
     if (state.place.late) return; // drawn again when it is here
-    await Promise.race([arriving.then(() => facesHere(600)).then(() => new Promise(requestAnimationFrame)).then(() => facesHere(200)), within(900)]);
+    await Promise.race([
+      arriving.then(() => facesHere(600)).then(() => (document.fonts.status === 'loading' ? new Promise(requestAnimationFrame).then(() => facesHere(200)) : null)),
+      within(900),
+    ]);
     if (mine !== seeing || !root.hasAttribute('data-first')) return; // drawn again meanwhile, which sees to it
     fitHead(); delete root.dataset.first;
     startBackground();
@@ -291,7 +293,7 @@ function render(options = {}) {
     if (isLeft()) syncRailState();
     try { state.place = screen(name).mount(main, r, ctx) || {}; }
     catch (e) { console.error(e); state.place = {}; main.append(h('p', { class: 'err' }, 'This place failed to draw: ' + e.message)); }
-    if (asking) move(main, asking);
+    if (asking) import('../reader/margin.js').then(m => { if (asking.isConnected && main.contains(asking)) m.move(main, asking); }).catch(() => {});
   }
   drawHead();
   drawOrnament();
@@ -358,7 +360,7 @@ function render(options = {}) {
       booted = true; named = placeName(r);
     }
   }
-  if (!rested) { rested = true; setTimeout(fetchRest, 1500); }
+  if (!rested) { rested = true; setTimeout(fetchRest, 2500); }
 }
 
 function rememberPlace() {
@@ -406,6 +408,26 @@ function wireHead() {
   new MutationObserver(fitHead).observe(id('reading-files'), { attributeFilter: ['hidden', 'aria-valuemax'] });
 }
 
+/** Fast path before loading morning.js: avoids pulling in morning.js + desk/sentences.js when Morning cannot open. */
+async function opensMorning(now = new Date()) {
+  const day = dayOf(now), before = store.get('opened', null), again = before === day;
+  if (store.get('opens', 'morning') !== 'morning') {
+    if (!again) store.set('opened', day);
+    return false;
+  }
+  if (!again) {
+    const begun = (store.get('last.reader', null) && A.works.length) || (store.get('last.studio', null) && A.manuscripts.length) || store.get('last.note', null);
+    if (!begun && !before) {
+      store.set('opened', day);
+      return false;
+    }
+  } else {
+    const hr = now.getHours();
+    if (!(hr >= 17 || hr < 4) || store.get('evening', null)?.day === day) return false;
+  }
+  return (await import('./morning.js')).opensHere(now);
+}
+
 /** Left open over night, the app opens the day when you come back to it, as a start does. What you are in the middle of is not taken from you:
     a field, a question, a menu, a page that is no place of its own. And if you simply go on, with a key or a press, you stay where you are. */
 const AWAY = 3_600_000; // you were not here for an hour
@@ -419,7 +441,7 @@ function turnDays() {
     day = dayOf();
     const at = location.hash, morning = state.route.surface === 'morning', goesOn = ['pointerdown', 'keydown', 'wheel'].includes(e.type);
     if (!morning && (goesOn || inMiddle())) return;
-    const opens = await opensHere();
+    const opens = await opensMorning();
     if (location.hash !== at) return;
     if (morning) render({ waits: true }); else if (opens && !inMiddle()) go('#morning');
   };
@@ -453,7 +475,7 @@ export async function start() {
   const q = new URLSearchParams(location.search), fresh = q.has('fresh'), preview = q.has('preview');
   if (fresh) store.forget();
   placesFollow();
-  const first = preview ? null : ((await pharosFirst(q, fresh)) || ((await opensHere()) ? '#morning' : null));
+  const first = (preview || fresh || location.hash.length >= 2) ? null : ((await pharosFirst(q, fresh)) || ((await opensMorning()) ? '#morning' : null));
   const asked = q.get('theme') || store.get('theme', null);
   const theme = themes[asked] ? asked : themeOrder[0];
   wear(theme, themes[theme].conditions.includes(q.get('light')) ? q.get('light') : lightFor(theme));

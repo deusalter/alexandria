@@ -2,14 +2,14 @@
    lies along the foot of whatever place shows the page, put there after the place has drawn itself, so that no place
    has to know of it. hand.js calls it after every drawing. */
 import { agentName } from '../archive.js';
-import { askOpen } from '../ask.js';
+import { askOpen } from '../ask-door.js';
 import { on } from '../bus.js';
 import { h, md } from '../dom.js';
 import { onKey } from '../keys.js';
 import { go, hrefFor } from '../router.js';
-import { searching } from '../search.js';
+import { searching } from '../search-door.js';
 import { state } from '../state.js';
-import { bookName, workOf } from './things.js';
+import { bookName, workOf } from './work-of.js';
 
 const HERE = ['reader', 'studio', 'human-memory']; // the places a page of a path can be in
 const whole = hash => String(hash || '').split('?')[0]; // the Reader writes into the address where on the page you are

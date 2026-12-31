@@ -1,7 +1,6 @@
 /* Your folders: a tree in the column, with what you look for in place of it. */
 import { ruleLine } from '../project-rules.js';
 import { hasTag, tagsAsked } from './tags.js';
-import { enc } from '../address.js';
 import { A, api, refresh } from '../archive.js';
 import { emit, on } from '../bus.js';
 import { keyed } from '../commands.js';
@@ -22,25 +21,56 @@ import { failed, sayUndo } from './undo.js';
 import { awaited } from '../versions.js';
 import { daysHref } from '../edge.js';
 import { renamed } from './keeping.js';
-import { dayOf } from '../morning.js';
+import { dayOf } from '../day-of.js';
 import { keysOf, print } from '../said.js';
 import { capitals } from '../script.js';
+import {
+  HOME,
+  ask,
+  called,
+  clearLastOpened,
+  dropFirstFolder,
+  enc,
+  getFirstFolder,
+  invalidateLastNote,
+  isNote,
+  lastNoteKnown,
+  lastOpenedNote,
+  parent,
+  peekLastNote,
+  resolveLastNote,
+  saveNoteScroll,
+  savedNoteScroll,
+  setHasRootLevel,
+  setVerifiedLastNote,
+  stem,
+  toFolder,
+  toNote,
+} from './note-ref.js';
+import { asRead, asReadLines, withoutMarks } from './as-read.js';
 
-export const HOME = '#human-memory';
-export { enc };
-export const toFolder = p => (p ? `${HOME}/f/${enc(p)}` : HOME),
-  toNote = p => `${HOME}/n/${enc(p)}`;
-export const ask = (path, args) => api('GET', path + '?' + new URLSearchParams(args)),
-  b = (label, act, cls = '', more = {}) => h('button', { type: 'button', class: 'mbt ' + cls, onclick: act, ...more }, label);
-export const parent = p => p.split('/').slice(0, -1).join('/'),
-  stem = p =>
-    p
-      .split('/')
-      .pop()
-      .replace(/\.(md|markdown|txt)$/i, ''),
-  /** The name of a file as you say it: a canvas, a base and a drawing go without their kind. */
-  called = p => stem(p).replace(/\.(canvas|base|excalidraw)$/i, ''),
-  isNote = p => /\.(md|markdown|txt)$/i.test(p);
+export {
+  HOME,
+  asRead,
+  asReadLines,
+  ask,
+  called,
+  clearLastOpened,
+  enc,
+  invalidateLastNote,
+  isNote,
+  lastNoteKnown,
+  lastOpenedNote,
+  parent,
+  peekLastNote,
+  resolveLastNote,
+  saveNoteScroll,
+  savedNoteScroll,
+  stem,
+  toFolder,
+  toNote,
+};
+export const b = (label, act, cls = '', more = {}) => h('button', { type: 'button', class: 'mbt ' + cls, onclick: act, ...more }, label);
 
 /* What the open page is, shared with mind/note.js: { page, col, leaf, side, find, folder, path, stop }. redrawAside: what the note leads to, and what leads to it. */
 let openPage = null;
@@ -61,21 +91,12 @@ let recentCache = null; // cached newest notes so tree renders synchronously wit
 let hasAnyNotes = null;
 export const knownHasNotes = () => hasAnyNotes;
 export const hasDaybookEntries = () => A.memories.length > 0 || A.annotations.some(a => a.date && (a.note || '').trim());
-// When Notes is still loading, read its first folder alongside the page. Only
-// the visit that asked for it can use the reply, and only until a change.
-let firstFolder = null;
-on('route', () => {
-  const r = state.route;
-  if (firstFolder?.route === r) return;
-  firstFolder = r?.surface === 'human-memory' && !r.arg && !levels.has('')
-    ? { route: r, tree: ask('/api/notes/tree', { folder: '' }).catch(() => null) }
-    : null;
-});
+setHasRootLevel(() => levels.has(''));
 /** One folder has changed, or any of them may have. */
 export const forget = folder => {
-  firstFolder = null;
+  dropFirstFolder();
   recentCache = null;
-  verifiedLastNote = null;
+  setVerifiedLastNote(null);
   if (folder == null) { levels.clear(); hasAnyNotes = null; }
   else levels.delete(folder);
   allFolderList = null;
@@ -112,7 +133,7 @@ export function renameInLevels(from, to) {
 
 /** Invalidates only the touched folders and their ancestors, leaving unrelated cached folders intact. */
 export const forgetFolders = (foldersToDrop, { deep = false } = {}) => {
-  firstFolder = null;
+  dropFirstFolder();
   allFolderList = null;
   for (const raw of foldersToDrop) {
     const f = normFolder(raw);
@@ -356,11 +377,11 @@ async function afresh(ready = false) {
 }
 /** A change of a note, or of another file among them (a canvas); without a name when some news was missed. */
 export const ofNotes = c => c.kind === 'note-doc' || c.kind === 'note-file';
-on('reading:done', () => { firstFolder = null; if (openPage) { clearTimeout(heard); void afresh(true); } });
+on('reading:done', () => { dropFirstFolder(); if (openPage) { clearTimeout(heard); void afresh(true); } });
 on('elsewhere', ({ changes, own }) => {
   const notes = changes && changes.filter(ofNotes);
   if (notes && !notes.length) return;
-  firstFolder = null;
+  dropFirstFolder();
   const P = openPage;
   const pathChanges = P?.path && notes ? notes.filter(c => !c.relPath || c.relPath === P.path) : null;
   const onlyRemovedOwn = Boolean(own && pathChanges && pathChanges.length && pathChanges.every(c => c.relPath === P.path && c.action === 'removed'));
@@ -406,10 +427,10 @@ async function level(folder, again) {
   const key = normFolder(folder);
   if (!again && levels.has(key)) return levels.get(key);
   // The tree already includes every direct file, its title and access.
-  const early = !folder && !again && firstFolder;
+  const early = !folder && !again && getFirstFolder();
   const reply = early && await early.tree;
-  const current = early && early === firstFolder;
-  if (current) firstFolder = null;
+  const current = early && early === getFirstFolder();
+  if (current) dropFirstFolder(early);
   const tree = (current && reply) || await ask('/api/notes/tree', { folder });
   const it = {
     trail: tree.trail || [],
@@ -537,100 +558,11 @@ export function wasIn(what, before) {
   if (all[0] !== what || before) store.set('lately', [what, ...all.filter(x => x !== what && x !== before && !(kind && x.startsWith(kind)))].filter(x => x[0] === '#' || notes++ < 12));
   if (what[0] !== '#' && isNote(what)) {
     store.set('last.notes', what);
-    verifiedLastNote = { path: what, note: { path: what, title: stem(what), folder: parent(what) }, status: 'exists' };
+    setVerifiedLastNote({ path: what, note: { path: what, title: stem(what), folder: parent(what) }, status: 'exists' });
     emit('notes:place');
   }
 }
 const SCROLL_KEY = 'note.scroll';
-let verifiedLastNote = null; // { path, note, status: 'exists' | 'missing' }
-let lastNoteInflight = null; // { path, promise }
-
-export function invalidateLastNote() {
-  verifiedLastNote = null;
-  lastNoteInflight = null;
-}
-
-export function lastOpenedNote() {
-  const saved = store.get('last.notes', undefined);
-  if (saved === null) return null;
-  if (typeof saved === 'string' && saved && isNote(saved)) return saved;
-  return store.get('lately', []).find(x => typeof x === 'string' && x[0] !== '#' && isNote(x)) || null;
-}
-
-/** Synchronously returns the already-verified last-opened note matching current state, or null. */
-export function peekLastNote() {
-  const last = lastOpenedNote();
-  if (!last || !verifiedLastNote || verifiedLastNote.path !== last) return null;
-  return verifiedLastNote.status === 'exists' ? verifiedLastNote.note : null;
-}
-
-/** Whether the last-opened note has been asked for already: it is there, or it is gone. */
-export const lastNoteKnown = () => Boolean(verifiedLastNote) && verifiedLastNote.path === lastOpenedNote();
-
-/** Single source for what opening `#human-memory` resumes (and what the left bar names beside Notes). */
-export async function resolveLastNote({ force = false, prune = false } = {}) {
-  const last = lastOpenedNote();
-  if (!last) {
-    verifiedLastNote = null;
-    return { path: null, note: null, status: 'none' };
-  }
-  if (!force && verifiedLastNote && verifiedLastNote.path === last) {
-    return verifiedLastNote;
-  }
-  if (!force && lastNoteInflight && lastNoteInflight.path === last) {
-    return lastNoteInflight.promise;
-  }
-  const run = (async () => {
-    const check = await ask('/api/notes/list', { path: last }).catch(() => null);
-    if (!check) return { path: last, note: null, status: 'error' };
-    const match = check.notes?.find(n => n.path === last) || null;
-    if (match) {
-      const res = { path: last, note: match, status: 'exists' };
-      if (lastOpenedNote() === last) verifiedLastNote = res;
-      return res;
-    }
-    if (prune && lastOpenedNote() === last) clearLastOpened(last);
-    const res = { path: last, note: null, status: 'missing' };
-    if (lastOpenedNote() === last) verifiedLastNote = res;
-    return res;
-  })().finally(() => {
-    if (lastNoteInflight && lastNoteInflight.promise === run) lastNoteInflight = null;
-  });
-  lastNoteInflight = { path: last, promise: run };
-  return run;
-}
-
-export function clearLastOpened(path) {
-  const saved = store.get('last.notes', undefined);
-  if (typeof saved === 'string' && (!path || saved === path || saved.startsWith(path + '/'))) store.set('last.notes', null);
-  if (path) {
-    const lately = store.get('lately', []);
-    const next = lately.filter(x => x !== path && !x.startsWith(path + '/'));
-    if (next.length !== lately.length) store.set('lately', next);
-    const map = store.get(SCROLL_KEY, null);
-    if (map && typeof map === 'object') {
-      let changed = false;
-      const out = { ...map };
-      for (const k of Object.keys(out)) if (k === path || k.startsWith(path + '/')) { delete out[k]; changed = true; }
-      if (changed) store.set(SCROLL_KEY, out);
-    }
-  }
-  verifiedLastNote = null;
-  emit('notes:place');
-}
-export function savedNoteScroll(path) {
-  const all = store.get(SCROLL_KEY, null);
-  return (path && all && typeof all === 'object' && all[path]) || null;
-}
-export function saveNoteScroll(path, spot) {
-  if (!path) return;
-  const all = { ...(store.get(SCROLL_KEY, null) || {}) };
-  delete all[path];
-  if (spot && spot.top > 0) all[path] = spot;
-  const keys = Object.keys(all);
-  for (let i = 0; i < keys.length - 40; i++) delete all[keys[i]];
-  store.set(SCROLL_KEY, all);
-}
 const HEAD = /^---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?=\r?\n|$)/; // its properties
 /** Where you last wrote in a note, { path, at }, or in one of your days, { day, date, at }, for the morning page: the end of what you put in. Nothing once
     you write in a manuscript again (places/studio.js). What you only took out, boxes you ticked, and the properties at the head are not writing. */
@@ -655,7 +587,7 @@ export function lastWroteMoved(from, to) {
   const last = store.get('last.note', null), path = last?.path && newName(last.path, { from, to });
   if (path) store.set('last.note', { ...last, path });
   const lastOpened = store.get('last.notes', null), movedOpened = typeof lastOpened === 'string' && newName(lastOpened, { from, to });
-  if (movedOpened) { store.set('last.notes', movedOpened); verifiedLastNote = null; emit('notes:place'); }
+  if (movedOpened) { store.set('last.notes', movedOpened); setVerifiedLastNote(null); emit('notes:place'); }
   const scrollMap = store.get(SCROLL_KEY, null);
   if (scrollMap && typeof scrollMap === 'object') {
     let changed = false;
@@ -2638,70 +2570,6 @@ export const opening = s => {
   if (!whole || ENDED.test(whole)) return whole; // the words it had ended there
   return whole.replace(/[\s,;:，、；：،؛–—-]+$/, '') + '…';
 };
-const TAG = /(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)|<\/?(?:details|summary|div|span|p|br|hr|u|b|i|em|strong|s|del|ins|sub|sup|kbd|mark|small|font|center|a|img|iframe|h[1-6]|[uod]l|li|table|thead|tbody|t[rdh]|blockquote)(?=[\s/>])[^<>]*(?:>|$)/gis;
-const INLINE = /^<\/?(?:span|u|b|i|em|strong|s|del|ins|sub|sup|kbd|mark|small|font|a|img)\b/i; // the others end a line
-/* The line under a table's head tells that it is one, with bars at its sides or without. Its cells stand behind each other. */
-const BAR = /(?<!\S)\|?[ \t]*(?:-{3,}:?|:-+:?|-+:)[ \t]*(?:\|[ \t]*(?:-{3,}:?|:-+:?|-+:)[ \t]*)+\|?(?!\S)/;
-const RULE = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/,
-  cells = row => row.split(/(?<!\\)\|/).map(c => c.trim()).filter(Boolean).join(' \u00b7 ');
-function tabled(s) {
-  const lines = s.split('\n'), rule = l => !!l && l.includes('|') && RULE.test(l);
-  if (lines.length < 2) {
-    const bar = BAR.exec(s); // the first words of a note come in one line
-    return bar ? cells(s.slice(0, bar.index) + '|' + s.slice(bar.index + bar[0].length)) : s;
-  }
-  const out = [];
-  for (let i = 0; i < lines.length; i++) {
-    // Rows that were found far down in a table: its head and the line under it are not here, and the first of them may be cut.
-    const row = k => !!lines[k] && (/^[ \t]*\|.*\|/.test(lines[k]) || (!k && /\|[ \t]*$/.test(lines[0]) && /^[ \t]*\|/.test(lines[1])) || (k > 0 && k === lines.length - 1 && /^[ \t]*\|/.test(lines[k]) && row(k - 1)));
-    if (row(i) && !rule(lines[i]) && !rule(lines[i + 1])) { const rows = [lines[i]]; while (row(i + 1)) rows.push(lines[++i]); out.push(rows.length > 1 ? cells(rows.join('|')) : rows[0]); continue; }
-    const cut = !i && rule(lines[0]); // its head is above what was found
-    if (!cut && !(lines[i].includes('|') && rule(lines[i + 1]))) { out.push(lines[i]); continue; }
-    const rows = cut ? [] : [lines[i++]];
-    while (lines[i + 1]?.includes('|')) rows.push(lines[++i]); // the rule is passed over, and the page ends a table at a line without bars
-    out.push(cells(rows.join('|')));
-  }
-  return out.join('\n');
-}
-/** An opening line without the marks that only mean something in the source. */
-export const asRead = s => {
-  const [away, back] = putAway(s);
-  return back(withoutMarks(away));
-};
-const EMPHASIS = /(^|[\s(“"‘'—–-])([*_])(?=\S)([^*_]*[^\s*_])\2(?![\p{L}\p{N}])/gu;
-// A paragraph of verse can keep its emphasis across line breaks. Keep every line in its place.
-export function asReadLines(lines) {
-  if (lines.length < 2) return lines.map(asRead);
-  // Pair signs before unescaping. A star between spaces or an underscore
-  // inside a word can be part of the verse itself.
-  const text = lines.join('\n'), open = new Map(), drop = new Set();
-  for (const { 0: sign, index: i } of text.matchAll(/\\.|[*_]+/gu)) {
-    if (sign.length !== 1) continue; // escapes and strong marks stay for asRead
-    const before = text[i - 1] || ' ', after = text[i + 1] || ' ';
-    if (open.has(sign) && /\S/.test(before) && !/[\p{L}\p{N}]/u.test(after)) {
-      drop.add(open.get(sign)); drop.add(i); open.delete(sign);
-    } else if (/[\s(“"‘'—–-]/.test(before) && /\S/.test(after)) open.set(sign, i);
-  }
-  return text.replace(/[*_]/g, (sign, i) => drop.has(i) ? '' : sign).split('\n').map(asRead);
-}
-const withoutMarks = s =>
-  s
-    .replace(/\r\n?/g, '\n')
-    .replace(/%%.*?(?:%%|$)|<!--.*?(?:-->|$)|\[\^[^\]\s]+\]:?|\^\[(?:\[\[?[^\]]*\]\]?|[^[\]])*(?:\]|\[[^\]]*$|$)/gs, '') // a comment, a footnote or its number
-    .replace(TAG, (all, code) => (code ? all : INLINE.test(all) ? '' : ' '))
-    .replace(/!\[\[[^\]]*\.(?:png|jpe?g|gif|webp|avif|svg|bmp)(?:\|[^\]]*)?\]\]|!\[[^\]]*\]\([^)]*\)/gi, '') // a picture
-    .replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (all, target, shown) => shown || target.replace(/^.*\//, '').replace(/#\^?/, ' › ').replace(/^ › /, '')) // as the page names it
-    .replace(/\[([^\]]+)\]\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*(?:\s"[^"]*")?(?:\)|$)/g, '$1')
-    .replace(/,?\s*(?:!\[|\[\[|(?<!(?:^|\n)[\p{L}\w-]+:[ \t]*)\[)[^\]]*$/u, '') // a link the opening was cut off in; tags: [one, two is none
-    .replace(/^[^]*$/, tabled)
-    .replace(/^[ \t]*(?:(?:[-*+]|\d+[.)]|#{1,6}|>)(?:[ \t]+|$)(?:\[[ xX/-]\](?:[ \t]+|$)|\[![\w-]+\][+-]?[ \t]*)?)+/gm, '')
-    .replace(/\s*\n\s*/g, ' ')
-    .replace(/[*_=~]{2}|`/g, '')
-    .replace(EMPHASIS, '$1$3')
-    .replace(/^[ \t]*\|.*/gm, row => row.split('|').map(c => c.trim()).filter(c => c && !/^:?-+:?$/.test(c)).join(' · '))
-    .replace(/(?:^|\s)\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\|?(?=\s|$)/g, ' ')
-    .replace(/\\(?:([*_`~=#[\]()+.!|$<>-])|(?=\s|$))/g, '$1')
-    .replace(/&(nbsp|amp|lt|gt|quot);/g, (all, name) => ({ nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"' })[name]);
 const PART = 200, // so many notes of a folder at a time
   come = new Map(); // folder → how many of them you had come to
 let back = 0; // where you were in the page that Back has brought you to
