@@ -349,6 +349,7 @@ try {
       body: JSON.stringify({ title: 'Long Quay Draft', kind: 'novel' }),
     })).json().manuscript;
     const chapParas = Array.from({ length: 120 }, (_, i) => `"Line ${i + 1} across the wet timber quay," said Clara softly.`);
+    chapParas[9] = 'CHAPTER_PARA10_MARKER: Clara paused beside the tenth mooring post and listened to the bell.';
     chapParas[35] = 'CHAPTER_MID_MARKER_442: She paused halfway down the jetty to check the tide gauge.';
     chapParas.push('CHAPTER_END_MARKER_991: The last foghorn answered from beyond the outer bar.');
     const chapBody = chapParas.join('\n\n');
@@ -420,6 +421,8 @@ try {
     // 2 things on the page (3,000-char share each)
     const p2Chap = await askMorning([chapRef, firstBlockId], chapEndPlace);
     assert.ok(p2Chap.includes('CHAPTER_END_MARKER_991'), '2 items: long chapter must include ending marker');
+    assert.ok(!p2Chap.includes('[object Object]'), 'book passage label must never contain [object Object]');
+    assert.ok(p2Chap.includes('Northern Soundings · Benchmarks'), `book passage label should show book and chapter title, got: ${p2Chap.slice(p2Chap.indexOf('On your morning page today:'))}`);
     const p2Note = await askMorning([noteRef, firstBlockId], noteEndPlace);
     assert.ok(p2Note.includes('NOTE_END_MARKER_773'), '2 items: long note must include ending marker');
 
@@ -487,9 +490,95 @@ try {
     const pLive = seenPrompts.at(-1);
     assert.ok(liveAnchor?.refs?.includes(noteRef), `live morning Ask should include long note ref, got ${JSON.stringify(liveAnchor)}`);
     assert.ok(pLive.includes('NOTE_END_MARKER_773'), 'live morning Ask on long note must send the ending line shown on the page');
+    assert.ok(!pLive.includes('[object Object]'), 'book passage title must never say [object Object]');
     if (liveAnchor?.refs?.includes(markId)) {
       assert.ok(pLive.includes('QUESTION_MARK_MARKER_884'), 'live morning Ask with mark question must send the question text');
     }
+
+    // 4c. Agent-made morning page: 120-paragraph chapter, agent question about paragraph 10,
+    //     plus writing at the end of the same chapter + book passage (verifying no [object Object]).
+    const todayIso = (() => {
+      const d = new Date();
+      d.setHours(d.getHours() - 4);
+      return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+    })();
+    const morningDir = path.join(liveArchive, 'mornings');
+    fs.mkdirSync(morningDir, { recursive: true });
+    fs.writeFileSync(path.join(morningDir, `${todayIso}.json`), JSON.stringify({
+      day: todayIso,
+      at: new Date().toISOString(),
+      agent: 'claude',
+      do: [{
+        agent: 'claude',
+        verb: 'morning.compose',
+        target: { surface: 'morning' },
+        params: {
+          day: todayIso,
+          lead: 'question',
+          side: 'left',
+          order: ['writing', 'reading'],
+          question: {
+            about: chapRef,
+            words: chapParas[9],
+            text: 'AGENT_MORNING_QUESTION_555: Why did Clara hesitate at the tenth post?',
+          },
+        },
+      }],
+    }, null, 2), 'utf8');
+    await api('/api/state', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'last.note', value: null, seq: 30 }),
+    });
+    await api('/api/state', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'last.studio', value: chapRef, seq: 31 }),
+    });
+    await api('/api/state', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'morning', value: null, seq: 32 }),
+    });
+    await page.evaluate(() => {
+      for (const k of Object.keys(localStorage)) {
+        if (k !== 'alexandria.token') localStorage.removeItem(k);
+      }
+    });
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForSelector('.page.morning .mn-question[data-agent]');
+    await page.waitForTimeout(800);
+
+    let agentMorningAnchor = null;
+    await page.route('**/api/summon', async (r) => {
+      if (r.request().method() === 'POST') {
+        agentMorningAnchor = JSON.parse(r.request().postData() || '{}').anchor;
+      }
+      await r.continue();
+    });
+    const beforeAgentMorning = seenPrompts.length;
+    await page.keyboard.press('@');
+    const inp3 = page.locator('.dl-leaf textarea, .dlg textarea, .dl-dock textarea').first();
+    await inp3.waitFor({ state: 'visible' });
+    await inp3.fill('What about that question and where I stopped?');
+    await inp3.press('Enter');
+    await waitForCondition(() => seenPrompts.length > beforeAgentMorning, 'stand-in agent did not receive agent-made morning prompt', 12000);
+    await page.unroute('**/api/summon');
+
+    const pAgentMorning = seenPrompts.at(-1);
+    assert.ok(pAgentMorning.includes('CHAPTER_PARA10_MARKER'), `agent-made morning Ask must send paragraph 10 beside the question (anchor: ${JSON.stringify(agentMorningAnchor)})`);
+    assert.ok(pAgentMorning.includes('AGENT_MORNING_QUESTION_555'), 'agent-made morning Ask must send the agent question text');
+    assert.ok(pAgentMorning.includes('CHAPTER_END_MARKER_991'), 'two things from one chapter must keep both places (paragraph 10 and end)');
+    assert.ok(!pAgentMorning.includes('[object Object]'), 'book passage label must never contain [object Object]');
+    if (agentMorningAnchor?.refs?.includes(firstBlockId)) {
+      assert.ok(pAgentMorning.includes('Northern Soundings · Benchmarks'), 'book passage label should show book and chapter title');
+    }
+
+    // Agent question text also travels for note and mark sources
+    const pNoteQ = await askMorning([noteRef], { [noteRef]: { quote: 'NOTE_MID_MARKER_512: The compass drifted four degrees near the iron pier.', question: 'AGENT_NOTE_Q_666: Why did the compass drift?' } });
+    assert.ok(pNoteQ.includes('NOTE_MID_MARKER_512') && pNoteQ.includes('AGENT_NOTE_Q_666'), 'agent question and passage should travel for a note source');
+    const pMarkQ = await askMorning([markId], { [markId]: { quote: 'Why did the surveyors distrust the first figure?', question: 'AGENT_MARK_Q_777: What was the second reading?' } });
+    assert.ok(pMarkQ.includes('QUESTION_MARK_MARKER_884') && pMarkQ.includes('AGENT_MARK_Q_777'), 'agent question should travel for a mark source');
   });
 
   // 5. Read-picker ArrowDown reaches folder expand arrows when no chapters or direct notes are open

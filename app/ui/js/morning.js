@@ -555,7 +555,7 @@ async function inEvening(made, now, by) {
   if (kept?.day !== day) store.set('evening', { day, laid }); else if (laid && laid !== kept.laid) return made;
   // The sentence you stopped at has not had its morning yet, also when the page of this day is only made now.
   if (morning?.page?.stood?.writing === wrote.mark) { const { writing: _, ...stood } = morning.page.stood; store.set('morning', { ...morning, page: { ...morning.page, stood } }); }
-  return { page: { ...made.page, lead: 'writing', side: 'l' }, things: [wrote, ...made.things.filter(t => !/^(writing|note)$/.test(t.kind) && !(t.kind === 'question' && t.id === wrote.from.day))].slice(0, FULL) }; // a question you asked that day stands among your words
+  return { page: { ...made.page, lead: 'writing', side: 'l' }, things: [wrote, ...made.things.filter(t => !/^(writing|note)$/.test(t.kind) && !(t.kind === 'question' && wrote.from.day && t.id === wrote.from.day))].slice(0, FULL) }; // a question you asked that day stands among your words
 }
 
 /** What stands on the page now, for an agent that is asked to change it: which things, and only of an agent's own what and which. Not a

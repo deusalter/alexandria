@@ -119,15 +119,24 @@ export function normalizeAnchorInput(rawAnchor) {
     if (refs.length === 0) return null;
     const out = { refs, quote: typeof rawAnchor.quote === 'string' ? rawAnchor.quote : '' };
     if (rawAnchor.places && typeof rawAnchor.places === 'object' && !Array.isArray(rawAnchor.places)) {
-      const places = {};
-      for (const r of refs) {
-        const p = rawAnchor.places[r];
-        if (!p || typeof p !== 'object') continue;
+      const cleanPlace = (p) => {
+        if (!p || typeof p !== 'object' || Array.isArray(p)) return null;
         const entry = {};
         if (Number.isInteger(p.at) && p.at >= 0) entry.at = p.at;
         if (typeof p.quote === 'string' && p.quote.trim()) entry.quote = p.quote.trim().slice(0, 320);
         if (typeof p.question === 'string' && p.question.trim()) entry.question = p.question.trim().slice(0, 320);
-        if (Object.keys(entry).length > 0) places[r] = entry;
+        return Object.keys(entry).length > 0 ? entry : null;
+      };
+      const places = {};
+      for (const r of refs) {
+        const rawP = rawAnchor.places[r];
+        if (Array.isArray(rawP)) {
+          const list = rawP.map(cleanPlace).filter(Boolean).slice(0, 4);
+          if (list.length > 0) places[r] = list.length === 1 ? list[0] : list;
+        } else {
+          const one = cleanPlace(rawP);
+          if (one) places[r] = one;
+        }
       }
       if (Object.keys(places).length > 0) out.places = places;
     }

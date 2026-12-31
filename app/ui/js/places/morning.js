@@ -209,7 +209,7 @@ export function mount(main, route, ctx) {
     if (t.kind === 'reading' || t.kind === 'shelf') return t.ref || t.work?.id || null;
     if (t.kind === 'question') {
       if (t.id) return t.id;
-      if (t.about && !t.href) return t.about;
+      if (t.about) return t.about;
       if (t.href?.startsWith('#reader/')) {
         const [id, qs] = t.href.slice('#reader/'.length).split('?');
         const at = qs && new URLSearchParams(qs).get('at');
@@ -218,7 +218,6 @@ export function mount(main, route, ctx) {
       if (t.href?.startsWith('#studio/')) return t.href.slice('#studio/'.length).split('?')[0];
       if (t.href?.startsWith('#human-memory/n/')) return 'note:' + decodeURIComponent(t.href.slice('#human-memory/n/'.length).split('?')[0]);
       if (t.href?.startsWith('#human-memory/')) return decodeURIComponent(t.href.slice('#human-memory/'.length).split('?')[0]);
-      if (t.about) return t.about;
     }
     return null;
   };
@@ -226,9 +225,11 @@ export function mount(main, route, ctx) {
     if (!t) return null;
     const out = {};
     if (Number.isInteger(t.from?.at) && t.from.at >= 0) out.at = t.from.at;
-    if (typeof t.words === 'string' && t.words.trim()) out.quote = t.words.trim().slice(0, 240);
-    if (t.kind === 'question' && t.agent && typeof t.words === 'string' && t.words.trim()) {
-      out.question = t.words.trim().slice(0, 240);
+    if (t.kind === 'question' && t.agent) {
+      if (typeof t.beside?.words === 'string' && t.beside.words.trim()) out.quote = t.beside.words.trim().slice(0, 240);
+      if (typeof t.words === 'string' && t.words.trim()) out.question = t.words.trim().slice(0, 240);
+    } else if (typeof t.words === 'string' && t.words.trim()) {
+      out.quote = t.words.trim().slice(0, 240);
     }
     return Object.keys(out).length ? out : null;
   };
@@ -238,11 +239,17 @@ export function mount(main, route, ctx) {
     const places = {};
     for (const t of visibleThings) {
       const ref = refOfThing(t);
-      if (!ref || seenRefs.has(ref)) continue;
-      seenRefs.add(ref);
-      refs.push(ref);
+      if (!ref) continue;
+      if (!seenRefs.has(ref)) {
+        seenRefs.add(ref);
+        refs.push(ref);
+      }
       const pl = placeOfThing(t);
-      if (pl) places[ref] = pl;
+      if (pl) {
+        if (!places[ref]) places[ref] = pl;
+        else if (Array.isArray(places[ref])) places[ref].push(pl);
+        else places[ref] = [places[ref], pl];
+      }
     }
     return refs.length ? { refs, ...(Object.keys(places).length ? { places } : {}), title: 'Morning page' } : null;
   };
