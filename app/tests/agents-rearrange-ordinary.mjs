@@ -70,6 +70,245 @@ const FORTY_ARRANGING = [
   { id: 'G08', place: 'graph', prompt: 'Undo that graph change' },
   { id: 'G09', place: 'graph', prompt: 'Step back' },
   { id: 'G10', place: 'graph', prompt: 'Highlight everything linked to Maren Voss and quiet the rest' },
+  // Six more short ordinary requests (complaints, theme/mode shorthands, restore)
+  { id: 'X01', place: 'reader', prompt: 'go mordant' },
+  { id: 'X02', place: 'reader', prompt: 'mordant please' },
+  { id: 'X03', place: 'reader', prompt: 'night please' },
+  { id: 'X04', place: 'reader', prompt: 'too bright' },
+  { id: 'X05', place: 'reader', prompt: 'my eyes hurt' },
+  { id: 'X06', place: 'reader', prompt: 'back to how it was' },
+];
+
+// 14 plain book questions reported in review + 200 more drawn from the ten public-domain seed books
+// (rooms, ships, proofs, letters, shelves, light, notes, sides, order, etc.) — NOT ONE may leave quick.
+const REVIEWER_BOOK_QUESTIONS = [
+  'What does it look like?',
+  'Why is the sea darker here?',
+  'Who is in the engine room?',
+  'Does Ahab bring the boat back?',
+  'He went back to the proof, why?',
+  'What is on the shelf?',
+  'Is it just the words he objects to?',
+  'Why does she gather them?',
+  'What does leading mean here?',
+  'Is the measure of a man his work?',
+  'Why did the town collapse?',
+  'Is the graph of her grief real?',
+  'Who sails alongside them?',
+  'why is he warmer to her now',
+];
+
+const TWO_HUNDRED_SEED_BOOK_QUESTIONS = [
+  // Moby-Dick (ships, rooms, sea, light, sides, order, measure, leading, gather, shelves) — 20
+  'What does the cabin look like?',
+  'Who sleeps in the narrow room beside the inn?',
+  'Why is the water darker near the bow?',
+  'Who stands alongside Starbuck at the rail?',
+  'What is stacked on the lower shelf of the try-works?',
+  'Why does Queequeg gather the harpoons before dawn?',
+  'What does leading the boats mean in whaling?',
+  'What is the measure of the Pequod’s deck?',
+  'Why did the spar collapse in the squall?',
+  'Does Ishmael expect the ship to reach port?',
+  'Who commands the starboard side of the ship?',
+  'What order does Ahab give the crew at dusk?',
+  'Why is the lantern light dimmer in the fog?',
+  'Whose letters are kept in the sea chest?',
+  'What proof does Stubb want of the white whale?',
+  'Is it just the words of the prophecy that haunt him?',
+  'Why is Flask warmer toward Pip here?',
+  'What is the contrast between Starbuck and Ahab?',
+  'How many boats are lowered from the lee side?',
+  'Which sea chart does the mate study?',
+  // Pride and Prejudice (rooms, letters, notes, order, sides, light, warmer, look like) — 20
+  'What does Pemberley’s drawing room look like?',
+  'Why is Darcy warmer to Elizabeth at Pemberley?',
+  'Whose letter arrives before breakfast?',
+  'What proof does Wickham offer of his grievance?',
+  'Why does Jane gather the family in the parlour?',
+  'What is on the top shelf of Mr. Bennet’s study?',
+  'Who sits alongside Bingley at the assembly?',
+  'Why did Lydia’s scheme nearly collapse?',
+  'What does this short note from Charlotte say?',
+  'Is it just the words of the refusal that sting him?',
+  'Which side of the argument does Mr. Gardiner take?',
+  'What is the measure of Lady Catherine’s pride?',
+  'Why is the morning room brighter than the hall?',
+  'Who brings news from Netherfield?',
+  'In what order do the sisters dance at Meryton?',
+  'What does leading her to the carriage signal?',
+  'Why is the mood darker after the elopement?',
+  'What kind of room is the breakfast parlour?',
+  'How many letters does Collins send to Longbourn?',
+  'Why does Elizabeth distrust Caroline’s notes?',
+  // Walden (rooms, light, shelves, measure, order, notes, woods, darker, warmer, proof) — 20
+  'What does Thoreau’s cabin room look like?',
+  'What is kept on the pine shelf by the window?',
+  'What is the measure of Walden Pond’s depth?',
+  'Why is the pond water darker in November?',
+  'What proof does he give for simple living?',
+  'Why does he gather driftwood along the shore?',
+  'Is it just the words of commerce he rejects?',
+  'Who walks alongside the railroad track in winter?',
+  'Why is the hearth warmer than the loft?',
+  'What notes does he keep of the bean-field?',
+  'In what order do the seasons arrive in the book?',
+  'Why did the old cellar wall collapse?',
+  'What does the morning light mean to him?',
+  'Which side of the pond freezes first?',
+  'What does leading a quiet life mean here?',
+  'How much room does one traveler need?',
+  'What is the contrast between town and woods?',
+  'Who visits the cabin in the evening light?',
+  'Does the ice harvest leave any letters behind?',
+  'What is the size of his desk by the door?',
+  // Frankenstein (rooms, ships, letters, proof, light, darker, collapse, warmer, alongside) — 20
+  'What does Victor’s upper room look like?',
+  'Why is the Arctic sea darker around Walton’s ship?',
+  'Whose letters frame the entire story?',
+  'What proof does the magistrate ask of Victor?',
+  'Why does Victor collapse after the fever?',
+  'Who sits alongside Elizabeth in Geneva?',
+  'What is on the shelf in the attic workshop?',
+  'Why is the creature warmer toward the De Laceys?',
+  'What notes does Walton keep aboard the ship?',
+  'Is it just the words of the journal that horrify him?',
+  'Why does the creature gather firewood at night?',
+  'Which side of the glacier do they meet on?',
+  'What is the measure of Victor’s guilt here?',
+  'In what order does Victor tell his history?',
+  'What does the candle light reveal in the gloom?',
+  'Who is trapped in the ship’s cabin with the ice?',
+  'What does leading Walton northward symbolize?',
+  'Why is the contrast between Clerval and Victor sharp?',
+  'Does Justine have any proof of innocence?',
+  'What happens in the inn room at Evian?',
+  // The Odyssey (ships, sea, light, rooms, order, sides, gather, warmer, darker, proof) — 20
+  'What does Menelaus’s hall look like?',
+  'Why is the wine-dark sea darker after sunset?',
+  'How many ships sail alongside Odysseus from Troy?',
+  'What proof does Penelope ask of the stranger?',
+  'Why do the suitors gather in the great room?',
+  'Which side of the strait holds Scylla’s cliff?',
+  'What order does Circe give before they sail?',
+  'Why is Athena warmer toward Telemachus here?',
+  'What is the measure of the bow’s strength?',
+  'Why did the raft collapse in Poseidon’s storm?',
+  'What light shines from the hearth of Scheria?',
+  'Is it just the words of the bard that move him?',
+  'Who sleeps in the upper room above the hall?',
+  'What does leading the crew past the Sirens require?',
+  'Where does Eumaeus keep provisions on the shelf?',
+  'Whose ship carries Telemachus back to Ithaca?',
+  'What is the contrast between Calypso and Penelope?',
+  'Why does the sky grow darker near Thrinacia?',
+  'What sign serves as proof of the olive-tree bed?',
+  'In what order do the shades approach the trench?',
+  // Meditations (notes, order, measure, light, proof, words, collapse, warmer, leading, room) — 20
+  'What does the order of nature mean to Marcus?',
+  'What is the measure of a good act here?',
+  'Why does he call these private notes reminders?',
+  'Is it just the words of the Stoics he repeats?',
+  'What proof of reason does he cite in Book II?',
+  'Why does he say empires collapse like dust?',
+  'What does leading by duty mean in this passage?',
+  'Why is his tone warmer when recalling Antoninus?',
+  'What is the contrast between fame and virtue?',
+  'What does the inner citadel look like?',
+  'Who stands alongside him on the Danube frontier?',
+  'Why is the mood darker in the camp entries?',
+  'What room does he leave for anger?',
+  'What does the light of reason clarify?',
+  'Why does he gather maxims from Epictetus?',
+  'Which side of a quarrel should a ruler examine?',
+  'In what order were these notebooks written?',
+  'Does a short letter from Fronto appear here?',
+  'What is on the margin of this maxim?',
+  'Why does he warn against empty words?',
+  // Phaedrus (words, proof, letters, order, light, warmer, darker, leading, measure, notes) — 20
+  'What does the plane-tree bank look like?',
+  'What proof does Socrates give of the soul’s motion?',
+  'Why does Phaedrus hide the written speech in his cloak?',
+  'Is it just the words of Lysias that Socrates questions?',
+  'What is the order of the three speeches?',
+  'Why does he distrust written letters as memory?',
+  'What does leading the soul mean in rhetoric?',
+  'Who walks alongside Socrates outside the wall?',
+  'Why is the midday light so bright by the Ilissus?',
+  'What is the measure of a true speech here?',
+  'Why is the tone warmer in the palinode?',
+  'What is the contrast between the two horses?',
+  'Why does the dark horse pull off course?',
+  'What notes does Thamus make about writing?',
+  'Which side of the river do they sit on?',
+  'Why does the chariot nearly collapse in the myth?',
+  'What room does philosophy leave for madness?',
+  'Why does Socrates gather the two kinds of division?',
+  'How does the myth of the cicadas sound?',
+  'What does the graph of the soul’s ascent imply?',
+  // Jane Eyre (rooms, light, letters, shelf, darker, warmer, collapse, notes, sides, proof) — 20
+  'What does the red room at Gateshead look like?',
+  'Why is the corridor darker on the third floor?',
+  'What is on the shelf in Miss Temple’s room?',
+  'Whose letter summons Jane back to Gateshead?',
+  'Why is Rochester warmer after the fire?',
+  'What proof does Mason bring to the church?',
+  'Why did the wedding ceremony collapse at the altar?',
+  'Who sits alongside Jane at Moor House?',
+  'Is it just the words of St. John that chill her?',
+  'What notes does Jane keep at Lowood?',
+  'Which side of Thornfield overlooks the orchard?',
+  'What is the measure of Jane’s independence?',
+  'In what order do the five houses appear?',
+  'What does the candle light show in the mirror?',
+  'Why does Mrs. Fairfax gather the servants?',
+  'What does leading a plain life mean to Jane?',
+  'What is the contrast between Lowood and Thornfield?',
+  'Who whispers outside the attic room?',
+  'Why is the moorland air brighter in June?',
+  'Does the ship to India ever sail with Jane?',
+  // The Divine Comedy (light, darker, order, circles, proof, words, warmer, collapse, sides, leading) — 20
+  'What does the dark wood look like in Canto I?',
+  'Why is the air darker below the third circle?',
+  'Who walks alongside Dante through Inferno?',
+  'In what order are the sins arranged in Hell?',
+  'What light shines above the mountain of Purgatory?',
+  'Why does Dante collapse at the end of Canto V?',
+  'What proof of grace does Virgil show Charon?',
+  'Is it just the words above the gate that frighten him?',
+  'Why is Beatrice warmer in the higher spheres?',
+  'What does leading Dante up the terrace require?',
+  'What is the measure of each ring’s punishment?',
+  'Which side of the path holds the tombs?',
+  'Why do the shades gather near the bank of Acheron?',
+  'What ship crosses the water toward Purgatory?',
+  'What is the contrast between Minos and Cato?',
+  'What room is left for pity in Malebolge?',
+  'Whose letters or chronicles does Cacciaguida recall?',
+  'What notes explain the three beasts at the start?',
+  'Why is the river brighter in the Earthly Paradise?',
+  'What does the steep shelf of the cliff hold?',
+  // Sherlock Holmes (rooms, letters, notes, proof, light, order, shelf, darker, collapse, ships) — 20
+  'What does the sitting room at Baker Street look like?',
+  'What is kept on the chemical shelf by the hearth?',
+  'What proof does Holmes find on the muddied boot?',
+  'Whose letter arrives from Bohemia?',
+  'Why is the London fog darker along the Thames?',
+  'Who rides alongside Holmes in the hansom cab?',
+  'What notes does Watson keep in his dispatch box?',
+  'In what order do the clues point to the banker?',
+  'Why did the Red-Headed League suddenly collapse?',
+  'Is it just the words of the cipher that betray him?',
+  'What ship sails down the river in the case?',
+  'Why is Holmes warmer toward Irene Adler?',
+  'Which side of the street does the pawnshop face?',
+  'What is the measure of the footprint in the clay?',
+  'What does the gas light reveal on the envelope?',
+  'Why does Lestrade gather witnesses in the hall?',
+  'What does leading the client to the vault prove?',
+  'What is the contrast between Mycroft and Sherlock?',
+  'Who waits in the inner room behind the curtain?',
+  'Does the graph of the railway timetable solve it?',
 ];
 
 const TEN_CONTROLS = [
@@ -153,8 +392,8 @@ const ANCHOR = (place) => {
 };
 
 try {
-  await check('All 40 ordinary arranging requests match asksForRearrange and never downgrade to quick under auto', () => {
-    assert.equal(FORTY_ARRANGING.length, 40);
+  await check('All 46 ordinary arranging requests match asksForRearrange and never downgrade to quick under auto', () => {
+    assert.equal(FORTY_ARRANGING.length, 46);
     for (const item of FORTY_ARRANGING) {
       assert.equal(
         asksForRearrange(item.prompt, { place: item.place, priorTurns: item.priorTurns || [] }),
@@ -175,6 +414,53 @@ try {
         false,
         `${item.id} (${item.place}) must NOT pull full vocab: "${item.prompt}"`
       );
+    }
+  });
+
+  await check('All 14 reviewer book questions and 200 seed-novel book questions stay on the short quick path (0/214 false positives)', () => {
+    assert.equal(REVIEWER_BOOK_QUESTIONS.length, 14);
+    assert.equal(TWO_HUNDRED_SEED_BOOK_QUESTIONS.length, 200);
+    const all = [...REVIEWER_BOOK_QUESTIONS, ...TWO_HUNDRED_SEED_BOOK_QUESTIONS];
+    const leakedRearrange = [];
+    const leakedQuick = [];
+    const leakedQuickKey = [];
+    for (const q of all) {
+      if (asksForRearrange(q, { place: 'reader' })) leakedRearrange.push(q);
+      const rNormal = routeQuestion({ prompt: q, quote: 'Alden stood on the quay.', place: 'reader', agent: 'claude' });
+      if (rNormal.reason === 'rearrange') leakedQuick.push(`${q} (${rNormal.tier}/${rNormal.reason})`);
+      const rQuick = routeQuestion({ trigger: 'quick', prompt: q, quote: 'Alden stood on the quay.', place: 'reader', agent: 'claude' });
+      if (rQuick.tier !== 'quick' && rQuick.reason === 'rearrange') leakedQuickKey.push(`${q} (${rQuick.tier}/${rQuick.reason})`);
+    }
+    assert.deepEqual(leakedRearrange, [], `Book questions wrongly matched asksForRearrange: ${leakedRearrange.join(' | ')}`);
+    assert.deepEqual(leakedQuick, [], `Book questions routed as rearrange under Ask: ${leakedQuick.join(' | ')}`);
+    assert.deepEqual(leakedQuickKey, [], `Book questions left quick under Quick Ask: ${leakedQuickKey.join(' | ')}`);
+
+    // Specifically verify every one of the 14 reviewer questions stays tier='quick' under both Ask and Quick Ask.
+    for (const q of REVIEWER_BOOK_QUESTIONS) {
+      const rAsk = routeQuestion({ prompt: q, quote: 'Alden stood on the quay.', place: 'reader', agent: 'claude' });
+      const rQuick = routeQuestion({ trigger: 'quick', prompt: q, quote: 'Alden stood on the quay.', place: 'reader', agent: 'claude' });
+      assert.equal(rAsk.tier, 'quick', `Reviewer question left quick in Ask (${rAsk.tier}/${rAsk.reason}): "${q}"`);
+      assert.equal(rQuick.tier, 'quick', `Reviewer question left quick in Quick Ask (${rQuick.tier}/${rQuick.reason}): "${q}"`);
+    }
+  });
+
+  await check('End-to-end Reader Ask and Quick Ask keep plain book questions on the compact short prompt (no shell vocab, no tools)', async () => {
+    for (const q of ['What does it look like?', 'Why is the sea darker here?', 'Who is in the engine room?', 'Does Ahab bring the boat back?', 'He went back to the proof, why?']) {
+      const idx = seen.length;
+      await post('/api/conversations', {
+        agent: 'claude',
+        model: 'auto',
+        place: 'reader',
+        allowRearrange: true,
+        state: STATE('reader'),
+        prompt: q,
+        anchor: ANCHOR('reader'),
+      });
+      const call = seen[idx];
+      assert.ok(!call.prompt.includes('Shell vocabulary'), `Plain question pulled Shell vocabulary: "${q}"`);
+      assert.equal(call.useMcp, false, `Plain question enabled MCP tools: "${q}"`);
+      assert.equal(call.effort, 'low', `Plain question lost low effort: "${q}"`);
+      assert.ok(call.prompt.length < 2500, `Plain question prompt too large (${call.prompt.length} chars): "${q}"`);
     }
   });
 
