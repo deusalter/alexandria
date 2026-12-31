@@ -96,8 +96,14 @@ export function keepChapter(id) {
   inUse.add(id); A.pinText(id);
   // Read again between its coming and its being drawn, the archive has it no more: bring it once again.
   if (!A.isTextLoaded(id) || !A.isWorkTextsLoaded(A.get(id).workId)) openChapter(id).then(() => emit('archive:named', { id }), () => {});
-  A.prefetchNeighbours(id);
-  return () => { inUse.delete(id); A.unpinText(id); };
+  let prefetchTimer = 0, prefetchRaf = 0;
+  const deferPrefetch = () => {
+    prefetchRaf = 0;
+    prefetchTimer = setTimeout(() => { prefetchTimer = 0; if (inUse.has(id)) A.prefetchNeighbours(id); }, 220);
+  };
+  if (typeof requestAnimationFrame === 'function') prefetchRaf = requestAnimationFrame(deferPrefetch);
+  else deferPrefetch();
+  return () => { if (prefetchRaf) cancelAnimationFrame(prefetchRaf); clearTimeout(prefetchTimer); inUse.delete(id); A.unpinText(id); };
 }
 /** What is known of something. A chapter of which nothing is known is asked for, and archive:named says when it is here. */
 const asked = new Set();
