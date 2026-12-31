@@ -1232,6 +1232,8 @@ export function makeFlow(scroller, o) {
     }
     if (geo.spread && n % 2) P.col.append(h('div', { class: 'blank' }));
     const localSheets = geo.spread ? Math.ceil(n / 2) : n;
+    if (P._chunked) P._chunkSheets = localSheets;
+    else P.sheets = localSheets;
     const endAttached = P.end && P.end.parentNode === P.col;
     const last = endAttached && [...(P.end.previousElementSibling?.getClientRects() || [])].at(-1);
     const localTail = last ? localSheets - 1 - localSheetOf(P, sheetOf(P, last)) : 0;
