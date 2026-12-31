@@ -13,6 +13,7 @@ const t = await openReader(), { check } = t.runner, foot = (p) => p.evaluate(() 
   const nameClipped = Boolean(nameVis && name.scrollWidth > name.clientWidth + 1);
   return {
     back: document.querySelector('.way-back')?.textContent || '',
+    backFull: document.querySelector('.way-back')?.dataset?.full || '',
     right: n?.textContent === want,
     whole: !!box && box.width > 0 && box.left >= place.left - 1 && box.right <= place.right + 1 && box.left >= footRect.left - 1 && box.right <= footRect.right + 1,
     clearOfActs: near.right <= mid.left + 1 && mid.right <= far.left + 1,
@@ -36,7 +37,7 @@ await check('a chapter opened from Contents: its pages are counted beside the wa
 });
 await check('a long name in a narrow window gives way, and the number does not', async () => {
   const p = await t.page('#reader/t-moby-dick-pre-2', { w: 560 }); await p.keyboard.press('c'); await p.click('.pp-row.chapter >> text=Loomings'); await there(p, 't-moby-dick-1'); await p.keyboard.press('Escape');
-  const is = await foot(p); ok(/^Back to EXTRACTS/.test(is.back), is.back); equal([is.right, is.whole, is.clearOfActs], [true, true, true], 'the number at 100%');
+  const is = await foot(p); ok(/^Back to p\.\s*\d+/.test(is.back) && /^Back to EXTRACTS/.test(is.backFull || is.back), JSON.stringify({ back: is.back, backFull: is.backFull })); equal([is.right, is.whole, is.clearOfActs], [true, true, true], 'the number at 100%');
   await setZoom(p, 24);
   const big = await foot(p); equal([big.right, big.whole, big.clearOfActs], [true, true, true], 'the number at 150%');
   await p.close();

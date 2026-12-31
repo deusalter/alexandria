@@ -300,6 +300,8 @@ function revertTrashItem(p) {
 let moving = null, // array of { path, isFolder } being moved, or null
   movingFocusDest = false,
   movingQuery = '',
+  movingOrigin = null,
+  movingOriginHash = '',
   sought = '',
   searchAll = true,
   searchFolder = '';
@@ -337,6 +339,8 @@ export const startMoving = (pathOrItems, isFolder = false, opts = {}) => {
   moving = items;
   movingFocusDest = !!opts.focusDest;
   movingQuery = '';
+  movingOrigin = viewFolder;
+  movingOriginHash = location.hash;
   if (isFolded() && openPage?.col && !openPage.col.getClientRects().length) revealRail();
   redraw();
 };
@@ -431,6 +435,7 @@ async function level(folder, again) {
   const added = pendingAdded.get(key);
   if (added?.size) {
     for (const entry of added.values()) {
+      if (pendingRemoved.has(entry.path)) continue;
       const list = entry._isFolder ? it.folders : isNote(entry.path) ? it.notes : it.files;
       if (!list.some(x => x.path === entry.path)) list.push(entry);
     }
@@ -978,6 +983,8 @@ export function column(P) {
     moving = null;
     movingFocusDest = false;
     movingQuery = '';
+    movingOrigin = null;
+    movingOriginHash = '';
     drawnAgain();
   };
   const renderDestMatches = async () => {
@@ -1011,10 +1018,12 @@ export function column(P) {
     destMatches = scored.slice(0, 40);
     if (destActive >= destMatches.length) destActive = 0;
     const finishDestMove = destPath => {
-      const items = moving;
+      const items = moving, origin = movingOrigin, originHash = movingOriginHash;
       moving = null;
       movingFocusDest = false;
       movingQuery = '';
+      movingOrigin = null;
+      movingOriginHash = '';
       clearSelection();
       const target = normFolder(destPath);
       const movesOpenNote = Boolean(
@@ -1025,7 +1034,10 @@ export function column(P) {
         browsingInBar = false;
         placed = false;
       }
-      void moveMany(items, destPath, { stay: true });
+      void moveMany(items, destPath, {
+        stay: true,
+        returnViewFolder: !movesOpenNote && location.hash === originHash ? origin : null,
+      });
     };
     const paintDest = () => {
       if (!destMatches.length) {
@@ -1093,10 +1105,12 @@ export function column(P) {
           e.preventDefault();
           const chosen = destMatches[destActive];
           if (chosen) {
-            const items = moving;
+            const items = moving, origin = movingOrigin, originHash = movingOriginHash;
             moving = null;
             movingFocusDest = false;
             movingQuery = '';
+            movingOrigin = null;
+            movingOriginHash = '';
             clearSelection();
             const target = normFolder(chosen.path);
             const movesOpenNote = Boolean(
@@ -1107,7 +1121,10 @@ export function column(P) {
               browsingInBar = false;
               placed = false;
             }
-            void moveMany(items, chosen.path, { stay: true });
+            void moveMany(items, chosen.path, {
+              stay: true,
+              returnViewFolder: !movesOpenNote && location.hash === originHash ? origin : null,
+            });
           }
         }
       },
@@ -2570,8 +2587,8 @@ async function undoBatch(completed, { alreadyReverted = false } = {}) {
     target?.focus({ preventScroll: true });
   }
 }
-async function moveMany(items, destFolder, { stay = true, openMoved = false } = {}) {
-  const here = openPage, startHash = location.hash, portraits = cast().catch(() => null);
+async function moveMany(items, destFolder, { stay = true, returnViewFolder = null } = {}) {
+  const here = openPage, portraits = cast().catch(() => null);
   const dest = normFolder(destFolder);
   const plan = pruneNested(items).filter(it => {
     const p = normFolder(it.path);
@@ -2579,24 +2596,41 @@ async function moveMany(items, destFolder, { stay = true, openMoved = false } = 
     return normFolder(parent(it.path)) !== dest;
   });
   if (!plan.length) {
+    if (returnViewFolder != null) {
+      viewFolder = normFolder(returnViewFolder);
+      browsingInBar = viewFolder !== normFolder(openPage?.folder || '');
+    }
     if (here && here.page?.isConnected) drawnAgain();
     return [];
   }
   await openPage?.save?.(); // the last words go with it
+
+  const movesOpen = Boolean(openPage?.page?.isConnected && plan.some(it => {
+    const from = normFolder(it.path);
+    if (openPage.path) return normFolder(openPage.path) === from || (it.isFolder && normFolder(openPage.path).startsWith(from + '/'));
+    if (openPage.folder && it.isFolder) return normFolder(openPage.folder) === from || normFolder(openPage.folder).startsWith(from + '/');
+    return false;
+  }));
 
   // Show the move immediately (< 100 ms) from cached folder levels, then run server moves sequentially.
   const patches = plan.map(it => {
     const name = it.path.split('/').pop(), to = (dest ? dest + '/' : '') + name;
     return patchMoveItem(it.path, to, it.isFolder);
   });
+  if (!movesOpen && returnViewFolder != null) {
+    viewFolder = normFolder(returnViewFolder);
+    browsingInBar = viewFolder !== normFolder(openPage?.folder || '');
+  }
   const hadMoveBanner = Boolean(openPage?.col?.querySelector('.nc-dest'));
+  if (openPage?.page?.isConnected) {
+    for (const it of plan) {
+      const rowEl = openPage.leaf?.querySelector(`:is(.fp-row, .fp-dir)[data-id="${CSS.escape(it.path)}"]`);
+      if (rowEl && normFolder(openPage.folder) === normFolder(parent(it.path))) rowEl.remove();
+    }
+  }
   if (hadMoveBanner) drawnAgain();
   else if (openPage?.page?.isConnected) {
     openPage.redrawColumn?.().catch(() => {});
-    for (const it of plan) {
-      const rowEl = openPage.leaf?.querySelector(`.fp-row[data-id="${CSS.escape(it.path)}"]`);
-      if (rowEl && normFolder(openPage.folder) === normFolder(parent(it.path))) rowEl.remove();
-    }
   }
 
   const destLabel = dest ? dest.split('/').pop() : 'Notes';
@@ -2730,15 +2764,7 @@ async function moveMany(items, destFolder, { stay = true, openMoved = false } = 
       if (activeMoveToastKey === moveToastKey) moveToastHash = location.hash;
     }
   };
-  if (openMoved && completed.length === 1) {
-    const only = completed[0];
-    if (location.hash === startHash && openPage?.page?.isConnected) goOwn((only.isFolder ? toFolder : toNote)(only.to));
-    else if (openPage && !openPage.shift) follow(openPage, only);
-    else {
-      openPage?.redrawColumn?.().catch(() => {});
-      openPage?.redrawAside?.().catch(() => {});
-    }
-  } else if (openPage && openPage.page?.isConnected) {
+  if (openPage && openPage.page?.isConnected) {
     let movedPath = openPage.path, movedFolder = openPage.folder, pathHit = false, folderHit = false;
     for (const m of completed) {
       if (movedPath) {
@@ -2774,13 +2800,18 @@ async function moveMany(items, destFolder, { stay = true, openMoved = false } = 
   return completed;
 }
 async function putHere(P) {
-  const items = moving;
+  const items = moving, origin = movingOrigin, originHash = movingOriginHash;
   moving = null;
   movingFocusDest = false;
   movingQuery = '';
+  movingOrigin = null;
+  movingOriginHash = '';
   clearSelection();
   try {
-    await moveMany(items, P?.viewFolder ?? P?.folder ?? '', { stay: items.length > 1, openMoved: items.length === 1 });
+    await moveMany(items, P?.viewFolder ?? P?.folder ?? '', {
+      stay: true,
+      returnViewFolder: location.hash === originHash ? origin : null,
+    });
   } catch (e) {
     failed(e);
     if (P.page.isConnected) drawnAgain(); // else you have gone somewhere else
@@ -3113,7 +3144,7 @@ export async function contents(P) {
       shown?.el,
       some,
       late,
-      at.folders.map(f => h('a', { class: 'fp-dir', href: toFolder(f.path) },
+      at.folders.map(f => h('a', { class: 'fp-dir', href: toFolder(f.path), 'data-id': f.path },
         h('span', null, f.name), h('i'), h('span', null, f.notes ? f.notes.toLocaleString() + (f.notes === 1 ? ' note' : ' notes') :
           f.attachments ? f.attachments.toLocaleString() + (f.attachments === 1 ? ' file' : ' files') : '0 notes'))),
       files,
