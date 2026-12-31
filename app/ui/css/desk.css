@@ -150,7 +150,7 @@ html body.only-page .page.writing-page::before, html body.only-page .page.writin
 .day-week { display: grid; grid-template-columns: repeat(7, calc(34 * var(--u))); } .day-week > * { min-height: calc(30 * var(--u)); padding: 0; text-align: center; line-height: calc(30 * var(--u)); } .day-names > * { color: color-mix(in srgb, currentColor 62%, transparent); }
 .day-leaf .day-week button.other { opacity: .42; } .day-leaf .day-week button.today { text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 2px; text-decoration-color: var(--accent); } .day-leaf .day-week button:hover { background: var(--wash-1); } .day-leaf .day-week button[aria-selected=true] { background: var(--ground-ink); color: var(--ground); opacity: 1; }
 .day-leaf .day-none { display: block; margin: var(--s-1) 0 0 auto; padding: 0; text-decoration: underline; text-underline-offset: 4px; }
-.desk-panel .pp-list { position: relative; padding-top: var(--s-2); border-top: 1px solid var(--rule); } .desk-panel :is(.pp-list, .pp-rows):focus-visible { outline: none !important; box-shadow: none !important; } :is(.pp-list, .pp-rows):focus-visible .pp-row[aria-selected=true] { box-shadow: inset 0 0 0 2px var(--focus, var(--accent)); }
+.desk-panel .pp-list { position: relative; padding-top: var(--s-2); border-top: 1px solid var(--rule); } .desk-panel .pp-list:focus-visible { outline: none !important; box-shadow: none !important; } .pp-list:focus-visible .pp-row[aria-selected=true] { box-shadow: inset 0 0 0 2px var(--focus, var(--accent)); }
 .desk-panel .pp-row { user-select: none; touch-action: pan-y; } .desk-panel .pp-row.chapter { align-items: baseline; gap: var(--s-3); padding-block: var(--s-2) calc(var(--s-2) + 3px); } .desk-panel .pp-t { flex: 1; min-width: 0; overflow-wrap: anywhere; } .pp-row.bare .pp-t { color: var(--ink-soft); }
 .pp-w { flex: none; white-space: nowrap; font-size: var(--t-1); color: var(--ink-soft); font-variant-numeric: oldstyle-nums; } .pp-first { color: var(--ink-soft); } .pp-what { display: block; font-family: var(--f-you); font-style: italic; font-size: var(--t-2); line-height: 1.35; color: var(--ink-soft); }
 .pp-rule { position: absolute; left: var(--edge, 46px); right: var(--s-4); bottom: calc(var(--s-2) - 2px); height: 2px; pointer-events: none; } .pp-rule::before { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--long, 0); background: var(--ink-soft); opacity: .5; } .here .pp-rule::before { background: var(--accent); opacity: 1; } .pp-rule[data-goal]::after { content: ""; position: absolute; left: var(--goal); top: -3px; bottom: -3px; width: 1px; background: var(--ink-soft); }
@@ -266,7 +266,7 @@ html[data-theme=lucubration][data-light=night] .blank-paper { background-image: 
 .days-said { display: none; font-size: calc(15px * var(--k, 1)); } .under .days-said { display: block; }
 .days-list { position: absolute; inset: 0; opacity: 0; overflow: hidden; pointer-events: none; } .days-tip { fill: var(--leaf); stroke: var(--accent); stroke-width: 2; opacity: 0; } .desk-days:has(.days-list:focus-visible) .days-tip { opacity: 1; } .days-list:focus-visible { outline: none !important; box-shadow: none !important; } .desk-host.dayed .read-name { display: inline; }
 /* In a low window a panel scrolls as one, its list still some rows high, and what can be done stands at its foot. */
-:where(.low-window) { .desk-panel { overflow: hidden auto; scrollbar-width: thin; scroll-padding-bottom: calc(136 * var(--u)); } .desk-panel > * { flex-shrink: 0; } .desk-panel > .pp-list { flex: 1 0 auto; height: calc(132 * var(--u)); } .desk-panel.pp-toc > .pp-list { flex: 1 0 0; min-height: calc(132 * var(--u)); height: auto; } .desk-panel > .pp-notes-pane { flex: 1 0 auto; height: calc(148 * var(--u)); } .desk-panel > .pp-foot { position: sticky; bottom: 0; z-index: 2; background: var(--leaf); } }
+:where(.low-window) { .desk-panel { overflow: hidden auto; scrollbar-width: thin; scroll-padding-bottom: calc(136 * var(--u)); } .desk-panel > * { flex-shrink: 0; } .desk-panel > .pp-list { flex: 1 0 auto; height: calc(132 * var(--u)); } .desk-panel.pp-toc > .pp-list-scroll { flex: 1 0 0; min-height: calc(132 * var(--u)); height: auto; } .desk-panel > .pp-notes-pane { flex: 1 0 auto; height: calc(148 * var(--u)); } .desk-panel > .pp-foot { position: sticky; bottom: 0; z-index: 2; background: var(--leaf); } }
 
 /* The bar beside chosen words in the Studio: one quiet row on the theme's own leaf. */
 html[data-theme] .desk-host .selbar {
@@ -349,10 +349,11 @@ html[data-theme] .desk-host .selbar button:focus-visible { outline: 2px solid va
 .pp-toc .pp-tab[aria-selected=true] { color: var(--ink); border-bottom-color: var(--accent); box-shadow: none; }
 .pp-tab-n { font-size: var(--t-1); color: var(--ink-soft); font-variant-numeric: oldstyle-nums; }
 .pp-toc .pp-toc-top { padding-bottom: 0; }
-.pp-toc .pp-list { border-top: 0; padding-bottom: var(--s-6); -webkit-mask-image: none; mask-image: none; }
-.pp-toc .pp-list.fade-top { --m: linear-gradient(transparent, #000 var(--s-3)); -webkit-mask-image: var(--m); mask-image: var(--m); }
-.pp-toc .pp-list.fade-end { --m: linear-gradient(#000 calc(100% - var(--s-6)), transparent); -webkit-mask-image: var(--m); mask-image: var(--m); }
-.pp-toc .pp-list.fade-top.fade-end { --m: linear-gradient(transparent, #000 var(--s-3), #000 calc(100% - var(--s-6)), transparent); -webkit-mask-image: var(--m); mask-image: var(--m); }
+.pp-toc .pp-list-scroll { position: relative; flex: 1; min-height: 0; overflow: hidden auto; scrollbar-width: thin; scroll-padding: var(--s-2) 0 var(--s-4); padding-bottom: var(--s-6); -webkit-mask-image: none; mask-image: none; }
+.pp-toc .pp-list-scroll.fade-top { --m: linear-gradient(transparent, #000 var(--s-3)); -webkit-mask-image: var(--m); mask-image: var(--m); }
+.pp-toc .pp-list-scroll.fade-end { --m: linear-gradient(#000 calc(100% - var(--s-6)), transparent); -webkit-mask-image: var(--m); mask-image: var(--m); }
+.pp-toc .pp-list-scroll.fade-top.fade-end { --m: linear-gradient(transparent, #000 var(--s-3), #000 calc(100% - var(--s-6)), transparent); -webkit-mask-image: var(--m); mask-image: var(--m); }
+.pp-toc .pp-list { flex: none; overflow: visible; border-top: 0; padding: var(--s-2) 0 0; -webkit-mask-image: none; mask-image: none; }
 
 /* Notes pane inside left drawer */
 .pp-notes-pane { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }

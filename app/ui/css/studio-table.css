@@ -327,7 +327,7 @@ html[data-theme=legenda] .tb-sheet-slip { border-top: 2px solid var(--p-you); }
 .tb-slot.form-plan .tb-plan-edit-link { position:absolute; right:5px; top:15px; }
 .tb-slot.form-plan .tb-sheet-top { padding-right:60px; }
 .tb-slot.form-plan .tb-sheet-open { min-height:0; }
-.tb-open-sheet.is-drop-before { outline:2px solid var(--tb-here-ink); }
+.tb-open-sheet:is(.is-drop-before, .is-drop-after) { outline:2px solid var(--tb-here-ink); }
 @media (min-width:1000px) {
   .is-few-chapters .tb-manuscript { display:grid; grid-template-columns:minmax(0, 875px) minmax(240px,1fr); align-items:start; gap:28px; }
   .is-few-chapters .tb-spread.is-compact .tb-sheets { grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr)); }

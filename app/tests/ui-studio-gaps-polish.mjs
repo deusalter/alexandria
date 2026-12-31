@@ -40,7 +40,8 @@ await api('PUT', `/api/manuscripts/${msId}/draft`, {
 });
 
 // Seed one source so Sources panel Undo can be exercised.
-await api('POST', '/api/sources', { type: 'book', title: 'Tide Almanac', author: 'A. Holm', year: '1952' });
+const srcRes = await api('POST', '/api/scholar/sources', { type: 'book', title: 'Tide Almanac', author: 'A. Holm', year: '1952' });
+assert.ok(srcRes.status >= 200 && srcRes.status < 300, `seed source failed: ${srcRes.status} ${JSON.stringify(srcRes.json)}`);
 
 // Seed Notes: Harbour folder (for folder-home wikilink & empty rules), plus an unrelated note mentioning "lantern" only in its body,
 // plus a canvas file, plus a Daybook entry linking to Harbour/Tide.md.
@@ -53,7 +54,8 @@ await fs.writeFile(path.join(notesDir, 'Board.canvas'), JSON.stringify({ nodes: 
 await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
 
 // Add a daybook entry referencing [[Tide]] so Tide.md has a Daybook backlink.
-await api('PUT', '/api/memory/2026-12-20', { body: 'Checked [[Tide]] before dusk.' });
+const dayRes = await api('POST', '/api/memory', { date: '2026-12-20', title: '20 December 2026', body: 'Checked [[Tide]] before dusk.' });
+assert.ok(dayRes.status >= 200 && dayRes.status < 300, `seed daybook failed: ${dayRes.status} ${JSON.stringify(dayRes.json)}`);
 
 const browser = await launchBrowser();
 
@@ -107,7 +109,7 @@ try {
   });
 
   await runner.check('Beside Notes shows New note on body-only match and files new notes into the book drawer without a folder yet', async () => {
-    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
     await authenticateContext(ctx, srv);
     const page = await ctx.newPage();
     const errors = [];
@@ -132,9 +134,13 @@ try {
     await page.keyboard.type('First note for Salt Ledger.');
     await page.waitForTimeout(900);
 
-    // Switch left drawer to Notes tab -> "lantern" must appear under Salt Ledger!
-    await page.locator('#rail-here .pp-tab', { hasText: 'Notes' }).click();
-    await page.locator('#rail-here .pp-note-row', { hasText: 'lantern' }).waitFor({ state: 'visible', timeout: 10000 });
+    // Close Beside if rail folded, or open Contents, then switch to Notes tab -> "lantern" must appear under Salt Ledger!
+    await page.keyboard.press('Alt+b');
+    const notesTab = page.locator('.pp-toc .pp-tab', { hasText: 'Notes' }).first();
+    if (!(await notesTab.isVisible().catch(() => false))) await page.keyboard.press('Alt+c');
+    await notesTab.waitFor({ state: 'visible', timeout: 8000 });
+    await notesTab.click();
+    await page.locator('.pp-toc .pp-note-row', { hasText: 'lantern' }).waitFor({ state: 'visible', timeout: 10000 });
 
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await ctx.close();
@@ -148,14 +154,14 @@ try {
     page.on('pageerror', (e) => errors.push(e.message));
 
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#studio/${msId}/home`, { waitUntil: 'domcontentloaded' });
-    await page.locator('.tb-slot[data-n="1"]').waitFor({ state: 'visible', timeout: 10000 });
+    await page.locator('.tb-slot[data-n="2"]').waitFor({ state: 'visible', timeout: 10000 });
 
-    const orderNow = () => page.evaluate(() => [...document.querySelectorAll('.tb-slot[data-n]')].map((el) => Number(el.dataset.n)));
+    const orderNow = async () => (await api('GET', `/api/manuscripts/${msId}/draft`)).json.manuscript.chapters.map((c) => c.n);
     assert.deepEqual(await orderNow(), [1, 2, 3]);
 
-    // Drag chapter 1 onto chapter 2 -> shows .is-drop-after and moves 1 after 2 ([2, 1, 3]).
+    // Drag chapter 1 (focal .tb-open-sheet in compact 3-chapter view) onto chapter 2 -> shows .is-drop-after and moves 1 after 2 ([2, 1, 3]).
     const sawAfterClass = await page.evaluate(() => {
-      const s1 = document.querySelector('.tb-slot[data-n="1"]');
+      const s1 = document.querySelector('.tb-slot[data-n="1"], .tb-open-sheet');
       const s2 = document.querySelector('.tb-slot[data-n="2"]');
       const dt = new DataTransfer();
       s1.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
@@ -167,11 +173,12 @@ try {
       return hadAfter;
     });
     assert.equal(sawAfterClass, true, 'dragging chapter 1 onto 2 should mark .is-drop-after');
-    await page.waitForFunction(() => [...document.querySelectorAll('.tb-slot[data-n]')].map((el) => Number(el.dataset.n)).join(',') === '2,1,3', null, { timeout: 6000 });
+    for (let i = 0; i < 60 && (await orderNow()).join(',') !== '2,1,3'; i++) await page.waitForTimeout(100);
+    assert.deepEqual(await orderNow(), [2, 1, 3], 'chapter 1 moved after chapter 2');
 
     // Drag chapter 2 onto trailing .tb-slot.form-add -> moves 2 to the end ([1, 3, 2]).
     await page.evaluate(() => {
-      const s2 = document.querySelector('.tb-slot[data-n="2"]');
+      const s2 = document.querySelector('.tb-slot[data-n="2"], .tb-open-sheet');
       const add = document.querySelector('.tb-slot.form-add');
       const dt = new DataTransfer();
       s2.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
@@ -179,7 +186,8 @@ try {
       add.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
       s2.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
     });
-    await page.waitForFunction(() => [...document.querySelectorAll('.tb-slot[data-n]')].map((el) => Number(el.dataset.n)).join(',') === '1,3,2', null, { timeout: 6000 });
+    for (let i = 0; i < 60 && (await orderNow()).join(',') !== '1,3,2'; i++) await page.waitForTimeout(100);
+    assert.deepEqual(await orderNow(), [1, 3, 2], 'chapter 2 moved to the end on trailing add slot');
 
     // Clear status then drop chapter 2 (already last) onto trailing add slot -> must NOT say "Moved".
     await page.evaluate(() => {
@@ -222,7 +230,7 @@ try {
     }
     await quayBtn.waitFor({ state: 'visible', timeout: 5000 });
     await quayBtn.click();
-    const wikiLink = page.locator('.sh-note-full a', { hasText: 'Tide' }).first();
+    const wikiLink = page.locator('.sh-note-full .sh-wikilink', { hasText: 'Tide' }).first();
     await wikiLink.waitFor({ state: 'visible', timeout: 5000 });
     await wikiLink.click();
     await page.waitForFunction(() => location.hash.includes('Harbour/Tide.md') || location.hash.includes('Harbour%2FTide.md'), null, { timeout: 8000 });
