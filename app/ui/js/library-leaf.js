@@ -163,7 +163,9 @@ export function bind(it, w, b, access) {
         const words = firstLine(w, may);
         if (!words) return;
         it.querySelector('.lg-beast')?.remove();
+        it.querySelector('.hb-plate')?.remove();
         it.append(h('span', { class: 'lib-ink', dir: 'auto', 'aria-hidden': 'true' }, words));
+        it._onInk?.();
       });
     }
     return;

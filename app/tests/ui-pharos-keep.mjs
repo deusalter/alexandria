@@ -1,11 +1,8 @@
 #!/usr/bin/env node
-// UI test: The Pharos never loses a person's words or books:
+// UI test: The Pharos never loses a person's words (ten-book import persistence is in ui-pharos-keep-books.mjs and ui-pharos-keep-books-b.mjs):
 //   - Every way out of Station 3 with words keeps them as one note (Next, Skip welcome, Escape,
 //     Continue, left-bar/router navigation, reload, window close); double-press never makes two;
-//     going back and editing updates that same note; an empty page makes nothing.
-//   - "Bring them in" for the ten books goes on outside Setup when leaving at 0.3s, 1s, and 3s,
-//     shows progress in Library, reports and lets you retry a failure, and resumes after closing
-//     the window in the middle and starting again.
+//     going back and editing updates that same note; an empty page makes nothing; replaying never overwrites.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { authenticateContext, createRunner, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
@@ -506,122 +503,6 @@ try {
 
         const finalNote = await readNote(srv, 'Guard renamed.md');
         ok(finalNote?.content === 'Edited in app.\n\nMore words.', 'Guard note was altered: ' + JSON.stringify(finalNote?.content));
-      } finally {
-        await srv.stop(true).catch(() => {});
-      }
-    }
-  });
-
-  await runner.check('Bring them in continues to all 10 books after leaving Setup at 0.3s, 1s, and 3s, and shows progress in Library', async () => {
-    for (const delayMs of [300, 1000, 3000]) {
-      const srv = await startRealServer();
-      try {
-        const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
-        await authenticateContext(ctx, srv);
-        const page = await ctx.newPage();
-        page.setDefaultTimeout(process.env.CI ? 45000 : 25000);
-        await emptySetupRoutes(page);
-
-        // Pace each starter slightly so leaving at 0.3s, 1s, and 3s always happens mid-import
-        await page.route('**/api/starters/*', async (route) => {
-          if (route.request().method() === 'POST') await new Promise((r) => setTimeout(r, 180));
-          await route.continue();
-        });
-
-        await page.goto(`${srv.baseUrl}/ui/index.html?nohint#pharos?station=5`);
-        await page.waitForSelector('.ph-setup .ph-bring');
-        await page.locator('.ph-bring', { hasText: 'Bring them in' }).click();
-        await page.waitForTimeout(delayMs);
-        const countAtLeave = await starterCount(srv);
-        ok(countAtLeave < 10, `Expected mid-import when leaving at ${delayMs}ms, already had ${countAtLeave}`);
-
-        await page.locator('.ph-open-lib').click();
-        await page.waitForSelector('.page.library', { timeout: 10000 });
-        // Library shows the arriving books line while they are still coming in
-        await page.locator('.adding').first().waitFor({ state: 'visible', timeout: 6000 });
-        const addingText = await page.locator('.adding').first().innerText();
-        ok(/Adding/i.test(addingText), `Expected Library adding progress line after leaving at ${delayMs}ms, got: ${addingText}`);
-        await waitForCondition(async () => (await starterCount(srv)) === 10, `Not all 10 arrived after leaving Setup at ${delayMs}ms`, 90000);
-        await waitForCondition(async () => (await page.locator('.shelf [role="option"]').count()) >= 10, `Library shelf did not show all 10 books after leaving at ${delayMs}ms`, 20000);
-        await ctx.close();
-      } finally {
-        await srv.stop(true).catch(() => {});
-      }
-    }
-  });
-
-  await runner.check('Bring them in reports a failed book and allows retry, and closing the window mid-import resumes on next start', async () => {
-    // 1. One failing book shows toast, other 9 arrive, and retry brings the 10th
-    {
-      const srv = await startRealServer();
-      try {
-        const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
-        await authenticateContext(ctx, srv);
-        const page = await ctx.newPage();
-        page.setDefaultTimeout(process.env.CI ? 45000 : 25000);
-        await emptySetupRoutes(page);
-
-        let failOnce = true;
-        await page.route('**/api/starters/walden', async (route) => {
-          if (route.request().method() === 'POST' && failOnce) {
-            failOnce = false;
-            await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Disk temporarily busy.' }) });
-            return;
-          }
-          await route.continue();
-        });
-
-        await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint#pharos?station=5`);
-        await page.waitForSelector('.ph-setup .ph-bring');
-        await page.locator('.ph-bring', { hasText: 'Bring them in' }).click();
-        await waitForCondition(async () => /not added|Disk temporarily busy/i.test(await page.locator('#toast').innerText().catch(() => '')), 'Failure toast did not appear for failed starter book', 40000);
-        await waitForCondition(async () => (await starterCount(srv)) === 9, 'Expected 9 of 10 books after 1 failure', 15000);
-
-        // Retry Bring them in -> brings in the missing 10th book cleanly
-        await page.waitForFunction(() => {
-          const b = document.querySelector('.ph-ten-row .ph-bring');
-          return Boolean(b && !b.disabled);
-        }, null, { timeout: 10000 });
-        await page.locator('.ph-ten-row .ph-bring').click();
-        await waitForCondition(async () => (await starterCount(srv)) === 10, 'Retry did not bring in the failed 10th book', 30000);
-        await ctx.close();
-      } finally {
-        await srv.stop(true).catch(() => {});
-      }
-    }
-
-    // 2. Closing the window in the middle of Bring them in and starting again resumes until all 10 arrive
-    {
-      const srv = await startRealServer();
-      try {
-        const ctx1 = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
-        await authenticateContext(ctx1, srv);
-        const p1 = await ctx1.newPage();
-        p1.setDefaultTimeout(process.env.CI ? 45000 : 25000);
-        await emptySetupRoutes(p1);
-
-        await p1.route('**/api/starters/*', async (route) => {
-          if (route.request().method() === 'POST') await new Promise((r) => setTimeout(r, 420));
-          await route.continue();
-        });
-        await p1.goto(`${srv.baseUrl}/ui/index.html?nohint#pharos?station=5`);
-        await p1.waitForSelector('.ph-setup .ph-bring');
-        await p1.locator('.ph-bring', { hasText: 'Bring them in' }).click();
-        await waitForCondition(async () => (await starterCount(srv)) >= 2, 'Expected at least 2 books before closing window', 20000);
-        const beforeClose = await starterCount(srv);
-        ok(beforeClose < 10, `Expected partial import before close, got ${beforeClose}`);
-        await ctx1.close(); // closes the window mid-import!
-
-        // Start a brand-new window (fresh context against the same archive/server)
-        const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
-        await authenticateContext(ctx2, srv);
-        const p2 = await ctx2.newPage();
-        p2.setDefaultTimeout(process.env.CI ? 45000 : 25000);
-        await p2.goto(`${srv.baseUrl}/ui/index.html?nohint#library`);
-        await p2.waitForSelector('.page.library');
-        await waitForCondition(async () => (await starterCount(srv)) === 10, 'Restarted window did not finish all 10 books', 90000);
-        await waitForCondition(async () => (await p2.locator('.shelf [role="option"]').count()) >= 10, 'Restarted Library shelf did not show all 10 books', 15000);
-        await ctx2.close();
       } finally {
         await srv.stop(true).catch(() => {});
       }
