@@ -59,7 +59,26 @@ export function bar(host, ctx) {
     ink: tok(cs, '--ink', night ? '#D8D1C0' : '#1A1916'),
     accent: tok(cs, '--accent', night ? '#E55C4B' : '#B32A1C'),
   };
-  const staticKey = `${w}|${h}|${u.toFixed(2)}|${night ? 1 : 0}|${places.bottom}|${tools.top}`;
+  const wheelFloor = Math.max(places.bottom + 20, tools.top - Math.round(6 * u));
+  const R = Math.round(54 * Math.min(1.15, u));
+  // Keep the volvelle wheel clear of chapter page numbers and marked rows when #rail-here reaches the foot.
+  let bottomClear = true;
+  const head = document.getElementById('head');
+  const hereEl = document.getElementById('rail-here');
+  if (head && hereEl) {
+    const hr = head.getBoundingClientRect();
+    const bandTop = wheelFloor - R - 8;
+    const wheelLeft = w + Math.round(16 * u) - R - 6;
+    for (const row of hereEl.querySelectorAll('.rh-item, .pp-row, .rh-label, .rh-foot')) {
+      const r = row.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) continue;
+      if (r.bottom - hr.top >= bandTop && r.top - hr.top <= wheelFloor && r.right - hr.left > wheelLeft) {
+        bottomClear = false;
+        break;
+      }
+    }
+  }
+  const staticKey = `${w}|${h}|${u.toFixed(2)}|${night ? 1 : 0}|${places.bottom}|${tools.top}|${bottomClear ? 1 : 0}`;
   const existing = sameTheme ? host.querySelector('svg.en-bar-svg') : null;
   if (existing && existing.dataset.key === staticKey) {
     positionActive(existing, ctx, pal);
@@ -70,7 +89,6 @@ export function bar(host, ctx) {
   svg.dataset.key = staticKey;
 
   // Clip the volvelle wheel strictly above #tools so it never touches or underlies Settings
-  const wheelFloor = Math.max(places.bottom + 20, tools.top - Math.round(6 * u));
   const clipId = 'en-wheel-clip';
   svg.append(el('defs', {},
     el('clipPath', { id: clipId },
@@ -94,9 +112,8 @@ export function bar(host, ctx) {
     }));
   }
 
-  // 2. Engraved copperplate volvelle / toothed wheel arc peeking cleanly ABOVE #tools (never touching Settings)
-  const R = Math.round(54 * Math.min(1.15, u));
-  const cx = w + Math.round(16 * u);
+  // 2. Engraved copperplate volvelle / toothed wheel arc peeking cleanly ABOVE #tools (tucked into right channel when a long list fills #rail-here)
+  const cx = bottomClear ? w + Math.round(16 * u) : w + R - Math.round(9 * u);
   const cy = wheelFloor;
   const wheelG = el('g', { 'clip-path': `url(#${clipId})` },
     el('circle', { cx, cy, r: R, fill: 'none', stroke: pal.ink, 'stroke-width': '0.95', opacity: night ? '0.38' : '0.34' }),

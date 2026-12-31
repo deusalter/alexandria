@@ -45,8 +45,10 @@ try {
     equal(await more.getAttribute('aria-expanded'), 'false', 'more collapsed');
     await more.click();
     equal(await more.getAttribute('aria-expanded'), 'true', 'more expanded');
-    equal(await more.getAttribute('title'), 'Back', 'expanded title');
     equal(await more.getAttribute('aria-label'), 'Back', 'expanded aria-label');
+    // names.js lends the title attribute while the pointer rests over the button and returns it on pointer leave.
+    await p.mouse.move(0, 0);
+    equal(await more.getAttribute('title'), 'Back', 'expanded title');
     const rest = await p.locator('.selbar .sel-rest button:visible').allTextContents();
     ok(rest.includes('Copy'), 'Copy is still reachable under More: ' + rest.join(', '));
     await p.keyboard.press('Escape');
@@ -506,15 +508,156 @@ try {
     await lookUp(p, 't-old-1:1', 'o’er');
     ok((await p.locator(`${leaf} .lw-head`).textContent()).toLowerCase().includes('over'), 'o’er leads straight to Over');
     ok(/above|higher/i.test(await p.locator(`${leaf} .lw-text`).first().textContent()), 'Over definition shown directly');
-    // Any word inside a meaning can be pressed to look it up in turn, and Back returns.
-    const innerWord = p.locator(`${leaf} .lw-w`, { hasText: /^higher$/i }).first();
-    equal(await innerWord.count(), 1, 'word inside meaning is clickable');
+    // Any word inside a meaning is plain text (no button per word), clickable by pointer, and Backspace returns.
+    const innerWord = p.locator(`${leaf} span.lw-w`, { hasText: /^higher$/i }).first();
+    equal(await innerWord.count(), 1, 'word inside meaning is a plain span');
+    equal(await p.locator(`${leaf} button.lw-w`).count(), 0, 'words inside meanings are never buttons');
     await innerWord.click();
     await p.waitForFunction(() => document.querySelector('.word-leaf .lw-head')?.textContent?.toLowerCase().includes('high'));
     const back = p.locator(`${leaf} .lw-back`);
     ok((await back.textContent()).includes('o’er'), 'back link names previous word');
+    // Clicking Look up or a word by mouse must not show a focus frame around the meanings.
+    equal(await p.evaluate(() => getComputedStyle(document.querySelector('.word-leaf > .lf-body')).outlineStyle), 'none', 'no focus frame after mouse follow');
     await back.click();
     await p.waitForFunction(() => document.querySelector('.word-leaf .lw-head')?.textContent?.toLowerCase().includes('over'));
+    await p.keyboard.press('Escape');
+
+    // Keyboard-only: W + type + Enter focuses the meanings (ONE Tab stop, plain text in accessibility tree),
+    // arrow keys walk word by word (left/right) and line by line (up/down) with a quiet live region,
+    // Enter follows, Backspace returns to the followed word marked, Escape ends walk first then closes.
+    await p.keyboard.press('w');
+    await p.waitForSelector(`${leaf} .lw-word`);
+    await p.keyboard.type('spleen');
+    await p.keyboard.press('Enter');
+    await p.waitForFunction(() => document.querySelector('.word-leaf .lw-entry') && document.activeElement?.classList.contains('lw-list'));
+    ok(await p.evaluate(() => getComputedStyle(document.querySelector('.word-leaf > .lf-body')).outlineStyle !== 'none'), 'keyboard focus shows theme focus outline on meanings');
+
+    // Accessibility tree holds the meaning as ordinary text, not per-word buttons.
+    const cdp = await p.context().newCDPSession(p);
+    try {
+      const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+      const group = nodes.find((n) => n.role?.value === 'group' && n.name?.value === 'Meanings');
+      ok(group, 'Meanings group present in accessibility tree');
+      const byId = new Map(nodes.map((n) => [n.nodeId, n]));
+      const stack = [...(group.childIds || [])], wordButtons = [], texts = [];
+      while (stack.length) {
+        const cur = byId.get(stack.pop());
+        if (!cur) continue;
+        if (cur.role?.value === 'button') wordButtons.push(cur.name?.value || '');
+        if (cur.role?.value === 'StaticText' && cur.name?.value) texts.push(cur.name.value);
+        for (const cid of cur.childIds || []) stack.push(cid);
+      }
+      equal(wordButtons.length, 0, 'no word buttons inside spleen meanings AX tree: ' + JSON.stringify(wordButtons));
+      ok(texts.join(' ').toLowerCase().includes('organ') || texts.join(' ').toLowerCase().includes('anger'), 'meanings stand as StaticText in AX tree');
+    } finally { await cdp.detach().catch(() => {}); }
+
+    // Tab stop count for short entry (spleen compact) and very long entry (set after More).
+    const countTabStops = () => p.evaluate(() => {
+      const root = document.querySelector('.word-leaf:not([hidden])');
+      return [...root.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+        .filter((el) => !el.closest('[hidden]') && el.getBoundingClientRect().width > 0).length;
+    });
+    const shortStops = await countTabStops();
+    ok(shortStops >= 2 && shortStops <= 6, 'short entry has only a handful of Tab stops: ' + shortStops);
+
+    // Arrow-walk to a word on a lower line, follow it, Backspace back to that exact word marked, then 2x Escape.
+    await p.keyboard.press('ArrowRight');
+    const w0 = await p.evaluate(() => ({
+      text: document.querySelector('.word-leaf .is-walk')?.textContent?.trim() || '',
+      live: document.querySelector('.word-leaf .lw-walk-live')?.textContent?.trim() || '',
+      top: document.querySelector('.word-leaf .is-walk')?.getBoundingClientRect().top || 0,
+    }));
+    ok(w0.text.length >= 2, 'ArrowRight marks first word: ' + JSON.stringify(w0));
+    equal(w0.live.toLowerCase(), w0.text.toLowerCase(), 'quiet live region announces walked word');
+
+    await p.keyboard.press('ArrowDown');
+    const wDown = await p.evaluate(() => ({
+      text: document.querySelector('.word-leaf .is-walk')?.textContent?.trim() || '',
+      top: document.querySelector('.word-leaf .is-walk')?.getBoundingClientRect().top || 0,
+    }));
+    ok(wDown.top > w0.top + 4, 'ArrowDown moves to a word on the next visual line: ' + JSON.stringify({ w0, wDown }));
+    await p.keyboard.press('ArrowUp');
+    const wUp = await p.evaluate(() => document.querySelector('.word-leaf .is-walk')?.getBoundingClientRect().top || 0);
+    ok(Math.abs(wUp - w0.top) <= 2, 'ArrowUp returns to the previous visual line');
+
+    // Walk forward to the 5th word, follow it with Enter, then Backspace back to it marked.
+    let targetWord = '';
+    for (let i = 0; i < 4; i++) await p.keyboard.press('ArrowRight');
+    targetWord = await p.evaluate(() => document.querySelector('.word-leaf .is-walk')?.dataset.w || '');
+    ok(targetWord.length >= 2, 'walked to target word: ' + targetWord);
+    await p.keyboard.press('Enter');
+    await p.waitForFunction((w) => document.querySelector('.word-leaf .lw-head, .word-leaf .lw-word') && document.querySelector('.word-leaf .lw-back')?.textContent?.includes('spleen') && document.querySelector('.word-leaf .lw-entry, .word-leaf .lw-none'), targetWord);
+    ok(await p.evaluate(() => document.activeElement?.classList.contains('lw-list')), 'focus stays on meanings after following by keyboard');
+    await p.keyboard.press('Backspace');
+    await p.waitForFunction(() => !document.querySelector('.word-leaf .lw-back') && document.querySelector('.word-leaf .lw-entry'));
+    const restored = await p.evaluate(() => ({
+      walk: document.querySelector('.word-leaf .is-walk')?.dataset.w || '',
+      focused: document.activeElement?.classList.contains('lw-list'),
+    }));
+    equal(restored.walk.toLowerCase(), targetWord.toLowerCase(), 'Backspace returns to the followed word marked: ' + JSON.stringify(restored));
+    equal(restored.focused, true, 'focus stays on meanings after Backspace');
+
+    // First Escape ends the walk (leaf stays open, focus stays on meanings); second Escape closes back to the page.
+    await p.keyboard.press('Escape');
+    equal(await p.locator(leaf).count(), 1, 'first Escape ends walk without closing leaf');
+    equal(await p.locator(`${leaf} .is-walk`).count(), 0, 'first Escape clears walked word mark');
+    ok(await p.evaluate(() => document.activeElement?.classList.contains('lw-list')), 'focus stays on meanings after first Escape');
+    await p.keyboard.press('Escape');
+    equal(await p.locator(leaf).count(), 0, 'second Escape closes word leaf');
+    ok(await p.evaluate(() => !!document.activeElement?.closest('.column')), 'second Escape returns focus to the page');
+
+    // Very long entry (set, ship, run) after More: still only a handful of Tab stops, and no line begins with punctuation.
+    for (const longWord of ['set', 'ship', 'run']) {
+      await p.keyboard.press('w');
+      await p.waitForSelector(`${leaf} .lw-word`);
+      await p.keyboard.type(longWord);
+      await p.keyboard.press('Enter');
+      await p.waitForSelector(`${leaf} .lw-more`);
+      await p.click(`${leaf} .lw-more`);
+      await p.waitForFunction(() => document.querySelector('.word-leaf .lw-more')?.textContent === 'Less');
+      if (longWord === 'set') {
+        const longStops = await countTabStops();
+        ok(longStops >= 2 && longStops <= 20, `very long entry ("${longWord}" after More) keeps Tab stops small: ${longStops}`);
+      }
+      const badStarts = await p.evaluate(() => {
+        const body = document.querySelector('.word-leaf .lf-body');
+        const bad = [];
+        for (const block of body.querySelectorAll('li, p.lw-def, p.lw-text, p.lw-hist, .lw-line, .lw-quote, .lw-ex, .lw-also')) {
+          const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+          const chars = [];
+          const range = document.createRange();
+          let node;
+          while ((node = walker.nextNode())) {
+            const s = node.nodeValue || '';
+            for (let i = 0; i < s.length; i++) {
+              if (/\s/.test(s[i])) continue;
+              range.setStart(node, i);
+              range.setEnd(node, i + 1);
+              const r = range.getBoundingClientRect();
+              if (!r.width || !r.height) continue;
+              chars.push({ ch: s[i], top: Math.round(r.top), left: r.left });
+            }
+          }
+          // Group into visual lines by top coordinate and inspect the leftmost visible char of each line.
+          const lines = [];
+          for (const c of chars) {
+            let line = lines.find((l) => Math.abs(l.top - c.top) <= 4);
+            if (!line) { line = { top: c.top, first: c }; lines.push(line); }
+            else if (c.left < line.first.left) line.first = c;
+          }
+          for (const l of lines) {
+            if (/^[,.;:!?)”’\]]$/.test(l.first.ch)) bad.push(l.first.ch);
+          }
+        }
+        return bad;
+      });
+      equal(badStarts.length, 0, `no line starts with punctuation in "${longWord}" after More: ${JSON.stringify(badStarts)}`);
+      await p.keyboard.press('Escape');
+    }
+
+    // Mouse lookup has no focus frame around meanings.
+    await lookUp(p, 't-old-1:1', 'spleen');
+    equal(await p.evaluate(() => getComputedStyle(document.querySelector('.word-leaf > .lf-body')).outlineStyle), 'none', 'no focus frame after mouse Look up');
     await p.keyboard.press('Escape');
 
     // Old main meanings ("without let or hindrance") put the old sense first and mark it plainly as old.

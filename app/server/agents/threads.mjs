@@ -11,6 +11,8 @@ import { newId } from '../given-ids.mjs';
 import { stateForAgents } from '../graph-private.mjs';
 import { discoverUnlistedChapters, findChapterFileOnDisk, numberInName } from '../manuscripts/paths.mjs';
 import { closedBy, onDisk, wholeRef } from '../notes/same-name.mjs';
+import { makeNote } from '../notes/filing.mjs';
+import { getNote, saveNote } from '../notes/store.mjs';
 import { originalNameOf } from '../sync/names.mjs';
 import { besideWhichKept, copyOfChapter, isKeptFromObsidian, originalsOfNote } from '../sync/pages.mjs';
 import { bookWords } from '../passage-blocks.mjs';
@@ -962,7 +964,7 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
     if (!allow || allow.leftOutList.length === 0) return null;
     const info = (ref && allow.leftOutInfo(ref, kind)) || (textId && textId !== ref && allow.leftOutInfo(textId, 'chapter'));
     if (!info) return null;
-    return { ref: info.ref, label: info.label, reason: `${info.label} is left out for this book.` };
+    return { ref: info.ref, label: info.label, leftOut: info, reason: `${info.label} is left out for this book.` };
   };
 
   const checkTurnAnchor = async (anchor, at) => {
@@ -1189,9 +1191,10 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
   }
 
   // 6. Propagate transitive exclusions:
-  //    - For Ask Two, drop an earlier round's human turn if all its agent answers were excluded.
-  //    - For regular conversations, drop an agent turn lacking its own outbound record (e.g. a kept
-  //      quick answer) when its paired human question was excluded.
+  //    - Drop any earlier human turn whose finished agent answer(s) were all excluded so an agent
+  //      never sees an orphaned earlier question without its answer.
+  //    - For regular conversations, also drop an agent turn lacking its own outbound record (e.g. a
+  //      kept quick answer) when its paired human question was excluded.
   if (Array.isArray(thread?.two)) {
     for (let idx = 0; idx < list.length; idx++) {
       const pt = list[idx];
@@ -1232,6 +1235,24 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
         matchesByIdx.set(idx, matchesByIdx.get(pairedIdx));
       }
     }
+    for (let idx = 0; idx < list.length; idx++) {
+      const pt = list[idx];
+      if (!pt || pt.by !== 'you' || matchesByIdx.has(idx)) continue;
+      let firstAnswerHit = null;
+      let doneCount = 0;
+      let allDoneExcluded = true;
+      for (let j = idx + 1; j < list.length && list[j]?.by !== 'you'; j++) {
+        const ans = list[j];
+        if (!ans || ans.status !== 'done') continue;
+        doneCount += 1;
+        const hit = matchesByIdx.get(j) || null;
+        if (hit) firstAnswerHit ||= hit;
+        else allDoneExcluded = false;
+      }
+      if (doneCount > 0 && allDoneExcluded && firstAnswerHit) {
+        matchesByIdx.set(idx, firstAnswerHit);
+      }
+    }
   }
 
   const allowed = [];
@@ -1255,6 +1276,7 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
         ref: turnRef,
         matchedExclusion: match.hit?.ref || match.ref,
         title: `${pt.by === 'you' ? 'Reader' : pt.by} (${pt.id})`,
+        ...(match.hit?.leftOut ? { leftOut: match.hit.leftOut } : {}),
         reason: match.hit?.reason || `Earlier turn draws on private item (${match.hit?.label || match.ref}).`,
       });
     } else {
@@ -1507,8 +1529,12 @@ export async function previewConversationOutbound(
     }
     if (replyToTurnId && priorPrivacy.excludedIds.has(replyToTurnId)) {
       preview.allowed = false;
+      const ex = priorPrivacy.excluded.find((e) => e.ref === `${existing.id}:${replyToTurnId}`);
+      if (ex?.leftOut && !preview.leftOut) preview.leftOut = ex.leftOut;
       if (!preview.blockedReason) {
-        preview.blockedReason = 'That earlier reply draws on material marked never to be sent to agents.';
+        preview.blockedReason = ex?.leftOut
+          ? `${ex.leftOut.label || 'This'} is left out for this book.`
+          : 'That earlier reply draws on material marked never to be sent to agents.';
       }
     }
     const cleanPrompt = typeof prompt === 'string' ? prompt.trim() : '';
@@ -1520,8 +1546,12 @@ export async function previewConversationOutbound(
         : findReusedPromptTurn(existing, { retry, retryTurnId, replyToTurn: replyTurn });
       if (includeQuestion && !reusedTurn || reusedTurn && priorPrivacy.excludedIds.has(reusedTurn.id)) {
         preview.allowed = false;
+        const ex = reusedTurn ? priorPrivacy.excluded.find((e) => e.ref === `${existing.id}:${reusedTurn.id}`) : null;
+        if (ex?.leftOut && !preview.leftOut) preview.leftOut = ex.leftOut;
         if (!preview.blockedReason) {
-          preview.blockedReason = 'That earlier question draws on material marked never to be sent to agents.';
+          preview.blockedReason = ex?.leftOut
+            ? `${ex.leftOut.label || 'This'} is left out for this book.`
+            : 'That earlier question draws on material marked never to be sent to agents.';
         }
       }
     }
@@ -1587,14 +1617,22 @@ async function memoryChangedByTools(archiveDir, agent, outboundId) {
  * forgot, `forgot: [id]`, as long as that is so. Read from the memory each time: the file of the conversation has only ids.
  */
 export async function withMemory(archiveDir, thread) {
-  if (!thread?.turns?.some((t) => t.memoryUpdates?.length)) return thread;
-  const all = new Map((await listAgentMemory(archiveDir)).map((e) => [e.id, e]));
-  return { ...thread, turns: thread.turns.map((t) => {
-    const of = (action) => (t.memoryUpdates || []).filter((m) => m.action === action).map((m) => all.get(m.id)).filter(Boolean);
-    const kept = of('add').filter((e) => e.status !== 'withdrawn' && e.about === 'you').map((e) => ({ id: e.id, words: e.claim }));
-    const forgot = of('withdraw').filter((e) => e.status === 'withdrawn').map((e) => e.id);
-    return { ...t, ...(kept.length ? { kept } : {}), ...(forgot.length ? { forgot } : {}) };
-  }) };
+  if (!thread) return thread;
+  let out = thread;
+  if (thread.turns?.some((t) => t.memoryUpdates?.length)) {
+    const all = new Map((await listAgentMemory(archiveDir)).map((e) => [e.id, e]));
+    out = { ...out, turns: thread.turns.map((t) => {
+      const of = (action) => (t.memoryUpdates || []).filter((m) => m.action === action).map((m) => all.get(m.id)).filter(Boolean);
+      const kept = of('add').filter((e) => e.status !== 'withdrawn' && e.about === 'you').map((e) => ({ id: e.id, words: e.claim }));
+      const forgot = of('withdraw').filter((e) => e.status === 'withdrawn').map((e) => e.id);
+      return { ...t, ...(kept.length ? { kept } : {}), ...(forgot.length ? { forgot } : {}) };
+    }) };
+  }
+  if (out.keptNote?.path) {
+    const note = await getNote(archiveDir, out.keptNote.path).catch(() => null);
+    if (!note || !noteBelongsToConversation(note.content, out)) out = { ...out, keptNote: null };
+  }
+  return out;
 }
 
 /** Your words that may stand behind what is kept of you: the question that is answered, and yours before it. Not when they are private by now. */
@@ -2062,9 +2100,23 @@ export async function runConversationTurn(
   if (existingThread && (replyToTurn || reusedPromptTurn)) {
     const existingPrivacy = await filterPriorTurnsForPrivacy(resolvedArchiveDir, existingThread, existingThread.turns);
     if (replyToTurn && existingPrivacy.excludedIds.has(replyToTurn.id)) {
+      const ex = existingPrivacy.excluded.find((e) => e.ref === `${existingThread.id}:${replyToTurn.id}`);
+      if (ex?.leftOut) {
+        throw Object.assign(
+          httpError(409, `${ex.leftOut.label || 'This'} is left out for this book.`),
+          { code: 'left_out', leftOut: ex.leftOut }
+        );
+      }
       throw httpError(403, 'That earlier reply draws on material marked never to be sent to agents.');
     }
     if (reusedPromptTurn && existingPrivacy.excludedIds.has(reusedPromptTurn.id)) {
+      const ex = existingPrivacy.excluded.find((e) => e.ref === `${existingThread.id}:${reusedPromptTurn.id}`);
+      if (ex?.leftOut) {
+        throw Object.assign(
+          httpError(409, `${ex.leftOut.label || 'This'} is left out for this book.`),
+          { code: 'left_out', leftOut: ex.leftOut }
+        );
+      }
       throw httpError(403, 'That earlier question draws on material marked never to be sent to agents.');
     }
   }
@@ -2780,5 +2832,144 @@ export async function keepQuickAnswer(archiveDir, rawBody = {}) {
     };
     await saveThreadRecord(resolvedArchiveDir, thread);
     return thread;
+  });
+}
+
+const AGENT_DISPLAY_NAMES = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
+const agentDisplayName = (by) => AGENT_DISPLAY_NAMES[by] || String(by || 'Agent');
+
+function groupConversationExchanges(turns = []) {
+  const out = [];
+  let idx = 0;
+  for (const t of turns) {
+    idx += 1;
+    if (!t) continue;
+    if (t.by === 'you') {
+      out.push({ asked: t, answers: [] });
+    } else {
+      if (!out.length) out.push({ asked: null, answers: [] });
+      out[out.length - 1].answers.push({ ...t, _key: t.id || `idx-${idx}` });
+    }
+  }
+  return out;
+}
+
+const lettersOnly = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+function noteBelongsToConversation(content, thread) {
+  if (typeof content !== 'string' || !content.trim() || !thread) return false;
+  const norm = content.replace(/\r\n?/g, '\n');
+  if (thread.id && new RegExp(`(?:[?&#/=]|\\b)${thread.id}(?![0-9a-zA-Z_-])`, 'i').test(norm)) return true;
+  const firstAsked = thread.turns?.find((t) => t?.by === 'you' && String(t.text || '').trim())?.text?.trim()
+    || String(thread.prompt || '').trim();
+  const firstDone = thread.turns?.find((t) => t && t.by !== 'you' && t.status === 'done' && String(t.text || '').trim())?.text?.trim()
+    || (Array.isArray(thread.response) ? thread.response.join('\n\n').trim() : String(thread.response || '').trim());
+  const headLetters = lettersOnly(firstDone).slice(0, 80);
+  if (!headLetters) return false;
+  if (firstAsked && !norm.includes('**' + firstAsked + '**')) return false;
+  return lettersOnly(norm).includes(headLetters);
+}
+
+/**
+ * Keep a conversation in Notes: one conversation is one note.
+ * First call creates a note with all finished exchanges; subsequent calls add only newer
+ * finished exchanges at the very end of that note, never altering anything the person wrote.
+ * If the note was deleted/trashed or replaced by another note at the same path, creates a
+ * new note with all finished exchanges.
+ */
+export async function keepConversationAsNote(archiveDir, id, rawBody = {}) {
+  const cleanId = typeof id === 'string' ? id.trim().toLowerCase() : '';
+  if (!/^s-\d+$/.test(cleanId)) {
+    throw httpError(404, `Conversation "${id}" not found.`);
+  }
+  const resolvedArchiveDir = path.resolve(archiveDir);
+  return withArchiveLock(resolvedArchiveDir, 'summons', async () => {
+    const thread = await getConversation(resolvedArchiveDir, cleanId);
+    if (!thread) throw httpError(404, `Conversation "${id}" not found.`);
+    const exs = groupConversationExchanges(thread.turns);
+    const doneTurns = exs.flatMap((x) => x.answers.filter((t) => t.status === 'done' && String(t.text || '').trim()));
+    if (!doneTurns.length) {
+      throw httpError(400, 'No finished answer to keep.');
+    }
+    const allDoneIds = doneTurns.map((t) => t._key);
+    const prev = thread.keptNote && typeof thread.keptNote === 'object' ? thread.keptNote : null;
+    let existing = null;
+    if (prev?.path) {
+      const cand = await getNote(resolvedArchiveDir, prev.path).catch(() => null);
+      if (cand && noteBelongsToConversation(cand.content, thread)) existing = cand;
+    }
+
+    if (existing) {
+      const prevSet = new Set(Array.isArray(prev.keptTurnIds) ? prev.keptTurnIds : []);
+      const newBlocks = [];
+      for (const ex of exs) {
+        const done = ex.answers.filter((t) => t.status === 'done' && String(t.text || '').trim());
+        if (!done.length) continue;
+        const fresh = done.filter((t) => !prevSet.has(t._key));
+        if (!fresh.length) continue;
+        const hadSome = done.some((t) => prevSet.has(t._key));
+        const parts = [];
+        if (!hadSome && ex.asked?.text?.trim()) parts.push('**' + ex.asked.text.trim() + '**');
+        for (const t of fresh) parts.push(t.text.trim() + '\n\n— ' + agentDisplayName(t.by));
+        newBlocks.push(parts.join('\n\n'));
+      }
+      if (!newBlocks.length) {
+        return { note: existing, conversation: thread, created: false, updated: false };
+      }
+      const newerText = newBlocks.join('\n\n');
+      const eol = existing.content.includes('\r\n') ? '\r\n' : '\n';
+      const insertBlock = eol === '\r\n' ? newerText.replace(/\r?\n/g, '\r\n') : newerText;
+      const trimmedEnd = existing.content.replace(/(?:\r?\n)+$/, '');
+      const nextContent = trimmedEnd ? trimmedEnd + eol + eol + insertBlock + eol : insertBlock + eol;
+      const saved = await saveNote(resolvedArchiveDir, existing.path, nextContent, { expectedRev: existing.rev });
+      thread.keptNote = {
+        path: saved.path,
+        keptTurnIds: allDoneIds,
+      };
+      await saveThreadRecord(resolvedArchiveDir, thread);
+      return { note: saved, conversation: thread, created: false, updated: true };
+    }
+
+    const rawSource = typeof rawBody?.source === 'string' && rawBody.source.trim()
+      ? rawBody.source.trim()
+      : 'Reading';
+    const cleanSource = rawSource.replace(/[<>:"/\\|?*#^\[\]\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 64) || 'Reading';
+    const base = 'Answer — ' + cleanSource;
+    const quote = typeof rawBody?.quote === 'string' ? rawBody.quote.trim() : String(thread.anchor?.quote || '').trim();
+    const link = typeof rawBody?.link === 'string' ? rawBody.link.trim() : '';
+    const exchangeBlocks = [];
+    for (const ex of exs) {
+      const done = ex.answers.filter((t) => t.status === 'done' && String(t.text || '').trim());
+      if (!done.length) continue;
+      const parts = [];
+      if (ex.asked?.text?.trim()) parts.push('**' + ex.asked.text.trim() + '**');
+      for (const t of done) parts.push(t.text.trim() + '\n\n— ' + agentDisplayName(t.by));
+      exchangeBlocks.push(parts.join('\n\n'));
+    }
+    const blocks = [];
+    if (quote) blocks.push('> ' + quote.replace(/\n/g, '\n> '));
+    blocks.push(...exchangeBlocks);
+    if (link) blocks.push(link);
+    const content = blocks.filter(Boolean).join('\n\n');
+
+    let created = null;
+    for (let n = 1; n <= 50; n += 1) {
+      const title = n === 1 ? base : `${base} (${n})`;
+      try {
+        created = await makeNote(resolvedArchiveDir, { title, content });
+        break;
+      } catch (err) {
+        if (err?.statusCode !== 409) throw err;
+      }
+    }
+    if (!created) {
+      created = await makeNote(resolvedArchiveDir, { title: `${base} (${Date.now().toString(36)})`, content });
+    }
+    thread.keptNote = {
+      path: created.path,
+      keptTurnIds: allDoneIds,
+    };
+    await saveThreadRecord(resolvedArchiveDir, thread);
+    return { note: created, conversation: thread, created: true, updated: false };
   });
 }
