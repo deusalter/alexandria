@@ -258,7 +258,7 @@ export const store = {
       sending = sending.then(() => send(key)).catch(() => {});
       return sending;
     }
-    scheduleBatch(/^(scroll|place)\./.test(key) ? 300 : 80);
+    scheduleBatch(/^(scroll\.|place\.|last\.|lately$)/.test(key) ? 300 : 80);
   },
   /** Changes a list that another window may have changed too: change(old) gives the list with your own change. The
       archive is told only what you put in and took out, and when. Resolves when it has been told. */
