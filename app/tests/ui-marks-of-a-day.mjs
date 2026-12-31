@@ -221,7 +221,7 @@ try {
     coldPage.setDefaultTimeout(process.env.CI ? 20000 : 9000);
     coldPage.on('pageerror', e => errors.push(e.message));
     try {
-      await coldPage.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#days/${rangeFile}?v=snap:${encodeURIComponent(rangeSnap.id || rangeSnap.snapshot.id)}`);
+      await coldPage.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant#days/${rangeFile}?v=snap:${encodeURIComponent(rangeSnap.id || rangeSnap.snapshot.id)}`);
       await coldPage.waitForFunction(() => document.querySelector('.tw-text')?.innerText.includes('Epilogue cold note'));
       const coldDays = await coldPage.evaluate(async (wid) => {
         const { A } = await import('/ui/js/archive.js');
