@@ -65,7 +65,11 @@ const script = (state, meta) => `{
   const sheet = [...document.querySelectorAll('link[data-lazy]')].find((l) => l.dataset.lazy === worn);
   sheet?.addEventListener('load', () => {
     const s = getComputedStyle(document.documentElement), of = (name) => s.getPropertyValue(name).trim();
-    for (const [style, face] of [['400', '--f-label'], ['italic', '--f-label'], [of('--title-style') + ' ' + (of('--title-weight') || 400), '--f-display'], ['400', '--f-text'], ['400', '--f-you']]) if (of(face)) document.fonts.load(style + ' 16px ' + of(face), 'Aa').catch(() => {});
+    const label = of('--f-label'), display = of('--f-display'), text = of('--f-text'), you = of('--f-you');
+    const titleStyle = (of('--title-style') || 'normal') + ' ' + (of('--title-weight') || 400);
+    for (const [style, face] of [['400', label], ['italic', label], [titleStyle, display], ['400', text], ['400', you]]) {
+      if (face) document.fonts.load(style + ' 16px ' + face, 'Aa').catch(() => {});
+    }
   }, { once: true });
 }
 `;

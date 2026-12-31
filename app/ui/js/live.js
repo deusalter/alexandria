@@ -110,7 +110,7 @@ function reading(count) {
   const done = count?.indexedNotes ?? count?.files, total = count?.totalNotes ?? count?.total;
   // A rebuild can finish without ever needing a folder counter. Otherwise
   // notes:changed below already asks Search for the final results.
-  emit('search:reading', { active: !!count, counted: !slot.hidden, done: done || 0, total: total || 0 });
+  if (searching()) emit('search:reading', { active: !!count, counted: !slot.hidden, done: done || 0, total: total || 0 });
   if (!total) {
     if (slot.hidden) return;
     slot.hidden = true;
@@ -121,12 +121,13 @@ function reading(count) {
     return;
   }
   const name = count.files != null ? 'Reading files' : 'Reading notes';
-  slot.hidden = false;
-  slot.setAttribute('role', 'progressbar');
-  slot.setAttribute('aria-label', name);
-  slot.setAttribute('aria-valuenow', done);
+  const nextText = done.toLocaleString('en-US') + ' of ' + total.toLocaleString('en-US') + (count.files != null ? ' files' : ' notes');
+  if (slot.hidden) slot.hidden = false;
+  if (slot.getAttribute('role') !== 'progressbar') slot.setAttribute('role', 'progressbar');
+  if (slot.getAttribute('aria-label') !== name) slot.setAttribute('aria-label', name);
+  if (slot.getAttribute('aria-valuenow') !== String(done)) slot.setAttribute('aria-valuenow', done);
   if (slot.getAttribute('aria-valuemax') !== String(total)) slot.setAttribute('aria-valuemax', total);
-  slot.textContent = done.toLocaleString('en-US') + ' of ' + total.toLocaleString('en-US') + (count.files != null ? ' files' : ' notes');
+  if (slot.textContent !== nextText) slot.textContent = nextText;
   if (searching()) showReading();
 }
 

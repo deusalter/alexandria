@@ -1907,7 +1907,7 @@ function updateFade(el) {
   el.classList.toggle('rh-fade-down', over && el.scrollTop + el.clientHeight < el.scrollHeight - 2);
 }
 function syncRailFades(host = document.getElementById('rail-here')) {
-  if (!host || !isLeft() || !isRailOpen()) return;
+  if (!host || !isLeft() || !isRailOpen() || document.documentElement.hasAttribute('data-first')) return;
   for (const el of host.querySelectorAll(RAIL_SCROLLERS)) updateFade(el);
 }
 function revealActiveInPane(pane, selector = '.on, .here') {
@@ -2066,7 +2066,8 @@ export function initRail() {
       savedRailW = 0;
       html.style.removeProperty('--rail-w');
       delete html.dataset.railNarrow;
-      resizeHandle?.setAttribute('aria-valuenow', String(Math.round(head?.getBoundingClientRect().width || RAIL_DEF_W)));
+      const curW = html.hasAttribute('data-first') ? RAIL_DEF_W : Math.round(head?.getBoundingClientRect().width || RAIL_DEF_W);
+      resizeHandle?.setAttribute('aria-valuenow', String(curW));
       if (save) store.set(KEY_WIDTH, null);
     } else {
       const clamped = clampRailW(w);
