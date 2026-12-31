@@ -364,33 +364,87 @@ try {
     await page.keyboard.press('Enter');
     await page.waitForSelector('.nc-moving');
 
-    // Enter Harbours (has two subfolders: First and Old) -> focus lands on First, announcement names Put it here
+    // Enter Harbours (has two subfolders: First and Old) -> focus lands on First, announcement names Harbours and Put it here
     await page.locator('.nc-list a, .nc a', { hasText: 'Harbours' }).first().focus();
     await page.keyboard.press('Enter');
     await waitForCondition(async () => await page.evaluate(() => document.activeElement?.getAttribute('data-id') === 'Harbours/First'), 'focus should land on first subfolder Harbours/First, got: ' + await page.evaluate(() => document.activeElement?.outerHTML));
     const say1 = await page.evaluate(() => document.getElementById('say')?.textContent || '');
-    must(say1.includes('Put it here'), 'announcement in Harbours should name Put it here: ' + JSON.stringify(say1));
+    must(say1.includes('Harbours') && say1.includes('Put it here'), 'announcement in Harbours should name Harbours and Put it here: ' + JSON.stringify(say1));
 
-    // Walk to Old with ArrowDown and descend into Old (has subfolder Deeper) -> focus lands on Deeper
+    // Walk to Old with ArrowDown and descend into Old (has subfolder Deeper) -> focus lands on Deeper, announcement names Old
     await page.keyboard.press('ArrowDown');
     await waitForCondition(async () => await page.evaluate(() => document.activeElement?.getAttribute('data-id') === 'Harbours/Old'), 'ArrowDown should move to Harbours/Old');
     await page.keyboard.press('Enter');
     await waitForCondition(async () => await page.evaluate(() => document.activeElement?.getAttribute('data-id') === 'Harbours/Old/Deeper'), 'focus should land on subfolder Harbours/Old/Deeper, got: ' + await page.evaluate(() => document.activeElement?.outerHTML));
     const say2 = await page.evaluate(() => document.getElementById('say')?.textContent || '');
-    must(say2.includes('Put it here'), 'announcement in Old should name Put it here: ' + JSON.stringify(say2));
+    must(say2.includes('Old') && say2.includes('Put it here'), 'announcement in Old should name Old and Put it here: ' + JSON.stringify(say2));
 
-    // Backspace returns to Harbours on Old, then Enter -> Enter reaches Deeper (no subfolders) -> focuses Put it here
+    // Backspace returns to Harbours on Old and announces Harbours
     await page.keyboard.press('Backspace');
     await waitForCondition(async () => await page.evaluate(() => document.activeElement?.getAttribute('data-id') === 'Harbours/Old'), 'Backspace should return to Harbours/Old');
+    const sayBack1 = await page.evaluate(() => document.getElementById('say')?.textContent || '');
+    must(sayBack1.includes('Harbours') && !sayBack1.includes('Old') && sayBack1.includes('Put it here'), 'announcement after Backspace to Harbours should name Harbours: ' + JSON.stringify(sayBack1));
+
+    // Re-enter Old -> enter leaf folder Deeper (no subfolders) -> focuses Put it here and announces Deeper
     await page.keyboard.press('Enter');
     await waitForCondition(async () => await page.evaluate(() => document.activeElement?.getAttribute('data-id') === 'Harbours/Old/Deeper'), 're-entering Old should focus Deeper');
     await page.keyboard.press('Enter');
     await waitForCondition(async () => await page.evaluate(() => document.activeElement?.textContent?.trim() === 'Put it here'), 'leaf folder Deeper should focus Put it here, got: ' + await page.evaluate(() => document.activeElement?.outerHTML));
+    const sayLeaf = await page.evaluate(() => document.getElementById('say')?.textContent || '');
+    must(sayLeaf.includes('Deeper') && sayLeaf.includes('Put it here'), 'announcement in leaf folder Deeper should name Deeper and Put it here: ' + JSON.stringify(sayLeaf));
 
-    // Pressing Enter on Put it here files the note in Harbours/Old/Deeper
+    // Backspace from Put it here in leaf folder Deeper goes back up to Old and announces Old
+    await page.keyboard.press('Backspace');
+    await waitForCondition(async () => await page.evaluate(() => document.activeElement?.getAttribute('data-id') === 'Harbours/Old/Deeper'), 'Backspace from Put it here in Deeper should return to Old on Deeper');
+    const sayBack2 = await page.evaluate(() => document.getElementById('say')?.textContent || '');
+    must(sayBack2.includes('Old') && !sayBack2.includes('Deeper') && sayBack2.includes('Put it here'), 'announcement after Backspace from Deeper should name Old: ' + JSON.stringify(sayBack2));
+
+    // Re-enter Deeper and press Enter on Put it here to file the note in Harbours/Old/Deeper
+    await page.keyboard.press('Enter');
+    await waitForCondition(async () => await page.evaluate(() => document.activeElement?.textContent?.trim() === 'Put it here'), 're-entering leaf folder Deeper should focus Put it here');
     await page.keyboard.press('Enter');
     await waitForCondition(() => has('Harbours/Old/Deeper/Tides.md') && !has('Tides.md'), 'note was not filed in Harbours/Old/Deeper');
     await waitForCondition(async () => decodeURIComponent(await page.evaluate(() => location.hash)).endsWith('Harbours/Old/Deeper/Tides.md'), 'hash did not update to Harbours/Old/Deeper/Tides.md');
+  });
+
+  await runner.check('during Move, clicking a folder and pressing Enter on its heading still allows arrows and Backspace from Put it here', async () => {
+    put('HarbourLight.md', '# Harbour Light\n\nStill burning.\n');
+    must((await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers })).ok, 'tree sync failed');
+
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#human-memory/n/HarbourLight.md`);
+    await page.waitForSelector('.ns-title, .nt-leaf h1');
+    await page.getByRole('button', { name: 'This note' }).click();
+    await page.locator('[role=menu] button', { hasText: 'Move' }).first().click();
+    await page.waitForSelector('.nc-moving');
+
+    // Click Harbours with the mouse -> focus lands on its heading (.nc-here)
+    await page.locator('.nc-tree a.nc-dir[data-id="Harbours"]').click();
+    await waitForCondition(async () => await page.evaluate(() => document.activeElement?.classList.contains('nc-here') && document.activeElement?.getAttribute('data-id') === 'Harbours'), 'mouse click on Harbours should focus its heading');
+
+    // Press Enter on the folder heading -> navigates to folder page and focuses Put it here
+    await page.keyboard.press('Enter');
+    await waitForCondition(async () => decodeURIComponent(await page.evaluate(() => location.hash)) === '#human-memory/f/Harbours', 'Enter on heading did not open Harbours');
+    await waitForCondition(async () => await page.evaluate(() => document.activeElement?.textContent?.trim() === 'Put it here'), 'Enter on heading did not focus Put it here');
+    await page.waitForSelector('.nc-tree a.nc-dir[data-id="Harbours/First"]');
+
+    // ArrowDown walks down from Put it here through the bar into the subfolders, and ArrowUp returns to Put it here
+    const seen = [];
+    for (let i = 0; i < 4; i++) {
+      await page.keyboard.press('ArrowDown');
+      seen.push(await page.evaluate(() => document.activeElement?.getAttribute('data-id') || document.activeElement?.getAttribute('data-dest') || document.activeElement?.textContent?.trim()));
+    }
+    must(seen.includes('Harbours/First') && seen.includes('Harbours/Old'), 'ArrowDown from Put it here did not walk into subfolders: ' + JSON.stringify(seen));
+    for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowUp');
+    await waitForCondition(async () => await page.evaluate(() => document.activeElement?.textContent?.trim() === 'Put it here'), 'ArrowUp did not return to Put it here');
+
+    // Backspace from Put it here leaves Harbours, focuses Harbours in root, and announces Notes
+    await page.keyboard.press('Backspace');
+    await waitForCondition(async () => await page.evaluate(() => document.activeElement?.getAttribute('data-id') === 'Harbours' && document.activeElement?.classList.contains('nc-dir')), 'Backspace from Put it here did not return to root on Harbours');
+    const sayRoot = await page.evaluate(() => document.getElementById('say')?.textContent || '');
+    must(sayRoot.includes('Notes') && sayRoot.includes('Put it here'), 'announcement after Backspace to root should name Notes: ' + JSON.stringify(sayRoot));
+
+    await page.keyboard.press('Escape');
+    await waitForCondition(async () => (await page.locator('.nc-moving').count()) === 0, 'Escape did not cancel Move');
   });
 
   await runner.check('no page errors', async () => must(!errors.length, errors.join(' | ')));

@@ -173,7 +173,7 @@ export function bind(it, w, b, access) {
   if (b.face) {
     if (!it.querySelector('img')) it.dataset.board = board(w);
     if (b.pocket) it.classList.add('lib-pocket');
-    if (w.progress > 0 && w.progress < 1) it.append(h('i', { class: 'lib-ribbon', 'aria-hidden': 'true', style: { height: (11 + 18 * w.progress) + '%' } }));
+    if (w.progress > 0 && w.progress < 1 && !b.coverOnly) it.append(h('i', { class: 'lib-ribbon', 'aria-hidden': 'true', style: { height: (11 + 18 * w.progress) + '%' } }));
     return;
   }
   if (b.flat) { it.classList.add('lib-stack'); return; }

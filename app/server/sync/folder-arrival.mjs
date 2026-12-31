@@ -9,7 +9,7 @@ import path from 'node:path';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { atomicWriteJson, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { sameName } from '../notes/same-name.mjs';
-import { localMarkerKey, settingsPending } from './archive-meta.mjs';
+import { localComputerIdentity, localMarkerKey, settingsPending } from './archive-meta.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './names.mjs';
 import { hasOtherComputerMark } from './shared.mjs';
 
@@ -266,6 +266,177 @@ async function writeState(statePath, state) {
   }
 }
 
+function isUnderFolderSet(rel, folderKeySet) {
+  if (!folderKeySet.size) return false;
+  const norm = normalizeRel(rel);
+  if (!norm || norm === '.') return false;
+  for (const anc of ancestorFolderList(norm)) {
+    if (folderKeySet.has(sameName(anc))) return true;
+  }
+  return false;
+}
+
+function isFileUnderFolderSet(fileRel, folderKeySet) {
+  if (!folderKeySet.size) return false;
+  const norm = normalizeRel(fileRel);
+  if (!norm || !norm.includes('/')) return false;
+  return isUnderFolderSet(path.posix.dirname(norm), folderKeySet);
+}
+
+function mergeArrivedEntry(a, b) {
+  if (!a) return { ...b };
+  if (!b) return { ...a };
+  const aFirst = typeof a.firstSeenAt === 'number' ? a.firstSeenAt : Infinity;
+  const bFirst = typeof b.firstSeenAt === 'number' ? b.firstSeenAt : Infinity;
+  const aLast = typeof a.lastChangedAt === 'number' ? a.lastChangedAt : -1;
+  const bLast = typeof b.lastChangedAt === 'number' ? b.lastChangedAt : -1;
+  const newer = bLast >= aLast ? b : a;
+  const firstSeenAt = Math.min(aFirst, bFirst);
+  const lastChangedAt = Math.max(aLast, bLast);
+  return {
+    ...newer,
+    ...(Number.isFinite(firstSeenAt) ? { firstSeenAt } : {}),
+    ...(lastChangedAt >= 0 ? { lastChangedAt } : {}),
+  };
+}
+
+const ephemeralFolderStates = new Map(); // `${computer}|${archiveKey}` -> in-memory state when appDataDir is unwritable
+
+function folderArchiveKey(base) {
+  const resolved = path.resolve(base);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function ephemeralFolderKey(computer, base) {
+  return `${computer}|${folderArchiveKey(base)}`;
+}
+
+async function writeOwnState(base, identity, state) {
+  const clean = {
+    version: 1,
+    sharedSeen: Boolean(state.sharedSeen),
+    known: [...new Set(state.known || [])].sort(),
+    arrived: state.arrived || {},
+    knownFiles: state.knownFiles === null ? null : [...new Set(state.knownFiles || [])].sort(),
+    arrivedFiles: state.arrivedFiles || {},
+  };
+  if (!identity.persisted) {
+    ephemeralFolderStates.set(ephemeralFolderKey(identity.key, base), clean);
+    return;
+  }
+  await writeState(path.join(base, '.alexandria', `known-folders-${identity.key}.json`), clean);
+}
+
+/**
+ * Collect the plain UNION of what every `known-folders-*.json` file on disk is still waiting
+ * for (`arrived` and `arrivedFiles`, legacy markers and newer lists alike), plus `sharedSeen`.
+ * Another list's `known` / `knownFiles` never retires an item here.
+ */
+async function collectHeldFromOtherFiles(base) {
+  const alexDir = path.join(base, '.alexandria');
+  const entries = await fs.readdir(alexDir, { withFileTypes: true }).catch(() => []);
+  const arrivedMap = new Map();
+  const arrivedFileMap = new Map();
+  let sharedSeen = false;
+  let foundAny = false;
+
+  for (const e of entries) {
+    if (!e.isFile() || !e.name.startsWith('known-folders-') || !e.name.endsWith('.json')) continue;
+    const other = await readState(path.join(alexDir, e.name));
+    if (!other) continue;
+    foundAny = true;
+    if (other.sharedSeen) sharedSeen = true;
+    for (const [k, v] of Object.entries(other.arrived || {})) {
+      if (!isObject(v)) continue;
+      const normKey = sameName(k);
+      const prev = arrivedMap.get(normKey);
+      arrivedMap.set(normKey, prev ? { rel: prev.rel, entry: mergeArrivedEntry(prev.entry, v) } : { rel: k, entry: { ...v } });
+    }
+    for (const [k, v] of Object.entries(other.arrivedFiles || {})) {
+      if (!isObject(v)) continue;
+      const normKey = sameName(k);
+      const prev = arrivedFileMap.get(normKey);
+      arrivedFileMap.set(normKey, prev ? { rel: prev.rel, entry: mergeArrivedEntry(prev.entry, v) } : { rel: k, entry: { ...v } });
+    }
+  }
+
+  if (!foundAny) return null;
+  const arrived = Object.fromEntries([...arrivedMap.values()].map(({ rel, entry }) => [rel, entry]));
+  const arrivedFiles = Object.fromEntries([...arrivedFileMap.values()].map(({ rel, entry }) => [rel, entry]));
+  return { sharedSeen, arrived, arrivedFiles };
+}
+
+async function buildInitialStateWithHeld(base, held, sharedNow, { emptyKnown = false } = {}) {
+  const arrived = held?.arrived ? { ...held.arrived } : {};
+  const arrivedFiles = held?.arrivedFiles ? { ...held.arrivedFiles } : {};
+  if (emptyKnown) {
+    return {
+      version: 1,
+      sharedSeen: Boolean(sharedNow || held?.sharedSeen),
+      known: [],
+      arrived,
+      knownFiles: [],
+      arrivedFiles,
+    };
+  }
+  const arrivedKeys = new Set(Object.keys(arrived).map(sameName));
+  const arrivedFileKeys = new Set(Object.keys(arrivedFiles).map(sameName));
+  const { folders, files } = await listNotePaths(base);
+  return {
+    version: 1,
+    sharedSeen: Boolean(sharedNow || held?.sharedSeen),
+    known: folders.filter((f) => !isUnderFolderSet(f, arrivedKeys)),
+    arrived,
+    knownFiles: files.filter((f) => !arrivedFileKeys.has(sameName(f)) && !isFileUnderFolderSet(f, arrivedKeys)),
+    arrivedFiles,
+  };
+}
+
+/**
+ * Read this installation's `known-folders-<key>.json` (or in-memory state when the app data
+ * folder is unwritable). If this installation has no list of its own yet:
+ * - For read-only checks (`materialize: false`), returns the plain union of held `arrived` /
+ *   `arrivedFiles` and `sharedSeen` across all existing `known-folders-*.json` files without writing.
+ * - For state-writing operations (`materialize: true`), takes the plain union of held `arrived` /
+ *   `arrivedFiles` across all existing lists; on a writable installation treats other paths on disk
+ *   as known so open notes stay open, while on an unwritable app data folder on a shared library
+ *   leaves `known` empty so nothing is taken from another computer's list.
+ */
+async function readOrMigrateState(base, { materialize = false, sharedNow = false } = {}) {
+  const identity = localComputerIdentity();
+  const { key: computer, persisted } = identity;
+
+  const existing = persisted
+    ? await readState(path.join(base, '.alexandria', `known-folders-${computer}.json`))
+    : ephemeralFolderStates.get(ephemeralFolderKey(computer, base)) || null;
+  if (existing) {
+    return { identity, state: existing };
+  }
+
+  const held = await collectHeldFromOtherFiles(base);
+
+  if (!materialize) {
+    if (!held) return { identity, state: null };
+    return {
+      identity,
+      state: {
+        version: 1,
+        sharedSeen: held.sharedSeen,
+        known: [],
+        arrived: held.arrived,
+        knownFiles: [],
+        arrivedFiles: held.arrivedFiles,
+      },
+    };
+  }
+
+  if (!held) return { identity, state: null };
+  const emptyKnown = !persisted && Boolean(sharedNow || held.sharedSeen);
+  const initial = await buildInitialStateWithHeld(base, held, sharedNow, { emptyKnown });
+  await writeOwnState(base, identity, initial);
+  return { identity, state: initial };
+}
+
 /**
  * Return true when this archive has been seen to be shared with another computer
  * (either another computer's mark is present now, or this computer previously recorded
@@ -275,7 +446,7 @@ export async function isArchiveSeenShared(archiveDir) {
   if (!archiveDir) return false;
   const base = path.resolve(archiveDir);
   if (await hasOtherComputerMark(base)) return true;
-  const state = await readState(localFoldersStatePath(base));
+  const { state } = await readOrMigrateState(base);
   return Boolean(state?.sharedSeen);
 }
 
@@ -287,8 +458,7 @@ export async function isArchiveSeenShared(archiveDir) {
 export async function noteOwnRulesWrite(archiveDir, prevSig) {
   if (!archiveDir || !prevSig) return;
   const base = path.resolve(archiveDir);
-  const statePath = localFoldersStatePath(base);
-  const state = await readState(statePath);
+  const { identity, state } = await readOrMigrateState(base, { materialize: true });
   if (!state) return;
   const hasArrivedFolders = Object.keys(state.arrived).length > 0;
   const hasArrivedFiles = Object.keys(state.arrivedFiles).length > 0;
@@ -311,7 +481,7 @@ export async function noteOwnRulesWrite(archiveDir, prevSig) {
     }
   }
   if (dirty) {
-    await writeState(statePath, state);
+    await writeOwnState(base, identity, state);
   }
 }
 
@@ -336,8 +506,7 @@ export async function releaseArrivedFolders(archiveDir, folderRelList) {
   }
   if (!releaseAll && !list.length) return;
   const base = path.resolve(archiveDir);
-  const statePath = localFoldersStatePath(base);
-  const state = await readState(statePath);
+  const { identity, state } = await readOrMigrateState(base, { materialize: true });
   if (!state) return;
 
   const targetKeys = new Set(list.map(sameName));
@@ -389,7 +558,7 @@ export async function releaseArrivedFolders(archiveDir, folderRelList) {
   }
 
   if (dirty) {
-    await writeState(statePath, state);
+    await writeOwnState(base, identity, state);
   }
 }
 
@@ -404,8 +573,7 @@ export async function releaseArrivedFiles(archiveDir, fileRelList) {
     .filter((f) => f && f !== '.');
   if (!list.length) return;
   const base = path.resolve(archiveDir);
-  const statePath = localFoldersStatePath(base);
-  const state = await readState(statePath);
+  const { identity, state } = await readOrMigrateState(base, { materialize: true });
   if (!state || !Object.keys(state.arrivedFiles).length) return;
 
   const targetKeys = new Set(list.map(sameName));
@@ -423,7 +591,7 @@ export async function releaseArrivedFiles(archiveDir, fileRelList) {
     dirty = true;
   }
   if (dirty) {
-    await writeState(statePath, state);
+    await writeOwnState(base, identity, state);
   }
 }
 
@@ -434,7 +602,7 @@ export async function releaseArrivedFiles(archiveDir, fileRelList) {
 export async function isFolderHeldArrived(archiveDir, folderRel) {
   if (!archiveDir || !folderRel) return false;
   const base = path.resolve(archiveDir);
-  const state = await readState(localFoldersStatePath(base));
+  const { state } = await readOrMigrateState(base);
   if (!state || !state.arrived) return false;
   const arrivedKeys = new Set(Object.keys(state.arrived).map(sameName));
   if (!arrivedKeys.size) return false;
@@ -453,7 +621,7 @@ export async function isFileHeldArrived(archiveDir, fileRel) {
   const norm = normalizeRel(fileRel);
   if (!norm || norm === '.') return false;
   const base = path.resolve(archiveDir);
-  const state = await readState(localFoldersStatePath(base));
+  const { state } = await readOrMigrateState(base);
   if (!state) return false;
   const fileKey = sameName(norm);
   if (Object.keys(state.arrivedFiles).some((k) => sameName(k) === fileKey)) return true;
@@ -468,6 +636,12 @@ export async function isFileHeldArrived(archiveDir, fileRel) {
   return false;
 }
 
+function filterFilesOutsideArrived(files, state) {
+  const arrivedKeys = new Set(Object.keys(state.arrived || {}).map(sameName));
+  const arrivedFileKeys = new Set(Object.keys(state.arrivedFiles || {}).map(sameName));
+  return files.filter((f) => !arrivedFileKeys.has(sameName(f)) && !isFileUnderFolderSet(f, arrivedKeys));
+}
+
 /**
  * Initialize this computer's local known folders and files state once settings are settled.
  * Never overwrites an existing state file, so arrived folders and files stay held across restarts.
@@ -475,9 +649,9 @@ export async function isFileHeldArrived(archiveDir, fileRel) {
 export async function initKnownFolders(archiveDir) {
   if (!archiveDir) return;
   const base = path.resolve(archiveDir);
-  const statePath = localFoldersStatePath(base);
-  const existing = await readState(statePath);
   const sharedNow = await hasOtherComputerMark(base);
+  if (await settingsPending(base).catch(() => true)) return;
+  const { identity, state: existing } = await readOrMigrateState(base, { materialize: true, sharedNow });
   if (existing) {
     let dirty = false;
     if (sharedNow && !existing.sharedSeen) {
@@ -486,22 +660,14 @@ export async function initKnownFolders(archiveDir) {
     }
     if (existing.knownFiles === null) {
       const { files } = await listNotePaths(base);
-      existing.knownFiles = files;
+      existing.knownFiles = filterFilesOutsideArrived(files, existing);
       dirty = true;
     }
-    if (dirty) await writeState(statePath, existing);
+    if (dirty) await writeOwnState(base, identity, existing);
     return;
   }
-  if (await settingsPending(base).catch(() => true)) return;
-  const { folders, files } = await listNotePaths(base);
-  await writeState(statePath, {
-    version: 1,
-    sharedSeen: sharedNow,
-    known: folders,
-    arrived: {},
-    knownFiles: files,
-    arrivedFiles: {},
-  });
+  const initial = await buildInitialStateWithHeld(base, null, sharedNow);
+  await writeOwnState(base, identity, initial);
 }
 
 /**
@@ -520,21 +686,13 @@ export async function noteOwnAppPaths(archiveDir, { folders = [], files = [] } =
     .filter((f) => f && f !== '.');
   if (!folderList.length && !fileList.length) return;
 
-  const statePath = localFoldersStatePath(base);
-  let state = await readState(statePath);
+  const sharedNow = await hasOtherComputerMark(base);
+  let { identity, state } = await readOrMigrateState(base, { materialize: true, sharedNow });
   if (!state) {
-    const existing = await listNotePaths(base);
-    state = {
-      version: 1,
-      sharedSeen: await hasOtherComputerMark(base),
-      known: existing.folders,
-      arrived: {},
-      knownFiles: existing.files,
-      arrivedFiles: {},
-    };
+    state = await buildInitialStateWithHeld(base, null, sharedNow);
   } else if (state.knownFiles === null) {
     const existing = await listNotePaths(base);
-    state.knownFiles = existing.files;
+    state.knownFiles = filterFilesOutsideArrived(existing.files, state);
   }
 
   const knownKeys = new Set(state.known.map(sameName));
@@ -562,7 +720,7 @@ export async function noteOwnAppPaths(archiveDir, { folders = [], files = [] } =
     }
   }
   if (dirty) {
-    await writeState(statePath, state);
+    await writeOwnState(base, identity, state);
   }
 }
 
@@ -584,22 +742,18 @@ export async function noteOwnAppFile(archiveDir, fileRelOrList) {
 export async function heldExternalPaths(archiveDir, rulesDoc, accessFn, prewalked = null) {
   if (!archiveDir) return { folders: [], files: [] };
   const base = path.resolve(archiveDir);
-  const statePath = localFoldersStatePath(base);
-  let state = await readState(statePath);
-
-  const shared = Boolean(
-    state?.sharedSeen
-    || rulesDoc?.sharedNotesClosedOnce
-    || (await hasOtherComputerMark(base))
-  );
+  const sharedNow = Boolean(rulesDoc?.sharedNotesClosedOnce || (await hasOtherComputerMark(base)));
+  const preview = await readOrMigrateState(base);
+  const shared = Boolean(sharedNow || preview.state?.sharedSeen);
   if (!shared) return { folders: [], files: [] };
 
+  let { identity, state } = await readOrMigrateState(base, { materialize: true, sharedNow: true });
   const preStats = prewalked?.fileStats || null;
   const { folders: currentFolders, files: currentFiles } = prewalked
     ? { folders: prewalked.folders, files: prewalked.files }
     : await listNotePaths(base);
   if (!state) {
-    await writeState(statePath, {
+    await writeOwnState(base, identity, {
       version: 1,
       sharedSeen: true,
       known: currentFolders,
@@ -616,7 +770,7 @@ export async function heldExternalPaths(archiveDir, rulesDoc, accessFn, prewalke
     dirty = true;
   }
   if (state.knownFiles === null) {
-    state.knownFiles = [...currentFiles];
+    state.knownFiles = filterFilesOutsideArrived(currentFiles, state);
     dirty = true;
   }
 
@@ -746,8 +900,8 @@ export async function heldExternalPaths(archiveDir, rulesDoc, accessFn, prewalke
       if (prevArrKey !== undefined) {
         delete state.arrived[prevArrKey];
         arrivedFolderByKey.delete(key);
+        releasedFolderKeys.add(key);
       }
-      releasedFolderKeys.add(key);
       dirty = true;
       continue;
     }
@@ -966,7 +1120,7 @@ export async function heldExternalPaths(archiveDir, rulesDoc, accessFn, prewalke
   }
 
   if (dirty) {
-    await writeState(statePath, state);
+    await writeOwnState(base, identity, state);
   }
 
   return { folders: heldFolders, files: heldFiles };

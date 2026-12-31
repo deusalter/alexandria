@@ -81,6 +81,74 @@ const checks = [
     }), true, 'on a button of the new one'); await p.waitForSelector('.dl-line:focus'); await p.evaluate(() => new Promise((d) => requestAnimationFrame(() => requestAnimationFrame(d))));
     equal(await p.evaluate(() => [...document.querySelectorAll('.desk-dock > *')].filter((x) => x.checkVisibility()).map((x) => x.classList[0])), ['dlg'], 'the question, alone');
   }),
+  () => check('suggestions of a removed chapter go with it, never attach elsewhere, and come back with Undo', async () => {
+    const { p, a } = await open([
+      make(1, 's-0001', TEXT, 'came down very slowly', 'crept down', { why: 'One verb does it.' }),
+      make(2, 's-0004', SECOND, 'goes', 'went', { kind: 'tense', why: 'Keep past tense.' }),
+    ]);
+    await p.waitForSelector('.ed-in[data-id=s-0004]');
+    equal(await p.textContent('.read-foot >> text=/^\\d+ edits?$/'), '2 edits', 'starts with 2 edits');
+    // Remove Chapter 2 (whose word "goes" also appears in Chapter 1)
+    await p.evaluate(async () => {
+      const { remove, sectionOf } = await import('/ui/studio/text.js');
+      const v = AX.state.page.view, s2 = sectionOf(v.state, 'chapter', 2);
+      const tr = remove(v.state, s2.i);
+      if (tr) v.dispatch(tr);
+    });
+    await within(async () => (await p.locator('.ed-in[data-id=s-0004]').count()) === 0, 'removed chapter edit leaves text');
+    equal(await p.locator('.sug[data-id=s-0004]').count(), 0, 'removed chapter reason leaves margin');
+    equal(await p.textContent('.read-foot >> text=/^\\d+ edits?$/'), '1 edit', 'only chapter 1 edit remains');
+    // Pressing Alt+N cycles only chapter 1's edit, never re-attaching s-0004 onto chapter 1's "goes"
+    await put(p, 'The lorries');
+    await p.keyboard.press('Alt+n');
+    equal(await here(p), 's-0001', 'first edit is chapter 1');
+    await p.keyboard.press('Alt+n');
+    equal(await here(p), 's-0001', 'cycles only chapter 1, never re-attaches removed chapter edit');
+    // Undo brings back chapter 2 and its suggestion
+    await p.keyboard.press('Control+z');
+    await p.waitForSelector('.ed-in[data-id=s-0004]');
+    equal(await p.textContent('.read-foot >> text=/^\\d+ edits?$/'), '2 edits', 'Undo restores chapter 2 edit');
+    equal(a.files()['01'], TEXT, 'chapter 1 text untouched');
+  }),
+  () => check('edits on the whole draft note how many private chapters were left alone without naming them', async () => {
+    const a = await t.archive({
+      title: 'Private Draft',
+      kind: 'novel',
+      chapters: [
+        { n: 1, title: 'Open Road', text: 'The lorries came down before light.' },
+        { n: 2, title: 'Secret Ledger', text: 'Private words in chapter two.' },
+        { n: 3, title: 'Hidden Room', text: 'Private words in chapter three.' },
+      ],
+    });
+    await a.api('POST', '/api/privacy/exclusions', { ref: `${t.MS}/02`, label: 'Secret Ledger' });
+    await a.api('POST', '/api/privacy/exclusions', { ref: `${t.MS}/03`, label: 'Hidden Room' });
+    // Verify server-side askForSuggestions returns held: 2 for the two private chapters
+    const { askForSuggestions } = await import('../server/manuscripts/suggestions.mjs');
+    const events = [];
+    const res = await askForSuggestions(a.dir, t.MS, { agent: 'claude', ask: 'tighten', where: null }, {
+      open() {},
+      tell(ev, data) { events.push([ev, data]); },
+      runner: async () => JSON.stringify({ none: true }),
+    });
+    equal(res.held, 2, 'server counts 2 private chapters left alone');
+    equal(events.find(([ev]) => ev === 'started')?.[1]?.held, 2, 'started event carries held: 2');
+
+    // Verify Studio status line says "2 private chapters left alone." and names neither chapter
+    const c = await t.context({ viewport: { width: 1280, height: 800 } }), p = t.watch(await c.newPage());
+    await p.goto(`${a.base}/ui/index.html?theme=mordant&nohint#studio/${t.MS}/01`, { timeout: 45000 });
+    await p.waitForFunction(() => window.AX?.state.page?.view);
+    await p.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed: true }] }));
+    await p.route('**/suggestions/ask', (r) => {
+      const say = (e, d) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`;
+      r.fulfill({ contentType: 'text/event-stream', body: say('started', { pieces: 1, held: 2 }) + say('done', { added: 0, dropped: 0, held: 2 }) });
+    });
+    await p.keyboard.press('Alt+g');
+    await p.click('.sug-line >> text=The whole draft');
+    await p.press('.sug-line input', 'Enter');
+    await p.waitForSelector('.read-status:has-text("2 private chapters left alone.")');
+    const msg = await p.textContent('.read-status');
+    ok(!msg.includes('Secret Ledger') && !msg.includes('Hidden Room'), 'status never names private chapters: ' + msg);
+  }),
 ];
 const lanes = [checks.filter((_, i) => i % 2), checks.filter((_, i) => i % 2 === 0)]; await Promise.all(lanes.map(async (l) => { for (const c of l) await c(); }));
 await t.finish();

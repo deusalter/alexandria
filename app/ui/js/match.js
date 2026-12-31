@@ -257,8 +257,8 @@ function together(found, weight, close) {
     else if (sum === most) span = Math.min(span, i - all[from][0]);
   }
   if (close && most * 2 <= weight.length) return 0;
-  // A few words together outrank the same clues spread across the paragraph.
-  const bonus = span && found.length < weight.length ? most * .45 * (1 - span / BREATH) : 0;
+  // Words found close together outrank the same clues spread across the paragraph, whether partial or complete.
+  const bonus = span > 0 && span < BREATH ? most * .45 * (1 - span / BREATH) : 0;
   return most + (whole - most) * .4 + bonus;
 }
 /** How well a thing answers: { at, score }, at the paragraph that says it best, or -1 when only its name does; or null. name: what it is called,
