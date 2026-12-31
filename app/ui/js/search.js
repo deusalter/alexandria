@@ -1137,20 +1137,28 @@ function more(upTo = shown + 60, loadMore = true) {
   cutLines([...list.querySelectorAll('.fi-line')].filter(el => el.closest('.fi-hit').dataset.i >= first));
   if (loadMore && rows.length && shown > rows.length - 40 && rows.at(-1).group === 'words' && only === 'words') further();
 }
+const deferringEnter = () =>
+  asked.get(typed) === null &&
+  stood?.words !== typed &&
+  terms.length > 0 &&
+  !chosen &&
+  !aside &&
+  !selection?.moved &&
+  (!rows.length || rows[0].longer || rows[0].group === 'words' || (notesFirst && rows[0].group !== 'notes'));
+
 function mark(into = true, moved = false) {
-  const id = rows[chosen] && idOf(rows[chosen]);
+  const waiting = !moved && deferringEnter();
+  const id = !waiting && rows[chosen] && idOf(rows[chosen]);
   if (!id) selection = null;
   else if (selection?.id !== id || selection.typed !== typed || selection.only !== only) selection = { id, typed, only, at: performance.now(), moved };
   else if (moved) selection.moved = true;
   if (chosen >= shown) more(chosen + 30, true);
   else if (chosen >= Math.max(0, rows.length - 40) && rows.length && rows.at(-1).group === 'words' && only === 'words') further();
-  const was = list.querySelector('[aria-selected=true]'), now = list.querySelector(`[data-i="${chosen}"]`);
+  const was = list.querySelector('[aria-selected=true]'), now = waiting ? null : list.querySelector(`[data-i="${chosen}"]`);
   if (was && was !== now) was.setAttribute('aria-selected', 'false');
   if (now) { if (now !== was) { now.setAttribute('aria-selected', 'true'); field.setAttribute('aria-activedescendant', now.id); } if (into) (chosen ? now : list.firstChild).scrollIntoView({ block: 'nearest' }); } else field.removeAttribute('aria-activedescendant');
-  // A partial word can still give way to a whole one. Show its line at
-  // once and open the preview once confirmed, or when chosen explicitly.
-  const provisional = rows[chosen]?.longer && asked.get(typed) === null && !selection?.moved;
-  underline(now); aside = null; show(directory || provisional ? null : rows[chosen]);
+  // While Enter would still wait for notes or an exact word, leave no row lit and no preview open.
+  underline(now); aside = null; show(directory || waiting ? null : rows[chosen]);
 }
 let underlineRaf = 0;
 /** The chosen row has a line under it in the hand of the theme, thick under what was found. */
@@ -1503,9 +1511,9 @@ host.addEventListener('keydown', e => {
     const box = place.parentNode, at = [...box.children].indexOf(place) + by; if (at >= box.children.length - 1) box.more();
     const to = box.children[Math.max(0, Math.min(box.children.length - 1, at))]; place.tabIndex = -1; to.tabIndex = 0; to.focus();
   }
-  else if (by) { chosen = Math.max(0, Math.min(rows.length - 1, chosen + by)); mark(true, true); staying(); }
+  else if (by) { const unlit = deferringEnter(); chosen = unlit && by > 0 ? 0 : Math.max(0, Math.min(rows.length - 1, chosen + by)); mark(true, true); staying(); }
   else if (e.key === 'Enter' && e.shiftKey && inField) { if (!toNamed()) return; }
-  else if (e.key === 'Enter' && inField) { if (asked.get(typed) === null && (!rows.length || !chosen && !aside && !selection?.moved && terms.length)) wanted = true; else open(aside || rows[chosen]); } // nothing opens before all has come, unless you chose it
+  else if (e.key === 'Enter' && inField) { if (deferringEnter()) wanted = true; else open(aside || rows[chosen]); } // nothing opens before all has come unless a row is lit
   else if (e.key === 'Enter' && e.target.closest('.whole-book')) open(aside || rows[chosen]);
   else if (e.key === 'Tab') { // it goes round inside
     const all = [...host.querySelectorAll('input, button:not([hidden]):not([tabindex="-1"]), .whole-book')], i = all.indexOf(document.activeElement) + (e.shiftKey ? -1 : 1);
