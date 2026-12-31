@@ -71,6 +71,23 @@ async function send() {
   if (again) timer ||= setTimeout(send, AGAIN[Math.min(tries++, AGAIN.length - 1)]); else tries = 0;
 }
 
+/** Try once to deliver any unsaved local copy of this manuscript. Returns true when none remains. */
+export async function flushUnsent(msId) {
+  const pending = left().filter(x => !x.notes && x.id === msId);
+  if (!pending.length) return true;
+  let ok = true, sent = false;
+  for (const x of pending) {
+    let r;
+    try { r = await one(x); } catch { r = { how: 'no' }; }
+    if (r.how === 'sent') { tried.delete(x.key); sent = true; }
+    else { tried.set(x.key, { how: r.how, raw: r.raw ?? x.raw }); ok = false; }
+    if (r.both) both = x.id;
+  }
+  draw();
+  if (sent) refresh();
+  return ok;
+}
+
 /** Looks for such words now, and whenever some are kept, the connection is back or you come back to the window. */
 export function startUnsent() {
   timer = setTimeout(send, 1500); // the place that opens first sends its own

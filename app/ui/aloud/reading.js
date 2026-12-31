@@ -57,7 +57,9 @@ export function makeReading(o) {
   // The page goes with the voice, unless you have gone somewhere else on it yourself.
   async function draw(put) {
     const now = here(); if (dead || !now?.on || !now.place || !now.sentence) return dark(); const is = page.show(now);
-    if (is?.seen && (lost || performance.now() - stirred > 500)) moved = lost = false; else if (moved && !is?.seen) lost = true; if (is?.said && !is.yours && (!moved || is.seen)) light(is, JSON.stringify([now.place, now.sentence.start])); else { dark(); if (is?.yours && is.word) marks?.['aloud-word'].add(is.word); }   // while you write the page keeps its ink, and only the word shows where the voice is
+    if (is?.seen && (lost || performance.now() - stirred > 500)) moved = lost = false; else if (moved && !is?.seen) lost = true;
+    if (is?.said && !is.yours && (!moved || is.seen)) light(is, JSON.stringify([now.place, now.sentence.start]));
+    else { dark(); if (is?.yours) { if (is.word) marks?.['aloud-word'].add(is.word); else if (!now.worded && is.said) marks?.['aloud-word'].add(is.said); } }   // while you write the page keeps its ink; a voice with no word marks keeps the sentence marked instead
     if (is?.seen || !put || moved || bringing) return;
     bringing = true; try { await page.follow(now); } catch { /* the voice goes on; the page stays */ } finally { bringing = false; } draw(false);
   }

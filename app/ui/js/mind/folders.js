@@ -9,7 +9,7 @@ import { h } from '../dom.js';
 import { putAway } from '../formula.js';
 import { hand } from '../hand.js';
 import { inSight as sightOf, putBack as toSight, recall } from '../in-sight.js';
-import { go, hrefFor, redraw, replace } from '../router.js';
+import { go, hrefFor, isAutoPicked, redraw, replace } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { fold, holds, sameName, termsOf } from '../match.js';
@@ -17,7 +17,7 @@ import { MONTHS, dayOf as calendarDay, iso, longDate } from './dates.js';
 import { daysNamed } from './day-names.js';
 import { allMarks, booksOf, finder, pieces } from './marks.js';
 import { announce, clearToast, nothing, nowhere, rekeyToast, toast } from '../pieces.js';
-import { arrow, openMenu } from '../menu.js';
+import { arrow, dots, openMenu } from '../menu.js';
 import { failed, sayUndo } from './undo.js';
 import { awaited } from '../versions.js';
 import { daysHref } from '../edge.js';
@@ -661,6 +661,16 @@ export function lastWroteMoved(from, to) {
   if (path) store.set('last.note', { ...last, path });
   const lastOpened = store.get('last.notes', null), movedOpened = typeof lastOpened === 'string' && newName(lastOpened, { from, to });
   if (movedOpened) { store.set('last.notes', movedOpened); verifiedLastNote = null; emit('notes:place'); }
+  const lately = store.get('lately', []);
+  if (lately.length) {
+    let changedLately = false;
+    const nextLately = lately.map((x) => {
+      const nx = typeof x === 'string' && x[0] !== '#' ? newName(x, { from, to }) : null;
+      if (nx) { changedLately = true; return nx; }
+      return x;
+    });
+    if (changedLately) store.set('lately', [...new Set(nextLately)]);
+  }
   const scrollMap = store.get(SCROLL_KEY, null);
   if (scrollMap && typeof scrollMap === 'object') {
     let changed = false;
@@ -1054,13 +1064,18 @@ export function column(P) {
     const canPutNow = canDropInto(moving, viewFolder);
     putHereBtn = b('Put it here', () => putHere(P), canPutNow ? 'main' : 'is-quiet');
   }
+  const moveDestName = (dir = viewFolder) => (dir ? stem(dir) : 'Notes');
+  const announceMoveHere = (dir = viewFolder) => {
+    if (!moving) return;
+    announce(`Move ${moveLabel()} to ${moveDestName(dir)}, Put it here`);
+  };
   const top = moving
     ? h(
         'div',
         { class: 'nc-head' },
         h(
           'div',
-          { class: 'nc-top nc-top-move', role: 'group', 'aria-label': 'Move ' + moveLabel() + (viewFolder ? ' to ' + stem(viewFolder) : '') },
+          { class: 'nc-top nc-top-move', role: 'group', 'aria-label': 'Move ' + moveLabel() + ' to ' + moveDestName(viewFolder) },
           h('span', { class: 'nc-moving' }, moveLabel()),
           h('div', { class: 'nc-move-acts' }, putHereBtn, b('Cancel', cancelMoving)),
         ),
@@ -1082,8 +1097,10 @@ export function column(P) {
     foot = (to, name) => h('a', { class: 'mbt', href: HOME + '/' + to, 'aria-current': here === to ? 'page' : null }, name);
   P.col.append(top, way, list, h('div', { class: 'nc-foot' }, foot('templates', 'Templates'), foot('trash', 'Trash')));
   if (moving) {
-    if (movingFocusDest && destInput) destInput.focus({ preventScroll: true });
-    else top.querySelector('.nc-top button').focus({ preventScroll: true }); // you are putting it somewhere: here, or in a folder of the list under this
+    if (movingFocusDest && destInput) {
+      movingFocusDest = false;
+      destInput.focus({ preventScroll: true });
+    } else top.querySelector('.nc-top button').focus({ preventScroll: true }); // you are putting it somewhere: here, or in a folder of the list under this
   }
   P.syncSelection();
   let placed = false, shownFor = ''; // whether the column has settled for this page, and the words it was last looked through for
@@ -1315,7 +1332,18 @@ export function column(P) {
     if (!P.page.isConnected) return;
     list.scrollTop = 0;
     updateWindows({ force: true });
-    if (focusFirst) {
+    if (moving) {
+      const firstFolder = flatIndex.find(x => x.isDir);
+      if (firstFolder) {
+        if (focusFirst) focusLogical(firstFolder);
+        else if (P.col.contains(document.activeElement) || document.activeElement === document.body) {
+          way.querySelector('.nc-here')?.focus({ preventScroll: true });
+        }
+      } else {
+        top.querySelector('.nc-top-move button')?.focus({ preventScroll: true });
+      }
+      announceMoveHere();
+    } else if (focusFirst) {
       if (flatIndex.length) focusLogical(flatIndex[0]);
       else way.querySelector('.nc-here')?.focus({ preventScroll: true });
     } else if (P.col.contains(document.activeElement) || document.activeElement === document.body) {
@@ -1353,6 +1381,7 @@ export function column(P) {
     } else if (focusReturned) {
       (way.querySelector('.nc-here') || list.querySelector('.nc-tree a[role="treeitem"]'))?.focus({ preventScroll: true });
     }
+    if (moving) announceMoveHere();
   }
 
   const noteRow = (item, isFile) => {
@@ -1387,7 +1416,7 @@ export function column(P) {
         e.stopPropagation();
         noteRowMenu(P, e.currentTarget, item.path);
       },
-    }, '⋯');
+    }, dots());
     return keyedEl('note:' + item.path, h('div', { class: 'nc-note-row' + (isOn ? ' on' : ''), 'data-note-row': item.path }, link, act));
   };
   const entry = n => noteRow(n, false);
@@ -1466,7 +1495,7 @@ export function column(P) {
         e.stopPropagation();
         folderMenu(P, e.currentTarget, cur);
       },
-    }, '⋯');
+    }, dots());
     way.hidden = false;
     way.dataset.cur = cur;
     way.dataset.moving = mvKey;
@@ -1536,7 +1565,7 @@ export function column(P) {
     P.at = data;
     if (moving) {
       const mv = top.querySelector('.nc-top-move');
-      if (mv) mv.setAttribute('aria-label', 'Move ' + moveLabel() + (cur ? ' to ' + stem(cur) : ''));
+      if (mv) mv.setAttribute('aria-label', 'Move ' + moveLabel() + ' to ' + moveDestName(cur));
       if (putHereBtn) {
         const canPut = canDropInto(moving, cur);
         putHereBtn.classList.toggle('main', canPut);
@@ -1602,7 +1631,7 @@ export function column(P) {
           e.stopPropagation();
           folderMenu(P, e.currentTarget, f.path);
         },
-      }, '⋯');
+      }, dots());
       return keyedEl('row:' + f.path, h('div', { class: 'nc-row' + (isBack ? ' is-back' : ''), 'data-branch': f.path }, link, act));
     };
 
@@ -1967,6 +1996,7 @@ export function column(P) {
     const isTreeItem = at?.matches?.('.nc-tree a[role="treeitem"]');
     const isDir = isTreeItem && at.classList.contains('nc-dir') && !at.classList.contains('nc-root');
     const isNoteItem = isTreeItem && at.classList.contains('nc-note');
+    const isMoveAct = Boolean(moving && at?.matches?.('.nc-top-move button'));
     if (isDir && (e.key === 'Enter' || e.key === 'ArrowRight') && !e.altKey && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
       void enterFolder(at.dataset.id, { focusFirst: true });
@@ -1980,7 +2010,7 @@ export function column(P) {
       return;
     }
     if (!inInput && viewFolder && (e.key === 'ArrowLeft' || e.key === 'Backspace') && !e.altKey && !e.ctrlKey && !e.metaKey) {
-      if (isTreeItem || at?.matches?.('.nc-here, .nc-crumb')) {
+      if (isTreeItem || isMoveAct || at?.matches?.('.nc-here, .nc-crumb')) {
         e.preventDefault();
         e.stopPropagation();
         void leaveFolder(parent(viewFolder), { focusReturned: true });
@@ -2076,7 +2106,22 @@ export function column(P) {
         }
       }
     }
-    const all = [P.find, ...focusableRows()],
+    const rows = focusableRows();
+    if (isMoveAct) {
+      if (s > 0 && rows.length) {
+        e.preventDefault();
+        const nextEl = rows[0];
+        if (nextEl.matches('.nc-tree a[role="treeitem"]') && flatIndex.length) {
+          focusLogical(flatIndex[0]);
+        } else {
+          if (bringElIntoSight(nextEl, { align: 'nearest' })) updateWindows();
+          nextEl.focus({ preventScroll: true });
+        }
+      }
+      return;
+    }
+    const topEl = moving ? top.querySelector('.nc-top-move button') : P.find;
+    const all = [topEl, ...rows].filter(Boolean),
       i = all.indexOf(at);
     if (i < 0) return;
     e.preventDefault();
@@ -2085,7 +2130,7 @@ export function column(P) {
       focusLogical(flatIndex[0]);
       return;
     }
-    if (nextEl && nextEl !== P.find && bringElIntoSight(nextEl, { align: 'nearest' })) updateWindows();
+    if (nextEl && nextEl !== topEl && bringElIntoSight(nextEl, { align: 'nearest' })) updateWindows();
     nextEl.focus({ preventScroll: true });
   });
   P.showFolderInBar = async target => {
@@ -2987,7 +3032,7 @@ export async function openDefault(P, fallbackDaybook, { front = false } = {}) {
       transientError = true;
     } else if (res.status === 'exists' && !P.col.contains(document.activeElement)) {
       hasAnyNotes = true;
-      go(toNote(res.path), { replace: true });
+      go(toNote(res.path), { replace: true, picked: isAutoPicked() });
       return;
     }
   }
@@ -2996,7 +3041,7 @@ export async function openDefault(P, fallbackDaybook, { front = false } = {}) {
   const any = (got?.notes || []).some(n => isNote(n.path));
   hasAnyNotes = any;
   if (!any && !moving && hasDaybookEntries()) return fallbackDaybook();
-  if (!transientError && !state.route?.arg && !state.route?.state?.front) replace(HOME, { state: { front: true } });
+  if (!transientError && !state.route?.arg && !state.route?.state?.front) replace(HOME, { state: { front: true }, picked: false });
   return newestNotes(P, got);
 }
 

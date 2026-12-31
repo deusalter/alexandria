@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   httpError,
@@ -297,6 +298,7 @@ export async function loadRoutesTwoTier(bootFileNames, routesDir = DEFAULT_ROUTE
       bootRoutes: activeRoutes,
       fullRoutes: activeRoutes,
       loadRest: () => Promise.resolve(activeRoutes),
+      warmRest: () => Promise.resolve(activeRoutes),
       resolve: () => Promise.resolve(activeRoutes),
     };
   }
@@ -323,6 +325,26 @@ export async function loadRoutesTwoTier(bootFileNames, routesDir = DEFAULT_ROUTE
     return restPromise;
   };
 
+  let warmPromise = null;
+  const warmRest = ({ shouldPause } = {}) => {
+    if (fullRoutes) return Promise.resolve(fullRoutes);
+    if (warmPromise) return warmPromise;
+    warmPromise = (async () => {
+      for (const fileName of restFiles) {
+        if (fullRoutes) return fullRoutes;
+        if (loadedByFile.has(fileName)) continue;
+        if (typeof shouldPause === 'function' && shouldPause()) return activeRoutes;
+        await loadOne(fileName);
+        rebuildActive();
+        await nextTurn();
+      }
+      return fullRoutes || activeRoutes;
+    })().finally(() => {
+      warmPromise = null;
+    });
+    return warmPromise;
+  };
+
   const resolve = async (method, pathname) => {
     if (fullRoutes) return fullRoutes;
     if (hasRouteMatch(activeRoutes, method, pathname)) return activeRoutes;
@@ -342,6 +364,7 @@ export async function loadRoutesTwoTier(bootFileNames, routesDir = DEFAULT_ROUTE
       return fullRoutes;
     },
     loadRest,
+    warmRest,
     resolve,
   };
 }
