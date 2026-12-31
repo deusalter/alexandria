@@ -241,6 +241,18 @@ export function mount(host, route, ctx) {
   const resetHandIfNewDay = () => { const k = date(); if (handDay !== k) { handDay = k; handAdded = savingHand = savedHand = 0; } };
   function noteDay(wait = 0) { clearTimeout(asking); if (!dead && counts()) asking = setTimeout(async () => { resetHandIfNewDay(); const k = date(), at = savedHand; try { const { days, words } = await draft.days(k), d = days.find((x) => x.day === k), came = Object.values(d?.came || {}).reduce((a, b) => a + b, d?.elsewhere || 0), hand = (d?.written || 0) + (d?.untold?.added || 0); written = { day: k, n: hand, at, began: words - (hand + came - (d?.out || 0) - (d?.untold?.out || 0)) }; } catch { written = null; } if (!dead) { tell(); contents?.sums(); } }, wait); }
   const today = () => { if (written?.day !== date()) return null; resetHandIfNewDay(); return Math.max(0, written.n + (handAdded - written.at)); };
+  function inHtmlComment(doc, body, pos) {
+    if (pos <= body) return false;
+    const before = doc.sliceString(body, pos);
+    const open = before.lastIndexOf('<!--');
+    return open >= 0 && open > before.lastIndexOf('-->');
+  }
+  function frontmatterEnd(doc, s) {
+    if (s.end <= s.body || doc.sliceString(s.body, Math.min(s.end, s.body + 4)) !== '---\n') return 0;
+    const head = doc.sliceString(s.body, Math.min(s.end, s.body + 8192));
+    const m = /^---\n(?=[A-Za-z_][\w -]{0,40}:(?:\s|$))(?:[\s\S]*?\n)??---[ \t]*(?=\n|$)/.exec(head);
+    return m ? s.body + m[0].length : 0;
+  }
   function wordsDelta(u) {
     let minA = Infinity, maxA = -1, minB = Infinity, maxB = -1;
     u.changes.iterChangedRanges((fromA, toA, fromB, toB) => {
@@ -264,7 +276,11 @@ export function mount(host, route, ctx) {
           const lineB2 = Math.min(sNew.end, newState.doc.lineAt(maxB).to);
           const oldSlice = oldState.doc.sliceString(lineA1, lineA2);
           const newSlice = newState.doc.sliceString(lineB1, lineB2);
+          const pOld = frontmatterEnd(oldState.doc, sOld);
+          const pNew = frontmatterEnd(newState.doc, sNew);
           const complex = oldSlice.includes('<!--') || oldSlice.includes('-->') || newSlice.includes('<!--') || newSlice.includes('-->')
+            || (pOld && minA <= pOld) || (pNew && minB <= pNew)
+            || inHtmlComment(oldState.doc, sOld.body, lineA1) || inHtmlComment(newState.doc, sNew.body, lineB1)
             || ((lineA1 === sOld.body || lineB1 === sNew.body) && (oldSlice.startsWith('---') || newSlice.startsWith('---')))
             || oldSlice.includes('\uE000') || newSlice.includes('\uE000');
           if (!complex) return wordsIn(newSlice) - wordsIn(oldSlice);

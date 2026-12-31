@@ -334,13 +334,24 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     await p.keyboard.insertText('Written beside the harbour lantern.');
     await settle(p);
 
-    // 2. Open left bar and drag Chapter 14 above Chapter 13: reorders chapters without yanking editor away
+    // 2. Open left bar and drag Chapter 14 above Chapter 13 with a range selected: preserves selection and focus without yanking editor away
     await p.click('#rail-edge');
     await p.waitForSelector('#rail-here.is-studio .pp-row.here');
-    const beforeDrag = await p.evaluate(() => ({
-      scrollTop: Math.round(document.querySelector('.cm-scroller').scrollTop),
-      line: AX.state.page.view.state.doc.lineAt(AX.state.page.view.state.selection.main.head).text,
-    }));
+    await p.evaluate(() => {
+      const v = AX.state.page.view, doc = v.state.doc.toString();
+      const from = doc.indexOf('harbour lantern');
+      v.dispatch({ selection: { anchor: from, head: from + 'harbour lantern'.length }, scrollIntoView: true });
+      v.focus();
+    });
+    const beforeDrag = await p.evaluate(() => {
+      const v = AX.state.page.view, sel = v.state.selection.main;
+      return {
+        scrollTop: Math.round(document.querySelector('.cm-scroller').scrollTop),
+        line: v.state.doc.lineAt(sel.head).text,
+        selected: v.state.sliceDoc(sel.from, sel.to),
+      };
+    });
+    equal(beforeDrag.selected, 'harbour lantern', 'selection active before dragging chapter');
     const r13 = await p.locator('#rail-here .pp-row.chapter', { hasText: 'Chapter 13' }).boundingBox();
     const r14 = await p.locator('#rail-here .pp-row.chapter', { hasText: 'Chapter 14' }).boundingBox();
     ok(r13 && r14, 'chapters 13 and 14 visible in left bar');
@@ -352,18 +363,42 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
       const names = [...document.querySelectorAll('#rail-here .pp-row.chapter .pp-t')].map((el) => el.textContent);
       return names.findIndex((x) => x.includes('Chapter 14')) < names.findIndex((x) => x.includes('Chapter 13'));
     });
-    const afterDrag = await p.evaluate(() => ({
-      line: AX.state.page.view.state.doc.lineAt(AX.state.page.view.state.selection.main.head).text,
-      wayBack: document.querySelectorAll('.desk-host .way-back').length,
-      stillVisible: (() => {
-        const v = AX.state.page.view, sc = v.scrollDOM.getBoundingClientRect();
-        const r = v.coordsAtPos(v.state.selection.main.head);
-        return Boolean(r && r.top >= sc.top - 20 && r.bottom <= sc.bottom + 20);
-      })(),
-    }));
+    const afterDrag = await p.evaluate(() => {
+      const v = AX.state.page.view, sel = v.state.selection.main, sc = v.scrollDOM.getBoundingClientRect();
+      const r = v.coordsAtPos(sel.head);
+      return {
+        line: v.state.doc.lineAt(sel.head).text,
+        selected: v.state.sliceDoc(sel.from, sel.to),
+        inEditor: Boolean(document.activeElement?.closest('.cm-content')),
+        wayBack: document.querySelectorAll('.desk-host .way-back').length,
+        stillVisible: Boolean(r && r.top >= sc.top - 20 && r.bottom <= sc.bottom + 20),
+      };
+    });
     equal(afterDrag.line, beforeDrag.line, 'caret stays on the exact written paragraph after dragging another chapter');
+    equal(afterDrag.selected, 'harbour lantern', 'dragging another chapter keeps the active text selection');
+    equal(afterDrag.inEditor, true, 'dragging another chapter returns keyboard focus to the editor without Escape');
     equal(afterDrag.wayBack, 0, 'dragging another chapter does not yank you away into a Back-to state');
     equal(afterDrag.stillVisible, true, 'written paragraph stays in view after dragging another chapter');
+
+    // Drag the active chapter itself (Chapter 13) back above Chapter 14: selection and focus still stay intact
+    const r13b = await p.locator('#rail-here .pp-row.chapter', { hasText: 'Chapter 13' }).boundingBox();
+    const r14b = await p.locator('#rail-here .pp-row.chapter', { hasText: 'Chapter 14' }).boundingBox();
+    await p.mouse.move(r13b.x + 40, r13b.y + r13b.height / 2);
+    await p.mouse.down();
+    await p.mouse.move(r14b.x + 40, r14b.y + 4, { steps: 8 });
+    await p.mouse.up();
+    await p.waitForFunction(() => {
+      const names = [...document.querySelectorAll('#rail-here .pp-row.chapter .pp-t')].map((el) => el.textContent);
+      return names.findIndex((x) => x.includes('Chapter 13')) < names.findIndex((x) => x.includes('Chapter 14'));
+    });
+    const afterSelfDrag = await p.evaluate(() => {
+      const v = AX.state.page.view, sel = v.state.selection.main;
+      return {
+        selected: v.state.sliceDoc(sel.from, sel.to),
+        inEditor: Boolean(document.activeElement?.closest('.cm-content')),
+      };
+    });
+    equal(afterSelfDrag, { selected: 'harbour lantern', inEditor: true }, 'dragging the active chapter keeps its selection and returns focus to the editor');
 
     // 3. Split chapter by mouse via Insert -> New chapter here, with no phantom Studio resume link in the left rail
     await p.evaluate(() => {
@@ -401,5 +436,73 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
       };
     });
     equal(synced, { selected: 'true', inView: true }, 'Back to Chapter syncs active row and scrolls it into view in the left bar');
+  }),
+  () => check('words typed inside a multi-line comment or frontmatter never count toward today, also before the next save', async () => {
+    const text = [
+      '---',
+      'status: draft',
+      'notes: keep quiet',
+      '---',
+      '',
+      '<!--',
+      'line one of comment',
+      'line two of comment',
+      '-->',
+      '',
+      'The tide rose slowly.',
+    ].join('\n');
+    const a = await t.archive({
+      title: 'Hidden Words',
+      chapters: [{ n: 1, title: 'Opening', text }],
+    });
+    await a.api('PATCH', `/api/manuscripts/${t.MS}`, { dayTarget: 500 });
+    const p = await open(a, `/${t.MS}/01`);
+    await here(p);
+    await p.waitForFunction(() => document.querySelector('.desk-host .read-n')?.textContent?.includes('0 of 500 today'));
+
+    // Hold saves so the live wordsDelta fast path is exercised before any save reconciles with disk.
+    let releaseSave;
+    const saveHeld = new Promise((r) => { releaseSave = r; });
+    await p.route(`**/api/manuscripts/${t.MS}/draft`, async (route) => {
+      if (route.request().method() === 'PUT') await saveHeld;
+      await route.continue().catch(() => {});
+    });
+
+    // Type on a middle line of a multi-line HTML comment
+    await p.evaluate(() => {
+      const v = AX.state.page.view, doc = v.state.doc.toString();
+      const at = doc.indexOf('line two of comment') + 'line two of comment'.length;
+      v.dispatch({ selection: { anchor: at } });
+      v.focus();
+    });
+    await p.keyboard.type(' extra hidden comment words');
+    await p.waitForTimeout(350);
+    const afterComment = await p.locator('.desk-host .read-n').textContent();
+    ok(afterComment.includes('0 of 500 today'), `typing in multi-line HTML comment must not count toward today (got "${afterComment}")`);
+
+    // Type on a middle line of YAML frontmatter
+    await p.evaluate(() => {
+      const v = AX.state.page.view, doc = v.state.doc.toString();
+      const at = doc.indexOf('notes: keep quiet') + 'notes: keep quiet'.length;
+      v.dispatch({ selection: { anchor: at } });
+      v.focus();
+    });
+    await p.keyboard.type(' more frontmatter metadata');
+    await p.waitForTimeout(350);
+    const afterProps = await p.locator('.desk-host .read-n').textContent();
+    ok(afterProps.includes('0 of 500 today'), `typing in YAML frontmatter must not count toward today (got "${afterProps}")`);
+
+    // Type real prose words outside both: today updates immediately before save
+    await p.evaluate(() => {
+      const v = AX.state.page.view, doc = v.state.doc.toString();
+      const at = doc.indexOf('The tide rose slowly.') + 'The tide rose slowly.'.length;
+      v.dispatch({ selection: { anchor: at } });
+      v.focus();
+    });
+    await p.keyboard.type(' Over the wall.');
+    await p.waitForFunction(() => document.querySelector('.desk-host .read-n')?.textContent?.includes('3 of 500 today'));
+
+    releaseSave();
+    await p.unroute(`**/api/manuscripts/${t.MS}/draft`);
   }),
 ]);
