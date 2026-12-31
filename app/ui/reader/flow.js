@@ -1407,7 +1407,7 @@ export function makeFlow(scroller, o) {
 
   // Updates an open chapter's blocks in place (e.g. while OCR streams new pages) without disturbing blocks already read
   // or jumping the reader's position.
-  function updateChapter(P, nextChapter, { fromScan = false } = {}) {
+  function updateChapter(P, nextChapter, { fromScan = false, scanPage: requestedScanPage = 0 } = {}) {
     if (!P || dead) return;
     const own = ownOf(nextChapter), mirrored = own.dir !== P.own.dir;   // a scan says which way its book runs only when its words are read
     if (mirrored && P === active) arrive();
@@ -1502,7 +1502,7 @@ export function makeFlow(scroller, o) {
       return 1;
     };
     if (fromScan) {
-      const keepPage = P === active ? scanPageOf(P) : 1;
+      const keepPage = requestedScanPage > 0 ? requestedScanPage : (P === active ? scanPageOf(P) : 1);
       apply();
       if (P === active) {
         const target = keepPage > 1 ? [...P.blocks.values()].find((x) => Number(x.b?.page) === keepPage)?.el : null;

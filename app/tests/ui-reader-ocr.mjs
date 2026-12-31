@@ -403,13 +403,12 @@ try {
     try {
       await page.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=mordant&light=day&nohint#reader/${wid}`, { waitUntil: 'load' });
       await page.waitForSelector('.ocr-foot .ocr-start');
-      await page.waitForFunction(() => document.querySelectorAll('.book .blk').length >= 4);
-      // Scroll to page 3 of the scan before activating Read the text by keyboard
-      await page.evaluate((id) => {
-        const scroller = window.AX.state.page.flow.scroller;
-        const p3 = document.querySelector(`.book .blk[data-block="${id}:p3"]`);
-        scroller.scrollTop = scroller.scrollTop + p3.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-      }, tid);
+      await page.waitForSelector('.orig-on:not([disabled])');
+      // Turn the scanned PDF viewer to page 3 before activating Read the text by keyboard
+      await page.locator('.orig-on').click();
+      await page.waitForFunction(() => /2 of 4/.test(document.querySelector('.orig-n')?.textContent || ''));
+      await page.locator('.orig-on').click();
+      await page.waitForFunction(() => /3 of 4/.test(document.querySelector('.orig-n')?.textContent || ''));
       await page.locator('.ocr-foot .ocr-start').focus();
       await page.keyboard.press('Enter');
       await page.waitForSelector('.ocr-foot .ocr-stop', { timeout: patient(5000) });

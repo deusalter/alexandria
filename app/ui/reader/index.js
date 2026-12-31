@@ -1501,6 +1501,7 @@ export function mount(host, route, ctx) {
           if (dead) return;
           ocrAppliedDone = Math.max(ocrAppliedDone, done);
           const wasScan = scan;
+          const keepPage = wasScan && original ? original.page : (flow.scanPage?.() || 1);
           if (wasScan) {
             scan = false;
             ensureOriginalButton();
@@ -1508,9 +1509,13 @@ export function mount(host, route, ctx) {
           }
           for (const b of fresh.blocks) for (const x of [b, ...(b.pageBreaks || [])]) if (x.page && x.pageLabel) leaves.set(x.page, x.pageLabel);
           const P = flow.pageOf(chId);
-          if (P) { flow.updateChapter(P, fresh, { fromScan: wasScan }); bookPages.refreshText(P); flow.syncFolios(); }
+          if (P) { flow.updateChapter(P, fresh, { fromScan: wasScan, scanPage: keepPage }); bookPages.refreshText(P); flow.syncFolios(); }
           if (wasScan) {
             flow.setType(tuned());
+            if (keepPage > 1 && P) {
+              const target = [...P.blocks.values()].find((x) => Number(x.b?.page) === keepPage);
+              if (target) flow.reveal({ textId: chId, block: target.b.id, at: 0 });
+            }
             syncPages();
           }
           const now = flow.place(); if (now) at = now;   // the pages that came count too
@@ -1566,7 +1571,7 @@ export function mount(host, route, ctx) {
     hideOcrNotice();
     ocrFocusPending = Boolean(ocrFoot.contains(document.activeElement));
     if (ocrStartBtn) ocrStartBtn.disabled = true;
-    const pageNum = flow.scanPage?.() || 1;
+    const pageNum = (scan && original ? original.page : flow.scanPage?.()) || 1;
     try {
       const res = await ctx.api('POST', `/api/works/${encodeURIComponent(book.work.id)}/ocr/start`, pageNum > 1 ? { page: pageNum } : {});
       if (dead || mine !== ocrSeq) return;
@@ -1670,7 +1675,7 @@ export function mount(host, route, ctx) {
     choosing: () => line.open, blocked: () => scan || panel.open || plate.open || visit.on || ctx.over?.({ key: 'k' }),
     aside: () => look?.open || notes.showing || root.contains(document.activeElement) && document.activeElement.matches(EDITING) });
   const ready = show(route); paint(); pressed(); if (original?.open) original.draw(); notes.recover();   // words that a closed window left behind
-  if (ocrFoot) ready.then(() => { if (!dead) pollOcr(); });
+  if (ocrFoot) ready.then(() => { if (!dead && !ocrSeq) pollOcr(); });
 
   const envKey = () => [
     document.documentElement.dataset.theme,
