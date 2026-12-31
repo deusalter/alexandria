@@ -182,6 +182,7 @@ try {
   }
 
   browser = await launchBrowser();
+  const pace = await measureMachinePace(browser);
   const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
@@ -191,7 +192,6 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#library`, { waitUntil: 'load' });
     await page.waitForSelector('.page.library .shelf', { timeout: 25000 });
     await page.waitForTimeout(300);
-    const pace = await measureMachinePace(page);
 
     await page.evaluate(() => {
       window.__tOpen = performance.now();

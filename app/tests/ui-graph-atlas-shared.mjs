@@ -56,13 +56,7 @@ async function settledLandPoint(f, landId) {
     const a = window.graph.atlas;
     const idx = a.lands.findIndex(l => l.id === id);
     const b = a.names.boxes.find(x => x[0] === idx);
-    if (!b) return null;
-    const cy = (b[2] + b[4]) / 2;
-    for (const t of [0.5, 0.25, 0.75, 0.15, 0.85]) {
-      const cx = b[1] + (b[3] - b[1]) * t;
-      if (a.noteAt(cx, cy) < 0 && a.landAt(cx, cy) === idx) return { idx, x: cx, y: cy };
-    }
-    return { idx, x: (b[1] + b[3]) / 2, y: cy };
+    return b ? { idx, x: (b[1] + b[3]) / 2, y: (b[2] + b[4]) / 2 } : null;
   }, landId);
 }
 
@@ -426,10 +420,7 @@ try {
       () => !document.querySelector('.dlg, .dl-dock, .live-arrange-card'),
       null,
       { timeout: 5000 },
-    ).catch(async () => {
-      await page.keyboard.press('Escape');
-      await page.waitForFunction(() => !document.querySelector('.dlg, .dl-dock, .live-arrange-card'), null, { timeout: 5000 });
-    });
+    );
     await page.evaluate(() => window.alexandria.revert());
     await f.waitForFunction(() => {
       const a = window.graph.atlas;
