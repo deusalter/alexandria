@@ -1,7 +1,15 @@
 // Per-computer rules journal stored in Alexandria's own app data folder (outside every library)
 // and quiet-window hold for subsumed settings conflict copies.
-// Ensures rules set on this computer hold across out-of-order sync deliveries, older files
-// returning, or a missing shared file, until a strictly newer opening is seen.
+//
+// Core model:
+// 1. The journal records ONLY explicit user presses on THIS computer (close or open, per path).
+// 2. Each press mints a monotonic stamp: max(now, highestKnownStampForPath + 1) across the main
+//    file, any conflict copies, and the local journal, used identically on the written rule
+//    (`closedAt` / `openedAt` / `opened`) and in the journal.
+// 3. When combining main file, conflict copies, and journal for each path, the highest stamp wins;
+//    equal stamps prefer closed.
+// 4. A journal entry ends as soon as a file written by another computer holds that path with the
+//    same or a higher stamp.
 import crypto from 'node:crypto';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
@@ -12,6 +20,7 @@ import { resolveAppDataDir } from './archive-meta.mjs';
 export const DEFAULT_RULES_COPY_QUIET_MS = 10 * 60 * 1000; // 10 quiet minutes
 const JOURNAL_RETENTION_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const JOURNAL_MAX_ENTRIES = 2000;
+const OWN_HASHES_MAX = 32;
 const OPENED_RETENTION_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
 let rulesCopyQuietMs = DEFAULT_RULES_COPY_QUIET_MS;
@@ -26,6 +35,24 @@ export function ruleKeyOf(ref) {
   if (typeof ref !== 'string') return '';
   const clean = wholeRef(ref);
   return isFiled(clean) ? sameName(clean) : clean;
+}
+
+export function parseStampMs(val) {
+  if (typeof val === 'number' && Number.isFinite(val) && val > 0) return Math.trunc(val);
+  if (typeof val === 'string' && val) {
+    const ms = Date.parse(val);
+    if (Number.isFinite(ms) && ms > 0) return ms;
+  }
+  return 0;
+}
+
+export function formatStampIso(ms) {
+  const safe = Number.isFinite(ms) && ms > 0 ? Math.trunc(ms) : Date.now();
+  return new Date(safe).toISOString();
+}
+
+export function hashRulesText(text) {
+  return crypto.createHash('sha256').update(String(text || ''), 'utf8').digest('hex');
 }
 
 function archiveKey(archiveDir) {
@@ -68,18 +95,71 @@ function statStampSync(filePath) {
   }
 }
 
-function normalizeJournal(raw) {
-  if (!isObject(raw) || !isObject(raw.closed)) return { version: 1, closed: {} };
-  const closed = {};
-  for (const [k, v] of Object.entries(raw.closed)) {
-    if (!isObject(v) || !isObject(v.entry) || typeof v.entry.ref !== 'string' || !v.entry.ref.trim()) continue;
-    const closedAt = typeof v.closedAt === 'number' && Number.isFinite(v.closedAt) ? v.closedAt : 0;
-    closed[k] = { entry: { ...v.entry, ref: wholeRef(v.entry.ref) }, closedAt };
-  }
-  return { version: 1, closed };
+export function emptyJournal() {
+  return { version: 2, highWater: 0, entries: {}, ownHashes: [] };
 }
 
-function readJournalSync(archiveDir) {
+function normalizeJournal(raw) {
+  if (!isObject(raw)) return emptyJournal();
+  const entries = {};
+  let highWater = parseStampMs(raw.highWater);
+  if (isObject(raw.entries)) {
+    for (const [k, v] of Object.entries(raw.entries)) {
+      if (!isObject(v)) continue;
+      const state = v.state === 'open' ? 'open' : v.state === 'closed' ? 'closed' : null;
+      if (!state) continue;
+      const stamp = parseStampMs(v.stamp);
+      if (stamp > highWater) highWater = stamp;
+      const ref = typeof v.ref === 'string' && v.ref.trim() ? wholeRef(v.ref) : null;
+      if (!ref) continue;
+      if (state === 'closed') {
+        const entry = isObject(v.entry) && typeof v.entry.ref === 'string'
+          ? { ...v.entry, ref: wholeRef(v.entry.ref) }
+          : { ref, kind: 'item', label: ref };
+        if (stamp > 0) entry.closedAt = formatStampIso(stamp);
+        entries[k] = { ref, state: 'closed', stamp, entry };
+      } else {
+        const allowEntry = isObject(v.allowEntry) && typeof v.allowEntry.ref === 'string'
+          ? { ...v.allowEntry, ref: wholeRef(v.allowEntry.ref), ...(stamp > 0 ? { openedAt: formatStampIso(stamp) } : {}) }
+          : null;
+        entries[k] = { ref, state: 'open', stamp, ...(allowEntry ? { allowEntry } : {}) };
+      }
+    }
+  } else if (isObject(raw.closed)) {
+    // Backwards compatibility with v1 journal files.
+    for (const [k, v] of Object.entries(raw.closed)) {
+      if (!isObject(v) || !isObject(v.entry) || typeof v.entry.ref !== 'string' || !v.entry.ref.trim()) continue;
+      const stamp = parseStampMs(v.closedAt);
+      if (stamp > highWater) highWater = stamp;
+      const ref = wholeRef(v.entry.ref);
+      const entry = { ...v.entry, ref, ...(stamp > 0 ? { closedAt: formatStampIso(stamp) } : {}) };
+      entries[k] = { ref, state: 'closed', stamp, entry };
+    }
+  }
+  const ownHashes = Array.isArray(raw.ownHashes)
+    ? raw.ownHashes.filter((h) => typeof h === 'string' && h.length > 0).slice(-OWN_HASHES_MAX)
+    : [];
+  return { version: 2, highWater, entries, ownHashes };
+}
+
+function cloneJournal(j) {
+  const entries = {};
+  for (const [k, v] of Object.entries(j.entries || {})) {
+    entries[k] = {
+      ...v,
+      ...(v.entry ? { entry: { ...v.entry } } : {}),
+      ...(v.allowEntry ? { allowEntry: { ...v.allowEntry } } : {}),
+    };
+  }
+  return {
+    version: 2,
+    highWater: parseStampMs(j.highWater),
+    entries,
+    ownHashes: [...(j.ownHashes || [])],
+  };
+}
+
+export function readJournalSync(archiveDir) {
   if (!archiveDir) return null;
   const filePath = rulesJournalPath(archiveDir);
   const stamp = statStampSync(filePath);
@@ -89,36 +169,35 @@ function readJournalSync(archiveDir) {
   }
   const hit = journalCache.get(filePath);
   if (hit && hit.stamp === stamp) {
-    const closed = {};
-    for (const [k, v] of Object.entries(hit.data.closed)) {
-      closed[k] = { entry: { ...v.entry }, closedAt: v.closedAt };
-    }
-    return { version: 1, closed };
+    return cloneJournal(hit.data);
   }
   try {
     const parsed = normalizeJournal(JSON.parse(fsSync.readFileSync(filePath, 'utf8')));
     journalCache.set(filePath, { stamp, data: parsed });
-    const closed = {};
-    for (const [k, v] of Object.entries(parsed.closed)) {
-      closed[k] = { entry: { ...v.entry }, closedAt: v.closedAt };
-    }
-    return { version: 1, closed };
+    return cloneJournal(parsed);
   } catch {
     journalCache.delete(filePath);
     return null;
   }
 }
 
-function writeJournalSync(archiveDir, journal) {
+function writeJournalSync(archiveDir, journal, nowMs = Date.now()) {
   if (!archiveDir) return false;
   const filePath = rulesJournalPath(archiveDir);
-  const now = Date.now();
-  const entries = Object.entries(journal?.closed || {})
-    .filter(([, v]) => isObject(v) && isObject(v.entry) && typeof v.entry.ref === 'string')
-    .filter(([, v]) => !v.closedAt || now - v.closedAt <= JOURNAL_RETENTION_MS)
-    .sort((a, b) => (a[1].closedAt || 0) - (b[1].closedAt || 0))
+  const kept = Object.entries(journal?.entries || {})
+    .filter(([, v]) => isObject(v) && (v.state === 'closed' || v.state === 'open') && typeof v.ref === 'string')
+    .filter(([, v]) => !v.stamp || nowMs - v.stamp <= JOURNAL_RETENTION_MS)
+    .sort((a, b) => (a[1].stamp || 0) - (b[1].stamp || 0))
     .slice(-JOURNAL_MAX_ENTRIES);
-  const payload = { version: 1, closed: Object.fromEntries(entries) };
+  const ownHashes = Array.isArray(journal?.ownHashes)
+    ? [...new Set(journal.ownHashes.filter((h) => typeof h === 'string' && h))].slice(-OWN_HASHES_MAX)
+    : [];
+  const payload = {
+    version: 2,
+    highWater: parseStampMs(journal?.highWater),
+    entries: Object.fromEntries(kept),
+    ownHashes,
+  };
   try {
     const dir = path.dirname(filePath);
     fsSync.mkdirSync(dir, { recursive: true });
@@ -141,148 +220,289 @@ function writeJournalSync(archiveDir, journal) {
   }
 }
 
-/**
- * Record rules added or removed by a local write on this computer into this computer's app-data
- * journal. Never throws if the app data folder is unwritable.
- */
-export function recordRulesDiff(archiveDir, beforeDoc, afterDoc) {
-  if (!archiveDir || !isObject(afterDoc)) return;
-  const beforeItems = new Map(
-    (Array.isArray(beforeDoc?.items) ? beforeDoc.items : [])
-      .filter((x) => isObject(x) && typeof x.ref === 'string' && x.ref.trim())
-      .map((x) => [ruleKeyOf(x.ref), x])
-  );
-  const afterItems = new Map(
-    (Array.isArray(afterDoc?.items) ? afterDoc.items : [])
-      .filter((x) => isObject(x) && typeof x.ref === 'string' && x.ref.trim())
-      .map((x) => [ruleKeyOf(x.ref), x])
-  );
-
-  const journal = readJournalSync(archiveDir) || { version: 1, closed: {} };
-  const afterUpdatedMs = typeof afterDoc.updated === 'string' ? Date.parse(afterDoc.updated) : NaN;
-  const nowMs = Math.max(Date.now(), Number.isFinite(afterUpdatedMs) ? afterUpdatedMs : 0);
-  let dirty = false;
-
-  for (const [key, item] of afterItems) {
-    const prev = beforeItems.get(key);
-    const prevRec = journal.closed[key];
-    // Record newly added rules (or updated rules, e.g. fromRename cleared to a live rule).
-    if (!prev || JSON.stringify(prev) !== JSON.stringify(item) || !prevRec) {
-      journal.closed[key] = {
-        entry: { ...item, ref: wholeRef(item.ref) },
-        closedAt: prev && prevRec ? Math.max(prevRec.closedAt || 0, nowMs) : nowMs,
-      };
-      dirty = true;
+export function docStampsForKey(key, doc) {
+  if (!key || !isObject(doc)) return { closed: 0, open: 0 };
+  let closed = 0;
+  let open = 0;
+  if (Array.isArray(doc.items)) {
+    for (const x of doc.items) {
+      if (x && typeof x.ref === 'string' && ruleKeyOf(x.ref) === key) {
+        const s = parseStampMs(x.closedAt);
+        if (s > closed) closed = s;
+      }
     }
   }
-
-  for (const key of beforeItems.keys()) {
-    if (!afterItems.has(key) && key in journal.closed) {
-      delete journal.closed[key];
-      dirty = true;
+  if (Array.isArray(doc.allow)) {
+    for (const x of doc.allow) {
+      if (x && typeof x.ref === 'string' && ruleKeyOf(x.ref) === key) {
+        const s = parseStampMs(x.openedAt);
+        if (s > open) open = s;
+      }
     }
   }
-
-  if (dirty) {
-    writeJournalSync(archiveDir, journal);
-  }
-}
-
-/**
- * Update the `opened` timestamp map on a rules document for explicit local openings and closings,
- * ensuring opening timestamps are strictly newer than any prior timestamp in `doc`.
- */
-export function applyOpenedMarkers(doc, { openedRefs = [], closedRefs = [] } = {}) {
-  const now = Date.now();
-  const prevUpdated = typeof doc?.updated === 'string' ? Date.parse(doc.updated) : NaN;
-  const opened = {};
-  let maxPrevOpened = 0;
-
-  if (isObject(doc?.opened)) {
+  if (isObject(doc.opened)) {
     for (const [k, v] of Object.entries(doc.opened)) {
-      if (typeof v !== 'string' || !v) continue;
-      const ms = Date.parse(v);
-      if (!Number.isFinite(ms) || now - ms > OPENED_RETENTION_MS) continue;
-      opened[k] = v;
-      if (ms > maxPrevOpened) maxPrevOpened = ms;
+      if (ruleKeyOf(k) === key) {
+        const s = parseStampMs(v);
+        if (s > open) open = s;
+      }
     }
   }
-
-  const stampMs = Math.max(now, Number.isFinite(prevUpdated) ? prevUpdated + 1 : 0, maxPrevOpened + 1);
-  const stampIso = new Date(stampMs).toISOString();
-
-  for (const ref of openedRefs) {
-    const key = ruleKeyOf(ref);
-    if (key) opened[key] = stampIso;
-  }
-  for (const ref of closedRefs) {
-    const key = ruleKeyOf(ref);
-    if (key) delete opened[key];
-  }
-
-  const sortedKeys = Object.keys(opened).sort();
-  if (!sortedKeys.length) return { opened: null, stampIso };
-  const sorted = Object.fromEntries(sortedKeys.map((k) => [k, opened[k]]));
-  return { opened: sorted, stampIso };
+  return { closed, open };
 }
 
 /**
- * Apply this computer's local rules journal on top of `doc` (which may be null if the shared
- * rules file disappeared). A journaled rule stays active until `doc.opened[key]` carries a
- * timestamp strictly newer than `closedAt`.
+ * Highest known stamp for `key` across a single rules document (items `closedAt`, allow `openedAt`,
+ * and `opened[key]`).
  */
-export function overlayLocalRulesJournal(archiveDir, doc) {
-  const journal = readJournalSync(archiveDir);
-  if (!journal) return { rules: doc, needsReassert: false };
-  const closedKeys = Object.keys(journal.closed);
-  if (!closedKeys.length) return { rules: doc, needsReassert: false };
+export function docStampForKey(key, doc) {
+  const { closed, open } = docStampsForKey(key, doc);
+  return Math.max(closed, open);
+}
 
-  const baseItems = Array.isArray(doc?.items) ? doc.items : [];
-  const baseAllow = Array.isArray(doc?.allow) ? doc.allow : [];
-  const presentKeys = new Set(baseItems.map((x) => ruleKeyOf(x?.ref)).filter(Boolean));
-  const docOpened = isObject(doc?.opened) ? doc.opened : {};
+/**
+ * Highest known stamp for `key` across all known docs (main file + conflict copies) and the local journal.
+ */
+export function highestStampForKey(key, docs = [], journal = null) {
+  let max = 0;
+  for (const doc of docs) {
+    const s = docStampForKey(key, doc);
+    if (s > max) max = s;
+  }
+  const jRec = journal?.entries?.[key];
+  if (jRec) {
+    const js = parseStampMs(jRec.stamp);
+    if (js > max) max = js;
+  }
+  return max;
+}
 
-  const missingEntries = [];
-  const missingKeys = new Set();
-  let journalDirty = false;
-
-  for (const key of closedKeys) {
-    const rec = journal.closed[key];
-    if (!rec) continue;
-    if (presentKeys.has(key)) continue;
-
-    const openedIso = typeof docOpened[key] === 'string' ? docOpened[key] : null;
-    const openedMs = openedIso ? Date.parse(openedIso) : NaN;
-    if (Number.isFinite(openedMs) && openedMs > rec.closedAt) {
-      // Strictly newer explicit opening arrived from another computer: retire from local journal.
-      delete journal.closed[key];
-      journalDirty = true;
-      continue;
+function maxDocStamp(doc) {
+  if (!isObject(doc)) return 0;
+  let max = parseStampMs(doc.updated);
+  if (Array.isArray(doc.items)) {
+    for (const x of doc.items) {
+      const s = parseStampMs(x?.closedAt);
+      if (s > max) max = s;
     }
+  }
+  if (Array.isArray(doc.allow)) {
+    for (const x of doc.allow) {
+      const s = parseStampMs(x?.openedAt);
+      if (s > max) max = s;
+    }
+  }
+  if (isObject(doc.opened)) {
+    for (const v of Object.values(doc.opened)) {
+      const s = parseStampMs(v);
+      if (s > max) max = s;
+    }
+  }
+  return max;
+}
 
-    missingEntries.push(rec.entry);
-    missingKeys.add(key);
+/**
+ * Pure monotonic stamp for an explicit user press on `key`:
+ * max(nowMs, highestKnownStampForKey + 1, journal.highWater + 1), ensuring every press strictly
+ * supersedes every prior state known to this computer regardless of clock skew or missing files.
+ */
+export function nextPressStamp(key, docs = [], journal = null, nowMs = Date.now()) {
+  const now = Number.isFinite(nowMs) ? Math.trunc(nowMs) : Date.now();
+  const highest = Math.max(highestStampForKey(key, docs, journal), parseStampMs(journal?.highWater));
+  return Math.max(now, highest + 1);
+}
+
+/**
+ * Pure: apply explicit user presses (`closedRefs`, `openedRefs`) to `nextDoc` and `journal`,
+ * stamping each pressed path ONCE with `nextPressStamp(key, knownDocs, journal, nowMs)`.
+ * Returns `{ doc, journal, maxStamp }`.
+ */
+export function applyPressToDocAndJournal(
+  nextDoc,
+  knownDocs,
+  journal,
+  { closedRefs = [], openedRefs = [], nowMs = Date.now() } = {}
+) {
+  const j = journal ? cloneJournal(journal) : emptyJournal();
+  const now = Number.isFinite(nowMs) ? Math.trunc(nowMs) : Date.now();
+  const items = Array.isArray(nextDoc?.items) ? nextDoc.items.map((x) => ({ ...x })) : [];
+  const allow = Array.isArray(nextDoc?.allow) ? nextDoc.allow.map((x) => ({ ...x })) : [];
+  const opened = {};
+  if (isObject(nextDoc?.opened)) {
+    for (const [k, v] of Object.entries(nextDoc.opened)) {
+      const s = parseStampMs(v);
+      if (s > 0 && now - s <= OPENED_RETENTION_MS) {
+        opened[ruleKeyOf(k)] = formatStampIso(s);
+      }
+    }
   }
 
-  if (journalDirty) {
-    writeJournalSync(archiveDir, journal);
+  let maxStamp = Math.max(now, parseStampMs(nextDoc?.updated));
+  const seenClosed = new Set();
+  for (const rawRef of closedRefs) {
+    const key = ruleKeyOf(rawRef);
+    if (!key || seenClosed.has(key)) continue;
+    seenClosed.add(key);
+    const stamp = nextPressStamp(key, [...knownDocs, nextDoc], j, now);
+    const stampIso = formatStampIso(stamp);
+    if (stamp > maxStamp) maxStamp = stamp;
+
+    delete opened[key];
+    for (let i = allow.length - 1; i >= 0; i -= 1) {
+      if (ruleKeyOf(allow[i]?.ref) === key) allow.splice(i, 1);
+    }
+    let matchedItem = null;
+    for (const item of items) {
+      if (ruleKeyOf(item?.ref) === key) {
+        item.closedAt = stampIso;
+        if (!matchedItem) matchedItem = item;
+      }
+    }
+    if (matchedItem) {
+      j.entries[key] = {
+        ref: wholeRef(matchedItem.ref),
+        state: 'closed',
+        stamp,
+        entry: { ...matchedItem, ref: wholeRef(matchedItem.ref), closedAt: stampIso },
+      };
+    }
   }
 
-  if (!missingEntries.length) {
-    return { rules: doc, needsReassert: false };
+  const seenOpened = new Set();
+  for (const rawRef of openedRefs) {
+    const key = ruleKeyOf(rawRef);
+    if (!key || seenOpened.has(key)) continue;
+    seenOpened.add(key);
+    const stamp = nextPressStamp(key, [...knownDocs, nextDoc], j, now);
+    const stampIso = formatStampIso(stamp);
+    if (stamp > maxStamp) maxStamp = stamp;
+
+    opened[key] = stampIso;
+    let matchedAllow = null;
+    for (const a of allow) {
+      if (ruleKeyOf(a?.ref) === key) {
+        a.openedAt = stampIso;
+        if (!matchedAllow) matchedAllow = a;
+      }
+    }
+    j.entries[key] = {
+      ref: wholeRef(rawRef),
+      state: 'open',
+      stamp,
+      ...(matchedAllow ? { allowEntry: { ...matchedAllow, ref: wholeRef(matchedAllow.ref), openedAt: stampIso } } : {}),
+    };
   }
 
-  const byRef = (a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0);
-  const items = [...baseItems, ...missingEntries].sort(byRef);
-  const allow = baseAllow.filter((x) => !missingKeys.has(ruleKeyOf(x?.ref))).sort(byRef);
-  const baseObj = isObject(doc) ? doc : { version: 1, updated: null, items: [], allow: [] };
-  const next = {
-    ...baseObj,
+  const sortedOpenedKeys = Object.keys(opened).sort();
+  const sortedOpened = sortedOpenedKeys.length
+    ? Object.fromEntries(sortedOpenedKeys.map((k) => [k, opened[k]]))
+    : null;
+  const outDoc = {
+    ...nextDoc,
     version: 1,
+    updated: formatStampIso(maxStamp),
     items,
-    allow,
+    ...(allow.length ? { allow } : {}),
+    ...(sortedOpened ? { opened: sortedOpened } : {}),
   };
-  return { rules: next, needsReassert: true };
+  if (!allow.length) delete outDoc.allow;
+  if (!sortedOpened) delete outDoc.opened;
+
+  if (maxStamp > j.highWater) j.highWater = maxStamp;
+  const outHash = hashRulesText(`${JSON.stringify(outDoc, null, 2)}\n`);
+  if (!j.ownHashes.includes(outHash)) {
+    j.ownHashes = [...j.ownHashes, outHash].slice(-OWN_HASHES_MAX);
+  }
+
+  return { doc: outDoc, journal: j, maxStamp };
+}
+
+/**
+ * Pure: retire any journal entry when a file from another computer (whose hash is not in
+ * `journal.ownHashes`) holds that path with a confirming or superseding stamp, and advance
+ * the local logical high-water mark from readable files seen here.
+ * Returns `{ journal, changed }`.
+ */
+export function retireJournalFromExternalDocs(journal, docsWithHashes) {
+  const base = journal ? cloneJournal(journal) : emptyJournal();
+  const allDocs = (docsWithHashes || []).filter((d) => d && isObject(d.doc));
+  if (!allDocs.length) return { journal: base, changed: false };
+
+  let changed = false;
+  for (const { doc } of allDocs) {
+    const s = maxDocStamp(doc);
+    if (s > base.highWater) {
+      base.highWater = s;
+      changed = true;
+    }
+  }
+
+  const ownSet = new Set(base.ownHashes || []);
+  const externalDocs = allDocs.filter((d) => !d.hash || !ownSet.has(d.hash));
+  if (externalDocs.length && Object.keys(base.entries).length) {
+    for (const [key, rec] of Object.entries(base.entries)) {
+      for (const { doc } of externalDocs) {
+        const { closed, open } = docStampsForKey(key, doc);
+        const settled =
+          rec.state === 'closed'
+            ? (closed >= rec.stamp && closed > 0) || open > rec.stamp
+            : (open >= rec.stamp && open > 0) || (closed >= rec.stamp && closed > 0);
+        if (settled) {
+          delete base.entries[key];
+          changed = true;
+          break;
+        }
+      }
+    }
+  }
+  return { journal: base, changed };
+}
+
+/**
+ * Disk-backed: stamp an explicit user press on `nextDoc`, persist the updated local journal,
+ * and return the stamped `doc` to write to `privacy/exclusions.json`.
+ */
+export function applyLocalRulesPress(
+  archiveDir,
+  beforeDoc,
+  nextDoc,
+  { closedRefs = [], openedRefs = [], extraDocs = [], nowMs = Date.now() } = {}
+) {
+  const journal = readJournalSync(archiveDir) || emptyJournal();
+  const knownDocs = [beforeDoc, ...extraDocs].filter(isObject);
+  const { doc, journal: nextJournal } = applyPressToDocAndJournal(nextDoc, knownDocs, journal, {
+    closedRefs,
+    openedRefs,
+    nowMs,
+  });
+  writeJournalSync(archiveDir, nextJournal, nowMs);
+  return doc;
+}
+
+/**
+ * Record the hash of a `privacy/exclusions.json` file written by THIS computer so external files
+ * from another computer can be distinguished when retiring settled journal entries.
+ */
+export function recordOwnRulesFileHash(archiveDir, docOrText) {
+  if (!archiveDir || !docOrText) return;
+  const text = typeof docOrText === 'string' ? docOrText : `${JSON.stringify(docOrText, null, 2)}\n`;
+  const h = hashRulesText(text);
+  const journal = readJournalSync(archiveDir) || emptyJournal();
+  if (journal.ownHashes.includes(h)) return;
+  journal.ownHashes = [...journal.ownHashes, h].slice(-OWN_HASHES_MAX);
+  writeJournalSync(archiveDir, journal);
+}
+
+/**
+ * Disk-backed: retire journal entries confirmed by an external file on disk, returning the
+ * current journal after retirement (or null if empty).
+ */
+export function retireSettledJournalEntries(archiveDir, docsWithHashes) {
+  const journal = readJournalSync(archiveDir);
+  if (!journal) return null;
+  const { journal: next, changed } = retireJournalFromExternalDocs(journal, docsWithHashes);
+  if (changed) writeJournalSync(archiveDir, next);
+  return next;
 }
 
 /**
@@ -326,7 +546,7 @@ export async function checkRulesCopyReady(archiveDir, copyPath, mainBufHash, now
 
 export function hasLocalRulesJournal(archiveDir) {
   const j = readJournalSync(archiveDir);
-  return Boolean(j && Object.keys(j.closed).length > 0);
+  return Boolean(j && Object.keys(j.entries || {}).length > 0);
 }
 
 export function pruneRulesCopyHold(archiveDir, activeCopyPaths) {

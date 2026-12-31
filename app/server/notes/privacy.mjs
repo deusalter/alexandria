@@ -9,8 +9,8 @@ import { FIRST, isOfDraft, numberedNow, numberIn, numberingNow, numberOf, number
 import { filesOfRule } from '../memory/entry-rules.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 import { originalsOfNote } from '../sync/pages.mjs';
-import { readRules, withRules } from '../sync/rules.mjs';
-import { applyOpenedMarkers } from '../sync/rules-journal.mjs';
+import { readCopyRuleDocs, readRules, withRules } from '../sync/rules.mjs';
+import { applyLocalRulesPress } from '../sync/rules-journal.mjs';
 import { writeArchiveSettingsMark, settingsPending } from '../sync/archive-meta.mjs';
 import { isArchiveSeenShared, listNoteFolders, releaseArrivedFiles, releaseArrivedFolders } from '../sync/folder-arrival.mjs';
 import { isSharedArchive } from '../sync/shared.mjs';
@@ -321,18 +321,18 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
     for (const list of [items, allow]) list.sort((a, b) => a.ref.localeCompare(b.ref));
     const openedRefs = normalized.filter((e) => e.allowAgents).map((e) => folderRef(e.folder));
     const closedRefs = normalized.filter((e) => !e.allowAgents).map((e) => folderRef(e.folder));
-    const { opened: nextOpened, stampIso } = applyOpenedMarkers(doc, { openedRefs, closedRefs });
-
-    const next = {
-      ...doc,
-      version: 1,
-      updated: stampIso,
-      items,
-      ...(allow.length ? { allow } : {}),
-      ...(nextOpened ? { opened: nextOpened } : {}),
-    };
-    if (!allow.length) delete next.allow;
-    if (!nextOpened) delete next.opened;
+    const extraDocs = await readCopyRuleDocs(archiveDir);
+    const next = applyLocalRulesPress(
+      archiveDir,
+      doc,
+      {
+        ...doc,
+        version: 1,
+        items,
+        ...(allow.length ? { allow } : {}),
+      },
+      { closedRefs, openedRefs, extraDocs }
+    );
 
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
     await atomicWriteJson(filePath, next);
@@ -547,36 +547,42 @@ export async function setEntityAgentAccess(archiveDir, entries) {
     const today = todayIso();
     let changed = false;
 
+    const openedRefs = [];
+    const closedRefs = [];
+
     for (const { ref, kind, label, allowAgents } of list) {
       const name = sameName(ref);
       const prevItem = itemsMap.get(name);
       if (allowAgents) {
         // A rule that names its files was made by you, for an entry that is there.
-        if (prevItem && !prevItem.files && !(/^note(-folder)?:/.test(ref) && (await isOfTwo(archiveDir, ref, doc)))) {
-          itemsMap.delete(name);
-          for (const [k, x] of [...itemsMap]) {
-            if (typeof x.fromRename === 'string' && sameName(x.fromRename) === name && !(await isFiledRefPresent(archiveDir, x.ref))) {
-              itemsMap.delete(k);
+        const blocked = prevItem && (prevItem.files || (/^note(-folder)?:/.test(ref) && (await isOfTwo(archiveDir, ref, doc))));
+        if (!blocked) {
+          if (prevItem) {
+            itemsMap.delete(name);
+            for (const [k, x] of [...itemsMap]) {
+              if (typeof x.fromRename === 'string' && sameName(x.fromRename) === name && !(await isFiledRefPresent(archiveDir, x.ref))) {
+                itemsMap.delete(k);
+              }
             }
           }
+          allowMap.delete(openedName(ref));
+          openedRefs.push(ref);
           changed = true;
         }
-        if (allowMap.delete(openedName(ref))) changed = true;
       } else {
         const opened = [...allowMap].filter(([, x]) => sameName(x.ref) === name);
-        for (const [key] of opened) if (allowMap.delete(key)) changed = true;
+        for (const [key] of opened) allowMap.delete(key);
         const nextLabel = label || ref, had = prevItem || opened[0]?.[1];
-        if (!prevItem || prevItem.fromRename || prevItem.ref !== ref || prevItem.kind !== kind || prevItem.label !== nextLabel) {
-          itemsMap.set(name, {
-            ref,
-            kind,
-            label: nextLabel,
-            added: prevItem?.added || today,
-            ...(prevItem?.files ? { files: prevItem.files } : {}),
-            ...(had ? had.numbered && { numbered: had.numbered } : await numberedNow(archiveDir, ref, [...doc.items, ...doc.allow])),
-          });
-          changed = true;
-        }
+        itemsMap.set(name, {
+          ref,
+          kind,
+          label: nextLabel,
+          added: prevItem?.added || today,
+          ...(prevItem?.files ? { files: prevItem.files } : {}),
+          ...(had ? had.numbered && { numbered: had.numbered } : await numberedNow(archiveDir, ref, [...doc.items, ...doc.allow])),
+        });
+        closedRefs.push(ref);
+        changed = true;
       }
     }
 
@@ -584,20 +590,18 @@ export async function setEntityAgentAccess(archiveDir, entries) {
 
     const { items, allow } = withoutHidden({ items: [...itemsMap.values()], allow: [...allowMap.values()] });
     for (const list of [items, allow]) list.sort((a, b) => a.ref.localeCompare(b.ref));
-    const openedRefs = list.filter((e) => e.allowAgents).map((e) => e.ref);
-    const closedRefs = list.filter((e) => !e.allowAgents).map((e) => e.ref);
-    const { opened: nextOpened, stampIso } = applyOpenedMarkers(doc, { openedRefs, closedRefs });
-
-    const next = {
-      ...doc,
-      version: 1,
-      updated: stampIso,
-      items,
-      ...(allow.length ? { allow } : {}),
-      ...(nextOpened ? { opened: nextOpened } : {}),
-    };
-    if (!allow.length) delete next.allow;
-    if (!nextOpened) delete next.opened;
+    const extraDocs = await readCopyRuleDocs(archiveDir);
+    const next = applyLocalRulesPress(
+      archiveDir,
+      doc,
+      {
+        ...doc,
+        version: 1,
+        items,
+        ...(allow.length ? { allow } : {}),
+      },
+      { closedRefs, openedRefs, extraDocs }
+    );
 
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
     await atomicWriteJson(filePath, next);
