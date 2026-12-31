@@ -541,6 +541,96 @@ try {
     }
   });
 
+  await runner.check('Asked again, only the question leaves what is unsent: your other words stay, closed, reopened or reloaded meanwhile', async () => {
+    const { ctx, page } = await makePage(srv, { width: 1280, height: 800 });
+    const kept = () => { try { return JSON.parse(fs.readFileSync(path.join(archiveDir, 'state.json'), 'utf8'))['ask.drafts']['reader:' + work2.id]; } catch { return undefined; } };
+    const settleStore = () => page.evaluate(async () => (await import('/ui/js/store.js')).store.settled());
+    const fresh = async () => { await page.waitForTimeout(700); await page.keyboard.press('a'); await page.waitForSelector('.dlg .dl-line:focus'); }; // a letter pressed at once after others is taken for typing
+    const line = page.locator('.dlg .dl-line'), gone = () => page.waitForSelector('.dlg', { state: 'detached' });
+    const close = async () => { await page.mouse.click(1150, 420); await gone(); await settleStore(); };
+    const answered = async (words) => {
+      for (const end = Date.now() + 15000; ;) {
+        const all = (await (await fetch(srv.baseUrl + '/api/conversations', { headers: srv.headers })).json()).conversations || [];
+        if (JSON.stringify(all).includes(words)) return;
+        assert.ok(Date.now() < end, 'no answer: ' + words);
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    };
+    const refuse = async (question) => {
+      nextReply = { fail: 'Agent unavailable.' };
+      await fresh();
+      await line.fill(question);
+      await line.press('Enter');
+      await page.waitForSelector('.dl-failed');
+    };
+    const reopen = async (question) => {
+      await page.locator('.margin .gloss', { hasText: question }).locator('button').first().evaluate((b) => b.click()); // among several, it may be folded
+      await page.waitForSelector('.dlg .dl-again button');
+      await page.waitForFunction((q) => document.querySelector('.dlg .dl-line').value.includes(q), question);
+    };
+    try {
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#reader/${text2}`, { waitUntil: 'load' });
+      await page.waitForSelector('.book .blk');
+
+      // The server never had it; your own words stand in the field; closed before it is taken.
+      let first = true;
+      const slow = async (r) => {
+        if (first) { first = false; return r.fulfill({ status: 500, json: { error: 'No.' } }); }
+        await new Promise((done) => setTimeout(done, 500));
+        return r.continue();
+      };
+      await page.route('**/api/summon', slow);
+      await fresh();
+      await line.fill('First question again');
+      await line.press('Enter');
+      await page.waitForSelector('.dl-failed');
+      await line.fill('My own words');
+      nextReply = { text: 'Answered the first.' };
+      await page.locator('.dlg .dl-again button').first().click();
+      await close();
+      await answered('Answered the first.');
+      await page.waitForFunction(() => !JSON.stringify(window.AX.store.get('ask.drafts', {})).includes('First question again'));
+      await settleStore();
+      assert.equal(kept(), 'My own words', 'closed meanwhile, your own words must stay, and only they');
+      await page.unroute('**/api/summon', slow);
+      await fresh();
+      assert.equal(await line.inputValue(), 'My own words');
+      await line.fill('');
+      await close();
+
+      // The question and your own words came back together.
+      await refuse('Second question again');
+      await line.fill('My other words');
+      await close();
+      await reopen('Second question again');
+      assert.equal(await line.inputValue(), 'Second question again\nMy other words');
+      nextReply = { text: 'Answered the second.' };
+      await page.locator('.dlg .dl-again button').first().click();
+      await page.waitForFunction(() => /Answered the second/.test(document.querySelector('.dlg')?.innerText || ''));
+      assert.equal(await line.inputValue(), 'My other words', 'only the question leaves the field');
+      await settleStore();
+      assert.equal(kept(), 'My other words');
+      await line.fill('');
+      await close();
+
+      // Loaded again before the first word came.
+      await refuse('Third question again');
+      await close();
+      await reopen('Third question again');
+      nextReply = { delay: 1500, text: 'Answered the third.' };
+      await page.locator('.dlg .dl-again button').first().click();
+      await page.waitForSelector('.dl-foot >> text=Stop');
+      await settleStore();
+      await page.reload({ waitUntil: 'load' });
+      await page.waitForSelector('.book .blk');
+      await answered('Answered the third.');
+      await settleStore();
+      assert.equal(kept(), undefined, 'an answered question must not be unsent after loading again');
+    } finally {
+      await ctx.close();
+    }
+  });
+
   await runner.check('No page errors', async () => {
     assert.deepEqual(errors, []);
   });
