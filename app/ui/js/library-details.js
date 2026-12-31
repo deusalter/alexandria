@@ -51,6 +51,35 @@ const lightCloth = c => {
   return (.3 * (n >> 16 & 255) + .59 * (n >> 8 & 255) + .11 * (n & 255)) > 142;
 };
 
+function fitFlapTitle(root) {
+  const h2 = root?.querySelector('.lib-flap-title');
+  if (!h2 || !h2.isConnected) return;
+  h2.style.fontSize = '';
+  const avail = h2.clientWidth;
+  if (avail < 40) return;
+  const text = (h2.textContent || '').trim();
+  if (!text) return;
+  const cs = getComputedStyle(h2);
+  const fs = parseFloat(cs.fontSize) || 24;
+  const rootCs = getComputedStyle(document.documentElement);
+  const minFs = Math.max(15, parseFloat(rootCs.getPropertyValue('--t-2')) || 15);
+  if (fs <= minFs) return;
+  const words = text.split(/\s+/).filter(Boolean);
+  if (!words.length) return;
+  const pen = fitFlapTitle.pen || (fitFlapTitle.pen = document.createElement('canvas').getContext('2d'));
+  pen.font = `${cs.fontStyle} ${cs.fontWeight} ${fs}px ${cs.fontFamily}`;
+  if ('letterSpacing' in pen) pen.letterSpacing = cs.letterSpacing || '0px';
+  let widest = 0;
+  for (const word of words) {
+    const ww = pen.measureText(word).width;
+    if (ww > widest) widest = ww;
+  }
+  if (widest > avail - 2) {
+    const nextFs = Math.max(minFs, Math.floor(fs * ((avail - 2) / widest) * 10) / 10);
+    h2.style.fontSize = nextFs + 'px';
+  }
+}
+
 function titleSizeClass(title) {
   const len = String(title || '').length;
   if (len > 120) return 'longest';
@@ -168,7 +197,7 @@ export function createBookFlap(el, { open, aboutHref, close, access, filterColle
   let dead = false;
   let sessionData = null;
   const ro = typeof ResizeObserver !== 'undefined'
-    ? new ResizeObserver(() => { if (!dead && !el.hidden) syncWrappedDots(el); })
+    ? new ResizeObserver(() => { if (!dead && !el.hidden) { syncWrappedDots(el); fitFlapTitle(el); } })
     : null;
   ro?.observe(el);
 
@@ -182,8 +211,13 @@ export function createBookFlap(el, { open, aboutHref, close, access, filterColle
     }
   });
 
+  const stopCovers = () => {
+    for (const host of el.querySelectorAll('.lib-flap-theme-cover')) host._leave?.();
+  };
+
   function render(w, { soft = true } = {}) {
     if (dead) return;
+    stopCovers();
     const mySeq = ++seq;
     const prevId = shownId;
     shownId = w?.id || null;
@@ -415,8 +449,8 @@ export function createBookFlap(el, { open, aboutHref, close, access, filterColle
     else delete el.dataset.dir;
     el.replaceChildren(inner);
     if (prevId !== w.id) el.scrollTop = 0;
-    requestAnimationFrame(() => { if (!dead && el.isConnected) syncWrappedDots(inner); });
-    document.fonts?.ready?.then(() => { if (!dead && inner.isConnected) syncWrappedDots(inner); });
+    requestAnimationFrame(() => { if (!dead && el.isConnected) { syncWrappedDots(inner); fitFlapTitle(inner); } });
+    document.fonts?.ready?.then(() => { if (!dead && inner.isConnected) { syncWrappedDots(inner); fitFlapTitle(inner); } });
     if (focusSel) {
       const target = el.querySelector(focusSel);
       if (target) target.focus({ preventScroll: true });
@@ -433,6 +467,6 @@ export function createBookFlap(el, { open, aboutHref, close, access, filterColle
     show(w, opts) { render(w, opts); },
     hide() { render(null); },
     shownId: () => shownId,
-    destroy() { dead = true; seq++; shownId = null; ro?.disconnect(); },
+    destroy() { dead = true; seq++; shownId = null; stopCovers(); ro?.disconnect(); },
   };
 }
