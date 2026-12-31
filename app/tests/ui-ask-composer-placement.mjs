@@ -161,14 +161,57 @@ try {
     assert.equal(barLabels.some((t) => /quick/i.test(t)), false, `Selection bar must not add a Quick Ask button: ${JSON.stringify(barLabels)}`);
     await page.locator('.selbar:not([hidden]) button:text-is("Ask")').click();
     await page.waitForSelector('.dl-leaf .dl-quick');
-    await page.fill('.dl-leaf .dl-line', 'Meaning of breakwater?');
+    await page.fill('.dl-leaf .dl-line', 'Why this');
     await page.locator('.dl-leaf .dl-quick').click();
     await page.waitForSelector('.qk-leaf .qk-line');
-    assert.equal(await page.locator('.qk-leaf .qk-line').inputValue(), 'Meaning of breakwater?', 'Switching to Quick carries the typed draft over');
+    assert.equal(await page.locator('.qk-leaf .qk-line').inputValue(), 'Why this', 'Switching to Quick carries the typed draft over');
     assert.equal((await page.locator('.qk-leaf .qk-send').textContent()).trim(), 'Ask', 'Quick Ask button says Ask');
+
+    // Keep writing in Quick, Esc, reopen Ask -> Ask draft was moved (empty), Quick keeps the long draft.
+    const longDraft = 'Why this letter, and why is the sister never allowed to answer it anywhere in the book?';
+    await page.fill('.qk-leaf .qk-line', longDraft);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.qk-leaf', { state: 'detached' });
+
+    await selectSentence(1);
+    await page.waitForSelector('.selbar:not([hidden])');
+    await page.locator('.selbar:not([hidden]) button:text-is("Ask")').click();
+    await page.waitForSelector('.dl-leaf .dl-line:focus');
+    assert.equal(await page.locator('.dl-leaf .dl-line').inputValue(), '', 'Ask must not keep a duplicate copy after moving words to Quick');
+    await page.locator('.dl-leaf .dl-quick').click();
+    await page.waitForSelector('.qk-leaf .qk-line');
+    assert.equal(await page.locator('.qk-leaf .qk-line').inputValue(), longDraft, 'Switching back to Quick preserves the long unsent question');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.qk-leaf', { state: 'detached' });
+
+    // When Quick already holds unsent words and Ask has new unsent words, Quick keeps both.
+    await selectSentence(1);
+    await page.waitForSelector('.selbar:not([hidden])');
+    await page.locator('.selbar:not([hidden]) button:text-is("Ask")').click();
+    await page.waitForSelector('.dl-leaf .dl-line:focus');
+    await page.fill('.dl-leaf .dl-line', 'hm');
+    await page.locator('.dl-leaf .dl-quick').click();
+    await page.waitForSelector('.qk-leaf .qk-line');
+    const mergedDraft = await page.locator('.qk-leaf .qk-line').inputValue();
+    assert.ok(mergedDraft.includes('hm') && mergedDraft.includes(longDraft), `Switching to Quick must keep both drafts, got: ${JSON.stringify(mergedDraft)}`);
+
+    // Sending in Quick clears the draft so a sent question never comes back in Ask or Quick.
+    await page.fill('.qk-leaf .qk-line', 'Meaning of breakwater?');
     await page.locator('.qk-leaf .qk-send').click();
     await page.waitForSelector('.qk-leaf .qk-ans:not([hidden])');
     assert.match(await page.locator('.qk-leaf .qk-ans').textContent(), /Quick answer/);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.qk-leaf', { state: 'detached' });
+
+    await page.keyboard.press('Alt+a');
+    await page.waitForSelector('.dl-leaf .dl-line:focus');
+    assert.equal(await page.locator('.dl-leaf .dl-line').inputValue(), '', 'A sent Quick question must not come back in Ask');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dl-leaf', { state: 'detached' });
+
+    await page.keyboard.press('Shift+A');
+    await page.waitForSelector('.qk-leaf .qk-line:focus');
+    assert.equal(await page.locator('.qk-leaf .qk-line').inputValue(), '', 'A sent Quick question must not come back in Quick Ask');
     await page.keyboard.press('Escape');
     await page.waitForSelector('.qk-leaf', { state: 'detached' });
 
@@ -217,6 +260,46 @@ try {
     assert.equal(state.closeOverlapsGet, false, `Close button must not overlap no-agent text: ${JSON.stringify(state)}`);
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dl-leaf', { state: 'detached' });
+  });
+
+  await runner.check('1280x800 facing pages with nothing chosen: Ask makes room beside the page instead of covering prose, and restores facing pages on Esc', async () => {
+    agentMode = 'two';
+    await page.setViewportSize({ width: 1280, height: 800 });
+    for (const [theme, light] of [['proof', 'night'], ['mordant', 'day']]) {
+      await page.goto('about:blank');
+      await page.goto(`${base}/ui/index.html?fresh&theme=${theme}&light=${light}#reader/${textId}`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('.book [data-block]');
+      if (!(await page.locator('.book.turned.spread').count())) {
+        await page.click('.read-foot button:text-is("Pages")');
+        await page.waitForSelector('.book.turned.spread');
+      }
+      await page.keyboard.press('Alt+a');
+      await page.waitForSelector('.dl-leaf .dl-line:focus');
+      const geom = await page.evaluate(() => {
+        const leaf = document.querySelector('.dl-leaf');
+        const lr = leaf.getBoundingClientRect();
+        const col = document.querySelector('.book .column').getBoundingClientRect();
+        const foot = document.querySelector('.reading-host .read-foot')?.getBoundingClientRect();
+        const rects = [...document.querySelectorAll('.book .column [data-block], .book .column .text-head')]
+          .flatMap((el) => [...el.getClientRects()])
+          .filter((r) => r.width > 4 && r.height > 4 && r.right > col.left + 1 && r.left < col.right - 1 && r.bottom > col.top + 1 && r.top < col.bottom - 1);
+        const overlapsText = rects.some((r) => !(lr.right <= r.left + 1 || lr.left >= r.right - 1 || lr.bottom <= r.top + 1 || lr.top >= r.bottom - 1));
+        return {
+          side: leaf.dataset.side,
+          overlapsText,
+          inViewport: lr.left >= 0 && lr.right <= innerWidth + 1 && lr.top >= 0 && lr.bottom <= innerHeight + 1,
+          aboveFoot: !foot || foot.height <= 0 || lr.bottom <= foot.top + 1,
+          leaf: { l: Math.round(lr.left), r: Math.round(lr.right), t: Math.round(lr.top), b: Math.round(lr.bottom) },
+        };
+      });
+      assert.equal(geom.side, 'margin', `${theme} ${light} 1280x800 unchosen Ask must stand beside the page: ${JSON.stringify(geom)}`);
+      assert.equal(geom.overlapsText, false, `${theme} ${light} 1280x800 unchosen Ask must not cover any words of the page: ${JSON.stringify(geom)}`);
+      assert.equal(geom.inViewport, true, `${theme} ${light} 1280x800 unchosen Ask must stay in viewport: ${JSON.stringify(geom)}`);
+      assert.equal(geom.aboveFoot, true, `${theme} ${light} 1280x800 unchosen Ask must stay above the foot: ${JSON.stringify(geom)}`);
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.dl-leaf', { state: 'detached' });
+      await page.waitForSelector('.book.turned.spread');
+    }
   });
 
   await runner.check('1280x800 Mordant day facing: chosen sentence opens Ask on the facing page off the prose being read', async () => {

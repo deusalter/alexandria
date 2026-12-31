@@ -70,6 +70,9 @@ function findExistingQuick(anchorPayload, question) {
 
 let active = null;
 let savedDraft = '';
+const cleanLine = (s) => String(s || '').replace(/\s*\r?\n\s*/g, ' ').trim();
+const takeDraft = () => { const prev = savedDraft; savedDraft = ''; return prev; };
+const mergeDraft = (...parts) => parts.map(cleanLine).filter(Boolean).join(' ');
 
 export const quickAskOpen = () => Boolean(active);
 
@@ -98,6 +101,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
   closeModelPicker(false);
 
   if (!agent) {
+    if (cleanLine(initialWords)) savedDraft = mergeDraft(initialWords, savedDraft);
     let leaf;
     leaf = openLeaf({
       anchor,
@@ -136,7 +140,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     autocomplete: 'off',
     spellcheck: 'true',
   });
-  line.value = initialWords != null && String(initialWords).trim() ? String(initialWords) : savedDraft;
+  line.value = mergeDraft(initialWords, takeDraft());
   const sendBtn = h('button', { type: 'submit', class: 'mbt qk-send' }, 'Ask');
   const form = h('form', { class: 'qk-form' }, line, sendBtn);
   const questionEl = h('p', { class: 'qk-q mk-you', hidden: true });
@@ -170,7 +174,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     },
     onClose() {
       if (run) stopActive();
-      if (!lastQuestion) savedDraft = line.value.trim();
+      if (!lastQuestion) savedDraft = cleanLine(line.value);
       if (active?.leaf === leaf) active = null;
       onClose?.({ kept });
     },

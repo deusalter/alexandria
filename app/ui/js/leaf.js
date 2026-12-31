@@ -483,7 +483,11 @@ export function openLeaf(o = {}) {
         // 1. Outer margin beside the text (from ~190 px, using the narrow margin form when < 270 px)
         if (Math.max(rMarginW, lMarginW) >= minMarginW) {
           const useRight = isSpread && ancOnLeft ? lMarginW < minMarginW : rMarginW >= minMarginW;
-          const mLeft = useRight ? textRight + gap : vp.left;
+          const asideRun = useRight ? document.querySelector('.reading-host.ask-aside > .page-run') : null;
+          const asideEdge = asideRun ? asideRun.getBoundingClientRect().right : 0;
+          const mLeft = useRight
+            ? (asideEdge > 0 && vp.right - asideEdge >= minMarginW ? Math.max(textRight + gap, asideEdge) : textRight + gap)
+            : vp.left;
           const mRight = useRight ? vp.right : textLeft - gap;
           const mw = clamp(prefW, minMarginW, mRight - mLeft);
           placeAt(useRight ? mLeft : mRight - mw, box.top + Math.round(12 * sc), mw, fullCap, 'margin', useRight ? '0%' : '100%', '0%', '-6px');

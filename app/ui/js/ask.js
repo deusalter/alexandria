@@ -327,6 +327,32 @@ function visibleReadingRects(P) {
   return out;
 }
 
+function needsAskAside(P, o) {
+  if (!P || o.about.place !== 'reader' || o.about.chosen) return false;
+  const host = P.col?.closest?.('.reading-host.turning');
+  if (!host || host.classList.contains('beside') || host.closest?.('.desk-beside')) return false;
+  if (host.clientWidth < 960) return false;
+  if (host.classList.contains('ask-aside')) return true;
+  const rects = visibleReadingRects(P);
+  if (!rects.length) return false;
+  const hr = host.getBoundingClientRect();
+  const textLeft = Math.min(...rects.map(r => r.left));
+  const textRight = Math.max(...rects.map(r => r.right));
+  const lSpace = (textLeft - 10) - Math.max(12, hr.left);
+  const rSpace = Math.min(innerWidth - 12, hr.right) - (textRight + 10);
+  return Math.max(lSpace, rSpace) < 190;
+}
+
+function releaseAskAside(o) {
+  if (!o?.askAside) return;
+  const host = o.askAside;
+  o.askAside = null;
+  if (host.classList.contains('ask-aside')) {
+    host.classList.remove('ask-aside');
+    o.about?.P?.flow?.resized?.();
+  }
+}
+
 /** In the left margin beside its words, in the shared leaf when the margin is narrow, or at the right edge when there is no margin. */
 function stand(o) {
   finishLeaving();
@@ -339,6 +365,24 @@ function stand(o) {
   if (o.leaf) { o.leaf.destroy(); o.leaf = null; }
   if (block?.matches('.shut')) P.unshut?.(block.dataset.block); // an agent had folded it: what you ask about is there to read
   if (P && o.about.place === 'reader' && isNarrowMargin(P)) {
+    if (needsAskAside(P, o)) {
+      const host = P.col.closest('.reading-host.turning');
+      if (!host.classList.contains('ask-aside')) {
+        host.classList.add('ask-aside');
+        o.askAside = host;
+        P.flow?.resized?.();
+        if (o.mark && !o.mark.isConnected && o.about.block?.isConnected) {
+          o.mark = markWords(wordsIn(P, o.about.block, o.about), o.view.agent);
+        }
+        if (goneFrom(o) && o.about.block?.isConnected) {
+          P.flow?.reveal?.(P, o.mark || o.about.block);
+        }
+      } else {
+        o.askAside = host;
+      }
+    } else {
+      releaseAskAside(o);
+    }
     const item = (o.at && o.at.P === P && o.at.item) || P.items.left.find(i => o.id && i.summons === o.id) || {};
     const keepSign = Boolean(P.page?.classList.contains('full-book') && P.page?.classList.contains('narrow') && item.el && item.el !== o.view.el && item.el.matches?.('.gloss'));
     if (keepSign) {
@@ -516,6 +560,7 @@ function leave(o, { soft = false } = {}) {
   if (o.dockOverlay) { o.dockOverlay.destroy(); o.dockOverlay = null; }
   if (o.marginOverlay) { o.marginOverlay.destroy(); o.marginOverlay = null; }
   if (o.watchWide) { o.watchWide.disconnect(); o.watchWide = null; }
+  releaseAskAside(o);
   if (o.leaf) {
     const leaf = o.leaf;
     o.leaf = null;
@@ -923,14 +968,16 @@ function switchToQuick(o) {
   if (open !== o) return;
   const about = { ...o.about };
   const from = o.from;
-  const words = o.view.words;
+  const words = o.view.words.trim();
   const agent = o.view.agent;
+  o.view.words = '';
   closeAsk();
+  const carried = [words, draftFor()].filter(Boolean).join('\n');
   if (about.P && about.block?.isConnected && about.quote) {
     const r = wordsIn(about.P, about.block, about);
     if (r) about.range = r;
   }
-  openQuickAsk({ about, from, words, agent });
+  openQuickAsk({ about, from, words: carried, agent });
 }
 
 let quickAbout = null, quickAt = '', quickHeld = null, quickTurn = 0; // what the quick question is about, the page it was asked on, and its marked words
@@ -945,8 +992,8 @@ export async function openQuickAsk(opts = {}) {
   if (!list) {
     try { list = await findAgents(); } catch { list = []; }
   }
-  if (!quick) try { quick = await import('./quick-ask.js'); } catch { toast('That did not open. Try again.'); return; }
-  if (!still()) return;
+  if (!quick) try { quick = await import('./quick-ask.js'); } catch { if (opts?.words) unsaid(opts.words); toast('That did not open. Try again.'); return; }
+  if (!still()) { if (opts?.words) unsaid(opts.words); return; }
   const have = usableAgents(list);
   const agent = opts?.agent && have.includes(opts.agent) ? opts.agent : usualAgent(have);
   let mark = agent ? markWords(about.range, agent) : null;
@@ -1325,6 +1372,7 @@ async function openOut(o, show = true) {
   o.out = null;
   if (!show) { stand(o); draw(o); o.view.focus(); return; }
   if (o.leaf) { o.leaf.destroy(); o.leaf = null; }
+  releaseAskAside(o);
   o.out = twoOf(o) ? sides.apart(o) : sides.beside(o);
   if (o.dockOverlay) { o.dockOverlay.destroy(); o.dockOverlay = null; }
   if (o.marginOverlay) { o.marginOverlay.destroy(); o.marginOverlay = null; }
