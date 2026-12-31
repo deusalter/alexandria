@@ -102,7 +102,7 @@ export function makeNoted(room) {
     place.prepend(it.form.el); if (!after && !first) it.form.earlier(list.filter((r) => of(r) && !shown(r))); draw(); mark(); it.form.el.scrollIntoView({ block: 'nearest' }); it.form.focus();
   }
   function close() { if (!asking) return; const it = asking; asking = null; about = null; it.form.destroy(); draw(); mark(); }
-  async function find() { const path = room.path(); if (!path) return; try { const got = await novelOf(room.api, path); if (dead) return; novel = got.novel || null; among = got.among || []; } catch { return; } room.belongs(!!novel); const w = arrived(novel?.id), here = w?.at.path === path; if (here) { mine.add(w.id); openHere(w.id); if (w.found) body.open(w.id, w.found); } await load(); if (here && !dead) toChange({ instead: w.at.words, ...w.at }); }
+  async function find() { const path = room.path(); if (!path) return; try { const got = await novelOf(room.api, path); if (dead) return; novel = got.novel || null; among = got.among || []; } catch { return; } room.belongs(!!novel); const w = arrived(novel?.id), here = w?.at.path === path; if (here) { mine.add(w.id); openHere(w.id); if (w.found) body.open(w.id, w.found); } await load(); if (here && !dead && (w.at.instead !== undefined || w.at.words !== undefined)) toChange({ instead: w.at.words, ...w.at }); }
 
   const onKey = (e) => { if (!e.defaultPrevented && altKey(e) === 'k' && !document.querySelector('dialog[open]')) { e.preventDefault(); begin(); } }; document.addEventListener('keydown', onKey);
   const sized = new ResizeObserver(() => { for (const it of out.values()) it.key = ''; asking?.form.redraw(); draw(); }); sized.observe(room.col); find();

@@ -78,17 +78,29 @@ export function makeOriginal(o) {
     return true;
   }
   const pageWheel = makePageWheel({ threshold: 120, cooldown: 220 });
+  const horizWheel = makePageWheel({ threshold: 50, cooldown: 220 });
   let pinchAcc = 0;
-  stage.addEventListener('wheel', (e) => {
+  el.addEventListener('wheel', (e) => {
+    if (!open) return;
     if (e.ctrlKey) {
       e.preventDefault();
-      pinchAcc += e.deltaY;
+      const unit = [1, 16, 120][e.deltaMode] || 1;
+      pinchAcc += e.deltaY * unit;
       if (Math.abs(pinchAcc) >= 24) { const step = pinchAcc < 0 ? 1 : -1; pinchAcc = 0; size_(step); }
       return;
     }
+    if (!stage.contains(e.target)) return;
     const unit = pageWheel.unit(e, 32, stage.clientHeight || 600);
     const dx = e.deltaX * unit, dy = e.deltaY * unit;
-    if (!dy || Math.abs(dx) > Math.abs(dy)) return;
+    const horiz = Math.abs(dx) > Math.abs(dy);
+    if (horiz) {
+      if (stage.scrollWidth > stage.clientWidth + 2) return;
+      e.preventDefault();
+      const step = horizWheel.step(e, dx);
+      if (step) go(n + step, 0);
+      return;
+    }
+    if (!dy) return;
     const d = dy > 0 ? 1 : -1;
     if (!far(d)) { pageWheel.reset(); return; }
     const step = pageWheel.step(e, dy);

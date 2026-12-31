@@ -19,7 +19,7 @@ const inks = (p) => p.evaluate(() => Object.fromEntries([...document.querySelect
   for (let i = 0; i < d.length; i += 4) { const [r, g, z] = [d[i], d[i + 1], d[i + 2]]; if (r > 200 && z > 200 && g < 190) n.pink++; else if (z > r + 80) n.blue++; else if (r > z + 120) n.red++; }
   for (const k in n) n[k] = n[k] * 4 / d.length; return [b.id, { ...n, chosen: b.getAttribute('aria-selected') === 'true' }];
 })));
-const shelf = (p) => p.waitForSelector('.st-book[aria-selected=true] .p-plate');
+const shelf = (p) => p.waitForSelector('.st-book .p-plate');
 
 try {
   for (const light of ['day', 'night']) await runner.check(`ten classics by ${light}: first pulls, and the chosen one printed`, async () => {

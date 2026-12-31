@@ -1236,6 +1236,7 @@ export async function captureArchiveSnapshotUnlocked(
     now = Date.now(),
     prune = true,
     pruneOpts = {},
+    shouldStop = null,
   } = {}
 ) {
   const t0 = performance.now();
@@ -1271,8 +1272,12 @@ export async function captureArchiveSnapshotUnlocked(
   let filesReused = 0;
   let filesHashed = 0;
   let bytesRead = 0;
+  let writtenObjects = 0;
+  const gentle = Boolean(auto && !isCheckpoint);
+  const concurrency = gentle ? 2 : 16;
 
   await eachAtOnce(tracked, async (item, i) => {
+    if (shouldStop && shouldStop()) return;
     const st = await safeStat(item.abs);
     if (!st || !st.isFile()) return;
     const mtimeRounded = Math.round(st.mtimeMs);
@@ -1338,7 +1343,7 @@ export async function captureArchiveSnapshotUnlocked(
     if (!buf) return;
     filesHashed += 1;
     bytesRead += buf.length;
-    const { sha256, objRel } = await storeHistoryObject(base, item.path, buf);
+    const { sha256, objRel, written } = await storeHistoryObject(base, item.path, buf);
     const decoded = isTextFileName(item.path) ? tryDecodeUtf8(buf) : null;
     const cls = classifyHistoryPath(item.path, decoded);
     const words = decoded != null ? wordCount(decoded) : 0;
@@ -1354,7 +1359,15 @@ export async function captureArchiveSnapshotUnlocked(
       sha256,
       obj: objRel,
     };
-  });
+    // Background daily snapshots keep libuv I/O headroom free so live API requests never stall.
+    if (gentle && written) {
+      writtenObjects += 1;
+      if (writtenObjects % 4 === 0) {
+        await new Promise((r) => setImmediate(r));
+      }
+    }
+  }, concurrency);
+  if (shouldStop && shouldStop()) return null;
   const files = found.filter(Boolean);
   await noteFirstDays(base, files, prevManifests, dayStr, id);
 
@@ -2835,7 +2848,7 @@ export function startHistoryScheduler(archiveDir, { isBusy = null } = {}) {
       }
       const tracked = await collectTrackedArchiveFiles(base);
       if (tracked.length === 0) return;
-      await captureArchiveSnapshot(base, { auto: true, day: today, machineTag: tag, prune: true });
+      await captureArchiveSnapshot(base, { auto: true, day: today, machineTag: tag, prune: true, shouldStop: () => state.stopped });
     } catch {
       // Non-fatal: next tick or explicit snapshot will retry.
     }

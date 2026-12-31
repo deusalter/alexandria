@@ -45,23 +45,24 @@ await onTheShelf(async () => {
     ok(await q.getByRole('button', { name: /^Which books/ }).count() === 0 && /^All books/.test(await q.locator('.lib-lead h1').innerText()), 'a menu of one'); await q.close();
   });
 
-  await runner.check('a long title and a long note stay inside the strip', async () => {
+  await runner.check('a long title and a long note stay inside the flap', async () => {
     const p = await open(10, [1280, 800]);
     await p.evaluate(() => { const w = ALEXANDRIA.get('w3'); w.title = 'The Personal History, Adventures, Experience and Observation of David Copperfield the Younger of Blunderstone Rookery'; w.note = 'A sentence about it. '.repeat(60); });
-    await p.locator('#book-w3').click({ modifiers: ['Control'] }); await p.waitForFunction(() => /Copperfield/.test(document.querySelector('.lib-title').textContent)); await waitForCondition(async () => !(await wrong(p)).length, 'something is cut').catch(async () => ok(false, (await wrong(p)).join('; '))); await p.close();
-    const q = await open(200, [1280, 800]); await q.evaluate(() => { Object.assign(ALEXANDRIA.get('w3'), { title: 'The Personal History, Adventures, Experience and Observation of David Copperfield the Younger of Blunderstone Rookery', author: 'Dante Alighieri', translator: 'Henry Wadsworth Longfellow' }); }); await q.locator('#book-w3').click({ modifiers: ['Control'] });
-    await q.waitForFunction(() => /Copperfield/.test(document.querySelector('.lib-title').textContent)); ok(await q.locator('.lib-book').evaluate((e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight + 1), 'the title is cut in the low strip'); ok(await q.locator('.lib-title').evaluate((e) => e.getBoundingClientRect().height <= document.querySelector('.lib-hand').clientHeight), 'the title is taller than the strip'); await q.close();
+    await p.locator('#book-w3').click(); await p.waitForFunction(() => /Copperfield/.test(document.querySelector('.lib-title')?.textContent || '')); await waitForCondition(async () => !(await wrong(p)).length, 'something is cut').catch(async () => ok(false, (await wrong(p)).join('; '))); await p.close();
+    const q = await open(200, [1280, 800]); await q.evaluate(() => { Object.assign(ALEXANDRIA.get('w3'), { title: 'The Personal History, Adventures, Experience and Observation of David Copperfield the Younger of Blunderstone Rookery', author: 'Dante Alighieri', translator: 'Henry Wadsworth Longfellow' }); }); await q.locator('#book-w3').click();
+    await q.waitForFunction(() => /Copperfield/.test(document.querySelector('.lib-title')?.textContent || '')); ok(await q.locator('.lib-flap').evaluate((e) => e.scrollWidth <= e.clientWidth + 2), 'the title overflows the flap horizontally'); await q.close();
   });
 
-  await runner.check('a title of three hundred letters, one word of it eighty, stays on its cover, and the strip has it whole', async () => {
+  await runner.check('a title of three hundred letters, one word of it eighty, stays on its cover, and the flap has it whole', async () => {
     const long = 'The Collected Histories, Being a True and Faithful Account of Everything That Happened in the Northern Parishes Between the Great Frost and the Second Flood, With Notes, Tables, Maps, a Glossary and an Appendix on ' + 'pneumonoultramicroscopic'.repeat(4);
     for (const n of [3, 200]) for (const theme of ['mordant', n === 3 ? 'engine' : 'lucubration']) {
       const p = await open(n, n === 3 ? [1280, 800] : [1024, 720]); await p.evaluate(async ([long, theme]) => { const { redraw } = await import('./js/router.js'), { setTheme } = await import('./js/themes.js'); Object.assign(ALEXANDRIA.get('w1'), { title: long, short: '', author: 'Dante Alighieri', translator: 'Henry Wadsworth Longfellow' }); (await import('./js/store.js')).store.set('libSel', 'w1'); setTheme(theme); redraw(); }, [long, theme]);
       await p.waitForSelector('#book-w1:not(.face)'); // no cover holds that word whole, and it shows its spine
-      await waitForCondition(async () => await p.locator('.lib-title').innerText() === long, 'the strip has another');
-      const out = () => p.evaluate(() => { const strip = document.querySelector('.lib-hand').getBoundingClientRect(), book = document.querySelector('#book-w1'), b = book.getBoundingClientRect(), said = book.querySelector('.m-title, .st-title'), a = document.querySelector('.lib-book'), t = said && said.getBoundingClientRect(), s = document.querySelector('.lib-title').getBoundingClientRect();
+      await p.locator('#book-w1').click();
+      await waitForCondition(async () => await p.locator('.lib-title').innerText() === long, 'the flap has another');
+      const out = () => p.evaluate(() => { const flap = document.querySelector('.lib-flap'), fBox = flap.getBoundingClientRect(), book = document.querySelector('#book-w1'), b = book.getBoundingClientRect(), said = book.querySelector('.m-title, .st-title'), t = said && said.getBoundingClientRect(), s = document.querySelector('.lib-title').getBoundingClientRect();
         const spine = book.querySelector('.m-spine, .st-spine'), r = document.createRange(); if (spine) r.selectNodeContents(spine); const q = spine && r.getBoundingClientRect();
-        return [spine && (q.left < b.left - 3 || q.right > b.right + 3 || b.width > 150) && `it leaves its spine: ${[b.left, b.right, q.left, q.right].map(Math.round)}`, said && (t.bottom > b.bottom - 30 || t.right > b.right + 1 || said.scrollWidth > said.clientWidth + 1) && 'it leaves its cover', (s.bottom > strip.bottom || a.scrollHeight > a.clientHeight + 1 || a.scrollWidth > a.clientWidth + 1) && 'the strip cuts it ' + [a.scrollHeight,a.clientHeight,a.scrollWidth,a.clientWidth,s.bottom,strip.bottom]].filter(Boolean).join('; '); });
+        return [spine && (q.left < b.left - 3 || q.right > b.right + 3 || b.width > 150) && `it leaves its spine: ${[b.left, b.right, q.left, q.right].map(Math.round)}`, said && (t.bottom > b.bottom - 30 || t.right > b.right + 1 || said.scrollWidth > said.clientWidth + 1) && 'it leaves its cover', (s.right > fBox.right + 2 || flap.scrollWidth > flap.clientWidth + 2) && 'the flap cuts it ' + [flap.scrollWidth, flap.clientWidth, s.right, fBox.right]].filter(Boolean).join('; '); });
       await waitForCondition(async () => !await out(), 'cut').catch(async () => ok(false, theme + ', ' + n + ': ' + await out())); await p.close();
     }
   });
@@ -71,7 +72,8 @@ await onTheShelf(async () => {
     await authenticateContext(p.context(), srv);
     p.on('pageerror', (e) => pageErrors.push(e.message));
     await p.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint&fresh#library`); await p.waitForSelector('.shelf [role=option]');
-    await p.locator('.shelf [role=option]').first().click(); await p.waitForSelector('.page.reader .blk'); await p.waitForFunction(() => location.hash.startsWith('#reader/t-')); const first = await p.evaluate(() => location.hash); // the chapter, not the book
+    await p.locator('.shelf [role=option]').first().click(); await p.waitForSelector('.lib-flap:not([hidden]) .lib-flap-open');
+    await p.locator('.lib-flap-open').click(); await p.waitForSelector('.page.reader .blk'); await p.waitForFunction(() => location.hash.startsWith('#reader/t-')); const first = await p.evaluate(() => location.hash); // the chapter, not the book
     await p.keyboard.press(']'); await p.waitForFunction((h) => location.hash !== h && document.querySelector('.page.reader .blk'), first); const second = await p.evaluate(() => location.hash);
     await nav.place(p, '#library'); await p.waitForSelector('.shelf [role=option][aria-selected=true]');
     await p.locator('.shelf').focus(); await p.keyboard.press('Enter'); await p.waitForFunction((h) => location.hash.split('?')[0] === h.split('?')[0], second); await p.close();

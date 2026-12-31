@@ -147,10 +147,36 @@ function goOn(row, found, until = performance.now() + 2000) {
 }
 const buttonOf = (id, cls) => document.querySelector(`[data-id="${CSS.escape(id)}"] ${cls}`);
 
-/** Edit and Delete for a note in a list. row holds the words in .mk-you and these buttons in .live-hn-actions;
+async function copyPlain(text) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch { /* fall through */ }
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+  document.body.append(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch { /* ignore */ }
+  ta.remove();
+  return ok;
+}
+
+/** Copy, Edit and Delete for a note in a list. row holds the words in .mk-you and these buttons in .live-hn-actions;
     done() draws the list again. */
 export function noteActions(a, row, done) {
   const error = noteError();
+  const quote = String(a.quote || a.text || '').trim();
+  const copy = quote
+    ? noteButton('Copy', async () => {
+        if (await copyPlain(quote)) toast('Copied.');
+        else toast('Could not copy.');
+      }, 'live-note-act live-note-copy')
+    : null;
   const edit = noteButton('Edit', () => {
     let words = row.querySelector(':scope > .mk-you');
     const show = on => { acts.hidden = !on; if (words) words.hidden = !on; };
@@ -162,7 +188,7 @@ export function noteActions(a, row, done) {
       save: async note => {
         over = true; const { rev } = a;
         try { await changeNote(a.id, a.note ? { note } : { kind: 'note', note }); } catch (e) { over = false; if (box.isConnected) throw e; over = true; return sendLeft(a.rev === rev ? a : { ...a, rev }, note); } // you have gone elsewhere: it is kept, and sent again; what you wrote there since is not written over
-        done(); goOn(row, () => buttonOf(a.id, '.live-note-act')); toast('Note saved.');
+        done(); goOn(row, () => buttonOf(a.id, '.live-note-edit')); toast('Note saved.');
       },
       changed: () => form.focus(), // what went wrong is said below it
     });
@@ -195,10 +221,10 @@ export function noteActions(a, row, done) {
     show(false);
     row.querySelector(':scope > .live-hn-actions').before(box);
     form.focus();
-  });
+  }, 'live-note-act live-note-edit');
   const del = noteButton('Delete', () => {
     row.append(error);
-    whileBusy({ button: del, doing: 'Removing…', controls: [edit, del], error, changed: () => {} }, async () => {
+    whileBusy({ button: del, doing: 'Removing…', controls: [copy, edit, del].filter(Boolean), error, changed: () => {} }, async () => {
       let res;
       try {
         res = await removeNote(a.id, a.rev);
@@ -219,6 +245,6 @@ export function noteActions(a, row, done) {
       sayUndo(a.note ? 'Note removed.' : 'Mark removed.', () => restoreRemoved(entry));
     });
   }, 'live-note-act live-note-del');
-  const acts = h('span', { class: 'live-note-acts' }, edit, del);
+  const acts = h('span', { class: 'live-note-acts' }, copy, edit, del);
   return acts;
 }

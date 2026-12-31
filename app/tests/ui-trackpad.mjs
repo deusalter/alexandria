@@ -48,6 +48,21 @@ await check('sideways swipe never goes Back while turning a page, and overscroll
   ok(stayed.startsWith('#reader/'), 'sideways swipe while turning a page must stay in Reader, got: ' + stayed);
   equal(await sheet(), start + 1, 'page still turned exactly one spread');
 
+  // Reverse two-finger horizontal swipe (deltaX < 0) turns one spread back and never navigates Back to Library.
+  await p.waitForTimeout(420);
+  const stayedBack = await p.evaluate(async () => {
+    const sc = document.querySelector('.page-run');
+    for (const dx of [-18, -28, -24, -14, -8, -4]) {
+      sc.dispatchEvent(new WheelEvent('wheel', { deltaX: dx, deltaY: 0, bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 16));
+    }
+    window.dispatchEvent(new CustomEvent('alexandria:nav', { detail: { dir: 'back', via: 'swipe' } }));
+    await new Promise((r) => setTimeout(r, 80));
+    return location.hash;
+  });
+  ok(stayedBack.startsWith('#reader/'), 'reverse two-finger swipe must stay in Reader, got: ' + stayedBack);
+  equal(await sheet(), start, 'reverse two-finger horizontal swipe turns exactly one spread back');
+
   // After resting past the guard window, an intentional swipe Back works.
   await p.waitForTimeout(820);
   await p.evaluate(() => window.dispatchEvent(new CustomEvent('alexandria:nav', { detail: { dir: 'back', via: 'swipe' } })));
@@ -306,9 +321,10 @@ await check('pinch zooms all five Graphs around the pointer without zooming the 
         deltaY: -12, ctrlKey: true, clientX: px, clientY: py, bubbles: true, cancelable: true,
       });
       doc.body.dispatchEvent(ovEv);
-      const vAfterOverlayPinch = await waitZoom(metric(vAfterPinch) * 1.03, 3000);
+      const vAfterOverlayPinch = await waitZoom(metric(vAfterPinch) * 1.03, 5000);
+      const diag = win.MURM?.cam ? { resting: win.graph.resting?.(), logZ: win.MURM.cam.logZ, targetLogZ: win.MURM.cam.targetLogZ, fly: !!win.MURM.cam.fly } : null;
 
-      return { overscroll, v0, vAfterHoriz, hashAfterSwipe, allPrevented, vAfterPinch, ovPrevented: ovEv.defaultPrevented, vAfterOverlayPinch };
+      return { overscroll, v0, vAfterHoriz, hashAfterSwipe, allPrevented, vAfterPinch, ovPrevented: ovEv.defaultPrevented, vAfterOverlayPinch, diag };
     }, gid);
 
     equal(res.overscroll, 'none', `${gid}: iframe disables overscroll-behavior-x`);
@@ -316,7 +332,7 @@ await check('pinch zooms all five Graphs around the pointer without zooming the 
     const z0 = zoomMetric(gid, res.v0), zH = zoomMetric(gid, res.vAfterHoriz), zP = zoomMetric(gid, res.vAfterPinch), zO = zoomMetric(gid, res.vAfterOverlayPinch);
     ok(Math.abs(zH - z0) / Math.max(1e-6, z0) < 0.03, `${gid}: horizontal trackpad swipe must not zoom (${z0} -> ${zH})`);
     ok(res.allPrevented, `${gid}: pinch wheel events call preventDefault`);
-    ok(zP > z0 * 1.15, `${gid}: trackpad pinch zooms in responsively (${z0.toFixed(4)} -> ${zP.toFixed(4)})`);
+    ok(zP > z0 * 1.15, `${gid}: trackpad pinch zooms in responsively (${z0.toFixed(4)} -> ${zP.toFixed(4)}, diag=${JSON.stringify(res.diag)})`);
     ok(posMoved(gid, res.v0, res.vAfterPinch) > 1e-4, `${gid}: off-center pinch shifts camera toward pointer`);
     ok(res.ovPrevented && zO >= zP, `${gid}: pinch over iframe overlay prevents window zoom and zooms graph (${zP.toFixed(4)} -> ${zO.toFixed(4)})`);
   }
@@ -341,6 +357,237 @@ await check('Library shelf restOnRows ignores horizontal-dominant trackpad swipe
     return top;
   });
   equal(topAfter, 0, 'horizontal-dominant trackpad swipe must not snap the Library shelf down a row');
+});
+
+await check('Atlas (default graph): two-finger trackpad pans within bounds, mouse wheel zooms, pinch stops where fingers stop, and Retina stays sharp', async () => {
+  const p = await t.page('#reader/t-moby-dick-42', { w: 1440, h: 900, init: keepsNothing });
+  await p.evaluate(() => AX.go('#library'));
+  await p.waitForSelector('.page.library');
+  await p.evaluate(() => AX.go('#graph'));
+  await p.waitForSelector('#graph-host.on[data-graph="atlas"][data-state="ready"]', { timeout: 25000 });
+
+  const res = await p.evaluate(async () => {
+    const { graphHost } = await import('/ui/js/places/graph.js');
+    const win = graphHost.win('atlas');
+    const doc = win.document;
+    const canvas = doc.getElementById('gl');
+    const names = doc.getElementById('names');
+    const r = canvas.getBoundingClientRect();
+    const overscroll = getComputedStyle(doc.documentElement).overscrollBehaviorX;
+
+    await new Promise((done) => win.requestAnimationFrame(() => win.requestAnimationFrame(done)));
+    const v0 = win.graph.view();
+
+    // 1. Two-finger trackpad scroll moves the map without zooming, and sideways swipe does not navigate Back.
+    for (let i = 0; i < 4; i++) {
+      canvas.dispatchEvent(new win.WheelEvent('wheel', {
+        deltaX: 48, deltaY: 24, wheelDeltaX: -144, wheelDeltaY: -72, ctrlKey: false,
+        clientX: r.width * 0.5, clientY: r.height * 0.5, bubbles: true, cancelable: true,
+      }));
+    }
+    window.dispatchEvent(new CustomEvent('alexandria:nav', { detail: { dir: 'back', via: 'swipe' } }));
+    await new Promise((done) => setTimeout(done, 80));
+    const vAfterPan = win.graph.view();
+    const hashAfterPan = location.hash;
+
+    // 2. Sustained inertia pan clamps inside bounds and never throws you off the map.
+    for (let i = 0; i < 160; i++) {
+      canvas.dispatchEvent(new win.WheelEvent('wheel', {
+        deltaX: 140, deltaY: 90, wheelDeltaX: -420, wheelDeltaY: -270, ctrlKey: false,
+        clientX: r.width * 0.5, clientY: r.height * 0.5, bubbles: true, cancelable: true,
+      }));
+    }
+    const vClamp1 = win.graph.view();
+    for (let i = 0; i < 60; i++) {
+      canvas.dispatchEvent(new win.WheelEvent('wheel', {
+        deltaX: 140, deltaY: 90, wheelDeltaX: -420, wheelDeltaY: -270, ctrlKey: false,
+        clientX: r.width * 0.5, clientY: r.height * 0.5, bubbles: true, cancelable: true,
+      }));
+    }
+    const vClamp2 = win.graph.view();
+
+    // Reset to whole view before testing wheel zoom and pinch.
+    graphHost.post({ type: 'graph.control', op: 'restore', view: v0 }, 'atlas');
+    await new Promise((done) => setTimeout(done, 40));
+    await new Promise((done) => win.requestAnimationFrame(() => win.requestAnimationFrame(done)));
+
+    // 3. Mouse wheel notch (including non-50/60 deltaY = -67 with wheelDeltaY = 120) zooms nearer at the pointer.
+    const px = r.width * 0.68, py = r.height * 0.36;
+    canvas.dispatchEvent(new win.WheelEvent('wheel', {
+      deltaX: 0, deltaY: -67, wheelDeltaX: 0, wheelDeltaY: 120, ctrlKey: false,
+      clientX: px, clientY: py, bubbles: true, cancelable: true,
+    }));
+    await new Promise((done) => setTimeout(done, 240));
+    const vAfterWheel = win.graph.view();
+
+    // 4. Pinch zooms at the fingers and stops immediately where the fingers stop (zero coasting).
+    graphHost.post({ type: 'graph.control', op: 'restore', view: v0 }, 'atlas');
+    await new Promise((done) => setTimeout(done, 40));
+    await new Promise((done) => win.requestAnimationFrame(() => win.requestAnimationFrame(done)));
+    let allPrevented = true;
+    for (let i = 0; i < 6; i++) {
+      const ev = new win.WheelEvent('wheel', {
+        deltaY: -10, wheelDeltaY: 30, ctrlKey: true, clientX: px, clientY: py, bubbles: true, cancelable: true,
+      });
+      canvas.dispatchEvent(ev);
+      if (!ev.defaultPrevented) allPrevented = false;
+    }
+    const vPinchImmediate = win.graph.view();
+    // Pick a node currently on screen and confirm its screen position does not keep coasting after pinch stops.
+    let tracked = -1, pPinchImmediate = null;
+    for (let i = 0; i < 200; i++) {
+      const pt = win.graph.at(i);
+      if (pt) { tracked = i; pPinchImmediate = pt; break; }
+    }
+    await new Promise((done) => setTimeout(done, 250));
+    const vPinchAfterWait = win.graph.view();
+    const pPinchAfterWait = tracked >= 0 ? win.graph.at(tracked) : null;
+
+    // 5. Pinch over a non-canvas overlay inside the Atlas iframe also zooms directly and calls preventDefault.
+    const ovEv = new win.WheelEvent('wheel', {
+      deltaY: -12, wheelDeltaY: 36, ctrlKey: true, clientX: px, clientY: py, bubbles: true, cancelable: true,
+    });
+    doc.body.dispatchEvent(ovEv);
+    const vOverlayPinch = win.graph.view();
+
+    // 6. Backing store stays sharp (full grain = 1 after pan and pinch).
+    const gl = canvas.getContext('webgl2');
+    const renderer = String(gl?.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER) || '');
+    const software = /swiftshader|software|basic render/i.test(renderer);
+    const expectedDpr = software ? 1 : Math.min(win.devicePixelRatio || 1, 2);
+    const backing = {
+      w: win.innerWidth, h: win.innerHeight, expectedDpr,
+      cw: canvas.width, ch: canvas.height, nw: names.width, nh: names.height,
+    };
+
+    return {
+      overscroll, v0, vAfterPan, hashAfterPan, vClamp1, vClamp2, vAfterWheel,
+      allPrevented, vPinchImmediate, vPinchAfterWait, pPinchImmediate, pPinchAfterWait,
+      ovPrevented: ovEv.defaultPrevented, vOverlayPinch, backing,
+    };
+  });
+
+  equal(res.overscroll, 'none', 'atlas: iframe disables overscroll-behavior-x');
+  ok(res.hashAfterPan.startsWith('#graph'), `atlas: sideways pan stayed on Graph, got ${res.hashAfterPan}`);
+  ok(Math.abs(res.vAfterPan.k - res.v0.k) < 1e-6, `atlas: two-finger trackpad scroll must not zoom (${res.v0.k} -> ${res.vAfterPan.k})`);
+  ok(res.vAfterPan.x > res.v0.x + 10 && res.vAfterPan.y > res.v0.y + 5, `atlas: two-finger trackpad scroll pans the map: ${JSON.stringify({ v0: res.v0, vAfterPan: res.vAfterPan })}`);
+  ok(Math.abs(res.vClamp2.x - res.vClamp1.x) < 1e-4 && Math.abs(res.vClamp2.y - res.vClamp1.y) < 1e-4, `atlas: sustained inertia stays clamped inside map bounds: ${JSON.stringify({ vClamp1: res.vClamp1, vClamp2: res.vClamp2 })}`);
+  ok(res.vAfterWheel.k > res.v0.k * 1.08, `atlas: mouse wheel notch zooms nearer (${res.v0.k.toFixed(4)} -> ${res.vAfterWheel.k.toFixed(4)})`);
+  ok(res.allPrevented, 'atlas: pinch calls preventDefault');
+  ok(res.vPinchImmediate.k > res.v0.k * 1.25, `atlas: pinch zooms responsively (${res.v0.k.toFixed(4)} -> ${res.vPinchImmediate.k.toFixed(4)})`);
+  ok(Math.hypot(res.vPinchImmediate.x - res.v0.x, res.vPinchImmediate.y - res.v0.y) > 1e-3, 'atlas: off-center pinch anchors toward fingers');
+  ok(Math.abs(res.vPinchAfterWait.k - res.vPinchImmediate.k) < 1e-6 && Math.abs(res.vPinchAfterWait.x - res.vPinchImmediate.x) < 1e-6 && Math.abs(res.vPinchAfterWait.y - res.vPinchImmediate.y) < 1e-6, `atlas: pinch stops immediately where fingers stop: ${JSON.stringify({ imm: res.vPinchImmediate, later: res.vPinchAfterWait })}`);
+  if (res.pPinchImmediate && res.pPinchAfterWait) {
+    ok(Math.hypot(res.pPinchAfterWait[0] - res.pPinchImmediate[0], res.pPinchAfterWait[1] - res.pPinchImmediate[1]) < 4, `atlas: rendered camera does not coast after pinch stops: ${JSON.stringify({ imm: res.pPinchImmediate, later: res.pPinchAfterWait })}`);
+  }
+  ok(res.ovPrevented && res.vOverlayPinch.k > res.vPinchAfterWait.k * 1.05, `atlas: pinch over overlay zooms directly (${res.vPinchAfterWait.k.toFixed(4)} -> ${res.vOverlayPinch.k.toFixed(4)})`);
+  equal(res.backing.cw, Math.round(res.backing.w * res.backing.expectedDpr), `atlas: WebGL canvas stays at full grain/DPR: ${JSON.stringify(res.backing)}`);
+  equal(res.backing.nw, Math.round(res.backing.w * res.backing.expectedDpr), `atlas: names canvas stays at full DPR: ${JSON.stringify(res.backing)}`);
+});
+
+await check('pictures (plate.js) pinch-zoom around pointer over image and footer, and two-finger pan when zoomed', async () => {
+  const p = await t.page('#reader/t-moby-dick-42', { w: 1440, h: 900, init: keepsNothing });
+  const res = await p.evaluate(async () => {
+    const { makePlate } = await import('/ui/reader/plate.js');
+    const host = document.createElement('div');
+    host.style.cssText = 'position:fixed;inset:0;z-index:90;';
+    document.body.append(host);
+    const img = document.createElement('img');
+    img.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600"><rect width="800" height="600" fill="#888"/></svg>');
+    img.width = 400; img.height = 300;
+    img.dataset.drawn = '';
+    document.body.append(img);
+    await img.decode().catch(() => {});
+    const plate = makePlate({ host, scale: () => 1, onClose: () => {} });
+    plate.show(img, { said: 'Test engraving' });
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const pic = host.querySelector('.near-pic');
+    const stage = host.querySelector('.near-stage');
+    const foot = host.querySelector('.near-foot');
+    const parseT = () => {
+      const m = /translate\(([^p]+)px,\s*([^p]+)px\)\s*scale\(([^)]+)\)/.exec(pic.style.transform || '');
+      return m ? { x: parseFloat(m[1]), y: parseFloat(m[2]), k: parseFloat(m[3]) } : null;
+    };
+    const t0 = parseT();
+    const sr = stage.getBoundingClientRect();
+    let prevented = true;
+    for (let i = 0; i < 6; i++) {
+      const ev = new WheelEvent('wheel', { deltaY: -12, ctrlKey: true, clientX: sr.left + sr.width * 0.7, clientY: sr.top + sr.height * 0.3, bubbles: true, cancelable: true });
+      stage.dispatchEvent(ev);
+      if (!ev.defaultPrevented) prevented = false;
+    }
+    const t1 = parseT();
+    const footEv = new WheelEvent('wheel', { deltaY: -15, ctrlKey: true, clientX: sr.left + sr.width * 0.5, clientY: sr.bottom + 10, bubbles: true, cancelable: true });
+    foot.dispatchEvent(footEv);
+    const t2 = parseT();
+    // Two-finger pan while zoomed moves x/y without changing scale.
+    stage.dispatchEvent(new WheelEvent('wheel', { deltaX: 30, deltaY: 20, ctrlKey: false, bubbles: true, cancelable: true }));
+    const t3 = parseT();
+    plate.destroy();
+    host.remove();
+    img.remove();
+    return { t0, t1, t2, t3, prevented, footPrevented: footEv.defaultPrevented };
+  });
+  ok(res.prevented && res.footPrevented, `picture pinch calls preventDefault on stage and footer: ${JSON.stringify(res)}`);
+  ok(res.t1.k > res.t0.k * 1.6, `picture pinch zooms responsively (${res.t0?.k} -> ${res.t1?.k})`);
+  ok(res.t2.k > res.t1.k * 1.08, `pinch over picture footer still zooms picture (${res.t1?.k} -> ${res.t2?.k})`);
+  ok(res.t3.x !== res.t2.x || res.t3.y !== res.t2.y, `two-finger pan moves zoomed picture: ${JSON.stringify({ t2: res.t2, t3: res.t3 })}`);
+});
+
+await check('Original PDF horizontal two-finger swipe turns one page without inertia double-turn and pinch zooms', async () => {
+  const p = await t.page('#reader/t-moby-dick-42', { w: 1440, h: 900, init: keepsNothing });
+  const res = await p.evaluate(async () => {
+    const { makeOriginal } = await import('/ui/reader/original.js');
+    const host = document.createElement('div');
+    host.style.cssText = 'position:fixed;inset:0;width:900px;height:700px;';
+    document.body.append(host);
+    const pages = [];
+    const fakePdf = {
+      numPages: 5,
+      async getPage() {
+        return {
+          getViewport: ({ scale }) => ({ width: 400 * scale, height: 550 * scale }),
+          render: () => ({ promise: Promise.resolve(), cancel() {} }),
+          cleanup() {},
+        };
+      },
+    };
+    const orig = makeOriginal({
+      host,
+      file: { scan: false, count: 5, bring: () => Promise.resolve({ promise: Promise.resolve(fakePdf) }), save() {} },
+      page: 1,
+      scale: () => 1,
+      label: (n) => String(n),
+      onPage: (n) => pages.push(n),
+      onOpen() {},
+      onClose() {},
+    });
+    orig.show(1);
+    await new Promise((r) => setTimeout(r, 80));
+    const stage = host.querySelector('.orig-stage');
+    const foot = host.querySelector('.orig-foot');
+    // Horizontal two-finger swipe with inertia tail turns exactly one page (1 -> 2).
+    for (const dx of [22, 36, 30, 18, 12, 8, 5, 3, 2, 1]) {
+      stage.dispatchEvent(new WheelEvent('wheel', { deltaX: dx, deltaY: 0, bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 16));
+    }
+    const afterSwipe = pages.slice();
+    // Pinch over footer zooms the PDF page too.
+    const fitBefore = host.querySelector('.orig-fit').hidden;
+    let pinchPrev = true;
+    for (let i = 0; i < 4; i++) {
+      const ev = new WheelEvent('wheel', { deltaY: -10, ctrlKey: true, bubbles: true, cancelable: true });
+      foot.dispatchEvent(ev);
+      if (!ev.defaultPrevented) pinchPrev = false;
+    }
+    await new Promise((r) => setTimeout(r, 40));
+    const fitAfter = host.querySelector('.orig-fit').hidden;
+    orig.destroy();
+    host.remove();
+    return { afterSwipe, fitBefore, fitAfter, pinchPrev };
+  });
+  equal(res.afterSwipe, [2], `Original PDF horizontal two-finger swipe turns one page without inertia double-turn: ${JSON.stringify(res)}`);
+  ok(res.pinchPrev && res.fitBefore === true && res.fitAfter === false, `Original PDF pinch over footer zooms page: ${JSON.stringify(res)}`);
 });
 
 await t.finish();

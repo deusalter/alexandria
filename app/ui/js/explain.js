@@ -12,7 +12,7 @@ import { store } from './store.js';
 import { askServer, newRun, stopRun } from './stream.js';
 import { fetchAgents, knownAgentList, usableAgents } from './yours.js';
 import { bring } from '../reader/margin.js';
-import { rangeOf } from '../reader/offsets.js';
+import { rangeOf, wordsIn } from '../reader/offsets.js';
 
 const WIDE_MARGIN = 220;
 let active = null; // current open Explain session
@@ -122,6 +122,9 @@ export const explainOpen = () => Boolean(active);
 
 /** The thread id of the currently open Explain card or leaf, if any. */
 export const explainActiveId = () => active?.id || null;
+
+/** Live passage selection of the currently open Explain card or leaf (for handing off to Ask with `A`). */
+export const explainPassageSel = () => active?.passage?.() || null;
 
 /** Closes the open Explain view (collapsing saved explanations to a quiet sign at the passage). */
 export function closeExplain({ silent = false } = {}) {
@@ -286,7 +289,7 @@ export function openExplain(opts = {}) {
   const viewTop = boxNow ? boxNow.top : 12;
   const viewBottom = boxNow ? boxNow.bottom : window.innerHeight - 12;
   const otherMarginEls = marginEl
-    ? [...marginEl.children].filter((el) => !el.hidden && (!saved?.id || el.dataset?.explain !== saved.id))
+    ? [...marginEl.children].filter((el) => !el.hidden && (!existingSaved?.id || el.dataset?.explain !== existingSaved.id))
     : [];
   const inViewMarginEls = spread
     ? otherMarginEls
@@ -296,7 +299,25 @@ export function openExplain(opts = {}) {
       });
   const marginCrowded = Boolean(marginEl && (marginEl.classList.contains('brim') || inViewMarginEls.length >= 3));
   const useLeaf = !P || !flow || marginW < minMargin || marginCrowded || (flow.type.turned && !spread);
-  const isNarrowMargin = () => !session.leaf && marginW < Math.round(260 * scale);
+  const isNarrowMargin = () => (session.leaf ? session.leaf.el.classList.contains('is-narrow') : marginW < Math.round(260 * scale));
+  const visibleReadingRectsOf = (page) => {
+    if (!page?.col) return [];
+    const c = page.col.getBoundingClientRect();
+    const l = Math.max(0, c.left), r = Math.min(window.innerWidth, c.right);
+    const t = Math.max(0, c.top), b = Math.min(window.innerHeight, c.bottom);
+    const out = [];
+    for (const el of page.col.querySelectorAll('[data-block], .text-head')) {
+      if (el.matches('.shut')) continue;
+      for (const rect of el.getClientRects()) {
+        if (rect.width > 4 && rect.height > 4 && rect.right > l + 1 && rect.left < r - 1 && rect.bottom > t + 1 && rect.top < b - 1) {
+          const rl = Math.max(l, rect.left), rr = Math.min(r, rect.right);
+          const rt = Math.max(t, rect.top), rb = Math.min(b, rect.bottom);
+          if (rr - rl > 4 && rb - rt > 4) out.push({ left: rl, right: rr, top: rt, bottom: rb, width: rr - rl, height: rb - rt });
+        }
+      }
+    }
+    return out;
+  };
 
   const session = {
     id: existingSaved?.id || null,
@@ -320,6 +341,21 @@ export function openExplain(opts = {}) {
     headEl: null,
     followInput: null,
     noAgent: false,
+    passage() {
+      if (session.wholePage) return null;
+      if (sel?.range && sel.range.startContainer?.isConnected && !sel.range.collapsed) {
+        return { ...sel, range: sel.range.cloneRange() };
+      }
+      const el = blockId && P?.blocks?.get?.(blockId)?.el;
+      if (!el?.isConnected) return null;
+      let range = null;
+      if (Number.isInteger(startOffset) && Number.isInteger(endOffset) && endOffset > startOffset && el._text) {
+        range = rangeOf(el, startOffset, Math.min(el._text.length, endOffset));
+      }
+      if ((!range || range.collapsed) && quote && el._text) range = wordsIn(el, quote);
+      if (!range || range.collapsed) return null;
+      return { parts: [{ block: blockId, el, start: startOffset, end: endOffset, quote }], range, quote };
+    },
   };
 
   if (existingSaved) {
@@ -967,6 +1003,10 @@ export function openExplain(opts = {}) {
       host,
       anchor: anchorFn,
       bounds: boundsFn,
+      preferMargin: Boolean(spread),
+      marginRects: spread ? () => visibleReadingRectsOf(P) : null,
+      preferFacing: Boolean(spread),
+      snapLines: true,
       label: 'Explanation',
       className: 'ex-leaf',
       agent: session.agent || undefined,
@@ -1110,6 +1150,7 @@ export function openExplain(opts = {}) {
     close,
     running,
     stop,
+    passage: session.passage,
     get id() { return session.id; },
   };
   active = handle;

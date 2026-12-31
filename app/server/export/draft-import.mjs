@@ -3977,7 +3977,8 @@ function chapterFileTitle(file) {
 
 function chapterFromFile(file, body, supplied) {
   const key = s => s.normalize('NFC').replace(/[-_\s]+/g, ' ').trim().toLowerCase();
-  const heading = /^(?:[ \t]*\n)* {0,3}(#{1,6})[ \t]+([^\n]+)(?:\n+|$)/.exec(body);
+  // Only a leading `#` (level-1) heading names the chapter itself; `##` subsections belong to the chapter text.
+  const heading = /^(?:[ \t]*\n)* {0,3}(#)(?!#)[ \t]+([^\n]+)(?:\n+|$)/.exec(body);
   const words = heading?.[2].replace(/[ \t]+#+[ \t]*$/, '').trim();
   const matches = words && (!supplied || key(words) === key(supplied));
   return {

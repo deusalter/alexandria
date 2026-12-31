@@ -13,7 +13,8 @@ import { go, hrefFor, redraw, replace } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { fold, holds, sameName, termsOf } from '../match.js';
-import { iso, longDate } from './dates.js';
+import { MONTHS, dayOf as calendarDay, iso, longDate } from './dates.js';
+import { daysNamed } from './day-names.js';
 import { allMarks, booksOf, finder, pieces } from './marks.js';
 import { announce, clearToast, nothing, nowhere, rekeyToast, toast } from '../pieces.js';
 import { arrow, openMenu } from '../menu.js';
@@ -1617,6 +1618,21 @@ export function column(P) {
     P.unfold?.(list);
     P.syncSelection();
   }
+  /** Names a daily note in Recent as a calendar day ("26 December", with year when another year); the file keeps its name. */
+  function recentName(n) {
+    const raw = n.title || stem(n.path);
+    const bare = n.path.replace(/\.(?:md|markdown|txt)$/i, '');
+    if (raw === stem(n.path) || daysNamed(raw).length === 1) {
+      const dates = daysNamed(bare);
+      if (dates.length === 1) {
+        const date = dates[0];
+        const d = calendarDay(date);
+        const year = date.slice(0, 4);
+        return `${d.getDate()} ${MONTHS[d.getMonth()]}${year !== iso().slice(0, 4) ? ' ' + year : ''}`;
+      }
+    }
+    return raw;
+  }
   /** The notes you wrote on last, in any folder (shown at top level). */
   async function recent(box, mine) {
     if (!box) return;
@@ -1638,11 +1654,14 @@ export function column(P) {
       } else {
         settle(box, [
           h('h3', null, 'Recent'),
-          ...notes.map(n => h('a', {
-            class: 'nc-note',
-            href: toNote(n.path),
-            title: n.folder ? `${n.title || stem(n.path)} — ${n.folder}` : (n.title || stem(n.path)),
-          }, n.title || stem(n.path))),
+          ...notes.map(n => {
+            const label = recentName(n);
+            return h('a', {
+              class: 'nc-note',
+              href: toNote(n.path),
+              title: n.folder ? `${label} — ${n.folder}` : label,
+            }, label);
+          }),
         ]);
       }
       if (beforeTop != null && vis?.isConnected) {
@@ -1710,10 +1729,12 @@ export function column(P) {
       );
     };
     const allNotes = isTag && !found.tagged && !localFound?.tagged ? [] : (found.notes || []);
+    const noteTotal = isTag && !found.tagged && !localFound?.tagged ? 0 : Math.max(allNotes.length, Number(found.total) || 0);
+    const seen = new Set();
     const noteNodes = [];
     if (!scoped && cur && localFound) {
       const localNotes = localFound.notes || [];
-      const seen = new Set(localNotes.map(n => n.path));
+      for (const n of localNotes) seen.add(n.path);
       const restNotes = allNotes.filter(n => !seen.has(n.path));
       if (localNotes.length) {
         noteNodes.push(h('h3', { class: 'nc-find-sec' }, `In ${cur.split('/').pop()}`));
@@ -1726,7 +1747,44 @@ export function column(P) {
     } else {
       noteNodes.push(...allNotes.map(hitEl));
     }
+    let loaded = allNotes.length, loadingMore = false;
+    let moreBtn = null;
+    if (loaded < noteTotal) {
+      moreBtn = h('button', {
+        type: 'button',
+        class: 'word nc-all nc-more-hits',
+        onclick: async () => {
+          if (loadingMore || mine !== turn) return;
+          loadingMore = true;
+          moreBtn.disabled = true;
+          try {
+            const next = await ask('/api/notes/list', scoped
+              ? { q, folder: searchFolder, recursive: true, limit: 60, offset: loaded }
+              : { q, limit: 60, offset: loaded });
+            if (mine !== turn || !moreBtn.isConnected) return;
+            const rawNext = next.notes || [];
+            loaded += rawNext.length;
+            const added = rawNext.filter(n => !seen.has(n.path)).map(hitEl);
+            if (added.length) moreBtn.before(...added);
+            const totalNow = Math.max(loaded, Number(next.total) || noteTotal);
+            const left = totalNow - loaded;
+            if (left > 0 && rawNext.length > 0) {
+              moreBtn.textContent = `${left} more`;
+              moreBtn.disabled = false;
+            } else {
+              moreBtn.remove();
+            }
+            if (added.length) added[0].focus({ preventScroll: true });
+          } catch {
+            if (moreBtn.isConnected) moreBtn.disabled = false;
+          } finally {
+            loadingMore = false;
+          }
+        },
+      }, `${noteTotal - loaded} more`);
+    }
     const rows = books.concat(noteNodes)
+      .concat(moreBtn ? [moreBtn] : [])
       .concat(days.map(m => h('a', { class: 'nc-hit', href: `${HOME}/${m.id}` }, h('span', { class: 'nc-t' }, longDate(m.date)), say((m.text || []).join('\n\n')))))
       .concat(last);
     const activeFolder = scoped ? searchFolder : (cur || searchFolder);
@@ -1761,7 +1819,7 @@ export function column(P) {
     list.replaceChildren(...(scopeBar ? [scopeBar] : []), ...(rows.length ? rows : [h('p', { class: 'nc-none' }, 'Nothing')]));
     clearTimeout(telling);
     const hitLinks = rows.filter(r => r.tagName === 'A');
-    const count = hitLinks.length - books.length - last.length + marks.length;
+    const count = Math.max(noteTotal, hitLinks.length - books.length - last.length - days.length) + days.length + marks.length;
     if (scopeKey !== told) telling = setTimeout(() => ((told = scopeKey), announce(count ? count + ' found' : 'Nothing found')), 450);
     const same = held && hitLinks.find(r => r.getAttribute('href') === held);
     if (same) same.focus({ preventScroll: !!stood });
@@ -1770,7 +1828,8 @@ export function column(P) {
   }
   let typeBuf = '', typeTimer = 0;
   P.stop.push(() => clearTimeout(typeTimer));
-  const focusableRows = () => [...P.col.querySelectorAll('.nc-crumb, .nc-here, a.nc-day, a.nc-book, .nc-recent a, .nc-tree a.nc-dir, .nc-tree a.nc-note, a.nc-hit')];
+  const rowText = el => (el.querySelector('span')?.textContent || el.textContent || '').trim();
+  const focusableRows = () => [...P.col.querySelectorAll('.nc-crumb, .nc-here, a.nc-day, a.nc-book, .nc-recent a, .nc-tree a.nc-dir, .nc-tree a.nc-note, a.nc-hit, button.nc-more-hits')];
   P.col.addEventListener('keydown', e => {
     if (e.target.classList?.contains('nc-name') || e.target.classList?.contains('nc-dest')) return;
     const inInput = /^(INPUT|TEXTAREA)$/.test(e.target?.tagName || '');
@@ -2090,8 +2149,53 @@ async function undoBatch(completed, { alreadyReverted = false } = {}) {
   const undone = [];
   let anyFollowed = false, failedErr = null;
   await enqueueOp(async () => {
-    for (let i = 0; i < completed.length; i++) {
-      const it = completed[completed.length - 1 - i];
+    const ordered = [...completed].reverse();
+    if (ordered.length > 1) {
+      const reqItems = ordered.map(it => ({
+        from: it.to,
+        to: it.from,
+        ...(it.undoId ? { undoId: it.undoId } : {}),
+      }));
+      for (const it of ordered) markMovingAway(it.to);
+      const posted = api('POST', '/api/notes/move-batch', { items: reqItems, updateLinks: true });
+      for (const it of ordered) {
+        const one = { over: false, from: it.to, to: it.from };
+        one.done = posted.then(
+          res => {
+            one.over = true;
+            const ok = (res?.moved || []).some(m => m.moved?.from === it.to && m.moved?.to === it.from);
+            return ok ? { from: it.to, to: it.from } : null;
+          },
+          () => ((one.over = true), null),
+        );
+        moves.push(one);
+      }
+      try {
+        const res = await posted;
+        await portraits;
+        const okSet = new Set((res.moved || []).map(m => `${m.moved.from}\0${m.moved.to}`));
+        if (res.followed) anyFollowed = true;
+        for (let i = 0; i < ordered.length; i++) {
+          const it = ordered[i], p = revPatches[i];
+          if (okSet.has(`${it.to}\0${it.from}`)) {
+            await applyMoveRecord({ from: it.to, to: it.from, isFolder: it.isFolder });
+            if (p) settleMovePatch(p);
+            markDirty([parent(it.to), parent(it.from)], { deep: it.isFolder });
+            undone.push({ from: it.to, to: it.from, isFolder: it.isFolder });
+          } else {
+            if (p) revertMoveItem(p);
+            const f = (res.failed || []).find(x => x.from === it.to);
+            failedErr = new Error(f?.error || 'Could not put back.');
+          }
+        }
+      } catch (e) {
+        for (const p of revPatches) if (p) revertMoveItem(p);
+        failedErr = e;
+      }
+      return;
+    }
+    for (let i = 0; i < ordered.length; i++) {
+      const it = ordered[i];
       const p = revPatches[i];
       markMovingAway(it.to);
       const posted = api('POST', '/api/notes/move', { from: it.to, to: it.from, updateLinks: true, ...(it.undoId ? { undoId: it.undoId } : {}) }),
@@ -2198,6 +2302,53 @@ async function moveMany(items, destFolder, { stay = true, openMoved = false } = 
   toast(initialMsg, 12000, { label: 'Step back', run: onStepBack });
 
   await enqueueOp(async () => {
+    if (plan.length > 1) {
+      const reqItems = plan.map(it => {
+        const name = it.path.split('/').pop();
+        return { from: it.path, to: (dest ? dest + '/' : '') + name };
+      });
+      for (const reqIt of reqItems) markMovingAway(reqIt.from);
+      const posted = api('POST', '/api/notes/move-batch', { items: reqItems, updateLinks: true });
+      for (const reqIt of reqItems) {
+        const one = { over: false, from: reqIt.from, to: reqIt.to };
+        one.done = posted.then(
+          res => {
+            one.over = true;
+            const ok = (res?.moved || []).some(m => m.moved?.from === reqIt.from && m.moved?.to === reqIt.to);
+            return ok ? { from: reqIt.from, to: reqIt.to } : null;
+          },
+          () => ((one.over = true), null),
+        );
+        moves.push(one);
+      }
+      try {
+        const res = await posted;
+        await portraits;
+        const byFrom = new Map((res.moved || []).map(m => [m.moved.from, m]));
+        if (res.followed) anyFollowed = true;
+        for (let i = 0; i < plan.length; i++) {
+          const it = plan[i], p = patches[i], reqIt = reqItems[i];
+          const done = byFrom.get(reqIt.from);
+          if (done) {
+            await applyMoveRecord({ from: done.moved.from, to: done.moved.to, isFolder: it.isFolder });
+            settleMovePatch(p);
+            markDirty([parent(it.path), dest], { deep: it.isFolder });
+            completed.push({ from: done.moved.from, to: done.moved.to, isFolder: it.isFolder, undoId: done.undoId || null });
+            for (const f of done.updatedFiles || []) updatedNotePaths.add(f.path);
+            for (const f of done.updatedBeyond || []) updatedBeyondPaths.add(f.path);
+            if (done.followed) anyFollowed = true;
+          } else {
+            revertMoveItem(p);
+            const f = (res.failed || []).find(x => x.from === reqIt.from);
+            failedErr = new Error(f?.error || 'Could not move.');
+          }
+        }
+      } catch (e) {
+        for (const p of patches) revertMoveItem(p);
+        failedErr = e;
+      }
+      return;
+    }
     for (let i = 0; i < plan.length; i++) {
       const it = plan[i], p = patches[i];
       const name = it.path.split('/').pop(),
