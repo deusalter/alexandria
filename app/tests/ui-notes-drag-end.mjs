@@ -1,7 +1,5 @@
-// UI test: When a dragged note row is removed from the DOM mid-drag (for instance because
-// hovering a folder opened it), releasing on the page (idle pointer/mouse move with no button),
-// pressing Escape, or losing window focus still ends the drag cleanly so the floating bar closes
-// and the bar's list redraws without leaving Notes.
+// UI test: Notes left bar drag-end cleanup, hover stability (no re-wrap when "…" appears),
+// and cut-only name slip placed beside the list (never over a row or its neighbours).
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -12,6 +10,12 @@ const srv = await startRealServer();
 const notesDir = path.join(srv.archiveDir, 'memory', 'notes');
 await fs.mkdir(path.join(notesDir, 'Harbour'), { recursive: true });
 await fs.writeFile(path.join(notesDir, 'Loose.md'), 'A loose note at top level.\n', 'utf8');
+await fs.writeFile(path.join(notesDir, 'Tide log of foggy bays.md'), 'Threshold-length note.\n', 'utf8');
+await fs.writeFile(
+  path.join(notesDir, 'A Very Long Note Title That Will Definitely Exceed Two Lines Inside The Narrow Left Rail Column And Get Clamped With An Ellipsis.md'),
+  'Long clamped note.\n',
+  'utf8',
+);
 await fs.writeFile(path.join(notesDir, 'Harbour', 'Tide.md'), 'Inside Harbour.\n', 'utf8');
 await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
 
@@ -25,10 +29,14 @@ async function glide(page, [x0, y0], [x1, y1], { steps = 10, stepMs = 12 } = {})
   }
 }
 
-async function openPeekedNotes(page) {
-  await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#human-memory/n/Loose.md`, {
-    waitUntil: 'domcontentloaded',
-  });
+async function openPeekedNotes(page, { reload = false } = {}) {
+  const url = `${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#human-memory/n/Loose.md`;
+  if (reload) {
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#library`, {
+      waitUntil: 'domcontentloaded',
+    });
+  }
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
   await page.locator('.sheet .md-block').first().waitFor({ state: 'visible', timeout: 10000 });
 
   // Fold the left bar if not already folded, move away, then glide to the left edge so it peeks as a floating bar.
@@ -41,6 +49,11 @@ async function openPeekedNotes(page) {
   await page.waitForFunction(() => document.documentElement.dataset.railPeek !== 'true', null, { timeout: 5000 });
   await glide(page, [140, 240], [2, 240]);
   await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 5000 });
+  // If we were inside Harbour from an earlier drag, click Notes in the way back to return to root.
+  const crumb = page.locator('#rail-here .nc-crumb').first();
+  if (await crumb.isVisible().catch(() => false)) {
+    await crumb.click();
+  }
   await page.locator('#rail-here .nc-tree a.nc-note', { hasText: 'Loose' }).waitFor({ state: 'visible', timeout: 5000 });
 }
 
@@ -66,6 +79,10 @@ async function startDragAndOpenFolder(page) {
     Boolean(document.querySelector('#rail-here .nt-col.is-dragging-tree')),
   );
   assert.equal(draggingDuring, true, 'drag state should be active after hovering into Harbour');
+}
+
+function rectsOverlap(a, b) {
+  return !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
 }
 
 try {
@@ -109,7 +126,7 @@ try {
     await ctx.close();
   });
 
-  await runner.check('Escape and window blur both end a drag whose source row was removed from the DOM', async () => {
+  await runner.check('Escape, window blur, and document drop all end a drag whose source row was removed from the DOM', async () => {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
     await authenticateContext(ctx, srv);
     const page = await ctx.newPage();
@@ -152,6 +169,100 @@ try {
     );
 
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
+    await ctx.close();
+  });
+
+  await runner.check('hovering a row never re-wraps its name when the row menu sign appears', async () => {
+    for (const [theme, light] of [['proof', 'night'], ['mordant', 'day'], ['glossa', 'day']]) {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+      await authenticateContext(ctx, srv);
+      const page = await ctx.newPage();
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}&light=${light}#human-memory/n/Loose.md`, {
+        waitUntil: 'domcontentloaded',
+      });
+      await page.locator('#rail-here .nc-tree a.nc-note').first().waitFor({ state: 'visible', timeout: 10000 });
+
+      const rows = page.locator('#rail-here .nc-tree :is(a.nc-note, a.nc-dir)');
+      const count = await rows.count();
+      assert.ok(count >= 3, `${theme}: expected rows in tree`);
+
+      for (let i = 0; i < count; i++) {
+        const row = rows.nth(i);
+        // Move pointer away first so row is at rest.
+        await page.mouse.move(700, 400);
+        const before = await row.evaluate(el => {
+          const span = el.querySelector('.nc-note-t, .nc-dir-t');
+          const r = el.getBoundingClientRect();
+          const sr = span ? span.getBoundingClientRect() : r;
+          return { h: r.height, sh: sr.height, sw: sr.width };
+        });
+        await row.hover();
+        const after = await row.evaluate(el => {
+          const span = el.querySelector('.nc-note-t, .nc-dir-t');
+          const r = el.getBoundingClientRect();
+          const sr = span ? span.getBoundingClientRect() : r;
+          return { h: r.height, sh: sr.height, sw: sr.width };
+        });
+        assert.ok(
+          Math.abs(after.h - before.h) < 0.5 && Math.abs(after.sh - before.sh) < 0.5 && Math.abs(after.sw - before.sw) < 0.5,
+          `${theme} row #${i} reflowed on hover: before=${JSON.stringify(before)} after=${JSON.stringify(after)}`,
+        );
+      }
+      await ctx.close();
+    }
+  });
+
+  await runner.check('name slip opens only when a row is cut, and stands beside the list without overlapping any row', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#human-memory/n/Loose.md`, {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.locator('#rail-here .nc-tree a.nc-note').first().waitFor({ state: 'visible', timeout: 10000 });
+
+    // Uncut note ("Loose") and uncut folder ("Harbour"): no slip after RAIL_WAIT + margin.
+    for (const loc of [
+      page.locator('#rail-here .nc-tree a.nc-note', { hasText: 'Loose' }),
+      page.locator('#rail-here .nc-tree a.nc-dir', { hasText: 'Harbour' }),
+    ]) {
+      await loc.hover();
+      await page.waitForTimeout(900);
+      const open = await page.evaluate(() => Boolean(document.querySelector('.name-said:popover-open')));
+      assert.equal(open, false, 'uncut row must not open a name slip');
+    }
+
+    // Enter Harbour -> uncut crumb ("Notes") and uncut folder title ("Harbour") must not open a slip either.
+    await page.locator('#rail-here .nc-tree a.nc-dir', { hasText: 'Harbour' }).click();
+    await page.locator('#rail-here .nc-here', { hasText: 'Harbour' }).waitFor({ state: 'visible', timeout: 5000 });
+    for (const loc of [
+      page.locator('#rail-here .nc-crumb').first(),
+      page.locator('#rail-here .nc-here'),
+    ]) {
+      await loc.hover();
+      await page.waitForTimeout(900);
+      const open = await page.evaluate(() => Boolean(document.querySelector('.name-said:popover-open')));
+      assert.equal(open, false, 'uncut way-back crumb or folder heading must not open a name slip');
+    }
+
+    // Return to root and hover the genuinely cut 3+-line note -> slip opens beside #head, never overlapping any row.
+    await page.locator('#rail-here .nc-crumb').first().click();
+    const longRow = page.locator('#rail-here .nc-tree a.nc-note', { hasText: 'A Very Long Note Title' });
+    await longRow.waitFor({ state: 'visible', timeout: 5000 });
+    await longRow.hover();
+    await page.waitForFunction(() => Boolean(document.querySelector('.name-said:popover-open')), null, { timeout: 3000 });
+
+    const geom = await page.evaluate(() => {
+      const pop = document.querySelector('.name-said:popover-open').getBoundingClientRect().toJSON();
+      const head = document.getElementById('head').getBoundingClientRect().toJSON();
+      const rows = [...document.querySelectorAll('#rail-here .nc-tree a')].map(el => el.getBoundingClientRect().toJSON());
+      return { pop, head, rows };
+    });
+    assert.ok(geom.pop.left >= geom.head.right, `slip must sit beside #head: pop.left=${geom.pop.left} head.right=${geom.head.right}`);
+    for (const r of geom.rows) {
+      assert.equal(rectsOverlap(geom.pop, r), false, `slip must not overlap any list row: pop=${JSON.stringify(geom.pop)} row=${JSON.stringify(r)}`);
+    }
+
     await ctx.close();
   });
 } finally {
