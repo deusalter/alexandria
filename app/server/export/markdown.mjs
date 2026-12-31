@@ -1,3 +1,5 @@
+import { getWorkById } from '../archive.mjs';
+import { chapterNameAt } from '../book-headings.mjs';
 import { displayBook, displayChapter } from '../book-title.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -575,6 +577,7 @@ async function resolvePassageSource(archiveDir, params) {
     if (source.textId || source.blockId) {
       const targetTextId = source.textId || (source.blockId && source.blockId.includes(':') ? source.blockId.split(':')[0] : null);
       if (targetTextId) {
+        const indexedWork = await getWorkById(archiveDir, workId).catch(() => null);
         const textDir = safeResolve(bookDir, 'text');
         const files = await fs.readdir(textDir).catch(() => []);
         for (const f of files) {
@@ -583,31 +586,40 @@ async function resolvePassageSource(archiveDir, params) {
           if (saved && saved.id === targetTextId) {
             const ch = displayChapter(saved, raw);
             source.textId = ch.id;
-            if (!source.chapterLabel && ch.label) source.chapterLabel = String(ch.label).trim();
-            if (!source.chapter) source.chapter = ch.title || ch.label || '';
-            if (source.blockId && Array.isArray(ch.blocks)) {
-              const block = ch.blocks.find((b) => b && (b.id === source.blockId || String(b.n) === String(source.blockId)));
-              if (block) {
-                if (!source.quote) {
-                  if (typeof block.text === 'string') {
-                    source.quote = block.text;
-                  } else if (Array.isArray(block.lines)) {
-                    source.quote = block.lines
-                      .map((l) => (typeof l === 'string' ? l : String(l?.text || '')))
-                      .join('\n');
-                  }
+            const blockIdx = source.blockId && Array.isArray(ch.blocks)
+              ? ch.blocks.findIndex((b) => b && (b.id === source.blockId || String(b.n) === String(source.blockId)))
+              : -1;
+            const block = blockIdx >= 0 ? ch.blocks[blockIdx] : null;
+            const resolvedChap = indexedWork?.foundHeadings?.length
+              ? chapterNameAt(indexedWork, { textId: ch.id, block: block?.id || source.blockId, blockIndex: blockIdx >= 0 ? blockIdx : undefined }, ch)
+              : '';
+            if (resolvedChap) {
+              if (!source.chapter) source.chapter = resolvedChap;
+              source.chapterLabel = '';
+            } else {
+              if (!source.chapterLabel && ch.label) source.chapterLabel = String(ch.label).trim();
+              if (!source.chapter) source.chapter = ch.title || ch.label || '';
+            }
+            if (block) {
+              if (!source.quote) {
+                if (typeof block.text === 'string') {
+                  source.quote = block.text;
+                } else if (Array.isArray(block.lines)) {
+                  source.quote = block.lines
+                    .map((l) => (typeof l === 'string' ? l : String(l?.text || '')))
+                    .join('\n');
                 }
-                if (!source.locator) {
-                  const startOffset = typeof params.start === 'number' && Number.isFinite(params.start) ? params.start : 0;
-                  const pb = Array.isArray(block.pageBreaks)
-                    ? block.pageBreaks.findLast((x) => x && x.offset <= startOffset)
-                    : null;
-                  const printedPage = pb?.pageLabel || (pb?.page ? String(pb.page) : '') || block.pageLabel || (block.page ? String(block.page) : '');
-                  if (printedPage) {
-                    source.locator = `p. ${printedPage}`;
-                  } else if (block.n != null) {
-                    source.locator = `\u00B6${block.n}`;
-                  }
+              }
+              if (!source.locator) {
+                const startOffset = typeof params.start === 'number' && Number.isFinite(params.start) ? params.start : 0;
+                const pb = Array.isArray(block.pageBreaks)
+                  ? block.pageBreaks.findLast((x) => x && x.offset <= startOffset)
+                  : null;
+                const printedPage = pb?.pageLabel || (pb?.page ? String(pb.page) : '') || block.pageLabel || (block.page ? String(block.page) : '');
+                if (printedPage) {
+                  source.locator = `p. ${printedPage}`;
+                } else if (block.n != null) {
+                  source.locator = `\u00B6${block.n}`;
                 }
               }
             }

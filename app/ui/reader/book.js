@@ -1,5 +1,5 @@
 import { pageRange } from '../js/page-range.js';
-import { headingAt, headingIndexAt, headingsOf } from '../js/found-headings.js';
+import { displayHeadingTitle, headingAt, headingIndexAt, headingsOf } from '../js/found-headings.js';
 // A book as the Reader needs it: its chapters in order, their text, what you marked, and finding words in it.
 import { figureWords, ranges, span } from './annotation-ranges.js';
 import { HYPHEN, SIGN, SIGNS, dotted, fold, inHebrew, mayPart } from '../js/match.js';
@@ -86,7 +86,7 @@ export function openBook(ctx, id) {
     if (headings.length) {
       return headings
         .filter((hd) => !re || String(hd.title || '').search(re) >= 0)
-        .map((hd) => ({ id: hd.textId, textId: hd.textId, block: hd.blockId, blockId: hd.blockId, frac: hd.frac, title: hd.title, foundHeading: true }));
+        .map((hd) => ({ id: hd.textId, textId: hd.textId, block: hd.blockId, blockId: hd.blockId, frac: hd.frac, title: displayHeadingTitle(hd.title), foundHeading: true }));
     }
     return chapters.filter((c) => !re || names.get(c.id).search(re) >= 0);
   };

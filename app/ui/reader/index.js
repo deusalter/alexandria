@@ -8,7 +8,7 @@ import { endsWith } from '../js/how-far.js';
 import { headOf, rangeOf } from './offsets.js';
 import { openBook, nameOf, pattern } from './book.js';
 import { emit } from '../js/bus.js';
-import { headingWithPage } from '../js/found-headings.js';
+import { chapterNameAt, displayHeadingTitle, headingWithPage } from '../js/found-headings.js';
 import { UNSPACED } from '../js/match.js';
 import { bring } from './margin.js';
 import { makeNotes } from './notes.js';
@@ -167,7 +167,7 @@ export function mount(host, route, ctx) {
       if (book.headings?.length) {
         const curAt = P === flow.active ? (flow.place() || at) : null;
         const hd = curAt ? book.headingAt(curAt) : null;
-        if (hd && !(curAt.block === hd.blockId && sheetIdx === 0)) chName = printed(hd.title, book.lang);
+        if (hd && !(curAt.block === hd.blockId && sheetIdx === 0)) chName = printed(displayHeadingTitle(hd.title), book.lang);
       } else {
         chName = sheetIdx === 0 || c?.range ? '' : printed(c?.title || c?.label || '', book.lang);
       }
@@ -348,7 +348,7 @@ export function mount(host, route, ctx) {
         ? `${formatPage(pos.leftInChapter)} left in this chapter`
         : '');
     const name = book.headings?.length
-      ? (sec ? sec.heading.title : '')
+      ? (sec ? displayHeadingTitle(sec.heading.title) : (!c.range && !top ? c.title || c.label : ''))
       : (top || c.range ? '' : c.title || c.label);
     const from = trail.at(-1), fromCh = from && book.chapter(from.textId);
     let fromLabel = '';
@@ -356,7 +356,7 @@ export function mount(host, route, ctx) {
       const fromHd = book.headingAt(from);
       if (fromHd) {
         const fromPg = !scan ? (bookPages.placeLabel(from, usingPrintPages()) || (from.bookPage ? formatPage(from.bookPage) : '')) : '';
-        fromLabel = headingWithPage(printed(fromHd.title, book.lang), fromPg);
+        fromLabel = headingWithPage(printed(displayHeadingTitle(fromHd.title), book.lang), fromPg);
       }
     } else if (fromCh && !fromCh.range) {
       const rawLabel = fromCh.label || fromCh.title || '';
@@ -495,12 +495,8 @@ export function mount(host, route, ctx) {
   const wordsAt = (x) => scan ? null : book.share(x / root.clientWidth, 4 / root.clientWidth); let over = null;
   function tellLine() {
     if (over == null || dead) return; const p = wordsAt(over), c = p ? book.chapter(p.textId) : chapterAt(over), words = p?.quote ? h('span', { class: 'thread-words', dir: 'auto' }, printed(p.quote, book.lang)) : '';
-    let chapLabel = nameOf(c);
-    if (book.headings?.length) {
-      const f = over / Math.max(1, root.clientWidth);
-      const hd = (p && book.headingAt(p)) || book.headings.findLast((x) => (x.bookFrac ?? 0) <= f + 1e-4) || book.headings[0];
-      if (hd) chapLabel = hd.title;
-    }
+    const f = over / Math.max(1, root.clientWidth);
+    const chapLabel = chapterNameAt(book.work, p ? { ...p, bookFrac: f } : { bookFrac: f }, nameOf(c));
     label.replaceChildren(h('span', { class: 'thread-name', dir: 'auto' }, printed(chapLabel, book.lang)), words); label.hidden = false; root.classList.toggle('telling', !!words);
     // They end with a whole word.
     if (words) for (let t = words.textContent, room; (room = words.clientWidth / words.scrollWidth) < 1 && / \S/.test(t);) { t = t.slice(0, Math.max(1, Math.floor(t.length * room))).replace(/\s+\S*$/, ''); words.textContent = t + '\u00a0…'; }
@@ -675,7 +671,7 @@ export function mount(host, route, ctx) {
         const approxFrac = loc.localPages > 1 ? Math.max(0, Math.min(1, (loc.localPage - 1) / loc.localPages)) : 0;
         const inText = book.headings.filter((h) => h.textId === loc.textId);
         const hitHd = inText.findLast((h) => h.frac <= approxFrac + 0.02) || book.headings.findLast((h) => book.chapters.findIndex((c) => c.id === h.textId) < book.chapters.findIndex((c) => c.id === loc.textId));
-        if (hitHd) label = hitHd.title;
+        if (hitHd) label = displayHeadingTitle(hitHd.title);
       }
       return { textId: loc.textId, localPage: loc.localPage, localPages: loc.localPages, goto: true, page: loc.page, pageLabel: formatPage(loc.page), quote: `Page ${formatPage(loc.page)}` + (label ? ` · ${label}` : '') };
     },
@@ -1271,7 +1267,7 @@ export function mount(host, route, ctx) {
         const pos = bookPages.position(flow.active);
         const nowHd = book.headings?.length ? book.headingIndexAt(p) : -1;
         const chName = book.headings?.length
-          ? (nowHd !== wasHd && nowHd >= 0 ? book.headings[nowHd].title : '')
+          ? (nowHd !== wasHd && nowHd >= 0 ? displayHeadingTitle(book.headings[nowHd].title) : '')
           : (p.textId !== was && nameOf(book.chapter(p.textId)));
         ctx.announce?.([chName, scan ? `${Math.round(p.book * 100)}% of the book` : usingPrintPages() ? `Page ${bookPages.printLabelAt(flow.active, p.block, p.at || 0)}` : `Page ${formatPage(pos.page)} of ${formatPage(pos.total)}${pos.certain ? '' : ', estimated'}`].filter(Boolean).join('. '));
       }

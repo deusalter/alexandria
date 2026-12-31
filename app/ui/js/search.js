@@ -4,7 +4,7 @@ import { dec } from './address.js';
 import { SOURCES } from './adding.js';
 import { latestSavedAnswer, showLastAnswer, showQuestion } from './ask.js';
 import { A, AGENTS, agentName, api, date, hasWords, isChapter, openBook } from './archive.js';
-import { estimatePageAt, headingAt, headingsOf, loadBookPageModel } from './found-headings.js';
+import { chapterNameAt, estimatePageAt, headingAt, headingsOf, loadBookPageModel } from './found-headings.js';
 import { emit, on } from './bus.js';
 import { commands, keyed, keyLabel } from './commands.js';
 import { h, picture, twin } from './dom.js';
@@ -104,11 +104,13 @@ function gather() {
   // What you marked in any book, the newest first: your note in the margin if there is one, then the words.
   for (const a of [...A.annotations].reverse()) {
     const w = A.get(a.workId), t = a.textId ? A.get(a.textId) : null, book = w && (w.short || w.title), note = paras(a.note);
-    const foundHd = w && a.textId && headingsOf(w).length ? headingAt(w, { textId: a.textId, block: a.target }) : null;
+    const place = a.textId ? { textId: a.textId, block: a.target } : null;
+    const foundHd = w && place && headingsOf(w).length ? headingAt(w, place) : null;
     const foundPg = foundHd ? estimatePageAt(w, foundHd) : '';
-    const chapter = foundHd ? joined([foundHd.title, foundPg && `p.\u00a0${foundPg}`]) : (t && (t.title || t.label));
+    const chapName = chapterNameAt(w, place, t);
+    const chapter = foundHd ? joined([chapName, foundPg && `p.\u00a0${foundPg}`]) : chapName;
     const pg = foundHd ? '' : repeatedChapterPage(w, a.textId, chapter);
-    add({ group: 'marked', name: '', under: joined([book, chapter !== (w && w.title) && chapter, pg]), hash: a.textId ? `#reader/${a.textId}?at=${a.id}` : '#library/' + a.workId, work: w, kept: a, block: a.target, chapter: t ? { id: a.textId, title: (foundHd?.title || chapter || book) } : null, text: [...note, ...paras(a.quote)], yours: note.length });
+    add({ group: 'marked', name: '', under: joined([book, chapter !== (w && w.title) && chapter, pg]), hash: a.textId ? `#reader/${a.textId}?at=${a.id}` : '#library/' + a.workId, work: w, kept: a, block: a.target, chapter: a.textId ? { id: a.textId, title: (chapName || book) } : null, text: [...note, ...paras(a.quote)], yours: note.length });
   }
   for (const m of A.memories) add({ group: 'notes', name: calledOf(m), also: !calledOf(m) && (m.date?.length > 10 || m.title !== longDate(m.date || iso())) && m.title, under: date(m.date), day: m.date && foldAll(longDate(m.date) + ' \n ' + m.date.slice(0, 10)), date: m.date, hash: '#human-memory/' + m.id, you: true, text: paras(m.text).map(asRead) });
   for (const s of A.summons) {
@@ -117,9 +119,13 @@ function gather() {
     const t = textId ? A.get(textId) : null;
     const w = t ? A.get(t.workId) : (s.anchor?.workId ? A.get(s.anchor.workId) : null);
     const book = w && (w.short || w.title);
-    const chapter = t && (t.title || t.label);
-    const pg = repeatedChapterPage(w, textId, chapter);
     const atBlock = s.anchor?.block || (/^t-.+:/.test(ref) ? ref : null);
+    const place = textId ? { textId, block: atBlock } : null;
+    const foundHd = w && place && headingsOf(w).length ? headingAt(w, place) : null;
+    const foundPg = foundHd ? estimatePageAt(w, foundHd) : '';
+    const chapName = chapterNameAt(w, place, t);
+    const chapter = foundHd ? joined([chapName, foundPg && `p.\u00a0${foundPg}`]) : chapName;
+    const pg = foundHd ? '' : repeatedChapterPage(w, textId, chapter);
     const followTexts = Array.isArray(s.followups) ? s.followups.map(f => (typeof f === 'string' ? f : f?.text)).filter(Boolean) : [];
     add({
       group: 'agents',
@@ -632,7 +638,12 @@ const noteIt = () => {
   wasIn(at);
   // Which book and chapter it is is kept beside the address: naming it later must not bring its words into the page.
   // An address may name a book, not a chapter of it: the Reader moves on to the chapter, and that is what is asked for.
-  if (r.surface === 'reader' && isChapter(r.arg)) A.loadText(r.arg, { prefetch: false }).then(t => store.set('lately.book', { at, work: t.workId || t.id, title: t.title || t.label || '' }), () => {});
+  if (r.surface === 'reader' && isChapter(r.arg)) A.loadText(r.arg, { prefetch: false }).then(t => {
+    const w = A.get(t.workId);
+    const saved = w && store.get('place.' + w.id, null);
+    const title = chapterNameAt(w, saved?.textId === t.id ? saved : { textId: t.id }, t);
+    store.set('lately.book', { at, work: t.workId || t.id, title });
+  }, () => {});
 };
 on('route', noteIt); on('address', noteIt); on('picked:touched', noteIt); // a Reader and a draft run on into the next chapter
 /** What stands at an address, by its own name: a book, a chapter of yours, a note. Null for any other place. */
@@ -644,7 +655,10 @@ function thingAt(hash) {
     const id = arg || lastText('reader'), t = A.get(id), kept = store.get('lately.book', null), was = !t && kept?.at === '#reader/' + id ? kept : null;
     const w = t ? A.get(t.workId) || t : was && A.get(was.work);
     if (!w) return null;
-    const book = w.short || w.title, part = id !== w.id, chapter = part && (t ? t.title || t.label : was.title);
+    const book = w.short || w.title, part = id !== w.id;
+    const saved = store.get('place.' + w.id, null);
+    const place = (saved?.textId === id || (!part && saved?.textId)) ? saved : (part ? { textId: id } : null);
+    const chapter = part ? chapterNameAt(w, place, t || (was ? was.title : null)) : '';
     return { is: w.id, name: book, under: chapter && chapter !== w.title && chapter !== book ? chapter : '', hash: '#reader/' + id, work: w, chapter: part ? { id, title: chapter || book } : null, text: [] };
   }
   if (surface === 'studio') {
@@ -1070,8 +1084,10 @@ function sample(p) {
     if (first) return h('p', { class: 'fi-text' }, passageText(first.text, first));
   }
   if (!block?.text && !p.line) return null;
+  const w = (t?.workId ? A.get(t.workId) : null) || p.work || null;
+  const chName = chapterNameAt(w, { textId: p.chapter.id, block: p.block }, t);
   return h('button', { type: 'button', class: 'fi-sample', onclick: () => open(p) },
-    h('span', { class: 'fi-over' }, p.saved ? joined(['Where you stopped', t.title]) : p.chapter.title),
+    h('span', { class: 'fi-over' }, p.saved ? joined(['Where you stopped', chName]) : p.chapter.title),
     h('span', { class: 'fi-text' }, passageText(block?.text || p.line, block)));
 }
 /** Draws the next rows, as far as they are wanted. */
