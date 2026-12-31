@@ -171,6 +171,13 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
       lit([{ el: it, w, b }], look, w.id);
     };
     requestAnimationFrame(() => { if (el.isConnected) paintCover(); });
+    const hostRef = new WeakRef(el);
+    const lightWatch = new MutationObserver(() => {
+      const host = hostRef.deref();
+      if (!host || !host.isConnected) { lightWatch.disconnect(); return; }
+      paintCover();
+    });
+    lightWatch.observe(document.documentElement, { attributeFilter: ['data-light'] });
     return;
   }
   el.classList.add('stand', 'even'); el.classList.toggle('cells', !!inside);

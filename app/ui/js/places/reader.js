@@ -192,7 +192,22 @@ const context = (shell, { trial = false } = {}) => ({
   explainKey,
   closeExplain,
   selectionActions: (info) => [readerCopyCitationAction({ api, store, A }), evidence.action(info)],
-  opened(P) { if (now) { now.page = P; now.here?.(); if (!trial) tellBookOpen(now.reader?.work || null); if (now.kept?.id !== P.id) { now.kept?.letGo(); now.kept = { id: P.id, letGo: keepChapter(P.id) }; } } P.lay = () => P.flow.settle(P); },
+  opened(P) {
+    if (now) {
+      now.page = P;
+      if (!trial) tellBookOpen(now.reader?.work || null);
+      if (now.kept?.id !== P.id) { now.kept?.letGo(); now.kept = { id: P.id, letGo: keepChapter(P.id) }; }
+      if (now.here) {
+        const done = now.here; now.here = null;
+        const it = now;
+        const settle = it.reader?.ready
+          ? it.reader.ready.then(() => it.reader?.paceReady?.()).catch(() => {})
+          : Promise.resolve();
+        Promise.race([settle, new Promise(r => setTimeout(r, 150))]).then(done);
+      }
+    }
+    P.lay = () => P.flow.settle(P);
+  },
   replace: (address, more) => { if (trial || state.route.surface !== 'reader') return; shell.replace(address, more); if (now) now.arg = state.route.arg; },
   push: (address, more) => { if (trial || state.route.surface !== 'reader') return; shell.push(address, more); if (now) now.arg = state.route.arg; },
   back: () => shell.back(),

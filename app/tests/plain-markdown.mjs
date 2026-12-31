@@ -61,6 +61,37 @@ check('stripTruncatedMarks strips lone cut delimiters without harming __init__ o
   assert.equal(stripTruncatedMarks('Compute 2 * 3 * 4 now'), 'Compute 2 * 3 * 4 now');
 });
 
+check('Handles nested emphasis cleanly and leaves Python splats and compact math untouched', () => {
+  assert.equal(plainMarkdown('*a **b** c*'), 'a b c');
+  assert.equal(plainMarkdown('**a *b* c**'), 'a b c');
+  assert.equal(plainMarkdown('***a***'), 'a');
+  assert.equal(plainMarkdown('***a** b*'), 'a b');
+  assert.equal(plainMarkdown('*a **b***'), 'a b');
+  assert.equal(plainMarkdown('fn(*args, **kwargs)'), 'fn(*args, **kwargs)');
+  assert.equal(plainMarkdown('def f(*args, **kwargs): return *items'), 'def f(*args, **kwargs): return *items');
+  assert.equal(plainMarkdown('5*3*2'), '5*3*2');
+  assert.equal(plainMarkdown('2**10 and 3**4'), '2**10 and 3**4');
+  assert.equal(plainMarkdown('a==b or c==d'), 'a==b or c==d');
+  assert.equal(plainMarkdown('word <!-- remember --> after', { keepComments: true }), 'word <!-- remember --> after');
+  assert.equal(plainMarkdown('word <!-- *keep* --> *gone*', { keepComments: true }), 'word <!-- *keep* --> gone');
+});
+
+check('Runs in linear time on long paragraphs with many unmatched delimiters', () => {
+  const inputs = [
+    '*a '.repeat(13334),
+    '**a '.repeat(10000) + 'a*',
+    '__init__ '.repeat(4500),
+    '[a](b '.repeat(6667),
+    '`a ``b ```c '.repeat(3334),
+  ];
+  for (const text of inputs) {
+    const t0 = performance.now();
+    plainMarkdown(text);
+    const elapsed = performance.now() - t0;
+    assert.ok(elapsed < 500, `Expected linear time (<500ms) for 40k chars, took ${elapsed.toFixed(1)}ms`);
+  }
+});
+
 check('parseInlineTokens extracts formatting kinds and link targets accurately', () => {
   const toks = parseInlineTokens('See [the harbour](https://example.com/a_(b)) and *soft* **iron**.');
   const link = toks.find((t) => t.kind === 'link');
