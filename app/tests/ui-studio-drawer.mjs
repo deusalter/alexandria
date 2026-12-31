@@ -298,17 +298,24 @@ await studioSuite(({ t, check, open, here, put, settle }) => [
   }),
 
   () => check('Contents drawer closes with × and a press beside it, keeps focus and edits, and hides × when embedded', async () => {
+    const body = Array.from({ length: 28 }, (_, i) =>
+      i === 14
+        ? 'Clicked prose target on the quay.'
+        : i === 18
+          ? 'Second line in the fog.'
+          : `Paragraph ${i + 1} along the salt quay while the winter tide rose under the stone arch.`
+    ).join('\n\n');
     const a = await t.archive({
       title: 'The Salt Road',
       kind: 'novel',
       chapters: [
-        { n: 1, title: 'Harbour', text: 'First words on the quay.\n\nSecond line in the fog.' },
+        { n: 1, title: 'Harbour', text: body },
         { n: 2, title: 'Toll', text: 'Another chapter.' },
       ],
     });
     const p = await open(a, `/${t.MS}/01`, await t.context({ viewport: { width: 1280, height: 800 } }));
     await here(p);
-    await put(p, 'Second line');
+    await put(p, 'Second line in the fog.');
     const caretBefore = await p.evaluate(() => AX.state.page.view.state.selection.main.head);
 
     // Opening from foot button -> × closes it and restores focus to Contents button
@@ -320,18 +327,35 @@ await studioSuite(({ t, check, open, here, put, settle }) => [
     await p.waitForSelector('.desk-panel[aria-label="Contents"]', { state: 'hidden' });
     equal(await p.evaluate(() => document.activeElement?.textContent?.trim()), 'Contents', '× restores focus to the Contents trigger');
 
-    // Opening via Alt+C -> press beside it on the manuscript closes it without moving the caret and returns focus to the editor
+    // Opening via Alt+C -> press directly on prose closes Contents, puts the caret where pressed, and does not scroll away
+    await p.evaluate(() => AX.state.page.view.focus());
     await p.keyboard.press('Alt+c');
     await p.waitForSelector('.desk-panel[aria-label="Contents"]:not([hidden])');
-    const box = await p.locator('.writing-page').boundingBox();
-    await p.mouse.click(box.x + box.width * 0.72, box.y + box.height * 0.45);
+    const target = await p.evaluate(() => {
+      const v = AX.state.page.view;
+      const doc = v.state.doc.toString();
+      const from = doc.indexOf('Clicked prose target');
+      const to = from + 'Clicked prose target on the quay.'.length;
+      const at = from + 8;
+      const c = v.coordsAtPos(at);
+      return { from, to, x: c.left + 2, y: (c.top + c.bottom) / 2, scrollBefore: Math.round(v.scrollDOM.scrollTop) };
+    });
+    await p.mouse.click(target.x, target.y);
     await p.waitForSelector('.desk-panel[aria-label="Contents"]', { state: 'hidden' });
-    equal(await p.evaluate(() => ({
-      caret: AX.state.page.view.state.selection.main.head,
-      focused: !!document.activeElement?.closest('.cm-content'),
-    })), { caret: caretBefore, focused: true }, 'press beside closes Contents without moving caret and restores editor focus');
+    const afterClick = await p.evaluate(() => {
+      const v = AX.state.page.view;
+      return {
+        caret: v.state.selection.main.head,
+        focused: !!document.activeElement?.closest('.cm-content'),
+        scrollAfter: Math.round(v.scrollDOM.scrollTop),
+      };
+    });
+    equal(afterClick.focused, true, 'press on prose restores editor focus');
+    ok(afterClick.caret >= target.from && afterClick.caret <= target.to && afterClick.caret !== caretBefore, `press on prose puts caret where pressed (${afterClick.caret} in ${target.from}..${target.to}, was ${caretBefore})`);
+    ok(Math.abs(afterClick.scrollAfter - target.scrollBefore) <= 2, `press on prose does not scroll away (${target.scrollBefore} -> ${afterClick.scrollAfter})`);
 
     // When embedded, × is hidden and pressing beside does not close Contents
+    const box = await p.locator('.writing-page').boundingBox();
     await p.evaluate(() => {
       const col = document.createElement('div');
       col.id = 'ext-left-close';

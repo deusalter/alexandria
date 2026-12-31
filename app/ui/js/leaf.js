@@ -381,7 +381,28 @@ export function openLeaf(o = {}) {
     return { left, right: Math.max(left + 120, right), top, bottom: Math.max(top + MIN_H, bottom) };
   }
 
-  function place({ refit = false } = {}) {
+  function place(opts = {}) {
+    if (!isOpen || !el.isConnected) return;
+    const saved = [];
+    for (const box of el.querySelectorAll('.ans-table-wrap, .ans-pre')) {
+      if (box.scrollLeft > 0) saved.push([box, box.scrollLeft]);
+    }
+    try {
+      placeNow(opts);
+    } finally {
+      for (const [box, left] of saved) {
+        if (box.isConnected && box.scrollLeft !== left) box.scrollLeft = left;
+      }
+      for (const wrap of el.querySelectorAll('.ans-table-wrap')) {
+        const max = wrap.scrollWidth - wrap.clientWidth;
+        const can = max > 2;
+        wrap.toggleAttribute('data-scroll-left', can && wrap.scrollLeft > 2);
+        wrap.toggleAttribute('data-scroll-right', can && max - wrap.scrollLeft > 2);
+      }
+    }
+  }
+
+  function placeNow({ refit = false } = {}) {
     if (!isOpen || !el.isConnected) return;
     const sc = scaleOf();
     const gap = Math.round(GAP * sc);
@@ -482,7 +503,7 @@ export function openLeaf(o = {}) {
 
         // 1. Outer margin beside the text (from ~190 px, using the narrow margin form when < 270 px)
         if (Math.max(rMarginW, lMarginW) >= minMarginW) {
-          const useRight = rMarginW >= minMarginW;
+          const useRight = isSpread && ancOnLeft ? lMarginW < minMarginW : rMarginW >= minMarginW;
           const mLeft = useRight ? textRight + gap : vp.left;
           const mRight = useRight ? vp.right : textLeft - gap;
           const mw = clamp(prefW, minMarginW, mRight - mLeft);
@@ -528,15 +549,14 @@ export function openLeaf(o = {}) {
             return;
           }
 
-          // 3. Facing page away from the page you are reading (keeping top clear of anchor line)
+          // 3. Facing page away from the page you are reading (never lays the book out again)
           const fLeft = ancOnLeft ? rPageL : lPageL;
           const fRight = ancOnLeft ? rPageR : lPageR;
           if (fRight - fLeft >= MIN_W) {
             const fw = clamp(prefW, Math.min(MIN_W, fRight - fLeft), fRight - fLeft);
             const inset = Math.min(24 * sc, Math.max(0, (fRight - fLeft - fw) / 2));
-            const fx = ancOnLeft ? fRight - fw : fLeft + inset;
-            const topStart = Math.max(box.top, anc.bottom + gap);
-            placeAt(fx, topStart, fw, Math.min(fullCap, Math.max(floorH, box.bottom - topStart)), 'facing', ancOnLeft ? '0%' : '100%', '0%', '-6px');
+            const fx = ancOnLeft ? fLeft + inset : fRight - fw - inset;
+            placeAt(fx, box.top + Math.round(12 * sc), fw, fullCap, 'facing', ancOnLeft ? '0%' : '100%', '0%', '-6px');
             return;
           }
         } else {

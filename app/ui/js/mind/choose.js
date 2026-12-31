@@ -16,7 +16,7 @@ const LEAD = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+(?:\[.\]\s+)?|#{1,6}\s+|(?:>\s?)+)?
  */
 export function restoreRemoval(rec, nowRaw) {
   if (nowRaw === rec.after) return rec.before;
-  const merged = mergeText(rec.after, nowRaw, rec.before);
+  const merged = mergeText(rec.after, nowRaw, rec.before, { wordLevel: true });
   if (merged && merged.text != null) return merged.text;
 
   const sign = nowRaw.startsWith('\uFEFF') ? '\uFEFF' : rec.before.startsWith('\uFEFF') ? '\uFEFF' : '';
@@ -623,6 +623,7 @@ export function chooser(page) {
     else if (v && e.clientY < v.top + 30) box.scrollTop -= 24;
   }
   const finishDrag = (e, fromMouseUp) => {
+    if (e?.button) return;
     const s = getSelection();
     const wasPage = pageDrag;
     const wasDragged = dragged && !dragged.box;
@@ -658,7 +659,9 @@ export function chooser(page) {
     }
     if (!page.open) {
       snap();
-      if (inside() && document.activeElement !== el) el.focus({ preventScroll: true });
+      if ((wasPage || wasDragged || (e?.target instanceof Node && el.contains(e.target))) && inside() && document.activeElement !== el) {
+        el.focus({ preventScroll: true });
+      }
     }
   };
   const up = e => finishDrag(e, false);

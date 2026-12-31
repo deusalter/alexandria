@@ -412,6 +412,8 @@ try {
     await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Within.md`);
     await page.waitForSelector('.md-embed[data-kind="missing"]');
+    // Wait for fonts and paint so content-visibility: auto settles before measuring height.
+    await page.evaluate(() => document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))));
     const lines = await page.evaluate(() => { const p = document.querySelector('.md-embed[data-kind="missing"]').closest('p'); return p.getBoundingClientRect().height / parseFloat(getComputedStyle(p).lineHeight); });
     must(lines < 1.5, `the sentence is broken into ${lines} lines`);
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Wall.md`);
