@@ -88,37 +88,19 @@ const FIRST = {
   words: 'Midway upon the journey of our life\nI found myself within a forest dark,\nFor the straightforward pathway had been lost.\nAh me! how hard a thing it is to say\nWhat was this forest savage, rough, and stern,\nWhich in the very thought renews the fear.',
 };
 
-function pickMark(paragraphs, verse, chapterId) {
+const SKIP_BLOCK_RE = /^(h|heading|image|img|figure|break|hr|table|chapter-marker|pdf-page)$/;
+const APP_NOTICE_RE = /appears to be scanned pages with no text layer/i;
+
+function pickUserMark(paragraphs, chapterId) {
+  if (!chapterId || !Array.isArray(A.annotations)) return '';
   const joined = paragraphs.join('\n\n');
-  const head = joined.slice(0, 280);
-  // Prefer a real mark the person already made near the top of these paragraphs.
-  if (chapterId && Array.isArray(A.annotations)) {
-    for (const a of A.annotations) {
-      if (a.textId !== chapterId) continue;
-      const q = String(a.quote || '').trim();
-      const idx = q.length >= 10 && q.length <= 140 ? joined.indexOf(q) : -1;
-      if (idx >= 0 && idx < 220) return q;
-    }
+  for (const a of A.annotations) {
+    if (a.textId !== chapterId || a.waits) continue;
+    const q = String(a.quote || '').trim();
+    const idx = q.length >= 2 && q.length <= 160 ? joined.indexOf(q) : -1;
+    if (idx >= 0 && idx < 240) return q;
   }
-  if (verse) {
-    const lines = joined.split('\n').map(l => l.trim()).filter(l => l.length >= 16);
-    return lines[2] || lines[1] || lines[0] || '';
-  }
-  // Pick a real complete sentence within the visible opening lines.
-  const sentences = joined.match(/[^.!?\n]+[.!?]+["”’)]*/g) || [];
-  let pos = 0;
-  for (const raw of sentences) {
-    const s = raw.trim();
-    const at = joined.indexOf(s, pos);
-    pos = at >= 0 ? at + s.length : pos;
-    if (at >= 0 && at < 190 && s.length >= 22 && s.length <= 115) return s;
-  }
-  // If the opening sentence is very long, mark one natural clause inside the visible opening lines.
-  const clauses = head.match(/[^,;—–.!?\n]+/g) || [];
-  const goodClauses = clauses
-    .map(c => c.trim())
-    .filter(c => c.length >= 22 && c.length <= 84 && joined.indexOf(c) >= 16 && joined.indexOf(c) < 195);
-  return goodClauses[1] || goodClauses[0] || '';
+  return '';
 }
 
 function renderWithMark(text, markText) {
@@ -133,25 +115,51 @@ function renderWithMark(text, markText) {
 }
 
 /** Words from the book you were reading, so that you judge a theme by it: consecutive real paragraphs
-    or stanzas from where you are (enough to fill the lectern), with one marked line and book/page metadata. */
+    or verse lines from where you are (including short lines, never dropping text in the middle, never
+    showing app notices or invented highlights). Falls back to the welcome Divine Comedy lines when no
+    readable text is available. */
 async function sample() {
   const here = lastText('reader'); if (!isChapter(here)) return FIRST;
-  await openChapter(here);
-  const open = A.get(here), work = A.get(open.workId), book = A.texts.filter(t => t.workId === open.workId), at = book.indexOf(open);
-  const savedPlace = work ? store.get('place.' + work.id) : null;
-  const pageModel = work ? createBookPageModel(work) : null;
+  let open = A.get(here);
+  let work = open ? A.get(open.workId) : null;
+  const unusableWork = w => !w
+    || ((w.scanned || w.hasTextLayer === false) && !w.machineReading)
+    || (w.filled != null && w.filled < 1);
+  if (work && unusableWork(work)) return FIRST;
+  if (!open || !hasWords(here) || (A.isWorkTextsLoaded && !A.isWorkTextsLoaded(open.workId))) {
+    await openChapter(here);
+    open = A.get(here);
+    work = open ? A.get(open.workId) : null;
+  }
+  if (!open || unusableWork(work)) return FIRST;
+  const book = A.texts.filter(t => t.workId === open.workId), at = book.indexOf(open);
+  const savedPlace = store.get('place.' + work.id);
+  const pageModel = createBookPageModel(work);
+  const isReadableBlock = b => {
+    if (!b || b.duplicateTitle || b.synthetic || b.placeholder || b.notice) return false;
+    if (SKIP_BLOCK_RE.test(b.kind || '') || SKIP_BLOCK_RE.test(b.type || '')) return false;
+    const txt = String(b.text || '').trim();
+    return txt.length > 0 && !APP_NOTICE_RE.test(txt);
+  };
   for (const { id } of [...book.slice(at), ...book.slice(0, at)].slice(0, 12)) {
     if (!hasWords(id)) await openChapter(id);
     const t = A.get(id);
-    const readable = (t.blocks || []).filter(b => {
-      const txt = String(b.text || '').trim();
-      return txt.length >= 20 && b.kind !== 'heading' && b.kind !== 'h' && b.kind !== 'hr' && b.kind !== 'img';
-    });
+    const rawBlocks = t?.blocks || [];
+    const readable = rawBlocks.filter(isReadableBlock);
     if (!readable.length) continue;
     let startIdx = 0;
     if (savedPlace?.textId === id && savedPlace.block) {
-      const found = readable.findIndex(b => b.id === savedPlace.block);
-      if (found >= 0) startIdx = found;
+      const exact = readable.findIndex(b => b.id === savedPlace.block);
+      if (exact >= 0) {
+        startIdx = exact;
+      } else {
+        const rawPos = rawBlocks.findIndex(b => b.id === savedPlace.block);
+        if (rawPos >= 0) {
+          const after = rawBlocks.slice(rawPos).find(isReadableBlock);
+          const idx = after ? readable.indexOf(after) : -1;
+          if (idx >= 0) startIdx = idx;
+        }
+      }
     }
     const slice = readable.slice(startIdx);
     const verseCount = slice.slice(0, 8).filter(b => b.kind === 'verse').length;
@@ -160,29 +168,27 @@ async function sample() {
     let chars = 0, lineCount = 0;
     for (const b of slice) {
       const txt = String(b.text || '').trim();
-      if (!txt) continue;
+      paragraphs.push(txt);
       if (isVerse) {
-        paragraphs.push(txt);
         lineCount += txt.split('\n').filter(l => l.trim()).length;
         chars += txt.length;
         if (lineCount >= 22 || chars >= 1200) break;
       } else {
-        paragraphs.push(txt);
         chars += txt.length;
-        if (chars >= 1500 && paragraphs.length >= 3) break;
+        if (chars >= 1500 && paragraphs.length >= 4) break;
       }
     }
     if (!paragraphs.length) continue;
     const pInfo = pageModel?.pageForPlace(savedPlace?.textId === id ? savedPlace : { textId: id }, work?.progress || 0);
     const pageLabel = pageModel?.hasPages && pInfo?.page > 0 ? `p.\u00a0${pageModel.formatPage(pInfo.page)}` : '';
     const chIdx = Math.max(0, book.findIndex(x => x.id === id));
-    const mark = pickMark(paragraphs, isVerse, id);
+    const mark = pickUserMark(paragraphs, id);
     return {
       verse: isVerse,
       paragraphs,
       words: paragraphs.join('\n'),
       mark,
-      book: work?.short || work?.title || '',
+      book: work.short || work.title || '',
       chapter: t.short || t.title || '',
       pageLabel,
       work,
@@ -369,8 +375,9 @@ function look(host) {
     let marked = false;
     const children = [];
     if (data.verse) {
+      const hasStanzas = paras.some(s => s.includes('\n'));
       paras.forEach((stanza, idx) => {
-        if (idx > 0) children.push(h('span', { class: 'look-stanza-gap', 'aria-hidden': 'true' }));
+        if (idx > 0 && hasStanzas) children.push(h('span', { class: 'look-stanza-gap', 'aria-hidden': 'true' }));
         for (const rawLine of stanza.split('\n')) {
           const lineText = rawLine.trim();
           if (!lineText) continue;

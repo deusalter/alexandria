@@ -163,6 +163,12 @@
 .look-foot-book { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: italic; }
 .look-foot-pg { flex: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
 html[data-theme=proof] .look-foot { font-size: var(--pf-t1, 13px); }
+html[data-theme=mordant] .look-head > .opens {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 134 * var(--u)), transparent calc(100% - 104 * var(--u)));
+  mask-image: linear-gradient(to right, #000 calc(100% - 134 * var(--u)), transparent calc(100% - 104 * var(--u)));
+}
+html[data-theme=tacet] .look-head { padding-top: calc(36 * var(--u)); }
+html[data-theme=glossa] .look-head { padding-top: calc(30 * var(--u)); }
 html[data-theme=engine] .look-head { padding-top: calc(46 * var(--u)); }
 html[data-theme=engine] .look-lectern > .look-try { top: calc(46 * var(--u)); }
 html[data-theme=zwischenraum] .look-head {
