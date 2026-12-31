@@ -333,6 +333,9 @@ function arrive() {
   if (page === location.hash) return; // redrawing the current page keeps its typing pause
   page = location.hash;
   writing = false;
+  for (const [n, job] of asked) {
+    if (n !== busy && job.wanted && !job.wanted()) asked.delete(n);
+  }
   quietAt = performance.now() + (hand && !/^#studio(?:[/?]|$)/.test(page) ? 250 : 1000);
   if (wake != null) {
     clearTimeout(wake);

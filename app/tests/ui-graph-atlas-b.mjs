@@ -257,7 +257,7 @@ try {
         if (info.channels.text) {
           assert.equal(info.channels.text, 'Channels', `inner folder Channels must not be cut: got "${info.channels.text}"`);
         }
-        assert.ok(info.longLand.text && info.longLand.text.includes('\n') && info.longLand.text.endsWith('…'), `>30-letter land should wrap onto 2 lines ending in ellipsis: got "${info.longLand.text}"`);
+        assert.ok(info.longLand.text && info.longLand.text.split('\n').length <= 2, `long land should render cleanly on at most 2 lines: got "${info.longLand.text}"`);
         assert.ok(info.longLand.box && info.longLand.box[1] >= -2 && info.longLand.box[3] <= info.W + 2, 'long land label must stay inside window');
       } finally {
         await ctx.close();

@@ -291,6 +291,194 @@ try {
     );
   });
 
+  await runner.check('gather released cleanly by Ctrl+Z after a live update; dragged group brings note along and reload keeps it', async () => {
+    // Open a clean Atlas page with distinct lands and verify gather + overlays across live update
+    const srv2 = await startRealServer();
+    try {
+      const root2 = path.join(srv2.archiveDir, 'memory', 'notes');
+      for (const [folder, titles] of Object.entries({
+        Novel: ['Mira', 'Harbor Steps', 'Silt Gauge', 'South Lock'],
+        Garden: ['Bed 2', 'Cold Frame', 'Rain Barrel', 'Seed Tin'],
+        Workshop: ['Lathe Bench', 'Plane Iron', 'Glue Pot', 'Chisel Roll'],
+      })) {
+        const dir = path.join(root2, folder);
+        await fsp.mkdir(dir, { recursive: true });
+        for (const title of titles) {
+          const link = title === 'Mira' ? '\n\nSee [[Harbor Steps]].\n' : '';
+          await fsp.writeFile(path.join(dir, `${title}.md`), `# ${title}\n\nNotes for ${title}.${link}\n`, 'utf8');
+        }
+      }
+      const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+      await authenticateContext(ctx2, srv2);
+      const p2 = await ctx2.newPage();
+      try {
+        await p2.goto(`${srv2.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#graph`, { waitUntil: 'domcontentloaded' });
+        const f2 = await waitAtlasReady(p2);
+
+        // 1. Apply persistent overlays (ring, point, light, colour, shut) + a separate gather batch on top
+        const d1 = await p2.evaluate(() =>
+          window.alexandria.direct([{
+            agent: 'claude',
+            verb: 'graph.direct',
+            target: {},
+            params: {
+              list: [
+                { agent: 'claude', verb: 'colour', target: { land: 'Garden' }, params: { colour: 'cobalt' } },
+                { agent: 'claude', verb: 'shut', target: { land: 'Workshop' }, params: {} },
+                { agent: 'claude', verb: 'ring', target: { land: 'Novel' }, params: { label: 'Novel arc' } },
+                { agent: 'claude', verb: 'point', target: { node: 'note:Novel/Harbor Steps.md' }, params: { text: 'Opening scene' } },
+                { agent: 'claude', verb: 'light', target: { node: 'note:Novel/Harbor Steps.md' }, params: { neighbours: true } },
+              ],
+            },
+            reason: 'Apply overlays before gather.',
+          }]),
+        );
+        assert.equal(d1[0].status, 'sent', `first direct batch must send: ${JSON.stringify(d1)}`);
+        await p2.waitForFunction(() => window.alexandria.log.at(-1)?.status === 'applied', null, { timeout: 8000 });
+
+        const d2 = await p2.evaluate(() =>
+          window.alexandria.direct([{
+            agent: 'claude',
+            verb: 'graph.direct',
+            target: {},
+            params: {
+              list: [
+                {
+                  agent: 'claude',
+                  verb: 'gather',
+                  target: { nodes: ['note:Novel/Mira.md', 'note:Garden/Bed 2.md'] },
+                  params: { name: 'Crossing' },
+                },
+              ],
+            },
+            reason: 'Compare Mira and Bed 2 across folders.',
+          }]),
+        );
+        assert.equal(d2[0].status, 'sent', `gather direct batch must send: ${JSON.stringify(d2)}`);
+        await p2.waitForFunction(() => window.alexandria.log.at(-1)?.status === 'applied', null, { timeout: 8000 });
+        await f2.waitForFunction(() => window.graph.atlas.arranged.state().gathers.length === 1 && !window.graph.atlas.moving, null, { timeout: 15000 });
+
+        // 2. Write a new note anywhere and wait for the live update to arrive on the same iframe
+        const beforeUpdates = await f2.evaluate(() => window.graph.atlas.updates);
+        await fsp.writeFile(path.join(root2, 'Garden', 'Compost Heap.md'), '# Compost Heap\n\nAutumn leaves.\n', 'utf8');
+        await f2.waitForFunction(
+          prev => window.graph.atlas.updates > prev && window.graph.atlas.nodes.some(n => n.id === 'note:Garden/Compost Heap.md'),
+          beforeUpdates,
+          { timeout: 20000 },
+        );
+
+        // Verify all active overlays survived the live update cleanly
+        const overlays = await f2.evaluate(() => {
+          const st = window.graph.atlas.arranged.state();
+          return {
+            gathers: st.gathers.length,
+            rings: st.rings.length,
+            points: st.points.length,
+            lit: st.lit ? st.lit.size : 0,
+            shut: st.shut.size,
+            landColours: st.landColours.size,
+          };
+        });
+        assert.equal(overlays.gathers, 1, 'gather must survive live update');
+        assert.equal(overlays.rings, 1, 'ring must survive live update');
+        assert.equal(overlays.points, 1, 'point must survive live update');
+        assert.ok(overlays.lit > 0, 'light must survive live update');
+        assert.equal(overlays.shut, 1, 'shut group must survive live update');
+        assert.ok(overlays.landColours >= 1, 'land colour must survive live update');
+
+        // 3. Ctrl+Z to step back the gather (after the live update!)
+        await p2.keyboard.press('Control+z');
+        await f2.waitForFunction(
+          () => window.graph.atlas.arranged.state().gathers.length === 0 && !window.graph.atlas.moving,
+          null,
+          { timeout: 20000 },
+        );
+
+        // 4. Drag the Novel group to the right; Mira MUST move along with Novel (not stay pinned behind!)
+        const frameRect2 = await p2.locator('#graph-host iframe:not([hidden])').boundingBox();
+        const novelDrag = await f2.evaluate(() => {
+          const a = window.graph.atlas;
+          const nk = a.lands.findIndex(l => l.id === 'Novel');
+          const b = a.names.boxes.find(x => x[0] === nk);
+          const mi = a.nodes.findIndex(n => n.id === 'note:Novel/Mira.md');
+          return b ? {
+            x: (b[1] + b[3]) / 2,
+            y: (b[2] + b[4]) / 2,
+            miraX: a.at[2 * mi],
+            miraY: a.at[2 * mi + 1],
+            novelX: a.at[2 * (a.nodes.length + nk)],
+            novelY: a.at[2 * (a.nodes.length + nk) + 1],
+          } : null;
+        });
+        assert.ok(novelDrag, 'Novel label box must be present');
+        const sx = frameRect2.x + novelDrag.x, sy = frameRect2.y + novelDrag.y;
+        await p2.mouse.move(sx, sy);
+        await p2.mouse.down();
+        await p2.mouse.move(sx + 160, sy - 20, { steps: 10 });
+        await p2.mouse.up();
+        await f2.waitForFunction(() => !window.graph.atlas.moving, null, { timeout: 20000 });
+
+        const checkMiraInNovel = async (frame, label) => {
+          const pos = await frame.evaluate(() => {
+            const a = window.graph.atlas;
+            const nk = a.lands.findIndex(l => l.id === 'Novel');
+            const mi = a.nodes.findIndex(n => n.id === 'note:Novel/Mira.md');
+            const l = a.lands[nk];
+            const nx = a.at[2 * (a.nodes.length + nk)], ny = a.at[2 * (a.nodes.length + nk) + 1];
+            const mx = a.at[2 * mi], my = a.at[2 * mi + 1];
+            return { dist: Math.hypot(mx - nx, my - ny), r: l.r, nx, mx };
+          });
+          assert.ok(
+            pos.dist <= pos.r + 55,
+            `${label}: Mira must stay inside Novel (dist=${pos.dist.toFixed(1)}, Novel r=${pos.r.toFixed(1)})`,
+          );
+          return pos;
+        };
+        const afterDrag = await checkMiraInNovel(f2, 'after drag');
+        assert.ok(afterDrag.nx > novelDrag.novelX + 40, 'Novel must have moved right');
+
+        // 5. Reload and verify Mira STILL stays inside Novel (never pinned back at the old gather point)
+        await p2.reload({ waitUntil: 'domcontentloaded' });
+        const f2Reload = await waitAtlasReady(p2);
+        await checkMiraInNovel(f2Reload, 'after reload');
+
+        // 6. Holding a note with the mouse while it is removed from disk lets go cleanly without panning the map
+        const holdTarget = await f2Reload.evaluate(() => {
+          const a = window.graph.atlas;
+          const idx = a.nodes.findIndex(n => n.id === 'note:Garden/Compost Heap.md');
+          return idx >= 0 ? { x: a.X(idx), y: a.Y(idx) } : null;
+        });
+        assert.ok(holdTarget, 'Compost Heap must be on the map');
+        const fr = await p2.locator('#graph-host iframe:not([hidden])').boundingBox();
+        const hx = fr.x + holdTarget.x, hy = fr.y + holdTarget.y;
+        await p2.mouse.move(hx, hy);
+        await p2.mouse.down();
+        await p2.mouse.move(hx + 12, hy + 10, { steps: 3 });
+
+        const updBefore = await f2Reload.evaluate(() => window.graph.atlas.updates);
+        await fsp.rm(path.join(root2, 'Garden', 'Compost Heap.md'));
+        await f2Reload.waitForFunction(
+          prev => window.graph.atlas.updates > prev && !window.graph.atlas.nodes.some(n => n.id === 'note:Garden/Compost Heap.md'),
+          updBefore,
+          { timeout: 20000 },
+        );
+        const camBeforeMove = await f2Reload.evaluate(() => ({ x: window.graph.atlas.cam.x, y: window.graph.atlas.cam.y, k: window.graph.atlas.cam.k }));
+        // Keep dragging with mouse button still held down — view MUST NOT pan!
+        await p2.mouse.move(hx + 150, hy + 90, { steps: 8 });
+        const camAfterMove = await f2Reload.evaluate(() => ({ x: window.graph.atlas.cam.x, y: window.graph.atlas.cam.y, k: window.graph.atlas.cam.k }));
+        await p2.mouse.up();
+        assert.ok(
+          Math.abs(camAfterMove.x - camBeforeMove.x) < 1e-3 && Math.abs(camAfterMove.y - camBeforeMove.y) < 1e-3,
+          `removing held note must let go without panning the view: ${JSON.stringify({ camBeforeMove, camAfterMove })}`,
+        );
+      } finally {
+        await ctx2.close();
+      }
+    } finally {
+      await srv2.stop().catch(() => {});
+    }
+  });
+
   await runner.check('older drawing (Uranographia) swaps softly at the same view when the archive changes', async () => {
     await page.evaluate(async () => {
       const { store } = await import('/ui/js/store.js');

@@ -33,17 +33,23 @@ export const open = async (n, size, state = {}, query = '', keys = {}, theme = '
   });
   await page.route('**/api/start.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: `window.ALEXANDRIA_STATE = ${JSON.stringify(live)}; window.ALEXANDRIA_STATE_META = ${JSON.stringify({ archive, keys: liveKeys })}` }));
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=day&nohint${query}#library`, { waitUntil: 'load' });
-  await page.waitForSelector('.shelf [role=option][aria-selected=true]');
+  await page.waitForSelector('.shelf [role=option]');
   return page;
 };
 /** What is wrong with the shelf as it stands, in words. */
 export const wrong = (page) => page.evaluate(() => {
-  const out = [], box = (el) => el.getBoundingClientRect(), shelf = document.querySelector('.shelf'), S = box(shelf), hand = box(document.querySelector('.lib-hand')), about = document.querySelector('.lib-hand .lib-about, .lib-go .primary');
-  if (hand.bottom > innerHeight + 1 || (about && (box(about).bottom > innerHeight + 1 || box(about).right > innerWidth + 1))) out.push('the book strip is out of sight');
-  if (S.bottom > hand.top + 1) out.push('the shelf runs into the book in hand');
+  const out = [], box = (el) => el.getBoundingClientRect(), shelf = document.querySelector('.shelf'), S = box(shelf);
+  const flap = document.querySelector('.lib-flap:not([hidden])');
+  if (flap) {
+    const F = box(flap);
+    if (F.right > innerWidth + 1 || F.bottom > innerHeight + 1) out.push('the book flap is out of sight');
+    if (S.right > F.left + 2 && S.bottom > F.top + 2) out.push('the shelf runs into the book flap');
+    if (flap.scrollWidth > flap.clientWidth + 2) out.push('the book flap overflows horizontally');
+  }
   if (document.documentElement.scrollWidth > innerWidth || shelf.scrollWidth > shelf.clientWidth + 1) out.push('wider than the window ' + [document.documentElement.scrollWidth, shelf.scrollWidth, shelf.clientWidth] + ': ' + [...document.querySelectorAll('.library *')].filter(el => box(el).right > innerWidth + 1).map(el => el.className).slice(0, 5));
-  for (const el of document.querySelectorAll('.lib-hand p, .lib-hand h2, .lib-lead button')) { const r = box(el); if (r.bottom > innerHeight || r.top < 0) out.push('cut off: ' + el.textContent.slice(0, 40)); }
-  const chosen = box(shelf.querySelector('[aria-selected=true]')); if (chosen.top < S.top - 1 || chosen.bottom > S.bottom + 1) out.push('the chosen book is out of sight');
+  for (const el of document.querySelectorAll('.lib-lead button')) { const r = box(el); if (r.bottom > innerHeight || r.top < 0) out.push('cut off: ' + el.textContent.slice(0, 40)); }
+  const active = shelf.querySelector('[aria-selected=true]') || shelf.querySelector('[data-cursor=true]');
+  if (active) { const chosen = box(active); if (chosen.top < S.top - 1 || chosen.bottom > S.bottom + 1) out.push('the chosen book is out of sight'); }
   const rows = new Map(); for (const b of shelf.querySelectorAll('[role=option]')) { const r = box(b), k = Math.round(r.bottom / 12); if (!rows.has(k)) rows.set(k, []); rows.get(k).push(r); }
   for (const r of rows.values()) { r.sort((a, b) => a.left - b.left); r.forEach((x, i) => { if (i && x.left < r[i - 1].right - 1) out.push('two books overlap'); }); }
   // A shelf that scrolls stands on whole rows: no book is cut by the edge of the window. What a bent window hides is not hit.

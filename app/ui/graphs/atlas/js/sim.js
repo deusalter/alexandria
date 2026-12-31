@@ -216,7 +216,7 @@ const does = {
     else { tell(); postMessage({ op: 'still' }); }
   },
   hold(m) { HELD[m.i] = 1; X[m.i] = m.x; Y[m.i] = m.y; if (m.pin) { warm(0.14); } else { goal = 0.22; warm(0.12); } },
-  drop(m) { HELD[m.i] = 0; goal = 0; run(); },
+  drop(m) { HELD[m.i] = 0; goal = 0; if (m.pin) warm(0.24); else run(); },
   land(m) { const l = lands[m.k]; if (!l.held) asTheyLie(); l.held = true; busyLands = true; put = -1; carry(l, m.x - l.x, m.y - l.y); goal = 0.03; warm(0.03); },
   landDrop(m) {
     const l = lands[m.k];
