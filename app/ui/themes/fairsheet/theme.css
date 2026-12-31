@@ -1074,8 +1074,13 @@ html[data-theme=fairsheet][data-light=night] :is(.gfoot, .gc, .g-find, .g-find-b
 }
 
 /* Settings: Admiralty specimen plate frame & compact inset inside double neatline */
-html[data-theme=fairsheet] .page.settings {
-  padding-top: var(--s-4);
+html[data-theme=fairsheet] .page.settings,
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"])[data-theme=fairsheet] .page.settings {
+  padding-top: var(--s-3);
+}
+html[data-theme=fairsheet] .set-look .set-graph-block,
+html[data-theme=fairsheet] .set-look .set-graph-block + .set-lines {
+  margin-top: var(--s-3);
 }
 html[data-theme=fairsheet] .set-look.set-part {
   padding-bottom: var(--s-2);
