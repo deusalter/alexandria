@@ -38,12 +38,26 @@ await check('opening a book coalesces /api/state writes, defers neighbour chapte
     }
   });
 
-  await p.evaluate(() => { location.hash = '#reader/t-walden-and-on-the-duty-of-civil-disobedience-2'; });
+  await p.evaluate(() => {
+    window.__firstBlkAt = 0;
+    const obs = new MutationObserver(() => {
+      if (document.querySelector('.book[data-text="t-walden-and-on-the-duty-of-civil-disobedience-2"] .blk')) {
+        window.__firstBlkAt = performance.now();
+        obs.disconnect();
+      }
+    });
+    obs.observe(document.body, { childList: true, subtree: true });
+    location.hash = '#reader/t-walden-and-on-the-duty-of-civil-disobedience-2';
+  });
   await p.waitForSelector('.book[data-text="t-walden-and-on-the-duty-of-civil-disobedience-2"] .blk', { timeout: 15000 });
-  firstBlkAt = performance.now();
 
   // Neighbour chapters (-1, -3) must not be eagerly fetched before the opened chapter (-2) stands on screen.
-  const eagerNeighbour = reqs.filter((r) => r.url.includes('/api/texts') && (r.url.includes('-1') || r.url.includes('-3')) && r.at < firstBlkAt);
+  const eagerNeighbour = await p.evaluate(() => {
+    const cut = window.__firstBlkAt || performance.now();
+    return performance.getEntriesByType('resource')
+      .filter((r) => r.name.includes('/api/texts') && (r.name.includes('-1') || r.name.includes('-3')) && r.startTime < cut)
+      .map((r) => ({ name: r.name, startTime: Math.round(r.startTime), cut: Math.round(cut) }));
+  });
   equal(eagerNeighbour.length, 0, 'neighbour chapters must not be fetched before opened chapter mounts: ' + JSON.stringify(eagerNeighbour));
 
   // Wait for debounced state persistence + idle neighbour mounting.

@@ -67,12 +67,15 @@ export function makeFlow(scroller, o) {
         if (!dead && !suspended) fn();
       };
       if (delay > 0) {
-        neighborTimer = setTimeout(() => {
-          neighborTimer = 0;
-          if (dead || suspended) return;
-          if (typeof globalThis.requestIdleCallback === 'function') neighborIdle = globalThis.requestIdleCallback(run, { timeout: 600 });
-          else run();
-        }, delay);
+        neighborFrame = requestAnimationFrame(() => {
+          neighborFrame = 0;
+          neighborTimer = setTimeout(() => {
+            neighborTimer = 0;
+            if (dead || suspended) return;
+            if (typeof globalThis.requestIdleCallback === 'function') neighborIdle = globalThis.requestIdleCallback(run, { timeout: 600 });
+            else run();
+          }, delay);
+        });
       } else {
         neighborTimer = setTimeout(run, 0);
       }
@@ -919,9 +922,13 @@ export function makeFlow(scroller, o) {
     besideFor = id;
     beside().catch(() => { clearTimeout(retry); if (!dead) retry = setTimeout(surround, 2500); }).finally(() => { if (besideFor === id) besideFor = null; });
   };   // a neighbour that cannot be brought is tried again
+  function pruneFar(id) {
+    for (const [pid, P] of pages) if (P.page && Math.abs(order.indexOf(pid) - order.indexOf(id)) > 2) { const below = pages.get(near(pid, 1)); steady(() => P.page.remove()); pages.delete(pid); if (below?.page) settle(below); }
+  }
   async function beside() {
     if (type.turned || !active) return;
     const id = active.id, next = near(id, 1), prev = near(id, -1);
+    pruneFar(id);
     if (next) {
       const P = await open(next); if (dead || suspended || type.turned || active?.id !== id) return;
       if (!P.page.isConnected) {
@@ -950,7 +957,7 @@ export function makeFlow(scroller, o) {
       }
     }
     if (dead || suspended || type.turned || active?.id !== id) return;
-    for (const [pid, P] of pages) if (P.page && Math.abs(order.indexOf(pid) - order.indexOf(id)) > 2) { const below = pages.get(near(pid, 1)); steady(() => P.page.remove()); pages.delete(pid); if (below?.page) settle(below); }
+    pruneFar(id);
   }
   // Pages added or taken away above do not move the reader: the words are measured, for an opening is shorter when a chapter
   // stands above it. The notes of the page below are then laid out again.
@@ -979,7 +986,7 @@ export function makeFlow(scroller, o) {
   }
   const above = new ResizeObserver(() => { if (!dead && !suspended && !resized()) pin(); });
   function setActive(P, again) {
-    if (active === P) return; active = P; cancelNeighbors(); for (const Q of pages.values()) Q.page?.classList.toggle('reading-now', Q === P);
+    if (active === P) return; const prevActive = active; active = P; cancelNeighbors(); for (const Q of pages.values()) Q.page?.classList.toggle('reading-now', Q === P);
     if (type.turned) {
       for (const [id, Q] of pages) if (Q.page && Q !== P) { Q.page.remove(); if (Math.abs(order.indexOf(id) - order.indexOf(P.id)) > 2) pages.delete(id); }
       if (!P.page.isConnected) scroller.append(P.page);
@@ -988,12 +995,13 @@ export function makeFlow(scroller, o) {
       P.sheets = count(P);
       leafBed.invalidate();
       const activeId = P.id;
-      afterPaint(() => { if (active?.id !== activeId || !type.turned) return; [1, -1].forEach((d) => { const n = near(activeId, d); if (n) open(n).catch(() => {}); }); }, 220);
+      afterPaint(() => { if (active?.id !== activeId || !type.turned) return; [1, -1].forEach((d) => { const n = near(activeId, d); if (n) open(n).catch(() => {}); }); }, prevActive ? 0 : 220);
     }
     else {
       if (P.page.isConnected && P.setting === null) stay(() => { compose(P); settle(P); });
+      if (prevActive && P.page.isConnected) pruneFar(P.id);
       const activeId = P.id;
-      afterPaint(() => { if (active?.id === activeId && !type.turned) surround(); }, 220);
+      afterPaint(() => { if (active?.id === activeId && !type.turned) surround(); }, prevActive ? 0 : 220);
     }
     if (!again) o.onChapter?.(P);
   }

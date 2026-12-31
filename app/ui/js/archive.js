@@ -96,14 +96,31 @@ export function keepChapter(id) {
   inUse.add(id); A.pinText(id);
   // Read again between its coming and its being drawn, the archive has it no more: bring it once again.
   if (!A.isTextLoaded(id) || !A.isWorkTextsLoaded(A.get(id).workId)) openChapter(id).then(() => emit('archive:named', { id }), () => {});
-  let prefetchTimer = 0, prefetchRaf = 0;
+  let prefetchTimer = 0, prefetchRaf1 = 0, prefetchRaf2 = 0, prefetchIdle = 0;
   const deferPrefetch = () => {
-    prefetchRaf = 0;
-    prefetchTimer = setTimeout(() => { prefetchTimer = 0; if (inUse.has(id)) A.prefetchNeighbours(id); }, 220);
+    prefetchRaf2 = 0;
+    prefetchTimer = setTimeout(() => {
+      prefetchTimer = 0;
+      if (!inUse.has(id)) return;
+      if (typeof globalThis.requestIdleCallback === 'function') {
+        prefetchIdle = globalThis.requestIdleCallback(() => { prefetchIdle = 0; if (inUse.has(id)) A.prefetchNeighbours(id); }, { timeout: 600 });
+      } else {
+        A.prefetchNeighbours(id);
+      }
+    }, 280);
   };
-  if (typeof requestAnimationFrame === 'function') prefetchRaf = requestAnimationFrame(deferPrefetch);
-  else deferPrefetch();
-  return () => { if (prefetchRaf) cancelAnimationFrame(prefetchRaf); clearTimeout(prefetchTimer); inUse.delete(id); A.unpinText(id); };
+  if (typeof requestAnimationFrame === 'function') {
+    prefetchRaf1 = requestAnimationFrame(() => { prefetchRaf1 = 0; prefetchRaf2 = requestAnimationFrame(deferPrefetch); });
+  } else {
+    deferPrefetch();
+  }
+  return () => {
+    if (prefetchRaf1) cancelAnimationFrame(prefetchRaf1);
+    if (prefetchRaf2) cancelAnimationFrame(prefetchRaf2);
+    if (prefetchIdle && typeof globalThis.cancelIdleCallback === 'function') globalThis.cancelIdleCallback(prefetchIdle);
+    clearTimeout(prefetchTimer);
+    inUse.delete(id); A.unpinText(id);
+  };
 }
 /** What is known of something. A chapter of which nothing is known is asked for, and archive:named says when it is here. */
 const asked = new Set();
