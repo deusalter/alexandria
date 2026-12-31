@@ -51,12 +51,28 @@ const lightCloth = c => {
   return (.3 * (n >> 16 & 255) + .59 * (n >> 8 & 255) + .11 * (n & 255)) > 142;
 };
 
+function hasSplitWord(h2) {
+  const cs = getComputedStyle(h2);
+  const lh = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) || 20) * 1.2;
+  const rg = document.createRange();
+  const tw = document.createTreeWalker(h2, NodeFilter.SHOW_TEXT);
+  for (let tn; (tn = tw.nextNode());) {
+    for (const m of tn.data.matchAll(/\S+/g)) {
+      rg.setStart(tn, m.index);
+      rg.setEnd(tn, m.index + m[0].length);
+      const rects = [...rg.getClientRects()].filter(q => q.width > 0.5);
+      if (rects.length > 1 && Math.abs(rects.at(-1).top - rects[0].top) > lh * 0.45) return true;
+    }
+  }
+  return false;
+}
+
 function fitFlapTitle(root) {
   const h2 = root?.querySelector('.lib-flap-title');
   if (!h2 || !h2.isConnected) return;
   h2.style.fontSize = '';
   const avail = h2.clientWidth;
-  if (avail < 40) return;
+  if (avail < 40 || !hasSplitWord(h2)) return;
   const text = (h2.textContent || '').trim();
   if (!text) return;
   const cs = getComputedStyle(h2);
@@ -65,7 +81,6 @@ function fitFlapTitle(root) {
   const minFs = Math.max(15, parseFloat(rootCs.getPropertyValue('--t-2')) || 15);
   if (fs <= minFs) return;
   const words = text.split(/\s+/).filter(Boolean);
-  if (!words.length) return;
   const pen = fitFlapTitle.pen || (fitFlapTitle.pen = document.createElement('canvas').getContext('2d'));
   pen.font = `${cs.fontStyle} ${cs.fontWeight} ${fs}px ${cs.fontFamily}`;
   if ('letterSpacing' in pen) pen.letterSpacing = cs.letterSpacing || '0px';
@@ -74,8 +89,10 @@ function fitFlapTitle(root) {
     const ww = pen.measureText(word).width;
     if (ww > widest) widest = ww;
   }
-  if (widest > avail - 2) {
-    const nextFs = Math.max(minFs, Math.floor(fs * ((avail - 2) / widest) * 10) / 10);
+  let nextFs = widest > avail ? Math.max(minFs, Math.floor(fs * ((avail - 4) / widest) * 10) / 10) : Math.max(minFs, +(fs * 0.92).toFixed(1));
+  h2.style.fontSize = nextFs + 'px';
+  for (let i = 0; i < 4 && nextFs > minFs && hasSplitWord(h2); i++) {
+    nextFs = Math.max(minFs, +(nextFs * 0.93).toFixed(1));
     h2.style.fontSize = nextFs + 'px';
   }
 }
