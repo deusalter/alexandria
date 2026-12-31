@@ -23,7 +23,21 @@ const WORD_RE = new RegExp(String.raw`${RUN}(?:['’\-]${RUN})*|[${EAST}][${EAST
 const LETTER_RE = /\p{L}/u;
 const LETTERS_RE = /\p{L}/gu;
 const UPPER_RE = /\p{Lu}/u;
-const escapeRegExp = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// A name of several words with Chinese or Japanese in it, as it stands between other words. Where Latin letters meet the
+// others they may touch or have a space or a bracket between them ("Python入門"); a Latin end of the name is the end of a word.
+const NO_SPACES = String.raw`${EAST}\u0E00-\u0EFF\u1000-\u109F\u1780-\u17FF`;
+const NO_SPACES_RE = new RegExp(`[${NO_SPACES}]`, 'v');
+const BETWEEN = String.raw`[^\p{L}\p{M}\p{N}\n.!?;:。！？；：]`;
+const LATIN = String.raw`[[\p{L}\p{Nd}]--[${NO_SPACES}]]`;
+function unspacedNameRe(words) {
+  const latinAt = (word, at) => !NO_SPACES_RE.test([...word].at(at));
+  const said = words.map((word, i) => {
+    if (!i) return word;
+    return (latinAt(words[i - 1], -1) === latinAt(word, 0) ? `${BETWEEN}{1,4}` : `${BETWEEN}{0,4}`) + word;
+  }).join('');
+  return new RegExp((latinAt(words[0], 0) ? `(?<!${LATIN})` : '') + said + (latinAt(words.at(-1), -1) ? `(?!${LATIN})` : ''), 'gv');
+}
 
 function cleanFolder(raw) {
   return typeof raw === 'string'
@@ -204,9 +218,7 @@ export function buildMentionIndex({ linkedNotes = [], works = [], texts = [], ma
     phraseMap[phrase] = targets.map((t) => `${t.id}\x1f${t.kind}\x1f${t.folder}`).sort();
     const words = phrase.split(' ');
     if (UNSPACED.test(phrase)) {
-      const re = words.length > 1
-        ? new RegExp(words.map(escapeRegExp).join('[ \\t]+'), 'g')
-        : null;
+      const re = words.length > 1 ? unspacedNameRe(words) : null;
       unspaced.push({ phrase, words, re, targets });
     } else if (words.length === 1) {
       singleWord.set(words[0], { targets, cased: hasLetterCase(words[0]) });

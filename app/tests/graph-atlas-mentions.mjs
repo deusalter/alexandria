@@ -143,6 +143,21 @@ await check('a name is found behind an emoji, between Japanese or Chinese, and b
   assert.deepEqual(found('We argued about Thoreau¹ and Čapek today.'), ['Thoreau', 'Čapek'].sort());
 });
 
+// 1d. A name of Latin letters and Japanese or Chinese ones is one name, however it stands in the note.
+await check('a name that mixes Latin letters with Japanese or Chinese is found between other words', async () => {
+  const src = { id: 'note:Study/Reading.md', relPath: 'Study/Reading.md', folder: 'Study', title: 'Reading Log' };
+  const linkedNotes = [src, ...['Python入門', 'GPT入門', 'Walden（森の生活）', '第2章 Walden', '村上 春樹'].map((title, i) => ({ id: `note:Other/${i}.md`, relPath: `Other/${i}.md`, folder: `Other${i}`, title }))];
+  const index = buildMentionIndex({ linkedNotes });
+  const found = (text) => findMentionsInText(src, text, index).map((h) => linkedNotes.find((n) => n.id === h.targetId).title).sort();
+  for (const text of ['I read Python入門 today.', '今日はPython入門を読んだ。', 'Python 入門を読んだ。', '今日はpython入門を読んだ。']) assert.deepEqual(found(text), ['Python入門'], text);
+  assert.deepEqual(found('これはGPT入門です。'), ['GPT入門']);
+  assert.deepEqual(found('友達とWalden（森の生活）を読む。'), ['Walden（森の生活）']);
+  assert.deepEqual(found('昨日、第2章 Waldenを読んだ。'), ['第2章 Walden']);
+  assert.deepEqual(found('村上 春樹の本。'), ['村上 春樹']);
+  // Another word that ends or begins so is not the name.
+  for (const text of ['CPython入門を読んだ。', '第2章 Waldenseを読んだ。', '第12章 Waldenを読んだ。', 'Python。入門を読んだ。']) assert.deepEqual(found(text), [], text);
+});
+
 // 2. Caps and ordering: <=3 per target folder pair, <=6 per note, across top folders first.
 await check('caps enforce max 3 per folder pair, max 6 per note, prioritizing across top folders first', async () => {
   const src = { id: 'note:Novel/Draft/Scene.md', relPath: 'Novel/Draft/Scene.md', folder: 'Novel/Draft', title: 'Scene One' };
