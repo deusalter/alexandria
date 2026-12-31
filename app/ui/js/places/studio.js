@@ -15,20 +15,43 @@ import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
 import { coming, slot } from '../themes.js';
 import { store } from '../store.js';
-import { voice } from '../aloud.js';
 import { drawn } from '../live.js';
 import { askServer } from '../stream.js';
-import { mount as openStudio } from '../../studio/index.js';
 import { hasUnsavedPlans, mountFolderHome } from '../../studio/home.js';
 import { mountTable } from '../../studio/table.js';
 import { mountProjects } from '../../studio/projects.js';
-import { awaited } from '../../studio/sheet.js';
+import { awaited, nn } from '../../studio/basics.js';
 import '../project-rules.js';
-import { bodyOf, nn, sections } from '../../studio/text.js';
-import { makeDesk } from '../../desk/index.js';
-import { READY } from '../../desk/near.js';
-import { readerCopyCitationAction } from '../../desk/copy-quote.js';
 import { asset, remember, stuck, unsaved } from './reader-shared.js';
+
+// Whether the keyboard has gone to something else since `from` had it. The bar draws its rows again while a chapter opens: the row you pressed is then another element that leads to the same page.
+const wentElsewhere = (e, from, host) => !!e && e !== from && !e.contains(host) && !(from && !from.isConnected && from.closest('a[href]') && e.matches('a[href]') && e.getAttribute('href') === from.closest('a[href]').getAttribute('href'));
+
+// Load CodeMirror, the writing editor, desk and aloud only when opening a writing route or warming in idle.
+let editorMod = null, editorLoading = null;
+function loadEditor() {
+  if (editorMod) return Promise.resolve(editorMod);
+  if (!editorLoading) {
+    editorLoading = Promise.all([
+      import('../../studio/index.js'),
+      import('../../studio/text.js'),
+      import('../../vendor/codemirror/commands.js'),
+      import('../../desk/index.js'),
+      import('../../desk/near.js'),
+      import('../../desk/copy-quote.js'),
+      import('../aloud.js'),
+    ]).then(([studio, text, , desk, near, copyQuote, aloud]) => (editorMod = {
+      openStudio: studio.mount,
+      bodyOf: text.bodyOf,
+      sections: text.sections,
+      makeDesk: desk.makeDesk,
+      READY: near.READY,
+      readerCopyCitationAction: copyQuote.readerCopyCitationAction,
+      voice: aloud.voice,
+    }), (e) => { editorLoading = null; throw e; });
+  }
+  return editorLoading;
+}
 
 // Kept when the place is drawn again (another theme, an agent's arrangement), so the caret stays where it was.
 let now = null; // { host, arg, studio, page, leaving }
@@ -53,13 +76,14 @@ function syncLive(force = false) {
   put(it);
 }
 function put({ id, st, title }) {
+  if (!editorMod) return;
   const x = A.manuscripts.find(y => y.id === id);
   if (!x) return;
   title ||= x.title;
   const byN = new Map((x.chapters || []).map(c => [c.n, c]));
   x.title = title;
-  x.chapters = sections(st).filter(s => s.kind === 'chapter').map(s => {
-    const old = byN.get(s.n) || {}, body = bodyOf(st, s);
+  x.chapters = editorMod.sections(st).filter(s => s.kind === 'chapter').map(s => {
+    const old = byN.get(s.n) || {}, body = editorMod.bodyOf(st, s);
     return { ...old, id: `${id}/${nn(s.n)}`, manuscriptId: id, n: s.n, title: s.title || '', rawText: body, text: body ? body.split(/\n\n+/).filter(Boolean) : [] };
   });
   emit('manuscripts:changed', { id });
@@ -106,9 +130,9 @@ const remarks = id => answersFor(to => {
 
 const isShown = id => { const el = document.getElementById(id); return el && !el.hidden; };
 const context = shell => ({
-  A, store, local: window.localStorage, api, voice, remarks, go, announce,
+  A, store, local: window.localStorage, api, voice: editorMod?.voice, remarks, go, announce,
   // The Reader beside the manuscript: the same book, the same marks.
-  reader: { A, store, api, chapter: openChapter, stuck, announce, go, asset, remember, unsaved, slot, coming, local: window.localStorage, scale: () => scale * textZoom(), selectionActions: () => [readerCopyCitationAction({ api, store, A, style: () => deskNow?.style?.() })], empty() {} },
+  reader: { A, store, api, chapter: openChapter, stuck, announce, go, asset, remember, unsaved, slot, coming, local: window.localStorage, scale: () => scale * textZoom(), selectionActions: () => (editorMod ? [editorMod.readerCopyCitationAction({ api, store, A, style: () => deskNow?.style?.() })] : []), empty() {} },
   scale: () => scale * textZoom(), slot, coming,
   light: () => state.light,
   drawerHost: shell.drawerHost || null,
@@ -121,10 +145,10 @@ const context = shell => ({
   aimed: id => hand.userSuperseded('draft.aim', null, { noRender: true, of: p => p.manuscript === id }),
   furniture: P => { if (state.route.surface === 'studio') drawFurniture(P); },
   opens: (P, what) => { if (state.route.surface === 'studio') drawOpeningAt(P, what); },
-  near: READY,
+  near: editorMod?.READY,
   agents: { ids: AGENTS, nameOf: agentName, hear: askServer },
   agentGloss,
-  desk: room => (deskNow = makeDesk({ ...room, answer: answerHere, A, api, go, store, arrived: () => refresh(), toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS, agentsHere, slot, coming, scale: () => scale * textZoom() })),
+  desk: room => (deskNow = editorMod?.makeDesk({ ...room, answer: answerHere, A, api, go, store, arrived: () => refresh(), toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS, agentsHere, slot, coming, scale: () => scale * textZoom() })),
   ask: () => openAsk({ direct: true }),
   everywhere: words => searchFor(true, false, words),
   letGo: closeAsk,
@@ -185,35 +209,49 @@ function dropParked() {
   old.host.remove();
 }
 
+function isDashboardRoute(route) {
+  if (isProjectsRoute(route) || isFolderRoute(route) || isTableRoute(route)) return true;
+  const begun = route.arg ? null : awaited(A.manuscripts, store);
+  return !begun && isHomeRoute(route, A.manuscripts);
+}
+
+export function prepare(route) {
+  if (editorMod || isDashboardRoute(route)) return null;
+  return loadEditor();
+}
+
 function scheduleWarm(it, msId, shell) {
   cancelWarm();
   if (!msId || parked) return;
   const run = () => {
     warmTimer = 0;
     if (parked || now !== it || !it.studio?.table || it.studio.id !== msId) return;
-    const snap = it.studio.snapshotDraft?.();
-    if (!snap?.manuscript?.chapters?.length) return;
-    const offHost = h('div', { class: 'reader-place' });
-    let warmPage = null, warmDesk = null;
-    const warmCtx = {
-      ...context(shell),
-      initialDraft: snap,
-      startParked: true,
-      desk: room => (warmDesk = makeDesk({ ...room, answer: answerHere, A, api, go, store, arrived: () => refresh(), toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS, agentsHere, slot, coming, scale: () => scale * textZoom() })),
-      opened(P) {
-        warmPage = P;
-        P.lay = () => now?.studio.sides?.place();
-        Object.defineProperty(P, 'drawer', { get: () => now?.studio.drawer || null, configurable: true });
-      },
-    };
-    const warmStudio = openStudio(offHost, { arg: msId, query: new URLSearchParams() }, warmCtx);
-    const entry = { id: msId, host: offHost, studio: warmStudio, page: null, desk: null, mutated: false };
-    parked = entry;
-    warmStudio.ready.then(() => {
-      if (parked !== entry) return;
-      entry.page = warmPage;
-      entry.desk = warmDesk;
-    }).catch(() => { if (parked === entry) dropParked(); });
+    loadEditor().then((mod) => {
+      if (parked || now !== it || !it.studio?.table || it.studio.id !== msId) return;
+      const snap = it.studio.snapshotDraft?.();
+      if (!snap?.manuscript?.chapters?.length) return;
+      const offHost = h('div', { class: 'reader-place' });
+      let warmPage = null, warmDesk = null;
+      const warmCtx = {
+        ...context(shell),
+        initialDraft: snap,
+        startParked: true,
+        desk: room => (warmDesk = mod.makeDesk({ ...room, answer: answerHere, A, api, go, store, arrived: () => refresh(), toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS, agentsHere, slot, coming, scale: () => scale * textZoom() })),
+        opened(P) {
+          warmPage = P;
+          P.lay = () => now?.studio.sides?.place();
+          Object.defineProperty(P, 'drawer', { get: () => now?.studio.drawer || null, configurable: true });
+        },
+      };
+      const warmStudio = mod.openStudio(offHost, { arg: msId, query: new URLSearchParams() }, warmCtx);
+      const entry = { id: msId, host: offHost, studio: warmStudio, page: null, desk: null, mutated: false };
+      parked = entry;
+      warmStudio.ready.then(() => {
+        if (parked !== entry) return;
+        entry.page = warmPage;
+        entry.desk = warmDesk;
+      }).catch(() => { if (parked === entry) dropParked(); });
+    }, () => {});
   };
   warmTimer = typeof window.requestIdleCallback === 'function'
     ? window.requestIdleCallback(run, { timeout: 600 })
@@ -258,7 +296,7 @@ export function mount(main, route, shell) {
     if (now.studio.drawer) emit('studio:drawer', now.studio.drawer);
     now.studio.draft?.check?.(true);
     const from = shell.from || document.activeElement;
-    const gone = (e) => e && e !== from && !e.contains(now.host);
+    const gone = (e) => wentElsewhere(e, from, now.host);
     if (!searching() && !askOpen() && !gone(document.activeElement)) now.studio.focus();
   } else {
     let initialDraft = null;
@@ -303,9 +341,21 @@ export function mount(main, route, shell) {
         ? mountFolderHome(it.host, route, baseCtx)
         : wantDash
           ? mountTable(it.host, route, baseCtx)
-          : openStudio(it.host, route, baseCtx);
+          : editorMod
+            ? editorMod.openStudio(it.host, route, baseCtx)
+            : {
+                ready: loadEditor().then((mod) => {
+                  if (now !== it) return;
+                  const live = mod.openStudio(it.host, route, baseCtx);
+                  it.studio = live;
+                  return live.ready;
+                }),
+                again() {},
+                destroy() {},
+                focus() {},
+              };
     // It takes the keyboard when it is ready, unless you have gone to something else meanwhile, in the bar or at its own foot: what you press is meant for that.
-    const gone = (e) => e && e !== from && !e.contains(it.host);
+    const gone = (e) => wentElsewhere(e, from, it.host);
     settling = it.studio.ready.then(() => {
       if (now === it && !searching() && !askOpen() && !gone(document.activeElement)) it.studio.focus();
       if (now === it && wantDash && !parked) scheduleWarm(it, it.studio.id, shell);
