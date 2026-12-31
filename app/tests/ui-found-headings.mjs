@@ -603,12 +603,12 @@ try {
     if (hits.some((h) => /Section 1/i.test(h))) throw new Error(`Search must not show "Section 1": ${JSON.stringify(hits)}`);
     await page.keyboard.press('Escape');
 
-    // Add a bookmark at June 2, 1910 and check the left-rail Bookmarks tab + ribbon scrubber
+    // Add a bookmark at June 2, 1910 and check the left-rail Bookmarks tab
     await page.keyboard.press('b');
     await page.waitForTimeout(200);
     await nav.show(page);
-    await page.waitForSelector('#rail-here .rh-tab', { timeout: 6000 });
-    await page.click('#rail-here .rh-tab:has-text("Bookmarks")');
+    await page.waitForSelector('#rail-here .rh-tabs button[role="tab"]', { timeout: 6000 });
+    await page.click('#rail-here .rh-tabs button[role="tab"]:has-text("Bookmarks")');
     await waitInPage(page, () => document.querySelectorAll('#rail-here .rh-item').length > 0, null, 'rail bookmark listed');
     const railBm = await page.evaluate(() => [...document.querySelectorAll('#rail-here .rh-item')].map((e) => e.textContent.trim()));
     if (!railBm.some((t) => t.includes('June 2, 1910')) || railBm.some((t) => /Section 1/i.test(t))) {
@@ -619,7 +619,6 @@ try {
 
     // Morning page: stopped reading in Shape B -> shows "June 2, 1910", NEVER "Section 1"
     await page.goto(`${srv.baseUrl}/#morning`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.morn-page, .morn-lead, .morn-part', { timeout: 10000 });
     await waitInPage(page, () => (document.querySelector('#main')?.textContent || '').includes('April Chronicle'), null, 'Morning shows April Chronicle');
     const morningText = await page.evaluate(() => document.querySelector('#main')?.textContent || '');
     if (!morningText.includes('June 2, 1910')) {
@@ -653,6 +652,7 @@ try {
   });
 
   await runner.check('negative book with shouted dialogue keeps its page ranges and renders no false headings', async () => {
+    await nav.hide(page);
     await page.goto(`${srv.baseUrl}/#reader/${shoutId}`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.book .blk', { timeout: 10000 });
     await page.waitForTimeout(250);
