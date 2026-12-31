@@ -17,7 +17,7 @@ import { blocksOf, draw } from './mind/markdown.js';
 import { hasTag, tagsAsked } from './mind/tags.js';
 import { capitals, languageOf, runs, together } from './script.js';
 import { toast } from './pieces.js';
-import { PLACES, chapterCount, go, lastText, openLabel, openTarget, parse, placeName, trail } from './router.js';
+import { PLACES, chapterCount, go, goToTrail, lastText, openLabel, openTarget, parse, placeName, trail } from './router.js';
 import { scale as uiScale } from './scale.js';
 import { state } from './state.js';
 import { store } from './store.js';
@@ -654,7 +654,7 @@ function lately(full) {
   for (let i = trail.at - 1; i >= 0; i--) {
     const e = trail.entries[i]; if (!e) continue;
     const x = thingAt(e.hash);
-    if (x || full) add({ ...(x || { name: placeName(parse(e.hash)) }), back: trail.at - i });
+    if (x || full) add({ ...(x || { name: placeName(parse(e.hash)) }), back: trail.at - i, trailIndex: i });
   }
   // What you were in before this window was opened, in the order you left it.
   for (const what of store.get('lately', [])) {
@@ -1303,6 +1303,7 @@ function open(x) {
   searchFor(false, true);
   if (inStudioBeside) { inStudioBeside(x.note); return; }
   if (x.run && (!x.hash || x.group === 'agents')) { x.run(); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); } // done where you are, or jumps to an agent answer and opens it
+  else if (typeof x.trailIndex === 'number') goToTrail(x.trailIndex);
   else if (x.back) history.go(-x.back);
   else { go(x.group === 'books' && x.work && !x.chapter ? openTarget(x.work.id) : foundBy(x, () => toWords(x))); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); }
 }
