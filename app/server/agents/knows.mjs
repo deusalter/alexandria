@@ -1519,7 +1519,7 @@ async function loadMentionedChapters(archiveDir, msId, prompt, { excludeChapterN
   if (!msId || !hasChapterReferenceHint(prompt) || budget < MIN_NAMED_CHAPTER_SLICE) {
     return { chapters: [], omitted: [], chars: 0 };
   }
-  if (isExcluded(msId, { manuscriptId: msId, kind: 'manuscript' })) {
+  if (isExcluded(msId, { manuscriptId: msId, kind: 'manuscript' }) || leftOutSet?.has(msId)) {
     return { chapters: [], omitted: [], chars: 0 };
   }
   const asBook = await draftAsBook(archiveDir, msId).catch(() => null);

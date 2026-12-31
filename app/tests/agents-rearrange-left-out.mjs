@@ -395,6 +395,214 @@ await check('Work on this reports a left-out answer as left out rather than priv
   await closeAsked(dir);
 });
 
+// 5. Whole manuscript or whole book left out omits all its chapters, margin notes, and linked notes
+//    from every arrangement regardless of what is open, while a direct question in Notes about one of
+//    its notes is still answered.
+await check('Wholly left-out manuscript or book omits all its chapters, margin notes, and linked notes from arrangements while Notes Ask on the note still answers', async () => {
+  const { dir, workId, ch1, msId } = await setupArchive('whole-arrange-everywhere');
+  const genDir = path.join(dir, 'memory', 'notes', 'General');
+  await fs.mkdir(genDir, { recursive: true });
+  await fs.writeFile(path.join(genDir, 'HarbourLog.md'), 'NOTE_GENERAL_OPEN General harbour weather log for winter.\n', 'utf8');
+
+  const srv = await startServer({ archiveDir: dir, port: 0, host: '127.0.0.1' });
+  servers.add(srv);
+  const base = `http://127.0.0.1:${srv.port}`;
+
+  await setBookLeftOut(dir, msId, { ref: msId, kind: 'manuscript', label: 'Causeway Draft', leaveOut: true });
+  await setBookLeftOut(dir, workId, { ref: workId, kind: 'book', label: 'The Beacon Log', leaveOut: true });
+
+  const arrangePrompts = [];
+  setAgentRunner(async ({ prompt }) => {
+    arrangePrompts.push(String(prompt || ''));
+    return JSON.stringify({ say: 'Arranged.', do: [{ verb: 'theme.switch', params: { theme: 'mordant', light: 'night' } }] });
+  });
+
+  const places = [
+    { place: 'studio', state: { openText: { id: `${msId}/01`, title: 'The Pier' }, supportedVerbs: ['theme.switch', 'passages.gather', 'desk.set'] } },
+    { place: 'notes', state: { openNote: 'Causeway/People/Maren.md', supportedVerbs: ['theme.switch', 'passages.gather'] } },
+    { place: 'library', state: { lastOpen: { manuscript: { id: msId, title: 'Causeway Draft' }, book: { id: workId, title: 'The Beacon Log' } }, supportedVerbs: ['theme.switch', 'passages.gather', 'library.group'] } },
+    { place: 'graph', state: { lastOpen: { manuscript: { id: msId, title: 'Causeway Draft' }, book: { id: workId, title: 'The Beacon Log' } }, supportedVerbs: ['theme.switch', 'passages.gather'] } },
+    { place: 'reader', state: { openText: { id: ch1, title: 'Chapter One' }, supportedVerbs: ['theme.switch', 'passages.gather', 'thread.follow'] } },
+  ];
+
+  for (const cfg of places) {
+    const r = await postJson(base, srv.token, '/api/arrange', {
+      agent: 'claude',
+      place: cfg.place,
+      request: 'Gather what I have.',
+      state: cfg.state,
+    });
+    assert.equal(r.status, 200, `arrange in ${cfg.place} should succeed`);
+    const p = arrangePrompts.at(-1);
+    assert.ok(!p.includes('NOTE_MAREN_OPEN'), `${cfg.place}: linked note Maren of wholly left-out manuscript omitted`);
+    assert.ok(!p.includes('NOTE_TOMAS_SECRET'), `${cfg.place}: linked note Tomas of wholly left-out manuscript omitted`);
+    assert.ok(!p.includes(`${msId}/01`), `${cfg.place}: chapter of wholly left-out manuscript omitted`);
+    assert.ok(!p.includes('Causeway Draft'), `${cfg.place}: wholly left-out manuscript omitted`);
+    assert.ok(!p.includes('t-beacon-1'), `${cfg.place}: chapter of wholly left-out book omitted`);
+    assert.ok(!p.includes('MARGIN_NOTE_CH2_NOTCH'), `${cfg.place}: margin note of wholly left-out book omitted`);
+    assert.ok(!p.includes('The Beacon Log'), `${cfg.place}: wholly left-out book omitted`);
+    if (cfg.place !== 'graph') {
+      assert.ok(p.includes('NOTE_GENERAL_OPEN'), `${cfg.place}: unrelated open note stays listed`);
+    }
+  }
+
+  // A question asked in Notes about one of the wholly left-out manuscript's own notes is still answered
+  // (the person points directly at that note), without pulling in chapters of the left-out manuscript.
+  const notePrompts = [];
+  setConversationRunner(async ({ prompt }) => {
+    notePrompts.push(String(prompt || ''));
+    return 'Maren charts the north channel each autumn.';
+  });
+  await runConversationTurn(dir, {
+    agent: 'claude',
+    model: 'sonnet',
+    place: 'notes',
+    prompt: 'What does this note say about Maren compared with chapter 1?',
+    anchor: { ref: 'note:Causeway/People/Maren.md' },
+  });
+  assert.equal(notePrompts.length, 1, 'Notes Ask on the note itself still runs');
+  assert.ok(notePrompts[0].includes('NOTE_MAREN_OPEN'), 'Notes Ask includes the note the person pointed at');
+  assert.ok(!notePrompts[0].includes('granite steps at dusk'), 'Notes Ask does not pull chapters of a wholly left-out manuscript');
+});
+
+// 6. Individual left-out items (book chapter, book margin note, manuscript note) stay out of every
+//    arrangement, including from Library, Graph, or another work's place.
+await check('Left-out chapter, margin note, or manuscript note stays out of arrangements from Library, Graph, and other works', async () => {
+  const { dir, workId, ch1, ch2, msId } = await setupArchive('cross-place-arrange');
+  const otherWorkId = 'w-almanac';
+  await atomicWriteJson(path.join(dir, 'books', otherWorkId, 'text', '001.json'), {
+    id: 't-almanac-1',
+    workId: otherWorkId,
+    n: 1,
+    title: 'January',
+    form: 'prose',
+    footnotes: [],
+    blocks: [{ id: 't-almanac-1:0', n: 0, kind: 'p', text: 'ALMANAC_OPEN_TEXT The tide tables begin with the first neap of January.' }],
+  });
+  await atomicWriteJson(path.join(dir, 'books', otherWorkId, 'meta.json'), {
+    id: otherWorkId,
+    title: 'Coastal Almanac',
+    author: 'R. Gale',
+    textIds: ['t-almanac-1'],
+    anchorTexts: ['t-almanac-1'],
+  });
+  await fs.appendFile(
+    path.join(dir, 'notes', `${workId}.jsonl`),
+    JSON.stringify({
+      id: 'a-beacon-ch1',
+      workId,
+      textId: ch1,
+      target: `${ch1}:0`,
+      quote: 'trimmed the wick',
+      note: 'MARGIN_NOTE_CH1_OUT This margin note was left out directly.',
+      date: '2026-12-29',
+    }) + '\n',
+    'utf8'
+  );
+
+  const srv = await startServer({ archiveDir: dir, port: 0, host: '127.0.0.1' });
+  servers.add(srv);
+  const base = `http://127.0.0.1:${srv.port}`;
+
+  await setBookLeftOut(dir, workId, { ref: ch2, kind: 'chapter', label: 'Chapter Two', leaveOut: true });
+  await setBookLeftOut(dir, workId, { ref: 'a-beacon-ch1', kind: 'note', label: 'Margin note', leaveOut: true });
+  await setBookLeftOut(dir, msId, { ref: 'note:Causeway/People/Tomas.md', kind: 'note', label: 'Tomas', leaveOut: true });
+
+  const prompts = [];
+  setAgentRunner(async ({ prompt }) => {
+    prompts.push(String(prompt || ''));
+    return JSON.stringify({ say: 'Arranged.', do: [{ verb: 'theme.switch', params: { theme: 'mordant', light: 'night' } }] });
+  });
+
+  const checks = [
+    { name: 'library', place: 'library', state: { supportedVerbs: ['theme.switch', 'passages.gather', 'library.group'] } },
+    { name: 'graph', place: 'graph', state: { lastOpen: { book: { id: otherWorkId, title: 'Coastal Almanac' } }, supportedVerbs: ['theme.switch', 'passages.gather'] } },
+    { name: 'other-book-reader', place: 'reader', state: { openText: { id: 't-almanac-1', title: 'January' }, supportedVerbs: ['theme.switch', 'passages.gather'] } },
+    { name: 'studio-of-ms', place: 'studio', state: { openText: { id: `${msId}/01`, title: 'The Pier' }, supportedVerbs: ['theme.switch', 'passages.gather', 'desk.set'] } },
+    { name: 'notes', place: 'notes', state: { openNote: 'Causeway/People/Maren.md', supportedVerbs: ['theme.switch', 'passages.gather'] } },
+  ];
+
+  for (const c of checks) {
+    const r = await postJson(base, srv.token, '/api/arrange', {
+      agent: 'claude',
+      place: c.place,
+      request: 'Gather related passages and notes.',
+      state: c.state,
+    });
+    assert.equal(r.status, 200, `${c.name}: arrange succeeded`);
+    const p = prompts.at(-1);
+    assert.ok(!p.includes('t-beacon-2'), `${c.name}: left-out chapter 2 omitted`);
+    assert.ok(!p.includes('MARGIN_NOTE_CH2_NOTCH'), `${c.name}: margin note on left-out chapter 2 omitted`);
+    assert.ok(!p.includes('MARGIN_NOTE_CH1_OUT'), `${c.name}: left-out margin note on chapter 1 omitted`);
+    assert.ok(!p.includes('NOTE_TOMAS_SECRET'), `${c.name}: left-out manuscript note Tomas omitted`);
+    if (c.place !== 'graph') {
+      assert.ok(p.includes('NOTE_MAREN_OPEN'), `${c.name}: open note Maren stays listed`);
+    }
+  }
+});
+
+// 7. With a left-out chapter itself open in the Reader, rearranging still lists the book's other
+//    non-left-out chapters.
+await check('Arranging with a left-out chapter open still lists the other chapters of that book', async () => {
+  const { dir, workId, ch1, ch2, ch3 } = await setupArchive('open-left-out-siblings');
+  const srv = await startServer({ archiveDir: dir, port: 0, host: '127.0.0.1' });
+  servers.add(srv);
+  const base = `http://127.0.0.1:${srv.port}`;
+
+  await setBookLeftOut(dir, workId, { ref: ch2, kind: 'chapter', label: 'Chapter Two', leaveOut: true });
+
+  const prompts = [];
+  setAgentRunner(async ({ prompt }) => {
+    prompts.push(String(prompt || ''));
+    return JSON.stringify({ say: 'Arranged.', do: [{ verb: 'theme.switch', params: { theme: 'mordant', light: 'night' } }] });
+  });
+
+  const r = await postJson(base, srv.token, '/api/arrange', {
+    agent: 'claude',
+    place: 'reader',
+    request: 'Trace the turning points across this book.',
+    state: {
+      openText: { id: ch2, title: 'Chapter Two', workTitle: 'The Beacon Log' },
+      supportedVerbs: ['theme.switch', 'thread.follow', 'passages.gather'],
+    },
+  });
+  assert.equal(r.status, 200);
+  const p = prompts.at(-1);
+  assert.ok(!p.includes('t-beacon-2:0'), 'open left-out chapter 2 blocks omitted');
+  assert.ok(!p.includes('copper gauge carried a deep notch'), 'open left-out chapter 2 words omitted');
+  assert.ok(p.includes(`Chapters of open book (${workId}):`), 'sibling chapter list still included');
+  assert.ok(p.includes(ch1) && p.includes(ch3), 'other non-left-out chapters 1 and 3 are listed');
+});
+
+// 8. With a whole book left out, Ask Two names the book (not "Book · Chapter One") and sends nothing.
+await check('Ask Two names the book itself when the whole book is left out', async () => {
+  const { dir, workId, ch1 } = await setupArchive('two-whole-book-label');
+  const srv = await startServer({ archiveDir: dir, port: 0, host: '127.0.0.1' });
+  servers.add(srv);
+  const base = `http://127.0.0.1:${srv.port}`;
+
+  await setBookLeftOut(dir, workId, { ref: workId, kind: 'book', label: '', leaveOut: true });
+
+  let calls = 0;
+  setConversationRunner(async () => {
+    calls += 1;
+    return 'Should not run.';
+  });
+
+  const r = await postJson(base, srv.token, '/api/two', {
+    agents: ['claude', 'codex'],
+    place: 'reader',
+    prompt: 'What is happening on the pier?',
+    anchor: { workId, textId: ch1, block: `${ch1}:0` },
+  });
+  assert.equal(r.status, 409, `expected 409 left_out, got ${r.status} ${r.text}`);
+  assert.equal(r.json?.code, 'left_out');
+  assert.equal(r.json?.leftOut?.ref, workId);
+  assert.equal(r.json?.leftOut?.label, 'The Beacon Log', `expected book name without chapter suffix, got: ${JSON.stringify(r.json)}`);
+  assert.ok(String(r.json?.error || '').startsWith('The Beacon Log is left out'), `unexpected error: ${r.text}`);
+  assert.equal(calls, 0, 'Ask Two must not call any agent when whole book is left out');
+});
+
 try { await closeArchiveIndex(root); } catch {}
 try { closeAllNoteIndexes(); } catch {}
 await fs.rm(root, { recursive: true, force: true }).catch(() => {});
