@@ -139,12 +139,12 @@ try {
       return b && b.textContent.trim() === 'Keep as note' && !b.disabled;
     });
 
-    // Person writes their own words into the note at top and bottom before keeping again.
+    // Person writes a remark right behind the signature line, a line under it, and text at top and bottom before keeping again.
     const beforeEdit = (await readNote(notePath)).note;
-    const withPersonWords = `My opening reflection.\n\n${beforeEdit.content}\n\nMy closing reflection.\n`;
+    const withPersonWords = `My opening reflection.\n\n${beforeEdit.content.replace('— Claude Code', '— Claude Code — I doubt this.\nMy own line right under it.')}\n\nMy closing reflection.\n`;
     await writeNote(notePath, withPersonWords, beforeEdit.rev);
 
-    // Keep again -> adds Q2+A2 right under Q1+A1 inside the SAME note, preserving person's words untouched.
+    // Keep again -> adds Q2+A2 at the very END of the SAME note, never splitting the signature line or moving user remarks.
     await page.locator('.dl-keep').click();
     await page.waitForFunction(() => {
       const b = document.querySelector('.dl-keep');
@@ -154,12 +154,12 @@ try {
     must(afterFollowUpList.total === initialCount, `Must remain one note (got ${afterFollowUpList.total} vs ${initialCount})`);
     const afterFollowUp = (await readNote(notePath)).note;
     must(afterFollowUp.content.includes('My opening reflection.'), 'Person opening text must remain intact');
+    must(afterFollowUp.content.includes('— Claude Code — I doubt this.\nMy own line right under it.'), 'Remark behind signature line and line under it must stay intact on the earlier answer');
     must(afterFollowUp.content.includes('My closing reflection.'), 'Person closing text must remain intact');
     must(afterFollowUp.content.includes('What role do the basalt ledges play?') && afterFollowUp.content.includes('basalt ledges frame'), 'Follow-up exchange must be added to the same note');
-    const idx1 = afterFollowUp.content.indexOf('quiet resolve.');
+    const idxClosing = afterFollowUp.content.indexOf('My closing reflection.');
     const idx2 = afterFollowUp.content.indexOf('What role do the basalt ledges play?');
-    const idxLink = afterFollowUp.content.indexOf('](#reader/');
-    must(idx1 < idx2 && idx2 < idxLink, 'Newer exchange must be inserted under older exchange and above the reader link');
+    must(idxClosing >= 0 && idx2 > idxClosing, 'Newer exchange must always be added at the very end of the note');
 
     // Close and reopen -> still says Kept, never offers a duplicate "(2)" note.
     await page.keyboard.press('Escape');
@@ -190,9 +190,9 @@ try {
     });
     const afterEditedAppend = (await readNote(notePath)).note;
     must(afterEditedAppend.content.includes('edited basalt note'), 'Person edits to older exchange must never be overwritten');
-    must(afterEditedAppend.content.indexOf('My closing reflection.') < afterEditedAppend.content.indexOf('Why mention the brass tripod?'), 'When older snippet was changed, newer exchange appends at the end');
+    must(afterEditedAppend.content.indexOf('edited basalt note') < afterEditedAppend.content.indexOf('Why mention the brass tripod?'), 'Newer exchange appends at the very end after prior content');
 
-    // Delete the note -> reopening Ask offers Keep as note again and creates the note anew with all exchanges.
+    // Delete Conv 1's note, then let a second conversation take the freed filename -> Conv 1 must NOT append into Conv 2's note.
     const delRes = await fetch(`${srv.baseUrl}/api/notes/file?path=${encodeURIComponent(notePath)}`, {
       method: 'DELETE',
       headers: srv.headers,
@@ -200,25 +200,55 @@ try {
     must(delRes.ok, 'delete note should succeed');
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dlg', { state: 'detached' });
-    await page.locator('.margin .gloss').first().click();
-    await page.waitForSelector('.dl-keep');
-    await page.waitForFunction(() => {
-      const b = document.querySelector('.dl-keep');
-      return b && b.textContent.trim() === 'Keep as note' && !b.disabled;
-    });
+
+    // Start Conv 2 on the same book and keep it as a note so it claims the freed path.
+    await page.keyboard.press('a');
+    await page.waitForSelector('.dl-line');
+    next = { text: 'A completely separate answer for the second thread.' };
+    await page.locator('.dl-line').fill('Second separate conversation question?');
+    await page.locator('.dl-line').press('Enter');
+    await page.waitForFunction(() => (document.querySelector('.dlg .dl-said')?.textContent || '').includes('completely separate answer'));
     await page.locator('.dl-keep').click();
     await page.waitForFunction(() => {
       const b = document.querySelector('.dl-keep');
       return b && b.textContent.trim() === 'Kept' && b.disabled;
     });
-    const recreatedList = await listNotes();
-    must(recreatedList.total === initialCount, `Recreated note count should be ${initialCount}, got ${recreatedList.total}`);
-    const recreated = (await readNote(recreatedList.notes[0].path)).note;
+    const conv2Before = (await readNote(notePath)).note;
+    must(conv2Before.content.includes('Second separate conversation question?'), 'Second conversation should have claimed the freed note path');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dlg', { state: 'detached' });
+
+    // Reopen Conv 1 from the margin: must NOT say Kept because the freed path now holds another conversation.
+    const conv1Gloss = page.locator('.margin .gloss').filter({ hasNotText: 'Second separate conversation question?' }).filter({ hasNotText: 'completely separate answer' }).first();
+    await conv1Gloss.click();
+    await page.waitForSelector('.dl-keep');
+    await page.waitForFunction(() => {
+      const b = document.querySelector('.dl-keep');
+      return b && b.textContent.trim() === 'Keep as note' && !b.disabled;
+    });
+    // Ask follow-up Q4 in Conv 1 and keep -> must leave Conv 2's note untouched and create a new note with all Conv 1 exchanges.
+    next = { text: 'The beacon marks the channel.' };
+    await page.locator('.dl-line').fill('What does the beacon mark?');
+    await page.locator('.dl-line').press('Enter');
+    await page.waitForFunction(() => (document.querySelector('.dlg .dl-said')?.textContent || '').includes('beacon marks the channel'));
+    await page.locator('.dl-keep').click();
+    await page.waitForFunction(() => {
+      const b = document.querySelector('.dl-keep');
+      return b && b.textContent.trim() === 'Kept' && b.disabled;
+    });
+    const conv2After = (await readNote(notePath)).note;
+    must(conv2After.content === conv2Before.content, `Conv 2 note must stay untouched when Conv 1 keeps after path reuse: ${conv2After.content}`);
+    const afterReuseList = await listNotes();
+    must(afterReuseList.total === initialCount + 1, `Expected a new separate note for Conv 1 (${initialCount + 1}), got ${afterReuseList.total}`);
+    const conv1NewNoteInfo = afterReuseList.notes.find((n) => n.path !== notePath);
+    must(conv1NewNoteInfo, 'Missing newly created note for Conv 1');
+    const conv1New = (await readNote(conv1NewNoteInfo.path)).note;
     must(
-      recreated.content.includes('What does this opening establish?')
-        && recreated.content.includes('What role do the basalt ledges play?')
-        && recreated.content.includes('Why mention the brass tripod?'),
-      'Recreated note must contain every finished exchange',
+      conv1New.content.includes('What does this opening establish?')
+        && conv1New.content.includes('What role do the basalt ledges play?')
+        && conv1New.content.includes('Why mention the brass tripod?')
+        && conv1New.content.includes('What does the beacon mark?'),
+      'Conv 1 new note must contain every finished exchange of Conv 1',
     );
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dlg', { state: 'detached' });

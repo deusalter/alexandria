@@ -1601,8 +1601,8 @@ export async function withMemory(archiveDir, thread) {
     }) };
   }
   if (out.keptNote?.path) {
-    const exists = await getNote(archiveDir, out.keptNote.path, { partial: true }).then(() => true, () => false);
-    if (!exists) out = { ...out, keptNote: null };
+    const note = await getNote(archiveDir, out.keptNote.path).catch(() => null);
+    if (!note || !noteBelongsToConversation(note.content, out)) out = { ...out, keptNote: null };
   }
   return out;
 }
@@ -2812,12 +2812,22 @@ function groupConversationExchanges(turns = []) {
   return out;
 }
 
+function noteBelongsToConversation(content, thread) {
+  if (typeof content !== 'string' || !content.trim() || !thread) return false;
+  const norm = content.replace(/\r\n?/g, '\n');
+  const firstAsked = thread.turns?.find((t) => t?.by === 'you' && String(t.text || '').trim())?.text?.trim()
+    || String(thread.prompt || '').trim();
+  if (firstAsked && norm.includes('**' + firstAsked + '**')) return true;
+  if (thread.id && new RegExp(`(?:[?&#/=]|\\b)${thread.id}(?![0-9a-zA-Z_-])`, 'i').test(norm)) return true;
+  return false;
+}
+
 /**
  * Keep a conversation in Notes: one conversation is one note.
  * First call creates a note with all finished exchanges; subsequent calls add only newer
- * finished exchanges under the older ones (or at the end if the person edited/moved the
- * earlier conversation text), never altering anything the person wrote. If the note was
- * deleted/trashed, creates it anew with all finished exchanges.
+ * finished exchanges at the very end of that note, never altering anything the person wrote.
+ * If the note was deleted/trashed or replaced by another note at the same path, creates a
+ * new note with all finished exchanges.
  */
 export async function keepConversationAsNote(archiveDir, id, rawBody = {}) {
   const cleanId = typeof id === 'string' ? id.trim().toLowerCase() : '';
@@ -2837,7 +2847,8 @@ export async function keepConversationAsNote(archiveDir, id, rawBody = {}) {
     const prev = thread.keptNote && typeof thread.keptNote === 'object' ? thread.keptNote : null;
     let existing = null;
     if (prev?.path) {
-      existing = await getNote(resolvedArchiveDir, prev.path).catch(() => null);
+      const cand = await getNote(resolvedArchiveDir, prev.path).catch(() => null);
+      if (cand && noteBelongsToConversation(cand.content, thread)) existing = cand;
     }
 
     if (existing) {
@@ -2860,25 +2871,12 @@ export async function keepConversationAsNote(archiveDir, id, rawBody = {}) {
       const newerText = newBlocks.join('\n\n');
       const eol = existing.content.includes('\r\n') ? '\r\n' : '\n';
       const insertBlock = eol === '\r\n' ? newerText.replace(/\r?\n/g, '\r\n') : newerText;
-      const snippet = typeof prev.lastSnippet === 'string' && prev.lastSnippet.trim()
-        ? (eol === '\r\n' ? prev.lastSnippet.replace(/\r?\n/g, '\r\n') : prev.lastSnippet)
-        : '';
-      const at = snippet ? existing.content.lastIndexOf(snippet) : -1;
-      let nextContent;
-      if (at >= 0) {
-        const pos = at + snippet.length;
-        const before = existing.content.slice(0, pos);
-        const after = existing.content.slice(pos);
-        nextContent = before + eol + eol + insertBlock + (after || eol);
-      } else {
-        const trimmedEnd = existing.content.replace(/(?:\r?\n)+$/, '');
-        nextContent = trimmedEnd ? trimmedEnd + eol + eol + insertBlock + eol : insertBlock + eol;
-      }
+      const trimmedEnd = existing.content.replace(/(?:\r?\n)+$/, '');
+      const nextContent = trimmedEnd ? trimmedEnd + eol + eol + insertBlock + eol : insertBlock + eol;
       const saved = await saveNote(resolvedArchiveDir, existing.path, nextContent, { expectedRev: existing.rev });
       thread.keptNote = {
         path: saved.path,
         keptTurnIds: allDoneIds,
-        lastSnippet: newBlocks[newBlocks.length - 1],
       };
       await saveThreadRecord(resolvedArchiveDir, thread);
       return { note: saved, conversation: thread, created: false, updated: true };
@@ -2922,7 +2920,6 @@ export async function keepConversationAsNote(archiveDir, id, rawBody = {}) {
     thread.keptNote = {
       path: created.path,
       keptTurnIds: allDoneIds,
-      lastSnippet: exchangeBlocks[exchangeBlocks.length - 1] || '',
     };
     await saveThreadRecord(resolvedArchiveDir, thread);
     return { note: created, conversation: thread, created: true, updated: false };
