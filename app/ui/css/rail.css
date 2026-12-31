@@ -212,7 +212,9 @@ html[data-nav="left"][data-rail-peek="true"] #head {
   }
 }
 /* Never let top-bar quiet / writing / book-away opacity rules fight left-rail visibility; always opaque over facing pages */
+html[data-theme][data-nav="left"].book-pages #head,
 html[data-nav="left"].book-pages #head {
+  background: var(--ground);
   background-color: var(--ground);
   backdrop-filter: none;
 }
@@ -431,7 +433,7 @@ html[data-nav="left"] #head .wordmark {
 }
 @container (max-width: 249px) {
   html[data-nav="left"] #head .wordmark {
-    margin: calc(36 * var(--u)) 0 0;
+    margin: calc(40 * var(--u)) 0 0;
     padding: 0 var(--rail-pad);
     max-width: 100%;
     min-height: 0;
@@ -440,7 +442,7 @@ html[data-nav="left"] #head .wordmark {
   }
 }
 html[data-nav="left"][data-rail-narrow="true"] #head .wordmark {
-  margin: calc(36 * var(--u)) 0 0;
+  margin: calc(40 * var(--u)) 0 0;
   padding: 0 var(--rail-pad);
   max-width: 100%;
   min-height: 0;
