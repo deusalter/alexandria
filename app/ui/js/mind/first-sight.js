@@ -3,12 +3,12 @@
    For the Atlas, the pencil sketch shows its lands and their names at their real places (the last kept layout,
    or the one the server has); if no layout is known yet, only the empty ground. */
 import { A, api } from '../archive.js';
-import { layLands, readLands } from '../../graphs/atlas/js/lands.js';
+import { STEP, pack, readLands } from '../../graphs/atlas/js/lands.js';
 import { booksOf, sketch, sketchAtlas } from './graph-sketch.js';
 
 export const SIGHT_VERSION = 2;
 const SHAPE_TOLERANCE = 1.18; // reject cached pictures whose aspect ratio differs by more than 18% from the live stage
-const ATLAS_PRELOAD_WAIT = 260; // wait briefly for cold server graph so the real Atlas sketch paints before iframe starts without stalling large archives
+const ATLAS_PRELOAD_WAIT = 420; // enough for cold small/medium archives to paint the sketch before the iframe starts, never stalling large ones
 const theme = () => document.documentElement.dataset.theme || 'mordant';
 const light = () => (document.documentElement.dataset.light === 'night' ? 'night' : 'day');
 export const addressOf = graph =>
@@ -71,7 +71,49 @@ function readAtlasLayout() {
   return null;
 }
 
-/** Derive top-level Atlas lands at their exact starting places from server graph + kept places + saved moves. */
+const GAP = [230, 24, 14, 10];
+const LARGEST = 0.21;
+const wideOf = name => 0.56 * Math.max(3, String(name || '').length);
+
+/** Fast land-only geometry (same disc radii, nesting, and top-level pack as layLands without sorting/placing thousands of nodes). */
+function layLandGeometry(lands, weight) {
+  for (let k = lands.length - 1; k >= 0; k--) {
+    const l = lands[k];
+    const discs = l.kids.map(c => ({ r: lands[c].r, kid: c }));
+    let room = 0;
+    for (const i of l.own) room += (1 + 0.9 * weight[i]) ** 2;
+    l.ownR = l.own.length ? STEP * 0.54 * Math.sqrt(room) + STEP * 0.45 : 0;
+    if (l.own.length && discs.length) discs.push({ r: l.ownR, kid: -1 });
+    let inner = l.ownR;
+    l.ox = l.oy = 0;
+    if (discs.length) {
+      inner = pack(discs, GAP[Math.min(3, l.depth + 1)]);
+      for (const d of discs) {
+        if (d.kid < 0) { l.ox = d.x; l.oy = d.y; }
+        else { lands[d.kid].hx = d.x; lands[d.kid].hy = d.y; }
+      }
+    }
+    l.em = Math.min(LARGEST * inner, (1.5 * inner) / wideOf(l.name));
+    l.em = l.name ? Math.max(l.em, 7) : 0;
+    if (l.parent >= 0 && l.all > 0.8 * lands[l.parent].all) l.em *= 0.6;
+    const lift = l.parent < 0 && l.name ? Math.max(l.em * 0.85, 44) : l.em * 0.85;
+    l.r = inner + lift;
+    l.inner = inner;
+    l.oy += lift * 0.5;
+    for (const d of discs) if (d.kid >= 0) lands[d.kid].hy += lift * 0.5;
+  }
+  const top = lands.map((_, k) => k).filter(k => lands[k].parent < 0);
+  const discs = top.map(k => ({ r: lands[k].r, k }));
+  if (discs.length) pack(discs, GAP[0], 1.5);
+  for (const d of discs) { lands[d.k].hx = d.x; lands[d.k].hy = d.y; }
+  for (const l of lands) {
+    const p = l.parent < 0 ? null : lands[l.parent];
+    l.x = l.hx + (p ? p.x : 0);
+    l.y = l.hy + (p ? p.y : 0);
+  }
+}
+
+/** Derive Atlas lands at their exact starting places from server graph + kept places + saved moves. */
 export function atlasLandsFromData(graph, kept, savedState) {
   const g = graph?.data || graph;
   if (g && Array.isArray(g.nodes) && g.nodes.length) {
@@ -99,9 +141,10 @@ export function atlasLandsFromData(graph, kept, savedState) {
     } else {
       for (let i = 0; i < N; i++) weight[i] = nodes[i].type === 'work' ? 2.2 : 0.6;
     }
-    const { lands, landOf } = readLands(nodes, g.lands || []);
+    const { lands } = readLands(nodes, g.lands || []);
     if (!lands.length) return null;
-    const place = layLands(nodes, lands, landOf, weight);
+    layLandGeometry(lands, weight);
+    const place = settled ? new Float32Array(N * 2) : null;
     if (settled) {
       lands.forEach(l => {
         const p = l.parent < 0 ? null : lands[l.parent];
@@ -122,7 +165,7 @@ export function atlasLandsFromData(graph, kept, savedState) {
     const shift = (k, dx, dy) => {
       const l = lands[k];
       l.x += dx; l.y += dy;
-      for (const i of l.own) { place[2 * i] += dx; place[2 * i + 1] += dy; }
+      if (place) for (const i of l.own) { place[2 * i] += dx; place[2 * i + 1] += dy; }
       for (const c of l.kids) shift(c, dx, dy);
     };
     lands.forEach((l, idx) => {
@@ -259,7 +302,7 @@ function enrichFromCached(computed, cached) {
   });
 }
 
-async function resolveAtlasLands(preload) {
+async function resolveAtlasLands(preload, startedAt = Date.now()) {
   const cached = readAtlasLayout();
   const freshP = preload
     ? Promise.all([
@@ -269,9 +312,10 @@ async function resolveAtlasLands(preload) {
       ])
     : null;
   if (freshP) {
+    const budget = cached ? 30 : Math.max(40, ATLAS_PRELOAD_WAIT - (Date.now() - startedAt));
     const fast = await Promise.race([
       freshP,
-      wait(cached ? 30 : ATLAS_PRELOAD_WAIT).then(() => null),
+      wait(budget).then(() => null),
     ]);
     if (fast) {
       const computed = enrichFromCached(atlasLandsFromData(fast[0], fast[1], fast[2]), cached);
@@ -304,6 +348,7 @@ async function resolveAtlasLands(preload) {
 
 /** Shows it on the veil while waits(). hang(src) hangs a picture there. False: there is nothing of it to show yet, and no book. */
 export async function show(veil, graph, waits, hang, preload = null) {
+  const startedAt = Date.now();
   const want = addressOf(graph);
   const res = await fetch(want, { cache: 'no-store' }).catch(() => null),
     last = res?.status === 200 ? await res.blob() : null;
@@ -368,7 +413,7 @@ export async function show(veil, graph, waits, hang, preload = null) {
         paintAtlas(null, { replace: true });
       }
     };
-    const { lands, freshP } = await resolveAtlasLands(preload);
+    const { lands, freshP } = await resolveAtlasLands(preload, startedAt);
     if (lands) paintAtlas(lands);
     if (freshP) {
       // Never block iframe startup, and when the fresh server answer arrives (e.g. after a folder
