@@ -1308,7 +1308,7 @@ export function mount(main, _route, ctx) {
     if (!cur || !A.get(cur.id)) { remaining = null; foreEdge = null; remainingForBook = null; return; }
     const saved = store.get('place.' + cur.id, null)?.book;
     if (Number.isFinite(saved)) cur.placeFrac = Math.max(0, Math.min(1, saved));
-    const overallPace = pace(countedRows(data?.rows || [])) || table?.overallPace || null;
+    const overallPace = table?.overallPace || pace(data?.rows || []) || null;
     const key = cur.id + ':' + (cur.lastRow?.chapter || '') + ':' + (cur.lastRow?.to || 0) + ':' + (cur.pace?.wpm || 0) + ':' + (overallPace?.wpm || 0) + ':' + (cur.rows?.length || 0) + ':' + (cur.placeFrac ?? '');
     if (remainingForBook === key) return;
     remainingForBook = key;
@@ -1413,12 +1413,17 @@ export function mount(main, _route, ctx) {
 
     loadBookRemaining();
     ensurePassages(table.candles.find(c => c.isToday) || table.candles.at(-1));
-    if (stage.clientWidth > 0 && stage.clientHeight > 0) redrawStage();
-    else {
+    // Defer the initial canvas render to the next frame so microtask-cached book metadata
+    // (openBook / loadBookRemaining) settles first and Proof paints the canvas once instead of twice.
+    if (!lastLayout) {
       groupLayer.replaceChildren();
       flamesLayer.replaceChildren();
       ticksLayer.replaceChildren();
       calloutsLayer.replaceChildren();
+      scheduleStage(true);
+    } else if (stage.clientWidth > 0 && stage.clientHeight > 0) {
+      redrawStage();
+    } else {
       scheduleStage(true);
     }
   }

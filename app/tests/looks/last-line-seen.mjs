@@ -20,7 +20,7 @@ export default async ({ page, shot }) => {
     readThrough(ALEXANDRIA.get(id));
     AX.go('#library/' + id);
   }, id);
-  await page.waitForSelector('.lib-title-row .still-reading');
+  await page.waitForSelector('.lib-flap-go .still-reading');
   await shot('shelf');
   await page.locator('.lib-about').first().click();
   await page.waitForSelector('.bs-facts .still-reading');

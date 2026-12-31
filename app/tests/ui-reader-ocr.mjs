@@ -118,13 +118,13 @@ try {
 
   await runner.check('Library shows "Pictures only" for an unread scan and not for a text PDF', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library/${scanWorkId}`, { waitUntil: 'load' });
-    await page.waitForSelector('.lib-hand .lib-title');
-    const ofScan = await page.locator('.lib-hand .lib-of').textContent();
+    await page.waitForSelector('.lib-flap .lib-title');
+    const ofScan = await page.locator('.lib-flap .lib-of').textContent();
     ok(/Pictures only/.test(ofScan || ''), `expected "Pictures only" in .lib-of, got ${JSON.stringify(ofScan)}`);
 
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library/${textWorkId}`, { waitUntil: 'load' });
-    await page.waitForSelector('.lib-hand .lib-title');
-    const ofText = (await page.locator('.lib-hand .lib-of').count()) ? await page.locator('.lib-hand .lib-of').textContent() : '';
+    await page.waitForSelector('.lib-flap .lib-title');
+    const ofText = (await page.locator('.lib-flap .lib-of').count()) ? await page.locator('.lib-flap .lib-of').textContent() : '';
     ok(!/Pictures only/.test(ofText || ''), `text PDF must not show "Pictures only", got ${JSON.stringify(ofText)}`);
   });
 
@@ -330,11 +330,11 @@ try {
 
     // Returning to Library for this book drops "Pictures only", and Details shows the machine-reading provenance
     await page.evaluate((id) => { location.hash = `#library/${id}`; }, scanWorkId);
-    await page.waitForFunction(() => document.querySelector('.lib-hand .lib-title')?.textContent?.includes('Harbor Ledger Scan'));
-    const ofAfter = (await page.locator('.lib-hand .lib-of').count()) ? await page.locator('.lib-hand .lib-of').textContent() : '';
+    await page.waitForFunction(() => document.querySelector('.lib-flap .lib-title')?.textContent?.includes('Harbor Ledger Scan'));
+    const ofAfter = (await page.locator('.lib-flap .lib-of').count()) ? await page.locator('.lib-flap .lib-of').textContent() : '';
     ok(!/Pictures only/.test(ofAfter || ''), `recognised book must no longer say "Pictures only", got ${JSON.stringify(ofAfter)}`);
 
-    await page.locator('.lib-hand').locator('a.lib-about').click();
+    await page.locator('.lib-flap').locator('a.lib-about').click();
     await page.waitForSelector('.bs-ocr');
     const detVal = (await page.locator('.bs-ocr').textContent()) || '';
     ok(/machine/i.test(detVal) && /English/i.test(detVal), `Details must name machine and language, got ${JSON.stringify(detVal)}`);

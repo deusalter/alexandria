@@ -28,7 +28,7 @@ try {
       await authenticateContext(ctx, srv);
       const p = await ctx.newPage();
       await p.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=${light}&nohint#library`);
-      await p.waitForSelector('.lib-title');
+      await p.waitForSelector('.shelf [role=option]');
       await p.evaluate(() => document.fonts.ready);
       await p.locator('#rail-here [data-lib-sort="author"]').click();
       await p.waitForSelector('.lib-find input');

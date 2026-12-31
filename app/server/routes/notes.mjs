@@ -1,5 +1,6 @@
 import { preview, putAway } from '../notes/put-away.mjs';
-import { lookupClientKey } from '../idempotency.mjs';
+import { listDailyNotes } from '../notes/daily.mjs';
+import { lookupClientKey, rememberClientKey } from '../idempotency.mjs';
 import { makeNote, destination, evaluate, learnFolder, projectAt } from '../notes/filing.mjs';
 import { followRules } from '../agents/project-rules.mjs';
 import { notifyArchiveChanged } from '../archive.mjs';
@@ -16,6 +17,7 @@ import {
   saveAttachment,
   readAttachment,
   moveNoteOrFolder,
+  moveNotesBatch,
   trashPath,
   listTrash,
   restoreTrash,
@@ -89,6 +91,17 @@ async function asKept(relPath, read) {
 }
 
 export const routes = [
+  // List Obsidian-style daily notes in memory/notes/ (read-only) for the Daybook
+  {
+    method: 'GET',
+    path: '/api/notes/daily',
+    async handler(_req, res, { archiveDir, query, sendJson }) {
+      const sync = parseBoolParam(query.get('sync'), false);
+      const result = await listDailyNotes(archiveDir, { sync });
+      sendJson(res, 200, result);
+    },
+  },
+
   // One-level folder tree + trail + counts
   {
     method: 'GET',
@@ -201,8 +214,22 @@ export const routes = [
     path: '/api/notes/file',
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
       const body = await readJsonBody(req);
-      const note = await makeNote(archiveDir, body);
-      sendJson(res, 201, { note });
+      try {
+        const note = await makeNote(archiveDir, body);
+        sendJson(res, 201, { note });
+      } catch (err) {
+        if (err && err.statusCode === 409 && err.conflict) {
+          sendJson(res, 409, {
+            error: err.message || 'This note changed on disk since you opened it.',
+            conflict: true,
+            currentRev: err.currentRev ?? null,
+            currentContent: err.currentContent ?? null,
+            diskMtimeMs: err.diskMtimeMs ?? null,
+          });
+          return;
+        }
+        throw err;
+      }
     },
   },
 
@@ -244,13 +271,18 @@ export const routes = [
       };
       try {
         const note = await saveTo(body.path);
+        if (body.clientKey) rememberClientKey(archiveDir, 'note', body.clientKey, { path: note.path, rev: note.rev });
         sendJson(res, 200, { note });
       } catch (err) {
         if (err?.statusCode === 404 && body.clientKey) {
           const cur = lookupClientKey(archiveDir, 'note', body.clientKey);
           if (cur?.path && cur.path !== body.path) {
             try {
-              const note = await saveTo(cur.path, expectedRev, body.expectedMtimeMs ?? null);
+              const revToCheck = expectedRev !== null && expectedRev !== undefined
+                ? expectedRev
+                : (cur.rev || null);
+              const note = await saveTo(cur.path, revToCheck, body.expectedMtimeMs ?? null);
+              rememberClientKey(archiveDir, 'note', body.clientKey, { path: note.path, rev: note.rev });
               sendJson(res, 200, { note });
               return;
             } catch (retryErr) {
@@ -343,6 +375,41 @@ export const routes = [
       ];
       if (told.length) await notifyArchiveChanged(archiveDir, told).catch(() => {});
       sendJson(res, 200, { ...result, ...(followed.length ? { followed: followed.length } : {}) });
+    },
+  },
+
+  // Batch move / Step back for multiple notes or folders in one request
+  {
+    method: 'POST',
+    path: '/api/notes/move-batch',
+    async handler(req, res, { archiveDir, readJsonBody, httpError, sendJson }) {
+      const body = await readJsonBody(req);
+      if (!Array.isArray(body.items) || !body.items.length) {
+        throw httpError(400, 'An "items" array of { from, to } moves is required.');
+      }
+      const updateLinks = body.updateLinks !== false;
+      const batch = await moveNotesBatch(archiveDir, body.items, { updateLinks });
+      const { renamedInAsked } = await loadAsked();
+      const told = new Set();
+      let totalFollowed = 0;
+      const moved = [];
+      for (const item of batch.moved) {
+        const { linkRevisions, ...clean } = item;
+        await followRules(archiveDir, clean.moved.from, clean.moved.to, null, null, linkRevisions).catch(() => {});
+        await renamedInAsked(archiveDir, clean.moved.from, clean.moved.to).catch(() => {});
+        const followed = await refsFollow(archiveDir, clean.moved).catch(() => []);
+        totalFollowed += followed.length;
+        for (const p of followed) told.add(p);
+        if (clean.atlasFollowed) told.add('state.json');
+        for (const f of clean.updatedBeyond || []) told.add(f.path);
+        moved.push({ ...clean, ...(followed.length ? { followed: followed.length } : {}) });
+      }
+      if (told.size) await notifyArchiveChanged(archiveDir, [...told]).catch(() => {});
+      sendJson(res, 200, {
+        moved,
+        failed: batch.failed,
+        ...(totalFollowed ? { followed: totalFollowed } : {}),
+      });
     },
   },
 
