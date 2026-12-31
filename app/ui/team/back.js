@@ -3,6 +3,7 @@
 import { questionWords } from '../js/project-rules.js';
 import { enc } from '../js/address.js';
 import { h, md } from '../js/dom.js';
+import { parseInlineTokens, plainMarkdown, stripTruncatedMarks } from '../js/plain-markdown.js';
 import { runs } from '../desk/passage.js';
 import { sentenceOf } from './near.js';
 import { crossing, plies } from './plies.js';
@@ -29,11 +30,7 @@ export const counted = r => [settled(r), toDecide(r)].filter(Boolean).join(' · 
 /** Who did it, and whose a change or a page is when several did. */
 export const handOf = (r, e) => e?.by || r.agent, whoDid = (r, agentName) => (r.agents || [r.agent]).map(agentName).join(', ');
 /** Words you pointed at, as the name of what is done about them. */
-const cleanQuote = (s) => read(s)
-  .replace(/(^|[\s(“‘«\-–—])(?:\*{1,3}|__|==|~~|`)(?=\S)/g, '$1')
-  .replace(/(?<=\S)(?:\*{1,3}|__|==|~~|`)(?=$|[\s.,;:!?”’»…\-–—])/g, '')
-  .replace(/\s+/g, ' ')
-  .trim();
+const cleanQuote = (s) => stripTruncatedMarks(s);
 export const quoted = (s) => { const t = cutTo(cleanQuote(s), 44); return /^[“„«"‘]/.test(t) ? t : `“${t}”`; };
 /** What it was about, by its name. */
 export const called = (r, title) => (r.about.part && !r.about.name ? quoted(r.about.part.words) : r.name || (r.about.n ? title(r.about.n) : r.about.path ? base(r.about.path) : title()));
@@ -72,27 +69,108 @@ export function inShort(r, agentName, open, act) {
   return [button(r.ask, open, 'thr-asked'), h('div', { class: 'thr-acts' }, doing(r, agentName), result())];
 }
 
-const read = (t) => String(t || '')
-  .replace(/<!--[\s\S]*?(?:-->|$)/g, '')
-  .replace(/\[\^[^\]\s]+\]/g, '')
-  .replace(/^#{1,6}\s+/gm, '')
-  .replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1')
-  .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-  .replace(/`([^`]+)`/g, '$1')
-  .replace(/\*\*([^*]+)\*\*|__([^_]+)__/g, '$1$2')
-  .replace(/==([^=]+)==|~~([^~]+)~~/g, '$1$2')
-  .replace(/(?<!\\)\*(?=\S)([^*]+?)(?<=\S)\*/g, '$1')
-  .replace(/(?<!\w)_(?=\S)([^_]+?)(?<=\S)_(?!\w)/g, '$1')
-  .replace(/\\([*_~=`[\]\\])/g, '$1');
+const read = (t) => plainMarkdown(t, { blocks: true, collapse: false });
 const few = (s, first, last) => (s.length < 110 ? s : `${first ? '' : s.slice(0, 50).replace(/\S*$/, '')}… ${last ? '' : s.slice(-50).replace(/^\S*/, '')}`);
+
+// Split plain text tokens on word/whitespace boundaries so formatting-only diffs trim cleanly around unchanged words.
+function splitFormattingAtoms(str) {
+  const atoms = [];
+  for (const tok of parseInlineTokens(str)) {
+    if (tok.kind !== 'text') { atoms.push(tok); continue; }
+    for (const part of tok.raw.match(/\s+|[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]+/gu) || []) atoms.push({ kind: 'text', raw: part, text: part });
+  }
+  return atoms;
+}
+
+function renderFormattedNodes(tokens, { showLinks = false } = {}) {
+  return tokens.map((tok) => {
+    if (tok.kind === 'text') return tok.text;
+    if (tok.kind === 'code') return h('code', null, tok.text);
+    const kids = tok.children ? renderFormattedNodes(tok.children, { showLinks }) : [tok.text];
+    if (tok.kind === 'strong-em') return h('strong', null, h('em', null, ...kids));
+    if (tok.kind === 'strong') return h('strong', null, ...kids);
+    if (tok.kind === 'em') return h('em', null, ...kids);
+    if (tok.kind === 'del') return h('del', null, ...kids);
+    if (tok.kind === 'mark') return h('mark', null, ...kids);
+    if (tok.kind === 'link' || tok.kind === 'image') {
+      if (!showLinks) return h('span', null, ...kids);
+      return h('span', { class: 'thr-link' },
+        h('span', { class: 'thr-link-text' }, ...kids),
+        tok.href ? [' ', h('span', { class: 'thr-link-to' }, `(${tok.href})`)] : '');
+    }
+    return tok.text;
+  });
+}
+
+function formatSignature(tokens, { showLinks = false } = {}) {
+  return tokens.map((tok) => {
+    if (tok.kind === 'text') return tok.text;
+    if (tok.kind === 'code') return `<code>${tok.text}</code>`;
+    const inner = tok.children ? formatSignature(tok.children, { showLinks }) : tok.text;
+    if (tok.kind === 'link' || tok.kind === 'image') {
+      return showLinks ? `<link href="${tok.href || ''}">${inner}</link>` : inner;
+    }
+    return `<${tok.kind}>${inner}</${tok.kind}>`;
+  }).join('');
+}
+
+function hasLinkToken(tokens) {
+  return tokens.some((t) => t.kind === 'link' || t.kind === 'image' || (t.children && hasLinkToken(t.children)));
+}
+
+/** Render a formatting-only difference (italics, bold, code, link target, heading marks) so old and new are visibly distinct. */
+function renderDressDiff(oldRaw, newRaw, { showLinks } = {}) {
+  const oldToks = parseInlineTokens(oldRaw);
+  const newToks = parseInlineTokens(newRaw);
+  const links = showLinks ?? (hasLinkToken(oldToks) || hasLinkToken(newToks));
+  const oldSig = formatSignature(oldToks, { showLinks: links });
+  const newSig = formatSignature(newToks, { showLinks: links });
+  if (oldSig === newSig) {
+    return [h('s', null, oldRaw), ' ', h('b', null, newRaw)];
+  }
+  return [
+    h('s', null, ...renderFormattedNodes(oldToks, { showLinks: links })),
+    ' ',
+    h('b', null, ...renderFormattedNodes(newToks, { showLinks: links })),
+  ];
+}
+
 /** A change as one reads it, in its sentence: the words that went struck through, the new ones beside them, of the rest only what is near. What is new never begins with the comma or the full stop before it, and a blank that went is not drawn. */
 function changed(c) {
-  const list = runs(c.words, c.instead), [l, r] = sentenceOf(c), out = [read(l)]; let at = 0;
+  const [l, r] = sentenceOf(c);
+  if (c.words !== c.instead && read(c.words) === read(c.instead)) {
+    const a = splitFormattingAtoms(c.words), b = splitFormattingAtoms(c.instead);
+    let pre = 0;
+    while (pre < a.length && pre < b.length && a[pre].raw === b[pre].raw) pre++;
+    let suf = 0;
+    while (suf < a.length - pre && suf < b.length - pre && a[a.length - 1 - suf].raw === b[b.length - 1 - suf].raw) suf++;
+    const beforeRaw = a.slice(0, pre).map((t) => t.raw).join('');
+    const afterRaw = suf ? a.slice(a.length - suf).map((t) => t.raw).join('') : '';
+    const oldMid = a.slice(pre, a.length - suf).map((t) => t.raw).join('');
+    const newMid = b.slice(pre, b.length - suf).map((t) => t.raw).join('');
+    const oldTrim = oldMid.trim(), newTrim = newMid.trim();
+    const out = [read(l), few(read(beforeRaw), !l, false)];
+    if (/^\s/.test(oldMid || newMid) && (l || beforeRaw)) out.push(' ');
+    if (oldTrim || newTrim) out.push(...renderDressDiff(oldTrim || oldMid, newTrim || newMid));
+    if (/\s$/.test(newMid || oldMid)) out.push(' ');
+    out.push(few(read(afterRaw), false, true), read(r));
+    return out;
+  }
+  const list = runs(c.words, c.instead), out = [read(l)]; let at = 0;
   for (const x of list) {
     out.push(few(read(c.words.slice(at, x.from)), !at, false)); at = x.to;
     const went = c.words.slice(x.from, x.to), gone = went.trim(), [, gap, sign, came] = /^(\s*)((?:[,.;:!?]+\s+(?=\S))?)([^]*)$/.exec(x.insert), put = came.trimEnd(), first = !l && !x.from;
-    if (!first && (gone ? /^\s/.test(went) : gap && !sign)) out.push(' '); if (gone) out.push(h('s', null, read(first ? gone.replace(/^[,.;:]+\s*/, '') : gone)));
-    if (!first && sign) out.push(sign); else if (gone && put && !/^[,.;:!?]/.test(put)) out.push(' '); if (put) out.push(h('b', null, read(put))); if (/\s$/.test(x.insert || went)) out.push(' ');
+    if (!first && (gone ? /^\s/.test(went) : gap && !sign)) out.push(' ');
+    const goneClean = first ? gone.replace(/^[,.;:]+\s*/, '') : gone;
+    if (gone && put && goneClean !== put && read(goneClean) === read(put)) {
+      if (!first && sign) out.push(sign);
+      out.push(...renderDressDiff(goneClean, put));
+    } else {
+      if (gone) out.push(h('s', null, read(goneClean)));
+      if (!first && sign) out.push(sign); else if (gone && put && !/^[,.;:!?]/.test(put)) out.push(' ');
+      if (put) out.push(h('b', null, read(put)));
+    }
+    if (/\s$/.test(x.insert || went)) out.push(' ');
   } out.push(few(read(c.words.slice(at)), false, true), read(r)); return out;
 }
 
@@ -141,7 +219,7 @@ export function makeBack(room) {
   }
   let on = ''; const key = (r, f) => r.id + '/' + f.id, some = new Set(), meant = async (r, f) => { if (await room.act(r, 'leave', ids([f]))) room.say('Meant so.', { word: 'Undo', fn: () => room.act(r, 'take', ids([f])) }); };
   function finding(r, f) {
-    const place = (s) => h('button', { type: 'button', class: 'thr-there', onclick: () => room.there(r, s, f) }, s === f.first ? '' : h('i', null, s.n ? String(room.no?.(s.n) ?? s.n) : s.title), h('q', null, cutTo(read(s.words).replace(/[*_]+/g, ''), 120)));
+    const place = (s) => h('button', { type: 'button', class: 'thr-there', onclick: () => room.there(r, s, f) }, s === f.first ? '' : h('i', null, s.n ? String(room.no?.(s.n) ?? s.n) : s.title), h('q', null, cutTo(read(s.words), 120)));
     const all = h('div', { class: 'thr-both' }, h('div', null, place(f.first), f.second ? place(f.second) : '', f.doubts ? doubts(r, f) : '', h('div', { class: 'thr-acts' }, word('Mend it', () => room.mend(r, f)), word('It is meant', () => meant(r, f))))), line = h('button', { type: 'button', class: 'thr-why', onclick: () => { const was = on === key(r, f); on = was ? '' : key(r, f); for (const x of el.parentNode.children) x.open?.(x === el && !was); room.grown?.(r); if (!was) room.there(r, f.first, f); } }, h('i', null, f.first.n ? String(room.no?.(f.first.n) ?? f.first.n) : ''), h('span', null, f.first.n ? '' : h('em', null, f.first.title + ' '), f.why));
     const el = h('div', { class: 'thr-found', 'data-agent': f.by, 'data-id': f.id }, line, all); el.open = (is) => { el.classList.toggle('here', is); line.setAttribute('aria-expanded', String(is)); all.inert = !is; }; el.open(on === key(r, f)); if (r.against) { for (const e of ['pointerenter', 'focusin']) el.addEventListener(e, () => room.point?.(r, f.id)); for (const e of ['pointerleave', 'focusout']) el.addEventListener(e, () => room.point?.(r, null)); } return el;
   }

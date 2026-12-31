@@ -4,8 +4,10 @@
    passage's own page, never covering the chosen words. Closing leaves a quiet sign at the passage. */
 import { A, agentName, api, putSummons, refresh } from './archive.js';
 import { emit } from './bus.js';
-import { h, lead, md } from './dom.js';
+import { h, lead } from './dom.js';
+import { plainMarkdown } from './plain-markdown.js';
 import { openLeaf } from './leaf.js';
+import { preserveAnswerScroll, renderAnswerInto } from './mind/answer-md.js';
 import { chosenModel, signatureParts } from './models.js';
 import { registerOverlay } from './overlay.js';
 import { announce, toast, whyNow } from './pieces.js';
@@ -78,26 +80,7 @@ async function keepExplanationNote(source, content) {
   return res;
 }
 
-const paragraphs = (text) =>
-  String(text || '')
-    .split(/\n{2,}/)
-    .map((p) => p.trim())
-    .filter(Boolean)
-    .map((p) => h('p', { html: md(p).replace(/\n/g, '<br>') }));
-
-const plainMarkdown = (text) =>
-  String(text || '')
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/^\s*(?:(?:#{1,6}|[>*+-]|\d+\.)\s+)+/gm, '')
-    .replace(/(\*\*|__|~~)(.*?)\1/g, '$2')
-    .replace(/(`+)([^`]+)\1/g, '$2')
-    .replace(/(^|[^\w])(\*|_)([^*_\n]+)\2(?=$|[^\w])/g, '$1$3')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-const firstWords = (text, n = 22) => lead(plainMarkdown(text), n).lead;
+const firstWords = (text, n = 22) => lead(plainMarkdown(text, { collapse: true }), n).lead;
 const cleanText = (s) => String(s || '').replace(/\u00ad/g, '');
 const normPassage = (s) => cleanText(s).replace(/\s+/g, ' ').trim();
 const shutName = (ref) => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');
@@ -155,7 +138,7 @@ export function explainGloss(s, onOpen) {
   const quote = String(s.anchor?.quote || '').replace(/\u00ad/g, '').replace(/\s+/g, ' ').trim();
   const genericExplain = !rawPrompt || /^explain this (passage|page)\.?$/i.test(rawPrompt);
   const question = genericExplain && quote
-    ? `Explain “${firstWords(quote, 10)}”`
+    ? `Explain “${lead(quote, 10).lead}”`
     : (rawPrompt || (s.explain?.wholePage ? 'Explain this page' : 'Explain this passage'));
   const el = h(
     'div',
@@ -511,7 +494,9 @@ export function openExplain(opts = {}) {
           h('a', { href: '#settings', onclick: () => close({ reason: 'nav' }) }, 'Choose one in Settings'),
         ),
       );
+      preserveAnswerScroll(session.bodyEl, () => {
       session.bodyEl.replaceChildren(...nodes);
+    });
       place();
       return;
     }
@@ -532,7 +517,7 @@ export function openExplain(opts = {}) {
 
       const wrap = h('div', { class: 'ex-turn', 'data-depth': t.depth || 'brief', 'data-turn': t.id });
       if (t.text) {
-        wrap.append(...paragraphs(t.text));
+        renderAnswerInto(wrap, t.text);
       } else if (t.status === 'streaming') {
         wrap.append(h('span', { class: 'ans-pulse', role: 'img', 'aria-label': 'Explaining' }));
       }
@@ -618,7 +603,9 @@ export function openExplain(opts = {}) {
       nodes.push(wrap);
     }
 
-    session.bodyEl.replaceChildren(...nodes);
+    preserveAnswerScroll(session.bodyEl, () => {
+      session.bodyEl.replaceChildren(...nodes);
+    });
     if (running() && session.leaf) {
       session.bodyEl.scrollTop = session.bodyEl.scrollHeight;
     }
