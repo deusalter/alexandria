@@ -243,30 +243,26 @@ try {
       must(coldDays.sections.some(s => s.startsWith('Beta:') && s.includes('Beta across range note')), 'Beta mark under Beta: ' + JSON.stringify(coldDays.sections));
       must(coldDays.sections.some(s => s.startsWith('Epilogue:') && s.includes('Epilogue cold note')), 'Epilogue mark under Epilogue: ' + JSON.stringify(coldDays.sections));
 
-      // 2. Library flap, Continue label, and left-bar heading lookup cold (Reader still never opened).
-      await coldPage.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant#library/${rangeId}`);
-      await coldPage.waitForSelector('.lib-flap:not([hidden]) .lib-flap-chapters');
-      const coldLib = await coldPage.evaluate(async (wid) => {
+      // 2. Continue label and left-bar headingIndexAt while strictly cold (still only 1 anchorText loaded).
+      const coldApi = await coldPage.evaluate(async (wid) => {
         const { A } = await import('/ui/js/archive.js');
         const { openLabel } = await import('/ui/js/router.js');
         const { headingIndexAt } = await import('/ui/js/found-headings.js');
         const w = A.get(wid);
-        const hereChap = document.querySelector('.lib-flap .lib-flap-ch.here .lib-flap-ch-name')?.textContent?.trim() || '';
         const betaLabel = openLabel(w);
         const betaRailIdx = headingIndexAt(w, { textId: 't-rc-2', block: 't-rc-2:1' });
         const epilogueRailIdx = headingIndexAt(w, { textId: 't-rc-3', block: 't-rc-3:1' });
         window.AX.store.set('place.' + wid, { textId: 't-rc-3', block: 't-rc-3:1', at: 0, book: 0.95 });
         const epilogueLabel = openLabel(w);
         window.AX.store.set('place.' + wid, { textId: 't-rc-2', block: 't-rc-2:1', at: 0, book: 0.45 });
-        return { loadedAnchors: w?.anchorTexts?.length || 0, hereChap, betaLabel, epilogueLabel, betaRailIdx, epilogueRailIdx };
+        return { loadedAnchors: w?.anchorTexts?.length || 0, betaLabel, epilogueLabel, betaRailIdx, epilogueRailIdx };
       }, rangeId);
-      must(coldLib.loadedAnchors === 1, 'Library flap check must stay cold, got ' + coldLib.loadedAnchors);
-      must(coldLib.hereChap === 'Beta', 'cold Library flap highlights Beta: ' + JSON.stringify(coldLib));
-      must(coldLib.betaLabel === 'Continue, Beta', 'cold Continue label in Beta: ' + JSON.stringify(coldLib));
-      must(coldLib.epilogueLabel === 'Continue, Epilogue', 'cold Continue label in Epilogue: ' + JSON.stringify(coldLib));
-      must(coldLib.betaRailIdx === 1 && coldLib.epilogueRailIdx === -1, 'cold left-bar headingIndexAt: ' + JSON.stringify(coldLib));
+      must(coldApi.loadedAnchors === 1, 'Continue/rail check must stay cold, got ' + coldApi.loadedAnchors);
+      must(coldApi.betaLabel === 'Continue, Beta', 'cold Continue label in Beta: ' + JSON.stringify(coldApi));
+      must(coldApi.epilogueLabel === 'Continue, Epilogue', 'cold Continue label in Epilogue: ' + JSON.stringify(coldApi));
+      must(coldApi.betaRailIdx === 1 && coldApi.epilogueRailIdx === -1, 'cold left-bar headingIndexAt: ' + JSON.stringify(coldApi));
 
-      // 3. Search cold (still on Library, Reader never opened): finds Beta across range break and Epilogue.
+      // 3. Search strictly cold (only 1 anchorText loaded, Reader never opened): finds Beta across range break and Epilogue.
       await coldPage.keyboard.press('Control+k');
       await coldPage.waitForSelector('#finder:not([hidden]) input');
       await coldPage.fill('#finder input', 'copper lantern hung over Beta');
@@ -279,7 +275,13 @@ try {
       must(searchEp.some(s => s.includes('Epilogue')), 'cold Search Epilogue: ' + JSON.stringify(searchEp));
       await coldPage.keyboard.press('Escape');
 
-      // 4. Morning page cold (fresh navigation to #morning, Reader never opened): shows Beta, never Pages 41-80.
+      // 4. Library flap cold (Reader never opened): highlights Beta in the flap chapter list.
+      await coldPage.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant#library/${rangeId}`);
+      await coldPage.waitForSelector('.lib-flap:not([hidden]) .lib-flap-chapters');
+      const hereChap = await coldPage.evaluate(() => document.querySelector('.lib-flap .lib-flap-ch.here .lib-flap-ch-name')?.textContent?.trim() || '');
+      must(hereChap === 'Beta', 'cold Library flap highlights Beta, got: ' + JSON.stringify(hereChap));
+
+      // 5. Morning page cold (Reader never opened): shows Beta, never Pages 41-80.
       await coldPage.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant#morning`);
       await coldPage.waitForFunction(() => (document.querySelector('#main')?.textContent || '').includes('Harbour Reaches'));
       const coldMorning = await coldPage.evaluate(() => document.querySelector('#main')?.textContent || '');
