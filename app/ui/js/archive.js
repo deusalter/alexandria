@@ -107,7 +107,7 @@ export function keepChapter(id) {
       } else {
         A.prefetchNeighbours(id);
       }
-    }, 280);
+    }, 140);
   };
   if (typeof requestAnimationFrame === 'function') {
     prefetchRaf1 = requestAnimationFrame(() => { prefetchRaf1 = 0; prefetchRaf2 = requestAnimationFrame(deferPrefetch); });
