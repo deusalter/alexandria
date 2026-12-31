@@ -41,12 +41,16 @@ async function settledLandPoint(f, landId) {
       if (!a || a.moving || a.travels) return false;
       const idx = a.lands.findIndex(l => l.id === id);
       if (idx < 0) return false;
-      return Boolean(a.names.boxes.find(x => x[0] === idx));
+      const shut = a.arranged.isLandShut(idx);
+      const there = a.lands[idx].there;
+      // Wait for shut/open easing (0.4 s) to finish so names.boxes no longer holds both the dying and new boxes.
+      if (shut ? there > 0.01 : there < 0.95) return false;
+      const matches = a.names.boxes.filter(x => x[0] === idx);
+      return matches.length === 1;
     },
     landId,
     { timeout: 10000 },
   );
-  // Wait two frames so names.boxes reflects the settled picture after any shut/open or revert transition.
   await f.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
   return f.evaluate((id) => {
     const a = window.graph.atlas;
@@ -124,12 +128,7 @@ try {
     assert.equal(afterAgent.userShutKeys.length, 0, 'agent shut must not write into user state');
 
     // 2. User opens agent-shut Harbor via the land menu -> Harbor opens and is NOT saved as shut in state.json
-    const hBox = await f.evaluate(() => {
-      const a = window.graph.atlas;
-      const hi = a.lands.findIndex(l => l.id === 'Harbor');
-      const b = a.names.boxes.find(x => x[0] === hi);
-      return b ? { x: (b[1] + b[3]) / 2, y: (b[2] + b[4]) / 2 } : null;
-    });
+    const hBox = await settledLandPoint(f, 'Harbor');
     assert.ok(hBox, 'agent-shut Harbor island must be clickable');
     await f.locator('#gl').click({ button: 'right', position: { x: hBox.x, y: hBox.y } });
     await f.locator('#land-menu .lm-act', { hasText: 'Open' }).click();
@@ -141,13 +140,8 @@ try {
     assert.equal(stateAfterOpen?.state?.atlas?.shut?.Harbor, undefined, 'opening agent-shut Harbor must not save Harbor as shut');
 
     // 3. User colours Quarry hue 3 -> overrides agent's ochre
-    await f.waitForFunction(() => !window.graph.atlas.moving && !window.graph.atlas.travels && window.graph.atlas.names.boxes.length > 0, null, { timeout: 6000 });
-    const qBox = await f.evaluate(() => {
-      const a = window.graph.atlas;
-      const qi = a.lands.findIndex(l => l.id === 'Quarry');
-      const b = a.names.boxes.find(x => x[0] === qi);
-      return b ? { x: (b[1] + b[3]) / 2, y: (b[2] + b[4]) / 2 } : null;
-    });
+    const qBox = await settledLandPoint(f, 'Quarry');
+    assert.ok(qBox, 'Quarry label must be clickable');
     await f.locator('#gl').click({ button: 'right', position: { x: qBox.x, y: qBox.y } });
     await f.locator('#land-menu .lm-sw[data-hue="3"]').click();
     await page.keyboard.press('Escape');
@@ -187,6 +181,17 @@ try {
     await page.keyboard.press('Control+z');
     await f.waitForFunction(() => !window.graph.atlas.arranged.isLandShut(window.graph.atlas.lands.findIndex(l => l.id === 'Harbor')), null, { timeout: 5000 });
     await page.waitForFunction(() => window.alexandria.log.at(-1)?.status === 'stepped-back', null, { timeout: 5000 });
+    await waitInPage(
+      page,
+      async () => {
+        const s = await fetch('/api/state', { cache: 'no-store' }).then(r => r.json());
+        const log = s?.state?.hand?.state?.log || s?.state?.['hand.state']?.log || [];
+        return log.at(-1)?.status === 'stepped-back';
+      },
+      undefined,
+      'stepped-back agent change persisted before reload',
+      6000,
+    );
 
     // Reload -> Harbor MUST stay open (agent change stayed stepped-back!)
     await page.reload({ waitUntil: 'domcontentloaded' });
@@ -195,12 +200,8 @@ try {
     assert.equal(harborAfterReload, false, 'Ctrl+Z on agent change must stay back after reload');
 
     // User shuts Orchard, reloads -> Ctrl+Z opens Orchard, Ctrl+Shift+Z re-shuts Orchard!
-    const oBox = await f.evaluate(() => {
-      const a = window.graph.atlas;
-      const oi = a.lands.findIndex(l => l.id === 'Orchard');
-      const b = a.names.boxes.find(x => x[0] === oi);
-      return b ? { x: (b[1] + b[3]) / 2, y: (b[2] + b[4]) / 2 } : null;
-    });
+    const oBox = await settledLandPoint(f, 'Orchard');
+    assert.ok(oBox, 'Orchard label must be clickable');
     await f.locator('#gl').click({ button: 'right', position: { x: oBox.x, y: oBox.y } });
     await f.locator('#land-menu .lm-act', { hasText: 'Shut' }).click();
     await waitInPage(page, async () => (await fetch('/api/state', { cache: 'no-store' }).then(r => r.json()))?.state?.atlas?.shut?.Orchard === true, undefined, 'atlas shut Orchard persisted', 6000);
@@ -261,12 +262,7 @@ try {
     await f.waitForFunction(() => window.graph.atlas.arranged.isLandShut(window.graph.atlas.lands.findIndex(l => l.id === 'Harbor')), null, { timeout: 5000 });
 
     // 2. You open Harbor via land menu
-    const hBox = await f.evaluate(() => {
-      const a = window.graph.atlas;
-      const hi = a.lands.findIndex(l => l.id === 'Harbor');
-      const b = a.names.boxes.find(x => x[0] === hi);
-      return b ? { x: (b[1] + b[3]) / 2, y: (b[2] + b[4]) / 2 } : null;
-    });
+    const hBox = await settledLandPoint(f, 'Harbor');
     assert.ok(hBox, 'shut Harbor island must be clickable');
     await f.locator('#gl').click({ button: 'right', position: { x: hBox.x, y: hBox.y } });
     await f.locator('#land-menu .lm-act', { hasText: 'Open' }).click();
@@ -289,12 +285,7 @@ try {
     }, null, { timeout: 5000 });
 
     // 4. You colour Quarry hue 4 (overrides Codex ochre)
-    const qBox = await f.evaluate(() => {
-      const a = window.graph.atlas;
-      const qi = a.lands.findIndex(l => l.id === 'Quarry');
-      const b = a.names.boxes.find(x => x[0] === qi);
-      return b ? { x: (b[1] + b[3]) / 2, y: (b[2] + b[4]) / 2 } : null;
-    });
+    const qBox = await settledLandPoint(f, 'Quarry');
     assert.ok(qBox, 'Quarry label must be clickable');
     await f.locator('#gl').click({ button: 'right', position: { x: qBox.x, y: qBox.y } });
     await f.locator('#land-menu .lm-sw[data-hue="4"]').click();
