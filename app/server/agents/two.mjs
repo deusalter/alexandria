@@ -88,7 +88,9 @@ async function mayBeSent(archiveDir, { prompt, anchor, place = 'reader' }) {
     const ref = String(anchor?.ref || anchor?.textId || anchor?.block || '').trim();
     const kind = ref.startsWith('note:') ? 'note' : 'chapter';
     if (ref && !allow.mayGo(ref, kind)) {
-      const info = allow.leftOutInfo(ref, kind, about.title || '');
+      const info = about.anchorLeftOutItem?.ref === allow.workId
+        ? about.anchorLeftOutItem
+        : allow.leftOutInfo(ref, kind, allow.refs.has(allow.workId) ? (about.workTitle || about.title || '') : (about.title || ''));
       throw Object.assign(httpError(409, `${info.label} is left out for this book.`), { code: 'left_out', leftOut: info });
     }
   }

@@ -9,6 +9,7 @@ import { fitLow } from '../js/scale.js';
 import { altKey, keyLabel, macsPress, keyed, optionWrites } from '../js/commands.js';
 import { closeMenu, menuOpen, openMenu } from '../js/menu.js';
 import { looks, quoted } from '../js/dom.js';
+import { partSheet } from '../js/loader.js';
 import { h } from '../reader/set.js';
 import { makeTypeLine, fit, fits } from '../reader/type.js';
 import { letters, TYPE } from './letters.js';
@@ -622,7 +623,7 @@ export function mount(host, route, ctx) {
         import('../desk/press.js'),
         import('../desk/copy-quote.js'),
         import('../js/whole.js'),
-        looks('press'),
+        partSheet('press'),
       ]);
       if (dead || gen !== exportGen || !exportBox) return;
       const cur = (ctx.A.manuscripts || []).find((m) => m.id === ms.id) || ms;

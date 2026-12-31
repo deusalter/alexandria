@@ -8,6 +8,7 @@ export const routes = [
     path: '/api/search',
     async handler(_req, res, { archiveDir, query, sendJson }) {
       const kinds = query.getAll('kind');
+      const lane = kinds.length === 1 && kinds[0] === 'plan' ? 'plan' : 'search';
       const { signal } = untilGone(res);
       const result = await inTurn(res, () => searchForgiving(archiveDir, {
         signal, q: query.get('q') || '',
@@ -20,7 +21,7 @@ export const routes = [
         manuscript: query.get('manuscript') || null,
         author: query.get('author') || null,
         order: query.get('order') || 'relevance',
-      })).catch(error => {
+      }), lane).catch(error => {
         if (!signal.aborted) throw error;
       });
       if (result) sendJson(res, 200, result);
@@ -31,7 +32,7 @@ export const routes = [
     method: 'GET',
     path: '/api/search/places',
     async handler(_req, res, { archiveDir, query, sendJson }) {
-      const result = await inTurn(res, () => placesIn(archiveDir, query.get('work') || '', query.get('q') || ''));
+      const result = await inTurn(res, () => placesIn(archiveDir, query.get('work') || '', query.get('q') || ''), 'places');
       if (result) sendJson(res, 200, result);
     },
   },

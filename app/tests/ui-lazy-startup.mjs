@@ -57,8 +57,11 @@ const missing = page => page.evaluate(async () => {
 
 try {
   const first = await open('#library');
-  const work = await first.page.evaluate(() => window.ALEXANDRIA.texts[0].id);
-  const manuscript = await first.page.evaluate(() => window.ALEXANDRIA.manuscripts[0].id);
+  const { work, workId, manuscript } = await first.page.evaluate(() => ({
+    work: window.ALEXANDRIA.texts[0].id,
+    workId: window.ALEXANDRIA.works[0].id,
+    manuscript: window.ALEXANDRIA.manuscripts[0].id,
+  }));
 
   await runner.check('opening the Library fetches the worn theme and the Library, and nothing of the other screens', async () => {
     const got = re => first.asked.filter(p => re.test(p));
@@ -99,19 +102,23 @@ try {
     }
   });
 
-  await runner.check('Studio starts bringing its editor before the place module arrives', async () => {
+  await runner.check('Studio skips CodeMirror on the dashboard and brings it alongside the editor for a writing route', async () => {
     const { ctx, page, asked } = await open('#library');
-    const place = '/ui/js/places/studio.js', commands = '/ui/vendor/codemirror/commands.js';
+    const editor = '/ui/studio/index.js', commands = '/ui/vendor/codemirror/commands.js';
     let release;
     const held = new Promise(resolve => { release = resolve; });
     try {
-      await page.route('**' + place, async route => { await held; await route.continue(); });
-      const both = Promise.all([place, commands].map(url => page.waitForRequest('**' + url, { timeout: 10000 })));
       await page.evaluate(() => window.AX.go('#studio'));
-      await both;
-      assert.equal(await page.locator('.studio-home').count(), 0);
-      release();
       await drawn(page, 'studio');
+      assert.equal(asked.includes(commands), false, 'Studio dashboard must not load CodeMirror');
+
+      await page.route('**' + editor, async route => { await held; await route.continue(); });
+      const both = Promise.all([editor, commands].map(url => page.waitForRequest('**' + url, { timeout: 10000 })));
+      await page.evaluate(ms => window.AX.go(`#studio/${encodeURIComponent(ms)}/01`), manuscript);
+      await both;
+      assert.equal(await page.locator('.writing-page').count(), 0);
+      release();
+      await page.waitForSelector('.writing-page .cm-content', { timeout: 15000 });
       assert.equal(asked.filter(p => p === commands).length, 1);
     } finally {
       release();
@@ -152,7 +159,7 @@ try {
     await ctx.close();
   });
 
-  await runner.check('the frame’s own parts have their looks from the start, and any screen but the first waits for every sheet', async () => {
+  await runner.check('the frame’s own parts have their looks from the start, and a screen without a list waits for every sheet', async () => {
     const { ctx, page } = await open('#library');
     // The tab that says a page has two versions is the frame's: it stands on any screen.
     assert.equal(await page.evaluate(() => {
@@ -162,10 +169,211 @@ try {
       tab.remove();
       return stands;
     }), 'fixed');
-    await page.evaluate(() => window.AX.go('#studio'));
-    await drawn(page, 'studio');
+    await page.evaluate(() => window.AX.go('#human-memory'));
+    await drawn(page, 'human-memory');
     assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('link[data-lazy^="css/"]')].filter(l => !l.sheet).map(l => l.dataset.lazy)), []);
     await ctx.close();
+  });
+
+  await runner.check('every opening screen and every part it can open has its looks when first painted', async () => {
+    // Seed a question + claim + passage linked to the manuscript so Studio Beside -> Questions renders real claims.
+    const api = (method, url, body) => fetch(srv.baseUrl + url, {
+      method,
+      headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }).then(r => r.json());
+    const proj = await api('POST', '/api/scholar/projects', { title: 'Lazy check', manuscriptId: manuscript });
+    const pid = proj.project?.id || proj.id;
+    const q = await api('POST', `/api/scholar/projects/${encodeURIComponent(pid)}/notes`, { type: 'question', title: 'Does Beside Questions carry its sheet?' });
+    await api('POST', `/api/scholar/projects/${encodeURIComponent(pid)}/notes`, {
+      type: 'claim', parentId: q.note?.id || q.id, title: 'Yes on first paint', stance: 'supports',
+      links: [{ workId, textId: work, blockId: 'b1', start: 0, end: 18, quote: 'Sample quote line' }],
+    });
+    await api('PUT', `/api/manuscripts/${encodeURIComponent(manuscript)}/plans/1`, {
+      status: 'drafted', plan: 'Opening chapter plan for lazy stylesheet check.',
+    });
+
+    const bare = [];
+    const verify = async (label, page) => {
+      const missed = await missing(page);
+      for (const rule of missed) bare.push(`${label} lacks ${rule}`);
+    };
+    const openMocked = async (hash, query = 'theme=mordant&light=day&fresh=1') => {
+      const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      await authenticateContext(ctx, srv);
+      await ctx.addInitScript(() => { window.requestIdleCallback = () => 0; });
+      const page = await ctx.newPage();
+      page.on('pageerror', e => errors.push(`${hash}: ${e.message}`));
+      await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true, version: '1' }] }));
+      await page.goto(`${srv.baseUrl}/ui/index.html?${query}${hash}`);
+      await drawn(page, hash.slice(1).split('/')[0]);
+      return { ctx, page };
+    };
+    const openAsk = async page => {
+      await page.evaluate(async () => (await import('/ui/js/ask.js')).openAsk({ direct: true }));
+      await page.waitForSelector('.dl-dock, .dlg', { timeout: 8000 });
+    };
+
+    // Studio writing page + every panel it can open before idle
+    {
+      const { ctx, page } = await openMocked(`#studio/${encodeURIComponent(manuscript)}/01`, 'theme=mordant&light=day&nav=top&fresh=1');
+      try {
+        await page.waitForSelector('.writing-page .cm-content', { timeout: 15000 });
+        await verify('studio chapter', page);
+
+        for (const [label, which, sel] of [
+          ['studio People', 'people', '.people-page:not([hidden])'],
+          ['studio Versions', 'versions', '.desk-panel:not([hidden])'],
+          ['studio Sources', 'sources', '.src-panel:not([hidden])'],
+          ['studio Days', 'days', '.desk-days:not([hidden])'],
+          ['studio Find', 'find', '.desk-panel:not([hidden])'],
+        ]) {
+          await page.evaluate(async w => (await import('/ui/js/bus.js')).emit('studio:panel', w), which);
+          await page.waitForSelector(sel, { timeout: 8000 });
+          await verify(label, page);
+          await page.keyboard.press('Escape');
+        }
+
+        // Export overlay (uses partSheet('press'), never a duplicate <link>)
+        await page.locator('.read-foot button', { hasText: 'Contents' }).click();
+        await page.waitForSelector('.pp-drawer-foot button:has-text("Export")', { timeout: 8000 });
+        await page.locator('.pp-drawer-foot button', { hasText: 'Export' }).click();
+        await page.waitForSelector('.desk-export-body button:has-text("Save")', { timeout: 10000 });
+        assert.ok(await page.evaluate(() => Boolean(document.querySelector('link[data-lazy="css/press.css"]')?.sheet)), 'Export loads lazy press.css');
+        assert.equal(await page.evaluate(() => document.querySelectorAll('link[href="css/press.css"]').length), 1, 'Export does not duplicate press.css');
+        await verify('studio Export', page);
+        await page.locator('.desk-export-close').click();
+        await page.waitForSelector('.desk-export', { state: 'detached' });
+
+        // Plan card
+        await page.keyboard.press('Alt+i');
+        await page.waitForSelector('.ch-plan-slot.is-open .ch-plan-sheet:not([hidden])', { timeout: 8000 });
+        await verify('studio Plan', page);
+        await page.keyboard.press('Escape');
+
+        // Contents -> Notes
+        await page.locator('.read-foot button', { hasText: 'Contents' }).click();
+        await page.locator('.desk-panel.pp-toc:not([hidden]) button', { hasText: /^Notes/ }).first().click();
+        await verify('studio Contents Notes', page);
+        await page.keyboard.press('Escape');
+
+        // Beside -> Note, Questions, Book, Chapter
+        await page.locator('.read-foot button', { hasText: 'Beside' }).click();
+        await page.waitForSelector('.desk-beside:not([hidden]) .beside-kinds button', { timeout: 8000 });
+        await verify('studio Beside chooser', page);
+
+        await page.locator('.desk-beside .beside-kinds button', { hasText: 'Notes' }).click();
+        await page.locator('.desk-beside .beside-book').first().click();
+        await page.waitForSelector('.desk-beside .note-beside, .desk-beside .ns-title', { timeout: 8000 });
+        await verify('studio Beside Note', page);
+
+        await page.locator('.desk-beside .beside-name').click();
+        await page.locator('.desk-beside .beside-kinds button', { hasText: 'Questions' }).waitFor({ timeout: 8000 });
+        await page.locator('.desk-beside .beside-kinds button', { hasText: 'Questions' }).click();
+        await page.locator('.desk-beside .beside-book').first().click();
+        await page.waitForSelector('.desk-beside .argue .ask-both', { timeout: 8000 });
+        assert.ok(await page.evaluate(() => Boolean(document.querySelector('link[data-lazy="css/questions.css"]')?.sheet)), 'Beside Questions loads lazy questions.css');
+        await verify('studio Beside Questions', page);
+
+        await page.locator('.desk-beside .beside-name').click();
+        await page.locator('.desk-beside .beside-kinds button', { hasText: 'Books' }).click();
+        await page.locator('.desk-beside .beside-book').first().click();
+        await page.waitForSelector('.desk-beside .book .blk', { timeout: 10000 });
+        await verify('studio Beside Book', page);
+
+        await page.locator('.desk-beside .beside-name').click();
+        await page.locator('.desk-beside .beside-kinds button', { hasText: /Chapter|Essay/ }).click();
+        await page.locator('.desk-beside .beside-book').first().click();
+        await page.waitForSelector('.desk-beside .beside-here:not([hidden])', { timeout: 8000 });
+        await verify('studio Beside Chapter', page);
+        await page.locator('.desk-beside .beside-shut').click();
+
+        // Studio Desk Ask + Frame Ask
+        await page.locator('.read-foot button', { hasText: /^Ask/ }).click();
+        await page.waitForSelector('.thr.thr-asking', { timeout: 8000 });
+        await verify('studio Desk Ask', page);
+        await page.keyboard.press('Escape');
+        await openAsk(page);
+        await verify('studio Frame Ask', page);
+      } finally {
+        await ctx.close();
+      }
+    }
+
+    // Studio dashboard / table / projects
+    for (const h of [`#studio/${encodeURIComponent(manuscript)}/home`, `#studio/${encodeURIComponent(manuscript)}/table`, '#studio/projects']) {
+      const { ctx, page } = await openMocked(h);
+      try { await verify(h, page); } finally { await ctx.close(); }
+    }
+
+    // Library + flap + details + waiting + calibre + Ask
+    {
+      const { ctx, page } = await openMocked('#library');
+      try {
+        await page.locator('.shelf [role=option], .shelf .book, .shelf .st-book, .shelf .m-book').first().click();
+        await page.waitForSelector('.lib-flap:not([hidden])', { timeout: 8000 }).catch(() => {});
+        await verify('library flap', page);
+        await openAsk(page);
+        await verify('library Ask', page);
+      } finally {
+        await ctx.close();
+      }
+    }
+    for (const h of [`#library/work/${encodeURIComponent(workId)}`, '#library/waiting', '#library/calibre']) {
+      const { ctx, page } = await openMocked(h);
+      try { await verify(h, page); } finally { await ctx.close(); }
+    }
+
+    // Morning + Ask
+    {
+      const { ctx, page } = await openMocked('#morning');
+      try { await openAsk(page); await verify('morning Ask', page); } finally { await ctx.close(); }
+    }
+
+    // Reader + panels + Ask
+    {
+      const { ctx, page } = await openMocked(`#reader/${encodeURIComponent(work)}`);
+      try {
+        await page.waitForSelector('.book .blk', { timeout: 15000 });
+        for (const label of ['Contents', 'Notes', 'Type']) {
+          const btn = page.locator('.read-foot button', { hasText: label }).first();
+          if (await btn.count()) {
+            await btn.click();
+            await verify(`reader ${label}`, page);
+            await page.keyboard.press('Escape');
+          }
+        }
+        await openAsk(page);
+        await verify('reader Ask', page);
+      } finally {
+        await ctx.close();
+      }
+    }
+
+    // Your reading + Ask
+    {
+      const { ctx, page } = await openMocked('#your-reading');
+      try {
+        await page.waitForSelector('.cd-page .cd-head', { timeout: 15000 });
+        await openAsk(page);
+        await verify('your-reading Ask', page);
+      } finally {
+        await ctx.close();
+      }
+    }
+
+    // Graph + pictures + days + Ask
+    for (const h of ['#graph', '#graph/pictures', '#graph/days']) {
+      const { ctx, page } = await openMocked(h);
+      try {
+        await verify(h, page);
+        if (h === '#graph') { await openAsk(page); await verify('graph Ask', page); }
+      } finally {
+        await ctx.close();
+      }
+    }
+
+    assert.deepEqual(bare, []);
   });
 
   await runner.check('a screen that does not say what it needs still works', async () => {

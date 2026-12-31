@@ -8,7 +8,7 @@ import { brokenWords } from './narrow.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 const themes = fs.readdirSync(path.join(REPO_ROOT, 'app', 'ui', 'themes'));
-const srv = await startRealServer(), browser = await launchBrowser(), pageErrors = [];
+const [srv, browser] = await Promise.all([startRealServer(), launchBrowser()]), pageErrors = [];
 const open = async (page, hash, query = '') => { await page.goto(`${srv.baseUrl}/ui/index.html?nohint${query}${hash}`, { waitUntil: 'load' }); await page.waitForSelector('#main .page'); };
 const saved = async () => { const d = await (await fetch(`${srv.baseUrl}/api/state`, { headers: srv.headers })).json(); return d.state || d; };
 const worn = (page) => page.evaluate(() => ({ theme: document.documentElement.dataset.theme, light: document.documentElement.dataset.light }));
@@ -171,7 +171,11 @@ try {
   await runner.check('the keyboard stays on a place in the bar when the light or the theme changes', async () => {
     await open(page, '#library', '&theme=mordant&light=day');
     for (const [what, change] of [['the light', async () => (await import('/ui/js/themes.js')).toggleLight()], ['the theme', async () => (await import('/ui/js/themes.js')).setTheme('proof')]]) {
-      await page.locator('#places a[href="#graph"]').focus(); await page.evaluate(change); await page.waitForTimeout(300);
+      const before = await worn(page);
+      await page.locator('#places a[href="#graph"]').focus(); await page.evaluate(change);
+      await page.waitForFunction((was) => document.documentElement.dataset.light !== was.light || document.documentElement.dataset.theme !== was.theme, before);
+      await page.evaluate(() => document.fonts.ready);
+      await page.waitForTimeout(250);
       const on = await page.evaluate(() => document.activeElement.getAttribute('href') || document.activeElement.tagName); ok(on === '#graph', `after ${what} it is on ${on}`);
     }
     // From Search, too, which is closed before the light changes.

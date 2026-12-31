@@ -64,7 +64,12 @@ export const hasDaybookEntries = () => A.memories.length > 0 || A.annotations.so
 // When Notes is still loading, read its first folder alongside the page. Only
 // the visit that asked for it can use the reply, and only until a change.
 let firstFolder = null;
+let activeMoveToastKey = null, moveToastHash = '', movingRouteSelf = false;
 on('route', () => {
+  if (!movingRouteSelf && activeMoveToastKey && location.hash !== moveToastHash) {
+    clearToast(activeMoveToastKey);
+    activeMoveToastKey = null;
+  }
   const r = state.route;
   if (firstFolder?.route === r) return;
   firstFolder = r?.surface === 'human-memory' && !r.arg && !levels.has('')
@@ -954,6 +959,23 @@ export function column(P) {
     scored.sort((a, b) => a.rank - b.rank || counted.compare(a.name, b.name));
     destMatches = scored.slice(0, 40);
     if (destActive >= destMatches.length) destActive = 0;
+    const finishDestMove = destPath => {
+      const items = moving;
+      moving = null;
+      movingFocusDest = false;
+      movingQuery = '';
+      clearSelection();
+      const target = normFolder(destPath);
+      const movesOpenNote = Boolean(
+        P.path && items.some(it => (it.isFolder ? P.path === it.path || P.path.startsWith(it.path + '/') : it.path === P.path)),
+      );
+      if (movesOpenNote) {
+        viewFolder = target;
+        browsingInBar = false;
+        placed = false;
+      }
+      void moveMany(items, destPath, { stay: true });
+    };
     const paintDest = () => {
       if (!destMatches.length) {
         list.replaceChildren(h('p', { class: 'nc-none' }, 'No matching folders'));
@@ -967,14 +989,7 @@ export function column(P) {
               type: 'button',
               class: 'nc-dest-hit' + (idx === destActive ? ' on' : ''),
               'data-dest': c.path,
-              onclick: () => {
-                const items = moving;
-                moving = null;
-                movingFocusDest = false;
-                movingQuery = '';
-                clearSelection();
-                void moveMany(items, c.path, { stay: true });
-              },
+              onclick: () => finishDestMove(c.path),
             },
             h('span', { class: 'nc-t' }, c.name),
             c.trail ? h('span', { class: 'nc-in' }, c.trail) : null,
@@ -986,6 +1001,7 @@ export function column(P) {
     paintDest();
     destInput._paint = paintDest;
   };
+  let putHereBtn = null;
   if (moving) {
     destInput = h('input', {
       class: 'nc-dest',
@@ -1031,11 +1047,22 @@ export function column(P) {
             movingFocusDest = false;
             movingQuery = '';
             clearSelection();
+            const target = normFolder(chosen.path);
+            const movesOpenNote = Boolean(
+              P.path && items.some(it => (it.isFolder ? P.path === it.path || P.path.startsWith(it.path + '/') : it.path === P.path)),
+            );
+            if (movesOpenNote) {
+              viewFolder = target;
+              browsingInBar = false;
+              placed = false;
+            }
             void moveMany(items, chosen.path, { stay: true });
           }
         }
       },
     });
+    const canPutNow = canDropInto(moving, viewFolder);
+    putHereBtn = b('Put it here', () => putHere(P), canPutNow ? 'main' : 'is-quiet');
   }
   const moveDestName = (dir = viewFolder) => (dir ? stem(dir) : 'Notes');
   const announceMoveHere = (dir = viewFolder) => {
@@ -1050,7 +1077,7 @@ export function column(P) {
           'div',
           { class: 'nc-top nc-top-move', role: 'group', 'aria-label': 'Move ' + moveLabel() + ' to ' + moveDestName(viewFolder) },
           h('span', { class: 'nc-moving' }, moveLabel()),
-          h('div', { class: 'nc-move-acts' }, b('Put it here', () => putHere(P), 'main'), b('Cancel', cancelMoving)),
+          h('div', { class: 'nc-move-acts' }, putHereBtn, b('Cancel', cancelMoving)),
         ),
         h('div', { class: 'nc-dest-wrap' }, destInput),
       )
@@ -1516,7 +1543,15 @@ export function column(P) {
     // The first time, a large folder of notes takes some seconds to read.
     const slow = setTimeout(
       () => {
-        if (!P.page.isConnected || mine !== turn || list.querySelector('a')) return;
+        if (!P.page.isConnected || mine !== turn) return;
+        const rootPane = !cur && !moving ? list.querySelector(':scope > .nc-pane[data-folder=""]') : null;
+        if (rootPane) {
+          if (rootPane.querySelector('.nc-tree, .nc-none')) return;
+          rootPane.append(keyedEl('reading:', h('p', { class: 'nc-none' }, 'Reading your notes')));
+          announce('Reading your notes');
+          return;
+        }
+        if (list.querySelector('a')) return;
         list.replaceChildren(h('p', { class: 'nc-none' }, 'Reading your notes'));
         announce('Reading your notes');
       },
@@ -1539,6 +1574,11 @@ export function column(P) {
     if (moving) {
       const mv = top.querySelector('.nc-top-move');
       if (mv) mv.setAttribute('aria-label', 'Move ' + moveLabel() + ' to ' + moveDestName(cur));
+      if (putHereBtn) {
+        const canPut = canDropInto(moving, cur);
+        putHereBtn.classList.toggle('main', canPut);
+        putHereBtn.classList.toggle('is-quiet', !canPut);
+      }
     }
     paintWay(cur);
     const day = state.route.arg || '',
@@ -2101,6 +2141,27 @@ export function column(P) {
     if (nextEl && nextEl !== topEl && bringElIntoSight(nextEl, { align: 'nearest' })) updateWindows();
     nextEl.focus({ preventScroll: true });
   });
+  P.showFolderInBar = async target => {
+    const dest = normFolder(target);
+    if (sought.trim()) {
+      sought = '';
+      P.find.value = '';
+      seek(false);
+    }
+    const prev = viewFolder;
+    viewFolder = dest;
+    browsingInBar = false;
+    returnFrom = '';
+    pendingSlide = prev === dest ? null : (dest && (!prev || dest.startsWith(prev + '/')) ? 'in' : 'out');
+    placed = false;
+    const rail = await import('../rail.js').catch(() => null);
+    if (rail?.isLeft?.() && rail?.isFolded?.()) rail.revealRail();
+    await draw();
+    if (!P.page.isConnected) return;
+    const active = P.path && normFolder(parent(P.path)) === dest ? flatIndex.find(x => x.id === P.path) : null;
+    if (active) focusLogical(active, { align: 'nearest' });
+    else (way.querySelector('.nc-here') || list.querySelector('.nc-tree a[role="treeitem"]'))?.focus({ preventScroll: true });
+  };
   P.redrawColumn = again => {
     if (again) forget();
     return draw();
@@ -2397,9 +2458,30 @@ async function undoBatch(completed, { alreadyReverted = false } = {}) {
         if (nf !== null) { movedFolder = nf; folderHit = true; }
       }
     }
-    if (pathHit && cur.path !== movedPath) go(toNote(movedPath), { replace: true });
-    else if (!cur.path && folderHit && cur.folder !== movedFolder) go(toFolder(movedFolder), { replace: true });
-    else {
+    const shiftedBack = undone.some(m =>
+      (cur.path && (cur.path === m.to || cur.path.startsWith(m.to + '/'))) ||
+      (!cur.path && m.isFolder && (cur.folder === m.to || cur.folder?.startsWith(m.to + '/'))),
+    );
+    if (pathHit && cur.path !== movedPath) {
+      viewFolder = normFolder(parent(movedPath));
+      browsingInBar = false;
+      returnFrom = '';
+      go(toNote(movedPath), { replace: true });
+    } else if (!cur.path && folderHit && cur.folder !== movedFolder) {
+      viewFolder = normFolder(movedFolder);
+      browsingInBar = false;
+      returnFrom = '';
+      go(toFolder(movedFolder), { replace: true });
+    } else {
+      if ((pathHit || shiftedBack) && cur.path) {
+        viewFolder = normFolder(parent(cur.path));
+        browsingInBar = false;
+        returnFrom = '';
+      } else if (shiftedBack && !cur.path) {
+        viewFolder = normFolder(cur.folder);
+        browsingInBar = false;
+        returnFrom = '';
+      }
       await Promise.all([cur.redrawColumn?.(), cur.redrawFolder?.(), cur.redrawAside?.()]).catch(() => {});
     }
   }
@@ -2458,7 +2540,10 @@ async function moveMany(items, destFolder, { stay = true, openMoved = false } = 
     });
   };
   const myToast = ++toastGen;
-  toast(initialMsg, 12000, { label: 'Step back', run: onStepBack });
+  const moveToastKey = 'notes-move-' + myToast;
+  activeMoveToastKey = moveToastKey;
+  moveToastHash = location.hash;
+  toast(initialMsg, 12000, { label: 'Step back', run: onStepBack }, { key: moveToastKey });
 
   await enqueueOp(async () => {
     if (plan.length > 1) {
@@ -2549,9 +2634,18 @@ async function moveMany(items, destFolder, { stay = true, openMoved = false } = 
   if (anyFollowed) refresh().catch(e => console.error(e));
   // The note on screen takes its new name first: what it saves as it closes goes there.
   await openPage?.shift?.();
+  if (activeMoveToastKey === moveToastKey) moveToastHash = location.hash;
+  const goOwn = href => {
+    movingRouteSelf = true;
+    try { go(href, { replace: true }); }
+    finally {
+      movingRouteSelf = false;
+      if (activeMoveToastKey === moveToastKey) moveToastHash = location.hash;
+    }
+  };
   if (openMoved && completed.length === 1) {
     const only = completed[0];
-    if (location.hash === startHash && openPage?.page?.isConnected) go((only.isFolder ? toFolder : toNote)(only.to), { replace: true });
+    if (location.hash === startHash && openPage?.page?.isConnected) goOwn((only.isFolder ? toFolder : toNote)(only.to));
     else if (openPage && !openPage.shift) follow(openPage, only);
     else {
       openPage?.redrawColumn?.().catch(() => {});
@@ -2569,8 +2663,8 @@ async function moveMany(items, destFolder, { stay = true, openMoved = false } = 
         if (nf !== null) { movedFolder = nf; folderHit = true; }
       }
     }
-    if (pathHit && openPage.path !== movedPath) go(toNote(movedPath), { replace: true });
-    else if (!openPage.path && folderHit && openPage.folder !== movedFolder) go(toFolder(movedFolder), { replace: true });
+    if (pathHit && openPage.path !== movedPath) goOwn(toNote(movedPath));
+    else if (!openPage.path && folderHit && openPage.folder !== movedFolder) goOwn(toFolder(movedFolder));
     else if (!stay) drawnAgain();
     else {
       await Promise.all([openPage.redrawColumn?.(), openPage.redrawFolder?.(), openPage.redrawAside?.()]).catch(() => {});
@@ -2585,7 +2679,10 @@ async function moveMany(items, destFolder, { stay = true, openMoved = false } = 
       : `Moved ${completed.length} ${allNotes ? 'notes' : 'items'} to ${destLabel}.`;
     if (totalLinks) msg += ' ' + (totalLinks === 1 ? 'One link follows.' : `${totalLinks} ${anyBeyond ? 'pages' : 'notes'} link to it. Their links follow.`);
     if (failedErr) msg += ' Some could not be moved.';
-    toast(msg, 12000, { label: 'Step back', run: onStepBack });
+    if (activeMoveToastKey === moveToastKey) {
+      moveToastHash = location.hash;
+      toast(msg, 12000, { label: 'Step back', run: onStepBack }, { key: moveToastKey });
+    }
   }
   return completed;
 }
@@ -2743,7 +2840,7 @@ const withoutMarks = s =>
     .replace(/!\[\[[^\]]*\.(?:png|jpe?g|gif|webp|avif|svg|bmp)(?:\|[^\]]*)?\]\]|!\[[^\]]*\]\([^)]*\)/gi, '') // a picture
     .replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (all, target, shown) => shown || target.replace(/^.*\//, '').replace(/#\^?/, ' › ').replace(/^ › /, '')) // as the page names it
     .replace(/\[([^\]]+)\]\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*(?:\s"[^"]*")?(?:\)|$)/g, '$1')
-    .replace(/,?\s*(?:!\[|\[\[|(?<!(?:^|\n)[\p{L}\w-]+:[ \t]*)\[)[^\]]*$/u, '') // a link the opening was cut off in; tags: [one, two is none
+    .replace(/,?\s*(?:!\[|\[\[|(?<!(?:^|\n)[\p{L}\w-]+(?:[ \t]+[\p{L}\w-]+)*:[ \t]*)\[)[^\]]*$/u, '') // a link the opening was cut off in; tags: [one, two and my tags: [one, two are none
     .replace(/^[^]*$/, tabled)
     .replace(/^[ \t]*(?:(?:[-*+]|\d+[.)]|#{1,6}|>)(?:[ \t]+|$)(?:\[[ xX/-]\](?:[ \t]+|$)|\[![\w-]+\][+-]?[ \t]*)?)+/gm, '')
     .replace(/\s*\n\s*/g, ' ')
