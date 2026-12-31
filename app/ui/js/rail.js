@@ -1434,7 +1434,7 @@ function drawReaderRail(host, seq) {
             e.preventDefault();
             if (state.place?.jumpTo) state.place.jumpTo({ textId: hd.textId, block: hd.blockId, at: 0 });
             else go('#reader/' + hd.textId, { state: { block: hd.blockId, at: 0 } });
-            if (isOverlayMode()) setPeek(false);
+            if (peeking) setPeek(false);
           },
         }, h('span', { class: 'rh-ch-t' }, hd.title), pg ? h('span', { class: 'rh-ch-p' }, pg) : null));
       }
@@ -2053,6 +2053,11 @@ export function initRail() {
         setPeek(false, { immediate: true });
         restAfterPlace = lastMouseX >= 0 ? { x: lastMouseX, y: lastMouseY } : null;
         announce('Navigation hidden');
+      } else if (peeking) {
+        keepRailOpen();
+      } else if (isReaderSurface() || isStudioWriting()) {
+        setPeek(true);
+        announce('Navigation shown');
       } else {
         keepRailOpen();
       }
@@ -2130,7 +2135,10 @@ export function initRail() {
       resizeHandle.classList.remove('resizing');
       document.documentElement.classList.remove('rail-resizing');
       try { resizeHandle.releasePointerCapture(e.pointerId); } catch {}
-      if (moved) applyRailWidth(e.clientX, { save: true, notify: true });
+      if (moved) {
+        applyRailWidth(e.clientX, { save: true, notify: true });
+        if (isFolded() && peeking && canDockKeep()) keepRailOpen();
+      }
     };
     resizeHandle.addEventListener('pointerup', endResize);
     resizeHandle.addEventListener('pointercancel', () => {
@@ -2479,8 +2487,12 @@ export function initRail() {
   head.addEventListener('click', (e) => {
     if (!isLeft() || !peeking || swallowHeadClick || afterPlacePending) return;
     if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
-    if (e.target?.closest?.('#rail-fold, #back, #forward, #ask, #open-finder')) return;
-    const dest = e.defaultPrevented ? null : e.target?.closest?.('a[href]:not(.nc-dir), #places .rail-fill');
+    if (e.target?.closest?.('#to-search, #ask')) {
+      setPeek(false, { immediate: true });
+      return;
+    }
+    if (e.target?.closest?.('#rail-fold, #back, #forward, #open-finder')) return;
+    const dest = e.defaultPrevented ? null : e.target?.closest?.('a[href]:not(.nc-dir), #places .rail-fill, #rail-here .rh-ch, #rail-here .pp-row:is(.chapter, .scene, .head)');
     if (dest) {
       leaveAfterPlace();
       return;
@@ -2697,6 +2709,7 @@ export function initRail() {
   new MutationObserver(syncSoon).observe(document.body, { attributes: true, attributeFilter: ['class'] });
   addEventListener('resize', () => { refreshZoom(); syncSoon(); }, { passive: true });
   on('route', () => { refreshZoom(); if (isRailOpen()) queueRailFace(); });
+  on('search:open', () => { if (peeking) setPeek(false, { immediate: true }); });
   on('theme', () => { refreshZoom(); warmRailFace(); if (isRailOpen()) queueRailFace(); });
   document.fonts?.ready?.then(() => { if (isLeft() && isRailOpen()) queueRailFace(); });
   const railHere = document.getElementById('rail-here');

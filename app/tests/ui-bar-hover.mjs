@@ -613,13 +613,17 @@ try {
         await cp.waitForTimeout(80);
       }
 
-      // Check every one of the 11 themes at 1280x800 (folded vs kept exact same boxes & wordmark uncut)
+      // Check every one of the 11 themes at 1280x800 (folded vs floating vs kept exact same boxes & wordmark uncut)
       await cp.setViewportSize({ width: 1280, height: 800 });
       for (const theme of ALL_THEMES) {
         await cp.evaluate(t => window.AX.userSetTheme(t, { quiet: true }), theme);
         await cp.evaluate(() => document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))));
         const bFold = await measureThree();
         await cp.locator('#rail-fold').click();
+        await cp.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' || !document.documentElement.dataset.railFolded, null, { timeout: 2500 });
+        if (await cp.evaluate(() => document.documentElement.dataset.railFolded === 'true')) {
+          await cp.locator('#rail-fold').click();
+        }
         await cp.waitForFunction(() => !document.documentElement.dataset.railFolded, null, { timeout: 2500 });
         const bKept = await measureThree();
         assertSameBoxes(bFold, bKept, `theme ${theme} 1280 folded vs kept`);
@@ -640,7 +644,7 @@ try {
     }
   });
 
-  await runner.check('12. Clicking the sign at 50, 200, 400, 800, 2000ms after arriving always keeps the bar and never changes the address; two clicks or Ctrl+\\/Enter fold back', async () => {
+  await runner.check('12. Clicking the sign at 50, 200, 400, 800, 2000ms after arriving never changes the address; floats when folded, docks when already floating, and folds back', async () => {
     const kCtx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
     await authenticateContext(kCtx, srv);
     const kp = await kCtx.newPage();
@@ -666,19 +670,26 @@ try {
       await kp.waitForTimeout(350);
       await kp.mouse.move(signCenter.x, signCenter.y, { steps: 6 });
       await kp.waitForTimeout(delay);
-      // Click 1 without moving -> keeps bar open, address NEVER changes
+      const wasPeeking = await kp.evaluate(() => document.documentElement.dataset.railPeek === 'true');
+      // Click 1 without moving: if not yet floating, opens floating (still folded); if already floating, docks. Address NEVER changes.
       await kp.mouse.click(signCenter.x, signCenter.y);
-      await kp.waitForFunction(() => !document.documentElement.dataset.railFolded, null, { timeout: 2500 });
       assert.equal(await kp.evaluate(() => location.hash), expectedHash, `delay ${delay}ms: clicking sign must never trigger Back/change address`);
-      // Click 2 without moving -> folds bar back and stays folded under stationary pointer
+      if (!wasPeeking) {
+        await kp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true' && document.documentElement.dataset.railPeek === 'true', null, { timeout: 2500 });
+        // Click 2 while floating -> docks open
+        await kp.mouse.click(signCenter.x, signCenter.y);
+      }
+      await kp.waitForFunction(() => !document.documentElement.dataset.railFolded, null, { timeout: 2500 });
+      assert.equal(await kp.evaluate(() => location.hash), expectedHash, `delay ${delay}ms: docking click must never trigger Back/change address`);
+      // Next click without moving -> folds bar back and stays folded under stationary pointer
       await kp.mouse.click(signCenter.x, signCenter.y);
       await kp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true' && !document.documentElement.dataset.railPeek, null, { timeout: 2500 });
       await kp.waitForTimeout(350);
-      assert.equal(await kp.evaluate(() => document.documentElement.dataset.railFolded === 'true' && !document.documentElement.dataset.railPeek), true, `delay ${delay}ms: second click without moving must end folded and stay folded`);
-      assert.equal(await kp.evaluate(() => location.hash), expectedHash, `delay ${delay}ms: second click must never change address`);
+      assert.equal(await kp.evaluate(() => document.documentElement.dataset.railFolded === 'true' && !document.documentElement.dataset.railPeek), true, `delay ${delay}ms: fold click without moving must end folded and stay folded`);
+      assert.equal(await kp.evaluate(() => location.hash), expectedHash, `delay ${delay}ms: fold click must never change address`);
     }
 
-    // Same by keyboard: Ctrl+\ twice and Enter on the sign twice
+    // Same by keyboard: Ctrl+\ twice and Enter on the sign
     await kp.mouse.move(700, 500);
     await kp.keyboard.press('Control+\\');
     await kp.waitForFunction(() => !document.documentElement.dataset.railFolded, null, { timeout: 2500 });
@@ -686,6 +697,8 @@ try {
     await kp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 2500 });
 
     await kp.evaluate(() => document.getElementById('rail-fold').focus());
+    await kp.keyboard.press('Enter');
+    await kp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true' && document.documentElement.dataset.railPeek === 'true', null, { timeout: 2500 });
     await kp.keyboard.press('Enter');
     await kp.waitForFunction(() => !document.documentElement.dataset.railFolded, null, { timeout: 2500 });
     await kp.keyboard.press('Enter');
