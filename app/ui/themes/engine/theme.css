@@ -47,16 +47,16 @@ html[data-theme=engine] {
   --f-codex: "IBM Plex Mono", monospace;
   --f-antigravity: "Space Grotesk", sans-serif;
 
-  --label-size: 12px;
+  --label-size: calc(12 * 0.0625rem);
   --label-case: uppercase;
   --label-track: .11em;
 
-  --text-size: 20px;
+  --text-size: calc(20 * 0.0625rem);
   --leading: 1.56;
   --measure: 60ch;
   --margin-w: 290px;
   --gutter: 44px;
-  --title-size: 52px;
+  --title-size: calc(52 * 0.0625rem);
   --title-weight: 400;
   --title-style: italic;
 
@@ -107,7 +107,7 @@ html[data-theme=engine][data-light=night] {
     --margin-w: 242px;
     --gutter: 32px;
     --measure: 60ch;
-    --text-size: 19px;
+    --text-size: calc(19 * 0.0625rem);
   }
 }
 

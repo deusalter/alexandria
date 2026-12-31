@@ -57,17 +57,17 @@ html[data-theme=fairsheet] {
   --f-claude: "IBM Plex Sans", sans-serif;
   --f-codex: "Commit Mono", monospace;
   --f-antigravity: "Bricolage Grotesque", sans-serif;
-  --label-size: 12.5px;
+  --label-size: calc(12.5 * 0.0625rem);
   --label-case: none;
   --label-track: .02em;
 
   /* Measure & rhythm */
-  --text-size: 19.5px;
+  --text-size: calc(19.5 * 0.0625rem);
   --leading: 1.62;
   --measure: 72ch;
   --margin-w: 290px;
   --gutter: 48px;
-  --title-size: 46px;
+  --title-size: calc(46 * 0.0625rem);
   --title-weight: 400;
   --title-style: italic;
   --rule-w: 1px;
