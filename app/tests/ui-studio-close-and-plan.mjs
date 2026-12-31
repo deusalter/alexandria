@@ -146,7 +146,12 @@ await studioSuite(({ t, check, open, here }) => [
     await p.keyboard.press('Enter');
     await p.waitForSelector('.desk-panel[aria-label="Versions"] .vs-same');
     await p.waitForSelector('.desk-then[hidden]', { state: 'attached' });
-    await p.mouse.click(1200, 500);
+    const besideMargin = await p.evaluate(() => {
+      const pageR = document.querySelector('.writing-page').getBoundingClientRect();
+      const cmR = document.querySelector('.writing-page .cm-content').getBoundingClientRect();
+      return { x: Math.round((cmR.right + pageR.right) / 2), y: Math.round(pageR.top + 300) };
+    });
+    await p.mouse.click(besideMargin.x, besideMargin.y);
     await p.waitForSelector('.desk-panel[aria-label="Versions"][hidden]', { state: 'attached' });
     const afterBeside = await caretLine(p);
     equal([afterBeside.head, afterBeside.line, afterBeside.focused], [before.head, before.line, true], 'press beside Versions restores caret and line');
@@ -688,7 +693,8 @@ await studioSuite(({ t, check, open, here }) => [
     });
     ok(typedLine.includes(paraTarget.needle) && typedLine.includes('WHEELMARK'), `typed into pressed paragraph ${paraTarget.n} (got "${typedLine}")`);
 
-    // Re-snapshot so the manuscript matches the latest version again
+    // Save and re-snapshot so the manuscript matches the latest version again
+    await p.evaluate(() => AX.state.page.save());
     await a.api('POST', `/api/manuscripts/${t.MS}/versions`, { name: 'After wheel' });
 
     // 2. Touch scroll while Versions is open, then Escape
