@@ -8,6 +8,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { startServer } from '../server/index.mjs';
+import { asPrinted } from '../server/export/markdown-ast.mjs';
+import { parseMarkdown } from '../server/notes/markdown.mjs';
 import { authenticateContext, createRunner, launchBrowser } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -86,12 +88,17 @@ try {
     assert.ok(Math.abs(after.scrollTop - beforeScroll) <= 40, `Scroll position should stay near ${beforeScroll}, got ${after.scrollTop}`);
   });
 
-  await runner.check('Embedded CSV >300 rows keeps expanded rows and focus when updated on disk', async () => {
+  await runner.check('Embedded CSV >300 rows keeps expanded rows, vertical scroll and focus when updated on disk', async () => {
     await page.goto(`${baseUrl}/ui/index.html?theme=mordant&light=day&nohint#human-memory/n/EmbedLedger.md`, { waitUntil: 'load' });
     await page.waitForSelector('.md-embed .md-table .md-more');
     await page.locator('.md-embed .md-table .md-more').click();
     await page.waitForFunction(() => document.querySelectorAll('.md-embed .md-table tbody tr').length === 345);
-    await page.evaluate(() => document.querySelector('.md-embed .md-table')?.focus());
+    await page.evaluate(() => {
+      const tbl = document.querySelector('.md-embed .md-table');
+      if (tbl) { tbl.scrollTop = 2400; tbl.focus(); }
+    });
+    const beforeScrollTop = await page.evaluate(() => document.querySelector('.md-embed .md-table')?.scrollTop || 0);
+    assert.ok(beforeScrollTop > 400, `Expected embedded table to scroll vertically, got ${beforeScrollTop}`);
 
     fs.writeFileSync(csvPath, makeCsv(348, 'embed-after'));
     await page.waitForFunction(() => document.querySelectorAll('.md-embed .md-table tbody tr').length === 348 && (document.querySelector('.md-embed .md-table tbody tr:last-child')?.textContent || '').includes('embed-after-348'));
@@ -100,10 +107,12 @@ try {
       rows: document.querySelectorAll('.md-embed .md-table tbody tr').length,
       moreCount: document.querySelectorAll('.md-embed .md-table .md-more').length,
       focusedInTable: Boolean(document.querySelector('.md-embed .md-table')?.contains(document.activeElement)),
+      scrollTop: document.querySelector('.md-embed .md-table')?.scrollTop || 0,
     }));
     assert.equal(after.rows, 348, 'Embedded CSV keeps all rows expanded');
     assert.equal(after.moreCount, 0, 'Embedded CSV does not re-collapse');
     assert.equal(after.focusedInTable, true, 'Embedded CSV keeps keyboard focus');
+    assert.ok(Math.abs(after.scrollTop - beforeScrollTop) <= 40, `Embedded CSV vertical scroll should stay near ${beforeScrollTop}, got ${after.scrollTop}`);
   });
 
   await runner.check('Search matches daybook entries typed as ordinal dates without a year', async () => {
@@ -116,6 +125,7 @@ try {
     for (const [query, expected] of [
       ['June 2nd', 'sea wall'],
       ['2nd of June', 'sea wall'],
+      ['the 2nd of June', 'sea wall'],
       ['21st May', 'rosemary'],
     ]) {
       await input.fill(query);
@@ -156,6 +166,11 @@ try {
     assert.equal(readChecks.spacedField, 'my tags: [one, two', 'Space-in-field-name list opening should not be stripped');
     assert.equal(readChecks.plainField, 'tags: [one, two', 'Plain field list opening stays intact');
     assert.equal(readChecks.cutLink, 'See the map', 'Cut-off markdown link opening is still stripped');
+
+    assert.equal(asPrinted('Still water in the reeds. ^pond_1\n'), 'Still water in the reeds.\n', 'asPrinted strips underscore block IDs');
+    const parsed = parseMarkdown('Still water in the reeds. ^pond_1\nSee [[BlockIds#^pond_1]].\n');
+    assert.ok(parsed.blocks.some(b => b.id === 'pond_1'), 'parseMarkdown recognizes underscore block ID');
+    assert.ok(parsed.links.some(l => l.blockId === 'pond_1'), 'parseMarkdown recognizes underscore block link');
   });
 
   await runner.check('No page errors', async () => {

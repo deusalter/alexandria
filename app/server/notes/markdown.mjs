@@ -1131,7 +1131,7 @@ export function parseWikiInner(inner) {
       blockId = subpath.slice(1).trim() || null;
     } else {
       // Could be `Heading` or `Heading#Subheading` or `Heading#^block`
-      const blockMatch = /#\^([A-Za-z0-9-]+)$/.exec(subpath);
+      const blockMatch = /#\^([A-Za-z0-9_-]+)$/.exec(subpath);
       if (blockMatch) {
         blockId = blockMatch[1];
         heading = subpath.slice(0, blockMatch.index).trim() || null;
@@ -1264,7 +1264,7 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled', fileName = 
     }
 
     // Block ID (`^block-id` at end of line)
-    const blockMatch = /(?:^|\s)\^([A-Za-z0-9-]+)[ \t]*$/.exec(line);
+    const blockMatch = /(?:^|\s)\^([A-Za-z0-9_-]+)[ \t]*$/.exec(line);
     if (blockMatch && !/^#{1,6}\s/.test(line.trim())) {
       blocks.push({
         id: blockMatch[1],

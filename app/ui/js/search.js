@@ -217,7 +217,7 @@ const onDay = (x, terms, typed) => {
   if (!x.day || !/\d/.test(typed)) return false;
   if (onlyDate(typed, x.date)) return true;
   const dayTerms = terms
-    .filter(t => t.s !== 'of')
+    .filter(t => t.s !== 'of' && t.s !== 'the')
     .map(t => {
       const ord = /^0?([1-9]|[12]\d|3[01])(?:st|nd|rd|th)$/.exec(t.s);
       return ord ? { ...t, s: ord[1], whole: true } : { ...t, whole: /^\d+$/.test(t.s) };
