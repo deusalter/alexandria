@@ -36,14 +36,27 @@ export const readsAgain = ask => standing().then(got => { ask.querySelector('.ow
 /** ask: the line with the question. rows: { id, at } of each agent; its choice is put on its own row, if it is installed or
     may still read. Where this app cannot be reached from outside there is nothing to choose, and no question. */
 export function ownWindows(ask, rows, onFound) {
-  standing().then(got => {
-    const here = rows.filter(({ id }) => got.agents.some(a => a.id === id && (a.installed || a.connected || a.leftBehind || a.busy)));
-    if (!got.available || !here.length) { ask.hidden = true; onFound?.([]); return; }
-    ask.querySelector('.own-reads span').textContent = got.readable.summary;
-    const active = got.agents.filter(a => a.connected || a.leftBehind || a.busy).map(a => a.id);
-    if (active.length) onFound?.(active);
-    for (const { id, at } of here) row(id, at)(got);
-  }).catch(e => { ask.querySelector('.own-reads').textContent = e.message; });
+  const attached = new Map();
+  let seq = 0;
+  function load() {
+    const mine = ++seq;
+    return standing().then(got => {
+      if (mine !== seq || !ask.isConnected) return;
+      const here = rows.filter(({ id }) => got.agents.some(a => a.id === id && (a.installed || a.connected || a.leftBehind || a.busy)));
+      if (!got.available || !here.length) { ask.hidden = true; onFound?.([]); return; }
+      ask.hidden = false;
+      ask.querySelector('.own-reads span').textContent = got.readable.summary;
+      const active = got.agents.filter(a => a.connected || a.leftBehind || a.busy).map(a => a.id);
+      if (active.length) onFound?.(active);
+      for (const { id, at } of here) {
+        let take = attached.get(id);
+        if (!take) { take = row(id, at); attached.set(id, take); }
+        take(got);
+      }
+    }).catch(e => { if (mine === seq && ask.isConnected) ask.querySelector('.own-reads').textContent = e.message; });
+  }
+  load();
+  return load;
 }
 
 function row(id, el) {
