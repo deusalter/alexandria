@@ -158,7 +158,18 @@ function wire(f, rec) {
   win.__axWired = true;
   forwardKeys(win);
   watchNames(doc, f);
-  for (const what of ['pointermove', 'pointerdown', 'keydown', 'wheel']) win.addEventListener(what, e => emit('here', e), { capture: true, passive: true }); // that you are here is not seen from outside the frame
+  for (const what of ['pointermove', 'pointerdown', 'keydown', 'wheel']) win.addEventListener(what, e => {
+    emit('here', e);
+    if (what !== 'pointermove' && G.gid && G.gid !== 'atlas' && shadows.has(G.gid)) {
+      requestAnimationFrame(() => {
+        if (G.gid && G.gid !== 'atlas' && shadows.has(G.gid) && (state.about || askOpen() || G.api()?.away?.())) {
+          cancelShadow(G.gid);
+          old = true;
+          updateInFlight = false;
+        }
+      });
+    }
+  }, { capture: true, passive: true }); // that you are here is not seen from outside the frame
   // It says when it is ready. If it cannot draw on this computer it says that on its own page, which is then shown.
   const cannot = () => {
     try { return !!f.contentDocument && [...f.contentDocument.querySelectorAll('#fail, #nogl')].some(e => e.getClientRects().length); }
@@ -678,6 +689,12 @@ async function finishShadow(sh) {
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   if (sh.dead || shadows.get(gid) !== sh || !sh.frame.isConnected || G.gid !== gid) {
     cancelShadow(gid);
+    return;
+  }
+  if (state.about || askOpen() || G.api()?.away?.()) {
+    cancelShadow(gid);
+    old = true;
+    updateInFlight = false;
     return;
   }
   shadows.delete(gid);
