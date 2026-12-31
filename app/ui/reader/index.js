@@ -1590,8 +1590,10 @@ export function mount(host, route, ctx) {
           if (dead) return;
           ocrAppliedDone = Math.max(ocrAppliedDone, done);
           const wasScan = scan;
-          const keepPage = ocrHold?.page || (wasScan && original ? original.page : (flow.scanPage?.() || 1));
-          if (wasScan && keepPage > 0) ocrHold = { page: keepPage, block: ocrHold?.block || null };
+          const savedPlace = wasScan && !ocrHold ? store.get(KEY.place, null) : null;
+          const savedBlk = savedPlace?.block ? fresh.blocks.find((b) => b.id === savedPlace.block && b.kind !== 'pdf-page') : null;
+          const keepPage = ocrHold?.page || (savedBlk ? Number(savedBlk.page) || 1 : (wasScan && original ? original.page : (flow.scanPage?.() || 1)));
+          if (wasScan && keepPage > 0) ocrHold = { page: keepPage, block: ocrHold?.block || savedBlk?.id || null };
           const prevBlock = ocrHold?.block || null;
           ocrUpdating = true;
           try {
