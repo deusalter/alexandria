@@ -463,7 +463,7 @@ export function mount(main, r, app) {
       }
       const wasClosed = !ctx.selected;
       if (e && typeof e.clientX === 'number' && !(e.clientX === 0 && e.clientY === 0 && e.detail === 0)) {
-        stillPress = { id, x: e.clientX, y: e.clientY };
+        stillPress = { id, x: e.clientX, y: e.clientY, t: performance.now() };
       } else {
         stillPress = null;
       }
@@ -506,6 +506,11 @@ export function mount(main, r, app) {
     if (e.clientX === 0 && e.clientY === 0 && e.detail === 0) return;
     const dist = Math.hypot(e.clientX - stillPress.x, e.clientY - stillPress.y);
     if (dist <= 8) {
+      const onFlapControl = Boolean(e.target.closest?.('.lib-flap button, .lib-flap a, .lib-flap input, .lib-flap [role="button"]'));
+      if (onFlapControl && performance.now() - stillPress.t >= 500) {
+        stillPress = null;
+        return;
+      }
       const id = stillPress.id;
       stillPress = null;
       e.preventDefault();
