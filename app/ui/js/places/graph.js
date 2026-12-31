@@ -733,7 +733,7 @@ function swapFrame(gid) {
   const sh = { frame: f, url: g.url(), ready: false, dead: false, at: Date.now(), index: [], gid, snapView, snapAway };
   shadows.set(gid, sh);
   host.append(f);
-  f.addEventListener('load', () => { if (!sh.dead) wire(f, sh); });
+  f.addEventListener('load', () => { if (!sh.dead && G.frames[gid] === sh) wire(f, sh); });
   f.src = sh.url;
 }
 async function finishShadow(sh) {
@@ -744,7 +744,6 @@ async function finishShadow(sh) {
     cancelShadow(gid);
     return;
   }
-  wire(sh.frame, sh);
   const c = due(gid);
   if (c) {
     sh.wears = pictureOf(c);
@@ -782,6 +781,7 @@ async function finishShadow(sh) {
   G.frames[gid] = sh;
   G.frame = sh.frame;
   G.ready = true;
+  wire(sh.frame, sh);
   host.dataset.state = 'ready';
   hand.replayGraph(gid);
   days?.ready();
