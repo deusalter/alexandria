@@ -602,14 +602,35 @@ try {
       'Does he ever go back to how it was before the war?',
     ];
 
-    for (const q of [...ownHurriedRequests, ...reviewHurriedRequests]) {
-      assert.equal(asksForRearrange(q, { place: 'reader' }), true, `Hurried request missed asksForRearrange: "${q}"`);
+    const reviewUndoBlocking = [
+      'undo what you did', 'undo those changes', 'undo all that', 'undo your changes', 'undo again',
+      'undo the dark mode', 'undo the sidebar', 'revert the font', 'revert the page',
+      'undo taht', 'undo twice', 'undo the sorting', 'undo the grouping', 'undo the highlighting',
+      'revert it back', 'revert to before', 'fade out the other books', 'dim out the old notes',
+      'take back that change', 'put back the sidebar',
+    ];
+    const reviewNewHurried = [
+      'txt biger', 'bigr letters', 'font up', 'smaller txt plz', 'text to big', 'bit larger',
+      'increse font size', 'serif font pls', 'its glaring', 'screen too white', 'dim it', 'nite mode',
+      'back to light', 'sepia', 'colors too harsh', 'hdie sidebar', 'collapse left panel', 'fullscren',
+      'too busy', 'shwo notes', 'notes on the right', 'two pages side by side', 'one column',
+      'justify text', 'spred the dots', 'bigger dots', 'only books', 'colour by author', 'wider editor',
+    ];
+    const reviewAndQuestions = [
+      'Why did he gamble and lose everything?',
+      'Did they sail away and lose the rest?',
+      'Did the ship turn and drop all its sails?',
+      'Why does she get up and switch off the light?',
+    ];
+
+    for (const q of [...ownHurriedRequests, ...reviewHurriedRequests, ...reviewUndoBlocking, ...reviewNewHurried]) {
+      assert.equal(asksForRearrange(q, { place: 'reader' }), true, `Hurried/undo request missed asksForRearrange: "${q}"`);
       const r = routeQuestion({ prompt: q, quote: 'Alden stood on the quay.', place: 'reader', agent: 'claude' });
-      assert.notEqual(r.tier, 'quick', `Hurried request downgraded to quick (${r.reason}): "${q}"`);
+      assert.notEqual(r.tier, 'quick', `Hurried/undo request downgraded to quick (${r.reason}): "${q}"`);
     }
 
     const leaked = [];
-    for (const q of ownTrickyQuestions) {
+    for (const q of [...ownTrickyQuestions, ...reviewAndQuestions]) {
       if (asksForRearrange(q, { place: 'reader' })) leaked.push(`asksForRearrange: ${q}`);
       const r = routeQuestion({ prompt: q, quote: 'Alden stood on the quay.', place: 'reader', agent: 'claude' });
       if (r.reason === 'rearrange') leaked.push(`route=rearrange: ${q}`);
@@ -623,8 +644,8 @@ try {
     }
   });
 
-  await check('End-to-end /api/conversations delivers full vocab for hurried/misspelt requests under auto', async () => {
-    for (const q of ['text bigger', 'font too smal', 'drak mode pls', 'cant read this', 'get rid of the bar', 'fade the rest', 'centre on faulkner']) {
+  await check('End-to-end /api/conversations delivers full vocab for hurried/misspelt and undo requests under auto', async () => {
+    for (const q of ['text bigger', 'font too smal', 'drak mode pls', 'cant read this', 'get rid of the bar', 'fade the rest', 'centre on faulkner', 'undo what you did', 'revert the font', 'dim it', 'txt biger', 'two pages side by side']) {
       const idx = seen.length;
       await post('/api/conversations', {
         agent: 'claude',

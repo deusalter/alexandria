@@ -32,7 +32,9 @@ export function classifyQuestionKind(prompt) {
 
 // A false positive costs context. A false negative can lose a requested edit.
 export function asksForAction(prompt) {
-  return /\b(?:remember|forget|memorize|memorise|unlearn|correct|update|change|save|keep|store|delete|remove|add|create|make|write|edit|rewrite|revise|rename|move|copy|replace|insert|append|erase|clear\s+(?:the|my|all|this|that|memory|list|notes?|marks?|filter|search|history|draft|everything)|undo(?=\s*(?:$|[.!?]|(?:that|this|it|last|everything|please)\b|(?:the|my|that|this)\s+(?:change|changes|last|edit|edits|move|layout|view|arrangement|graph|theme|note|notes|mark|marks|setting|settings|action|step)\b))|restore|open|close|show|hide|draw|arrange|rearrange|organize|organise|sort|filter|group|pin|highlight|mark|bookmark|connect|link|zoom|export|import|send|run|work on|take (?:a )?note|go to|switch|turn|set|put|fix|amend|record|note down|bring up|lay out)\b/i.test(prompt);
+  const q = String(prompt || '').trim();
+  if (!/[?？؟]$/.test(q) && /\bundo\b/i.test(q)) return true;
+  return /\b(?:remember|forget|memorize|memorise|unlearn|correct|update|change|save|keep|store|delete|remove|add|create|make|write|edit|rewrite|revise|rename|move|copy|replace|insert|append|erase|clear\s+(?:the|my|all|this|that|memory|list|notes?|marks?|filter|search|history|draft|everything)|restore|open|close|show|hide|draw|arrange|rearrange|organize|organise|sort|filter|group|pin|highlight|mark|bookmark|connect|link|zoom|export|import|send|run|work on|take (?:a )?note|go to|switch|turn|set|put|fix|amend|record|note down|bring up|lay out)\b/i.test(q);
 }
 
 const THEME_NAMES_RE = '(?:mordant|proof|legenda|selvedge|habitus|glossa|tacet|fairsheet|fair sheet|lucubration|zwischenraum|engine)';
@@ -137,11 +139,17 @@ function normalizeUiSlips(text) {
     });
 }
 
-// Request-shaped prefixes: an instruction or polite request addressed to the app/page.
-const REQ_LEAD = String.raw`(?:^|(?:[,;]\s*(?:and\s+)?|\band\s+))(?:(?:(?:can|could|would|will)\s+(?:you|we)|i(?:'d|\s+would)\s+like(?:\s+you)?\s+to|i\s+want(?:\s+you)?\s+to|let(?:'s|\s+us)|please|go\s+ahead\s+and)\s+(?:please\s+)?)?`;
+// Request-shaped prefixes: an instruction at the start of the message, or after "and"/punctuation
+// only when introduced by an explicit polite request ("please", "can you", "could you", etc.).
+const START_LEAD = String.raw`^\s*(?:(?:(?:can|could|would|will)\s+(?:you|we)|i(?:'d|\s+would)\s+like(?:\s+you)?\s+to|i\s+want(?:\s+you)?\s+to|let(?:'s|\s+us)|please|go\s+ahead\s+and)\s+(?:please\s+)?)?`;
+const POLITE_CLAUSE = String.raw`(?:[,;]\s*(?:and\s+)?|\band\s+)(?:(?:can|could|would|will)\s+(?:you|we)|i(?:'d|\s+would)\s+like(?:\s+you)?\s+to|i\s+want(?:\s+you)?\s+to|let(?:'s|\s+us)|please)\s+(?:please\s+)?`;
+const REQ_LEAD = String.raw`(?:${START_LEAD}|${POLITE_CLAUSE})`;
 const POLITE_LEAD = String.raw`(?:^|(?:[,;]\s*(?:and\s+)?|\band\s+))(?:(?:can|could|would|will)\s+(?:you|we|i)|(?:i(?:'d|\s+would)\s+like|i\s+want|let(?:'s|\s+us)|please))\b`;
 
-// Matches ONLY when the utterance has the shape of a request, command, or page complaint addressed to the interface —
+// Non-question messages beginning with undo/revert/take back/put back always carry rearrange actions.
+const UNDO_START_RE = /^\s*(?:(?:please|(?:can|could|would|will)\s+(?:you|we))\s+)?(?:undo|revert|take\s+back|put\s+back)\b/i;
+
+// Matches when the utterance has the shape of a request, command, or page complaint addressed to the interface —
 // never on bare ordinary words inside a question about a book.
 const PAGE_REQUEST_RE = new RegExp(
   [
@@ -156,7 +164,7 @@ const PAGE_REQUEST_RE = new RegExp(
     `${REQ_LEAD}(?:give\\s+me|add|use)\\s+more\\s+(?:space|room|spacing|breathing\\s+room)\\s+between\\s+(?:the\\s+)?(?:lines?|letters?|paragraphs?)\\b`,
     `${REQ_LEAD}(?:space|set|put)\\s+(?:the\\s+)?(?:lines?|letters?|paragraphs?)\\s+(?:a\\s+(?:bit|little)\\s+)?(?:further|farther|closer|wider|tighter|looser)(?:\\s+(?:apart|together))?\\b`,
 
-    // 2. Imperative / polite layout, panel, desk, sorting, filtering, folding, goal & revert requests
+    // 2. Imperative / polite layout, panel, desk, sorting, filtering, folding, goal & restore requests
     `${REQ_LEAD}(?:get\\s+rid\\s+of|lose|drop|ditch|hide|remove|clear|close)\\s+(?:everything(?:\\s+else)?|all|the\\s+(?:sidebar|bar|bars|rail|margins?|panels?|menus?|chrome|other\\s+notes?|filter|clutter|rest)|my\\s+(?:other\\s+)?notes?|unrelated|sidebar|bar|bars|rail|clutter)\\b`,
     `${REQ_LEAD}(?:put|place|open|set|lay|bring)\\s+(?:this|that|my|the|these|those|chapter\\s+\\d+|what\\s+i)\\b[^.?!]{0,65}\\b(?:beside|next\\s+to|alongside|side\\s+by\\s+side|together|on\\s+the\\s+desk|to\\s+the\\s+front)\\b`,
     `${REQ_LEAD}(?:open|show)\\s+chapter\\s+\\d+\\s+(?:next\\s+to|beside|alongside)\\b`,
@@ -167,21 +175,13 @@ const PAGE_REQUEST_RE = new RegExp(
     `${REQ_LEAD}(?:gather|lay\\s+out|collect)\\s+(?:everything\\s+i\\s+(?:wrote|have)|all\\s+my\\s+notes?|my\\s+notes?)\\b`,
     String.raw`^\s*which\s+of\s+my\s+notes\b`,
     `${REQ_LEAD}(?:set|change|update)\\s+(?:my|the|a\\s+(?:daily|weekly))\\s+(?:word\\s+)?(?:goal|target)\\b`,
-    `${REQ_LEAD}(?:undo|revert)(?:\\s+(?:that|this|it|last|everything)|\\s+(?:that|this|the|my)\\s+(?:change|changes|layout|view|arrangement|graph|theme|move|last\\s+change|setting|settings))?(?=[.!\\s]*$|\\s+please\\b)`,
     `${REQ_LEAD}(?:reset|bring\\s+back|restore|go\\s+back\\s+to)\\s+(?:the\\s+)?(?:way\\s+(?:the\\s+page|it)\\s+looked|how\\s+it\\s+was|previous\\s+(?:view|layout|theme)|view|layout|page|default|defaults|original(?:\\s+look)?)\\b`,
-    `${REQ_LEAD}(?:fade|dim|quiet|mute)\\s+(?:out\\s+)?(?:the\\s+rest|everything(?:\\s+else)?|all\\s+the\\s+rest|the\\s+others|unrelated)\\b`,
+    `${REQ_LEAD}(?:fade|dim|quiet|mute)\\s+(?:out\\s+)?(?:the\\s+rest|everything(?:\\s+else)?|all\\s+the\\s+rest|the\\s+others?|unrelated)\\b`,
     `${REQ_LEAD}(?:zoom|pan)\\s+(?:in|out|to|on)\\b`,
     `${REQ_LEAD}highlight\\s+(?:everything\\s+linked|all\\s+(?:links?|connections?|notes?)|the\\s+(?:links?|connections?|cluster|motif)|my\\s+notes?)\\b`,
     `${REQ_LEAD}center\\s+on\\s+(?!(?:what|why|how|whether)\\b|(?:the\\s+)?(?:meaning|symbolism|theme|irony|passage|sentence|line|paragraph|word|dialogue|scene)\\b)\\S+`,
 
-    // 3. Short standalone commands addressed directly to the app ("go mordant", "text bigger", "full screen", "just the text", "less clutter", "calmer", "warmer colors", "only the red ones")
-    String.raw`^\s*(?:(?:go|use|try)\s+)?${THEME_NAMES_RE}(?:\s+(?:day|night|light|dark))?(?:\s+please)?[.!]*\s*$`,
-    String.raw`^\s*(?:(?:day|night|dark|light)(?:\s+(?:mode|theme))?|focus\s+mode|zen\s+mode|reading\s+mode|full\s+screen|distraction[- ]?free(?:\s+mode)?|clean\s+view|minimal\s+view|newest\s+first|oldest\s+first|step\s+back|back\s+to\s+(?:how\s+it\s+was|before|default|defaults|original(?:\s+look)?|the\s+way\s+it\s+was)|lights?\s+(?:off|out|on)|(?:sidebar|bar|bars|rail|menus?|chrome)\s+(?:off|on)|(?:no|without(?:\s+the)?)\s+(?:sidebar|bar|bars|rail|margins?|panels?|menus?|chrome|clutter)|(?:just|only|nothing\s+but)\s+(?:the\s+|my\s+)?(?:text|words|page|book|chapters?|notes?|marks?|highlights?|bookmarks?|(?:red|blue|yellow|green|amber|grey|gray|purple|pink|orange)\s+ones?))(?:\s+please)?[.!]*\s*$`,
-    String.raw`^\s*(?:(?:a\s+(?:bit|little|lot|touch)|slightly|much|more|less)\s+)?(?:(?:bigger|larger|smaller|wider|narrower|thinner|tighter|looser|darker|lighter|brighter|dimmer|warmer|cooler|softer|calmer|quieter|higher|lower)\s+(?:letters?|type|text|font|print|column|margins?|lines?|line\s+spacing|spacing|leading|page|screen|background|view|colors?|light|lights?|contrast)|(?:letters?|type|text|font|print|column|margins?|lines?|line\s+spacing|spacing|leading|page|screen|background|view|colors?|light|lights?|contrast)\s+(?:a\s+(?:bit|little|lot|touch)\s+|slightly\s+|much\s+)?(?:bigger|larger|smaller|wider|narrower|thinner|closer|further(?:\s+apart)?|farther(?:\s+apart)?|tighter|looser|darker|lighter|brighter|dimmer|warmer|cooler|softer|calmer|quieter|higher|lower))(?:\s+please)?[.!]*\s*$`,
-    String.raw`^\s*(?:(?:more|less)\s+(?:space|room|spacing|breathing\s+room|whitespace|margins?|line\s+spacing|contrast|clutter|glare)(?:\s+between\s+(?:the\s+)?(?:lines?|letters?|paragraphs?))?|calmer|quieter|warmer|cooler|dimmer|brighter|darker|lighter|softer|declutter)(?:\s+please)?[.!]*\s*$`,
-    String.raw`^\s*please\s+(?:(?:day|night|dark|light)(?:\s+(?:mode|theme))?|${THEME_NAMES_RE}(?:\s+(?:day|night|light|dark))?|(?:bigger|larger|smaller)\s+(?:letters?|type|text|font)|(?:wider|narrower)\s+(?:column|margins?|page)|calmer|quieter|warmer|cooler|dimmer|brighter|darker|lighter|softer)[.!]*\s*$`,
-
-    // 4. Non-English explicit UI appearance commands ("Pon el tema oscuro", "Mach die Schrift etwas größer", "Mets le thème sombre")
+    // 3. Non-English explicit UI appearance commands ("Pon el tema oscuro", "Mach die Schrift etwas größer", "Mets le thème sombre")
     String.raw`^\s*(?:pon|cambia|activa|usa|ponme)\b[^?]{0,40}\b(?:tema|modo|oscuro|claro|noche|letra|fuente|margen|columna)\b`,
     String.raw`^\s*(?:mach|stelle?|schalte?|wechsle|zeige?|verstecke?)\b[^?]{0,40}\b(?:schrift|text|thema|modus|dunkel|nacht|hell|rand|spalte|seitenleiste)\b`,
     String.raw`^\s*(?:mets|passe|change|affiche|cache)\b[^?]{0,40}\b(?:th[eè]me|mode|sombre|nuit|clair|police|texte|marge|colonne)\b`,
@@ -204,12 +204,16 @@ const GRAPH_REQUEST_RE = new RegExp(
   'i'
 );
 
+const LITERARY_QUESTION_RE = /^(?:(?:and|but|so|also|wait)\s*[,:;—–-]*\s+)?(?:who(?:'s| is| was| were)?\b|what(?:'s| is| are| was| were| does| do| did)?\b|why\b|when\b|where\b|how\b|which\b|does\b|do\b|did\b|is\b|are\b|was\b|were\b|can\b|could\b|should\b|would\b|will\b|has\b|have\b|had\b|explain\b|summari[sz]e\b|define\b|meaning\b|etymology\b|paraphrase\b|translate\b|describe\b|tighten\b|rewrite\b|rework\b|revise\b|edit\b|fix\b|check\b|compare\b|contrast\b|analy[sz]e\b|critique\b|find\b|tell\s+me\b|give\s+me\b|remind\s+me\b|say\s+(?:this|it)\b|in\s+(?:plain|english)\b|read\b|make\s+(?:her|him|them|this\s+(?:line|sentence|scene|dialogue|character|paragraph|opening|ending))\b|too\s+(?:long|short|slow|fast|repetitive|wordy|much)\b|any\s+contradiction|wait\s+what|huh\b|tldr\b|i\s+don'?t\s+get\b)/i;
+
 function isPageRearrangeRequest(q, place = '') {
   if (!q) return false;
   const norm = normalizeUiSlips(q);
   const isQuestion = /[?？؟]$/.test(norm);
+  // 1. Messages starting with undo / revert / take back / put back (no question mark) always carry actions.
+  if (!isQuestion && UNDO_START_RE.test(norm)) return true;
   if (PAGE_REQUEST_RE.test(norm)) {
-    // Never let a question about centering/zooming in the text slip through
+    // Never let a question about centering/zooming in the text slip through.
     if (isQuestion && /\b(?:center\s+on|zoom\s+(?:in|out|to|on))\b/i.test(norm) && !/^(?:can|could|would|will)\s+(?:you|we)\b/i.test(norm)) {
       return false;
     }
@@ -218,10 +222,16 @@ function isPageRearrangeRequest(q, place = '') {
   if (!isQuestion && FOCUS_VIEW_RE.test(norm)) return true;
   if (!isQuestion && PAGE_COMPLAINT_RE.test(norm)) return true;
   if (place === 'graph' && GRAPH_REQUEST_RE.test(norm)) return true;
+  // 2. Short non-question message (up to 6 words) not starting with a question word or plain literary verb
+  //    carries rearrange actions too so terse/misspelt UI requests ("dim it", "txt biger", "nite mode") never fail.
+  if (!isQuestion) {
+    const words = q.split(/\s+/).filter(Boolean);
+    if (words.length >= 1 && words.length <= 6 && !LITERARY_QUESTION_RE.test(q) && !LITERARY_QUESTION_RE.test(norm)) {
+      return true;
+    }
+  }
   return false;
 }
-
-const LITERARY_QUESTION_RE = /^(?:(?:and|but|so|also|wait)\s*[,:;—–-]*\s+)?(?:who(?:'s| is| was| were)?|what(?:'s| is| are| was| were| does| do| did)?|why\b|when\b|where\b|how\b|which\b|does\b|do\b|did\b|is\b|are\b|was\b|were\b|can\b|could\b|should\b|would\b|explain\b|summari[sz]e\b|define\b|translate\b|tighten\b|rewrite\b|rework\b|revise\b|edit\b|fix\b|check\b|compare\b|contrast\b|analy[sz]e\b|critique\b|find\b|tell me\b|give me\b|read\b|make (?:her|him|them|this (?:line|sentence|scene|dialogue|character|paragraph|opening|ending))\b|too (?:long|short|slow|fast|repetitive|wordy|much)\b|any contradiction|wait what|huh\??|tldr|i don'?t get it)/i;
 
 const SHORT_CONFIRM_RE = /^(?:yes|yeah|yep|sure|ok|okay|please do|do it|do that|go ahead|sounds good|yes,?\s*(?:please|do that|do it|go ahead)|sí|si|ja|oui|はい|好|可以)\b/i;
 
