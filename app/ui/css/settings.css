@@ -12,7 +12,7 @@
 .set-together .set-line { display: flex; gap: var(--s-3); align-items: baseline; min-width: 0; max-width: 100%; min-height: calc(46 * var(--u)); }
 .set-together .set-name { padding: 0; font-size: var(--t-4); }
 .set-together .set-what { gap: var(--s-3); }
-.set-look.set-part { max-width: none; padding-bottom: var(--s-4); }
+.set-look.set-part { max-width: none; padding-bottom: var(--s-4); container-type: inline-size; }
 .set-look .set-lines { display: grid; gap: var(--s-3); }
 @media (min-width: 90.0625em) {
   .set-look .set-name { font-size: var(--t-5); }
@@ -103,6 +103,7 @@
   --look-pad-b: calc(12 * var(--u));
   --line: calc(var(--sample-size, 20) * var(--u) * var(--sample-leading, 1.6));
   position: relative; overflow: hidden; box-sizing: border-box;
+  container-type: inline-size;
   background-color: var(--leaf); color: var(--ink);
   border-bottom: calc(5 * var(--u)) solid var(--accent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 45%, transparent);
@@ -192,6 +193,7 @@ html[data-theme=zwischenraum] .look-lectern > .look-try:is(:hover, :focus-visibl
 }
 .look {
   flex: 1 1 0; min-width: 0; height: 93%; position: relative; overflow: hidden; padding: 0; margin: 0; box-sizing: border-box;
+  container-type: inline-size;
   text-align: left; background: var(--ground); color: var(--ground-ink);
   border: 0; border-bottom: calc(5 * var(--u)) solid var(--accent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ground-ink) 42%, transparent);
@@ -208,11 +210,12 @@ html[data-theme=zwischenraum] .look-lectern > .look-try:is(:hover, :focus-visibl
 .look-name {
   position: absolute; top: var(--s-4); left: 0; right: 0; margin: auto;
   writing-mode: vertical-rl; display: flex; align-items: center;
-  font: var(--title-style, normal) var(--title-weight, 400) var(--t-4)/1 var(--f-display); white-space: nowrap;
+  font: var(--title-style, normal) var(--title-weight, 400) var(--t-4)/1 var(--f-display);
+  font-size: min(var(--t-4), 56cqw); white-space: nowrap;
 }
 .look-case[data-tiers="2"] .look { border-bottom-width: calc(4 * var(--u)); }
 .look-case[data-tiers="2"] .look[aria-checked=true] { border-bottom-width: calc(5 * var(--u)); }
-.look-case[data-tiers="2"] .look-name { top: calc(9 * var(--u)); font-size: calc(15 * var(--u)); }
+.look-case[data-tiers="2"] .look-name { top: calc(9 * var(--u)); font-size: min(calc(15 * var(--u)), 56cqw); }
 .look-gap { flex: none; width: calc(10 * var(--u)); align-self: stretch; position: relative; }
 .look-gap::after {
   content: ""; position: absolute; left: 50%; bottom: 0; height: 46%; width: 1px;
@@ -303,12 +306,40 @@ html[data-theme=zwischenraum] .look-lectern > .look-try:is(:hover, :focus-visibl
   .set-graphs[data-cols="2"] .sg-emb { width: calc(28 * var(--u)); height: calc(16 * var(--u)); }
   .set-graphs[data-cols="2"] .sg-name { font-size: var(--t-2); }
 }
+@media (max-height: 700px) {
+  .page.settings { padding-top: var(--s-2); }
+  .looks { height: calc(196 * var(--u)); }
+  .set-graph-block { margin-top: var(--s-2); gap: var(--s-1); }
+  .sgp-art { min-height: calc(104 * var(--u)); }
+  .sgp-foot { padding: calc(3 * var(--u)) var(--s-3) calc(4 * var(--u)); }
+  .set-graph { height: calc(30 * var(--u)); }
+  .sg-emb { width: calc(44 * var(--u)); height: calc(24 * var(--u)); }
+  .set-graph-block + .set-lines { margin-top: var(--s-2); }
+  .set-look .set-lines { gap: 2px; }
+  .set-together .set-line, .set-look .set-line:has(.set-face) { min-height: calc(34 * var(--u)); }
+  .set-look.set-part { padding-bottom: var(--s-1); }
+}
 @media (max-width: 56.1875em) {
   .looks { grid-template-columns: minmax(0, 1fr); height: auto; gap: var(--s-3); }
   .look-lectern { min-height: calc(210 * var(--u)); }
   .look-case { min-height: calc(160 * var(--u)); }
   .look-case[data-tiers="2"] { min-height: calc(260 * var(--u)); }
   .set-graph-band { grid-template-columns: minmax(0, 1fr); gap: var(--s-3); }
+}
+/* At enlarged root text sizes (e.g. 200%), give the lectern and the eleven theme spines full width so spine titles never clip and the lectern title stays clear of "On your page". */
+@container (max-width: 34rem) {
+  .looks { grid-template-columns: minmax(0, 1fr); height: auto; gap: var(--s-4); }
+  .look-lectern { min-height: calc(220 * var(--u)); }
+  .look-case { height: calc(260 * var(--u)); }
+  .look-case[data-tiers="2"] { height: calc(360 * var(--u)); }
+  .look-name { font-size: min(var(--t-4), 50cqw); }
+  .set-graph-band { grid-template-columns: minmax(0, 1fr); gap: var(--s-4); }
+}
+@container (max-width: 22rem) {
+  .look-lectern > .look-try { top: var(--s-3); right: var(--s-4); font-size: min(var(--t-3), 6.5cqi); }
+  .look-in { padding: calc(var(--s-4) + min(var(--t-3), 6.5cqi) * 1.6) var(--s-4) var(--s-4); }
+  .look-in b { padding-right: 0; font-size: min(var(--t-5), 11cqi); overflow-wrap: break-word; }
+  .look-words { font-size: min(calc(var(--sample-size) * var(--u)), 7.5cqi); }
 }
 @media (prefers-reduced-motion: reduce) {
   .look-in.turning, .sgp-art.turning { animation: none; }
