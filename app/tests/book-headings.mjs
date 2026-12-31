@@ -658,9 +658,9 @@ await check('review mends: privacy exclusion on heading block, imprint-prefix ch
   const imprintChapLines = [
     { kind: 'p', text: 'HARBOUR EDITIONS', page: 1 },
     { kind: 'p', text: 'A NOVEL', page: 1 },
-    { kind: 'p', text: 'SET IN STONE', page: 3 }, ...prose('set-stone', 5).map((t, i) => ({ kind: 'p', text: t, page: 3 + i })),
-    { kind: 'p', text: 'A NOVEL IDEA', page: 10 }, ...prose('novel-idea', 5).map((t, i) => ({ kind: 'p', text: t, page: 10 + i })),
-    { kind: 'p', text: 'HIGH WATER', page: 17 }, ...prose('high-water', 5).map((t, i) => ({ kind: 'p', text: t, page: 17 + i })),
+    { kind: 'h', text: 'SET IN STONE', page: 3 }, ...prose('set-stone', 5).map((t, i) => ({ kind: 'p', text: t, page: 3 + i })),
+    { kind: 'h', text: 'A NOVEL IDEA', page: 10 }, ...prose('novel-idea', 5).map((t, i) => ({ kind: 'p', text: t, page: 10 + i })),
+    { kind: 'h', text: 'HIGH WATER', page: 17 }, ...prose('high-water', 5).map((t, i) => ({ kind: 'p', text: t, page: 17 + i })),
     { kind: 'p', text: 'T H E  E N D', page: 23 },
   ];
   const imprintFound = detectBookHeadings({
@@ -829,6 +829,251 @@ await check('play speaker names (HAMLET, HORATIO) and lone uppercase lines (SALT
   });
   assert.equal(mended.text, 'M A R Y  A N N', 'mendBlockText must preserve word-separating double space in letterspaced caps');
   assert.equal(collapseLetterspacing(mended.text), 'MARY ANN', 'collapseLetterspacing produces MARY ANN, not MARYANN');
+});
+
+await check('capitals are weakest: never replace heading blocks or dates, reject signs/telegrams/headlines/plays, keep valid Enter prose and short scenes', async () => {
+  // 1. Page-range book with 4 heading blocks + 3 signs (NOTICE, THE ANCHOR, CLOSED) -> keeps the 4 heading blocks
+  const fourHeadsWithSigns = [
+    { kind: 'h', text: 'The Ford', page: 1 }, ...prose('fh-1', 4).map((t, i) => ({ kind: 'p', text: t, page: 1 + i })),
+    { kind: 'p', text: 'NOTICE', page: 4 }, ...prose('fh-1b', 5).map((t, i) => ({ kind: 'p', text: t, page: 4 + i })),
+    { kind: 'h', text: 'The Mill', page: 9 }, ...prose('fh-2', 4).map((t, i) => ({ kind: 'p', text: t, page: 9 + i })),
+    { kind: 'p', text: 'THE ANCHOR', page: 12 }, ...prose('fh-2b', 5).map((t, i) => ({ kind: 'p', text: t, page: 12 + i })),
+    { kind: 'h', text: 'The Weir', page: 15 }, ...prose('fh-3', 4).map((t, i) => ({ kind: 'p', text: t, page: 15 + i })),
+    { kind: 'p', text: 'CLOSED', page: 17 }, ...prose('fh-3b', 5).map((t, i) => ({ kind: 'p', text: t, page: 17 + i })),
+    { kind: 'h', text: 'The Lock', page: 19 }, ...prose('fh-4', 9).map((t, i) => ({ kind: 'p', text: t, page: 19 + i })),
+  ];
+  assert.deepEqual(
+    detectBookHeadings({
+      work: { id: 'w-lower-reach', title: 'The Lower Reach', author: 'E. Marsh' },
+      chapters: [{ id: 't-lr-1', title: 'Pages 1-20', blocks: makeBlocks('t-lr-1', fourHeadsWithSigns, 1) }],
+    }).map((h) => h.title),
+    ['The Ford', 'The Mill', 'The Weir', 'The Lock'],
+    '4 heading blocks + 3 signs keep the 4 heading blocks'
+  );
+
+  // 2. Diary by dates (8 entries April 6..13, 1928) + 3 signs -> keeps the 8 dates
+  const diaryWithSigns = [];
+  let dp = 1;
+  for (let d = 6; d <= 13; d++) {
+    diaryWithSigns.push({ kind: 'p', text: `April ${d}, 1928`, page: dp });
+    for (const p of prose(`dy-${d}`, 5)) diaryWithSigns.push({ kind: 'p', text: p, page: dp++ });
+    if (d === 7) diaryWithSigns.push({ kind: 'p', text: 'NOTICE', page: dp });
+    if (d === 9) diaryWithSigns.push({ kind: 'p', text: 'THE ANCHOR', page: dp });
+    if (d === 11) diaryWithSigns.push({ kind: 'p', text: 'CLOSED', page: dp });
+  }
+  assert.deepEqual(
+    detectBookHeadings({
+      work: { id: 'w-diary-signs', title: 'April Ledger', author: 'E. Marsh' },
+      chapters: [{ id: 't-ds-1', title: 'Section 1', blocks: makeBlocks('t-ds-1', diaryWithSigns, 1) }],
+    }).map((h) => h.title),
+    Array.from({ length: 8 }, (_, k) => `April ${6 + k}, 1928`),
+    'dated diary + 3 signs keeps all 8 dates'
+  );
+
+  // 3. 8 heading blocks + 5 signs -> keeps the 8 heading blocks
+  const eightHeads = ['The Ford', 'The Mill', 'The Weir', 'The Lock', 'The Pier', 'The Quay', 'The Cove', 'The Reef'];
+  const fiveSigns = ['NOTICE', 'THE ANCHOR', 'CLOSED', 'PRIVATE', 'THE CROWN'];
+  const eightWithFive = [];
+  let ep = 1;
+  for (let i = 0; i < eightHeads.length; i++) {
+    eightWithFive.push({ kind: 'h', text: eightHeads[i], page: ep });
+    for (const p of prose(`eh-${i}`, 4)) eightWithFive.push({ kind: 'p', text: p, page: ep++ });
+    if (i < fiveSigns.length) {
+      eightWithFive.push({ kind: 'p', text: fiveSigns[i], page: ep });
+      for (const p of prose(`eh-b-${i}`, 4)) eightWithFive.push({ kind: 'p', text: p, page: ep++ });
+    }
+  }
+  assert.deepEqual(
+    detectBookHeadings({
+      work: { id: 'w-eight-five', title: 'Eight Reaches', author: 'E. Marsh' },
+      chapters: [{ id: 't-ef-1', title: 'Pages 1-40', blocks: makeBlocks('t-ef-1', eightWithFive, 1) }],
+    }).map((h) => h.title),
+    eightHeads,
+    '8 heading blocks + 5 signs keep the 8 heading blocks'
+  );
+
+  // 4. Three shop signs or NOTICE / CLOSED / PRIVATE (mid-page OR page top) -> NO list
+  for (const [label, signs, atTop] of [
+    ['mid-page shop signs', ['THE ANCHOR', 'THE CROWN', 'THE BELL'], false],
+    ['page-top shop signs', ['THE ANCHOR', 'THE CROWN', 'THE BELL'], true],
+    ['page-top NOTICE/CLOSED/PRIVATE', ['NOTICE', 'CLOSED', 'PRIVATE'], true],
+  ]) {
+    const lines = [...prose('ss-0', 4).map((t) => ({ text: t, page: 1 }))];
+    let pg = 1;
+    for (let i = 0; i < signs.length; i++) {
+      if (atTop) pg += 4;
+      lines.push({ text: signs[i], page: pg });
+      for (const p of prose(`ss-${i + 1}`, 4)) lines.push({ text: p, page: pg });
+      if (!atTop) pg += 4;
+    }
+    assert.deepEqual(
+      detectBookHeadings({
+        work: { id: `w-signs-${atTop}`, title: 'Plain Novel', author: 'E. Marsh' },
+        chapters: [{ id: 't-ss-1', title: 'Pages 1-40', blocks: makeBlocks('t-ss-1', lines, 1) }],
+      }),
+      [],
+      `${label} must give no list`
+    );
+  }
+
+  // 5. Telegrams and newspaper headlines in capitals -> NO list
+  const telegramLines = [
+    ...prose('tg-0', 4),
+    'ARRIVED LONDON STOP', ...prose('tg-1', 4),
+    'SHIP SAILS FRIDAY STOP', ...prose('tg-2', 4),
+    'RETURN AT ONCE STOP', ...prose('tg-3', 4),
+  ];
+  assert.deepEqual(
+    detectBookHeadings({
+      work: { id: 'w-telegrams', title: 'Wire Dispatches', author: 'E. Marsh' },
+      chapters: [{ id: 't-tg-1', title: 'Section 1', blocks: makeBlocks('t-tg-1', telegramLines, 1) }],
+    }),
+    [],
+    'telegrams in capitals give no list'
+  );
+  const headlineLines = [
+    ...prose('hl-0', 4),
+    'MINISTER RESIGNS TODAY', ...prose('hl-1', 4),
+    'RAIL STRIKE BEGINS', ...prose('hl-2', 4),
+    'STORM HITS COAST', ...prose('hl-3', 4),
+  ];
+  assert.deepEqual(
+    detectBookHeadings({
+      work: { id: 'w-headlines', title: 'City Papers', author: 'E. Marsh' },
+      chapters: [{ id: 't-hl-1', title: 'Section 1', blocks: makeBlocks('t-hl-1', headlineLines, 1) }],
+    }),
+    [],
+    'newspaper headlines in capitals give no list'
+  );
+
+  // 6. Play without acts whose directions read "Enter Hamlet" (24 speaker names) -> NO list
+  const noActPlay = [];
+  const cast = ['HAMLET', 'HORATIO', 'MARCELLUS', 'BERNARDO'];
+  for (let i = 0; i < 24; i++) {
+    if (i % 6 === 0) noActPlay.push(`Enter ${i % 12 === 0 ? 'Hamlet' : 'Horatio'}.`);
+    noActPlay.push(cast[i % cast.length], ...prose(`nap-${i}`, 2));
+    if (i % 6 === 5) noActPlay.push('Exit.');
+  }
+  assert.deepEqual(
+    detectBookHeadings({
+      work: { id: 'w-noact-play', title: 'Elsinore Watch', author: 'W. Quill' },
+      chapters: [{ id: 't-nap-1', title: 'Pages 1-40', blocks: makeBlocks('t-nap-1', noActPlay, 1) }],
+    }),
+    [],
+    'play without acts using "Enter Hamlet" gives no list'
+  );
+
+  // 7. Play with [_Enter Ghost._] and [Enter Ghost] -> NO list
+  const bracketItalicPlay = [
+    '[_Enter Ghost._]',
+    'HAMLET', ...prose('bip-1', 2),
+    'HORATIO', ...prose('bip-2', 2),
+    '[Enter Bernardo]',
+    'MARCELLUS', ...prose('bip-3', 2),
+    'HAMLET', ...prose('bip-4', 2),
+    '[_Exit Ghost._]',
+    'HORATIO', ...prose('bip-5', 2),
+  ];
+  assert.deepEqual(
+    detectBookHeadings({
+      work: { id: 'w-italic-dir-play', title: 'Rampart Night', author: 'W. Quill' },
+      chapters: [{ id: 't-bip-1', title: 'Pages 1-40', blocks: makeBlocks('t-bip-1', bracketItalicPlay, 1) }],
+    }),
+    [],
+    'play with [_Enter Ghost._] gives no list'
+  );
+
+  // 8. Play without directions made of long one-paragraph speeches -> NO list
+  const longSpeech = (tag) => Array.from({ length: 5 }, (_, k) =>
+    `Upon the cold battlements (${tag}-${k}) the watchmen spoke of the drifting fog, the rusted cannon, the muffled oars below the moat, and the slow approach of dawn across the eastern ramparts.`
+  ).join(' ');
+  const oneParaPlay = [];
+  for (let i = 0; i < 12; i++) oneParaPlay.push(cast[i % cast.length], longSpeech(`sp-${i}`));
+  assert.deepEqual(
+    detectBookHeadings({
+      work: { id: 'w-onepara-play', title: 'Long Speeches', author: 'W. Quill' },
+      chapters: [{ id: 't-opp-1', title: 'Section 1', blocks: makeBlocks('t-opp-1', oneParaPlay, 1) }],
+    }),
+    [],
+    'long one-paragraph play speeches without directions give no list'
+  );
+
+  // 9. Ordinary prose starting "Enter the..." / "Enter any..." + short scene inside a novel -> keep real chapters
+  const enterProseLines = [
+    'MARA', 'Enter the new year, and the harbour ice already groans against the pilings before the tide turns toward the channel.', ...prose('ep-m1', 3),
+    'ORIN', 'Enter any of those houses along the quay and you will smell pine resin, wet wool, and salt dried into the floorboards.', ...prose('ep-o1', 3),
+    'TOBIN', ...prose('ep-t1', 4),
+    'MARA', ...prose('ep-m2', 4),
+    'ORIN', ...prose('ep-o2', 4),
+    'TOBIN', ...prose('ep-t2', 4),
+  ];
+  assert.deepEqual(
+    detectBookHeadings({
+      work: { id: 'w-enter-prose', title: 'Winter Quay', author: 'E. Lind' },
+      chapters: [
+        { id: 't-ep-1', title: 'Pages 1\u201340', blocks: makeBlocks('t-ep-1', enterProseLines.slice(0, 15), 1) },
+        { id: 't-ep-2', title: 'Pages 41\u201380', blocks: makeBlocks('t-ep-2', enterProseLines.slice(15), 41) },
+      ],
+    }).map((h) => h.title),
+    ['MARA', 'ORIN', 'TOBIN', 'MARA', 'ORIN', 'TOBIN'],
+    'ordinary "Enter the..." / "Enter any..." prose keeps real chapters'
+  );
+
+  const sceneInNovelLines = [
+    'MARA', ...prose('sn-m1', 4),
+    'ORIN', 'Enter MARA with a lamp.', ...prose('sn-o1', 3), 'Exit.',
+    'TOBIN', ...prose('sn-t1', 4),
+    'MARA', ...prose('sn-m2', 4),
+    'ORIN', ...prose('sn-o2', 4),
+    'TOBIN', ...prose('sn-t2', 4),
+  ];
+  assert.deepEqual(
+    detectBookHeadings({
+      work: { id: 'w-scene-novel', title: 'The Lantern Play', author: 'E. Lind' },
+      chapters: [
+        { id: 't-sn-1', title: 'Pages 1\u201340', blocks: makeBlocks('t-sn-1', sceneInNovelLines.slice(0, 16), 1) },
+        { id: 't-sn-2', title: 'Pages 41\u201380', blocks: makeBlocks('t-sn-2', sceneInNovelLines.slice(16), 41) },
+      ],
+    }).map((h) => h.title),
+    ['MARA', 'ORIN', 'TOBIN', 'MARA', 'ORIN', 'TOBIN'],
+    'a short play scene inside a novel keeps real chapters'
+  );
+
+  // 10. Capital-name novel keeps real chapters without mid-page stray THE ANCHOR / NOTICE / CLOSED
+  const capsWithSign = [
+    { kind: 'h', text: 'MARA', page: 1 }, ...prose('cs-m1', 4).map((t, i) => ({ kind: 'p', text: t, page: 1 + i })),
+    { kind: 'p', text: 'THE ANCHOR', page: 4 }, ...prose('cs-m1b', 3).map((t, i) => ({ kind: 'p', text: t, page: 4 + i })),
+    { kind: 'p', text: 'O R I N', page: 8 }, ...prose('cs-o1', 4).map((t, i) => ({ kind: 'p', text: t, page: 8 + i })),
+    { kind: 'p', text: 'NOTICE', page: 11 }, ...prose('cs-o1b', 3).map((t, i) => ({ kind: 'p', text: t, page: 11 + i })),
+    { kind: 'h', text: 'MARA', page: 15 }, ...prose('cs-m2', 4).map((t, i) => ({ kind: 'p', text: t, page: 15 + i })),
+    { kind: 'p', text: 'CLOSED', page: 18 }, ...prose('cs-m2b', 3).map((t, i) => ({ kind: 'p', text: t, page: 18 + i })),
+    { kind: 'p', text: 'O R I N', page: 22 }, ...prose('cs-o2', 4).map((t, i) => ({ kind: 'p', text: t, page: 22 + i })),
+  ];
+  assert.deepEqual(
+    detectBookHeadings({
+      work: { id: 'w-caps-stray', title: 'Harbour Voices', author: 'E. Lind' },
+      chapters: [{ id: 't-cs-1', title: 'Pages 1-40', blocks: makeBlocks('t-cs-1', capsWithSign, 1) }],
+    }).map((h) => h.title),
+    ['MARA', 'ORIN', 'MARA', 'ORIN'],
+    'capital-name novel excludes mid-page THE ANCHOR, NOTICE, and CLOSED'
+  );
+
+  // 11. Prefixed signs atop pages in a heading-block book (McCAFFERTY'S, De LUXE) do not become chapters
+  const prefixedSignLines = [
+    { kind: 'h', text: 'Orin', page: 1 }, ...prose('ps-o', 4).map((t, i) => ({ kind: 'p', text: t, page: 1 + i })),
+    { kind: 'p', text: "McCAFFERTY'S", page: 6 }, ...prose('ps-o2', 3).map((t, i) => ({ kind: 'p', text: t, page: 6 + i })),
+    { kind: 'h', text: 'Mara', page: 10 }, ...prose('ps-m', 4).map((t, i) => ({ kind: 'p', text: t, page: 10 + i })),
+    { kind: 'p', text: 'De LUXE', page: 15 }, ...prose('ps-m2', 3).map((t, i) => ({ kind: 'p', text: t, page: 15 + i })),
+    { kind: 'h', text: 'Jonas', page: 19 }, ...prose('ps-j', 4).map((t, i) => ({ kind: 'p', text: t, page: 19 + i })),
+  ];
+  assert.deepEqual(
+    detectBookHeadings({
+      work: { id: 'w-pref-signs', title: 'Shop Fronts', author: 'H. Vance' },
+      chapters: [{ id: 't-ps-1', title: 'Pages 1\u201340', blocks: makeBlocks('t-ps-1', prefixedSignLines, 1) }],
+    }).map((h) => h.title),
+    ['Orin', 'Mara', 'Jonas'],
+    'McCAFFERTY\'S and De LUXE atop pages in a heading-block book do not become chapters'
+  );
 });
 
 await check('all public-domain starter books keep their exact original contents unchanged', async () => {
