@@ -50,7 +50,7 @@ for (let i = 2; i < process.argv.length; i++) {
     want.push(arg);
   }
 }
-const timed = new Set(['ui-speed-archive.mjs', 'server-pauses.mjs', 'ab-pictures-smooth.mjs']);
+const timed = new Set(['ui-speed-archive.mjs', 'server-pauses.mjs']);
 const all = fs.readdirSync(DIR).filter((f) => f.endsWith('.mjs') && !NOT_TESTS.has(f))
   // Timings need a machine to themselves. Ask for this suite by name.
   .filter((f) => !timed.has(f) || want.includes(f.slice(0, -4)) || want.includes(f))
