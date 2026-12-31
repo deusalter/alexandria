@@ -182,8 +182,15 @@ export function makePress(o) {
   }, { passive: false });
   const KEYS = { ArrowRight: () => across(1), ArrowLeft: () => across(-1), PageDown: () => step(1), PageUp: () => step(-1), Home: () => turn(1, 0), End: () => turn(info?.count, 0) };
   function key(e) {
-    if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input')) return false;
-    if (e.key === 'Escape') { if (!close || !(stage || hold.querySelector('.coming')) || !(root.contains(e.target) || e.target === document.body)) return false; whole(); return true; }   // also from the choices beside the pages
+    if (e.ctrlKey || e.metaKey || e.altKey) return false;
+    if (e.target.closest('input')) {
+      if (e.key === 'Escape' && e.target === by) {
+        const was = ms.byline || '';
+        if (by.value !== was) { by.value = was; return true; }
+      }
+      return false;
+    }
+    if (e.key === 'Escape') { if (!close || !(stage || hold.querySelector('.coming')) || !(root.contains(e.target) || e.target === document.body || e.target.closest?.('.desk-export'))) return false; whole(); return true; }   // also from the choices beside the pages
     if (!stage || e.target.closest('[role=radiogroup], .menu-word')) return false;
     if (close && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { pan(0, e.key === 'ArrowDown' ? 90 : -90); return true; } if (/^z$/i.test(e.key)) { if (close) whole(); else look(true); return true; }
     if (!KEYS[e.key]) return false; KEYS[e.key](); return true;

@@ -166,11 +166,11 @@ export function bar(host, ctx) {
     el('line', { x1: innerSeamX, y1: railTop + 4, x2: innerSeamX, y2: railBot - 4, stroke: pal.brass, 'stroke-width': '0.65', opacity: night ? '0.24' : '0.24' }),
     // Fine brass ledger corner brackets at top-right and above tools
     el('path', {
-      d: `M ${innerSeamX - 7} ${railTop} L ${seamX} ${railTop} L ${seamX} ${railTop + 8}`,
+      d: `M ${innerSeamX - 4} ${railTop} L ${seamX} ${railTop} L ${seamX} ${railTop + 8}`,
       fill: 'none', stroke: pal.brass, 'stroke-width': '1', opacity: night ? '0.58' : '0.52',
     }),
     el('path', {
-      d: `M ${innerSeamX - 7} ${railBot} L ${seamX} ${railBot} L ${seamX} ${railBot - 8}`,
+      d: `M ${innerSeamX - 4} ${railBot} L ${seamX} ${railBot} L ${seamX} ${railBot - 8}`,
       fill: 'none', stroke: pal.brass, 'stroke-width': '1', opacity: night ? '0.52' : '0.48',
     }),
   );

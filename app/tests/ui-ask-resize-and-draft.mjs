@@ -251,11 +251,12 @@ try {
     }
   });
 
-  await runner.check('Notes and folders each keep their own draft, empty-key places keep none, and deleting a note drops its draft', async () => {
+  await runner.check('Notes and folders each keep their own draft, unkeyed places stay in memory only, and renames keep drafts while trash prunes them', async () => {
     const notesRoot = path.join(archiveDir, 'memory', 'notes');
     fs.mkdirSync(path.join(notesRoot, 'Harbours'), { recursive: true });
     fs.writeFileSync(path.join(notesRoot, 'Alpha.md'), '# Alpha\n\nFirst note.\n');
     fs.writeFileSync(path.join(notesRoot, 'Beta.md'), '# Beta\n\nSecond note.\n');
+    fs.writeFileSync(path.join(notesRoot, 'External.md'), '# External\n\nRenamed outside.\n');
     fs.writeFileSync(path.join(notesRoot, 'Harbours', 'Pier.md'), '# Pier\n\nHarbour note.\n');
     assert.ok((await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers })).ok);
 
@@ -288,6 +289,15 @@ try {
       await page.keyboard.press('Escape');
       await page.waitForSelector('.dlg', { state: 'detached' });
 
+      // Note External gets its own key too.
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#human-memory/n/External.md`, { waitUntil: 'load' });
+      await page.waitForSelector('.sheet, .ns-title, .nt-leaf');
+      await page.locator('#ask').click();
+      await page.waitForSelector('.dlg .dl-line:focus');
+      await page.locator('.dlg .dl-line').fill('about external');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.dlg', { state: 'detached' });
+
       // Folder Harbours gets its own draft key.
       await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#human-memory/f/Harbours`, { waitUntil: 'load' });
       await page.waitForSelector('.fp, .nc-here');
@@ -298,13 +308,39 @@ try {
       await page.keyboard.press('Escape');
       await page.waitForSelector('.dlg', { state: 'detached' });
 
-      // Generic notes root (no specific note or folder) keeps no shared draft.
+      // Generic notes root (no specific note or folder): stays in memory across close/reopen, never persisted to state.json or shared.
       await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#human-memory/notes`, { waitUntil: 'load' });
       await page.waitForSelector('.page.mind');
       await page.locator('#ask').click();
       await page.waitForSelector('.dlg .dl-line:focus');
       assert.equal(await page.locator('.dlg .dl-line').inputValue(), '', 'No draft should leak into generic notes root');
-      await page.locator('.dlg .dl-line').fill('should not be kept');
+      await page.locator('.dlg .dl-line').fill('in memory on notes root');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.dlg', { state: 'detached' });
+      await page.locator('#ask').click();
+      await page.waitForSelector('.dlg .dl-line:focus');
+      assert.equal(await page.locator('.dlg .dl-line').inputValue(), 'in memory on notes root', 'Unkeyed notes root keeps unsent words in memory across Esc');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.dlg', { state: 'detached' });
+
+      // Morning (another unkeyed place): does not share notes root's words, keeps its own in memory across Ask and Quick Ask.
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#morning`, { waitUntil: 'load' });
+      await page.waitForSelector('#ask');
+      await page.locator('#ask').click();
+      await page.waitForSelector('.dlg .dl-line:focus');
+      assert.equal(await page.locator('.dlg .dl-line').inputValue(), '', 'Unkeyed places must not share each other’s in-memory words');
+      await page.locator('.dlg .dl-line').fill('morning thought');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.dlg', { state: 'detached' });
+      await page.keyboard.press('Alt+Shift+A');
+      await page.waitForSelector('.qk-leaf .qk-line:focus');
+      assert.equal(await page.locator('.qk-leaf .qk-line').inputValue(), 'morning thought', 'Quick Ask on unkeyed place shares its own in-memory words');
+      await page.locator('.qk-leaf .qk-line').fill('morning quick thought');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.qk-leaf', { state: 'detached' });
+      await page.locator('#ask').click();
+      await page.waitForSelector('.dlg .dl-line:focus');
+      assert.equal(await page.locator('.dlg .dl-line').inputValue(), 'morning quick thought', 'Unkeyed Quick Ask words stay in memory for Ask there');
       await page.keyboard.press('Escape');
       await page.waitForSelector('.dlg', { state: 'detached' });
       await settleStore(page);
@@ -312,10 +348,37 @@ try {
       const drafts = readStateDrafts() || {};
       assert.equal(drafts['human-memory:note:Alpha.md'], 'about alpha', `Expected Alpha draft: ${JSON.stringify(drafts)}`);
       assert.equal(drafts['human-memory:note:Beta.md'], 'about beta', `Expected Beta draft: ${JSON.stringify(drafts)}`);
+      assert.equal(drafts['human-memory:note:External.md'], 'about external', `Expected External draft: ${JSON.stringify(drafts)}`);
       assert.equal(drafts['human-memory:note-folder:Harbours'], 'about harbours folder', `Expected folder draft: ${JSON.stringify(drafts)}`);
       assert.equal('human-memory' in drafts, false, `Must never store a bare shared human-memory key: ${JSON.stringify(drafts)}`);
+      assert.equal('morning' in drafts, false, `Must never persist an unkeyed morning draft: ${JSON.stringify(drafts)}`);
 
-      // Deleting Alpha.md prunes its draft from state.json.
+      // Reload clears in-memory unkeyed drafts (they were never persisted).
+      await page.reload({ waitUntil: 'load' });
+      await page.waitForSelector('#ask');
+      await page.locator('#ask').click();
+      await page.waitForSelector('.dlg .dl-line:focus');
+      assert.equal(await page.locator('.dlg .dl-line').inputValue(), '', 'In-memory unkeyed draft must not persist across reload');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.dlg', { state: 'detached' });
+
+      // Moving Beta.md via API (as another window would, without local notes:renamed) moves its draft along and never drops it.
+      const mv = await fetch(`${srv.baseUrl}/api/notes/move`, {
+        method: 'POST',
+        headers: { ...srv.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from: 'Beta.md', to: 'BetaRenamed.md' }),
+      });
+      assert.ok(mv.ok, 'move Beta.md should succeed');
+      await page.waitForFunction(() => {
+        const map = window.AX.store.get('ask.drafts', {}) || {};
+        return map['human-memory:note:BetaRenamed.md'] === 'about beta';
+      });
+
+      // Renaming External.md directly on disk (another program outside Alexandria) + notes:changed never drops its draft.
+      fs.renameSync(path.join(notesRoot, 'External.md'), path.join(notesRoot, 'ExternalMoved.md'));
+      assert.ok((await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers })).ok);
+
+      // Deleting Alpha.md (to trash) prunes Alpha's draft, while keeping BetaRenamed and External intact.
       const del = await fetch(`${srv.baseUrl}/api/notes/file?path=Alpha.md`, { method: 'DELETE', headers: srv.headers });
       assert.ok(del.ok, 'delete Alpha.md should succeed');
       await page.evaluate(async () => {
@@ -329,7 +392,8 @@ try {
       await settleStore(page);
       const afterDel = readStateDrafts() || {};
       assert.equal('human-memory:note:Alpha.md' in afterDel, false, `Deleted note draft must be pruned: ${JSON.stringify(afterDel)}`);
-      assert.equal(afterDel['human-memory:note:Beta.md'], 'about beta', 'Other note drafts stay intact');
+      assert.equal(afterDel['human-memory:note:BetaRenamed.md'], 'about beta', `Moved note draft must move along: ${JSON.stringify(afterDel)}`);
+      assert.equal(afterDel['human-memory:note:External.md'], 'about external', `Note renamed outside must never have its draft dropped: ${JSON.stringify(afterDel)}`);
     } finally {
       await ctx.close();
     }
