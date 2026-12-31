@@ -269,7 +269,7 @@ export function mount(host, route, ctx) {
     const f = foot.getBoundingClientRect();
     if (f.width <= 0) return;
     const prevFocus = document.activeElement;
-    foot.classList.remove(...FOOT_MODES);
+    if (FOOT_MODES.some((m) => foot.classList.contains(m))) foot.classList.remove(...FOOT_MODES);
     const nameEl = place.querySelector(':scope > :is(.read-name, .way-back)');
     const actsOut = () => actsFar.getBoundingClientRect().right > f.right + 0.5 || actsNear.getBoundingClientRect().left < f.left - 0.5;
     const actsHit = () => {

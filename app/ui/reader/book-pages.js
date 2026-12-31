@@ -490,7 +490,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   }
 
   function capture(P = flow.active) {
-    if (dead || !P?.page?.isConnected || !flow.geo || !scrollerReady()) return;
+    if (dead || !P?.page?.isConnected || !flow.geo || !scrollerReady() || P._chunked) return;
     ensureLayout();
     if (!currentKey) return;
     const mode = flow.type.turned ? 't' : 's';
@@ -772,7 +772,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
         // Prefer exact count if flow already has this chapter mounted/measured.
         const mounted = flow.pageOf(ch.id);
         let res = null;
-        if (mounted?.page?.isConnected && flow.type.turned && mounted.wordPages) res = { count: mounted.wordPages, exact: true };
+        if (mounted?.page?.isConnected && flow.type.turned && mounted.wordPages && (!mounted._chunked || mounted._chunksComplete)) res = { count: mounted.wordPages, exact: true };
         else res = measureBlocks(idx, blocks);
         if (res != null) {
           if (res.exact) {
@@ -828,7 +828,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     if (!P) return { count: 1, exact: false };
     // A chapter actually laid out in turned pages always gives the real count (replaces any earlier quiet offscreen count).
     if (flow.type.turned && P.page?.isConnected && (P.wordPages || P.pages)) {
-      return { count: Math.max(1, P.wordPages || P.pages || 1), exact: true };
+      return { count: Math.max(1, P.wordPages || P.pages || 1), exact: !P._chunked || Boolean(P._chunksComplete) };
     }
     const idx = model.indexOf(P.id);
     const cached = idx >= 0 ? model.exactOf(idx) : null;
