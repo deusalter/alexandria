@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // The tests' own machinery: the parts GitHub runs hold every suite once, and waits hold out on its slow machines.
+import { isInsideTempDir } from './helpers/test-app-data.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -406,6 +407,79 @@ await check('run-guard caps browser slots across worktrees, clears dead PIDs, wa
     assert.doesNotMatch(ciRun.out, /^waiting:/m);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+await check('tests isolate app-data into a temporary folder and fail if a suite server resolves outside it', async () => {
+  const probe = path.join(DIR, 'helpers', 'app-data-probe.mjs');
+  const outsideDir = path.resolve(DIR, '..', '.outside-temp-app-data-probe');
+  const customTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-custom-appdata-'));
+  try {
+    // 1. Standalone suite (`node tests/<suite>.mjs`) with ALEXANDRIA_APP_DATA unset uses os.tmpdir().
+    const cleanEnv = { ALEXANDRIA_APP_DATA: '', ALEXANDRIA_TEST_REQUIRE_TEMP_APP_DATA: '' };
+    const solo = await node([probe, 'normal'], cleanEnv);
+    assert.equal(solo.code, 0, solo.out);
+    const soloInfo = JSON.parse(solo.out.split(/\r?\n/).pop());
+    assert.equal(isInsideTempDir(soloInfo.appData), true, `standalone appData not in tmpdir: ${soloInfo.appData}`);
+    assert.equal(isInsideTempDir(soloInfo.envAppData), true, `standalone env not in tmpdir: ${soloInfo.envAppData}`);
+
+    // 2. Suite that sets ALEXANDRIA_APP_DATA itself keeps its own temporary folder.
+    const ownDir = path.join(customTmp, 'own');
+    const custom = await node([probe, 'custom', ownDir], cleanEnv);
+    assert.equal(custom.code, 0, custom.out);
+    const customInfo = JSON.parse(custom.out.split(/\r?\n/).pop());
+    assert.equal(path.resolve(customInfo.appData), path.resolve(ownDir));
+
+    // 3. Standalone suite whose server resolves app-data outside os.tmpdir() fails loudly.
+    const cleared = await node([probe, 'clear-env'], cleanEnv);
+    assert.notEqual(cleared.code, 0, 'server with cleared ALEXANDRIA_APP_DATA must fail');
+    assert.match(cleared.out, /outside temporary directory/);
+
+    const outside = await node([probe, 'outside', outsideDir], cleanEnv);
+    assert.notEqual(outside.code, 0, 'server with outside ALEXANDRIA_APP_DATA must fail');
+    assert.match(outside.out, /outside temporary directory/);
+    assert.equal(fs.existsSync(outsideDir), false, 'outside directory must never be created');
+
+    // 4. ui-harness.mjs sets a temporary ALEXANDRIA_APP_DATA before importing sync code and rejects outside dirs.
+    const uiOk = await node(
+      [
+        '--input-type=module',
+        '-e',
+        `import { startRealServer } from './ui-harness.mjs';
+import { resolveAppDataDir } from '../server/sync/archive-meta.mjs';
+const srv = await startRealServer();
+await srv.stop();
+console.log(JSON.stringify({ appData: resolveAppDataDir(), envAppData: process.env.ALEXANDRIA_APP_DATA || '' }));`,
+      ],
+      cleanEnv
+    );
+    assert.equal(uiOk.code, 0, uiOk.out);
+    const uiInfo = JSON.parse(uiOk.out.split(/\r?\n/).pop());
+    assert.equal(isInsideTempDir(uiInfo.appData), true, `ui-harness appData not in tmpdir: ${uiInfo.appData}`);
+
+    const uiBad = await node(
+      [
+        '--input-type=module',
+        '-e',
+        `import { startRealServer } from './ui-harness.mjs';
+await startRealServer({ env: { ...process.env, ALEXANDRIA_APP_DATA: ${JSON.stringify(outsideDir)} } });`,
+      ],
+      cleanEnv
+    );
+    assert.notEqual(uiBad.code, 0, 'ui-harness startRealServer with outside app-data must fail');
+    assert.match(uiBad.out, /outside temporary directory/);
+    assert.equal(fs.existsSync(outsideDir), false, 'outside directory must never be created by ui-harness');
+
+    // 5. tests/run.mjs assigns a temporary ALEXANDRIA_APP_DATA and fails if forced outside os.tmpdir().
+    const runOk = await node(['run.mjs', 'old-archive.mjs'], { CI: '1', ...cleanEnv });
+    assert.equal(runOk.code, 0, runOk.out);
+    const runBad = await node(['run.mjs', 'data-one-note.mjs'], { CI: '1', ALEXANDRIA_APP_DATA: outsideDir, ALEXANDRIA_TEST_REQUIRE_TEMP_APP_DATA: '' });
+    assert.notEqual(runBad.code, 0, 'run.mjs with outside ALEXANDRIA_APP_DATA must fail');
+    assert.match(runBad.out, /outside temporary directory/);
+    assert.equal(fs.existsSync(outsideDir), false, 'outside directory must never be created by run.mjs');
+  } finally {
+    fs.rmSync(customTmp, { recursive: true, force: true });
+    fs.rmSync(outsideDir, { recursive: true, force: true });
   }
 });
 

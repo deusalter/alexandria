@@ -8,6 +8,7 @@ import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { isSyncedFolder } from '../check/files.mjs';
 import { atomicWriteJson, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { detectCloudPlaceholder, detectGitConflictMarkers, unwrapConflictFilename } from './names.mjs';
@@ -32,6 +33,69 @@ const fallbackComputerIds = new Map(); // appDataDir -> ephemeral random id when
 const ephemeralLocalStates = new Map(); // `${computer}|${archiveKey}` -> in-memory state when appDataDir is unwritable
 
 const isObject = (x) => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
+
+const TESTS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'tests');
+
+function canonicalPath(targetPath) {
+  const abs = path.resolve(targetPath);
+  const parts = [];
+  let cur = abs;
+  for (;;) {
+    try {
+      const real = fsSync.realpathSync(cur);
+      const joined = parts.length ? path.join(real, ...parts.reverse()) : real;
+      return process.platform === 'win32' ? joined.toLowerCase() : joined;
+    } catch {
+      const parent = path.dirname(cur);
+      if (parent === cur) {
+        return process.platform === 'win32' ? abs.toLowerCase() : abs;
+      }
+      parts.push(path.basename(cur));
+      cur = parent;
+    }
+  }
+}
+
+/** True when `targetPath` resolves inside (or equal to) the OS temporary directory. */
+export function isInsideTempDir(targetPath, tmpRoot = os.tmpdir()) {
+  if (!targetPath || typeof targetPath !== 'string') return false;
+  const base = canonicalPath(tmpRoot);
+  const target = canonicalPath(targetPath);
+  const rel = path.relative(base, target);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+/** True when this Node process was launched directly on a file under `app/tests/`. */
+export function isTestSuiteProcess() {
+  const entry = process.argv?.[1];
+  if (!entry) return false;
+  const rel = path.relative(canonicalPath(TESTS_DIR), canonicalPath(entry));
+  return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+// Suites started directly (`node tests/<suite>.mjs`) without `tests/run.mjs` or `ui-harness.mjs`
+// must still isolate app-data writes into a temporary folder before any sync code writes anything.
+if (isTestSuiteProcess()) {
+  process.env.ALEXANDRIA_TEST_REQUIRE_TEMP_APP_DATA = '1';
+  if (typeof process.env.ALEXANDRIA_APP_DATA !== 'string' || !process.env.ALEXANDRIA_APP_DATA.trim()) {
+    const dir = fsSync.mkdtempSync(path.join(os.tmpdir(), 'alexandria-test-appdata-'));
+    process.env.ALEXANDRIA_APP_DATA = dir;
+    process.once('exit', () => {
+      try {
+        fsSync.rmSync(dir, { recursive: true, force: true });
+      } catch {}
+    });
+  }
+}
+
+/** Throw if a test server's resolved app-data folder falls outside `os.tmpdir()`. */
+export function assertTestAppDataInTempDir(label = 'server', env = process.env) {
+  const dir = resolveAppDataDir({ env });
+  if (!isInsideTempDir(dir)) {
+    throw new Error(`Test ${label} resolved app-data folder outside temporary directory: ${dir}`);
+  }
+  return dir;
+}
 
 function archiveKey(archiveDir) {
   const resolved = path.resolve(archiveDir);
@@ -61,7 +125,9 @@ export function resolveAppDataDir({ platform = process.platform, env = process.e
  * (`persisted: false`) and no marker file of its own is written into any library.
  */
 export function localComputerIdentity() {
-  const dir = resolveAppDataDir();
+  const dir = isTestSuiteProcess() || process.env.ALEXANDRIA_TEST_REQUIRE_TEMP_APP_DATA === '1'
+    ? assertTestAppDataInTempDir('process')
+    : resolveAppDataDir();
   const idPath = path.join(dir, COMPUTER_ID_NAME);
   try {
     const raw = fsSync.readFileSync(idPath, 'utf8').trim().toLowerCase();

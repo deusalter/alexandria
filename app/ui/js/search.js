@@ -335,7 +335,7 @@ function prefixNotes(words) {
   if (!prefix || !titles) return [];
   return titles.notes.filter(n => n.folded.startsWith(prefix)).map(({ name, path }) => ({
     group: 'notes', name, under: path.slice(0, Math.max(0, path.lastIndexOf('/'))),
-    hash: toNote(path), note: isNote(path) ? path : null, you: true, text: [], rank: 1,
+    hash: toNote(path), note: isNote(path) ? path : null, besidePath: isNote(path) || /\.(?:canvas|base)$/i.test(path) ? path : null, you: true, text: [], rank: 1,
   }));
 }
 
@@ -352,7 +352,7 @@ async function notes(words, signal, offset = 0, files = false) {
   const all = some.map(n => {
     const how = n.match && (n.match.how ?? saysIt([foldAll(n.match.text)], terms).how), title = foldAll(n.title || stem(n.path));
     const name = n.title || stem(n.path), mine = isNote(n.path), page = mine || /\.(?:canvas|base)$/i.test(n.path), called = !n.match || (!n.near && holds(title, loose)), said = asRead(n.match ? n.match.text : n.opening || '');
-    return { group: 'notes', offset, name, under: n.folder, hash: toNote(n.path), note: mine ? n.path : null, you: true, text: mine ? paras(said) : [], line: called || !mine ? '' : said, near: n.near, less: n.near, rank: !page ? 3 : n.near ? 4 : called ? (holds(title, loose) ? nameRank(title, loose) : 1.9) : 2 + how / 8, longer: !called && !!n.match.longer }; // as your days are ranked beside them
+    return { group: 'notes', offset, name, under: n.folder, hash: toNote(n.path), note: mine ? n.path : null, besidePath: page ? n.path : null, you: true, text: mine ? paras(said) : [], line: called || !mine ? '' : said, near: n.near, less: n.near, rank: !page ? 3 : n.near ? 4 : called ? (holds(title, loose) ? nameRank(title, loose) : 1.9) : 2 + how / 8, longer: !called && !!n.match.longer }; // as your days are ranked beside them
   });
   all.folders = folders.map(folderRow);
   all.fileCount = fileCount;
@@ -655,15 +655,16 @@ function toNamed() {
   const note = called();
   if (!note && (reading || (/["“”]/.test(typed) && rows[0]?.group !== 'New note'))) return false;
   const name = newName();
-  if (name) open(note || { run: () => makeNote(name) });
+  if (name) open(note || { makeNew: name });
   return !!name;
 }
 /** A note of the name you typed, made and opened. One that is there already is opened. */
-async function makeNote(name) {
+async function makeNote(name, showBeside = null, project = null) {
   let path = name + '.md';
-  try { path = (await api('POST', '/api/notes/file', { title: name, content: '' })).note.path; nowMade(path); }
+  try { path = (await api('POST', '/api/notes/file', { title: name, content: '', ...(project && { project }) })).note.path; nowMade(path); }
   catch (e) { if (e.status !== 409) return toast('The note was not made. ' + e.message); }
-  forget(); emit('notes:changed'); go(toNote(path));
+  forget(); emit('notes:changed');
+  if (showBeside) showBeside(path); else go(toNote(path));
 }
 /** Before anything is typed: where you have been, what you were in, and what you can do. */
 let recent = []; // your notes among it, as they were last asked for
@@ -927,7 +928,7 @@ function prioritize(found, some) {
   for (const [id] of some) {
     if (id === 'words') continue;
     const all = found.hits[id], ranks = new Map(all.map(x => [x, score(x)]));
-    all.sort((a, b) => (notesFirst && id === 'notes' ? !!b.note - !!a.note : 0) || ranks.get(a) - ranks.get(b));
+    all.sort((a, b) => (notesFirst && id === 'notes' ? !!(b.note || b.besidePath) - !!(a.note || a.besidePath) : 0) || ranks.get(a) - ranks.get(b));
     best.set(id, ranks.get(all[0]));
   }
   some.sort(([a], [b]) => (notesFirst ? (b === 'notes') - (a === 'notes') : 0) || (best.get(a) ?? 2) - (best.get(b) ?? 2));
@@ -1048,7 +1049,7 @@ function look(afresh = true) {
   const none = terms.length && !rows.length && asked.get(typed) !== null && (!reading || found.why);
   // A name a file can have: no second .md, and no longer than a disk allows in any script.
   const name = none && terms.length && !found.why ? newName() : '';
-  if (name) rows = [{ group: 'New note', name, under: '', run: () => makeNote(name) }]; // Enter makes it
+  if (name) rows = [{ group: 'New note', name, under: '', makeNew: name }]; // Enter makes it
   host.classList.toggle('fi-start', !terms.length && !directory);
   list.parentNode.classList.toggle('alone', !!directory);
   list.classList.toggle('fi-short', !!terms.length && only === 'all' && !none);
@@ -1414,7 +1415,7 @@ function showIt(x, failed) {
   };
   const shortOpen = (w) => openLabel(w).split(',')[0];
   const said = !x.asked && !x.quoted && (x.by || x.agent), named = (name) => h('h2', { class: 'fi-title' + (String(name).length > 26 ? ' long' : '') + (x.asked ? ' mk-you' : said ? ' voice' : ''), 'data-agent': said || null, ...capitals(name) }, ...kept(name)); // a question is yours, whoever answered it
-  const openBeside = notesFirst && x.note && state.route?.surface === 'studio' && !!state.place?.desk?.showNote;
+  const openBeside = notesFirst && (x.note || x.besidePath) && state.route?.surface === 'studio' && !!state.place?.desk?.showNote;
   const header = () => h('header', null,
     h('div', null, h('p', { class: 'fi-over' }, x.chapter ? joined([book.author, book.short || book.title]) : x.under), named(x.chapter ? x.chapter.title : x.name || (book && (book.short || book.title)) || '')),
     h('div', { class: 'fi-go' }, h('button', { type: 'button', class: 'primary', onclick: () => open(x) }, openBeside ? 'Beside' : (book && x.group === 'books') || x.piece ? shortOpen(x.piece || book) : !terms.length ? (book ? 'Read' : x.you ? 'Write' : 'Open') : 'Open'), x.shelf ? h('button', { type: 'button', class: 'word', onclick: () => open({ hash: x.shelf }) }, 'On the shelf') : null));
@@ -1462,11 +1463,15 @@ function toWords(x) {
 function open(x) {
   if (!x) return;
   if (x.expand) return x.expand();
-  const inStudioBeside = notesFirst && x.note && state.route?.surface === 'studio' && state.place?.desk?.showNote;
+  const inStudioBeside = notesFirst && state.route?.surface === 'studio' && state.place?.desk?.showNote;
+  const besidePath = x.note || x.besidePath;
+  const projectId = inStudioBeside ? state.route?.arg?.split('/')[0] || null : null;
   const was = from, at = location.hash;
   const lost = () => { const a = document.activeElement; return !a || a === document.body || a.id === 'main'; };
   searchFor(false, true);
-  if (inStudioBeside) { inStudioBeside(x.note); return; }
+  if (inStudioBeside && x.makeNew) { makeNote(x.makeNew, inStudioBeside, projectId); return; }
+  if (inStudioBeside && besidePath) { inStudioBeside(besidePath); return; }
+  if (x.makeNew) { makeNote(x.makeNew); return; }
   if (x.run && (!x.hash || x.group === 'agents')) { x.run(); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); } // done where you are, or jumps to an agent answer and opens it
   else if (typeof x.trailIndex === 'number') goToTrail(x.trailIndex);
   else if (x.back) history.go(-x.back);

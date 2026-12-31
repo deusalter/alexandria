@@ -96,9 +96,14 @@ function calloutAt(doc, n) {
 
 // ---- drawing ----
 class Sign extends WidgetType {
-  constructor(cls, text, data) { super(); this.cls = cls; this.text = text; this.data = data; }
-  eq(o) { return o.cls === this.cls && o.text === this.text && o.data === this.data; }
-  toDOM() { const s = document.createElement('span'); s.className = this.cls; s.textContent = this.text; if (this.data) s.dataset.id = this.data; return s; }
+  constructor(cls, text, data, label = '') { super(); this.cls = cls; this.text = text; this.data = data; this.label = label; }
+  eq(o) { return o.cls === this.cls && o.text === this.text && o.data === this.data && o.label === this.label; }
+  toDOM() {
+    const s = document.createElement('span'); s.className = this.cls; s.textContent = this.text;
+    if (this.data) s.dataset.id = this.data;
+    if (this.label) { s.tabIndex = 0; s.setAttribute('role', 'button'); s.setAttribute('aria-label', this.label); }
+    return s;
+  }
   ignoreEvent() { return false; }
 }
 class Picture extends WidgetType {
@@ -219,8 +224,8 @@ export function setting(o = {}) {
           if (began != null && began < p.from) deco.push(Decoration.mark({ class: 'ed-commented' }).range(began, p.from));
         }
         if ((p.kind === 'note' && !p.text.startsWith('ax-')) || p.kind === 'ref') atoms.add(p.from, p.to, WHOLE);   // the caret goes past it in one step
-        if (p.kind === 'note') { deco.push(Decoration.replace({ widget: new Sign('ed-mark', '', String(p.from)) }).range(p.from, p.to)); markSpace(p.to); }
-        else if (p.kind === 'ref') { deco.push(Decoration.replace({ widget: new Sign('ed-ref' + (/\[\^[^\]\s]+\]$/.test(line.text.slice(0, p.from - line.from)) ? ' ed-and' : ''), o.refs?.(p.id, p.from, st) || p.id, p.id) }).range(p.from, p.to)); markSpace(p.to); }
+        if (p.kind === 'note') { deco.push(Decoration.replace({ widget: new Sign('ed-mark', '', String(p.from), o.still ? 'Note to self' : '') }).range(p.from, p.to)); markSpace(p.to); }
+        else if (p.kind === 'ref') { const num = o.refs?.(p.id, p.from, st) || p.id; deco.push(Decoration.replace({ widget: new Sign('ed-ref' + (/\[\^[^\]\s]+\]$/.test(line.text.slice(0, p.from - line.from)) ? ' ed-and' : ''), num, p.id, o.still ? 'Footnote ' + num : '') }).range(p.from, p.to)); markSpace(p.to); }
         else if (p.kind === 'cite') { if (!touch(p.from, p.to)) { const s = o.cite?.(p.text, st); if (s) { deco.push(Decoration.replace({ widget: new Sign('ed-cite', s, p.text) }).range(p.from, p.to)); markSpace(p.to); } } }
         else if (p.kind === 'esc') { if (!placed(p.from, p.to)) deco.push(HIDE.range(p.from, p.from + 1)); }
         else if (p.kind === 'link') {
