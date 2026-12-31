@@ -720,7 +720,7 @@ await studioSuite(({ t, check, open, here, within }) => [
     await openVersions();
     await p.evaluate(() => {
       const sc = AX.state.page.view.scrollDOM;
-      sc.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      sc.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
       sc.scrollTop += 800;
     });
     await p.waitForFunction((y0) => AX.state.page.view.scrollDOM.scrollTop > y0 + 600, startBar);
