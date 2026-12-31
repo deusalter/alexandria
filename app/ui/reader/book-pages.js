@@ -166,10 +166,9 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     if (kind === 'goto') {
       // Keep the prefix that locatePage() used so Go to page N lands on page N even while counting.
       const cal = calibratedCpp();
-      if (heldIdx >= 0 && heldIdx !== i) shown[heldIdx] = best(heldIdx, cal);
       currentIdx = i;
       backCap = null;
-      heldIdx = -1;
+      if (heldIdx >= i) heldIdx = -1;
       shown[i] = n;
       for (let j = i + 1; j < C; j++) shown[j] = best(j, cal);
       dirtyBefore = false;
@@ -190,15 +189,12 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     }
 
     if (kind === 'step-forward' && i === currentIdx + 1) {
-      // Previous chapter ended at starts[i]; next chapter opens at starts[i] + 1 (smooth +1, never jumps back or by 10).
-      // If the chapter we just left had a held idle count, let it go now so its measured count stands in the total.
+      // Previous chapter ended at starts[i]; next chapter opens at starts[i] + 1 (smooth +1, never jumps back).
+      // Keep any held count behind currentIdx intact until a jump, mode/layout switch, or close so numbers never move backwards.
       const cal = calibratedCpp();
-      if (heldIdx >= 0) {
-        shown[heldIdx] = best(heldIdx, cal);
-        heldIdx = -1;
-      }
       currentIdx = i;
       backCap = null;
+      if (heldIdx >= i) heldIdx = -1;
       shown[i] = n;
       for (let j = i + 1; j < C; j++) shown[j] = best(j, cal);
       dirtyBefore = false;
@@ -211,9 +207,9 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
       // Previous active chapter started at starts[currentIdx]; chapter i's last page MUST be starts[currentIdx] (-1).
       const prevStart = starts[currentIdx];
       const cal = calibratedCpp();
-      if (heldIdx >= 0 && heldIdx !== i) shown[heldIdx] = best(heldIdx, cal);
+      if (heldIdx > i) shown[heldIdx] = best(heldIdx, cal);
       currentIdx = i;
-      heldIdx = -1;
+      if (heldIdx >= i) heldIdx = -1;
       const wantStart = prevStart - n;
       if (i === 0) {
         // Chapter 0 starts at page 1. If a cold-open estimate placed chapter 1 earlier than chapter 0's real length,
@@ -907,7 +903,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const turned = Boolean(flow.type.turned);
     const modeChanged = lastTurned !== null && lastTurned !== turned;
     lastTurned = turned;
-    const releaseMode = (modeChanged || turned) && model.heldIdx >= 0;
+    const releaseMode = (modeChanged && (model.heldIdx >= 0 || model.dirtyBefore)) || (turned && model.heldIdx >= 0);
     const measured = exactPagesOf(P);
     let kind = 'active';
     if (reason === 'goto' && !layoutChanged) {
