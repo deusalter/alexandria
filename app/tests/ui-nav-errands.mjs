@@ -185,21 +185,72 @@ try {
     await page.evaluate((id) => AX.go(`#studio/${id}/home`), MS);
     await waitStudioHome();
 
-    // 1. People via left rail -> Escape returns straight to dashboard with rail docked
+    // 1. People via left rail -> open a person -> 1st Escape deselects person (stays in People), 2nd Escape returns to dashboard; x returns straight to dashboard
     await moveAndClick(page, page.locator('#rail-here .rh-tools-grid button', { hasText: 'People' }));
     await page.waitForSelector('.people-page:not([hidden])');
+    const personRow = page.locator('.people-page .pl-line').first();
+    if (await personRow.count()) {
+      await personRow.click();
+      await page.waitForSelector('.people-page .pl-more:not([hidden])');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.people-page:not([hidden])');
+      assert.ok(await page.locator('.people-page:not([hidden])').isVisible(), '1st Escape on open person stays in People');
+    }
     await page.keyboard.press('Escape');
     await waitStudioHome();
+    await moveAndClick(page, page.locator('#rail-here .rh-tools-grid button', { hasText: 'People' }));
+    await page.waitForSelector('.people-page:not([hidden])');
+    await page.locator('.people-page .close-btn, .people-page button[aria-label="Close"]').first().click();
+    await waitStudioHome();
 
-    // 2. Days via left rail -> Escape returns straight to dashboard
+    // 2. Days via left rail -> open a day's leaf -> 1st Escape returns to Days (NOT dashboard), 2nd Escape returns to dashboard
     await moveAndClick(page, page.locator('#rail-here .rh-tools-grid button', { hasText: 'Days' }));
+    await page.waitForSelector('.desk-days:not([hidden])[aria-busy="false"] [role="option"]');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden])');
+    await page.locator('.desk-panel[aria-label="Versions"]').focus();
+    await page.keyboard.press('Escape');
     await page.waitForSelector('.desk-days:not([hidden])');
+    assert.ok(await page.locator('.desk-days:not([hidden])').isVisible(), 'Escape on day leaf returns to Days, not dashboard');
     await page.keyboard.press('Escape');
     await waitStudioHome();
 
-    // 3. Versions via left rail -> Escape returns straight to dashboard
+    // 2b. Dashboard writing-days graph (.tb-days-link) carries from=home: day leaf x -> Days -> Days x -> dashboard
+    const daysGraph = page.locator('.page.studio-table .tb-days-link');
+    await daysGraph.waitFor({ state: 'visible' });
+    await daysGraph.click();
+    await page.waitForSelector('.desk-days:not([hidden])[aria-busy="false"] [role="option"]');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden])');
+    await page.locator('.desk-panel[aria-label="Versions"] button[aria-label="Close"]').click();
+    await page.waitForSelector('.desk-days:not([hidden])');
+    await page.locator('.desk-days button[aria-label="Close"]').click();
+    await waitStudioHome();
+
+    // 3. Versions via left rail -> focus version diff (.desk-then) -> 1st Escape returns to Versions list, 2nd Escape returns to dashboard; x returns to dashboard
     await moveAndClick(page, page.locator('#rail-here .rh-tools-grid button', { hasText: 'Versions' }));
     await page.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden])');
+    const thenPane = page.locator('.desk-then:not([hidden])');
+    if (await thenPane.count()) {
+      await thenPane.focus();
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden])');
+      assert.ok(await page.locator('.desk-panel[aria-label="Versions"]:not([hidden])').isVisible(), '1st Escape inside .desk-then stays in Versions');
+    }
+    await page.keyboard.press('Escape');
+    await waitStudioHome();
+    await moveAndClick(page, page.locator('#rail-here .rh-tools-grid button', { hasText: 'Versions' }));
+    await page.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden])');
+    await page.locator('.desk-panel[aria-label="Versions"] button[aria-label="Close"]').click();
+    await waitStudioHome();
+
+    // 3b. Sources side panel opened from dashboard (?panel=sources&from=home) -> type in Find -> 1st Escape clears Find (stays in Sources), 2nd Escape returns to dashboard
+    await page.evaluate((id) => AX.go(`#studio/${id}/01?panel=sources&from=home`), MS);
+    await page.waitForSelector('.src-panel:not([hidden]) .pp-find');
+    await page.locator('.src-panel .pp-find').fill('Walden');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.querySelector('.src-panel .pp-find')?.value === '');
+    assert.ok(await page.locator('.src-panel:not([hidden])').isVisible(), '1st Escape with text in Sources Find clears Find and stays in Sources');
     await page.keyboard.press('Escape');
     await waitStudioHome();
 
