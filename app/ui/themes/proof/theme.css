@@ -303,11 +303,11 @@ html[data-theme=proof] body:not([style*="--f-label"]) :is(
   .lib-by, .lib-of, .lib-trace, .lib-index button, .modes, .choice button,
   .p-days button, .ocr-notice, .ocr-foot button, .original button,
   .he-at, .he :is(.hr, .hw, .ho), .hand-part, .pp-sums, .pp-more, .pp-foot, .pp-end, .pp-acts,
-  .note-acts button, .came-from, .selbar, .selbar button, .ask-a, .vb, .name-said, .qbox-kind, .set-by, .set-sheet dd
+  .note-acts button, .came-from, .selbar, .selbar button, .ask-a, .vb, .name-said, .qbox-kind, .set-by, .set-sheet dd, .dl-foot .mbt
 ) { font-size-adjust: none; }
 
 html[data-theme=proof] body:not([style*="--f-label"]) :is(
-  .p-author, .pp-count, .he-at, .pp-sums, .pp-more, .note-acts button, .came-from, .name-said, .p-days button
+  .p-author, .pp-count, .he-at, .pp-sums, .pp-more, .note-acts button, .came-from, .name-said, .p-days button, .book .margin .dlg > .dl-foot .mbt
 ) { font-size: var(--pf-t1, 13px); }
 
 html[data-theme=proof] body:not([style*="--f-label"]) :is(

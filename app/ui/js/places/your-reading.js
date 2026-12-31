@@ -12,7 +12,7 @@ import { store } from '../store.js';
 import { readingDays, pace } from '../../reading/days.js';
 import { dayPph, bookRemaining, buildCandleTable, formatDuration, realChapterName } from '../../reading/candles-data.js';
 import { lastLineChoice, stillReading, through } from '../read.js';
-import { headingAt, headingAtFraction } from '../found-headings.js';
+import { chapterNameAt } from '../found-headings.js';
 import { flameSvg, renderCandlesCanvas, renderMonthStubs } from '../../reading/candles-art.js';
 import { buildBookForeEdge } from '../../reading/flat-book.js';
 import { createBookPageModel, formatPage } from './book-pages-count.js';
@@ -54,9 +54,7 @@ async function resolvePassage(row) {
   const chapter = A.get(row.chapter);
   if (!chapter || chapter.workId !== row.book) return null;
   const endFrac = row.to > 0 ? Math.min(1, row.to / Math.max(1, chapter.words || row.to)) : 0;
-  const found = headingAtFraction(work, row.chapter, endFrac);
-  const chTitle = found?.title
-    || (pageRange(chapter.title || chapter.short || chapter.label) ? '' : chapter.title || chapter.short || chapter.label || '');
+  const chTitle = chapterNameAt(work, { textId: row.chapter, frac: endFrac }, chapter, { hideRange: true });
   let p0 = null, p1 = null;
   if (row.to > row.from) {
     const model = createBookPageModel(work);
@@ -130,8 +128,7 @@ export function mount(main, _route, ctx) {
     let placeFrac = Number.isFinite(place?.book) && place.book > 0 ? place.book
       : Number.isFinite(w.progress) && w.progress > 0 ? w.progress : 0;
     if (!placeFrac && pmEntry) placeFrac = Math.max(0.02, pmEntry.f0);
-    const found = headingAt(w, { textId: chapterId, block: place?.block });
-    const rawChTitle = found?.title || ch?.title || ch?.short || ch?.label || pmEntry?.label || '';
+    const rawChTitle = chapterNameAt(w, { textId: chapterId, block: place?.block, book: place?.book }, ch || pmEntry?.label || '');
     const cleanChTitle = rawChTitle && rawChTitle !== chapterId ? realChapterName(rawChTitle, w.short || w.title || '') : '';
     return {
       work: w,
@@ -963,9 +960,8 @@ export function mount(main, _route, ctx) {
 
       if (table.mode === 'laid') {
         const place = store.get('place.' + cur.id, null);
-        const found = work ? headingAt(work, { textId: cur.lastRow?.chapter || place?.textId, block: place?.block }) : null;
         const ch = cur.lastRow?.chapter ? A.get(cur.lastRow.chapter) : null;
-        const chName = realChapterName(found?.title || cur.chapterTitle || ch?.title || ch?.short || ch?.label || '', bookName);
+        const chName = realChapterName(chapterNameAt(work, { textId: cur.lastRow?.chapter || place?.textId, block: place?.block, book: place?.book }, cur.chapterTitle || ch), bookName);
         const pct = cur.placeFrac >= 0.01 ? `${Math.round(cur.placeFrac * 100)}%` : '';
         const meta = [chName, pct].filter(Boolean).join(' · ');
         const boxW = Math.max(b.w + b.waxW + 140, 360);
@@ -1320,9 +1316,8 @@ export function mount(main, _route, ctx) {
       if (!cur.rows?.length) {
         const ch = cur.lastRow?.chapter ? A.get(cur.lastRow.chapter) : null;
         const place = store.get('place.' + cur.id, null);
-        const found = w ? headingAt(w, { textId: cur.lastRow?.chapter || place?.textId, block: place?.block }) : null;
         if (!cur.chapterTitle) {
-          cur.chapterTitle = realChapterName(found?.title || ch?.title || ch?.short || ch?.label || '', titleOf(cur.id));
+          cur.chapterTitle = realChapterName(chapterNameAt(w, { textId: cur.lastRow?.chapter || place?.textId, block: place?.block, book: place?.book }, ch), titleOf(cur.id));
         }
         remaining = { remainingFrac: Math.max(0.14, 1 - cur.placeFrac), finished: cur.placeFrac >= 0.985, remainingPages: 0, remainingSeconds: 0 };
       } else {

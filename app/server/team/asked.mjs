@@ -42,7 +42,7 @@ import { against, asItWas, besideWords, changeIn, find, formFor, layIn, plain, r
 import { closedNow } from './last-look.mjs';
 import { gathered, mostCalls, together } from './several.mjs';
 import { planReading, readAgainst } from './reading.mjs';
-import { answerOpen, forAgents, gateOf, heldIn, saysToo, standsOpen } from './since.mjs';
+import { answerCheck, forAgents, gateOf, heldIn, saysToo, standsOpen } from './since.mjs';
 import { compareNoteOrder, couldBe, everyNote, folderRenamed, foldersOf, inFolders, isOldPaper, lineOf, markBeyond, namingThem, novelOf, parseMentionedChapters, placesIn, reachOf, renamed, textMentionsNoteTitle, threadOf } from './novel.mjs';
 import { safeRejectedForChapter } from './rejected.mjs';
 
@@ -237,11 +237,11 @@ async function prepared(archiveDir, ms, body, looking = false, previous = null) 
     about.path = n.path;
     if (about.part) pointsAt(about, plain((await getNote(archiveDir, n.path)).content || ''), body.after);
   }
-  // Of a name: where they are, their page and the live notes that name them. Of a chapter: what comes before and after it (unless selectionOnly), plus any chapters explicitly named in the request.
+  // Of a name: where they are, their page and the live notes that name them. Of a chapter: what comes before and after it (open context is for reading, even when edits stay on the selection), plus any chapters explicitly named in the request.
   const said = body.reads, i = reach.name || !about.n ? -1 : reach.chapters.findIndex((c) => c.n === about.n);
   const around = i < 0
     ? reach.where
-    : (about.selectionOnly ? [about.n] : reach.chapters.slice(Math.max(0, i - 1), i + 2).filter((c) => c.open).map((c) => c.n));
+    : reach.chapters.slice(Math.max(0, i - 1), i + 2).filter((c) => c.open).map((c) => c.n);
   const namedChaps = mentionedChapters(body?.ask, reach.chapters);
   const autoChapters = [...new Set([...around, ...namedChaps])];
   const chapters = Array.isArray(said?.chapters) ? said.chapters.filter((n) => reach.chapters.some((c) => c.n === n && c.open)) : autoChapters;
@@ -399,7 +399,15 @@ export async function askFor(archiveDir, ms, body) {
   const ask = typeof body?.ask === 'string' ? body.ask.trim() : ''; if (!ask) throw httpError(400, 'Say what you want.'); if (ask.length > MOST_ASKED) throw httpError(413, `At most ${MOST_ASKED} characters.`);
   const free = () => { const room = theirs(archiveDir); if (room.closing) throw httpError(503, 'Alexandria is closing.'); if (room.at.size >= AT_ONCE) throw httpError(409, `${AT_ONCE} are at work already.`); return room; }; free();
   const source = body.source && { threadId: body.source.threadId, replyToTurnId: body.source.replyToTurnId };
-  if (source && !await answerOpen(archiveDir, source)) throw httpError(403, 'This answer is private.');
+  if (source) {
+    const ans = await answerCheck(archiveDir, source);
+    if (!ans.allowed) {
+      if (ans.leftOut) {
+        throw Object.assign(httpError(409, `${ans.leftOut.label || 'This'} is left out for this book.`), { code: 'left_out', leftOut: ans.leftOut });
+      }
+      throw httpError(403, 'This answer is private.');
+    }
+  }
   const prior = body.after ? await getAsked(archiveDir, ms, body.after) : null, p = await prepared(archiveDir, ms, prior ? { ...(!body.agent && { agent: prior.agent, agents: prior.agents }), about: prior.about, reads: prior.reads, ...body } : body, false, prior);
   const mends = typeof body.mends === 'string' && ID.test(body.mends) && await read(archiveDir, ms, body.mends).catch(() => null) ? body.mends : null; await reasonOpen(archiveDir, ms, { ask, mends, source, about: p.about });
   const against = body.against === true, all = p.agents || [p.agent], most = against ? (await planReading(archiveDir, ms, sourcesOf(p.reach, await textsOf(archiveDir, p.reach)), all)).calls : p.agents && mostCalls(p.agents);
@@ -452,7 +460,12 @@ async function run(archiveDir, ms, id, controller, begun) {
   };
   /** One call. step(room) says what it is for when several share the work; room is how much may go along. alone: nothing goes along that one of them made. */
   const call = async (who, step = null, alone = false) => {
-    if (r.source && !await answerOpen(archiveDir, r.source)) throw new Error(SHUT);
+    if (r.source) {
+      const ans = await answerCheck(archiveDir, r.source);
+      if (!ans.allowed) {
+        throw new Error(ans.leftOut ? `${ans.leftOut.label || 'This'} is left out for this book.` : SHUT);
+      }
+    }
     const own = step && (await read(archiveDir, ms, id)), { at, it: asks } = own?.parts?.length || own?.against || (own?.checkNotes && own.calls) ? await again(own, alone) : { at: first, it: r }, { may, gate } = at, closed = await gate.closed(), hits = (s) => closed(s, [gate.list]);
     const rules = await projectRules(archiveDir, who, { ref: ms }, '', r.ask, r.skills || []);
     const rejectedForChapter = async (asks, at) => {
@@ -481,7 +494,7 @@ async function run(archiveDir, ms, id, controller, begun) {
     const eye = { has: now_?.given ? all([], now_.items.map((i) => i.ref)) : given, now: null, hand: null }, sign = new RegExp(`@@${nonce}[ \\t]+(?:change|propose|page)[ \\t]+([^\\n]+)\\n`, 'g'), here = theirs(archiveDir).at, it = here.get(`${ms}/${id}`); (it.agents ||= new Set()).add(who); let saving = Promise.resolve(), said = '', over = 0;
     const show = (more) => { Object.assign(eye, more); const e = more && structuredClone(eye); saving = saving.then(() => change(archiveDir, ms, id, (x) => { if (x.state === 'running' && !agents) x.eye = e; else if (x.state === 'running') { x.eyes = { ...x.eyes, [who]: e }; if (!e) delete x.eyes[who]; } })).catch(() => {}); }; show({});
     const stop = await watchReading(archiveDir, { agent: who, after: out.id, tell(refs) { if ([...here.values()].filter((x) => x.agents?.has(who)).length > 1) return; const l = refs.map((x) => (x.startsWith('note:') ? withoutPlace(x) : x.split('/').slice(0, 2).join('/'))).filter((x) => may.has(x)); if (l.length) { show({ has: all(eye.has, l), now: l.at(-1) }); clearTimeout(over); over = setTimeout(() => show({ now: null }), READS); } } });       // a chapter is read in a moment; after that it thinks, with all of them before it
-    let raw; try { raw = await streamAgentReply({ agent: who, ...(r.model && !agents ? { model: r.model } : {}), prompt, rules, typed: r.ask, archiveDir, outboundId: out.id, signal: controller.signal, useMcp: !now_?.given, timeoutMs: PATIENCE, onDelta(more) { said += more; const hand = [...said.matchAll(sign)].at(-1)?.[1].replace(/^[[<]|[\]>`*]+$/g, '').trim(); if (hand && hand !== eye.hand) show({ hand }); } }); } finally { clearTimeout(over); stop(); it.agents.delete(who); if (agents) show(null); await saving; } if (controller.signal.aborted) throw new Error('Stopped.');
+    let raw; try { raw = await streamAgentReply({ agent: who, ...(r.model && !agents ? { model: r.model } : {}), prompt, rules, typed: r.ask, archiveDir, outboundId: out.id, signal: controller.signal, useMcp: !now_?.given, leftOutWorkId: ms, timeoutMs: PATIENCE, onDelta(more) { said += more; const hand = [...said.matchAll(sign)].at(-1)?.[1].replace(/^[[<]|[\]>`*]+$/g, '').trim(); if (hand && hand !== eye.hand) show({ hand }); } }); } finally { clearTimeout(over); stop(); it.agents.delete(who); if (agents) show(null); await saving; } if (controller.signal.aborted) throw new Error('Stopped.');
     const since = (x) => Number(x.id.slice(4)) > Number(out.id.slice(4)), fetched = (await listOutbound(archiveDir, { agent: who, limit: 1000 })).filter((x) => x.place === 'mcp' && since(x)).flatMap((x) => x.items.map((i) => i.ref)).filter(Boolean); if (fetched.length) await change(archiveDir, ms, id, (x) => { x.within.read = all(x.within.read, fetched); });       // what it fetched with its tools, also outside this novel
     return raw || '';
   };

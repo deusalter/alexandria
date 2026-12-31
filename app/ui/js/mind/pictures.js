@@ -74,6 +74,7 @@ function sketchUrl(graph, { plain = false } = {}) {
   const books = booksOf(A);
   if (!plain && !books.length) return null;
   const svg = sketch(graph, books, 1280, 800);
+  if (!svg) return null; // the Atlas has none: it waits for its own drawing
   svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
   svg.setAttribute('width', '640');
   svg.setAttribute('height', '400');
@@ -324,11 +325,12 @@ export function picturesPlace(main, graph) {
   }
   function peekSight(s) {
     const g = s.c.graph,
+      theme = document.documentElement.dataset.theme || 'mordant',
       light = sightLight(),
-      key = `${g} ${light}`;
+      key = `${g} ${theme} ${light}`;
     let p = sights.get(key);
     if (!p) {
-      p = fetch(`/api/graph/sight?graph=${g}&light=${light}`, { cache: 'no-store' })
+      p = fetch(`/api/graph/sight?graph=${encodeURIComponent(g)}&theme=${encodeURIComponent(theme)}&light=${light}&v=2`, { cache: 'no-store' })
         .then(r => (r.status === 200 ? r.blob() : null))
         .then(b => (b ? addressOf(b) : null))
         .catch(() => null);
@@ -792,7 +794,7 @@ export function picturesPlace(main, graph) {
       agents = null,
       draftKey = '',
       deferred = false; // preview work (wash canvases & draft blurring) deferred while the blank sheet is wholly out of sight
-    if (!PAINTED[graph]) graph = now;
+    if (!PAINTED[graph]) graph = PAINTED[now] ? now : Object.keys(PAINTED)[0]; // the living graph itself is not painted
     /** What the sheet lies on: a picture to be changed, or your graph in pencil. */
     const rest = (g, c) => {
       const next = !c ? pencilled : under.dataset.id === c.id ? under : picture(pictureOf(c), { class: 'sh-under', 'data-id': c.id, decoding: 'async' });

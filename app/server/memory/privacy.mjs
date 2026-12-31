@@ -23,7 +23,7 @@ import { readRules, withRules } from '../sync/rules.mjs';
 import { SETTINGS_ARRIVING_MESSAGE, settingsPending, writeArchiveSettingsMark } from '../sync/archive-meta.mjs';
 import { heldExternalPaths, releaseArrivedFiles, releaseArrivedFolders } from '../sync/folder-arrival.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
-import { formerRefs, learnNoteRules, notesNow } from '../notes/moved-outside.mjs';
+import { formerRefs, learnNoteRules, notesNow, takeRecentNotesWalk } from '../notes/moved-outside.mjs';
 import { agentAccess, ensureSharedNotesClosedOnce, isFiledRefPresent, withoutHidden } from '../notes/privacy.mjs';
 import { numberedNow } from '../manuscripts/chapter-numbers.mjs';
 import { byName, isOfTwo, looseRef, onDisk, openedName, renameFirst, sameName, wholeRef, withoutPlace } from '../notes/same-name.mjs';
@@ -683,23 +683,36 @@ export async function exclusionsForAgents(archiveDir) {
   if (!entries) hold('all:memory', 'h-');
   if (!notes) hold('all:linked-notes', 'note');
   if (notes) {
-    const { folders: heldFolders, files: heldFiles } = await heldExternalPaths(dir, rules, agentAccess(rules)).catch(() => ({ folders: [], files: [] }));
-    for (const folder of heldFolders) {
-      rules.items.push({ ref: `note-folder:${folder}`, kind: 'note-folder', label: folder, added: '' });
-      const exact = sameName(folder);
-      const prefix = sameName(`${folder}/`);
-      rules.allow = rules.allow.filter((x) => {
-        const m = /^note(?:-folder)?:(.*)$/s.exec(sameName(x.ref));
-        return !m || (m[1] !== exact && !m[1].startsWith(prefix));
-      });
-    }
-    for (const file of heldFiles) {
-      rules.items.push({ ref: `note:${file}`, kind: 'linked-note', label: file, added: '' });
-      const exact = sameName(file);
-      rules.allow = rules.allow.filter((x) => {
-        const m = /^note:(.*)$/s.exec(sameName(x.ref));
-        return !m || m[1] !== exact;
-      });
+    const prewalked = takeRecentNotesWalk(dir);
+    const { folders: heldFolders, files: heldFiles } = await heldExternalPaths(dir, rules, agentAccess(rules), prewalked).catch(() => ({ folders: [], files: [] }));
+    if (heldFolders.length || heldFiles.length) {
+      const heldFolderKeys = new Set();
+      const heldFileKeys = new Set();
+      for (const folder of heldFolders) {
+        rules.items.push({ ref: `note-folder:${folder}`, kind: 'note-folder', label: folder, added: '' });
+        heldFolderKeys.add(sameName(folder));
+      }
+      for (const file of heldFiles) {
+        rules.items.push({ ref: `note:${file}`, kind: 'linked-note', label: file, added: '' });
+        heldFileKeys.add(sameName(file));
+      }
+      if (rules.allow.length) {
+        rules.allow = rules.allow.filter((x) => {
+          const m = /^(note(?:-folder)?):(.*)$/s.exec(sameName(x.ref));
+          if (!m) return true;
+          const rel = m[2];
+          if (m[1] === 'note' && heldFileKeys.has(rel)) return false;
+          if (heldFolderKeys.size) {
+            if (heldFolderKeys.has(rel)) return false;
+            let slash = rel.indexOf('/');
+            while (slash !== -1) {
+              if (heldFolderKeys.has(rel.slice(0, slash))) return false;
+              slash = rel.indexOf('/', slash + 1);
+            }
+          }
+          return true;
+        });
+      }
     }
   }
   return rules;
@@ -787,7 +800,10 @@ async function changeExclusions(archiveDir, all, excluded) {
   // So that the file is known again when it is renamed.
   if (all.some((x) => x.ref.startsWith('h-'))) await learnEntryRules(archiveDir).catch(() => {});
   if (!excluded) {
-    const openedFolders = all.filter((x) => x.ref.startsWith('note-folder:')).map((x) => x.ref.slice('note-folder:'.length));
+    const noteScopes = new Set(['all:linked-notes', 'all:notes', 'all:memory']);
+    const openedFolders = all
+      .filter((x) => x.ref.startsWith('note-folder:') || noteScopes.has(x.ref))
+      .map((x) => (x.ref.startsWith('note-folder:') ? x.ref.slice('note-folder:'.length) : '.'));
     const openedFiles = all.filter((x) => x.ref.startsWith('note:')).map((x) => x.ref.slice('note:'.length));
     if (openedFolders.length) await releaseArrivedFolders(archiveDir, openedFolders).catch(() => {});
     if (openedFiles.length) await releaseArrivedFiles(archiveDir, openedFiles).catch(() => {});
@@ -845,6 +861,7 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
   if (ref.startsWith('h-')) await learnEntryRules(archiveDir).catch(() => {});
   if (allowed) {
     if (ref.startsWith('note-folder:')) await releaseArrivedFolders(archiveDir, [ref.slice('note-folder:'.length)]).catch(() => {});
+    else if (ref === 'all:linked-notes' || ref === 'all:notes' || ref === 'all:memory') await releaseArrivedFolders(archiveDir, ['.']).catch(() => {});
     else if (ref.startsWith('note:')) await releaseArrivedFiles(archiveDir, [ref.slice('note:'.length)]).catch(() => {});
   }
   return done;
@@ -1242,23 +1259,29 @@ export function matchKept(exclusionsData, ref, meta = {}, archiveMap = null) {
   const own = carried.has(id);
   const ofDay = (x) => x === day || x.startsWith(`${day}-`);
   let other = exclusionsData.items.find((x) => ofDay(x.was || x.ref) && (own ? x.files || x.was : !carried.has(x.ref))) || null;
-  for (const [at, { file, long, date }] of given) {
-    if (other) break;
-    if (at === id || (own && !long) || !(ofDay(at) || date === day.slice(2) || file.startsWith(day.slice(2)))) continue;
-    other = matchExclusion(exclusionsData, at, { kind: 'memory' }, archiveMap);
-  }
   const { sent } = meta;
   const words = String((sent ? sent.text : meta.quote) ?? '').trim();
+  const has = (entry) => entry && (sent ? entry.has(words) : locateQuote(entry.body, words));
+  // Words that a private one of that day has too do not show which was meant.
+  let both = false;
+  for (const [at, one] of given) {
+    if (other && (both || !words)) break;
+    if (at === id || (own && !one.long) || !(ofDay(at) || one.date === day.slice(2) || one.file.startsWith(day.slice(2)))) continue;
+    const shut = matchExclusion(exclusionsData, at, { kind: 'memory' }, archiveMap);
+    if (!shut) continue;
+    other ||= shut;
+    both ||= Boolean(words && has(readEntry(dir, one)));
+  }
   if (!words) return other;
   const entry = given.has(id) ? readEntry(dir, given.get(id)) : null;
   // A search may have found it by its title, and then that is all that was sent: under its day and its title.
   const plain = (t) => foldQuote(t).folded.trim().toLowerCase();
   const byTitle = sent && plain(` · ${sent.title || ''}`).endsWith(plain(` · ${words}`));
   if (byTitle && entry && plain(words) === plain(entry.title)) return null;
-  const its = entry && !byTitle && (sent ? entry.has(words) : locateQuote(entry.body, words));
+  const its = !byTitle && has(entry);
   // One that is gone may have been private only because all your days are. Then words that are not in this one tell.
   if (!other && !its) return matchExclusion({ ...exclusionsData, allow: [] }, id, { kind: 'memory' }, archiveMap);
-  return its && isLongEnoughToQuote(words) ? null : other;
+  return its && !both && isLongEnoughToQuote(words) ? null : other;
 }
 
 /**

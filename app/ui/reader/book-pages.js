@@ -4,7 +4,7 @@
 import { rangeOf } from './offsets.js';
 import { hyphenatorHere } from './hyphenate.js';
 
-import { cachedCount, calibratedCpp as computeCalibratedCpp, charsPerPage, countKey, estimatePages, keepCount } from '../js/places/book-pages-count.js';
+import { cachedCount, calibratedCpp as computeCalibratedCpp, charsPerPage, countKey, estimatePages, keepCount, lastCount } from '../js/places/book-pages-count.js';
 
 const IDLE_DELAY = 1800;
 const SLICE_BUDGET_MS = 12;
@@ -39,6 +39,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
   let dirtyBefore = false;
   let backCap = null;
   let heldIdx = -1;
+  let heldDirty = false;
 
   function calibratedCpp() {
     return computeCalibratedCpp(chars, exact, baseCpp);
@@ -108,7 +109,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     for (let i = 0; i < end; i++) shown[i] = next[i];
   }
 
-  function reset({ cpp = baseCpp, cached = null, keepIndex = -1 } = {}) {
+  function reset({ cpp = baseCpp, cached = null, initialShown = null, keepIndex = -1 } = {}) {
     baseCpp = Number.isFinite(cpp) ? Math.max(200, cpp) : 1800;
     exact = new Array(C).fill(null);
     hint = new Array(C).fill(null);
@@ -119,11 +120,17 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
       }
     }
     const cal = calibratedCpp();
-    for (let i = 0; i < C; i++) shown[i] = best(i, cal);
+    const useInit = Array.isArray(initialShown) && initialShown.length === C;
+    for (let i = 0; i < C; i++) {
+      if (exact[i] != null) shown[i] = exact[i];
+      else if (useInit && Number.isInteger(initialShown[i]) && initialShown[i] >= 1) shown[i] = initialShown[i];
+      else shown[i] = best(i, cal);
+    }
     currentIdx = keepIndex >= 0 && keepIndex < C ? keepIndex : -1;
-    dirtyBefore = false;
+    dirtyBefore = useInit && exact.some((v, i) => v == null || v !== shown[i]);
     backCap = null;
     heldIdx = -1;
+    heldDirty = false;
     rebuildPrefix();
   }
 
@@ -147,6 +154,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
           if (shown[i] !== n) {
             dirtyBefore = true;
             heldIdx = i;
+            heldDirty = true;
           }
           return isExact ? prevExact !== n : false;
         }
@@ -173,6 +181,27 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
       for (let j = i + 1; j < C; j++) shown[j] = best(j, cal);
       dirtyBefore = false;
       for (let j = 0; j < i; j++) if (exact[j] == null || exact[j] !== shown[j]) { dirtyBefore = true; break; }
+      if (!dirtyBefore && heldIdx < 0) heldDirty = false;
+      rebuildPrefix();
+      return true;
+    }
+
+    if (kind === 'open') {
+      currentIdx = i;
+      backCap = null;
+      heldIdx = -1;
+      heldDirty = false;
+      if (exact.every((v) => v != null)) {
+        for (let j = 0; j < C; j++) shown[j] = exact[j];
+        dirtyBefore = false;
+        rebuildPrefix();
+        return true;
+      }
+      // Opening a book before all chapters are counted keeps other chapters at the shared estimate / last-seen count
+      // so opening from Library or Book page never shifts the starting page or total on frame 0.
+      if (isExact && shown[i] !== n) shown[i] = n;
+      dirtyBefore = false;
+      for (let j = 0; j < C; j++) if (exact[j] == null || exact[j] !== shown[j]) { dirtyBefore = true; break; }
       rebuildPrefix();
       return true;
     }
@@ -181,9 +210,16 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
       currentIdx = i;
       backCap = null;
       heldIdx = -1;
-      const cal = calibratedCpp();
-      for (let j = 0; j < C; j++) shown[j] = best(j, cal);
-      dirtyBefore = false;
+      heldDirty = false;
+      if (exact.every((v) => v != null)) {
+        for (let j = 0; j < C; j++) shown[j] = exact[j];
+        dirtyBefore = false;
+      } else {
+        shown[i] = n;
+        for (let j = 0; j < C; j++) if (exact[j] != null) shown[j] = exact[j];
+        dirtyBefore = false;
+        for (let j = 0; j < C; j++) if (exact[j] == null || exact[j] !== shown[j]) { dirtyBefore = true; break; }
+      }
       rebuildPrefix();
       return true;
     }
@@ -199,6 +235,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
       for (let j = i + 1; j < C; j++) shown[j] = best(j, cal);
       dirtyBefore = false;
       for (let j = 0; j < i; j++) if (exact[j] == null || exact[j] !== shown[j]) { dirtyBefore = true; break; }
+      if (!dirtyBefore && heldIdx < 0) heldDirty = false;
       rebuildPrefix();
       return true;
     }
@@ -238,12 +275,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     const eff = backCap && backCap.idx === i ? Math.min(n, backCap.max) : n;
     if (shown[i] !== eff) {
       shown[i] = eff;
-      const cal = calibratedCpp();
-      if (i === 0) {
-        for (let j = 1; j < C; j++) shown[j] = best(j, cal);
-      } else {
-        for (let j = i + 1; j < C; j++) shown[j] = best(j, cal);
-      }
+      for (let j = i + 1; j < C; j++) if (exact[j] != null) shown[j] = exact[j];
       rebuildPrefix();
       return true;
     }
@@ -342,10 +374,41 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
       dirtyBefore = false;
       const end = currentIdx >= 0 ? currentIdx : C;
       for (let j = 0; j < end; j++) if (exact[j] == null || exact[j] !== shown[j]) { dirtyBefore = true; break; }
+      if (!dirtyBefore) heldDirty = false;
       rebuildPrefix();
       return true;
     }
+    if (!dirtyBefore) heldDirty = false;
     return false;
+  }
+
+  // Snap shown counts to exact once all chapters are measured (called on jump, view change, open, or when reading catches up).
+  function reconcileNow() {
+    if (!exact.every((v) => v != null)) return false;
+    let changed = false;
+    for (let j = 0; j < C; j++) {
+      if (shown[j] !== exact[j]) { shown[j] = exact[j]; changed = true; }
+    }
+    dirtyBefore = false;
+    backCap = null;
+    heldIdx = -1;
+    heldDirty = false;
+    if (changed) rebuildPrefix();
+    return changed;
+  }
+
+  function trueStart(idOrIdx) {
+    const i = typeof idOrIdx === 'number' ? idOrIdx : indexOf.get(idOrIdx);
+    if (i == null || i < 0 || i >= C) return 1;
+    let s = 0;
+    for (let j = 0; j < i; j++) s += exact[j] ?? shown[j];
+    return s + 1;
+  }
+
+  function trueChapterPages(idOrIdx) {
+    const i = typeof idOrIdx === 'number' ? idOrIdx : indexOf.get(idOrIdx);
+    if (i == null || i < 0 || i >= C) return 1;
+    return exact[i] ?? shown[i];
   }
 
   function allShownMatchExact() {
@@ -361,8 +424,11 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     recordEstimate,
     commitAfter,
     releaseHold,
+    reconcileNow,
     chapterStart,
     chapterPages,
+    trueStart,
+    trueChapterPages,
     locatePage,
     snapshot,
     unmeasuredIndices,
@@ -375,6 +441,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     get trueTotal() { let s = 0; for (let i = 0; i < C; i++) s += exact[i] ?? shown[i]; return Math.max(1, s); },
     get currentIdx() { return currentIdx; },
     get heldIdx() { return heldIdx; },
+    get heldDirty() { return heldDirty; },
     get dirtyBefore() { return dirtyBefore; },
     get exactCount() { let n = 0; for (let i = 0; i < C; i++) if (exact[i] != null) n++; return n; },
     get complete() { return exact.every((v) => v != null); },
@@ -408,6 +475,9 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   let breaks = new Map();
   let breaksSig = new Map();
   let breaksMode = new Map();
+  let displayFloor = 0;
+  let displayCeil = Infinity;
+  let lastShown = null;
 
   function scrollerReady() {
     const sc = flow.scroller;
@@ -438,7 +508,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   function writeCache(layout, { flushing = false } = {}) {
     if (!layout || layout !== currentKey || !contextKey || (!flushing && !scrollerReady())) return;
     const exact = model.snapshot();
-    const pages = model.complete ? exact.slice() : chapters.map((_, i) => exact[i] ?? model.chapterPages(i));
+    const pages = model.complete ? exact.slice() : chapters.map((_, i) => model.chapterPages(i));
     const keptBreaks = breaks.size ? Object.fromEntries([...breaks.entries()].slice(-64)) : undefined;
     const stamp = JSON.stringify([pages, exact, keptBreaks || null]);
     if (stamp === lastSaved) return;
@@ -530,7 +600,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   }
 
   function capture(P = flow.active) {
-    if (dead || !P?.page?.isConnected || !flow.geo || !scrollerReady()) return;
+    if (dead || !P?.page?.isConnected || !flow.geo || !scrollerReady() || P._chunked) return;
     ensureLayout();
     if (!currentKey) return;
     const mode = flow.type.turned ? 't' : 's';
@@ -810,9 +880,11 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
         const blocks = book.blocksOf?.(ch.id);
         if (!blocks) continue;
         // Prefer exact count if flow already has this chapter mounted/measured.
+        // While a chunked turned chapter is still measuring its slices in flow.js, leave its held estimate untouched.
         const mounted = flow.pageOf(ch.id);
+        if (mounted?.page?.isConnected && flow.type.turned && mounted._chunked && !mounted._chunksComplete) continue;
         let res = null;
-        if (mounted?.page?.isConnected && flow.type.turned && mounted.wordPages) res = { count: mounted.wordPages, exact: true };
+        if (mounted?.page?.isConnected && flow.type.turned && mounted.wordPages && (!mounted._chunked || mounted._chunksComplete)) res = { count: mounted.wordPages, exact: true };
         else res = measureBlocks(idx, blocks);
         if (res != null) {
           const hold = idx === model.currentIdx && !flow.type.turned
@@ -854,16 +926,20 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     cancelIdle();
     currentKey = sig;
     estimatedInIdle = new Set();
+    displayFloor = 0;
+    displayCeil = Infinity;
+    lastShown = null;
     const activeId = flow.active?.id || null;
     const activeIdx = activeId ? model.indexOf(activeId) : -1;
     contextKey = countKey(book.work);
     const row = cachedCount(book.work, chapters.length, sig);
+    const fallback = row ? null : lastCount(book.work, chapters.length);
     breaks = new Map(Object.entries(row?.breaks || {}));
     breaksSig = new Map();
     breaksMode = new Map();
     lastSaved = row && JSON.stringify([row.pages, row.exact, row.breaks || null]);
     const cached = row?.exact;
-    model.reset({ cpp: charsPerPage(book.work), cached, keepIndex: activeIdx });
+    model.reset({ cpp: charsPerPage(book.work), cached, initialShown: fallback?.pages, keepIndex: activeIdx });
     return true;
   }
 
@@ -871,7 +947,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     if (!P) return { count: 1, exact: false };
     // A chapter actually laid out in turned pages always gives the real count (replaces any earlier quiet offscreen count).
     if (flow.type.turned && P.page?.isConnected && (P.wordPages || P.pages)) {
-      return { count: Math.max(1, P.wordPages || P.pages || 1), exact: true };
+      return { count: Math.max(1, P.wordPages || P.pages || 1), exact: !P._chunked || Boolean(P._chunksComplete) };
     }
     const idx = model.indexOf(P.id);
     const cached = idx >= 0 ? model.exactOf(idx) : null;
@@ -903,12 +979,14 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const turned = Boolean(flow.type.turned);
     const modeChanged = lastTurned !== null && lastTurned !== turned;
     lastTurned = turned;
-    const releaseMode = (modeChanged && (model.heldIdx >= 0 || model.dirtyBefore)) || (turned && model.heldIdx >= 0);
+    const releaseMode = (modeChanged && (model.heldIdx >= 0 || model.heldDirty)) || (turned && model.heldIdx >= 0);
     const measured = exactPagesOf(P);
     let kind = 'active';
     if (reason === 'goto' && !layoutChanged) {
       kind = 'goto';
-    } else if (layoutChanged || releaseMode || reason === 'jump' || reason === 'open' || lastChapterId == null) {
+    } else if (reason === 'open' || lastChapterId == null) {
+      kind = 'open';
+    } else if (layoutChanged || releaseMode || reason === 'jump') {
       kind = 'jump';
     } else if (P.id !== lastChapterId) {
       const prevIdx = model.indexOf(lastChapterId);
@@ -916,21 +994,91 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
       else if (reason === 'step-back' || idx === prevIdx - 1) kind = 'step-back';
       else kind = 'jump';
     }
+    if (kind === 'jump' || kind === 'open' || kind === 'goto') {
+      displayFloor = 0;
+      displayCeil = Infinity;
+    }
     lastChapterId = P.id;
     const prevCached = model.exactCount;
     const prevExact = model.exactOf(idx);
     const prevTotal = model.total;
+    const prevCertain = model.certain;
+    const prevChunkComplete = P._chunked ? Boolean(P._chunksReportedComplete) : true;
+    const nowChunkComplete = P._chunked ? Boolean(P._chunksComplete) : true;
+    if (P._chunked) P._chunksReportedComplete = nowChunkComplete;
     if (measured.exact) {
       estimatedInIdle.delete(idx);
       model.record(idx, measured.count, kind);
     } else {
       model.recordEstimate(idx, measured.count, kind);
     }
+    if ((kind === 'jump' || kind === 'open') && model.complete) model.reconcileNow();
+    if ((kind === 'step-forward' || kind === 'step-back') && model.complete && !model.certain) {
+      noteMove(P, kind === 'step-forward' ? 1 : -1);
+    }
     const reconciled = measured.exact && prevExact !== measured.count;
+    const chunksJustCompleted = P._chunked && nowChunkComplete && !prevChunkComplete;
     if (P.chapter?.marks?.length) capture(P);
     if (model.exactCount !== prevCached || reconciled || layoutChanged || kind !== 'active') writeCache(currentKey);
-    if ((reconciled || releaseMode || kind !== 'active') && model.total !== prevTotal) onUpdate?.();
+    if (chunksJustCompleted || ((reconciled || releaseMode || kind !== 'active') && (model.total !== prevTotal || model.certain !== prevCertain))) onUpdate?.();
     if (!model.complete) scheduleIdle();
+  }
+
+  function rawTruePage(P) {
+    if (!P || !flow.geo) return 1;
+    const idx = model.indexOf(P.id);
+    if (idx < 0) return 1;
+    const tStart = model.trueStart(idx) - 1;
+    const tPages = Math.max(1, model.trueChapterPages(idx));
+    const tTotal = model.trueTotal;
+    if (flow.type.turned) {
+      const ownPages = Math.max(1, P.wordPages || P.pages || 1);
+      const sheetIdx = flow.sheetIndex ?? 0;
+      if (flow.geo.spread) {
+        const rawFirst = Math.min(sheetIdx * 2 + 1, ownPages);
+        const rawSecond = sheetIdx * 2 + 2 <= ownPages ? sheetIdx * 2 + 2 : 0;
+        const lf = mapLocal(rawFirst, ownPages, tPages);
+        const ls = rawSecond ? mapLocal(rawSecond, ownPages, tPages) : 0;
+        const first = tStart + lf, second = ls ? tStart + ls : 0;
+        return second && second === tTotal ? tTotal : first;
+      }
+      return tStart + mapLocal(Math.min(sheetIdx + 1, ownPages), ownPages, tPages);
+    }
+    const prog = flow.progressOf ? flow.progressOf(P) : 0;
+    return Math.min(tTotal, tStart + clamp(1 + Math.round(prog * (tPages - 1)), 1, tPages));
+  }
+
+  // Once every chapter is counted, move cleanly to the true count without ever going against reading direction.
+  function noteMove(P = flow.active, dir = 0) {
+    if (dead || !P || !flow.geo || !model.complete || (model.certain && displayFloor === 0 && displayCeil === Infinity)) return;
+    if (!dir || !lastShown) return;
+    const prevPage = lastShown.page;
+    const tPage = rawTruePage(P);
+    if (dir > 0) {
+      const floor = Math.max(displayFloor, prevPage);
+      if (tPage >= floor) {
+        displayFloor = 0;
+        displayCeil = Infinity;
+        model.reconcileNow();
+        writeCache(currentKey);
+        onUpdate?.();
+      } else {
+        displayFloor = floor;
+        displayCeil = Infinity;
+      }
+    } else if (dir < 0) {
+      const ceil = Math.min(displayCeil, prevPage);
+      if (tPage <= ceil) {
+        displayFloor = 0;
+        displayCeil = Infinity;
+        model.reconcileNow();
+        writeCache(currentKey);
+        onUpdate?.();
+      } else {
+        displayCeil = ceil;
+        displayFloor = 0;
+      }
+    }
   }
 
   const mapLocal = (local, ownPages, shownPages) => {
@@ -939,13 +1087,24 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   };
 
   function position(P = flow.active) {
-    const complete = model.complete, certain = model.certain;
+    const chunkPending = Boolean(flow.type.turned && P?._chunked && !P._chunksComplete);
+    const heldWall = displayFloor > 0 || displayCeil < Infinity;
+    const complete = model.complete && !chunkPending, certain = model.certain && !chunkPending && !heldWall;
     if (!P || !flow.geo) return { page: 1, total: 1, first: 1, second: 0, chapterPage: 1, chapterPages: 1, leftInChapter: 0, inEnd: false, complete, certain };
     ensureLayout();
     const idx = model.indexOf(P.id);
     if (idx < 0) return { page: 1, total: model.total, first: 1, second: 0, chapterPage: 1, chapterPages: 1, leftInChapter: 0, inEnd: false, complete, certain };
     const start = model.chapterStart(idx) - 1; // 0-based offset
     const total = model.total;
+    const finishPos = (res) => {
+      if (displayFloor > 0 && res.page < displayFloor) {
+        res = { ...res, page: displayFloor, first: displayFloor, second: res.second ? Math.max(res.second, displayFloor + 1) : 0, certain: false };
+      } else if (displayCeil < Infinity && res.page > displayCeil) {
+        res = { ...res, page: displayCeil, first: displayCeil, second: res.second ? Math.min(res.second, displayCeil + 1) : 0, certain: false };
+      }
+      lastShown = { page: res.page, textId: P.id };
+      return res;
+    };
     if (flow.type.turned) {
       const ownPages = Math.max(1, P.wordPages || P.pages || 1);
       const shownPages = Math.max(1, model.chapterPages(idx));
@@ -953,7 +1112,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
       const sheetIdx = flow.sheetIndex ?? 0;
       const inEnd = Boolean(P.tail > 0 && sheetIdx >= wordsSheets);
       if (inEnd) {
-        return { page: total, total, first: 0, second: 0, chapterPage: shownPages, chapterPages: shownPages, leftInChapter: 0, inEnd: true, complete, certain };
+        return finishPos({ page: total, total, first: 0, second: 0, chapterPage: shownPages, chapterPages: shownPages, leftInChapter: 0, inEnd: true, complete, certain });
       }
       if (flow.geo.spread) {
         const rawFirst = Math.min(sheetIdx * 2 + 1, ownPages);
@@ -965,12 +1124,12 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
         // On the final spread of the book where the right page is page N, report N of N.
         const current = second && second === total ? total : first;
         const leftInChapter = Math.max(0, shownPages - (localSecond || localFirst));
-        return { page: current, total, first, second, chapterPage: localFirst, chapterPages: shownPages, leftInChapter, inEnd: false, complete, certain };
+        return finishPos({ page: current, total, first, second, chapterPage: localFirst, chapterPages: shownPages, leftInChapter, inEnd: false, complete, certain });
       }
       const localFirst = mapLocal(Math.min(sheetIdx + 1, ownPages), ownPages, shownPages);
       const first = start + localFirst;
       const leftInChapter = Math.max(0, shownPages - localFirst);
-      return { page: first, total, first, second: 0, chapterPage: localFirst, chapterPages: shownPages, leftInChapter, inEnd: false, complete, certain };
+      return finishPos({ page: first, total, first, second: 0, chapterPage: localFirst, chapterPages: shownPages, leftInChapter, inEnd: false, complete, certain });
     }
     // Scrolled mode: uses the same canonical set-page count at the present type.
     const chPages = Math.max(1, model.chapterPages(idx));
@@ -978,7 +1137,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const localFirst = clamp(1 + Math.round(prog * (chPages - 1)), 1, chPages);
     const first = Math.min(total, start + localFirst);
     const leftInChapter = Math.max(0, chPages - localFirst);
-    return { page: first, total, first, second: 0, chapterPage: localFirst, chapterPages: chPages, leftInChapter, inEnd: false, complete, certain };
+    return finishPos({ page: first, total, first, second: 0, chapterPage: localFirst, chapterPages: chPages, leftInChapter, inEnd: false, complete, certain });
   }
 
   function folioPair(P, sheetIdx, spread, rtl) {
@@ -1022,7 +1181,8 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const start = idx >= 0 ? model.chapterStart(idx) - 1 : 0;
     const ownPages = Math.max(1, P.wordPages || P.pages || 1);
     const shownPages = idx >= 0 ? Math.max(1, model.chapterPages(idx)) : ownPages;
-    const ofStr = ` of ${model.certain ? '' : '~'}${formatPage(model.total)}`;
+    const certain = model.certain && !(flow.type.turned && P._chunked && !P._chunksComplete);
+    const ofStr = ` of ${certain ? '' : '~'}${formatPage(model.total)}`;
     if (spread) {
       const a = sheetIdx * 2 + 1, c = sheetIdx * 2 + 2;
       const p1 = a <= ownPages ? formatPage(start + mapLocal(a, ownPages, shownPages)) : '';
@@ -1038,7 +1198,8 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   // Printed page helpers (EPUB page-list / PDF pages) — never mixed with digital page numbers.
   function printLabelAt(P, blockId, at = 0) {
     if (!P?.chapter?.blocks?.length) return '';
-    const b = blockId ? P.blocks.get(blockId)?.b : P.chapter.blocks[0];
+    let b = blockId ? P.blocks.get(blockId)?.b : P.chapter.blocks[0];
+    if (!b && blockId && P._blockIndex?.has(blockId)) b = P.chapter.blocks[P._blockIndex.get(blockId)];
     if (!b) return '';
     const br = (b.pageBreaks || []).findLast((x) => (x.offset || 0) <= (at || 0));
     return String(br?.pageLabel || br?.page || b.pageLabel || b.page || '');
@@ -1053,7 +1214,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const colStart = spread ? sheetIdx * 2 : sheetIdx;
     const cRect = P.col.getBoundingClientRect();
     const scroll = P.col.scrollLeft;
-    const colOf = (r) => Math.max(0, Math.floor(((rtl ? cRect.right - r.right - scroll : r.left - cRect.left + scroll) + 2) / one));
+    const colOf = (r) => (P._chunked ? (P._chunkGlobalColStart || 0) : 0) + Math.max(0, Math.floor(((rtl ? cRect.right - r.right - scroll : r.left - cRect.left + scroll) + 2) / one));
     const colLabel = (targetCol) => {
       let label = '';
       for (const { b, el } of P.blocks.values()) {
@@ -1112,6 +1273,12 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const chPages = model.chapterPages(idx);
     if (chPages <= 1 || (!place.block && place.frac == null)) return formatPage(chStart);
     const P = flow.pageOf(place.textId);
+    if (P?.page?.isConnected && flow.type.turned && P._chunked && place.block && P._headingPages?.has(place.block)) {
+      const ownPages = Math.max(1, P.wordPages || P.pages || 1);
+      const rawPage = clamp(P._headingPages.get(place.block), 1, ownPages);
+      const mapped = mapLocal(rawPage, ownPages, chPages) - 1;
+      return formatPage(chStart + clamp(mapped, 0, chPages - 1));
+    }
     if (P?.page?.isConnected && place.block && P.blocks.has(place.block)) {
       const el = P.blocks.get(place.block).el;
       if (flow.type.turned && flow.geo) {
@@ -1121,7 +1288,14 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
           const cRect = P.col.getBoundingClientRect();
           const rtl = getComputedStyle(P.col).direction === 'rtl';
           const from = rtl ? cRect.right - r.right - P.col.scrollLeft : r.left - cRect.left + P.col.scrollLeft;
-          const ci = clamp(Math.floor((from + 2) / (flow.geo.measure + flow.geo.fold)), 0, chPages - 1);
+          const localCol = Math.max(0, Math.floor((from + 2) / (flow.geo.measure + flow.geo.fold)));
+          if (P._chunked) {
+            const ownPages = Math.max(1, P.wordPages || P.pages || 1);
+            const rawPage = clamp((P._chunkGlobalColStart || 0) + localCol + 1, 1, ownPages);
+            const mapped = mapLocal(rawPage, ownPages, chPages) - 1;
+            return formatPage(chStart + clamp(mapped, 0, chPages - 1));
+          }
+          const ci = clamp(localCol, 0, chPages - 1);
           return formatPage(chStart + ci);
         }
       } else if (flow.geo) {
@@ -1130,6 +1304,46 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
         const far = Math.max(0, P.page.offsetHeight - endH - flow.geo.H);
         const pg = far > 0 ? Math.round(clamp(targetTop / far, 0, 1) * (chPages - 1)) : 0;
         return formatPage(chStart + clamp(pg, 0, chPages - 1));
+      }
+    }
+    if (P?.page?.isConnected && flow.type.turned && P._chunked && place.block && P._chunks?.length) {
+      const bi = P._blockIndex?.get(place.block);
+      if (bi != null) {
+        const blocks = P.chapter?.blocks || [];
+        const ownPages = Math.max(1, P.wordPages || P.pages || 1);
+        for (let i = 0; i < P._chunks.length; i++) {
+          const c = P._chunks[i];
+          const next = P._chunks[i + 1];
+          const hi = next ? next.start : c.end;
+          if (bi >= c.start && bi < hi) {
+            const cStartPage = c.globalColStart + c.showStart;
+            const cPages = Math.max(1, c.ownedPages || 1);
+            let beforeChars = 0, totalChars = 0;
+            for (let k = c.start; k < hi; k++) {
+              const len = blockText(blocks[k]).length;
+              if (k < bi) beforeChars += len;
+              totalChars += len;
+            }
+            const inChunk = Math.min(cPages - 1, Math.floor(clamp(beforeChars / Math.max(1, totalChars), 0, 0.9999) * cPages));
+            const rawPage = clamp(cStartPage + inChunk + 1, 1, ownPages);
+            const mapped = mapLocal(rawPage, ownPages, chPages) - 1;
+            return formatPage(chStart + clamp(mapped, 0, chPages - 1));
+          }
+        }
+        const last = P._chunks.at(-1);
+        const chainedEnd = last ? (last.globalColStart + (last.showEnd || last.ownedPages || 1)) : 0;
+        const remPages = Math.max(1, ownPages - chainedEnd);
+        const fromIdx = last ? last.end : 0;
+        let beforeChars = 0, totalChars = 0;
+        for (let k = fromIdx; k < blocks.length; k++) {
+          const len = blockText(blocks[k]).length;
+          if (k < bi) beforeChars += len;
+          totalChars += len;
+        }
+        const inRem = Math.min(remPages - 1, Math.floor(clamp(beforeChars / Math.max(1, totalChars), 0, 0.9999) * remPages));
+        const rawPage = clamp(chainedEnd + inRem + 1, 1, ownPages);
+        const mapped = mapLocal(rawPage, ownPages, chPages) - 1;
+        return formatPage(chStart + clamp(mapped, 0, chPages - 1));
       }
     }
     const chBreaks = breaks.get(place.textId);
@@ -1173,6 +1387,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
       sync(P, 'open');
     },
     sync,
+    noteMove,
     capture,
     position,
     folioPair,
@@ -1183,12 +1398,19 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     placeLabel,
     locatePage,
     hasPrintPages: () => seenPrintPages || Boolean(book.hasPrintPages?.()),
+    get layout() { ensureLayout(); return currentKey; },
     get total() { ensureLayout(); return model.total; },
     get trueTotal() { ensureLayout(); return model.trueTotal; },
     get complete() { return model.complete; },
-    get certain() { return model.certain; },
+    get certain() { return model.certain && displayFloor === 0 && displayCeil === Infinity; },
     get exactCount() { return model.exactCount; },
     pause,
-    destroy() { model.releaseHold(); writeCache(currentKey, { flushing: true }); dead = true; cancelIdle(false); },
+    destroy() {
+      if (flow.active && !flow.active._chunked && (flow.active.chapter?.blocks?.length || 0) <= MAX_DOM_BLOCKS) capture(flow.active);
+      model.releaseHold();
+      writeCache(currentKey, { flushing: true });
+      dead = true;
+      cancelIdle(false);
+    },
   };
 }

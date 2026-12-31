@@ -34,26 +34,88 @@ export function asksForAction(prompt) {
   return /\b(?:remember|forget|memorize|memorise|unlearn|correct|update|change|save|keep|store|delete|remove|add|create|make|write|edit|rewrite|revise|rename|move|copy|replace|insert|append|erase|clear\s+(?:the|my|all|this|that|memory|list|notes?|marks?|filter|search|history|draft|everything)|undo|restore|open|close|show|hide|draw|arrange|rearrange|organize|organise|sort|filter|group|pin|highlight|mark|bookmark|connect|link|zoom|export|import|send|run|work on|take (?:a )?note|go to|switch|turn|set|put|fix|amend|record|note down|bring up|lay out)\b/i.test(prompt);
 }
 
-const REARRANGE_INTENT_RE = /\b(?:rearrange|arrange|layout|sidebar|focus mode|more room|font|fonts|typeface|serif|sans[- ]?serif|monospace|spacing|leading|measure|contrast|brighter|darker|dimmer|warmer|cooler|quieter|easier on (?:my )?eyes|hard to read|too (?:small|big|large|narrow|wide|cramped|tight) (?:for me|to read)|smaller text|larger text|bigger text|day mode|night mode|dark mode|light mode|dim the lights|look like|side by side|alongside|beside this|next to this|on the desk|two chapters|unfold|collapse|gather|lay out|bring up|show only|only show|shelf|shelves|morning page|graph|revert|step back|which of my notes|everything i have on|turning chapters|three chapters where|winter sky|candlelight|word target|daily target|word goal|my goal|goal to \d|words a day|words by)\b|\b(?:(?:switch|change|use|set|try|dark|light|night|day|mordant|proof|legenda|selvedge|habitus|glossa|tacet|fairsheet|lucubration|zwischenraum|engine)\b[^.?!]{0,20}\bthemes?\b|\bthemes?\s+(?:to|mode|back)\b|(?:wider|narrower|bigger|smaller|more|less|adjust|change|set|hide|show)\b[^.?!]{0,18}\bmargins?\b|\bmargins?\s+(?:wider|narrower|size|notes)\b|(?:open|go to|sort|group|order|filter|in my|in the)\s+library\b(?!\s+scene)|(?:type|text|font|letters?)\b[^.?!]{0,20}\b(?:bigger|larger|smaller|size)|(?:bigger|larger|smaller|increase|decrease)\b[^.?!]{0,20}\b(?:type|text|font|letters?|size)|(?:column|page)\b[^.?!]{0,20}\b(?:wider|narrower)|(?:wider|narrower)\b[^.?!]{0,20}\b(?:column|measure|page)|set (?:my|the) (?:desk|goal)|switch (?:the )?desk|open beside|open chapter \d|fold (?:this|the) (?:chapter|page|text)|put (?:my|what i|all|the|these|those)\b[^.?]{0,60}\b(?:beside|next to|together|side by side|on the desk)|sort (?:my|the)\b|group (?:my|the)\b|order (?:my|the)\b|filter (?:my|the)\b|hide (?:the|all|my|unrelated|other)\b|switch (?:to|theme|graph|mode)\b|show me (?:the|all|only|which|chapter)\b|undo (?:that|this|the)\b|keep (?:this|that) view|pin (?:this|that|it|the)\b|make (?:it|this|the page|the screen|the text|the type|the column|everything) (?:look|night|day|dark|light|darker|lighter|brighter|dimmer|warmer|cooler|quieter|larger|bigger|smaller|easier|wider|narrower))\b/i;
+const THEME_NAMES_RE = '(?:mordant|proof|legenda|selvedge|habitus|glossa|tacet|fairsheet|fair sheet|lucubration|zwischenraum|engine)';
 
-const LITERARY_QUESTION_RE = /^(?:(?:and|but|so|also|wait)\s*,?\s+)?(?:who(?:'s| is| was| were)?|what(?:'s| is| are| was| were| does| do| did)?|why\b|when\b|where\b|how\b|which\b|does\b|do\b|did\b|is\b|are\b|was\b|were\b|can\b|could\b|should\b|would\b|explain\b|summari[sz]e\b|define\b|translate\b|tighten\b|rewrite\b|rework\b|revise\b|edit\b|fix\b|check\b|compare\b|contrast\b|analy[sz]e\b|critique\b|find\b|tell me\b|give me\b|read\b|make (?:her|him|them|this (?:line|sentence|scene|dialogue|character|paragraph|opening|ending))\b|too (?:long|short|slow|fast|repetitive|wordy|much)\b|any contradiction|wait what|huh\??|tldr|i don'?t get it)/i;
+// Request-shaped prefixes: an instruction or polite request addressed to the app/page.
+const REQ_LEAD = String.raw`(?:^|(?:[,;]\s*(?:and\s+)?|\band\s+))(?:(?:(?:can|could|would|will)\s+(?:you|we)|i(?:'d|\s+would)\s+like(?:\s+you)?\s+to|i\s+want(?:\s+you)?\s+to|let(?:'s|\s+us)|please|go\s+ahead\s+and)\s+(?:please\s+)?)?`;
+const POLITE_LEAD = String.raw`(?:^|(?:[,;]\s*(?:and\s+)?|\band\s+))(?:(?:can|could|would|will)\s+(?:you|we|i)|(?:i(?:'d|\s+would)\s+like|i\s+want|let(?:'s|\s+us)|please))\b`;
+
+// Matches ONLY when the utterance has the shape of a request, command, or page complaint addressed to the interface —
+// never on bare ordinary words inside a question about a book.
+const PAGE_REQUEST_RE = new RegExp(
+  [
+    // 1. Imperative / polite appearance & typography requests ("Make the letters bigger", "can you make the lines further apart?")
+    `${REQ_LEAD}make\\s+(?:it|this|the\\s+(?:page|screen|text|type|font|letters?|column|margins?|lines?|graph|background|view)|everything)\\s+(?:a\\s+(?:bit|little)\\s+)?(?:look\\s+like\\b|night|day|dark|light|darker|lighter|brighter|dimmer|warmer|cooler|quieter|larger|bigger|smaller|easier\\s+on\\s+(?:my\\s+)?eyes|wider|narrower|closer|further|farther|more\\s+readable)\\b`,
+    `${REQ_LEAD}(?:switch|change|set|turn|go|try|use)\\s+(?:to\\s+|into\\s+|back\\s+to\\s+|the\\s+)?(?:(?:a\\s+)?(?:quieter|warmer|cooler|darker|lighter|dimmer|brighter)\\s+)?(?:(?:night|day|dark|light)(?:\\s+(?:mode|theme|look))?|focus\\s+mode|serif\\s+font|sans[- ]?serif\\s+font|monospace\\s+font|${THEME_NAMES_RE}(?:\\s+(?:day|night|light|dark))?|constellation(?:\\s+view)?|celestial(?:\\s+view)?|cloisonn[eé](?:\\s+view)?|murmuration(?:\\s+view)?|pixelfield(?:\\s+view)?|planet(?:\\s+view)?|atlas(?:\\s+view)?)\\b`,
+    `${POLITE_LEAD}[^.?!]{0,20}\\b(?:read|see|view|write)\\s+(?:this\\s+)?in\\s+${THEME_NAMES_RE}(?:\\s+(?:day|night|light|dark))?\\b`,
+    `${REQ_LEAD}(?:dim|lower|turn\\s+down)\\s+the\\s+lights?\\b`,
+    `${REQ_LEAD}(?:increase|decrease|adjust|change|set|bump|raise|lower)\\s+(?:the\\s+)?(?:font|type|text|letter|margin|column|line|spacing|leading|contrast)(?:\\s+size)?\\b`,
+    `${REQ_LEAD}(?:give\\s+me|use|try)\\s+(?:a\\s+)?(?:bigger|larger|smaller|wider|narrower|warmer|cooler|quieter)\\s+(?:font|type|text|letters?|column|margins?|serif|sans[- ]?serif|monospace|spacing)\\b`,
+    `${REQ_LEAD}(?:give\\s+me|add|use)\\s+more\\s+(?:space|room|spacing)\\s+between\\s+(?:the\\s+)?(?:lines?|letters?|paragraphs?)\\b`,
+    `${REQ_LEAD}(?:space|set|put)\\s+(?:the\\s+)?(?:lines?|letters?|paragraphs?)\\s+(?:a\\s+(?:bit|little)\\s+)?(?:further|farther|closer|wider)\\s+(?:apart|together)\\b`,
+
+    // 2. Imperative / polite layout, panel, desk, sorting, filtering, folding, goal & revert requests
+    `${REQ_LEAD}(?:hide|remove|clear|close)\\s+(?:everything|all|the\\s+(?:sidebar|bar|rail|margins?|panels?|other\\s+notes?|filter|clutter|chrome)|my\\s+(?:other\\s+)?notes?|unrelated)\\b`,
+    `${REQ_LEAD}(?:put|place|open|set|lay|bring)\\s+(?:this|that|my|the|these|those|chapter\\s+\\d+|what\\s+i)\\b[^.?!]{0,65}\\b(?:beside|next\\s+to|alongside|side\\s+by\\s+side|together|on\\s+the\\s+desk|to\\s+the\\s+front)\\b`,
+    `${REQ_LEAD}(?:open|show)\\s+chapter\\s+\\d+\\s+(?:next\\s+to|beside|alongside)\\b`,
+    `${REQ_LEAD}(?:fold|unfold|collapse)\\s+(?:this|the)\\s+(?:chapter|page|text|notes?|sidebar|panel)\\b`,
+    `${REQ_LEAD}(?:rearrange|arrange)\\s+(?:the\\s+)?(?:page|screen|desk|view|layout|notes?|library|shelf|shelves|graph)\\b`,
+    `${REQ_LEAD}(?:sort|group|order|filter)\\s+(?:my|the)\\s+(?:notes?|books?|library|shelf|shelves|chapters?|graph|list)\\b`,
+    `${REQ_LEAD}(?:show|display|keep)\\s+(?:me\\s+)?(?:only|just)\\s+(?:the\\s+|my\\s+|what\\s+)?(?:text|words|page|chapters?|notes?|character|what\\s+connects|links?|book)\\b`,
+    `${REQ_LEAD}(?:gather|lay\\s+out|collect)\\s+(?:everything\\s+i\\s+(?:wrote|have)|all\\s+my\\s+notes?|my\\s+notes?)\\b`,
+    String.raw`^\s*which\s+of\s+my\s+notes\b`,
+    `${REQ_LEAD}(?:set|change|update)\\s+(?:my|the|a\\s+(?:daily|weekly))\\s+(?:word\\s+)?(?:goal|target)\\b`,
+    `${REQ_LEAD}(?:undo|revert)\\s+(?:that|this|the|my)?\\s*(?:change|layout|view|arrangement|graph|theme)?\\b`,
+    `${REQ_LEAD}(?:bring\\s+back|restore|go\\s+back\\s+to)\\s+(?:the\\s+)?(?:way\\s+(?:the\\s+page|it)\\s+looked|how\\s+it\\s+was|previous\\s+(?:view|layout|theme))\\b`,
+    `${REQ_LEAD}(?:zoom|pan|fade\\s+out|dim\\s+out|highlight|focus\\s+on)\\s+(?:in|out|on|everything|the\\s+|my\\s+|all\\s+)`,
+
+    // 3. Short standalone commands addressed directly to the app ("go mordant", "mordant please", "night please", "newest first", "step back", "back to how it was", "bigger letters please")
+    String.raw`^\s*(?:(?:go|use|try)\s+)?${THEME_NAMES_RE}(?:\s+(?:day|night|light|dark))?(?:\s+please)?[.!]*\s*$`,
+    String.raw`^\s*(?:(?:day|night|dark|light)(?:\s+(?:mode|theme))?|focus\s+mode|newest\s+first|oldest\s+first|step\s+back|back\s+to\s+(?:how\s+it\s+was|before|the\s+way\s+it\s+was)|(?:bigger|larger|smaller)\s+(?:letters?|type|text|font)|(?:wider|narrower)\s+(?:column|margins?|page))(?:\s+please)?[.!]*\s*$`,
+    String.raw`^\s*please\s+(?:(?:day|night|dark|light)(?:\s+(?:mode|theme))?|${THEME_NAMES_RE}(?:\s+(?:day|night|light|dark))?|(?:bigger|larger|smaller)\s+(?:letters?|type|text|font)|(?:wider|narrower)\s+(?:column|margins?|page))[.!]*\s*$`,
+
+    // 4. Non-English explicit UI appearance commands ("Pon el tema oscuro", "Mach die Schrift etwas größer", "Mets le thème sombre")
+    String.raw`^\s*(?:pon|cambia|activa|usa|ponme)\b[^?]{0,40}\b(?:tema|modo|oscuro|claro|noche|letra|fuente|margen|columna)\b`,
+    String.raw`^\s*(?:mach|stelle?|schalte?|wechsle|zeige?|verstecke?)\b[^?]{0,40}\b(?:schrift|text|thema|modus|dunkel|nacht|hell|rand|spalte|seitenleiste)\b`,
+    String.raw`^\s*(?:mets|passe|change|affiche|cache)\b[^?]{0,40}\b(?:th[eè]me|mode|sombre|nuit|clair|police|texte|marge|colonne)\b`,
+    String.raw`^\s*(?:metti|cambia|passa|mostra|nascondi)\b[^?]{0,40}\b(?:tema|modalit[aà]|scuro|notte|chiaro|testo|carattere|margine|colonna)\b`,
+  ].join('|'),
+  'i'
+);
+
+// Direct physical/visual complaints about the page itself (never a question about a book).
+const PAGE_COMPLAINT_RE = /^(?:(?:it(?:'s| is)|this is|the (?:text|type|font|letters?|page|screen|column) (?:is|are)|way|a bit|a little)\s+)?(?:too (?:small|tiny|big|large|narrow|wide|cramped|tight|bright|dim|dark|glaring)(?:\s+(?:for me|to (?:read|write)|on my eyes))?|hard to read|my eyes hurt|hurts? my eyes|easier on (?:my )?eyes)[.!]*$/i;
+
+const GRAPH_REQUEST_RE = new RegExp(
+  `${REQ_LEAD}(?:show|hide|zoom|pan|fade|dim|focus|foreground|highlight|quiet|group|arrange|rearrange|clear|reset|filter|switch|bring|undo|revert|step\\s+back)\\b[^.?!]{0,60}\\b(?:motifs?|clusters?|nodes?|edges?|constellation|celestial|cloisonn[eé]|murmuration|pixelfield|planet|atlas|landscape|archipelago|web|view|unrelated|connects?|linked|front|back|graph|rest|only)\\b`,
+  'i'
+);
+
+function isPageRearrangeRequest(q, place = '') {
+  if (!q) return false;
+  if (PAGE_REQUEST_RE.test(q)) return true;
+  if (!/[?？؟]$/.test(q) && PAGE_COMPLAINT_RE.test(q)) return true;
+  if (place === 'graph' && GRAPH_REQUEST_RE.test(q)) return true;
+  return false;
+}
+
+const LITERARY_QUESTION_RE = /^(?:(?:and|but|so|also|wait)\s*[,:;—–-]*\s+)?(?:who(?:'s| is| was| were)?|what(?:'s| is| are| was| were| does| do| did)?|why\b|when\b|where\b|how\b|which\b|does\b|do\b|did\b|is\b|are\b|was\b|were\b|can\b|could\b|should\b|would\b|explain\b|summari[sz]e\b|define\b|translate\b|tighten\b|rewrite\b|rework\b|revise\b|edit\b|fix\b|check\b|compare\b|contrast\b|analy[sz]e\b|critique\b|find\b|tell me\b|give me\b|read\b|make (?:her|him|them|this (?:line|sentence|scene|dialogue|character|paragraph|opening|ending))\b|too (?:long|short|slow|fast|repetitive|wordy|much)\b|any contradiction|wait what|huh\??|tldr|i don'?t get it)/i;
 
 const SHORT_CONFIRM_RE = /^(?:yes|yeah|yep|sure|ok|okay|please do|do it|do that|go ahead|sounds good|yes,?\s*(?:please|do that|do it|go ahead)|sí|si|ja|oui|はい|好|可以)\b/i;
 
 /**
  * Whether a question should receive the full rearrangement vocabulary JSON rather than
- * the compact one-line verb list (or omitted for ordinary Reader book questions).
+ * the compact one-line verb list.
  */
 export function asksForRearrange(prompt, { place = '', priorTurns = [] } = {}) {
   const q = String(prompt || '').trim();
   if (!q) return false;
-  if (REARRANGE_INTENT_RE.test(q)) return true;
-  if (place === 'graph' && /\bmotifs?\b/i.test(q)) return true;
+  if (isPageRearrangeRequest(q, place)) return true;
   const hasPriorAgent = Array.isArray(priorTurns) && priorTurns.some((t) => t && t.by !== 'you' && t.status !== 'failed');
   if (hasPriorAgent && q.length <= 45 && SHORT_CONFIRM_RE.test(q)) return true;
-  // Short non-text messages (including non-English UI requests like "Pon el tema oscuro")
-  // get the full details too; ordinary literary/editorial questions stay on the compact list.
-  if (q.length <= 64 && !LITERARY_QUESTION_RE.test(q)) return true;
+  // Short non-question non-text messages (including non-English UI requests) get full details on
+  // Studio/Notes/Graph; in the Reader, only explicit page-shaped requests pull full vocabulary.
+  if (place !== 'reader' && q.length <= 64 && !LITERARY_QUESTION_RE.test(q) && !/[?？؟]$/.test(q)) return true;
   return false;
 }
 
@@ -138,10 +200,11 @@ export function routeQuestion({
   let tier;
   let reason;
 
-  // 1. Work on files, whole-book reading, and chapter checks never go to the small model on their own.
-  if ((trigger !== 'stronger' && asksForAction(q)) || isWork || wholeBook || isCheck || surface === 'work' || surface === 'errand' || surface === 'check') {
+  // 1. Work on files, whole-book reading, chapter checks, and explicit page-rearrangement requests never go to the small quick-only path.
+  const isRearrange = trigger !== 'stronger' && isPageRearrangeRequest(q, surface);
+  if ((trigger !== 'stronger' && (asksForAction(q) || isRearrange)) || isWork || wholeBook || isCheck || surface === 'work' || surface === 'errand' || surface === 'check') {
     tier = (wholeBook || isCheck || kind === 'deep' || q.length > 220) ? 'strong' : 'normal';
-    reason = wholeBook ? 'whole-book' : isCheck ? 'chapter-check' : 'work';
+    reason = wholeBook ? 'whole-book' : isCheck ? 'chapter-check' : (isRearrange && !asksForAction(q) ? 'rearrange' : 'work');
   }
   // 2. Explicit escalation ("Ask Opus" / "Ask a stronger one").
   else if (trigger === 'stronger') {

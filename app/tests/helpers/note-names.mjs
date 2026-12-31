@@ -18,14 +18,21 @@ export async function noteNames(graph, theme) {
   try {
     seedStarterArchive(dir);
     const ids = await seedNotesGraphFixture(dir);
-    [srv, browser] = await Promise.all([startRealServer({ archiveDir: dir }), launchBrowser()]);
+    const launching = launchBrowser();
+    srv = await startRealServer({ archiveDir: dir });
+    await fetch(`${srv.baseUrl}/api/state`, {
+      method: 'PUT',
+      headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: `graph.of.${theme}`, value: graph }),
+    });
+    browser = await launching;
     const errors = [];
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
     await authenticateContext(ctx, srv);
     const page = await ctx.newPage();
     page.setDefaultTimeout(60000);
     page.on('pageerror', e => errors.push(e.message));
-    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=${theme}&nohint#graph`);
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&nohint#graph`);
     await page.waitForSelector(`#graph-host[data-state=ready][data-graph=${graph}]`, { state: 'attached' });
     const frame = page.frames().find(f => f.url().includes(`/graphs/${graph}/`));
     await frame.waitForFunction(() => window.graph?.resting?.());

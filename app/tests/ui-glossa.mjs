@@ -25,12 +25,16 @@ try {
   };
 
   await Promise.all([[1280, 800], [1920, 1080], [700, 900]].map(([width, height]) => runner.check(`the folio shelf at ${width}`, async () => {
-    const page = await open(width, height, 'library'); await page.waitForSelector('.st-book[aria-selected=true]'); await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
+    const page = await open(width, height, 'library'); await page.waitForSelector('.st-book[data-cursor=true]'); await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
     const okShelf = await page.evaluate(() => {
       const books = [...document.querySelectorAll('.st-book')];
       return books.length >= 5 && books.every((b) => b.getBoundingClientRect().height > 80 && b.querySelector('.gl-far') && (b.textContent.trim().length > 0 || b.querySelector('img')));
     });
     equal(okShelf, true, 'standing folio bindings with readable titles and progress rules');
+    // First press chooses the book and opens its details flap without leaving Library.
+    await page.locator('.st-book').first().click();
+    await page.waitForSelector('.st-book[aria-selected=true]');
+    await page.waitForSelector('.lib-flap:not([hidden]) .lib-title');
     await page.context().close();
   })));
 

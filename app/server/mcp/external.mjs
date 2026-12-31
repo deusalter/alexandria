@@ -1146,7 +1146,7 @@ export async function getExternalMcpStatus(archiveDir, { launcherDir = null } = 
   const [config, readable, detected] = await Promise.all([
     getExternalMcpConfig(archiveDir),
     summarizeReadableArchive(archiveDir),
-    listAgents(archiveDir).catch(() => VALID_AGENTS.map((id) => ({ id, installed: false, version: null }))),
+    listAgents(archiveDir, { noWait: true }).catch(() => VALID_AGENTS.map((id) => ({ id, installed: false, version: null }))),
   ]);
   const launcherPath = getStableLauncherPath({ launcherDir });
   const waits = {};
