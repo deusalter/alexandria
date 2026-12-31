@@ -39,6 +39,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
   let dirtyBefore = false;
   let backCap = null;
   let heldIdx = -1;
+  let heldDirty = false;
 
   function calibratedCpp() {
     return computeCalibratedCpp(chars, exact, baseCpp);
@@ -124,6 +125,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     dirtyBefore = false;
     backCap = null;
     heldIdx = -1;
+    heldDirty = false;
     rebuildPrefix();
   }
 
@@ -147,6 +149,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
           if (shown[i] !== n) {
             dirtyBefore = true;
             heldIdx = i;
+            heldDirty = true;
           }
           return isExact ? prevExact !== n : false;
         }
@@ -173,6 +176,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
       for (let j = i + 1; j < C; j++) shown[j] = best(j, cal);
       dirtyBefore = false;
       for (let j = 0; j < i; j++) if (exact[j] == null || exact[j] !== shown[j]) { dirtyBefore = true; break; }
+      if (!dirtyBefore && heldIdx < 0) heldDirty = false;
       rebuildPrefix();
       return true;
     }
@@ -181,6 +185,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
       currentIdx = i;
       backCap = null;
       heldIdx = -1;
+      heldDirty = false;
       const cal = calibratedCpp();
       for (let j = 0; j < C; j++) shown[j] = best(j, cal);
       dirtyBefore = false;
@@ -199,6 +204,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
       for (let j = i + 1; j < C; j++) shown[j] = best(j, cal);
       dirtyBefore = false;
       for (let j = 0; j < i; j++) if (exact[j] == null || exact[j] !== shown[j]) { dirtyBefore = true; break; }
+      if (!dirtyBefore && heldIdx < 0) heldDirty = false;
       rebuildPrefix();
       return true;
     }
@@ -342,9 +348,11 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
       dirtyBefore = false;
       const end = currentIdx >= 0 ? currentIdx : C;
       for (let j = 0; j < end; j++) if (exact[j] == null || exact[j] !== shown[j]) { dirtyBefore = true; break; }
+      if (!dirtyBefore) heldDirty = false;
       rebuildPrefix();
       return true;
     }
+    if (!dirtyBefore) heldDirty = false;
     return false;
   }
 
@@ -375,6 +383,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     get trueTotal() { let s = 0; for (let i = 0; i < C; i++) s += exact[i] ?? shown[i]; return Math.max(1, s); },
     get currentIdx() { return currentIdx; },
     get heldIdx() { return heldIdx; },
+    get heldDirty() { return heldDirty; },
     get dirtyBefore() { return dirtyBefore; },
     get exactCount() { let n = 0; for (let i = 0; i < C; i++) if (exact[i] != null) n++; return n; },
     get complete() { return exact.every((v) => v != null); },
@@ -903,7 +912,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const turned = Boolean(flow.type.turned);
     const modeChanged = lastTurned !== null && lastTurned !== turned;
     lastTurned = turned;
-    const releaseMode = (modeChanged && (model.heldIdx >= 0 || model.dirtyBefore)) || (turned && model.heldIdx >= 0);
+    const releaseMode = (modeChanged && (model.heldIdx >= 0 || model.heldDirty)) || (turned && model.heldIdx >= 0);
     const measured = exactPagesOf(P);
     let kind = 'active';
     if (reason === 'goto' && !layoutChanged) {

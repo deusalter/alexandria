@@ -56,6 +56,24 @@ await check('createPageModel keeps held count across step-forward so numbers nev
   m.reset({ cpp: 1000 });
   m.recordEstimate(2, 6, 'jump');
   m.record(2, 4, 'idle-hold');
+  equal(m.heldDirty, true, 'idle-hold marks heldDirty until released');
+  m.record(3, 5, 'step-forward');
+  m.record(2, 4, 'step-back');
+  equal([m.heldIdx, m.heldDirty], [-1, true], 'stepping back onto a held chapter keeps heldDirty so a later mode switch can release the hold');
+  m.record(2, 4, 'jump');
+  equal(m.heldDirty, false, 'jump clears heldDirty');
+
+  // Ordinary idle refinement before the current chapter (no scrolled hold) never sets heldDirty.
+  m.reset({ cpp: 1000 });
+  m.record(3, 6, 'jump');
+  m.record(0, 9, 'idle');
+  m.record(1, 9, 'idle');
+  equal([m.dirtyBefore, m.heldIdx, m.heldDirty], [true, -1, false], 'unheld idle refinement sets dirtyBefore without setting heldDirty');
+
+  // Hold again, then releaseHold() (used on close) restores the measured count.
+  m.reset({ cpp: 1000 });
+  m.recordEstimate(2, 6, 'jump');
+  m.record(2, 4, 'idle-hold');
   equal(m.releaseHold(), true, 'releaseHold updates held chapter');
   equal([m.heldIdx, m.chapterPages(2)], [-1, 4], 'releaseHold clears heldIdx and restores measured count');
 });
