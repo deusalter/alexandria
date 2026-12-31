@@ -95,7 +95,7 @@ try {
   srv = await startRealServer();
   const scanImp = await importPdfBuffer(srv.archiveDir, buildScannedImagePdf(4, { title: 'Harbor Ledger Scan', author: 'Clara Vale' }), 'harbor-scan.pdf');
   const frImp = await importPdfBuffer(srv.archiveDir, buildScannedImagePdf(2, { title: 'Cahier de Port', author: 'Henri Morel' }), 'cahier-fr.pdf');
-  const midImp = await importPdfBuffer(srv.archiveDir, buildScannedImagePdf(4, { title: 'Mid Page Scan', author: 'Bram Holt' }), 'mid-page-scan.pdf');
+  const midImp = await importPdfBuffer(srv.archiveDir, buildScannedImagePdf(24, { title: 'Mid Page Scan', author: 'Bram Holt' }), 'mid-page-scan.pdf');
   const textImp = await importPdfBuffer(srv.archiveDir, buildTextPdf(), 'printed-tides.pdf');
 
   // Mark French language on the French scan's meta.json
@@ -371,20 +371,20 @@ try {
 
     const statusFor = () => {
       if (phase === 'idle') return { workId: wid, scanned: true, hasTextLayer: false, machineReading: false, ocr: null, active: false };
-      if (phase === 'running-0') return { workId: wid, scanned: true, hasTextLayer: false, machineReading: false, ocr: { status: 'running', engine: 'windows-ocr', language: 'en-US', done: 0, total: 4, completedPages: [] }, active: true };
-      if (phase === 'running-p3') return { workId: wid, scanned: true, hasTextLayer: false, machineReading: true, ocr: { status: 'running', engine: 'windows-ocr', language: 'en-US', done: 1, total: 4, completedPages: [3] }, active: true };
-      return { workId: wid, scanned: true, hasTextLayer: false, machineReading: true, ocr: { status: 'paused', engine: 'windows-ocr', language: 'en-US', done: 1, total: 4, completedPages: [3] }, active: false };
+      if (phase === 'running-0') return { workId: wid, scanned: true, hasTextLayer: false, machineReading: false, ocr: { status: 'running', engine: 'windows-ocr', language: 'en-US', done: 0, total: 24, completedPages: [] }, active: true };
+      if (phase === 'running-p23') return { workId: wid, scanned: true, hasTextLayer: false, machineReading: true, ocr: { status: 'running', engine: 'windows-ocr', language: 'en-US', done: 1, total: 24, completedPages: [23] }, active: true };
+      return { workId: wid, scanned: true, hasTextLayer: false, machineReading: true, ocr: { status: 'paused', engine: 'windows-ocr', language: 'en-US', done: 1, total: 24, completedPages: [23] }, active: false };
     };
     const chapterFor = () => {
       const blocks = [];
-      for (let p = 1; p <= 4; p++) {
-        if ((phase === 'running-p3' || phase === 'paused') && p === 3) {
-          blocks.push({ id: `${tid}:p3-b1`, type: 'para', kind: 'p', n: p, page: 3, pageLabel: '3', text: 'Recognised words from page three of the harbour register.', machineReading: true });
+      for (let p = 1; p <= 24; p++) {
+        if ((phase === 'running-p23' || phase === 'paused') && p === 23) {
+          blocks.push({ id: `${tid}:p23-b1`, type: 'para', kind: 'p', n: p, page: 23, pageLabel: '23', text: 'Recognised words from page twenty-three of the harbour register.', machineReading: true });
         } else {
           blocks.push({ id: `${tid}:p${p}`, type: 'pdf-page', kind: 'pdf-page', n: p, page: p, pageLabel: String(p), text: '' });
         }
       }
-      return { id: tid, workId: wid, title: 'Mid Page Scan', machineReading: phase === 'running-p3' || phase === 'paused', blocks, footnotes: [], words: 60, chars: 360 };
+      return { id: tid, workId: wid, title: 'Mid Page Scan', machineReading: phase === 'running-p23' || phase === 'paused', blocks, footnotes: [], words: 60, chars: 360 };
     };
 
     await page.route(`**/api/works/${wid}/ocr`, (r) => r.fulfill({ json: statusFor() }));
@@ -404,23 +404,34 @@ try {
       await page.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=mordant&light=day&nohint#reader/${wid}`, { waitUntil: 'load' });
       await page.waitForSelector('.reading-host.scan .ocr-foot .ocr-start');
       await page.waitForSelector('.reading-host.scan .orig-on:not([disabled])');
-      // Turn the scanned PDF viewer to page 3 before activating Read the text by keyboard
-      await page.locator('.orig-on').click();
-      await page.waitForFunction(() => /2 of 4/.test(document.querySelector('.orig-n')?.textContent || ''));
-      await page.locator('.orig-on').click();
-      await page.waitForFunction(() => /3 of 4/.test(document.querySelector('.orig-n')?.textContent || ''));
+      // Turn the scanned PDF viewer to page 23 of 24 before activating Read the text by keyboard
+      await page.locator('.orig-stage').focus();
+      await page.keyboard.press('End');
+      await page.waitForFunction(() => /24 of 24/.test(document.querySelector('.orig-n')?.textContent || ''));
+      await page.keyboard.press('ArrowLeft');
+      await page.waitForFunction(() => /23 of 24/.test(document.querySelector('.orig-n')?.textContent || ''));
       await page.locator('.ocr-foot .ocr-start').focus();
       await page.keyboard.press('Enter');
       await page.waitForSelector('.ocr-foot .ocr-stop', { timeout: patient(5000) });
-      equal(postedBody?.page, 3, `Expected Read the text to start on page 3, got ${JSON.stringify(postedBody)}`);
+      equal(postedBody?.page, 23, `Expected Read the text to start on page 23, got ${JSON.stringify(postedBody)}`);
       const onStop = await page.evaluate(() => document.activeElement?.matches('.ocr-foot .ocr-stop'));
       ok(onStop, 'Focus must move to Stop after pressing Read the text by keyboard');
 
-      // When page 3's text arrives, Reader must stay on page 3 (not jump to page 1)
-      phase = 'running-p3';
-      await page.waitForSelector(`.book .blk[data-block="${tid}:p3-b1"]`, { timeout: patient(8000) });
-      const curPage = await page.evaluate(() => window.AX.state.page.flow.scanPage());
-      equal(curPage, 3, `Reader jumped away from page 3 after scan text arrived (got page ${curPage})`);
+      // When page 23's text arrives, Reader must keep page 23 in view (not jump back to page 1)
+      phase = 'running-p23';
+      await page.waitForSelector(`.book .blk[data-block="${tid}:p23-b1"]`, { timeout: patient(8000) });
+      const view = await page.evaluate((id) => {
+        const scroller = window.AX.state.page.flow.scroller;
+        const sr = scroller.getBoundingClientRect();
+        const el = document.querySelector(`.book .blk[data-block="${id}:p23-b1"]`);
+        const er = el.getBoundingClientRect();
+        return {
+          scrollTop: Math.round(scroller.scrollTop),
+          inView: er.top >= sr.top - 40 && er.top < sr.bottom,
+          scanPage: window.AX.state.page.flow.scanPage(),
+        };
+      }, tid);
+      ok(view.inView && view.scrollTop > 100, `Reader jumped away from page 23 after scan text arrived: ${JSON.stringify(view)}`);
 
       // Stopping by keyboard must return focus to Read the text (not document.body)
       await page.locator('.ocr-foot .ocr-stop').focus();

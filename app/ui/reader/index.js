@@ -1514,7 +1514,7 @@ export function mount(host, route, ctx) {
             flow.setType(tuned());
             if (keepPage > 1 && P) {
               const target = [...P.blocks.values()].find((x) => Number(x.b?.page) === keepPage);
-              if (target) flow.reveal({ textId: chId, block: target.b.id, at: 0 });
+              if (target) flow.reveal(P, target.el, { top: 0.05 });
             }
             syncPages();
           }
