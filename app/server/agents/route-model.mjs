@@ -150,10 +150,12 @@ const POLITE_LEAD = String.raw`(?:^|(?:[,;]\s*(?:and\s+)?|\band\s+))(?:(?:can|co
 // or a name), or any polite modal ("can/could/would/will you/we/i" followed within a few words by undo/revert/
 // take ... back/put ... back), always carry rearrange actions, question mark or not, unless they end in a
 // third-party tag question ("Undo the treaty, could they?").
-const UNDO_LEAD = String.raw`^\s*(?:(?:please|ok(?:ay)?|and|hey|just|now|so|sorry|actually|[a-z]{2,18},)\s*[,:;—–-]?\s*)*(?:(?:can|could|would|will)\s+(?:you|we|i)(?:\s+[^\s.?!;:]+){0,5}\s+)?`;
+// Each way of consuming a leading word is mutually exclusive (punctuation-terminated vs space-terminated)
+// so long comma-separated lists never backtrack.
+const UNDO_LEAD = String.raw`^\s*(?:[a-z]{2,18}\s*[,:;—–]\s*|(?:please|ok(?:ay)?|and|hey|just|now|so|sorry|actually)\s+)*(?:(?:can|could|would|will)[\s,()]+(?:you|we|i)(?:[\s,()]+[^\s,().?!;:]+){0,5}[\s,()]+)?`;
 const UNDO_ACTION = String.raw`(?:undo|revert|(?:take|put)\s+(?:back\b|(?:it|that|this|those|these|the\s+(?:[a-z]+\s+){0,2}[a-z]+)\s+back\b))`;
 const UNDO_REQUEST_RE = new RegExp(`${UNDO_LEAD}${UNDO_ACTION}`, 'i');
-const POLITE_UNDO_RE = new RegExp(String.raw`\b(?:can|could|would|will)\s+(?:you|we|i)\b(?:\s+[^\s.?!;:]+){0,5}\s+${UNDO_ACTION}`, 'i');
+const POLITE_UNDO_RE = new RegExp(String.raw`\b(?:can|could|would|will)[\s,()]+(?:you|we|i)\b(?:[\s,()]+[^\s,().?!;:]+){0,5}[\s,()]+${UNDO_ACTION}`, 'i');
 const THIRD_PARTY_TAG_Q_RE = /,\s*(?:could|would|can|will|did|do|does|should)\s+(?:he|she|they|it)\s*[?？؟]+$/i;
 
 function isUndoRequest(q) {
@@ -216,7 +218,7 @@ const GRAPH_REQUEST_RE = new RegExp(
   'i'
 );
 
-const LITERARY_QUESTION_RE = /^(?:(?:and|but|so|also|wait)\s*[,:;—–-]*\s+)?(?:who(?:'s| is| was| were)?\b|what(?:'s| is| are| was| were| does| do| did)?\b|why\b|when\b|where\b|how\b|which\b|does\b|do\b|did\b|is\b|are\b|was\b|were\b|can\b|could\b|should\b|would\b|will\b|has\b|have\b|had\b|explain\b|summari[sz]e\b|define\b|meaning\b|etymology\b|paraphrase\b|translate\b|describe\b|tighten\b|rewrite\b|rework\b|revise\b|edit\b|fix\b|check\b|compare\b|contrast\b|analy[sz]e\b|critique\b|find\b|tell\s+me\b|give\s+me\b|remind\s+me\b|say\s+(?:this|it)\b|in\s+(?:plain|english)\b|read\b|make\s+(?:her|him|them|this\s+(?:line|sentence|scene|dialogue|character|paragraph|opening|ending))\b|too\s+(?:long|short|slow|fast|repetitive|wordy|much)\b|any\s+contradiction|wait\s+what|huh\b|tldr\b|i\s+don'?t\s+get\b)/i;
+const LITERARY_QUESTION_RE = /^(?:(?:and|but|so|also|wait)(?:[,:;—–-]\s*|\s+))?(?:who(?:'s| is| was| were)?\b|what(?:'s| is| are| was| were| does| do| did)?\b|why\b|when\b|where\b|how\b|which\b|does\b|do\b|did\b|is\b|are\b|was\b|were\b|can\b|could\b|should\b|would\b|will\b|has\b|have\b|had\b|explain\b|summari[sz]e\b|define\b|meaning\b|etymology\b|paraphrase\b|translate\b|describe\b|tighten\b|rewrite\b|rework\b|revise\b|edit\b|fix\b|check\b|compare\b|contrast\b|analy[sz]e\b|critique\b|find\b|tell\s+me\b|give\s+me\b|remind\s+me\b|say\s+(?:this|it)\b|in\s+(?:plain|english)\b|read\b|make\s+(?:her|him|them|this\s+(?:line|sentence|scene|dialogue|character|paragraph|opening|ending))\b|too\s+(?:long|short|slow|fast|repetitive|wordy|much)\b|any\s+contradiction|wait\s+what|huh\b|tldr\b|i\s+don'?t\s+get\b)/i;
 
 function isPageRearrangeRequest(q, place = '') {
   if (!q) return false;

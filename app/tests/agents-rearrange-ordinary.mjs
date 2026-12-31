@@ -642,6 +642,8 @@ try {
       'Claude, could you please just revert that?',
       'sorry, would you take that back?',
       'actually, undo that',
+      'could you, please, undo that?',
+      'can you, Claude, undo that?',
     ];
     const reviewAndQuestions = [
       'Why did he gamble and lose everything?',
@@ -676,6 +678,23 @@ try {
     }
   });
 
+  await check('Long comma-separated word lists stay linear (well under 100 ms for 25 and 200 words)', () => {
+    const names25 = 'Anna, Boris, Clara, Denis, Elena, Fedor, Galina, Hugo, Irina, Jonas, Katya, Lev, Maria, Nikolai, Olga, Pavel, Rosa, Sergei, Tanya, Ulrich, Vera, Wanda, Yuri, Zoya, Arkady — which of them never speaks?';
+    const words200 = Array.from({ length: 200 }, (_, i) => (i % 5 === 0 ? 'please' : `word${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + ((i * 7) % 26))}`)).join(', ') + ' — which one never speaks?';
+    const repeatedKeywords200 = Array.from({ length: 200 }, (_, i) => ['please', 'so', 'now', 'just', 'sorry', 'and', 'actually', 'ok'][i % 8]).join(', ') + ' — what does this mean?';
+    const spacedKeywords200 = Array.from({ length: 200 }, (_, i) => ['please', 'so', 'now', 'just', 'sorry', 'and', 'actually', 'ok'][i % 8]).join(' ') + ' what does this mean?';
+
+    for (const sample of [names25, words200, repeatedKeywords200, spacedKeywords200]) {
+      const t0 = performance.now();
+      const matched = asksForRearrange(sample, { place: 'reader' });
+      const routed = routeQuestion({ prompt: sample, quote: 'Alden stood on the quay.', place: 'reader', agent: 'claude' });
+      const elapsed = performance.now() - t0;
+      assert.equal(matched, false, `List question should not match asksForRearrange: ${sample.slice(0, 60)}`);
+      assert.notEqual(routed.reason, 'rearrange', `List question should not route as rearrange: ${sample.slice(0, 60)}`);
+      assert.ok(elapsed < 100, `List question took ${elapsed.toFixed(1)} ms (expected < 100 ms): ${sample.slice(0, 60)}`);
+    }
+  });
+
   await check('End-to-end /api/conversations delivers full vocab for hurried/misspelt and undo requests under auto', async () => {
     for (const q of [
       'text bigger', 'font too smal', 'drak mode pls', 'cant read this', 'get rid of the bar', 'fade the rest',
@@ -684,6 +703,7 @@ try {
       'could you revert the font?', 'can you undo the dark mode?', 'can you undo that please?',
       'can you dim it?', 'can you take that back?', 'could we undo that?', 'can you just undo that?',
       'can you go ahead and undo that?', 'sorry, can you undo that?', 'Claude, can you undo that?', 'can i undo that?',
+      'could you, please, undo that?', 'can you, Claude, undo that?',
     ]) {
       const idx = seen.length;
       await post('/api/conversations', {
