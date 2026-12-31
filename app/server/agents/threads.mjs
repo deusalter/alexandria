@@ -961,6 +961,7 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
     listOutbound(archiveDir, { limit: 1000 }),
   ]);
   const outboundById = new Map(outboundRecords.map((r) => [r.id, r]));
+  const outboundIndexById = new Map(outboundRecords.map((r, i) => [r.id, i]));
 
   const matchLeftOut = async (rawRef, meta = {}) => {
     const ref = typeof rawRef === 'string' ? rawRef.trim() : '';
@@ -1140,11 +1141,17 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
     }
 
     // 2. Check any MCP tool reads made by this turn's agent while the turn was running.
+    //    `ownRec` is recorded before the agent starts, so any MCP read made during the turn
+    //    comes strictly after `ownRec` in the outbound ledger (never an earlier read from
+    //    before the turn began).
     if (!match && pt.by && pt.by !== 'you') {
-      const startMs = ownRec?.at ? Date.parse(ownRec.at) - 50 : (prevAtMs ? prevAtMs - 50 : 0);
+      const ownIdx = ownRec?.id ? outboundIndexById.get(ownRec.id) : undefined;
+      const startMs = ownRec?.at ? Date.parse(ownRec.at) : (prevAtMs ? prevAtMs - 50 : 0);
       const endMs = pt.at ? Date.parse(pt.at) + 50 : 0;
       if (startMs && endMs && endMs >= startMs) {
-        for (const rec of outboundRecords) {
+        for (let rIdx = 0; rIdx < outboundRecords.length; rIdx++) {
+          if (ownIdx !== undefined && rIdx >= ownIdx) break;
+          const rec = outboundRecords[rIdx];
           if (!rec || rec.agent !== pt.by || !String(rec.purpose || '').startsWith('mcp:')) continue;
           const recMs = Date.parse(rec.at || '');
           if (Number.isFinite(recMs) && recMs >= startMs && recMs <= endMs) {
