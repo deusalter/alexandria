@@ -39,7 +39,7 @@ export function makeFlow(scroller, o) {
   let lastUserAt = 0;
   let chunkTimer = 0, chunkMeasureBox = null, chunkMeasureGen = 0, lastTurnAt = 0;
   let pendingFaces = false, facesTimer = 0;
-  const CHUNK_THRESHOLD = o.chunkThreshold ?? 600, CHUNK_FIRST = 64, CHUNK_STEP = 84, CHUNK_HEAD_COMPOSE = 12;
+  const CHUNK_THRESHOLD = o.chunkThreshold ?? 600, CHUNK_FIRST = 84, CHUNK_STEP = 84, CHUNK_HEAD_COMPOSE = 12;
   const activeSteps = new Set();
   const stopSteps = (P) => {
     if (!P?._steps) return;
@@ -1213,7 +1213,7 @@ export function makeFlow(scroller, o) {
       P._chunksComplete = true;
       saveChunkCache(P);
       if (P._provisional) {
-        if (leafBed.busy || hasSelection(P)) {
+        if (leafBed.busy || hasSelection(P) || (performance.now() - lastTurnAt < 380)) {
           recomputeChunkTotals(P);
           o.onCount?.(P);
           return;
@@ -1713,11 +1713,13 @@ export function makeFlow(scroller, o) {
   function filled(P) {
     const c = P.page.classList, leafOf = (r) => Math.round((r.left - P.col.getBoundingClientRect().left + P.col.scrollLeft) / (geo.measure + geo.fold)); if (c.contains('close')) { c.remove('close'); compose(P); evenHead(P); }
     for (const el of P.col.querySelectorAll('.stanza.goes')) if (!el.dataset.carryLong) el.classList.remove('long', 'goes');
-    if (!P.page.isConnected || !P.col.getClientRects().length) return;   // not in sight: it is counted again when it is
     const first = (!P._chunked || P._domStart === 0) ? P.col.querySelector(':scope > .text-head ~ .blk:not(.blk-h, .plate)') : null;
+    const stanzas = [...P.col.querySelectorAll(':scope > .stanza:not(.long)')].filter((el) => el.childElementCount >= 6);
+    if (!first && !stanzas.length) return;
+    if (!P.page.isConnected || !P.col.getClientRects().length) return;   // not in sight: it is counted again when it is
     if (!geo.spread && first?._text && first.getClientRects().length && leafOf(first.getClientRects()[0]) === 1) { c.add('close'); compose(P); evenHead(P); if (leafOf(first.getClientRects()[0]) && !first.matches('.stanza')) { c.remove('close'); compose(P); evenHead(P); } }
-    for (const el of P.col.querySelectorAll(':scope > .stanza:not(.long)')) {
-      if (el.childElementCount < 6) continue; const up = [...(el.previousElementSibling?.getClientRects() || [])].at(-1), at = el.getClientRects()[0]; if (!up || !at || leafOf(at) === leafOf(up)) continue;
+    for (const el of stanzas) {
+      const up = [...(el.previousElementSibling?.getClientRects() || [])].at(-1), at = el.getClientRects()[0]; if (!up || !at || leafOf(at) === leafOf(up)) continue;
       if (P.col.getBoundingClientRect().top + geo.pageH - up.bottom > geo.pageH * (c.contains('verse') ? .4 : .22)) el.classList.add('long', 'goes');
     }
   }
@@ -1856,13 +1858,19 @@ export function makeFlow(scroller, o) {
   const near = (id, d) => order[order.indexOf(id) + d];
 
   // Scrolled: the chapter before and after stand ready, and the page under the reading line is the active one.
-  let retry = 0, besideFor = null;
-  const surround = () => {
+  let retry = 0, besideFor = null, besideUrgent = false;
+  const surround = (urgent = false) => {
+    if (urgent) besideUrgent = true;
     if (!active || type.turned || besideFor === active.id) return;
     const id = active.id;
     besideFor = id;
-    beside().catch(() => { clearTimeout(retry); if (!dead) retry = setTimeout(surround, 2500); }).finally(() => { if (besideFor === id) besideFor = null; });
+    beside().catch(() => { clearTimeout(retry); if (!dead) retry = setTimeout(surround, 2500); }).finally(() => { if (besideFor === id) { besideFor = null; besideUrgent = false; } });
   };   // a neighbour that cannot be brought is tried again
+  async function waitIdleForBeside(id) {
+    while (!dead && !suspended && !type.turned && active?.id === id && !besideUrgent && userBusy()) {
+      await new Promise((r) => setTimeout(r, 120));
+    }
+  }
   function pruneFar(id) {
     for (const [pid, P] of pages) if (P.page && Math.abs(order.indexOf(pid) - order.indexOf(id)) > 2) { const below = pages.get(near(pid, 1)); steady(() => P.page.remove()); pages.delete(pid); if (below?.page) settle(below); }
   }
@@ -1871,7 +1879,11 @@ export function makeFlow(scroller, o) {
     const id = active.id, next = near(id, 1), prev = near(id, -1);
     pruneFar(id);
     if (next) {
+      await waitIdleForBeside(id);
+      if (dead || suspended || type.turned || active?.id !== id) return;
       const P = await open(next); if (dead || suspended || type.turned || active?.id !== id) return;
+      await waitIdleForBeside(id);
+      if (dead || suspended || type.turned || active?.id !== id) return;
       if (!P.page.isConnected) {
         dress(P, { deferCompose: true });
         active.page.after(P.page);
@@ -1885,8 +1897,11 @@ export function makeFlow(scroller, o) {
     if (prev) {
       if (dead || suspended || type.turned || active?.id !== id) return;
       await yieldSlice();
+      await waitIdleForBeside(id);
       if (dead || suspended || type.turned || active?.id !== id) return;
       const P = await open(prev); if (dead || suspended || type.turned || active?.id !== id) return;
+      await waitIdleForBeside(id);
+      if (dead || suspended || type.turned || active?.id !== id) return;
       if (!P.page.isConnected) {
         dress(P, { deferCompose: true });
         let deferred = false;
@@ -1932,11 +1947,18 @@ export function makeFlow(scroller, o) {
   }
   const above = new ResizeObserver(() => { if (!dead && !suspended && !resized()) pin(); });
   async function composeChunkTail(P, activeId) {
+    const turnBusy = () => leafBed.busy || hasSelection(P) || (performance.now() - lastTurnAt < 380);
     for (let attempt = 0; attempt < 16; attempt++) {
       if (dead || suspended || !type.turned || !P?._chunked || !P._chunkHeadOnly || active?.id !== activeId || !P.page.isConnected || type.edge === 'ragged' || !lines.steps || rtl(P)) return;
       const g = geo, setting = g.letters + g.measure;
       const todo = proseOf(P).filter((el) => el._late);
       if (!todo.length) { P._chunkHeadOnly = false; return; }
+      while (turnBusy()) {
+        const d = await yieldWatching(P.col, () => new Promise((r) => setTimeout(r, 120)));
+        if (dead || suspended || !type.turned || active?.id !== activeId || g !== geo || !P.page.isConnected || !P._chunkHeadOnly) return;
+        if (d) break;
+      }
+      if (dead || suspended || !type.turned || active?.id !== activeId || g !== geo || !P.page.isConnected || !P._chunkHeadOnly) return;
       stopSteps(P);
       const gen = lines.steps(P.col, todo, g.letters + ',' + fontGen);
       P._steps = gen;
@@ -1944,8 +1966,8 @@ export function makeFlow(scroller, o) {
       let dirty = false, interrupted = false;
       try {
         while (true) {
-          if (leafBed.busy || hasSelection(P)) {
-            dirty = await yieldWatching(P.col, () => new Promise((r) => setTimeout(r, 80)));
+          if (turnBusy()) {
+            dirty = await yieldWatching(P.col, () => new Promise((r) => setTimeout(r, 120)));
             if (P._steps !== gen) { interrupted = true; break; }
             if (dirty || dead || suspended || !type.turned || active?.id !== activeId || g !== geo || !P.page.isConnected) break;
             continue;
@@ -1961,6 +1983,15 @@ export function makeFlow(scroller, o) {
       }
       if (dead || suspended || !type.turned || active?.id !== activeId || g !== geo || !P.page.isConnected || !P._chunkHeadOnly) return;
       if (dirty || interrupted) {
+        await new Promise((r) => setTimeout(r, 60));
+        continue;
+      }
+      while (turnBusy()) {
+        const d = await yieldWatching(P.col, () => new Promise((r) => setTimeout(r, 120)));
+        if (dead || suspended || !type.turned || active?.id !== activeId || g !== geo || !P.page.isConnected || !P._chunkHeadOnly) return;
+        if (d) { dirty = true; break; }
+      }
+      if (dirty) {
         await new Promise((r) => setTimeout(r, 60));
         continue;
       }
@@ -2433,11 +2464,15 @@ export function makeFlow(scroller, o) {
       const botGap = active.page.offsetTop + active.page.offsetHeight - (scroller.scrollTop + geo.H);
       const needPrev = topGap < geo.H * 1.5 && near(active.id, -1) && !pages.get(near(active.id, -1))?.page?.isConnected;
       const needNext = botGap < geo.H * 1.5 && near(active.id, 1) && !pages.get(near(active.id, 1))?.page?.isConnected;
-      if (needPrev || needNext) surround();
+      if (needPrev || needNext) surround(true);
     }
     tell(); active && active.onProgress?.(progress(active));
   };
+  const onUser = () => { lastUserAt = performance.now(); };
   scroller.addEventListener('scroll', onScroll, { passive: true });
+  scroller.addEventListener('pointermove', onUser, { passive: true });
+  scroller.addEventListener('pointerdown', onUser, { passive: true });
+  window.addEventListener('keydown', onUser, { passive: true });
   // Turned: what the keyboard reaches on another page, a footnote's mark for one, the browser brings into view by itself,
   // and the pages stand cut in two. The page it is on is opened instead.
   const onFocus = (e) => {
@@ -2535,7 +2570,7 @@ export function makeFlow(scroller, o) {
     if (suspended || dead) return;
     suspended = true;
     arrive(); endCarry(); cancelNeighbors(); clearTimeout(facesTimer); facesTimer = 0; cancelAnimationFrame(told); clearTimeout(retry);
-    ro.disconnect(); above.disconnect(); window.removeEventListener('resize', onWinResize); document.fonts.removeEventListener('loadingdone', faces);
+    ro.disconnect(); above.disconnect(); window.removeEventListener('resize', onWinResize); window.removeEventListener('keydown', onUser); scroller.removeEventListener('pointermove', onUser); scroller.removeEventListener('pointerdown', onUser); document.fonts.removeEventListener('loadingdone', faces);
     for (const P of pages.values()) releaseOrnaments(P);
     if (!o.beside) { document.documentElement.classList.remove('book-pages', 'book-edge'); }
   }
@@ -2544,7 +2579,7 @@ export function makeFlow(scroller, o) {
     suspended = false;
     syncRootClasses(geo);
     document.fonts.addEventListener('loadingdone', faces);
-    ro.observe(scroller); window.addEventListener('resize', onWinResize);
+    ro.observe(scroller); window.addEventListener('resize', onWinResize); window.addEventListener('keydown', onUser, { passive: true }); scroller.addEventListener('pointermove', onUser, { passive: true }); scroller.addEventListener('pointerdown', onUser, { passive: true });
     for (const P of pages.values()) if (P.page) above.observe(P.page);
     const k = scroller.clientWidth * 1e5 + scroller.clientHeight;
     return !geo || k !== size || geo.scale !== (o.scale?.() || 1);
@@ -2556,5 +2591,5 @@ export function makeFlow(scroller, o) {
   }
 
   return { go, turn, turnSelecting, arrive, ending, edge, place, stands, rejoin, settle, unfold, stay, setType, reflow, resized, reveal, add, drop, swap, replaceBlock, updateChapter, suspend, resume, poseLeaf: (u, d) => leafBed.pose(u, d), get leafStats() { return leafBed.stats; }, syncFolios: () => leafBed.sync(), progressOf: (P) => (P ? progress(P) : 0), scroller, get active() { return active; }, get sheetIndex() { return sheet; }, get leafBusy() { return leafBed.busy; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
-    destroy() { dead = true; suspended = true; cancelNeighbors(); clearTimeout(facesTimer); facesTimer = 0; clearTimeout(retry); if (!o.beside) { document.documentElement.classList.remove('book-pages', 'book-edge'); } leafBed.destroy(); endCarry(); clearTimeout(wheelTimer); ro.disconnect(); above.disconnect(); window.removeEventListener('resize', onWinResize); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); scroller.removeEventListener('focusin', onFocus); scroller.removeEventListener('wheel', onWheel); scroller.removeEventListener('scrollend', onScrollEnd); for (const ev of ['pointerdown', 'touchstart']) scroller.removeEventListener(ev, endCarry); window.removeEventListener('keydown', endCarry); cancelAnimationFrame(told); for (const P of pages.values()) releaseOrnaments(P); for (const c of scroller.querySelectorAll('canvas')) { c.width = 0; c.height = 0; } pages.clear(); } };
+    destroy() { dead = true; suspended = true; cancelNeighbors(); clearTimeout(facesTimer); facesTimer = 0; clearTimeout(retry); if (!o.beside) { document.documentElement.classList.remove('book-pages', 'book-edge'); } leafBed.destroy(); endCarry(); clearTimeout(wheelTimer); ro.disconnect(); above.disconnect(); window.removeEventListener('resize', onWinResize); window.removeEventListener('keydown', onUser); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); scroller.removeEventListener('pointermove', onUser); scroller.removeEventListener('pointerdown', onUser); scroller.removeEventListener('focusin', onFocus); scroller.removeEventListener('wheel', onWheel); scroller.removeEventListener('scrollend', onScrollEnd); for (const ev of ['pointerdown', 'touchstart']) scroller.removeEventListener(ev, endCarry); window.removeEventListener('keydown', endCarry); cancelAnimationFrame(told); for (const P of pages.values()) releaseOrnaments(P); for (const c of scroller.querySelectorAll('canvas')) { c.width = 0; c.height = 0; } pages.clear(); } };
 }
