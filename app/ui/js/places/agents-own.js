@@ -85,7 +85,7 @@ export function ownWindows(ask, rows, onFound) {
     for (const { id, at } of here) {
       let ctrl = attached.get(id);
       if (!ctrl) { ctrl = row(id, at); attached.set(id, ctrl); }
-      ctrl.take(got);
+      ctrl.take(got, live);
     }
   }
   const cached = readLastOwn();
@@ -95,7 +95,16 @@ export function ownWindows(ask, rows, onFound) {
     return standing().then(got => {
       if (mine !== seq || !ask.isConnected) return;
       apply(got, true);
-    }).catch(e => { if (mine === seq && ask.isConnected && !cached) ask.querySelector('.own-reads').textContent = e.message; });
+    }).catch(() => {
+      if (mine !== seq || !ask.isConnected) return;
+      if (attached.size) {
+        ask.querySelector('.own-reads span').textContent = 'Could not check';
+        for (const ctrl of attached.values()) ctrl.markUnchecked();
+      } else {
+        ask.hidden = false;
+        ask.querySelector('.own-reads span').textContent = 'Could not check';
+      }
+    });
   }
   load();
   return load;
@@ -107,30 +116,35 @@ function row(id, el) {
   const pick = choice(name + ' in its own window', WHERE, '', () => {});
   pick.addEventListener('click', e => { const b = e.target.closest('[role=radio]'); if (b) choose(b.dataset.id); });
   el.classList.add('own-agent'); el.querySelector('.own-row').append(said, pick); el.lastChild.append(under);
-  let now = null, asking = false, typed = '', wrong = '', notes = [], fresh = false, failed = null; // now: what the server says of this agent; fresh: it was told just now; failed: what its program did not take
+  let now = null, asking = false, typed = '', wrong = '', notes = [], fresh = false, failed = null, unchecked = false; // now: what the server says of this agent; fresh: it was told just now; failed: what its program did not take; unchecked: remembered state whose live check failed
   const folders = () => had.get(id) ?? now.projects;
-  const hear = got => {
+  const hear = (got, live = true) => {
     const found = got.agents.find(a => a.id === id);
     if (!found) return;
     now = found;
+    if (live) unchecked = false;
     if (now.connected && now.scope === 'projects') had.set(id, now.projects);
     if (now.busy && !going.has(id)) setTimeout(() => { if (el.isConnected) look(); }, 1000);
   };
-  const look = () => standing().then(got => { rememberOwn(got); if (!going.has(id)) { hear(got); draw(); } }).catch(() => {});
+  const look = () => standing().then(got => { rememberOwn(got); if (!going.has(id)) { hear(got, true); draw(); } }).catch(() => {});
   /** What is under way: begun here, or in another window or before the page was loaded. */
   const busy = () => going.get(id) || (now.busy ? { to: now.busy.to, folders: now.busy.projects } : null);
 
-  function take(got) {
-    const late = after.get(id); hear(got); going.get(id)?.done.then(result => { if (el.isConnected) settle(result); }); draw();
+  function take(got, live = true) {
+    const late = after.get(id); hear(got, live); going.get(id)?.done.then(result => { if (el.isConnected) settle(result); }); draw();
     if (late && !going.has(id)) settle({ ...late, fresh: false, got: { ...got, warnings: late.got?.warnings } });
+  }
+  function markUnchecked() {
+    unchecked = true;
+    draw();
   }
   function choose(to) {
     if (!now || busy()) return;
     typed = '';
     const stands = () => (now.connected ? now.scope : 'off');
-    if (to === 'off' && (now.connected || now.leftBehind)) { off(); return; }
+    if (to === 'off' && (unchecked || now.connected || now.leftBehind)) { off(); return; }
     // It stands there already, as far as this page knows: another window may have changed it since.
-    if (to === stands()) { if (asking) { asking = false; draw(); } look().then(() => { if (to !== stands()) choose(to); }); return; }
+    if (!unchecked && to === stands()) { if (asking) { asking = false; draw(); } look().then(() => { if (to !== stands()) choose(to); }); return; }
     if (to === 'projects' && asking) { under.querySelector('input')?.focus(); return; }
     if (to === 'all' || folders().length) connect(to, folders()); else ask();
   }
@@ -185,7 +199,7 @@ function row(id, el) {
     }
     const on = busy(), at = on ? on.to : now.connected ? now.scope : 'off', list = on ? on.folders : now.projects;
     markChoice(pick, at); pick.classList.toggle('is-busy', !!on); pick.querySelectorAll('button').forEach(b => { b.setAttribute('aria-disabled', String(!!on)); });
-    said.textContent = on ? (on.to === 'off' ? 'Switching off…' : 'Connecting…') : fresh && now.connected && !now.byHand ? 'From the next window you open' : ''; // one that is open already does not see it
+    said.textContent = on ? (on.to === 'off' ? 'Switching off…' : 'Connecting…') : unchecked ? 'Could not check' : fresh && now.connected && !now.byHand ? 'From the next window you open' : ''; // one that is open already does not see it
     const why = on ? '' : wrong || now.problem || '', can = !on, held = under.contains(document.activeElement);
     /** What you run yourself for this folder, or for all of them. */
     const yours = folder => (can && now.toAdd || []).filter(x => x.folder === folder).map(x => h('div', { class: 'own-hand' }, h('p', null, 'Run this once in a terminal'), command(x.command)));
@@ -213,5 +227,5 @@ function row(id, el) {
     pick.remove();
     under.remove();
   }
-  return { take, remove, typing: () => asking };
+  return { take, markUnchecked, remove, typing: () => asking };
 }

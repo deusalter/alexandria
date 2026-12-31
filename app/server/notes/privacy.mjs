@@ -10,9 +10,9 @@ import { filesOfRule } from '../memory/entry-rules.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 import { originalsOfNote } from '../sync/pages.mjs';
 import { readCopyRuleDocs, readRules, withRules } from '../sync/rules.mjs';
-import { applyLocalRulesPress } from '../sync/rules-journal.mjs';
+import { applyLocalRulesPress, stampAddedClosings } from '../sync/rules-journal.mjs';
 import { writeArchiveSettingsMark, settingsPending } from '../sync/archive-meta.mjs';
-import { isArchiveSeenShared, listNoteFolders, releaseArrivedFiles, releaseArrivedFolders } from '../sync/folder-arrival.mjs';
+import { heldExternalPaths, isArchiveSeenShared, listNoteFolders, releaseArrivedFiles, releaseArrivedFolders } from '../sync/folder-arrival.mjs';
 import { isSharedArchive } from '../sync/shared.mjs';
 import { byName, closedBy, isOfTwo, looseRef, onDisk, openedName, renameFirst, restOf, sameName, wholeRef } from './same-name.mjs';
 
@@ -390,24 +390,29 @@ export async function ensureSharedNotesClosedOnce(archiveDir) {
     }
 
     const access = agentAccess(doc);
+    const held = await heldExternalPaths(archiveDir, doc, access).catch(() => ({ folders: [], files: [] }));
+    const heldFolderKeys = new Set((held.folders || []).map(sameName));
+    const heldFileKeys = new Set((held.files || []).map(sameName));
     const added = todayIso();
     const open = new Map();
 
-    // Open every currently open top-level folder (including empty folders).
+    // Open every currently open top-level folder (including empty folders), skipping any held arrivals.
     const allFolders = await listNoteFolders(archiveDir);
     for (const folder of allFolders) {
       if (folder.includes('/')) continue;
+      if (heldFolderKeys.has(sameName(folder))) continue;
       const { allowed, matchedRule } = access(folder, { isFolder: true });
       if (!allowed || (matchedRule && matchedRule !== everything)) continue;
       const ref = folderRef(folder);
       open.set(openedName(ref), { ref, kind: 'note-folder', label: folder, added });
     }
 
-    // Open every currently open root-level note file.
+    // Open every currently open root-level note file, skipping any held arrivals.
     const rootDir = safeResolve(archiveDir, 'memory', 'notes');
     const rootEntries = await fs.readdir(rootDir, { withFileTypes: true }).catch(() => []);
     for (const e of rootEntries) {
       if (!e.isFile() || e.name.startsWith('.')) continue;
+      if (heldFileKeys.has(sameName(e.name))) continue;
       const { allowed, matchedRule } = access(e.name, { isFolder: false });
       if (!allowed || (matchedRule && matchedRule !== everything)) continue;
       const ref = noteRef(e.name);
@@ -419,14 +424,14 @@ export async function ensureSharedNotesClosedOnce(archiveDir) {
     const items = closed
       ? doc.items
       : [...doc.items, { ref: SCOPES[0], kind: 'scope', label: '', added }].sort(byRef);
-    const next = {
+    const next = stampAddedClosings(archiveDir, doc, {
       ...doc,
       version: 1,
       updated: new Date().toISOString(),
       sharedNotesClosedOnce: true,
       items,
       ...(allow.length ? { allow } : {}),
-    };
+    });
     if (!allow.length) delete next.allow;
     await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), next);
     await writeArchiveSettingsMark(archiveDir, next.items.length).catch(() => {});
@@ -504,13 +509,13 @@ export async function closeNotesToCome(archiveDir, rels) {
     }
     const byRef = (a, b) => a.ref.localeCompare(b.ref);
     const allow = [...doc.allow.filter((x) => x.ref !== everything), ...open.values()].sort(byRef);
-    const next = {
+    const next = stampAddedClosings(archiveDir, doc, {
       ...doc,
       version: 1,
       updated: new Date().toISOString(),
       items: closed ? doc.items : [...doc.items, { ref: SCOPES[0], kind: 'scope', label: '', added }].sort(byRef),
       ...(allow.length ? { allow } : {}),
-    };
+    });
     if (!allow.length) delete next.allow;
     await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), next);
     await writeArchiveSettingsMark(archiveDir, next.items.length).catch(() => {});
@@ -623,9 +628,10 @@ export async function setEntityAgentAccess(archiveDir, entries) {
 
 async function writeRules(archiveDir, doc, items, allow) {
   const byRef = (a, b) => a.ref.localeCompare(b.ref);
-  const next = { ...doc, version: 1, updated: new Date().toISOString(), items: [...items].sort(byRef), allow: [...allow].sort(byRef) };
-  if (JSON.stringify([next.items, next.allow]) === JSON.stringify([doc.items, doc.allow])) return;
-  if (!allow.length) delete next.allow;
+  const draft = { ...doc, version: 1, updated: new Date().toISOString(), items: [...items].sort(byRef), allow: [...allow].sort(byRef) };
+  if (JSON.stringify([draft.items, draft.allow]) === JSON.stringify([doc.items, doc.allow])) return;
+  if (!allow.length) delete draft.allow;
+  const next = stampAddedClosings(archiveDir, doc, draft);
   await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), next);
   await writeArchiveSettingsMark(archiveDir, next.items.length).catch(() => {});
   rulesChanged.emit('change', archiveDir);
@@ -793,7 +799,13 @@ export async function closeAsBefore(archiveDir, fromRel, toRel, isFolder, was) {
     movedRules({ items: [...known(was?.items), ...now.items].map((ref) => ({ ref })), allow: [] }, fromRel, toRel, isFolder).items.map((x) => x.ref).filter(about).forEach(close);
     if ((was?.closed || now.closed) && evaluateAgentAccess({ items, allow }, toRel, { isFolder }).allowed) close(isFolder ? folderRef(toRel) : noteRef(toRel));
     if (items.length === doc.items.length && allow.length === doc.allow.length) return;
-    const next = { ...doc, version: 1, updated: new Date().toISOString(), items: items.sort((a, b) => a.ref.localeCompare(b.ref)), allow };
+    const next = stampAddedClosings(archiveDir, doc, {
+      ...doc,
+      version: 1,
+      updated: new Date().toISOString(),
+      items: items.sort((a, b) => a.ref.localeCompare(b.ref)),
+      allow,
+    });
     if (!allow.length) delete next.allow;
     await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), next);
     await writeArchiveSettingsMark(archiveDir, next.items.length).catch(() => {});
@@ -865,9 +877,10 @@ async function rulesAfterAll(archiveDir, doc, moves, areDone = false) {
   return rules;
 }
 
-async function writeMoved(archiveDir, { items, allow, ...rest }) {
+async function writeMoved(archiveDir, beforeDoc, { items, allow, ...rest }) {
   const byRef = (a, b) => a.ref.localeCompare(b.ref);
-  const next = { ...rest, version: 1, updated: new Date().toISOString(), items: [...items].sort(byRef), ...(allow.length ? { allow: [...allow].sort(byRef) } : {}) };
+  const draft = { ...rest, version: 1, updated: new Date().toISOString(), items: [...items].sort(byRef), ...(allow.length ? { allow: [...allow].sort(byRef) } : {}) };
+  const next = stampAddedClosings(archiveDir, beforeDoc, draft);
   await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), next);
   await writeArchiveSettingsMark(archiveDir, next.items.length).catch(() => {});
   rulesChanged.emit('change', archiveDir);
@@ -889,20 +902,20 @@ export async function rulesAtBothNames(archiveDir, moves, writeDown) {
   const more = (await rulesAfterAll(archiveDir, before, moves)).items.filter((x) => !said.has(sameName(x.ref)));
   if (!more.length && !ends.length) return;
   await writeDown({ items: more.map((x) => x.ref), allow: ends });
-  await writeMoved(archiveDir, { ...before, items: [...doc.items, ...more] });
+  await writeMoved(archiveDir, doc, { ...before, items: [...doc.items, ...more] });
 }
 
 /** Nothing has its new name: what `rulesAtBothNames` added is taken away again, and what it took away is back. */
 export async function rulesBack(archiveDir, { items, allow }) {
   const doc = await readPrivacyDoc(archiveDir), said = new Set(doc.allow.map((x) => x.ref));
   const next = { ...doc, items: doc.items.filter((x) => !items.includes(x.ref)), allow: [...doc.allow, ...allow.filter((x) => !said.has(x.ref))] };
-  if (next.items.length !== doc.items.length || next.allow.length !== doc.allow.length) await writeMoved(archiveDir, next);
+  if (next.items.length !== doc.items.length || next.allow.length !== doc.allow.length) await writeMoved(archiveDir, doc, next);
 }
 
 /** All of `moves` have their new names, and the rules stand at those only. Done twice, it changes nothing more. */
 export async function rulesAlong(archiveDir, moves) {
   const doc = await readPrivacyDoc(archiveDir), after = await rulesAfterAll(archiveDir, doc, moves, true);
-  if (after !== doc) await writeMoved(archiveDir, after);
+  if (after !== doc) await writeMoved(archiveDir, doc, after);
 }
 
 /** Update explicit privacy rules when a note or folder is renamed/moved so exclusions stay attached to the moved content. */

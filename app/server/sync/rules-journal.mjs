@@ -221,14 +221,16 @@ function writeJournalSync(archiveDir, journal, nowMs = Date.now()) {
 }
 
 export function docStampsForKey(key, doc) {
-  if (!key || !isObject(doc)) return { closed: 0, open: 0 };
+  if (!key || !isObject(doc)) return { closed: 0, open: 0, unstampedClosed: false };
   let closed = 0;
   let open = 0;
+  let unstampedClosed = false;
   if (Array.isArray(doc.items)) {
     for (const x of doc.items) {
       if (x && typeof x.ref === 'string' && ruleKeyOf(x.ref) === key) {
         const s = parseStampMs(x.closedAt);
         if (s > closed) closed = s;
+        else if (s === 0) unstampedClosed = true;
       }
     }
   }
@@ -248,7 +250,7 @@ export function docStampsForKey(key, doc) {
       }
     }
   }
-  return { closed, open };
+  return { closed, open, unstampedClosed };
 }
 
 /**
@@ -442,11 +444,11 @@ export function retireJournalFromExternalDocs(journal, docsWithHashes) {
   if (externalDocs.length && Object.keys(base.entries).length) {
     for (const [key, rec] of Object.entries(base.entries)) {
       for (const { doc } of externalDocs) {
-        const { closed, open } = docStampsForKey(key, doc);
+        const { closed, open, unstampedClosed } = docStampsForKey(key, doc);
         const settled =
           rec.state === 'closed'
             ? (closed >= rec.stamp && closed > 0) || open > rec.stamp
-            : (open >= rec.stamp && open > 0) || (closed >= rec.stamp && closed > 0);
+            : (open >= rec.stamp && open > 0) || (closed >= rec.stamp && closed > 0) || unstampedClosed;
         if (settled) {
           delete base.entries[key];
           changed = true;
@@ -477,6 +479,75 @@ export function applyLocalRulesPress(
   });
   writeJournalSync(archiveDir, nextJournal, nowMs);
   return doc;
+}
+
+/**
+ * For any non-press write that adds or moves closings into `nextDoc.items` (e.g. renames in or
+ * outside the app, restore from trash, `ensureSharedNotesClosedOnce`, `closeNotesToCome`),
+ * stamp every newly added closing (or any closing colliding with an earlier `opened` mark or open
+ * journal entry) anew and clear `opened[name]` (and any obsolete local open journal entry for that
+ * name). Never adds new journal entries (those are only for explicit user presses).
+ */
+export function stampAddedClosings(archiveDir, beforeDoc, nextDoc, { nowMs = Date.now() } = {}) {
+  if (!isObject(nextDoc)) return nextDoc;
+  const beforeKeys = new Set(
+    (Array.isArray(beforeDoc?.items) ? beforeDoc.items : [])
+      .filter((x) => x && typeof x.ref === 'string')
+      .map((x) => ruleKeyOf(x.ref))
+      .filter(Boolean)
+  );
+  const journal = readJournalSync(archiveDir);
+  const now = Number.isFinite(nowMs) ? Math.trunc(nowMs) : Date.now();
+  const knownDocs = [beforeDoc, nextDoc].filter(isObject);
+  const items = Array.isArray(nextDoc.items) ? nextDoc.items.map((x) => ({ ...x })) : [];
+  const nextOpened = {};
+  if (isObject(nextDoc.opened)) {
+    for (const [k, v] of Object.entries(nextDoc.opened)) {
+      if (typeof v === 'string' && v) nextOpened[ruleKeyOf(k)] = v;
+    }
+  }
+
+  let maxStamp = parseStampMs(nextDoc.updated);
+  let journalDirty = false;
+  for (const item of items) {
+    const key = ruleKeyOf(item?.ref);
+    if (!key) continue;
+    const isNew = !beforeKeys.has(key);
+    const hasOpened = Object.prototype.hasOwnProperty.call(nextOpened, key);
+    const hasOpenJournal = Boolean(journal?.entries?.[key]?.state === 'open');
+    if (isNew || hasOpened || hasOpenJournal) {
+      const stamp = nextPressStamp(key, knownDocs, journal, now);
+      item.closedAt = formatStampIso(stamp);
+      if (stamp > maxStamp) maxStamp = stamp;
+      delete nextOpened[key];
+      if (hasOpenJournal) {
+        delete journal.entries[key];
+        journalDirty = true;
+      }
+    }
+  }
+
+  const sortedOpenedKeys = Object.keys(nextOpened).sort();
+  const outDoc = {
+    ...nextDoc,
+    items,
+    ...(maxStamp > 0 ? { updated: formatStampIso(maxStamp) } : {}),
+    ...(sortedOpenedKeys.length
+      ? { opened: Object.fromEntries(sortedOpenedKeys.map((k) => [k, nextOpened[k]])) }
+      : {}),
+  };
+  if (!sortedOpenedKeys.length) delete outDoc.opened;
+
+  if (journalDirty && journal) {
+    if (maxStamp > journal.highWater) journal.highWater = maxStamp;
+    const outHash = hashRulesText(`${JSON.stringify(outDoc, null, 2)}\n`);
+    if (!journal.ownHashes.includes(outHash)) {
+      journal.ownHashes = [...journal.ownHashes, outHash].slice(-OWN_HASHES_MAX);
+    }
+    writeJournalSync(archiveDir, journal, now);
+  }
+
+  return outDoc;
 }
 
 /**

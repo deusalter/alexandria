@@ -37,7 +37,7 @@ const filesOf = (x) => (Array.isArray(x.files) && x.files.length ? x.files : nul
 const textOf = (x) => JSON.stringify(x);
 
 /** One rule out of two about the same thing, the same whichever comes first. */
-function oneOf(a, b, files) {
+function oneOf(a, b, files, { isAllow = false } = {}) {
   if (textOf(a) === textOf(b)) return a;
   const sA = parseStampMs(a.closedAt);
   const sB = parseStampMs(b.closedAt);
@@ -47,14 +47,15 @@ function oneOf(a, b, files) {
   const { files: _, fromRename: _f, closedAt: _c, openedAt: _o, ...rest } = { ...second, ...first };
   const added = [a.added, b.added].filter((d) => typeof d === 'string' && d).sort()[0];
   let fromRename = null;
-  if (sA !== sB) {
+  if (!isAllow && sA > 0 && sB > 0 && sA !== sB) {
     const newer = sA > sB ? a : b;
     fromRename = typeof newer.fromRename === 'string' && newer.fromRename ? newer.fromRename : (newer.fromRename ? true : null);
   } else {
     const targets = [a.fromRename, b.fromRename].filter((v) => typeof v === 'string' && v).sort();
     fromRename = targets[0] || (a.fromRename || b.fromRename ? true : null);
   }
-  const maxClosed = Math.max(sA, sB);
+  // An unstamped closing (e.g. from an older version) stays unstamped so it wins over `opened` and journal.
+  const maxClosed = isAllow ? 0 : (sA === 0 || sB === 0 ? 0 : Math.max(sA, sB));
   const maxOpened = Math.max(oA, oB);
   return {
     ...rest,
@@ -134,7 +135,7 @@ export function mergeRulesSources(rawDocs, journal = null, { includeJournalOpen 
       bestOpenByKey.set(key, { stamp, allowEntry: allowEntry ? { ...allowEntry, openedAt: formatStampIso(stamp) } : null });
     } else if (stamp === prev.stamp && allowEntry) {
       const stamped = { ...allowEntry, openedAt: formatStampIso(stamp) };
-      prev.allowEntry = prev.allowEntry ? oneOf(prev.allowEntry, stamped) : stamped;
+      prev.allowEntry = prev.allowEntry ? oneOf(prev.allowEntry, stamped, null, { isAllow: true }) : stamped;
     }
   };
 
@@ -163,13 +164,15 @@ export function mergeRulesSources(rawDocs, journal = null, { includeJournalOpen 
     }
   }
 
-  // 3. Resolve each path: strictly higher open stamp beats closed; equal or higher closed stamp beats open.
+  // 3. Resolve each path: an unstamped closing (closedStamp === 0, e.g. from an older version)
+  //    always wins over `opened` and the journal; otherwise a strictly higher open stamp beats
+  //    closed, and equal or higher closed stamps win.
   for (const [k, item] of [...items.entries()]) {
     const rk = ruleKeyOf(item.ref);
     const openRec = bestOpenByKey.get(rk);
     if (!openRec) continue;
     const closedStamp = parseStampMs(item.closedAt);
-    if (openRec.stamp > closedStamp) {
+    if (closedStamp > 0 && openRec.stamp > closedStamp) {
       items.delete(k);
     } else {
       bestOpenByKey.delete(rk);
@@ -217,7 +220,7 @@ export function mergeRulesSources(rawDocs, journal = null, { includeJournalOpen 
               break;
             }
             const its = openMaps[j].get(ok);
-            if (its) merged = oneOf(merged, its);
+            if (its) merged = oneOf(merged, its, null, { isAllow: true });
           }
           if (allowedEverywhere) allow.set(ok, merged);
         } else {
@@ -230,7 +233,7 @@ export function mergeRulesSources(rawDocs, journal = null, { includeJournalOpen 
               inAll = false;
               break;
             }
-            merged = oneOf(merged, its, filesOf(merged)?.filter((f) => its.files.includes(f)).sort());
+            merged = oneOf(merged, its, filesOf(merged)?.filter((f) => its.files.includes(f)).sort(), { isAllow: true });
           }
           if (inAll) allow.set(x.ref, merged);
         }

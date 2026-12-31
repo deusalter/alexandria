@@ -20,6 +20,8 @@ import {
   readPrivacyDoc,
   setFolderAgentAccess,
 } from '../server/notes/privacy.mjs';
+import { moveNoteOrFolder } from '../server/notes/store.mjs';
+import { learnNoteRules } from '../server/notes/moved-outside.mjs';
 import { setExclusion } from '../server/memory/privacy.mjs';
 import { settingsPending } from '../server/sync/archive-meta.mjs';
 import { reconcileSyncArchive } from '../server/sync/engine.mjs';
@@ -812,6 +814,102 @@ try {
     assert.deepEqual(res.conflicts, []);
     const priv = (await fs.readdir(path.join(dir, 'privacy'))).filter((f) => f.startsWith('exclusions'));
     assert.ok(priv.includes('exclusions-DESKTOP-PC99999.json'), 'quiet window still protects copy when app data is unwritable');
+  });
+
+  await check('an unstamped closing from an older version wins over opened marks and the local journal', async () => {
+    const dirA = path.join(root, 'older-closer-a');
+    const dirD = path.join(root, 'older-closer-d');
+    const appDataD = path.join(root, 'app-data-d');
+    process.env.ALEXANDRIA_APP_DATA = appDataPc;
+    await ensureArchiveLayout(dirA);
+    await atomicWriteFile(path.join(dirA, 'memory', 'notes', 'F', 'f.md'), '# F\n', 'utf8');
+    await fs.cp(dirA, dirD, { recursive: true });
+
+    // A (head) closes F, then opens F -> both `opened` and A's journal hold F as open.
+    await setFolderAgentAccess(dirA, 'F', false);
+    await setFolderAgentAccess(dirA, 'F', true);
+    assert.equal(await isFolderAllowedForAgents(dirA, 'F'), true, 'F open on A');
+    const aAfterOpen = JSON.parse(await fs.readFile(path.join(dirA, 'privacy', 'exclusions.json'), 'utf8'));
+    assert.ok(aAfterOpen.opened?.['note-folder:f'], 'A wrote opened stamp for F');
+
+    // (a) Older computer C gets A's file, closes F without writing `closedAt`, carrying `opened` along.
+    const olderWithOpened = {
+      ...aAfterOpen,
+      updated: new Date(Date.now() + 1000).toISOString(),
+      items: [{ ref: 'note-folder:F', kind: 'note-folder', label: 'F', added: '2026-12-30' }],
+    };
+    delete olderWithOpened.allow;
+    await atomicWriteJson(path.join(dirA, 'privacy', 'exclusions.json'), olderWithOpened);
+    await reconcileSyncArchive(dirA, { autoMerge: true, cleanCache: false, force: true });
+    assert.equal(await isFolderAllowedForAgents(dirA, 'F'), false, 'unstamped closing wins on A (with carried opened)');
+    assert.equal(await isNoteAllowedForAgents(dirA, 'F/f.md'), false);
+    const settledA = JSON.parse(await fs.readFile(path.join(dirA, 'privacy', 'exclusions.json'), 'utf8'));
+    assert.ok(!settledA.opened?.['note-folder:f'], 'stale opened mark cleared when unstamped closing wins');
+
+    // (b) Third head computer D (never pressed anything) receives C's file directly.
+    process.env.ALEXANDRIA_APP_DATA = appDataD;
+    await atomicWriteJson(path.join(dirD, 'privacy', 'exclusions.json'), olderWithOpened);
+    await reconcileSyncArchive(dirD, { autoMerge: true, cleanCache: false, force: true });
+    assert.equal(await isFolderAllowedForAgents(dirD, 'F'), false, 'unstamped closing wins on third head computer D');
+
+    // (c) Older computer C drops `opened` (leaving only A's journal with open) -> still closes on A.
+    process.env.ALEXANDRIA_APP_DATA = appDataPc;
+    await setFolderAgentAccess(dirA, 'F', true);
+    assert.equal(await isFolderAllowedForAgents(dirA, 'F'), true);
+    const olderNoOpened = {
+      version: 1,
+      updated: new Date(Date.now() + 2000).toISOString(),
+      items: [{ ref: 'note-folder:F', kind: 'note-folder', label: 'F', added: '2026-12-30' }],
+    };
+    await atomicWriteJson(path.join(dirA, 'privacy', 'exclusions.json'), olderNoOpened);
+    await reconcileSyncArchive(dirA, { autoMerge: true, cleanCache: false, force: true });
+    assert.equal(await isFolderAllowedForAgents(dirA, 'F'), false, 'unstamped closing beats A journal when opened absent');
+
+    // (d) Older computer C's unstamped closing arrives as a conflict copy beside A's open file -> closes on A.
+    await setFolderAgentAccess(dirA, 'F', true);
+    assert.equal(await isFolderAllowedForAgents(dirA, 'F'), true);
+    await atomicWriteJson(path.join(dirA, 'privacy', 'exclusions (1).json'), olderNoOpened);
+    await reconcileSyncArchive(dirA, { autoMerge: true, cleanCache: false, force: true });
+    assert.equal(await isFolderAllowedForAgents(dirA, 'F'), false, 'unstamped conflict copy wins over A open file and journal');
+  });
+
+  await check('renaming a closed folder to a name opened earlier keeps the renamed folder closed (in-app and external)', async () => {
+    const dir = path.join(root, 'rename-four-steps');
+    process.env.ALEXANDRIA_APP_DATA = appDataPc;
+    await ensureArchiveLayout(dir);
+    await atomicWriteFile(path.join(dir, 'memory', 'notes', 'Secret', 's.md'), '# Secret\n\nDistinctive words for the closed folder.\n', 'utf8');
+    await atomicWriteFile(path.join(dir, 'memory', 'notes', 'Plans', 'p.md'), '# Plans\n\nOpen plans text.\n', 'utf8');
+
+    // Four steps in the app (one computer, no sync):
+    // 1. Close Secret. 2. Open Plans. 3. Rename Plans -> Old plans. 4. Rename Secret -> Plans.
+    await setFolderAgentAccess(dir, 'Secret', false);
+    await setFolderAgentAccess(dir, 'Plans', true);
+    await moveNoteOrFolder(dir, 'Plans', 'Old plans');
+    await moveNoteOrFolder(dir, 'Secret', 'Plans');
+
+    assert.equal(await isFolderAllowedForAgents(dir, 'Plans'), false, 'renamed folder stays closed at formerly opened name');
+    assert.equal(await isNoteAllowedForAgents(dir, 'Plans/s.md'), false, 'notes inside renamed folder stay closed');
+    assert.equal(await isFolderAllowedForAgents(dir, 'Old plans'), true, 'Old plans remains open');
+    const afterDoc = JSON.parse(await fs.readFile(path.join(dir, 'privacy', 'exclusions.json'), 'utf8'));
+    assert.ok(!afterDoc.opened?.['note-folder:plans'], 'opened mark for Plans cleared on rename');
+
+    await reconcileSyncArchive(dir, { autoMerge: true, cleanCache: false, force: true });
+    assert.equal(await isFolderAllowedForAgents(dir, 'Plans'), false, 'stays closed after sync pass');
+    assert.equal(await isNoteAllowedForAgents(dir, 'Plans/s.md'), false);
+
+    // Same four steps when the rename happens outside the app (`learnNoteRules`).
+    await atomicWriteFile(path.join(dir, 'memory', 'notes', 'BoxTwo', 'b.md'), '# BoxTwo\n\nDistinctive external rename content alpha.\n', 'utf8');
+    await atomicWriteFile(path.join(dir, 'memory', 'notes', 'OpenTwo', 'o.md'), '# OpenTwo\n\nOther open folder text.\n', 'utf8');
+    await setFolderAgentAccess(dir, 'BoxTwo', false);
+    await setFolderAgentAccess(dir, 'OpenTwo', true);
+    await learnNoteRules(dir);
+    await fs.rename(path.join(dir, 'memory', 'notes', 'OpenTwo'), path.join(dir, 'memory', 'notes', 'OldTwo'));
+    await fs.rename(path.join(dir, 'memory', 'notes', 'BoxTwo'), path.join(dir, 'memory', 'notes', 'OpenTwo'));
+    await learnNoteRules(dir);
+
+    assert.equal(await isFolderAllowedForAgents(dir, 'OpenTwo'), false, 'externally renamed folder stays closed at formerly opened name');
+    assert.equal(await isNoteAllowedForAgents(dir, 'OpenTwo/b.md'), false);
+    closeNoteIndex(dir);
   });
 } finally {
   if (prevAppData === undefined) delete process.env.ALEXANDRIA_APP_DATA;
