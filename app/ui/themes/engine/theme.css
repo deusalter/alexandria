@@ -951,7 +951,7 @@ html[data-nav="left"][data-theme=engine] #head {
   background-color: var(--ground);
   border-right: 1px solid var(--ink);
   box-shadow: inset -3px 0 0 var(--ground), inset -4px 0 0 var(--rule);
-  padding-right: calc(8 * var(--u));
+  padding-right: calc(12 * var(--u));
 }
 html[data-nav="left"][data-theme=engine] #places { border-bottom-color: transparent; }
 html[data-nav="left"][data-theme=engine] #tools { border-top-color: transparent; }
