@@ -73,7 +73,25 @@ export function fetchScreen(name) {
   return fetching.get(name);
 }
 
-const quiet = () => new Promise(done => (window.requestIdleCallback || (f => setTimeout(f, 200)))(() => done(), { timeout: 2000 }));
+let lastAct = -Infinity;
+if (typeof window !== 'undefined') {
+  const bump = () => { lastAct = performance.now(); };
+  for (const ev of ['keydown', 'pointerdown', 'wheel', 'scroll', 'hashchange']) {
+    window.addEventListener(ev, bump, { capture: true, passive: true });
+  }
+}
+const IDLE_GAP = 800;
+const quiet = () => new Promise(done => {
+  const go = () => {
+    const left = IDLE_GAP - (performance.now() - lastAct);
+    if (left > 0) { setTimeout(go, Math.ceil(left) + 16); return; }
+    (window.requestIdleCallback || (f => setTimeout(f, 200)))(() => {
+      if (performance.now() - lastAct < IDLE_GAP) setTimeout(go, IDLE_GAP);
+      else done();
+    }, { timeout: 2000 });
+  };
+  go();
+});
 
 /** Once the first screen is up and the app is quiet, brings the rest, a little at a time. */
 export async function fetchRest() {

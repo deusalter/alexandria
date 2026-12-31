@@ -1067,6 +1067,12 @@ async function arrangeAs(run, { res, archiveDir, payload, agent, opts }) {
   const { cleanState, excludedRefs } = sanitizeStateForPrivacy(page.state, exclusions, archiveMap);
   excludedRefs.push(...page.excluded);
 
+  const leftOutWorkId = await resolveArrangeLeftOutWorkId(resolvedArchiveDir, {
+    place,
+    payload,
+    state: cleanState || state,
+  });
+
   let promptState = cleanState;
   const clientAdvertisesArchiveVerbs = Array.isArray(cleanState?.supportedVerbs)
     && cleanState.supportedVerbs.some((v) => ARCHIVE_REF_VERBS.has(v));
@@ -1075,7 +1081,7 @@ async function arrangeAs(run, { res, archiveDir, payload, agent, opts }) {
     (isGraphPlace && Boolean(cleanState?.lastOpen))
   );
   if (needsContext) {
-    const archiveContext = await buildArchivePromptContext(resolvedArchiveDir, { place, state: cleanState });
+    const archiveContext = await buildArchivePromptContext(resolvedArchiveDir, { place, state: cleanState, leftOutWorkId });
     if (archiveContext) {
       promptState = { ...(cleanState || {}), archiveContext };
     }
@@ -1084,11 +1090,6 @@ async function arrangeAs(run, { res, archiveDir, payload, agent, opts }) {
   const morning = place === 'morning' && cleanState?.supportedVerbs?.includes('morning.compose') ? await morningBrief(resolvedArchiveDir, { standing: morningPage }) : null;
 
   const useMcpForArrange = opts?.useMcp !== undefined ? Boolean(opts.useMcp) : !injectedRunner;
-  const leftOutWorkId = await resolveArrangeLeftOutWorkId(resolvedArchiveDir, {
-    place,
-    payload,
-    state: cleanState || state,
-  });
 
   const firstPrompt = buildArrangePrompt({
     agent,

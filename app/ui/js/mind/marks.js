@@ -1,5 +1,6 @@
 /* Finding what you marked in your books: by the words of the book, by your note beside them, by both together, and by the book. */
 import { A } from '../archive.js';
+import { chapterNameAt } from '../found-headings.js';
 import { fold, holds, marked, seek, termsOf } from '../match.js';
 
 export const counted = new Intl.Collator('en', { numeric: true }); // a-1000 comes after a-999
@@ -26,7 +27,8 @@ export function finder(typed) {
     const names = book(a.workId);
     if (holds(names, terms)) return true;
     const rest = terms.filter(t => seek(text, t) < 0);
-    return rest.length < terms.length && holds(names + ' \n ' + fold(A.get(a.textId)?.title), rest);
+    const chName = chapterNameAt(A.get(a.workId), { textId: a.textId, block: a.target || a.block }, A.get(a.textId));
+    return rest.length < terms.length && holds(names + ' \n ' + fold(chName), rest);
   };
 }
 /** The books among these marks, the one you marked last first: [{ id, name, count }]. */
