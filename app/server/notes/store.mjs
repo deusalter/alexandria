@@ -1494,7 +1494,7 @@ export async function saveNote(
   archiveDir,
   relPath,
   content,
-  { expectedRev = null, expectedMtimeMs = null, priorContent = null, allowEncodingConversion = false, startClosed = false, undoTemplateClosed = false } = {}
+  { expectedRev = null, expectedMtimeMs = null, priorContent = null, allowEncodingConversion = false, startClosed = false } = {}
 ) {
   const requestedPath = validateRelPath(relPath);
   if (typeof content !== 'string') {
@@ -1573,15 +1573,8 @@ export async function saveNote(
       if (!now.equals(existingBuf)) throw makeConflict(now, Math.round(fs.lstatSync(absPath, { throwIfNoEntry: false })?.mtimeMs || prevDiskMs));
     };
 
-    // Write the closing rule before the new words appear on disk, or take back a rule set only by an undone template.
-    let templateClosed = false;
-    if (startClosed) {
-      const wasAllowed = evaluateAgentAccess(await readPrivacyDoc(archiveDir), normPath, { isFolder: false }).allowed;
-      await closeAsBefore(archiveDir, normPath, normPath, false, { closed: true });
-      if (wasAllowed) templateClosed = true;
-    } else if (undoTemplateClosed && !content.trim()) {
-      await setEntityAgentAccess(archiveDir, [{ ref: noteRef(normPath), kind: 'linked-note', label: normPath, allowAgents: true }]);
-    }
+    // Write the closing rule before the new words appear on disk.
+    if (startClosed) await closeAsBefore(archiveDir, normPath, normPath, false, { closed: true });
     // Write the person's words verbatim, atomically.
     await wroteHere(archiveDir, normPath, content).catch(() => {});
     const write = () => atomicWriteFile(absPath, content, 'utf8', { lastLook });
@@ -1606,8 +1599,7 @@ export async function saveNote(
 
     await indexSingleFile(archiveDir, normPath, { reResolveAll: false });
     safeNotifyDataIndex(archiveDir, [normPath]);
-    const savedNote = await getNote(archiveDir, normPath, { alreadyQueued: true, written: { content, mtimeMs: writtenMs } });
-    return templateClosed ? { ...savedNote, templateClosed: true } : savedNote;
+    return getNote(archiveDir, normPath, { alreadyQueued: true, written: { content, mtimeMs: writtenMs } });
   });
 }
 

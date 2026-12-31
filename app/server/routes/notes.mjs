@@ -258,7 +258,6 @@ export const routes = [
           priorContent: typeof body.priorContent === 'string' ? body.priorContent : null,
           allowEncodingConversion: Boolean(body.allowEncodingConversion),
           startClosed: Boolean(body.startClosed),
-          undoTemplateClosed: Boolean(body.undoTemplateClosed),
         });
         await followRules(archiveDir, note.path, null, rev, note.rev).catch(() => {});
         if (typeof body.moveTo === 'string' && body.moveTo.trim() && body.moveTo.trim() !== note.path) {

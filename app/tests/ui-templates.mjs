@@ -4,6 +4,7 @@ import { notesAt } from './helpers/daybook.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { closeArchiveIndex } from '../server/archive.mjs';
+import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { createMcpDispatcher } from '../server/mcp/server.mjs';
 import { clearSettingsPendingCache, localSettingsStatePath } from '../server/sync/archive-meta.mjs';
 import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, pressShortcut, startRealServer, waitForCondition } from './ui-harness.mjs';
@@ -609,16 +610,26 @@ try {
     await page.locator('.db-day.today button.db-then').waitFor({ state: 'attached' });
   });
 
-  await runner.check('what a template is written into follows its source for agents, books refuse closed templates, and Ctrl+Z takes the rule back', async () => {
+  await runner.check('what a template is written into stays closed to agents through undo, redo, clearing, rewriting, and chapter reorder', async () => {
     const mcp = createMcpDispatcher({ archiveDir: srv.archiveDir, agent: 'claude' });
     const askAgent = async (tool, args) => {
       const r = await mcp.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool, arguments: args } });
       return (r?.result?.content || []).map(c => c.text || '').join('\n');
     };
+    const assertHidden = async (needle, ref, label) => {
+      const found = await askAgent('search_archive', { query: needle });
+      must(!found.includes(needle), `${label}: search_archive returned closed text (${needle})`);
+      if (ref) {
+        const readOut = await askAgent('read_passage', { ref });
+        must(!readOut.includes(needle), `${label}: read_passage returned closed text (${ref})`);
+      }
+    };
 
     // 1. Closed source note: "Use as a template" disables Books with a short line; Notes/Days/Chapters work.
     fs.writeFileSync(path.join(notes, 'ClosedSource.md'), 'Amber harbour lantern.\n');
-    fs.writeFileSync(path.join(notes, 'EmptyExisting.md'), '');
+    fs.writeFileSync(path.join(notes, 'NoteUndoRedo.md'), '');
+    fs.writeFileSync(path.join(notes, 'NoteClearUndo.md'), '');
+    fs.writeFileSync(path.join(notes, 'NoteRewrite.md'), '');
     await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
     await fetch(`${srv.baseUrl}/api/privacy/exclusions`, {
       method: 'POST',
@@ -636,9 +647,9 @@ try {
     await page.keyboard.press('Escape');
 
     for (const [kind, tName, body] of [
-      ['note', 'ClosedNoteTpl', 'Quartz seawall marker.\n{{cursor}}'],
-      ['day', 'ClosedDayTpl', 'Basalt beacon diary.\n{{cursor}}'],
-      ['chapter', 'ClosedChapterTpl', 'Alder jetty passage.\n{{cursor}}'],
+      ['note', 'ClosedNoteTpl', 'Quartz seawall marker. {{cursor}}'],
+      ['day', 'ClosedDayTpl', 'Basalt beacon diary. {{cursor}}'],
+      ['chapter', 'ClosedChapterTpl', 'Alder jetty passage. {{cursor}}'],
     ]) {
       const res = await fetch(`${srv.baseUrl}/api/templates`, {
         method: 'POST',
@@ -648,35 +659,110 @@ try {
       must(res.ok, `creating ${kind} template failed: ${res.status}`);
     }
 
-    // 2. Existing empty note: template closes it for agents; Ctrl+Z back to empty takes the rule back.
-    await at('/n/EmptyExisting.md');
+    // 2a. Note: press -> undo -> redo (stays closed)
+    await at('/n/NoteUndoRedo.md');
     await name('ClosedNoteTpl').click();
-    await until(() => read(notes, 'EmptyExisting.md').includes('Quartz seawall marker.'), 'existing empty note was not saved');
-    must(!(await askAgent('search_archive', { query: 'Quartz seawall marker' })).includes('Quartz seawall'), 'agents found words from closed note template');
-    must(!(await askAgent('read_passage', { ref: 'note:EmptyExisting.md' })).includes('Quartz seawall'), 'read_passage returned closed note template words');
-
-    // Ctrl+Z takes back the template -> note becomes empty -> template-set rule is removed.
+    await until(() => read(notes, 'NoteUndoRedo.md').includes('Quartz seawall marker.'), 'note template not saved');
+    await assertHidden('Quartz seawall marker', 'note:NoteUndoRedo.md', 'note after template');
     await page.keyboard.press('Control+z');
-    await until(() => read(notes, 'EmptyExisting.md').trim() === '', 'Ctrl+Z did not empty the note');
-    await until(async () => {
-      const r = await fetch(`${srv.baseUrl}/api/privacy/exclusions`, { headers: srv.headers });
-      const d = await r.json();
-      return !d.items.some(x => x.ref === 'note:EmptyExisting.md');
-    }, 'Ctrl+Z did not take back the template-set note rule');
-    await page.locator('.sheet-end').click();
-    await page.keyboard.type('Open harbour morning.');
-    await page.keyboard.press('Escape');
-    await until(() => read(notes, 'EmptyExisting.md').includes('Open harbour morning.'), 'open text after undo not saved');
-    await until(async () => (await askAgent('search_archive', { query: 'Open harbour morning' })).includes('Open harbour morning'), 'agents could not find open words after taking template back');
+    await until(() => read(notes, 'NoteUndoRedo.md').trim() === '', 'note undo did not empty');
+    await page.keyboard.press('Control+y');
+    await until(() => read(notes, 'NoteUndoRedo.md').includes('Quartz seawall marker.'), 'note redo did not restore template');
+    await assertHidden('Quartz seawall marker', 'note:NoteUndoRedo.md', 'note after undo+redo');
 
-    // 3. Daybook today receives a closed day template -> agents cannot find its words.
-    for (const f of list(days)) fs.rmSync(path.join(days, f));
-    await at('/daybook');
+    // 2b. Note: press -> type -> select all & delete -> undo (stays closed)
+    await at('/n/NoteClearUndo.md');
+    await name('ClosedNoteTpl').click();
+    await page.locator('.ns-body .md-edit').waitFor();
+    await page.keyboard.type('Copper foghorn bell.');
+    await page.keyboard.press('Escape');
+    await until(() => read(notes, 'NoteClearUndo.md').includes('Copper foghorn bell.'), 'note typed text not saved');
+    await page.locator('.ns-body .md-block').first().click();
+    await page.locator('.ns-body .md-edit').waitFor();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Escape');
+    await until(() => read(notes, 'NoteClearUndo.md').trim() === '', 'note delete all not saved');
+    await page.keyboard.press('Control+z');
+    await until(() => read(notes, 'NoteClearUndo.md').includes('Copper foghorn bell.'), 'note undo after delete all did not restore');
+    await assertHidden('Copper foghorn bell', 'note:NoteClearUndo.md', 'note after delete+undo');
+
+    // 2c. Note: press -> delete all -> write anew (stays closed)
+    await at('/n/NoteRewrite.md');
+    await name('ClosedNoteTpl').click();
+    await page.locator('.ns-body .md-edit').waitFor();
+    await until(() => read(notes, 'NoteRewrite.md').includes('Quartz seawall marker.'), 'note rewrite template not saved');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Escape');
+    await until(() => read(notes, 'NoteRewrite.md').trim() === '', 'note clear not saved');
+    await page.locator('.sheet-end').click();
+    await page.keyboard.type('Saffron mooring buoy.');
+    await page.keyboard.press('Escape');
+    await until(() => read(notes, 'NoteRewrite.md').includes('Saffron mooring buoy.'), 'note rewritten text not saved');
+    await assertHidden('Saffron mooring buoy', 'note:NoteRewrite.md', 'note after clear+rewrite');
+
+    // 3a. Day: press -> undo -> redo (stays closed)
+    const clearDays = () => { for (const f of list(days)) fs.rmSync(path.join(days, f)); };
+    const dayRef = () => {
+      const f = list(days).find(x => x.endsWith('.md'));
+      return f ? 'h-' + f.replace(/\.md$/, '') : null;
+    };
+    const clearTodayRule = async () => {
+      const ref = dayRef();
+      if (ref) await fetch(`${srv.baseUrl}/api/privacy/exclusions?ref=${encodeURIComponent(ref)}`, { method: 'DELETE', headers: srv.headers });
+    };
+    const freshDaybook = async () => {
+      clearDays();
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/daybook`).then(() => page.reload());
+      await page.locator('.db-write').waitFor();
+    };
+
+    await freshDaybook();
     await name('ClosedDayTpl').click();
     await page.locator('.today .md-edit').waitFor();
-    await page.keyboard.type(' Added today.');
-    await until(() => list(days).some(f => read(days, f).includes('Added today.')), 'day from closed template was not saved');
-    must(!(await askAgent('search_archive', { query: 'Basalt beacon diary' })).includes('Basalt beacon'), 'agents found words from closed day template');
+    await until(() => list(days).some(f => read(days, f).includes('Basalt beacon diary.')), 'day template not saved');
+    await assertHidden('Basalt beacon diary', dayRef(), 'day after template');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Control+z');
+    await until(() => list(days).every(f => read(days, f).trim() === ''), 'day undo did not empty');
+    await page.keyboard.press('Control+y');
+    await until(() => list(days).some(f => read(days, f).includes('Basalt beacon diary.')), 'day redo did not restore');
+    await assertHidden('Basalt beacon diary', dayRef(), 'day after undo+redo');
+
+    // 3b. Day: press -> type -> delete all -> undo (stays closed)
+    await clearTodayRule();
+    await freshDaybook();
+    await name('ClosedDayTpl').click();
+    await page.locator('.today .md-edit').waitFor();
+    await page.keyboard.type('Granite harbour wall.');
+    await page.keyboard.press('Escape');
+    await until(() => list(days).some(f => read(days, f).includes('Granite harbour wall.')), 'day typed text not saved');
+    await page.locator('.today .md-block').first().click();
+    await page.locator('.today .md-edit').waitFor();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Escape');
+    await until(() => list(days).every(f => read(days, f).trim() === ''), 'day delete all not saved');
+    await page.keyboard.press('Control+z');
+    await until(() => list(days).some(f => read(days, f).includes('Granite harbour wall.')), 'day undo after delete all did not restore');
+    await assertHidden('Granite harbour wall', dayRef(), 'day after delete+undo');
+
+    // 3c. Day: press -> delete all -> write anew (stays closed)
+    await clearTodayRule();
+    await freshDaybook();
+    await name('ClosedDayTpl').click();
+    await page.locator('.today .md-edit').waitFor();
+    await until(() => list(days).some(f => read(days, f).includes('Basalt beacon diary.')), 'day rewrite template not saved');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Escape');
+    await until(() => list(days).every(f => read(days, f).trim() === ''), 'day clear not saved');
+    await page.locator('.today .sheet-end').click();
+    await page.keyboard.type('Juniper drydock ledger.');
+    await page.keyboard.press('Escape');
+    await until(() => list(days).some(f => read(days, f).includes('Juniper drydock ledger.')), 'day rewritten text not saved');
+    await assertHidden('Juniper drydock ledger', dayRef(), 'day after clear+rewrite');
 
     // 4. Book page ("Your note"): a closed book template is refused and never closes the book.
     fs.mkdirSync(path.join(tpl, 'book'), { recursive: true });
@@ -701,13 +787,15 @@ try {
     must((await bookBox.inputValue()).trim() === '', 'closed book template should not write into book note');
     must((await askAgent('search_archive', { query: 'Silver breakwater soundings' })).includes('Silver breakwater'), 'book must stay open to agents');
 
-    // 5. Studio empty chapter 2 receives a closed chapter template -> agents cannot search or read ms-quiet-draft/02;
-    //    then Ctrl+Z empties chapter 2 -> rule is taken back.
+    // 5. Studio chapters: press -> undo -> redo; press -> type -> delete all -> undo;
+    //    press -> delete all -> write anew; and chapter moved to another place in the order afterwards.
     const msId = 'ms-quiet-draft';
     const msDir = path.join(srv.archiveDir, 'manuscripts', msId);
     fs.mkdirSync(msDir, { recursive: true });
     fs.writeFileSync(path.join(msDir, '01-first.md'), 'Opening daylight chapter words.');
     fs.writeFileSync(path.join(msDir, '02-blank.md'), '');
+    fs.writeFileSync(path.join(msDir, '03-blank.md'), '');
+    fs.writeFileSync(path.join(msDir, '04-blank.md'), '');
     fs.writeFileSync(path.join(msDir, 'manuscript.json'), JSON.stringify({
       id: msId,
       title: 'Quiet Draft',
@@ -715,25 +803,78 @@ try {
       parts: [],
       chapters: [
         { id: `${msId}/01`, n: 1, title: 'First', file: '01-first.md' },
-        { id: `${msId}/02`, n: 2, title: 'Blank', file: '02-blank.md' },
+        { id: `${msId}/02`, n: 2, title: 'Second', file: '02-blank.md' },
+        { id: `${msId}/03`, n: 3, title: 'Third', file: '03-blank.md' },
+        { id: `${msId}/04`, n: 4, title: 'Fourth', file: '04-blank.md' },
       ],
     }));
-    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#studio/${msId}/02`).then(() => page.reload());
-    const chTplBtn = page.locator('.tp-names button', { hasText: 'ClosedChapterTpl' }).first();
-    await chTplBtn.waitFor({ state: 'visible', timeout: 10000 });
-    await chTplBtn.click();
-    await until(() => read(msDir, '02-blank.md').includes('Alder jetty passage.'), 'chapter template was not saved to disk');
-    must(!(await askAgent('search_archive', { query: 'Alder jetty passage' })).includes('Alder jetty'), 'agents found closed chapter template words via search_archive');
-    must(!(await askAgent('read_passage', { ref: `${msId}/02` })).includes('Alder jetty'), 'agents read closed chapter 2 via read_passage');
 
-    // Ctrl+Z takes back the chapter template -> chapter 2 is empty again -> rule is removed.
+    const selectChapterBody = async (chN) => {
+      await page.evaluate((n) => {
+        const view = window.AX?.state?.page?.view;
+        const doc = view.state.doc.toString();
+        const re = new RegExp(`^##\\s+${n}\\.\\s+[^\\n]*\\n+`, 'm');
+        const m = re.exec(doc);
+        if (!m) throw new Error('chapter heading not found for ' + n);
+        const from = m.index + m[0].length;
+        const rest = doc.slice(from);
+        const nextH = rest.search(/\n##\s+\d+\.\s+/);
+        const to = nextH >= 0 ? from + nextH : doc.length;
+        view.dispatch({ selection: { anchor: from, head: to } });
+        view.focus();
+      }, chN);
+    };
+
+    // 5a. Chapter 2: press -> undo -> redo (stays closed)
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#studio/${msId}/02`).then(() => page.reload());
+    const chTplBtn = () => page.locator('.tp-names button', { hasText: 'ClosedChapterTpl' }).first();
+    await chTplBtn().waitFor({ state: 'visible', timeout: 10000 });
+    await chTplBtn().click();
+    await until(() => read(msDir, '02-blank.md').includes('Alder jetty passage.'), 'ch2 template not saved');
+    await assertHidden('Alder jetty passage', `${msId}/02`, 'ch2 after template');
     await page.keyboard.press('Control+z');
-    await until(() => read(msDir, '02-blank.md').trim() === '', 'Ctrl+Z did not empty chapter 2');
-    await until(async () => {
-      const r = await fetch(`${srv.baseUrl}/api/privacy/exclusions`, { headers: srv.headers });
-      const d = await r.json();
-      return !d.items.some(x => x.ref === `${msId}/02`);
-    }, 'Ctrl+Z did not take back the template-set chapter rule');
+    await until(() => read(msDir, '02-blank.md').trim() === '', 'ch2 undo did not empty');
+    await page.keyboard.press('Control+y');
+    await until(() => read(msDir, '02-blank.md').includes('Alder jetty passage.'), 'ch2 redo did not restore');
+    await assertHidden('Alder jetty passage', `${msId}/02`, 'ch2 after undo+redo');
+
+    // 5b. Chapter 3: press -> type -> delete all -> undo (stays closed)
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant#studio/${msId}/03`);
+    await chTplBtn().waitFor({ state: 'visible', timeout: 10000 });
+    await chTplBtn().click();
+    await page.keyboard.type('Cypress capstan secret.');
+    await until(() => read(msDir, '03-blank.md').includes('Cypress capstan secret.'), 'ch3 typed text not saved');
+    await selectChapterBody(3);
+    await page.keyboard.press('Backspace');
+    await until(() => read(msDir, '03-blank.md').trim() === '', 'ch3 delete all not saved');
+    await page.keyboard.press('Control+z');
+    await until(() => read(msDir, '03-blank.md').includes('Cypress capstan secret.'), 'ch3 undo after delete did not restore');
+    await assertHidden('Cypress capstan secret', `${msId}/03`, 'ch3 after delete+undo');
+
+    // 5c. Chapter 4: press -> delete all -> write anew (stays closed)
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant#studio/${msId}/04`);
+    await chTplBtn().waitFor({ state: 'visible', timeout: 10000 });
+    await chTplBtn().click();
+    await until(() => read(msDir, '04-blank.md').includes('Alder jetty passage.'), 'ch4 template not saved');
+    await selectChapterBody(4);
+    await page.keyboard.press('Backspace');
+    await until(() => read(msDir, '04-blank.md').trim() === '', 'ch4 clear not saved');
+    await page.keyboard.type('Rowan tideway ledger.');
+    await until(() => read(msDir, '04-blank.md').includes('Rowan tideway ledger.'), 'ch4 rewritten text not saved');
+    await assertHidden('Rowan tideway ledger', `${msId}/04`, 'ch4 after clear+rewrite');
+
+    // 5d. Reorder chapter 2 to first place in the manuscript: chapter 2 stays closed and chapter 1 stays open
+    await page.keyboard.press('Alt+c');
+    const ch2Row = page.locator('.desk-panel .pp-row', { hasText: 'Second' }).first();
+    await ch2Row.waitFor({ state: 'visible', timeout: 10000 });
+    await ch2Row.focus();
+    await page.keyboard.press('Alt+ArrowUp');
+    await until(() => {
+      const meta = JSON.parse(read(msDir, 'manuscript.json'));
+      return meta.chapters?.[0]?.n === 2;
+    }, 'chapter 2 was not reordered to first place');
+    await assertHidden('Alder jetty passage', `${msId}/02`, 'ch2 after reorder');
+    must((await askAgent('search_archive', { query: 'Opening daylight chapter words' })).includes('Opening daylight'), 'open chapter 1 should remain readable after reorder');
 
     // 6. When settings are still arriving, the note menu says "Waiting for settings" and making a template starts it closed without writing a lasting rule on the source.
     fs.writeFileSync(path.join(notes, 'HeldOpen.md'), 'Waiting source words.\n');
@@ -779,6 +920,7 @@ try {
   if (browser) await browser.close();
   if (srv) {
     try { closeArchiveIndex(srv.archiveDir); } catch {}
+    try { closeNoteIndex(srv.archiveDir); } catch {}
     await srv.stop();
   }
 }

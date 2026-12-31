@@ -237,13 +237,7 @@ export async function note(P, at) {
       names.sync();
       if (untitled && !title.value.trim()) fit();
       clearTimeout(timer);
-      if (!body.text().trim()) {
-        if (templateClosedNote) {
-          void save();
-          return;
-        }
-        if (begun) begun = null;
-      }
+      if (!body.text().trim() && begun) begun = null;
       if (opts?.immediate) void save();
       else timer = setTimeout(save, patience(pace));
     },
@@ -302,6 +296,7 @@ export async function note(P, at) {
     vars: () => ({ title: OPEN.title, folder: P.folder, date: iso() }),
     give: (text, at, own, which, template, startClosed = false) => {
       begun = { text, at, template, startClosed };
+      if (startClosed) templateStartedClosed = true;
       say(own); // one that writes itself in leaves you at the name
     },
     back: () => body.start(),
@@ -486,26 +481,21 @@ export async function note(P, at) {
     if (text === saved) return;
     try {
       sent = text;
-      const undoClosed = Boolean(templateClosedNote && !text.trim());
-      const applyClosed = Boolean(begun?.startClosed && !closed && !undoClosed && text.trim());
+      const applyClosed = Boolean((begun?.startClosed || templateStartedClosed) && !closed && text.trim());
       const payload = {
         path: P.path,
         content: text,
         expectedMtimeMs: mtime,
         ...(rev ? { expectedRev: rev } : {}),
         ...(applyClosed ? { startClosed: true } : {}),
-        ...(undoClosed ? { undoTemplateClosed: true } : {}),
       };
       const ka = Boolean(opts.keepalive && JSON.stringify(payload).length < 60000);
       if (ka) keepaliveSent = putSig(P.path, '', text);
       const s = await api('PUT', '/api/notes/file', payload, ka ? { keepalive: true } : undefined).finally(() => (sent = null));
       late = false;
       if (applyClosed) {
-        if (s.note?.templateClosed) templateClosedNote = true;
         if (begun) begun.startClosed = false;
-      } else if (undoClosed) {
-        templateClosedNote = false;
-        begun = null;
+        templateStartedClosed = false;
       }
       mtime = s.note.mtimeMs;
       rev = s.note.rev || null;
@@ -648,14 +638,13 @@ export async function note(P, at) {
   let drawn = drawnOf(n),
     closed = n.allowAgents === false, // your words in it stay as private as it is
     held = Boolean(n.agentHeld),
-    templateClosedNote = false;
+    templateStartedClosed = false;
   /** What was linked or shown a moment ago is known now. */
   function learn(now) {
     const was = drawn;
     drawn = drawnOf(now);
     closed = now.allowAgents === false;
     held = Boolean(now.agentHeld);
-    if (!closed) templateClosedNote = false;
     rule?.refresh();
     emit('notes:changed', { words: drawn === was });
     P.relink(now);
@@ -680,7 +669,7 @@ export async function note(P, at) {
   };
   /** What you wrote, as a note of its own next to the one that changed. */
   async function beside(text) {
-    return api('POST', '/api/notes/beside', { path: P.path, content: text, closed: closed || Boolean(begun?.startClosed) });
+    return api('POST', '/api/notes/beside', { path: P.path, content: text, closed: closed || Boolean(begun?.startClosed || templateStartedClosed) });
   }
   const draftKey = 'n-' + (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
   let renamingTo = null;
@@ -696,7 +685,7 @@ export async function note(P, at) {
         title,
         content: text,
         clientKey: draftKey,
-        ...(begun?.startClosed ? { startClosed: true } : {}),
+        ...((begun?.startClosed || templateStartedClosed) ? { startClosed: true } : {}),
         ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }),
       };
       const ka = Boolean(opts.keepalive && JSON.stringify(payload).length < 60000);
@@ -1029,7 +1018,7 @@ export async function note(P, at) {
                 return useAsTemplate(kind, {
                   name: title.value.trim() || own,
                   content: body.text(),
-                  ...(P.path ? { fromNote: P.path } : begun?.startClosed ? { startClosed: true } : {}),
+                  ...(P.path ? { fromNote: P.path } : (begun?.startClosed || templateStartedClosed) ? { startClosed: true } : {}),
                 });
               });
             const pickedForSplit = P.path ? pickedSlice(body) : null;
@@ -1049,7 +1038,7 @@ export async function note(P, at) {
                 act: () => openMenu(
                   button,
                   KINDS.map(([kind, label]) => (
-                    kind === 'book' && (closed || held || begun?.startClosed)
+                    kind === 'book' && (closed || held || begun?.startClosed || templateStartedClosed)
                       ? { label, note: held ? 'Waiting for settings' : 'Cannot start closed', disabled: true }
                       : { label, act: () => asTemplate(kind) }
                   )),
@@ -1421,7 +1410,7 @@ export async function note(P, at) {
         title: name,
         content: text,
         clientKey: draftKey,
-        ...(begun?.startClosed ? { startClosed: true } : {}),
+        ...((begun?.startClosed || templateStartedClosed) ? { startClosed: true } : {}),
         ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }),
       };
       const bodyStr = JSON.stringify(payload);
@@ -1451,9 +1440,8 @@ export async function note(P, at) {
         expectedMtimeMs: mtime,
         ...(rev ? { expectedRev: rev } : {}),
         ...(sent !== null && sent !== saved ? { priorContent: sent } : {}),
-        closed: closed || Boolean(begun?.startClosed),
-        ...(begun?.startClosed && !closed && text.trim() ? { startClosed: true } : {}),
-        ...(templateClosedNote && !text.trim() ? { undoTemplateClosed: true } : {}),
+        closed: closed || Boolean(begun?.startClosed || templateStartedClosed),
+        ...((begun?.startClosed || templateStartedClosed) && !closed && text.trim() ? { startClosed: true } : {}),
         beside: true, // when it changed somewhere else, nobody is here any more to keep yours
         clientKey: draftKey,
         ...(renamedTo ? { moveTo: renamedTo, updateLinks: true } : {}),

@@ -9,7 +9,7 @@ import { api } from '../js/archive.js';
 import { toast } from '../js/pieces.js';
 import { h } from '../reader/set.js';
 import { beginning, lets } from './caret.js';
-import { bodyOf, indexAt, section, sectionOf, structural } from './text.js';
+import { indexAt, section, sectionOf, structural } from './text.js';
 
 // The chapter at a place in the draft, while nothing is written in it.
 function emptyAt(state, pos) {
@@ -49,17 +49,10 @@ const named = EditorState.transactionFilter.of((tr) => {
 // From the name on into the chapter: to the place its template left for you.
 const into = (view) => { const at = view.state.selection.main.head, s = section(view.state, indexAt(view.state, at)), to = s && at <= s.head ? beginIn(view.state, s) : null; if (to == null) return false; view.dispatch({ selection: { anchor: to }, scrollIntoView: true, userEvent: 'select' }); return true; };
 
-const templateClosed = new Map(); // `${msId}:${n}` -> ref added by a template
-
-/** Closes a chapter for a closed template if not already closed, remembering it so undoing back to empty removes the rule. */
+/** Closes a chapter for a closed template so agents cannot read it. */
 export async function closeChapterForTemplate(apiFn, msId, s) {
   const ref = chapterId(msId, s.n);
-  const cur = await apiFn('GET', '/api/privacy/exclusions').catch(() => null);
-  const already = Boolean(cur?.items?.some((x) => x.ref === ref));
-  if (!already) {
-    await apiFn('POST', '/api/privacy/exclusions', { ref, kind: 'chapter', label: s.title || '', excluded: true });
-    templateClosed.set(`${msId}:${s.n}`, ref);
-  }
+  await apiFn('POST', '/api/privacy/exclusions', { ref, kind: 'chapter', label: s.title || '', excluded: true });
   return ref;
 }
 
@@ -126,21 +119,6 @@ export function blank(meta) {
     update: (was, tr) => tr.docChanged || tr.selection ? rooms(tr.state, was.seen.map((at) => tr.changes.mapPos(at, -1))) : was,
     provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
   });
-  const undoRule = EditorView.updateListener.of((u) => {
-    if (!u.docChanged || !templateClosed.size) return;
-    const msId = meta()?.id;
-    if (!msId) return;
-    const prefix = msId + ':';
-    for (const [key, ref] of [...templateClosed]) {
-      if (!key.startsWith(prefix)) continue;
-      const n = Number(key.slice(prefix.length));
-      const s = sectionOf(u.state, 'chapter', n);
-      if (s && !bodyOf(u.state, s).trim()) {
-        templateClosed.delete(key);
-        api('DELETE', '/api/privacy/exclusions?ref=' + encodeURIComponent(ref)).catch(() => {});
-      }
-    }
-  });
   const spot = lets.of((state, pos) => beginIn(state, section(state, indexAt(state, pos))) === pos);
-  return [begun, spot, undoRule, Prec.highest(named), Prec.highest(keymap.of([{ key: 'Enter', run: into, shift: into }])), field, keymap.of([{ key: 'Tab', run: (view) => !!(emptyHere(view.state) && names?.isConnected && names.first()) }])];
+  return [begun, spot, Prec.highest(named), Prec.highest(keymap.of([{ key: 'Enter', run: into, shift: into }])), field, keymap.of([{ key: 'Tab', run: (view) => !!(emptyHere(view.state) && names?.isConnected && names.first()) }])];
 }

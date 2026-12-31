@@ -459,12 +459,11 @@ try {
     const rendered = await renderSavedTemplate(closedDir, { id: noteTpl.id });
     const savedExisting = await saveNote(closedDir, empty.path, rendered.text, { startClosed: rendered.template.startClosed });
     assert.equal(savedExisting.allowAgents, false, 'existing empty note saved from closed template becomes closed');
-    assert.equal(savedExisting.templateClosed, true, 'saveNote reports that the template set the closing rule');
     assert.equal(await isNoteAllowedForAgents(closedDir, empty.path), false, 'existing empty note stays closed on disk');
 
-    const undone = await saveNote(closedDir, empty.path, '', { expectedRev: savedExisting.rev, undoTemplateClosed: true });
-    assert.equal(undone.allowAgents, true, 'undoing template back to empty removes the rule it added');
-    assert.equal(await isNoteAllowedForAgents(closedDir, empty.path), true, 'undone empty note is open to agents again');
+    const emptied = await saveNote(closedDir, empty.path, '', { expectedRev: savedExisting.rev });
+    assert.equal(emptied.allowAgents, false, 'emptying a note closed by a template leaves it closed');
+    assert.equal(await isNoteAllowedForAgents(closedDir, empty.path), false, 'emptied note stays closed on disk');
 
     // 3. Day entry created from a closed template (and template from a closed day) starts closed
     const dayTpl = await createTemplate(closedDir, {
