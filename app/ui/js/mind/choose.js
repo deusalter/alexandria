@@ -16,7 +16,7 @@ const LEAD = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+(?:\[.\]\s+)?|#{1,6}\s+|(?:>\s?)+)?
  */
 export function restoreRemoval(rec, nowRaw) {
   if (nowRaw === rec.after) return rec.before;
-  const merged = mergeText(rec.after, nowRaw, rec.before);
+  const merged = mergeText(rec.after, nowRaw, rec.before, { wordLevel: true });
   if (merged && merged.text != null) return merged.text;
 
   const sign = nowRaw.startsWith('\uFEFF') ? '\uFEFF' : rec.before.startsWith('\uFEFF') ? '\uFEFF' : '';
