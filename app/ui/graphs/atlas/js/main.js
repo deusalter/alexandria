@@ -12,6 +12,7 @@ import { createNames } from './names.js';
 import { closer, layLands, readLands } from './lands.js';
 import { createArranged } from './arranged.js';
 import { createLandMenu } from './land-menu.js';
+import { createLegend } from './legend.js';
 
 const Q = new URLSearchParams(location.search),
   still = matchMedia('(prefers-reduced-motion: reduce)');
@@ -1174,6 +1175,7 @@ async function begin() {
   // Paint the opening frame synchronously before graph.ready so lands and names are readable the instant the veil lifts.
   renderFrame(performance.now(), 0.016);
   let leaves = null;
+  const legend = createLegend();
   const h = hosted({
     graph, sched,
     choose: i => { chosen = i; hover = -1; outstanding(); aside(); },
@@ -1678,6 +1680,7 @@ async function begin() {
           }
         }
       }
+      else if (m.op === 'legend') { legend.toggle(m.on); sched.wake(); }
       else if (m.op === 'update') {
         ok = await applyLiveUpdate(m.changes || null);
         window.parent.postMessage({ type: 'graph.controlled', op: m.op, ok, count: N }, location.origin);
