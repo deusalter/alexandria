@@ -88,9 +88,11 @@ try {
     assert.equal(stayedInText, true, 'Undo in foot must keep focus with the text, not move it back to Sources');
     await page.keyboard.press('Escape');
 
-    // 2. Contents: ArrowDown -> Tab reaches chosen row's Edit; #desk-list[role="listbox"] holds only [role="option"] children.
-    await page.locator('#rail-here #desk-list').waitFor({ state: 'visible', timeout: 8000 });
-    await page.locator('#rail-here #desk-list').focus();
+    // 2. Contents: ArrowDown -> Tab reaches chosen row's Edit; #desk-list[role="listbox"] holds only [role="option"] (or aria-hidden) children.
+    const deskList = page.locator('#desk-list');
+    if (!(await deskList.isVisible().catch(() => false))) await page.keyboard.press('Alt+c');
+    await deskList.waitFor({ state: 'visible', timeout: 8000 });
+    await deskList.focus();
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Tab');
     const onEdit = await page.evaluate(() => Boolean(document.activeElement?.matches('.pp-row[aria-selected=true] .pp-more')));
@@ -99,7 +101,7 @@ try {
     await page.locator('.pp-toc .pp-card.pp-edit:not([hidden])').waitFor({ state: 'visible', timeout: 5000 });
     const badChildren = await page.evaluate(() => {
       const lb = document.getElementById('desk-list');
-      return [...lb.children].filter((el) => el.getAttribute('role') !== 'option').map((el) => el.className);
+      return [...lb.children].filter((el) => el.getAttribute('role') !== 'option' && el.getAttribute('aria-hidden') !== 'true').map((el) => el.className);
     });
     assert.deepEqual(badChildren, [], '#desk-list[role=listbox] must contain only role=option rows');
     await page.keyboard.press('Escape');
@@ -159,9 +161,9 @@ try {
     const orderNow = async () => (await api('GET', `/api/manuscripts/${msId}/draft`)).json.manuscript.chapters.map((c) => c.n);
     assert.deepEqual(await orderNow(), [1, 2, 3]);
 
-    // Drag chapter 1 (focal .tb-open-sheet in compact 3-chapter view) onto chapter 2 -> shows .is-drop-after and moves 1 after 2 ([2, 1, 3]).
+    // Drag chapter 1 onto chapter 2 -> shows .is-drop-after and moves 1 after 2 ([2, 1, 3]).
     const sawAfterClass = await page.evaluate(() => {
-      const s1 = document.querySelector('.tb-slot[data-n="1"], .tb-open-sheet');
+      const s1 = document.querySelector('.tb-slot[data-n="1"]') || document.querySelector('.tb-open-sheet');
       const s2 = document.querySelector('.tb-slot[data-n="2"]');
       const dt = new DataTransfer();
       s1.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
@@ -178,7 +180,7 @@ try {
 
     // Drag chapter 2 onto trailing .tb-slot.form-add -> moves 2 to the end ([1, 3, 2]).
     await page.evaluate(() => {
-      const s2 = document.querySelector('.tb-slot[data-n="2"], .tb-open-sheet');
+      const s2 = document.querySelector('.tb-slot[data-n="2"]') || document.querySelector('.tb-open-sheet');
       const add = document.querySelector('.tb-slot.form-add');
       const dt = new DataTransfer();
       s2.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
@@ -239,7 +241,13 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#studio/${msId}/01`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => Boolean(window.AX?.state?.page?.view));
     await page.keyboard.press('Alt+b');
-    await page.locator('.desk-beside .beside-kinds button', { hasText: 'Chapters' }).click();
+    await page.locator('.desk-beside:not([hidden])').waitFor({ state: 'visible', timeout: 8000 });
+    const chaptersBtn = page.locator('.desk-beside .beside-kinds button', { hasText: 'Chapters' });
+    if (!(await chaptersBtn.isVisible().catch(() => false))) {
+      await page.locator('.desk-beside .beside-name').click();
+    }
+    await chaptersBtn.waitFor({ state: 'visible', timeout: 8000 });
+    await chaptersBtn.click();
     await page.locator('.desk-beside .beside-book', { hasText: 'Lantern' }).click();
     const refEl = page.locator('.writing-page.second .ed-ref').first();
     const markEl = page.locator('.writing-page.second .ed-mark').first();

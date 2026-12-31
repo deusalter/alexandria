@@ -93,14 +93,22 @@ export function makeBeside(o) {
     try { const r = await o.ctx.api('GET', '/api/memory/' + encodeURIComponent(d.id)); if (r && typeof r.body === 'string') body = r.body; } catch { /* show backlink excerpt */ }
     if (mine !== asked || !open) return;
     const content = h('div', { class: 'sheet' });
-    for (const blk of blocksOf(body)) {
-      content.append(draw(blk, {
-        follow: async (target) => {
+    const dayCtx = {
+      link: (target, shown) => h('a', {
+        class: 'md-link',
+        href: '#',
+        onclick: async (e) => {
+          e.preventDefault();
           const r = await o.ctx.api('GET', '/api/notes/resolve?' + new URLSearchParams({ target })).catch(() => null);
           if (r?.resolvedPath) note(r.resolvedPath).then(focus);
         },
-      }));
-    }
+      }, shown),
+      embed: (target, alt) => h('span', { class: 'md-embed' }, alt || target),
+      address: (to, nodes) => h('a', { href: to, target: '_blank', rel: 'noopener' }, ...nodes),
+      tag: (t) => h('button', { type: 'button', class: 'md-tag', onclick: () => choose(true, { kind: 'notes', words: '#' + t }) }, '#' + t),
+      tick: () => {},
+    };
+    for (const blk of blocksOf(body)) content.append(draw(blk, body, dayCtx));
     const scroller = h('div', { class: 'ns', tabindex: '0' }, h('h2', { class: 'ns-title' }, label), content);
     place.replaceChildren(h('div', { class: 'mind note-beside' }, h('article', { class: 'nt-leaf' }, scroller)));
     scroller.focus({ preventScroll: true });

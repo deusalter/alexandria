@@ -38,7 +38,7 @@ export function makeContents(o) {
   const tabsBar = h('div', { class: 'pp-tabs', role: 'tablist', 'aria-label': 'Book drawer', onkeydown: (e) => { if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return; e.preventDefault(); const next = tab === 'chapters' ? 'notes' : 'chapters'; setTab(next, false); (next === 'notes' ? notesTabBtn : chaptersTabBtn).focus({ preventScroll: true }); } }, chaptersTabBtn, notesTabBtn);
   const closeBtn = closeButton(() => close(false, { reason: 'close-button', restoreFocus: true }), { label: 'Close' });
   const top = h('div', { class: 'pp-top pp-toc-top' }, h('div', { class: 'pp-toc-head' }, titleLink, switchBtn, bookEditBtn, closeBtn), goalLine, switcher, bookEdit, tabsBar);
-  const list = h('div', { class: 'pp-list', id: 'desk-list', role: 'listbox', tabindex: '0', 'aria-label': 'Parts, chapters and scenes' }), gap = h('div', { class: 'pp-gap', hidden: true, 'aria-hidden': 'true' }), listBox = h('div', { class: 'pp-list-scroll' }, list, gap);
+  const list = h('div', { class: 'pp-list', id: 'desk-list', role: 'listbox', tabindex: '0', 'aria-label': 'Parts, chapters and scenes' }), gap = h('div', { class: 'pp-gap', hidden: true, 'aria-hidden': 'true' });
   const editingRow = () => (editingKey ? rows.find((x) => x.key === editingKey) || null : null);
   const name = field('pp-name', 'Name', { 'aria-label': 'Name', onchange: () => { const r = editingRow(); if (r && !r.inner) view.dispatch(rename(st(), r.i, name.value)); } }), about = h('textarea', { class: 'pp-about', rows: '2', 'data-kept': 'yes', placeholder: 'What happens in it', onchange: () => { const r = editingRow(); if (r?.s.kind === 'chapter') { draft.tell(r.s.n, { summary: about.value.trim() }); later(); } } });
   const long = h('span'), chapterGoal = goal('Words you want in this chapter', () => draft.more.get((editingRow() || rows[on])?.s.n)?.target, (n) => { const r = editingRow(); if (r?.s.kind === 'chapter') { draft.tell(r.s.n, { target: n }); later(); } });
@@ -82,12 +82,12 @@ export function makeContents(o) {
   };
   const drawerFoot = h('div', { class: 'pp-foot pp-drawer-foot' }, footBtns.sources, footBtns.questions, footBtns.export, footBtns.versions, footBtns.people, footBtns.days);
   const endBar = h('div', { class: 'pp-end' }, button(o.essay ? 'New section' : 'New chapter', () => fresh('chapter'), 'Insert'), button('New part', () => fresh('part')));
-  const el = calm(h('aside', { class: 'page-panel even desk-panel pp-toc', 'aria-label': 'Contents', tabindex: '-1', hidden: true }, top, listBox, endBar, notes.el, drawerFoot, card), { from: 'left' }); o.host.append(el);
+  const el = calm(h('aside', { class: 'page-panel even desk-panel pp-toc', 'aria-label': 'Contents', tabindex: '-1', hidden: true }, top, list, endBar, notes.el, drawerFoot, card), { from: 'left' }); o.host.append(el); list.append(gap);
   card.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeEdit(true); } });
   let endInList = false;
   function placeEndBar() {
     if (dead || !open || tab === 'notes' || !el.isConnected) return;
-    const hList = listBox.clientHeight;
+    const hList = endInList ? el.clientHeight - (top.offsetHeight || 0) : list.clientHeight;
     if (!hList) return;
     const mainRows = rows.filter((r) => !r.inner);
     const minRows = Math.min(3, Math.max(1, mainRows.length || 3));
@@ -98,8 +98,7 @@ export function makeContents(o) {
     const wantInList = endInList ? (hList - endH) < minList + 4 : hList < minList;
     if (wantInList === endInList) return;
     endInList = wantInList;
-    if (endInList) gap.before(endBar);
-    else listBox.after(endBar);
+    el.classList.toggle('scroll-end', endInList);
     syncFade();
   }
   const endRo = typeof ResizeObserver === 'function' ? new ResizeObserver(() => placeEndBar()) : null;
@@ -125,7 +124,7 @@ export function makeContents(o) {
   function setTab(next, focus = false) {
     tab = next === 'notes' ? 'notes' : 'chapters'; const isNotes = tab === 'notes';
     chaptersTabBtn.setAttribute('aria-selected', String(!isNotes)); notesTabBtn.setAttribute('aria-selected', String(isNotes));
-    listBox.hidden = endBar.hidden = isNotes;
+    list.hidden = endBar.hidden = isNotes;
     if (isNotes) notes.show(focus); else { notes.hide(); if (focus) list.focus({ preventScroll: true }); }
   }
   function syncDrawerFoot() {
@@ -145,7 +144,7 @@ export function makeContents(o) {
     const r = rows[on];
     const showCard = !!(r && !r.inner && editingKey === r.key);
     card.hidden = !showCard;
-    if (showCard && listBox.nextSibling !== card) listBox.after(card);
+    if (showCard && list.nextSibling !== card) list.after(card);
     else if (!showCard && card.parentNode !== el) el.append(card);
     for (const row of rows) {
       const b = row.el?.querySelector('.pp-more') || row.editBtn;
@@ -181,7 +180,7 @@ export function makeContents(o) {
   const rule = (n, most, goal) => h('i', { class: 'pp-rule', style: `--long:${(n / most * 100).toFixed(2)}%${goal ? `;--goal:${(Math.min(goal, most) / most * 100).toFixed(2)}%` : ''}`, 'data-goal': goal ? '' : null });
   // calm: something changed while you may be looking at another row than the one that is chosen, and you stay there.
   function draw(keep, calm = false) {
-    const at_ = calm && inSight(listBox, '.pp-row', (x) => x.id); const state = st(), all = sections(state), cur = indexAt(state, state.selection.main.head), key = keep || (rows[on] && rows[on].key), most = Math.max(1, ...all.map((s) => s.kind === 'chapter' ? Math.max(o.words(s), draft.more.get(s.n)?.target || 0) : 0)); rows = []; let no = 0; const out = [];
+    const at_ = calm && inSight(list, '.pp-row', (x) => x.id); const state = st(), all = sections(state), cur = indexAt(state, state.selection.main.head), key = keep || (rows[on] && rows[on].key), most = Math.max(1, ...all.map((s) => s.kind === 'chapter' ? Math.max(o.words(s), draft.more.get(s.n)?.target || 0) : 0)); rows = []; let no = 0; const out = [];
     const editBtn = (rowKey, label) => h('button', { type: 'button', class: 'pp-more', tabindex: '-1', 'aria-expanded': 'false', 'aria-label': label, onclick: (e) => { e.stopPropagation(); const curRow = rows.find((x) => x.key === rowKey); if (!curRow) return; if (editingKey === curRow.key) closeEdit(true); else openEdit(curRow); } }, 'Edit');
     const put = (r, cls, said, title, ...kids) => { r.el = h('div', { class: 'pp-row ' + cls, role: 'option', id: 'dk-' + r.key, 'aria-label': said, 'aria-description': '', title: title || null, 'aria-selected': 'false' }, ...kids); r.el._r = r; rows.push(r); out.push(r.el); };
     for (const s of all) {
@@ -198,7 +197,7 @@ export function makeContents(o) {
         });
       }
     }
-    lay(list, out); let at = rows.findIndex((r) => r.key === key); if (at < 0) at = rows.findIndex((r) => r.i === cur && !r.inner); choose(Math.max(0, at), keep && !calm ? 'nearest' : null); if (calm) putBack(listBox, at_, '.pp-row', (x) => x.id); placeEndBar(); sums();
+    lay(list, [...out, gap]); let at = rows.findIndex((r) => r.key === key); if (at < 0) at = rows.findIndex((r) => r.i === cur && !r.inner); choose(Math.max(0, at), keep && !calm ? 'nearest' : null); if (calm) putBack(list, at_, '.pp-row', (x) => x.id); placeEndBar(); sums();
   }
   function sums() {
     const bookTitle = o.meta().title || UNTITLED;
@@ -342,13 +341,13 @@ export function makeContents(o) {
   });
   // Held at the top or the bottom for a moment, the list goes on by itself, slowly at first, and the faster the nearer to the edge: from the last of sixty chapters to the first is one pull.
   function roll(t, before) {
-    if (!drag?.on) return; drag.roll = requestAnimationFrame((next) => roll(next, t)); const box = listBox.getBoundingClientRect(), edge = Math.min(36 * (o.scale?.() || 1), box.height / 5); if (drag.at === false) return;
+    if (!drag?.on) return; drag.roll = requestAnimationFrame((next) => roll(next, t)); const box = list.getBoundingClientRect(), edge = Math.min(36 * (o.scale?.() || 1), box.height / 5); if (drag.at === false) return;
     const deep = drag.y1 < box.top + edge ? drag.y1 - box.top - edge : drag.y1 > box.bottom - edge ? drag.y1 - box.bottom + edge : 0; if (!deep) { drag.left = 0; drag.held = null; return; }
     drag.held ??= t; const sure = Math.min(1, (t - drag.held - 350) / 700); if (sure <= 0) return;   // to put it one place on is no reason to go
-    const by = (drag.left || 0) + sure * Math.max(-1.2, Math.min(1.2, deep / edge)) * Math.min(50, t - before) * 1.4, whole = Math.trunc(by), was = listBox.scrollTop; drag.left = by - whole; listBox.scrollTop += whole; if (listBox.scrollTop !== was) over();
+    const by = (drag.left || 0) + sure * Math.max(-1.2, Math.min(1.2, deep / edge)) * Math.min(50, t - before) * 1.4, whole = Math.trunc(by), was = list.scrollTop; drag.left = by - whole; list.scrollTop += whole; if (list.scrollTop !== was) over();
   }
   function over() {
-    const box = listBox.getBoundingClientRect(), e = { clientX: drag.x, clientY: drag.y1 }, y0 = e.clientY; let into = null; if (e.clientX < box.left - 40 || e.clientX > box.right + 40) { drag.into?.el.classList.remove('into'); drag.into = null; drag.at = false; gap.hidden = true; return; }   // carried out at the side, it is let go
+    const box = list.getBoundingClientRect(), e = { clientX: drag.x, clientY: drag.y1 }, y0 = e.clientY; let into = null; if (e.clientX < box.left - 40 || e.clientX > box.right + 40) { drag.into?.el.classList.remove('into'); drag.into = null; drag.at = false; gap.hidden = true; return; }   // carried out at the side, it is let go
     if (drag.r.scene != null && y0 >= box.top && y0 < box.bottom) into = rows.find((x) => { const r = x.el.getBoundingClientRect(); return x.s.kind === 'chapter' && !x.inner && x.i !== drag.r.i && y0 >= r.top && y0 < r.bottom; }) || null;
     if (drag.into !== into) { drag.into?.el.classList.remove('into'); into?.el.classList.add('into'); drag.into = into; }
     const heads = drag.r.heading != null && headings(st(), section(st(), drag.r.i)), near = heads && kin(heads, drag.r.heading), may = rows.filter((x) => heads ? near.includes(x.heading) : drag.r.scene != null ? x.scene != null : drag.r.s.kind === 'part' ? x.s.kind === 'part' : !x.inner);
@@ -404,19 +403,19 @@ export function makeContents(o) {
   list.addEventListener('focus', () => { gap.hidden = true; });
   list.addEventListener('blur', () => { if (embedded) openedAt = null; });
   const syncFade = () => {
-    const scrollable = listBox.scrollHeight > listBox.clientHeight + 2;
-    listBox.classList.toggle('fade-top', scrollable && listBox.scrollTop > 2);
-    listBox.classList.toggle('fade-end', scrollable && listBox.scrollTop + listBox.clientHeight < listBox.scrollHeight - 2);
+    const scrollable = list.scrollHeight > list.clientHeight + 2;
+    list.classList.toggle('fade-top', scrollable && list.scrollTop > 2);
+    list.classList.toggle('fade-end', scrollable && list.scrollTop + list.clientHeight < list.scrollHeight - 2);
   };
-  listBox.addEventListener('scroll', syncFade, { passive: true });
+  list.addEventListener('scroll', syncFade, { passive: true });
   const centerChosen = () => {
     if (tab === 'notes') return;
     const rowEl = rows[on]?.el;
-    if (!rowEl || listBox.scrollHeight <= listBox.clientHeight + 2) return;
-    const lr = listBox.getBoundingClientRect(), rr = rowEl.getBoundingClientRect();
+    if (!rowEl || list.scrollHeight <= list.clientHeight + 2) return;
+    const lr = list.getBoundingClientRect(), rr = rowEl.getBoundingClientRect();
     if (rr.top < lr.top + 4 || rr.bottom > lr.bottom - 4) {
-      const to = listBox.scrollTop + (rr.top - lr.top) - Math.max(0, (lr.height - rr.height) / 2);
-      listBox.scrollTop = Math.max(0, Math.min(listBox.scrollHeight - listBox.clientHeight, Math.round(to)));
+      const to = list.scrollTop + (rr.top - lr.top) - Math.max(0, (lr.height - rr.height) / 2);
+      list.scrollTop = Math.max(0, Math.min(list.scrollHeight - list.clientHeight, Math.round(to)));
     }
   };
 
