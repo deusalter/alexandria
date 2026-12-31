@@ -51,6 +51,54 @@ const lightCloth = c => {
   return (.3 * (n >> 16 & 255) + .59 * (n >> 8 & 255) + .11 * (n & 255)) > 142;
 };
 
+// A word with a hyphen may go on in the next line after it: what must stay whole is each part.
+const WHOLE = /[^\s\-\u2010\u2012-\u2015/]+[\-\u2010\u2012-\u2015/]*|[\-\u2010\u2012-\u2015/]+/gu;
+function hasSplitWord(h2) {
+  const cs = getComputedStyle(h2);
+  const lh = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) || 20) * 1.2;
+  const rg = document.createRange();
+  const tw = document.createTreeWalker(h2, NodeFilter.SHOW_TEXT);
+  for (let tn; (tn = tw.nextNode());) {
+    for (const m of tn.data.matchAll(WHOLE)) {
+      rg.setStart(tn, m.index);
+      rg.setEnd(tn, m.index + m[0].length);
+      const rects = [...rg.getClientRects()].filter(q => q.width > 0.5);
+      if (rects.length > 1 && Math.abs(rects.at(-1).top - rects[0].top) > lh * 0.45) return true;
+    }
+  }
+  return false;
+}
+
+function fitFlapTitle(root) {
+  const h2 = root?.querySelector('.lib-flap-title');
+  if (!h2 || !h2.isConnected) return;
+  h2.style.fontSize = '';
+  const avail = h2.clientWidth;
+  if (avail < 40 || !hasSplitWord(h2)) return;
+  const text = (h2.textContent || '').trim();
+  if (!text) return;
+  const cs = getComputedStyle(h2);
+  const fs = parseFloat(cs.fontSize) || 24;
+  const rootCs = getComputedStyle(document.documentElement);
+  const minFs = Math.max(15, parseFloat(rootCs.getPropertyValue('--t-2')) || 15);
+  if (fs <= minFs) return;
+  const words = text.match(WHOLE) || [];
+  const pen = fitFlapTitle.pen || (fitFlapTitle.pen = document.createElement('canvas').getContext('2d'));
+  pen.font = `${cs.fontStyle} ${cs.fontWeight} ${fs}px ${cs.fontFamily}`;
+  if ('letterSpacing' in pen) pen.letterSpacing = cs.letterSpacing || '0px';
+  let widest = 0;
+  for (const word of words) {
+    const ww = pen.measureText(word).width;
+    if (ww > widest) widest = ww;
+  }
+  let nextFs = widest > avail ? Math.max(minFs, Math.floor(fs * ((avail - 4) / widest) * 10) / 10) : Math.max(minFs, +(fs * 0.92).toFixed(1));
+  h2.style.fontSize = nextFs + 'px';
+  for (let i = 0; i < 4 && nextFs > minFs && hasSplitWord(h2); i++) {
+    nextFs = Math.max(minFs, +(nextFs * 0.93).toFixed(1));
+    h2.style.fontSize = nextFs + 'px';
+  }
+}
+
 function titleSizeClass(title) {
   const len = String(title || '').length;
   if (len > 120) return 'longest';
@@ -168,7 +216,7 @@ export function createBookFlap(el, { open, aboutHref, close, access, filterColle
   let dead = false;
   let sessionData = null;
   const ro = typeof ResizeObserver !== 'undefined'
-    ? new ResizeObserver(() => { if (!dead && !el.hidden) syncWrappedDots(el); })
+    ? new ResizeObserver(() => { if (!dead && !el.hidden) { syncWrappedDots(el); fitFlapTitle(el); } })
     : null;
   ro?.observe(el);
 
@@ -182,8 +230,13 @@ export function createBookFlap(el, { open, aboutHref, close, access, filterColle
     }
   });
 
+  const stopCovers = () => {
+    for (const host of el.querySelectorAll('.lib-flap-theme-cover')) host._leave?.();
+  };
+
   function render(w, { soft = true } = {}) {
     if (dead) return;
+    stopCovers();
     const mySeq = ++seq;
     const prevId = shownId;
     shownId = w?.id || null;
@@ -415,8 +468,8 @@ export function createBookFlap(el, { open, aboutHref, close, access, filterColle
     else delete el.dataset.dir;
     el.replaceChildren(inner);
     if (prevId !== w.id) el.scrollTop = 0;
-    requestAnimationFrame(() => { if (!dead && el.isConnected) syncWrappedDots(inner); });
-    document.fonts?.ready?.then(() => { if (!dead && inner.isConnected) syncWrappedDots(inner); });
+    requestAnimationFrame(() => { if (!dead && el.isConnected) { syncWrappedDots(inner); fitFlapTitle(inner); } });
+    document.fonts?.ready?.then(() => { if (!dead && inner.isConnected) { syncWrappedDots(inner); fitFlapTitle(inner); } });
     if (focusSel) {
       const target = el.querySelector(focusSel);
       if (target) target.focus({ preventScroll: true });
@@ -433,6 +486,6 @@ export function createBookFlap(el, { open, aboutHref, close, access, filterColle
     show(w, opts) { render(w, opts); },
     hide() { render(null); },
     shownId: () => shownId,
-    destroy() { dead = true; seq++; shownId = null; ro?.disconnect(); },
+    destroy() { dead = true; seq++; shownId = null; stopCovers(); ro?.disconnect(); },
   };
 }
