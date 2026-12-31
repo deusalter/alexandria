@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// UI test: a picture an agent put on your graph: changed, beside a look of one graph, and thrown away. The rest of -asked.
+// UI test: a picture an agent put on your graph: changed, and beside a look of one graph. Throwing it away is in ui-pictures-asked-d.mjs.
 import { MADE, askedFor, atMurmuration, must } from './helpers/pictures-asked.mjs';
 import { nav } from './ui-harness.mjs';
 
 await askedFor(async at => {
-  const { runner, page, srv, asked, says, shows, direct, until } = at;
+  const { runner, page, srv, asked, shows, direct } = at;
   await atMurmuration(at);
   await direct([{ agent: 'codex', verb: 'graph.wear', params: { id: 'embers-under-glass' } }]);
   await shows(MADE.title, 'cloisonne');
@@ -35,7 +35,7 @@ await askedFor(async at => {
     ]);
     await page.waitForFunction(() => window.alexandria.log.at(-1).status !== 'sent');
     must((await page.evaluate(() => window.alexandria.log.at(-1).status)) === 'applied', 'the graph refuses it');
-    // Back restored Cloisonn?. Our next choice must win both now and on reload.
+    // Back restored Cloisonné. Our next choice must win both now and on reload.
     await choose('Murmuration');
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint#graph`); // without “fresh”, which forgets
     await shows('Murmuration', 'murmuration');
@@ -44,22 +44,5 @@ await askedFor(async at => {
     await page.evaluate(() => (location.hash = '#graph/pictures'));
     await page.click('.pictures[data-ready] .sh[data-here] >> text=Wear');
     must(!/Step back/.test(await shows(MADE.title, 'cloisonne')), 'what you put on is signed by an agent');
-  });
-
-  await runner.check('thrown away, a picture an agent put on is off the graph, and Undo puts it on', async () => {
-    await nav.graph(page, 'Murmuration');
-    await direct([{ agent: 'codex', verb: 'graph.wear', params: { id: 'embers-under-glass' } }]);
-    must(/Step back/.test(await shows(MADE.title, 'cloisonne')), 'it is not signed');
-    await page.evaluate(() => (location.hash = '#graph/pictures'));
-    await page.waitForSelector('.pictures[data-ready]');
-    await page.waitForTimeout(760);
-    await page.keyboard.press('Delete');
-    await page.waitForFunction(() => /is in the trash/.test(document.getElementById('toast').textContent));
-    await page.evaluate(() => (location.hash = '#graph'));
-    // The graph returns to Murmuration before the drawing finishes.
-    await until('Murmuration is back', () => document.getElementById('graph-host')?.dataset.graph === 'murmuration' && !document.querySelector('.gfoot-which'));
-    must(!/Step back/.test(await page.locator('#stamp').innerText()), 'its agent still signs it');
-    await page.evaluate(() => document.querySelector('#toast button').click()); // on a slow machine the word has gone by now
-    await shows(MADE.title, 'cloisonne');
   });
 }, { kept: true });

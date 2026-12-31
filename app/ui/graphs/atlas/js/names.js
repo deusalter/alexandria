@@ -14,30 +14,47 @@ const cut = (s, n) => {
   return (whole.length > n * 0.55 ? whole : s.slice(0, n - 1)) + '…';
 };
 
-export function createNames(canvas, { nodes, lands, size, rank, edges = [], landOf = null }) {
+export function createNames(canvas, init) {
+  let { nodes, lands, size, rank, edges = [], landOf = null } = init;
   const pen = canvas.getContext('2d');
   let look = null, inks = null, w = 1, h = 1, dpr = 1, unit = 1;
   // Precompute inter-land outgoing edges per top-level land so titles sit on the side with fewest lines.
   const topOf = k => { while (k >= 0 && lands[k].parent >= 0) k = lands[k].parent; return k; };
-  const extEdges = lands.map(() => []);
-  if (landOf && edges.length) {
-    for (const e of edges) {
-      if (e.source === e.target) continue;
-      const ta = topOf(landOf[e.source]), tb = topOf(landOf[e.target]);
-      if (ta >= 0 && tb >= 0 && ta !== tb) {
-        extEdges[ta].push([e.source, e.target]);
-        extEdges[tb].push([e.target, e.source]);
+  let extEdges = [], shown = new Float32Array(0), landShown = new Float32Array(0), said = [], order = [];
+  function rebuild(next, preserve = false) {
+    const oldShownById = preserve ? new Map(nodes.map((n, i) => [n.id, shown[i] || 0])) : null;
+    const oldLandShownById = preserve ? new Map(lands.map((l, k) => [l.id, landShown[k] || 0])) : null;
+    const oldSaidById = preserve ? new Map(lands.map((l, k) => [l.id, said[k]])) : null;
+    nodes = next.nodes;
+    lands = next.lands;
+    size = next.size;
+    rank = next.rank;
+    edges = next.edges || [];
+    landOf = next.landOf || null;
+    extEdges = lands.map(() => []);
+    if (landOf && edges.length) {
+      for (const e of edges) {
+        if (e.source === e.target) continue;
+        const ta = topOf(landOf[e.source]), tb = topOf(landOf[e.target]);
+        if (ta >= 0 && tb >= 0 && ta !== tb) {
+          extEdges[ta].push([e.source, e.target]);
+          extEdges[tb].push([e.target, e.source]);
+        }
       }
     }
+    shown = new Float32Array(nodes.length);
+    if (oldShownById) nodes.forEach((n, i) => { const v = oldShownById.get(n.id); if (v) shown[i] = v; });
+    landShown = new Float32Array(lands.length);
+    if (oldLandShownById) lands.forEach((l, k) => { const v = oldLandShownById.get(l.id); if (v) landShown[k] = v; });
+    said = lands.map(l => (oldSaidById?.get(l.id) ? { ...oldSaidById.get(l.id) } : { px: 0, dx: NaN, dy: NaN, side: null }));
+    order = nodes.map((_, i) => i).sort((a, b) => rank[b] - rank[a] || a - b);
+    measured.clear();
   }
-  const shown = new Float32Array(nodes.length), // how far each title is there, 0 to 1
-    landShown = new Float32Array(lands.length),
-    said = lands.map(() => ({ px: 0, dx: NaN, dy: NaN, side: null })); // where each land's name stands, from the land's own middle
-  const order = nodes.map((_, i) => i).sort((a, b) => rank[b] - rank[a] || a - b);
   const sprites = new Map();
   const NEW_ONES = 10; // titles written anew in one picture: the others come with the next, and nothing ever waits for them
   let fresh = 0;
   const boxes = []; // of the names of lands as they stand now: [land, left, top, right, bottom]
+  const landTexts = new Map(); // land index -> rendered label string (for tests & inspection)
   let taken = new Uint8Array(1), tw = 1, th = 1;
   const block = (l, t, r, b) => {
     for (let y = Math.max(0, t / CELL | 0); y <= Math.min(th - 1, b / CELL | 0); y++) taken.fill(1, y * tw + Math.max(0, l / CELL | 0), y * tw + Math.min(tw - 1, r / CELL | 0) + 1);
@@ -49,12 +66,13 @@ export function createNames(canvas, { nodes, lands, size, rank, edges = [], land
   const faceOf = i => (nodes[i].type === 'work' ? look.faces.book : look.faces.note);
   /** A title as a small picture: written once, then only laid down. */
   function sprite(i, full, px, strong) {
-    const key = `${i}|${full ? 1 : 0}|${px}|${strong ? 1 : 0}`;
+    const title = nodes[i].label || '';
+    const key = `${nodes[i].id}|${title}|${full ? 1 : 0}|${px}|${strong ? 1 : 0}`;
     let s = sprites.get(key);
     if (s) return sprites.delete(key), sprites.set(key, s), s;
     if (!strong && fresh >= NEW_ONES) return null;
     fresh++;
-    const title = nodes[i].label || '', said = full ? cut(title, 90) : cut(title, 30);
+    const said = full ? cut(title, 90) : cut(title, 30);
     const font = `${nodes[i].type === 'work' ? 'italic ' : ''}${strong ? 600 : 500} ${px}px ${faceOf(i)}`;
     pen.font = font;
     const wide = Math.ceil(pen.measureText(said).width), pad = 5, high = Math.ceil(px * 1.35);
@@ -70,6 +88,7 @@ export function createNames(canvas, { nodes, lands, size, rank, edges = [], land
     return s;
   }
   const measured = new Map(); // how wide a land's name is at 100 px
+  rebuild(init, false);
   const SMALL = 19; // from here on the letters of the theme's titles can be read; below it the letters you write in are clearer
   const landFont = (l, px, small = px < SMALL) => `${look.theme === 'selvedge' || l.depth ? 500 : 400} ${px}px ${small ? look.faces.note : look.faces.land}`;
   const spaced = l => (l.depth ? 0.02 : 0.09);
@@ -159,7 +178,8 @@ export function createNames(canvas, { nodes, lands, size, rank, edges = [], land
     return all;
   }
   return {
-    boxes, lay,
+    boxes, landTexts, lay,
+    update(next) { rebuild(next, true); },
     shownTitles: () => shown,
     dress(d) {
       look = d; sprites.clear(); measured.clear();
@@ -175,11 +195,26 @@ export function createNames(canvas, { nodes, lands, size, rank, edges = [], land
     /** How wide and high the name of a land is in the world, for the place it keeps free. */
     ofLand(l) { return [Math.min(l.em * landWide(l), 1.7 * l.inner), l.em]; },
     /** Returns true while something still comes or goes. */
-    frame({ at, cam, near, lit, seen, dim, focus, hoverLand, dt, tint, n0, keep, close = [], right: end = w, notes = [] }) {
+    frame({ at, cam, near, lit, seen, dim, focus, hoverLand, dt, tint, n0, keep, close = [], right: end = w, notes = [], fading = [] }) {
       let moving = false;
       pen.setTransform(1, 0, 0, 1, 0, 0);
       pen.clearRect(0, 0, canvas.width, canvas.height);
       pen.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (fading.length) {
+        pen.save();
+        for (const f of fading) {
+          const sx = (f.x - cam.x) * cam.k + w / 2, sy = (f.y - cam.y) * cam.k + h / 2;
+          if (sx < -20 || sx > w + 20 || sy < -20 || sy > h + 20) continue;
+          const a = Math.max(0, Math.min(1, f.t));
+          const rad = Math.max(1, f.r * near * (0.35 + 0.65 * a));
+          pen.globalAlpha = a * a * 0.85;
+          pen.fillStyle = f.col || inks.soft;
+          pen.beginPath();
+          pen.arc(sx, sy, rad, 0, Math.PI * 2);
+          pen.fill();
+        }
+        pen.restore();
+      }
       taken.fill(0);
       fresh = 0;
       for (const [l, t, r, b] of keep) block(l, t, r, b);
@@ -401,7 +436,25 @@ export function createNames(canvas, { nodes, lands, size, rank, edges = [], land
         if (large.some(b => left < b[3] && right > b[1] && top < b[4] && foot > b[2]) || !free(left + 5, top + 3, right - 5, foot - 6)) continue;
         block(left + 1, top + 2, right - 1, foot - 4); firsts.add(i);
       }
-      const wrapLandName = (name, maxPx) => {
+      const splitTwoWholeLines = (name, maxPx) => {
+        const words = String(name || '').trim().split(/\s+/).filter(Boolean);
+        if (words.length < 2) return null;
+        let best = null;
+        for (let s = 1; s < words.length; s++) {
+          const l1 = words.slice(0, s).join(' ');
+          const l2 = words.slice(s).join(' ');
+          const w1 = pen.measureText(l1).width;
+          const w2 = pen.measureText(l2).width;
+          const mx = Math.max(w1, w2);
+          if (mx > maxPx) continue;
+          const bal = Math.abs(w1 - w2);
+          if (!best || mx < best.mx - 1 || (Math.abs(mx - best.mx) <= 1 && bal < best.bal)) {
+            best = { lines: [l1, l2], mx, bal };
+          }
+        }
+        return best ? best.lines : null;
+      };
+      const wrapLandNameCut = (name, maxPx) => {
         const words = String(name || '').trim().split(/\s+/).filter(Boolean);
         if (!words.length) return [''];
         if (pen.measureText(name).width <= maxPx) return [name];
@@ -416,19 +469,27 @@ export function createNames(canvas, { nodes, lands, size, rank, edges = [], land
         if (i === 0) line1 = words[0];
         if (pen.measureText(line1).width > maxPx) {
           while (line1.length > 4 && pen.measureText(line1 + '…').width > maxPx) line1 = line1.slice(0, -1);
-          if (i >= words.length) return [line1 + '…'];
-          line1 = line1 + '…';
+          return [line1.replace(/[\s,·:;—-]+$/, '') + '…'];
         }
         if (i >= words.length) return [line1];
-        let line2 = words.slice(i).join(' ');
-        if (pen.measureText(line2).width > maxPx) {
-          while (line2.length > 3 && pen.measureText(line2 + '…').width > maxPx) line2 = line2.slice(0, -1);
-          line2 = line2.replace(/[\s,·:;—-]+$/, '') + '…';
+        const rest = words.slice(i);
+        const full2 = rest.join(' ');
+        if (pen.measureText(full2).width <= maxPx) return [line1, full2];
+        // End at a whole word whenever at least one word fits on the second line with "…".
+        let line2 = '';
+        for (let j = 0; j < rest.length; j++) {
+          const next = line2 ? `${line2} ${rest[j]}` : rest[j];
+          if (pen.measureText(next + '…').width > maxPx) break;
+          line2 = next;
         }
-        return [line1, line2];
+        if (line2) return [line1, line2.replace(/[\s,·:;—-]+$/, '') + '…'];
+        let w2 = rest[0];
+        while (w2.length > 3 && pen.measureText(w2 + '…').width > maxPx) w2 = w2.slice(0, -1);
+        return [line1, w2.replace(/[\s,·:;—-]+$/, '') + '…'];
       };
       // ---------- the lands
       boxes.length = 0;
+      landTexts.clear();
       pen.textBaseline = 'middle'; pen.textAlign = 'center'; pen.lineJoin = 'round';
       for (let k = 0; k < lands.length; k++) {
         const l = lands[k];
@@ -444,60 +505,127 @@ export function createNames(canvas, { nodes, lands, size, rank, edges = [], land
         let goal = l.there * (named ? 1 : step(small, small + 3.5, size_)) * (1 - step(Math.max(w, h) * 0.62, Math.max(w, h) * 1.05, half));
         if (l.depth === 0) goal = l.there * (1 - step(Math.max(w, h) * 0.75, Math.max(w, h) * 1.3, half));
         landShown[k] = ease(landShown[k], goal, dt, 0.14);
-        pen.font = landFont(l, size_); pen.letterSpacing = `${spaced(l) * size_}px`;
-        const maxWide = Math.max(120, Math.min(end * 0.42, 340));
-        const rawWide = landWide(l, size_ < SMALL) * size_;
-        const lines = rawWide > maxWide ? wrapLandName(l.name, maxWide) : [l.name];
-        const wide = lines.length === 1 ? rawWide : Math.max(...lines.map(ln => pen.measureText(ln).width));
-        const lineStep = size_ * 1.15;
-        const high = size_ + (lines.length - 1) * lineStep;
-        // A land title never gets cut by the window edge: slide inwards along the land's own edge if it fits whole, else stay away.
+
         const landL = (wl - cam.x) * cam.k + w / 2, landR = (wr - cam.x) * cam.k + w / 2;
         const landT = (wt - cam.y) * cam.k + h / 2, landB = (wb - cam.y) * cam.k + h / 2;
         const landVisible = landR > 0 && landL < end && landB > 0 && landT < h;
-        if (x - wide / 2 < 6 || x + wide / 2 > end - 6) {
-          const minX = Math.max(6 + wide / 2, landL + wide / 2 - 12);
-          const maxX = Math.min(end - 6 - wide / 2, landR - wide / 2 + 12);
-          if (minX <= maxX) x = Math.max(minX, Math.min(maxX, x));
-          else if (landVisible && wide <= end - 12) x = Math.max(6 + wide / 2, Math.min(end - 6 - wide / 2, x));
-        }
-        if (landVisible && (y - high / 2 < 6 || y + high / 2 > h - 6) && high <= h - 12) {
-          y = Math.max(6 + high / 2, Math.min(h - 6 - high / 2, y));
-        }
-        const out = x - wide / 2 < 4 || x + wide / 2 > end - 4 || y - high * 0.55 < 4 || y + high * 0.55 > h - 4;
-        if (!out && !free(x - wide / 2, y - high * 0.45, x + wide / 2, y + high * 0.45)) {
-          // Top-level lands always try alternate sides before yielding so a moved land never loses its name.
-          let placed = false;
-          if (!l.depth) {
-            const alts = [
-              [x, Math.max(6 + high / 2, landT - 14 - high / 2)],
-              [x, Math.min(h - 6 - high / 2, landB + 14 + high / 2)],
-              [Math.min(end - 6 - wide / 2, landR + 12 + wide / 2), (landT + landB) / 2],
-              [Math.max(6 + wide / 2, landL - 12 - wide / 2), (landT + landB) / 2],
-            ];
-            for (const [ax2, ay2] of alts) {
-              if (ax2 - wide / 2 < 4 || ax2 + wide / 2 > end - 4 || ay2 - high * 0.55 < 4 || ay2 + high * 0.55 > h - 4) continue;
-              if (free(ax2 - wide / 2, ay2 - high * 0.45, ax2 + wide / 2, ay2 + high * 0.45)) {
-                x = ax2; y = ay2; placed = true; break;
-              }
+        const winCap = Math.max(140, Math.min(end - 24, end * 0.42));
+        const groupWide = Math.min(winCap, Math.max(160, landR - landL));
+        const minPx = Math.max(10.5, (l.depth ? 10.5 : 12) * unit);
+
+        const measureLines = (pxTry, lns) => {
+          pen.font = landFont(l, pxTry);
+          pen.letterSpacing = `${spaced(l) * pxTry}px`;
+          const wd = lns.length === 1 && lns[0] === l.name
+            ? landWide(l, pxTry < SMALL) * pxTry
+            : Math.max(...lns.map(ln => pen.measureText(ln).width));
+          const stepY = pxTry * 1.15;
+          return { px: pxTry, lines: lns, wide: wd, high: pxTry + (lns.length - 1) * stepY, lineStep: stepY };
+        };
+        const tryPlace = (m) => {
+          if (m.wide > end - 12) return null;
+          let pxX = x, pxY = y;
+          if (pxX - m.wide / 2 < 6 || pxX + m.wide / 2 > end - 6) {
+            const minX = Math.max(6 + m.wide / 2, landL + m.wide / 2 - 12);
+            const maxX = Math.min(end - 6 - m.wide / 2, landR - m.wide / 2 + 12);
+            if (minX <= maxX) pxX = Math.max(minX, Math.min(maxX, pxX));
+            else if (landVisible && m.wide <= end - 12) pxX = Math.max(6 + m.wide / 2, Math.min(end - 6 - m.wide / 2, pxX));
+          }
+          if (landVisible && (pxY - m.high / 2 < 6 || pxY + m.high / 2 > h - 6) && m.high <= h - 12) {
+            pxY = Math.max(6 + m.high / 2, Math.min(h - 6 - m.high / 2, pxY));
+          }
+          const inBounds = (cx, cy) => cx - m.wide / 2 >= 4 && cx + m.wide / 2 <= end - 4 && cy - m.high * 0.55 >= 4 && cy + m.high * 0.55 <= h - 4;
+          if (inBounds(pxX, pxY) && free(pxX - m.wide / 2, pxY - m.high * 0.45, pxX + m.wide / 2, pxY + m.high * 0.45)) {
+            return { x: pxX, y: pxY, ...m };
+          }
+          const padY = l.depth ? 8 : 14;
+          const alts = [
+            [pxX, Math.max(6 + m.high / 2, landT - padY - m.high / 2)],
+            [pxX, Math.min(h - 6 - m.high / 2, landB + padY + m.high / 2)],
+            [Math.min(end - 6 - m.wide / 2, landR + 12 + m.wide / 2), (landT + landB) / 2],
+            [Math.max(6 + m.wide / 2, landL - 12 - m.wide / 2), (landT + landB) / 2],
+          ];
+          for (const [ax2, ay2] of alts) {
+            if (inBounds(ax2, ay2) && free(ax2 - m.wide / 2, ay2 - m.high * 0.45, ax2 + m.wide / 2, ay2 + m.high * 0.45)) {
+              return { x: ax2, y: ay2, ...m };
             }
           }
-          if (!placed) { landShown[k] = Math.min(landShown[k], 0.02); continue; }
+          return null;
+        };
+
+        // Never cut a land's name while it can be shown whole:
+        // (1) single line as wide as the group itself (up to 0.42 of the window),
+        // (2) two whole balanced lines at natural size,
+        // (3) smaller letters down to minPx (single line or two whole lines, up to 0.42 of the window),
+        // (4) only if it still cannot fit whole, cut at a word boundary with "…".
+        const hasSpace = /\s/.test(l.name.trim());
+        const tryWholeAt = (pxTry, maxW) => {
+          pen.font = landFont(l, pxTry);
+          pen.letterSpacing = `${spaced(l) * pxTry}px`;
+          const singleW = landWide(l, pxTry < SMALL) * pxTry;
+          if (singleW <= maxW) {
+            const p1 = tryPlace(measureLines(pxTry, [l.name]));
+            if (p1) return p1;
+          }
+          if (hasSpace) {
+            const two = splitTwoWholeLines(l.name, maxW);
+            if (two) {
+              const p2 = tryPlace(measureLines(pxTry, two));
+              if (p2) return p2;
+            }
+          }
+          return null;
+        };
+
+        const sizes = [];
+        const topPx = Math.max(minPx, size_);
+        for (let p = topPx; p >= minPx - 0.1; p *= 0.84) {
+          sizes.push(Math.max(minPx, p));
+          if (p <= minPx + 0.4) break;
         }
-        if (!out && goal >= 0.02 && (stillDrifting || landShown[k] !== goal)) moving = true;
-        if (landShown[k] < 0.02 || out) continue;
+        let chosenLayout = tryWholeAt(topPx, groupWide);
+        if (!chosenLayout) {
+          for (let si = 1; si < sizes.length && !chosenLayout; si++) {
+            chosenLayout = tryWholeAt(sizes[si], groupWide);
+          }
+        }
+        if (!chosenLayout && winCap > groupWide + 1) {
+          for (let si = 0; si < sizes.length && !chosenLayout; si++) {
+            chosenLayout = tryWholeAt(sizes[si], winCap);
+          }
+        }
+        if (!chosenLayout) {
+          for (let si = sizes.length - 1; si >= 0 && !chosenLayout; si--) {
+            const p = sizes[si];
+            pen.font = landFont(l, p);
+            pen.letterSpacing = `${spaced(l) * p}px`;
+            const cutLines = wrapLandNameCut(l.name, winCap);
+            chosenLayout = tryPlace(measureLines(p, cutLines));
+            if (chosenLayout) break;
+          }
+        }
+        if (!chosenLayout) {
+          landShown[k] = Math.min(landShown[k], 0.02);
+          continue;
+        }
+        const { px: usePx, lines, wide, high, lineStep } = chosenLayout;
+        x = chosenLayout.x; y = chosenLayout.y;
+        pen.font = landFont(l, usePx); pen.letterSpacing = `${spaced(l) * usePx}px`;
+        if (goal >= 0.02 && (stillDrifting || landShown[k] !== goal)) moving = true;
+        if (landShown[k] < 0.02) continue;
         const on = hoverLand === k;
         pen.globalAlpha = landShown[k] * (on ? 1 : (l.depth ? 0.86 : 0.95) * (1 - 0.45 * dim * (l.lit ? 0 : 1)));
-        const dx = (spaced(l) * size_) / 2;
+        const dx = (spaced(l) * usePx) / 2;
         const y0 = y - ((lines.length - 1) * lineStep) / 2;
         for (let li = 0; li < lines.length; li++) {
           const ly = y0 + li * lineStep;
-          pen.strokeStyle = inks.paper; pen.lineWidth = Math.max(6, size_ * 0.28); pen.strokeText(lines[li], x + dx, ly);
+          pen.strokeStyle = inks.paper; pen.lineWidth = Math.max(6, usePx * 0.28); pen.strokeText(lines[li], x + dx, ly);
           pen.fillStyle = pen.strokeStyle = on ? inks.ink : tint[k]; pen.fillText(lines[li], x + dx, ly);
-          if (look.fine && size_ >= SMALL) (pen.lineWidth = 0.35 + size_ * 0.009), pen.strokeText(lines[li], x + dx, ly);
+          if (look.fine && usePx >= SMALL) (pen.lineWidth = 0.35 + usePx * 0.009), pen.strokeText(lines[li], x + dx, ly);
         }
         const box = [k, x - wide / 2 - 4, y - high * 0.6, x + wide / 2 + 4, y + high * 0.6];
         boxes.push(box); block(box[1], box[2], box[3], box[4]);
+        landTexts.set(k, lines.join('\n'));
       }
       pen.letterSpacing = '0px';
       // ---------- the notes

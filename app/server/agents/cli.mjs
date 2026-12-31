@@ -133,6 +133,7 @@ export function whileAwake(ms, then) {
 }
 
 let probeCache = null;
+let lastProbeCache = null;
 let probeCacheAt = 0;
 let probeInFlight = null;
 const singleProbeCache = new Map(); // agentId -> { at, result }
@@ -460,6 +461,7 @@ export async function probeAllAgents(force = false) {
   probeInFlight = Promise.all(AGENT_IDS.map((id) => probeSingleAgent(id, force)))
     .then((results) => {
       probeCache = results;
+      lastProbeCache = results;
       probeCacheAt = Date.now();
       return results;
     })
@@ -474,9 +476,20 @@ const warned = new Map();
 const warningsIn = (stderr) => String(stderr || '').split(/[\r\n]+/).map((line) => line.replace(/\x1b\[[0-9;]*m/g, '').trim())
   .filter((line) => /^(?:\W|\d[\dT:.,-]*Z?\]?\s)*warn(?:ing)?\b/i.test(line)).join(' ').slice(0, 300) || null;
 
-export async function listAgents(archiveDir = null, { force = false } = {}) {
+async function quickInstalledResults() {
+  if (lastProbeCache) return lastProbeCache;
+  return Promise.all(AGENT_IDS.map(async (id) => ({
+    id,
+    installed: Boolean(await resolveAgentBinary(id)),
+    signedIn: null,
+    version: null,
+    models: [],
+  })));
+}
+
+export async function listAgents(archiveDir = null, { force = false, noWait = false } = {}) {
   const [results, sensitivity, todayUsage] = await Promise.all([
-    probeAllAgents(force),
+    noWait && !force && probeInFlight ? quickInstalledResults() : probeAllAgents(force),
     archiveDir ? getArchiveSensitivity(archiveDir) : Promise.resolve(null),
     archiveDir ? getTodayUsage(archiveDir) : Promise.resolve(null),
   ]);
@@ -1067,6 +1080,7 @@ async function reply({
   image = null,
   typed = '',
   quick = false,
+  leftOutWorkId = null,
 }, run) {
   const instructions = rules?.grant && { grant: rules.grant, only: !useMcp };
   if (instructions) {
@@ -1106,6 +1120,7 @@ async function reply({
         ...(instructions && { instructions }),
         ...(image ? { image } : {}),
         ...(quick ? { quick } : {}),
+        ...(leftOutWorkId ? { leftOutWorkId } : {}),
       });
       if (signal?.aborted) {
         const err = new Error('Stopped before the reply finished.');
@@ -1203,6 +1218,7 @@ async function reply({
           instructions,
           useMcp: Boolean(useMcp && resolvedArchiveDir),
           mayRead: picture?.path || null,
+          leftOutWorkId,
           env: childEnv,
         });
       }

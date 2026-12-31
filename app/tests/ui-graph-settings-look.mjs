@@ -68,8 +68,9 @@ try {
 
     if (!layout.orderOk) throw new Error('Order on Settings → Look must be themes, graph, then the rest');
     if (layout.role !== 'radiogroup' || layout.label !== 'Graph') throw new Error(`Bad radiogroup semantics: ${JSON.stringify(layout)}`);
-    if (layout.names.length !== 5 || !layout.svgs) throw new Error(`Expected 5 SVG style radios: ${JSON.stringify(layout)}`);
-    if (layout.checked !== 'pixelfield') throw new Error(`Proof should default to pixelfield, got ${layout.checked}`);
+    if (layout.names.length !== 6 || !layout.svgs) throw new Error(`Expected 6 SVG style radios: ${JSON.stringify(layout)}`);
+    if (layout.ids[0] !== 'atlas') throw new Error(`Atlas must stand first, got ${layout.ids[0]}`);
+    if (layout.checked !== 'atlas') throw new Error(`Proof should default to atlas, got ${layout.checked}`);
 
     // Arrow key navigation inside the radio group
     await page.locator('.set-graphs [aria-checked="true"]').focus();
@@ -77,10 +78,10 @@ try {
     const afterArrow = await page.evaluate(() => ({
       checked: document.querySelector('.set-graphs [aria-checked="true"]')?.dataset.id,
       focused: document.activeElement?.dataset?.id,
-      stored: JSON.parse(localStorage.getItem('alexandria:state-pending:default') || '{}')['graph.proof']?.v || null,
+      stored: JSON.parse(localStorage.getItem('alexandria:state-pending:default') || '{}')['graph.of.proof']?.v || null,
     }));
-    if (afterArrow.checked !== 'planet' || afterArrow.focused !== 'planet') {
-      throw new Error(`ArrowRight did not move to planet: ${JSON.stringify(afterArrow)}`);
+    if (afterArrow.checked !== 'celestial' || afterArrow.focused !== 'celestial') {
+      throw new Error(`ArrowRight did not move to celestial: ${JSON.stringify(afterArrow)}`);
     }
 
     // Mouse click selects Uranographia, persists across navigating to #graph, and Back from Settings lands on the chosen graph
@@ -94,8 +95,31 @@ try {
     await page.locator('.looks .look[data-id="mordant"]').click();
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'mordant');
     const mordantChecked = await page.evaluate(() => document.querySelector('.set-graphs [aria-checked="true"]')?.dataset.id);
-    if (mordantChecked !== 'cloisonne') {
-      throw new Error(`Expected Mordant to show cloisonne checked, got ${mordantChecked}`);
+    if (mordantChecked !== 'atlas') {
+      throw new Error(`Expected Mordant to default to atlas, got ${mordantChecked}`);
+    }
+  });
+
+  await runner.check('Legacy graph.<theme> choice carries over until replaced by graph.of.<theme>', async () => {
+    await fetch(`${srv.baseUrl}/api/state`, {
+      method: 'PUT',
+      headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'graph.habitus', value: 'planet' }),
+    });
+    const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await authenticateContext(ctx2, srv);
+    const page2 = await ctx2.newPage();
+    try {
+      await page2.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=habitus&light=day#graph`, { waitUntil: 'domcontentloaded' });
+      await page2.waitForSelector('#graph-host[data-state=ready][data-graph=planet]', { timeout: 30000 });
+      await page2.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=habitus&light=day#settings/look`, { waitUntil: 'domcontentloaded' });
+      await page2.waitForSelector('.set-graphs [data-id="planet"][aria-checked="true"]', { timeout: 15000 });
+      await page2.locator('.set-graphs [role="radio"][data-id="atlas"]').click();
+      await page2.waitForSelector('.set-graphs [data-id="atlas"][aria-checked="true"]', { timeout: 10000 });
+      await nav.place(page2, '#graph');
+      await page2.waitForSelector('#graph-host[data-state=ready][data-graph=atlas]', { timeout: 30000 });
+    } finally {
+      await ctx2.close();
     }
   });
 

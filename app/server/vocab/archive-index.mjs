@@ -4,6 +4,7 @@ import { exclusionsForAgents, loadArchiveExclusionMap, matchExclusion, passageRu
 import { listAllowedLinkedNotes, readAllowedLinkedNote } from '../memory/linked-notes.mjs';
 import { asGiven } from '../memory/as-given.mjs';
 import { given as bare } from '../../ui/desk/withheld.js';
+import { compareNoteOrder } from '../../ui/studio/living.js';
 
 export const PASSAGE_REF_TYPES = new Set([
   'block',
@@ -487,10 +488,11 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
     }
   }
 
-  const linkedList = await listAllowedLinkedNotes(archiveDir, exclusions, archiveMap, { limit: 15 });
+  const linkedList = await listAllowedLinkedNotes(archiveDir, exclusions, archiveMap, { limit: 40 });
   if (linkedList.notes.length > 0 && place !== 'graph') {
+    const orderedLinked = [...linkedList.notes].sort((a, b) => compareNoteOrder(a.path || a.ref, b.path || b.ref));
     push('Linked notes:', maxChars, APP);
-    for (const n of linkedList.notes.slice(0, 15)) {
+    for (const n of orderedLinked.slice(0, 15)) {
       const displayTitle = n.folder ? `${n.folder} · ${n.title}` : n.title;
       const dateStr = n.updated ? ` [${String(n.updated).slice(0, 10)}]` : '';
       const snip = clipVerbatim(n.opening || n.title, 80);

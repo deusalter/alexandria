@@ -217,21 +217,30 @@ try {
     assert.ok(macBox.fRight <= macBox.mLeft + 1, `Mac #forward (${macBox.fRight}) overlaps wordmark (${macBox.mLeft})`);
     await topPage.close();
 
-    // Left-bar macOS chrome simulation: clears traffic lights vertically (padding-top) without overlapping wordmark.
+    // Left-bar macOS chrome simulation (matching desktop/main.mjs): #rail-corner stands to the right of the traffic lights (x: 20..80) and above the wordmark.
     const macLeft = await page.evaluate(() => {
       const style = document.createElement('style');
       style.id = 'test-mac-left';
-      style.textContent = 'html.desktop-mac[data-nav="left"] #head { padding-top: calc(var(--s-4) + 28px); }';
+      style.textContent = 'html.desktop-mac[data-nav="left"] #head { padding-top: 52px; }';
       document.head.append(style);
       document.documentElement.classList.add('desktop-mac');
       dispatchEvent(new Event('resize'));
+      const fold = document.getElementById('rail-fold').getBoundingClientRect();
       const b = document.getElementById('back').getBoundingClientRect();
       const f = document.getElementById('forward').getBoundingClientRect();
+      const m = document.querySelector('#head .wordmark').getBoundingClientRect();
       document.documentElement.classList.remove('desktop-mac');
       style.remove();
-      return { bTop: b.top, fTop: f.top };
+      return {
+        foldLeft: Math.round(fold.left),
+        bLeft: Math.round(b.left),
+        fLeft: Math.round(f.left),
+        fBottom: Math.round(f.bottom),
+        mTop: Math.round(m.top),
+      };
     });
-    assert.ok(macLeft.bTop >= 32 && macLeft.fTop >= 32, `Left-bar Mac #back/#forward must clear traffic lights vertically (>= 32), got ${JSON.stringify(macLeft)}`);
+    assert.ok(macLeft.foldLeft >= 84 && macLeft.bLeft >= 84 && macLeft.fLeft > macLeft.bLeft, `Left-bar Mac #rail-corner must clear traffic lights horizontally (>= 84), got ${JSON.stringify(macLeft)}`);
+    assert.ok(macLeft.mTop >= macLeft.fBottom - 2, `Left-bar Mac wordmark must stand below #rail-corner, got ${JSON.stringify(macLeft)}`);
   });
 
   await runner.check('panels and drawers close with Escape and never create history steps', async () => {
