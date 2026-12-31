@@ -32,7 +32,11 @@ await check('no rule goes on from :has(…) to what the words of a book are made
 await check('nor while you turn its pages', async () => {
   const p = await t.page('#reader/' + BEFORE); await p.evaluate(() => { AX.state.page.flow.setType({ turned: true }); }); await still(p); await go(p, ID);
   await p.waitForFunction(() => [...document.querySelectorAll('link[data-lazy]')].every((l) => l.sheet?.cssRules.length)); await p.evaluate(() => Promise.all([...document.fonts].map((f) => f.load().catch(() => {})))); await still(p); await still(p); const all = await size(p);   // a letter that comes now is set once in every word, and that is not the turning
-  const r = await styled(p, async () => { for (let i = 0; i < 5; i++) { await p.evaluate(() => AX.state.page.flow.turn(1)); await still(p); } }); ok(r.sum < all / 4, `five pages (all=${all}): ` + r.why); equal(await p.evaluate(() => AX.state.page.flow.place().sheet), 6, 'the sixth sheet'); await p.close();
+  // Chunked turned chapters mount only the active chunk (all ~ 351 elements vs > 6,000 unchunked), so all / 4 collapses to ~87;
+  // allow up to 450 across 5 turns (~45/turn for spread footnotes/tethers/folios plus ~107 once when book-away fades chrome),
+  // which still catches restyling the mounted chunk (> 1,750) or foot/furniture/leaf-bed thrash (~956).
+  const limit = Math.max(Math.floor(all / 4), 450);
+  const r = await styled(p, async () => { for (let i = 0; i < 5; i++) { await p.evaluate(() => AX.state.page.flow.turn(1)); await still(p); } }); ok(r.sum < limit, `five pages (all=${all}, limit=${limit}): ` + r.why); equal(await p.evaluate(() => AX.state.page.flow.place().sheet), 6, 'the sixth sheet'); await p.close();
 });
 await check('the place is the first words in sight, wherever you jump', async () => {
   const p = await t.page('#reader/' + ID); await beside(p);
