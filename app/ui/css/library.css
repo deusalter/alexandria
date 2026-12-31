@@ -261,7 +261,8 @@ html[data-light=night] .lib-flap-cover {
   text-decoration: none;
   transition: border-color var(--m-1, 140ms) ease;
 }
-.lib-flap-excerpt:hover, .lib-flap-excerpt:focus-visible { border-inline-start-color: var(--accent); color: var(--ground-ink); }
+.lib-flap-excerpt:hover { border-inline-start-color: var(--accent); color: var(--ground-ink); }
+.lib-flap-excerpt:focus-visible { border-inline-start-color: var(--focus, var(--accent)); color: var(--ground-ink); }
 .lib-flap-excerpt-text {
   margin: 0;
   font: 400 var(--t-3)/1.56 var(--f-text);
@@ -334,17 +335,23 @@ html[data-light=night] .lib-flap-cover {
 }
 @container (max-width: 780px) {
   .lib-body.has-flap { flex-direction: column; }
-  .lib-body.has-flap .lib-shelf-pane { flex: 1 1 54%; min-height: calc(200 * var(--u)); }
+  .lib-body.has-flap .lib-shelf-pane { flex: 1 1 48%; min-height: min(calc(160 * var(--u)), 44%); }
   .lib-body.has-flap .lib-shelf-pane > .shelf.stand,
   .lib-body.has-flap .lib-shelf-pane > .shelf.m-shelf { padding-right: var(--edge); }
   .lib-flap {
-    flex: 0 1 46%;
-    max-height: 46%;
+    flex: 1 1 52%;
+    max-height: 56%;
+    min-height: 0;
     border-inline-start: 0;
     border-top: 1px solid var(--rule);
     padding: var(--s-4) var(--edge) var(--s-5);
   }
   .lib-flap-cover { width: calc(78 * var(--u)); }
+}
+@media (max-height: 460px) {
+  .lib-flap { padding: var(--s-3) var(--edge); }
+  .lib-flap-inner { gap: var(--s-3); }
+  .lib-flap-cover { width: calc(56 * var(--u)); }
 }
 
 /* Theme-specific dressings for the single book-details build across all eleven themes. */
