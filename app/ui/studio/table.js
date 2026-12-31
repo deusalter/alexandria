@@ -219,6 +219,7 @@ export function mountTable(host, route, ctx) {
   async function runUndo() {
     const top = undoStack.pop();
     if (!top) return;
+    lastChapterAddedAt = 0;
     setStatus('');
     await top.undo();
   }
