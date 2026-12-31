@@ -37,7 +37,7 @@ try {
     }
   }
   await fetch(`${srv.baseUrl}/api/graph`, { headers: srv.headers });
-  for (const key of ['graph.mordant', 'graph.proof']) {
+  for (const key of ['graph.of.mordant', 'graph.of.proof']) {
     await fetch(`${srv.baseUrl}/api/state`, {
       method: 'PUT',
       headers: { ...srv.headers, 'Content-Type': 'application/json' },

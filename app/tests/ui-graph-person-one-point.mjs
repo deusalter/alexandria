@@ -91,11 +91,6 @@ try {
   browser = await launchBrowser();
 
   await runner.check('Graph Find shows one Clara Vance with ties of both, and opening opens the note', async () => {
-    await fetch(`${srv.baseUrl}/api/state`, {
-      method: 'PUT',
-      headers: { ...srv.headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ key: 'graph.mordant', value: 'pixelfield' }),
-    });
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
     await authenticateContext(ctx, srv);
     const page = await ctx.newPage();
