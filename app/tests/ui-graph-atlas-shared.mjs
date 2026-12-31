@@ -11,7 +11,7 @@
 import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { startRealServer, launchBrowser, authenticateContext, createRunner, MOCK_AGENTS, makeSse, nav } from './ui-harness.mjs';
+import { startRealServer, launchBrowser, authenticateContext, createRunner, MOCK_AGENTS, makeSse, nav, waitInPage } from './ui-harness.mjs';
 
 const runner = createRunner();
 let srv = null;
@@ -174,7 +174,7 @@ try {
     });
     await f.locator('#gl').click({ button: 'right', position: { x: oBox.x, y: oBox.y } });
     await f.locator('#land-menu .lm-act', { hasText: 'Shut' }).click();
-    await page.waitForFunction(async () => (await fetch('/api/state', { cache: 'no-store' }).then(r => r.json()))?.state?.atlas?.shut?.Orchard === true, null, { timeout: 6000 });
+    await waitInPage(page, async () => (await fetch('/api/state', { cache: 'no-store' }).then(r => r.json()))?.state?.atlas?.shut?.Orchard === true, undefined, 'atlas shut Orchard persisted', 6000);
 
     await page.reload({ waitUntil: 'domcontentloaded' });
     f = await waitAtlasSettled(page);
@@ -274,7 +274,7 @@ try {
     await f.locator('#gl').click({ button: 'right', position: { x: qBox.x, y: qBox.y } });
     await f.locator('#land-menu .lm-sw[data-hue="4"]').click();
     await page.keyboard.press('Escape');
-    await page.waitForFunction(async () => (await fetch('/api/state', { cache: 'no-store' }).then(r => r.json()))?.state?.atlas?.colours?.Quarry === 4, null, { timeout: 6000 });
+    await waitInPage(page, async () => (await fetch('/api/state', { cache: 'no-store' }).then(r => r.json()))?.state?.atlas?.colours?.Quarry === 4, undefined, 'atlas Quarry colour persisted', 6000);
 
     const snap = () => f.evaluate(() => {
       const a = window.graph.atlas;
@@ -433,7 +433,7 @@ try {
       const a = window.graph.atlas;
       return [a.at[2 * (a.nodes.length + qi)], a.at[2 * (a.nodes.length + qi) + 1]];
     }, qh.qi);
-    await page.waitForFunction(async () => Boolean((await fetch('/api/state', { cache: 'no-store' }).then(r => r.json()))?.state?.atlas?.moved?.Quarry), null, { timeout: 6000 });
+    await waitInPage(page, async () => Boolean((await fetch('/api/state', { cache: 'no-store' }).then(r => r.json()))?.state?.atlas?.moved?.Quarry), undefined, 'atlas moved Quarry persisted', 6000);
 
     // Delete places cache on disk and reload
     await fsp.rm(path.join(srv.archiveDir, '.alexandria', 'graph'), { recursive: true, force: true });
