@@ -16,8 +16,13 @@ const archiveDir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-ask-resize-draft-
 let srv = null;
 let browser = null;
 
+let nextReply = null;
 setConversationRunner(async ({ prompt, onDelta }) => {
-  onDelta('Answer to: ' + String(prompt || '').slice(0, 60));
+  const plan = nextReply;
+  nextReply = null;
+  if (plan?.fail) throw new Error(plan.fail);
+  if (plan?.delay) await new Promise((r) => setTimeout(r, plan.delay));
+  onDelta(plan?.text || ('Answer to: ' + String(prompt || '').slice(0, 60)));
 });
 
 const startApp = async () => {
@@ -237,8 +242,212 @@ try {
       await page2.locator('#ask').click();
       await page2.waitForSelector('.dlg .dl-line:focus');
       assert.equal(await page2.locator('.dlg .dl-line').inputValue(), 'Which books mention fog?', 'Library draft must survive full restart');
+      await page2.locator('.dlg .dl-line').fill('');
+      await page2.keyboard.press('Escape');
+      await page2.waitForSelector('.dlg', { state: 'detached' });
+      await settleStore(page2);
     } finally {
       await ctx2.close();
+    }
+  });
+
+  await runner.check('Notes and folders each keep their own draft, empty-key places keep none, and deleting a note drops its draft', async () => {
+    const notesRoot = path.join(archiveDir, 'memory', 'notes');
+    fs.mkdirSync(path.join(notesRoot, 'Harbours'), { recursive: true });
+    fs.writeFileSync(path.join(notesRoot, 'Alpha.md'), '# Alpha\n\nFirst note.\n');
+    fs.writeFileSync(path.join(notesRoot, 'Beta.md'), '# Beta\n\nSecond note.\n');
+    fs.writeFileSync(path.join(notesRoot, 'Harbours', 'Pier.md'), '# Pier\n\nHarbour note.\n');
+    assert.ok((await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers })).ok);
+
+    const { ctx, page } = await makePage(srv, { width: 1280, height: 800 });
+    const settleStore = (p) => p.evaluate(async () => (await import('/ui/js/store.js')).store.settled());
+    const readStateDrafts = () => {
+      try {
+        return JSON.parse(fs.readFileSync(path.join(archiveDir, 'state.json'), 'utf8'))['ask.drafts'] || null;
+      } catch {
+        return null;
+      }
+    };
+    try {
+      // Note Alpha gets its own draft key.
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#human-memory/n/Alpha.md`, { waitUntil: 'load' });
+      await page.waitForSelector('.sheet, .ns-title, .nt-leaf');
+      await page.locator('#ask').click();
+      await page.waitForSelector('.dlg .dl-line:focus');
+      await page.locator('.dlg .dl-line').fill('about alpha');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.dlg', { state: 'detached' });
+
+      // Note Beta starts empty (Alpha's draft never leaks into Beta) and gets its own key.
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#human-memory/n/Beta.md`, { waitUntil: 'load' });
+      await page.waitForSelector('.sheet, .ns-title, .nt-leaf');
+      await page.locator('#ask').click();
+      await page.waitForSelector('.dlg .dl-line:focus');
+      assert.equal(await page.locator('.dlg .dl-line').inputValue(), '', 'Alpha draft must not appear on Beta');
+      await page.locator('.dlg .dl-line').fill('about beta');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.dlg', { state: 'detached' });
+
+      // Folder Harbours gets its own draft key.
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#human-memory/f/Harbours`, { waitUntil: 'load' });
+      await page.waitForSelector('.fp, .nc-here');
+      await page.locator('#ask').click();
+      await page.waitForSelector('.dlg .dl-line:focus');
+      assert.equal(await page.locator('.dlg .dl-line').inputValue(), '', 'Note drafts must not appear on a folder');
+      await page.locator('.dlg .dl-line').fill('about harbours folder');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.dlg', { state: 'detached' });
+
+      // Generic notes root (no specific note or folder) keeps no shared draft.
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#human-memory/notes`, { waitUntil: 'load' });
+      await page.waitForSelector('.page.mind');
+      await page.locator('#ask').click();
+      await page.waitForSelector('.dlg .dl-line:focus');
+      assert.equal(await page.locator('.dlg .dl-line').inputValue(), '', 'No draft should leak into generic notes root');
+      await page.locator('.dlg .dl-line').fill('should not be kept');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.dlg', { state: 'detached' });
+      await settleStore(page);
+
+      const drafts = readStateDrafts() || {};
+      assert.equal(drafts['human-memory:note:Alpha.md'], 'about alpha', `Expected Alpha draft: ${JSON.stringify(drafts)}`);
+      assert.equal(drafts['human-memory:note:Beta.md'], 'about beta', `Expected Beta draft: ${JSON.stringify(drafts)}`);
+      assert.equal(drafts['human-memory:note-folder:Harbours'], 'about harbours folder', `Expected folder draft: ${JSON.stringify(drafts)}`);
+      assert.equal('human-memory' in drafts, false, `Must never store a bare shared human-memory key: ${JSON.stringify(drafts)}`);
+
+      // Deleting Alpha.md prunes its draft from state.json.
+      const del = await fetch(`${srv.baseUrl}/api/notes/file?path=Alpha.md`, { method: 'DELETE', headers: srv.headers });
+      assert.ok(del.ok, 'delete Alpha.md should succeed');
+      await page.evaluate(async () => {
+        const { emit } = await import('/ui/js/bus.js');
+        emit('notes:changed');
+      });
+      await page.waitForFunction(() => {
+        const map = window.AX.store.get('ask.drafts', {}) || {};
+        return !('human-memory:note:Alpha.md' in map);
+      });
+      await settleStore(page);
+      const afterDel = readStateDrafts() || {};
+      assert.equal('human-memory:note:Alpha.md' in afterDel, false, `Deleted note draft must be pruned: ${JSON.stringify(afterDel)}`);
+      assert.equal(afterDel['human-memory:note:Beta.md'], 'about beta', 'Other note drafts stay intact');
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  await runner.check('Empty Ask box in a second window never erases a saved draft, and a quietly opened answer fills and keeps the draft', async () => {
+    const { ctx: ctxA, page: pageA } = await makePage(srv, { width: 1280, height: 800 });
+    const { ctx: ctxB, page: pageB } = await makePage(srv, { width: 1280, height: 800 });
+    const settleStore = (p) => p.evaluate(async () => (await import('/ui/js/store.js')).store.settled());
+    const readStateDrafts = () => {
+      try {
+        return JSON.parse(fs.readFileSync(path.join(archiveDir, 'state.json'), 'utf8'))['ask.drafts'] || {};
+      } catch {
+        return {};
+      }
+    };
+    try {
+      // Open the same book in B (empty Ask open) and A (types draft).
+      await pageB.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#reader/${text1}`, { waitUntil: 'load' });
+      await pageB.waitForSelector('.book .blk');
+      await pageB.keyboard.press('a');
+      await pageB.waitForSelector('.dlg .dl-line:focus');
+      assert.equal(await pageB.locator('.dlg .dl-line').inputValue(), '', 'Window B Ask starts empty');
+
+      await pageA.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#reader/${text1}`, { waitUntil: 'load' });
+      await pageA.waitForSelector('.book .blk');
+      await pageA.keyboard.press('a');
+      await pageA.waitForSelector('.dlg .dl-line:focus');
+      await pageA.locator('.dlg .dl-line').fill('written in window A');
+      await pageA.keyboard.press('Escape');
+      await pageA.waitForSelector('.dlg', { state: 'detached' });
+      await settleStore(pageA);
+      assert.equal(readStateDrafts()[`reader:${work1.id}`], 'written in window A', 'Window A draft is on disk');
+
+      // Closing empty Ask in B must NOT erase Window A's draft on disk.
+      await pageB.keyboard.press('Escape');
+      await pageB.waitForSelector('.dlg', { state: 'detached' });
+      await settleStore(pageB);
+      assert.equal(readStateDrafts()[`reader:${work1.id}`], 'written in window A', 'Closing empty Ask in window B must not erase window A draft');
+
+      // Quietly opened answer at start (via /api/answers/left) fills the line with the saved draft and closing outside keeps it.
+      const summonsList = (await (await fetch(`${srv.baseUrl}/api/conversations`, { headers: srv.headers })).json()).conversations || [];
+      const convId = summonsList.find((c) => c?.anchor?.textId === text1)?.id;
+      assert.ok(convId, 'Expected an existing conversation on book 1 from earlier check');
+
+      const { ctx: ctxC, page: pageC } = await makePage(srv, { width: 1280, height: 800 });
+      try {
+        await pageC.route('**/api/answers/left', (r) => r.fulfill({ json: { conversations: [convId] } }));
+        await pageC.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#reader/${text1}`, { waitUntil: 'load' });
+        await pageC.waitForSelector('.dlg .dl-line');
+        assert.equal(await pageC.locator('.dlg .dl-line').inputValue(), 'written in window A', 'Quietly opened Ask box must load the saved draft into its line');
+        await pageC.mouse.click(640, 200);
+        await pageC.waitForSelector('.dlg', { state: 'detached' });
+        await settleStore(pageC);
+        assert.equal(readStateDrafts()[`reader:${work1.id}`], 'written in window A', 'Closing quietly opened Ask must keep the saved draft');
+      } finally {
+        await ctxC.close();
+      }
+    } finally {
+      await ctxA.close();
+      await ctxB.close();
+    }
+  });
+
+  await runner.check('Refused Ask question stays as draft on reload, and sent Quick Ask reloaded mid-stream does not return as unsent', async () => {
+    const { ctx, page } = await makePage(srv, { width: 1280, height: 800 });
+    const settleStore = (p) => p.evaluate(async () => (await import('/ui/js/store.js')).store.settled());
+    try {
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#reader/${text2}`, { waitUntil: 'load' });
+      await page.waitForSelector('.book .blk');
+      await page.keyboard.press('a');
+      await page.waitForSelector('.dlg .dl-line:focus');
+
+      // Refused Ask question persists immediately so reload recovers it.
+      nextReply = { fail: 'Agent unavailable.' };
+      await page.locator('.dlg .dl-line').fill('Refused question that must survive reload');
+      await page.locator('.dlg .dl-line').press('Enter');
+      await page.waitForSelector('.dl-failed');
+      await settleStore(page);
+      await page.reload({ waitUntil: 'load' });
+      await page.waitForSelector('.book .blk');
+      await page.keyboard.press('a');
+      await page.waitForSelector('.dlg .dl-line:focus');
+      assert.equal(await page.locator('.dlg .dl-line').inputValue(), 'Refused question that must survive reload', 'Refused question must stay as draft across reload');
+      await page.locator('.dlg .dl-line').fill('');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.dlg', { state: 'detached' });
+      await settleStore(page);
+
+      // Quick Ask: send, then reload BEFORE the answer arrives -> sent question must NOT return as unsent.
+      await page.evaluate(() => {
+        const b = document.querySelector('.book .column [data-block]');
+        const w = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+        let n = null;
+        while (w.nextNode()) {
+          if (!w.currentNode.parentElement?.closest('.pn') && w.currentNode.nodeValue.trim().length > 10) { n = w.currentNode; break; }
+        }
+        const r = document.createRange();
+        r.setStart(n, 0);
+        r.setEnd(n, Math.min(20, n.length));
+        const s = getSelection();
+        s.removeAllRanges();
+        s.addRange(r);
+      });
+      nextReply = { delay: 3000, text: 'Slow quick answer.' };
+      await page.keyboard.press('Shift+A');
+      await page.waitForSelector('.qk-leaf .qk-line:focus');
+      await page.locator('.qk-leaf .qk-line').fill('Sent quick question before reload');
+      await page.locator('.qk-leaf .qk-line').press('Enter');
+      await page.waitForSelector('.qk-leaf .qk-q:not([hidden])');
+      await settleStore(page);
+      await page.reload({ waitUntil: 'load' });
+      await page.waitForSelector('.book .blk');
+      await page.keyboard.press('Shift+A');
+      await page.waitForSelector('.qk-leaf .qk-line:focus');
+      assert.equal(await page.locator('.qk-leaf .qk-line').inputValue(), '', 'Sent Quick Ask reloaded mid-stream must not return as unsent');
+    } finally {
+      await ctx.close();
     }
   });
 

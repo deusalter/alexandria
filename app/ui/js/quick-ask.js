@@ -71,6 +71,10 @@ function findExistingQuick(anchorPayload, question) {
 
 let active = null;
 let savedDraft = '';
+let unloading = false;
+if (typeof addEventListener === 'function') {
+  for (const ev of ['beforeunload', 'pagehide']) addEventListener(ev, () => { unloading = true; });
+}
 const cleanDraft = (s) => String(s || '').replace(/\r\n?/g, '\n').trim();
 const takeDraft = () => { const prev = savedDraft; savedDraft = ''; return prev; };
 const mergeDraft = (...parts) => parts.map(cleanDraft).filter(Boolean).join('\n');
@@ -101,10 +105,17 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
   closeQuickAsk();
   closeModelPicker(false);
 
+  let hadDraft = false;
   const persistDraft = (words) => {
     const clean = cleanDraft(words);
-    if (onSaveDraft) onSaveDraft(clean);
-    else if (clean) savedDraft = mergeDraft(clean, savedDraft);
+    if (clean) {
+      hadDraft = true;
+      if (onSaveDraft) onSaveDraft(clean);
+      else savedDraft = mergeDraft(clean, savedDraft);
+    } else if (hadDraft) {
+      hadDraft = false;
+      if (onSaveDraft) onSaveDraft('');
+    }
   };
 
   if (!agent) {
@@ -150,13 +161,20 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     spellcheck: 'true',
   });
   line.value = mergeDraft(initialWords, takeDraft());
+  hadDraft = Boolean(cleanDraft(line.value));
   const fitLine = () => {
     line.style.height = 'auto';
     if (line.scrollHeight > 0) line.style.height = Math.min(120, line.scrollHeight) + 'px';
   };
   line.addEventListener('input', () => {
     fitLine();
-    onDraftChange?.(line.value);
+    if (cleanDraft(line.value)) {
+      hadDraft = true;
+      onDraftChange?.(line.value);
+    } else if (hadDraft) {
+      hadDraft = false;
+      onDraftChange?.('');
+    }
     const have = usableAgents(knownAgentList() || []);
     const named = addressee(line.value, have);
     if (named && named !== agent) {
@@ -332,6 +350,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
         retryRow.replaceChildren();
         answerEl.hidden = false;
         renderAnswerInto(answerEl, lastAnswer);
+        hadDraft = false;
         onSent?.();
         drawFoot();
         announce(`${agentName(agent)} answered earlier.`);
@@ -354,6 +373,8 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     const name = newRun();
     const ctrl = new AbortController();
     run = { name, ctrl };
+    hadDraft = false;
+    onSent?.();
     drawFoot();
 
     const chosen = modelOverride !== undefined ? modelOverride : chosenModel(agent, place);
@@ -471,7 +492,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
         errorEl.hidden = false;
         retryRow.replaceChildren(...buttons);
         retryRow.hidden = false;
-        onDraftChange?.(lastRawQuestion || lastQuestion);
+        if (!lastAnswer && !unloading) persistDraft(lastRawQuestion || lastQuestion);
         drawFoot();
       },
       unfinished() {
@@ -481,7 +502,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
           failed = true;
           errorEl.textContent = 'No answer came.';
           errorEl.hidden = false;
-          onDraftChange?.(lastRawQuestion || lastQuestion);
+          if (!unloading) persistDraft(lastRawQuestion || lastQuestion);
         }
         drawFoot();
       },

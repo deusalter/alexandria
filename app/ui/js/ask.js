@@ -31,17 +31,45 @@ let leavingAsk = null; // finish handle for a closing dock/ghost still gliding o
 const finishLeaving = () => { const h = leavingAsk; leavingAsk = null; h?.finish(); };
 const DRAFTS_KEY = 'ask.drafts';
 const MAX_DRAFTS = 40;
+let unloading = false;
+if (typeof addEventListener === 'function') {
+  for (const ev of ['beforeunload', 'pagehide']) addEventListener(ev, () => { unloading = true; });
+}
 const joinDraft = (...parts) => parts.map(p => String(p || '').trim()).filter(Boolean).join('\n');
+const decodePart = s => { try { return decodeURIComponent(s); } catch { return s; } };
 function draftKeyOf(about) {
   if (!about) return '';
   const place = about.place || state.route?.surface || '';
-  if (place === 'reader' || place === 'studio') {
+  if (place === 'reader') {
     const book = wholeOf(about);
-    const id = book?.id || about.textId || about.ref || '';
-    return id ? `${place}:${id}` : place;
+    const id = book?.id || (about.textId && (A.get(about.textId)?.workId || about.textId)) || about.ref || '';
+    return id ? `reader:${id}` : '';
   }
-  const target = about.ref || (Array.isArray(about.refs) ? about.refs[0] : '') || '';
-  return target ? `${place}:${target}` : place;
+  if (place === 'studio') {
+    const ch = (about.textId && (A.typeOf(about.textId) === 'chapter' || about.textId.includes('/')) ? about.textId : '')
+      || (about.P?.id && (A.typeOf(about.P.id) === 'chapter' || about.P.id.includes('/')) ? about.P.id : '');
+    if (ch) return `studio:${ch}`;
+    const ms = wholeOf(about)?.id
+      || (about.ref && /^ms-/.test(about.ref) ? about.ref : '')
+      || (state.route?.surface === 'studio' && state.route.arg && !/^(?:projects|new|folder\/)/.test(state.route.arg) ? state.route.arg : '');
+    return ms ? `studio:${ms}` : '';
+  }
+  if (place === 'human-memory') {
+    let target = about.ref || about.of?.ref || '';
+    if (!target && about.P?.path) target = 'note:' + about.P.path;
+    if (!target && state.route?.surface === 'human-memory') {
+      const arg = state.route.arg || '';
+      if (arg.startsWith('n/') && arg.length > 2) target = 'note:' + decodePart(arg.slice(2));
+      else if (arg.startsWith('f/') && arg.length > 2) target = 'note-folder:' + decodePart(arg.slice(2));
+      else if (arg && A.get(arg)) target = arg;
+    }
+    if (!target && state.about?.ref) target = state.about.ref;
+    return target ? `human-memory:${target}` : '';
+  }
+  const target = about.ref || about.of?.ref
+    || (Array.isArray(about.refs) && about.refs.length ? [...about.refs].sort().join(',') : '')
+    || (place && state.route?.surface === place && state.route.arg && A.get(state.route.arg) ? state.route.arg : '');
+  return place && target ? `${place}:${target}` : '';
 }
 function readDraftMap() {
   const raw = store.get(DRAFTS_KEY, null);
@@ -74,17 +102,95 @@ function setDraft(key, words, { immediate = false } = {}) {
   writeDraftMap(map, { immediate });
 }
 const draftFor = about => getDraft(draftKeyOf(about));
+function loadDraftInto(o) {
+  if (!o || o.skipDraft) return '';
+  const d = draftFor(o.about);
+  if (d) o.hadDraft = true;
+  return d;
+}
+function saveBoxDraft(o, typedWords, refusedWords = '', { immediate = true } = {}) {
+  if (!o || o.skipDraft) return;
+  const key = draftKeyOf(o.about);
+  if (!key) return;
+  const combined = joinDraft(refusedWords, o.extra, typedWords);
+  if (combined) {
+    o.hadDraft = true;
+    setDraft(key, combined, { immediate });
+  } else if (o.hadDraft) {
+    setDraft(key, '', { immediate });
+    o.hadDraft = false;
+  }
+}
 function unsaidFor(about, ...words) {
   const key = draftKeyOf(about);
   const added = joinDraft(...words);
   if (!key || !added) return;
-  if (open && draftKeyOf(open.about) === key) {
+  if (open && !open.skipDraft && draftKeyOf(open.about) === key) {
     open.extra = joinDraft(added, open.extra);
+    open.hadDraft = true;
     setDraft(key, joinDraft(open.extra, open.view.words), { immediate: true });
     return;
   }
   setDraft(key, joinDraft(added, getDraft(key)), { immediate: true });
 }
+function pruneArchiveDrafts() {
+  if (!A || !Array.isArray(A.works)) return;
+  const map = readDraftMap();
+  let changed = false;
+  for (const key of Object.keys(map)) {
+    const colon = key.indexOf(':');
+    if (colon < 0) { delete map[key]; changed = true; continue; }
+    const place = key.slice(0, colon), target = key.slice(colon + 1);
+    if (!target) { delete map[key]; changed = true; continue; }
+    if ((place === 'reader' || place === 'library') && /^w-/.test(target) && !A.get(target)) {
+      delete map[key]; changed = true;
+    } else if (place === 'studio' && /^ms-/.test(target) && !A.get(target)) {
+      delete map[key]; changed = true;
+    } else if (place === 'human-memory' && /^h-/.test(target) && !A.get(target)) {
+      delete map[key]; changed = true;
+    }
+  }
+  if (changed) writeDraftMap(map, { immediate: true });
+}
+let pruningNotes = false;
+async function pruneNoteDrafts() {
+  if (pruningNotes) return;
+  const before = readDraftMap();
+  const noteKeys = Object.keys(before).filter(k => k.startsWith('human-memory:note:'));
+  const folderKeys = Object.keys(before).filter(k => k.startsWith('human-memory:note-folder:'));
+  if (!noteKeys.length && !folderKeys.length) return;
+  pruningNotes = true;
+  try {
+    let existingPaths = null;
+    if (noteKeys.length) {
+      const qs = noteKeys.map(k => 'path=' + encodeURIComponent(k.slice('human-memory:note:'.length))).join('&');
+      const res = await api('GET', `/api/notes/list?${qs}`);
+      if (Array.isArray(res?.notes)) existingPaths = new Set(res.notes.map(n => n.path));
+    }
+    let existingFolders = null;
+    if (folderKeys.length) {
+      const res = await api('GET', '/api/notes/tree?allFolders=1');
+      if (Array.isArray(res?.allFolders)) existingFolders = new Set(res.allFolders);
+    }
+    const map = readDraftMap();
+    let changed = false;
+    if (existingPaths) {
+      for (const k of noteKeys) {
+        if (k in map && !existingPaths.has(k.slice('human-memory:note:'.length))) { delete map[k]; changed = true; }
+      }
+    }
+    if (existingFolders) {
+      for (const k of folderKeys) {
+        if (k in map && !existingFolders.has(k.slice('human-memory:note-folder:'.length))) { delete map[k]; changed = true; }
+      }
+    }
+    if (changed) writeDraftMap(map, { immediate: true });
+  } catch {} finally {
+    pruningNotes = false;
+  }
+}
+on('archive:changed', pruneArchiveDrafts);
+on('notes:changed', ({ words } = {}) => { if (words !== true) pruneNoteDrafts(); });
 
 // ---------- which agents are yours ----------
 export const NO_AGENT = 'No agent chosen.';
@@ -644,11 +750,12 @@ export function closeAsk({ soft = false, keepFocus = false } = {}) {
   }
   if (!open) return;
   const o = open; open = null;
-  const refused = takeBack(o);
+  const refused = joinDraft(takeBack(o), o.refusedDraft);
+  o.refusedDraft = '';
   const typed = o.view.words.trim();
   const keepTyped = typed && !(o.slip && o.view.words === exchanges(o.turns).at(-1)?.asked?.text) ? typed : '';
   o._savingDraft = true;
-  setDraft(draftKeyOf(o.about), joinDraft(refused, o.extra, keepTyped), { immediate: true });
+  saveBoxDraft(o, keepTyped, refused, { immediate: true });
   const here = o.view.el.contains(document.activeElement);
   leave(o, { soft });
   if (!here || keepFocus) return;
@@ -668,8 +775,10 @@ export function closeAskOnOutside() {
 /** Closes it when what stands in its line has been sent some other way. */
 const closeSent = o => {
   o.view.words = '';
-  o.extra = '';
-  setDraft(draftKeyOf(o.about), '', { immediate: true });
+  if (!o.skipDraft && o.hadDraft) {
+    setDraft(draftKeyOf(o.about), o.extra || '', { immediate: true });
+    o.hadDraft = Boolean(o.extra);
+  }
   closeAsk();
 };
 /** Esc, wherever the keyboard is: opened out it goes back beside what it is about, else it closes. */
@@ -702,9 +811,10 @@ export function askOnRedraw(stays) {
   // A Reader keeps its page and only moves it: what is let go of has to be taken off it.
   const letGo = () => {
     if (redrawing?.mine === mine) redrawing = null;
-    const refused = takeBack(o);
+    const refused = joinDraft(takeBack(o), o.refusedDraft);
+    o.refusedDraft = '';
     o._savingDraft = true;
-    setDraft(draftKeyOf(o.about), joinDraft(refused, o.extra, words.trim()), { immediate: true });
+    saveBoxDraft(o, words.trim(), refused, { immediate: true });
     leave(o);
   };
   if (o.hash !== whereOf(o.about)) { letGo(); return; }
@@ -763,6 +873,20 @@ on('notes:renamed', ({ by }) => {
     Object.assign(about, { ref, title: shutName(ref) });
     if (o === open) draw(o);
   }
+  const map = readDraftMap();
+  let moved = false;
+  for (const key of Object.keys(map)) {
+    if (!key.startsWith('human-memory:note:')) continue;
+    const to = by(key.slice('human-memory:note:'.length));
+    if (!to) continue;
+    const nextKey = 'human-memory:note:' + to;
+    if (nextKey !== key) {
+      map[nextKey] = map[key];
+      delete map[key];
+      moved = true;
+    }
+  }
+  if (moved) writeDraftMap(map, { immediate: true });
 });
 /** What lies over the margin goes: a question is never asked out of sight. */
 const uncover = about => { if (about.P) emit('ask:beside', { P: about.P }); };
@@ -804,7 +928,7 @@ async function letIn(x, then) {
 function begin(about, { id = null, turns = [], crux = null } = {}) {
   ordersCome(); openedOut().catch(() => {}); // what sending and opening out need, while you write
   uncover(about);
-  const o = { about, id, turns, crux, run: null, out: null, mark: null, extra: '', hash: whereOf(about), from: cameFrom() };
+  const o = { about, id, turns, crux, run: null, out: null, mark: null, extra: '', refusedDraft: '', hadDraft: false, skipDraft: false, hash: whereOf(about), from: cameFrom() };
   o.view = dialogue({
     two: true,
     quick: about.place === 'reader' ? () => switchToQuick(o) : null,
@@ -846,7 +970,7 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     grown: () => { if (open === o && !o.out) { if (o.leaf) o.leaf.place(); else { settleCard(o.at); keepInView(o, true); } } },
     chosen: () => wear(o),
     typed: () => {
-      setDraft(draftKeyOf(o.about), joinDraft(o.extra, o.view.words));
+      saveBoxDraft(o, o.view.words, '', { immediate: false });
       if (!o.slip || heed(o)) draw(o, '');
     },
   });
@@ -969,6 +1093,7 @@ export function answerHere() {
       here.quote = quote || '';
     }
     const o = begin(here);
+    o.skipDraft = true;
     o.toWork = draft => resume({ ...draft, reads, about });
     o.view.words = words;
     o.view.draw({ agent });
@@ -1021,10 +1146,12 @@ function switchToQuick(o) {
   const words = o.view.words.trim();
   const extra = o.extra || '';
   const agent = o.view.agent;
+  const carried = joinDraft(extra, words);
   o.view.words = '';
   o.extra = '';
+  o.hadDraft = false;
+  if (carried) setDraft(draftKeyOf(about), '', { immediate: true });
   closeAsk();
-  const carried = joinDraft(extra, words);
   if (about.P && about.block?.isConnected && about.quote) {
     const r = wordsIn(about.P, about.block, about);
     if (r) about.range = r;
@@ -1132,7 +1259,7 @@ export function openAsk({ direct = false, unchosen = false } = {}) {
   quickTurn++; // a quick question still on its way does not open after this one
   const o = begin(about);
   findWho(o);
-  o.view.focus(draftFor(about));
+  o.view.focus(loadDraftInto(o));
   if (o.view.words.trim()) heed(o);
   requestAnimationFrame(() => { if (open === o && !o.out && !o.turns.length && !o.run) keepInView(o); }); // asked at the foot of the window
 }
@@ -1157,7 +1284,15 @@ function send(o, words) {
     closeSent(o);
     startArrange({ agent, request: say, place: o.about.place, blockId: o.about.blockId, lost: () => unsaidFor(o.about, words.trim()) });
   } else {
-    setDraft(draftKeyOf(o.about), o.extra || '', { immediate: true });
+    if (!o.skipDraft) {
+      if (o.extra) {
+        o.hadDraft = true;
+        setDraft(draftKeyOf(o.about), o.extra, { immediate: true });
+      } else if (o.hadDraft) {
+        setDraft(draftKeyOf(o.about), '', { immediate: true });
+        o.hadDraft = false;
+      }
+    }
     ask(o, { agent, prompt: say });
   }
   return true;
@@ -1363,6 +1498,10 @@ function hear(o, { turn, question = null, before = '', name, url, payload = null
     }
     // Once, when it is all there: never word by word.
     if (open === o && !lays) announce(status === 'stopped' ? 'Stopped.' : heard());
+    if (!unloading && !o.skipDraft && question?.text?.trim() && ((status === 'failed' && !turn.text.trim()) || (status === 'stopped' && question.unsent && !turn.text.trim()))) {
+      o.refusedDraft = question.text.trim();
+      saveBoxDraft(o, open === o ? o.view.words : '', o.refusedDraft, { immediate: true });
+    }
     remember(o);
     refresh().catch(e => console.error(e)); // it is in the archive now
     if (open === o) {
@@ -1396,7 +1535,12 @@ function hear(o, { turn, question = null, before = '', name, url, payload = null
     },
     unfinished: () => ended(turn.text.trim() ? 'stopped' : 'failed'),
     onEvent(kind, data) {
+      const wasUnsent = Boolean(question?.unsent);
       for (const t of [question, turn]) if (t) delete t.unsent;
+      if ((wasUnsent || (o.refusedDraft && (kind === 'delta' || kind === 'done'))) && !o.skipDraft) {
+        if (kind === 'delta' || kind === 'done') o.refusedDraft = '';
+        if (o.hadDraft) saveBoxDraft(o, open === o ? o.view.words : '', o.refusedDraft, { immediate: true });
+      }
       if (kind === 'started' && data) { o.id = data.threadId || o.id; turn.id = data.turnId || turn.id; if (data.text) { turn.text = data.text; o.view.more(turn); } return false; }
       if (kind === 'done') {
         const s = (data && (data.thread || data.summon)) || (data && typeof data === 'object' ? data : {});
@@ -1531,7 +1675,9 @@ function openThread(s, el, { quietly = false } = {}) {
   o.own = !!el?.contains(o.from); // opened from its few words in the margin: once it is closed they stand there anew
   findWho(o);
   // Brought to you while it is being said, it has the keyboard as when you asked, so that Esc stops it, but is never taken from where you write.
-  if (!quietly || (isComing(o) && !document.activeElement?.matches('input, textarea, [contenteditable=true]'))) o.view.focus(draftFor(about));
+  const d = loadDraftInto(o);
+  if (d) o.view.words = d;
+  if (!quietly || (isComing(o) && !document.activeElement?.matches('input, textarea, [contenteditable=true]'))) o.view.focus();
   if (!live && (!saved.turns || saved !== listed)) whole(o); // it may have gone on somewhere else
   return o;
 }
