@@ -300,6 +300,7 @@ try {
       manuscripts: 1,
       annotations: 2,
       memories: 1,
+      notes: 0,
       summons: 1,
       files: 14,
     });
@@ -989,6 +990,7 @@ try {
       manuscripts: 0,
       annotations: 0,
       memories: 0,
+      notes: 0,
       summons: 0,
       files: 0,
     });

@@ -1,37 +1,109 @@
 #!/usr/bin/env node
-// Library one-press open, no take-down modal, quiet "About" link beside the title,
-// Enter reads, E opens About, and Ctrl+click / right-click choose without opening.
+// Library two-press open & book details flap:
+// - First press chooses a book and opens its details flap without leaving Library; second press (or Read/Continue) opens it.
+// - Double-click opens at once; switching books updates the flap softly without shifting the shelf.
+// - EPUB dc:description & PDF Subject extracted & cleaned at import; existing books backfilled once without altering text.
+// - Shared facts with #library/<id>/details; no bottom .lib-hand strip; keyboard Enter/Enter/Esc; responsive 1100–1920.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as filled from '../scripts/look-full.mjs';
-import { REPO_ROOT, authenticateContext, createRunner, launchBrowser, nav, startRealServer } from './ui-harness.mjs';
+import { cleanDescription, backfillBookDescription, extractDescriptionFromEpubBuffer } from '../server/import/description.mjs';
+import { ALL_THEMES, REPO_ROOT, authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, nav, startRealServer, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner();
 const app = path.join(REPO_ROOT, 'app');
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-lib1-'));
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-lib-flap-'));
 const WALDEN = 'walden-and-on-the-duty-of-civil-disobedience';
 const MOBY = 'moby-dick';
 const errors = [];
 let srv = null, browser = null;
 
 try {
+  await runner.check('description cleaner strips HTML markup, keeps paragraphs, and ignores junk', () => {
+    const html = '<p>A <b>quiet</b> chronicle of <em>winter tides</em> &amp; soundings.</p><p>Measured across twelve fathoms.<br/>Kept in ink.</p>';
+    assert.equal(cleanDescription(html), 'A quiet chronicle of winter tides & soundings.\n\nMeasured across twelve fathoms. Kept in ink.');
+    assert.equal(cleanDescription('   '), '');
+    const epubWithDesc = createSampleEpub({
+      title: 'Tide Ledger',
+      author: 'Clara Fenwick',
+      description: '<p>First paragraph on the estuary.</p><p>Second paragraph on the shoals.</p>',
+    });
+    assert.equal(extractDescriptionFromEpubBuffer(epubWithDesc), 'First paragraph on the estuary.\n\nSecond paragraph on the shoals.');
+  });
+
   const seed = spawnSync(process.execPath, ['scripts/seed.mjs', '--archive', dir], { cwd: app, encoding: 'utf8' });
   assert.equal(seed.status, 0, seed.stderr);
   await filled.files(dir, app);
   srv = await startRealServer({ archiveDir: dir, keepArchive: true });
-  browser = await launchBrowser();
 
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  // Import an EPUB with a rich multi-paragraph HTML description and one without any description.
+  const longDesc = [
+    '<p><strong>A survey of northern waters</strong> written along the winter coast between the lighthouse and the outer skerries.</p>',
+    '<p>Every sounding was taken twice at slack water and entered by hand while the lantern held steady in the cabin.</p>',
+    '<p>The third paragraph records the drift of pack ice past the headland when the wind backed into the east.</p>',
+    '<p>The fourth paragraph lies behind More so the flap keeps to three paragraphs at first sight.</p>',
+  ].join('');
+  const { work: descWork } = await importEpubApi(
+    srv.baseUrl,
+    createSampleEpub({ title: 'Northern Almanac', author: 'Clara Fenwick', year: '1894', description: longDesc }),
+    'northern-almanac.epub',
+  );
+  const { work: noDescWork } = await importEpubApi(
+    srv.baseUrl,
+    createSampleEpub({ title: 'Plain Soundings', author: 'Unknown', year: '', chapters: [{ title: 'Chapter I', body: ['The harbour bar lay quiet under fog before the morning bell.'] }] }),
+    'plain-soundings.epub',
+  );
+  const { work: shortDescWork } = await importEpubApi(
+    srv.baseUrl,
+    createSampleEpub({ title: 'Harbour Notes', author: 'E. Finch', year: '', description: '<p>A concise description with no More link.</p>' }),
+    'harbour-notes.epub',
+  );
+
+  await runner.check('EPUB description is extracted at import and background backfill preserves existing text untouched', async () => {
+    const metaPath = path.join(dir, 'books', descWork.id, 'meta.json');
+    const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+    assert.ok(meta.description.includes('A survey of northern waters'), 'import extracted dc:description');
+    assert.ok(!/<strong|<p>/i.test(meta.description), 'HTML tags stripped from dc:description');
+
+    // Simulate an older archive book on an isolated copy (so we do not race the running server's watcher)
+    // that has source.epub on disk but no description/descriptionChecked yet.
+    const backfillDir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-lib-backfill-'));
+    try {
+      const bookCopy = path.join(backfillDir, 'books', descWork.id);
+      fs.cpSync(path.join(dir, 'books', descWork.id), bookCopy, { recursive: true });
+      const copyMetaPath = path.join(bookCopy, 'meta.json');
+      const copyMeta = JSON.parse(fs.readFileSync(copyMetaPath, 'utf8'));
+      const textDir = path.join(bookCopy, 'text');
+      const chFile = path.join(textDir, fs.readdirSync(textDir).find(f => f.endsWith('.json')));
+      const chBefore = fs.readFileSync(chFile, 'utf8');
+      const savedDesc = copyMeta.description;
+      delete copyMeta.description;
+      delete copyMeta.descriptionChecked;
+      fs.writeFileSync(copyMetaPath, JSON.stringify(copyMeta, null, 2));
+
+      const res = await backfillBookDescription(backfillDir, descWork.id);
+      assert.equal(res.changed, true, 'backfill read description from kept source.epub');
+      const afterMeta = JSON.parse(fs.readFileSync(copyMetaPath, 'utf8'));
+      assert.equal(afterMeta.description, savedDesc, 'backfilled description matches original');
+      assert.equal(afterMeta.descriptionChecked, true, 'backfill marks book checked');
+      assert.equal(fs.readFileSync(chFile, 'utf8'), chBefore, 'backfill must never alter any word of the book');
+    } finally {
+      fs.rmSync(backfillDir, { recursive: true, force: true, maxRetries: 5 });
+    }
+  });
+
+  browser = await launchBrowser();
+  const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' });
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
   page.setDefaultTimeout(20000);
   page.on('pageerror', (e) => errors.push(e.message));
 
-  await runner.check('one press opens the book where you stopped, with no takeDown modal and no distant Read button', async () => {
-    // First read partway into Walden so there is a stopped place to resume.
+  await runner.check('first press shows the details flap without leaving Library; second press opens at your place; returning keeps it chosen', async () => {
+    // Read partway into Walden so there is a stopped place to resume.
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#reader/t-${WALDEN}-2`, { waitUntil: 'load' });
     await page.waitForFunction((id) => AX.state.page?.id === id && AX.state.page?.flow?.place(), `t-${WALDEN}-2`);
     await page.mouse.move(640, 400);
@@ -40,96 +112,446 @@ try {
     await page.waitForTimeout(300);
     const stopped = await page.evaluate(() => AX.state.page.flow.place());
 
+    // Returning from a book chooses that book in the flap.
     await nav.place(page, '#library');
-    await page.waitForSelector('.page.library .shelf [role=option]');
-    assert.equal(await page.locator('.lib-hand .primary').count(), 0, 'No Read/Continue button 1,700px away');
-    assert.equal(await page.locator('.lib-down').count(), 0, 'No takeDown modal exists');
+    await page.waitForSelector('.page.library .lib-flap:not([hidden]) .lib-flap-title');
+    assert.equal(await page.locator('.lib-hand').count(), 0, 'Bottom .lib-hand strip is gone on main Library');
+    assert.equal(await page.locator('.lib-passage').count(), 0, 'Giant .lib-passage is gone on main Library');
+    assert.ok((await page.locator('.lib-flap-title').innerText()).includes('Walden'), 'returning from Walden keeps Walden chosen');
+    assert.ok(/^Continue/i.test((await page.locator('.lib-flap-open').innerText()).trim()), 'action button says Continue');
 
-    // One single click on Walden opens it directly where you stopped.
+    // Esc closes the flap to nothing chosen.
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.lib-flap', { state: 'hidden' });
+    assert.equal(await page.locator('.shelf [aria-selected=true]').count(), 0, 'Esc clears selection');
+
+    // First press on Moby-Dick opens its flap without leaving Library.
+    await page.locator(`#book-w-${MOBY}`).click();
+    await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-title');
+    assert.ok((await page.evaluate(() => location.hash)).startsWith('#library'), 'first press stays in Library');
+    assert.ok((await page.locator('.lib-flap-title').innerText()).includes('Moby'), 'flap shows Moby-Dick');
+
+    // Switching to Walden updates the flap softly without moving the shelf by a pixel.
+    const beforeBoxes = await page.evaluate(() => [...document.querySelectorAll('.shelf [role=option]')].slice(0, 6).map(el => {
+      const r = el.getBoundingClientRect();
+      return [el.id, Math.round(r.left), Math.round(r.top)];
+    }));
+    await page.locator(`#book-w-${WALDEN}`).click();
+    await page.waitForFunction(() => /Walden/i.test(document.querySelector('.lib-flap-title')?.textContent || ''));
+    const afterBoxes = await page.evaluate(() => [...document.querySelectorAll('.shelf [role=option]')].slice(0, 6).map(el => {
+      const r = el.getBoundingClientRect();
+      return [el.id, Math.round(r.left), Math.round(r.top)];
+    }));
+    assert.deepEqual(afterBoxes, beforeBoxes, 'switching books in the flap must not move the shelf');
+
+    // Second press on the same book opens it where you stopped.
     await page.locator(`#book-w-${WALDEN}`).click();
     await page.waitForFunction((s) => AX.state.page?.id === s.textId && AX.state.page?.flow?.place()?.block === s.block, stopped);
-    assert.equal(await page.locator('.lib-down').count(), 0, 'Single click never opens takeDown');
-  });
 
-  await runner.check('pointing at a book shows its name and quiet About link, which opens the book page', async () => {
+    // Rail Continue stays one press from another place.
     await nav.place(page, '#library');
-    await page.waitForSelector('.page.library .shelf [role=option]');
-
-    // Point at Moby-Dick on the shelf without clicking.
-    await page.locator(`#book-w-${MOBY}`).hover();
-    await page.waitForFunction(() => /Moby/i.test(document.querySelector('.lib-title')?.textContent || ''));
-    const about = page.locator('.lib-hand .lib-about');
-    assert.equal((await about.textContent()).trim(), 'About');
-    assert.equal(await about.getAttribute('href'), `#library/w-${MOBY}/details`);
-
-    // Clicking About opens that book's page directly.
-    const target = await about.boundingBox();
-    const cross = await page.locator('#book-w-' + WALDEN).boundingBox();
-    await page.mouse.move(cross.x + cross.width / 2, cross.y + cross.height / 2);
-    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 24 });
-    assert.equal(await about.getAttribute('href'), '#library/w-' + MOBY + '/details');
-    await page.mouse.down();
-    await page.mouse.up();
-    await page.waitForFunction((id) => location.hash === `#library/w-${id}/details`, MOBY);
-    await page.waitForSelector('.page.book-sheet .bs-title');
-  });
-
-  await runner.check('Ctrl+click and right-click choose a book without opening it; Enter reads and E opens About', async () => {
-    await nav.place(page, '#library');
-    await page.waitForSelector('.page.library .shelf [role=option]');
-
-    // Ctrl+click chooses Walden without leaving Library.
-    await page.locator(`#book-w-${WALDEN}`).click({ modifiers: ['Control'] });
-    await page.waitForSelector(`#book-w-${WALDEN}[aria-selected=true]`);
-    assert.ok((await page.evaluate(() => location.hash)).startsWith('#library'), 'Ctrl+click must not open the book');
-
-    // Right-click chooses Moby-Dick without opening it and opens a quiet menu with About.
-    await page.locator(`#book-w-${MOBY}`).click({ button: 'right' });
-    await page.waitForSelector(`#book-w-${MOBY}[aria-selected=true]`);
-    await page.waitForSelector('.menu-list[role="menu"]');
-    const items = await page.locator('.menu-list [role="menuitem"]').allTextContents();
-    assert.ok(items.some((s) => s.trim() === 'About'), `Right-click menu should offer About: ${JSON.stringify(items)}`);
-    await page.keyboard.press('Escape');
-    await page.waitForSelector('.menu-list', { state: 'hidden' });
-    assert.ok((await page.evaluate(() => location.hash)).startsWith('#library'), 'Right-click + Escape stays in Library');
-
-    // Keyboard E opens About for the chosen book.
-    await page.locator('.shelf').focus();
-    await page.keyboard.press('e');
-    await page.waitForFunction((id) => location.hash === `#library/w-${id}/details`, MOBY);
-    await page.keyboard.press('Escape');
-    await page.waitForSelector('.page.library .shelf [role=option]');
-
-    // Keyboard Enter reads the chosen book directly on the first press.
-    await page.locator('.shelf').focus();
-    await page.keyboard.press('Enter');
-    await page.waitForFunction((id) => location.hash.startsWith(`#reader/t-${id}`), MOBY);
-  });
-
-  await runner.check('Enter opens the preview, and arrows take over from a resting pointer', async () => {
-    await page.goto(srv.baseUrl + '/ui/index.html?nohint&theme=mordant#library');
-    await page.locator('#book-w-' + WALDEN).click({ modifiers: ['Control'] });
-    const moby = page.locator('#book-w-' + MOBY);
-    await moby.hover();
-    await page.waitForSelector('.lib-about[href="#library/w-' + MOBY + '/details"]');
-    await page.keyboard.press('ArrowRight');
-    await page.waitForFunction(() => document.querySelector('.lib-about')?.hash === '#library/' + document.querySelector('.shelf [aria-selected=true]').id.slice(5) + '/details');
-    await page.locator('#book-w-' + WALDEN).click({ modifiers: ['Control'] });
-    await moby.hover();
-    await page.waitForSelector('.lib-about[href="#library/w-' + MOBY + '/details"]');
-    await page.keyboard.press('Enter');
-    await page.waitForFunction(id => location.hash.startsWith('#reader/t-' + id), MOBY);
-  });
-
-  await runner.check('works in Mordant day and Legenda night as well', async () => {
-    for (const [theme, light] of [['mordant', 'day'], ['legenda', 'night']]) {
-      await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=${theme}&light=${light}#library`, { waitUntil: 'load' });
-      await page.waitForSelector('.page.library .shelf [role=option]');
-      assert.equal(await page.locator('.lib-hand .primary').count(), 0, `${theme}: no distant Read button`);
-      assert.equal((await page.locator('.lib-hand .lib-about').textContent()).trim(), 'About', `${theme}: About link present`);
-      await page.locator(`#book-w-${WALDEN}`).click();
-      await page.waitForFunction((id) => location.hash.startsWith(`#reader/t-${id}`), WALDEN);
+    await page.waitForSelector('.lib-flap:not([hidden])');
+    const railContinue = page.locator('#rail-continue a, #rail-here a[href^="#reader/"]').first();
+    if (await railContinue.count()) {
+      await railContinue.click();
+      await page.waitForFunction(() => location.hash.startsWith('#reader/'));
     }
+  });
+
+  await runner.check('description, More toggle, First lines fallback, omitted unknowns, and shared facts with About page', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=proof&light=night#library/${descWork.id}`, { waitUntil: 'load' });
+    await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-desc');
+    const descText = await page.locator('.lib-flap-desc').innerText();
+    assert.ok(descText.includes('A survey of northern waters'), 'flap renders cleaned EPUB description');
+    assert.ok(!descText.includes('lies behind More'), 'fourth paragraph folded behind More');
+    await page.locator('.lib-flap-desc .bk-desc-more').click();
+    assert.ok((await page.locator('.lib-flap-desc').innerText()).includes('lies behind More'), 'More expands full description');
+
+    // Book without description shows honest First lines and omits Unknown author.
+    await page.locator(`#book-${noDescWork.id}`).click();
+    await page.waitForFunction(() => /Plain Soundings/.test(document.querySelector('.lib-flap-title')?.textContent || ''));
+    await page.waitForSelector('.lib-flap-excerpt-text');
+    const noDescInfo = await page.evaluate(() => ({
+      flapText: document.querySelector('.lib-flap')?.innerText || '',
+      kicker: document.querySelector('.lib-flap-kicker')?.textContent?.trim() || '',
+      excerpt: document.querySelector('.lib-flap-excerpt-text')?.textContent?.trim() || '',
+    }));
+    assert.equal(noDescInfo.kicker, 'First lines', 'book without description marks excerpt honestly');
+    assert.ok(noDescInfo.excerpt.includes('harbour bar lay quiet'), 'shows opening sentence of the book');
+    assert.ok(!/\bUnknown\b/i.test(noDescInfo.flapText), 'Unknown author must be omitted');
+
+    // Shared facts with #library/<id>/details match (pages, description).
+    await page.locator(`#book-${descWork.id}`).click();
+    await page.waitForFunction(() => /Northern Almanac/.test(document.querySelector('.lib-flap-title')?.textContent || ''));
+    const flapFacts = await page.locator('.lib-flap-facts').innerText();
+    const pagesMatch = flapFacts.match(/~?[\d,]+\s+pages?/);
+    assert.ok(pagesMatch, `flap should show page count: ${flapFacts}`);
+    // Title is the largest typography on the right side.
+    const largest = await page.evaluate(() => {
+      const titleSize = parseFloat(getComputedStyle(document.querySelector('.lib-flap-title')).fontSize);
+      const maxOther = Math.max(...[...document.querySelectorAll('.lib-flap *')].filter(el => !el.closest('.lib-flap-title') && el.textContent.trim()).map(el => parseFloat(getComputedStyle(el).fontSize) || 0));
+      return { titleSize, maxOther };
+    });
+    assert.ok(largest.titleSize > largest.maxOther, `title must be largest text in flap: ${JSON.stringify(largest)}`);
+
+    // Clicking title or About opens #library/<id>/details with the same description and page count.
+    await page.locator('.lib-flap .lib-about').click();
+    await page.waitForSelector('.page.book-sheet .bs-desc');
+    assert.ok((await page.locator('.bs-desc').innerText()).includes('A survey of northern waters'), 'book page shows the same description');
+    assert.ok((await page.locator('.bs-facts').innerText()).includes(pagesMatch[0]), `book page agrees on pages (${pagesMatch[0]})`);
+
+    // A book with a short description (no More toggle) and no rights/series/subjects/year never shows "null", "undefined", or empty lines.
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=proof&light=night#library/${shortDescWork.id}`, { waitUntil: 'load' });
+    await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-desc');
+    const shortFlapText = await page.locator('.lib-flap').innerText();
+    assert.ok(shortFlapText.includes('A concise description with no More link.'), 'short description rendered');
+    assert.ok(!/\b(?:null|undefined)\b/i.test(shortFlapText), `flap must never show null/undefined: ${JSON.stringify(shortFlapText)}`);
+    assert.equal(await page.evaluate(() => [...document.querySelectorAll('.lib-flap-desc p')].some(p => !p.textContent.trim())), false, 'no empty paragraph in flap description');
+    await page.locator('.lib-flap .lib-about').click();
+    await page.waitForSelector('.page.book-sheet .bs-desc');
+    const shortSheetText = await page.locator('.bs-desc').innerText();
+    assert.ok(!/\b(?:null|undefined)\b/i.test(shortSheetText), `book page must never show null/undefined: ${JSON.stringify(shortSheetText)}`);
+  });
+
+  await runner.check('double-click opens at once; keyboard arrows follow in flap, Enter opens, Back keeps book chosen, Esc closes first', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#library`, { waitUntil: 'load' });
+    await page.waitForSelector('.page.library .shelf [role=option]');
+    assert.equal(await page.locator('.lib-flap[hidden]').count(), 1, 'fresh Library starts with flap closed');
+
+    // Quick double-click from closed state opens the book at once.
+    await page.locator(`#book-w-${MOBY}`).dblclick();
+    await page.waitForFunction((id) => location.hash.startsWith(`#reader/t-${id}`), MOBY);
+
+    // Browser Back from the book returns to Library with that book chosen in the flap.
+    await page.goBack();
+    await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-title');
+    assert.ok((await page.locator('.lib-flap-title').innerText()).includes('Moby'), 'Back from book keeps that book chosen in flap');
+
+    // While flap is open, arrows move along the shelf and the details flap follows in place.
+    await page.locator('.shelf').focus();
+    const firstTitle = (await page.locator('.lib-flap-title').innerText()).trim();
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction((prev) => {
+      const cur = document.querySelector('.lib-flap-title')?.textContent?.trim();
+      return Boolean(cur && cur !== prev);
+    }, firstTitle);
+    const arrowTitle = (await page.locator('.lib-flap-title').innerText()).trim();
+    assert.notEqual(arrowTitle, firstTitle, 'ArrowRight updated the flap to the next book');
+
+    // Esc closes the details flap first without leaving Library.
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.lib-flap', { state: 'hidden' });
+    assert.ok((await page.evaluate(() => location.hash)).startsWith('#library'), 'Esc closes flap first and stays on Library');
+
+    await page.locator('.shelf').focus();
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await page.locator('.lib-flap[hidden]').count(), 1, 'arrows alone keep closed flap closed');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-title');
+    assert.ok((await page.evaluate(() => location.hash)).startsWith('#library'), 'first Enter shows flap');
+
+    // E opens About, Esc comes back with same book chosen.
+    const chosenTitle = (await page.locator('.lib-flap-title').innerText()).trim();
+    await page.keyboard.press('e');
+    await page.waitForSelector('.page.book-sheet .bs-title');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-title');
+    assert.equal((await page.locator('.lib-flap-title').innerText()).trim(), chosenTitle, 'Esc from About returns to same chosen book');
+
+    // Second Enter opens it; Back returns with that book chosen.
+    await page.locator('.shelf').focus();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => location.hash.startsWith('#reader/') || location.hash.startsWith('#studio/'));
+    await page.goBack();
+    await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-title');
+    assert.equal((await page.locator('.lib-flap-title').innerText()).trim(), chosenTitle, 'Back after Enter keeps book chosen');
+  });
+
+  await runner.check('Proof covers keep their inks when the shelf shrinks, and manuscripts show their drawn cover in the flap', async () => {
+    // Upload colourful cover photo onto shortDescWork so we verify both photographic and drawn Proof plates.
+    const pngB64 = await page.evaluate(() => {
+      const c = document.createElement('canvas'); c.width = 300; c.height = 450;
+      const g = c.getContext('2d');
+      const gr = g.createLinearGradient(0, 0, 300, 450);
+      gr.addColorStop(0, '#c43'); gr.addColorStop(0.5, '#e94'); gr.addColorStop(1, '#246');
+      g.fillStyle = gr; g.fillRect(0, 0, 300, 450);
+      return c.toDataURL('image/png').split(',')[1];
+    });
+    const put = await fetch(`${srv.baseUrl}/api/works/${shortDescWork.id}/cover`, {
+      method: 'PUT',
+      headers: { ...srv.headers, 'Content-Type': 'image/png' },
+      body: Buffer.from(pngB64, 'base64'),
+    });
+    assert.ok(put.ok, 'cover upload succeeded');
+
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#library`, { waitUntil: 'load' });
+    await page.waitForSelector('.st-book .p-plate');
+    await page.waitForTimeout(400);
+
+    const measurePlate = (sel) => page.evaluate((s) => {
+      const c = document.querySelector(s);
+      if (!c) return null;
+      const r = c.getBoundingClientRect();
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let warm = 0, cool = 0, total = c.width * c.height;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i] > d[i + 2] + 80) warm++;
+        else if (d[i + 2] > d[i] + 60) cool++;
+      }
+      return { dotX: +(r.width / c.width).toFixed(2), warmPct: +(warm * 100 / total).toFixed(1), coolPct: +(cool * 100 / total).toFixed(1) };
+    }, sel);
+
+    const photoSel = `#book-${shortDescWork.id} .p-plate`;
+    const drawnSel = `#book-w-${WALDEN} .p-plate`;
+    const photoBefore = await measurePlate(photoSel);
+    const drawnBefore = await measurePlate(drawnSel);
+    assert.ok(photoBefore && photoBefore.warmPct > 15, `photo cover before must have warm ink: ${JSON.stringify(photoBefore)}`);
+
+    // Open flap on a manuscript: shelf shrinks, Proof plates keep the same screen grain and colour balance,
+    // and the manuscript flap displays the drawn Proof plate (not an empty black board).
+    const msBook = page.locator('.st-book.yours').first();
+    await msBook.click();
+    await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-plate');
+    await page.waitForTimeout(400);
+
+    const photoAfter = await measurePlate(photoSel);
+    const drawnAfter = await measurePlate(drawnSel);
+    const msFlapPlate = await measurePlate('.lib-flap .lib-flap-plate');
+    assert.ok(Math.abs(photoAfter.dotX - photoBefore.dotX) < 0.05, `photo dot size shifted on shrink: ${JSON.stringify({ photoBefore, photoAfter })}`);
+    assert.ok(Math.abs(photoAfter.warmPct - photoBefore.warmPct) < 5 && Math.abs(photoAfter.coolPct - photoBefore.coolPct) < 5, `photo colours shifted: ${JSON.stringify({ photoBefore, photoAfter })}`);
+    assert.ok(Math.abs(drawnAfter.dotX - drawnBefore.dotX) < 0.05, `drawn cover dot size shifted: ${JSON.stringify({ drawnBefore, drawnAfter })}`);
+    assert.ok(msFlapPlate && (msFlapPlate.warmPct + msFlapPlate.coolPct) > 15, `manuscript flap must draw the theme cover plate: ${JSON.stringify(msFlapPlate)}`);
+    assert.equal(await page.locator('.lib-flap .lib-flap-board').count(), 0, 'manuscript in Proof must not show plain board');
+
+    // A regular book without a picture also shows Proof's drawn plate in the details (not a plain board).
+    await page.locator(`#book-${noDescWork.id}`).click();
+    await page.waitForFunction(() => /Plain Soundings/.test(document.querySelector('.lib-flap-title')?.textContent || ''));
+    await page.waitForSelector('.lib-flap .p-plate');
+    await page.waitForTimeout(200);
+    const bareBookPlate = await measurePlate('.lib-flap .p-plate');
+    assert.ok(bareBookPlate && (bareBookPlate.warmPct + bareBookPlate.coolPct) > 15, `book without picture in Proof must show Proof's drawn plate: ${JSON.stringify(bareBookPlate)}`);
+    assert.equal(await page.locator('.lib-flap .lib-flap-board').count(), 0, 'book without picture in Proof must not show plain board');
+
+    // In Mordant, a book without a picture shows Mordant's painted cover canvas (and no duplicate #book- IDs).
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant&light=day#library/${noDescWork.id}`, { waitUntil: 'load' });
+    await page.waitForSelector(`.page.library .shelf #book-${noDescWork.id}`);
+    await page.waitForSelector('.lib-flap:not([hidden]) .m-shelf.cover-only .m-paint');
+    assert.equal(await page.locator(`#book-${noDescWork.id}`).count(), 1, 'details cover must not duplicate #book- id');
+    assert.equal(await page.locator('.lib-flap .lib-flap-board').count(), 0, 'book without picture in Mordant must not show plain board');
+
+    // In Legenda, a book without a picture shows Legenda's dressed .st-book.face cover.
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=legenda&light=night#library/${noDescWork.id}`, { waitUntil: 'load' });
+    await page.waitForSelector(`.page.library .shelf #book-${noDescWork.id}`);
+    await page.waitForSelector('.lib-flap:not([hidden]) .stand.cover-only .st-book.face .lg-head');
+    assert.equal(await page.locator(`#book-${noDescWork.id}`).count(), 1, 'Legenda details cover must not duplicate #book- id');
+  });
+
+  await runner.check('All aligns flush with chapter page numbers, wrapped facts/status never leave a trailing dot, and small windows never cover the chosen book', async () => {
+    for (const [theme, light, width, height] of [
+      ['selvedge', 'day', 1280, 800],
+      ['proof', 'night', 1100, 700],
+      ['proof', 'night', 1440, 900],
+      ['legenda', 'night', 1920, 1080],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=${theme}&light=${light}#library/w-${WALDEN}`, { waitUntil: 'load' });
+      await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-title');
+      await page.evaluate(() => document.fonts.ready);
+      await page.waitForTimeout(80);
+      const check = await page.evaluate(() => {
+        const shelf = document.querySelector('.shelf')?.getBoundingClientRect();
+        const flap = document.querySelector('.lib-flap')?.getBoundingClientRect();
+        const book = document.querySelector('.shelf [aria-selected=true]')?.getBoundingClientRect();
+        const allLink = document.querySelector('.lib-flap-chapters .lib-flap-more')?.getBoundingClientRect();
+        const pg = document.querySelector('.lib-flap-chapters .lib-flap-ch-pg')?.getBoundingClientRect();
+        const splitBits = [...document.querySelectorAll('.lib-flap-bit')].filter(el => el.getClientRects().length > 1).map(el => el.textContent);
+        const badDots = [];
+        for (const row of document.querySelectorAll('.lib-flap-facts, .lib-flap-status')) {
+          const bits = [...row.querySelectorAll('.lib-flap-bit')];
+          for (let i = 1; i < bits.length; i++) {
+            const sep = bits[i].querySelector('.sep');
+            if (!sep) continue;
+            const sepHidden = getComputedStyle(sep).display === 'none';
+            if (bits[i].offsetTop > bits[i - 1].offsetTop + 2 && !sepHidden) badDots.push('leading dot: ' + bits[i].textContent);
+          }
+          if (/·\s*$/.test(row.innerText.trim())) badDots.push('trailing dot: ' + row.innerText);
+        }
+        return {
+          overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+          flapOverflow: document.querySelector('.lib-flap').scrollWidth > document.querySelector('.lib-flap').clientWidth + 2,
+          overlapBook: Boolean(book && flap && book.right > flap.left + 2 && book.bottom > flap.top + 2),
+          sideBySide: Boolean(shelf && flap && flap.left >= shelf.right - 4),
+          allAlignDiff: allLink && pg ? Math.abs(allLink.right - pg.right) : 0,
+          splitBits,
+          badDots,
+        };
+      });
+      assert.equal(check.overflowX, false, `${theme} ${width}x${height}: page horizontal overflow`);
+      assert.equal(check.flapOverflow, false, `${theme} ${width}x${height}: flap horizontal overflow`);
+      assert.equal(check.overlapBook, false, `${theme} ${width}x${height}: flap covers chosen book`);
+      assert.equal(check.sideBySide, true, `${theme} ${width}x${height}: flap sits beside shelf`);
+      assert.ok(check.allAlignDiff <= 2, `${theme} ${width}x${height}: All stands ${check.allAlignDiff}px off page numbers`);
+      assert.deepEqual(check.splitBits, [], `${theme} ${width}x${height}: status bit wrapped mid-phrase`);
+      assert.deepEqual(check.badDots, [], `${theme} ${width}x${height}: stray dot on wrapped line: ${JSON.stringify(check.badDots)}`);
+    }
+  });
+
+  await runner.check('no "null" or "undefined" in flap across all 11 themes for manuscript and bare book, close button clears one-line title, and Mordant cover title clears long author', async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant&light=day#library`, { waitUntil: 'load' });
+    await page.waitForSelector('.page.library .shelf [role=option]');
+    const msId = await page.evaluate(() => ALEXANDRIA.manuscripts[0]?.id || null);
+    assert.ok(msId, 'archive must have a manuscript');
+
+    for (const theme of ALL_THEMES) {
+      await page.evaluate((t) => window.AX.userSetTheme(t), theme);
+      for (const targetId of [msId, noDescWork.id]) {
+        await page.evaluate((id) => window.AX.go('#library/' + id), targetId);
+        await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-title');
+        await page.waitForFunction(() => !!document.querySelector('.lib-flap .lib-flap-cover .stand.cover-only .st-book, .lib-flap .lib-flap-cover .m-shelf.cover-only .m-book, .lib-flap .lib-flap-cover img'));
+        const text = await page.locator('.lib-flap').innerText();
+        assert.ok(!/\b(?:null|undefined)\b/i.test(text), `${theme} (${targetId}) showed null/undefined in flap: ${JSON.stringify(text)}`);
+      }
+    }
+
+    // × close button must never overlap a one-line title in Proof or Mordant.
+    for (const [theme, light] of [['proof', 'night'], ['mordant', 'day']]) {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=${theme}&light=${light}#library/${noDescWork.id}`, { waitUntil: 'load' });
+      await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-title');
+      const overlap = await page.evaluate(() => {
+        const title = document.querySelector('.lib-flap-title');
+        title.textContent = 'Orchard of Bridge 19';
+        const r = document.createRange();
+        r.selectNodeContents(title);
+        const tr = r.getBoundingClientRect();
+        const cr = document.querySelector('.lib-flap-close').getBoundingClientRect();
+        return { titleRight: tr.right, closeLeft: cr.left, titleTop: tr.top, closeBottom: cr.bottom, overlaps: tr.right > cr.left - 1 && tr.top < cr.bottom };
+      });
+      assert.equal(overlap.overlaps, false, `${theme}: close × overlaps one-line title: ${JSON.stringify(overlap)}`);
+    }
+
+    // Mordant small cover in flap: very long title must never overlap a long author's first line.
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant&light=day#library`, { waitUntil: 'load' });
+    await page.waitForSelector('.page.library .shelf [role=option]');
+    await page.evaluate((id) => {
+      const w = ALEXANDRIA.get(id);
+      w.title = 'A Remarkably Long and Comprehensive Treatise on Maritime Navigation, Coastal Soundings, Tides, Lighthouses, and Winter Fog in the Northern Archipelagos';
+      w.short = '';
+      w.author = 'Bartholomew Cornelius Featherstonehaugh-Montgomery';
+    }, noDescWork.id);
+    await page.evaluate((id) => window.AX.go('#library/' + id), noDescWork.id);
+    await page.waitForSelector('.lib-flap .m-shelf.cover-only .m-title');
+    await page.waitForSelector('.lib-flap .m-shelf.cover-only .m-author');
+    const coverCheck = await page.evaluate(() => {
+      const t = document.querySelector('.lib-flap .m-shelf.cover-only .m-title').getBoundingClientRect();
+      const a = document.querySelector('.lib-flap .m-shelf.cover-only .m-author').getBoundingClientRect();
+      return { titleBottom: t.bottom, authorTop: a.top, overlaps: t.bottom > a.top + 1 };
+    });
+    assert.equal(coverCheck.overlaps, false, `Mordant small flap cover title overlaps author: ${JSON.stringify(coverCheck)}`);
+  });
+
+  await runner.check('still hand second press opens shown book after 0.2s, 0.6s, 2s and 5s on first, middle and last book across By shelf, Author and Title', async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const cases = [
+      ['room', 'first', 200],
+      ['room', 'middle', 600],
+      ['room', 'last', 2000],
+      ['author', 'first', 600],
+      ['author', 'middle', 2000],
+      ['author', 'last', 5000],
+      ['title', 'first', 200],
+      ['title', 'middle', 600],
+      ['title', 'last', 2000],
+    ];
+    for (let ci = 0; ci < cases.length; ci++) {
+      const [orderKey, pos, delayMs] = cases[ci];
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night&c=${ci}#library`, { waitUntil: 'load' });
+      await page.waitForSelector('.page.library .shelf [role=option]');
+      await page.evaluate(async (k) => {
+        window.__oldShelf = document.querySelector('.page.library .shelf');
+        const { store } = await import('/ui/js/store.js');
+        const { redraw } = await import('/ui/js/router.js');
+        store.set('libSort', k);
+        redraw({ keepScroll: false });
+      }, orderKey);
+      await page.waitForFunction(() => {
+        const s = document.querySelector('.page.library .shelf');
+        return Boolean(s && s !== window.__oldShelf && s.querySelector('[role=option]'));
+      });
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      assert.equal(await page.locator('.lib-flap[hidden]').count(), 1, `${orderKey}/${pos}: starts with flap closed`);
+      const target = await page.evaluate((p) => {
+        const shelf = document.querySelector('.shelf');
+        const sr = shelf.getBoundingClientRect();
+        const opts = [...shelf.querySelectorAll('[role=option]')].filter(el => {
+          const r = el.getBoundingClientRect();
+          return r.width > 12 && r.height > 20 && r.top >= sr.top - 2 && r.bottom <= sr.bottom + 2 && !el.id.startsWith('book-ms-');
+        });
+        const rows = [];
+        for (const el of opts) {
+          const r = el.getBoundingClientRect();
+          let row = rows.find(x => Math.abs(x.top - r.top) < 30);
+          if (!row) { row = { top: r.top, els: [] }; rows.push(row); }
+          row.els.push({ id: el.id.slice(5), r });
+        }
+        for (const row of rows) row.els.sort((a, b) => a.r.left - b.r.left);
+        const pickedRow = rows.find(r => r.els.length >= 3) || rows[0];
+        const idx = p === 'first' ? 0 : p === 'last' ? pickedRow.els.length - 1 : Math.floor(pickedRow.els.length / 2);
+        const chosen = pickedRow.els[idx];
+        return { id: chosen.id, x: chosen.r.left + chosen.r.width / 2, y: chosen.r.top + chosen.r.height / 2 };
+      }, pos);
+      assert.ok(target?.id, `${orderKey}/${pos}: found target book`);
+
+      // Press 1: shows details flap for target without leaving Library.
+      await page.mouse.click(target.x, target.y);
+      await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-title');
+      assert.ok((await page.evaluate(() => location.hash)).startsWith('#library'), `${orderKey}/${pos}: first press stayed in Library`);
+
+      // Wait with a still hand (no mouse movement), then press 2 at the exact same spot.
+      await page.waitForTimeout(delayMs);
+      await page.mouse.click(target.x, target.y);
+      await page.waitForFunction(() => location.hash.startsWith('#reader/'), null, { timeout: 8000 });
+      const openedWork = await page.evaluate(() => {
+        const arg = location.hash.replace(/^#reader\//, '').split('?')[0];
+        const obj = ALEXANDRIA.get(arg);
+        return obj?.workId || obj?.id || arg;
+      });
+      assert.equal(openedWork, target.id, `${orderKey}/${pos} (${delayMs}ms): still-hand second press opened ${openedWork} instead of ${target.id}`);
+    }
+  });
+
+  await runner.check('By shelf follows the book to its new shelf when returning via Back', async () => {
+    const p2 = await ctx.newPage();
+    p2.on('pageerror', e => errors.push('byshelf-back: ' + e.message));
+    const corpus = await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: srv.headers })).text();
+    const expanded = corpus + `;(() => { const A = ALEXANDRIA, one = A.works.find(w => w.id === 'w-${WALDEN}') || A.works[0], get = A.get;
+      const more = Array.from({ length: 180 }, (_, i) => ({ ...one, id: 'extra-' + i, title: 'Archive Volume ' + i, short: '', author: 'Author ' + (i % 20), authorSort: 'Author ' + (i % 20), year: 1800 + i, progress: 0, status: 'unread', lastOpened: null, timesRead: 0, acquired: '2025-01-01' }));
+      A.works.push(...more); A.get = (id) => more.find((w) => w.id === id) || get(id); })();`;
+    await p2.route('**/api/corpus.js*', r => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: expanded }));
+    await p2.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#library`, { waitUntil: 'load' });
+    await p2.waitForSelector('.page.library .shelf [role=option]');
+    await p2.locator('.shelf').focus();
+    await p2.keyboard.press('End');
+    await p2.waitForFunction(() => document.querySelector('.shelf').scrollTop > 200);
+    const farId = await p2.evaluate(() => document.querySelector('.shelf [data-cursor=true]')?.id?.slice(5));
+    assert.ok(farId, `expected a far-down book, got ${farId}`);
+    await p2.keyboard.press('Enter');
+    await p2.waitForSelector('.lib-flap:not([hidden]) .lib-flap-open');
+    await p2.locator('.lib-flap-open').click();
+    await p2.waitForFunction(() => location.hash.startsWith('#reader/'));
+    // Simulate reading progress moving this book to the Reading shelf at the top.
+    await p2.evaluate((id) => { const w = ALEXANDRIA.get(id); if (w) { w.progress = 0.25; w.status = 'reading'; } }, farId);
+    await p2.goBack();
+    await p2.waitForSelector('.lib-flap:not([hidden]) .lib-flap-title');
+    await p2.waitForFunction((id) => {
+      const shelf = document.querySelector('.shelf'), el = document.getElementById('book-' + id);
+      if (!shelf || !el) return false;
+      const sr = shelf.getBoundingClientRect(), br = el.getBoundingClientRect();
+      return br.top >= sr.top - 2 && br.bottom <= sr.bottom + 2;
+    }, farId, { timeout: 6000 });
+    await p2.close();
   });
 
   await runner.check('zero uncaught page errors', () => assert.deepEqual(errors, []));
