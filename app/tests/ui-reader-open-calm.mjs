@@ -38,13 +38,13 @@ await check('opening a book coalesces /api/state writes, defers neighbour chapte
     }
   });
 
-  await p.evaluate(() => { location.hash = '#reader/w-walden-and-on-the-duty-of-civil-disobedience'; });
-  await p.waitForSelector('.book .blk', { timeout: 15000 });
+  await p.evaluate(() => { location.hash = '#reader/t-walden-and-on-the-duty-of-civil-disobedience-2'; });
+  await p.waitForSelector('.book[data-text="t-walden-and-on-the-duty-of-civil-disobedience-2"] .blk', { timeout: 15000 });
   firstBlkAt = performance.now();
 
-  // Neighbour chapter 2 must not be eagerly fetched before the first chapter stands on screen.
-  const eagerCh2 = reqs.filter((r) => r.url.includes('/api/texts') && r.url.includes('-2') && r.at < firstBlkAt);
-  equal(eagerCh2.length, 0, 'chapter 2 must not be fetched before first chapter mounts: ' + JSON.stringify(eagerCh2));
+  // Neighbour chapters (-1, -3) must not be eagerly fetched before the opened chapter (-2) stands on screen.
+  const eagerNeighbour = reqs.filter((r) => r.url.includes('/api/texts') && (r.url.includes('-1') || r.url.includes('-3')) && r.at < firstBlkAt);
+  equal(eagerNeighbour.length, 0, 'neighbour chapters must not be fetched before opened chapter mounts: ' + JSON.stringify(eagerNeighbour));
 
   // Wait for debounced state persistence + idle neighbour mounting.
   await p.waitForTimeout(700);
