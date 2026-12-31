@@ -82,6 +82,18 @@ try {
     { title: 'North Pier', paras: longParas('c1', 8) },
     { title: 'South Pier', paras: longParas('c2', 8) },
   ]);
+  const bookDIds = await seedBook('w-lanterns', 'Quay Lanterns', [
+    { title: 'East Light', paras: longParas('d1', 8) },
+    { title: 'West Light', paras: longParas('d2', 8) },
+  ]);
+  const bookEIds = await seedBook('w-beacons', 'Channel Beacons', [
+    { title: 'Red Buoy', paras: longParas('e1', 8) },
+    { title: 'White Buoy', paras: longParas('e2', 8) },
+  ]);
+  const bookFIds = await seedBook('w-moorings', 'Old Moorings', [
+    { title: 'Inner Basin', paras: longParas('f1', 8) },
+    { title: 'Outer Basin', paras: longParas('f2', 8) },
+  ]);
 
   srv = await startRealServer({ archiveDir });
   browser = await launchBrowser();
@@ -154,42 +166,68 @@ try {
     await authenticateContext(ctx, srv);
     const page = await ctx.newPage();
     const cdp = await ctx.newCDPSession(page);
+    await cdp.send('Performance.enable');
     page.setDefaultTimeout(process.env.CI ? 20000 : 10000);
 
-    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=legenda&light=day#reader/${repeatedIds[0]}`);
+    const gcMetrics = async () => {
+      for (let i = 0; i < 4; i++) {
+        await cdp.send('HeapProfiler.collectGarbage');
+        await page.waitForTimeout(40);
+      }
+      const { metrics } = await cdp.send('Performance.getMetrics');
+      const map = Object.fromEntries(metrics.map((m) => [m.name, m.value]));
+      return { nodes: map.Nodes || 0, listeners: map.JSEventListeners || 0 };
+    };
+
+    const books = [
+      [repeatedIds[0], 'Mara'],
+      [bookBIds[0], 'First Watch'],
+      [bookCIds[0], 'North Pier'],
+      [bookDIds[0], 'East Light'],
+      [bookEIds[0], 'Red Buoy'],
+      [bookFIds[0], 'Inner Basin'],
+    ];
+
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=legenda&light=day#reader/${books[0][0]}`);
     await page.waitForSelector('.book .blk');
     await page.keyboard.press('c');
     await page.waitForSelector('.page-panel:not([hidden]) .pp-list.lg-fish');
+    await page.evaluate(() => { window.__legendaRefs = []; });
 
-    // Keep a WeakRef to Book 1's Contents list so we can verify it is garbage-collected after switching books.
-    await page.evaluate(() => {
-      const list = document.querySelector('.reading-host > .page-panel > .pp-list');
-      if (!list) throw new Error('missing Legenda contents list');
-      window.__firstLegendaListRef = new WeakRef(list);
-    });
-
-    // Switch through Book B and Book C without ever changing themes.
-    await page.evaluate((id) => window.AX.go('#reader/' + id), bookBIds[0]);
-    await page.waitForFunction(() => (document.querySelector('.book')?.textContent || '').includes('First Watch'));
-    await page.keyboard.press('c');
-    await page.waitForSelector('.page-panel:not([hidden]) .pp-list.lg-fish');
-
-    await page.evaluate((id) => window.AX.go('#reader/' + id), bookCIds[0]);
-    await page.waitForFunction(() => (document.querySelector('.book')?.textContent || '').includes('North Pier'));
-    await page.keyboard.press('c');
-    await page.waitForSelector('.page-panel:not([hidden]) .pp-list.lg-fish');
-
-    // Force GC via CDP and verify Book 1's detached Contents list was not retained by theme listeners or observers.
-    for (let i = 0; i < 4; i++) {
-      await cdp.send('HeapProfiler.collectGarbage');
-      await page.waitForTimeout(50);
+    let afterTwo = null;
+    for (let i = 1; i < books.length; i++) {
+      const [tid, marker] = books[i];
+      await page.evaluate((id) => window.AX.go('#reader/' + id), tid);
+      await page.waitForFunction((m) => (document.querySelector('.book')?.textContent || '').includes(m), marker);
+      await page.keyboard.press('c');
+      await page.waitForSelector('.page-panel:not([hidden]) .pp-list.lg-fish');
+      if (i >= 1 && i <= 4) {
+        await page.evaluate(() => {
+          const list = document.querySelector('.reading-host > .page-panel > .pp-list');
+          if (list) window.__legendaRefs.push(new WeakRef(list));
+        });
+      }
+      if (i === 1) afterTwo = await gcMetrics();
     }
-    const stillHeld = await page.evaluate(() => Boolean(window.__firstLegendaListRef?.deref()));
-    assert.equal(stillHeld, false, 'detached Legenda Contents list from Book 1 must be garbage-collected after switching books');
+
+    const afterSix = await gcMetrics();
+    const nodeGrowth = afterSix.nodes - afterTwo.nodes;
+    const listenerGrowth = afterSix.listeners - afterTwo.listeners;
+    assert.ok(
+      nodeGrowth < 250,
+      `Legenda DOM node count must stay flat across 4 book switches (after 2: ${afterTwo.nodes}, after 6: ${afterSix.nodes}, delta: ${nodeGrowth})`
+    );
+    assert.ok(
+      listenerGrowth < 30,
+      `Legenda event listener count must stay flat across 4 book switches (after 2: ${afterTwo.listeners}, after 6: ${afterSix.listeners}, delta: ${listenerGrowth})`
+    );
+
+    const aliveMiddle = await page.evaluate(() => window.__legendaRefs.filter((r) => Boolean(r.deref())).length);
+    assert.equal(aliveMiddle, 0, `expected all detached Legenda Contents lists from middle books to be GC'd, still alive: ${aliveMiddle}`);
 
     // Active book's Legenda fish still renders cleanly.
     const activeBones = await page.locator('.page-panel:not([hidden]) .pp-list.lg-fish .lg-bone').count();
-    assert.ok(activeBones >= 2, `expected active Legenda fish bones in Book C, got ${activeBones}`);
+    assert.ok(activeBones >= 2, `expected active Legenda fish bones in final book, got ${activeBones}`);
 
     await ctx.close();
   });

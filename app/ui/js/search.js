@@ -29,7 +29,11 @@ const FROM_RIGHT = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Scrip
 const joined = parts => parts.map(x => String(x == null || x === false ? '' : x).trim()).filter(Boolean).map(x => (FROM_RIGHT.test(x) ? `\u2068${x}\u2069` : x)).join(', ');
 const foldAll = s => fold(unbroken(s)); // to look through, not to cut: its places are not those of the text
 const workPageInfo = new WeakMap();
-const warmBookPageModel = () => loadBookPageModel(() => { if (searching() && !soon) look(false); });
+const warmBookPageModel = () => loadBookPageModel(() => {
+  things = null;
+  asked.clear();
+  if (searching() && !soon) look(false);
+});
 let thingsPageKey = '';
 function currentGlobalPageKey() {
   const make = warmBookPageModel();

@@ -10,10 +10,10 @@ export function registerBookPageModel(fn) {
 export function loadBookPageModel(onReady) {
   if (bookPageModelFn) return bookPageModelFn;
   if (!bookPageModelLoading) {
-    bookPageModelLoading = import('./places/book-pages-count.js').then(
-      (m) => (bookPageModelFn = m.createBookPageModel),
-      () => { bookPageModelLoading = null; return null; },
-    );
+    bookPageModelLoading = (typeof window !== 'undefined'
+      ? import('./book-pages-browser.js').then(() => bookPageModelFn)
+      : import('./places/book-pages-count.js').then((m) => (bookPageModelFn = m.createBookPageModel))
+    ).catch(() => { bookPageModelLoading = null; return null; });
   }
   if (onReady) bookPageModelLoading.then((fn) => { if (fn) onReady(fn); });
   return null;
