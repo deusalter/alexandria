@@ -237,11 +237,11 @@ async function prepared(archiveDir, ms, body, looking = false, previous = null) 
     about.path = n.path;
     if (about.part) pointsAt(about, plain((await getNote(archiveDir, n.path)).content || ''), body.after);
   }
-  // Of a name: where they are, their page and the live notes that name them. Of a chapter: what comes before and after it (unless selectionOnly), plus any chapters explicitly named in the request.
+  // Of a name: where they are, their page and the live notes that name them. Of a chapter: what comes before and after it (open context is for reading, even when edits stay on the selection), plus any chapters explicitly named in the request.
   const said = body.reads, i = reach.name || !about.n ? -1 : reach.chapters.findIndex((c) => c.n === about.n);
   const around = i < 0
     ? reach.where
-    : (about.selectionOnly ? [about.n] : reach.chapters.slice(Math.max(0, i - 1), i + 2).filter((c) => c.open).map((c) => c.n));
+    : reach.chapters.slice(Math.max(0, i - 1), i + 2).filter((c) => c.open).map((c) => c.n);
   const namedChaps = mentionedChapters(body?.ask, reach.chapters);
   const autoChapters = [...new Set([...around, ...namedChaps])];
   const chapters = Array.isArray(said?.chapters) ? said.chapters.filter((n) => reach.chapters.some((c) => c.n === n && c.open)) : autoChapters;
@@ -481,7 +481,7 @@ async function run(archiveDir, ms, id, controller, begun) {
     const eye = { has: now_?.given ? all([], now_.items.map((i) => i.ref)) : given, now: null, hand: null }, sign = new RegExp(`@@${nonce}[ \\t]+(?:change|propose|page)[ \\t]+([^\\n]+)\\n`, 'g'), here = theirs(archiveDir).at, it = here.get(`${ms}/${id}`); (it.agents ||= new Set()).add(who); let saving = Promise.resolve(), said = '', over = 0;
     const show = (more) => { Object.assign(eye, more); const e = more && structuredClone(eye); saving = saving.then(() => change(archiveDir, ms, id, (x) => { if (x.state === 'running' && !agents) x.eye = e; else if (x.state === 'running') { x.eyes = { ...x.eyes, [who]: e }; if (!e) delete x.eyes[who]; } })).catch(() => {}); }; show({});
     const stop = await watchReading(archiveDir, { agent: who, after: out.id, tell(refs) { if ([...here.values()].filter((x) => x.agents?.has(who)).length > 1) return; const l = refs.map((x) => (x.startsWith('note:') ? withoutPlace(x) : x.split('/').slice(0, 2).join('/'))).filter((x) => may.has(x)); if (l.length) { show({ has: all(eye.has, l), now: l.at(-1) }); clearTimeout(over); over = setTimeout(() => show({ now: null }), READS); } } });       // a chapter is read in a moment; after that it thinks, with all of them before it
-    let raw; try { raw = await streamAgentReply({ agent: who, ...(r.model && !agents ? { model: r.model } : {}), prompt, rules, typed: r.ask, archiveDir, outboundId: out.id, signal: controller.signal, useMcp: !now_?.given, timeoutMs: PATIENCE, onDelta(more) { said += more; const hand = [...said.matchAll(sign)].at(-1)?.[1].replace(/^[[<]|[\]>`*]+$/g, '').trim(); if (hand && hand !== eye.hand) show({ hand }); } }); } finally { clearTimeout(over); stop(); it.agents.delete(who); if (agents) show(null); await saving; } if (controller.signal.aborted) throw new Error('Stopped.');
+    let raw; try { raw = await streamAgentReply({ agent: who, ...(r.model && !agents ? { model: r.model } : {}), prompt, rules, typed: r.ask, archiveDir, outboundId: out.id, signal: controller.signal, useMcp: !now_?.given, leftOutWorkId: ms, timeoutMs: PATIENCE, onDelta(more) { said += more; const hand = [...said.matchAll(sign)].at(-1)?.[1].replace(/^[[<]|[\]>`*]+$/g, '').trim(); if (hand && hand !== eye.hand) show({ hand }); } }); } finally { clearTimeout(over); stop(); it.agents.delete(who); if (agents) show(null); await saving; } if (controller.signal.aborted) throw new Error('Stopped.');
     const since = (x) => Number(x.id.slice(4)) > Number(out.id.slice(4)), fetched = (await listOutbound(archiveDir, { agent: who, limit: 1000 })).filter((x) => x.place === 'mcp' && since(x)).flatMap((x) => x.items.map((i) => i.ref)).filter(Boolean); if (fetched.length) await change(archiveDir, ms, id, (x) => { x.within.read = all(x.within.read, fetched); });       // what it fetched with its tools, also outside this novel
     return raw || '';
   };
