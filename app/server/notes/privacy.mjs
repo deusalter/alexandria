@@ -334,7 +334,7 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
     rulesChanged.emit('change', archiveDir);
     return getNotesPrivacy(archiveDir);
   });
-  const opened = normalized.filter((e) => e.allowAgents && e.folder).map((e) => e.folder);
+  const opened = normalized.filter((e) => e.allowAgents).map((e) => e.folder || '.');
   if (opened.length) {
     await releaseArrivedFolders(archiveDir, opened).catch(() => {});
   }
@@ -594,7 +594,9 @@ export async function setEntityAgentAccess(archiveDir, entries) {
     rulesChanged.emit('change', archiveDir);
     return next;
   });
-  const openedFolders = list.filter((e) => e.allowAgents && e.ref.startsWith('note-folder:')).map((e) => e.ref.slice('note-folder:'.length));
+  const openedFolders = list
+    .filter((e) => e.allowAgents && (e.ref.startsWith('note-folder:') || SCOPES.includes(e.ref)))
+    .map((e) => (e.ref.startsWith('note-folder:') ? e.ref.slice('note-folder:'.length) : '.'));
   const openedFiles = list.filter((e) => e.allowAgents && e.ref.startsWith('note:')).map((e) => e.ref.slice('note:'.length));
   if (openedFolders.length) await releaseArrivedFolders(archiveDir, openedFolders).catch(() => {});
   if (openedFiles.length) await releaseArrivedFiles(archiveDir, openedFiles).catch(() => {});
