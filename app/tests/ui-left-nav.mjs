@@ -1024,10 +1024,12 @@ try {
         await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true');
         const openState = await page.evaluate(() => ({
           left: Math.round(document.getElementById('main').getBoundingClientRect().left),
-          addVis: !!document.querySelector('.page.library .lib-lead .lib-from'),
+          addOnPage: !!document.querySelector('.page.library .lib-lead .lib-from'),
+          addInRail: !!document.querySelector('#rail-here .rh-foot :is(.rh-act, .lib-from)'),
         }));
         assert.equal(openState.left, 0, `rail must overlay at ${vp.width}x${vp.height}, not push #main`);
-        assert.equal(openState.addVis, false, `Library header Add must move into rail while overlay is open at ${vp.width}x${vp.height}`);
+        assert.equal(openState.addOnPage, true, `floating overlay must not hide or steal Library header Add at ${vp.width}x${vp.height}`);
+        assert.equal(openState.addInRail, true, `floating overlay still offers Add in rail at ${vp.width}x${vp.height}`);
         // Focus inside overlay then fold with Ctrl+\: focus must leave #head so Enter does not activate a hidden link
         await page.evaluate(() => document.querySelector('#places a[href="#reader"]')?.focus());
         await page.keyboard.press('Control+\\');
