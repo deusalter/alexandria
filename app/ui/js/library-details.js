@@ -7,7 +7,7 @@ import { firstLine, passage } from './library-passage.js';
 import { bind } from './library-leaf.js';
 import { count } from './pieces.js';
 import { lastLineChoice, stillReading } from './read.js';
-import { hrefFor, openTarget } from './router.js';
+import { go, hrefFor, openTarget } from './router.js';
 import { capitals, runs } from './script.js';
 import { slot } from './themes.js';
 
@@ -27,13 +27,21 @@ const dotParts = parts => {
 function syncWrappedDots(root) {
   if (!root || !root.isConnected) return;
   for (const row of root.querySelectorAll('.lib-flap-facts, .lib-flap-status')) {
+    row.querySelectorAll('.lib-flap-brk').forEach(el => el.remove());
     const bits = [...row.querySelectorAll('.lib-flap-bit')];
+    for (const bit of bits) bit.classList.remove('line-start');
     let prevTop = null;
     for (const bit of bits) {
-      bit.classList.remove('line-start');
       const top = bit.offsetTop;
-      if (prevTop !== null && top > prevTop + 2) bit.classList.add('line-start');
-      prevTop = top;
+      if (prevTop !== null && top > prevTop + 2) {
+        bit.classList.add('line-start');
+        // Hiding the leading dot narrows the item; if flex pulls it back onto the previous line,
+        // keep the break so two adjacent items on the same line are never left without a dot.
+        if (bit.offsetTop <= prevTop + 2) {
+          bit.before(h('span', { class: 'lib-flap-brk', 'aria-hidden': 'true' }));
+        }
+      }
+      prevTop = bit.offsetTop;
     }
   }
 }
@@ -314,21 +322,33 @@ export function createBookFlap(el, { open, aboutHref, close, access, filterColle
     let chaptersEl = null;
     if (!mine && sum.chapters.length > 0) {
       const chaps = sum.chapters;
-      const curIdx = sum.currentChapterId ? chaps.findIndex(c => c.id === sum.currentChapterId) : -1;
+      const isFound = Boolean(chaps[0]?.found);
+      const curIdx = isFound
+        ? sum.currentHeadingIdx
+        : (sum.currentChapterId ? chaps.findIndex(c => c.id === sum.currentChapterId) : -1);
       const limit = 5;
       const start = curIdx >= 0 ? Math.max(0, Math.min(curIdx - 1, Math.max(0, chaps.length - limit))) : 0;
       const slice = chaps.slice(start, start + limit);
+      const totalChapters = sum.chapterTotal ?? chaps.length;
       chaptersEl = h('section', { class: 'lib-flap-section lib-flap-chapters' },
         h('div', { class: 'lib-flap-sec-head' },
-          h('span', { class: 'lib-flap-kicker' }, count(chaps.length, 'chapter')),
+          h('span', { class: 'lib-flap-kicker' }, count(totalChapters, 'chapter')),
           chaps.length > limit
             ? h('a', { class: 'word lib-flap-more', href: aboutHref(w.id) }, 'All')
             : null),
         h('ol', { class: 'lib-flap-chap-list' }, ...slice.map(c => {
-          const isHere = c.id === sum.currentChapterId;
+          const isHere = isFound ? (c.headingIdx === sum.currentHeadingIdx) : (c.id === sum.currentChapterId);
+          const href = c.found && c.blockId ? `#reader/${c.id}?at=${encodeURIComponent(c.blockId)}` : '#reader/' + c.id;
           return h('li', null, h('a', {
             class: 'lib-flap-ch' + (isHere ? ' here' : ''),
-            href: '#reader/' + c.id,
+            href,
+            onclick: c.found && c.blockId
+              ? (e => {
+                if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+                e.preventDefault();
+                go('#reader/' + c.id, { state: { block: c.blockId, at: 0 } });
+              })
+              : undefined,
           },
           h('span', { class: 'lib-flap-ch-name', dir: 'auto' }, c.cleanLabel),
           sum.pageModel?.hasPages
@@ -395,6 +415,7 @@ export function createBookFlap(el, { open, aboutHref, close, access, filterColle
     el.replaceChildren(inner);
     if (prevId !== w.id) el.scrollTop = 0;
     requestAnimationFrame(() => { if (!dead && el.isConnected) syncWrappedDots(inner); });
+    document.fonts?.ready?.then(() => { if (!dead && inner.isConnected) syncWrappedDots(inner); });
     if (focusSel) {
       const target = el.querySelector(focusSel);
       if (target) target.focus({ preventScroll: true });
