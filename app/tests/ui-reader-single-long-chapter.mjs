@@ -589,7 +589,9 @@ try {
       const inView = (r) => Boolean(r && r.right > cr.left + 2 && r.left < cr.right - 2);
       const readN = document.querySelector('.read-n')?.textContent?.trim() || '';
       const name = document.querySelector('.read-name')?.textContent?.trim() || '';
-      const wayBack = document.querySelector('.way-back')?.textContent?.trim() || '';
+      const wayBackEl = document.querySelector('.way-back');
+      const wayBack = wayBackEl?.textContent?.trim() || '';
+      const wayBackFull = wayBackEl?.dataset?.full?.trim() || wayBack;
       const left = document.querySelector('.read-left')?.textContent?.trim() || '';
       const sheet = flow.sheetIndex;
       const spreadPages = flow.geo.spread ? [sheet * 2 + 1, sheet * 2 + 2] : [sheet + 1];
@@ -598,6 +600,7 @@ try {
         nextParaInView: inView(nr),
         name,
         wayBack,
+        wayBackFull,
         left,
         readN,
         spreadPages,
@@ -606,7 +609,7 @@ try {
     const listedNum = Number(listedPage.replace(/,/g, ''));
     must(atCh16.headingInView && atCh16.nextParaInView, `16 March 1884 must stand above its text, not alone on an empty opening: ${JSON.stringify(atCh16)}`);
     must(atCh16.spreadPages.includes(listedNum), `Contents listed page ${listedPage} for 16 March 1884, but jump landed on spread ${JSON.stringify(atCh16.spreadPages)} (${atCh16.readN})`);
-    must(/1 March 1884/.test(atCh16.wayBack) || /16 March 1884/.test(atCh16.name), `expected way-back or 16 March 1884 in foot, got ${JSON.stringify(atCh16)}`);
+    must((/1 March 1884/.test(atCh16.wayBackFull) && (/1 March 1884/.test(atCh16.wayBack) || /^Back to p\.\s*1\b/.test(atCh16.wayBack))) || /16 March 1884/.test(atCh16.name), `expected way-back or 16 March 1884 in foot, got ${JSON.stringify(atCh16)}`);
     const ch16Left = parseInt(atCh16.left, 10);
     must(Number.isFinite(ch16Left) && ch16Left > 0 && ch16Left < 60, `expected pages left in Chapter 16 (<60), got ${JSON.stringify(atCh16)}`);
 
