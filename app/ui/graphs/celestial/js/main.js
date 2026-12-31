@@ -4453,6 +4453,7 @@ const joinApp = () => mine.join({
   zoom: (times) => zoomBy(Math.log(times)),
   zoomAt: (times, x, y) => { cam.fly = null; basis(); cam.logST = Math.max(Math.log(scaleFar() * (HOSTED ? 0.45 : 0.88)), Math.min(Math.log(scaleFar() * ZMAX), cam.logST + Math.log(times))); cam.anchor = { sx: x, sy: y, w: unproject(x, y) }; },
   atMaxZoom: () => cam.logS >= Math.log(scaleFar() * ZMAX) - 0.08,
+  atWhole: () => !st.dome && Math.exp(cam.logST) <= scaleFar() * 1.04,
   hovered: () => st.hover,
   whole: () => { hostFree = null; st.focusCluster = -1; st.dome = false; st.hostOff = [0, 0]; turnTo(lookQ([0, 0, 1]), scaleFar(), 1.0, 0, [0, 0]); },
 });

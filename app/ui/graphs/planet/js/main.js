@@ -1188,6 +1188,7 @@ const joinApp = () => mine.join({
     dirty = true;
   },
   atMaxZoom: () => C.D <= C.Dmin * 1.08,
+  atWhole: () => Math.exp(S.tLogD) >= C.orbitD() * 0.96,
   hovered: () => S.hover,
   whole: () => { S.free = null; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); home(false); },
 });

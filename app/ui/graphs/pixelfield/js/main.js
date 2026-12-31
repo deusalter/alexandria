@@ -3572,6 +3572,7 @@ const joinApp = () => mine.join({
   zoom: (times) => { cam.brought = false; zoomBy(Math.log(times)); },
   zoomAt: (times, sx, sy) => { cam.brought = false; cam.fly = null; cam.tLogZ = clamp(cam.tLogZ + Math.log(times), ZMIN(), ZMAX()); cam.anchor = { sx, sy }; },
   atMaxZoom: () => cam.logZ >= ZMAX() - 0.08,
+  atWhole: () => Math.exp(cam.tLogZ) <= z0 * 1.04,
   hovered: () => hover,
   whole: () => { cam.brought = false; lastFree = null; resetView(); },
 });

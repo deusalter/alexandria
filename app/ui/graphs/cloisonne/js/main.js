@@ -3433,6 +3433,7 @@ const joinApp = () => hosted({
   zoom: (times) => zoomBy(Math.log(times)),
   zoomAt: (times, sx, sy) => { state.fly = null; state.targetLogZ = Math.log(clampZ(Math.exp(state.targetLogZ + Math.log(times)))); state.anchor = { sx, sy, w: toWorld(sx, sy) }; },
   atMaxZoom: () => state.zoom >= maxZoom * 0.96,
+  atWhole: () => Math.exp(state.targetLogZ) <= fitZoom * 1.04,
   hovered: () => state.hover,
   whole: () => { hostFree = null; restoreYearIfSweeping(true); flyTo(...farView()); },
   below(px, line = 0) { if (px === foot && line === footLine) return; const whole = !state.fly && !hostFree && Math.abs(state.zoom / fitZoom - 1) < 0.01; foot = px; footLine = line; planChrome(); resize(); if (whole) setView(...farView()); sched.wake(); },

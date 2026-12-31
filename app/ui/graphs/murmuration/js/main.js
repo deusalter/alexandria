@@ -3038,6 +3038,7 @@ if (HOSTED) app = mine.join({
   zoom: (times) => { cam.brought = false; zoomBy(times); },
   zoomAt: (times, sx, sy) => { cam.brought = false; zoomAt(times, sx, sy, false); },
   atMaxZoom: () => cam.zoom >= VIEW.near() * 0.96,
+  atWhole: () => Math.exp(cam.targetLogZ) <= fitZoom * 1.04,
   hovered: () => ui.hoverN,
   whole: () => { cam.brought = false; lastFree = null; chromeDirty = true; farX = FIT_X; farY = FIT_Y; flyTo(FIT_X, FIT_Y, fitZoom, REDUCED ? 0 : 1, null, REDUCED ? 0 : 0.7); },
 });
