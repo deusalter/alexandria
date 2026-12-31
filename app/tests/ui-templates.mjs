@@ -3,6 +3,9 @@
 import { notesAt } from './helpers/daybook.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
+import { closeArchiveIndex } from '../server/archive.mjs';
+import { createMcpDispatcher } from '../server/mcp/server.mjs';
+import { clearSettingsPendingCache, localSettingsStatePath } from '../server/sync/archive-meta.mjs';
 import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, pressShortcut, startRealServer, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -606,15 +609,15 @@ try {
     await page.locator('.db-day.today button.db-then').waitFor({ state: 'attached' });
   });
 
-  await runner.check('a template from a closed note closes an existing empty note, a day, a book page, and a chapter', async () => {
-    const readExcl = async () => {
-      const r = await fetch(`${srv.baseUrl}/api/privacy/exclusions`, { headers: srv.headers });
-      return r.json();
+  await runner.check('what a template is written into follows its source for agents, books refuse closed templates, and Ctrl+Z takes the rule back', async () => {
+    const mcp = createMcpDispatcher({ archiveDir: srv.archiveDir, agent: 'claude' });
+    const askAgent = async (tool, args) => {
+      const r = await mcp.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool, arguments: args } });
+      return (r?.result?.content || []).map(c => c.text || '').join('\n');
     };
-    const isExcluded = async ref => (await readExcl()).items.some(x => x.ref === ref);
 
-    // 1. Existing empty note receives a closed note template via PUT
-    fs.writeFileSync(path.join(notes, 'ClosedSource.md'), 'Quiet source words.\n');
+    // 1. Closed source note: "Use as a template" disables Books with a short line; Notes/Days/Chapters work.
+    fs.writeFileSync(path.join(notes, 'ClosedSource.md'), 'Amber harbour lantern.\n');
     fs.writeFileSync(path.join(notes, 'EmptyExisting.md'), '');
     await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
     await fetch(`${srv.baseUrl}/api/privacy/exclusions`, {
@@ -622,54 +625,88 @@ try {
       headers: { 'Content-Type': 'application/json', ...srv.headers },
       body: JSON.stringify({ ref: 'note:ClosedSource.md', kind: 'linked-note', label: 'ClosedSource.md', excluded: true }),
     });
-    for (const [kind, tName] of [['note', 'ClosedNoteTpl'], ['day', 'ClosedDayTpl'], ['book', 'ClosedBookTpl'], ['chapter', 'ClosedChapterTpl']]) {
+
+    await at('/n/ClosedSource.md');
+    await page.locator('.ns-head .nc-more').click();
+    await item('Use as a template').click();
+    const booksMenuRow = page.locator('[role=menu] button', { hasText: 'Books' });
+    await booksMenuRow.waitFor({ state: 'visible' });
+    must(await booksMenuRow.isDisabled(), 'Books kind must be disabled for a closed note');
+    must(/Cannot start closed/i.test(await booksMenuRow.innerText()), 'Books row should explain why: ' + (await booksMenuRow.innerText()));
+    await page.keyboard.press('Escape');
+
+    for (const [kind, tName, body] of [
+      ['note', 'ClosedNoteTpl', 'Quartz seawall marker.\n{{cursor}}'],
+      ['day', 'ClosedDayTpl', 'Basalt beacon diary.\n{{cursor}}'],
+      ['chapter', 'ClosedChapterTpl', 'Alder jetty passage.\n{{cursor}}'],
+    ]) {
       const res = await fetch(`${srv.baseUrl}/api/templates`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...srv.headers },
-        body: JSON.stringify({ kind, name: tName, content: 'Quiet template body.\n{{cursor}}', fromPage: true, fromNote: 'ClosedSource.md', replace: true }),
+        body: JSON.stringify({ kind, name: tName, content: body, fromPage: true, fromNote: 'ClosedSource.md', replace: true }),
       });
       must(res.ok, `creating ${kind} template failed: ${res.status}`);
     }
 
+    // 2. Existing empty note: template closes it for agents; Ctrl+Z back to empty takes the rule back.
     await at('/n/EmptyExisting.md');
     await name('ClosedNoteTpl').click();
-    await until(() => read(notes, 'EmptyExisting.md').includes('Quiet template body.'), 'existing empty note was not saved');
-    must(await isExcluded('note:EmptyExisting.md'), 'existing empty note was not closed by template');
+    await until(() => read(notes, 'EmptyExisting.md').includes('Quartz seawall marker.'), 'existing empty note was not saved');
+    must(!(await askAgent('search_archive', { query: 'Quartz seawall marker' })).includes('Quartz seawall'), 'agents found words from closed note template');
+    must(!(await askAgent('read_passage', { ref: 'note:EmptyExisting.md' })).includes('Quartz seawall'), 'read_passage returned closed note template words');
 
-    // 2. Daybook today receives a closed day template
+    // Ctrl+Z takes back the template -> note becomes empty -> template-set rule is removed.
+    await page.keyboard.press('Control+z');
+    await until(() => read(notes, 'EmptyExisting.md').trim() === '', 'Ctrl+Z did not empty the note');
+    await until(async () => {
+      const r = await fetch(`${srv.baseUrl}/api/privacy/exclusions`, { headers: srv.headers });
+      const d = await r.json();
+      return !d.items.some(x => x.ref === 'note:EmptyExisting.md');
+    }, 'Ctrl+Z did not take back the template-set note rule');
+    await page.locator('.sheet-end').click();
+    await page.keyboard.type('Open harbour morning.');
+    await page.keyboard.press('Escape');
+    await until(() => read(notes, 'EmptyExisting.md').includes('Open harbour morning.'), 'open text after undo not saved');
+    await until(async () => (await askAgent('search_archive', { query: 'Open harbour morning' })).includes('Open harbour morning'), 'agents could not find open words after taking template back');
+
+    // 3. Daybook today receives a closed day template -> agents cannot find its words.
     for (const f of list(days)) fs.rmSync(path.join(days, f));
     await at('/daybook');
     await name('ClosedDayTpl').click();
     await page.locator('.today .md-edit').waitFor();
     await page.keyboard.type(' Added today.');
     await until(() => list(days).some(f => read(days, f).includes('Added today.')), 'day from closed template was not saved');
-    const exclAfterDay = await readExcl();
-    must(exclAfterDay.items.some(x => x.ref.startsWith('h-')), 'day from closed template was not closed: ' + JSON.stringify(exclAfterDay.items));
+    must(!(await askAgent('search_archive', { query: 'Basalt beacon diary' })).includes('Basalt beacon'), 'agents found words from closed day template');
 
-    // 3. Book page receives a closed book template
-    fs.rmSync(path.join(tpl, 'book'), { recursive: true, force: true });
-    const bookTplRes = await fetch(`${srv.baseUrl}/api/templates`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...srv.headers },
-      body: JSON.stringify({ kind: 'book', name: 'ClosedBookTpl', content: 'Quiet book body.\n{{cursor}}', fromPage: true, fromNote: 'ClosedSource.md', replace: true }),
-    });
-    must(bookTplRes.ok, 'creating book template failed: ' + bookTplRes.status);
-    const { work } = await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Harbour Guide', author: 'A. Writer' }));
+    // 4. Book page ("Your note"): a closed book template is refused and never closes the book.
+    fs.mkdirSync(path.join(tpl, 'book'), { recursive: true });
+    fs.writeFileSync(path.join(tpl, 'book', 'HandClosedBook.md'), '---\nagents: off\n---\n\nQuiet book body.\n');
+    const { work } = await importEpubApi(
+      srv.baseUrl,
+      createSampleEpub({
+        title: 'Harbour Guide',
+        author: 'A. Writer',
+        chapters: [{ title: 'Tides', body: ['Silver breakwater soundings along the north pier.'] }],
+      }),
+    );
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#library/${work.id}/details`).then(() => page.reload());
     const bookBox = page.locator('#bs-note');
     await bookBox.waitFor();
     await page.waitForSelector('.bs-names .tp-names button', { state: 'attached' });
     await bookBox.click();
-    const bookTplBtn = page.locator('.bs-names .tp-names button', { hasText: 'ClosedBookTpl' }).first();
+    const bookTplBtn = page.locator('.bs-names .tp-names button', { hasText: 'HandClosedBook' }).first();
     await bookTplBtn.waitFor({ state: 'visible', timeout: 10000 });
     await bookTplBtn.click();
-    await until(async () => await isExcluded(work.id), 'book was not closed by template');
+    await page.locator('#toast', { hasText: 'Book notes cannot start closed to agents.' }).waitFor({ state: 'visible', timeout: 5000 });
+    must((await bookBox.inputValue()).trim() === '', 'closed book template should not write into book note');
+    must((await askAgent('search_archive', { query: 'Silver breakwater soundings' })).includes('Silver breakwater'), 'book must stay open to agents');
 
-    // 4. Studio empty chapter receives a closed chapter template
+    // 5. Studio empty chapter 2 receives a closed chapter template -> agents cannot search or read ms-quiet-draft/02;
+    //    then Ctrl+Z empties chapter 2 -> rule is taken back.
     const msId = 'ms-quiet-draft';
     const msDir = path.join(srv.archiveDir, 'manuscripts', msId);
     fs.mkdirSync(msDir, { recursive: true });
-    fs.writeFileSync(path.join(msDir, '01-first.md'), 'Opening words.');
+    fs.writeFileSync(path.join(msDir, '01-first.md'), 'Opening daylight chapter words.');
     fs.writeFileSync(path.join(msDir, '02-blank.md'), '');
     fs.writeFileSync(path.join(msDir, 'manuscript.json'), JSON.stringify({
       id: msId,
@@ -685,12 +722,64 @@ try {
     const chTplBtn = page.locator('.tp-names button', { hasText: 'ClosedChapterTpl' }).first();
     await chTplBtn.waitFor({ state: 'visible', timeout: 10000 });
     await chTplBtn.click();
-    await until(async () => await isExcluded(`${msId}/2`), 'chapter was not closed by template');
+    await until(() => read(msDir, '02-blank.md').includes('Alder jetty passage.'), 'chapter template was not saved to disk');
+    must(!(await askAgent('search_archive', { query: 'Alder jetty passage' })).includes('Alder jetty'), 'agents found closed chapter template words via search_archive');
+    must(!(await askAgent('read_passage', { ref: `${msId}/02` })).includes('Alder jetty'), 'agents read closed chapter 2 via read_passage');
+
+    // Ctrl+Z takes back the chapter template -> chapter 2 is empty again -> rule is removed.
+    await page.keyboard.press('Control+z');
+    await until(() => read(msDir, '02-blank.md').trim() === '', 'Ctrl+Z did not empty chapter 2');
+    await until(async () => {
+      const r = await fetch(`${srv.baseUrl}/api/privacy/exclusions`, { headers: srv.headers });
+      const d = await r.json();
+      return !d.items.some(x => x.ref === `${msId}/02`);
+    }, 'Ctrl+Z did not take back the template-set chapter rule');
+
+    // 6. When settings are still arriving, the note menu says "Waiting for settings" and making a template starts it closed without writing a lasting rule on the source.
+    fs.writeFileSync(path.join(notes, 'HeldOpen.md'), 'Waiting source words.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    const archiveJsonPath = path.join(srv.archiveDir, 'archive.json');
+    const exclPath = path.join(srv.archiveDir, 'privacy', 'exclusions.json');
+    const markerPath = localSettingsStatePath(srv.archiveDir);
+    const prevArchiveJson = fs.existsSync(archiveJsonPath) ? fs.readFileSync(archiveJsonPath, 'utf8') : null;
+    const prevExcl = fs.existsSync(exclPath) ? fs.readFileSync(exclPath, 'utf8') : null;
+    const prevMarker = fs.existsSync(markerPath) ? fs.readFileSync(markerPath, 'utf8') : null;
+    fs.rmSync(exclPath, { force: true });
+    fs.rmSync(markerPath, { force: true });
+    fs.writeFileSync(archiveJsonPath, JSON.stringify({
+      version: 1,
+      settings: { count: 2, updated: new Date().toISOString() },
+    }));
+    clearSettingsPendingCache(srv.archiveDir);
+    try {
+      await at('/n/HeldOpen.md');
+      await page.locator('.ns-head .nc-more').click();
+      const useTplItem = item('Use as a template');
+      must(/Waiting for settings/i.test(await useTplItem.innerText()), 'menu line should say waiting for settings: ' + (await useTplItem.innerText()));
+      await useTplItem.click();
+      const heldBooks = page.locator('[role=menu] button', { hasText: 'Books' });
+      await heldBooks.waitFor({ state: 'visible' });
+      must(await heldBooks.isDisabled(), 'Books kind must be disabled while settings are waiting');
+      must(/Waiting for settings/i.test(await heldBooks.innerText()), 'Books row should say waiting: ' + (await heldBooks.innerText()));
+      await page.locator('[role=menu] button', { hasText: 'Notes' }).click();
+      await until(() => fs.existsSync(path.join(tpl, 'note', 'HeldOpen.md')), 'held template was not created');
+      must(/agents:\s*off/i.test(read(tpl, 'note', 'HeldOpen.md')), 'template made while waiting should start closed');
+      must(!fs.existsSync(exclPath), 'held template must not write a lasting rule on disk');
+    } finally {
+      if (prevArchiveJson != null) fs.writeFileSync(archiveJsonPath, prevArchiveJson);
+      else fs.rmSync(archiveJsonPath, { force: true });
+      if (prevExcl != null) fs.writeFileSync(exclPath, prevExcl);
+      if (prevMarker != null) fs.writeFileSync(markerPath, prevMarker);
+      clearSettingsPendingCache(srv.archiveDir);
+    }
   });
 
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();
-  if (srv) await srv.stop();
+  if (srv) {
+    try { closeArchiveIndex(srv.archiveDir); } catch {}
+    await srv.stop();
+  }
 }
 process.exit(runner.finish() ? 1 : 0);

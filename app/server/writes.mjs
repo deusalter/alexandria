@@ -26,7 +26,7 @@ import { getActiveArchiveIndex } from './archive.mjs';
 import { cleanClientKey, lookupClientKey, rememberClientKey } from './idempotency.mjs';
 import { idBeside, noteIds } from './note-ids.mjs';
 import { formerFiles } from './manuscripts/former-files.mjs';
-import { chapterNameBeside, fileOwners, lastNumberIn, numberInName } from './manuscripts/paths.mjs';
+import { chapterNameBeside, fileOwners, formatChapterId, formatChapterKey, lastNumberIn, numberInName } from './manuscripts/paths.mjs';
 import { markUids } from './sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { bringingBack, removedMarkName } from './sync/removed.mjs';
@@ -867,8 +867,8 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
       throw httpError(404, 'Manuscript not found.');
     }
 
-    const nn = String(chNum).padStart(2, '0');
-    const chId = `${msId}/${nn}`;
+    const nn = formatChapterKey(chNum);
+    const chId = formatChapterId(msId, chNum);
     const chapters = Array.isArray(meta.chapters) ? [...meta.chapters] : [];
     const existingIdx = chapters.findIndex((c) => c && (c.n === chNum || c.id === chId));
     const existing = existingIdx !== -1 ? chapters[existingIdx] : null;

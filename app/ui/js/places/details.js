@@ -116,14 +116,9 @@ function makeBookNames(w, box, cls) {
     empty: () => !box.value.trim(),
     vars: () => ({ book: w.title, author: w.author, bookYear: w.yearLabel || w.year }),
     give: async (text, at, own, which, template, startClosed = false) => {
-      if (startClosed && w.id) {
-        try {
-          await api('POST', '/api/privacy/exclusions', { ref: w.id, kind: 'work', label: w.title || '', excluded: true });
-        } catch {
-          toast('That page could not be kept private.');
-          return;
-        }
-        if (!box.isConnected || box.value.trim()) return;
+      if (startClosed) {
+        toast('Book notes cannot start closed to agents.');
+        return;
       }
       box.value = text; given = box.value; box.focus();
       const to = text.slice(0, at).replace(/\r\n/g, '\n').length;

@@ -397,8 +397,8 @@ try {
     assert.equal(del.data.ok, true);
   });
 
-  await check('templates follow saved source rules without turning temporary holds into lasting rules', async () => {
-    // 1. Temporary hold (settings still arriving) never marks a template startClosed
+  await check('templates follow source state, refuse closed book templates, undo note rules cleanly, and keep held templates closed without writing lasting rules', async () => {
+    // 1. Settings arriving hold: template starts closed, book template is refused, and no lasting rule is written for anything else
     const holdDir = path.join(tmpDir, 'hold-tpl');
     await fs.mkdir(path.join(holdDir, 'memory', 'notes'), { recursive: true });
     await fs.writeFile(path.join(holdDir, 'archive.json'), JSON.stringify({
@@ -414,13 +414,37 @@ try {
       fromPage: true,
       fromNote: 'Waiting.md',
     });
-    assert.equal(fromHeld.startClosed, false, 'temporary hold does not mark template closed');
+    assert.equal(fromHeld.startClosed, true, 'template made while source is held starts closed');
+    const holdExcl = await getExclusions(holdDir);
+    assert.equal(holdExcl.items.length, 0, 'making a template while held must not write a lasting rule for the source');
+    await assert.rejects(
+      () => createTemplate(holdDir, {
+        kind: 'book',
+        name: 'Held Book',
+        content: 'Body.\n',
+        fromPage: true,
+        fromNote: 'Waiting.md',
+      }),
+      err => err && err.statusCode === 400 && /Waiting for settings/i.test(err.message),
+      'book template while held must be refused',
+    );
 
-    // 2. Saved closed note -> template marks startClosed; saving into an existing empty note closes it
+    // 2. Saved closed note -> template marks startClosed; book kind refused; saving into empty note closes it and undoing takes rule back
     const closedDir = path.join(tmpDir, 'closed-tpl');
     await fs.mkdir(path.join(closedDir, 'memory', 'notes'), { recursive: true });
     await fs.writeFile(path.join(closedDir, 'memory', 'notes', 'Quiet.md'), '# Quiet\n\nPrivate words.\n');
     await setEntityAgentAccess(closedDir, [{ ref: 'note:Quiet.md', kind: 'linked-note', label: 'Quiet.md', allowAgents: false }]);
+    await assert.rejects(
+      () => createTemplate(closedDir, {
+        kind: 'book',
+        name: 'Quiet Book',
+        content: 'Private words.\n',
+        fromPage: true,
+        fromNote: 'Quiet.md',
+      }),
+      err => err && err.statusCode === 400 && /cannot start closed/i.test(err.message),
+      'book template from closed note must be refused',
+    );
     const noteTpl = await createTemplate(closedDir, {
       kind: 'note',
       name: 'Quiet Note',
@@ -435,7 +459,12 @@ try {
     const rendered = await renderSavedTemplate(closedDir, { id: noteTpl.id });
     const savedExisting = await saveNote(closedDir, empty.path, rendered.text, { startClosed: rendered.template.startClosed });
     assert.equal(savedExisting.allowAgents, false, 'existing empty note saved from closed template becomes closed');
+    assert.equal(savedExisting.templateClosed, true, 'saveNote reports that the template set the closing rule');
     assert.equal(await isNoteAllowedForAgents(closedDir, empty.path), false, 'existing empty note stays closed on disk');
+
+    const undone = await saveNote(closedDir, empty.path, '', { expectedRev: savedExisting.rev, undoTemplateClosed: true });
+    assert.equal(undone.allowAgents, true, 'undoing template back to empty removes the rule it added');
+    assert.equal(await isNoteAllowedForAgents(closedDir, empty.path), true, 'undone empty note is open to agents again');
 
     // 3. Day entry created from a closed template (and template from a closed day) starts closed
     const dayTpl = await createTemplate(closedDir, {

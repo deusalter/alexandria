@@ -237,6 +237,13 @@ export async function note(P, at) {
       names.sync();
       if (untitled && !title.value.trim()) fit();
       clearTimeout(timer);
+      if (!body.text().trim()) {
+        if (templateClosedNote) {
+          void save();
+          return;
+        }
+        if (begun) begun = null;
+      }
       if (opts?.immediate) void save();
       else timer = setTimeout(save, patience(pace));
     },
@@ -479,17 +486,27 @@ export async function note(P, at) {
     if (text === saved) return;
     try {
       sent = text;
+      const undoClosed = Boolean(templateClosedNote && !text.trim());
+      const applyClosed = Boolean(begun?.startClosed && !closed && !undoClosed && text.trim());
       const payload = {
         path: P.path,
         content: text,
         expectedMtimeMs: mtime,
         ...(rev ? { expectedRev: rev } : {}),
-        ...(begun?.startClosed && !closed ? { startClosed: true } : {}),
+        ...(applyClosed ? { startClosed: true } : {}),
+        ...(undoClosed ? { undoTemplateClosed: true } : {}),
       };
       const ka = Boolean(opts.keepalive && JSON.stringify(payload).length < 60000);
       if (ka) keepaliveSent = putSig(P.path, '', text);
       const s = await api('PUT', '/api/notes/file', payload, ka ? { keepalive: true } : undefined).finally(() => (sent = null));
       late = false;
+      if (applyClosed) {
+        if (s.note?.templateClosed) templateClosedNote = true;
+        if (begun) begun.startClosed = false;
+      } else if (undoClosed) {
+        templateClosedNote = false;
+        begun = null;
+      }
       mtime = s.note.mtimeMs;
       rev = s.note.rev || null;
       wroteIn({ path: P.path }, saved, text);
@@ -629,12 +646,16 @@ export async function note(P, at) {
   // What the Graph draws of a note: its name, and what it leads to.
   const drawnOf = x => JSON.stringify([x.path, x.title, (x.outgoingLinks || []).map(l => l.resolvedPath || l.target)]);
   let drawn = drawnOf(n),
-    closed = n.allowAgents === false; // your words in it stay as private as it is
+    closed = n.allowAgents === false, // your words in it stay as private as it is
+    held = Boolean(n.agentHeld),
+    templateClosedNote = false;
   /** What was linked or shown a moment ago is known now. */
   function learn(now) {
     const was = drawn;
     drawn = drawnOf(now);
     closed = now.allowAgents === false;
+    held = Boolean(now.agentHeld);
+    if (!closed) templateClosedNote = false;
     rule?.refresh();
     emit('notes:changed', { words: drawn === was });
     P.relink(now);
@@ -1024,7 +1045,16 @@ export async function note(P, at) {
               ...(P.path ? [{ label: 'Earlier days', act: () => P.save().then(() => go(daysHref('memory/notes/' + P.path))) }] : []),
               {
                 label: 'Use as a template',
-                act: () => openMenu(button, KINDS.map(([kind, label]) => ({ label, act: () => asTemplate(kind) })), { label: 'Use as a template' }),
+                ...(held ? { note: 'Waiting for settings' } : {}),
+                act: () => openMenu(
+                  button,
+                  KINDS.map(([kind, label]) => (
+                    kind === 'book' && (closed || held || begun?.startClosed)
+                      ? { label, note: held ? 'Waiting for settings' : 'Cannot start closed', disabled: true }
+                      : { label, act: () => asTemplate(kind) }
+                  )),
+                  { label: 'Use as a template' },
+                ),
               },
               {
                 label: 'Move to the trash',
@@ -1422,7 +1452,8 @@ export async function note(P, at) {
         ...(rev ? { expectedRev: rev } : {}),
         ...(sent !== null && sent !== saved ? { priorContent: sent } : {}),
         closed: closed || Boolean(begun?.startClosed),
-        ...(begun?.startClosed && !closed ? { startClosed: true } : {}),
+        ...(begun?.startClosed && !closed && text.trim() ? { startClosed: true } : {}),
+        ...(templateClosedNote && !text.trim() ? { undoTemplateClosed: true } : {}),
         beside: true, // when it changed somewhere else, nobody is here any more to keep yours
         clientKey: draftKey,
         ...(renamedTo ? { moveTo: renamedTo, updateLinks: true } : {}),

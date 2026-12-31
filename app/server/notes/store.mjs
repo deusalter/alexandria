@@ -69,7 +69,9 @@ import {
   rulesBack,
   closeAsBefore,
   isNoteAllowedForAgents,
+  noteRef,
   rulesIn,
+  setEntityAgentAccess,
   openIfNeededForApp,
   openIfNeededForAppLocked,
 } from './privacy.mjs';
@@ -1049,6 +1051,7 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false, writ
 
   const privacyDoc = await readPrivacyDoc(archiveDir);
   const allowAgents = evaluateAgentAccess(privacyDoc, normPath, { isFolder: false }).allowed;
+  const agentHeld = allowAgents ? !(await isNoteAllowedForAgents(archiveDir, normPath).catch(() => true)) : false;
 
   // Query cached backlinks without forcing a full-tree walk on every open. The first time after a start this waits
   // for what changed meanwhile, or a note that has another name by now would still be said to lead here.
@@ -1163,6 +1166,7 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false, writ
       embeds: outgoingLinks.filter((l) => l.kind === 'embed' || l.kind === 'md-embed'),
       backlinks,
       allowAgents,
+      ...(agentHeld ? { agentHeld: true } : {}),
     };
   }
 
@@ -1238,6 +1242,7 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false, writ
       embeds: [],
       backlinks,
       allowAgents,
+      ...(agentHeld ? { agentHeld: true } : {}),
     };
   }
 
@@ -1489,7 +1494,7 @@ export async function saveNote(
   archiveDir,
   relPath,
   content,
-  { expectedRev = null, expectedMtimeMs = null, priorContent = null, allowEncodingConversion = false, startClosed = false } = {}
+  { expectedRev = null, expectedMtimeMs = null, priorContent = null, allowEncodingConversion = false, startClosed = false, undoTemplateClosed = false } = {}
 ) {
   const requestedPath = validateRelPath(relPath);
   if (typeof content !== 'string') {
@@ -1568,9 +1573,14 @@ export async function saveNote(
       if (!now.equals(existingBuf)) throw makeConflict(now, Math.round(fs.lstatSync(absPath, { throwIfNoEntry: false })?.mtimeMs || prevDiskMs));
     };
 
-    // Write the closing rule before the new words appear on disk.
+    // Write the closing rule before the new words appear on disk, or take back a rule set only by an undone template.
+    let templateClosed = false;
     if (startClosed) {
+      const wasAllowed = evaluateAgentAccess(await readPrivacyDoc(archiveDir), normPath, { isFolder: false }).allowed;
       await closeAsBefore(archiveDir, normPath, normPath, false, { closed: true });
+      if (wasAllowed) templateClosed = true;
+    } else if (undoTemplateClosed && !content.trim()) {
+      await setEntityAgentAccess(archiveDir, [{ ref: noteRef(normPath), kind: 'linked-note', label: normPath, allowAgents: true }]);
     }
     // Write the person's words verbatim, atomically.
     await wroteHere(archiveDir, normPath, content).catch(() => {});
@@ -1596,7 +1606,8 @@ export async function saveNote(
 
     await indexSingleFile(archiveDir, normPath, { reResolveAll: false });
     safeNotifyDataIndex(archiveDir, [normPath]);
-    return getNote(archiveDir, normPath, { alreadyQueued: true, written: { content, mtimeMs: writtenMs } });
+    const savedNote = await getNote(archiveDir, normPath, { alreadyQueued: true, written: { content, mtimeMs: writtenMs } });
+    return templateClosed ? { ...savedNote, templateClosed: true } : savedNote;
   });
 }
 

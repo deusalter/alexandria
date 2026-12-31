@@ -6,7 +6,7 @@ import { EditorView } from '../vendor/codemirror/view.js';
 import { h } from '../reader/set.js';
 import { inSight, putBack } from '../js/in-sight.js';
 import { lay, mark as only } from './rows.js';
-import { beginIn, writeIn } from './blank.js';
+import { beginIn, closeChapterForTemplate, writeIn } from './blank.js';
 import { add, bodyOf, headings, indexAt, joinUp, kin, move, moveHeading, moveScene, places, propsEnd, reach, remove, rename, scenes, section, sectionOf, sections, UNTITLED } from './text.js';
 import { carryScene } from './carry.js';
 import { dayField } from '../js/day.js';
@@ -66,7 +66,7 @@ export function makeContents(o) {
             const msId = o.msId || o.meta?.()?.id;
             if (!msId) return;
             try {
-              await o.api('POST', '/api/privacy/exclusions', { ref: `${msId}/${s.n}`, kind: 'chapter', label: s.title || '', excluded: true });
+              await closeChapterForTemplate(o.api, msId, s);
             } catch {
               o.say?.('That chapter could not be kept private.');
               return;

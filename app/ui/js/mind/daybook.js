@@ -70,14 +70,21 @@ async function send(k, opts = {}) {
   k.busy = true;
   let again = 0;
   const text = (k.sent = k.text);
-  const payload = { body: text, was: k.was, ...(k.startClosed ? { startClosed: true } : {}) };
+  const wasStartClosed = Boolean(k.startClosed && text.trim());
+  const undoClosed = Boolean(k.closedByTemplate && !text.trim());
+  const payload = { body: text, was: k.was, ...(wasStartClosed ? { startClosed: true } : {}) };
   const ka = opts.keepalive && JSON.stringify(payload).length < 60000;
   if (ka) k.keepaliveSent = text;
   try {
     await api('PUT', place(k.id), payload, ka ? { keepalive: true } : undefined);
+    if (undoClosed) {
+      k.closedByTemplate = false;
+      await api('DELETE', '/api/privacy/exclusions?ref=' + encodeURIComponent(k.id)).catch(() => {});
+    }
     wroteIn({ day: k.id, date: (A.get(k.id) || {}).date || iso() }, k.was, text);
     k.was = text;
     k.late = false;
+    if (wasStartClosed) k.closedByTemplate = true;
     k.startClosed = false;
     putWords(k.id, text.split(/\r?\n\s*\r?\n/).filter(p => p.trim()));
     emit('notes:changed', { words: true });
@@ -135,7 +142,7 @@ async function begin(opts = {}) {
   try {
     const { entry } = await api('POST', '/api/memory', payload, ka ? { keepalive: true } : undefined);
     wroteIn({ day: entry.id, date: f.date }, f.given || '', text);
-    kept.set(entry.id, { id: entry.id, was: text, text });
+    kept.set(entry.id, { id: entry.id, was: text, text, closedByTemplate: Boolean(f.startClosed) });
     f.id = entry.id;
     f.startClosed = false;
     f.has?.(entry.id);
