@@ -845,6 +845,8 @@ function compactTurnAnchor(anchor) {
     const blockRefs = anchor.blockRefs.filter((r) => typeof r === 'string' && r.trim());
     if (blockRefs.length > 0) out.blockRefs = blockRefs;
   }
+  // Several entries can have one day: the words asked about show which of them it was.
+  if (/^h-\d{4}-/.test(out.ref || '') && typeof anchor.quote === 'string' && anchor.quote.trim()) out.quote = anchor.quote;
   return Object.keys(out).length > 0 ? out : null;
 }
 
@@ -969,7 +971,7 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
 
   const checkTurnAnchor = async (anchor, at) => {
     if (!anchor || typeof anchor !== 'object') return null;
-    const baseMeta = { workId: anchor.workId, textId: anchor.textId, at };
+    const baseMeta = { workId: anchor.workId, textId: anchor.textId, quote: anchor.quote, at };
     const refs = new Set();
     if (typeof anchor.ref === 'string' && anchor.ref.trim()) refs.add(anchor.ref.trim());
     if (typeof anchor.textId === 'string' && anchor.textId.trim()) refs.add(anchor.textId.trim());
