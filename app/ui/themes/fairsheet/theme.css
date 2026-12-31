@@ -57,17 +57,17 @@ html[data-theme=fairsheet] {
   --f-claude: "IBM Plex Sans", sans-serif;
   --f-codex: "Commit Mono", monospace;
   --f-antigravity: "Bricolage Grotesque", sans-serif;
-  --label-size: 12.5px;
+  --label-size: calc(12.5 * 0.0625rem);
   --label-case: none;
   --label-track: .02em;
 
   /* Measure & rhythm */
-  --text-size: 19.5px;
+  --text-size: calc(19.5 * 0.0625rem);
   --leading: 1.62;
   --measure: 72ch;
   --margin-w: 290px;
   --gutter: 48px;
-  --title-size: 46px;
+  --title-size: calc(46 * 0.0625rem);
   --title-weight: 400;
   --title-style: italic;
   --rule-w: 1px;
@@ -1069,7 +1069,21 @@ html[data-theme=fairsheet][data-light=night] :is(.gfoot, .gc, .g-find, .g-find-b
   border-color: #4A6A7C;
 }
 
-/* Settings: Admiralty specimen plate frame */
+/* Settings: Admiralty specimen plate frame & compact inset inside double neatline */
+html[data-theme=fairsheet] .page.settings,
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"])[data-theme=fairsheet] .page.settings {
+  padding-top: var(--s-3);
+}
+html[data-theme=fairsheet] .set-look .set-graph-block,
+html[data-theme=fairsheet] .set-look .set-graph-block + .set-lines {
+  margin-top: var(--s-3);
+}
+html[data-theme=fairsheet] .set-look.set-part {
+  padding-bottom: var(--s-2);
+}
+@media (max-height: 820px) {
+  html[data-theme=fairsheet] .looks { height: calc(278 * var(--u)); }
+}
 html[data-theme=fairsheet] .page.settings .set-sample {
   border: 1px solid var(--fs-frame);
   outline: 1px solid color-mix(in srgb, var(--fs-frame) 28%, transparent);

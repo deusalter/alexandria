@@ -15,6 +15,7 @@ let srv = null;
 let browser = null;
 
 try {
+  const launching = launchBrowser();
   srv = await startRealServer();
   const epubPath = path.join(epubDir, 'river-ledger.epub');
   fs.writeFileSync(epubPath, createSampleEpub({ title: 'River Ledger', author: 'A. Writer', year: '1924' }));
@@ -35,7 +36,7 @@ try {
   }
   await fetch(`${srv.baseUrl}/api/graph`, { headers: srv.headers });
 
-  browser = await launchBrowser();
+  browser = await launching;
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
@@ -60,7 +61,7 @@ try {
         g.id,
         { timeout: 30000 },
       );
-      await page.waitForTimeout(300);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 
       // Direct at Plot folder via the shell's window.alexandria.direct
       await page.evaluate((verb) => {

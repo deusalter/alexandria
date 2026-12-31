@@ -115,7 +115,11 @@ function makeBookNames(w, box, cls) {
   const names = offer('book', {
     empty: () => !box.value.trim(),
     vars: () => ({ book: w.title, author: w.author, bookYear: w.yearLabel || w.year }),
-    give: (text, at) => {
+    give: async (text, at, own, which, template, startClosed = false) => {
+      if (startClosed) {
+        toast('Book notes cannot start closed to agents.');
+        return;
+      }
       box.value = text; given = box.value; box.focus();
       const to = text.slice(0, at).replace(/\r\n/g, '\n').length;
       box.setSelectionRange(to, to); box.dispatchEvent(new Event('input'));

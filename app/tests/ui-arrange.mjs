@@ -62,6 +62,7 @@ async function openAskAndSubmit(page, text, agentId = 'claude') {
 }
 
 try {
+  const launching = launchBrowser();
   srv = await startRealServer();
   const importRes = await fetch(`${srv.baseUrl}/api/import`, {
     method: 'POST',
@@ -80,7 +81,7 @@ try {
   const readerUrl = `${srv.baseUrl}/ui/index.html?theme=mordant&nohint#reader/${textId}`;
   const graphUrl = `${srv.baseUrl}/ui/index.html?theme=mordant&nohint#graph`;
 
-  browser = await launchBrowser();
+  browser = await launching;
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
@@ -565,7 +566,7 @@ try {
     }
 
     // Wait for debounced store PUT /api/state to flush, then reload the page.
-    await page.waitForTimeout(250);
+    await page.evaluate(() => window.AX.store.settled());
     await page.reload({ waitUntil: 'load' });
     await page.waitForSelector('.page.library .shelf', { timeout: 6000 });
 
@@ -585,7 +586,7 @@ try {
 
     // Step back undoes the last batch (leading + chrome quiet) whole, and stays undone after reload.
     await page.locator('#stamp .st-back').click();
-    await page.waitForTimeout(250);
+    await page.evaluate(() => window.AX.store.settled());
     await page.reload({ waitUntil: 'load' });
     await page.waitForSelector('.page.library .shelf', { timeout: 6000 });
 
@@ -603,14 +604,14 @@ try {
 
     // Revert all cleanly before next check.
     await page.evaluate(() => window.alexandria.revert());
-    await page.waitForTimeout(250);
+    await page.evaluate(() => window.AX.store.settled());
   });
 
   // 7. Graph arrangement survives reload and archive:changed redraw, and arrangeState sends lastOpen
   await runner.check('graph arrangement survives reload and archive redraw, and arrangeState sends lastOpen', async () => {
     await page.goto(readerUrl, { waitUntil: 'load' });
     await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
-    await page.waitForTimeout(200);
+    await page.evaluate(() => window.AX.store.settled());
 
     let capturedArrangeBody = null;
     await page.route('**/api/arrange', route => {
@@ -652,7 +653,7 @@ try {
       }
 
       // Reload the Graph page and verify the graph arrangement stays applied and replays onto the fresh iframe.
-      await page.waitForTimeout(250);
+      await page.evaluate(() => window.AX.store.settled());
       await page.reload({ waitUntil: 'load' });
       await page.waitForSelector('#graph-host[data-state="ready"]', { timeout: 15000 });
 
@@ -676,7 +677,7 @@ try {
       }
 
       await page.evaluate(() => window.alexandria.revert());
-      await page.waitForTimeout(250);
+      await page.evaluate(() => window.AX.store.settled());
     } finally {
       await page.unroute('**/api/arrange');
     }
@@ -718,7 +719,7 @@ try {
     const saidAfterD = await told();
     if (!/ to Progressive Proof, negative$/.test(saidAfterD)) throw new Error(`The agent chose the night, not the day you chose: “${saidAfterD}”`);
 
-    await page.waitForTimeout(250);
+    await page.evaluate(() => window.AX.store.settled());
     await page.reload({ waitUntil: 'load' });
     await page.waitForSelector('.page.library .shelf', { timeout: 6000 });
     const afterDReload = await page.evaluate(() => ({
@@ -752,7 +753,7 @@ try {
     await page.waitForSelector('.page.nts .ns-title', { timeout: 5000 });
 
     await page.evaluate(() => window.alexandria.revert());
-    await page.waitForTimeout(250);
+    await page.evaluate(() => window.AX.store.settled());
   });
 
   // 8b. Hand panel disabled when idle, keyboard Hold keeps focus, and D preserves kept-view light and Step back consistency
@@ -808,7 +809,7 @@ try {
     if (afterStepBack.theme !== 'mordant' || afterStepBack.light !== 'day') {
       throw new Error(`Expected Step back after D to match mordant/day, got ${JSON.stringify(afterStepBack)}`);
     }
-    await page.waitForTimeout(250);
+    await page.evaluate(() => window.AX.store.settled());
     await page.reload({ waitUntil: 'load' });
     await page.waitForSelector('.page.library .shelf', { timeout: 6000 });
     const afterReload = await page.evaluate(() => ({
@@ -868,7 +869,7 @@ try {
     if (osStepBack.theme !== 'mordant' || osStepBack.light !== 'night') {
       throw new Error(`Expected Step back under followsComputer dark mode to show mordant/night, got ${JSON.stringify(osStepBack)}`);
     }
-    await page.waitForTimeout(250);
+    await page.evaluate(() => window.AX.store.settled());
     await page.reload({ waitUntil: 'load' });
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'mordant', undefined, { timeout: 6000 });
     const osReload = await page.evaluate(() => ({ theme: document.documentElement.dataset.theme, light: document.documentElement.dataset.light }));
@@ -887,7 +888,7 @@ try {
     await page.locator('#stamp .st-back').click();
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'mordant', undefined, { timeout: 5000 });
     const leaveOsStepBack = await page.evaluate(() => ({ theme: document.documentElement.dataset.theme, light: document.documentElement.dataset.light }));
-    await page.waitForTimeout(250);
+    await page.evaluate(() => window.AX.store.settled());
     await page.reload({ waitUntil: 'load' });
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'mordant', undefined, { timeout: 6000 });
     const leaveOsReload = await page.evaluate(() => ({ theme: document.documentElement.dataset.theme, light: document.documentElement.dataset.light }));
@@ -924,7 +925,7 @@ try {
           .map(e => (e.getAttribute('aria-label') || e.textContent || e.className).trim().slice(0, 30));
       });
       // The shelf measures itself again a moment after the hand has come.
-      for (let i = 0; i < 20 && (await under()).length; i++) await page.waitForTimeout(100);
+      for (let i = 0; i < 80 && (await under()).length; i++) await page.waitForTimeout(25);
       const lost = await under();
       if (await page.locator('#hand').isHidden()) throw new Error('The hand closed on the way to ' + name);
       if (lost.length) throw new Error(`In ${name} this lies under the hand: ${lost.join(', ')}`);

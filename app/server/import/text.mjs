@@ -375,8 +375,13 @@ function parsePlainTextItems(bodyText) {
       continue;
     }
 
-    // 5. Columnar lines (runs of spaces/tabs separating columns) keep their internal column spacing.
-    if (trimmedLines.length && trimmedLines.every((l) => hasColumnSpaces(l))) {
+    // 5. Columnar lines (runs of spaces/tabs separating columns, including tables with a short title or dashed rule) keep their internal column spacing.
+    const colLineCount = trimmedLines.filter((l) => hasColumnSpaces(l)).length;
+    const isColumnarChunk = trimmedLines.length > 0 && (
+      colLineCount === trimmedLines.length
+      || (colLineCount >= 2 && trimmedLines.every((l) => hasColumnSpaces(l) || (l.length <= 64 && (/^[-=_~*+|]+$/.test(l) || !/[.!?]$/.test(l)))))
+    );
+    if (isColumnarChunk) {
       items.push({
         kind: 'p',
         text: trimmedLines.join('\n'),
