@@ -288,6 +288,31 @@ try {
     await ctx.close();
   }
 
+  await runner.check('E: over the morning picture of a dense theme the folded signs stand at full strength on their own ground', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+    try {
+      await authenticateContext(ctx, srv);
+      const page = await ctx.newPage();
+      page.on('pageerror', (e) => errors.push(`[morning] ${e.message}`));
+      await page.route('**/api/agents', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(MOCK_AGENTS) }));
+      for (const [theme, slip] of [['proof', true], ['fairsheet', true], ['glossa', false]]) {
+        await page.goto(`${srv.baseUrl}/ui/index.html?nohint&nav=left&theme=${theme}&light=night#morning`, { waitUntil: 'domcontentloaded' });
+        await page.waitForSelector('.page.morning.is-set');
+        const seen = await page.evaluate(async () => {
+          document.querySelector('.page.morning').dataset.side = 'r';   // which side the picture has changes with the day
+          document.documentElement.dataset.railFolded = 'true';
+          document.documentElement.dataset.railPeek = 'false';
+          const corner = document.querySelector('#rail-corner');
+          await Promise.all(corner.getAnimations().map((a) => a.finished.catch(() => {})));
+          const probe = document.body.appendChild(Object.assign(document.createElement('i'), { style: 'background:var(--ground)' }));
+          const ground = getComputedStyle(probe).backgroundColor; probe.remove();
+          return { opacity: getComputedStyle(corner).opacity, own: getComputedStyle(corner).backgroundColor === ground };
+        });
+        assert.deepEqual(seen, { opacity: '1', own: slip }, theme);
+      }
+    } finally { await ctx.close(); }
+  });
+
   await runner.check('zero uncaught page errors', () => {
     assert.deepEqual(errors, []);
   });
