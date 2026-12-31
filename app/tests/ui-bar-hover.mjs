@@ -204,16 +204,22 @@ try {
     await page.mouse.up();
     assert.equal(await isPeeking(page), true, 'bar must stay open after returning inside and releasing');
 
-    // (b) HTML5 dragstart inside bar while moving pointer outside
-    await page.evaluate(() => {
-      document.querySelector('#rail-here .rh-ch')?.dispatchEvent(new Event('dragstart', { bubbles: true }));
-    });
-    await glide(page, [chRow.x, chRow.y], [hr.right + 140, chRow.y], { steps: 8, stepMs: 15 });
+    // (b) HTML5 dragstart inside bar while dragging outside (real drag carries dragover / held button, never idle buttons:0 mousemove)
+    await page.evaluate(({ sx, sy, ex, ey }) => {
+      const el = document.querySelector('#rail-here .rh-ch');
+      const dt = new DataTransfer();
+      el?.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, clientX: sx, clientY: sy, dataTransfer: dt }));
+      for (let i = 1; i <= 8; i++) {
+        const x = Math.round(sx + (ex - sx) * (i / 8));
+        document.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, clientX: x, clientY: ey, dataTransfer: dt }));
+      }
+    }, { sx: chRow.x, sy: chRow.y, ex: hr.right + 140, ey: chRow.y });
     await page.waitForTimeout(650);
     assert.equal(await isPeeking(page), true, 'bar must stay open during HTML5 dragstart from inside bar');
-    await page.evaluate(() => {
-      document.dispatchEvent(new Event('dragend', { bubbles: true }));
-    });
+    await page.evaluate(({ ex, ey }) => {
+      const dt = new DataTransfer();
+      document.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, clientX: ex, clientY: ey, dataTransfer: dt }));
+    }, { ex: hr.right + 140, ey: chRow.y });
     await glide(page, [hr.right + 140, chRow.y], [100, chRow.y], { steps: 6, stepMs: 12 });
 
     // (c) Scrolling inside the bar keeps it open even if pointer slips slightly outside

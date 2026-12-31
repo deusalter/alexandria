@@ -2824,13 +2824,18 @@ export function initRail() {
   }, { passive: true });
 
   // Whenever the bar is peeking over the page, anything inside #main (or a dialog/Explain card) taking focus dismisses peek so the bar never covers it.
-  // Also drop foot occlusion fade immediately when keyboard focus enters a faded foot control.
+  // Also drop foot occlusion fade immediately when keyboard focus enters a foot control covered by the floating bar.
   document.addEventListener('focusin', (e) => {
     const footTarget = e.target?.closest?.('.read-foot, .fd-foot, .gfoot');
     if (footTarget && isRailFloating()) {
-      const wasCut = Boolean(e.target?.closest?.('.rail-foot-cut'));
+      const targetRect = e.target.getBoundingClientRect?.();
+      const barRight = Math.ceil(head.getBoundingClientRect().width);
+      const covered = Boolean(
+        e.target?.closest?.('.rail-foot-cut')
+        || (barRight > 0 && targetRect && targetRect.width > 0 && targetRect.height > 0 && targetRect.left < barRight)
+      );
       syncFootOcclusion();
-      if (wasCut && peeking && !peekHold && !onWays && !railPointerDown) {
+      if (covered && peeking && !peekHold && !onWays && !railPointerDown) {
         setPeek(false);
         return;
       }
