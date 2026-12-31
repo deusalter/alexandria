@@ -75,6 +75,7 @@ function wire() {
     }
   });
   on('route', () => {
+    sweep();
     if (sweepTimer) clearTimeout(sweepTimer);
     sweepTimer = setTimeout(sweep, 0);
   });

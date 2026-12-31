@@ -40,7 +40,7 @@ async function seedBook(workId, title, chapters) {
   }
   await fs.writeFile(
     path.join(bookDir, 'meta.json'),
-    JSON.stringify({ id: workId, title, short: title, author: 'Maren Hale', year: 1924, language: 'English', textIds, toc }, null, 2)
+    JSON.stringify({ id: workId, title, short: title, author: 'Owen Croft', year: 1924, language: 'English', textIds, toc }, null, 2)
   );
   return textIds;
 }
@@ -170,6 +170,7 @@ try {
     page.setDefaultTimeout(process.env.CI ? 20000 : 10000);
 
     const gcMetrics = async () => {
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 60))));
       for (let i = 0; i < 4; i++) {
         await cdp.send('HeapProfiler.collectGarbage');
         await page.waitForTimeout(40);
