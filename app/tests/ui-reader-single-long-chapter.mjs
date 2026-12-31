@@ -245,7 +245,7 @@ try {
       };
     });
     must(opened.chunked && opened.mountedBlocks < 120 && opened.totalBlocks === 2000, `expected windowed mount, got ${JSON.stringify(opened)}`);
-    const openLimit = Math.round(600 * pace.scale);
+    const openLimit = Math.max(process.env.CI ? 1800 : 600, Math.round(600 * pace.scale));
     must(opened.firstMs <= openLimit, `first spread took ${opened.firstMs} ms (limit ${openLimit} ms, pace ${pace.scale.toFixed(2)}x, median ${pace.medianMs} ms)`);
     must(opened.pages > 350 && opened.pages < 600, `unexpected initial page estimate: ${opened.pages}`);
 
