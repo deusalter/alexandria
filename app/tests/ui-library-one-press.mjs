@@ -715,6 +715,37 @@ try {
     await p3.close();
   });
 
+  await runner.check('low windows (700×500, 600×480) keep the chosen book visible beside its panel side by side', async () => {
+    for (const [w, h] of [[700, 500], [600, 480]]) {
+      const c = await browser.newContext({ viewport: { width: w, height: h }, reducedMotion: 'reduce' });
+      await authenticateContext(c, srv);
+      const pl = await c.newPage();
+      pl.on('pageerror', e => errors.push(`low-${w}x${h}: ` + e.message));
+      await pl.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#library`, { waitUntil: 'load' });
+      await pl.waitForSelector('.page.library .shelf [role=option]');
+      await pl.locator('.page.library .shelf [role=option]').first().click();
+      await pl.waitForSelector('.lib-flap:not([hidden]) .lib-flap-title');
+      await pl.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const box = await pl.evaluate(() => {
+        const pane = document.querySelector('.lib-shelf-pane').getBoundingClientRect();
+        const shelf = document.querySelector('.shelf').getBoundingClientRect();
+        const flap = document.querySelector('.lib-flap').getBoundingClientRect();
+        const sel = document.querySelector('.shelf [aria-selected=true]')?.getBoundingClientRect();
+        const title = document.querySelector('.lib-flap .lib-title')?.getBoundingClientRect();
+        return {
+          sideBySide: flap.left >= pane.right - 2,
+          bookHeight: sel ? Math.round(sel.height) : 0,
+          bookVisible: Boolean(sel && sel.height >= 60 && sel.top >= shelf.top - 4 && sel.bottom <= shelf.bottom + 4 && sel.right <= flap.left + 2),
+          titleOk: Boolean(title && title.width > 40 && title.right <= flap.right + 2),
+        };
+      });
+      assert.equal(box.sideBySide, true, `${w}×${h}: flap should stand beside the shelf: ${JSON.stringify(box)}`);
+      assert.equal(box.bookVisible, true, `${w}×${h}: chosen book must be clearly visible beside its panel: ${JSON.stringify(box)}`);
+      assert.equal(box.titleOk, true, `${w}×${h}: flap title must fit cleanly: ${JSON.stringify(box)}`);
+      await c.close();
+    }
+  });
+
   await runner.check('zero uncaught page errors', () => assert.deepEqual(errors, []));
   await ctx.close();
 } finally {
