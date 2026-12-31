@@ -129,6 +129,12 @@ function ensureHost() {
   // Search covers the whole window. The graph watches its host's visibility
   // to stop drawing and resume the same view, just as when leaving the page.
   heed('search:visibility', cover);
+  heed('theme', () => {
+    if (shown && shown.startsWith('last-')) {
+      veil.querySelector('.gv-pic')?.remove();
+      shown = null;
+    }
+  });
   addEventListener('resize', () => { if (G.shown) { place(); room(); } });
   heed('rail:layout', () => { if (G.shown) { place(); room(); } });
   heed('nav:changed', () => { if (G.shown) requestAnimationFrame(() => { place(); room(); }); });
@@ -360,9 +366,12 @@ const painted = () => Promise.race([
 /** Settles once that can be seen. */
 const soon = there => Promise.race([there.then(painted, () => {}), new Promise(done => setTimeout(done, SOON))]);
 function atFirst(gid) {
+  const theme = document.documentElement.dataset.theme || 'mordant';
+  const light = document.documentElement.dataset.light === 'night' ? 'night' : 'day';
+  const key = `last-${gid}-${theme}-${light}`;
   const waits = () => G.gid === gid && !G.frames[gid]?.ready && !shown;
   const byName = () => waits() && (veil.querySelector('.gv-name').textContent = GRAPHS[gid].name);
-  return firstSight().then(m => m.show(veil, gid, waits, src => shows({ plain: true, id: `last-${gid}` }, src))).then(there => there || byName(), byName);
+  return firstSight().then(m => m.show(veil, gid, waits, src => shows({ plain: true, id: key }, src))).then(there => there || byName(), byName);
 }
 /** Keeps what it looks like now that it is drawn, if it is as it always opens. */
 function keepLook(gid, rec) {
