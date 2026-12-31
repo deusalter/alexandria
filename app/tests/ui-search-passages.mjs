@@ -407,4 +407,32 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
     if (res.overflows) ok(res.canScroll, 'overflowing preview missing .can-scroll fade');
     await page.keyboard.press('Escape');
   });
+  await check('ready book passages appear at once while notes and note names are still reading in', async () => {
+    const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx2, srv);
+    const p2 = await ctx2.newPage();
+    let releaseNotes = null;
+    const notesHeld = new Promise((resolve) => { releaseNotes = resolve; });
+    let notesSeen = false;
+    await p2.route(/\/api\/notes\/(?:names|list\b)/, async (route) => {
+      notesSeen = true;
+      await notesHeld;
+      await route.continue().catch(() => {});
+    });
+    try {
+      await p2.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#library`, { waitUntil: 'domcontentloaded' });
+      await p2.waitForSelector('.page.library');
+      await p2.keyboard.press('Control+k');
+      await p2.waitForSelector('#finder input');
+      await p2.fill('#finder input', 'anchorage');
+      await p2.waitForSelector('#finder .fi-hit .fi-line mark', { timeout: 5000 });
+      ok(notesSeen, 'expected note requests to still be held in flight');
+      ok((await p2.locator('#finder .fi-list').getAttribute('aria-busy')) === 'true', 'list should stay busy until notes arrive');
+    } finally {
+      releaseNotes?.();
+      await p2.unroute(/\/api\/notes\/(?:names|list\b)/);
+    }
+    await p2.waitForSelector('#finder .fi-list[aria-busy="false"]', { timeout: 5000 });
+    await ctx2.close();
+  });
 });
