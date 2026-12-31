@@ -27,7 +27,7 @@ const FLAME_SVG = '<svg class="read-year-mark" viewBox="0 0 12 16" aria-hidden="
   + '<line x1="6" y1="13.8" x2="6" y2="15.3" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/>'
   + '</svg>';
 
-export function readingTime({ ctx, book, flow, root, sight, place, blocked, choosing, aside, onDraw }) {
+export function readingTime({ ctx, book, flow, root, sight, place, tail = place, blocked, choosing, aside, onDraw }) {
   if (ctx.quote || ctx.trial || book.work.guide || !ctx.api) return null;
   const id = book.work.id, key = 'reading.left';
   const door = h('span', { class: 'read-door' });
@@ -102,7 +102,7 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
       return;
     }
     const merged = Boolean(out?.merged);
-    if (door.parentNode === place && history.classList.contains('is-alone') === !text &&
+    if (door.parentNode === tail && history.classList.contains('is-alone') === !text &&
         (!text || (button.textContent === text && Boolean(button.dataset.merged) === merged))) return;
     if (text) {
       if (button.textContent !== text) button.textContent = text;
@@ -116,7 +116,7 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
       history.classList.add('is-alone');
     }
     if (history.parentNode !== door) door.append(history);
-    if (door.parentNode !== place) place.append(door);
+    if (door.parentNode !== tail) tail.append(door);
     onDraw?.();
   }
   function tell(event, view, idleSeconds) {

@@ -246,6 +246,7 @@ export function mount(host, route, ctx) {
     : null;
   const count = h('span', { class: 'read-n', title: 'Go to page (G)', onclick: () => { if (!scan) toggleGoto(count); } });
   const leftEl = h('span', { class: 'read-left', hidden: true });
+  const tailEl = h('span', { class: 'read-tail' }, leftEl);
   const FOOT_MODES = ['foot-no-left', 'foot-wide', 'foot-no-time', 'foot-compact', 'foot-no-name', 'foot-least', 'foot-page-only', 'foot-no-page'];
   // Order of giving way when the foot is tight (at any window width or text scale):
   // 1) "N left in this chapter" goes first, 2) unequal 1fr slack yields to auto,
@@ -274,7 +275,8 @@ export function mount(host, route, ctx) {
     const actsOut = () => actsFar.getBoundingClientRect().right > f.right + 0.5 || actsNear.getBoundingClientRect().left < f.left - 0.5;
     const actsHit = () => {
       const m = middle.getBoundingClientRect();
-      return m.width <= 0 || actsNear.getBoundingClientRect().right > m.left + 0.5 || m.right > actsFar.getBoundingClientRect().left + 0.5 || actsOut();
+      const tr = tailEl.isConnected && tailEl.offsetWidth > 0 ? tailEl.getBoundingClientRect() : m;
+      return m.width <= 0 || actsNear.getBoundingClientRect().right > Math.min(m.left, tr.left) + 0.5 || Math.max(m.right, tr.right) > actsFar.getBoundingClientRect().left + 0.5 || actsOut();
     };
     const tight = () => place.scrollWidth > place.clientWidth + 1
       || Boolean(nameEl && nameEl.offsetWidth > 0 && nameEl.scrollWidth > nameEl.clientWidth + 1)
@@ -377,12 +379,11 @@ export function mount(host, route, ctx) {
       }
     }
     // Set only when it says something else: each word put on the page is work for all of it, and a button you stand on stays.
-    const tail = [place.querySelector('.read-time'), place.querySelector('.read-year')].filter(Boolean);
     if (says !== placed && to) {
       place.replaceChildren(
         ...(bookLink ? [bookLink, h('span', { class: 'read-sep', 'aria-hidden': 'true' }, '·')] : []),
         h('button', { type: 'button', class: 'way-back', ...keyed('Alt ←'), onclick: back }, to),
-        count, leftEl, ...tail,
+        count, tailEl,
       );
     } else if (says !== placed) {
       const sameTitle = (a, b) => String(a || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() === String(b || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -390,7 +391,7 @@ export function mount(host, route, ctx) {
       place.replaceChildren(
         ...(bookLink ? [bookLink] : []),
         ...(showName ? [...(bookLink ? [h('span', { class: 'read-sep', 'aria-hidden': 'true' }, '·')] : []), h('bdi', { class: 'read-name' + (capitals(name) ? ' capitals' : '') }, printed(name, book.lang))] : []),
-        count, leftEl, ...tail,
+        count, tailEl,
       );
     }
     const countKey = `${where}|${approx ? 1 : 0}`;
@@ -1616,7 +1617,7 @@ export function mount(host, route, ctx) {
   ensureOriginalButton();
   syncPages();
   if (ocrFoot && !book.work.machineReading) renderOcrFoot('ready');
-  pace = readingTime({ ctx, book, flow, root, sight, place, onDraw: fitFoot,
+  pace = readingTime({ ctx, book, flow, root, sight, place, tail: tailEl, onDraw: fitFoot,
     choosing: () => line.open, blocked: () => scan || panel.open || plate.open || visit.on || ctx.over?.({ key: 'k' }),
     aside: () => look?.open || notes.showing || root.contains(document.activeElement) && document.activeElement.matches(EDITING) });
   const ready = show(route); paint(); pressed(); if (original?.open) original.draw(); notes.recover();   // words that a closed window left behind
