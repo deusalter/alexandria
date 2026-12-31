@@ -20,6 +20,11 @@ export async function noteNames(graph, theme) {
     execFileSync(process.execPath, ['scripts/seed.mjs', '--archive', dir], { stdio: 'ignore' });
     const ids = await seedNotesGraphFixture(dir);
     srv = await startRealServer({ archiveDir: dir });
+    await fetch(`${srv.baseUrl}/api/state`, {
+      method: 'PUT',
+      headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: `graph.of.${theme}`, value: graph }),
+    });
     browser = await launchBrowser();
     const errors = [];
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });

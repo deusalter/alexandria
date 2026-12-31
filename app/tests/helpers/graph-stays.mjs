@@ -35,6 +35,11 @@ export async function stays(drawings) {
       return title;
     };
     for (const [graph, theme] of drawings) {
+      await fetch(`${srv.baseUrl}/api/state`, {
+        method: 'PUT',
+        headers: { ...srv.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: `graph.of.${theme}`, value: graph }),
+      });
       const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
       await authenticateContext(ctx, srv);
       const page = await ctx.newPage();
