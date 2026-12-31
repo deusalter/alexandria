@@ -97,15 +97,14 @@ export function closeQuickAsk() {
  *   onKeep        (savedThread) => void — called when the reader clicks Keep
  *   onClose       ({ kept }) => void
  */
-export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, preferFacing = false, marginRects = null, initialWords = null, onSaveDraft = null, anchorPayload, book, place = 'reader', from = null, onKeep, onClose } = {}) {
+export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, preferFacing = false, marginRects = null, initialWords = null, onDraftChange = null, onSent = null, onSaveDraft = null, anchorPayload, book, place = 'reader', from = null, onKeep, onClose } = {}) {
   closeQuickAsk();
   closeModelPicker(false);
 
   const persistDraft = (words) => {
     const clean = cleanDraft(words);
-    if (!clean) return;
     if (onSaveDraft) onSaveDraft(clean);
-    else savedDraft = mergeDraft(clean, savedDraft);
+    else if (clean) savedDraft = mergeDraft(clean, savedDraft);
   };
 
   if (!agent) {
@@ -157,6 +156,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
   };
   line.addEventListener('input', () => {
     fitLine();
+    onDraftChange?.(line.value);
     const have = usableAgents(knownAgentList() || []);
     const named = addressee(line.value, have);
     if (named && named !== agent) {
@@ -332,6 +332,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
         retryRow.replaceChildren();
         answerEl.hidden = false;
         renderAnswerInto(answerEl, lastAnswer);
+        onSent?.();
         drawFoot();
         announce(`${agentName(agent)} answered earlier.`);
         return;
@@ -470,6 +471,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
         errorEl.hidden = false;
         retryRow.replaceChildren(...buttons);
         retryRow.hidden = false;
+        onDraftChange?.(lastRawQuestion || lastQuestion);
         drawFoot();
       },
       unfinished() {
@@ -479,6 +481,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
           failed = true;
           errorEl.textContent = 'No answer came.';
           errorEl.hidden = false;
+          onDraftChange?.(lastRawQuestion || lastQuestion);
         }
         drawFoot();
       },
@@ -503,6 +506,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
             rememberQuick(anchorPayload, lastQuestion, { agent, model: lastModel, answer: lastAnswer, route: lastRoute, kept, escalated });
           }
           renderAnswerInto(answerEl, lastAnswer);
+          onSent?.();
           drawFoot();
           announce(`${agentName(agent)} answered.`);
           return true;

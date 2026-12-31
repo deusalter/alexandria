@@ -29,9 +29,62 @@ let open = null;
 let redrawing = null; // pending askOnRedraw re-mount waiting on its rAF
 let leavingAsk = null; // finish handle for a closing dock/ghost still gliding out
 const finishLeaving = () => { const h = leavingAsk; leavingAsk = null; h?.finish(); };
-let draft = ''; // words you wrote and did not send, until a line has them
-const draftFor = () => { const words = draft; draft = ''; return words; };
-const unsaid = (...words) => { draft = [...words, draft].filter(Boolean).join('\n'); };
+const DRAFTS_KEY = 'ask.drafts';
+const MAX_DRAFTS = 40;
+const joinDraft = (...parts) => parts.map(p => String(p || '').trim()).filter(Boolean).join('\n');
+function draftKeyOf(about) {
+  if (!about) return '';
+  const place = about.place || state.route?.surface || '';
+  if (place === 'reader' || place === 'studio') {
+    const book = wholeOf(about);
+    const id = book?.id || about.textId || about.ref || '';
+    return id ? `${place}:${id}` : place;
+  }
+  const target = about.ref || (Array.isArray(about.refs) ? about.refs[0] : '') || '';
+  return target ? `${place}:${target}` : place;
+}
+function readDraftMap() {
+  const raw = store.get(DRAFTS_KEY, null);
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...raw } : {};
+}
+function writeDraftMap(map, { immediate = false } = {}) {
+  const keys = Object.keys(map);
+  if (keys.length > MAX_DRAFTS) {
+    for (const k of keys.slice(0, keys.length - MAX_DRAFTS)) delete map[k];
+  }
+  store.set(DRAFTS_KEY, Object.keys(map).length ? map : null, immediate ? { immediate: true } : undefined);
+}
+function getDraft(key) {
+  if (!key) return '';
+  const map = readDraftMap();
+  return typeof map[key] === 'string' ? map[key] : '';
+}
+function setDraft(key, words, { immediate = false } = {}) {
+  if (!key) return;
+  const clean = String(words || '').trim();
+  const map = readDraftMap();
+  if (!clean) {
+    if (!(key in map)) return;
+    delete map[key];
+  } else {
+    if (map[key] === clean) return;
+    delete map[key];
+    map[key] = clean;
+  }
+  writeDraftMap(map, { immediate });
+}
+const draftFor = about => getDraft(draftKeyOf(about));
+function unsaidFor(about, ...words) {
+  const key = draftKeyOf(about);
+  const added = joinDraft(...words);
+  if (!key || !added) return;
+  if (open && draftKeyOf(open.about) === key) {
+    open.extra = joinDraft(added, open.extra);
+    setDraft(key, joinDraft(open.extra, open.view.words), { immediate: true });
+    return;
+  }
+  setDraft(key, joinDraft(added, getDraft(key)), { immediate: true });
+}
 
 // ---------- which agents are yours ----------
 export const NO_AGENT = 'No agent chosen.';
@@ -498,7 +551,7 @@ function takeBack(o) {
   o.turns = o.turns.filter(t => !t.unsent);
   return words;
 }
-const keepWords = o => unsaid(takeBack(o));
+const keepWords = o => unsaidFor(o.about, takeBack(o));
 /** The server's turns, and among them, where you asked them, your questions that nobody took: they can still be tried again. */
 function amongRefused(o, turns) {
   const all = [...turns];
@@ -512,7 +565,8 @@ function amongRefused(o, turns) {
 }
 /** Takes it off the page. What was answered stays in the margin, in a few words. */
 function leave(o, { soft = false } = {}) {
-  keepWords(o);
+  if (!o._savingDraft) keepWords(o);
+  o._savingDraft = false;
   if (o.dockOverlay) { o.dockOverlay.destroy(); o.dockOverlay = null; }
   if (o.marginOverlay) { o.marginOverlay.destroy(); o.marginOverlay = null; }
   if (o.watchWide) { o.watchWide.disconnect(); o.watchWide = null; }
@@ -590,8 +644,11 @@ export function closeAsk({ soft = false, keepFocus = false } = {}) {
   }
   if (!open) return;
   const o = open; open = null;
+  const refused = takeBack(o);
   const typed = o.view.words.trim();
-  if (typed && !(o.slip && o.view.words === exchanges(o.turns).at(-1)?.asked?.text)) unsaid(typed);
+  const keepTyped = typed && !(o.slip && o.view.words === exchanges(o.turns).at(-1)?.asked?.text) ? typed : '';
+  o._savingDraft = true;
+  setDraft(draftKeyOf(o.about), joinDraft(refused, o.extra, keepTyped), { immediate: true });
   const here = o.view.el.contains(document.activeElement);
   leave(o, { soft });
   if (!here || keepFocus) return;
@@ -609,7 +666,12 @@ export function closeAskOnOutside() {
   return true;
 }
 /** Closes it when what stands in its line has been sent some other way. */
-const closeSent = o => { o.view.words = ''; closeAsk(); };
+const closeSent = o => {
+  o.view.words = '';
+  o.extra = '';
+  setDraft(draftKeyOf(o.about), '', { immediate: true });
+  closeAsk();
+};
 /** Esc, wherever the keyboard is: opened out it goes back beside what it is about, else it closes. */
 export function backOutOfAsk() {
   if (open?.out) return open.back();
@@ -638,7 +700,13 @@ export function askOnRedraw(stays) {
   open = null;
   document.body.classList.remove('asking');
   // A Reader keeps its page and only moves it: what is let go of has to be taken off it.
-  const letGo = () => { if (redrawing?.mine === mine) redrawing = null; unsaid(words.trim()); leave(o); };
+  const letGo = () => {
+    if (redrawing?.mine === mine) redrawing = null;
+    const refused = takeBack(o);
+    o._savingDraft = true;
+    setDraft(draftKeyOf(o.about), joinDraft(refused, o.extra, words.trim()), { immediate: true });
+    leave(o);
+  };
   if (o.hash !== whereOf(o.about)) { letGo(); return; }
   if (o.out) o.out.remove();
   o.out = null;
@@ -736,7 +804,7 @@ async function letIn(x, then) {
 function begin(about, { id = null, turns = [], crux = null } = {}) {
   ordersCome(); openedOut().catch(() => {}); // what sending and opening out need, while you write
   uncover(about);
-  const o = { about, id, turns, crux, run: null, out: null, mark: null, hash: whereOf(about), from: cameFrom() };
+  const o = { about, id, turns, crux, run: null, out: null, mark: null, extra: '', hash: whereOf(about), from: cameFrom() };
   o.view = dialogue({
     two: true,
     quick: about.place === 'reader' ? () => switchToQuick(o) : null,
@@ -777,7 +845,10 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     close: backOutOfAsk,
     grown: () => { if (open === o && !o.out) { if (o.leaf) o.leaf.place(); else { settleCard(o.at); keepInView(o, true); } } },
     chosen: () => wear(o),
-    typed: () => { if (!o.slip || heed(o)) draw(o, ''); },
+    typed: () => {
+      setDraft(draftKeyOf(o.about), joinDraft(o.extra, o.view.words));
+      if (!o.slip || heed(o)) draw(o, '');
+    },
   });
   offerSkills(o.view.el.querySelector('.dl-line'), () => {
     const anchor = anchorOf(o.about);
@@ -937,7 +1008,7 @@ async function workOn(o, q, a) {
     await state.place?.arriving;
     // Studio can fill in its chapter in the address. The mounted project checks its own id.
     if (state.route.surface !== 'studio' || !await state.place?.work?.({ ...draft, id: project.id })) {
-      unsaid(typed);
+      unsaidFor(o.about, typed);
       toast('The project could not be opened.');
     }
   } catch (e) { if (open === o) draw(o, e.message); else toast(e.message); }
@@ -948,10 +1019,12 @@ function switchToQuick(o) {
   const about = { ...o.about };
   const from = o.from;
   const words = o.view.words.trim();
+  const extra = o.extra || '';
   const agent = o.view.agent;
   o.view.words = '';
+  o.extra = '';
   closeAsk();
-  const carried = [words, draftFor()].filter(Boolean).join('\n');
+  const carried = joinDraft(extra, words);
   if (about.P && about.block?.isConnected && about.quote) {
     const r = wordsIn(about.P, about.block, about);
     if (r) about.range = r;
@@ -971,9 +1044,11 @@ export async function openQuickAsk(opts = {}) {
   if (!list) {
     try { list = await findAgents(); } catch { list = []; }
   }
-  if (!quick) try { quick = await import('./quick-ask.js'); } catch { if (opts?.words) unsaid(opts.words); toast('That did not open. Try again.'); return; }
-  if (!still()) { if (opts?.words) unsaid(opts.words); return; }
-  const carried = [opts?.words, draftFor()].filter(Boolean).join('\n');
+  if (!quick) try { quick = await import('./quick-ask.js'); } catch { if (opts?.words) unsaidFor(about, opts.words); toast('That did not open. Try again.'); return; }
+  if (!still()) { if (opts?.words) unsaidFor(about, opts.words); return; }
+  const key = draftKeyOf(about);
+  const carried = joinDraft(opts?.words, getDraft(key));
+  if (carried) setDraft(key, carried);
   const have = usableAgents(list);
   const named = addressee(carried, have);
   const agent = named || (opts?.agent && have.includes(opts.agent) ? opts.agent : usualAgent(have));
@@ -996,8 +1071,14 @@ export async function openQuickAsk(opts = {}) {
     preferFacing: Boolean(about.P && about.place === 'reader'),
     marginRects: about.P ? () => visibleReadingRects(about.P) : null,
     initialWords: carried,
+    onDraftChange(words) {
+      setDraft(key, words);
+    },
+    onSent() {
+      setDraft(key, '', { immediate: true });
+    },
     onSaveDraft(words) {
-      if (words) unsaid(words);
+      setDraft(key, words, { immediate: true });
     },
     book: wholeOf(about)?.id,
     anchorPayload: quickAnchor,
@@ -1051,7 +1132,7 @@ export function openAsk({ direct = false, unchosen = false } = {}) {
   quickTurn++; // a quick question still on its way does not open after this one
   const o = begin(about);
   findWho(o);
-  o.view.focus(draftFor());
+  o.view.focus(draftFor(about));
   if (o.view.words.trim()) heed(o);
   requestAnimationFrame(() => { if (open === o && !o.out && !o.turns.length && !o.run) keepInView(o); }); // asked at the foot of the window
 }
@@ -1074,8 +1155,11 @@ function send(o, words) {
   // In the Graph a request is about the drawing, unless you chose something in it to ask about.
   if (!o.toWork && !o.turns.length && shouldArrange(say, o.about.place === 'graph' && (o.about.ref || o.about.refs) ? 'reader' : o.about.place)) {
     closeSent(o);
-    startArrange({ agent, request: say, place: o.about.place, blockId: o.about.blockId, lost: () => unsaid(words.trim()) });
-  } else ask(o, { agent, prompt: say });
+    startArrange({ agent, request: say, place: o.about.place, blockId: o.about.blockId, lost: () => unsaidFor(o.about, words.trim()) });
+  } else {
+    setDraft(draftKeyOf(o.about), o.extra || '', { immediate: true });
+    ask(o, { agent, prompt: say });
+  }
   return true;
 }
 
@@ -1086,7 +1170,11 @@ async function askTwo(o, prompt) {
   draw(o, '');
   try {
     const { conversation: c } = await api('POST', '/api/two', { agents: o.view.two, prompt, anchor: anchorOf(o.about), place: o.about.place });
-    if (open === o) closeSent(o); else draft = draft.replace(prompt, '').trim(); // closed meanwhile
+    if (open === o) closeSent(o);
+    else {
+      const key = draftKeyOf(o.about);
+      setDraft(key, getDraft(key).replace(prompt, '').trim(), { immediate: true }); // closed meanwhile
+    }
     go('#two/' + c.id);
   } catch (e) {
     o.off = false;
@@ -1443,7 +1531,7 @@ function openThread(s, el, { quietly = false } = {}) {
   o.own = !!el?.contains(o.from); // opened from its few words in the margin: once it is closed they stand there anew
   findWho(o);
   // Brought to you while it is being said, it has the keyboard as when you asked, so that Esc stops it, but is never taken from where you write.
-  if (!quietly || (isComing(o) && !document.activeElement?.matches('input, textarea, [contenteditable=true]'))) o.view.focus(draftFor());
+  if (!quietly || (isComing(o) && !document.activeElement?.matches('input, textarea, [contenteditable=true]'))) o.view.focus(draftFor(about));
   if (!live && (!saved.turns || saved !== listed)) whole(o); // it may have gone on somewhere else
   return o;
 }
