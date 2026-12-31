@@ -138,10 +138,15 @@ const blockOf = (P, id, anchor) => blockIn(P.col, id) || (P.lineOf ? P.lineOf(an
 const wordsIn = (P, block, { quote, from }) => (block && !P.lineOf ? rangeOf(block, quote, from) || rangeOver(P.col, block, quote || '', from) : null);
 const openTextId = blockId => state.route.arg || lastText(state.route.surface) || (blockId ? blockId.split(/[:#]/)[0] : null);
 
-/** Where there is no page to stand beside: the thing you chose there, or the one in the address. */
+/** Where there is no page to stand beside: the thing you chose there, or the one in the address. Of an entry in the
+    Daybook also the words you chose in it, since a day can have several. */
 function thing() {
-  const chosen = state.about || (state.route.arg && A.get(state.route.arg) ? { ref: state.route.arg } : null);
-  return chosen ? { ref: chosen.ref || null, refs: chosen.refs || null, title: chosen.title || (chosen.ref && A.label(chosen.ref)) || '', of: chosen } : {};
+  const s = getSelection(), at = s && !s.isCollapsed ? s.getRangeAt(0).startContainer : null, box = document.activeElement;
+  const typed = box?.matches?.('.db-day textarea') ? box.value.slice(box.selectionStart, box.selectionEnd).trim() : '';
+  const row = (typed ? box : at?.nodeType === 1 ? at : at?.parentElement)?.closest('.db-day[data-id]'), words = row ? typed || written(s.toString()).trim() : '';
+  const entry = !state.about && words && (row.contains(s.anchorNode) && row.contains(s.focusNode) || typed) && A.get(row.dataset.id) ? { ref: row.dataset.id } : null;
+  const chosen = entry || state.about || (state.route.arg && A.get(state.route.arg) ? { ref: state.route.arg } : null);
+  return chosen ? { ref: chosen.ref || null, refs: chosen.refs || null, title: chosen.title || (chosen.ref && A.label(chosen.ref)) || '', of: chosen, ...(entry && { quote: words }) } : {};
 }
 
 /** Read on from chapter to chapter, several stand on the page at once: the one these words are in. */
