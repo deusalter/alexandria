@@ -821,6 +821,21 @@ try {
         const titles = await page.evaluate(() => window.ALEXANDRIA.works.map((w) => w.title).sort());
         assert.deepEqual(titles, ['Alpha Book', 'Beta Book']);
 
+        // 2b. In focus mode on Library with a book flap open: first Escape closes the flap only; second Escape exits focus mode.
+        await page.evaluate(async () => { await window.alexandriaDesktop.toggleFocusMode(); });
+        await page.waitForFunction(() => document.documentElement.classList.contains('desktop-focus-mode'), null, { timeout: 15000 });
+        await page.locator('.shelf [role=option]').first().click();
+        await page.waitForSelector('.lib-flap:not([hidden])', { timeout: 10000 });
+        await page.keyboard.press('Escape');
+        await page.waitForFunction(() => !document.querySelector('.lib-flap:not([hidden])'), null, { timeout: 10000 });
+        assert.equal(
+          await page.evaluate(() => document.documentElement.classList.contains('desktop-focus-mode')),
+          true,
+          'First Escape must close the Library book flap only and keep focus mode active'
+        );
+        await page.keyboard.press('Escape');
+        await page.waitForFunction(() => !document.documentElement.classList.contains('desktop-focus-mode'), null, { timeout: 15000 });
+
         // 3. Switch theme to proof so we verify persistence across restart in the next check.
         await page.evaluate(() => { window.AX.userSetTheme('proof'); });
 
