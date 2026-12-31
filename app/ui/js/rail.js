@@ -8,7 +8,7 @@
 import { dec, enc } from './address.js';
 import { addFrom, howMany, urlLine, waitsFor } from './adding.js';
 import { A, api, isChapter, known, openBook } from './archive.js';
-import { estimatePageAt, headingAt, headingIndexAt, headingsOf, loadBookPageModel } from './found-headings.js';
+import { chapterNameAt, estimatePageAt, headingIndexAt, headingsOf, loadBookPageModel } from './found-headings.js';
 import { emit, on } from './bus.js';
 import { keyed } from './commands.js';
 import { h } from './dom.js';
@@ -1448,8 +1448,7 @@ function drawReaderRail(host, seq) {
   } else if (readerTab === 'questions') {
     for (const q of questionsList) {
       const ch = A.get(q.textId);
-      const foundHd = headingsOf(work).length ? headingAt(work, q) : null;
-      const chName = foundHd ? foundHd.title : (ch?.title || ch?.label || '');
+      const chName = chapterNameAt(work, q, ch, { display: false });
       const pg = state.place?.pageLabelFor?.(q) || '';
       const meta = [chName, pg ? `p.\u00a0${pg}` : ''].filter(Boolean).join(' · ');
       list.append(h('a', {
@@ -1470,7 +1469,8 @@ function drawReaderRail(host, seq) {
     for (const bm of bookmarks) {
       const ch = A.get(bm.textId);
       const target = `#reader/${bm.textId}${bm.block ? '?at=' + bm.block : ''}`;
-      const label = bm.label || ch?.title || ch?.label || 'Bookmark';
+      const chName = chapterNameAt(work, bm, ch, { display: false });
+      const label = bm.label || chName || 'Bookmark';
       list.append(h('a', {
         href: target,
         class: 'rh-item',

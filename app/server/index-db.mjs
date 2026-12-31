@@ -5772,6 +5772,8 @@ export class ArchiveIndex extends EventEmitter {
     work.anchorTexts = textIds;
     work.annotationsInCorpus = annCount;
     work.annotationCount = annCount;
+    const foundHeadings = this.getBookHeadings(work.id);
+    if (foundHeadings.length > 0) work.foundHeadings = foundHeadings;
     return work;
   }
 

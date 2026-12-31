@@ -168,6 +168,18 @@ try {
     id: 't-ac-1', workId: shapeBId, n: 1, title: 'Section 1', short: 'Section 1',
     blocks: makeBlocks('t-ac-1', acLines, 1), footnotes: [],
   }, null, 2));
+  await fs.writeFile(path.join(archiveDir, 'notes', `${shapeBId}.jsonl`), JSON.stringify({
+    id: 'a-ac-1',
+    workId: shapeBId,
+    textId: 't-ac-1',
+    target: 't-ac-1:11',
+    start: 4,
+    end: 23,
+    quote: 'silver pocket watch',
+    note: 'June cedar note',
+    kind: 'mark',
+    date: '2026-12-28',
+  }) + '\n');
 
   // 4. Negative invented book with shouted dialogue in capitals: must keep "Pages 1-40" / "Pages 41-80"
   const shoutId = 'w-night-watch';
@@ -590,6 +602,54 @@ try {
     if (!hits.some((h) => h.includes('June 2, 1910'))) throw new Error(`expected "June 2, 1910" in Search, got ${JSON.stringify(hits)}`);
     if (hits.some((h) => /Section 1/i.test(h))) throw new Error(`Search must not show "Section 1": ${JSON.stringify(hits)}`);
     await page.keyboard.press('Escape');
+
+    // Add a bookmark at June 2, 1910 and check the left-rail Bookmarks tab + ribbon scrubber
+    await page.keyboard.press('b');
+    await page.waitForTimeout(200);
+    await nav.show(page);
+    await page.waitForSelector('#rail-here .rh-tab', { timeout: 6000 });
+    await page.click('#rail-here .rh-tab:has-text("Bookmarks")');
+    await waitInPage(page, () => document.querySelectorAll('#rail-here .rh-item').length > 0, null, 'rail bookmark listed');
+    const railBm = await page.evaluate(() => [...document.querySelectorAll('#rail-here .rh-item')].map((e) => e.textContent.trim()));
+    if (!railBm.some((t) => t.includes('June 2, 1910')) || railBm.some((t) => /Section 1/i.test(t))) {
+      throw new Error(`rail Bookmarks must show "June 2, 1910", never "Section 1": ${JSON.stringify(railBm)}`);
+    }
+    await nav.hide(page);
+    await page.waitForTimeout(150);
+
+    // Morning page: stopped reading in Shape B -> shows "June 2, 1910", NEVER "Section 1"
+    await page.goto(`${srv.baseUrl}/#morning`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.morn-page, .morn-lead, .morn-part', { timeout: 10000 });
+    await waitInPage(page, () => (document.querySelector('#main')?.textContent || '').includes('April Chronicle'), null, 'Morning shows April Chronicle');
+    const morningText = await page.evaluate(() => document.querySelector('#main')?.textContent || '');
+    if (!morningText.includes('June 2, 1910')) {
+      throw new Error(`Morning page must show found chapter "June 2, 1910", got: ${morningText.slice(0, 600)}`);
+    }
+    if (/Section 1\b/i.test(morningText)) {
+      throw new Error(`Morning page must never show "Section 1": ${morningText.slice(0, 600)}`);
+    }
+
+    // Search "Lately" (empty query) while on Morning: April Chronicle must say "June 2, 1910", never "Section 1"
+    await page.keyboard.press('Control+k');
+    await page.waitForSelector('#finder:not([hidden]) .fi-hit', { timeout: 6000 });
+    await page.waitForTimeout(200);
+    const latelyHits = await page.evaluate(() => [...document.querySelectorAll('#finder .fi-hit')].map((e) => e.textContent.replace(/\s+/g, ' ').trim()));
+    const acLately = latelyHits.filter((h) => h.includes('April Chronicle'));
+    if (acLately.some((h) => /Section 1/i.test(h))) {
+      throw new Error(`Search Lately must not show "Section 1": ${JSON.stringify(acLately)}`);
+    }
+    if (acLately.length && !acLately.some((h) => h.includes('June 2, 1910'))) {
+      throw new Error(`Search Lately for April Chronicle must show "June 2, 1910": ${JSON.stringify(acLately)}`);
+    }
+    await page.keyboard.press('Escape');
+
+    // Marks list in Notes (daybook): the saved mark in Shape B shows "June 2, 1910", never "Section 1"
+    await page.goto(`${srv.baseUrl}/#human-memory/marks/${shapeBId}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.db-note', { timeout: 10000 });
+    const markRows = await page.evaluate(() => [...document.querySelectorAll('.db-note')].map((e) => e.textContent.replace(/\s+/g, ' ').trim()));
+    if (!markRows.some((r) => r.includes('June 2, 1910')) || markRows.some((r) => /Section 1/i.test(r))) {
+      throw new Error(`Notes marks list must show "June 2, 1910", never "Section 1": ${JSON.stringify(markRows)}`);
+    }
   });
 
   await runner.check('negative book with shouted dialogue keeps its page ranges and renders no false headings', async () => {

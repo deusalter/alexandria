@@ -1,5 +1,5 @@
 import { pageRange } from './page-range.js';
-import { displayHeadingTitle, estimatePageAt, headingAt, headingWithPage, headingsOf } from './found-headings.js';
+import { chapterNameAt, estimatePageAt, headingAt, headingWithPage, headingsOf } from './found-headings.js';
 /* Places and addresses: one history, one way to go somewhere.
    An address is #place/what?at=where. Every move is a real browser history entry carrying its number
    ({ ax: n }), so the app's Back is the browser's Back. */
@@ -679,13 +679,10 @@ export function openLabel(w) {
   const place = store.get('place.' + w.id, null);
   if (text || place) {
     const hds = headingsOf(w);
-    if (hds.length) {
-      const hd = headingAt(w, place || (text ? { textId: text.id } : null));
-      const name = hd && !hd.opening ? displayHeadingTitle(hd.title) : '';
-      return 'Continue' + (name && name.length <= 24 ? ', ' + name.replace(/^Chapter/, 'chapter') : '');
-    }
-    if (text) return 'Continue' + (!pageRange(text.title || text.label) && text.label && text.label.length <= 24 && chapterCount(w) > 1 ? ', ' + text.label.replace(/^Chapter/, 'chapter') : '');
-    return 'Continue';
+    const name = hds.length
+      ? chapterNameAt(w, place || (text ? { textId: text.id } : null), null, { skipOpening: true })
+      : (text && !pageRange(text.title || text.label) && chapterCount(w) > 1 ? text.label : '');
+    return 'Continue' + (name && name.length <= 24 ? ', ' + name.replace(/^Chapter/, 'chapter') : '');
   }
   return chapterCount(w) ? 'Read' : 'Open';
 }

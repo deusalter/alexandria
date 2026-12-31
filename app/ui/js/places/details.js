@@ -1,5 +1,5 @@
 import { pageRange } from '../page-range.js';
-import { displayHeadingTitle, headingAt, headingIndexAt, headingsOf } from '../found-headings.js';
+import { chapterNameAt, displayHeadingTitle, headingIndexAt, headingsOf } from '../found-headings.js';
 /* One book on the table: its true thickness, where you have read, your marks and notes as slips,
    and every cataloguing detail tucked quietly behind "Edit details". */
 import { A, agentName, api, coverOf, nameless, newCover, refresh } from '../archive.js';
@@ -592,23 +592,22 @@ export function mountDetails(page, app, w) {
       const n = parseInt(String(a.target || '').split(':')[1] || '', 10);
       if (Number.isFinite(n) && n > (maxBlockByChapter.get(a.textId) || 0)) maxBlockByChapter.set(a.textId, n);
     }
-    const hasFound = headingsOf(w).length > 0;
     const markSlips = rawAnns.map((a, idx) => {
       const loc = pageModel.locateAnnotation(a, idx, rawAnns.length, { blockPositions, maxBlockByChapter, breaksByChapter });
-      const hd = hasFound ? headingAt(w, { textId: a.textId, block: a.target || a.block }) : null;
+      const chName = chapterNameAt(w, { textId: a.textId, block: a.target || a.block }, loc.chapter?.label ? cleanChapterLabel(loc.chapter.label) : '', { hideRange: true });
       return {
         ...a,
         isQuestion: false,
         f: loc.f,
         page: loc.page,
         chapter: loc.chapter,
-        chapLabel: hd ? displayHeadingTitle(hd.title) : (loc.chapter?.label && !pageRange(loc.chapter.label) ? cleanChapterLabel(loc.chapter.label) : ''),
+        chapLabel: chName,
         hasNote: !!(a.note && a.note.trim()),
       };
     });
     const questionSlips = rawQuestions.map((q, idx) => {
       const loc = pageModel.locateAnnotation(q, idx, rawQuestions.length, { blockPositions, maxBlockByChapter, breaksByChapter });
-      const hd = hasFound ? headingAt(w, { textId: q.textId, block: q.target || q.block }) : null;
+      const chName = chapterNameAt(w, { textId: q.textId, block: q.target || q.block }, loc.chapter?.label ? cleanChapterLabel(loc.chapter.label) : '', { hideRange: true });
       return {
         ...q,
         isQuestion: true,
@@ -616,7 +615,7 @@ export function mountDetails(page, app, w) {
         f: loc.f,
         page: loc.page,
         chapter: loc.chapter,
-        chapLabel: hd ? displayHeadingTitle(hd.title) : (loc.chapter?.label && !pageRange(loc.chapter.label) ? cleanChapterLabel(loc.chapter.label) : ''),
+        chapLabel: chName,
       };
     });
     const slips = [...markSlips, ...questionSlips].sort((a, b) => a.f - b.f || String(a.date || '').localeCompare(String(b.date || '')));
@@ -1140,10 +1139,7 @@ export function mountDetails(page, app, w) {
 
     if (model.progress > 0 && excerpt.lines.length) {
       const pausedPlace = store.get('place.' + w.id, null);
-      const foundHd = headingsOf(w).length ? headingAt(w, pausedPlace || { textId: excerpt.textId }) : null;
-      const exLabel = foundHd
-        ? displayHeadingTitle(foundHd.title)
-        : (pageRange(excerpt.title) ? '' : cleanChapterLabel(excerpt.title));
+      const exLabel = chapterNameAt(w, pausedPlace || { textId: excerpt.textId }, cleanChapterLabel(excerpt.title), { hideRange: true });
       const where = through(w) ? exLabel : ['Where you paused', exLabel, `p.\u00a0${pageModel.formatPage(model.currentPage)}`].filter(Boolean).join(' · ');
       focusEl.replaceChildren(
         h('a', { class: 'bs-focus-link', href: openTarget(w.id) },

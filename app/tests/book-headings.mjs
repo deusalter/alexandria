@@ -6,8 +6,11 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout, loadArchive, searchTextsByName } from '../server/archive.mjs';
-import { collapseLetterspacing, detectBookHeadings, displayHeadingTitle } from '../server/book-headings.mjs';
+import { chapterNameAt, collapseLetterspacing, detectBookHeadings, displayHeadingTitle } from '../server/book-headings.mjs';
+import { chapterNameAt as uiChapterNameAt } from '../ui/js/found-headings.js';
 import { gatherContext } from '../server/agents/knows.mjs';
+import { formatPassageCitation } from '../server/export/markdown.mjs';
+import { copyQuotationFromReader } from '../server/scholar/quotations.mjs';
 import { mendBlockText } from '../server/import/mend-words.mjs';
 import { searchArchive } from '../server/search.mjs';
 import { addStarter, listStarters } from '../server/starters.mjs';
@@ -1017,6 +1020,67 @@ await check('review follow-ups: Enter prose, short play-within-novel, verse poem
     ['Orin', 'Mara', 'Jonas'],
     'McCAFFERTY\'S and De LUXE atop pages in a heading-block book do not become chapters'
   );
+});
+
+await check('shared chapterNameAt resolves found headings everywhere (server, UI, citations, quotations, privacy)', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alx-headings-name-at-'));
+  try {
+    await ensureArchiveLayout(dir);
+    const workId = 'w-dated-shared';
+    const bookDir = path.join(dir, 'books', workId);
+    await fs.mkdir(path.join(bookDir, 'text'), { recursive: true });
+    const lines = [
+      'April 7, 1928', ...prose('sh-apr7', 6),
+      'June 2, 1910', 'The brass barometer hung beside the study door on the second of June.', ...prose('sh-jun2', 6),
+      'April 6, 1928', ...prose('sh-apr6', 6),
+      'APPENDIX', ...prose('sh-appx', 6),
+    ];
+    await fs.writeFile(path.join(bookDir, 'meta.json'), JSON.stringify({
+      id: workId, title: 'Dated Shared', author: 'E. Lind', year: 1929, textIds: ['t-ds-1'],
+    }));
+    await fs.writeFile(path.join(bookDir, 'text', '001.json'), JSON.stringify({
+      id: 't-ds-1', workId, n: 1, title: 'Section 1', short: 'Section 1',
+      blocks: makeBlocks('t-ds-1', lines, 1), footnotes: [],
+    }));
+    const archive = await loadArchive(dir);
+    const work = archive.works.find((w) => w.id === workId);
+    assert.ok(work?.foundHeadings?.length === 4, `expected 4 found headings, got ${JSON.stringify(work?.foundHeadings)}`);
+    const fallbackText = { id: 't-ds-1', title: 'Section 1', label: 'Section 1' };
+
+    // Both server & UI chapterNameAt resolve exact places to the found heading, never "Section 1"
+    for (const fn of [chapterNameAt, uiChapterNameAt]) {
+      assert.equal(fn(work, { textId: 't-ds-1', block: 't-ds-1:2' }, fallbackText), 'April 7, 1928');
+      assert.equal(fn(work, { textId: 't-ds-1', block: 't-ds-1:9' }, fallbackText), 'June 2, 1910');
+      assert.equal(fn(work, { textId: 't-ds-1', block: 't-ds-1:24' }, fallbackText), 'Appendix');
+      assert.equal(fn(work, { bookFrac: 0.9 }, fallbackText), 'Appendix');
+    }
+    // Privacy callback hides an excluded heading block
+    assert.equal(
+      chapterNameAt(work, { textId: 't-ds-1', block: 't-ds-1:9' }, fallbackText, { isExcluded: (ref) => ref === 't-ds-1:8' }),
+      'Section 1'
+    );
+
+    // Exported citation & copied quotation resolve the found chapter ("June 2, 1910"), never "Section 1"
+    const cited = await formatPassageCitation(dir, {
+      workId,
+      textId: 't-ds-1',
+      blockId: 't-ds-1:9',
+      quote: 'The brass barometer hung beside the study door on the second of June.',
+    });
+    assert.equal(cited.source?.chapter, 'June 2, 1910', `exported citation must use found chapter: ${JSON.stringify(cited.source)}`);
+    assert.ok(!/Section 1/i.test(cited.markdown || ''), `exported citation must not mention Section 1: ${cited.markdown}`);
+
+    const quoted = await copyQuotationFromReader(dir, {
+      workId,
+      textId: 't-ds-1',
+      blockId: 't-ds-1:9',
+      quote: 'The brass barometer hung beside the study door on the second of June.',
+      save: false,
+    });
+    assert.equal(quoted.quotation?.chapterTitle, 'June 2, 1910', `saved quotation must carry found chapter: ${JSON.stringify(quoted.quotation)}`);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });
 
 await check('all public-domain starter books keep their exact original contents unchanged', async () => {

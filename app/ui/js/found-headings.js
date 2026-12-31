@@ -82,10 +82,10 @@ export function headingIndexAt(work, place, { textOrder = null, blocksOf = null 
     const exact = list.findIndex((h) => h.textId === place.textId && h.blockId === bid);
     if (exact >= 0) return exact;
   }
-  const order = textOrder || work.anchorTexts || [];
+  const order = textOrder
+    || (work.anchorTexts?.length ? work.anchorTexts : (work.toc || []).map((t) => t.textId).filter(Boolean));
   const orderMap = new Map(order.map((id, i) => [id, i]));
   const ti = orderMap.get(place.textId);
-  if (ti == null) return -1;
   const blocks = bid && typeof blocksOf === 'function' ? blocksOf(place.textId) : null;
   const bi = bid ? blockIdxOf(bid, blocks) : 0;
 
@@ -93,12 +93,15 @@ export function headingIndexAt(work, place, { textOrder = null, blocksOf = null 
   for (let i = 0; i < list.length; i++) {
     const hd = list[i];
     const hti = orderMap.get(hd.textId);
-    if (hti == null) continue;
     const hbi = Number.isInteger(hd.blockIndex) ? hd.blockIndex : blockIdxOf(hd.blockId, null);
-    if (hti < ti || (hti === ti && (bi < 0 ? hbi === 0 : hbi <= bi))) {
+    if (ti != null && hti != null) {
+      if (hti < ti || (hti === ti && (bi < 0 ? hbi === 0 : hbi <= bi))) {
+        best = i;
+      } else if (hti > ti) {
+        break;
+      }
+    } else if (hd.textId === place.textId && (bi < 0 ? hbi === 0 : hbi <= bi)) {
       best = i;
-    } else if (hti > ti) {
-      break;
     }
   }
   return best;
@@ -117,23 +120,68 @@ export function headingAt(work, place, opts = {}) {
 export function headingAtFraction(work, textId, frac = 0) {
   const list = headingsOf(work);
   if (!list.length || !textId) return null;
-  const order = work.anchorTexts || [];
+  const order = work.anchorTexts?.length ? work.anchorTexts : (work.toc || []).map((t) => t.textId).filter(Boolean);
   const orderMap = new Map(order.map((id, i) => [id, i]));
   const ti = orderMap.get(textId);
-  if (ti == null) return null;
   const targetFrac = Number.isFinite(frac) ? Math.max(0, Math.min(1, frac)) : 0;
   let best = null;
   for (const hd of list) {
     const hti = orderMap.get(hd.textId);
-    if (hti == null) continue;
     const hFrac = Number.isFinite(hd.frac) ? hd.frac : 0;
-    if (hti < ti || (hti === ti && hFrac <= targetFrac + 1e-4)) {
+    if (ti != null && hti != null) {
+      if (hti < ti || (hti === ti && hFrac <= targetFrac + 1e-4)) {
+        best = hd;
+      } else if (hti > ti) {
+        break;
+      }
+    } else if (hd.textId === textId && hFrac <= targetFrac + 1e-4) {
       best = hd;
-    } else if (hti > ti) {
-      break;
     }
   }
   return best;
+}
+
+const SYNTHETIC_PAGE_RANGE_RE = /^(?:pages?|pp\.?)\s*\d+\s*[-\u2013\u2014]\s*\d+$/i;
+
+/**
+ * Turns a reading place (`{ textId, block, blockId, frac, bookFrac, book }`) into its chapter's name:
+ * the discovered heading covering that place when the book has cached `foundHeadings`, otherwise
+ * the stored chapter's own title/label. Never leaks synthetic "Section 1" / "Pages 1-40" when found
+ * headings exist for the book.
+ */
+export function chapterNameAt(work, place, fallbackText = null, {
+  display = true,
+  skipOpening = false,
+  hideRange = false,
+  textOrder = null,
+  blocksOf = null,
+} = {}) {
+  const list = headingsOf(work);
+  if (list.length) {
+    let hd = null;
+    if (place?.textId && (place.block || place.blockId)) {
+      hd = headingAt(work, place, { textOrder, blocksOf });
+    } else if (place?.textId && Number.isFinite(place.frac)) {
+      hd = headingAtFraction(work, place.textId, place.frac);
+    } else if (Number.isFinite(place?.bookFrac ?? place?.book)) {
+      const f = Math.max(0, Math.min(1, place.bookFrac ?? place.book));
+      hd = list.findLast((x) => (x.bookFrac ?? 0) <= f + 1e-4) || list[0];
+    } else if (place?.textId) {
+      hd = headingAt(work, place, { textOrder, blocksOf });
+    }
+    if (hd) {
+      if (skipOpening && hd.opening) return '';
+      return display ? displayHeadingTitle(hd.title) : String(hd.title || '').trim();
+    }
+    return '';
+  }
+  const raw = typeof fallbackText === 'string'
+    ? fallbackText
+    : (fallbackText?.title || fallbackText?.short || fallbackText?.label || '');
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (hideRange && SYNTHETIC_PAGE_RANGE_RE.test(s)) return '';
+  return s;
 }
 
 /** Estimate whole-book page number for a heading or place using the shared book page model. */
