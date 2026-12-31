@@ -32,7 +32,7 @@ async function open(graph, { light = 'day', held = true } = {}) {
   });
   await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=${light}`);
   await page.evaluate(async g => {
-    (await import('/ui/js/store.js')).store.set('graph.mordant', g);
+    (await import('/ui/js/store.js')).store.set('graph.of.mordant', g);
     (await import('/ui/js/router.js')).go('#graph');
   }, graph);
   return { page, errors, let: letIt, first: async () => (await until(() => there), there), close: () => (letIt(), context.close()) };
