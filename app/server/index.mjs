@@ -48,6 +48,7 @@ const [
   { clearArchiveOpening, noteArchiveOpening },
   { recordHistoryActivity, startHistoryScheduler, stopHistoryScheduler },
   { finishMove },
+  { finishSplit },
   { finishAllRenames },
   { noted },
 ] = await Promise.all([
@@ -57,6 +58,7 @@ const [
   import('./sync/archive-meta.mjs'),
   import('./history/engine.mjs'),
   import('./notes/half-moved.mjs'),
+  import('./notes/split.mjs'),
   import('./manuscripts/draft.mjs'),
   import('./manuscripts/days.mjs'),
 ]);
@@ -457,6 +459,7 @@ export async function startServer({
     recoverPendingMendsIfMarked(resolvedArchiveDir).catch(() => {}),
     finishAllRenames(resolvedArchiveDir).catch(() => {}),
     finishMove(resolvedArchiveDir).catch(() => {}),
+    finishSplit(resolvedArchiveDir).catch(() => {}),
     noteArchiveOpening(resolvedArchiveDir).catch(() => {}),
   ]);
   const archiveIndex = retainArchiveIndex(resolvedArchiveDir, { watch: true });
