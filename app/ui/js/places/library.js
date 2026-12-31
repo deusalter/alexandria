@@ -475,6 +475,7 @@ export function mount(main, r, app) {
       }
       ctx.select(id, { keepStillPress: true });
       ctx.anchorY = null;
+      if (stillPress && stillPress.id === id) stillPress.t = performance.now();
     },
     menu(id, e) {
       const w = A.get(id);

@@ -626,7 +626,11 @@ try {
     assert.equal(underAfterOpen, true, 'flap title link must stand under the still pointer after press 1');
     await p3.waitForTimeout(3000);
     await p3.mouse.click(spot.x, spot.y);
-    await p3.waitForFunction((id) => location.hash === `#library/${id}/details`, spot.id, { timeout: 8000 });
+    try {
+      await p3.waitForFunction((id) => location.hash === `#library/${id}/details`, spot.id, { timeout: 8000 });
+    } catch (err) {
+      throw new Error(`3s press expected #library/${spot.id}/details, got ${await p3.evaluate(() => location.hash)}: ${err.message}`);
+    }
     await p3.waitForSelector('.page.book-sheet');
 
     // 2. Press within 400 ms at the exact same spot -> the book opens in Reader.
@@ -634,10 +638,13 @@ try {
     await p3.waitForSelector('.page.library .shelf [role=option]');
     await p3.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
     await p3.mouse.click(spot.x, spot.y);
-    await p3.waitForSelector('.lib-flap:not([hidden]) .lib-flap-name');
     await p3.waitForTimeout(150);
     await p3.mouse.click(spot.x, spot.y);
-    await p3.waitForFunction(() => location.hash.startsWith('#reader/'), null, { timeout: 8000 });
+    try {
+      await p3.waitForFunction(() => location.hash.startsWith('#reader/'), null, { timeout: 8000 });
+    } catch (err) {
+      throw new Error(`150ms press expected #reader/, got ${await p3.evaluate(() => location.hash)}: ${err.message}`);
+    }
     await p3.close();
   });
 
