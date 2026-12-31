@@ -374,6 +374,7 @@ try {
             if (!sep) continue;
             const sepHidden = getComputedStyle(sep).display === 'none';
             if (bits[i].offsetTop > bits[i - 1].offsetTop + 2 && !sepHidden) badDots.push('leading dot: ' + bits[i].textContent);
+            if (Math.abs(bits[i].offsetTop - bits[i - 1].offsetTop) <= 2 && sepHidden) badDots.push('missing dot: ' + bits[i].textContent);
           }
           if (/·\s*$/.test(row.innerText.trim())) badDots.push('trailing dot: ' + row.innerText);
         }
@@ -395,6 +396,39 @@ try {
       assert.deepEqual(check.splitBits, [], `${theme} ${width}x${height}: status bit wrapped mid-phrase`);
       assert.deepEqual(check.badDots, [], `${theme} ${width}x${height}: stray dot on wrapped line: ${JSON.stringify(check.badDots)}`);
     }
+
+    // Sweeping the flap width through every wrap boundary must never leave two adjacent items on one line without a dot.
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=proof&light=night#library/w-${WALDEN}`, { waitUntil: 'load' });
+    await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-status');
+    const sweepBad = await page.evaluate(async () => {
+      const flap = document.querySelector('.lib-flap');
+      const status = flap.querySelector('.lib-flap-status');
+      const labels = ['16% read', 'Last read yesterday', '20 marks', '1 note'];
+      status.replaceChildren(...labels.map((t, i) => {
+        const bit = document.createElement('span');
+        bit.className = 'lib-flap-bit';
+        if (i) { const sep = document.createElement('span'); sep.className = 'sep'; sep.setAttribute('aria-hidden', 'true'); sep.textContent = '·'; bit.append(sep); }
+        const s = document.createElement('span'); s.textContent = t; bit.append(s);
+        return bit;
+      }));
+      const bad = [];
+      for (let w = 200; w <= 460; w += 4) {
+        flap.style.flex = `0 0 ${w}px`;
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const bits = [...status.querySelectorAll('.lib-flap-bit')];
+        for (let i = 1; i < bits.length; i++) {
+          const sep = bits[i].querySelector('.sep');
+          const hidden = getComputedStyle(sep).display === 'none';
+          const sameLine = Math.abs(bits[i].offsetTop - bits[i - 1].offsetTop) <= 2;
+          if (sameLine && hidden) bad.push(`w=${w}: missing dot before ${bits[i].textContent}`);
+          if (!sameLine && !hidden) bad.push(`w=${w}: leading dot before ${bits[i].textContent}`);
+        }
+      }
+      flap.style.flex = '';
+      return bad;
+    });
+    assert.deepEqual(sweepBad, [], `status line lost or misplaced a dot at boundary width: ${JSON.stringify(sweepBad.slice(0, 5))}`);
   });
 
   await runner.check('no "null" or "undefined" in flap across all 11 themes for manuscript and bare book, close button clears one-line title, and Mordant cover title clears long author', async () => {
