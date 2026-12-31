@@ -2,6 +2,7 @@
 import fs from 'node:fs/promises';
 import { atomicWriteFile, holdsNow, safeResolve, untilKept } from '../fs-atomic.mjs';
 import { memoryEntries, parseFrontMatter, withArchiveIndex } from '../index-db.mjs';
+import { getExclusions, loadArchiveExclusionMap, matchExclusion, setExclusion } from '../memory/privacy.mjs';
 import { archiveQueueKey, createMemoryEntry, enqueueWrite } from '../writes.mjs';
 import { keepWhatGoes } from '../written-over.mjs';
 
@@ -51,7 +52,7 @@ export const routes = [
     path: '/api/memory/:id',
     paramLabels: { id: 'entry id' },
     async handler(req, res, { archiveDir, params, readJsonBody, httpError, sendJson }) {
-      const { body, was, beside } = await readJsonBody(req);
+      const { body, was, beside, startClosed } = await readJsonBody(req);
       if (typeof body !== 'string') throw httpError(400, 'The text of the entry is missing.');
       const file = await fileOf(archiveDir, params.id);
       // Gives the new entry that your words need, if they do: that one waits for its own turn.
@@ -67,7 +68,12 @@ export const routes = [
           if (!beside || !body.trim()) throw httpError(409, 'This entry changed somewhere else.');
           const day = /^\d{4}-\d\d-\d\d/,
             date = (day.exec(String(now.date)) || day.exec(String(beside)))?.[0];
-          return { date, title: String(now.title || date || 'Entry'), body };
+          return { date, title: String(now.title || date || 'Entry'), body, ...(startClosed ? { startClosed: true } : {}) };
+        }
+        if (startClosed) {
+          const rules = await getExclusions(archiveDir).catch(() => null);
+          const alreadyAll = rules && matchExclusion(rules, params.id, { kind: 'memory' }, await loadArchiveExclusionMap(archiveDir))?.ref?.startsWith('all:');
+          if (!alreadyAll) await setExclusion(archiveDir, params.id, true, { kind: 'memory', label: String(now.title || params.id) });
         }
         await keepWhatGoes(archiveDir, file, now.head + now.body, now.head + body, () => atomicWriteFile(file, now.head + body, 'utf8', { lastLook: () => holdsNow(file, now.head + now.body) }));
         return null;
