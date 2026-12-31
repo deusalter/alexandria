@@ -853,6 +853,7 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant#studio/${msId}/03`);
     await chTplBtn().waitFor({ state: 'visible', timeout: 10000 });
     await chTplBtn().click();
+    await until(() => readCh(3).includes('Alder jetty passage.'), 'ch3 template not saved');
     await page.keyboard.type('Cypress capstan secret.');
     await until(() => readCh(3).includes('Cypress capstan secret.'), 'ch3 typed text not saved');
     await selectChapterBody(3);
