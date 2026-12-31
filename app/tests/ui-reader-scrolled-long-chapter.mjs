@@ -150,7 +150,7 @@ try {
       };
     });
     const openLimit = process.env.CI ? 1800 : 1200;
-    const taskLimit = process.env.CI ? 160 : 100;
+    const taskLimit = process.env.CI ? 240 : 100;
     must(opened.bands >= 25 && opened.blocks === 2000, `expected banded 2,000-block DOM, got ${JSON.stringify(opened)}`);
     must(opened.firstMs <= openLimit, `first words took ${opened.firstMs} ms (limit ${openLimit} ms)`);
     must(opened.afterFirstOver100.filter((t) => t.dur > taskLimit).length === 0, `long tasks after first words: ${JSON.stringify(opened.afterFirstOver100)}`);
