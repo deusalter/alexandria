@@ -188,15 +188,12 @@ try {
 
     // 1. People via left rail -> open a person -> 1st Escape deselects person (stays in People), 2nd Escape returns to dashboard; x returns straight to dashboard
     await moveAndClick(page, page.locator('#rail-here .rh-tools-grid button', { hasText: 'People' }));
+    await page.waitForSelector('.people-page:not([hidden]) .pl-line .pl-name');
+    await page.locator('.people-page .pl-line .pl-name').first().click();
+    await page.waitForSelector('.people-page .pl-more:not([hidden])');
+    await page.keyboard.press('Escape');
     await page.waitForSelector('.people-page:not([hidden])');
-    const personRow = page.locator('.people-page .pl-line').first();
-    if (await personRow.count()) {
-      await personRow.click();
-      await page.waitForSelector('.people-page .pl-more:not([hidden])');
-      await page.keyboard.press('Escape');
-      await page.waitForSelector('.people-page:not([hidden])');
-      assert.ok(await page.locator('.people-page:not([hidden])').isVisible(), '1st Escape on open person stays in People');
-    }
+    assert.ok(await page.locator('.people-page:not([hidden])').isVisible(), '1st Escape on open person stays in People');
     await page.keyboard.press('Escape');
     await waitStudioHome();
     await moveAndClick(page, page.locator('#rail-here .rh-tools-grid button', { hasText: 'People' }));
@@ -258,8 +255,10 @@ try {
 
     // 4. People from dashboard -> "Go there" (click and Enter) leads to the place in the text, NOT back to the dashboard
     await moveAndClick(page, page.locator('#rail-here .rh-tools-grid button', { hasText: 'People' }));
-    await page.waitForSelector('.people-page:not([hidden]) .pl-line');
-    await page.locator('.people-page .pl-line').first().click();
+    await page.waitForSelector('.people-page:not([hidden]) .pl-line .pl-name');
+    if (!(await page.locator('.people-page .pl-passage').count())) {
+      await page.locator('.people-page .pl-line .pl-name').first().click();
+    }
     await page.waitForSelector('.people-page .pl-passage');
     const chosenWords = await page.locator('.people-page .pl-passage .pl-words').first().innerText();
     await page.locator('.people-page .pl-passage').first().click();
@@ -284,8 +283,10 @@ try {
     await page.evaluate((id) => AX.go(`#studio/${id}/home`), MS);
     await waitStudioHome();
     await moveAndClick(page, page.locator('#rail-here .rh-tools-grid button', { hasText: 'People' }));
-    await page.waitForSelector('.people-page:not([hidden]) .pl-line');
-    await page.locator('.people-page .pl-line').first().click();
+    await page.waitForSelector('.people-page:not([hidden]) .pl-line .pl-name');
+    if (!(await page.locator('.people-page .pl-passage').count())) {
+      await page.locator('.people-page .pl-line .pl-name').first().click();
+    }
     await page.waitForSelector('.people-page .pl-passage');
     await page.keyboard.press('Enter');
     await page.waitForSelector('.people-page', { state: 'hidden' });
