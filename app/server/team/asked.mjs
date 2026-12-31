@@ -92,25 +92,20 @@ async function workReach(archiveDir, novel, about) {
     const leftOut = !allow.mayGo(n.path, 'note');
     return { ...n, privacyOpen: n.open, leftOut, open: n.open && !leftOut };
   });
-  const rules = new Set((await choices(archiveDir)).map(r => r.path));
+  const rules = new Set((await choices(archiveDir)).map(r => r.path.toLowerCase()));
   const projectFolders = new Set(novel.folders.map(f => f.toLowerCase()));
-  const relInProject = p => {
-    const low = p.toLowerCase();
-    for (const f of novel.folders) {
-      const pref = f.toLowerCase() + '/';
-      if (low.startsWith(pref)) return p.slice(pref.length);
+  const skillFolders = new Set(allNotes.filter(n => /\/skill\.md$/i.test(n.path)).map(n => path.posix.dirname(n.path).toLowerCase()));
+  const isSkillPath = (p) => {
+    if (/\/skill\.md$/i.test(p)) return true;
+    for (let dir = path.posix.dirname(p); dir !== '.'; dir = path.posix.dirname(dir)) {
+      const low = dir.toLowerCase();
+      if (skillFolders.has(low) && !projectFolders.has(low)) return true;
     }
-    return p;
+    return false;
   };
-  const folders = new Set(allNotes.filter(n => /\/skill\.md$/i.test(n.path)).map(n => path.posix.dirname(n.path).toLowerCase()));
   const notes = allNotes.filter(n => {
     if (about.path?.toLowerCase() === n.path.toLowerCase()) return true;
-    const rel = relInProject(n.path);
-    if (rules.has(n.path) || /(?:^|\/)(?:skills|rules)\//i.test(rel) || /\/skill\.md$/i.test(n.path)) return false;
-    for (let dir = path.posix.dirname(n.path); dir !== '.'; dir = path.posix.dirname(dir)) {
-      const low = dir.toLowerCase();
-      if (folders.has(low) && !projectFolders.has(low)) return false;
-    }
+    if (rules.has(n.path.toLowerCase()) || isSkillPath(n.path)) return false;
     return true;
   });
   const openChapNums = new Set(chapters.filter((c) => c.open).map((c) => c.n));
@@ -122,6 +117,7 @@ async function workReach(archiveDir, novel, about) {
     chapters,
     allNotes,
     notes,
+    isSkillPath,
     where,
     page: notes.some(n => n.path === reach.page && n.open) ? reach.page : null,
   };
@@ -648,7 +644,7 @@ async function put(archiveDir, ms, id, got, was) {
     for (const e of r.changes) if (e.asked) { Object.assign(e, e.asked); delete e.asked; }
     for (const p of got.pages) {
       const e = { id: next(r.pages, 'p'), title: p.title, state: 'waiting', ...(p.proposed && { proposed: true }), ...told(p) }; r.pages.push(e);
-      try { const content = signed(p.by || r.agent, p.text); e.path = pagePath(novel, p.title); if (!e.path || !await isNoteAllowedForAgents(archiveDir, e.path)) { if (!e.path) delete e.path; Object.assign(e, { state: 'lost', problem: 'outside', text: p.text }); continue; } if (showFirst || selection || p.proposed || p.disputed) { e.text = content; continue; } const made = await newPage(archiveDir, e.path, content); Object.assign(e, { path: made.path, title: made.path.split('/').at(-1).replace(/\.md$/i, ''), rev: made.rev, state: 'made', wrote: p.text }); await jot(); } catch (x) { Object.assign(e, { state: 'lost', problem: short(x.message, 200), text: p.text }); }
+      try { const content = signed(p.by || r.agent, p.text); e.path = pagePath(novel, p.title); if (!e.path || reach.isSkillPath?.(e.path) || !await isNoteAllowedForAgents(archiveDir, e.path)) { if (!e.path) delete e.path; Object.assign(e, { state: 'lost', problem: 'outside', text: p.text }); continue; } if (showFirst || selection || p.proposed || p.disputed) { e.text = content; continue; } const made = await newPage(archiveDir, e.path, content); Object.assign(e, { path: made.path, title: made.path.split('/').at(-1).replace(/\.md$/i, ''), rev: made.rev, state: 'made', wrote: p.text }); await jot(); } catch (x) { Object.assign(e, { state: 'lost', problem: short(x.message, 200), text: p.text }); }
     }
     for (const g of got.gone) {
       const n = reach.notes.find((x) => `note:${x.path}`.toLowerCase() === g.ref.toLowerCase() && x.open), e = { id: next(r.gone, 'g'), path: n?.path || g.ref, title: n?.title || g.ref, state: 'waiting', ...told(g) }; r.gone.push(e); if (!n) { Object.assign(e, { state: 'lost', problem: 'outside' }); continue; } const now = plain((await getNote(archiveDir, n.path).catch(() => null))?.content || ''); if (g.since || now !== (was.get(`note:${n.path}`) ?? now)) e.since = true; if (showFirst || selection || protectedNotes.has(n.path) || g.disputed || e.since) continue;       // what you wrote in it since makes it stay

@@ -1270,7 +1270,7 @@ export function mount(host, route, ctx) {
     if (!target) return;
     go(target).then((there) => {
       if (!there || dead) return;
-      if (book.headings?.length) landed();
+      landed();
       const now = document.activeElement;
       if ((now === document.body || now === from) && !now.closest(EDITING) && !foot.contains(now) && !panel.open) flow.active.land(target.block);
     });

@@ -45,10 +45,47 @@ function bone(row, it, u) {
   return el;
 }
 
-const held = new WeakSet();
+const held = new WeakMap();
+const live = new Set();
+let wired = false;
+let sweepTimer = 0;
+function sweep() {
+  sweepTimer = 0;
+  for (const ref of [...live]) {
+    const el = ref.deref();
+    if (!el) { live.delete(ref); continue; }
+    if (!el.isConnected) {
+      live.delete(ref);
+      held.get(el)?.stop();
+    }
+  }
+}
+function wire() {
+  if (wired) return;
+  wired = true;
+  on('theme', () => {
+    sweep();
+    for (const ref of [...live]) {
+      const el = ref.deref();
+      if (!el) { live.delete(ref); continue; }
+      const ctl = held.get(el);
+      if (!ctl) continue;
+      if (kit.state.theme === 'legenda' && el.isConnected) requestAnimationFrame(() => ctl.redraw());
+      else { live.delete(ref); ctl.stop(); }
+    }
+  });
+  on('route', () => {
+    sweep();
+    if (sweepTimer) clearTimeout(sweepTimer);
+    sweepTimer = setTimeout(sweep, 0);
+  });
+}
+
 /** For the panel beside this page, each time its chapters are listed. */
 export function contents(host, coloursOf) {
-  const list = host?.querySelector(':scope > .page-panel:not(.desk-panel) > .pp-list'); if (!list || held.has(list)) return; held.add(list);
+  const list = host?.querySelector(':scope > .page-panel:not(.desk-panel) > .pp-list');
+  if (!list || held.has(list)) return;
+  wire();
   let rows = new Map(), wide = 0, pending = [];
   const flush = () => {
     const batch = pending; pending = [];
@@ -88,9 +125,24 @@ export function contents(host, coloursOf) {
     });
     if (!reuse) { list.classList.add('lg-fish'); for (const row of all) near.watch(row); }
   }
-  const listed = new MutationObserver(() => draw(false)), sized = new ResizeObserver(() => { wide = list.clientWidth; for (const row of rows.keys()) near.again(row); });
+  let dead = false;
+  const ref = new WeakRef(list);
+  const stop = () => {
+    if (dead) return;
+    dead = true;
+    live.delete(ref);
+    held.delete(list);
+    listed.disconnect();
+    sized.disconnect();
+    clear();
+  };
+  const listed = new MutationObserver(() => { if (!list.isConnected) { stop(); return; } draw(false); });
+  const sized = new ResizeObserver(() => { if (!list.isConnected) { stop(); return; } wide = list.clientWidth; for (const row of rows.keys()) near.again(row); });
   listed.observe(list, { childList: true }); sized.observe(list);
-  // The reader stays on the page while the theme changes: then the fish goes, and in another light it is drawn anew.
-  const off = on('theme', () => { if (kit.state.theme === 'legenda' && list.isConnected) { requestAnimationFrame(() => draw(true)); return; } off(); held.delete(list); listed.disconnect(); sized.disconnect(); clear(); });
+  held.set(list, {
+    stop,
+    redraw: () => { if (!dead && list.isConnected) draw(true); },
+  });
+  live.add(ref);
   draw(false);
 }
