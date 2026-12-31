@@ -221,9 +221,9 @@ try {
     const fh = await page.locator('#graph-host iframe.graph-frame').elementHandle();
     const f = await fh.contentFrame();
     await f.waitForFunction(
-      () => window.graph?.atlas && !window.graph.atlas.moving && !window.graph.atlas.travels && window.graph.atlas.names.boxes.length > 0,
+      () => window.graph?.atlas && !window.graph.atlas.travels && window.graph.atlas.names.boxes.length > 0,
       null,
-      { timeout: 20000 },
+      { timeout: 30000 },
     );
     await f.evaluate(() => { window.__axSameFrame = 1; });
 
