@@ -1966,7 +1966,7 @@ export function makeFlow(scroller, o) {
   }
   const above = new ResizeObserver(() => { if (!dead && !suspended && !resized()) pin(); });
   async function composeChunkTail(P, activeId) {
-    const turnBusy = () => leafBed.busy || hasSelection(P) || (performance.now() - lastTurnAt < TURN_QUIET) || (performance.now() - lastUserAt < TURN_QUIET);
+    const turnBusy = () => leafBed.busy || hasSelection(P) || (performance.now() - lastTurnAt < TURN_QUIET);
     for (let attempt = 0; attempt < 16; attempt++) {
       if (dead || suspended || !type.turned || !P?._chunked || !P._chunkHeadOnly || active?.id !== activeId || !P.page.isConnected || type.edge === 'ragged' || !lines.steps || rtl(P)) return;
       const g = geo, setting = g.letters + g.measure;
