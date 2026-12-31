@@ -1621,7 +1621,7 @@ export function mount(host, route, ctx) {
     hideOcrNotice();
     ocrFocusPending = Boolean(ocrFoot.contains(document.activeElement));
     if (ocrStartBtn) ocrStartBtn.disabled = true;
-    const pageNum = (scan && original ? original.page : flow.scanPage?.()) || 1;
+    const pageNum = ocrPinPage > 1 ? ocrPinPage : ((scan && original ? original.page : flow.scanPage?.()) || 1);
     if (pageNum > 1) ocrPinPage = pageNum;
     try {
       const res = await ctx.api('POST', `/api/works/${encodeURIComponent(book.work.id)}/ocr/start`, pageNum > 1 ? { page: pageNum } : {});
