@@ -639,7 +639,7 @@ export const nav = {
       await page.evaluate(() => {
         if (document.getElementById('head')?.contains(document.activeElement)) document.activeElement.blur();
       });
-      await page.waitForFunction(() => document.documentElement.dataset.railPeek !== 'true', undefined, { timeout: 120 }).catch(() => {});
+      await within(page, 120, () => document.documentElement.dataset.railPeek !== 'true');
     }
     if (await nav.isRailOpen(page)) {
       await page.evaluate(() => {

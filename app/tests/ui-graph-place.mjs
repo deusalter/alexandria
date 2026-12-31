@@ -19,11 +19,7 @@ try {
   const page = await ctx.newPage();
   page.setDefaultTimeout(PATIENCE);
   page.on('pageerror', e => errors.push(e.message));
-  const at = async place => {
-    const url = `${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#${place}`;
-    if (page.url().startsWith(srv.baseUrl)) await page.goto('about:blank');
-    await page.goto(url);
-  };
+  const at = place => page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#${place}`).then(() => page.reload());
   const ready = () => page.waitForSelector('#graph-host[data-state=ready]', { state: 'attached' });
   // Letters pressed soon after another are taken for typing by the app: a person's next key comes later.
   const key = async k => {

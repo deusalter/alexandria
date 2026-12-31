@@ -17,7 +17,7 @@ let srv = null;
 try {
   seedStarterArchive(dir);
   await filled.files(dir, app); srv = await startRealServer({ archiveDir: dir, keepArchive: true }); assert.deepEqual(await filled.sent(dir, { base: srv.baseUrl, headers: srv.headers }), []);
-  const still = (p) => p.evaluate(() => new Promise((done) => { let at = performance.now(); const from = at, w = new MutationObserver(() => { at = performance.now(); }); w.observe(document.body, { subtree: true, childList: true, attributes: true }); (function look() { const now = performance.now(); if ((document.fonts.status === 'loaded' && now - at > 80) || now - from > 5000) { w.disconnect(); done(); } else setTimeout(look, 20); })(); }));
+  const still = (p) => p.evaluate(() => new Promise((done) => { let at = performance.now(); const from = at, w = new MutationObserver(() => { at = performance.now(); }); w.observe(document.body, { subtree: true, childList: true, attributes: true }); (function look() { const now = performance.now(); if ((document.fonts.status === 'loaded' && now - at > 200) || now - from > 5000) { w.disconnect(); done(); } else setTimeout(look, 25); })(); }));
 
   await Promise.all([24, 32].map(async (px) => {
     const browser = await launchBrowser({ args: [`--blink-settings=defaultFontSize=${px}`] }); browsers.push(browser);

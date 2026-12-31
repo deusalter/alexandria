@@ -2,6 +2,7 @@
 // and just coming in, across Pages and Scroll, Proof night 1920x1080 and Mordant day 1280x800,
 // plus Full, top bar, and right-edge margin), while a faded-out foot or top bar wakes only.
 import { openReader, equal, ok, keepsNothing } from './helpers/reader.mjs';
+import { within } from './ui-harness.mjs';
 
 const t = await openReader(['w-moby-dick']);
 const { check } = t.runner;
@@ -73,7 +74,7 @@ async function prepareReader(p, { pages, barState, sel }) {
       const sc = document.querySelector('.page-run');
       if (sc) sc.scrollTop = 320;
     });
-    await p.waitForFunction(() => document.body.classList.contains('quiet'), null, { timeout: 1000 }).catch(() => {});
+    await within(p, 80, () => document.body.classList.contains('quiet'));
   }
 
   if (barState === 'standing') {
