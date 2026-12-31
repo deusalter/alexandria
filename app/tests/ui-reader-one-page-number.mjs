@@ -573,7 +573,7 @@ try {
 
     // Opening in a brand-new never-counted viewport (1366x800) still starts with ~ and settles cleanly.
     await p2.setViewportSize({ width: 1366, height: 800 });
-    await p2.evaluate(() => { location.hash = `#reader/${longTid}?from=start`; });
+    await p2.evaluate((id) => { location.hash = `#reader/${id}?from=start`; }, longTid);
     await p2.waitForFunction(() => window.AX?.state?.page?.flow?.geo?.W <= 1366 && Boolean(window.AX.state.page.flow.active?._chunksComplete) && window.AX.state.page.bookPages?.certain, null, { timeout: 30000 });
     const newLayoutTotal = await p2.evaluate(() => window.AX.state.page.bookPages.total);
     must(newLayoutTotal > atB90.total, `expected more pages at 1366x800 (${newLayoutTotal}) than 1920x1080 (${atB90.total})`);

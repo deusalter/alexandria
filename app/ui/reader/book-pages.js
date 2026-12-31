@@ -215,7 +215,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
         for (let j = 0; j < C; j++) shown[j] = exact[j];
         dirtyBefore = false;
       } else {
-        if (isExact) shown[i] = n;
+        shown[i] = n;
         for (let j = 0; j < C; j++) if (exact[j] != null) shown[j] = exact[j];
         dirtyBefore = false;
         for (let j = 0; j < C; j++) if (exact[j] == null || exact[j] !== shown[j]) { dirtyBefore = true; break; }
