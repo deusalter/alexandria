@@ -16,7 +16,7 @@ const encoder = typeof TextEncoder === 'function' ? new TextEncoder() : null;
 let memory = { ...(typeof window !== 'undefined' && window.ALEXANDRIA_STATE) };
 let forgot = false;
 const timers = Object.create(null);
-let batchTimer = 0, batchDelay = Infinity;
+let batchTimer = 0, batchDelay = Infinity, batchSince = 0;
 const unsent = new Set();           // keys whose value the server has not been told yet
 const inFlight = new Set();         // keys currently being sent, so a closing tab does not drop them
 const keySeq = Object.create(null); // latest monotonic seq issued for each key in this window
@@ -141,15 +141,19 @@ async function send(key, opts) {
 }
 
 function scheduleBatch(delay) {
-  if (batchTimer && delay >= batchDelay) return;
+  const now = Date.now();
+  if (!batchTimer) batchSince = now;
+  if (batchTimer && delay > batchDelay) return;
+  const remaining = delay >= 250 ? Math.max(20, Math.min(delay, 650 - (now - batchSince))) : delay;
   clearTimeout(batchTimer);
   batchDelay = delay;
   batchTimer = setTimeout(() => {
     batchTimer = 0;
     batchDelay = Infinity;
+    batchSince = 0;
     const keys = [...unsent];
     if (keys.length) sending = sending.then(() => sendBatch(keys)).catch(() => {});
-  }, delay);
+  }, remaining);
 }
 
 async function tell(key, opts) {
@@ -275,7 +279,7 @@ export const store = {
   /** Tells the archive now what it has not been told yet. Resolves when it has answered. */
   settled() {
     closing();
-    clearTimeout(batchTimer); batchTimer = 0; batchDelay = Infinity;
+    clearTimeout(batchTimer); batchTimer = 0; batchDelay = Infinity; batchSince = 0;
     for (const key of unsent) clearTimeout(timers[key]);
     const keys = [...unsent];
     const now = [...Object.keys(deeds).map(key => tell(key, {})), ...(keys.length ? [sendBatch(keys, {})] : [])]; // all at once: what stands in line does not wait its turn
@@ -285,7 +289,7 @@ export const store = {
   forget() {
     forgot = true;
     memory = {};
-    clearTimeout(batchTimer); batchTimer = 0; batchDelay = Infinity;
+    clearTimeout(batchTimer); batchTimer = 0; batchDelay = Infinity; batchSince = 0;
     for (const k of Object.keys(timers)) { clearTimeout(timers[k]); delete timers[k]; }
     unsent.clear();
     for (const k of Object.keys(deeds)) { delete deeds[k]; delete found[k]; }
