@@ -328,13 +328,40 @@ html[data-light=night] .lib-flap-cover {
 
 .lib-flap[data-dir=rtl] { direction: rtl; }
 
-/* Responsive flap: stays beside the shelf down to 1100px windows without covering the chosen cover; stacks only when very narrow. */
+/* Responsive flap: stays beside the shelf down to 1100px windows without covering the chosen cover;
+   in low medium windows (e.g. 700x500, 600x480) stays side by side so the chosen book stays in view;
+   stacks only in tall narrow windows (<= 780px & >= 620px tall) or very narrow windows (<= 560px). */
 @container (max-width: 1120px) {
   .lib-flap { flex-basis: clamp(calc(320 * var(--u)), 40%, calc(430 * var(--u))); padding: var(--s-4) var(--edge) var(--s-5) var(--s-5); }
   .lib-flap-cover { width: clamp(calc(86 * var(--u)), 8.2vw, calc(112 * var(--u))); }
   .lib-flap-head { gap: var(--s-4); }
 }
-@container (max-width: 780px) {
+@media (max-height: 619px) {
+  @container (max-width: 780px) and (min-width: 561px) {
+    .lib-flap { flex-basis: clamp(calc(250 * var(--u)), 48%, calc(340 * var(--u))); padding: var(--s-3) var(--s-4); }
+    .lib-flap-cover { width: calc(64 * var(--u)); }
+    .lib-flap-head { gap: var(--s-3); }
+    .lib-flap-inner { gap: var(--s-3); }
+  }
+}
+@media (min-height: 620px) {
+  @container (max-width: 780px) {
+    .lib-body.has-flap { flex-direction: column; }
+    .lib-body.has-flap .lib-shelf-pane { flex: 1 1 48%; min-height: min(calc(160 * var(--u)), 44%); }
+    .lib-body.has-flap .lib-shelf-pane > .shelf.stand,
+    .lib-body.has-flap .lib-shelf-pane > .shelf.m-shelf { padding-right: var(--edge); }
+    .lib-flap {
+      flex: 1 1 52%;
+      max-height: 56%;
+      min-height: 0;
+      border-inline-start: 0;
+      border-top: 1px solid var(--rule);
+      padding: var(--s-4) var(--edge) var(--s-5);
+    }
+    .lib-flap-cover { width: calc(78 * var(--u)); }
+  }
+}
+@container (max-width: 560px) {
   .lib-body.has-flap { flex-direction: column; }
   .lib-body.has-flap .lib-shelf-pane { flex: 1 1 48%; min-height: min(calc(160 * var(--u)), 44%); }
   .lib-body.has-flap .lib-shelf-pane > .shelf.stand,

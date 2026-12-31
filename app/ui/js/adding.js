@@ -153,7 +153,7 @@ export async function bring(first) {
   if (state.route.surface === 'library' ? /details$/.test(state.route.arg || '') : state.route.surface !== 'reader' || state.place?.page) return;
   // What you were on is drawn again too: stay on the same word; from a page that gives way to the shelf, go to the book that came.
   const words = () => [...document.querySelectorAll('.adding button')], on = document.activeElement, at = words().indexOf(on), same = leaves && from === 'waiting' ? '.shelf' : ['.shelf', '.lib-import', '.lib-from', '.lib-do > .word', '.lib-flap .primary', '.lib-flap .lib-about', '.lib-flap .still-reading', '.lib-flap .word', '.lib-hand .primary', '.lib-hand .lib-about', '.lib-hand .still-reading', '.lib-hand .word', '.lib-lead .menu-word:first-of-type button', '.lib-lead .menu-word:last-of-type button'].find(x => on?.matches(x));
-  if (first && (leaves || document.querySelector('.lib-flap:not([hidden])'))) emit('library:choose', first);
+  if (first) emit('library:choose', first);
   const focusAfter = () => {
     const target = at >= 0 ? words()[at] || words()[0] : same && document.querySelector(same);
     // Never put a pending press on another book's Still reading.
