@@ -8,7 +8,7 @@ import { booksOf, sketch, sketchAtlas } from './graph-sketch.js';
 
 export const SIGHT_VERSION = 2;
 const SHAPE_TOLERANCE = 1.18; // reject cached pictures whose aspect ratio differs by more than 18% from the live stage
-const ATLAS_PRELOAD_WAIT = 180; // never stall a cold build waiting for a sketch
+const ATLAS_PRELOAD_WAIT = 450; // wait briefly for cold server graph so the real Atlas sketch paints before iframe starts
 const theme = () => document.documentElement.dataset.theme || 'mordant';
 const light = () => (document.documentElement.dataset.light === 'night' ? 'night' : 'day');
 export const addressOf = graph =>
