@@ -282,36 +282,43 @@ try {
       assert.ok(scrolledInfo.lowestUnclippedBottom <= scrolledInfo.footTop - 4, `${theme} ${width}: scrolled resting notes at chapter end must end above .read-foot: ${JSON.stringify(scrolledInfo)}`);
 
       if (nav === 'left') {
-        // Enter Full mode and peek the left bar: a floating bar changes nothing on the page (0px shift for .read-foot and .read-thread).
-        await page.keyboard.press('Shift+F');
-        await page.waitForFunction(() => document.documentElement.classList.contains('reader-full'));
-        const beforePeek = await page.evaluate(() => {
-          const foot = document.querySelector('.read-foot').getBoundingClientRect();
-          const thread = document.querySelector('.read-thread')?.getBoundingClientRect();
+        const readBoxes = () => page.evaluate(() => {
+          const box = (el) => {
+            if (!el) return null;
+            const r = el.getBoundingClientRect();
+            return {
+              left: Math.round(r.left),
+              top: Math.round(r.top),
+              right: Math.round(r.right),
+              bottom: Math.round(r.bottom),
+              width: Math.round(r.width),
+              height: Math.round(r.height),
+            };
+          };
           return {
-            footLeft: Math.round(foot.left),
-            threadLeft: thread ? Math.round(thread.left) : null,
+            head: box(document.getElementById('head')),
+            foot: box(document.querySelector('.read-foot')),
+            thread: box(document.querySelector('.read-thread')),
           };
         });
+
+        // Enter Full mode and peek the left bar: a floating bar changes nothing on the page (full box unchanged for .read-foot and .read-thread).
+        await page.keyboard.press('Shift+F');
+        await page.waitForFunction(() => document.documentElement.classList.contains('reader-full'));
+        const beforePeek = await readBoxes();
         await page.evaluate(() => {
           document.documentElement.dataset.railFolded = 'true';
           document.documentElement.dataset.railPeek = 'true';
         });
-        await page.waitForTimeout(80);
-        const peekInfo = await page.evaluate(() => {
-          const head = document.getElementById('head').getBoundingClientRect();
-          const foot = document.querySelector('.read-foot').getBoundingClientRect();
-          const thread = document.querySelector('.read-thread')?.getBoundingClientRect();
-          return {
-            headRight: Math.round(head.right),
-            footLeft: Math.round(foot.left),
-            threadLeft: thread ? Math.round(thread.left) : null,
-          };
-        });
-        assert.ok(peekInfo.headRight > 0, `${theme} ${width} Full peek: #head must float into view: ${JSON.stringify(peekInfo)}`);
-        assert.equal(peekInfo.footLeft, beforePeek.footLeft, `${theme} ${width} Full peek: .read-foot must stay still (0px shift): before=${JSON.stringify(beforePeek)} during=${JSON.stringify(peekInfo)}`);
-        if (beforePeek.threadLeft !== null) {
-          assert.equal(peekInfo.threadLeft, beforePeek.threadLeft, `${theme} ${width} Full peek: .read-thread must stay still (0px shift): before=${JSON.stringify(beforePeek)} during=${JSON.stringify(peekInfo)}`);
+        await page.waitForFunction(() => {
+          const h = document.getElementById('head');
+          return Boolean(h && getComputedStyle(h).visibility !== 'hidden' && h.getBoundingClientRect().left >= -1 && h.getBoundingClientRect().right > 100);
+        }, undefined, { timeout: 4000 });
+        const peekInfo = await readBoxes();
+        assert.ok(peekInfo.head.right > 0, `${theme} ${width} Full peek: #head must float into view: ${JSON.stringify(peekInfo)}`);
+        assert.deepEqual(peekInfo.foot, beforePeek.foot, `${theme} ${width} Full peek: .read-foot box must stay unchanged`);
+        if (beforePeek.thread !== null) {
+          assert.deepEqual(peekInfo.thread, beforePeek.thread, `${theme} ${width} Full peek: .read-thread box must stay unchanged`);
         }
         await page.evaluate(() => { delete document.documentElement.dataset.railPeek; });
         await page.keyboard.press('Shift+F');
@@ -319,21 +326,15 @@ try {
 
         // When the bar is docked in scrolled reading, #head stands beside .read-foot and .read-thread without overlapping them.
         await page.keyboard.press('Control+\\');
-        await page.waitForFunction(() => document.documentElement.dataset.railFolded !== 'true', undefined, { timeout: 4000 });
-        await page.waitForTimeout(80);
-        const dockedInfo = await page.evaluate(() => {
-          const head = document.getElementById('head').getBoundingClientRect();
-          const foot = document.querySelector('.read-foot').getBoundingClientRect();
-          const thread = document.querySelector('.read-thread')?.getBoundingClientRect();
-          return {
-            headRight: Math.round(head.right),
-            footLeft: Math.round(foot.left),
-            threadLeft: thread ? Math.round(thread.left) : null,
-          };
-        });
-        assert.ok(dockedInfo.headRight <= dockedInfo.footLeft + 1, `${theme} ${width} Docked: #head must stand clear of .read-foot: ${JSON.stringify(dockedInfo)}`);
-        if (dockedInfo.threadLeft !== null) {
-          assert.ok(dockedInfo.headRight <= dockedInfo.threadLeft + 1, `${theme} ${width} Docked: #head must stand clear of .read-thread: ${JSON.stringify(dockedInfo)}`);
+        await page.waitForFunction(() => {
+          const h = document.getElementById('head');
+          return document.documentElement.dataset.railFolded !== 'true' && Boolean(h && h.getBoundingClientRect().left >= -1);
+        }, undefined, { timeout: 4000 });
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+        const dockedInfo = await readBoxes();
+        assert.ok(dockedInfo.head.right <= dockedInfo.foot.left + 1, `${theme} ${width} Docked: #head must stand clear of .read-foot: ${JSON.stringify(dockedInfo)}`);
+        if (dockedInfo.thread !== null) {
+          assert.ok(dockedInfo.head.right <= dockedInfo.thread.left + 1, `${theme} ${width} Docked: #head must stand clear of .read-thread: ${JSON.stringify(dockedInfo)}`);
         }
         await page.keyboard.press('Control+\\');
         await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', undefined, { timeout: 4000 });
