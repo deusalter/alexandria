@@ -193,7 +193,10 @@ try {
     await page.waitForSelector('.book.turned.spread .blk', { timeout: 10000 });
   }
   // Wait for whole-book page counts to settle so both Reader and Book page share exact counts
-  await page.waitForFunction(() => window.AX?.state?.page?.bookPages?.complete && window.AX?.state?.page?.bookPages?.certain, null, { timeout: 15000 }).catch(() => {});
+  await page.waitForFunction(() => (globalThis.ALEXANDRIA_PAGE_COUNTS || []).some((r) => r.exact?.length === 5 && r.exact.every(Number.isInteger)), null, { timeout: 20000 });
+  // The number under your eyes does not jump when the count is done: it is taken over when you turn a page.
+  await page.keyboard.press('ArrowLeft');
+  await page.waitForFunction((id) => document.querySelector('.book')?.dataset.text === id && /\d of \d/.test(document.querySelector('.reading-host')?.textContent || ''), chIds[3], { timeout: 10000 });
 
   let readerQuestionList = [];
 

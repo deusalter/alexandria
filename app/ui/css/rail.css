@@ -212,7 +212,9 @@ html[data-nav="left"][data-rail-peek="true"] #head {
   }
 }
 /* Never let top-bar quiet / writing / book-away opacity rules fight left-rail visibility; always opaque over facing pages */
+html[data-theme][data-nav="left"].book-pages #head,
 html[data-nav="left"].book-pages #head {
+  background: var(--ground);
   background-color: var(--ground);
   backdrop-filter: none;
 }
@@ -369,10 +371,19 @@ html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]):has(
 html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) body:has(.desk-beside.whole:not([hidden])) #rail-corner {
   display: none;
 }
-/* Pure paper while reading/writing quietly (folded & not peeking); wakes on hover, focus, or peek. */
-html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) body:is(.writing, .quiet, .chrome-quiet, .book-away) #rail-corner:not(:hover):not(:focus-within) {
+/* Pure paper while reading/writing quietly (folded & not peeking); visible whenever .read-foot is visible or anything is chosen, looked up, explained, asked, or noted. */
+html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) body:is(.writing, .chrome-quiet, .book-away):not(:has(.selbar:not([hidden]), .word-leaf:not([hidden]), .lookup:not([hidden]), .ex-card:not([hidden]), .dlg:not([hidden]), .ask-box:not([hidden]), .reference-leaf:not([hidden]), .note:focus-within)) #rail-corner:not(:hover):not(:focus-within),
+html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) body.quiet:not(:has(.reading-host:not(.away), .selbar:not([hidden]), .word-leaf:not([hidden]), .lookup:not([hidden]), .ex-card:not([hidden]), .dlg:not([hidden]), .ask-box:not([hidden]), .reference-leaf:not([hidden]), .note:focus-within)) #rail-corner:not(:hover):not(:focus-within) {
   opacity: 0;
   pointer-events: none;
+}
+/* Studio with Beside open while the left bar is folded: start the writing viewport below #rail-corner so the corner
+   never sits on manuscript lines at 1280x800, while the paper leaf still reaches the top edge. */
+html[data-nav="left"][data-rail-folded="true"] .desk-host:has(~ .desk-beside:not([hidden]):not(.whole)) > .page.writing-page > .desk-run {
+  top: calc(56 * var(--u));
+}
+html.desktop-mac[data-nav="left"][data-rail-folded="true"]:not(.desktop-fullscreen) .desk-host:has(~ .desk-beside:not([hidden]):not(.whole)) > .page.writing-page > .desk-run {
+  top: calc(54 * var(--u));
 }
 html[data-nav="left"] body.in-pharos #rail-corner,
 html.desktop-focus-mode #rail-corner {
@@ -431,7 +442,7 @@ html[data-nav="left"] #head .wordmark {
 }
 @container (max-width: 249px) {
   html[data-nav="left"] #head .wordmark {
-    margin: calc(36 * var(--u)) 0 0;
+    margin: calc(40 * var(--u)) 0 0;
     padding: 0 var(--rail-pad);
     max-width: 100%;
     min-height: 0;
@@ -440,7 +451,7 @@ html[data-nav="left"] #head .wordmark {
   }
 }
 html[data-nav="left"][data-rail-narrow="true"] #head .wordmark {
-  margin: calc(36 * var(--u)) 0 0;
+  margin: calc(40 * var(--u)) 0 0;
   padding: 0 var(--rail-pad);
   max-width: 100%;
   min-height: 0;
@@ -484,6 +495,7 @@ html[data-nav="left"] #places .rail-morning {
   color: inherit;
   transition: background-color var(--m-1);
 }
+html[data-nav="left"] #places .rail-morning[hidden] { display: none; }
 html[data-nav="left"] #places .rail-morning:hover { background: var(--wash-1); }
 html[data-nav="left"] #places .rail-morning { grid-row: 1; grid-column: 1 / -1; }
 html[data-nav="left"] #places .place[href="#library"] { grid-row: 2; grid-column: 1 / -1; }
@@ -677,7 +689,7 @@ html[data-nav="left"] #rail-here.is-studio .rh-chapters {
 }
 html[data-nav="left"] #rail-here.is-studio .rh-studio-drawer {
   flex: 1 1 0;
-  min-height: 0;
+  min-height: calc(210 * var(--u));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -820,7 +832,8 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-notes
   padding: var(--s-1) var(--rail-pad);
 }
 html[data-nav="left"] #rail-here.is-studio .rh-pinned {
-  flex: none;
+  flex: 0 1 auto;
+  min-height: calc(76 * var(--u));
   max-height: 52%;
   overflow-y: auto;
   overflow-x: hidden;
@@ -843,13 +856,20 @@ html[data-nav="left"] #rail-here.is-studio .rh-pinned .rh-item {
 html[data-nav="left"] #rail-here.is-studio .rh-tools-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: minmax(calc(26 * var(--u)), auto);
+  align-items: stretch;
   gap: 0;
 }
 html[data-nav="left"] #rail-here.is-studio .rh-tools-grid .rh-item {
-  display: block;
-  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 100%;
+  margin: 0;
+  border: 0;
+  padding-block: 0;
+  line-height: 1.25;
   overflow: hidden;
-  text-overflow: ellipsis;
   padding-inline: calc(var(--rail-pad) - var(--s-2)) var(--s-1);
 }
 html[data-nav="left"] #rail-here.is-studio .rh-tools-grid .rh-item:nth-child(even) {
@@ -1197,6 +1217,20 @@ html[data-nav="left"]:not([data-rail-folded="true"]) .desk-host > .read-foot > .
   display: none;
 }
 
+/* While the bar floats over the page, foot controls or slips it would slice fade out softly in place (0 px shift) and return with it. */
+html[data-nav="left"] .read-foot > .acts > :not(.ocr-foot),
+html[data-nav="left"] .read-foot > .acts > .ocr-foot > *,
+html[data-nav="left"] .read-foot > .middle > .read-place,
+html[data-nav="left"] .read-foot > .middle > .read-status,
+html[data-nav="left"] .page.graph .gfoot,
+html[data-nav="left"] .fd-foot > * {
+  transition: opacity 200ms var(--ease);
+}
+html[data-nav="left"] .rail-foot-cut {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
 /* Studio's first page (both table dashboard and legacy home): hide duplicate tools ONLY while docked;
    keep .tb-notes-anchor mounted so its folder chooser leaf (.tb-notes-leaf) can open from the bar's Notes control. */
 html[data-nav="left"]:not([data-rail-folded="true"]) .page.studio-table .tb-ways > :not(.tb-notes-anchor),
@@ -1362,6 +1396,8 @@ html[data-nav="left"] #win-drag {
   html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row { padding-block: calc(4 * var(--u)); }
   html[data-nav="left"] #rail-here.is-studio .rh-pinned { padding-block: var(--s-1); }
   html[data-nav="left"] #rail-here.is-studio .rh-pinned .rh-item { min-height: max(26px, calc(26 * var(--u))); line-height: max(26px, calc(26 * var(--u))); }
+  html[data-nav="left"] #rail-here.is-studio .rh-tools-grid { grid-auto-rows: minmax(max(26px, calc(26 * var(--u))), auto); }
+  html[data-nav="left"] #rail-here.is-studio .rh-tools-grid .rh-item { line-height: 1.25; }
   html[data-nav="left"] .rh-foot { padding: var(--s-1) var(--rail-pad); }
   html[data-nav="left"] #tools { padding-top: var(--s-2); }
 }
@@ -1400,5 +1436,11 @@ html.low-window[data-nav="left"] #tools { padding-top: var(--s-1); }
   html[data-nav="left"] #head,
   html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) #head,
   html[data-nav="left"][data-rail-peek="true"] #head,
-  html[data-nav="left"] #rail-edge::after { transition: none; }
+  html[data-nav="left"] #rail-edge::after,
+  html[data-nav="left"] .read-foot > .acts > :not(.ocr-foot),
+  html[data-nav="left"] .read-foot > .acts > .ocr-foot > *,
+  html[data-nav="left"] .read-foot > .middle > .read-place,
+  html[data-nav="left"] .read-foot > .middle > .read-status,
+  html[data-nav="left"] .page.graph .gfoot,
+  html[data-nav="left"] .fd-foot > * { transition: none; }
 }

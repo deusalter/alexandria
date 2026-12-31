@@ -144,7 +144,11 @@ function leave(main) {
   state.place = null;
   state.about = null;
   clearPlaceKeys();
-  for (const x of [...main.childNodes]) if (!x.matches?.('.dl-dock')) x.remove();
+  // Drawings give their memory back, but for those that are kept: they come back as they are.
+  for (const x of [...main.childNodes]) if (!x.matches?.('.dl-dock')) {
+    if (!x.matches?.('.reader-place') && x.querySelectorAll) for (const c of x.querySelectorAll('canvas')) if (!c.closest('.m-washes, [data-kept]')) { c.width = 0; c.height = 0; }
+    x.remove();
+  }
 }
 let backgroundStarted = false;
 function startBackground() {
@@ -406,7 +410,11 @@ function wireHead() {
     if (s.scrollTop === s._placed) { s._placed = null; return; }
     document.body.classList.toggle('quiet', s.scrollTop > 140 && !up);
   }, true);
-  document.addEventListener('mousemove', e => { if (!isLeft() && e.clientY < id('head').offsetHeight + 6) document.body.classList.remove('quiet'); });
+  document.addEventListener('mousemove', e => {
+    if (!isLeft() ? e.clientY < id('head').offsetHeight + 6 : (e.clientY <= 72 && e.clientX <= 180)) {
+      document.body.classList.remove('quiet');
+    }
+  });
   id('head').addEventListener('focusin', () => document.body.classList.remove('quiet'));
   addEventListener('resize', () => { fitScale(); fitHead(); });
   // A theme's faces may come after it is put on, and are wider or narrower than what stood in for them.

@@ -17,7 +17,7 @@ import {
   verseEms,
   smartenText,
 } from './markdown-ast.mjs';
-import { isPartHeading } from './draft-import.mjs';
+import { hasPartNumber } from './draft-import.mjs';
 import { cslRunsToInlines, prepareManuscriptCitations, runsInto } from './scholar-citations.mjs';
 import { printedLetters } from './pdf-letters.mjs';
 import { hyphenateIn } from './hyphenate.mjs';
@@ -3155,7 +3155,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
     } else if (partKey !== currentPartKey) {
       currentPartKey = partKey;
       const partNum = /^[1-9]\d*$/.test(partKey) ? toRoman(Number(partKey)) : partKey, given = partTitles.get(partKey) || `Part ${partNum.toUpperCase()}`;
-      const partName = smartTypography ? smartenText(given) : given, numbered = isPartHeading(given, { asHeading: true }); // "Part One: Out" says its number itself
+      const partName = smartTypography ? smartenText(given) : given, numbered = hasPartNumber(given); // "Part One: Out" says its number itself
       sections.push(
         `<section data-kind="part"><div class="part-opener">${numbered ? '' : `<p class="part-num">Part ${escapeXml(partNum)}</p>`}<h1${line(partName)}>${escapeXml(partName)}</h1></div></section>`
       );

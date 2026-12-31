@@ -65,6 +65,11 @@ try {
   await assert.rejects(searchArchive(dir, { kind: 'passage', q: 'the', signal: cancel.signal }), { name: 'AbortError' });
   cancel = null;
   await same({ q: 'the' });
+  // Advancing the index revision must invalidate the worker's cached search_docs metadata.
+  await fs.writeFile(path.join(notes, 'AfterRev.md'), 'Solstice harbour lantern');
+  await idx.sync({ force: true });
+  const afterRev = await same({ q: 'solstice harbour' });
+  assert.ok(afterRev.counts.memory > 0, 'worker meta cache refreshed after revision bump');
   console.log('failed: 0');
 } finally {
   Worker.prototype.postMessage = send;

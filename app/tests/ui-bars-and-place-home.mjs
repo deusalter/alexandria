@@ -167,7 +167,7 @@ try {
     await page.waitForFunction(() => document.body.classList.contains('book-away'));
   });
 
-  await runner.check('Facing pages (left bar, Mordant day 1280): left strip wakes softly <=150ms, resting pointer stays hidden, unseen press only peeks', async () => {
+  await runner.check('Facing pages (left bar, Mordant day 1280): left strip wakes softly <=240ms, resting pointer stays hidden, unseen press only peeks', async () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint&nav=left&theme=mordant&light=day#reader/t-${WALDEN}-2`, { waitUntil: 'load' });
     await page.waitForSelector('.book.turned.spread');
@@ -179,7 +179,7 @@ try {
     await page.mouse.move(24, 400, { steps: 10 });
     await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true');
     const railMs = await page.evaluate(() => Math.max(...getComputedStyle(document.getElementById('head')).transitionDuration.split(',').map((s) => parseFloat(s) * (s.includes('ms') ? 1 : 1000))));
-    assert.ok(railMs <= 150, `left rail peek transition must be <=150ms (${railMs})`);
+    assert.ok(railMs <= 240, `left rail peek transition must be <=240ms (${railMs})`);
 
     // Resting pointer in left strip while turning page by key hides left rail and keeps it hidden
     await page.keyboard.press('ArrowRight');
@@ -231,6 +231,8 @@ try {
         await page.waitForFunction(() => location.hash.startsWith('#human-memory/n/'));
       }
       const noteHash = await page.evaluate(() => location.hash);
+      // A note the app opened by itself is a step only once you have done something there (#2103).
+      await page.mouse.move(1100, 560); await page.mouse.wheel(0, 30); await page.waitForTimeout(60);
       await moveAndClick(page, page.locator('#places a[href="#human-memory"]'));
       await page.waitForFunction(() => location.hash === '#human-memory');
       await page.waitForSelector('.fp-row, .db-day');

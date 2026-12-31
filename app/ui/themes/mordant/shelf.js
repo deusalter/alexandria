@@ -1,6 +1,6 @@
 // Mordant's shelf: books bound in painted cloth, standing on an inked line, with a plant grown from what you did to each.
 // js/shelf-plan.js decides where a book stands; this draws it. grow.js is the pen, wash.js the colour.
-import { coverOf, h, onBoard, picture, scale, textZoom } from '../../js/theme-kit.js';
+import { coverOf, h, onBoard, picture, scale, state, textZoom } from '../../js/theme-kit.js';
 import { Grow as G } from './grow.js';
 import { Wash } from './wash.js';
 import { longest, plan, restOnRows, seenAt, spineTitle, standAgain, standAt, verticalWalker } from '../../js/shelf-plan.js';
@@ -335,12 +335,26 @@ function paint(canvas, what) {
     if (sheets.get(key) !== picture) picture.close();
   }, { wanted: needed, failed });
 }
+function clearSheets() {
+  for (const sheet of sheets.values()) sheet.close();
+  sheets.clear();
+  pixels = 0;
+}
+function releaseCanvas(cv) {
+  if (!cv) return;
+  cv._paint?.stop?.();
+  cv._paint = null;
+  cv.width = 0;
+  cv.height = 0;
+}
+
 /** The colour spreads in the drawing that already stands there: softly when it was long in coming, quickly when it was all but there. */
 function soak(canvas, wet) {
   const g = canvas.getContext('2d');
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(wet, 0, 0); canvas.removeAttribute('data-dry'); return; }
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(wet, 0, 0); wet.width = wet.height = 0; canvas.removeAttribute('data-dry'); return; }
   const dry = h('canvas', { width: canvas.width, height: canvas.height }), from = performance.now(), mine = canvas._paint, long = from - mine.from > 400 ? 700 : 240; canvas.dataset.dry = long > 400 ? 'wet' : 'damp'; dry.getContext('2d').drawImage(canvas, 0, 0);
-  const step = (now) => { if (canvas._paint !== mine || !canvas.isConnected) return; const t = Math.max(0, Math.min(1, (now - from) / long)); g.setTransform(1, 0, 0, 1, 0, 0); if (t < 1) g.drawImage(dry, 0, 0); g.globalAlpha = t * (2 - t); g.drawImage(wet, 0, 0); g.globalAlpha = 1; if (t < 1) requestAnimationFrame(step); else canvas.removeAttribute('data-dry'); }; requestAnimationFrame(step);
+  const done = () => { wet.width = wet.height = 0; dry.width = dry.height = 0; };
+  const step = (now) => { if (canvas._paint !== mine || !canvas.isConnected) { done(); return; } const t = Math.max(0, Math.min(1, (now - from) / long)); g.setTransform(1, 0, 0, 1, 0, 0); if (t < 1) g.drawImage(dry, 0, 0); g.globalAlpha = t * (2 - t); g.drawImage(wet, 0, 0); g.globalAlpha = 1; if (t < 1) requestAnimationFrame(step); else { done(); canvas.removeAttribute('data-dry'); } }; requestAnimationFrame(step);
 }
 
 // ---------- the shelf ----------
@@ -491,7 +505,7 @@ export function shelf(el, ctx) {
         paint(cv, { x: -side, y: -head, w: b.w + 2 * side, h: head + 4 * u, strokes: d.strokes, blobs: d.blobs, look, seed: G.hashStr(b.id) % 97 });
         cv.className = 'm-paint'; // beside its book, not inside it: what is moved by itself cannot be laid on the paper
         if (s) { for (const [now, was] of [[it, s.it], [cv, s.cv]]) { now.classList.add('turned'); now.style.transform = was.style.transform; was.replaceWith(now); } it.getBoundingClientRect(); } else stage.append(cv, it);
-        if (s) { s.cv._paint?.stop?.(); s.cv._paint = null; } s = { key, it, cv, side, head }; /* what was taken away gets no colour any more */
+        if (s) { releaseCanvas(s.cv); } s = { key, it, cv, side, head }; /* what was taken away gets no colour any more */
       }
       const at = floor - (b.id === now.selected ? LIFT * u : 0);
       const lean = p.paired && b.face && b.id === now.selected ? ' rotate(-2deg)' : '';
@@ -505,7 +519,7 @@ export function shelf(el, ctx) {
       s.cv.classList.toggle('dim', dim);
       keep.set(b.id, s);
     }
-    for (const [id, s] of shown) if (!keep.has(id)) { s.it.remove(); s.cv.remove(); s.cv._paint?.stop?.(); s.cv._paint = null; }
+    for (const [id, s] of shown) if (!keep.has(id)) { s.it.remove(); s.cv.remove(); releaseCanvas(s.cv); }
     shown = keep;
     const c = row.books.find((b) => b.id === now.selected);
     under.hidden = !c;
@@ -526,11 +540,11 @@ export function shelf(el, ctx) {
     const g = ground(null, W, row.i, u, true, edge).stroke; for (let i = 1; i < g.p.length; i += 3) g.p[i] += floor - 6.5 * u; strokes.push(g);
     const cv = h('canvas', { 'aria-hidden': 'true', style: { left: -edge + 'px', top: -HEAD * u + 'px' } });
     paint(cv, { x: 0, y: -HEAD * u, w: W, h: p.rowH + HEAD * u, strokes, blobs, look, seed: row.i * 3 });
-    if (row.cv) { row.cv._paint?.stop?.(); row.cv._paint = null; } row.cv = cv; row.el.replaceChildren(cv, ...items, ...names(row.plan, floor + 7 * u)); row.done = true;
+    if (row.cv) { releaseCanvas(row.cv); } row.cv = cv; row.el.replaceChildren(cv, ...items, ...names(row.plan, floor + 7 * u)); row.done = true;
   }
   function drawCase(was, s, bring) {
     if (watch) watch.disconnect();
-    stage.style.height = ''; for (const o of [...shown.values(), ...rows]) if (o.cv) { o.cv._paint?.stop?.(); o.cv._paint = null; } shown.clear();
+    stage.style.height = ''; for (const o of [...shown.values(), ...rows]) if (o.cv) { releaseCanvas(o.cv); } shown.clear();
     rowByEl = new WeakMap(); rowByBook = new Map();
     rows = p.rows.map((r, i) => {
       const row = { i, plan: r, done: false, el: h('div', { class: 'm-row', style: { height: p.rowH + 'px' } }) };
@@ -615,8 +629,10 @@ export function shelf(el, ctx) {
     clearTimeout(wait);
     if (watch) { watch.disconnect(); watch = null; }
     if (measure) { measure.disconnect(); measure = null; }
-    for (const o of [...shown.values(), ...rows]) if (o.cv) { o.cv._paint?.stop?.(); o.cv._paint = null; }
-    line._paint?.stop?.(); line._paint = null;
+    for (const o of [...shown.values(), ...rows]) if (o.cv) releaseCanvas(o.cv);
+    releaseCanvas(line);
+    for (const c of stage.querySelectorAll('canvas')) releaseCanvas(c);
+    if (state.route?.surface !== 'library') clearSheets();
     rows = [];
     rowByEl = new WeakMap();
     rowByBook.clear();
