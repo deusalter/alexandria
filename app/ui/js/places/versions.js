@@ -184,9 +184,8 @@ export function mount(main, route, ctx) {
     // Settled elsewhere there are no passages any more: what you go on with is what you wrote in last.
     const from = (one && existing?.[0]) || id + '\n' + fresh;
     // Stored words belong to this pair. On a later conflict of the same file, or when passages were taken, they are offered rather than put in.
-    const exact = !one && c ? lastWritten((k, x) => k === from && samePair(x, c)) : null;
     const pairLast = !one && c ? lastWritten((_, x) => samePair(x, c)) : null;
-    const loaded = typeof words === 'string' ? null : (exact || (!taken() ? pairLast : null));
+    const loaded = !one && c && typeof words !== 'string' ? lastWritten((k, x) => samePair(x, c) && (k === from || !taken())) : null;
     let offered = !one && typeof words !== 'string' && !loaded ? (pairLast || existing) : null;
     if (loaded && loaded[1].rev && loaded[1].rev !== rev()) toast('One of the two has changed since you wrote this.', 6000);
     box.value = typeof words === 'string' ? words : loaded?.[1].words ?? fresh;
