@@ -181,7 +181,12 @@ try {
             await page.reload({ waitUntil: 'load' });
           }
           await page.waitForSelector(wantTurned ? '.book.turned .blk' : '.book.scrolled .blk', { timeout: 15000 });
-          await page.waitForFunction(() => !/~\d/.test(document.querySelector('.read-foot .read-place')?.textContent || ''), null, { timeout: 6000 }).catch(() => {});
+          await page.waitForSelector('.read-foot .read-year, .read-foot .read-time', { timeout: 8000 }).catch(() => {});
+          await page.waitForFunction(
+            () => !document.querySelector('.read-foot .read-approx') && !/~\d/.test(document.querySelector('.read-foot .read-place')?.textContent || ''),
+            null,
+            { timeout: 12000 },
+          ).catch(() => {});
           // Keep foot visible (wake away state on facing pages so foot opacity is measurable)
           await page.evaluate(() => {
             document.querySelector('.reading-host')?.classList.remove('away');
@@ -365,6 +370,44 @@ try {
         await leaveFloat(page);
       }
     }
+  });
+
+  // 4. Disabled Back / Forward buttons in #rail-corner are visibly fainter than bar ink in all 11 themes, day and night
+  await runner.check('Disabled Back and Forward in left bar are visibly fainter than bar ink in all 11 themes, day and night', async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nohint&nopharos=1#library`, { waitUntil: 'load' });
+    await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
+    const ALL_11 = ['proof', 'mordant', 'legenda', 'glossa', 'habitus', 'tacet', 'engine', 'fairsheet', 'lucubration', 'selvedge', 'zwischenraum'];
+    const bad = await page.evaluate(async (themes) => {
+      const { wear } = await import('/ui/js/themes.js');
+      const alphaOf = (c) => {
+        const m = String(c).match(/rgba?\([^,]+,[^,]+,[^,]+(?:,\s*([\d.]+))?\)|\/\s*([\d.]+)\s*\)/);
+        if (!m) return 1;
+        return m[1] !== undefined ? parseFloat(m[1]) : m[2] !== undefined ? parseFloat(m[2]) : 1;
+      };
+      const problems = [];
+      for (const t of themes) {
+        for (const light of ['day', 'night']) {
+          wear(t, light);
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          const head = document.getElementById('head');
+          const b = document.getElementById('back');
+          const f = document.getElementById('forward');
+          if (!head || !b || !f) { problems.push(`${t}/${light}: missing controls`); continue; }
+          const headColor = getComputedStyle(head).color;
+          for (const btn of [b, f]) {
+            if (!btn.disabled) continue;
+            const col = getComputedStyle(btn).color;
+            const a = alphaOf(col);
+            if (col === headColor || a > 0.55) {
+              problems.push(`${t}/${light} #${btn.id}: color=${col} head=${headColor} alpha=${a}`);
+            }
+          }
+        }
+      }
+      return problems;
+    }, ALL_11);
+    assert.deepEqual(bad, [], `Disabled Back/Forward not visibly faint: ${JSON.stringify(bad)}`);
   });
 
   await ctx.close();
