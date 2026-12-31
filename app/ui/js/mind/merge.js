@@ -58,9 +58,38 @@ function diffHunks(a, b) {
 const TOKEN_RE = /[\p{L}\p{N}]+|[^\S\n]+|\n|./gu;
 const tokenize = s => (s ? s.match(TOKEN_RE) || [] : []);
 const safeGap = gap => /[\p{L}\p{N}]/u.test(gap) || gap.includes(']]') || gap.includes('[[') || gap.includes('](') || gap.includes(')') || gap.includes(']') || gap.includes('\n');
+const TASK_BOX_RE = /^([ \t]*(?:[-*+]|\d+[.)])[ \t]+\[)([ xX])(\][ \t].*)$/;
+const INLINE_LINK_RE = /!?\[\[[^\]\n]+\]\]|!?\[[^\]\n]*\]\([^)\n]+\)/g;
+
+/** True when `baseStr -> theirsStr` only toggled a task checkbox or rewrote link targets on the line (never freeform prose). */
+function isStructuralLineEdit(baseStr, theirsStr) {
+  const bTask = TASK_BOX_RE.exec(baseStr);
+  const tTask = TASK_BOX_RE.exec(theirsStr);
+  if (bTask && tTask && bTask[1] === tTask[1] && bTask[3] === tTask[3] && bTask[2] !== tTask[2]) {
+    return true;
+  }
+  const bLinks = baseStr.match(INLINE_LINK_RE);
+  const tLinks = theirsStr.match(INLINE_LINK_RE);
+  if (bLinks && tLinks && bLinks.length === tLinks.length) {
+    const bParts = baseStr.split(INLINE_LINK_RE);
+    const tParts = theirsStr.split(INLINE_LINK_RE);
+    if (sameItems(bParts, tParts)) return true;
+  }
+  return false;
+}
 
 /** Merges two edits to a single base line (allowing `mine` to have inserted newlines). Returns `{ text, segments }` or null on overlap. */
 function mergeLine(baseStr, theirsStr, mineStr, mBase, oBase) {
+  // If `mine` only appended new lines after `baseStr`, `theirs`'s edit to `baseStr` lives on a separate paragraph.
+  if (mineStr.startsWith(baseStr + '\n')) {
+    const tail = mineStr.slice(baseStr.length);
+    return {
+      text: theirsStr + tail,
+      segments: [{ m0: mBase + baseStr.length, m1: mBase + mineStr.length, o0: oBase + theirsStr.length, o1: oBase + theirsStr.length + tail.length }],
+    };
+  }
+  // Never mash two separate prose edits together inside the same line; only merge intra-line structural updates (links/checkboxes).
+  if (!isStructuralLineEdit(baseStr, theirsStr)) return null;
   const bTok = tokenize(baseStr), tTok = tokenize(theirsStr), mTok = tokenize(mineStr);
   const T = diffHunks(bTok, tTok), M = diffHunks(bTok, mTok);
   // Check strict separation and safe gap between any cross-side hunks, keeping identical hunks once.

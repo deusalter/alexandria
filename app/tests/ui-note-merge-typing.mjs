@@ -65,6 +65,15 @@ await runner.check('mergeText returns null when both sides really changed the sa
   assert.equal(mergeText('The quay was empty.\n', 'From elsewhere.\n', 'The quay was empty. lantern \n'), null);
   // Whole paragraph replaced elsewhere while typing at start (matches ui-notes)
   assert.equal(mergeText('Beans went in by the wall.\n', 'From another computer.\n', 'Broad Beans went in by the wall.\n'), null);
+  // Both edited prose in the same sentence/line -> conflict (never mash two prose edits together)
+  assert.equal(
+    mergeText(
+      'The very much second one, said the other.\n',
+      'The very much second one, said a third.\n',
+      'The very much later second one, said the other.\n',
+    ),
+    null,
+  );
   // Both edited the same heading phrase
   assert.equal(mergeText('# Winter Notes\n\nCold.', '# Spring Notes\n\nCold.', '# Winter Garden\n\nCold.'), null);
   // Both inserted different text at the exact same spot
