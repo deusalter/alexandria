@@ -603,6 +603,153 @@ await check('Ask Two names the book itself when the whole book is left out', asy
   assert.equal(calls, 0, 'Ask Two must not call any agent when whole book is left out');
 });
 
+// 9. Graph state.notes drops notes left out of a manuscript or book and notes of a wholly left-out manuscript.
+await check('Graph state notes omit left-out notes and notes belonging to a wholly left-out manuscript', async () => {
+  const { dir, workId, msId } = await setupArchive('graph-state-notes');
+  const genDir = path.join(dir, 'memory', 'notes', 'General');
+  await fs.mkdir(genDir, { recursive: true });
+  await fs.writeFile(path.join(genDir, 'HarbourLog.md'), 'General harbour log.\n', 'utf8');
+  await fs.writeFile(path.join(genDir, 'BeaconNote.md'), 'Note left out from the book.\n', 'utf8');
+
+  const srv = await startServer({ archiveDir: dir, port: 0, host: '127.0.0.1' });
+  servers.add(srv);
+  const base = `http://127.0.0.1:${srv.port}`;
+
+  await setBookLeftOut(dir, msId, { ref: 'note:Causeway/People/Tomas.md', kind: 'note', label: 'Tomas', leaveOut: true });
+  await setBookLeftOut(dir, workId, { ref: 'note:General/BeaconNote.md', kind: 'note', label: 'BeaconNote', leaveOut: true });
+
+  const prompts = [];
+  setAgentRunner(async ({ prompt }) => {
+    prompts.push(String(prompt || ''));
+    return JSON.stringify({ say: 'Arranged.', do: [{ verb: 'theme.switch', params: { theme: 'mordant', light: 'night' } }] });
+  });
+
+  const graphState = {
+    supportedVerbs: ['theme.switch', 'passages.gather'],
+    notes: [
+      { id: 'note:Causeway/People/Tomas.md', title: 'Tomas', land: 'Causeway' },
+      { id: 'note:Causeway/People/Maren.md', title: 'Maren', land: 'Causeway' },
+      { id: 'note:General/BeaconNote.md', title: 'BeaconNote', land: 'General' },
+      { id: 'note:General/HarbourLog.md', title: 'HarbourLog', land: 'General' },
+    ],
+  };
+
+  const r1 = await postJson(base, srv.token, '/api/arrange', {
+    agent: 'claude',
+    place: 'graph',
+    graph: 'atlas',
+    request: 'Please rearrange the graph.',
+    state: graphState,
+  });
+  assert.equal(r1.status, 200);
+  const p1 = prompts.at(-1);
+  assert.ok(!p1.includes('Tomas.md') && !p1.includes('"title":"Tomas"'), 'note left out of manuscript dropped from graph state.notes');
+  assert.ok(!p1.includes('BeaconNote.md') && !p1.includes('"title":"BeaconNote"'), 'note left out of book dropped from graph state.notes');
+  assert.ok(p1.includes('Maren.md'), 'open manuscript note stays in graph state.notes');
+  assert.ok(p1.includes('HarbourLog.md'), 'open general note stays in graph state.notes');
+
+  // Leaving out every chapter of the manuscript drops all of its folder's notes from state.notes too.
+  for (const ch of [`${msId}/01`, `${msId}/02`, `${msId}/03`]) {
+    await setBookLeftOut(dir, msId, { ref: ch, kind: 'chapter', label: ch, leaveOut: true });
+  }
+  const r2 = await postJson(base, srv.token, '/api/arrange', {
+    agent: 'claude',
+    place: 'graph',
+    graph: 'atlas',
+    request: 'Rearrange the graph.',
+    state: graphState,
+  });
+  assert.equal(r2.status, 200);
+  const p2 = prompts.at(-1);
+  assert.ok(!p2.includes('Maren.md') && !p2.includes('"title":"Maren"'), 'all notes of manuscript with every chapter left out dropped from state.notes');
+  assert.ok(p2.includes('HarbourLog.md'), 'unrelated open note remains in state.notes');
+});
+
+// 10. state.lastOpen omits a manuscript when every chapter is left out, and drops a single left-out chapterId.
+await check('State lastOpen omits a manuscript when all chapters are left out and strips a single left-out chapterId', async () => {
+  const { dir, msId } = await setupArchive('last-open-left-out');
+  const srv = await startServer({ archiveDir: dir, port: 0, host: '127.0.0.1' });
+  servers.add(srv);
+  const base = `http://127.0.0.1:${srv.port}`;
+
+  const prompts = [];
+  setAgentRunner(async ({ prompt }) => {
+    prompts.push(String(prompt || ''));
+    return JSON.stringify({ say: 'Arranged.', do: [{ verb: 'theme.switch', params: { theme: 'mordant', light: 'night' } }] });
+  });
+
+  // Single left-out chapterId is stripped while the manuscript itself stays.
+  await setBookLeftOut(dir, msId, { ref: `${msId}/02`, kind: 'chapter', label: 'The Weir', leaveOut: true });
+  await postJson(base, srv.token, '/api/arrange', {
+    agent: 'claude',
+    place: 'library',
+    request: 'Arrange my library.',
+    state: {
+      supportedVerbs: ['theme.switch', 'library.group'],
+      lastOpen: { manuscript: { id: msId, chapterId: `${msId}/02`, title: 'Causeway Draft' } },
+    },
+  });
+  const pSingle = prompts.at(-1);
+  assert.ok(!pSingle.includes(`${msId}/02`), 'single left-out chapterId stripped from state.lastOpen');
+  assert.ok(pSingle.includes('Causeway Draft'), 'manuscript stays in lastOpen when other chapters remain open');
+
+  // Leaving out every chapter counts as the whole manuscript and drops lastOpen.manuscript altogether.
+  await setBookLeftOut(dir, msId, { ref: `${msId}/01`, kind: 'chapter', label: 'The Pier', leaveOut: true });
+  await setBookLeftOut(dir, msId, { ref: `${msId}/03`, kind: 'chapter', label: 'The Crossing', leaveOut: true });
+  await postJson(base, srv.token, '/api/arrange', {
+    agent: 'claude',
+    place: 'library',
+    request: 'Arrange my library.',
+    state: {
+      supportedVerbs: ['theme.switch', 'library.group'],
+      lastOpen: { manuscript: { id: msId, chapterId: `${msId}/01`, title: 'Causeway Draft' } },
+    },
+  });
+  const pAll = prompts.at(-1);
+  assert.ok(!pAll.includes('Causeway Draft'), 'manuscript title dropped from lastOpen when every chapter is left out');
+  assert.ok(!pAll.includes(`${msId}/01`), 'chapterId dropped from lastOpen when every chapter is left out');
+});
+
+// 11. Reading horizon in a left-out chapter omits that chapter's title from Current place and Chapters read so far.
+await check('Book reading horizon in a left-out chapter never sends that chapter title from the Library', async () => {
+  const { dir, workId, ch2 } = await setupArchive('horizon-left-out-title');
+  const srv = await startServer({ archiveDir: dir, port: 0, host: '127.0.0.1' });
+  servers.add(srv);
+  const base = `http://127.0.0.1:${srv.port}`;
+
+  // Record Reader stopping point inside chapter 2, then leave chapter 2 out.
+  const putRes = await fetch(`${base}/api/state`, {
+    method: 'PUT',
+    headers: { 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key: `place.${workId}`, value: { textId: ch2, block: `${ch2}:0`, book: 0.5 }, seq: 5 }),
+  });
+  assert.ok(putRes.ok, 'saved reader stopping point');
+  await setBookLeftOut(dir, workId, { ref: ch2, kind: 'chapter', label: 'Chapter Two', leaveOut: true });
+
+  const prompts = [];
+  setConversationRunner(async ({ prompt }) => {
+    prompts.push(String(prompt || ''));
+    return 'Arranged.';
+  });
+
+  await runConversationTurn(dir, {
+    agent: 'claude',
+    model: 'sonnet',
+    place: 'library',
+    allowRearrange: true,
+    state: {
+      supportedVerbs: ['theme.switch', 'library.group', 'passages.gather'],
+      lastOpen: { book: { id: workId, textId: ch2, title: 'The Beacon Log' } },
+    },
+    prompt: 'Please gather my passages and rearrange the page.',
+    anchor: { ref: workId },
+  });
+  const p = prompts.at(-1);
+  assert.ok(p.includes('Chapter One'), 'open Chapter One remains in prompt');
+  assert.ok(!p.includes('Chapter Two'), 'left-out Chapter Two title omitted from Current place and Chapters read so far');
+  assert.ok(!p.includes(ch2), 'left-out Chapter Two id omitted from prompt');
+});
+
 try { await closeArchiveIndex(root); } catch {}
 try { closeAllNoteIndexes(); } catch {}
 await fs.rm(root, { recursive: true, force: true }).catch(() => {});

@@ -291,52 +291,23 @@ function createIndexApi(byRef, textBlocks, workAndManuscriptIds, chapterIds, tex
   };
 }
 
+function validWorkOrMsId(v) {
+  if (typeof v !== 'string') return null;
+  const m = /^(w-[a-z0-9._-]+|ms-[a-z0-9._-]+)/i.exec(v.trim());
+  return m ? m[1] : null;
+}
+
 /**
- * Build a compact, bounded summary of real archive refs (works, chapters, open text blocks,
- * annotations, and memories) wrapped as untrusted archival material so a live agent has real
- * ids and exact snippets when asked to emit passages.gather, thread.follow, page.fold,
- * library.group, or desk.set.
+ * Shared leave-out policy across every work and manuscript in an archive, used by both
+ * `buildArchivePromptContext` and `sanitizeArrangeStateForLeftOut` so one rule decides what
+ * stays out of arrangements (including "every chapter left out" as a whole work, and every
+ * linked note belonging to a left-out manuscript or explicitly left out of any work).
  */
-/** given: takes each line as `{ text, work }`, work being the book whose own words it has; without one it may be the person's. The app's headings are left out. */
-export async function buildArchivePromptContext(archiveDir, { place = 'reader', state = null, maxChars = 14500, given = null, knowsCtx = null, leftOutWorkId = null } = {}) {
-  const [archive, exclusions] = await Promise.all([
-    loadArchive(archiveDir).then(asGiven),
-    exclusionsForAgents(archiveDir),
-  ]);
-  const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
-  const isExcluded = (ref, meta) =>
-    exclusions.items.length > 0 && Boolean(matchExclusion(exclusions, ref, meta, archiveMap));
-  const openTextId = state?.openText?.id || null;
-  const openText = openTextId ? archive.texts.find((t) => t.id === openTextId) : null;
-
-  const validWorkOrMs = (v) => {
-    if (typeof v !== 'string') return null;
-    const m = /^(w-[a-z0-9._-]+|ms-[a-z0-9._-]+)/i.exec(v.trim());
-    return m ? m[1] : null;
-  };
-  let scopedWorkId = validWorkOrMs(leftOutWorkId)
-    || validWorkOrMs(knowsCtx?.workId)
-    || validWorkOrMs(knowsCtx?.manuscriptId)
-    || validWorkOrMs(state?.workId)
-    || validWorkOrMs(state?.manuscriptId)
-    || validWorkOrMs(state?.openText?.workId)
-    || validWorkOrMs(state?.openText?.manuscriptId)
-    || validWorkOrMs(openText?.workId)
-    || validWorkOrMs(openTextId);
-  if (!scopedWorkId && typeof openTextId === 'string' && openTextId.startsWith('note:')) {
-    scopedWorkId = validWorkOrMs(await novelOfNote(archiveDir, openTextId.slice(5).trim()).then((r) => r?.novel?.id || null).catch(() => null));
-  }
-  if (!scopedWorkId && typeof state?.openNote === 'string' && state.openNote.trim()) {
-    const rel = state.openNote.trim().replace(/^note:/, '');
-    scopedWorkId = validWorkOrMs(await novelOfNote(archiveDir, rel).then((r) => r?.novel?.id || null).catch(() => null));
-  }
-  if (!scopedWorkId && place === 'reader') scopedWorkId = validWorkOrMs(state?.lastOpen?.book?.id);
-  if (!scopedWorkId && place === 'studio') scopedWorkId = validWorkOrMs(state?.lastOpen?.manuscript?.id);
-
+async function createArrangeLeftOutChecker(archiveDir, archive, { scopedWorkId = null, knowsCtx = null, needNoteFolders = true } = {}) {
   const allWorkIds = [
     ...new Set([
-      ...(Array.isArray(archive.works) ? archive.works.map((w) => w.id) : []),
-      ...(Array.isArray(archive.manuscripts) ? archive.manuscripts.map((ms) => ms.id) : []),
+      ...(Array.isArray(archive?.works) ? archive.works.map((w) => w.id) : []),
+      ...(Array.isArray(archive?.manuscripts) ? archive.manuscripts.map((ms) => ms.id) : []),
       ...(scopedWorkId ? [scopedWorkId] : []),
     ].filter((id) => typeof id === 'string' && /^(?:w|ms)-[a-z0-9._-]+$/i.test(id))),
   ];
@@ -357,14 +328,14 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
 
   const workTextIds = new Map();
   const textToWork = new Map();
-  for (const t of archive.texts) {
+  for (const t of Array.isArray(archive?.texts) ? archive.texts : []) {
     if (!t?.workId || !t?.id) continue;
     textToWork.set(t.id, t.workId);
     if (!workTextIds.has(t.workId)) workTextIds.set(t.workId, []);
     workTextIds.get(t.workId).push(t.id);
   }
   const msChapterIds = new Map();
-  for (const ms of archive.manuscripts) {
+  for (const ms of Array.isArray(archive?.manuscripts) ? archive.manuscripts : []) {
     if (!ms?.id) continue;
     msChapterIds.set(ms.id, (ms.chapters || []).map((c) => c?.id).filter(Boolean));
   }
@@ -378,12 +349,11 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
   };
 
   const knowsWorkId = knowsCtx?.isBook ? knowsCtx.workId : null;
-  const knowsHorizon = knowsCtx?.isBook ? knowsCtx.horizon : null;
   const knowsLeftOut = new Set(Array.isArray(knowsCtx?.leftOutRefs) ? knowsCtx.leftOutRefs : []);
   const isLeftOut = (ref, kind = 'chapter', itemWorkId = null) => {
     const r = typeof ref === 'string' ? ref.trim() : '';
     const baseTextId = r.startsWith('t-') ? r.split(/[:#]/)[0] : '';
-    const wid = validWorkOrMs(itemWorkId) || validWorkOrMs(r) || (baseTextId ? textToWork.get(baseTextId) : null);
+    const wid = validWorkOrMsId(itemWorkId) || validWorkOrMsId(r) || (baseTextId ? textToWork.get(baseTextId) : null);
     if (knowsWorkId && (!wid || wid === knowsWorkId)) {
       if (r && knowsLeftOut.has(r)) return true;
       if (kind === 'note' && knowsLeftOut.has('kind:notes')) return true;
@@ -399,6 +369,89 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
     }
     return false;
   };
+
+  let novelFoldersList = null;
+  const msWithLeftOut = (Array.isArray(archive?.manuscripts) ? archive.manuscripts : []).filter((ms) => allowByWork.has(ms.id));
+  if (needNoteFolders && msWithLeftOut.length > 0) {
+    const allNotesForFolders = await everyNote(archiveDir).catch(() => []);
+    novelFoldersList = (await Promise.all(
+      msWithLeftOut.map((ms) => novelOf(archiveDir, ms.id, allNotesForFolders).catch(() => null))
+    )).filter(Boolean);
+  }
+
+  const isLinkedNoteLeftOut = (noteOrRef) => {
+    const rawRef = typeof noteOrRef === 'string'
+      ? noteOrRef.trim()
+      : String(noteOrRef?.ref || noteOrRef?.id || noteOrRef?.path || '').trim();
+    if (!rawRef) return false;
+    const ref = rawRef.startsWith('note:') ? rawRef : `note:${rawRef}`;
+    const rel = String((typeof noteOrRef === 'object' && noteOrRef?.path) || ref.slice(5)).trim().toLowerCase();
+    if (isLeftOut(ref, 'note')) return true;
+    if (novelFoldersList && rel) {
+      for (const nov of novelFoldersList) {
+        if (!(nov.folders || []).some((f) => rel.startsWith(String(f).toLowerCase() + '/'))) continue;
+        const allow = allowByWork.get(nov.id);
+        if (!allow) continue;
+        if (isWorkWholeLeftOut(nov.id) || !allow.mayGo(ref, 'note')) return true;
+      }
+    }
+    return false;
+  };
+
+  return {
+    allowByWork,
+    textToWork,
+    isWorkWholeLeftOut,
+    isLeftOut,
+    isLinkedNoteLeftOut,
+  };
+}
+
+/**
+ * Build a compact, bounded summary of real archive refs (works, chapters, open text blocks,
+ * annotations, and memories) wrapped as untrusted archival material so a live agent has real
+ * ids and exact snippets when asked to emit passages.gather, thread.follow, page.fold,
+ * library.group, or desk.set.
+ */
+/** given: takes each line as `{ text, work }`, work being the book whose own words it has; without one it may be the person's. The app's headings are left out. */
+export async function buildArchivePromptContext(archiveDir, { place = 'reader', state = null, maxChars = 14500, given = null, knowsCtx = null, leftOutWorkId = null } = {}) {
+  const [archive, exclusions] = await Promise.all([
+    loadArchive(archiveDir).then(asGiven),
+    exclusionsForAgents(archiveDir),
+  ]);
+  const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
+  const isExcluded = (ref, meta) =>
+    exclusions.items.length > 0 && Boolean(matchExclusion(exclusions, ref, meta, archiveMap));
+  const openTextId = state?.openText?.id || null;
+  const openText = openTextId ? archive.texts.find((t) => t.id === openTextId) : null;
+
+  let scopedWorkId = validWorkOrMsId(leftOutWorkId)
+    || validWorkOrMsId(knowsCtx?.workId)
+    || validWorkOrMsId(knowsCtx?.manuscriptId)
+    || validWorkOrMsId(state?.workId)
+    || validWorkOrMsId(state?.manuscriptId)
+    || validWorkOrMsId(state?.openText?.workId)
+    || validWorkOrMsId(state?.openText?.manuscriptId)
+    || validWorkOrMsId(openText?.workId)
+    || validWorkOrMsId(openTextId);
+  if (!scopedWorkId && typeof openTextId === 'string' && openTextId.startsWith('note:')) {
+    scopedWorkId = validWorkOrMsId(await novelOfNote(archiveDir, openTextId.slice(5).trim()).then((r) => r?.novel?.id || null).catch(() => null));
+  }
+  if (!scopedWorkId && typeof state?.openNote === 'string' && state.openNote.trim()) {
+    const rel = state.openNote.trim().replace(/^note:/, '');
+    scopedWorkId = validWorkOrMsId(await novelOfNote(archiveDir, rel).then((r) => r?.novel?.id || null).catch(() => null));
+  }
+  if (!scopedWorkId && place === 'reader') scopedWorkId = validWorkOrMsId(state?.lastOpen?.book?.id);
+  if (!scopedWorkId && place === 'studio') scopedWorkId = validWorkOrMsId(state?.lastOpen?.manuscript?.id);
+
+  const knowsWorkId = knowsCtx?.isBook ? knowsCtx.workId : null;
+  const knowsHorizon = knowsCtx?.isBook ? knowsCtx.horizon : null;
+  const checker = await createArrangeLeftOutChecker(archiveDir, archive, {
+    scopedWorkId,
+    knowsCtx,
+    needNoteFolders: place !== 'graph',
+  });
+  const { isWorkWholeLeftOut, isLeftOut, isLinkedNoteLeftOut } = checker;
   const knowsChapterIdx = new Map((Array.isArray(knowsCtx?.chapters) ? knowsCtx.chapters : []).map((c, i) => [c.id, i]));
   const knowsHorizonBlocks = Array.isArray(knowsCtx?.horizonChapter?.blocks) ? knowsCtx.horizonChapter.blocks : [];
   const knowsHorizonBlockIdx = new Map(knowsHorizonBlocks.map((b, i) => [b?.id, i]));
@@ -584,29 +637,6 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
   }
 
   const linkedList = await listAllowedLinkedNotes(archiveDir, exclusions, archiveMap, { limit: 40 });
-  const msWithLeftOut = archive.manuscripts.filter((ms) => allowByWork.has(ms.id));
-  let novelFoldersList = null;
-  if (msWithLeftOut.length > 0 && linkedList.notes.length > 0 && place !== 'graph') {
-    const allNotesForFolders = await everyNote(archiveDir).catch(() => []);
-    novelFoldersList = (await Promise.all(
-      msWithLeftOut.map((ms) => novelOf(archiveDir, ms.id, allNotesForFolders).catch(() => null))
-    )).filter(Boolean);
-  }
-  const isLinkedNoteLeftOut = (n) => {
-    const ref = n?.ref || '';
-    if (!ref) return false;
-    if (isLeftOut(ref, 'note')) return true;
-    if (novelFoldersList) {
-      const rel = String(n.path || ref.replace(/^note:/, '')).trim().toLowerCase();
-      for (const nov of novelFoldersList) {
-        if (!(nov.folders || []).some((f) => rel.startsWith(String(f).toLowerCase() + '/'))) continue;
-        const allow = allowByWork.get(nov.id);
-        if (!allow) continue;
-        if (isWorkWholeLeftOut(nov.id) || !allow.mayGo(ref, 'note')) return true;
-      }
-    }
-    return false;
-  };
   const visibleLinked = linkedList.notes.filter((n) => !isLinkedNoteLeftOut(n));
   if (visibleLinked.length > 0 && place !== 'graph') {
     const orderedLinked = [...visibleLinked].sort((a, b) => compareNoteOrder(a.path || a.ref, b.path || b.ref));
@@ -629,102 +659,84 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
 }
 
 /**
- * Strip left-out openText, openNote, lastOpen, workId, and manuscriptId references from an
+ * Strip left-out notes, openText, openNote, lastOpen (including chapterId/textId and
+ * whole-work/all-chapters leave-outs), workId, and manuscriptId references from an
  * arrangement state snapshot before it is serialized into a prompt.
  */
 export async function sanitizeArrangeStateForLeftOut(archiveDir, state) {
   if (!state || typeof state !== 'object') return state;
-  const validId = (v) => {
-    if (typeof v !== 'string') return null;
-    const m = /^(w-[a-z0-9._-]+|ms-[a-z0-9._-]+)/i.exec(v.trim());
-    return m ? m[1] : null;
-  };
-  const openTextId = typeof state.openText?.id === 'string' ? state.openText.id.trim() : '';
-  const openNoteRaw = typeof state.openNote === 'string' ? state.openNote.trim() : '';
-  const openNoteRel = openNoteRaw.replace(/^note:/, '') || (openTextId.startsWith('note:') ? openTextId.slice(5).trim() : '');
+  const archive = await loadArchive(archiveDir, { includeBlocks: false }).catch(() => null);
+  if (!archive) return state;
 
-  const candidateWorkIds = new Set(
-    [
-      validId(state.workId),
-      validId(state.manuscriptId),
-      validId(state.openText?.workId),
-      validId(state.openText?.manuscriptId),
-      validId(openTextId),
-      validId(state.lastOpen?.book?.workId),
-      validId(state.lastOpen?.book?.id),
-      validId(state.lastOpen?.manuscript?.id),
-    ].filter(Boolean)
+  const hasNoteFields = Boolean(
+    (Array.isArray(state.notes) && state.notes.length > 0) ||
+    (typeof state.openNote === 'string' && state.openNote.trim()) ||
+    (typeof state.openText?.id === 'string' && state.openText.id.trim().startsWith('note:'))
   );
+  const checker = await createArrangeLeftOutChecker(archiveDir, archive, { needNoteFolders: hasNoteFields });
+  if (checker.allowByWork.size === 0) return state;
 
-  let textWorkMap = null;
-  if (openTextId.startsWith('t-') && !validId(state.openText?.workId)) {
-    const archive = await loadArchive(archiveDir, { includeBlocks: false }).catch(() => null);
-    if (archive?.texts) {
-      textWorkMap = new Map(archive.texts.filter((t) => t?.id && t?.workId).map((t) => [t.id, t.workId]));
-      const tw = textWorkMap.get(openTextId.split(/[:#]/)[0]);
-      if (tw) candidateWorkIds.add(tw);
-    }
-  }
-  let noteOwnerId = null;
-  if (openNoteRel) {
-    noteOwnerId = validId(await novelOfNote(archiveDir, openNoteRel).then((r) => r?.novel?.id || null).catch(() => null));
-    if (noteOwnerId) candidateWorkIds.add(noteOwnerId);
-  }
-  if (candidateWorkIds.size === 0) return state;
-
-  const allowByWork = new Map();
-  await Promise.all(
-    [...candidateWorkIds].map(async (id) => {
-      const a = await bookAllowance(archiveDir, id).catch(() => null);
-      if (a && a.leftOutList.length > 0) allowByWork.set(id, a);
-    })
-  );
-  if (allowByWork.size === 0) return state;
-
+  const { textToWork, isWorkWholeLeftOut, isLeftOut, isLinkedNoteLeftOut } = checker;
   const clean = { ...state };
+
+  if (Array.isArray(clean.notes)) {
+    const kept = clean.notes.filter((n) => !isLinkedNoteLeftOut(n));
+    if (kept.length > 0) clean.notes = kept;
+    else delete clean.notes;
+  }
+
   if (clean.openText && typeof clean.openText === 'object') {
     const ot = clean.openText;
     const otId = typeof ot.id === 'string' ? ot.id.trim() : '';
-    const otWork = validId(ot.workId) || validId(ot.manuscriptId) || validId(otId) || (otId.startsWith('t-') ? textWorkMap?.get(otId.split(/[:#]/)[0]) : null) || (otId.startsWith('note:') ? noteOwnerId : null);
-    const allow = otWork ? allowByWork.get(otWork) : null;
-    if (allow) {
-      const isNote = otId.startsWith('note:');
-      const drop = allow.refs.has(otWork) || (otId && !allow.mayGo(otId, isNote ? 'note' : 'chapter'));
-      if (drop) delete clean.openText;
+    if (otId.startsWith('note:')) {
+      if (isLinkedNoteLeftOut(otId)) delete clean.openText;
+    } else {
+      const otWork = validWorkOrMsId(ot.workId) || validWorkOrMsId(ot.manuscriptId) || validWorkOrMsId(otId) || (otId.startsWith('t-') ? textToWork.get(otId.split(/[:#]/)[0]) : null);
+      if ((otWork && isWorkWholeLeftOut(otWork)) || (otId && isLeftOut(otId, 'chapter', otWork))) {
+        delete clean.openText;
+      }
     }
   }
-  if (typeof clean.openNote === 'string' && clean.openNote.trim() && noteOwnerId) {
-    const allow = allowByWork.get(noteOwnerId);
-    const noteRef = `note:${clean.openNote.trim().replace(/^note:/, '')}`;
-    if (allow && (allow.refs.has(noteOwnerId) || !allow.mayGo(noteRef, 'note'))) {
+
+  if (typeof clean.openNote === 'string' && clean.openNote.trim()) {
+    if (isLinkedNoteLeftOut(clean.openNote.trim())) {
       delete clean.openNote;
     }
   }
-  if (clean.workId && allowByWork.get(clean.workId)?.refs.has(clean.workId)) {
+
+  if (clean.workId && isWorkWholeLeftOut(clean.workId)) {
     delete clean.workId;
   }
-  if (clean.manuscriptId && allowByWork.get(clean.manuscriptId)?.refs.has(clean.manuscriptId)) {
+  if (clean.manuscriptId && isWorkWholeLeftOut(clean.manuscriptId)) {
     delete clean.manuscriptId;
   }
+
   if (clean.lastOpen && typeof clean.lastOpen === 'object') {
     const lo = { ...clean.lastOpen };
-    if (lo.book) {
-      const bid = validId(lo.book.workId) || validId(lo.book.id);
-      const allow = bid ? allowByWork.get(bid) : null;
-      if (allow && (allow.refs.has(bid) || (lo.book.textId && !allow.mayGo(lo.book.textId, 'chapter')))) {
+    if (lo.book && typeof lo.book === 'object') {
+      const bid = validWorkOrMsId(lo.book.workId) || validWorkOrMsId(lo.book.id) || (typeof lo.book.textId === 'string' ? textToWork.get(lo.book.textId.split(/[:#]/)[0]) : null);
+      if (bid && isWorkWholeLeftOut(bid)) {
         delete lo.book;
+      } else if (lo.book.textId && isLeftOut(lo.book.textId, 'chapter', bid)) {
+        lo.book = { ...lo.book };
+        delete lo.book.textId;
+        delete lo.book.chapterTitle;
       }
     }
-    if (lo.manuscript) {
-      const mid = validId(lo.manuscript.id);
-      const allow = mid ? allowByWork.get(mid) : null;
-      if (allow && allow.refs.has(mid)) {
+    if (lo.manuscript && typeof lo.manuscript === 'object') {
+      const mid = validWorkOrMsId(lo.manuscript.id) || validWorkOrMsId(lo.manuscript.chapterId);
+      if (mid && isWorkWholeLeftOut(mid)) {
         delete lo.manuscript;
+      } else if (lo.manuscript.chapterId && isLeftOut(lo.manuscript.chapterId, 'chapter', mid)) {
+        lo.manuscript = { ...lo.manuscript };
+        delete lo.manuscript.chapterId;
+        delete lo.manuscript.chapterTitle;
       }
     }
     if (Object.keys(lo).length > 0) clean.lastOpen = lo;
     else delete clean.lastOpen;
   }
+
   return clean;
 }
 
