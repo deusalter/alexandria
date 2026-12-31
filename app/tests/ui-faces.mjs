@@ -30,7 +30,7 @@ await Promise.all([
       return { got, small, yours, kept: one === two, wrong: ['AI في الأدب', 'NASA と月', 'A Tale', '1984', ''].filter((n) => capitals(n)['data-capitals'] !== null) };
     });
     equal(got.filter((x) => x.words !== x.name), [], 'the letters themselves are as they were'); equal(got.filter((x) => x.black && !x.name.startsWith('Inferno')).map((x) => [x.theme, x.at, x.name].join(' ')), [], 'capitals in black letter');
-    equal(got.filter((x) => x.black).map((x) => x.theme + ' ' + x.at), ['.text-title', '.blk-h', '.lib-title', '.wait-name', '.gc-head h2', '.gc-name'].map((at) => 'selvedge ' + at), 'where black letter stands');
+    equal(got.filter((x) => x.black).map((x) => x.theme + ' ' + x.at), ['.text-title', '.blk-h', '.wait-name', '.gc-head h2', '.gc-name'].map((at) => 'selvedge ' + at), 'where black letter stands');
     ok(kept, 'what an agent names keeps the face of the agent'); equal(small, [], 'small names in black letter'); equal(yours, [], 'what you wrote, not in your hand'); equal(wrong, [], 'taken for capitals');
   }),
   () => check('the language of a paragraph is that of most of its letters, and the one it is said to be in stands when they agree', () => {
