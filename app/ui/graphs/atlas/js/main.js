@@ -441,7 +441,23 @@ async function begin() {
   const landsFor = () => lands.map(l => { const [nw, nh] = names.ofLand(l); return { x: l.x, y: l.y, hx: l.hx, hy: l.hy, ox: l.ox, oy: l.oy, r: l.r, ownR: l.ownR, parent: l.parent, gap: l.parent < 0 ? 60 : 12, ny: l.ny, nw: nw / 2 + 4, nh: nh / 2 + 3 }; });
   const start = alpha => worker.postMessage({ op: 'start', places: at.slice(0, 2 * N), size: size, weight, land: landOf, lands: landsFor(), links: Float32Array.from(links), alpha });
   worker.onmessage = ({ data }) => {
-    if (data.op === 'still') { moving = false; if (follows && chosen < 0 && !drag) goTo(whole_()), (slow = 1); keepPlaces(); sched.nudge(); return; }
+    if (data.op === 'still') {
+      moving = false;
+      if (followLand >= 0 && chosen < 0 && !drag) {
+        const target = followLand;
+        followLand = -1;
+        const f = room();
+        const v = holdingLands([target], { x: f.x + 24, y: f.y + 24, w: f.w - 48, h: f.h - 48 }, 6, 1.04);
+        enteredLand = target;
+        enteredZoom = v[2];
+        goTo(v);
+      } else if (follows && chosen < 0 && !drag) {
+        goTo(whole_()), (slow = 1);
+      }
+      keepPlaces();
+      sched.nudge();
+      return;
+    }
     moving = true;
     if (goal) worker.postMessage({ op: 'back', places: goal }, [goal.buffer]);
     goal = data.places;
@@ -502,17 +518,25 @@ async function begin() {
       }
       for (const c of l.kids) boundsOf(c, acc);
     };
+    const wholeZoom = Math.max(0.05, whole_()[2] || cam.k || 0.5);
+    const laid = names.lay(from, wholeZoom, N);
     const summary = [];
     for (let k = 0; k < lands.length; k++) {
       const l = lands[k];
-      if (l.parent >= 0 || !l.name) continue;
+      if (l.depth > 1 || (l.depth > 0 && !l.name)) continue;
       const acc = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
       boundsOf(k, acc);
       const lx = from[2 * (N + k)], ly = from[2 * (N + k) + 1];
       if (acc.minX > acc.maxX) { acc.minX = lx - l.r; acc.maxX = lx + l.r; acc.minY = ly - l.r; acc.maxY = ly + l.r; }
+      const s = laid[k];
+      const wide = s && s.px > 0 && s.w > 0 ? Math.round(((s.w * wholeZoom) / s.px) * 100) / 100 : null;
       summary.push({
-        id: l.id, name: l.name, x: r(lx), y: r(ly), r: r(l.r), inner: r(l.inner), em: r(l.em),
+        id: l.id, name: l.name, depth: l.depth, parentId: l.parent >= 0 ? lands[l.parent]?.id || null : null,
+        settled: true,
+        x: r(lx), y: r(ly), r: r(l.r), inner: r(l.inner), em: r(l.em),
         minX: r(acc.minX), maxX: r(acc.maxX), minY: r(acc.minY), maxY: r(acc.maxY), count: l.all,
+        ...(wide ? { wide } : {}),
+        ...(s?.side ? { side: s.side } : {}),
       });
     }
     if (summary.length) window.parent.postMessage({ type: 'atlas.layout', lands: summary }, location.origin);
@@ -1004,7 +1028,7 @@ async function begin() {
     e.preventDefault();
     pinchBy(e);
   }, { passive: false });
-  const mine = () => { follows = false; slow = 0; };
+  const mine = () => { follows = false; followLand = -1; slow = 0; };
   let wheeledOut = false;
   function zoomAt(times, x, y, direct = false) {
     mine();
@@ -1023,14 +1047,15 @@ async function begin() {
     }
     sched.wake();
   }
-  let enteredLand = -1, enteredZoom = 0;
-  function goLand(k) {
+  let enteredLand = -1, enteredZoom = 0, followLand = -1;
+  function goLand(k, { follow = false } = {}) {
     const f = room();
     mine();
     app?.went();
     const v = holdingLands([k], { x: f.x + 24, y: f.y + 24, w: f.w - 48, h: f.h - 48 }, 6, 1.04);
     enteredLand = k;
     enteredZoom = v[2];
+    followLand = follow && (moving || goal != null) ? k : -1;
     goTo(v);
   }
 
@@ -1152,7 +1177,12 @@ async function begin() {
       if (far < 0.02 && !moving) { at.set(goal); goal = null; } else if (!moving) sched.nudge();
     }
     stepColourEase(dt);
-    if (slow && follows && moving && !drag && chosen < 0) goTo(whole_());
+    if (followLand >= 0 && (moving || goal != null) && !drag && chosen < 0) {
+      const f = room();
+      const v = holdingLands([followLand], { x: f.x + 24, y: f.y + 24, w: f.w - 48, h: f.h - 48 }, 6, 1.04);
+      enteredZoom = v[2];
+      goTo(v);
+    } else if (slow && follows && moving && !drag && chosen < 0) goTo(whole_());
     if (travels) {
       const f = still.matches ? 1 : 1 - Math.exp(-dt / (slow ? 0.45 : 0.085)), k0 = cam.k;
       cam.k = k0 * (to.k / k0) ** f;
@@ -1276,7 +1306,7 @@ async function begin() {
   }
   sched.loop(renderFrame);
   jump(whole_());
-  publishLayout(at);
+  if (stays >= 0.5) publishLayout(at);
   start(stays > 0.98 ? 0 : stays ? 0.18 : still.matches ? 0.4 : 0.9);
 
   // ---------- the app around it ----------
@@ -1752,6 +1782,7 @@ async function begin() {
       chosen = mapNodeId(oldChosenId);
       hover = mapNodeId(oldHoverId);
       hoverLand = oldHoverLandId && newLandById.has(oldHoverLandId) ? newLandById.get(oldHoverLandId) : -1;
+      followLand = -1;
       if (chosenLink >= edges.length) chosenLink = -1;
       if (oldLitIds) {
         const nextSet = new Set();
@@ -1881,7 +1912,7 @@ async function begin() {
             const box = names.boxes.find(b => b[0] === k);
             openLandMenuAt(k, box ? (box[1] + box[3]) / 2 : X(N + k), box ? box[4] + 4 : Y(N + k), canvas);
           } else {
-            goLand(k);
+            goLand(k, { follow: true });
           }
         }
       }
