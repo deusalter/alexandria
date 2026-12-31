@@ -1,5 +1,6 @@
 /* Studio: a manuscript open where you left it, saved as you write. The writing itself is ui/studio; this gives it the
    archive, what agents said about it, and an address. */
+import { chapterId } from '../address.js';
 import { A, AGENTS, agentName, api, openChapter, refresh } from '../archive.js';
 import { agentsHere, answerHere, askOpen, closeAsk, openAsk } from '../ask.js';
 import { emit, on } from '../bus.js';
@@ -84,7 +85,7 @@ function put({ id, st, title }) {
   x.title = title;
   x.chapters = editorMod.sections(st).filter(s => s.kind === 'chapter').map(s => {
     const old = byN.get(s.n) || {}, body = editorMod.bodyOf(st, s);
-    return { ...old, id: `${id}/${nn(s.n)}`, manuscriptId: id, n: s.n, title: s.title || '', rawText: body, text: body ? body.split(/\n\n+/).filter(Boolean) : [] };
+    return { ...old, id: chapterId(id, s.n), manuscriptId: id, n: s.n, title: s.title || '', rawText: body, text: body ? body.split(/\n\n+/).filter(Boolean) : [] };
   });
   emit('manuscripts:changed', { id });
 }
