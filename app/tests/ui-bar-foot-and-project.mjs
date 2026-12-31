@@ -181,12 +181,25 @@ try {
             await page.reload({ waitUntil: 'load' });
           }
           await page.waitForSelector(wantTurned ? '.book.turned .blk' : '.book.scrolled .blk', { timeout: 15000 });
-          await page.waitForSelector('.read-foot .read-year, .read-foot .read-time', { timeout: 8000 }).catch(() => {});
+          await page.waitForSelector('.read-foot .read-door', { timeout: 6000 }).catch(() => {});
           await page.waitForFunction(
             () => !document.querySelector('.read-foot .read-approx') && !/~\d/.test(document.querySelector('.read-foot .read-place')?.textContent || ''),
             null,
             { timeout: 12000 },
           ).catch(() => {});
+          // Wait until .read-place finishes any async reading-time/page-count hydration so before/during/after compare settled layout
+          let prevPlaceSig = '';
+          for (let tries = 0; tries < 10; tries++) {
+            const sig = await page.evaluate(() => {
+              const p = document.querySelector('.read-foot .read-place');
+              if (!p) return '';
+              const r = p.getBoundingClientRect();
+              return `${p.textContent.trim()}|${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)},${Math.round(r.height)}`;
+            });
+            if (sig && sig === prevPlaceSig) break;
+            prevPlaceSig = sig;
+            await page.waitForTimeout(180);
+          }
           // Keep foot visible (wake away state on facing pages so foot opacity is measurable)
           await page.evaluate(() => {
             document.querySelector('.reading-host')?.classList.remove('away');
