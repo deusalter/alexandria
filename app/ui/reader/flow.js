@@ -244,6 +244,13 @@ export function makeFlow(scroller, o) {
     const all = [...P.blocks.values()].map((x) => x.el).filter((el) => el.matches('p.blk, .blk-quote')), split = new Set((P.kept || []).map((k) => k.el)); lines.free(split); divide(P);
     const setting = type.edge === 'ragged' || rtl(P) ? '' : geo.letters + geo.measure, other = P.setting !== setting, todo = all.filter((el) => (el._late = other || el._late || el._held === undefined || split.has(el)) && !folded(el));
     if (!setting) { P.setting = ''; lines.free(all); for (const el of todo) el._late = false; return false; }
+    if (defer && P._chunked && lines.steps) {
+      lines.free(todo);
+      for (const el of todo) el._late = true;
+      P._chunkHeadOnly = true;
+      P.setting = null;
+      return true;
+    }
     if (headOnly && P._chunked && lines.steps && todo.length > CHUNK_HEAD_COMPOSE) {
       const headTodo = todo.slice(0, CHUNK_HEAD_COMPOSE);
       const restTodo = todo.slice(CHUNK_HEAD_COMPOSE);
@@ -451,11 +458,15 @@ export function makeFlow(scroller, o) {
       for (let i = 0; i < N; i++) idx.set(blocks[i].id, i);
       P._blockIndex = idx;
     }
+    // Partition deterministically from block 0 so the same book, typography, and window always yield the exact same page count.
     const chunks = [];
     for (let s = 0; s < N;) {
       const step = s === 0 ? CHUNK_FIRST : CHUNK_STEP;
       const e = Math.min(N, s + step);
-      chunks.push({ start: s, end: e, pages: estimateSlicePages(blocks, s, e, geo, s === 0), exact: false, aligned: e >= N });
+      const est = estimateSlicePages(blocks, s, e, geo, s === 0);
+      let chars = 0;
+      for (let i = s; i < e; i++) chars += wordsOf(blocks[i]).length;
+      chunks.push({ start: s, end: e, chars: Math.max(1, chars), pages: est, shownPages: est, measuredPages: null, exact: false });
       s = e;
     }
     P._chunked = true;
@@ -467,6 +478,8 @@ export function makeFlow(scroller, o) {
     P._chunkSheets = geo.spread ? Math.ceil(P._chunkPages / 2) : P._chunkPages;
     P._chunkTail = 0;
     P._chunkWordPages = 0;
+    P._chunkHeldTotal = null;
+    P._chunkCountReported = false;
     P._chunksComplete = false;
   }
   const chunkIndexForBlock = (P, blockId) => {
@@ -480,28 +493,57 @@ export function makeFlow(scroller, o) {
     if (!P?._chunked) return 0;
     let sum = 0;
     for (let i = 0; i < P._chunks.length; i++) {
-      sum += P._chunks[i].pages;
+      sum += P._chunksComplete ? P._chunks[i].pages : (P._chunks[i].shownPages ?? P._chunks[i].pages);
       if (sum >= localPage) return i;
     }
     return P._chunks.length - 1;
   };
   function recomputeChunkTotals(P) {
     if (!P?._chunked) return;
-    let pageStart = 0, totalPages = 0, allExact = true;
+    let allExact = true;
+    for (let i = 0; i < P._chunks.length; i++) {
+      if (!P._chunks[i].exact) { allExact = false; break; }
+    }
+    const isLast = P._chunkIdx === P._chunks.length - 1;
+    const tailSheets = isLast && P._chunkTail ? P._chunkTail : 0;
+    if (allExact) {
+      let pageStart = 0, totalWordPages = 0;
+      for (let i = 0; i < P._chunks.length; i++) {
+        const c = P._chunks[i];
+        c.pages = c.shownPages = c.measuredPages;
+        if (i < P._chunkIdx) pageStart += c.pages;
+        totalWordPages += c.pages;
+      }
+      P._chunkPageStart = pageStart;
+      P._chunkSheetStart = geo.spread ? Math.floor(pageStart / 2) : pageStart;
+      P._chunkHeldTotal = null;
+      P.wordPages = Math.max(1, totalWordPages);
+      P.pages = P.wordPages;
+      const wordSheets = geo.spread ? Math.ceil(P.wordPages / 2) : P.wordPages;
+      P.sheets = wordSheets + tailSheets;
+      P.tail = tailSheets;
+      P._chunksComplete = true;
+      return;
+    }
+    // Hold the initial estimate steady while background chunks measure (matching #1914); commit once when all chunks finish.
+    let pageStart = 0, sumShown = 0;
     for (let i = 0; i < P._chunks.length; i++) {
       const c = P._chunks[i];
-      if (i < P._chunkIdx) pageStart += c.pages;
-      totalPages += c.pages;
-      if (!c.exact) allExact = false;
+      const sp = c.shownPages ?? c.pages;
+      if (i < P._chunkIdx) pageStart += sp;
+      sumShown += sp;
     }
+    if (P._chunkHeldTotal == null) P._chunkHeldTotal = Math.max(1, sumShown);
+    const activeEnd = pageStart + Math.max(1, P._chunkPages || 1);
+    const displayed = Math.max(P._chunkHeldTotal, activeEnd);
     P._chunkPageStart = pageStart;
     P._chunkSheetStart = geo.spread ? Math.floor(pageStart / 2) : pageStart;
-    P.pages = Math.max(1, totalPages);
-    P.sheets = geo.spread ? Math.ceil(P.pages / 2) : P.pages;
-    const isLast = P._chunkIdx === P._chunks.length - 1;
-    P.tail = isLast && P._chunkTail ? P._chunkTail : 0;
-    P.wordPages = isLast && P._chunkTail > 0 && P._chunkWordPages ? pageStart + P._chunkWordPages : P.pages;
-    P._chunksComplete = allExact;
+    P.wordPages = displayed;
+    P.pages = displayed;
+    const wordSheets = geo.spread ? Math.ceil(displayed / 2) : displayed;
+    P.sheets = wordSheets + tailSheets;
+    P.tail = tailSheets;
+    P._chunksComplete = false;
   }
   function populateRange(P, start, end, { rebuildItems = false } = {}) {
     const chapter = P.chapter, inf = info.get(chapter.id) || {}, head = P.col.querySelector(':scope > .text-head');
@@ -561,47 +603,6 @@ export function makeFlow(scroller, o) {
     if (rebuildItems) o.items?.(P);
     else tie(P);
   }
-  function alignChunkEnd(P, n) {
-    const ci = P._chunkIdx, chunk = P._chunks[ci];
-    if (!chunk || chunk.aligned || chunk.end >= P.chapter.blocks.length) return false;
-    const targetPages = geo.spread ? (n >= 4 ? (n % 2 === 0 ? n - 2 : n - 1) : (n >= 2 ? 2 : n)) : Math.max(1, n - 1);
-    const one = geo.measure + geo.fold, cRect = P.col.getBoundingClientRect(), scroll = P.col.scrollLeft;
-    const colOfR = (r) => Math.floor(((rtl(P) ? cRect.right - r.right - scroll : r.left - cRect.left + scroll) + 2) / one);
-    const entries = [...P.blocks.entries()];
-    let keepLast = -1;
-    for (let i = entries.length - 1; i >= 0; i--) {
-      const rects = entries[i][1].el.getClientRects();
-      if (!rects.length) continue;
-      if (colOfR(rects[rects.length - 1]) < targetPages) { keepLast = i; break; }
-    }
-    chunk.aligned = true;
-    if (keepLast < 12 || keepLast >= entries.length - 1) return false;
-    const lastKeptId = entries[keepLast][0];
-    const newEnd = (P._blockIndex.get(lastKeptId) ?? (chunk.start + keepLast)) + 1;
-    if (newEnd <= chunk.start + 10 || newEnd >= chunk.end) return false;
-    for (let i = keepLast + 1; i < entries.length; i++) {
-      const [id, rec] = entries[i];
-      rec.el.remove();
-      P.blocks.delete(id);
-    }
-    for (let k = P.items.right.length - 1; k >= 0; k--) {
-      const it = P.items.right[k];
-      if (it.kind === 'book' && !(it.anchor?.isConnected)) { it.el.remove(); P.items.right.splice(k, 1); P.notes.delete(it.id); }
-    }
-    chunk.end = newEnd;
-    const next = P._chunks[ci + 1];
-    if (next) {
-      next.start = newEnd;
-      if (next.end < next.start + 24 && ci + 2 < P._chunks.length) {
-        next.end = P._chunks[ci + 2].end;
-        P._chunks.splice(ci + 2, 1);
-      }
-      next.exact = false;
-      next.aligned = next.end >= P.chapter.blocks.length;
-      next.pages = estimateSlicePages(P.chapter.blocks, next.start, next.end, geo, false);
-    }
-    return true;
-  }
   function loadChunk(P, ci, { atEnd = false, quiet = false } = {}) {
     if (!P?._chunked || ci < 0 || ci >= P._chunks.length) return;
     stopSteps(P);
@@ -609,8 +610,9 @@ export function makeFlow(scroller, o) {
     P._chunkIdx = ci;
     const chunk = P._chunks[ci];
     populateRange(P, chunk.start, chunk.end, { rebuildItems: false });
-    dress(P);
+    dress(P, { deferCompose: true });
     count(P);
+    compose(P, { headOnly: true });
     if (type.turned && P === active) {
       sheet = atEnd === 'words'
         ? (P._chunkSheetStart + Math.max(0, P._chunkSheets - 1 - (P._chunkTail || 0)))
@@ -618,7 +620,16 @@ export function makeFlow(scroller, o) {
       P.col.scrollLeft = to(P, sheet);
       leafBed.invalidate();
       if (!quiet) { settle(P); tellNow(); }
-      if (!P._chunksComplete) afterPaint(() => { if (active === P && type.turned && P._chunked && !P._chunksComplete) scheduleChunkMeasure(P); });
+      const activeId = P.id;
+      afterPaint(() => {
+        if (active?.id !== activeId || !type.turned || !P._chunked) return;
+        const goNext = () => {
+          if (active?.id !== activeId || !type.turned || !P._chunked) return;
+          if (!P._chunksComplete) scheduleChunkMeasure(P);
+        };
+        if (P._chunkHeadOnly) composeChunkTail(P, activeId).then(goNext);
+        else goNext();
+      });
     }
   }
   function ensureFullBlocks(P) {
@@ -632,42 +643,46 @@ export function makeFlow(scroller, o) {
     P._chunkSheetStart = 0;
     P._chunkTail = 0;
     P._chunkWordPages = 0;
+    P._chunkHeldTotal = null;
+    P._chunkCountReported = false;
     populateRange(P, 0, P.chapter.blocks.length, { rebuildItems: false });
   }
   function ensureChunkMeasureBox(P) {
     if (chunkMeasureBox?.isConnected) return chunkMeasureBox;
     const g = geo;
-    const activeBlk = P.col.querySelector('p.blk') || P.col;
-    const cs = getComputedStyle(activeBlk);
-    const col = document.createElement('div');
+    const hostEl = scroller.parentElement;
+    const pageCs = getComputedStyle(P.page);
     const box = document.createElement('div');
+    box.className = hostEl ? hostEl.className : 'reading-host turning';
     box.setAttribute('aria-hidden', 'true');
     box.inert = true;
     box.style.cssText = 'position:fixed;left:-100000px;top:-100000px;visibility:hidden;pointer-events:none;contain:strict;z-index:-1;overflow:hidden;';
-    box.style.width = g.measure + 'px';
-    box.style.height = g.pageH + 'px';
-    col.lang = P.own.lang || 'en';
-    col.dir = P.own.dir || 'ltr';
-    col.style.cssText = 'box-sizing:border-box;margin:0;padding:0;column-fill:auto;word-break:normal;overflow-wrap:break-word;text-align-last:start;widows:2;orphans:2;';
-    col.style.width = g.measure + 'px';
+    box.style.width = g.W + 'px';
+    box.style.height = g.H + 'px';
+    const uVal = pageCs.getPropertyValue('--u');
+    if (uVal) box.style.setProperty('--u', uVal);
+    const rfVal = hostEl?.style?.getPropertyValue('--reader-face') || pageCs.getPropertyValue('--reader-face');
+    if (rfVal) box.style.setProperty('--reader-face', rfVal);
+    const pageEl = document.createElement('section');
+    pageEl.className = P.page.className;
+    pageEl.classList.remove('reading-now');
+    pageEl.lang = P.own.lang || 'en';
+    pageEl.dir = P.own.dir || 'ltr';
+    for (const prop of ['--close', '--read', '--line', '--measure', '--margin-w', '--gutter', '--open-w', '--fold', '--page-h', '--book-top', '--book-x', '--overlay-m', '--verse', '--title-room', '--title-low', '--fit']) {
+      const v = P.page.style.getPropertyValue(prop);
+      if (v) pageEl.style.setProperty(prop, v);
+    }
+    const bodyEl = document.createElement('div');
+    bodyEl.className = 'reading-body';
+    bodyEl.style.paddingTop = g.top + 'px';
+    const col = document.createElement('article');
+    col.className = 'column';
     col.style.height = g.pageH + 'px';
-    col.style.columnWidth = g.measure + 'px';
-    col.style.columnGap = g.fold + 'px';
-    col.style.fontFamily = cs.fontFamily || 'serif';
-    col.style.fontSize = g.read + 'px';
-    col.style.lineHeight = g.line + 'px';
-    col.style.fontWeight = cs.fontWeight || '400';
-    if (cs.fontSizeAdjust && cs.fontSizeAdjust !== 'none') col.style.fontSizeAdjust = cs.fontSizeAdjust;
-    if (cs.fontOpticalSizing) col.style.fontOpticalSizing = cs.fontOpticalSizing;
-    if (cs.fontKerning) col.style.fontKerning = cs.fontKerning;
-    if (cs.fontFeatureSettings && cs.fontFeatureSettings !== 'normal') col.style.fontFeatureSettings = cs.fontFeatureSettings;
-    col.style.letterSpacing = cs.letterSpacing || 'normal';
-    col.style.wordSpacing = type.edge === 'ragged' ? 'normal' : g.close + 'em';
-    col.style.textAlign = type.edge === 'ragged' ? 'start' : 'justify';
-    col.style.hyphens = type.edge === 'ragged' ? 'none' : 'manual';
-    box.append(col);
+    bodyEl.append(col);
+    pageEl.append(bodyEl);
+    box.append(pageEl);
+    box._page = pageEl;
     box._col = col;
-    box._indent = (cs.getPropertyValue('--indent') || '').trim() || '1.35em';
     document.body.append(box);
     chunkMeasureBox = box;
     return box;
@@ -675,9 +690,12 @@ export function makeFlow(scroller, o) {
   function scheduleChunkMeasure(P) {
     if (dead || suspended || !type.turned || !P?._chunked || P._chunksComplete || active !== P) return;
     stopChunkMeasure();
-    const gen = ++chunkMeasureGen, g = geo, blocks = P.chapter.blocks;
-    const soften = type.edge === 'ragged' ? plain : P.soften;
-    let measured = 0;
+    const gen = ++chunkMeasureGen, g = geo, chapter = P.chapter, blocks = chapter.blocks;
+    const inf = info.get(chapter.id) || {};
+    const marks = marksByBlock(chapter.marks);
+    const titleNorm = normHead(P.title);
+    const firstNonPic = blocks.find((b) => !b.picture);
+    const skipFirstHead = blocks.length > 1 && !firstNonPic?.foundHeading && (firstNonPic?.duplicateTitle || (firstNonPic?.kind === 'h' && Boolean(titleNorm) && normHead(firstNonPic.text) === titleNorm)) && !(marks.get(firstNonPic.id)?.length) && !(firstNonPic.refs?.length);
     const step = () => {
       chunkTimer = 0;
       if (dead || suspended || gen !== chunkMeasureGen || !type.turned || active !== P || g !== geo || !P._chunked) { stopChunkMeasure(); return; }
@@ -687,105 +705,76 @@ export function makeFlow(scroller, o) {
         return;
       }
       let ci = -1;
-      for (let i = P._chunkIdx + 1; i < P._chunks.length; i++) if (!P._chunks[i].exact) { ci = i; break; }
-      if (ci < 0) for (let i = P._chunkIdx - 1; i >= 0; i--) if (!P._chunks[i].exact) { ci = i; break; }
+      for (let i = 0; i < P._chunks.length; i++) if (!P._chunks[i].exact) { ci = i; break; }
       if (ci < 0) {
         stopChunkMeasure();
+        const prevSheetStart = P._chunkSheetStart;
         recomputeChunkTotals(P);
+        if (P._chunkSheetStart !== prevSheetStart) sheet += P._chunkSheetStart - prevSheetStart;
         o.onCount?.(P);
         return;
       }
       const chunk = P._chunks[ci];
-      const box = ensureChunkMeasureBox(P), col = box._col, indent = box._indent;
+      const box = ensureChunkMeasureBox(P), col = box._col;
       const frag = document.createDocumentFragment();
+      let headClone = null;
       if (chunk.start === 0) {
-        const head = document.createElement('div');
-        const headH = Math.ceil((Math.min(g.line * 3, g.pageH * 0.16) + g.line * 5.5) / Math.max(1, g.line)) * g.line;
-        head.style.cssText = `height:${headH}px;margin:0;break-inside:avoid;`;
-        frag.append(head);
-      }
-      let noIndent = chunk.start === 0;
-      const els = [];
-      for (let i = chunk.start; i < chunk.end; i++) {
-        const b = blocks[i];
-        if (!b || b.duplicateTitle) continue;
-        let el;
-        if (b.kind === 'h') {
-          el = document.createElement('div');
-          el.style.cssText = `margin:${Math.round(g.line * 1.6)}px 0 ${Math.round(g.line * 0.4)}px;font-weight:600;text-align:start;text-indent:0;break-after:avoid;`;
-          el.textContent = String(b.text || '');
-          noIndent = true;
-        } else if (b.kind === 'break') {
-          el = document.createElement('div');
-          el.style.cssText = `height:${g.line * 2}px;`;
-          noIndent = true;
-        } else if (b.kind === 'verse' || Array.isArray(b.lines)) {
-          el = document.createElement('div');
-          el.style.cssText = `margin:${g.line}px 0;white-space:pre-wrap;text-align:start;text-indent:0;break-inside:avoid;`;
-          el.textContent = (b.lines || []).map((l) => (typeof l === 'string' ? l : l.text || '')).join('\n');
-          noIndent = false;
-        } else if (b.picture || b.kind === 'fig' || b.kind === 'pdf-page') {
-          el = document.createElement('div');
-          el.style.cssText = `margin:${g.line}px 0;height:${Math.min(g.pageH * 0.65, 320)}px;break-inside:avoid;`;
-          noIndent = true;
-        } else if (b.kind === 'quote') {
-          el = document.createElement('p');
-          el.style.cssText = `margin:${Math.round(g.line * 0.5)}px 1.9em;font-size:0.94em;text-indent:0;`;
-          el.textContent = soften(String(b.text || ''));
-          noIndent = false;
-        } else {
-          el = document.createElement('p');
-          el.style.cssText = noIndent ? 'margin:0;text-indent:0;' : `margin:0;text-indent:${indent};`;
-          noIndent = false;
-          el.textContent = soften(String(b.text || ''));
+        const liveHead = P.col.querySelector(':scope > .text-head');
+        if (liveHead) {
+          headClone = liveHead.cloneNode(true);
+          headClone.style.marginBottom = '';
+          if (chapter.range || inf.range) headClone.style.display = 'none';
+          else headClone.style.removeProperty('display');
+          frag.append(headClone);
         }
-        el._bi = i;
+      }
+      const sliceBlocks = blocks.slice(chunk.start, chunk.end);
+      const ways = differing(sliceBlocks.map(wordsOf), P.own);
+      const els = [];
+      let leafNo = null;
+      const newLeaf = (at, x) => { if (!x.page || x.page === leafNo) return []; leafNo = x.page; return [{ at, page: x.page, label: x.pageLabel || String(x.page) }]; };
+      for (let j = 0; j < sliceBlocks.length; j++) {
+        const i = chunk.start + j, b = sliceBlocks[j], bn = b.n ?? i + 1;
+        if (chunk.start === 0 && b === firstNonPic && skipFirstHead) continue;
+        const leaves = b.kind === 'pdf-page' || b.kind === 'table' || chapter.scan ? [] : [...newLeaf(0, b), ...(b.pageBreaks || []).flatMap((x) => newLeaf(x.offset, x))];
+        const el = setBlock(b, { soften: softenOf(P, b, ways[j]), way: ways[j], lang: chapter.lang, marks: marks.get(b.id), asset: o.asset, keys: o.keys, cut: P.cut, n: bn, leaves });
         els.push(el);
         frag.append(el);
       }
+      markPlay(sliceBlocks.map((b, j) => [b, els[j]]).filter((x) => x[1]));
+      if (chunk.start === 0 && !chapter.range && !chapter.titlePage) markOpening(els);
       col.replaceChildren(frag);
+      if (headClone && headClone.style.display !== 'none') {
+        const below = parseFloat(getComputedStyle(headClone).marginBottom) || 0;
+        const r = (headClone.getBoundingClientRect().height + below) % g.line;
+        if (r) headClone.style.marginBottom = below + (r < 1 ? -r : g.line - r) + 'px';
+      }
       const one = g.measure + g.fold;
       let n = Math.max(1, Math.round((col.scrollWidth + g.fold) / one));
-      if (ci > P._chunkIdx && !chunk.aligned && chunk.end < blocks.length && n >= 4) {
-        const targetPages = g.spread ? (n % 2 === 0 ? n - 2 : n - 1) : Math.max(1, n - 1);
+      if (g.spread && n === 2) {
         const cRect = col.getBoundingClientRect();
-        const colOfR = (r) => Math.floor(((rtl(P) ? cRect.right - r.right : r.left - cRect.left) + 2) / one);
-        let keepLast = -1;
-        for (let k = els.length - 1; k >= 0; k--) {
-          const rects = els[k].getClientRects();
-          if (!rects.length) continue;
-          if (colOfR(rects[rects.length - 1]) < targetPages) { keepLast = k; break; }
-        }
-        chunk.aligned = true;
-        if (keepLast >= 16 && keepLast < els.length - 1) {
-          const newEnd = els[keepLast]._bi + 1;
-          if (newEnd > chunk.start + 12 && newEnd < chunk.end) {
-            for (let k = keepLast + 1; k < els.length; k++) els[k].remove();
-            chunk.end = newEnd;
-            const next = P._chunks[ci + 1];
-            if (next) {
-              next.start = newEnd;
-              if (next.end < next.start + 24 && ci + 2 < P._chunks.length) {
-                next.end = P._chunks[ci + 2].end;
-                P._chunks.splice(ci + 2, 1);
-              }
-              next.exact = false;
-              next.aligned = next.end >= blocks.length;
-              next.pages = estimateSlicePages(blocks, next.start, next.end, g, false);
-            }
-            n = Math.max(1, Math.round((col.scrollWidth + g.fold) / one));
+        let maxFrom = -1;
+        for (const el of col.children) {
+          for (const r of el.getClientRects()) {
+            if (!r.width && !r.height) continue;
+            const from = rtl(P) ? cRect.right - r.right : r.left - cRect.left;
+            if (from > maxFrom) maxFrom = from;
           }
         }
+        if (maxFrom >= 0 && maxFrom < g.measure + g.fold / 2) n = 1;
       }
-      if (g.spread && chunk.end < blocks.length && n % 2) n++;
-      chunk.pages = n;
+      const chunkPages = g.spread && chunk.end < blocks.length && n % 2 ? n + 1 : n;
+      chunk.measuredPages = chunkPages;
       chunk.exact = true;
-      measured++;
-      const prevSheetStart = P._chunkSheetStart;
-      recomputeChunkTotals(P);
-      if (P._chunkSheetStart !== prevSheetStart) sheet += P._chunkSheetStart - prevSheetStart;
-      if (P._chunksComplete || measured % 4 === 0) o.onCount?.(P);
-      if (P._chunksComplete) { stopChunkMeasure(); return; }
+      const doneAll = P._chunks.every((c) => c.exact);
+      if (doneAll) {
+        const prevSheetStart = P._chunkSheetStart;
+        recomputeChunkTotals(P);
+        if (P._chunkSheetStart !== prevSheetStart) sheet += P._chunkSheetStart - prevSheetStart;
+        o.onCount?.(P);
+        stopChunkMeasure();
+        return;
+      }
       chunkTimer = setTimeout(step, 16);
     };
     chunkTimer = setTimeout(step, 120);
@@ -1214,9 +1203,6 @@ export function makeFlow(scroller, o) {
     P.col.querySelector(':scope > .blank')?.remove(); P.page.style.removeProperty('--sink'); P.end?.classList.remove('alone'); anew(P); large(P); filled(P); pictures(P); keepWhole(P); level(P); pictures(P, true);
     if (P.end && P.end.parentNode === P.col) { const up = [...(P.end.previousElementSibling?.getClientRects() || [])].at(-1); P.end.classList.toggle('alone', !!up && Math.abs(up.left - P.end.getBoundingClientRect().left) >= geo.measure); }
     const one = geo.measure + geo.fold; let n = Math.max(1, Math.round((P.col.scrollWidth + geo.fold) / one));
-    if (P._chunked && alignChunkEnd(P, n)) {
-      n = Math.max(1, Math.round((P.col.scrollWidth + geo.fold) / one));
-    }
     if (geo.spread && n === 2) {
       const cRect = P.col.getBoundingClientRect();
       let maxFrom = -1;
@@ -1245,15 +1231,24 @@ export function makeFlow(scroller, o) {
     }
     if (P._chunked) {
       const chunk = P._chunks[P._chunkIdx];
-      const chunkPages = geo.spread && chunk.end < P.chapter.blocks.length && n % 2 ? n + 1 : n;
-      chunk.pages = chunkPages;
-      chunk.exact = true;
+      const isLastChunk = chunk.end >= P.chapter.blocks.length;
+      const chunkPages = isLastChunk ? localWordPages : (geo.spread && n % 2 ? n + 1 : n);
+      if (!chunk.exact) {
+        chunk.measuredPages = chunkPages;
+        chunk.exact = true;
+        if (!P._chunksComplete) chunk.shownPages = chunkPages;
+      }
       P._chunkPages = chunkPages;
       P._chunkSheets = localSheets;
       P._chunkTail = localTail;
       P._chunkWordPages = localWordPages;
+      const prevSheetStart = P._chunkSheetStart;
       recomputeChunkTotals(P);
-      o.onCount?.(P);
+      if (P._chunkSheetStart !== prevSheetStart) sheet += P._chunkSheetStart - prevSheetStart;
+      if (!P._chunkCountReported || P._chunksComplete) {
+        P._chunkCountReported = true;
+        o.onCount?.(P);
+      }
       return P.sheets;
     }
     P.pages = n; P.sheets = localSheets; P.tail = localTail; P.wordPages = localWordPages;
@@ -1391,8 +1386,9 @@ export function makeFlow(scroller, o) {
       for (const [id, Q] of pages) if (Q.page && Q !== P) { Q.page.remove(); if (Math.abs(order.indexOf(id) - order.indexOf(P.id)) > 2) pages.delete(id); }
       if (!P.page.isConnected) scroller.append(P.page);
       scroller.scrollTop = 0;
-      dress(P, { headOnly: Boolean(P._chunked) });
+      dress(P, { deferCompose: Boolean(P._chunked) });
       P.sheets = count(P);
+      if (P._chunked) compose(P, { headOnly: true });
       leafBed.invalidate();
       const activeId = P.id;
       afterPaint(() => {
@@ -1658,15 +1654,17 @@ export function makeFlow(scroller, o) {
           P._chunkIdx = ci;
           populateRange(P, P._chunks[ci].start, P._chunks[ci].end, { rebuildItems: false });
         } else {
-          // Keep the mounted chunk's DOM intact on font/resize reflow; only re-mark chunks for recounting.
+          // Keep the mounted chunk's DOM intact on font/resize reflow; reset deterministic chunk estimates from block 0.
           for (let i = 0; i < P._chunks.length; i++) {
             const c = P._chunks[i];
+            const est = estimateSlicePages(P.chapter.blocks, c.start, c.end, geo, i === 0);
             c.exact = false;
-            if (i !== P._chunkIdx) {
-              c.aligned = c.end >= P.chapter.blocks.length;
-              c.pages = estimateSlicePages(P.chapter.blocks, c.start, c.end, geo, i === 0);
-            }
+            c.measuredPages = null;
+            c.pages = est;
+            c.shownPages = est;
           }
+          P._chunkHeldTotal = null;
+          P._chunkCountReported = false;
           P._chunksComplete = false;
           const ci = at?.block ? chunkIndexForBlock(P, at.block) : P._chunkIdx;
           if (ci >= 0 && ci !== P._chunkIdx) {
