@@ -104,7 +104,7 @@ await t.runner.check('Zwischenraum title cap, Plan cloth band, and day Graph .gf
   ok(got.gfootMaxChannel < 40, `expected dark .gfoot surface by day in Zwischenraum, got ${got.gfootBg}`);
 });
 
-await t.runner.check('Selvedge hides warp on Studio dashboard, readable Settings graph names, folded corner clears warp', async () => {
+await t.runner.check('Selvedge readable Settings graph names and folded corner clears warp when present', async () => {
   const got = await p.evaluate(() => {
     const h = document.documentElement;
     h.dataset.theme = 'selvedge';
@@ -112,15 +112,18 @@ await t.runner.check('Selvedge hides warp on Studio dashboard, readable Settings
     h.dataset.nav = 'left';
     h.dataset.railFolded = 'true';
     h.dataset.surface = 'studio';
-    const warpOnDash = getComputedStyle(document.querySelector('.sv-orn-warp')).visibility;
+    const orn = document.getElementById('ornament');
+    delete orn.dataset.svWarp;
+    const cornerWithoutWarp = parseFloat(getComputedStyle(document.querySelector('#rail-corner')).left);
     const sgFont = getComputedStyle(document.querySelector('.sg-name')).fontFamily;
     const sgpFont = getComputedStyle(document.querySelector('.sgp-name')).fontFamily;
     const tryFont = getComputedStyle(document.querySelector('.look-try')).fontFamily;
     h.dataset.surface = 'reader';
+    orn.dataset.svWarp = '1';
     const cornerLeftReader = parseFloat(getComputedStyle(document.querySelector('#rail-corner')).left);
-    return { warpOnDash, sgFont, sgpFont, tryFont, cornerLeftReader };
+    return { cornerWithoutWarp, sgFont, sgpFont, tryFont, cornerLeftReader };
   });
-  equal(got.warpOnDash, 'hidden', 'Selvedge warp strip hidden on Studio dashboard');
+  ok(got.cornerWithoutWarp < 20, `Selvedge folded corner without warp should stay flush, got left=${got.cornerWithoutWarp}px`);
   ok(!/Jacquard/i.test(got.sgFont), `Settings graph list should not use Jacquard 24, got ${got.sgFont}`);
   ok(!/Jacquard/i.test(got.sgpFont), `Settings graph plate name should not use Jacquard 24, got ${got.sgpFont}`);
   ok(!/Jacquard/i.test(got.tryFont), `Settings "On your page/graph" should not use Jacquard 24, got ${got.tryFont}`);

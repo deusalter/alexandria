@@ -980,11 +980,9 @@ html[data-theme=selvedge] .gloss .gf.label { font: italic 400 1em/1.45 var(--f-y
 html[data-theme=selvedge] .book.narrow .under { border-inline-start: 0; }
 html[data-theme=selvedge] .book.narrow .under:is(.mk-agent, .note) { padding-inline-start: 22px; }
 
-/* Where the great warp hangs there is no second one beside it. Over your days, people and Studio dashboard nothing runs along the band. */
-body:has(#main .nothing:not([hidden])) .sv-orn-warp,
-html[data-surface="studio"] body:has(#main > .reader-place > :is(.studio-table, .studio-projects, .studio-home)) :is(.sv-orn-warp, .sv-loom-rail) { visibility: hidden; }
-html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]):not(.desktop-mac)[data-theme=selvedge][data-surface="reader"]:not(.book-pages) #rail-corner,
-html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]):not(.desktop-mac)[data-theme=selvedge][data-surface="studio"]:has(#main > .reader-place > .desk-host) #rail-corner {
+/* Where the great warp hangs there is no second one beside it. Over your days and people nothing runs along the band. */
+body:has(#main .nothing:not([hidden])) .sv-orn-warp { visibility: hidden; }
+html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]):not(.desktop-mac)[data-theme=selvedge]:not(.book-pages) #ornament[data-sv-warp] ~ #rail-corner {
   left: calc(var(--sv-warp-w) + 10px);
 }
 html[data-theme=selvedge] .page:is(.reading, .studio):has(> .nothing:not([hidden])) { margin-left: 0; }

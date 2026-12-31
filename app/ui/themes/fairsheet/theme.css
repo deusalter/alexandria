@@ -1073,7 +1073,13 @@ html[data-theme=fairsheet][data-light=night] :is(.gfoot, .gc, .g-find, .g-find-b
   border-color: #4A6A7C;
 }
 
-/* Settings: Admiralty specimen plate frame */
+/* Settings: Admiralty specimen plate frame & compact inset inside double neatline */
+html[data-theme=fairsheet] .page.settings {
+  padding-top: var(--s-4);
+}
+html[data-theme=fairsheet] .set-look.set-part {
+  padding-bottom: var(--s-2);
+}
 html[data-theme=fairsheet] .page.settings .set-sample {
   border: 1px solid var(--fs-frame);
   outline: 1px solid color-mix(in srgb, var(--fs-frame) 28%, transparent);

@@ -382,9 +382,9 @@ html.desktop-focus-mode #rail-corner {
 }
 /* Give non-Mac folded non-Reader pages room at the top so headings clear the fixed top-left corner without moving #main.top. */
 html[data-nav="left"][data-rail-folded="true"]:not(.desktop-mac):not([data-surface="reader"]) #main:not(:has(.writing-page, .nts > .nt-col)) > .page,
-html[data-nav="left"][data-rail-folded="true"]:not(.desktop-mac):not([data-surface="reader"]) #main:not(:has(.writing-page, .nts > .nt-col)) > .reader-place > .page,
 html.desktop-mac.desktop-fullscreen[data-nav="left"][data-rail-folded="true"]:not([data-surface="reader"]) #main:not(:has(.writing-page, .nts > .nt-col)) > .page,
-html.desktop-mac.desktop-fullscreen[data-nav="left"][data-rail-folded="true"]:not([data-surface="reader"]) #main:not(:has(.writing-page, .nts > .nt-col)) > .reader-place > .page {
+html[data-nav="left"][data-rail-folded="true"]:not(.desktop-mac) #main > .reader-place > :is(.studio-table, .studio-projects, .studio-home),
+html.desktop-mac.desktop-fullscreen[data-nav="left"][data-rail-folded="true"] #main > .reader-place > :is(.studio-table, .studio-projects, .studio-home) {
   padding-top: max(var(--s-5), calc(54 * var(--u)));
 }
 
