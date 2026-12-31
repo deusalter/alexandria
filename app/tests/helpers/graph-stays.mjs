@@ -58,7 +58,7 @@ export async function stays(drawings) {
         must(await frame().evaluate(t => window.ALEXANDRIA.makeGraph({ nodes: 5000, seed: 1 }).nodes.some(n => n.label === t), title), `${title} is not in it`);
       };
       const control = message => page.evaluate(async m => (await import('/ui/js/places/graph.js')).graphHost.post({ type: 'graph.control', ...m }), message);
-      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=${theme}&nohint#graph`);
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&nohint#graph`);
       await ready();
       await runner.check(`${graph}: while you see all of it, a note that comes is drawn`, async () => {
         await mark();
