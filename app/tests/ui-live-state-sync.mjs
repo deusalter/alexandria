@@ -27,10 +27,10 @@ async function writeBook(dir) {
     textIds.push(id);
     const blocks = [
       { id: `${id}:1`, kind: 'h', text: `Chapter ${n}` },
-      ...Array.from({ length: 14 }, (_, i) => ({
+      ...Array.from({ length: 36 }, (_, i) => ({
         id: `${id}:${i + 2}`,
         kind: 'p',
-        text: `Chapter ${n} paragraph ${i + 1}. The tide drew back across the stone quay while the lantern burned behind frosted glass.`,
+        text: `Chapter ${n} paragraph ${i + 1}. The tide drew back across the stone quay while the lantern burned behind frosted glass, and the harbor master checked the moorings along the outer wall before dusk settled over the channel.`,
       })),
     ];
     await atomicWriteJson(path.join(textDir, `${String(n).padStart(3, '0')}.json`), {
@@ -195,32 +195,100 @@ try {
     }
   });
 
-  await runner.check('open Reader you are actively reading stays, offers the newer place in one short line, never saves older over newer, and jumps on Go there', async () => {
-    // Book is open and focused at Chapter 2; trigger recent activity so this tab counts as actively reading.
+  await runner.check('open focused Reader never moves even after sitting still, keeps the offer past 9 s, and ignores layout changes and reload', async () => {
+    // Open Chapter 2 in Pages mode and make sure the window is focused without touching anything.
     await page.evaluate(() => {
       window.__origHasFocus = document.hasFocus;
       document.hasFocus = () => true;
-      document.dispatchEvent(new Event('pointerdown'));
     });
+    await page.locator('.read-foot button.foot-pages:not(.foot-full)').click();
+    await page.waitForFunction(() => Boolean(window.AX?.state?.page?.flow?.type?.turned), null, { timeout: patient(10000) });
+    await page.evaluate(async () => { if (window.AX?.store?.settled) await window.AX.store.settled(); });
     try {
-      await writeRemotePlace('t-harbor-3', 't-harbor-3:5', 0.82, 50000);
+      const remoteSeq = await writeRemotePlace('t-harbor-3', 't-harbor-3:5', 0.82, 50000);
       await page.waitForFunction(
         () => /Newer place in Chapter 3\./.test(document.querySelector('.read-foot .read-status')?.textContent || ''),
         null,
         { timeout: patient(10000) }
       );
       // Stays on Chapter 2 while offering the newer place.
-      const staying = await page.evaluate(() => window.AX?.state?.page?.flow?.place?.()?.textId);
-      assert.equal(staying, 't-harbor-2', 'active Reader stayed on Chapter 2');
+      assert.equal(await page.evaluate(() => window.AX?.state?.page?.flow?.place?.()?.textId), 't-harbor-2', 'focused Reader stayed on Chapter 2');
 
-      // Leaving to Library or settling without moving must NOT overwrite Chapter 3 on disk.
+      // Offer stays on screen past the old 9 s auto-dismiss timer.
+      await page.waitForTimeout(9500);
+      const stillOffered = await page.evaluate(() => /Newer place in Chapter 3\./.test(document.querySelector('.read-foot .read-status')?.textContent || ''));
+      assert.equal(stillOffered, true, 'newer-place offer stayed visible past 9 seconds');
+
+      // Folding/unfolding the left bar must not overwrite state.json or clear the offer.
+      const foldBtn = page.locator('#rail-fold');
+      if (await foldBtn.count()) {
+        await foldBtn.click();
+        await page.waitForTimeout(300);
+        await foldBtn.click();
+        await page.waitForTimeout(300);
+      }
+
+      // Resizing the window to 900x700 in Pages mode must not overwrite state.json or clear the offer.
+      await page.setViewportSize({ width: 900, height: 700 });
+      await page.waitForTimeout(400);
       await page.evaluate(async () => { if (window.AX?.store?.settled) await window.AX.store.settled(); });
-      const diskStill = JSON.parse(await fs.readFile(path.join(root, 'state.json'), 'utf8'));
-      assert.equal(diskStill[`place.${WORK_ID}`]?.textId, 't-harbor-3', 'older place was not saved over newer synced place');
 
-      // Clicking "Go there" moves to Chapter 3 cleanly.
+      const diskAfterLayout = JSON.parse(await fs.readFile(path.join(root, 'state.json'), 'utf8'));
+      assert.equal(diskAfterLayout[`place.${WORK_ID}`]?.textId, 't-harbor-3', 'layout changes did not overwrite Chapter 3 on disk');
+      assert.equal(diskAfterLayout._rev?.[`place.${WORK_ID}`]?.seq, remoteSeq, 'layout changes did not bump place seq on disk');
+      const offerAfterLayout = await page.evaluate(() => /Newer place in Chapter 3\./.test(document.querySelector('.read-foot .read-status')?.textContent || ''));
+      assert.equal(offerAfterLayout, true, 'newer-place offer stayed visible after layout changes');
+
+      // Reloading the window with the offer showing must keep Chapter 3 on disk and keep offering it.
+      await page.reload({ timeout: 45000 });
+      await page.waitForFunction(() => window.AX?.state?.page?.flow?.place?.()?.textId === 't-harbor-2', null, { timeout: patient(10000) });
+      await page.waitForFunction(
+        () => /Newer place in Chapter 3\./.test(document.querySelector('.read-foot .read-status')?.textContent || ''),
+        null,
+        { timeout: patient(10000) }
+      );
+      await page.evaluate(async () => { if (window.AX?.store?.settled) await window.AX.store.settled(); });
+      const diskAfterReload = JSON.parse(await fs.readFile(path.join(root, 'state.json'), 'utf8'));
+      assert.equal(diskAfterReload[`place.${WORK_ID}`]?.textId, 't-harbor-3', 'reload did not overwrite Chapter 3 on disk');
+      assert.equal(diskAfterReload._rev?.[`place.${WORK_ID}`]?.seq, remoteSeq, 'reload did not bump place seq on disk');
+
+      // Restore viewport and click "Go there" -> moves to Chapter 3 cleanly.
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.waitForTimeout(250);
       await page.locator('.read-foot .read-status button', { hasText: 'Go there' }).click();
       await page.waitForFunction(() => window.AX?.state?.page?.flow?.place?.()?.textId === 't-harbor-3', { timeout: patient(10000) });
+      const offerGone = await page.evaluate(() => document.querySelector('.read-foot .read-status')?.textContent || '');
+      assert.equal(offerGone.trim(), '', 'offer cleared after clicking Go there');
+    } finally {
+      await page.setViewportSize({ width: 1280, height: 800 }).catch(() => {});
+      await page.evaluate(() => {
+        if (window.__origHasFocus) { document.hasFocus = window.__origHasFocus; delete window.__origHasFocus; }
+      });
+    }
+  });
+
+  await runner.check('turning a page yourself saves the new place and dismisses a pending newer-place offer', async () => {
+    await page.evaluate(() => {
+      window.__origHasFocus = document.hasFocus;
+      document.hasFocus = () => true;
+    });
+    try {
+      await writeRemotePlace('t-harbor-1', 't-harbor-1:3', 0.08, 60000);
+      await page.waitForFunction(
+        () => /Newer place in Chapter 1\./.test(document.querySelector('.read-foot .read-status')?.textContent || ''),
+        null,
+        { timeout: patient(10000) }
+      );
+      // Turn one page forward inside Chapter 3 yourself -> saves and dismisses the offer.
+      await page.keyboard.press('ArrowRight');
+      await page.waitForFunction(
+        () => !(document.querySelector('.read-foot .read-status')?.textContent || '').includes('Newer place'),
+        null,
+        { timeout: patient(10000) }
+      );
+      await page.evaluate(async () => { if (window.AX?.store?.settled) await window.AX.store.settled(); });
+      const diskAfterTurn = JSON.parse(await fs.readFile(path.join(root, 'state.json'), 'utf8'));
+      assert.equal(diskAfterTurn[`place.${WORK_ID}`]?.textId, 't-harbor-3', 'user turn saved Chapter 3 to disk');
     } finally {
       await page.evaluate(() => {
         if (window.__origHasFocus) { document.hasFocus = window.__origHasFocus; delete window.__origHasFocus; }

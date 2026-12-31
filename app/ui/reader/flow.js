@@ -1036,14 +1036,26 @@ export function makeFlow(scroller, o) {
   const know = () => { pin(); known = place(); stood = standing(known); still = scroller.scrollTop; tall = scroller.scrollHeight; into = still - active.page.offsetTop; };
   // Taken off the page and put on it again, everything the browser had scrolled is back at its beginning: the reader is not.
   function rejoin() { if (!active) return; if (type.turned) active.col.scrollLeft = to(active, sheet); else if (strayed()) scroller.scrollTop = still; }
-  let told = 0;
-  function tellNow() {
+  let told = 0, toldUser = false;
+  function tellNow(byUser = false) {
     cancelAnimationFrame(told); told = 0;
+    const user = Boolean(byUser || toldUser);
+    toldUser = false;
     if (dead || !active || !scroller.isConnected || scroller.clientWidth < 1 || scroller.clientHeight < 1) return;
-    const went = strayed(); know(); o.onPlace?.(known, went);
+    const went = strayed(); know(); o.onPlace?.(known, went, user);
     if (type.turned) leafBed.sync();
   }
-  const tell = () => { cancelAnimationFrame(told); told = requestAnimationFrame(() => { told = 0; if (dead || !active || !scroller.isConnected || scroller.clientWidth < 1 || scroller.clientHeight < 1 || resized()) return; const went = strayed(); know(); o.onPlace?.(known, went); }); };   // went: by the reader's own hand since the page was set
+  const tell = (byUser = false) => {
+    if (byUser) toldUser = true;
+    cancelAnimationFrame(told);
+    told = requestAnimationFrame(() => {
+      told = 0;
+      const user = toldUser;
+      toldUser = false;
+      if (dead || !active || !scroller.isConnected || scroller.clientWidth < 1 || scroller.clientHeight < 1 || resized()) return;
+      const went = strayed(); know(); o.onPlace?.(known, went, user);
+    });
+  };   // went: by the reader's own hand since the page was set
 
   function sheetOf(P, r) { const c = P.col.getBoundingClientRect(), from = rtl(P) ? c.right - r.right - P.col.scrollLeft : r.left - c.left + P.col.scrollLeft; return clamp(Math.floor((from + 2) / stride()), 0, P.sheets - 1); }
   function reveal(P, range, { top = .28 } = {}) {
@@ -1091,7 +1103,7 @@ export function makeFlow(scroller, o) {
     arrive();
     const next = sheet + d;
     if (next < 0 || next >= words(active)) return false;
-    held = null; endCarry(); sheet = next; rejoin(); settle(active); tellNow();
+    held = null; endCarry(); sheet = next; rejoin(); settle(active); tellNow(true);
     return true;
   }
   async function turn(d) {
@@ -1099,15 +1111,15 @@ export function makeFlow(scroller, o) {
     if (!type.turned) { const still = calm(), rested = still ? undefined : atRest(); scroller.scrollBy({ top: d * pageStep(), behavior: still ? 'auto' : 'smooth' }); return still ? new Promise(requestAnimationFrame) : rested; }   // without motion the scroll is told of with the next frame
     arrive();
     const next = sheet + d;
-    if (next < 0 || next >= P.sheets) { const id = near(P.id, d); if (!id) return; arrive(); let Q; try { Q = await open(id); } catch (e) { if (!dead) o.onTrouble?.(e, () => turn(d)); return; } if (dead || active !== P) return; setActive(Q); under(Q); sheet = d > 0 ? 0 : Q.sheets - 1; Q.col.scrollLeft = to(Q, sheet); settle(Q); tellNow(); return; }
+    if (next < 0 || next >= P.sheets) { const id = near(P.id, d); if (!id) return; arrive(); let Q; try { Q = await open(id); } catch (e) { if (!dead) o.onTrouble?.(e, () => turn(d)); return; } if (dead || active !== P) return; setActive(Q); under(Q); sheet = d > 0 ? 0 : Q.sheets - 1; Q.col.scrollLeft = to(Q, sheet); settle(Q); tellNow(true); return; }
     const from = sheet;
     leafBed.animate(P, from, next, d);
   }
   // A chapter on or back; the start or the end of this one.
-  function edge(end) {
+  function edge(end, byUser = true) {
     const P = active; if (!P) return; held = null; endCarry();
     if (type.turned) { const from = sheet, next = end ? words(P) - 1 : 0; if (next === from) return; leafBed.animate(P, from, next, next > from ? 1 : -1); }
-    else { scroller.scrollTo({ top: P.page.offsetTop + (end ? P.page.offsetHeight - geo.H * .8 : 0) }); tellNow(); }
+    else { scroller.scrollTo({ top: P.page.offsetTop + (end ? P.page.offsetHeight - geo.H * .8 : 0) }); tellNow(byUser); }
   }
   const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   // When a smooth scroll has ended. At the start or the end of a book nothing moves and nothing ends, so not for ever.
@@ -1133,7 +1145,7 @@ export function makeFlow(scroller, o) {
     },
     onFinish(P, committed = true) {
       if (committed) { held = null; known = null; endCarry(); }
-      settle(P); tellNow();
+      settle(P); tellNow(Boolean(committed));
       if (pendingFaces && !dead && !suspended) {
         clearTimeout(facesTimer);
         facesTimer = setTimeout(flushPendingFaces, 0);
@@ -1147,7 +1159,7 @@ export function makeFlow(scroller, o) {
   // Anything that changes the setting keeps the reader on the same words.
   function reflow(given, gone = false) {   // gone: the reader has just gone on from what was chosen
     if (!scroller.isConnected || scroller.clientWidth < 1 || scroller.clientHeight < 1) return;
-    pendingFaces = false; clearTimeout(facesTimer); facesTimer = 0;
+    pendingFaces = false; clearTimeout(facesTimer); facesTimer = 0; toldUser = false;
     arrive(); const off = !given && active && strayed() ? into + scroller.scrollTop - still : into, at = given || (active && place()), kept = at?.top !== undefined || scroller.parentElement.classList.contains('turning') ? null : !given ? standing(at) : given === known ? stood : null;   // off: how far into the chapter, also when the reader has just moved and the browser has not said so
     cancelNeighbors();
     leafBed.invalidate({ defer: true });
@@ -1273,7 +1285,7 @@ export function makeFlow(scroller, o) {
     const moved = strayed(); if (moved) held = null; else pin();
     const y = scroller.scrollTop + geo.H * .4;
     let hit = active; if (moved) for (const [, P] of pages) if (P.page?.isConnected && P.page.offsetTop <= y && P.page.offsetTop + P.page.offsetHeight > y) hit = P;
-    if (hit && hit !== active) setActive(hit); tell(); active && active.onProgress?.(progress(active));
+    if (hit && hit !== active) setActive(hit); tell(moved); active && active.onProgress?.(progress(active));
   };
   scroller.addEventListener('scroll', onScroll, { passive: true });
   // Turned: what the keyboard reaches on another page, a footnote's mark for one, the browser brings into view by itself,
