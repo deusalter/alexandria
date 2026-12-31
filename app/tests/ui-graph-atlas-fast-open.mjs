@@ -313,10 +313,12 @@ try {
     );
     await f.evaluate(() => { window.__axZoomFrame = 1; });
 
-    // Zoom in while the stale graph stands, then wait for camera travel to settle.
+    // Zoom in with a real wheel gesture while the stale graph stands, then wait for camera travel to settle.
     const initialK = await f.evaluate(() => window.graph.atlas.cam.k);
-    await f.evaluate(() => { window.graph.zoom(2.2); });
-    await f.waitForFunction((k0) => !window.graph.atlas.travels && window.graph.atlas.cam.k > k0 * 1.5, initialK, { timeout: 10000 });
+    const frameBox = await fh.boundingBox();
+    await page.mouse.move(frameBox.x + frameBox.width / 2, frameBox.y + frameBox.height / 2);
+    await page.mouse.wheel(0, -360);
+    await f.waitForFunction((k0) => !window.graph.atlas.travels && window.graph.atlas.cam.k > k0 * 1.15, initialK, { timeout: 10000 });
     const camBefore = await f.evaluate(() => ({ x: window.graph.atlas.cam.x, y: window.graph.atlas.cam.y, k: window.graph.atlas.cam.k }));
 
     // Release fresh graph: deleted note must disappear in place and the zoomed camera must not jump.
