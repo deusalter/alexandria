@@ -42,14 +42,13 @@ await authenticateContext(page.context(), srv);
 page.setDefaultTimeout(12000);
 page.on('pageerror', (e) => pageErrors.push(e.message));
 
-const wakeBar = async () => {
+const wakeFoot = async () => {
   await page.mouse.move(960, 1076);
   await page.waitForFunction(() => !document.body.classList.contains('book-away')).catch(() => {});
-  if (await page.evaluate(() => document.documentElement.dataset.nav === 'left')) {
-    await nav.show(page);
-  } else {
-    await page.mouse.move(200, 4);
-  }
+};
+const clickNav = async (selector) => {
+  await wakeFoot();
+  await nav.clickHead(page, selector);
 };
 
 const visibleSpot = () => page.evaluate(() => {
@@ -99,8 +98,7 @@ try {
   assert.ok(beforeLeave.scrollLeft > 0, `expected mid-chapter spread, got ${JSON.stringify(beforeLeave)}`);
 
   await runner.check('Back from Notes restores the exact spread without jumping afterwards', async () => {
-    await wakeBar();
-    await page.click('#places a[href="#human-memory"]');
+    await clickNav('#places a[href="#human-memory"]');
     await page.waitForSelector('.nts, .page.days');
     await page.waitForFunction(() => !document.documentElement.classList.contains('book-pages'));
 
@@ -116,8 +114,7 @@ try {
   });
 
   await runner.check('Reader link from Settings restores the exact spread, and theme changes apply cleanly', async () => {
-    await wakeBar();
-    await page.click('#to-settings');
+    await clickNav('#to-settings');
     await page.waitForSelector('.page.settings');
 
     await page.click('#places a[href="#reader"]');
@@ -127,8 +124,7 @@ try {
     assert.deepEqual(returned, beforeLeave, `returned spread differs: ${JSON.stringify({ returned, beforeLeave })}`);
 
     // Now switch theme in Settings while Reader is suspended, then return to Reader
-    await wakeBar();
-    await page.click('#to-settings');
+    await clickNav('#to-settings');
     await page.waitForSelector('.page.settings');
     await page.evaluate(async () => {
       const { setTheme } = await import('/ui/js/themes.js');
@@ -145,7 +141,7 @@ try {
   });
 
   await runner.check('Turning Pages off and on keeps reading position without jumping, and opening another book replaces the suspended one', async () => {
-    await wakeBar();
+    await wakeFoot();
     await page.click('.read-foot button:text-is("Pages")');
     await page.waitForSelector('.book.reading-now.scrolled .blk');
     const scrolledAt = await visibleSpot();
@@ -154,15 +150,14 @@ try {
     const scrolledLater = await visibleSpot();
     assert.equal(scrolledLater.firstBlk, scrolledAt.firstBlk, 'scrolled position did not jump after neighbours attached');
 
-    await wakeBar();
+    await wakeFoot();
     await page.click('.read-foot button:text-is("Pages")');
     await page.waitForSelector('.book.reading-now.turned .blk');
     const turnedAgain = await visibleSpot();
     assert.ok(turnedAgain.scrollLeft > 0, 'turned mode stays mid-chapter');
 
     // Switch to a different book via Library route
-    await wakeBar();
-    await page.click('#places a[href="#library"]');
+    await clickNav('#places a[href="#library"]');
     await page.waitForSelector('.page.library');
     await page.evaluate((id) => { location.hash = `#reader/${id}`; }, textsB[0]);
     await page.waitForFunction((id) => document.querySelector('.book.reading-now')?.dataset.text === id, textsB[0]);

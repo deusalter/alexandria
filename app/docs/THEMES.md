@@ -49,7 +49,7 @@ kit.registerTheme({
   conditionNames: { day: 'the impression', night: 'the plate' },
   epithets: { library: 'the bed', ... },              // optional, one or two words; not shown at present
   swatch: { ground, leaf, ink, accent, chips },       // hex; agents compare themes by it
-  graph: 'cloisonne',                                 // the graph it opens: celestial, cloisonne, murmuration, pixelfield or planet
+  graph: 'cloisonne',                                 // optional theme-paired drawing; Atlas (`atlas`) is the default in every theme unless the person chooses another in Settings (`graph.of.<theme>`)
   reading: 'How to read this theme’s marks.',         // not shown at present
   slots: { shelf, ornament, furniture, opening, strand, nothing, month, day, here },   // optional components
   outlines: true,                                     // the shelf can draw a book you do not have yet (work.offered): faint, in full while it is chosen (kit.asYours(work) is how it would look were it yours), and in outline when kit.unknown(work)

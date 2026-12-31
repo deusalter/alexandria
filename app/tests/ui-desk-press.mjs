@@ -292,6 +292,34 @@ const checks = [
     equal(await wheel({ metaKey: true, deltaY: 120, side: 'right' }), true, 'Meta+wheel down calls preventDefault');
     equal(await p.textContent('.press-near'), 'Enlarge', 'Meta+wheel down returns to whole spread');
   }),
+  () => check('in the Studio export overlay, Escape steps back one thing at a time: menu, enlarged page, then closed', async () => {
+    const { p } = await open(LONG, {}, '#studio/' + MS + '/01');
+    await p.waitForSelector('.cm-content:focus');
+    await p.keyboard.press('Alt+c');
+    const exportBtn = p.locator('.pp-drawer-foot button', { hasText: 'Export' });
+    await exportBtn.waitFor({ state: 'visible' });
+    await exportBtn.click();
+    await p.waitForSelector('.desk-export .press-near', { state: 'visible' });
+    await p.waitForFunction(() => document.querySelector('.desk-export .press-frame:not(.coming)') && !document.querySelector('.desk-export .press-under')?.hidden);
+
+    // 1. Open Size menu -> Escape closes only the menu, Export stays open
+    await p.click('.desk-export .press-ask:has-text("Size") button');
+    await p.waitForSelector('.menu-list');
+    await p.keyboard.press('Escape');
+    await p.waitForFunction(() => !document.querySelector('.menu-list'));
+    ok(await p.locator('.desk-export').isVisible(), 'Escape from menu keeps Studio Export open');
+
+    // 2. Enlarge page -> Escape steps back from Whole to Enlarge, Export stays open
+    await p.click('.desk-export .press-near');
+    equal(await p.textContent('.desk-export .press-near'), 'Whole', 'enlarged in overlay');
+    await p.keyboard.press('Escape');
+    equal(await p.textContent('.desk-export .press-near'), 'Enlarge', 'first Escape steps back to preview');
+    ok(await p.locator('.desk-export').isVisible(), 'Export overlay stays open after stepping back from enlarged page');
+
+    // 3. Next Escape closes Export overlay
+    await p.keyboard.press('Escape');
+    await p.waitForFunction(() => !document.querySelector('.desk-export'));
+  }),
 ];
 await Promise.all([0, 1, 2].map(async () => { while (checks.length) await checks.shift()(); }));
 if (errors.length) console.log('FAIL the page raised errors: ' + [...new Set(errors)].slice(0, 3).join(' | '));
