@@ -642,56 +642,6 @@ function filterFilesOutsideArrived(files, state) {
   return files.filter((f) => !arrivedFileKeys.has(sameName(f)) && !isFileUnderFolderSet(f, arrivedKeys));
 }
 
-async function adoptSharedTransition(base, state, prewalkedFolders = null, prewalkedFiles = null) {
-  const held = await collectHeldFromOtherFiles(base);
-  if (held) {
-    const curArr = new Map(Object.keys(state.arrived || {}).map((k) => [sameName(k), k]));
-    for (const [k, v] of Object.entries(held.arrived || {})) {
-      const nk = sameName(k);
-      const existingKey = curArr.get(nk);
-      if (existingKey) state.arrived[existingKey] = mergeArrivedEntry(state.arrived[existingKey], v);
-      else {
-        state.arrived[k] = { ...v };
-        curArr.set(nk, k);
-      }
-    }
-    const curArrF = new Map(Object.keys(state.arrivedFiles || {}).map((k) => [sameName(k), k]));
-    for (const [k, v] of Object.entries(held.arrivedFiles || {})) {
-      const nk = sameName(k);
-      const existingKey = curArrF.get(nk);
-      if (existingKey) state.arrivedFiles[existingKey] = mergeArrivedEntry(state.arrivedFiles[existingKey], v);
-      else {
-        state.arrivedFiles[k] = { ...v };
-        curArrF.set(nk, k);
-      }
-    }
-  }
-  const { folders, files } =
-    prewalkedFolders && prewalkedFiles
-      ? { folders: prewalkedFolders, files: prewalkedFiles }
-      : await listNotePaths(base);
-  const arrivedKeys = new Set(Object.keys(state.arrived || {}).map(sameName));
-  const arrivedFileKeys = new Set(Object.keys(state.arrivedFiles || {}).map(sameName));
-  const knownKeys = new Set((state.known || []).map(sameName));
-  for (const f of folders) {
-    const k = sameName(f);
-    if (!knownKeys.has(k) && !isUnderFolderSet(f, arrivedKeys)) {
-      state.known.push(f);
-      knownKeys.add(k);
-    }
-  }
-  if (!Array.isArray(state.knownFiles)) state.knownFiles = [];
-  const knownFileKeys = new Set(state.knownFiles.map(sameName));
-  for (const f of files) {
-    const k = sameName(f);
-    if (!knownFileKeys.has(k) && !arrivedFileKeys.has(k) && !isFileUnderFolderSet(f, arrivedKeys)) {
-      state.knownFiles.push(f);
-      knownFileKeys.add(k);
-    }
-  }
-  state.sharedSeen = true;
-}
-
 /**
  * Initialize this computer's local known folders and files state once settings are settled.
  * Never overwrites an existing state file, so arrived folders and files stay held across restarts.
@@ -705,7 +655,7 @@ export async function initKnownFolders(archiveDir) {
   if (existing) {
     let dirty = false;
     if (sharedNow && !existing.sharedSeen) {
-      await adoptSharedTransition(base, existing);
+      existing.sharedSeen = true;
       dirty = true;
     }
     if (existing.knownFiles === null) {
@@ -816,7 +766,7 @@ export async function heldExternalPaths(archiveDir, rulesDoc, accessFn, prewalke
 
   let dirty = false;
   if (!state.sharedSeen) {
-    await adoptSharedTransition(base, state, currentFolders, currentFiles);
+    state.sharedSeen = true;
     dirty = true;
   }
   if (state.knownFiles === null) {

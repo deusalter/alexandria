@@ -1010,13 +1010,14 @@ try {
         closeNoteIndex(libB);
       }
 
-      // Copy back to A -> Open/o.md and root.md stay open on A too
+      // Copy back to A -> root.md (explicitly allowed) stays open, Shut/a.md stays closed,
+      // and Open/o.md (written externally after A's first start) waits safely on first sharing.
       await fs.cp(libB, libA, { recursive: true });
       process.env.ALEXANDRIA_APP_DATA = appDataA;
       const srvA1 = await startServer({ archiveDir: libA, port: 0 });
       try {
         await reconcileSyncArchive(libA, { autoMerge: false, force: true });
-        assert.equal(await isNoteAllowedForAgents(libA, 'Open/o.md'), true, 'Open/o.md stays open back on first install');
+        assert.equal(await isNoteAllowedForAgents(libA, 'Open/o.md'), false, 'Open/o.md unseen by A waits safely on first sharing');
         assert.equal(await isNoteAllowedForAgents(libA, 'root.md'), true, 'root.md stays open back on first install');
         assert.equal(await isNoteAllowedForAgents(libA, 'Shut/a.md'), false, 'Shut/a.md stays closed back on first install');
       } finally {
@@ -1397,6 +1398,57 @@ try {
         assert.equal(await isNoteAllowedForAgents(lib, 'Open/later.md'), false, 'file written while closed stays held with unwritable app data');
       } finally {
         await srv3.close();
+        closeNoteIndex(lib);
+      }
+    } finally {
+      process.env.ALEXANDRIA_APP_DATA = savedAppData;
+    }
+  });
+
+  await check('first sharing while new folders and files arrive together keeps all newly arrived paths waiting', async () => {
+    const savedAppData = process.env.ALEXANDRIA_APP_DATA;
+    const appDataFirst = path.join(root, 'FirstShareArrivalApp');
+    const lib = path.join(root, 'FirstShareArrivalLib');
+    try {
+      await fs.mkdir(appDataFirst, { recursive: true });
+      process.env.ALEXANDRIA_APP_DATA = appDataFirst;
+
+      await ensureArchiveLayout(lib);
+      await atomicWriteFile(path.join(lib, 'memory', 'notes', 'Shut', 'a.md'), '# A\n\nShut.\n', 'utf8');
+      await atomicWriteFile(path.join(lib, 'memory', 'notes', 'Open', 'o.md'), '# O\n\nExisting open note.\n', 'utf8');
+      await setFolderAgentAccess(lib, 'Shut', false);
+
+      // Start as a single-computer library (not shared yet).
+      const srv1 = await startServer({ archiveDir: lib, port: 0 });
+      try {
+        await reconcileSyncArchive(lib, { autoMerge: false, force: true });
+        assert.equal(await isNoteAllowedForAgents(lib, 'Open/o.md'), true);
+        assert.equal(await isNoteAllowedForAgents(lib, 'Shut/a.md'), false);
+      } finally {
+        await srv1.close();
+        closeNoteIndex(lib);
+      }
+
+      // Another computer's mark arrives together with new folders and files before its settings.
+      await atomicWriteJson(path.join(lib, '.alexandria', 'settings-state-aaaaaaaaaaaaaaaa.json'), {
+        version: 1,
+        settled: true,
+        at: new Date().toISOString(),
+      });
+      await atomicWriteFile(path.join(lib, 'memory', 'notes', 'Open', 'arr', 'n.md'), '# Arr\n\nArrived folder note.\n', 'utf8');
+      await atomicWriteFile(path.join(lib, 'memory', 'notes', 'Open', 'new.md'), '# New\n\nArrived file.\n', 'utf8');
+      await atomicWriteFile(path.join(lib, 'memory', 'notes', 'root.md'), '# Root\n\nArrived root note.\n', 'utf8');
+
+      const srv2 = await startServer({ archiveDir: lib, port: 0 });
+      try {
+        await reconcileSyncArchive(lib, { autoMerge: false, force: true });
+        assert.equal(await isNoteAllowedForAgents(lib, 'Open/arr/n.md'), false, 'arrived subfolder stays waiting on first sharing');
+        assert.equal(await isNoteAllowedForAgents(lib, 'Open/new.md'), false, 'arrived file stays waiting on first sharing');
+        assert.equal(await isNoteAllowedForAgents(lib, 'root.md'), false, 'arrived root note stays waiting on first sharing');
+        assert.equal(await isNoteAllowedForAgents(lib, 'Open/o.md'), true, 'existing open note stays open');
+        assert.equal(await isNoteAllowedForAgents(lib, 'Shut/a.md'), false, 'closed note stays closed');
+      } finally {
+        await srv2.close();
         closeNoteIndex(lib);
       }
     } finally {
