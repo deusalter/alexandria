@@ -34,9 +34,7 @@ async function emptySetupRoutes(page) {
   await page.route('**/api/agents', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
 }
 async function resetNotes(srv) {
-  for (const sub of ['memory/notes', '.trash']) {
-    await fs.rm(path.join(srv.archiveDir, sub), { recursive: true, force: true });
-  }
+  await fs.rm(path.join(srv.archiveDir, 'memory', 'notes'), { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
 }
 

@@ -22,7 +22,7 @@ const PLACES = {
   'the Reader and the Studio': [`reader/t-${WALDEN}-3`, DRAFT],
 };
 let srv = null, browser = null;
-const still = (p) => p.evaluate(() => new Promise((done) => { let at = performance.now(); const from = at, w = new MutationObserver(() => { at = performance.now(); }); w.observe(document.body, { subtree: true, childList: true, attributes: true }); (function look() { const now = performance.now(); if ((document.fonts.status === 'loaded' && now - at > 80) || now - from > 5000) { w.disconnect(); done(); } else setTimeout(look, 20); })(); }));
+const still = (p) => p.evaluate(() => new Promise((done) => { let at = performance.now(); const from = at, w = new MutationObserver(() => { at = performance.now(); }); w.observe(document.body, { subtree: true, childList: true, attributes: true }); (function look() { const now = performance.now(); if ((document.fonts.status === 'loaded' && now - at > 120) || now - from > 5000) { w.disconnect(); done(); } else setTimeout(look, 20); })(); }));
 async function open([width, height], theme = 'mordant') {
   const c = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' }); await c.addInitScript(voices()); await authenticateContext(c, srv);   // with a voice there is one word more in the foot
   const p = await c.newPage(); p.setDefaultTimeout(20000); p.on('pageerror', (e) => errors.push(e.message));

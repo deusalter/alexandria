@@ -550,7 +550,7 @@ export async function within(page, ms, fn, arg) {
 
 // Wait for a condition with a clear error message on timeout.
 /** As page.waitForFunction, for a function that has to wait itself: that one takes the promise of an async function for a yes. */
-export const waitInPage = (page, fn, arg, what = 'it does not come about in the page') => waitForCondition(() => page.evaluate(fn, arg), what, 15000);
+export const waitInPage = (page, fn, arg, what = 'it does not come about in the page', timeoutMs = 15000) => waitForCondition(() => page.evaluate(fn, arg), what, timeoutMs);
 
 export async function waitForCondition(fn, message, timeoutMs = 6000, intervalMs = 25) {
   const deadline = Date.now() + patient(timeoutMs);
