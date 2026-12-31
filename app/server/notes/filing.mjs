@@ -7,6 +7,15 @@ import { keyOf } from '../people/cast.mjs';
 import { agentAccess } from './privacy.mjs';
 import { getArchiveWriteGen, noteIndexDbPath, ensureNoteIndexReady } from './index-db.mjs';
 import { createNote, validateRelPath } from './store.mjs';
+import { novelOf } from '../team/novel.mjs';
+
+const RESERVED_FOLDER = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+function safeFolderName(raw) {
+  let s = String(raw || '').replace(/[<>:"/\\|?*#^\[\]\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim();
+  s = s.replace(/^\.+/, '').replace(/[. ]+$/, '').trim();
+  if (!s || RESERVED_FOLDER.test(s)) return '';
+  try { return validateRelPath(s); } catch { return ''; }
+}
 
 const binding = (dir, id) => safeResolve(manuscriptDir(dir, id), 'belongs.json');
 const inside = (path, root) => path === root || path.startsWith(root + '/');
@@ -28,7 +37,10 @@ export async function projectAt(dir, folder, project) {
       if (typeof title !== 'string' || !title || title === '.' || title === '..' || title.includes('\\')) continue;
       const parts = folder.split('/'), at = parts.findIndex(p => p && keyOf(p) === keyOf(title));
       roots = at >= 0 ? [parts.slice(0, at + 1).join('/')] : [];
-      if (!folder && id === project && !title.includes('/') && await fs.stat(safeResolve(dir, 'memory', 'notes', title)).then(s => s.isDirectory(), () => false)) roots = [title];
+      if (!folder && id === project) {
+        const guessed = await novelOf(dir, project).catch(() => null);
+        if (guessed?.folders?.length) roots = [guessed.folders[0]];
+      }
     }
     for (const root of roots) if (typeof root === 'string' && root) found.push({ id, root, roots, explicit: !!said, filing: said?.filing || {} });
   }
@@ -58,13 +70,11 @@ export async function destination(dir, body) {
   const p = await projectAt(dir, folder, project);
   if (!p) {
     if (!folder && isManuscriptId(project)) {
-      const said = await readJsonIfExists(binding(dir, project)).catch(() => null);
-      if (!said || !Array.isArray(said.folders)) {
-        const msTitle = (await readJsonIfExists(manuscriptMetaPath(dir, project)).catch(() => null))?.title;
-        const safe = typeof msTitle === 'string'
-          ? msTitle.replace(/[<>:"/\\|?*#^\[\]\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim()
-          : '';
-        if (safe && safe !== '.' && safe !== '..') return safe;
+      const guessed = await novelOf(dir, project).catch(() => null);
+      if (guessed?.folders?.length) return guessed.folders[0];
+      if (!guessed || guessed.guessed !== false) {
+        const safe = safeFolderName(guessed?.title || (await readJsonIfExists(manuscriptMetaPath(dir, project)).catch(() => null))?.title);
+        if (safe) return safe;
       }
     }
     return folder;

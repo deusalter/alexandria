@@ -104,9 +104,116 @@ try {
       return [...lb.children].filter((el) => el.getAttribute('role') !== 'option' && el.getAttribute('aria-hidden') !== 'true').map((el) => el.className);
     });
     assert.deepEqual(badChildren, [], '#desk-list[role=listbox] must contain only role=option rows');
-    await page.keyboard.press('Escape');
+    // Verify edit card stands directly under the edited row (chapter 2) and disappears when switching to Notes tab.
+    const editGeom = await page.evaluate(() => {
+      const r2 = document.querySelector('#desk-list .pp-row[aria-selected=true]')?.getBoundingClientRect();
+      const r3 = document.querySelector('#desk-list .pp-row[aria-selected=true]')?.nextElementSibling?.getBoundingClientRect();
+      const card = document.querySelector('.pp-toc .pp-card.pp-edit')?.getBoundingClientRect();
+      return { r2, r3, card };
+    });
+    assert.ok(editGeom.card && editGeom.r2 && Math.abs(editGeom.card.top - editGeom.r2.bottom) <= 3, `edit card should sit directly under its row: ${JSON.stringify(editGeom)}`);
+    if (editGeom.r3 && editGeom.r3.height > 0) {
+      assert.ok(editGeom.card.bottom <= editGeom.r3.top + 3, `edit card should not overlap the next row: ${JSON.stringify(editGeom)}`);
+    }
+    await page.locator('.pp-toc .pp-tab', { hasText: 'Notes' }).click();
+    const cardVisibleOnNotes = await page.locator('.pp-toc .pp-card.pp-edit').isVisible();
+    assert.equal(cardVisibleOnNotes, false, 'chapter edit card must hide when switching to the Notes tab');
+    await page.locator('.pp-toc .pp-tab', { hasText: 'Chapters' }).click();
 
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
+    await ctx.close();
+  });
+
+  await runner.check('nested guessed book folder keeps existing notes on New note, and reserved/dot titles still create notes cleanly', async () => {
+    const { json: longRes } = await api('POST', '/api/manuscripts', { title: 'The Long Book', kind: 'novel' });
+    const longId = longRes.manuscript.id;
+    await fs.mkdir(path.join(notesDir, 'Writing', 'The Long Book'), { recursive: true });
+    for (const name of ['Characters', 'Places', 'Timeline']) {
+      await fs.writeFile(path.join(notesDir, 'Writing', 'The Long Book', `${name}.md`), `${name} notes.\n`, 'utf8');
+    }
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#studio/${longId}/01`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => Boolean(window.AX?.state?.page?.view));
+
+    // Confirm all three existing notes appear in Contents -> Notes.
+    await page.locator('.pp-toc .pp-tab', { hasText: 'Notes' }).click();
+    for (const name of ['Characters', 'Places', 'Timeline']) {
+      await page.locator('.pp-toc .pp-note-row', { hasText: name }).waitFor({ state: 'visible', timeout: 8000 });
+    }
+
+    // Open Beside -> Notes, type "Lamp keeper", choose New note.
+    await page.keyboard.press('Alt+b');
+    const besideFind = page.locator('.desk-beside .pp-find');
+    await besideFind.waitFor({ state: 'visible', timeout: 8000 });
+    await besideFind.fill('Lamp keeper');
+    const newOpt = page.locator('.desk-beside .beside-book', { hasText: 'New note' });
+    await newOpt.waitFor({ state: 'visible', timeout: 8000 });
+    await newOpt.click();
+    await page.locator('.desk-beside .sheet textarea.md-edit, .desk-beside .sheet .md-block').first().waitFor({ state: 'visible', timeout: 8000 });
+    await page.keyboard.type('Keeps the outer lamp.');
+
+    // Wait for Lamp keeper.md to land inside Writing/The Long Book/ (and NEVER a new top-level The Long Book/).
+    let landed = false;
+    for (let i = 0; i < 60 && !landed; i++) {
+      try { await fs.access(path.join(notesDir, 'Writing', 'The Long Book', 'Lamp keeper.md')); landed = true; } catch { await page.waitForTimeout(100); }
+    }
+    assert.equal(landed, true, 'Lamp keeper.md must be saved inside existing nested Writing/The Long Book/');
+    let topLevelExists = false;
+    try { await fs.access(path.join(notesDir, 'The Long Book')); topLevelExists = true; } catch {}
+    assert.equal(topLevelExists, false, 'must never create a shadowing top-level The Long Book folder');
+
+    // Reload and confirm all four notes remain listed in Contents -> Notes.
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => Boolean(window.AX?.state?.page?.view));
+    await page.locator('.pp-toc .pp-tab', { hasText: 'Notes' }).click();
+    for (const name of ['Characters', 'Places', 'Timeline', 'Lamp keeper']) {
+      await page.locator('.pp-toc .pp-note-row', { hasText: name }).waitFor({ state: 'visible', timeout: 8000 });
+    }
+
+    // Reserved Windows title ("CON") and trailing-dot title ("End...") can still create notes without error.
+    const { json: conRes } = await api('POST', '/api/manuscripts', { title: 'CON', kind: 'novel' });
+    const conNote = await api('POST', '/api/notes/file', { title: 'Con Note', content: 'Safe.', project: conRes.manuscript.id });
+    assert.equal(conNote.status, 201, `CON book should still create notes: ${JSON.stringify(conNote.json)}`);
+    const { json: dotRes } = await api('POST', '/api/manuscripts', { title: 'End...', kind: 'novel' });
+    const dotNote = await api('POST', '/api/notes/file', { title: 'Dot Note', content: 'Safe.', project: dotRes.manuscript.id });
+    assert.equal(dotNote.status, 201, `End... book should still create notes: ${JSON.stringify(dotNote.json)}`);
+    assert.equal(dotNote.json.note.path, 'End/Dot Note.md', 'trailing dots stripped from new folder name');
+
+    assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
+    await ctx.close();
+  });
+
+  await runner.check('very low window opens Contents centered on the active chapter', async () => {
+    const { json: manyRes } = await api('POST', '/api/manuscripts', { title: 'Twenty Chapters', kind: 'novel' });
+    const manyId = manyRes.manuscript.id;
+    const dm = (await api('GET', `/api/manuscripts/${manyId}/draft`)).json;
+    const revs = Object.fromEntries(Object.entries(dm.texts || {}).map(([k, v]) => [k, v.rev]));
+    const order = Array.from({ length: 20 }, (_, i) => ({ n: i + 1, title: `Chapter ${i + 1}` }));
+    const texts = Object.fromEntries(order.map((c) => [String(c.n).padStart(2, '0'), `Text of ${c.title}.`]));
+    await api('PUT', `/api/manuscripts/${manyId}/draft`, { base: revs, orderRev: dm.orderRev, order, texts });
+
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 320 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#studio/${manyId}/15`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => Boolean(window.AX?.state?.page?.view));
+    const listVis = await page.locator('#desk-list').isVisible().catch(() => false);
+    if (!listVis) await page.keyboard.press('Alt+c');
+    await page.locator('#desk-list .pp-row[aria-selected=true]').waitFor({ state: 'visible', timeout: 8000 });
+    await page.waitForFunction(() => {
+      const toc = document.querySelector('.pp-toc');
+      const row = document.querySelector('#desk-list .pp-row[aria-selected=true]');
+      if (!toc || !row) return false;
+      const tr = toc.getBoundingClientRect(), rr = row.getBoundingClientRect();
+      return rr.height > 0 && rr.top >= tr.top - 2 && rr.bottom <= tr.bottom + 2;
+    }, null, { timeout: 6000 });
     await ctx.close();
   });
 
