@@ -22,10 +22,14 @@ export const open = async (n, size, state = {}, query = '', keys = {}, theme = '
     if (r.request().method() === 'PUT') {
       try {
         const body = r.request().postDataJSON();
-        if (body && typeof body.key === 'string') {
-          if (body.value === undefined) delete live[body.key];
-          else live[body.key] = body.value;
-          if (typeof body.seq === 'number') liveKeys[body.key] = body.seq;
+        const items = Array.isArray(body?.entries) ? body.entries : (body && typeof body.key === 'string' ? [body] : []);
+        for (const item of items) {
+          if (!item || typeof item.key !== 'string') continue;
+          const prevSeq = typeof liveKeys[item.key] === 'number' ? liveKeys[item.key] : 0;
+          if (typeof item.seq === 'number' && item.seq < prevSeq) continue;
+          if (item.value === undefined) delete live[item.key];
+          else live[item.key] = item.value;
+          if (typeof item.seq === 'number') liveKeys[item.key] = item.seq;
         }
       } catch {}
     }
