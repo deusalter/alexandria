@@ -36,7 +36,7 @@ export function makeFlow(scroller, o) {
   let neighborFrame = 0, neighborTimer = 0;
   let chunkTimer = 0, chunkMeasureBox = null, chunkMeasureGen = 0, lastTurnAt = 0;
   let pendingFaces = false, facesTimer = 0;
-  const CHUNK_THRESHOLD = 240, CHUNK_FIRST = 48, CHUNK_STEP = 56, CHUNK_HEAD_COMPOSE = 10;
+  const CHUNK_THRESHOLD = 600, CHUNK_FIRST = 48, CHUNK_STEP = 56, CHUNK_HEAD_COMPOSE = 10;
   const activeSteps = new Set();
   const stopSteps = (P) => {
     if (!P?._steps) return;
@@ -612,7 +612,9 @@ export function makeFlow(scroller, o) {
     dress(P);
     count(P);
     if (type.turned && P === active) {
-      sheet = atEnd ? (P._chunkSheetStart + P._chunkSheets - 1) : P._chunkSheetStart;
+      sheet = atEnd === 'words'
+        ? (P._chunkSheetStart + Math.max(0, P._chunkSheets - 1 - (P._chunkTail || 0)))
+        : (atEnd ? (P._chunkSheetStart + P._chunkSheets - 1) : P._chunkSheetStart);
       P.col.scrollLeft = to(P, sheet);
       leafBed.invalidate();
       if (!quiet) { settle(P); tellNow(); }
@@ -1595,7 +1597,7 @@ export function makeFlow(scroller, o) {
     if (type.turned) {
       if (P._chunked) {
         const targetCi = end ? P._chunks.length - 1 : 0;
-        if (P._chunkIdx !== targetCi) { lastTurnAt = performance.now(); loadChunk(P, targetCi, { atEnd: end }); return; }
+        if (P._chunkIdx !== targetCi) { lastTurnAt = performance.now(); loadChunk(P, targetCi, { atEnd: end ? 'words' : false }); return; }
       }
       const from = sheet, next = end ? words(P) - 1 : 0; if (next === from) return; lastTurnAt = performance.now(); leafBed.animate(P, from, next, next > from ? 1 : -1);
     }
