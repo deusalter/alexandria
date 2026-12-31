@@ -838,7 +838,8 @@ function blockIdxFromId(blockId) {
   return m ? Math.max(0, Number(m[1]) - 1) : -1;
 }
 
-function fallbackTitleOf(fallbackText) {
+function fallbackTitleOf(fallbackText, targetTextId = null) {
+  if (fallbackText && typeof fallbackText === 'object' && targetTextId && fallbackText.id && fallbackText.id !== targetTextId) return '';
   const raw = typeof fallbackText === 'string'
     ? fallbackText
     : (fallbackText?.title || fallbackText?.short || fallbackText?.label || '');
@@ -901,7 +902,7 @@ function trailingNamedTextTitle(work, textId, fallbackText, orderMap, list) {
     if (hti != null && hti > lastHti) lastHti = hti;
   }
   if (lastHti < 0 || ti <= lastHti) return '';
-  const stored = fallbackTitleOf(fallbackText) || tocTitleOf(work, textId);
+  const stored = fallbackTitleOf(fallbackText, textId) || tocTitleOf(work, textId);
   if (!stored || isPageRangeTitle(stored)) return '';
   return stored;
 }
@@ -972,7 +973,7 @@ export function chapterNameAt(work, place, fallbackText = null, {
       if (skipOpening && hd.opening) return '';
       return display ? displayHeadingTitle(hd.title) : String(hd.title || '').trim();
     }
-    return fallbackTitleOf(fallbackText) || tocTitleOf(work, place.textId);
+    return fallbackTitleOf(fallbackText, place.textId) || tocTitleOf(work, place.textId);
   }
-  return fallbackTitleOf(fallbackText) || tocTitleOf(work, place?.textId);
+  return fallbackTitleOf(fallbackText, place?.textId) || tocTitleOf(work, place?.textId);
 }

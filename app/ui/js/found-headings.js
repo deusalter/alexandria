@@ -72,7 +72,8 @@ function blockIdxOf(blockId, blocks) {
 
 const SYNTHETIC_PAGE_RANGE_RE = /^(?:pages\s+(?:\d+|[ivxlcdm]+)\s*[-\u2010-\u2014]\s*(?:\d+|[ivxlcdm]+)|page\s+(?:\d+|[ivxlcdm]+))$/i;
 
-function fallbackTitleOf(fallbackText) {
+function fallbackTitleOf(fallbackText, targetTextId = null) {
+  if (fallbackText && typeof fallbackText === 'object' && targetTextId && fallbackText.id && fallbackText.id !== targetTextId) return '';
   const raw = typeof fallbackText === 'string'
     ? fallbackText
     : (fallbackText?.title || fallbackText?.short || fallbackText?.label || '');
@@ -136,7 +137,7 @@ function trailingNamedTextTitle(work, textId, fallbackText, orderMap, list) {
     if (hti != null && hti > lastHti) lastHti = hti;
   }
   if (lastHti < 0 || ti <= lastHti) return '';
-  const stored = fallbackTitleOf(fallbackText) || tocTitleOf(work, textId);
+  const stored = fallbackTitleOf(fallbackText, textId) || tocTitleOf(work, textId);
   if (!stored || SYNTHETIC_PAGE_RANGE_RE.test(stored)) return '';
   return stored;
 }
@@ -248,11 +249,11 @@ export function chapterNameAt(work, place, fallbackText = null, {
       if (skipOpening && hd.opening) return '';
       return display ? displayHeadingTitle(hd.title) : String(hd.title || '').trim();
     }
-    const fb = fallbackTitleOf(fallbackText) || tocTitleOf(work, place?.textId);
+    const fb = fallbackTitleOf(fallbackText, place?.textId) || tocTitleOf(work, place?.textId);
     if (!fb || (hideRange && SYNTHETIC_PAGE_RANGE_RE.test(fb))) return '';
     return fb;
   }
-  const s = fallbackTitleOf(fallbackText) || tocTitleOf(work, place?.textId);
+  const s = fallbackTitleOf(fallbackText, place?.textId) || tocTitleOf(work, place?.textId);
   if (!s) return '';
   if (hideRange && SYNTHETIC_PAGE_RANGE_RE.test(s)) return '';
   return s;
