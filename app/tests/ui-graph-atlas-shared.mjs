@@ -30,7 +30,36 @@ async function waitAtlasSettled(page) {
     null,
     { timeout: 25000 },
   );
+  await f.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
   return f;
+}
+
+async function settledLandPoint(f, landId) {
+  await f.waitForFunction(
+    (id) => {
+      const a = window.graph?.atlas;
+      if (!a || a.moving || a.travels) return false;
+      const idx = a.lands.findIndex(l => l.id === id);
+      if (idx < 0) return false;
+      return Boolean(a.names.boxes.find(x => x[0] === idx));
+    },
+    landId,
+    { timeout: 10000 },
+  );
+  // Wait two frames so names.boxes reflects the settled picture after any shut/open or revert transition.
+  await f.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  return f.evaluate((id) => {
+    const a = window.graph.atlas;
+    const idx = a.lands.findIndex(l => l.id === id);
+    const b = a.names.boxes.find(x => x[0] === idx);
+    if (!b) return null;
+    const cy = (b[2] + b[4]) / 2;
+    for (const t of [0.5, 0.25, 0.75, 0.15, 0.85]) {
+      const cx = b[1] + (b[3] - b[1]) * t;
+      if (a.noteAt(cx, cy) < 0 && a.landAt(cx, cy) === idx) return { idx, x: cx, y: cy };
+    }
+    return { idx, x: (b[1] + b[3]) / 2, y: cy };
+  }, landId);
 }
 
 try {
@@ -191,12 +220,8 @@ try {
     await f.waitForFunction(() => !window.graph.atlas.arranged.isLandShut(window.graph.atlas.lands.findIndex(l => l.id === 'Orchard')), null, { timeout: 5000 });
 
     // Only this on Orchard -> #way MUST say All › Orchard!
-    const oBox2 = await f.evaluate(() => {
-      const a = window.graph.atlas;
-      const oi = a.lands.findIndex(l => l.id === 'Orchard');
-      const b = a.names.boxes.find(x => x[0] === oi);
-      return b ? { x: (b[1] + b[3]) / 2, y: (b[2] + b[4]) / 2 } : null;
-    });
+    const oBox2 = await settledLandPoint(f, 'Orchard');
+    assert.ok(oBox2, 'Orchard label must be settled and clickable');
     await f.locator('#gl').click({ button: 'right', position: { x: oBox2.x, y: oBox2.y } });
     await f.locator('#land-menu .lm-act', { hasText: 'Only this' }).click();
     await f.locator('#way button[aria-current="location"]').waitFor({ state: 'visible', timeout: 6000 });
@@ -329,6 +354,22 @@ try {
       const a = window.graph.atlas;
       return a.arranged.isLandShut(a.lands.findIndex(l => l.id === 'Harbor')) === false;
     }, null, { timeout: 5000 });
+    await page.waitForFunction(
+      () => window.alexandria.log.every(x => x.status === 'stepped-back'),
+      null,
+      { timeout: 5000 },
+    );
+    await waitInPage(
+      page,
+      async () => {
+        const s = await fetch('/api/state', { cache: 'no-store' }).then(r => r.json());
+        const log = s?.state?.hand?.state?.log || s?.state?.['hand.state']?.log || [];
+        return log.every(x => x.status === 'stepped-back');
+      },
+      undefined,
+      'stepped-back agent state persisted before reload',
+      6000,
+    );
 
     // Reload once more -> both agent changes stayed stepped-back and both user changes stayed undone!
     await page.reload({ waitUntil: 'domcontentloaded' });
@@ -388,7 +429,22 @@ try {
 
     await page.unroute('**/api/arrange');
     await page.unroute('**/api/agents');
+    // Close Ask / arrange card so it does not cover the graph canvas in the next check, and wait for revert to settle.
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(
+      () => !document.querySelector('.dlg, .dl-dock, .live-arrange-card'),
+      null,
+      { timeout: 5000 },
+    ).catch(async () => {
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('.dlg, .dl-dock, .live-arrange-card'), null, { timeout: 5000 });
+    });
     await page.evaluate(() => window.alexandria.revert());
+    await f.waitForFunction(() => {
+      const a = window.graph.atlas;
+      return !a.moving && !a.travels && a.arranged.state().gathers.length === 0 && !a.arranged.isLandShut(a.lands.findIndex(l => l.id === 'Harbor'));
+    }, null, { timeout: 8000 });
+    await f.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
   });
 
   await runner.check('long & tiny land names stay visible, cache-deleted overlap pushes unpinned apart, and small window keeps map reachable', async () => {
@@ -409,18 +465,19 @@ try {
     assert.ok(namesInfo.pinDist < 120, `tiny land name must stand near it (dist=${namesInfo.pinDist.toFixed(1)})`);
 
     // Drag Quarry onto Harbor, delete .alexandria/graph cache, reload -> Quarry stays, Harbor pushed apart!
-    const qh = await f.evaluate(() => {
+    const qPt = await settledLandPoint(f, 'Quarry');
+    assert.ok(qPt, 'Quarry label must be settled before dragging');
+    const qh = await f.evaluate((pt) => {
       const a = window.graph.atlas;
       const n = a.nodes.length;
-      const qi = a.lands.findIndex(l => l.id === 'Quarry');
+      const qi = pt.idx;
       const hi = a.lands.findIndex(l => l.id === 'Harbor');
-      const qb = a.names.boxes.find(b => b[0] === qi);
       return {
         qi, hi,
-        qx: (qb[1] + qb[3]) / 2, qy: (qb[2] + qb[4]) / 2,
+        qx: pt.x, qy: pt.y,
         hx: a.X(n + hi), hy: a.Y(n + hi),
       };
-    });
+    }, qPt);
     const frameRect = await page.locator('#graph-host iframe:not([hidden])').boundingBox();
     await page.mouse.move(frameRect.x + qh.qx, frameRect.y + qh.qy);
     await page.mouse.down();
@@ -588,6 +645,11 @@ try {
       const k = window.graph.atlas.lands.findIndex(l => l.id === 'Orchard');
       return Boolean(window.graph.atlas.arranged.colorOfLand(k));
     }, 'step8 redo Orchard agent after reload');
+    await page.waitForFunction(
+      () => window.alexandria.log.filter(x => x.status === 'applied').length === 2,
+      null,
+      { timeout: 5000 },
+    );
     const logAfterRedo = await page.evaluate(() => window.alexandria.log.map(x => x.status));
     assert.equal(logAfterRedo.filter(s => s === 'applied').length, 2, `both agent entries should be applied after redo: ${JSON.stringify(logAfterRedo)}`);
 

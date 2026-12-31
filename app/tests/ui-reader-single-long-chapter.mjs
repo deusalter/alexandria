@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
+import { measureMachinePace } from './helpers/machine-pace.mjs';
 
 const runner = createRunner();
 const must = (ok, msg) => { if (!ok) throw new Error(msg); };
@@ -190,6 +191,7 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#library`, { waitUntil: 'load' });
     await page.waitForSelector('.page.library .shelf', { timeout: 25000 });
     await page.waitForTimeout(300);
+    const pace = await measureMachinePace(page);
 
     await page.evaluate(() => {
       window.__tOpen = performance.now();
@@ -243,8 +245,8 @@ try {
       };
     });
     must(opened.chunked && opened.mountedBlocks < 120 && opened.totalBlocks === 2000, `expected windowed mount, got ${JSON.stringify(opened)}`);
-    const openLimit = process.env.CI ? 1800 : 600;
-    must(opened.firstMs <= openLimit, `first spread took ${opened.firstMs} ms (limit ${openLimit} ms)`);
+    const openLimit = Math.round(600 * pace.scale);
+    must(opened.firstMs <= openLimit, `first spread took ${opened.firstMs} ms (limit ${openLimit} ms, pace ${pace.scale.toFixed(2)}x, median ${pace.medianMs} ms)`);
     must(opened.pages > 350 && opened.pages < 600, `unexpected initial page estimate: ${opened.pages}`);
 
     // Immediately turn a page while background slicing is running.
@@ -300,9 +302,9 @@ try {
         maxAfterFirst: afterFirst.reduce((m, t) => Math.max(m, t.dur), 0),
       };
     });
-    const postTaskLimit = process.env.CI ? 180 : 100;
+    const postTaskLimit = Math.round(100 * pace.scale);
     const overLimit = settled.afterFirstOver100.filter((t) => t.dur > postTaskLimit);
-    must(overLimit.length === 0, `long tasks > ${postTaskLimit} ms after first spread: ${JSON.stringify(overLimit)}`);
+    must(overLimit.length === 0, `long tasks > ${postTaskLimit} ms (pace ${pace.scale.toFixed(2)}x, median ${pace.medianMs} ms) after first spread: ${JSON.stringify(overLimit)}`);
     must(settled.pages > 350 && settled.pages < 600, `unexpected settled pages: ${settled.pages}`);
     must(!settled.approxNow, `expected exact page count without ~ once slices complete, got "${settled.readN}"`);
     const distinctTotals = [...new Set(settled.totalHistory.map((h) => h.total))];
