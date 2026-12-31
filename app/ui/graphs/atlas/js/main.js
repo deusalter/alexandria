@@ -6,7 +6,7 @@ import { hosted } from '../../hosted.js';
 import { createCame } from '../../came.js';
 import { onGone } from '../../live.js';
 import { makeWheelKind } from '../../../js/wheel.js';
-import { readDress, mix, hex } from './dress.js';
+import { readDress, mix, hex, assignLandHues, stepContrast, legacyIndexFor, oklabDistance } from './dress.js';
 import { createDraw } from './draw.js';
 import { createNames } from './names.js';
 import { closer, layLands, readLands } from './lands.js';
@@ -201,7 +201,8 @@ async function begin() {
     return share;
   }
   const topOf = k => { while (k >= 0 && lands[k].parent >= 0) k = lands[k].parent; return k; };
-  let tops = lands.map((l, k) => k).filter(k => lands[k].parent < 0).sort((a, b) => lands[b].all - lands[a].all);
+  const sortTops = ls => ls.map((l, k) => k).filter(k => ls[k].parent < 0).sort((a, b) => ls[b].all - ls[a].all || (ls[a].id < ls[b].id ? -1 : ls[a].id > ls[b].id ? 1 : a - b));
+  let tops = sortTops(lands);
   const membersOf = k => { const all = [], go = x => { for (const i of lands[x].own) all.push(i); lands[x].kids.forEach(go); }; go(k); return all; };
 
   let hover = -1, hoverLand = -1, chosen = -1, chosenLink = -1, litSet = null, dimNow = 0, dimGoal = 0, drag = null, app = null, arranged = null;
@@ -440,7 +441,23 @@ async function begin() {
   const landsFor = () => lands.map(l => { const [nw, nh] = names.ofLand(l); return { x: l.x, y: l.y, hx: l.hx, hy: l.hy, ox: l.ox, oy: l.oy, r: l.r, ownR: l.ownR, parent: l.parent, gap: l.parent < 0 ? 60 : 12, ny: l.ny, nw: nw / 2 + 4, nh: nh / 2 + 3 }; });
   const start = alpha => worker.postMessage({ op: 'start', places: at.slice(0, 2 * N), size: size, weight, land: landOf, lands: landsFor(), links: Float32Array.from(links), alpha });
   worker.onmessage = ({ data }) => {
-    if (data.op === 'still') { moving = false; if (follows && chosen < 0 && !drag) goTo(whole_()), (slow = 1); keepPlaces(); sched.nudge(); return; }
+    if (data.op === 'still') {
+      moving = false;
+      if (followLand >= 0 && chosen < 0 && !drag) {
+        const target = followLand;
+        followLand = -1;
+        const f = room();
+        const v = holdingLands([target], { x: f.x + 24, y: f.y + 24, w: f.w - 48, h: f.h - 48 }, 6, 1.04);
+        enteredLand = target;
+        enteredZoom = v[2];
+        goTo(v);
+      } else if (follows && chosen < 0 && !drag) {
+        goTo(whole_()), (slow = 1);
+      }
+      keepPlaces();
+      sched.nudge();
+      return;
+    }
     moving = true;
     if (goal) worker.postMessage({ op: 'back', places: goal }, [goal.buffer]);
     goal = data.places;
@@ -501,17 +518,25 @@ async function begin() {
       }
       for (const c of l.kids) boundsOf(c, acc);
     };
+    const wholeZoom = Math.max(0.05, whole_()[2] || cam.k || 0.5);
+    const laid = names.lay(from, wholeZoom, N);
     const summary = [];
     for (let k = 0; k < lands.length; k++) {
       const l = lands[k];
-      if (l.parent >= 0 || !l.name) continue;
+      if (l.depth > 1 || (l.depth > 0 && !l.name)) continue;
       const acc = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
       boundsOf(k, acc);
       const lx = from[2 * (N + k)], ly = from[2 * (N + k) + 1];
       if (acc.minX > acc.maxX) { acc.minX = lx - l.r; acc.maxX = lx + l.r; acc.minY = ly - l.r; acc.maxY = ly + l.r; }
+      const s = laid[k];
+      const wide = s && s.px > 0 && s.w > 0 ? Math.round(((s.w * wholeZoom) / s.px) * 100) / 100 : null;
       summary.push({
-        id: l.id, name: l.name, x: r(lx), y: r(ly), r: r(l.r), inner: r(l.inner), em: r(l.em),
+        id: l.id, name: l.name, depth: l.depth, parentId: l.parent >= 0 ? lands[l.parent]?.id || null : null,
+        settled: true,
+        x: r(lx), y: r(ly), r: r(l.r), inner: r(l.inner), em: r(l.em),
         minX: r(acc.minX), maxX: r(acc.maxX), minY: r(acc.minY), maxY: r(acc.maxY), count: l.all,
+        ...(wide ? { wide } : {}),
+        ...(s?.side ? { side: s.side } : {}),
       });
     }
     if (summary.length) window.parent.postMessage({ type: 'atlas.layout', lands: summary }, location.origin);
@@ -559,30 +584,78 @@ async function begin() {
     });
     return { how, col, top, ends, way, from, into };
   }
-  let dressState = null; // { how, col, top, ends, way, from, into, landRgb }
+  let dressState = null; // { how, col, top, ends, way, from, into, landRgb, hueByTop, effectiveHues }
+  let stableTheme = null;
+  let stableFamilyByLandId = new Map(); // landId -> family name kept stable across live additions & day/night
   function dress(easeColour = false) {
     look = readDress();
+    if (stableTheme !== look.theme) {
+      stableTheme = look.theme;
+      stableFamilyByLandId = new Map();
+    }
     document.documentElement.style.background = hex(look.ground);
     for (const [name, value] of Object.entries({ '--ground': hex(look.ground), '--ink': hex(look.ink), '--soft': hex(look.soft), '--accent': hex(look.accent), '--label': look.faces.label })) document.documentElement.style.setProperty(name, value);
     const of = lands.map(() => null);
-    let r = 0;
-    tops.forEach(k => (of[k] = lands[k].name ? look.hues[r++ % look.hues.length] : look.soft));
+    const namedTops = tops.filter(k => lands[k].name);
+    // Respect user/agent chosen colours first so neighbours never share a chosen land's colour.
+    const fixed = new Map();
+    if (arranged) {
+      for (const k of namedTops) {
+        const chosenIdx = arranged.chosenHueOfLand(k);
+        if (chosenIdx != null && chosenIdx >= 0 && chosenIdx < look.hues.length) {
+          fixed.set(k, chosenIdx);
+        } else {
+          const ov = arranged.colorOfLand(k);
+          if (ov) {
+            let best = 0, bestD = Infinity;
+            for (let h = 0; h < look.hues.length; h++) {
+              const d = oklabDistance(ov, look.hues[h]);
+              if (d < bestD) { bestD = d; best = h; }
+            }
+            fixed.set(k, best);
+          }
+        }
+      }
+    }
+    // Preserve existing lands' families within the same theme (and across day/night) so adding a note/folder never shifts other lands.
+    const prev = new Map();
+    for (const [id, fam] of stableFamilyByLandId) {
+      const idx = look.families.indexOf(fam);
+      if (idx >= 0) prev.set(id, idx);
+    }
+    const hueByTop = assignLandHues(namedTops, lands, look.hues, { fixed, prev });
+    for (const k of namedTops) {
+      const h = hueByTop.get(k);
+      if (h != null && !fixed.has(k) && look.families[h]) {
+        stableFamilyByLandId.set(lands[k].id, look.families[h]);
+      }
+    }
+    tops.forEach(k => (of[k] = lands[k].name ? look.hues[hueByTop.get(k) ?? 0] : look.soft));
     lands.forEach((l, k) => {
       if (l.parent < 0) return;
-      const nth = lands[l.parent].kids.indexOf(k), swing = ((nth * 0.618034) % 1) - 0.5, hue = look.hues[(tops.indexOf(topOf(k)) + 1 + (nth % 3)) % look.hues.length];
+      const topHueIdx = hueByTop.get(topOf(k)) ?? 0;
+      const nth = lands[l.parent].kids.indexOf(k), swing = ((nth * 0.618034) % 1) - 0.5, hue = look.hues[(topHueIdx + 1 + (nth % 3)) % look.hues.length];
       const c = mix(of[l.parent], hue, l.depth === 1 ? 0.10 + 0.10 * (nth % 3) : 0.05);
-      of[k] = mix(c, swing > 0 ? look.ink : look.ground, Math.abs(swing) * 0.22);
+      of[k] = stepContrast(mix(c, swing > 0 ? look.ink : look.ground, Math.abs(swing) * 0.22), look.ground, look.ink, 3.0);
     });
-    baseHues = of.slice();
+    // Keep natural (unchosen) hues separately so "Land's own" in the menu shows the colour a land reverts to.
+    const ownHues = of.slice();
+    for (const k of fixed.keys()) {
+      const withoutK = new Map(fixed);
+      withoutK.delete(k);
+      const natMap = assignLandHues(namedTops, lands, look.hues, { fixed: withoutK, prev });
+      ownHues[k] = look.hues[natMap.get(k) ?? 0];
+    }
+    baseHues = ownHues;
     if (arranged) {
       for (let k = 0; k < lands.length; k++) {
         const ov = arranged.colorOfLand(k);
         if (ov) of[k] = ov;
       }
     }
-    const landRgb = of.map(c => mix(c, look.ink, 0.22));
+    const landRgb = of.map(c => stepContrast(mix(c, look.ink, 0.22), look.ground, look.ink, 4.5));
     const next = buildDressBuffers(of);
-    const nextState = { ...next, landRgb };
+    const nextState = { ...next, landRgb, hueByTop, effectiveHues: of };
     if (easeColour && dressState && !still.matches) {
       let prev = dressState;
       if (colourEase && colourT < 1) {
@@ -650,10 +723,17 @@ async function begin() {
       document.fonts.load(`20px ${fam}`).catch(() => {});
     }
   }
+  const syncDress = () => {
+    const now = readDress();
+    if (!look || now.key !== look.key || hex(now.ground) !== hex(look.ground) || hex(now.accent) !== hex(look.accent)) dress();
+  };
   try {
     const page = window.parent !== window && window.parent.document.documentElement;
     if (page) {
-      const watch = new MutationObserver(() => { const before = look.key; const now = readDress(); if (now.key !== before || hex(now.ground) !== hex(look.ground)) dress(); });
+      const watch = new MutationObserver(() => {
+        syncDress();
+        requestAnimationFrame(syncDress);
+      });
       watch.observe(page, { attributes: true, attributeFilter: ['data-theme', 'data-light', 'class', 'style'] });
       onGone(() => watch.disconnect());
     }
@@ -739,10 +819,20 @@ async function begin() {
         goLand(k);
       }
     },
-    onColour: (k, hueIdx) => {
+    onColour: (k, picked) => {
       const id = lands[k]?.id;
       if (!id) return;
-      arranged.recordUser({ kind: 'colour', land: id, hue: hueIdx == null ? null : hueIdx });
+      if (picked == null) {
+        arranged.recordUser({ kind: 'colour', land: id, family: null, colour: null, hue: null });
+      } else if (typeof picked === 'object') {
+        const fam = picked.family || (look?.families?.[picked.hue] ?? null);
+        const legacyNum = legacyIndexFor(look?.theme || 'mordant', Boolean(look?.night), fam, look);
+        arranged.recordUser({ kind: 'colour', land: id, family: fam, colour: null, hue: legacyNum });
+      } else {
+        const fam = look?.families?.[picked] ?? null;
+        const legacyNum = legacyIndexFor(look?.theme || 'mordant', Boolean(look?.night), fam, look);
+        arranged.recordUser({ kind: 'colour', land: id, family: fam, colour: null, hue: legacyNum });
+      }
       saveUserAtlas();
     },
     onToggleShut: k => {
@@ -762,6 +852,8 @@ async function begin() {
       isOnly: arranged.userOnlyLand() === k,
       isShut: isLandDirectlyShut(k),
       chosenHue: arranged.chosenHueOfLand(k),
+      chosenFamily: arranged.chosenFamilyOfLand(k),
+      chosenColour: arranged.chosenExactColourOfLand(k),
       returnFocus,
     });
   }
@@ -923,6 +1015,7 @@ async function begin() {
     }
     if (!dx && !dy) return;
     mine();
+    wheeledOut = false;
     anchor = null;
     travels = false;
     const [nx, ny] = keepIn(cam.x + dx / cam.k, cam.y + dy / cam.k);
@@ -935,9 +1028,11 @@ async function begin() {
     e.preventDefault();
     pinchBy(e);
   }, { passive: false });
-  const mine = () => { follows = false; slow = 0; };
+  const mine = () => { follows = false; followLand = -1; slow = 0; };
+  let wheeledOut = false;
   function zoomAt(times, x, y, direct = false) {
     mine();
+    wheeledOut = times < 1;
     const k = clamp((direct ? cam.k : to.k) * times, limit(), NEAREST);
     const w = inWorld(x, y);
     if (direct) {
@@ -952,14 +1047,15 @@ async function begin() {
     }
     sched.wake();
   }
-  let enteredLand = -1, enteredZoom = 0;
-  function goLand(k) {
+  let enteredLand = -1, enteredZoom = 0, followLand = -1;
+  function goLand(k, { follow = false } = {}) {
     const f = room();
     mine();
     app?.went();
     const v = holdingLands([k], { x: f.x + 24, y: f.y + 24, w: f.w - 48, h: f.h - 48 }, 6, 1.04);
     enteredLand = k;
     enteredZoom = v[2];
+    followLand = follow && (moving || goal != null) ? k : -1;
     goTo(v);
   }
 
@@ -1028,7 +1124,17 @@ async function begin() {
     placeWay();
     wayBox = way.length ? [wayBack.offsetLeft, wayBack.offsetTop, wayBack.offsetLeft + wayBack.offsetWidth, wayBack.offsetTop + wayBack.offsetHeight] : null;
   }
-  const placeWay = () => { const f = app?.free(); if (f) (wayBack.style.left = f.x + 28 + 'px'), (wayBack.style.top = f.y + 26 + 'px'); };
+  const placeWay = () => {
+    const f = app?.free();
+    if (!f) return;
+    let left = f.x + 28;
+    const top = f.y + 26;
+    for (const b of app?.keep?.() || []) {
+      if (b[0] < 220 && b[1] < 90 && b[3] > top - 6 && b[2] + 12 > left) left = b[2] + 12;
+    }
+    wayBack.style.left = left + 'px';
+    wayBack.style.top = top + 'px';
+  };
 
   // Keyboard shortcut to open the land menu when a land is hovered or reached (`ContextMenu` / `Shift+F10`),
   // and `Escape` to leave `Only this` cleanly.
@@ -1071,7 +1177,12 @@ async function begin() {
       if (far < 0.02 && !moving) { at.set(goal); goal = null; } else if (!moving) sched.nudge();
     }
     stepColourEase(dt);
-    if (slow && follows && moving && !drag && chosen < 0) goTo(whole_());
+    if (followLand >= 0 && (moving || goal != null) && !drag && chosen < 0) {
+      const f = room();
+      const v = holdingLands([followLand], { x: f.x + 24, y: f.y + 24, w: f.w - 48, h: f.h - 48 }, 6, 1.04);
+      enteredZoom = v[2];
+      goTo(v);
+    } else if (slow && follows && moving && !drag && chosen < 0) goTo(whole_());
     if (travels) {
       const f = still.matches ? 1 : 1 - Math.exp(-dt / (slow ? 0.45 : 0.085)), k0 = cam.k;
       cam.k = k0 * (to.k / k0) ** f;
@@ -1186,14 +1297,16 @@ async function begin() {
     const gatheredClose = f < 0 && frameNotes.length ? frameNotes.filter(x => x.kind === 'name' && Array.isArray(x.nodes)).flatMap(x => x.nodes) : [];
     const closeNotes = f >= 0 && tied[f].length <= 14 ? tied[f].map(k => (edges[k].source === f ? edges[k].target : edges[k].source)) : gatheredClose.length <= 14 ? gatheredClose : [];
     draw.frame({ at: activeAt, seen: marks, cam, w: W, h: H, dpr, dim: dimNow, time: clock, focus: f, near: n, any: f >= 0 && !still.matches ? dimNow : 0, many: waysLit * (look.night ? 1 : 2.5), thin: clamp(0.55 + cam.k * 0.5, 0.6, 1.25) });
-    titlesMove = names.frame({ at: activeAt, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: wayBox ? [wayBox] : [], right: chosen >= 0 || chosenLink >= 0 ? room().x + room().w : W, close: closeNotes, notes: frameNotes, fading, reduced: still.matches });
+    const hostKeep = app?.keep?.() || [];
+    const keepBoxes = wayBox ? [wayBox, ...hostKeep] : hostKeep;
+    titlesMove = names.frame({ at: activeAt, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: keepBoxes, right: chosen >= 0 || chosenLink >= 0 ? room().x + room().w : W, close: closeNotes, notes: frameNotes, fading, reduced: still.matches });
     crumbs();
     app?.frame?.();
     placeWay();
   }
   sched.loop(renderFrame);
   jump(whole_());
-  publishLayout(at);
+  if (stays >= 0.5) publishLayout(at);
   start(stays > 0.98 ? 0 : stays ? 0.18 : still.matches ? 0.4 : 0.9);
 
   // ---------- the app around it ----------
@@ -1260,7 +1373,8 @@ async function begin() {
     onLandMoveRestore: posMap => applyLandPositionsToSim(posMap),
     onHistoryBranch: () => window.parent.postMessage({ type: 'graph.branched' }, location.origin),
   });
-  arranged.hydrateUser(rawAtlas);
+  const migratedColours = arranged.hydrateUser(rawAtlas);
+  if (migratedColours) saveUserAtlas();
   dress();
   syncShutCache(true);
   // Paint the opening frame synchronously before graph.ready so lands and names are readable the instant the veil lifts.
@@ -1281,6 +1395,7 @@ async function begin() {
       goTo(v);
     },
     at: i => { const x = X(i), y = Y(i); return x < 0 || y < 0 || x > W || y > H ? null : [x, y]; },
+    freed: () => { placeWay(); sched.wake(); },
     view,
     giveBack: v => v && (mine(), goTo([v.x, v.y, v.k])),
     restore: v => v && (mine(), jump([v.x, v.y, v.k])),
@@ -1288,13 +1403,25 @@ async function begin() {
     zoom: times => { const f = room(); zoomAt(times, f.x + f.w / 2, f.y + f.h / 2); },
     zoomAt,
     atMaxZoom: () => to.k >= NEAREST * 0.99,
+    atWhole: () => {
+      if (!wheeledOut || arranged?.userOnlyLand?.() >= 0) return false;
+      const [, , wk] = whole_();
+      if (to.k > wk * 1.04) return false;
+      const f = room(), laid = names.lay(at, to.k, N);
+      return tops.every(k => {
+        const [l, t, r, b] = boxOf(k, to.k, laid);
+        const sx0 = W / 2 + (l - to.x) * to.k, sx1 = W / 2 + (r - to.x) * to.k;
+        const sy0 = H / 2 + (t - to.y) * to.k, sy1 = H / 2 + (b - to.y) * to.k;
+        return sx0 >= f.x - 24 && sx1 <= f.x + f.w + 24 && sy0 >= f.y - 24 && sy1 <= f.y + f.h + 24;
+      });
+    },
     whole: () => { if (arranged.userOnlyLand() >= 0) arranged.clearUserOnly(); follows = true; slow = 0; goTo(whole_()); },
     pickLink: linkAt,
     hovered: () => hover,
     ink: () => null,
   });
   app = {
-    free: h.free, went: h.went, frame: h.frame,
+    free: h.free, keep: h.keep, went: h.went, frame: h.frame,
     choose: (i, x, y) => h.inspect(i, x, y),
     inspect: h.inspect,
     opened: (i, x, y) => h.opened(i, x, y),
@@ -1619,7 +1746,7 @@ async function begin() {
       rank = measured.rank;
       lands = nextLands;
       landOf = nextLandOf;
-      tops = lands.map((l, k) => k).filter(k => lands[k].parent < 0).sort((a, b) => lands[b].all - lands[a].all);
+      tops = sortTops(lands);
 
       rows = nextRows;
       at = nextAt;
@@ -1655,6 +1782,7 @@ async function begin() {
       chosen = mapNodeId(oldChosenId);
       hover = mapNodeId(oldHoverId);
       hoverLand = oldHoverLandId && newLandById.has(oldHoverLandId) ? newLandById.get(oldHoverLandId) : -1;
+      followLand = -1;
       if (chosenLink >= edges.length) chosenLink = -1;
       if (oldLitIds) {
         const nextSet = new Set();
@@ -1752,6 +1880,14 @@ async function begin() {
       get at() { return at; }, get moving() { return moving || goal != null; }, get travels() { return travels; },
       get resizeCount() { return resizeCount; }, get bufferResizeCount() { return bufferResizeCount; },
       X, Y, noteAt, landAt,
+      look: () => look && { theme: look.theme, night: look.night, ground: look.ground, ink: look.ink, hues: look.hues.slice(), families: look.families?.slice() },
+      landColors: () => tops.filter(k => lands[k].name).map(k => ({
+        id: lands[k].id, name: lands[k].name, x: lands[k].x, y: lands[k].y, r: lands[k].r,
+        hueIdx: dressState?.hueByTop?.get(k) ?? null,
+        family: arranged?.chosenFamilyOfLand(k) || look?.families?.[dressState?.hueByTop?.get(k) ?? 0] || null,
+        shore: dressState?.effectiveHues?.[k] || baseHues[k],
+        label: dressState?.landRgb?.[k] || null,
+      })),
     },
   });
   addEventListener('message', async ev => {
@@ -1763,7 +1899,7 @@ async function begin() {
     }
     if (m.type === 'graph.control' && ['legend', 'revert', 'untouched', 'stepBack', 'undo', 'redo', 'late', 'update', 'goLand', 'shown'].includes(m.op)) {
       let ok = true;
-      if (m.op === 'late') dress();
+      if (m.op === 'late') { dress(); requestAnimationFrame(syncDress); }
       else if (m.op === 'shown') {
         staleHidden = false;
         retryStaleNow();
@@ -1776,7 +1912,7 @@ async function begin() {
             const box = names.boxes.find(b => b[0] === k);
             openLandMenuAt(k, box ? (box[1] + box[3]) / 2 : X(N + k), box ? box[4] + 4 : Y(N + k), canvas);
           } else {
-            goLand(k);
+            goLand(k, { follow: true });
           }
         }
       }

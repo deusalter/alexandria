@@ -173,7 +173,7 @@ export function createNames(canvas, init) {
         x = sides[0].x;
         y = sides[0].y;
       }
-      all[i] = { px, x, w, y, left, right, topMin, botMax, edge, botEdge, named, half, shown: !!l.name && (named || px > 11) };
+      all[i] = { px, x, w, y, side: said[i].side || 'top', left, right, topMin, botMax, edge, botEdge, named, half, shown: !!l.name && (named || px > 11) };
     }
     return all;
   }
@@ -505,8 +505,8 @@ export function createNames(canvas, init) {
         const small = l.depth ? 10.5 : 9; // smaller than this nobody reads it
         let goal = l.there * (named ? 1 : step(small, small + 3.5, size_)) * (1 - step(Math.max(w, h) * 0.62, Math.max(w, h) * 1.05, half));
         if (l.depth === 0) goal = l.there * (1 - step(Math.max(w, h) * 0.75, Math.max(w, h) * 1.3, half));
-        if (firstFrame) landShown[k] = reduced ? goal : goal > 0.02 ? Math.max(landShown[k], goal * 0.85) : 0;
-        else landShown[k] = reduced ? goal : ease(landShown[k], goal, dt, 0.065);
+        if (firstFrame) landShown[k] = reduced ? goal : goal > 0.02 ? Math.max(landShown[k], goal * 0.9) : 0;
+        else landShown[k] = reduced ? goal : ease(landShown[k], goal, dt, 0.045);
 
         const landL = (wl - cam.x) * cam.k + w / 2, landR = (wr - cam.x) * cam.k + w / 2;
         const landT = (wt - cam.y) * cam.k + h / 2, landB = (wb - cam.y) * cam.k + h / 2;

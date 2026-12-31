@@ -465,6 +465,7 @@ export function createBookPageModel(w) {
   }
 
   return {
+    key: countKey(w),
     chapters: entries,
     total,
     hasPages,
@@ -483,3 +484,11 @@ export function createBookPageModel(w) {
     locateAnnotation,
   };
 }
+
+createBookPageModel.keyOf = (w) => {
+  if (!w || typeof w !== 'object') return '';
+  const key = countKey(w);
+  const c = globalThis.ALEXANDRIA_PAGE_COUNTS?.find(r => r.id === w.id && r.key === key);
+  return `${key}|${c ? `${c.pages.length}:${c.exact?.filter(Boolean).length || 0}` : ''}`;
+};
+createBookPageModel.globalKey = () => JSON.stringify([settings(''), globalThis.ALEXANDRIA_PAGE_COUNTS?.length || 0]);

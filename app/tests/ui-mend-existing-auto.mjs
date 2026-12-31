@@ -10,6 +10,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { startServer } from '../server/index.mjs';
+import { isBookOpenInReader } from '../server/routes/reading.mjs';
 import { putState } from '../server/writes.mjs';
 import { authenticateContext, createRunner, launchBrowser, waitForCondition } from './ui-harness.mjs';
 
@@ -123,12 +124,25 @@ try {
   await runner.check('an open book waits until closed, then background mending runs by itself', async () => {
     const openRes = await fetch(`${baseUrl}/api/reading/open`, { method: 'POST', headers, body: JSON.stringify({ book: workId }) });
     assert.equal(openRes.status, 200);
+    // Turning into the next chapter sends clock end then focus without a new /api/reading/open: the book stays open.
+    const view = { book: workId, chapter: textId, from: 0, to: 10, length: 20, kind: 'read' };
+    for (const event of ['focus', 'end', 'focus']) {
+      const r = await fetch(`${baseUrl}/api/reading/clock`, { method: 'POST', headers, body: JSON.stringify({ event, view }) });
+      assert.equal(r.status, 200);
+    }
+    assert.equal(isBookOpenInReader(srv.server, workId), true, 'book must stay open after chapter turn end+focus');
     await new Promise((r) => setTimeout(r, 400));
     assert.equal((await readMeta()).scanMended, undefined, 'must not mend while open in Reader');
     assert.equal((await readCh()).blocks[0].text, b1Orig);
 
     const closeRes = await fetch(`${baseUrl}/api/reading/open`, { method: 'POST', headers, body: JSON.stringify({ book: null }) });
     assert.equal(closeRes.status, 200);
+    // Late in-flight reading clock events after leaving for the Library must never re-lock the book.
+    for (const event of ['pulse', 'focus', 'blur']) {
+      const r = await fetch(`${baseUrl}/api/reading/clock`, { method: 'POST', headers, body: JSON.stringify({ event, view }) });
+      assert.equal(r.status, 200);
+    }
+    assert.equal(isBookOpenInReader(srv.server, workId), false, 'late clock events after leaving must not re-open book');
     await waitForCondition(async () => Boolean((await readMeta()).scanMended?.count >= 3), 'background mend did not run after closing book', 8000);
 
     const ch = await readCh();
@@ -149,6 +163,47 @@ try {
     assert.equal(JSON.parse((await fs.readFile(path.join(archiveDir, 'proposals', 'notes.jsonl'), 'utf8')).trim()).quote, 'Waiting, fanning');
     assert.equal(JSON.parse(await fs.readFile(path.join(archiveDir, 'scholar', 'quotations', 'q-001.json'), 'utf8')).quote, 'Waiting, fanning');
     assert.equal(await fs.readFile(path.join(archiveDir, 'summons', 's-lantern-1.json'), 'utf8'), summonsRaw, 'summons answer stays as written');
+  });
+
+  await runner.check('open-book guard survives chapter turn, 35 minutes of pulses, expires on silence, and ignores late events after leaving', async () => {
+    const winHeaders = { ...headers, 'X-Alexandria-Client': 'win-long-read' };
+    const realNow = Date.now;
+    let fakeNow = realNow();
+    Date.now = () => fakeNow;
+    try {
+      const stayBook = 'w-stay-open';
+      const view = { book: stayBook, chapter: 't-stay-1', from: 0, to: 10, length: 20, kind: 'read' };
+      assert.equal((await fetch(`${baseUrl}/api/reading/open`, { method: 'POST', headers: winHeaders, body: JSON.stringify({ book: stayBook }) })).status, 200);
+      // Chapter turn: clock end then focus does not clear the window's open book.
+      assert.equal((await fetch(`${baseUrl}/api/reading/clock`, { method: 'POST', headers: winHeaders, body: JSON.stringify({ event: 'end', view }) })).status, 200);
+      assert.equal(isBookOpenInReader(srv.server, stayBook), true, 'end alone must not release explicitly open book');
+      assert.equal((await fetch(`${baseUrl}/api/reading/clock`, { method: 'POST', headers: winHeaders, body: JSON.stringify({ event: 'focus', view: { ...view, chapter: 't-stay-2' } }) })).status, 200);
+      assert.equal(isBookOpenInReader(srv.server, stayBook), true, 'end then focus keeps book open');
+
+      // 35 minutes with regular pulses stays open past the 30-minute silence TTL.
+      for (const mins of [10, 20, 30, 35]) {
+        fakeNow = realNow() + mins * 60 * 1000;
+        assert.equal((await fetch(`${baseUrl}/api/reading/clock`, { method: 'POST', headers: winHeaders, body: JSON.stringify({ event: 'pulse', view }) })).status, 200);
+        assert.equal(isBookOpenInReader(srv.server, stayBook), true, `must stay open at ${mins} minutes with pulses`);
+      }
+
+      // Long silence (> 30 minutes without pulses) eventually releases it.
+      fakeNow += 31 * 60 * 1000;
+      assert.equal(isBookOpenInReader(srv.server, stayBook), false, 'long silence must release open book');
+
+      // Leaving explicitly clears it and ignores late clock events for the old book.
+      const leaveBook = 'w-leave-book';
+      const leaveView = { book: leaveBook, chapter: 't-leave-1', from: 0, to: 10, length: 20, kind: 'read' };
+      assert.equal((await fetch(`${baseUrl}/api/reading/open`, { method: 'POST', headers: winHeaders, body: JSON.stringify({ book: leaveBook }) })).status, 200);
+      assert.equal(isBookOpenInReader(srv.server, leaveBook), true);
+      assert.equal((await fetch(`${baseUrl}/api/reading/open`, { method: 'POST', headers: winHeaders, body: JSON.stringify({ book: null }) })).status, 200);
+      for (const event of ['pulse', 'focus', 'move', 'blur']) {
+        assert.equal((await fetch(`${baseUrl}/api/reading/clock`, { method: 'POST', headers: winHeaders, body: JSON.stringify({ event, view: leaveView }) })).status, 200);
+      }
+      assert.equal(isBookOpenInReader(srv.server, leaveBook), false, 'late clock events after leaving must be ignored');
+    } finally {
+      Date.now = realNow;
+    }
   });
 
   await runner.check('Search and dictionary lookup find the mended whole word', async () => {

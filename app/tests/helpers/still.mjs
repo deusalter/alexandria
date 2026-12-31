@@ -132,7 +132,7 @@ export async function openWatched(browser, srv, { address = '#library', viewport
         const why = [now.moving.length && `moves: ${tally(now.moving).join(', ')}`, now.rested <= rest && `runs: ${tally(now.log.slice(-30)).slice(0, 5).join(', ')}`, since <= rest && `asks: ${tally(sent.slice(-10)).join(', ')}`, due.length && `waits for a picture: ${due.map((t) => `${t.at}, for ${t.age} ms`).join(', ')}`, open.size && `waits for: ${[...open].map((r) => new URL(r.url()).pathname).join(', ')}`];
         throw new Error(`${what} is never still. ${why.filter(Boolean).join('. ')}`);
       }
-      await wait(Math.min(150, rest / 2));
+      await wait(Math.min(35, rest / 2));
     }
   }
   /** Whether so many ms pass in which no picture of the window is drawn. A blinking cursor is one of the things only this

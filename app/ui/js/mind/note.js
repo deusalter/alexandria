@@ -6,7 +6,7 @@ import { afterYou, emit, on } from '../bus.js';
 import { h, orWords } from '../dom.js';
 import { inSight, putBack, recall } from '../in-sight.js';
 import { keyed } from '../commands.js';
-import { announce, clearToast, nothing, toast } from '../pieces.js';
+import { announce, clearToast, nothing, nowhere, toast } from '../pieces.js';
 import { go, guardAutoScroll, isAutoPicked, placeName, replace } from '../router.js';
 import { capitals } from '../script.js';
 import { state } from '../state.js';
@@ -26,7 +26,7 @@ import { attachSplitMenu, pickedSlice, relocateSlice } from './split.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { daysHref } from '../edge.js';
 import { folderWord } from './filing.js';
-import { arrow, openMenu } from '../menu.js';
+import { arrow, menuOpen, openMenu } from '../menu.js';
 import { linksOf, placeAfter, placeIn, renderEmbed, spotAt, writtenBase } from './embed.js';
 import { noteNames } from './link-names.js';
 import { outline } from './outline.js';
@@ -306,6 +306,7 @@ export async function note(P, at) {
     vars: () => ({ title: OPEN.title, folder: P.folder, date: iso() }),
     give: (text, at, own, which, template, startClosed = false) => {
       begun = { text, at, template, startClosed };
+      if (startClosed) templateStartedClosed = true;
       say(own); // one that writes itself in leaves you at the name
     },
     back: () => body.start(),
@@ -403,7 +404,7 @@ export async function note(P, at) {
   /* From now on it is saved there. */
   async function lies(path, folder) {
     P.folder = folder;
-    if (!locationWord.word.hidden) locationWord.draw();
+    locationWord.draw();
     let now = null;
     if (path) {
       const same = title.value === called(); // or you are giving it one here, and that is next
@@ -490,16 +491,22 @@ export async function note(P, at) {
     if (text === saved) return;
     try {
       sent = text;
+      const applyClosed = Boolean((begun?.startClosed || templateStartedClosed) && !closed && text.trim());
       const payload = {
         path: P.path,
         content: text,
         expectedMtimeMs: mtime,
         ...(rev ? { expectedRev: rev } : {}),
+        ...(applyClosed ? { startClosed: true } : {}),
       };
       const ka = Boolean(opts.keepalive && JSON.stringify(payload).length < 60000);
       if (ka) keepaliveSent = putSig(P.path, '', text);
       const s = await api('PUT', '/api/notes/file', payload, ka ? { keepalive: true } : undefined).finally(() => (sent = null));
       late = false;
+      if (applyClosed) {
+        if (begun) begun.startClosed = false;
+        templateStartedClosed = false;
+      }
       mtime = s.note.mtimeMs;
       rev = s.note.rev || null;
       wroteIn({ path: P.path }, saved, text);
@@ -639,12 +646,15 @@ export async function note(P, at) {
   // What the Graph draws of a note: its name, and what it leads to.
   const drawnOf = x => JSON.stringify([x.path, x.title, (x.outgoingLinks || []).map(l => l.resolvedPath || l.target)]);
   let drawn = drawnOf(n),
-    closed = n.allowAgents === false; // your words in it stay as private as it is
+    closed = n.allowAgents === false, // your words in it stay as private as it is
+    held = Boolean(n.agentHeld),
+    templateStartedClosed = false;
   /** What was linked or shown a moment ago is known now. */
   function learn(now) {
     const was = drawn;
     drawn = drawnOf(now);
     closed = now.allowAgents === false;
+    held = Boolean(now.agentHeld);
     rule?.refresh();
     emit('notes:changed', { words: drawn === was });
     P.relink(now);
@@ -669,7 +679,7 @@ export async function note(P, at) {
   };
   /** What you wrote, as a note of its own next to the one that changed. */
   async function beside(text) {
-    return api('POST', '/api/notes/beside', { path: P.path, content: text, closed });
+    return api('POST', '/api/notes/beside', { path: P.path, content: text, closed: closed || Boolean(begun?.startClosed || templateStartedClosed) });
   }
   const draftKey = 'n-' + (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
   let renamingTo = null;
@@ -685,7 +695,7 @@ export async function note(P, at) {
         title,
         content: text,
         clientKey: draftKey,
-        ...(begun?.startClosed ? { startClosed: true } : {}),
+        ...((begun?.startClosed || templateStartedClosed) ? { startClosed: true } : {}),
         ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }),
       };
       const ka = Boolean(opts.keepalive && JSON.stringify(payload).length < 60000);
@@ -758,6 +768,7 @@ export async function note(P, at) {
   let dropPendingAlias = null;
   /** Gives the file its new name while you go on writing: the page is not drawn again. */
   async function rename(writing, { keepOnFail = false } = {}) {
+    clearTimeout(timer);
     const before = P.path;
     const wasUntitled = untitled;
     await write();
@@ -792,6 +803,7 @@ export async function note(P, at) {
         fit();
       }
       nowOpen()?.redrawColumn?.(false);
+      if (nowhere()) (P.page.isConnected ? title : nowOpen()?.page?.querySelector('.ns-title, .sheet'))?.focus({ preventScroll: true });
       const undo = async () => {
         if (refused || P.path !== to) return;
         if (P.page.isConnected) await write();
@@ -828,6 +840,10 @@ export async function note(P, at) {
           nowOpen()?.redrawColumn?.(true);
         }
         toast('Put back.');
+        if (nowhere()) {
+          if (P.page.isConnected && title.isConnected) title.focus({ preventScroll: true });
+          else nowOpen()?.page?.querySelector('.ns-title, .sheet')?.focus({ preventScroll: true });
+        }
       };
       (P.page.isConnected ? inTurn(undo) : undo()).catch(failed);
     };
@@ -898,24 +914,32 @@ export async function note(P, at) {
     }
     return !refused;
   }
+  let titleEdited = false;
   /** The name it had, before you wrote another. */
   function unnamed() {
     keepaliveSent = null;
+    titleEdited = false;
     title.value = called();
     nameIn();
     fit();
   }
-  title.addEventListener('input', () => { keepaliveSent = null; fit(); nameIn(); });
+  title.addEventListener('focus', () => { titleEdited = false; });
+  title.addEventListener('input', () => { keepaliveSent = null; titleEdited = true; fit(); nameIn(); });
   title.addEventListener('keydown', e => {
-    if (e.key === 'Enter' || (e.key === 'ArrowDown' && title.selectionStart === title.value.length)) {
+    const down = e.key === 'ArrowDown' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && (
+      title.selectionStart === title.value.length ||
+      (!title.value.slice(title.selectionEnd).includes('\n') && title.scrollHeight <= (parseFloat(getComputedStyle(title).lineHeight) || 32) * 1.6)
+    );
+    if (e.key === 'Enter' || down) {
       e.preventDefault();
-      body.start();
+      body.start(down ? { front: true } : undefined);
     } else if (e.key === 'Escape') {
+      e.preventDefault();
       unnamed();
-      title.blur();
+      body.el.focus({ preventScroll: true });
     }
   });
-  title.addEventListener('blur', () => inTurn(() => rename(true)));
+  title.addEventListener('blur', () => { titleEdited = false; inTurn(() => rename(true)); });
   let chosen = false, waitingForWords = false;
   const hints = () => ({ template: begun?.template, cast: P.cast });
   async function relocate(folder, automatic = false) {
@@ -932,7 +956,7 @@ export async function note(P, at) {
   const locationWord = folderWord(() => P.folder, () => P.path, folder => {
     chosen = true;
     inTurn(async () => { await write(); await relocate(folder); });
-  }, { beside: P.beside, fresh: !P.path });
+  }, { beside: P.beside, fresh: !P.path, onOpenBar: f => P.showFolderInBar?.(f) });
   const rule = P.beside ? null : noteRule(P, () => rev);
   const worked = h('button', { type: 'button', class: 'ns-work', hidden: true, onmousedown: e => e.preventDefault(), onclick: () => P.work?.begin(), ...keyed('Alt K', 'Ask for work') }, 'Work');
   const inlineBacklinks = h('section', { class: 'ns-backlinks', 'aria-label': 'Linked from', hidden: true });
@@ -1018,8 +1042,7 @@ export async function note(P, at) {
                 return useAsTemplate(kind, {
                   name: title.value.trim() || own,
                   content: body.text(),
-                  ...(P.path ? { fromNote: P.path } : {}),
-                  ...(closed ? { startClosed: true } : {}),
+                  ...(P.path ? { fromNote: P.path } : (begun?.startClosed || templateStartedClosed) ? { startClosed: true } : {}),
                 });
               });
             const pickedForSplit = P.path ? pickedSlice(body) : null;
@@ -1035,7 +1058,16 @@ export async function note(P, at) {
               ...(P.path ? [{ label: 'Earlier days', act: () => P.save().then(() => go(daysHref('memory/notes/' + P.path))) }] : []),
               {
                 label: 'Use as a template',
-                act: () => openMenu(button, KINDS.map(([kind, label]) => ({ label, act: () => asTemplate(kind) })), { label: 'Use as a template' }),
+                ...(held ? { note: 'Waiting for settings' } : {}),
+                act: () => openMenu(
+                  button,
+                  KINDS.map(([kind, label]) => (
+                    kind === 'book' && (closed || held || begun?.startClosed || templateStartedClosed)
+                      ? { label, note: held ? 'Waiting for settings' : 'Cannot start closed', disabled: true }
+                      : { label, act: () => asTemplate(kind) }
+                  )),
+                  { label: 'Use as a template' },
+                ),
               },
               {
                 label: 'Move to the trash',
@@ -1186,6 +1218,23 @@ export async function note(P, at) {
         finder.step(e.shiftKey ? -1 : 1);
         return true;
       }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (k === 'z' || k === 'y') && !body.isOpen() && !menuOpen() && !document.getElementById('main')?.inert && !e.target?.closest?.('.nt-beside')) {
+        const t = e.target;
+        const inField = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+        if (!inField || (t === title && !titleEdited)) {
+          if (k === 'z' && !e.shiftKey) {
+            if (!body.atFirst()) {
+              body.undo(false);
+              return true;
+            }
+          } else if (k === 'y' || (k === 'z' && e.shiftKey)) {
+            if (body.canRedo?.()) {
+              body.undo(true);
+              return true;
+            }
+          }
+        }
+      }
       return false;
     };
     P.closeOne = () => {
@@ -1209,7 +1258,7 @@ export async function note(P, at) {
   P.stop.push(attachPictureDrop(scroll, {
     folder: () => P.folder,
     currentPath: () => P.path,
-    mark: () => body.mark(),
+    mark: opts => body.mark(opts),
     onInserted(saved, opts) {
       n.embeds = [
         ...(n.embeds || []),
@@ -1259,7 +1308,7 @@ export async function note(P, at) {
       if (top == null) return;
       const side = P.side.getBoundingClientRect(), view = scroll.getBoundingClientRect();
       return { host: P.side, watch: P.side, left: side.left, width: side.width, top,
-        start: Math.max(side.top, view.top), end: Math.min(side.bottom, view.bottom) - 24, taken: P.side.querySelectorAll('.mg > *, :scope > :not(.mg, .nearby-note)') };
+        start: Math.max(side.top, view.top), end: Math.min(side.bottom, view.bottom) - 24, taken: P.side.querySelectorAll('.mg > :not(svg), :scope > :not(.mg, .nearby-note)') };
     });
     P.stop.push(local.destroy);
     // Work asked of an agent on this note, and what came back of it (team/noted.js).
@@ -1398,7 +1447,14 @@ export async function note(P, at) {
     if (!P.path) {
       const name = fileName(title.value);
       if (blank(text) && !name) return;
-      const payload = { folder: P.folder, title: name, content: text, clientKey: draftKey, ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }) };
+      const payload = {
+        folder: P.folder,
+        title: name,
+        content: text,
+        clientKey: draftKey,
+        ...((begun?.startClosed || templateStartedClosed) ? { startClosed: true } : {}),
+        ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }),
+      };
       const bodyStr = JSON.stringify(payload);
       const sig = 'POST:' + P.folder + ':' + name + ':' + text;
       if (!late && bodyStr.length < 60000) {
@@ -1426,7 +1482,8 @@ export async function note(P, at) {
         expectedMtimeMs: mtime,
         ...(rev ? { expectedRev: rev } : {}),
         ...(sent !== null && sent !== saved ? { priorContent: sent } : {}),
-        closed,
+        closed: closed || Boolean(begun?.startClosed || templateStartedClosed),
+        ...((begun?.startClosed || templateStartedClosed) && !closed && text.trim() ? { startClosed: true } : {}),
         beside: true, // when it changed somewhere else, nobody is here any more to keep yours
         clientKey: draftKey,
         ...(renamedTo ? { moveTo: renamedTo, updateLinks: true } : {}),
@@ -1571,9 +1628,17 @@ function file(P, n) {
         await first;
         const now = await read().catch(() => '');
         if (!now || now === was) return;
-        const next = tableOf((was = now), name);
+        const expanded = shown?.dataset?.all === '1';
+        const focused = Boolean(shown?.contains(document.activeElement));
+        const wasMore = Boolean(document.activeElement?.matches?.('.md-more'));
+        const scrollLeft = shown?.scrollLeft || 0;
+        const scrollTop = leaf.scrollTop;
+        const next = tableOf((was = now), name, { all: expanded });
         shown.replaceWith(next);
         shown = next;
+        if (scrollLeft) next.scrollLeft = scrollLeft;
+        leaf.scrollTop = scrollTop;
+        if (focused) ((wasMore && next.querySelector('.md-more')) || next).focus({ preventScroll: true });
       };
     }
     else leaf.append(player(raw(P.path), name, P.stop));
