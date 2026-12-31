@@ -242,11 +242,11 @@ try {
     next = { text: 'First quick-match answer.' };
     await page.locator('.dl-line').fill('Multi-turn anchor question?');
     await page.locator('.dl-line').press('Enter');
-    await page.waitForFunction(() => (document.querySelector('.dlg .dl-said')?.textContent || '').includes('First quick-match answer.'));
+    await page.waitForFunction(() => (document.querySelector('.dlg .dl-said')?.textContent || '').includes('First quick-match answer.') && document.querySelector('.dl-form') && !document.querySelector('.dl-form').hidden);
     next = { text: 'Second hidden follow-up answer.' };
     await page.locator('.dl-line').fill('Hidden follow-up question?');
     await page.locator('.dl-line').press('Enter');
-    await page.waitForFunction(() => (document.querySelector('.dlg .dl-said')?.textContent || '').includes('Second hidden follow-up answer.'));
+    await page.waitForFunction(() => (document.querySelector('.dlg .dl-said')?.textContent || '').includes('Second hidden follow-up answer.') && document.querySelector('.dl-form') && !document.querySelector('.dl-form').hidden);
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dlg', { state: 'detached' });
 
