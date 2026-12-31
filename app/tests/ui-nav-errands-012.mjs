@@ -234,7 +234,7 @@ try {
     // 5. Outside the panels (Find input): Alt+O, Alt+J, Alt+V, Alt+S do not steal keys from the field.
     await page.locator('.writing-page .cm-content').click();
     await page.keyboard.press('Control+f');
-    const findInput = page.locator('.desk-panel[aria-label="Find"] input.pp-find');
+    const findInput = page.locator('.desk-panel[aria-label="Find"] input.pp-find[aria-label="Find"]');
     await findInput.waitFor({ state: 'visible' });
     await findInput.focus();
     for (const key of ['Alt+o', 'Alt+j', 'Alt+v', 'Alt+s']) {
