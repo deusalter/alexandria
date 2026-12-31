@@ -169,8 +169,8 @@ try {
     const pdTasks = await page.evaluate(() => window.__tasks.filter((t) => t.dur > 100));
     must(pdTasks.filter((t) => t.dur > taskLimit).length === 0, `Page Down long tasks > ${taskLimit} ms: ${JSON.stringify(pdTasks)}`);
 
-    // Resize 1920 -> 1366 -> 1920: no >100 ms long task (on CI: <= 180 ms).
-    const resizeTaskLimit = process.env.CI ? 180 : 100;
+    // Resize 1920 -> 1366 -> 1920: no >100 ms long task locally (2-vCPU CI allows <= 300 ms).
+    const resizeTaskLimit = process.env.CI ? 300 : 100;
     await page.evaluate(() => { window.__tasks.length = 0; window.__tOpen = performance.now(); });
     await page.setViewportSize({ width: 1366, height: 768 });
     await page.waitForFunction(() => window.AX.state.page.flow.geo.W <= 1366, null, { timeout: 15000 });

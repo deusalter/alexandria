@@ -870,18 +870,21 @@ export function makeFlow(scroller, o) {
     const titleNorm = normHead(P.title);
     const first = start === 0 ? chapter.blocks.find((b) => !b.picture) : null;
     const skipFirstHead = start === 0 && chapter.blocks.length > 1 && !first?.foundHeading && (first?.duplicateTitle || (first?.kind === 'h' && Boolean(titleNorm) && normHead(first.text) === titleNorm)) && !(marks.get(first.id)?.length) && !(first.refs?.length);
-    let leafNo = null;
-    const newLeaf = (at, x) => { if (!x.page || x.page === leafNo) return []; leafNo = x.page; return [{ at, page: x.page, label: x.pageLabel || String(x.page) }]; };
+    let leafNo = null, hasLeaves = false, hasVerse = false;
+    const newLeaf = (at, x) => { if (!x.page || x.page === leafNo) return []; leafNo = x.page; hasLeaves = true; return [{ at, page: x.page, label: x.pageLabel || String(x.page) }]; };
     const sliceBlocks = chapter.blocks.slice(start, end);
     const els = [], ways = differing(sliceBlocks.map(wordsOf), P.own);
     for (let j = 0; j < sliceBlocks.length; j++) {
       const i = start + j, b = sliceBlocks[j], bn = b.n ?? i + 1;
       if (b === first && skipFirstHead) continue;
+      if (b.kind === 'verse') hasVerse = true;
       const leaves = b.kind === 'pdf-page' || b.kind === 'table' || chapter.scan ? [] : [...newLeaf(0, b), ...(b.pageBreaks || []).flatMap((x) => newLeaf(x.offset, x))];
       const el = setBlock(b, { soften: softenOf(P, b, ways[j]), way: ways[j], lang: chapter.lang, marks: marks.get(b.id), asset: o.asset, keys: o.keys, cut: P.cut, n: bn, leaves });
       P.blocks.set(b.id, { el, b, n: bn, leaves, way: ways[j] });
       els.push(el);
     }
+    P._hasLeaves = hasLeaves;
+    P._hasVerse = hasVerse;
     markPlay([...P.blocks.values()].map((x) => [x.b, x.el]));
     if (start === 0 && !chapter.range && !chapter.titlePage) markOpening(els);
     P._bands = null; P._bandHeadCount = 0;
@@ -1589,6 +1592,7 @@ export function makeFlow(scroller, o) {
   }
   // A chapter of verse is set in from the edge by half of what its lines leave free, and by less when a long one would run over.
   function placeVerse(P) {
+    if (P._hasVerse === false) { P.page.classList.remove('verse'); return; }
     const lines = [...P.col.querySelectorAll('.stanza .line')]; const verse = lines.length > 5 && lines.length > P.blocks.size * .8 && P.col.querySelectorAll('.stanza').length > P.blocks.size * .6;
     P.page.classList.toggle('verse', verse); if (!verse) return;
     const wide = lines.slice(0, 400).map((l) => l._text?.length || l.textContent.length).sort((a, b) => a - b); const typical = wide[Math.floor(wide.length * .9)] * geo.measure / geo.chars + 2.4 * geo.read * .3;
