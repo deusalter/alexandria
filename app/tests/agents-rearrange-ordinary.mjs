@@ -496,6 +496,149 @@ try {
     }
   });
 
+  await check('50 fresh hurried/out-of-order/misspelt requests and 18 review cases reach rearrange, while 80 fresh tricky book questions and 2 false positives stay off rearrange', () => {
+    const ownHurriedRequests = [
+      'letters larger', 'margins wider', 'type a bit smaller', 'lines further apart',
+      'column a little narrower', 'screen dimmer', 'spacing bigger', 'text slightly larger',
+      'page too dark', 'lines too close', 'column too wide', 'margins too cramped',
+      'smaler font', 'widre margins', 'ngiht mode', 'lgiht mode',
+      'leters bigger', 'sidebr off', 'less cluter', 'more spcing',
+      'warme light', 'colurs softer', 'dimer please', 'centr on ahab',
+      'fulscreen', 'narower column',
+      'no sidebar', 'no bars', 'lose the sidebar', 'ditch the bar',
+      'zen mode', 'distraction free', 'only the words', 'just the book',
+      'lights out', 'softer light', 'less glare', 'hurting my eyes',
+      'barely readable', 'darker background',
+      'quiet the rest', 'dim the rest', 'hide the rest', 'only the blue ones',
+      'only my highlights', 'exit full screen', 'reset the view', 'back to default',
+      'more contrast', 'looser lines',
+    ];
+    const reviewHurriedRequests = [
+      'text bigger', 'biger text', 'font too smal', 'too brigt', 'drak mode pls',
+      'cant read this', 'more space betwen lines', 'narrower colum', 'get rid of the bar',
+      'full screen', 'just the text', 'lights off', 'less clutter', 'calmer',
+      'warmer colours', 'fade the rest', 'only the red ones', 'centre on faulkner',
+    ];
+    const ownTrickyQuestions = [
+      'Why does the night feel so long in this chapter?',
+      'Is the dark wood a symbol of sin here?',
+      'When do the lights go out in the hall?',
+      'Why did her anger fade so suddenly?',
+      'Does the glare of the sun blind him on the road?',
+      'How does the bright morning change her mood?',
+      'Why is his memory of the war so dim?',
+      'Is he calmer after the letter arrives?',
+      'Why does she speak in a softer voice now?',
+      'Does the warm wind from the south mean rain?',
+      'Why does the text mention the red coat twice?',
+      'Is the print of the hand in the mud his?',
+      'Why is the bar of the harbour so dangerous at low tide?',
+      'Who stands behind the screen in the parlour?',
+      'Is the full moon a bad omen for the voyage?',
+      'Why can he barely read the faded inscription?',
+      'Is he just testing her patience here?',
+      'Why is she the only witness left in town?',
+      'What happens to the rest of the regiment after the river?',
+      'Why does he keep only the red letters in the box?',
+      'Who wears the blue ribbon at the fair?',
+      'Does the plot center on the inheritance?',
+      'What is at the centre of his quarrel with his brother?',
+      'Focus on the third line: why does she hesitate?',
+      'Focus on the last paragraph, what shifts in tone?',
+      'Can they undo the marriage after the scandal?',
+      'Could the council undo the decree before winter?',
+      'Did the truce reset the border between the two kingdoms?',
+      'Why did the estate fall into default after the harvest?',
+      'Why does he lose his temper at the inn?',
+      'How does she get rid of the unwanted suitor?',
+      'Why does the narrator ditch his old companion in Paris?',
+      'Why is the cottage too small for both families?',
+      'Is the river too wide to cross on foot here?',
+      'Why are the streets of the old quarter so narrow?',
+      'How close are the two sisters by the end of Book II?',
+      'Why is there so much space between the soldiers in line?',
+      'What do the two lines of Latin mean here?',
+      'Is the font in the chapel broken?',
+      'What type of boat do the fishermen use?',
+      'Why are his letters from Rome so brief?',
+      'What is written in the margins of the old Bible?',
+      'Why does the column of smoke rise over the hill?',
+      'Whose sidebar remark interrupts the trial?',
+      'Why is the room full of clutter after the auction?',
+      'Does the contrast between them soften later?',
+      'Why is the mode of address so formal here?',
+      'What does she mean by her background in Vienna?',
+      'Why can she not read his expression at dinner?',
+      'Cant he see that his uncle is deceiving him?',
+      'Why do her eyes fill with tears at the station?',
+      'Did his remark hurt her pride more than her hopes?',
+      'Who is the young page carrying the king’s cloak?',
+      'What is her view of the marriage settlement?',
+      'Why does he turn back at the crossroads?',
+      'Who sits on the left of the magistrate?',
+      'Does she have the right to refuse the offer?',
+      'Why does he hide the silver under the floorboards?',
+      'What does the portrait show about his grandfather?',
+      'Why did the family move north after the fire?',
+      'Does the quiet in the house frighten the children?',
+      'Why are the colours of the tapestry faded?',
+      'What does the clutter on his desk say about him?',
+      'Why is the scene calmer than the chapter before?',
+      'Why did he leave the rest of the letter unread?',
+      'Is it just the words of the oath that bind him?',
+      'What does the red light on the pier signify?',
+      'Why does the speaker turn off the lamp before speaking?',
+      'Could she really get rid of the debt so easily?',
+      'Why does he say the law is blinding them?',
+      'Is the prose intentionally cramped in this scene?',
+      'Why does the soldier look at the dark sky before dawn?',
+      'How does the narrator focus on the child’s fear?',
+      'Why does the bishop object to the new translation?',
+      'What happens when the troops zoom past the ridge?',
+      'Why is his handwriting so tiny in the postscript?',
+      'Who sits in the calm centre of the storm?',
+      'Why does she want less noise in the parlour?',
+      'What makes the winter sky look so harsh here?',
+      'Does he ever go back to how it was before the war?',
+    ];
+
+    for (const q of [...ownHurriedRequests, ...reviewHurriedRequests]) {
+      assert.equal(asksForRearrange(q, { place: 'reader' }), true, `Hurried request missed asksForRearrange: "${q}"`);
+      const r = routeQuestion({ prompt: q, quote: 'Alden stood on the quay.', place: 'reader', agent: 'claude' });
+      assert.notEqual(r.tier, 'quick', `Hurried request downgraded to quick (${r.reason}): "${q}"`);
+    }
+
+    const leaked = [];
+    for (const q of ownTrickyQuestions) {
+      if (asksForRearrange(q, { place: 'reader' })) leaked.push(`asksForRearrange: ${q}`);
+      const r = routeQuestion({ prompt: q, quote: 'Alden stood on the quay.', place: 'reader', agent: 'claude' });
+      if (r.reason === 'rearrange') leaked.push(`route=rearrange: ${q}`);
+    }
+    assert.deepEqual(leaked, [], `Plain book questions leaked to rearrange: ${leaked.join(' | ')}`);
+
+    for (const fp of ['Focus on the second sentence: what is it saying?', 'Undo the treaty, could they?']) {
+      assert.equal(asksForRearrange(fp, { place: 'reader' }), false, `Must stay off asksForRearrange: "${fp}"`);
+      const r = routeQuestion({ prompt: fp, quote: 'Alden stood on the quay.', place: 'reader', agent: 'claude' });
+      assert.equal(r.tier, 'quick', `Must stay quick (${r.tier}/${r.reason}): "${fp}"`);
+    }
+  });
+
+  await check('End-to-end /api/conversations delivers full vocab for hurried/misspelt requests under auto', async () => {
+    for (const q of ['text bigger', 'font too smal', 'drak mode pls', 'cant read this', 'get rid of the bar', 'fade the rest', 'centre on faulkner']) {
+      const idx = seen.length;
+      await post('/api/conversations', {
+        agent: 'claude',
+        model: 'auto',
+        place: 'reader',
+        allowRearrange: true,
+        state: STATE('reader'),
+        prompt: q,
+        anchor: ANCHOR('reader'),
+      });
+      assert.ok(seen[idx].prompt.includes('Shell vocabulary'), `Hurried request missed Shell vocabulary under auto: "${q}"`);
+    }
+  });
+
   await check('Plain Reader Ask gets compact one-line rearrange verbs (no 18 KB JSON) and retries with full vocab on invalid action', async () => {
     mode = 'reader-invalid-then-valid';
     const start = seen.length;
