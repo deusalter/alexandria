@@ -324,11 +324,12 @@ export function picturesPlace(main, graph) {
   }
   function peekSight(s) {
     const g = s.c.graph,
+      theme = document.documentElement.dataset.theme || 'mordant',
       light = sightLight(),
-      key = `${g} ${light}`;
+      key = `${g} ${theme} ${light}`;
     let p = sights.get(key);
     if (!p) {
-      p = fetch(`/api/graph/sight?graph=${g}&light=${light}`, { cache: 'no-store' })
+      p = fetch(`/api/graph/sight?graph=${encodeURIComponent(g)}&theme=${encodeURIComponent(theme)}&light=${light}&v=2`, { cache: 'no-store' })
         .then(r => (r.status === 200 ? r.blob() : null))
         .then(b => (b ? addressOf(b) : null))
         .catch(() => null);
