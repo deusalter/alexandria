@@ -39,7 +39,7 @@ export function makeFlow(scroller, o) {
   let lastUserAt = 0;
   let chunkTimer = 0, chunkMeasureBox = null, chunkMeasureGen = 0, lastTurnAt = 0;
   let pendingFaces = false, facesTimer = 0;
-  const CHUNK_THRESHOLD = o.chunkThreshold ?? 600, CHUNK_FIRST = 84, CHUNK_STEP = 84, CHUNK_HEAD_COMPOSE = 12;
+  const CHUNK_THRESHOLD = o.chunkThreshold ?? 600, CHUNK_FIRST = 84, CHUNK_STEP = 84, CHUNK_HEAD_COMPOSE = 12, TURN_QUIET = 380;
   const activeSteps = new Set();
   const stopSteps = (P) => {
     if (!P?._steps) return;
@@ -1208,7 +1208,6 @@ export function makeFlow(scroller, o) {
     const titleNorm = normHead(P.title);
     const firstNonPic = blocks.find((b) => !b.picture);
     const skipFirstHead = blocks.length > 1 && !firstNonPic?.foundHeading && (firstNonPic?.duplicateTitle || (firstNonPic?.kind === 'h' && Boolean(titleNorm) && normHead(firstNonPic.text) === titleNorm)) && !(marks.get(firstNonPic.id)?.length) && !(firstNonPic.refs?.length);
-    const TURN_QUIET = 380;
     const finishChain = () => {
       stopChunkMeasure();
       P._chunksComplete = true;
@@ -1965,7 +1964,7 @@ export function makeFlow(scroller, o) {
   }
   const above = new ResizeObserver(() => { if (!dead && !suspended && !resized()) pin(); });
   async function composeChunkTail(P, activeId) {
-    const turnBusy = () => leafBed.busy || hasSelection(P) || (performance.now() - lastTurnAt < 380);
+    const turnBusy = () => leafBed.busy || hasSelection(P) || (performance.now() - lastTurnAt < TURN_QUIET) || (performance.now() - lastUserAt < TURN_QUIET);
     for (let attempt = 0; attempt < 16; attempt++) {
       if (dead || suspended || !type.turned || !P?._chunked || !P._chunkHeadOnly || active?.id !== activeId || !P.page.isConnected || type.edge === 'ragged' || !lines.steps || rtl(P)) return;
       const g = geo, setting = g.letters + g.measure;
@@ -2042,7 +2041,7 @@ export function makeFlow(scroller, o) {
         };
         if (P._chunked && P._chunkHeadOnly) composeChunkTail(P, activeId).then(goNext);
         else goNext();
-      }, prevActive ? 0 : 220);
+      }, prevActive ? 0 : TURN_QUIET);
     }
     else {
       if (P.page.isConnected && P.setting === null) stay(() => { compose(P); settle(P); });
