@@ -109,7 +109,7 @@ try {
     await page.waitForSelector('.tw-hand');
     must((await page.inputValue('.tw-hand')) === 'Survived reload too.', 'Start over on taken passage erased earlier draft: ' + await page.inputValue('.tw-hand'));
 
-    // Now pick again, click Use earlier words, and Start over drops only the taken-passage copy while leaving the unpicked draft offered
+    // Now pick again, click Use earlier words, and Start over drops that draft (the only one left)
     await page.getByRole('button', { name: 'Back to both', exact: true }).click();
     await page.waitForSelector('.tw-fork .tw-side');
     await page.locator('.tw-fork .tw-side').nth(1).click();
@@ -123,7 +123,7 @@ try {
     await startOver.click();
     must((await page.inputValue('.tw-hand')).includes('Theirs at dawn.'), 'Start over did not reset to fresh merge');
     await startOver.waitFor({ state: 'detached' });
-    await useEarlier.waitFor({ state: 'visible' });
+    await useEarlier.waitFor({ state: 'detached' });
 
     // Edit once more and Keep this writes merged text to disk
     await page.fill('.tw-hand', 'Final kept merge.\n');
@@ -219,9 +219,171 @@ try {
     must((await page.getByRole('button', { name: 'Start over', exact: true }).count()) === 0, 'Start over must not show on untouched new pair');
     await page.getByRole('button', { name: 'Use earlier words', exact: true }).waitFor({ state: 'visible' });
 
-    // Keep this writes the new pair, not the old words
+    // Keep this writes the new pair, not the old words, and keeps the unkept earlier draft offered on screen
     await page.getByRole('button', { name: 'Keep this', exact: true }).click();
     await waitForCondition(() => fs.readFileSync(path.join(notesDir, 'OneDriveNote.md'), 'utf8').includes('Second desktop copy.'), 'Keep this wrote old words instead of new pair');
+    await page.getByRole('button', { name: 'Keep this', exact: true }).waitFor({ state: 'detached' });
+    await page.waitForSelector('.tw-hand');
+    must((await page.inputValue('.tw-hand')) === 'Old words from the first OneDrive conflict.', 'Keep this dropped the earlier offered draft: ' + await page.inputValue('.tw-hand'));
+  });
+
+  const makeConflict = async (name, mine, theirs, copyTag = 'sync-conflict-20261230-210500-LAPTOP') => {
+    putNote(`${name}.md`, mine);
+    putNote(`${name}.${copyTag}.md`, theirs);
+    must((await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers })).ok, 'tree sync');
+    const { conflicts } = await (await fetch(`${srv.baseUrl}/api/sync/conflicts`, { headers: srv.headers })).json();
+    const conf = conflicts.find(c => c.relPath.endsWith(`${name}.md`));
+    must(conf, `${name} conflict not found`);
+    return { conf, copyFile: path.join(notesDir, `${name}.${copyTag}.md`) };
+  };
+
+  await runner.check('Start over then typing never overwrites an older draft', async () => {
+    const { conf } = await makeConflict('SlotStartOver', '# S1\n\nSame.\n\nMine A.\n', '# S1\n\nSame.\n\nTheirs B.\n');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#versions/${encodeURIComponent(conf.id)}`);
+    await page.waitForSelector('.tw-go');
+    await page.getByRole('button', { name: 'Put together', exact: true }).click();
+    await page.fill('.tw-hand', 'LONG first draft');
+
+    await page.getByRole('button', { name: 'Back to both', exact: true }).click();
+    await page.locator('.tw-fork .tw-side').first().click();
+    await page.getByRole('button', { name: 'Put together', exact: true }).click();
+    await page.fill('.tw-hand', 'short second');
+
+    await page.getByRole('button', { name: 'Back to both', exact: true }).click();
+    await page.locator('.tw-fork .tw-side').first().click(); // unpick
+    await page.getByRole('button', { name: 'Put together', exact: true }).click();
+    must((await page.inputValue('.tw-hand')) === 'short second', 'expected short second in box');
+    const useEarlier = page.getByRole('button', { name: 'Use earlier words', exact: true });
+    await useEarlier.waitFor({ state: 'visible' });
+
+    await page.getByRole('button', { name: 'Start over', exact: true }).click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('X');
+    await useEarlier.waitFor({ state: 'visible' });
+    await useEarlier.click();
+    must((await page.inputValue('.tw-hand')) === 'LONG first draft', 'Start over + type overwrote LONG first draft: ' + await page.inputValue('.tw-hand'));
+  });
+
+  await runner.check('Use earlier words keeps the text you leave in the box and offers it back', async () => {
+    const { conf } = await makeConflict('SlotSwitch', '# S2\n\nSame.\n\nMine A.\n', '# S2\n\nSame.\n\nTheirs B.\n');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#versions/${encodeURIComponent(conf.id)}`);
+    await page.waitForSelector('.tw-go');
+    await page.getByRole('button', { name: 'Put together', exact: true }).click();
+    await page.fill('.tw-hand', 'LONG first draft');
+
+    await page.getByRole('button', { name: 'Back to both', exact: true }).click();
+    await page.locator('.tw-fork .tw-side').nth(1).click();
+    await page.getByRole('button', { name: 'Put together', exact: true }).click();
+    await page.fill('.tw-hand', 'SECOND words typed now');
+
+    const useEarlier = page.getByRole('button', { name: 'Use earlier words', exact: true });
+    await useEarlier.waitFor({ state: 'visible' });
+    await useEarlier.click();
+    must((await page.inputValue('.tw-hand')) === 'LONG first draft', 'first click did not switch to LONG first draft');
+
+    // SECOND words typed now must still be offered and reachable on the next press
+    await useEarlier.waitFor({ state: 'visible' });
+    await useEarlier.click();
+    must((await page.inputValue('.tw-hand')) === 'SECOND words typed now', 'second click did not bring back SECOND words typed now: ' + await page.inputValue('.tw-hand'));
+  });
+
+  await runner.check('Save as note drops only the saved draft and shows the remaining draft until saved too', async () => {
+    const { conf, copyFile } = await makeConflict('SlotSaveNote', '# S3\n\nSame.\n\nMine A.\n', '# S3\n\nSame.\n\nTheirs B.\n');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#versions/${encodeURIComponent(conf.id)}`);
+    await page.waitForSelector('.tw-go');
+    await page.getByRole('button', { name: 'Put together', exact: true }).click();
+    await page.fill('.tw-hand', 'LONG first draft');
+
+    await page.getByRole('button', { name: 'Back to both', exact: true }).click();
+    await page.locator('.tw-fork .tw-side').first().click();
+    await page.getByRole('button', { name: 'Put together', exact: true }).click();
+    await page.fill('.tw-hand', 'short second');
+
+    // Settled elsewhere and reload -> shows short second, Use earlier words is available, Save as note saves only short second and surfaces LONG first draft
+    fs.unlinkSync(copyFile);
+    await page.reload();
+    await page.waitForSelector('.tw-hand');
+    must((await page.inputValue('.tw-hand')) === 'short second', 'expected short second after settled reload');
+    await page.getByRole('button', { name: 'Use earlier words', exact: true }).waitFor({ state: 'visible' });
+
+    await page.getByRole('button', { name: 'Save as note', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('.tw-hand')?.value === 'LONG first draft');
+    must((await page.getByRole('button', { name: 'Use earlier words', exact: true }).count()) === 0, 'only one draft should remain now');
+
+    await page.getByRole('button', { name: 'Save as note', exact: true }).click();
+    await page.waitForFunction(() => location.hash.startsWith('#human-memory/n/') && location.hash.includes('kept'));
+
+    const savedTexts = fs.readdirSync(notesDir)
+      .filter(f => /^SlotSaveNote.*kept.*\.md$/i.test(f))
+      .map(f => fs.readFileSync(path.join(notesDir, f), 'utf8'));
+    must(savedTexts.some(t => t.includes('short second')), 'short second missing from saved notes: ' + JSON.stringify(savedTexts));
+    must(savedTexts.some(t => t.includes('LONG first draft')), 'LONG first draft missing from saved notes: ' + JSON.stringify(savedTexts));
+  });
+
+  await runner.check('Mixed-order sequence across all buttons never loses any typed draft', async () => {
+    const { conf } = await makeConflict('SlotMixed', '# Mix\n\nSame.\n\nMine X.\n', '# Mix\n\nSame.\n\nTheirs Y.\n');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#versions/${encodeURIComponent(conf.id)}`);
+    await page.waitForSelector('.tw-go');
+    const useEarlier = page.getByRole('button', { name: 'Use earlier words', exact: true });
+    const startOver = page.getByRole('button', { name: 'Start over', exact: true });
+
+    // Create 3 distinct drafts across different picks
+    await page.getByRole('button', { name: 'Put together', exact: true }).click();
+    await page.fill('.tw-hand', 'Alpha draft');
+    await page.getByRole('button', { name: 'Back to both', exact: true }).click();
+    await page.locator('.tw-fork .tw-side').first().click();
+    await page.getByRole('button', { name: 'Put together', exact: true }).click();
+    await page.fill('.tw-hand', 'Beta draft');
+    await page.getByRole('button', { name: 'Back to both', exact: true }).click();
+    await page.locator('.tw-fork .tw-side').first().click();
+    await page.locator('.tw-fork .tw-side').nth(1).click();
+    await page.getByRole('button', { name: 'Put together', exact: true }).click();
+    await page.fill('.tw-hand', 'Gamma draft');
+
+    // Cycle through Use earlier words and verify all 3 drafts are reachable
+    const seen = new Set([await page.inputValue('.tw-hand')]);
+    for (let i = 0; i < 4; i++) {
+      await useEarlier.waitFor({ state: 'visible' });
+      await useEarlier.click();
+      seen.add(await page.inputValue('.tw-hand'));
+    }
+    for (const want of ['Alpha draft', 'Beta draft', 'Gamma draft']) {
+      must(seen.has(want), `cycling missed ${want}; saw ${JSON.stringify([...seen])}`);
+    }
+
+    // Create a 4th throwaway draft from fresh, drop only that with Start over, then type Delta draft and Keep this
+    await page.getByRole('button', { name: 'Back to both', exact: true }).click();
+    await page.locator('.tw-fork .tw-side').first().click(); // both sides picked -> fresh4
+    await page.getByRole('button', { name: 'Put together', exact: true }).click();
+    await page.fill('.tw-hand', 'Throwaway draft');
+    await startOver.click();
+    await page.fill('.tw-hand', 'Delta draft');
+    await page.getByRole('button', { name: 'Keep this', exact: true }).click();
+
+    // Target file now holds Delta draft; the other 3 drafts stay shown/offered on the settled screen
+    await waitForCondition(() => fs.readFileSync(path.join(notesDir, 'SlotMixed.md'), 'utf8') === 'Delta draft', 'Keep this wrote wrong text');
+    await page.getByRole('button', { name: 'Keep this', exact: true }).waitFor({ state: 'detached' });
+    await page.waitForSelector('.tw-hand');
+
+    // Save each remaining draft as a note one by one until redirected
+    for (let step = 0; step < 3; step++) {
+      await page.waitForSelector('.tw-hand');
+      const prev = await page.inputValue('.tw-hand');
+      await page.getByRole('button', { name: 'Save as note', exact: true }).click();
+      if (step < 2) await page.waitForFunction((p) => document.querySelector('.tw-hand')?.value !== p, prev);
+    }
+    await page.waitForFunction(() => location.hash.startsWith('#human-memory/n/') && location.hash.includes('kept'));
+
+    const allOnDisk = [
+      fs.readFileSync(path.join(notesDir, 'SlotMixed.md'), 'utf8'),
+      ...fs.readdirSync(notesDir)
+        .filter(f => /^SlotMixed.*kept.*\.md$/i.test(f))
+        .map(f => fs.readFileSync(path.join(notesDir, f), 'utf8')),
+    ];
+    for (const want of ['Alpha draft', 'Beta draft', 'Gamma draft', 'Delta draft']) {
+      must(allOnDisk.some(t => t.includes(want)), `${want} lost; disk holds: ${JSON.stringify(allOnDisk)}`);
+    }
+    must(!allOnDisk.some(t => t.includes('Throwaway draft')), 'Start over did not drop Throwaway draft');
   });
 
   await runner.check('Forget these days is offered on Studio chapters with automatic versions, forgets only days, and leaves versions and words untouched', async () => {

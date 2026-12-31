@@ -62,15 +62,27 @@ async function saveAsNote(title, content, relPath = '') {
 }
 const noteHref = rel => '#human-memory/n/' + String(rel || '').split('/').map(encodeURIComponent).join('/');
 const WRITTEN_KEY = 'alexandria.versions.written';
+let nextSlot = 0;
+const freshSlot = () => `d-${Date.now().toString(36)}-${(++nextSlot).toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 const loadWritten = () => {
   try {
     const raw = sessionStorage.getItem(WRITTEN_KEY);
     if (!raw) return new Map();
     const entries = JSON.parse(raw);
-    return Array.isArray(entries) ? new Map(entries.filter(e => Array.isArray(e) && typeof e[0] === 'string' && typeof e[1]?.words === 'string')) : new Map();
+    const out = new Map();
+    if (!Array.isArray(entries)) return out;
+    for (const e of entries) {
+      if (!Array.isArray(e) || typeof e[0] !== 'string' || typeof e[1]?.words !== 'string') continue;
+      const v = e[1];
+      const id = typeof v.id === 'string' && v.id ? v.id : e[0].split('\n')[0];
+      const slot = typeof v.slot === 'string' && v.slot ? v.slot : e[0];
+      if (!id || !slot) continue;
+      out.set(slot, { ...v, id, slot });
+    }
+    return out;
   } catch { return new Map(); }
 };
-const written = loadWritten(); // what you made by hand and have not kept yet, by the passages it began with, the last at the end: it outlives the page
+const written = loadWritten(); // slot → { slot, id, origin, words, rev, otherRelPath, curHash, othHash, title, openRoute, relPath }, newest at the end
 const saveWritten = () => { try { sessionStorage.setItem(WRITTEN_KEY, JSON.stringify([...written])); } catch {} };
 const left = new Map(); // id → { c, picks, hand }: the two as you saw them last and what you had taken, when the page is drawn anew
 /** The words in a record of a list, such as a note beside a book. */
@@ -80,7 +92,7 @@ export function mount(main, route, ctx) {
   const page = h('div', { class: 'page two' }), id = decodeURIComponent(route.arg || '');
   main.append(page);
   let back = null; // from your hand to both
-  let one = false; // it was settled elsewhere
+  let one = false; // it was settled elsewhere or already kept, while drafts remain
   let asked = 0, waits = false; // the last question to the archive is the one that counts; the page follows when you let go of what you selected
   let c = null, parts = [], picks = [], gone = false, busy = false;
 
@@ -107,36 +119,49 @@ export function mount(main, route, ctx) {
     return Boolean(entry.curHash && entry.othHash && entry.curHash === ch && entry.othHash === oh);
   };
   const pairSig = () => (c ? `${c.otherRelPath || c.other?.relPath || ''}\0${hashText(c.current?.text || '')}\0${hashText(c.other?.text || '')}` : '');
-  /** The last you wrote by hand here, [where it began, entry]; of: only among some. */
-  const lastWritten = (of = () => true) => [...written].filter(([k, x]) => k.startsWith(id + '\n') && of(k, x)).at(-1);
-  const write = (from, words, fallback = null) => {
-    written.delete(from);
-    written.set(from, { words, ...pairMeta(fallback) });
+  /** All kept hand drafts for this conflict, oldest to newest; of: optional filter. */
+  const draftsOf = (of = () => true) => [...written.values()].filter(x => x.id === id && of(x));
+  /** The last draft you wrote by hand here; of: only among some. */
+  const lastWritten = (of = () => true) => draftsOf(of).at(-1) || null;
+  const write = (slot, words, origin = '', fallback = null) => {
+    const prev = written.get(slot) || fallback;
+    written.delete(slot);
+    const entry = { slot, id, origin: origin || prev?.origin || '', words, ...pairMeta(prev) };
+    written.set(slot, entry);
     saveWritten();
+    return entry;
   };
-  const dropWritten = (match = () => true) => {
-    let changed = false;
-    for (const [k, x] of [...written]) {
-      if (k.startsWith(id + '\n') && match(k, x)) { written.delete(k); changed = true; }
-    }
-    if (changed) saveWritten();
+  const dropSlot = (slot) => {
+    if (!slot || !written.has(slot)) return false;
+    written.delete(slot);
+    saveWritten();
+    return true;
   };
 
-  async function settle(body, said) {
+  async function settle(body, said, { activeSlot = null } = {}) {
     if (busy) return;
     busy = true;
     try {
       const done = await api('POST', `/api/sync/conflicts/${encodeURIComponent(id)}/resolve`, { ...body, rev: c.rev });
       await Promise.all([look(), refresh([{ kind: 'notes' }]).catch(e => console.error(e))]); // what every page knows of it
       left.delete(id);
-      dropWritten();
-      if (!gone) go(home(), { replace: true });
-      toast(said(done));
+      if (activeSlot) dropSlot(activeSlot);
+      const rem = lastWritten();
+      if (rem && !gone) {
+        settled(rem, `${said(done)} Another draft is still here: copy it or save it as a note.`);
+      } else {
+        if (!gone) go(home(), { replace: true });
+        toast(said(done));
+      }
     } catch (e) {
-      const hand = page.querySelector('.tw-hand')?.value, saved = lastWritten()?.[1], mine = hand ?? saved?.words;
-      if (e.status === 404 && mine !== undefined && !gone) { look(); settled({ ...pairMeta(saved), words: mine }); }
+      const hand = page.querySelector('.tw-hand')?.value, saved = (activeSlot && written.get(activeSlot)) || lastWritten(), mine = hand ?? saved?.words;
+      if (e.status === 404 && mine !== undefined && !gone) {
+        look();
+        const entry = saved && saved.words === mine ? saved : write(activeSlot || freshSlot(), mine, saved?.origin || '', saved);
+        settled(entry);
+      }
       else if (e.status === 404) { toast('There is one version now.'); await look(); if (!gone) go(home(), { replace: true }); }
-      else if (e.status === 409) { const there = await read(); if (there && hand !== undefined) byHand(hand); if (there || !lastWritten()) toast('It has just changed. Look again.', 6000); }
+      else if (e.status === 409) { const there = await read(); if (there && hand !== undefined) byHand({ words: hand, slot: activeSlot, entry: saved }); if (there || !lastWritten()) toast('It has just changed. Look again.', 6000); }
       else toast('Not saved. Try again.');
     }
     busy = false;
@@ -162,55 +187,76 @@ export function mount(main, route, ctx) {
     const kids = parts.map((x, i) => ('same' in x ? same(x.same, { title: name(c), path: c.relPath, first: i === 0, last: i === parts.length - 1 }) : fork(x, n++)));
     page.classList.toggle('taking', taken());
     page.replaceChildren(
-      h('header', { class: 'tw-head' }, h('h1', null, name(c)), press('Keep both', () => settle({ choice: 'keep-both' }, () => (c.recordConflicts ? 'Both are kept.' : 'Both are kept, as two pages.'))), c.recordConflicts ? null : press('Put together', byHand, 'tw-go')),
+      h('header', { class: 'tw-head' }, h('h1', null, name(c)), press('Keep both', () => settle({ choice: 'keep-both' }, () => (c.recordConflicts ? 'Both are kept.' : 'Both are kept, as two pages.'))), c.recordConflicts ? null : press('Put together', () => byHand(), 'tw-go')),
       h('div', { class: 'tw-tops' },
         h('div', null, says(c.current), press('Keep this', () => settle({ choice: 'keep-current' }, other), 'tw-keep')),
         h('div', null, says(c.other), press('Keep this', () => settle({ choice: 'keep-other' }, other), 'tw-keep'))),
       h('div', { class: 'tw scroller', tabindex: '0', role: 'group', 'aria-label': 'Both versions' }, h('div', { class: 'tw-text' }, kids)));
   }
   /** There is one version now, and words you wrote by hand are in none: they stay before you until you have put them somewhere. */
-  function settled(savedEntry) {
+  function settled(savedEntry, message = 'It was settled somewhere else. Your words are still here: copy them or save them as a note.') {
     one = true;
-    const entry = typeof savedEntry === 'string' ? { ...pairMeta(), words: savedEntry } : savedEntry;
-    byHand(entry.words, entry);
-    toast('It was settled somewhere else. Your words are still here: copy them or save them as a note.', 12000);
+    const entry = typeof savedEntry === 'string' ? write(freshSlot(), savedEntry) : savedEntry;
+    byHand({ words: entry.words, slot: entry.slot, entry });
+    if (message) toast(message, 12000);
   }
   /** One page out of both, yours to finish by hand before it is kept. */
-  function byHand(words, settledEntry = null) {
+  function byHand(given = null) {
+    const init = given && typeof given === 'object' && 'words' in given ? given : null;
+    let settledEntry = init?.entry || null;
     const label = titleOf(settledEntry?.title);
     const box = h('textarea', { class: 'tw-hand', 'aria-label': label, spellcheck: 'true' });
     const fresh = c ? together(parts, picks) : '';
-    const existing = lastWritten();
-    // Settled elsewhere there are no passages any more: what you go on with is what you wrote in last.
-    const from = (one && existing?.[0]) || `${id}\n${pairSig()}\n${fresh}`;
+    const origin = !one && c ? `${pairSig()}\n${fresh}` : '';
     // Stored words belong to this pair (both versions unchanged). On a later conflict of the same file, or when passages were taken, they are offered rather than put in.
-    const loaded = !one && c && typeof words !== 'string' ? lastWritten((k, x) => samePair(x, c) && (k === from || !taken())) : null;
-    let activeKey = one ? from : (typeof words === 'string' ? from : (loaded?.[0] || null));
-    box.value = typeof words === 'string' ? words : loaded?.[1].words ?? fresh;
-    const findOffered = () => {
-      if (one || !c) return null;
-      const other = (k, x) => k !== activeKey && x.words !== box.value;
-      return lastWritten((k, x) => other(k, x) && samePair(x, c)) || lastWritten(other) || null;
+    const loaded = !one && c && !init ? lastWritten(x => samePair(x, c) && (x.origin === origin || !taken())) : null;
+    let activeSlot = init ? (init.slot || init.entry?.slot || null) : (loaded?.slot || null);
+    box.value = init ? init.words : (loaded ? loaded.words : fresh);
+    if (!one && c && init) {
+      activeSlot ||= freshSlot();
+      write(activeSlot, init.words, origin, settledEntry);
+    }
+    let shownSlots = new Set(activeSlot ? [activeSlot] : []);
+    const otherDrafts = () => {
+      const all = draftsOf(x => x.slot !== activeSlot && x.words !== box.value);
+      if (one || !c) return all.reverse();
+      return [...all.filter(x => samePair(x, c)).reverse(), ...all.filter(x => !samePair(x, c)).reverse()];
     };
-    let offered = findOffered();
+    const nextOffered = () => {
+      const all = otherDrafts();
+      if (!all.length) return null;
+      const unseen = all.find(x => !shownSlots.has(x.slot));
+      if (unseen) return unseen;
+      shownSlots = new Set(activeSlot ? [activeSlot] : []);
+      return all[0];
+    };
+    let offered = nextOffered();
     const fit = () => { box.style.height = 'auto'; box.style.height = box.scrollHeight + 'px'; };
-    const save = () => settle({ choice: 'save-merged', mergedText: /\r\n/.test(c.current.text) ? box.value.replace(/\n/g, '\r\n') : box.value }, () => 'Kept. Both versions are in the trash.');
+    const save = () => settle(
+      { choice: 'save-merged', mergedText: /\r\n/.test(c.current.text) ? box.value.replace(/\n/g, '\r\n') : box.value },
+      () => 'Kept. Both versions are in the trash.',
+      { activeSlot },
+    );
     const keepBtn = one ? null : press('Keep this', save, 'main');
-    const earlierBtn = one ? null : press('Use earlier words', () => {
+    const earlierBtn = press('Use earlier words', () => {
       if (!offered) return;
-      box.value = offered[1].words;
-      activeKey = from;
-      write(activeKey, box.value);
-      offered = findOffered();
+      const picked = offered;
+      activeSlot = picked.slot;
+      if (one) settledEntry = picked;
+      else if (c) write(activeSlot, picked.words, origin, picked);
+      box.value = picked.words;
+      shownSlots.add(activeSlot);
+      offered = nextOffered();
       fit();
       syncControls();
       box.focus({ preventScroll: true });
     });
     const reset = one ? null : press('Start over', () => {
-      if (activeKey) dropWritten(k => k === activeKey);
-      activeKey = null;
+      if (activeSlot) dropSlot(activeSlot);
+      activeSlot = null;
       box.value = fresh;
-      offered = findOffered();
+      shownSlots = new Set();
+      offered = nextOffered();
       fit();
       syncControls();
       box.focus({ preventScroll: true });
@@ -226,11 +272,16 @@ export function mount(main, route, ctx) {
       try {
         const note = await saveAsNote(label, box.value, (c && c.relPath) || settledEntry?.relPath || '');
         if (!note) throw new Error();
-        dropWritten();
+        if (activeSlot) dropSlot(activeSlot);
         emit('notes:changed');
         refresh([{ kind: 'notes' }]).catch(() => {});
-        toast('Saved as a new note.');
-        if (!gone) go(noteHref(note.path), { replace: true });
+        const rem = lastWritten();
+        if (rem && !gone) {
+          settled(rem, 'Saved as a new note. Another draft is still here.');
+        } else {
+          toast('Saved as a new note.');
+          if (!gone) go(noteHref(note.path), { replace: true });
+        }
       } catch {
         toast('Could not save as a note.');
       } finally {
@@ -240,13 +291,13 @@ export function mount(main, route, ctx) {
     back = one ? null : () => { both(); page.querySelector('.tw-go').focus(); follow(); };
     const openHref = home(settledEntry?.openRoute);
     const openLabel = (c && c.openRoute) || settledEntry?.openRoute ? 'Open the page' : 'Notes';
-    const head = h('header', { class: 'tw-head' }, h('h1', null, label), one ? [copyBtn, saveNoteBtn, h('a', { class: 'mbt', href: openHref }, openLabel)] : [press('Back to both', back), keepBtn]);
+    const openLink = one ? h('a', { class: 'mbt', href: openHref }, openLabel) : null;
+    const head = h('header', { class: 'tw-head' }, h('h1', null, label), one ? [copyBtn, saveNoteBtn, openLink] : [press('Back to both', back), keepBtn]);
     const syncControls = () => {
-      if (earlierBtn) {
-        const showEarlier = Boolean(offered && box.value !== offered[1].words);
-        if (showEarlier && !earlierBtn.isConnected) head.insertBefore(earlierBtn, reset?.isConnected ? reset : keepBtn);
-        else if (!showEarlier && earlierBtn.isConnected) earlierBtn.remove();
-      }
+      const anchor = one ? copyBtn : (reset?.isConnected ? reset : keepBtn);
+      const showEarlier = Boolean(offered && box.value !== offered.words);
+      if (showEarlier && !earlierBtn.isConnected) head.insertBefore(earlierBtn, anchor);
+      else if (!showEarlier && earlierBtn.isConnected) earlierBtn.remove();
       if (reset) {
         const showReset = box.value !== fresh;
         if (showReset && !reset.isConnected) head.insertBefore(reset, keepBtn);
@@ -256,16 +307,18 @@ export function mount(main, route, ctx) {
     box.addEventListener('input', () => {
       fit();
       if (!one && box.value === fresh) {
-        if (activeKey) dropWritten(k => k === activeKey);
-        activeKey = null;
+        if (activeSlot) dropSlot(activeSlot);
+        activeSlot = null;
+        shownSlots = new Set();
       } else {
-        activeKey ||= from;
-        write(activeKey, box.value, settledEntry);
+        activeSlot ||= freshSlot();
+        const entry = write(activeSlot, box.value, origin, settledEntry);
+        if (one) settledEntry = entry;
+        shownSlots = new Set([activeSlot]);
       }
-      offered = findOffered();
+      offered = nextOffered();
       syncControls();
     });
-    if (typeof words === 'string') write(from, words, settledEntry);
     syncControls();
     if (c) left.set(id, { c, picks: one ? left.get(id)?.picks || picks : picks, hand: true });
     box.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); back ? back() : ctx.back(); } });
@@ -276,7 +329,7 @@ export function mount(main, route, ctx) {
     fit(); box.focus({ preventScroll: true }); box.setSelectionRange(0, 0);
   }
   /** One of the two was written elsewhere, or settled there. The page follows while you have taken nothing and written nothing. */
-  const yours = () => busy || gone || !!back || !!lastWritten((_, x) => !c || samePair(x, c)) || taken() || !!page.querySelector('.tw-hand');
+  const yours = () => busy || gone || !!back || !!lastWritten(x => !c || samePair(x, c)) || taken() || !!page.querySelector('.tw-hand');
   /** You have words selected: the page follows once you let them go. */
   function selecting() {
     if (getSelection()?.isCollapsed ?? true) return false;
@@ -310,7 +363,7 @@ export function mount(main, route, ctx) {
   function show(now) {
     const was = left.get(id), saved = lastWritten();
     one = !now;
-    if (one && saved) { c ||= was?.c || null; settled(saved[1]); return false; }
+    if (one && saved) { c ||= was?.c || null; settled(saved); return false; }
     if (one) {
       back = null;
       page.replaceChildren(nothing('There is one version now', h('a', { class: 'primary', href: home() }, c ? 'Open the page' : 'Notes')));
