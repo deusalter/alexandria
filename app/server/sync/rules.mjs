@@ -308,6 +308,25 @@ function ofBothSides(text) {
 
 const parsed = (text) => JSON.parse(text.replace(/^\uFEFF/, ''));
 
+function sameJsonValue(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (!sameJsonValue(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const ka = Object.keys(a).filter((k) => a[k] !== undefined);
+  const kb = Object.keys(b).filter((k) => b[k] !== undefined);
+  if (ka.length !== kb.length) return false;
+  for (const k of ka) {
+    if (!Object.prototype.hasOwnProperty.call(b, k) || !sameJsonValue(a[k], b[k])) return false;
+  }
+  return true;
+}
+
 /** What is written: the `rules` of every computer as one, or null, and the `copies` that lie beside the file; `two` when it is two in one. */
 async function readAll(archiveDir) {
   const file = safeResolve(archiveDir, ...RULES_REL.split('/'));
@@ -371,7 +390,7 @@ async function readAll(archiveDir) {
 
   if (mainReadable) {
     const rules = mergeRulesSources(readableDocs, journal, { includeJournalOpen: true });
-    const needsWrite = !hasUnreadableCopy && (two || JSON.stringify(mainParsed) !== JSON.stringify(rules));
+    const needsWrite = !hasUnreadableCopy && (two || !sameJsonValue(mainParsed, rules));
     return { file, mainParsed, mainReadable: true, hasUnreadableCopy, rules, copies, copyDocs, two, needsWrite };
   }
 
