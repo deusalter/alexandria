@@ -40,14 +40,25 @@ export async function privateGroups(archiveDir, graph) {
 export async function graphForAgents(archiveDir, graph) {
   const shut = await buildShutPredicate(archiveDir);
   if (!shut) return { graph, withheld: new Set() };
-  const withheld = await computeWithheld(graph, shut);
+  const isAtlas = Array.isArray(graph.lands);
+  const withheld = isAtlas ? new Set() : await computeWithheld(graph, shut);
+  const landShut = landId => {
+    if (!landId || typeof landId !== 'string') return false;
+    const parts = landId.split('/').filter(Boolean);
+    let acc = '';
+    for (const part of parts) {
+      acc = acc ? `${acc}/${part}` : part;
+      if (shut(`note-folder:${acc}`)) return true;
+    }
+    return false;
+  };
   const newIdx = new Int32Array(graph.nodes.length).fill(-1);
   const unmerged = new Set();
   const nodes = [];
   for (let i = 0; i < graph.nodes.length; i++) {
     const n = graph.nodes[i];
     const ref = n.ref || n.id;
-    const isShut = shut(ref);
+    const isShut = shut(ref) || (isAtlas && landShut(n.land));
     if (isShut || withheld.has(n.cluster || 0)) {
       const ch = n.character;
       if (ch && !shut(ch.id) && !shut(ch.msId) && !withheld.has(ch.cluster || 0)) {
@@ -94,7 +105,7 @@ export async function graphForAgents(archiveDir, graph) {
     return { ...c, size: sizes[ci] };
   });
   let lands;
-  if (Array.isArray(graph.lands)) {
+  if (isAtlas) {
     const byId = new Map(graph.lands.map(l => [l.id, l]));
     const counts = new Map();
     for (const n of nodes) {
@@ -105,7 +116,7 @@ export async function graphForAgents(archiveDir, graph) {
       }
     }
     lands = graph.lands
-      .filter(l => (counts.get(l.id) || 0) > 0)
+      .filter(l => !landShut(l.id) && (counts.get(l.id) || 0) > 0)
       .map(l => ({ ...l, notes: counts.get(l.id) }));
   }
   return { graph: { ...graph, nodes, edges, clusters, ...(lands ? { lands } : {}) }, withheld };
@@ -121,8 +132,43 @@ export async function stateForAgents(archiveDir, its) {
 }
 async function openState(archiveDir, state) {
   if (!state || typeof state !== 'object' || !(await exclusionsForAgents(archiveDir)).items.length) return { state, excluded: [] };
-  const { motifs, graphDescription: _, handDescription, ...out } = state;
+  const { motifs, lands: rawLands, notes: rawNotes, graphDescription: _, handDescription, ...out } = state;
   if (typeof handDescription === 'string') out.handDescription = handDescription.replace(/^(place: \S+) \(.*\)$/m, '$1');
+  const excluded = [];
+
+  // Atlas state carries unfolded `lands` and targeted `notes`: rebuild both strictly from `graphForAgents`
+  // so closed folders and closed notes vanish with zero gap in parent counts.
+  if (Array.isArray(rawLands) || Array.isArray(rawNotes) || state.graphName === 'Atlas') {
+    const fullAtlas = await getCachedGraph(archiveDir, { shape: 'atlas' });
+    const { graph: safeAtlas } = await graphForAgents(archiveDir, fullAtlas);
+    const openLandIds = new Set(safeAtlas.lands.map(l => l.id));
+    const openLandNames = new Set(safeAtlas.lands.map(l => l.name));
+    const openNodeIds = new Set(safeAtlas.nodes.map(n => n.id));
+    const sortedOpenLands = safeAtlas.lands
+      .filter(l => l.name && l.notes > 0)
+      .sort((a, b) => b.notes - a.notes || a.name.localeCompare(b.name))
+      .slice(0, 150)
+      .map(l => ({ id: l.id, name: l.name, notes: l.notes, parent: l.parent ?? null }));
+    if (Array.isArray(rawLands)) {
+      for (const l of rawLands) {
+        if (l && l.id && !openLandIds.has(l.id)) excluded.push({ ref: `note-folder:${l.id}`, title: l.name || l.id });
+      }
+      out.lands = sortedOpenLands;
+    }
+    if (Array.isArray(rawNotes)) {
+      const safeNotes = [];
+      for (const n of rawNotes) {
+        if (n && n.id && openNodeIds.has(n.id)) safeNotes.push(n);
+        else if (n && n.id) excluded.push({ ref: n.id, title: n.title || n.id });
+      }
+      if (safeNotes.length) out.notes = safeNotes;
+    }
+    if (Array.isArray(motifs)) {
+      out.motifs = motifs.filter(m => typeof m === 'string' && openLandNames.has(m.trim()));
+    }
+    return { state: out, excluded: excluded.slice(0, 30) };
+  }
+
   if (!Array.isArray(motifs)) return { state: out, excluded: [] };
   const graph = await getCachedGraph(archiveDir),
     withheld = await privateGroups(archiveDir, graph),
