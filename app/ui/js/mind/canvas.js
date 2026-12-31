@@ -1125,9 +1125,10 @@ export async function canvasView(P, n, tools, before = null) {
     else buttons()[before.button]?.focus({ preventScroll: true });
   } else {
     P.leaf.append(leaf);
-    requestAnimationFrame(fitView);
-    setTimeout(() => zoomLabel.setAttribute('aria-live', 'polite'), 500); // from here on it is you who changes it
     margin(P, n, leaf, null);
+    if (viewport.clientWidth > 0 && viewport.clientHeight > 0) fitView();
+    else requestAnimationFrame(fitView);
+    setTimeout(() => zoomLabel.setAttribute('aria-live', 'polite'), 500); // from here on it is you who changes it
   }
 
   const done = keeps(() => enqueueSave().then(() => safe()));

@@ -119,6 +119,18 @@ function conflictRelName(rel, hostTag, seq = 0) {
   return dir === '.' ? name : `${dir}/${name}`;
 }
 
+function tagPeerBufForSide(rel, buf, side) {
+  if (!rel.startsWith('.alexandria/peers/')) return buf;
+  try {
+    const obj = JSON.parse(buf.toString('utf8'));
+    if (obj && typeof obj === 'object') {
+      obj.computer = side === 'pc' ? 'sim-pc-000001' : 'sim-mac-000002';
+      return Buffer.from(JSON.stringify(obj, null, 2) + '\n', 'utf8');
+    }
+  } catch {}
+  return buf;
+}
+
 class SyncStandIn {
   constructor(dirs, rng) {
     this.dirs = dirs;
@@ -135,10 +147,14 @@ class SyncStandIn {
 
   async initFromShared() {
     const pcFiles = await scanSyncedFiles(this.dirs.pc);
+    const macFiles = await scanSyncedFiles(this.dirs.mac);
     for (const [rel, info] of pcFiles) {
+      if (rel.startsWith('.alexandria/peers/')) continue;
       this.cloud.set(rel, { buf: info.buf, hash: info.hash, mtimeMs: info.mtimeMs });
       this.sideBase.pc.set(rel, info.hash);
-      this.sideBase.mac.set(rel, info.hash);
+      if (macFiles.get(rel)?.hash === info.hash) {
+        this.sideBase.mac.set(rel, info.hash);
+      }
     }
   }
 
@@ -259,7 +275,9 @@ class SyncStandIn {
 
         if (localChanged && !cloudChanged) {
           if (loc) {
-            this.cloud.set(rel, { buf: loc.buf, hash: loc.hash, mtimeMs: loc.mtimeMs });
+            const upBuf = tagPeerBufForSide(rel, loc.buf, side);
+            const upHash = upBuf === loc.buf ? loc.hash : sha256(upBuf);
+            this.cloud.set(rel, { buf: upBuf, hash: upHash, mtimeMs: loc.mtimeMs });
             base.set(rel, loc.hash);
           } else {
             this.cloud.delete(rel);
@@ -291,7 +309,9 @@ class SyncStandIn {
         } else {
           if (rel.startsWith('.alexandria/peers/')) {
             if (loc) {
-              this.cloud.set(rel, { buf: loc.buf, hash: loc.hash, mtimeMs: loc.mtimeMs });
+              const upBuf = tagPeerBufForSide(rel, loc.buf, side);
+              const upHash = upBuf === loc.buf ? loc.hash : sha256(upBuf);
+              this.cloud.set(rel, { buf: upBuf, hash: upHash, mtimeMs: loc.mtimeMs });
               base.set(rel, loc.hash);
             }
             ops += 1;
@@ -577,6 +597,34 @@ export async function runWeekSeed(seed, { steps = 220, passIntervalMs = 0, postH
     let createdNotes = 0;
     let renamedFolderCount = 0;
     let copiedFileCount = 0;
+    let closedSingleNotes = 0;
+    let refusedWrites = 0;
+
+    async function applySingleNoteSetting(side, step) {
+      createdNotes += 1;
+      const folder = pick(['Field', 'Reading']);
+      const targetPath = `${folder}/Single-${seed}-${createdNotes}-${side}.md`;
+      const setRes = await api[side]('POST', '/api/privacy/exclusions', {
+        ref: `note:${targetPath}`,
+        excluded: true,
+        kind: 'linked-note',
+        label: targetPath,
+      });
+      if (!setRes.ok) return false;
+      markedFiles.add(targetPath.normalize('NFC').toLowerCase());
+      closedSingleNotes += 1;
+      const tok = `SET-SINGLE-${seed}-${step}-${side}`;
+      const cr = await api[side]('POST', '/api/notes/file', {
+        path: targetPath,
+        content: `# Single ${createdNotes}\n\nSingle note line ${tok} on ${side}.\n`,
+      });
+      if (cr.ok) {
+        sentences.set(tok, { kind: 'note', deleted: false, step, side, target: targetPath });
+      } else {
+        refusedWrites += 1;
+      }
+      return true;
+    }
 
     async function checkFolderSettings(step, trigger) {
       for (const side of ['pc', 'mac']) {
@@ -689,6 +737,8 @@ export async function runWeekSeed(seed, { steps = 220, passIntervalMs = 0, postH
             });
             if (put.ok) {
               sentences.set(tok, { kind: 'note', deleted: false, step, side, target: target.path });
+            } else {
+              refusedWrites += 1;
             }
           }
         }
@@ -852,7 +902,7 @@ export async function runWeekSeed(seed, { steps = 220, passIntervalMs = 0, postH
               });
             }
           }
-        } else if (sub < 0.72) {
+        } else if (sub < 0.62) {
           const nested = rng() < 0.5;
           const folder = nested ? `Reading/Sub-${seed}-${step}` : `Folder-${seed}-${step}`;
           const mk = await api[side]('POST', '/api/notes/folder', { path: folder });
@@ -871,6 +921,8 @@ export async function runWeekSeed(seed, { steps = 220, passIntervalMs = 0, postH
               }
             }
           }
+        } else if (sub < 0.80 && closedSingleNotes < 3) {
+          await applySingleNoteSetting(side, step);
         } else {
           const folder = `Ideas-${seed}-${step}`;
           const mk = await api[side]('POST', '/api/notes/folder', { path: folder });
@@ -886,6 +938,10 @@ export async function runWeekSeed(seed, { steps = 220, passIntervalMs = 0, postH
             }
           }
         }
+      }
+
+      if (step === Math.min(50, Math.max(10, Math.floor(steps / 3))) && closedSingleNotes === 0) {
+        await applySingleNoteSetting(side, step);
       }
 
       if (step % 2 === 0 || rng() < 0.6) {
@@ -1155,12 +1211,22 @@ export async function runWeekSeed(seed, { steps = 220, passIntervalMs = 0, postH
       } catch {}
     }
 
+    const minSentences = Math.max(15, Math.floor(steps * 0.25));
+    if (sentences.size < minSentences) {
+      problems.push(`too few written sentences: ${sentences.size} < ${minSentences} (refusedWrites=${refusedWrites})`);
+    }
+    if (closedSingleNotes < 1) {
+      problems.push('expected at least one individual note setting change during the week');
+    }
+
     const sec = ((performance.now() - t0) / 1000).toFixed(1);
     return {
       seed,
       ok: problems.length === 0 && ruleFinds.length === 0 && falseRestores === 0,
       sec,
       sentences: sentences.size,
+      closedSingleNotes,
+      refusedWrites,
       conflictsMade: sync.conflictCopiesMade,
       openConflicts: pcView.conflicts.length,
       postHoldRetired,

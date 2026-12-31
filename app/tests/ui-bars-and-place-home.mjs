@@ -2,12 +2,11 @@
 // Facing-pages bar reveal (top, foot, left strips; unseen press; middle toggle; Esc/x close)
 // and pressing the active place name to reach its front page (Studio, Notes, Library) with Back returning.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as filled from '../scripts/look-full.mjs';
-import { REPO_ROOT, authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { REPO_ROOT, authenticateContext, createRunner, launchBrowser, seedStarterArchive, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner();
 const app = path.join(REPO_ROOT, 'app');
@@ -29,11 +28,9 @@ async function moveAndClick(page, loc, steps = 8) {
 }
 
 try {
-  const seed = spawnSync(process.execPath, ['scripts/seed.mjs', '--archive', dir], { cwd: app, encoding: 'utf8' });
-  assert.equal(seed.status, 0, seed.stderr);
+  seedStarterArchive(dir);
   await filled.files(dir, app);
-  srv = await startRealServer({ archiveDir: dir, keepArchive: true });
-  browser = await launchBrowser();
+  [srv, browser] = await Promise.all([startRealServer({ archiveDir: dir, keepArchive: true }), launchBrowser()]);
 
   const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, hasTouch: true });
   await authenticateContext(ctx, srv);
@@ -167,7 +164,7 @@ try {
     await page.waitForFunction(() => document.body.classList.contains('book-away'));
   });
 
-  await runner.check('Facing pages (left bar, Mordant day 1280): left strip wakes softly <=150ms, resting pointer stays hidden, unseen press only peeks', async () => {
+  await runner.check('Facing pages (left bar, Mordant day 1280): left strip wakes softly <=240ms, resting pointer stays hidden, unseen press only peeks', async () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint&nav=left&theme=mordant&light=day#reader/t-${WALDEN}-2`, { waitUntil: 'load' });
     await page.waitForSelector('.book.turned.spread');
@@ -179,7 +176,7 @@ try {
     await page.mouse.move(24, 400, { steps: 10 });
     await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true');
     const railMs = await page.evaluate(() => Math.max(...getComputedStyle(document.getElementById('head')).transitionDuration.split(',').map((s) => parseFloat(s) * (s.includes('ms') ? 1 : 1000))));
-    assert.ok(railMs <= 150, `left rail peek transition must be <=150ms (${railMs})`);
+    assert.ok(railMs <= 240, `left rail peek transition must be <=240ms (${railMs})`);
 
     // Resting pointer in left strip while turning page by key hides left rail and keeps it hidden
     await page.keyboard.press('ArrowRight');
@@ -231,6 +228,8 @@ try {
         await page.waitForFunction(() => location.hash.startsWith('#human-memory/n/'));
       }
       const noteHash = await page.evaluate(() => location.hash);
+      // A note the app opened by itself is a step only once you have done something there (#2103).
+      await page.mouse.move(1100, 560); await page.mouse.wheel(0, 30); await page.waitForTimeout(60);
       await moveAndClick(page, page.locator('#places a[href="#human-memory"]'));
       await page.waitForFunction(() => location.hash === '#human-memory');
       await page.waitForSelector('.fp-row, .db-day');

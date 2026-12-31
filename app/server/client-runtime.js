@@ -501,11 +501,10 @@
     });
     if (!neighbours.length || typeof fetch !== 'function') return Promise.resolve([]);
     var url = '/api/texts?ids=' + neighbours.map(encodeURIComponent).join(',');
-    neighbours.forEach(function (nid) { PREFETCH_INFLIGHT[nid] = true; });
-    return fetch(url, { cache: 'no-store' })
+    var batch = fetch(url, { cache: 'no-store' })
       .then(function (res) { return res.ok ? res.json() : null; })
       .then(function (data) {
-        neighbours.forEach(function (nid) { delete PREFETCH_INFLIGHT[nid]; });
+        neighbours.forEach(function (nid) { if (PREFETCH_INFLIGHT[nid] === batch) delete PREFETCH_INFLIGHT[nid]; });
         if (!data || !Array.isArray(data.texts)) return [];
         return data.texts.map(function (item) {
           var existing = get(item.id);
@@ -513,9 +512,11 @@
         });
       })
       .catch(function () {
-        neighbours.forEach(function (nid) { delete PREFETCH_INFLIGHT[nid]; });
+        neighbours.forEach(function (nid) { if (PREFETCH_INFLIGHT[nid] === batch) delete PREFETCH_INFLIGHT[nid]; });
         return [];
       });
+    neighbours.forEach(function (nid) { PREFETCH_INFLIGHT[nid] = batch; });
+    return batch;
   }
 
   function loadText(id, opts) {
@@ -534,6 +535,17 @@
     }
     if (LOAD_INFLIGHT[tid] && !opts.force) {
       return LOAD_INFLIGHT[tid];
+    }
+    if (PREFETCH_INFLIGHT[tid] && !opts.force) {
+      return PREFETCH_INFLIGHT[tid].then(function () {
+        var hydrated = get(tid);
+        if (hydrated && isTextLoaded(tid)) {
+          touchLoadedOrder(tid);
+          if (opts.prefetch !== false) prefetchNeighbours(tid);
+          return hydrated;
+        }
+        return loadText(id, opts);
+      });
     }
     if (typeof fetch !== 'function') {
       return Promise.reject(new Error('Chapter text cannot be fetched in this environment.'));

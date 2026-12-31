@@ -193,7 +193,7 @@ export async function settleRules(archiveDir) {
   await writeArchiveSettingsMark(archiveDir, (rules?.items || []).length).catch(() => {});
   for (const copyPath of retireable) await moveToTrash(archiveDir, copyPath);
   if (before?.ready) {
-    await noteOwnRulesWrite(archiveDir, before.sig, before.maxUpdatedMs).catch(() => {});
+    await noteOwnRulesWrite(archiveDir, before.sig).catch(() => {});
   }
   return true;
 }
@@ -206,7 +206,7 @@ export const withRules = (archiveDir, work) =>
     const before = await inspectRulesSig(path.resolve(archiveDir)).catch(() => null);
     const result = await work();
     if (before?.ready) {
-      await noteOwnRulesWrite(archiveDir, before.sig, before.maxUpdatedMs).catch(() => {});
+      await noteOwnRulesWrite(archiveDir, before.sig).catch(() => {});
     }
     return result;
   });

@@ -67,6 +67,7 @@ export function makeTypeLine(o) {
   }
   function shut({ restoreFocus = true, reason = 'program' } = {}) {
     if (!open) return;
+    const keep = o.beforeClose?.() || null;
     open = false;
     el.hidden = true;
     if (list) {
@@ -91,7 +92,7 @@ export function makeTypeLine(o) {
         l.destroy();
       }
     }
-    o.onClose(from, { restoreFocus, reason });
+    o.onClose(from, { restoreFocus, reason, keep });
   }
   const reg = registerOverlay({
     el,

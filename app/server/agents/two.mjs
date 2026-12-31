@@ -10,6 +10,7 @@ import os from 'node:os';
 
 import { projectRules, namedSkills } from './project-rules.mjs';
 import { getTextById, getWorkById, getWorkTexts } from '../archive.mjs';
+import { chapterNameAt } from '../book-headings.mjs';
 import { registerArchiveHook } from '../runtime-hooks.mjs';
 import { enterArchiveRequest } from '../archive-gate.mjs';
 import { extractJsonObjectWithPredicate } from '../connections/judge.mjs';
@@ -87,7 +88,9 @@ async function mayBeSent(archiveDir, { prompt, anchor, place = 'reader' }) {
     const ref = String(anchor?.ref || anchor?.textId || anchor?.block || '').trim();
     const kind = ref.startsWith('note:') ? 'note' : 'chapter';
     if (ref && !allow.mayGo(ref, kind)) {
-      const info = allow.leftOutInfo(ref, kind, about.title || '');
+      const info = about.anchorLeftOutItem?.ref === allow.workId
+        ? about.anchorLeftOutItem
+        : allow.leftOutInfo(ref, kind, allow.refs.has(allow.workId) ? (about.workTitle || about.title || '') : (about.title || ''));
       throw Object.assign(httpError(409, `${info.label} is left out for this book.`), { code: 'left_out', leftOut: info });
     }
   }
@@ -150,7 +153,10 @@ async function readPlaces(archiveDir, places, hidden, allowForWork = null) {
     const workAllow = allowForWork ? await allowForWork(at.work.id) : null;
     if (workAllow && (!workAllow.mayGo(textId, 'chapter') || !workAllow.mayGo(ref, 'chapter'))) continue;
     const { from = 0, to = words.length } = excerpt === undefined ? cut : around(words, excerpt);
-    out.push({ ref, workId: at.work.id, textId, n: at.n, title: [at.work.title, at.text.title].filter(Boolean).join(', '), from, to: Math.min(to, words.length), long: words.length, whole: words.slice(from, to) });
+    const chapTitle = chapterNameAt(at.work, { textId, block: ref }, at.text, {
+      isExcluded: (r, meta) => hidden(r, { workId: at.work.id, ...meta }) || Boolean(workAllow && !workAllow.mayGo(r, 'chapter')),
+    });
+    out.push({ ref, workId: at.work.id, textId, n: at.n, title: [at.work.title, chapTitle].filter(Boolean).join(', '), from, to: Math.min(to, words.length), long: words.length, whole: words.slice(from, to) });
   }
   return out;
 }

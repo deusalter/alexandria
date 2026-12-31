@@ -1,8 +1,8 @@
+import fs from 'node:fs/promises';
 import { preview, putAway } from '../notes/put-away.mjs';
 import { listDailyNotes } from '../notes/daily.mjs';
 import { lookupClientKey, rememberClientKey } from '../idempotency.mjs';
 import { makeNote, destination, evaluate, learnFolder, projectAt } from '../notes/filing.mjs';
-import { followRules } from '../agents/project-rules.mjs';
 import { notifyArchiveChanged } from '../archive.mjs';
 import { refsFollow } from '../notes/followed.mjs';
 import path from 'node:path';
@@ -46,6 +46,19 @@ let obsidianModPromise = null;
 const loadObsidian = () => (obsidianModPromise ||= import('../notes/obsidian.mjs'));
 let askedModPromise = null;
 const loadAsked = () => (askedModPromise ||= import('../team/asked.mjs'));
+let projectRulesModPromise = null;
+const loadProjectRules = () => (projectRulesModPromise ||= import('../agents/project-rules.mjs'));
+async function followRules(archiveDir, ...args) {
+  try {
+    await fs.access(path.join(archiveDir, 'memory', 'project-rules.json'));
+  } catch {
+    return;
+  }
+  const mod = await loadProjectRules();
+  await mod.followRules(archiveDir, ...args);
+}
+let mentionsModPromise = null;
+const loadMentions = () => (mentionsModPromise ||= import('../notes/mentions.mjs'));
 import {
   listTemplates,
   getTemplate,
@@ -57,7 +70,6 @@ import {
   restoreTemplate,
 } from '../notes/templates.mjs';
 import { getCast } from '../notes/cast.mjs';
-import { getMentions } from '../notes/mentions.mjs';
 import { getDaysLeading } from '../notes/in-days.mjs';
 import { getQuotedPassages, getQuotingNotes } from '../notes/quoted.mjs';
 import { MAX_UPLOAD_BYTES } from '../http.mjs';
@@ -142,7 +154,7 @@ export const routes = [
       const sync = parseBoolParam(query.get('sync'), false);
       const among = query.getAll('path'); // these notes and no others, in this order
       const list = () => listNotes(archiveDir, { folder, recursive, tag, kind, q, sort, limit, offset, sync, among, finder: query.get('finder'), near: parseBoolParam(query.get('near'), false), partial: true });
-      const result = await (q ? inTurn(res, list) : list());
+      const result = await (q ? inTurn(res, list, 'notes') : list());
       if (result) sendJson(res, 200, result);
     },
   },
@@ -257,6 +269,7 @@ export const routes = [
           expectedMtimeMs: mtime,
           priorContent: typeof body.priorContent === 'string' ? body.priorContent : null,
           allowEncodingConversion: Boolean(body.allowEncodingConversion),
+          startClosed: Boolean(body.startClosed),
         });
         await followRules(archiveDir, note.path, null, rev, note.rev).catch(() => {});
         if (typeof body.moveTo === 'string' && body.moveTo.trim() && body.moveTo.trim() !== note.path) {
@@ -292,7 +305,7 @@ export const routes = [
           }
         }
         if (body.beside === true && (err?.conflict || [404, 422].includes(err?.statusCode)) && typeof body.content === 'string' && body.content.trim()) {
-          sendJson(res, 200, { note: await keepBeside(archiveDir, body.path, body.content, { closed: body.closed === true }), beside: true });
+          sendJson(res, 200, { note: await keepBeside(archiveDir, body.path, body.content, { closed: body.closed === true || body.startClosed === true }), beside: true });
           return;
         }
         if (err && err.statusCode === 409 && err.conflict) {
@@ -494,6 +507,7 @@ export const routes = [
     async handler(_req, res, { archiveDir, query, httpError, sendJson }) {
       const relPath = query.get('path');
       if (!relPath) throw httpError(400, 'Query parameter "path" is required.');
+      const { getMentions } = await loadMentions();
       sendJson(res, 200, await getMentions(archiveDir, relPath));
     },
   },

@@ -19,8 +19,8 @@ html[data-theme=proof] {
   --f-claude: "Redaction", serif;
   --f-codex: "Commit Mono", monospace;
   --f-antigravity: "Space Grotesk", sans-serif;
-  --label-size: 13px; --label-case: uppercase; --label-track: .04em;
-  --text-size: 20px; --leading: 1.56; --measure: 66ch; --title-size: 60px;
+  --label-size: calc(13 * 0.0625rem); --label-case: uppercase; --label-track: .04em;
+  --text-size: calc(20 * 0.0625rem); --leading: 1.56; --measure: 66ch; --title-size: calc(60 * 0.0625rem);
   --dur: 0ms;
   /* three unmistakable screens, readable in monochrome */
   --screen-claude: radial-gradient(circle, #000 1.3px, transparent 1.5px) 0 0 / 3.5px 3.5px;
@@ -303,11 +303,11 @@ html[data-theme=proof] body:not([style*="--f-label"]) :is(
   .lib-by, .lib-of, .lib-trace, .lib-index button, .modes, .choice button,
   .p-days button, .ocr-notice, .ocr-foot button, .original button,
   .he-at, .he :is(.hr, .hw, .ho), .hand-part, .pp-sums, .pp-more, .pp-foot, .pp-end, .pp-acts,
-  .note-acts button, .came-from, .selbar, .selbar button, .ask-a, .vb, .name-said, .qbox-kind, .set-by, .set-sheet dd
+  .note-acts button, .came-from, .selbar, .selbar button, .ask-a, .vb, .name-said, .qbox-kind, .set-by, .set-sheet dd, .dl-foot .mbt
 ) { font-size-adjust: none; }
 
 html[data-theme=proof] body:not([style*="--f-label"]) :is(
-  .p-author, .pp-count, .he-at, .pp-sums, .pp-more, .note-acts button, .came-from, .name-said, .p-days button
+  .p-author, .pp-count, .he-at, .pp-sums, .pp-more, .note-acts button, .came-from, .name-said, .p-days button, .book .margin .dlg > .dl-foot .mbt
 ) { font-size: var(--pf-t1, 13px); }
 
 html[data-theme=proof] body:not([style*="--f-label"]) :is(

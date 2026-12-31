@@ -6,12 +6,11 @@
 // - Same check across every place that self-corrects its address: Notes (front + last note),
 //   Settings (bare #settings + sections), Library (#library/<id> unname + About), and Graph -> chapter.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as filled from '../scripts/look-full.mjs';
-import { REPO_ROOT, authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { REPO_ROOT, authenticateContext, createRunner, launchBrowser, seedStarterArchive, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner();
 const app = path.join(REPO_ROOT, 'app');
@@ -60,8 +59,7 @@ async function nav(page, dirKind, via = 'click') {
 }
 
 try {
-  const seed = spawnSync(process.execPath, ['scripts/seed.mjs', '--archive', dir], { cwd: app, encoding: 'utf8' });
-  assert.equal(seed.status, 0, seed.stderr);
+  seedStarterArchive(dir);
   await filled.files(dir, app);
 
   srv = await startRealServer({ archiveDir: dir, keepArchive: true });
@@ -457,6 +455,12 @@ try {
     await waitStep('cross-collapse-jump', () => location.hash === '#human-memory');
     await page.waitForTimeout(200);
     assert.equal((await snap(page)).hash, '#human-memory', 'history.go(-2) across a collapsed duplicate must land two trail places back');
+  });
+
+  await runner.check('a window that was about to close, and stays, still goes where you press', async () => {
+    await page.evaluate(() => { location.hash = '#library'; }); await page.waitForFunction(() => location.hash === '#library');
+    await page.evaluate(async () => { dispatchEvent(new Event('beforeunload', { cancelable: true })); await new Promise((done) => { setTimeout(done, 600); }); const r = window.__axRouter ||= await import('/ui/js/router.js'); r.go('#graph'); });
+    await page.waitForFunction(() => location.hash === '#graph');
   });
 
   await runner.check('no page errors', async () => assert.equal(errors.length, 0, errors.join(' | ')));

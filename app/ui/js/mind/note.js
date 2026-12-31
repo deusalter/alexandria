@@ -7,7 +7,7 @@ import { h, orWords } from '../dom.js';
 import { inSight, putBack, recall } from '../in-sight.js';
 import { keyed } from '../commands.js';
 import { announce, clearToast, nothing, toast } from '../pieces.js';
-import { go, placeName, replace } from '../router.js';
+import { go, guardAutoScroll, isAutoPicked, placeName, replace } from '../router.js';
 import { capitals } from '../script.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -73,7 +73,18 @@ export async function note(P, at) {
   if (P.path && !mine && n.path && n.path !== P.path) return lead(n.path, { replace: true }, at); // a card of a canvas had the name it has in the vault: what you write goes to the one it has here
   if (P.path && (!isNote(P.path) || n.content == null)) return file(P, n);
   if (n.frontMatter?.['excalidraw-plugin'] && !mine && (await asDrawing(P, n))) return;
-  if (P.path) wasIn(P.path);
+  if (P.path) {
+    if (!P.beside && isAutoPicked()) {
+      const p0 = P.path;
+      const off = on('picked:touched', () => {
+        off();
+        if (P.page.isConnected && P.path === p0) wasIn(P.path);
+      });
+      P.stop.push(off);
+    } else {
+      wasIn(P.path);
+    }
+  }
   // Ask is about it, under the name it has by then.
   if (!P.beside) state.about = { ask: () => P.work?.ask(), get ref() { return P.path && P.page.isConnected ? 'note:' + P.path : null; }, get title() { return P.path ? stem(P.path) : ''; } };
   const madeHere = !P.path;
@@ -295,6 +306,7 @@ export async function note(P, at) {
     vars: () => ({ title: OPEN.title, folder: P.folder, date: iso() }),
     give: (text, at, own, which, template, startClosed = false) => {
       begun = { text, at, template, startClosed };
+      if (startClosed) templateStartedClosed = true;
       say(own); // one that writes itself in leaves you at the name
     },
     back: () => body.start(),
@@ -479,16 +491,22 @@ export async function note(P, at) {
     if (text === saved) return;
     try {
       sent = text;
+      const applyClosed = Boolean((begun?.startClosed || templateStartedClosed) && !closed && text.trim());
       const payload = {
         path: P.path,
         content: text,
         expectedMtimeMs: mtime,
         ...(rev ? { expectedRev: rev } : {}),
+        ...(applyClosed ? { startClosed: true } : {}),
       };
       const ka = Boolean(opts.keepalive && JSON.stringify(payload).length < 60000);
       if (ka) keepaliveSent = putSig(P.path, '', text);
       const s = await api('PUT', '/api/notes/file', payload, ka ? { keepalive: true } : undefined).finally(() => (sent = null));
       late = false;
+      if (applyClosed) {
+        if (begun) begun.startClosed = false;
+        templateStartedClosed = false;
+      }
       mtime = s.note.mtimeMs;
       rev = s.note.rev || null;
       wroteIn({ path: P.path }, saved, text);
@@ -628,12 +646,15 @@ export async function note(P, at) {
   // What the Graph draws of a note: its name, and what it leads to.
   const drawnOf = x => JSON.stringify([x.path, x.title, (x.outgoingLinks || []).map(l => l.resolvedPath || l.target)]);
   let drawn = drawnOf(n),
-    closed = n.allowAgents === false; // your words in it stay as private as it is
+    closed = n.allowAgents === false, // your words in it stay as private as it is
+    held = Boolean(n.agentHeld),
+    templateStartedClosed = false;
   /** What was linked or shown a moment ago is known now. */
   function learn(now) {
     const was = drawn;
     drawn = drawnOf(now);
     closed = now.allowAgents === false;
+    held = Boolean(now.agentHeld);
     rule?.refresh();
     emit('notes:changed', { words: drawn === was });
     P.relink(now);
@@ -658,7 +679,7 @@ export async function note(P, at) {
   };
   /** What you wrote, as a note of its own next to the one that changed. */
   async function beside(text) {
-    return api('POST', '/api/notes/beside', { path: P.path, content: text, closed });
+    return api('POST', '/api/notes/beside', { path: P.path, content: text, closed: closed || Boolean(begun?.startClosed || templateStartedClosed) });
   }
   const draftKey = 'n-' + (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
   let renamingTo = null;
@@ -674,7 +695,7 @@ export async function note(P, at) {
         title,
         content: text,
         clientKey: draftKey,
-        ...(begun?.startClosed ? { startClosed: true } : {}),
+        ...((begun?.startClosed || templateStartedClosed) ? { startClosed: true } : {}),
         ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }),
       };
       const ka = Boolean(opts.keepalive && JSON.stringify(payload).length < 60000);
@@ -1007,8 +1028,7 @@ export async function note(P, at) {
                 return useAsTemplate(kind, {
                   name: title.value.trim() || own,
                   content: body.text(),
-                  ...(P.path ? { fromNote: P.path } : {}),
-                  ...(closed ? { startClosed: true } : {}),
+                  ...(P.path ? { fromNote: P.path } : (begun?.startClosed || templateStartedClosed) ? { startClosed: true } : {}),
                 });
               });
             const pickedForSplit = P.path ? pickedSlice(body) : null;
@@ -1024,7 +1044,16 @@ export async function note(P, at) {
               ...(P.path ? [{ label: 'Earlier days', act: () => P.save().then(() => go(daysHref('memory/notes/' + P.path))) }] : []),
               {
                 label: 'Use as a template',
-                act: () => openMenu(button, KINDS.map(([kind, label]) => ({ label, act: () => asTemplate(kind) })), { label: 'Use as a template' }),
+                ...(held ? { note: 'Waiting for settings' } : {}),
+                act: () => openMenu(
+                  button,
+                  KINDS.map(([kind, label]) => (
+                    kind === 'book' && (closed || held || begun?.startClosed || templateStartedClosed)
+                      ? { label, note: held ? 'Waiting for settings' : 'Cannot start closed', disabled: true }
+                      : { label, act: () => asTemplate(kind) }
+                  )),
+                  { label: 'Use as a template' },
+                ),
               },
               {
                 label: 'Move to the trash',
@@ -1293,6 +1322,7 @@ export async function note(P, at) {
       nowOpen()?.redrawColumn?.(true);
     } catch { /* changed elsewhere or already gone: leave it untouched */ }
   }
+  guardAutoScroll(220);
   if (!recall(scroll)) {
     if (at) arrive(at);
     else if (!P.beside && P.path) {
@@ -1386,7 +1416,14 @@ export async function note(P, at) {
     if (!P.path) {
       const name = fileName(title.value);
       if (blank(text) && !name) return;
-      const payload = { folder: P.folder, title: name, content: text, clientKey: draftKey, ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }) };
+      const payload = {
+        folder: P.folder,
+        title: name,
+        content: text,
+        clientKey: draftKey,
+        ...((begun?.startClosed || templateStartedClosed) ? { startClosed: true } : {}),
+        ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }),
+      };
       const bodyStr = JSON.stringify(payload);
       const sig = 'POST:' + P.folder + ':' + name + ':' + text;
       if (!late && bodyStr.length < 60000) {
@@ -1414,7 +1451,8 @@ export async function note(P, at) {
         expectedMtimeMs: mtime,
         ...(rev ? { expectedRev: rev } : {}),
         ...(sent !== null && sent !== saved ? { priorContent: sent } : {}),
-        closed,
+        closed: closed || Boolean(begun?.startClosed || templateStartedClosed),
+        ...((begun?.startClosed || templateStartedClosed) && !closed && text.trim() ? { startClosed: true } : {}),
         beside: true, // when it changed somewhere else, nobody is here any more to keep yours
         clientKey: draftKey,
         ...(renamedTo ? { moveTo: renamedTo, updateLinks: true } : {}),
