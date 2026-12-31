@@ -20,8 +20,13 @@ const inLeftRail = (el) => Boolean(
     || (el.closest?.('#rail-corner')
       && (document.documentElement.dataset.railFolded !== 'true' || document.documentElement.dataset.railPeek === 'true')))
 );
+const listColumn = (el) => {
+  if (el?.ownerDocument !== document) return null;
+  if (inLeftRail(el)) return document.getElementById('head');
+  return el.closest?.('.nt-col') || null;
+};
 const isRailNameRow = (el) => Boolean(
-  el?.matches?.('.rail-resume, #rail-here :is(.rh-item, .rh-ch, .rh-title, .rh-title-link, .pp-row, .nc-note, .nc-dir, .nc-recent a, .rh-link)')
+  el?.matches?.('.rail-resume, :is(#rail-here, .nt-col) :is(.rh-item, .rh-ch, .rh-title, .rh-title-link, .pp-row, .nc-note, .nc-dir, .nc-here, .nc-crumb, .nc-hit, .nc-recent a, .rh-link)')
 );
 function isTruncated(el) {
   const candidates = el.matches('.rail-resume')
@@ -32,11 +37,17 @@ function isTruncated(el) {
     const cs = getComputedStyle(node);
     if (cs.display === 'none' || cs.visibility === 'hidden') continue;
     if ((cs.overflowX === 'hidden' || cs.overflowX === 'clip' || cs.textOverflow === 'ellipsis') && node.scrollWidth > node.clientWidth + 1) return true;
-    if ((cs.overflowY === 'hidden' || cs.overflowY === 'clip' || (cs.webkitLineClamp && cs.webkitLineClamp !== 'none')) && node.scrollHeight > node.clientHeight + 1) return true;
+    const clamped = cs.webkitLineClamp && cs.webkitLineClamp !== 'none';
+    if (clamped) {
+      const lh = parseFloat(cs.lineHeight) || 16;
+      if (node.scrollHeight > node.clientHeight + Math.max(3, lh * 0.25)) return true;
+    } else if ((cs.overflowY === 'hidden' || cs.overflowY === 'clip') && node.scrollHeight > node.clientHeight + 2) {
+      return true;
+    }
   }
   return false;
 }
-const suppressedInRail = (el) => inLeftRail(el) && isRailNameRow(el) && !isTruncated(el);
+const suppressedInRail = (el) => Boolean(listColumn(el)) && isRailNameRow(el) && !isTruncated(el);
 
 function chain(node) {
   const out = [];
@@ -129,22 +140,36 @@ function show() {
     document.body.append(label);
   }
   putAway();
-  const rail = inLeftRail(el);
+  const col = listColumn(el);
+  const rail = Boolean(col);
   label.classList.toggle('is-rail', rail);
   label.textContent = textOf(el);
   label.style.left = label.style.top = '0px';
+  label.style.maxWidth = '';
   label.showPopover();
-  const w = label.offsetWidth, ht = label.offsetHeight;
   if (rail) {
-    const head = document.getElementById('head');
-    const hr = head?.getBoundingClientRect();
-    const [, top, , height] = boxOf(el, frame);
-    const x = Math.min((hr ? hr.right : at.x) + 8, Math.max(4, innerWidth - w - 4));
-    const y = Math.max(4, Math.min(top + (height - ht) / 2, innerHeight - ht - 4));
+    const cr = col.getBoundingClientRect();
+    const [left, top, , height] = boxOf(el, frame);
+    const roomRight = innerWidth - cr.right - 12;
+    if (roomRight >= 160) {
+      label.style.maxWidth = `min(calc(760 * var(--u)), ${Math.floor(roomRight)}px)`;
+      const ht = label.offsetHeight;
+      const x = cr.right + 8;
+      const y = Math.max(4, Math.min(top + (height - ht) / 2, innerHeight - ht - 4));
+      label.style.left = `${Math.round(x)}px`;
+      label.style.top = `${Math.round(y)}px`;
+      return;
+    }
+    const w = label.offsetWidth, ht = label.offsetHeight;
+    const x = Math.max(4, Math.min(left, innerWidth - w - 4));
+    const below = top + height + 6;
+    const above = top - ht - 6;
+    const y = below + ht <= innerHeight - 4 ? below : Math.max(4, above);
     label.style.left = `${Math.round(x)}px`;
     label.style.top = `${Math.round(y)}px`;
     return;
   }
+  const w = label.offsetWidth, ht = label.offsetHeight;
   let x = at.x, y = at.y + 20, above = at.y - ht - 8;
   if (byKeys) {
     const [left, top, width, height] = boxOf(el, frame);
@@ -196,7 +221,7 @@ function look() {
     putAway();
     return scheduleLook();
   }
-  const waitMs = inLeftRail(el) ? RAIL_WAIT : WAIT;
+  const waitMs = listColumn(el) ? RAIL_WAIT : WAIT;
   if (shown()) {
     if (label.textContent !== textOf(el)) {
       show();
