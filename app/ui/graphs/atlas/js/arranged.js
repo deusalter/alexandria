@@ -5,11 +5,12 @@
    - `clearUserOnly` (Escape out of "Only this") is looking, not changing: never added to the list.
    - `exportUserState` persists only your own changes (last 50 + redo) to `state.json`, never an agent's. */
 
-import { FAMILIES, legacyFamily, legacyIndexFor } from './dress.js';
+import { FAMILIES, legacyIndexFor, resolveLegacySwatch, rgb, stepContrast } from './dress.js';
 
 const MAX_USER_HISTORY = 50;
 const FAMILY_SET = new Set(FAMILIES);
 const normFamily = raw => (typeof raw === 'string' && FAMILY_SET.has(raw.trim().toLowerCase()) ? raw.trim().toLowerCase() : null);
+const normExactHex = raw => (typeof raw === 'string' && /^#[0-9a-f]{6}$/i.test(raw.trim()) ? raw.trim().toLowerCase() : null);
 
 export const ATLAS_VERBS = new Set([
   'gather', 'colour', 'light', 'point', 'shut', 'open', 'go', 'only', 'ring', 'untouched',
@@ -464,10 +465,18 @@ export function createArranged({
     } else if (e.kind === 'colour') {
       if (k >= 0) {
         const fam = normFamily(e.family);
-        const hasChoice = fam != null || e.hue != null;
+        const exactHex = normExactHex(e.colour);
+        const hasChoice = fam != null || exactHex != null || e.hue != null;
         for (const c of landSubtree(k)) {
           if (!hasChoice) targetState.landColours.delete(c);
-          else targetState.landColours.set(c, { ...(fam ? { family: fam } : {}), ...(e.hue != null ? { userHue: e.hue } : {}), by: 'you' });
+          else {
+            targetState.landColours.set(c, {
+              ...(fam ? { family: fam } : {}),
+              ...(exactHex ? { exactHex } : {}),
+              ...(e.hue != null ? { userHue: e.hue } : {}),
+              by: 'you',
+            });
+          }
         }
       }
     } else if (e.kind === 'only') {
@@ -485,7 +494,7 @@ export function createArranged({
     if (a.size !== b.size) return false;
     for (const [k, v] of a) {
       const o = b.get(k);
-      if (!o || o.colour !== v.colour || o.family !== v.family || o.userHue !== v.userHue || o.by !== v.by) return false;
+      if (!o || o.colour !== v.colour || o.family !== v.family || o.exactHex !== v.exactHex || o.userHue !== v.userHue || o.by !== v.by) return false;
     }
     return true;
   }
@@ -534,13 +543,26 @@ export function createArranged({
     let migrated = false;
     const translateColour = (c) => {
       if (c.kind !== 'colour') return {};
-      const existing = normFamily(c.family) || normFamily(savedFamilies[c.land]);
-      const fam = existing || (typeof c.hue === 'number' ? legacyFamily(themeNow, nightNow, c.hue) : null);
-      if (!existing && fam) migrated = true;
-      return {
-        ...(fam ? { family: fam } : {}),
-        ...(c.hue !== undefined ? { hue: c.hue } : {}),
-      };
+      const savedVal = savedFamilies[c.land];
+      const existingFam = normFamily(c.family) || normFamily(savedVal);
+      const existingHex = normExactHex(c.colour) || normExactHex(savedVal);
+      if (existingFam || existingHex) {
+        return {
+          ...(existingFam ? { family: existingFam } : {}),
+          ...(existingHex ? { colour: existingHex } : {}),
+          ...(c.hue !== undefined ? { hue: c.hue } : {}),
+        };
+      }
+      if (typeof c.hue === 'number') {
+        const res = resolveLegacySwatch(themeNow, nightNow, c.hue, lookNow);
+        if (res.family || res.colour) migrated = true;
+        return {
+          ...(res.family ? { family: res.family } : {}),
+          ...(res.colour ? { colour: res.colour } : {}),
+          hue: c.hue,
+        };
+      }
+      return { ...(c.hue !== undefined ? { hue: c.hue } : {}) };
     };
 
     if (rawChanges) {
@@ -602,17 +624,40 @@ export function createArranged({
       const seenCol = new Set();
       for (const [land, famRaw] of Object.entries(savedFamilies)) {
         const fam = normFamily(famRaw);
-        if (!fam) continue;
+        const exactHex = normExactHex(famRaw);
+        if (!fam && !exactHex) continue;
         seenCol.add(land);
-        const oldNum = typeof colours[land] === 'number' && Number.isInteger(colours[land]) ? colours[land] : legacyIndexFor(themeNow, nightNow, fam);
-        entries.push({ id: `u-${seqId++}`, by: 'you', ts: ts++, kind: 'colour', land, family: fam, hue: oldNum, undone: false });
+        const oldNum = typeof colours[land] === 'number' && Number.isInteger(colours[land])
+          ? colours[land]
+          : (fam ? legacyIndexFor(themeNow, nightNow, fam, lookNow) : undefined);
+        entries.push({
+          id: `u-${seqId++}`,
+          by: 'you',
+          ts: ts++,
+          kind: 'colour',
+          land,
+          ...(fam ? { family: fam } : {}),
+          ...(exactHex ? { colour: exactHex } : {}),
+          ...(oldNum !== undefined ? { hue: oldNum } : {}),
+          undone: false,
+        });
       }
       for (const [land, hue] of Object.entries(colours)) {
         if (seenCol.has(land)) continue;
         if (typeof hue === 'number' && Number.isInteger(hue)) {
-          const fam = legacyFamily(themeNow, nightNow, hue);
-          if (fam) migrated = true;
-          entries.push({ id: `u-${seqId++}`, by: 'you', ts: ts++, kind: 'colour', land, family: fam, hue, undone: false });
+          const res = resolveLegacySwatch(themeNow, nightNow, hue, lookNow);
+          if (res.family || res.colour) migrated = true;
+          entries.push({
+            id: `u-${seqId++}`,
+            by: 'you',
+            ts: ts++,
+            kind: 'colour',
+            land,
+            ...(res.family ? { family: res.family } : {}),
+            ...(res.colour ? { colour: res.colour } : {}),
+            hue,
+            undone: false,
+          });
         }
       }
       const shutRaw = rawAtlas.shut;
@@ -649,6 +694,7 @@ export function createArranged({
       kind: e.kind,
       land: e.land,
       ...(e.family !== undefined ? { family: e.family } : {}),
+      ...(e.colour !== undefined ? { colour: e.colour } : {}),
       ...(e.hue !== undefined ? { hue: e.hue } : {}),
       ...(e.to ? { to: e.to.slice(0, 2) } : {}),
       ...(e.prevLands ? { prevLands: e.prevLands } : {}),
@@ -661,13 +707,24 @@ export function createArranged({
       activeUser.push(e);
       if (e.kind === 'move' && e.to) moved[e.land] = e.to.slice(0, 2);
       else if (e.kind === 'colour') {
-        if (e.family == null && e.hue == null) {
+        if (e.family == null && e.colour == null && e.hue == null) {
           delete colours[e.land];
           delete colourFamilies[e.land];
         } else {
-          const fam = normFamily(e.family) || (typeof e.hue === 'number' ? legacyFamily(themeNow, nightNow, e.hue) : null);
-          if (fam) colourFamilies[e.land] = fam;
-          const legacyNum = typeof e.hue === 'number' && Number.isInteger(e.hue) ? e.hue : legacyIndexFor(themeNow, nightNow, fam);
+          const fam = normFamily(e.family);
+          const exactHex = normExactHex(e.colour);
+          if (fam) {
+            colourFamilies[e.land] = fam;
+          } else if (exactHex) {
+            colourFamilies[e.land] = exactHex;
+          } else if (typeof e.hue === 'number') {
+            const res = resolveLegacySwatch(themeNow, nightNow, e.hue, lookNow);
+            if (res.family) colourFamilies[e.land] = res.family;
+            else if (res.colour) colourFamilies[e.land] = res.colour;
+          }
+          const legacyNum = typeof e.hue === 'number' && Number.isInteger(e.hue)
+            ? e.hue
+            : (fam ? legacyIndexFor(themeNow, nightNow, fam, lookNow) : null);
           if (legacyNum != null) colours[e.land] = legacyNum;
         }
       } else if (e.kind === 'shut') shut[e.land] = true;
@@ -1042,9 +1099,17 @@ export function createArranged({
       const look = getLook?.();
       if (rec.by === 'you') {
         if (rec.family && look?.byFamily?.[rec.family]) return look.byFamily[rec.family];
+        if (rec.exactHex) {
+          const raw = rgb(rec.exactHex);
+          return look?.ground && look?.ink ? stepContrast(raw, look.ground, look.ink, 3.0) : raw;
+        }
         if (rec.userHue != null) {
-          const fam = legacyFamily(look?.theme || 'mordant', Boolean(look?.night), rec.userHue);
-          if (fam && look?.byFamily?.[fam]) return look.byFamily[fam];
+          const res = resolveLegacySwatch(look?.theme || 'mordant', Boolean(look?.night), rec.userHue, look);
+          if (res.family && look?.byFamily?.[res.family]) return look.byFamily[res.family];
+          if (res.colour) {
+            const raw = rgb(res.colour);
+            return look?.ground && look?.ink ? stepContrast(raw, look.ground, look.ink, 3.0) : raw;
+          }
           return (look && Array.isArray(look.hues) && look.hues[rec.userHue]) || null;
         }
         return null;
@@ -1055,22 +1120,34 @@ export function createArranged({
       const rec = state.landColours.get(k);
       if (!rec || rec.by !== 'you') return null;
       if (rec.family) return rec.family;
+      if (rec.exactHex) return null;
       if (rec.userHue != null) {
         const look = getLook?.();
-        return legacyFamily(look?.theme || 'mordant', Boolean(look?.night), rec.userHue);
+        return resolveLegacySwatch(look?.theme || 'mordant', Boolean(look?.night), rec.userHue, look).family;
+      }
+      return null;
+    },
+    chosenExactColourOfLand: k => {
+      const rec = state.landColours.get(k);
+      if (!rec || rec.by !== 'you') return null;
+      if (rec.exactHex) return rec.exactHex;
+      if (!rec.family && rec.userHue != null) {
+        const look = getLook?.();
+        return resolveLegacySwatch(look?.theme || 'mordant', Boolean(look?.night), rec.userHue, look).colour;
       }
       return null;
     },
     chosenHueOfLand: k => {
       const rec = state.landColours.get(k);
       if (!rec || rec.by !== 'you') return null;
+      if (rec.exactHex && !rec.family) return null;
       const look = getLook?.();
-      const fam = rec.family || (rec.userHue != null ? legacyFamily(look?.theme || 'mordant', Boolean(look?.night), rec.userHue) : null);
+      const fam = rec.family || (rec.userHue != null ? resolveLegacySwatch(look?.theme || 'mordant', Boolean(look?.night), rec.userHue, look).family : null);
       if (fam && Array.isArray(look?.families)) {
         const idx = look.families.indexOf(fam);
         if (idx >= 0) return idx;
       }
-      return rec.userHue != null ? rec.userHue : null;
+      return null;
     },
     colorOfNode: i => {
       const rec = state.nodeColours.get(i);

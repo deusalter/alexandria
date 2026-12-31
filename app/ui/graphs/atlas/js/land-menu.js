@@ -85,7 +85,7 @@ export function createLandMenu({ onOnly, onColour, onToggleShut, getLook, getDef
     }
   }
 
-  function render({ landIdx, isOnly, isShut, chosenHue, chosenFamily }) {
+  function render({ landIdx, isOnly, isShut, chosenHue, chosenFamily, chosenColour }) {
     const look = getLook();
     const hues = (look && Array.isArray(look.hues) ? look.hues : []).slice(0, 7);
     const families = (look && Array.isArray(look.families) ? look.families : []).slice(0, 7);
@@ -123,7 +123,7 @@ export function createLandMenu({ onOnly, onColour, onToggleShut, getLook, getDef
       b.setAttribute('role', 'radio');
       b.setAttribute('aria-label', label);
       const checked = isOwn
-        ? (chosenFamily == null && chosenHue == null)
+        ? (chosenFamily == null && chosenHue == null && chosenColour == null)
         : (chosenFamily != null ? chosenFamily === fam : chosenHue === hueIdx);
       b.setAttribute('aria-checked', checked ? 'true' : 'false');
       b.style.background = colourHex;
@@ -159,10 +159,10 @@ export function createLandMenu({ onOnly, onColour, onToggleShut, getLook, getDef
     root.append(rowOnly, colWrap, rowShut);
   }
 
-  function open({ landIdx, x, y, isOnly, isShut, chosenHue, chosenFamily = null, returnFocus = null }) {
+  function open({ landIdx, x, y, isOnly, isShut, chosenHue, chosenFamily = null, chosenColour = null, returnFocus = null }) {
     currentLand = landIdx;
     returnTo = returnFocus;
-    render({ landIdx, isOnly, isShut, chosenHue, chosenFamily });
+    render({ landIdx, isOnly, isShut, chosenHue, chosenFamily, chosenColour });
     root.hidden = false;
     root.style.left = '0px';
     root.style.top = '0px';

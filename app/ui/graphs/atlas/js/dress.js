@@ -19,42 +19,89 @@ export const FAMILY_LABELS = {
   mint: 'Mint',
 };
 
-/* Order of each theme's 7-colour list in 0.2.11 and on trial/next before family names were saved,
-   used once to translate old numeric choices in state.json while keeping the old number intact. */
-export const LEGACY_FAMILIES = {
-  mordant:      { day: ['red', 'blue', 'green', 'ochre', 'violet', 'teal', 'rose'], night: ['red', 'blue', 'green', 'ochre', 'violet', 'teal', 'rose'] },
-  zwischenraum: { day: ['ochre', 'blue', 'red', 'violet', 'green', 'rose', 'teal'], night: ['ochre', 'blue', 'red', 'violet', 'green', 'rose', 'teal'] },
-  proof:        { day: ['blue', 'red', 'teal', 'ochre', 'rose', 'violet', 'green'], night: ['blue', 'ochre', 'teal', 'rose', 'green', 'red', 'mint'] },
-  habitus:      { day: ['red', 'blue', 'green', 'ochre', 'violet', 'teal', 'rose'], night: ['red', 'blue', 'green', 'ochre', 'violet', 'teal', 'rose'] },
-  engine:       { day: ['red', 'blue', 'green', 'ochre', 'violet', 'teal', 'rose'], night: ['red', 'blue', 'green', 'ochre', 'violet', 'teal', 'rose'] },
-  legenda:      { day: ['blue', 'rose', 'teal', 'red', 'violet', 'blue', 'ochre'], night: ['blue', 'rose', 'teal', 'red', 'violet', 'teal', 'ochre'] },
-  glossa:       { day: ['red', 'blue', 'green', 'ochre', 'violet', 'teal', 'rose'], night: ['red', 'blue', 'green', 'ochre', 'violet', 'teal', 'rose'] },
-  fairsheet:    { day: ['teal', 'red', 'green', 'rose', 'ochre', 'blue', 'violet'], night: ['teal', 'red', 'green', 'rose', 'ochre', 'blue', 'violet'] },
-  selvedge:     { day: ['rose', 'blue', 'teal', 'ochre', 'violet', 'teal', 'green'], night: ['rose', 'blue', 'teal', 'ochre', 'violet', 'teal', 'green'] },
-  tacet:        { day: ['red', 'blue', 'teal', 'ochre', 'violet', 'teal', 'green'], night: ['red', 'blue', 'teal', 'ochre', 'violet', 'teal', 'green'] },
-  lucubration:  { day: ['red', 'blue', 'green', 'ochre', 'violet', 'teal', 'rose'], night: ['red', 'blue', 'green', 'ochre', 'violet', 'teal', 'rose'] },
+/* Verbatim 7-colour swatch lists from 0.2.11 and origin/trial/next (99edb8d244), before family names were saved.
+   Old numeric choices in state.json are matched algorithmically against the theme/light's families by OKLab
+   distance and OKLCh hue; where no family is close (such as browns), the exact old colour is kept verbatim. */
+export const LEGACY_SWATCHES = {
+  mordant:      { day: ['#8C3A1E', '#2F5673', '#4B6B3C', '#8A6A1F', '#6B3F63', '#3F7570', '#9A5A2E'], night: ['#E9A36B', '#8FB0D0', '#A8BF7E', '#DCC27A', '#C99BC0', '#86BDB6', '#D98A6A'] },
+  zwischenraum: { day: ['#E4D3AE', '#9FC6D6', '#E5836B', '#C2B8D4', '#B7CFA0', '#E0CB92', '#A9B6C9'], night: ['#E4D3AE', '#9FC6D6', '#E5836B', '#C2B8D4', '#B7CFA0', '#E0CB92', '#A9B6C9'] },
+  proof:        { day: ['#2B3BD9', '#C2410C', '#0B7A68', '#8A6A00', '#A3277A', '#3B7CA8', '#5C7A1E'], night: ['#8C9AFF', '#F2C94C', '#5FD0E6', '#FF9AA8', '#B7DB6B', '#E8B487', '#9BE3C3'] },
+  habitus:      { day: ['#A8102F', '#1E4C8F', '#5E6B22', '#8B5A12', '#4C3C7A', '#2B6E66', '#7A3B2A'], night: ['#FF6A84', '#8FB0FF', '#C6CF7A', '#E8BE77', '#BBA8EE', '#7FCBBE', '#EBA08A'] },
+  engine:       { day: ['#B9472F', '#3F6C9C', '#6E8B45', '#C79A3A', '#8A5E8E', '#4E8F8A', '#B0703F'], night: ['#E8806A', '#86ADE2', '#A9C57C', '#D8B75E', '#C09BC6', '#7DBDB6', '#D79A6C'] },
+  legenda:      { day: ['#2438C8', '#B3245F', '#077052', '#A64607', '#6A3FB0', '#1F7F9C', '#8A7A12'], night: ['#93A1FF', '#FF85B4', '#56D6A9', '#FFB061', '#C79BFF', '#6CCBE6', '#E2D06A'] },
+  glossa:       { day: ['#A5321B', '#1D4B8F', '#1F6B49', '#7A5A0C', '#6C3A78', '#2F7580', '#8C4A2A'], night: ['#EF8068', '#93B6F5', '#76D3AA', '#E5BF63', '#CFA0DC', '#83CBD6', '#E2A27C'] },
+  fairsheet:    { day: ['#2A6C86', '#B0713A', '#5C7F4F', '#A3417A', '#7A6A2A', '#4F6FA8', '#8A5648'], night: ['#6FB8D2', '#E0A66C', '#9BC08B', '#E08BB6', '#CFC072', '#93ADE0', '#D29A8B'] },
+  selvedge:     { day: ['#AD174E', '#214AC1', '#096554', '#C46F00', '#7737A7', '#23808F', '#7C6A1C'], night: ['#FF85AA', '#A1BBFF', '#69DAB8', '#F2B04A', '#DCABFF', '#7BD3E2', '#D9CB79'] },
+  tacet:        { day: ['#B32A12', '#2443CF', '#00745C', '#8A5E00', '#7A2E8E', '#2C7C93', '#57614A'], night: ['#FF7E5C', '#8BA6FF', '#4FD3A5', '#F3C255', '#D69BEA', '#77CBE0', '#B9C49F'] },
+  lucubration:  { day: ['#7C3D10', '#2C4360', '#1B5A44', '#6B5A12', '#5A3C78', '#28666F', '#8A3B3B'], night: ['#F0B468', '#A9C3E6', '#A6D3B4', '#E9D28C', '#CDBDF0', '#93D0D2', '#EFA48E'] },
 };
 
-export function legacyFamily(theme, night, idx) {
-  if (typeof idx !== 'number' || !Number.isInteger(idx) || idx < 0) return null;
-  const spec = LEGACY_FAMILIES[theme] || LEGACY_FAMILIES.mordant;
-  const list = night ? spec.night : spec.day;
-  return list[idx % list.length] || 'red';
+const LEGACY_MAX_OKLAB = 9.0;
+const LEGACY_MAX_HUE_DEG = 24;
+
+export function hueDiffDeg(aRgb, bRgb) {
+  const [, aa, ab] = rgbToOklab(aRgb);
+  const [, ba, bb] = rgbToOklab(bRgb);
+  if (Math.hypot(aa, ab) < 1e-4 || Math.hypot(ba, bb) < 1e-4) return 0;
+  const ha = (Math.atan2(ab, aa) * 180) / Math.PI;
+  const hb = (Math.atan2(bb, ba) * 180) / Math.PI;
+  const d = Math.abs((((ha - hb) % 360) + 360) % 360);
+  return d > 180 ? 360 - d : d;
 }
 
-export function legacyIndexFor(theme, night, family) {
-  if (!family) return null;
-  const spec = LEGACY_FAMILIES[theme] || LEGACY_FAMILIES.mordant;
-  const list = night ? spec.night : spec.day;
-  const at = list.indexOf(family);
-  if (at >= 0) return at;
-  if (family === 'mint') {
-    const t = list.indexOf('teal');
-    if (t >= 0) return t;
+/** Resolves a pre-family numeric swatch index (`0..6`) for `theme`/`night` against the theme's current families.
+    Returns `{ family, colour, oldHex }`: if a family in the same theme & light matches closely in OKLab and hue,
+    `family` is set and `colour` is null; otherwise `family` is null and `colour` preserves the exact old hex. */
+export function resolveLegacySwatch(theme, night, idx, lookOrPalette = null) {
+  if (typeof idx !== 'number' || !Number.isInteger(idx) || idx < 0) return { family: null, colour: null, oldHex: null };
+  const spec = LEGACY_SWATCHES[theme] || LEGACY_SWATCHES.mordant;
+  const oldList = night ? spec.night : spec.day;
+  const oldHex = oldList[idx % oldList.length];
+  if (!oldHex) return { family: null, colour: null, oldHex: null };
+  const curLook = LOOKS[theme] || PLAIN;
+  const families = Array.isArray(lookOrPalette?.families) && lookOrPalette.families.length ? lookOrPalette.families : curLook.families;
+  const hues = Array.isArray(lookOrPalette?.hues) && lookOrPalette.hues.length === families.length
+    ? lookOrPalette.hues
+    : curLook[night ? 'night' : 'day'].map(rgb);
+  const oc = rgb(oldHex);
+  let bestFam = null, bestD = Infinity, bestDh = Infinity;
+  for (let i = 0; i < families.length; i++) {
+    const fc = hues[i];
+    if (!fc) continue;
+    const d = oklabDistance(oc, fc);
+    if (d < bestD) {
+      bestD = d;
+      bestFam = families[i];
+      bestDh = hueDiffDeg(oc, fc);
+    }
   }
-  const cur = LOOKS[theme] || PLAIN;
-  const curAt = cur.families.indexOf(family);
-  return curAt >= 0 ? curAt : 0;
+  if (bestFam && bestD <= LEGACY_MAX_OKLAB && bestDh <= LEGACY_MAX_HUE_DEG) {
+    return { family: bestFam, colour: null, oldHex };
+  }
+  return { family: null, colour: oldHex.toLowerCase(), oldHex };
+}
+
+export function legacyFamily(theme, night, idx, lookOrPalette = null) {
+  return resolveLegacySwatch(theme, night, idx, lookOrPalette).family;
+}
+
+export function legacyIndexFor(theme, night, family, lookOrPalette = null) {
+  if (!family) return null;
+  const spec = LEGACY_SWATCHES[theme] || LEGACY_SWATCHES.mordant;
+  const oldList = night ? spec.night : spec.day;
+  const curLook = LOOKS[theme] || PLAIN;
+  const targetRgb = lookOrPalette?.byFamily?.[family]
+    || (() => {
+      const i = curLook.families.indexOf(family);
+      return i >= 0 ? rgb(curLook[night ? 'night' : 'day'][i]) : null;
+    })();
+  if (!targetRgb) return 0;
+  let bestIdx = 0, bestD = Infinity;
+  for (let i = 0; i < oldList.length; i++) {
+    const d = oklabDistance(rgb(oldList[i]), targetRgb);
+    if (d < bestD) { bestD = d; bestIdx = i; }
+  }
+  return bestIdx;
 }
 
 const LOOKS = {

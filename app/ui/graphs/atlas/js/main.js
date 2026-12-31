@@ -614,7 +614,15 @@ async function begin() {
       const c = mix(of[l.parent], hue, l.depth === 1 ? 0.10 + 0.10 * (nth % 3) : 0.05);
       of[k] = stepContrast(mix(c, swing > 0 ? look.ink : look.ground, Math.abs(swing) * 0.22), look.ground, look.ink, 3.0);
     });
-    baseHues = of.slice();
+    // Keep natural (unchosen) hues separately so "Land's own" in the menu shows the colour a land reverts to.
+    const ownHues = of.slice();
+    for (const k of fixed.keys()) {
+      const withoutK = new Map(fixed);
+      withoutK.delete(k);
+      const natMap = assignLandHues(namedTops, lands, look.hues, { fixed: withoutK, prev });
+      ownHues[k] = look.hues[natMap.get(k) ?? 0];
+    }
+    baseHues = ownHues;
     if (arranged) {
       for (let k = 0; k < lands.length; k++) {
         const ov = arranged.colorOfLand(k);
@@ -791,15 +799,15 @@ async function begin() {
       const id = lands[k]?.id;
       if (!id) return;
       if (picked == null) {
-        arranged.recordUser({ kind: 'colour', land: id, family: null, hue: null });
+        arranged.recordUser({ kind: 'colour', land: id, family: null, colour: null, hue: null });
       } else if (typeof picked === 'object') {
         const fam = picked.family || (look?.families?.[picked.hue] ?? null);
-        const legacyNum = legacyIndexFor(look?.theme || 'mordant', Boolean(look?.night), fam);
-        arranged.recordUser({ kind: 'colour', land: id, family: fam, hue: legacyNum });
+        const legacyNum = legacyIndexFor(look?.theme || 'mordant', Boolean(look?.night), fam, look);
+        arranged.recordUser({ kind: 'colour', land: id, family: fam, colour: null, hue: legacyNum });
       } else {
         const fam = look?.families?.[picked] ?? null;
-        const legacyNum = legacyIndexFor(look?.theme || 'mordant', Boolean(look?.night), fam);
-        arranged.recordUser({ kind: 'colour', land: id, family: fam, hue: legacyNum });
+        const legacyNum = legacyIndexFor(look?.theme || 'mordant', Boolean(look?.night), fam, look);
+        arranged.recordUser({ kind: 'colour', land: id, family: fam, colour: null, hue: legacyNum });
       }
       saveUserAtlas();
     },
@@ -821,6 +829,7 @@ async function begin() {
       isShut: isLandDirectlyShut(k),
       chosenHue: arranged.chosenHueOfLand(k),
       chosenFamily: arranged.chosenFamilyOfLand(k),
+      chosenColour: arranged.chosenExactColourOfLand(k),
       returnFocus,
     });
   }

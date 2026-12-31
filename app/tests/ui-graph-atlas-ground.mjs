@@ -13,17 +13,21 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
 import {
+  LEGACY_SWATCHES,
   assignLandHues,
   contrastRatio,
   hex,
+  hueDiffDeg,
   landNeighbours,
   legacyFamily,
   mix,
   oklabDistance,
   paletteFor,
+  resolveLegacySwatch,
   rgb,
   simDeuteranopia,
   simProtanopia,
+  stepContrast,
 } from '../ui/graphs/atlas/js/dress.js';
 import { pack } from '../ui/graphs/atlas/js/lands.js';
 
@@ -473,9 +477,107 @@ try {
         const now = afterAdd.find(l => l.id === id);
         assert.equal(now?.family, fam, `adding Lighthouse changed existing land ${id} from ${fam} to ${now?.family}`);
       }
+
+      // Also check that a legacy brown swatch with no close family (Mordant day 7th: #9A5A2E) keeps its exact
+      // old colour instead of turning plum/rose, AND "Land's own" in the menu shows the colour Quarry reverts to!
+      await fetch(`${srv.baseUrl}/api/state`, {
+        method: 'PUT',
+        headers: { ...srv.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: 'atlas', value: { moved: {}, colours: { Quarry: 6 }, shut: {} } }),
+      });
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#graph`, { waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(
+        () => document.getElementById('graph-host')?.dataset.graph === 'atlas' && document.getElementById('graph-host')?.dataset.state === 'ready',
+        null,
+        { timeout: 30000 },
+      );
+      const fh2 = await page.locator('#graph-host iframe:not([hidden])').elementHandle();
+      const f2 = await fh2.contentFrame();
+      await f2.waitForFunction(() => window.graph?.atlas && !window.graph.atlas.moving, null, { timeout: 25000 });
+
+      const brownSnap = await f2.evaluate(() => {
+        const a = window.graph.atlas;
+        const qi = a.lands.findIndex(l => l.id === 'Quarry');
+        const q = a.landColors().find(l => l.id === 'Quarry');
+        a.openLandMenu(qi, 240, 240);
+        const ownBtn = document.querySelector('#land-menu .lm-own');
+        const ownBg = ownBtn ? getComputedStyle(ownBtn).backgroundColor : null;
+        const checked = [...document.querySelectorAll('#land-menu .lm-sw[aria-checked="true"]')].map(b => b.dataset.hue);
+        return { shore: q?.shore, exported: a.arranged.exportUserState(), ownBg, checked };
+      });
+      assert.equal(hex(brownSnap.shore).toLowerCase(), '#9a5a2e', `Mordant day 7th swatch must stay brown #9a5a2e, got ${hex(brownSnap.shore)}`);
+      assert.equal(brownSnap.exported.colourFamilies.Quarry, '#9a5a2e', 'preserved legacy brown must persist exact hex');
+      assert.equal(brownSnap.exported.colours.Quarry, 6, 'legacy numeric index 6 must stay intact');
+      assert.deepEqual(brownSnap.checked, [], 'no unrelated family swatch or Land own may be ticked for preserved legacy brown');
+
+      // Click "Land's own" and confirm Quarry actually reverts to the exact colour the "Land's own" swatch displayed!
+      await f2.locator('#land-menu .lm-own').click();
+      await f2.waitForFunction(() => {
+        const a = window.graph.atlas;
+        return a.arranged.colorOfLand(a.lands.findIndex(l => l.id === 'Quarry')) === null;
+      }, null, { timeout: 5000 });
+      const revertedShore = await f2.evaluate(() => window.graph.atlas.landColors().find(l => l.id === 'Quarry')?.shore);
+      const parseRgbCss = s => (String(s || '').match(/\d+/g) || []).slice(0, 3).map(Number);
+      const ownRgb = parseRgbCss(brownSnap.ownBg);
+      const revRgb = revertedShore.map(v => Math.round(v * 255));
+      assert.ok(
+        ownRgb.length === 3 && Math.max(Math.abs(ownRgb[0] - revRgb[0]), Math.abs(ownRgb[1] - revRgb[1]), Math.abs(ownRgb[2] - revRgb[2])) <= 2,
+        `Land's own swatch (${brownSnap.ownBg}) must match the colour Quarry reverts to (${revRgb.join(',')}), not the picked brown`,
+      );
+      assert.notEqual(hex(revertedShore).toLowerCase(), '#9a5a2e', 'Quarry must leave picked brown when Land own is clicked');
     } finally {
       await ctx.close();
     }
+  });
+
+  // 5. All 154 legacy swatches (11 themes x day/night x 7 swatches) stay visually faithful on update:
+  //    every old swatch maps to a nearby family or keeps its exact old colour within tight OKLab & hue limits.
+  await runner.check('all 154 legacy swatches across 11 themes day and night stay faithful in hue and lightness', async () => {
+    const GROUNDS = {
+      mordant:      { day: ['#F3EDDD', '#24201C'], night: ['#100C0A', '#EAE2D3'] },
+      zwischenraum: { day: ['#1B1B1D', '#E8E4DC'], night: ['#1B1B1D', '#E8E4DC'] },
+      proof:        { day: ['#F5F4F0', '#16171A'], night: ['#0F1014', '#E8EAF0'] },
+      habitus:      { day: ['#ECE8E0', '#1D1B18'], night: ['#161513', '#E6E1D8'] },
+      engine:       { day: ['#EFECE4', '#1F1D1A'], night: ['#161512', '#E8E3D9'] },
+      legenda:      { day: ['#F4EFE4', '#1E1B16'], night: ['#131217', '#EAE6DC'] },
+      glossa:       { day: ['#F4F0E6', '#1F1C18'], night: ['#141312', '#E8E3D8'] },
+      fairsheet:    { day: ['#F5F2EB', '#1E1E1C'], night: ['#141619', '#E6E8EC'] },
+      selvedge:     { day: ['#F3EFE8', '#1C1A19'], night: ['#161416', '#EAE5E8'] },
+      tacet:        { day: ['#F7F6F2', '#171717'], night: ['#111214', '#ECECE8'] },
+      lucubration:  { day: ['#EFE9DC', '#211C16'], night: ['#14110E', '#EAE0CE'] },
+    };
+    const failures = [];
+    for (const [theme, modes] of Object.entries(LEGACY_SWATCHES)) {
+      for (const mode of ['day', 'night']) {
+        const night = mode === 'night';
+        const ground = rgb(GROUNDS[theme][mode][0]);
+        const ink = rgb(GROUNDS[theme][mode][1]);
+        const pal = paletteFor(theme, night, ground, ink);
+        modes[mode].forEach((oldHex, idx) => {
+          const res = resolveLegacySwatch(theme, night, idx, pal);
+          const shown = res.family
+            ? pal.byFamily[res.family]
+            : stepContrast(rgb(res.colour), ground, ink, 3.0);
+          const oc = rgb(oldHex);
+          const d = oklabDistance(oc, shown);
+          const dh = hueDiffDeg(oc, shown);
+          const cr = contrastRatio(shown, ground);
+          if (d > 10.0 || dh > 25.0 || cr < 3.0) {
+            failures.push(`${theme}/${mode}[${idx}] ${oldHex} -> ${res.family || res.colour} (${hex(shown)}): d=${d.toFixed(1)}, dh=${dh.toFixed(1)}deg, cr=${cr.toFixed(2)}`);
+          }
+        });
+      }
+    }
+    assert.equal(failures.length, 0, `Legacy swatch translation regressions:\n${failures.join('\n')}`);
+
+    // Explicitly verify the four reported review cases:
+    const pDay = paletteFor('proof', false, rgb('#F5F4F0'), rgb('#16171A'));
+    assert.equal(resolveLegacySwatch('proof', false, 2, pDay).family, 'mint', 'Proof day 3rd (#0B7A68) must map to mint');
+    assert.equal(resolveLegacySwatch('proof', false, 5, pDay).family, 'teal', 'Proof day 6th (#3B7CA8) must map to teal');
+    const mDay = paletteFor('mordant', false, rgb('#F3EDDD'), rgb('#24201C'));
+    assert.equal(resolveLegacySwatch('mordant', false, 6, mDay).colour, '#9a5a2e', 'Mordant day 7th brown (#9A5A2E) must stay exact brown');
+    const lDay = paletteFor('legenda', false, rgb('#F4EFE4'), rgb('#1E1B16'));
+    assert.equal(resolveLegacySwatch('legenda', false, 5, lDay).colour, '#1f7f9c', 'Legenda day 6th teal-blue (#1F7F9C) must not turn royal blue');
   });
 } finally {
   if (browser) await browser.close().catch(() => {});
