@@ -568,30 +568,24 @@ function findCandidateNotesForPhrases(db, phrases) {
   );
   const candidates = new Set();
   const seenExpr = new Set();
-  let queriedCjk = false;
+  // In a note with Chinese or Japanese any name may stand without spaces, a Latin one too: the index has it as part of a
+  // longer word, so these notes are always looked at.
+  try {
+    for (const row of db.prepare("SELECT entity_id FROM search_docs WHERE kind = 'note-doc' AND has_cjk = 1").all()) {
+      if (row?.entity_id) candidates.add(row.entity_id);
+    }
+  } catch {
+    return null;
+  }
   for (let i = 0; i < phrases.length; i++) {
     const phrase = normalizeToken(phrases[i]);
-    if (UNSPACED.test(phrase)) {
-      if (!queriedCjk) {
-        queriedCjk = true;
-        try {
-          const rows = db
-            .prepare("SELECT entity_id FROM search_docs WHERE kind = 'note-doc' AND has_cjk = 1")
-            .all();
-          for (let r = 0; r < rows.length; r++) {
-            if (rows[r]?.entity_id) candidates.add(rows[r].entity_id);
-          }
-        } catch {
-          return null;
-        }
-      }
-      continue;
-    }
+    if (UNSPACED.test(phrase)) continue;
     const tokens = ftsQueryTokens(phrase);
     if (!tokens || tokens.length === 0) return null;
+    // Words that begin so: in the index a footnote figure is part of the word before it.
     const expr = tokens.length === 1
-      ? `content : "${tokens[0]}"`
-      : `content : (${tokens.map((t) => `"${t}"`).join(' AND ')})`;
+      ? `content : "${tokens[0]}" *`
+      : `content : (${tokens.map((t) => `"${t}" *`).join(' AND ')})`;
     if (seenExpr.has(expr)) continue;
     seenExpr.add(expr);
     try {

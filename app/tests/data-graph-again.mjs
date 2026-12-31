@@ -281,6 +281,20 @@ await check('names in Czech, Polish, Greek, Cyrillic, Arabic, Hebrew, Chinese, a
   }
 });
 
+await check('a name between Japanese, before a footnote figure or behind an emoji ties as soon as its note is there', async () => {
+  await fs.mkdir(note('Beside'), { recursive: true });
+  await fs.writeFile(note('Beside-Prose.md'), '# Beside prose\n\n私は昨日Waldenを読みました。\n\nWe argued about Thoreau¹ until noon, and I put it in the Field Log afterwards.\n');
+  await withArchiveIndex(archive, (idx) => idx.sync({ force: true }));
+  await all(archive);
+  for (const name of ['Walden', 'Thoreau', '✍️ Field Log']) {
+    await fs.writeFile(note(`Beside/${name}.md`), `# ${name}\n\nA note.\n`);
+    await withArchiveIndex(archive, (idx) => idx.sync({ force: true }));
+    const now = await all(archive);
+    assert.ok(now.edges.find((e) => e.startsWith(`note:Beside-Prose.md | note:Beside/${name}.md | mentions |`)), `no tie to ${name}`);
+    assert.deepEqual(now, await asFromNothing(), `mismatch after adding ${name}`);
+  }
+});
+
 // 3. Reciprocal explicit [[links]] keep deterministic direction after edits and deletions.
 await check('reciprocal explicit links keep the same direction as from nothing after edits and folder deletes', async () => {
   await fs.mkdir(note('Recip'), { recursive: true });
