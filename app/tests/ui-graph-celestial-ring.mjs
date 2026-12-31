@@ -254,12 +254,13 @@ try {
     await testPage.waitForTimeout(200);
 
     // Zoom closer: more of the 12 folders appear, still zero overlaps.
-    await testPage.evaluate(() => {
-      window.__atlas.cam.logST += 1.05;
-      window.__atlas.cam.logS = window.__atlas.cam.logST;
-      window.dispatchEvent(new Event('resize'));
-    });
-    await testPage.waitForTimeout(450);
+    await testPage.keyboard.press('=');
+    await testPage.keyboard.press('=');
+    await waitForCondition(
+      async () => (await check()).names.length > atRest.names.length,
+      `more folder names to appear when zoomed closer (rest=${atRest.names.length})`,
+      10000,
+    );
     const zoomed = await check();
     must(zoomed.hits.length === 0, `12-folder ring names overlapped when zoomed closer: ${zoomed.hits.join(', ')}`);
     must(zoomed.names.length > atRest.names.length, `expected more folder names when zoomed closer (${zoomed.names.length} <= ${atRest.names.length})`);
