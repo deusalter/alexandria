@@ -478,6 +478,19 @@ export function mount(host, route, ctx) {
   function sight() { if (dead || !shown()) return; const pos = st().selection.main.head, r = view.coordsAtPos(pos), box = page.getBoundingClientRect(); if (r && r.top >= box.top && r.bottom <= box.bottom) return; const a = { pos, how: { y: 'start', yMargin: geo.H * .42 } }; view.dispatch({ effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); }
   let restoreFrame = 0;
   function wordPlace() {
+    if (view && shown()) {
+      const r = view.scrollDOM.getBoundingClientRect();
+      if (r.height > 0) {
+        const probeY = r.top + Math.min(r.height * 0.25, 160);
+        const pos = view.posAtCoords({ x: r.left + r.width / 2, y: probeY }, false);
+        if (pos != null) {
+          const line = st().doc.lineAt(Math.min(pos, st().doc.length));
+          const c = view.coordsAtPos(line.from);
+          const s = section(st(), indexAt(st(), line.from));
+          if (c && s) return { kind: s.kind, n: s.n, at: Math.max(0, line.from - s.pos), screenY: c.top - r.top };
+        }
+      }
+    }
     const { from, off } = stood(), s = section(st(), indexAt(st(), from));
     return s ? { kind: s.kind, n: s.n, at: Math.max(0, from - s.pos), off } : null;
   }
@@ -500,6 +513,7 @@ export function mount(host, route, ctx) {
     const pos = Math.min(s.end, s.pos + place.at);
     cancelAnimationFrame(aiming); aimed = null;
     cancelAnimationFrame(restoreFrame); restoreFrame = 0;
+    const yMargin = Math.max(0, Math.round(place.screenY ?? 0));
     let tries = 0, steady = 0;
     const setTop = () => {
       if (dead || !view || !shown()) return false;
@@ -507,13 +521,21 @@ export function mount(host, route, ctx) {
       if (!cur) return false;
       const p = Math.min(cur.end, cur.pos + place.at);
       if (p < view.viewport.from || p > view.viewport.to) {
-        view.dispatch({ effects: EditorView.scrollIntoView(p, { y: 'start', yMargin: 0 }) });
+        view.dispatch({ effects: EditorView.scrollIntoView(p, { y: 'start', yMargin }) });
       }
-      view.coordsAtPos(p);
-      const target = view.lineBlockAt(p).top + inset() + place.off * geo.line;
-      const diff = Math.abs(target - view.scrollDOM.scrollTop);
-      if (diff >= 1) view.scrollDOM.scrollTop = target;
-      anchored = { top: view.scrollDOM.scrollTop, from: p, off: place.off };
+      const c = view.coordsAtPos(p);
+      let diff = 0;
+      if (place.screenY != null && c) {
+        const r = view.scrollDOM.getBoundingClientRect();
+        const delta = (c.top - r.top) - place.screenY;
+        diff = Math.abs(delta);
+        if (diff >= 1) view.scrollDOM.scrollTop += delta;
+      } else {
+        const target = view.lineBlockAt(p).top + inset() + (place.off || 0) * geo.line;
+        diff = Math.abs(target - view.scrollDOM.scrollTop);
+        if (diff >= 1) view.scrollDOM.scrollTop = target;
+      }
+      anchored = { ...stood(), top: view.scrollDOM.scrollTop };
       return diff < 1 && p >= view.viewport.from && p <= view.viewport.to;
     };
     const settle = () => {
@@ -526,7 +548,7 @@ export function mount(host, route, ctx) {
     };
     view.requestMeasure();
     if (pos < view.viewport.from || pos > view.viewport.to) {
-      view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'start', yMargin: 0 }) });
+      view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'start', yMargin }) });
     }
     setTop();
     restoreFrame = requestAnimationFrame(settle);
@@ -1087,7 +1109,7 @@ export function mount(host, route, ctx) {
     if (w === geo.W && h === geo.H) return;
     if (!resizeAnchor && view) {
       const cp = wordPlacePos(coverSpot);
-      resizeAnchor = cp != null ? { from: cp, off: coverSpot.off } : stood();
+      resizeAnchor = cp != null && coverSpot.off != null ? { from: cp, off: coverSpot.off } : stood();
     }
     if (making) resizeUncut = true;
     resizeLastW = w; resizeLastH = h;
