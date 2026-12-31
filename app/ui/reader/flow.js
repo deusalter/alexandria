@@ -41,7 +41,7 @@ export function makeFlow(scroller, o) {
   let pendingFaces = false, facesTimer = 0;
   const CHUNK_THRESHOLD = o.chunkThreshold ?? 600, CHUNK_FIRST = 64, CHUNK_STEP = 84, CHUNK_HEAD_COMPOSE = 12;
   const BAND_HEAD = 16, BAND_SIZE = 48;
-  const SCROLL_COMPOSE_BEFORE = 6, SCROLL_COMPOSE_AFTER = 18, SCROLL_OPEN_BUDGET = 6, SCROLL_SLICE_MAX = 6;
+  const SCROLL_COMPOSE_BEFORE = 6, SCROLL_COMPOSE_AFTER = 18, SCROLL_OPEN_BUDGET = 4, SCROLL_SLICE_MAX = 4;
   const activeSteps = new Set();
   const stopSteps = (P) => {
     if (!P?._steps) return;
