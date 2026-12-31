@@ -19,7 +19,7 @@ import { isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
 import { excerptsOf, foldQuote, isLongEnoughToQuote, locateQuote } from '../agents/quotes.mjs';
 import { entryTitle, parseFrontMatter } from '../front-matter.mjs';
 import { copyOfNote, idsOfEntries, naturalSort, originalsOfNote } from '../sync/pages.mjs';
-import { readCopyRuleDocs, readRules, withRules } from '../sync/rules.mjs';
+import { readCopyRuleDocs, readRules, withRules, writeRulesFile } from '../sync/rules.mjs';
 import { applyLocalRulesPress, stampAddedClosings } from '../sync/rules-journal.mjs';
 import { SETTINGS_ARRIVING_MESSAGE, settingsPending, writeArchiveSettingsMark } from '../sync/archive-meta.mjs';
 import { heldExternalPaths, releaseArrivedFiles, releaseArrivedFolders } from '../sync/folder-arrival.mjs';
@@ -549,8 +549,7 @@ export async function learnEntryRules(archiveDir) {
     if (learnt) {
       for (const rules of [learnt.items, learnt.allow]) rules.sort((a, b) => a.ref.localeCompare(b.ref));
       const next = stampAddedClosings(archiveDir, current, { ...current, ...learnt });
-      await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), next);
-      await writeArchiveSettingsMark(archiveDir, (next.items || current.items || []).length).catch(() => {});
+      await writeRulesFile(archiveDir, next);
     }
     await rememberPrints(archiveDir, dirAbs, learnt || current, ids.names, prints, renamed);
   });
@@ -801,9 +800,7 @@ async function changeExclusions(archiveDir, all, excluded) {
       },
       excluded ? { closedRefs: refs, extraDocs } : { openedRefs: refs, extraDocs }
     );
-    const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
-    await atomicWriteJson(filePath, next);
-    await writeArchiveSettingsMark(archiveDir, next.items.length).catch(() => {});
+    await writeRulesFile(archiveDir, next);
     rulesChanged.emit('change', archiveDir);
     return next;
   });
@@ -867,9 +864,7 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
       },
       allowed ? { openedRefs: [ref], extraDocs } : { closedRefs: [ref], extraDocs }
     );
-    const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
-    await atomicWriteJson(filePath, next);
-    await writeArchiveSettingsMark(archiveDir, next.items.length).catch(() => {});
+    await writeRulesFile(archiveDir, next);
     rulesChanged.emit('change', archiveDir);
     return next;
   });
@@ -905,10 +900,9 @@ export async function setUnisolatedAgentAllowance(archiveDir, rawAgent, allowed 
       allow: current.allow,
       allowedUnisolatedAgents: [...set].sort(),
       ...(current.sharedNotesClosedOnce ? { sharedNotesClosedOnce: true } : {}),
+      ...(current.opened ? { opened: current.opened } : {}),
     };
-    const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
-    await atomicWriteJson(filePath, next);
-    await writeArchiveSettingsMark(archiveDir, next.items.length).catch(() => {});
+    await writeRulesFile(archiveDir, next);
     rulesChanged.emit('change', archiveDir);
     return next;
   });

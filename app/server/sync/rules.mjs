@@ -421,6 +421,22 @@ export async function readCopyRuleDocs(archiveDir) {
   return copyDocs || [];
 }
 
+/**
+ * Atomically write `privacy/exclusions.json` on THIS computer and record its hash in the local
+ * rules journal BEFORE writing, so every writer (including helpers outside `withRules` or multi-step
+ * writers inside one `withRules` block) recognizes its own file on the very next read.
+ */
+export async function writeRulesFile(archiveDir, doc, { updateMark = true } = {}) {
+  const file = safeResolve(archiveDir, ...RULES_REL.split('/'));
+  const text = `${JSON.stringify(doc, null, 2)}\n`;
+  recordOwnRulesFileHash(archiveDir, text);
+  await atomicWriteJson(file, doc);
+  if (updateMark) {
+    await writeArchiveSettingsMark(archiveDir, Array.isArray(doc?.items) ? doc.items.length : 0).catch(() => {});
+  }
+  return file;
+}
+
 /** Writes one file of all there are, and puts the others away. True when there was something to do. Call it in the lock. */
 export async function settleRules(archiveDir, { deferTrash = false } = {}) {
   const { file, mainParsed, mainReadable, hasUnreadableCopy, rules, copies, two, needsWrite } = await readAll(archiveDir);
@@ -436,9 +452,7 @@ export async function settleRules(archiveDir, { deferTrash = false } = {}) {
   let didChange = false;
   if (needsWrite && rules) {
     if (mainParsed || two) await copyToTrash(archiveDir, file).catch(() => {});
-    await atomicWriteJson(file, rules);
-    recordOwnRulesFileHash(archiveDir, rules);
-    await writeArchiveSettingsMark(archiveDir, (rules?.items || []).length).catch(() => {});
+    await writeRulesFile(archiveDir, rules, { updateMark: true });
     didChange = true;
   }
 

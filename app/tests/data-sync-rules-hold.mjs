@@ -911,6 +911,98 @@ try {
     assert.equal(await isNoteAllowedForAgents(dir, 'OpenTwo/b.md'), false);
     closeNoteIndex(dir);
   });
+
+  await check('renaming an unrelated folder keeps this computer journal decisions when another computer replaces the rules file', async () => {
+    const dirA = path.join(root, 'rename-keep-unrelated-a');
+    const dirB = path.join(root, 'rename-keep-unrelated-b');
+    const appDataA = path.join(root, 'app-data-rename-unrel-a');
+    const appDataB = path.join(root, 'app-data-rename-unrel-b');
+    for (const d of [dirA, dirB]) {
+      await ensureArchiveLayout(d);
+      await fs.mkdir(path.join(d, 'privacy'), { recursive: true });
+      await atomicWriteFile(path.join(d, 'memory', 'notes', 'Alpha', 'a.md'), '# Alpha\n\nAlpha note.\n', 'utf8');
+      await atomicWriteFile(path.join(d, 'memory', 'notes', 'G', 'g.md'), '# G\n\nG note.\n', 'utf8');
+      await atomicWriteFile(path.join(d, 'memory', 'notes', 'Other', 'o.md'), '# Other\n\nOther note.\n', 'utf8');
+    }
+
+    // 1. On A set Other; deliver to B and sync B.
+    process.env.ALEXANDRIA_APP_DATA = appDataA;
+    await setFolderAgentAccess(dirA, 'Other', false);
+    await fs.copyFile(path.join(dirA, 'privacy', 'exclusions.json'), path.join(dirB, 'privacy', 'exclusions.json'));
+    process.env.ALEXANDRIA_APP_DATA = appDataB;
+    await reconcileSyncArchive(dirB, { autoMerge: true, cleanCache: false, force: true });
+
+    // 2. On A set Alpha (B does not receive this).
+    process.env.ALEXANDRIA_APP_DATA = appDataA;
+    await setFolderAgentAccess(dirA, 'Alpha', false);
+
+    // 3. On A rename unrelated folder Other -> Elsewhere.
+    await moveNoteOrFolder(dirA, 'Other', 'Elsewhere');
+
+    // 4. On B set G open and let B's file replace A's; sync A.
+    process.env.ALEXANDRIA_APP_DATA = appDataB;
+    await setFolderAgentAccess(dirB, 'G', true);
+    await fs.copyFile(path.join(dirB, 'privacy', 'exclusions.json'), path.join(dirA, 'privacy', 'exclusions.json'));
+
+    process.env.ALEXANDRIA_APP_DATA = appDataA;
+    await reconcileSyncArchive(dirA, { autoMerge: true, cleanCache: false, force: true });
+    assert.equal(await isFolderAllowedForAgents(dirA, 'Alpha'), false, 'Alpha decision survives unrelated rename and replacement');
+    assert.equal(await isNoteAllowedForAgents(dirA, 'Alpha/a.md'), false, 'Alpha note stays protected');
+    assert.equal(await isFolderAllowedForAgents(dirA, 'Elsewhere'), false, 'renamed Other -> Elsewhere stays protected');
+    closeNoteIndex(dirA);
+    closeNoteIndex(dirB);
+  });
+
+  await check('renaming the same folder moves its local journal entry to the new name (and back)', async () => {
+    const dirA = path.join(root, 'rename-keep-same-a');
+    const dirB = path.join(root, 'rename-keep-same-b');
+    const appDataA = path.join(root, 'app-data-rename-same-a');
+    const appDataB = path.join(root, 'app-data-rename-same-b');
+    for (const d of [dirA, dirB]) {
+      await ensureArchiveLayout(d);
+      await fs.mkdir(path.join(d, 'privacy'), { recursive: true });
+      await atomicWriteFile(path.join(d, 'memory', 'notes', 'Ledger', 'l.md'), '# Ledger\n\nLedger note.\n', 'utf8');
+      await atomicWriteFile(path.join(d, 'memory', 'notes', 'G', 'g.md'), '# G\n\nG note.\n', 'utf8');
+      await atomicWriteFile(path.join(d, 'memory', 'notes', 'Other', 'o.md'), '# Other\n\nOther note.\n', 'utf8');
+    }
+
+    // 1. On A set Other; deliver to B and sync B.
+    process.env.ALEXANDRIA_APP_DATA = appDataA;
+    await setFolderAgentAccess(dirA, 'Other', false);
+    await fs.copyFile(path.join(dirA, 'privacy', 'exclusions.json'), path.join(dirB, 'privacy', 'exclusions.json'));
+    process.env.ALEXANDRIA_APP_DATA = appDataB;
+    await reconcileSyncArchive(dirB, { autoMerge: true, cleanCache: false, force: true });
+
+    // 2. On A set Ledger (B does not receive this).
+    process.env.ALEXANDRIA_APP_DATA = appDataA;
+    await setFolderAgentAccess(dirA, 'Ledger', false);
+
+    // 3. On A rename Ledger -> ArchivePlans.
+    await moveNoteOrFolder(dirA, 'Ledger', 'ArchivePlans');
+
+    // 4. On B set G open and replace A's rules file with B's; sync A.
+    process.env.ALEXANDRIA_APP_DATA = appDataB;
+    await setFolderAgentAccess(dirB, 'G', true);
+    await fs.copyFile(path.join(dirB, 'privacy', 'exclusions.json'), path.join(dirA, 'privacy', 'exclusions.json'));
+
+    process.env.ALEXANDRIA_APP_DATA = appDataA;
+    await reconcileSyncArchive(dirA, { autoMerge: true, cleanCache: false, force: true });
+    assert.equal(await isFolderAllowedForAgents(dirA, 'ArchivePlans'), false, 'renamed folder keeps its decision under new name');
+    assert.equal(await isNoteAllowedForAgents(dirA, 'ArchivePlans/l.md'), false, 'note inside renamed folder stays protected');
+
+    // 5. Rename ArchivePlans back to Ledger, then let another replacement from B arrive.
+    await moveNoteOrFolder(dirA, 'ArchivePlans', 'Ledger');
+    process.env.ALEXANDRIA_APP_DATA = appDataB;
+    await setFolderAgentAccess(dirB, 'G', true);
+    await fs.copyFile(path.join(dirB, 'privacy', 'exclusions.json'), path.join(dirA, 'privacy', 'exclusions.json'));
+
+    process.env.ALEXANDRIA_APP_DATA = appDataA;
+    await reconcileSyncArchive(dirA, { autoMerge: true, cleanCache: false, force: true });
+    assert.equal(await isFolderAllowedForAgents(dirA, 'Ledger'), false, 'renaming back keeps its decision');
+    assert.equal(await isNoteAllowedForAgents(dirA, 'Ledger/l.md'), false);
+    closeNoteIndex(dirA);
+    closeNoteIndex(dirB);
+  });
 } finally {
   if (prevAppData === undefined) delete process.env.ALEXANDRIA_APP_DATA;
   else process.env.ALEXANDRIA_APP_DATA = prevAppData;

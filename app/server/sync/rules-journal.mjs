@@ -565,14 +565,46 @@ export function applyLocalRulesPress(
   return doc;
 }
 
+function movedRefFor(rawRef, moves) {
+  if (typeof rawRef !== 'string' || !Array.isArray(moves) || !moves.length) return null;
+  const clean = wholeRef(rawRef);
+  const match = /^(note-folder:|note:)(.*)$/s.exec(clean);
+  if (!match) return null;
+  const [, prefix, rel] = match;
+  const refParts = rel.split('/');
+  for (const entry of moves) {
+    if (!Array.isArray(entry) || entry.length < 2) continue;
+    const fromRel = String(entry[0] || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const toRel = String(entry[1] || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const isFolder = entry.length >= 3 ? Boolean(entry[2]) : true;
+    if (!fromRel || !toRel) continue;
+    if (isFolder) {
+      if (prefix === 'note-folder:' && ruleKeyOf(clean) === ruleKeyOf(`note-folder:${fromRel}`)) {
+        return `note-folder:${toRel}`;
+      }
+      const fromParts = fromRel.split('/');
+      if (
+        refParts.length > fromParts.length &&
+        ruleKeyOf(`${prefix}${refParts.slice(0, fromParts.length).join('/')}`) === ruleKeyOf(`${prefix}${fromRel}`)
+      ) {
+        return `${prefix}${toRel}/${refParts.slice(fromParts.length).join('/')}`;
+      }
+    } else if (prefix === 'note:' && ruleKeyOf(clean) === ruleKeyOf(`note:${fromRel}`)) {
+      return `note:${toRel}`;
+    }
+  }
+  return null;
+}
+
 /**
  * For any non-press write that adds or moves closings into `nextDoc.items` (e.g. renames in or
  * outside the app, restore from trash, `ensureSharedNotesClosedOnce`, `closeNotesToCome`),
  * stamp every newly added closing (or any closing colliding with an earlier `opened` mark or open
  * journal entry) anew and clear `opened[name]` (and any obsolete local open journal entry for that
- * name). Never adds new journal entries (those are only for explicit user presses).
+ * name). When `moves` are given, carry existing local journal entries to the renamed path instead
+ * of dropping them. Never creates journal entries for paths that had none.
  */
-export function stampAddedClosings(archiveDir, beforeDoc, nextDoc, { nowMs = Date.now() } = {}) {
+export function stampAddedClosings(archiveDir, beforeDoc, nextDoc, { nowMs = Date.now(), moves = [] } = {}) {
   if (!isObject(nextDoc)) return nextDoc;
   const beforeKeys = new Set(
     (Array.isArray(beforeDoc?.items) ? beforeDoc.items : [])
@@ -591,12 +623,17 @@ export function stampAddedClosings(archiveDir, beforeDoc, nextDoc, { nowMs = Dat
   const knownDocs = [beforeDoc, nextDoc].filter(isObject);
   const items = Array.isArray(nextDoc.items) ? nextDoc.items.map((x) => ({ ...x })) : [];
   const allow = Array.isArray(nextDoc.allow) ? nextDoc.allow.map((x) => ({ ...x })) : [];
+  const afterItemMap = new Map();
+  for (const item of items) {
+    const k = ruleKeyOf(item?.ref);
+    if (k) afterItemMap.set(k, item);
+  }
   const afterAllowMap = new Map();
   for (const a of allow) {
     const k = ruleKeyOf(a?.ref);
     if (k) afterAllowMap.set(k, a);
   }
-  const afterItemKeys = new Set(items.map((x) => ruleKeyOf(x?.ref)).filter(Boolean));
+  const afterItemKeys = new Set(afterItemMap.keys());
   const afterAllowKeys = new Set(afterAllowMap.keys());
   const nextOpened = {};
   if (isObject(nextDoc.opened)) {
@@ -637,6 +674,76 @@ export function stampAddedClosings(archiveDir, beforeDoc, nextDoc, { nowMs = Dat
           entry: updatedEntry,
         };
         journalDirty = true;
+      }
+    }
+  }
+
+  // Carry local journal entries across renames onto their new paths instead of dropping them.
+  if (journal && Array.isArray(moves) && moves.length) {
+    const snapshot = Object.entries(journal.entries);
+    for (const [oldKey, rec] of snapshot) {
+      if (!rec?.ref) continue;
+      const destRef = movedRefFor(rec.ref, moves);
+      if (!destRef) continue;
+      const newKey = ruleKeyOf(destRef);
+      if (!newKey || newKey === oldKey) continue;
+      if (rec.state === 'closed') {
+        const destItem = afterItemMap.get(newKey);
+        if (!destItem) continue;
+        let stamp = parseStampMs(destItem.closedAt);
+        if (stamp <= 0) {
+          stamp = nextPressStamp(newKey, knownDocs, journal, now);
+          destItem.closedAt = formatStampIso(stamp);
+          if (stamp > maxStamp) maxStamp = stamp;
+        }
+        delete nextOpened[newKey];
+        const nextEntry = {
+          ...destItem,
+          ref: wholeRef(destItem.ref),
+          closedAt: formatStampIso(stamp),
+        };
+        const prevDest = journal.entries[newKey];
+        if (
+          !prevDest ||
+          prevDest.state !== 'closed' ||
+          prevDest.stamp !== stamp ||
+          JSON.stringify(prevDest.entry) !== JSON.stringify(nextEntry)
+        ) {
+          journal.entries[newKey] = {
+            ref: wholeRef(destItem.ref),
+            state: 'closed',
+            stamp,
+            entry: nextEntry,
+          };
+          journalDirty = true;
+        }
+      } else if (rec.state === 'open' && !afterItemKeys.has(newKey)) {
+        const destAllow = afterAllowMap.get(newKey);
+        if (!destAllow) continue;
+        let stamp = parseStampMs(destAllow.openedAt) || parseStampMs(rec.stamp);
+        if (stamp <= 0) {
+          stamp = nextPressStamp(newKey, knownDocs, journal, now);
+        }
+        const stampIso = formatStampIso(stamp);
+        destAllow.openedAt = stampIso;
+        nextOpened[newKey] = stampIso;
+        if (stamp > maxStamp) maxStamp = stamp;
+        const nextAllow = { ...destAllow, ref: wholeRef(destAllow.ref), openedAt: stampIso };
+        const prevDest = journal.entries[newKey];
+        if (
+          !prevDest ||
+          prevDest.state !== 'open' ||
+          prevDest.stamp !== stamp ||
+          JSON.stringify(prevDest.allowEntry) !== JSON.stringify(nextAllow)
+        ) {
+          journal.entries[newKey] = {
+            ref: wholeRef(destAllow.ref),
+            state: 'open',
+            stamp,
+            allowEntry: nextAllow,
+          };
+          journalDirty = true;
+        }
       }
     }
   }
