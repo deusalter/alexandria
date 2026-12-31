@@ -123,15 +123,16 @@ export function graphCard(stage, tell, opts = {}) {
   const surface = () => (!card.hidden ? card : over);
   const focusables = () => {
     const box = surface();
-    return box ? [...box.querySelectorAll('button:not([disabled]), a[href]')].filter(el => el.getClientRects().length) : [];
+    return box ? [...box.querySelectorAll('button:not([disabled]), a[href], [tabindex="0"]')].filter(el => el.getClientRects().length) : [];
   };
+  const atFoot = a => a?.closest?.('.gfoot') != null;
 
   /* parts, what Enter does next if you are not somewhere else, as in the drawing or in Ask, and what this is in words.
      The words name the group the focus goes into, so they are said once and before the button; if the focus stays
      where it is, they are announced. first: a moment to wait, when something else is about to stand here instead. */
   const show = (parts, next, words, whole = words, first = null) => {
     const ae = document.activeElement;
-    const here = walking || !ae || ae === document.body || ae.id === 'main' || ae === stage || card.contains(ae) || (over && over.contains(ae)) || ae.closest?.('.gfoot') != null;
+    const here = walking || !ae || ae === document.body || ae.id === 'main' || ae === stage || card.contains(ae) || (over && over.contains(ae)) || atFoot(ae);
     walking = false;
     if (over) over.remove();
     over = null;
@@ -142,7 +143,7 @@ export function graphCard(stage, tell, opts = {}) {
     if (!here) return void announce(whole);
     const el = card.querySelector(next) || focusables()[0];
     if (!first) return void el?.focus({ preventScroll: true });
-    Promise.race([first, new Promise(r => setTimeout(r, 300))]).then(() => el.isConnected && !card.hidden && lost() && el.focus({ preventScroll: true }));
+    Promise.race([first, new Promise(r => setTimeout(r, 300))]).then(() => el.isConnected && !card.hidden && (lost() || atFoot(document.activeElement)) && el.focus({ preventScroll: true }));
   };
   const lost = () => { const a = document.activeElement; return !a || a === document.body || a.id === 'main' || a === stage; };
   const open = n => {
@@ -395,7 +396,7 @@ export function graphCard(stage, tell, opts = {}) {
         if (!why.isConnected || card.hidden) return;
         const href = addressOf(foot.id) || addressOf(top.id);
         const open = href ? h('a', { class: 'mbt main', href }, 'Open') : h('span', { tabindex: -1 }, found.title);
-        const here = lost() || card.contains(document.activeElement);
+        const here = lost() || card.contains(document.activeElement) || atFoot(document.activeElement);
         over = join(found, { below: [h('div', { class: 'th-acts' }, open)] });
         over.classList.add('gc-over');
         over.setAttribute('role', 'group');
