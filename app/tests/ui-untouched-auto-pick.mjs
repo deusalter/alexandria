@@ -45,18 +45,39 @@ try {
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
   page.setDefaultTimeout(20000);
-  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('pageerror', (e) => errors.push(e.stack || e.message));
+  const clearClientState = async () => {
+    await page.evaluate(() => {
+      try { sessionStorage.removeItem('alexandria.trail'); } catch {}
+      try {
+        for (const k of Object.keys(localStorage)) {
+          if (k.startsWith('alexandria:state-pending:') || k.startsWith('alexandria:state-seq:')) localStorage.removeItem(k);
+        }
+      } catch {}
+    }).catch(() => {});
+  };
   const freshGoto = async (hash) => {
-    await page.evaluate(() => { try { sessionStorage.removeItem('alexandria.trail'); } catch {} }).catch(() => {});
+    await clearClientState();
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint&nopharos=1&nav=left&theme=proof&light=night${hash}`, { waitUntil: 'load' });
   };
+  const ensureRailOpen = async () => {
+    const folded = await page.evaluate(() => document.documentElement.dataset.railFolded === 'true' && document.documentElement.dataset.railPeek !== 'true');
+    if (folded) {
+      await page.locator('#rail-fold').click();
+      await page.waitForFunction(() => document.documentElement.dataset.railFolded !== 'true' || document.documentElement.dataset.railPeek === 'true');
+    }
+  };
 
+  let stateSeq = Date.now() * 1000;
   const putState = async (patch) => {
+    await clearClientState();
+    await page.goto('about:blank').catch(() => {});
     for (const [key, value] of Object.entries(patch)) {
+      stateSeq = Math.max(stateSeq + 1_000_000, Date.now() * 1000 + 1_000_000);
       const res = await fetch(`${srv.baseUrl}/api/state`, {
         method: 'PUT',
         headers: { ...srv.headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ key, value, seq: Date.now() * 1000 + Math.floor(Math.random() * 900) }),
+        body: JSON.stringify({ key, value, seq: stateSeq }),
       });
       assert.equal(res.ok, true, `PUT /api/state ${key} failed: ${res.status}`);
     }
@@ -65,15 +86,14 @@ try {
   await runner.check('Mouse: Reader -> Notes (auto-picked with restored scroll) -> another note replaces it in Back, Forward, Lately, and across reload', async () => {
     await putState({
       'last.notes': 'Fieldwork/Long Soundings.md',
-      'note.scroll': { 'Fieldwork/Long Soundings.md': { top: 420 } },
+      'note.scroll': { 'Fieldwork/Long Soundings.md': { top: 420, seen: [] } },
       lately: [],
     });
     await freshGoto(`#reader/t-${WALDEN}-1`);
     await page.waitForSelector('.book .blk');
 
     // Open left bar and click Notes (auto-opens Long Soundings and restores its scroll without touching).
-    await page.locator('#rail-fold').click();
-    await page.waitForFunction(() => !document.documentElement.dataset.railFolded || document.documentElement.dataset.railPeek === 'true');
+    await ensureRailOpen();
     await page.locator('#places a[href="#human-memory"]').click();
     await page.waitForFunction(() => decodeURIComponent(location.hash).includes('Long Soundings.md'));
     await page.waitForSelector('.sheet');
@@ -146,10 +166,11 @@ try {
     await page.waitForSelector('.sheet');
 
     // User scrolls inside the note page -> marks it touched.
-    const leafBox = await page.locator('#main .nt-leaf').boundingBox();
-    await page.mouse.move(leafBox.x + leafBox.width / 2, leafBox.y + leafBox.height / 2);
+    await page.waitForSelector('.ns.scroller .sheet > p.md-block');
+    const scrollerBox = await page.locator('.ns.scroller').boundingBox();
+    await page.mouse.move(scrollerBox.x + scrollerBox.width / 2, scrollerBox.y + scrollerBox.height / 2);
     await page.mouse.wheel(0, 420);
-    await page.waitForFunction(() => (document.querySelector('#main .nt-leaf .scroller, #main .nt-leaf')?.scrollTop || 0) > 50);
+    await page.waitForFunction(() => (document.querySelector('.ns.scroller')?.scrollTop || 0) > 50);
 
     // Navigate to Tide Tables in the same folder.
     await page.locator('#rail-here .nc-tree a.nc-note').filter({ hasText: 'Tide Tables' }).first().click();
@@ -169,11 +190,12 @@ try {
 
     await page.locator('#places a[href="#human-memory"]').click();
     await page.waitForFunction(() => decodeURIComponent(location.hash).includes('Long Soundings.md'));
-    await page.waitForSelector('.sheet .ns-line, .sheet [contenteditable], .sheet .cm-content');
+    await page.waitForSelector('.ns .sheet > p.md-block');
 
     // Click into the note body and type a unique phrase.
-    const editor = page.locator('.sheet .cm-content, .sheet [contenteditable="true"]').first();
-    await editor.click();
+    await page.locator('.ns .sheet > p.md-block').first().click();
+    const editor = page.locator('.ns .sheet textarea.md-edit').first();
+    await editor.waitFor({ state: 'visible' });
     await page.keyboard.type('Kept through the fog. ');
 
     // Leave promptly for Tide Tables, then reload.
@@ -186,8 +208,8 @@ try {
     // 1st Back returns to Long Soundings with typed words intact; 2nd Back returns to Library.
     await page.locator('#back').click();
     await page.waitForFunction(() => decodeURIComponent(location.hash).includes('Long Soundings.md'));
-    await page.waitForSelector('.sheet');
-    const bodyText = await page.locator('#main .nt-leaf').innerText();
+    await page.waitForSelector('.ns .sheet > p.md-block');
+    const bodyText = await page.locator('.ns .sheet').innerText();
     assert.ok(bodyText.includes('Kept through the fog.'), `typed words must survive leaving and reload, got: ${bodyText.slice(0, 160)}`);
     await page.locator('#back').click();
     await page.waitForSelector('.page.library .shelf');
@@ -220,8 +242,7 @@ try {
     await freshGoto(`#reader/t-${WALDEN}-1`);
     await page.waitForSelector('.book .blk');
 
-    await page.locator('#rail-fold').click();
-    await page.waitForFunction(() => !document.documentElement.dataset.railFolded || document.documentElement.dataset.railPeek === 'true');
+    await ensureRailOpen();
     await page.locator('#places a[href="#human-memory"]').click();
     await page.waitForFunction(() => decodeURIComponent(location.hash).includes('Tide Tables.md'));
     await page.waitForSelector('.sheet');
@@ -241,6 +262,7 @@ try {
     // 1. Settings: Library -> Settings (auto-opens Look) -> Agents in rail -> 1st Back returns to Library
     await freshGoto('#library');
     await page.waitForSelector('.page.library .shelf');
+    await ensureRailOpen();
     await page.locator('#to-settings').click();
     await page.waitForSelector('.page.settings .set-look');
     await page.locator('#rail-here a[href="#settings/agents"]').click();
@@ -265,9 +287,10 @@ try {
     await putState({ ['writtenDay.' + MS]: new Date().toDateString(), 'last.studio': `${MS}/02` });
     await freshGoto('#library');
     await page.waitForSelector('.page.library .shelf');
+    await ensureRailOpen();
     await page.locator('#places a[href="#studio"]').click();
     await page.waitForSelector('.writing-page .cm-content');
-    await page.locator('#rail-fold').click();
+    await ensureRailOpen();
     await page.waitForSelector('#rail-here .rh-proj-list a');
     await page.locator('#rail-here .rh-proj-list a').first().click();
     await page.waitForSelector('.page.studio-table .tb-write-btn');
@@ -278,9 +301,10 @@ try {
     await putState({ 'last.reader': `t-${WALDEN}-1` });
     await freshGoto('#library');
     await page.waitForSelector('.page.library .shelf');
+    await ensureRailOpen();
     await page.locator('#places a[href="#reader"]').click();
     await page.waitForSelector('.book .blk');
-    await page.locator('#rail-fold').click();
+    await ensureRailOpen();
     await page.waitForSelector('#rail-here .rh-ch');
     await page.locator('#rail-here .rh-ch').nth(2).click();
     await page.waitForFunction((w) => location.hash.startsWith(`#reader/t-${w}-`) && !location.hash.endsWith('-1'), WALDEN);

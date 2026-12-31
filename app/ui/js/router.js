@@ -382,15 +382,15 @@ export const redraw = ({ keepScroll = true, waits = false } = {}) => emit('route
 
 /** Changes the address you are on without drawing anything: for a place that moves by itself, such as
     a Reader running on into the next chapter. finer is given back as route.state when you return. */
-export function replace(hash, { state: finer = null } = {}) {
+export function replace(hash, { state: finer = null, picked } = {}) {
   if (unloading) return;
   if (!hash.startsWith('#')) hash = '#' + hash;
   const onBeside = Boolean(history.state?.besideNote);
   const slot = onBeside ? slotOf(trail.at) : currentSlot();
   const prev = trail.entries[trail.at];
-  const keepPicked = prev?.picked && parse(hash).surface === parse(prev.hash).surface
-    ? { picked: true, pickedAt: prev.pickedAt }
-    : {};
+  const keep = picked === false ? false : Boolean(prev?.picked && parse(hash).surface === parse(prev.hash).surface);
+  const keepPicked = keep ? { picked: true, pickedAt: prev.pickedAt } : {};
+  if (!keep) clearPickedTimer();
   lastPop = null;
   trail.entries[trail.at] = { hash, scroll: standing(), state: finer, slot, ...keepPicked };
   if (onBeside) {
