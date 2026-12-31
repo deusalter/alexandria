@@ -694,6 +694,12 @@ function takeBack(o) {
   return words;
 }
 const keepWords = o => unsaidFor(o.about, takeBack(o));
+/** The words of a question that got no answer, once. While it is being asked again they are on their way. */
+function yoursAgain(o) {
+  const back = takeBack(o), refused = o.run ? '' : o.refusedDraft;
+  o.refusedDraft = '';
+  return refused && ('\n' + back + '\n').includes('\n' + refused + '\n') ? back : joinDraft(back, refused);
+}
 /** The server's turns, and among them, where you asked them, your questions that nobody took: they can still be tried again. */
 function amongRefused(o, turns) {
   const all = [...turns];
@@ -799,8 +805,7 @@ export function closeAsk({ soft = false, keepFocus = false } = {}) {
   }
   if (!open) return;
   const o = open; open = null;
-  const refused = joinDraft(takeBack(o), o.refusedDraft);
-  o.refusedDraft = '';
+  const refused = yoursAgain(o);
   const typed = o.view.words.trim();
   const keepTyped = typed && !(o.slip && o.view.words === exchanges(o.turns).at(-1)?.asked?.text) ? typed : '';
   o._savingDraft = true;
@@ -863,8 +868,7 @@ export function askOnRedraw(stays) {
   // A Reader keeps its page and only moves it: what is let go of has to be taken off it.
   const letGo = () => {
     if (redrawing?.mine === mine) redrawing = null;
-    const refused = joinDraft(takeBack(o), o.refusedDraft);
-    o.refusedDraft = '';
+    const refused = yoursAgain(o);
     o._savingDraft = true;
     saveBoxDraft(o, words.trim(), refused, { immediate: true });
     leave(o);
@@ -1662,6 +1666,10 @@ function ask(o, { agent, prompt = '', blind = false, retry = null, model = undef
   // Tried again, an answer beside another one is still asked for unseen.
   if (retry) blind = exchanges(o.turns).some(x => x.answers.includes(retry) && x.answers.some(t => t.by !== retry.by && t.text));
   const before = retry?.text || ''; // what it had said before it broke off
+  if (retry && question?.text.trim() && o.view.words.trim() === question.text.trim()) { // it came back into the field, and is asked now
+    o.view.words = '';
+    o.refusedDraft = question.text.trim();
+  }
   if (retry) Object.assign(turn, { text: '', status: 'streaming', error: null, errorCode: null, shut: null, leftOut: null });
   else {
     // unsent: until the server says something, nobody has them but this page
@@ -1718,7 +1726,8 @@ function hear(o, { turn, question = null, before = '', name, url, payload = null
     }
     // Once, when it is all there: never word by word.
     if (open === o && !lays) announce(status === 'stopped' ? 'Stopped.' : heard());
-    if (!unloading && !o.skipDraft && question?.text?.trim() && ((status === 'failed' && !turn.text.trim()) || (status === 'stopped' && question.unsent && !turn.text.trim()))) {
+    const heardFrom = exchanges(o.turns).some(x => x.asked === question && x.answers.some(t => t !== turn && t.text?.trim())); // by another agent: it stands in the conversation, answered
+    if (!unloading && !o.skipDraft && !heardFrom && question?.text?.trim() && ((status === 'failed' && !turn.text.trim()) || (status === 'stopped' && question.unsent && !turn.text.trim()))) {
       o.refusedDraft = question.text.trim();
       saveBoxDraft(o, open === o ? o.view.words : '', o.refusedDraft, { immediate: true });
     }

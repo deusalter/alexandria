@@ -461,6 +461,7 @@ try {
   await runner.check('Refused Ask question stays as draft on reload, and sent Quick Ask reloaded mid-stream does not return as unsent', async () => {
     const { ctx, page } = await makePage(srv, { width: 1280, height: 800 });
     const settleStore = (p) => p.evaluate(async () => (await import('/ui/js/store.js')).store.settled());
+    const readStateDrafts = () => { try { return JSON.parse(fs.readFileSync(path.join(archiveDir, 'state.json'), 'utf8'))['ask.drafts'] || {}; } catch { return {}; } };
     try {
       await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#reader/${text2}`, { waitUntil: 'load' });
       await page.waitForSelector('.book .blk');
@@ -469,6 +470,31 @@ try {
 
       // Refused Ask question persists immediately so reload recovers it.
       nextReply = { fail: 'Agent unavailable.' };
+      await page.locator('.dlg .dl-line').fill('Refused question that must survive reload');
+      await page.locator('.dlg .dl-line').press('Enter');
+      await page.waitForSelector('.dl-failed');
+      await settleStore(page);
+
+      // Closed and opened again, its words are in the field once. Asked again from there, they leave it.
+      const again = page.locator('.dlg .dl-line');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.dlg', { state: 'detached' });
+      await page.locator('.margin .gloss', { hasText: 'must survive reload' }).locator('button').first().click();
+      await page.waitForSelector('.dlg .dl-again button');
+      await page.waitForFunction(() => document.querySelector('.dlg .dl-line').value);
+      assert.equal(await again.inputValue(), 'Refused question that must survive reload', 'The refused words must come back once');
+      nextReply = { text: 'Now it came.' };
+      await page.locator('.dlg .dl-again button').first().click();
+      await page.waitForFunction(() => /Now it came/.test(document.querySelector('.dlg')?.innerText || ''));
+      assert.equal(await again.inputValue(), '', 'An answered question must not stay in the field');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.dlg', { state: 'detached' });
+      await settleStore(page);
+      assert.deepEqual(Object.values(readStateDrafts()).filter((d) => /must survive reload/.test(d)), [], 'An answered question must not be kept as unsent');
+
+      nextReply = { fail: 'Agent unavailable.' };
+      await page.keyboard.press('a');
+      await page.waitForSelector('.dlg .dl-line:focus');
       await page.locator('.dlg .dl-line').fill('Refused question that must survive reload');
       await page.locator('.dlg .dl-line').press('Enter');
       await page.waitForSelector('.dl-failed');
