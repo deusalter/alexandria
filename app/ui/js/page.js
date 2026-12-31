@@ -45,7 +45,12 @@ export const drawOpeningAt = (P, { el, title, at, seed, part, text, label, words
     a theme that draws it itself, or lays colour under it, says so (ctx.letter('own-letter'), 'on-colour'), and only for as long as that stands there. It is
     said on its paragraph: said on the head, every word of the chapter would be styled again. */
 const letterOf = (el) => el.closest('.column')?.querySelector(':scope > .drop');
-export function clearOpening(el) { el._off?.(); el._off = null; el._key = null; el._sizes = null; el._want = null; el.replaceChildren(); letterOf(el)?.classList.remove('own-letter', 'on-colour'); }
+export function clearOpening(el) {
+  el._off?.(); el._off = null; el._key = null; el._sizes = null; el._want = null;
+  for (const c of el.querySelectorAll('canvas')) { c.width = 0; c.height = 0; }
+  el.replaceChildren();
+  letterOf(el)?.classList.remove('own-letter', 'on-colour');
+}
 /** When an opening is, or comes, within half a window of being seen. Of a long book only the openings you come to are drawn. */
 const NEAR = .5, close = (r) => r.bottom > -NEAR * innerHeight && r.top < (1 + NEAR) * innerHeight && r.right > -NEAR * innerWidth && r.left < (1 + NEAR) * innerWidth;
 const near = (el) => new Promise((ok) => { (el._near = new IntersectionObserver((all, o) => { if (!all.at(-1).isIntersecting) return; o.disconnect(); el._near = null; ok(); }, { rootMargin: NEAR * 100 + '%', scrollMargin: NEAR * 100 + '%' })).observe(el); });

@@ -1351,11 +1351,30 @@ export function makeFlow(scroller, o) {
   let size = 0, lastScale = 0; const ro = new ResizeObserver(() => { resized(); }); const onWinResize = () => { resized(); };
   scroller.parentElement.classList.toggle('turning', type.turned); geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight; lastScale = geo.scale; lie(); ro.observe(scroller); window.addEventListener('resize', onWinResize);
 
+  function releaseOrnaments(P) {
+    if (!P?.page) return;
+    for (const el of P.page.querySelectorAll('.opens')) {
+      el._near?.disconnect(); el._near = null;
+      el._off?.(); el._off = null;
+      el._key = null; el._sizes = null; el._want = null;
+      el._wait = (el._wait || 0) + 1;
+      for (const c of el.querySelectorAll('canvas')) { c.width = 0; c.height = 0; }
+      el.replaceChildren();
+    }
+    P.col?.querySelector(':scope > .drop')?.classList.remove('own-letter', 'on-colour');
+    if (P.furniture) {
+      for (const c of P.furniture.querySelectorAll('canvas')) { c.width = 0; c.height = 0; }
+      P.furniture.replaceChildren();
+      P.onProgress = null;
+    }
+  }
+
   function suspend() {
     if (suspended || dead) return;
     suspended = true;
     arrive(); endCarry(); cancelNeighbors(); clearTimeout(facesTimer); facesTimer = 0; cancelAnimationFrame(told); clearTimeout(retry);
     ro.disconnect(); above.disconnect(); window.removeEventListener('resize', onWinResize); document.fonts.removeEventListener('loadingdone', faces);
+    for (const P of pages.values()) releaseOrnaments(P);
     if (!o.beside) { document.documentElement.classList.remove('book-pages', 'book-edge'); }
   }
   function resume() {
@@ -1375,5 +1394,5 @@ export function makeFlow(scroller, o) {
   }
 
   return { go, turn, turnSelecting, arrive, ending, edge, place, stands, rejoin, settle, unfold, stay, setType, reflow, resized, reveal, add, drop, swap, replaceBlock, updateChapter, suspend, resume, poseLeaf: (u, d) => leafBed.pose(u, d), get leafStats() { return leafBed.stats; }, syncFolios: () => leafBed.sync(), progressOf: (P) => (P ? progress(P) : 0), scroller, get active() { return active; }, get sheetIndex() { return sheet; }, get leafBusy() { return leafBed.busy; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
-    destroy() { dead = true; suspended = true; cancelNeighbors(); clearTimeout(facesTimer); facesTimer = 0; clearTimeout(retry); if (!o.beside) { document.documentElement.classList.remove('book-pages', 'book-edge'); } leafBed.destroy(); endCarry(); clearTimeout(wheelTimer); ro.disconnect(); above.disconnect(); window.removeEventListener('resize', onWinResize); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); scroller.removeEventListener('focusin', onFocus); scroller.removeEventListener('wheel', onWheel); scroller.removeEventListener('scrollend', onScrollEnd); for (const ev of ['pointerdown', 'touchstart']) scroller.removeEventListener(ev, endCarry); window.removeEventListener('keydown', endCarry); cancelAnimationFrame(told); pages.clear(); } };
+    destroy() { dead = true; suspended = true; cancelNeighbors(); clearTimeout(facesTimer); facesTimer = 0; clearTimeout(retry); if (!o.beside) { document.documentElement.classList.remove('book-pages', 'book-edge'); } leafBed.destroy(); endCarry(); clearTimeout(wheelTimer); ro.disconnect(); above.disconnect(); window.removeEventListener('resize', onWinResize); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); scroller.removeEventListener('focusin', onFocus); scroller.removeEventListener('wheel', onWheel); scroller.removeEventListener('scrollend', onScrollEnd); for (const ev of ['pointerdown', 'touchstart']) scroller.removeEventListener(ev, endCarry); window.removeEventListener('keydown', endCarry); cancelAnimationFrame(told); for (const P of pages.values()) releaseOrnaments(P); for (const c of scroller.querySelectorAll('canvas')) { c.width = 0; c.height = 0; } pages.clear(); } };
 }
