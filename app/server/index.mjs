@@ -398,7 +398,12 @@ export function createAppServer({ archiveDir, routesDir, routes, routePlan, toke
           : 'Internal server error.';
 
       if (!res.headersSent) {
-        sendJson(res, statusCode, { error: message, ...(err?.private ? { private: err.private } : {}) }); // what can be opened to agents where you asked
+        sendJson(res, statusCode, {
+          error: message,
+          ...(err?.private ? { private: err.private } : {}),
+          ...(err?.code ? { code: err.code } : {}),
+          ...(err?.leftOut ? { leftOut: err.leftOut } : {}),
+        }); // what can be opened to agents where you asked
       } else if (!res.writableEnded) {
         res.end();
       }
@@ -487,6 +492,7 @@ export async function startServer({
   startHistoryScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
   let releasedIndex = false;
   let mendScheduler = null;
+  let descScheduler = null;
   let stopBackupFn = null;
   let checkStarted = false;
   let postListenTimer = null;
@@ -500,6 +506,7 @@ export async function startServer({
     releasedIndex = true;
     clearPostListen();
     mendScheduler?.stop();
+    descScheduler?.stop();
     runShutdownHooks();
     if (closeHooks) closeArchiveHooks(resolvedArchiveDir).catch(() => {});
     stopHistoryScheduler(resolvedArchiveDir);
@@ -575,6 +582,15 @@ export async function startServer({
         isBusy: () => archiveIndex.isColdIndexing(),
         isBookOpen: (workId) => isBookOpenInReader(server, workId),
         subscribeBookClosed: (fn) => onReaderBookClosed(server, fn),
+      });
+    } catch {}
+    await nextTurn();
+    if (releasedIndex) return;
+    try {
+      const { startDescriptionBackfillScheduler } = await import('./import/description.mjs');
+      if (releasedIndex) return;
+      descScheduler = startDescriptionBackfillScheduler(resolvedArchiveDir, {
+        isBusy: () => archiveIndex.isColdIndexing(),
       });
     } catch {}
     await nextTurn();

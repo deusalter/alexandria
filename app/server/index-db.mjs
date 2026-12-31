@@ -34,7 +34,7 @@ import { wordsOn } from '../ui/js/mind/words-on.js';
 import { madeOf } from './sync/made.mjs';
 import { watchFolder, watchTree } from './watch-tree.mjs';
 
-export const SCHEMA_VERSION = 13; // discovered chapter headings cache for page-range/single-entry books
+export const SCHEMA_VERSION = 15; // discovered chapter headings cache (small-prefix caps + page-top known headings)
 
 /** Exact ISO timestamp of the last completed agent answer in a conversation, for ordering across replies and computers. */
 function answeredAtOf(s) {
@@ -479,7 +479,7 @@ function normalizeWorkRecord(dirName, meta, totalWorkWords) {
 
   const extraMeta = {};
   for (const key of [
-    'cover', 'binding', 'guide', 'collections', 'tags', 'titleEdited', 'shortEdited', 'sourceFormat', 'sourceFilename', 'sourceHash',
+    'cover', 'binding', 'guide', 'description', 'collections', 'tags', 'titleEdited', 'shortEdited', 'sourceFormat', 'sourceFilename', 'sourceHash',
     'sourceUrl', 'siteName', 'published', 'fetchedAt', 'addedAt',
     'fingerprint', 'dir', 'toc', 'startTextId', 'pageCount', 'scanned',
     'hasTextLayer', 'pageSizes', 'machineReading', 'ocr', 'ocrProgress', 'addedLater', 'moved', 'scanMended',
@@ -924,7 +924,7 @@ const TOLD_OF = [
 ];
 // The same of what lies among your notes and is none: the news says where it lies there.
 /** What a note can show besides other notes: the page that shows it, or has a place for it, is told when it comes and changes. */
-const SHOWN_RE = /^memory\/notes\/.+\.(?:canvas|csv|tsv|base|pdf|png|jpe?g|gif|webp|avif|svg|bmp|mp3|wav|ogg|oga|opus|m4a|aac|flac|3gp|mp4|webm|ogv|mov|mkv)$/i;
+const SHOWN_RE = /^memory\/notes\/.+\.(?:canvas|excalidraw|csv|tsv|base|pdf|png|jpe?g|gif|webp|avif|svg|bmp|mp3|wav|ogg|oga|opus|m4a|aac|flac|3gp|mp4|webm|ogv|mov|mkv|py|json|jsonc|js|mjs|cjs|ts|tsx|jsx|css|scss|less|html|htm|xml|yaml|yml|toml|ini|cfg|conf|sh|bash|zsh|ps1|sql|r|rb|go|rs|c|h|cc|cpp|hpp|java|kt|swift|lua|tex|bib|log|diff|patch)$/i;
 /** Whether no table holds it, and it is told of all the same. */
 const isUntabled = (rel) => Boolean(toldOf(rel)) || SHOWN_RE.test(rel);
 /** `{ kind, id }` of such a file, or null. */
@@ -1300,7 +1300,7 @@ function refreshBookLabels(db) {
         const credit = /[\s_][-–—][\s_]|\(/u;
         if (credit.test(meta.title) || credit.test(meta.sourceFilename)) refresh.run(id);
       }
-      db.exec("DELETE FROM graph_cache; UPDATE meta SET value = value + 1 WHERE key = 'revision'; UPDATE meta SET value = '13' WHERE key = 'schema_version'");
+      db.exec("DELETE FROM graph_cache; UPDATE meta SET value = value + 1 WHERE key = 'revision'; UPDATE meta SET value = '15' WHERE key = 'schema_version'");
     }
     db.exec('COMMIT');
   } catch (err) {
@@ -1308,7 +1308,7 @@ function refreshBookLabels(db) {
     if (isLockedOrBusyError(err) || isReadOnlyFsError(err)) throw err;
     return false; // incomplete cache, use the usual rebuild
   }
-  return db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value === '13';
+  return db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value === '15';
 }
 
 export class ArchiveIndex extends EventEmitter {
@@ -1421,7 +1421,7 @@ export class ArchiveIndex extends EventEmitter {
         if (hasMeta) {
           const row = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get();
           const currentVer = row ? Number(row.value) : 0;
-          if (currentVer !== SCHEMA_VERSION && !(currentVer === 10 && SCHEMA_VERSION === 13 && refreshBookLabels(db))) {
+          if (currentVer !== SCHEMA_VERSION && !(currentVer === 10 && SCHEMA_VERSION === 15 && refreshBookLabels(db))) {
             db.close();
             return { rebuild: true };
           }
