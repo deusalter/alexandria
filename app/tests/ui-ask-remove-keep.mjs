@@ -201,11 +201,26 @@ try {
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dlg', { state: 'detached' });
 
-    // Start Conv 2 on the same book and keep it as a note so it claims the freed path.
+    // Start Conv 2 on a DIFFERENT passage with the EXACT SAME first question as Conv 1, and keep it so it claims the freed path.
+    await page.evaluate(() => {
+      const blocks = document.querySelectorAll('.book .column [data-block]');
+      const b = blocks[1] || blocks[0];
+      const w = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+      let n = null;
+      while (w.nextNode()) {
+        if (!w.currentNode.parentElement?.closest('.pn') && w.currentNode.nodeValue.trim().length > 10) { n = w.currentNode; break; }
+      }
+      const r = document.createRange();
+      r.setStart(n, 0);
+      r.setEnd(n, Math.min(20, n.length));
+      const s = getSelection();
+      s.removeAllRanges();
+      s.addRange(r);
+    });
     await page.keyboard.press('a');
     await page.waitForSelector('.dl-line');
-    next = { text: 'A completely separate answer for the second thread.' };
-    await page.locator('.dl-line').fill('Second separate conversation question?');
+    next = { text: 'A completely separate answer about the second passage so the opening letters differ from the first conversation.' };
+    await page.locator('.dl-line').fill('What does this opening establish?');
     await page.locator('.dl-line').press('Enter');
     await page.waitForFunction(() => (document.querySelector('.dlg .dl-said')?.textContent || '').includes('completely separate answer'));
     await page.locator('.dl-keep').click();
@@ -214,12 +229,16 @@ try {
       return b && b.textContent.trim() === 'Kept' && b.disabled;
     });
     const conv2Before = (await readNote(notePath)).note;
-    must(conv2Before.content.includes('Second separate conversation question?'), 'Second conversation should have claimed the freed note path');
+    must(
+      conv2Before.content.includes('What does this opening establish?')
+        && conv2Before.content.includes('completely separate answer'),
+      'Second conversation with the same question should have claimed the freed note path',
+    );
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dlg', { state: 'detached' });
 
-    // Reopen Conv 1 from the margin: must NOT say Kept because the freed path now holds another conversation.
-    const conv1Gloss = page.locator('.margin .gloss').filter({ hasNotText: 'Second separate conversation question?' }).filter({ hasNotText: 'completely separate answer' }).first();
+    // Reopen Conv 1 from the margin: must NOT say Kept even though the freed path holds a note with the same first question.
+    const conv1Gloss = page.locator('.margin .gloss').filter({ hasNotText: 'completely separate answer' }).first();
     await conv1Gloss.click();
     await page.waitForSelector('.dl-keep');
     await page.waitForFunction(() => {
@@ -237,18 +256,20 @@ try {
       return b && b.textContent.trim() === 'Kept' && b.disabled;
     });
     const conv2After = (await readNote(notePath)).note;
-    must(conv2After.content === conv2Before.content, `Conv 2 note must stay untouched when Conv 1 keeps after path reuse: ${conv2After.content}`);
+    must(conv2After.content === conv2Before.content, `Conv 2 note must stay untouched when Conv 1 keeps after same-question path reuse: ${conv2After.content}`);
     const afterReuseList = await listNotes();
-    must(afterReuseList.total === initialCount + 1, `Expected a new separate note for Conv 1 (${initialCount + 1}), got ${afterReuseList.total}`);
+    must(afterReuseList.total === initialCount + 1, `Expected two separate notes (${initialCount + 1}), got ${afterReuseList.total}`);
     const conv1NewNoteInfo = afterReuseList.notes.find((n) => n.path !== notePath);
     must(conv1NewNoteInfo, 'Missing newly created note for Conv 1');
     const conv1New = (await readNote(conv1NewNoteInfo.path)).note;
     must(
       conv1New.content.includes('What does this opening establish?')
+        && conv1New.content.includes('quiet resolve.')
         && conv1New.content.includes('What role do the basalt ledges play?')
         && conv1New.content.includes('Why mention the brass tripod?')
-        && conv1New.content.includes('What does the beacon mark?'),
-      'Conv 1 new note must contain every finished exchange of Conv 1',
+        && conv1New.content.includes('What does the beacon mark?')
+        && !conv1New.content.includes('completely separate answer'),
+      'Conv 1 new note must contain every finished exchange of Conv 1 and nothing from Conv 2',
     );
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dlg', { state: 'detached' });

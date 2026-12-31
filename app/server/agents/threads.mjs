@@ -2812,14 +2812,20 @@ function groupConversationExchanges(turns = []) {
   return out;
 }
 
+const lettersOnly = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
 function noteBelongsToConversation(content, thread) {
   if (typeof content !== 'string' || !content.trim() || !thread) return false;
   const norm = content.replace(/\r\n?/g, '\n');
+  if (thread.id && new RegExp(`(?:[?&#/=]|\\b)${thread.id}(?![0-9a-zA-Z_-])`, 'i').test(norm)) return true;
   const firstAsked = thread.turns?.find((t) => t?.by === 'you' && String(t.text || '').trim())?.text?.trim()
     || String(thread.prompt || '').trim();
-  if (firstAsked && norm.includes('**' + firstAsked + '**')) return true;
-  if (thread.id && new RegExp(`(?:[?&#/=]|\\b)${thread.id}(?![0-9a-zA-Z_-])`, 'i').test(norm)) return true;
-  return false;
+  const firstDone = thread.turns?.find((t) => t && t.by !== 'you' && t.status === 'done' && String(t.text || '').trim())?.text?.trim()
+    || (Array.isArray(thread.response) ? thread.response.join('\n\n').trim() : String(thread.response || '').trim());
+  const headLetters = lettersOnly(firstDone).slice(0, 80);
+  if (!headLetters) return false;
+  if (firstAsked && !norm.includes('**' + firstAsked + '**')) return false;
+  return lettersOnly(norm).includes(headLetters);
 }
 
 /**
