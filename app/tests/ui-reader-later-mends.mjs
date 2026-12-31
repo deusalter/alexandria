@@ -189,9 +189,9 @@ try {
     ];
 
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=legenda&light=day#reader/${books[0][0]}`);
-    await page.waitForSelector('.book .blk');
+    await page.locator('.book .blk').first().waitFor();
     await page.keyboard.press('c');
-    await page.waitForSelector('.page-panel:not([hidden]) .pp-list.lg-fish');
+    await page.locator('.page-panel:not([hidden]) .pp-list.lg-fish').waitFor();
     await page.evaluate(() => { window.__legendaRefs = []; });
 
     let afterTwo = null;
@@ -200,7 +200,7 @@ try {
       await page.evaluate((id) => window.AX.go('#reader/' + id), tid);
       await page.waitForFunction((m) => (document.querySelector('.book')?.textContent || '').includes(m), marker);
       await page.keyboard.press('c');
-      await page.waitForSelector('.page-panel:not([hidden]) .pp-list.lg-fish');
+      await page.locator('.page-panel:not([hidden]) .pp-list.lg-fish').waitFor();
       if (i >= 1 && i <= 4) {
         await page.evaluate(() => {
           const list = document.querySelector('.reading-host > .page-panel > .pp-list');
