@@ -12,6 +12,7 @@ const SEQ_KEY = 'alexandria:state-seq:' + ARCHIVE;
 const FRESH = typeof location !== 'undefined' && new URLSearchParams(location.search).has('fresh');
 const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype', '_rev']);
 const IS_PLACE = /^(place\.|last(?:\.|Place)|visiting$)/;
+const IS_TURN_PLACE = /^(place\.|visiting$)/;
 const IS_SLOW = /^(scroll\.|lately(?:\.|$))/;
 const encoder = typeof TextEncoder === 'function' ? new TextEncoder() : null;
 const byteLength = s => (encoder ? encoder.encode(s).length : s.length * 2);
@@ -322,8 +323,9 @@ export const store = {
       sending = sending.then(() => send(key)).catch(() => {});
       return sending;
     }
-    const isPlace = IS_PLACE.test(key);
-    scheduleBatch(isPlace ? 260 : IS_SLOW.test(key) ? 300 : 80, isPlace);
+    const isTurnPlace = IS_TURN_PLACE.test(key);
+    const isPlace = isTurnPlace || IS_PLACE.test(key);
+    scheduleBatch(isTurnPlace ? 260 : (isPlace || IS_SLOW.test(key)) ? 300 : 80, isTurnPlace);
   },
   /** Changes a list that another window may have changed too: change(old) gives the list with your own change. The
       archive is told only what you put in and took out, and when. Resolves when it has been told. */
