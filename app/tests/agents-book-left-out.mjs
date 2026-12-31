@@ -102,6 +102,18 @@ setConversationRunner(async (call) => {
   let out = 'Stand-in reply.';
   if (p.includes('"instead":"<those same words as they should be>"') || p.includes('If there is none: {"none":true}')) {
     out = '{"none":true}';
+  } else if (p.includes('Reply with JSON only: {"claims":[{"id":"c1"')) {
+    out = JSON.stringify({ claims: [{ id: 'c1', say: 'cannot say', why: 'Stand-in review.', evidence: [] }] });
+  } else if (p.includes('Reply with JSON only: {"claims":[{"text":"..."')) {
+    const ch2Hit = p.includes('t-quay-2:1');
+    out = JSON.stringify({
+      claims: [{
+        text: ch2Hit ? 'Halvorsen locked the gate in chapter two.' : 'The harbour bell rang three times.',
+        evidence: [ch2Hit
+          ? { ref: 't-quay-2:1', quote: 'Halvorsen locked the gate.' }
+          : { ref: 't-quay-1:1', quote: 'The harbour bell rang three times.' }],
+      }],
+    });
   } else if (nonce) {
     out = `@@${nonce} say\nStand-in team reply.\n@@${nonce} end`;
   }
@@ -290,7 +302,61 @@ try {
       horizonHint: { pageEnd: { textId: 't-quay-2', block: 't-quay-2:1' } },
     });
     assert.ok(!seen[iReaderAsk].prompt.includes('BOOK_CH2_LEFT_OUT'), 'Reader Ask omits left-out chapter and quote');
+
+    // 8b. Ask Two in Reader: leaving out another chapter omits it from /api/two/plan, /api/two, and follow-up /api/two/:id/go-on
+    const waitTwoDone = async (id) => {
+      for (let i = 0; i < 200; i++) {
+        const res = await api('GET', `/api/two/${id}`);
+        const t = res?.conversation || res;
+        if (!t.running) return t;
+        await new Promise((ok) => setTimeout(ok, 20));
+      }
+      throw new Error(`two ${id} timed out`);
+    };
+    const quayAnchor = { workId: 'w-quay', textId: 't-quay-1', block: 't-quay-1:1', quote: 'harbour bell' };
+    const planLeft = await api('POST', '/api/two/plan', {
+      agents: ['claude', 'codex'],
+      prompt: 'Halvorsen locked the gate?',
+      anchor: quayAnchor,
+    });
+    assert.ok(!planLeft.passages.some((p) => String(p.ref || '').startsWith('t-quay-2')), 'Ask Two plan omits left-out chapter');
+
+    const iTwoLeft = seen.length;
+    const twoLeft = await api('POST', '/api/two', {
+      agents: ['claude', 'codex'],
+      place: 'reader',
+      prompt: 'Halvorsen locked the gate?',
+      anchor: quayAnchor,
+    });
+    await waitTwoDone((twoLeft.conversation || twoLeft).id);
+    const twoLeftPrompts = seen.slice(iTwoLeft).map((c) => c.prompt).join('\n');
+    assert.ok(twoLeftPrompts.includes('BOOK_CH1_OPEN'), 'Ask Two still reads open chapter');
+    assert.ok(!twoLeftPrompts.includes('BOOK_CH2_LEFT_OUT'), 'Ask Two omits left-out chapter from search and passages');
+
+    // Start an Ask Two conversation BEFORE leaving out chapter 2, then leave out chapter 2 and follow up
     await api('POST', '/api/works/w-quay/knows/leave-out', { ref: 't-quay-2', leaveOut: false });
+    const twoBefore = await api('POST', '/api/two', {
+      agents: ['claude', 'codex'],
+      place: 'reader',
+      prompt: 'Halvorsen locked the gate?',
+      anchor: quayAnchor,
+    });
+    const twoBeforeId = (twoBefore.conversation || twoBefore).id;
+    await waitTwoDone(twoBeforeId);
+    await api('POST', '/api/works/w-quay/knows/leave-out', { ref: 't-quay-2', kind: 'chapter', label: 'The Sluice Watch', leaveOut: true });
+    const iTwoGoOn = seen.length;
+    await api('POST', `/api/two/${twoBeforeId}/go-on`, { prompt: 'Did anyone else lock the gate?' });
+    await waitTwoDone(twoBeforeId);
+    const goOnPrompts = seen.slice(iTwoGoOn).map((c) => c.prompt).join('\n');
+    assert.ok(!goOnPrompts.includes('BOOK_CH2_LEFT_OUT') && !goOnPrompts.includes('Halvorsen locked the gate in chapter two'), 'Ask Two follow-up omits chapter left out after start');
+
+    await api('POST', '/api/works/w-quay/knows/leave-out', { ref: 't-quay-2', leaveOut: false });
+    const planRestored = await api('POST', '/api/two/plan', {
+      agents: ['claude', 'codex'],
+      prompt: 'Halvorsen locked the gate?',
+      anchor: quayAnchor,
+    });
+    assert.ok(planRestored.passages.some((p) => String(p.ref || '').startsWith('t-quay-2')), 'Ask Two plan includes chapter again after Put back');
 
     // Put back BOTH chapter 2 and Tomas Lind, and verify every path includes them again
     await api('POST', `/api/works/${MS}/knows/leave-out`, { ref: ch2Ref, leaveOut: false });

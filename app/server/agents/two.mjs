@@ -120,8 +120,17 @@ function around(whole, excerpt) {
   return { from, to };
 }
 
+function makeAllowForWork(archiveDir) {
+  const cache = new Map();
+  return async (workId) => {
+    if (!workId) return null;
+    if (!cache.has(workId)) cache.set(workId, await bookAllowance(archiveDir, workId));
+    return cache.get(workId);
+  };
+}
+
 /** The passages that may be read of these places now ({ ref, from?, to?, excerpt? }), in the order they were named. */
-async function readPlaces(archiveDir, places, hidden) {
+async function readPlaces(archiveDir, places, hidden, allowForWork = null) {
   const texts = new Map();
   const out = [];
   for (const { ref, excerpt, ...cut } of places) {
@@ -138,6 +147,8 @@ async function readPlaces(archiveDir, places, hidden) {
     const note = block ? null : (at.text.footnotes || []).find((f) => f.id === ref);
     const words = block ? blockText(block) : (note?.paragraphs || []).join('\n');
     if (!words.trim() || hidden(at.work.id, { workId: at.work.id, kind: 'work' }) || hidden(ref, { workId: at.work.id, textId, kind: 'block' })) continue;
+    const workAllow = allowForWork ? await allowForWork(at.work.id) : null;
+    if (workAllow && (!workAllow.mayGo(textId, 'chapter') || !workAllow.mayGo(ref, 'chapter'))) continue;
     const { from = 0, to = words.length } = excerpt === undefined ? cut : around(words, excerpt);
     out.push({ ref, workId: at.work.id, textId, n: at.n, title: [at.work.title, at.text.title].filter(Boolean).join(', '), from, to: Math.min(to, words.length), long: words.length, whole: words.slice(from, to) });
   }
@@ -150,6 +161,7 @@ const headOf = (p) => p.ref.length + roomOf(p.title) + 8, costOf = (p) => roomOf
 async function gather(archiveDir, { prompt, anchor, places = null }) {
   const hidden = await privacyOf(archiveDir);
   const about = await loadAnchorContextBlocks(archiveDir, anchor);
+  const allowForWork = makeAllowForWork(archiveDir);
   const allow = await allowanceForAnchor(archiveDir, anchor, about);
   const mayDraft = (ref, meta) => hidden(ref, meta) || Boolean(allow && !allow.mayGo(ref, 'chapter'));
   const own = about.blocks
@@ -164,13 +176,14 @@ async function gather(archiveDir, { prompt, anchor, places = null }) {
     const isNear = new Set(near.map((p) => p.ref));
     const found = await findPassages(archiveDir, {
       q: [prompt, pointedAt(anchor)?.quote].filter(Boolean).join(' '), kinds: 'passage', limit: MAX_PASSAGES, snippetChars: LONG_PASSAGE - 200,
-      mayRead: (r) => !hidden(r.text_id, { workId: r.work_id, textId: r.text_id, kind: 'text' }),
+      mayRead: (r) => !hidden(r.text_id, { workId: r.work_id, textId: r.text_id, kind: 'text' })
+        && !(allow && r.work_id === allow.workId && !allow.mayGo(r.text_id, 'chapter')),
     });
     places = [...near, ...found.filter((f) => !isNear.has(f.ref)).map((f) => ({ ref: f.ref, excerpt: f.snippet }))].slice(0, MAX_PASSAGES);
   }
   const passages = [];
   let left = PASSAGE_ROOM;
-  for (const p of [...own, ...await readPlaces(archiveDir, places, hidden)]) {
+  for (const p of [...own, ...await readPlaces(archiveDir, places, hidden, allowForWork)]) {
     const room = left - headOf(p);
     if (room < 200) break;
     let words = p.whole;
@@ -341,6 +354,60 @@ const itemsOf = (thread, question, passages) => [
 /** A conversation, with the words it is about as they may go now. */
 const asOfNow = async (archiveDir, id) => { const thread = await getConversation(archiveDir, id); return thread && { ...thread, anchor: await pointedAtNow(archiveDir, thread.anchor) }; };
 
+async function filterPriorTurnsForLeftOut(archiveDir, turns) {
+  if (!turns.length) return turns;
+  const allowForWork = makeAllowForWork(archiveDir);
+  const textWork = new Map();
+  const refAllowed = async (ref) => {
+    const clean = String(ref || '').trim();
+    if (!clean) return true;
+    if (clean.startsWith('note:')) {
+      const owner = await novelOfNote(archiveDir, clean.slice(5).trim()).then((r) => r?.novel || null).catch(() => null);
+      if (!owner?.id) return true;
+      const allow = await allowForWork(owner.id);
+      return !allow || allow.mayGo(clean, 'note');
+    }
+    const msMatch = /^(ms-[a-z0-9._-]+)/i.exec(clean);
+    if (msMatch) {
+      const allow = await allowForWork(msMatch[1]);
+      return !allow || allow.mayGo(clean, 'chapter');
+    }
+    const textId = clean.split(/[:#]/)[0];
+    if (!textId.startsWith('t-')) return true;
+    if (!textWork.has(textId)) {
+      const t = await getTextById(archiveDir, textId).catch(() => null);
+      textWork.set(textId, t?.workId || null);
+    }
+    const workId = textWork.get(textId);
+    if (!workId) return true;
+    const allow = await allowForWork(workId);
+    return !allow || (allow.mayGo(textId, 'chapter') && allow.mayGo(clean, 'chapter'));
+  };
+  const out = [];
+  let roundLeftOut = false;
+  for (const t of turns) {
+    if (t.by === 'you') {
+      roundLeftOut = false;
+      for (const p of t.passages || []) {
+        if (!(await refAllowed(p?.ref))) { roundLeftOut = true; break; }
+      }
+      out.push(t);
+      continue;
+    }
+    if (roundLeftOut) continue;
+    let turnLeftOut = false;
+    for (const c of t.claims || []) {
+      const evs = [...(c.evidence || []), ...wordsOn(c).flatMap((w) => w.evidence || [])];
+      for (const ev of evs) {
+        if (!(await refAllowed(ev?.ref || ev?.textId))) { turnLeftOut = true; break; }
+      }
+      if (turnLeftOut) break;
+    }
+    if (!turnLeftOut) out.push(t);
+  }
+  return out;
+}
+
 /** One agent answers alone. */
 async function answer(archiveDir, id, agent, signal) {
   const thread = await asOfNow(archiveDir, id);
@@ -350,7 +417,7 @@ async function answer(archiveDir, id, agent, signal) {
   if (!passages.length) throw new Error('Nothing in your books bears on this.');
   const prior = await filterPriorTurnsForPrivacy(archiveDir, thread, thread.turns.slice(0, at + 1));
   if (prior.excludedIds.has(question.id)) throw new Error('That question draws on material marked never to be sent to agents.');
-  const before = prior.allowed.filter((t) => t.id !== question.id);
+  const before = await filterPriorTurnsForLeftOut(archiveDir, prior.allowed.filter((t) => t.id !== question.id));
   const { claims, outboundId } = await call(archiveDir, {
     agent, thread, signal, question: question.text, excluded: prior.excluded, purpose: 'conversation',
     prompt: answerPrompt({ agent, of: thread.two.length, question: question.text, quote: oneLine(pointedAt(thread.anchor)?.quote, 600), passages, earlier: earlierOf(before, thread.two.length) }),

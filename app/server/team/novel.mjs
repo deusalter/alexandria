@@ -271,7 +271,6 @@ export function parseMentionedChapters(text, totalChapters = 0) {
     if (n) push(n);
   }
   for (const m of text.matchAll(CHAP_LIST_RE)) {
-    const isPlural = /^chapters$/i.test(m[1]);
     const listStart = m.index + m[0].length - m[2].length;
     let prev = null;
     LIST_ITEM_RE.lastIndex = 0;
@@ -280,7 +279,7 @@ export function parseMentionedChapters(text, totalChapters = 0) {
       const explicitChap = Boolean(item[2]);
       const n = parseNumWord(item[3]);
       if (!n) continue;
-      if (!isPlural && prev != null && !explicitChap) {
+      if (prev != null && !explicitChap) {
         const afterPos = listStart + item.index + item[0].length;
         if (COUNTED_AFTER_NUM_RE.test(text.slice(afterPos))) break;
       }
