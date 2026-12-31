@@ -50,10 +50,9 @@ export function opening(el, ctx) {
     const dy = Math.max(-upRoom * .45, Math.sin(turn + i * 2.1) * (8 + 3 * r()) * u * k);
     return [dx, dy];
   });
-  let scratchP = null;
-  const region = (pw, ph, ox, oy) => {
-    let c = scratchP;
-    if (!c) c = scratchP = document.createElement('canvas');
+  const scratch = [];
+  const region = (n, pw, ph, ox, oy) => {
+    const c = scratch[n] ||= document.createElement('canvas');
     if (c.width !== pw || c.height !== ph) { c.width = pw; c.height = ph; }
     else { const sg0 = c.getContext('2d'); sg0.setTransform(1, 0, 0, 1, 0, 0); sg0.clearRect(0, 0, pw, ph); }
     const sg = c.getContext('2d');
@@ -72,10 +71,7 @@ export function opening(el, ctx) {
     const pw = px1 - px0, ph = py1 - py0;
     if (pw <= 0 || ph <= 0) return;
 
-    const p = region(pw, ph, -L * dpr - px0, -py0);
-    p.globalCompositeOperation = 'source-over';
-    cut(p, ...off[i]);
-    p.globalCompositeOperation = 'source-in';
+    const p = region(0, pw, ph, -L * dpr - px0, -py0);
     p.fillStyle = inks[i];
     const c = Math.cos(ANGLE[i]), s = Math.sin(ANGLE[i]), n = Math.ceil(Math.hypot(R - L, b - a) / step), mx = (L + R) / 2, my = (a + b) / 2;
     const pad = step * .72 + 2;
@@ -102,7 +98,10 @@ export function opening(el, ctx) {
       }
       if (batched) p.fill();
     }
-    p.globalCompositeOperation = 'source-over';
+    // The dots are laid in several goes, so they are cut to their shape at the end, all at once.
+    const m = region(1, pw, ph, -L * dpr - px0, -py0);
+    cut(m, ...off[i]);
+    p.save(); p.setTransform(1, 0, 0, 1, 0, 0); p.globalCompositeOperation = 'destination-in'; p.drawImage(m.canvas, 0, 0); p.restore();
     g.save();
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.globalCompositeOperation = how;
