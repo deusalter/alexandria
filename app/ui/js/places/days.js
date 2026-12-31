@@ -107,7 +107,7 @@ export function mount(main, route, ctx) {
     };
     for (const x of parts) {
       const sampleMark = x.same || x.mine || x.theirs;
-      const chapHeading = chapterNameAt(work, { textId: x.chapter, block: sampleMark?.target || sampleMark?.block }, names.get(x.chapter) || '');
+      const chapHeading = chapterNameAt(work, { textId: x.chapter, block: x.target || sampleMark?.target || sampleMark?.block }, names.get(x.chapter) || '');
       if (chapHeading !== heading) { fold(); heading = chapHeading; if (heading) out.push(h('h2', { class: 'tw-chapter' }, heading)); }
       if (x.same) run.push(() => h('div', { class: 'tw-same tw-mark' }, markOf(x.same)));
       else { fold(); out.push(h('div', { class: 'tw-fork', role: 'group', 'aria-label': 'Where they differ' }, markSide(x.mine, x.theirs), markSide(x.theirs, x.mine))); }

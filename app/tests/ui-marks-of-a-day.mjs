@@ -14,8 +14,10 @@ let srv = null, browser = null;
 try {
   await runner.check('two days of marks are set against each other in the order of the book, also when an id has changed', () => {
     const now = [mark('a-3', '2:1', 'The lamp'), mark('a-1', '1:2', 'The bar', 'It moved.')].join('\n'), then = ['not a mark', mark('a-9', '1:2', 'The bar', 'It stood.', { uids: ['u-a-1'] }), mark('a-2', '1:10', 'The post')].join('\r\n');
-    const got = marksApart(now, then, ['t-pilots-1', 't-pilots-2']).map(x => (x.same ? '=' + x.same.quote : `${x.mine?.note || x.mine?.quote || '-'}|${x.theirs?.note || x.theirs?.quote || '-'}`));
+    const apart = marksApart(now, then, ['t-pilots-1', 't-pilots-2']);
+    const got = apart.map(x => (x.same ? '=' + x.same.quote : `${x.mine?.note || x.mine?.quote || '-'}|${x.theirs?.note || x.theirs?.quote || '-'}`));
     must(got.join() === 'It moved.|It stood.,-|The post,The lamp|-', got.join());
+    must(apart.map(x => x.target).join() === 't-pilots-1:2,t-pilots-1:10,t-pilots-2:1', 'targets: ' + apart.map(x => x.target).join());
     must(marksIn('\uFEFF' + now).length === 2 && marksIn(null).length === 0, 'the marks in a file');
   });
 
@@ -119,6 +121,38 @@ try {
     must(known() === ids, 'known as written: ' + known());
     await api('POST', '/api/archive/check', {}); const { items } = await fetch(srv.baseUrl + '/api/archive/check', { headers: srv.headers }).then(r => r.json());
     must(!items.some(i => i.file === file), 'listed: ' + JSON.stringify(items));
+  });
+  await runner.check('marks in two found chapters of one stored text stand under their own chapter headings on earlier days', async () => {
+    const diaryProse = (tag) => Array.from({ length: 6 }, (_, i) => `Along the breakwater of ${tag} entry ${i + 1}, the harbour watch kept the lantern lit above the wet stones and noted each turn of the tide in the logbook.`);
+    const diaryLines = [
+      'April 7, 1928', 'The first barometer stood by the window on April seventh.', ...diaryProse('apr7'),
+      'June 2, 1910', 'The silver compass lay on the cedar chart table in June.', ...diaryProse('jun2'),
+      'April 6, 1928', ...diaryProse('apr6'),
+      'April 8, 1928', 'The lantern glass was cleaned before dusk on April eighth.', ...diaryProse('apr8'),
+    ];
+    const diaryId = 'w-dated-days', diaryFile = 'notes/w-dated-days.jsonl';
+    put(`books/${diaryId}/meta.json`, JSON.stringify({ id: diaryId, title: 'Harbour Diary', author: 'E. Lind', year: 1928, textIds: ['t-dd-1'] }));
+    put(`books/${diaryId}/text/001.json`, JSON.stringify({
+      id: 't-dd-1', workId: diaryId, n: 1, title: 'Section 1', short: 'Section 1',
+      blocks: diaryLines.map((text, i) => ({ id: `t-dd-1:${i + 1}`, n: i + 1, kind: 'p', text, page: 1 + Math.floor(i / 4) })),
+    }));
+    const dMark = (id, block, quote, note = '') => JSON.stringify({
+      id, date: '2026-05-01', kind: note ? 'note' : 'mark', workId: diaryId, textId: 't-dd-1', target: block, quote, start: 0, end: quote.length, note, uids: ['u-' + id],
+    });
+    // April 7 block is t-dd-1:2; June 2 block is t-dd-1:10; April 8 block is t-dd-1:25
+    const bApr7 = 't-dd-1:2', bJun2 = `t-dd-1:${diaryLines.indexOf('The silver compass lay on the cedar chart table in June.') + 1}`, bApr8 = `t-dd-1:${diaryLines.indexOf('The lantern glass was cleaned before dusk on April eighth.') + 1}`;
+    put(diaryFile, dMark('ad-1', bApr7, 'The first barometer stood', 'April note') + '\n');
+    const diarySnap = await take(1);
+    put(diaryFile, [
+      dMark('ad-1', bApr7, 'The first barometer stood', 'April note'),
+      dMark('ad-2', bJun2, 'The silver compass lay', 'June note'),
+      dMark('ad-3', bApr8, 'The lantern glass was cleaned', 'Later April note'),
+    ].join('\n') + '\n');
+    await page.goto('about:blank');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#days/${diaryFile}?v=snap:${encodeURIComponent(diarySnap.id || diarySnap.snapshot.id)}`);
+    await shows('Later April note');
+    const headings = await page.locator('.tw-chapter').allTextContents();
+    must(headings.join('|') === 'April 7, 1928|June 2, 1910|April 8, 1928', 'diary chapters on earlier day: ' + JSON.stringify(headings));
   });
   await runner.check('the marks of a book that you removed come back without opening another book', async () => {
     must((await api('DELETE', '/api/works/w-pilots')).status === 200, 'not removed'); put(file, now); await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#days/${file}?v=${encodeURIComponent(fourth)}`); await shows('The winter again.'); must((await page.textContent('.tw-head h1')) === 'The Pilots', 'called ' + await page.textContent('.tw-head h1'));

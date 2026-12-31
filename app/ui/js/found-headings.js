@@ -70,9 +70,51 @@ function blockIdxOf(blockId, blocks) {
   return m ? Math.max(0, Number(m[1]) - 1) : -1;
 }
 
+const SYNTHETIC_PAGE_RANGE_RE = /^(?:pages\s+(?:\d+|[ivxlcdm]+)\s*[-\u2010-\u2014]\s*(?:\d+|[ivxlcdm]+)|page\s+(?:\d+|[ivxlcdm]+))$/i;
+
+function fallbackTitleOf(fallbackText) {
+  const raw = typeof fallbackText === 'string'
+    ? fallbackText
+    : (fallbackText?.title || fallbackText?.short || fallbackText?.label || '');
+  return String(raw || '').trim();
+}
+
+function tocTitleOf(work, textId) {
+  if (!textId || !Array.isArray(work?.toc)) return '';
+  const walk = (nodes) => {
+    for (const n of nodes) {
+      if (!n) continue;
+      if (n.textId === textId) return String(n.title || n.short || n.label || '').trim();
+      if (Array.isArray(n.children) && n.children.length) {
+        const hit = walk(n.children);
+        if (hit) return hit;
+      }
+    }
+    return '';
+  };
+  return walk(work.toc);
+}
+
+/** A named back-matter text standing after the last discovered heading (e.g. "Notes", "Appendix") keeps its own title. */
+function trailingNamedTextTitle(work, textId, fallbackText, orderMap, list) {
+  if (!textId || !list.length) return '';
+  const ti = orderMap.get(textId);
+  if (ti == null) return '';
+  let lastHti = -1;
+  for (const h of list) {
+    const hti = orderMap.get(h.textId);
+    if (hti != null && hti > lastHti) lastHti = hti;
+  }
+  if (lastHti < 0 || ti <= lastHti) return '';
+  const stored = fallbackTitleOf(fallbackText) || tocTitleOf(work, textId);
+  if (!stored || SYNTHETIC_PAGE_RANGE_RE.test(stored)) return '';
+  return stored;
+}
+
 /**
  * Returns the index in `work.foundHeadings` of the chapter heading covering `place`
- * (`{ textId, block }`), or -1 if `place` precedes the first found heading.
+ * (`{ textId, block }`), or -1 if `place` precedes the first found heading or sits in
+ * a named back-matter text after the last found heading.
  */
 export function headingIndexAt(work, place, { textOrder = null, blocksOf = null } = {}) {
   const list = headingsOf(work);
@@ -85,6 +127,7 @@ export function headingIndexAt(work, place, { textOrder = null, blocksOf = null 
   const order = textOrder
     || (work.anchorTexts?.length ? work.anchorTexts : (work.toc || []).map((t) => t.textId).filter(Boolean));
   const orderMap = new Map(order.map((id, i) => [id, i]));
+  if (trailingNamedTextTitle(work, place.textId, null, orderMap, list)) return -1;
   const ti = orderMap.get(place.textId);
   const blocks = bid && typeof blocksOf === 'function' ? blocksOf(place.textId) : null;
   const bi = bid ? blockIdxOf(bid, blocks) : 0;
@@ -122,6 +165,7 @@ export function headingAtFraction(work, textId, frac = 0) {
   if (!list.length || !textId) return null;
   const order = work.anchorTexts?.length ? work.anchorTexts : (work.toc || []).map((t) => t.textId).filter(Boolean);
   const orderMap = new Map(order.map((id, i) => [id, i]));
+  if (trailingNamedTextTitle(work, textId, null, orderMap, list)) return null;
   const ti = orderMap.get(textId);
   const targetFrac = Number.isFinite(frac) ? Math.max(0, Math.min(1, frac)) : 0;
   let best = null;
@@ -141,8 +185,6 @@ export function headingAtFraction(work, textId, frac = 0) {
   return best;
 }
 
-const SYNTHETIC_PAGE_RANGE_RE = /^(?:pages?|pp\.?)\s*\d+\s*[-\u2013\u2014]\s*\d+$/i;
-
 /**
  * Turns a reading place (`{ textId, block, blockId, frac, bookFrac, book }`) into its chapter's name:
  * the discovered heading covering that place when the book has cached `foundHeadings`, otherwise
@@ -158,6 +200,11 @@ export function chapterNameAt(work, place, fallbackText = null, {
 } = {}) {
   const list = headingsOf(work);
   if (list.length) {
+    const order = textOrder
+      || (work.anchorTexts?.length ? work.anchorTexts : (work.toc || []).map((t) => t.textId).filter(Boolean));
+    const orderMap = new Map(order.map((id, i) => [id, i]));
+    const trailing = trailingNamedTextTitle(work, place?.textId, fallbackText, orderMap, list);
+    if (trailing) return trailing;
     let hd = null;
     if (place?.textId && (place.block || place.blockId)) {
       hd = headingAt(work, place, { textOrder, blocksOf });
@@ -175,10 +222,7 @@ export function chapterNameAt(work, place, fallbackText = null, {
     }
     return '';
   }
-  const raw = typeof fallbackText === 'string'
-    ? fallbackText
-    : (fallbackText?.title || fallbackText?.short || fallbackText?.label || '');
-  const s = String(raw || '').trim();
+  const s = fallbackTitleOf(fallbackText);
   if (!s) return '';
   if (hideRange && SYNTHETIC_PAGE_RANGE_RE.test(s)) return '';
   return s;

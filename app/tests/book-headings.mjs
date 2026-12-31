@@ -176,11 +176,11 @@ await check('invented book 1: repeated names (including letterspaced) across pag
     assert.equal(nameHits.length, 2, `expected 2 CLARA chapter hits, got ${JSON.stringify(nameHits)}`);
     assert.deepEqual(nameHits.map((h) => h.blockId), ['t-hv-1:1', 't-hv-2:4']);
 
-    // Full-text passage search labels the hit with the found heading, not "Pages 41-80".
+    // Full-text passage search labels the hit with the found heading in page case, not "Pages 41-80".
     const res = await searchArchive(dir, { q: 'copper sextant', kind: 'passage' });
     assert.ok(res.hits.length >= 1, 'found copper sextant hit');
-    assert.equal(res.hits[0].subtitle, 'NORA', `expected NORA subtitle, got ${res.hits[0].subtitle}`);
-    assert.equal(res.hits[0].foundHeading, 'NORA');
+    assert.equal(res.hits[0].subtitle, 'Nora', `expected Nora subtitle, got ${res.hits[0].subtitle}`);
+    assert.equal(res.hits[0].foundHeading, 'Nora');
 
     // Deleting .alexandria/index.db rebuilds identical foundHeadings from the unchanged book files.
     await fs.rm(path.join(dir, '.alexandria'), { recursive: true, force: true });
@@ -398,10 +398,10 @@ await check('Shape A: PDF novel with book-title front entry, imprint lines, back
     assert.equal(work.foundHeadings[0].opening, true, 'first entry is marked opening');
     assert.equal(work.foundHeadings[1].opening, undefined, 'real chapters are not opening');
 
-    // Passage search uses found heading MARA, never "Pages 41–80".
+    // Passage search uses found heading Mara, never "Pages 41–80".
     const res = await searchArchive(dir, { q: 'brass ferry bell', kind: 'passage' });
     assert.ok(res.hits.length >= 1, 'found brass ferry bell');
-    assert.equal(res.hits[0].subtitle, 'MARA');
+    assert.equal(res.hits[0].subtitle, 'Mara');
 
     // Agent context tells the agent "Mara" (never "Pages 41–80") and stops chaptersUpToHorizon at the horizon!
     const ctx = await gatherContext(dir, {
@@ -890,6 +890,56 @@ await check('shared chapterNameAt resolves found headings everywhere (server, UI
       save: false,
     });
     assert.equal(quoted.quotation?.chapterTitle, 'June 2, 1910', `saved quotation must carry found chapter: ${JSON.stringify(quoted.quotation)}`);
+
+    // Later 1 & 2: trailing "Notes" text after the last found chapter keeps "Notes" (not "Tobin"),
+    // and ALL-CAPS speaker names resolve to page-case ("Piet", "Tobin") everywhere by default.
+    const rangeId = 'w-trailing-notes';
+    const rangeDir = path.join(dir, 'books', rangeId);
+    await fs.mkdir(path.join(rangeDir, 'text'), { recursive: true });
+    const rangeCh1 = ['PIET', ...prose('tn-piet-1', 6), 'TOBIN', ...prose('tn-tobin-1', 6)];
+    const rangeCh2 = ['PIET', ...prose('tn-piet-2', 6), 'TOBIN', ...prose('tn-tobin-2', 6)];
+    const notesLines = ['On page 12 the tide table refers to the winter chart.', 'On page 48 the ferry bell is the old harbour bell.'];
+    await fs.writeFile(path.join(rangeDir, 'meta.json'), JSON.stringify({
+      id: rangeId,
+      title: 'Harbour Notes Test',
+      author: 'E. Lind',
+      year: 1930,
+      textIds: ['t-tn-1', 't-tn-2', 't-tn-3'],
+      toc: [
+        { textId: 't-tn-1', title: 'Pages 1-40' },
+        { textId: 't-tn-2', title: 'Pages 41-80' },
+        { textId: 't-tn-3', title: 'Notes' },
+      ],
+    }));
+    await fs.writeFile(path.join(rangeDir, 'text', '001.json'), JSON.stringify({
+      id: 't-tn-1', workId: rangeId, n: 1, title: 'Pages 1-40', short: 'Pages 1-40',
+      blocks: makeBlocks('t-tn-1', rangeCh1, 1), footnotes: [],
+    }));
+    await fs.writeFile(path.join(rangeDir, 'text', '002.json'), JSON.stringify({
+      id: 't-tn-2', workId: rangeId, n: 2, title: 'Pages 41-80', short: 'Pages 41-80',
+      blocks: makeBlocks('t-tn-2', rangeCh2, 41), footnotes: [],
+    }));
+    await fs.writeFile(path.join(rangeDir, 'text', '003.json'), JSON.stringify({
+      id: 't-tn-3', workId: rangeId, n: 3, title: 'Notes', short: 'Notes',
+      blocks: makeBlocks('t-tn-3', notesLines, 81), footnotes: [],
+    }));
+    const archive2 = await loadArchive(dir);
+    const rangeWork = archive2.works.find((w) => w.id === rangeId);
+    assert.ok(rangeWork?.foundHeadings?.length === 4, `expected 4 speaker headings, got ${JSON.stringify(rangeWork?.foundHeadings)}`);
+    for (const fn of [chapterNameAt, uiChapterNameAt]) {
+      assert.equal(fn(rangeWork, { textId: 't-tn-1', block: 't-tn-1:2' }, { title: 'Pages 1-40' }), 'Piet');
+      assert.equal(fn(rangeWork, { textId: 't-tn-2', block: 't-tn-2:9' }, { title: 'Pages 41-80' }), 'Tobin');
+      assert.equal(fn(rangeWork, { textId: 't-tn-3', block: 't-tn-3:1' }, { title: 'Notes' }), 'Notes');
+      assert.equal(fn(rangeWork, { textId: 't-tn-3', block: 't-tn-3:2' }, null), 'Notes');
+    }
+    const notesQuoted = await copyQuotationFromReader(dir, {
+      workId: rangeId,
+      textId: 't-tn-3',
+      blockId: 't-tn-3:1',
+      quote: 'the tide table refers to the winter chart',
+      save: false,
+    });
+    assert.equal(notesQuoted.quotation?.chapterTitle, 'Notes', `quotation in trailing Notes must stay "Notes": ${JSON.stringify(notesQuoted.quotation)}`);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

@@ -772,6 +772,45 @@ function blockIdxFromId(blockId) {
   return m ? Math.max(0, Number(m[1]) - 1) : -1;
 }
 
+function fallbackTitleOf(fallbackText) {
+  const raw = typeof fallbackText === 'string'
+    ? fallbackText
+    : (fallbackText?.title || fallbackText?.short || fallbackText?.label || '');
+  return String(raw || '').trim();
+}
+
+function tocTitleOf(work, textId) {
+  if (!textId || !Array.isArray(work?.toc)) return '';
+  const walk = (nodes) => {
+    for (const n of nodes) {
+      if (!n) continue;
+      if (n.textId === textId) return String(n.title || n.short || n.label || '').trim();
+      if (Array.isArray(n.children) && n.children.length) {
+        const hit = walk(n.children);
+        if (hit) return hit;
+      }
+    }
+    return '';
+  };
+  return walk(work.toc);
+}
+
+/** A named back-matter text standing after the last discovered heading (e.g. "Notes", "Appendix") keeps its own title. */
+function trailingNamedTextTitle(work, textId, fallbackText, orderMap, list) {
+  if (!textId || !list.length) return '';
+  const ti = orderMap.get(textId);
+  if (ti == null) return '';
+  let lastHti = -1;
+  for (const h of list) {
+    const hti = orderMap.get(h.textId);
+    if (hti != null && hti > lastHti) lastHti = hti;
+  }
+  if (lastHti < 0 || ti <= lastHti) return '';
+  const stored = fallbackTitleOf(fallbackText) || tocTitleOf(work, textId);
+  if (!stored || isPageRangeTitle(stored)) return '';
+  return stored;
+}
+
 /**
  * Turns a reading place (`{ textId, block, blockId, blockIndex, frac, bookFrac, book }`) into its chapter's name:
  * the discovered heading covering that place when the book has cached `foundHeadings`, otherwise
@@ -797,6 +836,8 @@ export function chapterNameAt(work, place, fallbackText = null, {
     const order = textOrder
       || (work.anchorTexts?.length ? work.anchorTexts : (work.toc || []).map((t) => t.textId).filter(Boolean));
     const orderMap = new Map(order.map((id, i) => [id, i]));
+    const trailing = trailingNamedTextTitle(work, place.textId, fallbackText, orderMap, list);
+    if (trailing) return trailing;
     let hd = null;
     if (place.textId && bid) {
       hd = list.find((h) => h.textId === place.textId && h.blockId === bid) || null;
@@ -839,8 +880,5 @@ export function chapterNameAt(work, place, fallbackText = null, {
     }
     if (!hd) return '';
   }
-  const raw = typeof fallbackText === 'string'
-    ? fallbackText
-    : (fallbackText?.title || fallbackText?.short || fallbackText?.label || '');
-  return String(raw || '').trim();
+  return fallbackTitleOf(fallbackText);
 }
