@@ -1,18 +1,72 @@
 // What is said of the graph to an agent: nothing of a group in which something is kept from agents.
 import { getCachedGraph } from './graph-cache.mjs';
+import { loadAllDiscoveries } from './connections/store.mjs';
+import { withArchiveIndex } from './index-db.mjs';
 import { filesOf } from './notes/moved-outside.mjs';
 import { saidByPage } from './memory/as-given.mjs';
 import { exclusionsForAgents, loadArchiveExclusionMap, matchExclusion } from './memory/index.mjs';
 
+function refsOfSummon(s) {
+  if (!s || typeof s !== 'object') return [];
+  const out = [];
+  const a = s.anchor;
+  if (a && typeof a === 'object') {
+    for (const r of [a.ref, a.workId, a.textId, a.block]) if (typeof r === 'string' && r.trim()) out.push(r.trim());
+    if (Array.isArray(a.refs)) for (const r of a.refs) if (typeof r === 'string' && r.trim()) out.push(r.trim());
+    if (Array.isArray(a.blockRefs)) for (const r of a.blockRefs) if (typeof r === 'string' && r.trim()) out.push(r.trim());
+  }
+  if (Array.isArray(s.residue?.crossrefs)) {
+    for (const cr of s.residue.crossrefs) {
+      if (typeof cr?.from === 'string' && cr.from.trim()) out.push(cr.from.trim());
+      if (typeof cr?.to === 'string' && cr.to.trim()) out.push(cr.to.trim());
+    }
+  }
+  return out;
+}
+
+function refsOfDiscovery(d) {
+  if (!d || typeof d !== 'object') return [];
+  const out = [];
+  if (Array.isArray(d.nodes)) for (const dn of d.nodes) if (typeof dn?.ref === 'string' && dn.ref.trim()) out.push(dn.ref.trim());
+  if (Array.isArray(d.sourceWorks)) for (const r of d.sourceWorks) if (typeof r === 'string' && r.trim()) out.push(r.trim());
+  if (Array.isArray(d.sourceRefs)) for (const r of d.sourceRefs) if (typeof r === 'string' && r.trim()) out.push(r.trim());
+  return out;
+}
+
 async function buildShutPredicate(archiveDir) {
   const exclusions = await exclusionsForAgents(archiveDir);
   if (!exclusions.items.length) return null;
-  const map = await loadArchiveExclusionMap(archiveDir),
-    notes = await filesOf(archiveDir).catch(() => null),
-    there = new Set(notes?.names),
-    // A note that is not there any more: what was private under that name may be so under another one by now.
-    gone = ref => (!notes && ref.startsWith('note-folder:')) || (ref.startsWith('note:') && !there.has(ref.slice('note:'.length)));
-  return ref => Boolean(ref && (gone(ref) || matchExclusion(exclusions, ref, {}, map)));
+  const [map, notes, discoveries, indexed] = await Promise.all([
+    loadArchiveExclusionMap(archiveDir),
+    filesOf(archiveDir).catch(() => null),
+    loadAllDiscoveries(archiveDir).catch(() => []),
+    withArchiveIndex(archiveDir, async (idx) => {
+      await idx.sync();
+      const summons = [];
+      for (const r of idx.db.prepare('SELECT id, data_json FROM summons').all()) {
+        try { summons.push({ id: r.id, ...JSON.parse(r.data_json) }); } catch {}
+      }
+      return { summons };
+    }).catch(() => ({ summons: [] })),
+  ]);
+  const there = new Set(notes?.names);
+  // A note that is not there any more: what was private under that name may be so under another one by now.
+  const gone = ref => (!notes && ref.startsWith('note-folder:')) || (ref.startsWith('note:') && !there.has(ref.slice('note:'.length)));
+  const baseShut = ref => Boolean(ref && (gone(ref) || matchExclusion(exclusions, ref, {}, map)));
+
+  const derivedShut = new Set();
+  for (const s of indexed.summons || []) {
+    if (s?.id && refsOfSummon(s).some(baseShut)) derivedShut.add(s.id);
+  }
+  for (const d of discoveries || []) {
+    if (d?.id && refsOfDiscovery(d).some(baseShut)) derivedShut.add(d.id);
+  }
+  if (map?.annotationToWork) {
+    for (const [aid, info] of map.annotationToWork) {
+      if (info.target && gone(info.target)) derivedShut.add(aid);
+    }
+  }
+  return ref => Boolean(ref && (derivedShut.has(ref) || baseShut(ref)));
 }
 
 async function computeWithheld(graph, shut) {
@@ -87,6 +141,22 @@ export async function graphForAgents(archiveDir, graph) {
     }
   }
 
+  // Also drop any graph node representing a question, discovery, or annotation linked directly to a shut node.
+  for (let i = 0; i < graphEdges.length; i++) {
+    const e = graphEdges[i];
+    if (!e || (e.kind !== 'inferred' && e.kind !== 'annotates')) continue;
+    const src = graphNodes[e.source];
+    const tgt = graphNodes[e.target];
+    if (!src || !tgt) continue;
+    const sRef = String(src.ref || src.id || '');
+    const tRef = String(tgt.ref || tgt.id || '');
+    const isDerivedNode = src.type === 'discovery' || /^(?:s-|d-)/.test(sRef);
+    const isShutNoteAnn = sRef.startsWith('a-') && tRef.startsWith('note:');
+    if ((isDerivedNode || isShutNoteAnn) && (shut(tRef) || shutChildIdx.has(e.target))) {
+      shutChildIdx.add(e.source);
+    }
+  }
+
   const newIdx = new Int32Array(graphNodes.length).fill(-1);
   const origSizeByCluster = new Uint32Array(graphClusters.length);
   const droppedInCluster = new Uint32Array(graphClusters.length);
@@ -137,6 +207,7 @@ export async function graphForAgents(archiveDir, graph) {
   const edges = [];
   for (let i = 0; i < graphEdges.length; i++) {
     const e = graphEdges[i];
+    if (e.discovery && shut(e.discovery)) continue;
     const s = newIdx[e.source];
     const t = newIdx[e.target];
     if (s < 0 || t < 0) continue;

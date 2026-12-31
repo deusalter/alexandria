@@ -174,3 +174,190 @@ export function couldBe(reach, novel, about, near = '') {
   return [...(exact.length ? names : [...words, ...(words.length ? names : [])]), ...chapter, ...(exact.length || words.length ? [] : names), { kind: 'novel', title: novel.title, about: {} }];
 }
 const short = (s, n) => { const t = s.replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t; };
+
+// ---- chapter references & note-title matching (shared by Studio Ask, Notes Ask, and Work Asked) ----
+const CARD_ONES = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9 };
+const CARD_TEENS = { ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19 };
+const CARD_TENS = { twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 };
+const ORD_ONES = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9 };
+const ORD_TEENS = { tenth: 10, eleventh: 11, twelfth: 12, thirteenth: 13, fourteenth: 14, fifteenth: 15, sixteenth: 16, seventeenth: 17, eighteenth: 18, nineteenth: 19 };
+const ORD_TENS = { twentieth: 20, thirtieth: 30, fortieth: 40, fiftieth: 50, sixtieth: 60, seventieth: 70, eightieth: 80, ninetieth: 90 };
+
+function parseNumWord(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return null;
+  const dm = /^(\d{1,3})(?:st|nd|rd|th)?$/.exec(s);
+  if (dm) {
+    const n = Number(dm[1]);
+    return Number.isInteger(n) && n >= 1 ? n : null;
+  }
+  const parts = s.split(/[-\s]+/).filter(Boolean);
+  if (parts.length === 1) {
+    const w = parts[0];
+    return CARD_ONES[w] ?? CARD_TEENS[w] ?? CARD_TENS[w] ?? ORD_ONES[w] ?? ORD_TEENS[w] ?? ORD_TENS[w] ?? null;
+  }
+  if (parts.length === 2) {
+    const ten = CARD_TENS[parts[0]];
+    const one = CARD_ONES[parts[1]] ?? ORD_ONES[parts[1]];
+    if (ten && one) return ten + one;
+  }
+  return null;
+}
+
+const ONES_PAT = '(?:one|two|three|four|five|six|seven|eight|nine|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)';
+const TENS_PAT = '(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)';
+const TEENS_PAT = '(?:ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth)';
+const ORD_TENS_PAT = '(?:twentieth|thirtieth|fortieth|fiftieth|sixtieth|seventieth|eightieth|ninetieth)';
+const NUM_EXPR = `(?:\\d{1,3}(?:st|nd|rd|th)?|${TENS_PAT}(?:[-\\s]+${ONES_PAT})?|${ORD_TENS_PAT}|${TEENS_PAT}|${ONES_PAT})`;
+const ORD_EXPR = `(?:\\d{1,3}(?:st|nd|rd|th)|${TENS_PAT}[-\\s]+(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)|${ORD_TENS_PAT}|(?:tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth)|(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth))`;
+
+const REL_FIRST_COUNT_RE = new RegExp(`\\b(?:first|opening)\\s+(${NUM_EXPR})\\s+chapters?\\b`, 'gi');
+const REL_FIRST_ONE_RE = /\b(?:first|opening)\s+chapter\b/gi;
+const REL_LAST_COUNT_RE = new RegExp(`\\b(?:last|final)\\s+(${NUM_EXPR})\\s+chapters?\\b`, 'gi');
+const REL_LAST_ONE_RE = /\b(?:last|final)\s+chapter\b/gi;
+const REL_PENULTIMATE_RE = /\b(?:penultimate|second[-\s]+to[-\s]+last)\s+chapter\b/gi;
+const ORD_BEFORE_CHAP_RE = new RegExp(`\\b(${ORD_EXPR})\\s+chapter\\b`, 'gi');
+const CHAP_LIST_RE = new RegExp(
+  `\\b(chapters?|ch\\.?)\\s+(${NUM_EXPR}(?:\\s*(?:to|through|thru|[-–—]|,\\s*(?:and\\b|&)|,|&|\\band\\b)\\s*(?:(?:chapters?|ch\\.?)\\s+)?${NUM_EXPR})*)`,
+  'gi',
+);
+const LIST_ITEM_RE = new RegExp(`(?:^|\\s*(to|through|thru|[-–—]|,\\s*(?:and\\b|&)|,|&|\\band\\b)\\s*)(?:(chapters?|ch\\.?)\\s+)?(${NUM_EXPR})`, 'gi');
+const COUNTED_NOUN_PAT = '(?:things?|items?|points?|reasons?|questions?|ideas?|notes?|scenes?|lines?|words?|pages?|paragraphs?|sentences?|people|persons?|characters?|places?|ways?|parts?|acts?|beats?|threads?|drafts?|versions?|copies?|issues?|mistakes?|errors?|gaps?|examples?|details?|steps?|changes?|edits?|times?|days?|weeks?|months?|years?|hours?|minutes?|seconds?|hundred|thousand|million|percent)';
+const COUNTED_AFTER_NUM_RE = new RegExp(`^\\s+(?:(?:other|extra|additional|different|separate|new|old|short|long|brief|quick|small|big|major|minor|main|key|half|full|whole)\\b|more(?!\\s+(?:[a-z]+ly|than|like|often|soon|well|in|on|with|for|to|into|about|before|after)\\b)\\b|(?:further|earlier|later)\\s+${COUNTED_NOUN_PAT}\\b|${COUNTED_NOUN_PAT}\\b)`, 'i');
+
+export function hasChapterReferenceHint(text) {
+  return typeof text === 'string' && /\b(?:chapters?|ch\.?)\b/i.test(text);
+}
+
+/** Parse chapter numbers referenced in a question ("chapters 1, 2 and 3", "chapters 3 to 6", "chapter three", "the first two chapters", "the last chapter"). */
+export function parseMentionedChapters(text, totalChapters = 0) {
+  if (!hasChapterReferenceHint(text)) return [];
+  const cap = Number.isInteger(totalChapters) && totalChapters > 0 ? totalChapters : 0;
+  const out = [];
+  const push = (n) => {
+    if (!Number.isInteger(n) || n < 1) return;
+    if (cap > 0 && n > cap) return;
+    if (!out.includes(n)) out.push(n);
+  };
+
+  for (const m of text.matchAll(REL_FIRST_COUNT_RE)) {
+    const k = parseNumWord(m[1]);
+    if (k && k <= 40) {
+      const end = cap > 0 ? Math.min(cap, k) : k;
+      for (let n = 1; n <= end; n++) push(n);
+    }
+  }
+  if (REL_FIRST_ONE_RE.test(text)) {
+    REL_FIRST_ONE_RE.lastIndex = 0;
+    push(1);
+  }
+  if (cap > 0) {
+    for (const m of text.matchAll(REL_LAST_COUNT_RE)) {
+      const k = parseNumWord(m[1]);
+      if (k && k <= 40) {
+        for (let n = Math.max(1, cap - k + 1); n <= cap; n++) push(n);
+      }
+    }
+    if (REL_LAST_ONE_RE.test(text)) {
+      REL_LAST_ONE_RE.lastIndex = 0;
+      push(cap);
+    }
+    if (cap >= 2 && REL_PENULTIMATE_RE.test(text)) {
+      REL_PENULTIMATE_RE.lastIndex = 0;
+      push(cap - 1);
+    }
+  }
+  for (const m of text.matchAll(ORD_BEFORE_CHAP_RE)) {
+    const n = parseNumWord(m[1]);
+    if (n) push(n);
+  }
+  for (const m of text.matchAll(CHAP_LIST_RE)) {
+    const listStart = m.index + m[0].length - m[2].length;
+    let prev = null;
+    LIST_ITEM_RE.lastIndex = 0;
+    for (const item of m[2].matchAll(LIST_ITEM_RE)) {
+      const sep = (item[1] || '').toLowerCase();
+      const explicitChap = Boolean(item[2]);
+      const n = parseNumWord(item[3]);
+      if (!n) continue;
+      if (prev != null && !explicitChap) {
+        const afterPos = listStart + item.index + item[0].length;
+        if (COUNTED_AFTER_NUM_RE.test(text.slice(afterPos))) break;
+      }
+      if (prev != null && (sep === 'to' || sep === 'through' || sep === 'thru' || sep === '-' || sep === '–' || sep === '—')) {
+        if (n >= prev && n - prev <= 40) {
+          for (let k = prev + 1; k <= n; k++) push(k);
+        } else {
+          push(n);
+        }
+      } else {
+        push(n);
+      }
+      prev = n;
+    }
+  }
+  return out;
+}
+
+const EVERYDAY_TITLE_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'from', 'into', 'onto', 'over', 'under', 'about', 'after', 'before', 'between', 'through', 'without', 'within', 'against', 'around', 'among', 'during', 'since', 'until', 'while', 'where', 'when', 'what', 'which', 'that', 'this', 'these', 'those', 'their', 'there', 'here', 'then', 'than', 'some', 'such', 'many', 'more', 'most', 'much', 'other', 'each', 'every', 'both', 'few', 'own', 'same', 'only', 'just', 'still', 'also', 'very', 'well', 'even', 'back', 'down', 'away', 'again', 'never', 'always',
+  'may', 'will', 'can', 'could', 'would', 'should', 'shall', 'might', 'must', 'have', 'has', 'had', 'does', 'did', 'done', 'being', 'been', 'make', 'made', 'take', 'took', 'give', 'gave', 'keep', 'kept', 'come', 'came', 'goes', 'went', 'gone', 'know', 'knew', 'think', 'said', 'says', 'told', 'tell', 'look', 'find', 'found', 'call', 'need', 'want', 'work', 'help', 'turn', 'move', 'live', 'hold', 'held', 'stand', 'start', 'begin', 'open', 'close', 'read', 'write', 'check', 'watch', 'guard', 'change', 'follow', 'return', 'answer', 'forget', 'remember', 'leave', 'left', 'right',
+  'story', 'stories', 'idea', 'ideas', 'note', 'notes', 'plot', 'plots', 'plan', 'plans', 'draft', 'drafts', 'book', 'books', 'novel', 'novels', 'chapter', 'chapters', 'scene', 'scenes', 'character', 'characters', 'world', 'style', 'sheet', 'guide', 'voice', 'voices', 'theme', 'themes', 'arc', 'arcs', 'beat', 'beats', 'outline', 'summary', 'timeline', 'research', 'archive', 'todo', 'tasks', 'list', 'index', 'links', 'readme', 'cover', 'title', 'quote', 'quotes', 'page', 'pages', 'part', 'parts', 'act', 'acts', 'end', 'ending', 'opening', 'beginning', 'middle', 'point', 'points', 'fact', 'facts', 'rule', 'rules', 'law', 'laws', 'question', 'questions', 'writing', 'writer', 'author', 'reader', 'text', 'word', 'words', 'line', 'lines', 'name', 'names', 'place', 'places', 'setting', 'dialogue', 'conflict', 'prologue', 'epilogue', 'preface', 'appendix', 'glossary', 'journal', 'diary', 'memory', 'memories', 'history', 'legend', 'myth', 'magic', 'music', 'money', 'trade', 'guild', 'court', 'crown', 'king', 'queen', 'lord', 'lady', 'duke', 'count', 'major', 'minor', 'prime', 'chief',
+  'time', 'day', 'days', 'night', 'week', 'month', 'year', 'years', 'life', 'way', 'man', 'men', 'woman', 'women', 'hand', 'hands', 'head', 'eye', 'eyes', 'face', 'heart', 'mind', 'home', 'house', 'room', 'door', 'road', 'street', 'town', 'city', 'sea', 'water', 'river', 'wind', 'rain', 'snow', 'fire', 'stone', 'glass', 'wood', 'iron', 'gold', 'silver', 'key', 'keys', 'ship', 'boat', 'port', 'tide', 'shore', 'coast', 'harbour', 'harbor', 'winter', 'summer', 'spring', 'autumn', 'march', 'april', 'june', 'july', 'august', 'north', 'south', 'east', 'west',
+  'first', 'second', 'third', 'final', 'early', 'later', 'next', 'new', 'old', 'good', 'great', 'long', 'little', 'short', 'small', 'large', 'young', 'whole', 'clear', 'plain', 'quiet', 'sharp', 'strong', 'heavy', 'bright', 'dark', 'light', 'cold', 'warm', 'red', 'blue', 'green', 'black', 'white', 'grey', 'gray', 'high', 'low', 'real', 'true', 'full', 'free', 'hard', 'fast', 'late', 'rough', 'extra', 'spare', 'general', 'misc', 'sample', 'example', 'test',
+  'art', 'joy', 'hope', 'faith', 'grace', 'grant', 'chase', 'mark', 'bill', 'rose', 'dean', 'drew', 'reed', 'wade', 'ward', 'cole', 'lane', 'dale', 'glen', 'cliff', 'brook', 'fay', 'eve', 'dawn', 'ray', 'sky', 'star', 'sage', 'moss', 'ivy', 'lily', 'iris', 'jade', 'ruby', 'opal', 'pearl', 'amber', 'hazel', 'olive', 'robin', 'miles', 'kit', 'ash', 'bay', 'clay', 'fox', 'frost', 'hill', 'oak', 'pine', 'rock', 'rush', 'sand', 'shaw', 'swift', 'thorn', 'vale', 'wolf', 'york', 'love', 'hate', 'fear', 'loss', 'truth', 'secret', 'secrets', 'dream', 'dreams', 'letter', 'letters', 'family', 'father', 'mother', 'sister', 'brother', 'friend', 'friends', 'people', 'war', 'peace', 'power', 'order', 'sense', 'state', 'matter', 'reason',
+  'captain', 'doctor', 'professor', 'inspector', 'detective', 'sergeant', 'colonel', 'general', 'lieutenant', 'admiral', 'commander', 'governor', 'mayor', 'judge', 'justice', 'minister', 'uncle', 'aunt', 'cousin', 'master', 'mistress', 'mister', 'miss', 'madam', 'madame', 'monsieur', 'signor', 'herr', 'frau', 'baron', 'baroness', 'countess', 'duchess', 'earl', 'prince', 'princess', 'emperor', 'empress', 'saint', 'reverend', 'pastor', 'rabbi', 'elder', 'officer', 'agent', 'warden', 'keeper', 'clerk', 'steward', 'pilot', 'skipper', 'mate', 'sheriff', 'constable', 'marshal', 'deputy', 'senator', 'president', 'chancellor', 'director', 'manager', 'editor', 'sir', 'dame',
+]);
+
+function escapeTitleRe(s) {
+  return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function isEverydayNoteTitle(label, { isPerson = false } = {}) {
+  const words = String(label || '').trim().toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+  if (words.length === 0) return true;
+  if (words.length === 1) {
+    if (EVERYDAY_TITLE_WORDS.has(words[0])) return true;
+    return !isPerson && words[0].length <= 4;
+  }
+  return words.every((w) => EVERYDAY_TITLE_WORDS.has(w) || (!isPerson && w.length <= 3));
+}
+
+function isMidSentence(hay, index) {
+  if (index <= 0) return false;
+  const before = hay.slice(0, index);
+  const linePrefix = before.slice(before.lastIndexOf('\n') + 1);
+  const trimmed = linePrefix.trimEnd();
+  if (!trimmed) return false;
+  if (/[.!?…]$/.test(trimmed)) return false;
+  if (/(?:^|[.!?…]\s*)["'“‘(\[]+$/.test(trimmed)) return false;
+  if (/^(?:[-*•>]+|\d+[.)]|#+)$/.test(trimmed)) return false;
+  return true;
+}
+
+/**
+ * Whether `hay` refers to a note titled `label`.
+ * Short or everyday titles ("May", "Will", "Story ideas") match only when written as a name:
+ * inside [[...]], inside quotes ("May", "Story ideas"), or capitalized inside a sentence.
+ * A person note whose name is not an everyday word ("Anna", "Otto", "Tove") matches at any position
+ * and in small letters too ("Anna seems too calm here.", "does anna sound right").
+ */
+export function textMentionsNoteTitle(hay, label, { isPerson = false } = {}) {
+  const clean = String(label || '').trim();
+  if (clean.length < 3 || !hay) return false;
+  const esc = escapeTitleRe(clean);
+  if (new RegExp(`\\[\\[(?:[^\\]|\\n]*\\/)?${esc}(?:\\|[^\\]\\n]*)?\\]\\]`, 'iu').test(hay)) return true;
+  if (new RegExp(`["'“‘]${esc}["'”’]`, 'iu').test(hay)) return true;
+  if (!isEverydayNoteTitle(clean, { isPerson })) {
+    return new RegExp(`(?<![\\p{L}\\p{N}])${esc}(?![\\p{L}\\p{N}])`, 'iu').test(hay);
+  }
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])${esc}(?![\\p{L}\\p{N}])`, 'giu');
+  const titleIsAllCaps = clean === clean.toUpperCase() && /\p{Lu}/u.test(clean);
+  for (const m of hay.matchAll(re)) {
+    const matched = m[0];
+    if (!/^\p{Lu}/u.test(matched)) continue;
+    if (!titleIsAllCaps && matched === matched.toUpperCase() && matched.length > 1) continue;
+    if (isMidSentence(hay, m.index)) return true;
+  }
+  return false;
+}

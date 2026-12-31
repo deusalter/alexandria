@@ -239,7 +239,11 @@ kit.registerTheme({
             const p = far(w), hatch = part('lg-hatch', 'height'); if (p > 0 && p < 1) hatch.style.clipPath = ragged(seed);
             book.prepend(...(outline ? [] : [hatch, h('i', { class: 'lg-head' })]), ...(b.face ? [h('i', { class: 'lg-leaf' })] : []));
             if (!b.face && far(w)) book.append(part('lg-wash', 'height'));
-            if (b.face && b.h > 260 * u) book.append(h('div', { class: 'lg-beast' }, specimenSVG(w, g, give => dyed(g, night, give), W, H)));
+            if (b.face && b.h > 260 * u) {
+              const beast = h('div', { class: 'lg-beast' }, specimenSVG(w, g, give => dyed(g, night, give), W, H));
+              const author = book.querySelector('.st-author');
+              if (author) book.insertBefore(beast, author); else book.append(beast);
+            }
           }
           if (outline) return;
           const n = Math.min(5, Math.ceil((w.annotationCount || 0) / 40));

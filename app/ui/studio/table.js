@@ -1215,6 +1215,22 @@ export function mountTable(host, route, ctx) {
       if (target?.closest?.('button, a, summary, [role="button"], [role="tab"], [role="menuitem"], [role="option"]')) return;
       e.preventDefault();
       e.stopImmediatePropagation();
+      if (e.repeat) return;
+      // Swallow OS key-repeat Enter events until Enter is released so holding Enter on the dashboard
+      // never writes blank lines into the chapter once the editor opens and focuses.
+      const swallow = ev => {
+        if (ev.key === 'Enter' && ev.repeat) { ev.preventDefault(); ev.stopImmediatePropagation(); return; }
+        drop();
+      };
+      const onUp = ev => { if (ev.key === 'Enter') drop(); };
+      const drop = () => {
+        window.removeEventListener('keydown', swallow, true);
+        window.removeEventListener('keyup', onUp, true);
+        window.removeEventListener('blur', drop);
+      };
+      window.addEventListener('keydown', swallow, true);
+      window.addEventListener('keyup', onUp, true);
+      window.addEventListener('blur', drop);
       openStoppedAtEnd();
       return;
     }

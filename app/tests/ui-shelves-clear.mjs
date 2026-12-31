@@ -1,20 +1,24 @@
 #!/usr/bin/env node
-// Shelf spine & cover clearance: across all eleven themes, no spine title touches or overlaps
-// a head/foot band or binder's ornament (10 books in row mode and 60 books in case mode),
-// and no Habitus cover specimen overlaps the title or author on a bare cover.
+// Shelf spine & drawn-cover clearance: across all eleven themes (day & night, 1920x1080 & 1280x800),
+// words (title, chosen manuscript line, author) and cover drawings (Mordant sprigs, Habitus specimens,
+// Legenda beasts, Zwischenraum star trails) keep clear of each other with short/long titles, with and
+// without a chosen line, and with and without a long author; and no spine title touches a head/foot band
+// or binder's ornament in row mode (10 books) or case mode (60 books).
 import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
 
 const THEMES = ['mordant', 'legenda', 'proof', 'fairsheet', 'glossa', 'tacet', 'selvedge', 'habitus', 'engine', 'zwischenraum', 'lucubration'];
-const TITLES = [
-  'Leaves of Grass', 'Phaedrus', 'Emerson, Essays', 'Frankenstein', 'Heart of Darkness',
-  'The Divine Comedy', 'Moby-Dick; or, The Whale', 'Walden', 'The Pond in Winter',
-  'A Treatise Concerning the Principles of Human Knowledge', 'Religio Medici',
-  'On the Origin of Species', 'The Anatomy of Melancholy', 'Observations on Modern Gardening',
-  'The Compleat Angler', 'Letters from an American Farmer', 'Reflections on the Revolution in France',
-  'An Enquiry Concerning Human Understanding', 'The Confessions of Saint Augustine',
-  'The Natural History and Antiquities of Selborne',
+const STRESS_BOOKS = [
+  { title: 'Fog', author: '', year: 1842, spineMm: 14, heightMm: 180, status: 'reading', progress: 0.35 },
+  { title: 'Ash', author: 'Bartholomew Cornelius Featherstonehaugh-Montgomery', year: 1912, spineMm: 18, heightMm: 210, status: 'unread', progress: 0 },
+  { title: 'A Short History of Fog and Other Weather', author: '', year: 1798, spineMm: 24, heightMm: 225, status: 'read', progress: 1 },
+  { title: 'The Northern Soundings of the Coastline', author: 'Alexandrina Wilhelmina von Brandenburg-Schwedt', year: 1888, spineMm: 32, heightMm: 235, status: 'reading', progress: 0.55 },
+  { title: 'Observations on Modern Coastal Gardening and Winter Lighthouses', author: 'Jean-Baptiste Pierre Antoine de Monet de Lamarck', year: 1821, spineMm: 26, heightMm: 245, status: 'unread', progress: 0 },
+  { title: 'Leaves of Grass', author: 'Walt Whitman', year: 1855, spineMm: 22, heightMm: 220, status: 'read', progress: 1 },
+  { title: 'Phaedrus', author: 'Plato', year: 1720, spineMm: 16, heightMm: 195, status: 'unread', progress: 0 },
+  { title: 'Moby-Dick; or, The Whale', author: 'Herman Melville', year: 1851, spineMm: 34, heightMm: 240, status: 'reading', progress: 0.4 },
+  { title: 'The Anatomy of Melancholy', author: 'Robert Burton', year: 1621, spineMm: 30, heightMm: 230, status: 'read', progress: 1 },
+  { title: 'Walden', author: 'Henry David Thoreau', year: 1854, spineMm: 20, heightMm: 205, status: 'unread', progress: 0 },
 ];
-const AUTHORS = ['Walt Whitman', 'Plato', 'Ralph Waldo Emerson', 'Mary Wollstonecraft Shelley', 'Joseph Conrad', 'Dante Alighieri'];
 
 const runner = createRunner();
 const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
@@ -23,10 +27,34 @@ const browser = await launchBrowser();
 
 try {
   await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'The Northern Soundings', author: 'Clara Fenwick', year: '1842' }), 'soundings.epub');
+  const makeMs = async (title, text) => {
+    const res = await fetch(`${srv.baseUrl}/api/manuscripts`, {
+      method: 'POST',
+      headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title, kind: 'novel' }),
+    });
+    const data = await res.json();
+    const msId = data.manuscript?.id || data.id;
+    if (text && msId) {
+      await fetch(`${srv.baseUrl}/api/manuscripts/${encodeURIComponent(msId)}/chapters/1`, {
+        method: 'PUT',
+        headers: { ...srv.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text }),
+      });
+    }
+  };
+  await makeMs('Sea', 'The harbour light held steady over the wet stone until the tide turned back.');
+  await makeMs('A Short History of Fog and Coastal Letters', 'Before dawn the ink dried pale across the margin of the ledger.');
+  await makeMs('Oar', '');
+
   const corpus = await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: srv.headers })).text();
-  const buildCorpus = (n) => corpus + `;(() => { const A = ALEXANDRIA, one = A.works[0], get = A.get, names = ${JSON.stringify(TITLES)}, authors = ${JSON.stringify(AUTHORS)};
-    const more = Array.from({ length: ${n} - 1 }, (_, i) => ({ ...one, id: 'w' + i, title: names[i % names.length] + (i >= names.length ? ' ' + (Math.floor(i / names.length) + 1) : ''), short: '', author: authors[i % authors.length], authorSort: authors[i % authors.length],
-      year: i % 2 === 0 ? 1720 + i * 2 : 1860 + i * 2, spineMm: 14 + (i * 7) % 34, heightMm: 175 + (i * 19) % 85, status: i < 3 ? 'reading' : i < 12 ? 'read' : 'unread', progress: i < 3 ? 0.35 : i < 12 ? 1 : 0, annotationCount: (i * 7) % 45, timesRead: i % 4 }));
+  const buildCorpus = (n) => corpus + `;(() => { const A = ALEXANDRIA, one = A.works[0], get = A.get, stress = ${JSON.stringify(STRESS_BOOKS)};
+    A.works.length = 0;
+    const more = Array.from({ length: ${n} }, (_, i) => {
+      const s = stress[i % stress.length];
+      return { ...one, id: 'w' + i, title: i < stress.length ? s.title : s.title + ' ' + (Math.floor(i / stress.length) + 1), short: '', author: s.author, authorSort: s.author,
+        year: s.year + (i % 40), spineMm: s.spineMm, heightMm: s.heightMm, status: i < 2 ? 'reading' : i < 6 ? 'read' : 'unread', progress: i < 2 ? 0.35 : i < 6 ? 1 : 0, annotationCount: (i * 7) % 45, timesRead: i % 4 };
+    });
     A.works.push(...more); A.get = (id) => more.find((w) => w.id === id) || get(id); })();`;
 
   const measureClearance = (page) => page.evaluate(() => {
@@ -38,18 +66,50 @@ try {
       if (!br.width || !br.height) { b.style.transform = turned; continue; }
 
       if (b.classList.contains('face') && !b.querySelector('img')) {
-        const plate = b.querySelector('.hb-plate svg');
-        if (plate) {
-          const pr = plate.getBoundingClientRect();
-          for (const [who, sel] of [['title', '.st-title, .m-title'], ['author', '.st-author, .m-author']]) {
-            const el = b.querySelector(sel);
-            if (!el) continue;
-            const r = el.getBoundingClientRect();
-            if (r.width && r.height && pr.top < r.bottom - 0.5 && pr.bottom > r.top + 0.5 && pr.left < r.right - 0.5 && pr.right > r.left + 0.5) {
-              issues.push(`cover plate overlaps ${who} on ${b.id}: plate=${Math.round(pr.top - br.top)}..${Math.round(pr.bottom - br.top)} vs ${who}=${Math.round(r.top - br.top)}..${Math.round(r.bottom - br.top)}`);
+        const title = b.querySelector('.st-title, .m-title');
+        const ink = b.querySelector('.lib-ink');
+        const author = b.querySelector('.st-author, .m-author');
+        const tr = title?.getBoundingClientRect();
+        const ir = ink && getComputedStyle(ink).display !== 'none' ? ink.getBoundingClientRect() : null;
+        const ar = author && author.textContent.trim() ? author.getBoundingClientRect() : null;
+
+        if (tr && ar && tr.bottom > ar.top + 0.5) issues.push(`cover title overlaps author on ${b.id}`);
+        if (tr && ir && tr.bottom > ir.top + 0.5) issues.push(`cover title overlaps chosen line on ${b.id}`);
+        if (ir && ar && ir.bottom > ar.top + 0.5) issues.push(`cover chosen line overlaps author on ${b.id}`);
+
+        // DOM SVG artwork (.hb-plate svg, .lg-beast svg)
+        for (const artSel of ['.hb-plate svg', '.lg-beast svg']) {
+          const art = b.querySelector(artSel);
+          if (!art || getComputedStyle(art.parentElement).display === 'none') continue;
+          const pr = art.getBoundingClientRect();
+          if (!pr.width || !pr.height) continue;
+          for (const [who, r] of [['title', tr], ['chosen line', ir], ['author', ar]]) {
+            if (r && r.width && r.height && pr.top < r.bottom - 0.5 && pr.bottom > r.top + 0.5 && pr.left < r.right - 0.5 && pr.right > r.left + 0.5) {
+              issues.push(`cover ${artSel} overlaps ${who} on ${b.id}: art=${Math.round(pr.top - br.top)}..${Math.round(pr.bottom - br.top)} vs ${who}=${Math.round(r.top - br.top)}..${Math.round(r.bottom - br.top)}`);
             }
           }
         }
+
+        // Mordant canvas botanical sprig (recorded exact stroke bounds in book coords)
+        if (b.dataset.artBox) {
+          const [top, bot, left, right] = b.dataset.artBox.split(',').map(Number);
+          const pr = { top: br.top + top, bottom: br.top + bot, left: br.left + left, right: br.left + right };
+          for (const [who, r] of [['title', tr], ['chosen line', ir], ['author', ar]]) {
+            if (r && r.width && r.height && pr.top < r.bottom - 0.5 && pr.bottom > r.top + 0.5 && pr.left < r.right - 0.5 && pr.right > r.left + 0.5) {
+              issues.push(`Mordant cover drawing overlaps ${who} on ${b.id}: art=${top}..${bot} vs ${who}=${Math.round(r.top - br.top)}..${Math.round(r.bottom - br.top)}`);
+            }
+          }
+        }
+
+        // Zwischenraum canvas star trails
+        const trails = b.querySelector('.z-trails');
+        if (trails?.dataset.artTop && tr) {
+          const top = Number(trails.dataset.artTop);
+          if (br.top + top < tr.bottom - 0.5) {
+            issues.push(`Zwischenraum trails overlap title on ${b.id}: trailTop=${top} < titleBot=${Math.round(tr.bottom - br.top)}`);
+          }
+        }
+
         b.style.transform = turned;
         continue;
       }
@@ -106,35 +166,79 @@ try {
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
 
-  await runner.check('Habitus bare cover keeps its specimen clear of title and author', async () => {
-    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=habitus&light=day#library`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.st-book.face .hb-plate svg');
-    const issues = await measureClearance(page);
-    ok(!issues.length, issues.join('; '));
-  });
-
-  let activeBody = buildCorpus(10);
+  let activeBody = buildCorpus(4);
   await page.route(/\/api\/corpus\.js/, r => r.fulfill({ contentType: 'application/javascript', body: activeBody }));
 
-  await runner.check('10 books in row mode at 1920x1080: no spine title touches head band or ornament in any theme', async () => {
-    activeBody = buildCorpus(10);
-    for (const theme of THEMES) {
-      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}&light=day#library`, { waitUntil: 'domcontentloaded' });
-      await page.waitForSelector('.st-book, .m-book');
-      await page.waitForTimeout(160);
-      const issues = await measureClearance(page);
-      ok(!issues.length, `${theme} (10 books): ${issues.slice(0, 4).join('; ')}`);
+  await runner.check('drawn covers keep words and drawings clear across all 11 themes (short/long titles, with/without chosen line, with/without long author)', async () => {
+    activeBody = buildCorpus(4);
+    for (const [light, vp] of [['night', { width: 1920, height: 1080 }], ['day', { width: 1280, height: 800 }]]) {
+      await page.setViewportSize(vp);
+      for (const theme of THEMES) {
+        // 1. Manuscripts face-out: short + chosen line, long + chosen line, short + no line.
+        await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}&light=${light}#library`, { waitUntil: 'domcontentloaded' });
+        await page.waitForSelector('.st-book, .m-book');
+        await page.evaluate(async () => {
+          const { store } = await import('/ui/js/store.js');
+          const { redraw } = await import('/ui/js/router.js');
+          store.set('libShow', 'mine');
+          redraw({ keepScroll: false });
+        });
+        await page.evaluate(() => document.fonts.ready);
+        if (theme !== 'proof') await page.waitForSelector('#book-ms-sea.face .lib-ink', { timeout: 6000 });
+        await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+        const msIssues = await measureClearance(page);
+        ok(!msIssues.length, `manuscripts ${theme}/${light} ${vp.width}x${vp.height}: ${msIssues.slice(0, 4).join('; ')}`);
+        if (theme === 'mordant') {
+          const seaArt = await page.evaluate(() => ({
+            seaInk: Boolean(document.querySelector('#book-ms-sea .lib-ink')),
+            seaArt: Boolean(document.querySelector('#book-ms-sea')?.dataset.artBox),
+            oarArt: Boolean(document.querySelector('#book-ms-oar')?.dataset.artBox),
+          }));
+          ok(seaArt.seaInk && !seaArt.seaArt, `Mordant manuscript with line must not draw sprig behind it: ${JSON.stringify(seaArt)}`);
+          ok(seaArt.oarArt, `Mordant manuscript without line keeps its drawn sprig: ${JSON.stringify(seaArt)}`);
+        }
+
+        // 2. Pictureless books face-out: 3-letter & 40-letter titles, with and without long author.
+        await page.evaluate(async () => {
+          const { store } = await import('/ui/js/store.js');
+          const { redraw } = await import('/ui/js/router.js');
+          store.set('libShow', 'all');
+          redraw({ keepScroll: false });
+        });
+        await page.waitForTimeout(200);
+        const bookIssues = await measureClearance(page);
+        ok(!bookIssues.length, `books ${theme}/${light} ${vp.width}x${vp.height}: ${bookIssues.slice(0, 4).join('; ')}`);
+      }
     }
   });
 
-  await runner.check('60 books in case mode at 1920x1080: no spine title touches band or ornament in any theme', async () => {
-    activeBody = buildCorpus(60);
+  await runner.check('10 books in row mode (day & night): no spine title touches head band or ornament in any theme', async () => {
+    activeBody = buildCorpus(10);
+    await page.setViewportSize({ width: 1920, height: 1080 });
     for (const theme of THEMES) {
-      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}&light=day#library`, { waitUntil: 'domcontentloaded' });
-      await page.waitForSelector('.st-book, .m-book');
-      await page.waitForTimeout(160);
-      const issues = await measureClearance(page);
-      ok(!issues.length, `${theme} (60 books): ${issues.slice(0, 4).join('; ')}`);
+      for (const light of ['day', 'night']) {
+        await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}&light=${light}#library`, { waitUntil: 'domcontentloaded' });
+        await page.waitForSelector('.st-book, .m-book');
+        await page.evaluate(() => document.fonts.ready);
+        await page.waitForTimeout(140);
+        const issues = await measureClearance(page);
+        ok(!issues.length, `${theme}/${light} (10 books): ${issues.slice(0, 4).join('; ')}`);
+      }
+    }
+  });
+
+  await runner.check('60 books in case mode at 1920x1080 and 1280x800: no cover or spine overlap in any theme', async () => {
+    activeBody = buildCorpus(60);
+    for (const [light, vp] of [['day', { width: 1920, height: 1080 }], ['night', { width: 1280, height: 800 }]]) {
+      await page.setViewportSize(vp);
+      for (const theme of THEMES) {
+        await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}&light=${light}#library`, { waitUntil: 'domcontentloaded' });
+        await page.waitForSelector('.st-book, .m-book');
+        await page.evaluate(() => document.fonts.ready);
+        await page.waitForTimeout(140);
+        const issues = await measureClearance(page);
+        ok(!issues.length, `${theme}/${light} ${vp.width}x${vp.height} (60 books): ${issues.slice(0, 4).join('; ')}`);
+      }
     }
   });
 } finally {
