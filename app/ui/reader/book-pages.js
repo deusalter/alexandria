@@ -932,6 +932,9 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const prevExact = model.exactOf(idx);
     const prevTotal = model.total;
     const prevCertain = model.certain;
+    const prevChunkComplete = P._chunked ? Boolean(P._chunksReportedComplete) : true;
+    const nowChunkComplete = P._chunked ? Boolean(P._chunksComplete) : true;
+    if (P._chunked) P._chunksReportedComplete = nowChunkComplete;
     if (measured.exact) {
       estimatedInIdle.delete(idx);
       model.record(idx, measured.count, kind);
@@ -939,9 +942,10 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
       model.recordEstimate(idx, measured.count, kind);
     }
     const reconciled = measured.exact && prevExact !== measured.count;
+    const chunksJustCompleted = P._chunked && nowChunkComplete && !prevChunkComplete;
     if (P.chapter?.marks?.length) capture(P);
     if (model.exactCount !== prevCached || reconciled || layoutChanged || kind !== 'active') writeCache(currentKey);
-    if ((reconciled || releaseMode || kind !== 'active') && (model.total !== prevTotal || model.certain !== prevCertain)) onUpdate?.();
+    if (chunksJustCompleted || ((reconciled || releaseMode || kind !== 'active') && (model.total !== prevTotal || model.certain !== prevCertain))) onUpdate?.();
     if (!model.complete) scheduleIdle();
   }
 
@@ -951,7 +955,8 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   };
 
   function position(P = flow.active) {
-    const complete = model.complete, certain = model.certain;
+    const chunkPending = Boolean(flow.type.turned && P?._chunked && !P._chunksComplete);
+    const complete = model.complete && !chunkPending, certain = model.certain && !chunkPending;
     if (!P || !flow.geo) return { page: 1, total: 1, first: 1, second: 0, chapterPage: 1, chapterPages: 1, leftInChapter: 0, inEnd: false, complete, certain };
     ensureLayout();
     const idx = model.indexOf(P.id);
@@ -1034,7 +1039,8 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const start = idx >= 0 ? model.chapterStart(idx) - 1 : 0;
     const ownPages = Math.max(1, P.wordPages || P.pages || 1);
     const shownPages = idx >= 0 ? Math.max(1, model.chapterPages(idx)) : ownPages;
-    const ofStr = ` of ${model.certain ? '' : '~'}${formatPage(model.total)}`;
+    const certain = model.certain && !(flow.type.turned && P._chunked && !P._chunksComplete);
+    const ofStr = ` of ${certain ? '' : '~'}${formatPage(model.total)}`;
     if (spread) {
       const a = sheetIdx * 2 + 1, c = sheetIdx * 2 + 2;
       const p1 = a <= ownPages ? formatPage(start + mapLocal(a, ownPages, shownPages)) : '';
@@ -1066,7 +1072,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const colStart = spread ? sheetIdx * 2 : sheetIdx;
     const cRect = P.col.getBoundingClientRect();
     const scroll = P.col.scrollLeft;
-    const colOf = (r) => Math.max(0, Math.floor(((rtl ? cRect.right - r.right - scroll : r.left - cRect.left + scroll) + 2) / one));
+    const colOf = (r) => (P._chunked ? (P._chunkGlobalColStart || 0) : 0) + Math.max(0, Math.floor(((rtl ? cRect.right - r.right - scroll : r.left - cRect.left + scroll) + 2) / one));
     const colLabel = (targetCol) => {
       let label = '';
       for (const { b, el } of P.blocks.values()) {
@@ -1125,6 +1131,12 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const chPages = model.chapterPages(idx);
     if (chPages <= 1 || (!place.block && place.frac == null)) return formatPage(chStart);
     const P = flow.pageOf(place.textId);
+    if (P?.page?.isConnected && flow.type.turned && P._chunked && place.block && P._headingPages?.has(place.block)) {
+      const ownPages = Math.max(1, P.wordPages || P.pages || 1);
+      const rawPage = clamp(P._headingPages.get(place.block), 1, ownPages);
+      const mapped = mapLocal(rawPage, ownPages, chPages) - 1;
+      return formatPage(chStart + clamp(mapped, 0, chPages - 1));
+    }
     if (P?.page?.isConnected && place.block && P.blocks.has(place.block)) {
       const el = P.blocks.get(place.block).el;
       if (flow.type.turned && flow.geo) {
@@ -1137,7 +1149,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
           const localCol = Math.max(0, Math.floor((from + 2) / (flow.geo.measure + flow.geo.fold)));
           if (P._chunked) {
             const ownPages = Math.max(1, P.wordPages || P.pages || 1);
-            const rawPage = clamp((P._chunkPageStart || 0) + localCol + 1, 1, ownPages);
+            const rawPage = clamp((P._chunkGlobalColStart || 0) + localCol + 1, 1, ownPages);
             const mapped = mapLocal(rawPage, ownPages, chPages) - 1;
             return formatPage(chStart + clamp(mapped, 0, chPages - 1));
           }
@@ -1156,22 +1168,40 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
       const bi = P._blockIndex?.get(place.block);
       if (bi != null) {
         const blocks = P.chapter?.blocks || [];
-        let pageOff = 0;
+        const ownPages = Math.max(1, P.wordPages || P.pages || 1);
         for (let i = 0; i < P._chunks.length; i++) {
           const c = P._chunks[i];
-          const cPages = Math.max(1, P._chunksComplete ? c.pages : (c.shownPages ?? c.pages));
-          if (bi >= c.start && bi < c.end) {
-            let beforeChars = 0;
-            for (let k = c.start; k < bi; k++) beforeChars += blockText(blocks[k]).length;
-            const totalCharsInChunk = Math.max(1, c.chars || 1);
-            const inChunk = Math.min(cPages - 1, Math.floor(clamp(beforeChars / totalCharsInChunk, 0, 0.9999) * cPages));
-            const ownPages = Math.max(1, P.wordPages || P.pages || 1);
-            const rawPage = clamp(pageOff + inChunk + 1, 1, ownPages);
+          const next = P._chunks[i + 1];
+          const hi = next ? next.start : c.end;
+          if (bi >= c.start && bi < hi) {
+            const cStartPage = c.globalColStart + c.showStart;
+            const cPages = Math.max(1, c.ownedPages || 1);
+            let beforeChars = 0, totalChars = 0;
+            for (let k = c.start; k < hi; k++) {
+              const len = blockText(blocks[k]).length;
+              if (k < bi) beforeChars += len;
+              totalChars += len;
+            }
+            const inChunk = Math.min(cPages - 1, Math.floor(clamp(beforeChars / Math.max(1, totalChars), 0, 0.9999) * cPages));
+            const rawPage = clamp(cStartPage + inChunk + 1, 1, ownPages);
             const mapped = mapLocal(rawPage, ownPages, chPages) - 1;
             return formatPage(chStart + clamp(mapped, 0, chPages - 1));
           }
-          pageOff += cPages;
         }
+        const last = P._chunks.at(-1);
+        const chainedEnd = last ? (last.globalColStart + (last.showEnd || last.ownedPages || 1)) : 0;
+        const remPages = Math.max(1, ownPages - chainedEnd);
+        const fromIdx = last ? last.end : 0;
+        let beforeChars = 0, totalChars = 0;
+        for (let k = fromIdx; k < blocks.length; k++) {
+          const len = blockText(blocks[k]).length;
+          if (k < bi) beforeChars += len;
+          totalChars += len;
+        }
+        const inRem = Math.min(remPages - 1, Math.floor(clamp(beforeChars / Math.max(1, totalChars), 0, 0.9999) * remPages));
+        const rawPage = clamp(chainedEnd + inRem + 1, 1, ownPages);
+        const mapped = mapLocal(rawPage, ownPages, chPages) - 1;
+        return formatPage(chStart + clamp(mapped, 0, chPages - 1));
       }
     }
     const chBreaks = breaks.get(place.textId);
