@@ -1262,7 +1262,7 @@ export function mount(host, route, ctx) {
       const curIdx = book.headingIndexAt(flow.place() || at);
       const nextIdx = curIdx < 0 ? (d > 0 ? 0 : -1) : curIdx + (d > 0 ? 1 : -1);
       const hd = nextIdx >= 0 && nextIdx < book.headings.length ? book.headings[nextIdx] : null;
-      if (hd) target = { textId: hd.textId, block: hd.blockId, at: 0 };
+      if (hd) target = hd.blockId ? { textId: hd.textId, block: hd.blockId, at: 0 } : { textId: hd.textId };
     } else {
       const id = flow.near(flow.active.id, d);
       if (id) target = { textId: id };
