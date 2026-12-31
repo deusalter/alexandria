@@ -704,6 +704,7 @@ try {
 
     // 3a. Day: press -> undo -> redo (stays closed)
     const clearDays = () => { for (const f of list(days)) fs.rmSync(path.join(days, f)); };
+    const dayBody = f => read(days, f).replace(/^---[\s\S]*?---\s*/, '').trim();
     const dayRef = () => {
       const f = list(days).find(x => x.endsWith('.md'));
       return f ? 'h-' + f.replace(/\.md$/, '') : null;
@@ -721,13 +722,17 @@ try {
     await freshDaybook();
     await name('ClosedDayTpl').click();
     await page.locator('.today .md-edit').waitFor();
-    await until(() => list(days).some(f => read(days, f).includes('Basalt beacon diary.')), 'day template not saved');
+    await page.keyboard.type('First entry.');
+    await until(() => list(days).some(f => dayBody(f).includes('First entry.')), 'day template not saved');
     await assertHidden('Basalt beacon diary', dayRef(), 'day after template');
+    await assertHidden('First entry', dayRef(), 'day typed text after template');
     await page.keyboard.press('Escape');
     await page.keyboard.press('Control+z');
-    await until(() => list(days).every(f => read(days, f).trim() === ''), 'day undo did not empty');
+    await until(() => list(days).every(f => !dayBody(f).includes('First entry.')), 'day first undo did not step back');
+    await page.keyboard.press('Control+z');
+    await until(() => list(days).every(f => dayBody(f) === ''), 'day second undo did not empty');
     await page.keyboard.press('Control+y');
-    await until(() => list(days).some(f => read(days, f).includes('Basalt beacon diary.')), 'day redo did not restore');
+    await until(() => list(days).some(f => dayBody(f).includes('Basalt beacon diary.')), 'day redo did not restore template');
     await assertHidden('Basalt beacon diary', dayRef(), 'day after undo+redo');
 
     // 3b. Day: press -> type -> delete all -> undo (stays closed)
@@ -737,15 +742,15 @@ try {
     await page.locator('.today .md-edit').waitFor();
     await page.keyboard.type('Granite harbour wall.');
     await page.keyboard.press('Escape');
-    await until(() => list(days).some(f => read(days, f).includes('Granite harbour wall.')), 'day typed text not saved');
+    await until(() => list(days).some(f => dayBody(f).includes('Granite harbour wall.')), 'day typed text not saved');
     await page.locator('.today .md-block').first().click();
     await page.locator('.today .md-edit').waitFor();
     await page.keyboard.press('Control+a');
     await page.keyboard.press('Backspace');
     await page.keyboard.press('Escape');
-    await until(() => list(days).every(f => read(days, f).trim() === ''), 'day delete all not saved');
+    await until(() => list(days).every(f => dayBody(f) === ''), 'day delete all not saved');
     await page.keyboard.press('Control+z');
-    await until(() => list(days).some(f => read(days, f).includes('Granite harbour wall.')), 'day undo after delete all did not restore');
+    await until(() => list(days).some(f => dayBody(f).includes('Granite harbour wall.')), 'day undo after delete all did not restore');
     await assertHidden('Granite harbour wall', dayRef(), 'day after delete+undo');
 
     // 3c. Day: press -> delete all -> write anew (stays closed)
@@ -753,15 +758,16 @@ try {
     await freshDaybook();
     await name('ClosedDayTpl').click();
     await page.locator('.today .md-edit').waitFor();
-    await until(() => list(days).some(f => read(days, f).includes('Basalt beacon diary.')), 'day rewrite template not saved');
+    await page.keyboard.type('Temporary line.');
+    await until(() => list(days).some(f => dayBody(f).includes('Temporary line.')), 'day rewrite template not saved');
     await page.keyboard.press('Control+a');
     await page.keyboard.press('Backspace');
     await page.keyboard.press('Escape');
-    await until(() => list(days).every(f => read(days, f).trim() === ''), 'day clear not saved');
+    await until(() => list(days).every(f => dayBody(f) === ''), 'day clear not saved');
     await page.locator('.today .sheet-end').click();
     await page.keyboard.type('Juniper drydock ledger.');
     await page.keyboard.press('Escape');
-    await until(() => list(days).some(f => read(days, f).includes('Juniper drydock ledger.')), 'day rewritten text not saved');
+    await until(() => list(days).some(f => dayBody(f).includes('Juniper drydock ledger.')), 'day rewritten text not saved');
     await assertHidden('Juniper drydock ledger', dayRef(), 'day after clear+rewrite');
 
     // 4. Book page ("Your note"): a closed book template is refused and never closes the book.

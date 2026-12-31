@@ -237,7 +237,6 @@ export async function note(P, at) {
       names.sync();
       if (untitled && !title.value.trim()) fit();
       clearTimeout(timer);
-      if (!body.text().trim() && begun) begun = null;
       if (opts?.immediate) void save();
       else timer = setTimeout(save, patience(pace));
     },
