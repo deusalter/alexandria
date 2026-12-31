@@ -205,7 +205,7 @@ try {
     try {
       await writeRemotePlace('t-harbor-3', 't-harbor-3:5', 0.82, 50000);
       await page.waitForFunction(
-        () => /Newer place in Chapter 3\./.test(document.querySelector('.foot .status')?.textContent || ''),
+        () => /Newer place in Chapter 3\./.test(document.querySelector('.read-foot .read-status')?.textContent || ''),
         null,
         { timeout: patient(10000) }
       );
@@ -219,7 +219,7 @@ try {
       assert.equal(diskStill[`place.${WORK_ID}`]?.textId, 't-harbor-3', 'older place was not saved over newer synced place');
 
       // Clicking "Go there" moves to Chapter 3 cleanly.
-      await page.locator('.foot .status button', { hasText: 'Go there' }).click();
+      await page.locator('.read-foot .read-status button', { hasText: 'Go there' }).click();
       await page.waitForFunction(() => window.AX?.state?.page?.flow?.place?.()?.textId === 't-harbor-3', { timeout: patient(10000) });
     } finally {
       await page.evaluate(() => {

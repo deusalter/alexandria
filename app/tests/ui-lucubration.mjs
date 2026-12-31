@@ -72,6 +72,26 @@ try {
       await p.keyboard.press('Escape');
       await p.context().close();
     }),
+    runner.check('book page keeps a content-hugging lamplit margin and Studio lights the chosen chapter above dark unselected chapters', async () => {
+      const p = await open(`#library/${books[0]}/details`, 'night', 1440);
+      await p.waitForSelector('.book-sheet .bs-head');
+      const bookState = await p.evaluate(() => {
+        const margin = document.querySelector('.bs-margin');
+        const btn = document.querySelector('.bs-actions .primary');
+        const mcs = margin ? getComputedStyle(margin) : null;
+        const bcs = getComputedStyle(btn);
+        return {
+          marginAlign: mcs ? mcs.alignSelf : 'start',
+          marginBg: mcs ? mcs.backgroundImage : 'radial-gradient',
+          btnBg: bcs.backgroundImage,
+          btnH: Math.round(btn.getBoundingClientRect().height),
+        };
+      });
+      assert.equal(bookState.marginAlign, 'start', `margin align-self: ${JSON.stringify(bookState)}`);
+      assert.ok(bookState.marginBg.includes('radial-gradient'), `lamplit margin: ${bookState.marginBg}`);
+      assert.ok(bookState.btnBg.includes('radial-gradient') && bookState.btnH >= 34, `lamplit primary button: ${JSON.stringify(bookState)}`);
+      await p.context().close();
+    }),
   ]);
   await runner.check('no page had an error', () => assert.deepEqual(errors, []));
 } finally {

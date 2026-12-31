@@ -38,9 +38,10 @@ await Promise.all([
     await p.keyboard.type('New'); equal(await now(p), '---\ntags: a\n---\nNew\n', 'what stands above the page stays'); await keys(p, 'Control+z', 'Control+z', 'Control+z', 'Control+z'); equal(await now(p), '---\ntags: a\n---\n' + WATER, 'undone');
     await press(p, 'two', false); await keys(p, 'Shift+ArrowDown', 'Shift+ArrowDown'); await p.keyboard.type('x'); ok(/^The butt holds (\*\*)?x/m.test(await now(p)) && !/fill/.test(await now(p)), 'from the middle: ' + (await now(p))); await keys(p, 'Control+z'); equal(await now(p), '---\ntags: a\n---\n' + WATER, 'undone too');
   }),
-  t.runner.check('with the mouse: out of the paragraph you write in, or on the page as it stands; letters are keys there, and Delete takes it', async () => {
+  t.runner.check('with the mouse: out of the paragraph you write in, or on the page as it stands; typing replaces it and Delete takes it', async () => {
     const p = await lay(WATER), butt = await word(p, 'butt'); await press(p, 'holds'); await drag(p, butt, 'cover'); equal(await chosen(p), 'butt holds two weeks in June. / fill it / cover', 'from one into another'); await keys(p, 'Backspace'); equal(await now(p), '## Water\n\nThe  it\n\nAsk [[Leaf mould|the heap]] in August.\n', 'taken'); await keys(p, 'Control+z'); equal(await now(p), WATER, 'undone'); await keys(p, 'Escape');
-    await drag(p, 'Water', 'August'); await p.keyboard.type('x'); equal(await now(p), WATER, 'a letter is a key while you read'); await keys(p, 'Delete'); equal(await now(p), '.\n', 'and Delete takes it'); await p.keyboard.type('So'); equal(await now(p), 'So.\n', 'you write where it was'); await keys(p, 'Control+z', 'Control+z', 'Control+z'); equal(await now(p), WATER, 'undone');
+    await drag(p, 'Water', 'August'); await p.keyboard.type('x'); equal(await now(p), '## x.\n', 'typing over chosen words replaces them'); await keys(p, 'Control+z'); equal(await now(p), WATER, 'undone'); await keys(p, 'Escape');
+    await drag(p, 'Water', 'August'); await keys(p, 'Delete'); equal(await now(p), '.\n', 'and Delete takes it'); await p.keyboard.type('So'); equal(await now(p), 'So.\n', 'you write where it was'); await keys(p, 'Control+z', 'Control+z', 'Control+z'); equal(await now(p), WATER, 'undone');
     const at = await word(p, 'holds', true); await press(p, 'butt', false); await p.keyboard.down('Shift'); await p.mouse.click(at.x, at.y); await p.keyboard.up('Shift'); equal(await chosen(p), '«butt holds»', 'Shift and a press, in the same one'); await keys(p, 'Escape'); await press(p, 'butt', false); const to = await word(p, 'fill', true); await p.keyboard.down('Shift'); await p.mouse.click(to.x, to.y); await p.keyboard.up('Shift'); equal(await chosen(p), 'butt holds two weeks in June. / fill', 'and in another');
   }),
   t.runner.check('cut, copy and paste carry the Markdown, whole signs and all', async () => {
@@ -116,6 +117,50 @@ await Promise.all([
       ['Top.\n\n> My Setext\n> ===\n>\n> The body.\n', 'Top.\n\n>  Setext\n> ===\n>\n> The body.\n', 'Top.\n\n> Your Setext\n> ===\n>\n> The body.\n'],
     ]) equal(await p.evaluate(([text]) => ['cut', 'paste'].map((how) => { lay(text); const w = document.createTreeWalker(document.querySelector('.sheet'), NodeFilter.SHOW_TEXT); let x = w.nextNode(); while (!x.data.includes('My')) x = w.nextNode(); const i = x.data.indexOf('My'), data = new DataTransfer(); if (how === 'paste') data.setData('text/plain', 'Your'); s.el.focus(); getSelection().setBaseAndExtent(x, i, x, i + 2); s.el.dispatchEvent(new ClipboardEvent(how, { clipboardData: data, bubbles: true, cancelable: true })); s.close(); return now; }), [text]), [left, written], text);
     for (const text of ['My Setext <!-- mine -->\n===\n', 'Some words <!-- mine -->\n\nMore.\n']) equal(await p.evaluate((text) => { lay(text); const x = document.createTreeWalker(document.querySelector('.sheet'), NodeFilter.SHOW_TEXT).nextNode(); s.el.focus(); getSelection().setBaseAndExtent(x, x.data.trimEnd().length, x, x.length); s.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true })); s.close(); return now.includes('<!-- mine -->'); }, text), true, 'a remark that is not seen stays: ' + text);
+    // A removal up to the end of a paragraph must not take a hidden %% comment %% standing at its end.
+    for (const [text, startWord, endWord] of [
+      ['First line. Second sentence. %% secret %%\n\nNext.\n', 'Second', 'sentence.'],
+      ['Alpha.\n\nBeta end. %% keep me %%\n\nGamma.\n', 'Alpha.', 'end.'],
+      ['Keep **gone** %% hidden %%\n', 'gone', 'gone'],
+    ]) equal(await p.evaluate(([text, a, b]) => {
+      lay(text);
+      const find = (needle, end) => {
+        const w = document.createTreeWalker(document.querySelector('.sheet'), NodeFilter.SHOW_TEXT);
+        for (let n = w.nextNode(); n; n = w.nextNode()) {
+          const i = n.data.indexOf(needle);
+          if (i >= 0) return [n, end ? i + needle.length : i];
+        }
+      };
+      const [n1, o1] = find(a, false), [n2, o2] = find(b, true);
+      s.el.focus();
+      getSelection().setBaseAndExtent(n1, o1, n2, o2);
+      s.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }));
+      s.close();
+      return now.includes('%%') && !now.includes(a);
+    }, [text, startWord, endWord]), true, 'hidden %% comment stays on removal up to paragraph end: ' + text);
+  }),
+  t.runner.check('restoreRemoval three-way merges external and later edits, and falls back beside its neighbour on conflict', async () => {
+    const p = await lay('');
+    const res = await p.evaluate(async () => {
+      const { restoreRemoval } = await import('/ui/js/mind/choose.js');
+      const before = 'One.\n\nTwo.\n\nThree.\n\nFour.\n';
+      const after = 'One.\n\nFour.\n';
+      const rec = { before, after, removed: 'Two.\n\nThree.', anchorBefore: 'One.', anchorAfter: 'Four.', whole: true };
+      const withExternal = restoreRemoval(rec, 'One.\n\nFour.\n\nFive from disk.\n');
+      const withTyping = restoreRemoval(rec, 'One.\n\nFour with extra words.\n');
+      // Overlapping edit on the exact same boundary / emptied note -> fallback places piece beside neighbour, never nothing
+      const conflictRec = { before: 'Alpha.\n\nBeta.\n\nGamma.\n', after: 'Alpha.\n\nGamma.\n', removed: 'Beta.', anchorBefore: 'Alpha.', anchorAfter: 'Gamma.', whole: true };
+      const onConflict = restoreRemoval(conflictRec, 'Alpha.\n\nInserted right here.\n\nGamma.\n');
+      const crlfBom = restoreRemoval(
+        { before: '\uFEFFOne.\r\n\r\nTwo.\r\n\r\nThree.\r\n', after: '\uFEFFOne.\r\n\r\nThree.\r\n', removed: 'Two.', anchorBefore: 'One.', anchorAfter: 'Three.', whole: true },
+        '\uFEFFOne.\r\n\r\nThree.\r\n\r\nFour.\r\n',
+      );
+      return { withExternal, withTyping, onConflict, crlfBom };
+    });
+    equal(res.withExternal, 'One.\n\nTwo.\n\nThree.\n\nFour.\n\nFive from disk.\n', 'external line kept alongside restored paragraphs');
+    equal(res.withTyping, 'One.\n\nTwo.\n\nThree.\n\nFour with extra words.\n', 'later typed words kept alongside restored paragraphs');
+    ok(res.onConflict.includes('Beta.') && res.onConflict.includes('Inserted right here.') && res.onConflict.includes('Alpha.') && res.onConflict.includes('Gamma.'), 'conflict fallback keeps both pieces: ' + JSON.stringify(res.onConflict));
+    equal(res.crlfBom, '\uFEFFOne.\r\n\r\nTwo.\r\n\r\nThree.\r\n\r\nFour.\r\n', 'CRLF and UTF-8 BOM preserved');
   }),
   t.runner.check('two thousand choices at random: what goes is what was chosen, what is copied is the same, and undo is exact', async () => {
     const p = await lay(''), out = await p.evaluate(async ([seed, many]) => {

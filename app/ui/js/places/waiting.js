@@ -10,7 +10,7 @@ import { openMenu } from '../menu.js';
 import { count, toast } from '../pieces.js';
 import { behind, back, go, openTarget } from '../router.js';
 import { store } from '../store.js';
-import { currentTheme, slot } from '../themes.js';
+import { coming, currentTheme, slot } from '../themes.js';
 
 const FROM = { kindle: 'Kindle', kobo: 'Kobo', readwise: 'Readwise', koreader: 'KOReader', 'apple-books': 'Apple Books', 'moon-reader': 'Moon+ Reader', hypothesis: 'Hypothesis', calibre: 'Calibre' };
 const url = '/api/import/highlights/waiting';
@@ -108,7 +108,11 @@ export function mountWaiting(page, app) {
     ctx = { alone: books.length === 1, all: books, works: books, groups: [{ name: '', ids: books.map(b => b.id) }], selected: chosen, still: true, bare: true, matches: null,
       select(id) { ctx.selected = id; store.set('waitSel', inHand().key); list.scrollTop = 0; draw(); }, open: id => { const w = here(books.find(b => b.id === id)); if (w) app.go(openTarget(w.id)); else chooseFiles(); },
       room: () => ({ row: shelf.clientHeight, case: shelf.clientHeight }) };
-    if (!shelf._update) { if (currentTheme().outlines) slot('shelf', shelf, ctx, names); else names(shelf, ctx); }
+    if (!shelf._update) {
+      const wait = currentTheme().outlines && coming('shelf');
+      if (wait) { await wait.catch(() => {}); if (gone) return; }
+      if (currentTheme().outlines) slot('shelf', shelf, ctx, names); else names(shelf, ctx);
+    }
     draw();
   }
   load().catch(e => { if (!gone) { toast(e.message, 6000); go('#library', { replace: true }); } });
