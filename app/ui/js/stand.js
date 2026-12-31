@@ -15,6 +15,7 @@
    A page says in ctx: close, cells may be a little smaller, to be seen all at once; above, the room in units it needs over each for words of its own.
    Books are .st-book, .face when they face you; .st-title, .st-author and .st-spine hold their words. */
 import { coverOf } from './archive.js';
+import { on } from './bus.js';
 import { h, picture } from './dom.js';
 import { scale, textZoom } from './scale.js';
 import { runs } from './script.js';
@@ -412,11 +413,12 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     if (!p) return;
     if (p.mode === 'case' && same && !c.alone && sizeNow() === size) { const r = rowByBook.get(focusId); if (r && !r.done) fill(r); /* the chosen book is there at once, to be said */ mark(); bringIn(focusId, true, c.first); } else draw(); // alone: the book beside its details, which change
   };
-  let dead = false, measure = null, wait = 0, frame = 0;
+  let dead = false, measure = null, wait = 0, frame = 0, lastResize = 0, offRail = null;
   el._leave = () => {
     dead = true;
     clearTimeout(wait);
     cancelAnimationFrame(frame);
+    if (offRail) { offRail(); offRail = null; }
     if (watch) { watch.disconnect(); watch = null; }
     if (measure) { measure.disconnect(); measure = null; }
     rows = [];
@@ -437,11 +439,13 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     if (dead || !el.isConnected) return;
     if (width() > 0) draw(true); // not shown by now: it is drawn when there is room for it again
     requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('live')));
-    const redraw = () => { wait = 0; frame = 0; if (!dead && el.isConnected && width() > 0 && sizeNow() !== size) draw(!p, true); };
+    const redraw = () => { wait = 0; frame = 0; if (!dead && el.isConnected && width() > 0 && sizeNow() !== size) { lastResize = performance.now(); draw(!p, true); } };
+    const redrawSoon = () => { clearTimeout(wait); wait = 0; cancelAnimationFrame(frame); frame = requestAnimationFrame(redraw); };
+    offRail = on('rail:layout', () => { if (!dead && el.isConnected) redrawSoon(); });
     measure = new ResizeObserver(() => {
       if (dead || !el.isConnected) { measure?.disconnect(); measure = null; return; }
       clearTimeout(wait); cancelAnimationFrame(frame);
-      if (units() !== lastU) frame = requestAnimationFrame(redraw);
+      if (units() !== lastU || performance.now() - lastResize >= 90) frame = requestAnimationFrame(redraw);
       else wait = setTimeout(redraw, 90);
     });
     measure.observe(el);
