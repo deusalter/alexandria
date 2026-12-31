@@ -29,21 +29,44 @@ const FROM_RIGHT = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Scrip
 const joined = parts => parts.map(x => String(x == null || x === false ? '' : x).trim()).filter(Boolean).map(x => (FROM_RIGHT.test(x) ? `\u2068${x}\u2069` : x)).join(', ');
 const foldAll = s => fold(unbroken(s)); // to look through, not to cut: its places are not those of the text
 const workPageInfo = new WeakMap();
-const warmBookPageModel = () => loadBookPageModel(() => { if (searching() && !soon) look(false); });
+const warmBookPageModel = () => loadBookPageModel(() => {
+  things = null;
+  asked.clear();
+  if (searching() && !soon) look(false);
+});
+let thingsPageKey = '';
+function currentGlobalPageKey() {
+  const make = warmBookPageModel();
+  if (make?.globalKey) return make.globalKey();
+  const t = store.get('type', {});
+  return JSON.stringify([innerWidth, innerHeight, uiScale, t.size ?? 20, t.leading ?? 1.56, t.chars ?? 66, document.documentElement.dataset.theme]);
+}
+function invalidateIfPagesChanged() {
+  const key = currentGlobalPageKey();
+  if (thingsPageKey && thingsPageKey !== key) {
+    things = null;
+    asked.clear();
+    return true;
+  }
+  return false;
+}
 function pageInfoFor(w) {
   if (!w || typeof w !== 'object') return null;
   const make = warmBookPageModel();
   if (!make) return null;
+  const key = make.keyOf ? make.keyOf(w) : currentGlobalPageKey();
   let info = workPageInfo.get(w);
-  if (!info) {
+  if (!info || info.key !== key) {
     const pm = make(w);
-    const titleCounts = new Map();
-    const list = w.toc?.length ? w.toc : A.texts.filter(t => t.workId === w.id);
-    for (const c of list) {
-      const k = fold(c.title || c.label || '');
-      if (k) titleCounts.set(k, (titleCounts.get(k) || 0) + 1);
+    const titleCounts = info?.titleCounts || new Map();
+    if (!info) {
+      const list = w.toc?.length ? w.toc : A.texts.filter(t => t.workId === w.id);
+      for (const c of list) {
+        const k = fold(c.title || c.label || '');
+        if (k) titleCounts.set(k, (titleCounts.get(k) || 0) + 1);
+      }
     }
-    info = { pm, titleCounts };
+    info = { pm, titleCounts, key };
     workPageInfo.set(w, info);
   }
   return info;
@@ -95,6 +118,7 @@ function theTen() {
   return ten;
 }
 function gather() {
+  thingsPageKey = currentGlobalPageKey();
   const out = [], add = x => out.push({ under: '', text: [], ...x });
   for (const m of A.manuscripts) {
     add({ group: 'books', name: m.title, under: 'Yours', hash: openTarget(m.id), you: true, text: msParas(m.premise), quiet: true, piece: m });
@@ -212,8 +236,18 @@ const inPlace = (x, loose) => {
   return own.length > 0 && own.length < some.length && holds(x.folded + ' \n ' + x.within, loose);
 };
 
-/** Whether words are the date of a day of yours, or its month and year: 2 June 2024, June 2, 2024-06-02. A year or a month by itself is a word like any other. */
-const onDay = (x, terms, typed) => !!x.day && /\d/.test(typed) && (onlyDate(typed, x.date) || (terms.length > 1 || /\d\D+\d/.test(terms[0].s)) && holds(x.day, terms.map(t => ({ ...t, whole: /^\d+$/.test(t.s) }))));
+/** Whether words are the date of a day of yours, or its month and year: 2 June 2024, June 2, June 2nd, 2nd of June, 2024-06-02. A year or a month by itself is a word like any other. */
+const onDay = (x, terms, typed) => {
+  if (!x.day || !/\d/.test(typed)) return false;
+  if (onlyDate(typed, x.date)) return true;
+  const dayTerms = terms
+    .filter(t => t.s !== 'of' && t.s !== 'the')
+    .map(t => {
+      const ord = /^0?([1-9]|[12]\d|3[01])(?:st|nd|rd|th)$/.exec(t.s);
+      return ord ? { ...t, s: ord[1], whole: true } : { ...t, whole: /^\d+$/.test(t.s) };
+    });
+  return (dayTerms.length > 1 || (dayTerms.length === 1 && /\d\D+\d/.test(dayTerms[0].s))) && holds(x.day, dayTerms);
+};
 
 /* Chapters, notes, and the words in books, are too many for the page to hold: the server finds them, the best passage of
    each chapter. They come a moment after the rest, and the last forty are kept while the archive stays as it is. */
@@ -301,7 +335,7 @@ function prefixNotes(words) {
   if (!prefix || !titles) return [];
   return titles.notes.filter(n => n.folded.startsWith(prefix)).map(({ name, path }) => ({
     group: 'notes', name, under: path.slice(0, Math.max(0, path.lastIndexOf('/'))),
-    hash: toNote(path), note: isNote(path) ? path : null, you: true, text: [], rank: 1,
+    hash: toNote(path), note: isNote(path) ? path : null, besidePath: isNote(path) || /\.(?:canvas|base)$/i.test(path) ? path : null, you: true, text: [], rank: 1,
   }));
 }
 
@@ -318,7 +352,7 @@ async function notes(words, signal, offset = 0, files = false) {
   const all = some.map(n => {
     const how = n.match && (n.match.how ?? saysIt([foldAll(n.match.text)], terms).how), title = foldAll(n.title || stem(n.path));
     const name = n.title || stem(n.path), mine = isNote(n.path), page = mine || /\.(?:canvas|base)$/i.test(n.path), called = !n.match || (!n.near && holds(title, loose)), said = asRead(n.match ? n.match.text : n.opening || '');
-    return { group: 'notes', offset, name, under: n.folder, hash: toNote(n.path), note: mine ? n.path : null, you: true, text: mine ? paras(said) : [], line: called || !mine ? '' : said, near: n.near, less: n.near, rank: !page ? 3 : n.near ? 4 : called ? (holds(title, loose) ? nameRank(title, loose) : 1.9) : 2 + how / 8, longer: !called && !!n.match.longer }; // as your days are ranked beside them
+    return { group: 'notes', offset, name, under: n.folder, hash: toNote(n.path), note: mine ? n.path : null, besidePath: page ? n.path : null, you: true, text: mine ? paras(said) : [], line: called || !mine ? '' : said, near: n.near, less: n.near, rank: !page ? 3 : n.near ? 4 : called ? (holds(title, loose) ? nameRank(title, loose) : 1.9) : 2 + how / 8, longer: !called && !!n.match.longer }; // as your days are ranked beside them
   });
   all.folders = folders.map(folderRow);
   all.fileCount = fileCount;
@@ -542,14 +576,8 @@ function find(typed) {
   hits.notes = written;
   const said = ([id, all]) => id !== 'words' && all.some(x => !x.near); // it is called so, or has all your words
   if (got.guess && Object.entries(hits).some(said)) { hits.words = inBooks.filter(x => !x.near); total -= inBooks.length - hits.words.length; } // one of your words stands in no book, and something of yours has them all
-  const markedBlocks = new Set(hits.marked.map(x => x.block).filter(Boolean));
-  if (markedBlocks.size) {
-    const before = hits.words.length;
-    hits.words = hits.words.filter(x => !markedBlocks.has(x.block));
-    total = Math.max(hits.words.length, total - (before - hits.words.length));
-  }
   const tells = [...telling(terms), terms.at(-1)], exact = Object.values(hits).some(all => all.some(x => x.line && !x.longer && (x.group === 'words' || x.group === 'earlier' ? holdsWhole(foldAll(x.line), tells) : !x.less))); // your words stand somewhere to the letter
-  return { terms, nearTerms: words ? words.flatMap(w => w.forms) : terms, hits, exact, why, instead, count: id => (id === 'words' ? total.toLocaleString() : hits[id].count || hits[id].length.toLocaleString()) };
+  return { terms, nearTerms: words ? words.flatMap(w => w.forms) : terms, hits, exact, why, instead, count: id => (id === 'words' ? total.toLocaleString() : hits[id].count || hits[id].length.toLocaleString()), wordsTotal: total };
 }
 let reading = Boolean(A?.meta?.indexing?.active), readingTimer = 0, readingCtrl = null, lastReadingDone = -1;
 function stopReadingPoll() {
@@ -627,15 +655,16 @@ function toNamed() {
   const note = called();
   if (!note && (reading || (/["“”]/.test(typed) && rows[0]?.group !== 'New note'))) return false;
   const name = newName();
-  if (name) open(note || { run: () => makeNote(name) });
+  if (name) open(note || { makeNew: name });
   return !!name;
 }
 /** A note of the name you typed, made and opened. One that is there already is opened. */
-async function makeNote(name) {
+async function makeNote(name, showBeside = null, project = null) {
   let path = name + '.md';
-  try { path = (await api('POST', '/api/notes/file', { title: name, content: '' })).note.path; nowMade(path); }
+  try { path = (await api('POST', '/api/notes/file', { title: name, content: '', ...(project && { project }) })).note.path; nowMade(path); }
   catch (e) { if (e.status !== 409) return toast('The note was not made. ' + e.message); }
-  forget(); emit('notes:changed'); go(toNote(path));
+  forget(); emit('notes:changed');
+  if (showBeside) showBeside(path); else go(toNote(path));
 }
 /** Before anything is typed: where you have been, what you were in, and what you can do. */
 let recent = []; // your notes among it, as they were last asked for
@@ -899,7 +928,7 @@ function prioritize(found, some) {
   for (const [id] of some) {
     if (id === 'words') continue;
     const all = found.hits[id], ranks = new Map(all.map(x => [x, score(x)]));
-    all.sort((a, b) => (notesFirst && id === 'notes' ? !!b.note - !!a.note : 0) || ranks.get(a) - ranks.get(b));
+    all.sort((a, b) => (notesFirst && id === 'notes' ? !!(b.note || b.besidePath) - !!(a.note || a.besidePath) : 0) || ranks.get(a) - ranks.get(b));
     best.set(id, ranks.get(all[0]));
   }
   some.sort(([a], [b]) => (notesFirst ? (b === 'notes') - (a === 'notes') : 0) || (best.get(a) ?? 2) - (best.get(b) ?? 2));
@@ -992,14 +1021,21 @@ function look(afresh = true) {
   if (found.exact || asked.get(typed) !== null || terms.at(-1)?.s !== exactOf) exact = found.exact; exactOf = terms.at(-1)?.s; // while the books are asked again for the same last word it is as it was
   if (only !== 'all' && !found.hits[only].length && asked.get(typed) !== null) only = 'all';
   syncChips(found.instead);
-  groups = some.map(([id, name]) => ({ id, name, count: found.count(id) }));
+  const marks = new Set(found.hits.marked.map(x => x.block).filter(Boolean)); // all marked blocks stay out of In books in the combined view
+  const unmarkedWords = marks.size ? found.hits.words.filter(x => !marks.has(x.block)) : found.hits.words;
+  const dedupedWordsCount = marks.size ? Math.max(unmarkedWords.length, found.wordsTotal - (found.hits.words.length - unmarkedWords.length)) : found.wordsTotal;
+  groups = some.map(([id, name]) => ({
+    id,
+    name,
+    count: id === 'words' && only === 'all' && dedupedWordsCount > 0 ? dedupedWordsCount.toLocaleString() : found.count(id),
+  }));
   const passages = new Map();
   for (const p of found.hits.words) if (p.chapter && !p.less && !passages.has(p.work)) passages.set(p.work, p);
   for (const m of found.hits.marked) if (m.work && m.chapter && !m.less && !passages.has(m.work)) passages.set(m.work, m);
   for (const x of found.hits.books) if (x.work) x.passage = sampleOf(x.work, passages.get(x.work));
   rows = !terms.length ? lately(!!directory) : only !== 'all' ? found.hits[only] : some.flatMap(([id, , few], group) => {
     const limit = notesFirst && id === 'notes' ? 10 : Math.min(few, some.length === 1 ? 10 : 4);
-    const all = found.hits[id];
+    const all = id === 'words' ? unmarkedWords : found.hits[id];
     const keep = x => heldRows?.has(idOf(x));
     const before = locked && id !== was?.group && all.some(keep);
     const first = all.filter(x => keep(x) || (!before && (!exact || !x.longer) && (group >= lastTitle || !x.line)))
@@ -1013,7 +1049,7 @@ function look(afresh = true) {
   const none = terms.length && !rows.length && asked.get(typed) !== null && (!reading || found.why);
   // A name a file can have: no second .md, and no longer than a disk allows in any script.
   const name = none && terms.length && !found.why ? newName() : '';
-  if (name) rows = [{ group: 'New note', name, under: '', run: () => makeNote(name) }]; // Enter makes it
+  if (name) rows = [{ group: 'New note', name, under: '', makeNew: name }]; // Enter makes it
   host.classList.toggle('fi-start', !terms.length && !directory);
   list.parentNode.classList.toggle('alone', !!directory);
   list.classList.toggle('fi-short', !!terms.length && only === 'all' && !none);
@@ -1137,20 +1173,28 @@ function more(upTo = shown + 60, loadMore = true) {
   cutLines([...list.querySelectorAll('.fi-line')].filter(el => el.closest('.fi-hit').dataset.i >= first));
   if (loadMore && rows.length && shown > rows.length - 40 && rows.at(-1).group === 'words' && only === 'words') further();
 }
+const deferringEnter = () =>
+  asked.get(typed) === null &&
+  stood?.words !== typed &&
+  terms.length > 0 &&
+  !chosen &&
+  !aside &&
+  !selection?.moved &&
+  (!rows.length || rows[0].longer || rows[0].group === 'words' || (notesFirst && rows[0].group !== 'notes'));
+
 function mark(into = true, moved = false) {
-  const id = rows[chosen] && idOf(rows[chosen]);
+  const waiting = !moved && deferringEnter();
+  const id = !waiting && rows[chosen] && idOf(rows[chosen]);
   if (!id) selection = null;
   else if (selection?.id !== id || selection.typed !== typed || selection.only !== only) selection = { id, typed, only, at: performance.now(), moved };
   else if (moved) selection.moved = true;
   if (chosen >= shown) more(chosen + 30, true);
   else if (chosen >= Math.max(0, rows.length - 40) && rows.length && rows.at(-1).group === 'words' && only === 'words') further();
-  const was = list.querySelector('[aria-selected=true]'), now = list.querySelector(`[data-i="${chosen}"]`);
+  const was = list.querySelector('[aria-selected=true]'), now = waiting ? null : list.querySelector(`[data-i="${chosen}"]`);
   if (was && was !== now) was.setAttribute('aria-selected', 'false');
   if (now) { if (now !== was) { now.setAttribute('aria-selected', 'true'); field.setAttribute('aria-activedescendant', now.id); } if (into) (chosen ? now : list.firstChild).scrollIntoView({ block: 'nearest' }); } else field.removeAttribute('aria-activedescendant');
-  // A partial word can still give way to a whole one. Show its line at
-  // once and open the preview once confirmed, or when chosen explicitly.
-  const provisional = rows[chosen]?.longer && asked.get(typed) === null && !selection?.moved;
-  underline(now); aside = null; show(directory || provisional ? null : rows[chosen]);
+  // While Enter would still wait for notes or an exact word, leave no row lit and no preview open.
+  underline(now); aside = null; show(directory || waiting ? null : rows[chosen]);
 }
 let underlineRaf = 0;
 /** The chosen row has a line under it in the hand of the theme, thick under what was found. */
@@ -1371,7 +1415,7 @@ function showIt(x, failed) {
   };
   const shortOpen = (w) => openLabel(w).split(',')[0];
   const said = !x.asked && !x.quoted && (x.by || x.agent), named = (name) => h('h2', { class: 'fi-title' + (String(name).length > 26 ? ' long' : '') + (x.asked ? ' mk-you' : said ? ' voice' : ''), 'data-agent': said || null, ...capitals(name) }, ...kept(name)); // a question is yours, whoever answered it
-  const openBeside = notesFirst && x.note && state.route?.surface === 'studio' && !!state.place?.desk?.showNote;
+  const openBeside = notesFirst && (x.note || x.besidePath) && state.route?.surface === 'studio' && !!state.place?.desk?.showNote;
   const header = () => h('header', null,
     h('div', null, h('p', { class: 'fi-over' }, x.chapter ? joined([book.author, book.short || book.title]) : x.under), named(x.chapter ? x.chapter.title : x.name || (book && (book.short || book.title)) || '')),
     h('div', { class: 'fi-go' }, h('button', { type: 'button', class: 'primary', onclick: () => open(x) }, openBeside ? 'Beside' : (book && x.group === 'books') || x.piece ? shortOpen(x.piece || book) : !terms.length ? (book ? 'Read' : x.you ? 'Write' : 'Open') : 'Open'), x.shelf ? h('button', { type: 'button', class: 'word', onclick: () => open({ hash: x.shelf }) }, 'On the shelf') : null));
@@ -1419,11 +1463,15 @@ function toWords(x) {
 function open(x) {
   if (!x) return;
   if (x.expand) return x.expand();
-  const inStudioBeside = notesFirst && x.note && state.route?.surface === 'studio' && state.place?.desk?.showNote;
+  const inStudioBeside = notesFirst && state.route?.surface === 'studio' && state.place?.desk?.showNote;
+  const besidePath = x.note || x.besidePath;
+  const projectId = inStudioBeside ? state.route?.arg?.split('/')[0] || null : null;
   const was = from, at = location.hash;
   const lost = () => { const a = document.activeElement; return !a || a === document.body || a.id === 'main'; };
   searchFor(false, true);
-  if (inStudioBeside) { inStudioBeside(x.note); return; }
+  if (inStudioBeside && x.makeNew) { makeNote(x.makeNew, inStudioBeside, projectId); return; }
+  if (inStudioBeside && besidePath) { inStudioBeside(besidePath); return; }
+  if (x.makeNew) { makeNote(x.makeNew); return; }
   if (x.run && (!x.hash || x.group === 'agents')) { x.run(); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); } // done where you are, or jumps to an agent answer and opens it
   else if (typeof x.trailIndex === 'number') goToTrail(x.trailIndex);
   else if (x.back) history.go(-x.back);
@@ -1498,7 +1546,8 @@ export function searchFor(show = host.hidden, keepFocus = false, words = null, f
     h('div', { class: 'fi-body' }, list, see),
   );
   host.append(sheet);
-  const got = asked.get(typed); asked.clear(); if (got) stood = { words: typed, got }; // since you closed it, something may have been written or taken out
+  const pagesChanged = invalidateIfPagesChanged();
+  const got = pagesChanged ? null : asked.get(typed); asked.clear(); stood = got ? { words: typed, got } : null; // since you closed it, something may have been written or taken out
   study(); look(); if (reading) scheduleReadingPoll(450); field.focus(); field.select();
   lastNotes().then(got => {
     const changed = recent.length || got.length;
@@ -1553,9 +1602,9 @@ host.addEventListener('keydown', e => {
     const box = place.parentNode, at = [...box.children].indexOf(place) + by; if (at >= box.children.length - 1) box.more();
     const to = box.children[Math.max(0, Math.min(box.children.length - 1, at))]; place.tabIndex = -1; to.tabIndex = 0; to.focus();
   }
-  else if (by) { chosen = Math.max(0, Math.min(rows.length - 1, chosen + by)); mark(true, true); staying(); }
+  else if (by) { const unlit = deferringEnter(); chosen = unlit && by > 0 ? 0 : Math.max(0, Math.min(rows.length - 1, chosen + by)); mark(true, true); staying(); }
   else if (e.key === 'Enter' && e.shiftKey && inField) { if (!toNamed()) return; }
-  else if (e.key === 'Enter' && inField) { if (asked.get(typed) === null && (!rows.length || !chosen && !aside && !selection?.moved && terms.length)) wanted = true; else open(aside || rows[chosen]); } // nothing opens before all has come, unless you chose it
+  else if (e.key === 'Enter' && inField) { if (deferringEnter()) wanted = true; else open(aside || rows[chosen]); } // nothing opens before all has come unless a row is lit
   else if (e.key === 'Enter' && e.target.closest('.whole-book')) open(aside || rows[chosen]);
   else if (e.key === 'Tab') { // it goes round inside
     const all = [...host.querySelectorAll('input, button:not([hidden]):not([tabindex="-1"]), .whole-book')], i = all.indexOf(document.activeElement) + (e.shiftKey ? -1 : 1);

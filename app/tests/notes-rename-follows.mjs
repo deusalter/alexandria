@@ -146,6 +146,56 @@ try {
   await moveNoteOrFolder(dir, 'Study/NoH1.md', 'Study/RenamedNoH1.md');
   assert.equal(await read('memory/notes/Study/NoH1Ref.md'), 'See [[RenamedNoH1#NoH1]].\n', 'heading subpath must stay untouched when leading H1 was not renamed');
   console.log('PASS links to renamed leading heading follow new name and one undo restores heading, links, and name together');
+
+  // The renamed file never appears on disk with the old heading before the rename settles.
+  const ternsBefore = '# Terns $& all\r\n\r\nSeen on the walk\r\n\r\nsix of them\r\n';
+  const wadersAfter = '# Waders\r\n\r\nSeen on the walk\r\n\r\nsix of them\r\n';
+  await put('memory/notes/Study/Terns $& all.md', ternsBefore);
+  let sawStale = null;
+  let polling = true;
+  const watchDest = (async () => {
+    const target = path.join(dir, 'memory/notes/Study/Waders.md');
+    while (polling) {
+      try {
+        const text = await fs.readFile(target, 'utf8');
+        if (!text.startsWith('# Waders\r\n')) { sawStale = text; break; }
+      } catch {}
+      await new Promise((r) => setTimeout(r, 1));
+    }
+  })();
+  const ternsRen = await moveNoteOrFolder(dir, 'Study/Terns $& all.md', 'Study/Waders.md');
+  polling = false;
+  await watchDest;
+  assert.equal(sawStale, null, 'Waders.md appeared on disk with stale heading: ' + JSON.stringify(sawStale));
+  assert.equal(await read('memory/notes/Study/Waders.md'), wadersAfter);
+  console.log('PASS renamed note appears on disk with updated heading already in place');
+
+  // If the app stopped after staging the updated heading in `from` and before renaming, finishMove restores `from`
+  // unless an external edit changed it in the meantime.
+  await put('memory/notes/Study/Staged.md', '# Renamed\n\nBody.\n');
+  const stagedRev = contentRevision('# Renamed\n\nBody.\n');
+  await beginMove(dir, {
+    from: 'Study/Staged.md',
+    to: 'Study/Renamed.md',
+    isDir: false,
+    writes: [],
+    selfRevert: { path: 'Study/Staged.md', afterRev: stagedRev, beforeText: '# Staged\n\nBody.\n' },
+  });
+  await finishMove(dir);
+  assert.equal(await read('memory/notes/Study/Staged.md'), '# Staged\n\nBody.\n', 'finishMove should revert staged heading when rename never happened');
+
+  await put('memory/notes/Study/Staged.md', '# External Edit\n\nBody.\n');
+  await beginMove(dir, {
+    from: 'Study/Staged.md',
+    to: 'Study/Renamed.md',
+    isDir: false,
+    writes: [],
+    selfRevert: { path: 'Study/Staged.md', afterRev: stagedRev, beforeText: '# Staged\n\nBody.\n' },
+  });
+  await finishMove(dir);
+  assert.equal(await read('memory/notes/Study/Staged.md'), '# External Edit\n\nBody.\n', 'finishMove must not overwrite external edits');
+  console.log('PASS finishMove restores staged heading on aborted rename without overwriting external edits');
+  void ternsRen;
 } catch (e) {
   failed++;
   console.log('FAIL ' + (e.stack || e));
