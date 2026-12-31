@@ -81,7 +81,7 @@ try {
 
   const openScriptBefore = await getScriptMs();
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&fresh=1#library`, { waitUntil: 'load' });
-  await page.waitForFunction(() => Boolean(document.querySelector('.page.library .lib-title')?.textContent?.trim()), null, {
+  await page.waitForFunction(() => document.querySelectorAll('.page.library .shelf [role=option]').length > 0, null, {
     timeout: 15000,
   });
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));

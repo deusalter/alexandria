@@ -956,7 +956,7 @@ try {
 
   await runner.check('where there is no margin it is about the thing in hand, also with a single agent', async () => {
     here = ['claude'];
-    await at('library');
+    await at('library/' + book.work);
     next = { text: 'It is about charts.' };
     await page.waitForFunction(title => document.querySelector('.lib-title')?.textContent === title, book.title);
     await page.keyboard.press('@');
@@ -970,7 +970,7 @@ try {
 
   await runner.check('opened out in the Library and put back, it leaves nothing behind; a third answer that fails says so', async () => {
     here = ['claude', 'codex', 'antigravity'];
-    await at('library');
+    await at('library/' + book.work);
     await page.waitForSelector('.lib-title');
     next = { text: 'It is about charts.' };
     await page.keyboard.press('@');

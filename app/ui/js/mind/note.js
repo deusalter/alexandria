@@ -18,6 +18,7 @@ import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, mar
 import { comeBack, keeps, leaves, patience, renamed, sayIn } from './keeping.js';
 import { backlinkList, margin, sameName } from './margin.js';
 import { mergeText } from './merge.js';
+import { attachPictureDrop } from './drop-picture.js';
 import { attachLinkHover } from './link-hover.js';
 import { attachNoteFind } from './find-in-note.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
@@ -54,7 +55,7 @@ export async function note(P, at) {
   const arrived = () => (clearTimeout(slow), name?.remove());
   try {
     if (P.path) [{ note: n }, mine] = await comeBack(P.path, () => ask('/api/notes/file', { path: P.path }), () => P.page.isConnected);
-    else n = BLANK;
+    else n = { ...BLANK, outgoingLinks: [], embeds: [], backlinks: [] };
   } catch (e) {
     arrived();
     if (!P.page.isConnected) return;
@@ -229,12 +230,13 @@ export async function note(P, at) {
     text: mine ? mine.text : n.content,
     ctx,
     prompt: 'Write',
-    onChange: () => {
+    onChange: (_text, opts) => {
       keepaliveSent = null;
       names.sync();
       if (untitled && !title.value.trim()) fit();
       clearTimeout(timer);
-      timer = setTimeout(save, patience(pace));
+      if (opts?.immediate) void save();
+      else timer = setTimeout(save, patience(pace));
     },
     onRemove: rec => {
       let used = false;
@@ -887,7 +889,7 @@ export async function note(P, at) {
   const hints = () => ({ template: begun?.template, cast: P.cast });
   async function relocate(folder, automatic = false) {
     if (!P.path) { await lies(null, folder); return; }
-    const from = P.path, to = folder + '/' + from.split('/').at(-1);
+    const from = P.path, to = folder ? folder + '/' + from.split('/').at(-1) : from.split('/').at(-1);
     try {
       markMovingAway(from);
       const done = await api('POST', '/api/notes/move', { from, to, clientKey: draftKey, ...(automatic ? {} : { filing: hints() }) });
@@ -899,7 +901,7 @@ export async function note(P, at) {
   const locationWord = folderWord(() => P.folder, () => P.path, folder => {
     chosen = true;
     inTurn(async () => { await write(); await relocate(folder); });
-  }, { beside: P.beside });
+  }, { beside: P.beside, fresh: !P.path });
   const rule = P.beside ? null : noteRule(P, () => rev);
   const worked = h('button', { type: 'button', class: 'ns-work', hidden: true, onmousedown: e => e.preventDefault(), onclick: () => P.work?.begin(), ...keyed('Alt K', 'Ask for work') }, 'Work');
   const inlineBacklinks = h('section', { class: 'ns-backlinks', 'aria-label': 'Linked from', hidden: true });
@@ -909,6 +911,13 @@ export async function note(P, at) {
     if (P.beside) return;
     backCount.setAttribute('aria-pressed', String(isNarrowBack() ? !inlineBacklinks.hidden : marginIncomingOnly));
   };
+  let pendingInlineBacklinks = null;
+  function fillInlineBacklinks() {
+    if (!pendingInlineBacklinks) return;
+    const { backlinks, days } = pendingInlineBacklinks;
+    pendingInlineBacklinks = null;
+    inlineBacklinks.replaceChildren(...backlinkList(backlinks, days, P.beside ? path => lead(path) : null));
+  }
   const backCount = h('button', {
     type: 'button',
     class: 'ns-back-count',
@@ -921,6 +930,7 @@ export async function note(P, at) {
           syncBackPressed();
         }
         if (!inlineBacklinks.hidden) {
+          fillInlineBacklinks();
           inlineBacklinks.scrollIntoView({ block: 'nearest' });
           inlineBacklinks.querySelector('a')?.focus({ preventScroll: true });
         }
@@ -934,9 +944,17 @@ export async function note(P, at) {
     backCount.hidden = !count;
     backCount.textContent = count === 1 ? '1 backlink' : `${count} backlinks`;
     if (count) {
-      inlineBacklinks.replaceChildren(...backlinkList(backlinks, days, P.beside ? path => lead(path) : null));
-      if (P.beside) inlineBacklinks.hidden = false;
+      pendingInlineBacklinks = { backlinks, days };
+      if (P.beside) {
+        inlineBacklinks.hidden = false;
+        fillInlineBacklinks();
+      } else if (!inlineBacklinks.hidden) {
+        fillInlineBacklinks();
+      } else {
+        inlineBacklinks.replaceChildren();
+      }
     } else {
+      pendingInlineBacklinks = null;
       inlineBacklinks.replaceChildren();
       inlineBacklinks.hidden = true;
     }
@@ -1052,6 +1070,64 @@ export async function note(P, at) {
       return true;
     };
   }
+  P.acceptPicture = saved => {
+    if (!P.page.isConnected || !saved?.length) return false;
+    n.embeds = [
+      ...(n.embeds || []),
+      ...saved.map(x => ({ raw: '![[' + x.target + ']]', target: x.target, resolvedPath: x.path })),
+    ];
+    body.insert(saved.map(x => `![[${x.target}]]`).join('\n\n'), { quiet: true });
+    forget(P.folder);
+    save();
+    P.redrawColumn?.(true);
+    return true;
+  };
+  P.stop.push(attachPictureDrop(scroll, {
+    folder: () => P.folder,
+    currentPath: () => P.path,
+    mark: () => body.mark(),
+    onInserted(saved, opts) {
+      n.embeds = [
+        ...(n.embeds || []),
+        ...saved.map(x => ({ raw: '![[' + x.target + ']]', target: x.target, resolvedPath: x.path })),
+      ];
+      body.insert(saved.map(x => `![[${x.target}]]`).join('\n\n'), opts);
+      forget(P.folder);
+      save();
+      P.redrawColumn?.(true);
+    },
+    async onLeftInserted(saved) {
+      try {
+        if (kept) await kept.catch(() => {});
+        const targetPath = P.path;
+        if (!targetPath) {
+          toast('The picture was saved, but the note was left before it was created.', 8000);
+          return;
+        }
+        // If you came back to the same note before the upload finished, hand it to the live editor
+        // instead of writing to disk behind its back (which would trigger a 409 "(yours)" copy).
+        const curOpen = nowOpen();
+        if (curOpen && curOpen !== P && curOpen.path === targetPath && curOpen.acceptPicture?.(saved)) {
+          return;
+        }
+        const { note: latest } = await ask('/api/notes/file', { path: targetPath });
+        const cur = latest?.content ?? '';
+        const eol = cur.includes('\r\n') ? '\r\n' : '\n';
+        const snippet = saved.map(x => `![[${x.target}]]`).join(eol + eol);
+        const lead = !cur ? '' : cur.endsWith(eol + eol) ? '' : cur.endsWith(eol) ? eol : eol + eol;
+        await api('PUT', '/api/notes/file', {
+          path: targetPath,
+          content: cur + lead + snippet,
+          expectedMtimeMs: latest.mtimeMs,
+          ...(latest.rev ? { expectedRev: latest.rev } : {}),
+        });
+        forget(parent(targetPath));
+        emit('notes:changed', { words: false });
+      } catch {
+        toast('The picture was saved, but could not be added to the note you left.', 8000);
+      }
+    },
+  }));
   P.words = body;
   if (!P.beside) {
     const local = nearbyNote({ api, store, toast }, P.page, () => !closed && P.path && { ref: 'note:' + P.path, text: body.text().replace(/\r\n?/g, '\n') }, ({ paragraph }) => {
@@ -1404,8 +1480,12 @@ function file(P, n) {
     P.follow = async () => {
       await first;
       if (!pre.isConnected) return;
-      const now = await read().catch(() => null);
-      if (now === null || now === was) return;
+      const now = await read().catch(() => undefined);
+      if (now === undefined || now === was) return;
+      if (now === null) {
+        leaf.replaceWith(only(true));
+        return;
+      }
       code.textContent = was = now;
     };
   } else P.leaf.append(only());
