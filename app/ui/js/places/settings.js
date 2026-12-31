@@ -376,18 +376,18 @@ function look(host) {
     const children = [];
     if (data.verse) {
       const hasStanzas = paras.some(s => s.includes('\n'));
-      paras.forEach((stanza, idx) => {
-        if (idx > 0 && hasStanzas) children.push(h('span', { class: 'look-stanza-gap', 'aria-hidden': 'true' }));
-        for (const rawLine of stanza.split('\n')) {
-          const lineText = rawLine.trim();
-          if (!lineText) continue;
-          const useMark = !marked && data.mark && lineText.includes(data.mark);
-          if (useMark) marked = true;
-          children.push(h('span', { dir: 'auto' }, ...(useMark ? renderWithMark(lineText, data.mark) : [lineText])));
-        }
-      });
+      let open = false; // a stanza has begun, and nothing parts it yet from what comes
+      for (const rawLine of paras.join(hasStanzas ? '\n\n' : '\n').split('\n')) {
+        const lineText = rawLine.trim();
+        if (!lineText) { if (open) children.push(h('span', { class: 'look-stanza-gap', 'aria-hidden': 'true' })); open = false; continue; }
+        const useMark = !marked && data.mark && lineText.includes(data.mark);
+        if (useMark) marked = true;
+        children.push(h('span', { dir: 'auto' }, ...(useMark ? renderWithMark(lineText, data.mark) : [lineText])));
+        open = true;
+      }
+      if (!open) children.pop();
     } else {
-      for (const p of paras) {
+      for (const p of paras.flatMap(p => p.split('\n'))) {
         const text = p.trim();
         if (!text) continue;
         const useMark = !marked && data.mark && text.includes(data.mark);
