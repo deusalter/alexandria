@@ -630,12 +630,28 @@ try {
       'ok, could you please put the sidebar back?',
       'hey, can we undo that?',
       'and will you revert that?',
+      'could we undo that?',
+      'can you just undo that?',
+      'can you go ahead and undo that?',
+      'sorry, can you undo that?',
+      'Claude, can you undo that?',
+      'now can you undo it?',
+      'so can you undo that?',
+      'actually can you undo that?',
+      'can i undo that?',
+      'Claude, could you please just revert that?',
+      'sorry, would you take that back?',
+      'actually, undo that',
     ];
     const reviewAndQuestions = [
       'Why did he gamble and lose everything?',
       'Did they sail away and lose the rest?',
       'Did the ship turn and drop all its sails?',
       'Why does she get up and switch off the light?',
+      'Why does he want to undo the past?',
+      'Can the curse be undone?',
+      'Is the light meant to dim there?',
+      'Would he fade the rest of them out if he could?',
       'did she undo it?',
     ];
 
@@ -666,7 +682,8 @@ try {
       'centre on faulkner', 'undo what you did', 'revert the font', 'dim it', 'txt biger', 'two pages side by side',
       'can you undo that?', 'could you undo that?', 'can you undo that for me?', 'undo that?',
       'could you revert the font?', 'can you undo the dark mode?', 'can you undo that please?',
-      'can you dim it?', 'can you take that back?',
+      'can you dim it?', 'can you take that back?', 'could we undo that?', 'can you just undo that?',
+      'can you go ahead and undo that?', 'sorry, can you undo that?', 'Claude, can you undo that?', 'can i undo that?',
     ]) {
       const idx = seen.length;
       await post('/api/conversations', {

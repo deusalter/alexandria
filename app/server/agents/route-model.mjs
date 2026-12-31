@@ -146,17 +146,19 @@ const POLITE_CLAUSE = String.raw`(?:[,;]\s*(?:and\s+)?|\band\s+)(?:(?:can|could|
 const REQ_LEAD = String.raw`(?:${START_LEAD}|${POLITE_CLAUSE})`;
 const POLITE_LEAD = String.raw`(?:^|(?:[,;]\s*(?:and\s+)?|\band\s+))(?:(?:can|could|would|will)\s+(?:you|we|i)|(?:i(?:'d|\s+would)\s+like|i\s+want|let(?:'s|\s+us)|please))\b`;
 
-// Messages beginning with undo/revert/take ... back/put ... back (optionally after please/ok/and/hey
-// and can/could/would/will you [please] or can we [please]) always carry rearrange actions, question mark or not,
-// unless they end in a third-party tag question ("Undo the treaty, could they?").
-const UNDO_LEAD = String.raw`^\s*(?:(?:please|ok(?:ay)?|and|hey)\s*[,:;—–-]?\s*)*(?:(?:(?:can|could|would|will)\s+you(?:\s+please)?|can\s+we(?:\s+please)?)\s+)?`;
+// Messages beginning with undo/revert/take ... back/put ... back (optionally after conversational leads
+// or a name), or any polite modal ("can/could/would/will you/we/i" followed within a few words by undo/revert/
+// take ... back/put ... back), always carry rearrange actions, question mark or not, unless they end in a
+// third-party tag question ("Undo the treaty, could they?").
+const UNDO_LEAD = String.raw`^\s*(?:(?:please|ok(?:ay)?|and|hey|just|now|so|sorry|actually|[a-z]{2,18},)\s*[,:;—–-]?\s*)*(?:(?:can|could|would|will)\s+(?:you|we|i)(?:\s+[^\s.?!;:]+){0,5}\s+)?`;
 const UNDO_ACTION = String.raw`(?:undo|revert|(?:take|put)\s+(?:back\b|(?:it|that|this|those|these|the\s+(?:[a-z]+\s+){0,2}[a-z]+)\s+back\b))`;
 const UNDO_REQUEST_RE = new RegExp(`${UNDO_LEAD}${UNDO_ACTION}`, 'i');
+const POLITE_UNDO_RE = new RegExp(String.raw`\b(?:can|could|would|will)\s+(?:you|we|i)\b(?:\s+[^\s.?!;:]+){0,5}\s+${UNDO_ACTION}`, 'i');
 const THIRD_PARTY_TAG_Q_RE = /,\s*(?:could|would|can|will|did|do|does|should)\s+(?:he|she|they|it)\s*[?？؟]+$/i;
 
 function isUndoRequest(q) {
   const norm = normalizeUiSlips(q);
-  return UNDO_REQUEST_RE.test(norm) && !THIRD_PARTY_TAG_Q_RE.test(norm);
+  return (UNDO_REQUEST_RE.test(norm) || POLITE_UNDO_RE.test(norm)) && !THIRD_PARTY_TAG_Q_RE.test(norm);
 }
 
 // Matches when the utterance has the shape of a request, command, or page complaint addressed to the interface —
@@ -220,8 +222,8 @@ function isPageRearrangeRequest(q, place = '') {
   if (!q) return false;
   const norm = normalizeUiSlips(q);
   const isQuestion = /[?？؟]$/.test(norm);
-  // 1. Messages starting with undo / revert / take ... back / put ... back (with optional polite lead) always carry actions.
-  if (UNDO_REQUEST_RE.test(norm) && !THIRD_PARTY_TAG_Q_RE.test(norm)) return true;
+  // 1. Messages starting with undo / revert / take ... back / put ... back, or any polite modal undo, always carry actions.
+  if ((UNDO_REQUEST_RE.test(norm) || POLITE_UNDO_RE.test(norm)) && !THIRD_PARTY_TAG_Q_RE.test(norm)) return true;
   if (PAGE_REQUEST_RE.test(norm)) {
     // Never let a question about centering/zooming in the text slip through.
     if (isQuestion && /\b(?:center\s+on|zoom\s+(?:in|out|to|on))\b/i.test(norm) && !/^(?:can|could|would|will)\s+(?:you|we)\b/i.test(norm)) {
