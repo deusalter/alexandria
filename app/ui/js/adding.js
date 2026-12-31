@@ -154,10 +154,28 @@ export async function bring(first) {
   // What you were on is drawn again too: stay on the same word; from a page that gives way to the shelf, go to the book that came.
   const words = () => [...document.querySelectorAll('.adding button')], on = document.activeElement, at = words().indexOf(on), same = leaves && from === 'waiting' ? '.shelf' : ['.shelf', '.lib-import', '.lib-from', '.lib-do > .word', '.lib-flap .primary', '.lib-flap .lib-about', '.lib-flap .still-reading', '.lib-flap .word', '.lib-hand .primary', '.lib-hand .lib-about', '.lib-hand .still-reading', '.lib-hand .word', '.lib-lead .menu-word:first-of-type button', '.lib-lead .menu-word:last-of-type button'].find(x => on?.matches(x));
   if (first && (leaves || document.querySelector('.lib-flap:not([hidden])'))) emit('library:choose', first);
+  const focusAfter = () => {
+    const target = at >= 0 ? words()[at] || words()[0] : same && document.querySelector(same);
+    // Never put a pending press on another book's Still reading.
+    ((same === '.lib-hand .still-reading' || same === '.lib-flap .still-reading') && target?.dataset.book !== on.dataset.book ? document.querySelector('.shelf') : target)?.focus({ preventScroll: true });
+  };
   redraw();
-  const target = at >= 0 ? words()[at] || words()[0] : same && document.querySelector(same);
-  // Never put a pending press on another book's Still reading.
-  ((same === '.lib-hand .still-reading' || same === '.lib-flap .still-reading') && target?.dataset.book !== on.dataset.book ? document.querySelector('.shelf') : target)?.focus({ preventScroll: true });
+  if (document.querySelector('#main .page') !== page) {
+    focusAfter();
+  } else if (at >= 0 || same) {
+    const main = document.getElementById('main');
+    if (main) {
+      let done = false;
+      const mo = new MutationObserver(() => {
+        const cur = document.querySelector('#main .page');
+        if (done || !cur || cur === page) return;
+        done = true; mo.disconnect(); clearTimeout(t);
+        focusAfter();
+      });
+      const t = setTimeout(() => { done = true; mo.disconnect(); }, 5000);
+      mo.observe(main, { childList: true });
+    }
+  }
 }
 function highlightsLine(h) {
   if (!h.files) return '';

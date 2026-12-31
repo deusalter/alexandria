@@ -353,6 +353,12 @@ html[data-light=night] .lib-flap-cover {
   .lib-flap-inner { gap: var(--s-3); }
   .lib-flap-cover { width: calc(56 * var(--u)); }
 }
+@container (max-width: 340px) {
+  .lib-flap { padding: var(--s-3); }
+  .lib-flap-close { top: 0; inset-inline-end: 0; width: calc(24 * var(--u)); height: calc(24 * var(--u)); }
+  .lib-flap-head { grid-template-columns: minmax(0, 1fr); gap: var(--s-2); padding-inline-end: calc(26 * var(--u)); }
+  .lib-flap-cover { width: calc(48 * var(--u)); }
+}
 
 /* Theme-specific dressings for the single book-details build across all eleven themes. */
 html[data-theme=proof] .lib-flap {
