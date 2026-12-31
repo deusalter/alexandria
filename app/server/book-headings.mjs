@@ -147,7 +147,9 @@ function parseWordNumber(s) {
 const EXPLICIT_HEAD_RE = /^(?:chapter|chap\.?|book|part|section|canto|letter|lecture|act|scene|stave|fytte|discourse|prologue|epilogue|interlude|afterword|preface|introduction|appendix)\b/i;
 const CAPS_EXPLICIT_COMPAT_RE = /^(?:PROLOGUE|EPILOGUE|INTERLUDE|AFTERWORD|PREFACE|INTRODUCTION|CODA|FINALE|OVERTURE|APPENDIX)$/;
 const DATE_COMPAT_EXPLICIT_RE = /^(?:PROLOGUE|EPILOGUE|AFTERWORD|PREFACE|INTRODUCTION|APPENDIX|NOTES|POSTSCRIPT|CODA)$/i;
-const IMPRINT_LINE_RE = /^(?:ISBN|ISSN|LCCN|COPYRIGHT|©|ALL RIGHTS RESERVED|AVAILABLE FROM|ALSO BY|BY THE SAME AUTHOR|PUBLISHED BY|PUBLISHED IN|FIRST PUBLISHED|FIRST PRINTED|FIRST EDITION|SECOND EDITION|THIRD EDITION|PRINTED IN|PRINTED AND BOUND|TYPESET BY|SET IN\b|COVER DESIGN|JACKET DESIGN|DESIGNED BY|PUBLISHER['’]S NOTE|LIBRARY OF CONGRESS|CATALOGUING|CATALOGING|A CATALOGUE RECORD|BRITISH LIBRARY|THIS IS A WORK OF FICTION|NO PART OF THIS|DEDICATION|ACKNOWLEDGEMENTS?|ACKNOWLEDGMENTS?|PRAISE FOR|ABOUT THE AUTHOR|ABOUT THE PUBLISHER|A NOVEL|A MEMOIR|TABLE OF CONTENTS|CONTENTS|TRANSLATED (?:FROM|BY)|EDITED BY|ILLUSTRATED BY)\b/i;
+const CLOSING_END_RE = /^(?:THE END|FINIS|FIN|END)$/i;
+const IMPRINT_ANYWHERE_RE = /^(?:ISBN|ISSN|LCCN|©|ALL RIGHTS RESERVED|LIBRARY OF CONGRESS|THIS IS A WORK OF FICTION|NO PART OF THIS)\b/i;
+const FRONT_IMPRINT_RE = /^(?:(?:COPYRIGHT|A NOVEL|A MEMOIR|DEDICATION|ACKNOWLEDGEMENTS?|ACKNOWLEDGMENTS?|PUBLISHER['’]S NOTE|ABOUT THE AUTHOR|ABOUT THE PUBLISHER|TABLE OF CONTENTS|CONTENTS)$|(?:AVAILABLE FROM|ALSO BY|BY THE SAME AUTHOR|PUBLISHED BY|PUBLISHED IN|FIRST PUBLISHED|FIRST PRINTED|FIRST EDITION|SECOND EDITION|THIRD EDITION|PRINTED IN|PRINTED AND BOUND|TYPESET BY|COVER DESIGN|JACKET DESIGN|DESIGNED BY|CATALOGUING|CATALOGING|A CATALOGUE RECORD|BRITISH LIBRARY|TRANSLATED (?:FROM|BY)|EDITED BY|ILLUSTRATED BY)\b)/i;
 const IMPRINT_BODY_RE = /\b(?:ISBN|ISSN|copyright|all rights reserved|published by|first published|printed in|available from|publisher['’]s note|catalogue record|library of congress|work of fiction)\b|©/i;
 
 const MONTH_SRC = '(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan\\.?|Feb\\.?|Mar\\.?|Apr\\.?|Jun\\.?|Jul\\.?|Aug\\.?|Sep\\.?|Sept\\.?|Oct\\.?|Nov\\.?|Dec\\.?)';
@@ -174,6 +176,9 @@ const SENTENCE_PUNCT_INSIDE_RE = /[!?]/;
 const TERMINAL_PUNCT_RE = /[.!?\u2026"“”'‘’»)\]\u2014]\s*$/;
 const SPEECH_INTRO_RE = /\b(?:shouted|yelled|cried|screamed|called|roared|bellowed|hollered|whispered|gasped|exclaimed|snapped|barked|wailed|muttered|pleaded|shrieked|shouting|yelling|crying|screaming|calling|roaring)\b[^.!?\n]{0,28}$/i;
 const SPEECH_FOLLOW_RE = /^(?:he|she|they|it|someone|somebody)\s+(?:shouted|yelled|cried|screamed|called|roared|bellowed|said|replied|answered|whispered|gasped|repeated|added)\b/i;
+const SIGN_INTRO_RE = /\b(?:read|reads|reading|printed|painted|carved|stamped|labeled|labelled|inscribed|chalked|scrawled|stenciled|stencilled|sign|board|placard|notice|label|tin|jar|canister|door|gate|wall|window|envelope|telegram|banner|poster)\b[^.!?\n]{0,45}[.:]?\s*$/i;
+const STAGE_DIRECTION_RE = /^(?:\[(?:Enter|Exit|Exeunt|Aside|Re-enter|Curtain|Scene|Flourish|Alarum|Within)\b|\((?:Aside|Exit|Exeunt|Enter|To\s+[A-Z]|Within|Reading|Singing|Weeping)\b|(?:Enter|Re-enter|Exeunt)\s+[A-Z]|Exit\.?$|DRAMATIS PERSONAE\b)/i;
+const DRAMATIC_EXPLICIT_RE = /^(?:ACT|SCENE)\b/i;
 
 // Common shouted dialogue exclamations/commands that stand alone in capitals in fiction.
 const SHOUTED_WORDS = new Set([
@@ -183,6 +188,13 @@ const SHOUTED_WORDS = new Set([
   'WATCH OUT', 'LOOK OUT', 'GET OUT', 'SHUT UP', 'COME ON', 'HOLD ON', 'STAND BACK', 'WAKE UP', 'GO AWAY',
   'LET GO', 'DROP IT', 'STOP IT', 'NO MORE', 'OH', 'AH', 'OH NO', 'MY GOD', 'GOOD GOD', 'DAMN', 'SORRY',
   'THANKS', 'GOODBYE', 'FAREWELL', 'BRAVO', 'DANGER', 'THIEF', 'MURDER', 'WATER', 'AGAIN', 'MORE', 'LESS',
+]);
+
+// Common standalone signs, notices, and canister/label words that appear in prose in ALL CAPS.
+const SIGN_OR_LABEL_WORDS = new Set([
+  'NOTICE', 'WARNING', 'CAUTION', 'CLOSED', 'OPEN', 'PRIVATE', 'WANTED', 'FOR SALE', 'TO LET', 'EXIT',
+  'ENTRANCE', 'PUSH', 'PULL', 'RESERVED', 'SOLD', 'POISON', 'SALT', 'SUGAR', 'FLOUR', 'KEEP OUT',
+  'NO SMOKING', 'NO TRESPASSING', 'OUT OF ORDER', 'CONFIDENTIAL', 'SECRET', 'URGENT', 'TELEGRAM',
 ]);
 
 function median(nums) {
@@ -314,13 +326,18 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
     const speechContext = speechDirected || dialogueBetween;
 
     const collapsed = collapseLetterspacing(raw);
-    if (IMPRINT_LINE_RE.test(collapsed)) continue;
+    const inFrontOrBack = totalBookChars > 0 && (row.bookCharsBefore < totalBookChars * 0.12 || row.bookCharsBefore > totalBookChars * 0.92);
+    if (IMPRINT_ANYWHERE_RE.test(collapsed)) continue;
+    if (inFrontOrBack && FRONT_IMPRINT_RE.test(collapsed)) continue;
+    if (CLOSING_END_RE.test(collapsed) && (row.bookCharsBefore >= totalBookChars * 0.6 || i >= flat.length - 10)) continue;
     const isSpacedCaps = collapsed !== raw.replace(/\s+/g, ' ');
     const words = collapsed.split(/\s+/).filter(Boolean);
     const letters = (collapsed.match(/\p{L}/gu) || []).length;
     const hasLower = /\p{Ll}/u.test(collapsed);
     const isPrefixedCaps = hasLower && isAllCapsWithSmallPrefix(collapsed);
     const key = normKey(collapsed);
+    const isStyledHeading = row.kind === 'h' || row.kind === 'heading' || isFullStyled(row.b?.strong, raw.length) || isFullStyled(row.b?.sc, raw.length);
+    const signContext = !isStyledHeading && !isSpacedCaps && SIGN_INTRO_RE.test(prevText);
 
     // Check explicit heading labels ("CHAPTER I", "Chapter 2", "PART ONE", "PROLOGUE", ...).
     let kind = null;
@@ -371,11 +388,14 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
       key,
       isPrefixedCaps,
       isSpacedCaps,
+      isStyledHeading,
       interruptsSentence,
       speechDirected,
       dialogueBetween,
       speechContext,
+      signContext,
       isShoutedWord: kind === 'caps' && SHOUTED_WORDS.has(collapsed.toUpperCase()),
+      isSignWord: kind === 'caps' && !isStyledHeading && !isSpacedCaps && SIGN_OR_LABEL_WORDS.has(collapsed.toUpperCase()),
       capsCompatible: (!hasLower || isPrefixedCaps) && (kind === 'caps' || (kind === 'explicit' && CAPS_EXPLICIT_COMPAT_RE.test(collapsed.toUpperCase()))),
       dateCompatibleExplicit: kind === 'explicit' && DATE_COMPAT_EXPLICIT_RE.test(collapsed),
     });
@@ -451,11 +471,26 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
     return out;
   }
 
+  // Detect dramatic/play structure across the book (stage directions, drama metadata) so bare
+  // ALL-CAPS play speaker cues ("HAMLET", "HORATIO") are never taken for chapters.
+  const workKind = String(work?.kind || '').toLowerCase();
+  let stageDirCount = 0;
+  for (const row of flat) {
+    if (row.trimmed && STAGE_DIRECTION_RE.test(row.trimmed)) stageDirCount++;
+  }
+  const looksLikePlay = workKind === 'drama' || workKind === 'play' || stageDirCount >= 2;
+
   /** Evaluate one candidate family for convincingness and return cleaned list or null. */
   function evaluateFamily(familyName, list) {
+    if (familyName === 'caps' && looksLikePlay) return null;
     let items = list.filter((c) => !c.interruptsSentence && !c.speechContext && !runningKeys.has(c.key));
     if (familyName === 'caps') {
-      items = items.filter((c) => !c.isShoutedWord);
+      items = items.filter((c) => !c.isShoutedWord && !c.isSignWord && !c.signContext);
+      // Small-prefix ALL-CAPS names ("MacHERON", "La BELLE", "De LUXE", "Le MONDE") only count
+      // at the top of a page, when styled as a heading, or when that name is a heading elsewhere.
+      const nonPrefixedKeys = new Set(items.filter((c) => !c.isPrefixedCaps).map((c) => c.key).filter(Boolean));
+      const pageTopPrefixedKeys = new Set(items.filter((c) => c.isPrefixedCaps && (c.atPageTop || c.isStyledHeading)).map((c) => c.key).filter(Boolean));
+      items = items.filter((c) => !c.isPrefixedCaps || c.atPageTop || c.isStyledHeading || nonPrefixedKeys.has(c.key) || pageTopPrefixedKeys.has(c.key));
     }
     items = stripOpeningTocCluster(items);
     // Strip isolated imprint / publisher / frontmatter stubs before the first real chapter
@@ -504,7 +539,7 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
         const allowInFamily = familyName === 'caps'
           ? (knownHere && c.dialogueBetween)
           : ((c.candKind === 'heading-block' && knownHere && c.dialogueBetween)
-            || (c.candKind === 'caps' && (knownHere || c.isPrefixedCaps || (c.isSpacedCaps && !c.dialogueBetween))));
+            || (c.candKind === 'caps' && !c.isSignWord && !c.signContext && (knownHere || c.isPrefixedCaps)));
         if (allowInFamily) {
           rescued.push(c);
           itemGis.add(c.gi);
@@ -540,6 +575,9 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
     // Measure prose sections between consecutive headings.
     const sectionWords = [];
     const sectionChars = [];
+    const sectionBlocks = [];
+    let totalSectionBlocks = 0;
+    let verseSectionBlocks = 0;
     let zeroProseCount = 0;
     let shortCount = 0;
 
@@ -553,10 +591,13 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
           w += row.words;
           ch += row.chars;
           proseBlocks++;
+          totalSectionBlocks++;
+          if (row.kind === 'verse') verseSectionBlocks++;
         }
       }
       sectionWords.push(w);
       sectionChars.push(ch);
+      sectionBlocks.push(proseBlocks);
       if (proseBlocks === 0 || w === 0) zeroProseCount++;
       if (w < 45 || ch < 220) shortCount++;
     }
@@ -568,8 +609,11 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
     if (shortCount / items.length > 0.2) return null;
     if (median(sectionWords) < 80) return null;
 
-    // For bare ALL-CAPS lines, also check that the prose around them isn't mostly short shouted dialogue.
+    // For bare ALL-CAPS lines, also reject play speeches (single-block or verse turns) and
+    // incidental lone uppercase signs/labels scattered mid-page inside ordinary prose.
     if (familyName === 'caps') {
+      if (median(sectionBlocks) <= 1) return null;
+      if (totalSectionBlocks > 0 && verseSectionBlocks / totalSectionBlocks >= 0.4) return null;
       let dialogueAdj = 0;
       for (const c of items) {
         const prev = c.gi > 0 ? flat[c.gi - 1]?.trimmed || '' : '';
@@ -577,6 +621,16 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
         if (OPENING_QUOTE_OR_DASH_RE.test(prev) && OPENING_QUOTE_OR_DASH_RE.test(next)) dialogueAdj++;
       }
       if (dialogueAdj / items.length > 0.5) return null;
+
+      // Guard against incidental unstyled ALL-CAPS words ("SALT", "NOTICE", "CLOSED") scattered mid-prose:
+      // bare unstyled non-repeating ALL-CAPS lines must start near the book's front or sit at page tops.
+      const hasStylingOrSpacing = items.some((c) => c.isStyledHeading || c.isSpacedCaps);
+      const hasRepeats = distinctKeys.size < items.length;
+      if (!hasStylingOrSpacing && !hasRepeats) {
+        if (totalBookChars > 0 && items[0].bookCharsBefore > totalBookChars * 0.15) return null;
+        const paged = items.filter((c) => c.page != null);
+        if (paged.length >= 3 && paged.every((c) => !c.atPageTop)) return null;
+      }
     }
 
     // Headings must span a real portion of the book, not just a short cluster.
@@ -622,7 +676,15 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
     if (isDateFamily(name)) return 1.5;
     return 1;
   };
+  const hasDramaticExplicit = valid.some(
+    (v) => v.familyName === 'explicit' && v.items.some((c) => DRAMATIC_EXPLICIT_RE.test(c.title))
+  );
   valid.sort((a, b) => {
+    // Dramatic ACT/SCENE explicit headings always beat bare ALL-CAPS speaker cues.
+    if (hasDramaticExplicit) {
+      if (a.familyName === 'explicit' && b.familyName === 'caps') return -1;
+      if (b.familyName === 'explicit' && a.familyName === 'caps') return 1;
+    }
     if (isDateFamily(a.familyName) && !isDateFamily(b.familyName) && b.familyName !== 'styled-title') return 1;
     if (isDateFamily(b.familyName) && !isDateFamily(a.familyName) && a.familyName !== 'styled-title') return -1;
     // If one family has substantially more chapters (>= 2x) covering the book, prefer it (e.g. caps over 3 explicit PROLOGUE/INTERLUDE/EPILOGUE).

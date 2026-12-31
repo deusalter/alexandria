@@ -8,6 +8,7 @@ import path from 'node:path';
 import { ensureArchiveLayout, loadArchive, searchTextsByName } from '../server/archive.mjs';
 import { collapseLetterspacing, detectBookHeadings, displayHeadingTitle } from '../server/book-headings.mjs';
 import { gatherContext } from '../server/agents/knows.mjs';
+import { mendBlockText } from '../server/import/mend-words.mjs';
 import { searchArchive } from '../server/search.mjs';
 import { addStarter, listStarters } from '../server/starters.mjs';
 
@@ -587,6 +588,247 @@ await check('Shape C: small-prefix ALL-CAPS ("MacHERON", "McBRIDE", "DeVRIES", "
   // 3. Multi-space single letters ("O  R  I  N") and prefixed spaced ("Mac H E R O N") collapse cleanly
   assert.equal(collapseLetterspacing('O  R  I  N'), 'ORIN');
   assert.equal(collapseLetterspacing('Mac H E R O N'), 'MacHERON');
+});
+
+await check('review mends: privacy exclusion on heading block, imprint-prefix chapter titles, closing THE END/FINIS, half title, mid-page La BELLE/De LUXE/Le MONDE, and 60-chapter novel with single-appearance speakers', async () => {
+  // 1. Privacy exclusion on a heading block never leaks its words into any agent context label or chapter list
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alx-headings-priv-'));
+  try {
+    await ensureArchiveLayout(dir);
+    const workId = 'w-priv-voices';
+    const bookDir = path.join(dir, 'books', workId);
+    await fs.mkdir(path.join(bookDir, 'text'), { recursive: true });
+    await fs.mkdir(path.join(dir, 'privacy'), { recursive: true });
+
+    const r1 = [
+      'ALDEN', ...prose('p-alden', 4),
+      'BRIGID', ...prose('p-brigid', 4),
+      'QUINTUS', 'The bronze barometer hung beside the chart table in the closed chapter.', ...prose('p-quintus', 3),
+    ];
+    const r2 = [
+      'SABLE', 'The bronze barometer was mentioned again beside the quay.', ...prose('p-sable', 4),
+      'ALDEN', ...prose('p-alden-2', 4),
+      'BRIGID', ...prose('p-brigid-2', 4),
+    ];
+    await fs.writeFile(path.join(bookDir, 'meta.json'), JSON.stringify({
+      id: workId, title: 'Harbour Watch', author: 'E. Lind', year: 1931, language: 'en',
+      textIds: ['t-pw-1', 't-pw-2'],
+    }, null, 2));
+    await fs.writeFile(path.join(bookDir, 'text', '001.json'), JSON.stringify({
+      id: 't-pw-1', workId, n: 1, title: 'Pages 1\u201340', short: 'Pages 1\u201340',
+      blocks: makeBlocks('t-pw-1', r1, 1), footnotes: [],
+    }, null, 2));
+    await fs.writeFile(path.join(bookDir, 'text', '002.json'), JSON.stringify({
+      id: 't-pw-2', workId, n: 2, title: 'Pages 41\u201380', short: 'Pages 41\u201380',
+      blocks: makeBlocks('t-pw-2', r2, 41), footnotes: [],
+    }, null, 2));
+
+    // Mark the QUINTUS heading block (t-pw-1:11) private.
+    await fs.writeFile(path.join(dir, 'privacy', 'exclusions.json'), JSON.stringify({
+      version: 1,
+      updated: '2026-12-30T00:00:00.000Z',
+      items: [{ ref: 't-pw-1:11', kind: 'block', label: 'Private heading', added: '2026-12-30' }],
+    }, null, 2));
+
+    // Context anchored inside QUINTUS chapter itself -> falls back to stored "Pages 1–40", never "Quintus".
+    const insideCtx = await gatherContext(dir, {
+      anchor: { workId, textId: 't-pw-1', block: 't-pw-1:12', quote: 'bronze barometer' },
+      prompt: 'What is the barometer here?',
+      mode: 'ask',
+    });
+    assert.ok(!/quintus/i.test(insideCtx.anchorChapTitle), `excluded heading leaked in anchorChapTitle: ${insideCtx.anchorChapTitle}`);
+    assert.ok(!/quintus/i.test(insideCtx.title || ''), `excluded heading leaked in title: ${insideCtx.title}`);
+    assert.ok(!insideCtx.chaptersUpToHorizon.some((c) => /quintus/i.test(c.title)), 'excluded heading leaked in chaptersUpToHorizon');
+    assert.ok(!insideCtx.contextItems.some((it) => /quintus/i.test(`${it.title || ''} ${it.chapterTitle || ''} ${it.place || ''}`)), 'excluded heading leaked in contextItems');
+
+    // Context anchored later in Pages 41-80 pulling earlier hits from t-pw-1 -> never leaks "Quintus".
+    const laterCtx = await gatherContext(dir, {
+      anchor: { workId, textId: 't-pw-2', block: 't-pw-2:2', quote: 'bronze barometer' },
+      prompt: 'Where was the bronze barometer seen earlier?',
+      mode: 'ask',
+    });
+    assert.ok(!laterCtx.chaptersUpToHorizon.some((c) => /quintus/i.test(c.title)), 'later chaptersUpToHorizon leaked Quintus');
+    assert.ok(!laterCtx.contextItems.some((it) => /quintus/i.test(`${it.title || ''} ${it.chapterTitle || ''} ${it.place || ''}`)), 'later contextItems leaked Quintus');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+
+  // 2. Chapters titled like the beginning of an imprint line ("SET IN STONE", "A NOVEL IDEA") stay chapters,
+  // while frontmatter "A NOVEL", half-title on page 1, and closing "T H E  E N D" / "F I N I S" are ignored.
+  const imprintChapLines = [
+    { kind: 'p', text: 'HARBOUR EDITIONS', page: 1 },
+    { kind: 'p', text: 'A NOVEL', page: 1 },
+    { kind: 'p', text: 'SET IN STONE', page: 3 }, ...prose('set-stone', 5).map((t, i) => ({ kind: 'p', text: t, page: 3 + i })),
+    { kind: 'p', text: 'A NOVEL IDEA', page: 10 }, ...prose('novel-idea', 5).map((t, i) => ({ kind: 'p', text: t, page: 10 + i })),
+    { kind: 'p', text: 'HIGH WATER', page: 17 }, ...prose('high-water', 5).map((t, i) => ({ kind: 'p', text: t, page: 17 + i })),
+    { kind: 'p', text: 'T H E  E N D', page: 23 },
+  ];
+  const imprintFound = detectBookHeadings({
+    work: { id: 'w-imprint-titles', title: 'Stone and Tide', author: 'A. Wren' },
+    chapters: [{ id: 't-it-1', title: 'Pages 1\u201340', blocks: makeBlocks('t-it-1', imprintChapLines, 1) }],
+  });
+  assert.deepEqual(
+    imprintFound.map((h) => h.title),
+    ['Stone and Tide', 'SET IN STONE', 'A NOVEL IDEA', 'HIGH WATER'],
+    'SET IN STONE and A NOVEL IDEA stay chapters while half-title/A NOVEL become one opening entry and T H E  E N D is excluded'
+  );
+
+  // 3. Unknown spaced name at page top in a heading-block book is NOT rescued, and mid-page La BELLE / De LUXE / Le MONDE are NOT headings.
+  const guardedLines = [
+    { kind: 'h', text: 'Orin', page: 1 },
+    ...prose('g-o1', 3).map((t, i) => ({ kind: 'p', text: t, page: 1 + i })),
+    { kind: 'p', text: 'La BELLE', page: 3 },
+    ...prose('g-o1b', 3).map((t, i) => ({ kind: 'p', text: t, page: 3 + i })),
+    { kind: 'h', text: 'Mara', page: 8 },
+    ...prose('g-m1', 3).map((t, i) => ({ kind: 'p', text: t, page: 8 + i })),
+    { kind: 'p', text: 'De LUXE', page: 10 },
+    ...prose('g-m1b', 3).map((t, i) => ({ kind: 'p', text: t, page: 10 + i })),
+    { kind: 'h', text: 'Jonas', page: 15 },
+    ...prose('g-j1', 3).map((t, i) => ({ kind: 'p', text: t, page: 15 + i })),
+    { kind: 'p', text: 'Le MONDE', page: 17 },
+    ...prose('g-j1b', 3).map((t, i) => ({ kind: 'p', text: t, page: 17 + i })),
+    { kind: 'p', text: 'K E L V I N', page: 22 },
+    ...prose('g-u1', 5).map((t, i) => ({ kind: 'p', text: t, page: 22 + i })),
+  ];
+  const guardedFound = detectBookHeadings({
+    work: { id: 'w-guarded', title: 'Guarded Voices', author: 'A. Wren' },
+    chapters: [{ id: 't-gv-1', title: 'Pages 1\u201340', blocks: makeBlocks('t-gv-1', guardedLines, 1) }],
+  });
+  assert.deepEqual(
+    guardedFound.map((h) => h.title),
+    ['Orin', 'Mara', 'Jonas'],
+    'mid-page La BELLE/De LUXE/Le MONDE and unknown page-top spaced name stay out of heading-block chapters'
+  );
+
+  // Also test a caps-only book (no heading blocks) with mid-page La BELLE / De LUXE / Le MONDE: none become chapters.
+  const midPageCapsLines = [
+    ...prose('mp-1', 3).map((t, i) => ({ kind: 'p', text: t, page: 1 + i })),
+    { kind: 'p', text: 'La BELLE', page: 3 },
+    ...prose('mp-2', 3).map((t, i) => ({ kind: 'p', text: t, page: 3 + i })),
+    { kind: 'p', text: 'De LUXE', page: 5 },
+    ...prose('mp-3', 3).map((t, i) => ({ kind: 'p', text: t, page: 5 + i })),
+    { kind: 'p', text: 'Le MONDE', page: 7 },
+    ...prose('mp-4', 3).map((t, i) => ({ kind: 'p', text: t, page: 7 + i })),
+  ];
+  const midPageCapsFound = detectBookHeadings({
+    work: { id: 'w-mid-caps', title: 'Midpage Notes', author: 'A. Wren' },
+    chapters: [{ id: 't-mc-1', title: 'Pages 1\u201340', blocks: makeBlocks('t-mc-1', midPageCapsLines, 1) }],
+  });
+  assert.deepEqual(midPageCapsFound, [], 'mid-page La BELLE / De LUXE / Le MONDE alone never become chapters');
+
+  // 4. Sixty-chapter multi-voice novel: one speaker has 20 chapters, several appear once each (plus MacHERON at page top and FINIS at end) -> every chapter found.
+  const sixtySpeakers = [
+    ...Array.from({ length: 20 }, () => 'MARA'),
+    ...Array.from({ length: 15 }, () => 'JONAS'),
+    ...Array.from({ length: 15 }, () => 'ORIN'),
+    'ELENA', 'TOMAS', 'CORA', 'HUGO', 'VERA', 'NILS', 'GRETA', 'SABLE', 'MacHERON', 'ASTRID',
+  ];
+  // Interleave so single-appearance speakers sit among repeating speakers across 6 page ranges.
+  const interleaved = [];
+  for (let i = 0; i < 20; i++) {
+    interleaved.push(sixtySpeakers[i]);
+    if (i < 15) interleaved.push(sixtySpeakers[20 + i]);
+    if (i < 15) interleaved.push(sixtySpeakers[35 + i]);
+    if (i < 10) interleaved.push(sixtySpeakers[50 + i]);
+  }
+  const sixtyBlocks = [];
+  let pg = 1;
+  for (let i = 0; i < interleaved.length; i++) {
+    const sp = interleaved[i];
+    sixtyBlocks.push({ kind: i % 3 === 0 ? 'h' : 'p', text: sp === 'ORIN' && i % 2 === 1 ? 'O R I N' : sp, page: pg });
+    for (const p of prose(`s60-${i}`, 3)) sixtyBlocks.push({ kind: 'p', text: p, page: pg });
+    pg += 4;
+  }
+  sixtyBlocks.push({ kind: 'p', text: 'F I N I S', page: pg });
+  const sixtyChapters = [];
+  const chunkSz = Math.ceil(sixtyBlocks.length / 6);
+  for (let c = 0; c < 6; c++) {
+    const slice = sixtyBlocks.slice(c * chunkSz, (c + 1) * chunkSz);
+    const id = `t-s60-${c + 1}`;
+    sixtyChapters.push({ id, title: `Pages ${c * 40 + 1}\u2013${(c + 1) * 40}`, blocks: makeBlocks(id, slice, c * 40 + 1) });
+  }
+  const sixtyFound = detectBookHeadings({
+    work: { id: 'w-sixty', title: 'Sixty Voices', author: 'M. Solberg' },
+    chapters: sixtyChapters,
+  });
+  assert.equal(sixtyFound.length, 60, `expected all 60 chapters (including single-appearance speakers), got ${sixtyFound.length}`);
+  assert.deepEqual(sixtyFound.map((h) => h.title), interleaved, 'every single one of the 60 chapters matched in order without FINIS');
+});
+
+await check('play speaker names (HAMLET, HORATIO) and lone uppercase lines (SALT, NOTICE) are not taken for chapters, and "M A R Y  A N N" keeps its word space through mend-words', async () => {
+  // 1. Play without kind: 'drama' — single-block speeches & stage directions
+  const speech = (who) => `${who} spoke at length across the battlements, recounting how the watchmen had seen the cold mist rise over the moat and the guards whisper beneath the parapet while the bells of Elsinore struck the midnight hour and nobody dared stir until the dawn broke grey over the eastern wall of the castle.`;
+  const playLines = [
+    '[Enter Bernardo and Francisco.]',
+    'HAMLET', speech('Hamlet'),
+    'HORATIO', speech('Horatio'),
+    '[Enter Ghost.]',
+    'MARCELLUS', speech('Marcellus'),
+    'HAMLET', speech('Hamlet again'),
+    'HORATIO', speech('Horatio again'),
+    'Exit.',
+  ];
+  const playFound = detectBookHeadings({
+    work: { id: 'w-play', title: 'Tragedy of the Rampart', author: 'W. Quill' },
+    chapters: [{ id: 't-pl-1', title: 'Pages 1-40', blocks: makeBlocks('t-pl-1', playLines, 1) }],
+  });
+  assert.deepEqual(playFound, [], 'play speaker names must not become chapters');
+
+  // 2. Play with ACT headings AND many speaker names -> ACT headings win, speaker names ignored
+  const actPlayLines = [
+    'ACT I',
+    'HAMLET', ...prose('act1-h', 2),
+    'HORATIO', ...prose('act1-ho', 2),
+    'MARCELLUS', ...prose('act1-m', 2),
+    'ACT II',
+    'HAMLET', ...prose('act2-h', 2),
+    'HORATIO', ...prose('act2-ho', 2),
+    'MARCELLUS', ...prose('act2-m', 2),
+    'ACT III',
+    'HAMLET', ...prose('act3-h', 2),
+    'HORATIO', ...prose('act3-ho', 2),
+    'MARCELLUS', ...prose('act3-m', 2),
+  ];
+  const actFound = detectBookHeadings({
+    work: { id: 'w-act-play', title: 'Three Acts', author: 'W. Quill' },
+    chapters: [{ id: 't-ap-1', title: 'Pages 1-40', blocks: makeBlocks('t-ap-1', actPlayLines, 1) }],
+  });
+  assert.deepEqual(actFound.map((h) => h.title), ['ACT I', 'ACT II', 'ACT III'], 'ACT headings win over speaker cues');
+
+  // 3. Incidental lone uppercase signs/labels ("SALT", "NOTICE", "CLOSED", "HARBOUR OFFICE") mid-page in prose
+  const signLines = [
+    ...prose('p1', 5),
+    'On the tin canister stood a single stenciled word.',
+    { text: 'SALT', page: 3 },
+    ...prose('p2', 5),
+    'Nailed to the boathouse door was a weathered placard.',
+    { text: 'NOTICE', page: 7 },
+    ...prose('p3', 5),
+    'Across the shuttered window hung a faded card.',
+    { text: 'CLOSED', page: 11 },
+    ...prose('p4', 5),
+    'Above the stone archway was carved the name of the depot.',
+    { text: 'CUSTOMS HOUSE', page: 15 },
+    ...prose('p5', 5),
+  ];
+  const signFound = detectBookHeadings({
+    work: { id: 'w-signs', title: 'Harbour Tales', author: 'M. Reed' },
+    chapters: [
+      { id: 't-sg-1', title: 'Pages 1-20', blocks: makeBlocks('t-sg-1', signLines, 1) },
+    ],
+  });
+  assert.deepEqual(signFound, [], 'incidental lone uppercase signs/labels must not become chapters');
+
+  // 4. Letterspaced two-word name "M A R Y  A N N" keeps its double space through mendBlockText -> "MARY ANN" (not "MARYANN")
+  const mended = mendBlockText('M A R Y  A N N', {
+    isEnglish: true,
+    keepPunctSpace: false,
+    bookWords: new Map(),
+    bookHyphenated: new Map(),
+    dict: { word: () => false, hyphenated: () => false, hasSyllableBreak: () => false },
+  });
+  assert.equal(mended.text, 'M A R Y  A N N', 'mendBlockText must preserve word-separating double space in letterspaced caps');
+  assert.equal(collapseLetterspacing(mended.text), 'MARY ANN', 'collapseLetterspacing produces MARY ANN, not MARYANN');
 });
 
 await check('all public-domain starter books keep their exact original contents unchanged', async () => {

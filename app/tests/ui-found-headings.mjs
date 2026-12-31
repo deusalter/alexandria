@@ -466,6 +466,22 @@ try {
     if (scrollFoot.name !== 'MARA') throw new Error(`expected MARA in Shape A foot, got ${JSON.stringify(scrollFoot)}`);
     if (/Pages\s+41/i.test(scrollFoot.name)) throw new Error(`page range leaked into foot: ${JSON.stringify(scrollFoot)}`);
 
+    // Go back to Details and pick a DIFFERENT chapter inside the SAME stored page range (ELENA, row 7 in t-fy-2):
+    // must move to ELENA instead of staying at MARA!
+    await page.goto(`${srv.baseUrl}/#library/${shapeAId}/details`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.book-sheet .bs-tab', { timeout: 10000 });
+    await page.click('.book-sheet .bs-tab:has-text("chapter")');
+    await page.waitForSelector('.book-sheet .bs-chap:nth-of-type(7)', { timeout: 6000 });
+    await page.click('.book-sheet .bs-chap:nth-of-type(7)');
+    await waitInPage(page, () => (document.querySelector('.read-foot .read-name')?.textContent?.trim() || '') === 'ELENA', null, 'same-range Details row moved to ELENA');
+    // Return to MARA (row 5 in t-fy-2) by pressing Enter on the focused row
+    await page.goto(`${srv.baseUrl}/#library/${shapeAId}/details`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.book-sheet .bs-tab', { timeout: 10000 });
+    await page.click('.book-sheet .bs-tab:has-text("chapter")');
+    await page.locator('.book-sheet .bs-chap:nth-of-type(5)').focus();
+    await page.keyboard.press('Enter');
+    await waitInPage(page, () => (document.querySelector('.read-foot .read-name')?.textContent?.trim() || '') === 'MARA', null, 'Enter on same-range Details row moved to MARA');
+
     // Step forward with ] -> JONAS, then back with [ -> MARA
     await page.keyboard.press(']');
     await waitInPage(page, () => (document.querySelector('.read-foot .read-name')?.textContent?.trim() || '') === 'JONAS', null, 'Shape A ] steps to JONAS');
@@ -544,6 +560,23 @@ try {
     await page.waitForTimeout(300);
     const firstFoot = await page.evaluate(() => document.querySelector('.read-foot .read-name')?.textContent?.trim() || '');
     if (firstFoot !== 'April 7, 1928') throw new Error(`expected "April 7, 1928" in foot, got ${JSON.stringify(firstFoot)}`);
+
+    // Back to Details on this single-text book and click a DIFFERENT chapter (April 6, 1928): must move, not stay at April 7!
+    await page.goto(`${srv.baseUrl}/#library/${shapeBId}/details`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.book-sheet .bs-tab', { timeout: 10000 });
+    await page.click('.book-sheet .bs-tab:has-text("chapter")');
+    await page.click('.book-sheet .bs-chap:nth-of-type(3)');
+    await waitInPage(page, () => (document.querySelector('.read-foot .read-name')?.textContent?.trim() || '') === 'April 6, 1928', null, 'single-text Details row moved to April 6, 1928');
+
+    // From Library flap on this single-text book, click June 2, 1910: must move from April 6 to June 2!
+    await page.goto(`${srv.baseUrl}/#library/${shapeBId}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-ch', { timeout: 10000 });
+    await page.click('.lib-flap .lib-flap-ch:has-text("June 2, 1910")');
+    await waitInPage(page, () => (document.querySelector('.read-foot .read-name')?.textContent?.trim() || '') === 'June 2, 1910', null, 'Library flap row moved to June 2, 1910');
+
+    // Step back with [ to April 7, 1928 and forward with ] back to June 2, 1910
+    await page.keyboard.press('[');
+    await waitInPage(page, () => (document.querySelector('.read-foot .read-name')?.textContent?.trim() || '') === 'April 7, 1928', null, 'Shape B [ steps back to April 7, 1928');
     await page.keyboard.press(']');
     await waitInPage(page, () => (document.querySelector('.read-foot .read-name')?.textContent?.trim() || '') === 'June 2, 1910', null, 'Shape B ] steps to June 2, 1910');
 

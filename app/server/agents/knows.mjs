@@ -2296,7 +2296,11 @@ export async function gatherContext(
     if (ti == null) return null;
     if (blockId) {
       const exact = bookHeadings.find((h) => h.textId === textId && h.blockId === blockId);
-      if (exact) return exact;
+      if (exact) {
+        if (isRefExcluded(exact.textId, { textId: exact.textId, kind: 'text' })) return null;
+        if (exact.blockId && isRefExcluded(exact.blockId, { textId: exact.textId, kind: 'block' })) return null;
+        return exact;
+      }
     }
     let best = null;
     for (const hd of bookHeadings) {
@@ -2305,6 +2309,10 @@ export async function gatherContext(
       const hbi = Number.isInteger(hd.blockIndex) ? hd.blockIndex : 0;
       if (hti < ti || (hti === ti && hbi <= Math.max(0, blockIdx))) best = hd;
       else if (hti > ti) break;
+    }
+    if (best) {
+      if (isRefExcluded(best.textId, { textId: best.textId, kind: 'text' })) return null;
+      if (best.blockId && isRefExcluded(best.blockId, { textId: best.textId, kind: 'block' })) return null;
     }
     return best;
   };
@@ -2804,7 +2812,7 @@ export async function gatherContext(
         const m = String(hit.under || hit.ref || '').match(/(\d+)$/);
         const bIdx = m ? Math.max(0, Number(m[1]) - 1) : 0;
         const hd = headingForPos(hit.textId, bIdx, hit.under || hit.ref);
-        const chTitle = hd ? displayHeadingTitle(hd.title) : (titleById.get(hit.textId) || hit.subtitle || hit.textId);
+        const chTitle = hd ? displayHeadingTitle(hd.title) : (titleById.get(hit.textId) || hit.textId);
         const lowSnip = String(hit.snippet || '').toLowerCase();
         let focusBonus = extraBonus;
         if (searchTerms.focusNamesLower?.size) {
