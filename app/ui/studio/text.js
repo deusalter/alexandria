@@ -173,10 +173,10 @@ const trackReorder = invertedEffects.of((tr) => {
   return tr.annotation(structural) && tr.docChanged ? [reordered.of(null)] : [];
 });
 const placesSig = (st) => st.field(places).map((e) => (e.kind === 'part' ? 'p' : 'c') + e.n).join(',');
+const kindsSig = (st) => placesSig(st).split(',').sort().join(',');
 function findMovedChapter(oldState, newState) {
   const a = oldState.field(places).filter((e) => e.kind === 'chapter').map((e) => e.n);
   const b = newState.field(places).filter((e) => e.kind === 'chapter').map((e) => e.n);
-  if (a.length !== b.length) return b.find((n) => !a.includes(n)) ?? b[0] ?? null;
   let best = null, bestDist = 0;
   for (let i = 0; i < b.length; i++) {
     const j = a.indexOf(b[i]), d = Math.abs(i - j);
@@ -232,6 +232,8 @@ export function orderSelectionAfter(tr) {
   const guarded = guardOrderSelection(tr);
   const baseSel = guarded || tr.newSelection;
   if (!hist || !orderChanged) return guarded;
+  // Joined, split, taken away or begun is no move: the caret stays where that was done.
+  if (kindsSig(tr.startState) !== kindsSig(tr.state)) return guarded;
   if (!baseSel.main.empty) return guarded;
   // On undo/redo of a chapter or part move, keep the caret in prose where it stood before the move,
   // never in a title; if it had no place in prose, land on the first line of the chapter that moved.

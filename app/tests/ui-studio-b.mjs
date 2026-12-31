@@ -801,6 +801,29 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     equal(meta2.parts.map((x) => x.title), ['Part One', 'Part Two'], 'no part title renamed when caret started in a title');
     equal(meta2.chapters.map((x) => x.title), ['Beta', 'Alpha', 'Gamma'], 'no chapter title renamed when caret started in a title');
   }),
+  () => check('redo of a joined or a removed chapter leaves the page where that was done, not at the top of chapter 1', async () => {
+    const names = ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon'];
+    for (const word of ['Join', 'Remove']) {
+      const a = await t.archive({ title: 'Five', chapters: names.map((title, i) => ({ n: i + 1, title, text: `${title} line one.\n\n${title} line two.` })) });
+      const p = await open(a, `/${t.MS}/04`, await t.context({ viewport: { width: 1280, height: 800 } }));
+      await here(p);
+      const heads = () => p.evaluate(async () => { const { sections } = await import('/ui/studio/text.js'); return sections(AX.state.page.view.state).map((s) => s.title).join(); });
+      await p.evaluate(() => { const v = AX.state.page.view, at = v.state.doc.toString().indexOf('Delta line two.'); v.dispatch({ selection: { anchor: at } }); v.focus(); });
+      await p.keyboard.press('Alt+c'); await p.waitForSelector('.pp-list :focus, .pp-list:focus, .st-contents :focus', { timeout: 5000 }).catch(() => {});
+      await p.keyboard.press('F2');
+      await p.click(`.pp-acts button:has-text("${word}")`);
+      await within(async () => (await heads()) === 'Alpha,Beta,Gamma,Epsilon', word);
+      await p.keyboard.press('Escape'); await p.keyboard.press('Escape');
+      await p.evaluate(() => AX.state.page.view.focus());
+      await p.keyboard.press('Control+z'); await within(async () => (await heads()) === names.join(), word + ' undone');
+      await p.keyboard.press('Control+y'); await within(async () => (await heads()) === 'Alpha,Beta,Gamma,Epsilon', word + ' redone');
+      const stands = await p.evaluate(async () => { const { section, indexAt } = await import('/ui/studio/text.js'); const st = AX.state.page.view.state; return section(st, indexAt(st, st.selection.main.head)).title; });
+      ok(['Gamma', 'Epsilon'].includes(stands), `${word} redone: the caret is beside what went, not in ${stands}`);
+      await p.keyboard.type('Written here. '); await p.keyboard.press('Control+s');
+      await within(() => Object.values(a.files()).some((x) => x.includes('Written here.')), 'the words are saved');
+      ok(!a.files()['01'].includes('Written here.'), word + ' redone: nothing is written in chapter 1');
+    }
+  }),
   () => check('deleting from the middle of chapter 2 (leaving trailing blank lines) to the end of chapter 3 is undone by Ctrl+Z after reload', async () => {
     const chText = (n) => Array.from({ length: 10 }, (_, i) => `Chapter ${n} paragraph ${i + 1}: long steady sentences by the harbour wall.`).join('\n\n') + '\n';
     const a = await t.archive({
