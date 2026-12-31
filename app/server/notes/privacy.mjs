@@ -319,8 +319,10 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
 
     const { items, allow } = withoutHidden({ items: [...itemsMap.values()], allow: [...allowMap.values()] });
     for (const list of [items, allow]) list.sort((a, b) => a.ref.localeCompare(b.ref));
-    const openedRefs = normalized.filter((e) => e.allowAgents).map((e) => folderRef(e.folder));
-    const closedRefs = normalized.filter((e) => !e.allowAgents).map((e) => folderRef(e.folder));
+    const finalState = new Map();
+    for (const e of normalized) finalState.set(sameName(folderRef(e.folder)), e);
+    const openedRefs = [...finalState.values()].filter((e) => e.allowAgents).map((e) => folderRef(e.folder));
+    const closedRefs = [...finalState.values()].filter((e) => !e.allowAgents).map((e) => folderRef(e.folder));
     const extraDocs = await readCopyRuleDocs(archiveDir);
     const next = applyLocalRulesPress(
       archiveDir,
@@ -329,7 +331,7 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
         ...doc,
         version: 1,
         items,
-        ...(allow.length ? { allow } : {}),
+        allow,
       },
       { closedRefs, openedRefs, extraDocs }
     );
@@ -428,9 +430,8 @@ export async function ensureSharedNotesClosedOnce(archiveDir) {
       updated: new Date().toISOString(),
       sharedNotesClosedOnce: true,
       items,
-      ...(allow.length ? { allow } : {}),
+      allow,
     });
-    if (!allow.length) delete next.allow;
     await writeRulesFile(archiveDir, next);
     rulesChanged.emit('change', archiveDir);
     return true;
@@ -510,9 +511,8 @@ export async function closeNotesToCome(archiveDir, rels) {
       version: 1,
       updated: new Date().toISOString(),
       items: closed ? doc.items : [...doc.items, { ref: SCOPES[0], kind: 'scope', label: '', added }].sort(byRef),
-      ...(allow.length ? { allow } : {}),
+      allow,
     });
-    if (!allow.length) delete next.allow;
     await writeRulesFile(archiveDir, next);
     rulesChanged.emit('change', archiveDir);
   });
@@ -590,6 +590,8 @@ export async function setEntityAgentAccess(archiveDir, entries) {
 
     const { items, allow } = withoutHidden({ items: [...itemsMap.values()], allow: [...allowMap.values()] });
     for (const list of [items, allow]) list.sort((a, b) => a.ref.localeCompare(b.ref));
+    const finalClosedSet = new Set(items.map((x) => sameName(x.ref)));
+    const finalOpenedRefs = openedRefs.filter((r) => !finalClosedSet.has(sameName(r)));
     const extraDocs = await readCopyRuleDocs(archiveDir);
     const next = applyLocalRulesPress(
       archiveDir,
@@ -598,9 +600,9 @@ export async function setEntityAgentAccess(archiveDir, entries) {
         ...doc,
         version: 1,
         items,
-        ...(allow.length ? { allow } : {}),
+        allow,
       },
-      { closedRefs, openedRefs, extraDocs }
+      { closedRefs, openedRefs: finalOpenedRefs, extraDocs }
     );
 
     await writeRulesFile(archiveDir, next);
@@ -798,7 +800,6 @@ export async function closeAsBefore(archiveDir, fromRel, toRel, isFolder, was) {
       items: items.sort((a, b) => a.ref.localeCompare(b.ref)),
       allow,
     });
-    if (!allow.length) delete next.allow;
     await writeRulesFile(archiveDir, next);
     rulesChanged.emit('change', archiveDir);
   });
@@ -870,7 +871,7 @@ async function rulesAfterAll(archiveDir, doc, moves, areDone = false) {
 
 async function writeMoved(archiveDir, beforeDoc, { items, allow, ...rest }, moves = []) {
   const byRef = (a, b) => a.ref.localeCompare(b.ref);
-  const draft = { ...rest, version: 1, updated: new Date().toISOString(), items: [...items].sort(byRef), ...(allow.length ? { allow: [...allow].sort(byRef) } : {}) };
+  const draft = { ...rest, version: 1, updated: new Date().toISOString(), items: [...items].sort(byRef), allow: [...allow].sort(byRef) };
   const next = stampAddedClosings(archiveDir, beforeDoc, draft, { moves });
   await writeRulesFile(archiveDir, next);
   rulesChanged.emit('change', archiveDir);

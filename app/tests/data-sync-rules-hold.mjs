@@ -19,6 +19,7 @@ import {
   isNoteAllowedForAgents,
   readPrivacyDoc,
   setFolderAgentAccess,
+  setFoldersAgentAccess,
 } from '../server/notes/privacy.mjs';
 import { moveNoteOrFolder } from '../server/notes/store.mjs';
 import { learnNoteRules } from '../server/notes/moved-outside.mjs';
@@ -1002,6 +1003,41 @@ try {
     assert.equal(await isNoteAllowedForAgents(dirA, 'Ledger/l.md'), false);
     closeNoteIndex(dirA);
     closeNoteIndex(dirB);
+  });
+
+  await check('opening an inner folder then outer folder then closing outer again closes all, and single-computer settle puts nothing in trash', async () => {
+    const dir = path.join(root, 'reclose-and-no-trash');
+    process.env.ALEXANDRIA_APP_DATA = appDataPc;
+    await ensureArchiveLayout(dir);
+    await atomicWriteFile(path.join(dir, 'memory', 'notes', 'Outer', 'Inner', 'note.md'), '# Note\n\nInner text.\n', 'utf8');
+    await atomicWriteFile(path.join(dir, 'memory', 'notes', 'Outer', 'top.md'), '# Top\n\nOuter text.\n', 'utf8');
+
+    // Close Outer + Inner, open Inner, open Outer (clears inner allow), then close Outer again.
+    await setFoldersAgentAccess(dir, [
+      { folder: 'Outer', allowAgents: false },
+      { folder: 'Outer/Inner', allowAgents: false },
+    ]);
+    await setFolderAgentAccess(dir, 'Outer/Inner', true);
+    assert.equal(await isNoteAllowedForAgents(dir, 'Outer/Inner/note.md'), true);
+    await setFolderAgentAccess(dir, 'Outer', true);
+    assert.equal(await isNoteAllowedForAgents(dir, 'Outer/top.md'), true);
+    await setFolderAgentAccess(dir, 'Outer', false);
+    assert.equal(await isFolderAllowedForAgents(dir, 'Outer'), false, 'Outer closed again');
+    assert.equal(await isFolderAllowedForAgents(dir, 'Outer/Inner'), false, 'Inner closed with Outer');
+    assert.equal(await isNoteAllowedForAgents(dir, 'Outer/Inner/note.md'), false, 'Inner note closed with Outer');
+
+    // Open and close the same folder in one call: closed wins.
+    await setFoldersAgentAccess(dir, [
+      { folder: 'OneGo', allowAgents: true },
+      { folder: 'OneGo', allowAgents: false },
+    ]);
+    assert.equal(await isFolderAllowedForAgents(dir, 'OneGo'), false, 'open+close in one go ends closed');
+
+    // Single-computer reconcile with no second settings copy must leave .trash empty.
+    await reconcileSyncArchive(dir, { autoMerge: true, cleanCache: false, force: true });
+    const trashEntries = await fs.readdir(path.join(dir, '.trash')).catch(() => []);
+    assert.deepEqual(trashEntries, [], 'nothing put in .trash when there is no second settings copy');
+    closeNoteIndex(dir);
   });
 } finally {
   if (prevAppData === undefined) delete process.env.ALEXANDRIA_APP_DATA;

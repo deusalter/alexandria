@@ -225,9 +225,17 @@ export function docStampsForKey(key, doc) {
   let closed = 0;
   let open = 0;
   let unstampedClosed = false;
+  const chMatch = /^(ms-[^/]+)\/([^/:]+)$/.exec(key);
+  const chMsPrefix = chMatch ? `${chMatch[1]}/` : null;
+  const chNum = chMatch ? chMatch[2] : null;
   if (Array.isArray(doc.items)) {
     for (const x of doc.items) {
-      if (x && typeof x.ref === 'string' && ruleKeyOf(x.ref) === key) {
+      if (!x || typeof x.ref !== 'string') continue;
+      let matches = ruleKeyOf(x.ref) === key;
+      if (!matches && chMsPrefix && x.ref.startsWith(chMsPrefix) && isObject(x.numbered)) {
+        matches = Object.values(x.numbered).some((v) => String(v || '') === chNum);
+      }
+      if (matches) {
         const s = parseStampMs(x.closedAt);
         if (s > closed) closed = s;
         else if (s === 0) unstampedClosed = true;
@@ -406,7 +414,8 @@ export function applyPressToDocAndJournal(
   const seenOpened = new Set();
   for (const rawRef of openedRefs) {
     const key = ruleKeyOf(rawRef);
-    if (!key || seenOpened.has(key)) continue;
+    if (!key || seenOpened.has(key) || seenClosed.has(key)) continue;
+    if (items.some((x) => ruleKeyOf(x?.ref) === key)) continue;
     seenOpened.add(key);
     const stamp = nextPressStamp(key, [...knownDocs, nextDoc], j, now);
     const stampIso = formatStampIso(stamp);
@@ -476,8 +485,11 @@ export function applyPressToDocAndJournal(
       }
     }
     for (const k of beforeAllowKeys) {
-      if (!afterAllowMap.has(k) && !seenOpened.has(k) && j.entries[k]?.state === 'open') {
-        delete j.entries[k];
+      if (!afterAllowMap.has(k) && !seenOpened.has(k)) {
+        delete opened[k];
+        if (j.entries[k]?.state === 'open') {
+          delete j.entries[k];
+        }
       }
     }
   }
@@ -530,7 +542,7 @@ export function retireJournalFromExternalDocs(journal, docsWithHashes) {
         const { closed, open, unstampedClosed } = docStampsForKey(key, doc);
         const settled =
           rec.state === 'closed'
-            ? (closed >= rec.stamp && closed > 0) || open > rec.stamp
+            ? (closed >= rec.stamp && closed > 0) || unstampedClosed || open > rec.stamp
             : (open >= rec.stamp && open > 0) || (closed >= rec.stamp && closed > 0) || unstampedClosed;
         if (settled) {
           delete base.entries[key];

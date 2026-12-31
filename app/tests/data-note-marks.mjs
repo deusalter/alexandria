@@ -97,22 +97,31 @@ try {
     assert.deepEqual(await told(dir, ['zarf back']), []);
   });
 
-  await check('opening the one that has the old id leaves the other as it was, and so does taking its rule away', async ({ dir, rows, notes }) => {
+  await check('opening the one that has the old id leaves the other as it was, and so does taking its rule away', async ({ dir }) => {
+    let sub = 0;
     for (const open of [setAllowance, (at, ref) => setExclusion(at, ref, false)]) {
-      await rows(FILE, row('a-001', 'zarf public'));
-      await rows(OTHER, row('a-001', 'zarf secret', 'gulls', 35));
-      await setExclusion(dir, 'a-001');
-      await reconcileSyncArchive(dir);
-      const secret = (await notes()).find((n) => n.note === 'zarf secret').id;
-      await open(dir, 'a-001');
-      assert.equal(await isExcluded(dir, 'a-001'), false);
-      assert.equal(await isExcluded(dir, secret), true);
-      assert.deepEqual(await told(dir, ['zarf public', 'zarf secret']), ['zarf public']);
-      await setExclusion(dir, 'a-001');
-      await setExclusion(dir, secret, false);
-      assert.equal(await isExcluded(dir, secret), false, 'It is opened by itself');
-      assert.equal(await isExcluded(dir, 'a-001'), true);
-      await fs.writeFile(path.join(dir, 'privacy', 'exclusions.json'), '{"version":1,"items":[],"allow":[]}');
+      const atDir = path.join(dir, `case-${++sub}`);
+      const subPut = async (rel, text) => {
+        await fs.mkdir(path.dirname(path.join(atDir, rel)), { recursive: true });
+        await fs.writeFile(path.join(atDir, rel), text);
+      };
+      const subRows = (rel, ...rs) => subPut(rel, rs.map((r) => `${JSON.stringify(r)}\n`).join(''));
+      const subNotes = async () => (await fs.readFile(path.join(atDir, FILE), 'utf8')).split('\n').filter(Boolean).map((l) => JSON.parse(l));
+      await subPut('books/w-quay/meta.json', JSON.stringify({ id: 'w-quay', title: 'The Quay', author: 'Ann Marsh', texts: ['t-quay-1'] }));
+      await subPut('books/w-quay/text/001.json', JSON.stringify({ id: 't-quay-1', workId: 'w-quay', n: 1, title: 'One', blocks: [{ type: 'p', text: 'The stone quay held the river. The gulls went over it twice.' }] }));
+      await subRows(FILE, row('a-001', 'zarf public'));
+      await subRows(OTHER, row('a-001', 'zarf secret', 'gulls', 35));
+      await setExclusion(atDir, 'a-001');
+      await reconcileSyncArchive(atDir);
+      const secret = (await subNotes()).find((n) => n.note === 'zarf secret').id;
+      await open(atDir, 'a-001');
+      assert.equal(await isExcluded(atDir, 'a-001'), false);
+      assert.equal(await isExcluded(atDir, secret), true);
+      assert.deepEqual(await told(atDir, ['zarf public', 'zarf secret']), ['zarf public']);
+      await setExclusion(atDir, 'a-001');
+      await setExclusion(atDir, secret, false);
+      assert.equal(await isExcluded(atDir, secret), false, 'It is opened by itself');
+      assert.equal(await isExcluded(atDir, 'a-001'), true);
     }
   });
 

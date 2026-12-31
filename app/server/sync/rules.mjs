@@ -96,35 +96,49 @@ export function mergeRulesSources(rawDocs, journal = null, { includeJournalOpen 
     .map((doc) => ({ ...doc, items: listOf(doc?.items), allow: listOf(doc?.allow) }));
 
   // 1. Collect closed items from every doc and every closed journal press.
-  const allClosed = [...docs.flatMap((doc) => doc.items)];
+  const allClosed = docs.flatMap((doc, srcIdx) => doc.items.map((item) => ({ item, srcIdx })));
   if (journal && isObject(journal.entries)) {
     for (const rec of Object.values(journal.entries)) {
       if (rec?.state === 'closed' && isObject(rec.entry) && typeof rec.entry.ref === 'string') {
         const stamp = parseStampMs(rec.stamp);
         allClosed.push({
-          ...rec.entry,
-          ref: wholeRef(rec.entry.ref),
-          ...(stamp > 0 ? { closedAt: formatStampIso(stamp) } : {}),
+          srcIdx: -1,
+          item: {
+            ...rec.entry,
+            ref: wholeRef(rec.entry.ref),
+            ...(stamp > 0 ? { closedAt: formatStampIso(stamp) } : {}),
+          },
         });
       }
     }
   }
 
   const items = new Map();
-  const addItem = (x) => {
+  const itemSources = new Map();
+  const addItem = (x, srcIdx) => {
     const k = keyOf(x.ref);
     const was = items.get(k);
+    if (was && itemSources.get(k) === srcIdx && srcIdx >= 0 && !isOne(was, x) && (was.numbered || x.numbered)) {
+      let extraKey = `${k}\0${items.size}`;
+      while (items.has(extraKey)) extraKey += '_';
+      items.set(extraKey, x);
+      itemSources.set(extraKey, srcIdx);
+      return;
+    }
     items.set(k, was ? oneOf(was, x, [...new Set([...(filesOf(was) || []), ...(filesOf(x) || [])])].sort()) : x);
+    itemSources.set(k, was ? -2 : srcIdx);
   };
   const moving = [];
-  for (const x of allClosed.sort((a, b) => Boolean(filesOf(a)) - Boolean(filesOf(b)) || (textOf(a) < textOf(b) ? -1 : 1))) {
+  for (const { item: x, srcIdx } of allClosed.sort(
+    (a, b) => Boolean(filesOf(a.item)) - Boolean(filesOf(b.item)) || (textOf(a.item) < textOf(b.item) ? -1 : 1)
+  )) {
     const was = items.get(keyOf(x.ref));
     if (was && !isOne(was, x) && (filesOf(x) || x.id)) {
       moving.push(x);
       if (!filesOf(was) && !was.id) items.set(keyOf(x.ref), { ...was, id: x.ref });
-    } else addItem(x);
+    } else addItem(x, srcIdx);
   }
-  for (const x of moving) addItem(waiting(x, items));
+  for (const x of moving) addItem(waiting(x, items), -2);
 
   // 2. Collect highest explicit open stamp per path across docs (`opened` + stamped `allow`) and journal.
   const bestOpenByKey = new Map(); // ruleKey -> { stamp, allowEntry }
@@ -327,6 +341,20 @@ function sameJsonValue(a, b) {
   return true;
 }
 
+function normalizeRulesForCompare(doc) {
+  if (!isObject(doc)) return null;
+  const out = {
+    version: doc.version ?? 1,
+    updated: typeof doc.updated === 'string' ? doc.updated : null,
+    items: Array.isArray(doc.items) ? doc.items : [],
+    allow: Array.isArray(doc.allow) ? doc.allow : [],
+    allowedUnisolatedAgents: Array.isArray(doc.allowedUnisolatedAgents) ? doc.allowedUnisolatedAgents : [],
+  };
+  if (doc.sharedNotesClosedOnce) out.sharedNotesClosedOnce = true;
+  if (isObject(doc.opened) && Object.keys(doc.opened).length) out.opened = doc.opened;
+  return out;
+}
+
 /** What is written: the `rules` of every computer as one, or null, and the `copies` that lie beside the file; `two` when it is two in one. */
 async function readAll(archiveDir) {
   const file = safeResolve(archiveDir, ...RULES_REL.split('/'));
@@ -389,8 +417,15 @@ async function readAll(archiveDir) {
   const readableDocs = [mainParsed, ...copyDocs].filter(Boolean);
 
   if (mainReadable) {
+    const hasJournalEntries = Boolean(journal && Object.keys(journal.entries || {}).length > 0);
+    const hasOpenedMarks = Boolean(isObject(mainParsed?.opened) && Object.keys(mainParsed.opened).length > 0);
+    if (!two && copyDocs.length === 0 && !hasJournalEntries && !hasOpenedMarks) {
+      return { file, mainParsed, mainReadable: true, hasUnreadableCopy, rules: mainParsed, copies, copyDocs, two, needsWrite: false };
+    }
     const rules = mergeRulesSources(readableDocs, journal, { includeJournalOpen: true });
-    const needsWrite = !hasUnreadableCopy && (two || !sameJsonValue(mainParsed, rules));
+    const needsWrite =
+      !hasUnreadableCopy &&
+      (two || !sameJsonValue(normalizeRulesForCompare(mainParsed), normalizeRulesForCompare(rules)));
     return { file, mainParsed, mainReadable: true, hasUnreadableCopy, rules, copies, copyDocs, two, needsWrite };
   }
 
@@ -451,7 +486,7 @@ export async function settleRules(archiveDir, { deferTrash = false } = {}) {
   const before = await inspectRulesSig(path.resolve(archiveDir)).catch(() => null);
   let didChange = false;
   if (needsWrite && rules) {
-    if (mainParsed || two) await copyToTrash(archiveDir, file).catch(() => {});
+    if (copies.length > 0 || two) await copyToTrash(archiveDir, file).catch(() => {});
     await writeRulesFile(archiveDir, rules, { updateMark: true });
     didChange = true;
   }
