@@ -652,6 +652,15 @@ await studioSuite(({ t, check, open, here }) => [
     await p.mouse.move(pageBox.x + pageBox.width * 0.65, pageBox.y + pageBox.height * 0.5);
     for (let i = 0; i < 6; i++) await p.mouse.wheel(0, 260);
     await p.waitForFunction((y0) => AX.state.page.view.scrollDOM.scrollTop > y0 + 600, startWheel);
+    await p.evaluate(() => new Promise((done) => {
+      let last = -1, same = 0;
+      const tick = () => {
+        const y = Math.round(AX.state.page.view.scrollDOM.scrollTop);
+        if (y === last) { if (++same >= 3) return done(); } else { last = y; same = 0; }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    }));
     const wheelPos = await scrollTop();
     const paraTarget = await p.evaluate(() => {
       const v = AX.state.page.view, sc = v.scrollDOM.getBoundingClientRect();
