@@ -396,6 +396,8 @@ try {
       }
       await fp.mouse.move(960, 1060, { steps: 4 });
       await fp.waitForFunction(() => !document.body.classList.contains('book-away'), null, { timeout: 4000 }).catch(() => {});
+      // Wait for the background page count ("1 of ~10" -> "1 of 10") to settle so its own width change does not race with the peek.
+      await fp.waitForFunction(() => !document.querySelector('.read-foot .read-approx') && !/~\d/.test(document.querySelector('.read-foot .read-place')?.textContent || ''), null, { timeout: 6000 }).catch(() => {});
       await fp.waitForTimeout(120);
 
       const before = await measureFoot();

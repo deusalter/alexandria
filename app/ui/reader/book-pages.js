@@ -39,6 +39,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
   let dirtyBefore = false;
   let backCap = null;
   let heldIdx = -1;
+  let heldDirty = false;
 
   function calibratedCpp() {
     return computeCalibratedCpp(chars, exact, baseCpp);
@@ -124,6 +125,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     dirtyBefore = false;
     backCap = null;
     heldIdx = -1;
+    heldDirty = false;
     rebuildPrefix();
   }
 
@@ -147,6 +149,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
           if (shown[i] !== n) {
             dirtyBefore = true;
             heldIdx = i;
+            heldDirty = true;
           }
           return isExact ? prevExact !== n : false;
         }
@@ -173,6 +176,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
       for (let j = i + 1; j < C; j++) shown[j] = best(j, cal);
       dirtyBefore = false;
       for (let j = 0; j < i; j++) if (exact[j] == null || exact[j] !== shown[j]) { dirtyBefore = true; break; }
+      if (!dirtyBefore && heldIdx < 0) heldDirty = false;
       rebuildPrefix();
       return true;
     }
@@ -181,6 +185,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
       currentIdx = i;
       backCap = null;
       heldIdx = -1;
+      heldDirty = false;
       const cal = calibratedCpp();
       for (let j = 0; j < C; j++) shown[j] = best(j, cal);
       dirtyBefore = false;
@@ -199,6 +204,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
       for (let j = i + 1; j < C; j++) shown[j] = best(j, cal);
       dirtyBefore = false;
       for (let j = 0; j < i; j++) if (exact[j] == null || exact[j] !== shown[j]) { dirtyBefore = true; break; }
+      if (!dirtyBefore && heldIdx < 0) heldDirty = false;
       rebuildPrefix();
       return true;
     }
@@ -342,9 +348,11 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
       dirtyBefore = false;
       const end = currentIdx >= 0 ? currentIdx : C;
       for (let j = 0; j < end; j++) if (exact[j] == null || exact[j] !== shown[j]) { dirtyBefore = true; break; }
+      if (!dirtyBefore) heldDirty = false;
       rebuildPrefix();
       return true;
     }
+    if (!dirtyBefore) heldDirty = false;
     return false;
   }
 
@@ -375,6 +383,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     get trueTotal() { let s = 0; for (let i = 0; i < C; i++) s += exact[i] ?? shown[i]; return Math.max(1, s); },
     get currentIdx() { return currentIdx; },
     get heldIdx() { return heldIdx; },
+    get heldDirty() { return heldDirty; },
     get dirtyBefore() { return dirtyBefore; },
     get exactCount() { let n = 0; for (let i = 0; i < C; i++) if (exact[i] != null) n++; return n; },
     get complete() { return exact.every((v) => v != null); },
@@ -905,7 +914,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const turned = Boolean(flow.type.turned);
     const modeChanged = lastTurned !== null && lastTurned !== turned;
     lastTurned = turned;
-    const releaseMode = (modeChanged && (model.heldIdx >= 0 || model.dirtyBefore)) || (turned && model.heldIdx >= 0);
+    const releaseMode = (modeChanged && (model.heldIdx >= 0 || model.heldDirty)) || (turned && model.heldIdx >= 0);
     const measured = exactPagesOf(P);
     let kind = 'active';
     if (reason === 'goto' && !layoutChanged) {
@@ -1030,7 +1039,8 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const start = idx >= 0 ? model.chapterStart(idx) - 1 : 0;
     const ownPages = Math.max(1, P.wordPages || P.pages || 1);
     const shownPages = idx >= 0 ? Math.max(1, model.chapterPages(idx)) : ownPages;
-    const ofStr = ` of ${model.certain ? '' : '~'}${formatPage(model.total)}`;
+    const certain = model.certain && !(flow.type.turned && P._chunked && !P._chunksComplete);
+    const ofStr = ` of ${certain ? '' : '~'}${formatPage(model.total)}`;
     if (spread) {
       const a = sheetIdx * 2 + 1, c = sheetIdx * 2 + 2;
       const p1 = a <= ownPages ? formatPage(start + mapLocal(a, ownPages, shownPages)) : '';
@@ -1062,7 +1072,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const colStart = spread ? sheetIdx * 2 : sheetIdx;
     const cRect = P.col.getBoundingClientRect();
     const scroll = P.col.scrollLeft;
-    const colOf = (r) => Math.max(0, Math.floor(((rtl ? cRect.right - r.right - scroll : r.left - cRect.left + scroll) + 2) / one));
+    const colOf = (r) => (P._chunked ? (P._chunkGlobalColStart || 0) : 0) + Math.max(0, Math.floor(((rtl ? cRect.right - r.right - scroll : r.left - cRect.left + scroll) + 2) / one));
     const colLabel = (targetCol) => {
       let label = '';
       for (const { b, el } of P.blocks.values()) {
@@ -1121,6 +1131,12 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const chPages = model.chapterPages(idx);
     if (chPages <= 1 || (!place.block && place.frac == null)) return formatPage(chStart);
     const P = flow.pageOf(place.textId);
+    if (P?.page?.isConnected && flow.type.turned && P._chunked && place.block && P._headingPages?.has(place.block)) {
+      const ownPages = Math.max(1, P.wordPages || P.pages || 1);
+      const rawPage = clamp(P._headingPages.get(place.block), 1, ownPages);
+      const mapped = mapLocal(rawPage, ownPages, chPages) - 1;
+      return formatPage(chStart + clamp(mapped, 0, chPages - 1));
+    }
     if (P?.page?.isConnected && place.block && P.blocks.has(place.block)) {
       const el = P.blocks.get(place.block).el;
       if (flow.type.turned && flow.geo) {
@@ -1133,7 +1149,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
           const localCol = Math.max(0, Math.floor((from + 2) / (flow.geo.measure + flow.geo.fold)));
           if (P._chunked) {
             const ownPages = Math.max(1, P.wordPages || P.pages || 1);
-            const rawPage = clamp((P._chunkPageStart || 0) + localCol + 1, 1, ownPages);
+            const rawPage = clamp((P._chunkGlobalColStart || 0) + localCol + 1, 1, ownPages);
             const mapped = mapLocal(rawPage, ownPages, chPages) - 1;
             return formatPage(chStart + clamp(mapped, 0, chPages - 1));
           }
@@ -1165,22 +1181,40 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
       const bi = P._blockIndex?.get(place.block);
       if (bi != null) {
         const blocks = P.chapter?.blocks || [];
-        let pageOff = 0;
+        const ownPages = Math.max(1, P.wordPages || P.pages || 1);
         for (let i = 0; i < P._chunks.length; i++) {
           const c = P._chunks[i];
-          const cPages = Math.max(1, P._chunksComplete ? c.pages : (c.shownPages ?? c.pages));
-          if (bi >= c.start && bi < c.end) {
-            let beforeChars = 0;
-            for (let k = c.start; k < bi; k++) beforeChars += blockText(blocks[k]).length;
-            const totalCharsInChunk = Math.max(1, c.chars || 1);
-            const inChunk = Math.min(cPages - 1, Math.floor(clamp(beforeChars / totalCharsInChunk, 0, 0.9999) * cPages));
-            const ownPages = Math.max(1, P.wordPages || P.pages || 1);
-            const rawPage = clamp(pageOff + inChunk + 1, 1, ownPages);
+          const next = P._chunks[i + 1];
+          const hi = next ? next.start : c.end;
+          if (bi >= c.start && bi < hi) {
+            const cStartPage = c.globalColStart + c.showStart;
+            const cPages = Math.max(1, c.ownedPages || 1);
+            let beforeChars = 0, totalChars = 0;
+            for (let k = c.start; k < hi; k++) {
+              const len = blockText(blocks[k]).length;
+              if (k < bi) beforeChars += len;
+              totalChars += len;
+            }
+            const inChunk = Math.min(cPages - 1, Math.floor(clamp(beforeChars / Math.max(1, totalChars), 0, 0.9999) * cPages));
+            const rawPage = clamp(cStartPage + inChunk + 1, 1, ownPages);
             const mapped = mapLocal(rawPage, ownPages, chPages) - 1;
             return formatPage(chStart + clamp(mapped, 0, chPages - 1));
           }
-          pageOff += cPages;
         }
+        const last = P._chunks.at(-1);
+        const chainedEnd = last ? (last.globalColStart + (last.showEnd || last.ownedPages || 1)) : 0;
+        const remPages = Math.max(1, ownPages - chainedEnd);
+        const fromIdx = last ? last.end : 0;
+        let beforeChars = 0, totalChars = 0;
+        for (let k = fromIdx; k < blocks.length; k++) {
+          const len = blockText(blocks[k]).length;
+          if (k < bi) beforeChars += len;
+          totalChars += len;
+        }
+        const inRem = Math.min(remPages - 1, Math.floor(clamp(beforeChars / Math.max(1, totalChars), 0, 0.9999) * remPages));
+        const rawPage = clamp(chainedEnd + inRem + 1, 1, ownPages);
+        const mapped = mapLocal(rawPage, ownPages, chPages) - 1;
+        return formatPage(chStart + clamp(mapped, 0, chPages - 1));
       }
     }
     const chBreaks = breaks.get(place.textId);

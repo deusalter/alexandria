@@ -222,7 +222,8 @@ const CHAP_LIST_RE = new RegExp(
   'gi',
 );
 const LIST_ITEM_RE = new RegExp(`(?:^|\\s*(to|through|thru|[-–—]|,\\s*(?:and\\b|&)|,|&|\\band\\b)\\s*)(?:(chapters?|ch\\.?)\\s+)?(${NUM_EXPR})`, 'gi');
-const COUNTED_AFTER_NUM_RE = /^\s+(?:other|more|extra|further|additional|different|separate|new|old|short|long|brief|quick|small|big|major|minor|main|key|earlier|later|half|full|whole|things?|items?|points?|reasons?|questions?|ideas?|notes?|scenes?|lines?|words?|pages?|paragraphs?|sentences?|people|persons?|characters?|places?|ways?|parts?|acts?|beats?|threads?|drafts?|versions?|copies?|issues?|mistakes?|errors?|gaps?|times?|days?|weeks?|months?|years?|hours?|minutes?|seconds?|hundred|thousand|million|percent)\b/i;
+const COUNTED_NOUN_PAT = '(?:things?|items?|points?|reasons?|questions?|ideas?|notes?|scenes?|lines?|words?|pages?|paragraphs?|sentences?|people|persons?|characters?|places?|ways?|parts?|acts?|beats?|threads?|drafts?|versions?|copies?|issues?|mistakes?|errors?|gaps?|examples?|details?|steps?|changes?|edits?|times?|days?|weeks?|months?|years?|hours?|minutes?|seconds?|hundred|thousand|million|percent)';
+const COUNTED_AFTER_NUM_RE = new RegExp(`^\\s+(?:(?:other|extra|additional|different|separate|new|old|short|long|brief|quick|small|big|major|minor|main|key|half|full|whole)\\b|more(?!\\s+(?:[a-z]+ly|than|like|often|soon|well|in|on|with|for|to|into|about|before|after)\\b)\\b|(?:further|earlier|later)\\s+${COUNTED_NOUN_PAT}\\b|${COUNTED_NOUN_PAT}\\b)`, 'i');
 
 export function hasChapterReferenceHint(text) {
   return typeof text === 'string' && /\b(?:chapters?|ch\.?)\b/i.test(text);

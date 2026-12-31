@@ -27,13 +27,21 @@ const dotParts = parts => {
 function syncWrappedDots(root) {
   if (!root || !root.isConnected) return;
   for (const row of root.querySelectorAll('.lib-flap-facts, .lib-flap-status')) {
+    row.querySelectorAll('.lib-flap-brk').forEach(el => el.remove());
     const bits = [...row.querySelectorAll('.lib-flap-bit')];
+    for (const bit of bits) bit.classList.remove('line-start');
     let prevTop = null;
     for (const bit of bits) {
-      bit.classList.remove('line-start');
       const top = bit.offsetTop;
-      if (prevTop !== null && top > prevTop + 2) bit.classList.add('line-start');
-      prevTop = top;
+      if (prevTop !== null && top > prevTop + 2) {
+        bit.classList.add('line-start');
+        // Hiding the leading dot narrows the item; if flex pulls it back onto the previous line,
+        // keep the break so two adjacent items on the same line are never left without a dot.
+        if (bit.offsetTop <= prevTop + 2) {
+          bit.before(h('span', { class: 'lib-flap-brk', 'aria-hidden': 'true' }));
+        }
+      }
+      prevTop = bit.offsetTop;
     }
   }
 }
@@ -407,6 +415,7 @@ export function createBookFlap(el, { open, aboutHref, close, access, filterColle
     el.replaceChildren(inner);
     if (prevId !== w.id) el.scrollTop = 0;
     requestAnimationFrame(() => { if (!dead && el.isConnected) syncWrappedDots(inner); });
+    document.fonts?.ready?.then(() => { if (!dead && inner.isConnected) syncWrappedDots(inner); });
     if (focusSel) {
       const target = el.querySelector(focusSel);
       if (target) target.focus({ preventScroll: true });

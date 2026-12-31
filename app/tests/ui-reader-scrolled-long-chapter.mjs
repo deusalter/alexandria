@@ -296,15 +296,21 @@ try {
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       const el = document.querySelector('[data-block="t-scrolled-long-1:b1502"]');
       el.scrollIntoView({ block: 'center' });
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await new Promise((r) => setTimeout(r, 220));
       const pn = el.querySelector('.pn');
       const r = pn?.getBoundingClientRect();
+      const er = el.getBoundingClientRect();
+      const opacity = pn ? parseFloat(getComputedStyle(pn).opacity) : 0;
       window.AX.state.page.flow.setType({ numbers: false });
-      return { inBand: Boolean(el.closest('.blk-band')), w: Math.round(r?.width || 0), h: Math.round(r?.height || 0), opacity: pn ? getComputedStyle(pn).opacity : '0' };
+      return { inBand: Boolean(el.closest('.blk-band')), w: Math.round(r?.width || 0), h: Math.round(r?.height || 0), leftOfText: Boolean(r && r.left < er.left), opacity };
     });
-    must(pnVis.inBand && pnVis.w > 4 && pnVis.h > 8 && pnVis.opacity === '1', `paragraph number clipped inside band: ${JSON.stringify(pnVis)}`);
+    must(pnVis.inBand && pnVis.w > 4 && pnVis.h > 8 && pnVis.leftOfText && pnVis.opacity > 0.5, `paragraph number clipped inside band: ${JSON.stringify(pnVis)}`);
 
     // 8. Way-back returns from late heading jump to Chapter 1.
+    while (await page.locator('.way-back').count()) {
+      await page.click('.way-back');
+      await page.waitForTimeout(80);
+    }
     await page.evaluate(async () => { await window.AX.state.page.flow.go('t-scrolled-long-1', { block: 't-scrolled-long-1:b18', at: 0 }); });
     await page.waitForFunction(() => /Chapter 1\b/.test(document.querySelector('.read-name')?.textContent || ''), null, { timeout: 10000 });
     await page.keyboard.press('Alt+c');
