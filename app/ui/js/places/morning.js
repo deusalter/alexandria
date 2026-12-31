@@ -226,8 +226,8 @@ export function mount(main, route, ctx) {
     const out = {};
     if (Number.isInteger(t.from?.at) && t.from.at >= 0) out.at = t.from.at;
     if (t.kind === 'question' && t.agent) {
-      if (typeof t.beside?.words === 'string' && t.beside.words.trim()) out.quote = t.beside.words.trim().slice(0, 240);
-      if (typeof t.words === 'string' && t.words.trim()) out.question = t.words.trim().slice(0, 240);
+      if (typeof t.beside?.words === 'string' && t.beside.words.trim()) out.quote = t.beside.words.trim();
+      if (typeof t.words === 'string' && t.words.trim()) out.question = t.words.trim();
     } else if (typeof t.words === 'string' && t.words.trim()) {
       out.quote = t.words.trim().slice(0, 240);
     }

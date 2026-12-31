@@ -123,8 +123,8 @@ export function normalizeAnchorInput(rawAnchor) {
         if (!p || typeof p !== 'object' || Array.isArray(p)) return null;
         const entry = {};
         if (Number.isInteger(p.at) && p.at >= 0) entry.at = p.at;
-        if (typeof p.quote === 'string' && p.quote.trim()) entry.quote = p.quote.trim().slice(0, 320);
-        if (typeof p.question === 'string' && p.question.trim()) entry.question = p.question.trim().slice(0, 320);
+        if (typeof p.quote === 'string' && p.quote.trim()) entry.quote = p.quote.trim().slice(0, 4000);
+        if (typeof p.question === 'string' && p.question.trim()) entry.question = p.question.trim().slice(0, 1000);
         return Object.keys(entry).length > 0 ? entry : null;
       };
       const places = {};

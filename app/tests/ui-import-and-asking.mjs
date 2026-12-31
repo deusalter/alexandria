@@ -604,10 +604,11 @@ try {
     });
     const oneParaRef = `${msOnePara.id}/01`;
 
-    // Also a ~4,200-char single-paragraph chapter (exceeds draftNear LONG = 3,000)
+    // Also a ~4,200-char single-paragraph chapter (exceeds draftNear LONG = 3,000) with a footnote mark among the first words of the last sentence
     const hugeParaStart = 'HUGE_PARA_START_MARKER: First watch began under a copper moon.';
-    const hugeParaEnd = 'HUGE_PARA_END_MARKER: Dawn found the breakwater dry and silent.';
-    const hugePara = `${hugeParaStart} ${'The wind shifted west along the outer shingle while bells rang from the moored sloops. '.repeat(48).trim()} ${hugeParaEnd}`;
+    const hugeParaEnd = 'She shut the ledger[^1] and bolted the HUGE_PARA_END_MARKER door.';
+    const hugeParaEndPlain = 'She shut the ledger and bolted the HUGE_PARA_END_MARKER door.';
+    const hugePara = `${hugeParaStart} ${'The wind shifted west along the outer shingle while bells rang from the moored sloops. '.repeat(48).trim()} ${hugeParaEnd}\n\n[^1]: Kept under the bench.`;
     assert.ok(hugePara.length > 4000, `expected >4,000-char paragraph, got ${hugePara.length}`);
     await api(`/api/manuscripts/${encodeURIComponent(msOnePara.id)}/chapters/2`, {
       method: 'PUT',
@@ -628,15 +629,15 @@ try {
     assert.ok(pOnePara3.includes('LONG_PARA_END_MARKER'), '3-item same-paragraph Ask must keep end window');
     assert.ok(pOnePara3.includes('LONG_PARA_Q_811'), '3-item same-paragraph Ask must keep question text');
 
-    // Direct >4,000-char single-paragraph check
+    // Direct >4,000-char single-paragraph check with footnote mark in the first words of the last sentence
     const pHugePara = await askMorning([hugeParaRef], {
       [hugeParaRef]: [
         { quote: hugeParaStart, question: 'HUGE_PARA_Q_812: What happened on first watch?' },
-        { quote: hugeParaEnd, at: hugePara.length },
+        { quote: hugeParaEndPlain, at: hugePara.length },
       ],
     });
     assert.ok(pHugePara.includes('HUGE_PARA_START_MARKER'), '4,200-char same-paragraph Ask must keep start window');
-    assert.ok(pHugePara.includes('HUGE_PARA_END_MARKER'), '4,200-char same-paragraph Ask must keep end window');
+    assert.ok(pHugePara.includes('HUGE_PARA_END_MARKER'), '4,200-char same-paragraph Ask with footnote mark must keep end window');
     assert.ok(pHugePara.includes('HUGE_PARA_Q_812'), '4,200-char same-paragraph Ask must keep question text');
 
     const clearMorningAndHand = async () => {
@@ -856,6 +857,78 @@ try {
     assert.ok(putMemHtml.ok, `failed to update memory entry with HTML comment: ${putMemHtml.status} ${putMemHtml.text}`);
     const pMemHtmlAfter = await askMorning([memId], { [memId]: { quote: memSentence, question: memQuestion } });
     assert.ok(!pMemHtmlAfter.includes('MEM_Q_612') && !pMemHtmlAfter.includes('MEM_FACT_512'), 'server must not send memory question after its sentence is in an HTML comment');
+
+    // Long (>240-char) sentence on a morning page: tail past char 240 wrapped while #morning stays open (no reload)
+    const longLead = 'After the harbour bell struck eleven, Clara walked all the way down the wet granite steps past the stacked lobster pots, the folded canvas sails, the rusted anchor chains, and the weathered tide boards until she reached the narrow stone culvert standing ';
+    const longTail = 'LONG_SENTENCE_TAIL_914: by the northern sluice.';
+    const longFullSentence = `${longLead}${longTail}`;
+    assert.ok(longLead.length > 245 && longFullSentence.length > 290, `expected marker past 240 chars, lead=${longLead.length}, total=${longFullSentence.length}`);
+    const longSentenceQ = 'LONG_SENTENCE_Q_915: Why did Clara walk down to the northern sluice?';
+    await api(`/api/manuscripts/${encodeURIComponent(msOnePara.id)}/chapters/3`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Sluice', text: longFullSentence }),
+    });
+    const longSentRef = `${msOnePara.id}/03`;
+    fs.writeFileSync(path.join(morningDir, `${todayIso}.json`), JSON.stringify({
+      day: todayIso,
+      at: new Date().toISOString(),
+      agent: 'claude',
+      do: [{
+        agent: 'claude',
+        verb: 'morning.compose',
+        target: { surface: 'morning' },
+        params: {
+          day: todayIso,
+          lead: 'question',
+          side: 'left',
+          order: ['writing', 'reading'],
+          question: {
+            about: longSentRef,
+            words: longFullSentence,
+            text: longSentenceQ,
+          },
+        },
+      }],
+    }, null, 2), 'utf8');
+    await api('/api/state', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'last.studio', value: longSentRef, seq: Date.now() * 1000 + 500000 }),
+    });
+    await clearMorningAndHand();
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForSelector('.page.morning .mn-question[data-agent]');
+    assert.ok((await page.locator('.page.morning .mn-question[data-agent]').textContent()).includes('LONG_SENTENCE_Q_915'), 'open long-sentence question should render on #morning');
+
+    // Ask once while open (confirm question travels)
+    const beforeLongOpen = seenPrompts.length;
+    await page.keyboard.press('@');
+    const inp7 = page.locator('.dl-leaf textarea, .dlg textarea, .dl-dock textarea').first();
+    await inp7.waitFor({ state: 'visible' });
+    await inp7.fill('Tell me about this scene.');
+    await inp7.press('Enter');
+    await waitForCondition(() => seenPrompts.length > beforeLongOpen, 'stand-in agent did not receive open long-sentence prompt', 12000);
+    assert.ok(seenPrompts.at(-1).includes('LONG_SENTENCE_Q_915'), 'open long-sentence question should travel');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+
+    // Wrap the tail past char 240 via API WITHOUT reloading #morning, then ask again from the same open page
+    const updLong = await api(`/api/manuscripts/${encodeURIComponent(msOnePara.id)}/chapters/3`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Sluice', text: `${longLead}%%${longTail}%%` }),
+    });
+    assert.ok(updLong.ok, `failed to update long-sentence chapter: ${updLong.status} ${updLong.text}`);
+    const beforeLongWrapped = seenPrompts.length;
+    await page.keyboard.press('@');
+    const inp8 = page.locator('.dl-leaf textarea, .dlg textarea, .dl-dock textarea').first();
+    await inp8.waitFor({ state: 'visible' });
+    await inp8.fill('Ask again without reloading.');
+    await inp8.press('Enter');
+    await waitForCondition(() => seenPrompts.length > beforeLongWrapped, 'stand-in agent did not receive post-edit long-sentence prompt', 12000);
+    const pLongAfter = seenPrompts.at(-1);
+    assert.ok(!pLongAfter.includes('LONG_SENTENCE_Q_915') && !pLongAfter.includes('LONG_SENTENCE_TAIL_914'), 'same open #morning page must not send question or tail after tail past char 240 is wrapped');
   });
 
   // 5. Read-picker ArrowDown reaches folder expand arrows when no chapters or direct notes are open

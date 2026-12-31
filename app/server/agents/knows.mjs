@@ -1762,15 +1762,16 @@ function findMorningAnchorSpan(cleanText, { rawText = '', at = null, quote = '' 
   if (q) {
     const direct = cleanText.lastIndexOf(q);
     if (direct >= 0) return [direct, direct + q.length];
-    // Tolerate markdown marks or collapsed spaces between words inside the quoted passage.
-    const words = q.match(/[\p{L}\p{N}]+/gu) || [];
+    // Tolerate markdown marks, footnote markers, or collapsed spaces between words inside the quoted passage.
+    const words = q.replace(/\[\^[^\]\s]+\]/g, ' ').match(/[\p{L}\p{N}]+/gu) || [];
     if (words.length >= 2) {
+      const searchable = cleanText.replace(/\[\^[^\]\s]+\]/g, (m) => ' '.repeat(m.length));
       const pick = words.length > 10 ? words.slice(-10) : words;
       const pat = pick.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[^\\p{L}\\p{N}]{1,12}');
       try {
         const re = new RegExp(pat, 'giu');
         let last = null;
-        for (const m of cleanText.matchAll(re)) last = m;
+        for (const m of searchable.matchAll(re)) last = m;
         if (last) return [last.index, last.index + last[0].length];
       } catch {}
     }
