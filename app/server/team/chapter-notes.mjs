@@ -3,6 +3,7 @@
 import { objectsIn } from '../manuscripts/suggestions.mjs';
 import { formatChapterId } from '../manuscripts/paths.mjs';
 import { anchor } from '../../ui/desk/passage.js';
+import { folderTier, isOldPaper } from './novel.mjs';
 import { forAgents, standsOpen } from './since.mjs';
 
 function replies(raw) {
@@ -35,7 +36,7 @@ function rank(chapter, notes) {
     n.overlap = [...useful(n.text.slice(0, 8000))].filter(w => words.has(w)).length;
   }
   const score = n => n.named ? 4 + n.named : links.has(fold(stem(n.path))) ? 3 : /\b(?:places|world|characters|people|timeline|rules)\b/i.test(n.path) ? 2 : 1;
-  return notes.sort((a, b) => score(b) - score(a) || b.overlap - a.overlap || a.path.localeCompare(b.path));
+  return notes.sort((a, b) => score(b) - score(a) || (a.tier ?? 1) - (b.tier ?? 1) || b.overlap - a.overlap || a.path.localeCompare(b.path));
 }
 
 function exact(item, words, originals) {
@@ -52,8 +53,11 @@ const overlaps = (s, t) => s && t && s.ref === t.ref &&
 export async function checkChapter({ r, ms, reach, was, pairs, fence, call, save }) {
   const c = reach.chapters.find(x => x.n === r.about.n && x.open);
   const text = forAgents(was.get(c.ref) || '');
-  const notes = rank(text, reach.notes.filter(n => n.open && was.has('note:' + n.path))
-    .map(n => ({ path: n.path, ref: 'note:' + n.path, kind: 'note', title: n.title, also: n.also, text: forAgents(was.get('note:' + n.path)) }))
+  const openNotes = reach.notes.filter(n => n.open && was.has('note:' + n.path));
+  const liveNotes = openNotes.filter(n => !isOldPaper(n.path, reach.folders));
+  const pool = liveNotes.length ? liveNotes : openNotes;
+  const notes = rank(text, pool
+    .map(n => ({ path: n.path, ref: 'note:' + n.path, kind: 'note', title: n.title, also: n.also, tier: folderTier(n.path, reach.folders), text: forAgents(was.get('note:' + n.path)) }))
     .filter(n => n.text.trim()));
   if (!notes.length || !text.trim()) throw new Error('There is no open chapter and note to compare.');
   // Offsets in earlier decisions belong to the draft at the time of the decision.

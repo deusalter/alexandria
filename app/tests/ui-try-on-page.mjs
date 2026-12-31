@@ -69,7 +69,7 @@ try {
   const savedPlace = { textId: ch2, block: ch2Block, at: 0, book: 0.65 };
   await send('PUT', '/api/state', { key: 'theme', value: 'mordant' });
   await send('PUT', '/api/state', { key: 'light', value: 'day' });
-  await send('PUT', '/api/state', { key: 'graph.mordant', value: 'celestial' });
+  await send('PUT', '/api/state', { key: 'graph.of.mordant', value: 'celestial' });
   await send('PUT', '/api/state', { key: 'last.reader', value: ch2 });
   await send('PUT', '/api/state', { key: `last.${workId}`, value: ch2 });
   await send('PUT', '/api/state', { key: `place.${workId}`, value: savedPlace });
@@ -286,7 +286,7 @@ try {
     await page.keyboard.press('Escape');
     await page.waitForSelector('.set-graphs [data-id="celestial"][aria-checked="true"]');
     watchTrial = false;
-    must(readStateJson(srv.archiveDir)['graph.mordant'] === 'celestial', 'Esc changed persisted graph.mordant');
+    must(readStateJson(srv.archiveDir)['graph.of.mordant'] === 'celestial', 'Esc changed persisted graph.of.mordant');
 
     // Launch by mouse ("On your graph"), step twice, press Keep
     await page.locator('.set-graph-plate .look-try').click();
@@ -296,7 +296,7 @@ try {
     await page.locator('#try-bar .try-keep').click();
     await page.waitForSelector('.set-graphs [data-id="cloisonne"][aria-checked="true"]');
     await page.waitForTimeout(300);
-    must(readStateJson(srv.archiveDir)['graph.mordant'] === 'cloisonne', 'Keep did not persist cloisonne');
+    must(readStateJson(srv.archiveDir)['graph.of.mordant'] === 'cloisonne', 'Keep did not persist cloisonne');
   });
 
   await ctx.close();
