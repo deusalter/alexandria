@@ -136,7 +136,7 @@ try {
   });
 
   await runner.check('it stays as you left it when you look at something else', async () => {
-    await page.evaluate(() => { location.hash = '#library'; }); await until(() => document.querySelector('.lib-title')?.textContent === 'The Northern Soundings');
+    await page.evaluate(() => { location.hash = '#library'; }); await until(() => document.querySelectorAll('.shelf [role=option]').length > 0);
     await page.goBack(); await main('Bring in 1 book');
   });
 
