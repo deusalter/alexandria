@@ -8,7 +8,7 @@ import { booksOf, sketch, sketchAtlas } from './graph-sketch.js';
 
 export const SIGHT_VERSION = 2;
 const SHAPE_TOLERANCE = 1.18; // reject cached pictures whose aspect ratio differs by more than 18% from the live stage
-const ATLAS_PRELOAD_WAIT = 450; // wait briefly for cold server graph so the real Atlas sketch paints before iframe starts
+const ATLAS_PRELOAD_WAIT = 260; // wait briefly for cold server graph so the real Atlas sketch paints before iframe starts without stalling large archives
 const theme = () => document.documentElement.dataset.theme || 'mordant';
 const light = () => (document.documentElement.dataset.light === 'night' ? 'night' : 'day');
 export const addressOf = graph =>
@@ -76,24 +76,32 @@ export function atlasLandsFromData(graph, kept, savedState) {
   const g = graph?.data || graph;
   if (g && Array.isArray(g.nodes) && g.nodes.length) {
     const nodes = g.nodes, edges = g.edges || [], N = nodes.length;
-    const deg = new Float32Array(N);
-    for (const e of edges) {
-      if (e.source === e.target) continue;
-      const w = e.kind === 'mentions' ? 0.35 : 1;
-      deg[e.source] += w; deg[e.target] += w;
-    }
+    const before = kept?.nodes || {};
+    let keptCount = 0;
+    const was = nodes.map(n => {
+      const p = before[n.id] || null;
+      if (p) keptCount++;
+      return p;
+    });
+    const settled = keptCount / Math.max(1, N) >= 0.5;
     const weight = new Float32Array(N);
-    for (let i = 0; i < N; i++) {
-      const sq = Math.sqrt(deg[i]);
-      weight[i] = nodes[i].type === 'work' ? 2.2 : Math.min(3.4, sq * 0.42);
+    if (settled || N <= 600) {
+      const deg = new Float32Array(N);
+      for (const e of edges) {
+        if (e.source === e.target) continue;
+        const w = e.kind === 'mentions' ? 0.35 : 1;
+        deg[e.source] += w; deg[e.target] += w;
+      }
+      for (let i = 0; i < N; i++) {
+        const sq = Math.sqrt(deg[i]);
+        weight[i] = nodes[i].type === 'work' ? 2.2 : Math.min(3.4, sq * 0.42);
+      }
+    } else {
+      for (let i = 0; i < N; i++) weight[i] = nodes[i].type === 'work' ? 2.2 : 0.6;
     }
     const { lands, landOf } = readLands(nodes, g.lands || []);
     if (!lands.length) return null;
     const place = layLands(nodes, lands, landOf, weight);
-    const before = kept?.nodes || {};
-    const was = nodes.map(n => before[n.id] || null);
-    const share = was.filter(Boolean).length / Math.max(1, N);
-    const settled = share >= 0.5;
     if (settled) {
       lands.forEach(l => {
         const p = l.parent < 0 ? null : lands[l.parent];
