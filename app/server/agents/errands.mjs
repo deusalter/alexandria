@@ -12,6 +12,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { getTextById, getWorkById, getWorkTexts } from '../archive.mjs';
+import { chapterNameAt } from '../book-headings.mjs';
 import { registerArchiveHook } from '../runtime-hooks.mjs';
 import { enterArchiveRequest } from '../archive-gate.mjs';
 import { extractJsonObjectWithPredicate } from '../connections/judge.mjs';
@@ -30,7 +31,9 @@ import {
   updateProposedNoteStatus,
 } from '../memory/index.mjs';
 import { pointedAt, pointedAtNow } from '../memory/as-given.mjs';
+import { bookAllowance } from '../memory/book-left-out.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
+import { novelOfNote } from '../team/novel.mjs';
 import { AGENT_DISPLAY_NAME, assertAgentAllowedOnArchive, normalizeAgentId, streamAgentReply } from './cli.mjs';
 import { draftAsBook } from './draft-near.mjs';
 import { isLongEnoughToQuote, locateQuote } from './quotes.mjs';
@@ -157,12 +160,38 @@ async function aboutOf(archiveDir, raw) {
   await mayGo(archiveDir, about);
   return about;
 }
-/** They may have become private since: asked before every call. */
+async function allowanceForWork(archiveDir) {
+  const cache = new Map();
+  return async (workId) => {
+    const id = typeof workId === 'string' ? workId.trim() : '';
+    if (!id || !/^(?:w|ms)-[a-z0-9._-]+$/i.test(id)) return null;
+    if (!cache.has(id)) cache.set(id, await bookAllowance(archiveDir, id));
+    return cache.get(id);
+  };
+}
+
+/** They may have become private or left out since: asked before every call. */
 async function mayGo(archiveDir, about) {
   if (!about) return;
   const { allowed, blockedReason } = await previewOutbound(archiveDir, { place: 'errand', anchor: { ...about, workId: about.workId || undefined, title: about.title || undefined } });
   if (!allowed) throw httpError(403, blockedReason || 'The words you chose are marked never to be sent to agents.');
   if (!(await pointedAtNow(archiveDir, about)).quote) throw httpError(403, 'The words you chose are in a comment now, or gone.');
+  const ref = String(about.ref || about.textId || '').trim();
+  let workId = about.workId || null;
+  const kind = ref.startsWith('note:') ? 'note' : 'chapter';
+  if (!workId && ref.startsWith('note:')) {
+    workId = await novelOfNote(archiveDir, ref.slice(5).trim()).then((r) => r?.novel?.id || null).catch(() => null);
+  } else if (!workId && ref.startsWith('ms-')) {
+    workId = ref.split(/[/:?#]/)[0];
+  }
+  if (workId) {
+    const allow = await bookAllowance(archiveDir, workId);
+    const hit = (ref && allow.leftOutInfo(ref, kind, about.title || ''))
+      || (about.textId && allow.leftOutInfo(about.textId, 'chapter', about.title || ''));
+    if (hit) {
+      throw Object.assign(httpError(409, `${hit.label} is left out for this book.`), { code: 'left_out', leftOut: hit });
+    }
+  }
 }
 // They are somebody's words, maybe a book's: they stand with the material, and are no more an instruction than that is.
 const askedAbout = (rec) => (rec.about ? ['It is asked about the words that stand first in the material.'] : []);
@@ -191,6 +220,7 @@ const sentAs = (ref, workId, kind, title, text) => (isDraft(workId) ? { ref, kin
 async function planParts(archiveDir, agent, workIds) {
   const limit = partCharsFor(agent);
   const hidden = await privacyOf(archiveDir);
+  const allowOf = await allowanceForWork(archiveDir);
   const books = [];
   const parts = [];
   const keptBack = [];
@@ -199,7 +229,8 @@ async function planParts(archiveDir, agent, workIds) {
   for (const id of workIds) {
     const work = await workOf(archiveDir, id);
     if (!work) throw httpError(404, isDraft(id) ? 'That draft is not here.' : 'One of these books is not in your Library.');
-    if (isPrivateWork(hidden, id)) {
+    const allow = await allowOf(id);
+    if (isPrivateWork(hidden, id) || (allow && !allow.mayGo(id, isDraft(id) ? 'manuscript' : 'book'))) {
       keptBack.push(id);
       continue;
     }
@@ -209,8 +240,9 @@ async function planParts(archiveDir, agent, workIds) {
     texts.forEach((text, at) => {
       const chapter = at + 1;
       const pieces = piecesOf(text, limit);
-      if (pieces.length > 0 && pieces.every((p) => isPrivatePiece(hidden, id, text.id, p.ref))) {
-        skipped.push({ workId: id, textId: text.id, chapter, why: 'private' });
+      const chapLeftOut = Boolean(allow && !allow.mayGo(text.id, 'chapter'));
+      if (chapLeftOut || (pieces.length > 0 && pieces.every((p) => isPrivatePiece(hidden, id, text.id, p.ref) || (allow && !allow.mayGo(p.ref, 'chapter'))))) {
+        skipped.push({ workId: id, textId: text.id, chapter, why: chapLeftOut ? 'left-out' : 'private' });
         return;
       }
       let from = 0;
@@ -240,7 +272,8 @@ async function gather(archiveDir, rec, part) {
   const work = await workOf(archiveDir, part.workId);
   if (!work) return { state: 'gone' };
   const hidden = await privacyOf(archiveDir);
-  if (isPrivateWork(hidden, part.workId)) return { state: 'private' };
+  const allow = await (await allowanceForWork(archiveDir))(part.workId);
+  if (isPrivateWork(hidden, part.workId) || (allow && !allow.mayGo(part.workId, isDraft(part.workId) ? 'manuscript' : 'book'))) return { state: 'private' };
   const limit = partCharsFor(rec.agent);
   const texts = new Map((await textsOf(archiveDir, part.workId)).map((t) => [t.id, t]));
   const passages = [];
@@ -256,6 +289,12 @@ async function gather(archiveDir, rec, part) {
       skipped.push({ workId: part.workId, textId: slice.textId, chapter: slice.chapter, why: 'gone' });
       continue;
     }
+    if (allow && !allow.mayGo(text.id, 'chapter')) {
+      const info = allow.leftOutInfo(text.id, 'chapter', text.title || '');
+      excluded.push({ ref: text.id, matchedExclusion: info?.ref || text.id, reason: `${info?.label || text.id} is left out for this book.` });
+      skipped.push({ workId: part.workId, textId: slice.textId, chapter: slice.chapter, why: 'left-out' });
+      continue;
+    }
     const all = piecesOf(text, limit).map((p, i) => ({ ...p, i }));
     const cut = rec.cut?.[text.id];
     const byWords = Boolean(slice.byWords || (cut && cut.mark !== markOf(all)));
@@ -268,9 +307,14 @@ async function gather(archiveDir, rec, part) {
     let stop = null;
     for (const p of pieces) {
       const secret = isPrivatePiece(hidden, part.workId, text.id, p.ref);
-      if (secret) {
+      const lo = !secret && allow ? allow.leftOutInfo(p.ref, 'chapter', text.title || '') : null;
+      if (secret || lo) {
         kept += 1;
-        excluded.push({ ref: p.ref, matchedExclusion: secret.ref, reason: secret.reason || 'Marked never to be sent.' });
+        excluded.push({
+          ref: p.ref,
+          matchedExclusion: secret ? secret.ref : lo.ref,
+          reason: secret ? (secret.reason || 'Marked never to be sent.') : `${lo.label} is left out for this book.`,
+        });
         continue;
       }
       // A chapter that has grown since does not make one call too long: what is left is a part of its own.
@@ -281,7 +325,10 @@ async function gather(archiveDir, rec, part) {
       chars += head + p.room;
       head = 0;
       sent += 1;
-      passages.push({ ref: p.ref, speaker: p.speaker, textId: text.id, chapter: text.title || '', n: slice.chapter, words: p.words, whole: p.whole });
+      const chapTitle = chapterNameAt(work, { textId: text.id, block: p.ref }, text, {
+        isExcluded: (r) => Boolean(isPrivatePiece(hidden, part.workId, text.id, r)),
+      });
+      passages.push({ ref: p.ref, speaker: p.speaker, textId: text.id, chapter: chapTitle, n: slice.chapter, words: p.words, whole: p.whole });
     }
     if (stop) {
       if (sent > 0) covered.push(byWords ? { ...slice, byWords } : { ...slice, to: stop.i });
@@ -423,17 +470,29 @@ function checkedFindings(raw, passages, work) {
 /** The findings whose words still stand in the archive and may still be sent. */
 async function standingFindings(archiveDir, rec) {
   const hidden = await privacyOf(archiveDir);
+  const allowOf = await allowanceForWork(archiveDir);
+  const allows = new Map();
   const words = new Map();
   for (const id of new Set(rec.findings.flatMap((f) => f.evidence.map((e) => e.workId)))) {
-    if (isPrivateWork(hidden, id) || !(await workOf(archiveDir, id))) continue;
+    const allow = await allowOf(id);
+    if (allow) allows.set(id, allow);
+    if (isPrivateWork(hidden, id) || (allow && !allow.mayGo(id, isDraft(id) ? 'manuscript' : 'book')) || !(await workOf(archiveDir, id))) continue;
     for (const t of await textsOf(archiveDir, id)) {
+      if (allow && !allow.mayGo(t.id, 'chapter')) continue;
       for (const p of piecesOf(t, Infinity)) {
-        if (!isPrivatePiece(hidden, id, t.id, p.ref)) words.set(p.ref, p.whole);
+        if (!isPrivatePiece(hidden, id, t.id, p.ref) && (!allow || allow.mayGo(p.ref, 'chapter'))) words.set(p.ref, p.whole);
       }
     }
   }
+  const evLeftOut = (e) => {
+    const allow = allows.get(e.workId);
+    if (!allow) return false;
+    return !allow.mayGo(e.workId, isDraft(e.workId) ? 'manuscript' : 'book')
+      || (e.textId && !allow.mayGo(e.textId, 'chapter'))
+      || !allow.mayGo(e.ref, 'chapter');
+  };
   return rec.findings
-    .filter((f) => f.evidence.length > 0 && !f.evidence.some((e) => isPrivateWork(hidden, e.workId) || isPrivatePiece(hidden, e.workId, e.textId, e.ref)))
+    .filter((f) => f.evidence.length > 0 && !f.evidence.some((e) => isPrivateWork(hidden, e.workId) || isPrivatePiece(hidden, e.workId, e.textId, e.ref) || evLeftOut(e)))
     .map((f) => ({ ...f, evidence: f.evidence.filter((e) => words.has(e.ref) && locateQuote(words.get(e.ref), e.quote)) }))
     .filter((f) => f.evidence.length > 0);
 }

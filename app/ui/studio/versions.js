@@ -89,7 +89,7 @@ export function makeVersions(o) {
     try { await draft.keep('Before bringing back', { before: full.version.id, ...(!whole && { n: c.n }) }); } catch { o.say('Nothing was brought back: the words you have now could not be kept first.'); return; } finally { one.disabled = all.disabled = false; }
     const order = full.order.filter((e) => e.n != null); for (const e of order) if ((whole || e.n === c.n) && !draft.more.has(e.n)) draft.more.set(e.n, { summary: e.summary || '', target: e.target ?? null });
     const put = (t) => view.dispatch({ ...t, userEvent: 'structure.kept' }); if (whole) put(replace(st(), entries(full.order), full.texts)); else put(putBack(st(), { n: c.n, title: c.w.title || '', text: c.then, after: order.slice(0, order.findIndex((e) => e.n === c.n)).map((e) => e.n).reverse() }));
-    const s = whole ? null : sections(st()).find((x) => x.kind === 'chapter' && x.n === c.n); close(); if (s) o.go(s.body); o.say(whole ? 'Brought back.' : `Brought back ${c.name}.`, { word: 'Undo', fn: () => { o.undo(); view.focus(); } });
+    const s = whole ? null : sections(st()).find((x) => x.kind === 'chapter' && x.n === c.n); close({ stay: true }); if (s) o.go(s.body); o.say(whole ? 'Brought back.' : `Brought back ${c.name}.`, { word: 'Undo', fn: () => { o.undo(); view.focus(); } });
   }
 
   name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); make(); } });
@@ -100,7 +100,8 @@ export function makeVersions(o) {
   };
   box.addEventListener('keydown', (e) => { const its = e.key === 'Enter' && e.target === line() && box.querySelector('.vs-ch[aria-pressed=true]'); if (its) { e.preventDefault(); e.stopPropagation(); its.focus({ preventScroll: true }); } }, true);
   el.addEventListener('keydown', keys); then.addEventListener('keydown', keys);
-  function shut(focusBack = true, { reason = 'program', event = null } = {}) {
+  let closeOpts = null;
+  function shut(focusBack = true, { reason = 'program', event = null, stay = false } = {}) {
     if (!open) return;
     let clickedPos = null;
     if (reason === 'outside-page' && event?.button === 0 && then.hidden && event.target?.closest?.('.writing-page .cm-content')) {
@@ -108,15 +109,15 @@ export function makeVersions(o) {
       if (pos != null) clickedPos = pos;
     }
     open = false; asked++; turn++; strip?.destroy(); strip = null; el.hidden = then.hidden = true; then.replaceChildren(); shown = null;
-    o.onClose(focusBack ? from : null, { focus: clickedPos != null ? false : focusBack });
+    o.onClose(focusBack ? from : null, { focus: clickedPos != null ? false : focusBack, stay: Boolean(stay || clickedPos != null) });
     if (clickedPos != null) {
       view.dispatch({ selection: { anchor: clickedPos } });
       view.focus();
     }
   }
-  const reg = registerOverlay({ el, group: 'panel', dismissOutside: true, ignoreOutside: (target) => !then.hidden && then.contains(target), handleFocus: false, isOpen: () => open, onClose: ({ reason, event }) => shut(reason !== 'outside-control', { reason, event }) });
+  const reg = registerOverlay({ el, group: 'panel', dismissOutside: true, ignoreOutside: (target) => !then.hidden && then.contains(target), handleFocus: false, isOpen: () => open, onClose: ({ reason, event }) => { const opts = closeOpts; closeOpts = null; shut(reason !== 'outside-control', { reason, event, ...opts }); } });
   function resize() { if (open) el.style.width = o.width() + 'px'; }
   function show(by, more = null) { from = by || null; wanted = more; open = true; el.hidden = false; reg.open({ from }); got.clear(); on = null; list = []; strip?.destroy(); strip = null; box.replaceChildren(); foot.hidden = true; resize(); load(); el.focus({ preventScroll: true }); }
-  function close() { if (!open) return; if (!reg.close({ reason: 'program' })) shut(true); }
+  function close(opts) { if (!open) return; closeOpts = opts || null; if (!reg.close({ reason: 'program' })) { const o2 = closeOpts; closeOpts = null; shut(true, o2 || undefined); } }
   return { el, then, show, close, resize, get open() { return open; }, get covers() { return open && !then.hidden; }, destroy() { reg.destroy(); open = false; room.disconnect(); strip?.destroy(); el.remove(); then.remove(); } };
 }

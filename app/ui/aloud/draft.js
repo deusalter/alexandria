@@ -89,7 +89,16 @@ export function draftPage(o) {
     stays: true, free() { wrote = false; }, wrote() { wrote = true; },
     show(now) {
       const v = o.view(), base = now.place.pos, w = now.word, from = base + (w ? w.start : now.from), to = w ? base + w.end : from, size = v.state.doc.length, a = from <= size && v.coordsAtPos(from, 1), s = v.scrollDOM.getBoundingClientRect(), right = w && v.state.sliceDoc(from, to) === w.said;   // a word you have changed since is not marked
-      return { said: range(base + now.sentence.start, Math.min(size, base + now.sentence.end)), word: right && range(from, to), yours: wrote, seen: !!a && a.top >= s.top && a.bottom <= s.bottom - o.foot.offsetHeight };
+      let said = null;
+      if (now.saidSentence) {
+        if (now.saidSentence.sure) {
+          const sf = base + now.saidSentence.start, st = Math.min(size, base + now.saidSentence.end);
+          if (st > sf && v.state.sliceDoc(sf, st) === now.saidSentence.text) said = range(sf, st);
+        }
+      } else {
+        said = range(base + now.sentence.start, Math.min(size, base + now.sentence.end));
+      }
+      return { said, word: right && range(from, to), yours: wrote, seen: !!a && a.top >= s.top && a.bottom <= s.bottom - o.foot.offsetHeight };
     },
     follow(now) { if (!wrote) o.bring(Math.min(now.place.pos + (now.word?.start ?? now.from), o.view().state.doc.length)); },
     begin() {

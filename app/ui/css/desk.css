@@ -168,7 +168,7 @@ html body.only-page .page.writing-page::before, html body.only-page .page.writin
 .pp-more.pp-book-more { pointer-events: auto; }
 .pp-row[aria-selected=true] .pp-more, .pp-row .pp-more:focus-visible { opacity: 1; pointer-events: auto; } .pp-more:hover { color: var(--ink); background: var(--wash-1); }
 .pp-edit { border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: var(--s-2) var(--s-4) var(--s-2) var(--edge, 46px); background: color-mix(in srgb, var(--wash-1) 55%, transparent); } .pp-edit[hidden] { display: none; }
-.pp-end { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-3) var(--s-4) var(--s-4) calc(var(--edge, 46px) - var(--s-2)); font-family: var(--f-label); font-size: var(--t-2); } .pp-end button { font: inherit; font-size-adjust: inherit; color: var(--ink-soft); min-height: var(--control-h, 36px); padding: 0 var(--s-2); display: inline-flex; align-items: center; white-space: nowrap; } .pp-end button:hover { color: var(--ink); background: var(--wash-1); }
+.pp-end { flex: none; display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-4) var(--s-2) calc(var(--edge, 46px) - var(--s-2)); font-family: var(--f-label); font-size: var(--t-2); } .pp-end[hidden] { display: none; } .pp-end button { font: inherit; font-size-adjust: inherit; color: var(--ink-soft); min-height: var(--control-h, 36px); padding: 0 var(--s-2); display: inline-flex; align-items: center; white-space: nowrap; } .pp-end button:hover { color: var(--ink); background: var(--wash-1); }
 .pp-out a:hover { background: var(--wash-1); }
 
 /* Find, and what each change will be. */

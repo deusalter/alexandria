@@ -142,8 +142,11 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     el.classList.toggle('cells', !!inside);
     const onSpine = ruler(spine, el), onCover = ruler(cover || spine, el);
     const night = () => document.documentElement.dataset.light === 'night';
+    let dead = false, raf = 0;
     const paintCover = () => {
-      if (!el.isConnected) return;
+      if (dead || !el.isConnected) return;
+      const box = el.closest('.lib-flap-cover');
+      if (box) { box.style.width = ''; box.style.height = ''; box.style.aspectRatio = ''; }
       const W = el.clientWidth || 128, H = el.clientHeight || Math.round(W * 1.5);
       const u = units(), cu = inside ? u : u * Math.min(1, W / (180 * u));
       const b = { id: w.id, x: 0, w: W, h: H, px: 0, lines: 1, face: true, flat: false };
@@ -152,9 +155,10 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
         class: 'st-book face' + (w.id.startsWith('ms-') ? ' yours' : ''),
         style: { width: '100%', height: '100%' },
       });
+      let plateNode = null;
       if (inside) {
         const nodes = [inside(w, b, look)].flat().filter(Boolean);
-        for (const n of nodes) if (n?.classList?.contains('p-plate')) n.classList.add('lib-flap-plate');
+        for (const n of nodes) if (n?.classList?.contains('p-plate')) { n.classList.add('lib-flap-plate'); plateNode = n; }
         it.append(...nodes);
       } else if (hasPicture(w)) {
         it.append(picture(coverOf(w), { draggable: 'false', onerror: () => { w.coverLost = true; paintCover(); } }));
@@ -168,9 +172,26 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
       dress(it, w, b, look);
       if (!inside) ctx.bind?.(it, w, b);
       el.replaceChildren(it);
+      if (box && plateNode && plateNode.style.width && plateNode.style.height) {
+        box.style.width = plateNode.style.width;
+        box.style.height = plateNode.style.height;
+        box.style.aspectRatio = 'auto';
+      }
       lit([{ el: it, w, b }], look, w.id);
     };
-    requestAnimationFrame(() => { if (el.isConnected) paintCover(); });
+    raf = requestAnimationFrame(() => { raf = 0; paintCover(); });
+    const hostRef = new WeakRef(el);
+    const lightWatch = new MutationObserver(() => {
+      const host = hostRef.deref();
+      if (dead || !host || !host.isConnected) { lightWatch.disconnect(); return; }
+      paintCover();
+    });
+    lightWatch.observe(document.documentElement, { attributeFilter: ['data-light'] });
+    el._leave = () => {
+      dead = true;
+      cancelAnimationFrame(raf);
+      lightWatch.disconnect();
+    };
     return;
   }
   el.classList.add('stand', 'even'); el.classList.toggle('cells', !!inside);

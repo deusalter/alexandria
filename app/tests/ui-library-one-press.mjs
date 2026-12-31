@@ -324,6 +324,33 @@ try {
     assert.ok(msFlapPlate && (msFlapPlate.warmPct + msFlapPlate.coolPct) > 15, `manuscript flap must draw the theme cover plate: ${JSON.stringify(msFlapPlate)}`);
     assert.equal(await page.locator('.lib-flap .lib-flap-board').count(), 0, 'manuscript in Proof must not show plain board');
 
+    // A book WITH a cover picture in Proof also renders Proof's halftone plate in the details panel (day and night),
+    // matching the shelf's ink separation instead of showing a raw undithered <img>.
+    await page.locator(`#book-${shortDescWork.id}`).click();
+    await page.waitForFunction(() => /Harbour Notes/.test(document.querySelector('.lib-flap-title')?.textContent || ''));
+    await page.waitForSelector('.lib-flap .lib-flap-plate');
+    await page.waitForFunction((sel) => {
+      const c = document.querySelector(sel);
+      if (!c || !c.width || !c.height) return false;
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let warm = 0;
+      for (let i = 0; i < d.length; i += 4) if (d[i] > d[i + 2] + 80) warm++;
+      return warm * 100 / (c.width * c.height) > 15;
+    }, '.lib-flap .lib-flap-plate', { timeout: 6000 });
+    const photoFlapNight = await measurePlate('.lib-flap .lib-flap-plate');
+    assert.equal(await page.locator('.lib-flap .lib-flap-img').count(), 0, 'book with picture in Proof must not show raw <img> in details');
+    assert.ok(Math.abs(photoFlapNight.warmPct - photoAfter.warmPct) < 8 && Math.abs(photoFlapNight.coolPct - photoAfter.coolPct) < 8,
+      `Proof night flap cover should match shelf halftone colours: ${JSON.stringify({ photoAfter, photoFlapNight })}`);
+    await page.evaluate(() => window.AX.setLight('day', { transient: true }));
+    await page.waitForTimeout(250);
+    const photoFlapDay = await measurePlate('.lib-flap .lib-flap-plate');
+    const photoShelfDay = await measurePlate(photoSel);
+    assert.equal(await page.locator('.lib-flap .lib-flap-img').count(), 0, 'book with picture in Proof day must not show raw <img> in details');
+    assert.ok(photoFlapDay && photoShelfDay && Math.abs(photoFlapDay.warmPct - photoShelfDay.warmPct) < 8 && Math.abs(photoFlapDay.coolPct - photoShelfDay.coolPct) < 8,
+      `Proof day flap cover should match shelf halftone colours: ${JSON.stringify({ photoShelfDay, photoFlapDay })}`);
+    await page.evaluate(() => window.AX.setLight('night', { transient: true }));
+    await page.waitForTimeout(150);
+
     // A regular book without a picture also shows Proof's drawn plate in the details (not a plain board).
     await page.locator(`#book-${noDescWork.id}`).click();
     await page.waitForFunction(() => /Plain Soundings/.test(document.querySelector('.lib-flap-title')?.textContent || ''));
@@ -332,6 +359,12 @@ try {
     const bareBookPlate = await measurePlate('.lib-flap .p-plate');
     assert.ok(bareBookPlate && (bareBookPlate.warmPct + bareBookPlate.coolPct) > 15, `book without picture in Proof must show Proof's drawn plate: ${JSON.stringify(bareBookPlate)}`);
     assert.equal(await page.locator('.lib-flap .lib-flap-board').count(), 0, 'book without picture in Proof must not show plain board');
+
+    // In Mordant, a book with a cover picture still renders its photographic cover image (untouched by Proof's plate flag).
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant&light=day#library/${shortDescWork.id}`, { waitUntil: 'load' });
+    await page.waitForSelector(`.page.library .shelf #book-${shortDescWork.id}`);
+    await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-img');
+    assert.equal(await page.locator('.lib-flap .lib-flap-plate').count(), 0, 'Mordant photo cover in flap must stay photographic');
 
     // In Mordant, a book without a picture shows Mordant's painted cover canvas (and no duplicate #book- IDs).
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant&light=day#library/${noDescWork.id}`, { waitUntil: 'load' });
@@ -680,6 +713,167 @@ try {
       throw new Error(`150ms press expected #reader/, got ${await p3.evaluate(() => location.hash)}: ${err.message}`);
     }
     await p3.close();
+  });
+
+  await runner.check('flap cover disconnects data-light observers, snaps Proof box to exact plate width, sizes Habitus titles cleanly, and first arrow key shows focus ring', async () => {
+    const p4 = await ctx.newPage();
+    p4.on('pageerror', e => errors.push(e.message));
+    await p4.addInitScript(() => {
+      const activeLightObservers = new Set();
+      const origObs = MutationObserver.prototype.observe;
+      const origDisc = MutationObserver.prototype.disconnect;
+      MutationObserver.prototype.observe = function (target, opts) {
+        if (target === document.documentElement && opts?.attributeFilter?.length === 1 && opts.attributeFilter[0] === 'data-light') {
+          activeLightObservers.add(this);
+        }
+        return origObs.call(this, target, opts);
+      };
+      MutationObserver.prototype.disconnect = function () {
+        activeLightObservers.delete(this);
+        return origDisc.call(this);
+      };
+      window.__activeLightObservers = () => activeLightObservers.size;
+    });
+
+    // 1. Proof exact integer-dot cover box width (1920 & 1280) and data-light observer cleanup across book switches.
+    for (const [w, h] of [[1920, 1080], [1280, 800]]) {
+      await p4.setViewportSize({ width: w, height: h });
+      await p4.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=proof&light=night#library/${shortDescWork.id}`, { waitUntil: 'load' });
+      await p4.waitForSelector('.lib-flap:not([hidden]) .lib-flap-plate');
+      await p4.waitForTimeout(200);
+      const pm = await p4.evaluate(() => {
+        const box = document.querySelector('.lib-flap-cover')?.getBoundingClientRect();
+        const plate = document.querySelector('.lib-flap-plate');
+        const pr = plate?.getBoundingClientRect();
+        return {
+          boxW: box ? +box.width.toFixed(2) : 0,
+          plateW: pr ? +pr.width.toFixed(2) : 0,
+          dotX: plate && pr ? +(pr.width / plate.width).toFixed(4) : 0,
+          obs: window.__activeLightObservers(),
+        };
+      });
+      assert.ok(Math.abs(pm.boxW - pm.plateW) < 0.2, `Proof ${w}x${h} box must match plate width: ${JSON.stringify(pm)}`);
+      assert.ok(Math.abs(pm.dotX - Math.round(pm.dotX)) < 0.01, `Proof ${w}x${h} plate must not stretch dots: ${JSON.stringify(pm)}`);
+      assert.ok(pm.obs <= 1, `Proof ${w}x${h} should keep at most 1 cover light observer: ${pm.obs}`);
+    }
+    await p4.setViewportSize({ width: 1920, height: 1080 });
+    for (const id of [noDescWork.id, descWork.id, `w-${WALDEN}`, shortDescWork.id]) {
+      await p4.locator(`#book-${id}`).click();
+      await p4.waitForTimeout(120);
+    }
+    const obsAfterSwitches = await p4.evaluate(() => window.__activeLightObservers());
+    assert.ok(obsAfterSwitches <= 1, `switching books must disconnect old cover observers, got ${obsAfterSwitches}`);
+    await p4.locator('.lib-flap-close').click();
+    await p4.waitForFunction(() => document.querySelector('.lib-flap')?.hidden === true);
+    const obsAfterClose = await p4.evaluate(() => window.__activeLightObservers());
+    assert.equal(obsAfterClose, 0, `closing flap must disconnect cover observer, got ${obsAfterClose}`);
+
+    // 2. Habitus flap title sizing: short stays large, 143-char longest stays small (Read stays high), medium word never splits.
+    const LONG143 = 'The Ingenious Gentleman Don Quixote of La Mancha, Containing All His Extraordinary Adventures, Discourses, and Travels Across the Broad Plains';
+    for (const [w, h] of [[1920, 1080], [1280, 800]]) {
+      await p4.setViewportSize({ width: w, height: h });
+      await p4.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=habitus&light=day#library/${noDescWork.id}`, { waitUntil: 'load' });
+      await p4.waitForSelector('.lib-flap:not([hidden]) .lib-flap-title');
+      const measureTitle = async (text) => {
+        await p4.evaluate(async ([id, otherId, t]) => {
+          const { A } = await import('/ui/js/archive.js');
+          A.get(id).title = t;
+          window.AX.go(`#library/${otherId}`);
+          await new Promise(r => setTimeout(r, 60));
+          window.AX.go(`#library/${id}`);
+        }, [noDescWork.id, descWork.id, text]);
+        await p4.waitForFunction((t) => (document.querySelector('.lib-flap-title')?.textContent || '').trim() === t, text, { timeout: 6000 });
+        await p4.waitForTimeout(150);
+        return p4.evaluate(() => {
+          const h2 = document.querySelector('.lib-flap-title');
+          const link = h2.querySelector('a') || h2;
+          const cs = getComputedStyle(h2);
+          const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.2;
+          const readTop = Math.round(document.querySelector('.lib-flap-open')?.getBoundingClientRect().top || 0);
+          let brokeWord = '';
+          const rg = document.createRange();
+          const tn = link.firstChild;
+          if (tn && tn.nodeType === 3) {
+            for (const m of tn.data.matchAll(/[^\s-]+/g)) {
+              rg.setStart(tn, m.index);
+              rg.setEnd(tn, m.index + m[0].length);
+              const rects = [...rg.getClientRects()].filter(q => q.width > 0.5);
+              if (rects.length > 1 && Math.abs(rects.at(-1).top - rects[0].top) > lh * 0.45) brokeWord = m[0];
+            }
+          }
+          return { fs: +parseFloat(cs.fontSize).toFixed(1), readTop, brokeWord };
+        });
+      };
+      const emma = await measureTitle('Emma');
+      const frank = await measureTitle('Frankenstein');
+      const hyphen = await measureTitle('The Counter-Revolution');
+      const long = await measureTitle(LONG143);
+      assert.ok(emma.fs >= (w === 1920 ? 38 : 34), `Habitus ${w} short title must stay large: ${JSON.stringify(emma)}`);
+      assert.equal(frank.brokeWord, '', `Habitus ${w} single word must not break mid-word: ${JSON.stringify(frank)}`);
+      assert.ok(hyphen.fs >= emma.fs * .8 && !hyphen.brokeWord, `Habitus ${w}: a title with a hyphen stays large, on two lines or three: ${JSON.stringify({ hyphen, emma })}`);
+      assert.ok(long.fs <= (w === 1920 ? 22 : 18) && long.readTop < (w === 1920 ? 480 : 420), `Habitus ${w} 143-char title must stay compact: ${JSON.stringify(long)}`);
+      assert.equal(long.brokeWord, '', `Habitus ${w} 143-char title must not break mid-word: ${JSON.stringify(long)}`);
+    }
+
+    // 3. Arriving in Library shows no focus ring before a key, and shows the ring on the very first arrow press.
+    await p4.setViewportSize({ width: 1920, height: 1080 });
+    for (const [theme, light] of [['mordant', 'day'], ['proof', 'night'], ['habitus', 'day']]) {
+      await p4.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=${theme}&light=${light}#library`, { waitUntil: 'load' });
+      await p4.waitForSelector('.page.library .shelf [role=option]');
+      await p4.waitForTimeout(150);
+      const before = await p4.evaluate(() => {
+        const shelf = document.querySelector('.page.library .shelf');
+        const cur = shelf?.querySelector('[role=option][data-cursor=true]');
+        return { fv: Boolean(shelf?.matches(':focus-visible')), outline: cur ? getComputedStyle(cur).outlineStyle : '' };
+      });
+      assert.equal(before.fv, false, `${theme}: shelf must not show focus ring before key press`);
+      assert.equal(before.outline, 'none', `${theme}: book must not have focus ring before key press`);
+      await p4.keyboard.press('ArrowRight');
+      await p4.waitForTimeout(100);
+      const after = await p4.evaluate(() => {
+        const shelf = document.querySelector('.page.library .shelf');
+        const cur = shelf?.querySelector('[role=option][data-cursor=true]');
+        return {
+          active: document.activeElement === shelf,
+          fv: Boolean(shelf?.matches(':focus-visible')),
+          outline: cur ? getComputedStyle(cur).outlineStyle : '',
+        };
+      });
+      assert.deepEqual(after, { active: true, fv: true, outline: 'solid' }, `${theme}: first arrow press must focus shelf and show ring at once`);
+      const button = p4.locator('.lib-flap-open').first(); if (await button.isVisible()) { await button.focus(); await p4.keyboard.press('ArrowRight'); await p4.waitForTimeout(150); assert.equal(await p4.evaluate(() => document.activeElement?.matches('.page.library .shelf')), false, `${theme}: an arrow pressed on Read does not take the keyboard to the shelf`); }
+    }
+    await p4.close();
+  });
+
+  await runner.check('low windows (700×500, 600×480) keep the chosen book visible beside its panel side by side', async () => {
+    for (const [w, h] of [[700, 500], [600, 480]]) {
+      const c = await browser.newContext({ viewport: { width: w, height: h }, reducedMotion: 'reduce' });
+      await authenticateContext(c, srv);
+      const pl = await c.newPage();
+      pl.on('pageerror', e => errors.push(`low-${w}x${h}: ` + e.message));
+      await pl.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#library`, { waitUntil: 'load' });
+      await pl.waitForSelector('.page.library .shelf [role=option]');
+      await pl.locator('.page.library .shelf [role=option]').first().click();
+      await pl.waitForSelector('.lib-flap:not([hidden]) .lib-flap-title');
+      await pl.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const box = await pl.evaluate(() => {
+        const pane = document.querySelector('.lib-shelf-pane').getBoundingClientRect();
+        const shelf = document.querySelector('.shelf').getBoundingClientRect();
+        const flap = document.querySelector('.lib-flap').getBoundingClientRect();
+        const sel = document.querySelector('.shelf [aria-selected=true]')?.getBoundingClientRect();
+        const title = document.querySelector('.lib-flap .lib-title')?.getBoundingClientRect();
+        return {
+          sideBySide: flap.left >= pane.right - 2,
+          bookHeight: sel ? Math.round(sel.height) : 0,
+          bookVisible: Boolean(sel && sel.height >= 60 && sel.top >= shelf.top - 4 && sel.bottom <= shelf.bottom + 4 && sel.right <= flap.left + 2),
+          titleOk: Boolean(title && title.width > 40 && title.right <= flap.right + 2),
+        };
+      });
+      assert.equal(box.sideBySide, true, `${w}×${h}: flap should stand beside the shelf: ${JSON.stringify(box)}`);
+      assert.equal(box.bookVisible, true, `${w}×${h}: chosen book must be clearly visible beside its panel: ${JSON.stringify(box)}`);
+      assert.equal(box.titleOk, true, `${w}×${h}: flap title must fit cleanly: ${JSON.stringify(box)}`);
+      await c.close();
+    }
   });
 
   await runner.check('zero uncaught page errors', () => assert.deepEqual(errors, []));

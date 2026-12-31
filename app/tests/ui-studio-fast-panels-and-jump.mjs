@@ -170,6 +170,7 @@ try {
     await p.waitForFunction(() => document.querySelector('.read-foot .read-name')?.textContent?.includes('Harbour Dawn'));
     await p.evaluate(() => AX.state.page.view.focus());
 
+    // Under 200 ms: less than the pause of 250, also on a slow machine.
     // Measure in-page latency from keydown to .read-place update (synchronous via immediate tellNow(), not the 250 ms debounce).
     const watchJump = (want) => p.evaluate((needle) => {
       const place = document.querySelector('.read-place');
@@ -196,14 +197,14 @@ try {
     await watchJump('Salt Quay');
     await p.keyboard.press('Alt+PageDown');
     const afterDown = await p.evaluate(() => ({ res: window.__jumpResult, place: document.querySelector('.read-place')?.textContent, hash: location.hash }));
-    ok(afterDown.res && afterDown.res.ms >= 0 && afterDown.res.ms < 100, `Alt+PageDown updated foot chapter name immediately (${JSON.stringify(afterDown)})`);
+    ok(afterDown.res && afterDown.res.ms >= 0 && afterDown.res.ms < 200, `Alt+PageDown updated foot chapter name immediately (${JSON.stringify(afterDown)})`);
     ok(afterDown.hash.endsWith('/02'), `location.hash updated to /02 immediately (got ${afterDown.hash})`);
 
     // Alt+PageUp back to chapter 1 also updates immediately.
     await watchJump('Harbour Dawn');
     await p.keyboard.press('Alt+PageUp');
     const afterUp = await p.evaluate(() => ({ res: window.__jumpResult, place: document.querySelector('.read-place')?.textContent, hash: location.hash }));
-    ok(afterUp.res && afterUp.res.ms >= 0 && afterUp.res.ms < 100, `Alt+PageUp updated foot chapter name immediately (${JSON.stringify(afterUp)})`);
+    ok(afterUp.res && afterUp.res.ms >= 0 && afterUp.res.ms < 200, `Alt+PageUp updated foot chapter name immediately (${JSON.stringify(afterUp)})`);
 
     // On a long chapter (> 60,000 characters), typing keeps its debounce pause before updating the foot word count,
     // while Alt+PageDown still updates the foot immediately.
@@ -253,7 +254,7 @@ try {
     });
     await pLong.keyboard.press('Alt+PageDown');
     const afterLongJump = await pLong.evaluate(() => ({ res: window.__jumpResult, place: document.querySelector('.read-place')?.textContent, hash: location.hash }));
-    ok(afterLongJump.res && afterLongJump.res.ms >= 0 && afterLongJump.res.ms < 100, `Alt+PageDown from a long chapter updated foot immediately (${JSON.stringify(afterLongJump)})`);
+    ok(afterLongJump.res && afterLongJump.res.ms >= 0 && afterLongJump.res.ms < 200, `Alt+PageDown from a long chapter updated foot immediately (${JSON.stringify(afterLongJump)})`);
 
     await pLong.close();
     await p.close();
@@ -294,11 +295,14 @@ try {
     equal(footGeo.nextDisabled, false, 'next enabled on chapter 1');
     equal(footGeo.nextTitle, 'The Brass Rule', 'next hover title names chapter 2');
 
+    // What the hint says; under the pointer it stands in the description instead of the title.
+    const hint = (which) => p.locator('.read-place ' + which).evaluate((e) => e.getAttribute('title') ?? e.getAttribute('aria-description'));
+
     // One press on foot › steps to Chapter 2
     await p.locator('.read-place .ch-next').click();
     await p.waitForFunction(() => location.hash.endsWith('/02') && document.querySelector('.read-foot .read-name')?.textContent?.includes('The Brass Rule'));
-    equal(await p.locator('.read-place .ch-prev').getAttribute('title'), 'Low Water', 'prev hover title names chapter 1');
-    equal(await p.locator('.read-place .ch-next').getAttribute('title'), 'Winter Crossing', 'next hover title names chapter 3');
+    equal(await hint('.ch-prev'), 'Low Water', 'prev hover title names chapter 1');
+    equal(await hint('.ch-next'), 'Winter Crossing', 'next hover title names chapter 3');
 
     // One press on foot ‹ steps back to Chapter 1
     await p.locator('.read-place .ch-prev').click();

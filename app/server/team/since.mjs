@@ -4,9 +4,11 @@
 // is still open to agents, and otherwise nothing of it does. What you deleted or wrote anew was never kept from anybody.
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import { getTextById } from '../archive.mjs';
 import { safeResolve } from '../fs-atomic.mjs';
 import { getDraft } from '../manuscripts/draft.mjs';
 import { formatChapterKey } from '../manuscripts/paths.mjs';
+import { bookAllowance } from '../memory/book-left-out.mjs';
 import { filterOutboundItems, listOutbound } from '../memory/privacy.mjs';
 import { isNoteAllowedForAgents } from '../notes/privacy.mjs';
 import { withoutPlace } from '../notes/same-name.mjs';
@@ -14,18 +16,27 @@ import { getNote, listTrash } from '../notes/store.mjs';
 import { closed, HELD, placesOf, struck } from '../../ui/desk/withheld.js';
 import { stands } from '../../ui/desk/passage.js';
 import { plain } from './hand.mjs';
+import { novelOfNote } from './novel.mjs';
 import { keyOf } from './reading.mjs';
 
 // A question and its answer brought to the project by “Work on this”
 // remain subject to the original conversation's permissions.
-export async function answerOpen(archiveDir, source) {
-  if (!source) return true;
+export async function answerCheck(archiveDir, source) {
+  if (!source) return { allowed: true, leftOut: null, blockedReason: null };
   const { getConversation, previewConversationOutbound } = await import('../agents/threads.mjs');
   const thread = await getConversation(archiveDir, source.threadId);
   const answer = thread?.turns?.find(t => t.id === source.replyToTurnId && t.by !== 'you' && t.status === 'done');
-  if (!answer) return false;
+  if (!answer) return { allowed: false, leftOut: null, blockedReason: null };
   const preview = await previewConversationOutbound(archiveDir, { threadId: thread.id, replyToTurnId: answer.id, agent: answer.by, includeQuestion: true });
-  return preview.allowed;
+  return {
+    allowed: Boolean(preview.allowed),
+    leftOut: preview.leftOut || null,
+    blockedReason: preview.blockedReason || null,
+  };
+}
+
+export async function answerOpen(archiveDir, source) {
+  return (await answerCheck(archiveDir, source)).allowed;
 }
 
 export const forAgents = (text) => closed(struck(text));       // notes to yourself stay with you
@@ -75,8 +86,39 @@ const TOLD = /^- (?:you saw in \[|your page \[note:|[^\n]*: (?:your change|your 
  */
 export function gateOf(archiveDir, ms, { reach, texts, list, read }) {
   const once = (fn) => { const got = new Map(); return (key, ...more) => { if (!got.has(key)) got.set(key, fn(key, ...more)); return got.get(key); }; }, trash = once(async () => (await listTrash(archiveDir).catch(() => ({ items: [] }))).items.reverse());
+  const allowFor = once((id) => (id === ms && reach.allow ? Promise.resolve(reach.allow) : bookAllowance(archiveDir, id)));
+  const ownerOfNote = once((rel) => novelOfNote(archiveDir, rel).then((r) => r?.novel?.id || null).catch(() => null));
+  const workOfText = once((textId) => getTextById(archiveDir, textId).then((t) => t?.workId || null).catch(() => null));
+  const refAllowedByBook = async (rawRef, meta = {}) => {
+    const ref = typeof rawRef === 'string' ? rawRef.trim() : '';
+    const msAllow = await allowFor(ms);
+    if (ref.startsWith('note:')) {
+      const clean = withoutPlace(ref);
+      const rel = clean.slice(5).trim();
+      if (msAllow && !msAllow.mayGo(clean, 'note')) return false;
+      const ownerId = rel ? await ownerOfNote(rel) : null;
+      if (ownerId && ownerId !== ms) {
+        const oa = await allowFor(ownerId);
+        if (oa && !oa.mayGo(clean, 'note')) return false;
+      }
+      return true;
+    }
+    const msMatch = /^(ms-[a-z0-9._-]+)/i.exec(ref);
+    if (msMatch) {
+      const a = await allowFor(msMatch[1]);
+      return !a || a.mayGo(ref, 'chapter');
+    }
+    let workId = typeof meta.workId === 'string' && /^w-[a-z0-9._-]+$/i.test(meta.workId.trim()) ? meta.workId.trim() : null;
+    if (!workId && /^w-[a-z0-9._-]+$/i.test(ref)) workId = ref;
+    if (!workId && ref.startsWith('t-')) workId = await workOfText(ref.split(/[:#]/)[0]);
+    if (workId) {
+      const a = await allowFor(workId);
+      if (a && (!a.mayGo(ref, 'chapter') || !a.mayGo(workId, 'book'))) return false;
+    }
+    return true;
+  };
   const thrown = async (p) => { const e = (await trash()).find((x) => x.originalPath === p || (x.isDir && p.startsWith(x.originalPath + '/'))); return e?.rules?.closed === false ? e : null; };       // you let go of it, and it was open then
-  const chapter = (e) => reach.chapters.some((x) => x.n === e.n && x.open), note = once(async (p) => { const n = reach.notes.find((x) => x.path.toLowerCase() === String(p).toLowerCase()); return n ? n.open : !!(await getNote(archiveDir, p).catch(() => null) || await thrown(p)) && isNoteAllowedForAgents(archiveDir, p).catch(() => false); });
+  const chapter = (e) => reach.chapters.some((x) => x.n === e.n && x.open), note = once(async (p) => { const n = reach.notes.find((x) => x.path.toLowerCase() === String(p).toLowerCase()); if (n) return n.open; const msAllow = await allowFor(ms); if (msAllow && !msAllow.mayGo(p, 'note')) return false; return !!(await getNote(archiveDir, p).catch(() => null) || await thrown(p)) && isNoteAllowedForAgents(archiveDir, p).catch(() => false); });
   const draft = once((id) => getDraft(archiveDir, id).catch(() => null)), textOf = once(async (ref) => {
     if (texts.has(ref)) return texts.get(ref); if (ref === ms) return list; if (!ref.startsWith('note:')) { const [id, n] = ref.split('/'), t = /^\d+$/.test(n || '') ? (await draft(id))?.texts[formatChapterKey(Number(n))]?.text : null; return typeof t === 'string' ? plain(t) : null; }
     const p = ref.slice(5), n = await getNote(archiveDir, p).catch(() => null), e = !n && await thrown(p); return typeof n?.content === 'string' ? plain(n.content) : e ? fs.readFile(safeResolve(archiveDir, 'trash', 'notes', ...(e.trashRelPath + p.slice(e.originalPath.length)).split('/')), 'utf8').then(plain, () => null) : null;
@@ -92,10 +134,13 @@ export function gateOf(archiveDir, ms, { reach, texts, list, read }) {
   }
   async function decide(b) {
     if (b.source && !await answerOpen(archiveDir, b.source)) return false;
-    const { within } = b; if (!within || !within.chapters.every((n) => chapter({ n })) || ![...reach.chapters, ...reach.notes].every((x) => x.open || within.closed?.includes(x.ref || `note:${x.path}`)) || !(await Promise.all([...within.notes, ...b.pages.filter((p) => p.state === 'made').map((p) => p.path)].map((p) => note(p)))).every(Boolean) || !await stillOpen(archiveDir, within.read || [])) return false;
+    const { within } = b; if (!within || !within.chapters.every((n) => chapter({ n })) || ![...reach.chapters, ...reach.notes].every((x) => x.open || within.closed?.includes(x.ref || `note:${x.path}`)) || !(await Promise.all([...within.notes, ...b.pages.filter((p) => p.state === 'made').map((p) => p.path)].map((p) => note(p)))).every(Boolean) || !await stillOpen(archiveDir, within.read || []) || !(await Promise.all((within.read || []).map((r) => refAllowedByBook(r)))).every(Boolean)) return false;
     const got = await given(b); if (!got) return false;
     const gotCheck = got.filter((i) => (i.ref || i.workId) && i.kind !== 'request' && i.kind !== 'work' && !/^a-\d+:/.test(i.ref || ''));
     if (gotCheck.length && (await filterOutboundItems(archiveDir, gotCheck.map((i) => ({ ref: i.ref.startsWith('note:') ? withoutPlace(i.ref) : i.ref, ...(i.workId ? { workId: i.workId } : {}), ...(i.kind ? { kind: i.kind } : {}) })))).excluded.length) return false;
+    for (const i of gotCheck) {
+      if (!(await refAllowedByBook(i.ref || i.workId, { workId: i.workId }))) return false;
+    }
     for (const id of new Set([b.mends, ...got.map((i) => /^(a-\d+):request$/.exec(i.ref)?.[1])])) if (id && id < b.id) { const e = await read(id).catch(() => null); if (!e || !await open(e.id, e)) return false; }       // what was said before that went into it
     const mine = []; for (const i of got) { const ref = i.ref.startsWith('note:') ? withoutPlace(i.ref) : i.ref.split('/').slice(0, 2).join('/'), text = i.kind === 'request' || i.kind === 'work' || TOLD.test(i.text) ? null : await textOf(ref); if (text !== null || (ref.startsWith('note:') && i.kind !== 'work')) mine.push({ ...i, ref, now: text }); }       // of your own texts, and not of a book
     // Both sides can appear in a signed comparison, including the words since taken back.

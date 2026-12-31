@@ -254,7 +254,45 @@ try {
     await page.keyboard.press('Escape');
     await waitStudioHome();
 
-    // 4. People from dashboard, then clicking into the editor stays in the chapter on close
+    // 4. People from dashboard -> "Go there" (click and Enter) leads to the place in the text, NOT back to the dashboard
+    await moveAndClick(page, page.locator('#rail-here .rh-tools-grid button', { hasText: 'People' }));
+    await page.waitForSelector('.people-page:not([hidden]) .pl-line');
+    await page.locator('.people-page .pl-line').first().click();
+    await page.waitForSelector('.people-page .pl-passage');
+    const chosenWords = await page.locator('.people-page .pl-passage .pl-words').first().innerText();
+    await page.locator('.people-page .pl-passage').first().click();
+    await page.waitForSelector('.people-page', { state: 'hidden' });
+    await page.waitForTimeout(180);
+    const afterGoThere = await page.evaluate(() => {
+      const v = window.AX?.state?.page?.view;
+      const sel = v?.state?.selection?.main;
+      return {
+        hash: location.hash,
+        hasEditor: Boolean(document.querySelector('.writing-page .cm-content')),
+        hasHome: Boolean(document.querySelector('.page.studio-table')),
+        selected: v && sel ? v.state.sliceDoc(sel.from, sel.to) : '',
+      };
+    });
+    assert.equal(afterGoThere.hasEditor, true, `"Go there" from dashboard People must land in the editor: ${JSON.stringify(afterGoThere)}`);
+    assert.equal(afterGoThere.hasHome, false, `"Go there" must not bounce back to dashboard: ${JSON.stringify(afterGoThere)}`);
+    assert.equal(afterGoThere.hash.endsWith('/home'), false, `"Go there" hash must not be /home: ${JSON.stringify(afterGoThere)}`);
+    assert.ok(afterGoThere.selected.length > 0 && chosenWords.toLowerCase().includes(afterGoThere.selected.toLowerCase()), `"Go there" must select the passage in the text: ${JSON.stringify({ afterGoThere, chosenWords })}`);
+
+    // Same via Enter key from People opened from dashboard
+    await page.evaluate((id) => AX.go(`#studio/${id}/home`), MS);
+    await waitStudioHome();
+    await moveAndClick(page, page.locator('#rail-here .rh-tools-grid button', { hasText: 'People' }));
+    await page.waitForSelector('.people-page:not([hidden]) .pl-line');
+    await page.locator('.people-page .pl-line').first().click();
+    await page.waitForSelector('.people-page .pl-passage');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.people-page', { state: 'hidden' });
+    await page.waitForTimeout(180);
+    assert.ok(await page.evaluate(() => Boolean(document.querySelector('.writing-page .cm-content')) && !location.hash.endsWith('/home')), 'Enter ("Go there") from dashboard People must stay in the text');
+
+    // 5. People from dashboard, then clicking into the editor stays in the chapter on close
+    await page.evaluate((id) => AX.go(`#studio/${id}/home`), MS);
+    await waitStudioHome();
     await moveAndClick(page, page.locator('#rail-here .rh-tools-grid button', { hasText: 'People' }));
     await page.waitForSelector('.people-page:not([hidden])');
     await page.evaluate(() => document.querySelector('.writing-page .cm-content')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));

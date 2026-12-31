@@ -51,8 +51,8 @@ export function createNames(canvas, init) {
     measured.clear();
   }
   const sprites = new Map();
-  const NEW_ONES = 10; // titles written anew in one picture: the others come with the next, and nothing ever waits for them
-  let fresh = 0;
+  const NEW_ONES = 48; // titles written anew in one picture: all visible opening titles arrive within 1-2 frames
+  let fresh = 0, firstFrame = true;
   const boxes = []; // of the names of lands as they stand now: [land, left, top, right, bottom]
   const landTexts = new Map(); // land index -> rendered label string (for tests & inspection)
   let taken = new Uint8Array(1), tw = 1, th = 1;
@@ -181,6 +181,7 @@ export function createNames(canvas, init) {
     boxes, landTexts, lay,
     update(next) { rebuild(next, true); },
     shownTitles: () => shown,
+    shownLands: () => landShown,
     dress(d) {
       look = d; sprites.clear(); measured.clear();
       inks = { paper: hex(d.ground), halo: hex(d.ground) + 'e0', ink: hex(d.ink), title: hex(mix(d.ink, d.ground, 0.12)), soft: hex(d.soft) };
@@ -195,7 +196,7 @@ export function createNames(canvas, init) {
     /** How wide and high the name of a land is in the world, for the place it keeps free. */
     ofLand(l) { return [Math.min(l.em * landWide(l), 1.7 * l.inner), l.em]; },
     /** Returns true while something still comes or goes. */
-    frame({ at, cam, near, lit, seen, dim, focus, hoverLand, dt, tint, n0, keep, close = [], right: end = w, notes = [], fading = [] }) {
+    frame({ at, cam, near, lit, seen, dim, focus, hoverLand, dt, tint, n0, keep, close = [], right: end = w, notes = [], fading = [], reduced = false }) {
       let moving = false;
       pen.setTransform(1, 0, 0, 1, 0, 0);
       pen.clearRect(0, 0, canvas.width, canvas.height);
@@ -504,7 +505,8 @@ export function createNames(canvas, init) {
         const small = l.depth ? 10.5 : 9; // smaller than this nobody reads it
         let goal = l.there * (named ? 1 : step(small, small + 3.5, size_)) * (1 - step(Math.max(w, h) * 0.62, Math.max(w, h) * 1.05, half));
         if (l.depth === 0) goal = l.there * (1 - step(Math.max(w, h) * 0.75, Math.max(w, h) * 1.3, half));
-        landShown[k] = ease(landShown[k], goal, dt, 0.14);
+        if (firstFrame) landShown[k] = reduced ? goal : goal > 0.02 ? Math.max(landShown[k], goal * 0.85) : 0;
+        else landShown[k] = reduced ? goal : ease(landShown[k], goal, dt, 0.065);
 
         const landL = (wl - cam.x) * cam.k + w / 2, landR = (wr - cam.x) * cam.k + w / 2;
         const landT = (wt - cam.y) * cam.k + h / 2, landB = (wb - cam.y) * cam.k + h / 2;
@@ -640,7 +642,10 @@ export function createNames(canvas, init) {
         if (!strong && !firsts.has(i) && !free(left + 5, top + 3, left + s.w - 5, top + s.h - 6)) return false;
         block(left + 1, top + 2, left + s.w - 1, top + s.h - 4);
         want.add(i);
-        if (shown[i] < 1) (shown[i] = ease(shown[i], 1, dt, 0.09)), (moving ||= shown[i] < 1);
+        if (shown[i] < 1) {
+          shown[i] = reduced ? 1 : firstFrame ? Math.max(shown[i], 0.78) : ease(shown[i], 1, dt, 0.06);
+          moving ||= shown[i] < 1;
+        }
         pen.globalAlpha = shown[i] * (strong ? 1 : 1 - 0.86 * dim * (1 - lit[i])) * seen[i];
         pen.drawImage(s.c, left, top - s.pad * 0.4, s.w, s.h);
         laid++;
@@ -730,6 +735,7 @@ export function createNames(canvas, init) {
         pen.restore();
       }
       pen.globalAlpha = 1;
+      firstFrame = false;
       return moving;
     },
   };
