@@ -1569,7 +1569,7 @@ canvas.addEventListener('wheel', (e) => {
   cam.fly = null; cam.brought = false;
   const now = performance.now();
   lastWheelAt = now;
-  const dz = clamp(-e.deltaY * (e.deltaMode === 1 ? 0.045 : e.ctrlKey ? 0.009 : 0.0014), e.ctrlKey ? -0.35 : -0.22, e.ctrlKey ? 0.35 : 0.22);
+  const dz = clamp(-e.deltaY * (e.deltaMode === 1 ? 0.045 : e.ctrlKey ? 0.009 : 0.0014), e.ctrlKey ? -0.12 : -0.22, e.ctrlKey ? 0.12 : 0.22);
   const nextTarget = clamp(cam.tLogZ + dz, Math.max(ZMIN(), cam.logZ - 0.85), Math.min(ZMAX(), cam.logZ + 0.85));
   if (Math.abs(nextTarget - cam.logZ) > 1e-4) {
     cam.tLogZ = nextTarget;

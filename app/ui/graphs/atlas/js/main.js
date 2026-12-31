@@ -724,7 +724,7 @@ async function begin() {
   const pinchBy = e => {
     const dy = e.deltaY * ([1, 32, H][e.deltaMode] || 1);
     if (!dy) return;
-    zoomAt(Math.exp(clamp(-dy * 0.009, -0.35, 0.35)), e.clientX, e.clientY, true);
+    zoomAt(Math.exp(clamp(-dy * 0.009, -0.12, 0.12)), e.clientX, e.clientY, true);
     app?.went();
   };
   canvas.addEventListener('wheel', e => {
