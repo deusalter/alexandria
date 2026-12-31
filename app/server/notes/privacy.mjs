@@ -291,8 +291,24 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
     allowAgents: Boolean(e.allowAgents),
   }));
 
+  const recursiveFolders = [];
+  const selfOnlyFolders = [];
   const result = await withRules(archiveDir, async () => {
     const doc = withoutHidden(await readPrivacyDoc(archiveDir));
+    for (const e of normalized) {
+      if (!e.allowAgents) continue;
+      const folder = e.folder || '.';
+      if (folder === '.') {
+        const rootClosed =
+          doc.items.some((x) => x.ref === 'note-folder:.' || SCOPES.includes(x.ref)) &&
+          !doc.allow.some((x) => x.ref === 'note-folder:.');
+        if (rootClosed) recursiveFolders.push('.');
+      } else if (!evaluateAgentAccess(doc, folder, { isFolder: true }).allowed) {
+        recursiveFolders.push(folder);
+      } else {
+        selfOnlyFolders.push(folder);
+      }
+    }
     const itemsMap = new Map(doc.items.map((x) => [sameName(x.ref), x]));
     const allowMap = new Map(doc.allow.map((x) => [openedName(x.ref), x]));
     const today = todayIso();
@@ -347,9 +363,11 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
     rulesChanged.emit('change', archiveDir);
     return getNotesPrivacy(archiveDir);
   });
-  const opened = normalized.filter((e) => e.allowAgents).map((e) => e.folder || '.');
-  if (opened.length) {
-    await releaseArrivedFolders(archiveDir, opened).catch(() => {});
+  if (recursiveFolders.length) {
+    await releaseArrivedFolders(archiveDir, recursiveFolders, { recursive: true }).catch(() => {});
+  }
+  if (selfOnlyFolders.length) {
+    await releaseArrivedFolders(archiveDir, selfOnlyFolders, { recursive: false }).catch(() => {});
   }
   if (normalized.some((e) => !e.allowAgents)) {
     await ensureSharedNotesClosedOnce(archiveDir).catch(() => false);
@@ -552,8 +570,28 @@ export async function setEntityAgentAccess(archiveDir, entries) {
 
   if (list.length === 0) return readPrivacyDoc(archiveDir);
 
+  const recursiveFolders = [];
+  const selfOnlyFolders = [];
+  const openedFiles = [];
   const done = await withRules(archiveDir, async () => {
     const doc = withoutHidden(await readPrivacyDoc(archiveDir));
+    for (const e of list) {
+      if (!e.allowAgents) continue;
+      if (SCOPES.includes(e.ref)) {
+        if (doc.items.some((x) => x.ref === e.ref)) recursiveFolders.push('.');
+      } else if (e.ref === 'note-folder:.') {
+        const rootClosed =
+          doc.items.some((x) => x.ref === 'note-folder:.' || SCOPES.includes(x.ref)) &&
+          !doc.allow.some((x) => x.ref === 'note-folder:.');
+        if (rootClosed) recursiveFolders.push('.');
+      } else if (e.ref.startsWith('note-folder:')) {
+        const folder = e.ref.slice('note-folder:'.length);
+        if (!evaluateAgentAccess(doc, folder, { isFolder: true }).allowed) recursiveFolders.push(folder);
+        else selfOnlyFolders.push(folder);
+      } else if (e.ref.startsWith('note:')) {
+        openedFiles.push(e.ref.slice('note:'.length));
+      }
+    }
     const itemsMap = new Map(doc.items.map((x) => [sameName(x.ref), x]));
     const allowMap = new Map(doc.allow.map((x) => [openedName(x.ref), x]));
     const today = todayIso();
@@ -625,11 +663,8 @@ export async function setEntityAgentAccess(archiveDir, entries) {
     rulesChanged.emit('change', archiveDir);
     return next;
   });
-  const openedFolders = list
-    .filter((e) => e.allowAgents && (e.ref.startsWith('note-folder:') || SCOPES.includes(e.ref)))
-    .map((e) => (e.ref.startsWith('note-folder:') ? e.ref.slice('note-folder:'.length) : '.'));
-  const openedFiles = list.filter((e) => e.allowAgents && e.ref.startsWith('note:')).map((e) => e.ref.slice('note:'.length));
-  if (openedFolders.length) await releaseArrivedFolders(archiveDir, openedFolders).catch(() => {});
+  if (recursiveFolders.length) await releaseArrivedFolders(archiveDir, recursiveFolders, { recursive: true }).catch(() => {});
+  if (selfOnlyFolders.length) await releaseArrivedFolders(archiveDir, selfOnlyFolders, { recursive: false }).catch(() => {});
   if (openedFiles.length) await releaseArrivedFiles(archiveDir, openedFiles).catch(() => {});
   if (list.some((e) => !e.allowAgents && (e.ref.startsWith('note:') || e.ref.startsWith('note-folder:')))) {
     await ensureSharedNotesClosedOnce(archiveDir).catch(() => false);

@@ -356,19 +356,42 @@ try {
       closeNoteIndex(dirFolder);
     }
 
-    // (c) Edit or delete a line on the other computer (later mtime on disk) -> nothing restored
-    const dirExtEdit = path.join(root, 'ord-ext-edit');
-    const { pAbs: pExt } = await retirePair(
-      dirExtEdit,
-      'memory/notes/Open/Edit.md',
-      'memory/notes/Open/Edit.sync-conflict-20261229-120000-MAC01.md',
-      '# Edit\n\nKeep this.\nA line I will delete.\n'
+    // (c) External edit with fresh timestamp:
+    //     - Appending new words while keeping all prior lines brings nothing back.
+    //     - Replacing with text missing prior lines (e.g. second half of a split sync carrying the
+    //       present time) keeps both versions side by side and marks the restored copy closed in
+    //       settings until the person settles it.
+    const dirExtAppend = path.join(root, 'ord-ext-append');
+    const { pAbs: pAppend } = await retirePair(
+      dirExtAppend,
+      'memory/notes/Open/Append.md',
+      'memory/notes/Open/Append.sync-conflict-20261229-120000-MAC01.md',
+      '# Append\n\nKeep this line.\n'
     );
     await sleep(30);
-    await atomicWriteFile(pExt, '# Edit\n\nKeep this.\n', 'utf8');
-    const passExtEdit = await reconcileSyncArchive(dirExtEdit, { autoMerge: true, cleanCache: false, force: true });
-    assert.equal(passExtEdit.conflicts.length, 0, 'later edit or line removal from outside must not restore retired copy');
-    assert.deepEqual(await fs.readdir(path.join(dirExtEdit, 'memory', 'notes', 'Open')), ['Edit.md']);
+    await atomicWriteFile(pAppend, '# Append\n\nKeep this line.\nAdded on the other computer.\n', 'utf8');
+    const passExtAppend = await reconcileSyncArchive(dirExtAppend, { autoMerge: true, cleanCache: false, force: true });
+    assert.equal(passExtAppend.conflicts.length, 0, 'external append containing all lines must not restore retired copy');
+    assert.deepEqual(await fs.readdir(path.join(dirExtAppend, 'memory', 'notes', 'Open')), ['Append.md']);
+
+    const dirExtSplitNow = path.join(root, 'ord-ext-split-now');
+    const { pAbs: pSplitNow } = await retirePair(
+      dirExtSplitNow,
+      'memory/notes/Open/SplitNow.md',
+      'memory/notes/Open/SplitNow.sync-conflict-20261229-120000-MAC01.md',
+      '# SplitNow\n\nKeep this.\nOlder half sentence preserved.\n'
+    );
+    await setFolderAgentAccess(dirExtSplitNow, 'Open', true);
+    await sleep(30);
+    // Second half arrives carrying the present time and missing the older line.
+    await atomicWriteFile(pSplitNow, '# SplitNow\n\nKeep this.\nDifferent half with present clock.\n', 'utf8');
+    const passSplitNow = await reconcileSyncArchive(dirExtSplitNow, { autoMerge: true, cleanCache: false, force: true });
+    assert.equal(passSplitNow.conflicts.length, 1, 'second half with present time missing words must keep both versions side by side');
+    const splitRestoredRel = passSplitNow.conflicts[0].otherRelPath;
+    const splitRestoredAbs = path.join(dirExtSplitNow, ...splitRestoredRel.split('/'));
+    assert.match(await fs.readFile(splitRestoredAbs, 'utf8'), /Older half sentence preserved/, 'older words stay side by side');
+    const splitNoteRel = splitRestoredRel.slice('memory/notes/'.length);
+    assert.equal(await isNoteAllowedForAgents(dirExtSplitNow, splitNoteRel), false, 'restored copy stays closed in settings until settled');
 
     // (d) Delete the note on the other computer (file gone from disk) -> nothing restored
     const dirExtDel = path.join(root, 'ord-ext-del');
@@ -459,7 +482,7 @@ try {
     const passReword = await reconcileSyncArchive(dirMarksReword, { autoMerge: true, cleanCache: false, force: true });
     assert.equal(passReword.conflicts.length, 0, 'reworded record with same id must not restore retired jsonl copy');
 
-    // Older-written sync half of notes/w-book.jsonl missing record a-mark-2 DOES restore
+    // Sync half of notes/w-book.jsonl missing record a-mark-2 restores even when stamped with present time
     const dirMarksSync = path.join(root, 'ord-marks-sync-half');
     const { pAbs: pMarksSync } = await retirePair(
       dirMarksSync,
@@ -467,12 +490,12 @@ try {
       'notes/w-book.sync-conflict-20261229-120000-MAC01.jsonl',
       marksText
     );
+    await sleep(30);
     await atomicWriteFile(pMarksSync, `${JSON.stringify(mark1)}\n`, 'utf8');
-    await fs.utimes(pMarksSync, earlierTime, earlierTime);
     const passMarksSync = await reconcileSyncArchive(dirMarksSync, { autoMerge: true, cleanCache: false, force: true });
     assert.equal(passMarksSync.conflicts.length, 0, 'restored jsonl copy is record-merged back cleanly');
     const mergedMarks = await fs.readFile(pMarksSync, 'utf8');
-    assert.ok(mergedMarks.includes('a-mark-2'), 'missing highlight record id from older sync half is recovered');
+    assert.ok(mergedMarks.includes('a-mark-2'), 'missing highlight record id is recovered regardless of file clock');
   });
 
   await check('settling an already-present settings copy keeps arriving subfolders waiting and skips brand-new identical settings copies', async () => {

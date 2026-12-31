@@ -486,11 +486,17 @@ export async function noteOwnRulesWrite(archiveDir, prevSig) {
 }
 
 /**
- * Explicitly release folder(s) (plus any waiting descendant folders and files inside them)
- * from `arrived` into `known` when the person on this computer sets an explicit rule on them.
- * Passing `''` or `'.'` releases all waiting arrived folders and files under `memory/notes/`.
+ * Explicitly release folder(s) from `arrived` into `known` when the person on this computer sets
+ * an explicit rule on them.
+ * - `recursive: true` (default, when the folder or scope was really closed until this moment):
+ *   releases the folder(s) plus any waiting descendant folders and files inside them; passing `''`
+ *   or `'.'` releases all waiting arrived folders and files under `memory/notes/`.
+ * - `recursive: false` (when the folder was already open by rules): releases ONLY target folders
+ *   that are actually waiting themselves (in `arrived` or not yet in `known`) and what arrived
+ *   inside those waiting folders — pressing open on an already-open folder releases nothing that
+ *   waits inside it.
  */
-export async function releaseArrivedFolders(archiveDir, folderRelList) {
+export async function releaseArrivedFolders(archiveDir, folderRelList, { recursive = true } = {}) {
   if (!archiveDir) return;
   const rawList = Array.isArray(folderRelList) ? folderRelList : [folderRelList];
   let releaseAll = false;
@@ -499,7 +505,7 @@ export async function releaseArrivedFolders(archiveDir, folderRelList) {
     if (item === null || item === undefined) continue;
     const norm = normalizeRel(item);
     if (!norm || norm === '.') {
-      releaseAll = true;
+      if (recursive) releaseAll = true;
     } else {
       list.push(norm);
     }
@@ -509,11 +515,20 @@ export async function releaseArrivedFolders(archiveDir, folderRelList) {
   const { identity, state } = await readOrMigrateState(base, { materialize: true });
   if (!state) return;
 
-  const targetKeys = new Set(list.map(sameName));
+  const knownKeys = new Set(state.known.map(sameName));
+  const arrivedFolderKeys = new Set(Object.keys(state.arrived).map(sameName));
+  const effectiveList = recursive
+    ? list
+    : list.filter((f) => {
+        const k = sameName(f);
+        return arrivedFolderKeys.has(k) || !knownKeys.has(k);
+      });
+  if (!releaseAll && !effectiveList.length) return;
+
+  const targetKeys = new Set(effectiveList.map(sameName));
   const matchesFolder = (key) => releaseAll || targetKeys.has(key) || hasAncestorInSet(key, targetKeys);
   const matchesFile = (key) => releaseAll || hasAncestorInSet(key, targetKeys);
 
-  const knownKeys = new Set(state.known.map(sameName));
   if (!state.knownFiles) state.knownFiles = [];
   const knownFileKeys = new Set(state.knownFiles.map(sameName));
 

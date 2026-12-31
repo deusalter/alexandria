@@ -908,7 +908,7 @@ function parseJsonlRecords(text) {
   return { ids, rawLines, maxRecordMs };
 }
 
-function jsonlStatusInBuffers(trashText, candidateBufs, maxOtherHalfMtime) {
+function jsonlStatusInBuffers(trashText, candidateBufs) {
   const retired = parseJsonlRecords(trashText);
   const presentIds = new Set();
   const presentRaw = new Set();
@@ -917,7 +917,6 @@ function jsonlStatusInBuffers(trashText, candidateBufs, maxOtherHalfMtime) {
     const text = tryUtf8(buf);
     if (text === null) continue;
     const parsed = parseJsonlRecords(text);
-    if (parsed.maxRecordMs > maxOtherHalfMtime) return 'edited-later';
     for (const id of parsed.ids) presentIds.add(id);
     for (const line of parsed.rawLines) presentRaw.add(line);
   }
@@ -1063,20 +1062,13 @@ async function ensureRestoredCopySettings(base, primaryRel, restoredRel) {
   if (!primaryRel.startsWith('memory/notes/') || !restoredRel.startsWith('memory/notes/')) {
     return true;
   }
-  const primaryNoteRel = primaryRel.slice('memory/notes/'.length);
   const restoredNoteRel = restoredRel.slice('memory/notes/'.length);
-  try {
-    const { isNoteAllowedForAgents } = await import('../notes/privacy.mjs');
-    const allowed = await isNoteAllowedForAgents(base, primaryNoteRel);
-    if (allowed) return true;
-  } catch {
-    // Fail closed if original's standing cannot be confirmed.
-  }
   try {
     const { setExclusion } = await import('../memory/privacy.mjs');
     await setExclusion(base, `note:${restoredNoteRel}`, true, {
       kind: 'linked-note',
       label: restoredNoteRel,
+      ensureShared: false,
     });
     return true;
   } catch {
@@ -1086,14 +1078,14 @@ async function ensureRestoredCopySettings(base, primaryRel, restoredRel) {
 
 /**
  * Safety net: check every copy automatically moved to `.trash/` in the local ledger.
- * Restores a copy from `.trash/` beside its original ONLY when:
+ * Restores a copy from `.trash/` beside its original whenever:
  *  - the original still exists on disk (if gone from outside, it was deleted — bring nothing back),
- *  - the original was replaced from outside by a file written before the identical copy was first
- *    seen here (`mtimeMs <= firstSeenAt + skew`, where `skew` is at most 5 s),
- *  - the copy's words (or record ids for `.jsonl` files) are absent from the active file, siblings,
- *    and kept versions on this computer.
- * Whenever a copy is restored, its settings match the original (failing closed if uncertain) and
- * the link is kept in the ledger so later renames/closes on the original follow it.
+ *  - the original was changed from outside (in-app saves, renames, moves, deletes, and closes
+ *    already settled and cleared the ledger entry),
+ *  - it is not certain that the arriving text, siblings, kept versions, or a moved file in the
+ *    same domain contain everything the retired copy had (regardless of file modification clock).
+ * Restored note copies stay closed in settings until the person settles both versions, and the
+ * link is kept in the ledger so later renames/closes on the original follow it.
  */
 export async function recoverMissingRetiredCopies(archiveDir) {
   const base = path.resolve(archiveDir);
@@ -1137,29 +1129,15 @@ export async function recoverMissingRetiredCopies(archiveDir) {
     const isJsonl = item.primaryRel.toLowerCase().endsWith('.jsonl');
     const trashText = tryUtf8(trashBuf);
     const targetLines = trashText !== null ? nonEmptyLines(trashText) : null;
-    const firstSeenAt = Number.isFinite(item.firstSeenAt) ? item.firstSeenAt : Date.parse(item.retiredAt || 0) || now;
-    const quietMs = Number.isFinite(item.quietMs) && item.quietMs >= 0 ? item.quietMs : DEFAULT_IDENTICAL_COPY_QUIET_MS;
-    const skewMs = Math.min(CLOCK_SKEW_MS, Math.floor(quietMs / 2));
-    const maxOtherHalfMtime = firstSeenAt + skewMs;
 
     if (sha256Hex(primaryBuf) === item.hash) {
       nextItems.push(item);
       continue;
     }
 
-    // Point 2: a file written after the identical copy first appeared is a later edit — drop entry, restore nothing.
-    if (primaryStat.mtimeMs > maxOtherHalfMtime) {
-      dirty = true;
-      continue;
-    }
-
     const activeBufs = await readActiveAndSiblingBuffers(base, item.primaryRel);
     if (isJsonl && trashText !== null) {
-      const status = jsonlStatusInBuffers(trashText, activeBufs, maxOtherHalfMtime);
-      if (status === 'edited-later') {
-        dirty = true;
-        continue;
-      }
+      const status = jsonlStatusInBuffers(trashText, activeBufs);
       if (status === 'present') {
         nextItems.push(item);
         continue;
@@ -1188,7 +1166,7 @@ export async function recoverMissingRetiredCopies(archiveDir) {
       continue;
     }
 
-    // Original was replaced from outside by an older-written other half of the same sync: restore!
+    // Original was replaced from outside without containing everything the retired copy had: restore side by side.
     const target = await allocateRestoredConflictPath(base, item.primaryRel, item.copyRel);
     const settingsReady = await ensureRestoredCopySettings(base, item.primaryRel, target.rel);
     if (!settingsReady) {
