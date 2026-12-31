@@ -893,7 +893,7 @@ export function mount(host, route, ctx) {
       const ownEsc = [contents?.embedded ? null : contents?.el, people?.el, find?.el, versions?.el, versions?.then, days?.el, desk?.sources?.el, desk?.asked?.el].some((el) => el?.contains?.(e.target)) || Boolean(e.target.closest?.('.ch-plan-slot'));
       if (!ownEsc) {
         const cover = [people, days, versions, desk?.sources, contents?.embedded ? null : contents].find((x) => x?.open);
-        if (cover) { cover.close(); return true; }
+        if (cover) { (cover.dismiss || cover.close)(); return true; }
         if (root.contains(e.target)) {
           if (!only && (sides?.hush(e.target) || desk?.near.hush(e.target))) return true;
           if (desk?.near.holds(e.target)) return false;

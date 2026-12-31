@@ -143,7 +143,8 @@ try {
 
     // Open Reader rail and check About link
     await page.locator('#rail-edge').click({ force: true });
-    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true');
+    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true'
+      && document.getElementById('head').getBoundingClientRect().left >= -1);
     const railLinks = await page.evaluate(() => [...document.querySelectorAll('#rail-here .rh-link')].map(a => a.textContent.trim()));
     assert.ok(railLinks.includes('About'), `Reader rail must say About: ${railLinks.join(', ')}`);
     assert.equal(railLinks.includes('Details'), false, `Reader rail must not say Details: ${railLinks.join(', ')}`);
@@ -206,6 +207,7 @@ try {
     // 2. Days via left rail -> open a day's leaf -> 1st Escape returns to Days (NOT dashboard), 2nd Escape returns to dashboard
     await moveAndClick(page, page.locator('#rail-here .rh-tools-grid button', { hasText: 'Days' }));
     await page.waitForSelector('.desk-days:not([hidden])[aria-busy="false"] [role="option"]');
+    assert.equal(await page.evaluate(() => Boolean(document.documentElement.dataset.railPeek)), false, 'opening Days from Studio dashboard must not leave the bar peeking over it');
     await page.keyboard.press('Enter');
     await page.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden])');
     await page.locator('.desk-panel[aria-label="Versions"]').focus();

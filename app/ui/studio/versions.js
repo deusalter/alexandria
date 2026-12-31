@@ -119,5 +119,6 @@ export function makeVersions(o) {
   function resize() { if (open) el.style.width = o.width() + 'px'; }
   function show(by, more = null) { from = by || null; wanted = more; open = true; el.hidden = false; reg.open({ from }); got.clear(); on = null; list = []; strip?.destroy(); strip = null; box.replaceChildren(); foot.hidden = true; resize(); load(); el.focus({ preventScroll: true }); }
   function close(opts) { if (!open) return; closeOpts = opts || null; if (!reg.close({ reason: 'program' })) { const o2 = closeOpts; closeOpts = null; shut(true, o2 || undefined); } }
-  return { el, then, show, close, resize, get open() { return open; }, get covers() { return open && !then.hidden; }, destroy() { reg.destroy(); open = false; room.disconnect(); strip?.destroy(); el.remove(); then.remove(); } };
+  function dismiss() { const back = wanted?.back; close(); back?.(); }
+  return { el, then, show, close, dismiss, resize, get open() { return open; }, get covers() { return open && !then.hidden; }, destroy() { reg.destroy(); open = false; room.disconnect(); strip?.destroy(); el.remove(); then.remove(); } };
 }

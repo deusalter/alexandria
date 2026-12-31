@@ -1670,6 +1670,11 @@ function drawStudioRail(host, seq) {
   }
 
   const openStudioPanel = (which) => {
+    const head = document.getElementById('head');
+    if (head?.contains(document.activeElement)) {
+      document.getElementById('main')?.focus({ preventScroll: true });
+    }
+    if (peeking) setPeek(false, { immediate: true });
     if (state.route?.surface === 'studio' && document.querySelector('#main .writing-page')) {
       emit('studio:panel', which);
     } else {
@@ -1678,7 +1683,6 @@ function drawStudioRail(host, seq) {
       const fromHome = state.route?.surface === 'studio' && !document.querySelector('#main .writing-page:not(.blank-sheet)');
       go(`#studio/${ms.id}/${String(chN).padStart(2, '0')}?panel=${which}${fromHome ? '&from=home' : ''}`);
     }
-    if (peeking) leaveAfterPlace();
   };
 
   // Project tools (2-column grid so Chapters/Notes keeps generous room even on 1280x800) and other projects stay pinned below.
