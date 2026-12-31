@@ -32,10 +32,13 @@ export function saveAtlasLayout(lands) {
   }
   const clean = lands
     .filter(l => l && typeof l.id === 'string' && Number.isFinite(l.x) && Number.isFinite(l.y))
-    .slice(0, 80)
+    .slice(0, 120)
     .map(l => ({
       id: l.id,
       name: String(l.name || ''),
+      depth: Number(l.depth) || 0,
+      ...(l.parentId ? { parentId: String(l.parentId) } : {}),
+      settled: l.settled !== false,
       x: Math.round(l.x * 10) / 10,
       y: Math.round(l.y * 10) / 10,
       r: Math.round((Number(l.r) || 40) * 10) / 10,
@@ -46,6 +49,8 @@ export function saveAtlasLayout(lands) {
       minY: Math.round((Number.isFinite(l.minY) ? l.minY : l.y - (Number(l.r) || 40)) * 10) / 10,
       maxY: Math.round((Number.isFinite(l.maxY) ? l.maxY : l.y + (Number(l.r) || 40)) * 10) / 10,
       count: Math.max(1, Number(l.count) || 1),
+      ...(Number.isFinite(l.wide) && l.wide > 0 ? { wide: Math.round(l.wide * 100) / 100 } : {}),
+      ...(l.side ? { side: String(l.side) } : {}),
     }));
   if (!clean.length) return;
   atlasMem = clean;
@@ -88,7 +93,8 @@ export function atlasLandsFromData(graph, kept, savedState) {
     const before = kept?.nodes || {};
     const was = nodes.map(n => before[n.id] || null);
     const share = was.filter(Boolean).length / Math.max(1, N);
-    if (share >= 0.5) {
+    const settled = share >= 0.5;
+    if (settled) {
       lands.forEach(l => {
         const p = l.parent < 0 ? null : lands[l.parent];
         const [x, y] = kept.lands?.[l.id] || [l.hx + (p ? p.x : 0), l.hy + (p ? p.y : 0)];
@@ -128,20 +134,31 @@ export function atlasLandsFromData(graph, kept, savedState) {
     };
     for (let k = 0; k < lands.length; k++) {
       const l = lands[k];
-      if (l.parent >= 0 || !l.name) continue;
-      const acc = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
-      boundsOf(k, acc);
-      if (acc.minX > acc.maxX) { acc.minX = l.x - l.r; acc.maxX = l.x + l.r; acc.minY = l.y - l.r; acc.maxY = l.y + l.r; }
-      out.push({
-        id: l.id, name: l.name, x: l.x, y: l.y, r: l.r, inner: l.inner, em: l.em,
-        minX: acc.minX, maxX: acc.maxX, minY: acc.minY, maxY: acc.maxY, count: l.all,
-      });
+      if (l.depth > 1 || (l.depth > 0 && !l.name)) continue;
+      const parentId = l.parent >= 0 ? lands[l.parent]?.id || null : null;
+      if (settled) {
+        const acc = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
+        boundsOf(k, acc);
+        if (acc.minX > acc.maxX) { acc.minX = l.x - l.r; acc.maxX = l.x + l.r; acc.minY = l.y - l.r; acc.maxY = l.y + l.r; }
+        out.push({
+          id: l.id, name: l.name, depth: l.depth, parentId, settled: true,
+          x: l.x, y: l.y, r: l.r, inner: l.inner, em: l.em,
+          minX: acc.minX, maxX: acc.maxX, minY: acc.minY, maxY: acc.maxY, count: l.all,
+        });
+      } else {
+        // No settled places kept yet: sketch the lands alone in their exact hierarchy/nesting.
+        out.push({
+          id: l.id, name: l.name, depth: l.depth, parentId, settled: false,
+          x: l.x, y: l.y, r: l.r, inner: l.inner, em: l.em,
+          minX: l.x - l.r, maxX: l.x + l.r, minY: l.y - l.r, maxY: l.y + l.r, count: l.all,
+        });
+      }
     }
     return out.length ? out : null;
   }
   // Fallback when server has atlas-places.json ready even before graph JSON finishes:
-  // estimate each top-level land's real bounds and count from kept.nodes so relative sizes match live Atlas.
-  if (kept?.lands && typeof kept.lands === 'object') {
+  // only use it when kept.nodes is populated (places were actually settled and saved).
+  if (kept?.lands && typeof kept.lands === 'object' && kept?.nodes && Object.keys(kept.nodes).length > 0) {
     const entries = Object.entries(kept.lands).filter(([id, v]) => id && id !== '.' && !id.includes('/') && Array.isArray(v) && v.length >= 2 && Number.isFinite(v[0]) && Number.isFinite(v[1]));
     if (!entries.length) return null;
     const out = entries.map(([id, [x, y]]) => ({
@@ -184,34 +201,86 @@ export function atlasLandsFromData(graph, kept, savedState) {
   return null;
 }
 
+function landKeyList(lands) {
+  if (!Array.isArray(lands) || !lands.length) return '';
+  return lands
+    .map(l => `${l.id}|${l.name || ''}|${l.depth || 0}|${l.settled === false ? 0 : 1}`)
+    .sort()
+    .join('\n');
+}
+
+function sameLandLayout(a, b) {
+  if (!a?.length && !b?.length) return true;
+  if (!a?.length || !b?.length || a.length !== b.length) return false;
+  if (landKeyList(a) !== landKeyList(b)) return false;
+  const byId = new Map(b.map(l => [l.id, l]));
+  for (const x of a) {
+    const y = byId.get(x.id);
+    if (!y) return false;
+    if (Math.hypot((x.x || 0) - (y.x || 0), (x.y || 0) - (y.y || 0)) > 12) return false;
+    if (Math.abs((x.r || 0) - (y.r || 0)) > 12) return false;
+  }
+  return true;
+}
+
+const footBottom = veil => {
+  const stage = document.querySelector('.graph-stage')?.getBoundingClientRect() || veil.getBoundingClientRect();
+  const foot = document.querySelector('.gfoot')?.getBoundingClientRect();
+  return foot?.height ? Math.ceil(stage.bottom - foot.top) + 4 : 64;
+};
+
+function enrichFromCached(computed, cached) {
+  if (!Array.isArray(computed) || !Array.isArray(cached) || !cached.length) return computed;
+  const byId = new Map(cached.map(l => [l.id, l]));
+  return computed.map(l => {
+    const old = byId.get(l.id);
+    if (!old || old.name !== l.name) return l;
+    if (Math.hypot((old.x || 0) - (l.x || 0), (old.y || 0) - (l.y || 0)) > 8) return l;
+    return {
+      ...l,
+      ...(l.wide == null && Number.isFinite(old.wide) ? { wide: old.wide } : {}),
+      ...(l.side == null && old.side ? { side: old.side } : {}),
+    };
+  });
+}
+
 async function resolveAtlasLands(preload) {
   const cached = readAtlasLayout();
-  // Prefer fresh server places+graph when they resolve quickly; fall back to cached client layout.
-  if (preload) {
-    const fast = await Promise.race([
-      Promise.all([
+  const freshP = preload
+    ? Promise.all([
         preload.graphP?.catch?.(() => null) ?? null,
         preload.placesP?.catch?.(() => null) ?? null,
         preload.stateP?.catch?.(() => null) ?? null,
-      ]),
+      ])
+    : null;
+  if (freshP) {
+    const fast = await Promise.race([
+      freshP,
       wait(cached ? 30 : ATLAS_PRELOAD_WAIT).then(() => null),
     ]);
     if (fast) {
-      const computed = atlasLandsFromData(fast[0], fast[1], fast[2]);
+      const computed = enrichFromCached(atlasLandsFromData(fast[0], fast[1], fast[2]), cached);
+      const foldersChanged = landKeyList(cached) !== landKeyList(computed);
       if (computed) {
-        saveAtlasLayout(computed);
-        return computed;
+        // Persist settled layouts or invalidate stale cached folder names when folders changed.
+        if (computed[0]?.settled !== false) saveAtlasLayout(computed);
+        else if (foldersChanged) saveAtlasLayout([]);
+        return { lands: computed, freshP: null, fromCache: false };
+      }
+      if (fast[0]?.data?.nodes?.length === 0 || fast[0]?.nodes?.length === 0) {
+        saveAtlasLayout([]);
+        return { lands: null, freshP: null, fromCache: false };
       }
     }
     if (!cached && preload.placesP) {
       const placesOnly = await Promise.race([preload.placesP.catch(() => null), wait(40).then(() => null)]);
       if (placesOnly) {
         const fromPlaces = atlasLandsFromData(null, placesOnly, null);
-        if (fromPlaces) return fromPlaces;
+        if (fromPlaces) return { lands: fromPlaces, freshP, fromCache: false };
       }
     }
   }
-  return cached;
+  return { lands: cached, freshP, fromCache: Boolean(cached) };
 }
 
 /** Shows it on the veil while waits(). hang(src) hangs a picture there. False: there is nothing of it to show yet, and no book. */
@@ -247,28 +316,50 @@ export async function show(veil, graph, waits, hang, preload = null) {
     URL.revokeObjectURL(src);
   }
   if (graph === 'atlas') {
-    const paintAtlas = lands => {
-      if (!lands || !waits() || addressOf(graph) !== want || veil.querySelector('.gv-sketch, .gv-pic')) return;
+    let paintedLands = null;
+    const paintAtlas = (lands, { replace = false } = {}) => {
+      if (!waits() || addressOf(graph) !== want || veil.querySelector('.gv-pic')) return;
+      const existing = veil.querySelector('.gv-sketch');
+      if (existing && !replace) return;
+      if (!lands || !lands.length) {
+        if (replace && existing) existing.remove();
+        paintedLands = null;
+        return;
+      }
       const { width, height } = veil.getBoundingClientRect();
-      const svg = width && height ? sketchAtlas(lands, Math.round(width), Math.round(height)) : null;
-      if (svg) veil.append(svg);
+      const svg = width && height ? sketchAtlas(lands, Math.round(width), Math.round(height), { bottom: footBottom(veil) }) : null;
+      if (svg) {
+        if (existing) existing.replaceWith(svg);
+        else veil.append(svg);
+        paintedLands = lands;
+      }
     };
-    const lands = await resolveAtlasLands(preload);
-    if (lands) {
-      paintAtlas(lands);
-    } else if (preload?.graphP) {
-      // Never block iframe startup on a cold build, but if the server layout arrives while still loading, sketch it in place.
+    const applyFresh = (g, p, s) => {
+      if (!g) return;
+      const computed = enrichFromCached(atlasLandsFromData(g, p, s), paintedLands || readAtlasLayout());
+      const foldersChanged = landKeyList(paintedLands) !== landKeyList(computed);
+      if (computed) {
+        if (computed[0]?.settled !== false) saveAtlasLayout(computed);
+        else if (foldersChanged) saveAtlasLayout([]);
+        if (!sameLandLayout(paintedLands, computed)) paintAtlas(computed, { replace: true });
+      } else if ((g.data?.nodes?.length === 0) || (g.nodes?.length === 0)) {
+        saveAtlasLayout([]);
+        paintAtlas(null, { replace: true });
+      }
+    };
+    const { lands, freshP } = await resolveAtlasLands(preload);
+    if (lands) paintAtlas(lands);
+    if (freshP) {
+      // Never block iframe startup, and when the fresh server answer arrives (e.g. after a folder
+      // rename or removal), update the displayed sketch in place so old names never linger.
+      freshP.then(([g, p, s]) => applyFresh(g, p, s)).catch(() => {});
+    }
+    if (preload?.freshP) {
       Promise.all([
-        preload.graphP.catch(() => null),
+        preload.freshP.catch(() => null),
         preload.placesP?.catch?.(() => null) ?? null,
         preload.stateP?.catch?.(() => null) ?? null,
-      ]).then(([g, p, s]) => {
-        const computed = atlasLandsFromData(g, p, s);
-        if (computed) {
-          saveAtlasLayout(computed);
-          paintAtlas(computed);
-        }
-      }).catch(() => {});
+      ]).then(([g, p, s]) => applyFresh(g, p, s)).catch(() => {});
     }
     // For Atlas, when no layout is known yet, show only the empty ground (no globe, no placeholder title).
     return true;

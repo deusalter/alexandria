@@ -173,7 +173,7 @@ export function createNames(canvas, init) {
         x = sides[0].x;
         y = sides[0].y;
       }
-      all[i] = { px, x, w, y, left, right, topMin, botMax, edge, botEdge, named, half, shown: !!l.name && (named || px > 11) };
+      all[i] = { px, x, w, y, side: said[i].side || 'top', left, right, topMin, botMax, edge, botEdge, named, half, shown: !!l.name && (named || px > 11) };
     }
     return all;
   }
