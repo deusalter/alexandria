@@ -803,20 +803,23 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-notes
 }
 html[data-nav="left"] #rail-here.is-studio .rh-pinned {
   flex: none;
-  max-height: 45%;
+  max-height: 52%;
   overflow-y: auto;
   overflow-x: hidden;
   padding: var(--s-1) var(--s-2) var(--s-1);
   border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent);
   scrollbar-width: thin;
 }
+html[data-nav="left"] #rail-here.is-studio .rh-pinned .rh-label {
+  margin-bottom: calc(2 * var(--u));
+}
 html[data-nav="left"] #rail-here.is-studio .rh-pinned .rh-group + .rh-group {
   margin-top: var(--s-1);
   padding-top: var(--s-1);
 }
 html[data-nav="left"] #rail-here.is-studio .rh-pinned .rh-item {
-  min-height: calc(28 * var(--u));
-  line-height: calc(28 * var(--u));
+  min-height: calc(26 * var(--u));
+  line-height: calc(26 * var(--u));
   padding-block: 0;
 }
 html[data-nav="left"] #rail-here.is-studio .rh-tools-grid {

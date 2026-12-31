@@ -617,4 +617,139 @@ await studioSuite(({ t, check, open, here }) => [
 
     await p.close();
   }),
+
+  () => check('Scrolling while Versions is open (wheel, touch, scrollbar, Page/arrow keys, Ctrl+Home/End, Find) stays put on press into text, Escape, and ×', async () => {
+    const a = await makeNovel(t);
+    const p = await open(a, `/${t.MS}/02`, await t.context({ viewport: { width: 1280, height: 800 } }));
+    await here(p);
+    await wearTheme(p, 'mordant', 'day');
+    // Keep current text identical to the latest version so .desk-then stays hidden and the manuscript stays visible beside Versions.
+    await a.api('POST', `/api/manuscripts/${t.MS}/versions`, { name: 'Current match' });
+
+    const scrollTop = () => p.evaluate(() => Math.round(AX.state.page.view.scrollDOM.scrollTop));
+    const openVersions = async () => {
+      await p.locator('#rail-here.is-studio .rh-pinned .rh-item:text-is("Versions")').click();
+      await p.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden]) .vs-same');
+    };
+    const resetTop = async () => {
+      await p.evaluate(() => {
+        const v = AX.state.page.view, idx = v.state.doc.toString().indexOf('Paragraph 2 of chapter 2:');
+        v.dispatch({ selection: { anchor: idx + 10 }, scrollIntoView: true });
+        v.focus();
+      });
+      await p.waitForTimeout(80);
+    };
+
+    // 1. Wheel down while Versions is open, then press directly into a visible paragraph and type
+    await resetTop();
+    const startWheel = await scrollTop();
+    await openVersions();
+    const pageBox = await p.locator('.writing-page').boundingBox();
+    await p.mouse.move(pageBox.x + pageBox.width * 0.65, pageBox.y + pageBox.height * 0.5);
+    for (let i = 0; i < 6; i++) await p.mouse.wheel(0, 260);
+    await p.waitForFunction((y0) => AX.state.page.view.scrollDOM.scrollTop > y0 + 600, startWheel);
+    const wheelPos = await scrollTop();
+    const paraTarget = await p.evaluate(() => {
+      const v = AX.state.page.view, sc = v.scrollDOM.getBoundingClientRect();
+      const doc = v.state.doc.toString();
+      for (let n = 10; n <= 40; n++) {
+        const needle = `Paragraph ${n} of chapter 2:`;
+        const idx = doc.indexOf(needle);
+        if (idx < 0) continue;
+        const c = v.coordsAtPos(idx + needle.length);
+        if (c && c.top > sc.top + 80 && c.bottom < sc.bottom - 80) {
+          return { n, needle, x: c.left + 2, y: (c.top + c.bottom) / 2 };
+        }
+      }
+      return null;
+    });
+    ok(paraTarget, 'found a visible paragraph after wheeling beside Versions');
+    await p.mouse.click(paraTarget.x, paraTarget.y);
+    await p.waitForSelector('.desk-panel[aria-label="Versions"][hidden]', { state: 'attached' });
+    const afterWheelClick = await scrollTop();
+    ok(Math.abs(afterWheelClick - wheelPos) <= 4, `wheel + press into text did not jump back (${wheelPos} -> ${afterWheelClick}, was ${startWheel})`);
+    await p.keyboard.type(' WHEELMARK');
+    const typedLine = await p.evaluate(() => {
+      const v = AX.state.page.view;
+      return v.state.doc.lineAt(v.state.selection.main.head).text;
+    });
+    ok(typedLine.includes(paraTarget.needle) && typedLine.includes('WHEELMARK'), `typed into pressed paragraph ${paraTarget.n} (got "${typedLine}")`);
+
+    // Re-snapshot so the manuscript matches the latest version again
+    await a.api('POST', `/api/manuscripts/${t.MS}/versions`, { name: 'After wheel' });
+
+    // 2. Touch scroll while Versions is open, then Escape
+    await resetTop();
+    const startTouch = await scrollTop();
+    await openVersions();
+    await p.evaluate(() => {
+      const sc = AX.state.page.view.scrollDOM;
+      sc.dispatchEvent(new Event('touchstart', { bubbles: true }));
+      sc.dispatchEvent(new Event('touchmove', { bubbles: true }));
+      sc.scrollTop += 700;
+    });
+    await p.waitForFunction((y0) => AX.state.page.view.scrollDOM.scrollTop > y0 + 500, startTouch);
+    const touchPos = await scrollTop();
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('.desk-panel[aria-label="Versions"][hidden]', { state: 'attached' });
+    ok(Math.abs((await scrollTop()) - touchPos) <= 4, `touch + Escape stayed put (${touchPos} -> ${await scrollTop()})`);
+
+    // 3. Scrollbar drag/click while Versions is open, then ×
+    await resetTop();
+    const startBar = await scrollTop();
+    await openVersions();
+    await p.evaluate(() => {
+      const sc = AX.state.page.view.scrollDOM;
+      sc.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      sc.scrollTop += 800;
+    });
+    await p.waitForFunction((y0) => AX.state.page.view.scrollDOM.scrollTop > y0 + 600, startBar);
+    const barPos = await scrollTop();
+    await p.locator('.desk-panel[aria-label="Versions"] .ov-close').click();
+    await p.waitForSelector('.desk-panel[aria-label="Versions"][hidden]', { state: 'attached' });
+    ok(Math.abs((await scrollTop()) - barPos) <= 4, `scrollbar + × stayed put (${barPos} -> ${await scrollTop()})`);
+
+    // 4. PageDown and ArrowDown keys while Versions is open, then Escape
+    await resetTop();
+    const startKeys = await scrollTop();
+    await openVersions();
+    await p.evaluate(() => { AX.state.page.view.focus(); });
+    await p.keyboard.press('PageDown');
+    await p.keyboard.press('PageDown');
+    await p.keyboard.press('ArrowDown');
+    await p.waitForFunction((y0) => AX.state.page.view.scrollDOM.scrollTop > y0 + 200, startKeys);
+    const keysPos = await scrollTop();
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('.desk-panel[aria-label="Versions"][hidden]', { state: 'attached' });
+    ok(Math.abs((await scrollTop()) - keysPos) <= 4, `PageDown/ArrowDown + Escape stayed put (${keysPos} -> ${await scrollTop()})`);
+
+    // 5. Ctrl+End while Versions is open, then ×
+    await resetTop();
+    const startEnd = await scrollTop();
+    await openVersions();
+    await p.evaluate(() => { AX.state.page.view.focus(); });
+    await p.keyboard.press('Control+End');
+    await p.waitForFunction((y0) => AX.state.page.view.scrollDOM.scrollTop > y0 + 400, startEnd);
+    const endPos = await scrollTop();
+    await p.locator('.desk-panel[aria-label="Versions"] .ov-close').click();
+    await p.waitForSelector('.desk-panel[aria-label="Versions"][hidden]', { state: 'attached' });
+    ok(Math.abs((await scrollTop()) - endPos) <= 4, `Ctrl+End + × stayed put (${endPos} -> ${await scrollTop()})`);
+
+    // 6. Find jump while Versions is open: page moves to the match and stays there
+    await resetTop();
+    const startFind = await scrollTop();
+    await openVersions();
+    await p.keyboard.press('Control+f');
+    await p.waitForSelector('.desk-panel[aria-label="Find"]:not([hidden]) .pp-find');
+    await p.locator('.desk-panel[aria-label="Find"] .pp-find').fill('Paragraph 36 of chapter 2');
+    await p.waitForSelector('.desk-panel[aria-label="Find"] .pp-row.words');
+    await p.locator('.desk-panel[aria-label="Find"] .pp-row.words').first().click();
+    await p.waitForFunction((y0) => AX.state.page.view.scrollDOM.scrollTop > y0 + 600, startFind);
+    const findPos = await scrollTop();
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('.desk-panel[aria-label="Find"][hidden]', { state: 'attached' });
+    ok(Math.abs((await scrollTop()) - findPos) <= 4, `Find jump stayed put (${findPos} -> ${await scrollTop()})`);
+
+    await p.close();
+  }),
 ]);
