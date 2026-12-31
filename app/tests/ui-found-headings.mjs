@@ -481,7 +481,7 @@ try {
     await page.keyboard.press('p');
     await page.waitForTimeout(200);
 
-    // Return to Book Details -> open button says "Continue, Mara" and Where you paused names Mara (never Pages 41–80)
+    // Return to Book Details -> open button says "Continue on page N" and Where you paused names Mara (never Pages 41–80)
     await page.goto(`${srv.baseUrl}/#library/${shapeAId}/details`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.book-sheet .bs-actions button.primary', { timeout: 10000 });
     await page.waitForTimeout(300);
@@ -489,13 +489,41 @@ try {
       btn: document.querySelector('.book-sheet .bs-actions button.primary')?.textContent?.trim() || '',
       where: document.querySelector('.book-sheet .bs-focus-where')?.textContent?.trim() || '',
     }));
-    if (pausedDet.btn !== 'Continue, Mara') throw new Error(`expected "Continue, Mara", got ${JSON.stringify(pausedDet)}`);
+    if (!/^Continue on page \d+/.test(pausedDet.btn)) throw new Error(`expected "Continue on page N", got ${JSON.stringify(pausedDet)}`);
     if (/Pages\s+41/i.test(pausedDet.where) || !/Mara/i.test(pausedDet.where)) {
       throw new Error(`expected Where you paused to name Mara (not Pages 41–80), got ${JSON.stringify(pausedDet)}`);
     }
+
+    // First press in Library (details flap) shows real found chapter count & names + "Continue on page N" (never Pages 1–40 / 41–80)
+    await page.goto(`${srv.baseUrl}/#library/${shapeAId}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-chapters', { timeout: 10000 });
+    await page.waitForTimeout(250);
+    const flapA = await page.evaluate(() => ({
+      kicker: document.querySelector('.lib-flap .lib-flap-chapters .lib-flap-kicker')?.textContent?.trim() || '',
+      names: [...document.querySelectorAll('.lib-flap .lib-flap-ch-name')].map((e) => e.textContent.trim()),
+      openBtn: document.querySelector('.lib-flap .lib-flap-open')?.textContent?.trim() || '',
+    }));
+    if (flapA.kicker !== '6 chapters') throw new Error(`expected "6 chapters" in Library flap for Shape A, got ${JSON.stringify(flapA)}`);
+    if (!flapA.names.includes('Mara') || flapA.names.some((n) => /Pages\s+1|Pages\s+41/i.test(n))) {
+      throw new Error(`Library flap must show found chapters, not page ranges: ${JSON.stringify(flapA)}`);
+    }
+    if (!/^Continue on page \d+/.test(flapA.openBtn)) throw new Error(`expected "Continue on page N" in Library flap, got ${JSON.stringify(flapA)}`);
   });
 
   await runner.check('Shape B (single-entry EPUB with dates + APPENDIX): Details says 4 chapters (never Section 1), [/] steps parts, Search names date', async () => {
+    // First press in Library (details flap) says "4 chapters" with the date names, NEVER "1 chapter, Section 1"!
+    await page.goto(`${srv.baseUrl}/#library/${shapeBId}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-chapters', { timeout: 10000 });
+    await page.waitForTimeout(250);
+    const flapB = await page.evaluate(() => ({
+      kicker: document.querySelector('.lib-flap .lib-flap-chapters .lib-flap-kicker')?.textContent?.trim() || '',
+      names: [...document.querySelectorAll('.lib-flap .lib-flap-ch-name')].map((e) => e.textContent.trim()),
+    }));
+    if (flapB.kicker !== '4 chapters') throw new Error(`expected "4 chapters" in Library flap for Shape B (not "1 chapter"), got ${JSON.stringify(flapB)}`);
+    if (flapB.names.join('|') !== 'April 7, 1928|June 2, 1910|April 6, 1928|Appendix') {
+      throw new Error(`unexpected Library flap chapters for Shape B: ${JSON.stringify(flapB)}`);
+    }
+
     await page.goto(`${srv.baseUrl}/#library/${shapeBId}/details`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.book-sheet .bs-tabs', { timeout: 10000 });
     await page.waitForTimeout(250);
