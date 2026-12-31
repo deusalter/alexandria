@@ -54,6 +54,10 @@ export function mount(main, r, ctx) {
       entry = !kind || kind === 'daybook' || beside ? null : kind;
     P.days = true;
     page.classList.add('days');
+    if (!beside) {
+      const dayLink = P.col.querySelector('.nc-day[href$="/daybook"]');
+      if (dayLink) { dayLink.classList.add('on'); dayLink.setAttribute('aria-current', 'page'); }
+    }
     daybook(P, {
       entry,
       book: (beside && path) || null,
@@ -76,15 +80,11 @@ export function mount(main, r, ctx) {
     if (!isMoving() && knownHasNotes() === false && !lastOpenedNote() && hasDaybookEntries()) {
       ctx.replace('#human-memory', { state: { front: true } });
       mountDaybook();
-      const dayLink = P.col.querySelector('.nc-day');
-      if (dayLink) { dayLink.classList.add('on'); dayLink.setAttribute('aria-current', 'page'); }
     } else {
       openDefault(P, () => {
         if (!P.page.isConnected) return;
         ctx.replace('#human-memory', { state: { front: true } });
         mountDaybook();
-        const dayLink = P.col.querySelector('.nc-day');
-        if (dayLink) { dayLink.classList.add('on'); dayLink.setAttribute('aria-current', 'page'); }
         decorate(document.getElementById('main'), { surface: 'human-memory', light: state.light });
       }, { front: !!r.state?.front });
     }

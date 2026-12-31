@@ -294,12 +294,19 @@ try {
       null,
       { timeout: 20000 },
     );
-    // Wait until keepPlaces writes atlas-places.json + localStorage layout
+    // Wait until keepPlaces writes both localStorage layout and atlas-places.json on disk
     await page.waitForFunction(
       () => Object.keys(localStorage).some(k => k.startsWith('alexandria:atlas-layout:')),
       null,
       { timeout: 10000 },
     );
+    for (const end = Date.now() + 8000; Date.now() < end;) {
+      try {
+        const kept = JSON.parse(fs.readFileSync(path.join(tmpArchive, '.alexandria', 'graph', 'atlas-places.json'), 'utf8'));
+        if (kept?.nodes && Object.keys(kept.nodes).length >= 20) break;
+      } catch {}
+      await new Promise(r => setTimeout(r, 100));
+    }
 
     // Switch to a theme/light with no cached sight JPEG yet -> triggers Atlas pencil sketch from kept layout!
     // Hold the Atlas iframe so we can measure the sketch SVG before live Atlas takes over.

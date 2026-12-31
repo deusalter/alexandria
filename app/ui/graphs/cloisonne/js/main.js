@@ -3433,6 +3433,20 @@ const joinApp = () => hosted({
   zoom: (times) => zoomBy(Math.log(times)),
   zoomAt: (times, sx, sy) => { state.fly = null; state.targetLogZ = Math.log(clampZ(Math.exp(state.targetLogZ + Math.log(times)))); state.anchor = { sx, sy, w: toWorld(sx, sy) }; },
   atMaxZoom: () => state.zoom >= maxZoom * 0.96,
+  atWhole: () => {
+    const z = Math.exp(state.targetLogZ);
+    if (z > fitZoom * 1.04) return false;
+    const [x0, y0, x1, y1] = W.bounds;
+    const cx = state.anchor ? state.anchor.w[0] - (state.anchor.sx - state.W / 2) / z : state.cx;
+    const cy = state.anchor ? state.anchor.w[1] + (state.anchor.sy - state.H / 2) / z : state.cy;
+    const loX = x0 + (state.W / 2 - FRAME.side) / z, hiX = x1 - (state.W / 2 - FRAME.side) / z;
+    const loY = y0 + (state.H / 2 - foot) / z, hiY = y1 - (state.H / 2 - FRAME.top) / z;
+    const px = loX > hiX ? (loX + hiX) / 2 : Math.max(loX, Math.min(hiX, cx));
+    const py = loY > hiY ? (loY + hiY) / 2 : Math.max(loY, Math.min(hiY, cy));
+    const sx0 = (x0 - px) * z + state.W / 2, sx1 = (x1 - px) * z + state.W / 2;
+    const sy0 = state.H / 2 - (y1 - py) * z, sy1 = state.H / 2 - (y0 - py) * z;
+    return sx0 >= -24 && sx1 <= state.W + 24 && sy0 >= -24 && sy1 <= state.H + 24;
+  },
   hovered: () => state.hover,
   whole: () => { hostFree = null; restoreYearIfSweeping(true); flyTo(...farView()); },
   below(px, line = 0) { if (px === foot && line === footLine) return; const whole = !state.fly && !hostFree && Math.abs(state.zoom / fitZoom - 1) < 0.01; foot = px; footLine = line; planChrome(); resize(); if (whole) setView(...farView()); sched.wake(); },

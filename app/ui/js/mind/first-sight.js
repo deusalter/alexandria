@@ -229,13 +229,20 @@ const footBottom = veil => {
   return foot?.height ? Math.ceil(stage.bottom - foot.top) + 4 : 64;
 };
 
+function folderNamesKey(lands) {
+  if (!Array.isArray(lands) || !lands.length) return '';
+  return lands
+    .map(l => `${l.id}|${l.name || ''}|${l.depth || 0}`)
+    .sort()
+    .join('\n');
+}
+
 function enrichFromCached(computed, cached) {
   if (!Array.isArray(computed) || !Array.isArray(cached) || !cached.length) return computed;
   const byId = new Map(cached.map(l => [l.id, l]));
   return computed.map(l => {
     const old = byId.get(l.id);
     if (!old || old.name !== l.name) return l;
-    if (Math.hypot((old.x || 0) - (l.x || 0), (old.y || 0) - (l.y || 0)) > 8) return l;
     return {
       ...l,
       ...(l.wide == null && Number.isFinite(old.wide) ? { wide: old.wide } : {}),
@@ -260,8 +267,12 @@ async function resolveAtlasLands(preload) {
     ]);
     if (fast) {
       const computed = enrichFromCached(atlasLandsFromData(fast[0], fast[1], fast[2]), cached);
-      const foldersChanged = landKeyList(cached) !== landKeyList(computed);
+      const foldersChanged = folderNamesKey(cached) !== folderNamesKey(computed);
       if (computed) {
+        // Keep a valid settled client cache when the server hasn't persisted places yet and folders are unchanged.
+        if (computed[0]?.settled === false && cached?.[0]?.settled !== false && !foldersChanged) {
+          return { lands: cached, freshP: null, fromCache: true };
+        }
         // Persist settled layouts or invalidate stale cached folder names when folders changed.
         if (computed[0]?.settled !== false) saveAtlasLayout(computed);
         else if (foldersChanged) saveAtlasLayout([]);
@@ -336,9 +347,11 @@ export async function show(veil, graph, waits, hang, preload = null) {
     };
     const applyFresh = (g, p, s) => {
       if (!g) return;
-      const computed = enrichFromCached(atlasLandsFromData(g, p, s), paintedLands || readAtlasLayout());
-      const foldersChanged = landKeyList(paintedLands) !== landKeyList(computed);
+      const base = paintedLands || readAtlasLayout();
+      const computed = enrichFromCached(atlasLandsFromData(g, p, s), base);
+      const foldersChanged = folderNamesKey(base) !== folderNamesKey(computed);
       if (computed) {
+        if (computed[0]?.settled === false && base?.[0]?.settled !== false && !foldersChanged) return;
         if (computed[0]?.settled !== false) saveAtlasLayout(computed);
         else if (foldersChanged) saveAtlasLayout([]);
         if (!sameLandLayout(paintedLands, computed)) paintAtlas(computed, { replace: true });

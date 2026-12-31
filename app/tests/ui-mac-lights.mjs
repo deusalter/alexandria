@@ -321,7 +321,7 @@ try {
         }
         await ensureFolded(page);
         await checkHere('reader-scrolled');
-        await page.locator('.read-foot button', { hasText: 'Search' }).click();
+        await page.locator('.read-foot button', { hasText: 'Find' }).click();
         await page.waitForSelector('.page-panel:not([hidden]) .pp-top', { timeout: 6000 });
         const cueWhilePanel = await page.evaluate(() => getComputedStyle(document.getElementById('rail-corner')).display);
         assert.equal(cueWhilePanel, 'none', `${w}x${h}: #rail-corner must hide while left panel is open`);

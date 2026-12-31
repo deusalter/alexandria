@@ -118,8 +118,28 @@ async function sendLot(keys, opts) {
   for (const { key } of ready) inFlight.add(key);
   let alone = false;
   try {
-    await api('PUT', '/api/state', payload, reqOpts);
-    for (const { key, seq } of ready) if (seq) clearPending(key, seq);
+    const res = await api('PUT', '/api/state', payload, reqOpts);
+    let reconciled = false;
+    const serverState = res?.state && typeof res.state === 'object' ? res.state : null;
+    for (const { key, seq } of ready) {
+      if (seq) clearPending(key, seq);
+      if (!forgot && serverState && !deeds[key]?.length && keySeq[key] === seq && !unsent.has(key)) {
+        const hasKey = key in serverState;
+        const differs = hasKey
+          ? !(key in memory) || JSON.stringify(memory[key]) !== JSON.stringify(serverState[key])
+          : key in memory;
+        if (differs) {
+          if (hasKey) memory[key] = serverState[key];
+          else delete memory[key];
+          delete saidAs[key];
+          reconciled = true;
+        }
+      }
+    }
+    if (reconciled) {
+      emit('state:changed');
+      schedulePull();
+    }
   } catch (err) {
     const refused = Boolean(err) && (err.status === 400 || err.status === 413);
     alone = refused && ready.length > 1;   // one of them is refused, not all: each is told by itself
@@ -331,10 +351,16 @@ function pullState() {
           }
           continue;
         }
-        if (localBusy(k)) continue;
         const diskSeq = typeof serverKeys[k] === 'number' ? serverKeys[k] : 0;
         const localSeq = typeof keySeq[k] === 'number' ? keySeq[k] : 0;
+        const remoteNewer = diskSeq > 0 && localSeq > 0 && diskSeq > localSeq;
+        if (localBusy(k) && !(remoteNewer && keySeq[k] === asked[k])) continue;
         if (localSeq > 0 && diskSeq > 0 && diskSeq < localSeq) continue;
+        if (remoteNewer) {
+          unsent.delete(k);
+          clearPending(k, localSeq);
+          delete saidAs[k];
+        }
         if (k in fresh) {
           if (JSON.stringify(memory[k]) !== JSON.stringify(fresh[k])) {
             memory[k] = fresh[k];
