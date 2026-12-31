@@ -466,10 +466,17 @@ async function begin() {
   resize();
   document.fonts?.addEventListener?.('loadingdone', () => { names.fontsCame(); sched.wake(); });
   for (const face of Object.values(look.faces)) document.fonts?.load(`20px ${face}`).catch(() => {});
+  const syncDress = () => {
+    const now = readDress();
+    if (!look || now.key !== look.key || hex(now.ground) !== hex(look.ground) || hex(now.accent) !== hex(look.accent)) dress();
+  };
   try {
     const page = window.parent !== window && window.parent.document.documentElement;
     if (page) {
-      const watch = new MutationObserver(() => { const before = look.key; const now = readDress(); if (now.key !== before || hex(now.ground) !== hex(look.ground)) dress(); });
+      const watch = new MutationObserver(() => {
+        syncDress();
+        requestAnimationFrame(syncDress);
+      });
       watch.observe(page, { attributes: true, attributeFilter: ['data-theme', 'data-light', 'class', 'style'] });
       onGone(() => watch.disconnect());
     }
@@ -844,7 +851,17 @@ async function begin() {
     placeWay();
     wayBox = way.length ? [wayBack.offsetLeft, wayBack.offsetTop, wayBack.offsetLeft + wayBack.offsetWidth, wayBack.offsetTop + wayBack.offsetHeight] : null;
   }
-  const placeWay = () => { const f = app?.free(); if (f) (wayBack.style.left = f.x + 28 + 'px'), (wayBack.style.top = f.y + 26 + 'px'); };
+  const placeWay = () => {
+    const f = app?.free();
+    if (!f) return;
+    let left = f.x + 28;
+    const top = f.y + 26;
+    for (const b of app?.keep?.() || []) {
+      if (b[0] < 220 && b[1] < 90 && b[3] > top - 6 && b[2] + 12 > left) left = b[2] + 12;
+    }
+    wayBack.style.left = left + 'px';
+    wayBack.style.top = top + 'px';
+  };
 
   // Keyboard shortcut to open the land menu when a land is hovered or reached (`ContextMenu` / `Shift+F10`),
   // and `Escape` to leave `Only this` cleanly.
@@ -998,7 +1015,9 @@ async function begin() {
     const gatheredClose = f < 0 && frameNotes.length ? frameNotes.filter(x => x.kind === 'name' && Array.isArray(x.nodes)).flatMap(x => x.nodes) : [];
     const closeNotes = f >= 0 && tied[f].length <= 14 ? tied[f].map(k => (edges[k].source === f ? edges[k].target : edges[k].source)) : gatheredClose.length <= 14 ? gatheredClose : [];
     draw.frame({ at: activeAt, seen: marks, cam, w: W, h: H, dpr, dim: dimNow, time: clock, focus: f, near: n, any: f >= 0 && !still.matches ? dimNow : 0, many: waysLit * (look.night ? 1 : 2.5), thin: clamp(0.55 + cam.k * 0.5, 0.6, 1.25) });
-    titlesMove = names.frame({ at: activeAt, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: wayBox ? [wayBox] : [], right: chosen >= 0 || chosenLink >= 0 ? room().x + room().w : W, close: closeNotes, notes: frameNotes, fading });
+    const hostKeep = app?.keep?.() || [];
+    const keepBoxes = wayBox ? [wayBox, ...hostKeep] : hostKeep;
+    titlesMove = names.frame({ at: activeAt, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: keepBoxes, right: chosen >= 0 || chosenLink >= 0 ? room().x + room().w : W, close: closeNotes, notes: frameNotes, fading });
     crumbs();
     app?.frame?.();
     placeWay();
@@ -1030,6 +1049,7 @@ async function begin() {
       goTo(v);
     },
     at: i => { const x = X(i), y = Y(i); return x < 0 || y < 0 || x > W || y > H ? null : [x, y]; },
+    freed: () => { placeWay(); sched.wake(); },
     view,
     giveBack: v => v && (mine(), goTo([v.x, v.y, v.k])),
     restore: v => v && (mine(), jump([v.x, v.y, v.k])),
@@ -1043,7 +1063,7 @@ async function begin() {
     ink: () => null,
   });
   app = {
-    free: h.free, went: h.went, frame: h.frame,
+    free: h.free, keep: h.keep, went: h.went, frame: h.frame,
     choose: (i, x, y) => h.inspect(i, x, y),
     inspect: h.inspect,
     opened: (i, x, y) => h.opened(i, x, y),
@@ -1560,7 +1580,7 @@ async function begin() {
     }
     if (m.type === 'graph.control' && ['legend', 'revert', 'untouched', 'stepBack', 'undo', 'redo', 'late', 'update'].includes(m.op)) {
       let ok = true;
-      if (m.op === 'late') dress();
+      if (m.op === 'late') { dress(); requestAnimationFrame(syncDress); }
       else if (m.op === 'update') {
         ok = await applyLiveUpdate(m.changes || null);
         window.parent.postMessage({ type: 'graph.controlled', op: m.op, ok, count: N }, location.origin);

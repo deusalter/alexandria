@@ -28,29 +28,75 @@ export function rgb(colour) {
   const [r, g, b, a] = probe.getImageData(0, 0, 1, 1).data;
   return a ? [r / 255, g / 255, b / 255] : [0, 0, 0];
 }
+function rgbOpaque(colour) {
+  if (!colour) return null;
+  probe.clearRect(0, 0, 1, 1);
+  probe.fillStyle = 'rgba(0,0,0,0)';
+  probe.fillStyle = colour;
+  probe.fillRect(0, 0, 1, 1);
+  const [r, g, b, a] = probe.getImageData(0, 0, 1, 1).data;
+  return a >= 250 ? [r / 255, g / 255, b / 255] : null;
+}
 export const hex = c => '#' + c.map(v => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('');
 export const mix = (a, b, t) => a.map((v, k) => v + (b[k] - v) * t);
 const bright = c => 0.2126 * c[0] ** 2.2 + 0.7152 * c[1] ** 2.2 + 0.0722 * c[2] ** 2.2;
+const contrast = (a, b) => {
+  const la = bright(a), lb = bright(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+};
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+/** Derive the seven land hues from the theme's own live inks first, then its companion palette. */
+function themeHues(token, ground, ink, fallback) {
+  const out = [];
+  const accept = c => {
+    if (!c) return;
+    let col = c;
+    if (contrast(col, ground) < 2.2) col = mix(col, ink, 0.36);
+    if (out.some(o => dist(o, col) < 0.14)) return;
+    out.push(col);
+  };
+  for (const name of ['--accent', '--p-claude', '--p-codex', '--p-antigravity', '--p-correspondent', '--p-you']) {
+    const raw = token(name, '');
+    if (raw) accept(rgbOpaque(raw));
+  }
+  for (const raw of fallback) {
+    if (out.length >= 7) break;
+    accept(rgb(raw));
+  }
+  for (const raw of fallback) {
+    if (out.length >= 7) break;
+    out.push(rgb(raw));
+  }
+  return out.slice(0, 7);
+}
 
 /** The theme the app wears now, read from the page this one stands in. */
 export function readDress() {
   let page = document.documentElement;
+  let body = document.body;
   try {
-    if (window.parent !== window && window.parent.document.documentElement.dataset.theme) page = window.parent.document.documentElement;
+    if (window.parent !== window && window.parent.document.documentElement.dataset.theme) {
+      page = window.parent.document.documentElement;
+      body = window.parent.document.body;
+    }
   } catch { /* it stands alone */ }
   const q = new URLSearchParams(location.search),
     theme = page.dataset.theme || q.get('theme') || 'mordant',
-    said = page.ownerDocument.defaultView.getComputedStyle(page),
+    view = page.ownerDocument.defaultView,
+    said = view.getComputedStyle(page),
     token = (name, or) => said.getPropertyValue(name).trim() || or;
-  const ground = rgb(token('--ground', '#F3EDDD')),
-    ink = rgb(token('--ground-ink', '#24201C')),
+  const bodyBg = body ? rgbOpaque(view.getComputedStyle(body).backgroundColor) : null;
+  const ground = bodyBg || rgb(token('--ground', '#F3EDDD')),
+    ink = rgb(token('--ground-ink', token('--ink', '#24201C'))),
     night = bright(ground) < 0.2,
-    look = LOOKS[theme] || PLAIN;
+    look = LOOKS[theme] || PLAIN,
+    hues = themeHues(token, ground, ink, look[night ? 'night' : 'day']);
   return {
     theme, night, ground, ink,
-    soft: rgb(token('--ground-soft', '#6e5e4c')),
+    soft: rgb(token('--ground-soft', token('--ink-soft', '#6e5e4c'))),
     accent: rgb(token('--accent', '#A93E19')),
-    hues: look[night ? 'night' : 'day'].map(rgb),
+    hues,
     lay: LAY[look.lay],
     land: look.land[night ? 1 : 0],
     fine: ['legenda', 'habitus', 'tacet'].includes(theme), // titles in letters with hairlines
