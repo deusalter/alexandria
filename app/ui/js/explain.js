@@ -5,7 +5,7 @@
 import { A, agentName, api, putSummons } from './archive.js';
 import { h, lead } from './dom.js';
 import { openLeaf } from './leaf.js';
-import { renderAnswer as paragraphs } from './mind/answer-md.js';
+import { preserveAnswerScroll, renderAnswerInto } from './mind/answer-md.js';
 import { chosenModel, signatureParts } from './models.js';
 import { registerOverlay } from './overlay.js';
 import { announce, whyNow } from './pieces.js';
@@ -502,7 +502,9 @@ export function openExplain(opts = {}) {
           h('a', { href: '#settings', onclick: () => close({ reason: 'nav' }) }, 'Choose one in Settings'),
         ),
       );
+      preserveAnswerScroll(session.bodyEl, () => {
       session.bodyEl.replaceChildren(...nodes);
+    });
       place();
       return;
     }
@@ -523,7 +525,7 @@ export function openExplain(opts = {}) {
 
       const wrap = h('div', { class: 'ex-turn', 'data-depth': t.depth || 'brief', 'data-turn': t.id });
       if (t.text) {
-        wrap.append(...paragraphs(t.text));
+        renderAnswerInto(wrap, t.text);
       } else if (t.status === 'streaming') {
         wrap.append(h('span', { class: 'ans-pulse', role: 'img', 'aria-label': 'Explaining' }));
       }
@@ -582,7 +584,9 @@ export function openExplain(opts = {}) {
       nodes.push(wrap);
     }
 
-    session.bodyEl.replaceChildren(...nodes);
+    preserveAnswerScroll(session.bodyEl, () => {
+      session.bodyEl.replaceChildren(...nodes);
+    });
     if (running() && session.leaf) {
       session.bodyEl.scrollTop = session.bodyEl.scrollHeight;
     }

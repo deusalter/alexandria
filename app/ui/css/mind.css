@@ -1132,10 +1132,13 @@ html[data-light=night] .sh-wash { mix-blend-mode: normal; opacity: .85; }
 .dl-a .ans-body p:last-child { margin-bottom: 0; }
 html :is(.dl-a, .dl-side) .ans-body p:where(:not(:first-child)) { margin-top: .6em; }
 /* Shared Markdown block typography across Ask, Explain, and Quick Ask answers. */
+:is(.ans-body, .ex-turn, .qk-ans) { min-width: 0; overflow-wrap: anywhere; }
 :is(.ans-body, .ex-turn, .qk-ans) > :where(:not(:first-child)) { margin-top: .6em; }
 :is(.ans-body, .ex-turn, .qk-ans) > :last-child { margin-bottom: 0; }
 :is(.ans-body, .ex-turn, .qk-ans) .ans-h { font-weight: 600; color: var(--ink); }
 :is(.ans-body, .ex-turn, .qk-ans) .ans-list { margin: 0; padding-inline-start: 1.25em; overflow-wrap: anywhere; }
+:is(.ans-body, .ex-turn, .qk-ans) .ans-list .ans-list { margin-top: .28em; }
+:is(.ans-body, .ex-turn, .qk-ans) .ans-list .ans-pre { margin-top: .35em; }
 :is(.ans-body, .ex-turn, .qk-ans) ul.ans-list { list-style: disc; }
 :is(.ans-body, .ex-turn, .qk-ans) ol.ans-list { list-style: decimal; }
 :is(.ans-body, .ex-turn, .qk-ans) .ans-list > li { margin: 0; }
@@ -1160,6 +1163,8 @@ html :is(.dl-a, .dl-side) .ans-body p:where(:not(:first-child)) { margin-top: .6
   font-size: .92em;
   line-height: 1.38;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: normal;
+  word-break: normal;
 }
 :is(.ans-body, .ex-turn, .qk-ans) .ans-table :is(th, td) {
   padding: calc(4 * var(--u)) calc(6 * var(--u));
@@ -1183,6 +1188,8 @@ html :is(.dl-a, .dl-side) .ans-body p:where(:not(:first-child)) { margin-top: .6
   padding: var(--s-2) var(--s-3);
   max-width: 100%;
   overflow-x: auto;
+  overflow-wrap: normal;
+  word-break: normal;
   scrollbar-width: thin;
   background: var(--wash-1);
   font-family: var(--f-mono);

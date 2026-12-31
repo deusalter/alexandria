@@ -6,6 +6,7 @@
 // Uses mocked / stand-in agents only.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
@@ -17,6 +18,7 @@ const errors = [];
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-ui-ask-md-'));
 let srv = null;
 let browser = null;
+let sseSrv = null;
 
 const RICH_ANSWER = [
   '### Harbour Signals',
@@ -71,13 +73,15 @@ try {
   page.on('pageerror', (e) => errors.push(e.message));
 
   let seq = 0;
+  let customAnswer = null;
   await page.route('**/api/agents', (r) => r.fulfill({ json: mockAgents }));
-  await page.route('**/api/summon', (r) => {
+  await page.route('**/api/summon', async (r) => {
     const b = r.request().postDataJSON();
     seq += 1;
     const isExplain = Boolean(b.explain);
     const threadId = b.threadId || (isExplain ? `ex-md-${seq}` : `ask-md-${seq}`);
-    const turn = { id: `t-${seq}`, by: 'claude', text: RICH_ANSWER, status: 'done', model: 'claude-sonnet-4-6' };
+    const ans = customAnswer ?? RICH_ANSWER;
+    const turn = { id: `t-${seq}`, by: 'claude', text: ans, status: 'done', model: 'claude-sonnet-4-6' };
     const thread = {
       id: threadId,
       kind: isExplain ? 'explain' : 'ask',
@@ -86,7 +90,7 @@ try {
     };
     const sse = [
       `event: started\ndata: ${JSON.stringify({ threadId, turnId: turn.id, agent: 'claude' })}\n\n`,
-      `event: delta\ndata: ${JSON.stringify({ text: RICH_ANSWER })}\n\n`,
+      `event: delta\ndata: ${JSON.stringify({ text: ans })}\n\n`,
       `event: done\ndata: ${JSON.stringify({ thread, turn })}\n\n`,
     ].join('');
     return r.fulfill({ status: 200, contentType: 'text/event-stream', body: sse });
@@ -225,11 +229,241 @@ try {
     await page.locator('.selbar:not([hidden]) button:text-is("Explain")').click();
     await page.waitForSelector('.ex-card .ex-turn .ans-table');
     verifyRich(await inspectMarkdown('.ex-card .ex-turn'), 'Explain (Mordant scrolled margin)');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.ex-card', { state: 'detached' });
+  });
+
+  await runner.check('Narrow margin tables keep words whole and scroll sideways; long identifiers never widen Explain or Quick Ask', async () => {
+    customAnswer = [
+      '| Character | Writes to | Where from |',
+      '|---|---|---|',
+      '| Robert Walton | Margaret Saville | Petersburgh |',
+      '| Victor Frankenstein | Elizabeth Lavenza | Ingolstadt |',
+      '',
+      'Long identifier: supercalifragilisticexpialidocious_harbour_breakwater_lantern_identifier_0123456789',
+    ].join('\n');
+    await page.goto('about:blank');
+    await page.goto(`${base}/ui/index.html?fresh&theme=proof&light=night#reader/${textId}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.book [data-block]');
+    if (!(await page.locator('.book.turned.spread').count())) {
+      await page.click('.read-foot button:text-is("Pages")');
+      await page.waitForSelector('.book.turned.spread');
+    }
+
+    await selectSentence(1);
+    await page.waitForSelector('.selbar:not([hidden])');
+    await page.locator('.selbar:not([hidden]) button:text-is("Ask")').click();
+    await page.waitForSelector('.dl-leaf .dl-line:focus');
+    await page.fill('.dl-leaf .dl-line', 'Letters table?');
+    await page.press('.dl-leaf .dl-line', 'Enter');
+    await page.waitForSelector('.dl-leaf .ans-body .ans-table');
+
+    const tbl = await page.evaluate(() => {
+      const leaf = document.querySelector('.dl-leaf');
+      const wrap = leaf.querySelector('.ans-table-wrap');
+      const table = wrap.querySelector('.ans-table');
+      const brokenWords = [];
+      const checkWords = ['Character', 'Frankenstein', 'Ingolstadt', 'Petersburgh'];
+      const range = document.createRange();
+      const walk = document.createTreeWalker(table, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode()) {
+        const n = walk.currentNode;
+        for (const w of checkWords) {
+          const at = n.nodeValue.indexOf(w);
+          if (at < 0) continue;
+          range.setStart(n, at);
+          range.setEnd(n, at + w.length);
+          const rects = [...range.getClientRects()].filter((r) => r.width > 0.5 && r.height > 0.5);
+          if (rects.length > 1) brokenWords.push({ word: w, rects: rects.length });
+        }
+      }
+      return {
+        wrapClientW: Math.round(wrap.clientWidth),
+        wrapScrollW: Math.round(wrap.scrollWidth),
+        tableW: Math.round(table.getBoundingClientRect().width),
+        brokenWords,
+        leafOverflow: leaf.scrollWidth > leaf.clientWidth + 2,
+      };
+    });
+    assert.ok(tbl.wrapScrollW > tbl.wrapClientW + 20, `Narrow-margin table must scroll sideways instead of squishing: ${JSON.stringify(tbl)}`);
+    assert.deepEqual(tbl.brokenWords, [], `Words inside table must stay whole without mid-word breaks: ${JSON.stringify(tbl)}`);
+    assert.equal(tbl.leafOverflow, false, `Narrow Ask leaf must not overflow horizontally: ${JSON.stringify(tbl)}`);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dl-leaf', { state: 'detached' });
+
+    // Explain & Quick Ask wrap long unbroken identifiers without scrolling the whole card sideways.
+    await selectSentence(2);
+    await page.waitForSelector('.selbar:not([hidden])');
+    await page.locator('.selbar:not([hidden]) button:text-is("Explain")').click();
+    await page.waitForSelector('.ex-leaf .ex-turn .ans-table');
+    const exOver = await page.evaluate(() => {
+      const body = document.querySelector('.ex-leaf > .lf-body');
+      return { scrollW: body.scrollWidth, clientW: body.clientWidth };
+    });
+    assert.ok(exOver.scrollW <= exOver.clientW + 2, `Explain narrow leaf body must not scroll sideways: ${JSON.stringify(exOver)}`);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.ex-leaf', { state: 'detached' });
+
+    await selectSentence(3);
+    await page.keyboard.press('Shift+A');
+    await page.waitForSelector('.qk-leaf .qk-line:focus');
+    await page.fill('.qk-leaf .qk-line', 'Check width?');
+    await page.press('.qk-leaf .qk-line', 'Enter');
+    await page.waitForSelector('.qk-leaf .qk-ans .ans-table');
+    const qkOver = await page.evaluate(() => {
+      const body = document.querySelector('.qk-leaf > .lf-body');
+      return { scrollW: body.scrollWidth, clientW: body.clientWidth };
+    });
+    assert.ok(qkOver.scrollW <= qkOver.clientW + 2, `Quick Ask narrow leaf body must not scroll sideways: ${JSON.stringify(qkOver)}`);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.qk-leaf', { state: 'detached' });
+    customAnswer = null;
+  });
+
+  await runner.check('Year paragraphs stay paragraphs, only 1. interrupts prose, indented sub-lists and fenced code render cleanly, and pathological inputs stay linear', async () => {
+    const res = await page.evaluate(async () => {
+      const { renderAnswer, renderAnswerInto } = await import('/ui/js/mind/answer-md.js');
+      const mount = (md) => {
+        const div = document.createElement('div');
+        renderAnswerInto(div, md);
+        return div;
+      };
+
+      // 1. Year starting a paragraph and non-1. under prose
+      const yr1 = mount('1816. That was the year without a summer.');
+      const yr2 = mount('Before the storm.\n1984. It was cold.');
+      const ol1 = mount('Before the list.\n1. First item\n2. Second item');
+      const ol3 = mount('3. Third point\n4. Fourth point');
+
+      // 2. 4-space indented sub-items and 4-space indented fenced code under a list item
+      const nested = mount([
+        '- Parent item',
+        '    - Child bullet A',
+        '    - Child bullet B',
+        '    ```js',
+        '    const x = **not bold**;',
+        '    ```',
+        '- Next parent',
+      ].join('\n'));
+
+      // 3. Pathological shapes: 8,000-space heading, 5,000 nested ">", 150,000-item list
+      const t0 = performance.now();
+      const headNodes = renderAnswer('# ' + ' '.repeat(8000) + 'Heading\n\n# Heading' + ' '.repeat(8000));
+      const tHead = performance.now() - t0;
+
+      const t1 = performance.now();
+      const quoteNodes = renderAnswer('> '.repeat(5000) + 'deep quote');
+      const tQuote = performance.now() - t1;
+
+      const bigLines = [];
+      for (let i = 0; i < 150000; i++) bigLines.push('- item ' + i);
+      const bigMd = bigLines.join('\n');
+      const t2 = performance.now();
+      const bigNodes = renderAnswer(bigMd);
+      const tBig = performance.now() - t2;
+
+      return {
+        yr1Ol: yr1.querySelectorAll('ol').length,
+        yr1Text: yr1.querySelector('p')?.textContent || '',
+        yr2Ol: yr2.querySelectorAll('ol').length,
+        yr2Paras: yr2.querySelectorAll('p').length,
+        ol1Paras: ol1.querySelectorAll('p').length,
+        ol1Items: [...ol1.querySelectorAll('ol > li')].map((li) => li.textContent.trim()),
+        ol3Start: ol3.querySelector('ol')?.getAttribute('start'),
+        ol3Items: [...ol3.querySelectorAll('ol > li')].map((li) => li.textContent.trim()),
+        nestedChildren: [...nested.querySelectorAll('ul.ans-list > li > ul.ans-list > li')].map((li) => li.textContent.trim()),
+        nestedPreCode: nested.querySelector('ul.ans-list > li > pre.ans-pre > code')?.textContent || '',
+        nestedPreStrong: nested.querySelectorAll('pre.ans-pre strong').length,
+        headCount: headNodes.length,
+        tHead: Math.round(tHead),
+        quoteCount: quoteNodes.length,
+        tQuote: Math.round(tQuote),
+        bigListItems: bigNodes[0]?.children?.length || 0,
+        tBig: Math.round(tBig),
+      };
+    });
+
+    assert.equal(res.yr1Ol, 0, `Year paragraph must not become an ordered list: ${JSON.stringify(res)}`);
+    assert.equal(res.yr1Text, '1816. That was the year without a summer.');
+    assert.equal(res.yr2Ol, 0, `Non-1. line under prose must not interrupt paragraph: ${JSON.stringify(res)}`);
+    assert.equal(res.yr2Paras, 1);
+    assert.equal(res.ol1Paras, 1);
+    assert.deepEqual(res.ol1Items, ['First item', 'Second item'], '1. directly under prose starts an ordered list');
+    assert.equal(res.ol3Start, '3');
+    assert.deepEqual(res.ol3Items, ['Third point', 'Fourth point']);
+    assert.deepEqual(res.nestedChildren, ['Child bullet A', 'Child bullet B'], `4-space indented sub-items must render as nested list: ${JSON.stringify(res)}`);
+    assert.equal(res.nestedPreCode, 'const x = **not bold**;', `4-space indented fenced code must render verbatim without backticks: ${JSON.stringify(res)}`);
+    assert.equal(res.nestedPreStrong, 0, 'Markdown bold inside indented fenced code must not parse');
+    assert.ok(res.headCount === 2 && res.tHead < 500, `8000-space heading must finish linearly: ${JSON.stringify(res)}`);
+    assert.ok(res.quoteCount === 1 && res.tQuote < 500, `5000 nested > must not overflow stack and finish fast: ${JSON.stringify(res)}`);
+    assert.ok(res.bigListItems === 150000 && res.tBig < 8000, `150,000-item list must not overflow stack and stay linear: ${JSON.stringify(res)}`);
+  });
+
+  await runner.check('Table scrolled sideways stays at its scrollLeft while more of the answer arrives', async () => {
+    let releaseSecond = null;
+    const part1 = [
+      '| Character | Writes to | Where from |',
+      '|---|---|---|',
+      '| Robert Walton | Margaret Saville | Petersburgh |',
+      '| Victor Frankenstein | Elizabeth Lavenza | Ingolstadt |',
+      '',
+    ].join('\n');
+    const part2 = '\nMore text arrives after the table while you inspect the right column.';
+
+    const ssePort = await new Promise((resolve) => {
+      sseSrv = createServer((req, res) => {
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream',
+          'Cache-Control': 'no-cache',
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Headers': '*',
+        });
+        if (req.method === 'OPTIONS') return res.end();
+        const turn = { id: 't-stream-1', by: 'claude', text: part1 + part2, status: 'done', model: 'claude-sonnet-4-6' };
+        const thread = { id: 'ask-stream-1', kind: 'ask', agent: 'claude', turns: [{ id: 'q-stream-1', by: 'you', text: 'Stream table', status: 'done' }, turn] };
+        res.write(`event: started\ndata: ${JSON.stringify({ threadId: thread.id, turnId: turn.id, agent: 'claude' })}\n\n`);
+        res.write(`event: delta\ndata: ${JSON.stringify({ text: part1 })}\n\n`);
+        releaseSecond = () => {
+          res.write(`event: delta\ndata: ${JSON.stringify({ text: part2 })}\n\n`);
+          res.write(`event: done\ndata: ${JSON.stringify({ thread, turn })}\n\n`);
+          res.end();
+        };
+      }).listen(0, '127.0.0.1', () => resolve(sseSrv.address().port));
+    });
+
+    await page.unroute('**/api/summon');
+    await page.route('**/api/summon', (r) => r.continue({ url: `http://127.0.0.1:${ssePort}/api/summon` }));
+
+    await selectSentence(1);
+    await page.waitForSelector('.selbar:not([hidden])');
+    await page.locator('.selbar:not([hidden]) button:text-is("Ask")').click();
+    await page.waitForSelector('.dl-leaf .dl-line:focus');
+    await page.fill('.dl-leaf .dl-line', 'Stream table');
+    await page.press('.dl-leaf .dl-line', 'Enter');
+    await page.waitForSelector('.dl-leaf .ans-table-wrap');
+
+    const scrolledTo = await page.evaluate(() => {
+      const wrap = document.querySelector('.dl-leaf .ans-table-wrap');
+      wrap.scrollLeft = 90;
+      return wrap.scrollLeft;
+    });
+    assert.ok(scrolledTo >= 40, `Expected table wrapper to scroll sideways, got ${scrolledTo}`);
+
+    releaseSecond();
+    await page.waitForFunction(() => (document.querySelector('.dl-leaf .ans-body')?.textContent || '').includes('inspect the right column'));
+    const afterScroll = await page.evaluate(() => {
+      const w = document.querySelector('.dl-leaf .ans-table-wrap');
+      return w ? { scrollLeft: w.scrollLeft, scrollW: w.scrollWidth, clientW: w.clientWidth } : null;
+    });
+    assert.equal(afterScroll?.scrollLeft, scrolledTo, `Table scrollLeft must stay put as streaming continues (was ${scrolledTo}, now ${JSON.stringify(afterScroll)})`);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dl-leaf', { state: 'detached' });
   });
 
   assert.deepEqual(errors, [], `Page errors: ${errors.join('; ')}`);
 } finally {
   if (browser) await browser.close();
+  if (sseSrv) sseSrv.close();
   if (srv) await srv.close();
   fs.rmSync(root, { recursive: true, force: true });
 }
