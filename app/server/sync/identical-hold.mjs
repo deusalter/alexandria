@@ -5,10 +5,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { atomicWriteFile, atomicWriteJson, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
+import { areSameFile, atomicWriteFile, atomicWriteJson, moveToTrash, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { localMarkerKey } from './archive-meta.mjs';
-import { canonicalPathKey, isSyncTempFile, normalizeNfcPath } from './names.mjs';
-import { copyOfNote } from './pages.mjs';
+import { canonicalPathKey, isSyncTempFile, normalizeNfcPath, parseConflictFilename } from './names.mjs';
+import { copyIn, copyOfNote, copyOfNoteOnDisk } from './pages.mjs';
 
 export const DEFAULT_IDENTICAL_COPY_QUIET_MS = 10 * 60 * 1000; // 10 quiet minutes
 const CLOCK_SKEW_MS = 5_000; // 5 s tolerance for clock skew between computers
@@ -21,6 +21,8 @@ let identicalCopyQuietMs = DEFAULT_IDENTICAL_COPY_QUIET_MS;
 
 // Process-scoped only: a restart always starts the ten-minute hold anew.
 const identicalSeenByArchive = new Map();
+// Stat-cached view of persisted `waiting` pairs so cross-process checks (e.g. connector) stay fast.
+const waitingCacheByArchive = new Map();
 
 function archiveKey(archiveDir) {
   const resolved = path.resolve(archiveDir);
@@ -51,7 +53,9 @@ export function getIdenticalCopyQuietMs() {
 
 /** Clear in-memory observation state for `archiveDir` (called on stop or simulated restart). */
 export function clearIdenticalHold(archiveDir) {
-  identicalSeenByArchive.delete(archiveKey(archiveDir));
+  const k = archiveKey(archiveDir);
+  identicalSeenByArchive.delete(k);
+  waitingCacheByArchive.delete(k);
 }
 
 /** Deterministic signature of visible entries in a directory so arrivals/removals reset the hold. */
@@ -96,12 +100,26 @@ function sameStatTimes(a, b) {
  */
 export async function checkIdenticalPairReady(
   archiveDir,
-  { pairKey, primaryAbs, copyAbs, primaryStat, copyStat, hash, dirSignature, now = Date.now() }
+  {
+    pairKey,
+    primaryRel = '',
+    copyRel = '',
+    kind = 'file-copy',
+    primaryAbs,
+    copyAbs,
+    primaryStat,
+    copyStat,
+    hash,
+    dirSignature,
+    now = Date.now(),
+  }
 ) {
   const map = getSeenMap(archiveDir);
   const pTimes = statTimes(primaryStat);
   const cTimes = statTimes(copyStat);
   const prev = map.get(pairKey);
+  const normPrimary = primaryRel ? normalizeNfcPath(primaryRel) : '';
+  const normCopy = copyRel ? normalizeNfcPath(copyRel) : '';
 
   const unchanged =
     prev &&
@@ -116,13 +134,28 @@ export async function checkIdenticalPairReady(
       passes: 1,
       hash,
       dirSignature,
+      primaryRel: normPrimary,
+      copyRel: normCopy,
+      kind,
       primary: pTimes,
       copy: cTimes,
     });
+    if (normPrimary && normCopy && hash) {
+      await recordWaitingIdentical(archiveDir, {
+        pairKey,
+        primaryRel: normPrimary,
+        copyRel: normCopy,
+        hash,
+        kind,
+        firstSeenAt: now,
+      });
+    }
     return { ready: false };
   }
 
   prev.passes += 1;
+  if (normPrimary) prev.primaryRel = normPrimary;
+  if (normCopy) prev.copyRel = normCopy;
   const quiet = identicalCopyQuietMs;
   const processElapsed = now - prev.firstSeenAt;
   const primaryTouch = Math.max(pTimes.mtimeMs, pTimes.ctimeMs);
@@ -134,6 +167,16 @@ export async function checkIdenticalPairReady(
     now - primaryTouch < quiet ||
     now - copyTouch < quiet
   ) {
+    if (normPrimary && normCopy && hash) {
+      await recordWaitingIdentical(archiveDir, {
+        pairKey,
+        primaryRel: normPrimary,
+        copyRel: normCopy,
+        hash,
+        kind,
+        firstSeenAt: prev.firstSeenAt,
+      });
+    }
     return { ready: false };
   }
 
@@ -154,28 +197,61 @@ export async function checkIdenticalPairReady(
     sha256Hex(freshPBuf) !== hash ||
     sha256Hex(freshCBuf) !== hash
   ) {
+    const nextHash = freshCBuf ? sha256Hex(freshCBuf) : '';
     map.set(pairKey, {
       firstSeenAt: now,
       passes: 1,
-      hash: freshCBuf ? sha256Hex(freshCBuf) : '',
+      hash: nextHash,
       dirSignature,
+      primaryRel: normPrimary,
+      copyRel: normCopy,
+      kind,
       primary: statTimes(freshPStat),
       copy: statTimes(freshCStat),
     });
+    if (normPrimary && normCopy && freshPBuf && freshCBuf && sha256Hex(freshPBuf) === nextHash) {
+      await recordWaitingIdentical(archiveDir, {
+        pairKey,
+        primaryRel: normPrimary,
+        copyRel: normCopy,
+        hash: nextHash,
+        kind,
+        firstSeenAt: now,
+      });
+    }
     return { ready: false };
   }
 
   const firstSeenAt = prev.firstSeenAt;
   map.delete(pairKey);
+  if (normCopy) {
+    await removeWaitingIdentical(archiveDir, normCopy);
+  }
   return { ready: true, buf: freshCBuf, firstSeenAt, quietMs: quiet };
 }
 
 /** Drop entries for pairs that did not appear in the current full scan pass. */
-export function pruneIdenticalPairs(archiveDir, seenKeys) {
+export async function pruneIdenticalPairs(archiveDir, seenKeys, { keepRels = null } = {}) {
   const map = identicalSeenByArchive.get(archiveKey(archiveDir));
-  if (!map) return;
-  for (const k of [...map.keys()]) {
-    if (!seenKeys.has(k)) map.delete(k);
+  if (map) {
+    for (const k of [...map.keys()]) {
+      if (!seenKeys.has(k)) map.delete(k);
+    }
+  }
+  const state = await readLedgerState(archiveDir);
+  if (!state.waiting.length) return;
+  const kept = state.waiting.filter((w) => {
+    const k = w.pairKey || `${w.kind === 'name-collision' ? 'twin' : 'copy'}|${w.primaryRel}|${w.copyRel}`;
+    if (seenKeys.has(k)) return true;
+    if (keepRels && (keepRels.has(w.primaryRel) || keepRels.has(w.copyRel))) return true;
+    return false;
+  });
+  if (kept.length !== state.waiting.length) {
+    await writeLedgerState(archiveDir, {
+      items: state.items,
+      restoredLinks: state.restoredLinks,
+      waiting: kept,
+    });
   }
 }
 
@@ -187,7 +263,7 @@ export function retiredLedgerPath(archiveDir) {
 
 async function readLedgerState(archiveDir) {
   const raw = await readJsonIfExists(retiredLedgerPath(archiveDir), null).catch(() => null);
-  if (!raw || typeof raw !== 'object') return { items: [], restoredLinks: [] };
+  if (!raw || typeof raw !== 'object') return { items: [], restoredLinks: [], waiting: [] };
   const items = Array.isArray(raw.items)
     ? raw.items.filter(
         (x) =>
@@ -207,19 +283,312 @@ async function readLedgerState(archiveDir) {
           typeof x.restoredRel === 'string'
       )
     : [];
-  return { items, restoredLinks };
+  const waiting = Array.isArray(raw.waiting)
+    ? raw.waiting.filter(
+        (x) =>
+          x &&
+          typeof x === 'object' &&
+          typeof x.primaryRel === 'string' &&
+          typeof x.copyRel === 'string' &&
+          typeof x.hash === 'string'
+      )
+    : [];
+  return { items, restoredLinks, waiting };
 }
 
-async function writeLedgerState(archiveDir, { items = [], restoredLinks = [] }) {
+async function writeLedgerState(archiveDir, { items = [], restoredLinks = [], waiting = [] }) {
   try {
     await atomicWriteJson(retiredLedgerPath(archiveDir), {
       version: 2,
       items: items.slice(-RETIRED_MAX_ENTRIES),
       restoredLinks: restoredLinks.slice(-RETIRED_MAX_ENTRIES),
+      waiting: waiting.slice(-RETIRED_MAX_ENTRIES),
     });
+    waitingCacheByArchive.delete(archiveKey(archiveDir));
   } catch {
     // Non-fatal on read-only paths.
   }
+}
+
+async function recordWaitingIdentical(archiveDir, { pairKey, primaryRel, copyRel, hash, kind = 'file-copy', firstSeenAt = Date.now() }) {
+  if (!archiveDir || !primaryRel || !copyRel || !hash) return;
+  const normPrimary = normalizeNfcPath(primaryRel);
+  const normCopy = normalizeNfcPath(copyRel);
+  const copyKey = canonicalPathKey(normCopy);
+  const state = await readLedgerState(archiveDir);
+  const existing = state.waiting.find((w) => canonicalPathKey(normalizeNfcPath(w.copyRel)) === copyKey);
+  if (
+    existing &&
+    canonicalPathKey(normalizeNfcPath(existing.primaryRel)) === canonicalPathKey(normPrimary) &&
+    existing.hash === hash &&
+    existing.kind === kind
+  ) {
+    return;
+  }
+  const nextWaiting = state.waiting.filter((w) => canonicalPathKey(normalizeNfcPath(w.copyRel)) !== copyKey);
+  nextWaiting.push({
+    pairKey: pairKey || `${kind === 'name-collision' ? 'twin' : 'copy'}|${normPrimary}|${normCopy}`,
+    primaryRel: normPrimary,
+    copyRel: normCopy,
+    hash,
+    kind,
+    firstSeenAt: Number.isFinite(firstSeenAt) ? Math.round(firstSeenAt) : Date.now(),
+  });
+  await writeLedgerState(archiveDir, {
+    items: state.items,
+    restoredLinks: state.restoredLinks,
+    waiting: nextWaiting,
+  });
+}
+
+async function removeWaitingIdentical(archiveDir, copyRel) {
+  if (!archiveDir || !copyRel) return;
+  const copyKey = canonicalPathKey(normalizeNfcPath(copyRel));
+  const state = await readLedgerState(archiveDir);
+  if (!state.waiting.length) return;
+  const nextWaiting = state.waiting.filter((w) => canonicalPathKey(normalizeNfcPath(w.copyRel)) !== copyKey);
+  if (nextWaiting.length !== state.waiting.length) {
+    await writeLedgerState(archiveDir, {
+      items: state.items,
+      restoredLinks: state.restoredLinks,
+      waiting: nextWaiting,
+    });
+  }
+}
+
+async function getWaitingMap(archiveDir) {
+  const base = path.resolve(archiveDir);
+  const filePath = retiredLedgerPath(base);
+  const k = archiveKey(base);
+  const st = await fs.stat(filePath).catch(() => null);
+  if (!st?.isFile()) {
+    waitingCacheByArchive.delete(k);
+    return null;
+  }
+  const mtimeMs = Math.round(st.mtimeMs);
+  const cached = waitingCacheByArchive.get(k);
+  if (cached && cached.filePath === filePath && cached.mtimeMs === mtimeMs && cached.size === st.size) {
+    return cached.byCopyKey;
+  }
+  const state = await readLedgerState(base);
+  const byCopyKey = new Map();
+  for (const w of state.waiting) {
+    byCopyKey.set(canonicalPathKey(normalizeNfcPath(w.copyRel)), w);
+  }
+  waitingCacheByArchive.set(k, { filePath, mtimeMs, size: st.size, byCopyKey });
+  return byCopyKey;
+}
+
+function canonicalTwinPrimary(name, siblingNames) {
+  if (!Array.isArray(siblingNames) || siblingNames.length < 2) return null;
+  const targetKey = canonicalPathKey(name);
+  const matches = siblingNames.filter((n) => !n.startsWith('.') && !isSyncTempFile(n) && canonicalPathKey(n) === targetKey);
+  if (matches.length < 2) return null;
+  matches.sort((a, b) => {
+    const aNfc = a === a.normalize('NFC') ? 0 : 1;
+    const bNfc = b === b.normalize('NFC') ? 0 : 1;
+    if (aNfc !== bNfc) return aNfc - bNfc;
+    return a.localeCompare(b, 'en');
+  });
+  return matches[0] === name ? null : matches[0];
+}
+
+/**
+ * Whether `relPath` is currently an identical duplicate copy waiting out its hold
+ * (either persisted in this computer's waiting list with matching bytes — even if its original
+ * was just removed externally — or, when `checkSiblings` or `siblingNames` is given, byte-identical
+ * to an existing primary sibling file on disk).
+ */
+export async function isWaitingIdenticalCopy(archiveDir, relPath, { checkSiblings = false, siblingNames = null } = {}) {
+  if (!archiveDir || !relPath) return false;
+  const base = path.resolve(archiveDir);
+  const normRel = normalizeNfcPath(relPath);
+  const copyAbs = safeResolve(base, ...normRel.split('/'));
+
+  // 1. Check persisted waiting list first (fast stat-cached Map lookup, works across processes
+  //    and even after the original was deleted from outside before the next reconcile pass).
+  const byCopyKey = await getWaitingMap(base);
+  const entry = byCopyKey ? byCopyKey.get(canonicalPathKey(normRel)) : null;
+  if (entry) {
+    const copyBuf = await fs.readFile(copyAbs).catch(() => null);
+    if (copyBuf && sha256Hex(copyBuf) === entry.hash) {
+      return true;
+    }
+  }
+
+  // 2. Stateless check against sibling files on disk (covers fresh arrivals before reconcile runs,
+  //    and canonical NFC/NFD or case twins when siblingNames is already in hand).
+  if (!checkSiblings && !siblingNames) return false;
+
+  const dirRel = path.posix.dirname(normRel) === '.' ? '' : path.posix.dirname(normRel);
+  const name = path.posix.basename(normRel);
+  const dirAbs = dirRel ? safeResolve(base, ...dirRel.split('/')) : base;
+
+  const sibs =
+    siblingNames ||
+    (await fs.readdir(dirAbs, { withFileTypes: true }).catch(() => []))
+      .filter((e) => e.isFile())
+      .map((e) => e.name);
+  if (!sibs || sibs.length < 2) return false;
+
+  let primaryName = canonicalTwinPrimary(name, sibs);
+  if (!primaryName && checkSiblings) {
+    if (`${dirRel}/`.startsWith('memory/notes/')) {
+      const noteSubdir = dirRel === 'memory/notes' ? '' : dirRel.slice('memory/notes/'.length);
+      const copy = await copyOfNoteOnDisk(base, dirAbs, name, sibs, { relPrefix: noteSubdir });
+      if (copy?.matchedSibling && copy.matchedSibling !== name) primaryName = copy.matchedSibling;
+    } else {
+      const copy = parseConflictFilename(name, sibs, { allowAmbiguous: false });
+      if (copy?.matchedSibling && copy.matchedSibling !== name) primaryName = copy.matchedSibling;
+    }
+  }
+  if (!primaryName) return false;
+
+  const primaryAbs = path.join(dirAbs, primaryName);
+  if (await areSameFile(primaryAbs, copyAbs)) return false;
+  const [pStat, cStat] = await Promise.all([
+    fs.stat(primaryAbs).catch(() => null),
+    fs.stat(copyAbs).catch(() => null),
+  ]);
+  if (!pStat?.isFile() || !cStat?.isFile() || pStat.size !== cStat.size) return false;
+  const [pBuf, cBuf] = await Promise.all([
+    fs.readFile(primaryAbs).catch(() => null),
+    fs.readFile(copyAbs).catch(() => null),
+  ]);
+  return Boolean(pBuf && cBuf && pBuf.equals(cBuf));
+}
+
+/**
+ * Find every sibling identical waiting copy of `primaryRel` (matching `primaryBuf` byte-for-byte)
+ * so trashing `primaryRel` moves its identical waiting copies to `.trash/` alongside it.
+ */
+export async function findIdenticalWaitingCopiesForFile(archiveDir, primaryRel, primaryBuf, { seenNotes = null } = {}) {
+  if (!archiveDir || !primaryRel || !primaryBuf) return [];
+  const base = path.resolve(archiveDir);
+  const normPrimary = normalizeNfcPath(primaryRel);
+  const primaryHash = sha256Hex(primaryBuf);
+  const primaryAbs = safeResolve(base, ...normPrimary.split('/'));
+  const dirRel = path.posix.dirname(normPrimary) === '.' ? '' : path.posix.dirname(normPrimary);
+  const primaryName = path.posix.basename(normPrimary);
+  const primaryNameKey = canonicalPathKey(primaryName);
+  const dirAbs = dirRel ? safeResolve(base, ...dirRel.split('/')) : base;
+
+  const candidates = new Map();
+  const addCandidate = (rel) => {
+    const norm = normalizeNfcPath(rel);
+    if (canonicalPathKey(norm) === canonicalPathKey(normPrimary)) return;
+    const key = canonicalPathKey(norm);
+    if (!candidates.has(key)) candidates.set(key, norm);
+  };
+
+  // 1. Any persisted waiting entry for this primary file.
+  const state = await readLedgerState(base);
+  for (const w of state.waiting) {
+    if (matchesRelPath(w.primaryRel, normPrimary, false)) {
+      addCandidate(w.copyRel);
+    }
+  }
+
+  // 2. Any sibling copy or canonical twin on disk in the same directory.
+  const entries = await fs.readdir(dirAbs, { withFileTypes: true }).catch(() => []);
+  const siblingNames = entries.filter((e) => e.isFile()).map((e) => e.name);
+  for (const e of entries) {
+    if (!e.isFile() || e.name === primaryName || e.name.startsWith('.') || isSyncTempFile(e.name)) continue;
+    const candRel = dirRel ? `${dirRel}/${e.name}` : e.name;
+    if (canonicalPathKey(e.name) === primaryNameKey) {
+      addCandidate(candRel);
+      continue;
+    }
+    const copy = await copyIn(dirRel, dirAbs, e.name, siblingNames, {
+      archiveDir: base,
+      seenNotes,
+    }).catch(() => null);
+    if (copy?.matchedSibling && canonicalPathKey(copy.matchedSibling) === primaryNameKey) {
+      addCandidate(candRel);
+    }
+  }
+
+  const found = [];
+  for (const candRel of candidates.values()) {
+    const candAbs = safeResolve(base, ...candRel.split('/'));
+    if (await areSameFile(primaryAbs, candAbs)) continue;
+    const st = await fs.stat(candAbs).catch(() => null);
+    if (!st?.isFile() || st.size !== primaryBuf.length) continue;
+    const buf = await fs.readFile(candAbs).catch(() => null);
+    if (!buf || sha256Hex(buf) !== primaryHash) continue;
+    found.push({ rel: candRel, abs: candAbs });
+  }
+  return found;
+}
+
+/**
+ * Retire any waiting identical copy whose original was removed from outside (e.g. deleted on another
+ * computer) while the copy itself remained unchanged. Copies whose bytes diverged are kept.
+ * Returns the archive-relative paths of retired copies.
+ */
+export async function retireOrphanedWaitingCopies(archiveDir) {
+  const base = path.resolve(archiveDir);
+  const state = await readLedgerState(base);
+  if (!state.waiting.length) return [];
+
+  const nextWaiting = [];
+  const retired = [];
+  let dirty = false;
+  const memMap = identicalSeenByArchive.get(archiveKey(base));
+
+  for (const w of state.waiting) {
+    const primaryAbs = safeResolve(base, ...w.primaryRel.split('/'));
+    const copyAbs = safeResolve(base, ...w.copyRel.split('/'));
+    const [pStat, cStat] = await Promise.all([
+      fs.stat(primaryAbs).catch(() => null),
+      fs.stat(copyAbs).catch(() => null),
+    ]);
+
+    if (!cStat?.isFile()) {
+      dirty = true;
+      if (memMap && w.pairKey) memMap.delete(w.pairKey);
+      continue;
+    }
+
+    if (pStat?.isFile()) {
+      // Primary still exists: keep in waiting unless copy itself diverged from the identical hash.
+      const copyBuf = await fs.readFile(copyAbs).catch(() => null);
+      if (copyBuf && sha256Hex(copyBuf) !== w.hash) {
+        dirty = true;
+        if (memMap && w.pairKey) memMap.delete(w.pairKey);
+        continue;
+      }
+      nextWaiting.push(w);
+      continue;
+    }
+
+    // Primary is gone while copy still exists: retire copy if it still holds only the identical hash.
+    const copyBuf = await fs.readFile(copyAbs).catch(() => null);
+    if (copyBuf && sha256Hex(copyBuf) === w.hash) {
+      const moved = await moveToTrash(base, copyAbs).catch(() => null);
+      if (moved) {
+        retired.push(w.copyRel);
+        dirty = true;
+        if (memMap && w.pairKey) memMap.delete(w.pairKey);
+        continue;
+      }
+      nextWaiting.push(w);
+      continue;
+    }
+
+    // Copy was modified independently (different hash): keep the copy and drop from waiting.
+    dirty = true;
+    if (memMap && w.pairKey) memMap.delete(w.pairKey);
+  }
+
+  if (dirty) {
+    await writeLedgerState(base, {
+      items: state.items,
+      restoredLinks: state.restoredLinks,
+      waiting: nextWaiting,
+    });
+  }
+  return retired;
 }
 
 function matchesRelPath(candidateRel, targetRel, prefix = false) {
@@ -280,24 +649,46 @@ export async function recordRetiredIdentical(
     quietMs: Number.isFinite(quietMs) && quietMs >= 0 ? Math.round(quietMs) : DEFAULT_IDENTICAL_COPY_QUIET_MS,
     retiredAt: new Date(now).toISOString(),
   });
-  await writeLedgerState(archiveDir, { items: kept, restoredLinks: state.restoredLinks });
+  await writeLedgerState(archiveDir, {
+    items: kept,
+    restoredLinks: state.restoredLinks,
+    waiting: state.waiting,
+  });
 }
 
 /**
- * Drop retired-duplicate ledger entries for `relPath` (or under `relPath/` when `prefix: true`)
- * whenever the person saves, deletes, resolves, or changes the original in this app.
+ * Drop retired-duplicate ledger entries and waiting holds for `relPath` (or under `relPath/`
+ * when `prefix: true`) whenever the person saves, deletes, resolves, or changes the original in this app.
  */
 export async function acknowledgeLocalFileChange(archiveDir, relPath, { prefix = false } = {}) {
   if (!archiveDir || !relPath) return;
   const targets = Array.isArray(relPath) ? relPath.filter(Boolean) : [relPath];
   if (!targets.length) return;
+  const memMap = identicalSeenByArchive.get(archiveKey(archiveDir));
+  if (memMap) {
+    for (const [k, rec] of [...memMap.entries()]) {
+      if (
+        (rec.primaryRel && targets.some((t) => matchesRelPath(rec.primaryRel, t, prefix))) ||
+        (rec.copyRel && targets.some((t) => matchesRelPath(rec.copyRel, t, prefix)))
+      ) {
+        memMap.delete(k);
+      }
+    }
+  }
   const state = await readLedgerState(archiveDir);
-  if (!state.items.length) return;
+  if (!state.items.length && !state.waiting.length) return;
   const nextItems = state.items.filter(
     (item) => !targets.some((t) => matchesRelPath(item.primaryRel, t, prefix))
   );
-  if (nextItems.length !== state.items.length) {
-    await writeLedgerState(archiveDir, { items: nextItems, restoredLinks: state.restoredLinks });
+  const nextWaiting = state.waiting.filter(
+    (w) => !targets.some((t) => matchesRelPath(w.primaryRel, t, prefix) || matchesRelPath(w.copyRel, t, prefix))
+  );
+  if (nextItems.length !== state.items.length || nextWaiting.length !== state.waiting.length) {
+    await writeLedgerState(archiveDir, {
+      items: nextItems,
+      restoredLinks: state.restoredLinks,
+      waiting: nextWaiting,
+    });
   }
 }
 
@@ -305,13 +696,29 @@ export async function acknowledgeLocalFileChange(archiveDir, relPath, { prefix =
  * Handle an in-app rename or move of a file or folder:
  * - Drops retired-duplicate entries for both the old and new path (never restores an old copy after an in-app move).
  * - Updates any already-restored conflict links so later changes to the moved original still apply to its restored copy.
+ * - Updates waiting identical pairs that moved along (while keeping unmoved waiting copies anchored to the old path
+ *   so they stay hidden and are retired cleanly).
  */
 export async function noteLocalFileMove(archiveDir, fromRel, toRel, { isFolder = false, extraMoves = [] } = {}) {
   if (!archiveDir || !fromRel || !toRel) return;
-  const state = await readLedgerState(archiveDir);
-  if (!state.items.length && !state.restoredLinks.length) return;
-
   const moves = [[fromRel, toRel, isFolder], ...extraMoves.map(([f, t]) => [f, t, false])];
+  const memMap = identicalSeenByArchive.get(archiveKey(archiveDir));
+  if (memMap) {
+    for (const [k, rec] of [...memMap.entries()]) {
+      if (
+        moves.some(
+          ([f, t, dir]) =>
+            (rec.primaryRel && (matchesRelPath(rec.primaryRel, f, dir) || matchesRelPath(rec.primaryRel, t, dir))) ||
+            (rec.copyRel && (matchesRelPath(rec.copyRel, f, dir) || matchesRelPath(rec.copyRel, t, dir)))
+        )
+      ) {
+        memMap.delete(k);
+      }
+    }
+  }
+  const state = await readLedgerState(archiveDir);
+  if (!state.items.length && !state.restoredLinks.length && !state.waiting.length) return;
+
   const nextItems = state.items.filter(
     (item) =>
       !moves.some(([f, t, dir]) => matchesRelPath(item.primaryRel, f, dir) || matchesRelPath(item.primaryRel, t, dir))
@@ -331,8 +738,33 @@ export async function noteLocalFileMove(archiveDir, fromRel, toRel, { isFolder =
       : { ...link, primaryRel, restoredRel };
   });
 
-  if (nextItems.length !== state.items.length || linksChanged) {
-    await writeLedgerState(archiveDir, { items: nextItems, restoredLinks: nextLinks });
+  let waitingChanged = false;
+  const nextWaiting = state.waiting.map((w) => {
+    let movedCopy = null;
+    let movedPrimary = null;
+    for (const [f, t, dir] of moves) {
+      if (!movedCopy) movedCopy = rewriteMovedRel(w.copyRel, f, t, dir);
+      if (!movedPrimary) movedPrimary = rewriteMovedRel(w.primaryRel, f, t, dir);
+    }
+    if (!movedCopy) return w;
+    const nextPrimary = movedPrimary || w.primaryRel;
+    const nextCopy = movedCopy;
+    if (nextPrimary === w.primaryRel && nextCopy === w.copyRel) return w;
+    waitingChanged = true;
+    return {
+      ...w,
+      primaryRel: nextPrimary,
+      copyRel: nextCopy,
+      pairKey: `${w.kind === 'name-collision' ? 'twin' : 'copy'}|${nextPrimary}|${nextCopy}`,
+    };
+  });
+
+  if (nextItems.length !== state.items.length || linksChanged || waitingChanged) {
+    await writeLedgerState(archiveDir, {
+      items: nextItems,
+      restoredLinks: nextLinks,
+      waiting: nextWaiting,
+    });
   }
 }
 
@@ -422,7 +854,11 @@ export async function settleRetiredForClosedRefs(archiveDir, closedRefs) {
   }
 
   if (nextItems.length !== state.items.length || linksDirty) {
-    await writeLedgerState(archiveDir, { items: nextItems, restoredLinks: nextLinks });
+    await writeLedgerState(archiveDir, {
+      items: nextItems,
+      restoredLinks: nextLinks,
+      waiting: state.waiting,
+    });
   }
   return extraNoteRefs;
 }
@@ -544,6 +980,50 @@ async function hasWordsInKeptVersions(base, primaryRel, targetHash, targetLines)
   }
 
   return false;
+}
+
+async function hasHashElsewhereInDomain(base, primaryRel, targetHash, expectedBytes) {
+  if (!targetHash || !Number.isFinite(expectedBytes) || expectedBytes <= 0) return false;
+  const normPrimary = normalizeNfcPath(primaryRel);
+  const parts = normPrimary.split('/');
+  let domainRootRel = '';
+  if (parts[0] === 'memory' && (parts[1] === 'notes' || parts[1] === 'yours')) {
+    domainRootRel = `${parts[0]}/${parts[1]}`;
+  } else if (parts[0] === 'manuscripts' && parts[1]) {
+    domainRootRel = `manuscripts/${parts[1]}`;
+  } else {
+    return false;
+  }
+
+  const rootAbs = safeResolve(base, ...domainRootRel.split('/'));
+  const primaryKey = canonicalPathKey(normPrimary);
+  let inspected = 0;
+  const MAX_SCAN = 5000;
+
+  async function walk(dirAbs, relPrefix) {
+    const entries = await fs.readdir(dirAbs, { withFileTypes: true }).catch(() => []);
+    for (const e of entries) {
+      if (inspected >= MAX_SCAN) return false;
+      if (e.name.startsWith('.') || e.isSymbolicLink()) continue;
+      if (e.isDirectory() && e.name === 'versions' && relPrefix.startsWith('manuscripts/')) continue;
+      const childRel = `${relPrefix}/${e.name}`;
+      const childAbs = path.join(dirAbs, e.name);
+      if (e.isDirectory()) {
+        if (await walk(childAbs, childRel)) return true;
+        continue;
+      }
+      if (!e.isFile() || isSyncTempFile(e.name)) continue;
+      if (canonicalPathKey(normalizeNfcPath(childRel)) === primaryKey) continue;
+      inspected += 1;
+      const st = await fs.stat(childAbs).catch(() => null);
+      if (!st?.isFile() || st.size !== expectedBytes) continue;
+      const buf = await fs.readFile(childAbs).catch(() => null);
+      if (buf && sha256Hex(buf) === targetHash) return true;
+    }
+    return false;
+  }
+
+  return walk(rootAbs, domainRootRel);
 }
 
 async function allocateRestoredConflictPath(base, primaryRel, preferredCopyRel) {
@@ -695,6 +1175,19 @@ export async function recoverMissingRetiredCopies(archiveDir) {
       continue;
     }
 
+    // If the exact retired bytes exist under another name in the same domain (the original was renamed
+    // or moved outside the app and an older file took its former name), nothing was lost — drop entry.
+    const movedElsewhere = await hasHashElsewhereInDomain(
+      base,
+      item.primaryRel,
+      item.hash,
+      trashBuf.length
+    );
+    if (movedElsewhere) {
+      dirty = true;
+      continue;
+    }
+
     // Original was replaced from outside by an older-written other half of the same sync: restore!
     const target = await allocateRestoredConflictPath(base, item.primaryRel, item.copyRel);
     const settingsReady = await ensureRestoredCopySettings(base, item.primaryRel, target.rel);
@@ -714,7 +1207,11 @@ export async function recoverMissingRetiredCopies(archiveDir) {
   }
 
   if (dirty) {
-    await writeLedgerState(base, { items: nextItems, restoredLinks: nextLinks });
+    await writeLedgerState(base, {
+      items: nextItems,
+      restoredLinks: nextLinks,
+      waiting: state.waiting,
+    });
   }
   return restored;
 }

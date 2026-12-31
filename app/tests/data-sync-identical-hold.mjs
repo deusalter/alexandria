@@ -4,14 +4,20 @@
 // and are automatically restored from `.trash/` as conflict copies if their words later disappear from
 // active files, conflict copies, and kept versions on this computer.
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { atomicWriteFile, atomicWriteJson } from '../server/fs-atomic.mjs';
 import { startServer } from '../server/index.mjs';
+import { trashChapterFile } from '../server/manuscripts/trash.mjs';
+import { createMcpDispatcher } from '../server/mcp/server.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
+import { searchNotes } from '../server/notes/store.mjs';
+import { searchArchive } from '../server/search.mjs';
 import { exclusionsForAgents, setExclusion } from '../server/memory/privacy.mjs';
 import { agentAccess, isNoteAllowedForAgents, setFolderAgentAccess } from '../server/notes/privacy.mjs';
 import { reconcileSyncArchive } from '../server/sync/engine.mjs';
@@ -36,6 +42,71 @@ async function check(name, fn) {
 const exists = (p) => fs.stat(p).then(() => true, () => false);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const sha256 = (s) => crypto.createHash('sha256').update(Buffer.from(s, 'utf8')).digest('hex');
+let rpcSeq = 1;
+async function callMcp(disp, name, args = {}) {
+  const res = await disp.handleMessage({
+    jsonrpc: '2.0',
+    id: rpcSeq++,
+    method: 'tools/call',
+    params: { name, arguments: args },
+  });
+  return res.result;
+}
+
+const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+async function callExternalConnector(archiveDir, calls) {
+  const child = spawn(process.execPath, [path.join(APP_DIR, 'server', 'mcp', 'server.mjs'), '--external', '--archive', archiveDir], {
+    cwd: APP_DIR,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let buf = '';
+  const pending = new Map();
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => {
+    buf += chunk;
+    for (;;) {
+      const nl = buf.indexOf('\n');
+      if (nl === -1) break;
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      let msg;
+      try { msg = JSON.parse(line); } catch { continue; }
+      if (msg && Object.prototype.hasOwnProperty.call(msg, 'id') && pending.has(msg.id)) {
+        const resolve = pending.get(msg.id);
+        pending.delete(msg.id);
+        resolve(msg);
+      }
+    }
+  });
+  const send = (id, method, params = {}) =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error(`connector timeout on ${method}`));
+      }, 15_000);
+      pending.set(id, (msg) => {
+        clearTimeout(timer);
+        resolve(msg);
+      });
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+    });
+  try {
+    await send(1, 'initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    const results = [];
+    let seq = 2;
+    for (const { name, args } of calls) {
+      const reply = await send(seq++, 'tools/call', { name, arguments: args || {} });
+      results.push(reply.result);
+    }
+    return results;
+  } finally {
+    child.stdin.end();
+    child.kill();
+    await new Promise((r) => child.once('exit', r));
+  }
+}
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ax-identical-hold-'));
 let srv = null;
@@ -508,6 +579,240 @@ try {
     } finally {
       setExternalFolderHoldMs(null);
     }
+  });
+
+  await check('waiting identical copy stays hidden from search and tools, and moves to trash with its note', async () => {
+    const dir = path.join(root, 'waiting-trash-note');
+    await ensureArchiveLayout(dir);
+    setIdenticalCopyQuietMs(null); // default 10-minute hold
+
+    const uniqueWord = 'heliotropequasar';
+    const noteBody = `# Field Note\n\nDistinctive marker ${uniqueWord} inside the note.\n`;
+    const primary = path.join(dir, 'memory', 'notes', 'Open', 'Note.md');
+    const copy = path.join(dir, 'memory', 'notes', 'Open', 'Note.sync-conflict-20260101-120000-ABCDEFG.md');
+    await atomicWriteFile(primary, noteBody, 'utf8');
+    await atomicWriteFile(copy, noteBody, 'utf8');
+    await setFolderAgentAccess(dir, 'Open', true);
+
+    const localSrv = await startServer({ archiveDir: dir, port: 0 });
+    try {
+      const headers = { 'X-Alexandria-Token': localSrv.token, 'Content-Type': 'application/json' };
+      const statusRes = await fetch(`http://${localSrv.host}:${localSrv.port}/api/sync/status`, { headers });
+      assert.equal(statusRes.status, 200);
+      const statusData = await statusRes.json();
+      assert.equal(statusData.conflictsCount, 0, 'waiting identical copy is hidden from conflicts');
+      assert.equal(await exists(copy), true, 'copy stays on disk during wait');
+
+      // While waiting: search and connector tools see only the primary note, never the waiting copy.
+      const disp = createMcpDispatcher({ archiveDir: dir, agent: 'claude' });
+      try {
+        const listBefore = await callMcp(disp, 'list_notes', { folder: 'Open' });
+        const listBeforeText = listBefore.content.map((c) => c.text).join('\n');
+        assert.ok(listBeforeText.includes('note:Open/Note.md'), 'primary note is listed');
+        assert.ok(!listBeforeText.includes('sync-conflict'), 'waiting copy is not listed');
+
+        const readCopy = await callMcp(disp, 'read_passage', {
+          ref: 'note:Open/Note.sync-conflict-20260101-120000-ABCDEFG.md',
+        });
+        assert.equal(readCopy.isError, true, 'direct read of waiting copy returns not found');
+
+        const noteSearchBefore = await searchNotes(dir, uniqueWord);
+        assert.equal(noteSearchBefore.results.length, 1, 'notes search finds only the primary note');
+        assert.equal(noteSearchBefore.results[0].path, 'Open/Note.md');
+
+        const archiveSearchBefore = await searchArchive(dir, { q: uniqueWord });
+        assert.ok(
+          archiveSearchBefore.hits.every((h) => !String(h.relPath || h.id || '').includes('sync-conflict')),
+          'archive search does not include waiting copy'
+        );
+
+        // Trash the note within the wait: waiting identical copy must go to .trash/ too.
+        const trashRes = await fetch(`http://${localSrv.host}:${localSrv.port}/api/notes/trash`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ path: 'Open/Note.md' }),
+        });
+        assert.equal(trashRes.status, 200);
+        assert.equal(await exists(primary), false, 'primary note moved to trash');
+        assert.equal(await exists(copy), false, 'waiting identical copy moved away with its note');
+
+        const listAfter = await callMcp(disp, 'list_notes', { folder: 'Open' });
+        const listAfterText = listAfter.content.map((c) => c.text).join('\n');
+        assert.ok(!listAfterText.includes(uniqueWord), 'list_notes returns no trashed words');
+        assert.ok(!listAfterText.includes('sync-conflict'), 'list_notes returns no waiting copy');
+
+        const searchAfter = await callMcp(disp, 'search_archive', { query: uniqueWord });
+        const searchAfterText = searchAfter.content.map((c) => c.text).join('\n');
+        assert.ok(!searchAfterText.includes(uniqueWord), 'search_archive returns no trashed words');
+
+        const noteSearchAfter = await searchNotes(dir, uniqueWord, { sync: true });
+        assert.equal(noteSearchAfter.results.length, 0, 'notes search finds nothing after trashing');
+
+        const archiveSearchAfter = await searchArchive(dir, { q: uniqueWord });
+        assert.equal(archiveSearchAfter.hits.length, 0, 'archive search finds nothing after trashing');
+
+        // Further sync passes keep returning zero conflicts and nothing reappears.
+        setIdenticalCopyQuietMs(20);
+        await sleep(30);
+        const afterWait = await reconcileSyncArchive(dir, { autoMerge: true, cleanCache: false, force: true });
+        assert.equal(afterWait.conflicts.length, 0);
+        assert.equal(await exists(copy), false);
+      } finally {
+        await disp.close?.();
+      }
+    } finally {
+      setIdenticalCopyQuietMs(null);
+      await localSrv.close();
+      closeNoteIndex(dir);
+    }
+  });
+
+  await check('trashing a note before sync scans moves an identical copy away, while keeping a differing copy', async () => {
+    const dir = path.join(root, 'trash-before-scan');
+    await ensureArchiveLayout(dir);
+    setIdenticalCopyQuietMs(null);
+
+    const primary = path.join(dir, 'memory', 'notes', 'Open', 'Draft.md');
+    const sameCopy = path.join(dir, 'memory', 'notes', 'Open', 'Draft.sync-conflict-20260101-120000-SAME111.md');
+    const diffCopy = path.join(dir, 'memory', 'notes', 'Open', 'Draft.sync-conflict-20260101-120001-DIFF222.md');
+    await atomicWriteFile(primary, '# Draft\n\nSame words.\n', 'utf8');
+    await atomicWriteFile(sameCopy, '# Draft\n\nSame words.\n', 'utf8');
+    await atomicWriteFile(diffCopy, '# Draft\n\nDifferent words written elsewhere.\n', 'utf8');
+
+    const localSrv = await startServer({ archiveDir: dir, port: 0 });
+    try {
+      const headers = { 'X-Alexandria-Token': localSrv.token, 'Content-Type': 'application/json' };
+      const trashRes = await fetch(`http://${localSrv.host}:${localSrv.port}/api/notes/trash`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ path: 'Open/Draft.md' }),
+      });
+      assert.equal(trashRes.status, 200);
+      assert.equal(await exists(primary), false);
+      assert.equal(await exists(sameCopy), false, 'identical sibling copy moves to trash even before sync scan');
+      assert.equal(await exists(diffCopy), true, 'differing copy is kept so distinct words are not lost');
+    } finally {
+      await localSrv.close();
+      closeNoteIndex(dir);
+    }
+  });
+
+  await check('external removal of a note during the wait hides and retires its unchanged waiting copy, but keeps a changed copy', async () => {
+    const dir = path.join(root, 'external-removal-wait');
+    await ensureArchiveLayout(dir);
+    setIdenticalCopyQuietMs(null);
+
+    const wordA = 'ceruleanhalcyon';
+    const wordB = 'vermilionibis';
+    const primaryA = path.join(dir, 'memory', 'notes', 'Open', 'Gone.md');
+    const copyA = path.join(dir, 'memory', 'notes', 'Open', 'Gone.sync-conflict-20260101-120000-AAAAAAA.md');
+    const primaryB = path.join(dir, 'memory', 'notes', 'Open', 'EditedCopy.md');
+    const copyB = path.join(dir, 'memory', 'notes', 'Open', 'EditedCopy.sync-conflict-20260101-120000-BBBBBBB.md');
+    await atomicWriteFile(primaryA, `# Gone\n\nWords ${wordA}.\n`, 'utf8');
+    await atomicWriteFile(copyA, `# Gone\n\nWords ${wordA}.\n`, 'utf8');
+    await atomicWriteFile(primaryB, `# EditedCopy\n\nWords ${wordB}.\n`, 'utf8');
+    await atomicWriteFile(copyB, `# EditedCopy\n\nWords ${wordB}.\n`, 'utf8');
+    await setFolderAgentAccess(dir, 'Open', true);
+
+    // Pass 1 records both pairs as waiting.
+    const pass1 = await reconcileSyncArchive(dir, { autoMerge: true, cleanCache: false, force: true });
+    assert.equal(pass1.conflicts.length, 0);
+    assert.equal(await exists(copyA), true);
+    assert.equal(await exists(copyB), true);
+
+    // Simulate the other computer deleting both originals during the wait, while copyB gains new words.
+    await fs.unlink(primaryA);
+    await fs.unlink(primaryB);
+    await atomicWriteFile(copyB, `# EditedCopy\n\nWords ${wordB} plus new words.\n`, 'utf8');
+
+    // Even BEFORE the next sync pass (and from a fresh dispatcher), copyA stays hidden everywhere.
+    const disp = createMcpDispatcher({ archiveDir: dir, agent: 'claude' });
+    try {
+      const listBefore = await callMcp(disp, 'list_notes', { folder: 'Open' });
+      const listBeforeText = listBefore.content.map((c) => c.text).join('\n');
+      assert.ok(!listBeforeText.includes(wordA), 'orphaned unchanged waiting copy is hidden from list_notes before sync pass');
+      const readOrphan = await callMcp(disp, 'read_passage', {
+        ref: 'note:Open/Gone.sync-conflict-20260101-120000-AAAAAAA.md',
+      });
+      assert.equal(readOrphan.isError, true, 'orphaned unchanged waiting copy is hidden from read_passage before sync pass');
+      const searchBefore = await callMcp(disp, 'search_archive', { query: wordA });
+      assert.ok(!searchBefore.content.map((c) => c.text).join('\n').includes(wordA), 'orphaned waiting copy hidden from search_archive');
+
+      // A separate connector process sees the exact same waiting state and hides the orphaned copy too.
+      const [extList, extSearch, extRead] = await callExternalConnector(dir, [
+        { name: 'list_notes', args: { folder: 'Open' } },
+        { name: 'search_archive', args: { query: wordA } },
+        { name: 'read_passage', args: { ref: 'note:Open/Gone.sync-conflict-20260101-120000-AAAAAAA.md' } },
+      ]);
+      assert.ok(!extList.content.map((c) => c.text).join('\n').includes(wordA), 'separate connector list_notes hides orphaned waiting copy');
+      assert.ok(!extSearch.content.map((c) => c.text).join('\n').includes(wordA), 'separate connector search_archive hides orphaned waiting copy');
+      assert.equal(extRead.isError, true, 'separate connector read_passage hides orphaned waiting copy');
+
+      const noteSearchBefore = await searchNotes(dir, wordA, { sync: true });
+      assert.equal(noteSearchBefore.results.length, 0, 'orphaned waiting copy hidden from notes search');
+      const archiveSearchBefore = await searchArchive(dir, { q: wordA });
+      assert.equal(archiveSearchBefore.hits.length, 0, 'orphaned waiting copy hidden from archive search');
+
+      // Next sync pass retires unchanged copyA to .trash/ while keeping modified copyB.
+      const pass2 = await reconcileSyncArchive(dir, { autoMerge: true, cleanCache: false, force: true });
+      assert.equal(pass2.conflicts.length, 0);
+      assert.equal(await exists(copyA), false, 'unchanged orphaned waiting copy is retired to .trash/');
+      assert.equal(await exists(copyB), true, 'modified copy is preserved on disk');
+    } finally {
+      await disp.close?.();
+      closeNoteIndex(dir);
+    }
+  });
+
+  await check('trashing a chapter during the wait moves its waiting identical copy to trash too', async () => {
+    const dir = path.join(root, 'trash-chapter-wait');
+    await ensureArchiveLayout(dir);
+    setIdenticalCopyQuietMs(null);
+
+    const chPrimary = path.join(dir, 'manuscripts', 'ms-novel', '01-opening.md');
+    const chCopy = path.join(dir, 'manuscripts', 'ms-novel', '01-opening.sync-conflict-20260101-120000-CH11111.md');
+    await atomicWriteFile(chPrimary, '# Opening\n\nChapter words.\n', 'utf8');
+    await atomicWriteFile(chCopy, '# Opening\n\nChapter words.\n', 'utf8');
+    await reconcileSyncArchive(dir, { autoMerge: true, cleanCache: false, force: true });
+    assert.equal(await exists(chCopy), true);
+
+    await trashChapterFile(dir, 'ms-novel', '01-opening.md');
+    assert.equal(await exists(chPrimary), false);
+    assert.equal(await exists(chCopy), false, 'waiting identical chapter copy moved to .trash/ with chapter');
+  });
+
+  await check('renaming a note away outside and putting an older note in its place does not restore a duplicate', async () => {
+    const dir = path.join(root, 'external-rename-older-swap');
+    await ensureArchiveLayout(dir);
+    setIdenticalCopyQuietMs(30);
+
+    const primary = path.join(dir, 'memory', 'notes', 'Open', 'Original.md');
+    const copy = path.join(dir, 'memory', 'notes', 'Open', 'Original.sync-conflict-20260101-120000-SWAP111.md');
+    const moved = path.join(dir, 'memory', 'notes', 'Open', 'MovedAway.md');
+    const originalText = '# Original\n\nWords that moved away cleanly.\n';
+    await atomicWriteFile(primary, originalText, 'utf8');
+    await atomicWriteFile(copy, originalText, 'utf8');
+    const oldTime = new Date(Date.now() - 60_000);
+    await fs.utimes(primary, oldTime, oldTime);
+    await fs.utimes(copy, oldTime, oldTime);
+
+    await reconcileSyncArchive(dir, { autoMerge: true, cleanCache: false, force: true });
+    await sleep(45);
+    await reconcileSyncArchive(dir, { autoMerge: true, cleanCache: false, force: true });
+    assert.equal(await exists(copy), false, 'copy retired to .trash/');
+
+    // Outside the app: rename Original.md -> MovedAway.md, and place an older unrelated note at Original.md.
+    await fs.rename(primary, moved);
+    await atomicWriteFile(primary, '# Unrelated Older Note\n\nCompletely different older text.\n', 'utf8');
+    const olderStill = new Date(Date.now() - 120_000);
+    await fs.utimes(primary, olderStill, olderStill);
+
+    const afterSwap = await reconcileSyncArchive(dir, { autoMerge: true, cleanCache: false, force: true });
+    assert.equal(afterSwap.conflicts.length, 0, 'no duplicate conflict restored beside the swapped note');
+    const openEntries = await fs.readdir(path.join(dir, 'memory', 'notes', 'Open'));
+    assert.deepEqual(openEntries.sort(), ['MovedAway.md', 'Original.md']);
+    assert.equal(await fs.readFile(moved, 'utf8'), originalText);
+    setIdenticalCopyQuietMs(null);
   });
 } finally {
   setIdenticalCopyQuietMs(null);

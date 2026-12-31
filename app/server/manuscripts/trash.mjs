@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import { moveToTrash, safeResolve } from '../fs-atomic.mjs';
-import { acknowledgeLocalFileChange } from '../sync/identical-hold.mjs';
+import { acknowledgeLocalFileChange, findIdenticalWaitingCopiesForFile } from '../sync/identical-hold.mjs';
 import {
   assertManuscriptId,
   hashBytes,
@@ -52,7 +52,14 @@ function parseTrashedChapterName(trashFileName, msId) {
 export async function trashChapterFile(archiveDir, msId, fileName) {
   if (!fileName) return null;
   const srcPath = safeResolve(manuscriptDir(archiveDir, msId), fileName);
+  const srcBuf = await fs.readFile(srcPath).catch(() => null);
+  const waitingCopies = srcBuf
+    ? await findIdenticalWaitingCopiesForFile(archiveDir, `manuscripts/${msId}/${fileName}`, srcBuf).catch(() => [])
+    : [];
   const moved = await moveToTrash(archiveDir, srcPath);
+  for (const copy of waitingCopies) {
+    await moveToTrash(archiveDir, copy.abs).catch(() => null);
+  }
   await acknowledgeLocalFileChange(archiveDir, `manuscripts/${msId}/${fileName}`).catch(() => {});
   return moved;
 }

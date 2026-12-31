@@ -24,6 +24,8 @@ import {
 } from '../notes/privacy.mjs';
 import { filesOf } from '../notes/moved-outside.mjs';
 import { isSyncTempFile } from '../sync/names.mjs';
+import { originalsOfNote } from '../sync/pages.mjs';
+import { isWaitingIdenticalCopy } from '../sync/identical-hold.mjs';
 import { CJK_RE, askedFor, rowsAsSeen } from '../search.mjs';
 import { matchExclusion } from './privacy.mjs';
 import { closedNames, hiddenLink, mayName, namesClosed, withoutNames } from './closed-names.mjs';
@@ -413,6 +415,7 @@ export async function listAllowedLinkedNotes(
   for (const n of res.notes || []) {
     if (textOnly && !TEXT_NOTE_KINDS.has(n.kind)) continue;
     if (!there.has(n.path)) continue;
+    if (await isWaitingIdenticalCopy(archiveDir, `memory/notes/${n.path}`, { checkSiblings: originalsOfNote(n.path).length > 0 })) continue;
     const exHit = checkNoteExcluded(exclusions, privacyDoc, archiveMap, n.path, { isFolder: false });
     if (exHit || n.allowAgents === false) {
       excluded.push({
@@ -483,6 +486,9 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
 
   // What another program has on its way is no note yet, and nobody knows whose words it holds.
   if (isSyncTempFile(path.posix.basename(relPath))) return { notFound: true, excluded: null, note: null };
+  if (await isWaitingIdenticalCopy(archiveDir, `memory/notes/${relPath}`, { checkSiblings: true })) {
+    return { notFound: true, excluded: null, note: null };
+  }
 
   const privacyDoc = await readPrivacyDoc(archiveDir);
   const preEx = checkNoteExcluded(exclusions, privacyDoc, archiveMap, relPath, { isFolder: false });
@@ -508,6 +514,9 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
   }
 
   // Re-check against canonical on-disk path so casing differences can never bypass exclusions.
+  if (await isWaitingIdenticalCopy(archiveDir, `memory/notes/${loaded.path}`, { checkSiblings: true })) {
+    return { notFound: true, excluded: null, note: null };
+  }
   const postEx = checkNoteExcluded(exclusions, privacyDoc, archiveMap, loaded.path, { isFolder: false });
   if (postEx || loaded.allowAgents === false) {
     return {

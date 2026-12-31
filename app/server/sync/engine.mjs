@@ -53,6 +53,7 @@ import {
   pruneIdenticalPairs,
   recordRetiredIdentical,
   recoverMissingRetiredCopies,
+  retireOrphanedWaitingCopies,
 } from './identical-hold.mjs';
 import { clearSyncInstance, noteSyncInstance } from './shared.mjs';
 import { ensureSharedNotesClosedOnce } from '../notes/privacy.mjs';
@@ -485,10 +486,25 @@ export async function reconcileSyncArchive(
     cacheCleaned = await cleanCacheConflictCopies(base);
   }
 
+  // Retire any waiting identical copy whose original was removed from outside while the copy stayed unchanged.
+  const retiredOrphans = autoMerge ? await retireOrphanedWaitingCopies(base).catch(() => []) : [];
+  if (retiredOrphans.length > 0) {
+    for (const copyRel of retiredOrphans) fileCheckCache.delete(copyRel);
+    const orphanNotes = retiredOrphans
+      .filter((r) => r.startsWith('memory/notes/'))
+      .map((r) => r.slice('memory/notes/'.length));
+    if (orphanNotes.length > 0) {
+      const { removeIndexedPaths } = await import('../notes/index-db.mjs');
+      await removeIndexedPaths(base, orphanNotes).catch(() => {});
+    }
+    const { notifyArchiveChanged } = await import('../index-db.mjs');
+    Promise.resolve(notifyArchiveChanged(base, retiredOrphans)).catch(() => {});
+  }
+
   // Safety net: if a copy retired by an earlier automatic pass has words now absent from every
   // active file, conflict copy, and kept version on this computer, restore it before scanning.
   const recoveredCopies = await recoverMissingRetiredCopies(base).catch(() => []);
-  const effectiveForce = force || recoveredCopies.length > 0;
+  const effectiveForce = force || recoveredCopies.length > 0 || retiredOrphans.length > 0;
 
   // Fast path: when nothing changed since the last pass (watcher has not invalidated snapshot,
   // all directory mtimes match, and any active conflict files still have identical mtime/size),
@@ -547,7 +563,7 @@ export async function reconcileSyncArchive(
   const placeholders = [];
   const incomplete = [];
   const nameIssues = [];
-  let autoMerged = 0;
+  let autoMerged = retiredOrphans.length;
   let pendingIdenticalCount = 0;
   const mergedRelPaths = [];
   const seenIdenticalKeys = new Set();
@@ -642,6 +658,9 @@ export async function reconcileSyncArchive(
           if (autoMerge) {
             const readyRes = await checkIdenticalPairReady(base, {
               pairKey,
+              primaryRel: relA,
+              copyRel: relB,
+              kind: 'name-collision',
               primaryAbs: absA,
               copyAbs: absB,
               primaryStat: infoA.stat,
@@ -849,6 +868,9 @@ export async function reconcileSyncArchive(
           if (autoMerge) {
             const readyRes = await checkIdenticalPairReady(base, {
               pairKey,
+              primaryRel,
+              copyRel: relPath,
+              kind: 'file-copy',
               primaryAbs,
               copyAbs: fullPath,
               primaryStat,
@@ -1109,7 +1131,9 @@ export async function reconcileSyncArchive(
   visitedDirMtimes.set(peersDirAbs, peersDirStat ? peersDirStat.mtimeMs : -1);
 
   conflicts.sort((a, b) => a.relPath.localeCompare(b.relPath, 'en') || a.id.localeCompare(b.id, 'en'));
-  pruneIdenticalPairs(base, seenIdenticalKeys);
+  await pruneIdenticalPairs(base, seenIdenticalKeys, {
+    keepRels: new Set(incomplete.map((x) => x.relPath)),
+  }).catch(() => {});
 
   await initKnownFolders(base).catch(() => {});
   await ensureSharedNotesClosedOnce(base).catch(() => false);
