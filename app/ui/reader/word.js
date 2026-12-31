@@ -457,10 +457,12 @@ export function makeWord(o) {
     }
     o.light(word);
     if (!leaf) return;
+    const hadFocusInBody = fromRef && (leaf.bodyEl.contains(document.activeElement) || leaf.footEl.contains(document.activeElement));
     leaf.expand(expanded);
     leaf.setBody();
     leaf.setFoot();
     renderHead(null);
+    if (hadFocusInBody) leaf.bodyEl.focus({ preventScroll: true });
     if (!word) { leaf.place(); return; }
 
     const slow = setTimeout(() => { if (turn === asked && leaf) language.replaceChildren(h('span', { 'aria-hidden': 'true' }, '…')); }, 300);

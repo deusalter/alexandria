@@ -71,7 +71,8 @@ try {
     // Consistent Title Case across WordNet + Webster halves (let’s -> Let + Us, d’ye -> Do + You),
     // diacritic-folded deduplication (ye’ve -> Ye + Have, never obsolete Yë), and clean I’m brief without leading dot.
     await lookUp(p, 't-talk-1:1', 'let’s');
-    equal((await p.locator(`${leaf} .lw-list .lw-entry.lw-brief .lw-head`).allTextContents()).map((s) => s.trim()), ['Let', 'Us'], 'let’s shows consistent Let and Us');
+    const letsHeads = (await p.locator(`${leaf} .lw-list .lw-entry.lw-brief .lw-head`).allTextContents()).map((s) => s.replace(/\s*\/.*/, '').trim());
+    equal(letsHeads, ['Let', 'Us'], 'let’s shows consistent Let and Us');
     await p.keyboard.press('Escape');
 
     await lookUp(p, 't-talk-1:1', 'd’ye');

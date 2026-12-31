@@ -530,11 +530,11 @@ try {
     }
     ok(/^resentful$/i.test(reached), 'Tab reached "resentful" inside the meaning: ' + reached);
     await p.keyboard.press('Enter');
-    await p.waitForFunction(() => document.querySelector('.word-leaf .lw-head')?.textContent?.toLowerCase().includes('resentful'));
+    await p.waitForFunction(() => document.querySelector('.word-leaf .lw-head')?.textContent?.toLowerCase().includes('resentful') && document.querySelector('.word-leaf .lw-entry'));
     ok(await p.evaluate(() => !!document.activeElement?.closest('.word-leaf')), 'focus stays inside the word leaf after following by keyboard');
     ok((await p.locator(`${leaf} .lw-back`).textContent()).includes('spleen'), 'back button names spleen');
     await p.keyboard.press('Backspace');
-    await p.waitForFunction(() => document.querySelector('.word-leaf .lw-head')?.textContent?.toLowerCase().includes('spleen'));
+    await p.waitForFunction(() => document.querySelector('.word-leaf .lw-head')?.textContent?.toLowerCase().includes('spleen') && document.querySelector('.word-leaf .lw-entry'));
     ok(await p.evaluate(() => !!document.activeElement?.closest('.word-leaf')), 'focus stays inside the word leaf after Backspace');
     await p.keyboard.press('Escape');
     equal(await p.locator(leaf).count(), 0, 'Escape closes word leaf after keyboard navigation');
