@@ -376,6 +376,9 @@ try {
     });
     for (let i = 0; i < 60 && (await orderNow()).join(',') !== '1,3,2'; i++) await page.waitForTimeout(100);
     assert.deepEqual(await orderNow(), [1, 3, 2], 'chapter 2 moved to the end on trailing add slot');
+    // Wait for the second drag's status update to settle before clearing it for the no-op drop check.
+    await page.waitForFunction(() => /moved/i.test(document.querySelector('.tb-status, .sh-status')?.textContent || ''), null, { timeout: 5000 });
+    await page.waitForTimeout(150);
 
     // Clear status then drop chapter 2 (already last) onto trailing add slot -> must NOT say "Moved".
     await page.evaluate(() => {
