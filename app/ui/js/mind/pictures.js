@@ -794,7 +794,7 @@ export function picturesPlace(main, graph) {
       agents = null,
       draftKey = '',
       deferred = false; // preview work (wash canvases & draft blurring) deferred while the blank sheet is wholly out of sight
-    if (!PAINTED[graph]) graph = now;
+    if (!PAINTED[graph]) graph = PAINTED[now] ? now : Object.keys(PAINTED)[0]; // the living graph itself is not painted
     /** What the sheet lies on: a picture to be changed, or your graph in pencil. */
     const rest = (g, c) => {
       const next = !c ? pencilled : under.dataset.id === c.id ? under : picture(pictureOf(c), { class: 'sh-under', 'data-id': c.id, decoding: 'async' });
