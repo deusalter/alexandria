@@ -44,52 +44,58 @@ try {
 
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   await authenticateContext(ctx, srv);
-  const page = await ctx.newPage();
-  const cdp = await ctx.newCDPSession(page);
-  await cdp.send('Performance.enable');
-  const getScriptMs = async () => {
-    const { metrics } = await cdp.send('Performance.getMetrics');
-    return (metrics.find((m) => m.name === 'ScriptDuration')?.value || 0) * 1000;
-  };
 
   const requests = [], kept = new Set();
   let corpusBytes = 0;
   const bodyReads = [];
-  page.on('request', (req) => {
-    const url = req.url();
-    if (!url.startsWith(srv.baseUrl)) return;
-    requests.push(url.slice(srv.baseUrl.length));
-    if (req.method() === 'PUT') kept.add(url.slice(srv.baseUrl.length));
-  });
-  page.on('response', (res) => {
-    const url = res.url();
-    if (url.startsWith(srv.baseUrl) && url.slice(srv.baseUrl.length).split('?')[0] === '/api/corpus.js') {
-      bodyReads.push(
-        res
-          .body()
-          .then((buf) => {
-            corpusBytes = buf.length;
-          })
-          .catch(() => {})
-      );
+  const attachPage = async (p, { trackCorpus = false } = {}) => {
+    const cdp = await ctx.newCDPSession(p);
+    await cdp.send('Performance.enable');
+    const getScriptMs = async () => {
+      const { metrics } = await cdp.send('Performance.getMetrics');
+      return (metrics.find((m) => m.name === 'ScriptDuration')?.value || 0) * 1000;
+    };
+    p.on('request', (req) => {
+      const url = req.url();
+      if (!url.startsWith(srv.baseUrl)) return;
+      requests.push(url.slice(srv.baseUrl.length));
+      if (req.method() === 'PUT') kept.add(url.slice(srv.baseUrl.length));
+    });
+    if (trackCorpus) {
+      p.on('response', (res) => {
+        const url = res.url();
+        if (url.startsWith(srv.baseUrl) && url.slice(srv.baseUrl.length).split('?')[0] === '/api/corpus.js') {
+          bodyReads.push(
+            res
+              .body()
+              .then((buf) => {
+                corpusBytes = buf.length;
+              })
+              .catch(() => {})
+          );
+        }
+      });
     }
-  });
+    return { getScriptMs };
+  };
 
-  // Only what opening needs is counted. What the app fetches once it is quiet (ui-lazy-startup covers it) would
-  // otherwise join the count on a slow machine.
-  await page.addInitScript(() => { window.requestIdleCallback = () => 0; });
+  // Only what opening needs is counted. Keep the no-op requestIdleCallback on its own page so
+  // later checks (such as Reader neighbour prefetch) run with real idle callbacks.
+  const leanPage = await ctx.newPage();
+  const { getScriptMs: getLeanScriptMs } = await attachPage(leanPage, { trackCorpus: true });
+  await leanPage.addInitScript(() => { window.requestIdleCallback = () => 0; });
 
-  const openScriptBefore = await getScriptMs();
-  await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&fresh=1#library`, { waitUntil: 'load' });
-  await page.waitForFunction(() => document.querySelectorAll('.page.library .shelf [role=option]').length > 0, null, {
+  const openScriptBefore = await getLeanScriptMs();
+  await leanPage.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&fresh=1#library`, { waitUntil: 'load' });
+  await leanPage.waitForFunction(() => document.querySelectorAll('.page.library .shelf [role=option]').length > 0, null, {
     timeout: 15000,
   });
-  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await leanPage.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   await Promise.all(bodyReads);
-  const openScriptMs = (await getScriptMs()) - openScriptBefore;
+  const openScriptMs = (await getLeanScriptMs()) - openScriptBefore;
 
   await runner.check('lean startup loads zero chapter blocks, zero graph, bounded requests, payload, DOM, and script work', async () => {
-    const startup = await page.evaluate(() => ({
+    const startup = await leanPage.evaluate(() => ({
       works: window.ALEXANDRIA.works.length,
       blocksLoaded: window.ALEXANDRIA.texts.filter((t) => Array.isArray(t.blocks) && t.blocks.length > 0).length,
       graphOnDemand: Boolean(window.ALEXANDRIA.meta && window.ALEXANDRIA.meta.graphOnDemand),
@@ -122,18 +128,21 @@ try {
     );
   });
 
+  const firstWorkId = await leanPage.evaluate(() => window.ALEXANDRIA.works[0].id);
+  // Warm Reader scripts into the browser context cache before closing the lean-start page.
+  await leanPage.evaluate(() => import('/ui/js/loader.js').then((m) => m.fetchScreen('reader')));
+  await leanPage.close();
+
+  const page = await ctx.newPage();
+  const { getScriptMs } = await attachPage(page);
+
   await runner.check('next chapter prefetches neighbours and turns without blocking chapter fetches', async () => {
-    const work = await page.evaluate(() => window.ALEXANDRIA.works[0].id);
-    const chaptersRes = await fetch(`${srv.baseUrl}/api/works/${encodeURIComponent(work)}/texts`, { headers: srv.headers });
+    const chaptersRes = await fetch(`${srv.baseUrl}/api/works/${encodeURIComponent(firstWorkId)}/texts`, { headers: srv.headers });
     const { texts } = await chaptersRes.json();
     assert.ok(texts.length >= 4, 'need at least 4 chapters');
 
     // Open a middle chapter (chapter 2 of 8) so both neighbour prefetch (/api/texts?ids=)
     // and bounded chapter fetching (<= 4 of 8 chapters) are genuinely exercised.
-    // The Reader is here before the count begins. While it is still on its way, the archive can be read again between
-    // Find asking for this chapter (to name it) and the Reader asking, and then it is asked for twice. (This file lets
-    // nothing idle run, so the Reader would not come by itself.)
-    await page.evaluate(() => import('/ui/js/loader.js').then((m) => m.fetchScreen('reader')));
     const beforeOpen = requests.length;
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&fresh=1#reader/${encodeURIComponent(texts[1].id)}`, {
       waitUntil: 'load',
