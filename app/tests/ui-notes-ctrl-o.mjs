@@ -29,6 +29,7 @@ try {
 
   put('Novel/Characters/Clara.md', '# Clara\n\nMaster lens grinder. Beacon signal notes.\n\n| Name | Role |\n| --- | --- |\n| Clara | Grinder |\n');
   put('Novel/Characters/Soren.md', '# Soren\n\nApprentice who watches the beacon.\n');
+  put('Novel/character-audits/2026-12-29 — Harbour Tide-Table Continuity Audit.md', '# Harbour Tide-Table Continuity Audit\n\nBeacon audit entry.\n');
   put('Research/Optics.md', '# Optics\n\nBeacon refraction and prism angles.\n');
   put('Archive/Old Beacon.md', '# Old Beacon\n\nEarlier beacon sketch.\n');
 
@@ -132,6 +133,43 @@ try {
       const titles = await page.locator('.nc-hit .nc-t').allInnerTexts();
       return titles.includes('Optics') && !titles.includes('Clara');
     }, 'toggling to In Research failed');
+  });
+
+  await runner.check('Find scope bar keeps All notes uncut beside long folder names and search hits carry full titles', async () => {
+    await page.goto('about:blank');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#human-memory/f/` + encodeURIComponent('Novel/character-audits'));
+    await page.waitForSelector('.nc-find');
+    await page.locator('.nc-find').fill('beacon');
+    await page.waitForSelector('.nc-scope');
+    await page.waitForSelector('.nc-hit');
+
+    const measure = () => page.evaluate(() => {
+      const span = document.querySelector('.nc-scope span');
+      const btn = document.querySelector('.nc-scope button');
+      const sr = span.getBoundingClientRect();
+      const br = btn.getBoundingClientRect();
+      const allEl = document.querySelector('.nc-scope .nc-scope-all');
+      const inEl = document.querySelector('.nc-scope .nc-scope-in');
+      return {
+        gap: br.left - sr.right,
+        allTruncated: allEl.scrollWidth > allEl.clientWidth + 1,
+        inTitle: inEl.getAttribute('title'),
+        hitTitle: document.querySelector('.nc-hit')?.getAttribute('title') || '',
+      };
+    });
+
+    const openState = await measure();
+    must(!openState.allTruncated, 'All notes truncated in All notes view');
+    must(openState.gap >= 6, 'scope labels collided in All notes view: gap=' + openState.gap);
+    must(openState.inTitle === 'In character-audits', 'folder scope missing full title: ' + openState.inTitle);
+    must(openState.hitTitle.includes('—'), 'search hit missing full title + folder tooltip: ' + openState.hitTitle);
+
+    await page.locator('.nc-scope button').click();
+    await page.waitForFunction(() => document.querySelector('.nc-scope span')?.textContent === 'In character-audits');
+    const scopedState = await measure();
+    must(!scopedState.allTruncated, 'All notes truncated in scoped view');
+    must(scopedState.gap >= 6, 'scope labels collided in scoped view: gap=' + scopedState.gap);
+    must(scopedState.inTitle === 'In character-audits', 'scoped span missing full title: ' + scopedState.inTitle);
   });
 
   await runner.check('no page errors', async () => must(!errors.length, errors.join(' | ')));
