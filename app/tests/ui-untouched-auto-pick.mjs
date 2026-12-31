@@ -312,6 +312,52 @@ try {
     await page.waitForSelector('.page.library .shelf');
   });
 
+  await runner.check('back() and goToTrail() sync location.hash via replaceState when slot delta is non-negative / zero', async () => {
+    await freshGoto('#library');
+    await page.waitForSelector('.page.library .shelf');
+    await page.evaluate(async () => {
+      const r = await import('/ui/js/router.js');
+      r.go('#settings/agents');
+    });
+    await page.waitForSelector('.page.settings .set-agents');
+    await page.evaluate(async () => {
+      const r = await import('/ui/js/router.js');
+      r.go('#settings/about');
+    });
+    await page.waitForSelector('.page.settings .set-about');
+
+    // Force zero/non-negative slot deltas so back() and goToTrail() take their fallback branches.
+    await page.evaluate(async () => {
+      const r = await import('/ui/js/router.js');
+      const curSlot = r.trail.entries[r.trail.at].slot;
+      r.trail.entries[1].slot = curSlot;
+      r.trail.entries[0].slot = curSlot;
+      r.back();
+    });
+    await page.waitForSelector('.page.settings .set-agents');
+    const afterBack = await page.evaluate(async () => {
+      const r = await import('/ui/js/router.js');
+      return { hash: location.hash, at: r.trail.at, ax: history.state?.ax };
+    });
+    assert.deepEqual(afterBack, { hash: '#settings/agents', at: 1, ax: 1 });
+
+    await page.evaluate(async () => {
+      const r = await import('/ui/js/router.js');
+      r.goToTrail(0);
+    });
+    await page.waitForSelector('.page.library .shelf');
+    const afterJump = await page.evaluate(async () => {
+      const r = await import('/ui/js/router.js');
+      return { hash: location.hash, at: r.trail.at, ax: history.state?.ax };
+    });
+    assert.deepEqual(afterJump, { hash: '#library', at: 0, ax: 0 });
+
+    // Forward still advances cleanly after the replaceState fallback.
+    await page.locator('#forward').click();
+    await page.waitForSelector('.page.settings .set-agents');
+    assert.equal(await page.evaluate(() => location.hash), '#settings/agents');
+  });
+
   await runner.check('zero uncaught page errors', () => {
     assert.deepEqual(errors, []);
   });

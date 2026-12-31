@@ -487,9 +487,15 @@ export function back() {
   saveTrail();
   if (delta < 0) history.go(delta);
   else {
+    const slot = currentSlot();
+    const dest = trail.entries[target];
     trail.at = target;
+    dest.slot = slot;
+    curBrowserSlot = slot;
+    lastPop = null;
+    history.replaceState({ ax: target, slot }, '', dest.hash);
     saveTrail();
-    arrive(trail.entries[target].scroll || 0, 'back');
+    arrive(dest.scroll || 0, 'back');
   }
 }
 
@@ -514,11 +520,17 @@ export function goToTrail(index) {
   const dir = index < trail.at ? 'back' : 'forward';
   leaveMark();
   saveTrail();
-  if (delta) history.go(delta);
+  if ((dir === 'back' && delta < 0) || (dir === 'forward' && delta > 0)) history.go(delta);
   else {
+    const slot = currentSlot();
+    const dest = trail.entries[index];
     trail.at = index;
+    dest.slot = slot;
+    curBrowserSlot = slot;
+    lastPop = null;
+    history.replaceState({ ax: index, slot }, '', dest.hash);
     saveTrail();
-    arrive(trail.entries[index].scroll || 0, dir);
+    arrive(dest.scroll || 0, dir);
   }
 }
 
