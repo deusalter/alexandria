@@ -130,7 +130,7 @@ await check('long names stay whole or end in dots, and small buttons can be pres
   await p.waitForSelector('.desk-panel:not([hidden]) .pp-row');
   wrong.push(...await p.evaluate(() => [...document.querySelectorAll('.pp-more')].map(b => b.getBoundingClientRect()).filter(r => r.width && (r.width < 23.5 || r.height < 23.5)).map(r => `Contents: a button of ${Math.round(r.width)}×${Math.round(r.height)}`)));
   await p.keyboard.press('Escape');
-  await p.locator('.read-foot button', { hasText: /^Beside$|^Notes$|^Reference$/ }).click();
+  await p.locator('.read-foot button', { hasText: /^Beside$|^Notes$/ }).click();
   await p.waitForSelector('.desk-beside:not([hidden]) .beside-book:has-text("Soundings Under the Ice Sheet")');
   wrong.push(...await p.evaluate(() => {
     const panel = document.querySelector('.desk-beside').getBoundingClientRect();

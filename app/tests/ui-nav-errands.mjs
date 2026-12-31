@@ -49,8 +49,10 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&nav=left&theme=proof&light=night#library`, { waitUntil: 'load' });
     await page.waitForSelector('.page.library .shelf');
 
-    // Open Walden in Reader and switch to facing pages
+    // Open Walden in Reader (two presses on the shelf: first chooses & opens details flap, second reads) and switch to facing pages
     await moveAndClick(page, page.locator(`#book-w-${WALDEN}`));
+    await page.waitForFunction((id) => document.getElementById(`book-w-${id}`)?.getAttribute('aria-selected') === 'true', WALDEN);
+    await moveAndClick(page, page.locator(`#book-w-${WALDEN}`), 2);
     await page.waitForSelector('.book .blk');
     await page.keyboard.press('p');
     await page.waitForSelector('.book.turned.spread');

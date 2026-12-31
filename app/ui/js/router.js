@@ -195,6 +195,7 @@ function arrive(restore = null, dir = null) {
   r.state = trail.entries[trail.at].state || null;
   r.restored = restore != null; // you were here before, and are put back where you were
   r.dir = dir;
+  if (state.route && state.route.surface !== r.surface) state.prevRoute = state.route;
   state.route = r;
   emit('route', { restore });
 }
@@ -220,6 +221,7 @@ export function go(hash, opts = {}) {
       r.state = trail.entries[trail.at].state || null;
       r.restored = false;
       r.dir = null;
+      if (state.route && state.route.surface !== r.surface) state.prevRoute = state.route;
       state.route = r;
       emit('route', { restore: null });
       return;
