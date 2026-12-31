@@ -3,7 +3,29 @@ import { readFile } from 'node:fs/promises';
 import { atomicWriteFile, safeResolve } from '../fs-atomic.mjs';
 
 const cacheFile = dir => safeResolve(dir, '.alexandria', 'book-pages.json');
+const chunkCacheFile = dir => safeResolve(dir, '.alexandria', 'chunk-cuts.json');
 const count = n => Number.isSafeInteger(n) && n > 0 && n <= 10000000;
+const nonNeg = n => Number.isSafeInteger(n) && n >= 0 && n <= 1000000;
+const validChunk = c => Array.isArray(c) && c.length === 9 &&
+  nonNeg(c[0]) && nonNeg(c[1]) && c[1] > c[0] &&
+  typeof c[2] === 'number' && Number.isFinite(c[2]) && c[2] >= 0 && c[2] <= 100000 &&
+  (c[3] === null || (typeof c[3] === 'string' && c[3].length <= 64)) &&
+  (c[4] === 0 || c[4] === 1) &&
+  nonNeg(c[5]) && nonNeg(c[6]) && nonNeg(c[7]) && c[7] >= c[6] &&
+  count(c[8]);
+const validHeadingPage = p => Array.isArray(p) && p.length === 2 &&
+  typeof p[0] === 'string' && p[0].length > 0 && p[0].length <= 256 && count(p[1]);
+function validChunkEntry(entry) {
+  return typeof entry?.key === 'string' && entry.key.length > 0 && entry.key.length <= 512 &&
+    Array.isArray(entry.chunks) && entry.chunks.length >= 1 && entry.chunks.length <= 200 && entry.chunks.every(validChunk) &&
+    (entry.headingPages === undefined || (Array.isArray(entry.headingPages) && entry.headingPages.length <= 1000 && entry.headingPages.every(validHeadingPage)));
+}
+async function chunkCuts(dir) {
+  try {
+    const rows = JSON.parse(await readFile(chunkCacheFile(dir), 'utf8'));
+    return Array.isArray(rows) ? rows.filter(validChunkEntry).slice(0, 24) : [];
+  } catch { return []; }
+}
 const validBreak = pair => Array.isArray(pair) && pair.length === 2 &&
   Number.isSafeInteger(pair[0]) && pair[0] >= 0 && pair[0] <= 1000000 &&
   Number.isSafeInteger(pair[1]) && pair[1] >= 0 && pair[1] <= 10000000;
@@ -110,11 +132,37 @@ export const routes = [
     },
   },
   {
+    method: 'PUT',
+    path: '/api/chunk-cuts',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const entry = await readJsonBody(req);
+      if (!validChunkEntry(entry)) return sendJson(res, 400, { error: 'Invalid chunk cuts.' });
+      const clean = {
+        key: entry.key,
+        chunks: entry.chunks,
+        ...(entry.headingPages?.length ? { headingPages: entry.headingPages } : {}),
+      };
+      const save = pending.then(async () => {
+        const rows = await chunkCuts(archiveDir);
+        const next = [clean, ...rows.filter(old => old.key !== clean.key)].slice(0, 24);
+        await atomicWriteFile(chunkCacheFile(archiveDir), JSON.stringify(next));
+      });
+      pending = save.catch(() => {});
+      await save;
+      sendJson(res, 200, { ok: true });
+    },
+  },
+  {
     method: 'GET',
     path: '/api/start.js',
     async handler(_req, res, { archiveDir }) {
-      const [{ state, meta }, counts] = await Promise.all([getStateWithMeta(archiveDir), pageCounts(archiveDir)]);
-      const body = Buffer.from(script(state, meta) + 'window.ALEXANDRIA_PAGE_COUNTS = ' + JSON.stringify(counts) + ';\n', 'utf8');
+      const [{ state, meta }, counts, cuts] = await Promise.all([getStateWithMeta(archiveDir), pageCounts(archiveDir), chunkCuts(archiveDir)]);
+      const body = Buffer.from(
+        script(state, meta) +
+        'window.ALEXANDRIA_PAGE_COUNTS = ' + JSON.stringify(counts) + ';\n' +
+        'window.ALEXANDRIA_CHUNK_CUTS = ' + JSON.stringify(cuts) + ';\n',
+        'utf8',
+      );
       res.writeHead(200, {
         'Content-Type': 'application/javascript; charset=utf-8',
         'Content-Length': String(body.length),

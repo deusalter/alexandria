@@ -407,6 +407,31 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
     if (res.overflows) ok(res.canScroll, 'overflowing preview missing .can-scroll fade');
     await page.keyboard.press('Escape');
   });
+  await check('a slow plan search does not hold back passage results', async () => {
+    let releasePlan = null;
+    const planHeld = new Promise((resolve) => { releasePlan = resolve; });
+    let planSeen = false;
+    await page.route('**/api/search?*kind=plan*', async (route) => {
+      planSeen = true;
+      await planHeld;
+      await route.continue();
+    });
+    try {
+      await page.keyboard.press('Control+k');
+      await page.waitForSelector('#finder input');
+      await page.fill('#finder input', 'anchorage');
+      await page.waitForSelector('#finder .fi-hit .fi-line mark', { timeout: 5000 });
+      ok(planSeen, 'expected plan search request to be in flight');
+      const busyBeforeRelease = await page.locator('#finder .fi-list').getAttribute('aria-busy');
+      ok(busyBeforeRelease === 'true', `expected list to stay busy until plan settles, got ${busyBeforeRelease}`);
+    } finally {
+      releasePlan?.();
+      await page.unroute('**/api/search?*kind=plan*');
+    }
+    await page.waitForSelector('#finder .fi-list[aria-busy="false"]', { timeout: 5000 });
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#finder', { state: 'hidden' });
+  });
   await check('ready book passages appear at once while notes and note names are still reading in', async () => {
     const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
     await authenticateContext(ctx2, srv);

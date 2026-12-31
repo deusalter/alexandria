@@ -15,7 +15,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { withArchiveIndex } from '../archive.mjs';
 import { displayBook, displayChapter } from '../book-title.mjs';
-import { displayHeadingTitle } from '../book-headings.mjs';
+import { chapterNameAt, displayHeadingTitle } from '../book-headings.mjs';
 import { STOP_WORDS } from '../connections/text-utils.mjs';
 import { atomicWriteJson, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { inspectOwnPlansDir } from '../manuscripts/chapter-ties.mjs';
@@ -2573,36 +2573,15 @@ export async function gatherContext(
     exclusions.items.length > 0 && Boolean(matchExclusion(exclusions, ref, { workId, ...meta }, archiveMap))
   );
 
-  const headingForPos = (textId, blockIdx, blockId = null) => {
-    if (!Array.isArray(bookHeadings) || !bookHeadings.length || !textId) return null;
-    const ti = chapterIdxById.get(textId);
-    if (ti == null) return null;
-    if (blockId) {
-      const exact = bookHeadings.find((h) => h.textId === textId && h.blockId === blockId);
-      if (exact) {
-        if (isRefExcluded(exact.textId, { textId: exact.textId, kind: 'text' })) return null;
-        if (exact.blockId && isRefExcluded(exact.blockId, { textId: exact.textId, kind: 'block' })) return null;
-        return exact;
-      }
-    }
-    let best = null;
-    for (const hd of bookHeadings) {
-      const hti = chapterIdxById.get(hd.textId);
-      if (hti == null) continue;
-      const hbi = Number.isInteger(hd.blockIndex) ? hd.blockIndex : 0;
-      if (hti < ti || (hti === ti && hbi <= Math.max(0, blockIdx))) best = hd;
-      else if (hti > ti) break;
-    }
-    if (best) {
-      if (isRefExcluded(best.textId, { textId: best.textId, kind: 'text' })) return null;
-      if (best.blockId && isRefExcluded(best.blockId, { textId: best.textId, kind: 'block' })) return null;
-    }
-    return best;
-  };
+  const workWithHeadings = bookHeadings.length ? { ...work, foundHeadings: bookHeadings } : work;
+  const textOrder = chapters.map((c) => c.id);
   const chapterTitleAt = (doc, blockIdx, blockId = null) => {
-    const hd = doc ? headingForPos(doc.id, blockIdx, blockId) : null;
-    if (hd) return displayHeadingTitle(hd.title);
-    return doc ? (displayChapter(doc, work).title || doc.id) : '';
+    if (!doc) return '';
+    const fallback = displayChapter(doc, work).title || doc.id;
+    return chapterNameAt(workWithHeadings, { textId: doc.id, blockId, blockIndex: blockIdx }, fallback, {
+      textOrder,
+      isExcluded: isRefExcluded,
+    }) || fallback;
   };
 
   const metaDisplay = displayBook(work);
@@ -3155,8 +3134,11 @@ export async function gatherContext(
         seenHitRefs.add(hit.ref);
         const m = String(hit.under || hit.ref || '').match(/(\d+)$/);
         const bIdx = m ? Math.max(0, Number(m[1]) - 1) : 0;
-        const hd = headingForPos(hit.textId, bIdx, hit.under || hit.ref);
-        const chTitle = hd ? displayHeadingTitle(hd.title) : (titleById.get(hit.textId) || hit.textId);
+        const fallbackHitTitle = titleById.get(hit.textId) || hit.textId;
+        const chTitle = chapterNameAt(workWithHeadings, { textId: hit.textId, blockId: hit.under || hit.ref, blockIndex: bIdx }, fallbackHitTitle, {
+          textOrder,
+          isExcluded: isRefExcluded,
+        }) || fallbackHitTitle;
         const lowSnip = String(hit.snippet || '').toLowerCase();
         let focusBonus = extraBonus;
         if (searchTerms.focusNamesLower?.size) {

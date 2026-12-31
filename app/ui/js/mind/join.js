@@ -3,6 +3,7 @@
 import { A, agentName } from '../archive.js';
 import { called } from '../byline.js';
 import { curly, h } from '../dom.js';
+import { announce } from '../pieces.js';
 import { hrefFor } from '../router.js';
 import { apart, placeOfWords } from '../../desk/withheld.js';
 import { draftWords, HEADING, isNote, noteAsPage, readNotes } from './note-leaf.js';
@@ -18,6 +19,7 @@ export const sureWord = s => (s >= 0.85 ? 'sure' : s >= 0.68 ? 'fairly sure' : '
 
 const HEIGHT = 0.42; // where on a leaf the lifted words stand
 const FADE = 28; // how far the edge of a page that scrolls fades
+let doubtSeq = 0;
 const textOf = b => b.text || (b.lines || []).map(l => (typeof l === 'string' ? l : l.text)).join('\n');
 const isVerse = s => s.includes('\n');
 const rect = el => el.getBoundingClientRect();
@@ -360,7 +362,8 @@ export function join(d, { below = [] } = {}) {
   const set = d.agent ? curly : (x) => x;   // what an agent wrote; your own words stay as they are
   const title = d.title ? h('h1', { class: 'th-title' }, set(d.title)) : null,
     say = d.agent ? h('div', { class: 'th-say mk-agent mk-inferred', 'data-agent': d.agent }, h('p', null, set(d.thesis))) : title || [below].flat()[0];
-  const doubt = d.wrongIf ? h('p', { class: 'th-doubt', hidden: true }, set(d.wrongIf)) : null;
+  const doubtId = d.wrongIf ? 'th-doubt-' + ++doubtSeq : null;
+  const doubt = d.wrongIf ? h('p', { id: doubtId, class: 'th-doubt', tabindex: '0', hidden: true }, set(d.wrongIf)) : null;
   const sure =
     d.strength == null
       ? null
@@ -370,12 +373,14 @@ export function join(d, { below = [] } = {}) {
             class: 'th-sure',
             type: doubt ? 'button' : null,
             'aria-expanded': doubt ? 'false' : null,
+            'aria-controls': doubtId,
             title: doubt ? 'What would make it wrong' : null,
             onclick: doubt
               ? () => {
                   doubt.hidden = !doubt.hidden;
                   sure.setAttribute('aria-expanded', String(!doubt.hidden));
                   settle();
+                  if (!doubt.hidden) announce(doubt.textContent.trim());
                 }
               : null,
           },

@@ -6,6 +6,7 @@ import { dec } from '../address.js';
 import { A, api, refresh } from '../archive.js';
 import { clock, inside, none, same, when } from '../beside.js';
 import { h } from '../dom.js';
+import { chapterNameAt } from '../found-headings.js';
 import { edge } from '../edge.js';
 import { fold, holds, seek, termsOf } from '../match.js';
 import { marksApart } from '../marks.js';
@@ -94,8 +95,10 @@ export function mount(main, route, ctx) {
   const markSide = (m, other) => h('div', { class: 'tw-side', 'aria-label': m ? null : 'Nothing here' }, m ? markOf(m, other) : inside(null, ''));
   /** The marks in a book, chapter by chapter. Those that are the same stay folded, when others are not. */
   function marksOf(whole) {
+    const workId = ofBook() ? path.split('/').pop().replace(/\.jsonl$/, '') : null;
+    const work = workId ? A.get(workId) : null;
     const names = new Map(chapters.map(c => [c.id, c.title || c.label])), out = [];
-    let chapter = null, run = [];
+    let heading = null, run = [];
     const fold = () => {
       const all = run; run = [];
       if (whole || all.length < 3) { out.push(...all.map(f => f())); return; }
@@ -103,7 +106,9 @@ export function mount(main, route, ctx) {
       out.push(more);
     };
     for (const x of parts) {
-      if (x.chapter !== chapter) { fold(); chapter = x.chapter; if (names.get(chapter)) out.push(h('h2', { class: 'tw-chapter' }, names.get(chapter))); }
+      const sampleMark = x.same || x.mine || x.theirs;
+      const chapHeading = chapterNameAt(work, { textId: x.chapter, block: x.target || sampleMark?.target || sampleMark?.block }, names.get(x.chapter) || '');
+      if (chapHeading !== heading) { fold(); heading = chapHeading; if (heading) out.push(h('h2', { class: 'tw-chapter' }, heading)); }
       if (x.same) run.push(() => h('div', { class: 'tw-same tw-mark' }, markOf(x.same)));
       else { fold(); out.push(h('div', { class: 'tw-fork', role: 'group', 'aria-label': 'Where they differ' }, markSide(x.mine, x.theirs), markSide(x.theirs, x.mine))); }
     }

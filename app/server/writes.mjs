@@ -1381,6 +1381,74 @@ export async function getState(archiveDir) {
 export async function putState(archiveDir, body) {
   assertObject(body);
 
+  if (Array.isArray(body.entries)) {
+    if (body.entries.length === 0 || body.entries.length > 64) {
+      throw httpError(400, 'State entries must contain between 1 and 64 items.');
+    }
+    const items = [];
+    for (const entry of body.entries) {
+      assertObject(entry);
+      if (typeof entry.key !== 'string' || entry.key.length === 0) {
+        throw httpError(400, 'State key must be a non-empty string.');
+      }
+      if (FORBIDDEN_STATE_KEYS.has(entry.key)) {
+        throw httpError(400, 'Invalid state key.');
+      }
+      let clientSeq = null;
+      if (entry.seq !== undefined && entry.seq !== null) {
+        if (!Number.isSafeInteger(entry.seq) || entry.seq <= 0) {
+          throw httpError(400, 'State seq must be a positive integer.');
+        }
+        clientSeq = entry.seq;
+      }
+      items.push({ key: entry.key, value: entry.value, clientSeq });
+    }
+    return enqueueWrite(archiveQueueKey(archiveDir, 'state'), async () => {
+      const statePath = safeResolve(archiveDir, 'state.json');
+      const { data: existing, corrupt } = await readStateJson(statePath);
+      const { state: nextState, rev, maxSeq } = splitStateAndRev(existing);
+      let changed = false;
+      let runningMaxSeq = maxSeq;
+      const nowMs = Date.now();
+      for (const item of items) {
+        const prevEntry = rev[item.key] || null;
+        const prevSeq = prevEntry ? prevEntry.seq : 0;
+        const prevAt = prevEntry ? prevEntry.at : 0;
+        if (item.clientSeq !== null) {
+          if (item.clientSeq < prevSeq) continue;
+          const sameVal =
+            item.value === undefined
+              ? !(item.key in nextState)
+              : item.key in nextState && jsonValueEqual(nextState[item.key], item.value);
+          if (item.clientSeq === prevSeq && sameVal) continue;
+        }
+        const nextSeq = item.clientSeq !== null ? item.clientSeq : Math.max(nowMs * 1000, runningMaxSeq + 1);
+        runningMaxSeq = Math.max(runningMaxSeq, nextSeq);
+        const nextAt = Math.max(nowMs, prevAt);
+        if (item.value === undefined) {
+          delete nextState[item.key];
+          rev[item.key] = { seq: nextSeq, at: nextAt, deleted: true };
+        } else {
+          nextState[item.key] = item.value;
+          rev[item.key] = { seq: nextSeq, at: nextAt };
+        }
+        changed = true;
+      }
+      const plainState = Object.fromEntries(Object.entries(nextState));
+      if (!changed) return { state: plainState };
+      const diskState = { ...plainState, _rev: Object.fromEntries(Object.entries(rev)) };
+      let corruptBackupPath = null;
+      if (corrupt) corruptBackupPath = await copyToTrash(archiveDir, statePath);
+      try {
+        await atomicWriteJson(statePath, diskState);
+      } catch (writeErr) {
+        await safeUnlink(corruptBackupPath);
+        throw writeErr;
+      }
+      return { state: plainState };
+    });
+  }
+
   if (typeof body.key !== 'string' || body.key.length === 0) {
     throw httpError(400, 'State key must be a non-empty string.');
   }

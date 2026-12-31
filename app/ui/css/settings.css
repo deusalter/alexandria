@@ -98,27 +98,91 @@
   height: clamp(calc(280 * var(--u)), min(37vh, 100vh - 500 * var(--u)), calc(384 * var(--u)));
 }
 .look-lectern {
+  --look-pad-t: min(3.4vh, var(--s-5));
+  --look-pad-x: calc(30 * var(--u));
+  --look-pad-b: calc(12 * var(--u));
+  --line: calc(var(--sample-size, 20) * var(--u) * var(--sample-leading, 1.6));
   position: relative; overflow: hidden; box-sizing: border-box;
   background-color: var(--leaf); color: var(--ink);
   border-bottom: calc(5 * var(--u)) solid var(--accent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 45%, transparent);
 }
 .look-lectern > .look-try {
-  position: absolute; top: min(4.2vh, var(--s-5)); right: calc(26 * var(--u)); z-index: 2;
+  position: absolute; top: var(--look-pad-t); right: calc(20 * var(--u)); z-index: 3;
+  padding: calc(2 * var(--u)) calc(6 * var(--u));
+  background: color-mix(in srgb, var(--leaf) 86%, transparent);
 }
 .look-in {
-  position: absolute; inset: 0; padding: min(4.2vh, var(--s-5)) calc(32 * var(--u));
-  -webkit-mask: linear-gradient(#000 calc(100% - 48 * var(--u)), transparent calc(100% - 4 * var(--u)));
-  mask: linear-gradient(#000 calc(100% - 48 * var(--u)), transparent calc(100% - 4 * var(--u)));
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column;
+  padding: 0 var(--look-pad-x) var(--look-pad-b);
+  box-sizing: border-box;
 }
 .look-in.turning { animation: look-turn 220ms cubic-bezier(.25, .8, .25, 1); }
-.look-in b { display: block; padding-right: calc(122 * var(--u)); font: var(--title-style, normal) var(--title-weight, 400) clamp(var(--t-5), 2.5vw, calc(46 * var(--u)))/1.1 var(--f-display); }
-.look-in i { display: block; color: var(--accent-ink); margin: var(--s-1) 0 var(--s-3); width: min(calc(132 * var(--u)), 42%); height: calc(18 * var(--u)); }
+.look-head {
+  position: relative; flex: none; isolation: isolate; z-index: 1;
+  padding-top: var(--look-pad-t);
+  padding-bottom: calc(10 * var(--u));
+}
+.look-head > .opens {
+  position: absolute; inset: 0; pointer-events: none; z-index: 0;
+}
+.look-head > .opens > * { pointer-events: none; }
+.look-in b {
+  position: relative; z-index: 1; display: block;
+  padding-right: calc(122 * var(--u));
+  font: var(--title-style, normal) var(--title-weight, 400) clamp(var(--t-5), 2.35vw, calc(42 * var(--u)))/1.08 var(--f-display);
+}
+.look-in i {
+  position: relative; z-index: 1; display: block; color: var(--accent-ink);
+  margin: calc(4 * var(--u)) 0 0;
+  width: min(calc(132 * var(--u)), 42%); height: calc(14 * var(--u));
+}
 .look-in i svg { width: 100%; height: 100%; overflow: visible; }
-.look-words { display: block; font: 400 calc(var(--sample-size) * var(--u))/var(--sample-leading) var(--sample-face,) var(--f-text); }
+.look-body {
+  position: relative; z-index: 1; flex: 1 1 auto; min-height: 0; overflow: hidden;
+}
+.look-words {
+  display: block; overflow: hidden;
+  font: 400 calc(var(--sample-size) * var(--u))/var(--sample-leading) var(--sample-face,) var(--f-text);
+}
 .look-words > span { display: block; text-align: start; text-wrap: pretty; }
-.look-words > span:empty { height: .5lh; } /* between two stanzas */
+.look-words:not(.verse) > span + span { margin-top: .5em; }
+.look-words > span:empty { height: .45lh; } /* between two stanzas */
 .look-words.verse > span { padding-inline-start: 1.5em; text-indent: -1.5em; } /* a verse that turns over is still one */
+.look-words mark.hl { color: inherit; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.look-foot {
+  position: relative; z-index: 1; flex: none;
+  display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-3);
+  margin-top: calc(8 * var(--u)); padding-top: calc(6 * var(--u));
+  border-top: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);
+  font: 400 max(12px, var(--label-size, calc(12 * var(--u))))/1.2 var(--f-label);
+  letter-spacing: var(--label-track, .04em);
+  color: var(--ink-soft);
+}
+.look-foot[hidden] { display: none; }
+.look-foot-book { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: italic; }
+.look-foot-pg { flex: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
+html[data-theme=proof] .look-foot { font-size: var(--pf-t1, 13px); }
+html[data-theme=mordant] .look-head > .opens {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 134 * var(--u)), transparent calc(100% - 104 * var(--u)));
+  mask-image: linear-gradient(to right, #000 calc(100% - 134 * var(--u)), transparent calc(100% - 104 * var(--u)));
+}
+html[data-theme=tacet] .look-head { padding-top: calc(36 * var(--u)); }
+html[data-theme=glossa] .look-head { padding-top: calc(30 * var(--u)); }
+html[data-theme=engine] .look-head { padding-top: calc(46 * var(--u)); }
+html[data-theme=engine] .look-lectern > .look-try { top: calc(46 * var(--u)); }
+html[data-theme=zwischenraum] .look-head {
+  background: #0c0c0b; color: #efe8d8;
+  margin: 0 calc(-1 * var(--look-pad-x)) calc(10 * var(--u));
+  padding: var(--look-pad-t) var(--look-pad-x) calc(12 * var(--u));
+}
+html[data-theme=zwischenraum] .look-head i { color: #d8c6a6; }
+html[data-theme=zwischenraum] .look-lectern > .look-try {
+  color: rgba(239, 232, 216, .84);
+  background: color-mix(in srgb, #0c0c0b 84%, transparent);
+}
+html[data-theme=zwischenraum] .look-lectern > .look-try:is(:hover, :focus-visible) { color: #efe8d8; }
 
 .look-case { display: grid; grid-template-rows: 1fr; height: 100%; min-width: 0; }
 .look-case[data-tiers="2"] { grid-template-rows: 1fr 1fr; gap: calc(14 * var(--u)); }
@@ -221,9 +285,9 @@
 
 @media (max-width: 90em) {
   .looks { grid-template-columns: minmax(0, 42%) minmax(0, 58%); gap: calc(18 * var(--u)); height: calc(290 * var(--u)); }
-  .look-in { padding: var(--s-4) var(--s-4); }
-  .look-lectern > .look-try { top: var(--s-4); right: var(--s-4); }
-  .look-in b { padding-right: calc(108 * var(--u)); font-size: clamp(var(--t-5), 2.3vw, calc(38 * var(--u))); }
+  .look-lectern { --look-pad-t: var(--s-4); --look-pad-x: var(--s-4); --look-pad-b: calc(10 * var(--u)); }
+  .look-lectern > .look-try { top: var(--look-pad-t); right: var(--look-pad-x); }
+  .look-in b { padding-right: calc(108 * var(--u)); font-size: clamp(var(--t-5), 2.2vw, calc(34 * var(--u))); }
   .look-case[data-tiers="2"] { gap: calc(10 * var(--u)); }
   .look-case[data-tiers="2"] .look-name { top: calc(6 * var(--u)); font-size: calc(11.5 * var(--u)); }
   .set-graph-block { margin-top: var(--s-3); }
