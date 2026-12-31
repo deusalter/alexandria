@@ -128,7 +128,7 @@ function load(gid) {
   if (!rec) {
     const kept = Object.keys(G.frames).sort((a, b) => G.frames[a].at - G.frames[b].at);
     while (kept.length >= KEEP) { const id = kept.shift(); forget(id); hand.graphLeft(id); }
-    const f = h('iframe', { class: 'graph-frame', 'data-shadow': '1', 'aria-label': g.name, tabindex: '-1', 'aria-hidden': 'true' });
+    const f = h('iframe', { class: 'graph-frame', 'aria-label': g.name, tabindex: '-1', 'aria-hidden': 'true' });
     rec = G.frames[gid] = { frame: f, url: g.url(), ready: false, dead: false, at: Date.now(), index: [] };
     host.append(f);
     f.addEventListener('load', () => wire(f, rec));
