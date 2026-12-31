@@ -447,22 +447,16 @@ try {
     await waitStep('backTo-reader', (h) => location.hash === h, readerHash);
     assert.equal((await snap(page)).hash, readerHash, 'backTo after collapse must land on Reader');
 
-    // 4. Multi-step browser jump landing directly on the superseded slot of the collapsed note lands cleanly on that note (not one step earlier).
-    await page.evaluate(async () => {
+    // 4. Multi-step browser jump across the collapsed duplicate from Graph (history.go(-2)) skips the superseded slot and lands 2 places back (Notes front, not 1 short on Note).
+    await page.evaluate(async (idx) => {
       const r = window.__axRouter ||= await import('/ui/js/router.js');
-      r.goToTrail(r.trail.entries.length - 1);
-    });
-    await waitStep('forward-to-studio-2', () => location.hash.startsWith('#studio/'));
-    const jumpDelta = await page.evaluate(async (idx) => {
-      const r = window.__axRouter ||= await import('/ui/js/router.js');
-      const curSlot = history.state.slot;
-      const noteActiveSlot = r.trail.entries[idx].slot;
-      return (noteActiveSlot - 1) - curSlot; // lands directly on the superseded slot of the collapsed note entry
+      r.goToTrail(idx + 1); // Graph (1 step ahead of collapsed note)
     }, noteIdx);
-    await page.evaluate((d) => history.go(d), jumpDelta);
-    await waitStep('superseded-slot-jump', (h) => location.hash === h, noteHash);
+    await waitStep('forward-to-graph', () => location.hash === '#graph');
+    await page.evaluate(() => history.go(-2));
+    await waitStep('cross-collapse-jump', () => location.hash === '#human-memory');
     await page.waitForTimeout(200);
-    assert.equal((await snap(page)).hash, noteHash, 'multi-step browser jump onto superseded slot must stay on the note and not bounce past it');
+    assert.equal((await snap(page)).hash, '#human-memory', 'history.go(-2) across a collapsed duplicate must land two trail places back');
   });
 
   await runner.check('no page errors', async () => assert.equal(errors.length, 0, errors.join(' | ')));

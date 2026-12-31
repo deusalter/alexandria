@@ -92,11 +92,12 @@ const currentSlot = () => (typeof history.state?.slot === 'number' ? history.sta
 const browserTop = () => (typeof trail.top === 'number' ? trail.top : slotOf(trail.entries.length - 1));
 let besideOpen = false, releasingBeside = false, pendingAfterRelease = null;
 function bounceTo(targetSlot, fromSlot) {
-  if (bouncingTo === targetSlot) return;
+  const delta = targetSlot - fromSlot;
+  if (!delta || bouncingTo === targetSlot) return;
   bouncingTo = targetSlot;
   clearTimeout(bounceTimer);
   bounceTimer = setTimeout(() => { bouncingTo = null; bounceTimer = 0; }, 120);
-  history.go(targetSlot - fromSlot);
+  history.go(delta);
 }
 const saveTrail = () => { try { sessionStorage.setItem('alexandria.trail', JSON.stringify(trail)); } catch (e) {} };
 function sameView(a, b) {
@@ -303,10 +304,15 @@ export const redraw = ({ keepScroll = true, waits = false } = {}) => emit('route
 export function replace(hash, { state: finer = null } = {}) {
   if (unloading) return;
   if (!hash.startsWith('#')) hash = '#' + hash;
-  const slot = currentSlot();
+  const onBeside = Boolean(history.state?.besideNote);
+  const slot = onBeside ? slotOf(trail.at) : currentSlot();
   lastPop = null;
   trail.entries[trail.at] = { hash, scroll: standing(), state: finer, slot };
-  if (!collapseDuplicateTop()) history.replaceState({ ...history.state, ax: trail.at, slot }, '', hash);
+  if (onBeside) {
+    history.replaceState({ ...history.state, ax: trail.at }, '', hash);
+  } else if (!collapseDuplicateTop()) {
+    history.replaceState({ ...history.state, ax: trail.at, slot }, '', hash);
+  }
   saveTrail();
   state.route = Object.assign(parse(hash), { state: finer });
   emit('address');
@@ -391,9 +397,15 @@ export function back() {
   if (history.state?.besideNote) { leaveMark(); saveTrail(); history.back(); return; }
   const target = prevDistinct();
   if (target < 0) { toast('Nothing to go back to: this is where you started.'); return; }
+  const delta = slotOf(target) - currentSlot();
   leaveMark();
   saveTrail();
-  history.go(slotOf(target) - currentSlot());
+  if (delta < 0) history.go(delta);
+  else {
+    trail.at = target;
+    saveTrail();
+    arrive(trail.entries[target].scroll || 0, 'back');
+  }
 }
 
 export function forward() {
@@ -401,20 +413,28 @@ export function forward() {
   if (releasingBeside) { pendingAfterRelease = () => forward(); return; }
   const target = nextDistinct();
   if (target < 0) { toast('Nothing to go forward to.'); return; }
-  if (history.state?.besideNote || slotOf(target) > browserTop()) { stepAhead(target); return; }
+  const delta = slotOf(target) - currentSlot();
+  if (history.state?.besideNote || slotOf(target) > browserTop() || delta <= 0) { stepAhead(target); return; }
   leaveMark();
   saveTrail();
-  history.go(slotOf(target) - currentSlot());
+  history.go(delta);
 }
 
 /** Jumps directly to an entry in the history trail by index. */
 export function goToTrail(index) {
   if (!Number.isInteger(index) || index < 0 || index >= trail.entries.length || index === trail.at) return;
   if (releasingBeside) { pendingAfterRelease = () => goToTrail(index); return; }
-  if (index > trail.at && (history.state?.besideNote || slotOf(index) > browserTop())) { stepAhead(index); return; }
+  const delta = slotOf(index) - currentSlot();
+  if (index > trail.at && (history.state?.besideNote || slotOf(index) > browserTop() || delta <= 0)) { stepAhead(index); return; }
+  const dir = index < trail.at ? 'back' : 'forward';
   leaveMark();
   saveTrail();
-  history.go(slotOf(index) - currentSlot());
+  if (delta) history.go(delta);
+  else {
+    trail.at = index;
+    saveTrail();
+    arrive(trail.entries[index].scroll || 0, dir);
+  }
 }
 
 // Mouse side buttons on Windows can arrive as both Electron `app-command` and DOM `mouseup` button 3/4.
@@ -526,6 +546,10 @@ function onBrowserMove(e) {
     }
     const dir = st.ax < trail.at ? 'back' : 'forward';
     if (stSlot != null && stSlot !== activeSlot) {
+      if (dir === 'back' && stSlot < activeSlot) {
+        const nextIdx = prevDistinct(st.ax);
+        if (nextIdx >= 0) { bounceTo(slotOf(nextIdx), stSlot); return; }
+      }
       bounceTo(activeSlot, stSlot);
       return;
     }
