@@ -84,6 +84,26 @@ if (typeof document !== 'undefined') document.addEventListener('keydown', e => {
     different on every computer. */
 export const arrow = way => h('i', { class: 'arrow' + (way ? ' ' + way : ''), 'aria-hidden': 'true' });
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+/** Three dots for a row or folder menu button. Drawn in SVG so no face falls back to a system font for U+22EF. */
+export function dots() {
+  const s = document.createElementNS(SVG_NS, 'svg');
+  s.setAttribute('class', 'more-dots');
+  s.setAttribute('viewBox', '0 0 16 16');
+  s.setAttribute('width', '14');
+  s.setAttribute('height', '14');
+  s.setAttribute('aria-hidden', 'true');
+  for (const cx of [3, 8, 13]) {
+    const c = document.createElementNS(SVG_NS, 'circle');
+    c.setAttribute('cx', String(cx));
+    c.setAttribute('cy', '8');
+    c.setAttribute('r', '1.35');
+    c.setAttribute('fill', 'currentColor');
+    s.append(c);
+  }
+  return s;
+}
+
 /** Opens a menu at a button; the same button closes it again.
     items: { label, act, on }, or null for a line between. on (true or false) makes it one of a few to choose from.
     within: the element whose inks it takes; the page's own if there is none. label: its spoken name.

@@ -1,5 +1,5 @@
 import { pageRange } from './page-range.js';
-import { displayHeadingTitle, estimatePageAt, headingAt, headingWithPage, headingsOf } from './found-headings.js';
+import { chapterNameAt, displayHeadingTitle, estimatePageAt, headingAt, headingWithPage, headingsOf } from './found-headings.js';
 /* Places and addresses: one history, one way to go somewhere.
    An address is #place/what?at=where. Every move is a real browser history entry carrying its number
    ({ ax: n }), so the app's Back is the browser's Back. */
@@ -65,7 +65,7 @@ export function stepName(entry) {
       if (hd) {
         const savedPage = typeof entry === 'object' ? entry?.state?.page : null;
         const pg = savedPage ? Number(savedPage).toLocaleString('en-US') : estimatePageAt(w, hd);
-        const label = headingWithPage(hd.title, pg);
+        const label = headingWithPage(displayHeadingTitle(hd.title), pg);
         return book ? book + ' · ' + label : label;
       }
     }
@@ -87,7 +87,7 @@ const slotOf = i => {
   const e = trail.entries[i];
   return typeof e?.slot === 'number' ? e.slot : i;
 };
-let curBrowserSlot = 0, bouncingTo = null, bounceTimer = 0, unloading = false, lastPop = null;
+let curBrowserSlot = 0, bouncingTo = null, bounceTimer = 0, unloading = false, gone = false, lastPop = null;
 const AUTO_PICK_SURFACES = new Set(['human-memory', 'studio', 'reader', 'settings']);
 const PICKED_MS = 10_000;
 let pickedTimer = 0, scrollGuardUntil = 0;
@@ -141,9 +141,10 @@ function shouldReplacePicked(destHash) {
     touchPicked();
     return false;
   }
-  const fromSurface = parse(cur.hash).surface;
-  const toSurface = parse(destHash).surface;
-  return Boolean(fromSurface && fromSurface === toSurface);
+  const from = parse(cur.hash).surface, to = parse(destHash);
+  // What you open, do and close stands on the page it was opened from: Escape leads back there.
+  if (/^(movein|templates|trash)(\/|$)/.test(to.arg || '')) return false;
+  return Boolean(from && from === to.surface);
 }
 const currentSlot = () => (typeof history.state?.slot === 'number' ? history.state.slot : curBrowserSlot);
 const browserTop = () => (typeof trail.top === 'number' ? trail.top : slotOf(trail.entries.length - 1));
@@ -382,8 +383,7 @@ export const redraw = ({ keepScroll = true, waits = false } = {}) => emit('route
 
 /** Changes the address you are on without drawing anything: for a place that moves by itself, such as
     a Reader running on into the next chapter. finer is given back as route.state when you return. */
-export function replace(hash, { state: finer = null, picked } = {}) {
-  if (unloading) return;
+export function replace(hash, { state: finer = null, picked } = {}) { // also while the window closes: it says where you read on to
   if (!hash.startsWith('#')) hash = '#' + hash;
   const onBeside = Boolean(history.state?.besideNote);
   const slot = onBeside ? slotOf(trail.at) : currentSlot();
@@ -764,9 +764,10 @@ export function startRouter({ fresh = false, first = null } = {}) {
       return e.key === 'Enter' || e.key === ' ' || e.key === 'PageDown' || e.key === 'PageUp' || e.key === 'Home' || e.key === 'End' || /^Arrow/.test(e.key);
     };
     const onTouchEvent = (e) => { if (trail.entries[trail.at]?.picked && inPageContent(e.target)) touchPicked(); };
-    addEventListener('beforeunload', () => { unloading = true; });
-    addEventListener('pagehide', () => { unloading = true; });
-    addEventListener('pageshow', () => { unloading = false; });
+    // You may stay after all, or it was only a file to be saved: then the app goes on.
+    addEventListener('beforeunload', () => { unloading = true; setTimeout(() => { if (!gone) unloading = false; }, 400); });
+    addEventListener('pagehide', () => { gone = unloading = true; });
+    addEventListener('pageshow', () => { gone = unloading = false; });
     addEventListener('click', followBeside);
     document.addEventListener('pointerdown', onTouchEvent, { capture: true, passive: true });
     document.addEventListener('wheel', onTouchEvent, { capture: true, passive: true });
@@ -922,13 +923,10 @@ export function openLabel(w) {
   const place = store.get('place.' + w.id, null);
   if (text || place) {
     const hds = headingsOf(w);
-    if (hds.length) {
-      const hd = headingAt(w, place || (text ? { textId: text.id } : null));
-      const name = hd && !hd.opening ? displayHeadingTitle(hd.title) : '';
-      return 'Continue' + (name && name.length <= 24 ? ', ' + name.replace(/^Chapter/, 'chapter') : '');
-    }
-    if (text) return 'Continue' + (!pageRange(text.title || text.label) && text.label && text.label.length <= 24 && chapterCount(w) > 1 ? ', ' + text.label.replace(/^Chapter/, 'chapter') : '');
-    return 'Continue';
+    const name = hds.length
+      ? chapterNameAt(w, place || (text ? { textId: text.id } : null), text, { skipOpening: true, hideRange: true })
+      : (text && !pageRange(text.title || text.label) && chapterCount(w) > 1 ? text.label : '');
+    return 'Continue' + (name && name.length <= 24 ? ', ' + name.replace(/^Chapter/, 'chapter') : '');
   }
   return chapterCount(w) ? 'Read' : 'Open';
 }

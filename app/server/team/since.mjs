@@ -21,14 +21,22 @@ import { keyOf } from './reading.mjs';
 
 // A question and its answer brought to the project by “Work on this”
 // remain subject to the original conversation's permissions.
-export async function answerOpen(archiveDir, source) {
-  if (!source) return true;
+export async function answerCheck(archiveDir, source) {
+  if (!source) return { allowed: true, leftOut: null, blockedReason: null };
   const { getConversation, previewConversationOutbound } = await import('../agents/threads.mjs');
   const thread = await getConversation(archiveDir, source.threadId);
   const answer = thread?.turns?.find(t => t.id === source.replyToTurnId && t.by !== 'you' && t.status === 'done');
-  if (!answer) return false;
+  if (!answer) return { allowed: false, leftOut: null, blockedReason: null };
   const preview = await previewConversationOutbound(archiveDir, { threadId: thread.id, replyToTurnId: answer.id, agent: answer.by, includeQuestion: true });
-  return preview.allowed;
+  return {
+    allowed: Boolean(preview.allowed),
+    leftOut: preview.leftOut || null,
+    blockedReason: preview.blockedReason || null,
+  };
+}
+
+export async function answerOpen(archiveDir, source) {
+  return (await answerCheck(archiveDir, source)).allowed;
 }
 
 export const forAgents = (text) => closed(struck(text));       // notes to yourself stay with you
