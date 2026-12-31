@@ -822,7 +822,7 @@ const canOpen = about => !!(about.P && about.blockId && about.quote);
 function draw(o, notice, shut = null) {
   const { about } = o; // asked beside a new note: once it has a file, that is what the question is about
   if (!about.P && !about.ref && !about.refs && about.of?.ref) { Object.assign(about, { ref: about.of.ref, title: about.of.title }); o.hash = whereOf(about); }
-  o.view.draw({ place: about.place, agentList: knownAgentList() || [], canWork: !!o.id && (o.toWork || (about.place === 'reader' && lastProject())) && !shut, hasEarlier: !o.turns.length && Boolean(latestSavedAnswer()), canKeep: !!o.id && !shut, keptNote: !!o.keptNote, keepingNote: !!o.keepingNote, canRemove: !!o.id && !o.run, turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
+  o.view.draw({ place: about.place, agentList: knownAgentList() || [], canWork: !!o.id && (o.toWork || (about.place === 'reader' && lastProject())) && !shut, hasEarlier: !o.turns.length && Boolean(latestSavedAnswer()), canKeep: !!o.id && !shut, keptNote: !!o.keptNote, keepingNote: !!o.keepingNote, canRemove: !o.run && !shut && (Boolean(o.id) || o.turns.some(t => t.status === 'failed' || t.status === 'stopped')), turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
   wear(o);
   // Asked on, two answers that faced each other make room for the next one.
   if (o.out && o.out.two !== twoOf(o)) openOut(o, canOpen(o.about) || twoOf(o)); else if (o.out) o.out.draw();
@@ -992,8 +992,15 @@ async function keepAskAsNote(o) {
 }
 
 async function removeAsk(o) {
+  if (o.run || o.removed) return;
   const id = o.id;
-  if (!id || o.run || o.removed) return;
+  if (!id) {
+    o.removed = true;
+    o.turns = [];
+    if (open === o) closeAsk({ soft: true });
+    else leave(o);
+    return;
+  }
   try {
     await api('DELETE', '/api/conversations/' + encodeURIComponent(id));
   } catch (e) {
@@ -1124,6 +1131,17 @@ export async function openQuickAsk() {
         about.P.lay?.();
       }
       refresh().catch(() => {});
+    },
+    onRemove(removedId) {
+      if (about.P && about.P.col.isConnected) {
+        for (const old of [...about.P.items.left].filter(i => i.summons === removedId)) {
+          const idx = about.P.items.left.indexOf(old);
+          if (idx >= 0) about.P.items.left.splice(idx, 1);
+          old.el?.remove();
+        }
+        if (mark) mark = unmark(mark);
+        about.P.lay?.();
+      }
     },
     onClose({ kept }) {
       if (quickHeld === holder) { quickAbout = quickHeld = null; document.removeEventListener('scroll', goesOn, true); }

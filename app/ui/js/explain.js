@@ -719,7 +719,7 @@ export function openExplain(opts = {}) {
         },
       }, last.kept ? 'Kept' : 'Keep as note');
       rows.push(h('div', { class: 'ex-acts' }, moreBtn, keep, session.id ? h('button', { type: 'button', class: 'ex-remove', onclick: () => removeExplain() }, 'Remove') : null, session.followInput));
-    } else if (session.id && !busy) {
+    } else if (!busy && (session.id || session.turns.some((t) => t.status === 'failed' || t.status === 'stopped'))) {
       rows.push(h('div', { class: 'ex-acts' }, h('button', { type: 'button', class: 'ex-remove', onclick: () => removeExplain() }, 'Remove')));
     }
 
@@ -986,8 +986,13 @@ export function openExplain(opts = {}) {
   }
 
   async function removeExplain() {
+    if (running() || session.removed) return;
     const id = session.id;
-    if (!id || running() || session.removed) return;
+    if (!id) {
+      session.removed = true;
+      close({ reason: 'remove' });
+      return;
+    }
     try {
       await api('DELETE', `/api/conversations/${encodeURIComponent(id)}`);
     } catch (err) {
