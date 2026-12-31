@@ -144,8 +144,9 @@ function leave(main) {
   state.place = null;
   state.about = null;
   clearPlaceKeys();
+  // Drawings give their memory back, but for those that are kept: they come back as they are.
   for (const x of [...main.childNodes]) if (!x.matches?.('.dl-dock')) {
-    if (!x.matches?.('.reader-place') && x.querySelectorAll) for (const c of x.querySelectorAll('canvas')) if (!c.closest('.m-washes')) { c.width = 0; c.height = 0; }
+    if (!x.matches?.('.reader-place') && x.querySelectorAll) for (const c of x.querySelectorAll('canvas')) if (!c.closest('.m-washes, [data-kept]')) { c.width = 0; c.height = 0; }
     x.remove();
   }
 }
