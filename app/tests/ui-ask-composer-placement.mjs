@@ -391,19 +391,19 @@ try {
       }
 
       if (c.mode === 'facing') {
+        // Turn right and back left while Ask is open (wheel/keyboard on page): must move forward then return to exact starting paragraph.
         await page.keyboard.press('Alt+a');
         await page.waitForSelector('.dl-line:focus');
-        await page.keyboard.press('Escape');
-        await page.waitForSelector('.dlg', { state: 'detached' });
-        // Turn right and back left while Ask is open (using page turner/keys): must return to exact starting paragraph.
-        await page.keyboard.press('Alt+a');
-        await page.waitForSelector('.dl-line:focus');
-        await page.click('.turner.next');
-        await page.waitForTimeout(80);
-        await page.click('.turner.prev');
+        await page.evaluate(() => document.querySelector('.book .column')?.focus());
+        await page.keyboard.press('ArrowRight');
+        await page.waitForSelector('.dl-leaf', { state: 'detached' });
+        const afterRight = await firstVisibleBlock();
+        assert.notEqual(afterRight?.block, start.block, `${c.label}: turning right moved to the next page (${JSON.stringify({ start, afterRight })})`);
+        await page.keyboard.press('ArrowLeft');
         await page.waitForTimeout(80);
         const afterTurn = await firstVisibleBlock();
         assert.equal(afterTurn?.block, start.block, `${c.label}: turning right then left while Ask was open must return to the exact paragraph (${JSON.stringify({ start, afterTurn })})`);
+        assert.equal(afterTurn?.foot, start.foot, `${c.label}: turning right then left must return to the exact page number (${JSON.stringify({ start, afterTurn })})`);
       }
     }
   });
