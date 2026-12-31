@@ -128,7 +128,7 @@ function load(gid) {
   if (!rec) {
     const kept = Object.keys(G.frames).sort((a, b) => G.frames[a].at - G.frames[b].at);
     while (kept.length >= KEEP) { const id = kept.shift(); forget(id); hand.graphLeft(id); }
-    const f = h('iframe', { class: 'graph-frame', 'aria-label': g.name, tabindex: '-1', 'aria-hidden': 'true' });
+    const f = h('iframe', { class: 'graph-frame', 'data-shadow': '1', 'aria-label': g.name, tabindex: '-1', 'aria-hidden': 'true' });
     rec = G.frames[gid] = { frame: f, url: g.url(), ready: false, dead: false, at: Date.now(), index: [] };
     host.append(f);
     f.addEventListener('load', () => wire(f, rec));
@@ -281,6 +281,7 @@ window.addEventListener('message', ev => {
     else card.close();
     state.about = m.node ? { ref: m.node.id, title: m.node.title } : null; // Ask is about it
     if (m.node) days?.chose(m.node.id);
+    else if (old && !askOpen() && !G.api()?.away?.()) scheduleChange(null);
   } else if (m.type === 'graph.link') {
     const { source, target } = m.link;
     card.link(m.link);
@@ -629,7 +630,7 @@ function swapFrame(gid) {
   const g = GRAPHS[gid];
   const snapView = G.api()?.view?.() ?? null;
   const snapAway = Boolean(G.api()?.away?.());
-  const f = h('iframe', { class: 'graph-frame', 'aria-label': g.name, tabindex: '-1', 'aria-hidden': 'true' });
+  const f = h('iframe', { class: 'graph-frame', 'data-shadow': '1', 'aria-label': g.name, tabindex: '-1', 'aria-hidden': 'true' });
   const calm = reducedMotion();
   Object.assign(f.style, {
     opacity: '0',
@@ -679,6 +680,7 @@ async function finishShadow(sh) {
     return;
   }
   shadows.delete(gid);
+  delete sh.frame.dataset.shadow;
   G.frames[gid] = sh;
   G.frame = sh.frame;
   G.ready = true;
@@ -726,8 +728,8 @@ function flushChange() {
     setTimeout(() => { if (updateInFlight && Date.now() - lastUpdateAt >= 8000) finishLiveUpdate(); }, 8500);
     return;
   }
-  // Older drawings (or a still-loading frame): defer while card/Ask is open, else soft double-buffered swap.
-  if (state.about || askOpen()) {
+  // Older drawings (or a still-loading frame): defer while card/Ask is open or you have zoomed/panned away, else soft double-buffered swap.
+  if (state.about || askOpen() || G.api()?.away?.()) {
     old = true;
     return;
   }

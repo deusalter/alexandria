@@ -50,10 +50,11 @@ export async function stays(drawings) {
         await page.waitForSelector(`#graph-host[data-state=ready][data-graph=${graph}]`, { state: 'attached' });
         await frame().waitForFunction(() => window.graph?.resting?.());
       };
-      const mark = () => page.evaluate(() => (document.querySelector('.graph-frame').dataset.was = 'yes'));
-      const same = () => page.evaluate(() => !!document.querySelector('.graph-frame[data-was]'));
+      const mark = () => page.evaluate(() => (document.querySelector('.graph-frame:not([data-shadow])').dataset.was = 'yes'));
+      const same = () => page.evaluate(() => !!document.querySelector('.graph-frame[data-was]') && !document.querySelector('.graph-frame[data-shadow]'));
       const anew = async title => {
-        await page.waitForSelector('.graph-frame:not([data-was])', { state: 'attached' });
+        await page.waitForSelector('.graph-frame[data-was]', { state: 'detached' });
+        await page.waitForSelector('.graph-frame:not([data-was]):not([data-shadow])', { state: 'attached' });
         await ready();
         must(await frame().evaluate(t => window.ALEXANDRIA.makeGraph({ nodes: 5000, seed: 1 }).nodes.some(n => n.label === t), title), `${title} is not in it`);
       };
@@ -88,6 +89,7 @@ export async function stays(drawings) {
           const view = () => frame().evaluate(() => JSON.stringify(window.graph.view())),
             was = await view(),
             title = await comes(page);
+          await page.waitForTimeout(450);
           must(await same(), 'the drawing began again');
           must((await view()) === was, 'you are elsewhere in it');
           await control({ op: 'whole' });
@@ -100,6 +102,7 @@ export async function stays(drawings) {
         await frame().waitForFunction(() => window.graph.resting());
         await mark();
         const title = await comes(page);
+        await page.waitForTimeout(450);
         must(await same(), 'the drawing began again');
         await page.keyboard.press('Escape');
         await anew(title);
