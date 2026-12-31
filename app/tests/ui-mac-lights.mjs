@@ -199,11 +199,14 @@ try {
         // 1. Library (folded + peeking)
         await ensureFolded(page);
         await checkHere('library-folded');
-        const cueTop = await page.evaluate(() => document.querySelector('#rail-edge svg')?.getBoundingClientRect().top || 0);
-        assert.ok(cueTop >= LIGHTS.bottom, `${w}x${h}: #rail-edge unfold cue must sit below lights (top ${cueTop} >= ${LIGHTS.bottom})`);
+        const cornerBox = await page.evaluate(() => {
+          const r = document.getElementById('rail-corner')?.getBoundingClientRect();
+          return r ? { left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width) } : null;
+        });
+        assert.ok(cornerBox && cornerBox.width > 0 && cornerBox.left >= LIGHTS.right + LIGHTS.pad, `${w}x${h}: #rail-corner must stand to the right of traffic lights (left ${cornerBox?.left} >= ${LIGHTS.right + LIGHTS.pad})`);
         await page.waitForTimeout(350);
         await page.mouse.move(Math.round(w / 2), Math.round(h / 2));
-        await page.mouse.move(2, Math.round(h / 2));
+        await page.mouse.move(8, Math.round(h / 2));
         await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 5000 }).catch((e) => { throw new Error(`library peek did not open: ${e.message}`); });
         await page.waitForTimeout(160);
         await checkHere('library-peeking');
@@ -320,15 +323,15 @@ try {
         await checkHere('reader-scrolled');
         await page.locator('.read-foot button', { hasText: 'Search' }).click();
         await page.waitForSelector('.page-panel:not([hidden]) .pp-top', { timeout: 6000 });
-        const cueWhilePanel = await page.evaluate(() => getComputedStyle(document.querySelector('#rail-edge svg')).display);
-        assert.equal(cueWhilePanel, 'none', `${w}x${h}: #rail-edge unfold cue must hide while left panel is open`);
+        const cueWhilePanel = await page.evaluate(() => getComputedStyle(document.getElementById('rail-corner')).display);
+        assert.equal(cueWhilePanel, 'none', `${w}x${h}: #rail-corner must hide while left panel is open`);
         await checkHere('reader-scrolled-panel');
         await page.keyboard.press('Escape');
         await page.waitForFunction(() => !document.querySelector('.page-panel:not([hidden])'), null, { timeout: 5000 });
 
         await page.waitForTimeout(350);
         await page.mouse.move(Math.round(w / 2), Math.round(h / 2));
-        await page.mouse.move(2, Math.round(h / 2));
+        await page.mouse.move(8, Math.round(h / 2));
         await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 5000 }).catch((e) => { throw new Error(`reader peek did not open: ${e.message}`); });
         await page.waitForTimeout(160);
         await checkHere('reader-scrolled-peeking');
@@ -359,6 +362,104 @@ try {
     });
   }
 
+  // Verify Mac corner no-drag rules and Mac-only edge-cue dead zones (resize edge, traffic lights,
+  // full-screen menu bar, Dock corner), while Windows/browser stay untouched.
+  await runner.check('Mac corner signs are no-drag and clear of #win-drag; edge-cue dead zones apply on Mac only', async () => {
+    const restCheck = async (page, x, y, shouldOpen, label) => {
+      await page.mouse.move(640, 400);
+      await page.waitForTimeout(40);
+      await page.mouse.move(x, y);
+      if (shouldOpen) {
+        await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 2500 })
+          .catch(() => { throw new Error(`${label}: expected edge cue at (${x}, ${y}) to open peek`); });
+        await page.mouse.click(640, 400);
+        await page.waitForFunction(() => document.documentElement.dataset.railPeek !== 'true', null, { timeout: 2500 });
+        await page.waitForTimeout(300);
+      } else {
+        await page.waitForTimeout(340);
+        const peek = await page.evaluate(() => document.documentElement.dataset.railPeek === 'true');
+        assert.equal(peek, false, `${label}: dead zone at (${x}, ${y}) must not open peek`);
+      }
+    };
+
+    // 1. Windowed Mac (1280x800 and 1920x1080): corner signs no-drag & clear of #win-drag, plus dead zones.
+    for (const [w, h] of [[1280, 800], [1920, 1080]]) {
+      const { ctx, page } = await openPage(w, h, { mac: true });
+      try {
+        await ensureFolded(page);
+        const dragAudit = await page.evaluate(() => {
+          const regionOf = (el) => el ? getComputedStyle(el).getPropertyValue('-webkit-app-region').trim() : null;
+          const corner = document.getElementById('rail-corner');
+          const fold = document.getElementById('rail-fold');
+          const ways = document.getElementById('ways');
+          const back = document.getElementById('back');
+          const fwd = document.getElementById('forward');
+          const drag = document.getElementById('win-drag');
+          const cr = corner?.getBoundingClientRect();
+          const dr = drag?.getBoundingClientRect();
+          return {
+            corner: regionOf(corner),
+            fold: regionOf(fold),
+            foldSvg: regionOf(fold?.querySelector('svg')),
+            ways: regionOf(ways),
+            back: regionOf(back),
+            fwd: regionOf(fwd),
+            drag: regionOf(drag),
+            cornerRight: cr ? Math.round(cr.right) : 0,
+            dragLeft: dr ? Math.round(dr.left) : 0,
+          };
+        });
+        for (const k of ['corner', 'fold', 'foldSvg', 'ways', 'back', 'fwd']) {
+          assert.equal(dragAudit[k], 'no-drag', `${w}x${h}: ${k} must be -webkit-app-region: no-drag (got ${dragAudit[k]})`);
+        }
+        assert.equal(dragAudit.drag, 'drag', `${w}x${h}: #win-drag must remain draggable`);
+        assert.ok(dragAudit.dragLeft >= dragAudit.cornerRight, `${w}x${h}: #win-drag (${dragAudit.dragLeft}) must clear #rail-corner right (${dragAudit.cornerRight})`);
+
+        if (w === 1280) {
+          // Dead zones on windowed Mac: left resize border (x <= 4), traffic lights (y < 52), bottom-left Dock/resize corner (y > h - 24).
+          await restCheck(page, 2, 400, false, 'Mac windowed left resize edge');
+          await restCheck(page, 8, 30, false, 'Mac windowed traffic lights band');
+          await restCheck(page, 8, h - 10, false, 'Mac windowed bottom-left Dock/resize corner');
+          // Active strip just inside resize edge (x = 8) and hovering #rail-fold directly both still open.
+          await restCheck(page, 8, 400, true, 'Mac windowed active edge strip');
+          const foldPt = await page.evaluate(() => {
+            const r = document.getElementById('rail-fold').getBoundingClientRect();
+            return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+          });
+          await restCheck(page, foldPt.x, foldPt.y, true, 'Mac windowed unfold sign');
+        }
+      } finally {
+        await ctx.close();
+      }
+    }
+
+    // 2. Full-screen Mac (1280x800): menu bar (y < 28) & Dock corner (y > h - 24) are dead; left edge x=2 works (no window resize border).
+    {
+      const { ctx, page } = await openPage(1280, 800, { mac: true, fullscreen: true });
+      try {
+        await ensureFolded(page);
+        await restCheck(page, 2, 12, false, 'Mac fullscreen menu bar band');
+        await restCheck(page, 2, 790, false, 'Mac fullscreen bottom-left Dock corner');
+        await restCheck(page, 2, 400, true, 'Mac fullscreen active left edge');
+      } finally {
+        await ctx.close();
+      }
+    }
+
+    // 3. Windows / browser (mac: false, 1280x800): edge cue unchanged everywhere along x=2.
+    {
+      const { ctx, page } = await openPage(1280, 800, { mac: false });
+      try {
+        await ensureFolded(page);
+        await restCheck(page, 2, 400, true, 'non-Mac left edge middle');
+        await restCheck(page, 2, 20, true, 'non-Mac top-left edge');
+        await restCheck(page, 2, 790, true, 'non-Mac bottom-left edge');
+      } finally {
+        await ctx.close();
+      }
+    }
+  });
+
   // Prove ZERO movement (0px delta) in full screen, on Windows/non-Mac, and on Mac with left bar open.
   await runner.check('Full screen, Windows/non-Mac, and open left bar move nothing at all (0px delta)', async () => {
     const sampleRoutes = [
@@ -380,7 +481,7 @@ try {
         else {
           const isFolded = await page.evaluate(() => document.documentElement.dataset.railFolded === 'true');
           if (isFolded && name !== 'reader') {
-            await page.locator('#rail-edge svg').click().catch(() => {});
+            await page.locator('#rail-fold').click().catch(() => {});
             await page.waitForTimeout(150);
           }
         }
@@ -420,7 +521,7 @@ try {
     try {
       for (const p of [winWide.page, macWide.page]) {
         if (await p.evaluate(() => document.documentElement.dataset.railFolded === 'true')) {
-          await p.locator('#rail-edge svg').click();
+          await p.locator('#rail-fold').click();
           await p.waitForFunction(() => !document.documentElement.dataset.railFolded, null, { timeout: 5000 });
         }
       }

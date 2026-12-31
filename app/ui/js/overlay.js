@@ -124,13 +124,14 @@ function clearGhosts() {
 /** Animates a visual-only, non-interactive clone out when an overlay must flip to display:none or detach immediately.
     Zero duration and no DOM work under reduced motion. */
 export function leaveGhost(el) {
-  if (!el || !el.isConnected || el.hidden || prefersReducedMotion()) return;
+  const noop = { finish() {} };
+  if (!el || !el.isConnected || el.hidden || prefersReducedMotion()) return noop;
   const r = el.getBoundingClientRect();
-  if (r.width <= 0 || r.height <= 0) return;
+  if (r.width <= 0 || r.height <= 0) return noop;
   const rootCs = getComputedStyle(document.documentElement);
   const m1 = parseMs(rootCs.getPropertyValue('--m-1')) || 120;
   const outMs = el.dataset.ovPace === 'quick' ? Math.round(m1 * 0.65) : m1;
-  if (outMs <= 0) return;
+  if (outMs <= 0) return noop;
   const cs = getComputedStyle(el);
   const ease = cs.getPropertyValue('--ease').trim() || rootCs.getPropertyValue('--ease').trim() || 'cubic-bezier(.2, .7, .2, 1)';
   const ghost = document.createElement('div');
@@ -184,6 +185,7 @@ export function leaveGhost(el) {
   activeGhosts.add(done);
   if (anim) anim.onfinish = anim.oncancel = done;
   timer = setTimeout(done, outMs + 60);
+  return { finish: done };
 }
 
 const isPageHost = (el) => !el || el === document.body || el === document.documentElement || el.id === 'main' || el.classList?.contains('page-run');
@@ -284,7 +286,7 @@ if (typeof addEventListener === 'function') addEventListener('pointerdown', (e) 
     armSwallow();
   }
   const reason = onControl ? 'outside-control' : 'outside-page';
-  for (const it of hit) it.close({ reason, restoreFocus: onControl ? false : undefined });
+  for (const it of hit) it.close({ reason, restoreFocus: onControl ? false : undefined, event: e });
 }, true);
 
 /** Closes the topmost open overlay (or topmost in a given group). Returns true if one closed. */
@@ -357,7 +359,7 @@ export function registerOverlay({
       if (idx >= 0) stack.splice(idx, 1);
       stack.push(entry);
     },
-    close({ reason = 'program', restoreFocus: wantFocus, immediate = false } = {}) {
+    close({ reason = 'program', restoreFocus: wantFocus, immediate = false, event = null } = {}) {
       const idx = stack.indexOf(entry);
       if (idx < 0) return false;
       stack.splice(idx, 1);
@@ -367,7 +369,7 @@ export function registerOverlay({
         : Boolean(entry.defaultRestore && (reason === 'escape' || reason === 'close-button' || reason === 'toggle' || (reason === 'outside-page' && hadFocus)));
       const cameFrom = entry.cameFrom;
       entry.cameFrom = null;
-      entry.onClose?.({ reason, restoreFocus: shouldFocus, cameFrom, immediate });
+      entry.onClose?.({ reason, restoreFocus: shouldFocus, cameFrom, immediate, event });
       if (shouldFocus && entry.handleFocus) {
         const now = document.activeElement;
         if (!now || now === document.body || el?.contains?.(now)) {

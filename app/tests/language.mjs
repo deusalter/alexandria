@@ -39,6 +39,15 @@ const ALLOWED = [
   /^const CONTRACTIONS_S = new Set\(`let's it's he's she's /, // English 's contractions for dictionary POS context
   /^\s*will would shall should can could may might must do does did have has had they them their our your her him his you she /, // English function words for dictionary sense scoring
   /^\s*\} else if \(pw === 'demean' && pPos === 'verb' && \/\^\(\?:myself\|yourself\|himself\|herself\|/, // reflexive frame for historical "demean oneself" sense
+  /^\s*"hen henceforth her herd herds here hereafter hero heroes heroic herself /, // common English word list
+  /^\s*"share shared sharing sharp she shed sheep sheet shell shells /, // common English word list
+  /^const SMALL_WORDS = new Set\(`a an the and or but nor yet so for /, // common English stopwords
+  /^const BARE_COPULA = new Set\('i he she it they we you am is are was were /, // English copula and pronoun words
+  /^const SPEECH_FOLLOW_RE = \/\^\(\?:he\|she\|they\|it\|someone\|somebody\)/, // English dialogue attribution filter for book headings
+  /^\s*if \(anchorText && \(promptNames\.size === 0 && .*\(\?:this\|that\|it\|he\|him\|/, // words a question points at the open paragraph with
+  /^\s*mat\.push\(`Paragraph the person is on \("this" \/ /, // the same words, named to the agent
+  /^const RECALL_RE = \/\\b\(\?:what did \(\?:we\|you\|i\)/, // questions about an earlier answer, in route-model.mjs
+  /^const LITERARY_QUESTION_RE = \/\^.*make \(\?:her\|him\|them\|/, // English literary/editorial prompt matcher in route-model.mjs
 ];
 
 let failed = 0;

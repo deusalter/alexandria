@@ -34,8 +34,8 @@ try {
       await page.waitForSelector('.shelf[aria-activedescendant]');
       await ear.said();
       await page.locator('.shelf').focus();
-      once(await ear.said(), /^Your books, listbox › .+, option, chosen, .*[1-6] of 6$/, `${theme}, on the shelf`);
-      for (const key of ['ArrowRight', 'ArrowRight', 'ArrowLeft']) once(await ear.press(key), /^[^›]+, option, chosen, .*[1-6] of 6$/, `${theme}, ${key}`);
+      once(await ear.said(), /^Your books, listbox › .+, option, (?:chosen, )?.*[1-6] of 6$/, `${theme}, on the shelf`);
+      for (const key of ['ArrowRight', 'ArrowRight', 'ArrowLeft']) once(await ear.press(key), /^[^›]+, option, (?:chosen, )?.*[1-6] of 6$/, `${theme}, ${key}`);
     }
     ok(!ear.kept.length, 'The screen reader keeps ' + ear.kept.join(' '));
     await page.close();
@@ -45,12 +45,16 @@ try {
     const { page, ear } = await open(300);
     await page.locator('.shelf').focus();
     await ear.said({ some: true });
-    once(await ear.press('Home', { quiet: 400, some: true }), /, option, chosen, (.*, )?1 of 300$/, 'Home');
     const end = await ear.press('End', { quiet: 400, some: true }), where = end.length ? '' : await page.evaluate(() => ` (keys at ${document.activeElement.tagName} ${document.activeElement.className}, shelf points at ${document.querySelector('.shelf').getAttribute('aria-activedescendant')})`);   // silence alone does not say why
-    once(end, /, option, chosen, .*300 of 300$/, 'End' + where);
+    once(end, /, option, (?:chosen, )?.*300 of 300$/, 'End' + where);
+    once(await ear.press('Home', { quiet: 400, some: true }), /, option, (?:chosen, )?(.*, )?1 of 300$/, 'Home');
+    once(await ear.press('End', { quiet: 400, some: true }), /, option, (?:chosen, )?.*300 of 300$/, 'End again');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.lib-flap:not([hidden]) .lib-title');
+    await ear.said({ quiet: 300 });
     const last = await page.locator('.lib-title').textContent();
-    await page.keyboard.press('Tab');
-    once(await ear.said({ some: true }), /^About .+, link$/, 'About the chosen book');
+    await page.locator('.lib-flap .lib-about').focus();
+    once(await ear.said({ some: true }), /^(?:.+, complementary › )?About .+, link$/, 'About the chosen book');
     once(await ear.press('ArrowRight', { some: true }), /^About .+, link$/, 'Another book, from About');
     const there = await ear.press('ArrowLeft', { some: true });
     ok(there.length === 1 && there[0] === 'About ' + last + ', link', 'Another book, from About: ' + JSON.stringify(there));
@@ -126,7 +130,13 @@ try {
     await page.waitForSelector('.page.settings');
     await ear.said();
     await page.keyboard.press('Tab');
-    once(await ear.said(), await nav.isRailOpen(page) ? /^Theme, radiogroup › Mordant, radio, chosen$/ : /^Settings, navigation › Look, link, current$/, 'Settings');
+    if (await nav.isRailOpen(page)) {
+      once(await ear.said(), /^Try Mordant on your page, button$/, 'Settings');
+      await page.keyboard.press('Tab');
+      once(await ear.said(), /^Theme, radiogroup › Mordant, radio, chosen$/, 'Settings theme');
+    } else {
+      once(await ear.said(), /^Settings, navigation › Look, link, current$/, 'Settings');
+    }
     await page.close();
   });
 

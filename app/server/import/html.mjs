@@ -25,6 +25,35 @@ import {
   collectNoteCalls,
 } from './html-extract.mjs';
 
+const SITE_TITLE_SUFFIX_RE = /\s*(?:\||—|–|-)\s*(?:Project Gutenberg(?: eBook)?|Standard Ebooks|Wikisource|Internet Archive|Archive\.org)\s*$/i;
+const PG_EBOOK_TITLE_RE = /^The Project Gutenberg eBook of\s+(.+?)(?:,\s*by\s+(.+))?$/i;
+const PG_SEPARATOR_BANNER_RE = /^\*{2,}\s*(?:START|END)\s+OF\s+(?:THIS|THE)\s+PROJECT\s+GUTENBERG\b.*\*{2,}$/i;
+const BYLINE_AUTHOR_RE = /^[\p{L}][\p{L}\s.'’-]{1,58}$/u;
+
+function cleanHtmlTitleAndAuthor(rawTitle, rawAuthor) {
+  let title = collapseProseWhitespace(rawTitle || '');
+  let author = collapseProseWhitespace(rawAuthor || '');
+  const pgMatch = PG_EBOOK_TITLE_RE.exec(title);
+  if (pgMatch) {
+    title = pgMatch[1].replace(/[\s,.;:]+$/, '').trim();
+    if (!author && pgMatch[2]) author = pgMatch[2].replace(/[\s.]+$/, '').trim();
+  }
+  const stripped = title.replace(SITE_TITLE_SUFFIX_RE, '').trim();
+  if (stripped.length >= 2) title = stripped;
+  return { title, author };
+}
+
+function extractBylineAuthor(headingText, cleanTitle) {
+  const s = collapseProseWhitespace(headingText || '');
+  const m = /^(.+?)[.,:;]\s+by\s+(.+?)\.?\s*$/i.exec(s);
+  if (!m) return '';
+  const headPart = m[1].replace(/[\s.,:;]+$/, '').trim();
+  const cand = m[2].replace(/[\s.]+$/, '').trim();
+  if (!BYLINE_AUTHOR_RE.test(cand) || cand.split(/\s+/).length > 6) return '';
+  if (cleanTitle && headPart.toLowerCase() !== cleanTitle.toLowerCase()) return '';
+  return cand;
+}
+
 // ---------- HTML <head> Metadata Extraction ----------
 
 function extractHeadMetadata(html) {
@@ -290,16 +319,29 @@ export async function importHtmlBuffer(archiveDir, buffer, filename = 'document.
     noteCalls: collectNoteCalls(html, filename || 'document.html'),
   });
 
+  const cleanedMeta = cleanHtmlTitleAndAuthor(headMeta.title || docData.docTitle, headMeta.author);
+  const cleanTitle = cleanedMeta.title;
+  let cleanAuthor = cleanedMeta.author;
+
   // Filter out chapter-marker / fn-inline pseudo-items while tracking inline footnotes
   const contentItems = docData.items.filter((it) => it.kind !== 'chapter-marker' && it.kind !== 'fn-inline');
   if (contentItems.length === 0) {
     throw httpError(400, 'No readable text could be extracted from this HTML file.');
   }
 
+  // If <meta name="author"> is absent, check a lone opening "<Title>. By <Author>" heading.
+  if (!cleanAuthor) {
+    const firstH = contentItems.find((it) => it.kind === 'h' && it.level <= 2);
+    if (firstH) {
+      const fromHeading = extractBylineAuthor(firstH.text, cleanTitle);
+      if (fromHeading) cleanAuthor = fromHeading;
+    }
+  }
+
   const fileStem = collapseProseWhitespace(path.basename(filename || 'document.html', path.extname(filename || '.html')));
   const { detectedDocTitle, sections } = splitBlocksIntoChapters(contentItems, {
-    fallbackTitle: headMeta.title || docData.docTitle || fileStem || 'Untitled',
-    explicitTitle: headMeta.title || docData.docTitle || '',
+    fallbackTitle: cleanTitle || fileStem || 'Untitled',
+    explicitTitle: cleanTitle || '',
   });
 
   if (sections.length === 0) {
@@ -331,8 +373,12 @@ export async function importHtmlBuffer(archiveDir, buffer, filename = 'document.
     (sec.extraFootnotes ||= []).push({ key: fn, fnData: fn });
   }
 
-  // Keep any collected PG boilerplate in a backmatter section at the end
-  if (docData.boilerplateTexts && docData.boilerplateTexts.length > 0) {
+  // Keep any substantive collected PG boilerplate in a backmatter section at the end,
+  // omitting raw "*** START/END OF THE PROJECT GUTENBERG EBOOK ***" separator-only banners.
+  const substantiveBoilerplate = (docData.boilerplateTexts || []).filter(
+    (t) => t && !PG_SEPARATOR_BANNER_RE.test(t.trim())
+  );
+  if (substantiveBoilerplate.length > 0) {
     sections.push({
       title: 'Edition & Licence',
       label: '',
@@ -342,11 +388,11 @@ export async function importHtmlBuffer(archiveDir, buffer, filename = 'document.
       tocParentGroup: null,
       docDir: '',
       docLang: headMeta.lang || '',
-      bodyItems: docData.boilerplateTexts.map((t) => ({ kind: 'p', text: t, em: [], strong: [], sc: [] })),
+      bodyItems: substantiveBoilerplate.map((t) => ({ kind: 'p', text: t, em: [], strong: [], sc: [] })),
     });
   }
 
-  const finalTitle = headMeta.title || docData.docTitle || detectedDocTitle || fileStem || 'Untitled';
+  const finalTitle = cleanTitle || detectedDocTitle || fileStem || 'Untitled';
   const parsedYear = parseYearValue(headMeta.rawDate);
   const sourceExt = path.extname(filename || '.html').toLowerCase() || '.html';
   const normalizedExt = /^\.(?:html|htm|xhtml)$/.test(sourceExt) ? sourceExt : '.html';
@@ -354,7 +400,7 @@ export async function importHtmlBuffer(archiveDir, buffer, filename = 'document.
 
   return finalizeDocumentWork(archiveDir, {
     title: finalTitle,
-    author: headMeta.author || 'Unknown',
+    author: cleanAuthor || 'Unknown',
     year: parsedYear.year,
     yearLabel: parsedYear.yearLabel,
     rawLang: docData.docLang || headMeta.lang || '',
