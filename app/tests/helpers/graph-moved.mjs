@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { addStarter } from '../../server/starters.mjs';
-import { authenticateContext, createRunner, launchBrowser, startRealServer } from '../ui-harness.mjs';
+import { authenticateContext, createRunner, launchBrowser, seedStarterArchive, startRealServer } from '../ui-harness.mjs';
 
 const runner = createRunner();
 const must = (ok, what) => {
@@ -128,7 +128,7 @@ export async function parted(srv) {
 }
 
 /** A shelf that scripts/seed.mjs fills: the ten classics, or as many made-up books as it is told. */
-export const seed = (...more) => dir => execFileSync(process.execPath, ['scripts/seed.mjs', ...more, '--archive', dir], { stdio: 'ignore' });
+export const seed = (...more) => dir => (more.length ? execFileSync(process.execPath, ['scripts/seed.mjs', ...more, '--archive', dir], { stdio: 'ignore' }) : seedStarterArchive(dir));
 export const starters = (...names) => async dir => {
   for (const name of names) await addStarter(dir, name);
 };
