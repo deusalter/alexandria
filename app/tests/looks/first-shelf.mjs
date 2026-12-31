@@ -10,9 +10,8 @@ export async function prepare(dir) {
 }
 export default async ({ page, shot }) => {
   await page.waitForSelector('#book-w-moby-dick');
-  if (!await page.locator('#book-w-moby-dick[aria-selected=true]').count()) await page.keyboard.press('ArrowRight');
-  await page.waitForSelector('.lib-passage[href^="#reader/"]');
-  await page.waitForSelector('.lib-thread svg');
+  if (!await page.locator('#book-w-moby-dick[aria-selected=true]').count()) await page.locator('#book-w-moby-dick').click();
+  await page.waitForSelector('.lib-flap-excerpt[href^="#reader/"]');
   await shot('book');
   await page.evaluate(async () => {
     const { store } = await import('/ui/js/store.js');
@@ -21,9 +20,9 @@ export default async ({ page, shot }) => {
     store.set('place.' + t.workId, { textId: t.id, block: b.id, at: b.text.indexOf('Some years ago') + 1, book: .01 });
     (await import('/ui/js/router.js')).redraw();
   });
-  await page.waitForSelector('.lib-passage[href^="#reader/"]');
-  await page.waitForSelector('.lib-thread svg');
+  await page.waitForSelector('.lib-flap-excerpt[href^="#reader/"]');
+  await page.waitForSelector('.lib-flap .lib-thread svg');
   await shot('resume');
-  await page.keyboard.press('ArrowRight');
-  await page.waitForSelector('.lib-passage[href^="#studio/"]');
+  await page.locator('#book-ms-the-salt-assize').click();
+  await page.waitForSelector('.lib-flap-excerpt[href^="#studio/"]');
 };

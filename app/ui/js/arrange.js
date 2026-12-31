@@ -97,8 +97,58 @@ function lastOpenContext(place) {
   return Object.keys(out).length ? out : null;
 }
 
+function atlasState(request = '') {
+  const atlas = fromGraph(api => api.atlas);
+  if (!atlas || !Array.isArray(atlas.lands) || !Array.isArray(atlas.nodes)) return null;
+  const rawLands = atlas.lands
+    .map((l, idx) => ({
+      id: l.id,
+      name: l.name || '',
+      notes: Number(l.all) || 0,
+      parent: l.parent >= 0 && atlas.lands[l.parent] ? atlas.lands[l.parent].id : null,
+      idx,
+    }))
+    .filter(l => l.name && l.notes > 0)
+    .sort((a, b) => b.notes - a.notes || a.name.localeCompare(b.name));
+  const lands = rawLands.slice(0, 150).map(({ id, name, notes, parent }) => ({ id, name, notes, parent }));
+  const motifs = lands.slice(0, 30).map(l => l.name);
+
+  // Include only notes whose name occurs in the question, plus the note open or chosen now — never 5,000 names.
+  const q = String(request || '').toLowerCase();
+  const wantedRefs = new Set();
+  if (state.about?.ref) wantedRefs.add(state.about.ref);
+  const lastNote = store.get('last.notes', null) || store.get('last.human-memory', null);
+  if (typeof lastNote === 'string' && lastNote) {
+    wantedRefs.add(lastNote.startsWith('note:') ? lastNote : `note:${lastNote}`);
+  }
+  const notes = [];
+  const seenIds = new Set();
+  const pushNote = n => {
+    if (!n || !n.id || seenIds.has(n.id)) return;
+    seenIds.add(n.id);
+    notes.push({ id: n.id, title: String(n.label || n.id), land: n.land || '' });
+  };
+  for (const n of atlas.nodes) {
+    if (wantedRefs.has(n.id) || (n.ref && wantedRefs.has(n.ref))) pushNote(n);
+  }
+  if (q.trim().length >= 2) {
+    let matched = 0;
+    for (const n of atlas.nodes) {
+      if (matched >= 40) break;
+      if (!n || !n.id || seenIds.has(n.id)) continue;
+      const title = String(n.label || '').trim().toLowerCase();
+      if (title.length < 3) continue;
+      if (q.includes(title)) {
+        pushNote(n);
+        matched++;
+      }
+    }
+  }
+  return { lands, motifs, notes };
+}
+
 /** What is on screen and what could be changed: { place, graph, state }. */
-export function arrangeState(place) {
+export function arrangeState(place, request = '') {
   const graph = place === 'graph' ? graphHost.gid || currentGraph() : null;
   const L = hand.layout, now = {
     theme: state.theme,
@@ -121,7 +171,15 @@ export function arrangeState(place) {
   const kept = known().slice(0, 40).map(({ id, title, graph: of }) => ({ id, title, graph: of, ...(dressed()?.id === id ? { on: true } : {}) }));
   if (kept.length) now.pictures = kept;
   if (graph) {
-    Object.assign(now, { graphName: GRAPHS[graph].name, arrangeable: !!GRAPHS[graph].embed, graphReady: graphHost.ready, motifs: graphMotifs() });
+    const atlasInfo = graph === 'atlas' ? atlasState(request) : null;
+    Object.assign(now, {
+      graphName: GRAPHS[graph].name,
+      arrangeable: !!GRAPHS[graph].embed,
+      graphReady: graphHost.ready,
+      motifs: atlasInfo ? atlasInfo.motifs : graphMotifs(),
+      ...(atlasInfo ? { lands: atlasInfo.lands } : {}),
+      ...(atlasInfo && atlasInfo.notes.length ? { notes: atlasInfo.notes } : {}),
+    });
     const said = graphDescription();
     if (said) now.graphDescription = said;
   }
@@ -300,7 +358,7 @@ export function startArrange({ agent, request, place, blockId = null, lost = nul
   closeArrange();
   store.set('lastAgent', agent);
   if (place === 'morning') { composeAnew(agent, request, lost); return; }
-  const now = arrangeState(place);
+  const now = arrangeState(place, request);
   const S = active = { agent, request, place, graph: now.graph, blockId, ctrl: new AbortController(), at: null, from: cameFrom() };
   const card = arrangeCard(S, 'arranging'), wait = waiting('arranging…');
   card.foot.append(wait.el, cardButton('Cancel', closeArrange, 'ans-cancel'));

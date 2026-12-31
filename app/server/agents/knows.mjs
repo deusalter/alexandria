@@ -32,6 +32,7 @@ import { studioNotes } from '../notes/store.mjs';
 import { askedFor, findPassages } from '../search.mjs';
 import { anchorPlaces, bookWords, notePlace } from '../passage-blocks.mjs';
 import { inFolders, novelOf } from '../team/novel.mjs';
+import { safeRejectedForChapter } from '../team/rejected.mjs';
 import { AGENT_DISPLAY_NAME } from './cli.mjs';
 import { draftAsBook, draftNear } from './draft-near.mjs';
 import { given } from '../../ui/desk/withheld.js';
@@ -686,6 +687,7 @@ async function loadPartB(archiveDir, {
   filterPriorTurns,
   searchTerms,
   promptText = '',
+  anchorText = '',
   budget,
   quick = false,
 }) {
@@ -702,6 +704,12 @@ async function loadPartB(archiveDir, {
   const excludeLower = excludeThreadId ? String(excludeThreadId).toLowerCase() : null;
   const promptTerms = new Set(extractRareTerms(promptText, { ignoreMeta: true }));
   const promptNames = new Set(extractProperNames(promptText).map((n) => n.toLowerCase()));
+  if (anchorText && (promptNames.size === 0 && (promptTerms.size === 0 || /\b(?:this|that|it|he|him|his|she|her|hers|they|them|their|there|here)\b/i.test(promptText)))) {
+    for (const n of extractProperNames(anchorText)) promptNames.add(n.toLowerCase());
+    if (promptTerms.size === 0) {
+      for (const t of extractRareTerms(anchorText, { ignoreMeta: true }).slice(0, 6)) promptTerms.add(t);
+    }
+  }
 
   const candidates = [];
   for (const row of summonRows) {
@@ -1291,6 +1299,7 @@ async function loadEarlierThreadsForRef(archiveDir, {
   filterPriorTurns,
   searchTerms,
   promptText = '',
+  anchorText = '',
   budget,
   quick = false,
 }) {
@@ -1300,6 +1309,12 @@ async function loadEarlierThreadsForRef(archiveDir, {
   const excludeLower = excludeThreadId ? String(excludeThreadId).toLowerCase() : null;
   const promptTerms = new Set(extractRareTerms(promptText, { ignoreMeta: true }));
   const promptNames = new Set(extractProperNames(promptText).map((n) => n.toLowerCase()));
+  if (anchorText && (promptNames.size === 0 && (promptTerms.size === 0 || /\b(?:this|that|it|he|him|his|she|her|hers|they|them|their|there|here)\b/i.test(promptText)))) {
+    for (const n of extractProperNames(anchorText)) promptNames.add(n.toLowerCase());
+    if (promptTerms.size === 0) {
+      for (const t of extractRareTerms(anchorText, { ignoreMeta: true }).slice(0, 6)) promptTerms.add(t);
+    }
+  }
   const candidates = [];
 
   for (const row of summonRows) {
@@ -1621,6 +1636,23 @@ async function loadStudioNamedNotes(archiveDir, { texts, exclusions, archiveMap,
   return { notes, chars };
 }
 
+async function loadStudioRejectedChanges(archiveDir, { msId, chapNum, chapterId, leftOutSet, budget }) {
+  if (!chapNum || !chapterId || budget <= 120) return { items: [], chars: 0 };
+  const list = await safeRejectedForChapter(archiveDir, msId, chapNum, {
+    max: 4,
+    includeAsked: true,
+    leftOutSet,
+  }).catch(() => []);
+  const items = [];
+  let chars = 0;
+  for (const it of list) {
+    if (chars + it.text.length > budget && items.length > 0) break;
+    chars += it.text.length;
+    items.push(it);
+  }
+  return { items, chars };
+}
+
 // ---------- Main unified context gatherer ----------
 
 /**
@@ -1704,6 +1736,7 @@ export async function gatherContext(
           filterPriorTurns,
           searchTerms,
           promptText: prompt,
+          anchorText: noteQuote || clipped.slice(0, 600),
           budget: bBudget,
           quick: isQuick,
         });
@@ -1943,12 +1976,14 @@ export async function gatherContext(
       filterPriorTurns,
       searchTerms,
       promptText: prompt,
+      anchorText: msQuote || msBlocks.find((b) => b.ref === anchor?.ref)?.text || msBlocks[0]?.text || '',
       budget: bBudget,
       quick: isQuick,
     });
     const bChars = partB.chars;
 
     let namedNotes = [];
+    let rejectedChanges = [];
     let fChars = 0;
     if (!isQuick) {
       const fRoom = Math.max(0, maxTotalChars - aChars - bChars);
@@ -1972,6 +2007,18 @@ export async function gatherContext(
         namedNotes = resNotes.notes;
         fChars += resNotes.chars;
       }
+      const rejRoom = Math.max(0, fRoom - fChars);
+      if (chapNum != null && chapterId && !leftOutSet.has(chapterId) && rejRoom > 160) {
+        const resRej = await loadStudioRejectedChanges(resolvedArchiveDir, {
+          msId,
+          chapNum,
+          chapterId,
+          leftOutSet,
+          budget: Math.min(900, rejRoom),
+        });
+        rejectedChanges = resRej.items;
+        fChars += resRej.chars;
+      }
     }
 
     const contextItems = [
@@ -1980,6 +2027,7 @@ export async function gatherContext(
       ...partB.otherQuestions,
       ...(chapterPlan ? [chapterPlan] : []),
       ...namedNotes,
+      ...rejectedChanges,
     ];
     const sizes = { a: aChars, b: bChars, c: 0, d: fChars, e: 0, total: aChars + bChars + fChars };
     const allQ = [...partB.relevant, ...partB.otherQuestions];
@@ -2021,6 +2069,7 @@ export async function gatherContext(
       otherQuestions: partB.otherQuestions,
       chapterPlan,
       namedNotes,
+      rejectedChanges,
       contextItems,
       searchTerms,
       anchorRef: chapterId || msId,
@@ -2255,6 +2304,7 @@ export async function gatherContext(
     return {
       isBook: true,
       mode: cleanMode,
+      wholePage,
       workId,
       bookTitle,
       bookAuthor,
@@ -2508,6 +2558,7 @@ export async function gatherContext(
     filterPriorTurns,
     searchTerms,
     promptText: searchPrompt,
+    anchorText: anchorQuote || passageBlocks.find((b) => b.ref === (anchorStartPos.blockId || anchorChap.id))?.text || passageBlocks[0]?.text || '',
     budget: bBudget,
     quick: isQuick,
   });
@@ -2536,6 +2587,7 @@ export async function gatherContext(
     return {
       isBook: true,
       mode: cleanMode,
+      wholePage,
       workId,
       bookTitle,
       bookAuthor,
@@ -2672,11 +2724,11 @@ export async function gatherContext(
           .map((x) => [x.ref, x])
       );
       const names = exclusions.items.length > 0 ? await closedNames(resolvedArchiveDir) : null;
-      const found = await findPassages(resolvedArchiveDir, {
-        q: searchTerms.query,
+      const runFind = (q, limit) => findPassages(resolvedArchiveDir, {
+        q,
         kinds: 'passage',
         workId,
-        limit: 12,
+        limit,
         maxChapters: SEARCH_MAX_CHAPTERS,
         skipSync: true,
         snippetChars: 240,
@@ -2692,16 +2744,32 @@ export async function gatherContext(
         asSent: names ? (text, { beside = '', cut = false } = {}) => withoutNames(names, text, { beside, whole: !cut }) : undefined,
       });
 
-      for (const hit of found) {
-        if (!hit.textId || !chapterIdxById.has(hit.textId)) continue;
+      const focusTerms = searchTerms.focusNamesLower?.size > 0 ? [...searchTerms.focusNamesLower].slice(0, 4) : [];
+      const found = await runFind(searchTerms.query, 12);
+      const seenHitRefs = new Set();
+      const pushHit = (hit, extraBonus = 0) => {
+        if (!hit.textId || !chapterIdxById.has(hit.textId)) return;
         const cIdx = chapterIdxById.get(hit.textId);
-        if (cIdx >= anchorChapIdx || cIdx > horizon.chapterIdx) continue;
-        if (includedRefs.has(hit.ref) || leftOutSet.has(hit.ref) || leftOutSet.has(hit.textId)) continue;
-        if (hit.under && isRefExcluded(hit.under, { textId: hit.textId, kind: 'block' })) continue;
-        if (isRefExcluded(hit.ref, { textId: hit.textId, kind: 'block' })) continue;
+        if (cIdx >= anchorChapIdx || cIdx > horizon.chapterIdx) return;
+        if (seenHitRefs.has(hit.ref) || includedRefs.has(hit.ref) || leftOutSet.has(hit.ref) || leftOutSet.has(hit.textId)) return;
+        if (hit.under && isRefExcluded(hit.under, { textId: hit.textId, kind: 'block' })) return;
+        if (isRefExcluded(hit.ref, { textId: hit.textId, kind: 'block' })) return;
+        seenHitRefs.add(hit.ref);
         const m = String(hit.under || hit.ref || '').match(/(\d+)$/);
         const bIdx = m ? Math.max(0, Number(m[1]) - 1) : 0;
         const chTitle = titleById.get(hit.textId) || hit.subtitle || hit.textId;
+        const lowSnip = String(hit.snippet || '').toLowerCase();
+        let focusBonus = extraBonus;
+        if (searchTerms.focusNamesLower?.size) {
+          for (const fn of searchTerms.focusNamesLower) {
+            if (lowSnip.includes(fn)) focusBonus += 25;
+          }
+        }
+        if (searchTerms.focusLower?.size) {
+          for (const ft of searchTerms.focusLower) {
+            if (lowSnip.includes(ft)) focusBonus += 4;
+          }
+        }
         rawEarlier.push({
           ref: hit.ref,
           workId,
@@ -2712,8 +2780,17 @@ export async function gatherContext(
           place: `${chTitle} · ¶${bIdx + 1}`,
           title: `${bookTitle} · ${chTitle} · ¶${bIdx + 1}`,
           text: clipText(hit.snippet, 260),
-          score: hit.score || 1,
+          score: (hit.score || 1) + focusBonus,
         });
+      };
+
+      for (const hit of found) pushHit(hit);
+      if (focusTerms.length > 0) {
+        const focusHitsCount = rawEarlier.filter((h) => focusTerms.some((fn) => h.text.toLowerCase().includes(fn))).length;
+        if (focusHitsCount === 0) {
+          const focusFound = await runFind(focusTerms.join(' '), 6);
+          for (const hit of focusFound) pushHit(hit, 10);
+        }
       }
     }
 
@@ -2840,6 +2917,7 @@ export async function gatherContext(
   return {
     isBook: true,
     mode: cleanMode,
+    wholePage,
     workId,
     bookTitle,
     bookAuthor,

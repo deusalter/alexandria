@@ -882,6 +882,17 @@ export async function checkApp(rootDir = DEFAULT_APP) {
     }
   }
 
+  // 6. Catch UTF-8-as-Latin-1 mojibake (such as "Â·" or "â€”") in app source and stylesheets.
+  const mojibakeRe = /\u00c2[\u00a0-\u00bf]|\u00e2\u20ac[\u2018-\u203a\u0152\u0153\u0178\u02dc\u2122\u0098-\u009f]|\u00e2\u0080[\u0090-\u00bf]/g;
+  for (const f of [...cssFiles, ...htmlFiles, ...scripts]) {
+    const rel = relOf(f);
+    if (rel.startsWith('tests/') || rel === 'scripts/check.mjs') continue;
+    const src = readSrc(f);
+    mojibakeRe.lastIndex = 0;
+    const m = mojibakeRe.exec(src);
+    if (m) problems.push(`${rel}:${lineAt(src, m.index)}: mojibake byte sequence '${m[0]}'`);
+  }
+
   return { filesCount: files.length, scriptsCount: scripts.length, problems };
 }
 

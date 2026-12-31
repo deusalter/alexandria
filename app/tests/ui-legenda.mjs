@@ -69,6 +69,20 @@ await Promise.all([
     await p.waitForSelector('#finder:not([hidden]) .fi-sheet');
     const searchBg = await p.evaluate(() => getComputedStyle(document.querySelector('#finder .fi-sheet')).backgroundColor);
     equal(searchBg, 'rgb(33, 30, 40)', 'Legenda night Search sheet uses carta-nera stock');
+    // Studio dashboard uses unboxed pen-hatched codex plates and swallowtail bookmark ribbon primary button
+    await p.keyboard.press('Escape');
+    await p.evaluate(() => { location.hash = '#studio/ms-the-salt-road/table'; });
+    await p.waitForSelector('.tb-open-sheet');
+    const codex = await p.evaluate(() => {
+      const btn = getComputedStyle(document.querySelector('.tb-head .primary'));
+      const open = getComputedStyle(document.querySelector('.tb-open-sheet'));
+      return {
+        ribbon: btn.clipPath.includes('polygon'),
+        hatched: open.backgroundImage.includes('repeating-linear-gradient'),
+        unboxed: open.backgroundColor === 'rgba(0, 0, 0, 0)' && parseFloat(open.borderTopWidth) === 0,
+      };
+    });
+    equal(codex, { ribbon: true, hatched: true, unboxed: true }, 'Legenda Studio codex craft');
     await p.context().close();
   }),
 ]);

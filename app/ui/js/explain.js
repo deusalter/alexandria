@@ -12,7 +12,7 @@ import { store } from './store.js';
 import { askServer, newRun, stopRun } from './stream.js';
 import { fetchAgents, knownAgentList, usableAgents } from './yours.js';
 import { bring } from '../reader/margin.js';
-import { rangeOf } from '../reader/offsets.js';
+import { rangeOf, wordsIn } from '../reader/offsets.js';
 
 const WIDE_MARGIN = 220;
 let active = null; // current open Explain session
@@ -122,6 +122,9 @@ export const explainOpen = () => Boolean(active);
 
 /** The thread id of the currently open Explain card or leaf, if any. */
 export const explainActiveId = () => active?.id || null;
+
+/** Live passage selection of the currently open Explain card or leaf (for handing off to Ask with `A`). */
+export const explainPassageSel = () => active?.passage?.() || null;
 
 /** Closes the open Explain view (collapsing saved explanations to a quiet sign at the passage). */
 export function closeExplain({ silent = false } = {}) {
@@ -286,7 +289,7 @@ export function openExplain(opts = {}) {
   const viewTop = boxNow ? boxNow.top : 12;
   const viewBottom = boxNow ? boxNow.bottom : window.innerHeight - 12;
   const otherMarginEls = marginEl
-    ? [...marginEl.children].filter((el) => !el.hidden && (!saved?.id || el.dataset?.explain !== saved.id))
+    ? [...marginEl.children].filter((el) => !el.hidden && (!existingSaved?.id || el.dataset?.explain !== existingSaved.id))
     : [];
   const inViewMarginEls = spread
     ? otherMarginEls
@@ -338,6 +341,21 @@ export function openExplain(opts = {}) {
     headEl: null,
     followInput: null,
     noAgent: false,
+    passage() {
+      if (session.wholePage) return null;
+      if (sel?.range && sel.range.startContainer?.isConnected && !sel.range.collapsed) {
+        return { ...sel, range: sel.range.cloneRange() };
+      }
+      const el = blockId && P?.blocks?.get?.(blockId)?.el;
+      if (!el?.isConnected) return null;
+      let range = null;
+      if (Number.isInteger(startOffset) && Number.isInteger(endOffset) && endOffset > startOffset && el._text) {
+        range = rangeOf(el, startOffset, Math.min(el._text.length, endOffset));
+      }
+      if ((!range || range.collapsed) && quote && el._text) range = wordsIn(el, quote);
+      if (!range || range.collapsed) return null;
+      return { parts: [{ block: blockId, el, start: startOffset, end: endOffset, quote }], range, quote };
+    },
   };
 
   if (existingSaved) {
@@ -1132,6 +1150,7 @@ export function openExplain(opts = {}) {
     close,
     running,
     stop,
+    passage: session.passage,
     get id() { return session.id; },
   };
   active = handle;
