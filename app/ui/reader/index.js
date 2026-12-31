@@ -278,7 +278,13 @@ export function mount(host, route, ctx) {
       const tr = tailEl.isConnected && tailEl.offsetWidth > 0 ? tailEl.getBoundingClientRect() : m;
       return m.width <= 0 || actsNear.getBoundingClientRect().right > Math.min(m.left, tr.left) + 0.5 || Math.max(m.right, tr.right) > actsFar.getBoundingClientRect().left + 0.5 || actsOut();
     };
-    const tight = () => place.scrollWidth > place.clientWidth + 1
+    const coreOver = () => {
+      if (foot.classList.contains('foot-wide')) return place.scrollWidth > place.clientWidth + 1;
+      if (!count.textContent) return false;
+      const pr = place.getBoundingClientRect(), cr = count.getBoundingClientRect();
+      return cr.left < pr.left - 0.5 || cr.right > pr.right + 0.5;
+    };
+    const tight = () => coreOver()
       || Boolean(nameEl && nameEl.offsetWidth > 0 && nameEl.scrollWidth > nameEl.clientWidth + 1)
       || actsHit();
     const numCut = () => {

@@ -108,7 +108,7 @@ try {
       });
     });
 
-    await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#reader/${textId}`, { waitUntil: 'load' });
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#reader/${bookId}`, { waitUntil: 'load' });
     await page.waitForSelector('.book.turned.spread .blk', { timeout: 15000 });
     await page.waitForSelector('.read-foot .read-name', { timeout: 10000 });
     await page.waitForFunction(() => Boolean(document.querySelector('.read-foot .read-n')?.textContent), null, { timeout: 5000 });

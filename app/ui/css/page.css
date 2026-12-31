@@ -384,7 +384,7 @@ html[data-light=night] .leaf-crease-line { stroke: color-mix(in srgb, var(--leaf
 body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit-mask-image: none; mask-image: none; touch-action: none; }
 .book.turned .margin.brim { touch-action: pan-y; }
 .read-foot { position: absolute; inset: auto 0 0 0; z-index: 20; height: calc(48 * var(--u, 1px)); display: grid; grid-template-columns: 1fr minmax(0, auto) 1fr; column-gap: var(--s-3); align-items: center; padding: 0 var(--edge, 52px); color: var(--ground-soft); pointer-events: none; }
-.read-foot > * { pointer-events: auto; } .read-foot .acts { display: flex; gap: var(--s-1); margin-inline-start: calc(-1 * var(--s-2)); transition: opacity var(--m-2, 240ms) var(--ease); } .read-foot .acts.far { justify-content: flex-end; margin: 0 calc(-1 * var(--s-2)) 0 0; }
+.read-foot > * { pointer-events: auto; } .read-foot .acts { justify-self: start; display: flex; gap: var(--s-1); margin-inline-start: calc(-1 * var(--s-2)); transition: opacity var(--m-2, 240ms) var(--ease); } .read-foot .acts.far { justify-self: end; justify-content: flex-end; margin: 0 calc(-1 * var(--s-2)) 0 0; }
 .read-foot button { font-family: var(--f-label); font-size: var(--t-2); line-height: var(--l-2); min-height: var(--control-h, 36px); padding: 0 var(--s-2); color: var(--ground-ink); white-space: nowrap; }
 .read-foot button:hover { background: var(--wash-1); } .read-foot button[aria-expanded=true] { background: var(--wash-2); box-shadow: inset 0 -2px 0 var(--accent); }
 .read-foot .read-door { display: inline-flex; align-items: center; flex: none; font: inherit; line-height: inherit; }
