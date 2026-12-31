@@ -24,6 +24,17 @@ export async function noteNames(q, but = null) {
   const l = await ask('/api/notes/list', { q: typed, names: 1, limit: 40 }).catch(() => ({ notes: [] }));
   const all = (l.notes || []).filter(x => isNote(x.path)),
     same = x => x.shared || all.some(y => y !== x && stem(y.path).toLowerCase() === stem(x.path).toLowerCase()); // then the folder says which
+  const norm = s => String(s || '').normalize('NFC').toLowerCase();
+  const selfExact = Boolean(
+    but &&
+      all.some(
+        x =>
+          x.path === but &&
+          (norm(stem(x.path)) === norm(typed) ||
+            norm(x.title) === norm(typed) ||
+            norm(x.path.replace(/\.md$/i, '')) === norm(typed)),
+      ),
+  );
   const found = all
     .filter(x => x.path !== but)
     .slice(0, 8)
@@ -33,6 +44,7 @@ export async function noteNames(q, but = null) {
       insert: same(x) && x.folder ? `${x.folder}/${stem(x.path)}|${stem(x.path)}` : stem(x.path),
     }));
   if (!found.length) {
+    if (selfExact) return [];
     return [{ label: `New note: ${typed}`, where: '', insert: typed, isNew: true }];
   }
   return found;

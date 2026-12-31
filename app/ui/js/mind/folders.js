@@ -2450,15 +2450,29 @@ async function undoBatch(completed, { alreadyReverted = false } = {}) {
         if (nf !== null) { movedFolder = nf; folderHit = true; }
       }
     }
+    const shiftedBack = undone.some(m =>
+      (cur.path && (cur.path === m.to || cur.path.startsWith(m.to + '/'))) ||
+      (!cur.path && m.isFolder && (cur.folder === m.to || cur.folder?.startsWith(m.to + '/'))),
+    );
     if (pathHit && cur.path !== movedPath) {
       viewFolder = normFolder(parent(movedPath));
       browsingInBar = false;
+      returnFrom = '';
       go(toNote(movedPath), { replace: true });
-    } else if (!cur.path && folderHit && cur.folder !== movedFolder) go(toFolder(movedFolder), { replace: true });
-    else {
-      if (pathHit && cur.path) {
+    } else if (!cur.path && folderHit && cur.folder !== movedFolder) {
+      viewFolder = normFolder(movedFolder);
+      browsingInBar = false;
+      returnFrom = '';
+      go(toFolder(movedFolder), { replace: true });
+    } else {
+      if ((pathHit || shiftedBack) && cur.path) {
         viewFolder = normFolder(parent(cur.path));
         browsingInBar = false;
+        returnFrom = '';
+      } else if (shiftedBack && !cur.path) {
+        viewFolder = normFolder(cur.folder);
+        browsingInBar = false;
+        returnFrom = '';
       }
       await Promise.all([cur.redrawColumn?.(), cur.redrawFolder?.(), cur.redrawAside?.()]).catch(() => {});
     }

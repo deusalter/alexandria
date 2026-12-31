@@ -161,7 +161,17 @@ try {
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.querySelector('.sheet .md-edit')?.value.includes('[[Salt Marsh]]'), null, { timeout: 5000 });
 
-    // 5. Typing a missing name fast and pressing Enter before the popup settles still writes the new name, never an unrelated note.
+    // 5. Typing the name of the very note you are in ("Links Test") offers no "New note".
+    await page.keyboard.type(' and [[Links Test');
+    await page.waitForTimeout(250);
+    assert.equal(await page.locator('.sheet-links button').count(), 0, 'self-note name must not offer New note');
+    await page.keyboard.press('Escape');
+    // Re-enter to test fast typing of a missing name.
+    await page.locator('.sheet .md-block', { hasText: 'Start.' }).click();
+    await page.locator('.sheet .md-edit:focus').waitFor({ state: 'visible', timeout: 5000 });
+    await page.keyboard.press('End');
+
+    // 6. Typing a missing name fast and pressing Enter before the popup settles still writes the new name, never an unrelated note.
     await page.keyboard.type(' and [[');
     await page.waitForSelector('.sheet-links button', { timeout: 5000 });
     await page.keyboard.type('Uncharted Reef');
@@ -232,6 +242,28 @@ try {
     assert.equal((await page.locator('.ns-head .ns-folder').innerText()).trim(), 'Drafts');
     await page.locator('#toast button', { hasText: 'Step back' }).waitFor({ state: 'visible', timeout: 5000 });
 
+    // Step back puts the note back into Fieldwork/Coastal AND returns the left bar to Fieldwork/Coastal.
+    await page.locator('#toast button', { hasText: 'Step back' }).click();
+    await waitForCondition(async () => {
+      try {
+        await fs.access(path.join(notesDir, 'Fieldwork', 'Coastal', 'Harbour Dusk.md'));
+        return true;
+      } catch {
+        return false;
+      }
+    }, 'Step back did not return Harbour Dusk to Fieldwork/Coastal', 10000);
+    await page.waitForFunction(() => document.querySelector('#rail-here .nc-way')?.dataset.cur === 'Fieldwork/Coastal', null, { timeout: 5000 });
+    assert.equal((await page.locator('.ns-head .ns-folder').innerText()).trim(), 'Coastal');
+
+    // Move to Drafts again so we also verify that navigating away dismisses the older "Moved … Step back" toast.
+    await page.locator('.ns-head .nc-more').click();
+    await page.locator('.mind-menu button', { hasText: 'Move' }).first().click();
+    await page.waitForSelector('#rail-here .nc-dest');
+    await page.locator('#rail-here .nc-dest').fill('Drafts');
+    await page.locator('#rail-here .nc-dest-hit[data-dest="Drafts"]').click();
+    await page.waitForFunction(() => document.querySelector('#rail-here .nc-way')?.dataset.cur === 'Drafts', null, { timeout: 5000 });
+    await page.locator('#toast button', { hasText: 'Step back' }).waitFor({ state: 'visible', timeout: 5000 });
+
     // Navigating to another note dismisses the older "Moved … Step back" toast.
     await page.locator('#rail-here .nc-tree a.nc-note[data-id="Drafts/Existing Draft.md"]').click();
     await page.locator('.sheet .md-block', { hasText: 'Kept in Drafts.' }).waitFor({ state: 'visible', timeout: 10000 });
@@ -241,8 +273,8 @@ try {
     await ctx.close();
   });
 
-  await runner.check('checklist lines in a link hover preview get a clean separator', async () => {
-    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  await runner.check('checklist lines in link hover preview AND margin preview get a clean separator', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
     await authenticateContext(ctx, srv);
     const page = await ctx.newPage();
     const errors = [];
@@ -256,9 +288,16 @@ try {
     const text = await page.locator('.wl-hover .wl-hover-body').innerText();
     assert.ok(
       text.includes('Check weather · Call harbourmaster · Pack oilskins'),
-      `checklist items were not cleanly separated: ${JSON.stringify(text)}`,
+      `checklist items were not cleanly separated in hover preview: ${JSON.stringify(text)}`,
     );
-    assert.ok(!text.includes('[ ]') && !text.includes('[x]'), `raw checkbox syntax leaked into preview: ${JSON.stringify(text)}`);
+    assert.ok(!text.includes('[ ]') && !text.includes('[x]'), `raw checkbox syntax leaked into hover preview: ${JSON.stringify(text)}`);
+
+    const marginText = await page.locator('.mg-to .mg-say').first().innerText();
+    assert.ok(
+      marginText.includes('Check weather · Call harbourmaster · Pack oilskins'),
+      `checklist items were not cleanly separated in margin preview: ${JSON.stringify(marginText)}`,
+    );
+    assert.ok(!marginText.includes('[ ]') && !marginText.includes('[x]'), `raw checkbox syntax leaked into margin preview: ${JSON.stringify(marginText)}`);
 
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await ctx.close();

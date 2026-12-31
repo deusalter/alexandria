@@ -153,7 +153,7 @@ export function attachPictureDrop(scroll, { folder, currentPath, mark, onInserte
     addPictures(files, { mode: 'drop', afterIndex });
   };
   const onPaste = e => {
-    if (e.target?.closest?.('.ns-title, .md-prop-edit')) return;
+    if (e.target?.closest?.('.ns-title')) return;
     const cd = e.clipboardData;
     if (!cd) return;
     if (cd.getData && cd.getData('text/plain')) return;
