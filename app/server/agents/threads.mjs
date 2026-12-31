@@ -962,7 +962,7 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
     if (!allow || allow.leftOutList.length === 0) return null;
     const info = (ref && allow.leftOutInfo(ref, kind)) || (textId && textId !== ref && allow.leftOutInfo(textId, 'chapter'));
     if (!info) return null;
-    return { ref: info.ref, label: info.label, reason: `${info.label} is left out for this book.` };
+    return { ref: info.ref, label: info.label, leftOut: info, reason: `${info.label} is left out for this book.` };
   };
 
   const checkTurnAnchor = async (anchor, at) => {
@@ -1189,9 +1189,10 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
   }
 
   // 6. Propagate transitive exclusions:
-  //    - For Ask Two, drop an earlier round's human turn if all its agent answers were excluded.
-  //    - For regular conversations, drop an agent turn lacking its own outbound record (e.g. a kept
-  //      quick answer) when its paired human question was excluded.
+  //    - Drop any earlier human turn whose finished agent answer(s) were all excluded so an agent
+  //      never sees an orphaned earlier question without its answer.
+  //    - For regular conversations, also drop an agent turn lacking its own outbound record (e.g. a
+  //      kept quick answer) when its paired human question was excluded.
   if (Array.isArray(thread?.two)) {
     for (let idx = 0; idx < list.length; idx++) {
       const pt = list[idx];
@@ -1232,6 +1233,24 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
         matchesByIdx.set(idx, matchesByIdx.get(pairedIdx));
       }
     }
+    for (let idx = 0; idx < list.length; idx++) {
+      const pt = list[idx];
+      if (!pt || pt.by !== 'you' || matchesByIdx.has(idx)) continue;
+      let firstAnswerHit = null;
+      let doneCount = 0;
+      let allDoneExcluded = true;
+      for (let j = idx + 1; j < list.length && list[j]?.by !== 'you'; j++) {
+        const ans = list[j];
+        if (!ans || ans.status !== 'done') continue;
+        doneCount += 1;
+        const hit = matchesByIdx.get(j) || null;
+        if (hit) firstAnswerHit ||= hit;
+        else allDoneExcluded = false;
+      }
+      if (doneCount > 0 && allDoneExcluded && firstAnswerHit) {
+        matchesByIdx.set(idx, firstAnswerHit);
+      }
+    }
   }
 
   const allowed = [];
@@ -1255,6 +1274,7 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
         ref: turnRef,
         matchedExclusion: match.hit?.ref || match.ref,
         title: `${pt.by === 'you' ? 'Reader' : pt.by} (${pt.id})`,
+        ...(match.hit?.leftOut ? { leftOut: match.hit.leftOut } : {}),
         reason: match.hit?.reason || `Earlier turn draws on private item (${match.hit?.label || match.ref}).`,
       });
     } else {
@@ -1507,8 +1527,12 @@ export async function previewConversationOutbound(
     }
     if (replyToTurnId && priorPrivacy.excludedIds.has(replyToTurnId)) {
       preview.allowed = false;
+      const ex = priorPrivacy.excluded.find((e) => e.ref === `${existing.id}:${replyToTurnId}`);
+      if (ex?.leftOut && !preview.leftOut) preview.leftOut = ex.leftOut;
       if (!preview.blockedReason) {
-        preview.blockedReason = 'That earlier reply draws on material marked never to be sent to agents.';
+        preview.blockedReason = ex?.leftOut
+          ? `${ex.leftOut.label || 'This'} is left out for this book.`
+          : 'That earlier reply draws on material marked never to be sent to agents.';
       }
     }
     const cleanPrompt = typeof prompt === 'string' ? prompt.trim() : '';
@@ -1520,8 +1544,12 @@ export async function previewConversationOutbound(
         : findReusedPromptTurn(existing, { retry, retryTurnId, replyToTurn: replyTurn });
       if (includeQuestion && !reusedTurn || reusedTurn && priorPrivacy.excludedIds.has(reusedTurn.id)) {
         preview.allowed = false;
+        const ex = reusedTurn ? priorPrivacy.excluded.find((e) => e.ref === `${existing.id}:${reusedTurn.id}`) : null;
+        if (ex?.leftOut && !preview.leftOut) preview.leftOut = ex.leftOut;
         if (!preview.blockedReason) {
-          preview.blockedReason = 'That earlier question draws on material marked never to be sent to agents.';
+          preview.blockedReason = ex?.leftOut
+            ? `${ex.leftOut.label || 'This'} is left out for this book.`
+            : 'That earlier question draws on material marked never to be sent to agents.';
         }
       }
     }
@@ -2062,9 +2090,23 @@ export async function runConversationTurn(
   if (existingThread && (replyToTurn || reusedPromptTurn)) {
     const existingPrivacy = await filterPriorTurnsForPrivacy(resolvedArchiveDir, existingThread, existingThread.turns);
     if (replyToTurn && existingPrivacy.excludedIds.has(replyToTurn.id)) {
+      const ex = existingPrivacy.excluded.find((e) => e.ref === `${existingThread.id}:${replyToTurn.id}`);
+      if (ex?.leftOut) {
+        throw Object.assign(
+          httpError(409, `${ex.leftOut.label || 'This'} is left out for this book.`),
+          { code: 'left_out', leftOut: ex.leftOut }
+        );
+      }
       throw httpError(403, 'That earlier reply draws on material marked never to be sent to agents.');
     }
     if (reusedPromptTurn && existingPrivacy.excludedIds.has(reusedPromptTurn.id)) {
+      const ex = existingPrivacy.excluded.find((e) => e.ref === `${existingThread.id}:${reusedPromptTurn.id}`);
+      if (ex?.leftOut) {
+        throw Object.assign(
+          httpError(409, `${ex.leftOut.label || 'This'} is left out for this book.`),
+          { code: 'left_out', leftOut: ex.leftOut }
+        );
+      }
       throw httpError(403, 'That earlier question draws on material marked never to be sent to agents.');
     }
   }
