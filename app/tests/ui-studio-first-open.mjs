@@ -121,6 +121,23 @@ try {
     await dashCtx.close();
   });
 
+  for (const [name, press] of [['pressed', (row) => row.click()], ['opened with Enter', async (row, page) => { await row.focus(); await page.keyboard.press('Enter'); }]]) await runner.check(`a chapter ${name} in the left bar right after the Dashboard came takes what you type`, async () => {
+    const own = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await authenticateContext(own, srv);
+    const page = await own.newPage();
+    await page.addInitScript(() => { window.requestIdleCallback = () => 0; });
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nav=left&light=day&fresh=1#studio/${encodeURIComponent(ms.id)}/home`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.page.studio-table');
+    const row = page.locator('#rail-here a[data-ch="2"]');
+    await row.waitFor();
+    await press(row, page);
+    await page.waitForSelector('.writing-page .cm-content');
+    await page.waitForFunction(() => document.activeElement?.closest('.writing-page .cm-content'), null, { timeout: 4000 }).catch(() => {});
+    await page.keyboard.type('Zebra');
+    assert.ok(await page.evaluate(() => window.AX.state.page.view.state.doc.toString().includes('Zebra')), `the words went to ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 120))}`);
+    await own.close();
+  });
+
   await ctx.close();
 } finally {
   if (browser) await browser.close();

@@ -24,6 +24,9 @@ import { awaited, nn } from '../../studio/basics.js';
 import '../project-rules.js';
 import { asset, remember, stuck, unsaved } from './reader-shared.js';
 
+// Whether the keyboard has gone to something else since `from` had it. The bar draws its rows again while a chapter opens: the row you pressed is then another element that leads to the same page.
+const wentElsewhere = (e, from, host) => !!e && e !== from && !e.contains(host) && !(from && !from.isConnected && from.closest('a[href]') && e.matches('a[href]') && e.getAttribute('href') === from.closest('a[href]').getAttribute('href'));
+
 // Load CodeMirror, the writing editor, desk and aloud only when opening a writing route or warming in idle.
 let editorMod = null, editorLoading = null;
 function loadEditor() {
@@ -293,7 +296,7 @@ export function mount(main, route, shell) {
     if (now.studio.drawer) emit('studio:drawer', now.studio.drawer);
     now.studio.draft?.check?.(true);
     const from = shell.from || document.activeElement;
-    const gone = (e) => e && e !== from && !e.contains(now.host);
+    const gone = (e) => wentElsewhere(e, from, now.host);
     if (!searching() && !askOpen() && !gone(document.activeElement)) now.studio.focus();
   } else {
     let initialDraft = null;
@@ -352,7 +355,7 @@ export function mount(main, route, shell) {
                 focus() {},
               };
     // It takes the keyboard when it is ready, unless you have gone to something else meanwhile, in the bar or at its own foot: what you press is meant for that.
-    const gone = (e) => e && e !== from && !e.contains(it.host);
+    const gone = (e) => wentElsewhere(e, from, it.host);
     settling = it.studio.ready.then(() => {
       if (now === it && !searching() && !askOpen() && !gone(document.activeElement)) it.studio.focus();
       if (now === it && wantDash && !parked) scheduleWarm(it, it.studio.id, shell);
