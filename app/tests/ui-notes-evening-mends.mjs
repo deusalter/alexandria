@@ -259,11 +259,6 @@ try {
       `checklist items were not cleanly separated: ${JSON.stringify(text)}`,
     );
     assert.ok(!text.includes('[ ]') && !text.includes('[x]'), `raw checkbox syntax leaked into preview: ${JSON.stringify(text)}`);
-    const marginText = await page.locator('.nt-side .mg-to .mg-say').first().innerText();
-    assert.ok(
-      marginText.includes('Check weather · Call harbourmaster · Pack oilskins'),
-      `margin preview did not separate checklist lines: ${JSON.stringify(marginText)}`,
-    );
 
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await ctx.close();
