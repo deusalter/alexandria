@@ -41,6 +41,16 @@ export async function hasOtherComputerMark(archiveDir) {
   const selfId = activeInstances.get(archiveKey(base)) || null;
   const ownComputer = localComputerKey();
   const legacyKeys = legacyLocalKeysFor(base);
+  try {
+    const ownMarker = JSON.parse(
+      await fs.readFile(path.join(base, '.alexandria', `settings-state-${ownComputer}.json`), 'utf8')
+    );
+    if (Array.isArray(ownMarker?.migratedFrom)) {
+      for (const k of ownMarker.migratedFrom) {
+        if (typeof k === 'string' && k) legacyKeys.add(k);
+      }
+    }
+  } catch {}
   const isOwnComputerKey = (key) => typeof key === 'string' && (key === ownComputer || legacyKeys.has(key));
 
   const peersDir = path.join(base, '.alexandria', 'peers');

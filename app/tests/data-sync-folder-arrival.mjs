@@ -702,10 +702,10 @@ try {
 
       const alexFiles = await fs.readdir(path.join(upDir, '.alexandria'));
       const curKey = localComputerKey();
-      assert.ok(alexFiles.includes(`settings-state-${curKey}.json`), 'settings-state migrated to install key');
-      assert.ok(alexFiles.includes(`known-folders-${curKey}.json`), 'known-folders migrated to install key');
-      assert.ok(!alexFiles.includes(`settings-state-${oldKey}.json`), 'old settings-state removed after migration');
-      assert.ok(!alexFiles.includes(`known-folders-${oldKey}.json`), 'old known-folders removed after migration');
+      assert.ok(alexFiles.includes(`settings-state-${curKey}.json`), 'settings-state copied to install key');
+      assert.ok(alexFiles.includes(`known-folders-${curKey}.json`), 'known-folders copied to install key');
+      assert.ok(alexFiles.includes(`settings-state-${oldKey}.json`), 'legacy settings-state kept for other computers on same path');
+      assert.ok(alexFiles.includes(`known-folders-${oldKey}.json`), 'legacy known-folders kept for other computers on same path');
     } finally {
       await srvUp.close();
       closeNoteIndex(upDir);
@@ -964,6 +964,183 @@ try {
       'utf8'
     );
     assert.equal(await isNoteAllowedForAgents(tamperDir, 'Box/open.md'), false, 'stale allow rule dropped from former path');
+  });
+
+  await check('open folders and root notes written from outside stay open across second install, reinstall, and moved upgrade', async () => {
+    const savedAppData = process.env.ALEXANDRIA_APP_DATA;
+    try {
+      // (i) One computer starts empty, external Open/o.md, root.md, Shut/a.md added later, then copied to second install
+      const appDataA = path.join(root, 'ext-open-A');
+      const appDataB = path.join(root, 'ext-open-B');
+      const libA = path.join(root, 'ExtOpenLibA');
+      const libB = path.join(root, 'ExtOpenLibB');
+      process.env.ALEXANDRIA_APP_DATA = appDataA;
+      await ensureArchiveLayout(libA);
+      const srvA0 = await startServer({ archiveDir: libA, port: 0 });
+      try {
+        await reconcileSyncArchive(libA, { autoMerge: false, force: true });
+      } finally {
+        await srvA0.close();
+        closeNoteIndex(libA);
+      }
+
+      // Written from outside after first start
+      await atomicWriteFile(path.join(libA, 'memory', 'notes', 'Shut', 'a.md'), '# A\n\nClosed folder note.\n', 'utf8');
+      await atomicWriteFile(path.join(libA, 'memory', 'notes', 'Open', 'o.md'), '# O\n\nOpen folder note.\n', 'utf8');
+      await atomicWriteFile(path.join(libA, 'memory', 'notes', 'root.md'), '# Root\n\nRoot level note.\n', 'utf8');
+      await setFolderAgentAccess(libA, 'Shut', false);
+      assert.equal(await isNoteAllowedForAgents(libA, 'Open/o.md'), true);
+      assert.equal(await isNoteAllowedForAgents(libA, 'root.md'), true);
+      assert.equal(await isNoteAllowedForAgents(libA, 'Shut/a.md'), false);
+
+      // Copy to second app data folder
+      await fs.cp(libA, libB, { recursive: true });
+      process.env.ALEXANDRIA_APP_DATA = appDataB;
+      const srvB = await startServer({ archiveDir: libB, port: 0 });
+      try {
+        await reconcileSyncArchive(libB, { autoMerge: false, force: true });
+        assert.equal(await isNoteAllowedForAgents(libB, 'Open/o.md'), true, 'Open/o.md stays open on second install');
+        assert.equal(await isNoteAllowedForAgents(libB, 'root.md'), true, 'root.md stays open on second install');
+        assert.equal(await isNoteAllowedForAgents(libB, 'Shut/a.md'), false, 'Shut/a.md stays closed on second install');
+        // Anything arriving afterwards is still held
+        await atomicWriteFile(path.join(libB, 'memory', 'notes', 'ArrivedAfter', 'n.md'), '# Later\n\nArrived after.\n', 'utf8');
+        assert.equal(await isFolderAllowedForAgents(libB, 'ArrivedAfter'), false, 'folder arriving afterwards is held');
+      } finally {
+        await srvB.close();
+        closeNoteIndex(libB);
+      }
+
+      // Copy back to A -> Open/o.md and root.md stay open on A too
+      await fs.cp(libB, libA, { recursive: true });
+      process.env.ALEXANDRIA_APP_DATA = appDataA;
+      const srvA1 = await startServer({ archiveDir: libA, port: 0 });
+      try {
+        await reconcileSyncArchive(libA, { autoMerge: false, force: true });
+        assert.equal(await isNoteAllowedForAgents(libA, 'Open/o.md'), true, 'Open/o.md stays open back on first install');
+        assert.equal(await isNoteAllowedForAgents(libA, 'root.md'), true, 'root.md stays open back on first install');
+        assert.equal(await isNoteAllowedForAgents(libA, 'Shut/a.md'), false, 'Shut/a.md stays closed back on first install');
+      } finally {
+        await srvA1.close();
+        closeNoteIndex(libA);
+      }
+
+      // (ii) Deleted app data folder (reinstall) on a single computer with external notes + a held folder
+      const appDataRe = path.join(root, 'ext-open-reinstall');
+      const libRe = path.join(root, 'ExtOpenReinstall');
+      process.env.ALEXANDRIA_APP_DATA = appDataRe;
+      await ensureArchiveLayout(libRe);
+      const srvRe0 = await startServer({ archiveDir: libRe, port: 0 });
+      try {
+        await reconcileSyncArchive(libRe, { autoMerge: false, force: true });
+      } finally {
+        await srvRe0.close();
+        closeNoteIndex(libRe);
+      }
+      await atomicWriteFile(path.join(libRe, 'memory', 'notes', 'Shut', 'a.md'), '# A\n\nClosed.\n', 'utf8');
+      await atomicWriteFile(path.join(libRe, 'memory', 'notes', 'Open', 'o.md'), '# O\n\nOpen.\n', 'utf8');
+      await atomicWriteFile(path.join(libRe, 'memory', 'notes', 'root.md'), '# Root\n\nRoot.\n', 'utf8');
+      await setFolderAgentAccess(libRe, 'Shut', false);
+      await fs.rm(appDataRe, { recursive: true, force: true });
+
+      const srvRe1 = await startServer({ archiveDir: libRe, port: 0 });
+      try {
+        await reconcileSyncArchive(libRe, { autoMerge: false, force: true });
+        assert.equal(await isNoteAllowedForAgents(libRe, 'Open/o.md'), true, 'Open/o.md stays open after app data reset');
+        assert.equal(await isNoteAllowedForAgents(libRe, 'root.md'), true, 'root.md stays open after app data reset');
+        assert.equal(await isNoteAllowedForAgents(libRe, 'Shut/a.md'), false, 'Shut/a.md stays closed after app data reset');
+      } finally {
+        await srvRe1.close();
+        closeNoteIndex(libRe);
+      }
+
+      // (iii) Library used by a path-keyed build, external notes written after start, moved, then updated
+      const appDataMv = path.join(root, 'ext-open-moved');
+      const libOldPath = path.join(root, 'TrialNextOldPath');
+      const libNewPath = path.join(root, 'TrialNextNewPath');
+      process.env.ALEXANDRIA_APP_DATA = appDataMv;
+      await ensureArchiveLayout(libOldPath);
+      await atomicWriteFile(path.join(libOldPath, 'memory', 'notes', 'Shut', 'a.md'), '# A\n\nClosed.\n', 'utf8');
+      await atomicWriteFile(path.join(libOldPath, 'memory', 'notes', 'Open', 'o.md'), '# O\n\nOpen.\n', 'utf8');
+      await atomicWriteFile(path.join(libOldPath, 'memory', 'notes', 'root.md'), '# Root\n\nRoot.\n', 'utf8');
+      await atomicWriteFile(path.join(libOldPath, 'memory', 'notes', 'Open', 'Waiting', 'h.md'), '# H\n\nHeld.\n', 'utf8');
+      await setFolderAgentAccess(libOldPath, 'Shut', false);
+      const oldLegacyKey = legacyLocalMarkerKey(libOldPath);
+      const mvSig = (await inspectRulesSig(libOldPath)).sig;
+      const nowMs = Date.now();
+      await atomicWriteJson(path.join(libOldPath, '.alexandria', `settings-state-${oldLegacyKey}.json`), {
+        version: 1,
+        settled: true,
+        at: new Date(nowMs).toISOString(),
+      });
+      // Simulate path-keyed known-folders written at initial empty start (missing Open and root.md), plus a held subfolder
+      await atomicWriteJson(path.join(libOldPath, '.alexandria', `known-folders-${oldLegacyKey}.json`), {
+        version: 1,
+        sharedSeen: true,
+        known: [],
+        arrived: {
+          'Open/Waiting': {
+            firstSeenAt: nowMs - 4000,
+            lastChangedAt: nowMs - 1000,
+            rulesSig: mvSig,
+            snapshot: 'snap',
+          },
+        },
+        knownFiles: [],
+        arrivedFiles: {},
+      });
+      await fs.rename(libOldPath, libNewPath);
+
+      const srvMv = await startServer({ archiveDir: libNewPath, port: 0 });
+      try {
+        await reconcileSyncArchive(libNewPath, { autoMerge: false, force: true });
+        assert.equal(await isNoteAllowedForAgents(libNewPath, 'Open/o.md'), true, 'Open/o.md stays open after move + update');
+        assert.equal(await isNoteAllowedForAgents(libNewPath, 'root.md'), true, 'root.md stays open after move + update');
+        assert.equal(await isNoteAllowedForAgents(libNewPath, 'Shut/a.md'), false, 'Shut/a.md stays closed after move + update');
+        assert.equal(await isFolderAllowedForAgents(libNewPath, 'Open/Waiting'), false, 'held subfolder stays held after move + update');
+      } finally {
+        await srvMv.close();
+        closeNoteIndex(libNewPath);
+      }
+    } finally {
+      process.env.ALEXANDRIA_APP_DATA = savedAppData;
+    }
+  });
+
+  await check('unwritable app data folder writes no marker files and does not mark a single computer as shared', async () => {
+    const savedAppData = process.env.ALEXANDRIA_APP_DATA;
+    const blockingFile = path.join(root, 'not-a-directory');
+    const libUnw = path.join(root, 'UnwritableAppDataLib');
+    try {
+      await atomicWriteFile(blockingFile, 'blocker\n', 'utf8');
+      process.env.ALEXANDRIA_APP_DATA = blockingFile;
+      await ensureArchiveLayout(libUnw);
+      await atomicWriteFile(path.join(libUnw, 'memory', 'notes', 'Open', 'One.md'), '# One\n\nOpen.\n', 'utf8');
+      await atomicWriteFile(path.join(libUnw, 'memory', 'notes', 'Shut', 'Item.md'), '# Item\n\nClosed.\n', 'utf8');
+      await setFolderAgentAccess(libUnw, 'Shut', false);
+
+      for (let run = 0; run < 2; run += 1) {
+        const srvU = await startServer({ archiveDir: libUnw, port: 0 });
+        try {
+          await reconcileSyncArchive(libUnw, { autoMerge: false, force: true });
+          assert.equal(await hasOtherComputerMark(libUnw), false, `run ${run}: single computer stays single-computer`);
+          assert.equal(Boolean((await readPrivacyDoc(libUnw)).sharedNotesClosedOnce), false);
+          assert.equal(await isNoteAllowedForAgents(libUnw, 'Open/One.md'), true);
+          assert.equal(await isNoteAllowedForAgents(libUnw, 'Shut/Item.md'), false);
+        } finally {
+          await srvU.close();
+          closeNoteIndex(libUnw);
+        }
+      }
+
+      const alexFiles = await fs.readdir(path.join(libUnw, '.alexandria')).catch(() => []);
+      assert.deepEqual(
+        alexFiles.filter((n) => n.startsWith('settings-state-') || n.startsWith('known-folders-')),
+        [],
+        'no marker files left behind when app data folder cannot be written'
+      );
+    } finally {
+      process.env.ALEXANDRIA_APP_DATA = savedAppData;
+    }
   });
 } finally {
   if (prevAppData === undefined) delete process.env.ALEXANDRIA_APP_DATA;
