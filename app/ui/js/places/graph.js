@@ -59,7 +59,7 @@ export const dressed = () => (on()?.id ? on() : null);
 export function currentGraph() {
   if (on()?.graph) return on().graph;
   const themeId = currentTheme().id;
-  const chosen = store.get('graph.of.' + themeId, null) ?? store.get('graph.' + themeId, null);
+  const chosen = store.get('graph.of.' + themeId, null);   // 'graph.<theme>' was chosen before there was the Atlas: it was never chosen instead of it
   return GRAPHS[chosen] ? chosen : 'atlas';
 }
 /** When each thing came: asked for in the shape the graph on the screen was asked for, whose ties are counted differently. */
