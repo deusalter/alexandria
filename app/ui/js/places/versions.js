@@ -18,7 +18,17 @@ function name(c) {
   if (c.domain === 'memory') { const m = it(), day = m?.date || /\d{4}-\d\d-\d\d/.exec(c.relPath)?.[0]; return calledOf(m) || (day ? longDate(day) : c.title.split('/').pop()); }
   return (/^(annotations|manuscript)/.test(c.domain) && it()?.title) || c.title.split('/').pop();
 }
-const written = new Map(); // what you made by hand and have not kept yet, { words, rev }, by the passages it began with, the last at the end: it outlives the page
+const WRITTEN_KEY = 'alexandria.versions.written';
+const loadWritten = () => {
+  try {
+    const raw = sessionStorage.getItem(WRITTEN_KEY);
+    if (!raw) return new Map();
+    const entries = JSON.parse(raw);
+    return Array.isArray(entries) ? new Map(entries.filter(e => Array.isArray(e) && typeof e[0] === 'string' && typeof e[1]?.words === 'string')) : new Map();
+  } catch { return new Map(); }
+};
+const written = loadWritten(); // what you made by hand and have not kept yet, { words, rev }, by the passages it began with, the last at the end: it outlives the page
+const saveWritten = () => { try { sessionStorage.setItem(WRITTEN_KEY, JSON.stringify([...written])); } catch {} };
 const left = new Map(); // id → { c, picks, hand }: the two as you saw them last and what you had taken, when the page is drawn anew
 /** The words in a record of a list, such as a note beside a book. */
 const wordsOf = r => (r && ['note', 'text', 'body', 'claim', 'title', 'quote'].map(k => r[k]).find(x => typeof x === 'string' && x.trim())) || '';
@@ -38,7 +48,12 @@ export function mount(main, route, ctx) {
   const rev = () => JSON.stringify(c.rev);
   /** The last you wrote by hand here, [where it began, { words, rev }]; of: only among some. */
   const lastWritten = (of = () => true) => [...written].filter(([k, x]) => k.startsWith(id + '\n') && of(k, x)).at(-1);
-  const write = (from, words) => { written.delete(from); written.set(from, { words, rev: rev() }); };
+  const write = (from, words) => { written.delete(from); written.set(from, { words, rev: rev() }); saveWritten(); };
+  const dropWritten = () => {
+    let changed = false;
+    for (const k of written.keys()) if (k.startsWith(id + '\n')) { written.delete(k); changed = true; }
+    if (changed) saveWritten();
+  };
 
   async function settle(body, said) {
     if (busy) return;
@@ -47,7 +62,7 @@ export function mount(main, route, ctx) {
       const done = await api('POST', `/api/sync/conflicts/${encodeURIComponent(id)}/resolve`, { ...body, rev: c.rev });
       await Promise.all([look(), refresh([{ kind: 'notes' }]).catch(e => console.error(e))]); // what every page knows of it
       left.delete(id);
-      for (const k of written.keys()) if (k.startsWith(id + '\n')) written.delete(k);
+      dropWritten();
       if (!gone) go(home(), { replace: true });
       toast(said(done));
     } catch (e) {
@@ -95,22 +110,39 @@ export function mount(main, route, ctx) {
   /** One page out of both, yours to finish by hand before it is kept. */
   function byHand(words) {
     const box = h('textarea', { class: 'tw-hand', 'aria-label': name(c), spellcheck: 'true' });
+    const fresh = together(parts, picks);
     // Settled elsewhere there are no passages any more: what you go on with is what you wrote in last.
-    const from = (one && lastWritten()?.[0]) || id + '\n' + together(parts, picks);
-    // The words you had written stay when the page changed under them. You find them again until you take passages of the page as it is now.
-    const last = lastWritten((k, x) => k === from || (!taken() && x.rev !== rev()));
-    if (typeof words !== 'string' && last && last[0] !== from) toast('One of the two has changed since you wrote this.', 6000);
-    box.value = typeof words === 'string' ? words : last?.[1].words ?? together(parts, picks);
+    const from = (one && lastWritten()?.[0]) || id + '\n' + fresh;
+    // Whatever you wrote by hand stays until kept or thrown away on purpose; taking fresh passages starts from them.
+    const last = lastWritten((k, x) => k === from || !taken());
+    if (typeof words !== 'string' && last && last[1].rev !== rev()) toast('One of the two has changed since you wrote this.', 6000);
+    box.value = typeof words === 'string' ? words : last?.[1].words ?? fresh;
     const fit = () => { box.style.height = 'auto'; box.style.height = box.scrollHeight + 'px'; };
-    box.addEventListener('input', () => { fit(); write(from, box.value); });
-    if (typeof words === 'string') write(from, words);
-    left.set(id, { c, picks: one ? left.get(id)?.picks || picks : picks, hand: true });
-    back = one ? null : () => { both(); page.querySelector('.tw-go').focus(); follow(); };
-    box.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); back ? back() : ctx.back(); } });
     const save = () => settle({ choice: 'save-merged', mergedText: /\r\n/.test(c.current.text) ? box.value.replace(/\n/g, '\r\n') : box.value }, () => 'Kept. Both versions are in the trash.');
+    const keepBtn = one ? null : press('Keep this', save, 'main');
+    const reset = one ? null : press('Start over', () => {
+      dropWritten();
+      box.value = fresh;
+      fit();
+      syncReset();
+      box.focus({ preventScroll: true });
+    });
+    back = one ? null : () => { both(); page.querySelector('.tw-go').focus(); follow(); };
+    const head = h('header', { class: 'tw-head' }, h('h1', null, name(c)), one ? h('a', { class: 'mbt', href: home() }, 'Open the page') : [press('Back to both', back), keepBtn]);
+    const syncReset = () => {
+      if (!reset) return;
+      const show = box.value !== fresh || Boolean(lastWritten());
+      if (show && !reset.isConnected) head.insertBefore(reset, keepBtn);
+      else if (!show && reset.isConnected) reset.remove();
+    };
+    box.addEventListener('input', () => { fit(); write(from, box.value); syncReset(); });
+    if (typeof words === 'string') write(from, words);
+    syncReset();
+    left.set(id, { c, picks: one ? left.get(id)?.picks || picks : picks, hand: true });
+    box.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); back ? back() : ctx.back(); } });
     page.classList.remove('taking');
     page.replaceChildren(
-      h('header', { class: 'tw-head' }, h('h1', null, name(c)), one ? h('a', { class: 'mbt', href: home() }, 'Open the page') : [press('Back to both', back), press('Keep this', save, 'main')]),
+      head,
       h('div', { class: 'tw scroller' }, h('div', { class: 'tw-text' }, box)));
     fit(); box.focus({ preventScroll: true }); box.setSelectionRange(0, 0);
   }
@@ -159,7 +191,7 @@ export function mount(main, route, ctx) {
     parts = c.recordConflicts ? c.recordConflicts.map(r => ({ mine: wordsOf(r.current), theirs: wordsOf(r.other) })) : forks(c.diff); picks = [];
     const still = was && JSON.stringify(was.c.rev) === rev();
     if (still) picks = was.picks;
-    if (still && was.hand) byHand(); else both();
+    if (still && was.hand) byHand(mine); else both();
     return true;
   }
   read();
