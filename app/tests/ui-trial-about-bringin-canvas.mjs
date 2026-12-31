@@ -77,15 +77,16 @@ try {
     await page.waitForSelector('.page-panel:not([hidden])');
     equal(await page.locator('#try-bar').count(), 1, 'trial stayed open after Enter on Contents');
 
-    // Close Contents and press Escape to cancel trial cleanly back to mordant.
+    // Close Contents panel on first Escape (or cancel trial), then ensure trial closes cleanly back to mordant.
     await page.keyboard.press('Escape');
+    if (await page.locator('#try-bar').count()) await page.keyboard.press('Escape');
     await waitForCondition(async () => (await page.locator('#try-bar').count()) === 0, 'trial closed on Escape', 6000);
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'mordant');
   });
 
   await runner.check('Settings -> About in a browser never renders literal null', async () => {
-    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant&light=day#settings/about`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.set-about .set-built');
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&nopharos&theme=mordant&light=day#settings/about`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.set-about .set-about-head');
     const bad = await page.evaluate(() => {
       const about = document.querySelector('.set-about');
       const directNull = [...about.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim() === 'null');
@@ -96,7 +97,7 @@ try {
   });
 
   await runner.check('bring-in running progress line stays visible across themed .primary buttons and Habitus drops clip-path in forced-colors', async () => {
-    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant&light=day#studio/bring`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&nopharos&theme=mordant&light=day#bring-in`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.page.bringin .bring-none .primary');
 
     await page.evaluate(() => document.querySelector('.page.bringin').classList.add('reading'));
@@ -140,16 +141,16 @@ try {
   });
 
   await runner.check('Obsidian canvas Ctrl + mouse wheel zooms smoothly (~1.1x/notch) while trackpad pinch stays responsive', async () => {
-    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant&light=day#human-memory/notes/Board.canvas`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.cv-viewport .cv-world');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&nopharos&theme=mordant&light=day#human-memory/n/Board.canvas`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.cv .cv-node[data-node-id="n1"]');
 
     const getScale = () => page.evaluate(() => {
-      const t = document.querySelector('.cv-world')?.style.transform || '';
+      const t = document.querySelector('.cv-stage')?.style.transform || '';
       const m = /scale\(([^)]+)\)/.exec(t);
       return m ? parseFloat(m[1]) : NaN;
     });
     const sendWheel = (opts) => page.evaluate((o) => {
-      const vp = document.querySelector('.cv-viewport');
+      const vp = document.querySelector('.cv');
       const r = vp.getBoundingClientRect();
       vp.dispatchEvent(new WheelEvent('wheel', {
         clientX: r.left + r.width / 2,
