@@ -13,7 +13,11 @@ const GENERIC_HEADING_RE = /^(?:chapter|part|section|book|volume|act|scene|lette
 const PURE_ROMAN_RE = /^[ivxlcdm]+$/i;
 const PURE_NUMBER_RE = /^[0-9]+(?:[-/.][0-9]+)*$/;
 const CHAPTER_PREFIX_RE = /^(?:chapter|ch\.?|part|section|book|canto|letter)\s+(?:[0-9]+|[ivxlcdm]+)\s*[:.—–-]\s*/i;
-const WORD_RE = /[\p{L}\p{N}\p{M}]+(?:['’-][\p{L}\p{N}\p{M}]+)*/gu;
+// A word begins with a letter or a digit; an accent belongs to it only behind one, and what turns a sign into an emoji never
+// does. Chinese, Japanese and Korean stand without spaces, so a Latin name between them is a word of its own.
+const EAST = String.raw`\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}ー`;
+const RUN = String.raw`[[\p{L}\p{Nd}]--[${EAST}]][[\p{L}\p{Nd}\p{Mn}\p{Mc}]--[${EAST}\uFE00-\uFE0F]]*`;
+const WORD_RE = new RegExp(String.raw`${RUN}(?:['’\-]${RUN})*|[${EAST}][${EAST}\u3099\u309A]*`, 'gv');
 const LETTER_RE = /\p{L}/u;
 const LETTERS_RE = /\p{L}/gu;
 const UPPER_RE = /\p{Lu}/u;

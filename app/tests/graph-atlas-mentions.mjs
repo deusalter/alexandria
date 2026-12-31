@@ -130,6 +130,19 @@ await check('mention matching recognizes extended Latin, Cyrillic, and Greek nam
   assert.equal(hitsLower.length, 0, 'lowercase single-word non-Latin-1 titles must not match');
 });
 
+// 1c. What stands right beside a name does not hide it.
+await check('a name is found behind an emoji, between Japanese or Chinese, and before a footnote figure', async () => {
+  const src = { id: 'note:Study/Reading.md', relPath: 'Study/Reading.md', folder: 'Study', title: 'Reading Log' };
+  const linkedNotes = [src, ...['✍️ Writing Log', '1️⃣ First Draft', 'Walden', 'Thoreau', 'Čapek', 'Karel Capek'].map((title, i) => ({ id: `note:Other/${i}.md`, relPath: `Other/${i}.md`, folder: `Other${i}`, title }))];
+  const index = buildMentionIndex({ linkedNotes });
+  const found = (text) => findMentionsInText(src, text, index).map((h) => linkedNotes.find((n) => n.id === h.targetId).title).sort();
+  assert.deepEqual(found('I put it in the Writing Log last night.'), ['✍️ Writing Log']);
+  assert.deepEqual(found('We looked at 1 First Draft again.'), ['1️⃣ First Draft']);
+  assert.deepEqual(found('私は昨日Waldenを読みました。'), ['Walden']);
+  assert.deepEqual(found('我喜欢Karel Capek的书。'), ['Karel Capek']);
+  assert.deepEqual(found('We argued about Thoreau¹ and Čapek today.'), ['Thoreau', 'Čapek'].sort());
+});
+
 // 2. Caps and ordering: <=3 per target folder pair, <=6 per note, across top folders first.
 await check('caps enforce max 3 per folder pair, max 6 per note, prioritizing across top folders first', async () => {
   const src = { id: 'note:Novel/Draft/Scene.md', relPath: 'Novel/Draft/Scene.md', folder: 'Novel/Draft', title: 'Scene One' };
