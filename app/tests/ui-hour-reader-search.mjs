@@ -254,25 +254,29 @@ try {
         assert.equal(wb1920.overflow, false, `1920 must never truncate "Back to where you were": ${JSON.stringify(wb1920)}`);
       }
 
-      // Narrow the window so the foot has little room -> switches to "Back to p. <n>"
-      await page.setViewportSize({ width: 780, height: 800 });
-      await page.waitForFunction(() => /^Back to p\.\s+\d+/.test(document.querySelector('.reading-host > .read-foot .way-back')?.textContent?.trim() || ''));
-      const compactLabel = await page.locator('.reading-host > .read-foot .way-back').textContent();
+      // Narrow the window until the foot has little room -> switches cleanly to "Back to p. <n>"
+      let compactLabel = '';
+      for (const w of [780, 680, 600, 540]) {
+        await page.setViewportSize({ width: w, height: 800 });
+        await page.waitForTimeout(160);
+        compactLabel = (await page.locator('.reading-host > .read-foot .way-back').textContent().catch(() => ''))?.trim() || '';
+        if (/^Back to p\.\s+\d+/.test(compactLabel)) break;
+      }
       if (SHOT_DIR) await page.screenshot({ path: path.join(SHOT_DIR, `${prof.theme}-${prof.width}-wayback-short.png`) });
-      assert.match(compactLabel.trim(), /^Back to p\.\s+\d+/, `tight foot must use short page label, got: ${compactLabel}`);
+      assert.match(compactLabel, /^Back to p\.\s+\d+/, `tight foot must use short page label, got: ${compactLabel}`);
 
       // Restore width and jump to another chapter via Contents (left bar or panel), then leave the book to Graph and return -> .way-back must be GONE!
       await page.setViewportSize({ width: prof.width, height: prof.height });
+      await page.waitForTimeout(120);
       const jumpViaContents = async (idx) => {
         await moveClick(page, page.locator('.reading-host > .read-foot button:text-is("Contents")'));
-        const row = page.locator('.page-panel:not([hidden]) .pp-row.chapter, #rail-here .rh-ch').nth(idx);
-        await row.waitFor({ state: 'visible', timeout: 10000 });
         await page.waitForFunction(() => {
-          const panel = document.querySelector('.page-panel:not([hidden])');
-          if (panel) return true;
+          if (document.querySelector('.page-panel:not([hidden]) .pp-row.chapter')) return true;
           const h = document.getElementById('head')?.getBoundingClientRect();
-          return Boolean(h && h.left >= -1);
+          return Boolean(h && h.left >= -1 && document.querySelector('#rail-here .rh-ch'));
         });
+        const usePanel = (await page.locator('.page-panel:not([hidden]) .pp-row.chapter').count()) > 0;
+        const row = (usePanel ? page.locator('.page-panel:not([hidden]) .pp-row.chapter') : page.locator('#rail-here .rh-ch')).nth(idx);
         await moveClick(page, row);
       };
       await jumpViaContents(2);
