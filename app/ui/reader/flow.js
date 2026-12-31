@@ -453,11 +453,73 @@ export function makeFlow(scroller, o) {
     if (g?.spread && end < blocks.length && pages % 2) pages++;
     return pages;
   };
-  const chunkLayoutKey = (P) => `${P.id}|${P.chapter.blocks.length}|${geo.letters}|${geo.measure}|${geo.pageH}|${geo.fold}|${geo.spread ? 1 : 0}|${type.edge}|${P.own?.dir || 'ltr'}|${geo.narrow ? 1 : 0}|${o.notesUnder?.() ? 1 : 0}|${fontGen}`;
+  const chapterStamp = (blocks) => {
+    const N = blocks.length;
+    let h = 2166136261 ^ N;
+    const mix = (s) => { for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); };
+    let chars = 0;
+    for (let i = 0; i < N; i++) {
+      const b = blocks[i];
+      chars += b.text ? b.text.length : (b.lines ? b.lines.length * 40 : (b.rows ? b.rows.length * 30 : 12));
+    }
+    h = Math.imul(h ^ chars, 16777619);
+    for (const i of [0, N >> 2, N >> 1, (N * 3) >> 2, N - 1]) {
+      const b = blocks[i];
+      if (b) mix(`${i}:${b.id || ''}:${b.kind || ''}:${b.text ? b.text.length : 0}`);
+    }
+    return (h >>> 0).toString(36);
+  };
+  const chunkLayoutKey = (P) => {
+    const theme = typeof document !== 'undefined' ? (document.documentElement.dataset.theme || '') : '';
+    const avgKey = Number.isFinite(geo.avg) ? geo.avg.toFixed(3) : '0';
+    const closeKey = Number.isFinite(geo.close) ? geo.close.toFixed(4) : '0';
+    const face = String(geo.letters || '').split(',')[0] || '';
+    const stamp = P._chapterStamp || (P._chapterStamp = chapterStamp(P.chapter.blocks));
+    return `${P.id}|${P.chapter.blocks.length}|${stamp}|${theme}|${face}|${geo.read}|${avgKey}|${closeKey}|${geo.measure}|${geo.pageH}|${geo.fold}|${geo.spread ? 1 : 0}|${type.edge}|${P.own?.dir || 'ltr'}|${geo.narrow ? 1 : 0}|${o.notesUnder?.() ? 1 : 0}`;
+  };
+  const packChunk = (c) => [
+    c.start,
+    c.end,
+    Math.round((c.spacerH || 0) * 100) / 100,
+    c.textIndent ?? null,
+    c.carryLong ? 1 : 0,
+    c.globalColStart,
+    c.showStart,
+    c.showEnd,
+    c.ownedPages,
+  ];
+  const unpackChunks = (packed) => {
+    const out = packed.map((t) => ({
+      start: t[0],
+      end: t[1],
+      spacerH: t[2],
+      textIndent: t[3],
+      carryLong: Boolean(t[4]),
+      globalColStart: t[5],
+      showStart: t[6],
+      showEnd: t[7],
+      ownedPages: t[8],
+      exact: true,
+      nextSpec: null,
+    }));
+    for (let i = 0; i < out.length - 1; i++) out[i].nextSpec = out[i + 1];
+    return out;
+  };
   function hydrateChunkCache(P) {
-    const cached = chunkCountCache.get(chunkLayoutKey(P));
+    const key = chunkLayoutKey(P);
+    let cached = chunkCountCache.get(key);
+    if (!cached && Array.isArray(globalThis.ALEXANDRIA_CHUNK_CUTS)) {
+      const row = globalThis.ALEXANDRIA_CHUNK_CUTS.find((r) => r && r.key === key && Array.isArray(r.chunks) && r.chunks.length);
+      if (row) {
+        cached = { chunks: unpackChunks(row.chunks), headingPages: Array.isArray(row.headingPages) ? row.headingPages : [] };
+        chunkCountCache.set(key, cached);
+        while (chunkCountCache.size > CHUNK_CACHE_MAX) chunkCountCache.delete(chunkCountCache.keys().next().value);
+      }
+    }
     if (!cached?.chunks?.length) return false;
-    P._chunks = cached.chunks.map((c) => ({ ...c }));
+    const cloned = cached.chunks.map((c) => ({ ...c, exact: true, nextSpec: null }));
+    for (let i = 0; i < cloned.length - 1; i++) cloned[i].nextSpec = cloned[i + 1];
+    P._chunks = cloned;
     P._headingPages = new Map(cached.headingPages || []);
     P._chunkHeldTotal = null;
     P._chunksComplete = true;
@@ -467,12 +529,24 @@ export function makeFlow(scroller, o) {
   function saveChunkCache(P) {
     if (!P?._chunks?.length || !P._chunksComplete) return;
     const key = chunkLayoutKey(P);
+    const cloned = P._chunks.map((c) => ({ ...c, exact: true, nextSpec: null }));
+    for (let i = 0; i < cloned.length - 1; i++) cloned[i].nextSpec = cloned[i + 1];
+    const headingPages = [...(P._headingPages?.entries() || [])];
     if (chunkCountCache.has(key)) chunkCountCache.delete(key);
-    chunkCountCache.set(key, {
-      chunks: P._chunks.map((c) => ({ ...c })),
-      headingPages: [...(P._headingPages?.entries() || [])],
-    });
+    chunkCountCache.set(key, { chunks: cloned, headingPages });
     while (chunkCountCache.size > CHUNK_CACHE_MAX) chunkCountCache.delete(chunkCountCache.keys().next().value);
+    if (!o.beside && P.chapter.blocks.length >= CHUNK_THRESHOLD && typeof fetch === 'function' && typeof location !== 'undefined' && /^https?:/.test(location.protocol)) {
+      const row = { key, chunks: cloned.map(packChunk), ...(headingPages.length ? { headingPages } : {}) };
+      const rows = Array.isArray(globalThis.ALEXANDRIA_CHUNK_CUTS) ? globalThis.ALEXANDRIA_CHUNK_CUTS : [];
+      globalThis.ALEXANDRIA_CHUNK_CUTS = [row, ...rows.filter((r) => r && r.key !== key)].slice(0, CHUNK_CACHE_MAX);
+      fetch('/api/chunk-cuts', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(row),
+        keepalive: true,
+        cache: 'no-store',
+      }).catch(() => {});
+    }
   }
   function initChunks(P) {
     const blocks = P.chapter.blocks, N = blocks.length;
