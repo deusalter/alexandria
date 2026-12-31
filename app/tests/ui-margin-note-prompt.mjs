@@ -177,4 +177,77 @@ await notesSuite(({ check, open, kept }) => [
     equal([await p.locator(book + ' mark').count(), kept(14).length], [0, 0], 'narrow 760x720: words untouched');
     await p.close();
   }),
+
+  () => check('scrolled 1920 (Engine night low paragraph and Proof day second note): new note line opens in sight above the foot', async () => {
+    const inSightCheck = (p, label) => p.evaluate((lbl) => {
+      const nt = document.activeElement;
+      const r = nt.getBoundingClientRect();
+      const foot = document.querySelector('.read-foot');
+      const fr = foot && !foot.hidden && !document.body.classList.contains('book-away') ? foot.getBoundingClientRect() : null;
+      const limit = fr && fr.height > 0 ? Math.min(innerHeight, fr.top) : innerHeight;
+      return {
+        label: lbl,
+        isNt: nt?.classList?.contains('nt') || false,
+        top: Math.round(r.top),
+        bottom: Math.round(r.bottom),
+        limit: Math.round(limit),
+      };
+    }, label);
+
+    // Engine night 1920 scrolled: paragraph low in the chapter opens its note in sight.
+    const pe = await open(1, { w: 1920, h: 1080, theme: 'engine', light: 'night' });
+    await pe.waitForSelector('.book.scrolled .blk');
+    await words(pe, 1, 20, 3);
+    await pe.locator('.selbar button', { hasText: /^Note$/ }).click();
+    await pe.waitForFunction(() => document.activeElement?.classList.contains('nt'));
+    const re = await inSightCheck(pe, 'engine night 1920');
+    ok(re.isNt && re.top >= 0 && re.bottom <= re.limit, `engine night 1920 note must open in sight: ${JSON.stringify(re)}`);
+    await pe.keyboard.press('Escape');
+    await pe.close();
+
+    // Proof day 1920 scrolled: a second note stacked below a tall first note opens in sight above the foot.
+    const pp = await open(2, { w: 1920, h: 1080, theme: 'proof', light: 'day' });
+    await pp.waitForSelector('.book.scrolled .blk');
+    await words(pp, 2, 20, 2);
+    await pp.locator('.selbar button', { hasText: /^Note$/ }).click();
+    await pp.waitForFunction(() => document.activeElement?.classList.contains('nt'));
+    await pp.keyboard.type('Tall first note. '.repeat(45));
+    await pp.keyboard.press('Escape');
+    await words(pp, 2, 20, 3);
+    await pp.locator('.selbar button', { hasText: /^Note$/ }).click();
+    await pp.waitForFunction(() => document.activeElement?.classList.contains('nt'));
+    const rp = await inSightCheck(pp, 'proof day 1920 2nd note');
+    ok(rp.isNt && rp.top >= 0 && rp.bottom <= rp.limit, `proof day 1920 2nd note must open in sight: ${JSON.stringify(rp)}`);
+    await pp.keyboard.press('Escape');
+    await pp.close();
+  }),
+
+  () => check('Proof night 1280 turned: after closing a first note, pressing n on words of the next paragraph focuses the new note', async () => {
+    const p = await open(1, { w: 1280, h: 800, theme: 'proof', light: 'night' });
+    const book = '.book[data-text="t-moby-dick-1"]';
+    await p.evaluate(() => AX.state.page.flow.setType({ turned: true }));
+    await p.waitForFunction(() => document.querySelector('.book.turned'));
+
+    // First note on paragraph 1, closed with Ctrl+Enter.
+    await words(p, 1, 20, 1);
+    await p.locator('.selbar button', { hasText: /^Note$/ }).click();
+    await p.waitForFunction(() => document.activeElement?.classList.contains('nt'));
+    await p.keyboard.type('First note.');
+    await p.keyboard.press('Control+Enter');
+    await p.waitForFunction(() => !document.activeElement?.classList.contains('nt'));
+
+    // Select words in the next paragraph and press n -> focuses the new note with "Your note" prompt.
+    await words(p, 1, 20, 2);
+    await p.keyboard.press('n');
+    await p.waitForFunction(() => document.activeElement?.classList.contains('nt'));
+    const second = await p.evaluate(() => ({
+      isNt: document.activeElement?.classList?.contains('nt') || false,
+      empty: document.activeElement?.hasAttribute('data-empty') || false,
+      placeholder: document.activeElement?.getAttribute('data-placeholder') || '',
+      notes: document.querySelectorAll('.note').length,
+    }));
+    ok(second.isNt && second.empty && second.placeholder === 'Your note' && second.notes >= 2, `n must focus new note: ${JSON.stringify(second)}`);
+    await p.keyboard.press('Escape');
+    await p.close();
+  }),
 ]);
