@@ -27,8 +27,11 @@ const blocks = [];
 for (let i = 1; i <= 2000; i++) {
   if (i === 1) {
     blocks.push({ id: `${textId}:b1`, n: 1, kind: 'h', level: 1, text: 'A Winter Chronicle of the Northern Soundings' });
+  } else if (i === 2) {
+    blocks.push({ id: `${textId}:b2`, n: 2, kind: 'h', level: 2, text: 'Chapter 1: The Harbour Lanterns' });
   } else if (i % 100 === 0) {
-    blocks.push({ id: `${textId}:b${i}`, n: i, kind: 'h', level: 2, text: `Part ${i / 100}: The Reach Beyond Point ${i / 100}` });
+    const chNo = i / 100 + 1;
+    blocks.push({ id: `${textId}:b${i}`, n: i, kind: 'h', level: 2, text: `Chapter ${chNo}: The Reach Beyond Point ${chNo}` });
   } else {
     const s1 = SENTENCES[(i * 3) % SENTENCES.length];
     const s2 = SENTENCES[(i * 5 + 1) % SENTENCES.length];
@@ -49,15 +52,15 @@ fs.writeFileSync(path.join(bookDir, 'meta.json'), JSON.stringify({
   progress: 0.01,
   acquired: '2026-01-10',
   spineColor: '#2B3BD9',
-  chapters: [{ id: textId, file: '01-chapter.json', title: 'Whole Book', seq: 1 }],
+  chapters: [{ id: textId, file: '01-chapter.json', title: 'Section 1', seq: 1 }],
 }, null, 2));
 
 fs.writeFileSync(path.join(textDir, '01-chapter.json'), JSON.stringify({
   id: textId,
   workId: bookId,
   seq: 1,
-  title: 'Whole Book',
-  label: 'Whole Book',
+  title: 'Section 1',
+  label: 'Section 1',
   blocks,
   footnotes: [],
 }));
@@ -79,8 +82,8 @@ try {
   await putState('light', 'night');
   await putState('nav', 'left');
   await putState('type', { size: 20, turned: true, edge: 'even' });
-  await putState(`place.${bookId}`, { textId, block: `${textId}:b2`, at: 0, book: 0 });
-  for (const bi of [4, 240, 1499]) {
+  await putState(`place.${bookId}`, { textId, block: `${textId}:b3`, at: 0, book: 0 });
+  for (const bi of [4, 240, 1501]) {
     const b = blocks[bi];
     await fetch(`${srv.baseUrl}/api/annotations`, {
       method: 'POST',
@@ -104,6 +107,21 @@ try {
       window.__tOpen = performance.now();
       window.__tFirst = 0;
       window.__longTasks = [];
+      window.__totalHistory = [];
+      window.__readNObs = new MutationObserver(() => {
+        const el = document.querySelector('.read-n');
+        if (!el) return;
+        const text = el.textContent || '';
+        const m = /of\s+([\d,]+)$/.exec(text);
+        if (!m) return;
+        const total = Number(m[1].replace(/,/g, ''));
+        const approx = Boolean(el.querySelector('.read-approx'));
+        const last = window.__totalHistory.at(-1);
+        if (!last || last.total !== total || last.approx !== approx) {
+          window.__totalHistory.push({ total, approx });
+        }
+      });
+      window.__readNObs.observe(document.body, { subtree: true, childList: true, characterData: true });
       window.__po = new PerformanceObserver((list) => {
         for (const e of list.getEntries()) {
           window.__longTasks.push({
@@ -179,13 +197,17 @@ try {
     await page.waitForFunction(() => Boolean(window.AX.state.page.flow.active?._chunksComplete), null, { timeout: 15000 });
 
     const settled = await page.evaluate(() => {
+      window.__readNObs?.disconnect();
       const P = window.AX.state.page.flow.active;
       const afterFirst = window.__longTasks.filter((t) => t.start > window.__tFirst + 20);
+      const readNEl = document.querySelector('.read-n');
       return {
         pages: P.pages,
         sheets: P.sheets,
         chunks: P._chunks?.length || 0,
-        readN: document.querySelector('.read-n')?.textContent || '',
+        readN: readNEl?.textContent || '',
+        approxNow: Boolean(readNEl?.querySelector('.read-approx')),
+        totalHistory: window.__totalHistory || [],
         afterFirstOver100: afterFirst.filter((t) => t.dur > 100),
         maxAfterFirst: afterFirst.reduce((m, t) => Math.max(m, t.dur), 0),
       };
@@ -194,7 +216,65 @@ try {
     const overLimit = settled.afterFirstOver100.filter((t) => t.dur > postTaskLimit);
     must(overLimit.length === 0, `long tasks > ${postTaskLimit} ms after first spread: ${JSON.stringify(overLimit)}`);
     must(settled.pages > 350 && settled.pages < 550, `unexpected settled pages: ${settled.pages}`);
-    must(!settled.readN.includes('~'), `expected exact page count without ~ once slices complete, got "${settled.readN}"`);
+    must(!settled.approxNow, `expected exact page count without ~ once slices complete, got "${settled.readN}"`);
+    const distinctTotals = [...new Set(settled.totalHistory.map((h) => h.total))];
+    must(distinctTotals.length <= 2, `page total should hold first estimate and change at most once, got ${JSON.stringify(settled.totalHistory)}`);
+    if (settled.totalHistory.length >= 2) {
+      must(settled.totalHistory[0].approx === true && settled.totalHistory.at(-1).approx === false, `expected ~ while measuring then exact at end, got ${JSON.stringify(settled.totalHistory)}`);
+    }
+  });
+
+  await runner.check('resize round-trip 1920 -> 1366 -> 1920 settles on the exact same page count, and found chapters show their own title and pages left', async () => {
+    // Check found chapter title and pages left at Chapter 1 (Chunk 0) and Chapter 12 (late chunk).
+    await page.evaluate(async () => {
+      await window.AX.state.page.flow.go('t-single-long-1', { block: 't-single-long-1:b3', at: 0 });
+    });
+    await page.waitForFunction(() => Boolean(window.AX.state.page.flow.active?._chunksComplete), null, { timeout: 15000 });
+    const ch1Foot = await page.evaluate(() => ({
+      name: document.querySelector('.read-name')?.textContent?.trim() || '',
+      left: document.querySelector('.read-left')?.textContent?.trim() || '',
+      pages: window.AX.state.page.flow.active.pages,
+    }));
+    must(/Chapter 1/.test(ch1Foot.name) && !/Section 1/.test(ch1Foot.name), `expected found chapter 1 title in foot, got ${JSON.stringify(ch1Foot)}`);
+    const ch1LeftNum = parseInt(ch1Foot.left, 10);
+    must(Number.isFinite(ch1LeftNum) && ch1LeftNum > 0 && ch1LeftNum < 60, `expected pages left in Chapter 1 (<60, not whole book), got ${JSON.stringify(ch1Foot)}`);
+
+    // Jump to Chapter 12 (block b1100, inside a later chunk) and verify foot title and pages left to Chapter 13.
+    await page.evaluate(async () => {
+      await window.AX.state.page.flow.go('t-single-long-1', { block: 't-single-long-1:b1102', at: 0 });
+    });
+    await page.waitForFunction(() => window.AX.state.page.flow.active.blocks.has('t-single-long-1:b1102'), null, { timeout: 10000 });
+    await page.waitForTimeout(150);
+    const ch12Foot = await page.evaluate(() => ({
+      chunkIdx: window.AX.state.page.flow.active._chunkIdx,
+      name: document.querySelector('.read-name')?.textContent?.trim() || '',
+      left: document.querySelector('.read-left')?.textContent?.trim() || '',
+      readN: document.querySelector('.read-n')?.textContent?.trim() || '',
+    }));
+    must(ch12Foot.chunkIdx > 5, `expected b1102 in later chunk, got ${JSON.stringify(ch12Foot)}`);
+    must(/Chapter 12/.test(ch12Foot.name), `expected found Chapter 12 title in foot, got ${JSON.stringify(ch12Foot)}`);
+    const ch12LeftNum = parseInt(ch12Foot.left, 10);
+    must(Number.isFinite(ch12LeftNum) && ch12LeftNum > 0 && ch12LeftNum < 60, `expected pages left in Chapter 12 (<60), got ${JSON.stringify(ch12Foot)}`);
+
+    // Stand on Chunk 1 (~page 13), record settled 1920 total, resize 1920 -> 1366 -> 1920, verify identical count.
+    await page.evaluate(async () => {
+      await window.AX.state.page.flow.go('t-single-long-1', { block: 't-single-long-1:b55', at: 0 });
+    });
+    await page.waitForFunction(() => window.AX.state.page.flow.active._chunkIdx === 1 && window.AX.state.page.flow.active._chunksComplete, null, { timeout: 15000 });
+    const total1920Before = await page.evaluate(() => window.AX.state.page.flow.active.pages);
+
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.waitForFunction(() => window.AX.state.page.flow.geo.W <= 1366 && Boolean(window.AX.state.page.flow.active?._chunksComplete), null, { timeout: 15000 });
+    const total1366 = await page.evaluate(() => window.AX.state.page.flow.active.pages);
+    must(total1366 > total1920Before, `expected more pages at 1366x768 (${total1366}) than at 1920x1080 (${total1920Before})`);
+
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.waitForFunction(() => window.AX.state.page.flow.geo.W >= 1800 && Boolean(window.AX.state.page.flow.active?._chunksComplete), null, { timeout: 15000 });
+    const total1920After = await page.evaluate(() => ({
+      pages: window.AX.state.page.flow.active.pages,
+      approx: Boolean(document.querySelector('.read-n .read-approx')),
+    }));
+    must(total1920After.pages === total1920Before && !total1920After.approx, `expected identical 1920x1080 count after resize round-trip: before=${total1920Before}, after=${JSON.stringify(total1920After)}`);
   });
 
   await runner.check('crossing chunk boundaries forward/back, jumping to paragraph 1500, and switching Scroll/Pages work cleanly', async () => {
@@ -228,17 +308,17 @@ try {
     const back0 = await page.evaluate(() => window.AX.state.page.flow.sheetIndex);
     must(back0 === chunk0End.sheets - 1, `expected sheet ${chunk0End.sheets - 1} turning back, got ${back0}`);
 
-    // Jump directly to paragraph 1500 (note anchored there) and confirm block + margin note appear.
+    // Jump directly to paragraph 1502 (note anchored there) and confirm block + margin note appear.
     await page.evaluate(async () => {
-      await window.AX.state.page.flow.go('t-single-long-1', { block: 't-single-long-1:b1500', at: 0 });
+      await window.AX.state.page.flow.go('t-single-long-1', { block: 't-single-long-1:b1502', at: 0 });
     });
-    await page.waitForFunction(() => window.AX.state.page.flow.active.blocks.has('t-single-long-1:b1500'), null, { timeout: 10000 });
-    const at1500 = await page.evaluate(() => {
+    await page.waitForFunction(() => window.AX.state.page.flow.active.blocks.has('t-single-long-1:b1502'), null, { timeout: 10000 });
+    const at1502 = await page.evaluate(() => {
       const P = window.AX.state.page.flow.active;
-      const shownNotes = [...P.items.right, ...P.items.left].filter((it) => it.block === 't-single-long-1:b1500' && it._shown);
+      const shownNotes = [...P.items.right, ...P.items.left].filter((it) => it.block === 't-single-long-1:b1502' && it._shown);
       return { chunkIdx: P._chunkIdx, sheet: window.AX.state.page.flow.sheetIndex, noteCount: shownNotes.length };
     });
-    must(at1500.chunkIdx > 10 && at1500.sheet > 100 && at1500.noteCount === 1, `unexpected state at b1500: ${JSON.stringify(at1500)}`);
+    must(at1502.chunkIdx > 10 && at1502.sheet > 100 && at1502.noteCount === 1, `unexpected state at b1502: ${JSON.stringify(at1502)}`);
 
     // Switch to Scroll (mounts all 2,000 blocks) and back to Pages (re-chunks cleanly).
     await page.evaluate(() => window.AX.state.page.flow.setType({ turned: false }));
