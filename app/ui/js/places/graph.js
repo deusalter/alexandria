@@ -82,6 +82,7 @@ export const graphHost = { gid: null, frame: null, ready: false, shown: false, f
 const G = graphHost;
 let host, veil;
 let atlasPreload = null;
+let pendingSketchPress = null;
 function prefetchAtlas() {
   const token = localStorage.getItem('alexandria.token') || '';
   const headers = token ? { 'X-Alexandria-Token': token } : undefined;
@@ -126,6 +127,16 @@ function ensureHost() {
   if (host) return;
   host = h('div', { id: 'graph-host', 'aria-hidden': 'true' }, veil = h('div', { class: 'graph-veil', 'aria-hidden': 'true' }, h('span', { class: 'gv-name' })));
   document.body.append(host);
+  veil.addEventListener('click', e => {
+    if (G.ready || !G.gid) return;
+    const hit = e.target?.closest?.('.gv-sketch [data-id], .gv-sketch [data-land]');
+    if (!hit) return;
+    veil.querySelectorAll('.gv-hit.picked').forEach(el => el.classList.remove('picked'));
+    hit.classList.add('picked');
+    const id = hit.getAttribute('data-id');
+    const land = hit.getAttribute('data-land');
+    pendingSketchPress = id ? { gid: G.gid, kind: 'node', id } : land ? { gid: G.gid, kind: 'land', land } : null;
+  });
   // Search covers the whole window. The graph watches its host's visibility
   // to stop drawing and resume the same view, just as when leaving the page.
   heed('search:visibility', cover);
@@ -164,6 +175,7 @@ function load(gid) {
     else forget(old);
   }
   G.gid = gid;
+  pendingSketchPress = null;
   const g = GRAPHS[gid];
   host.dataset.graph = gid;
   if (gid === 'atlas' && !G.frames[gid] && !atlasPreload) atlasPreload = prefetchAtlas();
@@ -318,6 +330,10 @@ window.addEventListener('message', ev => {
     if (gid && Array.isArray(m.nodes)) G.frames[gid].index = m.nodes;
     return;
   }
+  if (m.type === 'atlas.layout' && Array.isArray(m.lands)) {
+    firstSight().then(mod => mod.saveAtlasLayout(m.lands)).catch(() => {});
+    return;
+  }
   if (ev.source !== G.win()) return;
   if (m.type === 'graph.whole') return void (old && scheduleChange(null));
   if (m.type === 'graph.legend') {
@@ -370,8 +386,9 @@ function atFirst(gid) {
   const light = document.documentElement.dataset.light === 'night' ? 'night' : 'day';
   const key = `last-${gid}-${theme}-${light}`;
   const waits = () => G.gid === gid && !G.frames[gid]?.ready && !shown;
-  const byName = () => waits() && (veil.querySelector('.gv-name').textContent = GRAPHS[gid].name);
-  return firstSight().then(m => m.show(veil, gid, waits, src => shows({ plain: true, id: key }, src))).then(there => there || byName(), byName);
+  const byName = () => waits() && gid !== 'atlas' && (veil.querySelector('.gv-name').textContent = GRAPHS[gid].name);
+  const pre = gid === 'atlas' ? atlasPreload : null;
+  return firstSight().then(m => m.show(veil, gid, waits, src => shows({ plain: true, id: key }, src), pre)).then(there => there || byName(), byName);
 }
 /** Keeps what it looks like now that it is drawn, if it is as it always opens. */
 function keepLook(gid, rec) {
@@ -474,7 +491,18 @@ async function markReady(gid) {
   G.ready = true; host.dataset.state = 'ready'; hand.redraw();
   applyPendingRestore(gid);
   days?.ready();
-  if (G.shown) find?.replay?.();
+  const pressed = pendingSketchPress && pendingSketchPress.gid === gid ? pendingSketchPress : null;
+  pendingSketchPress = null;
+  if (pressed && G.shown && G.gid === gid) {
+    if (pressed.kind === 'node') {
+      const hash = parts.addressOf(pressed.id);
+      if (hash) openNode(hash, pressed.id);
+      else tell({ op: 'open', id: pressed.id });
+    } else if (pressed.kind === 'land') {
+      tell({ op: 'goLand', land: pressed.land });
+    }
+  }
+  if (G.shown && !pressed) find?.replay?.(); // what was pressed on the sketch goes before what was typed in Find
   keepLook(gid, rec);
 }
 
@@ -582,6 +610,7 @@ G.show = function (gid) {
 };
 G.hide = function () {
   if (!host || !G.shown) return;
+  pendingSketchPress = null;
   G.shown = false; cover(false);
   // Focus must not stay in a hidden frame, or the next keys would go nowhere visible.
   if (document.activeElement && document.activeElement.tagName === 'IFRAME') { G.frame?.blur(); window.focus(); document.getElementById('main')?.focus({ preventScroll: true }); }
