@@ -535,8 +535,10 @@ export function hosted(g) {
       before = null;
       beside();
       if (m.view != null) {
-        if (g.restore) g.restore(m.view);
-        else g.giveBack(m.view);
+        const cur = g.view?.();
+        const view = cur && !('books' in cur) && typeof m.view === 'object' && 'books' in m.view ? m.view.books : m.view;
+        if (g.restore) g.restore(view);
+        else g.giveBack(view);
       }
       away = Boolean(m.away);
       if (m.selected && where.has(m.selected)) {

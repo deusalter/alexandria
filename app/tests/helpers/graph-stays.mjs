@@ -111,6 +111,49 @@ export async function stays(drawings) {
         must(await frame().evaluate(() => !window.graph.away()), 'wheel zoom-out did not return to whole view');
         await anew(title);
       });
+      await runner.check(`${graph}: dragged aside, one wheel notch out keeps your place; all in sight draws the note`, async () => {
+        if (graph === 'cloisonne' || graph === 'murmuration') {
+          await page.mouse.move(640, 400);
+          await page.mouse.wheel(0, -450);
+          await frame().waitForFunction(() => window.graph.resting());
+        }
+        for (let k = 0; k < 2; k++) {
+          await page.mouse.move(900, 600);
+          await page.mouse.down();
+          await page.mouse.move(420, 260, { steps: 6 });
+          await page.mouse.up();
+          await frame().waitForFunction(() => window.graph.resting());
+        }
+        await mark();
+        const title = await comes(page);
+        await page.waitForTimeout(450);
+        must(await same(), 'the drawing began again while dragged aside');
+        // One wheel notch outwards must not count as seeing all of it while still aside.
+        await page.mouse.move(640, 400);
+        await page.mouse.wheel(0, 120);
+        await frame().waitForFunction(() => window.graph.resting());
+        await page.waitForTimeout(450);
+        must(await same(), 'one wheel notch out redrew the drawing while still aside');
+        must(await frame().evaluate(() => window.graph.away()), 'one wheel notch out cleared away while still aside');
+        if (graph === 'celestial' || graph === 'planet') {
+          // Turning a sphere aside hides part of it at any distance: wheeling out further still keeps your place.
+          await page.mouse.wheel(0, 400);
+          await frame().waitForFunction(() => window.graph.resting());
+          await page.waitForTimeout(350);
+          must(await same(), 'wheeling out while turned aside redrew the sphere');
+          await control({ op: 'whole' });
+          await anew(title);
+        } else {
+          // Planar drawings: wheeling out until all of it fits on screen draws the note anew.
+          for (let i = 0; i < 16; i++) {
+            if (await frame().evaluate(() => !window.graph.away())) break;
+            await page.mouse.wheel(0, 300);
+            await page.waitForTimeout(40);
+          }
+          must(await frame().evaluate(() => !window.graph.away()), 'wheeling out until all is in sight did not clear away');
+          await anew(title);
+        }
+      });
       await runner.check(`${graph}: moving while a replacement is already loading cancels it and keeps your view`, async () => {
         let release = () => {};
         const gate = new Promise(r => (release = r));
