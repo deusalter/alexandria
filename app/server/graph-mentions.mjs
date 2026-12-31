@@ -3,6 +3,8 @@
 // Runs inside the graph worker in O(words) per note with per-note incremental caching.
 import crypto from 'node:crypto';
 import { COMMON_WORDS } from './common-words.mjs';
+import { bare } from './bare.mjs';
+import { UNSPACED } from '../ui/js/match.js';
 
 const MAX_MENTIONS_PER_NOTE = 6;
 const MAX_PER_FOLDER_PAIR = 3;
@@ -13,7 +15,10 @@ const GENERIC_HEADING_RE = /^(?:chapter|part|section|book|volume|act|scene|lette
 const PURE_ROMAN_RE = /^[ivxlcdm]+$/i;
 const PURE_NUMBER_RE = /^[0-9]+(?:[-/.][0-9]+)*$/;
 const CHAPTER_PREFIX_RE = /^(?:chapter|ch\.?|part|section|book|canto|letter)\s+(?:[0-9]+|[ivxlcdm]+)\s*[:.—–-]\s*/i;
-const WORD_RE = /[A-Za-zÀ-ÖØ-öø-ÿ0-9]+(?:['’-][A-Za-zÀ-ÖØ-öø-ÿ0-9]+)*/g;
+const WORD_RE = /[\p{L}\p{M}\p{N}]+(?:['’-][\p{L}\p{M}\p{N}]+)*/gu;
+const LETTER_RE = /\p{L}/gu;
+const normalizeText = (str) => String(str || '').normalize('NFC');
+const escapeRegExp = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 function cleanFolder(raw) {
   return typeof raw === 'string'
@@ -33,24 +38,42 @@ function cleanShortBookTitle(title) {
   return s.split(/[;:(]/)[0].replace(/,\s*$/, '').trim();
 }
 
-function tokenizeLower(str) {
-  const words = [];
-  const s = String(str || '');
+function tokenizeWords(str) {
+  const tokens = [];
+  const s = normalizeText(str);
   WORD_RE.lastIndex = 0;
   let m;
   while ((m = WORD_RE.exec(s)) !== null) {
-    words.push(m[0].toLowerCase().replace(/’/g, "'"));
+    tokens.push({
+      raw: m[0],
+      word: m[0].toLowerCase().replace(/’/g, "'"),
+      start: m.index,
+      end: m.index + m[0].length,
+    });
   }
-  return words;
+  return tokens;
+}
+
+function tokenizeLower(str) {
+  return tokenizeWords(str).map((t) => t.word);
+}
+
+function hasLetterCase(word) {
+  for (const ch of String(word || '')) {
+    if (ch.toLowerCase() !== ch.toUpperCase()) return true;
+  }
+  return false;
 }
 
 function isEligibleName(words) {
   if (words.length === 0 || words.length > MAX_PHRASE_WORDS) return false;
   if (words.length === 1) {
     const w = words[0];
+    const letters = w.match(LETTER_RE);
+    if (!letters || letters.length === 0) return false;
+    if (UNSPACED.test(w)) return letters.length >= 2;
     if (w.length < 3) return false;
     if (PURE_NUMBER_RE.test(w) || PURE_ROMAN_RE.test(w)) return false;
-    if (!/[a-zà-öø-ÿ]/i.test(w)) return false;
     if (COMMON_WORDS.has(w)) return false;
     return true;
   }
@@ -58,12 +81,10 @@ function isEligibleName(words) {
   if (GENERIC_HEADING_RE.test(joined)) return false;
   let letters = 0;
   for (let i = 0; i < words.length; i++) {
-    for (let j = 0; j < words[i].length; j++) {
-      const c = words[i].charCodeAt(j);
-      if ((c >= 97 && c <= 122) || c > 127) letters++;
-    }
+    const m = words[i].match(LETTER_RE);
+    if (m) letters += m.length;
   }
-  return letters >= 4;
+  return UNSPACED.test(joined) ? letters >= 2 : letters >= 4;
 }
 
 function hashKey(parts) {
@@ -152,8 +173,9 @@ export function buildMentionIndex({ linkedNotes = [], works = [], texts = [], ma
     }
   }
 
-  const singleWord = new Map(); // lowerWord -> Target[]
+  const singleWord = new Map(); // lowerWord -> { targets, cased }
   const multiByFirst = new Map(); // firstLowerWord -> Array<{ words, len, phrase, targets }>
+  const unspaced = []; // Array<{ phrase, words, re, targets }>
   const phraseMap = Object.create(null); // phrase -> sorted ['id\x1fkind\x1ffolder', ...]
   const aliveTargets = new Set();
 
@@ -173,8 +195,13 @@ export function buildMentionIndex({ linkedNotes = [], works = [], texts = [], ma
     const targets = [...targetMap.values()];
     phraseMap[phrase] = targets.map((t) => `${t.id}\x1f${t.kind}\x1f${t.folder}`).sort();
     const words = phrase.split(' ');
-    if (words.length === 1) {
-      singleWord.set(words[0], targets);
+    if (UNSPACED.test(phrase)) {
+      const re = words.length > 1
+        ? new RegExp(words.map(escapeRegExp).join('[ \\t]+'), 'g')
+        : null;
+      unspaced.push({ phrase, words, re, targets });
+    } else if (words.length === 1) {
+      singleWord.set(words[0], { targets, cased: hasLetterCase(words[0]) });
     } else {
       const first = words[0];
       let list = multiByFirst.get(first);
@@ -189,14 +216,16 @@ export function buildMentionIndex({ linkedNotes = [], works = [], texts = [], ma
   for (const list of multiByFirst.values()) {
     list.sort((a, b) => b.len - a.len || (a.phrase < b.phrase ? -1 : 1));
   }
+  unspaced.sort((a, b) => b.phrase.length - a.phrase.length || (a.phrase < b.phrase ? -1 : 1));
 
   return {
     singleWord,
     multiByFirst,
+    unspaced,
     phraseMap,
     aliveTargets,
     namesKey: hashKey(keyParts),
-    size: singleWord.size + multiByFirst.size,
+    size: singleWord.size + multiByFirst.size + unspaced.length,
   };
 }
 
@@ -217,11 +246,17 @@ function maskNonProse(text) {
 }
 
 function isUpperFirst(str) {
-  const c = str.charCodeAt(0);
-  if (c >= 65 && c <= 90) return true;
-  if (c <= 127) return false;
-  const ch = str[0];
+  if (!str) return false;
+  const cp = str.codePointAt(0);
+  if (cp >= 65 && cp <= 90) return true;
+  if (cp <= 127) return false;
+  const ch = String.fromCodePoint(cp);
   return ch !== ch.toLowerCase() && ch === ch.toUpperCase();
+}
+
+function isHeadingLine(masked, pos) {
+  const lineStart = masked.lastIndexOf('\n', pos - 1) + 1;
+  return /^\s*#{1,6}\s/.test(masked.slice(lineStart, pos));
 }
 
 /**
@@ -247,7 +282,7 @@ function isInsideSentence(masked, pos) {
 function hasSentenceBreak(masked, from, to) {
   for (let i = from; i < to; i++) {
     const ch = masked[i];
-    if (ch === '\n' || ch === '.' || ch === '!' || ch === '?' || ch === ';' || ch === ':') return true;
+    if (ch === '\n' || ch === '.' || ch === '!' || ch === '?' || ch === ';' || ch === ':' || ch === '。' || ch === '！' || ch === '？' || ch === '；' || ch === '：') return true;
   }
   return false;
 }
@@ -291,6 +326,10 @@ export function extractMentionSentence(rawText, matchStart, matchEnd) {
       start = i + 1;
       break;
     }
+    if (ch === '。' || ch === '！' || ch === '？') {
+      start = i + 1;
+      break;
+    }
     if ((ch === '.' || ch === '!' || ch === '?') && i + 1 < matchStart && /[\s"'”’)\]]/.test(s[i + 1])) {
       start = i + 1;
       break;
@@ -304,7 +343,7 @@ export function extractMentionSentence(rawText, matchStart, matchEnd) {
       end = i;
       break;
     }
-    if (ch === '.' || ch === '!' || ch === '?') {
+    if (ch === '.' || ch === '!' || ch === '?' || ch === '。' || ch === '！' || ch === '？') {
       end = i + 1;
       break;
     }
@@ -334,24 +373,22 @@ export function extractMentionSentence(rawText, matchStart, matchEnd) {
  */
 export function findMentionsInText(srcNote, rawText, index, linkedTargets = null) {
   if (!rawText || !index || index.size === 0) return [];
-  const masked = maskNonProse(rawText);
-  const tokLower = [];
-  const tokStart = [];
-  const tokEnd = [];
-  const tokCap = [];
-
-  WORD_RE.lastIndex = 0;
-  let m;
-  while ((m = WORD_RE.exec(masked)) !== null) {
-    const raw = m[0];
-    tokLower.push(raw.toLowerCase().replace(/’/g, "'"));
-    tokStart.push(m.index);
-    tokEnd.push(m.index + raw.length);
-    tokCap.push(isUpperFirst(raw));
-  }
-
-  const N = tokLower.length;
+  const normRaw = normalizeText(rawText);
+  const masked = maskNonProse(normRaw);
+  const tokens = tokenizeWords(masked);
+  const N = tokens.length;
   if (N === 0) return [];
+
+  const tokLower = new Array(N);
+  const tokStart = new Array(N);
+  const tokEnd = new Array(N);
+  const tokCap = new Array(N);
+  for (let i = 0; i < N; i++) {
+    tokLower[i] = tokens[i].word;
+    tokStart[i] = tokens[i].start;
+    tokEnd[i] = tokens[i].end;
+    tokCap[i] = isUpperFirst(tokens[i].raw);
+  }
 
   const srcId = srcNote.id;
   const srcFolder = cleanFolder(srcNote.folder);
@@ -367,7 +404,7 @@ export function findMentionsInText(srcNote, rawText, index, linkedTargets = null
     }
   };
 
-  const { singleWord, multiByFirst } = index;
+  const { singleWord, multiByFirst, unspaced = [] } = index;
 
   for (let i = 0; i < N; i++) {
     const w = tokLower[i];
@@ -395,12 +432,51 @@ export function findMentionsInText(srcNote, rawText, index, linkedTargets = null
       }
     }
 
-    // 2. Single-word unusual target names: capitalized inside a sentence
-    if (tokCap[i]) {
-      const sTargets = singleWord.get(w);
-      if (sTargets && isInsideSentence(masked, tokStart[i])) {
-        for (let ti = 0; ti < sTargets.length; ti++) {
-          recordHit(sTargets[ti], tokStart[i], tokEnd[i], false);
+    // 2. Single-word unusual target names: capitalized inside a sentence for cased scripts,
+    // or anywhere in prose (not on a heading line) for unicameral scripts (Arabic, Hebrew, etc.).
+    const sEntry = singleWord.get(w);
+    if (sEntry) {
+      const ok = sEntry.cased
+        ? tokCap[i] && isInsideSentence(masked, tokStart[i])
+        : !isHeadingLine(masked, tokStart[i]);
+      if (ok) {
+        for (let ti = 0; ti < sEntry.targets.length; ti++) {
+          recordHit(sEntry.targets[ti], tokStart[i], tokEnd[i], false);
+        }
+      }
+    }
+  }
+
+  // 3. Unspaced scripts (Chinese, Japanese, Thai, etc.): match anywhere in prose without requiring spaces.
+  if (unspaced.length > 0 && UNSPACED.test(masked)) {
+    const maskedLower = masked.toLowerCase();
+    for (let ui = 0; ui < unspaced.length; ui++) {
+      const entry = unspaced[ui];
+      let matchStart = -1;
+      let matchEnd = -1;
+      if (entry.re) {
+        entry.re.lastIndex = 0;
+        let um;
+        while ((um = entry.re.exec(maskedLower)) !== null) {
+          if (!isHeadingLine(masked, um.index)) {
+            matchStart = um.index;
+            matchEnd = um.index + um[0].length;
+            break;
+          }
+        }
+      } else {
+        let pos = maskedLower.indexOf(entry.phrase);
+        while (pos >= 0 && isHeadingLine(masked, pos)) {
+          pos = maskedLower.indexOf(entry.phrase, pos + entry.phrase.length);
+        }
+        if (pos >= 0) {
+          matchStart = pos;
+          matchEnd = pos + entry.phrase.length;
+        }
+      }
+      if (matchStart >= 0) {
+        for (let ti = 0; ti < entry.targets.length; ti++) {
+          recordHit(entry.targets[ti], matchStart, matchEnd, true);
         }
       }
     }
@@ -432,7 +508,7 @@ export function findMentionsInText(srcNote, rawText, index, linkedTargets = null
       if (cur >= MAX_PER_FOLDER_PAIR) continue;
       folderCounts.set(fk, cur + 1);
     }
-    const why = extractMentionSentence(rawText, c.start, c.end);
+    const why = extractMentionSentence(normRaw, c.start, c.end);
     if (!why) continue;
     selected.push({
       noteId: srcId,
@@ -452,8 +528,26 @@ function hasSearchFtsTable(db) {
   }
 }
 
+function ftsQueryTokens(phrase) {
+  // Use the same NFC + `bare()` + `tokenizeWords` pipeline that `_upsertSearchDoc` uses
+  // when inserting into `search_fts` (unicode61 remove_diacritics 2), splitting on
+  // apostrophes/hyphens to match unicode61's token boundaries.
+  const bared = bare(normalizeText(phrase));
+  if (/[\p{Me}]/u.test(bared)) return null;
+  const out = [];
+  for (const tok of tokenizeWords(bared)) {
+    const parts = tok.word.split(/['’-]+/).filter(Boolean);
+    for (let i = 0; i < parts.length; i++) {
+      const clean = parts[i].replace(/"/g, '');
+      if (clean) out.push(clean);
+    }
+  }
+  return out.length > 0 ? out : null;
+}
+
 /**
- * Find every note whose indexed content contains all words of `phrase` using `search_fts`.
+ * Find every note whose indexed content contains all words of `phrase` using `search_fts`
+ * (or the indexed `has_cjk = 1` subset for unspaced scripts like Chinese/Japanese).
  * Returns `null` if FTS cannot answer (caller falls back to scanning).
  */
 function findCandidateNotesForPhrases(db, phrases) {
@@ -466,8 +560,26 @@ function findCandidateNotesForPhrases(db, phrases) {
   );
   const candidates = new Set();
   const seenExpr = new Set();
+  let queriedCjk = false;
   for (let i = 0; i < phrases.length; i++) {
-    const tokens = String(phrases[i] || '').match(/[\p{L}\p{N}]+/gu);
+    const phrase = normalizeText(phrases[i]);
+    if (UNSPACED.test(phrase)) {
+      if (!queriedCjk) {
+        queriedCjk = true;
+        try {
+          const rows = db
+            .prepare("SELECT entity_id FROM search_docs WHERE kind = 'note-doc' AND has_cjk = 1")
+            .all();
+          for (let r = 0; r < rows.length; r++) {
+            if (rows[r]?.entity_id) candidates.add(rows[r].entity_id);
+          }
+        } catch {
+          return null;
+        }
+      }
+      continue;
+    }
+    const tokens = ftsQueryTokens(phrase);
     if (!tokens || tokens.length === 0) return null;
     const expr = tokens.length === 1
       ? `content : "${tokens[0]}"`
@@ -538,10 +650,23 @@ export async function computeNoteMentionLinks(idx, linkedNotes, noteLinks, works
   let candidateIds = null;
   const deletedTargetIds = new Set();
   const aliveLostPhraseTargetIds = new Set();
+  const curNoteTargetFolder = new Map();
+  for (let i = 0; i < linkedNotes.length; i++) {
+    const n = linkedNotes[i];
+    if (n && n.id) curNoteTargetFolder.set(n.id, cleanFolder(n.folder));
+  }
   const prevNoteTargetFolder = new Map();
-
   if (hasDiffablePrev) {
     const prevPhraseMap = prev.mentionsPhraseMap;
+    // Record the folder of EVERY previous note target (not only dropped ones) so when a note
+    // loses one tie to a folder, all of its cached ties to that folder are counted accurately.
+    for (const phrase of Object.keys(prevPhraseMap)) {
+      const prevArr = prevPhraseMap[phrase];
+      for (let i = 0; i < prevArr.length; i++) {
+        const [tid, kind, folder] = prevArr[i].split('\x1f');
+        if (kind === 'note' && !prevNoteTargetFolder.has(tid)) prevNoteTargetFolder.set(tid, folder);
+      }
+    }
     const changedPhrases = [];
 
     for (const phrase of Object.keys(curPhraseMap)) {
@@ -560,8 +685,7 @@ export async function computeNoteMentionLinks(idx, linkedNotes, noteLinks, works
       if (gained) changedPhrases.push(phrase);
       for (let i = 0; i < prevArr.length; i++) {
         if (curSet.has(prevArr[i])) continue;
-        const [tid, kind, folder] = prevArr[i].split('\x1f');
-        if (kind === 'note') prevNoteTargetFolder.set(tid, folder);
+        const [tid] = prevArr[i].split('\x1f');
         if (aliveTargets.has(tid)) aliveLostPhraseTargetIds.add(tid);
         else deletedTargetIds.add(tid);
       }
@@ -570,8 +694,7 @@ export async function computeNoteMentionLinks(idx, linkedNotes, noteLinks, works
       if (Object.hasOwn(curPhraseMap, phrase)) continue;
       const prevArr = prevPhraseMap[phrase];
       for (let i = 0; i < prevArr.length; i++) {
-        const [tid, kind, folder] = prevArr[i].split('\x1f');
-        if (kind === 'note') prevNoteTargetFolder.set(tid, folder);
+        const [tid] = prevArr[i].split('\x1f');
         if (aliveTargets.has(tid)) aliveLostPhraseTargetIds.add(tid);
         else deletedTargetIds.add(tid);
       }
@@ -582,6 +705,7 @@ export async function computeNoteMentionLinks(idx, linkedNotes, noteLinks, works
       canReuse = true;
     }
   }
+  const noteFolderOf = (tid) => (prevNoteTargetFolder.has(tid) ? prevNoteTargetFolder.get(tid) : curNoteTargetFolder.get(tid));
 
   const prevByNote = new Map();
   const prevLinkedOut = prev?.mentionsLinkedOut && typeof prev.mentionsLinkedOut === 'object' ? prev.mentionsLinkedOut : null;
@@ -643,7 +767,8 @@ export async function computeNoteMentionLinks(idx, linkedNotes, noteLinks, works
       }
       if (deletedTargetIds.has(m.targetId) || !aliveTargets.has(m.targetId) || (outSet && outSet.has(m.targetId))) {
         droppedAny = true;
-        if (prevNoteTargetFolder.has(m.targetId)) droppedNoteFolders.add(prevNoteTargetFolder.get(m.targetId));
+        const fk = noteFolderOf(m.targetId);
+        if (fk !== undefined) droppedNoteFolders.add(fk);
         continue;
       }
       kept.push(m);
@@ -654,8 +779,7 @@ export async function computeNoteMentionLinks(idx, linkedNotes, noteLinks, works
       } else if (droppedNoteFolders.size > 0) {
         const folderCounts = new Map();
         for (let k = 0; k < cached.length; k++) {
-          const tid = cached[k].targetId;
-          const fk = prevNoteTargetFolder.get(tid);
+          const fk = noteFolderOf(cached[k].targetId);
           if (fk !== undefined) folderCounts.set(fk, (folderCounts.get(fk) || 0) + 1);
         }
         for (const fk of droppedNoteFolders) {

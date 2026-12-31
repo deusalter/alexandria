@@ -702,8 +702,9 @@ function loadLinkedNotesForGraph(idx) {
       .prepare('SELECT id, rel_path, folder, title, created, updated, mtime_ms, size FROM linked_notes ORDER BY rel_path ASC')
       .all();
     // As two lists in one row: a row for every link takes twice as long to read.
+    // Order deterministically so reciprocal links always produce the same edge direction as a fresh build.
     links = idx.db
-      .prepare("SELECT json_group_array(src_id) AS sources, json_group_array(target_id) AS targets FROM note_links WHERE status = 'resolved' AND target_id IS NOT NULL")
+      .prepare("SELECT json_group_array(src_id) AS sources, json_group_array(target_id) AS targets FROM (SELECT src_id, target_id FROM note_links WHERE status = 'resolved' AND target_id IS NOT NULL ORDER BY src_id ASC, target_id ASC)")
       .get();
   } catch {
     return { linkedNotes: [], noteLinks: [] };
