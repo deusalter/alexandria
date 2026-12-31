@@ -12,6 +12,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { getTextById, getWorkById, getWorkTexts } from '../archive.mjs';
+import { chapterNameAt } from '../book-headings.mjs';
 import { registerArchiveHook } from '../runtime-hooks.mjs';
 import { enterArchiveRequest } from '../archive-gate.mjs';
 import { extractJsonObjectWithPredicate } from '../connections/judge.mjs';
@@ -324,7 +325,10 @@ async function gather(archiveDir, rec, part) {
       chars += head + p.room;
       head = 0;
       sent += 1;
-      passages.push({ ref: p.ref, speaker: p.speaker, textId: text.id, chapter: text.title || '', n: slice.chapter, words: p.words, whole: p.whole });
+      const chapTitle = chapterNameAt(work, { textId: text.id, block: p.ref }, text, {
+        isExcluded: (r) => Boolean(isPrivatePiece(hidden, part.workId, text.id, r)),
+      });
+      passages.push({ ref: p.ref, speaker: p.speaker, textId: text.id, chapter: chapTitle, n: slice.chapter, words: p.words, whole: p.whole });
     }
     if (stop) {
       if (sent > 0) covered.push(byWords ? { ...slice, byWords } : { ...slice, to: stop.i });

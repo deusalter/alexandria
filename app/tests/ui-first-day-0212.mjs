@@ -37,10 +37,12 @@ try {
     const emptyRail = await page.evaluate(() => ({
       labels: [...document.querySelectorAll('#rail-here .rh-label')].map((el) => el.textContent.trim()),
       sorts: document.querySelectorAll('#rail-here [data-lib-sort]').length,
+      morningHidden: document.querySelector('#places .rail-morning')?.checkVisibility() === false,
       morningHere: document.querySelector('#places .rail-morning')?.classList.contains('here') || false,
     }));
     assert.equal(emptyRail.sorts, 0, `empty archive bar must have no Order buttons: ${JSON.stringify(emptyRail)}`);
     assert.ok(!emptyRail.labels.includes('Order'), `empty archive bar must hide Order heading: ${JSON.stringify(emptyRail)}`);
+    assert.equal(emptyRail.morningHidden, true, 'empty archive bar must hide Morning while there is nothing for it to show');
     assert.equal(emptyRail.morningHere, false, 'Morning is not marked current while on Library');
   });
 
@@ -113,6 +115,27 @@ try {
     assert.equal(onMorning.wmCurrent, 'page', 'wordmark still carries aria-current="page" on #morning');
     assert.equal(onMorning.activePlaces, 0, 'no #places .place highlighted on #morning');
     assert.ok(onMorning.activeY.endsWith('px'), `rail face tracks Morning row: ${JSON.stringify(onMorning)}`);
+
+    // In Tacet, the engraved system bracket frames Morning through Graph (not leaving Morning outside it)
+    await page.evaluate(() => window.AX.userSetTheme('tacet', { quiet: true }));
+    await page.waitForSelector('#rail-face svg.tc-bar-svg path', { timeout: 6000 });
+    const tacetBracket = await page.evaluate(() => {
+      const headR = document.getElementById('head').getBoundingClientRect();
+      const mR = document.querySelector('#places .rail-morning').getBoundingClientRect();
+      const gR = document.querySelector('#places .place[href="#graph"]').getBoundingClientRect();
+      const br = document.querySelector('#rail-face svg.tc-bar-svg > path').getBoundingClientRect();
+      return {
+        morningMid: Math.round((mR.top + mR.bottom) / 2 - headR.top),
+        graphMid: Math.round((gR.top + gR.bottom) / 2 - headR.top),
+        bracketTop: Math.round(br.top - headR.top),
+        bracketBottom: Math.round(br.bottom - headR.top),
+      };
+    });
+    assert.ok(
+      tacetBracket.bracketTop <= tacetBracket.morningMid && tacetBracket.bracketBottom >= tacetBracket.graphMid,
+      `Tacet system bracket must frame Morning through Graph: ${JSON.stringify(tacetBracket)}`,
+    );
+    await page.evaluate(() => window.AX.userSetTheme('mordant', { quiet: true }));
 
     // Add a second book: both stand on the shelf and pressing the new book shows Read and About in its flap
     await importEpubApi(

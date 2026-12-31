@@ -12,6 +12,7 @@ import {
 import {
   runConversationTurn,
   keepQuickAnswer,
+  keepConversationAsNote,
   stopConversation,
   isConversationRunning,
   computeCrux,
@@ -36,6 +37,7 @@ export {
   resetConversationRunner,
   runConversationTurn,
   keepQuickAnswer,
+  keepConversationAsNote,
   stopConversation,
   isConversationRunning,
   computeCrux,

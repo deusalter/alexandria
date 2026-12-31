@@ -11,7 +11,7 @@ import { rulesChanged } from '../memory/rules-changed.mjs';
 import { originalsOfNote } from '../sync/pages.mjs';
 import { readRules, withRules } from '../sync/rules.mjs';
 import { writeArchiveSettingsMark, settingsPending } from '../sync/archive-meta.mjs';
-import { isArchiveSeenShared, listNoteFolders, releaseArrivedFiles, releaseArrivedFolders } from '../sync/folder-arrival.mjs';
+import { heldExternalPaths, isArchiveSeenShared, listNoteFolders, releaseArrivedFiles, releaseArrivedFolders } from '../sync/folder-arrival.mjs';
 import { isSharedArchive } from '../sync/shared.mjs';
 import { byName, closedBy, isOfTwo, looseRef, onDisk, openedName, renameFirst, restOf, sameName, wholeRef } from './same-name.mjs';
 
@@ -384,24 +384,29 @@ export async function ensureSharedNotesClosedOnce(archiveDir) {
     }
 
     const access = agentAccess(doc);
+    const held = await heldExternalPaths(archiveDir, doc, access).catch(() => ({ folders: [], files: [] }));
+    const heldFolderKeys = new Set((held.folders || []).map(sameName));
+    const heldFileKeys = new Set((held.files || []).map(sameName));
     const added = todayIso();
     const open = new Map();
 
-    // Open every currently open top-level folder (including empty folders).
+    // Open every currently open top-level folder (including empty folders), skipping any held arrivals.
     const allFolders = await listNoteFolders(archiveDir);
     for (const folder of allFolders) {
       if (folder.includes('/')) continue;
+      if (heldFolderKeys.has(sameName(folder))) continue;
       const { allowed, matchedRule } = access(folder, { isFolder: true });
       if (!allowed || (matchedRule && matchedRule !== everything)) continue;
       const ref = folderRef(folder);
       open.set(openedName(ref), { ref, kind: 'note-folder', label: folder, added });
     }
 
-    // Open every currently open root-level note file.
+    // Open every currently open root-level note file, skipping any held arrivals.
     const rootDir = safeResolve(archiveDir, 'memory', 'notes');
     const rootEntries = await fs.readdir(rootDir, { withFileTypes: true }).catch(() => []);
     for (const e of rootEntries) {
       if (!e.isFile() || e.name.startsWith('.')) continue;
+      if (heldFileKeys.has(sameName(e.name))) continue;
       const { allowed, matchedRule } = access(e.name, { isFolder: false });
       if (!allowed || (matchedRule && matchedRule !== everything)) continue;
       const ref = noteRef(e.name);
