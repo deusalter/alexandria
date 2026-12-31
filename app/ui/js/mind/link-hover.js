@@ -130,6 +130,11 @@ export function attachLinkHover(container, scroll) {
     const rec = await loadNote(parsed.path);
     if (mine !== seq || activeLink !== linkEl || !linkEl.isConnected || container.querySelector('.md-edit') || menuOpen()) return;
     if (!rec) return;
+    const linkRect = linkEl.getBoundingClientRect();
+    if (scroll) {
+      const sr = scroll.getBoundingClientRect();
+      if (linkRect.bottom <= sr.top || linkRect.top >= sr.bottom) return;
+    }
     const { sub, lines } = excerptOf(rec, parsed.at);
     const folderLabel = rec.folder ? rec.folder.split('/').join(' › ') : '';
     const el = h(
@@ -153,7 +158,7 @@ export function attachLinkHover(container, scroll) {
     card = el;
     linkEl.setAttribute('aria-describedby', el.id);
     document.body.append(el);
-    position(el, linkEl.getBoundingClientRect());
+    position(el, linkRect);
   };
 
   const scheduleFor = linkEl => {
@@ -207,12 +212,17 @@ export function attachLinkHover(container, scroll) {
     }
   };
 
+  const onScroll = () => {
+    if (activeLink && !card && activeLink.matches(':focus-visible')) return;
+    hide();
+  };
+
   container.addEventListener('pointerover', onOver);
   container.addEventListener('pointerout', onOut);
   container.addEventListener('focusin', onFocusIn);
   container.addEventListener('focusout', onFocusOut);
   container.addEventListener('pointerdown', hide);
-  scroll?.addEventListener('scroll', hide, { passive: true });
+  scroll?.addEventListener('scroll', onScroll, { passive: true });
   document.addEventListener('keydown', onKey, true);
 
   return () => {
@@ -222,7 +232,7 @@ export function attachLinkHover(container, scroll) {
     container.removeEventListener('focusin', onFocusIn);
     container.removeEventListener('focusout', onFocusOut);
     container.removeEventListener('pointerdown', hide);
-    scroll?.removeEventListener('scroll', hide);
+    scroll?.removeEventListener('scroll', onScroll);
     document.removeEventListener('keydown', onKey, true);
   };
 }
