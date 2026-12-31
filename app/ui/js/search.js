@@ -30,20 +30,39 @@ const joined = parts => parts.map(x => String(x == null || x === false ? '' : x)
 const foldAll = s => fold(unbroken(s)); // to look through, not to cut: its places are not those of the text
 const workPageInfo = new WeakMap();
 const warmBookPageModel = () => loadBookPageModel(() => { if (searching() && !soon) look(false); });
+let thingsPageKey = '';
+function currentGlobalPageKey() {
+  const make = warmBookPageModel();
+  if (make?.globalKey) return make.globalKey();
+  const t = store.get('type', {});
+  return JSON.stringify([innerWidth, innerHeight, uiScale, t.size ?? 20, t.leading ?? 1.56, t.chars ?? 66, document.documentElement.dataset.theme]);
+}
+function invalidateIfPagesChanged() {
+  const key = currentGlobalPageKey();
+  if (thingsPageKey && thingsPageKey !== key) {
+    things = null;
+    asked.clear();
+    return true;
+  }
+  return false;
+}
 function pageInfoFor(w) {
   if (!w || typeof w !== 'object') return null;
   const make = warmBookPageModel();
   if (!make) return null;
+  const key = make.keyOf ? make.keyOf(w) : currentGlobalPageKey();
   let info = workPageInfo.get(w);
-  if (!info) {
+  if (!info || info.key !== key) {
     const pm = make(w);
-    const titleCounts = new Map();
-    const list = w.toc?.length ? w.toc : A.texts.filter(t => t.workId === w.id);
-    for (const c of list) {
-      const k = fold(c.title || c.label || '');
-      if (k) titleCounts.set(k, (titleCounts.get(k) || 0) + 1);
+    const titleCounts = info?.titleCounts || new Map();
+    if (!info) {
+      const list = w.toc?.length ? w.toc : A.texts.filter(t => t.workId === w.id);
+      for (const c of list) {
+        const k = fold(c.title || c.label || '');
+        if (k) titleCounts.set(k, (titleCounts.get(k) || 0) + 1);
+      }
     }
-    info = { pm, titleCounts };
+    info = { pm, titleCounts, key };
     workPageInfo.set(w, info);
   }
   return info;
@@ -94,6 +113,7 @@ function theTen() {
   return ten;
 }
 function gather() {
+  thingsPageKey = currentGlobalPageKey();
   const out = [], add = x => out.push({ under: '', text: [], ...x });
   for (const m of A.manuscripts) {
     add({ group: 'books', name: m.title, under: 'Yours', hash: openTarget(m.id), you: true, text: msParas(m.premise), quiet: true, piece: m });
@@ -1363,7 +1383,8 @@ export function searchFor(show = host.hidden, keepFocus = false, words = null, f
     h('div', { class: 'fi-body' }, list, see),
   );
   host.append(sheet);
-  const got = asked.get(typed); asked.clear(); if (got) stood = { words: typed, got }; // since you closed it, something may have been written or taken out
+  const pagesChanged = invalidateIfPagesChanged();
+  const got = pagesChanged ? null : asked.get(typed); asked.clear(); stood = got ? { words: typed, got } : null; // since you closed it, something may have been written or taken out
   study(); look(); if (reading) scheduleReadingPoll(450); field.focus(); field.select();
   lastNotes().then(got => {
     const changed = recent.length || got.length;

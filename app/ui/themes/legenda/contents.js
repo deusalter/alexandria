@@ -88,9 +88,24 @@ export function contents(host, coloursOf) {
     });
     if (!reuse) { list.classList.add('lg-fish'); for (const row of all) near.watch(row); }
   }
-  const listed = new MutationObserver(() => draw(false)), sized = new ResizeObserver(() => { wide = list.clientWidth; for (const row of rows.keys()) near.again(row); });
+  let dead = false;
+  let offTheme = null, offRoute = null;
+  const stop = () => {
+    if (dead) return;
+    dead = true;
+    offTheme?.(); offTheme = null;
+    offRoute?.(); offRoute = null;
+    held.delete(list);
+    listed.disconnect();
+    sized.disconnect();
+    clear();
+  };
+  const listed = new MutationObserver(() => { if (!list.isConnected) { stop(); return; } draw(false); });
+  const sized = new ResizeObserver(() => { if (!list.isConnected) { stop(); return; } wide = list.clientWidth; for (const row of rows.keys()) near.again(row); });
   listed.observe(list, { childList: true }); sized.observe(list);
   // The reader stays on the page while the theme changes: then the fish goes, and in another light it is drawn anew.
-  const off = on('theme', () => { if (kit.state.theme === 'legenda' && list.isConnected) { requestAnimationFrame(() => draw(true)); return; } off(); held.delete(list); listed.disconnect(); sized.disconnect(); clear(); });
+  // Switching books or leaving the Reader detaches the list without changing themes, so clean up listeners and observers then too.
+  offTheme = on('theme', () => { if (kit.state.theme === 'legenda' && list.isConnected) { requestAnimationFrame(() => { if (!dead && list.isConnected) draw(true); }); return; } stop(); });
+  offRoute = on('route', () => queueMicrotask(() => { if (!list.isConnected) stop(); }));
   draw(false);
 }
