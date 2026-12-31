@@ -276,22 +276,6 @@ const graphRest = () => {
 };
 window.addEventListener('message', ev => {
   const m = ev.data || {};
-  if (m.type === 'graph.staleDiff' && m.graph && G.gidOf(ev.source) === 'atlas') {
-    if (G.shown && G.gid === 'atlas' && !state.about && !askOpen() && (!foot?.bare && !G.api()?.away?.())) {
-      forget('atlas');
-      atlasPreload = {
-        graphP: Promise.resolve({ data: m.graph, stale: false, revision: 0 }),
-        placesP: Promise.resolve(m.places || null),
-        stateP: Promise.resolve(m.state || null),
-        freshP: Promise.resolve(null),
-        view: m.view || null,
-      };
-      load('atlas');
-    } else {
-      old = true;
-    }
-    return;
-  }
   if (m.type === 'graph.ready') {
     const sh = shadowByWin(ev.source);
     if (sh) {

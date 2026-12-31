@@ -42,7 +42,7 @@ function claimPreload() {
       : null),
     () => null,
   );
-  return { graphP, placesP, stateP, freshP, view: null };
+  return { graphP, placesP, stateP, freshP };
 }
 
 function atlasSig(g) {
@@ -1063,12 +1063,7 @@ async function begin() {
     app?.frame?.();
     placeWay();
   });
-  if (preload.view && Number.isFinite(preload.view.x) && Number.isFinite(preload.view.y) && Number.isFinite(preload.view.k)) {
-    follows = false;
-    jump([preload.view.x, preload.view.y, preload.view.k]);
-  } else {
-    jump(whole_());
-  }
+  jump(whole_());
   start(stays > 0.98 ? 0 : stays ? 0.18 : still.matches ? 0.4 : 0.9);
 
   // ---------- the app around it ----------
@@ -1202,7 +1197,7 @@ async function begin() {
     return best;
   }
 
-  async function applyLiveUpdate(changesHint = null) {
+  async function applyLiveUpdate(changesHint = null, prefetchedGraph = null) {
     if (liveUpdating) {
       queuedLiveChanges = Array.isArray(queuedLiveChanges)
         ? queuedLiveChanges.concat(changesHint || []).slice(-100)
@@ -1211,9 +1206,11 @@ async function begin() {
     }
     liveUpdating = true;
     try {
-      const nextGraph = await fetch('/api/graph?shape=atlas', { cache: 'no-store' })
-        .then(r => (r.ok ? r.json() : null))
-        .catch(() => null);
+      const nextGraph = (prefetchedGraph && Array.isArray(prefetchedGraph.nodes))
+        ? prefetchedGraph
+        : await fetch('/api/graph?shape=atlas', { cache: 'no-store' })
+            .then(r => (r.ok ? r.json() : null))
+            .catch(() => null);
       if (!nextGraph || !Array.isArray(nextGraph.nodes)) return false;
       const tStart = performance.now();
 
@@ -1642,25 +1639,14 @@ async function begin() {
     }
   });
 
-  // If the first open used the disk cache from the last start, reconcile any background diff live.
+  // If the first open used the disk cache from the last start, reconcile any background diff
+  // in place via applyLiveUpdate so the frame, camera view, active drags, and any user
+  // arrangements made while the cached picture stood are preserved without reloading.
   if (graphRes?.stale && preload.freshP) {
-    preload.freshP.then(freshGraph => {
+    preload.freshP.then(async freshGraph => {
       if (!freshGraph || !Array.isArray(freshGraph.nodes)) return;
       if (atlasSig(freshGraph) === atlasSig(graph)) return;
-      const from = goal || at, r = v => Math.round(v * 10) / 10;
-      const livePlaces = {
-        nodes: Object.fromEntries(nodes.map((n, i) => [n.id, [r(from[2 * i]), r(from[2 * i + 1])]])),
-        lands: Object.fromEntries(lands.map((l, k) => [l.id, [r(from[2 * (N + k)]), r(from[2 * (N + k) + 1]), !!l.pinned]])),
-      };
-      if (window.parent !== window) {
-        window.parent.postMessage({
-          type: 'graph.staleDiff',
-          graph: freshGraph,
-          places: livePlaces,
-          state: savedState,
-          view: follows ? null : view(),
-        }, location.origin);
-      }
+      await applyLiveUpdate(null, freshGraph);
     }).catch(() => {});
   }
 }

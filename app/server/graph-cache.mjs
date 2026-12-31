@@ -622,11 +622,27 @@ function readCachedJson(idx, cacheKey, revision = null) {
   }
 }
 
+function validCachedGraphJson(raw) {
+  if (typeof raw !== 'string' || !raw) return false;
+  try {
+    const parsed = JSON.parse(raw);
+    return Boolean(parsed && typeof parsed === 'object' && Array.isArray(parsed.nodes));
+  } catch {
+    return false;
+  }
+}
+
 function readCachedBytes(idx, cacheKey, revision = null) {
   const row = revision !== null
     ? idx.db.prepare('SELECT value_json, revision FROM graph_cache WHERE cache_key = ? AND revision = ?').get(cacheKey, revision)
     : idx.db.prepare('SELECT value_json, revision FROM graph_cache WHERE cache_key = ?').get(cacheKey);
   if (!row || typeof row.value_json !== 'string' || !row.value_json) return null;
+  if (!validCachedGraphJson(row.value_json)) {
+    if (!idx.readOnly) {
+      try { idx.db.prepare('DELETE FROM graph_cache WHERE cache_key = ?').run(cacheKey); } catch {}
+    }
+    return null;
+  }
   return { bytes: Buffer.from(row.value_json, 'utf8'), revision: Number(row.revision) || 0 };
 }
 
@@ -641,6 +657,12 @@ function readLatestCachedAtlas(idx) {
     .prepare("SELECT cache_key, value_json, revision FROM graph_cache WHERE cache_key LIKE 'shape:atlas%' ORDER BY revision DESC LIMIT 1")
     .get();
   if (!row || typeof row.value_json !== 'string' || !row.value_json) return null;
+  if (!validCachedGraphJson(row.value_json)) {
+    if (!idx.readOnly) {
+      try { idx.db.prepare('DELETE FROM graph_cache WHERE cache_key = ?').run(row.cache_key); } catch {}
+    }
+    return null;
+  }
   return { key: row.cache_key, bytes: Buffer.from(row.value_json, 'utf8'), revision: Number(row.revision) || 0 };
 }
 
