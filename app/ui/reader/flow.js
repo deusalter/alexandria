@@ -59,7 +59,9 @@ export function makeFlow(scroller, o) {
     if (!pendingFaces || dead || suspended) return;
     if (leafBed.busy || hasSelection(active)) { clearTimeout(facesTimer); facesTimer = setTimeout(flushPendingFaces, 60); return; }
     pendingFaces = false;
-    reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed());
+    syncClamped();
+    const moved = Boolean(active) && !carrying && strayed();
+    reflow(!active ? null : carrying ? heldForActive() : (moved ? null : heldForActive() || (known?.textId !== active.id ? null : known)), moved);
   };
   const cancelNeighbors = () => {
     cancelAnimationFrame(neighborFrame); clearTimeout(neighborTimer);
@@ -1919,7 +1921,7 @@ export function makeFlow(scroller, o) {
   }
   // Pages added or taken away above do not move the reader: the words are measured, for an opening is shorter when a chapter
   // stands above it. The notes of the page below are then laid out again.
-  function steady(change) { const kept = !strayed(), a = active.col.querySelector('.blk, .stanza') || active.col, y = () => a.getBoundingClientRect().top + scroller.scrollTop, was = y(), top = scroller.scrollTop; change(); const d = y() - was; if (d) { scroller.scrollTop = top + d; still = kept ? scroller.scrollTop : still + d; } tall = scroller.scrollHeight; into = still - active.page.offsetTop; }   // set in one step, or the browser clamps it on the way
+  function steady(change) { const kept = !strayed(), a = active.col.querySelector('.blk, .stanza') || active.col, y = () => a.getBoundingClientRect().top + scroller.scrollTop, was = y(), top = scroller.scrollTop; change(); const d = y() - was; if (d || scroller.scrollTop !== top) { scroller.scrollTop = top + d; still = kept ? scroller.scrollTop : still + d; } tall = scroller.scrollHeight; into = still - active.page.offsetTop; }   // set in one step, or the browser clamps it on the way
   // Marks that come or go by themselves do not move the reader either: the words at the top stay there, in the lines or on the sheet.
   function stay(change) {
     const p = active && place(), P = active; if (!p) { change(); return; }
@@ -1934,9 +1936,9 @@ export function makeFlow(scroller, o) {
       return false;
     }
     const was = y(), top = scroller.scrollTop, moved = !carrying && strayed(); change(); const d = y() - was;
-    if (carrying) { if (d) { still += d; scroller.scrollTop = still; into = still - active.page.offsetTop; } return; }
-    if (d) scroller.scrollTop = top + d;
-    if (!moved) { still = scroller.scrollTop; into = still - active.page.offsetTop; }
+    if (carrying) { if (d || scroller.scrollTop !== top) { still += d; scroller.scrollTop = still; tall = scroller.scrollHeight; into = still - active.page.offsetTop; } return; }
+    if (d || scroller.scrollTop !== top) scroller.scrollTop = top + d;
+    if (!moved) { still = scroller.scrollTop; tall = scroller.scrollHeight; into = still - active.page.offsetTop; }
   }
   // Near the end of a chapter the page cannot go all the way until the next one stands below it: what is missing is made up then.
   let short = 0;
@@ -2025,11 +2027,21 @@ export function makeFlow(scroller, o) {
   // The exact words are held from the moment they are gone to until the reader moves, whatever is set in between.
   let held = null, still = 0, tall = 0, known = null, into = 0;  // tall: how high all of it was then; known, into: the last place told and how far into the chapter it was; a late face moves both before it says so
   const strayed = () => !type.turned && Math.abs(scroller.scrollTop - still) > 2;   // the reader has moved, though the browser may not have said so yet
+  // A font or neighbour arriving can shorten the document while the reader stands at its very end,
+  // so the browser clamps scrollTop to the new end without the reader having moved.
+  const clamped = () => !type.turned && scroller.scrollTop < still && scroller.scrollHeight < tall && scroller.scrollTop >= scroller.scrollHeight - scroller.clientHeight - 2;
+  const syncClamped = () => {
+    if (!clamped()) return false;
+    still = scroller.scrollTop; tall = scroller.scrollHeight;
+    if (active?.page?.isConnected) into = still - active.page.offsetTop;
+    return true;
+  };
   const hold = (p) => { held = p; still = scroller.scrollTop; tall = scroller.scrollHeight; into = still - active.page.offsetTop; };
   function place() {
     if (!active) return null;
     if (!scroller.isConnected) return known;
     if (carrying && strayed()) scroller.scrollTop = still;
+    syncClamped();
     if (strayed()) held = null;
     if (held && held.textId === active.id) return { ...held, ...leaf(), book: bookPlace(), title: active.title };
     const r = active.col.getBoundingClientRect(), s = scroller.getBoundingClientRect(), told = { textId: active.id, ...leaf(), book: bookPlace(), title: active.title, read: true };   // read: the reader went there, and was not put there
@@ -2122,10 +2134,11 @@ export function makeFlow(scroller, o) {
   function tellNow() {
     cancelAnimationFrame(told); told = 0;
     if (dead || !active || !scroller.isConnected || scroller.clientWidth < 1 || scroller.clientHeight < 1) return;
+    syncClamped();
     const went = strayed(); know(); o.onPlace?.(known, went);
     if (type.turned) leafBed.sync();
   }
-  const tell = () => { cancelAnimationFrame(told); told = requestAnimationFrame(() => { told = 0; if (dead || !active || !scroller.isConnected || scroller.clientWidth < 1 || scroller.clientHeight < 1 || resized()) return; const went = strayed(); know(); o.onPlace?.(known, went); }); };   // went: by the reader's own hand since the page was set
+  const tell = () => { cancelAnimationFrame(told); told = requestAnimationFrame(() => { told = 0; if (dead || !active || !scroller.isConnected || scroller.clientWidth < 1 || scroller.clientHeight < 1 || resized()) return; syncClamped(); const went = strayed(); know(); o.onPlace?.(known, went); }); };   // went: by the reader's own hand since the page was set
 
   function sheetOf(P, r) {
     const c = P.col.getBoundingClientRect(), from = rtl(P) ? c.right - r.right - P.col.scrollLeft : r.left - c.left + P.col.scrollLeft;
@@ -2440,6 +2453,7 @@ export function makeFlow(scroller, o) {
       if (strayed()) scroller.scrollTop = still;
       pin(); return;
     }
+    syncClamped();
     const moved = strayed(); if (moved) { held = null; lastUserAt = performance.now(); } else pin();
     const y = scroller.scrollTop + geo.H * .4;
     let hit = active; if (moved) for (const [, P] of pages) if (P.page?.isConnected && P.page.offsetTop <= y && P.page.offsetTop + P.page.offsetHeight > y) hit = P;
@@ -2524,7 +2538,9 @@ export function makeFlow(scroller, o) {
         }
         pendingFaces = true; clearTimeout(facesTimer); facesTimer = setTimeout(flushPendingFaces, 60); return;
       }
-      reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (leafBed.busy || known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed());
+      syncClamped();
+      const moved = Boolean(active) && !carrying && strayed();
+      reflow(!active ? null : carrying ? heldForActive() : (moved ? null : heldForActive() || (leafBed.busy || known?.textId !== active.id ? null : known)), moved);
     }
   }; document.fonts.addEventListener('loadingdone', faces);
   let size = 0, lastScale = 0; const ro = new ResizeObserver(() => { resized(); }); const onWinResize = () => { resized(); };

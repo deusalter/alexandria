@@ -25,7 +25,7 @@ export { isObsidianImportRunning };
 import { parseMarkdown } from './markdown.mjs';
 import { notesRootDir, syncNoteIndex } from './index-db.mjs';
 import { filesOf } from './moved-outside.mjs';
-import { setDefaultFrontMatter, withTemplateLock } from './templates.mjs';
+import { withTemplateLock } from './templates.mjs';
 import { agentAccess, chaptersNumbered, closeNotesToCome, readPrivacyDoc, setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
 import { placeAmongNotes } from './safe-names.mjs';
 import { onDisk, sameName } from './same-name.mjs';
@@ -3152,24 +3152,30 @@ export async function importObsidianVault(
           const buf = await fsp.readFile(file.absPath);
           const srcHash = sha256(buf);
           const decoded = decodeStrictUtf8(buf);
-          let writeBuf = buf;
           if (!decoded.ok) {
             notUnderstood.push({ path: file.relPath, kind: 'non-utf8', detail: 'File is not valid UTF-8; copied verbatim as raw bytes.' });
-          } else {
-            if (hasTemplaterCommands(decoded.text)) {
-              notUnderstood.push({ path: file.relPath, kind: 'templater', detail: 'Commands of Templater stay as they are written.' });
-            }
-            // An Obsidian template with `default: true` in its front matter must not become Alexandria's default by itself.
-            const stripped = setDefaultFrontMatter(decoded.text, false);
-            if (stripped !== decoded.text) writeBuf = Buffer.from(stripped, 'utf8');
+          } else if (hasTemplaterCommands(decoded.text)) {
+            notUnderstood.push({ path: file.relPath, kind: 'templater', detail: 'Commands of Templater stay as they are written.' });
           }
-          const destHash = writeBuf === buf ? srcHash : sha256(writeBuf);
           const destRelPath = places.get(file.relPath);
           const destAbs = safeResolve(archiveDir, ...destRelPath.split('/'));
           // Nobody can save a template between the look at what stands there and the write.
           await withTemplateLock(archiveDir, async () => {
             const cls = await classifyFileAgainstArchive(archiveDir, vaultEntry.files, file, srcHash, 'templates', destRelPath);
-            const entry = { action: 'templates', sourceSha256: srcHash, destRelPath, destSha256: destHash, importedAt: new Date().toISOString() };
+            const prevChosen = cls.prev?.chosenDefault ? { chosenDefault: true } : {};
+            const prevConflictDefaults = Array.isArray(cls.prev?.chosenConflictDefaults) && cls.prev.chosenConflictDefaults.length
+              ? { chosenConflictDefaults: cls.prev.chosenConflictDefaults } : {};
+            const prevConflicts = Array.isArray(cls.prev?.conflictCopies) ? cls.prev.conflictCopies : (cls.prev?.lastConflictCopy ? [cls.prev.lastConflictCopy] : []);
+            const entry = {
+              action: 'templates',
+              sourceSha256: srcHash,
+              destRelPath,
+              destSha256: srcHash,
+              importedAt: new Date().toISOString(),
+              ...prevChosen,
+              ...prevConflictDefaults,
+              ...(prevConflicts.length ? { conflictCopies: prevConflicts } : {}),
+            };
             if (cls.status === 'same') {
               unchanged += 1;
               if (!cls.prev) await journalFile(file.relPath, entry);
@@ -3179,13 +3185,14 @@ export async function importObsidianVault(
             if (cls.status === 'conflict') {
               const siblingAbs = await pickConflictSiblingPath(destAbs, today);
               const kept = toArchiveRelPosix(archiveDir, siblingAbs);
-              await atomicWriteFile(siblingAbs, writeBuf);
+              await atomicWriteFile(siblingAbs, buf);
               conflicts.push({ path: file.relPath, kept, reason: cls.conflictReason || 'edited-in-both' });
+              const conflictCopies = [...new Set([...prevConflicts, kept])];
               // One of yours that never came from the vault is not to be written over by a later move either.
-              await journalFile(file.relPath, { ...entry, destSha256: cls.prev?.destSha256 ?? null, lastConflictCopy: kept });
+              await journalFile(file.relPath, { ...entry, destSha256: cls.prev?.destSha256 ?? null, lastConflictCopy: kept, conflictCopies });
               return;
             }
-            await atomicWriteFile(destAbs, writeBuf);
+            await atomicWriteFile(destAbs, buf);
             if (cls.status === 'changed') updated += 1;
             else copied += 1;
             await journalFile(file.relPath, entry);
