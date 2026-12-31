@@ -164,13 +164,13 @@ try {
     assert.ok(seen[i3].prompt.includes('LIVE_PLOT_NOTE'), 'Whole-novel prompt includes Plot.md text');
     assert.ok(!seen[i3].prompt.includes('OLD_PLOT_ARCHIVE'), 'Whole-novel prompt omits archived Old Plot v1');
 
-    // 4. selectionOnly on Chapter 5 does NOT pull neighbor chapters 4 and 6
+    // 4. selectionOnly on Chapter 5 keeps open neighbor chapters for reading context while restricting edits to the selection
     const a4 = await waitAsked((await api('POST', `/api/manuscripts/${MS}/asked`, {
       agent: 'claude',
       ask: 'Tighten this sentence.',
       about: { n: 5, selectionOnly: true, part: { before: '', words: 'Tomas Lind laid the brass key', after: ' beside Maren Voss', at: 0 } },
     })).asked.id);
-    assert.deepEqual(a4.reads.chapters, [5], `selectionOnly should stay on chapter 5, got ${JSON.stringify(a4.reads.chapters)}`);
+    assert.deepEqual(a4.reads.chapters, [4, 5, 6], `selectionOnly keeps open neighbor chapters for reading context, got ${JSON.stringify(a4.reads.chapters)}`);
 
     // 5. Explicit path to an Archive note still works when the writer chooses it
     const pArch = await api('POST', `/api/manuscripts/${MS}/asked/plan`, {

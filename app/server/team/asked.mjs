@@ -237,11 +237,11 @@ async function prepared(archiveDir, ms, body, looking = false, previous = null) 
     about.path = n.path;
     if (about.part) pointsAt(about, plain((await getNote(archiveDir, n.path)).content || ''), body.after);
   }
-  // Of a name: where they are, their page and the live notes that name them. Of a chapter: what comes before and after it (unless selectionOnly), plus any chapters explicitly named in the request.
+  // Of a name: where they are, their page and the live notes that name them. Of a chapter: what comes before and after it (open context is for reading, even when edits stay on the selection), plus any chapters explicitly named in the request.
   const said = body.reads, i = reach.name || !about.n ? -1 : reach.chapters.findIndex((c) => c.n === about.n);
   const around = i < 0
     ? reach.where
-    : (about.selectionOnly ? [about.n] : reach.chapters.slice(Math.max(0, i - 1), i + 2).filter((c) => c.open).map((c) => c.n));
+    : reach.chapters.slice(Math.max(0, i - 1), i + 2).filter((c) => c.open).map((c) => c.n);
   const namedChaps = mentionedChapters(body?.ask, reach.chapters);
   const autoChapters = [...new Set([...around, ...namedChaps])];
   const chapters = Array.isArray(said?.chapters) ? said.chapters.filter((n) => reach.chapters.some((c) => c.n === n && c.open)) : autoChapters;
