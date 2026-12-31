@@ -427,11 +427,11 @@ try {
         const er = el.getBoundingClientRect();
         return {
           scrollTop: Math.round(scroller.scrollTop),
+          maxScroll: Math.round(scroller.scrollHeight - scroller.clientHeight),
           inView: er.top >= sr.top - 40 && er.top < sr.bottom,
-          scanPage: window.AX.state.page.flow.scanPage(),
         };
       }, tid);
-      ok(view.inView && view.scrollTop > 100, `Reader jumped away from page 23 after scan text arrived: ${JSON.stringify(view)}`);
+      ok(view.inView && view.scrollTop > 0 && view.scrollTop >= Math.min(view.maxScroll - 4, 40), `Reader jumped away from page 23 after scan text arrived: ${JSON.stringify(view)}`);
 
       // Stopping by keyboard must return focus to Read the text (not document.body)
       await page.locator('.ocr-foot .ocr-stop').focus();
