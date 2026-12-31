@@ -799,9 +799,9 @@ try {
     const msDir = path.join(srv.archiveDir, 'manuscripts', msId);
     fs.mkdirSync(msDir, { recursive: true });
     fs.writeFileSync(path.join(msDir, '01-first.md'), 'Opening daylight chapter words.');
-    fs.writeFileSync(path.join(msDir, '02-blank.md'), '');
-    fs.writeFileSync(path.join(msDir, '03-blank.md'), '');
-    fs.writeFileSync(path.join(msDir, '04-blank.md'), '');
+    fs.writeFileSync(path.join(msDir, '02-second.md'), '');
+    fs.writeFileSync(path.join(msDir, '03-third.md'), '');
+    fs.writeFileSync(path.join(msDir, '04-fourth.md'), '');
     fs.writeFileSync(path.join(msDir, 'manuscript.json'), JSON.stringify({
       id: msId,
       title: 'Quiet Draft',
@@ -809,11 +809,16 @@ try {
       parts: [],
       chapters: [
         { id: `${msId}/01`, n: 1, title: 'First', file: '01-first.md' },
-        { id: `${msId}/02`, n: 2, title: 'Second', file: '02-blank.md' },
-        { id: `${msId}/03`, n: 3, title: 'Third', file: '03-blank.md' },
-        { id: `${msId}/04`, n: 4, title: 'Fourth', file: '04-blank.md' },
+        { id: `${msId}/02`, n: 2, title: 'Second', file: '02-second.md' },
+        { id: `${msId}/03`, n: 3, title: 'Third', file: '03-third.md' },
+        { id: `${msId}/04`, n: 4, title: 'Fourth', file: '04-fourth.md' },
       ],
     }));
+    const readCh = (n) => {
+      const meta = JSON.parse(read(msDir, 'manuscript.json'));
+      const ch = meta.chapters?.find(c => c.n === n);
+      return ch?.file && fs.existsSync(path.join(msDir, ch.file)) ? read(msDir, ch.file) : '';
+    };
 
     const selectChapterBody = async (chN) => {
       await page.evaluate((n) => {
@@ -836,12 +841,12 @@ try {
     const chTplBtn = () => page.locator('.tp-names button', { hasText: 'ClosedChapterTpl' }).first();
     await chTplBtn().waitFor({ state: 'visible', timeout: 10000 });
     await chTplBtn().click();
-    await until(() => read(msDir, '02-blank.md').includes('Alder jetty passage.'), 'ch2 template not saved');
+    await until(() => readCh(2).includes('Alder jetty passage.'), 'ch2 template not saved');
     await assertHidden('Alder jetty passage', `${msId}/02`, 'ch2 after template');
     await page.keyboard.press('Control+z');
-    await until(() => read(msDir, '02-blank.md').trim() === '', 'ch2 undo did not empty');
+    await until(() => readCh(2).trim() === '', 'ch2 undo did not empty');
     await page.keyboard.press('Control+y');
-    await until(() => read(msDir, '02-blank.md').includes('Alder jetty passage.'), 'ch2 redo did not restore');
+    await until(() => readCh(2).includes('Alder jetty passage.'), 'ch2 redo did not restore');
     await assertHidden('Alder jetty passage', `${msId}/02`, 'ch2 after undo+redo');
 
     // 5b. Chapter 3: press -> type -> delete all -> undo (stays closed)
@@ -849,24 +854,24 @@ try {
     await chTplBtn().waitFor({ state: 'visible', timeout: 10000 });
     await chTplBtn().click();
     await page.keyboard.type('Cypress capstan secret.');
-    await until(() => read(msDir, '03-blank.md').includes('Cypress capstan secret.'), 'ch3 typed text not saved');
+    await until(() => readCh(3).includes('Cypress capstan secret.'), 'ch3 typed text not saved');
     await selectChapterBody(3);
     await page.keyboard.press('Backspace');
-    await until(() => read(msDir, '03-blank.md').trim() === '', 'ch3 delete all not saved');
+    await until(() => readCh(3).trim() === '', 'ch3 delete all not saved');
     await page.keyboard.press('Control+z');
-    await until(() => read(msDir, '03-blank.md').includes('Cypress capstan secret.'), 'ch3 undo after delete did not restore');
+    await until(() => readCh(3).includes('Cypress capstan secret.'), 'ch3 undo after delete did not restore');
     await assertHidden('Cypress capstan secret', `${msId}/03`, 'ch3 after delete+undo');
 
     // 5c. Chapter 4: press -> delete all -> write anew (stays closed)
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant#studio/${msId}/04`);
     await chTplBtn().waitFor({ state: 'visible', timeout: 10000 });
     await chTplBtn().click();
-    await until(() => read(msDir, '04-blank.md').includes('Alder jetty passage.'), 'ch4 template not saved');
+    await until(() => readCh(4).includes('Alder jetty passage.'), 'ch4 template not saved');
     await selectChapterBody(4);
     await page.keyboard.press('Backspace');
-    await until(() => read(msDir, '04-blank.md').trim() === '', 'ch4 clear not saved');
+    await until(() => readCh(4).trim() === '', 'ch4 clear not saved');
     await page.keyboard.type('Rowan tideway ledger.');
-    await until(() => read(msDir, '04-blank.md').includes('Rowan tideway ledger.'), 'ch4 rewritten text not saved');
+    await until(() => readCh(4).includes('Rowan tideway ledger.'), 'ch4 rewritten text not saved');
     await assertHidden('Rowan tideway ledger', `${msId}/04`, 'ch4 after clear+rewrite');
 
     // 5d. Reorder chapter 2 to first place in the manuscript: chapter 2 stays closed and chapter 1 stays open
