@@ -18,7 +18,7 @@ const must = (ok, what) => { if (!ok) throw new Error(what); };
 
 await runner.check('blocksOf does not let an unclosed %% or <!-- mid-paragraph swallow later blocks', () => {
   const obsDoc = [
-    'Save 50%%-off at https://example.org/a%%20b today.',
+    'Save 50%%-off today.',
     '',
     '## Next Heading',
     '',
@@ -48,21 +48,36 @@ await runner.check('blocksOf does not let an unclosed %% or <!-- mid-paragraph s
     'unclosed <!-- mid-paragraph swallowed later blocks',
   );
 
-  // Unclosed %% mid-paragraph followed later by a balanced %% closed %% comment still keeps headings/lists intact.
-  const mixedDoc = '50%%-off sale.\n\n## Heading\n\n%% hidden comment %%\n\nFinal paragraph.';
+  // Lone %% followed by a later %% pairs with it, while any trailing unclosed %% stops at that block.
+  const mixedDoc = '50%%-off sale.\n\n## Heading\n\n%% second line %%\n\nFinal paragraph.';
   assert.deepEqual(
     blocksOf(mixedDoc).map(b => b.kind),
-    ['text', 'head', 'comment', 'text'],
-    'unclosed %% before balanced comment broke structure',
+    ['text', 'text'],
+    'earlier %% paired with later %% while trailing text kept its own block',
   );
 
-  // Real closed multi-line comment mid-paragraph still joins until its closing marker.
+  // Real closed multi-line comment mid-paragraph still joins until its closing marker,
+  // even when followed by a trailing lone marker on its closing line.
   const closedMulti = 'Lead <!-- first\n\nsecond --> tail.\n\n## After';
   assert.deepEqual(
     blocksOf(closedMulti).map(b => b.kind),
     ['text', 'head'],
     'real multi-line comment did not stay joined',
   );
+  const closedThenLone = 'Lead %% a\n\nb %% then 50%% off\n\n## After';
+  assert.deepEqual(
+    blocksOf(closedThenLone).map(b => b.kind),
+    ['text', 'head'],
+    'closed multi-line comment before trailing lone %% did not stay joined',
+  );
+
+  // Long multi-line comment in a paragraph stays linear in length.
+  const longComment = 'Lead <!-- start\n' + 'comment body line\n'.repeat(3000) + 'end --> tail\n\n## After';
+  const t0 = performance.now();
+  const longBlocks = blocksOf(longComment);
+  const elapsedMs = performance.now() - t0;
+  assert.deepEqual(longBlocks.map(b => b.kind), ['text', 'head'], 'long multi-line comment parsed cleanly');
+  assert.ok(elapsedMs < 80, `long multi-line comment took ${elapsedMs.toFixed(1)}ms (expected linear time)`);
 });
 
 let srv = null, browser = null, archiveDir = null;

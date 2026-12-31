@@ -152,16 +152,6 @@ function commentState(text, st = { obs: false, html: false }) {
   return { obs, html };
 }
 
-/** Returns true when an open comment state at the end of a line closes cleanly on a later line. */
-function closesAhead(lines, from, st) {
-  let cur = st;
-  for (let k = from; k < lines.length; k++) {
-    cur = commentState(lines[k].text, cur);
-    if (!cur.obs && !cur.html) return true;
-  }
-  return false;
-}
-
 /** Text left after removing closed `%% ... %%` and `<!-- ... -->` comments (outside inline code). */
 function stripClosedComments(chunk) {
   let out = '';
@@ -239,6 +229,14 @@ export function blocksOf(src, part) {
     RULE.test(l.text) ||
     ITEM.test(l.text) ||
     isTable(l, next);
+  let lastObs = -1,
+    lastHtmlClose = -1;
+  for (let k = lines.length - 1; k >= 0 && (lastObs < 0 || lastHtmlClose < 0); k--) {
+    const t = lines[k].text;
+    if (lastObs < 0 && t.includes('%%')) lastObs = k;
+    if (lastHtmlClose < 0 && t.includes('-->')) lastHtmlClose = k;
+  }
+  const hasCloser = (st, at) => (st.obs && lastObs > at) || (st.html && lastHtmlClose > at);
   while (i < lines.length) {
     const l = lines[i];
     if (blank(l)) {
@@ -275,12 +273,12 @@ export function blocksOf(src, part) {
       if (pure) {
         push('comment', i, z);
       } else {
-        if ((st.obs || st.html) && !closesAhead(lines, z + 1, st)) st = { obs: false, html: false };
+        if ((st.obs || st.html) && !hasCloser(st, z)) st = { obs: false, html: false };
         while (z < lines.length - 1) {
           if (!st.obs && !st.html && (blank(lines[z + 1]) || NOTE_DEF.test(lines[z + 1].text) || opens(lines[z + 1], lines[z + 2]))) break;
           z++;
           st = commentState(lines[z].text, st);
-          if ((st.obs || st.html) && !closesAhead(lines, z + 1, st)) st = { obs: false, html: false };
+          if ((st.obs || st.html) && !hasCloser(st, z)) st = { obs: false, html: false };
         }
         push('text', i, z);
       }
@@ -330,12 +328,12 @@ export function blocksOf(src, part) {
     } else {
       const under = () => lines[z + 1] && UNDER.test(lines[z + 1].text) && !SIGN.test(lines[z].text);
       let st = commentState(l.text);
-      if ((st.obs || st.html) && !closesAhead(lines, z + 1, st)) st = { obs: false, html: false };
+      if ((st.obs || st.html) && !hasCloser(st, z)) st = { obs: false, html: false };
       while (z < lines.length - 1) {
         if (!st.obs && !st.html && (under() || blank(lines[z + 1]) || NOTE_DEF.test(lines[z + 1].text) || opens(lines[z + 1], lines[z + 2]))) break;
         z++;
         st = commentState(lines[z].text, st);
-        if ((st.obs || st.html) && !closesAhead(lines, z + 1, st)) st = { obs: false, html: false };
+        if ((st.obs || st.html) && !hasCloser(st, z)) st = { obs: false, html: false };
       }
       if (!st.obs && !st.html && under()) {
         if (z > i) push('text', i, z - 1);
