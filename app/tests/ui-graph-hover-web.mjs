@@ -51,13 +51,14 @@ try {
 
   for (const [gid, name] of [['murmuration', 'Murmuration'], ['celestial', 'Uranographia'], ['pixelfield', 'Pixelfield']]) {
     await runner.check(`${name}: pointing at a linked note shows its web and fades back on leave`, async () => {
+      await fetch(`${srv.baseUrl}/api/state`, {
+        method: 'PUT',
+        headers: { ...srv.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: 'graph.of.proof', value: gid }),
+      });
+      await page.goto('about:blank');
       await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#graph`, { waitUntil: 'domcontentloaded' });
-      await waitGraphReady(page);
-      const cur = await page.evaluate(() => document.getElementById('graph-host')?.dataset.graph);
-      if (cur !== gid) {
-        await nav.graph(page, name);
-        await waitGraphReady(page, gid);
-      }
+      await waitGraphReady(page, gid);
 
       const target = await page.evaluate(() => {
         const f = document.querySelector('#graph-host iframe.graph-frame:not([hidden])');
