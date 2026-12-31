@@ -1573,7 +1573,7 @@ html[data-theme=engine] .nb .pe-ray { display: none; } /* the years stand there 
 .qk-form { display: flex; align-items: baseline; gap: var(--s-2); border-bottom: 1px solid var(--rule); padding-bottom: var(--s-1); }
 .qk-form[hidden], .qk-retry[hidden], .qk-q[hidden], .qk-ans[hidden], .qk-err[hidden] { display: none; }
 .qk-form:focus-within { border-bottom-color: var(--focus, var(--accent)); }
-.qk-line { flex: 1; min-width: 0; border: 0; background: none; color: inherit; font: var(--t-3)/1.4 var(--f-you); padding: var(--s-1) 0; }
+.qk-line { flex: 1; min-width: 0; border: 0; background: none; color: inherit; font: var(--t-3)/1.4 var(--f-you); padding: var(--s-1) 0; resize: none; overflow-y: auto; max-height: calc(120 * var(--u)); }
 .qk-line:focus { outline: none; }
 .qk-line::placeholder { color: var(--ground-soft); opacity: 1; }
 .qk-q { margin: 0; font: var(--t-2)/1.4 var(--f-you); color: var(--ground-soft); }

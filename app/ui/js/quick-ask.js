@@ -1,6 +1,7 @@
 /* Quick question at the chosen words: one line, Enter, a short answer in the shared leaf,
    signed with agent and reported model, with "Ask <Stronger>" and "Keep". Gone on Esc unless kept. */
 import { A, agentName, api } from './archive.js';
+import { addressee, withoutHandle } from './card.js';
 import { h } from './dom.js';
 import { openLeaf } from './leaf.js';
 import { paragraphs } from './mind/dialogue.js';
@@ -70,9 +71,9 @@ function findExistingQuick(anchorPayload, question) {
 
 let active = null;
 let savedDraft = '';
-const cleanLine = (s) => String(s || '').replace(/\s*\r?\n\s*/g, ' ').trim();
+const cleanDraft = (s) => String(s || '').replace(/\r\n?/g, '\n').trim();
 const takeDraft = () => { const prev = savedDraft; savedDraft = ''; return prev; };
-const mergeDraft = (...parts) => parts.map(cleanLine).filter(Boolean).join(' ');
+const mergeDraft = (...parts) => parts.map(cleanDraft).filter(Boolean).join('\n');
 
 export const quickAskOpen = () => Boolean(active);
 
@@ -96,12 +97,19 @@ export function closeQuickAsk() {
  *   onKeep        (savedThread) => void — called when the reader clicks Keep
  *   onClose       ({ kept }) => void
  */
-export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, preferFacing = false, marginRects = null, initialWords = null, anchorPayload, book, place = 'reader', from = null, onKeep, onClose } = {}) {
+export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, preferFacing = false, marginRects = null, initialWords = null, onSaveDraft = null, anchorPayload, book, place = 'reader', from = null, onKeep, onClose } = {}) {
   closeQuickAsk();
   closeModelPicker(false);
 
+  const persistDraft = (words) => {
+    const clean = cleanDraft(words);
+    if (!clean) return;
+    if (onSaveDraft) onSaveDraft(clean);
+    else savedDraft = mergeDraft(clean, savedDraft);
+  };
+
   if (!agent) {
-    if (cleanLine(initialWords)) savedDraft = mergeDraft(initialWords, savedDraft);
+    persistDraft(mergeDraft(initialWords, takeDraft()));
     let leaf;
     leaf = openLeaf({
       anchor,
@@ -125,15 +133,17 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
 
   let run = null;
   let lastQuestion = '';
+  let lastRawQuestion = '';
   let lastAnswer = '';
   let lastModel = null;
   let lastRoute = null;
   let kept = false;
   let escalated = false;
   let reused = false;
+  let failed = false;
 
-  const line = h('input', {
-    type: 'text',
+  const line = h('textarea', {
+    rows: '1',
     class: 'qk-line mk-you',
     placeholder: 'Quick question',
     'aria-label': 'Quick question',
@@ -141,6 +151,26 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     spellcheck: 'true',
   });
   line.value = mergeDraft(initialWords, takeDraft());
+  const fitLine = () => {
+    line.style.height = 'auto';
+    if (line.scrollHeight > 0) line.style.height = Math.min(120, line.scrollHeight) + 'px';
+  };
+  line.addEventListener('input', () => {
+    fitLine();
+    const have = usableAgents(knownAgentList() || []);
+    const named = addressee(line.value, have);
+    if (named && named !== agent) {
+      agent = named;
+      answerEl.dataset.agent = named;
+      leaf.setAgent(named);
+    }
+  });
+  line.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      ask(line.value);
+    }
+  });
   const sendBtn = h('button', { type: 'submit', class: 'mbt qk-send' }, 'Ask');
   const form = h('form', { class: 'qk-form' }, line, sendBtn);
   const questionEl = h('p', { class: 'qk-q mk-you', hidden: true });
@@ -174,11 +204,13 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     },
     onClose() {
       if (run) stopActive();
-      if (!lastQuestion) savedDraft = cleanLine(line.value);
+      if (!lastQuestion) persistDraft(line.value);
+      else if (failed && !lastAnswer) persistDraft(lastRawQuestion || lastQuestion);
       if (active?.leaf === leaf) active = null;
       onClose?.({ kept });
     },
   });
+  fitLine();
 
   function stopActive() {
     if (!run) return;
@@ -264,10 +296,20 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
   }
 
   function ask(prompt, { trigger = 'quick', quick = true, modelOverride = undefined, fresh = false } = {}) {
-    const q = String(prompt || '').trim();
+    const raw = cleanDraft(prompt);
+    const have = usableAgents(knownAgentList() || []);
+    const named = addressee(raw, have);
+    if (named) {
+      agent = named;
+      answerEl.dataset.agent = named;
+      leaf.setAgent(named);
+    }
+    const q = withoutHandle(raw, have).trim();
     if (!q) { line.focus(); return; }
     savedDraft = '';
+    lastRawQuestion = raw;
     lastQuestion = q;
+    failed = false;
     if (!fresh && trigger === 'quick' && quick && modelOverride === undefined) {
       const hit = findExistingQuick(anchorPayload, q);
       if (hit) {
@@ -335,6 +377,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
       onFail(message, said) {
         if (run?.name !== name) return;
         run = null;
+        if (!lastAnswer) failed = true;
         answerEl.hidden = !lastAnswer;
         const buttons = [];
         if (said?.private) {
@@ -402,6 +445,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
         if (run?.name !== name) return;
         run = null;
         if (!lastAnswer) {
+          failed = true;
           errorEl.textContent = 'No answer came.';
           errorEl.hidden = false;
         }

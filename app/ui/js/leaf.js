@@ -483,11 +483,7 @@ export function openLeaf(o = {}) {
         // 1. Outer margin beside the text (from ~190 px, using the narrow margin form when < 270 px)
         if (Math.max(rMarginW, lMarginW) >= minMarginW) {
           const useRight = isSpread && ancOnLeft ? lMarginW < minMarginW : rMarginW >= minMarginW;
-          const asideRun = useRight ? document.querySelector('.reading-host.ask-aside > .page-run') : null;
-          const asideEdge = asideRun ? asideRun.getBoundingClientRect().right : 0;
-          const mLeft = useRight
-            ? (asideEdge > 0 && vp.right - asideEdge >= minMarginW ? Math.max(textRight + gap, asideEdge) : textRight + gap)
-            : vp.left;
+          const mLeft = useRight ? textRight + gap : vp.left;
           const mRight = useRight ? vp.right : textLeft - gap;
           const mw = clamp(prefW, minMarginW, mRight - mLeft);
           placeAt(useRight ? mLeft : mRight - mw, box.top + Math.round(12 * sc), mw, fullCap, 'margin', useRight ? '0%' : '100%', '0%', '-6px');
@@ -532,15 +528,14 @@ export function openLeaf(o = {}) {
             return;
           }
 
-          // 3. Facing page away from the page you are reading (keeping top clear of anchor line)
+          // 3. Facing page away from the page you are reading (never lays the book out again)
           const fLeft = ancOnLeft ? rPageL : lPageL;
           const fRight = ancOnLeft ? rPageR : lPageR;
           if (fRight - fLeft >= MIN_W) {
             const fw = clamp(prefW, Math.min(MIN_W, fRight - fLeft), fRight - fLeft);
             const inset = Math.min(24 * sc, Math.max(0, (fRight - fLeft - fw) / 2));
-            const fx = ancOnLeft ? fRight - fw : fLeft + inset;
-            const topStart = Math.max(box.top, anc.bottom + gap);
-            placeAt(fx, topStart, fw, Math.min(fullCap, Math.max(floorH, box.bottom - topStart)), 'facing', ancOnLeft ? '0%' : '100%', '0%', '-6px');
+            const fx = ancOnLeft ? fLeft + inset : fRight - fw - inset;
+            placeAt(fx, box.top + Math.round(12 * sc), fw, fullCap, 'facing', ancOnLeft ? '0%' : '100%', '0%', '-6px');
             return;
           }
         } else {

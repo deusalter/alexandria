@@ -219,10 +219,6 @@ body.book-away .reading-host.turning.full-book > :is(.read-foot, .read-thread) {
 body.book-away .reading-host.turning.full-book > .read-foot > :is(.acts, .middle) { pointer-events: none; }
 .reading-host.turning > .page-run { position: relative; }
 .reading-host.beside.turning > .page-run { right: auto; }
-.reading-host.ask-aside { --ask-aside-w: calc(368 * var(--u, 1px)); }
-.reading-host.ask-aside > .page-run { margin-right: var(--ask-aside-w); width: auto; }
-.reading-host.ask-aside.turning > .page-run { right: auto; }
-.reading-host.ask-aside > .turner.next { right: var(--ask-aside-w); }
 html[data-theme] .book.turned { padding: 0; margin: 0; background: transparent; }
 .book.turned .reading-body { z-index: 2; }
 html[data-theme] .book.turned .reading-body::after { display: none; }
