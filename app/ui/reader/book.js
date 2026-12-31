@@ -73,6 +73,7 @@ export function openBook(ctx, id) {
   const textOrder = chapters.map((c) => c.id);
   const headingIdsByText = new Map();
   for (const hd of headings) {
+    if (hd.opening) continue;
     let set = headingIdsByText.get(hd.textId);
     if (!set) { set = new Set(); headingIdsByText.set(hd.textId, set); }
     set.add(hd.blockId);

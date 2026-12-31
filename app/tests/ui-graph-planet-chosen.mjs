@@ -11,6 +11,11 @@ let srv = null,
 try {
   srv = await startRealServer();
   for (const title of ['The Northern Soundings', 'Harbour Datums', 'A Book of Tides']) await importEpubApi(srv.baseUrl, createSampleEpub({ title, author: 'A. Pilot', year: '1902' }), `${title}.epub`);
+  await fetch(`${srv.baseUrl}/api/state`, {
+    method: 'PUT',
+    headers: { ...srv.headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key: 'graph.of.habitus', value: 'planet' }),
+  });
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   await authenticateContext(ctx, srv);
