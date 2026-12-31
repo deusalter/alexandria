@@ -37,6 +37,11 @@ await check('Agent diff cards show formatting-only changes distinctly and preser
         { id: 'c3', path: 'Notes/Test.md', where: 'Link', state: 'waiting', words: 'See [the harbour](old.md) today.', instead: 'See [the harbour](new.md) today.', before: '', after: '' },
         { id: 'c4', path: 'Notes/Test.md', where: 'Wiki', state: 'waiting', words: 'Read [[Old Note|the harbour]] now.', instead: 'Read [[New Note|the harbour]] now.', before: '', after: '' },
         { id: 'c5', path: 'Notes/Test.md', where: 'Code', state: 'waiting', words: 'Call __init__ with 2 * 3 * 4 first.', instead: 'Call __init__ with 2 * 3 * 4 last.', before: '', after: '' },
+        { id: 'c6', path: 'Notes/Test.md', where: 'Comment removed', state: 'waiting', words: 'word <!-- remember --> after', instead: 'word after', before: '', after: '' },
+        { id: 'c7', path: 'Notes/Test.md', where: 'Comment tight removed', state: 'waiting', words: 'word<!-- remember --> after', instead: 'word after', before: '', after: '' },
+        { id: 'c8', path: 'Notes/Test.md', where: 'Comment added', state: 'waiting', words: 'word after', instead: 'word <!-- remember --> after', before: '', after: '' },
+        { id: 'c9', path: 'Notes/Test.md', where: 'Comment untouched', state: 'waiting', words: 'word <!-- keep --> old', instead: 'word <!-- keep --> new', before: '', after: '' },
+        { id: 'c10', path: 'Notes/Test.md', where: 'Splats', state: 'waiting', words: 'Call fn(*args, **kwargs) early.', instead: 'Call fn(*args, **kwargs) late.', before: '', after: '' },
       ],
     };
     const host = document.createElement('div');
@@ -47,6 +52,8 @@ await check('Agent diff cards show formatting-only changes distinctly and preser
       text: el.textContent,
       sHtml: el.querySelector('s')?.innerHTML || '',
       bHtml: el.querySelector('b')?.innerHTML || '',
+      sText: el.querySelector('s')?.textContent || '',
+      bText: el.querySelector('b')?.textContent || '',
       bEm: Boolean(el.querySelector('b em')),
       bStrong: Boolean(el.querySelector('b strong')),
       sLinkTo: el.querySelector('s .thr-link-to')?.textContent || '',
@@ -73,9 +80,20 @@ await check('Agent diff cards show formatting-only changes distinctly and preser
   // 5. Identifiers and arithmetic preserved intact
   assert.ok(cards.rows[4].text.includes('__init__'), `Expected __init__ preserved, got: ${cards.rows[4].text}`);
   assert.ok(cards.rows[4].text.includes('2 * 3 * 4'), `Expected 2 * 3 * 4 preserved, got: ${cards.rows[4].text}`);
+  // 6-8. HTML comment removal/addition visibly shows what goes or arrives on the card
+  assert.ok(cards.rows[5].sText.includes('<!-- remember -->'), `Expected removed comment struck through, got s="${cards.rows[5].sText}" full="${cards.rows[5].text}"`);
+  assert.ok(cards.rows[6].sText.includes('<!-- remember -->'), `Expected tight removed comment struck through, got s="${cards.rows[6].sText}"`);
+  assert.equal(cards.rows[6].bText, '', `Expected no empty replacement when only removing a comment, got b="${cards.rows[6].bText}"`);
+  assert.ok(cards.rows[7].bText.includes('<!-- remember -->'), `Expected added comment shown in bold, got b="${cards.rows[7].bText}"`);
+  // 9. Untouched HTML comment stays hidden during an ordinary prose edit
+  assert.ok(!cards.rows[8].text.includes('<!-- keep -->'), `Expected untouched comment to stay hidden, got "${cards.rows[8].text}"`);
+  assert.equal(cards.rows[8].sText, 'old');
+  assert.equal(cards.rows[8].bText, 'new');
+  // 10. Python splats preserved on diff cards
+  assert.ok(cards.rows[9].text.includes('fn(*args, **kwargs)'), `Expected fn(*args, **kwargs) preserved, got "${cards.rows[9].text}"`);
   assert.ok(cards.quoteInit.includes('__init__'), `Expected quoted() to preserve __init__, got: ${cards.quoteInit}`);
   assert.ok(cards.quoteMath.includes('2 * 3 * 4'), `Expected quoted() to preserve 2 * 3 * 4, got: ${cards.quoteMath}`);
-  ok(true, 'Formatting-only diff cards and identifiers render distinctly');
+  ok(true, 'Formatting-only diff cards, HTML comment removals, and identifiers render distinctly');
   await p.close();
 });
 

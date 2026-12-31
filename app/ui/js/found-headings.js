@@ -95,6 +95,36 @@ function tocTitleOf(work, textId) {
   return walk(work.toc);
 }
 
+function flattenTocIds(nodes, out, seen) {
+  for (const n of nodes || []) {
+    if (!n) continue;
+    if (n.textId && !seen.has(n.textId)) { seen.add(n.textId); out.push(n.textId); }
+    if (Array.isArray(n.children) && n.children.length) flattenTocIds(n.children, out, seen);
+  }
+}
+
+/** Complete reading order of a book's texts without loading them: uses toc / pageChapters when anchorTexts only holds the first text. */
+export function textOrderOf(work) {
+  if (!work) return [];
+  const tocIds = [], tocSeen = new Set();
+  flattenTocIds(work.toc, tocIds, tocSeen);
+  const pageIds = [];
+  if (Array.isArray(work.pageChapters) && work.pageChapters.length) {
+    const seen = new Set();
+    for (const entry of work.pageChapters) {
+      const id = typeof entry === 'number' ? tocIds[entry] : Array.isArray(entry) ? entry[0] : null;
+      if (id && !seen.has(id)) { seen.add(id); pageIds.push(id); }
+    }
+  }
+  const anchorIds = Array.isArray(work.anchorTexts) ? work.anchorTexts.filter(Boolean) : [];
+  const textIds = Array.isArray(work.textIds) ? work.textIds.filter(Boolean) : [];
+  let best = [];
+  for (const cand of [textIds, anchorIds, pageIds, tocIds]) {
+    if (cand.length > best.length) best = cand;
+  }
+  return best;
+}
+
 /** A named back-matter text standing after the last discovered heading (e.g. "Notes", "Appendix") keeps its own title. */
 function trailingNamedTextTitle(work, textId, fallbackText, orderMap, list) {
   if (!textId || !list.length) return '';
@@ -124,8 +154,7 @@ export function headingIndexAt(work, place, { textOrder = null, blocksOf = null 
     const exact = list.findIndex((h) => h.textId === place.textId && h.blockId === bid);
     if (exact >= 0) return exact;
   }
-  const order = textOrder
-    || (work.anchorTexts?.length ? work.anchorTexts : (work.toc || []).map((t) => t.textId).filter(Boolean));
+  const order = textOrder || textOrderOf(work);
   const orderMap = new Map(order.map((id, i) => [id, i]));
   if (trailingNamedTextTitle(work, place.textId, null, orderMap, list)) return -1;
   const ti = orderMap.get(place.textId);
@@ -163,7 +192,7 @@ export function headingAt(work, place, opts = {}) {
 export function headingAtFraction(work, textId, frac = 0) {
   const list = headingsOf(work);
   if (!list.length || !textId) return null;
-  const order = work.anchorTexts?.length ? work.anchorTexts : (work.toc || []).map((t) => t.textId).filter(Boolean);
+  const order = textOrderOf(work);
   const orderMap = new Map(order.map((id, i) => [id, i]));
   if (trailingNamedTextTitle(work, textId, null, orderMap, list)) return null;
   const ti = orderMap.get(textId);
@@ -200,29 +229,30 @@ export function chapterNameAt(work, place, fallbackText = null, {
 } = {}) {
   const list = headingsOf(work);
   if (list.length) {
-    const order = textOrder
-      || (work.anchorTexts?.length ? work.anchorTexts : (work.toc || []).map((t) => t.textId).filter(Boolean));
+    const order = textOrder || textOrderOf(work);
     const orderMap = new Map(order.map((id, i) => [id, i]));
     const trailing = trailingNamedTextTitle(work, place?.textId, fallbackText, orderMap, list);
     if (trailing) return trailing;
     let hd = null;
     if (place?.textId && (place.block || place.blockId)) {
-      hd = headingAt(work, place, { textOrder, blocksOf });
+      hd = headingAt(work, place, { textOrder: order, blocksOf });
     } else if (place?.textId && Number.isFinite(place.frac)) {
       hd = headingAtFraction(work, place.textId, place.frac);
     } else if (Number.isFinite(place?.bookFrac ?? place?.book)) {
       const f = Math.max(0, Math.min(1, place.bookFrac ?? place.book));
       hd = list.findLast((x) => (x.bookFrac ?? 0) <= f + 1e-4) || list[0];
     } else if (place?.textId) {
-      hd = headingAt(work, place, { textOrder, blocksOf });
+      hd = headingAt(work, place, { textOrder: order, blocksOf });
     }
     if (hd) {
       if (skipOpening && hd.opening) return '';
       return display ? displayHeadingTitle(hd.title) : String(hd.title || '').trim();
     }
-    return '';
+    const fb = fallbackTitleOf(fallbackText) || tocTitleOf(work, place?.textId);
+    if (!fb || (hideRange && SYNTHETIC_PAGE_RANGE_RE.test(fb))) return '';
+    return fb;
   }
-  const s = fallbackTitleOf(fallbackText);
+  const s = fallbackTitleOf(fallbackText) || tocTitleOf(work, place?.textId);
   if (!s) return '';
   if (hideRange && SYNTHETIC_PAGE_RANGE_RE.test(s)) return '';
   return s;
