@@ -41,7 +41,7 @@ fs.mkdirSync(textDir, { recursive: true });
 const PARA = 'He hadn\'t thought the extraordinary instrumentation of the northern observatory couldn\'t hold steady through December, nor wouldn\'t the keeper\'s considerable recollection of earlier refraction tables clarify why the barometer hadn\'t settled before midnight while the harbour lanterns shone across wet granite cobbles.';
 const blocks = [
   { id: `${textId}:b1`, n: 1, kind: 'h', level: 1, text: 'The Winter Observatory' },
-  ...Array.from({ length: 18 }, (_, i) => ({
+  ...Array.from({ length: 30 }, (_, i) => ({
     id: `${textId}:b${i + 2}`, n: i + 2, kind: 'p',
     text: `[${i + 1}] ${PARA} ${PARA}`,
   })),
@@ -73,7 +73,7 @@ try {
   await putState('light', 'night');
   await putState('nav', 'left');
   await putState('type', { size: 20, leading: 1.56, chars: 66, turned: true, edge: 'even' });
-  await putState(`place.${bookId}`, { textId, block: `${textId}:b8`, at: 0, book: 0.4 });
+  await putState(`place.${bookId}`, { textId, block: `${textId}:b16`, at: 0, book: 0.5 });
 
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
