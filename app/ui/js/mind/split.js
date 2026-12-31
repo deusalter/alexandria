@@ -42,6 +42,42 @@ export function pickedSlice(body) {
   };
 }
 
+/** Relocates a split slice in `srcRaw` (LF coordinates) after typing shifted offsets. */
+export function relocateSlice(srcRaw, slice, wantedText) {
+  if (!slice) return null;
+  const src = plain(srcRaw);
+  if (wantedText && src.slice(slice.start, slice.end) === wantedText) return { ...slice };
+  if (wantedText) {
+    let best = -1, bestDist = Infinity, from = 0;
+    while (from <= src.length) {
+      const idx = src.indexOf(wantedText, from);
+      if (idx < 0) break;
+      const dist = Math.abs(idx - slice.start);
+      if (dist < bestDist) {
+        best = idx;
+        bestDist = dist;
+      }
+      from = idx + 1;
+    }
+    if (best >= 0) return { ...slice, start: best, end: best + wantedText.length };
+  }
+  if (slice.topHeading) {
+    const blocks = blocksOf(src);
+    let bestIdx = -1, bestDist = Infinity;
+    for (let i = 0; i < blocks.length; i++) {
+      if (blocks[i].kind !== 'head') continue;
+      if (headOf(blocks[i], src).words.trim() !== slice.topHeading) continue;
+      const dist = Math.abs(blocks[i].start - slice.start);
+      if (dist < bestDist) {
+        bestIdx = i;
+        bestDist = dist;
+      }
+    }
+    if (bestIdx >= 0) return headingSlice(src, bestIdx);
+  }
+  return null;
+}
+
 /** Attaches right-click / keyboard context menu on headings and chosen passages for "Make this a note of its own". */
 export function attachSplitMenu(body, onSplit) {
   let spot = null;

@@ -34,7 +34,13 @@ import {
   syncNoteIndex,
 } from './index-db.mjs';
 import { normalizeHeading, parseMarkdown } from './markdown.mjs';
-import { openIfNeededForApp, readPrivacyDoc } from './privacy.mjs';
+import {
+  isNoteAllowedForAgents,
+  noteRef,
+  openIfNeededForApp,
+  readPrivacyDoc,
+  setEntityAgentAccess,
+} from './privacy.mjs';
 import { getNote, trashPath, validateRelPath } from './store.mjs';
 
 const planOf = archiveDir => safeResolve(archiveDir, '.alexandria', 'note-split.json');
@@ -109,6 +115,8 @@ function findFootnoteDefs(plainText) {
     const id = m[1];
     let last = i;
     let j = i + 1;
+    const isBlockStart = l =>
+      /^(?:\[\^[^\]\s]+\]:|[ \t]{0,3}(?:#{1,6}(?:\s|$)|`{3,}|~{3,}|>|(?:[-*_][ \t]*){3,}$|[-*+][ \t]+|\d+[.)][ \t]+|\|))/.test(l);
     while (j < lines.length) {
       if (/^(?:[ \t]{2,}|\t)\S/.test(lines[j])) {
         last = j;
@@ -122,6 +130,9 @@ function findFootnoteDefs(plainText) {
         } else {
           break;
         }
+      } else if (!/^[ \t]*$/.test(lines[j - 1]) && !isBlockStart(lines[j])) {
+        last = j;
+        j++;
       } else {
         break;
       }
@@ -245,6 +256,11 @@ export async function finishSplit(archiveDir, { letGo = false, alreadyQueued = f
     const newAbs = at(plan.newPath);
     const srcAbs = at(plan.sourcePath);
     if (await isThere(newAbs)) {
+      if (plan.sourceClosed && (await isNoteAllowedForAgents(archiveDir, plan.newPath))) {
+        await setEntityAgentAccess(archiveDir, [
+          { ref: noteRef(plan.newPath), kind: 'linked-note', label: plan.newPath, allowAgents: false },
+        ]).catch(() => {});
+      }
       try {
         await untilKept(async () => {
           const cur = await fs.readFile(srcAbs).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
@@ -300,7 +316,11 @@ export async function finishSplit(archiveDir, { letGo = false, alreadyQueued = f
       }
       const curNew = await fs.readFile(newAbs).catch(() => null);
       if (curNew && contentRevision(curNew) === plan.newContentRev) {
-        plan._trashAfter = { path: plan.newPath, expectedRev: plan.newContentRev };
+        plan._trashAfter = {
+          path: plan.newPath,
+          expectedRev: plan.newContentRev,
+          openedForApp: Boolean(plan.openedForApp),
+        };
       }
       touched.push(plan.sourcePath);
     }
@@ -313,6 +333,11 @@ export async function finishSplit(archiveDir, { letGo = false, alreadyQueued = f
   if (touched.length) safeNotify(archiveDir, [...new Set(touched)]);
   if (!alreadyQueued && plan._trashAfter) {
     await trashPath(archiveDir, plan._trashAfter.path, { expectedRev: plan._trashAfter.expectedRev }).catch(() => {});
+    if (plan._trashAfter.openedForApp && !(await isThere(at(plan._trashAfter.path)))) {
+      await setEntityAgentAccess(archiveDir, [
+        { ref: noteRef(plan._trashAfter.path), kind: 'linked-note', label: plan._trashAfter.path, allowAgents: true },
+      ]).catch(() => {});
+    }
   }
   return plan._trashAfter || null;
 }
@@ -545,6 +570,7 @@ export async function splitNote(
     }
 
     const splitId = crypto.randomUUID();
+    const sourceAllowed = await isNoteAllowedForAgents(archiveDir, sourcePath);
 
     // 1. Write crash-recovery journal BEFORE mutating any note on disk.
     await atomicWriteJson(planOf(archiveDir), {
@@ -554,8 +580,15 @@ export async function splitNote(
       sourceBeforeRev,
       sourceAfter,
       newPath,
+      sourceClosed: !sourceAllowed,
       relinks: relinks.map(({ path: p, wasRev, after }) => ({ path: p, wasRev, after })),
     });
+
+    if (!sourceAllowed && (await isNoteAllowedForAgents(archiveDir, newPath))) {
+      await setEntityAgentAccess(archiveDir, [
+        { ref: noteRef(newPath), kind: 'linked-note', label: newPath, allowAgents: false },
+      ]);
+    }
 
     // 2. Create the new note FIRST so all words exist on disk before source is shortened.
     await atomicWriteFile(newAbs, newContent, 'utf8', {
@@ -563,8 +596,13 @@ export async function splitNote(
         if (isThere(newAbs)) throw httpError(409, `A note called "${finalTitle}" already exists.`);
       },
     });
-    if (!newPath.includes('/')) await openIfNeededForApp(archiveDir, newPath, false).catch(() => false);
-    await noteOwnAppFile(archiveDir, newPath).catch(() => {});
+    let openedForApp = false;
+    if (sourceAllowed) {
+      if (!newPath.includes('/')) {
+        openedForApp = Boolean(await openIfNeededForApp(archiveDir, newPath, false).catch(() => false));
+      }
+      await noteOwnAppFile(archiveDir, newPath).catch(() => {});
+    }
 
     if (_onStage) await _onStage('source');
 
@@ -599,6 +637,7 @@ export async function splitNote(
       sourceAfterRev,
       newPath,
       newContentRev,
+      openedForApp,
       relinks,
     });
     while (splitSnapshots.size > 32) splitSnapshots.delete(splitSnapshots.keys().next().value);
@@ -665,6 +704,7 @@ export async function undoSplitNote(archiveDir, splitId) {
       sourceRestoredRev,
       newPath: snap.newPath,
       newContentRev: snap.newContentRev,
+      openedForApp: Boolean(snap.openedForApp),
       relinks: snap.relinks.map(({ path: p, afterRev, before, after }) => ({ path: p, afterRev, before, after })),
     });
 
@@ -688,7 +728,7 @@ export async function undoSplitNote(archiveDir, splitId) {
     }
 
     if (curNew) {
-      trashAfter = { path: snap.newPath, expectedRev: snap.newContentRev };
+      trashAfter = { path: snap.newPath, expectedRev: snap.newContentRev, openedForApp: Boolean(snap.openedForApp) };
     }
 
     await fs.rm(planOf(archiveDir), { force: true }).catch(() => {});
@@ -704,6 +744,15 @@ export async function undoSplitNote(archiveDir, splitId) {
 
   if (trashAfter) {
     await trashPath(archiveDir, trashAfter.path, { expectedRev: trashAfter.expectedRev }).catch(() => {});
+    if (trashAfter.openedForApp) {
+      const root = notesRootDir(archiveDir);
+      const newAbs = safeResolve(root, ...trashAfter.path.split('/'));
+      if (!(await isThere(newAbs))) {
+        await setEntityAgentAccess(archiveDir, [
+          { ref: noteRef(trashAfter.path), kind: 'linked-note', label: trashAfter.path, allowAgents: true },
+        ]).catch(() => {});
+      }
+    }
   }
   const sourceNote = await getNote(archiveDir, snap.sourcePath);
   return { sourceNote, restoredFiles: restored.restoredFiles };

@@ -461,6 +461,42 @@ try {
     assert.ok(!fnSrc.includes('[^1]: Definition only for Extract.'), `[^1] def should leave source when all calls moved:\n${fnSrc}`);
     assert.ok(fnSrc.includes('[^2]: Shared definition for both.'), `[^2] def should stay in source when a call remains:\n${fnSrc}`);
 
+    // (c2) Multi-line footnote whose second line is not indented moves whole without eating the next footnote.
+    const lazyFnText = [
+      '# Lazy Footnotes',
+      '',
+      'Opening with second note[^2].',
+      '',
+      '## Moved',
+      '',
+      'Calls first note[^1].',
+      '',
+      '[^1]: First line of definition',
+      'second line without indentation.',
+      '[^2]: Stays behind.',
+      '',
+    ].join('\n');
+    await fs.writeFile(path.join(notesDir, 'Harbour', 'LazyFootnotes.md'), lazyFnText, 'utf8');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+
+    const lazyRes = await splitNote(srv.archiveDir, {
+      path: 'Harbour/LazyFootnotes.md',
+      start: lazyFnText.indexOf('## Moved'),
+      end: lazyFnText.indexOf('\n\n[^1]:'),
+      title: 'Moved',
+      topHeading: 'Moved',
+    });
+    const lazyNew = await fs.readFile(path.join(notesDir, 'Harbour', 'Moved.md'), 'utf8');
+    const lazySrc = await fs.readFile(path.join(notesDir, 'Harbour', 'LazyFootnotes.md'), 'utf8');
+    assert.ok(
+      lazyNew.includes('[^1]: First line of definition\nsecond line without indentation.'),
+      `unindented second line of footnote must move whole:\n${lazyNew}`,
+    );
+    assert.ok(!lazyNew.includes('[^2]: Stays behind.'), `next footnote must not be pulled along:\n${lazyNew}`);
+    assert.ok(!lazySrc.includes('second line without indentation.'), `moved footnote continuation must leave source:\n${lazySrc}`);
+    assert.ok(lazySrc.includes('[^2]: Stays behind.'), `remaining footnote must stay in source:\n${lazySrc}`);
+    assert.ok(lazyRes.splitId);
+
     // (d) Step back with a linking note edited since split: its link turns back via mergeText AND keeps the edit!
     const m2Src = '# Signals\n\n## Foghorn\n\nTwo blasts every minute.\n';
     const m2Ref = 'See [[Signals#Foghorn]] in thick weather.\n\nOld footer line.\n';
@@ -492,6 +528,195 @@ try {
     );
     // Avoid unused warning on fnRes
     assert.ok(fnRes.splitId);
+  });
+
+  await runner.check('late split request retries once with newest text instead of failing with changed-on-disk', async () => {
+    const raceSrc = [
+      '# Race Note',
+      '',
+      'Opening paragraph before typing.',
+      '',
+      '## Late Section',
+      '',
+      'Words that should move cleanly.',
+      '',
+    ].join('\n');
+    await fs.writeFile(path.join(notesDir, 'Harbour', 'RaceNote.md'), raceSrc, 'utf8');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+
+    let splitCalls = 0;
+    let releaseFirstSplit = null;
+    const firstSplitPaused = new Promise(r => { releaseFirstSplit = r; });
+    let hitFirstSplit = null;
+    const gotFirstSplit = new Promise(r => { hitFirstSplit = r; });
+
+    await page.route('**/api/notes/split', async route => {
+      splitCalls++;
+      if (splitCalls === 1) {
+        hitFirstSplit();
+        await firstSplitPaused;
+      }
+      await route.continue();
+    });
+
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#human-memory/n/Harbour/RaceNote.md`, {
+      waitUntil: 'domcontentloaded',
+    });
+    const heading = page.locator('.sheet > .md-block.md-h', { hasText: 'Late Section' });
+    await heading.waitFor({ state: 'visible', timeout: 10000 });
+
+    // Trigger split on "## Late Section" -> first POST pauses while we type into opening paragraph and save.
+    await heading.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Make this a note of its own' }).click();
+    await gotFirstSplit;
+
+    const firstPara = page.locator('.sheet > .md-block', { hasText: 'Opening paragraph before typing.' });
+    await firstPara.click();
+    const saveDone = page.waitForResponse(r => r.url().includes('/api/notes/file') && r.request().method() === 'PUT' && r.ok());
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Added mid-flight.');
+    await saveDone;
+
+    // Release the delayed first split (now stale rev -> 409) -> client must retry once automatically and succeed.
+    releaseFirstSplit();
+    await page.locator('#toast', { hasText: 'Moved to' }).waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(splitCalls, 2, `expected exactly one automatic retry after 409, got ${splitCalls} calls`);
+
+    const toastText = await page.locator('#toast').innerText();
+    assert.ok(!/changed on disk/i.test(toastText), `must not show changed-on-disk message: ${toastText}`);
+
+    const srcAfter = await fs.readFile(path.join(notesDir, 'Harbour', 'RaceNote.md'), 'utf8');
+    const newAfter = await fs.readFile(path.join(notesDir, 'Harbour', 'Late Section.md'), 'utf8');
+    assert.ok(srcAfter.includes('Added mid-flight.'), `mid-flight typing must be kept in source:\n${srcAfter}`);
+    assert.ok(srcAfter.includes('[[Late Section]]'), `source should contain link to new note:\n${srcAfter}`);
+    assert.ok(newAfter.includes('Words that should move cleanly.'), `new note should hold moved section:\n${newAfter}`);
+
+    await ctx.close();
+  });
+
+  await runner.check('split beside a note across folders, root, crash recovery, and undo', async () => {
+    const os = await import('node:os');
+    const {
+      isNoteAllowedForAgents,
+      noteRef,
+      readPrivacyDoc,
+      setEntityAgentAccess,
+      setFolderAgentAccess,
+    } = await import('../server/notes/privacy.mjs');
+    const { atomicWriteJson } = await import('../server/fs-atomic.mjs');
+    const { finishSplit, splitNote, undoSplitNote } = await import('../server/notes/split.mjs');
+
+    const tmpArchive = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-split-rules-'));
+    try {
+      const nRoot = path.join(tmpArchive, 'memory', 'notes');
+      await fs.mkdir(path.join(nRoot, 'Open'), { recursive: true });
+      await fs.mkdir(path.join(nRoot, 'ClosedDir'), { recursive: true });
+
+      const sample = '# Top\n\nIntro.\n\n## Part One\n\nMoved text.\n';
+      await fs.writeFile(path.join(nRoot, 'Open', 'Quiet.md'), sample, 'utf8');
+      await fs.writeFile(path.join(nRoot, 'RootQuiet.md'), sample, 'utf8');
+      await fs.writeFile(path.join(nRoot, 'ClosedDir', 'Inside.md'), sample, 'utf8');
+
+      await setEntityAgentAccess(tmpArchive, [
+        { ref: noteRef('Open/Quiet.md'), kind: 'linked-note', label: 'Open/Quiet.md', allowAgents: false },
+        { ref: noteRef('RootQuiet.md'), kind: 'linked-note', label: 'RootQuiet.md', allowAgents: false },
+      ]);
+      await setFolderAgentAccess(tmpArchive, 'ClosedDir', false);
+
+      // (1) Closed by name inside an open folder, with simulated mid-split stop + finishSplit + undo.
+      let sawStop = false;
+      try {
+        await splitNote(
+          tmpArchive,
+          { path: 'Open/Quiet.md', start: sample.indexOf('## Part One'), end: sample.length, title: 'Part One', topHeading: 'Part One' },
+          { _onStage: stage => { if (stage === 'source') { sawStop = true; throw new Error('stop'); } } },
+        );
+      } catch (e) {
+        assert.equal(e.message, 'stop');
+      }
+      assert.equal(sawStop, true);
+      assert.equal(await isNoteAllowedForAgents(tmpArchive, 'Open/Part One.md'), false, 'new note must already be closed before finishSplit');
+      await finishSplit(tmpArchive);
+      assert.equal(await isNoteAllowedForAgents(tmpArchive, 'Open/Part One.md'), false, 'new note must stay closed after finishSplit');
+
+      // (2) Closed by name at top level + undo keeps trash closed.
+      const rootRes = await splitNote(tmpArchive, {
+        path: 'RootQuiet.md',
+        start: sample.indexOf('## Part One'),
+        end: sample.length,
+        title: 'Root Part',
+        topHeading: 'Part One',
+      });
+      assert.equal(await isNoteAllowedForAgents(tmpArchive, 'Root Part.md'), false, 'top-level split from closed note must be closed');
+      await undoSplitNote(tmpArchive, rootRes.splitId);
+      assert.equal(await isNoteAllowedForAgents(tmpArchive, 'Root Part.md'), false, 'name must remain closed after undo');
+      const trashRaw = await fs.readFile(path.join(tmpArchive, 'trash', 'notes', 'manifest.jsonl'), 'utf8');
+      const trashEntries = trashRaw.trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
+      const trashedRoot = trashEntries.find(e => e.originalPath === 'Root Part.md');
+      assert.equal(trashedRoot?.rules?.closed, true, 'trashed split copy must record closed rule');
+
+      // (3) Closed by folder.
+      await splitNote(tmpArchive, {
+        path: 'ClosedDir/Inside.md',
+        start: sample.indexOf('## Part One'),
+        end: sample.length,
+        title: 'Closed Child',
+        topHeading: 'Part One',
+      });
+      assert.equal(await isNoteAllowedForAgents(tmpArchive, 'ClosedDir/Closed Child.md'), false, 'split inside closed folder must stay closed');
+
+      // (4) Default-closed shared archive: closed arrival stays closed; open top-level note cleans up allow on undo.
+      const tmpShared = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-split-shared-'));
+      try {
+        const sRoot = path.join(tmpShared, 'memory', 'notes');
+        await fs.mkdir(sRoot, { recursive: true });
+        await fs.mkdir(path.join(tmpShared, 'privacy'), { recursive: true });
+        await atomicWriteJson(path.join(tmpShared, 'privacy', 'exclusions.json'), {
+          version: 1,
+          updated: new Date().toISOString(),
+          sharedNotesClosedOnce: true,
+          items: [{ ref: 'all:linked-notes', kind: 'scope', label: '', added: '2026-12-30' }],
+          allow: [{ ref: 'note:OpenTop.md', kind: 'linked-note', label: 'OpenTop.md', added: '2026-12-30' }],
+        });
+        const openSample = '# Open Top\n\nPublic intro.\n\n## Open Part\n\nDistinct open text.\n';
+        await fs.writeFile(path.join(sRoot, 'Later.md'), sample, 'utf8');
+        await fs.writeFile(path.join(sRoot, 'OpenTop.md'), openSample, 'utf8');
+
+        assert.equal(await isNoteAllowedForAgents(tmpShared, 'Later.md'), false);
+        await splitNote(tmpShared, {
+          path: 'Later.md',
+          start: sample.indexOf('## Part One'),
+          end: sample.length,
+          title: 'Later Part',
+          topHeading: 'Part One',
+        });
+        assert.equal(await isNoteAllowedForAgents(tmpShared, 'Later Part.md'), false, 'split from default-closed note must stay closed');
+
+        const openRes = await splitNote(tmpShared, {
+          path: 'OpenTop.md',
+          start: openSample.indexOf('## Open Part'),
+          end: openSample.length,
+          title: 'Open Part',
+          topHeading: 'Open Part',
+        });
+        assert.equal(await isNoteAllowedForAgents(tmpShared, 'Open Part.md'), true, 'split from open note stays open');
+        await undoSplitNote(tmpShared, openRes.splitId);
+        const docAfterUndo = await readPrivacyDoc(tmpShared);
+        assert.equal(
+          docAfterUndo.allow.some(x => x.ref === 'note:Open Part.md'),
+          false,
+          'undo should not leave a stale allow rule for the removed note',
+        );
+      } finally {
+        await fs.rm(tmpShared, { recursive: true, force: true }).catch(() => {});
+      }
+    } finally {
+      await fs.rm(tmpArchive, { recursive: true, force: true }).catch(() => {});
+    }
   });
 } finally {
   await browser.close().catch(() => {});

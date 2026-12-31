@@ -21,7 +21,8 @@ import { mergeText } from './merge.js';
 import { attachPictureDrop } from './drop-picture.js';
 import { attachLinkHover } from './link-hover.js';
 import { attachNoteFind } from './find-in-note.js';
-import { attachSplitMenu, pickedSlice } from './split.js';
+import { plain as plainEnds } from './line-ends.js';
+import { attachSplitMenu, pickedSlice, relocateSlice } from './split.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { daysHref } from '../edge.js';
 import { folderWord } from './filing.js';
@@ -1074,18 +1075,34 @@ export async function note(P, at) {
   }
   async function runSplit(slice) {
     if (!slice || !P.path) return;
-    await P.save();
-    if (!P.path) return;
-    const revBeforeSplit = rev;
-    try {
+    const wantedText = plainEnds(body.text()).slice(slice.start, slice.end);
+    const attemptSplit = async () => {
+      await P.save();
+      if (!P.path || !P.page.isConnected) return null;
+      const curSlice = relocateSlice(body.text(), slice, wantedText);
+      if (!curSlice) throw new Error('The chosen text is no longer there.');
+      const revBefore = rev;
       const done = await api('POST', '/api/notes/split', {
         path: P.path,
-        start: slice.start,
-        end: slice.end,
-        title: slice.title,
-        topHeading: slice.topHeading,
+        start: curSlice.start,
+        end: curSlice.end,
+        title: curSlice.title,
+        topHeading: curSlice.topHeading,
         ...(rev ? { expectedRev: rev } : {}),
       });
+      return { done, revBefore, curSlice };
+    };
+    try {
+      let res;
+      try {
+        res = await attemptSplit();
+      } catch (err) {
+        if (err?.status !== 409 || !P.page.isConnected || !P.path) throw err;
+        if (P.follow) await P.follow();
+        res = await attemptSplit();
+      }
+      if (!res) return;
+      const { done, revBefore: revBeforeSplit, curSlice } = res;
       if (done.sourceNote && P.page.isConnected) {
         await inTurn(() => adoptSplitAnswer(done.sourceNote, revBeforeSplit));
       }
@@ -1093,7 +1110,7 @@ export async function note(P, at) {
       nowOpen()?.redrawColumn?.(true);
       const count = (done.updatedFiles || []).length;
       const msg =
-        `Moved to “${done.newNote?.title || slice.title || 'new note'}”.` +
+        `Moved to “${done.newNote?.title || curSlice.title || 'new note'}”.` +
         (count ? ` ${count === 1 ? 'One link follows.' : `${count} links follow.`}` : '');
       let stepped = false;
       toast(msg, 12000, {

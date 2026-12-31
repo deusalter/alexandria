@@ -658,7 +658,9 @@ export function chooser(page) {
     }
     if (!page.open) {
       snap();
-      if (inside() && document.activeElement !== el) el.focus({ preventScroll: true });
+      if ((wasPage || wasDragged || (e?.target instanceof Node && el.contains(e.target))) && inside() && document.activeElement !== el) {
+        el.focus({ preventScroll: true });
+      }
     }
   };
   const up = e => finishDrag(e, false);
