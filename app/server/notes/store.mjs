@@ -878,7 +878,10 @@ export async function listNotes(
   const access = agentAccess(await readPrivacyDoc(archiveDir).catch(() => ({
     version: 1,
     updated: null,
-    items: [{ ref: 'all:archive', kind: 'scope', label: '', added: '' }],
+    items: [
+      { ref: 'all:notes', kind: 'scope', label: '', added: '' },
+      { ref: 'all:linked-notes', kind: 'scope', label: '', added: '' },
+    ],
     allow: [],
   })));
 

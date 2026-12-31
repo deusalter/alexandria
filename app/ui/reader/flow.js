@@ -1501,7 +1501,7 @@ export function makeFlow(scroller, o) {
       }
       return 1;
     };
-    if (fromScan) {
+    if (fromScan || requestedScanPage > 1) {
       const keepPage = requestedScanPage > 0 ? requestedScanPage : (P === active ? scanPageOf(P) : 1);
       apply();
       if (P === active) {
@@ -1515,8 +1515,12 @@ export function makeFlow(scroller, o) {
         } else if (target) {
           const top = scroller.scrollTop + target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 24;
           scroller.scrollTop = Math.max(P.page.offsetTop, top);
-        } else {
+          still = scroller.scrollTop;
+          into = still - active.page.offsetTop;
+        } else if (fromScan) {
           scroller.scrollTop = P.page.offsetTop;
+          still = scroller.scrollTop;
+          into = still - active.page.offsetTop;
         }
         know();
       }
@@ -1960,7 +1964,12 @@ export function makeFlow(scroller, o) {
   // Marks that come or go by themselves do not move the reader either: the words at the top stay there, in the lines or on the sheet.
   function stay(change) {
     const p = active && place(), P = active; if (!p) { change(); return; }
-    const words = () => { const el = P.blocks.get(p.block)?.el; return el && (el._text && rangeOf(el, p.at, p.at + 1) || el); };
+    const oldPage = p.block ? Number(P.blocks.get(p.block)?.b?.page) || 0 : 0;
+    const words = () => {
+      const direct = p.block ? P.blocks.get(p.block)?.el : null;
+      const el = direct || (oldPage ? [...P.blocks.values()].find((x) => Number(x.b?.page) === oldPage)?.el : null);
+      return el && (direct && el._text && rangeOf(el, p.at, p.at + 1) || el);
+    };
     const box = () => { const x = words(); return x && (x.startContainer ? headOf(x) : x.getClientRects()[0] || x.getBoundingClientRect()); };
     const y = () => { const b = box(); return b ? b.top + scroller.scrollTop : 0; };
     const on = () => { const b = box(), c = P.col.getBoundingClientRect(); return b ? Math.floor(((rtl(P) ? c.right - b.right : b.left - c.left) + Math.abs(P.col.scrollLeft) + 2) / stride()) : 0; };

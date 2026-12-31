@@ -757,7 +757,14 @@ async function run() {
         const notesRes = await authFetch(`${base}/api/notes/list?q=whale&finder=notes`);
         assert.equal(notesRes.status, 200, `Expected notes search 200, got ${notesRes.status}`);
         const notesData = await notesRes.json();
-        assert.ok(Array.isArray(notesData.notes), 'Expected notes list array while settings file is damaged');
+        assert.ok(Array.isArray(notesData.notes) && notesData.notes.length >= 1, 'Expected notes search matches while settings file is damaged');
+        assert.ok(notesData.notes.every((n) => n.allowAgents === false), `Expected every note to stay closed while settings file is damaged, got ${JSON.stringify(notesData.notes.map((n) => [n.path, n.allowAgents]))}`);
+
+        const allNotesRes = await authFetch(`${base}/api/notes/list?recursive=1`);
+        assert.equal(allNotesRes.status, 200, `Expected recursive notes list 200, got ${allNotesRes.status}`);
+        const allNotesData = await allNotesRes.json();
+        assert.ok(Array.isArray(allNotesData.notes) && allNotesData.notes.length >= 1, 'Expected recursive notes list');
+        assert.ok(allNotesData.notes.every((n) => n.allowAgents === false), 'Every note in recursive list must report allowAgents=false while settings file is damaged');
 
         const { exclusionsForAgents, getExclusions } = await import('../server/memory/privacy.mjs');
         await assert.rejects(() => getExclusions(tmpArchive), 'Reading damaged settings directly must still fail');
