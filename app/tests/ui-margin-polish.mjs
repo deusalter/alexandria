@@ -302,27 +302,33 @@ try {
           };
         });
 
-        // Enter Full mode and peek the left bar: a floating bar changes nothing on the page (full box unchanged for .read-foot and .read-thread).
+        // Enter Full mode and float the left bar via edge hover (real rail.js peek): a floating bar changes nothing on the page (full box unchanged for .read-foot and .read-thread).
         await page.keyboard.press('Shift+F');
         await page.waitForFunction(() => document.documentElement.classList.contains('reader-full'));
-        const beforePeek = await readBoxes();
-        await page.evaluate(() => {
-          document.documentElement.dataset.railFolded = 'true';
-          document.documentElement.dataset.railPeek = 'true';
-        });
-        await page.waitForFunction(() => {
-          const h = document.getElementById('head');
-          return Boolean(h && getComputedStyle(h).visibility !== 'hidden' && h.getBoundingClientRect().left >= -1 && h.getBoundingClientRect().right > 100);
-        }, undefined, { timeout: 4000 });
-        const peekInfo = await readBoxes();
-        assert.ok(peekInfo.head.right > 0, `${theme} ${width} Full peek: #head must float into view: ${JSON.stringify(peekInfo)}`);
-        assert.deepEqual(peekInfo.foot, beforePeek.foot, `${theme} ${width} Full peek: .read-foot box must stay unchanged`);
-        if (beforePeek.thread !== null) {
-          assert.deepEqual(peekInfo.thread, beforePeek.thread, `${theme} ${width} Full peek: .read-thread box must stay unchanged`);
+        try {
+          await page.mouse.move(500, 300);
+          await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+          const beforePeek = await readBoxes();
+          await page.mouse.move(4, 300);
+          await page.waitForFunction(() => {
+            const h = document.getElementById('head');
+            return document.documentElement.dataset.railPeek === 'true'
+              && Boolean(h && getComputedStyle(h).visibility !== 'hidden' && h.getBoundingClientRect().left >= -1 && h.getBoundingClientRect().right > 100);
+          }, undefined, { timeout: 6000 });
+          const peekInfo = await readBoxes();
+          assert.ok(peekInfo.head.right > 0, `${theme} ${width} Full peek: #head must float into view: ${JSON.stringify(peekInfo)}`);
+          assert.deepEqual(peekInfo.foot, beforePeek.foot, `${theme} ${width} Full peek: .read-foot box must stay unchanged`);
+          if (beforePeek.thread !== null) {
+            assert.deepEqual(peekInfo.thread, beforePeek.thread, `${theme} ${width} Full peek: .read-thread box must stay unchanged`);
+          }
+          await page.keyboard.press('Escape');
+          await page.waitForFunction(() => !document.documentElement.dataset.railPeek, undefined, { timeout: 4000 });
+        } finally {
+          if (await page.evaluate(() => document.documentElement.classList.contains('reader-full'))) {
+            await page.keyboard.press('Shift+F');
+            await page.waitForFunction(() => !document.documentElement.classList.contains('reader-full'), undefined, { timeout: 4000 }).catch(() => {});
+          }
         }
-        await page.evaluate(() => { delete document.documentElement.dataset.railPeek; });
-        await page.keyboard.press('Shift+F');
-        await page.waitForFunction(() => !document.documentElement.classList.contains('reader-full'));
 
         // When the bar is docked in scrolled reading, #head stands beside .read-foot and .read-thread without overlapping them.
         await page.keyboard.press('Control+\\');
