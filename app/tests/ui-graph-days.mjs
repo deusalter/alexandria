@@ -95,10 +95,15 @@ try {
     for (const end = Date.now() + PATIENCE; was < 1 && Date.now() < end; await page.waitForTimeout(50)) was = (await now()).at(-1) || 0;
     must(was >= 1 && was < 3, `it does not play: ${was}`);
     await page.evaluate(() => (window.first = document.querySelector('.gdays')));
+    const seen = (await now()).length;
     await key(page, 't');
     await page.waitForFunction(() => document.querySelector('.gdays') && document.querySelector('.gdays') !== window.first && document.querySelector('.gd-date').textContent);
     let next = null;
-    for (const end = Date.now() + PATIENCE; next === null && Date.now() < end; await page.waitForTimeout(50)) next = (await now()).find(at => at !== 0) ?? null;
+    for (const end = Date.now() + PATIENCE; next === null && Date.now() < end; await page.waitForTimeout(50)) {
+      const list = await now();
+      const fresh = list.length >= seen ? list.slice(seen) : list;
+      next = fresh.find(at => at !== 0) ?? null;
+    }
     must(next >= was, `it was at ${was} and began again at ${next}`);
     await page.context().close();
   });

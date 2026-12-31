@@ -161,7 +161,8 @@ try {
   });
   await runner.check('the light changes while the graph is still being drawn, with an agent’s hand on it', async () => {
     const held = () => page.evaluate(() => import('/ui/js/hand.js').then(m => m.hand.graphHeld('murmuration')));
-    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=tacet&light=night#graph`); // its own graph is Murmuration
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=tacet&light=night#graph`);
+    await nav.graph(page, 'Murmuration');
     await rests();
     await page.evaluate(() => {
       const list = [{ agent: 'codex', verb: 'tempo', target: null, params: { rate: 0.5 }, reason: 'Slower.' }];
