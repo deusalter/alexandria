@@ -36,6 +36,10 @@ try {
     await page.evaluate(async () => { const { store } = window.AX; for (let i = 0; i < 200; i++) store.set(`many.${i}`, { i }); store.set('long', 'word '.repeat(30000)); await store.settled(); });
     const now = state(); assert.equal(Object.keys(now).filter((k) => k.startsWith('many.')).length, 200); assert.equal(now.long?.length, 150000);
   });
+  await runner.check('much more than a browser sends at a time is all told without another word', async () => {
+    await page.evaluate(() => { const { store } = window.AX; for (let i = 0; i < 8; i++) store.set(`big.${i}`, { t: 'x'.repeat(30000) }); });
+    await waitForCondition(() => Object.keys(state()).filter((k) => k.startsWith('big.')).length === 8, 'all eight are on disk');
+  });
   await runner.check('one that is refused takes nothing with it', async () => {
     await page.route('**/api/state', (route) => (/"refused"/.test(route.request().postData() || '') ? route.fulfill({ status: 413, contentType: 'application/json', body: '{"error":"Request body is too large."}' }) : route.continue()));
     await page.evaluate(() => { const { store } = window.AX; store.set('before-it', 1); store.set('refused', 2); store.set('behind-it', 3); });
