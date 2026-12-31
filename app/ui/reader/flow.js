@@ -1586,7 +1586,7 @@ export function makeFlow(scroller, o) {
     }
     if (moved && type.turned && P === active) { P.sheets = count(P); sheet = clamp(sheet, 0, Math.max(0, P.sheets - 1)); P.col.scrollLeft = to(P, sheet); leafBed.invalidate(); }
   }
-  function settle(P = active) {
+  function settle(P = active, { syncLeaf = true } = {}) {
     if (!P || dead || !P.page.isConnected) return;
     under(P); P.page.classList.toggle('folded-left', !!o.foldLeft?.());
     P.progress = progress(P);
@@ -1669,10 +1669,11 @@ export function makeFlow(scroller, o) {
       }
       P.tethers.replaceChildren();
     }
-    P.furniture.replaceChildren(); o.furniture?.(P); o.opens?.(P); P.end?.placed();
+    if (P.furniture.childNodes.length) P.furniture.replaceChildren();
+    o.furniture?.(P); o.opens?.(P); P.end?.placed();
     // What a theme fixes to the window's edge is there for one chapter at a time: the one you read.
     for (const e of P.furniture.children) e.classList.toggle('at-edge', getComputedStyle(e).position === 'fixed');
-    if (P === active) leafBed.sync();
+    if (syncLeaf && P === active) leafBed.sync();
   }
   // A turned page is cut at its edges, and the numbers of its paragraphs stand beyond them: those are drawn once more, on what lies under the page.
   function outside(P) {
@@ -2347,7 +2348,7 @@ export function makeFlow(scroller, o) {
     },
     onFinish(P, committed = true) {
       if (committed) { held = null; known = null; endCarry(); }
-      settle(P); tellNow();
+      settle(P, { syncLeaf: false }); tellNow();
       if (pendingFaces && !dead && !suspended) {
         clearTimeout(facesTimer);
         facesTimer = setTimeout(flushPendingFaces, 0);

@@ -198,7 +198,7 @@ export function makeLeaf(scroller, o) {
       return;
     }
     const [cPrev, cNext] = themeCursors(el);
-    const hw = hEl.clientWidth || b.w;
+    const hw = b.hostW || b.w;
     const leftW = Math.max(24, Math.round(b.left + b.colX - 8));
     const rightW = Math.max(24, Math.round(hw - (b.left + b.colX + b.colW) - 8));
     const canLeft = o.canTurn ? o.canTurn(rtl ? 1 : -1) : true;
@@ -222,13 +222,13 @@ export function makeLeaf(scroller, o) {
     const padBot = g.padBot ?? Math.round(48 * g.scale);
     if (g.edgeBook) {
       const colX = cr.left - hr.left, colY = cr.top - hr.top;
-      return { left: 0, top: 0, w: hr.width, h: hr.height, leafW: g.spread ? hr.width / 2 : hr.width, colX, colY, colW: cr.width, colH: cr.height, padOut, padTop, padBot, spread: g.spread, edge: true, scale: g.scale };
+      return { left: 0, top: 0, w: hr.width, h: hr.height, hostW: hr.width, leafW: g.spread ? hr.width / 2 : hr.width, colX, colY, colW: cr.width, colH: cr.height, padOut, padTop, padBot, spread: g.spread, edge: true, scale: g.scale };
     }
     const left = cr.left - hr.left - padOut;
     const top = cr.top - hr.top - padTop;
     const w = cr.width + 2 * padOut;
     const hPx = cr.height + padTop + padBot;
-    return { left, top, w, h: hPx, leafW: g.spread ? w / 2 : w, colX: padOut, colY: padTop, colW: cr.width, colH: cr.height, padOut, padTop, padBot, spread: g.spread, edge: false, scale: g.scale };
+    return { left, top, w, h: hPx, hostW: hr.width, leafW: g.spread ? w / 2 : w, colX: padOut, colY: padTop, colW: cr.width, colH: cr.height, padOut, padTop, padBot, spread: g.spread, edge: false, scale: g.scale };
   }
 
   function ensureBed() {
@@ -258,18 +258,19 @@ export function makeLeaf(scroller, o) {
     if (el._num.textContent !== num) el._num.textContent = num;
     if (el._of.textContent !== of) el._of.textContent = of;
     if (el._ch.textContent !== ch) el._ch.textContent = ch;
-    el._num.hidden = !num;
-    el._of.hidden = !of;
-    el._ch.hidden = !ch;
-    el.classList.toggle('ch-only', !num && !!ch);
-    el.hidden = !num && !ch;
+    const hideNum = !num, hideOf = !of, hideCh = !ch, chOnly = !num && !!ch, hideEl = !num && !ch;
+    if (el._num.hidden !== hideNum) el._num.hidden = hideNum;
+    if (el._of.hidden !== hideOf) el._of.hidden = hideOf;
+    if (el._ch.hidden !== hideCh) el._ch.hidden = hideCh;
+    if (el.classList.contains('ch-only') !== chOnly) el.classList.toggle('ch-only', chOnly);
+    if (el.hidden !== hideEl) el.hidden = hideEl;
   }
 
   function sync() {
     if (dead) return;
     const P = o.active();
     if (!o.turned() || !P?.page?.isConnected) {
-      if (bed) bed.hidden = true;
+      if (bed && !bed.hidden) bed.hidden = true;
       syncTurners(null, null, null, false);
       return;
     }
@@ -277,30 +278,42 @@ export function makeLeaf(scroller, o) {
     if (!b) return;
     const el = ensureBed();
     const rtl = o.rtl();
-    el.hidden = false;
-    el.classList.toggle('spread', b.spread);
-    el.classList.toggle('single', !b.spread);
-    el.classList.toggle('leaf-bleed', b.edge);
-    el.classList.toggle('rtl', rtl);
-    if (b.edge) {
-      el.style.left = ''; el.style.top = ''; el.style.width = ''; el.style.height = '';
-    } else {
-      Object.assign(el.style, { left: `${b.left}px`, top: `${b.top}px`, width: `${b.w}px`, height: `${b.h}px` });
-    }
     const folioY = Math.round(Math.max(58 * b.scale, b.padBot * 0.48));
-    el.style.setProperty('--fold-w', `${o.geo().fold}px`);
-    el.style.setProperty('--folio-x', `${Math.round(b.padOut)}px`);
-    el.style.setProperty('--folio-y', `${folioY}px`);
+    const foldW = o.geo().fold;
+    const padOut = Math.round(b.padOut);
+    const syncKey = `${b.edge ? 1 : 0}|${b.left}|${b.top}|${b.w}|${b.h}|${b.spread ? 1 : 0}|${rtl ? 1 : 0}|${foldW}|${padOut}|${folioY}`;
+    if (el.hidden) el.hidden = false;
+    if (el._syncKey !== syncKey) {
+      el._syncKey = syncKey;
+      el.classList.toggle('spread', b.spread);
+      el.classList.toggle('single', !b.spread);
+      el.classList.toggle('leaf-bleed', b.edge);
+      el.classList.toggle('rtl', rtl);
+      if (b.edge) {
+        if (el.style.left) el.style.left = '';
+        if (el.style.top) el.style.top = '';
+        if (el.style.width) el.style.width = '';
+        if (el.style.height) el.style.height = '';
+      } else {
+        Object.assign(el.style, { left: `${b.left}px`, top: `${b.top}px`, width: `${b.w}px`, height: `${b.h}px` });
+      }
+      el.style.setProperty('--fold-w', `${foldW}px`);
+      el.style.setProperty('--folio-x', `${padOut}px`);
+      el.style.setProperty('--folio-y', `${folioY}px`);
+    }
 
     const frac = clamp(o.bookProgress?.() ?? 0, 0, 1);
     const maxW = Math.round((b.edge ? 14 : 16) * b.scale);
     const lFrac = rtl ? 1 - frac : frac, rFrac = 1 - lFrac;
     const leftW = lFrac < 0.004 ? 0 : Math.max(2, Math.round(lFrac * maxW));
     const rightW = rFrac < 0.004 ? 0 : Math.max(2, Math.round(rFrac * maxW));
-    el._left.hidden = (!b.spread && !rtl) || leftW === 0;
-    el._right.hidden = (!b.spread && rtl) || rightW === 0;
-    el._left.style.width = `${leftW}px`;
-    el._right.style.width = `${rightW}px`;
+    const hideL = (!b.spread && !rtl) || leftW === 0;
+    const hideR = (!b.spread && rtl) || rightW === 0;
+    if (el._left.hidden !== hideL) el._left.hidden = hideL;
+    if (el._right.hidden !== hideR) el._right.hidden = hideR;
+    const leftPx = `${leftW}px`, rightPx = `${rightW}px`;
+    if (el._left.style.width !== leftPx) el._left.style.width = leftPx;
+    if (el._right.style.width !== rightPx) el._right.style.width = rightPx;
 
     const sheetIdx = o.sheet?.() ?? 0;
     if (o.bedFolios) {
