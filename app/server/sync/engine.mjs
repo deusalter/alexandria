@@ -43,6 +43,7 @@ import {
 } from './merge.mjs';
 import { removedFrom } from './removed.mjs';
 import { RULES_REL, settleRules } from './rules.mjs';
+import { hasLocalRulesJournal } from './rules-journal.mjs';
 import { ARCHIVE_META_REL, initArchiveSettingsMark, localMarkerKey } from './archive-meta.mjs';
 import { initKnownFolders, isFileHeldArrived, noteOwnAppFile } from './folder-arrival.mjs';
 import { clearSyncInstance, noteSyncInstance } from './shared.mjs';
@@ -810,9 +811,12 @@ export async function reconcileSyncArchive(
 
         // What you closed to agents on either computer is closed (`rules.mjs`): never a choice between the two.
         if (primaryRel === RULES_REL && autoMerge && conflictInfo.status === 'ok' && conflictInfo.json) {
-          if ((await writeJoinedRules(base)) && !(await safeStat(fullPath))) {
-            autoMerged += 1;
-            mergedRelPaths.push(primaryRel);
+          const settled = await writeJoinedRules(base, { deferTrash: true });
+          if (settled.ok) {
+            if (settled.changed) {
+              autoMerged += 1;
+              mergedRelPaths.push(primaryRel);
+            }
           } else {
             incomplete.push({ relPath: primaryRel, openRoute: cls.openRoute, reason: 'File is busy or unavailable while syncing.' });
           }
@@ -928,7 +932,7 @@ export async function reconcileSyncArchive(
             mergedRelPaths.push(relPath);
             continue;
           }
-          if (relPath === RULES_REL && autoMerge && (await writeJoinedRules(base))) {
+          if (relPath === RULES_REL && autoMerge && (await writeJoinedRules(base, { deferTrash: true })).ok) {
             fileCheckCache.delete(relPath);
             autoMerged += 1;
             mergedRelPaths.push(relPath);
@@ -998,6 +1002,14 @@ export async function reconcileSyncArchive(
   }
 
   conflicts.sort((a, b) => a.relPath.localeCompare(b.relPath, 'en') || a.id.localeCompare(b.id, 'en'));
+
+  if (autoMerge && !mergedRelPaths.includes(RULES_REL) && hasLocalRulesJournal(base)) {
+    const reasserted = await writeJoinedRules(base, { deferTrash: true });
+    if (reasserted.ok && reasserted.changed) {
+      autoMerged += 1;
+      mergedRelPaths.push(RULES_REL);
+    }
+  }
 
   await initKnownFolders(base).catch(() => {});
   await ensureSharedNotesClosedOnce(base).catch(() => false);
@@ -1251,14 +1263,15 @@ async function snapshotManuscriptBeforeReplace(archiveDir, relPath) {
 /** What you save here takes its turn to write a book's marks, or your words, and so does a sync: neither writes over the other. */
 const inTurn = (base, relPath, work) => { const queue = { annotations: 'notes', words: 'memory::yours' }[classifyArchiveFile(relPath).domain]; return queue ? enqueueWrite(archiveQueueKey(base, queue), work) : work(); };
 
-/** Writes down the rules of both computers as one, and puts the others away. False when that cannot be done now. */
-async function writeJoinedRules(base) {
+/** Writes down the rules of both computers as one, and puts the others away (after the quiet hold when `deferTrash`). */
+async function writeJoinedRules(base, { deferTrash = false } = {}) {
   try {
-    if (await withArchiveLock(base, 'privacy', () => settleRules(base))) rulesChanged.emit('change', base);
+    const changed = await withArchiveLock(base, 'privacy', () => settleRules(base, { deferTrash }));
+    if (changed) rulesChanged.emit('change', base);
+    return { ok: true, changed };
   } catch {
-    return false;
+    return { ok: false, changed: false };
   }
-  return true;
 }
 
 /**

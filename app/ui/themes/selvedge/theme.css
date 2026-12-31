@@ -51,17 +51,17 @@ html[data-theme=selvedge] {
   --f-codex: "IBM Plex Mono", "Commit Mono", monospace;
   --f-antigravity: "Archivo", system-ui, sans-serif;
 
-  --label-size: 12px;
+  --label-size: calc(12 * 0.0625rem);
   --label-case: uppercase;
   --label-track: .09em;
 
   /* Measure & rhythm (within contract limits) */
-  --text-size: 20px;
+  --text-size: calc(20 * 0.0625rem);
   --leading: 1.58;
   --measure: 62ch;
   --margin-w: 290px;
   --gutter: 48px;
-  --title-size: 50px;
+  --title-size: calc(50 * 0.0625rem);
   --title-weight: 400;
   --title-style: normal;
 
@@ -284,12 +284,12 @@ html[data-theme=selvedge] .page.studio {
 }
 @media (max-width: 72.5em) {
   html[data-theme=selvedge] .page.studio {
-    --text-size: 19px;
+    --text-size: calc(19 * 0.0625rem);
     --measure: 64ch;
   }
 }
 html[data-theme=selvedge] .reading-body {
-  padding-top: 42px;
+  padding-top: calc(68 * var(--u, 1px));
 }
 html[data-theme=selvedge] .column {
   background: var(--leaf);
@@ -413,7 +413,9 @@ html[data-theme=selvedge] .note.inline {
 html[data-theme=selvedge] .note-input {
   border: 0;
   border-bottom: 1.5px solid var(--p-you);
-  padding: 6px 2px;
+  padding: 6px .26em;
+  margin-inline: -.26em;
+  width: calc(100% + .52em);
   font-family: var(--f-you);
   color: var(--ink-you);
 }
@@ -953,7 +955,8 @@ html[data-theme=selvedge] .press-side h1 { font-size: calc(var(--t-6) * 1.2); }
 html[data-theme=selvedge] { --f-sc: "EB Garamond", serif; --rail-l: 14; }
 
 /* A key must be told from every other: not in blackletter. */
-html[data-theme=selvedge] .set-sheet dd.one, html[data-theme=selvedge] .set-name:not(.voice) { font-family: var(--f-text); }
+html[data-theme=selvedge] .set-sheet dd.one, html[data-theme=selvedge] .set-name:not(.voice),
+html[data-theme=selvedge] :is(.sg-name, .sgp-name, .look-try) { font-family: var(--f-text); }
 
 /* The names of places, before you type, are read at a glance: not in blackletter. */
 html[data-theme=selvedge] .alone .fi-name { font-family: var(--f-text); }
@@ -979,6 +982,9 @@ html[data-theme=selvedge] .book.narrow .under:is(.mk-agent, .note) { padding-inl
 
 /* Where the great warp hangs there is no second one beside it. Over your days and people nothing runs along the band. */
 body:has(#main .nothing:not([hidden])) .sv-orn-warp { visibility: hidden; }
+html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]):not(.desktop-mac)[data-theme=selvedge] #ornament[data-sv-warp] ~ #rail-corner {
+  left: calc(var(--sv-warp-w) + 10px);
+}
 html[data-theme=selvedge] .page:is(.reading, .studio):has(> .nothing:not([hidden])) { margin-left: 0; }
 .page:has(.desk-days:not([hidden])) .sv-shuttle, .page.names .sv-shuttle { visibility: hidden; }
 

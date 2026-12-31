@@ -372,7 +372,7 @@ export function mount(main, route, shell) {
     get desk() { return it.studio.view ? it.studio.beside : null; }, // for the leaves an agent laid beside it (mind/desk.js)
     work: async draft => {
       await it.studio.ready;
-      if (now !== it || !it.studio.view || draft.id !== it.studio.id) return false;
+      if (now !== it || !it.studio.view || (draft.id && draft.id !== it.studio.id)) return false;
       return it.studio.ask({ ...draft, point: { about: {}, from: it.studio.view.state.selection.main.head } });
     },
     ask: () => (it.studio.view ? !!it.studio.ask?.() : false),
