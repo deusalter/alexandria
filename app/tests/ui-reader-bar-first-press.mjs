@@ -35,12 +35,18 @@ const CONTROLS = [
 ];
 
 async function prepareReader(p, { pages, barState, sel }) {
-  // Always establish Library -> Reader history so Back has a real destination.
-  await p.evaluate(() => AX.go('#library'));
-  await p.waitForSelector('.page.library');
-  await p.evaluate(() => AX.go('#reader/t-moby-dick-42'));
-  await p.waitForSelector('.book .blk');
-  await p.waitForFunction(() => !document.querySelector('#back')?.disabled);
+  // Ensure Library -> Reader history so Back has a real destination, reusing the live Reader when already there with Back enabled.
+  const readyInReader = await p.evaluate(() => location.hash.startsWith('#reader/t-moby-dick-42') && Boolean(document.querySelector('.book .blk')) && !document.querySelector('#back')?.disabled);
+  if (!readyInReader) {
+    const onLibrary = await p.evaluate(() => location.hash === '#library' && Boolean(document.querySelector('.page.library')));
+    if (!onLibrary) {
+      await p.evaluate(() => AX.go('#library'));
+      await p.waitForSelector('.page.library');
+    }
+    await p.evaluate(() => AX.go('#reader/t-moby-dick-42'));
+    await p.waitForSelector('.book .blk');
+    await p.waitForFunction(() => !document.querySelector('#back')?.disabled);
+  }
 
   const isPages = await p.evaluate(() => document.documentElement.classList.contains('book-pages'));
   if (pages && !isPages) {
@@ -70,7 +76,7 @@ async function prepareReader(p, { pages, barState, sel }) {
       const sc = document.querySelector('.page-run');
       if (sc) sc.scrollTop = 320;
     });
-    await p.waitForTimeout(80);
+    await p.waitForFunction(() => document.body.classList.contains('quiet'), null, { timeout: 1000 }).catch(() => {});
   }
 
   if (barState === 'standing') {

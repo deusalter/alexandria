@@ -2,12 +2,11 @@
 // Facing-pages bar reveal (top, foot, left strips; unseen press; middle toggle; Esc/x close)
 // and pressing the active place name to reach its front page (Studio, Notes, Library) with Back returning.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as filled from '../scripts/look-full.mjs';
-import { REPO_ROOT, authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { REPO_ROOT, authenticateContext, createRunner, launchBrowser, seedStarterArchive, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner();
 const app = path.join(REPO_ROOT, 'app');
@@ -29,11 +28,9 @@ async function moveAndClick(page, loc, steps = 8) {
 }
 
 try {
-  const seed = spawnSync(process.execPath, ['scripts/seed.mjs', '--archive', dir], { cwd: app, encoding: 'utf8' });
-  assert.equal(seed.status, 0, seed.stderr);
+  seedStarterArchive(dir);
   await filled.files(dir, app);
-  srv = await startRealServer({ archiveDir: dir, keepArchive: true });
-  browser = await launchBrowser();
+  [srv, browser] = await Promise.all([startRealServer({ archiveDir: dir, keepArchive: true }), launchBrowser()]);
 
   const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, hasTouch: true });
   await authenticateContext(ctx, srv);

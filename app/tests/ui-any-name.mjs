@@ -19,7 +19,7 @@ NAMES.forEach((n, i) => {
 put(at('Links.md'), NAMES.map((n, i) => `[to ${i} in](F/${web(n)}/inside.md) [to ${i} note](N/${web(n)}.md)`).join('\n\n') + '\n');
 put(at('Shown.md'), NAMES.map((n) => `![p](P/${web(n)}.png)`).join('\n\n') + '\n');
 
-const srv = await startRealServer({ archiveDir: dir, keepArchive: true }), browser = await launchBrowser(), errors = [];
+const [srv, browser] = await Promise.all([startRealServer({ archiveDir: dir, keepArchive: true }), launchBrowser()]), errors = [];
 /** Goes through all names and tells of every one that fails. */
 const each = (name, start, fn) => runner.check(name, async () => {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(ctx, srv);

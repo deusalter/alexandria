@@ -15,6 +15,7 @@ let srv = null;
 let browser = null;
 
 try {
+  const launching = launchBrowser();
   srv = await startRealServer();
   const epubPath = path.join(epubDir, 'river-ledger.epub');
   fs.writeFileSync(epubPath, createSampleEpub({ title: 'River Ledger', author: 'A. Writer', year: '1924' }));
@@ -35,7 +36,7 @@ try {
   }
   await fetch(`${srv.baseUrl}/api/graph`, { headers: srv.headers });
 
-  browser = await launchBrowser();
+  browser = await launching;
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
@@ -56,11 +57,14 @@ try {
       });
       await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint&g=${g.id}#graph`, { waitUntil: 'domcontentloaded' });
       await page.waitForFunction(
-        (gid) => document.getElementById('graph-host')?.dataset.graph === gid && document.getElementById('graph-host')?.dataset.state === 'ready',
+        (gid) => {
+          const host = document.getElementById('graph-host');
+          const f = document.querySelector('#graph-host iframe.graph-frame:not([hidden])');
+          return host?.dataset.graph === gid && host?.dataset.state === 'ready' && Boolean(f?.contentWindow?.graph?.resting?.());
+        },
         g.id,
         { timeout: 30000 },
       );
-      await page.waitForTimeout(300);
 
       // Direct at Plot folder via the shell's window.alexandria.direct
       await page.evaluate((verb) => {
