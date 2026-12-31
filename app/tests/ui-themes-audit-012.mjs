@@ -29,6 +29,7 @@ const t = await openBare([
 const p = await t.page({
   viewport: { width: 1280, height: 800 },
   body: `
+    <header id="head"><a class="wordmark">Alexandria</a></header>
     <div id="ornament"><div class="sv-orn-warp warp-studio"></div><div class="sv-loom-rail"></div></div>
     <div id="rail-corner"><button id="rail-fold" type="button"></button></div>
     <div id="main">
@@ -38,11 +39,11 @@ const p = await t.page({
     </div>
     <div class="desk-host">
       <div class="page writing-page">
-        <div class="cm-content ed"><div class="cm-line ed-part">Ice</div><div class="ch-plan-slot"><button class="ch-plan-tab"><span class="ch-plan-label">Plan</span></button><textarea class="ch-plan-text">philosophy</textarea></div><div class="cm-line ed-opening">The Sounding</div></div>
+        <div class="cm-content ed"><div class="ch-plan-slot first-plan"><button class="ch-plan-tab"><span class="ch-plan-label">Plan</span></button></div><div class="cm-line ed-part">Ice</div><div class="ch-plan-slot second-plan"><button class="ch-plan-tab"><span class="ch-plan-label">Plan</span></button><textarea class="ch-plan-text">philosophy</textarea></div><div class="cm-line ed-opening">The Sounding</div></div>
       </div>
     </div>
     <div class="page writing-page blank-sheet"><div class="cm-content ed"><div class="cm-line ed-opening"><textarea class="blank-title">philosophy of f j y J Q and f d l</textarea></div></div></div>
-    <div class="desk-begin"><div class="begin-in"><input class="begin-title" value="philosophy of f j y J Q and f d l" /></div></div>
+    <div class="desk-begin"><div class="begin-in"><input class="begin-title" value="philosophy of f j y J Q and f d l" /><div class="begin-list"><div class="begin-row"><a href="#studio/ms-1"><span class="begin-name">A Very Long Philosophical Treatise on Winter Ponds and Ice Formation</span></a><span class="begin-n">10,514</span></div></div></div></div>
     <div class="desk-panel" style="width: 320px; padding-inline: 24px"><input class="pp-field pp-book" value="philosophy of f j y J Q and f d l" /><textarea class="pp-about">philosophy</textarea></div>
     <div class="page mind" style="padding: 32px; width: 640px">
       <div class="ns-head"><textarea class="ns-title">philosophy of f j y J Q and f d l</textarea></div>
@@ -88,23 +89,61 @@ await t.runner.check('folded Studio dashboard clears #rail-corner across all 11 
   }
 });
 
-await t.runner.check('Zwischenraum title cap, Plan cloth band, and day Graph .gfoot dark surface', async () => {
+await t.runner.check('Zwischenraum title cap, Plan cloth band stays black in away mode, day Graph .gfoot and facing-page floating bar', async () => {
   const got = await p.evaluate(() => {
     const h = document.documentElement;
     h.dataset.theme = 'zwischenraum';
     h.dataset.light = 'day';
+    const host = document.querySelector('.desk-host');
+    host.classList.add('away');
     const titleMost = getComputedStyle(h).getPropertyValue('--title-most').trim();
-    const planBorderImg = getComputedStyle(document.querySelector('.ch-plan-slot')).borderImageSource;
+    const firstPlan = document.querySelector('.ch-plan-slot.first-plan');
+    const secondPlan = document.querySelector('.ch-plan-slot.second-plan');
+    const firstOutset = getComputedStyle(firstPlan).borderImageOutset;
+    const planBorderImg = getComputedStyle(secondPlan).borderImageSource;
+    const slotOpacity = getComputedStyle(secondPlan).opacity;
+    const tabOpacity = getComputedStyle(secondPlan.querySelector('.ch-plan-tab')).opacity;
+    host.classList.remove('away');
+    const maxCh = (bg) => {
+      const srgb = bg.match(/color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)/);
+      if (srgb) return Math.round(Math.max(+srgb[1], +srgb[2], +srgb[3]) * 255);
+      const rgb = bg.match(/\d+/g)?.map(Number) || [255, 255, 255];
+      return Math.max(rgb[0], rgb[1], rgb[2]);
+    };
     const gfootBg = getComputedStyle(document.querySelector('.page.graph .gfoot')).backgroundColor;
-    const m = gfootBg.match(/\d+/g)?.map(Number) || [255, 255, 255];
-    return { titleMost, planBorderImg, gfootBg, gfootMaxChannel: Math.max(m[0], m[1], m[2]) };
+    delete h.dataset.nav;
+    h.classList.add('book-pages');
+    const topBarBg = getComputedStyle(document.querySelector('#head')).backgroundColor;
+    h.dataset.nav = 'left';
+    h.dataset.railFolded = 'true';
+    delete h.dataset.railPeek;
+    const cornerInk = getComputedStyle(document.querySelector('#rail-corner')).color;
+    h.classList.remove('book-pages');
+    return {
+      titleMost,
+      firstOutset,
+      planBorderImg,
+      slotOpacity,
+      tabOpacity,
+      gfootBg,
+      gfootMaxChannel: maxCh(gfootBg),
+      topBarBg,
+      topBarMaxChannel: maxCh(topBarBg),
+      cornerInk,
+      cornerMaxChannel: maxCh(cornerInk),
+    };
   });
   ok(/148/.test(got.titleMost), `expected Zwischenraum --title-most capped at 148u, got ${got.titleMost}`);
+  ok(parseFloat(got.firstOutset) > 20, `expected first-child Plan to extend black band upward, got outset ${got.firstOutset}`);
   ok(got.planBorderImg.includes('conic-gradient') || got.planBorderImg.includes('rgb(12, 12, 11)'), `expected Plan cloth band, got ${got.planBorderImg}`);
+  equal(got.slotOpacity, '1', 'Plan slot itself must stay opaque in away mode so the black cloth never blinks');
+  equal(got.tabOpacity, '0', 'Plan button inside slot still fades in away mode');
   ok(got.gfootMaxChannel < 40, `expected dark .gfoot surface by day in Zwischenraum, got ${got.gfootBg}`);
+  ok(got.topBarMaxChannel < 40, `expected dark floating top bar over facing pages by day, got ${got.topBarBg}`);
+  ok(got.cornerMaxChannel < 60, `expected dark folded corner icons over cream facing pages by day, got ${got.cornerInk}`);
 });
 
-await t.runner.check('Selvedge readable Settings graph names and folded corner clears warp when present', async () => {
+await t.runner.check('Selvedge readable Settings graph names and folded corner clears warp in scrolled & facing Reader', async () => {
   const got = await p.evaluate(() => {
     const h = document.documentElement;
     h.dataset.theme = 'selvedge';
@@ -120,17 +159,20 @@ await t.runner.check('Selvedge readable Settings graph names and folded corner c
     const tryFont = getComputedStyle(document.querySelector('.look-try')).fontFamily;
     h.dataset.surface = 'reader';
     orn.dataset.svWarp = '1';
-    const cornerLeftReader = parseFloat(getComputedStyle(document.querySelector('#rail-corner')).left);
-    return { cornerWithoutWarp, sgFont, sgpFont, tryFont, cornerLeftReader };
+    const cornerLeftScrolled = parseFloat(getComputedStyle(document.querySelector('#rail-corner')).left);
+    h.classList.add('book-pages');
+    const cornerLeftPages = parseFloat(getComputedStyle(document.querySelector('#rail-corner')).left);
+    h.classList.remove('book-pages');
+    return { cornerWithoutWarp, sgFont, sgpFont, tryFont, cornerLeftScrolled, cornerLeftPages };
   });
   ok(got.cornerWithoutWarp < 20, `Selvedge folded corner without warp should stay flush, got left=${got.cornerWithoutWarp}px`);
   ok(!/Jacquard/i.test(got.sgFont), `Settings graph list should not use Jacquard 24, got ${got.sgFont}`);
   ok(!/Jacquard/i.test(got.sgpFont), `Settings graph plate name should not use Jacquard 24, got ${got.sgpFont}`);
   ok(!/Jacquard/i.test(got.tryFont), `Settings "On your page/graph" should not use Jacquard 24, got ${got.tryFont}`);
-  ok(got.cornerLeftReader >= 30, `Selvedge folded corner should clear warp strip on Reader, got left=${got.cornerLeftReader}px`);
+  ok(got.cornerLeftScrolled >= 30 && got.cornerLeftPages >= 30, `Selvedge folded corner should clear warp strip in scrolled & facing Reader, got ${got.cornerLeftScrolled}/${got.cornerLeftPages}px`);
 });
 
-await t.runner.check('Fair Sheet folded corner clears double neatline & 1280 Settings compact height', async () => {
+await t.runner.check('Fair Sheet keeps folded corner inside yellow band & Settings Look keeps Mordant/Proof full at 1280x800', async () => {
   const got = await p.evaluate(() => {
     const h = document.documentElement;
     h.dataset.theme = 'fairsheet';
@@ -138,28 +180,38 @@ await t.runner.check('Fair Sheet folded corner clears double neatline & 1280 Set
     h.dataset.nav = 'left';
     h.dataset.railFolded = 'true';
     h.dataset.surface = 'settings';
-    const corner = getComputedStyle(document.querySelector('#rail-corner'));
-    const looksH = parseFloat(getComputedStyle(document.querySelector('.looks')).height);
-    return { left: parseFloat(corner.left), top: parseFloat(corner.top), looksH };
+    const cornerLeft = parseFloat(getComputedStyle(document.querySelector('#rail-corner')).left);
+    const fairsheetLooksH = parseFloat(getComputedStyle(document.querySelector('.looks')).height);
+    h.dataset.theme = 'mordant';
+    const mordantLooksH = parseFloat(getComputedStyle(document.querySelector('.looks')).height);
+    h.dataset.theme = 'proof';
+    const proofLooksH = parseFloat(getComputedStyle(document.querySelector('.looks')).height);
+    return { cornerLeft, fairsheetLooksH, mordantLooksH, proofLooksH };
   });
-  ok(got.left >= 24, `Fair Sheet folded corner left should clear neatline (>=24px), got ${got.left}px`);
-  ok(got.looksH <= 260, `Settings .looks at 800px height should stay compact (<=260px), got ${got.looksH}px`);
+  ok(got.cornerLeft <= 16, `Fair Sheet folded corner should sit inside yellow band (<=16px), got ${got.cornerLeft}px`);
+  ok(got.mordantLooksH >= 285 && got.proofLooksH >= 285, `Mordant/Proof Settings Look at 1280x800 must stay unsqueezed (>=285px), got ${got.mordantLooksH}/${got.proofLooksH}`);
+  ok(got.fairsheetLooksH <= 282, `Fair Sheet Settings Look at 1280x800 stays compact inside neatline (<=282px), got ${got.fairsheetLooksH}`);
 });
 
-await t.runner.check('Glossa .lib-flap .primary aligns flush & Habitus facing margin answer keeps compact padding', async () => {
+await t.runner.check('Glossa .lib-flap .primary is symmetric, new-project titles truncate, & Habitus facing margin padding stays compact', async () => {
   const got = await p.evaluate(() => {
     const h = document.documentElement;
     h.dataset.theme = 'glossa';
-    const glossaMarginLeft = parseFloat(getComputedStyle(document.querySelector('.lib-flap .primary')).marginLeft);
+    const pri = getComputedStyle(document.querySelector('.lib-flap .primary'));
+    const beginNameDisplay = getComputedStyle(document.querySelector('.begin-row .begin-name')).display;
     h.dataset.theme = 'habitus';
     const habCard = getComputedStyle(document.querySelector('.book.turned .margin > .summon.mk-agent'));
     return {
-      glossaMarginLeft,
+      glossaMarginLeft: parseFloat(pri.marginLeft),
+      glossaBoxShadow: pri.boxShadow,
+      beginNameDisplay,
       habPadLeft: parseFloat(habCard.paddingLeft),
       habPadRight: parseFloat(habCard.paddingRight),
     };
   });
   equal(got.glossaMarginLeft, 0, 'Glossa .lib-flap .primary flush with text column');
+  ok(got.glossaBoxShadow === 'none' || /^(?:rgba?\([^)]+\)|color\([^)]+\))\s+0px\s/.test(got.glossaBoxShadow), `Glossa .lib-flap .primary must not have horizontal side rules: ${got.glossaBoxShadow}`);
+  equal(got.beginNameDisplay, 'block', 'new-project .begin-name is block so long titles ellipsize before word count');
   ok(got.habPadLeft <= 16 && got.habPadRight <= 12, `Habitus facing margin card padding too wide: ${got.habPadLeft} / ${got.habPadRight}`);
 });
 

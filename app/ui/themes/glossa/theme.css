@@ -714,14 +714,8 @@ html[data-theme=glossa] :is(.primary, .bs-actions .primary, .tb-head .primary, .
   background: color-mix(in srgb, var(--act) 86%, #000);
 }
 html[data-theme=glossa] .lib-flap .primary {
-  margin-inline-start: 0;
-  box-shadow:
-    inset calc(3 * var(--u, 1px)) 0 0 var(--ground),
-    inset calc(4.5 * var(--u, 1px)) 0 0 var(--rule),
-    calc(5 * var(--u, 1px)) 0 0 var(--ground),
-    calc(6 * var(--u, 1px)) 0 0 var(--rule),
-    calc(8 * var(--u, 1px)) 0 0 var(--ground),
-    calc(9 * var(--u, 1px)) 0 0 var(--rule);
+  margin-inline: 0;
+  box-shadow: none;
 }
 html[data-theme=glossa][data-light=night] :is(.primary, .bs-actions .primary, .tb-head .primary, .fi-see .primary):hover {
   background: color-mix(in srgb, var(--act) 84%, #fff);

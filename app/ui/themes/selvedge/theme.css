@@ -289,7 +289,7 @@ html[data-theme=selvedge] .page.studio {
   }
 }
 html[data-theme=selvedge] .reading-body {
-  padding-top: 42px;
+  padding-top: calc(68 * var(--u, 1px));
 }
 html[data-theme=selvedge] .column {
   background: var(--leaf);
@@ -982,7 +982,7 @@ html[data-theme=selvedge] .book.narrow .under:is(.mk-agent, .note) { padding-inl
 
 /* Where the great warp hangs there is no second one beside it. Over your days and people nothing runs along the band. */
 body:has(#main .nothing:not([hidden])) .sv-orn-warp { visibility: hidden; }
-html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]):not(.desktop-mac)[data-theme=selvedge]:not(.book-pages) #ornament[data-sv-warp] ~ #rail-corner {
+html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]):not(.desktop-mac)[data-theme=selvedge] #ornament[data-sv-warp] ~ #rail-corner {
   left: calc(var(--sv-warp-w) + 10px);
 }
 html[data-theme=selvedge] .page:is(.reading, .studio):has(> .nothing:not([hidden])) { margin-left: 0; }
