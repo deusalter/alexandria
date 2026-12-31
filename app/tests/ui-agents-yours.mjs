@@ -145,7 +145,7 @@ try {
       { id: 'antigravity', installed: true, signedIn: true, version: '1.6.4' },
     ];
     await open('settings/agents');
-    await page.waitForSelector('.set-agent:not([hidden])');
+    await page.waitForSelector('.set-lines[data-probed="true"] .set-agent:not([hidden])');
     const firstVisit = await page.locator('.set-agent:not([hidden])').evaluateAll((els) => els.map((el) => el.dataset.agent));
     assert.deepEqual(firstVisit, ['claude', 'antigravity'], 'taken agent + newly installed agent offered once');
     assert.equal(await page.getByRole('button', { name: 'Add another' }).isVisible(), true);
@@ -154,7 +154,7 @@ try {
     await open('library');
     await page.waitForSelector('.lib-title, .shelf');
     await open('settings/agents');
-    await page.waitForSelector('.set-agent:not([hidden])');
+    await page.waitForSelector('.set-lines[data-probed="true"] .set-agent:not([hidden])');
     const secondVisit = await page.locator('.set-agent:not([hidden])').evaluateAll((els) => els.map((el) => el.dataset.agent));
     assert.deepEqual(secondVisit, ['claude'], 'newly installed agent is offered only once');
 
@@ -285,7 +285,7 @@ try {
       window.AX?.store?.set('agents.seen', ['claude']);
     });
     await page.evaluate(() => window.AX.go('#settings/agents'));
-    await page.waitForSelector('.set-agent[data-agent="claude"]:not([hidden])');
+    await page.waitForSelector('.set-lines[data-probed="true"] .set-agent[data-agent="claude"]:not([hidden])');
     assert.equal(await page.locator('.set-agent[data-agent="codex"]').isHidden(), true);
     assert.equal(refreshHeaders.at(-1), '1', 'first open sends X-Alexandria-Refresh: 1');
 
@@ -364,6 +364,102 @@ try {
       ['claude'],
       'a later visit shows only the taken agent plus Add another',
     );
+  });
+
+  await runner.check('Settings Agents shows last-known rows at once at 1920x1080 and updates versions quietly without shifting Private or Sent', async () => {
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    let holdProbe = false;
+    let releaseProbe = null;
+    let listNow = [
+      { id: 'claude', installed: true, signedIn: true, version: '2.1.4', models: [{ id: 'sonnet', label: 'Sonnet' }, { id: 'opus', label: 'Opus' }] },
+      { id: 'codex', installed: true, signedIn: true, version: '0.118.0', models: [] },
+      { id: 'antigravity', installed: false, signedIn: false, version: null, models: [] },
+    ];
+    await page.unroute('**/api/agents');
+    await page.route('**/api/agents**', async (r) => {
+      if (holdProbe) await new Promise((resolve) => { releaseProbe = resolve; });
+      await r.fulfill({ json: listNow });
+    });
+    await page.route('**/api/mcp/external**', (r) => r.fulfill({
+      json: {
+        available: true,
+        readable: { summary: '3 books, 2 notes' },
+        agents: [
+          { id: 'claude', installed: true, connected: false, scope: 'off', projects: [] },
+          { id: 'codex', installed: true, connected: false, scope: 'off', projects: [] },
+          { id: 'antigravity', installed: false, connected: false, scope: 'off', projects: [] },
+        ],
+      },
+    }));
+    await page.evaluate(() => {
+      window.AX?.store?.set('agents.yours', null);
+      window.AX?.store?.set('agents.seen', null);
+      window.AX?.store?.set('agents.last', null);
+    });
+    await open('settings/agents');
+    await page.waitForSelector('.set-lines[data-probed="true"] .set-agent[data-agent="claude"]:not([hidden])');
+    await page.waitForFunction(() => document.querySelector('.own-reads span')?.textContent?.includes('3 books'));
+
+    const measure = () => page.evaluate(() => {
+      const topOf = (name) => {
+        const row = [...document.querySelectorAll('.set-line')].find((el) => el.querySelector('.set-name')?.textContent === name);
+        return row ? Math.round(row.getBoundingClientRect().top) : null;
+      };
+      return {
+        probed: document.querySelector('.set-lines')?.dataset.probed,
+        ownVisible: !document.querySelector('.own-line')?.hidden,
+        ownSummary: document.querySelector('.own-reads span')?.textContent?.trim() || '',
+        rows: [...document.querySelectorAll('.set-agent:not([hidden])')].map((el) => [
+          el.dataset.agent,
+          el.querySelector('.ag-use')?.textContent?.trim() || null,
+          el.querySelector('.ag-use')?.getAttribute('aria-pressed') || null,
+          el.querySelector('.set-soft')?.textContent?.trim() || '',
+          el.querySelector('.choice [aria-checked="true"]')?.textContent?.trim() || null,
+        ]),
+        privateTop: topOf('Private'),
+        sentTop: topOf('Sent'),
+        writingTop: topOf('While you write'),
+        activeAgent: document.activeElement?.classList.contains('ag-use') ? document.activeElement.dataset.agent : null,
+      };
+    });
+
+    listNow = [
+      { id: 'claude', installed: true, signedIn: true, version: '2.2.0', models: [{ id: 'sonnet', label: 'Sonnet' }, { id: 'opus', label: 'Opus' }] },
+      { id: 'codex', installed: true, signedIn: true, version: '0.120.0', models: [] },
+      { id: 'antigravity', installed: false, signedIn: false, version: null, models: [] },
+    ];
+    holdProbe = true;
+    releaseProbe = null;
+    await page.reload();
+    await page.waitForSelector('.set-agent[data-agent="claude"]:not([hidden])');
+    await page.waitForFunction(() => document.querySelector('.own-reads span')?.textContent?.includes('3 books'));
+    await page.locator('.ag-use[data-agent="claude"]').focus();
+
+    const before = await measure();
+    assert.equal(before.probed, 'false', 'probe is still in flight');
+    assert.equal(before.ownVisible, true, 'own-windows question stands with rows below it');
+    assert.equal(before.ownSummary, '3 books, 2 notes', 'own-windows summary stands immediately');
+    assert.deepEqual(before.rows, [
+      ['claude', 'Using', 'true', '2.1.4', 'Off'],
+      ['codex', 'Using', 'true', '0.118.0', 'Off'],
+    ], 'last-known agent rows stand immediately before the version probe finishes');
+    assert.equal(before.activeAgent, 'claude', 'focus rests on Claude Code toggle');
+
+    holdProbe = false;
+    releaseProbe?.();
+    await page.waitForSelector('.set-lines[data-probed="true"]');
+    const after = await measure();
+    assert.deepEqual(after.rows, [
+      ['claude', 'Using', 'true', '2.2.0', 'Off'],
+      ['codex', 'Using', 'true', '0.120.0', 'Off'],
+    ], 'versions update quietly when the probe answers');
+    assert.equal(after.activeAgent, 'claude', 'keyboard focus stays on the toggle while versions update');
+    assert.ok(Math.abs(after.privateTop - before.privateTop) <= 1, `Private must not shift (${before.privateTop} -> ${after.privateTop})`);
+    assert.ok(Math.abs(after.sentTop - before.sentTop) <= 1, `Sent must not shift (${before.sentTop} -> ${after.sentTop})`);
+    if (before.writingTop != null && after.writingTop != null) {
+      assert.ok(Math.abs(after.writingTop - before.writingTop) <= 1, `While you write must not shift (${before.writingTop} -> ${after.writingTop})`);
+    }
+    await page.unroute('**/api/mcp/external**');
   });
 
   await runner.check('No page errors occurred', () => {
