@@ -560,8 +560,12 @@ try {
     assert.deepEqual(parseMentionedChapters('Compare ch. 2 & 5.', 6), [2, 5]);
     assert.deepEqual(parseMentionedChapters('Read chapters 1 and 2 first.', 6), [1, 2]);
     assert.deepEqual(parseMentionedChapters('Compare chapters 1 and 2 next to each other.', 6), [1, 2]);
+    assert.deepEqual(parseMentionedChapters('Compare chapters 1 and 2 more closely.', 6), [1, 2]);
+    assert.deepEqual(parseMentionedChapters('Examine chapters 1 and 2 further.', 6), [1, 2]);
+    assert.deepEqual(parseMentionedChapters('Look at chapters 1 and 2 later.', 6), [1, 2]);
     assert.deepEqual(parseMentionedChapters('Do chapters 1 and 2 last too long?', 6), [1, 2]);
     assert.deepEqual(parseMentionedChapters('Read chapters 3, and two other things.', 6), [3]);
+    assert.deepEqual(parseMentionedChapters('Read chapters 3, and two more things.', 6), [3]);
 
     const iNotTwo = seen.length;
     await api('POST', '/api/conversations', {
