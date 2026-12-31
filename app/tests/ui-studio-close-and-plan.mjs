@@ -769,8 +769,8 @@ await studioSuite(({ t, check, open, here, within }) => [
     const startFind = await scrollTop();
     await openVersions();
     await p.keyboard.press('Control+f');
-    await p.waitForSelector('.desk-panel[aria-label="Find"]:not([hidden]) .pp-find');
-    await p.locator('.desk-panel[aria-label="Find"] .pp-find').fill('Paragraph 36 of chapter 2');
+    await p.waitForSelector('.desk-panel[aria-label="Find"]:not([hidden]) .pp-find[aria-label="Find"]');
+    await p.locator('.desk-panel[aria-label="Find"] .pp-find[aria-label="Find"]').fill('Paragraph 36 of chapter 2');
     await p.waitForSelector('.desk-panel[aria-label="Find"] .pp-row.words');
     await p.locator('.desk-panel[aria-label="Find"] .pp-row.words').first().click();
     await p.waitForFunction((y0) => AX.state.page.view.scrollDOM.scrollTop > y0 + 600, startFind);
