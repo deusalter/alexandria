@@ -129,6 +129,11 @@ try {
 
     const closeRes = await fetch(`${baseUrl}/api/reading/open`, { method: 'POST', headers, body: JSON.stringify({ book: null }) });
     assert.equal(closeRes.status, 200);
+    // A late in-flight reading clock event after leaving for the Library must never re-lock the book.
+    const lateClock = await fetch(`${baseUrl}/api/reading/clock`, { method: 'POST', headers, body: JSON.stringify({ event: 'pulse', view: { book: workId, chapter: textId, from: 0, to: 10, length: 20, kind: 'read' } }) });
+    assert.equal(lateClock.status, 200);
+    const lateBlur = await fetch(`${baseUrl}/api/reading/clock`, { method: 'POST', headers, body: JSON.stringify({ event: 'blur', view: { book: workId, chapter: textId, from: 0, to: 10, length: 20, kind: 'read' } }) });
+    assert.equal(lateBlur.status, 200);
     await waitForCondition(async () => Boolean((await readMeta()).scanMended?.count >= 3), 'background mend did not run after closing book', 8000);
 
     const ch = await readCh();
