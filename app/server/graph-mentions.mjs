@@ -15,9 +15,10 @@ const GENERIC_HEADING_RE = /^(?:chapter|part|section|book|volume|act|scene|lette
 const PURE_ROMAN_RE = /^[ivxlcdm]+$/i;
 const PURE_NUMBER_RE = /^[0-9]+(?:[-/.][0-9]+)*$/;
 const CHAPTER_PREFIX_RE = /^(?:chapter|ch\.?|part|section|book|canto|letter)\s+(?:[0-9]+|[ivxlcdm]+)\s*[:.—–-]\s*/i;
-const WORD_RE = /[\p{L}\p{M}\p{N}]+(?:['’-][\p{L}\p{M}\p{N}]+)*/gu;
-const LETTER_RE = /\p{L}/gu;
-const normalizeText = (str) => String(str || '').normalize('NFC');
+const WORD_RE = /[\p{L}\p{N}\p{M}]+(?:['’-][\p{L}\p{N}\p{M}]+)*/gu;
+const LETTER_RE = /\p{L}/u;
+const LETTERS_RE = /\p{L}/gu;
+const UPPER_RE = /\p{Lu}/u;
 const escapeRegExp = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 function cleanFolder(raw) {
@@ -38,15 +39,19 @@ function cleanShortBookTitle(title) {
   return s.split(/[;:(]/)[0].replace(/,\s*$/, '').trim();
 }
 
+function normalizeToken(raw) {
+  return String(raw || '').normalize('NFC').toLowerCase().replace(/’/g, "'");
+}
+
 function tokenizeWords(str) {
   const tokens = [];
-  const s = normalizeText(str);
+  const s = String(str || '');
   WORD_RE.lastIndex = 0;
   let m;
   while ((m = WORD_RE.exec(s)) !== null) {
     tokens.push({
       raw: m[0],
-      word: m[0].toLowerCase().replace(/’/g, "'"),
+      word: normalizeToken(m[0]),
       start: m.index,
       end: m.index + m[0].length,
     });
@@ -69,10 +74,9 @@ function isEligibleName(words) {
   if (words.length === 0 || words.length > MAX_PHRASE_WORDS) return false;
   if (words.length === 1) {
     const w = words[0];
-    const letters = w.match(LETTER_RE);
-    if (!letters || letters.length === 0) return false;
-    if (UNSPACED.test(w)) return letters.length >= 2;
-    if (w.length < 3) return false;
+    if (!LETTER_RE.test(w)) return false;
+    if (UNSPACED.test(w)) return (w.match(LETTERS_RE)?.length || 0) >= 2;
+    if ([...w].length < 3) return false;
     if (PURE_NUMBER_RE.test(w) || PURE_ROMAN_RE.test(w)) return false;
     if (COMMON_WORDS.has(w)) return false;
     return true;
@@ -81,8 +85,8 @@ function isEligibleName(words) {
   if (GENERIC_HEADING_RE.test(joined)) return false;
   let letters = 0;
   for (let i = 0; i < words.length; i++) {
-    const m = words[i].match(LETTER_RE);
-    if (m) letters += m.length;
+    const found = words[i].match(LETTERS_RE);
+    if (found) letters += found.length;
   }
   return UNSPACED.test(joined) ? letters >= 2 : letters >= 4;
 }
@@ -247,11 +251,11 @@ function maskNonProse(text) {
 
 function isUpperFirst(str) {
   if (!str) return false;
-  const cp = str.codePointAt(0);
-  if (cp >= 65 && cp <= 90) return true;
-  if (cp <= 127) return false;
-  const ch = String.fromCodePoint(cp);
-  return ch !== ch.toLowerCase() && ch === ch.toUpperCase();
+  const c = str.charCodeAt(0);
+  if (c >= 65 && c <= 90) return true;
+  if (c <= 127) return false;
+  const ch = [...str][0] || '';
+  return UPPER_RE.test(ch) || (ch !== ch.toLowerCase() && ch === ch.toUpperCase());
 }
 
 function isHeadingLine(masked, pos) {
@@ -373,7 +377,7 @@ export function extractMentionSentence(rawText, matchStart, matchEnd) {
  */
 export function findMentionsInText(srcNote, rawText, index, linkedTargets = null) {
   if (!rawText || !index || index.size === 0) return [];
-  const normRaw = normalizeText(rawText);
+  const normRaw = String(rawText || '').normalize('NFC');
   const masked = maskNonProse(normRaw);
   const tokens = tokenizeWords(masked);
   const N = tokens.length;
@@ -529,10 +533,10 @@ function hasSearchFtsTable(db) {
 }
 
 function ftsQueryTokens(phrase) {
-  // Use the same NFC + `bare()` + `tokenizeWords` pipeline that `_upsertSearchDoc` uses
+  // Use the same `normalizeToken` + `bare()` + `WORD_RE` pipeline that `_upsertSearchDoc` uses
   // when inserting into `search_fts` (unicode61 remove_diacritics 2), splitting on
   // apostrophes/hyphens to match unicode61's token boundaries.
-  const bared = bare(normalizeText(phrase));
+  const bared = bare(normalizeToken(phrase));
   if (/[\p{Me}]/u.test(bared)) return null;
   const out = [];
   for (const tok of tokenizeWords(bared)) {
@@ -562,7 +566,7 @@ function findCandidateNotesForPhrases(db, phrases) {
   const seenExpr = new Set();
   let queriedCjk = false;
   for (let i = 0; i < phrases.length; i++) {
-    const phrase = normalizeText(phrases[i]);
+    const phrase = normalizeToken(phrases[i]);
     if (UNSPACED.test(phrase)) {
       if (!queriedCjk) {
         queriedCjk = true;

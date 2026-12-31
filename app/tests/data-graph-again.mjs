@@ -230,7 +230,8 @@ await check('names in Czech, Polish, Greek, Cyrillic, Arabic, Hebrew, Chinese, a
 
   const scriptTargets = [
     ['People/Karel Čapek.md', '# Karel Čapek\n\nCzech writer.\n', 'Multilingual-A.md'],
-    ['People/Antonín Dvořák.md', '# Antonín Dvořák\n\nComposer.\n', 'Multilingual-A.md'],
+    // NFD heading/name matched against NFC prose ("Antonín Dvořák") — opposite spelling direction too.
+    ['People/Antonín Dvořák.md', '# Antoni\u0301n Dvor\u030Ca\u0301k\n\nComposer.\n', 'Multilingual-A.md'],
     ['People/Łukasz Nowak.md', '# Łukasz Nowak\n\nPolish scholar.\n', 'Multilingual-A.md'],
     ['People/Bożena Němcová.md', '# Bożena Němcová\n\nNovelist.\n', 'Multilingual-A.md'],
     ['People/Stanisław Lem.md', '# Stanisław Lem\n\nSci-fi writer.\n', 'Multilingual-A.md'],
