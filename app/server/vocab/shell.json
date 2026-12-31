@@ -55,6 +55,7 @@
     }
   },
   "graphs": [
+    "atlas",
     "celestial",
     "cloisonne",
     "murmuration",
@@ -73,6 +74,7 @@
     "proof-chart"
   ],
   "arrangeableGraphs": [
+    "atlas",
     "celestial",
     "cloisonne",
     "murmuration",
@@ -265,6 +267,7 @@
                 "type": "enum",
                 "required": true,
                 "values": [
+                  "atlas",
                   "celestial",
                   "cloisonne",
                   "murmuration",
@@ -428,7 +431,7 @@
               "graph": {
                 "type": "enum",
                 "required": false,
-                "values": ["celestial", "cloisonne", "murmuration", "pixelfield", "planet"],
+                "values": ["atlas", "celestial", "cloisonne", "murmuration", "pixelfield", "planet"],
                 "description": "ID of the arrangeable standalone graph (defaults to the active graph context if omitted)."
               }
             }
@@ -457,7 +460,7 @@
         "graph": {
           "type": "enum", "mustHold": true,
           "required": false,
-          "values": ["planet", "celestial", "murmuration", "cloisonne", "pixelfield"],
+          "values": ["atlas", "planet", "celestial", "murmuration", "cloisonne", "pixelfield"],
           "description": "Which graph; the open one if left out."
         },
         "wish": { "type": "string", "required": false, "description": "What the person asked for, in their own words." },

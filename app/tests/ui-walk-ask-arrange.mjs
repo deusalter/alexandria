@@ -389,6 +389,44 @@ try {
     }
   });
 
+  await runner.check('Ask dock: under reduced motion, Escape, outside press, and navigation close without error and restore focus', async () => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    try {
+      await page.goto(`${srv.baseUrl}/ui/index.html?nohint#library`, { waitUntil: 'load' });
+      const target = page.locator('.page.library a[href^="#reader/"], .page.library .shelf-book').first();
+      await target.waitFor({ timeout: 6000 });
+
+      // 1. Escape closes Ask dock and restores focus to the book on the shelf
+      await target.focus();
+      await page.waitForTimeout(740);
+      await page.keyboard.press('@');
+      await page.waitForSelector('.dl-dock .dl-line', { timeout: 5000 });
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.dl-dock', { state: 'detached', timeout: 3000 });
+      const afterEsc = await page.evaluate(() => Boolean(document.activeElement?.closest('.page.library a[href^="#reader/"], .page.library .shelf-book')));
+      if (!afterEsc) throw new Error(`Expected focus back on shelf after Escape, got ${await page.evaluate(() => document.activeElement?.tagName + '.' + document.activeElement?.className)}`);
+
+      // 2. Press outside closes Ask dock cleanly without error and restores focus
+      await target.focus();
+      await page.waitForTimeout(740);
+      await page.keyboard.press('@');
+      await page.waitForSelector('.dl-dock .dl-line', { timeout: 5000 });
+      await page.locator('.page.library .lib-head, .page.library h1, .page.library').first().click({ position: { x: 20, y: 20 } });
+      await page.waitForSelector('.dl-dock', { state: 'detached', timeout: 3000 });
+      const afterOut = await page.evaluate(() => Boolean(document.activeElement?.closest('.page.library a[href^="#reader/"], .page.library .shelf-book')));
+      if (!afterOut) throw new Error(`Expected focus back on shelf after outside press, got ${await page.evaluate(() => document.activeElement?.tagName + '.' + document.activeElement?.className)}`);
+
+      // 3. Going to another place while Ask dock is open closes it without error
+      await nav.clickHead(page, '#ask');
+      await page.waitForSelector('.dl-dock .dl-line', { timeout: 5000 });
+      await page.evaluate(() => { location.hash = '#human-memory'; });
+      await page.waitForSelector('.page.mind, .page.notes', { timeout: 6000 });
+      await page.waitForSelector('.dl-dock', { state: 'detached', timeout: 3000 });
+    } finally {
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+    }
+  });
+
   await runner.check('Ask & Arrange: zero uncaught page errors', async () => {
     if (pageErrors.length) throw new Error(pageErrors.join(' | '));
   });
