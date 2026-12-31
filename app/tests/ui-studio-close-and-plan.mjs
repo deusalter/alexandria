@@ -628,6 +628,10 @@ await studioSuite(({ t, check, open, here }) => [
 
     const scrollTop = () => p.evaluate(() => Math.round(AX.state.page.view.scrollDOM.scrollTop));
     const openVersions = async () => {
+      if (await p.evaluate(() => document.documentElement.dataset.railFolded === 'true')) {
+        await p.click('#rail-edge');
+        await p.waitForSelector('#rail-here.is-studio .rh-pinned .rh-item');
+      }
       await p.locator('#rail-here.is-studio .rh-pinned .rh-item:text-is("Versions")').click();
       await p.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden]) .vs-same');
     };
@@ -723,7 +727,7 @@ await studioSuite(({ t, check, open, here }) => [
     await p.waitForSelector('.desk-panel[aria-label="Versions"][hidden]', { state: 'attached' });
     ok(Math.abs((await scrollTop()) - keysPos) <= 4, `PageDown/ArrowDown + Escape stayed put (${keysPos} -> ${await scrollTop()})`);
 
-    // 5. Ctrl+End while Versions is open, then ×
+    // 5. Ctrl+End and Ctrl+Home while Versions is open, then ×
     await resetTop();
     const startEnd = await scrollTop();
     await openVersions();
@@ -734,6 +738,15 @@ await studioSuite(({ t, check, open, here }) => [
     await p.locator('.desk-panel[aria-label="Versions"] .ov-close').click();
     await p.waitForSelector('.desk-panel[aria-label="Versions"][hidden]', { state: 'attached' });
     ok(Math.abs((await scrollTop()) - endPos) <= 4, `Ctrl+End + × stayed put (${endPos} -> ${await scrollTop()})`);
+
+    await openVersions();
+    await p.evaluate(() => { AX.state.page.view.focus(); });
+    await p.keyboard.press('Control+Home');
+    await p.waitForFunction((y0) => AX.state.page.view.scrollDOM.scrollTop < y0 - 400, endPos);
+    const homePos = await scrollTop();
+    await p.locator('.desk-panel[aria-label="Versions"] .ov-close').click();
+    await p.waitForSelector('.desk-panel[aria-label="Versions"][hidden]', { state: 'attached' });
+    ok(Math.abs((await scrollTop()) - homePos) <= 4, `Ctrl+Home + × stayed put (${homePos} -> ${await scrollTop()})`);
 
     // 6. Find jump while Versions is open: page moves to the match and stays there
     await resetTop();
