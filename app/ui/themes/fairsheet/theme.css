@@ -903,13 +903,12 @@ html[data-nav="left"][data-theme=fairsheet]:not([data-surface="graph"]):not(.boo
 html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"])[data-theme=fairsheet]:not([data-surface="graph"]):not(.book-pages) .fs-neatline {
   left: calc(var(--rail-w) + 8px);
 }
-html[data-theme=fairsheet]:not([data-surface="graph"]):not(.book-pages) #main {
-  right: 19px;
-  bottom: 19px;
-}
 html[data-nav="left"][data-theme=fairsheet]:not([data-surface="graph"]):not(.book-pages) #main {
   top: calc(max(var(--bar-h), 8px) + 11px);
   left: 19px;
+}
+html[data-nav="left"][data-theme=fairsheet]:is([data-surface="reader"], [data-surface="studio"]):not(.book-pages) #main {
+  top: calc(max(var(--bar-h), 8px) + 20px);
 }
 html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"])[data-theme=fairsheet]:not([data-surface="graph"]):not(.book-pages) #main {
   left: calc(var(--rail-w) + 19px);

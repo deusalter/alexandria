@@ -31,6 +31,7 @@ const p = await t.page({
       <div class="page settings"><div class="set-graph-plate"><div class="sgp-foot"><a class="word look-try">On your graph</a></div></div></div>
       <div class="page cd-page"><div class="cd-ticks"><span class="cd-tick is-empty">Wed 23</span><span class="cd-tick is-on">Wed 30</span></div></div>
     </main>
+    <aside id="hand"></aside>
   `,
 });
 
@@ -42,10 +43,14 @@ await t.runner.check('Fair Sheet frames #main inside the double neatline when le
     h.dataset.nav = 'left';
     h.dataset.rail = 'dock';
     delete h.dataset.railFolded;
+    document.body.classList.remove('hand-open');
     h.dataset.surface = 'library';
     const nl = document.querySelector('.fs-neatline').getBoundingClientRect();
     const main = document.getElementById('main').getBoundingClientRect();
     const railW = document.getElementById('head').getBoundingClientRect().width;
+    h.dataset.surface = 'reader';
+    const readerMain = document.getElementById('main').getBoundingClientRect();
+    h.dataset.surface = 'library';
     return {
       nlLeft: Math.round(nl.left),
       nlRight: Math.round(nl.right),
@@ -55,6 +60,8 @@ await t.runner.check('Fair Sheet frames #main inside the double neatline when le
       mainRight: Math.round(main.right),
       mainTop: Math.round(main.top),
       mainBot: Math.round(main.bottom),
+      readerTop: Math.round(readerMain.top),
+      readerBot: Math.round(readerMain.bottom),
       railW: Math.round(railW),
     };
   });
@@ -63,6 +70,31 @@ await t.runner.check('Fair Sheet frames #main inside the double neatline when le
   ok(got.mainTop >= got.nlTop + 10, `main top (${got.mainTop}) must clear top neatline (${got.nlTop})`);
   ok(got.mainRight <= got.nlRight - 10, `main right (${got.mainRight}) must clear right neatline (${got.nlRight})`);
   ok(got.mainBot <= got.nlBot - 10, `main bottom (${got.mainBot}) must clear bottom neatline (${got.nlBot})`);
+  ok(got.readerTop >= got.nlTop + 19, `Reader main top (${got.readerTop}) must keep 20px inset inside neatline (${got.nlTop})`);
+  ok(got.readerBot <= got.nlBot - 22, `Reader main bottom (${got.readerBot}) must keep bottom inset inside neatline (${got.nlBot})`);
+});
+
+await t.runner.check('Fair Sheet #main ends where the agents panel begins when hand-open, with left bar and top bar', async () => {
+  for (const nav of ['left', 'top']) {
+    for (const surface of ['human-memory', 'library']) {
+      const got = await p.evaluate(([n, surf]) => {
+        const h = document.documentElement;
+        h.dataset.theme = 'fairsheet';
+        h.dataset.light = 'day';
+        h.dataset.nav = n;
+        h.dataset.rail = 'dock';
+        delete h.dataset.railFolded;
+        h.dataset.surface = surf;
+        document.body.classList.add('hand-open');
+        const main = document.getElementById('main').getBoundingClientRect();
+        const hand = document.getElementById('hand').getBoundingClientRect();
+        document.body.classList.remove('hand-open');
+        return { mainRight: Math.round(main.right), handLeft: Math.round(hand.left) };
+      }, [nav, surface]);
+      ok(Math.abs(got.mainRight - got.handLeft) <= 1,
+        `Fair Sheet (${nav} bar, ${surface}): #main right (${got.mainRight}) must end where #hand begins (${got.handLeft})`);
+    }
+  }
 });
 
 await t.runner.check('Library flap close button keeps full opacity and >= 4.5:1 contrast across all 11 themes day and night', async () => {
