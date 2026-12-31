@@ -33,6 +33,22 @@ function archiveKey(archiveDir) {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
+/** Per-installation app data directory outside every library (never travels with synced folders). */
+export function resolveAppDataDir({ platform = process.platform, env = process.env } = {}) {
+  if (typeof env?.ALEXANDRIA_APP_DATA === 'string' && env.ALEXANDRIA_APP_DATA.trim()) {
+    return path.resolve(env.ALEXANDRIA_APP_DATA.trim());
+  }
+  if (platform === 'win32') {
+    const base = env?.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    return path.join(base, 'Alexandria');
+  }
+  if (platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', 'Alexandria');
+  }
+  const base = env?.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share');
+  return path.join(base, 'alexandria');
+}
+
 export function localMarkerKey(archiveDir) {
   const base = archiveKey(archiveDir);
   return crypto

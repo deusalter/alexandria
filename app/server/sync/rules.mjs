@@ -1,6 +1,7 @@
 // What you closed to agents, when two computers wrote it before they met: a sync program keeps the other computer's file
 // beside this one, git writes both into one. Agents may read only what both computers let them read. So it is from the
 // moment the other file is here, whoever asks; the sync then makes one file of the two.
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { atomicWriteJson, copyToTrash, moveToTrash, safeResolve } from '../fs-atomic.mjs';
@@ -13,6 +14,12 @@ import { detectGitConflictMarkers, unwrapConflictFilename } from './names.mjs';
 import { knownComputerNames } from './pages.mjs';
 import { writeArchiveSettingsMark } from './archive-meta.mjs';
 import { inspectRulesSig, noteOwnRulesWrite } from './folder-arrival.mjs';
+import {
+  checkRulesCopyReady,
+  overlayLocalRulesJournal,
+  pruneRulesCopyHold,
+  recordRulesDiff,
+} from './rules-journal.mjs';
 
 export const RULES_REL = 'privacy/exclusions.json';
 const NAME = path.posix.basename(RULES_REL);
@@ -99,6 +106,16 @@ export function joinRules(one, other) {
   const byRef = (a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0);
   for (const [key, x] of allow) if (items.has(keyOf(x.ref))) allow.delete(key); // private and open at once is private
   const joined = withoutHidden({ items: [...items.values()], allow: [...allow.values()] });
+  const mergedOpened = {};
+  for (const doc of docs) {
+    if (!isObject(doc?.opened)) continue;
+    for (const [k, v] of Object.entries(doc.opened)) {
+      if (typeof v !== 'string' || !v || items.has(k)) continue;
+      if (!mergedOpened[k] || v > mergedOpened[k]) mergedOpened[k] = v;
+    }
+  }
+  const openedKeys = Object.keys(mergedOpened).sort();
+  const opened = openedKeys.length ? Object.fromEntries(openedKeys.map((k) => [k, mergedOpened[k]])) : null;
   return {
     version: 1,
     updated: docs.map((doc) => doc.updated).filter((d) => typeof d === 'string').sort().at(-1) || null,
@@ -106,6 +123,7 @@ export function joinRules(one, other) {
     allow: joined.allow.sort(byRef),
     allowedUnisolatedAgents: [...new Set(agents[0])].filter((id) => agents[1].includes(id)).sort(),
     ...(docs.some((doc) => doc.sharedNotesClosedOnce) ? { sharedNotesClosedOnce: true } : {}),
+    ...(opened ? { opened } : {}),
   };
 }
 
@@ -126,6 +144,7 @@ const parsed = (text) => JSON.parse(text.replace(/^\uFEFF/, ''));
 async function readAll(archiveDir) {
   const file = safeResolve(archiveDir, ...RULES_REL.split('/'));
   const dir = path.dirname(file);
+  let mainParsed = null;
   let rules = null;
   let two = false;
   const text = await fs.readFile(file, 'utf8').catch((err) => {
@@ -135,6 +154,7 @@ async function readAll(archiveDir) {
   if (text !== null) {
     try {
       rules = parsed(text);
+      mainParsed = rules;
     } catch (err) {
       rules = ofBothSides(text.replace(/^\uFEFF/, ''));
       if (!rules) throw err;
@@ -157,7 +177,8 @@ async function readAll(archiveDir) {
       // It has not come whole yet; the sync says so.
     }
   }
-  return { file, rules, copies, two };
+  const overlaid = overlayLocalRulesJournal(archiveDir, rules);
+  return { file, mainParsed, rules: overlaid.rules, copies, two, needsReassert: overlaid.needsReassert };
 }
 
 /**
@@ -170,27 +191,78 @@ export async function readRules(archiveDir, { asWritten = false } = {}) {
 }
 
 /** Writes one file of all there are, and puts the others away. True when there was something to do. Call it in the lock. */
-export async function settleRules(archiveDir) {
-  const { file, rules, copies, two } = await readAll(archiveDir);
-  if (!copies.length && !two) return false;
+export async function settleRules(archiveDir, { deferTrash = false } = {}) {
+  const { file, mainParsed, rules, copies, two, needsReassert } = await readAll(archiveDir);
+  if (!copies.length && !two && !needsReassert) {
+    pruneRulesCopyHold(archiveDir, []);
+    return false;
+  }
   const before = await inspectRulesSig(path.resolve(archiveDir)).catch(() => null);
-  await copyToTrash(archiveDir, file).catch(() => {});
-  await atomicWriteJson(file, rules);
-  await writeArchiveSettingsMark(archiveDir, (rules?.items || []).length).catch(() => {});
-  for (const copy of copies) await moveToTrash(archiveDir, copy);
-  if (before?.ready) {
+  const nextDoc = needsReassert && (!rules?.updated || !mainParsed)
+    ? { ...rules, updated: new Date().toISOString() }
+    : rules;
+  const needWrite = two || needsReassert || !mainParsed || JSON.stringify(mainParsed) !== JSON.stringify(nextDoc);
+  let didChange = false;
+  if (needWrite && nextDoc) {
+    if (mainParsed || two) await copyToTrash(archiveDir, file).catch(() => {});
+    await atomicWriteJson(file, nextDoc);
+    await writeArchiveSettingsMark(archiveDir, (nextDoc?.items || []).length).catch(() => {});
+    didChange = true;
+  }
+
+  let trashedAny = false;
+  if (copies.length) {
+    if (!deferTrash) {
+      for (const copy of copies) {
+        await moveToTrash(archiveDir, copy);
+        trashedAny = true;
+      }
+      pruneRulesCopyHold(archiveDir, []);
+    } else {
+      const mainBuf = await fs.readFile(file).catch(() => null);
+      const mainHash = mainBuf ? crypto.createHash('sha256').update(mainBuf).digest('hex') : '';
+      const remaining = [];
+      for (const copy of copies) {
+        const ready = mainHash ? await checkRulesCopyReady(archiveDir, copy, mainHash) : false;
+        if (ready) {
+          await moveToTrash(archiveDir, copy);
+          trashedAny = true;
+        } else {
+          remaining.push(copy);
+        }
+      }
+      pruneRulesCopyHold(archiveDir, remaining);
+    }
+  }
+
+  if ((didChange || trashedAny) && before?.ready) {
     await noteOwnRulesWrite(archiveDir, before.sig).catch(() => {});
   }
-  return true;
+  return didChange || trashedAny;
+}
+
+async function readMainRulesRaw(archiveDir) {
+  const file = safeResolve(archiveDir, ...RULES_REL.split('/'));
+  try {
+    const raw = JSON.parse((await fs.readFile(file, 'utf8')).replace(/^\uFEFF/, ''));
+    return isObject(raw) ? raw : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Does `work`, which changes the rules, with one file of them: else what you open would be closed again by the other one. */
 export const withRules = (archiveDir, work) =>
   withArchiveLock(archiveDir, 'privacy', async () => {
     // A copy that cannot be put away now still counts at reading.
-    await settleRules(archiveDir).catch(() => false);
+    await settleRules(archiveDir, { deferTrash: false }).catch(() => false);
     const before = await inspectRulesSig(path.resolve(archiveDir)).catch(() => null);
+    const beforeDoc = await readMainRulesRaw(archiveDir);
     const result = await work();
+    const afterDoc = await readMainRulesRaw(archiveDir);
+    if (afterDoc) {
+      recordRulesDiff(archiveDir, beforeDoc, afterDoc);
+    }
     if (before?.ready) {
       await noteOwnRulesWrite(archiveDir, before.sig).catch(() => {});
     }

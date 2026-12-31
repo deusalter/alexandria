@@ -20,6 +20,7 @@ import { excerptsOf, foldQuote, isLongEnoughToQuote, locateQuote } from '../agen
 import { entryTitle, parseFrontMatter } from '../front-matter.mjs';
 import { copyOfNote, idsOfEntries, naturalSort, originalsOfNote } from '../sync/pages.mjs';
 import { readRules, withRules } from '../sync/rules.mjs';
+import { applyOpenedMarkers } from '../sync/rules-journal.mjs';
 import { SETTINGS_ARRIVING_MESSAGE, settingsPending, writeArchiveSettingsMark } from '../sync/archive-meta.mjs';
 import { heldExternalPaths, releaseArrivedFiles, releaseArrivedFolders } from '../sync/folder-arrival.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
@@ -631,6 +632,7 @@ export async function getExclusions(archiveDir) {
     allow: normalizeExclusionList(raw?.allow),
     allowedUnisolatedAgents: normalizeAllowedAgents(raw?.allowedUnisolatedAgents),
     ...(raw?.sharedNotesClosedOnce ? { sharedNotesClosedOnce: true } : {}),
+    ...(raw?.opened && typeof raw.opened === 'object' && !Array.isArray(raw.opened) ? { opened: { ...raw.opened } } : {}),
   };
 }
 
@@ -784,12 +786,15 @@ async function changeExclusions(archiveDir, all, excluded) {
     let rules = { items: current.items, allow: current.allow };
     const ids = all.length > 1 ? await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours')) : null; // read once for all of them
     for (const { ref, ...said } of all) rules = await withOne(archiveDir, rules, ref, excluded, said, ids);
+    const refs = all.map((x) => x.ref);
+    const { opened, stampIso } = applyOpenedMarkers(current, excluded ? { closedRefs: refs } : { openedRefs: refs });
     const next = {
       version: 1,
-      updated: new Date().toISOString(),
+      updated: stampIso,
       ...withoutHidden(rules),
       allowedUnisolatedAgents: current.allowedUnisolatedAgents || [],
       ...(current.sharedNotesClosedOnce ? { sharedNotesClosedOnce: true } : {}),
+      ...(opened ? { opened } : {}),
     };
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
     await atomicWriteJson(filePath, next);
@@ -844,12 +849,14 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
       });
     }
     allow.sort((a, b) => a.ref.localeCompare(b.ref));
+    const { opened, stampIso } = applyOpenedMarkers(current, allowed ? { openedRefs: [ref] } : { closedRefs: [ref] });
     const next = {
       version: 1,
-      updated: new Date().toISOString(),
+      updated: stampIso,
       ...withoutHidden({ items, allow }),
       allowedUnisolatedAgents: current.allowedUnisolatedAgents || [],
       ...(current.sharedNotesClosedOnce ? { sharedNotesClosedOnce: true } : {}),
+      ...(opened ? { opened } : {}),
     };
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
     await atomicWriteJson(filePath, next);

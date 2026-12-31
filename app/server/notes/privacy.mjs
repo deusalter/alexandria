@@ -10,6 +10,7 @@ import { filesOfRule } from '../memory/entry-rules.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 import { originalsOfNote } from '../sync/pages.mjs';
 import { readRules, withRules } from '../sync/rules.mjs';
+import { applyOpenedMarkers } from '../sync/rules-journal.mjs';
 import { writeArchiveSettingsMark, settingsPending } from '../sync/archive-meta.mjs';
 import { isArchiveSeenShared, listNoteFolders, releaseArrivedFiles, releaseArrivedFolders } from '../sync/folder-arrival.mjs';
 import { isSharedArchive } from '../sync/shared.mjs';
@@ -318,15 +319,20 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
 
     const { items, allow } = withoutHidden({ items: [...itemsMap.values()], allow: [...allowMap.values()] });
     for (const list of [items, allow]) list.sort((a, b) => a.ref.localeCompare(b.ref));
+    const openedRefs = normalized.filter((e) => e.allowAgents).map((e) => folderRef(e.folder));
+    const closedRefs = normalized.filter((e) => !e.allowAgents).map((e) => folderRef(e.folder));
+    const { opened: nextOpened, stampIso } = applyOpenedMarkers(doc, { openedRefs, closedRefs });
 
     const next = {
       ...doc,
       version: 1,
-      updated: new Date().toISOString(),
+      updated: stampIso,
       items,
       ...(allow.length ? { allow } : {}),
+      ...(nextOpened ? { opened: nextOpened } : {}),
     };
     if (!allow.length) delete next.allow;
+    if (!nextOpened) delete next.opened;
 
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
     await atomicWriteJson(filePath, next);
@@ -578,15 +584,20 @@ export async function setEntityAgentAccess(archiveDir, entries) {
 
     const { items, allow } = withoutHidden({ items: [...itemsMap.values()], allow: [...allowMap.values()] });
     for (const list of [items, allow]) list.sort((a, b) => a.ref.localeCompare(b.ref));
+    const openedRefs = list.filter((e) => e.allowAgents).map((e) => e.ref);
+    const closedRefs = list.filter((e) => !e.allowAgents).map((e) => e.ref);
+    const { opened: nextOpened, stampIso } = applyOpenedMarkers(doc, { openedRefs, closedRefs });
 
     const next = {
       ...doc,
       version: 1,
-      updated: new Date().toISOString(),
+      updated: stampIso,
       items,
       ...(allow.length ? { allow } : {}),
+      ...(nextOpened ? { opened: nextOpened } : {}),
     };
     if (!allow.length) delete next.allow;
+    if (!nextOpened) delete next.opened;
 
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
     await atomicWriteJson(filePath, next);

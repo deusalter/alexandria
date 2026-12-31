@@ -16,6 +16,7 @@ import { rulesChanged } from '../memory/rules-changed.mjs';
 import { agentAccess, closedWhereItIs, copiesLeft, movedRules, readPrivacyDoc, SCOPES, withoutHidden } from './privacy.mjs';
 import { isSharedArchive } from '../sync/shared.mjs';
 import { inspectRulesSig, noteOwnRulesWrite } from '../sync/folder-arrival.mjs';
+import { recordRulesDiff } from '../sync/rules-journal.mjs';
 import { byName, looseRef, sameName } from './same-name.mjs';
 
 const RULES = ['privacy', 'exclusions.json'];
@@ -748,6 +749,7 @@ export async function learnNoteRules(archiveDir) {
       const beforeSig = await inspectRulesSig(path.resolve(archiveDir)).catch(() => null);
       for (const list of [next.items, next.allow]) list.sort((a, b) => a.ref.localeCompare(b.ref));
       await atomicWriteJson(safeResolve(archiveDir, ...RULES), next);
+      recordRulesDiff(archiveDir, asWritten, next);
       if (beforeSig?.ready) await noteOwnRulesWrite(archiveDir, beforeSig.sig).catch(() => {});
     }
     access = agentAccess(next);
