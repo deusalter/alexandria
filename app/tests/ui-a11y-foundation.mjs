@@ -191,6 +191,65 @@ try {
     await page.evaluate(() => { document.documentElement.style.fontSize = ''; window.dispatchEvent(new Event('resize')); });
   });
 
+  await runner.check('200% root text size scales theme typography tokens and keeps Settings Look unclipped', async () => {
+    for (const theme of ['mordant', 'proof', 'legenda', 'glossa', 'habitus', 'zwischenraum']) {
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=day&nohint#settings/look`, { waitUntil: 'load' });
+      await page.waitForSelector('.page.settings .look-case');
+      const measure = () => page.evaluate(() => {
+        const probe = (prop) => {
+          const el = document.createElement('span');
+          el.style.cssText = `position:absolute;visibility:hidden;font-size:var(${prop})`;
+          document.body.append(el);
+          const px = parseFloat(getComputedStyle(el).fontSize);
+          el.remove();
+          return px;
+        };
+        return { text: probe('--text-size'), label: probe('--label-size'), title: probe('--title-size') };
+      });
+      const at100 = await measure();
+      await page.evaluate(() => { document.documentElement.style.fontSize = '32px'; window.dispatchEvent(new Event('resize')); });
+      const at200 = await measure();
+      for (const k of ['text', 'label', 'title']) {
+        ok(at200[k] >= at100[k] * 1.9, `${theme} --${k}-size did not double at 200%: ${at100[k]} -> ${at200[k]}`);
+      }
+      await page.evaluate(() => { document.documentElement.style.fontSize = ''; window.dispatchEvent(new Event('resize')); });
+    }
+
+    for (const [w, h] of [[1280, 800], [1920, 1080]]) {
+      await page.setViewportSize({ width: w, height: h });
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#settings/look`, { waitUntil: 'load' });
+      await page.waitForSelector('.page.settings .look-case');
+      await page.evaluate(() => { document.documentElement.style.fontSize = '32px'; window.dispatchEvent(new Event('resize')); });
+      await page.evaluate(() => document.fonts.ready);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const lookState = await page.evaluate(() => {
+        const clipped = [];
+        for (const sp of document.querySelectorAll('.look-case .look')) {
+          const sr = sp.getBoundingClientRect(), nm = sp.querySelector('.look-name');
+          if (!nm || !sr.height) continue;
+          const nr = nm.getBoundingClientRect();
+          if (nr.left < sr.left - 1 || nr.right > sr.right + 1 || nm.scrollWidth > nm.clientWidth + 2 || nm.scrollHeight > nm.clientHeight + 2) {
+            clipped.push(`${nm.textContent.trim()}(sw=${nm.scrollWidth}/cw=${nm.clientWidth},sh=${nm.scrollHeight}/ch=${nm.clientHeight})`);
+          }
+        }
+        const b = document.querySelector('.look-in b');
+        const tryR = document.querySelector('.look-lectern > .look-try')?.getBoundingClientRect();
+        let titleOverlap = false;
+        if (b && tryR) {
+          const range = document.createRange();
+          range.selectNodeContents(b);
+          const tr = range.getBoundingClientRect();
+          titleOverlap = tr.left < tryR.right && tr.right > tryR.left && tr.top < tryR.bottom && tr.bottom > tryR.top;
+        }
+        return { clipped, titleOverlap };
+      });
+      ok(lookState.clipped.length === 0, `Settings Look spines clipped at 200% (${w}x${h}): ${JSON.stringify(lookState.clipped)}`);
+      ok(!lookState.titleOverlap, `Settings Look title overlapped "On your page" at 200% (${w}x${h})`);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.evaluate(() => { document.documentElement.style.fontSize = ''; window.dispatchEvent(new Event('resize')); });
+  });
+
   await runner.check('forced-colors: active hides #ornament and highlights marked text with Mark system colors', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#reader/${ch1}`, { waitUntil: 'load' });
     await page.waitForSelector('mark.hl', { timeout: 6000 });

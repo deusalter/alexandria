@@ -12,8 +12,7 @@ let srv = null, browser = null, dir = null;
 
 try {
   dir = await makeArchive();
-  srv = await startRealServer({ archiveDir: dir });
-  browser = await launchBrowser();
+  [srv, browser] = await Promise.all([startRealServer({ archiveDir: dir }), launchBrowser()]);
   const first = (folder, start) => fs.readdirSync(`${dir}/${folder}`).filter((f) => f.startsWith(start)).sort()[0];
   const ids = { work: first('books', 'w-'), ms: first('manuscripts', 'ms-') };
 
