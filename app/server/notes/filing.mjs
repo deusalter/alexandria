@@ -65,7 +65,7 @@ export async function destination(dir, body) {
 
 export async function makeNote(dir, body) {
   if (body.path != null || [body.title, body.content, body.folder].some(x => x !== undefined && typeof x !== 'string')) return createNote(dir, body);
-  const folder = body.project || body.sortInto ? await destination(dir, body) : body.folder;
+  const folder = !body.startClosed && (body.project || body.sortInto) ? await destination(dir, body) : body.folder;
   const note = await createNote(dir, { ...body, folder });
   if (body.filing && note.allowAgents) await learnFolder(dir, note.path, note.path, body.filing).catch(() => {});
   return note;
