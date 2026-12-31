@@ -136,7 +136,7 @@ try {
 
   await runner.check('Underscore block IDs are hidden in note view and space-in-field-name lists stay intact in asRead', async () => {
     await page.goto(`${baseUrl}/ui/index.html?theme=mordant&light=day&nohint#human-memory/n/BlockIds.md`, { waitUntil: 'load' });
-    await page.waitForSelector('.sheet p');
+    await page.waitForFunction(() => (document.querySelector('.sheet')?.innerText || '').includes('Still water in the reeds.'));
     const shownText = await page.evaluate(() => {
       const root = document.querySelector('.sheet') || document.querySelector('.nt-leaf');
       return root ? root.innerText : '';
