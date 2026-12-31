@@ -1,5 +1,5 @@
 import { displayBook, displayChapter } from './book-title.mjs';
-import { detectBookHeadings, needsHeadingDetection } from './book-headings.mjs';
+import { detectBookHeadings, displayHeadingTitle, needsHeadingDetection } from './book-headings.mjs';
 import { splitParagraphs } from './paragraphs.mjs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -17,7 +17,7 @@ import { UNSPACED } from '../ui/js/match.js';
 import { nameOfNote, parseMarkdown } from './notes/markdown.mjs';
 import { wordsOnly } from '../ui/js/mind/drawing-read.js';
 import { safePath } from './notes/safe-names.mjs';
-import { discoverUnlistedChapters, fileNameKey, fileOwners, numberInName } from './manuscripts/paths.mjs';
+import { discoverUnlistedChapters, fileNameKey, fileOwners, formatChapterId, numberInName } from './manuscripts/paths.mjs';
 import { parsePlan } from './manuscripts/plans.mjs';
 import { FIRST, numberingOf } from './manuscripts/chapter-numbers.mjs';
 import { inspectPlansDirAt, listSafePlanFiles, recoverPendingPlanRenames } from './manuscripts/chapter-ties.mjs';
@@ -4543,8 +4543,7 @@ export class ArchiveIndex extends EventEmitter {
       const ch = declaredChapters[i];
       if (!ch || typeof ch !== 'object') continue;
       const n = ch.n != null && !Number.isNaN(Number(ch.n)) ? Number(ch.n) : i + 1;
-      const padded = String(n).padStart(2, '0');
-      const chId = typeof ch.id === 'string' && ch.id ? ch.id : `${msId}/${padded}`;
+      const chId = typeof ch.id === 'string' && ch.id ? ch.id : formatChapterId(msId, n);
 
       let rawMarkdown = '';
       let matchedFile = null;
@@ -4703,7 +4702,7 @@ export class ArchiveIndex extends EventEmitter {
       const tied = Boolean(ch) && !declaredMissingFileNs.has(n) && planNumbering === msNumbering;
       planDocs.push({
         nn,
-        chId: tied ? (ch.id || `${msMetaObj.id}/${nn}`) : `${msMetaObj.id}/${nn}@uncertain`,
+        chId: tied ? (ch.id || formatChapterId(msMetaObj.id, n)) : `${formatChapterId(msMetaObj.id, n)}@uncertain`,
         chTitle: ch?.title || `Chapter ${n}`,
         lastEdited: ch?.lastEdited || msStarted,
         text: planText,
@@ -5772,6 +5771,8 @@ export class ArchiveIndex extends EventEmitter {
     work.anchorTexts = textIds;
     work.annotationsInCorpus = annCount;
     work.annotationCount = annCount;
+    const foundHeadings = this.getBookHeadings(work.id);
+    if (foundHeadings.length > 0) work.foundHeadings = foundHeadings;
     return work;
   }
 
@@ -6354,17 +6355,18 @@ export class ArchiveIndex extends EventEmitter {
             const { workId, headings } = headingsByDir.get(r.dir_name);
             const wStr = worksByDir.get(r.dir_name) || '';
             for (const hd of headings) {
+              const title = displayHeadingTitle(hd.title || '');
               entries.push({
                 id: hd.textId,
                 blockId: hd.blockId,
                 workId,
-                title: hd.title,
-                short: hd.title,
+                title,
+                short: title,
                 frac: hd.frac,
                 ...(hd.page != null ? { page: hd.page } : {}),
                 ...(hd.pageLabel ? { pageLabel: hd.pageLabel } : {}),
-                haystack: norm(`${wStr} ${hd.title || ''}`),
-                own: norm(hd.title || ''),
+                haystack: norm(`${wStr} ${title}`),
+                own: norm(title),
               });
             }
           }
