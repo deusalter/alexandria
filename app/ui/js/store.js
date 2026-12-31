@@ -17,6 +17,7 @@ let memory = { ...(typeof window !== 'undefined' && window.ALEXANDRIA_STATE) };
 let forgot = false;
 const timers = Object.create(null);
 let batchTimer = 0, batchDelay = Infinity, batchSince = 0;
+const saidAs = Object.create(null);  // each list or record as it was last set here, in words: changed where it lies, it would seem the same
 const unsent = new Set();           // keys whose value the server has not been told yet
 const inFlight = new Set();         // keys currently being sent, so a closing tab does not drop them
 const keySeq = Object.create(null); // latest monotonic seq issued for each key in this window
@@ -90,50 +91,42 @@ const canKeepalive = payload => {
   } catch { return false; }
 };
 
+// What waits goes together, but at most 64 things and about 40 kB in one go. All of it leaves at once: a window may be closing.
 async function sendBatch(keys, opts) {
-  const ready = [];
+  const lots = [];
+  let lot = [], size = 0;
   for (const key of keys) {
-    if (!unsent.delete(key)) continue;
-    ready.push({ key, value: memory[key], seq: keySeq[key] });
+    if (!unsent.has(key)) continue;
+    const n = key.length + (JSON.stringify(memory[key])?.length || 0) + 40;
+    if (lot.length && (lot.length >= 64 || size + n > 40000)) { lots.push(lot); lot = []; size = 0; }
+    lot.push(key); size += n;
   }
+  if (lot.length) lots.push(lot);
+  await Promise.all(lots.map(one => sendLot(one, opts)));
+}
+
+async function sendLot(keys, opts) {
+  const ready = [];
+  for (const key of keys) if (unsent.delete(key)) ready.push(keySeq[key] ? { key, value: memory[key], seq: keySeq[key] } : { key, value: memory[key] });
   if (!ready.length) return;
-  if (ready.length === 1) {
-    const [{ key, value, seq }] = ready;
-    const payload = seq ? { key, value, seq } : { key, value };
-    const reqOpts = opts || (canKeepalive(payload) ? { keepalive: true } : undefined);
-    inFlight.add(key);
-    try {
-      await api('PUT', '/api/state', payload, reqOpts);
-      if (seq) clearPending(key, seq);
-    } catch (err) {
-      if (err && (err.status === 400 || err.status === 413)) {
-        if (seq) clearPending(key, seq);
-      } else if (keySeq[key] === seq) {
-        unsent.add(key);
-      }
-      throw err;
-    } finally {
-      inFlight.delete(key);
-    }
-    return;
-  }
-  const entries = ready.map(({ key, value, seq }) => (seq ? { key, value, seq } : { key, value }));
-  const payload = { entries };
+  const payload = ready.length === 1 ? ready[0] : { entries: ready };
   const reqOpts = opts || (canKeepalive(payload) ? { keepalive: true } : undefined);
   for (const { key } of ready) inFlight.add(key);
+  let alone = false;
   try {
     await api('PUT', '/api/state', payload, reqOpts);
     for (const { key, seq } of ready) if (seq) clearPending(key, seq);
   } catch (err) {
-    if (err && (err.status === 400 || err.status === 413)) {
-      for (const { key, seq } of ready) if (seq) clearPending(key, seq);
-    } else {
-      for (const { key, seq } of ready) if (keySeq[key] === seq) unsent.add(key);
+    const refused = Boolean(err) && (err.status === 400 || err.status === 413);
+    alone = refused && ready.length > 1;   // one of them is refused, not all: each is told by itself
+    for (const { key, seq } of ready) {
+      if (!refused || alone) { if (keySeq[key] === seq) unsent.add(key); } else { delete saidAs[key]; if (seq) clearPending(key, seq); }
     }
-    throw err;
+    if (!alone) throw err;
   } finally {
     for (const { key } of ready) inFlight.delete(key);
   }
+  if (alone) await Promise.all(ready.map(({ key }) => sendLot([key], opts).catch(() => {})));
 }
 
 async function send(key, opts) {
@@ -250,13 +243,13 @@ export const store = {
   set(key, value, { immediate = false } = {}) {
     if (FORBIDDEN.has(key)) return;
     forgot = false;
-    const clean = tidyStored(key, value);
+    const clean = tidyStored(key, value), words = clean && typeof clean === 'object' ? JSON.stringify(clean) : null;
     if (!unsent.has(key) && !inFlight.has(key)) {
-      const same = clean === undefined
-        ? !(key in memory)
-        : key in memory && (memory[key] === clean || (typeof clean === 'object' && typeof memory[key] === 'object' && JSON.stringify(memory[key]) === JSON.stringify(clean)));
+      const same = clean === undefined ? !(key in memory)
+        : key in memory && (words === null ? memory[key] === clean : saidAs[key] === words && JSON.stringify(memory[key]) === words);
       if (same) return immediate ? sending : undefined;
     }
+    if (words !== null && words.length < 20000) saidAs[key] = words; else delete saidAs[key];
     hold(key, clean);
     if (immediate) {
       sending = sending.then(() => send(key)).catch(() => {});
@@ -292,6 +285,7 @@ export const store = {
     clearTimeout(batchTimer); batchTimer = 0; batchDelay = Infinity; batchSince = 0;
     for (const k of Object.keys(timers)) { clearTimeout(timers[k]); delete timers[k]; }
     unsent.clear();
+    for (const k of Object.keys(saidAs)) delete saidAs[k];
     for (const k of Object.keys(deeds)) { delete deeds[k]; delete found[k]; }
     for (const k of Object.keys(keySeq)) delete keySeq[k];
   },
