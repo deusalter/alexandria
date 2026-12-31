@@ -106,6 +106,9 @@ try {
 
   await runner.check('[[ completion searches names only, puts exact names first, and offers New note: <typed> so Enter never links another note silently', async () => {
     await put('Fieldwork/Links Test.md', '# Links Test\n\nStart.\n');
+    await put('Recipes/Bread.md', 'Flour, water, salt.\n');
+    await put('Recipes/Lentil soup.md', 'Red lentils and thyme.\n');
+    await put('Fieldwork/Trip to Łódź.md', 'Train along the canal.\n');
     await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
 
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
@@ -155,13 +158,37 @@ try {
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.querySelector('.sheet .md-edit')?.value.includes('[[Pier 4]]'), null, { timeout: 5000 });
 
-    // 4. Folder ("Archive") matches Salt Marsh.
+    // 4. Words apart, reversed, and with accents find the note by name.
+    await page.keyboard.type(' and [[trip lodz');
+    await page.waitForFunction(() => document.querySelector('.sheet-links button.on')?.textContent?.includes('Trip to Łódź'), null, { timeout: 5000 });
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelector('.sheet .md-edit')?.value.includes('[[Trip to Łódź]]'), null, { timeout: 5000 });
+
+    await page.keyboard.type(' and [[soup lentil');
+    await page.waitForFunction(() => document.querySelector('.sheet-links button.on')?.textContent?.includes('Lentil soup'), null, { timeout: 5000 });
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelector('.sheet .md-edit')?.value.includes('[[Lentil soup]]'), null, { timeout: 5000 });
+
+    // 5. Folder name alone ("Recipes" / "Archive") puts "New note" FIRST so Enter links nothing unrelated,
+    //    while notes inside that folder follow below it and can be chosen with ArrowDown.
+    await page.keyboard.type(' and [[Recipes');
+    await page.waitForFunction(() => {
+      const btns = [...document.querySelectorAll('.sheet-links button')];
+      return btns.length >= 3 && btns[0].classList.contains('on') && btns[0].textContent.trim() === 'New note: Recipes' && btns.some(b => b.textContent.includes('Bread')) && btns.some(b => b.textContent.includes('Lentil soup'));
+    }, null, { timeout: 5000 });
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelector('.sheet .md-edit')?.value.includes('[[Recipes]]'), null, { timeout: 5000 });
+
     await page.keyboard.type(' and [[Archive');
-    await page.waitForFunction(() => document.querySelector('.sheet-links button.on')?.textContent?.includes('Salt Marsh'), null, { timeout: 5000 });
+    await page.waitForFunction(() => {
+      const btns = [...document.querySelectorAll('.sheet-links button')];
+      return btns.length >= 2 && btns[0].classList.contains('on') && btns[0].textContent.trim() === 'New note: Archive' && btns[1].textContent.includes('Salt Marsh');
+    }, null, { timeout: 5000 });
+    await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.querySelector('.sheet .md-edit')?.value.includes('[[Salt Marsh]]'), null, { timeout: 5000 });
 
-    // 5. Typing the name of the very note you are in ("Links Test") offers no "New note".
+    // 6. Typing the name of the very note you are in ("Links Test") offers no "New note".
     await page.keyboard.type(' and [[Links Test');
     await page.waitForTimeout(250);
     assert.equal(await page.locator('.sheet-links button').count(), 0, 'self-note name must not offer New note');

@@ -902,6 +902,7 @@ export async function listNotes(
         aliases: JSON.parse(r.aliases_json || '[]'),
         allowAgents: access(r.path).allowed,
         ...(r.shared ? { shared: true } : {}),
+        ...(r.folderOnly ? { folderOnly: true } : {}),
       })),
     };
   }

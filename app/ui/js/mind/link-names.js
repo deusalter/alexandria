@@ -42,10 +42,12 @@ export async function noteNames(q, but = null) {
       label: x.title || stem(x.path),
       where: (x.folder || '').split('/').pop(),
       insert: same(x) && x.folder ? `${x.folder}/${stem(x.path)}|${stem(x.path)}` : stem(x.path),
+      folderOnly: Boolean(x.folderOnly),
     }));
-  if (!found.length) {
-    if (selfExact) return [];
-    return [{ label: `New note: ${typed}`, where: '', insert: typed, isNew: true }];
+  const hasNameMatch = found.some(x => !x.folderOnly);
+  if (!hasNameMatch) {
+    if (selfExact) return found;
+    return [{ label: `New note: ${typed}`, where: '', insert: typed, isNew: true }, ...found.slice(0, 7)];
   }
   return found;
 }
