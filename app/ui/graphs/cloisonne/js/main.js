@@ -403,7 +403,8 @@ canvas.addEventListener('wheel', (e) => {
   state.fly = null;
   const raw = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
   const gain = e.ctrlKey ? 0.009 : 0.00145;
-  const dz = Math.max(-0.35, Math.min(0.35, -raw * gain));
+  const cap = e.ctrlKey ? 0.12 : 0.35;
+  const dz = Math.max(-cap, Math.min(cap, -raw * gain));
   state.targetLogZ = Math.log(clampZ(Math.exp(state.targetLogZ + dz)));
   state.anchor = { sx: e.clientX, sy: e.clientY, w: toWorld(e.clientX, e.clientY) };
 }, { passive: false });
