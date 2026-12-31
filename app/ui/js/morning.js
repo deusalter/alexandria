@@ -2,7 +2,7 @@
    why it is as it is: docs/design/morning.md. Every word here is yours, a book's or an agent's, as it stands in the archive. */
 import { A, api, chapterOf, date, firstChapterOf } from './archive.js';
 import { sentences } from '../desk/sentences.js';
-import { closed, NOTES, struck } from '../desk/withheld.js';
+import { given as givenWords } from '../desk/withheld.js';
 import { FORMULA, read } from './formula.js';
 import { chapterNameAt } from './found-headings.js';
 import { through } from './read.js';
@@ -419,9 +419,9 @@ function question(id, shown, said = '') {
 /** Where the words stand that an agent's question is about: { words, name, part, yours }, or null when they are no longer there as they were. */
 async function standsAt({ about: ref, words }) {
   const x = A.get(ref) || {}, w = workOf(ref), type = A.typeOf(ref), id = chapterOf(ref), body = s => String(s || '').replace(/\r\n?/g, '\n');
-  if (type === 'chapter') return closed(struck(bodyOf(x), NOTES)).includes(words) ? { words, name: w.title, part: partOf(x.title, w.title), yours: true } : null;
-  if (type === 'memory') return body([].concat(x.text || []).join('\n')).includes(words) ? { words, name: date(x.date), part: '', yours: true } : null;
-  if (type === 'annotation') return body(x.note).includes(words) ? { words, name: bookName(x.workId), part: date(x.date || x.created), yours: true } : null;
+  if (type === 'chapter') return givenWords(bodyOf(x)).includes(words) ? { words, name: w.title, part: partOf(x.title, w.title), yours: true } : null;
+  if (type === 'memory') return givenWords(body([].concat(x.text || []).join('\n'))).includes(words) ? { words, name: date(x.date), part: '', yours: true } : null;
+  if (type === 'annotation') return givenWords(body(x.note)).includes(words) ? { words, name: bookName(x.workId), part: date(x.date || x.created), yours: true } : null;
   if (!id) return null;
   const text = await A.loadText(id).catch(() => null), b = text && (text.blocks || []).find(b => b.id === ref);
   return b && String(b.text || '').includes(words) ? { words, name: bookName(w.id), part: partOf(text.title, w.title, w.short), yours: false } : null;

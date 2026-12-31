@@ -1846,9 +1846,22 @@ async function gatherMorningContext(resolvedArchiveDir, rawRefs, { places = null
     const itemCap = Math.min(perItemCap, totalBudget - usedChars);
     const rawPlace = placeMap[ref];
     const placeList = Array.isArray(rawPlace) ? rawPlace.filter(Boolean) : (rawPlace ? [rawPlace] : []);
-    const questions = [...new Set(placeList.map((p) => (typeof p?.question === 'string' ? p.question.trim() : '')).filter(Boolean))];
-    const qSuffix = questions.length ? questions.map((q) => `\nQuestion on morning page: ${q}`).join('') : '';
-    const bodyCap = Math.max(200, itemCap - qSuffix.length);
+    const normLineBreaks = (s) => String(s || '').replace(/\r\n?/g, '\n').replace(/\n[ \t]*\n+/g, '\n').trim();
+    const buildQSuffix = (allowedTexts) => {
+      const haystacks = allowedTexts.map(normLineBreaks).filter(Boolean);
+      if (!haystacks.length) return '';
+      const kept = [];
+      const seen = new Set();
+      for (const p of placeList) {
+        const q = typeof p?.question === 'string' ? p.question.trim() : '';
+        const w = normLineBreaks(p?.quote || '');
+        if (!q || !w || seen.has(q)) continue;
+        if (!haystacks.some((h) => h.includes(w))) continue;
+        seen.add(q);
+        kept.push(q);
+      }
+      return kept.length ? kept.map((q) => `\nQuestion on morning page: ${q}`).join('') : '';
+    };
     const spots = placeList.filter((p) => p?.quote || Number.isInteger(p?.at));
     const sliceSpots = (rawContent, cleanFull, cap) => {
       if (spots.length === 0) return clipText(cleanFull, cap);
@@ -1882,6 +1895,8 @@ async function gatherMorningContext(resolvedArchiveDir, rawRefs, { places = null
       }
       const rawContent = loaded.note.content || '';
       const cleanFull = given(rawContent).trim();
+      const qSuffix = buildQSuffix([cleanFull]);
+      const bodyCap = Math.max(200, itemCap - qSuffix.length);
       const body = sliceSpots(rawContent, cleanFull, bodyCap);
       const clean = `${body}${qSuffix}`.trim();
       if (!clean) continue;
@@ -1950,12 +1965,15 @@ async function gatherMorningContext(resolvedArchiveDir, rawRefs, { places = null
       };
       let draftTitle = chapterId || msId;
       let body = '';
+      let qSuffix = '';
       if (chapterId) {
         if (spots.length <= 1) {
           const quote = spots[0]?.quote || '';
-          const near = await readNear(quote, bodyCap);
+          const near = await readNear(quote, itemCap);
           if (near[0]?.title) draftTitle = near[0].title;
           const joined = near.map((b) => given(String(b?.whole || '')).trim()).filter(Boolean).join('\n\n');
+          qSuffix = buildQSuffix([joined]);
+          const bodyCap = Math.max(200, itemCap - qSuffix.length);
           body = joined.length <= bodyCap
             ? joined
             : (quote
@@ -1963,25 +1981,73 @@ async function gatherMorningContext(resolvedArchiveDir, rawRefs, { places = null
               : clipFromStart(joined, bodyCap));
         } else {
           const sep = '\n…\n';
-          const eachCap = Math.max(200, Math.floor((bodyCap - sep.length * (spots.length - 1)) / spots.length));
+          const readCap = Math.max(200, Math.floor((itemCap - sep.length * (spots.length - 1)) / spots.length));
           const byRef = new Map();
+          const rawAllowed = [];
           for (const sp of spots) {
-            const near = await readNear(sp.quote || '', eachCap);
+            const near = await readNear(sp.quote || '', readCap);
             if (near[0]?.title) draftTitle = near[0].title;
+            const joinedNear = near.map((b) => given(String(b?.whole || '')).trim()).filter(Boolean).join('\n\n');
+            if (joinedNear) rawAllowed.push(joinedNear);
             for (const b of near) {
               const piece = given(String(b?.whole || '')).trim();
               if (!piece) continue;
               const key = b.ref || `${chapterId}:${byRef.size}`;
-              if (!byRef.has(key)) byRef.set(key, { ref: key, piece, quote: sp.quote || '' });
+              let entry = byRef.get(key);
+              if (!entry) {
+                entry = { ref: key, items: [] };
+                byRef.set(key, entry);
+              }
+              const from = Number.isInteger(b.from) ? b.from : 0;
+              const to = Number.isInteger(b.to) ? b.to : piece.length;
+              const long = Number.isInteger(b.long) ? b.long : piece.length;
+              const quote = sp.quote || '';
+              if (!entry.items.some((x) => x.from === from && x.to === to && x.quote === quote)) {
+                entry.items.push({ piece, from, to, long, quote });
+              }
             }
           }
+          qSuffix = buildQSuffix(rawAllowed);
+          const bodyCap = Math.max(200, itemCap - qSuffix.length);
+          const eachCap = Math.max(200, Math.floor((bodyCap - sep.length * (spots.length - 1)) / spots.length));
           const ordered = [...byRef.values()].sort((a, b) => a.ref.localeCompare(b.ref, 'en', { numeric: true }));
           const segments = [];
           let prevNum = null;
-          for (const b of ordered) {
-            const n = Number(String(b.ref).split(':')[1]);
+          for (const entry of ordered) {
+            const n = Number(String(entry.ref).split(':')[1]);
             const prefix = segments.length === 0 ? '' : (Number.isFinite(n) && prevNum != null && n > prevNum + 1 ? sep : '\n\n');
-            segments.push(prefix + (b.piece.length <= eachCap ? b.piece : (b.quote ? sliceMorningWindow(b.piece, b.piece, { quote: b.quote, max: eachCap }) : clipFromStart(b.piece, eachCap))));
+            let rendered = '';
+            if (entry.items.length === 1) {
+              const it = entry.items[0];
+              rendered = it.piece.length <= eachCap
+                ? it.piece
+                : (it.quote ? sliceMorningWindow(it.piece, it.piece, { quote: it.quote, max: eachCap }) : clipFromStart(it.piece, eachCap));
+            } else {
+              const shareCap = Math.min(bodyCap, eachCap * entry.items.length);
+              const wholeSame = entry.items.every((it) => it.from === 0 && it.to >= it.long && it.piece === entry.items[0].piece);
+              if (wholeSame && entry.items[0].piece.length <= shareCap) {
+                rendered = entry.items[0].piece;
+              } else {
+                const perCap = Math.max(200, Math.floor((shareCap - sep.length * (entry.items.length - 1)) / entry.items.length));
+                const windows = [];
+                for (const it of entry.items) {
+                  const w = it.piece.length <= perCap
+                    ? it.piece
+                    : (it.quote ? sliceMorningWindow(it.piece, it.piece, { quote: it.quote, max: perCap }) : clipFromStart(it.piece, perCap));
+                  if (!w) continue;
+                  const probe = w.replace(/^…|…$/g, '').slice(0, 48);
+                  const rel = probe ? it.piece.indexOf(probe) : 0;
+                  windows.push({ w, offset: it.from + (rel >= 0 ? rel : 0) });
+                }
+                windows.sort((a, b) => a.offset - b.offset);
+                const kept = [];
+                for (const { w } of windows) {
+                  if (!kept.some((existing) => existing === w || existing.includes(w))) kept.push(w);
+                }
+                rendered = kept.join(sep);
+              }
+            }
+            if (rendered) segments.push(prefix + rendered);
             if (Number.isFinite(n)) prevNum = n;
           }
           body = segments.join('');
@@ -2031,7 +2097,10 @@ async function gatherMorningContext(resolvedArchiveDir, rawRefs, { places = null
         continue;
       }
       const noteText = given(ann.note || '').trim();
-      const quoteStr = ann.quote ? `“${clipText(ann.quote.trim(), Math.floor(bodyCap * 0.6))}”` : '';
+      const quoteRaw = String(ann.quote || '').trim();
+      const qSuffix = buildQSuffix([noteText, quoteRaw]);
+      const bodyCap = Math.max(200, itemCap - qSuffix.length);
+      const quoteStr = quoteRaw ? `“${clipText(quoteRaw, Math.floor(bodyCap * 0.6))}”` : '';
       const noteCap = Math.max(200, bodyCap - quoteStr.length - 8);
       const shownNote = noteText ? sliceSpots(ann.note || '', noteText, noteCap) : '';
       const parts = [quoteStr, shownNote ? `Note: ${shownNote}` : ''].filter(Boolean);
@@ -2080,14 +2149,19 @@ async function gatherMorningContext(resolvedArchiveDir, rawRefs, { places = null
       if (endIdx < 0) endIdx = Math.min(blocks.length - 1, 1);
       const startIdx = Math.max(0, endIdx - 1);
       const slice = [];
+      const plainSlice = [];
       for (let i = startIdx; i <= endIdx; i++) {
         const b = blocks[i];
         const bRef = b?.id || `${chap.id}:${b?.n ?? i + 1}`;
         if (isExcluded(bRef, { workId: wid, textId: chap.id, kind: 'block' }) || lo.has(bRef)) continue;
         const txt = extractBlockText(b, { withEmphasis: true });
         if (txt) slice.push(txt);
+        const plain = extractBlockText(b, { withEmphasis: false });
+        if (plain) plainSlice.push(plain);
       }
       const joined = slice.join('\n\n');
+      const qSuffix = buildQSuffix([joined, plainSlice.join('\n\n')]);
+      const bodyCap = Math.max(200, itemCap - qSuffix.length);
       const passageText = spots.length && joined.length > bodyCap
         ? sliceSpots(joined, joined, bodyCap)
         : clipText(joined, bodyCap);
@@ -2118,6 +2192,8 @@ async function gatherMorningContext(resolvedArchiveDir, rawRefs, { places = null
       }).catch(() => null);
       if (!mem) continue;
       const cleanFull = given(mem.body).trim();
+      const qSuffix = buildQSuffix([cleanFull]);
+      const bodyCap = Math.max(200, itemCap - qSuffix.length);
       const body = sliceSpots(mem.body, cleanFull, bodyCap);
       const text = `${body}${qSuffix}`.trim();
       if (!text) continue;

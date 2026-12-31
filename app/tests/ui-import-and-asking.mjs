@@ -579,6 +579,283 @@ try {
     assert.ok(pNoteQ.includes('NOTE_MID_MARKER_512') && pNoteQ.includes('AGENT_NOTE_Q_666'), 'agent question and passage should travel for a note source');
     const pMarkQ = await askMorning([markId], { [markId]: { quote: 'Why did the surveyors distrust the first figure?', question: 'AGENT_MARK_Q_777: What was the second reading?' } });
     assert.ok(pMarkQ.includes('QUESTION_MARK_MARKER_884') && pMarkQ.includes('AGENT_MARK_Q_777'), 'agent question should travel for a mark source');
+
+    // 4d. Two places in one ~2,100-char paragraph (question at start, writing stopped at end)
+    //     both live on #morning with a book passage beside it and under tighter 3-item / 4,200-char budgets.
+    const msOnePara = (await api('/api/manuscripts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Beacon Draft', kind: 'novel' }),
+    })).json().manuscript;
+    const longParaStart = 'LONG_PARA_START_MARKER: The outer beacon blinked twice through the drizzle.';
+    const longParaEnd = 'LONG_PARA_END_MARKER: She shut the ledger and bolted the door.';
+    const longParaMiddle = 'Across the quiet quay the lantern swung slowly above the pilings while the tide crept up the lower steps. '.repeat(19).trim();
+    const longPara = `${longParaStart} ${longParaMiddle} ${longParaEnd}`;
+    assert.ok(longPara.length >= 2000 && longPara.length <= 2400, `expected ~2,100-char paragraph, got ${longPara.length}`);
+    const oneParaChapBody = [
+      'Short opening line one.',
+      'Short opening line two.',
+      longPara,
+    ].join('\n\n');
+    await api(`/api/manuscripts/${encodeURIComponent(msOnePara.id)}/chapters/1`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Beacon', text: oneParaChapBody }),
+    });
+    const oneParaRef = `${msOnePara.id}/01`;
+
+    // Also a ~4,200-char single-paragraph chapter (exceeds draftNear LONG = 3,000)
+    const hugeParaStart = 'HUGE_PARA_START_MARKER: First watch began under a copper moon.';
+    const hugeParaEnd = 'HUGE_PARA_END_MARKER: Dawn found the breakwater dry and silent.';
+    const hugePara = `${hugeParaStart} ${'The wind shifted west along the outer shingle while bells rang from the moored sloops. '.repeat(48).trim()} ${hugeParaEnd}`;
+    assert.ok(hugePara.length > 4000, `expected >4,000-char paragraph, got ${hugePara.length}`);
+    await api(`/api/manuscripts/${encodeURIComponent(msOnePara.id)}/chapters/2`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Breakwater', text: hugePara }),
+    });
+    const hugeParaRef = `${msOnePara.id}/02`;
+
+    // Direct 3-item check (forces bodyCap < 2000 -> two windows of the same 2,100-char paragraph)
+    const pOnePara3 = await askMorning([oneParaRef, noteRef, firstBlockId], {
+      [oneParaRef]: [
+        { quote: longParaStart, question: 'LONG_PARA_Q_811: Why did the beacon blink twice?' },
+        { quote: longParaEnd, at: oneParaChapBody.length },
+      ],
+      ...noteEndPlace,
+    });
+    assert.ok(pOnePara3.includes('LONG_PARA_START_MARKER'), '3-item same-paragraph Ask must keep start window');
+    assert.ok(pOnePara3.includes('LONG_PARA_END_MARKER'), '3-item same-paragraph Ask must keep end window');
+    assert.ok(pOnePara3.includes('LONG_PARA_Q_811'), '3-item same-paragraph Ask must keep question text');
+
+    // Direct >4,000-char single-paragraph check
+    const pHugePara = await askMorning([hugeParaRef], {
+      [hugeParaRef]: [
+        { quote: hugeParaStart, question: 'HUGE_PARA_Q_812: What happened on first watch?' },
+        { quote: hugeParaEnd, at: hugePara.length },
+      ],
+    });
+    assert.ok(pHugePara.includes('HUGE_PARA_START_MARKER'), '4,200-char same-paragraph Ask must keep start window');
+    assert.ok(pHugePara.includes('HUGE_PARA_END_MARKER'), '4,200-char same-paragraph Ask must keep end window');
+    assert.ok(pHugePara.includes('HUGE_PARA_Q_812'), '4,200-char same-paragraph Ask must keep question text');
+
+    const clearMorningAndHand = async () => {
+      let seq = Date.now() * 1000 + 1000000;
+      for (const key of ['morning', 'evening', 'hand.state']) {
+        await api('/api/state', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key, value: null, seq: seq++ }),
+        });
+      }
+      await page.evaluate(() => {
+        for (const k of Object.keys(localStorage)) {
+          if (k !== 'alexandria.token') localStorage.removeItem(k);
+        }
+      });
+    };
+
+    // Live #morning check with one ~2,100-char paragraph + book passage beside it
+    fs.writeFileSync(path.join(morningDir, `${todayIso}.json`), JSON.stringify({
+      day: todayIso,
+      at: new Date().toISOString(),
+      agent: 'claude',
+      do: [{
+        agent: 'claude',
+        verb: 'morning.compose',
+        target: { surface: 'morning' },
+        params: {
+          day: todayIso,
+          lead: 'question',
+          side: 'left',
+          order: ['writing', 'reading'],
+          question: {
+            about: oneParaRef,
+            words: longParaStart,
+            text: 'LONG_PARA_Q_811: Why did the beacon blink twice?',
+          },
+        },
+      }],
+    }, null, 2), 'utf8');
+    await api('/api/state', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'last.studio', value: oneParaRef, seq: Date.now() * 1000 + 500000 }),
+    });
+    await clearMorningAndHand();
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForSelector('.page.morning .mn-question[data-agent]');
+    await page.waitForTimeout(800);
+    const beforeOnePara = seenPrompts.length;
+    await page.keyboard.press('@');
+    const inp4 = page.locator('.dl-leaf textarea, .dlg textarea, .dl-dock textarea').first();
+    await inp4.waitFor({ state: 'visible' });
+    await inp4.fill('How do these two ends of the paragraph connect?');
+    await inp4.press('Enter');
+    await waitForCondition(() => seenPrompts.length > beforeOnePara, 'stand-in agent did not receive same-paragraph morning prompt', 12000);
+    const pLiveOnePara = seenPrompts.at(-1);
+    assert.ok(pLiveOnePara.includes('LONG_PARA_START_MARKER'), `live #morning same-paragraph Ask must keep start marker, got: ${pLiveOnePara.slice(pLiveOnePara.indexOf('<archive-material>'), pLiveOnePara.indexOf('</archive-material>') + 20)}`);
+    assert.ok(pLiveOnePara.includes('LONG_PARA_END_MARKER'), 'live #morning same-paragraph Ask must keep end marker');
+    assert.ok(pLiveOnePara.includes('LONG_PARA_Q_811'), 'live #morning same-paragraph Ask must keep question text');
+
+    // 4e. Earlier questions follow what the page says now (mark and memory note)
+    const markSentence = 'MARK_FACT_311: The barometer dropped six points before dusk.';
+    const markQuestion = 'MARK_Q_411: Why did the barometer drop before dusk?';
+    const ann2Res = await api('/api/annotations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        workId,
+        textId,
+        target: firstBlockId,
+        quote: 'The surveyors measured twice across the grey channel',
+        start: 27,
+        end: 79,
+        note: markSentence,
+      }),
+    });
+    assert.ok(ann2Res.ok, `failed to create second mark: ${ann2Res.status} ${ann2Res.text}`);
+    const mark2Id = ann2Res.json()?.annotation?.id || ann2Res.json()?.id;
+    assert.ok(mark2Id && mark2Id.startsWith('a-'), `expected second mark id, got ${mark2Id}`);
+
+    fs.writeFileSync(path.join(morningDir, `${todayIso}.json`), JSON.stringify({
+      day: todayIso,
+      at: new Date().toISOString(),
+      agent: 'claude',
+      do: [{
+        agent: 'claude',
+        verb: 'morning.compose',
+        target: { surface: 'morning' },
+        params: {
+          day: todayIso,
+          lead: 'question',
+          side: 'left',
+          order: ['writing', 'reading'],
+          question: {
+            about: mark2Id,
+            words: markSentence,
+            text: markQuestion,
+          },
+        },
+      }],
+    }, null, 2), 'utf8');
+
+    // Open #morning while the mark sentence is open -> question renders and travels
+    await clearMorningAndHand();
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForSelector('.page.morning .mn-question[data-agent]');
+    assert.ok((await page.locator('.page.morning .mn-question[data-agent]').textContent()).includes('MARK_Q_411'), 'open mark question should render on #morning');
+    const pMarkOpen = await askMorning([mark2Id], { [mark2Id]: { quote: markSentence, question: markQuestion } });
+    assert.ok(pMarkOpen.includes('MARK_Q_411'), 'open mark question should travel');
+
+    // Update the mark note to wrap the sentence in %% ... %% (keeping hand.state as in real use)
+    const patchMark = await api(`/api/annotations/${encodeURIComponent(mark2Id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ note: `%%${markSentence}%%` }),
+    });
+    assert.ok(patchMark.ok, `failed to update mark: ${patchMark.status} ${patchMark.text}`);
+
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForSelector('.page.morning.is-set .mn-it');
+    await page.waitForTimeout(600);
+    assert.equal(await page.locator('.page.morning .mn-question[data-agent]').count(), 0, 'mark question should not render after its sentence is wrapped');
+    const beforeMarkGone = seenPrompts.length;
+    await page.keyboard.press('@');
+    const inp5 = page.locator('.dl-leaf textarea, .dlg textarea, .dl-dock textarea').first();
+    await inp5.waitFor({ state: 'visible' });
+    await inp5.fill('What stands on the page now?');
+    await inp5.press('Enter');
+    await waitForCondition(() => seenPrompts.length > beforeMarkGone, 'stand-in agent did not receive prompt after mark edit', 12000);
+    const pMarkLiveAfter = seenPrompts.at(-1);
+    assert.ok(!pMarkLiveAfter.includes('MARK_Q_411') && !pMarkLiveAfter.includes('MARK_FACT_311'), 'live morning Ask must not send mark question after its sentence is wrapped');
+    const pMarkDirectAfter = await askMorning([mark2Id], { [mark2Id]: { quote: markSentence, question: markQuestion } });
+    assert.ok(!pMarkDirectAfter.includes('MARK_Q_411') && !pMarkDirectAfter.includes('MARK_FACT_311'), 'server must not send mark question after its sentence is wrapped');
+
+    // Memory note: same check (open -> wrapped in %% ... %% and <!-- ... -->)
+    const memSentence = 'MEM_FACT_512: The east weir was opened at noon.';
+    const memQuestion = 'MEM_Q_612: Who opened the east weir at noon?';
+    const memRes = await api('/api/memory', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        date: '2026-12-20',
+        title: 'Weir Log',
+        body: `Ordinary log line.\n\n${memSentence}`,
+      }),
+    });
+    assert.ok(memRes.ok, `failed to create memory entry: ${memRes.status} ${memRes.text}`);
+    const memId = memRes.json()?.entry?.id || memRes.json()?.id;
+    assert.ok(memId && /^(?:h-|m-)/.test(memId), `expected memory id, got ${memId}`);
+
+    fs.writeFileSync(path.join(morningDir, `${todayIso}.json`), JSON.stringify({
+      day: todayIso,
+      at: new Date().toISOString(),
+      agent: 'claude',
+      do: [{
+        agent: 'claude',
+        verb: 'morning.compose',
+        target: { surface: 'morning' },
+        params: {
+          day: todayIso,
+          lead: 'question',
+          side: 'left',
+          order: ['writing', 'reading'],
+          question: {
+            about: memId,
+            words: memSentence,
+            text: memQuestion,
+          },
+        },
+      }],
+    }, null, 2), 'utf8');
+
+    await clearMorningAndHand();
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForSelector('.page.morning .mn-question[data-agent]');
+    assert.ok((await page.locator('.page.morning .mn-question[data-agent]').textContent()).includes('MEM_Q_612'), 'open memory question should render on #morning');
+    const pMemOpen = await askMorning([memId], { [memId]: { quote: memSentence, question: memQuestion } });
+    assert.ok(pMemOpen.includes('MEM_Q_612'), 'open memory question should travel');
+
+    const memRaw = (await api(`/api/memory/${encodeURIComponent(memId)}`)).json()?.body || '';
+    const putMem = await api(`/api/memory/${encodeURIComponent(memId)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        was: memRaw,
+        body: memRaw.replace(memSentence, `%%${memSentence}%%`),
+      }),
+    });
+    assert.ok(putMem.ok, `failed to update memory entry: ${putMem.status} ${putMem.text}`);
+
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForSelector('.page.morning.is-set .mn-it');
+    await page.waitForTimeout(600);
+    assert.equal(await page.locator('.page.morning .mn-question[data-agent]').count(), 0, 'memory question should not render after its sentence is wrapped');
+    const beforeMemGone = seenPrompts.length;
+    await page.keyboard.press('@');
+    const inp6 = page.locator('.dl-leaf textarea, .dlg textarea, .dl-dock textarea').first();
+    await inp6.waitFor({ state: 'visible' });
+    await inp6.fill('Anything else on the page?');
+    await inp6.press('Enter');
+    await waitForCondition(() => seenPrompts.length > beforeMemGone, 'stand-in agent did not receive prompt after memory edit', 12000);
+    const pMemLiveAfter = seenPrompts.at(-1);
+    assert.ok(!pMemLiveAfter.includes('MEM_Q_612') && !pMemLiveAfter.includes('MEM_FACT_512'), 'live morning Ask must not send memory question after its sentence is wrapped');
+    const pMemDirectAfter = await askMorning([memId], { [memId]: { quote: memSentence, question: memQuestion } });
+    assert.ok(!pMemDirectAfter.includes('MEM_Q_612') && !pMemDirectAfter.includes('MEM_FACT_512'), 'server must not send memory question after its sentence is wrapped');
+
+    const memAfterBody = (await api(`/api/memory/${encodeURIComponent(memId)}`)).json()?.body || '';
+    const putMemHtml = await api(`/api/memory/${encodeURIComponent(memId)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        was: memAfterBody,
+        body: memAfterBody.replace(`%%${memSentence}%%`, `<!-- ${memSentence} -->`),
+      }),
+    });
+    assert.ok(putMemHtml.ok, `failed to update memory entry with HTML comment: ${putMemHtml.status} ${putMemHtml.text}`);
+    const pMemHtmlAfter = await askMorning([memId], { [memId]: { quote: memSentence, question: memQuestion } });
+    assert.ok(!pMemHtmlAfter.includes('MEM_Q_612') && !pMemHtmlAfter.includes('MEM_FACT_512'), 'server must not send memory question after its sentence is in an HTML comment');
   });
 
   // 5. Read-picker ArrowDown reaches folder expand arrows when no chapters or direct notes are open
