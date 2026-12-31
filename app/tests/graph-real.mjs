@@ -317,7 +317,7 @@ async function run() {
           return { opts, themeDefaults };
         }, labels);
 
-        assert.deepEqual(menuInfo.opts.slice().sort(), ['celestial', 'cloisonne', 'murmuration', 'pixelfield', 'planet']);
+        assert.deepEqual(menuInfo.opts.slice().sort(), ['atlas', 'celestial', 'cloisonne', 'murmuration', 'pixelfield', 'planet']);
         assert.equal(Object.keys(menuInfo.themeDefaults).length, 11);
         for (const [tid, gid] of Object.entries(menuInfo.themeDefaults)) {
           assert.ok(menuInfo.opts.includes(gid), `Theme ${tid} opens a graph that is not in the menu: ${gid}`);

@@ -656,6 +656,18 @@ export function openExplain(opts = {}) {
             'Ask again',
           );
 
+      const submitFollow = () => {
+        const q = session.followInput.value.trim();
+        if (!q) {
+          session.followInput.focus();
+          return;
+        }
+        if (running()) return;
+        session.followInput.value = '';
+        setDraft(session.id, '');
+        sendDepth('followup', q);
+      };
+
       if (!session.followInput) {
         session.followInput = h('input', {
           type: 'text',
@@ -668,18 +680,27 @@ export function openExplain(opts = {}) {
             if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
               e.preventDefault();
               e.stopPropagation();
-              const q = session.followInput.value.trim();
-              if (q && !running()) {
-                session.followInput.value = '';
-                setDraft(session.id, '');
-                sendDepth('followup', q);
-              }
+              submitFollow();
             }
           },
         });
         const pending = getDraft(session.id);
         if (pending) session.followInput.value = pending;
       }
+
+      const followForm = h(
+        'form',
+        {
+          class: 'ex-follow-form',
+          onsubmit: (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            submitFollow();
+          },
+        },
+        session.followInput,
+        h('button', { type: 'submit', class: 'ex-send' }, 'Send'),
+      );
 
       const answers = session.turns.filter(t => t.by !== 'you' && t.status === 'done' && t.text);
       const last = answers.at(-1);
@@ -705,7 +726,7 @@ export function openExplain(opts = {}) {
           }
         },
       }, last.kept ? 'Kept' : 'Keep as note');
-      rows.push(h('div', { class: 'ex-acts' }, moreBtn, keep, session.id ? h('button', { type: 'button', class: 'ex-remove', onclick: () => removeExplain() }, 'Remove') : null, session.followInput));
+      rows.push(h('div', { class: 'ex-acts' }, moreBtn, keep, session.id ? h('button', { type: 'button', class: 'ex-remove', onclick: () => removeExplain() }, 'Remove') : null, followForm));
     } else if (!busy && (session.id || session.turns.some((t) => t.status === 'failed' || t.status === 'stopped'))) {
       rows.push(h('div', { class: 'ex-acts' }, h('button', { type: 'button', class: 'ex-remove', onclick: () => removeExplain() }, 'Remove')));
     }
