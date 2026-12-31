@@ -1482,7 +1482,3 @@ html[data-theme=habitus] .gc {
   color: var(--ink);
   border-top: 1px solid color-mix(in srgb, var(--ink) 38%, transparent);
 }
-/* Special Elite display face is wider than serif display faces: keep medium flap titles whole at 1280px. */
-html[data-theme=habitus] .lib-flap-title {
-  font-size: clamp(calc(20 * var(--u)), 1.65vw, calc(30 * var(--u)));
-}
