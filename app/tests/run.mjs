@@ -255,17 +255,39 @@ const resourceGuard = createResourceGuard({
     : DEFAULT_MAX_COMMIT_RATIO,
   ...(Number.isFinite(maxWaitEnv) && maxWaitEnv > 0 ? { maxWaitMs: maxWaitEnv } : {}),
 });
-const releasePlaces = () => { browserPlaces.releaseAll(); generalPlaces.releaseAll(); resourceGuard.stopSampling(); };
+const activeAppDataDirs = new Set();
+const cleanupAppDataDirs = () => {
+  for (const dir of [...activeAppDataDirs]) {
+    activeAppDataDirs.delete(dir);
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+  }
+};
+const releasePlaces = () => { browserPlaces.releaseAll(); generalPlaces.releaseAll(); resourceGuard.stopSampling(); cleanupAppDataDirs(); };
 process.on('exit', releasePlaces);
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { releasePlaces(); process.exit(sig === 'SIGINT' ? 130 : 143); });
 if (!process.env.CI) resourceGuard.startSampling();
 
-const seeded = spawnSync(process.execPath, [path.join(APP, 'scripts', 'seed.mjs')], { encoding: 'utf8' });
+const inheritedAppData = typeof process.env.ALEXANDRIA_APP_DATA === 'string' && process.env.ALEXANDRIA_APP_DATA.trim()
+  ? process.env.ALEXANDRIA_APP_DATA.trim()
+  : '';
+const seedAppData = fs.mkdtempSync(path.join(os.tmpdir(), 'alexandria-seed-appdata-'));
+activeAppDataDirs.add(seedAppData);
+const seeded = spawnSync(process.execPath, [path.join(APP, 'scripts', 'seed.mjs')], {
+  encoding: 'utf8',
+  env: { ...process.env, ALEXANDRIA_APP_DATA: seedAppData, ALEXANDRIA_TEST_REQUIRE_TEMP_APP_DATA: '1' },
+});
+activeAppDataDirs.delete(seedAppData);
+try { fs.rmSync(seedAppData, { recursive: true, force: true }); } catch {}
 if (seeded.status !== 0) { console.log(seeded.stdout + seeded.stderr); process.exit(1); }
 
 const run = (file, round = 1) => new Promise((resolve) => {
   const t = Date.now(); let out = '';
-  const p = spawn(process.execPath, [path.join(DIR, file)], { cwd: APP });
+  const suiteAppData = inheritedAppData || fs.mkdtempSync(path.join(os.tmpdir(), 'alexandria-test-appdata-'));
+  if (!inheritedAppData) activeAppDataDirs.add(suiteAppData);
+  const p = spawn(process.execPath, [path.join(DIR, file)], {
+    cwd: APP,
+    env: { ...process.env, ALEXANDRIA_APP_DATA: suiteAppData, ALEXANDRIA_TEST_REQUIRE_TEMP_APP_DATA: '1' },
+  });
   p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { out += d; });
   const timer = setTimeout(() => {
     out += '\nTimed out after 5 minutes.\n';
@@ -273,6 +295,10 @@ const run = (file, round = 1) => new Promise((resolve) => {
     setTimeout(() => { try { p.kill('SIGKILL'); } catch {} }, 5000).unref();
   }, LONGEST);
   p.on('close', (code) => { clearTimeout(timer);
+    if (!inheritedAppData) {
+      activeAppDataDirs.delete(suiteAppData);
+      try { fs.rmSync(suiteAppData, { recursive: true, force: true }); } catch {}
+    }
     const ms = Date.now() - t;
     let ok = code === 0 && !/^FAIL[: ]/m.test(out);
     const filePath = path.join(DIR, file);
