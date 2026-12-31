@@ -667,6 +667,70 @@ try {
     await page.waitForFunction(() => Boolean(window.AX.state.page.flow.active._chunked) && window.AX.state.page.flow.active.blocks.size < 120, null, { timeout: 15000 });
   });
 
+  await runner.check('a returning "back" sign (getter-only anchor) survives jumps, resizes, and turns across chunk cuts without page errors', async () => {
+    const rCtx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+    await authenticateContext(rCtx, srv);
+    const rPage = await rCtx.newPage();
+    rPage.on('pageerror', (e) => pageErrors.push(e.message));
+    await rPage.route('**/api/scholar/returns**', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          items: [{
+            annotationId: 'ann-return-1',
+            work: { id: bookId, title: 'A Winter Chronicle of the Northern Soundings' },
+            chapter: { n: 1, title: 'Section 1' },
+            place: { route: `#reader/${textId}?at=${textId}:b4` },
+            quote: 'Harbour lanterns cast steady arcs',
+            note: 'Returning cross-reference note.',
+            at: { blockId: `${textId}:b6`, words: [[0, 24]] },
+          }],
+        }),
+      });
+    });
+
+    await rPage.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#reader/${textId}?from=start`, { waitUntil: 'load' });
+    await rPage.waitForFunction(() => Boolean(window.AX?.state?.page?.flow?.active?._chunksComplete), null, { timeout: 30000 });
+    // Wait for makeReturns (SETTLED = 900 ms) to attach the getter-only "back" sign in the margin.
+    await rPage.waitForFunction(() => window.AX.state.page.flow.active.items.right.some((it) => it.kind === 'back'), null, { timeout: 10000 });
+    const hasGetter = await rPage.evaluate(() => {
+      const it = window.AX.state.page.flow.active.items.right.find((x) => x.kind === 'back');
+      const d = it && Object.getOwnPropertyDescriptor(it, 'anchor');
+      return Boolean(d && typeof d.get === 'function' && !d.set);
+    });
+    must(hasGetter, 'expected real returns.js item with getter-only anchor');
+
+    // Jump inside the long chapter (across chunks), resize, and turn across a chunk cut.
+    await rPage.evaluate(async () => {
+      await window.AX.state.page.flow.go('t-single-long-1', { block: 't-single-long-1:b1500', at: 0 });
+    });
+    await rPage.waitForFunction(() => window.AX.state.page.flow.active._chunkIdx >= 10, null, { timeout: 10000 });
+    await rPage.evaluate(async () => {
+      await window.AX.state.page.flow.go('t-single-long-1', { block: 't-single-long-1:b3', at: 0 });
+    });
+    const lastSheet0 = await rPage.evaluate(() => window.AX.state.page.flow.active._chunkSheetEnd - 1);
+    await rPage.evaluate(async (s) => {
+      await window.AX.state.page.flow.go('t-single-long-1', { localPage: s * 2 + 1 });
+    }, lastSheet0);
+    await rPage.keyboard.press('ArrowRight');
+    await rPage.waitForFunction(() => window.AX.state.page.flow.active._chunkIdx >= 1, null, { timeout: 10000 });
+
+    await rPage.setViewportSize({ width: 1366, height: 800 });
+    await rPage.waitForFunction(() => window.AX.state.page.flow.geo.W <= 1366 && Boolean(window.AX.state.page.flow.active?._chunksComplete), null, { timeout: 25000 });
+    await rPage.setViewportSize({ width: 1920, height: 1080 });
+    await rPage.waitForFunction(() => window.AX.state.page.flow.geo.W >= 1800 && Boolean(window.AX.state.page.flow.active?._chunksComplete), null, { timeout: 15000 });
+
+    // Also jump back to b6 and trigger replaceBlock while the getter-only "back" sign is present.
+    await rPage.evaluate(async () => {
+      await window.AX.state.page.flow.go('t-single-long-1', { block: 't-single-long-1:b6', at: 0 });
+      const P = window.AX.state.page.flow.active;
+      window.AX.state.page.flow.replaceBlock(P, 't-single-long-1:b6');
+    });
+    await rCtx.close();
+    must(pageErrors.length === 0, `page errors with returning sign: ${pageErrors.join('; ')}`);
+  });
+
   await ctx.close();
   must(pageErrors.length === 0, `page errors: ${pageErrors.join('; ')}`);
 } finally {

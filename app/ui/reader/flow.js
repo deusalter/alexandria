@@ -1390,8 +1390,9 @@ export function makeFlow(scroller, o) {
   // The same thing says something else now: it stays where it stood.
   function swap(P, it, el) { const under = it.el.classList.contains('under'); P.recount ||= under; el.classList.toggle('under', under); it.el.replaceWith(el); it.el = el; if (type.turned && P === active) leafBed.invalidate(); foldable(P, it); }
 
-  // What stood beside a block that was set again stands beside the new one.
-  function tie(P) { for (const s of ['left', 'right']) for (const it of P.items[s]) if (!(it.anchor?.startContainer || it.anchor)?.isConnected) it.anchor = it.kind === 'book' ? P.col.querySelector(`.fnref[data-note="${CSS.escape(it.id)}"]`) : it.find?.() || P.blocks.get(it.block)?.el || null; }
+  // What stood beside a block that was set again stands beside the new one. Items that find their own anchor via a getter are left alone.
+  const canSetAnchor = (it) => { const d = Object.getOwnPropertyDescriptor(it, 'anchor'); return !d || ('writable' in d ? d.writable : Boolean(d.set)); };
+  function tie(P) { for (const s of ['left', 'right']) for (const it of P.items[s]) if (canSetAnchor(it) && !(it.anchor?.startContainer || it.anchor)?.isConnected) it.anchor = it.kind === 'book' ? P.col.querySelector(`.fnref[data-note="${CSS.escape(it.id)}"]`) : it.find?.() || P.blocks.get(it.block)?.el || null; }
 
   function replaceBlock(P, id, marks = marksByBlock(P.chapter.marks)) {                   // after a mark is made or removed: only this block is set again
     const x = P.blocks.get(id); if (!x || x.skipped) return;
@@ -1400,7 +1401,7 @@ export function makeFlow(scroller, o) {
     const is = ['first', 'drop', 'speech', 'stage', 'own-letter', 'on-colour'].filter((c) => x.el.classList.contains(c)); if (is.length) opening(el, ...is);
     const had = x.el === document.activeElement, wasQuiet = had && x.el.hasAttribute('data-quiet-focus'); x.el.replaceWith(el); const was = (P.kept || []).filter((k) => k.el === x.el); x.el = el; if (was.length) { P.kept = P.kept.filter((k) => !was.includes(k)); for (const off of new Set(was.map((k) => k.off))) whole(P, el, off); } if (had) P.land(id, { quiet: wasQuiet });
     if (P.setting && el.matches('p.blk, .blk-quote')) set(P, [el]);
-    for (const s of ['left', 'right']) for (const it of P.items[s]) if (it.block === id) it.anchor = it.find?.() || el; else if (it.kind === 'book' && !it.anchor?.isConnected) it.anchor = P.col.querySelector(`.fnref[data-note="${CSS.escape(it.id)}"]`);
+    for (const s of ['left', 'right']) for (const it of P.items[s]) if (!canSetAnchor(it)) continue; else if (it.block === id) it.anchor = it.find?.() || el; else if (it.kind === 'book' && !it.anchor?.isConnected) it.anchor = P.col.querySelector(`.fnref[data-note="${CSS.escape(it.id)}"]`);
     if (type.turned && P === active) leafBed.invalidate();
   }
 
