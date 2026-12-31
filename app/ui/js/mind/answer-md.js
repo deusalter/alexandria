@@ -142,6 +142,20 @@ function isTableSep(line) {
   return true;
 }
 
+function syncTableEdges(wrap) {
+  if (!wrap?.isConnected) return;
+  const max = wrap.scrollWidth - wrap.clientWidth;
+  const can = max > 2;
+  wrap.toggleAttribute('data-scroll-left', can && wrap.scrollLeft > 2);
+  wrap.toggleAttribute('data-scroll-right', can && max - wrap.scrollLeft > 2);
+}
+
+function makeTableWrap(table) {
+  const wrap = h('div', { class: 'ans-table-wrap', tabindex: '0' }, table);
+  wrap.addEventListener('scroll', () => syncTableEdges(wrap), { passive: true });
+  return wrap;
+}
+
 function isTableStart(lines, i) {
   if (i + 1 >= lines.length) return false;
   const head = lines[i];
@@ -446,7 +460,7 @@ function renderBlocks(lines, depth = 0) {
       }
       const table = h('table', { class: 'ans-table' }, h('thead', null, headTr));
       if (rowCount > 0) table.append(tbody);
-      out.push(h('div', { class: 'ans-table-wrap', tabindex: '0' }, table));
+      out.push(makeTableWrap(table));
       continue;
     }
 
@@ -517,8 +531,8 @@ export function preserveAnswerScroll(container, fn) {
   const ae = document.activeElement;
   const focusedTable = ae ? tables.indexOf(ae) : -1;
   const res = fn();
+  const nextTables = container.querySelectorAll('.ans-table-wrap');
   if (tableScrolls.some((x) => x > 0) || focusedTable >= 0) {
-    const nextTables = container.querySelectorAll('.ans-table-wrap');
     for (let i = 0; i < tableScrolls.length && i < nextTables.length; i++) {
       if (tableScrolls[i] > 0) nextTables[i].scrollLeft = tableScrolls[i];
     }
@@ -526,6 +540,7 @@ export function preserveAnswerScroll(container, fn) {
       nextTables[focusedTable].focus({ preventScroll: true });
     }
   }
+  for (let i = 0; i < nextTables.length; i++) syncTableEdges(nextTables[i]);
   if (preScrolls.some((x) => x > 0)) {
     const nextPres = container.querySelectorAll('.ans-pre');
     for (let i = 0; i < preScrolls.length && i < nextPres.length; i++) {
@@ -533,6 +548,11 @@ export function preserveAnswerScroll(container, fn) {
     }
   }
   return res;
+}
+
+export function syncAnswerTables(root) {
+  if (!root) return;
+  for (const wrap of root.querySelectorAll('.ans-table-wrap')) syncTableEdges(wrap);
 }
 
 /** Renders Markdown safely into container without argument-spread limits and preserves horizontal scroll. */

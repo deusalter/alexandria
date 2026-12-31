@@ -393,6 +393,12 @@ export function openLeaf(o = {}) {
       for (const [box, left] of saved) {
         if (box.isConnected && box.scrollLeft !== left) box.scrollLeft = left;
       }
+      for (const wrap of el.querySelectorAll('.ans-table-wrap')) {
+        const max = wrap.scrollWidth - wrap.clientWidth;
+        const can = max > 2;
+        wrap.toggleAttribute('data-scroll-left', can && wrap.scrollLeft > 2);
+        wrap.toggleAttribute('data-scroll-right', can && max - wrap.scrollLeft > 2);
+      }
     }
   }
 

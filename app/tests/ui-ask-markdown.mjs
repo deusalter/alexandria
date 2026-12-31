@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { startServer } from '../server/index.mjs';
-import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser } from './ui-harness.mjs';
+import { authenticateContext, createRunner, createSampleEpub, dressAll, importEpubApi, launchBrowser } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -283,11 +283,25 @@ try {
         tableW: Math.round(table.getBoundingClientRect().width),
         brokenWords,
         leafOverflow: leaf.scrollWidth > leaf.clientWidth + 2,
+        rightEdgeInitially: wrap.hasAttribute('data-scroll-right'),
+        leftEdgeInitially: wrap.hasAttribute('data-scroll-left'),
+        maskInitially: getComputedStyle(wrap).maskImage || getComputedStyle(wrap).webkitMaskImage || '',
       };
     });
     assert.ok(tbl.wrapScrollW > tbl.wrapClientW + 20, `Narrow-margin table must scroll sideways instead of squishing: ${JSON.stringify(tbl)}`);
     assert.deepEqual(tbl.brokenWords, [], `Words inside table must stay whole without mid-word breaks: ${JSON.stringify(tbl)}`);
     assert.equal(tbl.leafOverflow, false, `Narrow Ask leaf must not overflow horizontally: ${JSON.stringify(tbl)}`);
+    assert.equal(tbl.rightEdgeInitially, true, `Wide table shows right soft edge cue when more lies to the right: ${JSON.stringify(tbl)}`);
+    assert.equal(tbl.leftEdgeInitially, false, `Wide table does not show left edge cue at scrollLeft=0: ${JSON.stringify(tbl)}`);
+    assert.ok(tbl.maskInitially.includes('linear-gradient'), `Wide table uses mask-image soft edge cue: ${JSON.stringify(tbl)}`);
+    const atEnd = await page.evaluate(() => {
+      const wrap = document.querySelector('.dl-leaf .ans-table-wrap');
+      wrap.scrollLeft = wrap.scrollWidth;
+      wrap.dispatchEvent(new Event('scroll'));
+      return { left: wrap.hasAttribute('data-scroll-left'), right: wrap.hasAttribute('data-scroll-right') };
+    });
+    assert.equal(atEnd.left, true, `Scrolled table shows left soft edge cue: ${JSON.stringify(atEnd)}`);
+    assert.equal(atEnd.right, false, `Fully scrolled table clears right edge cue: ${JSON.stringify(atEnd)}`);
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dl-leaf', { state: 'detached' });
 
@@ -458,6 +472,166 @@ try {
     assert.equal(afterScroll?.scrollLeft, scrolledTo, `Table scrollLeft must stay put as streaming continues (was ${scrolledTo}, now ${JSON.stringify(afterScroll)})`);
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dl-leaf', { state: 'detached' });
+  });
+
+  await runner.check('All 11 themes (day and night) keep >= 4.5:1 contrast for every Markdown element in Ask, Explain, and Quick Ask', async () => {
+    await page.unroute('**/api/summon');
+    await page.route('**/api/summon', (r) => {
+      const b = r.request().postDataJSON();
+      seq += 1;
+      const isExplain = Boolean(b.explain);
+      const threadId = b.threadId || (isExplain ? `ex-con-${seq}` : `ask-con-${seq}`);
+      const turn = { id: `t-${seq}`, by: 'claude', text: RICH_ANSWER, status: 'done', model: 'claude-sonnet-4-6' };
+      const thread = {
+        id: threadId,
+        kind: isExplain ? 'explain' : 'ask',
+        agent: 'claude',
+        turns: [{ id: `q-${seq}`, by: 'you', text: b.prompt || 'Explain', status: 'done' }, turn],
+      };
+      const sse = [
+        `event: started\ndata: ${JSON.stringify({ threadId, turnId: turn.id, agent: 'claude' })}\n\n`,
+        `event: delta\ndata: ${JSON.stringify({ text: RICH_ANSWER })}\n\n`,
+        `event: done\ndata: ${JSON.stringify({ thread, turn })}\n\n`,
+      ].join('');
+      return r.fulfill({ status: 200, contentType: 'text/event-stream', body: sse });
+    });
+
+    await page.goto('about:blank');
+    await page.goto(`${base}/ui/index.html?fresh&theme=mordant&light=day#reader/${textId}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.book [data-block]');
+    if (await page.locator('.reading-host.turning').count()) {
+      await page.click('.read-foot button:text-is("Scroll")');
+      await page.waitForSelector('.reading-host:not(.turning) .book [data-block]');
+    }
+    await dressAll(page);
+
+    const THEMES = ['engine', 'fairsheet', 'glossa', 'habitus', 'legenda', 'lucubration', 'mordant', 'proof', 'selvedge', 'tacet', 'zwischenraum'];
+    const checkSurfaceContrast = async (surfaceName, selector) => {
+      const failures = await page.evaluate(({ themes, sel, surf }) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 1;
+        canvas.height = 1;
+        const c2d = canvas.getContext('2d', { willReadFrequently: true });
+        const toRgba = (cssColor) => {
+          if (!cssColor || cssColor === 'transparent' || cssColor === 'rgba(0, 0, 0, 0)') return [0, 0, 0, 0];
+          c2d.clearRect(0, 0, 1, 1);
+          c2d.fillStyle = cssColor;
+          c2d.fillRect(0, 0, 1, 1);
+          const d = c2d.getImageData(0, 0, 1, 1).data;
+          return [d[0], d[1], d[2], d[3] / 255];
+        };
+        const over = (fg, bg) => {
+          const a = fg[3] + bg[3] * (1 - fg[3]);
+          if (a <= 0) return [0, 0, 0, 0];
+          return [
+            (fg[0] * fg[3] + bg[0] * bg[3] * (1 - fg[3])) / a,
+            (fg[1] * fg[3] + bg[1] * bg[3] * (1 - fg[3])) / a,
+            (fg[2] * fg[3] + bg[2] * bg[3] * (1 - fg[3])) / a,
+            a,
+          ];
+        };
+        const lum = ([r, g, b]) => {
+          const f = (v) => {
+            const s = v / 255;
+            return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+          };
+          return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+        };
+        const ratio = (fg, bg) => {
+          const l1 = lum(fg), l2 = lum(bg);
+          return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+        };
+        const effectiveBg = (node) => {
+          const chain = [];
+          for (let cur = node; cur && cur.nodeType === 1; cur = cur.parentElement) {
+            chain.push(toRgba(getComputedStyle(cur).backgroundColor));
+            const bef = getComputedStyle(cur, '::before');
+            if (bef && bef.content && bef.content !== 'none' && bef.position === 'absolute' && parseFloat(bef.zIndex) < 0) {
+              const bBg = toRgba(bef.backgroundColor);
+              if (bBg[3] > 0) chain.push(bBg);
+            }
+          }
+          let acc = [255, 255, 255, 1];
+          for (let i = chain.length - 1; i >= 0; i--) {
+            if (chain[i][3] > 0) acc = over(chain[i], acc);
+          }
+          return acc;
+        };
+
+        const pieces = [
+          ['heading', '.ans-h'],
+          ['paragraph', '> p:not(.ans-h)'],
+          ['bold', 'strong'],
+          ['italic', 'em'],
+          ['inline-code', 'code.ans-inline-code'],
+          ['ul-item', 'ul.ans-list > li'],
+          ['ol-item', 'ol.ans-list > li'],
+          ['quote', 'blockquote.ans-quote > p'],
+          ['table-th', '.ans-table th'],
+          ['table-td', '.ans-table td'],
+          ['pre-code', 'pre.ans-pre code'],
+        ];
+
+        const prevTheme = document.documentElement.dataset.theme;
+        const prevLight = document.documentElement.dataset.light;
+        const bad = [];
+        for (const theme of themes) {
+          for (const light of ['day', 'night']) {
+            document.documentElement.dataset.theme = theme;
+            document.documentElement.dataset.light = light;
+            const rootEl = document.querySelector(sel);
+            if (!rootEl) { bad.push(`${surf} ${theme}/${light}: missing ${sel}`); continue; }
+            for (const [name, q] of pieces) {
+              const target = q.startsWith('>') ? rootEl.querySelector(':scope ' + q) : rootEl.querySelector(q);
+              if (!target) { bad.push(`${surf} ${theme}/${light}: missing ${name}`); continue; }
+              const bg = effectiveBg(target);
+              const rawFg = toRgba(getComputedStyle(target).color);
+              const fg = over(rawFg, bg);
+              const cr = ratio(fg, bg);
+              if (cr < 4.5) {
+                bad.push(`${surf} ${theme}/${light} ${name}: contrast ${cr.toFixed(2)} < 4.5 (fg=${getComputedStyle(target).color} bg=rgb(${Math.round(bg[0])},${Math.round(bg[1])},${Math.round(bg[2])}))`);
+              }
+            }
+          }
+        }
+        document.documentElement.dataset.theme = prevTheme;
+        document.documentElement.dataset.light = prevLight;
+        return bad;
+      }, { themes: THEMES, sel: selector, surf: surfaceName });
+      assert.deepEqual(failures, [], `Contrast failures in ${surfaceName}:\n${failures.join('\n')}`);
+    };
+
+    // 1. Ask in scrolled margin (where Mordant day sets cream on dark blue)
+    await selectSentence(1);
+    await page.waitForSelector('.selbar:not([hidden])');
+    await page.locator('.selbar:not([hidden]) button:text-is("Ask")').click();
+    await page.waitForSelector('.margin.left .dlg .dl-line:focus');
+    await page.fill('.margin.left .dlg .dl-line', 'Check contrast');
+    await page.press('.margin.left .dlg .dl-line', 'Enter');
+    await page.waitForSelector('.margin.left .dlg .ans-body .ans-table');
+    await checkSurfaceContrast('Ask', '.margin.left .dlg .ans-body');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.margin.left .dlg', { state: 'detached' });
+
+    // 2. Explain in scrolled margin
+    await selectSentence(4);
+    await page.waitForSelector('.selbar:not([hidden])');
+    await page.locator('.selbar:not([hidden]) button:text-is("Explain")').click();
+    await page.waitForSelector(':is(.ex-card, .ex-leaf) .ex-turn .ans-table');
+    await checkSurfaceContrast('Explain', ':is(.ex-card, .ex-leaf) .ex-turn');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector(':is(.ex-card, .ex-leaf)', { state: 'detached' });
+
+    // 3. Quick Ask leaf
+    await selectSentence(3);
+    await page.keyboard.press('Shift+A');
+    await page.waitForSelector('.qk-leaf .qk-line:focus');
+    await page.fill('.qk-leaf .qk-line', 'Check contrast');
+    await page.press('.qk-leaf .qk-line', 'Enter');
+    await page.waitForSelector('.qk-leaf .qk-ans .ans-table');
+    await checkSurfaceContrast('Quick Ask', '.qk-leaf .qk-ans');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.qk-leaf', { state: 'detached' });
   });
 
   assert.deepEqual(errors, [], `Page errors: ${errors.join('; ')}`);
