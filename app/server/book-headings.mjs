@@ -7,9 +7,35 @@ import { wordCount } from './fs-atomic.mjs';
 export const isPageRangeTitle = (name) =>
   /^(?:pages\s+(?:\d+|[ivxlcdm]+)\s*[-\u2010-\u2014]\s*(?:\d+|[ivxlcdm]+)|page\s+(?:\d+|[ivxlcdm]+))$/i.test(String(name || '').trim());
 
-/** Tone down shouting ALL-CAPS found headings ("MARA" -> "Mara", "APPENDIX" -> "Appendix") while preserving Roman numerals and mixed-case titles. */
+// Small surname/name prefixes written in mixed case before ALL-CAPS stems (e.g. "MacHERON", "McBRIDE", "DeVRIES", "LaRUE", "O'HARA").
+const SMALL_PREFIX_CAPS_RE = /(?:^|(?<=\s))(?:Mac|Mc|O['’]|(?:De|La|Le|Da|Di|Du|Van|Von)\s?)(?=\p{Lu}{2,})/gu;
+
+export function isAllCapsWithSmallPrefix(raw) {
+  const s = String(raw || '').trim();
+  if (!s || !/\p{Ll}/u.test(s)) return false;
+  const stripped = s.replace(SMALL_PREFIX_CAPS_RE, '');
+  return stripped !== s && !/\p{Ll}/u.test(stripped) && (stripped.match(/\p{Lu}/gu) || []).length >= 2;
+}
+
+/** Tone down shouting ALL-CAPS found headings ("MARA" -> "Mara", "MacHERON" -> "MacHeron", "APPENDIX" -> "Appendix") while preserving Roman numerals and mixed-case titles. */
 export function displayHeadingTitle(raw) {
   let s = String(raw || '').trim();
+  if (!s) return s;
+  if (isAllCapsWithSmallPrefix(s)) {
+    return s.replace(
+      /(^|[\s])(Mac|Mc|O['’]|(?:De|La|Le|Da|Di|Du|Van|Von)\s?)(\p{Lu}{2,})|(\p{Lu}{2,})/gu,
+      (m, lead, pref, stem, plain) => {
+        if (pref && stem) {
+          return (lead || '') + pref + stem.charAt(0) + stem.slice(1).toLowerCase();
+        }
+        if (plain) {
+          if (plain.length <= 5 && parseRoman(plain) != null) return plain;
+          return plain.charAt(0) + plain.slice(1).toLowerCase();
+        }
+        return m;
+      }
+    );
+  }
   const letters = s.replace(/[^A-Za-z]/g, '');
   if (letters.length >= 3 && s === s.toUpperCase() && s !== s.toLowerCase()) {
     const MINOR = new Set(['a', 'an', 'and', 'as', 'at', 'by', 'for', 'from', 'in', 'of', 'on', 'or', 'the', 'to', 'with']);
@@ -53,16 +79,18 @@ export function needsHeadingDetection(work, chapters) {
   return chapters.length <= 3;
 }
 
-/** Collapse OCR letterspaced capitals ("C L A R A" -> "CLARA", "M A R Y  A N N" -> "MARY ANN"). */
+/** Collapse OCR letterspaced capitals ("C L A R A" -> "CLARA", "M A R Y  A N N" -> "MARY ANN", "O  R  I  N" -> "ORIN", "Mac H E R O N" -> "MacHERON"). */
 export function collapseLetterspacing(raw) {
   const s = String(raw || '').replace(/[\u00a0\u2009\u200a\u202f]/g, ' ').trim();
   if (!s) return '';
   const groups = s.split(/ {2,}/);
   let singleTokens = 0;
   let allSingleUpper = true;
+  let maxGroupParts = 0;
   for (const g of groups) {
     const parts = g.split(' ');
     if (!parts.length) { allSingleUpper = false; break; }
+    if (parts.length > maxGroupParts) maxGroupParts = parts.length;
     for (const p of parts) {
       if (!/^\p{Lu}$/u.test(p)) { allSingleUpper = false; break; }
       singleTokens++;
@@ -70,9 +98,17 @@ export function collapseLetterspacing(raw) {
     if (!allSingleUpper) break;
   }
   if (allSingleUpper && singleTokens >= 3) {
+    // When every letter was separated by 2+ spaces ("O  R  I  N"), join into one word instead of 4 single letters.
+    if (maxGroupParts === 1) return groups.join('');
     return groups.map((g) => g.replace(/ /g, '')).join(' ');
   }
-  return s.replace(/\s+/g, ' ');
+  // Small prefix followed by letterspaced uppercase stem ("Mac H E R O N" -> "MacHERON", "O' H A R A" -> "O'HARA").
+  const norm = s.replace(/\s+/g, ' ');
+  const prefM = /^(Mac|Mc|De|La|Le|Da|Di|Du|Van|Von|O['’])\s+((?:\p{Lu}(?: |$)){2,})$/u.exec(norm);
+  if (prefM) {
+    return prefM[1] + prefM[2].replace(/ /g, '');
+  }
+  return norm;
 }
 
 const normKey = (s) => collapseLetterspacing(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -185,7 +221,7 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
     let chTotalChars = 0;
     for (const b of blocks) chTotalChars += Math.max(1, blockPlainText(b).length);
     let chCharsBefore = 0;
-    let prevPage = null;
+    let prevPageKey = null;
     for (let bi = 0; bi < blocks.length; bi++) {
       const b = blocks[bi];
       const text = blockPlainText(b);
@@ -195,8 +231,9 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
       const kind = String(b?.kind || b?.type || 'p').toLowerCase();
       const pageNum = typeof b?.page === 'number' && Number.isFinite(b.page) ? b.page : null;
       const pageLabel = b?.pageLabel ? String(b.pageLabel) : (pageNum != null ? String(pageNum) : '');
-      const atPageTop = pageNum != null && pageNum !== prevPage;
-      if (pageNum != null) prevPage = pageNum;
+      const pageKey = pageNum != null ? String(pageNum) : pageLabel;
+      const atPageTop = Boolean(pageKey && pageKey !== prevPageKey);
+      if (pageKey) prevPageKey = pageKey;
 
       flat.push({
         gi: flat.length,
@@ -263,18 +300,26 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
     // Must not be introduced as shouted speech or sit in a tight dialogue exchange.
     const prevText = prev?.trimmed || '';
     const nextText = next?.trimmed || '';
-    const speechContext = Boolean(
+    const speechDirected = Boolean(
       /[:,—–-]\s*$/.test(prevText) ||
       SPEECH_INTRO_RE.test(prevText) ||
-      SPEECH_FOLLOW_RE.test(nextText) ||
-      (OPENING_QUOTE_OR_DASH_RE.test(prevText) && OPENING_QUOTE_OR_DASH_RE.test(nextText) && prevText.length < 180 && nextText.length < 180)
+      SPEECH_FOLLOW_RE.test(nextText)
     );
+    const dialogueBetween = Boolean(
+      OPENING_QUOTE_OR_DASH_RE.test(prevText) &&
+      OPENING_QUOTE_OR_DASH_RE.test(nextText) &&
+      prevText.length < 180 &&
+      nextText.length < 180
+    );
+    const speechContext = speechDirected || dialogueBetween;
 
     const collapsed = collapseLetterspacing(raw);
     if (IMPRINT_LINE_RE.test(collapsed)) continue;
+    const isSpacedCaps = collapsed !== raw.replace(/\s+/g, ' ');
     const words = collapsed.split(/\s+/).filter(Boolean);
     const letters = (collapsed.match(/\p{L}/gu) || []).length;
     const hasLower = /\p{Ll}/u.test(collapsed);
+    const isPrefixedCaps = hasLower && isAllCapsWithSmallPrefix(collapsed);
     const key = normKey(collapsed);
 
     // Check explicit heading labels ("CHAPTER I", "Chapter 2", "PART ONE", "PROLOGUE", ...).
@@ -304,7 +349,7 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
       kind = 'numeral';
       subkind = 'word';
       numVal = parseWordNumber(collapsed);
-    } else if (!hasLower && letters >= 2 && words.length >= 1 && words.length <= 5 && collapsed.length <= 48) {
+    } else if ((!hasLower || isPrefixedCaps) && letters >= 2 && words.length >= 1 && words.length <= 5 && collapsed.length <= 48) {
       kind = 'caps';
     } else if ((row.kind === 'h' || row.kind === 'heading') && letters >= 2 && words.length <= 12 && collapsed.length <= 72) {
       kind = 'heading-block';
@@ -324,10 +369,14 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
       numVal,
       title,
       key,
+      isPrefixedCaps,
+      isSpacedCaps,
       interruptsSentence,
+      speechDirected,
+      dialogueBetween,
       speechContext,
       isShoutedWord: kind === 'caps' && SHOUTED_WORDS.has(collapsed.toUpperCase()),
-      capsCompatible: !hasLower && (kind === 'caps' || (kind === 'explicit' && CAPS_EXPLICIT_COMPAT_RE.test(collapsed.toUpperCase()))),
+      capsCompatible: (!hasLower || isPrefixedCaps) && (kind === 'caps' || (kind === 'explicit' && CAPS_EXPLICIT_COMPAT_RE.test(collapsed.toUpperCase()))),
       dateCompatibleExplicit: kind === 'explicit' && DATE_COMPAT_EXPLICIT_RE.test(collapsed),
     });
   }
@@ -438,6 +487,34 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
       const dateOnly = items.filter((c) => c.candKind === 'date');
       if (dateOnly.length < 3) return null;
     }
+
+    // Rescue headings standing alone at the top of a page between two lines of dialogue
+    // when the same name already stands as a heading elsewhere in the book (or a small-prefix
+    // ALL-CAPS name like "MacHERON" at the top of a page in a heading-block book).
+    if (familyName === 'caps' || familyName === 'heading-block') {
+      const knownKeys = new Set(items.map((c) => c.key).filter(Boolean));
+      const itemGis = new Set(items.map((c) => c.gi));
+      const rescuePool = familyName === 'heading-block' ? rawCandidates : list;
+      const rescued = [];
+      for (const c of rescuePool) {
+        if (itemGis.has(c.gi)) continue;
+        if (!c.atPageTop) continue;
+        if (c.interruptsSentence || c.speechDirected || runningKeys.has(c.key) || c.isShoutedWord) continue;
+        const knownHere = knownKeys.has(c.key);
+        const allowInFamily = familyName === 'caps'
+          ? (knownHere && c.dialogueBetween)
+          : ((c.candKind === 'heading-block' && knownHere && c.dialogueBetween)
+            || (c.candKind === 'caps' && (knownHere || c.isPrefixedCaps || (c.isSpacedCaps && !c.dialogueBetween))));
+        if (allowInFamily) {
+          rescued.push(c);
+          itemGis.add(c.gi);
+        }
+      }
+      if (rescued.length) {
+        items = [...items, ...rescued].sort((a, b) => a.gi - b.gi);
+      }
+    }
+
     // One identical string repeating across the whole book is a running title or ornament, never chapter headings.
     const distinctKeys = new Set(items.map((c) => c.key).filter(Boolean));
     if (distinctKeys.size < 2) return null;
@@ -555,8 +632,33 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
   });
 
   const best = valid[0];
+  // Keep one consistent case across all shown headings of a book: if headings in the book
+  // use mixed/Title Case (e.g. "Orin", "Mara"), a spaced "O R I N" or prefixed "MacHERON"
+  // takes the same case as the others ("Orin", "MacHeron").
+  const isAllCapsLike = (t) => {
+    const s = String(t || '').trim();
+    if (!s) return false;
+    if (isAllCapsWithSmallPrefix(s)) return true;
+    const letters = s.replace(/[^A-Za-z]/g, '');
+    return letters.length >= 2 && s === s.toUpperCase() && s !== s.toLowerCase();
+  };
+  const mixedByKey = new Map();
+  let mixedCount = 0;
+  for (const c of best.items) {
+    if (!isAllCapsLike(c.title)) {
+      mixedCount++;
+      if (c.key && !mixedByKey.has(c.key)) mixedByKey.set(c.key, c.title);
+    }
+  }
+  const mostlyMixed = mixedCount > 0 && mixedCount * 2 >= best.items.length;
+  const canonicalTitle = (c) => {
+    if (mixedByKey.has(c.key)) return mixedByKey.get(c.key);
+    if (mostlyMixed && isAllCapsLike(c.title)) return displayHeadingTitle(c.title);
+    return c.title;
+  };
+
   const out = best.items.map((c, i) => ({
-    title: c.title,
+    title: canonicalTitle(c),
     textId: c.textId,
     blockId: c.blockId,
     blockIndex: c.bi,

@@ -21,13 +21,35 @@ export function loadBookPageModel(onReady) {
 
 export const headingsOf = (work) => (Array.isArray(work?.foundHeadings) && work.foundHeadings.length ? work.foundHeadings : []);
 
-/** Tone down shouting ALL-CAPS found headings ("MARA" -> "Mara", "APPENDIX" -> "Appendix") while preserving Roman numerals and mixed-case titles. */
+const SMALL_PREFIX_CAPS_RE = /(?:^|(?<=\s))(?:Mac|Mc|O['’]|(?:De|La|Le|Da|Di|Du|Van|Von)\s?)(?=\p{Lu}{2,})/gu;
+
+function isAllCapsWithSmallPrefix(s) {
+  if (!s || !/\p{Ll}/u.test(s)) return false;
+  const stripped = s.replace(SMALL_PREFIX_CAPS_RE, '');
+  return stripped !== s && !/\p{Ll}/u.test(stripped) && (stripped.match(/\p{Lu}/gu) || []).length >= 2;
+}
+
+/** Tone down shouting ALL-CAPS found headings ("MARA" -> "Mara", "MacHERON" -> "MacHeron", "APPENDIX" -> "Appendix") while preserving Roman numerals and mixed-case titles. */
 export function displayHeadingTitle(raw) {
   let s = String(raw || '').trim();
+  if (!s) return s;
+  const ROMAN = /^M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$/;
+  if (isAllCapsWithSmallPrefix(s)) {
+    return s.replace(
+      /(^|[\s])(Mac|Mc|O['’]|(?:De|La|Le|Da|Di|Du|Van|Von)\s?)(\p{Lu}{2,})|(\p{Lu}{2,})/gu,
+      (m, lead, pref, stem, plain) => {
+        if (pref && stem) return (lead || '') + pref + stem.charAt(0) + stem.slice(1).toLowerCase();
+        if (plain) {
+          if (ROMAN.test(plain) && plain.length <= 5) return plain;
+          return plain.charAt(0) + plain.slice(1).toLowerCase();
+        }
+        return m;
+      }
+    );
+  }
   const letters = s.replace(/[^A-Za-z]/g, '');
   if (letters.length >= 3 && s === s.toUpperCase() && s !== s.toLowerCase()) {
     const MINOR = new Set(['a', 'an', 'and', 'as', 'at', 'by', 'for', 'from', 'in', 'of', 'on', 'or', 'the', 'to', 'with']);
-    const ROMAN = /^M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$/;
     s = s.replace(/[A-Za-z]+/g, (word, offset) => {
       if (ROMAN.test(word) && word.length <= 5) return word;
       const low = word.toLowerCase();

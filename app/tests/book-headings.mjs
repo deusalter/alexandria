@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout, loadArchive, searchTextsByName } from '../server/archive.mjs';
-import { collapseLetterspacing, detectBookHeadings } from '../server/book-headings.mjs';
+import { collapseLetterspacing, detectBookHeadings, displayHeadingTitle } from '../server/book-headings.mjs';
 import { gatherContext } from '../server/agents/knows.mjs';
 import { searchArchive } from '../server/search.mjs';
 import { addStarter, listStarters } from '../server/starters.mjs';
@@ -449,8 +449,8 @@ await check('Shape B: single-entry EPUB with standalone dates + APPENDIX, diary 
     const work = archive.works.find((w) => w.id === workId);
     assert.deepEqual(
       work.foundHeadings.map((h) => h.title),
-      ['April 7, 1928', 'June 2, 1910', 'April 6, 1928', 'APPENDIX'],
-      'all three date parts + APPENDIX discovered in single-entry EPUB'
+      ['April 7, 1928', 'June 2, 1910', 'April 6, 1928', 'Appendix'],
+      'all three date parts + Appendix discovered in single-entry EPUB with consistent case'
     );
 
     // Search labels hit with "June 2, 1910", never "Section 1".
@@ -509,6 +509,84 @@ await check('Shape B: single-entry EPUB with standalone dates + APPENDIX, diary 
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
+});
+
+await check('Shape C: small-prefix ALL-CAPS ("MacHERON", "McBRIDE", "DeVRIES", "LaRUE", "O\'HARA"), spaced "O R I N" between dialogue at page top, and consistent case', async () => {
+  // 1. ALL-CAPS speaker novel with small-prefix plain-paragraph headings at page tops + "O R I N" at page top between dialogue lines
+  const lines = [
+    { kind: 'h', text: 'ORIN', page: 1 },
+    ...prose('orin-1', 5).map((t, i) => ({ kind: 'p', text: t, page: 1 + i })),
+    { kind: 'p', text: 'MacHERON', page: 8 },
+    ...prose('macheron-1', 5).map((t, i) => ({ kind: 'p', text: t, page: 8 + i })),
+    { kind: 'p', text: 'McBRIDE', page: 16 },
+    ...prose('mcbride-1', 5).map((t, i) => ({ kind: 'p', text: t, page: 16 + i })),
+    { kind: 'p', text: 'DeVRIES', page: 24 },
+    ...prose('devries-1', 5).map((t, i) => ({ kind: 'p', text: t, page: 24 + i })),
+    { kind: 'p', text: 'LaRUE', page: 32 },
+    ...prose('larue-1', 5).map((t, i) => ({ kind: 'p', text: t, page: 32 + i })),
+    { kind: 'p', text: "O'HARA", page: 40 },
+    ...prose('ohara-1', 4).map((t, i) => ({ kind: 'p', text: t, page: 40 + i })),
+    // Page 44 ends with a short line of speech; page 45 opens with spaced "O R I N" followed by speech!
+    { kind: 'p', text: '“We leave before daylight.”', page: 44 },
+    { kind: 'p', text: 'O R I N', page: 45 },
+    { kind: 'p', text: '“Bring the oilskin,” she said.', page: 45 },
+    ...prose('orin-2', 5).map((t, i) => ({ kind: 'p', text: t, page: 45 + i })),
+    // Negative 1: an UNKNOWN name between two lines of dialogue at page top must NOT be rescued
+    { kind: 'p', text: '“Did you hear him?”', page: 52 },
+    { kind: 'p', text: 'B R A M', page: 53 },
+    { kind: 'p', text: '“Not a word,” she answered.', page: 53 },
+    // Negative 2: known name shouted MID-PAGE (not at page top) between two lines of dialogue must NOT be rescued
+    { kind: 'p', text: '“Look out!”', page: 54 },
+    { kind: 'p', text: 'O R I N', page: 54 },
+    { kind: 'p', text: '“Step back from the rail!”', page: 54 },
+    ...prose('orin-2-tail', 3).map((t, i) => ({ kind: 'p', text: t, page: 54 + i })),
+  ];
+  const found = detectBookHeadings({
+    work: { id: 'w-prefixed', title: 'The Salt Wharf', author: 'A. Ross' },
+    chapters: [
+      { id: 't-sw-1', title: 'Pages 1\u201330', blocks: makeBlocks('t-sw-1', lines.slice(0, 24), 1) },
+      { id: 't-sw-2', title: 'Pages 31\u201360', blocks: makeBlocks('t-sw-2', lines.slice(24), 32) },
+    ],
+  });
+  assert.deepEqual(
+    found.map((h) => h.title),
+    ['ORIN', 'MacHERON', 'McBRIDE', 'DeVRIES', 'LaRUE', "O'HARA", 'ORIN'],
+    'all small-prefix caps and page-top known spaced "O R I N" between dialogue are found, while unknown/mid-page dialogue names stay out'
+  );
+  // Display formatting keeps one consistent case across all of them ("Orin", "MacHeron", "McBride", ...).
+  assert.deepEqual(
+    found.map((h) => displayHeadingTitle(h.title)),
+    ['Orin', 'MacHeron', 'McBride', 'DeVries', 'LaRue', "O'Hara", 'Orin']
+  );
+
+  // 2. Mixed/Title-Case heading-block novel + spaced "O R I N" at page top between dialogue + "MacHERON" at page top -> all shown in ONE case!
+  const mixedLines = [
+    { kind: 'h', text: 'Orin', page: 1 },
+    ...prose('m-orin-1', 5).map((t, i) => ({ kind: 'p', text: t, page: 1 + i })),
+    { kind: 'h', text: 'Mara', page: 8 },
+    ...prose('m-mara-1', 5).map((t, i) => ({ kind: 'p', text: t, page: 8 + i })),
+    { kind: 'h', text: 'Jonas', page: 16 },
+    ...prose('m-jonas-1', 4).map((t, i) => ({ kind: 'p', text: t, page: 16 + i })),
+    { kind: 'p', text: '“Stay on the ferry.”', page: 22 },
+    { kind: 'p', text: 'O R I N', page: 23 },
+    { kind: 'p', text: '“I will,” he said.', page: 23 },
+    ...prose('m-orin-2', 5).map((t, i) => ({ kind: 'p', text: t, page: 23 + i })),
+    { kind: 'p', text: 'MacHERON', page: 30 },
+    ...prose('m-mac-1', 5).map((t, i) => ({ kind: 'p', text: t, page: 30 + i })),
+  ];
+  const mixedFound = detectBookHeadings({
+    work: { id: 'w-mixed-voices', title: 'Mixed Voices', author: 'A. Ross' },
+    chapters: [{ id: 't-mv-1', title: 'Pages 1\u201340', blocks: makeBlocks('t-mv-1', mixedLines, 1) }],
+  });
+  assert.deepEqual(
+    mixedFound.map((h) => h.title),
+    ['Orin', 'Mara', 'Jonas', 'Orin', 'MacHeron'],
+    'spaced "O R I N" and "MacHERON" adopt the same Title Case as the other headings in the book'
+  );
+
+  // 3. Multi-space single letters ("O  R  I  N") and prefixed spaced ("Mac H E R O N") collapse cleanly
+  assert.equal(collapseLetterspacing('O  R  I  N'), 'ORIN');
+  assert.equal(collapseLetterspacing('Mac H E R O N'), 'MacHERON');
 });
 
 await check('all public-domain starter books keep their exact original contents unchanged', async () => {
