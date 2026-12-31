@@ -347,6 +347,7 @@ let waitingTotal = null;
 const resetWaiting = () => { waitingPromise = null; waitingAt = 0; waitingTotal = null; };
 on('archive:changed', resetWaiting);
 on('elsewhere', resetWaiting);
+on('highlights:wait', resetWaiting);
 /** How many highlights wait, for their book or their place in it: the last that is known, and told(n) once the server has said. */
 export function howMany(told) {
   const now = Date.now();
@@ -359,6 +360,12 @@ export function howMany(told) {
   req.then(got => told(howMany.last = got.total + lost().length)).catch(() => {});
   return howMany.last || 0;
 }
+howMany.set = total => {
+  waitingTotal = total;
+  waitingAt = Date.now();
+  waitingPromise = null;
+  howMany.last = total + lost().length;
+};
 
 let open = false, closeUrl = null;
 /** One line to write a web address in (like Find: no box, no dialogue). Enter adds it, Esc closes it. */

@@ -1,5 +1,5 @@
 /* The Library: which books and in what order; the shelf, which a theme draws; the book in hand. */
-.page.library { display: flex; flex-direction: column; height: 100%; color: var(--ground-ink); font-family: var(--f-label); }
+.page.library { display: flex; flex-direction: column; height: 100%; color: var(--ground-ink); font-family: var(--f-label); container-type: inline-size; }
 .lib-lead { flex: none; display: flex; align-items: center; gap: var(--s-5); height: calc(var(--s-4) + var(--row-h)); padding: var(--s-4) var(--edge) 0; position: relative; z-index: 3; }
 .lib-lead h1 { margin: 0; font: var(--title-style) var(--title-weight) var(--t-5)/var(--l-5) var(--f-display); letter-spacing: -.012em; white-space: nowrap; }
 .lib-lead h1 button { font: inherit; letter-spacing: inherit; } .lib-lead .menu-word + .menu-word { margin-left: var(--s-3); }
@@ -9,7 +9,7 @@
 .page.library .lib-shelf-pane > .shelf { flex: 1; min-height: 0; margin: var(--s-3) 0 0; position: relative; outline-offset: calc(-3 * var(--u)) !important; }
 
 /* Main Library split: shelf on the left, book details flap on the right. */
-.lib-body { flex: 1; min-height: 0; display: flex; position: relative; overflow: hidden; container-type: inline-size; }
+.lib-body { flex: 1; min-height: 0; display: flex; position: relative; overflow: hidden; }
 .lib-shelf-pane { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .lib-shelf-pane > .shelf { margin-top: var(--s-3); }
 .lib-shelf-pane > .lib-index { right: var(--edge); }
@@ -353,11 +353,11 @@ html[data-light=night] .lib-flap-cover {
   .lib-flap-inner { gap: var(--s-3); }
   .lib-flap-cover { width: calc(56 * var(--u)); }
 }
-@container (max-width: 340px) {
+@container (max-width: 380px) {
   .lib-flap { padding: var(--s-3); }
   .lib-flap-close { top: 0; inset-inline-end: 0; width: calc(24 * var(--u)); height: calc(24 * var(--u)); }
-  .lib-flap-head { grid-template-columns: minmax(0, 1fr); gap: var(--s-2); padding-inline-end: calc(26 * var(--u)); }
-  .lib-flap-cover { width: calc(48 * var(--u)); }
+  .lib-flap-head { gap: var(--s-3); padding-inline-end: calc(26 * var(--u)); }
+  .lib-flap-cover { width: calc(52 * var(--u)); }
 }
 
 /* Theme-specific dressings for the single book-details build across all eleven themes. */
