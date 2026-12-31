@@ -26,11 +26,17 @@ import {
 } from '../server/notes/privacy.mjs';
 import { importObsidianVault } from '../server/notes/obsidian.mjs';
 import { setAllowance, setExclusion } from '../server/memory/privacy.mjs';
-import { legacyLocalMarkerKey, localComputerKey } from '../server/sync/archive-meta.mjs';
+import {
+  clearSettingsPendingCache,
+  legacyLocalMarkerKey,
+  localComputerKey,
+  settingsPending,
+} from '../server/sync/archive-meta.mjs';
 import { reconcileSyncArchive } from '../server/sync/engine.mjs';
-import { setExternalFolderHoldMs } from '../server/sync/folder-arrival.mjs';
+import { inspectRulesSig, setExternalFolderHoldMs } from '../server/sync/folder-arrival.mjs';
 import { hasOtherComputerMark } from '../server/sync/shared.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
+import { learnNoteRules } from '../server/notes/moved-outside.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MCP_SERVER_SCRIPT = path.resolve(__dirname, '..', 'server', 'mcp', 'server.mjs');
@@ -115,6 +121,8 @@ function runConnectorTool(archiveDir, toolName, args = {}) {
 }
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ax-folder-arrival-'));
+const prevAppData = process.env.ALEXANDRIA_APP_DATA;
+process.env.ALEXANDRIA_APP_DATA = path.join(root, 'app-data-main');
 const sharedDir = path.join(root, 'shared-lib');
 const zeroRulesDir = path.join(root, 'shared-zero-rules');
 const soloDir = path.join(root, 'OneDrive', 'Documents', 'solo-lib');
@@ -636,7 +644,330 @@ try {
       closeNoteIndex(dirLink);
     }
   });
+
+  await check('upgrading from path-keyed markers carries over both state files and keeps waiting folders held', async () => {
+    const upDir = path.join(root, 'UpgradeFrom0211');
+    await ensureArchiveLayout(upDir);
+    await atomicWriteFile(path.join(upDir, 'memory', 'notes', 'Reading', 'Base.md'), '# Base\n\nExisting reading note.\n', 'utf8');
+    await atomicWriteFile(path.join(upDir, 'memory', 'notes', 'Box', 'Closed.md'), '# Closed\n\nClosed folder item.\n', 'utf8');
+    await atomicWriteFile(path.join(upDir, 'memory', 'notes', 'Reading', 'Waiting', 'Note.md'), '# Waiting\n\nArrived from outside before upgrade.\n', 'utf8');
+    await atomicWriteFile(path.join(upDir, 'memory', 'notes', 'Reading', 'WaitingFile.md'), '# WaitingFile\n\nSingle file waiting before upgrade.\n', 'utf8');
+    await setFolderAgentAccess(upDir, 'Box', false);
+
+    // Write the exact marker files left behind by 0.2.11 (path-keyed settings-state and known-folders)
+    // alongside another computer's settings-state marker.
+    const oldKey = legacyLocalMarkerKey(upDir);
+    const curSig = (await inspectRulesSig(upDir)).sig;
+    const now = Date.now();
+    await atomicWriteJson(path.join(upDir, '.alexandria', `settings-state-${oldKey}.json`), {
+      version: 1,
+      settled: true,
+      at: new Date(now).toISOString(),
+    });
+    await atomicWriteJson(path.join(upDir, '.alexandria', 'settings-state-otherpc00001.json'), {
+      version: 1,
+      settled: true,
+      at: new Date(now).toISOString(),
+    });
+    await atomicWriteJson(path.join(upDir, '.alexandria', `known-folders-${oldKey}.json`), {
+      version: 1,
+      sharedSeen: true,
+      known: ['Box', 'Reading'],
+      arrived: {
+        'Reading/Waiting': {
+          firstSeenAt: now - 5000,
+          lastChangedAt: now - 1000,
+          rulesSig: curSig,
+          snapshot: 'old-snap',
+        },
+      },
+      knownFiles: ['Box/Closed.md', 'Reading/Base.md'],
+      arrivedFiles: {
+        'Reading/WaitingFile.md': {
+          firstSeenAt: now - 5000,
+          lastChangedAt: now - 1000,
+          rulesSig: curSig,
+          size: 56,
+        },
+      },
+    });
+
+    const srvUp = await startServer({ archiveDir: upDir, port: 0 });
+    try {
+      await reconcileSyncArchive(upDir, { autoMerge: false, force: true });
+      assert.equal(await isFolderAllowedForAgents(upDir, 'Reading/Waiting'), false, 'waiting folder stays held after upgrade');
+      assert.equal(await isNoteAllowedForAgents(upDir, 'Reading/Waiting/Note.md'), false, 'note inside waiting folder stays held');
+      assert.equal(await isNoteAllowedForAgents(upDir, 'Reading/WaitingFile.md'), false, 'waiting file stays held after upgrade');
+      assert.equal(await isNoteAllowedForAgents(upDir, 'Reading/Base.md'), true, 'known open note stays open');
+
+      const alexFiles = await fs.readdir(path.join(upDir, '.alexandria'));
+      const curKey = localComputerKey();
+      assert.ok(alexFiles.includes(`settings-state-${curKey}.json`), 'settings-state migrated to install key');
+      assert.ok(alexFiles.includes(`known-folders-${curKey}.json`), 'known-folders migrated to install key');
+      assert.ok(!alexFiles.includes(`settings-state-${oldKey}.json`), 'old settings-state removed after migration');
+      assert.ok(!alexFiles.includes(`known-folders-${oldKey}.json`), 'old known-folders removed after migration');
+    } finally {
+      await srvUp.close();
+      closeNoteIndex(upDir);
+    }
+
+    // Stays held across a restart as well
+    const srvUp2 = await startServer({ archiveDir: upDir, port: 0 });
+    try {
+      assert.equal(await isFolderAllowedForAgents(upDir, 'Reading/Waiting'), false, 'waiting folder still held after restart');
+      assert.equal(await isNoteAllowedForAgents(upDir, 'Reading/WaitingFile.md'), false, 'waiting file still held after restart');
+    } finally {
+      await srvUp2.close();
+      closeNoteIndex(upDir);
+    }
+
+    // Also test upgrading when the library was moved to a new path before the upgrade
+    const movedBeforeUp = path.join(root, 'MovedBeforeUpgrade');
+    await ensureArchiveLayout(movedBeforeUp);
+    await atomicWriteFile(path.join(movedBeforeUp, 'memory', 'notes', 'Reading', 'Base.md'), '# Base\n\nKnown.\n', 'utf8');
+    await atomicWriteFile(path.join(movedBeforeUp, 'memory', 'notes', 'ArrivedTop', 'Item.md'), '# Item\n\nWaiting top folder.\n', 'utf8');
+    await atomicWriteFile(path.join(movedBeforeUp, 'memory', 'notes', 'Box', 'Item.md'), '# Box\n\nClosed.\n', 'utf8');
+    await setFolderAgentAccess(movedBeforeUp, 'Box', false);
+    const oldUnmatchedKey = 'deadbeef9999';
+    const movedSig = (await inspectRulesSig(movedBeforeUp)).sig;
+    await atomicWriteJson(path.join(movedBeforeUp, '.alexandria', `settings-state-${oldUnmatchedKey}.json`), {
+      version: 1,
+      settled: true,
+      at: new Date(now).toISOString(),
+    });
+    await atomicWriteJson(path.join(movedBeforeUp, '.alexandria', `known-folders-${oldUnmatchedKey}.json`), {
+      version: 1,
+      sharedSeen: true,
+      known: ['Box', 'Reading'],
+      arrived: {
+        ArrivedTop: {
+          firstSeenAt: now - 5000,
+          lastChangedAt: now - 1000,
+          rulesSig: movedSig,
+          snapshot: 'old-snap',
+        },
+      },
+      knownFiles: ['Box/Item.md', 'Reading/Base.md'],
+      arrivedFiles: {},
+    });
+    const srvMoved = await startServer({ archiveDir: movedBeforeUp, port: 0 });
+    try {
+      await reconcileSyncArchive(movedBeforeUp, { autoMerge: false, force: true });
+      assert.equal(await isFolderAllowedForAgents(movedBeforeUp, 'ArrivedTop'), false, 'waiting folder stays held when moved before upgrade');
+      assert.equal(await isNoteAllowedForAgents(movedBeforeUp, 'ArrivedTop/Item.md'), false);
+    } finally {
+      await srvMoved.close();
+      closeNoteIndex(movedBeforeUp);
+    }
+  });
+
+  await check('two separate installations on the same host and user count as two computers', async () => {
+    const appDataA = path.join(root, 'install-A');
+    const appDataB = path.join(root, 'install-B');
+    const libA = path.join(root, 'SameHostLibA');
+    const libB = path.join(root, 'SameHostLibB');
+    const savedAppData = process.env.ALEXANDRIA_APP_DATA;
+
+    try {
+      process.env.ALEXANDRIA_APP_DATA = appDataA;
+      await ensureArchiveLayout(libA);
+      await atomicWriteFile(path.join(libA, 'memory', 'notes', 'Open', 'One.md'), '# One\n\nOpen note.\n', 'utf8');
+      await atomicWriteFile(path.join(libA, 'memory', 'notes', 'Shut', 'Item.md'), '# Item\n\nClosed item.\n', 'utf8');
+      await setFolderAgentAccess(libA, 'Shut', false);
+      const srvA = await startServer({ archiveDir: libA, port: 0 });
+      try {
+        await reconcileSyncArchive(libA, { autoMerge: false, force: true });
+        assert.equal(await hasOtherComputerMark(libA), false, 'single install sees no other computer');
+        assert.equal(Boolean((await readPrivacyDoc(libA)).sharedNotesClosedOnce), false);
+      } finally {
+        await srvA.close();
+        closeNoteIndex(libA);
+      }
+
+      // Copy library to install B (same OS, same hostname, same user, separate app data dir)
+      await fs.cp(libA, libB, { recursive: true });
+      process.env.ALEXANDRIA_APP_DATA = appDataB;
+      const srvB = await startServer({ archiveDir: libB, port: 0 });
+      try {
+        await reconcileSyncArchive(libB, { autoMerge: false, force: true });
+        assert.equal(await hasOtherComputerMark(libB), true, 'second install sees first install mark');
+        assert.equal((await readPrivacyDoc(libB)).sharedNotesClosedOnce, true, 'shared default activates on second install');
+
+        await atomicWriteFile(path.join(libB, 'memory', 'notes', 'ArriveB', 'Note.md'), '# Note\n\nArrived on B.\n', 'utf8');
+        assert.equal(await isFolderAllowedForAgents(libB, 'ArriveB'), false, 'new external folder held on second install');
+        assert.equal(await isNoteAllowedForAgents(libB, 'ArriveB/Note.md'), false);
+      } finally {
+        await srvB.close();
+        closeNoteIndex(libB);
+      }
+
+      // Sync B's files back into A and reopen on install A
+      await fs.cp(libB, libA, { recursive: true });
+      process.env.ALEXANDRIA_APP_DATA = appDataA;
+      const srvA2 = await startServer({ archiveDir: libA, port: 0 });
+      try {
+        await reconcileSyncArchive(libA, { autoMerge: false, force: true });
+        assert.equal(await hasOtherComputerMark(libA), true, 'first install sees second install mark');
+        assert.equal(await isFolderAllowedForAgents(libA, 'ArriveB'), false, 'new folder stays held back on first install');
+      } finally {
+        await srvA2.close();
+        closeNoteIndex(libA);
+      }
+    } finally {
+      process.env.ALEXANDRIA_APP_DATA = savedAppData;
+    }
+  });
+
+  await check('reinstalling with a fresh app data folder keeps held folders, held files, and pending arrival state', async () => {
+    const appDataFresh = path.join(root, 'install-reinstall');
+    const libReinstall = path.join(root, 'ReinstallKeptLib');
+    const libPending = path.join(root, 'OneDrive', 'ReinstallPendingLib');
+    const savedAppData = process.env.ALEXANDRIA_APP_DATA;
+
+    try {
+      process.env.ALEXANDRIA_APP_DATA = appDataFresh;
+      await ensureArchiveLayout(libReinstall);
+      await atomicWriteFile(path.join(libReinstall, 'memory', 'notes', 'Reading', 'Base.md'), '# Base\n\nKnown open note.\n', 'utf8');
+      await atomicWriteFile(path.join(libReinstall, 'memory', 'notes', 'Box', 'Closed.md'), '# Closed\n\nClosed folder note.\n', 'utf8');
+      await setFolderAgentAccess(libReinstall, 'Box', false);
+      await atomicWriteJson(path.join(libReinstall, '.alexandria', 'peers', 'other-mac.json'), {
+        instanceId: 'darwin-other-4444-abc',
+        machineId: 'darwin-other',
+        computer: 'abcd1234567890ef',
+        platform: 'darwin',
+        pid: 4444,
+        startedAt: new Date().toISOString(),
+        heartbeatAt: new Date().toISOString(),
+      });
+
+      const srv1 = await startServer({ archiveDir: libReinstall, port: 0 });
+      try {
+        await reconcileSyncArchive(libReinstall, { autoMerge: false, force: true });
+        await atomicWriteFile(path.join(libReinstall, 'memory', 'notes', 'Reading', 'HeldSub', 'Doc.md'), '# Doc\n\nWaiting subfolder.\n', 'utf8');
+        await atomicWriteFile(path.join(libReinstall, 'memory', 'notes', 'Reading', 'HeldSingle.md'), '# Single\n\nWaiting file.\n', 'utf8');
+        assert.equal(await isFolderAllowedForAgents(libReinstall, 'Reading/HeldSub'), false);
+        assert.equal(await isNoteAllowedForAgents(libReinstall, 'Reading/HeldSingle.md'), false);
+      } finally {
+        await srv1.close();
+        closeNoteIndex(libReinstall);
+      }
+
+      // Delete app data folder completely (reinstall) while keeping the library on disk
+      await fs.rm(appDataFresh, { recursive: true, force: true });
+      const srv2 = await startServer({ archiveDir: libReinstall, port: 0 });
+      try {
+        await reconcileSyncArchive(libReinstall, { autoMerge: false, force: true });
+        assert.equal(await isFolderAllowedForAgents(libReinstall, 'Reading/HeldSub'), false, 'held subfolder stays held after reinstall');
+        assert.equal(await isNoteAllowedForAgents(libReinstall, 'Reading/HeldSub/Doc.md'), false);
+        assert.equal(await isNoteAllowedForAgents(libReinstall, 'Reading/HeldSingle.md'), false, 'held single file stays held after reinstall');
+        assert.equal(await isNoteAllowedForAgents(libReinstall, 'Reading/Base.md'), true, 'known open note stays open after reinstall');
+      } finally {
+        await srv2.close();
+        closeNoteIndex(libReinstall);
+      }
+
+      // Also verify an archive whose settings were still pending before reinstall stays pending even though index.db exists
+      await ensureArchiveLayout(libPending);
+      await atomicWriteFile(path.join(libPending, 'memory', 'notes', 'Note.md'), '# Note\n\nArriving note.\n', 'utf8');
+      const srvP1 = await startServer({ archiveDir: libPending, port: 0 });
+      try {
+        clearSettingsPendingCache(libPending);
+        assert.equal(await settingsPending(libPending), true, 'initially pending before reinstall');
+      } finally {
+        await srvP1.close();
+        closeNoteIndex(libPending);
+      }
+
+      await fs.rm(appDataFresh, { recursive: true, force: true });
+      const srvP2 = await startServer({ archiveDir: libPending, port: 0 });
+      try {
+        clearSettingsPendingCache(libPending);
+        assert.equal(await settingsPending(libPending), true, 'remains pending after app data reset despite existing index.db');
+      } finally {
+        await srvP2.close();
+        closeNoteIndex(libPending);
+      }
+    } finally {
+      process.env.ALEXANDRIA_APP_DATA = savedAppData;
+    }
+  });
+
+  await check('copied folder keeps copy closed while both exist, and moves opened settings when original goes', async () => {
+    const splitDir = path.join(root, 'SplitCopyThenDelete');
+    await ensureArchiveLayout(splitDir);
+    const closedWords = '# Notes\n\nDistinctive folder content that stays closed under every name.\n';
+    const openedWords = '# Opened\n\nOpened note inside the folder with its own distinct lines.\n';
+    const subOpenedWords = '# SubOpened\n\nOpened subfolder note with its own distinct wording.\n';
+    await atomicWriteFile(path.join(splitDir, 'memory', 'notes', 'Shut', 'item.md'), closedWords, 'utf8');
+    await atomicWriteFile(path.join(splitDir, 'memory', 'notes', 'Shut', 'opened.md'), openedWords, 'utf8');
+    await atomicWriteFile(path.join(splitDir, 'memory', 'notes', 'Shut', 'OpenSub', 'part.md'), subOpenedWords, 'utf8');
+    await setFolderAgentAccess(splitDir, 'Shut', false);
+    await setAllowance(splitDir, 'note:Shut/opened.md', true);
+    await setAllowance(splitDir, 'note-folder:Shut/OpenSub', true);
+    await learnNoteRules(splitDir);
+
+    assert.equal(await isNoteAllowedForAgents(splitDir, 'Shut/item.md'), false);
+    assert.equal(await isNoteAllowedForAgents(splitDir, 'Shut/opened.md'), true);
+    assert.equal(await isNoteAllowedForAgents(splitDir, 'Shut/OpenSub/part.md'), true);
+
+    // Step 1: Copy Shut/ -> Renamed/ while Shut/ remains on disk
+    await fs.cp(
+      path.join(splitDir, 'memory', 'notes', 'Shut'),
+      path.join(splitDir, 'memory', 'notes', 'Renamed'),
+      { recursive: true }
+    );
+    await learnNoteRules(splitDir);
+    assert.equal(await isNoteAllowedForAgents(splitDir, 'Shut/opened.md'), true, 'original opened note stays open while both exist');
+    assert.equal(await isNoteAllowedForAgents(splitDir, 'Shut/OpenSub/part.md'), true, 'original opened subfolder stays open while both exist');
+    assert.equal(await isNoteAllowedForAgents(splitDir, 'Renamed/opened.md'), false, 'copied note stays closed while both exist');
+    assert.equal(await isNoteAllowedForAgents(splitDir, 'Renamed/OpenSub/part.md'), false, 'copied subfolder stays closed while both exist');
+    assert.equal(await isNoteAllowedForAgents(splitDir, 'Renamed/item.md'), false, 'copied closed note stays closed');
+
+    // Step 2: Original Shut/ is removed later; Renamed/ is what remains
+    await fs.rm(path.join(splitDir, 'memory', 'notes', 'Shut'), { recursive: true, force: true });
+    await learnNoteRules(splitDir);
+    assert.equal(await isNoteAllowedForAgents(splitDir, 'Renamed/opened.md'), true, 'opened note setting moves to surviving copy');
+    assert.equal(await isNoteAllowedForAgents(splitDir, 'Renamed/OpenSub/part.md'), true, 'opened subfolder setting moves to surviving copy');
+    assert.equal(await isNoteAllowedForAgents(splitDir, 'Renamed/item.md'), false, 'closed note in surviving copy stays closed');
+
+    // Step 3: Later a different note is written at Shut/opened.md -> must stay closed (no stale allow rule)
+    await atomicWriteFile(
+      path.join(splitDir, 'memory', 'notes', 'Shut', 'opened.md'),
+      '# Different\n\nCompletely different text written later at the former path.\n',
+      'utf8'
+    );
+    assert.equal(await isNoteAllowedForAgents(splitDir, 'Shut/opened.md'), false, 'different note at former path stays closed');
+
+    // Step 4: If copied opened.md is overwritten with closed content before the original goes,
+    // the allow rule is dropped and never opens the overwritten file.
+    const tamperDir = path.join(root, 'SplitCopyTampered');
+    await ensureArchiveLayout(tamperDir);
+    await atomicWriteFile(path.join(tamperDir, 'memory', 'notes', 'Box', 'inner.md'), closedWords, 'utf8');
+    await atomicWriteFile(path.join(tamperDir, 'memory', 'notes', 'Box', 'open.md'), openedWords, 'utf8');
+    await setFolderAgentAccess(tamperDir, 'Box', false);
+    await setAllowance(tamperDir, 'note:Box/open.md', true);
+    await learnNoteRules(tamperDir);
+
+    await fs.cp(
+      path.join(tamperDir, 'memory', 'notes', 'Box'),
+      path.join(tamperDir, 'memory', 'notes', 'BoxNext'),
+      { recursive: true }
+    );
+    await learnNoteRules(tamperDir);
+    await atomicWriteFile(path.join(tamperDir, 'memory', 'notes', 'BoxNext', 'open.md'), closedWords, 'utf8');
+    await fs.rm(path.join(tamperDir, 'memory', 'notes', 'Box'), { recursive: true, force: true });
+    await learnNoteRules(tamperDir);
+    assert.equal(await isNoteAllowedForAgents(tamperDir, 'BoxNext/open.md'), false, 'overwritten copy does not inherit allow rule');
+    await atomicWriteFile(
+      path.join(tamperDir, 'memory', 'notes', 'Box', 'open.md'),
+      '# Later\n\nDifferent text at former path after tamper.\n',
+      'utf8'
+    );
+    assert.equal(await isNoteAllowedForAgents(tamperDir, 'Box/open.md'), false, 'stale allow rule dropped from former path');
+  });
 } finally {
+  if (prevAppData === undefined) delete process.env.ALEXANDRIA_APP_DATA;
+  else process.env.ALEXANDRIA_APP_DATA = prevAppData;
   setExternalFolderHoldMs(null);
   if (srv) await srv.close().catch(() => {});
   if (soloSrv) await soloSrv.close().catch(() => {});

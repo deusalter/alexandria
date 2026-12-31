@@ -93,15 +93,21 @@ export async function hasOtherComputerMark(archiveDir) {
   const alexDir = path.join(base, '.alexandria');
   const alexEntries = await fs.readdir(alexDir, { withFileTypes: true }).catch(() => []);
   for (const e of alexEntries) {
-    if (!e.isFile()) continue;
-    if (!e.name.startsWith('settings-state-') || !e.name.endsWith('.json')) continue;
-    const key = e.name.slice('settings-state-'.length, -'.json'.length);
-    if (isOwnComputerKey(key)) continue;
-    try {
-      const raw = JSON.parse(await fs.readFile(path.join(alexDir, e.name), 'utf8'));
-      if (raw && isOwnComputerKey(raw.computer)) continue;
-    } catch {}
-    return true;
+    if (!e.isFile() || !e.name.endsWith('.json')) continue;
+    if (e.name.startsWith('settings-state-')) {
+      const key = e.name.slice('settings-state-'.length, -'.json'.length);
+      if (isOwnComputerKey(key)) continue;
+      try {
+        const raw = JSON.parse(await fs.readFile(path.join(alexDir, e.name), 'utf8'));
+        if (raw && isOwnComputerKey(raw.computer)) continue;
+      } catch {}
+      return true;
+    }
+    if (e.name.startsWith('known-folders-')) {
+      const key = e.name.slice('known-folders-'.length, -'.json'.length);
+      if (isOwnComputerKey(key)) continue;
+      return true;
+    }
   }
 
   return false;

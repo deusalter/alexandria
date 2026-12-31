@@ -22,9 +22,13 @@ const DEFAULT_SETTLE_WAIT_MS = 3 * 60 * 1000;
 const SAMPLE_LIMIT = 24;
 const CONTENT_DIRS = ['books', 'notes', 'manuscripts', 'memory/notes', 'memory/yours'];
 
+const COMPUTER_ID_NAME = 'computer-id';
+const COMPUTER_ID_RE = /^[a-f0-9]{12,32}$/i;
+
 let settleWaitMs = DEFAULT_SETTLE_WAIT_MS;
 
 const pendingCache = new Map(); // resolvedArchiveDir -> { fp: string, pending: boolean, settledCheckAt: number }
+const fallbackComputerIds = new Map(); // appDataDir -> ephemeral random id when appDataDir is read-only
 
 const isObject = (x) => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
 
@@ -33,12 +37,68 @@ function archiveKey(archiveDir) {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
+/** Per-installation app data directory outside every library (never travels with synced folders). */
+export function resolveAppDataDir({ platform = process.platform, env = process.env } = {}) {
+  if (typeof env?.ALEXANDRIA_APP_DATA === 'string' && env.ALEXANDRIA_APP_DATA.trim()) {
+    return path.resolve(env.ALEXANDRIA_APP_DATA.trim());
+  }
+  if (platform === 'win32') {
+    const base = env?.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    return path.join(base, 'Alexandria');
+  }
+  if (platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', 'Alexandria');
+  }
+  const base = env?.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share');
+  return path.join(base, 'alexandria');
+}
+
+/**
+ * Random per-installation computer id persisted in Alexandria's own app data folder
+ * (outside every library and independent of archive path, hostname, or user name).
+ */
 export function localComputerKey() {
-  return crypto
-    .createHash('sha256')
-    .update(`${process.platform}\0${os.hostname()}\0${os.homedir()}`)
-    .digest('hex')
-    .slice(0, 12);
+  const dir = resolveAppDataDir();
+  const idPath = path.join(dir, COMPUTER_ID_NAME);
+  try {
+    const raw = fsSync.readFileSync(idPath, 'utf8').trim().toLowerCase();
+    if (COMPUTER_ID_RE.test(raw)) return raw;
+  } catch {}
+
+  const fresh = crypto.randomBytes(8).toString('hex');
+  try {
+    fsSync.mkdirSync(dir, { recursive: true });
+    try {
+      fsSync.writeFileSync(idPath, `${fresh}\n`, { encoding: 'utf8', flag: 'wx' });
+      return fresh;
+    } catch (err) {
+      if (err && err.code === 'EEXIST') {
+        try {
+          const raced = fsSync.readFileSync(idPath, 'utf8').trim().toLowerCase();
+          if (COMPUTER_ID_RE.test(raced)) return raced;
+        } catch {}
+      }
+      const tmp = `${idPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+      fsSync.writeFileSync(tmp, `${fresh}\n`, 'utf8');
+      try {
+        fsSync.renameSync(tmp, idPath);
+      } catch {
+        try { fsSync.unlinkSync(tmp); } catch {}
+      }
+      try {
+        const after = fsSync.readFileSync(idPath, 'utf8').trim().toLowerCase();
+        if (COMPUTER_ID_RE.test(after)) return after;
+      } catch {}
+      return fresh;
+    }
+  } catch {
+    let ephemeral = fallbackComputerIds.get(dir);
+    if (!ephemeral) {
+      ephemeral = fresh;
+      fallbackComputerIds.set(dir, ephemeral);
+    }
+    return ephemeral;
+  }
 }
 
 /** Legacy path-keyed marker from earlier versions (for single-computer upgrades and links). */
@@ -483,6 +543,27 @@ async function detectArrivingSigns(base) {
   return detectArrivingSignsSync(base);
 }
 
+function mergeLocalSettingsState(a, b, computer) {
+  if (!a) return { ...b, version: 1, computer };
+  if (!b) return { ...a, version: 1, computer };
+  if (a.settled === true && b.settled === true) {
+    const at = [a.at, b.at]
+      .filter((x) => typeof x === 'string' && x)
+      .sort()
+      .at(-1) || new Date().toISOString();
+    return { version: 1, computer, settled: true, at };
+  }
+  const now = Date.now();
+  const firstCandidates = [a.firstSeenAt, b.firstSeenAt].filter((x) => typeof x === 'number' && Number.isFinite(x));
+  const lastCandidates = [a.lastChangedAt, b.lastChangedAt].filter((x) => typeof x === 'number' && Number.isFinite(x));
+  const firstSeenAt = firstCandidates.length ? Math.min(...firstCandidates) : now;
+  const lastChangedAt = lastCandidates.length ? Math.max(...lastCandidates) : now;
+  const aLast = typeof a.lastChangedAt === 'number' ? a.lastChangedAt : -1;
+  const bLast = typeof b.lastChangedAt === 'number' ? b.lastChangedAt : -1;
+  const snapshot = (bLast >= aLast ? b.snapshot || a.snapshot : a.snapshot || b.snapshot) || '';
+  return { version: 1, computer, settled: false, firstSeenAt, lastChangedAt, snapshot };
+}
+
 /**
  * Call synchronously BEFORE creating `.alexandria/index.db` in any process (app server,
  * connector, or direct index open) so the per-computer settled/arrival state marker is
@@ -494,23 +575,44 @@ export function noteArchiveOpeningSync(archiveDir) {
   const computer = localComputerKey();
   const markerPath = localSettingsStatePath(base);
   let existing = readLocalStateSync(markerPath);
+  let migrated = false;
+  const legacyToRemove = [];
   for (const legacyKey of legacyLocalKeysFor(base)) {
     if (legacyKey === computer) continue;
     const legacyPath = path.join(base, '.alexandria', `settings-state-${legacyKey}.json`);
     const legacyState = readLocalStateSync(legacyPath);
     if (legacyState) {
-      if (!existing) {
-        existing = { ...legacyState, computer };
-        writeLocalStateSync(markerPath, existing);
-      }
-      try { fsSync.unlinkSync(legacyPath); } catch {}
+      existing = mergeLocalSettingsState(existing, legacyState, computer);
+      migrated = true;
+      legacyToRemove.push(legacyPath);
     }
+  }
+  if (migrated && existing) {
+    writeLocalStateSync(markerPath, existing);
+    for (const p of legacyToRemove) {
+      try { fsSync.unlinkSync(p); } catch {}
+    }
+    pendingCache.delete(archiveKey(base));
   }
   if (existing) {
     if (existing.computer !== computer) {
       writeLocalStateSync(markerPath, { ...existing, computer });
     }
     return Boolean(existing.settled);
+  }
+
+  // Inspect any other settings-state-*.json markers (e.g. after app data reset or move-before-upgrade):
+  // never settle early if another marker still records an unsettled arrival.
+  let otherUnsettled = null;
+  const alexDir = path.join(base, '.alexandria');
+  let alexEntries = [];
+  try { alexEntries = fsSync.readdirSync(alexDir, { withFileTypes: true }); } catch {}
+  for (const e of alexEntries) {
+    if (!e.isFile() || !e.name.startsWith('settings-state-') || !e.name.endsWith('.json')) continue;
+    const st = readLocalStateSync(path.join(alexDir, e.name));
+    if (st && st.settled !== true) {
+      otherUnsettled = otherUnsettled ? mergeLocalSettingsState(otherUnsettled, st, computer) : st;
+    }
   }
 
   const indexDb = path.join(base, '.alexandria', 'index.db');
@@ -530,6 +632,8 @@ export function noteArchiveOpeningSync(archiveDir) {
     settled = true;
   } else if (meta.doc) {
     settled = countOf(meta.doc) === 0;
+  } else if (otherUnsettled) {
+    settled = false;
   } else if (hadPriorIndex) {
     // Archive already used on this computer under an earlier version (before this marker existed):
     // counts as settled immediately so a person upgrading is never held up.
@@ -541,7 +645,14 @@ export function noteArchiveOpeningSync(archiveDir) {
 
   const state = settled
     ? { version: 1, computer, settled: true, at: nowIso }
-    : { version: 1, computer, settled: false, firstSeenAt: now, lastChangedAt: now, snapshot };
+    : {
+        version: 1,
+        computer,
+        settled: false,
+        firstSeenAt: typeof otherUnsettled?.firstSeenAt === 'number' ? Math.min(now, otherUnsettled.firstSeenAt) : now,
+        lastChangedAt: Math.max(now, typeof otherUnsettled?.lastChangedAt === 'number' ? otherUnsettled.lastChangedAt : 0),
+        snapshot,
+      };
   writeLocalStateSync(markerPath, state);
   pendingCache.delete(archiveKey(base));
   return settled;
@@ -591,13 +702,17 @@ export async function initArchiveSettingsMark(archiveDir) {
 export async function settingsPending(archiveDir) {
   const base = path.resolve(archiveDir);
   const key = archiveKey(base);
+  const computer = localComputerKey();
   const markerPath = localSettingsStatePath(base);
-  const fp = (await Promise.all([
-    statStamp(safeResolve(base, RULES_DIR)),
-    statStamp(safeResolve(base, RULES_DIR, RULES_NAME)),
-    statStamp(safeResolve(base, ARCHIVE_META_REL)),
-    statStamp(markerPath),
-  ])).join('|');
+  const fp = [
+    computer,
+    ...(await Promise.all([
+      statStamp(safeResolve(base, RULES_DIR)),
+      statStamp(safeResolve(base, RULES_DIR, RULES_NAME)),
+      statStamp(safeResolve(base, ARCHIVE_META_REL)),
+      statStamp(markerPath),
+    ])),
+  ].join('|');
 
   const now = Date.now();
   const cached = pendingCache.get(key);
