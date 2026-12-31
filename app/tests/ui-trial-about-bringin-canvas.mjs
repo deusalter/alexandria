@@ -147,9 +147,13 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&nopharos&theme=mordant&light=day#human-memory/n/Board.canvas`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.cv .cv-node[data-node-id="n1"]');
     const cdp = await page.context().newCDPSession(page);
-    const pinchAt = (x, y, scaleFactor) => cdp.send('Input.synthesizePinchGesture', {
-      x: Math.round(x), y: Math.round(y), scaleFactor, relativeSpeed: 150, gestureSourceType: 'mouse',
-    });
+    const settleFrame = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const pinchAt = async (x, y, scaleFactor) => {
+      await cdp.send('Input.synthesizePinchGesture', {
+        x: Math.round(x), y: Math.round(y), scaleFactor, relativeSpeed: 80, gestureSourceType: 'mouse',
+      });
+      await settleFrame();
+    };
 
     const getCanvasScale = () => page.evaluate(() => {
       const t = document.querySelector('.cv-stage')?.style.transform || '';
