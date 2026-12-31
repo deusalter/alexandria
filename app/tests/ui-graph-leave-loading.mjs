@@ -39,7 +39,7 @@ async function openShell(hash = '#human-memory') {
 
 const selectGraph = (page, gid) =>
   page.evaluate((id) => {
-    window.AX.store.set('graph.mordant', id);
+    window.AX.store.set('graph.of.mordant', id);
     window.__graphReadyCount = 0;
   }, gid);
 
@@ -246,7 +246,7 @@ try {
       await page.waitForFunction(() => !!window.AX?.state?.route);
       await page.evaluate(() => {
         window.AX.store.set('graph.worn', { id: 'comp-missing', graph: 'cloisonne', title: 'Test Plate', agent: 'claude', made: '2026-12-26' });
-        window.AX.store.set('graph.mordant', 'cloisonne');
+        window.AX.store.set('graph.of.mordant', 'cloisonne');
         location.hash = '#graph';
       });
       await withTimeout(compHit, 'pending /api/compositions');

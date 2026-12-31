@@ -125,7 +125,7 @@ export function buildConversationPrompt({
 
   // Place & Anchored passage (fenced as untrusted material).
   const materialLines = knowsCtx?.isBook
-    ? formatBookMaterialLines(knowsCtx, { anchor, wholePage: false, forExplain: false })
+    ? formatBookMaterialLines(knowsCtx, { anchor, wholePage: Boolean(knowsCtx.wholePage), forExplain: false })
     : knowsCtx?.isManuscript
       ? formatManuscriptMaterialLines(knowsCtx, { anchor })
       : knowsCtx?.isNote
@@ -362,7 +362,7 @@ export function buildQuickPrompt({
   ];
 
   if (knowsCtx?.isBook || knowsCtx?.isManuscript || knowsCtx?.isNote) {
-    const mat = knowsCtx.isBook ? formatBookMaterialLines(knowsCtx, { anchor, wholePage: false, forExplain: false })
+    const mat = knowsCtx.isBook ? formatBookMaterialLines(knowsCtx, { anchor, wholePage: Boolean(knowsCtx.wholePage), forExplain: false })
       : knowsCtx.isManuscript ? formatManuscriptMaterialLines(knowsCtx, { anchor }) : formatNoteMaterialLines(knowsCtx, { anchor });
     if (mat.length) {
       sections.push(`<archive-material>\n${escapeMaterial(mat.join('\n'))}\n</archive-material>`);
@@ -485,19 +485,25 @@ function formatBookMaterialLines(knowsCtx, { anchor = null, wholePage = false, f
     }
   }
   if (Array.isArray(knowsCtx.passageBlocks) && knowsCtx.passageBlocks.length > 0) {
+    const cleanQuote = !wholePage && anchor?.quote ? anchor.quote.trim() : '';
     const heading = forExplain
       ? (wholePage ? 'Page currently in view (explain this):' : 'Passage the reader wants explained:')
-      : (wholePage ? 'Page currently in view:' : 'Anchored passage:');
+      : (wholePage
+          ? 'Page currently in view (no specific words selected — "this" refers to what is happening on this page):'
+          : 'Anchored passage:');
     mat.push('', heading);
-    const cleanQuote = !wholePage && anchor?.quote ? anchor.quote.trim() : '';
-    const combined = knowsCtx.passageBlocks.map(b => b.text).join('\n\n');
-    // A long selection can outlast the surrounding paragraphs that fit in context.
-    const several = anchor?.blockRefs?.length > 1 || cleanQuote.includes('\n\n');
-    if (cleanQuote && (cleanQuote.length < combined.length * 0.85 || (several && !combined.includes(cleanQuote)))) {
-      mat.push(`Chosen words: "${cleanQuote}"`);
+    if (cleanQuote) {
+      mat.push(`Chosen words ("this" / "it" refers to these words): "${cleanQuote}"`);
+    } else if (!wholePage && !forExplain) {
+      const cur = knowsCtx.passageBlocks.find((b) => b.ref === knowsCtx.anchorRef) || knowsCtx.passageBlocks[0];
+      if (cur) {
+        mat.push(`Paragraph the person is on ("this" / "him" / "her" / "it" refers here): ${cur.chapterTitle} · ¶${cur.paragraphN}`);
+      }
     }
+    const anchorBlockRef = !cleanQuote && !wholePage ? (knowsCtx.anchorRef || knowsCtx.passageBlocks[0]?.ref) : null;
     for (const b of knowsCtx.passageBlocks) {
-      mat.push(`[${b.chapterTitle} · ¶${b.paragraphN}] ${b.text}`);
+      const curTag = anchorBlockRef && b.ref === anchorBlockRef ? ' · current paragraph' : '';
+      mat.push(`[${b.chapterTitle} · ¶${b.paragraphN}${curTag}] ${b.text}`);
     }
   }
   if (Array.isArray(knowsCtx.afterBlocks) && knowsCtx.afterBlocks.length > 0) {
@@ -515,8 +521,13 @@ function formatBookMaterialLines(knowsCtx, { anchor = null, wholePage = false, f
 function formatManuscriptMaterialLines(knowsCtx, { anchor = null } = {}) {
   if (!knowsCtx || !knowsCtx.isManuscript) return [];
   const mat = [`Draft: ${knowsCtx.title || knowsCtx.manuscriptId}`];
+  const cleanQuote = anchor?.quote ? String(anchor.quote).trim() : '';
   if (anchor?.ref) mat.push(`Anchor ref: ${anchor.ref}`);
-  if (anchor?.quote) mat.push(`Chosen words: "${anchor.quote}"`);
+  if (cleanQuote) {
+    mat.push(`Chosen words ("this" / "it" refers to these words): "${cleanQuote}"`);
+  } else if (anchor?.ref && anchor.ref.includes(':')) {
+    mat.push(`Paragraph the person is on ("this" / "it" / "him" / "her" refers here): [${anchor.ref}]`);
+  }
   if (Array.isArray(knowsCtx.earlierThreads) && knowsCtx.earlierThreads.length > 0) {
     mat.push('', 'Earlier questions and answers in this draft (build on these, do not start over):');
     for (const pt of knowsCtx.earlierThreads) mat.push(pt.text);
@@ -529,8 +540,22 @@ function formatManuscriptMaterialLines(knowsCtx, { anchor = null } = {}) {
     mat.push('', `${knowsCtx.chapterPlan.title}:`, knowsCtx.chapterPlan.text);
   }
   if (Array.isArray(knowsCtx.namedNotes) && knowsCtx.namedNotes.length > 0) {
-    mat.push('', 'Notes named here:');
+    mat.push('', 'Notes for this project (reference material):');
     for (const n of knowsCtx.namedNotes) mat.push(`[${n.title}] ${n.text}`);
+  }
+  if ((Array.isArray(knowsCtx.mentionedChapters) && knowsCtx.mentionedChapters.length > 0) || (Array.isArray(knowsCtx.omittedChapters) && knowsCtx.omittedChapters.length > 0)) {
+    const chaps = knowsCtx.mentionedChapters || [];
+    const omitted = knowsCtx.omittedChapters || [];
+    const summaryParts = [
+      ...chaps.map((ch) => `${ch.title} (${ch.cut ? 'beginning only — shortened to fit' : 'whole'})`),
+      ...omitted.map((ch) => `${ch.title} (omitted — over size limit)`),
+    ];
+    mat.push('', 'Other chapters named in the question:');
+    mat.push(`Included: ${summaryParts.join('; ')}.`);
+    for (const ch of chaps) {
+      const head = ch.cut ? `[${ch.ref} · ${ch.title} · beginning only — shortened to fit]` : `[${ch.ref} · ${ch.title}]`;
+      mat.push(`${head}\n${ch.text}`);
+    }
   }
   if (Array.isArray(knowsCtx.rejectedChanges) && knowsCtx.rejectedChanges.length > 0) {
     mat.push('', 'Changes the writer recently rejected or took back in this chapter (do not repeat these):');
@@ -538,7 +563,11 @@ function formatManuscriptMaterialLines(knowsCtx, { anchor = null } = {}) {
   }
   if (Array.isArray(knowsCtx.blocks) && knowsCtx.blocks.length > 0) {
     mat.push('', 'Surrounding passages of this chapter:');
-    for (const b of knowsCtx.blocks) mat.push(`[${b.ref}] ${b.text}`);
+    const curRef = !cleanQuote && anchor?.ref?.includes(':') ? anchor.ref : null;
+    for (const b of knowsCtx.blocks) {
+      const curTag = curRef && b.ref === curRef ? ' · current paragraph' : '';
+      mat.push(`[${b.ref}${curTag}] ${b.text}`);
+    }
   }
   return mat;
 }
@@ -549,7 +578,12 @@ function formatManuscriptMaterialLines(knowsCtx, { anchor = null } = {}) {
 function formatNoteMaterialLines(knowsCtx, { anchor = null } = {}) {
   if (!knowsCtx || !knowsCtx.isNote) return [];
   const mat = [`Note: ${knowsCtx.title || anchor?.ref || ''}`];
-  if (anchor?.quote) mat.push(`Chosen words: "${anchor.quote}"`);
+  const cleanQuote = anchor?.quote ? String(anchor.quote).trim() : '';
+  if (cleanQuote) {
+    mat.push(`Chosen words ("this" / "it" refers to these words): "${cleanQuote}"`);
+  } else {
+    mat.push(`Current note ("this" refers to this note): ${knowsCtx.title || anchor?.ref || ''}`);
+  }
   if (Array.isArray(knowsCtx.earlierThreads) && knowsCtx.earlierThreads.length > 0) {
     mat.push('', 'Earlier questions and answers on this note (build on these, do not start over):');
     for (const pt of knowsCtx.earlierThreads) mat.push(pt.text);
@@ -557,6 +591,24 @@ function formatNoteMaterialLines(knowsCtx, { anchor = null } = {}) {
   if (Array.isArray(knowsCtx.otherQuestions) && knowsCtx.otherQuestions.length > 0) {
     mat.push('', 'Other earlier questions asked on this note (newest first):');
     for (const q of knowsCtx.otherQuestions) mat.push(`- ${q.text}`);
+  }
+  if (Array.isArray(knowsCtx.namedNotes) && knowsCtx.namedNotes.length > 0) {
+    mat.push('', 'Linked notes:');
+    for (const n of knowsCtx.namedNotes) mat.push(`[${n.title}] ${n.text}`);
+  }
+  if ((Array.isArray(knowsCtx.mentionedChapters) && knowsCtx.mentionedChapters.length > 0) || (Array.isArray(knowsCtx.omittedChapters) && knowsCtx.omittedChapters.length > 0)) {
+    const chaps = knowsCtx.mentionedChapters || [];
+    const omitted = knowsCtx.omittedChapters || [];
+    const summaryParts = [
+      ...chaps.map((ch) => `${ch.title} (${ch.cut ? 'beginning only — shortened to fit' : 'whole'})`),
+      ...omitted.map((ch) => `${ch.title} (omitted — over size limit)`),
+    ];
+    mat.push('', 'Chapters named in the question:');
+    mat.push(`Included: ${summaryParts.join('; ')}.`);
+    for (const ch of chaps) {
+      const head = ch.cut ? `[${ch.ref} · ${ch.title} · beginning only — shortened to fit]` : `[${ch.ref} · ${ch.title}]`;
+      mat.push(`${head}\n${ch.text}`);
+    }
   }
   if (Array.isArray(knowsCtx.blocks) && knowsCtx.blocks.length > 0) {
     mat.push('', 'Note text:');
