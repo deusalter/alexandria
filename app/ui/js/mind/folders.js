@@ -9,7 +9,7 @@ import { h } from '../dom.js';
 import { putAway } from '../formula.js';
 import { hand } from '../hand.js';
 import { inSight as sightOf, putBack as toSight, recall } from '../in-sight.js';
-import { go, hrefFor, redraw, replace } from '../router.js';
+import { go, hrefFor, isAutoPicked, redraw, replace } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { fold, holds, sameName, termsOf } from '../match.js';
@@ -1288,7 +1288,18 @@ export function column(P) {
     if (!P.page.isConnected) return;
     list.scrollTop = 0;
     updateWindows({ force: true });
-    if (focusFirst) {
+    if (moving && !movingFocusDest) {
+      const firstFolder = flatIndex.find(x => x.isDir);
+      if (firstFolder) {
+        if (focusFirst) focusLogical(firstFolder);
+        else if (P.col.contains(document.activeElement) || document.activeElement === document.body) {
+          way.querySelector('.nc-here')?.focus({ preventScroll: true });
+        }
+        announce(`Move ${moveLabel()} to ${stem(viewFolder)}, Put it here`);
+      } else {
+        top.querySelector('.nc-top-move button')?.focus({ preventScroll: true });
+      }
+    } else if (focusFirst) {
       if (flatIndex.length) focusLogical(flatIndex[0]);
       else way.querySelector('.nc-here')?.focus({ preventScroll: true });
     } else if (P.col.contains(document.activeElement) || document.activeElement === document.body) {
@@ -2912,7 +2923,7 @@ export async function openDefault(P, fallbackDaybook, { front = false } = {}) {
       transientError = true;
     } else if (res.status === 'exists' && !P.col.contains(document.activeElement)) {
       hasAnyNotes = true;
-      go(toNote(res.path), { replace: true });
+      go(toNote(res.path), { replace: true, picked: isAutoPicked() });
       return;
     }
   }
@@ -2921,7 +2932,7 @@ export async function openDefault(P, fallbackDaybook, { front = false } = {}) {
   const any = (got?.notes || []).some(n => isNote(n.path));
   hasAnyNotes = any;
   if (!any && !moving && hasDaybookEntries()) return fallbackDaybook();
-  if (!transientError && !state.route?.arg && !state.route?.state?.front) replace(HOME, { state: { front: true } });
+  if (!transientError && !state.route?.arg && !state.route?.state?.front) replace(HOME, { state: { front: true }, picked: false });
   return newestNotes(P, got);
 }
 

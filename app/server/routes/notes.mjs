@@ -1,8 +1,8 @@
+import fs from 'node:fs/promises';
 import { preview, putAway } from '../notes/put-away.mjs';
 import { listDailyNotes } from '../notes/daily.mjs';
 import { lookupClientKey, rememberClientKey } from '../idempotency.mjs';
 import { makeNote, destination, evaluate, learnFolder, projectAt } from '../notes/filing.mjs';
-import { followRules } from '../agents/project-rules.mjs';
 import { notifyArchiveChanged } from '../archive.mjs';
 import { refsFollow } from '../notes/followed.mjs';
 import path from 'node:path';
@@ -46,6 +46,19 @@ let obsidianModPromise = null;
 const loadObsidian = () => (obsidianModPromise ||= import('../notes/obsidian.mjs'));
 let askedModPromise = null;
 const loadAsked = () => (askedModPromise ||= import('../team/asked.mjs'));
+let projectRulesModPromise = null;
+const loadProjectRules = () => (projectRulesModPromise ||= import('../agents/project-rules.mjs'));
+async function followRules(archiveDir, ...args) {
+  try {
+    await fs.access(path.join(archiveDir, 'memory', 'project-rules.json'));
+  } catch {
+    return;
+  }
+  const mod = await loadProjectRules();
+  await mod.followRules(archiveDir, ...args);
+}
+let mentionsModPromise = null;
+const loadMentions = () => (mentionsModPromise ||= import('../notes/mentions.mjs'));
 import {
   listTemplates,
   getTemplate,
@@ -57,7 +70,6 @@ import {
   restoreTemplate,
 } from '../notes/templates.mjs';
 import { getCast } from '../notes/cast.mjs';
-import { getMentions } from '../notes/mentions.mjs';
 import { getDaysLeading } from '../notes/in-days.mjs';
 import { getQuotedPassages, getQuotingNotes } from '../notes/quoted.mjs';
 import { MAX_UPLOAD_BYTES } from '../http.mjs';
@@ -494,6 +506,7 @@ export const routes = [
     async handler(_req, res, { archiveDir, query, httpError, sendJson }) {
       const relPath = query.get('path');
       if (!relPath) throw httpError(400, 'Query parameter "path" is required.');
+      const { getMentions } = await loadMentions();
       sendJson(res, 200, await getMentions(archiveDir, relPath));
     },
   },

@@ -48,18 +48,24 @@ const flat = (s) => byItsWords(String(s || '').replace(/<!--|-->|%{2,}/g, '')).r
 const paragraphs = (x) => [].concat(x || []).filter((p) => typeof p === 'string').join('\n\n');
 /** Your own words under a reference, as they stand in the file and as they are given, or null when nothing can be looked up there. */
 async function under(archiveDir, ref, load) {
-  if (ref.startsWith('note:')) {
-    const { resolveLinkedNoteRefSync } = await import('../connections/linked-notes.mjs'), note = resolveLinkedNoteRefSync(archiveDir, null, ref) || resolveLinkedNoteRefSync(archiveDir, null, ref.replace(/#.*$/, ''));
-    return note && { raw: /\.canvas$/i.test(note.notePath) ? onCards(note.text).join('\n\n') : note.text, open: openFile(note.notePath, note.text) };
-  }
-  const id = ref.replace(/:\d+$/, ''), { annotations = [], memories = [], manuscripts = [], works = [] } = await load(), both = (own, printed = '') => ({ raw: [...own, printed].join('\n\n'), open: [...own.map(given), printed].join('\n\n') });
-  const kept = works.flatMap((w) => w.passages || []).find((x) => x.id === id); if (kept) return both([], kept.text);
-  const a = annotations.find((x) => x.id === id); if (a) return both([a.note || ''], a.quote);
-  const day = memories.find((x) => x.id === id); if (day) return both([day.title || '', paragraphs(day.text), ...(day.turns || []).map((t) => t?.text || '')]);
-  const ms = manuscripts.find((x) => x.id === id.split('/')[0]), chapter = (c) => [c.title || '', c.summary || '', paragraphs(c.text)]; if (!ms) return null;
-  const msAll = [ms.title || '', paragraphs(ms.premise), paragraphs(ms.synopsis), ...(ms.chapters || []).flatMap(chapter)];
-  if (!id.includes('/')) return both(msAll);
-  const c = ms.chapters?.find((x) => x.id === id); return c ? { ...both(chapter(c)), scopeKey: ms.id, scope: msAll.map(given).join('\n\n') } : null;
+  const key = String(ref || '');
+  if (load?._under?.has(key)) return load._under.get(key);
+  const work = (async () => {
+    if (key.startsWith('note:')) {
+      const { resolveLinkedNoteRefSync } = await import('../connections/linked-notes.mjs'), note = resolveLinkedNoteRefSync(archiveDir, null, key) || resolveLinkedNoteRefSync(archiveDir, null, key.replace(/#.*$/, ''));
+      return note && { raw: /\.canvas$/i.test(note.notePath) ? onCards(note.text).join('\n\n') : note.text, open: openFile(note.notePath, note.text) };
+    }
+    const id = key.replace(/:\d+$/, ''), { annotations = [], memories = [], manuscripts = [], works = [] } = await load(), both = (own, printed = '') => ({ raw: [...own, printed].join('\n\n'), open: [...own.map(given), printed].join('\n\n') });
+    const kept = works.flatMap((w) => w.passages || []).find((x) => x.id === id); if (kept) return both([], kept.text);
+    const a = annotations.find((x) => x.id === id); if (a) return both([a.note || ''], a.quote);
+    const day = memories.find((x) => x.id === id); if (day) return both([day.title || '', paragraphs(day.text), ...(day.turns || []).map((t) => t?.text || '')]);
+    const ms = manuscripts.find((x) => x.id === id.split('/')[0]), chapter = (c) => [c.title || '', c.summary || '', paragraphs(c.text)]; if (!ms) return null;
+    const msAll = [ms.title || '', paragraphs(ms.premise), paragraphs(ms.synopsis), ...(ms.chapters || []).flatMap(chapter)];
+    if (!id.includes('/')) return both(msAll);
+    const c = ms.chapters?.find((x) => x.id === id); return c ? { ...both(chapter(c)), scopeKey: ms.id, scope: msAll.map(given).join('\n\n') } : null;
+  })();
+  if (load) (load._under ||= new Map()).set(key, work);
+  return work;
 }
 const once = (archiveDir) => { let all; return () => (all ||= import('../archive.mjs').then(({ loadArchive }) => loadArchive(archiveDir, { includeBlocks: false, includeTexts: false }))); };
 /**
@@ -72,11 +78,11 @@ async function howItStands(archiveDir, ref, quote, load) {
   return flat(it.open).includes(words) ? 'open' : flat(it.raw).includes(words) ? 'held' : 'changed';
 }
 /** What you pointed at, asked again before each time it goes: without words that you have put in a note to yourself since, or whose place is gone. */
-export async function pointedAtNow(archiveDir, anchor) {
+export async function pointedAtNow(archiveDir, anchor, load = once(archiveDir)) {
   const now = pointedAt(anchor); if (!now?.quote) return now;
-  const refs = Array.isArray(now.refs) ? now.refs : [now.ref || now.textId || ''], load = once(archiveDir), how = await Promise.all(refs.map((r) => howItStands(archiveDir, r, now.quote, load)));
+  const refs = Array.isArray(now.refs) ? now.refs : [now.ref || now.textId || ''], how = await Promise.all(refs.map((r) => howItStands(archiveDir, r, now.quote, load)));
   if (how.includes('open')) return now;
-  const shut = how.some((h, i) => h === 'held' || (h === 'gone' && /^(?:ms-|h-|a-|note:)/.test(refs[i]))) || (how.includes('gone') && (await notesToYourself(archiveDir)).some((n) => flat(n).includes(flat(now.quote))));
+  const shut = how.some((h, i) => h === 'held' || (h === 'gone' && /^(?:ms-|h-|a-|note:)/.test(refs[i]))) || (how.includes('gone') && (await notesToYourself(archiveDir, load)).some((n) => flat(n).includes(flat(now.quote))));
   return shut ? { ...now, quote: '' } : now;
 }
 const wordsOf = (s) => flat(s).toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
@@ -84,8 +90,8 @@ const wordsOf = (s) => flat(s).toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
  * What an agent wrote down, with the quotations that still stand in what it is given. The same words often stand once more
  * beside a quotation, or in the claim itself: there they go too, with each word that is only in a note to yourself by now.
  */
-export async function stillQuoted(archiveDir, entries) {
-  const load = once(archiveDir), SAID = ['claim', 'question', 'note', 'text', 'summary', 'title'];
+export async function stillQuoted(archiveDir, entries, load = once(archiveDir)) {
+  const SAID = ['claim', 'question', 'note', 'text', 'summary', 'title'];
   const one = async (e) => {
     const lists = ['evidence', 'findings'].filter((k) => Array.isArray(e?.[k])), lost = [], apart = new Set();
     for (const x of lists.flatMap((k) => e[k])) {
@@ -123,6 +129,45 @@ function scopeWordCounts(it, load) {
 }
 /** The archive, read once for everything that is looked up together. */
 export const readOnce = (archiveDir) => once(archiveDir);
+async function withheldIndex(archiveDir, ref, load) {
+  const key = String(ref || '');
+  if (load?._withheld?.has(key)) return load._withheld.get(key);
+  const work = (async () => {
+    const it = await under(archiveDir, key, load); if (!it || !marked(it.raw)) return null;
+    const inOpen = wordsWithNums(it.open), open = new Set(inOpen), rows = (list) => list.slice(2).map((_, i) => list.slice(i, i + 3).join(' ')), openRows = new Set(rows(inOpen)), held = placesOf(it.raw).map(([from, to]) => it.raw.slice(from, to));
+    const inRow = new Set(held.flatMap((x) => rows(wordsWithNums(x))).filter((x) => !openRows.has(x))), own = (w) => !open.has(w) && !SMALL_WORDS.has(w) && !w.match(RUN), openText = flat(it.open);
+    const scopeCounts = scopeWordCounts(it, load);
+    const names = new Set();
+    for (const sent of held.flatMap(sentencesOf)) {
+      const toks = normNums(sent).match(/[\p{L}\p{N}]+/gu) || [];
+      toks.forEach((tok, i) => {
+        const low = tok.toLowerCase();
+        if (low.length <= 1 || !own(low)) return;
+        if (/\p{N}/u.test(tok)) { names.add(low); return; }
+        if (!/\p{Lu}/u.test(tok)) return;
+        if (i === 0 && (WRITING_WORDS.has(low) || STOP_WORDS.has(low))) return;
+        names.add(low);
+      });
+    }
+    const runs = [...new Set(held.flatMap(runsOf))].filter((x) => !openText.includes(x));
+    const phrases = [];
+    for (const sent of held.flatMap(sentencesOf)) {
+      const all = wordsWithNums(sent);
+      const p = [...new Set(all)].filter((w) => w.length > 2 && own(w));
+      if (p.length >= 2) {
+        phrases.push(p);
+      } else if (p.length === 1) {
+        const w = p[0];
+        const loneOrCopula = all.length === 1 || (all.length <= 3 && all.every((t) => t === w || BARE_COPULA.has(t)));
+        const rare = (scopeCounts?.get(w) || 0) < RARE_LIMIT;
+        if (loneOrCopula && w.length >= 4 && !WRITING_WORDS.has(w) && rare) phrases.push(p);
+      }
+    }
+    return { inRow, names, runs, phrases };
+  })();
+  if (load) (load._withheld ||= new Map()).set(key, work);
+  return work;
+}
 /**
  * Whether something said earlier about a note or a draft tells what stands only in a note to yourself there by now: three words of it
  * in a row, a name or a number that is nowhere else in it, or most of what one of its sentences says in other words. A single plain word
@@ -130,36 +175,9 @@ export const readOnce = (archiveDir) => once(archiveDir);
  * everyday word about writing.
  */
 export async function tellsWithheld(archiveDir, ref, said, load = once(archiveDir)) {
-  const it = await under(archiveDir, String(ref || ''), load); if (!it || !marked(it.raw)) return false;
-  const inOpen = wordsWithNums(it.open), open = new Set(inOpen), rows = (list) => list.slice(2).map((_, i) => list.slice(i, i + 3).join(' ')), openRows = new Set(rows(inOpen)), held = placesOf(it.raw).map(([from, to]) => it.raw.slice(from, to));
-  const inRow = new Set(held.flatMap((x) => rows(wordsWithNums(x))).filter((x) => !openRows.has(x))), own = (w) => !open.has(w) && !SMALL_WORDS.has(w) && !w.match(RUN), openText = flat(it.open);
-  const scopeCounts = scopeWordCounts(it, load);
-  const names = new Set();
-  for (const sent of held.flatMap(sentencesOf)) {
-    const toks = normNums(sent).match(/[\p{L}\p{N}]+/gu) || [];
-    toks.forEach((tok, i) => {
-      const low = tok.toLowerCase();
-      if (low.length <= 1 || !own(low)) return;
-      if (/\p{N}/u.test(tok)) { names.add(low); return; }
-      if (!/\p{Lu}/u.test(tok)) return;
-      if (i === 0 && (WRITING_WORDS.has(low) || STOP_WORDS.has(low))) return;
-      names.add(low);
-    });
-  }
-  const runs = [...new Set(held.flatMap(runsOf))].filter((x) => !openText.includes(x));
-  const phrases = [];
-  for (const sent of held.flatMap(sentencesOf)) {
-    const all = wordsWithNums(sent);
-    const p = [...new Set(all)].filter((w) => w.length > 2 && own(w));
-    if (p.length >= 2) {
-      phrases.push(p);
-    } else if (p.length === 1) {
-      const w = p[0];
-      const loneOrCopula = all.length === 1 || (all.length <= 3 && all.every((t) => t === w || BARE_COPULA.has(t)));
-      const rare = (scopeCounts?.get(w) || 0) < RARE_LIMIT;
-      if (loneOrCopula && w.length >= 4 && !WRITING_WORDS.has(w) && rare) phrases.push(p);
-    }
-  }
+  const idx = await withheldIndex(archiveDir, ref, load); if (!idx) return false;
+  const { inRow, names, runs, phrases } = idx;
+  const rows = (list) => list.slice(2).map((_, i) => list.slice(i, i + 3).join(' '));
   return [].concat(said).some((s) => {
     const list = wordsWithNums(s), text = flat(s); if (list.some((w) => names.has(w)) || rows(list).some((x) => inRow.has(x)) || runs.some((x) => text.includes(x))) return true;
     return sentencesOf(s).some((one) => { const has = new Set(wordsWithNums(one)); return phrases.some((p) => p.filter((w) => has.has(w)).length >= Math.min(3, Math.ceil(p.length * 2 / 3))); });
@@ -170,17 +188,21 @@ export const saidByPage = (x) => (typeof x === 'string' ? given(x) : Array.isArr
 
 const marked = (text) => text.includes('<!--') || text.includes('%%');
 /** Every note to yourself in the archive, as it is written there, the longest first. */
-async function notesToYourself(archiveDir) {
-  const out = new Set(), of = (text) => { if (typeof text === 'string' && marked(text)) for (const [from, to] of placesOf(text)) if (/[\p{L}\p{N}]/u.test(text.slice(from, to))) out.add(text.slice(from, to)); };
-  const every = (x) => { if (typeof x === 'string') of(x); else if (Array.isArray(x)) { x.forEach(every); if (x.every((p) => typeof p === 'string')) of(x.join('\n\n')); } else if (x && typeof x === 'object') Object.values(x).forEach(every); };
-  const { loadArchive } = await import('../archive.mjs'); // here and not above: the archive needs the agents, and they need this
-  const archive = await loadArchive(archiveDir, { includeBlocks: false, includeTexts: false });
-  for (const w of archive.works || []) of(w.note);
-  for (const a of archive.annotations || []) of(a.note);
-  every(archive.memories); every(archive.manuscripts);
-  const { db } = await ensureNoteIndexReady(archiveDir);
-  for (const { text } of db.prepare("SELECT n.title || char(10) || char(10) || coalesce(n.said, n.body) AS text FROM notes_fts n JOIN files f ON f.path = n.path WHERE f.kind <> 'table' AND (instr(n.body, '<!--') OR instr(n.body, '%%') OR instr(n.title, '%%') OR instr(n.title, '<!--'))").all()) text.split(/\n\n/, 1).concat(text.slice(text.indexOf('\n\n') + 2)).forEach(of);
-  return [...out].sort((a, b) => b.length - a.length);
+async function notesToYourself(archiveDir, load = null) {
+  if (load?._notesToYourself) return load._notesToYourself;
+  const work = (async () => {
+    const out = new Set(), of = (text) => { if (typeof text === 'string' && marked(text)) for (const [from, to] of placesOf(text)) if (/[\p{L}\p{N}]/u.test(text.slice(from, to))) out.add(text.slice(from, to)); };
+    const every = (x) => { if (typeof x === 'string') of(x); else if (Array.isArray(x)) { x.forEach(every); if (x.every((p) => typeof p === 'string')) of(x.join('\n\n')); } else if (x && typeof x === 'object') Object.values(x).forEach(every); };
+    const archive = load ? await load() : await (once(archiveDir))();
+    for (const w of archive.works || []) of(w.note);
+    for (const a of archive.annotations || []) of(a.note);
+    every(archive.memories); every(archive.manuscripts);
+    const { db } = await ensureNoteIndexReady(archiveDir);
+    for (const { text } of db.prepare("SELECT n.title || char(10) || char(10) || coalesce(n.said, n.body) AS text FROM notes_fts n JOIN files f ON f.path = n.path WHERE f.kind <> 'table' AND (instr(n.body, '<!--') OR instr(n.body, '%%') OR instr(n.title, '%%') OR instr(n.title, '<!--'))").all()) text.split(/\n\n/, 1).concat(text.slice(text.indexOf('\n\n') + 2)).forEach(of);
+    return [...out].sort((a, b) => b.length - a.length);
+  })();
+  if (load) load._notesToYourself = work;
+  return work;
 }
 
 /**

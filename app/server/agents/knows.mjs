@@ -770,10 +770,11 @@ async function loadPartB(archiveDir, {
   if (candidates.length === 0) return { relevant: [], otherQuestions: [], chars: 0 };
 
   // When privacy exclusions exist, verify selected threads' turns via existing `filterPriorTurnsForPrivacy`.
+  const reading = readOnce(archiveDir);
   const verifyThreadPrivacy = async (cand) => {
     let out = cand;
     if (out.quote) {
-      const checkedQuote = await pointedAtNow(archiveDir, { ref: out.ref, quote: out.quote }).catch(() => ({ quote: '' }));
+      const checkedQuote = await pointedAtNow(archiveDir, { ref: out.ref, quote: out.quote }, reading).catch(() => ({ quote: '' }));
       out = { ...out, quote: clipText(checkedQuote?.quote || '', 90) };
     }
     if ((exclusions.items.length === 0 && (!leftOutSet || leftOutSet.size === 0)) || typeof filterPriorTurns !== 'function') return out;
@@ -1368,7 +1369,7 @@ async function loadEarlierThreadsForRef(archiveDir, {
       const [kept] = await stillQuoted(archiveDir, [{
         claim: out.rawQuote,
         evidence: [{ ref: out.ref, quote: out.rawQuote }],
-      }]).catch(() => [null]);
+      }], reading).catch(() => [null]);
       if (!kept || !kept.evidence?.[0]?.quote) return null;
       out = { ...out, quote: clipText(kept.evidence[0].quote, 90) };
     }
