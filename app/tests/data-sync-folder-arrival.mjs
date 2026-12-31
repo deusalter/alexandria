@@ -1346,6 +1346,63 @@ try {
       process.env.ALEXANDRIA_APP_DATA = savedAppData;
     }
   });
+
+  await check('unwritable app data keeps held and newly written files inside an open folder waiting', async () => {
+    const savedAppData = process.env.ALEXANDRIA_APP_DATA;
+    const appDataOk = path.join(root, 'UnwritableFileHoldAppOk');
+    const blockerFile = path.join(root, 'UnwritableFileHoldBlocker');
+    const unwritableAppData = path.join(blockerFile, 'sub');
+    const lib = path.join(root, 'UnwritableFileHoldLib');
+    try {
+      await fs.mkdir(appDataOk, { recursive: true });
+      await atomicWriteFile(blockerFile, 'not a directory\n', 'utf8');
+      process.env.ALEXANDRIA_APP_DATA = appDataOk;
+
+      await ensureArchiveLayout(lib);
+      await atomicWriteFile(path.join(lib, 'memory', 'notes', 'Shut', 'a.md'), '# A\n\nShut.\n', 'utf8');
+      await atomicWriteFile(path.join(lib, 'memory', 'notes', 'Open', 'o.md'), '# O\n\nOpen.\n', 'utf8');
+      await setFolderAgentAccess(lib, 'Shut', false);
+      await atomicWriteJson(path.join(lib, '.alexandria', 'settings-state-cccccccccccccccc.json'), {
+        version: 1,
+        settled: true,
+        at: new Date().toISOString(),
+      });
+
+      const srv1 = await startServer({ archiveDir: lib, port: 0 });
+      try {
+        await reconcileSyncArchive(lib, { autoMerge: false, force: true });
+      } finally {
+        await srv1.close();
+        closeNoteIndex(lib);
+      }
+
+      // Write Open/new.md from outside; start with writable app data: held.
+      await atomicWriteFile(path.join(lib, 'memory', 'notes', 'Open', 'new.md'), '# New\n\nHeld file.\n', 'utf8');
+      const srv2 = await startServer({ archiveDir: lib, port: 0 });
+      try {
+        await reconcileSyncArchive(lib, { autoMerge: false, force: true });
+        assert.equal(await isNoteAllowedForAgents(lib, 'Open/new.md'), false, 'arrived file held before unwritable start');
+      } finally {
+        await srv2.close();
+        closeNoteIndex(lib);
+      }
+
+      // Switch to unwritable app data and also write Open/later.md while closed: both must stay held!
+      process.env.ALEXANDRIA_APP_DATA = unwritableAppData;
+      await atomicWriteFile(path.join(lib, 'memory', 'notes', 'Open', 'later.md'), '# Later\n\nWritten while closed.\n', 'utf8');
+      const srv3 = await startServer({ archiveDir: lib, port: 0 });
+      try {
+        await reconcileSyncArchive(lib, { autoMerge: false, force: true });
+        assert.equal(await isNoteAllowedForAgents(lib, 'Open/new.md'), false, 'already-held file stays held with unwritable app data');
+        assert.equal(await isNoteAllowedForAgents(lib, 'Open/later.md'), false, 'file written while closed stays held with unwritable app data');
+      } finally {
+        await srv3.close();
+        closeNoteIndex(lib);
+      }
+    } finally {
+      process.env.ALEXANDRIA_APP_DATA = savedAppData;
+    }
+  });
 } finally {
   if (prevAppData === undefined) delete process.env.ALEXANDRIA_APP_DATA;
   else process.env.ALEXANDRIA_APP_DATA = prevAppData;

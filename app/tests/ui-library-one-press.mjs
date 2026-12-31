@@ -324,6 +324,33 @@ try {
     assert.ok(msFlapPlate && (msFlapPlate.warmPct + msFlapPlate.coolPct) > 15, `manuscript flap must draw the theme cover plate: ${JSON.stringify(msFlapPlate)}`);
     assert.equal(await page.locator('.lib-flap .lib-flap-board').count(), 0, 'manuscript in Proof must not show plain board');
 
+    // A book WITH a cover picture in Proof also renders Proof's halftone plate in the details panel (day and night),
+    // matching the shelf's ink separation instead of showing a raw undithered <img>.
+    await page.locator(`#book-${shortDescWork.id}`).click();
+    await page.waitForFunction(() => /Harbour Notes/.test(document.querySelector('.lib-flap-title')?.textContent || ''));
+    await page.waitForSelector('.lib-flap .lib-flap-plate');
+    await page.waitForFunction((sel) => {
+      const c = document.querySelector(sel);
+      if (!c || !c.width || !c.height) return false;
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let warm = 0;
+      for (let i = 0; i < d.length; i += 4) if (d[i] > d[i + 2] + 80) warm++;
+      return warm * 100 / (c.width * c.height) > 15;
+    }, '.lib-flap .lib-flap-plate', { timeout: 6000 });
+    const photoFlapNight = await measurePlate('.lib-flap .lib-flap-plate');
+    assert.equal(await page.locator('.lib-flap .lib-flap-img').count(), 0, 'book with picture in Proof must not show raw <img> in details');
+    assert.ok(Math.abs(photoFlapNight.warmPct - photoAfter.warmPct) < 8 && Math.abs(photoFlapNight.coolPct - photoAfter.coolPct) < 8,
+      `Proof night flap cover should match shelf halftone colours: ${JSON.stringify({ photoAfter, photoFlapNight })}`);
+    await page.evaluate(() => window.AX.setLight('day', { transient: true }));
+    await page.waitForTimeout(250);
+    const photoFlapDay = await measurePlate('.lib-flap .lib-flap-plate');
+    const photoShelfDay = await measurePlate(photoSel);
+    assert.equal(await page.locator('.lib-flap .lib-flap-img').count(), 0, 'book with picture in Proof day must not show raw <img> in details');
+    assert.ok(photoFlapDay && photoShelfDay && Math.abs(photoFlapDay.warmPct - photoShelfDay.warmPct) < 8 && Math.abs(photoFlapDay.coolPct - photoShelfDay.coolPct) < 8,
+      `Proof day flap cover should match shelf halftone colours: ${JSON.stringify({ photoShelfDay, photoFlapDay })}`);
+    await page.evaluate(() => window.AX.setLight('night', { transient: true }));
+    await page.waitForTimeout(150);
+
     // A regular book without a picture also shows Proof's drawn plate in the details (not a plain board).
     await page.locator(`#book-${noDescWork.id}`).click();
     await page.waitForFunction(() => /Plain Soundings/.test(document.querySelector('.lib-flap-title')?.textContent || ''));
@@ -332,6 +359,12 @@ try {
     const bareBookPlate = await measurePlate('.lib-flap .p-plate');
     assert.ok(bareBookPlate && (bareBookPlate.warmPct + bareBookPlate.coolPct) > 15, `book without picture in Proof must show Proof's drawn plate: ${JSON.stringify(bareBookPlate)}`);
     assert.equal(await page.locator('.lib-flap .lib-flap-board').count(), 0, 'book without picture in Proof must not show plain board');
+
+    // In Mordant, a book with a cover picture still renders its photographic cover image (untouched by Proof's plate flag).
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant&light=day#library/${shortDescWork.id}`, { waitUntil: 'load' });
+    await page.waitForSelector(`.page.library .shelf #book-${shortDescWork.id}`);
+    await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-img');
+    assert.equal(await page.locator('.lib-flap .lib-flap-plate').count(), 0, 'Mordant photo cover in flap must stay photographic');
 
     // In Mordant, a book without a picture shows Mordant's painted cover canvas (and no duplicate #book- IDs).
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant&light=day#library/${noDescWork.id}`, { waitUntil: 'load' });
