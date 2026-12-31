@@ -165,21 +165,23 @@ try {
       const word = await page.evaluate(() => {
         const blks = [...document.querySelectorAll('.book .blk')].filter(el => {
           const r = el.getBoundingClientRect();
-          return r.width > 80 && r.bottom > 80 && r.top < window.innerHeight - 100;
+          return r.width > 80 && r.bottom > 60 && r.top < window.innerHeight - 80;
         });
         for (const blk of blks) {
           const w = document.createTreeWalker(blk, NodeFilter.SHOW_TEXT);
           let n;
           while ((n = w.nextNode())) {
-            const m = /[A-Za-z][A-Za-z\u00ad]{6,}[A-Za-z]/.exec(n.data);
-            if (!m) continue;
-            const rg = document.createRange();
-            rg.setStart(n, m.index); rg.setEnd(n, m.index + m[0].length);
-            const rects = [...rg.getClientRects()];
-            if (rects.length !== 1) continue;
-            const r = rects[0];
-            if (r.top >= 90 && r.bottom <= window.innerHeight - 110 && r.left >= 80 && r.right <= window.innerWidth - 80) {
-              return { x1: r.left + 2, y1: r.top + r.height / 2, x2: r.right - 2, y2: r.top + r.height / 2 };
+            const re = /[A-Za-z][A-Za-z\u00ad]{3,}[A-Za-z]/g;
+            let m;
+            while ((m = re.exec(n.data))) {
+              const rg = document.createRange();
+              rg.setStart(n, m.index); rg.setEnd(n, m.index + m[0].length);
+              const rects = [...rg.getClientRects()].filter(q => q.width > 12 && q.height > 6);
+              if (rects.length !== 1) continue;
+              const r = rects[0];
+              if (r.top >= 64 && r.bottom <= window.innerHeight - 84 && r.left >= 40 && r.right <= window.innerWidth - 40) {
+                return { x1: r.left + 2, y1: r.top + r.height / 2, x2: r.right - 2, y2: r.top + r.height / 2 };
+              }
             }
           }
         }
