@@ -743,20 +743,29 @@ function drawPlanet(ctx, W, H, P) {
   drawRings(true);
 }
 
+const ATLAS_LAND_HUES = {
+  mordant:      { day: ['#8C3A1E', '#245275', '#7A5B0A'], night: ['#E9A36B', '#8FB0D0', '#E2C96B'] },
+  zwischenraum: { day: ['#E8D5A8', '#74BCE0', '#EB785E'], night: ['#E8D5A8', '#74BCE0', '#EB785E'] },
+  proof:        { day: ['#2B3BD9', '#C2410C', '#0B7A68'], night: ['#8C9AFF', '#F2C94C', '#5FD0E6'] },
+  habitus:      { day: ['#A8102F', '#184A94', '#855208'], night: ['#FF6A84', '#7CA6FF', '#F2B857'] },
+  engine:       { day: ['#B0361E', '#265894', '#855C08'], night: ['#EB7B64', '#7AA6EB', '#E6BF4E'] },
+  legenda:      { day: ['#2438C8', '#B3245F', '#077052'], night: ['#8A9BFF', '#FF7CAE', '#52D9A8'] },
+  glossa:       { day: ['#A5321B', '#1D4B8F', '#7A5908'], night: ['#F27C64', '#86AEFA', '#EBC44F'] },
+  fairsheet:    { day: ['#1B4D91', '#A3471A', '#3B6E24'], night: ['#64BBE0', '#EB9654', '#8ED172'] },
+  selvedge:     { day: ['#AD174E', '#214AC1', '#096554'], night: ['#FF82AB', '#96B2FF', '#5EDBB4'] },
+  tacet:        { day: ['#AD2710', '#2040C7', '#006E58'], night: ['#FF7A59', '#88A4FF', '#4AD49C'] },
+  lucubration:  { day: ['#8C3B0C', '#1D4B82', '#705808'], night: ['#F2AE5C', '#90B6FA', '#EBD96E'] },
+};
+
 function drawAtlas(ctx, W, H, P) {
   // Full-bleed living cartographic map: three organic tinted lands, bundled strait streams, notes & books.
   ctx.fillStyle = rgba(P.ground, 1);
   ctx.fillRect(0, 0, W, H);
 
-  const cs = getComputedStyle(document.documentElement);
-  const pClaude = parseRgb(cs.getPropertyValue('--p-claude'), P.accent);
-  const pCodex = parseRgb(cs.getPropertyValue('--p-codex'), P.dark ? [116, 198, 178] : [48, 114, 98]);
-  const pAnti = parseRgb(cs.getPropertyValue('--p-antigravity'), P.dark ? [154, 168, 240] : [74, 90, 168]);
-  const landCols = [
-    mix(P.accent, pClaude, 0.35),
-    mix(pCodex, P.accent, 0.12),
-    mix(pAnti, P.ink, 0.14),
-  ];
+  const theme = document.documentElement.dataset.theme || 'mordant';
+  const darkGround = (P.ground[0] * 0.2126 + P.ground[1] * 0.7152 + P.ground[2] * 0.0722) < 95;
+  const spec = ATLAS_LAND_HUES[theme] || ATLAS_LAND_HUES.mordant;
+  const landCols = spec[darkGround ? 'night' : 'day'].map(h => parseRgb(h, P.accent));
 
   // Organic land definitions (2 top lands + 1 lower-right land with a nested sub-land)
   const lands = [
