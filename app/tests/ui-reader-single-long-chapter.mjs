@@ -251,16 +251,23 @@ try {
 
     // Immediately turn a page while background slicing is running.
     await page.keyboard.press('ArrowRight');
-    await page.waitForFunction(() => window.AX.state.page.flow.sheetIndex === 1, null, { timeout: 5000 });
+    await page.waitForFunction(() => window.AX.state.page.flow.sheetIndex === 1 && !document.querySelector('.leaf-stage.active'), null, { timeout: 5000 });
 
     // Immediately choose words on the open spread and verify the selection bar stands.
     const selBox = await page.evaluate(() => {
       const flow = window.AX.state.page.flow;
       const colRect = flow.active.col.getBoundingClientRect();
       for (const el of flow.active.col.querySelectorAll('p.blk')) {
-        const r = el.getBoundingClientRect();
-        if (r.left >= colRect.left - 4 && r.right <= colRect.right + 4 && r.height > 20) {
-          return { x1: r.left + 12, x2: r.left + 180, y: r.top + 12 };
+        const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        for (let tn; (tn = w.nextNode());) {
+          if (tn.data.trim().length < 24) continue;
+          const range = document.createRange();
+          range.selectNodeContents(tn);
+          for (const r of range.getClientRects()) {
+            if (r.left >= colRect.left - 4 && r.right <= colRect.right + 4 && r.top >= colRect.top && r.bottom <= colRect.bottom && r.width > 160 && r.height > 8) {
+              return { x1: r.left + 8, x2: Math.min(r.right - 8, r.left + 170), y: r.top + r.height / 2 };
+            }
+          }
         }
       }
       return null;
