@@ -246,12 +246,15 @@ try {
 
   const setState = async (theme, light) => {
     await page.evaluate(([t, l]) => {
-      window.AX?.userSetTheme?.(t, { quiet: true });
-      window.AX?.setLight?.(l);
-      if (document.documentElement.dataset.light !== l) document.documentElement.dataset.light = l;
+      window.AX.userSetTheme(t, { quiet: true });
+      window.AX.setLight(l);
     }, [theme, light]);
     await dressAll(page);
-    await page.waitForTimeout(250);
+    await page.waitForFunction(
+      ([t, l]) => document.documentElement.dataset.theme === t && document.documentElement.dataset.light === l,
+      [theme, light],
+      { timeout: 6000 },
+    );
   };
 
   await page.goto(`${srv.baseUrl}/#reader/${workId}`, { waitUntil: 'domcontentloaded' });

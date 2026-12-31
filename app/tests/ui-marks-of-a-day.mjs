@@ -223,8 +223,9 @@ try {
     try {
       await coldPage.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#days/${rangeFile}?v=snap:${encodeURIComponent(rangeSnap.id || rangeSnap.snapshot.id)}`);
       await coldPage.waitForFunction(() => document.querySelector('.tw-text')?.innerText.includes('Epilogue cold note'));
-      const coldDays = await coldPage.evaluate((wid) => {
-        const w = window.AX?.A?.get?.(wid);
+      const coldDays = await coldPage.evaluate(async (wid) => {
+        const { A } = await import('/ui/js/archive.js');
+        const w = A.get(wid);
         const sections = [];
         let cur = '';
         for (const el of document.querySelectorAll('.tw-text > *')) {
@@ -246,9 +247,10 @@ try {
       await coldPage.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant#library/${rangeId}`);
       await coldPage.waitForSelector('.lib-flap:not([hidden]) .lib-flap-chapters');
       const coldLib = await coldPage.evaluate(async (wid) => {
+        const { A } = await import('/ui/js/archive.js');
         const { openLabel } = await import('/ui/js/router.js');
         const { headingIndexAt } = await import('/ui/js/found-headings.js');
-        const w = window.AX.A.get(wid);
+        const w = A.get(wid);
         const hereChap = document.querySelector('.lib-flap .lib-flap-ch.here .lib-flap-ch-name')?.textContent?.trim() || '';
         const betaLabel = openLabel(w);
         const betaRailIdx = headingIndexAt(w, { textId: 't-rc-2', block: 't-rc-2:1' });
