@@ -677,7 +677,7 @@ html[data-nav="left"] #rail-here.is-studio .rh-chapters {
 }
 html[data-nav="left"] #rail-here.is-studio .rh-studio-drawer {
   flex: 1 1 0;
-  min-height: calc(176 * var(--u));
+  min-height: calc(210 * var(--u));
   display: flex;
   flex-direction: column;
   overflow: hidden;

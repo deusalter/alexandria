@@ -89,10 +89,10 @@ export function makeContents(o) {
     const hList = list.clientHeight;
     if (!hList) return;
     const mainRows = rows.filter((r) => !r.inner);
-    const sample = mainRows[0]?.el;
-    const rowH = sample?.offsetHeight || 28;
     const minRows = Math.min(3, Math.max(1, mainRows.length || 3));
-    const minList = Math.ceil(rowH * minRows) + 6;
+    const minList = (mainRows.length
+      ? mainRows.slice(0, minRows).reduce((sum, r) => sum + (r.el?.offsetHeight || 28), 0)
+      : minRows * 28) + 12;
     const endH = endBar.offsetHeight || 42;
     const wantInList = endInList ? (hList - endH) < minList + 4 : hList < minList;
     if (wantInList === endInList) return;
