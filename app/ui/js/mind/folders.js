@@ -10,6 +10,7 @@ import { putAway } from '../formula.js';
 import { hand } from '../hand.js';
 import { inSight as sightOf, putBack as toSight, recall } from '../in-sight.js';
 import { go, hrefFor, isAutoPicked, redraw, replace } from '../router.js';
+import { isFolded, revealRail } from '../rail.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { fold, holds, sameName, termsOf } from '../match.js';
@@ -333,6 +334,7 @@ export const startMoving = (pathOrItems, isFolder = false, opts = {}) => {
   moving = items;
   movingFocusDest = !!opts.focusDest;
   movingQuery = '';
+  if (isFolded() && openPage?.col && !openPage.col.getClientRects().length) revealRail();
   redraw();
 };
 export const isMoving = () => moving != null;
@@ -2274,24 +2276,40 @@ async function folderMenu(P, button, targetFolder = viewFolder) {
 }
 /** One line in the column to write a name on. */
 function nameIt(P, was, done, anchor, prepend = false) {
+  const returnTo = anchor?.querySelector?.('a, button') || null;
   const box = h('input', { class: 'nc-name', value: was, 'aria-label': 'Name' });
   if (anchor && prepend) anchor.prepend(box);
   else if (anchor) anchor.after(box);
   else (P.col.querySelector('.nc-tree') || [...P.col.querySelectorAll('.nc-day')].at(-1)).after(box);
   box.focus();
   box.select();
+  const giveBack = () => {
+    if (!nowhere()) return;
+    if (returnTo?.isConnected) returnTo.focus({ preventScroll: true });
+    else (P.col.querySelector('.nc-tree a.on') || P.col.querySelector('.nc-find') || P.page?.querySelector('.ns-title, .sheet'))?.focus({ preventScroll: true });
+  };
+  let closed = false;
+  const leave = () => {
+    if (closed) return;
+    closed = true;
+    box.remove();
+  };
   // Taking the box away takes the focus from it, so leaving is the one way out.
   box.addEventListener('keydown', e => {
     const v = box.value.trim();
     if (e.key === 'Enter') {
-      box.blur();
-      if (v && v !== was) done(v).catch(failed);
+      e.preventDefault();
+      leave();
+      if (v && v !== was) Promise.resolve(done(v)).then(giveBack, err => { failed(err); giveBack(); });
+      else giveBack();
     } else if (e.key === 'Escape') {
+      e.preventDefault();
       e.stopPropagation();
-      box.blur();
+      leave();
+      giveBack();
     }
   });
-  box.addEventListener('blur', () => box.remove());
+  box.addEventListener('blur', leave);
 }
 
 /** What you typed, as it can name a file. */
@@ -2486,6 +2504,11 @@ async function undoBatch(completed, { alreadyReverted = false } = {}) {
     }
   }
   toast(failedErr ? 'Some items could not be put back.' : 'Put back.');
+  if (nowhere()) {
+    const find = document.querySelector('.nc-find');
+    const target = cur?.page?.querySelector('.ns-title, .sheet') || (find?.getClientRects().length && !find.closest('[inert]') ? find : null);
+    target?.focus({ preventScroll: true });
+  }
 }
 async function moveMany(items, destFolder, { stay = true, openMoved = false } = {}) {
   const here = openPage, startHash = location.hash, portraits = cast().catch(() => null);
@@ -2535,6 +2558,10 @@ async function moveMany(items, destFolder, { stay = true, openMoved = false } = 
     for (const p of [...patches].reverse()) revertMoveItem(p);
     openPage?.redrawColumn?.().catch(() => {});
     openPage?.redrawFolder?.().catch(() => {});
+    if (nowhere()) {
+      const find = document.querySelector('.nc-find');
+      (openPage?.page?.querySelector('.ns-title, .sheet') || (find?.getClientRects().length && !find.closest('[inert]') ? find : null))?.focus({ preventScroll: true });
+    }
     serverDone.then(() => {
       if (completed.length) void undoBatch(completed, { alreadyReverted: true });
     });
@@ -2702,7 +2729,11 @@ async function putHere(P) {
 /** The buttons for moving are gone: the keyboard goes to what stands in their place. */
 function drawnAgain() {
   redraw();
-  if (nowhere()) document.querySelector('.nc-find')?.focus({ preventScroll: true });
+  if (nowhere()) {
+    const find = document.querySelector('.nc-find');
+    if (find && find.getClientRects().length && !find.closest('[inert]')) find.focus({ preventScroll: true });
+    else openPage?.page?.querySelector('.ns-title, .sheet')?.focus({ preventScroll: true });
+  }
 }
 export async function throwAway(path, then) {
   const from = openPage, wasHash = location.hash;

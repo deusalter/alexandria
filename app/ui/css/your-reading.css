@@ -79,7 +79,13 @@
   white-space: nowrap;
 }
 .cd-tick.is-empty {
-  opacity: 0.62;
+  opacity: 0.85;
+}
+html[data-theme=proof] .cd-tick {
+  font: 13px/1.1 var(--f-text);
+  letter-spacing: 0.02em;
+  text-transform: none;
+  font-variant-numeric: tabular-nums;
 }
 .cd-tick.is-on {
   color: var(--accent-ink, var(--accent));

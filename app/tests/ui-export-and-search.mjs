@@ -227,12 +227,12 @@ try {
     assert.equal(state.inBooks.length, 1, `In books should list only chapter 6, got ${JSON.stringify(state.inBooks)}`);
     assert.match(state.inBooks[0], /watch 6/i, `remaining In books hit should be Watch 6, got ${state.inBooks[0]}`);
 
-    // Narrow to In books and verify count & rows still exclude all 5 marks
+    // Narrow to In books alone: all 6 book passages are available when you ask for In books by itself
     await page.locator('#hits .fi-group[data-kind="words"]').click();
     await page.waitForSelector('#hits .fi-back');
     const narrowed = await page.locator('#hits .fi-hit').allInnerTexts();
-    assert.equal(narrowed.length, 1, `narrowed In books should have 1 row, got ${JSON.stringify(narrowed)}`);
-    assert.match(narrowed[0], /watch 6/i);
+    assert.equal(narrowed.length, 6, `narrowed In books should show all 6 book passages, got ${JSON.stringify(narrowed)}`);
+    assert.ok(narrowed.some((r) => /watch 6/i.test(r)), `narrowed In books should include Watch 6: ${JSON.stringify(narrowed)}`);
 
     // Check ARIA listbox strictly owns only options and no buttons live inside [role="listbox"]
     assert.equal(state.fieldControls, state.listboxId, 'combobox aria-controls should target the listbox');
