@@ -160,6 +160,24 @@ try {
     await importObsidianVault(to, { vaultPath: from, folders: ['', 'Open', n, `${n}/sub`].map((p) => ({ path: p, action: 'notes', allowAgents: !p.startsWith(n) })) });
     assert.deepEqual([(await getNote(to, `${safePath(n)}/sub/x.md`)).allowAgents, (await getNote(to, 'Open/y.md')).allowAgents], [false, true]);
   });
+  await check('a copy kept beside a top-level note keeps its default access state', async () => {
+    const shared = path.join(root, 'shared-beside');
+    fs.mkdirSync(path.join(shared, 'memory', 'notes'), { recursive: true });
+    fs.mkdirSync(path.join(shared, 'privacy'), { recursive: true });
+    fs.writeFileSync(path.join(shared, 'privacy', 'exclusions.json'), JSON.stringify({
+      version: 1,
+      updated: new Date().toISOString(),
+      sharedNotesClosedOnce: true,
+      items: [{ ref: 'all:linked-notes', kind: 'scope', label: '', added: '2026-12-30' }],
+      allow: [{ ref: 'note:Open.md', kind: 'linked-note', label: 'Open.md', added: '2026-12-30' }],
+    }));
+    put(path.join(shared, 'memory', 'notes', 'Arrived.md'), 'Arrived outside.\n');
+    put(path.join(shared, 'memory', 'notes', 'Open.md'), 'Opened before.\n');
+    const copyClosed = await keepBeside(shared, 'Arrived.md', 'Edited arrived copy.\n');
+    const copyOpen = await keepBeside(shared, 'Open.md', 'Edited open copy.\n');
+    assert.equal(copyClosed.allowAgents, false, 'copy beside default-closed note stays closed');
+    assert.equal(copyOpen.allowAgents, true, 'copy beside open note stays open');
+  });
 } finally {
   await mcp.close(); closeAllNoteIndexes(); fs.rmSync(root, { recursive: true, force: true });
 }
