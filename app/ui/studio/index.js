@@ -831,7 +831,13 @@ export function mount(host, route, ctx) {
     if (u.docChanged && draft && chapterless()) queueMicrotask(aChapter); // an undo history kept from before it was so
     if (u.docChanged) trackToday(u);
     draft.changed(u); checkEmptiedChapters(u); draftVoice?.changed(u); if (aloud && !drawing) drawing = requestAnimationFrame(() => { drawing = 0; if (!dead) aloud.draw(); }); sides?.update(u); if (view && u.selectionSet) atName(); if (u.transactions.some((t) => t.scrollIntoView)) aim({ pos: st().selection.main.head, how: { y: 'nearest', yMargin: u.transactions.some((t) => t.isUserEvent('structure')) ? 96 : 5 } }); if (u.docChanged || u.selectionSet) { const s = now(); if (s && s.end - s.body < 60000) tellFoot(); tell(); }
-    if (u.docChanged) { contents?.later(); if (contents?.open) contents.sums(); find?.later(); if (u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete') || t.isUserEvent('undo') || t.isUserEvent('redo'))) { wrote(); voicePage?.wrote(); } }
+    if (u.docChanged) {
+      const orderChanged = u.startState.field(places).map((e) => e.kind + e.n).join(',') !== u.state.field(places).map((e) => e.kind + e.n).join(',');
+      contents?.later(orderChanged);
+      if (contents?.open) contents.sums();
+      find?.later();
+      if (u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete') || t.isUserEvent('undo') || t.isUserEvent('redo'))) { wrote(); voicePage?.wrote(); }
+    }
     if (type.held && u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete') || (t.isUserEvent('select') && !t.isUserEvent('select.pointer')))) requestAnimationFrame(() => !dead && !find.open && hold());
     refreshVisible();
   }

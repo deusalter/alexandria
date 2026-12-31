@@ -227,7 +227,7 @@ export function makeContents(o) {
   const head = (r) => { if (r.inner) return r.pos; const s = section(st(), r.i) || r.s; return s.kind === 'chapter' ? s.body : s.name; };
   // Into a chapter a template has just written you go to the place it left for you.
   const into = (r) => (!r.inner ? beginIn(st(), section(st(), r.i)) : null) ?? head(r);
-  const see = (r) => o.go(head(r), { focus: false, y: r.inner ? 60 : undefined }), later = () => { clearTimeout(wait); wait = setTimeout(() => { if (open) drag ? later() : draw(rows[on]?.key, true); }, 140); };   // never under a row you carry
+  const see = (r) => o.go(head(r), { focus: false, y: r.inner ? 60 : undefined }), later = (now = false) => { clearTimeout(wait); if (now && open && !drag) { draw(rows[on]?.key, true); return; } wait = setTimeout(() => { if (open) drag ? later() : draw(rows[on]?.key, true); }, 140); };   // never under a row you carry
   const step = (i) => { choose(i); clearTimeout(wait); wait = setTimeout(() => { if (open) { see(rows[on]); draw(rows[on].key); } }, 90); };
 
   // ---- changing it ----

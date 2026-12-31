@@ -521,17 +521,30 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     });
     const p = await open(a, `/${t.MS}/02`, await t.context({ viewport: { width: 1280, height: 800 } }));
     await here(p);
-    await p.click('#rail-edge');
-    await p.waitForSelector('#rail-here.is-studio .pp-row.chapter');
+    if (await p.evaluate(() => document.documentElement.dataset.railFolded === 'true')) await p.click('#rail-edge');
+    await p.waitForFunction(() => {
+      if (document.documentElement.dataset.railFolded === 'true') return false;
+      const rows = [...document.querySelectorAll('#rail-here.is-studio .pp-row.chapter')];
+      return rows.length >= 6 && rows.every((el) => el.getBoundingClientRect().width > 0);
+    });
 
+    const chapterOrder = () => p.evaluate(() => [...document.querySelectorAll('#rail-here .pp-row.chapter .pp-t')].map((el) => el.textContent.trim()));
     const dragRow = async (fromName, toName, below = false) => {
-      const aBox = await p.locator('#rail-here .pp-row.chapter', { hasText: fromName }).boundingBox();
-      const bBox = await p.locator('#rail-here .pp-row.chapter', { hasText: toName }).boundingBox();
-      ok(aBox && bBox, `rows ${fromName} and ${toName} visible`);
+      const beforeOrder = await chapterOrder();
+      const aLoc = p.locator('#rail-here .pp-row.chapter', { hasText: fromName });
+      const bLoc = p.locator('#rail-here .pp-row.chapter', { hasText: toName });
+      await aLoc.waitFor({ state: 'visible' });
+      await aLoc.scrollIntoViewIfNeeded();
+      const aBox = await aLoc.boundingBox();
+      ok(aBox, `row ${fromName} visible`);
       await p.mouse.move(aBox.x + 40, aBox.y + aBox.height / 2);
       await p.mouse.down();
+      await bLoc.scrollIntoViewIfNeeded();
+      const bBox = await bLoc.boundingBox();
+      ok(bBox, `row ${toName} visible`);
       await p.mouse.move(bBox.x + 40, below ? bBox.y + bBox.height - 3 : bBox.y + 3, { steps: 8 });
       await p.mouse.up();
+      await within(async () => JSON.stringify(await chapterOrder()) !== JSON.stringify(beforeOrder), `drag ${fromName} -> ${toName} reorders list`);
       await settle(p);
     };
     const selectBetween = (fromNeedle, toNeedle) => p.evaluate(([aStr, bStr]) => {
@@ -619,9 +632,9 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
 
     // 5. Structural reorder invariant in text.js holds for scene, heading, keyboard move, and external replace
     const invariantOk = await p.evaluate(async () => {
-      const { EditorState } = await import('/ui/vendor/codemirror/state.js');
+      const { EditorState, Transaction } = await import('/ui/vendor/codemirror/state.js');
       const { history, undo } = await import('/ui/vendor/codemirror/commands.js');
-      const { join, manuscript, move, moveHeading, moveScene, orderOf, replace, section, sections } = await import('/ui/studio/text.js');
+      const { join, manuscript, move, moveHeading, moveScene, orderOf, orderSelectionAfter, replace, section } = await import('/ui/studio/text.js');
       const order = orderOf({ chapters: [{ n: 1, title: 'One' }, { n: 2, title: 'Two' }, { n: 3, title: 'Three' }] });
       const texts = {
         '01': '## First\n\nAlpha line.\n\n## Second\n\nBeta line.\n\n***\n\nScene two text.',
@@ -635,9 +648,15 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
       const mv = move(st, 1, 3);
       const afterMove = st.update({ ...mv, selection: { anchor: aPos, head: st.doc.length - 2 } }).state;
       if (!afterMove.selection.main.empty) return 'move did not collapse widened selection';
-      // Undo of that move must not resurrect a broken selection
+      // Undo of that move (which passes filter: false in CodeMirror) is caught by orderSelectionAfter (used in editor.js dispatchTransactions)
       let afterUndo = afterMove;
-      undo({ state: afterMove, dispatch(tr) { afterUndo = tr.state; } });
+      undo({
+        state: afterMove,
+        dispatch(tr) {
+          const safe = orderSelectionAfter(tr);
+          afterUndo = safe ? tr.state.update({ selection: safe, annotations: Transaction.addToHistory.of(false) }).state : tr.state;
+        },
+      });
       if (!afterUndo.selection.main.empty) return 'undo of move resurrected selection';
       // Scene move and heading move collapse widened selection
       const s1 = section(st, 0);
