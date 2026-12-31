@@ -183,8 +183,40 @@ function run() {
 const warm = to => { alpha = Math.max(alpha, to); run(); };
 const does = {
   start,
+  update(m) {
+    n = m.places.length / 2;
+    X = new Float32Array(n); Y = new Float32Array(n); VX = new Float32Array(n); VY = new Float32Array(n);
+    HELD = new Uint8Array(n);
+    R = m.size; Q = new Float32Array(n); LAND = m.land;
+    for (let i = 0; i < n; i++) (X[i] = m.places[2 * i]), (Y[i] = m.places[2 * i + 1]), (Q[i] = 1 + Math.min(6, m.weight[i] * 1.5));
+    lands = m.lands.map(l => ({ ...l, vx: 0, vy: 0, held: false, kids: [], notes: [] }));
+    lands.forEach((l, k) => l.parent >= 0 && lands[l.parent].kids.push(k));
+    for (let i = 0; i < n; i++) if (LAND[i] >= 0) lands[LAND[i]].notes.push(i);
+    links = m.links;
+    spare.length = 0;
+    busyLands = false;
+    between = null;
+    put = -1;
+    goal = 0;
+    if (Array.isArray(m.pinnedNodes)) {
+      for (const i of m.pinnedNodes) if (i >= 0 && i < n) HELD[i] = 1;
+    }
+    if (m.dragNote != null && m.dragNote >= 0 && m.dragNote < n) {
+      HELD[m.dragNote] = 1;
+      goal = 0.22;
+    }
+    if (m.dragLand != null && m.dragLand >= 0 && m.dragLand < lands.length) {
+      asTheyLie();
+      lands[m.dragLand].held = true;
+      busyLands = true;
+      goal = Math.max(goal, 0.03);
+    }
+    alpha = Math.max(m.alpha || 0, goal > 0 ? 0.03 : 0);
+    if (alpha > STILL || goal > 0) run();
+    else { tell(); postMessage({ op: 'still' }); }
+  },
   hold(m) { HELD[m.i] = 1; X[m.i] = m.x; Y[m.i] = m.y; if (m.pin) { warm(0.14); } else { goal = 0.22; warm(0.12); } },
-  drop(m) { HELD[m.i] = 0; goal = 0; run(); },
+  drop(m) { HELD[m.i] = 0; goal = 0; if (m.pin) warm(0.24); else run(); },
   land(m) { const l = lands[m.k]; if (!l.held) asTheyLie(); l.held = true; busyLands = true; put = -1; carry(l, m.x - l.x, m.y - l.y); goal = 0.03; warm(0.03); },
   landDrop(m) {
     const l = lands[m.k];
