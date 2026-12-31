@@ -244,7 +244,7 @@ html[data-light=night] .lib-flap-cover {
   text-wrap: pretty;
 }
 .lib-flap-desc p { margin: 0; }
-.lib-flap-desc p + p { margin-top: var(--s-3); }
+.lib-flap-desc .bk-desc-p + .bk-desc-p { margin-top: var(--s-3); }
 .lib-flap-desc .word.bk-desc-more { margin: var(--s-2) 0 0; padding: 0; height: auto; font-size: var(--t-2); color: var(--ground-soft); }
 .lib-flap-desc .word.bk-desc-more:hover, .lib-flap-desc .word.bk-desc-more:focus-visible { color: var(--ground-ink); }
 
@@ -300,7 +300,6 @@ html[data-light=night] .lib-flap-cover {
   color: var(--ink-you, var(--ground-ink));
 }
 .lib-flap-note p { margin: 0; }
-.lib-flap-note p + p { margin-top: var(--s-2); }
 
 .lib-flap-section { padding-top: var(--s-4); border-top: 1px solid color-mix(in srgb, var(--rule) 72%, transparent); }
 .lib-flap-sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-3); margin-bottom: var(--s-2); }
@@ -637,17 +636,17 @@ html[data-theme=zwischenraum] .lib-flap { background: var(--ground); border-inli
   .lib-journal :is(.lib-ties,.lib-margin,.lib-said,.lib-at) { display: none !important; }
 }
 
-.page.library > .shelf:focus-visible:has([aria-selected=true]),
-.page.library .lib-shelf-pane > .shelf:focus-visible:has([aria-selected=true], [data-cursor=true]) { outline: none !important; box-shadow: none !important; clip-path: var(--pane, none); }
+.page.library > .shelf.has-selected:focus-visible,
+.page.library .lib-shelf-pane > .shelf:is(.has-selected, .has-cursor):focus-visible { outline: none !important; box-shadow: none !important; clip-path: var(--pane, none); }
 .page.library > .shelf:focus-visible > .st-frame,
 .page.library .lib-shelf-pane > .shelf:focus-visible > .st-frame { display: none; }
 .page.library > .shelf:focus-visible [role=option][aria-selected=true],
 .page.library .lib-shelf-pane > .shelf:focus-visible [role=option][aria-selected=true],
-.page.library .lib-shelf-pane > .shelf:focus-visible:not(:has([aria-selected=true])) [role=option][data-cursor=true] { outline: 2px solid var(--focus, var(--accent)) !important; outline-offset: 1px !important; }
+.page.library .lib-shelf-pane > .shelf:not(.has-selected):focus-visible [role=option][data-cursor=true] { outline: 2px solid var(--focus, var(--accent)) !important; outline-offset: 1px !important; }
 @media (forced-colors: active) {
   .page.library > .shelf:focus-visible [role=option][aria-selected=true],
   .page.library .lib-shelf-pane > .shelf:focus-visible [role=option][aria-selected=true],
-  .page.library .lib-shelf-pane > .shelf:focus-visible:not(:has([aria-selected=true])) [role=option][data-cursor=true] { outline: 3px solid Highlight !important; }
+  .page.library .lib-shelf-pane > .shelf:not(.has-selected):focus-visible [role=option][data-cursor=true] { outline: 3px solid Highlight !important; }
 }
 .library .lib-lean { transform-origin: bottom left; }
 .library .lib-label .lib-tool { clip-path: none; color: var(--accent-ink); opacity: .95; }

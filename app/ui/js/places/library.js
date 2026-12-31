@@ -204,6 +204,8 @@ export function shelve(page, shelf, app, ctx, held, label, more, { indexHost = p
 
   const syncCursor = () => {
     const cur = ctx.cursor || ctx.selected;
+    shelf.classList.toggle('has-selected', Boolean(ctx.selected));
+    shelf.classList.toggle('has-cursor', Boolean(cur));
     for (const opt of shelf.querySelectorAll('[role=option][data-cursor]')) {
       if (opt.id !== 'book-' + cur) opt.removeAttribute('data-cursor');
     }
