@@ -143,11 +143,38 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
     }
   }
   const height = view ? view.bottom - body.top : Infinity, all = { left: [], right: [] };
+  const vh = typeof window !== 'undefined' ? window.innerHeight || 900 : 900;
+  const bandRectCache = !view && P._bands?.length ? new Map() : null;
+  const bandOf = (it) => {
+    if (!bandRectCache) return null;
+    const band = placeOf(it)?.closest?.('.blk-band');
+    if (!band) return null;
+    let rec = bandRectCache.get(band);
+    if (!rec) {
+      const meta = P._bands.find((b) => b.el === band) || null;
+      rec = { band, rect: band.getBoundingClientRect(), meta };
+      bandRectCache.set(band, rec);
+    }
+    return rec;
+  };
   // read everything first, write afterwards
   for (const side of ['left', 'right']) for (const it of P.items[side]) {
     // Only a Reader leaf takes its note out of the margin. Studio still lays its notes out here.
     if ((!P.view && it.leaf) || it.el.classList.contains('under') || (skipBook && it.kind === 'book')) continue;
-    const r = topOf(it, view); it._ar = r;
+    let r = null;
+    const bInfo = bandOf(it);
+    if (bInfo && (bInfo.rect.bottom < -vh * 1.5 || bInfo.rect.top > vh * 2.5)) {
+      const bi = it.block && P._blockIndex ? P._blockIndex.get(it.block) : null;
+      const span = bInfo.meta ? Math.max(1, bInfo.meta.end - bInfo.meta.start) : 1;
+      const frac = bInfo.meta && bi != null ? Math.max(0, Math.min(1, (bi - bInfo.meta.start) / span)) : 0.5;
+      const y = bInfo.rect.top + frac * bInfo.rect.height;
+      r = { left: col.left, right: col.right, top: y, bottom: y + 20, width: col.width, height: 20 };
+      it._bandApprox = bInfo.band;
+    } else {
+      it._bandApprox = null;
+      r = topOf(it, view);
+    }
+    it._ar = r;
     it._shown = !!r && (!view || (r.right > view.left + 2 && r.left < view.right - 2 && r.top < view.bottom && r.bottom > view.top));
     if (r && it.rise) it.el.hidden = false; it._y = r ? (it.rise ? it.rise(r.top) : r.top) - body.top : 0; if (!it._shown) it._top = null;   // rise: one that keeps in sight as long as its words are; what stands on another sheet has no place here
     const dest = it.fixedSide
