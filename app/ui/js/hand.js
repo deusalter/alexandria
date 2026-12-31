@@ -181,6 +181,7 @@ function saveState(drawn = true) {
     .map(e => ({
       n: e.n,
       ...(typeof e.ts === 'number' && Number.isFinite(e.ts) ? { ts: e.ts } : {}),
+      ...(typeof e.redoAt === 'number' && Number.isFinite(e.redoAt) ? { redoAt: e.redoAt } : {}),
       batch: e.batch,
       d: cleanDirectiveForStore(e.d),
       status: e.status,
@@ -695,23 +696,46 @@ function markReplayed(frame, e) {
   if (!set) { set = new Set(); replayedOnFrame.set(frame, set); }
   set.add(e);
 }
-function sendGraph(e, list, gid = graphHost.gid, isReplay = false) {
+function sendGraph(e, list, gid = graphHost.gid, isReplay = false, opts = {}) {
   const q = queueOf(gid);
-  q.push({ entry: e, replay: isReplay });
+  const undone = Boolean(isReplay && opts.undone);
+  q.push({ entry: e, replay: isReplay, undone });
   const fr = graphHost.frames[gid] && graphHost.frames[gid].frame;
   markReplayed(fr, e);
+  if (!isReplay) {
+    let cleared = false;
+    for (const x of hand.log) {
+      if (x.d.verb === 'graph.direct' && x.graph === gid && x.redoAt != null) {
+        delete x.redoAt;
+        cleared = true;
+      }
+    }
+    if (cleared) saveState();
+  }
   const at = typeof e?.ts === 'number' && Number.isFinite(e.ts) ? e.ts : (isReplay ? (Number(e?.n) || 0) : nextTs());
-  graphHost.post({ type: 'graph.direct', list, entryId: e?.n ?? null, at, replay: isReplay }, gid);
+  graphHost.post({
+    type: 'graph.direct',
+    list,
+    entryId: e?.n ?? null,
+    at,
+    replay: isReplay,
+    ...(undone ? { undone: true, redoAt: opts.redoAt } : {}),
+  }, gid);
   if (e && !isReplay) setTimeout(() => { if (e.status === 'sent') { e.status = 'silent'; const i = q.findIndex(x => x.entry === e); if (i >= 0) q.splice(i, 1); saveState(); hand.redraw(); } }, 45000);
 }
-/** Replays any active graph.direct arrangements onto a freshly loaded or redrawn graph frame. */
+/** Replays any active (and on Atlas, Ctrl+Z-undone redoable) graph.direct arrangements onto a freshly loaded frame. */
 hand.replayGraph = function (gid) {
   const rec = graphHost.frames[gid];
   if (!rec || !rec.frame || !rec.ready) return;
   const seen = replayedOnFrame.get(rec.frame);
   if (!seen) graphQueues[gid] = [];
-  const activeForGraph = hand.log.filter(x => x.status === 'applied' && x.d.verb === 'graph.direct' && x.graph === gid);
-  for (const e of activeForGraph) {
+  const forGraph = hand.log.filter(
+    x =>
+      x.d.verb === 'graph.direct' &&
+      x.graph === gid &&
+      (x.status === 'applied' || (gid === 'atlas' && x.status === 'stepped-back' && typeof x.redoAt === 'number' && Number.isFinite(x.redoAt))),
+  );
+  for (const e of forGraph) {
     if (seen && seen.has(e)) continue;
     const rawList = (e.d.params && (e.d.params._sendList || e.d.params.list)) || [];
     if (!rawList.length) continue;
@@ -719,7 +743,8 @@ hand.replayGraph = function (gid) {
     const badIdx = new Set((val.refused || []).map(r => r.index));
     const sendList = rawList.filter((_, idx) => !badIdx.has(idx));
     if (!sendList.length) continue;
-    sendGraph(e, sendList.map(x => Object.assign({ agent: e.d.agent }, x)), gid, true);
+    const undone = e.status === 'stepped-back';
+    sendGraph(e, sendList.map(x => Object.assign({ agent: e.d.agent }, x)), gid, true, undone ? { undone: true, redoAt: e.redoAt } : {});
   }
 };
 function graphControl(msg) { graphHost.post(Object.assign({ type: 'graph.control' }, msg)); }
@@ -740,6 +765,18 @@ hand.redraw = () => { if (!document.getElementById('hand').hidden) draw(); };
 // Atlas also notifies the shell when Ctrl+Z / Ctrl+Shift+Z inside the map undoes or redoes an agent's entry.
 window.addEventListener('message', ev => {
   const m = ev.data || {};
+  if (m.type === 'graph.branched') {
+    const gid = graphHost.gidOf(ev.source); if (!gid) return;
+    let cleared = false;
+    for (const x of hand.log) {
+      if (x.d.verb === 'graph.direct' && x.graph === gid && x.redoAt != null) {
+        delete x.redoAt;
+        cleared = true;
+      }
+    }
+    if (cleared) saveState();
+    return;
+  }
   if (m.type === 'graph.undid' || m.type === 'graph.redid') {
     const gid = graphHost.gidOf(ev.source); if (!gid) return;
     const entry = m.entryId != null
@@ -749,8 +786,13 @@ window.addEventListener('message', ev => {
           : [...hand.log].reverse().find(x => x.status === 'stepped-back' && x.d.verb === 'graph.direct' && x.graph === gid));
     if (!entry) return;
     const nextStatus = m.type === 'graph.undid' ? 'stepped-back' : 'applied';
-    if (entry.status !== nextStatus) {
+    const nextRedoAt = m.type === 'graph.undid'
+      ? (typeof m.redoAt === 'number' && Number.isFinite(m.redoAt) ? m.redoAt : nextTs())
+      : undefined;
+    if (entry.status !== nextStatus || entry.redoAt !== nextRedoAt) {
       entry.status = nextStatus;
+      if (nextRedoAt !== undefined) entry.redoAt = nextRedoAt;
+      else delete entry.redoAt;
       saveState();
       drawStamp();
       hand.redraw();
@@ -1016,9 +1058,12 @@ hand.start = function () {
       .map((e, idx) => {
         const ts = typeof e.ts === 'number' && Number.isFinite(e.ts) ? e.ts : idx + 1;
         if (ts > lastTs) lastTs = ts;
+        const redoAt = typeof e.redoAt === 'number' && Number.isFinite(e.redoAt) ? e.redoAt : null;
+        if (redoAt != null && redoAt > lastTs) lastTs = redoAt;
         return {
           n: Number(e.n) || idx + 1,
           ts,
+          ...(redoAt != null ? { redoAt } : {}),
           batch: Number(e.batch) || 1,
           d: Object.assign({ target: {}, params: {} }, e.d),
           status: e.status === 'sent' && e.d.verb === 'graph.direct' ? 'applied' : (e.status || 'applied'),

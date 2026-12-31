@@ -23,6 +23,7 @@ export function marksApart(now, then, chapters = []) {
   const sorted = all.map((x, i) => [x, place(x), i]).sort(([, a, i], [, b, j]) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2] || i - j).map(([x]) => x);
   return sorted.map(({ at, mine, theirs }) => {
     const [a, b] = [said(mine), said(theirs)], chapter = chapterOf(at);
-    return a && b && a.quote === b.quote && a.note === b.note ? { chapter, same: a } : { chapter, mine: a, theirs: b };
+    const target = at.target || at.block || null;
+    return a && b && a.quote === b.quote && a.note === b.note ? { chapter, target, same: a } : { chapter, target, mine: a, theirs: b };
   });
 }

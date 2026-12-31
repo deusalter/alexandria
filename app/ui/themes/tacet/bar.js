@@ -16,7 +16,9 @@ function measurePlaceRows() {
   const head = document.getElementById('head');
   if (!head) return [];
   const hr = head.getBoundingClientRect();
-  return [...document.querySelectorAll('#places .place')].map((p) => {
+  return [...document.querySelectorAll('#places :is(.rail-morning, .place)')]
+    .filter((p) => !p.hidden && p.getBoundingClientRect().height > 0)
+    .map((p) => {
     const r = p.getBoundingClientRect();
     const rg = document.createRange();
     rg.selectNodeContents(p);
