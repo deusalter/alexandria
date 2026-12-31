@@ -265,12 +265,36 @@ export function mount(host, route, ctx) {
     if (fitFrame) { cancelAnimationFrame(fitFrame); fitFrame = 0; }
     layoutFoot();
   }
+  let tailMeasureCtx = null, tailBudgetFont = '', tailBudgetWithLeft = 0, tailBudgetTimeOnly = 0;
+  function tailBudgets() {
+    const cs = getComputedStyle(place);
+    const fontKey = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    if (fontKey === tailBudgetFont && tailBudgetWithLeft > 0) {
+      return { withLeft: tailBudgetWithLeft, timeOnly: tailBudgetTimeOnly };
+    }
+    const fs = parseFloat(cs.fontSize) || 14;
+    tailMeasureCtx ||= document.createElement('canvas').getContext('2d');
+    const measure = (s) => {
+      if (!tailMeasureCtx) return Math.ceil(s.length * fs * 0.52);
+      tailMeasureCtx.font = fontKey;
+      return Math.ceil(tailMeasureCtx.measureText(s).width);
+    };
+    // Worst-case tail widths (with and without "N left in this chapter"), including dot separators,
+    // button padding, and the reading-year candle mark. Measured once per foot font so layout never
+    // flips when reading time arrives late or cycles between chapter, book, and page.
+    const extra = Math.ceil(fs * 3.8);
+    tailBudgetWithLeft = measure('99 left in this chapter · 12 h 59 min left in this book') + extra;
+    tailBudgetTimeOnly = measure('99 pages, 59 min left in this chapter') + extra;
+    tailBudgetFont = fontKey;
+    return { withLeft: tailBudgetWithLeft, timeOnly: tailBudgetTimeOnly };
+  }
   function layoutFoot() {
     if (dead || scan || !foot.isConnected || foot.classList.contains('saying')) return;
     const f = foot.getBoundingClientRect();
     if (f.width <= 0) return;
     const prevFocus = document.activeElement;
     if (FOOT_MODES.some((m) => foot.classList.contains(m))) foot.classList.remove(...FOOT_MODES);
+    if (place.style.getPropertyValue('--tail-shift')) place.style.removeProperty('--tail-shift');
     const nameEl = place.querySelector(':scope > :is(.read-name, .way-back)');
     const actsOut = () => actsFar.getBoundingClientRect().right > f.right + 0.5 || actsNear.getBoundingClientRect().left < f.left - 0.5;
     const actsHit = () => {
@@ -295,16 +319,60 @@ export function mount(host, route, ctx) {
         || b.right > actsFar.getBoundingClientRect().left - 0.5
         || b.left < f.left - 0.5 || b.right > f.right + 0.5;
     };
-    if (!leftEl.hidden && tight()) foot.classList.add('foot-no-left');
-    if (tight()) foot.classList.add('foot-wide');
-    if (place.querySelector('.read-time, .read-year') && tight()) foot.classList.add('foot-no-time');
-    if (numCut() || actsHit() || (nameEl?.classList.contains('way-back') && nameEl.offsetWidth < Math.min(nameEl.scrollWidth, 72))) {
-      foot.classList.add('foot-compact');
+
+    const footCs = getComputedStyle(foot);
+    const rtl = footCs.direction === 'rtl';
+    const gap = parseFloat(footCs.columnGap) || 12;
+    const nearR = actsNear.getBoundingClientRect().right;
+    const farL = actsFar.getBoundingClientRect().left;
+    const freeLeft = nearR + gap;
+    const freeRight = farL - gap;
+    const freeW = freeRight - freeLeft;
+    const pRect = place.getBoundingClientRect();
+    const placeW = pRect.width;
+    const nameClipped = Boolean(nameEl && nameEl.offsetWidth > 0 && nameEl.scrollWidth > nameEl.clientWidth + 1);
+    const coreFits = !ctx.quote && !nameClipped && placeW > 0 && placeW <= freeW + 0.5 && !actsOut() && !coreOver();
+
+    if (coreFits) {
+      const { withLeft, timeOnly } = tailBudgets();
+      const canLeft = !usingPrintPages();
+      const actualTailW = tailEl.isConnected ? tailEl.offsetWidth : 0;
+      const needWithLeft = canLeft ? Math.max(withLeft, !leftEl.hidden ? actualTailW : 0) : timeOnly;
+      const needTimeOnly = Math.max(timeOnly, leftEl.hidden ? actualTailW : 0);
+      let reserved = 0;
+      if (canLeft && placeW + needWithLeft <= freeW) {
+        reserved = needWithLeft;
+      } else if (placeW + needTimeOnly <= freeW) {
+        foot.classList.add('foot-no-left');
+        reserved = needTimeOnly;
+      } else {
+        foot.classList.add('foot-no-left', 'foot-no-time');
+        reserved = 0;
+      }
+      let shift = 0;
+      if (reserved > 0) {
+        if (!rtl && (pRect.right + reserved > freeRight || pRect.left < freeLeft)) {
+          const targetL = freeLeft + Math.max(0, (freeW - (placeW + reserved)) / 2);
+          shift = Math.round(targetL - pRect.left);
+        } else if (rtl && (pRect.left - reserved < freeLeft || pRect.right > freeRight)) {
+          const targetR = freeRight - Math.max(0, (freeW - (placeW + reserved)) / 2);
+          shift = Math.round(targetR - pRect.right);
+        }
+      }
+      if (shift) place.style.setProperty('--tail-shift', `${shift}px`);
+    } else {
+      if (!ctx.quote) foot.classList.add('foot-no-left', 'foot-no-time');
+      else if (!leftEl.hidden && tight()) foot.classList.add('foot-no-left');
+      if (tight()) foot.classList.add('foot-wide');
+      if (ctx.quote && place.querySelector('.read-time, .read-year') && tight()) foot.classList.add('foot-no-time');
+      if (numCut() || actsHit() || (nameEl?.classList.contains('way-back') && nameEl.offsetWidth < Math.min(nameEl.scrollWidth, 72))) {
+        foot.classList.add('foot-compact');
+      }
+      if (numCut() || actsOut()) foot.classList.add('foot-no-name');
+      if (numCut() || actsNear.getBoundingClientRect().right > actsFar.getBoundingClientRect().left + 0.5 || actsOut()) foot.classList.add('foot-least');
+      if (numCut()) foot.classList.add('foot-page-only');
+      if (numCut()) foot.classList.add('foot-no-page');
     }
-    if (numCut() || actsOut()) foot.classList.add('foot-no-name');
-    if (numCut() || actsNear.getBoundingClientRect().right > actsFar.getBoundingClientRect().left + 0.5 || actsOut()) foot.classList.add('foot-least');
-    if (numCut()) foot.classList.add('foot-page-only');
-    if (numCut()) foot.classList.add('foot-no-page');
     if (prevFocus && prevFocus.isConnected && document.activeElement !== prevFocus && getComputedStyle(prevFocus).display !== 'none') {
       prevFocus.focus({ preventScroll: true });
     }
