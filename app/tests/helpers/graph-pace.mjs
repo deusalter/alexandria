@@ -173,10 +173,12 @@ export async function paceSuite(graphs) {
     );
     await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Harbour Datums', author: 'Arthur Venn', year: '1902' }), 'two.epub');
     browser = await launchBrowser();
-    for (const name of graphs)
+    for (const name of graphs) {
       await runner.check(`${name}: fewer pixels while it travels, all of them at rest`, () => paces(name, false));
-    for (const name of graphs.filter(name => FINEST[name]))
+    }
+    for (const name of graphs.filter(name => FINEST[name])) {
       await runner.check(`${name}: a strong computer draws every pixel and every point all the time`, () => paces(name, true));
+    }
   } finally {
     if (browser) await browser.close();
     if (srv) await srv.stop();
