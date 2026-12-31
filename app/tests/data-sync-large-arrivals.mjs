@@ -157,6 +157,19 @@ try {
       assert.equal(await isNoteAllowedForAgents(dir, 'Open/DuringSettle.md'), false, 'arrived file waits while pre-existing settings copy is present');
       assert.equal(await settleRules(dir), true, 'settleRules merges pre-existing copy');
       assert.equal(await isNoteAllowedForAgents(dir, 'Open/DuringSettle.md'), false, 'settling pre-existing copy does not falsely release waiting file');
+
+      // (f) An older settings file (updated before the file arrived) does not falsely release a waiting file,
+      //     nor does a subsequent local settings edit
+      await atomicWriteFile(path.join(dir, 'memory', 'notes', 'Open', 'DuringOldRules.md'), '# Old\n\nArrived after older rules.\n', 'utf8');
+      assert.equal(await isNoteAllowedForAgents(dir, 'Open/DuringOldRules.md'), false, 'file waits initially');
+      const liveDoc = await getExclusions(dir);
+      await atomicWriteJson(path.join(dir, 'privacy', 'exclusions.json'), {
+        ...liveDoc,
+        updated: new Date(Date.now() - 60_000).toISOString(),
+      });
+      assert.equal(await isNoteAllowedForAgents(dir, 'Open/DuringOldRules.md'), false, 'older settings file does not release waiting file');
+      await setFolderAgentAccess(dir, 'UnrelatedClosed', false);
+      assert.equal(await isNoteAllowedForAgents(dir, 'Open/DuringOldRules.md'), false, 'local settings edit after older rules still keeps file held');
     } finally {
       setExternalFolderHoldMs(null);
     }

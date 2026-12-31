@@ -104,30 +104,34 @@ export async function inspectRulesSig(base) {
   const beside = fileNames.includes(RULES_NAME) ? fileNames : [...fileNames, RULES_NAME];
   const parts = [];
   let exists = false;
+  let maxUpdatedMs = 0;
 
   for (const name of fileNames) {
     const abs = path.join(privDir, name);
     const st = await fs.stat(abs).catch(() => null);
     const placeholder = detectCloudPlaceholder(name, st);
     if (placeholder && placeholder.originalName.toLowerCase() === RULES_NAME) {
-      return { ready: false, exists: false, sig: '' };
+      return { ready: false, exists: false, sig: '', maxUpdatedMs: 0 };
     }
     if (!isRulesCopyName(name, beside)) continue;
     try {
       const buf = await fs.readFile(abs);
       const text = buf.toString('utf8').replace(/^\uFEFF/, '');
-      JSON.parse(text);
+      const parsed = JSON.parse(text);
+      const updatedMs = typeof parsed?.updated === 'string' ? Date.parse(parsed.updated) : NaN;
+      const fileTimeMs = Number.isFinite(updatedMs) ? updatedMs : (st ? st.mtimeMs : 0);
+      if (fileTimeMs > maxUpdatedMs) maxUpdatedMs = fileTimeMs;
       const h = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 16);
       parts.push(`${name}:${buf.length}:${st ? Math.floor(st.mtimeMs) : 0}:${h}`);
       exists = true;
     } catch {
-      if (name === RULES_NAME) return { ready: false, exists: false, sig: '' };
+      if (name === RULES_NAME) return { ready: false, exists: false, sig: '', maxUpdatedMs: 0 };
     }
   }
 
-  if (!exists) return { ready: true, exists: false, sig: 'none' };
+  if (!exists) return { ready: true, exists: false, sig: 'none', maxUpdatedMs: 0 };
   const sig = crypto.createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 16);
-  return { ready: true, exists: true, sig };
+  return { ready: true, exists: true, sig, maxUpdatedMs };
 }
 
 /** Return true when any proper ancestor folder of normalized `relKey` is in `folderKeySet`. */
@@ -148,6 +152,7 @@ function hasAncestorInSet(relKey, folderKeySet) {
 async function folderSnapshotFromLists(notesRoot, folderRel, folderPrefix, childFolders, childFiles, preStats = null) {
   const parts = [];
   let hasPlaceholder = false;
+  let maxMtimeMs = 0;
   const prefixLen = folderPrefix.length;
 
   for (const sub of childFolders) {
@@ -163,12 +168,13 @@ async function folderSnapshotFromLists(notesRoot, folderRel, folderPrefix, child
       try { st = fsSync.statSync(path.join(notesRoot, file), { throwIfNoEntry: false }); } catch {}
     }
     if (detectCloudPlaceholder(path.posix.basename(rel), st)) hasPlaceholder = true;
+    if (st && typeof st.mtimeMs === 'number' && st.mtimeMs > maxMtimeMs) maxMtimeMs = st.mtimeMs;
     parts.push(`f:${rel}:${st ? st.size : -1}`);
   }
 
   parts.sort();
   const snapshot = crypto.createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 16);
-  return { snapshot, hasPlaceholder };
+  return { snapshot, hasPlaceholder, maxMtimeMs: Math.floor(maxMtimeMs) };
 }
 
 function fileSnapshotSync(notesRoot, fileRel, preStats = null) {
@@ -178,7 +184,8 @@ function fileSnapshotSync(notesRoot, fileRel, preStats = null) {
     try { st = fsSync.statSync(abs, { throwIfNoEntry: false }); } catch {}
   }
   const hasPlaceholder = Boolean(detectCloudPlaceholder(path.posix.basename(fileRel), st));
-  return { size: st ? st.size : -1, hasPlaceholder };
+  const mtimeMs = st && typeof st.mtimeMs === 'number' ? Math.floor(st.mtimeMs) : 0;
+  return { size: st ? st.size : -1, hasPlaceholder, mtimeMs };
 }
 
 const stateCache = new Map(); // statePath -> { stamp, raw }
@@ -752,7 +759,7 @@ export async function heldExternalPaths(archiveDir, rulesDoc, accessFn, prewalke
     const arrKey = arrivedFolderByKey.get(key) ?? null;
     const entry = arrKey !== null ? state.arrived[arrKey] : null;
     ensureFolderIndex();
-    const { snapshot, hasPlaceholder } = await folderSnapshotFromLists(
+    const { snapshot, hasPlaceholder, maxMtimeMs } = await folderSnapshotFromLists(
       notesRoot,
       folder,
       `${folder}/`,
@@ -765,6 +772,7 @@ export async function heldExternalPaths(archiveDir, rulesDoc, accessFn, prewalke
       state.arrived[folder] = {
         firstSeenAt: now,
         lastChangedAt: now,
+        itemMtimeMs: maxMtimeMs,
         rulesSig: rulesState.sig,
         snapshot,
       };
@@ -775,7 +783,12 @@ export async function heldExternalPaths(archiveDir, rulesDoc, accessFn, prewalke
       continue;
     }
 
-    const rulesUpdated = rulesState.ready && rulesState.exists && rulesState.sig !== entry.rulesSig;
+    const minRulesMs = Math.max(
+      typeof entry.firstSeenAt === 'number' ? entry.firstSeenAt : 0,
+      typeof entry.itemMtimeMs === 'number' ? entry.itemMtimeMs : 0
+    );
+    const rulesChangedSig = rulesState.ready && rulesState.exists && rulesState.sig !== entry.rulesSig;
+    const rulesUpdated = rulesChangedSig && rulesState.maxUpdatedMs >= minRulesMs;
     if (rulesUpdated && !hasPlaceholder) {
       state.known.push(folder);
       knownKeys.add(key);
@@ -786,10 +799,19 @@ export async function heldExternalPaths(archiveDir, rulesDoc, accessFn, prewalke
       continue;
     }
 
-    if (hasPlaceholder || entry.snapshot !== snapshot) {
+    if (rulesChangedSig && rulesState.maxUpdatedMs < minRulesMs) {
       state.arrived[arrKey] = {
         ...entry,
+        rulesSig: rulesState.sig,
+      };
+      dirty = true;
+    }
+
+    if (hasPlaceholder || entry.snapshot !== snapshot) {
+      state.arrived[arrKey] = {
+        ...(state.arrived[arrKey] || entry),
         lastChangedAt: now,
+        itemMtimeMs: Math.max(typeof entry.itemMtimeMs === 'number' ? entry.itemMtimeMs : 0, maxMtimeMs),
         snapshot,
       };
       dirty = true;
@@ -879,12 +901,13 @@ export async function heldExternalPaths(archiveDir, rulesDoc, accessFn, prewalke
     statCount += 1;
     const arrKey = arrivedFileByKey.get(key) ?? null;
     const entry = arrKey !== null ? state.arrivedFiles[arrKey] : null;
-    const { size, hasPlaceholder } = fileSnapshotSync(notesRoot, file, preStats);
+    const { size, hasPlaceholder, mtimeMs } = fileSnapshotSync(notesRoot, file, preStats);
 
     if (!entry) {
       state.arrivedFiles[file] = {
         firstSeenAt: now,
         lastChangedAt: now,
+        itemMtimeMs: mtimeMs,
         rulesSig: rulesState.sig,
         size,
       };
@@ -894,7 +917,12 @@ export async function heldExternalPaths(archiveDir, rulesDoc, accessFn, prewalke
       continue;
     }
 
-    const rulesUpdated = rulesState.ready && rulesState.exists && rulesState.sig !== entry.rulesSig;
+    const minRulesMs = Math.max(
+      typeof entry.firstSeenAt === 'number' ? entry.firstSeenAt : 0,
+      typeof entry.itemMtimeMs === 'number' ? entry.itemMtimeMs : 0
+    );
+    const rulesChangedSig = rulesState.ready && rulesState.exists && rulesState.sig !== entry.rulesSig;
+    const rulesUpdated = rulesChangedSig && rulesState.maxUpdatedMs >= minRulesMs;
     if (rulesUpdated && !hasPlaceholder) {
       state.knownFiles.push(file);
       knownFileKeys.add(key);
@@ -904,10 +932,19 @@ export async function heldExternalPaths(archiveDir, rulesDoc, accessFn, prewalke
       continue;
     }
 
-    if (hasPlaceholder || entry.size !== size) {
+    if (rulesChangedSig && rulesState.maxUpdatedMs < minRulesMs) {
       state.arrivedFiles[arrKey] = {
         ...entry,
+        rulesSig: rulesState.sig,
+      };
+      dirty = true;
+    }
+
+    if (hasPlaceholder || entry.size !== size) {
+      state.arrivedFiles[arrKey] = {
+        ...(state.arrivedFiles[arrKey] || entry),
         lastChangedAt: now,
+        itemMtimeMs: Math.max(typeof entry.itemMtimeMs === 'number' ? entry.itemMtimeMs : 0, mtimeMs),
         size,
       };
       dirty = true;

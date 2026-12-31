@@ -156,7 +156,7 @@ function stampsOf(archiveDir, names, out = new Map(), fileStats = null) {
     try { st = statSync(path.join(top, rel), { throwIfNoEntry: false, ...EXACT }); } catch { /* held by another program: not as it was */ }
     if (st) {
       out.set(rel, stampOf(st));
-      if (fileStats) fileStats.set(rel, { size: Number(st.size), blocks: Number(st.blocks ?? 0) });
+      if (fileStats) fileStats.set(rel, { size: Number(st.size), blocks: Number(st.blocks ?? 0), mtimeMs: Number(st.mtimeMs) });
     }
   }
   return out;
