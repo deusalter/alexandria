@@ -706,7 +706,7 @@ function rankLinkedNotesForGraph(linkedNotes, noteLinks) {
  * Reads at most `MAX_NOTE_TERM_DOCS` top notes (most-linked, most-recent) via the unique `ref_key` index
  * so even 500 books + 5,000 notes stays well under 2 seconds on a cold first build.
  */
-async function computeNoteTermLinks(idx, linkedNotes, noteLinks, texts, manuscripts, termSync, booksKey, was) {
+async function computeNoteTermLinks(idx, linkedNotes, noteLinks, texts, manuscripts, termSync, booksKey, was, sharedBodies = null) {
   const drafts = [];
   for (const ms of manuscripts || []) {
     for (const ch of ms.chapters || []) {
@@ -824,12 +824,17 @@ async function computeNoteTermLinks(idx, linkedNotes, noteLinks, texts, manuscri
   const CHUNK = 200;
   for (let i = 0; i < toRead.length; i += CHUNK) {
     const slice = toRead.slice(i, i + CHUNK);
-    const refKeys = slice.map((n) => `note-doc:${n.relPath}`);
-    const ph = refKeys.map(() => '?').join(',');
-    const rows = idx.db
-      .prepare(`SELECT entity_id, content FROM search_docs WHERE ref_key IN (${ph})`)
-      .all(...refKeys);
-    const contentById = new Map(rows.map((r) => [r.entity_id, r.content || '']));
+    const missing = sharedBodies ? slice.filter((n) => !sharedBodies.has(n.id)) : slice;
+    const contentById = sharedBodies || new Map();
+    if (missing.length > 0) {
+      const refKeys = missing.map((n) => `note-doc:${n.relPath}`);
+      const ph = refKeys.map(() => '?').join(',');
+      const rows = idx.db
+        .prepare(`SELECT entity_id, content FROM search_docs WHERE ref_key IN (${ph})`)
+        .all(...refKeys);
+      const found = new Map(rows.map((r) => [r.entity_id, r.content || '']));
+      for (const n of missing) contentById.set(n.id, found.get(n.id) || '');
+    }
 
     for (const n of slice) {
       const body = contentById.get(n.id);
@@ -1281,6 +1286,7 @@ async function assembleGraph(idx, plan, prepared, keep) {
         rel = booksKey && was && was.booksKey === booksKey
           ? { links: was.links, workKeywords: new Map(Object.entries(was.workKeywords)) }
           : computeRelationsFromDb(idx, corpus.works, corpus.texts, termSync);
+        const sharedBodies = new Map();
         const ties = await computeNoteTermLinks(
           idx,
           noteData.linkedNotes,
@@ -1289,7 +1295,8 @@ async function assembleGraph(idx, plan, prepared, keep) {
           corpus.manuscripts,
           termSync,
           booksKey,
-          was
+          was,
+          sharedBodies
         );
         const mentions = await computeNoteMentionLinks(
           idx,
@@ -1298,7 +1305,8 @@ async function assembleGraph(idx, plan, prepared, keep) {
           corpus.works,
           corpus.texts,
           corpus.manuscripts,
-          was
+          was,
+          sharedBodies
         );
         noteTermLinks = ties.noteTermLinks;
         noteMentionLinks = mentions.noteMentionLinks;
@@ -1309,6 +1317,8 @@ async function assembleGraph(idx, plan, prepared, keep) {
           noteMentionLinks: mentions.noteMentionLinks,
           mentionsNamesKey: mentions.mentionsNamesKey,
           mentionsNoteStates: mentions.mentionsNoteStates,
+          mentionsPhraseMap: mentions.mentionsPhraseMap,
+          mentionsLinkedOut: mentions.mentionsLinkedOut,
           isLarge,
           booksKey,
         };

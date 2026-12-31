@@ -92,6 +92,50 @@ for (const [what, [most, change]] of Object.entries(steps)) {
   });
 }
 
+// Mention-specific incremental cases: adding/renaming a mentioned title, heading & alias changes,
+// and two/three notes sharing the same title must read only affected notes and match asFromNothing().
+await fs.writeFile(note('Note 6.md'), '# Note 6\n\nEarlier we crossed Salt Bridge and met Bramwell near the old Amber Beacon.\n');
+await fs.writeFile(note('Note 7.md'), '# Note 7\n\nSurveyors returned to Salt Bridge and checked [[Lantern Alias]] before dark.\n');
+await fs.writeFile(note('Note 8.md'), '# Note 8\n\nA courier carried news from Silver Quarry toward Bramwell at dusk.\n');
+await withArchiveIndex(archive, (idx) => idx.sync({ force: true }));
+await all(archive);
+
+const mentionSteps = {
+  'adding a note whose title two others mention': [3, async () => fs.writeFile(note('Sea/Salt Bridge.md'), '# Salt Bridge\n\nStone arches over the inlet.\n')],
+  'renaming a note and changing its heading': [4, async () => {
+    await fs.rm(note('Sea/Salt Bridge.md'));
+    await fs.writeFile(note('Sea/Silver Quarry.md'), '# Silver Quarry\n\nLimestone benches above the water.\n');
+  }],
+  'adding a note with a frontmatter alias linked by another note': [2, async () => fs.writeFile(
+    note('Sea/Amber Beacon.md'),
+    '---\naliases:\n  - Lantern Alias\n---\n# Amber Beacon\n\nCoastline light.\n',
+  )],
+  'removing the frontmatter alias while keeping the note': [2, async () => fs.writeFile(
+    note('Sea/Amber Beacon.md'),
+    '# Amber Beacon\n\nCoastline light.\n',
+  )],
+  'first note named Bramwell': [3, async () => fs.writeFile(note('Bramwell.md'), '# Bramwell\n\nFirst dossier.\n')],
+  // Note 6, Note 8, and the two Bramwell notes' own headings hold "Bramwell" (4 of 27 notes, never all).
+  'second note with the same title Bramwell': [4, async () => fs.writeFile(note('Sea/Bramwell.md'), '# Bramwell\n\nSecond dossier.\n')],
+  'third note with the same title Bramwell makes the name ambiguous': [3, async () => {
+    await fs.mkdir(note('Hills'), { recursive: true });
+    await fs.writeFile(note('Hills/Bramwell.md'), '# Bramwell\n\nThird dossier.\n');
+  }],
+  'deleting the third Bramwell restores the two-target mention': [4, async () => fs.rm(note('Hills/Bramwell.md'))],
+  'deleting the second Bramwell drops its ties without reading other notes': [0, async () => fs.rm(note('Sea/Bramwell.md'))],
+};
+
+for (const [what, [most, change]] of Object.entries(mentionSteps)) {
+  await check(`${what}: matches from nothing and reads at most ${most} notes`, async () => {
+    await change();
+    await withArchiveIndex(archive, (idx) => idx.sync({ force: true }));
+    read = looked = 0;
+    const now = await all(archive), again = read;
+    assert.deepEqual(now, await asFromNothing());
+    assert.ok(again <= most, `${again} notes were read again (limit ${most})`);
+  });
+}
+
 closeArchiveIndex(archive);
 await fs.rm(root, { recursive: true, force: true }).catch(() => {});
 console.log(`failed: ${failed}`);

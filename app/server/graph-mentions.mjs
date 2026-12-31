@@ -154,11 +154,24 @@ export function buildMentionIndex({ linkedNotes = [], works = [], texts = [], ma
 
   const singleWord = new Map(); // lowerWord -> Target[]
   const multiByFirst = new Map(); // firstLowerWord -> Array<{ words, len, phrase, targets }>
+  const phraseMap = Object.create(null); // phrase -> sorted ['id\x1fkind\x1ffolder', ...]
+  const aliveTargets = new Set();
+
+  for (let i = 0; i < linkedNotes.length; i++) if (linkedNotes[i]?.id) aliveTargets.add(linkedNotes[i].id);
+  for (let i = 0; i < works.length; i++) if (works[i]?.id) aliveTargets.add(works[i].id);
+  for (let i = 0; i < texts.length; i++) if (texts[i]?.id) aliveTargets.add(texts[i].id);
+  for (let i = 0; i < manuscripts.length; i++) {
+    const ms = manuscripts[i];
+    if (!ms?.id) continue;
+    aliveTargets.add(ms.id);
+    for (const ch of ms.chapters || []) if (ch?.id) aliveTargets.add(ch.id);
+  }
 
   for (const [phrase, targetMap] of phraseTargets) {
     // "not the name of more than two things"
     if (targetMap.size > 2) continue;
     const targets = [...targetMap.values()];
+    phraseMap[phrase] = targets.map((t) => `${t.id}\x1f${t.kind}\x1f${t.folder}`).sort();
     const words = phrase.split(' ');
     if (words.length === 1) {
       singleWord.set(words[0], targets);
@@ -180,6 +193,8 @@ export function buildMentionIndex({ linkedNotes = [], works = [], texts = [], ma
   return {
     singleWord,
     multiByFirst,
+    phraseMap,
+    aliveTargets,
     namesKey: hashKey(keyParts),
     size: singleWord.size + multiByFirst.size,
   };
@@ -428,19 +443,73 @@ export function findMentionsInText(srcNote, rawText, index, linkedTargets = null
   return selected;
 }
 
+function hasSearchFtsTable(db) {
+  if (!db) return false;
+  try {
+    return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'search_fts' LIMIT 1").get());
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Find every note whose indexed content contains all words of `phrase` using `search_fts`.
+ * Returns `null` if FTS cannot answer (caller falls back to scanning).
+ */
+function findCandidateNotesForPhrases(db, phrases) {
+  if (!phrases.length) return new Set();
+  if (phrases.length > 150 || !hasSearchFtsTable(db)) return null;
+  // CROSS JOIN forces SQLite to drive from the FTS5 inverted index (O(matches)) instead of
+  // scanning idx_search_docs_kind across every note in the archive.
+  const stmt = db.prepare(
+    "SELECT d.entity_id FROM search_fts f CROSS JOIN search_docs d ON d.doc_id = f.rowid WHERE search_fts MATCH ? AND d.kind = 'note-doc'"
+  );
+  const candidates = new Set();
+  const seenExpr = new Set();
+  for (let i = 0; i < phrases.length; i++) {
+    const tokens = String(phrases[i] || '').match(/[\p{L}\p{N}]+/gu);
+    if (!tokens || tokens.length === 0) return null;
+    const expr = tokens.length === 1
+      ? `content : "${tokens[0]}"`
+      : `content : (${tokens.map((t) => `"${t}"`).join(' AND ')})`;
+    if (seenExpr.has(expr)) continue;
+    seenExpr.add(expr);
+    try {
+      const rows = stmt.all(expr);
+      for (let r = 0; r < rows.length; r++) {
+        if (rows[r]?.entity_id) candidates.add(rows[r].entity_id);
+      }
+    } catch {
+      return null;
+    }
+  }
+  return candidates;
+}
+
 /**
  * Compute unlinked mention ties for all linked notes with incremental per-note caching.
- * Only notes whose `mtimeMs`/`size` changed since `prev` are read from `search_docs` when the
- * target name set (`namesKey`) is unchanged.
+ * - Shares `sharedBodies` (`Map<noteId, content>`) with `computeNoteTermLinks` so no note is read twice.
+ * - When the target name set changes (add, rename, delete, folder move, or 1<->2<->3 same-title shifts),
+ *   deletions drop dead ties without reading unaffected notes, and additions/renames query `search_fts`
+ *   to scan only notes whose text actually holds the changed title(s).
  */
-export async function computeNoteMentionLinks(idx, linkedNotes, noteLinks, works, texts, manuscripts, prev = null) {
+export async function computeNoteMentionLinks(idx, linkedNotes, noteLinks, works, texts, manuscripts, prev = null, sharedBodies = null) {
   if (!Array.isArray(linkedNotes) || linkedNotes.length === 0) {
-    return { noteMentionLinks: [], mentionsNamesKey: '', mentionsNoteStates: {}, scannedCount: 0 };
+    return {
+      noteMentionLinks: [],
+      mentionsNamesKey: '',
+      mentionsNoteStates: {},
+      mentionsPhraseMap: {},
+      mentionsLinkedOut: {},
+      scannedCount: 0,
+    };
   }
 
   const index = buildMentionIndex({ linkedNotes, works, texts, manuscripts });
   const namesKey = index.namesKey;
-  const stateOfNote = (n) => `${n.mtimeMs || 0} ${n.size || 0}`;
+  const curPhraseMap = index.phraseMap;
+  const aliveTargets = index.aliveTargets;
+  const stateOfNote = (n) => `${n.mtimeMs || 0} ${n.size || 0} ${cleanFolder(n.folder)}`;
   const noteStates = Object.create(null);
 
   // Build outgoing explicit-link map so mentions never duplicate an explicit link
@@ -455,9 +524,67 @@ export async function computeNoteMentionLinks(idx, linkedNotes, noteLinks, works
     }
     set.add(l.targetId);
   }
+  const linkedOutSaved = Object.create(null);
+  for (const [srcId, set] of linkedOut) {
+    if (set.size > 0) linkedOutSaved[srcId] = [...set].sort();
+  }
 
-  const canReuse = Boolean(prev && prev.mentionsNamesKey === namesKey && prev.mentionsNoteStates);
+  const exactNamesMatch = Boolean(prev && prev.mentionsNamesKey === namesKey && prev.mentionsNoteStates);
+  const hasDiffablePrev = Boolean(
+    !exactNamesMatch && prev && prev.mentionsNoteStates && prev.mentionsPhraseMap && typeof prev.mentionsPhraseMap === 'object'
+  );
+
+  let canReuse = exactNamesMatch;
+  let candidateIds = null;
+  const deletedTargetIds = new Set();
+  const aliveLostPhraseTargetIds = new Set();
+  const prevNoteTargetFolder = new Map();
+
+  if (hasDiffablePrev) {
+    const prevPhraseMap = prev.mentionsPhraseMap;
+    const changedPhrases = [];
+
+    for (const phrase of Object.keys(curPhraseMap)) {
+      const curArr = curPhraseMap[phrase];
+      const prevArr = Object.hasOwn(prevPhraseMap, phrase) ? prevPhraseMap[phrase] : null;
+      if (!prevArr) {
+        changedPhrases.push(phrase);
+        continue;
+      }
+      const prevSet = new Set(prevArr);
+      const curSet = new Set(curArr);
+      let gained = false;
+      for (let i = 0; i < curArr.length; i++) {
+        if (!prevSet.has(curArr[i])) { gained = true; break; }
+      }
+      if (gained) changedPhrases.push(phrase);
+      for (let i = 0; i < prevArr.length; i++) {
+        if (curSet.has(prevArr[i])) continue;
+        const [tid, kind, folder] = prevArr[i].split('\x1f');
+        if (kind === 'note') prevNoteTargetFolder.set(tid, folder);
+        if (aliveTargets.has(tid)) aliveLostPhraseTargetIds.add(tid);
+        else deletedTargetIds.add(tid);
+      }
+    }
+    for (const phrase of Object.keys(prevPhraseMap)) {
+      if (Object.hasOwn(curPhraseMap, phrase)) continue;
+      const prevArr = prevPhraseMap[phrase];
+      for (let i = 0; i < prevArr.length; i++) {
+        const [tid, kind, folder] = prevArr[i].split('\x1f');
+        if (kind === 'note') prevNoteTargetFolder.set(tid, folder);
+        if (aliveTargets.has(tid)) aliveLostPhraseTargetIds.add(tid);
+        else deletedTargetIds.add(tid);
+      }
+    }
+
+    candidateIds = findCandidateNotesForPhrases(idx?.db, changedPhrases);
+    if (candidateIds !== null) {
+      canReuse = true;
+    }
+  }
+
   const prevByNote = new Map();
+  const prevLinkedOut = prev?.mentionsLinkedOut && typeof prev.mentionsLinkedOut === 'object' ? prev.mentionsLinkedOut : null;
   if (canReuse) {
     for (const m of prev.noteMentionLinks || []) {
       let arr = prevByNote.get(m.noteId);
@@ -476,14 +603,73 @@ export async function computeNoteMentionLinks(idx, linkedNotes, noteLinks, works
     if (!n || !n.id) continue;
     const st = stateOfNote(n);
     noteStates[n.id] = st;
-    if (canReuse && Object.hasOwn(prev.mentionsNoteStates, n.id) && prev.mentionsNoteStates[n.id] === st) {
-      // Drop any previously cached mention if an explicit link was added in the same note (mtime changes anyway,
-      // but double-checking linkedOut is O(1) and keeps the invariant airtight).
-      const cached = prevByNote.get(n.id) || [];
-      const outSet = linkedOut.get(n.id);
-      mentionsByNote.set(n.id, outSet ? cached.filter((m) => !outSet.has(m.targetId)) : cached);
-    } else {
+    if (!canReuse || !Object.hasOwn(prev.mentionsNoteStates, n.id) || prev.mentionsNoteStates[n.id] !== st) {
       toRead.push(n);
+      continue;
+    }
+    if (candidateIds && candidateIds.has(n.id)) {
+      toRead.push(n);
+      continue;
+    }
+    const outSet = linkedOut.get(n.id);
+    if (prevLinkedOut && Object.hasOwn(prevLinkedOut, n.id)) {
+      const oldOut = prevLinkedOut[n.id];
+      let lostAliveLink = false;
+      for (let k = 0; k < oldOut.length; k++) {
+        if ((!outSet || !outSet.has(oldOut[k])) && aliveTargets.has(oldOut[k])) {
+          lostAliveLink = true;
+          break;
+        }
+      }
+      if (lostAliveLink) {
+        toRead.push(n);
+        continue;
+      }
+    }
+    const cached = prevByNote.get(n.id) || [];
+    if (cached.length === 0) {
+      mentionsByNote.set(n.id, []);
+      continue;
+    }
+    let needsRescan = false;
+    let droppedAny = false;
+    const kept = [];
+    const droppedNoteFolders = new Set();
+    for (let k = 0; k < cached.length; k++) {
+      const m = cached[k];
+      if (aliveLostPhraseTargetIds.has(m.targetId)) {
+        needsRescan = true;
+        break;
+      }
+      if (deletedTargetIds.has(m.targetId) || !aliveTargets.has(m.targetId) || (outSet && outSet.has(m.targetId))) {
+        droppedAny = true;
+        if (prevNoteTargetFolder.has(m.targetId)) droppedNoteFolders.add(prevNoteTargetFolder.get(m.targetId));
+        continue;
+      }
+      kept.push(m);
+    }
+    if (!needsRescan && droppedAny) {
+      if (cached.length >= MAX_MENTIONS_PER_NOTE) {
+        needsRescan = true;
+      } else if (droppedNoteFolders.size > 0) {
+        const folderCounts = new Map();
+        for (let k = 0; k < cached.length; k++) {
+          const tid = cached[k].targetId;
+          const fk = prevNoteTargetFolder.get(tid);
+          if (fk !== undefined) folderCounts.set(fk, (folderCounts.get(fk) || 0) + 1);
+        }
+        for (const fk of droppedNoteFolders) {
+          if ((folderCounts.get(fk) || 0) >= MAX_PER_FOLDER_PAIR) {
+            needsRescan = true;
+            break;
+          }
+        }
+      }
+    }
+    if (needsRescan) {
+      toRead.push(n);
+    } else {
+      mentionsByNote.set(n.id, kept);
     }
   }
 
@@ -491,14 +677,21 @@ export async function computeNoteMentionLinks(idx, linkedNotes, noteLinks, works
     const CHUNK = 400;
     for (let i = 0; i < toRead.length; i += CHUNK) {
       const slice = toRead.slice(i, i + CHUNK);
-      const refKeys = slice.map((n) => `note-doc:${n.relPath}`);
-      const ph = refKeys.map(() => '?').join(',');
-      const rows = idx.db
-        .prepare(`SELECT entity_id, content FROM search_docs WHERE ref_key IN (${ph})`)
-        .all(...refKeys);
-      const contentById = new Map();
-      for (let r = 0; r < rows.length; r++) {
-        contentById.set(rows[r].entity_id, rows[r].content || '');
+      const missing = sharedBodies ? slice.filter((n) => !sharedBodies.has(n.id)) : slice;
+      const contentById = sharedBodies || new Map();
+      if (missing.length > 0) {
+        const refKeys = missing.map((n) => `note-doc:${n.relPath}`);
+        const ph = refKeys.map(() => '?').join(',');
+        const rows = idx.db
+          .prepare(`SELECT entity_id, content FROM search_docs WHERE ref_key IN (${ph})`)
+          .all(...refKeys);
+        const found = new Map();
+        for (let r = 0; r < rows.length; r++) {
+          found.set(rows[r].entity_id, rows[r].content || '');
+        }
+        for (let m = 0; m < missing.length; m++) {
+          contentById.set(missing[m].id, found.get(missing[m].id) || '');
+        }
       }
       for (let j = 0; j < slice.length; j++) {
         const n = slice[j];
@@ -527,6 +720,8 @@ export async function computeNoteMentionLinks(idx, linkedNotes, noteLinks, works
     noteMentionLinks,
     mentionsNamesKey: namesKey,
     mentionsNoteStates: Object.fromEntries(Object.entries(noteStates)),
+    mentionsPhraseMap: curPhraseMap,
+    mentionsLinkedOut: linkedOutSaved,
     scannedCount: toRead.length,
   };
 }
