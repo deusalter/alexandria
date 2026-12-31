@@ -393,7 +393,8 @@ try {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     try {
       await page.goto(`${srv.baseUrl}/ui/index.html?nohint#library`, { waitUntil: 'load' });
-      const target = page.locator('.page.library a[href^="#reader/"], .page.library .shelf-book').first();
+      const bookSel = '.page.library .shelf, .page.library [id^="book-"], .page.library a[href^="#reader/"], .page.library .shelf-book';
+      const target = page.locator(bookSel).first();
       await target.waitFor({ timeout: 6000 });
 
       // 1. Escape closes Ask dock and restores focus to the book on the shelf
@@ -403,7 +404,7 @@ try {
       await page.waitForSelector('.dl-dock .dl-line', { timeout: 5000 });
       await page.keyboard.press('Escape');
       await page.waitForSelector('.dl-dock', { state: 'detached', timeout: 3000 });
-      const afterEsc = await page.evaluate(() => Boolean(document.activeElement?.closest('.page.library a[href^="#reader/"], .page.library .shelf-book')));
+      const afterEsc = await page.evaluate((sel) => Boolean(document.activeElement?.closest(sel)), bookSel);
       if (!afterEsc) throw new Error(`Expected focus back on shelf after Escape, got ${await page.evaluate(() => document.activeElement?.tagName + '.' + document.activeElement?.className)}`);
 
       // 2. Press outside closes Ask dock cleanly without error and restores focus
@@ -413,7 +414,7 @@ try {
       await page.waitForSelector('.dl-dock .dl-line', { timeout: 5000 });
       await page.locator('.page.library .lib-head, .page.library h1, .page.library').first().click({ position: { x: 20, y: 20 } });
       await page.waitForSelector('.dl-dock', { state: 'detached', timeout: 3000 });
-      const afterOut = await page.evaluate(() => Boolean(document.activeElement?.closest('.page.library a[href^="#reader/"], .page.library .shelf-book')));
+      const afterOut = await page.evaluate((sel) => Boolean(document.activeElement?.closest(sel)), bookSel);
       if (!afterOut) throw new Error(`Expected focus back on shelf after outside press, got ${await page.evaluate(() => document.activeElement?.tagName + '.' + document.activeElement?.className)}`);
 
       // 3. Going to another place while Ask dock is open closes it without error
