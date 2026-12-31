@@ -818,7 +818,7 @@ html[data-nav="left"] #rail-here.is-studio .rh-pinned .rh-group + .rh-group {
   padding-top: var(--s-1);
 }
 html[data-nav="left"] #rail-here.is-studio .rh-pinned .rh-item {
-  min-height: calc(22 * var(--u));
+  min-height: calc(24 * var(--u));
   padding-block: calc(1 * var(--u));
 }
 html[data-nav="left"] #rail-here.is-studio .rh-tools-grid {
