@@ -87,7 +87,7 @@ export function lastKnownAgents() {
   }
   const chosen = store.get('agents.yours', null);
   if (Array.isArray(chosen) && chosen.length) {
-    return AGENTS.map((id) => ({ id, installed: chosen.includes(id), signedIn: null, version: null, models: [] }));
+    return AGENTS.map((id) => ({ id, installed: chosen.includes(id) ? true : null, signedIn: null, version: null, models: [] }));
   }
   return null;
 }

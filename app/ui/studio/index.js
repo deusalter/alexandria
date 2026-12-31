@@ -481,6 +481,11 @@ export function mount(host, route, ctx) {
     const { from, off } = stood(), s = section(st(), indexAt(st(), from));
     return s ? { kind: s.kind, n: s.n, at: Math.max(0, from - s.pos), off } : null;
   }
+  function wordPlacePos(place) {
+    if (!place || !view) return null;
+    const s = sectionOf(st(), place.kind, place.n);
+    return s ? Math.min(s.end, s.pos + place.at) : null;
+  }
   function mapWordPlace(p, u) {
     if (!p || !u.docChanged || u.transactions.some((t) => t.annotation(structural))) return p;
     const oldS = sectionOf(u.startState, p.kind, p.n), newS = sectionOf(u.state, p.kind, p.n);
@@ -636,11 +641,11 @@ export function mount(host, route, ctx) {
   }
   let coverSpot = null, switchingCover = false;
   const COVER_NAV_KEYS = new Set(['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End']);
-  const onCoverWheel = (e) => { if (coverSpot != null && view?.scrollDOM.contains(e.target)) coverSpot = null; };
-  const onCoverTouch = (e) => { if (coverSpot != null && view?.scrollDOM.contains(e.target)) coverSpot = null; };
-  const onCoverPointer = (e) => { if (coverSpot != null && view && (e.target === view.scrollDOM || e.target === page)) coverSpot = null; };
+  const onCoverWheel = (e) => { if (coverSpot && view?.scrollDOM.contains(e.target)) coverSpot = null; };
+  const onCoverTouch = (e) => { if (coverSpot && view?.scrollDOM.contains(e.target)) coverSpot = null; };
+  const onCoverPointer = (e) => { if (coverSpot && view && (e.target === view.scrollDOM || e.target === page)) coverSpot = null; };
   const onCoverKey = (e) => {
-    if (coverSpot == null || !view || !COVER_NAV_KEYS.has(e.key)) return;
+    if (!coverSpot || !view || !COVER_NAV_KEYS.has(e.key)) return;
     if (e.target?.closest?.('input, textarea')) return;
     const inPanel = e.target?.closest?.('.desk-panel, .people-page, .desk-days');
     if (inPanel && !(e.ctrlKey || e.metaKey)) return;
@@ -655,7 +660,7 @@ export function mount(host, route, ctx) {
   function toggle(what, by, more) {
     if (!view) return; asked = null; pendingKeys = [];
     const isCover = what === 'people' || what === 'versions' || what === 'days';
-    if (isCover && coverSpot == null && !people?.open && !versions?.open && !days?.open) coverSpot = wordPlace();
+    if (isCover && !coverSpot && !people?.open && !versions?.open && !days?.open) coverSpot = wordPlace();
     if (later[what] && !{ people, versions, days }[what]) {
       if (view.hasFocus) view.contentDOM.blur();
       else if (document.activeElement && page.contains(document.activeElement)) document.activeElement.blur();
@@ -1019,7 +1024,7 @@ export function mount(host, route, ctx) {
       press(buttons[what], false);
       const isCover = what === 'people' || what === 'versions' || what === 'days';
       const keepSpot = isCover && !switchingCover && !people?.open && !versions?.open && !days?.open ? coverSpot : null;
-      if (keepSpot != null) coverSpot = null;
+      if (keepSpot) coverSpot = null;
       if (opts?.focus !== false) refocus(from);
       if (keepSpot && view) restoreWordPlace(keepSpot);
     };
@@ -1066,7 +1071,10 @@ export function mount(host, route, ctx) {
     if (parked || !geo || !shown()) return;
     const w = page.clientWidth, h = page.clientHeight;
     if (w === geo.W && h === geo.H) return;
-    if (!resizeAnchor && view) resizeAnchor = stood();
+    if (!resizeAnchor && view) {
+      const cp = wordPlacePos(coverSpot);
+      resizeAnchor = cp != null ? { from: cp, off: coverSpot.off } : stood();
+    }
     if (making) resizeUncut = true;
     resizeLastW = w; resizeLastH = h;
     if (resizeFrame) return;
