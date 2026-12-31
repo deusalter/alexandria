@@ -97,6 +97,11 @@ html[data-nav="left"][data-rail-peek="true"] .reading-host:not(.desk-host) .book
   transition: opacity var(--m-1, 120ms) var(--ease);
 }
 
+/* Keep floating bottom type bar below the fixed top-left rail corner (#rail-corner) in very low windows. */
+html[data-nav="left"] .type-line:not(.type-sheet) {
+  max-height: calc(100% - var(--s-4) - 88 * var(--u, 1px));
+}
+
 /* The column itself (#head repurposed vertically) */
 html[data-nav="left"] #head {
   position: fixed;
