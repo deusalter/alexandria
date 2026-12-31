@@ -262,7 +262,7 @@ try {
     await page.waitForSelector('.people-page .pl-more:not([hidden]) .pl-passage');
     const chosenWords = await page.locator('.people-page .pl-more:not([hidden]) .pl-passage .pl-words').first().innerText();
     await page.locator('.people-page .pl-more:not([hidden]) .pl-passage').first().click();
-    await page.waitForSelector('.people-page', { state: 'hidden' });
+    await page.waitForSelector('.people-page', { state: 'hidden' }).catch((e) => { throw new Error('step 4 (click Go there): ' + e.message); });
     await page.waitForTimeout(180);
     const afterGoThere = await page.evaluate(() => {
       const v = window.AX?.state?.page?.view;
@@ -288,8 +288,9 @@ try {
       await page.locator('.people-page .pl-line .pl-name').first().click();
     }
     await page.waitForSelector('.people-page .pl-more:not([hidden]) .pl-passage');
+    await page.locator('.people-page .pl-list').focus();
     await page.keyboard.press('Enter');
-    await page.waitForSelector('.people-page', { state: 'hidden' });
+    await page.waitForSelector('.people-page', { state: 'hidden' }).catch((e) => { throw new Error('step 4b (Enter Go there): ' + e.message); });
     await page.waitForTimeout(180);
     assert.ok(await page.evaluate(() => Boolean(document.querySelector('.writing-page .cm-content')) && !location.hash.endsWith('/home')), 'Enter ("Go there") from dashboard People must stay in the text');
 
@@ -299,8 +300,11 @@ try {
     await moveAndClick(page, page.locator('#rail-here .rh-tools-grid button', { hasText: 'People' }));
     await page.waitForSelector('.people-page:not([hidden])');
     await page.evaluate(() => document.querySelector('.writing-page .cm-content')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+    if (await page.locator('.people-page .pl-more:not([hidden])').count()) {
+      await page.keyboard.press('Escape');
+    }
     await page.keyboard.press('Escape');
-    await page.waitForSelector('.people-page', { state: 'hidden' });
+    await page.waitForSelector('.people-page', { state: 'hidden' }).catch((e) => { throw new Error('step 5 (editor click then Escape): ' + e.message); });
     await page.waitForTimeout(150);
     assert.ok(await page.evaluate(() => Boolean(document.querySelector('.writing-page .cm-content')) && !location.hash.endsWith('/home')), 'closing People after interacting with editor keeps you in chapter');
   });
