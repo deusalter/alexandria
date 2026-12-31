@@ -65,7 +65,7 @@ export const routes = [
     method: 'GET',
     path: '/api/graph/sight',
     async handler(_req, res, { archiveDir, query }) {
-      const picture = await lastSight(archiveDir, query.get('graph'), query.get('light'));
+      const picture = await lastSight(archiveDir, query.get('graph'), query.get('theme'), query.get('light'), query.get('v'));
       if (!picture) return void res.writeHead(204, { 'Cache-Control': 'no-store' }).end();
       res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': String(picture.length), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
       res.end(picture);
@@ -75,7 +75,7 @@ export const routes = [
     method: 'POST',
     path: '/api/graph/sight',
     async handler(req, res, { archiveDir, query, readRawBody, sendJson }) {
-      await keepSight(archiveDir, query.get('graph'), query.get('light'), await readRawBody(req, MOST_BYTES));
+      await keepSight(archiveDir, query.get('graph'), query.get('theme'), query.get('light'), await readRawBody(req, MOST_BYTES), query.get('v'));
       sendJson(res, 201, { kept: true });
     },
   },
