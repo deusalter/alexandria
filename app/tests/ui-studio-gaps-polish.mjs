@@ -190,7 +190,7 @@ try {
       await page.locator('.pp-toc .pp-note-row', { hasText: name }).waitFor({ state: 'visible', timeout: 8000 });
     }
 
-    // Reserved Windows title ("CON") and trailing-dot title ("End...") can still create notes without error.
+    // Reserved Windows title ("CON"), trailing-dot title ("End..."), and punctuation titles ("Dune: Messiah", "Who?").
     const { json: conRes } = await api('POST', '/api/manuscripts', { title: 'CON', kind: 'novel' });
     const conNote = await api('POST', '/api/notes/file', { title: 'Con Note', content: 'Safe.', project: conRes.manuscript.id });
     assert.equal(conNote.status, 201, `CON book should still create notes: ${JSON.stringify(conNote.json)}`);
@@ -199,6 +199,72 @@ try {
     assert.equal(dotNote.status, 201, `End... book should still create notes: ${JSON.stringify(dotNote.json)}`);
     assert.equal(dotNote.json.note.path, 'End/Dot Note.md', 'trailing dots stripped from new folder name');
 
+    for (const [bookTitle, expectedFolder, noteTitle] of [
+      ['Dune: Messiah', 'Dune Messiah', 'Arrakis'],
+      ['Who?', 'Who', 'Question'],
+    ]) {
+      const { json: bRes } = await api('POST', '/api/manuscripts', { title: bookTitle, kind: 'novel' });
+      const bId = bRes.manuscript.id;
+      const nRes = await api('POST', '/api/notes/file', { title: noteTitle, content: 'Notes.', project: bId });
+      assert.equal(nRes.status, 201, `${bookTitle} creates note`);
+      assert.equal(nRes.json.note.path, `${expectedFolder}/${noteTitle}.md`, `${bookTitle} files into cleaned folder`);
+      const studioRes = await api('POST', '/api/studio/notes', { id: bId, find: true });
+      assert.equal(studioRes.status, 200);
+      assert.ok(
+        (studioRes.json.notes || []).some((n) => n.path === `${expectedFolder}/${noteTitle}.md`),
+        `${bookTitle} drawer must find notes in cleaned folder ${expectedFolder}: ${JSON.stringify(studioRes.json)}`,
+      );
+    }
+
+    assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
+    await ctx.close();
+  });
+
+  await runner.check('chapter edit card stays in sight directly under its row across 760, 720, 700, 650, and 600 heights for first, middle, and last chapter', async () => {
+    const { json: res24 } = await api('POST', '/api/manuscripts', { title: 'Twenty-Four Chapters', kind: 'novel' });
+    const id24 = res24.manuscript.id;
+    const d24 = (await api('GET', `/api/manuscripts/${id24}/draft`)).json;
+    const revs24 = Object.fromEntries(Object.entries(d24.texts || {}).map(([k, v]) => [k, v.rev]));
+    const order24 = Array.from({ length: 24 }, (_, i) => ({ n: i + 1, title: `Chapter ${i + 1}` }));
+    const texts24 = Object.fromEntries(order24.map((c) => [String(c.n).padStart(2, '0'), `Body of ${c.title}.`]));
+    await api('PUT', `/api/manuscripts/${id24}/draft`, { base: revs24, orderRev: d24.orderRev, order: order24, texts: texts24 });
+
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 760 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#studio/${id24}/02`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => Boolean(window.AX?.state?.page?.view));
+
+    for (const h of [760, 720, 700, 650, 600]) {
+      await page.setViewportSize({ width: 1280, height: h });
+      await page.waitForTimeout(80);
+      for (const chIdx of [0, 1, 11, 23]) {
+        const list = page.locator('#desk-list');
+        if (!(await list.isVisible().catch(() => false))) await page.keyboard.press('Alt+c');
+        await list.waitFor({ state: 'visible', timeout: 5000 });
+        const row = page.locator('#desk-list .pp-row.chapter').nth(chIdx);
+        await row.scrollIntoViewIfNeeded();
+        await row.click();
+        await page.keyboard.press('F2');
+        await page.locator('.pp-toc .pp-card.pp-edit:not([hidden]) .pp-name').waitFor({ state: 'visible', timeout: 5000 });
+        const g = await page.evaluate((idx) => {
+          const toc = document.querySelector('.pp-toc');
+          const slot = document.querySelector('.pp-card-slot');
+          const clip = (slot && !slot.classList.contains('in-scroll') ? slot : toc).getBoundingClientRect();
+          const r = document.querySelectorAll('#desk-list .pp-row.chapter')[idx].getBoundingClientRect();
+          const card = document.querySelector('.pp-toc .pp-card.pp-edit').getBoundingClientRect();
+          const name = document.querySelector('.pp-toc .pp-card.pp-edit .pp-name').getBoundingClientRect();
+          const focused = document.activeElement?.matches('.pp-toc .pp-card.pp-edit .pp-name');
+          return { clip, r, card, name, focused };
+        }, chIdx);
+        assert.equal(g.focused, true, `h=${h} ch=${chIdx + 1}: name field should be focused`);
+        assert.ok(Math.abs(g.card.top - g.r.bottom) <= 4, `h=${h} ch=${chIdx + 1}: card must sit under its row: card.top=${g.card.top} row.bottom=${g.r.bottom}`);
+        assert.ok(g.name.top >= g.clip.top - 2 && g.name.bottom <= g.clip.bottom + 2, `h=${h} ch=${chIdx + 1}: name input must be visible inside clip: name=${JSON.stringify(g.name)} clip=${JSON.stringify(g.clip)}`);
+        await page.keyboard.press('Escape');
+      }
+    }
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await ctx.close();
   });

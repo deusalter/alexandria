@@ -108,8 +108,10 @@ export function makeContents(o) {
     const minList = (mainRows.length
       ? mainRows.slice(0, minRows).reduce((sum, r) => sum + (r.el?.offsetHeight || 28), 0)
       : minRows * 28) + 12;
+    const cardNeed = editingKey ? (card.offsetHeight || 130) + 34 : 0;
+    const needH = Math.max(minList, cardNeed);
     const endH = endBar.offsetHeight || 42;
-    const wantInList = endInList ? (hList - endH) < minList + 4 : hList < minList;
+    const wantInList = endInList ? (hList - endH) < needH + 4 : hList < needH;
     if (wantInList === endInList) return;
     endInList = wantInList;
     el.classList.toggle('scroll-end', endInList);
@@ -158,9 +160,15 @@ export function makeContents(o) {
   }
 
   function syncCardTop() {
-    if (cardSlot.hidden || cardSlot.classList.contains('in-flow')) return;
+    if (cardSlot.hidden) return;
     const r = rows[on];
     if (!r?.el) return;
+    if (endInList) {
+      const er = el.getBoundingClientRect(), rr = r.el.getBoundingClientRect();
+      cardSlot.style.top = Math.round(rr.bottom - er.top + el.scrollTop) + 'px';
+      card.style.top = '0px';
+      return;
+    }
     const lr = list.getBoundingClientRect(), rr = r.el.getBoundingClientRect();
     card.style.top = Math.round(rr.bottom - lr.top) + 'px';
   }
@@ -171,20 +179,22 @@ export function makeContents(o) {
     card.hidden = !showCard;
     cardSlot.hidden = !showCard;
     if (!showCard) return;
-    if (endInList) {
-      cardSlot.classList.add('in-flow');
-      cardSlot.style.top = cardSlot.style.height = '';
-      card.style.top = '';
-      if (list.nextSibling !== cardSlot) list.after(cardSlot);
-      return;
-    }
-    cardSlot.classList.remove('in-flow');
     if (cardSlot.parentNode !== el) el.append(cardSlot);
-    const er = el.getBoundingClientRect(), lr = list.getBoundingClientRect();
-    cardSlot.style.top = Math.round(lr.top - er.top) + 'px';
-    cardSlot.style.height = Math.round(lr.height) + 'px';
+    const er = el.getBoundingClientRect();
     const cardH = Math.ceil(card.getBoundingClientRect().height || card.offsetHeight || 0);
     if (cardH > 0) r.el.style.marginBottom = cardH + 'px';
+    if (endInList) {
+      cardSlot.classList.add('in-scroll');
+      cardSlot.style.height = 'auto';
+      const rr = r.el.getBoundingClientRect();
+      cardSlot.style.top = Math.round(rr.bottom - er.top + el.scrollTop) + 'px';
+      card.style.top = '0px';
+      return;
+    }
+    cardSlot.classList.remove('in-scroll');
+    const lr = list.getBoundingClientRect();
+    cardSlot.style.top = Math.round(lr.top - er.top) + 'px';
+    cardSlot.style.height = Math.round(lr.height) + 'px';
     const rr = r.el.getBoundingClientRect();
     card.style.top = Math.round(rr.bottom - lr.top) + 'px';
   }
@@ -206,14 +216,18 @@ export function makeContents(o) {
     if (rows[on] !== r) choose(rows.indexOf(r), null);
     editingKey = r.key;
     placeCard();
-    if (endInList) {
-      card.scrollIntoView({ block: 'nearest' });
+    placeEndBar();
+    syncCardPos();
+    const sc = scroller(), sr = sc.getBoundingClientRect(), rr = r.el.getBoundingClientRect();
+    const cardH = Math.ceil(card.getBoundingClientRect().height || card.offsetHeight || 0);
+    if (rr.height + cardH <= sr.height) {
+      if (rr.top < sr.top) sc.scrollTop += Math.round(rr.top - sr.top);
+      else if (rr.bottom + cardH > sr.bottom) sc.scrollTop += Math.round(rr.bottom + cardH - sr.bottom);
     } else {
-      const lr = list.getBoundingClientRect(), rr = r.el.getBoundingClientRect(), cardH = Math.ceil(card.getBoundingClientRect().height || card.offsetHeight || 0);
-      if (rr.top < lr.top) list.scrollTop += Math.round(rr.top - lr.top);
-      else if (rr.bottom + cardH > lr.bottom) list.scrollTop += Math.round(rr.bottom + cardH - lr.bottom);
-      syncCardTop();
+      const padTop = Math.max(0, sr.height - cardH);
+      sc.scrollTop += Math.round(rr.bottom - (sr.top + padTop));
     }
+    syncCardPos();
     if (focusField) { name.focus({ preventScroll: true }); name.select?.(); }
   }
   function closeEdit(focusList = false) {
@@ -221,6 +235,7 @@ export function makeContents(o) {
     commit();
     editingKey = null;
     placeCard();
+    placeEndBar();
     if (focusList) list.focus({ preventScroll: true });
   }
 

@@ -7,13 +7,11 @@ import { keyOf } from '../people/cast.mjs';
 import { agentAccess } from './privacy.mjs';
 import { getArchiveWriteGen, noteIndexDbPath, ensureNoteIndexReady } from './index-db.mjs';
 import { createNote, validateRelPath } from './store.mjs';
-import { novelOf } from '../team/novel.mjs';
+import { novelOf, safeBookFolder, titleMatchesFolder } from '../team/novel.mjs';
 
-const RESERVED_FOLDER = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 function safeFolderName(raw) {
-  let s = String(raw || '').replace(/[<>:"/\\|?*#^\[\]\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim();
-  s = s.replace(/^\.+/, '').replace(/[. ]+$/, '').trim();
-  if (!s || RESERVED_FOLDER.test(s)) return '';
+  const s = safeBookFolder(raw);
+  if (!s) return '';
   try { return validateRelPath(s); } catch { return ''; }
 }
 
@@ -35,7 +33,7 @@ export async function projectAt(dir, folder, project) {
     if (!roots) {
       const title = (await readJsonIfExists(manuscriptMetaPath(dir, id)).catch(() => null))?.title;
       if (typeof title !== 'string' || !title || title === '.' || title === '..' || title.includes('\\')) continue;
-      const parts = folder.split('/'), at = parts.findIndex(p => p && keyOf(p) === keyOf(title));
+      const parts = folder.split('/'), at = parts.findIndex(p => p && titleMatchesFolder(p, title));
       roots = at >= 0 ? [parts.slice(0, at + 1).join('/')] : [];
       if (!folder && id === project) {
         const guessed = await novelOf(dir, project).catch(() => null);
