@@ -336,7 +336,7 @@ export function createBookPageModel(w) {
     }
     const bp = blockPositions?.get(ch.id);
     const blkRaw = String(a.target || '').split(':')[1] || '';
-    const blkNum = parseInt(blkRaw, 10);
+    const blkNum = parseInt(blkRaw.replace(/^b/i, ''), 10);
     let blockIdx = bp?.indexById?.has(a.target) ? bp.indexById.get(a.target) : null;
     if (blockIdx == null && Number.isFinite(blkNum) && blkNum > 0) blockIdx = blkNum - 1;
     const off = Math.max(0, Number(a.start) || 0);
@@ -477,6 +477,7 @@ export function createBookPageModel(w) {
     formatPage,
     chapterStart,
     chapterPages,
+    breakPageFor,
     headingPage,
     pageForFraction,
     pageForPlace,
