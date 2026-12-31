@@ -3,7 +3,7 @@
 import { h, bookOn, setBlock, setOpening, theirs, setNote, cutVerse, markOpening, markPlay, opening, textOf, turn as turnBlock, wordsOf } from './set.js';
 import { SHY, hyphenatorFor, hyphenatorHere, keyOf } from './hyphenate.js';
 import { differing } from '../js/script.js';
-import { fold, layoutMargins, move, shut } from './margin.js';
+import { fold, layoutMargins, move, settleNearMargins, shut } from './margin.js';
 import { offsetAt, rangeOf, headOf } from './offsets.js';
 import { marksByBlock } from './annotation-ranges.js';
 import { makeLeaf } from './leaf.js';
@@ -13,6 +13,8 @@ const SVG = 'http://www.w3.org/2000/svg';
 const plain = (t) => t;                            // our words are broken by the rules of the page's language: another's are left whole
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 let fontGen = 0;                                   // shared across Reader mounts so lines.js width cache hits on reopen
+const chunkCountCache = new Map();                 // bounded per-(chapter, layout) exact chunk counts so resize round-trips stay exact on frame 0
+const CHUNK_CACHE_MAX = 24;
 // Real macrotask yield without the 4-15 ms nested setTimeout clamp (keeps slices < 30 ms even on 2,000+ paragraph chapters).
 // Shared at module scope so no MessagePort closes over a Reader mount and retains detached DOM after destroy().
 let sliceChannel = null;
@@ -333,17 +335,7 @@ export function makeFlow(scroller, o) {
       P.near = vis;
       const more = composeScrollWindow(P, vis, { budget: SCROLL_SLICE_MAX });
       if (P._bands?.length && (P.items.left.length || P.items.right.length)) {
-        const vh = window.innerHeight || 900;
-        let needMargin = false;
-        for (const side of ['left', 'right']) {
-          for (const it of P.items[side]) {
-            if (!it._bandApprox) continue;
-            const br = it._bandApprox.getBoundingClientRect();
-            if (br.bottom >= -vh * 1.5 && br.top <= vh * 2.5) { needMargin = true; break; }
-          }
-          if (needMargin) break;
-        }
-        if (needMargin) settle(P);
+        settleNearMargins(P);
       }
       if (more) scheduleScrollCompose(P);
     });
@@ -613,6 +605,27 @@ export function makeFlow(scroller, o) {
     if (g?.spread && end < blocks.length && pages % 2) pages++;
     return pages;
   };
+  const chunkLayoutKey = (P) => `${P.id}|${geo.letters}|${geo.measure}|${geo.pageH}|${geo.fold}|${geo.spread ? 1 : 0}|${fontGen}`;
+  function hydrateChunkCache(P) {
+    if (!P?._chunks?.length) return false;
+    const cached = chunkCountCache.get(chunkLayoutKey(P));
+    if (!cached || cached.length !== P._chunks.length) return false;
+    for (let i = 0; i < P._chunks.length; i++) {
+      const c = P._chunks[i];
+      c.pages = c.shownPages = c.measuredPages = cached[i];
+      c.exact = true;
+    }
+    P._chunkHeldTotal = null;
+    P._chunksComplete = true;
+    return true;
+  }
+  function saveChunkCache(P) {
+    if (!P?._chunks?.length || !P._chunksComplete) return;
+    const key = chunkLayoutKey(P);
+    if (chunkCountCache.has(key)) chunkCountCache.delete(key);
+    chunkCountCache.set(key, P._chunks.map((c) => c.measuredPages));
+    while (chunkCountCache.size > CHUNK_CACHE_MAX) chunkCountCache.delete(chunkCountCache.keys().next().value);
+  }
   function initChunks(P) {
     const blocks = P.chapter.blocks, N = blocks.length;
     if (!P._blockIndex || P._blockIndex.size !== N) {
@@ -643,6 +656,7 @@ export function makeFlow(scroller, o) {
     P._chunkHeldTotal = null;
     P._chunkCountReported = false;
     P._chunksComplete = false;
+    if (hydrateChunkCache(P)) recomputeChunkTotals(P);
   }
   const chunkIndexForBlock = (P, blockId) => {
     if (!P?._chunked || !blockId) return 0;
@@ -872,13 +886,16 @@ export function makeFlow(scroller, o) {
         return;
       }
       let ci = -1;
-      for (let i = 0; i < P._chunks.length; i++) if (!P._chunks[i].exact) { ci = i; break; }
+      for (let i = 0; i < P._chunkIdx; i++) if (!P._chunks[i].exact) { ci = i; break; }
+      if (ci < 0) for (let i = P._chunkIdx; i < P._chunks.length; i++) if (!P._chunks[i].exact) { ci = i; break; }
       if (ci < 0) {
         stopChunkMeasure();
         const prevSheetStart = P._chunkSheetStart;
         recomputeChunkTotals(P);
         if (P._chunkSheetStart !== prevSheetStart) sheet += P._chunkSheetStart - prevSheetStart;
+        saveChunkCache(P);
         o.onCount?.(P);
+        if (P._chunkSheetStart !== prevSheetStart && P === active) tellNow();
         return;
       }
       const chunk = P._chunks[ci];
@@ -938,7 +955,9 @@ export function makeFlow(scroller, o) {
         const prevSheetStart = P._chunkSheetStart;
         recomputeChunkTotals(P);
         if (P._chunkSheetStart !== prevSheetStart) sheet += P._chunkSheetStart - prevSheetStart;
+        saveChunkCache(P);
         o.onCount?.(P);
+        if (P._chunkSheetStart !== prevSheetStart && P === active) tellNow();
         stopChunkMeasure();
         return;
       }
@@ -1759,7 +1778,13 @@ export function makeFlow(scroller, o) {
     if (block && P.blocks.has(block)) {
       const el = P.blocks.get(block).el;
       if (!type.turned && P._scrollLazy) composeScrollWindow(P, scrollTargetIdx);
-      reveal(P, el._text ? rangeOf(el, at, Math.max(at + 1, end)) || el : el, { top });
+      const target = el._text ? rangeOf(el, at, Math.max(at + 1, end)) || el : el;
+      reveal(P, target, { top });
+      if (!type.turned && P._scrollLazy) {
+        const first2 = target.startContainer ? headOf(target) : target.getClientRects?.()[0] || target.getBoundingClientRect();
+        const wantY = scroller.getBoundingClientRect().top + geo.H * top;
+        if (first2 && Math.abs(first2.top - wantY) > 6) reveal(P, target, { top });
+      }
       if (!type.turned) settle(P);
     }
     else settle(P);
@@ -1863,23 +1888,26 @@ export function makeFlow(scroller, o) {
           P._chunkIdx = ci;
           populateRange(P, P._chunks[ci].start, P._chunks[ci].end, { rebuildItems: false });
         } else {
-          // Keep the mounted chunk's DOM intact on font/resize reflow; reset deterministic chunk estimates from block 0.
-          for (let i = 0; i < P._chunks.length; i++) {
-            const c = P._chunks[i];
-            const est = estimateSlicePages(P.chapter.blocks, c.start, c.end, geo, i === 0);
-            c.exact = false;
-            c.measuredPages = null;
-            c.pages = est;
-            c.shownPages = est;
+          // Keep the mounted chunk's DOM intact on font/resize reflow; restore cached exact counts if this layout was seen before.
+          if (!hydrateChunkCache(P)) {
+            for (let i = 0; i < P._chunks.length; i++) {
+              const c = P._chunks[i];
+              const est = estimateSlicePages(P.chapter.blocks, c.start, c.end, geo, i === 0);
+              c.exact = false;
+              c.measuredPages = null;
+              c.pages = est;
+              c.shownPages = est;
+            }
+            P._chunkHeldTotal = null;
+            P._chunkCountReported = false;
+            P._chunksComplete = false;
           }
-          P._chunkHeldTotal = null;
-          P._chunkCountReported = false;
-          P._chunksComplete = false;
           const ci = at?.block ? chunkIndexForBlock(P, at.block) : P._chunkIdx;
           if (ci >= 0 && ci !== P._chunkIdx) {
             P._chunkIdx = ci;
             populateRange(P, P._chunks[ci].start, P._chunks[ci].end, { rebuildItems: false });
           }
+          if (P._chunksComplete) recomputeChunkTotals(P);
         }
       } else if (!type.turned && P._chunked) {
         ensureFullBlocks(P);
@@ -1887,13 +1915,14 @@ export function makeFlow(scroller, o) {
       const scrollCenter = !type.turned && P.chapter.blocks.length >= CHUNK_THRESHOLD
         ? (at?.block ? (P._blockIndex?.get(at.block) ?? P.near ?? 0) : (P.near ?? 0))
         : null;
-      if (!type.turned) dress(P, { center: scrollCenter });
+      if (!type.turned) dress(P, { deferCompose: Boolean(P.chapter.blocks.length >= CHUNK_THRESHOLD), center: scrollCenter });
     }
     scroller.classList.toggle('long-scroll-run', Boolean(!type.turned && P?._scrollLazy));
     o.onSet?.(gone); if (!at || !P) { leafBed.invalidate(); return; }
     active = null;
-    if (!type.turned && !P.page.isConnected) { scroller.append(P.page); dress(P, { center: at?.block ? (P._blockIndex?.get(at.block) ?? P.near ?? 0) : (P.near ?? 0) }); }
+    if (!type.turned && !P.page.isConnected) { scroller.append(P.page); dress(P, { deferCompose: Boolean(P.chapter.blocks.length >= CHUNK_THRESHOLD), center: at?.block ? (P._blockIndex?.get(at.block) ?? P.near ?? 0) : (P.near ?? 0) }); }
     setActive(P, true); o.onReflow?.(P);
+    if (!type.turned && P._scrollLazy) scheduleScrollCompose(P);
     if (!type.turned) {
       const deferred = [];
       for (const [, Q] of pages) {

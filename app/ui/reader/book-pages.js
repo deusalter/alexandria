@@ -923,6 +923,9 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const prevExact = model.exactOf(idx);
     const prevTotal = model.total;
     const prevCertain = model.certain;
+    const prevChunkComplete = P._chunked ? Boolean(P._chunksReportedComplete) : true;
+    const nowChunkComplete = P._chunked ? Boolean(P._chunksComplete) : true;
+    if (P._chunked) P._chunksReportedComplete = nowChunkComplete;
     if (measured.exact) {
       estimatedInIdle.delete(idx);
       model.record(idx, measured.count, kind);
@@ -930,9 +933,10 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
       model.recordEstimate(idx, measured.count, kind);
     }
     const reconciled = measured.exact && prevExact !== measured.count;
+    const chunksJustCompleted = P._chunked && nowChunkComplete && !prevChunkComplete;
     if (P.chapter?.marks?.length) capture(P);
     if (model.exactCount !== prevCached || reconciled || layoutChanged || kind !== 'active') writeCache(currentKey);
-    if ((reconciled || releaseMode || kind !== 'active') && (model.total !== prevTotal || model.certain !== prevCertain)) onUpdate?.();
+    if (chunksJustCompleted || ((reconciled || releaseMode || kind !== 'active') && (model.total !== prevTotal || model.certain !== prevCertain))) onUpdate?.();
     if (!model.complete) scheduleIdle();
   }
 
@@ -942,7 +946,8 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   };
 
   function position(P = flow.active) {
-    const complete = model.complete, certain = model.certain;
+    const chunkPending = Boolean(flow.type.turned && P?._chunked && !P._chunksComplete);
+    const complete = model.complete && !chunkPending, certain = model.certain && !chunkPending;
     if (!P || !flow.geo) return { page: 1, total: 1, first: 1, second: 0, chapterPage: 1, chapterPages: 1, leftInChapter: 0, inEnd: false, complete, certain };
     ensureLayout();
     const idx = model.indexOf(P.id);

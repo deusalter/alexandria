@@ -305,12 +305,11 @@ try {
     must(pnVis.inBand && pnVis.w > 4 && pnVis.h > 8 && pnVis.opacity === '1', `paragraph number clipped inside band: ${JSON.stringify(pnVis)}`);
 
     // 8. Way-back returns from late heading jump to Chapter 1.
-    await page.evaluate(async () => { await window.AX.state.page.flow.go('t-scrolled-long-1', { block: 't-scrolled-long-1:b10', at: 0 }); });
-    await page.waitForTimeout(150);
+    await page.evaluate(async () => { await window.AX.state.page.flow.go('t-scrolled-long-1', { block: 't-scrolled-long-1:b18', at: 0 }); });
+    await page.waitForFunction(() => /Chapter 1\b/.test(document.querySelector('.read-name')?.textContent || ''), null, { timeout: 10000 });
     await page.keyboard.press('Alt+c');
     await page.waitForSelector('.page-panel:not([hidden]) .pp-row', { timeout: 5000 });
     await page.locator('.page-panel .pp-row', { hasText: 'Chapter 16' }).first().click();
-    await page.keyboard.press('Enter');
     await page.waitForSelector('.way-back', { timeout: 5000 });
     await page.click('.way-back');
     await page.waitForFunction(() => /Chapter 1\b/.test(document.querySelector('.read-name')?.textContent || ''), null, { timeout: 10000 });

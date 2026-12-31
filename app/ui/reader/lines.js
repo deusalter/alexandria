@@ -151,7 +151,29 @@ export function makeLines() {
           }
         }
         yield;
-        col.append(...boxes.map((b) => b[1]));
+        let measureHost = col._measureHost;
+        if (col.parentNode && (!measureHost || measureHost.parentNode !== col.parentNode)) {
+          measureHost = document.createElement('div');
+          measureHost.className = 'line-measure';
+          measureHost.setAttribute('data-x', '');
+          measureHost.setAttribute('aria-hidden', 'true');
+          col.parentNode.append(measureHost);
+          col._measureHost = measureHost;
+        }
+        if (measureHost && measureHost._letters !== letters) {
+          const cs = getComputedStyle(col);
+          measureHost.style.fontFamily = cs.fontFamily;
+          measureHost.style.fontSize = cs.fontSize;
+          measureHost.style.fontWeight = cs.fontWeight;
+          measureHost.style.fontStyle = cs.fontStyle;
+          measureHost.style.fontOpticalSizing = cs.fontOpticalSizing;
+          measureHost.style.fontVariantNumeric = cs.fontVariantNumeric;
+          measureHost.style.fontFeatureSettings = cs.fontFeatureSettings;
+          measureHost.style.letterSpacing = cs.letterSpacing;
+          measureHost.style.wordSpacing = cs.wordSpacing;
+          measureHost._letters = letters;
+        }
+        (measureHost || col).append(...boxes.map((b) => b[1]));
         try {
           since = performance.now();
           for (const [key, box, text, list] of boxes) {

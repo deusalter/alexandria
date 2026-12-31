@@ -256,25 +256,34 @@ try {
     const ch12LeftNum = parseInt(ch12Foot.left, 10);
     must(Number.isFinite(ch12LeftNum) && ch12LeftNum > 0 && ch12LeftNum < 60, `expected pages left in Chapter 12 (<60), got ${JSON.stringify(ch12Foot)}`);
 
-    // Stand on Chunk 1 (~page 13), record settled 1920 total, resize 1920 -> 1366 -> 1920, verify identical count.
+    // Stand on Chunk 1 (~page 13+), record settled 1920 page + total, resize 1920 -> 1366x800 -> 1920, verify exact same page + total immediately.
     await page.evaluate(async () => {
       await window.AX.state.page.flow.go('t-single-long-1', { block: 't-single-long-1:b55', at: 0 });
     });
     await page.waitForFunction(() => window.AX.state.page.flow.active._chunkIdx === 1 && window.AX.state.page.flow.active._chunksComplete, null, { timeout: 15000 });
-    const total1920Before = await page.evaluate(() => window.AX.state.page.flow.active.pages);
+    await page.waitForTimeout(100);
+    const before1920 = await page.evaluate(() => ({
+      pages: window.AX.state.page.flow.active.pages,
+      sheet: window.AX.state.page.flow.sheetIndex,
+      readN: document.querySelector('.read-n')?.textContent?.trim() || '',
+    }));
 
-    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.setViewportSize({ width: 1366, height: 800 });
     await page.waitForFunction(() => window.AX.state.page.flow.geo.W <= 1366 && Boolean(window.AX.state.page.flow.active?._chunksComplete), null, { timeout: 15000 });
     const total1366 = await page.evaluate(() => window.AX.state.page.flow.active.pages);
-    must(total1366 > total1920Before, `expected more pages at 1366x768 (${total1366}) than at 1920x1080 (${total1920Before})`);
+    must(total1366 > before1920.pages, `expected more pages at 1366x800 (${total1366}) than at 1920x1080 (${before1920.pages})`);
 
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.waitForFunction(() => window.AX.state.page.flow.geo.W >= 1800 && Boolean(window.AX.state.page.flow.active?._chunksComplete), null, { timeout: 15000 });
-    const total1920After = await page.evaluate(() => ({
+    await page.waitForTimeout(100);
+    const after1920 = await page.evaluate(() => ({
       pages: window.AX.state.page.flow.active.pages,
+      sheet: window.AX.state.page.flow.sheetIndex,
+      readN: document.querySelector('.read-n')?.textContent?.trim() || '',
       approx: Boolean(document.querySelector('.read-n .read-approx')),
     }));
-    must(total1920After.pages === total1920Before && !total1920After.approx, `expected identical 1920x1080 count after resize round-trip: before=${total1920Before}, after=${JSON.stringify(total1920After)}`);
+    must(after1920.pages === before1920.pages && after1920.sheet === before1920.sheet && after1920.readN === before1920.readN && !after1920.approx,
+      `expected identical 1920x1080 page and count after resize round-trip: before=${JSON.stringify(before1920)}, after=${JSON.stringify(after1920)}`);
   });
 
   await runner.check('crossing chunk boundaries forward/back, jumping to paragraph 1500, and switching Scroll/Pages work cleanly', async () => {
