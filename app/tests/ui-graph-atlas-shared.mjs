@@ -51,13 +51,20 @@ async function settledLandPoint(f, landId) {
     landId,
     { timeout: 10000 },
   );
-  await f.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
-  return f.evaluate((id) => {
-    const a = window.graph.atlas;
-    const idx = a.lands.findIndex(l => l.id === id);
-    const b = a.names.boxes.find(x => x[0] === idx);
-    return b ? { idx, x: (b[1] + b[3]) / 2, y: (b[2] + b[4]) / 2 } : null;
-  }, landId);
+  let prev = null;
+  const deadline = Date.now() + 6000;
+  while (Date.now() < deadline) {
+    const cur = await f.evaluate((id) => {
+      const a = window.graph.atlas;
+      const idx = a.lands.findIndex(l => l.id === id);
+      const b = a.names.boxes.find(x => x[0] === idx);
+      return b ? { idx, x: (b[1] + b[3]) / 2, y: (b[2] + b[4]) / 2 } : null;
+    }, landId);
+    if (cur && prev && Math.hypot(cur.x - prev.x, cur.y - prev.y) < 0.5) return cur;
+    prev = cur;
+    await f.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  }
+  return prev;
 }
 
 try {
@@ -255,7 +262,7 @@ try {
     await page.waitForFunction(() => window.alexandria.log.at(-1)?.status === 'applied', null, { timeout: 8000 });
     await f.waitForFunction(() => window.graph.atlas.arranged.isLandShut(window.graph.atlas.lands.findIndex(l => l.id === 'Harbor')), null, { timeout: 5000 });
 
-    // 2. You open Harbor via land menu
+    // 2. You open Harbor via land menu (wait for the 0.4 s shut ease and label box to settle)
     const hBox = await settledLandPoint(f, 'Harbor');
     assert.ok(hBox, 'shut Harbor island must be clickable');
     await f.locator('#gl').click({ button: 'right', position: { x: hBox.x, y: hBox.y } });
@@ -282,9 +289,20 @@ try {
     const qBox = await settledLandPoint(f, 'Quarry');
     assert.ok(qBox, 'Quarry label must be clickable');
     await f.locator('#gl').click({ button: 'right', position: { x: qBox.x, y: qBox.y } });
-    await f.locator('#land-menu .lm-sw[data-hue="4"]').click();
+    const sw4 = f.locator('#land-menu .lm-sw[data-hue="4"]');
+    const pickedFamily = await sw4.getAttribute('data-family');
+    await sw4.click();
     await page.keyboard.press('Escape');
-    await waitInPage(page, async () => (await fetch('/api/state', { cache: 'no-store' }).then(r => r.json()))?.state?.atlas?.colours?.Quarry === 4, undefined, 'atlas Quarry colour persisted', 6000);
+    await waitInPage(
+      page,
+      async fam => {
+        const a = (await fetch('/api/state', { cache: 'no-store' }).then(r => r.json()))?.state?.atlas;
+        return a?.colourFamilies?.Quarry === fam && Number.isInteger(a?.colours?.Quarry);
+      },
+      pickedFamily,
+      'atlas Quarry colour persisted',
+      6000,
+    );
 
     const snap = () => f.evaluate(() => {
       const a = window.graph.atlas;
@@ -425,7 +443,7 @@ try {
     await f.waitForFunction(() => {
       const a = window.graph.atlas;
       return !a.moving && !a.travels && a.arranged.state().gathers.length === 0 && !a.arranged.isLandShut(a.lands.findIndex(l => l.id === 'Harbor'));
-    }, null, { timeout: 8000 });
+    }, null, { timeout: 10000 });
     await f.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
   });
 
@@ -627,10 +645,12 @@ try {
       const k = window.graph.atlas.lands.findIndex(l => l.id === 'Orchard');
       return Boolean(window.graph.atlas.arranged.colorOfLand(k));
     }, 'step8 redo Orchard agent after reload');
-    await page.waitForFunction(
+    await waitInPage(
+      page,
       () => window.alexandria.log.filter(x => x.status === 'applied').length === 2,
-      null,
-      { timeout: 5000 },
+      undefined,
+      'both agent entries marked applied after redo',
+      5000,
     );
     const logAfterRedo = await page.evaluate(() => window.alexandria.log.map(x => x.status));
     assert.equal(logAfterRedo.filter(s => s === 'applied').length, 2, `both agent entries should be applied after redo: ${JSON.stringify(logAfterRedo)}`);

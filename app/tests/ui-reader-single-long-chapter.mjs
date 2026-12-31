@@ -265,7 +265,8 @@ try {
           range.selectNodeContents(tn);
           for (const r of range.getClientRects()) {
             if (r.left >= colRect.left - 4 && r.right <= colRect.right + 4 && r.top >= colRect.top && r.bottom <= colRect.bottom && r.width > 160 && r.height > 8) {
-              return { x1: r.left + 8, x2: Math.min(r.right - 8, r.left + 170), y: r.top + r.height / 2 };
+              const x1 = r.left + 8, x2 = Math.min(r.right - 8, r.left + 170), y = r.top + r.height / 2;
+              if (document.elementFromPoint(x1, y)?.closest('.column')) return { x1, x2, y };
             }
           }
         }
@@ -277,7 +278,9 @@ try {
     await page.mouse.down();
     await page.mouse.move(selBox.x2, selBox.y, { steps: 6 });
     await page.mouse.up();
-    await page.waitForSelector('.selbar:not([hidden])', { timeout: 5000 });
+    await page.waitForSelector('.selbar:not([hidden])', { timeout: 5000 }).catch((e) => {
+      throw new Error(`selection bar (.selbar) did not open after dragging on spread 2: ${e.message}`);
+    });
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => {
       const bar = document.querySelector('.selbar');
@@ -286,7 +289,9 @@ try {
 
     // Immediately open and close Contents while background slicing runs.
     await page.keyboard.press('Alt+c');
-    await page.waitForSelector('.page-panel:not([hidden]) .pp-row', { timeout: 5000 });
+    await page.waitForSelector('.page-panel:not([hidden]) .pp-row', { timeout: 5000 }).catch((e) => {
+      throw new Error(`Contents rows (.page-panel .pp-row) did not appear after Alt+c: ${e.message}`);
+    });
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => document.querySelector('.page-panel')?.hidden === true, null, { timeout: 5000 });
 
