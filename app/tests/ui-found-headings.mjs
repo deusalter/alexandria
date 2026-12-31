@@ -247,6 +247,7 @@ try {
   const setState = async (theme, light) => {
     await page.evaluate(([t, l]) => {
       window.AX?.userSetTheme?.(t, { quiet: true });
+      window.AX?.setLight?.(l);
       if (document.documentElement.dataset.light !== l) document.documentElement.dataset.light = l;
     }, [theme, light]);
     await dressAll(page);
