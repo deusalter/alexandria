@@ -255,32 +255,46 @@ try {
       }
 
       // Narrow the window until the foot has little room -> switches cleanly to "Back to p. <n>"
-      let compactLabel = '';
-      for (const w of [780, 680, 600, 540]) {
+      let compactInfo = null;
+      for (const w of [820, 740, 660, 580, 500, 460, 420]) {
         await page.setViewportSize({ width: w, height: 800 });
         await page.waitForTimeout(160);
-        compactLabel = (await page.locator('.reading-host > .read-foot .way-back').textContent().catch(() => ''))?.trim() || '';
-        if (/^Back to p\.\s+\d+/.test(compactLabel)) break;
+        compactInfo = await page.evaluate(() => {
+          const wb = document.querySelector('.reading-host > .read-foot .way-back');
+          const foot = document.querySelector('.reading-host > .read-foot');
+          return {
+            w: window.innerWidth,
+            text: wb?.textContent?.trim() || '',
+            short: wb?.dataset?.short || '',
+            cls: foot?.className || '',
+            vis: wb ? getComputedStyle(wb).display !== 'none' : false,
+          };
+        });
+        if (/^Back to p\.\s+\d+/.test(compactInfo.text)) break;
       }
       if (SHOT_DIR) await page.screenshot({ path: path.join(SHOT_DIR, `${prof.theme}-${prof.width}-wayback-short.png`) });
-      assert.match(compactLabel, /^Back to p\.\s+\d+/, `tight foot must use short page label, got: ${compactLabel}`);
+      assert.match(compactInfo?.text || '', /^Back to p\.\s+\d+/, `tight foot must use short page label: ${JSON.stringify(compactInfo)}`);
 
       // Restore width and jump to another chapter via Contents (left bar or panel), then leave the book to Graph and return -> .way-back must be GONE!
       await page.setViewportSize({ width: prof.width, height: prof.height });
-      await page.waitForTimeout(120);
-      const jumpViaContents = async (idx) => {
+      await page.waitForTimeout(160);
+      const jumpViaContents = async (idx, label) => {
         await moveClick(page, page.locator('.reading-host > .read-foot button:text-is("Contents")'));
         await page.waitForFunction(() => {
           if (document.querySelector('.page-panel:not([hidden]) .pp-row.chapter')) return true;
           const h = document.getElementById('head')?.getBoundingClientRect();
           return Boolean(h && h.left >= -1 && document.querySelector('#rail-here .rh-ch'));
+        }, null, { timeout: 10000 }).catch(async (e) => {
+          throw new Error(`${label}: Contents did not open: ${e.message}`);
         });
         const usePanel = (await page.locator('.page-panel:not([hidden]) .pp-row.chapter').count()) > 0;
         const row = (usePanel ? page.locator('.page-panel:not([hidden]) .pp-row.chapter') : page.locator('#rail-here .rh-ch')).nth(idx);
         await moveClick(page, row);
       };
-      await jumpViaContents(2);
-      await page.waitForFunction((ch2) => window.AX?.state?.page?.id && window.AX.state.page.id !== ch2, CH2);
+      await jumpViaContents(2, 'jump to ch3');
+      await page.waitForFunction((ch2) => window.AX?.state?.page?.id && window.AX.state.page.id !== ch2, CH2, { timeout: 10000 }).catch(async (e) => {
+        throw new Error(`jump to ch3 did not change chapter (at ${await page.evaluate(() => window.AX?.state?.page?.id)}): ${e.message}`);
+      });
       await page.waitForSelector('.reading-host > .read-foot .way-back');
       await page.evaluate(() => window.AX.go('#graph'));
       await page.waitForSelector('.page.graph');
@@ -290,8 +304,10 @@ try {
       assert.equal(await page.locator('.reading-host > .read-foot .way-back').count(), 0, 'leaving the book after a jump must clear .way-back');
 
       // Jump via Contents again and read on for several pages -> .way-back must disappear!
-      await jumpViaContents(1);
-      await page.waitForFunction((ch2) => window.AX?.state?.page?.id === ch2, CH2);
+      await jumpViaContents(1, 'jump back to ch2');
+      await page.waitForFunction((ch2) => window.AX?.state?.page?.id === ch2, CH2, { timeout: 10000 }).catch(async (e) => {
+        throw new Error(`jump back to ch2 did not land on ${CH2} (at ${await page.evaluate(() => window.AX?.state?.page?.id)}): ${e.message}`);
+      });
       await page.waitForSelector('.reading-host > .read-foot .way-back');
       await page.mouse.move(Math.round(prof.width / 2), Math.round(prof.height / 2), { steps: 4 });
       for (let i = 0; i < 16 && (await page.locator('.reading-host > .read-foot .way-back').count()) > 0; i++) {

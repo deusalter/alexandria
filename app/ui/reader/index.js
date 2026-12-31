@@ -1426,7 +1426,7 @@ export function mount(host, route, ctx) {
     if (noteTarget && !light(p)) {
       const item = flow.active.items.right.find(i => i.id === noteTarget && i.kind === 'yours');
       if (item) {
-        if (!notes.leaf.show(flow.active, item, item.find())) {
+        if (!notes.leaf.show(flow.active, item, item.find(), false, { allowUnder: true })) {
           item.open = true;
           flow.settle(flow.active);
           bring(item.el);

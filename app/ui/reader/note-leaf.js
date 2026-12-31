@@ -38,10 +38,10 @@ export function noteLeaf(flow) {
     const l = clearRoom(leftRects), r = clearRoom(rightRects);
     return r.room >= l.room ? { line: r.line, right: true } : { line: l.line, right: false };
   }
-  function show(page, it, ref, toggle = false) {
+  function show(page, it, ref, toggle = false, { allowUnder = false } = {}) {
     const { geo } = flow();
     if (!geo.narrow || !ref) return false;
-    if (geo.fullBook && it.el.classList.contains('under')) return false;
+    if (it.el.classList.contains('under') && (!allowUnder || geo.fullBook)) return false;
     if (current === it) {
       if (toggle) it.leaf.close();
       return true;
