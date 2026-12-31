@@ -256,12 +256,12 @@ try {
     // 4. People from dashboard -> "Go there" (click and Enter) leads to the place in the text, NOT back to the dashboard
     await moveAndClick(page, page.locator('#rail-here .rh-tools-grid button', { hasText: 'People' }));
     await page.waitForSelector('.people-page:not([hidden]) .pl-line .pl-name');
-    if (!(await page.locator('.people-page .pl-passage').count())) {
+    if (!(await page.locator('.people-page .pl-more:not([hidden]) .pl-passage').count())) {
       await page.locator('.people-page .pl-line .pl-name').first().click();
     }
-    await page.waitForSelector('.people-page .pl-passage');
-    const chosenWords = await page.locator('.people-page .pl-passage .pl-words').first().innerText();
-    await page.locator('.people-page .pl-passage').first().click();
+    await page.waitForSelector('.people-page .pl-more:not([hidden]) .pl-passage');
+    const chosenWords = await page.locator('.people-page .pl-more:not([hidden]) .pl-passage .pl-words').first().innerText();
+    await page.locator('.people-page .pl-more:not([hidden]) .pl-passage').first().click();
     await page.waitForSelector('.people-page', { state: 'hidden' });
     await page.waitForTimeout(180);
     const afterGoThere = await page.evaluate(() => {
@@ -284,10 +284,10 @@ try {
     await waitStudioHome();
     await moveAndClick(page, page.locator('#rail-here .rh-tools-grid button', { hasText: 'People' }));
     await page.waitForSelector('.people-page:not([hidden]) .pl-line .pl-name');
-    if (!(await page.locator('.people-page .pl-passage').count())) {
+    if (!(await page.locator('.people-page .pl-more:not([hidden]) .pl-passage').count())) {
       await page.locator('.people-page .pl-line .pl-name').first().click();
     }
-    await page.waitForSelector('.people-page .pl-passage');
+    await page.waitForSelector('.people-page .pl-more:not([hidden]) .pl-passage');
     await page.keyboard.press('Enter');
     await page.waitForSelector('.people-page', { state: 'hidden' });
     await page.waitForTimeout(180);
