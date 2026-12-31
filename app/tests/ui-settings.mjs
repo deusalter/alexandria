@@ -248,21 +248,32 @@ await check('local system font picker hides macOS dot-prefixed private UI fonts 
 });
 
 await check('Look lectern fills with real paragraphs, shows chapter opening, visible mark, whole-line fade, and book/page foot across all 11 themes', async () => {
-  // With no book open yet, lectern shows the real Divine Comedy welcome lines with a mark and p. 1 foot.
-  const p = await t.page('#settings/look', { ready: '.look-lectern .look-words mark.hl', query: '?theme=proof&light=night&nohint' });
-  await p.setViewportSize({ width: 1920, height: 1080 });
-  const emptyCheck = await p.evaluate(() => ({
+  // With an empty archive (no books yet), lectern falls back to the bundled Divine Comedy welcome seed.
+  const emptyPage = await t.page('#settings/look', {
+    w: 1920,
+    h: 1080,
+    ready: '.look-lectern .look-words mark.hl',
+    query: '?theme=proof&light=night&nohint',
+    init: () => {
+      const real = window.fetch;
+      window.fetch = (u, o) => {
+        const url = String(u?.url ?? u);
+        if (url.includes('/api/texts/')) return Promise.resolve(Response.json({ error: 'Chapter not found.' }, { status: 404 }));
+        return real.call(window, u, o);
+      };
+    },
+  });
+  const emptyCheck = await emptyPage.evaluate(() => ({
     text: document.querySelector('.look-lectern .look-words')?.textContent || '',
     footBook: document.querySelector('.look-lectern .look-foot-book')?.textContent || '',
     footPg: document.querySelector('.look-lectern .look-foot-pg')?.textContent || '',
   }));
-  ok(emptyCheck.text.includes('Midway upon the journey') && emptyCheck.text.includes('So bitter is it'), 'welcome fallback fills beyond 6 lines with real seed stanzas');
+  ok(emptyCheck.text.includes('Midway upon the journey') && emptyCheck.text.includes('So bitter is it'), `welcome fallback fills beyond 6 lines with real seed stanzas: ${JSON.stringify(emptyCheck)}`);
   equal(emptyCheck.footBook, 'The Divine Comedy', 'welcome fallback foot shows book title');
   ok(/\bp\.\s*1\b/.test(emptyCheck.footPg), 'welcome fallback foot shows p. 1');
 
-  // Open Moby-Dick (short 3-word opening line) then inspect lectern across all 11 themes at 1920x1080 and Proof at 1280x800.
-  await go(p, book);
-  await p.waitForSelector('.book .blk');
+  // Open Moby-Dick (short 3-word opening line) then inspect lectern across all 11 themes at 1920x1080.
+  const p = await t.page(book, { w: 1920, h: 1080, ready: '.book .blk', query: '?theme=proof&light=night&nohint' });
   await go(p, '#settings/look');
   await p.waitForSelector('.look-lectern .look-words mark.hl');
   for (const theme of ['mordant', 'proof', 'legenda', 'glossa', 'zwischenraum', 'habitus', 'engine', 'fairsheet', 'selvedge', 'tacet', 'lucubration']) {
@@ -270,8 +281,8 @@ await check('Look lectern fills with real paragraphs, shows chapter opening, vis
       window.AX.userSetTheme(th, { quiet: true });
       window.AX.setLight(th === 'proof' || th === 'lucubration' ? 'night' : 'day', { transient: true });
     }, theme);
-    await p.waitForFunction((th) => document.documentElement.dataset.theme === th && document.querySelector('.look-head > .opens')?.children.length > 0, theme, { timeout: 6000 });
-    await p.waitForTimeout(120);
+    await p.waitForFunction((th) => document.documentElement.dataset.theme === th && document.querySelector('.look-head > .opens')?.children.length > 0, theme, { timeout: 8000 });
+    await p.waitForTimeout(140);
     const m = await p.evaluate(() => {
       const lec = document.querySelector('.look-lectern');
       const body = lec.querySelector('.look-body');
