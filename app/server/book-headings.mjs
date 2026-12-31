@@ -9,10 +9,13 @@ export const isPageRangeTitle = (name) =>
 
 // Small surname/name prefixes written in mixed case before ALL-CAPS stems (e.g. "MacHERON", "McBRIDE", "DeVRIES", "LaRUE", "O'HARA").
 const SMALL_PREFIX_CAPS_RE = /(?:^|(?<=\s))(?:Mac|Mc|O['’]|(?:De|La|Le|Da|Di|Du|Van|Von)\s?)(?=\p{Lu}{2,})/gu;
+const POSSESSIVE_CAPS_RE = /\p{Lu}['’]S$/u;
+const NON_NAME_PREFIX_PHRASE_RE = /^(?:De\s+(?:LUXE|FACTO|JURE|NOVO|RIGUEUR)|La\s+(?:BELLE|MODE|CARTE|VIE)|Le\s+(?:MONDE|JOUR)|Du\s+JOUR)$/u;
 
 export function isAllCapsWithSmallPrefix(raw) {
   const s = String(raw || '').trim();
   if (!s || !/\p{Ll}/u.test(s)) return false;
+  if (POSSESSIVE_CAPS_RE.test(s) || NON_NAME_PREFIX_PHRASE_RE.test(s)) return false;
   const stripped = s.replace(SMALL_PREFIX_CAPS_RE, '');
   return stripped !== s && !/\p{Ll}/u.test(stripped) && (stripped.match(/\p{Lu}/gu) || []).length >= 2;
 }
@@ -176,8 +179,10 @@ const SENTENCE_PUNCT_INSIDE_RE = /[!?]/;
 const TERMINAL_PUNCT_RE = /[.!?\u2026"“”'‘’»)\]\u2014]\s*$/;
 const SPEECH_INTRO_RE = /\b(?:shouted|yelled|cried|screamed|called|roared|bellowed|hollered|whispered|gasped|exclaimed|snapped|barked|wailed|muttered|pleaded|shrieked|shouting|yelling|crying|screaming|calling|roaring)\b[^.!?\n]{0,28}$/i;
 const SPEECH_FOLLOW_RE = /^(?:he|she|they|it|someone|somebody)\s+(?:shouted|yelled|cried|screamed|called|roared|bellowed|said|replied|answered|whispered|gasped|repeated|added)\b/i;
-const SIGN_INTRO_RE = /\b(?:read|reads|reading|printed|painted|carved|stamped|labeled|labelled|inscribed|chalked|scrawled|stenciled|stencilled|sign|board|placard|notice|label|tin|jar|canister|door|gate|wall|window|envelope|telegram|banner|poster)\b[^.!?\n]{0,45}[.:]?\s*$/i;
-const STAGE_DIRECTION_RE = /^(?:\[(?:Enter|Exit|Exeunt|Aside|Re-enter|Curtain|Scene|Flourish|Alarum|Within)\b|\((?:Aside|Exit|Exeunt|Enter|To\s+[A-Z]|Within|Reading|Singing|Weeping)\b|(?:Enter|Re-enter|Exeunt)\s+[A-Z]|Exit\.?$|DRAMATIS PERSONAE\b)/i;
+const SIGN_INTRO_RE = /\b(?:read|reads|reading|printed|painted|carved|engraved|lettered|stamped|labeled|labelled|inscribed|chalked|scrawled|stenciled|stencilled|sign|board|placard|plaque|card|notice|label|tin|jar|canister|door|gate|wall|window|archway|envelope|telegram|banner|poster)\b[^.!?\n]{0,45}[.:]?\s*$/i;
+// Case-sensitive stage directions: bracketed/parenthetical cues, Enter/Re-enter/Exeunt followed by an uppercase NAME,
+// bare Exit/Exeunt, or DRAMATIS PERSONAE (never ordinary prose like "Enter the new year...").
+const STAGE_DIRECTION_RE = /^(?:\[(?:Enter|Exit|Exeunt|Aside|Re-enter|Curtain|Flourish|Alarum|Within|ENTER|EXIT|EXEUNT|ASIDE|RE-ENTER)\b[^\]]*\]\.?$|\((?:Aside|Exit|Exeunt|Enter|To\s+[A-Z]|Within|Reading|Singing|Weeping)\b[^)]*\)\.?$|(?:Enter|Re-enter|Exeunt|ENTER|RE-ENTER|EXEUNT)\s+[A-Z]{2,}\b|(?:Exit|Exeunt|EXIT|EXEUNT)\.?$|DRAMATIS PERSONAE\b)/;
 const DRAMATIC_EXPLICIT_RE = /^(?:ACT|SCENE)\b/i;
 
 // Common shouted dialogue exclamations/commands that stand alone in capitals in fiction.
@@ -190,11 +195,9 @@ const SHOUTED_WORDS = new Set([
   'THANKS', 'GOODBYE', 'FAREWELL', 'BRAVO', 'DANGER', 'THIEF', 'MURDER', 'WATER', 'AGAIN', 'MORE', 'LESS',
 ]);
 
-// Common standalone signs, notices, and canister/label words that appear in prose in ALL CAPS.
+// Unmistakable standalone public signage (ordinary nouns like SALT/SUGAR/FLOUR are only treated as labels when signContext matches).
 const SIGN_OR_LABEL_WORDS = new Set([
-  'NOTICE', 'WARNING', 'CAUTION', 'CLOSED', 'OPEN', 'PRIVATE', 'WANTED', 'FOR SALE', 'TO LET', 'EXIT',
-  'ENTRANCE', 'PUSH', 'PULL', 'RESERVED', 'SOLD', 'POISON', 'SALT', 'SUGAR', 'FLOUR', 'KEEP OUT',
-  'NO SMOKING', 'NO TRESPASSING', 'OUT OF ORDER', 'CONFIDENTIAL', 'SECRET', 'URGENT', 'TELEGRAM',
+  'FOR SALE', 'TO LET', 'KEEP OUT', 'NO SMOKING', 'NO TRESPASSING', 'OUT OF ORDER',
 ]);
 
 function median(nums) {
@@ -471,14 +474,24 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
     return out;
   }
 
-  // Detect dramatic/play structure across the book (stage directions, drama metadata) so bare
-  // ALL-CAPS play speaker cues ("HAMLET", "HORATIO") are never taken for chapters.
+  // Detect dramatic/play structure across the whole book (stage directions spread over the book,
+  // or drama metadata) so bare ALL-CAPS play speaker cues ("HAMLET", "HORATIO") are never taken for
+  // chapters, while a short play-within-a-novel scene or ordinary "Enter the..." prose keeps its list.
   const workKind = String(work?.kind || '').toLowerCase();
-  let stageDirCount = 0;
+  const stageDirChars = [];
+  let hasDramatisPersonae = false;
   for (const row of flat) {
-    if (row.trimmed && STAGE_DIRECTION_RE.test(row.trimmed)) stageDirCount++;
+    if (!row.trimmed || row.trimmed.length > 120) continue;
+    if (/^DRAMATIS PERSONAE\b/.test(row.trimmed)) hasDramatisPersonae = true;
+    if (STAGE_DIRECTION_RE.test(row.trimmed)) stageDirChars.push(row.bookCharsBefore);
   }
-  const looksLikePlay = workKind === 'drama' || workKind === 'play' || stageDirCount >= 2;
+  const stageDirSpan = stageDirChars.length >= 2 && totalBookChars > 0
+    ? (stageDirChars.at(-1) - stageDirChars[0]) / totalBookChars
+    : 0;
+  const looksLikePlay = workKind === 'drama' || workKind === 'play'
+    || (hasDramatisPersonae && stageDirChars.length >= 2)
+    || (stageDirChars.length >= 5 && stageDirSpan >= 0.35)
+    || (stageDirChars.length >= 3 && stageDirSpan >= 0.5 && totalBookWords < 1200);
 
   /** Evaluate one candidate family for convincingness and return cleaned list or null. */
   function evaluateFamily(familyName, list) {
@@ -539,7 +552,7 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
         const allowInFamily = familyName === 'caps'
           ? (knownHere && c.dialogueBetween)
           : ((c.candKind === 'heading-block' && knownHere && c.dialogueBetween)
-            || (c.candKind === 'caps' && !c.isSignWord && !c.signContext && (knownHere || c.isPrefixedCaps)));
+            || (c.candKind === 'caps' && !c.isSignWord && !c.signContext && (knownHere || (c.isPrefixedCaps && !/\s/.test(c.title)))));
         if (allowInFamily) {
           rescued.push(c);
           itemGis.add(c.gi);
@@ -609,11 +622,13 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
     if (shortCount / items.length > 0.2) return null;
     if (median(sectionWords) < 80) return null;
 
-    // For bare ALL-CAPS lines, also reject play speeches (single-block or verse turns) and
-    // incidental lone uppercase signs/labels scattered mid-page inside ordinary prose.
+    // For bare ALL-CAPS lines, reject play speeches (short repeating single-block or verse turns)
+    // while keeping poems under capital titles, one-long-paragraph chapters, and unique place/essay headings.
     if (familyName === 'caps') {
-      if (median(sectionBlocks) <= 1) return null;
-      if (totalSectionBlocks > 0 && verseSectionBlocks / totalSectionBlocks >= 0.4) return null;
+      const repeatingSpeakers = distinctKeys.size <= items.length * 0.65;
+      const medWords = median(sectionWords);
+      if (median(sectionBlocks) <= 1 && repeatingSpeakers && medWords < 120) return null;
+      if (totalSectionBlocks > 0 && verseSectionBlocks / totalSectionBlocks >= 0.4 && repeatingSpeakers && medWords < 120) return null;
       let dialogueAdj = 0;
       for (const c of items) {
         const prev = c.gi > 0 ? flat[c.gi - 1]?.trimmed || '' : '';
@@ -621,16 +636,6 @@ export function detectBookHeadings({ work = {}, chapters = [] } = {}) {
         if (OPENING_QUOTE_OR_DASH_RE.test(prev) && OPENING_QUOTE_OR_DASH_RE.test(next)) dialogueAdj++;
       }
       if (dialogueAdj / items.length > 0.5) return null;
-
-      // Guard against incidental unstyled ALL-CAPS words ("SALT", "NOTICE", "CLOSED") scattered mid-prose:
-      // bare unstyled non-repeating ALL-CAPS lines must start near the book's front or sit at page tops.
-      const hasStylingOrSpacing = items.some((c) => c.isStyledHeading || c.isSpacedCaps);
-      const hasRepeats = distinctKeys.size < items.length;
-      if (!hasStylingOrSpacing && !hasRepeats) {
-        if (totalBookChars > 0 && items[0].bookCharsBefore > totalBookChars * 0.15) return null;
-        const paged = items.filter((c) => c.page != null);
-        if (paged.length >= 3 && paged.every((c) => !c.atPageTop)) return null;
-      }
     }
 
     // Headings must span a real portion of the book, not just a short cluster.
