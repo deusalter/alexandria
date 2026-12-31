@@ -213,7 +213,7 @@ html[data-light=night] .lib-flap-cover {
   letter-spacing: -.012em;
   color: var(--ground-ink);
   text-wrap: balance;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .lib-flap-title.long { font-size: clamp(calc(21 * var(--u)), 1.75vw, calc(30 * var(--u))); line-height: 1.15; }
 .lib-flap-title.longer { font-size: clamp(calc(19 * var(--u)), 1.45vw, calc(24 * var(--u))); line-height: 1.2; }
@@ -474,7 +474,7 @@ html[data-theme=zwischenraum] .lib-flap { background: var(--ground); }
 .lib-hand::before { content: ""; position: absolute; top: 0; left: var(--edge); right: var(--edge); height: 1px; background: currentColor; opacity: .4; }
 .lib-hand p { margin: 0; } .lib-by, .lib-of { font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); font-style: var(--bar-style, normal); }
 .lib-title { margin: calc(2 * var(--u)) 0 var(--s-1); font: var(--title-style) var(--title-weight) var(--t-6)/1.2 var(--f-display); letter-spacing: -.012em; text-wrap: balance; }
-.lib-title.long { font-size: var(--t-5); line-height: var(--l-5); } .lib-title.longer { font-size: var(--t-4); line-height: var(--l-4); } .lib-title.longest { font-size: var(--t-2); line-height: var(--l-2); } .lib-title { overflow-wrap: anywhere; }
+.lib-title.long { font-size: var(--t-5); line-height: var(--l-5); } .lib-title.longer { font-size: var(--t-4); line-height: var(--l-4); } .lib-title.longest { font-size: var(--t-2); line-height: var(--l-2); } .lib-title { overflow-wrap: anywhere; } .lib-flap .lib-flap-title { overflow-wrap: break-word; }
 .lib-by[dir=rtl], .lib-title[dir=rtl] { text-align: right; }
 .page.library .lib-journal .lib-book:has(.lib-title[dir=rtl]) { max-width: min(100%, 48ch); }
 .lib-book { max-height: calc(100% + 2px); overflow-y: auto; scrollbar-width: none; } /* half a pixel too much must not draw a bar beside the title */

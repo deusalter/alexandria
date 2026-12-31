@@ -17,7 +17,7 @@ import { MONTHS, dayOf as calendarDay, iso, longDate } from './dates.js';
 import { daysNamed } from './day-names.js';
 import { allMarks, booksOf, finder, pieces } from './marks.js';
 import { announce, clearToast, nothing, nowhere, rekeyToast, toast } from '../pieces.js';
-import { arrow, openMenu } from '../menu.js';
+import { arrow, dots, openMenu } from '../menu.js';
 import { failed, sayUndo } from './undo.js';
 import { awaited } from '../versions.js';
 import { daysHref } from '../edge.js';
@@ -1379,7 +1379,7 @@ export function column(P) {
         e.stopPropagation();
         noteRowMenu(P, e.currentTarget, item.path);
       },
-    }, '⋯');
+    }, dots());
     return keyedEl('note:' + item.path, h('div', { class: 'nc-note-row' + (isOn ? ' on' : ''), 'data-note-row': item.path }, link, act));
   };
   const entry = n => noteRow(n, false);
@@ -1458,7 +1458,7 @@ export function column(P) {
         e.stopPropagation();
         folderMenu(P, e.currentTarget, cur);
       },
-    }, '⋯');
+    }, dots());
     way.hidden = false;
     way.dataset.cur = cur;
     way.dataset.moving = mvKey;
@@ -1589,7 +1589,7 @@ export function column(P) {
           e.stopPropagation();
           folderMenu(P, e.currentTarget, f.path);
         },
-      }, '⋯');
+      }, dots());
       return keyedEl('row:' + f.path, h('div', { class: 'nc-row' + (isBack ? ' is-back' : ''), 'data-branch': f.path }, link, act));
     };
 
