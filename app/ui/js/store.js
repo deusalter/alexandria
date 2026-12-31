@@ -305,6 +305,7 @@ function pullState() {
       }
     } catch {}
     pulling = null;
+    if (changed) emit('state:changed');
     if (pullAgain) {
       pullAgain = false;
       const more = await pullState();
@@ -320,7 +321,7 @@ function schedulePull() {
   clearTimeout(pullTimer);
   pullTimer = setTimeout(() => {
     pullTimer = 0;
-    pullState().then(changed => { if (changed) emit('state:changed'); }).catch(() => {});
+    pullState().catch(() => {});
   }, 120);
 }
 
@@ -344,7 +345,13 @@ if (typeof addEventListener === 'function') {
     else schedulePull();
   });
   on('elsewhere', ({ changes, own }) => {
-    if (own) return;
-    if (!changes || changes.some(c => c.kind === 'state' || c.kind === 'sync')) schedulePull();
+    // Always pull state/sync changes even if `own` is set, because an external sync write
+    // arriving inside the watcher's debounce window after our own PUT can share the event;
+    // pullState() skips local in-flight keys and is a silent no-op when nothing else changed.
+    if (!changes || changes.some(c => c.kind === 'state' || c.kind === 'sync')) {
+      schedulePull();
+    } else if (own) {
+      return;
+    }
   });
 }

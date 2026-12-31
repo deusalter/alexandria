@@ -510,6 +510,10 @@ export function mount(host, route, ctx) {
       return true;
     } finally {
       syncMoving = false;
+      if (!dead && !suspended) {
+        const next = pendingSyncedPlace();
+        if (next && next.seq > entry.seq) syncPlace();
+      }
     }
   }
   function offerSynced(entry) {
