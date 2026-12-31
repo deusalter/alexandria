@@ -173,6 +173,80 @@ try {
     await freshCtx.close();
   });
 
+  await runner.check('Studio writing page: each panel key closes its panel from its own field (keeping typed words as Escape does), while outside fields keep their keys', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?nav=left&theme=proof&light=night&nopharos=1&nohint#studio/${MS}/01`, { waitUntil: 'load' });
+    await page.waitForSelector('.writing-page .cm-content');
+
+    // 1. Sources (Alt+S): cursor lands in "Find or add a source"; typing and pressing Alt+S closes Sources.
+    await page.keyboard.press('Alt+s');
+    const srcPanel = page.locator('.src-panel:not([hidden])');
+    await srcPanel.waitFor({ state: 'visible' });
+    const srcInput = srcPanel.locator('input.pp-find');
+    await srcInput.waitFor({ state: 'visible' });
+    await srcInput.focus();
+    await page.keyboard.type('Thoreau');
+    assert.equal(await srcInput.inputValue(), 'Thoreau');
+    await page.keyboard.press('Alt+s');
+    await page.waitForSelector('.src-panel', { state: 'hidden' });
+
+    // 2. People (Alt+O): focus its Name / Another thread input, type a draft, press Alt+O -> closes and keeps draft as Escape does.
+    await page.keyboard.press('Alt+o');
+    const peoplePanel = page.locator('.people-page:not([hidden])');
+    await peoplePanel.waitFor({ state: 'visible' });
+    const peopleInput = peoplePanel.locator('input.pl-new').first();
+    await peopleInput.waitFor({ state: 'visible' });
+    await peopleInput.click();
+    await page.keyboard.type('Harbourmaster');
+    assert.equal(await peopleInput.inputValue(), 'Harbourmaster');
+    await page.keyboard.press('Alt+o');
+    await page.waitForSelector('.people-page', { state: 'hidden' });
+    // Re-open People: draft words stayed intact, just as Escape leaves them.
+    await page.keyboard.press('Alt+o');
+    await peoplePanel.waitFor({ state: 'visible' });
+    await peoplePanel.locator('input.pl-new').first().waitFor({ state: 'visible' });
+    assert.equal(await peoplePanel.locator('input.pl-new').first().inputValue(), 'Harbourmaster');
+    await page.keyboard.press('Alt+o');
+    await page.waitForSelector('.people-page', { state: 'hidden' });
+
+    // 3. Versions (Alt+V): focus version Name input, type a name, press Alt+V -> closes and keeps typed text as Escape does.
+    await page.keyboard.press('Alt+v');
+    const verPanel = page.locator('.desk-panel[aria-label="Versions"]:not([hidden])');
+    await verPanel.waitFor({ state: 'visible' });
+    const verInput = verPanel.locator('input.pp-find');
+    await verInput.waitFor({ state: 'visible' });
+    await verInput.click();
+    await page.keyboard.type('Draft before winter');
+    assert.equal(await verInput.inputValue(), 'Draft before winter');
+    await page.keyboard.press('Alt+v');
+    await page.waitForSelector('.desk-panel[aria-label="Versions"]', { state: 'hidden' });
+    await page.keyboard.press('Alt+v');
+    await verPanel.waitFor({ state: 'visible' });
+    assert.equal(await verInput.inputValue(), 'Draft before winter');
+    await page.keyboard.press('Alt+v');
+    await page.waitForSelector('.desk-panel[aria-label="Versions"]', { state: 'hidden' });
+
+    // 4. Days (Alt+J): closes cleanly when pressed inside Days.
+    await page.keyboard.press('Alt+j');
+    await page.waitForSelector('.desk-days:not([hidden])');
+    await page.keyboard.press('Alt+j');
+    await page.waitForSelector('.desk-days', { state: 'hidden' });
+
+    // 5. Outside the panels (Find input): Alt+O, Alt+J, Alt+V, Alt+S do not steal keys from the field.
+    await page.locator('.writing-page .cm-content').click();
+    await page.keyboard.press('Control+f');
+    const findInput = page.locator('.desk-panel[aria-label="Find"] input.pp-find');
+    await findInput.waitFor({ state: 'visible' });
+    await findInput.focus();
+    for (const key of ['Alt+o', 'Alt+j', 'Alt+v', 'Alt+s']) {
+      await page.keyboard.press(key);
+    }
+    assert.equal(await page.locator('.people-page:not([hidden])').count(), 0, 'Alt+O in Find input must not open People');
+    assert.equal(await page.locator('.desk-days:not([hidden])').count(), 0, 'Alt+J in Find input must not open Days');
+    assert.equal(await page.locator('.desk-panel[aria-label="Versions"]:not([hidden])').count(), 0, 'Alt+V in Find input must not open Versions');
+    assert.equal(await page.locator('.src-panel:not([hidden])').count(), 0, 'Alt+S in Find input must not open Sources');
+    await page.keyboard.press('Escape');
+  });
+
   await runner.check('zero uncaught page errors', () => {
     assert.deepEqual(errors, []);
   });

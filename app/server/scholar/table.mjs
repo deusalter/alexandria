@@ -1387,6 +1387,29 @@ export async function runTableProposals(
         continue;
       }
 
+      // Re-check exclusions right before calling the agent so a book or passage closed mid-run never leaves.
+      const liveExcl = await exclusionsForAgents(archiveDir);
+      if (liveExcl.items.length > 0) {
+        const liveMap = await loadArchiveExclusionMap(archiveDir);
+        const liveHit = matchExclusion(liveExcl, cell.workId, { workId: cell.workId }, liveMap)
+          || cell.excerpts.map((ex) => matchExclusion(liveExcl, ex.blockId, { workId: cell.workId, textId: ex.textId, blockId: ex.blockId }, liveMap)).find(Boolean);
+        if (liveHit) {
+          const resObj = {
+            runId,
+            rowKey: cell.rowKey,
+            questionId: cell.questionId,
+            status: 'excluded',
+            agent: plan.agent,
+            reason: `"${cell.sourceTitle}" is marked never to be sent to agents.`,
+          };
+          summary.excluded += 1;
+          summary.completed += 1;
+          summary.results.push(resObj);
+          emit('cell', resObj);
+          continue;
+        }
+      }
+
       // Log outbound disclosure before calling the agent
       const sent = await recordOutbound(archiveDir, {
         agent: plan.agent,

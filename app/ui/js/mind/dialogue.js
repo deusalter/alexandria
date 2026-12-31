@@ -3,7 +3,8 @@
 import { questionWords } from '../project-rules.js';
 import { A, AGENTS, agentName, api } from '../archive.js';
 import { commandOf, heldKey, keyName, keyed } from '../commands.js';
-import { h, md } from '../dom.js';
+import { h } from '../dom.js';
+import { preserveAnswerScroll, renderAnswer, renderAnswerInto } from './answer-md.js';
 import { hand } from '../hand.js';
 import { calm, registerOverlay } from '../overlay.js';
 import { go } from '../router.js';
@@ -30,12 +31,7 @@ export const settled = o =>
     .answers.filter(t => t.status === 'done');
 /** Two answers to the last question are there to be compared, and no other is coming or has failed. */
 export const twoOf = o => o.turns.length > 0 && settled(o).length > 1 && settled(o).length === exchanges(o.turns).at(-1).answers.length;
-export const paragraphs = text =>
-  String(text || '')
-    .split(/\n{2,}/)
-    .map(p => p.trim())
-    .filter(Boolean)
-    .map(p => h('p', { html: md(p).replace(/\n/g, '<br>') }));
+export const paragraphs = renderAnswer;
 
 /* act: { two (whether a first question can go to several at once), through() and errand() (offer a wider reading after an answer), send(words, agent), stop(), again(turn), too(agent), lay(turn), recall(turn) and unkeep(turn, id) (one Step back for what it forgot, one for each sentence it kept), out(), close(), chosen() (another agent is to answer) }. What it shows is given to draw():
    { turns, crux, agents, agent, title, notice, shut, out, opens }. shut: { shut }, what is private and kept a question to several from going; opens: whether there is something to open it out beside; agents: the ones on this computer, or null while that is being found out. */
@@ -285,7 +281,7 @@ export function dialogue(act) {
   // One row under the line: while you write, who will answer; otherwise what else can be done.
   function renderFoot() {
     if (!footState) return;
-    const { busy, answered, last, others, upLabel, latestAns } = footState;
+    const { busy, answered, last, others, upLabel, latestAns, have } = footState;
     const inLeaf = Boolean(el.closest('.at-leaf'));
     const empty = !line.value.trim();
     const writing = !!now.slip || !empty || !now.turns.length;
@@ -297,6 +293,9 @@ export function dialogue(act) {
       foot.replaceChildren(...(inLeaf ? [] : [sendOff]), button('Stop', act.stop));
       return;
     }
+    const quickBtn = !now.turns.length && !now.slip && !line.disabled && have?.length && act.quick
+      ? button('Quick', () => { moreOpen = false; act.quick(); }, { class: 'mbt dl-quick', title: 'Quick question (Shift+A)', 'aria-label': 'Quick question' })
+      : null;
     const earlierBtn = !now.turns.length && !now.slip && empty && now.hasEarlier && act.earlier
       ? button('Earlier', () => { moreOpen = false; act.earlier(); }, { class: 'mbt dl-earlier' })
       : null;
@@ -308,13 +307,13 @@ export function dialogue(act) {
     if (!inLeaf) {
       moreOpen = false;
       sendOff.hidden = !errandReady;
-      foot.replaceChildren(sendOff, ...[earlierBtn, upBtn, workBtn, ...otherBtns, openBtn].filter(Boolean));
+      foot.replaceChildren(sendOff, ...[quickBtn, earlierBtn, upBtn, workBtn, ...otherBtns, openBtn].filter(Boolean));
       return;
     }
     sendOff.hidden = !errandReady;
-    const all = [earlierBtn, upBtn, workBtn, ...otherBtns, openBtn, errandReady ? sendOff : null].filter(Boolean);
+    const all = [quickBtn, earlierBtn, upBtn, workBtn, ...otherBtns, openBtn, errandReady ? sendOff : null].filter(Boolean);
     const shown = [];
-    const lead = earlierBtn || upBtn || workBtn || otherBtns[0];
+    const lead = quickBtn || earlierBtn || workBtn || upBtn || otherBtns[0];
     if (lead) shown.push(lead);
     if (openBtn && !shown.includes(openBtn)) shown.push(openBtn);
     const rest = all.filter(b => !shown.includes(b));
@@ -422,7 +421,7 @@ export function dialogue(act) {
   }
 
   function answer(t, retryOthers = []) {
-    const body = h('div', { class: 'ans-body' }, paragraphs(t.text));
+    const body = renderAnswerInto(h('div', { class: 'ans-body' }), t.text);
     bodies.set(t, body);
     if (t.status === 'streaming' && !t.text) body.append(h('span', { class: 'ans-pulse', role: 'img', 'aria-label': 'Thinking' }));
     if (t.status === 'failed') body.append(h('p', { class: 'dl-failed' }, t.shut ? act.named(t.shut) + ' is private.' : t.leftOut ? `${t.leftOut.label || 'This'} is left out for this book.` : whyNow(t.error || 'No answer came.', t.at)));
@@ -494,7 +493,9 @@ export function dialogue(act) {
     const retryOthers = !answered.length && failedLast.length ? have.filter(id => !last.answers.some(t => t.by === id)) : [];
     title.hidden = !now.title;
     title.textContent = now.title || '';
-    said.replaceChildren(...all.map((x, i) => exchange(x, i, all, retryOthers)).flat(3).filter(Boolean));
+    preserveAnswerScroll(said, () => {
+      said.replaceChildren(...all.map((x, i) => exchange(x, i, all, retryOthers)).flat(3).filter(Boolean));
+    });
     syncState();
     const talking = [...new Set(now.turns.map(t => t.by).filter(by => by !== 'you'))];
     // Who answers: any of your taken agents for the first question or after a failed/stopped turn; otherwise those already talking if still taken.
@@ -548,7 +549,7 @@ export function dialogue(act) {
     send.disabled = line.disabled;
     if (writing && (busy || line.disabled)) hold();
     line.placeholder = now.turns.length ? 'Reply' : 'Ask';
-    send.textContent = now.turns.length ? 'Send' : act.work ? 'Answer' : 'Ask';
+    send.textContent = now.turns.length ? 'Send' : 'Ask';
     sendOff.textContent = !busy && answered.length && last.asked?.text ? act.through?.() || '' : '';
     said.hidden = !!now.slip;
     const others = answered.length ? have.filter(id => !last.answers.some(t => t.by === id)) : [];
@@ -556,7 +557,7 @@ export function dialogue(act) {
     const upLabel = latestAns?.route?.strongerModel && (latestAns.route.tier === 'quick' || latestAns.by !== 'claude')
       ? (latestAns.route.strongerLabel ? `Ask ${latestAns.route.strongerLabel}` : 'Ask a stronger one')
       : null;
-    footState = { busy, answered, last, others, upLabel, latestAns };
+    footState = { busy, answered, last, others, upLabel, latestAns, have };
     renderFoot();
     rows();
     if (now.notice && notice.textContent !== now.notice) announce(now.notice);
@@ -574,7 +575,7 @@ export function dialogue(act) {
     /** More of an answer has arrived. */
     more(t) {
       const body = bodies.get(t);
-      if (body) body.replaceChildren(...paragraphs(t.text));
+      if (body) renderAnswerInto(body, t.text);
       if (act.grown) act.grown();
     },
     /** Update the set of left-out refs for a book and redraw. */
