@@ -8,6 +8,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { captureArchiveSnapshot, listPageHistory } from '../server/history/engine.mjs';
 import { startServer } from '../server/index.mjs';
+import { getExclusions, loadArchiveExclusionMap, matchExclusion, setExclusion } from '../server/memory/privacy.mjs';
+import { isNoteAllowedForAgents, setEntityAgentAccess } from '../server/notes/privacy.mjs';
+import { createNote, saveNote } from '../server/notes/store.mjs';
+import { createMemoryEntry } from '../server/writes.mjs';
 import {
   asTemplateText,
   createTemplate,
@@ -391,6 +395,88 @@ try {
     const del = await req('DELETE', `/api/templates/file?id=${encodeURIComponent(created.data.template.id)}`);
     assert.equal(del.status, 200);
     assert.equal(del.data.ok, true);
+  });
+
+  await check('templates follow saved source rules without turning temporary holds into lasting rules', async () => {
+    // 1. Temporary hold (settings still arriving) never marks a template startClosed
+    const holdDir = path.join(tmpDir, 'hold-tpl');
+    await fs.mkdir(path.join(holdDir, 'memory', 'notes'), { recursive: true });
+    await fs.writeFile(path.join(holdDir, 'archive.json'), JSON.stringify({
+      version: 1,
+      settings: { count: 1, updated: new Date().toISOString() },
+    }));
+    await fs.writeFile(path.join(holdDir, 'memory', 'notes', 'Waiting.md'), '# Waiting\n\nBody.\n');
+    assert.equal(await isNoteAllowedForAgents(holdDir, 'Waiting.md'), false, 'note is temporarily held');
+    const fromHeld = await createTemplate(holdDir, {
+      kind: 'note',
+      name: 'From Waiting',
+      content: '# Waiting\n\nBody.\n',
+      fromPage: true,
+      fromNote: 'Waiting.md',
+    });
+    assert.equal(fromHeld.startClosed, false, 'temporary hold does not mark template closed');
+
+    // 2. Saved closed note -> template marks startClosed; saving into an existing empty note closes it
+    const closedDir = path.join(tmpDir, 'closed-tpl');
+    await fs.mkdir(path.join(closedDir, 'memory', 'notes'), { recursive: true });
+    await fs.writeFile(path.join(closedDir, 'memory', 'notes', 'Quiet.md'), '# Quiet\n\nPrivate words.\n');
+    await setEntityAgentAccess(closedDir, [{ ref: 'note:Quiet.md', kind: 'linked-note', label: 'Quiet.md', allowAgents: false }]);
+    const noteTpl = await createTemplate(closedDir, {
+      kind: 'note',
+      name: 'Quiet Note',
+      content: '# Quiet\n\nPrivate words.\n',
+      fromPage: true,
+      fromNote: 'Quiet.md',
+    });
+    assert.equal(noteTpl.startClosed, true, 'saved closed note marks template startClosed');
+
+    const empty = await createNote(closedDir, { title: 'Already There', content: '' });
+    assert.equal(empty.allowAgents, true, 'empty note starts open');
+    const rendered = await renderSavedTemplate(closedDir, { id: noteTpl.id });
+    const savedExisting = await saveNote(closedDir, empty.path, rendered.text, { startClosed: rendered.template.startClosed });
+    assert.equal(savedExisting.allowAgents, false, 'existing empty note saved from closed template becomes closed');
+    assert.equal(await isNoteAllowedForAgents(closedDir, empty.path), false, 'existing empty note stays closed on disk');
+
+    // 3. Day entry created from a closed template (and template from a closed day) starts closed
+    const dayTpl = await createTemplate(closedDir, {
+      kind: 'day',
+      name: 'Quiet Day',
+      content: 'Private day prompt.\n',
+      fromPage: true,
+      fromNote: 'Quiet.md',
+    });
+    assert.equal(dayTpl.startClosed, true, 'day template from closed note marks startClosed');
+    const createdDay = await createMemoryEntry(closedDir, {
+      date: '2026-12-28',
+      title: '28 December',
+      body: 'Private day prompt.\nMore.',
+      startClosed: dayTpl.startClosed,
+    });
+    const exAfterDay = await getExclusions(closedDir);
+    const mapAfterDay = await loadArchiveExclusionMap(closedDir);
+    assert.ok(matchExclusion(exAfterDay, createdDay.entry.id, { kind: 'memory' }, mapAfterDay), 'new day from closed template is excluded');
+
+    // Template made from a closed day also carries startClosed
+    const dayFromClosedDay = await createTemplate(closedDir, {
+      kind: 'day',
+      name: 'From Quiet Day',
+      content: 'Private day prompt.\n',
+      fromPage: true,
+      fromEntry: createdDay.entry.id,
+    });
+    assert.equal(dayFromClosedDay.startClosed, true, 'day template from closed day marks startClosed');
+
+    // Open day -> template does not carry startClosed
+    const openDay = await createMemoryEntry(closedDir, { date: '2026-12-27', title: '27 December', body: 'Open day.\n' });
+    const dayFromOpenDay = await createTemplate(closedDir, {
+      kind: 'day',
+      name: 'From Open Day',
+      content: 'Open day.\n',
+      fromPage: true,
+      fromEntry: openDay.entry.id,
+    });
+    assert.equal(dayFromOpenDay.startClosed, false, 'day template from open day stays open');
+    await setExclusion(closedDir, openDay.entry.id, false);
   });
 } finally {
   if (srv) await srv.close();

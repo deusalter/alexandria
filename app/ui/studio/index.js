@@ -865,7 +865,7 @@ export function mount(host, route, ctx) {
       },
       provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
     });
-    ed = makeEditor({ parent: run, doc: draft.doc, undo: draft.undo, newN: () => draft.newN(), curl: type.curl, lang: ms.lang || 'en', label: over, unnamed: generic, titled, refs, cites: (state) => desk?.printed?.all(state), picture: desk?.pictures.draw, follow, onChange: update, extensions: [hits, landed, clear, lone, plans.ext, chapterTails, desk?.extensions || [], blank(() => draft.meta)] }); view = ed.view;
+    ed = makeEditor({ parent: run, doc: draft.doc, undo: draft.undo, newN: () => draft.newN(), curl: type.curl, lang: ms.lang || 'en', label: over, unnamed: generic, titled, refs, cites: (state) => desk?.printed?.all(state), picture: desk?.pictures.draw, follow, onChange: update, extensions: [hits, landed, clear, lone, plans.ext, chapterTails, desk?.extensions || [], blank(() => ({ ...draft.meta, id: ms.id }))] }); view = ed.view;
     aChapter();
     selection = selectionBar({ root, view, say, enabled: () => !only && store.get('studio.selectionBar', true), ask: desk ? () => { shut(null); wake(); onPage(() => desk.asked.beginSelection()); } : null, note: () => onPage(() => sides.note()) });
     sides = makeSides({ printed: desk?.printed, press: desk?.press, placed: desk?.seat, seen: aside, view, page, dock, narrow: () => geo.narrow, remarks: () => ctx.remarks?.(ms.id) || [], letGo: () => ctx.letGo?.(), clear: () => shut(null), furniture: (P) => ctx.furniture?.(P), id: ms.id, opens: (what) => ctx.opens?.({ page }, what), title: () => { const s = now(); return s ? nameOf(s) : ''; } });

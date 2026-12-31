@@ -606,6 +606,88 @@ try {
     await page.locator('.db-day.today button.db-then').waitFor({ state: 'attached' });
   });
 
+  await runner.check('a template from a closed note closes an existing empty note, a day, a book page, and a chapter', async () => {
+    const readExcl = async () => {
+      const r = await fetch(`${srv.baseUrl}/api/privacy/exclusions`, { headers: srv.headers });
+      return r.json();
+    };
+    const isExcluded = async ref => (await readExcl()).items.some(x => x.ref === ref);
+
+    // 1. Existing empty note receives a closed note template via PUT
+    fs.writeFileSync(path.join(notes, 'ClosedSource.md'), 'Quiet source words.\n');
+    fs.writeFileSync(path.join(notes, 'EmptyExisting.md'), '');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await fetch(`${srv.baseUrl}/api/privacy/exclusions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...srv.headers },
+      body: JSON.stringify({ ref: 'note:ClosedSource.md', kind: 'linked-note', label: 'ClosedSource.md', excluded: true }),
+    });
+    for (const [kind, tName] of [['note', 'ClosedNoteTpl'], ['day', 'ClosedDayTpl'], ['book', 'ClosedBookTpl'], ['chapter', 'ClosedChapterTpl']]) {
+      const res = await fetch(`${srv.baseUrl}/api/templates`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...srv.headers },
+        body: JSON.stringify({ kind, name: tName, content: 'Quiet template body.\n{{cursor}}', fromPage: true, fromNote: 'ClosedSource.md', replace: true }),
+      });
+      must(res.ok, `creating ${kind} template failed: ${res.status}`);
+    }
+
+    await at('/n/EmptyExisting.md');
+    await name('ClosedNoteTpl').click();
+    await until(() => read(notes, 'EmptyExisting.md').includes('Quiet template body.'), 'existing empty note was not saved');
+    must(await isExcluded('note:EmptyExisting.md'), 'existing empty note was not closed by template');
+
+    // 2. Daybook today receives a closed day template
+    for (const f of list(days)) fs.rmSync(path.join(days, f));
+    await at('/daybook');
+    await name('ClosedDayTpl').click();
+    await page.locator('.today .md-edit').waitFor();
+    await page.keyboard.type(' Added today.');
+    await until(() => list(days).some(f => read(days, f).includes('Added today.')), 'day from closed template was not saved');
+    const exclAfterDay = await readExcl();
+    must(exclAfterDay.items.some(x => x.ref.startsWith('h-')), 'day from closed template was not closed: ' + JSON.stringify(exclAfterDay.items));
+
+    // 3. Book page receives a closed book template
+    fs.rmSync(path.join(tpl, 'book'), { recursive: true, force: true });
+    const bookTplRes = await fetch(`${srv.baseUrl}/api/templates`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...srv.headers },
+      body: JSON.stringify({ kind: 'book', name: 'ClosedBookTpl', content: 'Quiet book body.\n{{cursor}}', fromPage: true, fromNote: 'ClosedSource.md', replace: true }),
+    });
+    must(bookTplRes.ok, 'creating book template failed: ' + bookTplRes.status);
+    const { work } = await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Harbour Guide', author: 'A. Writer' }));
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#library/${work.id}/details`).then(() => page.reload());
+    const bookBox = page.locator('#bs-note');
+    await bookBox.waitFor();
+    await page.waitForSelector('.bs-names .tp-names button', { state: 'attached' });
+    await bookBox.click();
+    const bookTplBtn = page.locator('.bs-names .tp-names button', { hasText: 'ClosedBookTpl' }).first();
+    await bookTplBtn.waitFor({ state: 'visible', timeout: 10000 });
+    await bookTplBtn.click();
+    await until(async () => await isExcluded(work.id), 'book was not closed by template');
+
+    // 4. Studio empty chapter receives a closed chapter template
+    const msId = 'ms-quiet-draft';
+    const msDir = path.join(srv.archiveDir, 'manuscripts', msId);
+    fs.mkdirSync(msDir, { recursive: true });
+    fs.writeFileSync(path.join(msDir, '01-first.md'), 'Opening words.');
+    fs.writeFileSync(path.join(msDir, '02-blank.md'), '');
+    fs.writeFileSync(path.join(msDir, 'manuscript.json'), JSON.stringify({
+      id: msId,
+      title: 'Quiet Draft',
+      kind: 'novel',
+      parts: [],
+      chapters: [
+        { id: `${msId}/01`, n: 1, title: 'First', file: '01-first.md' },
+        { id: `${msId}/02`, n: 2, title: 'Blank', file: '02-blank.md' },
+      ],
+    }));
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#studio/${msId}/02`).then(() => page.reload());
+    const chTplBtn = page.locator('.tp-names button', { hasText: 'ClosedChapterTpl' }).first();
+    await chTplBtn.waitFor({ state: 'visible', timeout: 10000 });
+    await chTplBtn.click();
+    await until(async () => await isExcluded(`${msId}/2`), 'chapter was not closed by template');
+  });
+
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();

@@ -484,6 +484,7 @@ export async function note(P, at) {
         content: text,
         expectedMtimeMs: mtime,
         ...(rev ? { expectedRev: rev } : {}),
+        ...(begun?.startClosed && !closed ? { startClosed: true } : {}),
       };
       const ka = Boolean(opts.keepalive && JSON.stringify(payload).length < 60000);
       if (ka) keepaliveSent = putSig(P.path, '', text);
@@ -658,7 +659,7 @@ export async function note(P, at) {
   };
   /** What you wrote, as a note of its own next to the one that changed. */
   async function beside(text) {
-    return api('POST', '/api/notes/beside', { path: P.path, content: text, closed });
+    return api('POST', '/api/notes/beside', { path: P.path, content: text, closed: closed || Boolean(begun?.startClosed) });
   }
   const draftKey = 'n-' + (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
   let renamingTo = null;
@@ -1007,8 +1008,7 @@ export async function note(P, at) {
                 return useAsTemplate(kind, {
                   name: title.value.trim() || own,
                   content: body.text(),
-                  ...(P.path ? { fromNote: P.path } : {}),
-                  ...(closed ? { startClosed: true } : {}),
+                  ...(P.path ? { fromNote: P.path } : begun?.startClosed ? { startClosed: true } : {}),
                 });
               });
             const pickedForSplit = P.path ? pickedSlice(body) : null;
@@ -1386,7 +1386,14 @@ export async function note(P, at) {
     if (!P.path) {
       const name = fileName(title.value);
       if (blank(text) && !name) return;
-      const payload = { folder: P.folder, title: name, content: text, clientKey: draftKey, ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }) };
+      const payload = {
+        folder: P.folder,
+        title: name,
+        content: text,
+        clientKey: draftKey,
+        ...(begun?.startClosed ? { startClosed: true } : {}),
+        ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }),
+      };
       const bodyStr = JSON.stringify(payload);
       const sig = 'POST:' + P.folder + ':' + name + ':' + text;
       if (!late && bodyStr.length < 60000) {
@@ -1414,7 +1421,8 @@ export async function note(P, at) {
         expectedMtimeMs: mtime,
         ...(rev ? { expectedRev: rev } : {}),
         ...(sent !== null && sent !== saved ? { priorContent: sent } : {}),
-        closed,
+        closed: closed || Boolean(begun?.startClosed),
+        ...(begun?.startClosed && !closed ? { startClosed: true } : {}),
         beside: true, // when it changed somewhere else, nobody is here any more to keep yours
         clientKey: draftKey,
         ...(renamedTo ? { moveTo: renamedTo, updateLinks: true } : {}),

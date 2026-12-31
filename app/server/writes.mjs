@@ -1263,9 +1263,13 @@ export async function createMemoryEntry(archiveDir, body) {
     ].join('\n');
 
     // Before anybody can read it. A rule for all entries holds for this one by itself.
-    const rules = typeof body.beside === 'string' && (await getExclusions(archiveDir).catch(() => null)); // rules that cannot be read open nothing
-    const closedBy = rules && matchExclusion(rules, body.beside, { kind: 'memory' }, await loadArchiveExclusionMap(archiveDir));
-    if (closedBy && !closedBy.ref.startsWith('all:')) await setExclusion(archiveDir, id, true, { kind: 'memory' });
+    const rules = (typeof body.beside === 'string' || body.startClosed) && (await getExclusions(archiveDir).catch(() => null)); // rules that cannot be read open nothing
+    const map = rules && (await loadArchiveExclusionMap(archiveDir));
+    const closedBy = rules && typeof body.beside === 'string' && matchExclusion(rules, body.beside, { kind: 'memory' }, map);
+    const alreadyAll = rules && matchExclusion(rules, id, { kind: 'memory' }, map)?.ref?.startsWith('all:');
+    if ((body.startClosed || (closedBy && !closedBy.ref.startsWith('all:'))) && !alreadyAll) {
+      await setExclusion(archiveDir, id, true, { kind: 'memory', label: title });
+    }
 
     // Preserve the user's body verbatim.
     await atomicWriteFile(filePath, frontMatter + body.body, 'utf8');

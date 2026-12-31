@@ -4,6 +4,8 @@ import { isolateHistory } from '../vendor/codemirror/commands.js';
 import { EditorState, Prec, StateEffect, StateField } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, keymap, WidgetType } from '../vendor/codemirror/view.js';
 import { offer, OPEN, SPOT, withName } from '../js/mind/templates.js';
+import { api } from '../js/archive.js';
+import { toast } from '../js/pieces.js';
 import { h } from '../reader/set.js';
 import { beginning, lets } from './caret.js';
 import { indexAt, section, sectionOf, structural } from './text.js';
@@ -52,7 +54,24 @@ export function blank(meta) {
   const lying = (view) => names ||= offer('chapter', {
     empty: () => !!emptyHere(view.state),
     vars: () => ({ chapter: OPEN.chapter, manuscript: meta().title }),
-    give: (text, at) => { const s = emptyHere(view.state); if (s) { writeIn(view, s, text, at, { scrollIntoView: true }); view.focus(); } },
+    give: async (text, at, own, which, template, startClosed = false) => {
+      let s = emptyHere(view.state);
+      if (!s) return;
+      if (startClosed) {
+        const msId = meta()?.id;
+        if (!msId) return;
+        try {
+          await api('POST', '/api/privacy/exclusions', { ref: `${msId}/${s.n}`, kind: 'chapter', label: s.title || '', excluded: true });
+        } catch {
+          toast('That chapter could not be kept private.');
+          return;
+        }
+        s = emptyHere(view.state);
+        if (!s || !view.dom.isConnected) return;
+      }
+      writeIn(view, s, text, at, { scrollIntoView: true });
+      view.focus();
+    },
     back: () => view.focus(),
     drawn: () => view.requestMeasure(),
   });

@@ -18,7 +18,8 @@ import {
 } from '../fs-atomic.mjs';
 import { parseConflictFilename } from '../sync/names.mjs';
 import { openingOf } from './opening.mjs';
-import { isNoteAllowedForAgents } from './privacy.mjs';
+import { evaluateAgentAccess, readPrivacyDoc } from './privacy.mjs';
+import { getExclusions, loadArchiveExclusionMap, matchExclusion } from '../memory/privacy.mjs';
 import { cannotBeHere } from './same-name.mjs';
 
 export const TEMPLATE_KINDS = Object.freeze(['note', 'day', 'book', 'chapter']);
@@ -534,7 +535,7 @@ export async function createTemplate(archiveDir, input = {}) {
 
 async function createTemplateUnlocked(
   archiveDir,
-  { name, kind = 'note', content = '', isDefault = false, fromPage = false, replace = false, fromNote = null, startClosed = false },
+  { name, kind = 'note', content = '', isDefault = false, fromPage = false, replace = false, fromNote = null, fromEntry = null, startClosed = false },
 ) {
   const normKind = normalizeKind(kind, 'note');
   const cleanName = sanitizeTemplateFileName(name);
@@ -553,9 +554,17 @@ async function createTemplateUnlocked(
   }
   if (old && !replace) throw httpError(409, 'A template with that name already exists.');
 
-  let closedSource = Boolean(startClosed);
-  if (!closedSource && typeof fromNote === 'string' && fromNote.trim()) {
-    closedSource = !(await isNoteAllowedForAgents(archiveDir, fromNote.trim()).catch(() => true));
+  // Only saved rules carry onto a template; temporary arrival or settings holds never become lasting rules.
+  let closedSource = false;
+  if (typeof fromNote === 'string' && fromNote.trim()) {
+    closedSource = !evaluateAgentAccess(await readPrivacyDoc(archiveDir), fromNote.trim()).allowed;
+  } else if (typeof fromEntry === 'string' && fromEntry.trim()) {
+    const rules = await getExclusions(archiveDir).catch(() => null);
+    closedSource = Boolean(
+      rules && matchExclusion(rules, fromEntry.trim(), { kind: 'memory' }, await loadArchiveExclusionMap(archiveDir)),
+    );
+  } else if (startClosed) {
+    closedSource = true;
   }
 
   // The one it replaces goes to the trash, and hands on "start every … with this".
