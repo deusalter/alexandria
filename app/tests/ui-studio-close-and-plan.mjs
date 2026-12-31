@@ -694,7 +694,7 @@ await studioSuite(({ t, check, open, here }) => [
     ok(typedLine.includes(paraTarget.needle) && typedLine.includes('WHEELMARK'), `typed into pressed paragraph ${paraTarget.n} (got "${typedLine}")`);
 
     // Save and re-snapshot so the manuscript matches the latest version again
-    await p.evaluate(() => AX.state.page.save());
+    await p.evaluate(() => AX.state.page.draft.save());
     await a.api('POST', `/api/manuscripts/${t.MS}/versions`, { name: 'After wheel' });
 
     // 2. Touch scroll while Versions is open, then Escape
