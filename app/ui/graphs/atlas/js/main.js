@@ -23,16 +23,61 @@ const KIND = { work: 1, manuscript: 2, scene: 2, passage: 3 };
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const step = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
+function claimPreload() {
+  try {
+    if (window.parent !== window && typeof window.parent.__axTakeAtlasPreload === 'function') {
+      const p = window.parent.__axTakeAtlasPreload();
+      if (p) return p;
+    }
+  } catch {}
+  const graphP = fetch('/api/graph?shape=atlas&stale=1', { cache: 'no-store' }).then(async r => {
+    if (!r.ok) throw new Error('The graph could not be read.');
+    return { data: await r.json(), stale: r.headers.get('x-graph-stale') === '1' };
+  });
+  const placesP = fetch(PLACES, { cache: 'no-store' }).then(r => (r.status === 200 ? r.json() : null)).catch(() => null);
+  const stateP = fetch('/api/state', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+  const freshP = graphP.then(
+    res => (res.stale
+      ? fetch('/api/graph?shape=atlas', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null)
+      : null),
+    () => null,
+  );
+  return { graphP, placesP, stateP, freshP, view: null };
+}
+
+function atlasSig(g) {
+  if (!g || !Array.isArray(g.nodes)) return '';
+  const n = g.nodes.map(x => `${x.id}\x1f${x.label || ''}\x1f${x.land ?? ''}`).join('\x1e');
+  const l = (g.lands || []).map(x => `${x.id}\x1f${x.parent ?? ''}\x1f${x.name || ''}`).join('\x1e');
+  const e = (g.edges || []).map(x => `${x.source}:${x.target}:${x.kind || ''}`).join(',');
+  return `${g.nodes.length}|${(g.edges || []).length}|${n}|${l}|${e}`;
+}
+
+function primaryFamily(stack) {
+  const first = String(stack || '').split(',')[0].trim();
+  if (!first || /^(serif|sans-serif|monospace|system-ui|ui-serif|ui-sans-serif|ui-monospace)$/i.test(first)) return '';
+  return first;
+}
+
+// Start/claim data fetches BEFORE WebGL2 init so server work and GPU init run in parallel,
+// and pre-size the canvas backing store once to avoid discarding a 300x150 default buffer.
+const preload = claimPreload();
+const initW = Math.max(1, innerWidth), initH = Math.max(1, innerHeight);
+const initDpr = Math.min(devicePixelRatio || 1, 2);
+canvas.width = Math.round(initW * initDpr);
+canvas.height = Math.round(initH * initDpr);
+
 const draw = createDraw(canvas);
 if (!draw) document.getElementById('nogl').hidden = false;
 else begin().catch(e => { console.error(e); });
 
 async function begin() {
-  const [graph, kept, savedState] = await Promise.all([
-    fetch('/api/graph?shape=atlas', { cache: 'no-store' }).then(r => (r.ok ? r.json() : Promise.reject(new Error('The graph could not be read.')))),
-    fetch(PLACES, { cache: 'no-store' }).then(r => (r.status === 200 ? r.json() : null)).catch(() => null),
-    fetch('/api/state', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null),
+  const [graphRes, kept, savedState] = await Promise.all([
+    preload.graphP,
+    preload.placesP,
+    preload.stateP,
   ]);
+  const graph = graphRes?.data || graphRes;
   const { nodes, edges } = graph, N = nodes.length;
   // User's hand-made overrides stored in state.json key `atlas` (`{ moved, colours, shut, changes, redo }`).
   const rawAtlas = savedState?.state?.atlas || {};
@@ -152,15 +197,25 @@ async function begin() {
   });
   const came = createCame(graph, sched);
   const names = createNames(document.getElementById('names'), { nodes, lands, size, rank, edges, landOf });
+  let sizedOnce = false, resizeCount = 0, bufferResizeCount = 0;
   function resize(onlyGrain = false) {
-    W = Math.max(1, innerWidth); H = Math.max(1, innerHeight);
-    dpr = draw.software ? 1 : Math.min(devicePixelRatio || 1, 2);
-    canvas.width = Math.round(W * dpr * grain); canvas.height = Math.round(H * dpr * grain);
-    if (!onlyGrain) {
+    const nw = Math.max(1, innerWidth), nh = Math.max(1, innerHeight);
+    const ndpr = draw.software ? 1 : Math.min(devicePixelRatio || 1, 2);
+    const tw = Math.round(nw * ndpr * grain), th = Math.round(nh * ndpr * grain);
+    const sizeChanged = !sizedOnce || nw !== W || nh !== H || ndpr !== dpr;
+    const bufChanged = canvas.width !== tw || canvas.height !== th;
+    W = nw; H = nh; dpr = ndpr;
+    if (bufChanged) {
+      bufferResizeCount++;
+      canvas.width = tw; canvas.height = th;
+    }
+    if (!onlyGrain && sizeChanged) {
+      sizedOnce = true;
+      resizeCount++;
       names.size(W, H, dpr); // what is written stays sharp, however fast you go
       if (follows && chosen < 0 && !drag) goTo(whole_());
     }
-    sched.nudge();
+    if (bufChanged || sizeChanged) sched.nudge();
   }
   const near = () => 0.98 * cam.k ** 0.62;
   const limit = () => clamp(whole_()[2] * 0.6, 0.02, 1);
@@ -450,7 +505,13 @@ async function begin() {
   dress();
   resize();
   document.fonts?.addEventListener?.('loadingdone', () => { names.fontsCame(); sched.wake(); });
-  for (const face of Object.values(look.faces)) document.fonts?.load(`20px ${face}`).catch(() => {});
+  // Load only the active theme's primary font families rather than every fallback font in fonts.css.
+  const wantFaces = [...new Set(Object.values(look.faces).map(primaryFamily).filter(Boolean))];
+  for (const fam of wantFaces) {
+    if (document.fonts && !document.fonts.check(`20px ${fam}`)) {
+      document.fonts.load(`20px ${fam}`).catch(() => {});
+    }
+  }
   try {
     const page = window.parent !== window && window.parent.document.documentElement;
     if (page) {
@@ -969,7 +1030,12 @@ async function begin() {
     app?.frame?.();
     placeWay();
   });
-  jump(whole_());
+  if (preload.view && Number.isFinite(preload.view.x) && Number.isFinite(preload.view.y) && Number.isFinite(preload.view.k)) {
+    follows = false;
+    jump([preload.view.x, preload.view.y, preload.view.k]);
+  } else {
+    jump(whole_());
+  }
   start(stays > 0.98 ? 0 : stays ? 0.18 : still.matches ? 0.4 : 0.9);
 
   // ---------- the app around it ----------
@@ -1084,7 +1150,9 @@ async function begin() {
       nodes, edges, lands, landOf, lit, litGoal, cam, to, names, size, arranged, landMenu,
       openLandMenu: (k, x, y) => openLandMenuAt(k, x, y, canvas),
       userAtlas: () => ({ ...arranged.exportUserState(), onlyLand: arranged.userOnlyLand() }),
-      get at() { return at; }, get moving() { return moving || goal != null; }, get travels() { return travels; }, X, Y, noteAt, landAt,
+      get at() { return at; }, get moving() { return moving || goal != null; }, get travels() { return travels; },
+      get resizeCount() { return resizeCount; }, get bufferResizeCount() { return bufferResizeCount; },
+      X, Y, noteAt, landAt,
     },
   });
   addEventListener('message', async ev => {
@@ -1105,4 +1173,26 @@ async function begin() {
       window.parent.postMessage({ type: 'graph.controlled', op: m.op, ok }, location.origin);
     }
   });
+
+  // If the first open used the disk cache from the last start, reconcile any background diff live.
+  if (graphRes?.stale && preload.freshP) {
+    preload.freshP.then(freshGraph => {
+      if (!freshGraph || !Array.isArray(freshGraph.nodes)) return;
+      if (atlasSig(freshGraph) === atlasSig(graph)) return;
+      const from = goal || at, r = v => Math.round(v * 10) / 10;
+      const livePlaces = {
+        nodes: Object.fromEntries(nodes.map((n, i) => [n.id, [r(from[2 * i]), r(from[2 * i + 1])]])),
+        lands: Object.fromEntries(lands.map((l, k) => [l.id, [r(from[2 * (N + k)]), r(from[2 * (N + k) + 1]), !!l.pinned]])),
+      };
+      if (window.parent !== window) {
+        window.parent.postMessage({
+          type: 'graph.staleDiff',
+          graph: freshGraph,
+          places: livePlaces,
+          state: savedState,
+          view: follows ? null : view(),
+        }, location.origin);
+      }
+    }).catch(() => {});
+  }
 }
