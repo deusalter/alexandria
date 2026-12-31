@@ -119,22 +119,48 @@ export function makeBeside(o) {
           m.found(q).catch(() => []),
         ]);
         const seen = new Set(), firstList = [], otherList = [];
+        const bookByPath = new Map(book.notes.map((x) => [String(x.note || '').toLowerCase(), x]));
         const addTo = (arr, item, own) => {
           const k = String(item.note || '').toLowerCase();
           if (!k || seen.has(k)) return;
           seen.add(k);
-          arr.push(own ? { ...item, own: true } : item);
+          const merged = own && bookByPath.has(k) ? bookByPath.get(k) : item;
+          arr.push(own ? { ...merged, own: true } : merged);
         };
         for (const x of forChap) addTo(firstList, x, true);
         if (!q) {
+          for (const x of rest) if (inRoots(x.note, book.folders)) addTo(firstList, x, true);
           for (const x of book.notes) addTo(firstList, x, true);
-          for (const x of rest) addTo(inRoots(x.note, book.folders) ? firstList : otherList, x, inRoots(x.note, book.folders));
+          for (const x of rest) if (!inRoots(x.note, book.folders)) addTo(otherList, x, false);
         } else if (q.startsWith('#')) {
           for (const x of rest) { const own = inRoots(x.note, book.folders); addTo(own ? firstList : otherList, x, own); }
         } else {
+          const terms = ql.split(/\s+/).filter(Boolean);
+          const rank = (x) => {
+            const nl = String(x.name || '').toLowerCase();
+            if (nl === ql) return 0;
+            if (nl.startsWith(ql)) return 1;
+            if (nl.includes(ql)) return 2;
+            if (terms.length > 1 && terms.every((t) => nl.includes(t))) return 3;
+            const loc = `${x.by || ''} ${x.folder || ''}`.toLowerCase();
+            if (loc.includes(ql) || (terms.length > 1 && terms.every((t) => `${nl} ${loc}`.includes(t)))) return 4;
+            const allText = `${nl} ${loc} ${String(x.opening || '').toLowerCase()}`;
+            if (allText.includes(ql) || (terms.length > 1 && terms.every((t) => allText.includes(t)))) return 5;
+            return 6;
+          };
+          const ownHits = [];
           for (const x of book.notes) {
-            if (`${x.name} ${x.by} ${x.folder} ${x.opening}`.toLowerCase().includes(ql)) addTo(firstList, x, true);
+            const r = rank(x);
+            if (r < 6) ownHits.push([r, x]);
           }
+          ownHits.sort((a, b) => a[0] - b[0]);
+          for (const [r, x] of ownHits) if (r <= 3) addTo(firstList, x, true);
+          for (const x of rest) {
+            const own = inRoots(x.note, book.folders);
+            const nl = String(x.name || '').toLowerCase();
+            if (own && (nl.includes(ql) || (terms.length > 1 && terms.every((t) => nl.includes(t))))) addTo(firstList, x, true);
+          }
+          for (const [r, x] of ownHits) if (r > 3) addTo(firstList, x, true);
           for (const x of rest) { const own = inRoots(x.note, book.folders); addTo(own ? firstList : otherList, x, own); }
         }
         if (firstList.length && otherList.length) otherList[0] = { ...otherList[0], split: true };

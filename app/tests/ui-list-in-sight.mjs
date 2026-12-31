@@ -59,7 +59,7 @@ try {
         const lr = list.getBoundingClientRect(), or = on.getBoundingClientRect();
         return or.top >= lr.top - 2 && or.bottom <= lr.bottom + 2;
       }, 'open note is not in sight');
-      await stays(page, '.nc-list', '.nc-note', () => put('memory/notes/Harbour/Beacon.md', 'Lit.\n'), [() => document.querySelector('.nc-branch[data-branch="Harbour"] a.nc-dir b')?.textContent?.trim() === '61']);
+      await stays(page, '.nc-list', '.nc-note', () => put('memory/notes/Harbour/Beacon.md', 'Lit.\n'), [() => document.querySelector('.nc-tree')?.dataset?.count === '61']);
       // Scrolling back to the top shows the newly arrived note, and keyboard traversal reaches every note from top to bottom.
       await page.evaluate(() => { const b = document.querySelector('.nc-list'); b.scrollTop = 0; b.dispatchEvent(new Event('scroll')); });
       await waitInPage(page, () => document.querySelector('.nc-list')?.textContent.includes('Beacon'), 'Beacon is not at the top after scrolling');
@@ -67,7 +67,7 @@ try {
       await page.keyboard.press('End');
       await waitInPage(page, () => document.activeElement?.dataset?.id === 'Harbour/Mole 159.md', 'End did not reach the last note');
       await page.keyboard.press('Home');
-      await waitInPage(page, () => document.activeElement?.dataset?.id === 'Harbour' || document.activeElement?.dataset?.id === '', 'Home did not reach the top of the tree');
+      await waitInPage(page, () => document.activeElement?.dataset?.id === 'Harbour/Beacon.md', 'Home did not reach the top of the folder');
     }],
     ['the contents of a manuscript: one is longer now', async (open) => {
       const page = await open(`#studio/${MS}/001`, '.cm-content'); await page.keyboard.press('Alt+c'); const list = '.desk-panel:not([hidden]) .pp-list'; await waitInPage(page, (l) => document.querySelectorAll(l + ' .pp-row').length >= 50, list);

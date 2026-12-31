@@ -45,9 +45,11 @@ export default async function visit({ page: p, shot }) {
   await p.locator('.nc-list .nc-note[data-id]').last().click();
   await p.waitForSelector('.sheet .md-block');
   await p.waitForFunction(() => document.querySelector('.nc-list')?.scrollTop > 0);
-  for (const anc of ['The Tidal Atlas', 'The Tidal Atlas/Research', 'The Tidal Atlas/Research/Charts', 'The Tidal Atlas/Research/Charts/Admiralty', 'The Tidal Atlas/Research/Charts/Admiralty/Estuaries']) {
-    assert.equal(await p.locator(`.nc-tree a.nc-dir[data-id="${anc}"]`).getAttribute('aria-expanded'), 'true');
-  }
+  assert.deepEqual(
+    await p.locator('.nc-way .nc-crumb .nc-crumb-t').allTextContents(),
+    ['Notes', 'The Tidal Atlas', 'Research', 'Charts', 'Admiralty'],
+  );
+  assert.equal((await p.locator('.nc-way .nc-here').textContent()).trim(), 'Estuaries');
   assert.ok(await p.locator('.nc-tree .nc-note.on').evaluate(el => {
     const r = el.getBoundingClientRect(), lr = document.querySelector('.nc-list').getBoundingClientRect();
     return r.top >= lr.top - 2 && r.top < lr.bottom;
