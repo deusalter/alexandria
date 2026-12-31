@@ -122,7 +122,7 @@ try {
     is(afterBare.hidden, true, 'Contents closed by held bare-page press');
     is(afterBare.notesCount, 0, 'held bare-page press did not begin a margin note');
 
-    // Press beside on Search button in .read-foot while Contents is open switches straight to Search on one press
+    // Press beside on Find button in .read-foot while Contents is open switches straight to Find on one press
     await btn.click();
     await page.waitForSelector('.page-panel:not([hidden])');
     await page.locator('.read-foot button', { hasText: 'Find' }).click();

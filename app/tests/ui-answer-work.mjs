@@ -136,8 +136,9 @@ await run([
     await p.waitForSelector('.thr-notice:has-text("private")');
     equal(a.said.seen.length, 1, 'nothing goes out again');
   }),
-  () => check('a closed chapter cannot offer Work', async () => {
+  () => check('a closed chapter cannot offer Work and clears Team choice when Answer is the only action', async () => {
     const { p } = await studio();
+    await teamLastTime(p);
     await p.evaluate(async ref => {
       const { api } = await import('/ui/js/archive.js');
       await api('POST', '/api/privacy/exclusions', { ref, label: 'The Salt Assize' });
@@ -146,5 +147,129 @@ await run([
     await p.waitForSelector('.thr-notice:not([hidden])');
     equal(await p.isVisible('.thr-go:text-is("Work")'), false, 'no Work');
     equal(await primary(p), 'Answer', 'only Answer');
+    equal(await p.locator('.thr-asking .thr-together[aria-checked="true"]').count(), 0, 'Team switch not checked on Answer-only closed chapter');
+  }),
+  () => check('changing scope in Studio heading before Answer drops the original selected passage, and reopening keeps Work on this', async () => {
+    const a = await studio(), { p } = a;
+    await p.evaluate(() => {
+      const v = AX.state.page.view, words = 'The horse ate a hat.', anchor = v.state.doc.toString().indexOf(words);
+      v.dispatch({ selection: { anchor, head: anchor + words.length }, scrollIntoView: true });
+      v.focus();
+    });
+    await field(p);
+    // Broaden heading scope from the selected words to the whole novel before pressing Answer.
+    await p.click('.thr-asking .thr-name');
+    await p.locator('.thr-asking .thr-could button', { hasText: 'The Salt Assize' }).click();
+    await p.fill('.thr-ask', 'Does the arc hold?');
+    await p.click('.thr-answer');
+    await p.waitForSelector('.dl-work');
+    ok(!a.said.seen[0].prompt.includes('The horse ate a hat.'), 'broadened scope does not attach original selected passage');
+    // Close and reopen the saved conversation from the Studio margin spot: Work on this must still be offered.
+    await p.click('.dl-close');
+    await p.reload();
+    await p.waitForFunction(() => window.AX?.state.page?.view);
+    const spot = p.locator('.said-spot').first();
+    await spot.waitFor({ state: 'visible', timeout: 8000 });
+    await spot.click();
+    const replyBtn = p.locator('.gloss-toggle').first();
+    await replyBtn.waitFor({ state: 'visible', timeout: 8000 });
+    await replyBtn.click();
+    await p.waitForSelector('.dl-work', { timeout: 5000 });
+    await p.click('.dl-work');
+    await p.waitForSelector('.thr-with button', { timeout: 5000 });
+  }),
+  () => check('Begins with refreshes Rules count on reopen and slow plan preserves a newly saved editing choice', async () => {
+    const a = await studio(), { p } = a;
+    fs.writeFileSync(a.note('StyleRule.md'), '# StyleRule\n\nKeep lines brisk.\n');
+    await field(p);
+    // 1. Open and close Begins with, add a project rule, reopen Begins with: updated count must show without toggling.
+    await p.locator('.thr-asking .thr-with button').first().click();
+    await p.waitForSelector('.thr-pick', { state: 'visible' });
+    await p.locator('.thr-asking .thr-with button').first().click();
+    await p.evaluate(async msId => {
+      const { api } = await import('/ui/js/archive.js');
+      await api('PUT', '/api/project-rules', { work: msId, path: 'The Salt Assize/StyleRule.md', mode: 'always' });
+    }, MS);
+    await p.locator('.thr-asking .thr-with button').first().click();
+    await p.waitForFunction(() => /StyleRule|1\b/.test(document.querySelector('.thr-pick')?.innerText || ''), null, { timeout: 5000 });
+    await p.locator('.thr-asking .thr-with button').first().click();
+
+    // 2. Slow /asked/plan arriving after switching to Show me first must not overwrite the saved choice.
+    const slowPlan = held();
+    let heldOnce = false;
+    await p.route('**/asked/plan', async r => {
+      if (!heldOnce) { heldOnce = true; await slowPlan.wait(); }
+      await r.continue();
+    });
+    await p.click('.thr-asking .thr-name');
+    await p.locator('.thr-asking .thr-could button').first().click(); // triggers slow /asked/plan
+    await p.click('.thr-mode .thr-first'); // saves showFirst: true while slow /asked/plan is in flight
+    await p.waitForFunction(() => document.querySelector('.thr-mode .thr-first')?.getAttribute('aria-checked') === 'true');
+    slowPlan.go();
+    await p.waitForTimeout(250);
+    equal(await p.getAttribute('.thr-mode .thr-first', 'aria-checked'), 'true', 'Show me first stays checked after slow plan arrives');
+    await p.unroute('**/asked/plan');
+  }),
+  () => check('cancelling reading slip after switching agents restores the highlighted passage colour, and note margin stops redrawing when typing stops', async () => {
+    const a = await studio(), { p } = a;
+    const book = await p.evaluate(async bytes => {
+      const { api } = await import('/ui/js/archive.js');
+      await api('POST', '/api/import', new Uint8Array(bytes), { raw: true, headers: { 'Content-Type': 'application/epub+zip', 'x-filename': 'slip.epub' } });
+      return location.href.split('#')[0];
+    }, [...createSampleEpub()]);
+    await p.goto(book + '#library');
+    await p.reload();
+    await p.waitForFunction(() => window.ALEXANDRIA?.texts.length);
+    const text = await p.evaluate(() => ALEXANDRIA.texts[0].id);
+    await p.goto(book + '#reader/' + text);
+    await p.waitForSelector('.book [data-block]');
+    // Select words and ask Claude
+    await p.evaluate(() => {
+      const b = document.querySelector('.book [data-block]');
+      const walk = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+      const t = walk.nextNode();
+      const r = document.createRange();
+      r.setStart(t, 0); r.setEnd(t, Math.min(18, t.data.length));
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    });
+    await nav.clickHead(p, '#ask');
+    await p.fill('.dl-line', 'What does this mean?');
+    await p.press('.dl-line', 'Enter');
+    const throughBtn = p.locator('.dlg button', { hasText: 'Look through the whole book' });
+    await throughBtn.waitFor({ state: 'visible', timeout: 8000 });
+    equal(await p.getAttribute('.book .asked', 'data-agent'), 'claude', 'initially marked for claude');
+    // Open reading slip, switch to codex, then cancel -> highlight must return to claude.
+    await throughBtn.click();
+    await p.waitForSelector('.dl-who button[data-agent="codex"]');
+    await p.click('.dl-who button[data-agent="codex"]');
+    equal(await p.getAttribute('.book .asked', 'data-agent'), 'codex', 'recoloured for codex in slip');
+    await p.locator('.dl-slip button', { hasText: 'Cancel' }).click();
+    equal(await p.getAttribute('.book .asked', 'data-agent'), 'claude', 'restored to claude on cancel');
+
+    // Linked note margin: 1x1 SVG excluded from occupied rects, and typing multiple paragraphs with a nearby note does not loop margin redraws.
+    await p.route('**/api/connections/nearby-note', r => r.fulfill({ json: {
+      item: { ref: 'note:The Salt Assize/World/The salt law.md', title: 'The salt law', terms: ['tally', 'harbor'], excerpt: 'The salt law holds for tally and harbor.' },
+    } }));
+    await p.goto(book + INES);
+    await p.waitForSelector('.sheet');
+    await p.click('.sheet p');
+    await p.waitForSelector('.md-edit:focus');
+    await p.keyboard.press('End');
+    await p.keyboard.type('\n\nSecond paragraph with tally and harbor.\n\nThird paragraph.');
+    await p.waitForSelector('.nearby-note', { timeout: 10000 });
+    const checkMargin = await p.evaluate(async () => {
+      const side = document.querySelector('.nt-side');
+      const svgInTaken = [...side.querySelectorAll('.mg > :not(svg), :scope > :not(.mg, .nearby-note)')].some(el => el.tagName.toLowerCase() === 'svg');
+      const svg = side.querySelector('.mg svg');
+      let mutations = 0;
+      const obs = svg ? new MutationObserver(() => mutations++) : null;
+      if (obs) obs.observe(svg, { childList: true });
+      await new Promise(r => setTimeout(r, 350));
+      obs?.disconnect();
+      return { svgInTaken, mutations };
+    });
+    equal(checkMargin.svgInTaken, false, '1x1 svg excluded from occupied margin rects');
+    equal(checkMargin.mutations, 0, 'margin redraws stop once typing stops');
+    await p.unroute('**/api/connections/nearby-note');
   }),
 ]);

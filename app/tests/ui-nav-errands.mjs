@@ -243,6 +243,33 @@ try {
     await page.locator('.desk-panel[aria-label="Versions"] button[aria-label="Close"]').click();
     await waitStudioHome();
 
+    // 3a. Versions opened from dashboard -> pressing Find or chapter-step at the foot dismisses Versions and goes there, NOT back to dashboard
+    await moveAndClick(page, page.locator('#rail-here .rh-tools-grid button', { hasText: 'Versions' }));
+    await page.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden])');
+    await moveAndClick(page, page.locator('.desk-host > .read-foot button', { hasText: 'Find' }));
+    await page.waitForSelector('.desk-panel[aria-label="Find"]:not([hidden]) .pp-find');
+    assert.equal(await page.evaluate(() => location.hash.endsWith('/home')), false, 'pressing Find while dashboard Versions is open must open Find, not return to dashboard');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.desk-panel[aria-label="Find"]', { state: 'hidden' });
+
+    await page.evaluate((id) => AX.go(`#studio/${id}/home`), MS);
+    await waitStudioHome();
+    await moveAndClick(page, page.locator('#rail-here .rh-tools-grid button', { hasText: 'Versions' }));
+    await page.waitForSelector('.desk-panel[aria-label="Versions"]:not([hidden])');
+    const stepBtn = page.locator('.desk-host > .read-foot button.ch-next:not([disabled]), .desk-host > .read-foot button.ch-prev:not([disabled])').first();
+    if (await stepBtn.count()) {
+      const beforeHash = await page.evaluate(() => location.hash);
+      await moveAndClick(page, stepBtn);
+      await page.waitForSelector('.desk-panel[aria-label="Versions"]', { state: 'hidden' });
+      await page.waitForTimeout(180);
+      const afterStep = await page.evaluate(() => ({ hash: location.hash, hasEditor: Boolean(document.querySelector('.writing-page .cm-content')), hasHome: Boolean(document.querySelector('.page.studio-table')) }));
+      assert.equal(afterStep.hasEditor, true, `pressing chapter arrow while dashboard Versions is open must stay in editor: ${JSON.stringify(afterStep)}`);
+      assert.equal(afterStep.hasHome, false, `pressing chapter arrow while dashboard Versions is open must not return to dashboard: ${JSON.stringify(afterStep)}`);
+      assert.notEqual(afterStep.hash, beforeHash, 'chapter arrow must move to adjacent chapter');
+    }
+    await page.evaluate((id) => AX.go(`#studio/${id}/home`), MS);
+    await waitStudioHome();
+
     // 3b. Sources side panel opened from dashboard (?panel=sources&from=home) -> type in Find -> 1st Escape clears Find (stays in Sources), 2nd Escape returns to dashboard
     await page.evaluate((id) => AX.go(`#studio/${id}/01?panel=sources&from=home`), MS);
     await page.waitForSelector('.src-panel:not([hidden]) .pp-find');

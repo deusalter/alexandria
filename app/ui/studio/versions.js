@@ -109,7 +109,8 @@ export function makeVersions(o) {
       if (pos != null) clickedPos = pos;
     }
     open = false; asked++; turn++; strip?.destroy(); strip = null; el.hidden = then.hidden = true; then.replaceChildren(); shown = null;
-    o.onClose(focusBack ? from : null, { focus: clickedPos != null ? false : focusBack, stay: Boolean(stay || clickedPos != null) });
+    const outside = reason === 'outside-control' || reason === 'outside-page' || reason === 'replace';
+    o.onClose(focusBack ? from : null, { focus: clickedPos != null ? false : focusBack, stay: Boolean(stay || outside || clickedPos != null) });
     if (clickedPos != null) {
       view.dispatch({ selection: { anchor: clickedPos } });
       view.focus();

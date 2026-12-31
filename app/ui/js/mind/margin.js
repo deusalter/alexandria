@@ -248,7 +248,7 @@ export function margin(P, n, scroll, body, written = () => null) {
     if (was !== last) return again(); // you saved meanwhile: the answer may not know a link you have just written
     P.relink?.(note);
     say({ ...last, outgoingLinks: note.outgoingLinks, backlinks: note.backlinks });
-    await mentions();
+    await Promise.all([mentions(), comesIn()]);
   }
   const hrefOf = a => a.getAttribute('href').split('?')[0],
     linksTo = href => (body ? [...body.querySelectorAll('a.wl')].filter(a => hrefOf(a) === href) : []);

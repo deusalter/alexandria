@@ -312,6 +312,19 @@ try {
     await asked; tell(); await after; await page.evaluate(() => window.said); ask();
     assert.equal(await page.evaluate(async () => { await window.refreshed; return (await import('/ui/js/store.js')).store.get('test.words'); }), 'third');
     await page.unroute(/\/api\/state(\?|$)/);
+    // A newer external write beats an older debounced local write that has not left the browser yet, and stays after the batch flushes.
+    await page.evaluate(async () => {
+      const { store } = await import('/ui/js/store.js');
+      store.set('last.testDebounced', 'stale-local');
+    });
+    await page.waitForTimeout(20);
+    await putState('last.testDebounced', 'newer-remote');
+    await page.evaluate(async () => {
+      const { store } = await import('/ui/js/store.js');
+      await store.refresh();
+      await store.settled();
+    });
+    assert.equal(await page.evaluate(async () => (await import('/ui/js/store.js')).store.get('last.testDebounced')), 'newer-remote');
   });
 
   await runner.check('the bar waits under the pointer after Back, until you go on by keyboard', async () => {
