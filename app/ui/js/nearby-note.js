@@ -148,7 +148,7 @@ export function nearbyNote({ api, store, toast }, root, source, space) {
         h('span', { class: 'nearby-title' }, item.title), h('span', { class: 'nearby-words' }, shortMatch(item)));
       if (room.watch) {
         margin = new MutationObserver(records => {
-          if (records.some(r => !r.target.closest?.('.nearby-note'))) move();
+          if (records.some(r => !r.target.closest?.('.nearby-note, svg'))) move();
         });
         margin.observe(room.watch, { childList: true, attributes: true, subtree: true });
       }

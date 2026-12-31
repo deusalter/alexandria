@@ -60,7 +60,7 @@ export function takeCardAway({ P, item, dock }) {
     a place to be: Space would press it again. */
 export function cameFrom() {
   const at = document.activeElement;
-  return at && at !== document.body && (!at.matches('button, a') || at.matches(':focus-visible')) ? at : null;
+  return at && at !== document.body && at.id !== 'main' && (!at.matches('button, a') || at.matches(':focus-visible')) ? at : null;
 }
 /** Puts the keyboard back there, or on the page you read or write on. Only if closing left it nowhere. */
 export function giveBack(from) {

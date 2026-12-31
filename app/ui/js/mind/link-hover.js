@@ -66,7 +66,22 @@ function excerptOf(rec, at) {
     const raw = slice.slice(b.start, b.end).trim();
     if (!raw) continue;
     if (i === 0 && b.kind === 'head' && !at && headOf(b, slice).words.trim() === rec.title.trim()) continue;
-    const clean = asRead(raw.replace(/(^|\s)\^[\w-]+(?=\s*$)/gm, '')).trim();
+    let clean = '';
+    if (b.kind === 'list') {
+      const items = raw
+        .split('\n')
+        .map(line =>
+          asRead(
+            line
+              .replace(/(^|\s)\^[\w-]+(?=\s*$)/, '')
+              .replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX/-]\][ \t]+)?/, ''),
+          ).trim(),
+        )
+        .filter(Boolean);
+      clean = items.join(' · ');
+    } else {
+      clean = asRead(raw.replace(/(^|\s)\^[\w-]+(?=\s*$)/gm, '')).trim();
+    }
     if (clean) out.push({ kind: b.kind === 'head' ? 'h' : 'p', text: clean.length > 260 ? clean.slice(0, 257).trimEnd() + '…' : clean });
   }
   return { sub, lines: out };
