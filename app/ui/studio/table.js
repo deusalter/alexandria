@@ -23,7 +23,7 @@ import {
   renderFormattedInline,
   tailParagraphs,
 } from './table-plan.js';
-import { nn, UNTITLED } from './text.js';
+import { nn, UNTITLED } from './basics.js';
 
 const num = (n) => Number(n || 0).toLocaleString('en');
 const plural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;

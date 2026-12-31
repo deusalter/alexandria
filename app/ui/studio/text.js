@@ -2,14 +2,15 @@
 // The mark carries the chapter's number, which is its name in the archive and never changes, wherever the chapter goes.
 // Moving, adding and removing chapters are then ordinary changes of the text, and one undo takes any of them back.
 import { pictureIn } from './picture.js';
+import { CLOSE, DIGIT, KIND, markOf, nn, OPEN, UNTITLED } from './basics.js';
 import { Annotation, EditorSelection, EditorState, Facet, StateEffect, StateField, Text, Transaction } from '../vendor/codemirror/state.js';
 import { invertedEffects, isolateHistory } from '../vendor/codemirror/commands.js';
 
 // Characters from the private area, so that no search and no reader ever meets them.
-const OPEN = '\uE000', CLOSE = '\uE001', KIND = { part: '\uE002', chapter: '\uE003' }, KEPT = '\uE004', DIGIT = 0xE010;
+const KEPT = '\uE004';
 const MARK = /^\uE000([\uE002\uE003])([\uE010-\uE019]+)\uE001/, MARKS = /\uE000[\uE002\uE003][\uE010-\uE019]+\uE001/g;
 const LINES = /\r\n?|\n/;
-export const markOf = (kind, n) => OPEN + KIND[kind] + [...String(n)].map((d) => String.fromCharCode(DIGIT + +d)).join('') + CLOSE;
+export { markOf, nn, UNTITLED };
 export const unmarked = (s) => s.replace(MARKS, '');
 // The names of chapters and parts as headings, for a program that sets them.
 export const named = (s) => s.replace(/^\uE000[\uE002\uE003][\uE010-\uE019]+\uE001(.*)$/gm, (m, name) => (name.trim() ? `\n# ${name}\n` : ''));
@@ -29,9 +30,6 @@ export function orderOf(manuscript) {
   while (next < parts.length) out.push({ kind: 'part', n: parts[next].n, title: parts[next++].title || '' });
   return out;
 }
-/** What a manuscript is called until you name it: grey where you name it. */
-export const UNTITLED = 'Untitled';
-export const nn = (n) => String(n).padStart(2, '0');
 // texts: { "<nn>": string }. A chapter's own line endings are remembered by the caller (see endings).
 export function join(order, texts) {
   const lines = [];
