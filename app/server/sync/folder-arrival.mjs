@@ -187,7 +187,7 @@ function statStampSync(filePath) {
   try {
     const st = fsSync.statSync(filePath, { throwIfNoEntry: false });
     if (!st || !st.isFile()) return null;
-    return `${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+    return `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
   } catch {
     return null;
   }

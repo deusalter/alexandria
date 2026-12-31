@@ -23,6 +23,7 @@ import {
   initKnownFolders,
   setExternalFolderHoldMs,
 } from '../server/sync/folder-arrival.mjs';
+import { settleRules } from '../server/sync/rules.mjs';
 
 let failed = 0;
 async function check(name, fn) {
@@ -145,6 +146,17 @@ try {
       assert.equal(await isNoteAllowedForAgents(dir, 'Open/ScopeSub/Four.md'), false);
       await setExclusion(dir, 'all:linked-notes', false);
       assert.equal(await isNoteAllowedForAgents(dir, 'Open/ScopeSub/Four.md'), true, 'opening all:linked-notes releases arrived subfolder');
+
+      // (e) Settling a pre-existing settings conflict copy does not falsely release a waiting arrived file
+      const curDoc = await getExclusions(dir);
+      await atomicWriteJson(path.join(dir, 'privacy', 'exclusions-DESKTOP-OTHER99.json'), {
+        ...curDoc,
+        updated: new Date(Date.now() + 500).toISOString(),
+      });
+      await atomicWriteFile(path.join(dir, 'memory', 'notes', 'Open', 'DuringSettle.md'), '# Settle\n\nArrived while copy existed.\n', 'utf8');
+      assert.equal(await isNoteAllowedForAgents(dir, 'Open/DuringSettle.md'), false, 'arrived file waits while pre-existing settings copy is present');
+      assert.equal(await settleRules(dir), true, 'settleRules merges pre-existing copy');
+      assert.equal(await isNoteAllowedForAgents(dir, 'Open/DuringSettle.md'), false, 'settling pre-existing copy does not falsely release waiting file');
     } finally {
       setExternalFolderHoldMs(null);
     }
