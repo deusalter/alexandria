@@ -178,11 +178,12 @@ export function mount(host, route, ctx) {
   function dress(where, { deferOpenings = false, uncut: keepUncut = false } = {}) {
     if (!view) { measure(); return; }
     requestAnimationFrame(() => fits(foot, status));
-    if (aimed) return again();
+    if (aimed && missed(aimed.pos)) return again();
     const uncut = making || keepUncut, { from, off } = where?.from <= st().doc.length ? where : stood();
     anchored = { top: view.scrollDOM.scrollTop, from, off };
     dressing = true;
     const textChanged = measure();
+    if (aimed && textChanged) { dressing = false; return again(); }
     const rest = () => { if (from > st().doc.length) return; const target = view.lineBlockAt(from).top + inset() + off * geo.line; if (Math.abs(target - view.scrollDOM.scrollTop) >= 1) view.scrollDOM.scrollTop = target; anchored = { top: view.scrollDOM.scrollTop, from, off }; if (uncut) keepHeadingInView(); };
     if (textChanged) {
       view.requestMeasure();
