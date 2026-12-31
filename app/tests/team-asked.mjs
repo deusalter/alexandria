@@ -6,6 +6,7 @@ import { equal, ok } from './helpers/bare.mjs';
 import { check, end, LAW, MS, ONE, open, PAGE, THREE, TWO } from './helpers/novel.mjs';
 import { setConversationRunner } from '../server/agents/cli.mjs';
 import { listOutbound, recordOutbound, setExclusion } from '../server/memory/index.mjs';
+import { setBookLeftOut } from '../server/memory/book-left-out.mjs';
 import { createNote, trashPath } from '../server/notes/store.mjs';
 import { setFolderAgentAccess } from '../server/notes/privacy.mjs';
 import { chooseRule } from '../server/agents/project-rules.mjs';
@@ -340,5 +341,44 @@ await check('what you are writing and what it wrote become one text; a paragraph
   equal(one(was.replace('The horse stood.', 'The horse stood. It rained.')), [theirs.replace('The horse stood.', 'The horse stood. It rained.'), []], 'clear of it'); equal(one(was.replace('Nobody spoke.', 'Nobody spoke. Not one.')), [theirs.replace('Nobody asked.', 'Nobody spoke. Not one.'), ['c3']], 'added at the end'); equal(one('Then ' + was), ['Then ' + was.replace('Nobody spoke', 'Nobody asked'), ['c1', 'c2']], 'added at the beginning'); equal(together(was, theirs + '\nMore.\n', was, changes), null, 'somebody else wrote too');
 });
 await check('a note tells which novel it belongs to', async () => { const a = await open(), of = async (p) => (await (await fetch(`http://${a.srv.host}:${a.srv.port}/api/novel-of?path=${encodeURIComponent(p)}`, { headers: { 'X-Alexandria-Token': a.srv.token } })).json()); equal([(await of('The Salt Assize/World/The salt law.md')).novel?.id, (await of('Diary/Today.md')).among], [MS, [{ id: MS, title: 'The Salt Assize' }]], 'which'); });
+
+await check('put() enforces workReach: left-out chapters/notes and Rules/Skills notes are refused, while a project root named Rules stays open', async () => {
+  const a = await open({ notes: { 'The Salt Assize/Rules/Voice.md': 'Keep sentences spare.\n' } });
+  await setBookLeftOut(a.dir, MS, { ref: `${MS}/02`, kind: 'chapter', label: 'Chapter 2', leaveOut: true });
+  await setBookLeftOut(a.dir, MS, { ref: 'note:The Salt Assize/World/The salt law.md', kind: 'note', label: 'The salt law', leaveOut: true });
+  const ch2Before = a.chapter(2), lawBefore = a.note('The Salt Assize/World/The salt law.md'), voiceBefore = a.note('The Salt Assize/Rules/Voice.md');
+  says(
+    WHY,
+    { ref: 'note:The Salt Assize/World/The salt law.md', words: 'salt', instead: 'brine' },
+    { ref: 'note:The Salt Assize/Rules/Voice.md', words: 'spare.', instead: 'lush.' },
+    { gone: 'note:The Salt Assize/World/The salt law.md' },
+  );
+  const r = await a.ask({ about: { n: 1 }, ask: 'Check chapter 1.' });
+  equal(r.changes.map(c => [c.state, c.problem]), [['lost', 'outside'], ['lost', 'outside'], ['lost', 'outside']], 'all three changes refused as outside');
+  equal(r.gone.map(g => [g.state, g.problem]), [['lost', 'outside']], 'deletion of left-out note refused as outside');
+  equal(a.chapter(2), ch2Before, 'left-out chapter unchanged');
+  equal(a.note('The Salt Assize/World/The salt law.md'), lawBefore, 'left-out note unchanged');
+  equal(a.note('The Salt Assize/Rules/Voice.md'), voiceBefore, 'Rules note unchanged');
+
+  // A project root folder literally named Rules keeps its own direct notes while excluding nested Rules/Skills folders.
+  const b = await open({ notes: { 'Rules/Plot.md': 'Ines arrives at dusk.\n', 'Rules/Rules/Style.md': 'Use short lines.\n' } });
+  await b.call('PUT', '/belongs', { folders: ['Rules'] });
+  const plan = await b.call('POST', '/asked/plan', { agent: 'claude', about: { n: 1 } });
+  ok(plan.notes.some(n => n.path === 'Rules/Plot.md'), 'direct note in project root named Rules stays available');
+  ok(!plan.notes.some(n => n.path === 'Rules/Rules/Style.md'), 'nested Rules/ subfolder still excluded');
+});
+
+await check('history keeps page reference when quoted plan exceeds budget and handles lost edits without before/after', async () => {
+  const a = await open();
+  const longPlan = 'Section notes: ' + 'harbor tide lantern '.repeat(55);
+  says({ page: 'People/Long Plan', text: longPlan }, { ref: 'note:Diary/Today.md', words: 'a good name', instead: 'other' });
+  const r1 = await a.ask({ ask: 'Draft a thorough long-form structural plan for this novel. ' + 'Details '.repeat(360) });
+  // Follow up with another agent so before() tries to quote the page and also inspects the lost change (no before/after).
+  says();
+  await a.ask({ after: r1.id, agent: 'codex', about: undefined, ask: 'Review what was done.' });
+  const { prompt } = seen[0];
+  ok(prompt.includes('page [note:The Salt Assize/People/Long Plan.md]'), 'page ref kept even when full quote does not fit budget');
+  ok(!prompt.includes('undefined'), 'lost edit without before/after never writes undefined');
+});
 
 await end();
