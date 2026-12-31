@@ -1,0 +1,625 @@
+{
+  "id": "atlas",
+  "name": "Atlas",
+  "kind": "graph",
+  "agentKey": {
+    "claude": "claude",
+    "codex": "codex",
+    "antigravity": "antigravity"
+  },
+  "description": "Live force-directed map of the archive where every note is a point, every folder is a land (with nested folders as sublands), books stand in Books, drafts stand in Drafts, and real links and mentions run across them.",
+  "limits": [
+    "Records and real relations may never be removed, altered, hidden permanently, or fabricated; only, shut, and gather are reversible view arrangements.",
+    "Only the declared named pigments (agent, ochre, verdigris, cobalt, carmine, slate, plum, olive, none) are accepted by colour; raw hex colours and unknown pigment names are refused.",
+    "gather pulls 2 to 400 existing points together under a short name (<= 60 characters) without moving or renaming any file on disk.",
+    "shut, open, only, light, and ring accept a single land or up to 12 lands at once.",
+    "point labels are capped at 90 characters and always render signed by the acting agent.",
+    "Labels and real relationships may never be hidden or fabricated.",
+    "Each graph.direct list applies as one signed batch; one Step back or untouched restores the prior state."
+  ],
+  "verbs": {
+    "gather": {
+      "description": "Pull a set of points together under a shared name without changing their folders on disk.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "Two to four hundred point ids to gather together.",
+            "fields": {
+              "nodes": {
+                "type": "array",
+                "required": true,
+                "minItems": 2,
+                "maxItems": 400,
+                "items": { "type": "string", "nonEmpty": true },
+                "description": "Array of 2..400 node ids from the live graph."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "name": {
+          "type": "string",
+          "required": true,
+          "nonEmpty": true,
+          "maxLength": 60,
+          "description": "Short heading shown over the gathered group (1..60 characters)."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 6,
+          "description": "Transition duration in seconds (0..6)."
+        }
+      },
+      "requiresAnyParam": true
+    },
+    "colour": {
+      "description": "Tint a land or a set of points with a named pigment that adapts to day and night themes, or clear it with 'none'.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "A land by its folder path or special land id (e.g. 'Books', 'Drafts', '.').",
+            "fields": {
+              "land": {
+                "type": "string",
+                "required": true,
+                "nonEmpty": true,
+                "description": "Land id from the live graph."
+              }
+            }
+          },
+          {
+            "description": "A set of 1..200 point ids.",
+            "fields": {
+              "nodes": {
+                "type": "array",
+                "required": true,
+                "minItems": 1,
+                "maxItems": 200,
+                "items": { "type": "string", "nonEmpty": true },
+                "description": "Array of 1..200 node ids."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "colour": {
+          "type": "enum",
+          "required": true,
+          "values": [
+            "agent",
+            "ochre",
+            "verdigris",
+            "cobalt",
+            "carmine",
+            "slate",
+            "plum",
+            "olive",
+            "none"
+          ],
+          "description": "Named theme-adapted pigment, or 'none' to clear an existing tint."
+        }
+      },
+      "requiresAnyParam": true
+    },
+    "light": {
+      "description": "Highlight a land, lands, a point, or a set of points (and optionally their neighbours) while softening the rest.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "A single land by id.",
+            "fields": {
+              "land": {
+                "type": "string",
+                "required": true,
+                "nonEmpty": true,
+                "description": "Land id from the live graph."
+              }
+            }
+          },
+          {
+            "description": "Up to 12 lands by id.",
+            "fields": {
+              "lands": {
+                "type": "array",
+                "required": true,
+                "minItems": 1,
+                "maxItems": 12,
+                "items": { "type": "string", "nonEmpty": true },
+                "description": "Array of 1..12 land ids."
+              }
+            }
+          },
+          {
+            "description": "A single point by id.",
+            "fields": {
+              "node": {
+                "type": "string",
+                "required": true,
+                "nonEmpty": true,
+                "description": "Node id from the live graph."
+              }
+            }
+          },
+          {
+            "description": "A set of 1..200 points by id.",
+            "fields": {
+              "nodes": {
+                "type": "array",
+                "required": true,
+                "minItems": 1,
+                "maxItems": 200,
+                "items": { "type": "string", "nonEmpty": true },
+                "description": "Array of 1..200 node ids."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "neighbours": {
+          "type": "boolean",
+          "required": false,
+          "description": "Whether direct neighbours stay lit as well (default true)."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 6,
+          "description": "Transition duration in seconds (0..6)."
+        }
+      },
+      "requiresAnyParam": false
+    },
+    "point": {
+      "description": "Draw a signed agent arrow with a short note pointing at a point or land.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "A single point by id.",
+            "fields": {
+              "node": {
+                "type": "string",
+                "required": true,
+                "nonEmpty": true,
+                "description": "Node id from the live graph."
+              }
+            }
+          },
+          {
+            "description": "A single land by id.",
+            "fields": {
+              "land": {
+                "type": "string",
+                "required": true,
+                "nonEmpty": true,
+                "description": "Land id from the live graph."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "text": {
+          "type": "string",
+          "required": true,
+          "nonEmpty": true,
+          "maxLength": 90,
+          "description": "Short caption beside the arrow (1..90 characters)."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 6,
+          "description": "Transition duration in seconds (0..6)."
+        }
+      },
+      "requiresAnyParam": true
+    },
+    "shut": {
+      "description": "Fold one or more lands (and their sublands) into quiet markers.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "A single land by id.",
+            "fields": {
+              "land": {
+                "type": "string",
+                "required": true,
+                "nonEmpty": true,
+                "description": "Land id from the live graph."
+              }
+            }
+          },
+          {
+            "description": "Up to 12 lands by id.",
+            "fields": {
+              "lands": {
+                "type": "array",
+                "required": true,
+                "minItems": 1,
+                "maxItems": 12,
+                "items": { "type": "string", "nonEmpty": true },
+                "description": "Array of 1..12 land ids."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 6,
+          "description": "Transition duration in seconds (0..6)."
+        }
+      },
+      "requiresAnyParam": false
+    },
+    "open": {
+      "description": "Unfold one or more shut lands back into their points and sublands.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "A single land by id.",
+            "fields": {
+              "land": {
+                "type": "string",
+                "required": true,
+                "nonEmpty": true,
+                "description": "Land id from the live graph."
+              }
+            }
+          },
+          {
+            "description": "Up to 12 lands by id.",
+            "fields": {
+              "lands": {
+                "type": "array",
+                "required": true,
+                "minItems": 1,
+                "maxItems": 12,
+                "items": { "type": "string", "nonEmpty": true },
+                "description": "Array of 1..12 land ids."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 6,
+          "description": "Transition duration in seconds (0..6)."
+        }
+      },
+      "requiresAnyParam": false
+    },
+    "go": {
+      "description": "Pan and zoom the camera to frame a land, point, or set of points, or back to the whole map when target is empty.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "A single land by id.",
+            "fields": {
+              "land": {
+                "type": "string",
+                "required": true,
+                "nonEmpty": true,
+                "description": "Land id to frame."
+              }
+            }
+          },
+          {
+            "description": "A single point by id.",
+            "fields": {
+              "node": {
+                "type": "string",
+                "required": true,
+                "nonEmpty": true,
+                "description": "Node id to centre on."
+              }
+            }
+          },
+          {
+            "description": "A set of 1..200 points by id.",
+            "fields": {
+              "nodes": {
+                "type": "array",
+                "required": true,
+                "minItems": 1,
+                "maxItems": 200,
+                "items": { "type": "string", "nonEmpty": true },
+                "description": "Array of 1..200 node ids to frame."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "zoom": {
+          "type": "number",
+          "required": false,
+          "min": 0.1,
+          "max": 12,
+          "description": "Optional camera zoom level (0.1..12)."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 6,
+          "description": "Transition duration in seconds (0..6)."
+        }
+      },
+      "requiresAnyParam": false
+    },
+    "only": {
+      "description": "Show only the chosen land, lands, point, or set of points (nothing else is seen until undone by Step back or untouched).",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "A single land by id.",
+            "fields": {
+              "land": {
+                "type": "string",
+                "required": true,
+                "nonEmpty": true,
+                "description": "Land id from the live graph."
+              }
+            }
+          },
+          {
+            "description": "Up to 12 lands by id.",
+            "fields": {
+              "lands": {
+                "type": "array",
+                "required": true,
+                "minItems": 1,
+                "maxItems": 12,
+                "items": { "type": "string", "nonEmpty": true },
+                "description": "Array of 1..12 land ids."
+              }
+            }
+          },
+          {
+            "description": "A single point by id.",
+            "fields": {
+              "node": {
+                "type": "string",
+                "required": true,
+                "nonEmpty": true,
+                "description": "Node id from the live graph."
+              }
+            }
+          },
+          {
+            "description": "A set of 1..200 points by id.",
+            "fields": {
+              "nodes": {
+                "type": "array",
+                "required": true,
+                "minItems": 1,
+                "maxItems": 200,
+                "items": { "type": "string", "nonEmpty": true },
+                "description": "Array of 1..200 node ids."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "neighbours": {
+          "type": "boolean",
+          "required": false,
+          "description": "Whether direct neighbours stay visible alongside the target (default false)."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 6,
+          "description": "Transition duration in seconds (0..6)."
+        }
+      },
+      "requiresAnyParam": false
+    },
+    "ring": {
+      "description": "Draw a signed ring around one or more lands, a point, or a set of points, with an optional short label.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "A single land by id.",
+            "fields": {
+              "land": {
+                "type": "string",
+                "required": true,
+                "nonEmpty": true,
+                "description": "Land id from the live graph."
+              }
+            }
+          },
+          {
+            "description": "Up to 12 lands by id.",
+            "fields": {
+              "lands": {
+                "type": "array",
+                "required": true,
+                "minItems": 1,
+                "maxItems": 12,
+                "items": { "type": "string", "nonEmpty": true },
+                "description": "Array of 1..12 land ids."
+              }
+            }
+          },
+          {
+            "description": "A single point by id.",
+            "fields": {
+              "node": {
+                "type": "string",
+                "required": true,
+                "nonEmpty": true,
+                "description": "Node id from the live graph."
+              }
+            }
+          },
+          {
+            "description": "A set of 1..200 points by id.",
+            "fields": {
+              "nodes": {
+                "type": "array",
+                "required": true,
+                "minItems": 1,
+                "maxItems": 200,
+                "items": { "type": "string", "nonEmpty": true },
+                "description": "Array of 1..200 node ids."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "label": {
+          "type": "string",
+          "required": false,
+          "maxLength": 60,
+          "description": "Optional short label along the ring (<= 60 characters)."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 6,
+          "description": "Transition duration in seconds (0..6)."
+        }
+      },
+      "requiresAnyParam": false
+    },
+    "untouched": {
+      "description": "Clear all agent arrangements and return the Atlas to its untouched state.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 6,
+          "description": "Transition duration in seconds (0..6)."
+        }
+      },
+      "requiresAnyParam": false
+    }
+  },
+  "examples": [
+    {
+      "name": "Focus one land and mark a key note",
+      "agent": "claude",
+      "do": [
+        {
+          "verb": "only",
+          "target": { "land": "Cluster A" },
+          "params": { "neighbours": true, "over": 0.6 },
+          "why": "Keep this land and its direct ties in view."
+        },
+        {
+          "verb": "point",
+          "target": { "node": "note:Cluster A/entry-1.md" },
+          "params": { "text": "Bridge to the second thread", "over": 0.4 },
+          "why": "Mark the note where the two threads meet."
+        },
+        {
+          "verb": "go",
+          "target": { "land": "Cluster A" },
+          "params": { "over": 0.8 },
+          "why": "Frame the focused land."
+        }
+      ]
+    },
+    {
+      "name": "Gather related notes across lands and tint them",
+      "agent": "codex",
+      "do": [
+        {
+          "verb": "gather",
+          "target": { "nodes": ["note:Cluster A/entry-1.md", "note:Cluster B/entry-2.md"] },
+          "params": { "name": "Shared motif", "over": 0.8 },
+          "why": "Bring notes on the same subject side by side."
+        },
+        {
+          "verb": "colour",
+          "target": { "land": "Cluster B" },
+          "params": { "colour": "verdigris" },
+          "why": "Distinguish the companion land."
+        },
+        {
+          "verb": "ring",
+          "target": { "lands": ["Cluster A", "Cluster B"] },
+          "params": { "label": "Active pair", "over": 0.5 },
+          "why": "Mark both lands together."
+        }
+      ]
+    },
+    {
+      "name": "Return the map to its untouched state",
+      "agent": "antigravity",
+      "do": [
+        {
+          "verb": "untouched",
+          "target": null,
+          "params": { "over": 0.5 },
+          "why": "Clear all arrangements."
+        }
+      ]
+    }
+  ]
+}

@@ -1565,6 +1565,7 @@ async function computeManifestCounts(files) {
   const manuscriptDirs = new Set();
   let annotations = 0;
   let memories = 0;
+  let notes = 0;
   let summons = 0;
 
   for (const file of files) {
@@ -1622,6 +1623,11 @@ async function computeManifestCounts(files) {
       continue;
     }
 
+    if (p.startsWith('memory/notes/') && !/(?:^|\/)\./.test(p.slice('memory/notes/'.length)) && /\.(?:md|txt)$/i.test(p)) {
+      notes += 1;
+      continue;
+    }
+
     if (/^summons\/[^/]+\.json$/i.test(p)) {
       try {
         const raw = await fs.readFile(file.fullPath, 'utf8');
@@ -1640,6 +1646,7 @@ async function computeManifestCounts(files) {
     manuscripts: manuscriptDirs.size,
     annotations,
     memories,
+    notes,
     summons,
     files: files.length,
   };
