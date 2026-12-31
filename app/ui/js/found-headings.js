@@ -22,7 +22,34 @@ export function loadBookPageModel(onReady) {
   return null;
 }
 
-export const headingsOf = (work) => (Array.isArray(work?.foundHeadings) && work.foundHeadings.length ? work.foundHeadings : []);
+const headingsCache = new WeakMap();
+
+export function headingsOf(work) {
+  const base = Array.isArray(work?.foundHeadings) && work.foundHeadings.length ? work.foundHeadings : null;
+  if (!base) return [];
+  const order = textOrderOf(work);
+  const cached = headingsCache.get(work);
+  if (cached && cached.base === base && cached.toc === work.toc && cached.orderLen === order.length) return cached.list;
+  const orderMap = new Map(order.map((id, i) => [id, i]));
+  let lastHti = -1;
+  for (const h of base) {
+    const hti = orderMap.get(h.textId);
+    if (hti != null && hti > lastHti) lastHti = hti;
+  }
+  let list = base;
+  if (lastHti >= 0 && lastHti + 1 < order.length) {
+    const extra = [];
+    for (let ti = lastHti + 1; ti < order.length; ti++) {
+      const tid = order[ti];
+      const stored = tocTitleOf(work, tid);
+      if (!stored || SYNTHETIC_PAGE_RANGE_RE.test(stored)) continue;
+      extra.push({ title: stored, textId: tid, blockId: null, blockIndex: 0, frac: 0, trailingText: true });
+    }
+    if (extra.length) list = [...base, ...extra];
+  }
+  headingsCache.set(work, { base, toc: work.toc, orderLen: order.length, list });
+  return list;
+}
 
 const SMALL_PREFIX_CAPS_RE = /(?:^|(?<=\s))(?:Mac|Mc|O['’]|(?:De|La|Le|Da|Di|Du|Van|Von)\s?)(?=\p{Lu}{2,})/gu;
 
@@ -160,7 +187,6 @@ export function headingIndexAt(work, place, { textOrder = null, blocksOf = null 
   }
   const order = textOrder || textOrderOf(work);
   const orderMap = new Map(order.map((id, i) => [id, i]));
-  if (trailingNamedTextTitle(work, place.textId, null, orderMap, list)) return -1;
   const ti = orderMap.get(place.textId);
   const blocks = bid && typeof blocksOf === 'function' ? blocksOf(place.textId) : null;
   const bi = bid ? blockIdxOf(bid, blocks) : 0;
@@ -198,7 +224,6 @@ export function headingAtFraction(work, textId, frac = 0) {
   if (!list.length || !textId) return null;
   const order = textOrderOf(work);
   const orderMap = new Map(order.map((id, i) => [id, i]));
-  if (trailingNamedTextTitle(work, textId, null, orderMap, list)) return null;
   const ti = orderMap.get(textId);
   const targetFrac = Number.isFinite(frac) ? Math.max(0, Math.min(1, frac)) : 0;
   let best = null;
