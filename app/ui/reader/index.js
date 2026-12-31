@@ -290,7 +290,10 @@ export function mount(host, route, ctx) {
     const numCut = () => {
       if (!count.textContent) return false;
       const b = count.getBoundingClientRect(), p = place.getBoundingClientRect();
-      return b.width <= 0 || b.left < p.left - 0.5 || b.right > p.right + 0.5 || b.left < f.left - 0.5 || b.right > f.right + 0.5;
+      return b.width <= 0 || b.left < p.left - 0.5 || b.right > p.right + 0.5
+        || b.left < actsNear.getBoundingClientRect().right + 0.5
+        || b.right > actsFar.getBoundingClientRect().left - 0.5
+        || b.left < f.left - 0.5 || b.right > f.right + 0.5;
     };
     if (!leftEl.hidden && tight()) foot.classList.add('foot-no-left');
     if (tight()) foot.classList.add('foot-wide');

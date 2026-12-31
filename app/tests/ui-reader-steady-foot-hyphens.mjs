@@ -145,11 +145,13 @@ try {
       must(dx <= 0.5, `${k} shifted by ${dx} px when "Your reading" arrived (${JSON.stringify({ before, withDoor })})`);
     }
 
-    // 2. Turn/trigger pace reply -> .read-time appears ("N pages, M min left in this chapter"), then click to cycle to "left on this page".
+    // 2. Turn/trigger pace reply -> .read-time appears ("N pages, M min left in this chapter"), then wake foot and click to cycle to "left on this page".
     await page.keyboard.press('ArrowRight');
     await page.waitForFunction(() => !window.AX.state.page.flow.leafBusy, null, { timeout: 5000 });
     await page.keyboard.press('ArrowLeft');
     await page.waitForFunction(() => !window.AX.state.page.flow.leafBusy, null, { timeout: 5000 });
+    await page.mouse.move(960, 1076);
+    await page.waitForFunction(() => !document.body.classList.contains('book-away'), null, { timeout: 5000 });
     await page.waitForSelector('.read-foot .read-time', { timeout: 5000 });
     await page.waitForTimeout(100);
     const withTime = await measureFoot();
