@@ -297,15 +297,20 @@ await check('another agent sees who made a change and both versions, only while 
 
 await check('project instructions stay out of the ordinary note list and automatic reading', async () => {
   const dir = 'The Salt Assize/', notes = {
-    'Rules/Index.md': 'Ines must keep silent.',
+    'Rules/Voice.md': 'Ines must keep silent.',
     'skills/cold/SKILL.md': 'Ines speaks tersely.',
     'skills/cold/example.md': 'Ines whispers here.',
     'Tools/words/SKILL.md': 'Ines keeps count.',
     'Tools/words/guide.md': 'Ines loses count.',
     'Style.md': 'Ines writes in ink.',
   };
-  const a = await open({ notes: Object.fromEntries(Object.entries(notes).map(([k, v]) => [dir + k, v])) });
+  const ordinary = {
+    'Magic/Rules/Fire.md': 'Fire demands dry salt.',
+    'Magic/Skills/Archery.md': 'Longbows warp in sea mist.',
+  };
+  const a = await open({ notes: Object.fromEntries(Object.entries({ ...notes, ...ordinary }).map(([k, v]) => [dir + k, v])) });
   await chooseRule(a.dir, { work: MS, path: dir + 'Style.md', mode: 'always' });
+  await chooseRule(a.dir, { work: MS, path: dir + 'Rules/Voice.md', mode: 'when' });
   says();
   const r = await a.ask({ ask: '/cold Read this character.' });
   const { prompt } = seen[0];
@@ -313,6 +318,7 @@ await check('project instructions stay out of the ordinary note list and automat
   const material = prompt.split('End of project rules.').at(-1);
   for (const k of Object.keys(notes)) ok(!material.includes(k) && !r.reads.notes.includes(dir + k), k);
   ok(material.includes('Ines Quarrie.md'), 'ordinary project notes stay');
+  for (const k of Object.keys(ordinary)) ok(material.includes(k), 'ordinary note in Rules/Skills folder stays: ' + k);
   says();
   await a.ask({ about: { path: dir + 'Style.md' }, ask: 'Read this rule.' });
   ok(seen[0].prompt.includes('a page of their notes'), 'a rule itself can still be the subject');
@@ -342,30 +348,70 @@ await check('what you are writing and what it wrote become one text; a paragraph
 });
 await check('a note tells which novel it belongs to', async () => { const a = await open(), of = async (p) => (await (await fetch(`http://${a.srv.host}:${a.srv.port}/api/novel-of?path=${encodeURIComponent(p)}`, { headers: { 'X-Alexandria-Token': a.srv.token } })).json()); equal([(await of('The Salt Assize/World/The salt law.md')).novel?.id, (await of('Diary/Today.md')).among], [MS, [{ id: MS, title: 'The Salt Assize' }]], 'which'); });
 
-await check('put() enforces workReach: left-out chapters/notes and Rules/Skills notes are refused, while a project root named Rules stays open', async () => {
-  const a = await open({ notes: { 'The Salt Assize/Rules/Voice.md': 'Keep sentences spare.\n' } });
+await check('put() enforces workReach: left-out items and actual agent rules/skills stay out, while ordinary notes in Rules/Skills folders change freely', async () => {
+  const a = await open({
+    notes: {
+      'The Salt Assize/Rules/Voice.md': 'Keep sentences spare.\n',
+      'The Salt Assize/Magic/Rules/Fire.md': 'Fire needs dry salt.\n',
+      'The Salt Assize/Magic/Skills/Archery.md': 'Bows warp in fog.\n',
+      'The Salt Assize/skills/cold/SKILL.md': '---\nname: cold\ndescription: Short lines.\n---\nWrite tersely.\n',
+      'The Salt Assize/skills/cold/example.md': 'Sample terse line.\n',
+    },
+  });
+  await chooseRule(a.dir, { work: MS, path: 'The Salt Assize/Rules/Voice.md', mode: 'always' });
   await setBookLeftOut(a.dir, MS, { ref: `${MS}/02`, kind: 'chapter', label: 'Chapter 2', leaveOut: true });
   await setBookLeftOut(a.dir, MS, { ref: 'note:The Salt Assize/World/The salt law.md', kind: 'note', label: 'The salt law', leaveOut: true });
-  const ch2Before = a.chapter(2), lawBefore = a.note('The Salt Assize/World/The salt law.md'), voiceBefore = a.note('The Salt Assize/Rules/Voice.md');
+  const ch2Before = a.chapter(2), lawBefore = a.note('The Salt Assize/World/The salt law.md');
+  const voiceBefore = a.note('The Salt Assize/Rules/Voice.md');
+  const skillBefore = a.note('The Salt Assize/skills/cold/SKILL.md');
+  const exBefore = a.note('The Salt Assize/skills/cold/example.md');
   says(
     WHY,
     { ref: 'note:The Salt Assize/World/The salt law.md', words: 'salt', instead: 'brine' },
     { ref: 'note:The Salt Assize/Rules/Voice.md', words: 'spare.', instead: 'lush.' },
+    { ref: 'note:The Salt Assize/skills/cold/SKILL.md', words: 'tersely.', instead: 'warmly.' },
+    { ref: 'note:The Salt Assize/skills/cold/example.md', words: 'terse', instead: 'long' },
+    { ref: 'note:The Salt Assize/Magic/Rules/Fire.md', words: 'dry salt.', instead: 'sea salt.' },
+    { ref: 'note:The Salt Assize/Magic/Skills/Archery.md', words: 'fog.', instead: 'mist.' },
+    { page: 'skills/cold/injected', text: 'Should not be created.' },
+    { page: 'Magic/Rules/Water', text: 'Water answers the tide.' },
     { gone: 'note:The Salt Assize/World/The salt law.md' },
   );
-  const r = await a.ask({ about: { n: 1 }, ask: 'Check chapter 1.' });
-  equal(r.changes.map(c => [c.state, c.problem]), [['lost', 'outside'], ['lost', 'outside'], ['lost', 'outside']], 'all three changes refused as outside');
+  const r = await a.ask({ about: {}, ask: 'Revise the novel notes.' });
+  equal(
+    r.changes.map(c => [c.state, c.problem]),
+    [
+      ['lost', 'outside'],
+      ['lost', 'outside'],
+      ['lost', 'outside'],
+      ['lost', 'outside'],
+      ['lost', 'outside'],
+      ['made', undefined],
+      ['made', undefined],
+    ],
+    'left-out items and actual agent rules/skills refused; ordinary Magic/Rules and Magic/Skills notes changed'
+  );
+  equal(r.pages.map(p => [p.state, p.problem]), [['lost', 'outside'], ['made', undefined]], 'skill folder page refused; Magic/Rules page allowed');
   equal(r.gone.map(g => [g.state, g.problem]), [['lost', 'outside']], 'deletion of left-out note refused as outside');
   equal(a.chapter(2), ch2Before, 'left-out chapter unchanged');
   equal(a.note('The Salt Assize/World/The salt law.md'), lawBefore, 'left-out note unchanged');
-  equal(a.note('The Salt Assize/Rules/Voice.md'), voiceBefore, 'Rules note unchanged');
+  equal(a.note('The Salt Assize/Rules/Voice.md'), voiceBefore, 'chosen rule unchanged on whole-novel request');
+  equal(a.note('The Salt Assize/skills/cold/SKILL.md'), skillBefore, 'SKILL.md unchanged');
+  equal(a.note('The Salt Assize/skills/cold/example.md'), exBefore, 'skill companion unchanged');
+  equal(a.note('The Salt Assize/Magic/Rules/Fire.md'), 'Fire needs sea salt.\n', 'Magic/Rules/Fire.md updated');
+  equal(a.note('The Salt Assize/Magic/Skills/Archery.md'), 'Bows warp in mist.\n', 'Magic/Skills/Archery.md updated');
 
-  // A project root folder literally named Rules keeps its own direct notes while excluding nested Rules/Skills folders.
-  const b = await open({ notes: { 'Rules/Plot.md': 'Ines arrives at dusk.\n', 'Rules/Rules/Style.md': 'Use short lines.\n' } });
-  await b.call('PUT', '/belongs', { folders: ['Rules'] });
-  const plan = await b.call('POST', '/asked/plan', { agent: 'claude', about: { n: 1 } });
-  ok(plan.notes.some(n => n.path === 'Rules/Plot.md'), 'direct note in project root named Rules stays available');
-  ok(!plan.notes.some(n => n.path === 'Rules/Rules/Style.md'), 'nested Rules/ subfolder still excluded');
+  // Step back restores the ordinary Magic/Rules and Magic/Skills notes cleanly.
+  await a.call('POST', `/asked/${r.id}/back`, {});
+  equal(a.note('The Salt Assize/Magic/Rules/Fire.md'), 'Fire needs dry salt.\n', 'Magic/Rules/Fire.md restored on Step back');
+  equal(a.note('The Salt Assize/Magic/Skills/Archery.md'), 'Bows warp in fog.\n', 'Magic/Skills/Archery.md restored on Step back');
+
+  // Direct request about a chosen rule still allows editing it (proposed/waiting until taken).
+  says({ ref: 'note:The Salt Assize/Rules/Voice.md', words: 'spare.', instead: 'direct.' });
+  const direct = await a.ask({ about: { path: 'The Salt Assize/Rules/Voice.md' }, ask: 'Tighten this rule.' });
+  equal(direct.changes[0].state, 'waiting', 'direct request on chosen rule waits for approval');
+  await a.call('POST', `/asked/${direct.id}/take`, { only: [direct.changes[0].id] });
+  equal(a.note('The Salt Assize/Rules/Voice.md'), 'Keep sentences direct.\n', 'direct request change applies when taken');
 });
 
 await check('history keeps page reference when quoted plan exceeds budget and handles lost edits without before/after', async () => {
