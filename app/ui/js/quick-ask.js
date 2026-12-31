@@ -44,12 +44,33 @@ function forgetQuick(anchorPayload, question) {
   if (k) quickCache.delete(k);
 }
 
+function conversationHasMoreTurns(s) {
+  if (!s || typeof s !== 'object') return false;
+  if (Array.isArray(s.two) && s.two.length > 1) return true;
+  if (Array.isArray(s.followups) && s.followups.length > 0) return true;
+  if (Array.isArray(s.turns)) {
+    const youCount = s.turns.filter(t => t && t.by === 'you').length;
+    const agentCount = s.turns.filter(t => t && t.by !== 'you' && String(t.text || '').trim()).length;
+    if (youCount > 1 || agentCount > 1) return true;
+  }
+  return false;
+}
+
 function findExistingQuick(anchorPayload, question) {
   const wantQ = normText(question);
   const wantKey = anchorMatchKey(anchorPayload);
   if (!wantQ || !wantKey) return null;
   const cached = quickCache.get(wantKey + '\x1e' + wantQ);
-  if (cached?.answer) return { ...cached };
+  if (cached?.answer) {
+    if (cached.id) {
+      const live = A.get(cached.id);
+      if (live) return { ...cached, hasMoreTurns: conversationHasMoreTurns(live) };
+      if (cached.kept) quickCache.delete(wantKey + '\x1e' + wantQ);
+      else return { ...cached, hasMoreTurns: false };
+    } else {
+      return { ...cached, hasMoreTurns: false };
+    }
+  }
   const list = Array.isArray(A.summons) ? A.summons : [];
   const wantBlock = anchorPayload?.block || anchorPayload?.ref || anchorPayload?.textId || '';
   const wantQuote = normText(anchorPayload?.quote);
@@ -70,7 +91,16 @@ function findExistingQuick(anchorPayload, question) {
     if (wantStart != null && sStart != null && (sStart !== wantStart || (wantEnd != null && sEnd != null && sEnd !== wantEnd))) continue;
     const ansText = Array.isArray(s.response) ? s.response.join('\n\n').trim() : String(s.response || '').trim();
     if (!ansText) continue;
-    return { id: s.id || null, agent: s.agent || null, model: s.model || null, answer: ansText, route: null, kept: true, escalated: false };
+    return {
+      id: s.id || null,
+      agent: s.agent || null,
+      model: s.model || null,
+      answer: ansText,
+      route: null,
+      kept: true,
+      escalated: false,
+      hasMoreTurns: conversationHasMoreTurns(s),
+    };
   }
   return null;
 }
@@ -100,7 +130,7 @@ export function closeQuickAsk() {
  *   onKeep        (savedThread) => void — called when the reader clicks Keep
  *   onClose       ({ kept }) => void
  */
-export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, marginRects = null, anchorPayload, book, place = 'reader', from = null, onKeep, onRemove, onClose } = {}) {
+export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, marginRects = null, anchorPayload, book, place = 'reader', from = null, onKeep, onRemove, onOpenConversation, onClose } = {}) {
   closeQuickAsk();
   closeModelPicker(false);
 
@@ -132,6 +162,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, mar
   let lastRoute = null;
   let kept = false;
   let keptId = null;
+  let hasMoreTurns = false;
   let escalated = false;
   let reused = false;
   let removing = false;
@@ -316,7 +347,19 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, mar
         },
       }, kept ? 'Kept' : 'Keep');
       acts.push(keepBtn);
-      acts.push(h('button', { type: 'button', class: 'mbt qk-remove', onclick: removeQuick }, 'Remove'));
+      if (keptId && hasMoreTurns) {
+        acts.push(h('button', {
+          type: 'button',
+          class: 'mbt qk-open-thread',
+          onclick: () => {
+            const id = keptId;
+            leaf.close({ reason: 'open-thread' });
+            onOpenConversation?.(id);
+          },
+        }, 'Open conversation'));
+      } else {
+        acts.push(h('button', { type: 'button', class: 'mbt qk-remove', onclick: removeQuick }, 'Remove'));
+      }
     }
     leaf.setFoot(h('div', { class: 'qk-foot' }, sigEl, h('div', { class: 'qk-acts' }, ...acts)));
     leaf.place({ refit: true });
@@ -340,6 +383,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, mar
         lastRoute = hit.route || null;
         kept = Boolean(hit.kept);
         keptId = hit.id || null;
+        hasMoreTurns = Boolean(hit.hasMoreTurns);
         escalated = Boolean(hit.escalated);
         reused = true;
         form.hidden = true;
@@ -359,6 +403,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, mar
     lastModel = null;
     kept = false;
     keptId = null;
+    hasMoreTurns = false;
     reused = false;
     form.hidden = true;
     questionEl.textContent = q;

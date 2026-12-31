@@ -745,10 +745,10 @@ async function letIn(x, then) {
     x.opening = false;
   }
 }
-function begin(about, { id = null, turns = [], crux = null } = {}) {
+function begin(about, { id = null, turns = [], crux = null, keptNote = null } = {}) {
   ordersCome(); openedOut().catch(() => {}); // what sending and opening out need, while you write
   uncover(about);
-  const o = { about, id, turns, crux, run: null, out: null, mark: null, hash: whereOf(about), from: cameFrom() };
+  const o = { about, id, turns, crux, keptNote, run: null, out: null, mark: null, hash: whereOf(about), from: cameFrom() };
   o.view = dialogue({
     two: true,
     work: (q, a) => workOn(o, q, a),
@@ -819,10 +819,23 @@ function wear(o) {
 }
 const lastOf = o => [...o.turns].reverse().find(t => t.by !== 'you');
 const canOpen = about => !!(about.P && about.blockId && about.quote);
+function isConversationKept(o) {
+  const kn = o?.keptNote;
+  if (!kn || !kn.path) return false;
+  const keptIds = new Set(Array.isArray(kn.keptTurnIds) ? kn.keptTurnIds : []);
+  let idx = 0, count = 0;
+  for (const t of o.turns || []) {
+    idx += 1;
+    if (!t || t.by === 'you' || t.status !== 'done' || !String(t.text || '').trim()) continue;
+    count += 1;
+    if (!keptIds.has(t.id || `idx-${idx}`)) return false;
+  }
+  return count > 0;
+}
 function draw(o, notice, shut = null) {
   const { about } = o; // asked beside a new note: once it has a file, that is what the question is about
   if (!about.P && !about.ref && !about.refs && about.of?.ref) { Object.assign(about, { ref: about.of.ref, title: about.of.title }); o.hash = whereOf(about); }
-  o.view.draw({ place: about.place, agentList: knownAgentList() || [], canWork: !!o.id && (o.toWork || (about.place === 'reader' && lastProject())) && !shut, hasEarlier: !o.turns.length && Boolean(latestSavedAnswer()), canKeep: !!o.id && !shut, keptNote: !!o.keptNote, keepingNote: !!o.keepingNote, canRemove: !o.run && !shut && (Boolean(o.id) || o.turns.some(t => t.status === 'failed' || t.status === 'stopped')), turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
+  o.view.draw({ place: about.place, agentList: knownAgentList() || [], canWork: !!o.id && (o.toWork || (about.place === 'reader' && lastProject())) && !shut, hasEarlier: !o.turns.length && Boolean(latestSavedAnswer()), canKeep: !!o.id && !shut, keptNote: isConversationKept(o), keepingNote: !!o.keepingNote, canRemove: !o.run && !shut && (Boolean(o.id) || o.turns.some(t => t.status === 'failed' || t.status === 'stopped')), turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
   wear(o);
   // Asked on, two answers that faced each other make room for the next one.
   if (o.out && o.out.two !== twoOf(o)) openOut(o, canOpen(o.about) || twoOf(o)); else if (o.out) o.out.draw();
@@ -928,9 +941,8 @@ function lastProject() {
   return ms && { id: ms.id, chapter: ms.id === id && /^\d+$/.test(chapter) ? chapter : null };
 }
 
-const keptAskTitles = new Set();
 async function keepAskAsNote(o) {
-  if (open !== o || !o.id || o.keptNote || o.keepingNote) return;
+  if (open !== o || !o.id || isConversationKept(o) || o.keepingNote) return;
   const answers = o.turns.filter(t => t.by !== 'you' && t.status === 'done' && String(t.text || '').trim());
   if (!answers.length) return;
   o.keepingNote = true;
@@ -938,51 +950,22 @@ async function keepAskAsNote(o) {
   const { about } = o;
   const work = wholeOf(about);
   const source = work?.title || (about.textId && A.get(about.textId)?.title) || about.title || 'Reading';
-  const cleanSource = String(source).replace(/[<>:"/\\|?*#^\[\]\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 64) || 'Reading';
-  const base = 'Answer — ' + cleanSource;
-  const taken = new Set(keptAskTitles);
-  for (const m of A.memories || []) {
-    if (m.title) taken.add(String(m.title).normalize('NFC').toLowerCase());
-    if (m.path) taken.add(String(m.path).replace(/\.md$/i, '').split('/').pop().normalize('NFC').toLowerCase());
-  }
-  const keyOf = t => t.normalize('NFC').toLowerCase();
-  const blocks = [];
-  if (about.quote) blocks.push('> ' + String(about.quote).replace(/\n/g, '\n> '));
-  for (const x of exchanges(o.turns)) {
-    const done = x.answers.filter(t => t.status === 'done' && String(t.text || '').trim());
-    if (!done.length) continue;
-    if (x.asked?.text) blocks.push('**' + x.asked.text.trim() + '**');
-    for (const t of done) blocks.push(t.text.trim() + '\n\n— ' + agentName(t.by));
-  }
-  if (about.place === 'reader' && about.textId) {
-    blocks.push('[' + source + '](#reader/' + about.textId + (about.blockId ? '?at=' + about.blockId : '') + ')');
-  }
-  const content = blocks.filter(Boolean).join('\n\n');
+  const link = about.place === 'reader' && about.textId
+    ? '[' + source + '](#reader/' + about.textId + (about.blockId ? '?at=' + about.blockId : '') + ')'
+    : '';
   try {
-    let n = 1;
-    while (taken.has(keyOf(n === 1 ? base : `${base} (${n})`))) n += 1;
-    let saved = false;
-    for (let tries = 0; tries < 50; tries += 1, n += 1) {
-      const title = n === 1 ? base : `${base} (${n})`;
-      try {
-        await api('POST', '/api/notes/file', { title, content });
-        keptAskTitles.add(keyOf(title));
-        saved = true;
-        break;
-      } catch (err) {
-        if (err?.status !== 409) throw err;
-        keptAskTitles.add(keyOf(title));
-      }
-    }
-    if (!saved) {
-      const fallback = `${base} (${Date.now().toString(36)})`;
-      await api('POST', '/api/notes/file', { title: fallback, content });
-      keptAskTitles.add(keyOf(fallback));
-    }
+    const res = await api('POST', `/api/conversations/${encodeURIComponent(o.id)}/keep-note`, {
+      source,
+      quote: about.quote || '',
+      link,
+    });
     o.keepingNote = false;
-    o.keptNote = true;
+    if (res?.conversation) {
+      o.keptNote = res.conversation.keptNote || null;
+      putSummons(o.id, summaryOf(o, res.conversation));
+    }
     if (open === o) draw(o);
-    announce('Kept in Notes.');
+    announce(res?.updated ? 'Added to note in Notes.' : 'Kept in Notes.');
     refresh().catch(() => {});
   } catch (e) {
     o.keepingNote = false;
@@ -1159,6 +1142,9 @@ export async function openQuickAsk() {
         about.P.flow?.settle?.(about.P);
         about.P.lay?.();
       }
+    },
+    onOpenConversation(id) {
+      if (id) showQuestion(id);
     },
     onClose({ kept }) {
       if (quickHeld === holder) { quickAbout = quickHeld = null; document.removeEventListener('scroll', goesOn, true); }
@@ -1570,19 +1556,19 @@ function openThread(s, el, { quietly = false } = {}) {
     if (turnedOut || scrolledOut) P.flow.reveal(P, anchorProbe);
   }
   if (live) { uncover(about); show(Object.assign(live, { about, hash: whereOf(about), from: cameFrom() })); }
-  const o = live || begin(about, { id: s.id, turns: turnsOf(saved).map(t => ({ ...t })), crux: saved.crux || null });
+  const o = live || begin(about, { id: s.id, turns: turnsOf(saved).map(t => ({ ...t })), crux: saved.crux || null, keptNote: saved.keptNote || listed?.keptNote || null });
   o.own = !!el?.contains(o.from); // opened from its few words in the margin: once it is closed they stand there anew
   findWho(o);
   // Brought to you while it is being said, it has the keyboard as when you asked, so that Esc stops it, but is never taken from where you write.
   if (!quietly || (isComing(o) && !document.activeElement?.matches('input, textarea, [contenteditable=true]'))) o.view.focus(draftFor());
-  if (!live && (!saved.turns || saved !== listed)) whole(o); // it may have gone on somewhere else
+  if (!live && (!saved.turns || saved !== listed || o.keptNote)) whole(o); // it may have gone on somewhere else, or its note may have changed
   return o;
 }
 /** The conversation as it is kept: which answer was broken off, and what divides two of them. */
 async function whole(o, times = 10) {
   clearTimeout(o.later);
   const later = (ms, left) => { o.later = setTimeout(() => { if (open === o && !o.run) whole(o, left); }, ms); };
-  const why = t => (t.status === 'failed' && t.error) || '', seen = x => JSON.stringify([x.turns.map(t => [t.by, t.text, t.status, why(t), t.directives || [], t.kept || [], t.forgot || [], t.skills || [], t.knows?.summary || '']), x.crux || null]), had = seen(o);
+  const why = t => (t.status === 'failed' && t.error) || '', seen = x => JSON.stringify([x.turns.map(t => [t.by, t.text, t.status, why(t), t.directives || [], t.kept || [], t.forgot || [], t.skills || [], t.knows?.summary || '']), x.crux || null, x.keptNote || null]), had = seen(o);
   try {
     const { conversation: c } = await api('GET', '/api/conversations/' + encodeURIComponent(o.id));
     if (o.run || o.id !== c.id || seen(o) !== had) return; // you have gone on with it here meanwhile
@@ -1593,7 +1579,7 @@ async function whole(o, times = 10) {
     if (mended) Object.assign(mended, { text: mine.text, status: 'stopped' });
     if (seen(c) !== had) { // else it stands as you left it, and its buttons are about these very turns
       const words = takeBack(o);
-      o.turns = c.turns; o.crux = c.crux;
+      o.turns = c.turns; o.crux = c.crux; o.keptNote = c.keptNote || null;
       if (open === o) draw(o);
       if (words) o.view.words = [words, o.view.words.trim()].filter(Boolean).join('\n');
     }
@@ -1682,6 +1668,7 @@ function summaryOf(o, s) {
     followups,
     residue,
     crux: s.crux !== undefined ? s.crux : (o.crux || null),
+    keptNote: s.keptNote !== undefined ? s.keptNote : (o.keptNote !== undefined ? o.keptNote : (existing.keptNote || null)),
     broke: undefined,
   };
 }

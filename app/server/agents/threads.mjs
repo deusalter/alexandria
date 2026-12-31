@@ -11,6 +11,8 @@ import { newId } from '../given-ids.mjs';
 import { stateForAgents } from '../graph-private.mjs';
 import { discoverUnlistedChapters, findChapterFileOnDisk, numberInName } from '../manuscripts/paths.mjs';
 import { closedBy, onDisk, wholeRef } from '../notes/same-name.mjs';
+import { makeNote } from '../notes/filing.mjs';
+import { getNote, saveNote } from '../notes/store.mjs';
 import { originalNameOf } from '../sync/names.mjs';
 import { besideWhichKept, copyOfChapter, isKeptFromObsidian, originalsOfNote } from '../sync/pages.mjs';
 import { bookWords } from '../passage-blocks.mjs';
@@ -1299,14 +1301,22 @@ async function memoryChangedByTools(archiveDir, agent, outboundId) {
  * forgot, `forgot: [id]`, as long as that is so. Read from the memory each time: the file of the conversation has only ids.
  */
 export async function withMemory(archiveDir, thread) {
-  if (!thread?.turns?.some((t) => t.memoryUpdates?.length)) return thread;
-  const all = new Map((await listAgentMemory(archiveDir)).map((e) => [e.id, e]));
-  return { ...thread, turns: thread.turns.map((t) => {
-    const of = (action) => (t.memoryUpdates || []).filter((m) => m.action === action).map((m) => all.get(m.id)).filter(Boolean);
-    const kept = of('add').filter((e) => e.status !== 'withdrawn' && e.about === 'you').map((e) => ({ id: e.id, words: e.claim }));
-    const forgot = of('withdraw').filter((e) => e.status === 'withdrawn').map((e) => e.id);
-    return { ...t, ...(kept.length ? { kept } : {}), ...(forgot.length ? { forgot } : {}) };
-  }) };
+  if (!thread) return thread;
+  let out = thread;
+  if (thread.turns?.some((t) => t.memoryUpdates?.length)) {
+    const all = new Map((await listAgentMemory(archiveDir)).map((e) => [e.id, e]));
+    out = { ...out, turns: thread.turns.map((t) => {
+      const of = (action) => (t.memoryUpdates || []).filter((m) => m.action === action).map((m) => all.get(m.id)).filter(Boolean);
+      const kept = of('add').filter((e) => e.status !== 'withdrawn' && e.about === 'you').map((e) => ({ id: e.id, words: e.claim }));
+      const forgot = of('withdraw').filter((e) => e.status === 'withdrawn').map((e) => e.id);
+      return { ...t, ...(kept.length ? { kept } : {}), ...(forgot.length ? { forgot } : {}) };
+    }) };
+  }
+  if (out.keptNote?.path) {
+    const exists = await getNote(archiveDir, out.keptNote.path, { partial: true }).then(() => true, () => false);
+    if (!exists) out = { ...out, keptNote: null };
+  }
+  return out;
 }
 
 /** Your words that may stand behind what is kept of you: the question that is answered, and yours before it. Not when they are private by now. */
@@ -2487,5 +2497,141 @@ export async function keepQuickAnswer(archiveDir, rawBody = {}) {
     };
     await saveThreadRecord(resolvedArchiveDir, thread);
     return thread;
+  });
+}
+
+const AGENT_DISPLAY_NAMES = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
+const agentDisplayName = (by) => AGENT_DISPLAY_NAMES[by] || String(by || 'Agent');
+
+function groupConversationExchanges(turns = []) {
+  const out = [];
+  let idx = 0;
+  for (const t of turns) {
+    idx += 1;
+    if (!t) continue;
+    if (t.by === 'you') {
+      out.push({ asked: t, answers: [] });
+    } else {
+      if (!out.length) out.push({ asked: null, answers: [] });
+      out[out.length - 1].answers.push({ ...t, _key: t.id || `idx-${idx}` });
+    }
+  }
+  return out;
+}
+
+/**
+ * Keep a conversation in Notes: one conversation is one note.
+ * First call creates a note with all finished exchanges; subsequent calls add only newer
+ * finished exchanges under the older ones (or at the end if the person edited/moved the
+ * earlier conversation text), never altering anything the person wrote. If the note was
+ * deleted/trashed, creates it anew with all finished exchanges.
+ */
+export async function keepConversationAsNote(archiveDir, id, rawBody = {}) {
+  const cleanId = typeof id === 'string' ? id.trim().toLowerCase() : '';
+  if (!/^s-\d+$/.test(cleanId)) {
+    throw httpError(404, `Conversation "${id}" not found.`);
+  }
+  const resolvedArchiveDir = path.resolve(archiveDir);
+  return withArchiveLock(resolvedArchiveDir, 'summons', async () => {
+    const thread = await getConversation(resolvedArchiveDir, cleanId);
+    if (!thread) throw httpError(404, `Conversation "${id}" not found.`);
+    const exs = groupConversationExchanges(thread.turns);
+    const doneTurns = exs.flatMap((x) => x.answers.filter((t) => t.status === 'done' && String(t.text || '').trim()));
+    if (!doneTurns.length) {
+      throw httpError(400, 'No finished answer to keep.');
+    }
+    const allDoneIds = doneTurns.map((t) => t._key);
+    const prev = thread.keptNote && typeof thread.keptNote === 'object' ? thread.keptNote : null;
+    let existing = null;
+    if (prev?.path) {
+      existing = await getNote(resolvedArchiveDir, prev.path).catch(() => null);
+    }
+
+    if (existing) {
+      const prevSet = new Set(Array.isArray(prev.keptTurnIds) ? prev.keptTurnIds : []);
+      const newBlocks = [];
+      for (const ex of exs) {
+        const done = ex.answers.filter((t) => t.status === 'done' && String(t.text || '').trim());
+        if (!done.length) continue;
+        const fresh = done.filter((t) => !prevSet.has(t._key));
+        if (!fresh.length) continue;
+        const hadSome = done.some((t) => prevSet.has(t._key));
+        const parts = [];
+        if (!hadSome && ex.asked?.text?.trim()) parts.push('**' + ex.asked.text.trim() + '**');
+        for (const t of fresh) parts.push(t.text.trim() + '\n\n— ' + agentDisplayName(t.by));
+        newBlocks.push(parts.join('\n\n'));
+      }
+      if (!newBlocks.length) {
+        return { note: existing, conversation: thread, created: false, updated: false };
+      }
+      const newerText = newBlocks.join('\n\n');
+      const eol = existing.content.includes('\r\n') ? '\r\n' : '\n';
+      const insertBlock = eol === '\r\n' ? newerText.replace(/\r?\n/g, '\r\n') : newerText;
+      const snippet = typeof prev.lastSnippet === 'string' && prev.lastSnippet.trim()
+        ? (eol === '\r\n' ? prev.lastSnippet.replace(/\r?\n/g, '\r\n') : prev.lastSnippet)
+        : '';
+      const at = snippet ? existing.content.lastIndexOf(snippet) : -1;
+      let nextContent;
+      if (at >= 0) {
+        const pos = at + snippet.length;
+        const before = existing.content.slice(0, pos);
+        const after = existing.content.slice(pos);
+        nextContent = before + eol + eol + insertBlock + (after || eol);
+      } else {
+        const trimmedEnd = existing.content.replace(/(?:\r?\n)+$/, '');
+        nextContent = trimmedEnd ? trimmedEnd + eol + eol + insertBlock + eol : insertBlock + eol;
+      }
+      const saved = await saveNote(resolvedArchiveDir, existing.path, nextContent, { expectedRev: existing.rev });
+      thread.keptNote = {
+        path: saved.path,
+        keptTurnIds: allDoneIds,
+        lastSnippet: newBlocks[newBlocks.length - 1],
+      };
+      await saveThreadRecord(resolvedArchiveDir, thread);
+      return { note: saved, conversation: thread, created: false, updated: true };
+    }
+
+    const rawSource = typeof rawBody?.source === 'string' && rawBody.source.trim()
+      ? rawBody.source.trim()
+      : 'Reading';
+    const cleanSource = rawSource.replace(/[<>:"/\\|?*#^\[\]\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 64) || 'Reading';
+    const base = 'Answer — ' + cleanSource;
+    const quote = typeof rawBody?.quote === 'string' ? rawBody.quote.trim() : String(thread.anchor?.quote || '').trim();
+    const link = typeof rawBody?.link === 'string' ? rawBody.link.trim() : '';
+    const exchangeBlocks = [];
+    for (const ex of exs) {
+      const done = ex.answers.filter((t) => t.status === 'done' && String(t.text || '').trim());
+      if (!done.length) continue;
+      const parts = [];
+      if (ex.asked?.text?.trim()) parts.push('**' + ex.asked.text.trim() + '**');
+      for (const t of done) parts.push(t.text.trim() + '\n\n— ' + agentDisplayName(t.by));
+      exchangeBlocks.push(parts.join('\n\n'));
+    }
+    const blocks = [];
+    if (quote) blocks.push('> ' + quote.replace(/\n/g, '\n> '));
+    blocks.push(...exchangeBlocks);
+    if (link) blocks.push(link);
+    const content = blocks.filter(Boolean).join('\n\n');
+
+    let created = null;
+    for (let n = 1; n <= 50; n += 1) {
+      const title = n === 1 ? base : `${base} (${n})`;
+      try {
+        created = await makeNote(resolvedArchiveDir, { title, content });
+        break;
+      } catch (err) {
+        if (err?.statusCode !== 409) throw err;
+      }
+    }
+    if (!created) {
+      created = await makeNote(resolvedArchiveDir, { title: `${base} (${Date.now().toString(36)})`, content });
+    }
+    thread.keptNote = {
+      path: created.path,
+      keptTurnIds: allDoneIds,
+      lastSnippet: exchangeBlocks[exchangeBlocks.length - 1] || '',
+    };
+    await saveThreadRecord(resolvedArchiveDir, thread);
+    return { note: created, conversation: thread, created: true, updated: false };
   });
 }
