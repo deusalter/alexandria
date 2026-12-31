@@ -80,17 +80,82 @@ try {
     await page.waitForSelector('.tw-hand');
     must((await page.inputValue('.tw-hand')) === 'Survived reload too.', 'reload dropped hand merge: ' + await page.inputValue('.tw-hand'));
 
+    // Take a passage: Put together shows the fresh chosen text, hides Start over while untouched, and offers Use earlier words in one press
+    await page.getByRole('button', { name: 'Back to both', exact: true }).click();
+    await page.waitForSelector('.tw-fork .tw-side');
+    await page.locator('.tw-fork .tw-side').nth(1).click();
+    await page.getByRole('button', { name: 'Put together', exact: true }).click();
+    await page.waitForSelector('.tw-hand');
+    must((await page.inputValue('.tw-hand')).includes('Theirs at dawn.'), 'taking passage did not show fresh text: ' + await page.inputValue('.tw-hand'));
+    must((await page.getByRole('button', { name: 'Start over', exact: true }).count()) === 0, 'Start over must not show while box is untouched');
+    const useEarlier = page.getByRole('button', { name: 'Use earlier words', exact: true });
+    await useEarlier.waitFor({ state: 'visible' });
+    await useEarlier.click();
+    must((await page.inputValue('.tw-hand')) === 'Survived reload too.', 'Use earlier words did not bring back earlier draft: ' + await page.inputValue('.tw-hand'));
+    await useEarlier.waitFor({ state: 'detached' });
+
     // Start over throws away the hand draft on purpose
     const startOver = page.getByRole('button', { name: 'Start over', exact: true });
     await startOver.waitFor({ state: 'visible' });
     await startOver.click();
-    must((await page.inputValue('.tw-hand')).includes('Mine at dusk.') && (await page.inputValue('.tw-hand')).includes('Theirs at dawn.'), 'Start over did not reset to fresh merge');
-    await startOver.waitFor({ state: 'hidden' });
+    must((await page.inputValue('.tw-hand')).includes('Theirs at dawn.'), 'Start over did not reset to fresh merge');
+    await startOver.waitFor({ state: 'detached' });
 
     // Edit once more and Keep this writes merged text to disk
     await page.fill('.tw-hand', 'Final kept merge.\n');
     await page.getByRole('button', { name: 'Keep this', exact: true }).click();
     await waitForCondition(() => fs.readFileSync(path.join(notesDir, 'MergeNote.md'), 'utf8') === 'Final kept merge.\n', 'Keep this did not write merged text');
+  });
+
+  await runner.check('Put together kept words survive reload after conflict is settled elsewhere (Copy + Save as note) and are offered, never put in, on a later conflict', async () => {
+    const COPY1 = 'sync-conflict-20261230-210100-LAPTOP';
+    putNote('PairNote.md', '# Pair\n\nCommon.\n\nFirst mine.\n');
+    putNote(`PairNote.${COPY1}.md`, '# Pair\n\nCommon.\n\nFirst theirs.\n');
+    must((await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers })).ok, 'tree sync');
+    const { conflicts } = await (await fetch(`${srv.baseUrl}/api/sync/conflicts`, { headers: srv.headers })).json();
+    const conf = conflicts.find(c => c.relPath.endsWith('PairNote.md'));
+    must(conf, 'PairNote conflict not found');
+
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#versions/${encodeURIComponent(conf.id)}`);
+    await page.waitForSelector('.tw-go');
+    await page.getByRole('button', { name: 'Put together', exact: true }).click();
+    await page.waitForSelector('.tw-hand');
+    await page.fill('.tw-hand', 'Kept words from first pair.');
+
+    // Settle elsewhere (remove conflict copy), then reload -> must NOT be blank, must show kept words with Copy and Save as note
+    fs.unlinkSync(path.join(notesDir, `PairNote.${COPY1}.md`));
+    await page.reload();
+    await page.waitForSelector('.tw-hand');
+    must((await page.inputValue('.tw-hand')) === 'Kept words from first pair.', 'settled-elsewhere reload lost words: ' + await page.inputValue('.tw-hand'));
+    must((await page.getByRole('button', { name: 'Keep this', exact: true }).count()) === 0, 'Keep this must not show when settled elsewhere');
+    const copyBtn = page.getByRole('button', { name: 'Copy', exact: true });
+    await copyBtn.waitFor({ state: 'visible' });
+    await copyBtn.click();
+    await page.locator('#toast', { hasText: 'Copied.' }).waitFor({ state: 'visible' });
+
+    // A later conflict on the same file with the same id (both versions changed): old words are offered, never put in automatically
+    putNote('PairNote.md', '# Pair\n\nCommon.\n\nSecond mine.\n');
+    putNote(`PairNote.${COPY1}.md`, '# Pair\n\nCommon.\n\nSecond theirs.\n');
+    await page.reload();
+    await page.waitForSelector('.tw-go');
+    await page.getByRole('button', { name: 'Put together', exact: true }).click();
+    await page.waitForSelector('.tw-hand');
+    const box2 = await page.inputValue('.tw-hand');
+    must(box2.includes('Second mine.') && box2.includes('Second theirs.'), 'later conflict put old words in: ' + box2);
+    must(!box2.includes('Kept words from first pair.'), 'later conflict must never auto-fill old pair words');
+    must((await page.getByRole('button', { name: 'Start over', exact: true }).count()) === 0, 'Start over must not appear on untouched later conflict');
+    const offerBtn = page.getByRole('button', { name: 'Use earlier words', exact: true });
+    await offerBtn.waitFor({ state: 'visible' });
+
+    // Remove the second conflict copy and reload to test "Save as note" on the settled-elsewhere screen
+    fs.unlinkSync(path.join(notesDir, `PairNote.${COPY1}.md`));
+    await page.reload();
+    await page.waitForSelector('.tw-hand');
+    await page.getByRole('button', { name: 'Save as note', exact: true }).click();
+    await page.waitForFunction(() => location.hash.startsWith('#human-memory/n/') && location.hash.includes('kept'));
+    const keptFile = fs.readdirSync(notesDir).find(f => /PairNote.*kept.*\.md$/i.test(f));
+    must(keptFile, 'Save as note did not create a kept note file: ' + JSON.stringify(fs.readdirSync(notesDir)));
+    must(fs.readFileSync(path.join(notesDir, keptFile), 'utf8').includes('Kept words from first pair.'), 'kept note missing words');
   });
 
   await runner.check('Forget these days is offered on Studio chapters with automatic versions, forgets only days, and leaves versions and words untouched', async () => {
