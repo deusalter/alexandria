@@ -195,9 +195,9 @@ function scheduleBatch(delay, isPlace = false) {
   const now = Date.now();
   if (!batchTimer) {
     batchSince = now;
-    batchDeadline = now + (isPlace ? 280 : 650);
+    batchDeadline = now + (isPlace ? 300 : 650);
   } else if (isPlace) {
-    batchDeadline = Math.min(batchDeadline, now + 280);
+    batchDeadline = Math.min(batchDeadline, now + 300);
   } else {
     batchDeadline = Math.min(batchDeadline, batchSince + 650);
   }
@@ -325,7 +325,7 @@ export const store = {
     }
     const isTurnPlace = IS_TURN_PLACE.test(key);
     const isPlace = isTurnPlace || IS_PLACE.test(key);
-    scheduleBatch(isTurnPlace ? 260 : (isPlace || IS_SLOW.test(key)) ? 300 : 80, isTurnPlace);
+    scheduleBatch(isTurnPlace ? 290 : (isPlace || IS_SLOW.test(key)) ? 300 : 80, isTurnPlace);
   },
   /** Changes a list that another window may have changed too: change(old) gives the list with your own change. The
       archive is told only what you put in and took out, and when. Resolves when it has been told. */
