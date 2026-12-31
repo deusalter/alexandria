@@ -209,12 +209,15 @@ try {
     ].join('\n') + '\n');
 
     // Save reading place in Beta after the range break (t-rc-2:1) before opening any page cold.
-    await api('PUT', '/api/state', {
-      'last.reader': 't-rc-2',
-      [`last.${rangeId}`]: 't-rc-2',
-      [`place.${rangeId}`]: { textId: 't-rc-2', block: bBeta2, at: 0, book: 0.45 },
-      [`bookmarks.${rangeId}`]: [{ textId: 't-rc-2', block: bBeta2, at: 0, quote: 'The copper lantern hung over Beta', frac: 0.05, date: '2026-05-02' }],
-    });
+    for (const [key, value] of [
+      ['last.reader', 't-rc-2'],
+      [`last.${rangeId}`, 't-rc-2'],
+      [`place.${rangeId}`, { textId: 't-rc-2', block: bBeta2, at: 0, book: 0.45 }],
+      [`bookmarks.${rangeId}`, [{ textId: 't-rc-2', block: bBeta2, at: 0, quote: 'The copper lantern hung over Beta', frac: 0.05, date: '2026-05-02' }]],
+    ]) {
+      const r = await api('PUT', '/api/state', { key, value });
+      must(r.status === 200, `PUT /api/state ${key}: ${r.status}`);
+    }
 
     // 1. Open Days completely cold (new page, Reader never opened for Harbour Reaches).
     const coldPage = await ctx.newPage();
