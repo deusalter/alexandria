@@ -618,7 +618,7 @@ async function begin() {
     if (res.entry.by === 'you') {
       if (res.entry.kind !== 'only') saveUserAtlas();
     } else {
-      window.parent.postMessage({ type: 'graph.undid', entryId: res.entry.id }, location.origin);
+      window.parent.postMessage({ type: 'graph.undid', entryId: res.entry.id, redoAt: res.entry.redoAt }, location.origin);
     }
     return true;
   }
@@ -1168,6 +1168,7 @@ async function begin() {
       sched.wake();
     },
     onLandMoveRestore: posMap => applyLandPositionsToSim(posMap),
+    onHistoryBranch: () => window.parent.postMessage({ type: 'graph.branched' }, location.origin),
   });
   arranged.hydrateUser(rawAtlas);
   dress();
@@ -1662,7 +1663,7 @@ async function begin() {
     const m = ev.data;
     if (ev.source !== window.parent || !m) return;
     if (m.type === 'graph.direct') {
-      const res = await arranged.direct(m.list || [], { entryId: m.entryId, at: m.at, replay: m.replay });
+      const res = await arranged.direct(m.list || [], { entryId: m.entryId, at: m.at, replay: m.replay, undone: Boolean(m.undone), redoAt: m.redoAt });
       window.parent.postMessage({ type: 'graph.directed', ok: res.ok, applied: res.applied, refused: res.refused }, location.origin);
     }
     if (m.type === 'graph.control' && ['legend', 'revert', 'untouched', 'stepBack', 'undo', 'redo', 'late', 'update', 'goLand'].includes(m.op)) {
