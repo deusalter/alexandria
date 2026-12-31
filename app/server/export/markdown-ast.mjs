@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { safeResolve, readJsonIfExists, slugify, todayIso } from '../fs-atomic.mjs';
 import { finishRenames } from '../manuscripts/draft.mjs';
-import { discoverUnlistedChapters, findChapterFileOnDisk } from '../manuscripts/paths.mjs';
+import { discoverUnlistedChapters, findChapterFileOnDisk, formatChapterId } from '../manuscripts/paths.mjs';
 import { peopleOf } from '../scholar/util.mjs';
 import { picturesOf } from '../manuscripts/pictures.mjs';
 import { pictureIn } from '../../ui/studio/picture.js';
@@ -1431,7 +1431,7 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
     const chTitle = typeof ch.title === 'string' ? ch.title : `Chapter ${i + 1}`;
 
     chapters.push({
-      id: ch.id || `${msId}/${String(n).padStart(2, '0')}`,
+      id: ch.id || formatChapterId(msId, n),
       n,
       order: i + 1,
       title: chTitle,
