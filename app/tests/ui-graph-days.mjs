@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
+import { startRealServer, launchBrowser, authenticateContext, createRunner, lettersApart } from './ui-harness.mjs';
 
 const PATIENCE = process.env.CI ? 60000 : 20000; // a machine without a graphics card draws slowly
 const runner = createRunner(),
@@ -38,8 +38,7 @@ const DAYS = ['2025-03-04', '2025-04-02', '2025-05-01'];
 let srv = null,
   browser = null;
 try {
-  srv = await startRealServer({ archiveDir: dir });
-  browser = await launchBrowser();
+  [srv, browser] = await Promise.all([startRealServer({ archiveDir: dir }), launchBrowser()]);
   const open = async (hash, motion = 'reduce') => {
     const ctx = await browser.newContext({ viewport: { width: 1000, height: 640 }, reducedMotion: motion });
     await authenticateContext(ctx, srv);
@@ -71,7 +70,7 @@ try {
   const moments = page => page.evaluate(() => document.querySelector('#graph-host iframe').contentWindow.moments);
   // Letters pressed soon after another are taken for typing by the app: a person's next key comes later.
   const key = async (page, k) => {
-    await page.waitForTimeout(760);
+    await lettersApart(page);
     await page.keyboard.press(k);
   };
 
@@ -92,14 +91,14 @@ try {
     await page.waitForFunction(() => document.querySelector('.gd-play')?.textContent === 'Stop');
     must((await page.evaluate(() => location.hash)) === '#graph/days', 'the address keeps a day that is not there');
     let was = 0;
-    for (const end = Date.now() + PATIENCE; was < 1 && Date.now() < end; await page.waitForTimeout(50)) was = (await now()).at(-1) || 0;
+    for (const end = Date.now() + PATIENCE; was < 1 && Date.now() < end; await page.waitForTimeout(25)) was = (await now()).at(-1) || 0;
     must(was >= 1 && was < 3, `it does not play: ${was}`);
     await page.evaluate(() => (window.first = document.querySelector('.gdays')));
     const seen = (await now()).length;
     await key(page, 't');
     await page.waitForFunction(() => document.querySelector('.gdays') && document.querySelector('.gdays') !== window.first && document.querySelector('.gd-date').textContent);
     let next = null;
-    for (const end = Date.now() + PATIENCE; next === null && Date.now() < end; await page.waitForTimeout(50)) {
+    for (const end = Date.now() + PATIENCE; next === null && Date.now() < end; await page.waitForTimeout(25)) {
       const list = await now();
       const fresh = list.length >= seen ? list.slice(seen) : list;
       next = fresh.find(at => at !== 0) ?? null;
