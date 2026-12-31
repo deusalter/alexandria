@@ -1167,7 +1167,7 @@ try {
         await reconcileSyncArchive(sharedUnw, { autoMerge: false, force: true });
         assert.equal(await isFolderAllowedForAgents(sharedUnw, 'Open/ArrivedWhileClosed'), false, 'arrived while closed stays held with unwritable app data');
         assert.equal(await isNoteAllowedForAgents(sharedUnw, 'Open/ArrivedWhileClosed/n.md'), false);
-        assert.equal(await isNoteAllowedForAgents(sharedUnw, 'Open/o.md'), true, 'previously known open note stays open');
+        assert.equal(await isNoteAllowedForAgents(sharedUnw, 'Shut/a.md'), false, 'closed note stays closed');
       } finally {
         await srvSU.close();
         closeNoteIndex(sharedUnw);
@@ -1252,47 +1252,95 @@ try {
         await srv4.close();
         closeNoteIndex(upThenRe);
       }
+    } finally {
+      process.env.ALEXANDRIA_APP_DATA = savedAppData;
+    }
+  });
 
-      // Step 4: Verify an item settled by a strictly newer list leaves the union on a subsequent new install
-      const curDoc = await readPrivacyDoc(upThenRe);
-      await atomicWriteJson(path.join(upThenRe, 'privacy', 'exclusions.json'), {
-        ...curDoc,
-        updated: new Date(Date.now() + 2000).toISOString(),
-      });
-      // Put a stale entry into the old legacy file with an old mtime, then settle in the current install
-      await atomicWriteJson(legFolders, {
+  await check('another installation knowing a path does not release a waiting item when this installation starts anew', async () => {
+    const savedAppData = process.env.ALEXANDRIA_APP_DATA;
+    const appDataA = path.join(root, 'fourth-install-A');
+    const appDataB = path.join(root, 'fourth-install-B');
+    const libA = path.join(root, 'FourthLibA');
+    const libB = path.join(root, 'FourthLibB');
+    try {
+      // 1. Library A with Shut/ closed and Open/o.md, with another computer's mark; start, copy to B.
+      process.env.ALEXANDRIA_APP_DATA = appDataA;
+      await ensureArchiveLayout(libA);
+      await atomicWriteFile(path.join(libA, 'memory', 'notes', 'Shut', 'a.md'), '# A\n\nClosed.\n', 'utf8');
+      await atomicWriteFile(path.join(libA, 'memory', 'notes', 'Open', 'o.md'), '# O\n\nOpen.\n', 'utf8');
+      await setFolderAgentAccess(libA, 'Shut', false);
+      await atomicWriteJson(path.join(libA, '.alexandria', 'settings-state-bbbbbbbbbbbbbbbb.json'), {
         version: 1,
-        sharedSeen: true,
-        known: ['Open', 'Shut'],
-        arrived: {
-          'Open/arrive': {
-            firstSeenAt: oldTime.getTime(),
-            lastChangedAt: oldTime.getTime(),
-            rulesSig: 'stale',
-            snapshot: 'stale',
-          },
-        },
-        knownFiles: ['Open/o.md', 'Shut/a.md'],
-        arrivedFiles: {},
+        settled: true,
+        at: new Date().toISOString(),
       });
-      await fs.utimes(legFolders, oldTime, oldTime);
-
-      const srv5 = await startServer({ archiveDir: upThenRe, port: 0 });
+      const srvA0 = await startServer({ archiveDir: libA, port: 0 });
       try {
-        assert.equal(await isNoteAllowedForAgents(upThenRe, 'Open/arrive/n.md'), true, 'settled once rules updated');
+        await reconcileSyncArchive(libA, { autoMerge: false, force: true });
       } finally {
-        await srv5.close();
-        closeNoteIndex(upThenRe);
+        await srvA0.close();
+        closeNoteIndex(libA);
       }
 
-      await fs.rm(appDataUp, { recursive: true, force: true });
-      const srv6 = await startServer({ archiveDir: upThenRe, port: 0 });
+      await fs.cp(libA, libB, { recursive: true });
+
+      // 2. On B, create Open/arrive/n.md and Open/new.md through the app, and close both on B.
+      process.env.ALEXANDRIA_APP_DATA = appDataB;
+      const srvB = await startServer({ archiveDir: libB, port: 0 });
+      let bKey = '';
       try {
-        await reconcileSyncArchive(upThenRe, { autoMerge: false, force: true });
-        assert.equal(await isNoteAllowedForAgents(upThenRe, 'Open/arrive/n.md'), true, 'settled item does not return to held from older legacy file');
+        const apiB = makeClient(srvB);
+        bKey = localComputerKey();
+        const mkSub = await apiB('POST', '/api/notes/file', { path: 'Open/arrive/n.md', content: '# N\n\nCreated on B.\n' });
+        assert.equal(mkSub.status, 201);
+        const mkFile = await apiB('POST', '/api/notes/file', { path: 'Open/new.md', content: '# New\n\nCreated on B.\n' });
+        assert.equal(mkFile.status, 201);
+        await setFolderAgentAccess(libB, 'Open/arrive', false);
+        await setEntityAgentAccess(libB, [{ ref: 'note:Open/new.md', kind: 'linked-note', label: 'Open/new.md', allowAgents: false }]);
       } finally {
-        await srv6.close();
-        closeNoteIndex(upThenRe);
+        await srvB.close();
+        closeNoteIndex(libB);
+      }
+
+      // 3. Sync only the two notes (not privacy/) from B to A. Start A: both held.
+      process.env.ALEXANDRIA_APP_DATA = appDataA;
+      await fs.mkdir(path.join(libA, 'memory', 'notes', 'Open', 'arrive'), { recursive: true });
+      await fs.copyFile(path.join(libB, 'memory', 'notes', 'Open', 'arrive', 'n.md'), path.join(libA, 'memory', 'notes', 'Open', 'arrive', 'n.md'));
+      await fs.copyFile(path.join(libB, 'memory', 'notes', 'Open', 'new.md'), path.join(libA, 'memory', 'notes', 'Open', 'new.md'));
+      const srvA1 = await startServer({ archiveDir: libA, port: 0 });
+      try {
+        await reconcileSyncArchive(libA, { autoMerge: false, force: true });
+        assert.equal(await isNoteAllowedForAgents(libA, 'Open/arrive/n.md'), false, 'arrived subfolder held on A');
+        assert.equal(await isNoteAllowedForAgents(libA, 'Open/new.md'), false, 'arrived file held on A');
+      } finally {
+        await srvA1.close();
+        closeNoteIndex(libA);
+      }
+
+      // 4. Copy B's known-folders-<B>.json (which lists both as known) into A.
+      const bKnownFile = `known-folders-${bKey}.json`;
+      await fs.copyFile(path.join(libB, '.alexandria', bKnownFile), path.join(libA, '.alexandria', bKnownFile));
+      const srvA2 = await startServer({ archiveDir: libA, port: 0 });
+      try {
+        assert.equal(await isNoteAllowedForAgents(libA, 'Open/arrive/n.md'), false, 'still held on A with B list present');
+        assert.equal(await isNoteAllowedForAgents(libA, 'Open/new.md'), false, 'still held on A with B list present');
+      } finally {
+        await srvA2.close();
+        closeNoteIndex(libA);
+      }
+
+      // 5. Delete A's app data folder and start anew: both must stay held!
+      await fs.rm(appDataA, { recursive: true, force: true });
+      const srvA3 = await startServer({ archiveDir: libA, port: 0 });
+      try {
+        await reconcileSyncArchive(libA, { autoMerge: false, force: true });
+        assert.equal(await isNoteAllowedForAgents(libA, 'Open/arrive/n.md'), false, 'arrived subfolder stays held after A starts anew');
+        assert.equal(await isNoteAllowedForAgents(libA, 'Open/new.md'), false, 'arrived file stays held after A starts anew');
+        assert.equal(await isNoteAllowedForAgents(libA, 'Open/o.md'), true, 'existing open note stays open');
+      } finally {
+        await srvA3.close();
+        closeNoteIndex(libA);
       }
     } finally {
       process.env.ALEXANDRIA_APP_DATA = savedAppData;
