@@ -318,7 +318,7 @@ async function notes(words, signal, offset = 0, files = false) {
   const all = some.map(n => {
     const how = n.match && (n.match.how ?? saysIt([foldAll(n.match.text)], terms).how), title = foldAll(n.title || stem(n.path));
     const name = n.title || stem(n.path), mine = isNote(n.path), page = mine || /\.(?:canvas|base)$/i.test(n.path), called = !n.match || (!n.near && holds(title, loose)), said = asRead(n.match ? n.match.text : n.opening || '');
-    return { group: 'notes', offset, name, under: n.folder, hash: toNote(n.path), note: mine ? n.path : null, you: true, text: mine ? paras(said) : [], line: called || !mine ? '' : said, near: n.near, less: n.near, rank: !page ? 3 : n.near ? 4 : called ? (holds(title, loose) ? nameRank(title, loose) : 1.9) : 2 + how / 8, longer: !called && !!n.match.longer }; // as your days are ranked beside them
+    return { group: 'notes', offset, name, under: n.folder, hash: toNote(n.path), note: mine ? n.path : null, besidePath: page ? n.path : null, you: true, text: mine ? paras(said) : [], line: called || !mine ? '' : said, near: n.near, less: n.near, rank: !page ? 3 : n.near ? 4 : called ? (holds(title, loose) ? nameRank(title, loose) : 1.9) : 2 + how / 8, longer: !called && !!n.match.longer }; // as your days are ranked beside them
   });
   all.folders = folders.map(folderRow);
   all.fileCount = fileCount;
@@ -627,15 +627,16 @@ function toNamed() {
   const note = called();
   if (!note && (reading || (/["“”]/.test(typed) && rows[0]?.group !== 'New note'))) return false;
   const name = newName();
-  if (name) open(note || { run: () => makeNote(name) });
+  if (name) open(note || { makeNew: name });
   return !!name;
 }
 /** A note of the name you typed, made and opened. One that is there already is opened. */
-async function makeNote(name) {
+async function makeNote(name, showBeside = null, project = null) {
   let path = name + '.md';
-  try { path = (await api('POST', '/api/notes/file', { title: name, content: '' })).note.path; nowMade(path); }
+  try { path = (await api('POST', '/api/notes/file', { title: name, content: '', ...(project && { project }) })).note.path; nowMade(path); }
   catch (e) { if (e.status !== 409) return toast('The note was not made. ' + e.message); }
-  forget(); emit('notes:changed'); go(toNote(path));
+  forget(); emit('notes:changed');
+  if (showBeside) showBeside(path); else go(toNote(path));
 }
 /** Before anything is typed: where you have been, what you were in, and what you can do. */
 let recent = []; // your notes among it, as they were last asked for
@@ -1012,7 +1013,7 @@ function look(afresh = true) {
   const none = terms.length && !rows.length && asked.get(typed) !== null && (!reading || found.why);
   // A name a file can have: no second .md, and no longer than a disk allows in any script.
   const name = none && terms.length && !found.why ? newName() : '';
-  if (name) rows = [{ group: 'New note', name, under: '', run: () => makeNote(name) }]; // Enter makes it
+  if (name) rows = [{ group: 'New note', name, under: '', makeNew: name }]; // Enter makes it
   host.classList.toggle('fi-start', !terms.length && !directory);
   list.parentNode.classList.toggle('alone', !!directory);
   list.classList.toggle('fi-short', !!terms.length && only === 'all' && !none);
@@ -1370,11 +1371,15 @@ function toWords(x) {
 function open(x) {
   if (!x) return;
   if (x.expand) return x.expand();
-  const inStudioBeside = notesFirst && x.note && state.route?.surface === 'studio' && state.place?.desk?.showNote;
+  const inStudioBeside = notesFirst && state.route?.surface === 'studio' && state.place?.desk?.showNote;
+  const besidePath = x.note || x.besidePath;
+  const projectId = inStudioBeside ? state.route?.arg?.split('/')[0] || null : null;
   const was = from, at = location.hash;
   const lost = () => { const a = document.activeElement; return !a || a === document.body || a.id === 'main'; };
   searchFor(false, true);
-  if (inStudioBeside) { inStudioBeside(x.note); return; }
+  if (inStudioBeside && x.makeNew) { makeNote(x.makeNew, inStudioBeside, projectId); return; }
+  if (inStudioBeside && besidePath) { inStudioBeside(besidePath); return; }
+  if (x.makeNew) { makeNote(x.makeNew); return; }
   if (x.run && (!x.hash || x.group === 'agents')) { x.run(); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); } // done where you are, or jumps to an agent answer and opens it
   else if (typeof x.trailIndex === 'number') goToTrail(x.trailIndex);
   else if (x.back) history.go(-x.back);

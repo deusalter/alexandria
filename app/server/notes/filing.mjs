@@ -56,7 +56,20 @@ export async function evaluate(dir, project, input) {
 export async function destination(dir, body) {
   const { title = '', folder = '', content = '', project, template, cast } = body;
   const p = await projectAt(dir, folder, project);
-  if (!p || (folder && folder !== p.root)) return folder;
+  if (!p) {
+    if (!folder && isManuscriptId(project)) {
+      const said = await readJsonIfExists(binding(dir, project)).catch(() => null);
+      if (!said || !Array.isArray(said.folders)) {
+        const msTitle = (await readJsonIfExists(manuscriptMetaPath(dir, project)).catch(() => null))?.title;
+        const safe = typeof msTitle === 'string'
+          ? msTitle.replace(/[<>:"/\\|?*#^\[\]\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim()
+          : '';
+        if (safe && safe !== '.' && safe !== '..') return safe;
+      }
+    }
+    return folder;
+  }
+  if (folder && folder !== p.root) return folder;
   if (!content && !template && !cast) return p.root;
   const source = p.root + '/' + (title || 'Untitled').replace(/[<>:"/\\|?*#^\[\]\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim() + '.md';
   const result = await evaluate(dir, p, { source, note: { title, content: content.slice(0, 32768), template, cast } }).catch(() => null);

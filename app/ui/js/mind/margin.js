@@ -473,7 +473,7 @@ export function margin(P, n, scroll, body, written = () => null) {
   };
 }
 /** Renders inline backlinks for narrow viewports and Studio Beside. */
-export function backlinkList(backlinks = [], days = [], onOpenNote = null) {
+export function backlinkList(backlinks = [], days = [], onOpenNote = null, onOpenDay = null) {
   const rows = [];
   const ordered = distinctFirst(backlinks);
   if (ordered.length) {
@@ -505,7 +505,17 @@ export function backlinkList(backlinks = [], days = [], onOpenNote = null) {
       rows.push(
         h(
           'a',
-          { class: 'ns-bl', href: `${HOME}/${d.id}` },
+          {
+            class: 'ns-bl',
+            href: `${HOME}/${d.id}`,
+            onclick: onOpenDay
+              ? e => {
+                  if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+                  e.preventDefault();
+                  onOpenDay(d);
+                }
+              : null,
+          },
           h('span', { class: 'mg-by' }, longDate(d.date)),
           h('span', { class: 'mg-say' }, quoted(d.text, d.start, d.end)),
         ),
