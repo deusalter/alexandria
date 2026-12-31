@@ -9,7 +9,7 @@ import { h } from '../dom.js';
 import { putAway } from '../formula.js';
 import { hand } from '../hand.js';
 import { inSight as sightOf, putBack as toSight, recall } from '../in-sight.js';
-import { go, hrefFor, redraw, replace } from '../router.js';
+import { go, hrefFor, isAutoPicked, redraw, replace } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { fold, holds, sameName, termsOf } from '../match.js';
@@ -1288,7 +1288,18 @@ export function column(P) {
     if (!P.page.isConnected) return;
     list.scrollTop = 0;
     updateWindows({ force: true });
-    if (focusFirst) {
+    if (moving && !movingFocusDest) {
+      const firstFolder = flatIndex.find(x => x.isDir);
+      if (firstFolder) {
+        if (focusFirst) focusLogical(firstFolder);
+        else if (P.col.contains(document.activeElement) || document.activeElement === document.body) {
+          way.querySelector('.nc-here')?.focus({ preventScroll: true });
+        }
+        announce(`Move ${moveLabel()} to ${stem(viewFolder)}, Put it here`);
+      } else {
+        top.querySelector('.nc-top-move button')?.focus({ preventScroll: true });
+      }
+    } else if (focusFirst) {
       if (flatIndex.length) focusLogical(flatIndex[0]);
       else way.querySelector('.nc-here')?.focus({ preventScroll: true });
     } else if (P.col.contains(document.activeElement) || document.activeElement === document.body) {
@@ -1449,6 +1460,25 @@ export function column(P) {
     );
   }
 
+  const rootNav = day => [
+    keyedEl(
+      'day:home',
+      h('a', {
+        class: 'nc-day' + (day === 'daybook' || (P.days && !/^(notes|marks)/.test(day)) ? ' on' : ''),
+        href: HOME + '/daybook',
+        'aria-current': day === 'daybook' || (P.days && !/^(notes|marks)/.test(day)) ? 'page' : null,
+        onclick: () => { browsingInBar = false; if (hand.layout.lists['human-memory']) hand.userSuperseded('list.arrange', 'human-memory'); },
+      }, 'Daybook'),
+    ),
+    A.annotations.some(a => a.date && (a.quote || a.note))
+      ? keyedEl('day:marks', h('a', { class: 'nc-day' + (day === 'marks' ? ' on' : ''), href: HOME + '/marks', 'aria-current': day === 'marks' ? 'page' : null, onclick: () => { browsingInBar = false; } }, 'Marks'))
+      : null,
+    ...(inMarks() ? booksOf(allMarks()).map(bookRow) : []),
+    A.meta.words
+      ? keyedEl('day:words', h('a', { class: 'nc-day' + (day === 'words' ? ' on' : ''), href: HOME + '/words', 'aria-current': day === 'words' ? 'page' : null, onclick: () => { browsingInBar = false; } }, 'Words'))
+      : null,
+  ].filter(Boolean);
+
   async function draw() {
     const mine = ++turn;
     P.narrow?.(moving ? '' : P.find.value.trim());
@@ -1460,6 +1490,10 @@ export function column(P) {
     clearTimeout(telling);
     told = shownFor = '';
     const cur = normFolder(viewFolder);
+    if (!cur && !moving && !levels.has('') && !list.querySelector('.nc-pane')) {
+      paintWay('');
+      settle(list, [keyedEl('pane:', h('div', { class: 'nc-pane', 'data-folder': '' }, ...rootNav(state.route.arg || '')))]);
+    }
     let data;
     // The first time, a large folder of notes takes some seconds to read.
     const slow = setTimeout(
@@ -1605,24 +1639,7 @@ export function column(P) {
       : null;
     const tree = keyedEl('tree:' + cur, h('div', { class: 'nc-tree', role: 'tree', 'aria-label': cur ? stem(cur) : 'Folders and notes', 'data-count': String(dirs.length + combinedLeaves.length) }, ...treeChildren));
     const paneChildren = [
-      isRoot && !moving
-        ? keyedEl(
-            'day:home',
-            h('a', {
-              class: 'nc-day' + (day === 'daybook' || (P.days && !/^(notes|marks)/.test(day)) ? ' on' : ''),
-              href: HOME + '/daybook',
-              'aria-current': day === 'daybook' || (P.days && !/^(notes|marks)/.test(day)) ? 'page' : null,
-              onclick: () => { browsingInBar = false; if (hand.layout.lists['human-memory']) hand.userSuperseded('list.arrange', 'human-memory'); },
-            }, 'Daybook'),
-          )
-        : null,
-      isRoot && !moving && A.annotations.some(a => a.date && (a.quote || a.note))
-        ? keyedEl('day:marks', h('a', { class: 'nc-day' + (day === 'marks' ? ' on' : ''), href: HOME + '/marks', 'aria-current': day === 'marks' ? 'page' : null, onclick: () => { browsingInBar = false; } }, 'Marks'))
-        : null,
-      ...(isRoot && !moving && inMarks() ? booksOf(allMarks()).map(bookRow) : []),
-      isRoot && !moving && A.meta.words
-        ? keyedEl('day:words', h('a', { class: 'nc-day' + (day === 'words' ? ' on' : ''), href: HOME + '/words', 'aria-current': day === 'words' ? 'page' : null, onclick: () => { browsingInBar = false; } }, 'Words'))
-        : null,
+      ...(isRoot && !moving ? rootNav(day) : []),
       isRoot && !moving ? keyedEl('hr:root', h('hr')) : null,
       isRoot && !moving && !P.newest ? keyedEl('recent', h('div', { class: 'nc-recent' })) : null,
       orderBar,
@@ -2906,7 +2923,7 @@ export async function openDefault(P, fallbackDaybook, { front = false } = {}) {
       transientError = true;
     } else if (res.status === 'exists' && !P.col.contains(document.activeElement)) {
       hasAnyNotes = true;
-      go(toNote(res.path), { replace: true });
+      go(toNote(res.path), { replace: true, picked: isAutoPicked() });
       return;
     }
   }
@@ -2915,7 +2932,7 @@ export async function openDefault(P, fallbackDaybook, { front = false } = {}) {
   const any = (got?.notes || []).some(n => isNote(n.path));
   hasAnyNotes = any;
   if (!any && !moving && hasDaybookEntries()) return fallbackDaybook();
-  if (!transientError && !state.route?.arg && !state.route?.state?.front) replace(HOME, { state: { front: true } });
+  if (!transientError && !state.route?.arg && !state.route?.state?.front) replace(HOME, { state: { front: true }, picked: false });
   return newestNotes(P, got);
 }
 

@@ -18,6 +18,7 @@ import {
 } from '../fs-atomic.mjs';
 import { parseConflictFilename } from '../sync/names.mjs';
 import { openingOf } from './opening.mjs';
+import { isNoteAllowedForAgents } from './privacy.mjs';
 import { cannotBeHere } from './same-name.mjs';
 
 export const TEMPLATE_KINDS = Object.freeze(['note', 'day', 'book', 'chapter']);
@@ -31,11 +32,13 @@ const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'S
 const DAYS_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const DAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-// The two front-matter lines that belong to a template rather than to the page: `for: <kind>`
-// (only for flat files directly in `templates/`) and `default: true` (or hand-written `yes`/`1`).
+// The front-matter lines that belong to a template rather than to the page: `for: <kind>`
+// (only for flat files directly in `templates/`), `default: true` (or hand-written `yes`/`1`),
+// and `agents: off` (a template made from a private note so notes started from it begin closed).
 // A page's own `default: false`/`no`/`0` or `for: <kind>` inside a kind folder is left untouched.
 const FOR_LINE_RE = /^for[ \t]*:[ \t]*["']?(?:note|day|book|chapter)["']?[ \t]*$/i;
 const DEFAULT_TRUE_RE = /^default[ \t]*:[ \t]*["']?(?:true|yes|1)["']?[ \t]*$/i;
+const CLOSED_TRUE_RE = /^agents[ \t]*:[ \t]*["']?(?:off|closed|false|no|0)["']?[ \t]*$/i;
 
 /**
  * The front matter a text opens with, or null. A page may open with a rule and have another further
@@ -56,12 +59,12 @@ const OF_ONE_PAGE = new Set([
 ]);
 const eolOf = text => (text.includes('\r\n') && !/(^|[^\r])\n/.test(text) ? '\r\n' : '\n');
 
-/** A template as the page a person writes: without its own control lines (`for:` on flat files, `default: true`). */
+/** A template as the page a person writes: without its own control lines (`for:` on flat files, `default: true`, `agents: off`). */
 function withoutControlLines(text, { stripFor = true } = {}) {
   const m = frontMatter(text);
   if (!m) return text;
   const lines = m[2].split(/\r?\n/);
-  const kept = lines.filter(l => !(stripFor && FOR_LINE_RE.test(l)) && !DEFAULT_TRUE_RE.test(l));
+  const kept = lines.filter(l => !(stripFor && FOR_LINE_RE.test(l)) && !DEFAULT_TRUE_RE.test(l) && !CLOSED_TRUE_RE.test(l));
   // Nothing of the template's own there: leave the text alone. A page may open with a heading
   // between two rules, which looks like front matter and is not.
   if (kept.length === lines.length) return text;
@@ -190,6 +193,7 @@ function parseTemplateMeta(rawContent, relPath) {
   const fromFolder = folder && KIND_SET.has(folder) ? folder : null;
   let kind = fromFolder || 'note';
   let isDefault = false;
+  let startClosed = false;
 
   const fmMatch = frontMatter(text);
   if (fmMatch) {
@@ -202,11 +206,13 @@ function parseTemplateMeta(rawContent, relPath) {
         kind = val.toLowerCase();
       } else if (key === 'default' && DEFAULT_TRUE_RE.test(line)) {
         isDefault = true;
+      } else if (key === 'agents' && CLOSED_TRUE_RE.test(line)) {
+        startClosed = true;
       }
     }
   }
   const stem = path.posix.basename(relPath).replace(/\.md$/i, '');
-  return { kind, isDefault, name: stem };
+  return { kind, isDefault, startClosed, name: stem };
 }
 
 function pad2(n) {
@@ -373,6 +379,7 @@ function buildTemplateRecord(relPath, content, stat, rev) {
     name: meta.name,
     kind: meta.kind,
     isDefault: meta.isDefault,
+    startClosed: meta.startClosed,
     content,
     page: withoutControlLines(content.replace(/^\uFEFF/, ''), { stripFor: isFlat }),
     mtimeMs: Math.round(stat.mtimeMs),
@@ -480,22 +487,25 @@ function setDefaultFrontMatter(content, isDefault, { flat = false } = {}) {
   return bom + `---${eol}default: true${eol}---${eol}${eol}${text}`;
 }
 
-function applyControlFrontMatter(content, { forKind = null, isDefault = false } = {}) {
-  if (!forKind && !isDefault) return content;
+function applyControlFrontMatter(content, { forKind = null, isDefault = false, startClosed = false } = {}) {
+  if (!forKind && !isDefault && !startClosed) return content;
   const bom = content.startsWith('\uFEFF') ? '\uFEFF' : '';
   const text = content.slice(bom.length);
   const eol = eolOf(text);
   const add = [];
   if (forKind) add.push(`for: ${forKind}`);
   if (isDefault) add.push('default: true');
+  if (startClosed) add.push('agents: off');
   const fmMatch = frontMatter(text);
   if (fmMatch) {
     const lines = fmMatch[2].split(/\r?\n/);
     const clashesFor = Boolean(forKind) && lines.some(l => /^for[ \t]*:/i.test(l));
     const clashesDefault = Boolean(isDefault) && lines.some(l => /^default[ \t]*:/i.test(l));
-    if (!clashesFor && !clashesDefault) {
+    const clashesClosed = Boolean(startClosed) && lines.some(l => /^agents[ \t]*:/i.test(l));
+    if (!clashesFor && !clashesDefault && !clashesClosed) {
       const merged = forKind ? [`for: ${forKind}`, ...lines] : [...lines];
       if (isDefault) merged.push('default: true');
+      if (startClosed) merged.push('agents: off');
       return bom + fmMatch[1] + merged.join(eol) + fmMatch[3] + text.slice(fmMatch[0].length);
     }
   }
@@ -524,7 +534,7 @@ export async function createTemplate(archiveDir, input = {}) {
 
 async function createTemplateUnlocked(
   archiveDir,
-  { name, kind = 'note', content = '', isDefault = false, fromPage = false, replace = false },
+  { name, kind = 'note', content = '', isDefault = false, fromPage = false, replace = false, fromNote = null, startClosed = false },
 ) {
   const normKind = normalizeKind(kind, 'note');
   const cleanName = sanitizeTemplateFileName(name);
@@ -543,11 +553,17 @@ async function createTemplateUnlocked(
   }
   if (old && !replace) throw httpError(409, 'A template with that name already exists.');
 
+  let closedSource = Boolean(startClosed);
+  if (!closedSource && typeof fromNote === 'string' && fromNote.trim()) {
+    closedSource = !(await isNoteAllowedForAgents(archiveDir, fromNote.trim()).catch(() => true));
+  }
+
   // The one it replaces goes to the trash, and hands on "start every … with this".
   const wanted = Boolean(isDefault || old?.isDefault);
   const replaced = old ? (await trashTemplateUnlocked(archiveDir, relPath)).trashedTo : null;
   // A page's own `default: true` must not make its copy the default.
-  const body = setDefaultFrontMatter(fromPage ? asTemplateText(content) : content, wanted);
+  let body = setDefaultFrontMatter(fromPage ? asTemplateText(content) : content, wanted);
+  if (closedSource) body = applyControlFrontMatter(body, { startClosed: true });
   await atomicWriteFile(abs, body, 'utf8');
   if (wanted) await clearOtherDefaults(archiveDir, normKind, relPath);
   return { ...(await getTemplate(archiveDir, relPath)), ...(replaced ? { replaced } : {}) };
@@ -601,7 +617,7 @@ async function saveTemplateUnlocked(
     const meta = parseTemplateMeta(was, relPath);
     const wantDefault = typeof isDefault === 'boolean' ? isDefault : meta.isDefault;
     const forKind = !relPath.includes('/') && meta.kind !== 'note' ? meta.kind : null;
-    next = applyControlFrontMatter(page, { forKind, isDefault: wantDefault });
+    next = applyControlFrontMatter(page, { forKind, isDefault: wantDefault, startClosed: meta.startClosed });
   } else if (typeof isDefault === 'boolean') {
     next = setDefaultFrontMatter(next, isDefault, { flat: !relPath.includes('/') });
   }
@@ -709,5 +725,5 @@ export async function renderSavedTemplate(archiveDir, { id = null, kind = null, 
   }
   if (!tpl) return { template: null, text: '', cursorOffset: null };
   const { text, cursorOffset } = renderTemplateText(tpl.content, vars || {}, { now, stripFor: !tpl.path.includes('/') });
-  return { template: { id: tpl.id, name: tpl.name, kind: tpl.kind, isDefault: tpl.isDefault }, text, cursorOffset };
+  return { template: { id: tpl.id, name: tpl.name, kind: tpl.kind, isDefault: tpl.isDefault, startClosed: tpl.startClosed }, text, cursorOffset };
 }

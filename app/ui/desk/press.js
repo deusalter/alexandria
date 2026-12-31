@@ -60,7 +60,7 @@ export function makePress(o) {
   const under = h('div', { class: 'press-under', hidden: true }, track, h('div', { class: 'press-line' }, h('div', { class: 'press-chapters' }, jump, where), nearer, page));
   const by = h('input', { type: 'text', class: 'press-by', 'aria-label': 'Author', placeholder: 'Your name', value: ms.byline || '', autocomplete: 'off', spellcheck: 'false' });
   const kindOf = (f) => h('button', { type: 'button', role: 'radio', 'data-id': f.id, onclick: () => become(f.id) }, f.name, f.suffix && h('small', null, ' ' + f.suffix)), kinds = h('div', { class: 'press-kinds', role: 'radiogroup', 'aria-label': 'Save as' }, FORMATS.map(kindOf));
-  const asks = h('div', { class: 'press-asks' }), save = h('button', { type: 'button', class: 'primary', onclick: () => keep() }, 'Save'), stop = h('button', { type: 'button', class: 'word', hidden: true, onclick: () => making?.abort() }, 'Stop');
+  const asks = h('div', { class: 'press-asks' }), save = h('button', { type: 'button', class: 'primary', 'aria-label': 'Save', onclick: () => keep() }, 'Save'), stop = h('button', { type: 'button', class: 'word', hidden: true, onclick: () => making?.abort() }, 'Stop');
   const root = h('div', { class: 'page press even' }, h('div', { class: 'press-stage' }, h('div', { class: 'press-view' }, hold, wait), under), h('aside', { class: 'press-side', 'aria-label': 'Export' }, h('h1', null, ms.title), by, kinds, asks, h('div', { class: 'press-do' }, save, stop), say)); o.host.append(root);
 
   // ---- the choices ----
@@ -159,7 +159,20 @@ export function makePress(o) {
   hold.addEventListener('pointerup', (e) => { if (!from) return; const far = from.far; from = null; if (far > 6 || close) return; const r = hold.getBoundingClientRect(); step(e.clientX < r.left + r.width / 2 ? -1 : 1); }); hold.addEventListener('pointercancel', () => { from = null; });
   const pageWheel = makePageWheel({ threshold: 50, cooldown: 220, line: 30, page: 600 });
   hold.addEventListener('wheel', (e) => {
-    if (!stage || e.ctrlKey) return;
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      if (!stage || !e.deltaY) return;
+      if (e.deltaY < 0) {
+        if (!close) {
+          const r = hold.getBoundingClientRect();
+          look(true, e.clientX < r.left + r.width / 2 ? 0 : 1);
+        }
+      } else if (close) {
+        whole();
+      }
+      return;
+    }
+    if (!stage) return;
     e.preventDefault();
     if (close) return pan(e.deltaX, e.deltaY);
     const scale = pageWheel.unit(e, 30, 600);

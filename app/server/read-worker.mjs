@@ -8,6 +8,10 @@ async function answer(request, stopped) {
     await import('./graph-cache.mjs');
     return null;
   }
+  if (request.kind === 'extractTerms') {
+    const graph = await import('./graph-cache.mjs');
+    return graph.extractTermsBatch(request.archiveDir, request.items, request.isLarge, stopped);
+  }
   const graph = request.kind === 'graph' && await import('./graph-cache.mjs');
   const filing = request.kind === 'filing' && await import('./notes/filing-rank.mjs');
   const search = request.kind === 'passages' && await import('./search.mjs');
