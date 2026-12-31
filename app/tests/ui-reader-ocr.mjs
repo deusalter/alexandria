@@ -95,6 +95,7 @@ try {
   srv = await startRealServer();
   const scanImp = await importPdfBuffer(srv.archiveDir, buildScannedImagePdf(4, { title: 'Harbor Ledger Scan', author: 'Clara Vale' }), 'harbor-scan.pdf');
   const frImp = await importPdfBuffer(srv.archiveDir, buildScannedImagePdf(2, { title: 'Cahier de Port', author: 'Henri Morel' }), 'cahier-fr.pdf');
+  const midImp = await importPdfBuffer(srv.archiveDir, buildScannedImagePdf(4, { title: 'Mid Page Scan', author: 'Bram Holt' }), 'mid-page-scan.pdf');
   const textImp = await importPdfBuffer(srv.archiveDir, buildTextPdf(), 'printed-tides.pdf');
 
   // Mark French language on the French scan's meta.json
@@ -363,8 +364,6 @@ try {
   });
 
   await runner.check('Read the text from a later scan page begins on that page and keeps keyboard focus on a working control', async () => {
-    const midImp = await importPdfBuffer(srv.archiveDir, buildScannedImagePdf(4, { title: 'Mid Page Scan', author: 'Bram Holt' }), 'mid-page-scan.pdf');
-    await notifyArchiveChanged(srv.archiveDir, ['books']);
     const wid = midImp.work.id;
     const tid = midImp.work.textIds[0];
     let phase = 'idle';
@@ -401,9 +400,10 @@ try {
     await page.route(`**/api/texts/${tid}`, (r) => r.fulfill({ json: chapterFor() }));
 
     try {
+      await page.goto('about:blank');
       await page.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=mordant&light=day&nohint#reader/${wid}`, { waitUntil: 'load' });
-      await page.waitForSelector('.ocr-foot .ocr-start');
-      await page.waitForSelector('.orig-on:not([disabled])');
+      await page.waitForSelector('.reading-host.scan .ocr-foot .ocr-start');
+      await page.waitForSelector('.reading-host.scan .orig-on:not([disabled])');
       // Turn the scanned PDF viewer to page 3 before activating Read the text by keyboard
       await page.locator('.orig-on').click();
       await page.waitForFunction(() => /2 of 4/.test(document.querySelector('.orig-n')?.textContent || ''));
