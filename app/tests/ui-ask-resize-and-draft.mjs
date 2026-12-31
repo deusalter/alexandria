@@ -486,6 +486,7 @@ try {
       nextReply = { text: 'Now it came.' };
       await page.locator('.dlg .dl-again button').first().click();
       await page.waitForFunction(() => /Now it came/.test(document.querySelector('.dlg')?.innerText || ''));
+      await page.waitForFunction(() => !/Stop/.test(document.querySelector('.dlg .dl-foot')?.innerText || '')); // while it comes, Escape only stops it
       assert.equal(await again.inputValue(), '', 'An answered question must not stay in the field');
       await page.keyboard.press('Escape');
       await page.waitForSelector('.dlg', { state: 'detached' });
