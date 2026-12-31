@@ -5,7 +5,7 @@ import { openQuickAsk } from '../ask.js';
 import { voice } from '../aloud.js';
 import { A, agentName, api, canOpen, defaultText, isChapter, keepChapter, openBook, openChapter } from '../archive.js';
 import { askOnTurn, askOpen, closeAsk, openAsk, openQuestionHere } from '../ask.js';
-import { closeExplain, explainActiveId, explainGloss, explainKey, explainOpen, openExplain } from '../explain.js';
+import { closeExplain, explainActiveId, explainGloss, explainKey, explainOpen, explainPassageSel, openExplain } from '../explain.js';
 import { on } from '../bus.js';
 import { h, lead, looks } from '../dom.js';
 import { takenBeside } from '../errands.js';
@@ -188,6 +188,7 @@ const context = (shell, { trial = false } = {}) => ({
   explain: opts => { closeAsk(); return openExplain(opts); },
   explainOpen,
   explainId: explainActiveId,
+  explainPassageSel,
   explainKey,
   closeExplain,
   selectionActions: (info) => [readerCopyCitationAction({ api, store, A }), evidence.action(info)],
