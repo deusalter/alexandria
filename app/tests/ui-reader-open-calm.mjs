@@ -71,10 +71,12 @@ await check('opening a book coalesces /api/state writes, defers neighbour chapte
   ok(mounted.length >= 2, 'neighbour chapter mounted after idle: ' + JSON.stringify(mounted));
 
   // Reopening the same chapter produces zero redundant no-op PUT /api/state requests when nothing changed.
-  const beforeReopen = reqs.filter((r) => r.method === 'PUT' && r.url === '/api/state').length;
+  await p.evaluate(() => AX.store.settled());
+  await p.waitForTimeout(100);
+  const beforeReopen = reqs.filter((r) => r.method === 'PUT' && r.url === '/api/state' && r.body.includes('last.reader')).length;
   await p.evaluate(() => { AX.store.set('last.reader', AX.store.get('last.reader')); });
-  await p.waitForTimeout(200);
-  const afterNoop = reqs.filter((r) => r.method === 'PUT' && r.url === '/api/state').length;
+  await p.waitForTimeout(350);
+  const afterNoop = reqs.filter((r) => r.method === 'PUT' && r.url === '/api/state' && r.body.includes('last.reader')).length;
   equal(afterNoop, beforeReopen, 'identical store.set value must not fire a redundant PUT /api/state');
 });
 
