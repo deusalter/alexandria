@@ -195,7 +195,10 @@ export async function note(P, at) {
       }),
     base: (text, how) => writtenBase(text, P.path, ctx, how),
     blanks: true,
-    up: () => title.focus(),
+    up: () => {
+      title.focus();
+      title.setSelectionRange(title.value.length, title.value.length);
+    },
     down: () => names.first(),
   };
   /** First non-empty line of the body as a suggested file name while the note has no name of its own. */
@@ -917,9 +920,16 @@ export async function note(P, at) {
   }
   title.addEventListener('input', () => { keepaliveSent = null; fit(); nameIn(); });
   title.addEventListener('keydown', e => {
-    if (e.key === 'Enter' || (e.key === 'ArrowDown' && title.selectionStart === title.value.length)) {
+    const atBottom = title.selectionStart === title.selectionEnd && (
+      title.selectionStart === title.value.length ||
+      (!title.value.includes('\n') && title.clientHeight <= (parseFloat(getComputedStyle(title).lineHeight) || 24) * 1.6)
+    );
+    if (e.key === 'Enter') {
       e.preventDefault();
       body.start();
+    } else if (e.key === 'ArrowDown' && atBottom) {
+      e.preventDefault();
+      body.start({ props: true });
     } else if (e.key === 'Escape') {
       unnamed();
       title.blur();
