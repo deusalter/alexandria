@@ -505,4 +505,207 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     releaseSave();
     await p.unroute(`**/api/manuscripts/${t.MS}/draft`);
   }),
+  () => check('reordering across one, two or three chapters (up or down, by mouse, keys, Undo or outside) never widens a selection and keeps list focus when started in the list', async () => {
+    const chText = (n) => Array.from({ length: 12 }, (_, i) => `Chapter ${n} paragraph ${i + 1}: distinctive words for chapter ${n} line ${i + 1}.`).join('\n\n');
+    const a = await t.archive({
+      title: 'Six Chapters',
+      parts: [{ n: 1, title: 'Part I' }, { n: 2, title: 'Part II' }, { n: 3, title: 'Part III' }],
+      chapters: [
+        { n: 1, part: 1, title: 'Alpha', text: chText(1) },
+        { n: 2, part: 1, title: 'Beta', text: chText(2) },
+        { n: 3, part: 2, title: 'Gamma', text: chText(3) },
+        { n: 4, part: 2, title: 'Delta', text: chText(4) },
+        { n: 5, part: 3, title: 'Epsilon', text: chText(5) },
+        { n: 6, part: 3, title: 'Zeta', text: chText(6) },
+      ],
+    });
+    const p = await open(a, `/${t.MS}/02`, await t.context({ viewport: { width: 1280, height: 800 } }));
+    await here(p);
+    await p.click('#rail-edge');
+    await p.waitForSelector('#rail-here.is-studio .pp-row.chapter');
+
+    const dragRow = async (fromName, toName, below = false) => {
+      const aBox = await p.locator('#rail-here .pp-row.chapter', { hasText: fromName }).boundingBox();
+      const bBox = await p.locator('#rail-here .pp-row.chapter', { hasText: toName }).boundingBox();
+      ok(aBox && bBox, `rows ${fromName} and ${toName} visible`);
+      await p.mouse.move(aBox.x + 40, aBox.y + aBox.height / 2);
+      await p.mouse.down();
+      await p.mouse.move(bBox.x + 40, below ? bBox.y + bBox.height - 3 : bBox.y + 3, { steps: 8 });
+      await p.mouse.up();
+      await settle(p);
+    };
+    const selectBetween = (fromNeedle, toNeedle) => p.evaluate(([aStr, bStr]) => {
+      const v = AX.state.page.view, doc = v.state.doc.toString();
+      const aPos = doc.indexOf(aStr), bPos = doc.indexOf(bStr) + bStr.length;
+      v.dispatch({ selection: { anchor: aPos, head: bPos }, scrollIntoView: true });
+      v.focus();
+      return v.state.sliceDoc(Math.min(aPos, bPos), Math.max(aPos, bPos));
+    }, [fromNeedle, toNeedle]);
+    const selState = () => p.evaluate(() => {
+      const v = AX.state.page.view, sel = v.state.selection.main;
+      return {
+        empty: sel.empty,
+        text: v.state.sliceDoc(sel.from, sel.to),
+        inEditor: Boolean(document.activeElement?.closest('.cm-content')),
+        inList: Boolean(document.activeElement?.closest('#rail-here .pp-list')),
+      };
+    });
+
+    // 1. One chapter: drag down & up keeps exact selection and returns focus to editor; Ctrl+Z keeps selection
+    const oneSel = await selectBetween('Chapter 2 paragraph 1:', 'distinctive words for chapter 2 line 1.');
+    await dragRow('Gamma', 'Delta', true);
+    let st = await selState();
+    equal([st.empty, st.text, st.inEditor], [false, oneSel, true], 'single-chapter selection kept after dragging another chapter down');
+    await dragRow('Beta', 'Alpha', false);
+    st = await selState();
+    equal([st.empty, st.text, st.inEditor], [false, oneSel, true], 'single-chapter selection kept after dragging its own chapter up');
+    await p.keyboard.press('Control+z');
+    await p.keyboard.press('Control+z');
+    await settle(p);
+    st = await selState();
+    equal([st.empty, st.text], [false, oneSel], 'Ctrl+Z keeps intact single-chapter selection');
+
+    // 2. Two chapters across (Beta -> Gamma): drag Gamma below Delta (down) must collapse to caret; Delete must NOT empty Delta
+    const deltaBefore = a.files()['04'];
+    await selectBetween('Chapter 2 paragraph 1:', 'Chapter 3 paragraph 1:');
+    await dragRow('Gamma', 'Delta', true);
+    st = await selState();
+    equal([st.empty, st.inEditor], [true, true], 'two-chapter drag down collapses broken selection to a caret');
+    await p.keyboard.press('Delete');
+    await settle(p);
+    await p.keyboard.press('Control+s');
+    await settle(p);
+    equal(a.files()['04'], deltaBefore, 'Delta (never selected) stays completely untouched on disk after Delete');
+    await p.keyboard.press('Control+z'); // undo Delete
+    await p.keyboard.press('Control+z'); // undo drag -> caret must NOT resurrect broken multi-chapter selection
+    await settle(p);
+    equal((await selState()).empty, true, 'Ctrl+Z of a collapsed cross-chapter drag stays a caret');
+
+    // 2b. Two chapters across, drag UP (Gamma -> Delta, drag Delta above Beta) collapses to caret
+    await selectBetween('Chapter 3 paragraph 1:', 'Chapter 4 paragraph 1:');
+    await dragRow('Delta', 'Beta', false);
+    equal((await selState()).empty, true, 'two-chapter drag up collapses broken selection to a caret');
+    await p.keyboard.press('Control+z');
+    await settle(p);
+
+    // 2c. Two chapters across, drag unrelated Alpha below Zeta: Beta & Gamma stay adjacent with identical words -> selection kept
+    const twoKept = await selectBetween('Chapter 2 paragraph 1:', 'Chapter 3 paragraph 1:');
+    await dragRow('Alpha', 'Zeta', true);
+    st = await selState();
+    equal([st.empty, st.text], [false, twoKept], 'moving unrelated chapter keeps exact cross-chapter selection');
+    await p.keyboard.press('Control+z');
+    await settle(p);
+
+    // 3. Three chapters across (Beta -> Delta): drag Gamma below Epsilon (down) and Delta above Alpha (up) both collapse to caret
+    await selectBetween('Chapter 2 paragraph 1:', 'Chapter 4 paragraph 1:');
+    await dragRow('Gamma', 'Epsilon', true);
+    equal((await selState()).empty, true, 'three-chapter drag down collapses broken selection to a caret');
+    await p.keyboard.press('Control+z');
+    await settle(p);
+
+    await selectBetween('Chapter 3 paragraph 1:', 'Chapter 5 paragraph 1:');
+    await dragRow('Epsilon', 'Beta', false);
+    equal((await selState()).empty, true, 'three-chapter drag up collapses broken selection to a caret');
+    await p.keyboard.press('Control+z');
+    await settle(p);
+
+    // 4. Drag starting in the chapter list keeps focus in the chapter list
+    await p.locator('#rail-here .pp-list').focus();
+    await dragRow('Beta', 'Gamma', true);
+    st = await selState();
+    equal([st.inList, st.inEditor], [true, false], 'drag begun in chapter list keeps focus in chapter list');
+    await p.keyboard.press('Control+z');
+    await settle(p);
+
+    // 5. Structural reorder invariant in text.js holds for scene, heading, keyboard move, and external replace
+    const invariantOk = await p.evaluate(async () => {
+      const { EditorState } = await import('/ui/vendor/codemirror/state.js');
+      const { history, undo } = await import('/ui/vendor/codemirror/commands.js');
+      const { join, manuscript, move, moveHeading, moveScene, orderOf, replace, section, sections } = await import('/ui/studio/text.js');
+      const order = orderOf({ chapters: [{ n: 1, title: 'One' }, { n: 2, title: 'Two' }, { n: 3, title: 'Three' }] });
+      const texts = {
+        '01': '## First\n\nAlpha line.\n\n## Second\n\nBeta line.\n\n***\n\nScene two text.',
+        '02': 'Middle chapter text.',
+        '03': 'Third chapter text.',
+      };
+      let st = EditorState.create({ doc: join(order, texts), extensions: [manuscript, history()] });
+      // Selection across ch 1 and ch 2, then move ch 2 below ch 3 forcing bogus endpoints -> tidy collapses to caret
+      const aPos = st.doc.toString().indexOf('Alpha line.'), bPos = st.doc.toString().indexOf('Middle chapter') + 6;
+      st = st.update({ selection: { anchor: aPos, head: bPos } }).state;
+      const mv = move(st, 1, 3);
+      const afterMove = st.update({ ...mv, selection: { anchor: aPos, head: st.doc.length - 2 } }).state;
+      if (!afterMove.selection.main.empty) return 'move did not collapse widened selection';
+      // Undo of that move must not resurrect a broken selection
+      let afterUndo = afterMove;
+      undo({ state: afterMove, dispatch(tr) { afterUndo = tr.state; } });
+      if (!afterUndo.selection.main.empty) return 'undo of move resurrected selection';
+      // Scene move and heading move collapse widened selection
+      const s1 = section(st, 0);
+      const scMv = moveScene(st, s1, 0, 1);
+      const afterSc = st.update({ ...scMv, selection: { anchor: s1.body, head: s1.end } }).state;
+      if (!afterSc.selection.main.empty) return 'moveScene did not collapse widened selection';
+      const hdMv = moveHeading(st, s1, 0, 1);
+      const afterHd = st.update({ ...hdMv, selection: { anchor: s1.body, head: s1.body + 30 } }).state;
+      if (!afterHd.selection.main.empty) return 'moveHeading did not collapse widened selection';
+      // External/agent replace reorders chapters -> selection becomes a caret
+      const rep = replace(st, orderOf({ chapters: [{ n: 1, title: 'One' }, { n: 3, title: 'Three' }, { n: 2, title: 'Two' }] }), texts);
+      const afterRep = st.update(rep).state;
+      if (!afterRep.selection.main.empty) return 'replace left non-empty selection';
+      return 'ok';
+    });
+    equal(invariantOk, 'ok', 'text.js order-change selection invariant holds across move, undo, scene, heading, and replace');
+  }),
+  () => check('emptying a whole unseen chapter by Delete or a typed letter names it and is undone by one Ctrl+Z even after reload', async () => {
+    const chText = (n) => Array.from({ length: 14 }, (_, i) => `Chapter ${n} line ${i + 1}: the winter tide rose under the arch.`).join('\n\n');
+    const a = await t.archive({
+      title: 'Guard Novel',
+      chapters: [
+        { n: 1, title: 'Harbour', text: chText(1) },
+        { n: 2, title: 'Sluice', text: chText(2) },
+        { n: 3, title: 'Beacon', text: chText(3) },
+      ],
+    });
+    const p = await open(a, `/${t.MS}/01`, await t.context({ viewport: { width: 1280, height: 800 } }));
+    await here(p);
+    const ch2Original = a.files()['02'];
+
+    // 1. Delete emptying off-screen Chapter 2 ("Sluice") while viewing Chapter 1 -> names "Sluice", saved + reload + one Ctrl+Z brings it back
+    await p.evaluate(() => {
+      const v = AX.state.page.view, doc = v.state.doc.toString();
+      const from = doc.indexOf('Chapter 1 line 1:');
+      const to = doc.indexOf('Chapter 3 line 1:');
+      v.dispatch({ selection: { anchor: from, head: to } });
+      v.focus();
+    });
+    await p.keyboard.press('Delete');
+    await p.waitForFunction(() => document.querySelector('.desk-host .read-status')?.textContent?.includes('Sluice'));
+    await within(() => a.files()['02'].trim() === '', 'emptied chapter 2 saved to disk');
+    await p.waitForTimeout(300);
+
+    // Reload the page and press Ctrl+Z ONCE -> Sluice's words return on page and on disk
+    await p.reload();
+    await here(p);
+    await p.evaluate(() => AX.state.page.view.focus());
+    await p.keyboard.press('Control+z');
+    await within(() => a.files()['02'].trim() === ch2Original.trim(), 'one Ctrl+Z after reload restores emptied chapter 2 from Delete');
+
+    // 2. Typed letter emptying off-screen Chapter 2 ("Sluice") -> names "Sluice", reload + one Ctrl+Z brings it back
+    await p.evaluate(() => {
+      const v = AX.state.page.view, doc = v.state.doc.toString();
+      const from = doc.indexOf('Chapter 1 line 1:');
+      const to = doc.indexOf('Chapter 3 line 1:');
+      v.dispatch({ selection: { anchor: from, head: to } });
+      v.focus();
+    });
+    await p.keyboard.type('x');
+    await p.waitForFunction(() => document.querySelector('.desk-host .read-status')?.textContent?.includes('Sluice'));
+    await within(() => a.files()['02'].trim() === '', 'chapter 2 emptied by typed letter saved to disk');
+    await p.waitForTimeout(300);
+
+    await p.reload();
+    await here(p);
+    await p.evaluate(() => AX.state.page.view.focus());
+    await p.keyboard.press('Control+z');
+    await within(() => a.files()['02'].trim() === ch2Original.trim(), 'one Ctrl+Z after reload restores emptied chapter 2 from typed letter');
+  }),
 ]);

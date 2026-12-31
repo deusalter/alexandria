@@ -337,19 +337,23 @@ export function makeContents(o) {
         if (nextCh) return Math.min(nextCh.end, Math.max(nextCh.pos, nextCh.pos + (pos - ch.pos)));
         return preview.changes.mapPos(pos, 1);
       };
+      const nextAnchor = mapEndpoint(curAnchor), nextHead = mapEndpoint(curHead);
+      const keepRange = curAnchor !== curHead
+        && Math.abs(nextHead - nextAnchor) === Math.abs(curHead - curAnchor)
+        && preview.state.sliceDoc(Math.min(nextAnchor, nextHead), Math.max(nextAnchor, nextHead))
+          === state.sliceDoc(Math.min(curAnchor, curHead), Math.max(curAnchor, curHead));
+      const nextSel = keepRange ? { anchor: nextAnchor, head: nextHead } : { anchor: nextHead };
       if (embedded) {
         const scRect = view.scrollDOM.getBoundingClientRect(), curCoords = view.coordsAtPos(curHead);
         const anchorRel = curCoords && curCoords.top >= scRect.top && curCoords.bottom <= scRect.bottom
           ? Math.max(0, Math.round(curCoords.top - scRect.top))
           : Math.round(scRect.height * 0.42);
-        const nextAnchor = mapEndpoint(curAnchor), nextHead = mapEndpoint(curHead);
-        send({ ...t, selection: { anchor: nextAnchor, head: nextHead }, effects: EditorView.scrollIntoView(nextHead, { y: 'start', yMargin: anchorRel }), scrollIntoView: false }, g.r);
+        send({ ...t, selection: nextSel, effects: EditorView.scrollIntoView(nextHead, { y: 'start', yMargin: anchorRel }), scrollIntoView: false }, g.r);
         draw(g.r.key, true);
         restoreFocus(g);
         return;
       }
-      const nextSel = curAnchor !== curHead ? { selection: { anchor: mapEndpoint(curAnchor), head: mapEndpoint(curHead) } } : null;
-      send(nextSel ? { ...t, ...nextSel } : t, g.r); draw(g.r.key); see(rows[on]);
+      send(keepRange ? { ...t, selection: nextSel } : t, g.r); draw(g.r.key); see(rows[on]);
     } else {
       restoreFocus(g);
     }
