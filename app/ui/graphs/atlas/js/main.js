@@ -206,7 +206,7 @@ async function begin() {
   let hover = -1, hoverLand = -1, chosen = -1, chosenLink = -1, litSet = null, dimNow = 0, dimGoal = 0, drag = null, app = null, arranged = null;
   let shutEasing = false, onlyEasing = false, colourT = 1, growing = false, fading = [];
   let stalePending = Boolean(graphRes?.stale);
-  let staleRetryTimer = 0, staleRetryAttempts = 0, staleFetchInFlight = false, staleHidden = false, staleDisposed = false, staleReaskAfterLive = false;
+  let staleRetryTimer = 0, staleRetryAttempts = 0, staleFetchInFlight = Boolean(graphRes?.stale && preload.freshP), staleHidden = false, staleDisposed = false, staleReaskAfterLive = false;
   let liveGen = 0;
 
   // ---------- the scheduler, the view ----------
@@ -1742,7 +1742,6 @@ async function begin() {
   // in place via applyLiveUpdate so the frame, camera view, active drags, and any user
   // arrangements made while the cached picture stood are preserved without reloading.
   if (stalePending && preload.freshP) {
-    staleFetchInFlight = true;
     const startedGen = liveGen;
     preload.freshP.then(
       freshGraph => {
