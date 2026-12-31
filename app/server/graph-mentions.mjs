@@ -13,7 +13,10 @@ const GENERIC_HEADING_RE = /^(?:chapter|part|section|book|volume|act|scene|lette
 const PURE_ROMAN_RE = /^[ivxlcdm]+$/i;
 const PURE_NUMBER_RE = /^[0-9]+(?:[-/.][0-9]+)*$/;
 const CHAPTER_PREFIX_RE = /^(?:chapter|ch\.?|part|section|book|canto|letter)\s+(?:[0-9]+|[ivxlcdm]+)\s*[:.—–-]\s*/i;
-const WORD_RE = /[A-Za-zÀ-ÖØ-öø-ÿ0-9]+(?:['’-][A-Za-zÀ-ÖØ-öø-ÿ0-9]+)*/g;
+const WORD_RE = /[\p{L}\p{N}\p{M}]+(?:['’-][\p{L}\p{N}\p{M}]+)*/gu;
+const LETTER_RE = /\p{L}/u;
+const LETTERS_RE = /\p{L}/gu;
+const UPPER_RE = /\p{Lu}/u;
 
 function cleanFolder(raw) {
   return typeof raw === 'string'
@@ -33,13 +36,17 @@ function cleanShortBookTitle(title) {
   return s.split(/[;:(]/)[0].replace(/,\s*$/, '').trim();
 }
 
+function normalizeToken(raw) {
+  return raw.normalize('NFC').toLowerCase().replace(/’/g, "'");
+}
+
 function tokenizeLower(str) {
   const words = [];
   const s = String(str || '');
   WORD_RE.lastIndex = 0;
   let m;
   while ((m = WORD_RE.exec(s)) !== null) {
-    words.push(m[0].toLowerCase().replace(/’/g, "'"));
+    words.push(normalizeToken(m[0]));
   }
   return words;
 }
@@ -48,9 +55,9 @@ function isEligibleName(words) {
   if (words.length === 0 || words.length > MAX_PHRASE_WORDS) return false;
   if (words.length === 1) {
     const w = words[0];
-    if (w.length < 3) return false;
+    if ([...w].length < 3) return false;
     if (PURE_NUMBER_RE.test(w) || PURE_ROMAN_RE.test(w)) return false;
-    if (!/[a-zà-öø-ÿ]/i.test(w)) return false;
+    if (!LETTER_RE.test(w)) return false;
     if (COMMON_WORDS.has(w)) return false;
     return true;
   }
@@ -58,10 +65,8 @@ function isEligibleName(words) {
   if (GENERIC_HEADING_RE.test(joined)) return false;
   let letters = 0;
   for (let i = 0; i < words.length; i++) {
-    for (let j = 0; j < words[i].length; j++) {
-      const c = words[i].charCodeAt(j);
-      if ((c >= 97 && c <= 122) || c > 127) letters++;
-    }
+    const found = words[i].match(LETTERS_RE);
+    if (found) letters += found.length;
   }
   return letters >= 4;
 }
@@ -205,8 +210,8 @@ function isUpperFirst(str) {
   const c = str.charCodeAt(0);
   if (c >= 65 && c <= 90) return true;
   if (c <= 127) return false;
-  const ch = str[0];
-  return ch !== ch.toLowerCase() && ch === ch.toUpperCase();
+  const ch = [...str][0] || '';
+  return UPPER_RE.test(ch) || (ch !== ch.toLowerCase() && ch === ch.toUpperCase());
 }
 
 /**
@@ -329,7 +334,7 @@ export function findMentionsInText(srcNote, rawText, index, linkedTargets = null
   let m;
   while ((m = WORD_RE.exec(masked)) !== null) {
     const raw = m[0];
-    tokLower.push(raw.toLowerCase().replace(/’/g, "'"));
+    tokLower.push(normalizeToken(raw));
     tokStart.push(m.index);
     tokEnd.push(m.index + raw.length);
     tokCap.push(isUpperFirst(raw));
