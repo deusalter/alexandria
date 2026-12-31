@@ -66,7 +66,10 @@ export function wordComments(warnings) {
   function xml() {
     const threaded = replies();
     return comments.map(({ id, author, date, text }) => {
-      const paragraphs = text.split('\n').map((line, i, all) => `<w:p${threaded && i === all.length - 1 ? ' w14:paraId="' + paraId(id) + '"' : ''}><w:r><w:t xml:space="preserve">${escapeXml(line)}</w:t></w:r></w:p>`).join('');
+      const paragraphs = text.split('\n\n').map((para, i, all) => {
+        const runsXml = para.split('\n').map((line, j) => (j ? '<w:br/>' : '') + `<w:t xml:space="preserve">${escapeXml(line)}</w:t>`).join('');
+        return `<w:p${threaded && i === all.length - 1 ? ' w14:paraId="' + paraId(id) + '"' : ''}><w:r>${runsXml}</w:r></w:p>`;
+      }).join('');
       return `<w:comment w:id="${id}" w:author="${escapeXml(author)}"${date ? ' w:date="' + date + '"' : ''}>${paragraphs}</w:comment>`;
     }).join('');
   }

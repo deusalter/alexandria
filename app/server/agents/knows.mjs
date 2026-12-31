@@ -1738,10 +1738,268 @@ async function loadStudioRejectedChanges(archiveDir, { msId, chapNum, chapterId,
  * Returns a rich structured context object including `contextItems` (for `previewOutbound` &
  * `recordOutbound`), `knows` (structured receipt with summary, sizes, and items), and `sizes`.
  */
+async function gatherMorningContext(resolvedArchiveDir, rawRefs, { maxTotalChars = KNOWS_MAX_CHARS, cleanMode = 'ask', t0 = performance.now() } = {}) {
+  const refs = [...new Set((Array.isArray(rawRefs) ? rawRefs : []).map((r) => String(r || '').trim()).filter(Boolean))].slice(0, 8);
+  const exclusions = await exclusionsForAgents(resolvedArchiveDir);
+  const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(resolvedArchiveDir) : null;
+  const leftOutCache = new Map();
+  const getLeftOut = async (wid) => {
+    if (!wid) return new Set();
+    if (!leftOutCache.has(wid)) {
+      const doc = await readBookLeftOut(resolvedArchiveDir, wid).catch(() => ({ leftOut: [] }));
+      leftOutCache.set(wid, new Set(doc.leftOut.map((x) => x.ref)));
+    }
+    return leftOutCache.get(wid);
+  };
+  const isExcluded = (ref, meta = {}) => exclusions.items.length > 0 && Boolean(matchExclusion(exclusions, ref, meta, archiveMap));
+
+  const morningItems = [];
+  const allowedRefs = [];
+  const excludedRefs = [];
+  const leftOutRefs = [];
+  let firstLeftOutItem = null;
+  const totalBudget = Math.min(maxTotalChars, 6_000);
+  const perItemCap = Math.max(600, Math.floor(totalBudget / Math.max(1, refs.length)));
+  let usedChars = 0;
+
+  for (const ref of refs) {
+    if (usedChars >= totalBudget) break;
+    const itemCap = Math.min(perItemCap, totalBudget - usedChars);
+
+    if (ref.startsWith('note:')) {
+      const loaded = await readAllowedLinkedNote(resolvedArchiveDir, ref, exclusions, archiveMap).catch(() => ({ note: null, excluded: true }));
+      if (loaded.excluded || !loaded.note) {
+        if (loaded.excluded) excludedRefs.push(ref);
+        continue;
+      }
+      const ownerNovel = await novelOfNote(resolvedArchiveDir, loaded.note.path).then((r) => r?.novel || null).catch(() => null);
+      if (ownerNovel?.id) {
+        const lo = await getLeftOut(ownerNovel.id);
+        if (lo.has(loaded.note.ref) || lo.has('kind:notes')) {
+          leftOutRefs.push(loaded.note.ref);
+          firstLeftOutItem ||= { workId: ownerNovel.id, ref: lo.has(loaded.note.ref) ? loaded.note.ref : 'kind:notes', kind: lo.has(loaded.note.ref) ? 'note' : 'notes', label: lo.has(loaded.note.ref) ? loaded.note.displayTitle : 'Notes' };
+          continue;
+        }
+      }
+      const clean = clipText(given(loaded.note.content || '').trim(), itemCap);
+      if (!clean) continue;
+      morningItems.push({ ref: loaded.note.ref, kind: 'linked-note', title: loaded.note.displayTitle, text: clean });
+      allowedRefs.push(loaded.note.ref);
+      usedChars += clean.length;
+      continue;
+    }
+
+    if (/^ms-[a-z0-9._-]+/i.test(ref)) {
+      const base = ref.split(/[:#]/)[0];
+      const [msId, chapPart] = base.split('/');
+      const chapNum = chapPart && /^\d+$/.test(chapPart) ? Number(chapPart) : null;
+      let chapterId = chapNum != null ? `${msId}/${String(chapNum).padStart(2, '0')}` : null;
+      if (!chapterId) {
+        const asBook = await draftAsBook(resolvedArchiveDir, msId).catch(() => null);
+        chapterId = asBook?.texts?.[0]?.id || null;
+      }
+      if (isExcluded(msId, { manuscriptId: msId, kind: 'manuscript' }) || (chapterId && isExcluded(chapterId, { manuscriptId: msId, kind: 'chapter' }))) {
+        excludedRefs.push(chapterId || msId);
+        continue;
+      }
+      const lo = await getLeftOut(msId);
+      if (lo.has(msId) || (chapterId && lo.has(chapterId))) {
+        const loRef = chapterId && lo.has(chapterId) ? chapterId : msId;
+        leftOutRefs.push(loRef);
+        firstLeftOutItem ||= { workId: msId, ref: loRef, kind: 'chapter', label: loRef };
+        continue;
+      }
+      let remaining = itemCap;
+      let taken = 0;
+      const near = chapterId
+        ? await draftNear(
+            resolvedArchiveDir,
+            { ref: chapterId, quote: '' },
+            (r, meta) => isExcluded(r, meta) || lo.has(r),
+            (p) => {
+              const len = String(p?.whole || '').length;
+              if (taken > 0 && remaining - len < 0) return false;
+              remaining -= len;
+              taken += 1;
+              return true;
+            },
+          ).catch(() => [])
+        : [];
+      const text = clipText(near.map((b) => given(String(b?.whole || '')).trim()).filter(Boolean).join('\n\n'), itemCap);
+      if (!text) continue;
+      const itemRef = chapterId || msId;
+      morningItems.push({ ref: itemRef, workId: msId, manuscriptId: msId, kind: 'chapter', title: near[0]?.title || itemRef, text });
+      allowedRefs.push(itemRef);
+      usedChars += text.length;
+      continue;
+    }
+
+    if (ref.startsWith('a-')) {
+      const ann = await withArchiveIndex(resolvedArchiveDir, async (idx) => {
+        await idx.sync();
+        const row = idx.db?.prepare('SELECT id, work_id, text_id, target, quote, note, data_json FROM annotations WHERE id = ?').get(ref);
+        if (!row) return null;
+        let data = {};
+        try { data = JSON.parse(row.data_json || '{}'); } catch {}
+        const work = row.work_id ? (idx.getWorkById(row.work_id) || null) : null;
+        return {
+          id: row.id,
+          workId: row.work_id || data.workId || null,
+          textId: row.text_id || data.textId || null,
+          target: row.target || data.target || null,
+          quote: row.quote || data.quote || '',
+          note: row.note || data.note || '',
+          workTitle: work ? displayBook(work).title : (row.work_id || 'Book'),
+        };
+      }).catch(() => null);
+      if (!ann) continue;
+      if (
+        isExcluded(ann.id, { workId: ann.workId, textId: ann.textId, kind: 'annotation' }) ||
+        (ann.workId && isExcluded(ann.workId, { workId: ann.workId, kind: 'work' })) ||
+        (ann.textId && isExcluded(ann.textId, { workId: ann.workId, textId: ann.textId, kind: 'text' })) ||
+        (ann.target && isExcluded(ann.target, { workId: ann.workId, textId: ann.textId, kind: 'block' }))
+      ) {
+        excludedRefs.push(ann.id);
+        continue;
+      }
+      const lo = await getLeftOut(ann.workId);
+      if (lo.has(ann.id) || (ann.workId && lo.has(ann.workId)) || (ann.textId && lo.has(ann.textId)) || (ann.target && lo.has(ann.target)) || lo.has('kind:notes')) {
+        leftOutRefs.push(ann.id);
+        firstLeftOutItem ||= { workId: ann.workId, ref: ann.id, kind: 'annotation', label: ann.workTitle };
+        continue;
+      }
+      const noteText = given(ann.note || '').trim();
+      const parts = [ann.quote ? `“${ann.quote.trim()}”` : '', noteText ? `Note: ${noteText}` : ''].filter(Boolean);
+      const text = clipText(parts.join('\n'), itemCap);
+      if (!text) continue;
+      morningItems.push({ ref: ann.id, workId: ann.workId, textId: ann.textId, kind: 'annotation', title: `${ann.workTitle} (marked)`, text });
+      allowedRefs.push(ann.id);
+      usedChars += text.length;
+      continue;
+    }
+
+    if (/^(?:t-|w-)/.test(ref)) {
+      const textId = ref.startsWith('t-') ? ref.split(/[:#]/)[0] : null;
+      const blockRef = ref.includes(':') ? ref : null;
+      const loaded = await withArchiveIndex(resolvedArchiveDir, async (idx) => {
+        await idx.sync();
+        let chap = textId ? (idx.getTextById(textId) || (idx.isColdIndexing() ? await idx.readTextFromDiskAsync(textId) : null)) : null;
+        const wid = chap?.workId || (ref.startsWith('w-') ? ref : null);
+        const work = wid ? (idx.getWorkById(wid) || (idx.isColdIndexing() ? await idx.readWorkFromDiskAsync(wid) : null)) : null;
+        if (!chap && work) {
+          const firstId = work.anchorTexts?.[0] || idx.getWorkTexts(work.id, { includeBlocks: false })?.[0]?.id;
+          if (firstId) chap = idx.getTextById(firstId) || (idx.isColdIndexing() ? await idx.readTextFromDiskAsync(firstId) : null);
+        }
+        return work && chap ? { work, chap } : null;
+      }).catch(() => null);
+      if (!loaded) continue;
+      const { work, chap } = loaded;
+      const wid = work.id;
+      if (
+        isExcluded(wid, { workId: wid, kind: 'work' }) ||
+        isExcluded(chap.id, { workId: wid, textId: chap.id, kind: 'text' }) ||
+        (blockRef && isExcluded(blockRef, { workId: wid, textId: chap.id, kind: 'block' }))
+      ) {
+        excludedRefs.push(blockRef || chap.id);
+        continue;
+      }
+      const lo = await getLeftOut(wid);
+      if (lo.has(wid) || lo.has(chap.id) || (blockRef && lo.has(blockRef))) {
+        const loRef = blockRef && lo.has(blockRef) ? blockRef : (lo.has(chap.id) ? chap.id : wid);
+        leftOutRefs.push(loRef);
+        firstLeftOutItem ||= { workId: wid, ref: loRef, kind: 'chapter', label: displayBook(work).title };
+        continue;
+      }
+      const blocks = Array.isArray(chap.blocks) ? chap.blocks : [];
+      let endIdx = blockRef ? blocks.findIndex((b) => b?.id === blockRef || `${chap.id}:${b?.n}` === blockRef) : Math.min(blocks.length - 1, 1);
+      if (endIdx < 0) endIdx = Math.min(blocks.length - 1, 1);
+      const startIdx = Math.max(0, endIdx - 1);
+      const slice = [];
+      for (let i = startIdx; i <= endIdx; i++) {
+        const b = blocks[i];
+        const bRef = b?.id || `${chap.id}:${b?.n ?? i + 1}`;
+        if (isExcluded(bRef, { workId: wid, textId: chap.id, kind: 'block' }) || lo.has(bRef)) continue;
+        const txt = extractBlockText(b, { withEmphasis: true });
+        if (txt) slice.push(txt);
+      }
+      const text = clipText(slice.join('\n\n'), itemCap);
+      if (!text) continue;
+      const itemRef = blockRef || chap.id;
+      const bookTitle = displayBook(work).title;
+      const chapTitle = displayChapter(chap, work);
+      morningItems.push({ ref: itemRef, workId: wid, textId: chap.id, kind: 'block', title: chapTitle && chapTitle !== bookTitle ? `${bookTitle} · ${chapTitle}` : bookTitle, text });
+      allowedRefs.push(itemRef);
+      usedChars += text.length;
+      continue;
+    }
+
+    if (/^(?:h-|m-)/.test(ref)) {
+      if (isExcluded(ref, { kind: 'memory' })) {
+        excludedRefs.push(ref);
+        continue;
+      }
+      const mem = await withArchiveIndex(resolvedArchiveDir, async (idx) => {
+        await idx.sync();
+        const row = idx.db?.prepare('SELECT id, date, data_json FROM memories WHERE id = ?').get(ref);
+        if (!row) return null;
+        let data = {};
+        try { data = JSON.parse(row.data_json || '{}'); } catch {}
+        const body = Array.isArray(data.text) ? data.text.join('\n\n') : String(data.text || '');
+        return { id: row.id, title: data.title || row.date || row.id, body };
+      }).catch(() => null);
+      if (!mem) continue;
+      const text = clipText(given(mem.body).trim(), itemCap);
+      if (!text) continue;
+      morningItems.push({ ref: mem.id, kind: 'memory', title: mem.title, text });
+      allowedRefs.push(mem.id);
+      usedChars += text.length;
+    }
+  }
+
+  const receiptItems = morningItems.map((it) => ({
+    kind: it.kind === 'linked-note' ? 'note' : it.kind === 'chapter' ? 'chapter' : 'item',
+    part: 'a',
+    ref: it.ref,
+    label: it.title,
+    href: null,
+  }));
+  const knows = morningItems.length > 0
+    ? {
+        workId: null,
+        horizon: null,
+        mode: cleanMode,
+        summary: `morning page (${morningItems.length === 1 ? '1 item' : `${morningItems.length} items`})`,
+        sizes: { a: usedChars, b: 0, c: 0, d: 0, e: 0, total: usedChars },
+        items: receiptItems,
+      }
+    : null;
+  const anchorOnlyLeftOut = morningItems.length === 0 && excludedRefs.length === 0 && leftOutRefs.length > 0;
+
+  return {
+    isBook: false,
+    isMorning: true,
+    mode: cleanMode,
+    workId: null,
+    title: 'Morning page',
+    blocks: morningItems,
+    morningItems,
+    allowedRefs,
+    excludedRefs,
+    leftOutRefs,
+    anchorOnlyLeftOut,
+    anchorLeftOutItem: anchorOnlyLeftOut ? firstLeftOutItem : null,
+    contextItems: morningItems,
+    sizes: { a: usedChars, b: 0, c: 0, d: 0, e: 0, total: usedChars },
+    knows,
+    gatherMs: Math.round((performance.now() - t0) * 10) / 10,
+  };
+}
+
 export async function gatherContext(
   archiveDir,
   {
     mode = 'ask',
+    place = '',
     anchor = null,
     prompt = '',
     explain = null,
@@ -1761,6 +2019,10 @@ export async function gatherContext(
   const maxTotalChars = Number.isInteger(budget) && budget > 0
     ? budget
     : (isQuick ? QUICK_MAX_CHARS : KNOWS_MAX_CHARS);
+
+  if (String(place || '').trim().toLowerCase() === 'morning' && !isExplain && Array.isArray(anchor?.refs) && anchor.refs.length > 0 && !anchor?.ref) {
+    return gatherMorningContext(resolvedArchiveDir, anchor.refs, { maxTotalChars, cleanMode, t0 });
+  }
 
   const anchorRef = resolveAnchorRef(anchor);
 

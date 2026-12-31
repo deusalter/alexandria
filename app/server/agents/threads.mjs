@@ -1455,6 +1455,7 @@ export async function previewConversationOutbound(
 
   const knowsCtx = await gatherContext(archiveDir, {
     mode,
+    place: explainSpec ? 'reader' : place,
     anchor: safeAnchor,
     prompt: effectivePrompt,
     explain: explainSpec,
@@ -1479,12 +1480,18 @@ export async function previewConversationOutbound(
     : rawMemory;
 
   const anchorForPreview = safeAnchor
-    ? {
-        ...safeAnchor,
-        ref: resolvedAnchor.ref || knowsCtx.anchorRef || undefined,
-        workId: knowsCtx.isNote ? undefined : (knowsCtx.workId || resolvedAnchor.workId || undefined),
-        title: knowsCtx.title || resolvedAnchor.ref || undefined,
-      }
+    ? (knowsCtx.isMorning
+        ? {
+            ...safeAnchor,
+            refs: knowsCtx.allowedRefs.length > 0 ? knowsCtx.allowedRefs : knowsCtx.excludedRefs,
+            title: 'Morning page',
+          }
+        : {
+            ...safeAnchor,
+            ref: resolvedAnchor.ref || knowsCtx.anchorRef || undefined,
+            workId: knowsCtx.isNote ? undefined : (knowsCtx.workId || resolvedAnchor.workId || undefined),
+            title: knowsCtx.title || resolvedAnchor.ref || undefined,
+          })
     : null;
 
   const ruleItems = explainSpec || isQuick
@@ -1883,6 +1890,7 @@ export async function runConversationTurn(
   // Single unified context gatherer (`knows.mjs`) for Explain, Ask, Reply, and Quick.
   const knowsCtx = await gatherContext(resolvedArchiveDir, {
     mode: knowsMode,
+    place: resolvedPlace,
     anchor: safeAnchor,
     prompt: effectivePrompt,
     explain: explainSpec,
@@ -1906,12 +1914,18 @@ export async function runConversationTurn(
     ? filterMemoryForHorizon(rawMemory, { ...knowsCtx, thisBookOnly: Boolean(explainSpec) })
     : rawMemory;
   const anchorForPreview = safeAnchor
-    ? {
-        ...safeAnchor,
-        ref: resolvedAnchor.ref || knowsCtx.anchorRef || undefined,
-        workId: knowsCtx.isNote ? undefined : (knowsCtx.workId || resolvedAnchor.workId || undefined),
-        title: knowsCtx.title || resolvedAnchor.ref || undefined,
-      }
+    ? (knowsCtx.isMorning
+        ? {
+            ...safeAnchor,
+            refs: knowsCtx.allowedRefs.length > 0 ? knowsCtx.allowedRefs : knowsCtx.excludedRefs,
+            title: 'Morning page',
+          }
+        : {
+            ...safeAnchor,
+            ref: resolvedAnchor.ref || knowsCtx.anchorRef || undefined,
+            workId: knowsCtx.isNote ? undefined : (knowsCtx.workId || resolvedAnchor.workId || undefined),
+            title: knowsCtx.title || resolvedAnchor.ref || undefined,
+          })
     : null;
   const anchorForPrompt = anchorForPreview && knowsCtx.anchorLeftOut
     ? { ...anchorForPreview, quote: '' }
@@ -1973,7 +1987,13 @@ export async function runConversationTurn(
             mentionedChapters: (knowsCtx.mentionedChapters || []).filter((ch) => allowedRefs.has(ch.ref)),
             namedNotes: (knowsCtx.namedNotes || []).filter((n) => allowedRefs.has(n.ref)),
           }
-        : null;
+        : knowsCtx.isMorning
+          ? {
+              ...knowsCtx,
+              blocks: knowsCtx.blocks.filter((b) => allowedRefs.has(b.ref)),
+              morningItems: (knowsCtx.morningItems || []).filter((b) => allowedRefs.has(b.ref)),
+            }
+          : null;
   const safeKnowsReceipt = safeKnowsCtx?.isBook && safeKnowsCtx.knows
     ? buildKnowsReceipt({
         workId: safeKnowsCtx.workId,

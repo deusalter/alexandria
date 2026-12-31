@@ -140,7 +140,7 @@ const openTextId = blockId => state.route.arg || lastText(state.route.surface) |
 
 /** Where there is no page to stand beside: the thing you chose there, or the one in the address. */
 function thing() {
-  const chosen = state.about || (state.route.arg && A.get(state.route.arg) ? { ref: state.route.arg } : null);
+  const chosen = state.about || state.place?.about?.() || (state.route.arg && A.get(state.route.arg) ? { ref: state.route.arg } : null);
   return chosen ? { ref: chosen.ref || null, refs: chosen.refs || null, title: chosen.title || (chosen.ref && A.label(chosen.ref)) || '', of: chosen } : {};
 }
 

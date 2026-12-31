@@ -258,6 +258,7 @@ function trimBlankEdgeLines(text) {
 
 function extractFirstWords(text, maxWords = 18) {
   const cleaned = captioned(String(text || ''))
+    .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/^\s*#{1,6}\s+/gm, '')
     .replace(/^\s*>\s?/gm, '')
     .replace(/\s+/g, ' ')
@@ -1903,7 +1904,7 @@ function readWordComments(zip, body, warnings) {
         addWarning(warnings, 'Only the text of a Word comment could be brought in. Keep the original document.');
       }
       const parent = ids.get(parents.get(keys[id]));
-      const note = wordNote(id, author, date, paragraphs.join('\n'), parent);
+      const note = wordNote(id, author, date, paragraphs.join('\n\n'), parent);
       notes.push({ ...note, parent, startAt: starts.get(key), endAt: ends.get(key) || references.get(key) });
       references.delete(key);
       starts.delete(key);

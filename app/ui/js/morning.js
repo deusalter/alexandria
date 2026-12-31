@@ -282,7 +282,7 @@ export function clause(s, most) {
 }
 /** A book, open at a chapter: its words come when they are asked for (load). */
 function open(kind, w, id, at = {}) {
-  const t = { kind, work: w, name: bookName(w.id), part: '', said: () => ({ before: '', next: [] }) };
+  const t = { kind, work: w, name: bookName(w.id), part: '', ref: at.block || id || w.id, said: () => ({ before: '', next: [] }) };
   t.load = async () => {
     const text = id && (await A.loadText(id).catch(() => null)), blocks = (text && text.blocks) || [], title = (text && text.title) || '';
     t.part = partOf(title, w.title, w.short);

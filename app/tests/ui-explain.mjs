@@ -843,7 +843,8 @@ try {
     must((await page.locator('.ev-pick').count()) === 0, 'Plain E with chosen words opened Explain, not Evidence');
     must(seenCalls.length === callsBeforeE + 1 && !seenCalls[callsBeforeE].prompt.includes('Page currently in view'), 'Plain E with chosen words explained the selection');
 
-    // (3) Shared leaf at 1920 facing pages: agent name never cut, knows: accessible, More works, stays above foot.
+    // (3) Shared leaf at 1920 facing pages: docks in outer margin (>=190px) over nothing, or full width if overlay;
+    // agent name never cut, stays above foot, and narrow margin hides knows: until agent name or More is pressed.
     const leafState = await page.evaluate(() => {
       const leaf = document.querySelector('.at-leaf.ex-leaf');
       const sig = leaf?.querySelector('.ex-sig .mk-name');
@@ -853,15 +854,27 @@ try {
         leafW: lr?.width || 0,
         leafBottom: lr?.bottom || 0,
         footTop: foot?.top || window.innerHeight,
+        side: leaf?.dataset?.side || '',
+        narrow: Boolean(leaf?.classList.contains('is-narrow')),
         sigText: sig?.textContent.trim() || '',
+        sigBtn: Boolean(leaf?.querySelector('.ex-sig-btn')),
         sigCut: sig ? sig.scrollWidth > sig.clientWidth + 1 : true,
         knowsCount: leaf?.querySelectorAll('.ex-knows-toggle').length || 0,
       };
     });
-    must(leafState.leafW >= 320, `Shared leaf should be full width, got ${JSON.stringify(leafState)}`);
+    if (leafState.side === 'margin') {
+      must(leafState.leafW >= 190, `Margin leaf should be at least 190px wide, got ${JSON.stringify(leafState)}`);
+      if (leafState.narrow) {
+        must(leafState.knowsCount === 0 && leafState.sigBtn, `Narrow margin leaf hides knows: until agent name or More (${JSON.stringify(leafState)})`);
+      } else {
+        must(leafState.knowsCount >= 1, `Wide margin leaf shows knows: toggle (${JSON.stringify(leafState)})`);
+      }
+    } else {
+      must(leafState.leafW >= 320, `Overlay leaf should be full width, got ${JSON.stringify(leafState)}`);
+      must(leafState.knowsCount >= 1, `knows: toggle visible in overlay leaf (${JSON.stringify(leafState)})`);
+    }
     must(!leafState.sigCut && /Claude/.test(leafState.sigText), `Agent name must never be cut (${JSON.stringify(leafState)})`);
     must(leafState.leafBottom <= leafState.footTop + 2, `Explain leaf must never extend below the foot (${JSON.stringify(leafState)})`);
-    must(leafState.knowsCount >= 1, `knows: toggle visible in leaf (${JSON.stringify(leafState)})`);
 
     // Pressing More expands deeper explanation cleanly inside the leaf.
     await page.click('.at-leaf.ex-leaf .ex-more');

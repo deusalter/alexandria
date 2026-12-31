@@ -1,0 +1,392 @@
+#!/usr/bin/env node
+// UI & server test for Draft 2: Prologue/Epilogue ordering, multi-paragraph Word comments & clean
+// import preview, Obsidian templates with default: true, Morning page Ask (with privacy & left-out
+// enforcement), and read-picker ArrowDown reaching folder arrows.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import AdmZip from 'adm-zip';
+import { closeArchiveIndex } from '../server/index-db.mjs';
+import { closeNoteIndex } from '../server/notes/index-db.mjs';
+import { ensureArchiveLayout } from '../server/archive.mjs';
+import { startServer } from '../server/index.mjs';
+import { resetConversationRunner, setConversationRunner } from '../server/agents/cli.mjs';
+import { orderManuscriptChapters, orderWithParts } from '../server/notes/obsidian-scan.mjs';
+import { dryRunObsidianVault, importObsidianVault } from '../server/notes/obsidian.mjs';
+import { listTemplates, saveTemplate } from '../server/notes/templates.mjs';
+import { parseDraftBuffer, previewDraftBuffer } from '../server/export/draft-import.mjs';
+import { exportManuscriptDocx } from '../server/export/docx.mjs';
+import { signedNote } from '../ui/studio/word-note.js';
+import { p, says, word } from './helpers/word-draft.mjs';
+import {
+  authenticateContext,
+  createRunner,
+  createSampleEpub,
+  importEpubApi,
+  launchBrowser,
+  waitForCondition,
+} from './ui-harness.mjs';
+
+process.env.ALEXANDRIA_AGENTS = 'none';
+
+const runner = createRunner();
+const errors = [];
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ax-import-asking-'));
+let srv = null, browser = null;
+const seenPrompts = [];
+
+try {
+  // 1. Prologue and Epilogue stand before and after numbered chapters wherever their files lie
+  await runner.check('Prologue and Epilogue sort before and after numbered chapters in root, single folder, and part folders', () => {
+    const besideSingle = [
+      { relPath: 'Novel/Epilogue.md', name: 'Epilogue.md', stem: 'Epilogue', title: 'Epilogue', order: null },
+      { relPath: 'Novel/Prologue.md', name: 'Prologue.md', stem: 'Prologue', title: 'Prologue', order: null },
+      { relPath: 'Novel/Chapters/02.md', name: '02.md', stem: '02', title: '02', order: 2 },
+      { relPath: 'Novel/Chapters/01.md', name: '01.md', stem: '01', title: '01', order: 1 },
+    ];
+    assert.deepEqual(orderWithParts(besideSingle, 'Novel').ordered.map((c) => c.stem), ['Prologue', '01', '02', 'Epilogue']);
+
+    const sameFolder = [
+      { relPath: 'Chapters/Epilogue.md', name: 'Epilogue.md', stem: 'Epilogue', title: 'Epilogue', order: null },
+      { relPath: 'Chapters/01.md', name: '01.md', stem: '01', title: '01', order: 1 },
+      { relPath: 'Chapters/Prologue.md', name: 'Prologue.md', stem: 'Prologue', title: 'Prologue', order: null },
+      { relPath: 'Chapters/02.md', name: '02.md', stem: '02', title: '02', order: 2 },
+    ];
+    assert.deepEqual(orderManuscriptChapters(sameFolder).map((c) => c.stem), ['Prologue', '01', '02', 'Epilogue']);
+
+    const withParts = [
+      { relPath: 'Novel/Epilogue.md', name: 'Epilogue.md', stem: 'Epilogue', title: 'Epilogue', order: null },
+      { relPath: 'Novel/Part 2/01.md', name: '01.md', stem: '01', title: '01', order: 1 },
+      { relPath: 'Novel/Prologue.md', name: 'Prologue.md', stem: 'Prologue', title: 'Prologue', order: null },
+      { relPath: 'Novel/Part 1/01.md', name: '01.md', stem: '01', title: '01', order: 1 },
+    ];
+    const parted = orderWithParts(withParts, 'Novel');
+    assert.deepEqual(parted.ordered.map((c) => c.relPath), ['Novel/Prologue.md', 'Novel/Part 1/01.md', 'Novel/Part 2/01.md', 'Novel/Epilogue.md']);
+    assert.equal(parted.parts.length, 2);
+
+    // Explicit order still wins over Prologue/Epilogue rules
+    assert.deepEqual(
+      orderManuscriptChapters(sameFolder, ['02.md', 'Epilogue.md', 'Prologue.md', '01.md']).map((c) => c.stem),
+      ['02', 'Epilogue', 'Prologue', '01'],
+    );
+  });
+
+  // 2. Multi-paragraph Word comments round-trip cleanly and never leak <!-- ax-word... --> into preview firstWords
+  await runner.check('Multi-paragraph Word comments keep paragraph breaks and stay out of import preview firstWords', async () => {
+    const stamp = '2021-05-17T14:39:00Z';
+    const ref = (id) => `<w:r><w:commentReference w:id="${id}"/></w:r>`;
+    const comment = (id, body) => `<w:comment w:id="${id}" w:author="An Editor" w:date="${stamp}">${body}</w:comment>`;
+    const body = p(says('The ') + '<w:commentRangeStart w:id="0"/>' + says('grey sea') + '<w:commentRangeEnd w:id="0"/>' + ref(0) + says(' was still under the fog.'));
+    const notes = comment(0, p(says('First paragraph.') + '<w:br/>' + says('Second line.')) + p(says('Second paragraph.')));
+    const buf = word(body, {}, {
+      'word/comments.xml': `<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${notes}</w:comments>`,
+    });
+
+    const prev = await previewDraftBuffer(buf, 'shore.docx');
+    const fw = prev.chapters[0]?.firstWords || '';
+    assert.doesNotMatch(fw, /<!--|ax-word-start|ax-word-end|An Editor/, `preview leaked comment markers: ${fw}`);
+    assert.match(fw, /^The grey sea was still under the fog\./, `unexpected preview: ${fw}`);
+
+    const parsed = await parseDraftBuffer(buf, 'shore.docx');
+    const chText = parsed.chapters[0].text;
+    const m = /<!-- (Word[\s\S]*?) -->(<!-- ax-word-end[\s\S]*?-->)/.exec(chText);
+    assert.ok(m, 'expected signed Word comment in chapter text');
+    const decoded = signedNote(m[1], m[2]);
+    assert.equal(decoded?.text, 'First paragraph.\nSecond line.\n\nSecond paragraph.');
+
+    const docxDir = path.join(tmp, 'docx-check');
+    const msAt = path.join(docxDir, 'manuscripts', 'ms-shore');
+    fs.mkdirSync(msAt, { recursive: true });
+    fs.writeFileSync(path.join(msAt, 'manuscript.json'), JSON.stringify({ id: 'ms-shore', title: 'Shore', kind: 'novel', chapters: [{ n: 1, title: 'Water', file: '01.md' }] }));
+    fs.writeFileSync(path.join(msAt, '01.md'), chText, 'utf8');
+    const { buffer } = await exportManuscriptDocx(docxDir, 'ms-shore');
+    const cXml = new AdmZip(buffer).readAsText('word/comments.xml');
+    assert.equal((cXml.match(/<w:p\b/g) || []).length, 2, `expected 2 <w:p> paragraphs in exported comment XML: ${cXml}`);
+    assert.ok(cXml.includes('<w:br/>'), `expected <w:br/> preserved inside first paragraph: ${cXml}`);
+  });
+
+  // 3. Obsidian template with default: true never becomes default by itself
+  await runner.check('Obsidian template with default: true is imported as non-default and stays idempotent on re-import', async () => {
+    const vault = path.join(tmp, 'vault-tpl');
+    const archive = path.join(tmp, 'archive-tpl');
+    fs.mkdirSync(path.join(vault, '.obsidian'), { recursive: true });
+    fs.mkdirSync(path.join(vault, 'Templates'), { recursive: true });
+    fs.mkdirSync(archive, { recursive: true });
+    fs.writeFileSync(path.join(vault, '.obsidian', 'templates.json'), '{"folder":"Templates"}');
+    fs.writeFileSync(path.join(vault, 'Templates', 'Field.md'), '---\ndefault: true\ntags: [field]\n---\n\n# {{title}}\n');
+
+    const dry1 = await dryRunObsidianVault(archive, { vaultPath: vault });
+    await importObsidianVault(archive, { vaultPath: vault, folders: dry1.folders.map((f) => ({ path: f.path, action: f.suggest })) });
+
+    const list1 = (await listTemplates(archive)).templates;
+    const field1 = list1.find((t) => t.id === 'note/Field.md');
+    assert.ok(field1, 'Field.md template should be imported');
+    assert.equal(field1.isDefault, false, 'imported Obsidian template must not become default by itself');
+    assert.match(field1.content, /tags: \[field\]/, 'other frontmatter properties must stay intact');
+
+    // Re-importing the unchanged vault reports 0 conflicts and 0 changes
+    const dry2 = await dryRunObsidianVault(archive, { vaultPath: vault });
+    assert.deepEqual([dry2.totals.new, dry2.totals.changed, dry2.totals.conflict], [0, 0, 0]);
+
+    // Explicitly setting default in Alexandria still works
+    await saveTemplate(archive, 'note/Field.md', { isDefault: true });
+    const field2 = (await listTemplates(archive)).templates.find((t) => t.id === 'note/Field.md');
+    assert.equal(field2.isDefault, true, 'explicit user choice should set default');
+
+    await closeNoteIndex(archive);
+    await closeArchiveIndex(archive);
+  });
+
+  // 4, 5 & Studio Word comment pre-wrap check in live server + browser with stand-in agent
+  const liveArchive = path.join(tmp, 'live-archive');
+  await ensureArchiveLayout(liveArchive);
+  setConversationRunner(async ({ prompt, onDelta }) => {
+    seenPrompts.push(String(prompt || ''));
+    const reply = 'Morning answer received.';
+    onDelta?.(reply);
+    return reply;
+  });
+  const rawSrv = await startServer({ archiveDir: liveArchive, port: 0 });
+  srv = {
+    baseUrl: `http://${rawSrv.host}:${rawSrv.port}`,
+    token: rawSrv.token,
+    headers: { 'X-Alexandria-Token': rawSrv.token },
+    archiveDir: liveArchive,
+    stop: async () => {
+      await rawSrv.close();
+      await closeNoteIndex(liveArchive);
+      await closeArchiveIndex(liveArchive);
+    },
+  };
+  const api = async (p, opts = {}) => {
+    const r = await fetch(`${srv.baseUrl}${p}`, {
+      ...opts,
+      headers: { ...srv.headers, ...(opts.headers || {}) },
+    });
+    const text = await r.text();
+    return { status: r.status, ok: r.ok, text, json: () => (text ? JSON.parse(text) : null) };
+  };
+
+  // Seed one open book and one manuscript (with a note-to-yourself %%PRIVATE_COMMENT%%)
+  const epub = createSampleEpub({
+    title: 'Northern Soundings',
+    author: 'Clara Fenwick',
+    year: '1894',
+    chapters: [{
+      title: 'Chapter 1. Benchmarks',
+      body: [
+        'OPEN_BOOK_MORNING_PASSAGE: The surveyors measured twice across the grey channel before trusting a single figure.',
+        'LATER_SPOILER_PASSAGE: This later paragraph must not appear ahead of the first block.',
+      ],
+    }],
+  });
+  const impBook = await importEpubApi(srv.baseUrl, epub, 'soundings.epub', srv.token);
+  const workId = impBook.work?.id || impBook.id;
+  const { texts } = (await api(`/api/works/${encodeURIComponent(workId)}/texts?include=blocks`)).json();
+  const textId = texts[0].id;
+  const firstBlockId = texts[0].blocks[0].id;
+
+  const ms = (await api('/api/manuscripts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: 'Harbour Draft', kind: 'novel' }),
+  })).json().manuscript;
+  await api(`/api/manuscripts/${encodeURIComponent(ms.id)}/chapters/1`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      title: 'Quay',
+      text: 'OPEN_DRAFT_MORNING_LINE: The lantern flickered over the wet stones. %%PRIVATE_DRAFT_SECRET%%\n\n<!-- Word · An Editor · 2021-05-17 — First para. ↵  ↵ Second para. --><!-- ax-word-end 0 2021-05-17T14:39:00Z An%20Editor -->',
+    }),
+  });
+
+  // Set morning page state so both the open book and open manuscript appear on #morning
+  await api('/api/state', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key: 'last.reader', value: textId, seq: 10 }),
+  });
+  await api('/api/state', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key: 'place.' + workId, value: { textId, block: firstBlockId, book: 0.1 }, seq: 11 }),
+  });
+  await api('/api/state', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key: 'last.studio', value: `${ms.id}/01`, seq: 12 }),
+  });
+
+  browser = await launchBrowser();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(process.env.CI ? 20000 : 10000);
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.route('**/api/agents', async (r) => {
+    if (r.request().method() === 'GET') {
+      await r.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          agents: [{ id: 'claude', name: 'Claude Code', installed: true, signedIn: true, models: [{ id: 'sonnet', label: 'Sonnet' }] }],
+        }),
+      });
+      return;
+    }
+    await r.continue();
+  });
+
+  // 4a. Morning page Ask sends visible items (and strips %%PRIVATE_DRAFT_SECRET%%, omits later spoiler)
+  await runner.check('Asking on the morning page carries what stands on it while obeying closed, left-out, and private-note rules', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint#morning`, { waitUntil: 'load' });
+    await page.waitForSelector('.page.morning .mn-it');
+    await page.waitForTimeout(800);
+
+    // Intercept /api/summon to confirm client sends morning anchor.refs, then let it reach real server + stand-in runner
+    let clientAnchor = null;
+    await page.route('**/api/summon', async (r) => {
+      if (r.request().method() === 'POST') {
+        const body = JSON.parse(r.request().postData() || '{}');
+        clientAnchor = body.anchor;
+      }
+      await r.continue();
+    });
+
+    await page.keyboard.press('@');
+    const inp = page.locator('.dl-leaf textarea, .dlg textarea, .dl-dock textarea').first();
+    await inp.waitFor({ state: 'visible' });
+    await inp.fill('What stands on my morning page?');
+    await inp.press('Enter');
+    await waitForCondition(() => seenPrompts.length >= 1, 'stand-in agent did not receive morning prompt', 12000);
+    await page.unroute('**/api/summon');
+
+    assert.ok(Array.isArray(clientAnchor?.refs) && clientAnchor.refs.length >= 2, `morning Ask should attach visible refs, got ${JSON.stringify(clientAnchor)}`);
+    const p1 = seenPrompts.at(-1);
+    assert.ok(p1.includes('On your morning page today:'), 'prompt should include morning page heading');
+    assert.ok(p1.includes('OPEN_BOOK_MORNING_PASSAGE'), 'prompt should include visible morning book passage');
+    assert.ok(p1.includes('OPEN_DRAFT_MORNING_LINE'), 'prompt should include visible morning manuscript draft');
+    assert.ok(!p1.includes('LATER_SPOILER_PASSAGE'), 'prompt must not include blocks after the morning stopping point');
+    assert.ok(!p1.includes('PRIVATE_DRAFT_SECRET'), 'prompt must strip %%notes to yourself%%');
+
+    // Now close the book (privacy exclusion) and leave out the manuscript chapter:
+    // (a) Closing the book omits it from morning Ask while keeping the open manuscript
+    const closeRes = await api('/api/privacy/exclusions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ref: workId, label: 'Northern Soundings', kind: 'work' }),
+    });
+    assert.ok(closeRes.ok, `failed to close book: ${closeRes.text}`);
+
+    const rMixed = await api('/api/conversations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        agent: 'claude',
+        place: 'morning',
+        prompt: 'What is open on my morning page?',
+        anchor: { refs: [firstBlockId, `${ms.id}/01`], title: 'Morning page' },
+      }),
+    });
+    assert.ok(rMixed.ok, `mixed open+closed morning ask should succeed for open items: ${rMixed.status} ${rMixed.text}`);
+    const p2 = seenPrompts.at(-1);
+    assert.ok(p2.includes('OPEN_DRAFT_MORNING_LINE'), 'open manuscript should still be sent');
+    assert.ok(!p2.includes('OPEN_BOOK_MORNING_PASSAGE'), 'closed book must NOT be sent on morning page');
+
+    // (b) Leaving out the manuscript chapter too leaves nothing open -> refused, nothing sent
+    const loRes = await api(`/api/works/${encodeURIComponent(ms.id)}/knows/leave-out`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ref: `${ms.id}/01`, kind: 'chapter', label: 'Quay', leaveOut: true }),
+    });
+    assert.ok(loRes.ok, `failed to leave out chapter: ${loRes.text}`);
+    const beforeClosedAll = seenPrompts.length;
+    const rClosedAll = await api('/api/conversations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        agent: 'claude',
+        place: 'morning',
+        prompt: 'Tell me about these',
+        anchor: { refs: [firstBlockId, `${ms.id}/01`], title: 'Morning page' },
+      }),
+    });
+    assert.equal(rClosedAll.status, 403, `all-closed/left-out morning ask should be refused, got ${rClosedAll.status}`);
+    assert.equal(seenPrompts.length, beforeClosedAll, 'agent must not be called when no morning items may leave');
+
+    // (c) Only a left-out manuscript chapter (no privacy exclusion) -> 409 left_out, nothing sent
+    const rLeftOutOnly = await api('/api/conversations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        agent: 'claude',
+        place: 'morning',
+        prompt: 'Tell me about my draft',
+        anchor: { refs: [`${ms.id}/01`], title: 'Morning page' },
+      }),
+    });
+    assert.equal(rLeftOutOnly.status, 409, `left-out-only morning ask should return 409, got ${rLeftOutOnly.status}`);
+    assert.equal(seenPrompts.length, beforeClosedAll, 'agent must not be called for left-out-only morning ask');
+  });
+
+  // 5. Read-picker ArrowDown reaches folder expand arrows when no chapters or direct notes are open
+  await runner.check('Ask read-picker ArrowDown from empty Find reaches folder arrows and preserves checkbox order', async () => {
+    const res = await page.evaluate(async () => {
+      const { makeChoices } = await import('/ui/team/read-picker.js');
+      const host = document.createElement('div');
+      document.body.append(host);
+      const render = makeChoices(() => {}, () => {});
+
+      // Case 1: no open chapters, readable note only inside subfolder
+      host.replaceChildren(...render({
+        chapters: [{ n: 1, title: 'One', open: false }],
+        notes: [{ path: 'Top/Sub/Deep.md', title: 'Deep', open: true }],
+        novel: { folders: [] },
+        reads: { chapters: [], notes: [] },
+      }, []));
+      const find1 = host.querySelector('.thr-find');
+      find1.focus();
+      find1.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+      const case1 = { tag: document.activeElement?.tagName, cls: document.activeElement?.className, ariaLabel: document.activeElement?.getAttribute('aria-label') };
+
+      // Case 2: open chapter exists -> ArrowDown lands on chapter checkbox first
+      host.replaceChildren(...render({
+        chapters: [{ n: 1, title: 'One', open: true }],
+        notes: [{ path: 'Top/Sub/Deep.md', title: 'Deep', open: true }],
+        novel: { folders: [] },
+        reads: { chapters: [], notes: [] },
+      }, []));
+      const find2 = host.querySelector('.thr-find');
+      find2.focus();
+      find2.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+      const case2 = { role: document.activeElement?.getAttribute('role'), k: document.activeElement?.dataset?.k };
+
+      host.remove();
+      return { case1, case2 };
+    });
+    assert.ok(res.case1.cls?.includes('thr-open'), `expected .thr-open arrow focused, got ${JSON.stringify(res.case1)}`);
+    assert.equal(res.case2.role, 'checkbox', `expected open chapter checkbox focused, got ${JSON.stringify(res.case2)}`);
+    assert.equal(res.case2.k, 'chapter 1');
+  });
+
+  // 6. Studio multi-paragraph Word comment renders with pre-wrap so paragraphs stay separate
+  await runner.check('Studio margin note keeps pre-wrap for multi-paragraph Word comments', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint#studio/${encodeURIComponent(ms.id)}/01`, { waitUntil: 'load' });
+    await page.waitForSelector('.desk-host .note .nt');
+    const noteStyle = await page.evaluate(() => {
+      const nt = document.querySelector('.desk-host .note .nt');
+      return { whiteSpace: nt ? getComputedStyle(nt).whiteSpace : '', text: nt?.textContent || '' };
+    });
+    assert.equal(noteStyle.whiteSpace, 'pre-wrap', `expected pre-wrap on Studio margin note, got ${JSON.stringify(noteStyle)}`);
+    assert.equal(noteStyle.text, 'First para.\n\nSecond para.');
+  });
+
+  await runner.check('No page errors', () => assert.deepEqual(errors, []));
+} finally {
+  resetConversationRunner();
+  if (browser) await browser.close();
+  if (srv) await srv.stop();
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+process.exit(runner.finish() ? 1 : 0);

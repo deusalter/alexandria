@@ -454,7 +454,7 @@ export async function getTemplate(archiveDir, id) {
   return buildTemplateRecord(relPath, rawBuf.toString('utf8'), stat, contentRevision(rawBuf));
 }
 
-function setDefaultFrontMatter(content, isDefault, { flat = false } = {}) {
+export function setDefaultFrontMatter(content, isDefault, { flat = false } = {}) {
   const bom = content.startsWith('\uFEFF') ? '\uFEFF' : '';
   const text = content.slice(bom.length);
   const eol = eolOf(text);
