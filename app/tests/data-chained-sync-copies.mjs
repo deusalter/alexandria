@@ -12,7 +12,6 @@ import { readPrivacyDoc } from '../server/notes/privacy.mjs';
 import { readArchiveMetaState } from '../server/sync/archive-meta.mjs';
 import { reconcileSyncArchive } from '../server/sync/engine.mjs';
 import { unwrapConflictFilename } from '../server/sync/names.mjs';
-import { setRulesCopyQuietMs } from '../server/sync/rules-journal.mjs';
 
 let failed = 0;
 async function check(name, fn) {
@@ -136,13 +135,7 @@ try {
       'utf8'
     );
 
-    setRulesCopyQuietMs(0);
-    let conflicts;
-    try {
-      ({ conflicts } = await reconcileSyncArchive(dir, { autoMerge: true, cleanCache: false, force: true }));
-    } finally {
-      setRulesCopyQuietMs(null);
-    }
+    const { conflicts } = await reconcileSyncArchive(dir, { autoMerge: true, cleanCache: false, force: true });
     assert.deepEqual(conflicts, [], 'zero unresolved conflicts for chained auto-mergeable files');
 
     // Verify all four root files merged cleanly and all chained copies were moved to .trash
