@@ -294,10 +294,18 @@ export function mount(host, route, ctx) {
     onUpdate: () => {
       if (!dead && !suspended) {
         tellPlace(null, { counted: true });
-        if (at) {
+        if (at && !scan && !visit.on && flow.active) {
           const cur = store.get(KEY.place, null);
-          const sameSaved = Boolean(!visit.on && cur && cur.textId === at.textId && (cur.block ?? null) === (at.block ?? null) && (cur.at ?? 0) === (at.at ?? 0));
-          if (bookPages.certain || (sameSaved && (cur.page !== at.bookPage || cur.layout !== bookPages.layout))) keep();
+          const sameSaved = Boolean(cur && cur.textId === at.textId && (cur.block ?? null) === (at.block ?? null) && (cur.at ?? 0) === (at.at ?? 0));
+          const pos = sameSaved ? bookPages.position(flow.active) : null;
+          if (sameSaved && pos && pos.page >= 1) {
+            const layout = bookPages.layout || cur.layout;
+            const printLabel = usingPrintPages() ? bookPages.printLabelAt(flow.active, at.block, at.at || 0) : '';
+            const nextCertain = Boolean(pos.certain);
+            if (cur.page !== pos.page || cur.certain !== nextCertain || (layout && cur.layout !== layout) || (printLabel && cur.printPage !== printLabel)) {
+              store.set(KEY.place, { ...cur, page: pos.page, certain: nextCertain, ...(layout ? { layout } : {}), ...(printLabel ? { printPage: printLabel } : {}) });
+            }
+          }
         }
         flow.syncFolios();
         if (panel.open) panel.draw();
