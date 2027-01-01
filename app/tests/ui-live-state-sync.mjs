@@ -377,6 +377,30 @@ try {
       assert.equal(saved.block ?? null, scr.block ?? null, `${label}: saved block matches screen (saved=${JSON.stringify(saved)}, screen=${JSON.stringify(scr)})`);
       return scr;
     };
+    const samePlace = (a, b, label) => {
+      assert.equal(a?.textId, b?.textId, `${label}: a look leaves the saved chapter (saved=${JSON.stringify(a)}, before=${JSON.stringify(b)})`);
+      assert.equal(a?.block ?? null, b?.block ?? null, `${label}: a look leaves the saved paragraph (saved=${JSON.stringify(a)}, before=${JSON.stringify(b)})`);
+    };
+    // Reading on from a passage you looked at: pages turned (or scrolled) by you until it is your place.
+    const readOn = async (mode, label) => {
+      for (let i = 0; i < 12; i += 1) {
+        await mp.keyboard.press(mode === 'pages' ? 'ArrowRight' : 'PageDown');
+        await mp.waitForTimeout(150);
+        await waitSettled();
+        const scr = await screenAt(), saved = await diskPlace();
+        if (saved?.textId === scr.textId && (saved.block ?? null) === (scr.block ?? null)) return;
+      }
+      await expectSavedMatchesScreen(`${label}, read on`);
+    };
+    const pickChapter = async (n) => {
+      await mp.keyboard.press('c');
+      await mp.waitForSelector('.page-panel:not([hidden]) [role="tab"]:text-is("Contents")');
+      await mp.locator('.page-panel [role="tab"]:text-is("Contents")').click();
+      await mp.waitForSelector('.page-panel:not([hidden]) .pp-row.chapter');
+      await mp.locator(`.page-panel .pp-row.chapter:has-text("Chapter ${n}")`).click();
+      await mp.waitForFunction((id) => window.AX.state.page.flow.active?.id === id, `t-harbor-${n}`);
+      await mp.waitForSelector('.page-panel', { state: 'hidden' });
+    };
     try {
       // Ensure left rail starts folded (an earlier check clicked #rail-fold) so `c` opens .page-panel cleanly.
       const stInit = JSON.parse(await fs.readFile(path.join(root, 'state.json'), 'utf8'));
@@ -493,24 +517,29 @@ try {
           },
           {
             name: 'Contents (pick Chapter 3)',
-            run: async () => {
-              await mp.keyboard.press('c');
-              await mp.waitForSelector('.page-panel:not([hidden]) .pp-row.chapter');
-              await mp.locator('.page-panel .pp-row.chapter:has-text("Chapter 3")').click();
-              await mp.waitForFunction(() => window.AX.state.page.flow.active?.id === 't-harbor-3');
-            },
+            look: true,
+            run: async () => { await pickChapter(3); },
           },
           {
-            name: 'Back (.way-back)',
+            name: 'Back (.way-back) from a look',
+            roundTrip: true,
             run: async () => {
+              const held = await diskPlace();
+              await pickChapter(1);
+              await waitSettled();
+              samePlace(await diskPlace(), held, `${mode} · Contents (pick Chapter 1)`);
               await mp.mouse.move(640, 780);
               await mp.waitForSelector('.read-foot .way-back');
               await mp.locator('.read-foot .way-back').click();
-              await mp.waitForFunction(() => window.AX.state.page.flow.active?.id !== 't-harbor-3');
+              await mp.waitForFunction((id) => window.AX.state.page.flow.active?.id === id, held.textId);
+              await waitSettled();
+              samePlace(await diskPlace(), held, `${mode} · Back`);
+              await readOn(mode, `${mode} · Back`);
             },
           },
           {
             name: 'Find (search result in Chapter 2)',
+            look: true,
             run: async () => {
               await mp.keyboard.press('f');
               await mp.waitForSelector('.page-panel:not([hidden]) .pp-find');
@@ -550,6 +579,7 @@ try {
           },
           {
             name: 'jumpTo (sidebar / notes beside / tie link)',
+            look: true,
             run: async () => {
               await mp.evaluate(() => window.AX.state.place.jumpTo({ textId: 't-harbor-2', block: 't-harbor-2:12', at: 0 }));
               await mp.waitForFunction(() => window.AX.state.page.flow.place()?.block === 't-harbor-2:12');
@@ -559,11 +589,18 @@ try {
 
         for (const step of steps) {
           const before = await screenAt();
+          await waitSettled();
+          const held = await diskPlace();
           try {
             await step.run();
           } catch (err) {
             const cur = await screenAt().catch(() => null);
             throw new Error(`${mode} · ${step.name}: ${err.message} (screen=${JSON.stringify(cur)})`);
+          }
+          if (step.look) {
+            await waitSettled();
+            samePlace(await diskPlace(), held, `${mode} · ${step.name}`);
+            await readOn(mode, `${mode} · ${step.name}`);
           }
           await expectSavedMatchesScreen(`${mode} · ${step.name}`, step.roundTrip ? null : before);
         }
