@@ -89,7 +89,7 @@ try {
 
   await runner.check('one Step back brings it back to its place, with everything', async () => {
     await page.getByRole('button', { name: 'Step back' }).click();
-    await waitForCondition(async () => chapters('ms-tide').length === 2, 'it did not come back');
+    await waitForCondition(async () => (await said()).includes('It is here again.'), 'it did not come back');
     is(chapters('ms-tide').map((c) => [c.n, c.title, c.file]), [[1, 'Ebb', '01-ebb.md'], [2, 'Flow', '02-flow.md']], 'as it was');
     is(chapters('ms-pond').map((c) => c.title), ['Ice'], 'gone from there');
     is(read('manuscripts/ms-tide/02-flow.md'), 'The words of Flow.\n', 'the words');
