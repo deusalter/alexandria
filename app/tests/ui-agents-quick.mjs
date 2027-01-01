@@ -262,7 +262,11 @@ try {
       const l = document.querySelector('.dl-leaf').getBoundingClientRect();
       const col = document.querySelector('.book .column').getBoundingClientRect();
       const mid = col.left + col.width / 2;
-      return { x: Math.round(l.left > mid ? col.left + 40 : col.right - 40), y: Math.round(col.top + 200) };
+      const blks = [...document.querySelectorAll('.book .column [data-block]')].map((b) => b.getBoundingClientRect()).filter((r) => r.width > 10 && r.height > 10);
+      const last = blks.at(-1);
+      const x = Math.round(l.left > mid ? col.left + 40 : col.right - 40);
+      const y = last ? Math.round(Math.min(col.bottom - 20, last.bottom + 24)) : Math.round(col.bottom - 40);
+      return { x, y };
     });
     await page.mouse.click(beside.x, beside.y);
     await page.waitForSelector('.dl-leaf', { state: 'detached' });

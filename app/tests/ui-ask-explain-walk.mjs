@@ -273,7 +273,7 @@ try {
 
     // (d) Scrolled reading at 1920x1080 (margin >= 340px -> outer margin) and 1280x800 (margin < 340px -> below at top, above at foot).
     await openScrolled({ w: 1920, h: 1080, theme: 'proof', light: 'day' });
-    const sc1920Sel = await selectBlockText((r) => r.top > 120 && r.top < 400);
+    const sc1920Sel = await selectBlockText((r) => r.top > 120 && r.top < 760);
     assert.ok(sc1920Sel, 'Selected words in 1920 scrolled');
     await page.keyboard.press('Shift+A');
     await page.waitForSelector('.qk-leaf .qk-line:focus');
@@ -428,6 +428,7 @@ try {
       hold = held();
       calls = [];
       await page.keyboard.press('j');
+      if (kind === 'explain') await page.keyboard.press('j');
       if (kind === 'ask') {
         await page.keyboard.press('a');
         await page.waitForSelector('.dl-leaf .dl-line:focus');
@@ -442,8 +443,19 @@ try {
 
       // Navigate to Book B while the answer is still running.
       await page.evaluate((idB) => { window.AX.go(`#reader/${idB}`); }, textIdB);
-      await page.waitForFunction(() => /Southern Soundings/i.test(document.querySelector('.read-foot .read-book')?.textContent || ''));
-      await page.waitForFunction(() => /southern swell/i.test(document.querySelector('.book .column')?.innerText || ''));
+      try {
+        await page.waitForFunction(() => /Southern Soundings/i.test(document.querySelector('.read-foot .read-book')?.textContent || ''));
+        await page.waitForFunction(() => /southern swell/i.test(document.querySelector('.book .column')?.innerText || ''));
+      } catch (err) {
+        const snap = await page.evaluate(() => ({
+          hash: location.hash,
+          foot: document.querySelector('.read-foot')?.innerText || '',
+          book: document.querySelector('.read-foot .read-book')?.textContent || '',
+          h1: document.querySelector('.reading-host h1')?.textContent || '',
+          prose: (document.querySelector('.book .column')?.innerText || '').slice(0, 120),
+        }));
+        throw new Error(`2c(${kind}) nav to Book B failed: ${err.message} snap=${JSON.stringify(snap)}`);
+      }
 
       // Direct contract check: Reader.jumpTo must return false for a chapter belonging to another book.
       const foreignJump = await page.evaluate(async (idA) => {

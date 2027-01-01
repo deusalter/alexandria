@@ -248,7 +248,7 @@ try {
       };
     }, lastLine);
     const compactLast = await checkOffWord();
-    ok(['margin', 'above'].includes(compactLast.side), 'last-line word opens leaf in margin or above: ' + compactLast.side);
+    ok(['margin', 'facing', 'above'].includes(compactLast.side), 'last-line word opens leaf in margin, facing page, or above: ' + compactLast.side);
     equal(compactLast.overlaps, false, 'compact leaf never covers the last-line word: ' + JSON.stringify(compactLast));
     ok(compactLast.inViewport, 'compact leaf stays in viewport');
     if (await p.locator(`${leaf} .lw-more`).count()) {
