@@ -25,6 +25,7 @@ import { copiesInOrder, daysOfCopies, draftsFromObsidian, namesWithoutNumber, pr
 import { livesOf, nameThen } from './lives.mjs';
 import { forgetRenames, isNote, leftSince, readLines, under, wasRenamed } from './renamed.mjs';
 import { renamedOutside } from '../notes/renamed-outside.mjs';
+import { localComputerKey, localHistoryTag } from '../sync/archive-meta.mjs';
 import { noteOwnAppFile } from '../sync/folder-arrival.mjs';
 import { enqueueArchiveOp } from '../notes/index-db.mjs';
 import { closeAsThen as closeChaptersAsThen, setEntityAgentAccess, wasChapterClosed } from '../notes/privacy.mjs';
@@ -517,24 +518,26 @@ function extractMemoryId(text) {
 /**
  * Return a stable, anonymous per-computer tag (`<platform>-<6hex>`) persisted inside machine-local
  * `.alexandria/machine-id` so two synced computers never overwrite each other's day manifest.
+ * Derived from `<appDataDir>/computer-id` when no tag exists yet so restoring a backup or
+ * rebuilding `.alexandria/` on the same computer keeps the same tag.
  */
 export async function getMachineHistoryTag(archiveDir, explicitTag = null) {
   if (typeof explicitTag === 'string' && /^[a-z0-9][a-z0-9_-]{1,31}$/i.test(explicitTag.trim())) {
     return explicitTag.trim().toLowerCase();
   }
-  const key = archiveKey(archiveDir);
-  if (cachedMachineTags.has(key)) return cachedMachineTags.get(key);
-
+  const key = `${archiveKey(archiveDir)}|${localComputerKey()}`;
   const idFile = path.join(path.resolve(archiveDir), '.alexandria', 'machine-id');
   try {
     const raw = (await fs.readFile(idFile, 'utf8')).trim();
     if (/^[a-z0-9][a-z0-9_-]{1,31}$/i.test(raw)) {
-      cachedMachineTags.set(key, raw.toLowerCase());
-      return raw.toLowerCase();
+      const tag = raw.toLowerCase();
+      cachedMachineTags.set(key, tag);
+      return tag;
     }
   } catch {}
+  if (cachedMachineTags.has(key)) return cachedMachineTags.get(key);
 
-  const fresh = `${process.platform}-${crypto.randomBytes(3).toString('hex')}`;
+  const fresh = localHistoryTag() || `${process.platform}-${crypto.randomBytes(3).toString('hex')}`;
   try {
     await ensureDir(path.dirname(idFile));
     await atomicWriteFile(idFile, `${fresh}\n`, 'utf8');
