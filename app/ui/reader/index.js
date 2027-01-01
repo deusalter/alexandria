@@ -1195,7 +1195,7 @@ export function mount(host, route, ctx) {
     const ae = document.activeElement;
     if (ae && root.contains(ae) && ae.matches?.(EDITING) && !ae.closest?.('.at-leaf, .page-panel, .type-line, .menu-list')) {
       const box = ae.closest?.('.note, .dlg, .ask-box, .goto-line') || ae;
-      if (!box.contains(t) && !t.closest?.(EDITING) && !isRealControl(t)) {
+      if (!box.contains(t) && !t.closest?.(EDITING) && !t.closest?.('mark.hl, .mark-sign, .fnref') && !isRealControl(t)) {
         ae.blur();
         return swallowPress(e);
       }

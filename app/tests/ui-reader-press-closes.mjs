@@ -9,7 +9,13 @@ const t = await openReader(['w-moby-dick']);
 const { check } = t.runner;
 const CH = 't-moby-dick-1';
 
-const still = (p) => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 40)))));
+const still = (p) => p.evaluate(async () => {
+  const deadline = performance.now() + 1200;
+  while (AX.state.page?.flow?.leafBusy && performance.now() < deadline) {
+    await new Promise((r) => requestAnimationFrame(r));
+  }
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 40))));
+});
 
 async function selectIn(p, side = 'any') {
   const block = await p.evaluate((wantSide) => {
@@ -17,33 +23,42 @@ async function selectIn(p, side = 'any') {
     const c = P.col.getBoundingClientRect();
     const mid = c.left + c.width / 2;
     const turned = AX.state.page.flow.type.turned;
-    for (const { el } of P.blocks.values()) {
-      if (!el._text || el._text.length < 60) continue;
-      const rs = [...el.getClientRects()].filter((q) => q.width > 40 && q.top >= c.top && q.bottom <= c.bottom);
-      const hit = rs.find((q) => {
-        if (!turned) return q.top >= 80 && q.bottom <= innerHeight - 80;
-        if (wantSide === 'left') return q.left >= c.left - 2 && q.right <= mid;
-        if (wantSide === 'right') return q.left >= mid && q.right <= c.right + 2;
-        return q.left >= c.left - 2 && q.right <= c.right + 2;
-      });
-      if (!hit) continue;
-      const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-      let node;
-      while ((node = walk.nextNode())) {
-        if (node.parentElement.closest('.pn')) continue;
-        if (node.data.trim().length > 25) break;
+    const inSide = (q) => {
+      if (q.width < 10 || q.height < 4) return false;
+      if (!turned) return q.top >= 80 && q.bottom <= innerHeight - 80;
+      if (q.top < c.top - 2 || q.bottom > c.bottom + 2) return false;
+      if (wantSide === 'left') return q.left >= c.left - 2 && q.right <= mid;
+      if (wantSide === 'right') return q.left >= mid && q.right <= c.right + 2;
+      return q.left >= c.left - 2 && q.right <= c.right + 2;
+    };
+    const pick = (allowMarked) => {
+      for (const { el } of P.blocks.values()) {
+        if (!el._text || el._text.length < 40) continue;
+        const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        let node;
+        while ((node = walk.nextNode())) {
+          if (node.parentElement.closest('.pn')) continue;
+          if (!allowMarked && node.parentElement.closest('mark')) continue;
+          const len = node.data.length;
+          if (len < 22) continue;
+          for (let off = 4; off + 16 <= len; off += 24) {
+            if (node.data.slice(off, off + 16).trim().length < 10) continue;
+            const r = document.createRange();
+            r.setStart(node, off);
+            r.setEnd(node, off + 16);
+            const rs = [...r.getClientRects()].filter((q) => q.width > 0 && q.height > 0);
+            if (!rs.length || !rs.every(inSide)) continue;
+            const s = getSelection();
+            s.removeAllRanges();
+            s.addRange(r);
+            document.dispatchEvent(new Event('selectionchange'));
+            return el.dataset.block;
+          }
+        }
       }
-      if (!node) continue;
-      const r = document.createRange();
-      r.setStart(node, 4);
-      r.setEnd(node, 20);
-      const s = getSelection();
-      s.removeAllRanges();
-      s.addRange(r);
-      document.dispatchEvent(new Event('selectionchange'));
-      return el.dataset.block;
-    }
-    return null;
+      return null;
+    };
+    return pick(false) || pick(true);
   }, side);
   ok(block, `found selectable paragraph (${side})`);
   await p.waitForSelector('.selbar:not([hidden])');
@@ -54,10 +69,10 @@ async function turnerPoint(p, dir) {
   return p.evaluate((d) => {
     const el = document.querySelector(`.turner.${d > 0 ? 'next' : 'prev'}`);
     const r = el.getBoundingClientRect();
-    return {
-      x: Math.round(d > 0 ? r.right - Math.min(24, r.width / 3) : r.left + Math.min(24, r.width / 3)),
-      y: Math.round(r.top + r.height * 0.55),
-    };
+    const x = d > 0
+      ? Math.round(r.right - Math.min(28, r.width * 0.35))
+      : Math.round(Math.min(r.right - 6, Math.max(r.left + 28, r.left + r.width * 0.55)));
+    return { x, y: Math.round(r.top + r.height * 0.3) };
   }, dir);
 }
 
@@ -156,18 +171,24 @@ await check('facing pages (1920x1080): finishing a margin note, selection, dicti
   equal(await sheetOf(p), s1, 'pressing left with Type open stays on the same spread');
   equal(await p.locator('.type-line:not([hidden])').count(), 0, 'Type closed');
 
-  // 6. Open menu -> right side
-  const openedMenu = await p.evaluate(() => {
-    const btn = document.querySelector('#head button[aria-haspopup="menu"], .read-foot button[aria-haspopup="menu"]');
-    if (!btn) return false;
-    btn.click();
-    return true;
-  });
-  ok(openedMenu, 'found menu trigger button');
-  await p.waitForSelector('.menu-list[role="menu"]');
+  // 6. Contents panel (C) -> right side
+  await p.keyboard.press('c');
+  await p.waitForSelector('.page-panel:not([hidden])');
   await p.mouse.click(rightPt.x, rightPt.y);
   await still(p);
-  equal(await sheetOf(p), s1, 'pressing right with a menu open stays on the same spread');
+  equal(await sheetOf(p), s1, 'pressing right with Contents open stays on the same spread');
+  equal(await p.locator('.page-panel:not([hidden])').count(), 0, 'Contents closed');
+
+  // 7. Open menu (.menu-list) -> left side
+  await p.evaluate(async () => {
+    const { openMenu } = await import('/ui/js/menu.js');
+    const btn = document.querySelector('.read-foot button');
+    openMenu(btn, [{ label: 'First choice', act() {} }, { label: 'Second choice', act() {} }], { label: 'Sample menu' });
+  });
+  await p.waitForSelector('.menu-list[role="menu"]');
+  await p.mouse.click(leftPt.x, leftPt.y);
+  await still(p);
+  equal(await sheetOf(p), s1, 'pressing left with a menu open stays on the same spread');
   equal(await p.locator('.menu-list[role="menu"]').count(), 0, 'menu closed');
 
   // 7. Real foot control still acts on the first press while dictionary is open
@@ -181,10 +202,10 @@ await check('facing pages (1920x1080): finishing a margin note, selection, dicti
   await p.close();
 });
 
-await check('single-page Pages mode (960x800): closing a narrow note card, dictionary, or selection does not turn; next press turns', async () => {
-  const p = await t.page('#reader/' + CH, { w: 960, h: 800, query: '?theme=proof&light=day' });
+await check('single-page Pages mode (820x800): closing a narrow note card, dictionary, or selection does not turn; next press turns', async () => {
+  const p = await t.page('#reader/t-moby-dick-4', { w: 820, h: 800, query: '?theme=proof&light=day' });
   await p.evaluate(() => AX.state.page.flow.setType({ turned: true }));
-  await p.waitForSelector('.book.turned:not(.spread)');
+  await p.waitForSelector('.book.turned.narrow:not(.spread)');
   await p.evaluate(() => AX.state.page.flow.turn(1));
   await p.waitForFunction(() => AX.state.page.flow.place().sheet === 2);
   await still(p);
@@ -193,20 +214,35 @@ await check('single-page Pages mode (960x800): closing a narrow note card, dicti
   const leftPt = await turnerPoint(p, -1);
   const s1 = await sheetOf(p);
 
-  // Narrow note in leaf
+  // Narrow note in leaf -> right side
   await selectIn(p, 'any');
   await p.click('.selbar button:text-is("Note")');
-  await p.waitForSelector('.reference-leaf .nt:focus, .note .nt:focus');
+  await p.waitForSelector('.reference-leaf .nt:focus');
   await p.keyboard.type('Narrow page note');
   await p.mouse.click(rightPt.x, rightPt.y);
   await still(p);
   equal(await sheetOf(p), s1, 'pressing right closes narrow note without turning');
   equal(await p.locator('.reference-leaf:not([hidden])').count(), 0, 'narrow note leaf closed');
   await p.mouse.click(rightPt.x, rightPt.y);
-  await p.waitForFunction((was) => AX.state.page.flow.place().sheet === was + 1, s1);
-  await p.mouse.click(leftPt.x, leftPt.y);
-  await p.waitForFunction((was) => AX.state.page.flow.place().sheet === was, s1);
   await still(p);
+  equal(await sheetOf(p), s1 + 1, 'second right press turns forward on single page');
+  await p.mouse.click(leftPt.x, leftPt.y);
+  await still(p);
+  equal(await sheetOf(p), s1, 'left press turns back on single page');
+
+  // Narrow note reopened -> left side closes without turning, next press turns back
+  await p.locator('.book mark.hl').first().click();
+  await p.waitForSelector('.reference-leaf:not([hidden])');
+  await p.mouse.click(leftPt.x, leftPt.y);
+  await still(p);
+  equal(await sheetOf(p), s1, 'pressing left closes narrow note without turning');
+  equal(await p.locator('.reference-leaf:not([hidden])').count(), 0, 'narrow note leaf closed on left press');
+  await p.mouse.click(leftPt.x, leftPt.y);
+  await still(p);
+  equal(await sheetOf(p), s1 - 1, 'second left press turns back on single page');
+  await p.mouse.click(rightPt.x, rightPt.y);
+  await still(p);
+  equal(await sheetOf(p), s1, 'right press returns to sheet on single page');
 
   // Dictionary on single page
   await p.keyboard.press('w');
@@ -231,20 +267,27 @@ await check('scrolled reading: pressing empty margin while finishing a note, dic
   await p.waitForSelector('.book.scrolled');
   await still(p);
 
-  const emptyMarginPt = await p.evaluate(() => {
-    const P = AX.state.page.flow.active;
-    const mr = P.right.getBoundingClientRect();
-    const blks = [...P.col.querySelectorAll('p.blk')].filter((b) => b._text?.length > 80);
-    const target = blks[2] || blks[1] || blks[0];
-    const br = target.getBoundingClientRect();
-    return { x: Math.round(mr.left + Math.min(40, mr.width / 3)), y: Math.round(br.top + 16) };
-  });
-
-  // Start a note on paragraph 1, type, then click empty right margin beside paragraph 3
+  // Start a note on a visible paragraph, then find an empty spot in the right margin beside a visible line
   await selectIn(p, 'any');
   await p.click('.selbar button:text-is("Note")');
   await p.waitForSelector('.note .nt:focus');
   await p.keyboard.type('First scrolled note');
+  const emptyMarginPt = await p.evaluate(() => {
+    const P = AX.state.page.flow.active;
+    const mr = P.right.getBoundingClientRect();
+    const x = Math.round(mr.left + Math.min(48, mr.width / 3));
+    const blks = [...P.col.querySelectorAll('p.blk')].filter((b) => b._text?.length > 80);
+    for (const b of blks) {
+      const br = b.getBoundingClientRect();
+      for (const y of [Math.round(br.top + 18), Math.round(br.top + br.height * 0.5), Math.round(br.bottom - 18)]) {
+        if (y < 140 || y > innerHeight - 100) continue;
+        const hit = document.elementFromPoint(x, y);
+        if (hit && hit.classList.contains('margin') && hit.classList.contains('right')) return { x, y };
+      }
+    }
+    return null;
+  });
+  ok(emptyMarginPt, 'found visible empty spot in scrolled right margin');
   const countBefore = await p.locator('.book .note').count();
   await p.mouse.click(emptyMarginPt.x, emptyMarginPt.y);
   await still(p);
@@ -265,6 +308,14 @@ await check('scrolled reading: pressing empty margin while finishing a note, dic
   await still(p);
   equal(await p.locator('.word-leaf:not([hidden])').count(), 0, 'dictionary closed in scrolled reading');
   equal(await p.locator('.book .note').count(), countBeforeDict, 'closing dictionary by pressing empty margin does not create a note');
+
+  // Selection open in scrolled reading -> clicking empty right margin only clears it
+  await selectIn(p, 'any');
+  const countBeforeSel = await p.locator('.book .note').count();
+  await p.mouse.click(emptyMarginPt.x, emptyMarginPt.y);
+  await still(p);
+  ok(await p.evaluate(() => getSelection().isCollapsed), 'selection cleared in scrolled reading');
+  equal(await p.locator('.book .note').count(), countBeforeSel, 'clearing selection by pressing empty margin does not create a note');
 
   await p.close();
 });
