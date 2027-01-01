@@ -305,14 +305,16 @@ html[data-theme=lucubration][data-light=day] .st-book { box-shadow: inset 0 0 0 
 html[data-theme=lucubration] .st-spine { font-family: "Literata", serif; font-weight: 420; letter-spacing: .02em; }
 html[data-theme=lucubration] .st-title { font-family: var(--f-display); } html[data-theme=lucubration] .st-author { font-family: var(--f-label); opacity: .85; }
 html[data-theme=lucubration] .st-book.face::before { content: ""; position: absolute; inset: calc(12 * var(--u)); border: 1px solid currentColor; opacity: .3; } html[data-theme=lucubration] .st-book:has(img)::before { display: none; }
-html[data-theme=lucubration] .st-book img { filter: brightness(var(--lit, 1)); }
+html[data-theme=lucubration] .st-book img:not(.st-bound-img) { filter: brightness(var(--lit, 1)); }
+html[data-theme=lucubration] .st-bound { --bk-spine: color-mix(in srgb, var(--bk-book-spine, #3e3428) 76%, #1c1610); --bk-edge: #e8dfca; --bk-edge-rule: rgba(28, 22, 16, .24); filter: brightness(var(--lit, 1)); }
+html[data-theme=lucubration][data-light=night] .st-bound { --bk-edge: #847861; --bk-edge-rule: rgba(14, 12, 10, .42); --bk-night-filter: brightness(.78) contrast(.97); }
 html[data-theme=lucubration] .st-book:hover { translate: 0 calc(-4 * var(--u)); }
 html[data-theme=lucubration] .st-book[aria-selected=true] { translate: 0 calc(-14 * var(--u)); z-index: 2; outline: calc(2.5 * var(--u)) solid var(--accent); outline-offset: calc(2 * var(--u)); box-shadow: 0 0 calc(34 * var(--u)) calc(5 * var(--u)) rgba(233, 169, 91, .3); }
 html[data-theme=lucubration][data-light=day] .st-book[aria-selected=true] { box-shadow: 0 8px 22px rgba(40, 35, 28, .26); }
 /* The hairline under a book cools with the years since you opened it. A book you never opened has none, and the chosen one has its frame. */
 html[data-theme=lucubration] .st-book[aria-selected=true] .luc-ember { display: none; }
 html[data-theme=lucubration] .luc-ember { position: absolute; left: 1px; right: 1px; bottom: calc(-9 * var(--u)); height: calc(2 * var(--u)); background: var(--accent); }
-html[data-theme=lucubration] .luc-rule { position: absolute; left: calc(var(--edge) * -1); right: calc(var(--edge) * -1); height: 1px; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 55%, transparent) 20% 80%, transparent); }
+html[data-theme=lucubration] .luc-rule { position: absolute; left: calc(var(--side, var(--edge)) * -1); right: calc(var(--side-end, var(--edge)) * -1); height: 1px; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 55%, transparent) 20% 80%, transparent); }
 /* Your manuscripts: boxes of loose leaves, with a light of their own. */
 html[data-theme=lucubration] .st-book.yours { color: #F2DDB4; background: repeating-linear-gradient(180deg, rgba(244, 198, 128, .12) 0 1px, transparent 1px 4px), linear-gradient(90deg, #352311 0%, #6A4922 50%, #352311 100%); }
 html[data-theme=lucubration][data-light=day] .st-book.yours { color: #3B2A16; background: repeating-linear-gradient(180deg, rgba(90, 60, 25, .16) 0 1px, transparent 1px 4px), linear-gradient(90deg, #CCB38A 0%, #E4D0A8 50%, #C6AB80 100%); }

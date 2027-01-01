@@ -41,15 +41,20 @@ export function makeReading(o) {
   const still = matchMedia('(prefers-reduced-motion: reduce)'); let fades = [];
   const over = (el, how) => { const f = el?.animate?.(how, { duration: FADE, easing: 'ease-out' }); fades = fades.filter((x) => x.playState === 'running'); if (f) fades.push(f); };
   const COMES = { '--lit': ['var(--ink-soft)', 'var(--ink)'], '--glow': ['transparent', 'var(--lamplight, transparent)'] }, GOES = { '--out': ['var(--ink)', 'var(--ink-soft)'] };
-  // A paragraph is set anew when you mark something in it: the light goes to the new one.
+  // A paragraph is set anew when you mark something in it, or a typeface finishes loading: the light goes to the new one.
   const anew = new MutationObserver(() => { if (shown?.range.collapsed) draw(false); });
+  let watchingFonts = false;
+  const onFonts = () => { if (!dead && shown) draw(false); };
   function light(is, key) {
     const was = shown, el = block(is.said), again = was?.key === key; marks?.aloud.clear(); marks?.['aloud-word'].clear(); marks?.aloud.add(is.said); if (is.word) marks?.['aloud-word'].add(is.word);
-    if (was?.first && was.first !== is.first) was.first.classList.remove('said-first'); is.first?.classList.add('said-first'); shown = { key, range: is.said, el, first: is.first }; if (again) return;
+    if (was?.first && was.first !== is.first) was.first.classList.remove('said-first'); is.first?.classList.add('said-first'); shown = { key, range: is.said, el, first: is.first };
+    if (!watchingFonts && document.fonts) { watchingFonts = true; document.fonts.addEventListener('loadingdone', onFonts); }
+    if (again) return;
     root.classList.add('hearing', 'lamp'); anew.observe(root, { childList: true, subtree: true }); clearTimeout(going); marks?.['aloud-out'].clear(); if (still.matches || !was) return;
     marks?.['aloud-out'].add(was.range); going = setTimeout(() => marks?.['aloud-out'].clear(), FADE); if (was.el === el) over(el, { ...COMES, ...GOES }); else { over(el, COMES); over(was.el, GOES); }
   }
   function dark() {
+    if (watchingFonts) { watchingFonts = false; document.fonts?.removeEventListener('loadingdone', onFonts); }
     marks?.['aloud-word'].clear(); if (!shown) return; const { range, first } = shown; shown = null; first?.classList.remove('said-first'); for (const f of fades) f.cancel(); fades = []; /* one that has only just come does not go again */ for (const m of Object.values(marks || {})) m.clear(); clearTimeout(going); anew.disconnect();
     root.classList.remove('lamp'); marks?.['aloud-out'].add(range); going = setTimeout(() => { marks?.['aloud-out'].clear(); root.classList.remove('hearing'); }, FADE);
   }
@@ -109,6 +114,6 @@ export function makeReading(o) {
     get active() { return !!here()?.on; },
     press, stop, choice, draw() { dress(); draw(false); }, away() { moved = true; },
     start() { dress(); if (!here()) return; moved = !!page.stays && voice.came !== text.key; voice.came = null; draw(true); },
-    destroy() { dead = true; readyBox.dead = true; readyBox.listen = null; readyBox.onFoot = null; off(); dark(); near.classList.remove('is-aloud'); clearTimeout(going); anew.disconnect(); if (voice.mouth === o.say) voice.mouth = null; if (voice.shown === text.key) voice.show(null); for (const k of KINDS) root.removeEventListener(k, gone, { capture: true }); root.removeEventListener('scroll', rolls, { capture: true }); for (const [k, v] of Object.entries(marks || {})) if (CSS.highlights.get(k) === v) CSS.highlights.delete(k); },
+    destroy() { dead = true; readyBox.dead = true; readyBox.listen = null; readyBox.onFoot = null; off(); dark(); if (watchingFonts) { watchingFonts = false; document.fonts?.removeEventListener('loadingdone', onFonts); } near.classList.remove('is-aloud'); clearTimeout(going); anew.disconnect(); if (voice.mouth === o.say) voice.mouth = null; if (voice.shown === text.key) voice.show(null); for (const k of KINDS) root.removeEventListener(k, gone, { capture: true }); root.removeEventListener('scroll', rolls, { capture: true }); for (const [k, v] of Object.entries(marks || {})) if (CSS.highlights.get(k) === v) CSS.highlights.delete(k); },
   };
 }

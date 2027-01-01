@@ -63,7 +63,7 @@ const topOf = (it, view = null) => {
   if (it.anchorRect) { const r = it.anchorRect(view); return r && (r.width || r.height) ? r : null; }
   const rectsOf = (x) => { const rs = x ? [...x.getClientRects()].filter((r) => r.width || r.height) : []; return rs.length ? rs : null; };
   const span = it.wholePage ? 12 : 1;
-  const fromStart = Number.isInteger(it.start) && it.anchor._text ? rectsOf(rangeOf(it.anchor, it.start, Math.min(it.anchor._text.length, it.start + span))) : null;
+  const fromStart = Number.isInteger(it.start) && it.anchor._text && it.start >= 0 && it.start < it.anchor._text.length ? rectsOf(rangeOf(it.anchor, it.start, Math.min(it.anchor._text.length, it.start + span))) : null;
   if (view && it.wholePage) {
     const inView = (r) => r.right > view.left + 2 && r.left < view.right - 2 && r.top < view.bottom && r.bottom > view.top;
     const on = fromStart?.find(inView) || ((!fromStart || it.open) && rectsOf(it.anchor)?.find(inView));
@@ -150,11 +150,13 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
     const r = topOf(it, view); it._ar = r;
     it._shown = !!r && (!view || (r.right > view.left + 2 && r.left < view.right - 2 && r.top < view.bottom && r.bottom > view.top));
     if (r && it.rise) it.el.hidden = false; it._y = r ? (it.rise ? it.rise(r.top) : r.top) - body.top : 0; if (!it._shown) it._top = null;   // rise: one that keeps in sight as long as its words are; what stands on another sheet has no place here
-    const dest = it.fixedSide
-      ? it.fixedSide
-      : it._shown && view?.spread
-        ? (r.left < view.middle ? 'left' : 'right')
-        : (it.explain ? 'left' : side);
+    const dest = !it._shown
+      ? (it.el.parentNode === P.left ? 'left' : it.el.parentNode === P.right ? 'right' : side)
+      : it.fixedSide
+        ? it.fixedSide
+        : view?.spread
+          ? (r.left < view.middle ? 'left' : 'right')
+          : (it.explain ? 'left' : side);
     it._side = dest;
     all[dest].push(it);
   }
@@ -249,8 +251,12 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
 }
 
 function drawTethers(P, body, col, view, z) {
-  const svg = P.tethers; svg.replaceChildren(); for (const e of P.col.querySelectorAll('.blk.told')) e.classList.remove('told');
-  svg.setAttribute('width', body.width); svg.setAttribute('height', body.height);
+  const svg = P.tethers;
+  if (svg.childNodes.length) svg.replaceChildren();
+  for (const e of P.col.querySelectorAll('.blk.told')) e.classList.remove('told');
+  const bw = String(body.width), bh = String(body.height);
+  if (svg.getAttribute('width') !== bw) svg.setAttribute('width', bw);
+  if (svg.getAttribute('height') !== bh) svg.setAttribute('height', bh);
   const labels = marginLabels(P, col, view);
   const line = (x1, y1, x2, y2, cls, mx = (x1 + x2) / 2) => { const p = document.createElementNS(NS, 'path'); p.setAttribute('d', `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`); p.setAttribute('class', 'tether ' + cls); svg.append(p); };
   const route = (side, textX, textY, itemX, itemY) => {

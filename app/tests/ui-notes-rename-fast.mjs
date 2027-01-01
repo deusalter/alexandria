@@ -120,6 +120,45 @@ try {
     await page.unroute('**/api/notes/move');
   });
 
+  for (const [when, first] of [['were already being saved', true], ['begin to be saved as you leave it', false]]) await runner.check(`back at the name while the words before ${when}: the half name is not taken, and Step back gives the old one`, async () => {
+    let releaseSave, saving = 0;
+    const holdSave = new Promise(r => (releaseSave = r)), moves = [];
+    await page.route('**/api/notes/file', async route => {
+      if (route.request().method() === 'GET') return route.continue();
+      saving++;
+      await holdSave;
+      await route.continue();
+    });
+    const onMove = r => { if (r.url().endsWith('/api/notes/move')) moves.push(JSON.parse(r.postData()).to); };
+    page.on('request', onMove);
+    await page.click('textarea.ns-title');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.md-edit:focus');
+    const said = first ? 'Slowly saved.' : 'Saved on leaving.';
+    await page.keyboard.type(' ' + said);
+    if (first) await waitForCondition(() => saving > 0, 'nothing was being saved');
+    await page.click('textarea.ns-title');
+    await page.keyboard.press('Escape');
+    await waitForCondition(() => saving > 0, 'leaving the name saved nothing');
+    await page.click('textarea.ns-title');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('Del');
+    const saved = page.waitForResponse(r => r.url().endsWith('/api/notes/file') && r.request().method() !== 'GET');
+    releaseSave();
+    await saved;
+    await waitForCondition(() => read('Inbox/Alpha Prime.md').includes(said), 'the words were not saved');
+    await page.waitForTimeout(400); // long enough for the half name to have been taken
+    must(!moves.length, 'a half name was taken: ' + moves);
+    await page.keyboard.type('ta Four');
+    await page.keyboard.press('Enter');
+    await waitForCondition(() => has('Inbox/Delta Four.md'), 'the whole name was not taken');
+    await page.locator('#toast button', { hasText: 'Step back' }).click();
+    await waitForCondition(() => has('Inbox/Alpha Prime.md') && !has('Inbox/Delta Four.md'), 'Step back did not give the old name');
+    must(moves.join() === 'Inbox/Delta Four.md,Inbox/Alpha Prime.md', 'moves: ' + moves);
+    page.off('request', onMove);
+    await page.unroute('**/api/notes/file');
+  });
+
   await runner.check('no page errors', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();

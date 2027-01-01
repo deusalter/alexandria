@@ -62,7 +62,7 @@ try {
     );
     await page.evaluate(() => window.AX.live.refreshCorpus());
     await page.waitForSelector('.page.library .shelf [role=option]', { timeout: 15000 });
-    await page.locator('.page.library .shelf [role=option]').first().click();
+    // A book that has just come shows its details by itself; a press would be the second, and open it.
     await page.waitForSelector('.page.library .lib-flap:not([hidden]) .lib-flap-open', { timeout: 15000 });
 
     const oneBook = await page.evaluate(() => {
@@ -179,7 +179,7 @@ try {
     const checkNewNote = async (where) => {
       const btn = page.locator('.nc-top .nc-new');
       await btn.waitFor({ state: 'visible', timeout: 8000 });
-      const info = await btn.evaluate((el) => {
+      const measure = () => btn.evaluate((el) => {
         const r = el.getBoundingClientRect();
         return {
           text: el.textContent.trim(),
@@ -189,6 +189,8 @@ try {
           clientW: el.clientWidth,
         };
       });
+      let info = null; // the column may be drawn again as the page comes to rest
+      await waitForCondition(async () => { info = await measure(); return info.w > 0; }, `${where}: the button has a size`, 8000);
       assert.equal(info.text, 'New note', `${where}: button text must be "New note"`);
       assert.ok(info.w > 40 && info.h >= 24, `${where}: button visible (${JSON.stringify(info)})`);
       assert.ok(info.scrollW <= info.clientW + 1, `${where}: button text clipped (${JSON.stringify(info)})`);

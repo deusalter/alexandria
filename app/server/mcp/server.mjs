@@ -21,6 +21,7 @@ import {
   chaptersForRules,
   entriesForRules,
   footnotesBesideRules,
+  loadTrashedAnnotations,
   entriesAsked,
   loadArchiveExclusionMap,
   matchExclusion,
@@ -401,9 +402,10 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
           });
         }
       }
+      const trashedAnnotationToWork = await loadTrashedAnnotations(resolvedArchiveDir, annotationToWork);
       const entries = await entriesForRules(resolvedArchiveDir, exclusions);
       const chapters = await chaptersForRules(resolvedArchiveDir, exclusions);
-      archiveMap = { textToWork, annotationToWork, footnoteToBlock, knownWorks, entries, chapters, former: await formerRefs(resolvedArchiveDir) };
+      archiveMap = { textToWork, annotationToWork, trashedAnnotationToWork, footnoteToBlock, knownWorks, entries, chapters, former: await formerRefs(resolvedArchiveDir) };
     }
     cachedPrivacy = { exMtime, exSize, archiveMap, hasFootnotes: needFootnotes, ts: now };
     return { exclusions, archiveMap };

@@ -29,6 +29,7 @@ import {
   createArchiveBackup,
   ensureBackupFolder,
   inspectBackup,
+  isArchiveEmpty,
   restoreArchiveBackup,
   recoverInterruptedRestore,
   getBackupSettings,
@@ -639,15 +640,16 @@ export const routes = [
       assertLocalOrigin(req, httpError);
       const settings = await getBackupSettings(archiveDir);
       const folder = (query.get('dir') || '').trim() || settings.folder || '';
+      const empty = await isArchiveEmpty(archiveDir);
       if (!folder) {
-        sendJson(res, 200, { folder: '', backups: [] });
+        sendJson(res, 200, { folder: '', backups: [], empty });
         return;
       }
       assertLocalFolderParam(folder, 'Backup folder', httpError);
-      const listAll = query.get('all') === 'true' || query.get('all') === '1';
-      const backups = await listBackups(folder, listAll ? {} : { archiveDir });
+      const onlyOwn = query.get('own') === 'true' || query.get('own') === '1';
+      const backups = await listBackups(folder, onlyOwn ? { archiveDir } : { archiveDir, includeOthers: true });
       const missing = !backups.length && !(await fs.stat(folder).then((s) => s.isDirectory(), (err) => !/^ENO(ENT|TDIR)$/.test(err.code)));
-      sendJson(res, 200, { folder, backups, ...(missing ? { missing } : {}) });
+      sendJson(res, 200, { folder, backups, empty, ...(missing ? { missing } : {}) });
     },
   },
   {
@@ -656,7 +658,7 @@ export const routes = [
     async handler(req, res, { archiveDir, query, httpError, sendJson }) {
       assertLocalOrigin(req, httpError);
       const { folder } = await getBackupSettings(archiveDir), file = query.get('file') || '';
-      const found = folder && (await listBackups(folder, { archiveDir })).find((b) => b.filename === file);
+      const found = folder && (await listBackups(folder, {})).find((b) => b.filename === file);
       if (!found) throw httpError(404, 'That backup is not in the folder any more.');
       const { manifest } = await inspectBackup(found.path);
       const includeHistory =
@@ -682,6 +684,8 @@ export const routes = [
         counts: { ...rawCounts, notes },
         createdAt: manifest.createdAt,
         includeHistory,
+        ...(manifest.archiveName ? { library: manifest.archiveName } : {}),
+        ...(manifest.computer ? { computer: manifest.computer } : {}),
       });
     },
   },
@@ -698,7 +702,22 @@ export const routes = [
         if (typeof body.path !== 'string' || !body.path.trim()) {
           throw httpError(400, 'Backup path must be a non-empty string.');
         }
-        result = await restoreArchiveBackup(archiveDir, body.path);
+        try {
+          result = await restoreArchiveBackup(archiveDir, body.path, {
+            requireEmpty: Boolean(body.requireEmpty),
+            preferredName: typeof body.preferredName === 'string' ? body.preferredName : '',
+          });
+        } catch (err) {
+          if (err && err.code === 'RESTORE_TARGET_NOT_EMPTY') {
+            sendJson(res, 409, {
+              error: err.message,
+              code: err.code,
+              suggestedPath: err.suggestedPath || null,
+            });
+            return;
+          }
+          throw err;
+        }
       } else {
         const tmpZip = await streamUploadToTempFile(req, MAX_BACKUP_UNCOMPRESSED_BYTES, httpError);
         try {
