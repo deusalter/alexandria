@@ -98,7 +98,7 @@ const doable = () => [...PLACES.map(p => ({ name: p.name, key: p.key, run: () =>
 const inside = () => [
   ['Your reading', 'Library', '#your-reading', 'pace streak time history pages words days in a row'],
   ['Look', 'Settings', '#settings/look', 'themes dark mode'], ['Bar beside chosen words', 'Settings', '#settings/look', 'format bar selection italic bold underline mark writing'], ['Agents', 'Settings', '#settings/agents', AGENTS.map(agentName).join(' ')], ['Archive', 'Settings', '#settings/archive', 'removed trash'], ['Backup', 'Settings', '#settings/backup', 'restore'], ['About', 'Settings', '#settings/about', 'version updates'],
-  ['Move in from Obsidian', 'Notes', '#human-memory/movein', 'vault'], ['Templates', 'Notes', '#human-memory/templates'], ['Trash', 'Notes', '#human-memory/trash', 'removed'],
+  ['Bring in a folder', 'Notes', '#human-memory/movein', 'obsidian vault markdown notes move in'], ['Templates', 'Notes', '#human-memory/templates'], ['Trash', 'Notes', '#human-memory/trash', 'removed'],
   ...SOURCES.filter(Boolean).map(x => [x.label, 'Add from', x.act]),
   ...(state.route?.surface === 'studio' ? [] : A.manuscripts.map(m => ['Export', m.title, '#export/' + m.id])),
 ].map(([name, under, to, also = '']) => ({ group: 'do', name, under, run: () => (typeof to === 'string' ? go(to) : to()), text: [], folded: fold(name + ' ' + also), within: fold(under) }));
