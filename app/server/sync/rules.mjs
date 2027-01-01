@@ -13,6 +13,7 @@ import { detectGitConflictMarkers, unwrapConflictFilename } from './names.mjs';
 import { knownComputerNames } from './pages.mjs';
 import { writeArchiveSettingsMark } from './archive-meta.mjs';
 import { inspectRulesSig, noteOwnRulesWrite } from './folder-arrival.mjs';
+import { clearUnreadableFile, httpReadError, isUnreadableFileError, noteUnreadableFile } from './unreadable.mjs';
 
 export const RULES_REL = 'privacy/exclusions.json';
 const NAME = path.posix.basename(RULES_REL);
@@ -130,9 +131,14 @@ async function readAll(archiveDir) {
   let two = false;
   const text = await fs.readFile(file, 'utf8').catch((err) => {
     if (err.code === 'ENOENT') return null;
+    if (isUnreadableFileError(err)) {
+      noteUnreadableFile(archiveDir, RULES_REL, err);
+      throw httpReadError(RULES_REL, err);
+    }
     throw err;
   });
   if (text !== null) {
+    clearUnreadableFile(archiveDir, RULES_REL);
     try {
       rules = parsed(text);
     } catch (err) {
@@ -150,10 +156,12 @@ async function readAll(archiveDir) {
     if (name === NAME || !name.endsWith('.json') || unwrapConflictFilename(name, beside, { allowAmbiguous: true, knownHosts })?.originalName !== NAME) continue;
     try {
       const other = parsed(await fs.readFile(path.join(dir, name), 'utf8'));
+      clearUnreadableFile(archiveDir, `privacy/${name}`);
       if (!isObject(other)) continue;
       rules = joinRules(rules || {}, other);
       copies.push(path.join(dir, name));
-    } catch {
+    } catch (err) {
+      if (isUnreadableFileError(err)) noteUnreadableFile(archiveDir, `privacy/${name}`, err);
       // It has not come whole yet; the sync says so.
     }
   }

@@ -8,8 +8,20 @@ import { wrote, wroteAs, wroteNot } from './writers.mjs';
 
 const DEFAULT_MAX_RENAME_ATTEMPTS = 8;
 const DEFAULT_RETRY_BASE_MS = 15;
-const TRANSIENT_LOCK_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
+export const DEFAULT_LOCK_WAIT_MS = 5000;
+const LOCK_RETRY_STEPS_MS = [25, 50, 75, 100, 150, 200, 250];
+const TRANSIENT_LOCK_CODES = new Set(['EBUSY', 'EPERM', 'EACCES', 'UNKNOWN']);
 const IMMEDIATE_FAIL_CODES = new Set(['ENOSPC', 'EDQUOT', 'EROFS']);
+
+function retryDelayMs(attempt, explicitBaseMs) {
+  if (explicitBaseMs !== null) return explicitBaseMs * (attempt + 1);
+  return LOCK_RETRY_STEPS_MS[Math.min(attempt, LOCK_RETRY_STEPS_MS.length - 1)];
+}
+
+function shouldRetryLock(attempt, startedAt, explicitMaxAttempts, maxWaitMs) {
+  if (explicitMaxAttempts !== null) return attempt + 1 < explicitMaxAttempts;
+  return Date.now() - startedAt < maxWaitMs;
+}
 const IGNORABLE_DIR_SYNC_CODES = new Set([
   'EINVAL',
   'EISDIR',
@@ -98,6 +110,7 @@ export function translateWriteError(err) {
     return err;
   }
   const code = err.code;
+  const name = typeof err.path === 'string' && err.path.trim() ? path.basename(err.path.trim()) : '';
   if (code === 'ENOSPC' || code === 'EDQUOT') {
     const out = new Error('Disk is full. Your changes were not saved; free space and try again.');
     out.statusCode = 507;
@@ -113,14 +126,44 @@ export function translateWriteError(err) {
     return out;
   }
   if (code === 'EACCES' || code === 'EPERM') {
-    const out = new Error('Archive folder cannot be written (permission denied or locked).');
+    const out = new Error(
+      name
+        ? `${name} cannot be written right now (permission denied or locked by another program). Your changes were not saved; try again in a moment.`
+        : 'Archive folder cannot be written (permission denied or locked).'
+    );
     out.statusCode = 403;
     out.code = code;
     out.cause = err;
     return out;
   }
   if (code === 'EBUSY') {
-    const out = new Error('Archive file is locked by another program. Your changes were not saved; try again.');
+    const out = new Error(
+      name
+        ? `${name} is locked by another program. Your changes were not saved; try again in a moment.`
+        : 'Archive file is locked by another program. Your changes were not saved; try again.'
+    );
+    out.statusCode = 503;
+    out.code = code;
+    out.cause = err;
+    return out;
+  }
+  if (code === 'UNKNOWN') {
+    const out = new Error(
+      name
+        ? `OneDrive has not finished with ${name} yet. Your changes were not saved; try again once it settles.`
+        : 'OneDrive has not finished with this file yet. Your changes were not saved; try again once it settles.'
+    );
+    out.statusCode = 503;
+    out.code = code;
+    out.cause = err;
+    return out;
+  }
+  if (code === 'EIO') {
+    const out = new Error(
+      name
+        ? `${name} could not be written right now. Check your disk or cloud connection, then try again.`
+        : 'This file could not be written right now. Check your disk or cloud connection, then try again.'
+    );
     out.statusCode = 503;
     out.code = code;
     out.cause = err;
@@ -226,14 +269,18 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
   const baseName = path.basename(filePath);
   const buf = toBuffer(data, enc || 'utf8');
 
-  const maxAttempts =
+  const explicitMaxAttempts =
     Number.isInteger(options?.maxRenameAttempts) && options.maxRenameAttempts > 0
       ? options.maxRenameAttempts
-      : DEFAULT_MAX_RENAME_ATTEMPTS;
-  const retryBaseMs =
+      : null;
+  const explicitBaseMs =
     typeof options?.retryBaseMs === 'number' && options.retryBaseMs >= 0
       ? options.retryBaseMs
-      : DEFAULT_RETRY_BASE_MS;
+      : null;
+  const maxWaitMs =
+    typeof options?.maxLockWaitMs === 'number' && options.maxLockWaitMs >= 0
+      ? options.maxLockWaitMs
+      : DEFAULT_LOCK_WAIT_MS;
   const beforeRename = typeof options?.beforeRename === 'function' ? options.beforeRename : null;
   const lastLook = typeof options?.lastLook === 'function' ? options.lastLook : null;
 
@@ -244,7 +291,8 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
   try {
     await ops.mkdir(dir, { recursive: true });
 
-    for (let openAttempt = 0; openAttempt < 4; openAttempt++) {
+    const openStartedAt = Date.now();
+    for (let openAttempt = 0; ; openAttempt++) {
       const tmpName = `.${baseName}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
       tmpPath = path.join(dir, tmpName);
       try {
@@ -253,6 +301,10 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
         break;
       } catch (err) {
         if (err && err.code === 'EEXIST' && openAttempt < 3) continue;
+        if (err && TRANSIENT_LOCK_CODES.has(err.code) && shouldRetryLock(openAttempt, openStartedAt, explicitMaxAttempts, maxWaitMs)) {
+          await ops.sleep(retryDelayMs(openAttempt, explicitBaseMs));
+          continue;
+        }
         throw err;
       }
     }
@@ -265,7 +317,8 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
 
     wroteAs(filePath, await fs.stat(tmpPath).catch(() => null));
     let lastErr = null;
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const renameStartedAt = Date.now();
+    for (let attempt = 0; ; attempt++) {
       try {
         if (lastLook && ops.rename === DEFAULT_FS_OPS.rename) {
           lastLook();
@@ -286,8 +339,8 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
         if (IMMEDIATE_FAIL_CODES.has(code)) {
           throw err;
         }
-        if (TRANSIENT_LOCK_CODES.has(code) && attempt + 1 < maxAttempts) {
-          await ops.sleep(retryBaseMs * (attempt + 1));
+        if (TRANSIENT_LOCK_CODES.has(code) && shouldRetryLock(attempt, renameStartedAt, explicitMaxAttempts, maxWaitMs)) {
+          await ops.sleep(retryDelayMs(attempt, explicitBaseMs));
           continue;
         }
         throw err;
@@ -416,14 +469,18 @@ export async function areSameFile(pathA, pathB) {
  */
 export async function renameWithRetry(srcPath, dstPath, opts = {}) {
   const ops = resolveFsOps(opts);
-  const maxAttempts =
+  const explicitMaxAttempts =
     Number.isInteger(opts?.maxRenameAttempts) && opts.maxRenameAttempts > 0
       ? opts.maxRenameAttempts
-      : DEFAULT_MAX_RENAME_ATTEMPTS;
-  const retryBaseMs =
+      : null;
+  const explicitBaseMs =
     typeof opts?.retryBaseMs === 'number' && opts.retryBaseMs >= 0
       ? opts.retryBaseMs
-      : DEFAULT_RETRY_BASE_MS;
+      : null;
+  const maxWaitMs =
+    typeof opts?.maxLockWaitMs === 'number' && opts.maxLockWaitMs >= 0
+      ? opts.maxLockWaitMs
+      : DEFAULT_LOCK_WAIT_MS;
   const beforeRename = typeof opts?.beforeRename === 'function' ? opts.beforeRename : null;
   const lastLook = typeof opts?.lastLook === 'function' ? opts.lastLook : null; // as in atomicWriteFile
 
@@ -431,7 +488,8 @@ export async function renameWithRetry(srcPath, dstPath, opts = {}) {
   let moved = false;
   try {
     let lastErr = null;
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const startedAt = Date.now();
+    for (let attempt = 0; ; attempt++) {
       try {
         if (beforeRename) {
           await beforeRename({ attempt, srcPath, dstPath });
@@ -451,8 +509,8 @@ export async function renameWithRetry(srcPath, dstPath, opts = {}) {
         if (IMMEDIATE_FAIL_CODES.has(code)) {
           throw err;
         }
-        if (TRANSIENT_LOCK_CODES.has(code) && attempt + 1 < maxAttempts) {
-          await ops.sleep(retryBaseMs * (attempt + 1));
+        if (TRANSIENT_LOCK_CODES.has(code) && shouldRetryLock(attempt, startedAt, explicitMaxAttempts, maxWaitMs)) {
+          await ops.sleep(retryDelayMs(attempt, explicitBaseMs));
           continue;
         }
         throw err;
@@ -663,14 +721,18 @@ export async function moveToTrash(archiveDir, targetPath, opts = {}) {
   const trashDir = safeResolve(base, '.trash');
   const trashPath = safeResolve(trashDir, buildTrashFileName(rel));
 
-  const maxAttempts =
+  const explicitMaxAttempts =
     Number.isInteger(opts?.maxRenameAttempts) && opts.maxRenameAttempts > 0
       ? opts.maxRenameAttempts
-      : DEFAULT_MAX_RENAME_ATTEMPTS;
-  const retryBaseMs =
+      : null;
+  const explicitBaseMs =
     typeof opts?.retryBaseMs === 'number' && opts.retryBaseMs >= 0
       ? opts.retryBaseMs
-      : DEFAULT_RETRY_BASE_MS;
+      : null;
+  const maxWaitMs =
+    typeof opts?.maxLockWaitMs === 'number' && opts.maxLockWaitMs >= 0
+      ? opts.maxLockWaitMs
+      : DEFAULT_LOCK_WAIT_MS;
   const beforeRename = typeof opts?.beforeRename === 'function' ? opts.beforeRename : null;
   const lastLook = typeof opts?.lastLook === 'function' ? opts.lastLook : null;
 
@@ -678,7 +740,8 @@ export async function moveToTrash(archiveDir, targetPath, opts = {}) {
     await ops.mkdir(trashDir, { recursive: true });
     wrote(resolvedTarget);
     let lastErr = null;
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const startedAt = Date.now();
+    for (let attempt = 0; ; attempt++) {
       try {
         if (lastLook && ops.rename === DEFAULT_FS_OPS.rename) {
           lastLook();
@@ -702,8 +765,8 @@ export async function moveToTrash(archiveDir, targetPath, opts = {}) {
         if (IMMEDIATE_FAIL_CODES.has(code)) {
           throw err;
         }
-        if (TRANSIENT_LOCK_CODES.has(code) && attempt + 1 < maxAttempts) {
-          await ops.sleep(retryBaseMs * (attempt + 1));
+        if (TRANSIENT_LOCK_CODES.has(code) && shouldRetryLock(attempt, startedAt, explicitMaxAttempts, maxWaitMs)) {
+          await ops.sleep(retryDelayMs(attempt, explicitBaseMs));
           continue;
         }
         throw err;

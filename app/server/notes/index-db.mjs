@@ -16,6 +16,7 @@ import { noticeRenames } from './renamed-outside.mjs';
 import { watchFolder, watchTree } from '../watch-tree.mjs';
 import { wordCount } from '../fs-atomic.mjs';
 import { canonicalPathKey, detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
+import { clearUnreadableFile, isUnreadableFileError, noteUnreadableFile } from '../sync/unreadable.mjs';
 import { copyOfNoteOnDisk, knownComputerNames } from '../sync/pages.mjs';
 import { lookForYours } from '../written-over.mjs';
 
@@ -1626,15 +1627,21 @@ async function compare(archiveDir, db) {
 }
 
 /** Reads these files, so many at a time. One that has just gone, or cannot be read now, is left out. */
-async function parseAll(files, readers) {
+async function parseAll(archiveDir, files, readers) {
   const parsed = await mapConcurrent(files, readers, async (f) => {
-      try {
-        return await parseFileForIndex(f.path, f.absPath, f.mtimeMs, f.size);
-      } catch (err) {
-      if (err && ['ENOENT', 'EBUSY', 'EACCES', 'EPERM', 'ERR_FS_FILE_TOO_LARGE'].includes(err.code)) return null;
-        throw err;
+    try {
+      const rec = await parseFileForIndex(f.path, f.absPath, f.mtimeMs, f.size);
+      clearUnreadableFile(archiveDir, `memory/notes/${f.path}`);
+      return rec;
+    } catch (err) {
+      if (isUnreadableFileError(err)) {
+        noteUnreadableFile(archiveDir, `memory/notes/${f.path}`, err);
+        return null;
       }
-    });
+      if (err && ['ENOENT', 'ERR_FS_FILE_TOO_LARGE'].includes(err.code)) return null;
+      throw err;
+    }
+  });
   return parsed.filter(Boolean);
 }
 
@@ -1679,7 +1686,7 @@ async function lookThrough(archiveDir, alreadyQueued, mayApart = isMainThread, s
     }
 
   // Beside what you do, a few at a time are read; nobody writes yet when the index is made.
-  const parsed = await parseAll(toParse, alreadyQueued || existing.size === 0 ? MAX_READ_CONCURRENCY : 4);
+  const parsed = await parseAll(archiveDir, toParse, alreadyQueued || existing.size === 0 ? MAX_READ_CONCURRENCY : 4);
 
   const root = notesRootDir(archiveDir);
   const rowOf = (path) => db.prepare('SELECT mtime_ms, size FROM files WHERE path = ?').get(path);
@@ -1954,8 +1961,19 @@ function patchCachedLookup(archiveDir, prevRow, rec) {
 export async function indexSingleFile(archiveDir, relPath, { reResolveAll = false } = {}) {
   const db = await openNoteIndex(archiveDir);
   const absPath = safeResolve(notesRootDir(archiveDir), relPath);
-  const st = await fsp.stat(absPath);
-  const rec = await parseFileForIndex(relPath, absPath, Math.round(st.mtimeMs), st.size);
+  let st;
+  let rec;
+  try {
+    st = await fsp.stat(absPath);
+    rec = await parseFileForIndex(relPath, absPath, Math.round(st.mtimeMs), st.size);
+    clearUnreadableFile(archiveDir, `memory/notes/${relPath}`);
+  } catch (err) {
+    if (isUnreadableFileError(err)) {
+      noteUnreadableFile(archiveDir, `memory/notes/${relPath}`, err);
+      return;
+    }
+    throw err;
+  }
 
   const prev = db.prepare(
     'SELECT stem_lower, name_lower, ext, kind, aliases_json, headings_json, blocks_json FROM files WHERE path = ?'
@@ -2019,8 +2037,14 @@ export async function applyMoveIndexUpdate(
     try {
       const abs = safeResolve(root, rel);
       const st = await fsp.stat(abs);
-      return await parseFileForIndex(rel, abs, Math.round(st.mtimeMs), st.size);
+      const rec = await parseFileForIndex(rel, abs, Math.round(st.mtimeMs), st.size);
+      clearUnreadableFile(archiveDir, `memory/notes/${rel}`);
+      return rec;
     } catch (err) {
+      if (isUnreadableFileError(err)) {
+        noteUnreadableFile(archiveDir, `memory/notes/${rel}`, err);
+        return null;
+      }
       if (err && err.code === 'ENOENT') return null;
       throw err;
     }
