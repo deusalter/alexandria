@@ -1,5 +1,6 @@
 /* Habitus: theme manifest and slots. What stands in its Library is drawn in specimens.js. */
 import * as kit from '../../js/theme-kit.js';
+import { headSpace } from '../../js/head-space.js';
 import { manuscript, specimen } from './specimens.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -141,7 +142,7 @@ kit.registerTheme({
 
       // A cell is red when one of its paragraphs stands in the window, or on the open page. Asked before anything is drawn, so that the page is laid out once.
       const foot = document.querySelector('.read-foot'), inSight = () => {
-        const top = document.getElementById('head').getBoundingClientRect().bottom + 10, bottom = (foot?.offsetHeight ? foot.getBoundingClientRect().top : innerHeight) - 10;
+        const top = headSpace().top + 10, bottom = (foot?.offsetHeight ? foot.getBoundingClientRect().top : innerHeight) - 10;
         return cells.map(({ blocks }) => { if (P.page.classList.contains('turned')) return blocks.some(b => P.seen(b)); const a = P.seen(blocks[0]), z = P.seen(blocks.at(-1)); return !!a && !!z && z.bottom > top && a.top < bottom; });
       };
       const first = inSight();

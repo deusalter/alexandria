@@ -33,7 +33,7 @@ export const stepAside = (api, waits) => Promise.all(waits.map((w) => api('POST'
 // room: { api, col, body, scroll, path(), save(), follow(), agentsHere, agentName, gloss, store, slot, coming, go, say(text, act) }
 export function makeNoted(room) {
   let left = null, novel = null, among = [], list = [], asking = null, dead = false, timer = 0, loading = null, stale = false, about = null, at = null;       // at: where you were writing when you asked
-  const place = h('div', { class: 'nc-work', hidden: true }), foot = h('div', { class: 'thr nc-do even' }), looked = new Set(), shut = new Set(), mine = new Set(), out = new Map(), name = (r) => whoDid(r, room.agentName); room.col.querySelector('.nc-top').after(place);
+  const place = h('div', { class: 'nc-work', hidden: true }), foot = h('div', { class: 'thr nc-do even' }), looked = new Set(), shut = new Set(), mine = new Set(), out = new Map(), name = (r) => whoDid(r, room.agentName); room.col.querySelector(':scope > .nc-list').before(place);
   const of = (r) => r.about.path === room.path() || r.pages.some((p) => p.path === room.path()) || r.changes.some((c) => c.path === room.path()), news = (r) => r.state === 'running' || (r.state === 'stopped' && !r.seen) || unseen(r) || (r.state === 'done' && !r.seen && !entries(r).length);
   const shown = (r) => !shut.has(r.id) && (mine.has(r.id) || (of(r) && news(r))), url = () => urlOf(novel.id), here = (r) => r.changes.filter((c) => c.path === room.path() && c.state === 'made');
   const width = () => (place.clientWidth || room.col.clientWidth) - 6;
@@ -60,7 +60,7 @@ export function makeNoted(room) {
   const back = () => { if (at == null) { const to = room.home(); to.focus({ preventScroll: true }); if (asking?.form.busy) to.addEventListener('click', (e) => { if (!e.detail && asking?.form.busy) { e.preventDefault(); e.stopImmediatePropagation(); } }, { capture: true, once: true }); /* a space you typed a moment too late is not a press */ } else room.body.back(at); if (!asking) at = null; }, full = (r) => opened.get(r.id) === room.path(), openHere = (id) => { for (const [x, path] of opened) if (path === room.path()) opened.delete(x); if (id) opened.set(id, room.path()); };
   const title = (n) => (n ? 'Chapter ' + n : novel.title);
   const there = (r, at, f) => { onWay({ ms: novel.id, id: r.id, found: f?.id, at }); room.go(at.n ? `#studio/${novel.id}/${String(at.n).padStart(2, '0')}` : '#human-memory/n/' + enc(at.path)); };
-  const body = makeBack({ agentName: room.agentName, wide: () => Math.round(width()), say: room.say, gloss: room.gloss, go: room.go, at: there, act, agentsHere: room.agentsHere, answer: (r, by) => begin(r, by && { by }), get here() { return room.path(); }, to: toChange,
+  const body = makeBack({ agentName: room.agentName, wide: () => Math.round(width()), say: room.say, gloss: room.gloss, go: room.go, at: there, act, agentsHere: room.agentsHere, answer: (r, by) => begin(r, by ? { by, ...(r.state === 'stopped' && r.ask ? { words: r.ask } : {}) } : null), get here() { return room.path(); }, to: toChange,
     there: (r, s, f) => (s.path === room.path() ? toChange({ ...s, instead: s.words }) : there(r, s, f)), mend: (r, f) => begin(null, mendsOf(r, f)), point: (r, id) => out.get(r.id)?.thread.show(id) });
   function make(r) {
     const it = { r }, open = () => { if (asking) close(); openHere(it.r.id); draw(); it.el.focus({ preventScroll: true }); };

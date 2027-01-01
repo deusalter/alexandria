@@ -142,7 +142,10 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   const keyOf = (w, b) => [b.w.toFixed(1), b.h.toFixed(1), b.face, look.night, w.spineColor, w.offered, titleOf(w), w.author, w.binding, hasPicture(w) && coverOf(w), w.progress, w.status, w.annotationCount].join('|');
   function book(w, b) {
     const { u } = look, it = h('div', { class: 'st-book' + (b.face ? ' face' : '') + (w.offered ? ' offered' : '') + (unknown(w) ? ' unknown' : '') + (w.id.startsWith('ms-') ? ' yours' : ''), id: 'book-' + w.id, role: 'option', 'aria-label': [w.title, w.author].filter(Boolean).join(', '),
-      style: { width: b.w + 'px', height: b.h + 'px' }, onclick: () => now.select(w.id), ondblclick: () => now.open(w.id) });
+      style: { width: b.w + 'px', height: b.h + 'px' },
+      onclick: e => (now.press ? now.press(w.id, e) : now.select(w.id)),
+      ondblclick: () => { if (!now.press) now.open(w.id); },
+      oncontextmenu: e => now.menu?.(w.id, e) });
     if (inside) it.append(...[inside(w, b, look)].flat());
     else if (b.flat) it.append(h('span', { class: 'lib-flat' }, titleOf(w)));
     else if (b.face && hasPicture(w)) it.append(picture(coverOf(w), { draggable: 'false', onerror: () => lost(w) }));

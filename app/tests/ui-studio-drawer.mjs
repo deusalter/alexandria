@@ -193,6 +193,13 @@ await studioSuite(({ t, check, open, here, put, settle }) => [
     ok((await p.evaluate(() => location.hash)) !== '#export/' + t.MS, 'Export opens as overlay without leaving the writing address');
     await p.keyboard.press('Tab');
     ok(await p.evaluate(() => !!document.activeElement?.closest('.desk-export')), 'Tab stays inside Export dialog');
+    equal(await p.locator('.press-kinds button').allTextContents(), ['Book PDF', 'E-book EPUB', 'Word', 'Markdown'], 'file formats are visible before Save');
+    const chapters = p.locator('.press-ask:has-text("Chapters") .menu-word > button');
+    await chapters.click();
+    await p.waitForSelector('.press-ask [role=menuitemradio]');
+    await p.keyboard.press('ArrowDown');
+    await p.keyboard.press('Escape');
+    equal(await chapters.evaluate(b => [b.getAttribute('aria-expanded'), b === document.activeElement, b.textContent]), ['false', true, 'Chapters: All'], 'Escape closes just the list and returns to All');
     await p.keyboard.type('XYZ');
     equal(await p.evaluate(() => AX.state.page.view.state.doc.toString()), docBefore, 'typing while Export is open does not modify the hidden draft');
     await p.keyboard.press('Escape');
@@ -264,10 +271,10 @@ await studioSuite(({ t, check, open, here, put, settle }) => [
     // Jumping to chapter 2 from the embedded drawer pushes Back/Forward history back to the exact line
     await p.locator('#ext-left-col .pp-row.chapter', { hasText: 'Harbour' }).click();
     await p.waitForFunction((id) => location.hash === `#studio/${id}/02`, t.MS);
-    await p.click('#back');
+    await p.goBack();
     await p.waitForFunction((id) => location.hash === `#studio/${id}/01`, t.MS);
     equal(await p.evaluate(() => AX.state.page.view.state.selection.main.head), ch1Head, 'Back returns to exact line left in embedded drawer');
-    await p.click('#forward');
+    await p.goForward();
     await p.waitForFunction((id) => location.hash === `#studio/${id}/02`, t.MS);
 
     // Tabs and Notes work inside the embedded container

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // UI test: the first weeks of someone who comes from Obsidian. Their days are in the daybook and the links to them lead
 // there; what a day shows is there; a note has the name of its file everywhere, and begins with words, not with signs.
+import { DAYBOOK } from './helpers/daybook.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -42,14 +43,14 @@ try {
   const page = await ctx.newPage();
   page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
   page.on('pageerror', (e) => errors.push(e.message));
-  const at = async (place) => { await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#${place}`); await page.reload(); };
+  const at = async (place) => { await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant${place}`); await page.reload(); };
   const hash = () => page.evaluate(() => decodeURIComponent(location.hash));
   const list = async () => (await call('GET', '/api/notes/list?recursive=true&limit=99')).notes;
 
   await runner.check('a link to a day leads to that day, and makes no note of its name', async () => {
     must(JSON.stringify(report.unresolved.map((x) => x.link)).includes('2026-11-01') && report.unresolved.length === 1, 'said to lead nowhere: ' + JSON.stringify(report.unresolved));
     const before = (await list()).length;
-    await at('human-memory/n/Home.md');
+    await at('#human-memory/n/Home.md');
     const links = page.locator('.ns .sheet > p').first().locator('a.wl');
     await links.first().waitFor();
     must((await links.evaluateAll((all) => all.map((a) => a.classList.contains('new')).join())) === 'false,false,true,false', 'a day is drawn as a note that is not there');
@@ -62,7 +63,7 @@ try {
   });
 
   await runner.check('a day shown in a note has its words, or the part that was asked for', async () => {
-    await at('human-memory/n/Home.md');
+    await at('#human-memory/n/Home.md');
     await page.locator('.ns .sheet .md-embed .md-embed img').waitFor(); // the picture of that day, which has no words
     const shown = page.locator('.ns .sheet .md-embed:not([data-kind="image"])');
     // By what stands there: a day further down that is not painted yet has no innerText.
@@ -75,7 +76,7 @@ try {
   });
 
   await runner.check('a day shows its pictures, and its links lead on', async () => {
-    await at('human-memory/daybook');
+    await at(DAYBOOK);
     const day = page.locator('.db-day', { hasText: 'Peas went in.' });
     await day.locator('img').waitFor();
     await waitForCondition(() => day.locator('img').evaluate((i) => i.complete && i.naturalWidth > 0 && i.width === 120), 'the picture did not come, or not as wide as it was asked for');
@@ -86,7 +87,7 @@ try {
   });
 
   await runner.check('a press below a drawing opens the paragraph you pressed, and Space ticks one box after another', async () => {
-    await at('human-memory/daybook');
+    await at(DAYBOOK);
     const day = page.locator('.db-day', { hasText: 'Just below it.' }), line = day.locator('.md-block', { hasText: 'Just below it.' });
     await day.locator('.md-mermaid-svg svg').waitFor();
     await line.evaluate((e) => e.scrollIntoView({ block: 'center' }));
@@ -96,7 +97,7 @@ try {
     must((await page.inputValue('.md-edit')) === 'Just below it.', 'it opened ' + JSON.stringify(await page.inputValue('.md-edit')));
     const now = await page.locator('.md-edit').boundingBox();
     must(Math.abs(now.y - r.y) < 30, `it went from ${r.y} to ${now.y}`);
-    await at('human-memory/daybook');
+    await at(DAYBOOK);
     await day.locator('.md-box').first().focus();
     await page.keyboard.press('Space');
     await waitForCondition(() => page.evaluate(() => document.activeElement.matches('.md-box') && document.activeElement.closest('.db-day').querySelectorAll('.md-box')[0] === document.activeElement), 'the keyboard left the box');
@@ -110,24 +111,24 @@ try {
     const all = await list(), garden = all.find((n) => n.path === 'Garden/Kitchen garden.md');
     must(garden.title === 'Kitchen garden', 'listed as ' + garden.title);
     must(all.find((n) => n.path === 'Garden/202611201530.md').title === 'A thought about frost', 'a row of digits is no name');
-    await at('human-memory/f/Garden');
+    await at('#human-memory/f/Garden');
     const row = page.locator('.fp-row', { hasText: 'Kitchen garden' });
     await row.locator('.fp-opening').waitFor();
     const said = (await row.innerText()).replace(/\s+/g, ' ');
     must(said.includes('Peas want cool nights, says the almanac in its own way.'), said);
-    await at('human-memory');
+    await at('#human-memory');
     await page.keyboard.press('Control+k');
     await page.keyboard.type('Kitchen gard');
     await page.locator('#finder .fi-hit', { hasText: 'Kitchen garden' }).first().waitFor();
   });
 
   await runner.check('a name that is taken is said to be, and the words you are writing do not become the name', async () => {
-    await at('human-memory/n/Garden/Beans.md');
+    await at('#human-memory/n/Garden/Beans.md');
     await page.fill('textarea.ns-title', 'Kitchen garden');
     await page.keyboard.press('Enter');
     await page.locator('#toast', { hasText: 'There is already a note called Kitchen garden in Garden.' }).waitFor();
     must((await page.inputValue('textarea.ns-title')) === 'Beans', 'the name it had is gone');
-    await at('human-memory/new/Garden');
+    await at('#human-memory/new/Garden');
     await page.waitForSelector('.ns-title:focus');
     await page.keyboard.type('Beans');
     await page.keyboard.press('Enter');

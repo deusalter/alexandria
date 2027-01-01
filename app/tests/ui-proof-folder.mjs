@@ -42,7 +42,7 @@ try {
   });
   await runner.check('with letters too large for both, and when the notes cannot be measured, the list has the side', async () => {
     const wide = () => page.evaluate(() => [document.querySelector('.ns-title').clientWidth, document.querySelectorAll('.p-range').length]);
-    await open('Quay', 'mordant'); await page.evaluate(() => { document.documentElement.style.fontSize = '24px'; }); await page.waitForTimeout(300); const [before] = await wide();
+    await open('Quay', 'mordant'); await page.evaluate(() => { document.documentElement.style.fontSize = '24px'; dispatchEvent(new Event('resize')); }); await page.waitForTimeout(300); const [before] = await wide();
     await open('Quay'); await page.evaluate(() => { document.documentElement.style.fontSize = '24px'; dispatchEvent(new Event('resize')); }); await waitForCondition(async () => { const [w, n] = await wide(); return !n && Math.abs(w - before) < 3; }, 'the name of the folder has no room; before it had ' + before, 5000);
     let no = 0, shut = true; await page.route('**/api/notes/rows', (r) => { no++; return shut ? r.fulfill({ status: 500, body: '{}' }) : r.continue(); }); await open('Quay'); await page.waitForTimeout(1200);
     must(no > 0 && no < 5, `it was asked ${no} times`); must(await page.evaluate(() => !document.querySelector('.has-range')), 'the side is empty'); shut = false;

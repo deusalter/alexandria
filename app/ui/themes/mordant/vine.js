@@ -70,7 +70,8 @@ export function vine(el, ctx) {
   const top = bodyR.top - pageR.top, H = P.body.offsetHeight * z, look = { z, ink, cells: P.layer && !reader ? null : painted(z, night) };
   const book = (reader && kit.A.get(P.id)?.workId) || P.id || '', seed = G.hashStr(P.id || 'vine') % 997, r = G.rng(seed);
   // The flower stands where the chapter begins, not at the head of its other pages, and never where a note is.
-  const title = P.col.querySelector('.text-head'), notes = (P.items.right || []).filter((it) => it.el.parentNode === P.right && it._top != null);
+  const narrowFull = P.page.classList.contains('full-book') && P.page.classList.contains('narrow');
+  const title = P.col.querySelector('.text-head'), notes = (P.items.right || []).filter((it) => (it.el.parentNode === P.right || (narrowFull && it.kind === 'yours')) && it._top != null);
   const flowers = reader && (scrolled || !title || !P.seen || !!P.seen(title)) && !notes.some((it) => it._top < TALL + 8);
   const foot = P.right.classList.contains('brim') ? rightR.bottom - pageR.top - 24 * z : Infinity; // a margin that scrolls: what is below is not in sight
   // It ends with its chapter: the next one has a flower of its own at its head.

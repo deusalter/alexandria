@@ -68,9 +68,14 @@ export function checkList(host) {
     h('div', { class: 'set-what' }, h('div', { class: 'set-wrong-said', title }, problem ? h('span', null, problem) : null, where ? h('span', { class: 'set-path set-soft' }, where) : null), what));
 
   // Under a heading that says what is wrong, it is not said again.
+  const choices = it => {
+    if (!it.aside && !it.leave) return action(it);
+    const other = it.aside ? h('button', { type: 'button', class: 'word', onclick: e => send({ id: it.id, aside: true }, e.currentTarget, e.detail === 0) }, it.aside) : leave([it]);
+    return h('div', { class: 'set-wrong-acts' }, action(it), other);
+  };
   const row = (it, said = true) => line(
     it.href && it.code !== 'alone' ? name('a', { class: 'set-name word', href: it.href }, called(it)) : name('span', { class: 'set-name' }, called(it)),
-    [said || it.code === 'book' ? it.problem : null, it.lost].filter(Boolean).join(' ') || null, it.code === 'restore' ? null : it.target || it.file, it.leave ? h('div', { class: 'set-wrong-acts' }, action(it), leave([it])) : action(it), it.detail || null);
+    [said || it.target || it.code === 'book' ? it.problem : null, it.lost].filter(Boolean).join(' ') || null, it.code === 'restore' || it.target === 'state.json' ? null : it.target || it.file, choices(it), it.detail || null);
 
   const together = group => (group.every(it => ['bring', 'restore', 'book', 'letters'].includes(it.fix.kind))
     ? h('button', { type: 'button', class: 'word', onclick: e => send({ ids: group.map(it => it.id) }, e.currentTarget, e.detail === 0) }, group.every(it => it.fix.mend || it.fix.kind === 'letters') ? 'Mend all' : 'Bring all back')
