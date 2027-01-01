@@ -697,7 +697,7 @@ try {
       },
     });
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=selvedge&light=day#studio/${twoId}/02`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=selvedge&light=day&reload=2#studio/${twoId}/02`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => Boolean(window.AX?.state?.page?.view && window.AX.state.page.view.state.doc.toString().includes('Chapter two note.')));
 
     // Walk Left from end of chapter 2 line (5 chars " end." + 1 Left over hidden ax-word-end 0), then Backspace once: must only select.
