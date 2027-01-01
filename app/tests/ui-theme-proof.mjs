@@ -764,22 +764,19 @@ try {
   });
 
   await runner.check('Proof Library renders bound books with page-proportional thickness, spine hinge, halftone shadows, crisp square edges, and stationary hit-boxes', async () => {
+    const corpus = await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: srv.headers })).text();
+    const inject = `;(() => { const A = ALEXANDRIA, one = A.works[0], get = A.get;
+      const extra = [
+        { ...one, id: 'w-thin-essay', title: 'Short Essay on Salt', short: 'Short Essay on Salt', author: 'A. Reed', authorSort: 'Reed', pages: 60, spineMm: 6, heightMm: 185 },
+        { ...one, id: 'w-long-novel', title: 'Long Novel of the North Sea', short: 'Long Novel of the North Sea', author: 'B. Marsh', authorSort: 'Marsh', pages: 820, spineMm: 48, heightMm: 235 },
+      ];
+      A.works.push(...extra);
+      A.get = (id) => extra.find((w) => w.id === id) || get(id);
+    })();`;
     const c = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' });
     await authenticateContext(c, srv);
     const p = await c.newPage(); p.setDefaultTimeout(20000); p.on('pageerror', (e) => errors.push(e.message));
-    await p.route('**/api/corpus.js*', async (route) => {
-      const res = await route.fetch();
-      const body = await res.text();
-      const inject = `;(() => { const A = ALEXANDRIA, one = A.works[0], get = A.get;
-        const extra = [
-          { ...one, id: 'w-thin-essay', title: 'Short Essay on Salt', short: 'Short Essay on Salt', author: 'A. Reed', authorSort: 'Reed', pages: 60, spineMm: 6, heightMm: 185 },
-          { ...one, id: 'w-long-novel', title: 'Long Novel of the North Sea', short: 'Long Novel of the North Sea', author: 'B. Marsh', authorSort: 'Marsh', pages: 820, spineMm: 48, heightMm: 235 },
-        ];
-        A.works.push(...extra);
-        A.get = (id) => extra.find((w) => w.id === id) || get(id);
-      })();`;
-      await route.fulfill({ response: res, body: body + inject });
-    });
+    await p.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: corpus + inject }));
     await p.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#library`, { waitUntil: 'load' });
     await shelf(p);
     await p.waitForSelector('#book-w-thin-essay .p-pages');
