@@ -16,6 +16,7 @@ export const routes = [
       const group = url.searchParams.get('group') || null;
       const shape = url.searchParams.get('shape') === 'atlas' ? 'atlas' : null;
       const allowStale = shape === 'atlas' && url.searchParams.get('stale') === '1';
+      const allowSkeleton = allowStale && url.searchParams.get('skeleton') === '1';
       const rawNotesOffset = url.searchParams.get('notesOffset');
       const rawNotesLimit = url.searchParams.get('notesLimit');
       const notesOffset = rawNotesOffset !== null && rawNotesOffset !== '' ? Number(rawNotesOffset) : null;
@@ -28,6 +29,7 @@ export const routes = [
         notesOffset,
         notesLimit,
         allowStale,
+        allowSkeleton,
         withMeta: allowStale,
       });
       const graph = allowStale ? result?.graph : result;
@@ -36,7 +38,11 @@ export const routes = [
         return;
       }
       const extraHeaders = allowStale && result?.stale
-        ? { 'X-Graph-Stale': '1', 'X-Graph-Revision': String(result.revision || 0) }
+        ? {
+            'X-Graph-Stale': '1',
+            'X-Graph-Revision': String(result.revision || 0),
+            ...(result.skeleton ? { 'X-Graph-Skeleton': '1' } : {}),
+          }
         : {};
       if (Buffer.isBuffer(graph)) sendJsonBytes(res, 200, graph, extraHeaders);
       else sendJson(res, 200, graph);
