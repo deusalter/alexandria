@@ -53,8 +53,8 @@ export function bookPage(o) {
       if (!el) return null; const word = rangeOf(el, w ? w.start : now.from, w ? w.end : now.from + 1); return { said: rangeOf(el, now.sentence.start, now.sentence.end), word: w && word, seen: sees(P, word), first: now.sentence.start ? null : el };
     },
     follow(now) {
-      const flow = o.flow(), P = flow.pageOf(now.place.textId), el = elementOf(P, now.place), at = now.word?.start ?? now.from; if (P && !now.place.block && flow.active === P && flow.place()?.block == null) return; if (el && flow.active === P) return flow.reveal(P, rangeOf(el, at, now.word?.end ?? at + 1), { byUser: true });
-      return flow.go(now.place.textId, { block: now.place.block, at, top: .28, byUser: true });
+      const flow = o.flow(), P = flow.pageOf(now.place.textId), el = elementOf(P, now.place), at = now.word?.start ?? now.from; if (P && !now.place.block && flow.active === P && flow.place()?.block == null) return; if (el && flow.active === P) return flow.reveal(P, rangeOf(el, at, now.word?.end ?? at + 1));
+      return flow.go(now.place.textId, { block: now.place.block, at, top: .28 });
     },
     begin() {
       const flow = o.flow(), P = flow.active; if (!P) return; const is = o.chosen(); if (is) return voice.read(text, { textId: P.id, block: is.block }, is.start);

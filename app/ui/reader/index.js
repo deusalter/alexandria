@@ -529,7 +529,7 @@ export function mount(host, route, ctx) {
     const from = pushBack ? leave(p.textId, true) : null;
     syncMoving = true;
     try {
-      const ok = await go({ ...p, was: true }, () => moveToSynced(entry, { pushBack }));
+      const ok = await go({ ...p, was: true }, () => moveToSynced(entry, { pushBack }), { automatic: true });
       if (!ok || dead) {
         if (pushBack) trail.pop();
         return false;
@@ -610,15 +610,15 @@ export function mount(host, route, ctx) {
   let cameFor = null;   // the words the address asked for when you came to where you are
   function leave(to, pushed = false) { const p = spot(); if (p) trail.push({ ...p, to, q: cameFor, pushed }); cameFor = null; if (trail.length > 20) trail.shift(); return p; }
   // False when the chapter could not be brought: you stay where you are, and can try again.
-  async function go(p, again = () => go(p)) { const resume = pace?.leaving(); ctx.closeExplain?.({ silent: true }); putOut(); plate.close(true); pageTarget = p.goto ? p : null; try { const P = await flow.go(p.textId, { block: p.block, at: p.at ?? p.start ?? 0, end: p.end, localPage: p.localPage || 0, localPages: p.localPages || 0, top: p.top ?? (p.at != null ? .02 : .3), come: p.sought || (!p.was && [p.block, p.to || p.block]) }); if (P) { bookPages.sync(P, p.goto ? 'goto' : 'jump'); flow.syncFolios(); } return true; } catch (e) { if (!dead) trouble(e, again); return false; } finally { if (pageTarget === p) pageTarget = null; resume?.(); } }
+  async function go(p, again = () => go(p), { automatic = false } = {}) { const resume = pace?.leaving(); ctx.closeExplain?.({ silent: true }); putOut(); plate.close(true); pageTarget = p.goto ? p : null; try { const P = await flow.go(p.textId, { block: p.block, at: p.at ?? p.start ?? 0, end: p.end, localPage: p.localPage || 0, localPages: p.localPages || 0, top: p.top ?? (p.at != null ? .02 : .3), come: p.sought || (!p.was && [p.block, p.to || p.block]), automatic }); if (P) { bookPages.sync(P, p.goto ? 'goto' : 'jump'); flow.syncFolios(); } return true; } catch (e) { if (!dead) trouble(e, again); return false; } finally { if (pageTarget === p) pageTarget = null; resume?.(); } }
   let stuck = null; function trouble(e, again) { if (flow.active) say(e.message, { word: 'Try again', fn: again }); else { stuck?.remove(); stuck = ctx.stuck(e.message, () => { stuck.remove(); stuck = null; again(); }); scroller.append(stuck); } }
   const landed = (jumpedFrom = null) => { visit.ends(); at = flow.place() || at; placeDirty = true; tellPlace(jumpedFrom, { forceSave: true }); };   // where you went yourself, or came back to your own place, is where you are
   async function jump(p) { aloud?.away(); const from = leave(p.textId, true); if (await go(p, () => jump(p))) landed(from); else trail.pop(); }
-  async function glance(p) { aloud?.away(); const from = leave(p.textId, true); visit.comes(true, null); if (await go(p, () => glance(p))) { at = flow.place() || at; visit.arrived(at); tellPlace(from); } else { visit.failed(); trail.pop(); } }   // a passage you look back at: your place stays where you were reading
-  async function comeBack(p, again, rest = null) {
+  async function glance(p) { aloud?.away(); const from = leave(p.textId, true); visit.comes(true, null); if (await go(p, () => glance(p), { automatic: true })) { at = flow.place() || at; visit.arrived(at); tellPlace(from); } else { visit.failed(); trail.pop(); } }   // a passage you look back at: your place stays where you were reading
+  async function comeBack(p, again, rest = null, { automatic = false } = {}) {
     const passage = 'visit' in p; if (passage) { visit.comes(true, null, p.visit); sought = p.sought || null; }
-    if (!await go(p, again)) { if (passage) visit.failed(); return false; }
-    if (rest) trail = rest; if (!passage) landed(); else { at = flow.place() || at; visit.arrived(at); tellPlace(); } return true;
+    if (!await go(p, again, { automatic: passage || automatic })) { if (passage) visit.failed(); return false; }
+    if (rest) trail = rest; if (!passage && !automatic) landed(); else { at = flow.place() || at; if (passage) visit.arrived(at); tellPlace(null, { save: !automatic }); } return true;
   }
   async function back() {
     const p = trail.at(-1);
@@ -826,7 +826,7 @@ export function mount(host, route, ctx) {
       }
       return { textId: loc.textId, localPage: loc.localPage, localPages: loc.localPages, goto: true, page: loc.page, pageLabel: formatPage(loc.page), quote: `Page ${formatPage(loc.page)}` + (label ? ` · ${label}` : '') };
     },
-    go: async (p) => { if (!panel.from) panel.from = spot(); const there = await go(p); lookingAt = p; highlight(looking, p); return there; }, back: () => { const p = panel.from; panel.from = null; returning = p && comeBack(p); },
+    go: async (p) => { if (!panel.from) panel.from = spot(); const there = await go(p, undefined, { automatic: true }); lookingAt = p; highlight(looking, p); return there; }, back: () => { const p = panel.from; panel.from = null; returning = p && comeBack(p, undefined, null, { automatic: true }); },
     stay: () => { const p = panel.from; panel.from = null; const now = flow.place(); if (p && now && (now.textId !== p.textId || now.block !== p.block || now.at !== p.at)) { trail.push({ ...p, to: flow.active.id, pushed: true }); landed(p); } else if (p) { landed(); } },
     bookmarks: () => bookmarks().sort((a, b) => upTo(a.textId, a.frac) - upTo(b.textId, b.frac)),
     notes: () => book.chapters.flatMap((c) => ctx.A.annotationsOn(c.id).filter((a) => a.quote || a.note).map((a) => ({ textId: c.id, block: a.target, start: a.start, end: a.end, quote: a.quote, note: a.note })).sort((a, b) => numberOf(a.block) - numberOf(b.block) || (a.start || 0) - (b.start || 0))),
@@ -1562,7 +1562,7 @@ export function mount(host, route, ctx) {
     if (isReload && savedPlace?.textId && book.chapter(savedPlace.textId) && savedPlace.textId !== p.textId) mine.holdLast = true;
     let coming = null; if (!flow.active) { const c = book.chapter(p.textId); scroller.append(coming = waiting(c.range ? null : c.title || c.label, book.work.title)); }
     const said = q && r.query.get('words'), gone = said && !p.was && await itsWords(p, said); if (said && (dead || asked !== mine)) { coming?.remove(); return false; }
-    const there = await go(p, again); coming?.remove(); if (dead || suspended || asked !== mine) return false;
+    const there = await go(p, again, { automatic: true }); coming?.remove(); if (dead || suspended || asked !== mine) return false;
     mine.coming = false; if (!there && asked === mine) asked = null; const now = flow.place(); if (!there) visit.failed();
     if (now) {
       at = now;
@@ -1572,7 +1572,7 @@ export function mount(host, route, ctx) {
       if (there && !id && !anew) trail = [];
       const freshSaved = store.get(KEY.place, null);
       const hadSaved = Boolean(freshSaved);
-      const explicitMove = !isReload && Boolean((id && id !== kept?.textId && !visit.on) || !hadSaved);
+      const explicitMove = !isReload && Boolean((id && id !== kept?.textId && !visit.on) || (id && (r.fresh || (st && 'block' in st && !r.restored)) && !visit.on && !sameSpot(now, freshSaved)) || !hadSaved);
       if (!explicitMove) {
         if (isReload && freshSaved?.textId && book.chapter(freshSaved.textId) && !sameSpot(now, freshSaved) && !visit.on && !anew && !q) {
           const savedSeq = seqOf(KEY.place);
@@ -1589,7 +1589,7 @@ export function mount(host, route, ctx) {
       tellPlace(null, { save: explicitMove, forceSave: explicitMove });
       if (syncedOffer && !offeringSync && !explicitMove) offerSynced(syncedOffer);
     } if (!there || !flow.active) return false;
-    if (scan) { const b = flow.active.blocks.get(p.block)?.b; if (anew) original.go(1, 0, { byUser: true }); else if (r.restored && st?.leaf != null) original.go(st.leaf, 0, { byUser: !isReload }); else if (b?.kind === 'pdf-page') original.go(b.page, 0, { byUser: false }); }
+    if (scan) { const b = flow.active.blocks.get(p.block)?.b; if (anew) original.go(1); else if (r.restored && st?.leaf != null) original.go(st.leaf, 0, { automatic: isReload }); else if (b?.kind === 'pdf-page') original.go(b.page, 0, { automatic: true }); }
     const noteTarget = p.noteId || p.flash;
     if (noteTarget && !light(p)) {
       const item = flow.active.items.right.find(i => i.id === noteTarget && i.kind === 'yours');
@@ -1952,7 +1952,7 @@ export function mount(host, route, ctx) {
       const pushTrail = !same && r.dir !== 'back' && (!r.restored || isVisit);
       const hop = () => { let step = null; if (pushTrail) leave(r.arg); else if (same && trail.at(-1)?.textId === r.arg && (trail.at(-1).to === r.arg || trail.at(-1).pushed)) step = trail.pop(); show(r, hop).then((there) => { if (there || dead) return; if (pushTrail) trail.pop(); else if (step) trail.push(step); }); }; hop(); } return true; },
     // Drawn again in the same place (another theme, a window opened over it): the same words stay under the eye.
-    again() { bookPages?.pause(); plate.close(true); const p = at; setFace(); flow.setType(tuned(), p); if (p && p.block == null && !flow.type.turned) flow.edge(false, false); panel.again(); passage.again(); const pending = pendingSyncedPlace(); const forceMove = resumeSync; resumeSync = false; if (pending && (forceMove || !readingHereNow())) { syncedOffer = pending; moveToSynced(pending); } else tellPlace(null, { save: false }); paint(); aloud?.draw(); if (flow.active) ctx.opened?.(flow.active); },
+    again() { bookPages?.pause(); plate.close(true); const p = at; setFace(); flow.setType(tuned(), p); if (p && p.block == null && !flow.type.turned) flow.edge(false, { automatic: true }); panel.again(); passage.again(); const pending = pendingSyncedPlace(); const forceMove = resumeSync; resumeSync = false; if (pending && (forceMove || !readingHereNow())) { syncedOffer = pending; moveToSynced(pending); } else tellPlace(null, { save: false }); paint(); aloud?.draw(); if (flow.active) ctx.opened?.(flow.active); },
     // The archive was read again: marks made, changed or taken away elsewhere, and what agents say, are followed on the pages that are here.
     follow() { flow.stay(() => { for (const c of book.chapters) { const P = flow.pageOf(c.id); if (P) { notes.follow(P, book.marks(P.id, P.chapter.blocks)); if (voices(P)) flow.settle(P); } } }); aloud?.draw(); },
     retune() { setFace(); flow.setType(tuned(), at); }, relayout() { flow.reflow(); },

@@ -1083,7 +1083,7 @@ export function makeFlow(scroller, o) {
     recomputeChunkTotals(P);
     return true;
   }
-  function loadChunk(P, ci, { atEnd = false, quiet = false, targetBlock = null, targetAt = 0, byUser = false } = {}) {
+  function loadChunk(P, ci, { atEnd = false, quiet = false, targetBlock = null, targetAt = 0, automatic = false } = {}) {
     if (!P?._chunked || ci < 0 || ci >= P._chunks.length) return;
     stopSteps(P);
     if (type.turned && P === active) leafBed.invalidate({ defer: true });
@@ -1110,8 +1110,8 @@ export function makeFlow(scroller, o) {
       }
       P.col.scrollLeft = to(P, sheet);
       leafBed.invalidate();
-      if (!quiet) { settle(P); tellNow(byUser); }
-      else { settle(P); tellNow(byUser); }
+      if (!quiet) { settle(P); tellNow(!automatic); }
+      else { settle(P); tellNow(!automatic); }
       const activeId = P.id;
       afterPaint(() => {
         if (active?.id !== activeId || !type.turned || !P._chunked) return;
@@ -2199,13 +2199,14 @@ export function makeFlow(scroller, o) {
     const globalSheet = geo.spread ? Math.floor(globalCol / 2) : globalCol;
     return clamp(globalSheet, 0, Math.max(0, (P.sheets || 1) - 1));
   }
-  function reveal(P, range, { top = .28, byUser = false } = {}) {
+  function reveal(P, range, { top = .28, automatic = false } = {}) {
     arrive(); const el = range || P.col, r = el.getBoundingClientRect(), first = el.startContainer ? headOf(el) : el.getClientRects?.()[0] || r;
     if (type.turned) { sheet = sheetOf(P, first); P.col.scrollLeft = to(P, sheet); settle(P); }
     else { const y = scroller.scrollTop + first.top - scroller.getBoundingClientRect().top - geo.H * top; scroller.scrollTop = y; short = y - scroller.scrollTop; if (carrying) { still = scroller.scrollTop; into = still - active.page.offsetTop; } }   // set again while held: held where it is now
+    const byUser = !automatic;
     if (P === active) { if (type.turned) tellNow(byUser); else { know(); tell(byUser); } } else tell(byUser);
   }
-  async function go(id, { block, at = 0, end = at, start = !block, top = .28, come = null, localPage = 0, localPages = 0, byUser = false } = {}) {   // come: the first and the last paragraph of what you came for
+  async function go(id, { block, at = 0, end = at, start = !block, top = .28, come = null, localPage = 0, localPages = 0, automatic = false } = {}) {   // come: the first and the last paragraph of what you came for
     const move = ++moving; arrive(); const P = await open(id, { block, localPage }); if (dead || move !== moving) return null; held = null;   // not before: when it cannot be brought, you are still at the same words
     if (come) P.come?.(...come);
     if (!type.turned && P._chunked) ensureFullBlocks(P);
@@ -2244,7 +2245,7 @@ export function makeFlow(scroller, o) {
         scroller.scrollTop = P.page.offsetTop + (ownPages > 1 ? far * ((target - 1) / (ownPages - 1)) : 0);
       }
     } else if (start) { sheet = 0; if (type.turned) P.col.scrollLeft = 0; else scroller.scrollTop = P.page.offsetTop; }
-    if (block && P.blocks.has(block)) { const el = P.blocks.get(block).el; reveal(P, el._text ? rangeOf(el, at, Math.max(at + 1, end)) || el : el, { top }); if (!type.turned) settle(P); }
+    if (block && P.blocks.has(block)) { const el = P.blocks.get(block).el; reveal(P, el._text ? rangeOf(el, at, Math.max(at + 1, end)) || el : el, { top, automatic: true }); if (!type.turned) settle(P); }
     else settle(P);
     if (localPage > 1 && !block) {
       const landed = place();
@@ -2253,7 +2254,7 @@ export function makeFlow(scroller, o) {
       hold({ textId: id, block: block && P.blocks.has(block) ? block : null, at, top });
     }
     if (momentum && !type.turned) carry();   // also when the chapter was on the page already
-    if (byUser) tellNow(true); else tell();
+    if (!automatic) tellNow(true); else tell(false);
     return P;
   }
 
@@ -2298,7 +2299,7 @@ export function makeFlow(scroller, o) {
         }
       } else {
         if (next > maxS) {
-          if (ensureNextChunk(P, P._chunkHi)) { lastTurnAt = performance.now(); loadChunk(P, P._chunkHi + 1, { atEnd: false, byUser: true }); return; }
+          if (ensureNextChunk(P, P._chunkHi)) { lastTurnAt = performance.now(); loadChunk(P, P._chunkHi + 1, { atEnd: false }); return; }
           if (P._chunkTail > 0 && next < P._chunkSheetStart + P._chunkSheets) {
             lastTurnAt = performance.now();
             leafBed.animate(P, sheet, next, d);
@@ -2306,7 +2307,7 @@ export function makeFlow(scroller, o) {
           }
           return;
         }
-        if (next < minS && P._chunkLo > 0) { lastTurnAt = performance.now(); loadChunk(P, P._chunkLo - 1, { atEnd: true, byUser: true }); return; }
+        if (next < minS && P._chunkLo > 0) { lastTurnAt = performance.now(); loadChunk(P, P._chunkLo - 1, { atEnd: true }); return; }
       }
     }
     lastTurnAt = performance.now();
@@ -2314,28 +2315,28 @@ export function makeFlow(scroller, o) {
     leafBed.animate(P, from, next, d);
   }
   // A chapter on or back; the start or the end of this one.
-  function edge(end, byUser = true) {
+  function edge(end, { automatic = false } = {}) {
     const P = active; if (!P) return; held = null; endCarry();
     if (type.turned) {
       if (P._chunked) {
         if (end) {
           if (P._chunksComplete) {
             const targetCi = P._chunks.length - 1;
-            if (P._provisional || P._chunkIdx !== targetCi) { lastTurnAt = performance.now(); loadChunk(P, targetCi, { atEnd: 'words', byUser }); return; }
+            if (P._provisional || P._chunkIdx !== targetCi) { lastTurnAt = performance.now(); loadChunk(P, targetCi, { atEnd: 'words', automatic }); return; }
           } else {
             lastTurnAt = performance.now();
-            go(P.id, { block: P.chapter.blocks.at(-1).id, at: 0 }).then(() => { if (byUser) tellNow(true); });
+            go(P.id, { block: P.chapter.blocks.at(-1).id, at: 0, automatic });
             return;
           }
         } else if (P._provisional || P._chunkLo !== 0) {
           lastTurnAt = performance.now();
-          loadChunk(P, 0, { atEnd: false, byUser });
+          loadChunk(P, 0, { atEnd: false, automatic });
           return;
         }
       }
       const from = sheet, next = end ? words(P) - 1 : 0; if (next === from) return; lastTurnAt = performance.now(); leafBed.animate(P, from, next, next > from ? 1 : -1);
     }
-    else { scroller.scrollTo({ top: P.page.offsetTop + (end ? P.page.offsetHeight - geo.H * .8 : 0) }); tellNow(byUser); }
+    else { scroller.scrollTo({ top: P.page.offsetTop + (end ? P.page.offsetHeight - geo.H * .8 : 0) }); tellNow(!automatic); }
   }
   const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   // When a smooth scroll has ended. At the start or the end of a book nothing moves and nothing ends, so not for ever.
@@ -2421,8 +2422,8 @@ export function makeFlow(scroller, o) {
     if (type.turned && at.behind && P.tail) { sheet = P.sheets - 1; P.col.scrollLeft = to(P, sheet); settle(P); tellNow(); return; }   // you stay on the page behind the last words
     const words = (p) => { const x = p?.block && P.blocks.get(p.block); return x && (x.el._text ? rangeOf(x.el, p.at, p.at + 1) || x.el : x.el); }, x = words(at), mid = type.turned && x && words(at.mid);
     // A line less above, and the first words of the page you turned to stand at the foot of the one before: it stays open all the same.
-    if (mid) { const box = (e) => e.startContainer ? headOf(e) : e.getClientRects()[0] || e.getBoundingClientRect(), a = box(x), foot = P.col.getBoundingClientRect().bottom - a.top < geo.line * 3.5; if (foot && sheetOf(P, box(mid)) === sheetOf(P, a) + 1) { held = null; reveal(P, mid); return; } }
-    if (x) { if (!type.turned) under(P); reveal(P, x, { top: at.top ?? (kept === null ? .02 : kept / geo.H) }); if (!type.turned) settle(P); }   // a passage you came to stays as far down the page as it was
+    if (mid) { const box = (e) => e.startContainer ? headOf(e) : e.getClientRects()[0] || e.getBoundingClientRect(), a = box(x), foot = P.col.getBoundingClientRect().bottom - a.top < geo.line * 3.5; if (foot && sheetOf(P, box(mid)) === sheetOf(P, a) + 1) { held = null; reveal(P, mid, { automatic: true }); return; } }
+    if (x) { if (!type.turned) under(P); reveal(P, x, { top: at.top ?? (kept === null ? .02 : kept / geo.H), automatic: true }); if (!type.turned) settle(P); }   // a passage you came to stays as far down the page as it was
     else if (type.turned) { sheet = 0; P.col.scrollLeft = 0; settle(P); tellNow(); } else { under(P); scroller.scrollTop = P.page.offsetTop + Math.max(0, off); settle(P); tell(); }
     hold({ textId: P.id, block: at.block, at: at.at, top: at.top, mid: at.mid });
   }

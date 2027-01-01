@@ -345,6 +345,250 @@ try {
     assert.equal(kept, 't-harbor-3', 'older disk place did not overwrite newer in-memory place');
   });
 
+  await runner.check('every way a person moves in a book saves the place shown on screen (Pages and Scroll), while automatic moves do not overwrite a newer place', async () => {
+    const moveCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(moveCtx, { ...srv, baseUrl: base, headers: { 'X-Alexandria-Token': srv.token } });
+    const mp = await moveCtx.newPage();
+    mp.setDefaultTimeout(patient(15000));
+    const screenAt = () => mp.evaluate(() => {
+      const p = window.AX.state.page.flow.place();
+      return { textId: p?.textId || null, block: p?.block ?? null, at: p?.at || 0, sheet: p?.sheet || 1, book: p?.book || 0 };
+    });
+    const waitSettled = async () => {
+      await mp.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      await mp.evaluate(async () => { if (window.AX?.store?.settled) await window.AX.store.settled(); });
+    };
+    const diskPlace = async () => {
+      const st = JSON.parse(await fs.readFile(path.join(root, 'state.json'), 'utf8'));
+      return st[`place.${WORK_ID}`] || null;
+    };
+    const expectSavedMatchesScreen = async (label, before) => {
+      await waitSettled();
+      const scr = await screenAt();
+      const saved = await diskPlace();
+      assert.ok(saved, `${label}: saved place exists`);
+      if (before) {
+        assert.ok(
+          scr.textId !== before.textId || scr.block !== before.block || scr.sheet !== before.sheet || Math.abs(scr.book - before.book) > 0.001,
+          `${label}: screen actually moved (before=${JSON.stringify(before)}, after=${JSON.stringify(scr)})`
+        );
+      }
+      assert.equal(saved.textId, scr.textId, `${label}: saved textId matches screen (saved=${JSON.stringify(saved)}, screen=${JSON.stringify(scr)})`);
+      assert.equal(saved.block ?? null, scr.block ?? null, `${label}: saved block matches screen (saved=${JSON.stringify(saved)}, screen=${JSON.stringify(scr)})`);
+      return scr;
+    };
+    try {
+      for (const mode of ['pages', 'scroll']) {
+        await mp.goto(`${base}/ui/index.html?theme=proof&light=night&nohint#reader/t-harbor-1`, { timeout: 30000 });
+        await mp.waitForSelector('.book .blk');
+        await mp.evaluate((wantTurned) => window.AX.state.page.flow.setType({ turned: wantTurned }), mode === 'pages');
+        await mp.waitForSelector(mode === 'pages' ? '.book.turned .blk' : '.book.scrolled .blk');
+        // Clear any leftover bookmark from the previous mode.
+        await mp.evaluate((id) => window.AX.store.set(`marks.${id}`, []), WORK_ID);
+
+        const steps = [
+          {
+            name: 'ArrowRight',
+            run: async () => { await mp.keyboard.press('ArrowRight'); },
+          },
+          {
+            name: 'Space / PageDown',
+            run: async () => { await mp.keyboard.press('PageDown'); },
+          },
+          {
+            name: 'mouse wheel',
+            run: async () => {
+              await mp.evaluate(() => {
+                const s = document.querySelector('.page-run');
+                if (window.AX.state.page.flow.type.turned) {
+                  s.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 160, deltaMode: 0 }));
+                } else {
+                  s.scrollTop += 300;
+                  s.dispatchEvent(new Event('scroll'));
+                }
+              });
+            },
+          },
+          {
+            name: 'j sentence-by-sentence past current page',
+            run: async () => {
+              const start = await screenAt();
+              const startNum = Number(String(start.block || ':0').split(':')[1]) || 0;
+              let moved = false;
+              for (let i = 0; i < 60; i += 1) {
+                await mp.keyboard.press('j');
+                const now = await screenAt();
+                const nowNum = Number(String(now.block || ':0').split(':')[1]) || 0;
+                if (now.textId !== start.textId || (now.block && now.block !== start.block && nowNum > startNum)) {
+                  moved = true;
+                  break;
+                }
+              }
+              assert.ok(moved, `${mode}: pressing j moved the page to a later paragraph`);
+            },
+          },
+          {
+            name: 'k sentence-by-sentence back to an earlier page',
+            run: async () => {
+              const start = await screenAt();
+              const startNum = Number(String(start.block || ':0').split(':')[1]) || 0;
+              let moved = false;
+              for (let i = 0; i < 60; i += 1) {
+                await mp.keyboard.press('k');
+                const now = await screenAt();
+                const nowNum = Number(String(now.block || ':0').split(':')[1]) || 0;
+                if (now.textId !== start.textId || (now.block !== start.block && nowNum < startNum)) {
+                  moved = true;
+                  break;
+                }
+              }
+              assert.ok(moved, `${mode}: pressing k moved the page to an earlier paragraph`);
+              await mp.keyboard.press('Escape');
+            },
+          },
+          {
+            name: 'End (chapter end)',
+            run: async () => { await mp.keyboard.press('End'); },
+          },
+          {
+            name: 'Home (chapter start)',
+            run: async () => { await mp.keyboard.press('Home'); },
+          },
+          {
+            name: '] (next chapter)',
+            run: async () => {
+              const was = (await screenAt()).textId;
+              await mp.keyboard.press(']');
+              await mp.waitForFunction((w) => window.AX.state.page.flow.active?.id !== w, was);
+            },
+          },
+          {
+            name: '[ (previous chapter)',
+            run: async () => {
+              const was = (await screenAt()).textId;
+              await mp.keyboard.press('[');
+              await mp.waitForFunction((w) => window.AX.state.page.flow.active?.id !== w, was);
+            },
+          },
+          {
+            name: 'G (Go to page)',
+            run: async () => {
+              const total = await mp.evaluate(() => {
+                const m = /of\s+~?(\d+)/.exec(document.querySelector('.read-foot .read-n')?.textContent || '');
+                return m ? Number(m[1]) : 10;
+              });
+              const targetPage = Math.max(2, Math.min(total, Math.round(total * 0.6)));
+              await mp.keyboard.press('g');
+              await mp.waitForSelector('.goto-line:not([hidden]) .goto-input');
+              await mp.locator('.goto-line .goto-input').fill(String(targetPage));
+              await mp.keyboard.press('Enter');
+              await mp.waitForSelector('.goto-line', { state: 'hidden' });
+            },
+          },
+          {
+            name: 'Contents (pick Chapter 3)',
+            run: async () => {
+              await mp.keyboard.press('c');
+              await mp.waitForSelector('.page-panel:not([hidden]) .pp-row.chapter');
+              await mp.locator('.page-panel .pp-row.chapter:has-text("Chapter 3")').click();
+              await mp.waitForFunction(() => window.AX.state.page.flow.active?.id === 't-harbor-3');
+            },
+          },
+          {
+            name: 'Back (.way-back)',
+            run: async () => {
+              await mp.mouse.move(640, 780);
+              await mp.waitForSelector('.read-foot .way-back');
+              await mp.locator('.read-foot .way-back').click();
+              await mp.waitForFunction(() => window.AX.state.page.flow.active?.id !== 't-harbor-3');
+            },
+          },
+          {
+            name: 'Find (search result in Chapter 2)',
+            run: async () => {
+              await mp.keyboard.press('f');
+              await mp.waitForSelector('.page-panel:not([hidden]) .pp-find');
+              await mp.locator('.page-panel .pp-find').fill('Chapter 2 paragraph 18');
+              await mp.waitForSelector('.page-panel .pp-row.words');
+              await mp.locator('.page-panel .pp-row.words').first().click();
+              await mp.waitForFunction(() => window.AX.state.page.flow.place()?.block === 't-harbor-2:19');
+            },
+          },
+          {
+            name: 'Bookmark (save, leave, return via Bookmarks tab)',
+            run: async () => {
+              await mp.keyboard.press('b');
+              await mp.waitForFunction((id) => (window.AX.store.get(`marks.${id}`, []) || []).length > 0, WORK_ID);
+              await mp.keyboard.press('[');
+              await mp.waitForFunction(() => window.AX.state.page.flow.active?.id === 't-harbor-1');
+              await mp.keyboard.press('c');
+              await mp.waitForSelector('.page-panel [role="tab"]:text-is("Bookmarks")');
+              await mp.locator('.page-panel [role="tab"]:text-is("Bookmarks")').click();
+              await mp.waitForSelector('.page-panel .pp-row');
+              await mp.locator('.page-panel .pp-row').first().click();
+              await mp.waitForFunction(() => window.AX.state.page.flow.active?.id === 't-harbor-2');
+            },
+          },
+          {
+            name: 'Line of the book (.read-thread click)',
+            run: async () => {
+              await mp.mouse.move(640, 780);
+              await mp.waitForFunction(() => !document.body.classList.contains('book-away'));
+              const box = await mp.locator('.read-thread').boundingBox();
+              assert.ok(box && box.width > 0, `${mode}: read-thread has a box`);
+              await mp.mouse.click(box.x + box.width * 0.85, box.y + Math.max(1, box.height / 2));
+              await mp.waitForFunction(() => window.AX.state.page.flow.active?.id === 't-harbor-3');
+            },
+          },
+          {
+            name: 'jumpTo (sidebar / notes beside / tie link)',
+            run: async () => {
+              await mp.evaluate(() => window.AX.state.page.jumpTo({ textId: 't-harbor-2', block: 't-harbor-2:12', at: 0 }));
+              await mp.waitForFunction(() => window.AX.state.page.flow.place()?.block === 't-harbor-2:12');
+            },
+          },
+        ];
+
+        for (const step of steps) {
+          const before = await screenAt();
+          await step.run();
+          await expectSavedMatchesScreen(`${mode} · ${step.name}`, before);
+        }
+
+        // Automatic moves (Contents preview + Escape cancel, resize, switching Pages/Scroll) must NOT overwrite a newer synced place.
+        const curState = JSON.parse(await fs.readFile(path.join(root, 'state.json'), 'utf8'));
+        const newerSeq = Math.max(Date.now() * 1000 + 80000, (curState._rev?.[`place.${WORK_ID}`]?.seq || 0) + 10000);
+        curState[`place.${WORK_ID}`] = { textId: 't-harbor-3', block: 't-harbor-3:25', at: 0, book: 0.91 };
+        curState._rev = { ...(curState._rev || {}), [`place.${WORK_ID}`]: { seq: newerSeq, at: Date.now() + 5000 } };
+        await atomicWriteJson(path.join(root, 'state.json'), curState);
+        await mp.evaluate(async () => { await window.AX.store.refresh(); });
+
+        // Preview in Contents then cancel with Escape.
+        await mp.keyboard.press('c');
+        await mp.waitForSelector('.page-panel:not([hidden]) .pp-row.chapter');
+        await mp.keyboard.press('ArrowDown');
+        await mp.waitForTimeout(150);
+        await mp.keyboard.press('Escape');
+        await mp.waitForSelector('.page-panel', { state: 'hidden' });
+
+        // Resize window and toggle Pages/Scroll.
+        await mp.setViewportSize({ width: 960, height: 700 });
+        await mp.waitForTimeout(120);
+        await mp.keyboard.press('p');
+        await mp.waitForTimeout(120);
+        await mp.keyboard.press('p');
+        await mp.setViewportSize({ width: 1280, height: 800 });
+        await waitSettled();
+
+        const afterAuto = await diskPlace();
+        assert.equal(afterAuto?.textId, 't-harbor-3', `${mode}: automatic moves preserved newer synced textId`);
+        assert.equal(afterAuto?.block, 't-harbor-3:25', `${mode}: automatic moves preserved newer synced block`);
+      }
+    } finally {
+      await moveCtx.close();
+    }
+  });
+
   await runner.check('reading aloud saves the reading place as the voice advances (Pages and Scroll)', async () => {
     const aloudCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
     await aloudCtx.addInitScript(voices({ pace: 2 }));
