@@ -144,12 +144,14 @@ try {
       await clearPageCounts(page);
 
       // Snapshot cold unopened estimates for ALL ten classics BEFORE opening any book at this setting.
-      const cold = await page.evaluate(async () => {
+      const { cold, boxInfo } = await page.evaluate(async () => {
         await import('/ui/js/book-pages-browser.js');
-        const { createBookPageModel } = await import('/ui/js/places/book-pages-count.js');
-        return window.ALEXANDRIA.works
-          .filter(w => !w.guide)
-          .map(w => {
+        const { createBookPageModel, pageBoxOf } = await import('/ui/js/places/book-pages-count.js');
+        const list = window.ALEXANDRIA.works.filter(w => !w.guide);
+        const box = pageBoxOf(list[0]);
+        return {
+          boxInfo: { read: box.read, line: box.line, linesPerPage: box.linesPerPage, cpl: +box.cpl.toFixed(1), avgRatio: +box.avgRatio.toFixed(3), close: +box.close.toFixed(3) },
+          cold: list.map(w => {
             const pm = createBookPageModel(w);
             return {
               id: w.id,
@@ -158,7 +160,8 @@ try {
               est: pm.total,
               complete: pm.complete,
             };
-          });
+          }),
+        };
       });
       assert.equal(cold.length, 10, `expected 10 classics, got ${cold.length}`);
 
@@ -208,7 +211,7 @@ try {
         if (i === 1) peerCalEst = preOpenEst;
       }
 
-      console.log(`\n[${label}]`);
+      console.log(`\n[${label}] ${JSON.stringify(boxInfo)}`);
       for (const r of rows) {
         console.log(`  ${r.title.padEnd(24)} cold=${String(r.cold).padStart(4)} (${(r.coldPct >= 0 ? '+' : '') + r.coldPct.toFixed(2)}%)  cal=${String(r.cal).padStart(4)} (${(r.calPct >= 0 ? '+' : '') + r.calPct.toFixed(2)}%)  actual=${String(r.actual).padStart(4)}`);
       }

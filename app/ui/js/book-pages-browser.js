@@ -252,6 +252,7 @@ function measureFontMetrics(workId) {
   pTight.textContent = 'nn';
   const col = document.createElement('div');
   col.className = 'column';
+  col.style.cssText = `font-family:${readingFontFamily(workId)};font-size:${read}px;font-kerning:normal;font-variant-ligatures:common-ligatures;font-variant-numeric:oldstyle-nums proportional-nums;text-rendering:optimizeLegibility;`;
   col.append(pSample, pGap, pTight);
   const box = document.createElement('div');
   box.className = 'book even';
