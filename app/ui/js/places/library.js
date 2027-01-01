@@ -478,10 +478,13 @@ export function mount(main, r, app) {
     if (!shelf.isConnected) return;
     const rowsInfo = shelf._rows?.();
     const isGrid = shelf.classList.contains('cells');
+    const firstBook = isGrid ? rowsInfo?.p?.rows?.[0]?.books?.[0] : null;
     const cols = isGrid ? (rowsInfo?.p?.rows?.[0]?.books?.length || 0) : 0;
     const rowH = isGrid ? (rowsInfo?.p?.rowH || 0) : 0;
+    const cellW = firstBook?.w || 0;
+    const cellH = firstBook?.h || 0;
     preFlap = { id, scrollTop: shelf.scrollTop };
-    ctx.flapLock = { mode: shelf.dataset.mode || '', cols, rowH, theme: state.theme };
+    ctx.flapLock = { mode: shelf.dataset.mode || '', cols, rowH, cellW, cellH, theme: state.theme };
     const bookEl = document.getElementById('book-' + id);
     if (bookEl) {
       ctx.anchorY = bookEl.getBoundingClientRect().top - shelf.getBoundingClientRect().top;
