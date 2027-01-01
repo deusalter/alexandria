@@ -1254,7 +1254,7 @@ export function mount(host, route, ctx) {
       }
       return;
     }
-    if (!flow.type.turned || e.target?.closest?.('#finder, .menu, .ask-box, .dl-dock, .near-plate, .page-panel, .type-line, .goto-line, .word-leaf, .margin, .note, .gloss, .cf, .edge-sign-btn, .ex-sign, .ex-card, .fnote, .fnref')) return;
+    if (!flow.type.turned || e.target?.closest?.('#finder, .menu, .ask-box, .dl-dock, .near-plate, .page-panel, .type-line, .goto-line, .word-leaf, .note, .gloss, .cf, .edge-sign-btn, .ex-sign, .ex-card, .fnote, .fnref')) return;
     const strip = barStripAt(e.clientX, e.clientY);
     if (!strip) return;
     const barEl = strip === 'top' ? document.getElementById('head') : strip === 'corner' ? document.getElementById('rail-corner') : foot;

@@ -110,7 +110,7 @@ await check('foot updates (chapter count, font loading, way-back redraw) between
   // update arrives between down and up.
   await p.keyboard.press('c');
   await p.waitForSelector('.page-panel .pp-row.chapter');
-  await p.locator('.page-panel .pp-row.chapter').nth(4).click();
+  await p.locator('.page-panel .pp-row.chapter:has-text("Spouter-Inn")').click();
   await p.waitForSelector('.read-foot .way-back');
   const wbBox = await p.locator('.read-foot .way-back').boundingBox();
   ok(wbBox && wbBox.width > 0, 'way-back button visible');
