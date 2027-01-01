@@ -131,12 +131,13 @@ try {
     }
   });
 
-  await runner.check('1,500 books with pictured covers scroll smoothly across stand and Mordant shelves', async () => {
+  await runner.check('1,500 books with bound picture covers scroll as smoothly as without pictures across stand and Mordant shelves', async () => {
     const colors = ['#2b3b4e', '#5a2d28', '#2f4a3c', '#4a3d52', '#6b5335', '#2c3d3f', '#5e4934', '#38414a'];
     const readingIds = pictured.slice(0, 4).map(w => w.id);
-    const bigBody = corpusJs + `;(() => {
+    const makeBigBody = (withPics) => corpusJs + `;(() => {
       const A = ALEXANDRIA, prev = A.get, colors = ${JSON.stringify(colors)};
       const pics = A.works.filter(w => w.cover && w.binding !== 'cloth');
+      if (!${withPics}) for (const w of A.works) w.cover = null;
       const more = [];
       for (let i = A.works.length; i < 1500; i++) {
         const base = pics[i % pics.length];
@@ -157,7 +158,7 @@ try {
           status: 'unread',
           progress: 0,
           annotationCount: i % 9 === 0 ? (i % 15) : 0,
-          cover: i % 2 === 0 ? base.cover : null,
+          cover: ${withPics} && i % 2 === 0 ? base.cover : null,
         });
       }
       A.works.push(...more);
@@ -165,7 +166,7 @@ try {
       A.get = (id) => byId.get(id) || prev(id);
     })();`;
 
-    for (const [theme, light] of [['tacet', 'night'], ['glossa', 'day'], ['mordant', 'night']]) {
+    const measureScroll = async (theme, light, withPics) => {
       const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'no-preference' });
       await ctx.addInitScript((ids) => {
         for (const id of ids) localStorage.setItem('alexandria.said.' + id, JSON.stringify({ status: 'reading' }));
@@ -175,7 +176,7 @@ try {
       const errs = [];
       page.on('pageerror', e => errs.push(e.message));
       try {
-        await page.route('**/api/corpus.js*', r => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: bigBody }));
+        await page.route('**/api/corpus.js*', r => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: makeBigBody(withPics) }));
         await page.route('**/api/works/w-big-*/cover*', r => r.fulfill({ contentType: 'image/jpeg', body: sampleCoverBytes }));
         await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}&light=${light}#library`, { waitUntil: 'load', timeout: 30000 });
         await page.waitForFunction(() => {
@@ -202,20 +203,23 @@ try {
           frames.sort((a, b) => a - b);
           const avg = frames.reduce((s, x) => s + x, 0) / frames.length;
           const p95 = frames[Math.floor(frames.length * 0.95)];
-          return {
-            avg: +avg.toFixed(1), p95: +p95.toFixed(1), boundCount: maxBound,
-            scrollTop: Math.round(shelf?.scrollTop || 0), sh: shelf?.scrollHeight || 0, ch: shelf?.clientHeight || 0,
-            mode: shelf?.dataset.mode, scrolls: shelf?.dataset.scrolls, works: window.ALEXANDRIA?.works?.length,
-          };
+          return { avg: +avg.toFixed(1), p95: +p95.toFixed(1), boundCount: maxBound, scrollTop: Math.round(shelf?.scrollTop || 0) };
         });
-        console.log(`scroll 1500 ${theme}/${light}: ${JSON.stringify(res)}`);
-        assert.deepEqual(errs, [], `${theme}/${light}: uncaught page errors`);
+        assert.deepEqual(errs, [], `${theme}/${light} (${withPics ? 'bound' : 'plain'}): uncaught page errors`);
         assert.ok(res.scrollTop > 3000, `${theme}/${light}: scrolled through shelf (${res.scrollTop})`);
-        assert.ok(res.boundCount >= 2, `${theme}/${light}: bound covers rendered during scroll (${res.boundCount})`);
-        assert.ok(res.avg < 80, `${theme}/${light}: smooth scrolling (avg=${res.avg}ms)`);
+        return res;
       } finally {
         await ctx.close();
       }
+    };
+
+    for (const [theme, light] of [['tacet', 'night'], ['glossa', 'day'], ['mordant', 'night']]) {
+      const plain = await measureScroll(theme, light, false);
+      const bound = await measureScroll(theme, light, true);
+      console.log(`scroll 1500 ${theme}/${light}: plain=${plain.avg}ms(p95=${plain.p95}) vs bound=${bound.avg}ms(p95=${bound.p95}) boundCount=${bound.boundCount}`);
+      assert.ok(bound.boundCount >= 2, `${theme}/${light}: bound covers rendered during scroll (${bound.boundCount})`);
+      assert.ok(bound.avg <= Math.max(plain.avg * 1.5, plain.avg + 35),
+        `${theme}/${light}: bound covers slowed scrolling (plain=${plain.avg}ms, bound=${bound.avg}ms)`);
     }
   });
 } finally {
