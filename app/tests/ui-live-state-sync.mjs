@@ -605,6 +605,114 @@ try {
     }
   });
 
+  await runner.check('long chunked chapter (>600 paragraphs) in Pages: finishChain never overwrites place on bookmark preview Escape or resize', async () => {
+    const LONG_WORK = 'w-long-harbor';
+    const textDir = path.join(root, 'books', LONG_WORK, 'text');
+    await fs.mkdir(textDir, { recursive: true });
+    const textIds = [];
+    for (let n = 1; n <= 2; n += 1) {
+      const id = `t-long-${n}`;
+      textIds.push(id);
+      const blocks = [
+        { id: `${id}:1`, kind: 'h', text: `Long Chapter ${n}` },
+        ...Array.from({ length: 720 }, (_, i) => ({
+          id: `${id}:${i + 2}`,
+          kind: 'p',
+          text: `Long Chapter ${n} paragraph ${i + 1}. The outer breakwater held through the night while the tide moved past the stone steps and the lantern glowed from the watch house.`,
+        })),
+      ];
+      await atomicWriteJson(path.join(textDir, `${String(n).padStart(3, '0')}.json`), {
+        id,
+        workId: LONG_WORK,
+        n,
+        title: `Long Chapter ${n}`,
+        short: `Long Chapter ${n}`,
+        label: `Long Chapter ${n}`,
+        form: 'prose',
+        words: 18000,
+        blocks,
+        footnotes: [],
+      });
+    }
+    await atomicWriteJson(path.join(root, 'books', LONG_WORK, 'meta.json'), {
+      id: LONG_WORK,
+      title: 'Long Harbor Ledger',
+      short: 'Long Harbor Ledger',
+      author: 'Clara Vermeer',
+      authorSort: 'Vermeer, Clara',
+      year: 1902,
+      language: 'English',
+      kind: 'novel',
+      status: 'reading',
+      progress: 0.2,
+      pages: 400,
+      quotable: true,
+      textIds,
+    });
+    notifyArchiveChanged(root);
+
+    const curState = JSON.parse(await fs.readFile(path.join(root, 'state.json'), 'utf8'));
+    const seqBase = Math.max(Date.now() * 1000 + 200000, (curState._rev?.[`place.${WORK_ID}`]?.seq || 0) + 10000);
+    curState['nav.keep.reader'] = false;
+    curState[`place.${LONG_WORK}`] = { textId: 't-long-1', block: 't-long-1:400', at: 0, book: 0.28 };
+    curState[`bookmarks.${LONG_WORK}`] = [
+      { textId: 't-long-2', block: 't-long-2:600', at: 0, quote: 'Long Chapter 2 paragraph 599.', frac: 0.83, date: '2026-12-31' },
+    ];
+    curState._rev = {
+      ...(curState._rev || {}),
+      [`place.${LONG_WORK}`]: { seq: seqBase, at: Date.now() },
+      [`bookmarks.${LONG_WORK}`]: { seq: seqBase + 1, at: Date.now() },
+    };
+    await atomicWriteJson(path.join(root, 'state.json'), curState);
+
+    const longCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(longCtx, { ...srv, baseUrl: base, headers: { 'X-Alexandria-Token': srv.token } });
+    const lp = await longCtx.newPage();
+    lp.setDefaultTimeout(patient(20000));
+    try {
+      await lp.goto(`${base}/ui/index.html?theme=mordant&light=day&nohint#reader/${LONG_WORK}`, { timeout: 30000 });
+      await lp.waitForSelector('.book .blk');
+      await lp.evaluate(() => window.AX.state.page.flow.setType({ turned: true }));
+      await lp.waitForSelector('.book.turned .blk');
+      await lp.waitForFunction(() => window.AX.state.page.flow.active?.id === 't-long-1' && window.AX.state.page.flow.active?._chunked && window.AX.state.page.flow.active?._chunksComplete, null, { timeout: patient(20000) });
+
+      // 1. Preview a bookmark at paragraph 600 of a 720-paragraph chapter, wait for finishChain to settle it, then press Escape.
+      await lp.keyboard.press('c');
+      await lp.waitForSelector('.page-panel:not([hidden]) [role="tab"]:text-is("Bookmarks")');
+      await lp.locator('.page-panel [role="tab"]:text-is("Bookmarks")').click();
+      await lp.waitForSelector('.page-panel .pp-row');
+      await lp.keyboard.press('ArrowDown');
+      await lp.waitForFunction(() => window.AX.state.page.flow.active?.id === 't-long-2' && window.AX.state.page.flow.active?._chunked && window.AX.state.page.flow.active?._chunksComplete, null, { timeout: patient(20000) });
+      await lp.keyboard.press('Escape');
+      await lp.waitForSelector('.page-panel', { state: 'hidden' });
+      await lp.waitForFunction(() => window.AX.state.page.flow.active?.id === 't-long-1', null, { timeout: patient(10000) });
+      await lp.evaluate(async () => { if (window.AX?.store?.settled) await window.AX.store.settled(); });
+      const afterPreview = JSON.parse(await fs.readFile(path.join(root, 'state.json'), 'utf8'));
+      assert.equal(afterPreview[`place.${LONG_WORK}`]?.textId, 't-long-1', 'bookmark preview + Escape kept saved textId at t-long-1');
+      assert.equal(afterPreview[`place.${LONG_WORK}`]?.block, 't-long-1:400', 'bookmark preview + Escape kept saved block at t-long-1:400');
+
+      // 2. Another computer writes t-long-1:700; resizing to 900x700 triggers finishChain in Pages and must NOT overwrite t-long-1:700.
+      const stSync = JSON.parse(await fs.readFile(path.join(root, 'state.json'), 'utf8'));
+      const newerSeq = Math.max(Date.now() * 1000 + 300000, (stSync._rev?.[`place.${LONG_WORK}`]?.seq || 0) + 10000);
+      stSync[`place.${LONG_WORK}`] = { textId: 't-long-1', block: 't-long-1:700', at: 0, book: 0.48 };
+      stSync._rev = { ...(stSync._rev || {}), [`place.${LONG_WORK}`]: { seq: newerSeq, at: Date.now() + 5000 } };
+      await atomicWriteJson(path.join(root, 'state.json'), stSync);
+      await lp.evaluate(async () => { await window.AX.store.refresh(); });
+      await lp.waitForFunction(() => /Newer place in this chapter\./.test(document.querySelector('.read-foot .read-status')?.textContent || ''), null, { timeout: patient(10000) });
+
+      await lp.setViewportSize({ width: 900, height: 700 });
+      await lp.waitForFunction(() => window.innerWidth === 900);
+      await lp.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      await lp.waitForFunction(() => window.AX.state.page.flow.active?.id === 't-long-1' && window.AX.state.page.flow.active?._chunked && window.AX.state.page.flow.active?._chunksComplete, null, { timeout: patient(20000) });
+      await lp.evaluate(async () => { if (window.AX?.store?.settled) await window.AX.store.settled(); });
+      const afterResize = JSON.parse(await fs.readFile(path.join(root, 'state.json'), 'utf8'));
+      assert.equal(afterResize[`place.${LONG_WORK}`]?.textId, 't-long-1', 'resize in long chunked chapter kept newer synced textId');
+      assert.equal(afterResize[`place.${LONG_WORK}`]?.block, 't-long-1:700', 'resize in long chunked chapter kept newer synced block t-long-1:700');
+    } finally {
+      await longCtx.close();
+    }
+  });
+
   await runner.check('reading aloud saves the reading place as the voice advances (Pages and Scroll)', async () => {
     const aloudCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
     await aloudCtx.addInitScript(voices({ pace: 2 }));

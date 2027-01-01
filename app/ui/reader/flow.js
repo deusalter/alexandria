@@ -1229,7 +1229,7 @@ export function makeFlow(scroller, o) {
         const targetBlock = cur?.block || P._provisional.targetBlock;
         const targetAt = cur?.at || 0;
         const targetCi = Math.max(0, chunkIndexForBlock(P, targetBlock));
-        loadChunk(P, targetCi, { quiet: true, targetBlock, targetAt });
+        loadChunk(P, targetCi, { quiet: true, targetBlock, targetAt, automatic: true });
         o.onCount?.(P);
         if (P === active) tellNow();
         return;
