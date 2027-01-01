@@ -109,7 +109,8 @@ const second = el => { const walk = document.createTreeWalker(el, NodeFilter.SHO
 export const said = (...words) => words.map(x => String(x ?? '').replace(/\s+/g, ' ').trim()).join('\n');
 /** An agent's words in the left margin: { kind, title, text, fullText, foot, inferred }. */
 export function agentGloss(agent, opts) {
-  const gx = h('div', { class: 'gx', html: md(opts.text) });
+  const shortHtml = opts.html ?? md(opts.text);
+  const gx = h('div', { class: 'gx', html: shortHtml });
   let toggle = null;
   if (opts.fullText && opts.fullText !== opts.text) {
     let open = false;
@@ -119,7 +120,7 @@ export function agentGloss(agent, opts) {
       'aria-expanded': 'false',
       onclick: () => {
         open = !open;
-        gx.innerHTML = md(open ? opts.fullText : opts.text);
+        gx.innerHTML = open ? md(opts.fullText) : shortHtml;
         toggle.textContent = open ? 'Show less' : 'Read the rest';
         toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
         if (state.page) layoutMargins(state.page);

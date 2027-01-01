@@ -556,3 +556,221 @@ export function stripTruncatedMarks(text) {
   s = s.replace(/(?<=\S)(\*{1,3}|__|==|~~|`)(?=$|[\s.,;:!?”’»…\-–—])/g, (m, d) => (countOf(d) === 1 ? '' : m));
   return s.replace(/\s+/g, ' ').trim();
 }
+
+const RAW_ANGLE_URL_RE = /<(?:https?:\/\/|mailto:)[^>\s]+>/gi;
+const RAW_BARE_URL_RE = /(^|[\s([{"'“‘«—–-])https?:\/\/[^\s<>)\]"'”’»]+/gi;
+const INLINE_TAG_RE = /(^|[\s([{"'“‘«—–-])#([\p{L}][\p{L}\p{N}_/-]*)/gu;
+const MID_HEADING_RE = /(^|\s)#{1,6}[ \t]+(?=\S)/g;
+
+function stripRawUrlsAndTags(str) {
+  let s = String(str || '');
+  // Preserve fallback host if the whole string is only a bare/angle URL
+  const onlyUrl = /^\s*<?(https?:\/\/([^/\s<>)]+)[^\s<>)]*)>?\s*$/i.exec(s);
+  if (onlyUrl) return onlyUrl[2];
+  s = s
+    .replace(RAW_ANGLE_URL_RE, '')
+    .replace(RAW_BARE_URL_RE, '$1')
+    .replace(/\(\s*\)/g, '')
+    .replace(/\[\s*\]/g, '')
+    // Clean truncated wikilinks or markdown links at the end of a cut string
+    .replace(/\[\[[^\]|\n]*\|([^\]\n]*)$/g, '$1')
+    .replace(/\[\[([^\]\n]*)$/g, '$1')
+    .replace(/!?\[([^\]\n]+)\]\([^)\n]*$/g, '$1')
+    .replace(/\[\[|\]\]/g, '')
+    .replace(INLINE_TAG_RE, '$1$2');
+  return s;
+}
+
+function stripLoneDelims(str) {
+  let s = String(str || '');
+  const counts = new Map();
+  const countOf = (d) => {
+    if (!counts.has(d)) counts.set(d, s.split(d).length - 1);
+    return counts.get(d);
+  };
+  s = s.replace(/(^|[\s(“‘«\-–—])(\*{1,3}|__|==|~~|`)(?=\S)/g, (m, pre, d) => (countOf(d) === 1 ? pre : m));
+  counts.clear();
+  s = s.replace(/(?<=\S)(\*{1,3}|__|==|~~|`)(?=$|[\s.,;:!?”’»…\-–—])/g, (m, d) => (countOf(d) === 1 ? '' : m));
+  return s;
+}
+
+function cutPlainWord(s, maxWords, maxChars, ellipsis) {
+  let out = s.replace(/\s+/g, ' ').trim();
+  if (!out) return '';
+  let cut = false;
+  if (Number.isFinite(maxWords) && maxWords > 0) {
+    const words = out.split(' ');
+    if (words.length > maxWords) {
+      out = words.slice(0, maxWords).join(' ');
+      cut = true;
+    }
+  }
+  if (Number.isFinite(maxChars) && maxChars > 0 && out.length > maxChars) {
+    const slice = out.slice(0, maxChars);
+    const sp = slice.lastIndexOf(' ');
+    if (sp > 0) {
+      out = slice.slice(0, sp);
+    } else if (typeof Intl !== 'undefined' && Intl.Segmenter) {
+      let best = '';
+      for (const seg of new Intl.Segmenter('en', { granularity: 'word' }).segment(out)) {
+        if (seg.index + seg.segment.length > maxChars) break;
+        best += seg.segment;
+      }
+      out = best.trim() || slice;
+    } else {
+      out = slice;
+    }
+    cut = true;
+  }
+  if (!cut) return out;
+  const trimmed = out.replace(/[,;:\s–—-]+$/, '').trim() || out;
+  return ellipsis ? trimmed + '…' : trimmed;
+}
+
+/**
+ * Clean a note, answer, or title into a single readable plain-text line:
+ * strips Markdown headings, emphasis stars, wikilinks, raw links, and inline #tags,
+ * and cuts strictly on a word boundary.
+ */
+export function plainLine(text, { maxWords = Infinity, maxChars = Infinity, ellipsis = true } = {}) {
+  const raw = String(text || '');
+  if (!raw.trim()) return '';
+  let s = plainMarkdown(raw, { blocks: true, collapse: false });
+  s = s.replace(MID_HEADING_RE, '$1');
+  s = stripRawUrlsAndTags(s);
+  s = stripLoneDelims(s.replace(/\s+/g, ' ').trim());
+  return cutPlainWord(s, maxWords, maxChars, ellipsis);
+}
+
+const escHtml = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const curlyQuotesFn = (s) => String(s ?? '')
+  .replace(/(^|[\s([{“‘—–-])"(?=\S)/g, '$1“')
+  .replace(/"/g, '”')
+  .replace(/(^|[\s([{“—–-])'(?=\S)/g, '$1‘')
+  .replace(/'/g, '’');
+
+function prepareForInlineHtml(text) {
+  let s = String(text || '').replace(/\r\n?/g, '\n');
+  s = s.replace(/<!--[\s\S]*?(?:-->|$)/g, '');
+  s = s.replace(/\[\^[^\]\s]+\]/g, '');
+  s = s.replace(/(^|\n)[ \t]*(`{3,}|~{3,})[^\n]*\n([\s\S]*?)\n[ \t]*\2[ \t]*(?=\n|$)/g, '$1$3');
+  s = stripBlockPrefixes(s);
+  s = s.replace(MID_HEADING_RE, '$1');
+  return s;
+}
+
+/**
+ * Render a short note/answer/preview line as safe HTML keeping genuine bold and italic
+ * (`<strong>` / `<em>`), with zero raw stars, `[[ ]]`, `#`, or raw links, cut strictly at a word.
+ */
+export function inlineMarkdownHtml(text, { maxWords = Infinity, maxChars = Infinity, curlyQuotes = false, ellipsis = true } = {}) {
+  const raw = String(text || '');
+  if (!raw.trim()) return '';
+  const prepared = prepareForInlineHtml(raw);
+  const tokens = parseInlineTokens(prepared);
+
+  // Flatten formatted tokens into a linear list of { text, bold, italic } runs while stripping raw links/tags/lone marks.
+  const runs = [];
+  const pushText = (str, bold, italic) => {
+    const cleaned = stripLoneDelims(stripRawUrlsAndTags(str));
+    if (!cleaned) return;
+    if (runs.length && runs[runs.length - 1].bold === bold && runs[runs.length - 1].italic === italic) {
+      runs[runs.length - 1].text += cleaned;
+    } else {
+      runs.push({ text: cleaned, bold, italic });
+    }
+  };
+  const visit = (toks, bold, italic) => {
+    for (const tok of toks) {
+      if (tok.kind === 'strong') visit(tok.children || [{ kind: 'text', text: tok.text }], true, italic);
+      else if (tok.kind === 'em') visit(tok.children || [{ kind: 'text', text: tok.text }], bold, true);
+      else if (tok.kind === 'strong-em') visit(tok.children || [{ kind: 'text', text: tok.text }], true, true);
+      else if (tok.kind === 'link' || tok.kind === 'image') {
+        if (tok.children?.length) visit(tok.children, bold, italic);
+        else pushText(tok.text, bold, italic);
+      } else {
+        pushText(tok.text, bold, italic);
+      }
+    }
+  };
+  visit(tokens, false, false);
+
+  // Normalize whitespace across runs so consecutive spaces collapse cleanly without losing boundaries between styled runs.
+  const normRuns = [];
+  let prevEndedSpace = true;
+  for (const r of runs) {
+    let t = r.text.replace(/\s+/g, ' ');
+    if (prevEndedSpace) t = t.replace(/^ /, '');
+    if (!t) continue;
+    prevEndedSpace = t.endsWith(' ');
+    normRuns.push({ text: t, bold: r.bold, italic: r.italic });
+  }
+  while (normRuns.length && !normRuns[normRuns.length - 1].text.trim()) normRuns.pop();
+  if (normRuns.length) normRuns[normRuns.length - 1].text = normRuns[normRuns.length - 1].text.trimEnd();
+  if (!normRuns.length) return '';
+
+  const bounded = Number.isFinite(maxWords) || Number.isFinite(maxChars);
+  let outRuns = normRuns;
+  let cut = false;
+
+  if (bounded) {
+    // Split runs into word/space pieces while preserving formatting, then take whole words within limits.
+    const pieces = [];
+    for (const r of normRuns) {
+      for (const m of r.text.matchAll(/\s+|\S+/g)) {
+        pieces.push({ text: m[0], space: /^\s+$/.test(m[0]), bold: r.bold, italic: r.italic });
+      }
+    }
+    const kept = [];
+    let wordsUsed = 0;
+    let charsUsed = 0;
+    for (let i = 0; i < pieces.length; i++) {
+      const p = pieces[i];
+      if (p.space) {
+        if (kept.length) kept.push(p);
+        continue;
+      }
+      const nextSpaceLen = kept.length && kept[kept.length - 1].space ? 1 : 0;
+      const nextChars = charsUsed + nextSpaceLen + p.text.length;
+      if (wordsUsed >= maxWords || (charsUsed > 0 && nextChars > maxChars)) {
+        cut = true;
+        break;
+      }
+      if (wordsUsed === 0 && p.text.length > maxChars && Number.isFinite(maxChars)) {
+        const sliced = cutPlainWord(p.text, Infinity, maxChars, false);
+        kept.push({ ...p, text: sliced });
+        cut = true;
+        break;
+      }
+      if (nextSpaceLen) charsUsed += 1;
+      kept.push(p);
+      wordsUsed += 1;
+      charsUsed += p.text.length;
+    }
+    while (kept.length && kept[kept.length - 1].space) kept.pop();
+    if (cut && kept.length) {
+      kept[kept.length - 1] = {
+        ...kept[kept.length - 1],
+        text: kept[kept.length - 1].text.replace(/[,;:\s–—-]+$/, '') || kept[kept.length - 1].text,
+      };
+    }
+    outRuns = [];
+    for (const p of kept) {
+      if (outRuns.length && outRuns[outRuns.length - 1].bold === p.bold && outRuns[outRuns.length - 1].italic === p.italic) {
+        outRuns[outRuns.length - 1].text += p.text;
+      } else {
+        outRuns.push({ text: p.text, bold: p.bold, italic: p.italic });
+      }
+    }
+  }
+
+  let html = outRuns.map((r) => {
+    const t = escHtml(curlyQuotes ? curlyQuotesFn(r.text) : r.text);
+    if (r.bold && r.italic) return `<strong><em>${t}</em></strong>`;
+    if (r.bold) return `<strong>${t}</strong>`;
+    if (r.italic) return `<em>${t}</em>`;
+    return t;
+  }).join('');
+  if (cut && ellipsis && html) html += '…';
+  return html;
+}

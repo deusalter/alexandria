@@ -2,6 +2,7 @@
    The drawing itself is a page of its own; ui/graphs/hosted.js says what they tell each other. */
 import { A, agentName, api, chapterOf, isChapter, provLabel } from '../archive.js';
 import { h } from '../dom.js';
+import { inlineMarkdownHtml, plainLine } from '../plain-markdown.js';
 import { announce } from '../pieces.js';
 import { timelineOf } from '../places/graph.js';
 import { hrefFor, openTarget } from '../router.js';
@@ -57,8 +58,9 @@ const cloth = id => (id.startsWith('note:') ? 'var(--p-you)' : within(id).find(x
 const yearOf = n => within(n.id).find(x => x.yearLabel && x.year === n.year)?.yearLabel || (n.year < 0 ? `${-n.year} BC` : n.year);
 /* A chapter goes by "Its book · Its name": the book is said small, above. */
 const split = n => {
-  const at = n.title.indexOf(' · ');
-  return at > 0 && A.typeOf(n.id) !== 'work' ? [n.title.slice(0, at), n.title.slice(at + 3)] : [null, n.title];
+  const raw = plainLine(n.title, { ellipsis: false });
+  const at = raw.indexOf(' · ');
+  return at > 0 && A.typeOf(n.id) !== 'work' ? [raw.slice(0, at), raw.slice(at + 3)] : [null, raw];
 };
 const kindOf = n =>
   [isChapter(n.id) ? 'chapter' : THING[n.kind] || n.kind, n.by === 'book' ? null : provLabel(n.by), yearOf(n)].filter(Boolean).join(' · ');
@@ -67,10 +69,10 @@ const above = n => (split(n)[0] ? [split(n)[0], yearOf(n)].filter(Boolean).join(
 const said = (why, by, kind) =>
   AGENTS.includes(by)
     ? [
-        h('div', { class: 'th-say mk-agent' + (GUESSED.includes(kind) ? ' mk-inferred' : ''), 'data-agent': by }, h('p', null, why)),
+        h('div', { class: 'th-say mk-agent' + (GUESSED.includes(kind) ? ' mk-inferred' : ''), 'data-agent': by }, h('p', { html: inlineMarkdownHtml(why, { ellipsis: false }) })),
         h('div', { class: 'th-by' }, h('span', { class: 'mk-name', 'data-agent': by }, agentName(by))),
       ]
-    : h('p', null, why);
+    : h('p', { html: inlineMarkdownHtml(why, { ellipsis: false }) });
 
 /** stage: where to stand. tell(message): speaks to the drawing. */
 export function graphCard(stage, tell, opts = {}) {
@@ -170,8 +172,11 @@ export function graphCard(stage, tell, opts = {}) {
       ...n.ties.filter(t => t.marked).sort((a, b) => at.get(a).localeCompare(at.get(b), 'en', { numeric: true })),
       ...n.ties.filter(inside).sort((a, b) => at.get(a).localeCompare(at.get(b), 'en', { numeric: true })),
     ];
-    const book = (split(n)[0] || n.title) + ' · ';
-    const short = title => (title.startsWith(book) ? title.slice(book.length) : title);
+    const book = (split(n)[0] || plainLine(n.title, { ellipsis: false })) + ' · ';
+    const short = title => {
+      const clean = plainLine(title, { ellipsis: false });
+      return clean.startsWith(book) ? clean.slice(book.length) : clean;
+    };
     const word = t => (t.marked ? 'marked' : t.named ? 'named in' : !inside(t) ? TIE[t.kind] || t.kind : n.kind === 'work' || n.kind === 'author' ? 'holds' : 'in');
     let last = '';
     const many = new Map(); // how many of each word: of a long list only the first are shown until you ask
@@ -234,7 +239,7 @@ export function graphCard(stage, tell, opts = {}) {
         import('../morning.js'),
       ]);
       const words = got?.note?.content && passageIn(got.note.content);
-      return words ? words.replace(/\*{1,3}/g, '') : null;
+      return words ? plainLine(words, { maxWords: 36, maxChars: 240 }) : null;
     } catch {
       return null;
     }
@@ -394,8 +399,18 @@ export function graphCard(stage, tell, opts = {}) {
       // Its two pages may have to be brought first; meanwhile the card says why.
       pages.then(() => {
         if (!why.isConnected || card.hidden) return;
-        const href = addressOf(foot.id) || addressOf(top.id);
-        const open = href ? h('a', { class: 'mbt main', href }, 'Open') : h('span', { tabindex: -1 }, found.title);
+        const footHref = addressOf(foot.id);
+        const href = footHref || addressOf(top.id);
+        const openId = footHref ? foot.id : top.id;
+        const open = href ? h('a', {
+          class: 'mbt main',
+          href,
+          onclick: (e) => {
+            if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || typeof opts.openNode !== 'function') return;
+            e.preventDefault();
+            opts.openNode(href, openId);
+          },
+        }, 'Open') : h('span', { tabindex: -1 }, found.title);
         const here = lost() || card.contains(document.activeElement) || atFoot(document.activeElement);
         over = join(found, { below: [h('div', { class: 'th-acts' }, open)] });
         over.classList.add('gc-over');
@@ -612,9 +627,10 @@ export function graphFind(foot, tell) {
         announce('Nothing by that name');
       }
       const titleOf = n => {
-        const at = n.kind === 'folder' ? n.title.indexOf(' · ') : -1;
-        if (at > 0) return h('span', { class: 'gc-to' }, h('span', { class: 'gc-pre' }, n.title.slice(0, at + 3)), n.title.slice(at + 3));
-        return h('span', { class: 'gc-to' }, n.title);
+        const clean = plainLine(n.title, { ellipsis: false });
+        const at = n.kind === 'folder' ? clean.indexOf(' · ') : -1;
+        if (at > 0) return h('span', { class: 'gc-to' }, h('span', { class: 'gc-pre' }, clean.slice(0, at + 3)), clean.slice(at + 3));
+        return h('span', { class: 'gc-to' }, clean);
       };
       const more = m.total > shown.length ? h('li', { class: 'gc-kind' }, `and ${m.total - shown.length} more`) : null;
       list.replaceChildren(
