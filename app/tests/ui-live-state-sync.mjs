@@ -551,7 +551,7 @@ try {
           {
             name: 'jumpTo (sidebar / notes beside / tie link)',
             run: async () => {
-              await mp.evaluate(() => window.AX.state.page.jumpTo({ textId: 't-harbor-2', block: 't-harbor-2:12', at: 0 }));
+              await mp.evaluate(() => window.AX.state.place.jumpTo({ textId: 't-harbor-2', block: 't-harbor-2:12', at: 0 }));
               await mp.waitForFunction(() => window.AX.state.page.flow.place()?.block === 't-harbor-2:12');
             },
           },
