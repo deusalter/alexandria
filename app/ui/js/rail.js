@@ -83,6 +83,8 @@ let afterPlacePending = false;
 let pointerDown = false;
 let railPointerDown = false;
 let railDragging = false;
+let lastDragX = -1;
+let lastDragY = -1;
 let menuOpenedByPointer = false;
 let railBusyUntil = 0;
 let lastRailScrollAt = 0;
@@ -912,6 +914,7 @@ export function syncRailState() {
     deferredRailDraw = false;
     drawRailContext();
   } else if (nowOpen && !wasOpen) {
+    revealActiveInRail();
     requestAnimationFrame(() => revealActiveInRail());
   }
   if (nowOpen) {
@@ -1793,6 +1796,7 @@ function drawStudioRail(host, seq) {
       after: () => {
         studioDrawer.placeIn(drawerSlot);
         adoptedStudioDrawer = studioDrawer;
+        revealActiveInRail(host);
         requestAnimationFrame(() => revealActiveInRail(host));
       },
     });
@@ -2036,7 +2040,7 @@ export function syncRailHighlight() {
   }
 }
 
-const RAIL_SCROLLERS = '.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned, .nc-list';
+const RAIL_SCROLLERS = '.rh-scroll, .rh-chapters, .pp-list, .pp-toc.embedded.scroll-end, .pp-notes-list, .rh-pinned, .nc-list';
 function updateFade(el) {
   const over = el.scrollHeight - el.clientHeight > 2;
   el.classList.toggle('rh-fade-up', over && el.scrollTop > 2);
@@ -2044,6 +2048,9 @@ function updateFade(el) {
 }
 function syncRailFades(host = document.getElementById('rail-here')) {
   if (!host || !isLeft() || !isRailOpen()) return;
+  for (const el of host.querySelectorAll('.pp-toc.embedded:not(.scroll-end)')) {
+    el.classList.remove('rh-fade-up', 'rh-fade-down');
+  }
   for (const el of host.querySelectorAll(RAIL_SCROLLERS)) updateFade(el);
 }
 function revealActiveInPane(pane, selector = '.on, .here') {
@@ -2068,8 +2075,12 @@ function revealActiveInRail(host = document.getElementById('rail-here')) {
   if (shelfPane) revealActiveInPane(shelfPane, '[data-lib-show].on, .rh-ch.on, .rh-item.on');
   const chPane = host.querySelector('.rh-chapters');
   if (chPane) revealActiveInPane(chPane, '.rh-ch.on');
-  const ppList = host.querySelector('.pp-list');
-  if (ppList) revealActiveInPane(ppList, '.pp-row.here, .pp-row[aria-selected="true"]');
+  const ppTocScroll = host.querySelector('.desk-panel.pp-toc.embedded.scroll-end');
+  if (ppTocScroll) revealActiveInPane(ppTocScroll, '.pp-row.here, .pp-row[aria-selected="true"]');
+  else {
+    const ppList = host.querySelector('.pp-list');
+    if (ppList) revealActiveInPane(ppList, '.pp-row.here, .pp-row[aria-selected="true"]');
+  }
   syncRailFades(host);
 }
 
@@ -2131,6 +2142,7 @@ export function drawRailContext({ background = false } = {}) {
     else if (surface === 'morning') drawMorningRail(host);
     else redrawRail(host, [], { force: true });
     if (isRailOpen()) {
+      revealActiveInRail(host);
       requestAnimationFrame(() => revealActiveInRail(host));
       queueRailFace();
     }
@@ -2378,7 +2390,9 @@ export function initRail() {
     const r = head.getBoundingClientRect();
     const hovered = head.matches(':hover') || Boolean(corner?.matches(':hover'));
     const pointerInside = afterDrag
-      ? hovered
+      ? (lastDragX >= 0
+        ? (lastDragX <= r.right + BORDER_BUFFER_PX && lastDragY >= r.top && lastDragY <= r.bottom)
+        : hovered)
       : (lastMouseX >= 0
         ? (lastMouseX <= r.right + BORDER_BUFFER_PX && lastMouseY >= r.top && lastMouseY <= r.bottom)
         : hovered);
@@ -2388,9 +2402,10 @@ export function initRail() {
     const rem = barUseRemainingMs({ ignoreLinkFocus: skipFocus });
     if (rem === 0) {
       leaveDeferred = false;
+      const refX = afterDrag && lastDragX >= 0 ? lastDragX : lastMouseX;
       const delay = afterPlacePending
         ? 120
-        : (lastMouseX >= 0 && lastMouseX <= r.right + WIDE_MARGIN_PX ? LEAVE_MARGIN_MS : LEAVE_FAR_MS);
+        : (refX >= 0 && refX <= r.right + WIDE_MARGIN_PX ? LEAVE_MARGIN_MS : LEAVE_FAR_MS);
       scheduleLeave(delay, { fromPlace: skipFocus });
     } else if (Number.isFinite(rem)) {
       leaveDeferred = false;
@@ -2404,53 +2419,53 @@ export function initRail() {
   // stays through a wide margin + ~500ms grace, a slanted safe-triangle corridor toward it,
   // and any active use (typing, scrolling, open menu, dragging, mouse held down, redraws);
   // turns round smoothly from mid-hide if the pointer comes back while it is leaving.
-  document.addEventListener('mousemove', (e) => {
+  const handlePointerMove = (clientX, clientY, buttons, target) => {
     const now = performance.now();
-    const movedPx = lastMouseX >= 0 ? Math.abs(e.clientX - lastMouseX) + Math.abs(e.clientY - lastMouseY) : Infinity;
+    const movedPx = lastMouseX >= 0 ? Math.abs(clientX - lastMouseX) + Math.abs(clientY - lastMouseY) : Infinity;
     if (movedPx <= 2) return;
-    lastMouseX = e.clientX;
-    lastMouseY = e.clientY;
-    pointerTrail.push({ x: e.clientX, y: e.clientY, t: now });
+    lastMouseX = clientX;
+    lastMouseY = clientY;
+    pointerTrail.push({ x: clientX, y: clientY, t: now });
     if (pointerTrail.length > 12) pointerTrail.shift();
 
     const corner = document.getElementById('rail-corner');
-    if (onWays && !head.contains(e.target) && !corner?.contains(e.target)) { onWays = false; onWaysNav = false; }
+    if (onWays && !head.contains(target) && !corner?.contains(target)) { onWays = false; onWaysNav = false; }
     if (!isLeft() || !isFolded()) { restAfterTurn = null; restAfterPlace = null; return; }
     if (peeking && edgeGuard) {
       const edgeOut = Math.max(14, Math.round(14 * currentZoom()));
-      const movedFar = !peekOrigin || Math.hypot(e.clientX - peekOrigin.x, e.clientY - peekOrigin.y) > 10;
-      if (e.clientX > edgeOut || movedFar) edgeGuard = false;
+      const movedFar = !peekOrigin || Math.hypot(clientX - peekOrigin.x, clientY - peekOrigin.y) > 10;
+      if (clientX > edgeOut || movedFar) edgeGuard = false;
     }
     if (restAfterTurn) {
-      if (Math.hypot(e.clientX - restAfterTurn.x, e.clientY - restAfterTurn.y) < 12) return;
+      if (Math.hypot(clientX - restAfterTurn.x, clientY - restAfterTurn.y) < 12) return;
       restAfterTurn = null;
     }
     if (restAfterPlace) {
-      if (Math.hypot(e.clientX - restAfterPlace.x, e.clientY - restAfterPlace.y) < 16) return;
+      if (Math.hypot(clientX - restAfterPlace.x, clientY - restAfterPlace.y) < 16) return;
       restAfterPlace = null;
     }
 
-    const pNow = { x: e.clientX, y: e.clientY, t: now };
+    const pNow = { x: clientX, y: clientY, t: now };
     // Mid-hide reversal: if the pointer comes back onto or toward the bar while it is still gliding away,
     // turn it round immediately from its current position (no jump, no second start).
-    if (!peeking && Date.now() < railClosingUntil && !e.buttons && !isBusyReading(document.documentElement.classList.contains('book-pages'))) {
-      const onEdge = Boolean(e.target?.closest?.('#rail-edge, #rail-corner'));
+    if (!peeking && Date.now() < railClosingUntil && !buttons && !isBusyReading(document.documentElement.classList.contains('book-pages'))) {
+      const onEdge = Boolean(target?.closest?.('#rail-edge, #rail-corner'));
       const liveR = head.getBoundingClientRect();
-      if (!onEdge && liveR.right > 2 && (e.clientX <= liveR.right + BORDER_BUFFER_PX || isHeadingTowardBar(pNow, liveR))) {
+      if (!onEdge && liveR.right > 2 && (clientX <= liveR.right + BORDER_BUFFER_PX || isHeadingTowardBar(pNow, liveR))) {
         setPeek(true);
         return;
       }
     }
 
     const bookPages = document.documentElement.classList.contains('book-pages');
-    if (isOnEdgeCue(e.clientX, e.clientY) && !e.buttons && !isHardBusyReading(bookPages)) {
+    if (isOnEdgeCue(clientX, clientY) && !buttons && !isHardBusyReading(bookPages)) {
       clearTimeout(leaveTimer);
       leaveTimer = 0;
       if (!peeking) {
-        const moved = edgeX < 0 || Math.hypot(e.clientX - edgeX, e.clientY - edgeY) > EDGE_MOVE_TOL;
+        const moved = edgeX < 0 || Math.hypot(clientX - edgeX, clientY - edgeY) > EDGE_MOVE_TOL;
         if (!enterTimer || moved) {
-          edgeX = e.clientX;
-          edgeY = e.clientY;
+          edgeX = clientX;
+          edgeY = clientY;
           clearTimeout(enterTimer);
           const delay = Math.max(EDGE_REST_MS, readingCooldownMs(bookPages) + 16);
           enterTimer = setTimeout(() => {
@@ -2469,7 +2484,7 @@ export function initRail() {
       if (afterPlacePending) {
         // User clicked a place and is leaving the bar; let the soft post-place grace complete unless they deliberately move to another row.
         const r = head.getBoundingClientRect();
-        if (e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
+        if (clientX <= r.right && clientY >= r.top && clientY <= r.bottom) {
           afterPlacePending = false;
           clearTimeout(leaveTimer);
           leaveTimer = 0;
@@ -2477,7 +2492,7 @@ export function initRail() {
         return;
       }
       const r = head.getBoundingClientRect();
-      if (e.clientX <= r.right + BORDER_BUFFER_PX) {
+      if (clientX <= r.right + BORDER_BUFFER_PX) {
         clearTimeout(leaveTimer);
         leaveTimer = 0;
         leaveDeferred = false;
@@ -2489,7 +2504,7 @@ export function initRail() {
         scheduleLeave(LEAVE_MARGIN_MS);
         return;
       }
-      const inWideMargin = e.clientX <= r.right + WIDE_MARGIN_PX;
+      const inWideMargin = clientX <= r.right + WIDE_MARGIN_PX;
       const baseDelay = inWideMargin ? LEAVE_MARGIN_MS : LEAVE_FAR_MS;
       const rem = barUseRemainingMs({ ignoreLinkFocus: afterPlacePending });
       if (rem > 0) {
@@ -2504,7 +2519,57 @@ export function initRail() {
       }
       if (!leaveTimer) scheduleLeave(baseDelay);
     }
+  };
+  document.addEventListener('mousemove', (e) => {
+    handlePointerMove(e.clientX, e.clientY, e.buttons, e.target);
   }, { passive: true });
+
+  // Bridge pointer events from same-origin Graph iframes so slow approaches and 150ms leave-and-return work identically to other places.
+  const bridgedFrameDocs = new WeakSet();
+  const watchedFrames = new WeakSet();
+  const bridgeIframe = (frame) => {
+    if (!frame || frame.tagName !== 'IFRAME') return false;
+    if (!watchedFrames.has(frame)) {
+      watchedFrames.add(frame);
+      frame.addEventListener('load', () => bridgeIframe(frame));
+    }
+    let doc = null;
+    try { doc = frame.contentDocument; } catch { return false; }
+    if (!doc || !doc.documentElement) return false;
+    if (bridgedFrameDocs.has(doc)) return true;
+    bridgedFrameDocs.add(doc);
+    doc.addEventListener('mousemove', (e) => {
+      if (!isLeft() || !isFolded()) return;
+      const fr = frame.getBoundingClientRect();
+      if (fr.width <= 0 || fr.height <= 0) return;
+      handlePointerMove(fr.left + e.clientX, fr.top + e.clientY, e.buttons, frame);
+    }, { passive: true });
+    doc.addEventListener('dragover', (e) => {
+      if (!railDragging) return;
+      const fr = frame.getBoundingClientRect();
+      if (fr.width <= 0 || fr.height <= 0) return;
+      if (e.clientX || e.clientY) {
+        lastDragX = fr.left + e.clientX;
+        lastDragY = fr.top + e.clientY;
+        lastMouseX = lastDragX;
+        lastMouseY = lastDragY;
+      }
+    }, true);
+    doc.addEventListener('pointerdown', () => {
+      pointerDown = true;
+      railPointerDown = false;
+      cancelEdgeWait();
+      if (isLeft() && peeking && !peekHold) setPeek(false);
+    }, true);
+    doc.addEventListener('pointerup', () => { pointerDown = false; }, true);
+    return true;
+  };
+  document.addEventListener('load', (e) => {
+    if (e.target?.tagName === 'IFRAME') bridgeIframe(e.target);
+  }, true);
+  on('route', () => {
+    for (const f of document.querySelectorAll('iframe.graph-frame')) bridgeIframe(f);
+  });
 
   document.documentElement.addEventListener('mouseleave', (e) => {
     cancelEdgeWait();
@@ -2519,9 +2584,14 @@ export function initRail() {
     }
   });
   document.addEventListener('mouseover', (e) => {
-    if (!isLeft() || !peeking || peekHold) return;
     if (e.target?.tagName !== 'IFRAME') return;
+    const bridged = bridgeIframe(e.target);
+    if (!isLeft() || !peeking || peekHold) return;
     onWays = false;
+    if (bridged) {
+      handlePointerMove(e.clientX, e.clientY, e.buttons, e.target);
+      return;
+    }
     const rem = barUseRemainingMs({ ignoreLinkFocus: afterPlacePending });
     if (rem === 0) scheduleLeave(LEAVE_FAR_MS);
     else if (Number.isFinite(rem)) scheduleLeave(Math.max(LEAVE_FAR_MS, rem + 20));
@@ -2553,19 +2623,28 @@ export function initRail() {
   head.addEventListener('dragstart', () => {
     if (!isLeft()) return;
     railDragging = true;
+    lastDragX = -1;
+    lastDragY = -1;
     clearTimeout(leaveTimer);
     leaveTimer = 0;
   }, true);
-  const endRailDrag = ({ immediate = false, event = null } = {}) => {
-    const had = railDragging;
+  const endRailDrag = ({ immediate = false, event = null, fromNotes = false, isDragEnd = false } = {}) => {
+    const had = railDragging || fromNotes;
     railDragging = false;
-    if (event && (event.clientX || event.clientY)) {
+    pointerDown = false;
+    railPointerDown = false;
+    // Never overwrite real dragover/drop coordinates with Chromium's cancelled-dragend coordinates (which revert to drag start inside #head).
+    if (event && (event.clientX || event.clientY) && (!isDragEnd || lastDragX < 0)) {
+      lastDragX = event.clientX;
+      lastDragY = event.clientY;
       lastMouseX = event.clientX;
       lastMouseY = event.clientY;
     }
     if (!had && !deferredRailDraw) return;
+    const headR = head.getBoundingClientRect();
+    const droppedFar = lastDragX >= 0 && lastDragX > headR.right + WIDE_MARGIN_PX;
     if (had) {
-      railBusyUntil = immediate ? 0 : Date.now() + 400;
+      railBusyUntil = (immediate || droppedFar) ? 0 : Date.now() + 400;
     }
     requestAnimationFrame(() => {
       if (deferredRailDraw && !isRailInteractionBusy()) {
@@ -2573,7 +2652,7 @@ export function initRail() {
         drawRailContext({ background: true });
       }
       if (had) {
-        if (immediate) checkLeaveAfterUnlock({ ignoreLinkFocus: true, afterDrag: true });
+        if (immediate || droppedFar) checkLeaveAfterUnlock({ ignoreLinkFocus: true, afterDrag: true });
         else armUnlockCheck(420, { ignoreLinkFocus: true, afterDrag: true });
       }
     });
@@ -2581,11 +2660,13 @@ export function initRail() {
   document.addEventListener('dragover', (e) => {
     if (!railDragging) return;
     if (e.clientX || e.clientY) {
+      lastDragX = e.clientX;
+      lastDragY = e.clientY;
       lastMouseX = e.clientX;
       lastMouseY = e.clientY;
     }
   }, true);
-  document.addEventListener('dragend', (e) => endRailDrag({ event: e }), true);
+  document.addEventListener('dragend', (e) => endRailDrag({ event: e, isDragEnd: true }), true);
   document.addEventListener('drop', (e) => endRailDrag({ event: e }), true);
   const onIdleMoveEndDrag = (e) => { if (railDragging && e.buttons === 0) endRailDrag({ immediate: true }); };
   document.addEventListener('pointermove', onIdleMoveEndDrag, true);
@@ -2597,7 +2678,7 @@ export function initRail() {
   }, true);
   document.addEventListener('keydown', (e) => { if (railDragging && e.key === 'Escape') endRailDrag({ immediate: true }); }, true);
   window.addEventListener('blur', () => { if (railDragging) endRailDrag({ immediate: true }); });
-  on('notes:dragend', () => endRailDrag({ immediate: true }));
+  on('notes:dragend', () => endRailDrag({ immediate: true, fromNotes: true }));
   head.addEventListener('click', (e) => {
     if (!isLeft() || !peeking || swallowHeadClick || afterPlacePending) return;
     if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
@@ -2759,7 +2840,22 @@ export function initRail() {
   }, { passive: true });
 
   // Whenever the bar is peeking over the page, anything inside #main (or a dialog/Explain card) taking focus dismisses peek so the bar never covers it.
+  // Also drop foot occlusion fade immediately when keyboard focus enters a foot control covered by the floating bar.
   document.addEventListener('focusin', (e) => {
+    const footTarget = e.target?.closest?.('.read-foot, .fd-foot, .gfoot');
+    if (footTarget && isRailFloating()) {
+      const targetRect = e.target.getBoundingClientRect?.();
+      const barRight = Math.ceil(head.getBoundingClientRect().width);
+      const covered = Boolean(
+        e.target?.closest?.('.rail-foot-cut')
+        || (barRight > 0 && targetRect && targetRect.width > 0 && targetRect.height > 0 && targetRect.left < barRight)
+      );
+      syncFootOcclusion();
+      if (covered && peeking && !peekHold && !onWays && !railPointerDown) {
+        setPeek(false);
+        return;
+      }
+    }
     if (!isLeft() || !peeking || onWays || railPointerDown) return;
     const isOverlayCard = Boolean(e.target?.closest?.('.dlg, .dl-dock, .ex-card, .at-leaf, .thr'));
     if (isOverlayCard) {
@@ -2771,6 +2867,11 @@ export function initRail() {
     if (e.target && e.target !== main && main?.contains(e.target)) {
       const corner = document.getElementById('rail-corner');
       if (!head.matches(':hover') && !corner?.matches(':hover')) setPeek(false);
+    }
+  });
+  document.addEventListener('focusout', (e) => {
+    if (isRailFloating() && e.target?.closest?.('.read-foot, .fd-foot, .gfoot')) {
+      requestAnimationFrame(() => { if (isRailFloating()) syncFootOcclusion(); });
     }
   });
 
@@ -2833,8 +2934,8 @@ export function initRail() {
   addEventListener('resize', () => { refreshZoom(); syncSoon(); }, { passive: true });
   on('route', () => { refreshZoom(); if (isRailOpen()) queueRailFace(); if (isRailFloating()) syncFootOcclusion(); });
   on('search:open', () => { if (peeking) setPeek(false, { immediate: true }); });
-  on('theme', () => { refreshZoom(); warmRailFace(); if (isRailOpen()) queueRailFace(); if (isRailFloating()) syncFootOcclusion(); });
-  document.fonts?.ready?.then(() => { if (isLeft() && isRailOpen()) { queueRailFace(); if (isRailFloating()) syncFootOcclusion(); } });
+  on('theme', () => { refreshZoom(); warmRailFace(); if (isRailOpen()) { revealActiveInRail(); queueRailFace(); } if (isRailFloating()) syncFootOcclusion(); });
+  document.fonts?.ready?.then(() => { if (isLeft() && isRailOpen()) { revealActiveInRail(); queueRailFace(); if (isRailFloating()) syncFootOcclusion(); } });
   const railHere = document.getElementById('rail-here');
   if (railHere) {
     railHere.addEventListener('scroll', (e) => {
@@ -2854,7 +2955,12 @@ export function initRail() {
         }
       });
     });
-    new MutationObserver(queueFades).observe(railHere, { childList: true, subtree: true });
+    new MutationObserver((records) => {
+      if (records.some((r) => r.type === 'childList'
+        || (r.target.classList?.contains('pp-toc') && (r.oldValue || '').split(/\s+/).includes('scroll-end') !== r.target.classList.contains('scroll-end')))) {
+        queueFades();
+      }
+    }).observe(railHere, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'], attributeOldValue: true });
     new ResizeObserver(queueFades).observe(railHere);
   }
 

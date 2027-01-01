@@ -204,16 +204,22 @@ try {
     await page.mouse.up();
     assert.equal(await isPeeking(page), true, 'bar must stay open after returning inside and releasing');
 
-    // (b) HTML5 dragstart inside bar while moving pointer outside
-    await page.evaluate(() => {
-      document.querySelector('#rail-here .rh-ch')?.dispatchEvent(new Event('dragstart', { bubbles: true }));
-    });
-    await glide(page, [chRow.x, chRow.y], [hr.right + 140, chRow.y], { steps: 8, stepMs: 15 });
+    // (b) HTML5 dragstart inside bar while dragging outside (real drag carries dragover / held button, never idle buttons:0 mousemove)
+    await page.evaluate(({ sx, sy, ex, ey }) => {
+      const el = document.querySelector('#rail-here .rh-ch');
+      const dt = new DataTransfer();
+      el?.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, clientX: sx, clientY: sy, dataTransfer: dt }));
+      for (let i = 1; i <= 8; i++) {
+        const x = Math.round(sx + (ex - sx) * (i / 8));
+        document.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, clientX: x, clientY: ey, dataTransfer: dt }));
+      }
+    }, { sx: chRow.x, sy: chRow.y, ex: hr.right + 140, ey: chRow.y });
     await page.waitForTimeout(650);
     assert.equal(await isPeeking(page), true, 'bar must stay open during HTML5 dragstart from inside bar');
-    await page.evaluate(() => {
-      document.dispatchEvent(new Event('dragend', { bubbles: true }));
-    });
+    await page.evaluate(({ ex, ey }) => {
+      const dt = new DataTransfer();
+      document.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, clientX: ex, clientY: ey, dataTransfer: dt }));
+    }, { ex: hr.right + 140, ey: chRow.y });
     await glide(page, [hr.right + 140, chRow.y], [100, chRow.y], { steps: 6, stepMs: 12 });
 
     // (c) Scrolling inside the bar keeps it open even if pointer slips slightly outside
@@ -962,6 +968,129 @@ try {
       await window.AX.store.settled();
     });
     await wCtx.close();
+  });
+
+  await runner.check('15. Dragging a place out closes when released still (2560 & 1280); Graph iframe slow approach & 150ms leave-and-return; Tab into foot drops fade', async () => {
+    const gCtx = await browser.newContext({ viewport: { width: 2560, height: 1440 } });
+    await authenticateContext(gCtx, srv);
+    const gp = await gCtx.newPage();
+    gp.on('pageerror', e => errors.push(String(e)));
+
+    const dragPlaceOutAndReleaseStill = async (dropX, dropY, label) => {
+      await gp.mouse.move(dropX, dropY);
+      await gp.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 3000 });
+      await glide(gp, [dropX, dropY], [3, Math.round(dropY / 2)], { steps: 8, stepMs: 12 });
+      await gp.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && Math.abs(document.getElementById('head').getBoundingClientRect().left) < 2, null, { timeout: 4000 });
+      const linkBox = await gp.locator('#places a[href="#library"]').boundingBox();
+      const sx = Math.round(linkBox.x + linkBox.width / 2);
+      const sy = Math.round(linkBox.y + linkBox.height / 2);
+      await gp.mouse.move(sx, sy, { steps: 4 });
+      await gp.evaluate(({ sx, sy, dropX, dropY }) => {
+        const link = document.querySelector('#places a[href="#library"]');
+        const dt = new DataTransfer();
+        link.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, clientX: sx, clientY: sy, dataTransfer: dt }));
+        document.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, clientX: dropX, clientY: dropY, dataTransfer: dt }));
+        // Cancelled native drag in Chromium reports dragend with the drag-start point (inside #head) and leaves :hover frozen on #head
+        link.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, clientX: sx, clientY: sy, dataTransfer: dt }));
+      }, { sx, sy, dropX, dropY });
+      await gp.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 3500 });
+      assert.equal(await isPeeking(gp), false, `${label}: bar must close by itself after dragging place out and keeping mouse still`);
+    };
+
+    // (a) 2560x1440 facing pages: middle and lower-right
+    await gp.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nohint&nopharos=1#reader/${ch1}`, { waitUntil: 'load' });
+    await gp.waitForSelector('.book .blk', { timeout: 15000 });
+    await gp.evaluate(async () => {
+      const s = window.AX.store;
+      s.set('type', { ...(s.get('type', {}) || {}), turned: true }, { immediate: true });
+      s.set('nav.keep.reader', false, { immediate: true });
+      await s.settled();
+    });
+    await gp.reload({ waitUntil: 'load' });
+    await gp.waitForSelector('.book.turned .blk', { timeout: 15000 });
+    await gp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 5000 });
+    await dragPlaceOutAndReleaseStill(1280, 720, '2560 facing middle');
+    await dragPlaceOutAndReleaseStill(2100, 1220, '2560 facing lower-right');
+
+    // (b) 1280x800 Reader middle
+    await gp.setViewportSize({ width: 1280, height: 800 });
+    await gp.waitForTimeout(150);
+    await dragPlaceOutAndReleaseStill(640, 400, '1280 Reader middle');
+
+    // (c) Reader scrolled (1280x800): resting mouse on floating bar and Tabbing into a faded foot control drops the fade immediately
+    await gp.evaluate(async () => {
+      const s = window.AX.store;
+      s.set('type', { ...(s.get('type', {}) || {}), turned: false }, { immediate: true });
+      await s.settled();
+    });
+    await gp.reload({ waitUntil: 'load' });
+    await gp.waitForSelector('.book.scrolled .blk', { timeout: 15000 });
+    await gp.waitForSelector('#main .read-foot button', { timeout: 10000 });
+    await gp.mouse.move(640, 400);
+    await gp.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 3000 });
+    await glide(gp, [640, 400], [3, 400], { steps: 8, stepMs: 12 });
+    await gp.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && Math.abs(document.getElementById('head').getBoundingClientRect().left) < 2, null, { timeout: 4000 });
+    await glide(gp, [3, 400], [120, 400], { steps: 4, stepMs: 10 });
+    await gp.waitForFunction(() => document.querySelectorAll('#main .read-foot .rail-foot-cut').length > 0, null, { timeout: 3000 });
+    // Focus #to-settings in the bar, then Tab into the faded foot control while pointer still rests over the bar
+    await gp.evaluate(() => document.getElementById('to-settings')?.focus());
+    let landedInFoot = false;
+    for (let i = 0; i < 16; i++) {
+      await gp.keyboard.press('Tab');
+      const info = await gp.evaluate(() => {
+        const a = document.activeElement;
+        const inFoot = Boolean(a && a.closest('#main .read-foot'));
+        if (!inFoot) return null;
+        return {
+          tag: a.tagName,
+          text: (a.textContent || '').trim(),
+          cls: a.className,
+          cut: Boolean(a.closest('.rail-foot-cut')),
+          opacity: parseFloat(getComputedStyle(a).opacity),
+          peek: document.documentElement.dataset.railPeek === 'true',
+        };
+      });
+      if (info) {
+        landedInFoot = true;
+        assert.equal(info.cut, false, `focused foot control must drop .rail-foot-cut immediately: ${JSON.stringify(info)}`);
+        assert.ok(info.opacity >= 0.9, `focused foot control must be visible (opacity >= 0.9): ${JSON.stringify(info)}`);
+        assert.equal(info.peek, false, `floating bar must step aside when keyboard focus enters a faded foot control: ${JSON.stringify(info)}`);
+        break;
+      }
+    }
+    assert.equal(landedInFoot, true, 'Tab from floating bar must reach a control in .read-foot');
+
+    // (d) Graph iframe: slow approach brings bar out in time; 150ms leave-and-return onto Graph keeps it; leaving closes it
+    await gp.setViewportSize({ width: 1920, height: 1080 });
+    await gp.evaluate(() => window.AX.go('#graph'));
+    await gp.waitForSelector('iframe.graph-frame', { timeout: 15000 });
+    await gp.waitForFunction(() => {
+      const f = document.querySelector('iframe.graph-frame');
+      return Boolean(f && f.contentDocument && f.contentDocument.URL !== 'about:blank' && f.contentDocument.readyState === 'complete');
+    }, null, { timeout: 15000 });
+    if (await gp.evaluate(() => document.documentElement.dataset.railFolded !== 'true')) {
+      await gp.locator('#rail-fold').click();
+    }
+    await gp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 5000 });
+    await gp.mouse.move(960, 540);
+    await gp.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 3000 });
+
+    await glide(gp, [320, 520], [3, 520], { steps: 24, stepMs: 18 });
+    await gp.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && Math.abs(document.getElementById('head').getBoundingClientRect().left) < 2, null, { timeout: 3500 });
+
+    const headRight = await gp.evaluate(() => Math.round(document.getElementById('head').getBoundingClientRect().right));
+    await glide(gp, [160, 520], [headRight + 55, 520], { steps: 6, stepMs: 10 });
+    await gp.waitForTimeout(150);
+    await glide(gp, [headRight + 55, 520], [160, 520], { steps: 6, stepMs: 10 });
+    await gp.waitForTimeout(450);
+    assert.equal(await isPeeking(gp), true, 'Graph: 150ms leave-and-return onto Graph iframe must keep the bar open');
+
+    await glide(gp, [160, 520], [headRight + 320, 520], { steps: 10, stepMs: 12 });
+    await gp.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 3000 });
+
+    await gp.locator('#rail-fold').click();
+    await gp.waitForFunction(() => !document.documentElement.dataset.railFolded, null, { timeout: 5000 });
+    await gCtx.close();
   });
 
   await ctx.close();

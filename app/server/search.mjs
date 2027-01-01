@@ -864,8 +864,34 @@ function wordsAbout(idx, row) {
   return [...words([work?.note]), ...subjects, ...words([...(work?.passages || []).map((p) => p?.text), row.author])];
 }
 
+function chapterBlockFrac(blocks, blockId, startOffset = 0, chapterIndex = 0) {
+  if (!Array.isArray(blocks) || !blocks.length || !blockId) return { bi: -1, frac: null };
+  const headWeight = chapterIndex === 0 ? 700 : 420;
+  let total = headWeight;
+  let bi = -1;
+  let atWeight = 0;
+  const off = Math.max(0, Number(startOffset) || 0);
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i];
+    if (!b || b.duplicateTitle) continue;
+    const len = blockPlainText(b).length;
+    let w;
+    if (b.kind === 'h') w = Math.max(180, len);
+    else if (b.picture || b.kind === 'fig' || b.kind === 'pdf-page') w = 650;
+    else if (Array.isArray(b.lines)) w = Math.max(80, b.lines.length * 55);
+    else w = Math.max(1, len);
+    if (bi < 0 && b.id === blockId) {
+      bi = i;
+      const charFrac = len > 0 ? Math.max(0, Math.min(1, off / len)) : 0;
+      atWeight = total + w * charFrac;
+    }
+    total += w;
+  }
+  return { bi, frac: bi >= 0 && total > 0 ? Number((atWeight / total).toFixed(6)) : null };
+}
+
 /** Resolve which cached found heading covers `(textId, blockId)` for a book with synthetic page-range/single-entry contents. */
-function foundHeadingForHit(idx, workId, textId, blockId, blocks = null, cache = null) {
+function foundHeadingForHit(idx, workId, textId, blockId, blocks = null, cache = null, startOffset = 0) {
   if (!idx?.db || !workId || !textId) return null;
   let info = cache?.get(workId);
   if (info === undefined) {
@@ -905,23 +931,9 @@ function foundHeadingForHit(idx, workId, textId, blockId, blocks = null, cache =
   const curText = textRows[ti];
   const storedTitle = String(curText?.title || curText?.short || '').trim();
   if (lastHti >= 0 && ti > lastHti && storedTitle && !isPageRangeTitle(storedTitle)) return null;
-  let bi = -1;
-  let frac = null;
-  if (Array.isArray(blocks) && blocks.length) {
-    let total = 0;
-    let before = 0;
-    for (let i = 0; i < blocks.length; i++) {
-      const len = Math.max(1, blockPlainText(blocks[i]).length);
-      if (bi < 0 && blocks[i]?.id === blockId) {
-        bi = i;
-        before = total;
-      }
-      total += len;
-    }
-    if (bi >= 0 && total > 0) frac = Number((before / total).toFixed(6));
-  }
+  let { bi, frac } = chapterBlockFrac(blocks, blockId, startOffset, ti);
   if (bi < 0 && blockId) {
-    const m = /:(\d+)$/.exec(String(blockId));
+    const m = /:b?(\d+)$/i.exec(String(blockId));
     if (m) bi = Math.max(0, Number(m[1]) - 1);
   }
   let best = null;
@@ -934,7 +946,7 @@ function foundHeadingForHit(idx, workId, textId, blockId, blocks = null, cache =
       break;
     }
   }
-  return best ? { heading: best, frac: frac != null ? frac : best.frac } : null;
+  return best ? { heading: best, frac: frac != null ? frac : (best.textId === textId ? best.frac : null) } : null;
 }
 
 /** One find as it is told. `near`: the paragraph that nearly says it, where it is known. `lacking` is given those whose passage has not all that their chapter has. */
@@ -1070,13 +1082,18 @@ function hydrateHit(row, parsed, chapterMap, idx, near = null, lacking = null, h
   hit.snippetHtml = snippetHtml;
   if (row.kind === 'book' && row.work_id && row.text_id) {
     const chBody = chapterMap.get(row.text_id);
-    const resolved = foundHeadingForHit(idx, row.work_id, row.text_id, hit.blockId || hit.block, chBody?.blocks || null, headingCache);
+    const resolved = foundHeadingForHit(idx, row.work_id, row.text_id, hit.blockId || hit.block, chBody?.blocks || null, headingCache, hit.start);
     if (resolved) {
       const disp = displayHeadingTitle(resolved.heading.title);
       hit.subtitle = disp;
       hit.foundHeading = disp;
       if (resolved.frac != null) hit.frac = resolved.frac;
-      if (resolved.heading.pageLabel) hit.pageLabel = resolved.heading.pageLabel;
+      if (resolved.heading.pageLabel && resolved.heading.textId === row.text_id) hit.pageLabel = resolved.heading.pageLabel;
+    } else if (Array.isArray(chBody?.blocks) && chBody.blocks.length && (hit.blockId || hit.block)) {
+      const bid = hit.blockId || hit.block;
+      const chIndex = headingCache?.get(row.work_id)?.textOrder?.get(row.text_id) ?? (chBody?.seq > 1 ? chBody.seq - 1 : 0);
+      const { frac } = chapterBlockFrac(chBody.blocks, bid, hit.start, chIndex);
+      if (frac != null) hit.frac = frac;
     }
   }
   hit.open = buildOpenRoute(hit);
