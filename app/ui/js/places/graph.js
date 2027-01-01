@@ -87,12 +87,13 @@ let pendingSketchPress = null;
 function prefetchAtlas() {
   const token = localStorage.getItem('alexandria.token') || '';
   const headers = token ? { 'X-Alexandria-Token': token } : undefined;
-  const graphP = fetch('/api/graph?shape=atlas&stale=1', { cache: 'no-store', headers })
+  const graphP = fetch('/api/graph?shape=atlas&stale=1&skeleton=1', { cache: 'no-store', headers })
     .then(async r => {
       if (!r.ok) throw new Error('The graph could not be read.');
       return {
         data: await r.json(),
         stale: r.headers.get('x-graph-stale') === '1',
+        skeleton: r.headers.get('x-graph-skeleton') === '1',
         revision: Number(r.headers.get('x-graph-revision') || 0) || 0,
       };
     });
@@ -288,10 +289,11 @@ const putDown = () => {
 // The card stands on the right and the line at the foot: what the graph shows you comes into the rest. By night its key is dark.
 const speaks = () => (G.ready ? G.api() : null);
 function openNode(hash, id, message = {}) {
+  const pre = G.api()?.beforeView?.();
   pendingOpenSnap = {
     gid: G.gid,
-    view: message.view !== undefined ? message.view : (G.api()?.view?.() ?? null),
-    away: message.away !== undefined ? !!message.away : !!G.api()?.away?.(),
+    view: message.view !== undefined ? message.view : (pre ? pre.view : (G.api()?.view?.() ?? null)),
+    away: message.away !== undefined ? !!message.away : (pre ? !!pre.away : !!G.api()?.away?.()),
     selected: null,
     flashId: id,
     day: days ? days.now() : null,
@@ -326,10 +328,13 @@ const cornerKeep = stage => {
 const room = gid => {
   const stage = document.querySelector('.graph-stage')?.getBoundingClientRect(),
     foot = document.querySelector('.gfoot')?.getBoundingClientRect();
+  const r = card ? card.room() : 0;
+  const leftCard = card?.side?.() === 'left';
   G.post({
     type: 'graph.control',
     op: 'room',
-    right: card ? card.room() : 0,
+    left: leftCard ? r : 0,
+    right: leftCard ? 0 : r,
     bottom: foot?.height ? Math.ceil(stage.bottom - foot.top) + 4 : 64,
     line: foot?.height ? Math.ceil(foot.right - stage.left) + 4 : 0,
     night: isNight(),
@@ -370,6 +375,10 @@ window.addEventListener('message', ev => {
     firstSight().then(mod => mod.saveAtlasLayout(m.lands)).catch(() => {});
     return;
   }
+  if (m.type === 'atlas.reconciled') {
+    if (ev.source === G.win('atlas') && G.frames.atlas?.ready) keepLook('atlas', G.frames.atlas);
+    return;
+  }
   if (ev.source !== G.win()) return;
   if (m.type === 'graph.whole') return void (old && scheduleChange(null));
   if (m.type === 'graph.legend') {
@@ -384,14 +393,21 @@ window.addEventListener('message', ev => {
   }
   if (!G.shown || !card) return;
   if (m.type === 'graph.select') {
-    if (m.node) card.node(m.node);
-    else card.close();
+    if (m.node) {
+      let stageAt = null;
+      if (m.at && Number.isFinite(m.at.x) && Number.isFinite(m.at.y) && G.frame) {
+        const fb = G.frame.getBoundingClientRect();
+        const sb = document.querySelector('.graph-stage')?.getBoundingClientRect();
+        if (sb) stageAt = { x: fb.left - sb.left + m.at.x, y: fb.top - sb.top + m.at.y };
+      }
+      card.node(m.node, { at: stageAt, refresh: Boolean(m.refresh) });
+    } else card.close();
     state.about = m.node ? { ref: m.node.id, title: m.node.title } : null; // Ask is about it
     if (m.node) days?.chose(m.node.id);
     else if (old && !askOpen() && !G.api()?.away?.()) scheduleChange(null);
   } else if (m.type === 'graph.link') {
     const { source, target } = m.link;
-    card.link(m.link);
+    card.link(m.link, { refresh: Boolean(m.refresh) });
     state.about = { refs: [source.id, target.id], title: `${source.title}, ${target.title}` };
   }
   if (m.type === 'graph.found') find.found(m);
@@ -436,7 +452,8 @@ heed('search:reading', () => queueMicrotask(counted)); // the bar has its count 
 /** Keeps what it looks like now that it is drawn, if it is as it always opens. */
 function keepLook(gid, rec) {
   if (isTrying()) return;
-  const plain = () => G.frames[gid] === rec && G.gid === gid && G.shown && !rec.wears && !rec.asked && !hand.graphHeld(gid) && !state.about && !days;
+  if (gid === 'atlas' && rec.frame.contentWindow?.graph?.atlas?.skeleton) return;
+  const plain = () => G.frames[gid] === rec && G.gid === gid && G.shown && !rec.wears && !rec.asked && !hand.graphHeld(gid) && !state.about && !days && !(gid === 'atlas' && rec.frame.contentWindow?.graph?.atlas?.skeleton);
   firstSight().then(m => m.keep(gid, rec.frame.contentWindow, plain)).catch(() => {}); // the next first sight is the one before, or the pencil
 }
 // ---------- the picture it wears ----------
@@ -731,6 +748,7 @@ function cancelShadow(gid) {
 function drop() {
   old = false;
   written = null;
+  atlasPreload = null;
   clearTimeout(quietTimer); quietTimer = 0;
   clearTimeout(burstTimer); burstTimer = 0;
   pendingChanges = []; pendingDirty = false;
@@ -920,12 +938,19 @@ function changed(payload) {
 let foot = null; // of the open graph: { bare, again }
 /** The first thing came while you look, or the last one went: the line at the foot goes with it. */
 async function firstOrLast() {
-  const its = foot, some = !onlyNotes() || (await anyNote());
+  const its = foot, some = !onlyNotes() || (await anyNote(true));
   if (!its || foot !== its || some === null || some === !its.bare) return;
   written = onlyNotes() ? some : null;
   its.again();
 }
-const anyNote = () => api('GET', '/api/graph?notesLimit=1').then(g => g.slice.total > 0, () => null); // null: nobody can say
+const anyNote = (fresh = false) => (!fresh && atlasPreload?.graphP
+  ? atlasPreload.graphP.then(
+      r => ((!r?.stale || r?.skeleton) && r?.data?.nodes?.length > 0
+        ? true
+        : api('GET', '/api/graph?notesLimit=1').then(g => g.slice.total > 0, () => null)),
+      () => api('GET', '/api/graph?notesLimit=1').then(g => g.slice.total > 0, () => null),
+    )
+  : api('GET', '/api/graph?notesLimit=1').then(g => g.slice.total > 0, () => null)); // null: nobody can say
 const onlyNotes = () => !A.works.length && !(A.manuscripts || []).length && !(A.memories || []).length;
 heed('archive:changed', changed);
 heed('notes:changed', e => { if (!e?.words) changed(e); }); // a word mended in a note leaves the graph as you left it
@@ -957,6 +982,7 @@ export function mount(main, route, app) {
       return { late: true, destroy() { left = true; } };
     }
     written = null; // asked again when you come back
+    atlasPreload = null;
   }
   if (state.route.arg === 'pictures' && !bare) {
     G.hide();
@@ -999,6 +1025,7 @@ export function mount(main, route, app) {
     openNode,
     index: () => (G.gid && G.frames[G.gid] && G.frames[G.gid].index) || [],
     onCloseFocus: () => graphRest()?.focus({ preventScroll: true }),
+    onSide: () => room(),
   });
   find = bare ? null : parts.graphFind(line, tell);
   let tall = 0; // the line is higher in a large window, and in some themes

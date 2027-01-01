@@ -49,13 +49,19 @@ await check('project desk excerpt starts at a whole sentence up to the caret wit
   const longPara = [s1, s2, s3, s4, s5].join(' ');
   const realStarts = [s1, s2, s3, s4, s5];
 
-  const giantSingleSentence = 'From the high ridge above the harbour the surveyors watched the long winter swell break over the outer shingle bar and roll into the narrow sound where the timber barges lay moored end to end beneath the low grey clouds that promised another three days of east wind and salt sleet across every lane in the parish and down to the dry-dock gates where the lanterns swung in pairs above the pitch kettles.';
+  const giantTail = 'where the lanterns swung in pairs above the pitch kettles.';
+  const giantSingleSentence = 'On day 1 Mr. Hale walked the shingle spit. On day 2 Mr. Hale checked the sluice. '
+    + 'From the high ridge above the harbour the surveyors watched the long winter swell break over the outer shingle bar and roll into the narrow sound where the timber barges lay moored end to end beneath the low grey clouds that promised another three days of east wind and salt sleet across every lane in the parish, across the flooded causeway and the old rope-walk, past the lime kilns and the stone customs house where the clerks tallied every cask of tallow and bundle of oak staves before dusk fell over the wet slates and down to the dry-dock gates beside the outer wharf ' + giantTail;
+
+  const verseTail = 'Line 60 holds the harbour bell until dawn';
+  const verseNoStops = Array.from({ length: 59 }, (_, i) => `Line ${i + 1} crosses the cold marsh before tide`).concat([verseTail]).join('\n');
 
   const a = await t.archive({
     title: 'Harbour Accounts',
     chapters: [
       { n: 1, title: 'Low Water', text: longPara },
       { n: 2, title: 'One Breath', text: giantSingleSentence },
+      { n: 3, title: 'Long Verse', text: verseNoStops },
     ],
   });
 
@@ -71,7 +77,7 @@ await check('project desk excerpt starts at a whole sentence up to the caret wit
     await p.evaluate(() => document.fonts.ready);
     await p.waitForTimeout(80);
 
-    const state = await p.evaluate(() => {
+    const inspectCard = () => p.evaluate(() => {
       const box = document.querySelector('.tb-open-prose');
       const caret = box?.querySelector('.tb-caret');
       const boxRect = box?.getBoundingClientRect();
@@ -82,19 +88,35 @@ await check('project desk excerpt starts at a whole sentence up to the caret wit
         caretInBox: Boolean(boxRect && caretRect && caretRect.bottom <= boxRect.bottom + 2),
       };
     });
+
+    const state = await inspectCard();
     ok(state.text.endsWith(s5), `${theme} ${width}x${height}: expected closing sentence at caret, got "${state.text}"`);
     ok(realStarts.some((s) => state.text.startsWith(s)), `${theme} ${width}x${height}: excerpt started mid-sentence: "${state.text.slice(0, 70)}"`);
     ok(!state.text.startsWith('Petersburg'), `${theme} ${width}x${height}: split on abbreviation "St. Petersburg"`);
     ok(state.overflow <= 2, `${theme} ${width}x${height}: open prose still overflows (${state.overflow}px)`);
     ok(state.caretInBox, `${theme} ${width}x${height}: caret clipped below open prose`);
 
-    // Single giant sentence exceeding the card height must still start at sentence start, never mid-sentence.
+    // A final sentence taller than the card falls back to a word cut with leading "…" and keeps the caret in sight.
     await p.goto(`${a.base}/ui/index.html?theme=${theme}&light=${light}&nohint#studio/${t.MS}/table?ch=2`, { timeout: 45000 });
     await p.waitForSelector('.page.studio-table .tb-open-prose');
     await p.evaluate(() => document.fonts.ready);
     await p.waitForTimeout(80);
-    const giantText = await p.locator('.tb-open-prose').textContent();
-    ok(giantText.trim().startsWith('From the high ridge above the harbour'), `${theme} ${width}x${height}: giant sentence started mid-sentence: "${giantText.slice(0, 60)}"`);
+    const giantState = await inspectCard();
+    ok(giantState.text.endsWith(giantTail), `${theme} ${width}x${height}: giant sentence lost its end: "${giantState.text.slice(-80)}"`);
+    ok(giantState.text.startsWith('… '), `${theme} ${width}x${height}: giant sentence fallback should start with "… ", got "${giantState.text.slice(0, 40)}"`);
+    ok(giantState.overflow <= 2, `${theme} ${width}x${height}: giant sentence overflows (${giantState.overflow}px)`);
+    ok(giantState.caretInBox, `${theme} ${width}x${height}: giant sentence hides the caret`);
+
+    // 60 lines of verse without full stops also falls back with leading "…" and keeps the caret in sight.
+    await p.goto(`${a.base}/ui/index.html?theme=${theme}&light=${light}&nohint#studio/${t.MS}/table?ch=3`, { timeout: 45000 });
+    await p.waitForSelector('.page.studio-table .tb-open-prose');
+    await p.evaluate(() => document.fonts.ready);
+    await p.waitForTimeout(80);
+    const verseState = await inspectCard();
+    ok(verseState.text.endsWith(verseTail), `${theme} ${width}x${height}: verse lost its final line: "${verseState.text.slice(-80)}"`);
+    ok(verseState.text.startsWith('… '), `${theme} ${width}x${height}: verse fallback should start with "… ", got "${verseState.text.slice(0, 40)}"`);
+    ok(verseState.overflow <= 2, `${theme} ${width}x${height}: verse overflows (${verseState.overflow}px)`);
+    ok(verseState.caretInBox, `${theme} ${width}x${height}: verse hides the caret`);
     await p.close();
   }
 });

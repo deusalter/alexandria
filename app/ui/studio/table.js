@@ -68,11 +68,13 @@ function fitWholeLinesToCaret(proseEl) {
     if (!overflows()) return;
     const first = proseEl.firstElementChild;
     if (!first) return;
+    const prevEllipsis = first.querySelector('.tb-ellipsis');
+    if (prevEllipsis) prevEllipsis.remove();
     const nodes = [];
     const walker = document.createTreeWalker(first, NodeFilter.SHOW_TEXT);
     let totalLen = 0;
     for (let n; (n = walker.nextNode()); ) {
-      if (n.parentElement?.closest?.('.tb-caret')) continue;
+      if (n.parentElement?.closest?.('.tb-caret, .tb-ellipsis')) continue;
       if (n.nodeValue) {
         nodes.push({ node: n, orig: n.nodeValue, start: totalLen, end: totalLen + n.nodeValue.length });
         totalLen += n.nodeValue.length;
@@ -99,6 +101,11 @@ function fitWholeLinesToCaret(proseEl) {
         nodes[j].node.nodeValue = j < st.ni ? '' : j === st.ni ? nodes[j].orig.slice(st.off) : nodes[j].orig;
       }
     };
+    const pruneEmpty = () => {
+      for (const el of [...first.querySelectorAll('em, strong, u, mark, s, span.sc')]) {
+        if (!el.textContent) el.remove();
+      }
+    };
     let best = -1;
     if (starts.length > 1) {
       let lo = 1, hi = starts.length - 1;
@@ -112,16 +119,40 @@ function fitWholeLinesToCaret(proseEl) {
     if (best >= 0) {
       applyAt(starts[best]);
       first.dataset.rawFrom = String(Number(first.dataset.rawFrom || 0) + starts[best].charPos);
-      for (const el of [...first.querySelectorAll('em, strong, u, mark, s, span.sc')]) {
-        if (!el.textContent) el.remove();
-      }
+      pruneEmpty();
       return;
     }
     if (proseEl.children.length > 1) {
       first.remove();
       continue;
     }
+    // No whole sentence fits in the last paragraph (long sentence or verse without full stops):
+    // cut at a word boundary with a leading "…" so where you stopped stays in view.
     for (const item of nodes) item.node.nodeValue = item.orig;
+    const wordStarts = [];
+    for (let k = 0; k < nodes.length; k++) {
+      const s = nodes[k].orig;
+      for (let i = 0; i < s.length; i++) {
+        const prev = i > 0 ? s[i - 1] : (k > 0 ? nodes[k - 1].orig.at(-1) : ' ');
+        if (/\s/.test(prev) && !/\s/.test(s[i])) wordStarts.push({ ni: k, off: i, charPos: nodes[k].start + i });
+      }
+    }
+    if (wordStarts.length > 1) {
+      const ell = h('span', { class: 'tb-ellipsis', 'aria-hidden': 'true' }, '… ');
+      first.prepend(ell);
+      first.classList.add('is-mid-para');
+      let lo = 1, hi = wordStarts.length - 1, wBest = -1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        applyAt(wordStarts[mid]);
+        if (!overflows()) { wBest = mid; hi = mid - 1; } else lo = mid + 1;
+      }
+      if (wBest < 0) wBest = wordStarts.length - 1;
+      applyAt(wordStarts[wBest]);
+      first.dataset.rawFrom = String(Number(first.dataset.rawFrom || 0) + wordStarts[wBest].charPos);
+      pruneEmpty();
+      return;
+    }
     first.classList.remove('is-mid-para');
     return;
   }
@@ -162,13 +193,27 @@ export function mountTable(host, route, ctx) {
   const lastRaw = String(ctx.store.get('last.studio', '') || ''), [lastId, lastChStr] = lastRaw.split('/');
   const knownIds = (ctx.A.manuscripts || []).map((m) => m.id);
   const msId = (argId && knownIds.includes(argId) && argId) || (lastId && knownIds.includes(lastId) && lastId) || knownIds[0] || argId;
+  if (argId && argId === msId && lastId !== msId) {
+    const mObj = (ctx.A.manuscripts || []).find((m) => m.id === msId);
+    if (mObj) {
+      const savedPlace = ctx.store.get('place.' + msId, null);
+      const chs = mObj.chapters || [];
+      const n = savedPlace?.kind === 'chapter' && chs.some((c) => Number(c.n) === Number(savedPlace.n))
+        ? Number(savedPlace.n)
+        : Number(chs[0]?.n || 0);
+      ctx.store.set('last.studio', n ? `${msId}/${nn(n)}` : msId);
+    }
+  }
   const dismissKey = `table.dismissed.${msId}`;
 
   const UNSET = Symbol('unset');
   const OPAQUE_KEY = /^k-[0-9a-f]{16}$/;
   let dead = false, draft = null, plansByN = new Map(), daysData = null, askedList = [], suggestionsList = [];
+  const rs = route?.restored && route.state && typeof route.state === 'object' ? route.state : null;
+  if (rs) route.restored = false;
   let askedLoaded = false, sugFull = null, sourceIndex = null, sourcesLoaded = false, sourcesLoading = false;
-  let recentNotes = [], bookFolders = [], projectsList = [], stoppedN = 1, activePart = UNSET, plansEpoch = 0, reloadEpoch = 0, needFollow = false;
+  let recentNotes = [], bookFolders = [], projectsList = [], stoppedN = 1, activePart = rs && 'activePart' in rs ? rs.activePart : UNSET, plansEpoch = 0, reloadEpoch = 0, needFollow = false;
+  let pendingScrollTop = typeof rs?.scrollTop === 'number' && rs.scrollTop > 0 ? rs.scrollTop : null;
   let draggingN = null, statusTimer = 0, orderLine = Promise.resolve(), orderEpoch = 0, litQuestion = null;
   let notesLeafOpen = false, editingPlanN = null, emptyChoiceN = null, wantPlanFocus = false, redrawing = false;
   const liveEditors = new Map();
@@ -723,14 +768,19 @@ export function mountTable(host, route, ctx) {
       const status = String(openPlan.status || '').trim();
       if (status && status !== 'empty') planParts.push(h('p', { class: 'tb-card-p tb-card-stage' }, `Stage: ${status}`));
       const summary = String(openPlan.plan || openPlan.summary || '').trim();
-      if (summary) planParts.push(h('p', { class: 'tb-card-p' }, summary));
-      for (const s of openPlan.scenes || []) { if (String(s || '').trim()) planParts.push(h('p', { class: 'tb-card-p' }, String(s).trim())); }
-      for (const t of openPlan.lines || openPlan.threads || []) { if (String(t || '').trim()) planParts.push(h('p', { class: 'tb-card-p' }, String(t).trim())); }
+      if (summary) {
+        for (const para of summary.split(/\r?\n/)) {
+          const line = para.trim();
+          if (line) planParts.push(h('p', { class: 'tb-card-p' }, renderFormattedInline(line, { open: true })));
+        }
+      }
+      for (const s of openPlan.scenes || []) { if (String(s || '').trim()) planParts.push(h('p', { class: 'tb-card-p' }, renderFormattedInline(String(s).trim(), { open: true }))); }
+      for (const t of openPlan.lines || openPlan.threads || []) { if (String(t || '').trim()) planParts.push(h('p', { class: 'tb-card-p' }, renderFormattedInline(String(t).trim(), { open: true }))); }
       (openPlan.questions || []).forEach((q, qi) => {
         const clean = String(q || '').trim();
         if (!clean) return;
         const lit = litQuestion && litQuestion.n === openN && litQuestion.qIndex === qi;
-        planParts.push(h('p', { class: 'tb-card-p tb-card-q' + (lit ? ' is-lit' : ''), 'data-q-index': String(qi), tabindex: '-1' }, clean));
+        planParts.push(h('p', { class: 'tb-card-p tb-card-q' + (lit ? ' is-lit' : ''), 'data-q-index': String(qi), tabindex: '-1' }, renderFormattedInline(clean, { open: true })));
       });
     }
     const planCard = showFocalPlan
@@ -1068,8 +1118,8 @@ export function mountTable(host, route, ctx) {
     const { groups, recent } = planningIndex(r.notes || [], bookFolders);
     recentNotes = recent;
     notebook.hidden = !groups.length;
-    notebook.replaceChildren(...groups.map(({ path, notes }) => h('div', { class: 'tb-folio' },
-      h('h3', {}, h('a', { href: '#human-memory/f/' + enc(path) }, path.split('/').pop()), h('small', {}, String(notes.length))),
+    notebook.replaceChildren(...groups.map(({ path, label, notes }) => h('div', { class: 'tb-folio' },
+      h('h3', {}, h('a', { href: '#human-memory/f/' + enc(path) }, label || path.split('/').pop()), h('small', {}, String(notes.length))),
       ...notes.slice(0, 5).map(note => {
         const [title, date] = noteLabel(note.title);
         return h('a', { href: '#human-memory/n/' + enc(note.path), title: note.title }, title, date ? h('small', {}, date) : null);
@@ -1121,6 +1171,11 @@ export function mountTable(host, route, ctx) {
       renderLedger();
       renderManuscript();
       maybeLoadSources();
+      if (pendingScrollTop != null) {
+        const y = pendingScrollTop;
+        pendingScrollTop = null;
+        requestAnimationFrame(() => { if (!dead && root.isConnected) root.scrollTop = y; });
+      }
 
       // Reconcile fresh server state in the background after any parting save lands.
       freshDraftReady = (async () => {
@@ -1192,6 +1247,11 @@ export function mountTable(host, route, ctx) {
     renderLedger();
     renderManuscript();
     maybeLoadSources();
+    if (pendingScrollTop != null) {
+      const y = pendingScrollTop;
+      pendingScrollTop = null;
+      requestAnimationFrame(() => { if (!dead && root.isConnected) root.scrollTop = y; });
+    }
     if (!pendingSettled && pendingPromise) {
       pendingPromise.then(() => { if (!dead && !reads.signal.aborted) reloadDraft(); });
     } else if (needFollow) {
@@ -1361,6 +1421,7 @@ export function mountTable(host, route, ctx) {
 
   return {
     table: true, id: msId, ready,
+    snapshot: () => ({ state: { scrollTop: root.scrollTop, activePart: activePart === UNSET ? null : activePart } }),
     snapshotDraft: () => (draft && !draft.provisional ? draft : null),
     snapshotDesk: () => ({ asked: askedLoaded ? askedList : null, suggestions: sugFull }),
     again() { if (draft) { renderManuscript(); renderLedger(); } },

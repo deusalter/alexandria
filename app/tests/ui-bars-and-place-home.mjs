@@ -41,7 +41,7 @@ try {
   await runner.check('Facing pages (top bar, Proof night 1920): top/foot strips wake softly <=150ms, resting pointer stays hidden on key turn, unseen press only wakes', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&nav=top&theme=proof&light=night#reader/t-${WALDEN}-2`, { waitUntil: 'load' });
     await page.waitForSelector('.book .blk');
-    await page.keyboard.press('p');
+    if (!(await page.locator('.book.turned').count())) await page.keyboard.press('p');
     await page.waitForSelector('.book.turned.spread');
 
     const hideByKey = async () => {

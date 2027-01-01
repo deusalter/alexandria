@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { signFiling } from './filed-links.mjs';
 import { fold } from '../../ui/js/match.js';
-import { tagsAsked } from '../../ui/js/mind/tags.js';
+import { openTaskQuery, tagsAsked } from '../../ui/js/mind/tags.js';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -10,10 +10,12 @@ import { cleanClientKey, lookupClientKey, rememberClientKey, rekeyNotePath } fro
 import {
   safeResolve,
   todayIso,
+  nowIsoMs,
   ensureDir,
   atomicWriteFile,
   contentRevision,
   copyToTrash,
+  moveToTrash,
   rememberTime,
   renameLetters,
   readJsonIfExists,
@@ -28,6 +30,7 @@ import {
 } from '../fs-atomic.mjs';
 import { normalizeHeading, parseMarkdown, renameLeadingHeading, rewriteLinksInMarkdown, slugifyHeading } from './markdown.mjs';
 import { pagesBeyond, relinkBeyond } from './beyond.mjs';
+import { resolveBookLinks } from './book-links.mjs';
 import {
   classifyExtension,
   notesRootDir,
@@ -43,6 +46,7 @@ import {
   applyMoveIndexUpdate,
   indexFiling,
   removeIndexedPaths,
+  knownIndexedNotePaths,
   settleNotes,
   getCachedLookup,
   extractTargetLeafLower,
@@ -53,6 +57,7 @@ import {
   queryUnresolvedLinks,
   filesTagged,
   queryListSearch,
+  queryOpenTaskNotes,
   queryNameMatches,
   queryNamed,
   querySearchNotes,
@@ -72,19 +77,26 @@ import {
   isNoteAllowedForAgents,
   noteRef,
   rulesIn,
+  takeAllowToTrash,
   setEntityAgentAccess,
   openIfNeededForApp,
   openIfNeededForAppLocked,
 } from './privacy.mjs';
 import { isFileHeldArrived, isFolderHeldArrived, listNotePaths, noteOwnAppFile, noteOwnAppFolder, noteOwnAppPaths } from '../sync/folder-arrival.mjs';
+import {
+  acknowledgeLocalFileChange,
+  findIdenticalWaitingCopiesForFile,
+  isWaitingIdenticalCopy,
+  noteLocalFileMove,
+} from '../sync/identical-hold.mjs';
 import { fieldsIn } from './fields.mjs';
 import { getMachineHistoryTag, hadName } from '../history/engine.mjs';
 import { wasRenamed } from '../history/renamed.mjs';
 import { followAtlasFolderRename } from '../graph-places.mjs';
 import { beginMove, endMove, finishMove, namesChanged } from './half-moved.mjs';
-import { comesBack, movedInApp, wroteHere } from './moved-outside.mjs';
+import { comesBack, movedInApp, rememberNoteAliases, wroteHere } from './moved-outside.mjs';
 import { cannotBeHere, notForWindows } from './same-name.mjs';
-import { versionsGoAlong } from '../sync/pages.mjs';
+import { originalsOfNote, versionsGoAlong } from '../sync/pages.mjs';
 import { withRules } from '../sync/rules.mjs';
 import { openingOf } from './opening.mjs';
 
@@ -844,8 +856,8 @@ export async function listNoteNames(archiveDir) {
 export async function studioNotes(archiveDir) {
   const { db } = await forDisplay(archiveDir, false, true);
   return db.prepare(`
-    SELECT path, folder, title, opening, words, aliases_json, mtime_ms FROM
-      (SELECT path, folder, title, opening, words, aliases_json, mtime_ms, kind FROM files ORDER BY path LIMIT 5000)
+    SELECT path, folder, title, opening, words, aliases_json, tags_json, headings_json, frontmatter_json, mtime_ms FROM
+      (SELECT path, folder, title, opening, words, aliases_json, tags_json, headings_json, frontmatter_json, mtime_ms, kind FROM files ORDER BY path LIMIT 5000)
     WHERE kind = 'markdown' ORDER BY path
   `).all();
 }
@@ -875,7 +887,15 @@ export async function listNotes(
 ) {
   const folderNorm = validateRelPath(folder, { allowEmpty: true });
   const { db, folders } = await forDisplay(archiveDir, sync, partial);
-  const access = agentAccess(await readPrivacyDoc(archiveDir));
+  const access = agentAccess(await readPrivacyDoc(archiveDir).catch(() => ({
+    version: 1,
+    updated: null,
+    items: [
+      { ref: 'all:notes', kind: 'scope', label: '', added: '' },
+      { ref: 'all:linked-notes', kind: 'scope', label: '', added: '' },
+    ],
+    allow: [],
+  })));
 
   const cap = Math.max(1, Math.min(5000, Number(limit) || 500));
   const off = Math.max(0, Number(offset) || 0);
@@ -910,21 +930,34 @@ export async function listNotes(
   }
   // #book is the tag, not the word: those that have it, and that say what else is typed.
   const asked = among.length ? { tags: [] } : tagsAsked(q), tagged = asked.tags.length ? filesTagged(db, asked.tags) : null;
+  const openTask = among.length ? null : openTaskQuery(tagged ? asked.rest : q);
   if (tagged && !asked.rest) sort = 'updated';
 
-  if (among.length || (typeof q === 'string' && q.trim() && (!tagged || asked.rest))) {
-    const search = !among.length && ['notes', 'files'].includes(finder);
-    const { total, rows, fileCount } = among.length ? queryNamed(db, among) : queryListSearch(db, tagged ? asked.rest : q, {
-      tagged,
-      folder: folderNorm,
-      recursive,
-      tag,
-      kind,
-      limit: cap,
-      offset: off,
-      nearlyToo: near,
-      finder: search ? finder : null,
-    });
+  if (among.length || (typeof q === 'string' && q.trim() && (!tagged || asked.rest || openTask))) {
+    const search = !among.length && !openTask && ['notes', 'files'].includes(finder);
+    const { total, rows, fileCount } = among.length
+      ? queryNamed(db, among)
+      : openTask
+        ? queryOpenTaskNotes(db, openTask.rest, {
+            tagged,
+            folder: folderNorm,
+            recursive,
+            tag,
+            kind,
+            limit: cap,
+            offset: off,
+          })
+        : queryListSearch(db, tagged ? asked.rest : q, {
+            tagged,
+            folder: folderNorm,
+            recursive,
+            tag,
+            kind,
+            limit: cap,
+            offset: off,
+            nearlyToo: near,
+            finder: search ? finder : null,
+          });
     const named = [];
     if (search && finder === 'notes' && !off && !tagged) {
       const name = fold(q.trim().normalize('NFC'));
@@ -941,6 +974,7 @@ export async function listNotes(
       offset: off,
       q: (q || '').trim(),
       ...(tagged ? { tagged: true } : {}),
+      ...(openTask ? { openTasks: true } : {}),
       notes: rows.map((r) => ({
         id: `note:${r.path}`,
         path: r.path,
@@ -1008,19 +1042,29 @@ export async function listNotes(
 
   const totalRow = db.prepare(`SELECT COUNT(*) AS c FROM files f ${whereSql}`).get(...params);
   const rows = db.prepare(`
-    SELECT path, folder, name, ext, kind, title, opening, words, mtime_ms, size, has_frontmatter, tags_json, aliases_json
+    SELECT path, folder, name, ext, kind, title, opening, words, mtime_ms, size, has_frontmatter, tags_json, aliases_json, headings_json, frontmatter_json
     FROM files f
     ${whereSql}
     ${orderSql}
     LIMIT ? OFFSET ?
   `).all(...params, cap, off);
 
+  const visibleRows = [];
+  let hiddenWaiting = 0;
+  for (const r of rows) {
+    if (await isWaitingIdenticalCopy(archiveDir, `memory/notes/${r.path}`, { checkSiblings: originalsOfNote(r.path).length > 0 })) {
+      hiddenWaiting += 1;
+      continue;
+    }
+    visibleRows.push(r);
+  }
+
   return {
-    total: totalRow?.c || 0,
+    total: Math.max(0, (totalRow?.c || 0) - hiddenWaiting),
     limit: cap,
     offset: off,
     ...(tagged ? { tagged: true } : {}),
-    notes: rows.map((r) => ({
+    notes: visibleRows.map((r) => ({
       id: `note:${r.path}`,
       path: r.path,
       folder: r.folder,
@@ -1036,6 +1080,8 @@ export async function listNotes(
       hasFrontMatter: Boolean(r.has_frontmatter),
       tags: JSON.parse(r.tags_json || '[]'),
       aliases: JSON.parse(r.aliases_json || '[]'),
+      headings: JSON.parse(r.headings_json || '[]'),
+      frontmatter: JSON.parse(r.frontmatter_json || '{}'),
       allowAgents: access(r.path).allowed,
     })),
   };
@@ -1138,10 +1184,15 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false, writ
     const parsed = parseMarkdown(content, { fallbackTitle: isUntitledEmpty ? '' : (stem || name), fileName: stem });
     const lookup = getCachedLookup(archiveDir, db);
     const aboutFile = db.prepare('SELECT title, opening FROM files WHERE path = ?');
+    const unresolvedTargets = [];
     const outgoingLinks = parsed.links.map((link) => {
       const resolved = resolveLinkTarget(lookup, link, normPath);
       const targetInfo = resolved.resolvedPath ? lookup.byPath.get(resolved.resolvedPath) : null;
       const about = resolved.resolvedPath ? aboutFile.get(resolved.resolvedPath) : null;
+      const bookQuery = !link.external && !resolved.resolvedPath && resolved.status === 'unresolved' && link.target
+        ? (link.heading ? `${link.target}#${link.heading}` : link.target)
+        : '';
+      if (bookQuery) unresolvedTargets.push(bookQuery);
       return {
         kind: link.kind,
         raw: link.raw,
@@ -1159,8 +1210,22 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false, writ
         targetKind: targetInfo?.kind || null,
         title: about?.title || null,
         opening: about?.opening || '',
+        ...(bookQuery ? { _bookQuery: bookQuery } : {}),
       };
     });
+    if (unresolvedTargets.length) {
+      const bookHits = await resolveBookLinks(archiveDir, unresolvedTargets).catch(() => new Map());
+      for (const item of outgoingLinks) {
+        if (!item._bookQuery) continue;
+        const hit = bookHits.get(item._bookQuery);
+        delete item._bookQuery;
+        if (hit) {
+          item.status = hit.status;
+          if (hit.book) item.book = hit.book;
+          if (hit.bookCandidates) item.bookCandidates = hit.bookCandidates;
+        }
+      }
+    }
 
     return {
       id: `note:${normPath}`,
@@ -1484,6 +1549,7 @@ export async function createNote(
       }
     }
     const writtenMs = Math.round((await fsp.stat(absPath)).mtimeMs);
+    await acknowledgeLocalFileChange(archiveDir, `memory/notes/${relPath}`).catch(() => {});
     await began(archiveDir, absPath, content);
     await indexSingleFile(archiveDir, relPath, { reResolveAll: true });
     const note = await getNote(archiveDir, relPath, { alreadyQueued: true, written: { content, mtimeMs: writtenMs } });
@@ -1606,6 +1672,7 @@ export async function saveNote(
 
     // Write the closing rule before the new words appear on disk.
     if (startClosed) await closeAsBefore(archiveDir, normPath, normPath, false, { closed: true });
+    if (existingDecoded.ok && isMarkdownPath(normPath)) await rememberNoteAliases(archiveDir, normPath, existingDecoded.text).catch(() => {});
     // Write the person's words verbatim, atomically.
     await wroteHere(archiveDir, normPath, content).catch(() => {});
     const write = () => atomicWriteFile(absPath, content, 'utf8', { lastLook });
@@ -1628,6 +1695,7 @@ export async function saveNote(
       await rememberTime(absPath);
     }
 
+    await acknowledgeLocalFileChange(archiveDir, `memory/notes/${normPath}`).catch(() => {});
     await indexSingleFile(archiveDir, normPath, { reResolveAll: false });
     safeNotifyDataIndex(archiveDir, [normPath]);
     return getNote(archiveDir, normPath, { alreadyQueued: true, written: { content, mtimeMs: writtenMs } });
@@ -1700,6 +1768,7 @@ export async function saveAttachment(archiveDir, relPath, buffer, { overwrite = 
         await noteOwnAppFile(archiveDir, normPath).catch(() => {});
       }
     }
+    await acknowledgeLocalFileChange(archiveDir, `memory/notes/${normPath}`).catch(() => {});
     await indexSingleFile(archiveDir, normPath, { reResolveAll: true });
     safeNotifyDataIndex(archiveDir, [normPath]);
     return getNote(archiveDir, normPath, { alreadyQueued: true });
@@ -2324,16 +2393,38 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     const undoSnap = savedMove && savedMove.archiveDir === archiveDir && savedMove.to === fromPath && savedMove.from === toPath ? savedMove : null;
     const originals = new Map(undoSnap?.notes.map(entry => [entry.path, entry]));
     for (const rel of originals.keys()) if (isMarkdownPath(rel)) candidateSources.add(rel);
+    const runLimited = async (items, limit, fn) => {
+      if (!items.length) return [];
+      const out = new Array(items.length);
+      let next = 0;
+      let firstErr = null;
+      const worker = async () => {
+        while (!firstErr && next < items.length) {
+          const i = next++;
+          try {
+            out[i] = await fn(items[i], i);
+          } catch (err) {
+            if (!firstErr) firstErr = err;
+            return;
+          }
+        }
+      };
+      await Promise.allSettled(Array.from({ length: Math.min(limit, items.length) }, worker));
+      if (firstErr) throw firstErr;
+      return out;
+    };
     const pages = [];
     for (const [rels, work] of [[[...candidateSources].filter(isMarkdownPath), linksIn], [movedMap.size > 0 ? canvasFiles : [], boardOf]]) {
-      for (const rel of rels) {
+      const built = await runLimited(rels, 16, async (rel) => {
         const rawBuf = await readIfThere(rel);
         const page = rawBuf && work(rel, rawBuf);
         const old = originals.get(rel);
         if (old && rawBuf && contentRevision(rawBuf) === old.afterRev) {
-          pages.push({ path: movedMap.get(rel) || rel, was: old.afterRev, text: old.beforeText, changes: page?.changes || (old.headingChanged ? 0 : 1), headingChanged: !!(page?.headingChanged || old.headingChanged), dirty: true, rel, work });
-        } else if (page) pages.push({ ...page, rel, work });
-      }
+          return { path: movedMap.get(rel) || rel, was: old.afterRev, text: old.beforeText, changes: page?.changes || (old.headingChanged ? 0 : 1), headingChanged: !!(page?.headingChanged || old.headingChanged), dirty: true, rel, work };
+        }
+        return page ? { ...page, rel, work } : null;
+      });
+      for (const p of built) if (p) pages.push(p);
     }
     // Chapters of your books and your days stand outside the notes: their links are read from the top. No note has this name.
     const lead = following('.beyond.md', () => {}), inOthers = (text, isOwn) => rewriteLinksInMarkdown(text, (link) => (link.target && isOwn(link.target) ? null : lead(link)));
@@ -2365,34 +2456,42 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       }
       if (selfDone.skipped) skippedFiles.push({ path: selfDone.path, reason: selfDone.skipped });
     }
-    for (const planned of pages) {
-      if (selfDone && planned.path === toPath) continue;
-      const file = safeResolve(root, planned.path);
-      // Another program may write in it meanwhile: then its links are changed in what that one wrote. One that is written
-      // in again and again keeps its links, for the move itself is done.
-      try {
-        await untilKept(async () => {
-          const rawBuf = await readIfThere(planned.path);
-          if (!rawBuf) return;
-          const page = planned.was === contentRevision(rawBuf) ? planned : planned.work(planned.rel, rawBuf);
-          if (page?.dirty || page?.changes > 0) {
-            const beforeText = rawBuf.toString('utf8');
-            await atomicWriteFile(file, page.text, 'utf8', { lastLook: () => holdsNow(file, beforeText) });
-            const afterRev = contentRevision(page.text);
-            linkRevisions?.set(page.path, { was: page.was, rev: afterRev });
-            writtenPaths.add(page.path);
-            if (page.changes > 0) updatedFiles.push({ path: page.path, count: page.changes });
-            if (page.headingChanged) headingUpdated = true;
-            if (!undoSnap) snapNotes.push({ path: page.path, beforeText, afterRev, ...(page.headingChanged ? { headingChanged: true } : {}) });
-          }
-          if (page?.skipped) skippedFiles.push({ path: page.path, reason: page.skipped });
-        });
-      } catch (err) {
-        if (err?.statusCode !== 503) throw err;
-        skippedFiles.push({ path: planned.path, reason: 'busy' });
-      }
+    const toWritePages = pages.filter((planned) => !(selfDone && planned.path === toPath));
+    let others;
+    try {
+      await runLimited(toWritePages, 8, async (planned) => {
+        const file = safeResolve(root, planned.path);
+        // Another program may write in it meanwhile: then its links are changed in what that one wrote. One that is written
+        // in again and again keeps its links, for the move itself is done.
+        try {
+          await untilKept(async () => {
+            const rawBuf = await readIfThere(planned.path);
+            if (!rawBuf) return;
+            const page = planned.was === contentRevision(rawBuf) ? planned : planned.work(planned.rel, rawBuf);
+            if (page?.dirty || page?.changes > 0) {
+              const beforeText = rawBuf.toString('utf8');
+              await atomicWriteFile(file, page.text, 'utf8', { lastLook: () => holdsNow(file, beforeText) });
+              const afterRev = contentRevision(page.text);
+              linkRevisions?.set(page.path, { was: page.was, rev: afterRev });
+              writtenPaths.add(page.path);
+              if (page.changes > 0) updatedFiles.push({ path: page.path, count: page.changes });
+              if (page.headingChanged) headingUpdated = true;
+              if (!undoSnap) snapNotes.push({ path: page.path, beforeText, afterRev, ...(page.headingChanged ? { headingChanged: true } : {}) });
+            }
+            if (page?.skipped) skippedFiles.push({ path: page.path, reason: page.skipped });
+          });
+        } catch (err) {
+          if (err?.statusCode !== 503) throw err;
+          skippedFiles.push({ path: planned.path, reason: 'busy' });
+        }
+      });
+      others = await relinkBeyond(archiveDir, beyond, inOthers);
+    } catch (err) {
+      // Every started worker has finished and no new one began. Keep the move journal on disk so the
+      // next start finishes any remaining link rewrites once the disk or file is free again.
+      await syncNoteIndex(archiveDir, { alreadyQueued: true }).catch(() => {});
+      throw err;
     }
-    const others = await relinkBeyond(archiveDir, beyond, inOthers);
     const snapBeyond = !undoSnap
       ? beyond
           .filter((b) => others.updated.some((u) => u.path === b.path))
@@ -2448,6 +2547,10 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     const atlasFollowed = isDir
       ? await followAtlasFolderRename(archiveDir, fromPath, toPath).catch(() => false)
       : false;
+    await noteLocalFileMove(archiveDir, `memory/notes/${fromPath}`, `memory/notes/${toPath}`, {
+      isFolder: isDir,
+      extraMoves: versions.map(([f, t]) => [`memory/notes/${f}`, `memory/notes/${t}`]),
+    }).catch(() => {});
 
     return {
       moved: {
@@ -2588,11 +2691,12 @@ export async function trashPath(
     }
 
     const isDir = st.isDirectory();
+    let existingBuf = null;
     if (guarded) {
       if (isDir) {
         throw httpError(409, 'This note changed somewhere else.');
       }
-      const existingBuf = await fsp.readFile(srcAbs);
+      existingBuf = await fsp.readFile(srcAbs);
       const existingDecoded = decodeStrictUtf8(existingBuf);
       const currentRev = contentRevision(existingBuf);
       const prevDiskMs = Math.round(st.mtimeMs);
@@ -2604,10 +2708,19 @@ export async function trashPath(
         throw httpError(409, 'This note changed somewhere else.');
       }
     }
+    if (!isDir && !existingBuf) {
+      existingBuf = await fsp.readFile(srcAbs).catch(() => null);
+    }
+    const waitingCopies = !isDir && existingBuf
+      ? await findIdenticalWaitingCopiesForFile(archiveDir, `memory/notes/${normPath}`, existingBuf, {
+          seenNotes: knownIndexedNotePaths(archiveDir),
+        }).catch(() => [])
+      : [];
     const trashId = `tr-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
     const baseName = path.posix.basename(normPath);
     const trashRelPath = `${trashId}/${baseName}`;
     const destAbs = safeResolve(archiveDir, 'trash', 'notes', trashId, baseName);
+    const wentAt = nowIsoMs();
     const was = rulesIn(await readPrivacyDoc(archiveDir), normPath, isDir); // another may take its name, and be opened, before it comes back
     const held = isDir
       ? await isFolderHeldArrived(archiveDir, normPath).catch(() => false)
@@ -2619,7 +2732,7 @@ export async function trashPath(
       originalPath: normPath,
       trashRelPath,
       isDir,
-      trashedAt: new Date().toISOString(),
+      trashedAt: wentAt,
       rules: was, // also when agents could read it: what is allowed to another of its name is not allowed to it
       ...(held ? { held: true } : {}),
     };
@@ -2635,13 +2748,25 @@ export async function trashPath(
       throw err;
     }
     wentTo(srcAbs);
+    await takeAllowToTrash(archiveDir, normPath, isDir).catch(() => {});
+    const movedCopyNoteRels = [];
+    for (const copy of waitingCopies) {
+      const movedCopy = await moveToTrash(archiveDir, copy.abs).catch(() => null);
+      if (movedCopy) {
+        wentTo(copy.abs);
+        if (copy.rel.startsWith('memory/notes/')) {
+          movedCopyNoteRels.push(copy.rel.slice('memory/notes/'.length));
+        }
+      }
+    }
 
     if (isDir) {
       await syncNoteIndex(archiveDir, { alreadyQueued: true });
     } else {
-      await removeIndexedPaths(archiveDir, [normPath]);
+      await removeIndexedPaths(archiveDir, [normPath, ...movedCopyNoteRels]);
     }
-    safeNotifyDataIndex(archiveDir, isDir ? null : [normPath]);
+    await acknowledgeLocalFileChange(archiveDir, `memory/notes/${normPath}`, { prefix: isDir }).catch(() => {});
+    safeNotifyDataIndex(archiveDir, isDir ? null : [normPath, ...movedCopyNoteRels]);
 
     return { trashed: entry };
   });
@@ -2706,14 +2831,14 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
         destAbs = await assertNoSymlinkEscape(root, destRel);
       }
     }
-    await closeAsBefore(archiveDir, entry.originalPath, destRel, entry.isDir, entry.rules || null);
+    const beforeRes = await closeAsBefore(archiveDir, entry.originalPath, destRel, entry.isDir, entry.rules || null, { trashedAt: entry.trashedAt });
     if (entry.rules) await comesBack(archiveDir, srcAbs, destRel, entry.isDir).catch(() => {});
 
     const newlyCreatedFolders = await missingAncestorFolders(root, destRel, entry.isDir);
     await moveFileOrDirAtomic(srcAbs, destAbs, () => {
       if (isThere(destAbs)) throw httpError(409, `Cannot restore: "${destRel}" already exists.`);
     });
-    const keepClosed = !entry.rules || Boolean(entry.rules.closed) || Boolean(entry.held);
+    const keepClosed = !entry.rules || Boolean(entry.rules.closed) || Boolean(entry.held) || Boolean(beforeRes?.withheld);
     if (!keepClosed) {
       if (!destRel.includes('/')) {
         await openIfNeededForApp(archiveDir, destRel, entry.isDir).catch(() => false);
@@ -2871,7 +2996,12 @@ export async function listTasks(archiveDir, { status = 'all', folder = '', tag =
 export async function searchNotes(archiveDir, query, opts = {}) {
   const { db } = await ensureNoteIndexReady(archiveDir, { force: Boolean(opts.sync) });
   const folder = opts.folder ? validateRelPath(opts.folder, { allowEmpty: true }) : null;
-  const results = querySearchNotes(db, query, { ...opts, folder });
+  const rawResults = querySearchNotes(db, query, { ...opts, folder });
+  const results = [];
+  for (const r of rawResults) {
+    if (await isWaitingIdenticalCopy(archiveDir, `memory/notes/${r.path}`, { checkSiblings: true })) continue;
+    results.push(r);
+  }
   return { query: String(query || ''), results };
 }
 
