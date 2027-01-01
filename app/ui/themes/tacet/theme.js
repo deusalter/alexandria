@@ -147,7 +147,7 @@ kit.registerTheme({
       const marked = isStudio || P.page.closest('.turned') || P.page.querySelector('.turned') ? new Set() : new Set([...P.col.querySelectorAll('mark.hl')].map(m => m.closest('[data-block]'))), markFracs = [];
       if (blocks.length) {
         const r0 = blocks[0].getBoundingClientRect();
-        const rN = blocks[blocks.length - 1].getBoundingClientRect();
+        const rN = P._bands?.length ? colR : blocks[blocks.length - 1].getBoundingClientRect();
         firstBlockY = r0.top - pageR.top - 10 * z;
         lastBlockY = Math.max(rN.bottom - pageR.top + 20 * z, firstBlockY + 120 * z);
       }
@@ -169,7 +169,28 @@ kit.registerTheme({
       const bx0 = bx;
       // Turned pages: only what stands on the open page, and beside its own page. All are measured before anything is
       // drawn: one drawn and the next measured, in turn, would lay the whole book out again for every paragraph.
-      const seen = blocks.map(blk => P.seen ? P.seen(blk) : blk.getBoundingClientRect());
+      // On banded scrolled chapters, estimate off-screen band block positions from the band's outer box so skipped
+      // bands are never forced to lay out while keeping every bar number in place along the score.
+      let seen;
+      if (!P.page.classList.contains('turned') && P._bands?.length) {
+        const vh = window.innerHeight || 900;
+        const bandRects = new Map(), bandMeta = new Map();
+        for (const bd of P._bands) { bandRects.set(bd.el, bd.el.getBoundingClientRect()); bandMeta.set(bd.el, bd); }
+        seen = blocks.map((blk, idx) => {
+          const par = blk.parentElement;
+          const br = par && bandRects.get(par);
+          if (br && (br.bottom < -vh || br.top > vh * 2)) {
+            const bd = bandMeta.get(par);
+            const cnt = Math.max(1, bd.end - bd.start);
+            const h = br.height / cnt;
+            const top = br.top + (idx - bd.start) * h;
+            return { top, bottom: top + h, left: colR.left, right: colR.right, height: h, width: colR.width, pageLeft: colR.left };
+          }
+          return P.seen ? P.seen(blk) : blk.getBoundingClientRect();
+        });
+      } else {
+        seen = blocks.map(blk => P.seen ? P.seen(blk) : blk.getBoundingClientRect());
+      }
       blocks.forEach((blk, idx) => {
         const br = seen[idx];
         if (!br || br.height < 4 || blk.classList.contains('shut')) return; // a folded paragraph is only a line
