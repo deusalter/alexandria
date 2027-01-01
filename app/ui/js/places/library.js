@@ -484,7 +484,9 @@ export function mount(main, r, app) {
   const captureFlapOpen = id => {
     if (!shelf.isConnected) return;
     const cs = getComputedStyle(shelf);
-    const preWidth = Math.max(0, shelf.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight));
+    const idxEl = page.querySelector('.lib-index');
+    const idxW = idxEl && !idxEl.hidden ? idxEl.getBoundingClientRect().width : 0;
+    const preWidth = Math.max(0, shelf.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - idxW);
     const preRoom = ctx.room();
     const rowsInfo = shelf._rows?.();
     const isGrid = shelf.classList.contains('cells');

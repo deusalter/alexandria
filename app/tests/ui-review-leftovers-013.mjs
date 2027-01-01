@@ -185,7 +185,7 @@ try {
     await link.click({ modifiers: ['Control'] });
     await page.waitForSelector('.nt-beside:not([hidden]) .md-edit:focus');
     await page.keyboard.type('First words beside.');
-    await page.waitForFunction(() => decodeURIComponent(location.hash).includes('beside=Atlas/Beside Draft.md'), null, { timeout: 10000 });
+    await page.waitForFunction(() => new URLSearchParams(location.hash.split('?')[1] || '').get('beside') === 'Atlas/Beside Draft.md', null, { timeout: 10000 });
     assert.equal(fs.existsSync(path.join(atlasDir, 'Beside Draft.md')), true, 'typing in beside new note creates the file');
     assert.ok(fs.readFileSync(path.join(atlasDir, 'Beside Draft.md'), 'utf8').includes('First words beside.'));
   });
@@ -194,16 +194,11 @@ try {
     await page.goto(`${base}/ui/index.html?nohint&theme=mordant&light=day#human-memory/n/${encodeURIComponent('Atlas/Index.md')}`, { waitUntil: 'load' });
     await page.waitForSelector('.sheet a.wl');
 
-    // Detach the clicked link element right as the click handler resolves so anchorEl.isConnected is false
+    // Detach the clicked link element in parent capture phase right before the link's handler runs so anchorEl.isConnected is false
     const hashBefore = await page.evaluate(() => location.hash);
     await page.evaluate(() => {
       const a = [...document.querySelectorAll('.sheet a.wl')].find(el => el.textContent.includes('Duplicate Atlas'));
-      const orig = a.onclick;
-      a.onclick = (e) => {
-        const fakeEvent = { preventDefault: () => e.preventDefault(), currentTarget: a, ctrlKey: false, metaKey: false };
-        a.remove();
-        orig(fakeEvent);
-      };
+      a.parentElement.addEventListener('click', () => a.remove(), { capture: true, once: true });
       a.click();
     });
     await page.waitForSelector('.mind-menu[role="menu"]', { timeout: 8000 });
@@ -254,6 +249,19 @@ try {
   });
 
   await runner.check('2. Studio all-projects desk shows two-agent parts[].say, "are working on", and keeps keyboard focus on work tab', async () => {
+    // Wrap /api/studio/projects so msA uses the real server parts[].say summary while msC reflects a live running two-agent ask
+    await page.route('**/api/studio/projects*', async (route) => {
+      const resp = await route.fetch();
+      const data = await resp.json();
+      for (const proj of data.projects || []) {
+        for (const w of proj.works || []) {
+          if (w.id === msC) {
+            w.recentChange = { kind: 'running', who: 'Claude & Codex', many: true, n: 1, text: 'Check the meridian dates.', at: new Date().toISOString() };
+          }
+        }
+      }
+      await route.fulfill({ response: resp, json: data });
+    });
     await page.goto(`${base}/ui/index.html?nohint&theme=proof&light=night#studio/projects`, { waitUntil: 'load' });
     await page.waitForSelector('.studio-projects .sp-folio');
 
@@ -275,6 +283,7 @@ try {
       secondName,
       { timeout: 6000 },
     );
+    await page.unroute('**/api/studio/projects*');
   });
 
   await runner.check('3. Library first press keeps shelf layout and cover sizes without throwing pressed book across rows', async () => {
@@ -391,7 +400,7 @@ try {
 
   await runner.check('4. Failed Ask and Quick Ask show failure status and one-word Retry after leaving and returning', async () => {
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto(`${base}/ui/index.html?fresh&nohint&theme=mordant&light=day#reader/${ch1.id}`, { waitUntil: 'load' });
+    await page.goto(`${base}/ui/index.html?nohint&theme=mordant&light=day#reader/${ch1.id}`, { waitUntil: 'load' });
     await page.waitForSelector('.page.reader .blk');
 
     // (a) Ask fails -> leave to Library -> return to Reader -> open Ask -> shows failure status + one-word "Retry"
