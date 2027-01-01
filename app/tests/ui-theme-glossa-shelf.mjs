@@ -59,13 +59,13 @@ try {
     'Phaedrus',
     'Leaves of Grass',
     'The Divine Comedy',
-    'A Treatise on Critical Palimpsests',
+    'A Treatise on Critical Palimpsests and Marginalia of the Northern Provinces',
     'Notes Toward Admiralty Customs Ledgers',
-    'On the Origin of Species by Means of Natural Selection',
-    'The Book of Metallurgical Bloomeries and Coastal Foundries',
-    'Observations on Modern Coastal Gardening and Winter Lighthouses',
+    'On the Origin of Species by Means of Natural Selection, or the Preservation of Favoured Races',
+    'The Book of Metallurgical Bloomeries and Coastal Foundries in Winter',
+    'Observations on Modern Coastal Gardening and Winter Lighthouses Along the Estuary',
     'Dialogues on Mnemonic Florilegia',
-    'The Thessaloniki Judgments Ledger',
+    'An Account of the Voyages Undertaken for Making Discoveries in the Southern Hemisphere',
   ];
   const buildShelf = (n) => corpusJs + `;(() => {
     const A = ALEXANDRIA, base = A.works.slice(), get = A.get, titles = ${JSON.stringify(LONG_TITLES)};
