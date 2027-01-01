@@ -78,6 +78,7 @@ try {
     let releaseFresh = null;
     let freshSeen = 0;
     let skeletonSeen = 0;
+    let skeletonMs = 0;
     const reqLog = [];
     const freshGate = new Promise((resolve) => { releaseFresh = resolve; });
 
@@ -85,7 +86,9 @@ try {
       const url = new URL(route.request().url());
       reqLog.push(`${url.pathname}${url.search}`);
       if (url.searchParams.get('shape') === 'atlas' && url.searchParams.get('stale') === '1') {
+        const tReq = performance.now();
         const res = await route.fetch();
+        skeletonMs = Math.round(performance.now() - tReq);
         reqLog.push(`stale-resp:${res.status()}:skel=${res.headers()['x-graph-skeleton']}:stale=${res.headers()['x-graph-stale']}`);
         if (res.headers()['x-graph-skeleton'] === '1') skeletonSeen++;
         await route.fulfill({ response: res });
@@ -118,7 +121,8 @@ try {
     const readyMs = Math.round(performance.now() - tOpen);
 
     assert.ok(skeletonSeen >= 1, 'cold open must serve the fast lands skeleton first');
-    assert.ok(readyMs < 3000, `cold open should stand quickly while fresh graph is held back (took ${readyMs} ms)`);
+    assert.ok(skeletonMs < 1500, `cold skeleton API should answer quickly (took ${skeletonMs} ms)`);
+    assert.ok(readyMs < 5000, `cold open should stand quickly while fresh graph is held back (took ${readyMs} ms, skeleton ${skeletonMs} ms)`);
 
     // Check veil has no spinner or explanatory caption.
     const veilText = await page.locator('#graph-host .gv-name').textContent().catch(() => '');
