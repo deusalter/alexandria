@@ -182,7 +182,7 @@ try {
     // Opening Plot group shows The Ending
     const plotBtn = page.locator('#rail-here .pp-folder', { hasText: 'Plot' });
     if ((await plotBtn.getAttribute('aria-expanded')) !== 'true') await plotBtn.click();
-    await page.waitForSelector('#rail-here .pp-note-row', { timeout: 8000 });
+    await page.locator('#rail-here .pp-note-row .pp-note-name', { hasText: 'The Ending' }).waitFor({ state: 'visible', timeout: 8000 });
     const plotNotes = await page.locator('#rail-here .pp-note-row .pp-note-name').allTextContents();
     assert.ok(plotNotes.includes('The Ending'), `expected The Ending in Plot group, got ${plotNotes.join(', ')}`);
 
