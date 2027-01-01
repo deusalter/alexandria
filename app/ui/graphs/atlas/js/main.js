@@ -635,7 +635,7 @@ async function begin() {
       } else if (follows && chosen < 0 && !drag) {
         goTo(whole_()), (slow = 1);
       }
-      if (look && recomputeStraitBends()) dress(false);
+      if (look && recomputeStraitBends()) refreshStraitBends();
       keepPlaces();
       sched.nudge();
       return;
@@ -832,6 +832,21 @@ async function begin() {
     if (changed) straitBendsGen++;
     return changed;
   }
+  function refreshStraitBends() {
+    if (!dressState || !look) return;
+    const real = edges.filter(e => e.source !== e.target);
+    const way = dressState.way;
+    for (let k = 0; k < real.length; k++) {
+      const e = real[k], ta = topOf(landOf[e.source]), tb = topOf(landOf[e.target]);
+      if (ta >= 0 && tb >= 0 && ta !== tb) way[4 * k] = straitBendFor(ta, tb);
+    }
+    if (colourEase && colourT < 1) {
+      colourEase.goal.way = way;
+      colourEase.prev.way = way;
+    } else {
+      draw.set({ how: dressState.how, tint: dressState.col, top: dressState.top, ends: dressState.ends, way, from: dressState.from, to: dressState.into });
+    }
+  }
   function buildDressBuffers(of) {
     recomputeStraitBends();
     const how = new Float32Array(N * 4), col = new Float32Array(N * 3), top = new Float32Array(N * 3);
@@ -939,6 +954,8 @@ async function begin() {
       }
     }
     const landRgb = of.map(c => stepContrast(mix(c, look.ink, 0.22), look.ground, look.ink, 4.5));
+    draw.dress(look);
+    names.dress(look);
     const next = buildDressBuffers(of);
     const nextState = { ...next, landRgb, hueByTop, effectiveHues: of };
     if (easeColour && dressState && !still.matches) {
@@ -972,8 +989,6 @@ async function begin() {
       tint = landRgb.map(c => hex(c));
       draw.set({ how: next.how, tint: next.col, top: next.top, ends: next.ends, way: next.way, from: next.from, to: next.into });
     }
-    draw.dress(look);
-    names.dress(look);
     sched.wake();
   }
   function stepColourEase(dt) {
@@ -2143,7 +2158,7 @@ async function begin() {
     titlesMove = names.frame({ at: activeAt, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: keepBoxes, right: cardOpen ? fNow.x + fNow.w : W, close: closeNotes, notes: frameNotes, fading, reduced: still.matches, posGen, zooming: Boolean(travels || drag), hereLand: wayNow >= 0 ? wayNow : -1, wholeK: lastWholeK, straitBends, straitBendsGen });
     if (!moving && !travels && !drag && look && names.boxes.length && straitCheckedGen !== posGen) {
       straitCheckedGen = posGen;
-      if (recomputeStraitBends()) { dress(false); sched.nudge(); }
+      if (recomputeStraitBends()) { refreshStraitBends(); sched.nudge(); }
     }
     app?.frame?.();
   }

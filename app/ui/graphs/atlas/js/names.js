@@ -302,6 +302,7 @@ export function createNames(canvas, init) {
   /** The names of the lands at this zoom, each right above what lies on its land: { px, x, y } in the world, y the middle of the
       line. A land's name stands above the names in it. */
   function lay(at, k, n0, posGen = null) {
+    if (!look) return null;
     if (!worldGeom || posGen == null || posGen !== worldGeomGen || at !== worldGeomAt) {
       worldGeom = computeWorldGeom(at, n0);
       worldGeomGen = posGen ?? -1;
