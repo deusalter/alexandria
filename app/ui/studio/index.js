@@ -28,7 +28,6 @@ import { makeContents } from './contents.js';
 import { folderTier, isOldPaper } from './living.js';
 import { makePlanCards } from './plan-card.js';
 import { hits, makeFind } from './find.js';
-import { stoppedChapterOf } from './basics.js';
 import { makeBeside } from './beside.js';
 import { hiddenIn } from './picture.js';
 import { apart } from './carry.js';
@@ -1146,7 +1145,7 @@ export function mount(host, route, ctx) {
       if (n <= st().doc.lineAt(s.end).number) return go(st().doc.line(n).from, { focus });
     }
     if (words && s) { const all = bodyOf(st(), s), open = struck(all), body = open.includes(words) ? open : all; let i = body.indexOf(words); for (let k = Number(r.query.get('nth')) || 0, j = i; k > 0 && (j = body.indexOf(words, j + 1)) >= 0; k--) i = j; if (i >= 0) return go(s.body + i, { focus, markTo: s.body + i + words.length }); }
-    if (k && (!n || (n === kept.n && store.get('last.studio', '') === r.arg))) pos = Math.min(k.end, k.pos + Math.max(0, kept.at || 0)); else if (s) pos = s.body; else { const stopped = stoppedChapterOf(draft?.meta || ms, store); const x = (stopped && sectionOf(st(), 'chapter', stopped.n)) || sections(st()).find((x) => x.kind === 'chapter'); pos = !essay && !x.title.trim() && !st().sliceDoc(x.body, x.end).trim() ? x.head : x.body; }   // you begin with the chapter's name, and Enter goes on into the text
+    if (k && (!n || (n === kept.n && store.get('last.studio', '') === r.arg))) pos = Math.min(k.end, k.pos + Math.max(0, kept.at || 0)); else if (s) pos = s.body; else { const x = sections(st()).find((x) => x.kind === 'chapter'); pos = !essay && !x.title.trim() && !st().sliceDoc(x.body, x.end).trim() ? x.head : x.body; }   // you begin with the chapter's name, and Enter goes on into the text
     const inside = section(st(), indexAt(st(), pos)); go(pos, { focus, y: inside && pos <= inside.body + 1 ? air(inside) : geo.H * .42 });
   }
   let resizeFrame = 0, resizeAnchor = null, resizeUncut = false, resizeLastW = 0, resizeLastH = 0;
