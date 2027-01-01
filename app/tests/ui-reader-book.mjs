@@ -8,7 +8,7 @@ const t = await openReader(['w-moby-dick']);
 const { check } = t.runner;
 
 await check('new archive opens as full-window open book; Pages button and P key toggle to scroll and back', async () => {
-  const p = await t.page('#reader/t-moby-dick-42', { w: 1920, h: 1080, init: keepsNothing });
+  const p = await t.page('#reader/t-moby-dick-42', { w: 1920, h: 1080, init: keepsNothing, asNew: true });
   await p.waitForSelector('.book.turned.spread');
   const btn = p.locator('.read-foot button', { hasText: 'Pages' });
   equal(await btn.count(), 1, 'Pages button is visible in the Reader footer');
