@@ -483,7 +483,7 @@ await check('a new page still steps back after a linked note is renamed, unless 
 
   // Negative case: if you edited the new page yourself before a link rewrite, Step back must keep it.
   says({ page: 'People/Cora Dossier', text: 'Notes on [[The salt law]].' });
-  const r2 = await a.ask({ ask: 'Create second dossier.' });
+  const r2 = await a.ask({ about: { path: 'The Salt Assize/People/Ines Marsh.md' }, ask: 'Create second dossier.' });
   const dossier2 = 'The Salt Assize/People/Cora Dossier.md';
   await saveNote(a.dir, dossier2, a.note(dossier2) + '\nMy own note.\n');
   await rename(a, 'The Salt Assize/World/The salt law.md', 'The Salt Assize/World/The brine law.md');
