@@ -5,6 +5,7 @@ import { EditorView } from '../vendor/codemirror/view.js';
 import { h } from '../reader/set.js';
 import { longDate } from '../js/mind/dates.js';
 import { calm, closeButton } from '../js/overlay.js';
+import { announce } from '../js/pieces.js';
 import { directionOf, languageOf, speak } from '../js/script.js';
 import { copied, indexAt, places, section, sectionOf, sections } from './text.js';
 import { presses } from './editor.js';
@@ -16,7 +17,7 @@ import { signedNote } from './word-note.js';
 export function makeSecond(o) {
   const page = h('div', { class: 'writing-page second' }); o.place.replaceChildren(page);
   let owed = null, frame = 0, spot = null, over = null, rest = 0, going = 0;   // going: a place gone to that the pane has not scrolled to yet
-  let shown = null, activeEl = null;   // footnote or note currently open in the bottom dock
+  let shown = null, activeEl = null, quietFocus = null;   // footnote or note currently open in the bottom dock
   const view = new EditorView({ parent: page, state: EditorState.create({ doc: o.of().doc, extensions: [
     places, presses, setting({ ...o.set, still: true }), EditorState.readOnly.of(true), EditorView.editable.of(false), EditorView.lineWrapping, EditorView.perLineTextDirection.of(true),
     EditorView.contentAttributes.of({ class: 'ed', tabindex: '0', 'aria-label': 'Beside the page', ...(o.lang ? { lang: o.lang } : {}) }), EditorView.clipboardOutputFilter.of(copied),
@@ -27,7 +28,7 @@ export function makeSecond(o) {
     }),
   ] }) });
   const st = () => view.state, box = view.scrollDOM;
-  const dock = calm(h('div', { class: 'desk-dock second-dock', role: 'region', hidden: true }), { from: 'bottom' });
+  const dock = calm(h('div', { class: 'desk-dock second-dock second-tip', role: 'region', hidden: true }), { from: 'bottom' });
   page.append(dock);
 
   function readAt(kind, pos, id) {
@@ -73,15 +74,21 @@ export function makeSecond(o) {
     clearMark();
     dock.hidden = true;
     dock.replaceChildren();
-    if (restoreFocus) (back?.isConnected ? back : view.contentDOM).focus({ preventScroll: true });
+    if (restoreFocus) {
+      const target = back?.isConnected ? back : view.contentDOM;
+      quietFocus = target;
+      target.focus({ preventScroll: true });
+      if (quietFocus === target) quietFocus = null;
+    }
   }
-  function renderDock(info, markEl, { focus = false } = {}) {
+  function renderDock(info, markEl, { focus = false, pinned = true, say = false } = {}) {
     clearMark();
-    shown = info;
+    shown = { ...info, pinned };
     activeEl = markEl || findMark(info);
     if (activeEl) {
       activeEl.classList.add('lit');
       if (activeEl.hasAttribute('aria-expanded')) activeEl.setAttribute('aria-expanded', 'true');
+      if (activeEl.title !== info.text) activeEl.title = info.text;
     }
     const words = h('div', { class: 'nt', tabindex: '-1' }, info.text);
     const card = info.kind === 'foot'
@@ -99,6 +106,7 @@ export function makeSecond(o) {
       const mr = activeEl.getBoundingClientRect(), dr = dock.getBoundingClientRect();
       if (mr.bottom > dr.top - 8) box.scrollTop += mr.bottom - dr.top + 16;
     }
+    if (say && info.text) announce(info.text);
     if (focus) words.focus({ preventScroll: true });
   }
 
@@ -110,16 +118,31 @@ export function makeSecond(o) {
     if (shown) {
       const next = readAt(shown.kind, shown.pos, shown.id);
       if (!next) closeDock(false);
-      else if (next.text !== shown.text || next.no !== shown.no) renderDock(next, findMark(next));
+      else if (next.text !== shown.text || next.no !== shown.no) renderDock(next, findMark(next), { pinned: shown.pinned });
     }
   }
   function caught() { cancelAnimationFrame(frame); frame = 0; const c = owed; owed = null; if (c) view.dispatch({ changes: c }); }
 
-  // It has no margins: what a footnote or a note to yourself says is shown over its mark on hover, and opens in the dock on keyboard press or tap.
+  // It has no margins: what a footnote or a note to yourself says is shown over its mark on hover, previews in the dock on keyboard focus, and pins open in the dock on press or tap.
   view.dom.addEventListener('mouseover', (e) => {
     const el = e.target.closest?.('.ed-ref, .ed-mark'); if (!el) return;
     const info = readMark(el), now = info?.text || '';
     if (el.title !== now) el.title = now;
+  });
+  view.dom.addEventListener('focusin', (e) => {
+    const el = e.target.closest?.('.ed-ref, .ed-mark');
+    if (!el) {
+      if (shown && !shown.pinned && !dock.contains(e.target)) closeDock(false);
+      return;
+    }
+    if (el === quietFocus) return;
+    const info = readMark(el);
+    if (!info) return;
+    if (shown && shown.key === info.key && shown.pinned) return;
+    renderDock(info, el, { focus: false, pinned: false, say: true });
+  });
+  view.dom.addEventListener('focusout', (e) => {
+    if (shown && !shown.pinned && !e.relatedTarget?.closest?.('.ed-ref, .ed-mark') && !dock.contains(e.relatedTarget)) closeDock(false);
   });
   view.dom.addEventListener('click', (e) => {
     const el = e.target.closest?.('.ed-ref, .ed-mark');
@@ -131,8 +154,8 @@ export function makeSecond(o) {
     if (!info) return;
     e.preventDefault();
     e.stopPropagation();
-    if (shown && shown.key === info.key) closeDock(true);
-    else renderDock(info, el, { focus: true });
+    if (shown && shown.key === info.key && shown.pinned) closeDock(true);
+    else renderDock(info, el, { focus: true, pinned: true, say: true });
   });
   page.addEventListener('pointerdown', (e) => {
     if (shown && !dock.contains(e.target) && !e.target.closest?.('.ed-ref, .ed-mark')) closeDock(false);

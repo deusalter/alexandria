@@ -82,45 +82,56 @@ try {
   assert.equal(await input.inputValue(), 'whimbrel');
   assert.ok(await input.evaluate(el => el === document.activeElement));
   // Notes arriving mid-reading appear in an open Search before reading ends, while the notice stays visible.
-  await input.fill('curlew');
-  await page.locator('#hits[aria-busy=false]').waitFor({ state: 'attached' });
-  await noOffer();
-  fs.writeFileSync(path.join(archiveDir, 'memory', 'notes', 'Curlew.md'), '# Curlew\n\nCalling over the marsh.\n');
-  await indexSingleFile(archiveDir, 'Curlew.md');
-  index.importing(120, 240);
-  await page.locator('#finder .fi-hit').filter({ hasText: 'Curlew' }).first().waitFor();
-  assert.equal(await readingNote.isVisible(), true, 'notice stays while reading is still active');
-  await input.fill('Shore');
-  await page.locator('#finder .fi-hit').filter({ hasText: 'Shore' }).first().waitFor();
-  await input.fill('whimbrel');
-  await page.locator('#hits[aria-busy=false]').waitFor({ state: 'attached' });
-  await noOffer();
-  assert.equal(fs.existsSync(path.join(archiveDir, 'memory', 'notes', 'whimbrel.md')), false);
-  await page.evaluate(() => {
-    window.counts = [];
-    const at = document.querySelector('#finder .fi-field');
-    new MutationObserver(() => {
-      const progress = at.querySelector('[role=progressbar]');
-      if (progress) window.counts.push([progress.getAttribute('aria-label'), Number(progress.getAttribute('aria-valuenow')), Number(progress.getAttribute('aria-valuemax')), progress.textContent]);
-    }).observe(at, { childList: true, subtree: true, attributes: true });
+  let preempted = 0;
+  const origSyncNotes = index._syncLinkedNotes.bind(index);
+  const mainNoteSync = mock.method(index, '_syncLinkedNotes', async (existingFiles, onlyNoteRels = null, progress = null) => {
+    if (onlyNoteRels === null && !progress && index.readingNow()) preempted++;
+    return origSyncNotes(existingFiles, onlyNoteRels, progress);
   });
-  const events = [];
-  getActiveArchiveIndex(archiveDir).on('reading', count => events.push(count));
-  const res = await fetch(url + '/api/notes/import/obsidian/run', {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': srv.token },
-    body: JSON.stringify({ vaultPath, folders: [{ path: 'North', action: 'notes' }] }),
-  });
-  assert.equal((await res.json()).report.copied, 240);
-  await page.locator('#finder .fi-hit').filter({ hasText: 'Whimbrel' }).first().waitFor();
-  await page.waitForFunction(() => window.counts.length && document.getElementById('reading-files').hidden);
-  const counts = await page.evaluate(() => window.counts);
-  assert.ok(!counts.slice(counts.findIndex(([what]) => what === 'Reading notes')).some(([what]) => what === 'Reading files'), 'never returns to copying after indexing');
-  for (const label of ['Reading files', 'Reading notes']) {
-    const steps = counts.filter(([what]) => what === label);
-    for (const [, n, total, text] of steps) assert.equal(text, n + ' of ' + total + (label === 'Reading files' ? ' files' : ' notes'));
-    assert.ok(steps.some(([,n,total]) => n > 0 && n < total && total === (label === 'Reading files' ? 240 : 242)),
-      label + ' ' + JSON.stringify({ last: steps.slice(-5), events: events.slice(-8) }));
-  }
+  try {
+    await input.fill('curlew');
+    await page.locator('#hits[aria-busy=false]').waitFor({ state: 'attached' });
+    await noOffer();
+    fs.writeFileSync(path.join(archiveDir, 'memory', 'notes', 'Curlew.md'), '# Curlew\n\nCalling over the marsh.\n');
+    await indexSingleFile(archiveDir, 'Curlew.md');
+    index.importing(120, 240);
+    await page.locator('#finder .fi-hit').filter({ hasText: 'Curlew' }).first().waitFor();
+    assert.equal(await readingNote.isVisible(), true, 'notice stays while reading is still active');
+    await input.fill('Shore');
+    await page.locator('#finder .fi-hit').filter({ hasText: 'Shore' }).first().waitFor();
+    await input.fill('whimbrel');
+    await page.locator('#hits[aria-busy=false]').waitFor({ state: 'attached' });
+    await noOffer();
+    await new Promise(r => setTimeout(r, 120));
+    assert.equal(preempted, 0, 'main-thread sync must not scan memory/notes while importing');
+    assert.equal(fs.existsSync(path.join(archiveDir, 'memory', 'notes', 'whimbrel.md')), false);
+    await page.evaluate(() => {
+      window.counts = [];
+      const at = document.querySelector('#finder .fi-field');
+      new MutationObserver(() => {
+        const progress = at.querySelector('[role=progressbar]');
+        if (progress) window.counts.push([progress.getAttribute('aria-label'), Number(progress.getAttribute('aria-valuenow')), Number(progress.getAttribute('aria-valuemax')), progress.textContent]);
+      }).observe(at, { childList: true, subtree: true, attributes: true });
+    });
+    const events = [];
+    getActiveArchiveIndex(archiveDir).on('reading', count => events.push(count));
+    const res = await fetch(url + '/api/notes/import/obsidian/run', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': srv.token },
+      body: JSON.stringify({ vaultPath, folders: [{ path: 'North', action: 'notes' }] }),
+    });
+    assert.equal((await res.json()).report.copied, 240);
+    assert.equal(preempted, 0, 'main-thread sync must not preempt the note-index worker during import');
+    await page.locator('#finder .fi-hit').filter({ hasText: 'Whimbrel' }).first().waitFor();
+    await page.waitForFunction(() => window.counts.length && document.getElementById('reading-files').hidden);
+    const counts = await page.evaluate(() => window.counts);
+    assert.ok(!counts.slice(counts.findIndex(([what]) => what === 'Reading notes')).some(([what]) => what === 'Reading files'), 'never returns to copying after indexing');
+    for (const label of ['Reading files', 'Reading notes']) {
+      const steps = counts.filter(([what]) => what === label);
+      for (const [, n, total, text] of steps) assert.equal(text, n + ' of ' + total + (label === 'Reading files' ? ' files' : ' notes'));
+      assert.ok(steps.some(([,n,total]) => n > 0 && n < total && total === (label === 'Reading files' ? 240 : 242)),
+        label + ' ' + JSON.stringify({ last: steps.slice(-5), events: events.slice(-8) }));
+    }
+  } finally { mainNoteSync.mock.restore(); }
   assert.equal(getActiveArchiveIndex(archiveDir).readingNow(), null);
   assert.equal(await input.inputValue(), 'whimbrel');
   assert.equal(await page.locator('#finder .reading-files').count(), 0);

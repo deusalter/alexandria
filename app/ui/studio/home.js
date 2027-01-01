@@ -195,7 +195,18 @@ export function mountFolderHome(host, route, ctx) {
           },
         }, note.title || UNTITLED),
         isOpen
-          ? h('div', { class: 'sh-note-full' }, body != null ? renderNoteMarkdown(body, () => {}) : h('p', { class: 'sh-note-p' }, ex), h('a', { class: 'sh-note-edit-link', href: '#human-memory/n/' + enc(note.path) }, 'Open in Notes'))
+          ? h('div', { class: 'sh-note-full' }, body != null ? renderNoteMarkdown(body, async (target) => {
+              const r = await ctx.api('GET', '/api/notes/resolve?' + new URLSearchParams({ target })).catch(() => null);
+              if (dead) return;
+              if (r?.resolvedPath) {
+                const hash = target.includes('#') ? '?at=' + encodeURIComponent(target.slice(target.indexOf('#') + 1)) : '';
+                ctx.go('#human-memory/n/' + enc(r.resolvedPath) + hash);
+              } else if (r?.chapter?.id) {
+                ctx.go('#studio/' + r.chapter.id);
+              } else {
+                setStatus(`No note is called ${target.split('#')[0].split('/').pop() || target}.`);
+              }
+            }) : h('p', { class: 'sh-note-p' }, ex), h('a', { class: 'sh-note-edit-link', href: '#human-memory/n/' + enc(note.path) }, 'Open in Notes'))
           : ex ? h('p', { class: 'sh-note-excerpt' }, ex) : null);
     };
 
@@ -232,7 +243,7 @@ export function mountFolderHome(host, route, ctx) {
       }));
     }
     deskEl.replaceChildren(h('div', { class: 'sh-pane sh-pane-notes sh-folder-pane' }, h('div', { class: 'sh-notes-sticky' }, rulesMount, head, findInput), bodyNode));
-    window.renderProjectRules?.(rulesMount, null, { folder });
+    window.renderProjectRules?.(rulesMount, null, { folder, showEmpty: true });
     if (keepFindFocus) deskEl.querySelector('.sh-note-find')?.focus();
   }
 

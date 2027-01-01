@@ -34,6 +34,7 @@ try {
     let last = null; await waitForCondition(async () => { last = await wrong(); return last.n && !last.missing && last.more <= 2; }, how).catch((e) => { throw new Error(`${e.message}: ${JSON.stringify(last)}`); });
   };
   await runner.check('what is red is what stands in the window, also where short lines and long paragraphs follow each other', async () => {
+    await page.waitForFunction(() => [...document.querySelectorAll('.page.reader')].some((x) => /^Talk/.test(x.querySelector('.text-title')?.textContent || '')));
     for (const at of [20, 58, 66, 76]) { await page.evaluate((n) => { const p = [...document.querySelectorAll('.page.reader')].find((x) => /^Talk/.test(x.querySelector('.text-title')?.textContent || '')); p.querySelectorAll('.column [data-block]')[n].scrollIntoView({ block: 'center' }); }, at); await uneven(`at paragraph ${at}`); }
   });
 
