@@ -382,6 +382,12 @@ export async function note(P, at) {
     away = false, // you went to another page,
     left = false; // and its last words were sent
   P.save = () => (clearTimeout(timer), inTurn(() => (untitled ? rename() : write()))); // it moves with the name it gets
+  P.write = () => body.begin();
+  P.leaf.addEventListener('keydown', e => {
+    if (e.target !== P.leaf || e.key !== 'Enter' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    e.preventDefault();
+    body.begin();
+  });
   P.restoreRemoval = rec =>
     inTurn(async () => {
       clearTimeout(timer);
