@@ -446,6 +446,112 @@ try {
     }
   });
 
+  await runner.check('Addressing a signed-out agent by @name never routes elsewhere, keeps words, offers Ask anyway, and notices sign-in on focus', async () => {
+    const c = await newContext();
+    try {
+      let agentState = [
+        { id: 'claude', installed: true, signedIn: false, version: '2.1.0' },
+        { id: 'codex', installed: true, signedIn: true, version: '0.5.0' },
+        { id: 'antigravity', installed: false, signedIn: false, version: null },
+      ];
+      const p = await c.newPage();
+      p.setDefaultTimeout(patient(10000));
+      p.on('pageerror', (e) => errors.push(e.message));
+      await p.route('**/api/agents', (r) => r.fulfill({ json: agentState }));
+      await p.goto(`${base}/ui/index.html?theme=mordant&light=day&nohint${readerHash}`);
+      await p.waitForSelector('.book [data-block]');
+      await p.evaluate(() => {
+        window.AX?.store?.set('agents.yours', ['claude', 'codex']);
+        window.AX?.store?.set('lastAgent', 'claude');
+      });
+      await p.reload();
+      await p.waitForSelector('.book [data-block]');
+
+      // 1. Reader Ask: @claude while Claude is signed out must NOT send to Codex; keeps words and shows sign-in + Ask anyway.
+      calls = [];
+      await p.keyboard.press('Alt+a');
+      await p.waitForSelector('.dlg .dl-line:focus');
+      await p.locator('.dlg .dl-line').fill('@claude what does this mean?');
+      await p.locator('.dlg .dl-line').press('Enter');
+      await p.waitForSelector('.dlg .dl-notice .no-agent-link');
+      assert.equal(calls.length, 0, '@claude while signed out must never route silently to Codex');
+      assert.equal(await p.locator('.dlg .dl-line').inputValue(), '@claude what does this mean?', 'Words must stay in the line');
+      const noticeText = await p.locator('.dlg .dl-notice').innerText();
+      assert.match(noticeText, /Claude Code is signed out/i);
+      assert.match(noticeText, /"claude"/);
+      assert.ok(await p.locator('.dlg .dl-notice .dl-ask-anyway').isVisible(), 'Ask anyway button must appear in sign-in line');
+
+      // 2. Focus auto-notice even after the 15s cache expires (invalidateAgents -> knownAgentList() === null).
+      await p.evaluate(async () => {
+        const { invalidateAgents } = await import('/ui/js/yours.js');
+        invalidateAgents();
+      });
+      agentState = [
+        { id: 'claude', installed: true, signedIn: true, version: '2.1.0' },
+        { id: 'codex', installed: true, signedIn: true, version: '0.5.0' },
+        { id: 'antigravity', installed: false, signedIn: false, version: null },
+      ];
+      await p.evaluate(() => dispatchEvent(new Event('focus')));
+      await p.waitForFunction(() => document.querySelector('.dlg .dl-notice')?.hidden === true);
+
+      // Switch Claude back to signed out and test Quick Ask + Draft Work + Ask anyway.
+      agentState = [
+        { id: 'claude', installed: true, signedIn: false, version: '2.1.0' },
+        { id: 'codex', installed: true, signedIn: true, version: '0.5.0' },
+        { id: 'antigravity', installed: false, signedIn: false, version: null },
+      ];
+      await p.evaluate(async () => {
+        const { fetchAgents } = await import('/ui/js/yours.js');
+        await fetchAgents({ force: true });
+      });
+      await p.locator('.dlg .dl-line').fill('');
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('.dlg', { state: 'detached' });
+
+      // 3. Quick ask: @claude while signed out must NOT send to Codex; keeps words and offers Ask anyway.
+      calls = [];
+      await p.keyboard.press('Shift+A');
+      await p.waitForSelector('.qk-leaf .qk-line:focus');
+      await p.locator('.qk-leaf .qk-line').fill('@claude quick meaning');
+      await p.locator('.qk-leaf .qk-line').press('Enter');
+      await p.waitForSelector('.qk-leaf .qk-err .no-agent-link');
+      assert.equal(calls.length, 0, 'Quick ask @claude while signed out must never route to Codex');
+      assert.equal(await p.locator('.qk-leaf .qk-line').inputValue(), '@claude quick meaning', 'Quick ask keeps words');
+      await p.locator('.qk-leaf .qk-line').fill('');
+      await p.keyboard.press('Escape');
+
+      // 4. Draft Work: @claude while signed out must NOT send to Codex; keeps words and offers Ask anyway.
+      await p.goto(`${base}/ui/index.html?theme=mordant&light=day&nohint#studio/${MS}/01`);
+      await p.waitForSelector('.cm-content');
+      await p.keyboard.press('Alt+k');
+      await p.waitForSelector('.thr-asking .thr-ask');
+      await p.locator('.thr-asking .thr-ask').fill('@claude tighten this opening');
+      await p.waitForSelector('.thr-asking .thr-notice .no-agent-link');
+      assert.match(await p.locator('.thr-asking .thr-notice').innerText(), /Claude Code is signed out/i);
+      assert.equal(await p.locator('.thr-asking .thr-ask').inputValue(), '@claude tighten this opening');
+
+      // 5. Clicking "Ask anyway" in Reader Ask sends directly to Claude without the @claude handle.
+      await p.goto(`${base}/ui/index.html?theme=mordant&light=day&nohint${readerHash}`);
+      await p.waitForSelector('.book [data-block]');
+      hold = held();
+      mode = 'silent';
+      calls = [];
+      await p.keyboard.press('Alt+a');
+      await p.waitForSelector('.dlg .dl-line:focus');
+      await p.locator('.dlg .dl-line').fill('@claude what does this mean?');
+      await p.waitForSelector('.dlg .dl-notice .dl-ask-anyway');
+      await p.locator('.dlg .dl-notice .dl-ask-anyway').click();
+      await waitForCondition(() => calls.length === 1, 'Ask anyway did not send to Claude');
+      assert.equal(calls[0].agent, 'claude', 'Ask anyway must ask Claude Code, not Codex');
+      assert.ok(!/@claude/i.test(calls[0].prompt), 'Ask anyway must strip @claude handle: ' + calls[0].prompt);
+      hold.go();
+      await p.waitForFunction(() => (document.querySelector('.dlg .dl-a .ans-body')?.innerText || '').includes('northern swell'));
+      await p.close();
+    } finally {
+      await c.close();
+    }
+  });
+
   await runner.check('No page errors occurred', () => {
     assert.deepEqual(errors, []);
   });

@@ -5,7 +5,7 @@ import { addressee, withoutHandle } from '../js/card.js';
 import { h } from '../js/dom.js';
 import { drawWho } from '../js/who.js';
 import { chosenModel, chosenModelLabel, closeModelPicker, openModelPicker } from '../js/models.js';
-import { knownAgentList, pickAgent } from '../js/yours.js';
+import { addressedAgent, knownAgentList, pickAgent, signedOutNotice, trustAgent } from '../js/yours.js';
 import { quoted } from './back.js';
 import { comingBack, NO_AGENT, toAgentsSettings } from '../js/no-agent.js';
 import { makeChoices } from './read-picker.js';
@@ -22,7 +22,7 @@ export const ranges = (l) => l.reduce((out, n) => { const r = out.at(-1); if (r 
 
 // o: { api, id, about, near, title, words: the first words of your line, mends: the work they are from, reads, by: who is asked, ready(): what you wrote is in the archive, after: a piece of work it goes on from, agents(), agentName, store, slot, coming, wide(), send(body), open(id), close(), grown(), failed(text): it could not be asked, and the line has gone }
 export function makeAsking(o) {
-  const url = `/api/manuscripts/${encodeURIComponent(o.id)}`; const wide = []; let plan, against = false, about = o.about, reads = o.reads || null, agent = o.by || o.after?.agent || null, team = o.by ? null : o.after?.agents || null, agents = null, busy = false, pick = '', dead = false, turn = 0, came = false, mends = o.mends;
+  const url = `/api/manuscripts/${encodeURIComponent(o.id)}`; const wide = []; let plan, against = false, about = o.about, reads = o.reads || null, agent = o.by || o.after?.agent || null, team = o.by ? null : o.after?.agents || null, agents = null, busy = false, pick = '', dead = false, turn = 0, came = false, mends = o.mends, signedOutAgent = null;
   const thread = makeThread({ ...o, press() {} }), name = h('button', { type: 'button', class: 'thr-name', 'aria-expanded': 'false', onclick: () => choose('could') }, o.title), could = h('div', { class: 'thr-could', role: 'radiogroup', 'aria-label': 'What it is about', hidden: true });
   const both = !!o.answer && !o.after && !o.mends;
   const key = 'askAction.' + o.place;
@@ -93,7 +93,24 @@ export function makeAsking(o) {
   const el = h('section', { class: 'thr thr-asking even', role: 'group', 'aria-label': both ? 'Ask' : 'Ask for work' }, h('button', { type: 'button', class: 'thr-close', 'aria-label': 'Close', title: 'Close (Esc)', onclick: () => o.close() }), h('div', { class: 'thr-head' }, name), could, thread.el, h('div', { class: 'thr-form' }, line, ...(both ? [answer, go] : [go])), who, told, mode, check, picker, notice, before);
   offerSkills(line, o.id, o.grown);
   let grownHeight = '', grownBefore = before.hidden;
-  const say = (t) => { notice.replaceChildren(...(t === NO_AGENT ? [toAgentsSettings(() => o.close())] : [t || ''])); notice.hidden = !t; o.grown(); }, grow = (quiet = false) => { line.style.height = 'auto'; const nextHeight = line.scrollHeight + 'px'; line.style.height = nextHeight; const nextBefore = !!line.value.trim() || !before.childElementCount; before.hidden = nextBefore; const changed = nextHeight !== grownHeight || nextBefore !== grownBefore; grownHeight = nextHeight; grownBefore = nextBefore; if (!quiet && changed) o.grown(); }, hint = () => { const t = against ? WHOLE : what; if (line.placeholder !== t) { line.placeholder = t; grow(); } };
+  const askAnywayInDraft = (id, then = null) => {
+    trustAgent(id);
+    signedOutAgent = null;
+    find().then(() => {
+      if (dead) return;
+      if (then) then();
+      else line.focus({ preventScroll: true });
+    });
+  };
+  const say = (t) => {
+    notice.replaceChildren(...(t === NO_AGENT
+      ? [toAgentsSettings(() => o.close(), knownAgentList(), { onAskAnyway: (id) => askAnywayInDraft(id) })]
+      : t && typeof t === 'object'
+        ? [t]
+        : [t || '']));
+    notice.hidden = !t;
+    o.grown();
+  }, grow = (quiet = false) => { line.style.height = 'auto'; const nextHeight = line.scrollHeight + 'px'; line.style.height = nextHeight; const nextBefore = !!line.value.trim() || !before.childElementCount; before.hidden = nextBefore; const changed = nextHeight !== grownHeight || nextBefore !== grownBefore; grownHeight = nextHeight; grownBefore = nextBefore; if (!quiet && changed) o.grown(); }, hint = () => { const t = against ? WHOLE : what; if (line.placeholder !== t) { line.placeholder = t; grow(); } };
 
   /** What you began and did not send comes back, to an answer only what was meant for it. Words you were offered and left as they were are not yours. */
   function resume() { if (came || line.value) return; came = true; const here = (x) => x.ms === o.id, of = o.after?.id; let i = unsent.findLastIndex((x) => here(x) && x.of === of); if (i < 0 && !of) i = unsent.findLastIndex(here); if (i >= 0) { const [x] = unsent.splice(i, 1); line.value = x.words; mends = x.mends; source = x.source; actions(); } }
@@ -190,7 +207,7 @@ export function makeAsking(o) {
       whom();
     })().finally(() => { finding = null; });
   }
-  const back = comingBack(() => { if (agents && !agents.length) find(); });
+  const back = comingBack(() => { if ((agents && !agents.length) || signedOutAgent) find().then(() => { if (!dead && signedOutAgent && !addressedAgent(line.value, knownAgentList() || []).signedOut) { signedOutAgent = null; say(''); } }); });
   // Chosen with the mouse, you write on in the line; by keyboard you stay among the names.
   /** One of them; or together, where they divide it and question one another. Then a name takes one in or leaves it out. */
   const pickWho = (id, by) => { closeModelPicker(false); if (team) { const next = team.includes(id) ? team.filter((x) => x !== id) : agents.filter((x) => x === id || team.includes(x)); if (next.length === 1) { agent = next[0]; team = null; } else team = next; look(); } else { agent = id; if (against) look(); } if (addressee(line.value, agents || [])) { line.value = withoutHandle(line.value, agents || []); grow(); } whom(); (by ? line : who.querySelector(`[data-agent=${team ? id : agent}]`)).focus({ preventScroll: true }); };
@@ -220,11 +237,29 @@ export function makeAsking(o) {
     if (at) who.querySelector(at === 'together' ? '.thr-together' : `[data-agent=${at}]`)?.focus({ preventScroll: true }); el.dataset.agent = (team ? team[0] : agent) || '';
     actions();
   }
-  line.addEventListener('input', () => { if (source && !line.value.trim()) { source = null; actions(); } showCheck(); grow(); const named = addressee(line.value, agents || []); if (named && agents?.includes(named) && (team || named !== agent)) { agent = named; team = null; whom(); } say(agents && !agents.length ? NO_AGENT : ''); });
+  line.addEventListener('input', () => {
+    if (source && !line.value.trim()) { source = null; actions(); }
+    showCheck(); grow();
+    const addr = addressedAgent(line.value, knownAgentList() || []);
+    if (addr.signedOut) {
+      signedOutAgent = addr.agent;
+      say(signedOutNotice(addr.agent, { onLeave: () => o.close(), onAskAnyway: (id) => askAnywayInDraft(id, () => send()) }));
+      return;
+    }
+    signedOutAgent = null;
+    if (addr.agent && agents?.includes(addr.agent) && (team || addr.agent !== agent)) { agent = addr.agent; team = null; whom(); }
+    say(agents && !agents.length ? NO_AGENT : '');
+  });
   async function reply() {
     if (source) return;
     if (!line.value.trim()) return line.focus();
     if (busy || dead) return;
+    const addr = addressedAgent(line.value, knownAgentList() || []);
+    if (addr.signedOut) {
+      signedOutAgent = addr.agent;
+      say(signedOutNotice(addr.agent, { onLeave: () => o.close(), onAskAnyway: (id) => askAnywayInDraft(id, () => reply()) }));
+      return;
+    }
     start();
     if (!agent) await find();
     if (dead || !agent || busy) return;
@@ -232,11 +267,17 @@ export function makeAsking(o) {
     o.store.set(key, 'answer');
     o.store.set('askedTogether', false);
     line.value = '';
-    o.answer({ words, agent, about, reads });
+    o.answer({ words, agent: addr.agent || agent, about, reads });
   }
   async function send(checkNotes = false) {
     // Enter while Studio saves the chapter still means Work. Never switch the request
     // to Answer when the plan fails, or send words edited while we were waiting.
+    const preAddr = !checkNotes ? addressedAgent(line.value, knownAgentList() || []) : { agent: null, signedOut: false, text: '' };
+    if (preAddr.signedOut) {
+      signedOutAgent = preAddr.agent;
+      say(signedOutNotice(preAddr.agent, { onLeave: () => o.close(), onAskAnyway: (id) => askAnywayInDraft(id, () => send(checkNotes)) }));
+      return;
+    }
     start();
     if ((both || source) && plan === undefined) {
       const words = line.value;
@@ -250,9 +291,14 @@ export function makeAsking(o) {
     }
     while (saving) if (!await saving || dead) return;
     if (!agent && !team || !agents) { await find(); if (dead || busy || !agent) return; }
-    const named = addressee(line.value, agents || []);
-    if (named && agents.includes(named)) agent = named;
-    const ask = checkNotes ? 'Does this chapter contradict my notes?' : withoutHandle(line.value, agents || []) || (against ? WHOLE : ''); if (!ask) return line.focus(); if (busy) return;
+    const addr = !checkNotes ? addressedAgent(line.value, knownAgentList() || []) : { agent: null, signedOut: false, text: '' };
+    if (addr.signedOut) {
+      signedOutAgent = addr.agent;
+      say(signedOutNotice(addr.agent, { onLeave: () => o.close(), onAskAnyway: (id) => askAnywayInDraft(id, () => send(checkNotes)) }));
+      return;
+    }
+    if (addr.agent && agents.includes(addr.agent)) { agent = addr.agent; team = null; }
+    const ask = checkNotes ? 'Does this chapter contradict my notes?' : addr.text || (against ? WHOLE : ''); if (!ask) return line.focus(); if (busy) return;
     busy = go.disabled = line.readOnly = true; say(''); let wrote = false; const on = () => { wrote = true; }; o.back(); addEventListener('keydown', on, true);      // you write on at once: no letter falls into a line that has gone
     if (o.place && !checkNotes && (both || o.draft)) o.store.set(key, 'work');
     if (!team) o.store.set('lastAgent', agent); o.store.set('askedTogether', !!team);

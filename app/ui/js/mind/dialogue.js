@@ -594,7 +594,7 @@ export function dialogue(act) {
     form.hidden = busy || (none && !line.value.trim());
     get.hidden = !none;
     if (none) {
-      const nextMsg = toAgentsSettings(() => act.close(), agentList);
+      const nextMsg = toAgentsSettings(() => act.close(), agentList, { onAskAnyway: act.askAnyway });
       if (get.textContent !== nextMsg.textContent) {
         get.replaceChildren(nextMsg);
         act.grown?.();
@@ -619,10 +619,13 @@ export function dialogue(act) {
     footState = { busy, answered, last, others, upLabel, latestAns, have };
     renderFoot();
     rows();
-    if (now.notice && notice.textContent !== now.notice) announce(now.notice);
+    const noticeText = typeof now.notice === 'string' ? now.notice : (now.notice?.textContent || '');
+    if (noticeText && notice.textContent !== noticeText) announce(noticeText);
     if (turned) grow(); // the question has more room beside it, or less
     notice.hidden = !now.notice;
-    notice.textContent = now.notice || '';
+    if (!now.notice) notice.textContent = '';
+    else if (typeof now.notice === 'string') notice.textContent = now.notice;
+    else if (notice.firstChild !== now.notice) notice.replaceChildren(now.notice);
     way.hidden = !now.shut || !now.notice;
     way.replaceChildren(...(way.hidden ? [] : [h('div', { class: 'dl-again' }, button('Agents may read it', () => act.openForAll(now.shut)))]));
     if (act.grown) act.grown();

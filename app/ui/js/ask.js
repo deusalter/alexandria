@@ -19,7 +19,7 @@ import { askServer, newRun, stopRun } from './stream.js';
 import { openLeaf } from './leaf.js';
 import { calm, clearGhosts, leaveAndRemove, leaveGhost, registerOverlay } from './overlay.js';
 import { chosenModel, closeModelPicker, escalatedKinds, rememberEscalation } from './models.js';
-import { fetchAgents, invalidateAgents, knownAgentList, pickAgent, readyAgents } from './yours.js';
+import { addressedAgent, fetchAgents, hasAnySignedOut, invalidateAgents, knownAgentList, pickAgent, readyAgents, signedOutNotice, trustAgent } from './yours.js';
 import { headOf, offsetAt, rangeOf as spanOf, runs } from '../reader/offsets.js';
 
 /* The open dialogue, or null: { about, at, mark, view, id, turns, crux, run, out, from }. about is what it asks about
@@ -1040,9 +1040,19 @@ function begin(about, { id = null, turns = [], crux = null, keptNote = null } = 
     close: backOutOfAsk,
     grown: () => { if (open === o && !o.out) { if (o.leaf) o.leaf.place(); else { settleCard(o.at); keepInView(o, true); } } },
     chosen: () => wear(o),
+    askAnyway: (id) => {
+      trustAgent(id);
+      o.signedOutAgent = null;
+      o.lacks = false;
+      findWho(o).then(() => {
+        if (open !== o) return;
+        if (o.view.words.trim()) o.view.submit();
+        else o.view.focus();
+      });
+    },
     typed: () => {
       saveBoxDraft(o, o.view.words, '', { immediate: false });
-      if (!o.slip || heed(o)) draw(o, '');
+      if (heed(o)) draw(o, '');
     },
   });
   offerSkills(o.view.el.querySelector('.dl-line'), () => {
@@ -1135,19 +1145,41 @@ on('agents:yours', () => {
   if (open) findWho(open);
 });
 
-// You may have been away to install one: then the line is there, and the keyboard in it if it was in the dialogue.
+// You may have been away to install or sign in to one: re-probe on window focus even after the 15 s cache expires.
 addEventListener('focus', async () => {
   const o = open, list = knownAgentList();
-  if (!list || readyAgents(list).length) return;
+  if (list && readyAgents(list).length && !(o && (o.signedOutAgent || hasAnySignedOut(list)))) return;
   invalidateAgents(); // whoever asks next looks again
   if (!o) return;
+  const hadReady = list ? readyAgents(list).length > 0 : false;
   await findWho(o, true);
-  if (open === o && readyAgents(knownAgentList() || []).length && o.view.attended) o.view.focus();
+  if (open === o && !hadReady && readyAgents(knownAgentList() || []).length && o.view.attended) o.view.focus();
 });
 
-/** Whoever you name with @ goes, among your taken agents. After that the names under the question say who. */
+/** Whoever you name with @ goes, among your taken agents. A signed-out named agent never routes elsewhere. */
 function heed(o) {
-  const have = readyAgents(knownAgentList() || []), named = addressee(o.view.words, have);
+  const list = knownAgentList() || [];
+  const { agent: named, signedOut } = addressedAgent(o.view.words, list);
+  if (signedOut) {
+    o.signedOutAgent = named;
+    Object.assign(o, { named, lacks: true });
+    o.view.draw({
+      notice: signedOutNotice(named, {
+        onLeave: () => closeAsk(),
+        onAskAnyway: (id) => {
+          trustAgent(id);
+          o.signedOutAgent = null;
+          o.lacks = false;
+          findWho(o).then(() => { if (open === o) o.view.submit(); });
+        },
+      }),
+    });
+    return false;
+  }
+  if (o.signedOutAgent) {
+    o.signedOutAgent = null;
+    o.view.draw({ notice: '' });
+  }
   if (named === o.named && !o.lacks) return true;
   if (named) o.view.draw({ agent: named, notice: '' });
   Object.assign(o, { named, lacks: false });
@@ -1411,8 +1443,8 @@ export async function openQuickAsk(opts = {}) {
   const carried = joinDraft(opts?.words, getDraft(slot));
   if (carried) setDraft(slot, carried);
   const have = readyAgents(list);
-  const named = addressee(carried, have);
-  const agent = named || pickAgent(have, list, opts?.agent);
+  const addressed = addressedAgent(carried, list);
+  const agent = (addressed.agent && !addressed.signedOut ? addressed.agent : null) || pickAgent(have, list, opts?.agent);
   let mark = agent ? markWords(about.range, agent) : null;
   if (mark) getSelection().removeAllRanges();
   document.querySelectorAll('.selbar').forEach(b => { b.hidden = true; });
@@ -1440,6 +1472,10 @@ export async function openQuickAsk(opts = {}) {
     },
     onSaveDraft(words) {
       setDraft(slot, words, { immediate: true });
+    },
+    onAskAnyway(id) {
+      trustAgent(id);
+      openQuickAsk({ about, from, words: getDraft(slot), agent: id });
     },
     book: wholeOf(about)?.id,
     anchorPayload: quickAnchor,
@@ -1519,8 +1555,26 @@ export function openAsk({ direct = false, unchosen = false } = {}) {
 
 /** What you wrote is on its way: true if it could be sent. */
 function send(o, words) {
-  const have = readyAgents(knownAgentList() || []);
-  const named = addressee(words, have), agent = named || o.view.agent, say = withoutHandle(words, have);
+  const list = knownAgentList() || [];
+  const have = readyAgents(list);
+  const addressed = addressedAgent(words, list);
+  if (addressed.signedOut) {
+    o.signedOutAgent = addressed.agent;
+    o.lacks = true;
+    o.view.draw({
+      notice: signedOutNotice(addressed.agent, {
+        onLeave: () => closeAsk(),
+        onAskAnyway: (id) => {
+          trustAgent(id);
+          o.signedOutAgent = null;
+          o.lacks = false;
+          findWho(o).then(() => { if (open === o) o.view.submit(); });
+        },
+      }),
+    });
+    return false;
+  }
+  const named = addressed.agent, agent = named || o.view.agent, say = addressed.text;
   if (!say) return false;
   if (!named && !o.turns.length && o.view.two) { askTwo(o, say); return false; }
   if (!agent) { // sent before it was known who is here

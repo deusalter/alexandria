@@ -14,7 +14,7 @@ import { announce, toast, whyNow } from './pieces.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { askServer, newRun, stopRun } from './stream.js';
-import { fetchAgents, knownAgentList, pickAgent, readyAgents, toAgentsSettings, usableAgents } from './yours.js';
+import { fetchAgents, knownAgentList, pickAgent, readyAgents, toAgentsSettings, trustAgent, usableAgents } from './yours.js';
 import { bring } from '../reader/margin.js';
 import { rangeOf, wordsIn } from '../reader/offsets.js';
 
@@ -481,10 +481,17 @@ export function openExplain(opts = {}) {
     const nodes = [];
 
     if (session.noAgent) {
-      nodes.push(h('p', { class: 'ex-none' }, toAgentsSettings(() => close({ reason: 'nav' }))));
+      nodes.push(h('p', { class: 'ex-none' }, toAgentsSettings(() => close({ reason: 'nav' }), knownAgentList(), {
+        onAskAnyway: (id) => {
+          trustAgent(id);
+          session.noAgent = false;
+          session.agent = id;
+          sendDepth('brief');
+        },
+      })));
       preserveAnswerScroll(session.bodyEl, () => {
-      session.bodyEl.replaceChildren(...nodes);
-    });
+        session.bodyEl.replaceChildren(...nodes);
+      });
       place();
       return;
     }
@@ -1024,9 +1031,23 @@ export function openExplain(opts = {}) {
     }, { keepAcrossPlaces: true });
   }
 
+  const onFocusNoAgent = async () => {
+    if (session.closed || !session.noAgent) return;
+    const list = await fetchAgents({ force: true }).catch(() => null);
+    if (session.closed || !session.noAgent || !list) return;
+    const chosen = pickAgent(usableAgents(list), list);
+    if (chosen) {
+      session.noAgent = false;
+      session.agent = chosen;
+      sendDepth('brief');
+    }
+  };
+  addEventListener('focus', onFocusNoAgent);
+
   let handle = null;
   function close({ reason = 'close', outside = false, silent = false } = {}) {
     if (session.closed) return;
+    removeEventListener('focus', onFocusNoAgent);
     if (session.id && session.followInput) setDraft(session.id, session.followInput.value);
     session.closed = true;
     if (active === handle) active = null;

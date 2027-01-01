@@ -1272,6 +1272,7 @@ html .dlg .dl-line:is(:focus, :focus-visible) { outline: none !important; box-sh
 }
 .dl-notice { font: var(--t-2)/1.4 var(--f-label); }
 .dl-get { font: var(--t-2)/1.4 var(--f-label); margin-top: calc(-1 * var(--s-2)); } .dlg:has(> .dl-form[hidden]) > :is(.dl-notice, .dl-get) { margin-right: var(--control-h); } .dlg:has(> .dl-said:empty):has(> .dl-title[hidden]):has(> .dl-form[hidden]) > .dl-close { height: calc(var(--t-2) * 1.4); } .get-one a { text-decoration: underline; text-underline-offset: 3px; }
+.no-agent-link .dl-ask-anyway { height: auto; min-height: 0; padding: 0; margin-inline-start: var(--s-2); font: inherit; color: inherit; text-decoration: underline; text-underline-offset: 3px; vertical-align: baseline; }
 html[data-theme] .gloss .gf:has(.mk-asked),
 html[data-theme] .gloss .mk-asked { font-family: var(--f-you); font-size: var(--t-2); text-transform: none; letter-spacing: normal; font-variant-caps: normal; }
 /* Where there is no margin: a slip at the right edge. */

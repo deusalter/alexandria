@@ -2,6 +2,7 @@
    ones exist. Taking one away leaves its old answers signed as they were. */
 import { AGENTS, agentName, api } from './archive.js';
 import { emit } from './bus.js';
+import { addressee, withoutHandle } from './card.js';
 import { h } from './dom.js';
 import { store } from './store.js';
 
@@ -9,6 +10,7 @@ const TTL = 15_000;
 const LAST_KEY = 'agents.last';
 let cache = null; // { at, list }
 let inflight = null;
+const trustedAgents = new Set(); // agents the person chose to "Ask anyway" despite signedIn === false
 
 const todayStamp = () => {
   const d = new Date();
@@ -114,11 +116,37 @@ export function usableAgents(list) {
   return taken.filter((id) => list?.find((x) => x.id === id)?.installed === true);
 }
 
+/** Trust an agent for this session when the person chooses "Ask anyway" despite signed-out detection. */
+export function trustAgent(id) {
+  if (id) trustedAgents.add(id);
+}
+
+/** Whether a taken agent is reported signed out in `list` (unless trusted via "Ask anyway"). */
+export const isAgentSignedOut = (id, list = knownAgentList()) => Boolean(
+  id && !trustedAgents.has(id) && Array.isArray(list) && list.find((a) => a.id === id)?.signedIn === false
+);
+
+/** Whether any taken installed agent is currently reported signed out. */
+export const hasAnySignedOut = (list = knownAgentList()) => usableAgents(list || []).some((id) => isAgentSignedOut(id, list));
+
 /** Taken agents that are installed and not known to be signed out (can answer right now). */
 export function readyAgents(list = knownAgentList()) {
   const have = usableAgents(list);
   if (!Array.isArray(list) || !list.length) return have;
-  return have.filter((id) => list.find((a) => a.id === id)?.signedIn !== false);
+  return have.filter((id) => !isAgentSignedOut(id, list));
+}
+
+/** Resolve an explicit `@name` handle at the start of `line` against ALL taken installed agents (`usableAgents`),
+    never silently routing a signed-out named agent to somebody else. */
+export function addressedAgent(line, list = knownAgentList()) {
+  const usable = usableAgents(list || []);
+  const named = addressee(line, usable);
+  if (!named) return { agent: null, signedOut: false, text: String(line || '').trim() };
+  return {
+    agent: named,
+    signedOut: isAgentSignedOut(named, list),
+    text: withoutHandle(line, usable),
+  };
 }
 
 /** Pick one agent to ask right now: a signed-in one first (preferred if signed in, then last used if signed in,
@@ -127,7 +155,7 @@ export function pickAgent(have, list = knownAgentList(), preferred = null) {
   const ids = Array.isArray(have) ? have : usableAgents(list);
   if (!ids.length) return null;
   const ready = Array.isArray(list) && list.length
-    ? ids.filter((id) => list.find((a) => a.id === id)?.signedIn !== false)
+    ? ids.filter((id) => !isAgentSignedOut(id, list))
     : ids;
   if (!ready.length) return null;
   if (preferred && ready.includes(preferred)) return preferred;
@@ -198,8 +226,23 @@ export const SIGN_IN_CMD = {
   antigravity: 'agy login',
 };
 
+/** Sign-in notice for one specific signed-out agent (e.g. addressed via `@claude`), with optional "Ask anyway". */
+export function signedOutNotice(id, { onLeave, onAskAnyway } = {}) {
+  const cmd = SIGN_IN_CMD[id];
+  const link = h('a', { href: '#settings/agents', onclick: () => onLeave?.() }, 'Settings');
+  return h(
+    'span',
+    { class: 'no-agent-link' },
+    `${agentName(id)} is signed out. ${cmd ? `Run "${cmd}" in a terminal to sign in` : 'Sign in from a terminal'}, or open `,
+    link,
+    '.',
+    onAskAnyway ? ' ' : null,
+    onAskAnyway ? h('button', { type: 'button', class: 'mbt dl-ask-anyway', onclick: () => onAskAnyway(id) }, 'Ask anyway') : null,
+  );
+}
+
 /** One-line guidance (and link to Settings -> Agents) when no agent is ready to ask. */
-export function toAgentsSettings(onLeave, list = knownAgentList()) {
+export function toAgentsSettings(onLeave, list = knownAgentList(), { onAskAnyway = null } = {}) {
   const link = (label) => h('a', {
     href: '#settings/agents',
     onclick: () => onLeave?.(),
@@ -217,12 +260,16 @@ export function toAgentsSettings(onLeave, list = knownAgentList()) {
       );
     }
     const takenInstalled = usableAgents(known).map((id) => known.find((a) => a.id === id)).filter(Boolean);
-    const signedOutGroup = takenInstalled.length && takenInstalled.every((a) => a.signedIn === false)
+    const signedOutGroup = takenInstalled.length && takenInstalled.every((a) => isAgentSignedOut(a.id, known))
       ? takenInstalled
-      : installed.every((a) => a.signedIn === false)
+      : installed.every((a) => isAgentSignedOut(a.id, known))
         ? installed
         : null;
     if (signedOutGroup) {
+      const anywayId = pickAgent(signedOutGroup.map((a) => a.id), null);
+      const anywayBtn = onAskAnyway && anywayId
+        ? h('button', { type: 'button', class: 'mbt dl-ask-anyway', onclick: () => onAskAnyway(anywayId) }, 'Ask anyway')
+        : null;
       if (signedOutGroup.length === 1) {
         const id = signedOutGroup[0].id;
         const cmd = SIGN_IN_CMD[id];
@@ -232,6 +279,8 @@ export function toAgentsSettings(onLeave, list = knownAgentList()) {
           `${agentName(id)} is signed out. ${cmd ? `Run "${cmd}" in a terminal to sign in` : 'Sign in from a terminal'}, or open `,
           link('Settings'),
           '.',
+          anywayBtn ? ' ' : null,
+          anywayBtn,
         );
       }
       const cmds = signedOutGroup.map((a) => SIGN_IN_CMD[a.id]).filter(Boolean).map((c) => `"${c}"`);
@@ -242,6 +291,8 @@ export function toAgentsSettings(onLeave, list = knownAgentList()) {
         `Your agents are signed out. ${how ? `Run ${how} in a terminal to sign in` : 'Sign in from a terminal'}, or open `,
         link('Settings'),
         '.',
+        anywayBtn ? ' ' : null,
+        anywayBtn,
       );
     }
   }
