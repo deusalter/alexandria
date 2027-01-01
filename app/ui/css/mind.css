@@ -173,7 +173,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 @media (prefers-reduced-motion: reduce) { .nc-chev { transition: none; } }
 .nc-row > .nc-dir { flex: 1; min-width: 0; padding: calc(5 * var(--u)) calc(6 * var(--u)) calc(5 * var(--u)) calc(2 * var(--u)); }
 .nc-row.has-more > .nc-dir { margin-right: 0; padding-right: calc(4 * var(--u)); }
-.nc-row > .nc-more { flex: none; display: inline-flex; align-items: center; padding: 0 calc(4 * var(--u)); }
+.nc-row > .nc-more { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: calc(24 * var(--u)); padding: 0 calc(4 * var(--u)); }
 .nc-kids { margin-left: calc(10 * var(--u)); padding-left: calc(4 * var(--u)); border-left: 1px solid color-mix(in srgb, var(--rule) 75%, transparent); }
 .nc-kids .nc-kids .nc-kids .nc-kids .nc-kids { margin-left: calc(6 * var(--u)); padding-left: calc(2 * var(--u)); }
 .nc-kids > .nc-note { padding: calc(5 * var(--u)) calc(4 * var(--u)) calc(5 * var(--u)) calc(12 * var(--u)); }

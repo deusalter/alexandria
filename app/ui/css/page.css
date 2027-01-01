@@ -370,7 +370,7 @@ body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit
 .read-n { flex: none; white-space: nowrap; cursor: pointer; }
 .read-n:hover { color: var(--ground-ink); }
 .read-approx::before { content: '~'; }
-.read-left { flex: none; color: var(--ground-soft); opacity: .76; white-space: nowrap; }
+.read-left { flex: none; color: var(--ground-soft); white-space: nowrap; }
 .read-left[hidden] { display: none; }
 .read-n:not([hidden]):not(:empty) + .read-left:not([hidden]):not(:empty)::before { content: '·'; margin-inline: var(--s-2); }
 .read-year { flex: none; display: inline-flex; align-items: center; gap: .32em; min-height: var(--control-h, 36px); padding: 0 var(--s-1); font: inherit; line-height: inherit; color: inherit; text-decoration: none; }
