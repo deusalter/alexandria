@@ -1761,7 +1761,7 @@ export function makeFlow(scroller, o) {
     }
     if (moved && type.turned && P === active) { P.sheets = count(P); sheet = clamp(sheet, 0, Math.max(0, P.sheets - 1)); P.col.scrollLeft = to(P, sheet); leafBed.invalidate(); }
   }
-  function settle(P = active) {
+  function settle(P = active, { syncLeaf = true, turn = false } = {}) {
     if (!P || dead || !P.page.isConnected) return;
     under(P); P.page.classList.toggle('folded-left', !!o.foldLeft?.());
     P.progress = progress(P);
@@ -1842,12 +1842,15 @@ export function makeFlow(scroller, o) {
           if (m) m.dataset.no = sign;
         }
       }
-      P.tethers.replaceChildren();
+      if (P.tethers.childNodes.length) P.tethers.replaceChildren();
     }
-    P.furniture.replaceChildren(); o.furniture?.(P); o.opens?.(P); P.end?.placed();
+    if (P.furniture.childNodes.length) P.furniture.replaceChildren();
+    o.furniture?.(P);
     // What a theme fixes to the window's edge is there for one chapter at a time: the one you read.
     for (const e of P.furniture.children) e.classList.toggle('at-edge', getComputedStyle(e).position === 'fixed');
-    if (P === active) leafBed.sync();
+    if (!type.turned || !turn || sheet === 0) o.opens?.(P);
+    P.end?.placed();
+    if (syncLeaf && P === active) leafBed.sync();
   }
   // A turned page is cut at its edges, and the numbers of its paragraphs stand beyond them: those are drawn once more, on what lies under the page.
   function outside(P) {
@@ -2234,7 +2237,8 @@ export function makeFlow(scroller, o) {
       if (P.page.isConnected && P.setting === null) stay(() => { compose(P); settle(P); });
       if (prevActive && P.page.isConnected) pruneFar(P.id);
       const activeId = P.id;
-      afterPaint(() => { if (active?.id === activeId && !type.turned) surround(); }, prevActive ? 0 : 220);
+      const shortPage = P.page.isConnected && P.page.offsetHeight < geo.H * 1.5;
+      afterPaint(() => { if (active?.id === activeId && !type.turned) surround(); }, prevActive || shortPage ? 0 : 220);
     }
     if (!again) o.onChapter?.(P);
   }
@@ -2558,7 +2562,7 @@ export function makeFlow(scroller, o) {
     },
     onFinish(P, committed = true) {
       if (committed) { held = null; known = null; endCarry(); }
-      settle(P); tellNow();
+      settle(P, { syncLeaf: false, turn: true }); tellNow();
       if (pendingFaces && !dead && !suspended) {
         clearTimeout(facesTimer);
         facesTimer = setTimeout(flushPendingFaces, 0);
