@@ -119,8 +119,7 @@ const openPage = async (hash, { width = 1920, height = 1080, theme = 'mordant', 
 };
 
 const settleOpenings = async (p) => {
-  await p.evaluate(() => document.fonts.ready);
-  await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 120)))));
+  await p.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
 };
 
 // Themes where the opening canvas intentionally renders or silhouettes the title letters themselves
@@ -204,12 +203,12 @@ const measureOpening = async (p, { theme, surface, chapterId = null }) => p.eval
     } catch { return true; }
   };
 
-  let opens = null, titleEl = null, labelRect = null, bodyRects = [], controlRects = [], dropCapRect = null, frameLines = [];
+  let opens = null, titleEls = [], labelRect = null, bodyRects = [], controlRects = [], dropCapRect = null, frameLines = [];
   if (surface === 'reader') {
     const book = (chapterId ? document.querySelector(`.book[data-text="${chapterId}"]`) : null) || document.querySelector('.book[data-text]');
     const head = book?.querySelector('.text-head');
     opens = head?.querySelector(':scope > .opens');
-    titleEl = head?.querySelector('.book-title, .text-title');
+    titleEls = head ? [...head.querySelectorAll('.book-title, .book-rest, .text-title')] : [];
     const chapEl = head?.querySelector('.chap');
     if (chapEl) {
       const r = textRects(chapEl);
@@ -240,7 +239,8 @@ const measureOpening = async (p, { theme, surface, chapterId = null }) => p.eval
       }
     }
   } else if (surface === 'studio') {
-    titleEl = document.querySelector('.writing-page .cm-content .cm-line.ed-opening:not(.unnamed)');
+    const titleEl = document.querySelector('.writing-page .cm-content .cm-line.ed-opening:not(.unnamed)');
+    if (titleEl) titleEls = [titleEl];
     opens = document.querySelector('.writing-page .ed-opens > .opens');
     if (titleEl) {
       const tr = titleEl.getBoundingClientRect();
@@ -262,14 +262,15 @@ const measureOpening = async (p, { theme, surface, chapterId = null }) => p.eval
   } else if (surface === 'settings') {
     const lectern = document.querySelector('.look-lectern');
     opens = lectern?.querySelector('.look-head > .opens');
-    titleEl = lectern?.querySelector('.look-in b');
+    const titleEl = lectern?.querySelector('.look-in b');
+    if (titleEl) titleEls = [titleEl];
     const tryBtn = lectern?.querySelector('.look-try');
     if (tryBtn) { const br = box(tryBtn); if (br) controlRects.push(br); }
     const words = lectern?.querySelector('.look-words');
     if (words) { const wr = box(words); if (wr) bodyRects.push(wr); }
   }
 
-  const titleLines = titleEl ? textRects(titleEl) : [];
+  const titleLines = titleEls.flatMap((el) => textRects(el));
   const children = opens ? [...opens.children] : [];
   const issues = [];
   let hasDrawing = false;
@@ -345,37 +346,36 @@ try {
 
     for (const [vp, fontSize] of [[[1920, 1080], 20], [[1280, 800], 20], [[1280, 800], 18]]) {
       await p.setViewportSize({ width: vp[0], height: vp[1] });
+      await settleOpenings(p);
       const checkThemes = fontSize === 18 ? ['habitus', 'engine', 'glossa', 'mordant', 'selvedge', 'zwischenraum'] : themes;
       for (const turned of [false, true]) {
-        await p.evaluate(async ([isTurned, sz]) => {
-          if (window.AX.state?.page?.flow?.setType) {
-            window.AX.state.page.flow.setType({ turned: isTurned, size: sz });
-          } else {
-            const s = window.AX.store;
-            s.set('type', { ...(s.get('type', {}) || {}), turned: isTurned, size: sz }, { immediate: true });
-            await s.settled();
-          }
+        await p.evaluate(([isTurned, sz]) => {
+          window.AX.state.page.flow.setType({ turned: isTurned, size: sz });
         }, [turned, fontSize]);
         await p.waitForSelector(turned ? '.book.turned' : '.book.scrolled');
         await settleOpenings(p);
 
-        for (const c of chapters) {
-          await p.evaluate(async (id) => {
-            if (window.AX.state?.page?.flow?.go) await window.AX.state.page.flow.go(id);
-            else location.hash = `#reader/${id}`;
-          }, c.id);
-          await p.waitForFunction(([id, isTurned]) => {
-            const b = document.querySelector(`.book[data-text="${id}"]`);
-            return b && b.querySelector('.text-title') && b.classList.contains(isTurned ? 'turned' : 'scrolled');
-          }, [c.id, turned]);
-          for (const theme of checkThemes) {
-            await p.evaluate((t) => window.AX.userSetTheme(t), theme);
+        for (const theme of checkThemes) {
+          await p.evaluate((t) => window.AX.userSetTheme(t), theme);
+          await p.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+          for (const c of chapters) {
+            await p.evaluate(async (id) => {
+              const f = window.AX.state.page.flow;
+              for (let tries = 0; tries < 4; tries++) {
+                await f.go(id);
+                if (f.active?.id === id) break;
+                await new Promise((r) => requestAnimationFrame(r));
+              }
+            }, c.id);
+            await p.waitForFunction(([id, isTurned]) => {
+              const b = document.querySelector(`.book[data-text="${id}"]`);
+              return b && b.querySelector('.text-title') && b.classList.contains(isTurned ? 'turned' : 'scrolled');
+            }, [c.id, turned], { timeout: 8000 });
             await p.waitForFunction(([t, id, isTurned]) => {
-              if (document.documentElement.dataset.theme !== t) return false;
               const o = document.querySelector(`.book[data-text="${id}"] .text-head > .opens`);
-              if (!o || o._theme !== t) return false;
-              try { return JSON.parse(o._key || '[]')[1]?.turned === isTurned; } catch { return true; }
-            }, [theme, c.id, turned]).catch(() => {});
+              if (!o || o._theme !== t || !o._key) return false;
+              try { return JSON.parse(o._key)[1]?.turned === isTurned; } catch { return true; }
+            }, [theme, c.id, turned], { timeout: 5000 }).catch(() => {});
             await settleOpenings(p);
             const res = await measureOpening(p, { theme, surface: 'reader', chapterId: c.id });
             if (res.issues.length) failures.push(`${theme} ${vp[0]} sz=${fontSize} ${turned ? 'facing' : 'scrolled'} ${c.id}: ${res.issues.join('; ')}`);
