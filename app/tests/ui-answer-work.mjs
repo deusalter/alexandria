@@ -116,15 +116,17 @@ await run([
     equal(a.text(2), TWO, 'plain question leaves chapter untouched');
     await p.click('.dl-close');
 
-    // A question beginning with a verb ("cut the last line or not?") stays Answer and never touches the chapter.
-    await field(p);
-    await p.fill('.thr-ask', 'cut the last line or not?');
-    equal(await primary(p), 'Answer', 'verb-led question with or not stays Answer');
-    equal(await p.isVisible('.thr-mode'), false, 'Change it stays hidden for verb-led question');
-    await p.press('.thr-ask', 'Enter');
-    await p.waitForSelector('.dl-work');
-    equal(a.text(2), TWO, 'verb-led question leaves chapter untouched');
-    await p.click('.dl-close');
+    // A question beginning with a verb ("cut the last line or not?") or opinion ("Would you cut this line?") stays Answer.
+    for (const q of ['cut the last line or not?', 'Would you cut this line?']) {
+      await field(p);
+      await p.fill('.thr-ask', q);
+      equal(await primary(p), 'Answer', `${q} stays Answer`);
+      equal(await p.isVisible('.thr-mode'), false, `Change it stays hidden for ${q}`);
+      await p.press('.thr-ask', 'Enter');
+      await p.waitForSelector('.dl-work');
+      equal(a.text(2), TWO, `${q} leaves chapter untouched`);
+      await p.click('.dl-close');
+    }
 
     // With Team chosen, a plain question still goes out as Answer and never changes the chapter.
     await field(p);
