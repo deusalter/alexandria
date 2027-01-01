@@ -376,6 +376,7 @@ export function mountDetails(page, app, w, route = null) {
     slips: [],
     sittings: [],
     progress: 0,
+    started: false,
     currentPage: 1,
     coverUrl: '',
     revision: 1,
@@ -470,7 +471,9 @@ export function mountDetails(page, app, w, route = null) {
     const place = store.get('place.' + w.id);
     const progress = Math.max(0, Math.min(1, w.progress || 0));
     const here = pageModel.pageForPlace(place, progress);
-    model.progress = progress >= 1 ? 1 : (progress > 0 || place ? here.frac : 0);
+    const started = progress > 0 || Boolean(place?.block || place?.at > 0 || place?.book > 0 || place?.end);
+    model.started = started;
+    model.progress = progress >= 1 ? 1 : (started ? (here.frac || progress || (place?.book > 0 ? Math.min(1, place.book) : 0)) : 0);
     model.currentPage = progress >= 1 ? pageModel.total : here.page;
     model.currentPageExact = Boolean(progress >= 1 ? pageModel.complete : here.exact);
 
@@ -593,7 +596,7 @@ export function mountDetails(page, app, w, route = null) {
     } else {
       activeSlipIndex = -1;
       if (pageModel.scanOnly) activeTab = 'chapters';
-      else if (activeTab !== 'chapters') activeTab = progress > 0 ? 'chapters' : 'opening';
+      else if (activeTab !== 'chapters') activeTab = model.started ? 'chapters' : 'opening';
     }
     model.revision = ++revision;
   }
@@ -1064,7 +1067,7 @@ export function mountDetails(page, app, w, route = null) {
       if (chCount) items.push(['chapters', count(chCount, 'chapter')]);
     } else if (pageModel.scanOnly && pageModel.hasPages) {
       items.push(['chapters', chCount > 1 ? count(chCount, 'section') : count(pageModel.total, 'page')]);
-    } else if (model.progress > 0 && (chCount || pageModel.hasPages)) {
+    } else if ((model.progress > 0 || model.started) && (chCount || pageModel.hasPages)) {
       items.push(['chapters', chCount ? count(chCount, 'chapter') : 'Chapters']);
     } else if (chCount || excerpt.lines.length) {
       items.push(['opening', 'Opening']);
@@ -1185,7 +1188,7 @@ export function mountDetails(page, app, w, route = null) {
       return;
     }
 
-    if (model.progress > 0 && excerpt.lines.length) {
+    if ((model.progress > 0 || model.started) && excerpt.lines.length) {
       focusEl.hidden = false;
       const pausedPlace = store.get('place.' + w.id, null);
       const exLabel = chapterNameAt(w, pausedPlace || { textId: excerpt.textId }, cleanChapterLabel(excerpt.title), { hideRange: true });
@@ -2103,7 +2106,7 @@ export function mountDetails(page, app, w, route = null) {
   });
 
   if (!model.slips.length && !pageModel.scanOnly && pageModel.chapters.length) {
-    if (model.progress > 0) {
+    if (model.progress > 0 || model.started) {
       // Share the exact same paused-passage resolver as the Library details card so both quote the same sentence.
       shelfAccess().then(may => passage(w, may)).catch(() => null).then(p => {
         if (dead || !p?.text?.trim()) return;
