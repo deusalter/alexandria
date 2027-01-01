@@ -230,11 +230,12 @@ try {
     two('Back'); await open('Back'); await button('Put together').press('Enter'); await page.fill('.tw-hand', 'Words of mine.'); await page.keyboard.press('Escape'); await page.waitForSelector('.tw-fork');
     await goTo(note('One')); await at('One'); await page.waitForSelector('.tw', { state: 'detached' });
     fs.writeFileSync(file(`Back.${COPY}.md`), theirs.replace('Seven', 'Two')); await open('Back'); await page.waitForFunction(() => /Two feet/.test(document.querySelector('.tw-text').textContent));
-    const box = () => page.inputValue('.tw-hand'), changed = () => page.evaluate(() => /has changed since you wrote this/.test(document.querySelector('#toast')?.textContent));
-    await button('Put together').press('Enter'); must((await box()) === 'Words of mine.', 'they are not offered: ' + (await box()).slice(-60)); must(await changed(), 'it does not say that the other has changed');
+    const box = () => page.inputValue('.tw-hand');
+    await button('Put together').press('Enter'); must(/Two feet at the post/.test(await box()), 'old words stood in a changed pair: ' + (await box()).slice(-60));
+    await button('Use earlier words').press('Enter'); must((await box()) === 'Words of mine.', 'they are not offered: ' + (await box()).slice(-60));
     await page.keyboard.press('Escape'); await page.waitForSelector('.tw-fork');
-    // Passages you take of the page as it is now are what you get.
-    await page.locator('.tw-side').nth(1).press('Space'); await button('Put together').press('Enter'); must(/Two feet at the post/.test(await box()), 'what you took is not there: ' + (await box()).slice(-60));
+    // Passages you take of the page as it is now are what you get, while earlier words stay offered.
+    await page.locator('.tw-side').nth(1).press('Space'); await button('Put together').press('Enter'); must(/Two feet at the post/.test(await box()), 'what you took is not there: ' + (await box()).slice(-60)); await button('Use earlier words').waitFor();
     await page.keyboard.press('Escape'); await page.waitForSelector('.tw-fork'); await page.locator('.tw-side').nth(1).press('Space'); await button('Put together').press('Enter'); must((await box()) === 'Words of mine.', 'they are gone after it');
     await page.keyboard.press('Escape');
   });
@@ -250,7 +251,7 @@ try {
     two('Later'); await open('Later'); const here = await page.evaluate(() => location.hash);
     await button('Put together').press('Enter'); await page.fill('.tw-hand', 'Not kept yet.'); await page.keyboard.press('Escape'); await page.waitForSelector('.tw-fork'); await away();
     fs.writeFileSync(copy('Later'), theirs.replace('Seven', 'Two')); await open('Later'); await page.waitForFunction(() => /Two feet/.test(document.querySelector('.tw-text').textContent));
-    await button('Put together').press('Enter'); must((await box()) === 'Not kept yet.', 'they are not offered'); await page.keyboard.press('Escape'); await page.waitForSelector('.tw-fork');
+    await button('Put together').press('Enter'); must(/Two feet at the post/.test(await box()), 'old words stood in a changed pair'); await button('Use earlier words').press('Enter'); must((await box()) === 'Not kept yet.', 'they are not offered'); await page.keyboard.press('Escape'); await page.waitForSelector('.tw-fork');
     fs.unlinkSync(copy('Later')); await page.waitForTimeout(1000); must(await page.locator('.tw-fork').count(), 'the page went, and your words with it');
     await button('Keep both').press('Enter'); await offered('Not kept yet.'); must(read('Later.md') === mine, 'the page was written over');
     await page.getByRole('link', { name: 'Open the page' }).press('Enter'); await at('Later'); await page.waitForSelector('.tw-head', { state: 'detached' });
@@ -266,10 +267,12 @@ try {
       must((await page.inputValue('.tw-hand')) === 'As I have it now.', 'offered is: ' + await page.inputValue('.tw-hand')); await page.keyboard.press('Escape'); await page.waitForSelector('.tw-fork'); await away();
     }
   });
-  await runner.check('when the other version is again as it was, what you wrote in last is offered', async () => {
+  await runner.check('when the other version is again as it was, its own draft stays and the later draft is offered', async () => {
     const version = async words => { fs.writeFileSync(file(`Turned.${COPY}.md`), words); await open('Turned'); await page.waitForFunction(x => document.querySelector('.tw-text').textContent.includes(x), /\w+ feet/.exec(words)[0]); await button('Put together').press('Enter'); };
     const leave = async words => { await page.fill('.tw-hand', words); await page.keyboard.press('Escape'); await page.waitForSelector('.tw-fork'); await goTo(note('One')); await at('One'); await page.waitForSelector('.tw-head', { state: 'detached' }); };
     two('Turned'); await version(theirs); await leave('Draft one.'); await version(theirs.replace('Seven', 'Two')); await leave('Draft two.'); await version(theirs);
+    must((await page.inputValue('.tw-hand')) === 'Draft one.', 'own pair draft is: ' + await page.inputValue('.tw-hand'));
+    await button('Use earlier words').press('Enter');
     must((await page.inputValue('.tw-hand')) === 'Draft two.', 'offered is: ' + await page.inputValue('.tw-hand')); await page.keyboard.press('Escape');
   });
   await runner.check('what you write by hand is not thrown away when the page was settled elsewhere', async () => {
