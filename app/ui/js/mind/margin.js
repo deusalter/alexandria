@@ -5,6 +5,7 @@ import { h } from '../dom.js';
 import { formulas } from '../formula.js';
 import { draftsOf } from './drafts.js';
 import { longDate } from './dates.js';
+import { openTarget } from '../router.js';
 import { ask, b, called, HOME, isNote, opening, stem, toNote } from './folders.js';
 import { failed, sayUndo } from './undo.js';
 
@@ -31,6 +32,9 @@ export function margin(P, n, scroll, body, written = () => null) {
   let out = [],
     into = [],
     allBack = [],
+    allBackFull = [],
+    oneWayCount = 0,
+    lastIntoClipped = false,
     moreBackBtn = null,
     incomingOnly = false,
     frame = 0,
@@ -80,31 +84,66 @@ export function margin(P, n, scroll, body, written = () => null) {
       fromDays();
       comesIn();
     }
+    allBackFull = distinctFirst((now.backlinks || []).filter(l => !P.path || l.path !== P.path));
+    const backByPath = new Map();
+    for (const l of allBackFull) if (l.path && !backByPath.has(l.path)) backByPath.set(l.path, l);
     const seen = new Map();
     out = [];
     for (const l of body ? now.outgoingLinks || [] : []) {
+      if (/embed/.test(l.kind)) continue;
       const path = l.resolvedPath;
-      if (!path || path === P.path || !isNote(path) || /embed/.test(l.kind)) continue;
-      if (seen.has(path)) {
-        seen.get(path).push(l.raw);
-        continue;
-      }
-      const ways = [l.raw];
-      seen.set(path, ways);
-      const href = toNote(path),
-        said = marginOpening(l.opening || ''),
-        el = h(
+      if (path && path !== P.path && isNote(path)) {
+        if (seen.has(path)) {
+          seen.get(path).push(l.raw);
+          continue;
+        }
+        const ways = [l.raw];
+        seen.set(path, ways);
+        const href = toNote(path),
+          backMatch = backByPath.get(path) || null,
+          said = marginOpening(l.opening || '') || (backMatch && !onlyLeads(backMatch) ? (backMatch.start == null ? plainLinks(backMatch.text) : quoted(backMatch.text, backMatch.start, backMatch.end)) : ''),
+          el = h(
+            'a',
+            { class: 'mg-to' + (backMatch ? ' is-both' : ''), href },
+            h(
+              'span',
+              { class: 'mg-title' },
+              l.title || called(path),
+              backMatch ? '\u00a0' : null,
+              backMatch ? h('span', { class: 'mg-both', 'aria-label': 'Linked both ways', title: 'Linked both ways' }, '↔') : null,
+            ),
+            said ? h('span', { class: 'mg-say' }, said) : null,
+          ),
+          lit = on => () => linksTo(href).forEach(a => a.classList.toggle('lit', on));
+        for (const [kind, on] of [['pointerenter', true], ['focus', true], ['pointerleave', false], ['blur', false]]) el.addEventListener(kind, lit(on));
+        out.push({ path, href, el, ways, both: !!backMatch });
+      } else if (!path && l.book?.workId) {
+        const bk = l.book;
+        const key = 'book:' + bk.workId + ':' + (bk.textId || '');
+        if (seen.has(key)) {
+          seen.get(key).push(l.raw);
+          continue;
+        }
+        const ways = [l.raw];
+        seen.set(key, ways);
+        const href = bk.textId ? '#reader/' + bk.textId + (bk.blockId ? '?at=' + encodeURIComponent(bk.blockId) : '') : openTarget(bk.workId);
+        const sub = [bk.chapterTitle, bk.author].filter(Boolean).join(' · ');
+        const el = h(
           'a',
-          { class: 'mg-to', href },
-          h('span', { class: 'mg-title' }, l.title || called(path)),
-          said ? h('span', { class: 'mg-say' }, said) : null,
-        ),
-        lit = on => () => linksTo(href).forEach(a => a.classList.toggle('lit', on));
-      for (const [kind, on] of [['pointerenter', true], ['focus', true], ['pointerleave', false], ['blur', false]]) el.addEventListener(kind, lit(on));
-      out.push({ href, el, ways });
+          { class: 'mg-to mg-book', href, style: `--cloth:${bk.spineColor || A.get(bk.workId)?.spineColor || 'currentColor'}` },
+          h('span', { class: 'mg-title' }, bk.short || bk.title),
+          sub ? h('span', { class: 'mg-say' }, sub) : null,
+        );
+        const lit = on => () => linksTo(href.split('?')[0]).forEach(a => a.classList.toggle('lit', on));
+        for (const [kind, on] of [['pointerenter', true], ['focus', true], ['pointerleave', false], ['blur', false]]) el.addEventListener(kind, lit(on));
+        out.push({ href: href.split('?')[0], el, ways, bookLink: true });
+      }
     }
     pages.forEach((p, i) => out.push({ el: bookPage(p), ways: [p.line], begins: p.begins, apart: p.apart, nth: pages.slice(0, i).filter(x => x.begins === p.begins && x.apart === p.apart).length, book: p.textId }));
-    allBack = distinctFirst((now.backlinks || []).filter(l => !P.path || l.path !== P.path));
+    const outPaths = new Set(out.map(x => x.path).filter(Boolean));
+    const oneWayBack = allBackFull.filter(l => !outPaths.has(l.path));
+    oneWayCount = oneWayBack.length + days.length;
+    allBack = incomingOnly ? allBackFull : oneWayBack;
     const shownList = sliceOf(allBack, shownBack);
     into = shownList.map(l => ({ el: backRow(l) }));
     moreBackBtn = null;
@@ -159,7 +198,7 @@ export function margin(P, n, scroll, body, written = () => null) {
         }, 'mg-more'),
       });
     into.unshift(...drafts);
-    const incomingCount = allBack.length + days.length;
+    const incomingCount = allBackFull.length + days.length;
     if (!into.length) incomingOnly = false;
     const shownInto = incomingOnly && out.length
       ? [{ el: b('← Links out', () => { incomingOnly = false; own = 0; P.side.scrollTop = 0; say(last); }, 'mg-switch') }, ...into]
@@ -170,7 +209,7 @@ export function margin(P, n, scroll, body, written = () => null) {
       was = at < 0 ? null : [whatIs(had), had.textContent];
     intoBox.replaceChildren(...shownInto.map(x => x.el));
     box.replaceChildren(lines, ...(shownInto.length ? [intoBox] : []), ...(incomingOnly ? [] : out.map(x => x.el))); // Tab goes to what leads here first
-    P.onBacklinks?.({ count: incomingCount, backlinks: allBack, days, incomingOnly });
+    P.onBacklinks?.({ count: incomingCount, marginCount: oneWayCount, hasOut: out.length > 0, clipped: lastIntoClipped, backlinks: allBackFull, days, incomingOnly });
     // At once, not in the next frame: until then all of it stands at the head of the margin, for whoever asks where it is.
     if (box.isConnected) place();
     else later();
@@ -306,7 +345,7 @@ export function margin(P, n, scroll, body, written = () => null) {
         end = y + x.el.offsetHeight;
         taken.push([y, end]);
         end += x.el.classList.contains('short') ? 6 * u : gap;
-        threads.push([line, y + 14 * u, x.book]);
+        threads.push([line, y + 14 * u, Boolean(x.book || x.bookLink)]);
       }
     }
     // What leads here stands together in a single normal-flow block, avoiding per-row layout loops.
@@ -320,6 +359,10 @@ export function margin(P, n, scroll, body, written = () => null) {
       intoBox.style.top = '';
       box.style.height = '';
       lines.replaceChildren();
+      if (lastIntoClipped) {
+        lastIntoClipped = false;
+        P.onBacklinks?.({ count: allBackFull.length + days.length, marginCount: oneWayCount, hasOut: out.length > 0, clipped: false, backlinks: allBackFull, days, incomingOnly });
+      }
       follow();
       return;
     }
@@ -329,6 +372,11 @@ export function margin(P, n, scroll, body, written = () => null) {
     intoBaseY = y;
     if (intoBox.isConnected) intoBox.style.top = y + 'px';
     box.style.height = Math.max(intoBox.isConnected ? y + high : 0, end) + 'px';
+    const nextClipped = Boolean(intoBox.isConnected && oneWayCount > 0 && y + high > P.side.clientHeight - 16);
+    if (nextClipped !== lastIntoClipped) {
+      lastIntoClipped = nextClipped;
+      P.onBacklinks?.({ count: allBackFull.length + days.length, marginCount: oneWayCount, hasOut: out.length > 0, clipped: nextClipped, backlinks: allBackFull, days, incomingOnly });
+    }
     const w = P.side.getBoundingClientRect().left - P.leaf.getBoundingClientRect().right;
     lines.replaceChildren(
       ...threads.map(([from, to, book]) => {

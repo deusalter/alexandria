@@ -179,6 +179,87 @@ export function rescueWindowBounds(bounds, displays = [], primaryDisplay = null)
   };
 }
 
+function validRect(rect) {
+  return Boolean(
+    rect
+      && isFiniteNumber(rect.x)
+      && isFiniteNumber(rect.y)
+      && isFiniteNumber(rect.width)
+      && isFiniteNumber(rect.height)
+      && rect.width > 0
+      && rect.height > 0
+  );
+}
+
+function roundRect(rect) {
+  return {
+    x: Math.round(rect.x),
+    y: Math.round(rect.y),
+    width: Math.round(rect.width),
+    height: Math.round(rect.height),
+  };
+}
+
+/**
+ * Compute bounds to apply after leaving native full screen so the window returns
+ * to its pre-fullscreen size and position, clamped to fit the screen it is on
+ * (never wider or taller than that display's work area, including when displays
+ * were unplugged, scaled, or resized while in full screen).
+ * Returns null if currentBounds already match the target.
+ */
+export function restoreBoundsAfterFullScreen(beforeBounds, currentBounds, displays = [], primaryDisplay = null) {
+  const allDisplays = Array.isArray(displays) && displays.length ? displays : primaryDisplay ? [primaryDisplay] : [{}];
+  const workAreas = allDisplays.map(normalizeWorkArea);
+  const primary = normalizeWorkArea(primaryDisplay || allDisplays[0]);
+
+  const cur = validRect(currentBounds) ? roundRect(currentBounds) : null;
+  const want = validRect(beforeBounds) ? roundRect(beforeBounds) : cur;
+  if (!want) return null;
+
+  const titleBand = {
+    x: want.x,
+    y: want.y,
+    width: want.width,
+    height: Math.min(want.height, TITLE_BAND_HEIGHT),
+  };
+  const minW = Math.min(MIN_REACHABLE_TITLE_WIDTH, want.width);
+  const minH = Math.min(MIN_REACHABLE_TITLE_HEIGHT, titleBand.height);
+
+  let bestDisplay = null;
+  let bestArea = -1;
+  for (const wa of workAreas) {
+    const titleHit = intersectionArea(titleBand, wa);
+    const bodyHit = intersectionArea(want, wa);
+    if (titleHit.width >= minW && titleHit.height >= minH && bodyHit.area > bestArea) {
+      bestArea = bodyHit.area;
+      bestDisplay = wa;
+    }
+  }
+
+  let target;
+  if (bestDisplay) {
+    target = clampToWorkArea(want, bestDisplay, 1, 1);
+  } else {
+    let fallback = primary;
+    if (cur) {
+      let curBest = 0;
+      for (const wa of workAreas) {
+        const hit = intersectionArea(cur, wa);
+        if (hit.area > curBest) {
+          curBest = hit.area;
+          fallback = wa;
+        }
+      }
+    }
+    target = centerInWorkArea(want.width, want.height, fallback, 1, 1);
+  }
+
+  if (cur && cur.x === target.x && cur.y === target.y && cur.width === target.width && cur.height === target.height) {
+    return null;
+  }
+  return target;
+}
+
 export function windowStatePath(userDataDir) {
   return path.join(path.resolve(userDataDir), STATE_FILENAME);
 }

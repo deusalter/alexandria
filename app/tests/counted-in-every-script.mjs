@@ -41,6 +41,28 @@ await check('what a sitting adds to a Chinese draft is as long as it looks', () 
   const { added, out } = tally(['道可道，非常道。'], ['道可道，非常道。名可名。']);
   assert.deepEqual([added, out], [3, 0]);
 });
+await check('marking a word italic, bold or underlined before an apostrophe keeps the same word count', () => {
+  const cases = [
+    "Bram's coat",
+    "***Bram***'s coat",
+    "*Bram*'s coat",
+    "**Bram**'s coat",
+    "_Bram_'s coat",
+    "<u>Bram</u>'s coat",
+    "==Bram=='s coat",
+    "~~Bram~~'s coat",
+    "***Bram***\u2019s coat",
+    '<span class="smallcaps">Bram</span>\'s coat',
+    "**very *old***'s",
+  ];
+  for (const sample of cases) {
+    const expected = sample.includes('coat') ? 2 : 2;
+    assert.equal(wordsIn(sample), expected, sample);
+    assert.equal(wordsIn(sample), wordsAt(plain(sample)).length, 'wordsAt matches: ' + sample);
+  }
+  assert.equal(wordsIn('2 * 3 equals 6'), 4, 'standalone math asterisks do not vanish');
+  assert.deepEqual([tally(["Bram's coat"], ["***Bram***'s coat"]).added, tally(["Bram's coat"], ["***Bram***'s coat"]).out], [0, 0]);
+});
 await check('a file is called as the book is, and by no sign a computer refuses', () => {
   for (const [title, name] of [['My Novel: Part 1', 'my-novel-part-1'], ['Truyện Đường phố', 'truyen-duong-pho'], ['吾輩は猫である', '吾輩は猫である'], ['كتاب الحيوان', 'كتاب الحيوان'], ['гость? «дом/сад»', 'гость «дом сад»'], ['..夜..', '夜'], ['夜\u202e\n:*', '夜'], ['', 'ms-1'], ['???', 'ms-1']]) assert.equal(fileNameFor(title, 'ms-1'), name);
   assert.ok([...fileNameFor('長'.repeat(300), 'x')].length <= 60);

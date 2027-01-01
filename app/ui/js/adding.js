@@ -154,7 +154,13 @@ export async function bring(first) {
   // What you were on is drawn again too: stay on the same word; from a page that gives way to the shelf, go to the book that came.
   const words = () => [...document.querySelectorAll('.adding button')], on = document.activeElement, at = words().indexOf(on), same = leaves && from === 'waiting' ? '.shelf' : ['.shelf', '.lib-import', '.lib-from', '.lib-do > .word', '.lib-flap .primary', '.lib-flap .lib-about', '.lib-flap .still-reading', '.lib-flap .word', '.lib-hand .primary', '.lib-hand .lib-about', '.lib-hand .still-reading', '.lib-hand .word', '.lib-lead .menu-word:first-of-type button', '.lib-lead .menu-word:last-of-type button'].find(x => on?.matches(x));
   if (first) emit('library:choose', first);
+  // Brought in from where you were adding it: the focus goes to the book itself.
+  const toBook = first && justChosen && state.route.surface === 'library' && (!on || on === document.body || on.matches('#main, .shelf, .lib-import, .lib-from, .lib-do > .word'));
   const focusAfter = () => {
+    if (toBook) {
+      const shelf = document.querySelector('#main .page .shelf');
+      if (shelf) return shelf.focus({ preventScroll: true });
+    }
     const target = at >= 0 ? words()[at] || words()[0] : same && document.querySelector(same);
     // Never put a pending press on another book's Still reading.
     ((same === '.lib-hand .still-reading' || same === '.lib-flap .still-reading') && target?.dataset.book !== on.dataset.book ? document.querySelector('.shelf') : target)?.focus({ preventScroll: true });
@@ -162,7 +168,7 @@ export async function bring(first) {
   redraw();
   if (document.querySelector('#main .page') !== page) {
     focusAfter();
-  } else if (at >= 0 || same) {
+  } else if (at >= 0 || same || toBook) {
     const main = document.getElementById('main');
     if (main) {
       let done = false;
@@ -187,6 +193,7 @@ function highlightsLine(h) {
       : (h.waiting === 1 ? '1 highlight waits for its book.' : `${h.waiting.toLocaleString()} highlights wait for their book.`));
   }
   if (h.noted > 0) parts.push(h.noted === 1 ? '1 highlight has your note now.' : `${h.noted.toLocaleString()} highlights have your notes now.`);
+  if (parts.length && h.duplicates > 0) parts.push(h.duplicates === 1 ? '1 was here already.' : `${h.duplicates.toLocaleString()} were here already.`);
   if (!parts.length && h.named > 0) return h.named === 1 ? '1 waiting highlight has its book’s name now.' : `${h.named.toLocaleString()} waiting highlights have their book’s name now.`;
   if (!parts.length && h.names > 0) return `The ${h.names === 1 ? 'name of 1 book is' : `names of ${h.names.toLocaleString()} books are`} kept for your highlights.`;
   if (!parts.length) return h.duplicates > 0 ? 'Those highlights are already here.' : h.removed > 0 ? 'You removed those highlights.' : 'No highlights found in that file.';
@@ -230,16 +237,17 @@ async function send() {
   if (onWay) return;
   listen();
   while ((onWay = sending.shift() || null)) {
-    const current = onWay, { file, into } = current, before = stops;
+    const current = onWay, { file, into, rel } = current, before = stops;
     await stopped;
     if (current !== onWay) return;
     current.upload = crypto.randomUUID();
     try {
-      const { item } = await api('POST', `/api/import/queue?name=${encodeURIComponent(file.name)}${into ? '&in=' + encodeURIComponent(into) : ''}`, file, { raw: true, headers: { 'Content-Type': 'application/octet-stream', 'X-Upload-Id': current.upload } });
+      const relParam = rel ? '&rel=' + encodeURIComponent(rel) : '';
+      const { item } = await api('POST', `/api/import/queue?name=${encodeURIComponent(file.name)}${into ? '&in=' + encodeURIComponent(into) : ''}${relParam}`, file, { raw: true, headers: { 'Content-Type': 'application/octet-stream', 'X-Upload-Id': current.upload } });
       if (item) sent(item, before);
     } catch (e) {
       const permanent = e.status === 400 || e.status === 413 || e.status === 415 || e.status === 422;
-      if (current === onWay) queue.set('unsent-' + ++fails, { id: 'unsent-' + fails, filename: file.name, state: 'failed', error: e.message, ...(permanent ? { retryable: false } : {}), file, into });
+      if (current === onWay) queue.set('unsent-' + ++fails, { id: 'unsent-' + fails, filename: file.name, state: 'failed', error: e.message, ...(permanent ? { retryable: false } : {}), file, into, ...(rel ? { rel } : {}) });
     }
     if (current !== onWay) return;
     tell();
@@ -247,10 +255,12 @@ async function send() {
   settle();
 }
 let fails = 0;
+let justChosen = false; // you just handed files in, and have not gone to look at the list of them
 /** files: [{ file, into }], into the name of the collection they go in, if any. */
 export function add(files) {
   if (!files.length) return;
   if (!waiting()) newly = true;
+  justChosen = true;
   sending.push(...files); tell(); send();
   const said = files.length > 1 ? `Adding ${count(files.length, 'file')}.` : 'Adding…';
   if (line) announce(said); else toast(said);   // the line above the shelf shows it, and says nothing by itself
@@ -315,7 +325,7 @@ function fromPicked(files) {
   for (const f of files) { const at = path(f).indexOf('.obsidian'); if (at > 0 && f.name.endsWith('.json')) vaults.add(path(f).slice(0, at).join('/') + '/'); }
   if ([...vaults].some(v => v.split('/').length === 2)) return moveVault();
   const mine = files.filter(f => !path(f).slice(1).some(hidden) && ![...vaults].some(v => f.webkitRelativePath.startsWith(v)));
-  fromFolder(withoutSavedPageFrames(mine).map(file => ({ file, into: path(file)[0] })), vaults.size > 0);
+  fromFolder(withoutSavedPageFrames(mine).map(file => ({ file, into: path(file)[0], ...(file.webkitRelativePath && file.webkitRelativePath.includes('/') ? { rel: file.webkitRelativePath } : {}) })), vaults.size > 0);
 }
 const one = asks(false), many = asks(true);
 export const chooseFiles = () => one.click();
@@ -453,7 +463,8 @@ async function dropped(items) {
   const walk = async (entry, into, insideSavedAssets = false) => {
     if (entry.isFile) {
       if (insideSavedAssets && isHtmlName(entry.name)) return;
-      out.push({ file: await new Promise((ok, no) => entry.file(ok, no)), into });
+      const rel = String(entry.fullPath || '').replace(/^\/+/, '');
+      out.push({ file: await new Promise((ok, no) => entry.file(ok, no)), into, ...(rel.includes('/') ? { rel } : {}) });
       return;
     }
     const kids = await inside(entry), settings = kids.find(x => x.isDirectory && x.name === '.obsidian');
@@ -558,7 +569,7 @@ export function addingLine() {
       }
       return;
     }
-    open = true; if (closeUrl) closeUrl(); draw();
+    open = true; justChosen = false; if (closeUrl) closeUrl(); draw();
     listReg.open({ from: word, trigger: word });
     (list.querySelector('.adding-row .word, .adding-foot .word') || list).focus({ preventScroll: true });
   }

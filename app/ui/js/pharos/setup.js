@@ -238,6 +238,7 @@ export function mountPharosSetup(host, { warm = false, onBack, onOpenLibrary, on
         onclick: () => { showAllSources = !showAllSources; renderSources(discovered); },
       }, showAllSources ? 'Show fewer' : `Show ${extra} more`) : null,
       h('button', { type: 'button', class: 'ph-other', onclick: () => { leavingForImport = true; go('#human-memory/movein'); } }, 'Another folder'),
+      h('button', { type: 'button', class: 'ph-other', onclick: () => { leavingForImport = true; go('#settings/backup'); } }, 'You have a backup'),
     ));
   };
 

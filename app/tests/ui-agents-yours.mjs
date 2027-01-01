@@ -118,7 +118,9 @@ try {
     await page.waitForSelector('[data-block]');
     await page.keyboard.press('Alt+a');
     await page.waitForSelector('.dlg .dl-line:focus');
-    assert.equal(await page.locator('.dlg .dl-who').isVisible(), false, 'one taken agent must not show chooser row in Reader Ask');
+    assert.equal(await page.locator('.dlg .dl-who').isVisible(), true, 'one taken agent must name agent and model in Reader Ask');
+    const singleWho = await page.locator('.dlg .dl-who [data-agent="claude"]').textContent();
+    assert.match(singleWho, /Claude Code.*Alexandria chooses/, 'single agent row must show agent and model: ' + singleWho);
 
     // Typing @codex when Codex is not taken must not switch away from Claude Code
     await page.fill('.dlg .dl-line', '@codex Why does the keeper listen?');

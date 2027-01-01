@@ -207,7 +207,7 @@ try {
     await page.goto(`${base}/ui/index.html?fresh&theme=mordant&light=day#reader/${textId}`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.book [data-block]');
     if (await page.locator('.reading-host.turning').count()) {
-      await page.click('.read-foot button:text-is("Scroll")');
+      await page.click('.read-foot button:text-is("Pages")');
       await page.waitForSelector('.reading-host:not(.turning) .book [data-block]');
     }
 
@@ -500,7 +500,7 @@ try {
     await page.goto(`${base}/ui/index.html?fresh&theme=mordant&light=day#reader/${textId}`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.book [data-block]');
     if (await page.locator('.reading-host.turning').count()) {
-      await page.click('.read-foot button:text-is("Scroll")');
+      await page.click('.read-foot button:text-is("Pages")');
       await page.waitForSelector('.reading-host:not(.turning) .book [data-block]');
     }
     await dressAll(page);

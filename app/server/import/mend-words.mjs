@@ -13,6 +13,22 @@ const KEEP_HYPHEN_PREFIXES = new Set([
 const FRENCH_STOPWORDS = new Set([
   'le', 'la', 'les', 'de', 'des', 'du', 'un', 'une', 'et', 'dans', 'sur', 'pour', 'que', 'qui', 'ne', 'pas', 'est', 'sont', 'avec', 'mais', 'ce', 'cette', 'ces', 'nous', 'vous', 'aux', 'au',
 ]);
+// Unambiguously French words (excluding English homographs like `on`, `son`, `comment`) for short texts without a Language header.
+const FRENCH_SHORT_CUES = new Set([
+  ...FRENCH_STOPWORDS,
+  'bonjour', 'bonsoir', 'salut', 'merci', 'oui', 'non', 'pourquoi', 'quand', 'quoi',
+  'allez', 'allons', 'faites', 'êtes', 'avez', 'suis', 'très', 'bien', 'tout', 'tous', 'toute', 'toutes',
+  'mon', 'ma', 'mes', 'ton', 'ta', 'tes', 'sa', 'ses', 'notre', 'votre', 'leur', 'leurs',
+  'je', 'tu', 'il', 'elle', 'ils', 'elles', 'moi', 'toi', 'lui', 'eux',
+  'ici', 'là', 'alors', 'donc', 'aussi', 'déjà', 'jamais', 'toujours', 'encore', 'peut', 'faut',
+]);
+const FRENCH_DIACRITIC_RE = /[éèêëàâçùûôîœæ]/i;
+const LEADING_ELISIONS = new Set([
+  'round', 'cause', 'bout', 'em', 'tis', 'twas', 'twere', 'twill', 'twould', 'neath', 'gainst',
+  'mid', 'midst', 'mong', 'mongst', 'fore', 'til', 'till', 'scuse', 'cello', 'plane', 'phone',
+  'n', 's', 'd', 'll', 've', 're', 'm', 't', 'er', 'im', 'is', 'ave', 'ere', 'ouse', 'ead',
+  'and', 'art', 'igh', 'old', 'ome', 'ope', 'orse', 'our', 'un', 'uns', 'fraid', 'spect', 'spose',
+]);
 const ENGLISH_STOPWORDS = new Set([
   'the', 'of', 'and', 'to', 'in', 'that', 'is', 'was', 'for', 'with', 'are', 'not', 'you', 'they', 'from', 'have', 'had', 'this', 'but',
 ]);
@@ -21,9 +37,14 @@ const ENGLISH_STOPWORDS = new Set([
 const SHORT_GUARD_WORDS = new Set([
   'am', 'an', 'as', 'at', 'be', 'by', 'do', 'go', 'he', 'if', 'in', 'is', 'it', 'me', 'my', 'no', 'of', 'on', 'or', 'so', 'to', 'up', 'us', 'we',
 ]);
+// Bound English suffixes that exist as archaic/dialect dictionary entries (`ing`, `ed`, `ment`, `ness`)
+// so broken words like `Wait-<br/>ing` are not mistaken for two standalone dialogue words.
+const BOUND_SUFFIXES = new Set([
+  'ing', 'ings', 'ed', 'est', 'tion', 'tions', 'sion', 'sions', 'ment', 'ments', 'ness', 'ful', 'ible',
+]);
 
 const BARE_PAGE_NUM_RE = /^\s*(?:[-—–[\]().]*\s*\d{1,4}\s*[-—–[\]().]*|page\s+\d{1,4}|p\.\s*\d{1,4})\s*$/i;
-const FAST_CANDIDATE_RE = /[\u00AC\u00AD]|\p{L}[-\u2010\u2011](?:[ \t]+\p{L}|[ \t]*$)|[ \t]{2,}|[ \t][,;:?!]/u;
+const FAST_CANDIDATE_RE = /[\u00AC\u00AD]|\p{L}[-\u2010\u2011](?:[ \t]+\p{L}|[ \t]*$)|[ \t]{2,}|[ \t](?:[,;:?!]|\.(?!\.|[ \t]+\.))/u;
 
 const PROSE_KINDS = new Set(['p', 'quote', 'h', 'letter']);
 
@@ -176,9 +197,14 @@ function createVocabBuilder() {
     finish() {
       const enStop = [...ENGLISH_STOPWORDS].reduce((s, w) => s + (words.get(w) || 0), 0);
       const frStop = [...FRENCH_STOPWORDS].reduce((s, w) => s + (words.get(w) || 0), 0);
-      const detectedLang = total >= 12
+      let detectedLang = total >= 12
         ? (frStop > enStop * 1.5 && frStop >= Math.max(3, total * 0.08) ? 'fr' : enStop > frStop * 1.5 && enStop >= Math.max(3, total * 0.08) ? 'en' : null)
         : null;
+      if (!detectedLang && total >= 2 && total < 12 && enStop === 0) {
+        const frCues = [...FRENCH_SHORT_CUES].reduce((s, w) => s + (words.get(w) || 0), 0);
+        const hasFrDiacritic = [...words.keys()].some((w) => FRENCH_DIACRITIC_RE.test(w));
+        if (frCues >= 2 || (frCues >= 1 && hasFrDiacritic)) detectedLang = 'fr';
+      }
       const enCoreStop = ['the', 'of', 'and', 'to', 'in'].reduce((s, w) => s + (words.get(w) || 0), 0);
       const detectedEn = total >= 40 && enCoreStop > total * 0.08;
       return { words, hyphenated, detectedLang, detectedEn };
@@ -208,6 +234,7 @@ function looksFrenchText(raw) {
   const sample = raw.length > 2000 ? raw.slice(0, 2000) : raw;
   let en = 0;
   let fr = 0;
+  let frCue = 0;
   let total = 0;
   const re = /\p{L}{2,}/gu;
   let m;
@@ -215,9 +242,12 @@ function looksFrenchText(raw) {
     const w = m[0].toLowerCase();
     total++;
     if (FRENCH_STOPWORDS.has(w)) fr++;
+    if (FRENCH_SHORT_CUES.has(w)) frCue++;
     if (ENGLISH_STOPWORDS.has(w)) en++;
   }
-  return total >= 6 && fr >= 2 && fr > en * 1.5;
+  if (total >= 6 && fr >= 2 && fr > en * 1.5) return true;
+  if (total >= 2 && total < 6 && en === 0 && (frCue >= 2 || (frCue >= 1 && FRENCH_DIACRITIC_RE.test(sample)))) return true;
+  return false;
 }
 
 function makeDictionaryCache() {
@@ -257,6 +287,19 @@ function makeDictionaryCache() {
   };
 }
 
+function isLowercaseLeadingElision(text, pos, next) {
+  if (!/^\p{Ll}/u.test(next)) return false;
+  let k = pos - 1;
+  while (k >= 0 && /[ \t]/.test(text[k])) k--;
+  // Start-of-block or after dialogue-introducing punctuation (`, : ; . ! ? — – ( [ " “`) may open single-quoted speech.
+  if (k < 0 || !/[\p{L}\p{N}]/u.test(text[k])) return false;
+  const m = /^(\p{Ll}+)/u.exec(text.slice(pos + 1));
+  if (!m) return false;
+  if (LEADING_ELISIONS.has(m[1])) return true;
+  const rest = text.slice(pos + 1 + m[1].length);
+  return !/(?:^|[\p{L}\p{N}.!?,;:])['’](?=$|[\s.,;:!?)\]"”])/u.test(rest);
+}
+
 function advanceQuoteState(state, text, from, to) {
   const len = text ? text.length : 0;
   const end = Math.min(to, len);
@@ -267,7 +310,8 @@ function advanceQuoteState(state, text, from, to) {
     if (ch === '”') { state.curlyDouble = Math.max(0, state.curlyDouble - 1); continue; }
     if (ch === '‘') {
       const prev = pos > 0 ? text[pos - 1] : '';
-      if (!prev || /[\s(—–-]/.test(prev)) state.curlySingle++;
+      const next = pos + 1 < len ? text[pos + 1] : '';
+      if ((!prev || /[\s(—–-]/.test(prev)) && !isLowercaseLeadingElision(text, pos, next)) state.curlySingle++;
       continue;
     }
     if (ch === '’' || ch === "'") {
@@ -285,7 +329,7 @@ function advanceQuoteState(state, text, from, to) {
           state.curlySingle = Math.max(0, state.curlySingle - 1);
         }
       } else {
-        const isOpen = (!prev || /[\s(—–-]/.test(prev)) && /\p{L}/u.test(next);
+        const isOpen = (!prev || /[\s(—–-]/.test(prev)) && /\p{L}/u.test(next) && !isLowercaseLeadingElision(text, pos, next);
         const isClose = !isOpen && (!next || /[\s.,;:!?)\]]/.test(next)) && !/\p{L}/u.test(next);
         if (isOpen) state.straightSingle++;
         else if (isClose) state.straightSingle = Math.max(0, state.straightSingle - 1);
@@ -384,7 +428,7 @@ export function decideJoin(left, right, { marker, isEnglish, bookWords, bookHyph
   // Only join two standalone words on a plain hyphen when the closed word appears elsewhere in this book,
   // it is not inside an open quote or at a clause/speech start, and TeX allows a syllable break there.
   const bothRealWords = isEnglish
-    ? (dict.word(l) && dict.word(r))
+    ? (dict.word(l) && dict.word(r) && !BOUND_SUFFIXES.has(r))
     : Boolean((bookWords?.get(l) || 0) > 0 && (bookWords?.get(r) || 0) > 0);
   if (bothRealWords) {
     if (inOpenQuote) return 'leave';
@@ -568,7 +612,21 @@ export function mendBlockText(text, { isEnglish, keepPunctSpace, keepColumnSpace
     });
   }
 
-  // 4. Stray spaces before punctuation in languages that do not put spaces there (French keeps its own).
+  // 4. Stray spaces before punctuation in languages that do not put spaces there (French keeps its own before `; : ? !`).
+  if (/[ \t]\.(?!\.|[ \t]+\.)/.test(text)) {
+    // Space(s) before a single sentence-final full stop (never touches ellipses `. . .` or `..`, decimals ` .5`,
+    // or spaced letter/dot expressions like `a . b . c` or `A . B . C`).
+    runPass((pushEdit) => {
+      const re = /(?<=[\p{L}\p{N})\]]|["”’])([ \t]+)(?=\.(?!\.|[ \t]+\.)(?:$|[\r\n)\]"”’]|[ \t]+(?:$|[^\p{Ll}])))/gu;
+      let m;
+      while ((m = re.exec(text)) !== null) {
+        const before = text.slice(0, m.index);
+        const after = text.slice(m.index + m[1].length + 1);
+        if (/(?:^|[\s(\["“‘])\p{L}$/u.test(before) && /^[ \t]+\p{L}(?=$|[\s.)\]"”’])/u.test(after)) continue;
+        pushEdit(m.index, m.index + m[1].length, '');
+      }
+    });
+  }
   if (/[ \t][,;:?!]/.test(text) && !text.includes('«') && !text.includes('»')) {
     const keepSpace = typeof keepPunctSpace === 'function' ? keepPunctSpace() : keepPunctSpace;
     if (!keepSpace) {
