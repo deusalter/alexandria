@@ -23,7 +23,8 @@ const runner = createRunner();
 try {
   const corpusJs = await (await fetch(srv.baseUrl + '/api/corpus.js', { headers: srv.headers })).text();
   const realJson = await (await fetch(srv.baseUrl + '/api/corpus.json', { headers: srv.headers })).json();
-  const realCovers = realJson.works.filter(w => w.cover).map(w => w.cover);
+  const pictured = realJson.works.filter(w => w.cover);
+  const sampleCoverBytes = Buffer.from(await (await fetch(srv.baseUrl + `/api/works/${pictured[0].id}/cover`, { headers: srv.headers })).arrayBuffer());
   const withWorks = (works) => corpusJs + `;(() => { const A = ALEXANDRIA, list = ${JSON.stringify(works)}; A.works.splice(0, A.works.length, ...list); A.manuscripts.splice(0, A.manuscripts.length); const prev = A.get; A.get = (id) => list.find((w) => w.id === id) || prev(id); })();`;
 
   await runner.check('all ten themes bind picture covers with spine, uncropped image, length-scaled pages, and night toning', async () => {
@@ -31,13 +32,15 @@ try {
     await authenticateContext(ctx, srv);
     const page = await ctx.newPage();
     try {
-      // 5 books (faces mode): thin essay (55p) + medium (280p) + thick novel (720p), all with real covers, one mid-read.
+      // 5 real seed books with real covers (faces mode): thin (55p), medium (300p, mid-read), thick (720p), plus two others.
+      const pick = pictured.slice(0, 5);
+      const [thinId, medId, thickId] = [pick[0].id, pick[1].id, pick[2].id];
       const five = [
-        { ...realJson.works[0], id: 'w-thin', title: 'Short Essay', pages: 55, spineMm: 10, heightMm: 220, cover: realCovers[0], status: 'unread', progress: 0 },
-        { ...realJson.works[0], id: 'w-med', title: 'Walden', pages: 300, spineMm: 24, heightMm: 220, cover: realCovers.find(c => /walden/i.test(c)) || realCovers[1] || realCovers[0], status: 'reading', progress: 0.45 },
-        { ...realJson.works[0], id: 'w-thick', title: 'Moby-Dick', pages: 720, spineMm: 46, heightMm: 220, cover: realCovers.find(c => /moby/i.test(c)) || realCovers[2] || realCovers[0], status: 'unread', progress: 0 },
-        { ...realJson.works[0], id: 'w-four', title: 'Frankenstein', pages: 210, spineMm: 19, heightMm: 220, cover: realCovers[3 % realCovers.length], status: 'unread', progress: 0 },
-        { ...realJson.works[0], id: 'w-five', title: 'Leaves of Grass', pages: 410, spineMm: 30, heightMm: 220, cover: realCovers[4 % realCovers.length], status: 'unread', progress: 0 },
+        { ...pick[0], pages: 55, spineMm: 10, heightMm: 220, status: 'unread', progress: 0 },
+        { ...pick[1], pages: 300, spineMm: 24, heightMm: 220, status: 'reading', progress: 0.45 },
+        { ...pick[2], pages: 720, spineMm: 46, heightMm: 220, status: 'unread', progress: 0 },
+        { ...pick[3], pages: 210, spineMm: 19, heightMm: 220, status: 'unread', progress: 0 },
+        { ...pick[4], pages: 410, spineMm: 30, heightMm: 220, status: 'unread', progress: 0 },
       ];
       const fiveBody = withWorks(five);
       await page.route('**/api/corpus.js*', r => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: fiveBody }));
@@ -101,9 +104,9 @@ try {
               assert.ok(row.filter && /brightness\(/.test(row.filter), `${theme}/night ${row.id}: expected night paper toning, got ${row.filter}`);
             }
           }
-          const thin = audit.find(r => r.id === 'book-w-thin');
-          const med = audit.find(r => r.id === 'book-w-med');
-          const thick = audit.find(r => r.id === 'book-w-thick');
+          const thin = audit.find(r => r.id === 'book-' + thinId);
+          const med = audit.find(r => r.id === 'book-' + medId);
+          const thick = audit.find(r => r.id === 'book-' + thickId);
           assert.ok(thin.pagesW < med.pagesW && med.pagesW < thick.pagesW,
             `${theme}/${light}: page block must scale with length (thin=${thin.pagesW}, med=${med.pagesW}, thick=${thick.pagesW})`);
           assert.ok(med.ribbonVisible, `${theme}/${light}: reading ribbon preserved on mid-read book`);
@@ -113,11 +116,11 @@ try {
       // Verify click-to-select and second-press-to-open still work on a bound cover (tacet & mordant).
       for (const theme of ['tacet', 'mordant']) {
         await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=night&nohint#library`, { timeout: 30000 });
-        await page.waitForSelector('#book-w-thick .st-bound-img');
-        await page.locator('#book-w-thick').click();
-        await page.waitForSelector('#book-w-thick[aria-selected="true"]');
+        await page.waitForSelector(`#book-${thickId} .st-bound-img`);
+        await page.locator(`#book-${thickId}`).click();
+        await page.waitForSelector(`#book-${thickId}[aria-selected="true"]`);
         await page.waitForSelector('.lib-flap:not([hidden])');
-        await page.locator('#book-w-thick').click();
+        await page.locator(`#book-${thickId}`).click();
         await page.waitForFunction(() => location.hash.startsWith('#reader'));
       }
 
@@ -146,7 +149,7 @@ try {
         status: i < 12 ? 'reading' : 'unread',
         progress: i < 12 ? ((i % 7) + 1) / 10 : 0,
         annotationCount: i % 9 === 0 ? (i % 15) : 0,
-        cover: i % 3 === 0 ? realCovers[i % realCovers.length] : null,
+        cover: i % 3 === 0 ? pictured[i % pictured.length].cover : null,
         toc: [{ textId: `t-big-${i}-1`, title: 'Chapter 1', chars: 12000 }],
       });
     }
@@ -158,6 +161,7 @@ try {
       const page = await ctx.newPage();
       try {
         await page.route('**/api/corpus.js*', r => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: bigBody }));
+        await page.route('**/api/works/w-big-*/cover*', r => r.fulfill({ contentType: 'image/jpeg', body: sampleCoverBytes }));
         await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=${light}&nohint#library`, { timeout: 30000 });
         await page.waitForSelector('.shelf .st-bound-img');
         await page.waitForTimeout(200);
