@@ -1,8 +1,8 @@
-// All Projects page (#studio/projects):
+// All Projects desk (#studio/projects):
 // - 1 project passes directly into Studio Home (and ungrouped prologue aligns with named Part 1)
-// - 3 projects: full-width hero sheets, no "Studio · N projects" bar, thread names at each tail,
-//   works in project order with live tab switching, active leaves with no micro-bars, pinned thought slip
-// - 10 projects: resting and finished projects appear in the calm hairline ledger with micro strips
+// - Several active projects lie together on the desk (first is the one you were in last, never alone on top),
+//   each showing its last lines (with italics), how far it is, what changed lately, and the next thing left open,
+//   plus live work tabs, pinned thought slip, and calm hairline ledger for resting and finished projects.
 import { openStudio, equal, ok } from './helpers/studio.mjs';
 
 const t = await openStudio();
@@ -39,15 +39,16 @@ await check('1 project opens the dashboard with the prologue, Part 1 and its not
   await p.close();
 });
 
-await check('3 and 10 projects render hero sheets with tail thread labels, ordered work tabs, active leaves, thought slip, and quiet ledger', async () => {
+await check('several projects lie together on one desk with last lines, progress, recent change, next open item, contrast across all 11 themes, and quiet ledger', async () => {
   const a = await t.archive({
     title: 'Volume I · Low Water',
     chapters: [
       { n: 1, title: 'The Quay', text: 'Ines stood at the quay while Hale tallied the barrels beside Corviston.' },
-      { n: 2, title: 'White Ground', text: 'White ground stretched to the low-water stake where Ines measured the ditch.' },
+      { n: 2, title: 'White Ground', text: 'White ground stretched to the *low-water stake* where Ines measured the ditch. <!-- ask Does Hale arrive before dusk? -->' },
       { n: 3, title: 'The Tally', text: '' },
     ],
   });
+  await a.api('PATCH', `/api/manuscripts/${t.MS}`, { targetWords: 12000 });
   await a.api('POST', '/api/notes/file', { folder: 'The Salt Assize', title: 'Ines', content: '# Ines\n\nDeputy assessor.' });
   await a.api('PUT', `/api/manuscripts/${t.MS}/belongs`, { folders: ['The Salt Assize'], showFirst: false });
   await a.api('PUT', `/api/manuscripts/${t.MS}/plans/3`, { status: 'planned', plan: 'Ines opens the locked press.' });
@@ -65,41 +66,49 @@ await check('3 and 10 projects render hero sheets with tail thread labels, order
 
   await addWork({ title: 'Volume II · Spring Tide', kind: 'novel', folder: 'The Salt Assize', chTitle: 'The Melt', plan: { status: 'planned', plan: 'Ines returns.' } });
   await addWork({ title: 'The Salt Assize (Film)', kind: 'screenplay', folder: 'The Salt Assize', chTitle: 'Act I', text: 'EXT. QUAY. Ines watches the barge.' });
-  await addWork({ title: 'Against Frictionless Reading', kind: 'essay', chTitle: 'Memory as Geography', text: 'So the notebooks that lasted were rooms you could walk back into in the dark' });
+  await addWork({ title: 'Against Frictionless Reading', kind: 'essay', chTitle: 'Memory as Geography', text: 'So the notebooks that lasted were *rooms* you could walk back into in the dark.', plan: { status: 'draft', questions: ['Is the library analogy too neat?'] } });
   await addWork({ title: 'Winter Ferry', kind: 'novel', chTitle: '', plan: { status: 'thought', questions: ['What stays on the pier when the last winter ferry leaves?'] } });
 
-  // Touch Volume I last so The Salt Assize is the leading project and its threads are built
-  const v1 = await a.api('GET', `/api/manuscripts/${t.MS}/draft`);
-  const v1Base = Object.fromEntries(Object.entries(v1.texts || {}).map(([k, v]) => [k, v.rev]));
-  await a.api('PUT', `/api/manuscripts/${t.MS}/draft`, {
-    base: v1Base,
-    orderRev: v1.orderRev,
-    order: v1.manuscript.chapters.map((c) => ({ n: c.n, title: c.title })),
-    texts: { '02': 'White ground stretched to the low-water stake where Ines and Hale measured the ditch beside Corviston.' },
-  });
-  await a.api('GET', `/api/manuscripts/${t.MS}/people?now=1`);
-
   const p = await open(a, '#studio/projects');
-  await p.waitForSelector('.page.studio.studio-projects .sp-hero');
-  await p.waitForSelector('.sp-sew-name');
+  await p.waitForSelector('.page.studio.studio-projects .sp-desk .sp-folio');
 
   equal(await p.locator('.sp-head').count(), 0, 'no redundant Studio · N projects header');
-  equal(await p.locator('.sp-hero-threads-key').count(), 0, 'no separate thread key');
-  ok((await p.locator('.sp-divider-new').textContent()).includes('New project'), 'New project sits on divider line');
-  ok((await p.locator('.sp-sew-name').count()) >= 1, 'thread names stand at the end of their own threads');
+  equal(await p.locator('.sp-hero').count(), 0, 'first project is never isolated alone in a hero band on top');
+  ok((await p.locator('.sp-divider-new').textContent()).includes('New project'), 'New project sits on quiet top edge');
 
+  // First project lies side by side with the second project on the desk (same top row)
+  const layout = await p.evaluate(() => {
+    const folios = [...document.querySelectorAll('.sp-desk .sp-folio')].map((el) => {
+      const r = el.getBoundingClientRect();
+      return { title: el.querySelector('.sp-folio-title')?.textContent?.trim(), isLast: el.classList.contains('is-last'), left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width) };
+    });
+    return folios;
+  });
+  equal(layout.length, 3, 'three active projects lie on the desk');
+  equal(layout[0].isLast, true, 'first folio is marked as the lead project');
+  ok(Math.abs(layout[0].top - layout[1].top) <= 6 && layout[1].left > layout[0].left, `first and second projects lie side by side on the desk: ${JSON.stringify(layout)}`);
+
+  // First project shows formatted italics, progress against target, latest change, and open mark
+  const firstText = await p.locator('.sp-folio').first().textContent();
+  ok(firstText.includes('of 12,000 words'), `how far line shows target progress: ${firstText}`);
+  ok(firstText.includes('Lately'), `first folio shows what changed lately: ${firstText}`);
+  ok(firstText.includes('Does Hale arrive before dusk?'), `first folio shows open ask mark: ${firstText}`);
+  ok((await p.locator('.sp-folio').first().locator('.sp-leaf-prose em').count()) >= 1, 'last lines preserve formatted italics');
+
+  // Multi-work tabs keep project order and switch live
   const tabs = await p.locator('.sp-work-tab').allTextContents();
   equal(tabs.length, 3, 'all 3 works of shared project shown');
-  ok(tabs[0].includes('Volume I') && tabs[1].includes('Volume II') && tabs[1].includes('planned') && tabs[2].includes('Film'), `works keep project order with honest labels: ${tabs.join(' | ')}`);
-
-  // Clicking Volume II switches the hero sheets live, then return to Volume I (drafted sheets + sewn threads)
+  ok(tabs[0].includes('Volume I') && tabs[1].includes('Volume II') && tabs[1].includes('planned') && tabs[2].includes('Film'), `works keep project order: ${tabs.join(' | ')}`);
   await p.locator('.sp-work-tab').nth(1).click();
-  ok((await p.locator('.sp-hero-strip').textContent()).includes('The Melt'), 'clicking a work tab switches hero sheets');
+  ok((await p.locator('.sp-folio').first().textContent()).includes('Ines returns.'), 'clicking a work tab switches that project live');
   await p.locator('.sp-work-tab').nth(0).click();
-  await p.waitForSelector('.sp-sheet.form-draft .sp-stopped-mark');
-  await p.waitForSelector('.sp-sew-name.is-first');
 
-  // Contrast check across all 11 themes, day and night: leaf-paper words and first sewn thread name >= 4.5:1
+  // Second active project shows real last lines and its open question; third shows pinned thought slip
+  ok((await p.locator('.sp-folio').nth(1).textContent()).includes('walk back into'), 'second folio shows real last lines');
+  ok((await p.locator('.sp-folio').nth(1).textContent()).includes('library analogy'), 'second folio shows open plan question');
+  ok((await p.locator('.sp-thought-text').textContent()).includes('winter ferry'), 'thought-only project shows pinned thought slip');
+
+  // Contrast check across all 11 themes, day and night: >= 4.5:1 on paper leaves, thought slips, titles, and ledger lines
   const { checked: contrastChecked, bad: contrastFailures } = await p.evaluate(async () => {
     const { dress } = await import('/ui/js/loader.js');
     const themes = [...document.querySelectorAll('link[data-lazy^="themes/"], link[href^="themes/"]')]
@@ -110,6 +119,13 @@ await check('3 and 10 projects render hero sheets with tail thread labels, order
     const rgb = (c) => { ctx2.clearRect(0, 0, 1, 1); ctx2.fillStyle = c; ctx2.fillRect(0, 0, 1, 1); return [...ctx2.getImageData(0, 0, 1, 1).data.slice(0, 3)]; };
     const lum = ([r, g, b]) => [r, g, b].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
     const ratio = (a, b) => { const l1 = lum(rgb(a)), l2 = lum(rgb(b)); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };
+    const opaqueBg = (el, fallback) => {
+      for (let cur = el; cur; cur = cur.parentElement) {
+        const bg = getComputedStyle(cur).backgroundColor;
+        if (bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)') return bg;
+      }
+      return fallback;
+    };
     const bad = [];
     let checked = 0;
     for (const th of themes) {
@@ -120,18 +136,18 @@ await check('3 and 10 projects render hero sheets with tail thread labels, order
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         const ground = getComputedStyle(document.body).backgroundColor;
         const checks = [
-          ['draft-body', '.sp-sheet.form-draft .sp-sheet-body', '.sp-sheet.form-draft', 'color'],
-          ['draft-foot', '.sp-sheet.form-draft .sp-sheet-foot', '.sp-sheet.form-draft', 'color'],
-          ['draft-here', '.sp-sheet.form-draft .sp-stopped-mark', '.sp-sheet.form-draft', 'color'],
-          ['leaf-prose', '.sp-leaf-prose', '.sp-leaf-front', 'color'],
-          ['thought-text', '.sp-thought-text', '.sp-thought-slip', 'color'],
-          ['sew-first', '.sp-sew-name.is-first', null, 'fill'],
+          ['leaf-prose', '.sp-leaf-prose', '.sp-leaf-front'],
+          ['leaf-head', '.sp-leaf-head', '.sp-leaf-front'],
+          ['thought-text', '.sp-thought-text', '.sp-thought-slip'],
+          ['folio-title', '.sp-folio-title', null],
+          ['ledger-line', '.sp-line-body', null],
+          ['meta-line', '.sp-far .sp-meta', null],
         ];
-        for (const [name, fgSel, bgSel, prop] of checks) {
+        for (const [name, fgSel, bgSel] of checks) {
           const fgEl = document.querySelector(fgSel), bgEl = bgSel ? document.querySelector(bgSel) : null;
           if (!fgEl) { bad.push(`${th}/${lt} missing ${name}`); continue; }
-          const fg = getComputedStyle(fgEl)[prop];
-          const bg = bgEl ? getComputedStyle(bgEl).backgroundColor : ground;
+          const fg = getComputedStyle(fgEl).color;
+          const bg = bgEl ? opaqueBg(bgEl, ground) : ground;
           checked++;
           const cr = ratio(fg, bg);
           if (cr < 4.5) bad.push(`${th}/${lt} ${name}: ${cr.toFixed(2)} (${fg} on ${bg})`);
@@ -144,11 +160,6 @@ await check('3 and 10 projects render hero sheets with tail thread labels, order
   });
   ok(contrastChecked >= 132, `checked all 11 themes x day/night x 6 surfaces (${contrastChecked})`);
   equal(contrastFailures.length, 0, `all 11 themes day/night meet 4.5:1 contrast: ${contrastFailures.join('; ')}`);
-
-  // Active projects below: no micro-bars, real leaf prose, pinned thought slip
-  equal(await p.locator('.sp-active-grid .sp-micro').count(), 0, 'no tiny micro-bars under active project titles');
-  ok((await p.locator('.sp-leaf-prose').textContent()).includes('walk back into'), 'active leaf shows real last sentences');
-  ok((await p.locator('.sp-thought-text').textContent()).includes('winter ferry'), 'thought-only project shows pinned thought slip');
 
   // Add 7 resting/finished projects to verify 10-project quiet ledger
   for (let i = 1; i <= 7; i++) {
