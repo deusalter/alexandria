@@ -233,17 +233,26 @@ export function bookOn(book, { blocks }, title) {
 // A sign as wide as it is high is so in every face: the theme's own width of a letter is not asked.
 const SIGN = /[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}]/gu, fitted = (name) => `--fit: ${fitOf(name)}` + ((name.match(SIGN)?.length || 0) > [...name].length / 2 ? '; --title-face: .465' : '');
 const lined = (name) => together(name).map(([s, one]) => one ? h('span', { class: 'one' }, s) : s);
-export function setOpening({ label, title, lang, way, book, drawn = true }) {
+export function setOpening({ label, title, lang, way, book, drawn = true, bookHref = null, onBookOpen = null, scanTitle = false }) {
   if (lang) [label, title] = [label, title].map((x) => x && printed(x, way?.lang || lang));
   const same = label && title && label.trim().toLowerCase() === title.trim().toLowerCase();
   const name = title || label || '', caps = capitals(name);
+  const linked = (nodes) => (bookHref ? [h('a', {
+    class: 'book-title-link',
+    href: bookHref,
+    onclick: (e) => {
+      if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if (getSelection && !getSelection().isCollapsed) { e.preventDefault(); return; }
+      if (onBookOpen) { e.preventDefault(); onBookOpen(); }
+    },
+  }, ...nodes)] : nodes);
   return h('header', { class: 'text-head' + (label && !same ? '' : ' unnumbered'), style: fitted(name), ...way },
     drawn ? h('div', { class: 'opens', 'aria-hidden': 'true' }) : null,
     book?.by ? h('div', { class: 'chap label book-by', 'data-x': '' }, book.by) : null,
-    book?.main ? h('div', { class: 'book-title' + (capitals(book.main) ? ' capitals' : ''), 'data-x': '', style: fitted(book.main), ...legible(book.main) }, ...lined(book.main)) : null,
+    book?.main ? h('div', { class: 'book-title' + (capitals(book.main) ? ' capitals' : ''), 'data-x': '', style: fitted(book.main), ...legible(book.main) }, ...linked(lined(book.main))) : null,
     book?.rest ? h('div', { class: 'book-rest', 'data-x': '' }, book.rest) : null,
     label && !same ? h('div', { class: 'chap label' }, label) : null,
-    h('h1', { class: 'text-title' + (caps ? ' capitals' : ''), 'aria-level': 2, ...legible(name) }, ...lined(name)));
+    h('h1', { class: 'text-title' + (caps ? ' capitals' : ''), 'aria-level': 2, ...legible(name) }, ...(scanTitle ? linked(lined(name)) : lined(name))));
 }
 // In small capitals some faces draw a hyphen wherever a word may be broken: there words are left whole. So in the first words,
 // and in the date and the signature of a letter. Soft hyphens of the book's own are letters of its text: they stay, unseen.
