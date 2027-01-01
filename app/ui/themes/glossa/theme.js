@@ -56,6 +56,71 @@ function activeReadingId(all) {
   return reading[0].id;
 }
 
+/** Balanced 2-line split: returns the shortest achievable longest line for a title split across 2 lines. */
+function twoLineMax(words, px, measure) {
+  let best = Infinity;
+  for (let k = 1; k < words.length; k++) {
+    const w1 = measure(words.slice(0, k).join(' '), px);
+    const w2 = measure(words.slice(k).join(' '), px);
+    const m = Math.max(w1, w2);
+    if (m < best) best = m;
+  }
+  return best;
+}
+
+/** Fit a pasted morocco titulus label strictly inside the spine and clearly shorter than it.
+ *  Tries 1 line, then 2 balanced lines (stepping type down slightly if needed). If a long title
+ *  still cannot leave calfskin visible around the label, sets it directly on the leather spine. */
+function fitTitulus(book, b, { u, small, measure }) {
+  const spine = book.querySelector('.st-spine');
+  const span = spine?.querySelector(':scope > span');
+  const text = span?.textContent?.trim();
+  if (!spine || !span || !text) return;
+  const padY = (small ? 1.5 : 2.6) * u;
+  const padX = (small ? 1.0 : 1.7) * u;
+  const bdr = 2;
+  const sideLeather = (small ? 2.0 : 2.6) * u;
+  const maxW = b.w - 2 * sideLeather;
+  const maxH = b.label ? b.h * 0.44 : b.h * 0.62;
+  if (maxW < 10 * u || maxH < 24 * u) return;
+  const minPx = (small ? 9.5 : 10.5) * u;
+  const words = text.split(/\s+/).filter(Boolean);
+  const scales = [1, 0.92, 0.85, 0.78];
+
+  for (const sc of scales) {
+    const px = b.px * sc;
+    if (px < minPx) break;
+    const len = measure(text, px);
+    const plateH = Math.ceil(len * 1.04 + 2 * padY + bdr + 2);
+    const plateW = px * 1.18 + 2 * padX + bdr;
+    if (plateH <= maxH && plateW <= maxW) {
+      book.classList.add('gl-plated');
+      if (sc < 1) spine.style.fontSize = px.toFixed(2) + 'px';
+      spine.style.whiteSpace = 'nowrap';
+      span.style.height = '';
+      return;
+    }
+  }
+
+  if (words.length >= 2) {
+    for (const sc of scales) {
+      const px = b.px * sc;
+      if (px < minPx) break;
+      const lineLen = twoLineMax(words, px, measure);
+      const innerH = Math.ceil(lineLen * 1.10 + 3);
+      const plateH = innerH + Math.ceil(2 * padY + bdr);
+      const plateW = px * 1.18 * 2 + 2 * padX + bdr;
+      if (plateH <= maxH && plateW <= maxW) {
+        book.classList.add('gl-plated');
+        if (sc < 1) spine.style.fontSize = px.toFixed(2) + 'px';
+        spine.style.whiteSpace = '';
+        span.style.height = plateH + 'px';
+        return;
+      }
+    }
+  }
+}
+
 /** Double-hairline folio shelf ledge with miter caps and fine marginal commentary ticks. */
 function drawLedge(at, { u, floor, width, runs, small }) {
   const W = Math.max(1, Math.round(width));
@@ -136,9 +201,9 @@ kit.registerTheme({
       };
       kit.stand(el, ctx, {
         spine: { font: '400 "Newsreader"' }, cover: { font: 'italic 400 "Newsreader"' }, air: 60,
-        dress(book, w, b, { night }) {
+        dress(book, w, b, look) {
           if (kit.unknown(w)) return;
-          const pal = glBind(w, night);
+          const pal = glBind(w, look.night);
           const mine = String(w.id || '').startsWith('ms-');
           book.style.setProperty('--gl-bg', pal.bg);
           book.style.setProperty('--gl-ink', pal.ink);
@@ -154,6 +219,7 @@ kit.registerTheme({
             if (!mine) {
               book.prepend(h('i', { class: 'gl-band-top', 'aria-hidden': 'true' }), h('i', { class: 'gl-band-bot', 'aria-hidden': 'true' }));
               if (b.face) book.prepend(h('i', { class: 'gl-hinge', 'aria-hidden': 'true' }));
+              else if (!b.flat && !w.offered) fitTitulus(book, b, look);
             } else if (!b.flat) {
               book.prepend(h('i', { class: 'gl-stitches', 'aria-hidden': 'true' }));
             }
