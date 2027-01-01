@@ -8,6 +8,23 @@ const FACE = .66;                                   // a cover's width for its h
 const drawn = (px) => Math.floor(px * 64) / 64;     // as fine as the browser draws. Reckoned finer, the last of many rows is some pixels from where it stands
 const tall = (mm) => (mm > 240 ? 240 + (mm - 240) * .4 : Math.max(165, mm)); // an atlas stands out, but dwarfs nobody
 
+/** Shorten any single word that still exceeds maxLen (even at the smallest spine/cover font size)
+    with an ellipsis instead of letting CSS wrap a single orphan letter onto the next line. */
+export function safeTitleWords(title, maxLen, px, measure) {
+  if (!title || !measure || !(maxLen > 0)) return title;
+  const limit = maxLen * .94;
+  return String(title).split(/(\s+)/).map((tok) => {
+    if (!tok || /^\s+$/.test(tok) || measure(tok, px) <= limit) return tok;
+    let lo = 1, hi = tok.length - 1, best = 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (measure(tok.slice(0, mid) + '…', px) <= limit) { best = mid; lo = mid + 1; }
+      else hi = mid - 1;
+    }
+    return tok.slice(0, Math.max(1, best)).replace(/[-–—.,;:]+$/, '') + '…';
+  }).join('');
+}
+
 /** A title as it stands on a spine. One that would take more than four or five lines ends after the words that fit. */
 export function spineTitle(title) {
   if (title.length <= 125) return title;
@@ -70,7 +87,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
         const caseBook = room && mode === 'case' && top >= 145 * u && W > 400 * u;
         const flat = caseBook && fitsPile && i < 3;
         const face = mode === 'faces' || facing.has(b.id) || (caseBook && !flat && (g.name === 'Reading' && i < 4 || i % 19 === feature && top * FACE >= b.least));
-        let label = false, h = Math.min(top, tall(b.mm || 200) * k), px = (mode === 'row' ? Math.max(big < 1 ? 12.5 : 15, Math.min(18, (b.thick || 20) * .34) * big) : Math.max(13, Math.min(17, 13 + (top / u - 150) * .04)) * big) * u, lines = 1, w = h * FACE;
+        let label = false, h = Math.min(top, tall(b.mm || 200) * k), px = (mode === 'row' ? Math.max(big < 1 ? 12.5 : 15, Math.min(21, (b.thick || 20) * Math.max(1, k) * .38) * big) : Math.max(13, Math.min(17, 13 + (top / u - 150) * .04)) * big) * u, lines = 1, w = h * FACE;
         if (flat) {
           h = Math.min(top / 3 - 4 * u, (39 + (b.thick || 20) / 3) * u);
           w = span - i * 7 * u;
@@ -84,17 +101,17 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
           const words = wordsOf(b);
           const avail = () => h - Math.max(26 * u, h * .092);
           const fit = () => { lines = linesOfWords(words, px, avail() / (journal ? 1.11 : 1.06), measure); }; // letters are cut a little differently at every size, and a word that just fits stays whole
-          // A word that does not fit makes the book taller, then its letters smaller; only then is it broken.
+          // A word that does not fit makes the book taller, then its letters smaller; only then is it ellipsized.
           let maxW = 0; for (const word of words) { const m = measure(word, px); if (m > maxW) maxW = m; }
-          const long = maxW * 1.03;
+          const long = maxW * 1.07;
           if (long > avail()) h = Math.min(top, Math.max(long + 26 * u, long / .908));
-          if (long > avail()) px = Math.max(Math.min(px, 10.5 * u), px * avail() / long);
+          if (long > avail()) px = Math.max(Math.min(px, 8.5 * u), px * avail() / long);
           fit();
           if (lines > 2) { h = top; fit(); }                    // a long title makes a tall book
           if (lines > 3 && px > 13 * u) { px = 13 * u; fit(); }
           // Room above and below a pasted label for the two bands and the binder's stamp.
-          if (journal && !b.id.startsWith('ms-') && (b.title.length + b.id.charCodeAt(b.id.length - 1)) % 4 === 0 && long < h * .38) {
-            const inField = linesOfWords(words, px, h * .40, measure);
+          if (journal && !b.id.startsWith('ms-') && (b.title.length + b.id.charCodeAt(b.id.length - 1)) % 4 === 0 && long < h * .34) {
+            const inField = linesOfWords(words, px, h * .36, measure);
             if (inField <= 3) { label = true; lines = inField; }
           }
           lines = Math.min(12, lines);

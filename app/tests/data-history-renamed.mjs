@@ -240,11 +240,12 @@ try {
   });
 
   /** The same archive on another computer; and what is only on one of them goes to the other, as a sync program brings it. */
+  let otherComputer = 0;
   const second = async (a) => {
     const b = await archive();
     await fs.cp(a.dir, b.dir, { recursive: true, filter: (p) => !p.includes('.alexandria') });
     await fs.mkdir(path.join(b.dir, '.alexandria'), { recursive: true });
-    await fs.writeFile(path.join(b.dir, '.alexandria', 'machine-id'), `other-${count}\n`, 'utf8');
+    await fs.writeFile(path.join(b.dir, '.alexandria', 'machine-id'), `peer-${String(++otherComputer).padStart(6, '0')}\n`);
     return b;
   };
   const bring = (from, to, what) => fs.cp(path.join(from.dir, 'history', what), path.join(to.dir, 'history', what), { recursive: true });

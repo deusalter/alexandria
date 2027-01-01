@@ -187,6 +187,7 @@ function highlightsLine(h) {
       : (h.waiting === 1 ? '1 highlight waits for its book.' : `${h.waiting.toLocaleString()} highlights wait for their book.`));
   }
   if (h.noted > 0) parts.push(h.noted === 1 ? '1 highlight has your note now.' : `${h.noted.toLocaleString()} highlights have your notes now.`);
+  if (parts.length && h.duplicates > 0) parts.push(h.duplicates === 1 ? '1 was here already.' : `${h.duplicates.toLocaleString()} were here already.`);
   if (!parts.length && h.named > 0) return h.named === 1 ? '1 waiting highlight has its book’s name now.' : `${h.named.toLocaleString()} waiting highlights have their book’s name now.`;
   if (!parts.length && h.names > 0) return `The ${h.names === 1 ? 'name of 1 book is' : `names of ${h.names.toLocaleString()} books are`} kept for your highlights.`;
   if (!parts.length) return h.duplicates > 0 ? 'Those highlights are already here.' : h.removed > 0 ? 'You removed those highlights.' : 'No highlights found in that file.';
