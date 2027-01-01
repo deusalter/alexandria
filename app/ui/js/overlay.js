@@ -264,6 +264,19 @@ function armSwallow() {
   addEventListener('blur', disarmSwallow);
 }
 
+/** Swallows the rest of a non-control press (mousedown, pointerup, click) after it finishes or closes something. */
+export function swallowPress(e, { stopDown = true } = {}) {
+  if (e && e.button != null && e.button !== 0) return false;
+  if (isRealControl(e?.target)) return false;
+  if (stopDown && e) {
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+  }
+  armSwallow();
+  return true;
+}
+
 if (typeof addEventListener === 'function') addEventListener('pointerdown', (e) => {
   disarmSwallow();
   prune();
@@ -279,12 +292,7 @@ if (typeof addEventListener === 'function') addEventListener('pointerdown', (e) 
   }
   if (!hit.length) return;
   const onControl = isRealControl(e.target);
-  if (!onControl && e.button === 0) {
-    e.preventDefault();
-    e.stopPropagation();
-    e.stopImmediatePropagation();
-    armSwallow();
-  }
+  if (!onControl && e.button === 0) swallowPress(e);
   const reason = onControl ? 'outside-control' : 'outside-page';
   for (const it of hit) it.close({ reason, restoreFocus: onControl ? false : undefined, event: e });
 }, true);
