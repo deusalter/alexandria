@@ -113,6 +113,178 @@ try {
     }, predicateFn.toString());
   };
 
+  const openScrolled = async ({ w, h, theme, light }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await page.goto('about:blank');
+    await page.goto(`${base}/ui/index.html?fresh&theme=${theme}&light=${light}#reader/${textId}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.book [data-block]');
+    if (await page.locator('.book.turned.spread').count()) {
+      await page.click('.read-foot button:text-is("Pages")');
+      await page.waitForSelector('.book.scrolled [data-block]');
+    }
+  };
+
+  await runner.check('0 (first): Unified readable card placement (340-420px) for Explain, Ask, Dictionary & Note leaf across 1280/1920/2560, facing & scrolled, left/right, top/mid/foot', async () => {
+    const inspectOpenLeaf = async (sel, anc, expectSide) => {
+      const info = await page.evaluate(({ s, a }) => {
+        const el = document.querySelector(s);
+        if (!el) return null;
+        const lr = el.getBoundingClientRect();
+        const col = document.querySelector('.book .column')?.getBoundingClientRect();
+        const host = document.querySelector('.reading-host.turning')?.getBoundingClientRect();
+        const foot = document.querySelector('.read-foot')?.getBoundingClientRect();
+        const mid = host ? host.left + host.width / 2 : 0;
+        const overlapsAnc = a ? (lr.left < a.right - 1 && lr.right > a.left + 1 && lr.top < a.bottom - 1 && lr.bottom > a.top + 1) : false;
+        const ancOnLeft = host && a ? (a.left + a.right) / 2 < mid : null;
+        const coversAncPage = host && a
+          ? (ancOnLeft ? lr.left < mid - 1 : lr.right > mid + 1)
+          : false;
+        const proseRects = col
+          ? [...document.querySelectorAll('.book .column [data-block], .book .column .text-head')]
+              .flatMap((b) => [...b.getClientRects()])
+              .filter((r) => r.width > 8 && r.height > 6 && r.right > col.left + 1 && r.left < col.right - 1 && r.bottom > col.top + 1 && r.top < col.bottom - 1)
+          : [];
+        const coversAnyProse = proseRects.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
+        const ways = document.getElementById('ways') || document.getElementById('rail-edge');
+        const wr = ways && !ways.hidden ? ways.getBoundingClientRect() : null;
+        const overlapsWays = wr && wr.width > 0 ? (lr.left < wr.right - 1 && lr.right > wr.left + 1 && lr.top < wr.bottom - 1 && lr.bottom > wr.top + 1) : false;
+        return {
+          side: el.dataset.side,
+          narrow: el.classList.contains('is-narrow'),
+          width: Math.round(lr.width),
+          height: Math.round(lr.height),
+          left: Math.round(lr.left),
+          top: Math.round(lr.top),
+          right: Math.round(lr.right),
+          bottom: Math.round(lr.bottom),
+          footTop: foot ? Math.round(foot.top) : innerHeight,
+          inViewport: lr.left >= 0 && lr.right <= innerWidth + 1 && lr.top >= 0 && lr.bottom <= (foot ? foot.top + 2 : innerHeight + 1),
+          overlapsAnc,
+          coversAncPage,
+          coversAnyProse,
+          overlapsWays,
+          colLeft: col ? Math.round(col.left) : 0,
+          colWidth: col ? Math.round(col.width) : 0,
+        };
+      }, { s: sel, a: anc });
+      assert.ok(info, `Expected visible leaf ${sel}`);
+      assert.ok(info.width >= 336 && info.width <= 424, `Card width must be 340-420px (${expectSide}): ${JSON.stringify(info)}`);
+      assert.equal(info.narrow, false, `Card must never be squeezed into is-narrow (${expectSide}): ${JSON.stringify(info)}`);
+      assert.equal(info.inViewport, true, `Card must stay inside viewport & above foot (${expectSide}): ${JSON.stringify(info)}`);
+      assert.equal(info.overlapsAnc, false, `Card must never cover its chosen sentence (${expectSide}): ${JSON.stringify(info)}`);
+      assert.equal(info.overlapsWays, false, `Card must stay clear of top-left controls (${expectSide}): ${JSON.stringify(info)}`);
+      return info;
+    };
+
+    // (a) 1920x1080 facing pages (Proof day, type 20 — the owner's reading setup):
+    // Left & right pages, top, middle, and foot -> 340-420px on facing page / free space, zero relayout, never squeezed to 216px!
+    await openFacing({ w: 1920, h: 1080, theme: 'proof', light: 'day' });
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(160);
+    hold = null;
+    calls = [];
+    const colBefore = await page.evaluate(() => {
+      const r = document.querySelector('.book .column').getBoundingClientRect();
+      return { left: Math.round(r.left), width: Math.round(r.width) };
+    });
+
+    const zones = [
+      ['1920 facing left top', (r, mid) => r.left < mid && r.top < 280],
+      ['1920 facing left mid', (r, mid, host) => r.left < mid && r.top >= 280 && r.top <= host.height - 280],
+      ['1920 facing left foot', (r, mid, host) => r.left < mid && r.bottom > host.height - 320],
+      ['1920 facing right top', (r, mid) => r.left >= mid && r.top < 280],
+      ['1920 facing right foot', (r, mid, host) => r.left >= mid && r.bottom > host.height - 320],
+    ];
+    for (const [label, pred] of zones) {
+      const sel = await selectBlockText(pred);
+      assert.ok(sel, `Selected words for ${label}`);
+      await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")');
+      await page.locator('.selbar:not([hidden]) button:text-is("Explain")').click();
+      await page.waitForSelector('.ex-leaf .ex-turn');
+      const info = await inspectOpenLeaf('.ex-leaf', sel, label);
+      assert.ok(['facing', 'clear'].includes(info.side), `${label} must stand on facing page or free space (not 216px margin): ${JSON.stringify(info)}`);
+      assert.equal(info.coversAncPage, false, `${label} must keep the page being read unobstructed: ${JSON.stringify(info)}`);
+      assert.equal(info.colLeft, colBefore.left, `${label} must never lay the book out again`);
+      assert.equal(info.colWidth, colBefore.width, `${label} must never narrow the book column`);
+      // Check Explain actions sit on one row (not stacked vertically).
+      const actsStacked = await page.evaluate(() => {
+        const btns = [...document.querySelectorAll('.ex-leaf .ex-acts button:not([hidden])')].filter((b) => b.getBoundingClientRect().width > 0);
+        if (btns.length < 2) return false;
+        const tops = btns.map((b) => Math.round(b.getBoundingClientRect().top));
+        return Math.max(...tops) - Math.min(...tops) > 8;
+      });
+      assert.equal(actsStacked, false, `${label}: Explain action links must not stack vertically at 380px`);
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.ex-leaf', { state: 'detached' });
+    }
+
+    // (b) 2560x1440 facing pages (outer margin >= 340px): Explain & Ask stand in outer margin at 340-420px covering zero prose on either page!
+    await openFacing({ w: 2560, h: 1440, theme: 'proof', light: 'night' });
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(160);
+    for (const [label, pred] of [
+      ['2560 facing left', (r, mid) => r.left < mid && r.top > 180],
+      ['2560 facing right', (r, mid) => r.left >= mid && r.top > 180],
+    ]) {
+      const sel = await selectBlockText(pred);
+      assert.ok(sel, `Selected words for ${label}`);
+      await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")');
+      await page.locator('.selbar:not([hidden]) button:text-is("Explain")').click();
+      await page.waitForSelector('.ex-leaf .ex-turn');
+      const info = await inspectOpenLeaf('.ex-leaf', sel, label);
+      assert.equal(info.side, 'margin', `${label} (>= 340px outer margin) must stand in outer margin: ${JSON.stringify(info)}`);
+      assert.equal(info.coversAnyProse, false, `${label} outer margin card must cover zero prose on either page: ${JSON.stringify(info)}`);
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.ex-leaf', { state: 'detached' });
+    }
+
+    // (c) 1280x800 facing pages (Mordant day): Note leaf (user note beside page) uses the SAME unified placement function!
+    await openFacing({ w: 1280, h: 800, theme: 'mordant', light: 'day' });
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(160);
+    const noteSel = await selectBlockText((r, mid) => r.left >= mid && r.top < 260);
+    assert.ok(noteSel, 'Selected words on right page at 1280 for Note leaf');
+    await page.waitForSelector('.selbar:not([hidden]) button:text-is("Note")');
+    await page.locator('.selbar:not([hidden]) button:text-is("Note")').click();
+    await page.waitForSelector('.reference-leaf .nt');
+    const noteInfo = await inspectOpenLeaf('.reference-leaf', noteSel, '1280 facing right Note leaf');
+    assert.ok(['facing', 'clear'].includes(noteInfo.side), `1280 facing Note leaf uses unified facing/clear placement: ${JSON.stringify(noteInfo)}`);
+    assert.equal(noteInfo.coversAncPage, false, `1280 facing Note leaf keeps the right page unobstructed: ${JSON.stringify(noteInfo)}`);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.reference-leaf', { state: 'detached' });
+
+    // (d) Scrolled reading at 1920x1080 (margin >= 340px -> outer margin) and 1280x800 (margin < 340px -> below at top, above at foot).
+    await openScrolled({ w: 1920, h: 1080, theme: 'proof', light: 'day' });
+    const sc1920Sel = await selectBlockText((r) => r.top > 120 && r.top < 400);
+    assert.ok(sc1920Sel, 'Selected words in 1920 scrolled');
+    await page.keyboard.press('Shift+A');
+    await page.waitForSelector('.qk-leaf .qk-line:focus');
+    const sc1920Info = await inspectOpenLeaf('.qk-leaf', sc1920Sel, '1920 scrolled Quick Ask');
+    assert.equal(sc1920Info.side, 'margin', `1920 scrolled Quick Ask stands in wide outer margin: ${JSON.stringify(sc1920Info)}`);
+    assert.equal(sc1920Info.coversAnyProse, false, `1920 scrolled Quick Ask covers zero prose: ${JSON.stringify(sc1920Info)}`);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.qk-leaf', { state: 'detached' });
+
+    await openScrolled({ w: 1280, h: 800, theme: 'mordant', light: 'day' });
+    const scTopSel = await selectBlockText((r) => r.top < 260);
+    assert.ok(scTopSel, 'Selected top words in 1280 scrolled');
+    await page.keyboard.press('Shift+A');
+    await page.waitForSelector('.qk-leaf .qk-line:focus');
+    const scTopInfo = await inspectOpenLeaf('.qk-leaf', scTopSel, '1280 scrolled top');
+    assert.equal(scTopInfo.side, 'below', `1280 scrolled top places card below words: ${JSON.stringify(scTopInfo)}`);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.qk-leaf', { state: 'detached' });
+
+    const scFootSel = await selectBlockText((r) => r.bottom > 560 && r.bottom < 740);
+    assert.ok(scFootSel, 'Selected foot words in 1280 scrolled');
+    await page.keyboard.press('Shift+A');
+    await page.waitForSelector('.qk-leaf .qk-line:focus');
+    const scFootInfo = await inspectOpenLeaf('.qk-leaf', scFootSel, '1280 scrolled foot');
+    assert.equal(scFootInfo.side, 'above', `1280 scrolled foot places card above words: ${JSON.stringify(scFootInfo)}`);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.qk-leaf', { state: 'detached' });
+  });
+
   await runner.check('1 & 7: Facing pages Esc closes without stopping; Stop says "Stopped." at once; Proof and Fairsheet drop "inferred"', async () => {
     await openFacing({ w: 1920, height: 1080, h: 1080, theme: 'proof', light: 'night' });
     hold = held();
@@ -256,7 +428,7 @@ try {
     await page.keyboard.press('Escape');
   });
 
-  await runner.check('4: Mordant 1280x800 facing pages: Explain on words near top of right page opens under its words on the right page, never over the left page', async () => {
+  await runner.check('4: Mordant 1280x800 facing pages: Explain on words near top of right page stands at readable width (340-420px) on facing page, clear of top-left arrows and right page', async () => {
     await openFacing({ w: 1280, h: 800, theme: 'mordant', light: 'day' });
     // Turn to spread 2 so both left and right pages are full of prose.
     await page.keyboard.press('ArrowRight');
@@ -274,11 +446,15 @@ try {
       const lr = leaf.getBoundingClientRect();
       const host = document.querySelector('.reading-host.turning').getBoundingClientRect();
       const mid = host.left + host.width / 2;
-      return { side: leaf.dataset.side, left: Math.round(lr.left), top: Math.round(lr.top), right: Math.round(lr.right), mid: Math.round(mid) };
+      const ways = document.getElementById('ways') || document.getElementById('rail-edge');
+      const wr = ways && !ways.hidden ? ways.getBoundingClientRect() : null;
+      const overlapsWays = wr && wr.width > 0 ? (lr.left < wr.right - 1 && lr.right > wr.left + 1 && lr.top < wr.bottom - 1 && lr.bottom > wr.top + 1) : false;
+      return { side: leaf.dataset.side, width: Math.round(lr.width), left: Math.round(lr.left), top: Math.round(lr.top), right: Math.round(lr.right), mid: Math.round(mid), overlapsWays };
     });
-    assert.ok(pos.left >= pos.mid - 4, `Explain for top-right words must stay on the right page (never over left page): ${JSON.stringify(pos)}`);
-    assert.ok(pos.top >= sel.bottom - 2, `Explain must sit under its chosen words (${sel.bottom}px): ${JSON.stringify(pos)}`);
-    assert.equal(pos.side, 'below', `Expected side='below' under top-right words: ${JSON.stringify(pos)}`);
+    assert.ok(pos.width >= 336 && pos.width <= 424, `Explain at 1280 facing must be 340-420px wide: ${JSON.stringify(pos)}`);
+    assert.ok(['facing', 'clear'].includes(pos.side), `Explain at 1280 facing stands on facing page or free space: ${JSON.stringify(pos)}`);
+    assert.ok(pos.right <= pos.mid + 2, `Explain for top-right words keeps the right page unobstructed: ${JSON.stringify(pos)}`);
+    assert.equal(pos.overlapsWays, false, `Explain on left facing page must stay clear of top-left controls: ${JSON.stringify(pos)}`);
     await page.keyboard.press('Escape');
   });
 

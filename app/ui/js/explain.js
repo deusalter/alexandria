@@ -293,7 +293,7 @@ export function openExplain(opts = {}) {
         return r.height > 0 && r.bottom > viewTop && r.top < viewBottom;
       });
   const marginCrowded = Boolean(marginEl && (marginEl.classList.contains('brim') || inViewMarginEls.length >= 3));
-  const useLeaf = !P || !flow || marginW < minMargin || marginCrowded || (flow.type.turned && !spread);
+  const useLeaf = !P || !flow || flow.type.turned || marginW < minMargin || marginCrowded;
   const isNarrowMargin = () => (session.leaf ? session.leaf.el.classList.contains('is-narrow') : marginW < Math.round(260 * scale));
   const visibleReadingRectsOf = (page) => {
     if (!page?.col) return [];
@@ -1130,8 +1130,9 @@ export function openExplain(opts = {}) {
       host,
       anchor: anchorFn,
       bounds: boundsFn,
-      preferMargin: Boolean(spread),
-      marginRects: spread ? () => visibleReadingRectsOf(P) : null,
+      preferMargin: true,
+      preferFacing: Boolean(spread),
+      marginRects: P ? () => visibleReadingRectsOf(P) : null,
       snapLines: true,
       label: 'Explanation',
       className: 'ex-leaf',

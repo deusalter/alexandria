@@ -166,20 +166,22 @@ try {
     await page.waitForSelector('.dl-leaf .dlg .dl-line:focus');
 
     // Opened from the bar / shortcut with nothing chosen in facing pages:
-    // at 1920x1080 (outer margin >= 190px), stands in the outer margin covering ZERO words on either page;
-    // at 1280x800 (outer margin < 190px), stands on the facing page away from the page being read.
+    // at 1920x1080 (outer margin < 340px), stands at 340-420px in free space or on the facing page away from the left page being read;
+    // at 2560x1440 (outer margin >= 340px), stands in the outer margin covering ZERO words on either page.
     const barAskInfo = await page.evaluate(() => {
       const el = document.querySelector('.dl-leaf');
       const lr = el.getBoundingClientRect();
       const col = document.querySelector('.book .column').getBoundingClientRect();
-      const allText = [...document.querySelectorAll('.book .column [data-block]')]
+      const mid = col.left + col.width / 2;
+      const leftText = [...document.querySelectorAll('.book .column [data-block]')]
         .flatMap((b) => [...b.getClientRects()])
-        .filter((r) => r.width > 12 && r.height > 8 && r.right > col.left + 1 && r.left < col.right - 1 && r.top >= col.top && r.bottom <= col.bottom);
-      const coversAny = allText.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
-      return { side: el.dataset.side, narrow: el.classList.contains('is-narrow'), coversAny, width: Math.round(lr.width), left: Math.round(lr.left), right: Math.round(lr.right) };
+        .filter((r) => r.width > 12 && r.height > 8 && r.right > col.left + 1 && r.left < mid - 1 && r.top >= col.top && r.bottom <= col.bottom);
+      const coversLeft = leftText.some((r) => lr.left < r.right - 1 && lr.right > r.left + 1 && lr.top < r.bottom - 1 && lr.bottom > r.top + 1);
+      return { side: el.dataset.side, narrow: el.classList.contains('is-narrow'), coversLeft, width: Math.round(lr.width), left: Math.round(lr.left), right: Math.round(lr.right) };
     });
-    assert.equal(barAskInfo.side, 'margin', '1920x1080 unchosen Ask must stand in the empty outer margin: ' + JSON.stringify(barAskInfo));
-    assert.equal(barAskInfo.coversAny, false, '1920x1080 unchosen Ask must cover zero words on either page: ' + JSON.stringify(barAskInfo));
+    assert.ok(['clear', 'facing'].includes(barAskInfo.side), '1920x1080 unchosen Ask must stand in clear space or on facing page (never squeezed < 340px): ' + JSON.stringify(barAskInfo));
+    assert.ok(barAskInfo.width >= 340 && barAskInfo.width <= 424, '1920x1080 unchosen Ask must be 340-420px wide: ' + JSON.stringify(barAskInfo));
+    assert.equal(barAskInfo.coversLeft, false, '1920x1080 unchosen Ask must never cover the left page being read: ' + JSON.stringify(barAskInfo));
 
     // Opening the model list inside the leaf renders INLINE inside the leaf (never floating over book text)
     await page.locator('.dl-leaf .dl-who [data-agent="claude"]').click();
