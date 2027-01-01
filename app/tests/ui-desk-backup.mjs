@@ -66,6 +66,10 @@ try {
 
       // 2. Choosing the folder with backups from another path shows them (with library name), writes NO new zip, and restores one cleanly.
       const beforeCount = fs.readdirSync(to).filter((n) => n.endsWith('.zip')).length;
+      let postBackupCalls = 0;
+      let zipCountAtRestore = -1;
+      await p2.route('**/api/backup', (r) => { if (r.request().method() === 'POST') postBackupCalls++; return r.continue(); });
+      await p2.route('**/api/backup/restore', (r) => { zipCountAtRestore = fs.readdirSync(to).filter((n) => n.endsWith('.zip')).length; return r.continue(); });
       await p2.click('.back .word:text-is("Change")'); await p2.fill('.back-path', to); await p2.keyboard.press('Enter');
       await p2.waitForSelector('.back-row');
       equal(fs.readdirSync(to).filter((n) => n.endsWith('.zip')).length, beforeCount, 'nothing new written before person acts');
@@ -75,7 +79,9 @@ try {
       await p2.waitForSelector('.back-open button:enabled:has-text("Restore")');
       await Promise.all([p2.waitForEvent('load'), p2.click('.back-open button:has-text("Restore")')]);
       await p2.waitForFunction(() => /^Everything is as it was/.test(document.querySelector('.back-say')?.textContent || ''));
-      equal(fs.readdirSync(to).filter((n) => n.endsWith('.zip')).length, beforeCount, 'empty library did not write a junk pre-restore backup');
+      equal(postBackupCalls, 0, 'empty library never called POST /api/backup before restoring');
+      equal(zipCountAtRestore, beforeCount, 'empty library did not write a junk pre-restore backup');
+      equal(await p2.locator('.back-say button').count(), 0, 'no Undo pre-restore backup button when restored into empty library');
       ok(fs.existsSync(path.join(emptyLib, 'memory', 'notes', 'Note.md')), 'restored files from other computer backup');
     } finally {
       await c2.close(); await s2.stop(false);
