@@ -302,6 +302,22 @@ export function createBookFlap(el, { open, aboutHref, close, access, filterColle
     }
   });
 
+  const makeStillReadingBtn = (w, title) => h('button', {
+    type: 'button',
+    class: 'word still-reading lib-flap-sec',
+    'data-book': w.id,
+    'aria-label': 'Still reading ' + title,
+    onclick: () => {
+      const hadFocus = el.contains(document.activeElement);
+      stillReading(w);
+      redraw();
+      if (hadFocus) {
+        const liveFlap = el.isConnected ? el : document.querySelector('.page.library .lib-flap:not([hidden])');
+        liveFlap?.querySelector('.lib-flap-open')?.focus({ preventScroll: true });
+      }
+    },
+  }, 'Still reading');
+
   function captureFocus() {
     const active = el.contains(document.activeElement) ? document.activeElement : null;
     if (!active) return null;
@@ -547,18 +563,7 @@ export function createBookFlap(el, { open, aboutHref, close, access, filterColle
       }
 
       if (wantUndo && !mounted.undoEl) {
-        mounted.undoEl = h('button', {
-          type: 'button',
-          class: 'word still-reading lib-flap-sec',
-          'data-book': w.id,
-          'aria-label': 'Still reading ' + title,
-          onclick: () => {
-            const hadFocus = el.contains(document.activeElement);
-            stillReading(w);
-            redraw();
-            if (hadFocus && !dead) el.querySelector('.lib-flap-open')?.focus({ preventScroll: true });
-          },
-        }, 'Still reading');
+        mounted.undoEl = makeStillReadingBtn(w, title);
         mounted.actionRow.append(mounted.undoEl);
       } else if (!wantUndo && mounted.undoEl) {
         mounted.undoEl.remove();
@@ -733,20 +738,7 @@ export function createBookFlap(el, { open, aboutHref, close, access, filterColle
         ? h('a', { class: 'word lib-about lib-flap-sec', 'aria-label': 'About ' + title, href: aboutHref(w.id) }, 'About')
         : null;
 
-    const undoEl = wantUndo
-      ? h('button', {
-          type: 'button',
-          class: 'word still-reading lib-flap-sec',
-          'data-book': w.id,
-          'aria-label': 'Still reading ' + title,
-          onclick: () => {
-            const hadFocus = el.contains(document.activeElement);
-            stillReading(w);
-            redraw();
-            if (hadFocus && !dead) el.querySelector('.lib-flap-open')?.focus({ preventScroll: true });
-          },
-        }, 'Still reading')
-      : null;
+    const undoEl = wantUndo ? makeStillReadingBtn(w, title) : null;
 
     const closeBtn = h('button', {
       type: 'button',
