@@ -125,8 +125,18 @@ const paras = x => (Array.isArray(x) ? x : String(x || '').split(/\n\n+/)).filte
 export function asSpoken(s) {
   const str = String(s || '');
   if (/^[ \t]*(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(str)) return '';
-  if (/^[ \t]*!\[[^\]]*\]\([^)]*\)[ \t]*$/.test(str)) return '';
-  return plainLine(str, { ellipsis: false });
+  return str
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => {
+      if (/^[ \t]*!\[[^\]]*\]\([^)]*\)[ \t]*$/.test(line)) return '';
+      const ord = /^[ \t]*(\d{1,2}\.[ \t]+)(?=\S)/.exec(line);
+      const body = ord ? line.slice(ord[0].length) : line;
+      const clean = plainLine(body, { ellipsis: false });
+      return clean ? (ord ? ord[1].replace(/[ \t]+$/, ' ') + clean : clean) : '';
+    })
+    .filter(Boolean)
+    .join('\n');
 }
 const msParas = x => (Array.isArray(x) ? x.join('\n\n') : String(x || ''))
   .replace(/\r\n?/g, '\n')
