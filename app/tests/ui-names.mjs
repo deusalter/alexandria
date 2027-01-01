@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { startServer } from '../server/index.mjs';
-import { authenticateContext, launchBrowser, createRunner } from './ui-harness.mjs';
+import { authenticateContext, createSampleEpub, importEpubApi, launchBrowser, createRunner } from './ui-harness.mjs';
 
 const runner = createRunner();
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-names-'));
@@ -103,7 +103,7 @@ try {
     await away();
   });
 
-  await runner.check('names: a scroll of something else leaves it; it goes when the thing moves, and comes once it lies still', async () => {
+  await runner.check('names: a scroll of something else leaves it; it goes when the thing moves or hides, and returns only after the pointer moves', async () => {
     await put(); await away();
     await page.hover('#say-two');
     await page.evaluate(() => document.getElementById('probe').dispatchEvent(new Event('scroll')));
@@ -111,17 +111,23 @@ try {
     await page.evaluate(() => document.getElementById('probe').dispatchEvent(new Event('scroll')));
     await page.waitForTimeout(150);
     assert.equal(await said(), 'A second one', 'nor put it away');
-    // It slides under the pointer, never out from under it.
-    await page.evaluate(() => new Promise((done) => {
-      const box = document.getElementById('probe'); let n = 0;
-      const step = () => { box.style.top = `${300 + (++n % 2) * 4}px`; if (n < 20) setTimeout(step, 40); else done(); };
-      step();
-      window.__moving = true;
-    }).then(() => { window.__moving = false; }));
+    // Moving the control hides the tip and keeps it quiet until the pointer really moves.
+    const beforeBox = await page.locator('#say-two').boundingBox();
+    await page.evaluate(() => { document.getElementById('probe').style.top = '304px'; });
+    await unshown();
+    await page.waitForTimeout(750);
+    assert.equal(await said(), null, 'tip must stay away after control moves while pointer stands still');
+    // Real pointer movement (> 4 px) restores normal hover tip.
+    const afterBox = await page.locator('#say-two').boundingBox();
+    await page.mouse.move(afterBox.x + afterBox.width / 2 + 8, afterBox.y + afterBox.height / 2);
     await shows('A second one');
-    await page.evaluate(() => { window.__toggles = []; document.querySelector('.name-said').addEventListener('toggle', (e) => window.__toggles.push([e.newState, Math.round(performance.now())])); window.__from = Math.round(performance.now()); document.getElementById('probe').style.top = '304px'; });
-    await unshown().catch(async (e) => { throw new Error(`${e.message} ${await page.evaluate(() => JSON.stringify([window.__from, window.__toggles]))}`); });
-    await shows('A second one');
+    // Hiding the control (opacity 0 / pointer-events none) hides the tip and keeps it quiet even if it reappears without pointer movement.
+    await page.evaluate(() => { Object.assign(document.getElementById('say-two').style, { opacity: '0', pointerEvents: 'none' }); });
+    await unshown();
+    await page.evaluate(() => { Object.assign(document.getElementById('say-two').style, { opacity: '', pointerEvents: '' }); });
+    await page.waitForTimeout(750);
+    assert.equal(await said(), null, 'tip must not return after hiding and reappearing without pointer movement');
+    assert.ok(beforeBox && afterBox);
     await away();
   });
 
@@ -274,6 +280,94 @@ try {
     await away();
     await page.mouse.move(cx, cy);
     await shows(expectedTip);
+    await away();
+    await unshown();
+  });
+
+  await runner.check('names: Forward tip clears on click and on route change, never lingering over the new page', async () => {
+    await page.evaluate(() => { document.getElementById('probe')?.remove(); window.AX.go('#library'); });
+    await page.waitForSelector('.page.library');
+    await page.evaluate(() => window.AX.go('#settings/agents'));
+    await page.waitForFunction(() => location.hash === '#settings/agents');
+    await page.waitForSelector('.page h1, .page h2');
+    await page.locator('#back').click();
+    await page.waitForSelector('.page.library');
+    await page.waitForFunction(() => document.getElementById('forward')?.disabled === false);
+    await away();
+
+    const fwdTip = await page.locator('#forward').getAttribute('title');
+    assert.ok(fwdTip && /Forward/.test(fwdTip), `expected Forward title, got ${fwdTip}`);
+    const box = await page.locator('#forward').boundingBox();
+    assert.ok(box, '#forward button must be visible');
+    const cx = Math.round(box.x + box.width / 2), cy = Math.round(box.y + box.height / 2);
+
+    // Hover Forward until its tip shows, then click it (with 2 px hand jitter) to go to Agents.
+    await page.mouse.move(cx, cy);
+    await shows(fwdTip);
+    await page.mouse.down();
+    await page.mouse.move(cx + 2, cy + 1);
+    await page.mouse.up();
+    await page.waitForFunction(() => location.hash === '#settings/agents' && document.getElementById('forward')?.disabled === true);
+    await unshown();
+    await page.waitForTimeout(950);
+    assert.equal(await said(), null, 'Forward tip must not stay behind over Agents after clicking Forward');
+
+    // Pure route change (without clicking Forward) also hides an open Forward tip and keeps it quiet until the pointer moves.
+    await page.locator('#back').click();
+    await page.waitForSelector('.page.library');
+    await page.waitForFunction(() => document.getElementById('forward')?.disabled === false);
+    await away();
+    await page.mouse.move(cx, cy);
+    await shows(fwdTip);
+    await page.evaluate(() => { location.hash = '#settings/agents'; });
+    await page.waitForFunction(() => location.hash === '#settings/agents');
+    await unshown();
+    await page.waitForTimeout(950);
+    assert.equal(await said(), null, 'Forward tip must not stay behind after route change under a stationary pointer');
+    await away();
+  });
+
+  await runner.check('names: Reader foot Contents tip clears on press and stays away until the pointer really moves', async () => {
+    const imported = await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Northern Soundings', author: 'Clara Fenwick' }), 'soundings.epub', srv.token);
+    const workId = imported.work?.id || imported.workId || imported.id;
+    assert.ok(workId, `expected workId from import, got ${JSON.stringify(imported)}`);
+
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#reader/${workId}`);
+    await page.waitForSelector('.read-foot');
+    // Fold left bar so the Reader foot Contents button is shown.
+    const folded = await page.evaluate(() => document.documentElement.dataset.railFolded === 'true');
+    if (!folded) await page.keyboard.press('Control+\\');
+    const contentsBtn = page.locator('.read-foot button[title^="Contents"]');
+    await contentsBtn.waitFor({ state: 'visible', timeout: 8000 });
+    await away();
+
+    const contentsTip = await contentsBtn.getAttribute('title');
+    assert.ok(contentsTip && /^Contents\b/.test(contentsTip), `expected Contents title, got ${contentsTip}`);
+    const box = await contentsBtn.boundingBox();
+    assert.ok(box, 'Contents button must be visible');
+    const cx = Math.round(box.x + box.width / 2), cy = Math.round(box.y + box.height / 2);
+
+    // Hover until "Contents (C)" shows, then press it (with 2 px hand jitter).
+    await page.mouse.move(cx, cy);
+    await shows(contentsTip);
+    await page.mouse.down();
+    await page.mouse.move(cx + 2, cy + 1);
+    await page.mouse.up();
+    await page.waitForSelector('.page-panel:not([hidden])');
+    await unshown();
+    await page.waitForTimeout(950);
+    assert.equal(await said(), null, 'Contents tip must not linger after pressing Contents');
+
+    // Closing Contents with Escape while pointer stays still also keeps the tip away.
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.querySelector('.page-panel')?.hidden === true);
+    await page.waitForTimeout(950);
+    assert.equal(await said(), null, 'Contents tip must not reappear over the Reader foot until pointer moves');
+
+    // Moving away and back restores normal tip behavior.
+    await away();
+    await page.mouse.move(cx, cy);
+    await shows(contentsTip);
     await away();
     await unshown();
   });
