@@ -575,6 +575,33 @@ function normalizeTextRecord(workMeta, dirName, fileName, seq, ch) {
     if (ch[key] !== undefined) extraText[key] = ch[key];
   }
   {
+    // Match reader/set.js cutVerse() so long wrapped verse lines (e.g. Leaves of Grass) are joined before counting.
+    const CV_FULL = 60, CV_SMALL = /^\s*[^\p{L}]?\p{Ll}/u;
+    const cvText = (l) => (typeof l === 'string' ? l : (l?.text || ''));
+    const cvIn = (l) => (typeof l === 'object' && l?.indent) || 0;
+    const cvOver = (ls) => {
+      const out = [];
+      for (let i = 1; i < ls.length; i++) {
+        const is = cvIn(ls[i]), was = cvIn(ls[i - 1]);
+        if (is > was || (is && is === was && out.includes(i - 1))) {
+          const nextW = /^\S*/.exec(cvText(ls[i]).trim())[0].length;
+          if (cvText(ls[i - 1]).length + 1 + nextW > CV_FULL) out.push(i);
+        }
+      }
+      return out;
+    };
+    let cvSet = 0, cvOverN = 0, cvLow = 0;
+    for (const b of blocks) {
+      if (Array.isArray(b?.lines)) {
+        const cut = cvOver(b.lines);
+        cvOverN += cut.length;
+        cvLow += cut.filter((idx) => CV_SMALL.test(cvText(b.lines[idx]))).length;
+        cvSet += b.lines.filter((l, idx) => idx && cvIn(l) > cvIn(b.lines[idx - 1])).length;
+      }
+    }
+    const isCutVerse = cvLow > 0 && cvOverN >= cvSet * 0.8;
+    const cvGoesOver = (ls) => new Set(cvOver(ls).filter((idx) => CV_SMALL.test(cvText(ls[idx])) || !/[.,;:!?—–][”’"')\]]*\s*$/u.test(cvText(ls[idx - 1]))));
+
     let bodyChars = 0, bodyParas = 0, bodyStanzas = 0, bodyVerseLines = 0, vWrap50 = 0, vWrap64 = 0;
     let bodyHeadings = 0, bodyPictures = 0, bodyBreaks = 0, bodyTableRows = 0, bodyPicPct = 0, extraFixedLines = 0;
     for (let i = 0; i < blocks.length; i++) {
@@ -613,8 +640,18 @@ function normalizeTextRecord(workMeta, dirName, fileName, seq, ch) {
       } else if (b.kind === 'verse' || b.type === 'stanza' || Array.isArray(b.lines)) {
         bodyStanzas++;
         const ls = Array.isArray(b.lines) ? b.lines : [{ text: b.text || '' }];
+        const joined = [];
+        const over = isCutVerse && Array.isArray(b.lines) ? cvGoesOver(b.lines) : null;
         for (let k = 0; k < ls.length; k++) {
-          const s = typeof ls[k] === 'string' ? ls[k] : (ls[k]?.text || '');
+          const s = cvText(ls[k]);
+          if (over?.has(k) && joined.length) {
+            joined[joined.length - 1] += ' ' + s.trim();
+          } else {
+            joined.push(s);
+          }
+        }
+        for (let k = 0; k < joined.length; k++) {
+          const s = joined[k];
           if (!s.trim()) continue;
           bodyVerseLines++;
           if (s.length > 50) vWrap50 += Math.ceil((s.length - 50) / 45);
@@ -1948,15 +1985,33 @@ export class ArchiveIndex extends EventEmitter {
 
   // notes.db holds the folder view and backlinks. It may finish after the
   // archive worker, even when that worker has no more rows to read.
-  startFolderList(sync) {
-    if (!this._largeFolder || this.folderList) return;
+  startFolderList(sync, { signal } = {}) {
+    if (!this._largeFolder || this.folderList || signal?.aborted) return;
     this.setMeta('notes_list_pending', 'folder');
     // Two parsers competing with the first page and the graph cost more than the work
     // they save. Let the cold archive worker finish, and the page settle, before scanning
-    // all notes a second time. Opening Notes or saving still runs at once.
-    const headStart = this.waitForColdIndex().then(() => new Promise(done => { setTimeout(done, 400).unref?.(); }));
-    this.folderList = headStart.then(sync).then(() => {
-      if (!this.closed) this.setMeta('notes_list_pending', '');
+    // all notes a second time. Opening Notes or saving still runs at once, and closing ends the wait.
+    const headStart = new Promise(resolve => {
+      let timer = null;
+      const done = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', done);
+        if (this._cancelFolderList === done) this._cancelFolderList = null;
+        resolve();
+      };
+      this._cancelFolderList = done;
+      signal?.addEventListener('abort', done, { once: true });
+      this.waitForColdIndex().then(() => {
+        if (this.closed || signal?.aborted) return done();
+        timer = setTimeout(done, 400);
+        timer.unref?.();
+      });
+    });
+    this.folderList = headStart.then(() => {
+      if (this.closed || signal?.aborted) return;
+      return sync();
+    }).then(() => {
+      if (!this.closed && !signal?.aborted) this.setMeta('notes_list_pending', '');
     }).catch(err => {
       if (!this.closed && err.name !== 'AbortError' && this.listenerCount('error')) this.emit('error', err);
     }).finally(() => {
@@ -6764,6 +6819,7 @@ export class ArchiveIndex extends EventEmitter {
   close({ skipCheckpoint = false } = {}) {
     if (this.closed) return;
     this.closed = true;
+    this._cancelFolderList?.();
     this._noteLinkCache = null;
     this._coldIndexing.active = false;
     if (this._warmBgTimer) {

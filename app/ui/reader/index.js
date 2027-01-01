@@ -290,7 +290,7 @@ export function mount(host, route, ctx) {
   document.addEventListener('selectionchange', noteActivity, { passive: true });
   bookPages = makeBookPages({
     book, flow, faceId,
-    isBusy: () => flow.leafBusy || ctx.voice?.now?.on || (performance.now() - lastActiveAt < 400) || notes.showing || Boolean(root.contains(document.activeElement) && document.activeElement.matches(EDITING)),
+    isBusy: (fast = false) => flow.leafBusy || ctx.voice?.now?.on || (performance.now() - lastActiveAt < (fast ? 400 : 1800)) || notes.showing || Boolean(root.contains(document.activeElement) && document.activeElement.matches(EDITING)),
     onUpdate: () => { if (!dead && !suspended) { tellPlace(null, { counted: true }); if (at && bookPages.certain) keep(); flow.syncFolios(); if (panel.open) panel.draw(); emit('reader:place', { workId: book.work.id, textId: at?.textId || null, block: at?.block || null, counted: true }); } },
   });
   syncPrintPages();
@@ -679,6 +679,7 @@ export function mount(host, route, ctx) {
           countTotalNode = total ? document.createTextNode(total) : null;
           count.replaceChildren(countPageNode, ...(total ? [h('span', { class: 'read-of' }, ' of ', ...(approx ? [h('span', { class: 'read-approx', 'aria-hidden': 'true' })] : []), countTotalNode)] : []));
         }
+        if (!counted) emit('reader:place', { workId: book.work.id, textId: at.textId, block: at.block || null, counted: true });
       }
       if (leftEl.textContent !== leftText) leftEl.textContent = leftText;
       leftEl._pages = leftText ? Number(sec ? sec.leftInChapter : pos.leftInChapter) || 0 : 0;

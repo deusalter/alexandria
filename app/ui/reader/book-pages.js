@@ -7,7 +7,7 @@ import { fitOf } from '../js/script.js';
 
 import { cachedCount, calibratedCpp as computeCalibratedCpp, charsPerPage, countKey, estimatePages, estimateWorkChapters, keepCount, lastCount } from '../js/places/book-pages-count.js';
 
-const IDLE_DELAY = 1200;
+const IDLE_DELAY = 1800;
 const RESIZE_IDLE_DELAY = 250;
 const SLICE_BUDGET_MS = 16;
 const MAX_DOM_BLOCKS = 420;
@@ -174,12 +174,8 @@ export function createPageModel(chapters, { geoCpp = 1800, work = null } = {}) {
         if (shown[i] !== eff) { shown[i] = eff; rebuildPrefix(); return true; }
         return false;
       }
-      // Chapters after currentIdx: update shown[i] (does not move current page; refines total).
-      if (shown[i] !== n) {
-        shown[i] = n;
-        rebuildPrefix();
-        return true;
-      }
+      // Chapters after currentIdx: record exact without mutating shown mid-sweep;
+      // commitAfter() applies them once when counting finishes so totals never jitter while counting.
       return false;
     }
 
@@ -492,7 +488,6 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   let displayCeil = Infinity;
   let lastShown = null;
   let pendingLayoutReconcile = false;
-  let measuredFontGen = null;
 
   function scrollerReady() {
     const sc = flow.scroller;
@@ -1026,14 +1021,16 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
       idleTimer = setTimeout(() => {
         idleTimer = 0;
         if (dead || refining || model.complete || !hasIdleWork()) return;
-        if (isBusy?.()) { wait(200); return; }
+        const fastNow = Boolean(fast || pendingLayoutReconcile);
+        if (isBusy?.(fastNow)) { wait(fastNow ? 200 : 400); return; }
         if (typeof window.requestIdleCallback === 'function') {
           idleUsingRic = true;
           idleHandle = window.requestIdleCallback(() => {
             idleHandle = 0;
-            if (!dead && !refining && !model.complete && hasIdleWork() && !isBusy?.()) startIdleRefine();
-            else if (!dead && !refining && !model.complete && hasIdleWork()) wait(200);
-          }, { timeout: fast || pendingLayoutReconcile ? 120 : 250 });
+            const fastRun = Boolean(fast || pendingLayoutReconcile);
+            if (!dead && !refining && !model.complete && hasIdleWork() && !isBusy?.(fastRun)) startIdleRefine();
+            else if (!dead && !refining && !model.complete && hasIdleWork()) wait(fastRun ? 200 : 400);
+          }, { timeout: fastNow ? 120 : 250 });
         } else {
           startIdleRefine();
         }
@@ -1080,7 +1077,6 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
       const kind = hold ? 'idle-hold' : 'idle';
       if (res.exact) {
         model.record(idx, res.count, kind);
-        measuredFontGen = flow.fontGen ?? 0;
         measuredSinceSave++;
       } else {
         estimatedInIdle.add(idx);
@@ -1091,7 +1087,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const runSlice = (deadline) => {
       idleHandle = 0;
       if (dead || runKey !== currentKey || runKey !== layoutKey() || !scrollerReady()) { refining = false; removeMeasureBox(); return; }
-      if (isBusy?.()) {
+      if (isBusy?.(pendingLayoutReconcile)) {
         // Never measure while a leaf is turning or user is interacting.
         refining = false;
         removeMeasureBox();
@@ -1184,13 +1180,10 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
 
   function ensureLayout() {
     const sig = layoutKey();
-    const curFontGen = flow.fontGen ?? 0;
-    const fontBumped = Boolean(currentKey && sig === currentKey && measuredFontGen !== null && curFontGen !== measuredFontGen);
-    if (!sig || (sig === currentKey && !fontBumped)) return false;
+    if (!sig || sig === currentKey) return false;
     const hadKey = Boolean(currentKey);
     cancelIdle();
     currentKey = sig;
-    measuredFontGen = null;
     pendingLayoutReconcile = hadKey;
     estimatedInIdle = new Set();
     displayFloor = 0;
@@ -1199,7 +1192,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const activeId = flow.active?.id || null;
     const activeIdx = activeId ? model.indexOf(activeId) : -1;
     contextKey = countKey(book.work);
-    const row = fontBumped ? null : cachedCount(book.work, chapters.length, sig);
+    const row = cachedCount(book.work, chapters.length, sig);
     // On a cold open at an uncounted viewport, keep the last-seen count Library showed so frame 0 matches Library.
     // On a live layout change (type size, theme, reading face, window resize while reading), start from the new layout's estimate.
     const fallback = (row || hadKey) ? null : lastCount(book.work, chapters.length);
@@ -1248,7 +1241,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const turned = Boolean(flow.type.turned);
     const modeChanged = lastTurned !== null && lastTurned !== turned;
     lastTurned = turned;
-    const releaseMode = (modeChanged && (model.heldIdx >= 0 || model.heldDirty)) || (turned && model.heldIdx >= 0);
+    const releaseMode = (modeChanged && (model.heldIdx >= 0 || model.heldDirty || model.dirtyBefore)) || (turned && model.heldIdx >= 0);
     const measured = exactPagesOf(P);
     let kind = 'active';
     if (reason === 'goto' && !layoutChanged) {
@@ -1294,7 +1287,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const chunksJustCompleted = P._chunked && nowChunkComplete && !prevChunkComplete;
     if (P.chapter?.marks?.length) capture(P);
     if (model.exactCount !== prevCached || reconciled || layoutChanged || kind !== 'active') writeCache(currentKey);
-    if (chunksJustCompleted || ((reconciled || releaseMode || kind !== 'active') && (model.total !== prevTotal || model.certain !== prevCertain))) onUpdate?.();
+    if (reconciled || layoutChanged || chunksJustCompleted || ((releaseMode || kind !== 'active') && (model.total !== prevTotal || model.certain !== prevCertain))) onUpdate?.();
     if (!model.complete) scheduleIdle(layoutChanged && pendingLayoutReconcile);
   }
 

@@ -133,7 +133,7 @@ async function writeSyntheticBook(id, title, author, chapters, assets = {}) {
 
 try {
   // 5 diverse seeded classics
-  const CLASSIC_NAMES = ['moby-dick', 'walden', 'divine-comedy', 'leaves-of-grass', 'pride-and-prejudice'];
+  const CLASSIC_NAMES = ['moby-dick', 'walden', 'divine-comedy', 'leaves-of-grass', 'frankenstein'];
   for (const name of CLASSIC_NAMES) await addStarter(tmpDir, name);
 
   // Book 6: Made-up Verse (10 cantos with short 4-line, 6-line, and 12-line stanzas + indented lines + quotes)
@@ -333,7 +333,7 @@ try {
   browser = await launchBrowser();
 
   const TEN_IDS = [
-    'w-moby-dick', 'w-walden', 'w-divine-comedy', 'w-leaves-of-grass', 'w-pride-and-prejudice',
+    'w-moby-dick', 'w-walden', 'w-divine-comedy', 'w-leaves-of-grass', 'w-frankenstein',
     'w-syn-verse', 'w-syn-play', 'w-syn-mixed', 'w-syn-pics', 'w-syn-huge',
   ];
   const SYNTHETIC_IDS = ['w-syn-verse', 'w-syn-play', 'w-syn-mixed', 'w-syn-pics', 'w-syn-huge'];
