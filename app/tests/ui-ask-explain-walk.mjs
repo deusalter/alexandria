@@ -87,6 +87,7 @@ try {
     if (!(await page.locator('.book.turned.spread').count())) {
       await page.click('.read-foot button:text-is("Pages")');
       await page.waitForSelector('.book.turned.spread');
+      await page.waitForTimeout(150);
     }
   };
 
@@ -298,7 +299,7 @@ try {
     await page.keyboard.press('Escape');
     await page.waitForSelector('.qk-leaf', { state: 'detached' });
 
-    const scFootSel = await selectBlockText((r) => r.bottom > 560 && r.bottom < 740);
+    const scFootSel = await selectBlockText((r) => r.bottom > 680 && r.bottom < 748);
     assert.ok(scFootSel, 'Selected foot words in 1280 scrolled');
     await page.keyboard.press('Shift+A');
     await page.waitForSelector('.qk-leaf .qk-line:focus');
@@ -478,9 +479,14 @@ try {
 
   await runner.check('3 & 8: Facing pages 1920x1080: margin .ex-sign is readable (>= 165px, clear of turner & prose); double-clicking Explain asks once and stays open', async () => {
     await openFacing({ w: 1920, h: 1080, theme: 'proof', light: 'night' });
+    // Turn to spread 3 so no earlier check has saved an Explain on these passages.
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(160);
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(160);
     hold = null;
     calls = [];
-    const sel = await selectBlockText((r, mid) => r.left < mid && r.top > 520);
+    const sel = await selectBlockText((r, mid) => r.left < mid && r.top > 180);
     assert.ok(sel, 'Selected left-page passage');
     await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")');
     // Double-click Explain button directly!
