@@ -34,7 +34,7 @@ import { wordsOn } from '../ui/js/mind/words-on.js';
 import { madeOf } from './sync/made.mjs';
 import { watchFolder, watchTree } from './watch-tree.mjs';
 
-export const SCHEMA_VERSION = 15; // discovered chapter headings cache (small-prefix caps + page-top known headings)
+export const SCHEMA_VERSION = 16; // per-chapter body page-shape stats (prose/verse/headings/pictures without footnotes)
 
 /** Exact ISO timestamp of the last completed agent answer in a conversation, for ordering across replies and computers. */
 function answeredAtOf(s) {
@@ -571,6 +571,48 @@ function normalizeTextRecord(workMeta, dirName, fileName, seq, ch) {
     'partHeading',
   ]) {
     if (ch[key] !== undefined) extraText[key] = ch[key];
+  }
+  {
+    let bodyChars = 0, bodyParas = 0, bodyStanzas = 0, bodyVerseLines = 0, vWrap50 = 0, vWrap64 = 0;
+    let bodyHeadings = 0, bodyPictures = 0, bodyBreaks = 0, bodyTableRows = 0, bodyPicPct = 0;
+    for (let i = 0; i < blocks.length; i++) {
+      const b = blocks[i];
+      if (!b || b.duplicateTitle) continue;
+      if (b.kind === 'h') {
+        bodyHeadings++;
+      } else if (b.kind === 'break') {
+        bodyBreaks++;
+      } else if (b.picture || b.kind === 'image' || b.kind === 'fig' || b.kind === 'pdf-page') {
+        bodyPictures++;
+        if (b.width > 0 && b.height > 0) {
+          const picW = b.kind === 'pdf-page' && b.picture ? b.width * 1.4 : b.width;
+          const form = b.width / b.height;
+          const estW = Math.min(600, picW, 740 * form);
+          const estH = estW / form + (b.caption ? 36 : 0);
+          bodyPicPct += estH >= 520 ? 100 : Math.max(20, Math.round((estH / 740) * 100));
+        } else {
+          bodyPicPct += 72;
+        }
+      } else if (b.kind === 'table' || Array.isArray(b.rows)) {
+        bodyTableRows += (Array.isArray(b.rows) ? b.rows.length : 2) + (b.headers ? 1 : 0);
+      } else if (b.kind === 'verse' || b.type === 'stanza' || Array.isArray(b.lines)) {
+        bodyStanzas++;
+        const ls = Array.isArray(b.lines) ? b.lines : [{ text: b.text || '' }];
+        for (let k = 0; k < ls.length; k++) {
+          const s = typeof ls[k] === 'string' ? ls[k] : (ls[k]?.text || '');
+          if (!s.trim()) continue;
+          bodyVerseLines++;
+          if (s.length > 50) vWrap50 += Math.ceil((s.length - 50) / 45);
+          if (s.length > 64) vWrap64 += Math.ceil((s.length - 64) / 59);
+        }
+      } else {
+        bodyParas++;
+        bodyChars += String(b.text || '').length;
+      }
+    }
+    const ps = [bodyChars, bodyParas, bodyStanzas, bodyVerseLines, vWrap50, vWrap64, bodyHeadings, bodyPictures, bodyBreaks, bodyTableRows, bodyPicPct];
+    while (ps.length > 2 && ps[ps.length - 1] === 0) ps.pop();
+    extraText.ps = ps;
   }
 
   // Collect only non-standard block/footnote IDs (standard `${textId}:${n}` and `${textId}:fn${k}` resolve via `texts` PK)
@@ -1300,7 +1342,7 @@ function refreshBookLabels(db) {
         const credit = /[\s_][-–—][\s_]|\(/u;
         if (credit.test(meta.title) || credit.test(meta.sourceFilename)) refresh.run(id);
       }
-      db.exec("DELETE FROM graph_cache; UPDATE meta SET value = value + 1 WHERE key = 'revision'; UPDATE meta SET value = '15' WHERE key = 'schema_version'");
+      db.exec("DELETE FROM graph_cache; UPDATE meta SET value = value + 1 WHERE key = 'revision'; UPDATE meta SET value = '16' WHERE key = 'schema_version'");
     }
     db.exec('COMMIT');
   } catch (err) {
@@ -1308,7 +1350,7 @@ function refreshBookLabels(db) {
     if (isLockedOrBusyError(err) || isReadOnlyFsError(err)) throw err;
     return false; // incomplete cache, use the usual rebuild
   }
-  return db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value === '15';
+  return db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value === '16';
 }
 
 export class ArchiveIndex extends EventEmitter {
@@ -1421,7 +1463,7 @@ export class ArchiveIndex extends EventEmitter {
         if (hasMeta) {
           const row = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get();
           const currentVer = row ? Number(row.value) : 0;
-          if (currentVer !== SCHEMA_VERSION && !(currentVer === 10 && SCHEMA_VERSION === 15 && refreshBookLabels(db))) {
+          if (currentVer !== SCHEMA_VERSION && !(currentVer === 10 && SCHEMA_VERSION === 16 && refreshBookLabels(db))) {
             db.close();
             return { rebuild: true };
           }
@@ -6048,7 +6090,7 @@ export class ArchiveIndex extends EventEmitter {
     const chaptersByDir = new Map();
     if (totalTextCount > 0) {
       const allChapterRows = db
-        .prepare('SELECT dir_name, id, chars FROM texts ORDER BY dir_name ASC, seq ASC, file_name ASC')
+        .prepare('SELECT dir_name, id, chars, paragraphs, speeches, stanzas, lines, extra_json FROM texts ORDER BY dir_name ASC, seq ASC, file_name ASC')
         .all();
       for (const r of allChapterRows) {
         let arr = chaptersByDir.get(r.dir_name);
@@ -6081,6 +6123,13 @@ export class ArchiveIndex extends EventEmitter {
           return [t.id, t.chars];
         });
       }
+      w.pageShape = rows.map(t => {
+        const ex = t.extra_json && t.extra_json !== '{}' ? parseCachedJson(t.extra_json) : null;
+        if (Array.isArray(ex?.ps)) return ex.ps;
+        const fb = [Number(t.chars) || 0, (Number(t.paragraphs) || 0) + (Number(t.speeches) || 0), Number(t.stanzas) || 0, Number(t.lines) || 0];
+        while (fb.length > 2 && fb[fb.length - 1] === 0) fb.pop();
+        return fb;
+      });
     }
 
     // 3. Annotations (assign fallback a-001.. ids in file naturalSort + row seq order, then sort by date/id)
