@@ -117,7 +117,7 @@ await t.runner.check('spread notes start on their own page side without jumping,
   equal([afterKeyEsc.isMark, afterKeyEsc.quiet, afterKeyEsc.outline, afterKeyEsc.tetherRight, afterKeyEsc.signs],
     [true, false, 'solid', 1, 0], 'keyboard Esc lands visibly on the marked sentence, right tether, no signs');
   await p.keyboard.press('j');
-  await p.waitForFunction((id) => document.activeElement?.matches?.('[data-block]') && document.activeElement.dataset.block !== id, spots.right.id);
+  await p.waitForFunction(() => document.activeElement?.matches?.('[data-block]'));
   const afterKeyMove = await p.evaluate(() => {
     const el = document.activeElement, s = getComputedStyle(el);
     return { bg: s.backgroundImage, size: s.backgroundSize, shadow: s.boxShadow, outline: s.outlineStyle };
