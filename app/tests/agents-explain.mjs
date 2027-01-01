@@ -627,7 +627,9 @@ try {
     assert.equal(resQuick.status, 200);
     assert.ok(!seenCalls[beforeQuick].prompt.includes('ASK_HORIZON_FACT_ZX77'), 'wider-horizon Ask stays out of Quick prompt');
 
-    // Same-thread replies (ordinary AND quick: true) on the wideRes thread at narrower horizon ch2:3 MUST also exclude ASK_HORIZON_FACT_ZX77!
+    // Same-thread replies (ordinary AND quick: true) on the wideRes thread at narrower horizon ch2:3
+    // KEEP the turns of the conversation being continued (the reader already read them on screen),
+    // while other conversations and the book's text remain bounded at the narrower horizon ch2:3.
     const wideThreadId = parseSse(wideRes.text).find((e) => e.event === 'done')?.data?.thread?.id;
     assert.ok(wideThreadId, 'captured wide-horizon threadId');
 
@@ -640,7 +642,8 @@ try {
       horizonHint: { pageEnd: { textId: 't-harbour-2', block: 't-harbour-2:3' } },
     });
     assert.equal(resReply.status, 200);
-    assert.ok(!seenCalls[beforeReply].prompt.includes('ASK_HORIZON_FACT_ZX77'), 'wider-horizon answer stays out of same-thread ordinary reply');
+    assert.ok(seenCalls[beforeReply].prompt.includes('ASK_HORIZON_FACT_ZX77'), 'continued conversation keeps its own prior answer at narrower horizon');
+    assert.ok(!seenCalls[beforeReply].prompt.includes('SECRET_SPOILER_BEACON_999'), 'book text still respects narrower horizon on same-thread reply');
 
     const beforeQuickReply = seenCalls.length;
     const resQuickReply = await apiCall('POST', `/api/conversations/${wideThreadId}/turns`, {
@@ -652,7 +655,8 @@ try {
       horizonHint: { pageEnd: { textId: 't-harbour-2', block: 't-harbour-2:3' } },
     });
     assert.equal(resQuickReply.status, 200);
-    assert.ok(!seenCalls[beforeQuickReply].prompt.includes('ASK_HORIZON_FACT_ZX77'), 'wider-horizon answer stays out of same-thread quick reply');
+    assert.ok(seenCalls[beforeQuickReply].prompt.includes('ASK_HORIZON_FACT_ZX77'), 'continued conversation keeps its own prior answer in quick follow-up');
+    assert.ok(!seenCalls[beforeQuickReply].prompt.includes('SECRET_SPOILER_BEACON_999'), 'book text still respects narrower horizon on same-thread quick reply');
 
     // Also verify `mode: 'quick'` spelling (without `quick: true`) omits memory, notes, and sets useMcp=false!
     const modeQuickBody = {

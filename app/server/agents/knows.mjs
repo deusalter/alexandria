@@ -30,6 +30,7 @@ import {
   resolveAnchorRef,
 } from '../memory/index.mjs';
 import { parseLinkedNoteRef, readAllowedLinkedNote } from '../memory/linked-notes.mjs';
+import { listDailyNotes } from '../notes/daily.mjs';
 import { studioNotes } from '../notes/store.mjs';
 import { askedFor, findPassages } from '../search.mjs';
 import { anchorPlaces, bookWords, notePlace } from '../passage-blocks.mjs';
@@ -1724,6 +1725,439 @@ async function loadStudioRejectedChanges(archiveDir, { msId, chapNum, chapterId,
   return { items, chars };
 }
 
+// ---------- Daybook / Day context gatherer (one day or two chosen days) ----------
+
+const DAY_REF_RE = /^h-(?:(\d{4}-\d{2}-\d{2})(?:-[a-z0-9._-]+)?|[a-z0-9._-]+)$/i;
+const DAY_DATE_FROM_REF_RE = /^h-(\d{4}-\d{2}-\d{2})(?:$|-)/i;
+
+function clipAtParagraph(text, maxChars) {
+  const s = String(text || '').trim();
+  if (!s || s.length <= maxChars) return s;
+  const slice = s.slice(0, maxChars);
+  const paraBreak = slice.lastIndexOf('\n\n');
+  if (paraBreak > Math.floor(maxChars * 0.5)) return `${slice.slice(0, paraBreak).trimEnd()}\n…`;
+  const lineBreak = slice.lastIndexOf('\n');
+  if (lineBreak > Math.floor(maxChars * 0.6)) return `${slice.slice(0, lineBreak).trimEnd()}…`;
+  return clipText(s, maxChars);
+}
+
+async function gatherDayContext(
+  resolvedArchiveDir,
+  { anchor, dayAnchorRefs, cleanMode, isQuick, thread, maxTotalChars, filterPriorTurns, t0 }
+) {
+  const exclusions = await exclusionsForAgents(resolvedArchiveDir);
+  const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(resolvedArchiveDir) : null;
+  const names = exclusions.items.length > 0
+    ? await closedNames(resolvedArchiveDir, exclusions, archiveMap).catch(() => null)
+    : null;
+  const scrub = (s) => {
+    const clean = given(String(s || '')).trim();
+    return names ? withoutNames(names, clean) : clean;
+  };
+  const allowCache = new Map();
+  const allowFor = async (workId) => {
+    const wid = typeof workId === 'string' ? workId.trim() : '';
+    if (!wid) return null;
+    if (!allowCache.has(wid)) allowCache.set(wid, await bookAllowance(resolvedArchiveDir, wid).catch(() => null));
+    return allowCache.get(wid);
+  };
+  const excludeThreadLower = thread?.id ? String(thread.id).toLowerCase() : null;
+
+  const anchorHits = [];
+  let broadExcluded = false;
+  const excludedAnchorRefs = [];
+  const excludedItems = [];
+  const excludedRefSet = new Set();
+  const noteExcluded = (ref, hit, title = '') => {
+    if (!ref || excludedRefSet.has(ref)) return;
+    excludedRefSet.add(ref);
+    excludedItems.push({
+      ref,
+      matchedExclusion: hit?.ref || ref,
+      title: title || hit?.label || ref,
+      reason: hit?.reason || `Marked never to be sent (${hit?.label || hit?.ref || ref}).`,
+    });
+  };
+
+  for (const ref of dayAnchorRefs) {
+    const hit = exclusions.items.length > 0
+      ? matchExclusion(exclusions, ref, { kind: 'memory' }, archiveMap)
+      : null;
+    anchorHits.push({ ref, hit });
+    if (hit) {
+      if (hit.ref === 'all:memory' || hit.ref === 'all:archive') broadExcluded = true;
+      else excludedAnchorRefs.push(ref);
+      noteExcluded(ref, hit);
+    }
+  }
+
+  const rawByDay = await withArchiveIndex(resolvedArchiveDir, async (idx) => {
+    await idx.sync();
+    if (!idx.db) return [];
+
+    const daySpecs = [];
+    const seenKeys = new Set();
+    for (const ref of dayAnchorRefs) {
+      const row = idx.db.prepare('SELECT id, date FROM memories WHERE id = ?').get(ref);
+      const date = (row?.date && /^\d{4}-\d{2}-\d{2}$/.test(row.date))
+        ? row.date
+        : (DAY_DATE_FROM_REF_RE.exec(ref)?.[1] || null);
+      const key = date ? `date:${date}` : `id:${ref}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      daySpecs.push({ date, legacyId: date ? null : ref });
+    }
+
+    const workTitles = new Map();
+    const workTitleOf = (wid) => {
+      if (!wid) return '';
+      if (!workTitles.has(wid)) {
+        const w = idx.getWorkById(wid);
+        workTitles.set(wid, w ? displayBook(w) : '');
+      }
+      return workTitles.get(wid);
+    };
+
+    const out = [];
+    for (const spec of daySpecs) {
+      const memRows = spec.date
+        ? idx.db.prepare('SELECT id, date, title, kind, voice, data_json FROM memories WHERE date = ? ORDER BY id ASC').all(spec.date)
+        : idx.db.prepare('SELECT id, date, title, kind, voice, data_json FROM memories WHERE id = ? ORDER BY id ASC').all(spec.legacyId);
+      const annRows = spec.date
+        ? idx.db.prepare('SELECT id, work_id, text_id, target, date, kind, quote, note FROM annotations WHERE date = ? ORDER BY id ASC').all(spec.date)
+        : [];
+      const sumRows = spec.date
+        ? idx.db.prepare('SELECT id, date, agent, surface, anchor_ref, anchor_quote, prompt, data_json FROM summons WHERE date = ? ORDER BY id ASC').all(spec.date)
+        : [];
+      out.push({
+        date: spec.date || memRows[0]?.date || spec.legacyId,
+        hasDate: Boolean(spec.date),
+        memRows,
+        annRows: annRows.map((a) => ({ ...a, workTitle: workTitleOf(a.work_id) })),
+        sumRows,
+      });
+    }
+    return out;
+  });
+
+  const wantedDates = new Set(rawByDay.filter((d) => d.hasDate).map((d) => d.date));
+  const dailyList = wantedDates.size > 0
+    ? await listDailyNotes(resolvedArchiveDir, { sync: false }).then((r) => (Array.isArray(r?.daily) ? r.daily : [])).catch(() => [])
+    : [];
+  const dailyByDate = new Map();
+  for (const dn of dailyList) {
+    if (!dn?.date || !dn?.path || !wantedDates.has(dn.date)) continue;
+    if (!dailyByDate.has(dn.date)) dailyByDate.set(dn.date, []);
+    dailyByDate.get(dn.date).push(dn);
+  }
+
+  const dayCount = Math.max(1, rawByDay.length);
+  const perDayBase = Math.floor(maxTotalChars / dayCount);
+  let rollover = 0;
+
+  const builtDays = [];
+  const allBlocks = [];
+  let totalChars = 0;
+  let openPrimaryTitle = null;
+  let totalEntries = 0;
+  let totalNotes = 0;
+  let totalMarks = 0;
+  let totalAnswers = 0;
+
+  for (let di = 0; di < rawByDay.length; di++) {
+    const raw = rawByDay[di];
+    const dayDate = raw.date;
+    const dayBudget = Math.max(600, perDayBase + rollover);
+    let dayChars = 0;
+    const entries = [];
+    const notes = [];
+    const marks = [];
+    const answers = [];
+
+    // 1. Entries of this day (your own daybook entries, plus letters/conversations on that day).
+    const openEntries = [];
+    for (const row of raw.memRows) {
+      let m;
+      try { m = JSON.parse(row.data_json); } catch { continue; }
+      if (!m || typeof m !== 'object') continue;
+      const id = m.id || row.id;
+      const hit = exclusions.items.length > 0
+        ? matchExclusion(exclusions, id, { kind: 'memory' }, archiveMap)
+        : null;
+      if (hit) {
+        noteExcluded(id, hit);
+        continue;
+      }
+      let rawText = '';
+      if (Array.isArray(m.turns) && m.turns.length > 0) {
+        rawText = m.turns
+          .filter((t) => t && typeof t.text === 'string' && t.text.trim())
+          .map((t) => `${t.who || t.by || 'Note'}: ${t.text.trim()}`)
+          .join('\n\n');
+      } else if (Array.isArray(m.text)) {
+        rawText = m.text.map((p) => String(p || '')).filter((p) => p.trim()).join('\n\n');
+      } else if (typeof m.text === 'string') {
+        rawText = m.text;
+      }
+      const cleanText = scrub(rawText);
+      if (!cleanText) continue;
+      const cleanTitle = scrub(m.title || row.title || dayDate) || dayDate;
+      openEntries.push({
+        ref: id,
+        kind: 'memory',
+        date: dayDate,
+        title: cleanTitle,
+        text: cleanText,
+        isAnchored: dayAnchorRefs.includes(id),
+      });
+    }
+
+    // 2. Daily linked notes for this day.
+    const openDailyNotes = [];
+    for (const dn of dailyByDate.get(dayDate) || []) {
+      const noteRef = `note:${dn.path}`;
+      const loaded = await readAllowedLinkedNote(resolvedArchiveDir, noteRef, exclusions, archiveMap).catch(() => null);
+      if (!loaded?.note?.content?.trim()) continue;
+      const ownerNovel = await novelOfNote(resolvedArchiveDir, loaded.note.path).then((r) => r?.novel || null).catch(() => null);
+      if (ownerNovel?.id) {
+        const allow = await allowFor(ownerNovel.id);
+        if (allow && (allow.isExcluded(loaded.note.ref, 'note') || allow.isExcluded('kind:notes', 'notes'))) continue;
+      }
+      const cleanText = scrub(loaded.note.content);
+      if (!cleanText) continue;
+      openDailyNotes.push({
+        ref: loaded.note.ref,
+        kind: 'linked-note',
+        date: dayDate,
+        title: scrub(loaded.note.displayTitle || dn.title || dn.path),
+        href: `#human-memory/n/${loaded.note.path.split('/').map(encodeURIComponent).join('/')}`,
+        text: cleanText,
+      });
+    }
+
+    // 3. Marks and book notes written on this day.
+    const openMarks = [];
+    for (const a of raw.annRows) {
+      if (!a?.id) continue;
+      if (exclusions.items.length > 0) {
+        if (matchExclusion(exclusions, a.id, { workId: a.work_id, textId: a.text_id, kind: 'note' }, archiveMap)) continue;
+        if (a.target && matchExclusion(exclusions, a.target, { workId: a.work_id, textId: a.text_id, kind: 'block' }, archiveMap)) continue;
+      }
+      if (a.work_id) {
+        const allow = await allowFor(a.work_id);
+        if (allow && (
+          allow.isExcluded(a.id, 'note') ||
+          allow.isExcluded('kind:notes', 'notes') ||
+          (a.text_id && allow.isExcluded(a.text_id, 'chapter')) ||
+          (a.target && allow.isExcluded(a.target, 'chapter'))
+        )) continue;
+      }
+      const quote = scrub(a.quote || '');
+      const note = scrub(a.note || '');
+      if (!quote && !note) continue;
+      const piece = quote && note
+        ? `"${clipText(quote, 400)}" — Note: ${note}`
+        : (note ? note : `"${clipText(quote, 400)}"`);
+      openMarks.push({
+        ref: a.id,
+        workId: a.work_id || null,
+        textId: a.text_id || null,
+        kind: 'note',
+        date: dayDate,
+        title: a.workTitle ? `${a.workTitle} · ${dayDate}` : dayDate,
+        href: a.text_id ? `#reader/${a.text_id}${a.target?.includes(':') ? `?at=${encodeURIComponent(a.target)}` : ''}` : null,
+        text: piece,
+      });
+    }
+
+    // 4. Conversations / answers from this day (excluding the current thread, strictly privacy & leave-out checked).
+    const openAnswers = [];
+    for (const row of raw.sumRows) {
+      if (!row?.id) continue;
+      if (excludeThreadLower && String(row.id).toLowerCase() === excludeThreadLower) continue;
+      let s;
+      try { s = JSON.parse(row.data_json); } catch { continue; }
+      if (!s || typeof s !== 'object') continue;
+      const sAnchor = s.anchor && typeof s.anchor === 'object' ? s.anchor : null;
+      const sAnchorRefs = [
+        ...(typeof sAnchor?.ref === 'string' && sAnchor.ref.trim() ? [sAnchor.ref.trim()] : []),
+        ...(Array.isArray(sAnchor?.refs) ? sAnchor.refs.map((x) => String(x || '').trim()).filter(Boolean) : []),
+      ];
+      let skipAnswer = false;
+      for (const sr of sAnchorRefs) {
+        if (exclusions.items.length > 0 && matchExclusion(exclusions, sr, { workId: sAnchor?.workId, textId: sAnchor?.textId }, archiveMap)) {
+          skipAnswer = true;
+          break;
+        }
+        const wid = sAnchor?.workId || (/^(?:w|ms)-[a-z0-9._-]+/i.exec(sr)?.[0] || null);
+        if (wid) {
+          const allow = await allowFor(wid);
+          if (allow && (
+            allow.isExcluded(row.id, 'question') ||
+            allow.isExcluded('kind:earlier-questions', 'questions') ||
+            allow.isExcluded(sr, sr.startsWith('note:') ? 'note' : 'chapter')
+          )) {
+            skipAnswer = true;
+            break;
+          }
+        }
+      }
+      if (skipAnswer) continue;
+
+      let turns = Array.isArray(s.turns) && s.turns.length > 0 ? s.turns.filter(Boolean) : [];
+      if (turns.length === 0 && (s.prompt || row.prompt)) {
+        const resp = Array.isArray(s.response) ? s.response.join('\n\n') : String(s.response || '');
+        turns = [
+          { id: 'turn-1', by: 'you', text: String(s.prompt || row.prompt || ''), status: 'done' },
+          ...(resp ? [{ id: 'turn-2', by: s.agent || row.agent || 'claude', text: resp, status: 'done' }] : []),
+        ];
+      }
+      let allowedTurns = turns.filter((t) => t && t.status !== 'failed' && typeof t.text === 'string' && t.text.trim());
+      if (typeof filterPriorTurns === 'function' && allowedTurns.length > 0) {
+        const checked = await filterPriorTurns(resolvedArchiveDir, s, allowedTurns);
+        allowedTurns = checked.allowed || [];
+      }
+      if (allowedTurns.length === 0) continue;
+
+      const lines = [];
+      let firstQuestion = '';
+      for (const t of allowedTurns) {
+        const cleaned = scrub(t.text);
+        if (!cleaned) continue;
+        if (t.by === 'you') {
+          if (!firstQuestion) firstQuestion = cleaned;
+          lines.push(`Q: ${clipText(cleaned, 240)}`);
+        } else {
+          const who = AGENT_DISPLAY_NAME[t.by] || t.by;
+          lines.push(`${who}: ${clipText(cleaned, 600)}`);
+        }
+      }
+      const joined = lines.join('\n');
+      if (!joined) continue;
+      openAnswers.push({
+        ref: row.id,
+        kind: 'prior-question',
+        date: dayDate,
+        title: clipText(firstQuestion || row.prompt || row.id, 80),
+        text: clipText(joined, 1100),
+      });
+    }
+
+    // Allocate dayBudget fairly: reserve room for marks/answers when present so entries don't starve them,
+    // and roll leftover room across categories and days.
+    const hasSecondary = openMarks.length > 0 || openAnswers.length > 0;
+    const entryReserve = hasSecondary ? Math.floor(dayBudget * 0.65) : dayBudget;
+    let entryBudget = openDailyNotes.length > 0 ? Math.floor(entryReserve * 0.8) : entryReserve;
+    for (let i = 0; i < openEntries.length; i++) {
+      const e = openEntries[i];
+      const rem = openEntries.length - i;
+      const room = Math.max(240, Math.floor((entryBudget - dayChars) / rem));
+      if (dayChars >= dayBudget && entries.length > 0) break;
+      const text = clipAtParagraph(e.text, Math.min(room, dayBudget - dayChars));
+      if (!text) continue;
+      if (!openPrimaryTitle) openPrimaryTitle = e.title;
+      dayChars += text.length;
+      entries.push({ ...e, text });
+    }
+    const dailyRoom = Math.max(0, entryReserve - dayChars);
+    if (dailyRoom > 160) {
+      for (const n of openDailyNotes) {
+        const left = dayBudget - dayChars;
+        if (left < 160) break;
+        const text = clipAtParagraph(n.text, Math.min(left, 2400));
+        if (!text) continue;
+        dayChars += text.length;
+        notes.push({ ...n, text });
+      }
+    }
+    const secondaryBudget = Math.max(0, dayBudget - dayChars);
+    const marksCap = openAnswers.length > 0 ? Math.floor(secondaryBudget * 0.55) : secondaryBudget;
+    let marksChars = 0;
+    for (const m of openMarks) {
+      const left = Math.min(marksCap - marksChars, dayBudget - dayChars);
+      if (left < 80 && marks.length > 0) break;
+      const text = clipText(m.text, Math.max(80, left));
+      if (!text) continue;
+      marksChars += text.length;
+      dayChars += text.length;
+      marks.push({ ...m, text });
+    }
+    for (const q of openAnswers) {
+      const left = dayBudget - dayChars;
+      if (left < 120 && answers.length > 0) break;
+      const text = clipText(q.text, Math.max(120, left));
+      if (!text) continue;
+      dayChars += text.length;
+      answers.push({ ...q, text });
+    }
+    // If marks or answers left unused room, let any clipped entries take the full remainder.
+    if (dayChars < dayBudget && openEntries.length > 0) {
+      for (let i = 0; i < entries.length; i++) {
+        const orig = openEntries[i];
+        if (!orig || entries[i].text.length >= orig.text.length) continue;
+        const extra = dayBudget - dayChars;
+        if (extra < 120) break;
+        const grown = clipAtParagraph(orig.text, entries[i].text.length + extra);
+        dayChars += grown.length - entries[i].text.length;
+        entries[i] = { ...entries[i], text: grown };
+      }
+    }
+
+    rollover = Math.max(0, dayBudget - dayChars);
+    totalChars += dayChars;
+    totalEntries += entries.length;
+    totalNotes += notes.length;
+    totalMarks += marks.length;
+    totalAnswers += answers.length;
+
+    if (entries.length || notes.length || marks.length || answers.length) {
+      builtDays.push({ date: dayDate, entries, notes, marks, answers });
+      allBlocks.push(...entries, ...notes, ...marks, ...answers);
+    }
+  }
+
+  const dayDates = builtDays.map((d) => d.date);
+  const receiptParts = [];
+  const receiptItems = [];
+  if (builtDays.length > 0) {
+    receiptParts.push(dayDates.length === 1 ? dayDates[0] : dayDates.join(' and '));
+    if (totalEntries > 1) receiptParts.push(`${totalEntries} entries`);
+    if (totalNotes > 0) receiptParts.push(totalNotes === 1 ? '1 daily note' : `${totalNotes} daily notes`);
+    if (totalMarks > 0) receiptParts.push(totalMarks === 1 ? '1 mark' : `${totalMarks} marks`);
+    if (totalAnswers > 0) receiptParts.push(totalAnswers === 1 ? '1 earlier answer' : `${totalAnswers} earlier answers`);
+    for (const d of builtDays) {
+      for (const e of d.entries) receiptItems.push({ kind: 'memory', part: 'a', ref: e.ref, label: e.title, href: `#human-memory/${encodeURIComponent(e.ref)}` });
+      for (const n of d.notes) receiptItems.push({ kind: 'note', part: 'a', ref: n.ref, label: n.title, href: n.href });
+      for (const m of d.marks) receiptItems.push({ kind: 'note', part: 'd', ref: m.ref, label: m.title, href: m.href });
+      for (const q of d.answers) receiptItems.push({ kind: 'question', part: 'b', ref: q.ref, label: q.title, href: null });
+    }
+  }
+
+  const sizes = { a: totalChars, b: 0, c: 0, d: 0, e: 0, total: totalChars };
+  const knows = receiptParts.length > 0
+    ? { workId: null, horizon: null, mode: cleanMode, summary: receiptParts.join(', '), sizes, items: receiptItems }
+    : null;
+
+  return {
+    isBook: false,
+    isDay: true,
+    mode: cleanMode,
+    workId: null,
+    title: dayDates.length > 1 ? dayDates.join(', ') : (openPrimaryTitle || dayDates[0] || dayAnchorRefs[0]),
+    dayDates,
+    days: builtDays,
+    blocks: allBlocks,
+    contextItems: allBlocks,
+    excludedAnchorRefs,
+    excludedItems,
+    broadExcluded,
+    sizes,
+    knows,
+    leftOutRefs: [],
+    gatherMs: Math.round((performance.now() - t0) * 10) / 10,
+  };
+}
+
 // ---------- Main unified context gatherer ----------
 
 /**
@@ -2368,6 +2802,28 @@ export async function gatherContext(
   const anchorTextId = anchor?.textId || (anchorRef.startsWith('t-') ? anchorRef.split(/[:#]/)[0] : '');
   const anchorBlockSpec = anchor?.block || (anchorRef.includes(':') ? anchorRef : '');
   const anchorQuote = typeof anchor?.quote === 'string' ? anchor.quote.trim() : '';
+
+  // Daybook / Day anchor (one day or two chosen days): full entries, daily notes, marks, and answers of each day.
+  const rawAnchorRefs = Array.isArray(anchor?.refs)
+    ? anchor.refs.map((r) => String(r || '').trim()).filter(Boolean)
+    : [];
+  const dayAnchorRefs = rawAnchorRefs.length > 0 && rawAnchorRefs.every((r) => DAY_REF_RE.test(r))
+    ? rawAnchorRefs
+    : (DAY_REF_RE.test(anchorRef) ? [anchorRef] : []);
+  if (dayAnchorRefs.length > 0) {
+    if (isExplain) throw httpError(400, 'Explain works on a passage of a book.');
+    return gatherDayContext(resolvedArchiveDir, {
+      anchor,
+      dayAnchorRefs,
+      cleanMode,
+      isQuick,
+      thread,
+      maxTotalChars,
+      filterPriorTurns,
+      t0,
+    });
+  }
+
   const hasBookHint = Boolean(anchorTextId || (anchor?.workId && anchor.workId.startsWith('w-')) || anchorRef.startsWith('w-'));
 
   if (!hasBookHint) {
