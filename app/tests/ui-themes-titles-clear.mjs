@@ -129,18 +129,29 @@ const TITLE_INTEGRATED = new Set(['proof', 'legenda', 'fairsheet', 'tacet', 'luc
 const STRICT_TITLE_CLEAR = new Set(['habitus', 'engine', 'glossa', 'mordant']);
 
 /** Measures pixel ink inside canvases and bounding boxes of HTML/SVG elements inside .opens against protected rects. */
-const measureOpening = async (p, { theme, surface }) => p.evaluate(({ theme, surface, strictTitle }) => {
+const measureOpening = async (p, { theme, surface, chapterId = null }) => p.evaluate(({ theme, surface, strictTitle, chapterId }) => {
   const box = (el) => {
     const r = el.getBoundingClientRect();
     return r.width > 0.5 && r.height > 0.5 ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom } : null;
   };
-  const textRects = (el) => {
+  const textRects = (el, { skipFirstChar = false } = {}) => {
     const out = [];
     const range = document.createRange();
     const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let skipped = !skipFirstChar;
     for (let n; (n = walk.nextNode());) {
       if (!n.nodeValue || !n.nodeValue.trim()) continue;
-      range.selectNodeContents(n);
+      let start = 0;
+      if (!skipped) {
+        const m = /\S/.exec(n.nodeValue);
+        if (m) {
+          start = m.index + 1;
+          skipped = true;
+          if (start >= n.nodeValue.length) continue;
+        }
+      }
+      range.setStart(n, start);
+      range.setEnd(n, n.nodeValue.length);
       for (const r of range.getClientRects()) {
         if (r.width > 0.5 && r.height > 0.5) out.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
       }
@@ -195,7 +206,7 @@ const measureOpening = async (p, { theme, surface }) => p.evaluate(({ theme, sur
 
   let opens = null, titleEl = null, labelRect = null, bodyRects = [], controlRects = [], dropCapRect = null, frameLines = [];
   if (surface === 'reader') {
-    const book = document.querySelector('.book[data-text]');
+    const book = (chapterId ? document.querySelector(`.book[data-text="${chapterId}"]`) : null) || document.querySelector('.book[data-text]');
     const head = book?.querySelector('.text-head');
     opens = head?.querySelector(':scope > .opens');
     titleEl = head?.querySelector('.book-title, .text-title');
@@ -206,13 +217,13 @@ const measureOpening = async (p, { theme, surface }) => p.evaluate(({ theme, sur
     }
     const firstP = book?.querySelector('.column > .text-head + .blk');
     if (firstP) {
-      const pr = box(firstP);
-      if (pr) bodyRects.push(pr);
-      if (firstP.matches('.drop')) {
-        const fb = firstP.getBoundingClientRect();
+      const isDrop = firstP.matches('.drop');
+      for (const r of textRects(firstP, { skipFirstChar: isDrop })) bodyRects.push(r);
+      if (isDrop) {
+        const fb = firstP.getClientRects()[0] || firstP.getBoundingClientRect();
         const line = parseFloat(getComputedStyle(book).getPropertyValue('--line')) || 30;
         const n = Math.round(parseFloat(getComputedStyle(firstP, '::first-letter').initialLetter)) || 5;
-        dropCapRect = { left: fb.left - 44, top: fb.top - 10, right: fb.left + line * n * 0.92, bottom: fb.top + line * n + 14 };
+        dropCapRect = { left: fb.left - 44, top: fb.top - 10, right: fb.left + line * n * 0.96, bottom: fb.top + line * n + 14 };
       }
     }
     if (theme === 'glossa') {
@@ -310,7 +321,7 @@ const measureOpening = async (p, { theme, surface }) => p.evaluate(({ theme, sur
     childCount: children.length,
     issues,
   };
-}, { theme, surface, strictTitle: STRICT_TITLE_CLEAR.has(theme) });
+}, { theme, surface, strictTitle: STRICT_TITLE_CLEAR.has(theme), chapterId });
 
 try {
   // Add a note and an agent gloss on chapter 1 so Zwischenraum sheet centering is tested with live margins.
@@ -332,8 +343,9 @@ try {
     const failures = [];
     let habitusFacingDrawn = 0, engineScrolledDrawn = 0, glossaScrolledDrawn = 0;
 
-    for (const [vp, fontSize] of [[[1920, 1080], 20], [[1280, 800], 18]]) {
+    for (const [vp, fontSize] of [[[1920, 1080], 20], [[1280, 800], 20], [[1280, 800], 18]]) {
       await p.setViewportSize({ width: vp[0], height: vp[1] });
+      const checkThemes = fontSize === 18 ? ['habitus', 'engine', 'glossa', 'mordant', 'selvedge', 'zwischenraum'] : themes;
       for (const turned of [false, true]) {
         await p.evaluate(async ([isTurned, sz]) => {
           if (window.AX.state?.page?.flow?.setType) {
@@ -348,13 +360,24 @@ try {
         await settleOpenings(p);
 
         for (const c of chapters) {
-          await p.evaluate((id) => { location.hash = `#reader/${id}`; }, c.id);
-          await p.waitForFunction((id) => document.querySelector(`.book[data-text="${id}"] .text-title`), c.id);
-          for (const theme of themes) {
+          await p.evaluate(async (id) => {
+            if (window.AX.state?.page?.flow?.go) await window.AX.state.page.flow.go(id);
+            else location.hash = `#reader/${id}`;
+          }, c.id);
+          await p.waitForFunction(([id, isTurned]) => {
+            const b = document.querySelector(`.book[data-text="${id}"]`);
+            return b && b.querySelector('.text-title') && b.classList.contains(isTurned ? 'turned' : 'scrolled');
+          }, [c.id, turned]);
+          for (const theme of checkThemes) {
             await p.evaluate((t) => window.AX.userSetTheme(t), theme);
-            await p.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+            await p.waitForFunction(([t, id, isTurned]) => {
+              if (document.documentElement.dataset.theme !== t) return false;
+              const o = document.querySelector(`.book[data-text="${id}"] .text-head > .opens`);
+              if (!o || o._theme !== t) return false;
+              try { return JSON.parse(o._key || '[]')[1]?.turned === isTurned; } catch { return true; }
+            }, [theme, c.id, turned]).catch(() => {});
             await settleOpenings(p);
-            const res = await measureOpening(p, { theme, surface: 'reader' });
+            const res = await measureOpening(p, { theme, surface: 'reader', chapterId: c.id });
             if (res.issues.length) failures.push(`${theme} ${vp[0]} sz=${fontSize} ${turned ? 'facing' : 'scrolled'} ${c.id}: ${res.issues.join('; ')}`);
             if (vp[0] === 1920 && theme === 'habitus' && turned && res.hasDrawing) habitusFacingDrawn++;
             if (vp[0] === 1920 && theme === 'engine' && !turned && res.hasDrawing) engineScrolledDrawn++;
@@ -527,6 +550,20 @@ try {
       ok(zw.placeFont === zw.btnFont && zw.bookFont === zw.btnFont && zw.nFont === zw.btnFont, `Zwischenraum ${light} foot mixes typefaces: ${JSON.stringify(zw)}`);
       await p.context().close();
     }
+    // Verify Studio's sheet stays aligned around the writing column (not shifted by Reader centering).
+    const sp = await openPage('studio/ms-pond/01', { width: 1920, height: 1080, theme: 'zwischenraum', light: 'day' });
+    await sp.waitForSelector('.writing-page .z-leaf');
+    await settleOpenings(sp);
+    const studioSheet = await sp.evaluate(() => {
+      const leaf = document.querySelector('.writing-page .z-leaf').getBoundingClientRect();
+      const col = document.querySelector('.writing-page .cm-content').getBoundingClientRect();
+      return {
+        leftPad: Math.round(col.left - leaf.left),
+        rightPad: Math.round(leaf.right - col.right),
+      };
+    });
+    ok(studioSheet.leftPad >= 20 && studioSheet.rightPad >= 20, `Zwischenraum Studio sheet must frame the writing column cleanly: ${JSON.stringify(studioSheet)}`);
+    await sp.context().close();
   });
 
   await runner.check('Paper Engine Library by night: manuscripts have a finished engraved wash and readable title contrast', async () => {

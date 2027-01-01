@@ -69,8 +69,8 @@ html[data-theme=zwischenraum]:not([style*="--measure"]) .page.studio { --measure
 html[data-theme=zwischenraum] .reading-body[data-arranged-by]::before { color: var(--red-dark); border-color: var(--red-dark); }
 html[data-theme=zwischenraum] .column { background: transparent; }
 html[data-theme=zwischenraum] .writing-page .nearby-note { --ground-ink: var(--ink); --ground-soft: var(--ink-soft); --ground-you: var(--ink-you); }
-/* The leaf's inner margin: the agents' film lies on the cloth, clear of it, and the sheet stands centered in the window. */
-html[data-theme=zwischenraum] :is(.book.scrolled, .writing-page):not(.narrow) .reading-body {
+/* The leaf's inner margin: the agents' film lies on the cloth, clear of it, and the scrolled reading sheet stands centered in the window. */
+html[data-theme=zwischenraum] .book.scrolled:not(.narrow) .reading-body {
   --zw-m: min(var(--margin-w, 260px), calc(280 * var(--u, 1px)));
   --zw-mr: clamp(0px, calc(var(--zw-m) - 236 * var(--u, 1px)), calc(44 * var(--u, 1px)));
   grid-template-columns: var(--zw-m) var(--measure) var(--zw-m);
