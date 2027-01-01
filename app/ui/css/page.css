@@ -383,9 +383,8 @@ html[data-light=night] .leaf-crease-line { stroke: color-mix(in srgb, var(--leaf
 .book:not(.reading-now) .furniture > .at-edge { display: none; }
 .reading-host { position: relative; height: 100%; overflow: hidden; --u: calc(0.0625rem * var(--ax-scale, 1)); }
 .reading-host > .page-run { height: calc(100% - 56 * var(--u, 1px)); overflow: hidden auto; overflow-anchor: none; outline: none; }
-.reading-host > .page-run.long-scroll-run { overflow-anchor: auto; }
-.book.scrolled.long-scroll .column > .blk-band { display: block; margin: 0; padding: 0; content-visibility: auto; contain-intrinsic-block-size: auto var(--cv-h, 3600px); overflow-clip-margin: 120px; }
-.book.scrolled.long-scroll.selecting-all .column > .blk-band { content-visibility: visible; }
+.book.scrolled.long-scroll .column > .blk-band { display: block; margin: 0; padding: 0; content-visibility: auto; contain: layout style size; height: var(--cv-h, 3600px); overflow-clip-margin: 120px; }
+.book.scrolled.long-scroll .column > .blk-band.band-live, .book.scrolled.long-scroll.selecting-all .column > .blk-band { content-visibility: visible; contain: none; height: auto; }
 /* The words end softly at the foot, and under the bar once they have gone past it. */
 @property --fade-top { syntax: '<length>'; inherits: false; initial-value: 0px; } @property --m { syntax: '*'; inherits: false; }   /* neither is handed down: a chapter has thousands of words to hand it to */
 .reading-host > .page-run, .desk-host > .page.writing-page { --m: linear-gradient(transparent, #000 var(--fade-top), #000 calc(100% - var(--page-fade, 30px) - var(--fade-end)), transparent calc(100% - var(--fade-end))); -webkit-mask-image: var(--m); mask-image: var(--m); transition: --fade-top var(--m-2, 240ms) var(--ease), --fade-end var(--m-1, 120ms) var(--ease); }
@@ -698,7 +697,7 @@ html[data-theme] .scan .text-title { font-size: calc(var(--t-5) * .84); line-hei
     grid-template-columns: minmax(0, var(--margin-w)) minmax(0, min(var(--measure), calc(100% - 2 * var(--gutter)))) minmax(0, var(--margin-w));
   }
 }
-@media print { .original, .leaf-no, .read-foot, .read-thread, .page-panel, .type-line, .selbar, .ocr-notice, .ocr-crop { display: none; } .book.scrolled.long-scroll .column > .blk-band { content-visibility: visible; contain-intrinsic-block-size: none; } }
+@media print { .original, .leaf-no, .read-foot, .read-thread, .page-panel, .type-line, .selbar, .ocr-notice, .ocr-crop { display: none; } .book.scrolled.long-scroll .column > .blk-band { content-visibility: visible; contain: none; height: auto; } }
 
 /* After the last words: what to read next, bound as the theme binds it (js/places/book-end.js). */
 .book .book-end { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 calc(var(--line) * .8); margin-top: calc(var(--line) * 3); break-inside: avoid; text-indent: 0; text-align: start; }
