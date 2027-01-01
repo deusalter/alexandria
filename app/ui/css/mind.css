@@ -1254,7 +1254,7 @@ html .dlg .dl-line:is(:focus, :focus-visible) { outline: none !important; box-sh
 .dl-form:focus-within .dl-send { color: var(--ink); }
 .dl-who, .dl-foot { display: flex; flex-wrap: wrap; gap: 0 var(--s-3); }
 .dl-who { align-items: baseline; column-gap: var(--s-2); margin-top: calc(-1 * var(--s-2)); }
-.dl-who button { padding: 0; font: 600 var(--t-2)/1 var(--f-label); height: var(--control-h); border-bottom: 2px solid transparent; white-space: nowrap; }
+.dl-who button { padding: 0; font: 600 var(--t-2)/1.25 var(--f-label); min-height: var(--control-h); height: auto; border-bottom: 2px solid transparent; text-align: start; max-width: 100%; white-space: normal; }
 .dl-who button:is([aria-pressed=true], :hover) { border-bottom-color: currentColor; }
 .dl-foot { margin-top: calc(-1 * var(--s-2)); }
 .book .margin .dlg > .dl-foot { gap: 0 var(--s-2); }
@@ -1572,12 +1572,12 @@ html[data-theme=engine] .nb .pe-ray { display: none; } /* the years stand there 
 
 /* ---------- Ask & Quick Ask inside the shared leaf ---------- */
 .dl-leaf .dl-close { display: none; }
+.at-leaf.dl-leaf > .lf-head { padding: var(--s-1) var(--s-4); min-height: calc(36 * var(--u)); }
+.at-leaf.dl-leaf .dl-leaf-title { font: var(--t-2)/1.3 var(--f-label); color: var(--ink-soft); }
 .at-leaf.dl-leaf > .lf-body { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
-.at-leaf.dl-leaf.lf-untitled > .lf-body { padding-inline-end: 0; }
-.at-leaf.dl-leaf.lf-untitled.has-said > .lf-head { position: static; padding: var(--s-1) var(--s-2) 0 var(--s-4); justify-content: flex-end; min-height: 0; }
-.at-leaf.dl-leaf.lf-untitled.has-said > .lf-body > .dlg { padding-top: var(--s-1); }
 .dl-leaf .dlg { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: var(--s-2); padding: var(--s-3) var(--s-4); border: 0; background: none; box-shadow: none; width: auto; max-width: none; }
-.dl-leaf.lf-untitled .dlg.is-bare > .dl-form { margin-inline-end: calc(var(--control-h, 36px) + var(--s-1)); }
+.dl-leaf .dlg > .dl-form,
+.dl-leaf .dlg > :is(.dl-notice, .dl-get) { margin-right: 0; }
 .dl-leaf .dlg > .dl-said { flex: 1 1 auto; min-height: 0; overflow: hidden auto; scrollbar-width: thin; padding-inline-end: var(--s-1); scroll-padding: var(--s-4) 0 var(--s-5); }
 .dl-leaf .dlg > .dl-beside { flex: 0 1 auto; min-height: 0; overflow: hidden auto; scrollbar-width: thin; }
 .dl-leaf .dlg > :not(.dl-said, .dl-beside) { flex: none; }
@@ -1591,37 +1591,19 @@ html[data-theme=engine] .nb .pe-ray { display: none; } /* the years stand there 
 .dl-leaf .dlg > .dl-foot .dl-more-tray { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s-4); padding-top: var(--s-1); border-top: var(--rule-w, 1px) var(--rule-style, solid) color-mix(in srgb, var(--rule) 65%, transparent); }
 .dl-leaf .dlg > .dl-foot .dl-more-tray[hidden] { display: none; }
 .dl-leaf .dlg > .dl-foot .dl-errand { order: 0; flex-basis: auto; min-height: var(--control-h); }
-/* Narrow margin form (from ~190 px): full-width typing line, Answer and × on one row, agents underneath, growing downwards. */
+/* Narrow margin form (from ~190 px): heading first, typing line and Ask/Send below it, agents underneath. */
+.at-leaf.dl-leaf.is-narrow > .lf-head { padding: var(--s-1) var(--s-3); min-height: calc(32 * var(--u)); }
+.at-leaf.dl-leaf.is-narrow > .lf-head > .lf-close { min-width: calc(30 * var(--u)); min-height: calc(30 * var(--u)); }
 .at-leaf.dl-leaf.is-narrow > .lf-body { padding: 0; min-height: 0; }
 .at-leaf.dl-leaf.is-narrow .dlg { gap: var(--s-2); padding: var(--s-2) var(--s-3); }
-.at-leaf.dl-leaf.is-narrow.lf-untitled.has-said > .lf-head { padding: var(--s-1) var(--s-1) 0 var(--s-3); }
-.at-leaf.dl-leaf.is-narrow.lf-untitled.has-said > .lf-body > .dlg { padding-top: 0; }
 .at-leaf.dl-leaf.is-narrow :is(.dl-q, .dl-line, .ans-body) { font-size: var(--t-2); line-height: 1.45; }
+.at-leaf.dl-leaf.is-narrow .dl-form { gap: var(--s-1); }
+.at-leaf.dl-leaf.is-narrow .dl-line { min-height: calc(30 * var(--u)); padding: var(--s-1) .2em; margin-inline: -.2em; width: calc(100% + .4em); }
+.at-leaf.dl-leaf.is-narrow .dl-send { padding: 0 var(--s-1); min-height: calc(30 * var(--u)); height: calc(30 * var(--u)); font-size: var(--t-2); }
 .at-leaf.dl-leaf.is-narrow .dl-who { column-gap: var(--s-2); row-gap: 0; margin-top: 0; }
-.at-leaf.dl-leaf.is-narrow .dl-who button { font-size: var(--t-1); height: calc(28 * var(--u)); }
-.at-leaf.dl-leaf.is-narrow.is-bare > .lf-head { display: none; }
-.at-leaf.dl-leaf.is-narrow .dlg.is-bare {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; row-gap: var(--s-1); column-gap: var(--s-2);
-}
-.at-leaf.dl-leaf.is-narrow .dlg.is-bare > .dl-form:not([hidden]) { display: contents; margin-inline-end: 0; }
+.at-leaf.dl-leaf.is-narrow .dl-who button { font-size: var(--t-1); min-height: calc(28 * var(--u)); height: auto; padding-block: calc(4 * var(--u)); white-space: normal; }
 .dlg > .dl-form[hidden] { display: none; }
-.at-leaf.dl-leaf.is-narrow .dlg.is-bare:has(> .dl-form[hidden]) > .dl-get { grid-column: 1; grid-row: 1; margin-right: 0; margin-top: 0; }
-.at-leaf.dl-leaf.is-narrow .dlg.is-bare:has(> .dl-form[hidden]) > .dl-close { grid-row: 1; align-self: start; }
-.at-leaf.dl-leaf.is-narrow .dlg.is-bare .dl-line {
-  grid-column: 1 / -1; grid-row: 1; width: 100%; min-height: calc(30 * var(--u)); padding: var(--s-1) 0;
-  border-bottom: 1px solid var(--ink);
-}
-.at-leaf.dl-leaf.is-narrow .dlg.is-bare .dl-line:focus {
-  border-bottom-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent));
-}
-.at-leaf.dl-leaf.is-narrow .dlg.is-bare .dl-send {
-  grid-column: 1; grid-row: 2; justify-self: start; padding: 0; min-height: calc(28 * var(--u)); font-size: var(--t-2);
-}
-.at-leaf.dl-leaf.is-narrow .dlg.is-bare > .dl-close {
-  display: inline-grid; place-items: center; position: static; grid-column: 2; grid-row: 2;
-  opacity: 1; width: calc(28 * var(--u)); height: calc(28 * var(--u)); margin-right: calc(-4 * var(--u));
-}
-.at-leaf.dl-leaf.is-narrow .dlg.is-bare > :not(.dl-form, .dl-close) { grid-column: 1 / -1; }
+.at-leaf.dl-leaf.is-narrow .dl-get { margin-right: 0; margin-top: 0; }
 .at-leaf.dl-leaf.is-narrow .dl-foot { gap: 0 var(--s-2); }
 .at-leaf.dl-leaf.is-narrow .dl-foot .mbt { font-size: var(--t-1); height: calc(28 * var(--u)); min-height: calc(28 * var(--u)); }
 .at-leaf.dl-leaf.is-narrow .dl-foot .dl-more-tray { gap: 0 var(--s-2); }
