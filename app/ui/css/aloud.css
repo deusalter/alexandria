@@ -16,7 +16,7 @@ html[data-theme=lucubration][data-light=night] .hearing :is(.blk, .text-head, .c
   .hearing :is(.book .blk, .book .text-title, .book .book-title, .cm-content.ed) { transition: color 240ms ease-out; }
   .hearing:not(.lamp) :is(.book .blk, .book .text-head, .cm-content.ed) { --out: var(--ink); }   /* paused: the page comes back to the sentence, which has never left */
   html[data-theme] .lamp :is(.book .blk, .book .text-title, .book .book-title, .cm-content.ed) { color: var(--ink-soft); } .lamp .opens { opacity: .4; }
-  html[data-theme] .lamp .book .blk.drop:not(.said-first)::first-letter { color: inherit; }
+  html[data-theme] .lamp .book .blk.drop:not(.said-first, .own-letter)::first-letter { color: inherit; }
   html[data-theme] .lamp .book .fnref { color: inherit; }
   html[data-theme] .lamp .book mark.hl { color: var(--ink); }   /* on its wash the paler shade could not be read */
   :is(.hearing .book .blk, .hearing .book .text-head, .cm-content.ed)::highlight(aloud) { color: var(--lit); text-shadow: 0 0 .7em var(--glow); }
