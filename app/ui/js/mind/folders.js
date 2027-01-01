@@ -337,7 +337,7 @@ export const startMoving = (pathOrItems, isFolder = false, opts = {}) => {
   const items = pruneNested(raw.filter(x => x && x.path));
   if (!items.length) return;
   moving = items;
-  movingFocusDest = !!opts.focusDest;
+  movingFocusDest = true; // a Move begins where you say which folder: its name is the quickest way there
   movingQuery = '';
   movingOrigin = viewFolder;
   movingOriginHash = location.hash;
@@ -1220,7 +1220,7 @@ export function column(P) {
     if (movingFocusDest && destInput) {
       movingFocusDest = false;
       destInput.focus({ preventScroll: true });
-    } else destInput.focus({ preventScroll: true }); // you are putting it somewhere: its name is the quickest way there
+    } else top.querySelector('.nc-top button').focus({ preventScroll: true }); // you went into a folder: put it here, or in one of the list under this
   }
   P.syncSelection();
   let placed = false, shownFor = ''; // whether the column has settled for this page, and the words it was last looked through for
