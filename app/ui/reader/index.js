@@ -556,7 +556,7 @@ export function mount(host, route, ctx) {
     }
   }
   const stateOf = (p = at) => (p ? { block: p.block, at: p.at, ...(flow.stands(p) !== null && { top: flow.stands(p) }), ...(scan && original ? { leaf: original.page } : {}), ...(book.headings?.length && p.bookPage ? { page: p.bookPage } : {}), ...visiting() } : null);
-  const fromOf = (p) => (p ? { hash: '#reader/' + p.textId, state: { block: p.block, at: p.at, ...(p.leaf != null ? { leaf: p.leaf } : {}), ...(book.headings?.length && p.bookPage ? { page: p.bookPage } : {}), ...('visit' in p ? { visit: p.visit, sought: p.sought } : {}) } } : null);
+  const fromOf = (p) => (p ? { hash: '#reader/' + p.textId, state: { block: p.block, at: p.at, ...(Number.isFinite(p.top) ? { top: p.top } : {}), ...(p.leaf != null ? { leaf: p.leaf } : {}), ...(book.headings?.length && p.bookPage ? { page: p.bookPage } : {}), ...('visit' in p ? { visit: p.visit, sought: p.sought } : {}) } } : null);
   let lastEmittedHeading = null;
   function foundSectionInfo(pos, curPlace) {
     if (!book.headings?.length || !curPlace?.textId) return null;
@@ -875,7 +875,7 @@ export function mount(host, route, ctx) {
   // A place you leave remembers whether it was a passage you had come for: you come back to it as to one. was: you were there, and did not ask for its words;
   // sought: the paragraphs you did ask for, which an agent's fold leaves open (ui/js/mind/fold.js), also when you come back.
   let sought = null;
-  const visiting = () => visit.on ? { visit: visit.began ?? at?.book ?? null, sought } : {}, spot = () => { const p = flow.place(); if (!p) return null; const livePg = flow.active ? bookPages.position(flow.active)?.page : at?.bookPage; return { textId: p.textId, block: p.block, at: p.at, ...(scan && original ? { leaf: original.page } : {}), ...(livePg ? { bookPage: livePg, bookLayout: bookPages.layout } : {}), was: true, ...visiting() }; };
+  const visiting = () => visit.on ? { visit: visit.began ?? at?.book ?? null, sought } : {}, spot = () => { const p = flow.place(); if (!p) return null; const livePg = flow.active ? bookPages.position(flow.active)?.page : at?.bookPage; const st = flow.stands(p); return { textId: p.textId, block: p.block, at: p.at, ...(st !== null && { top: st }), ...(scan && original ? { leaf: original.page } : {}), ...(livePg ? { bookPage: livePg, bookLayout: bookPages.layout } : {}), was: true, ...visiting() }; };
   let cameFor = null;   // the words the address asked for when you came to where you are
   function leave(to, pushed = false) { const p = spot(); if (p) trail.push({ ...p, to, q: cameFor, pushed }); cameFor = null; if (trail.length > 20) trail.shift(); return p; }
   // False when the chapter could not be brought: you stay where you are, and can try again.
@@ -2296,6 +2296,8 @@ export function mount(host, route, ctx) {
     if (suspended || dead) return;
     suspended = true;
     snapEnv = envKey();
+    const curPlace = flow.place?.();
+    if (curPlace) at = curPlace;
     if (at) keep();
     if (!visit.on) trail = [];
     ctx.closeExplain?.({ silent: true });
