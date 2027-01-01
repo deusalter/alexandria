@@ -321,7 +321,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
       try { await saveMarks(book, shownMarks); } finally { take.disabled = false; }
     },
   }, 'Save as Markdown') : null,
-    headings = () => [bookHeading(), take].filter(Boolean);
+    headings = () => [bookHeading(), take && !take.hidden ? take : null].filter(Boolean);
   // Among your marks only those stay that have the words you look for in the column.
   const narrow = typed => {
     const yes = typed && finder(typed), some = yes ? days.filter(x => yes(x.a)) : days;
