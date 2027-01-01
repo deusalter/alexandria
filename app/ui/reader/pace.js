@@ -106,7 +106,7 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
     if (!time) return '';
     if (which === 'chapter') {
       const leftEl = place.querySelector('.read-left');
-      const pages = leftEl && !leftEl.hidden ? Number(leftEl.dataset.pages) : 0;
+      const pages = leftEl && !leftEl.hidden ? Number(leftEl._pages ?? leftEl.dataset.pages) : 0;
       if (pages > 0) {
         return { text: `${pages.toLocaleString('en-US')} ${pages === 1 ? 'page' : 'pages'}, ${time} left in this chapter`, merged: true };
       }
