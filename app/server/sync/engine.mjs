@@ -1592,10 +1592,12 @@ export function startSyncMonitor(
   syncMonitors.set(key, state);
   noteSyncInstance(base, instanceId, PROCESS_MACHINE_ID);
 
-  state.readyPromise = ensureCacheSyncProtection(base)
-    .then(() => writePeerHeartbeat(base, { instanceId, startedAt }))
-    .then(() => initArchiveSettingsMark(base))
-    .then(() => initKnownFolders(base))
+  state.readyPromise = Promise.all([
+    ensureCacheSyncProtection(base),
+    writePeerHeartbeat(base, { instanceId, startedAt }),
+    initArchiveSettingsMark(base),
+    initKnownFolders(base),
+  ])
     .then(() => ensureSharedNotesClosedOnce(base))
     .catch(() => {});
 

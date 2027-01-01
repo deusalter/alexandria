@@ -1864,9 +1864,9 @@ export class ArchiveIndex extends EventEmitter {
     if (!this._largeFolder || this.folderList) return;
     this.setMeta('notes_list_pending', 'folder');
     // Two parsers competing with the first page and the graph cost more than the work
-    // they save. Let the cold archive worker finish before scanning all notes a second time.
-    // Opening Notes or saving still runs at once.
-    const headStart = this.waitForColdIndex();
+    // they save. Let the cold archive worker finish, and the page settle, before scanning
+    // all notes a second time. Opening Notes or saving still runs at once.
+    const headStart = this.waitForColdIndex().then(() => new Promise(done => { setTimeout(done, 400).unref?.(); }));
     this.folderList = headStart.then(sync).then(() => {
       if (!this.closed) this.setMeta('notes_list_pending', '');
     }).catch(err => {
@@ -2450,7 +2450,7 @@ export class ArchiveIndex extends EventEmitter {
           .finally(() => {
             this._warmReconciling = false;
           });
-      }, 1500);
+      }, 4000);
       if (typeof this._warmBgTimer.unref === 'function') {
         this._warmBgTimer.unref();
       }
