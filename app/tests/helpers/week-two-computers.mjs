@@ -15,7 +15,7 @@ import { ensureArchiveLayout } from '../../server/archive.mjs';
 import { atomicWriteFile, atomicWriteJson } from '../../server/fs-atomic.mjs';
 import { startServer } from '../../server/index.mjs';
 import { createMcpDispatcher } from '../../server/mcp/index.mjs';
-import { exclusionsForAgents } from '../../server/memory/privacy.mjs';
+import { exclusionsForAgents, getExclusions } from '../../server/memory/privacy.mjs';
 import { agentAccess, isNoteAllowedForAgents } from '../../server/notes/privacy.mjs';
 import { closeNoteIndex } from '../../server/notes/index-db.mjs';
 import { retiredLedgerPath, setIdenticalCopyQuietMs } from '../../server/sync/identical-hold.mjs';
@@ -827,8 +827,11 @@ export async function runWeekSeed(seed, { steps = 220, passIntervalMs = 0, postH
             }
           }
         } else if (subRoll < 0.55 && copiedFileCount < 2) {
+          const rulesHere = await getExclusions(dirs[side]);
+          const accessHere = agentAccess(rulesHere);
           const srcCandidates = [];
           for (const mf of markedFolders) {
+            if (accessHere(mf, { isFolder: true }).allowed) continue;
             const dirAbs = path.join(dirs[side], 'memory', 'notes', ...mf.split('/'));
             const entries = await fs.readdir(dirAbs, { withFileTypes: true }).catch(() => []);
             for (const e of entries) {

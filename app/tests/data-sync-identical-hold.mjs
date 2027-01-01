@@ -21,7 +21,7 @@ import { searchArchive } from '../server/search.mjs';
 import { exclusionsForAgents, setExclusion } from '../server/memory/privacy.mjs';
 import { agentAccess, isNoteAllowedForAgents, setFolderAgentAccess } from '../server/notes/privacy.mjs';
 import { reconcileSyncArchive } from '../server/sync/engine.mjs';
-import { initKnownFolders, setExternalFolderHoldMs } from '../server/sync/folder-arrival.mjs';
+import { initKnownFolders, inspectRulesSig, setExternalFolderHoldMs } from '../server/sync/folder-arrival.mjs';
 import {
   clearIdenticalHold,
   setIdenticalCopyQuietMs,
@@ -633,10 +633,13 @@ try {
       assert.equal(await exists(path.join(dir, 'privacy', 'exclusions-DESKTOP-PC12345-3.json')), false);
 
       // A brand-new byte-identical copy of exclusions.json must NOT be trashed immediately by settleRules
-      // and must NOT release the waiting subfolder either.
+      // and must NOT change inspectRulesSig or release the waiting subfolder even when exclusions.json has a newer updated timestamp.
+      const sigBeforeIdentical = await inspectRulesSig(dir);
       const curRaw = await fs.readFile(path.join(dir, 'privacy', 'exclusions.json'), 'utf8');
       const identicalCopy = path.join(dir, 'privacy', 'exclusions-DESKTOP-PC12345.json');
       await atomicWriteFile(identicalCopy, curRaw, 'utf8');
+      const sigAfterIdentical = await inspectRulesSig(dir);
+      assert.equal(sigAfterIdentical.sig, sigBeforeIdentical.sig, 'identical settings copy mid-sync must not change inspectRulesSig');
       access = agentAccess(await exclusionsForAgents(dir));
       assert.equal(access('Reading/SubLater/Entry.md', { isFolder: false }).allowed, false, 'identical settings copy mid-sync must not release waiting subfolder');
       const settledAgain = await settleRules(dir);
@@ -996,7 +999,7 @@ try {
     await atomicWriteFile(dayAbs, `${dayHead}Initial day seed.\n`, 'utf8');
 
     srv = await startServer({ archiveDir: dirLive, port: 0 });
-    setIdenticalCopyQuietMs(50);
+    setIdenticalCopyQuietMs(200);
     try {
       const base = `http://${srv.host}:${srv.port}`;
       const headers = { 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' };
@@ -1072,15 +1075,15 @@ try {
       assert.equal(await exists(dayCopyAbs), true);
       assert.equal(await exists(chCopyAbs), true);
 
-      await sleep(70);
+      await sleep(230);
       const s2 = await scan();
       assert.equal(s2.conflicts.length, 0, 'running app retires waiting identical copies without conflicts');
       assert.equal(await exists(noteCopyAbs), false, 'running app retired note copy');
       assert.equal(await exists(dayCopyAbs), false, 'running app retired day copy');
       assert.equal(await exists(chCopyAbs), false, 'running app retired chapter copy');
 
-      // Wait past skew, then make ordinary external edits (fixing typo + deleting a line) to all three on disk.
-      await sleep(30);
+      // Wait past skew (min(5s, quietMs/2) = 100 ms), then make ordinary external edits (fixing typo + deleting a line) to all three on disk.
+      await sleep(130);
       const noteAfter = '# LivePlan\n\nSaved in app with the typo.\n';
       const dayAfterBody = 'Saved in app with the typo.\n';
       const chAfter = 'Saved chapter with the typo.\n';

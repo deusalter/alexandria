@@ -102,9 +102,8 @@ export async function inspectRulesSig(base) {
   const entries = await fs.readdir(privDir, { withFileTypes: true }).catch(() => []);
   const fileNames = entries.filter((e) => e.isFile()).map((e) => e.name).sort();
   const beside = fileNames.includes(RULES_NAME) ? fileNames : [...fileNames, RULES_NAME];
-  const parts = [];
-  let exists = false;
-  let maxUpdatedMs = 0;
+  const parsedFiles = [];
+  let primaryHash = null;
 
   for (const name of fileNames) {
     const abs = path.join(privDir, name);
@@ -120,13 +119,24 @@ export async function inspectRulesSig(base) {
       const parsed = JSON.parse(text);
       const updatedMs = typeof parsed?.updated === 'string' ? Date.parse(parsed.updated) : NaN;
       const fileTimeMs = Number.isFinite(updatedMs) ? updatedMs : (st ? st.mtimeMs : 0);
-      if (fileTimeMs > maxUpdatedMs) maxUpdatedMs = fileTimeMs;
       const h = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 16);
-      parts.push(`${name}:${buf.length}:${st ? Math.floor(st.mtimeMs) : 0}:${h}`);
-      exists = true;
+      if (name === RULES_NAME) primaryHash = h;
+      parsedFiles.push({ name, len: buf.length, mtime: st ? Math.floor(st.mtimeMs) : 0, h, fileTimeMs });
     } catch {
       if (name === RULES_NAME) return { ready: false, exists: false, sig: '', maxUpdatedMs: 0 };
     }
+  }
+
+  const parts = [];
+  let exists = false;
+  let maxUpdatedMs = 0;
+  for (const f of parsedFiles) {
+    // An identical conflict copy of `exclusions.json` (first half of a split sync write) carries no new
+    // settings from another computer and must not change `sig` or release waiting folders/files.
+    if (f.name !== RULES_NAME && primaryHash !== null && f.h === primaryHash) continue;
+    if (f.fileTimeMs > maxUpdatedMs) maxUpdatedMs = f.fileTimeMs;
+    parts.push(`${f.name}:${f.len}:${f.mtime}:${f.h}`);
+    exists = true;
   }
 
   if (!exists) return { ready: true, exists: false, sig: 'none', maxUpdatedMs: 0 };

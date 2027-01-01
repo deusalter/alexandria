@@ -49,10 +49,10 @@ function parseTrashedChapterName(trashFileName, msId) {
  * Move a chapter file into `<archive>/.trash/` using `moveToTrash` from `fs-atomic.mjs`.
  * Returns the destination trash path, or null if the file did not exist.
  */
-export async function trashChapterFile(archiveDir, msId, fileName) {
+export async function trashChapterFile(archiveDir, msId, fileName, { includeWaitingCopies = true } = {}) {
   if (!fileName) return null;
   const srcPath = safeResolve(manuscriptDir(archiveDir, msId), fileName);
-  const srcBuf = await fs.readFile(srcPath).catch(() => null);
+  const srcBuf = includeWaitingCopies ? await fs.readFile(srcPath).catch(() => null) : null;
   const waitingCopies = srcBuf
     ? await findIdenticalWaitingCopiesForFile(archiveDir, `manuscripts/${msId}/${fileName}`, srcBuf).catch(() => [])
     : [];

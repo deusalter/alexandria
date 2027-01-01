@@ -822,6 +822,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
 
     // 3. Collect files to move to `<archive>/.trash/` AFTER manuscript.json is written atomically.
     const filesToTrashAfterMeta = [];
+    const supersededFiles = new Set();
     for (const ch of removedDeclared) {
       const n = Number(ch.n);
       const read = diskReadsByN.get(n) || (await readChapterBytes(msDir, ch, dirEntries, existingChapters));
@@ -928,6 +929,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
           await cacheChapterStat(targetPath, chRev, chWords);
           if (!existing && oldFile && !isSameFileName(oldFile, targetFile)) {
             filesToTrashAfterMeta.push(oldFile);
+            supersededFiles.add(oldFile);
           }
         }
         editedNow = !prevRead || prevRead.rev !== chRev;
@@ -979,6 +981,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
               await trashUnaccountedFileAtTarget(archiveDir, msDir, targetFile, onDisk.file);
               await atomicWriteFile(targetPath, onDisk.buf);
               filesToTrashAfterMeta.push(onDisk.file);
+              supersededFiles.add(onDisk.file);
             }
             await cacheChapterStat(targetPath, chRev, chWords);
           }
@@ -1081,7 +1084,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
     for (const oldFile of filesToTrashAfterMeta) {
       if (!oldFile) continue;
       if (activeFilesLower.has(oldFile.normalize('NFC').toLowerCase())) continue;
-      await trashChapterFile(archiveDir, msId, oldFile);
+      await trashChapterFile(archiveDir, msId, oldFile, { includeWaitingCopies: !supersededFiles.has(oldFile) });
     }
     // Keep chapter plans in lockstep: trash plans of removed chapters and restore plans of restored chapters.
     const removedPlanNs = [
