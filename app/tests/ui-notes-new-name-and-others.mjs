@@ -24,7 +24,7 @@ const archiveDir = path.join(root, 'archive');
 
 await ensureArchiveLayout(archiveDir);
 await ensureDir(path.join(archiveDir, 'memory', 'notes', 'Harbour'));
-await ensureDir(path.join(archiveDir, 'memory', 'templates', 'note'));
+await ensureDir(path.join(archiveDir, 'templates', 'note'));
 await ensureDir(path.join(archiveDir, 'books', 'w-harbour', 'text'));
 
 await createNote(archiveDir, { path: 'Existing.md', content: 'Initial line.\n' });
@@ -37,7 +37,7 @@ await fs.writeFile(
   }) + '\n',
 );
 await fs.writeFile(
-  path.join(archiveDir, 'memory', 'templates', 'note', 'Draft Note.md'),
+  path.join(archiveDir, 'templates', 'note', 'Draft Note.md'),
   'Opening line.\n',
 );
 await atomicWriteJson(path.join(archiveDir, 'books', 'w-harbour', 'meta.json'), {
