@@ -413,10 +413,18 @@ try {
       }
 
       releaseSessions();
-      await p.waitForFunction(() => /about /i.test(document.querySelector('.lib-flap-facts')?.textContent || ''));
-      await p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      await p.waitForFunction(async () => {
+        const { cachedReadingSessions } = await import('/ui/js/book-summary.js');
+        return Boolean(cachedReadingSessions());
+      });
+      // Also fire a same-book redraw (archive:changed) right before Enter/mouseup to cover both patch paths.
+      await p.evaluate(async () => {
+        const { emit } = await import('/ui/js/bus.js');
+        emit('archive:changed', { changes: [{ kind: 'work', action: 'change', id: 'w-headed-scan' }] });
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      });
 
-      // Expanded description must NOT collapse when late reading sessions arrive.
+      // Expanded description must NOT collapse when late reading sessions or archive updates arrive.
       assert.equal(await p.locator('.lib-flap .bk-desc-more').getAttribute('aria-expanded'), 'true', 'flap description stays expanded across late sessions');
       if (how === 'enter') {
         assert.equal(await p.evaluate(() => document.activeElement === window.__flapStill), true, 'flap focus stays on Still reading across late sessions');
@@ -429,6 +437,43 @@ try {
         const activeCls = await p.evaluate(() => document.activeElement?.className || '');
         assert.ok(activeCls.includes('lib-flap-open'), 'flap focus moves to primary open button after Still reading: ' + activeCls);
       }
+      await ctx.close();
+    }
+
+    // 1b. Library details flap (in-progress book): late /api/reading/sessions adds pace timePhrase into .lib-flap-facts in place
+    {
+      const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, timezoneId: 'UTC', reducedMotion: 'reduce' });
+      await authenticateContext(ctx, { baseUrl: srv.baseUrl, token: srv.token });
+      const p = await ctx.newPage();
+      p.setDefaultTimeout(process.env.CI ? 20000 : 10000);
+      let releaseSessions = null;
+      let held = false;
+      const sessionsGate = new Promise(r => { releaseSessions = r; });
+      await p.route('**/api/reading/sessions*', async route => {
+        held = true;
+        await sessionsGate;
+        await route.fulfill({ json: { rows: paceSessions, active: null } });
+      });
+
+      await p.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#library`);
+      await p.waitForSelector('.lib-lead');
+      await p.evaluate(async (tid) => {
+        const { store } = await import('/ui/js/store.js');
+        store.set('place.w-headed-scan', { textId: tid, block: `${tid}:12`, at: 0, book: 0.35 });
+        location.hash = '#library/w-headed-scan';
+      }, headedTextId);
+      await p.waitForSelector('.lib-flap:not([hidden]) .lib-flap-open');
+      await p.waitForSelector('.lib-flap .bk-desc-more');
+      await p.locator('.lib-flap .bk-desc-more').click();
+      for (let i = 0; i < 40 && !held; i++) await p.waitForTimeout(25);
+      assert.equal(held, true, 'expected /api/reading/sessions to be held for in-progress flap');
+
+      await p.locator('.lib-flap .lib-flap-open').focus();
+      await p.evaluate(() => { window.__flapOpen = document.activeElement; });
+      releaseSessions();
+      await p.waitForFunction(() => /about /i.test(document.querySelector('.lib-flap-facts')?.textContent || ''));
+      assert.equal(await p.locator('.lib-flap .bk-desc-more').getAttribute('aria-expanded'), 'true', 'expanded description stays open when pace time arrives');
+      assert.equal(await p.evaluate(() => document.activeElement === window.__flapOpen), true, 'open button stays same focused node when pace time arrives');
       await ctx.close();
     }
 
