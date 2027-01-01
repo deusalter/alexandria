@@ -874,7 +874,7 @@ async function run() {
 
       // 1. Read source into Library (applies catalogue title/author/year without stamping user edits).
       const read1 = await apiJson(srv.baseUrl, 'POST', `/api/scholar/sources/${srcId}/read`, {});
-      assert.equal(read1.status, 200, read1.text);
+      assert.equal(read1.status, 201, read1.text);
       const wid = read1.json.workId;
       assert.ok(wid);
 
@@ -894,7 +894,7 @@ async function run() {
 
       // 4. Read the same source again (re-imports with catalogue title/author/year).
       const read2 = await apiJson(srv.baseUrl, 'POST', `/api/scholar/sources/${srcId}/read`, {});
-      assert.equal(read2.status, 200, read2.text);
+      assert.equal(read2.status, 201, read2.text);
 
       // 5. Restore the trashed book -> person's own title, author, and year must survive.
       const restRes = await apiJson(srv.baseUrl, 'POST', `/api/trash/${encodeURIComponent(trashId)}/restore`);
