@@ -17,13 +17,13 @@ import { signedNote } from './word-note.js';
 export function makeSecond(o) {
   const page = h('div', { class: 'writing-page second' }); o.place.replaceChildren(page);
   let owed = null, frame = 0, spot = null, over = null, rest = 0, going = 0;   // going: a place gone to that the pane has not scrolled to yet
-  let shown = null, activeEl = null, quietFocus = null;   // footnote or note currently open in the bottom dock
+  let shown = null, activeEl = null, quietFocus = null, pressingMark = false;   // footnote or note currently open in the bottom dock
   const view = new EditorView({ parent: page, state: EditorState.create({ doc: o.of().doc, extensions: [
     places, presses, setting({ ...o.set, still: true }), EditorState.readOnly.of(true), EditorView.editable.of(false), EditorView.lineWrapping, EditorView.perLineTextDirection.of(true),
     EditorView.contentAttributes.of({ class: 'ed', tabindex: '0', 'aria-label': 'Beside the page', ...(o.lang ? { lang: o.lang } : {}) }), EditorView.clipboardOutputFilter.of(copied),
     EditorView.updateListener.of((u) => {
       if (u.docChanged && spot != null) spot = u.changes.mapPos(spot);
-      if (u.docChanged && shown) shown.pos = u.changes.mapPos(shown.pos);
+      if (u.docChanged && shown) shown.pos = u.changes.mapPos(shown.pos, 1);
       if (u.selectionSet && u.transactions.some((t) => t.isUserEvent('select'))) spot = u.state.selection.main.head;
     }),
   ] }) });
@@ -56,15 +56,31 @@ export function makeSecond(o) {
   };
   const findMark = (info) => {
     if (!info) return null;
-    if (activeEl?.isConnected) return activeEl;
+    if (activeEl?.isConnected) {
+      const p = view.posAtDOM(activeEl);
+      if (info.kind === 'foot' ? (activeEl.dataset.id === info.id && p === info.pos) : p === info.pos) return activeEl;
+    }
     const sel = info.kind === 'foot' ? '.ed-ref' : '.ed-mark';
-    return [...view.contentDOM.querySelectorAll(sel)].find((x) => (info.kind === 'foot' ? x.dataset.id === info.id : view.posAtDOM(x) === info.pos)) || null;
+    const all = [...view.contentDOM.querySelectorAll(sel)];
+    return all.find((x) => view.posAtDOM(x) === info.pos && (info.kind !== 'foot' || x.dataset.id === info.id))
+      || (info.kind === 'foot' ? all.find((x) => x.dataset.id === info.id) : null)
+      || null;
   };
   function clearMark() {
     if (activeEl) {
       activeEl.classList.remove('lit');
       if (activeEl.hasAttribute('aria-expanded')) activeEl.setAttribute('aria-expanded', 'false');
       activeEl = null;
+    }
+  }
+  function syncMark(info, markEl = null) {
+    const el = (markEl?.isConnected && markEl) || findMark(info);
+    if (activeEl && activeEl !== el) clearMark();
+    activeEl = el;
+    if (activeEl) {
+      activeEl.classList.add('lit');
+      if (activeEl.hasAttribute('aria-expanded')) activeEl.setAttribute('aria-expanded', 'true');
+      if (activeEl.title !== info.text) activeEl.title = info.text;
     }
   }
   function closeDock(restoreFocus = false) {
@@ -84,12 +100,7 @@ export function makeSecond(o) {
   function renderDock(info, markEl, { focus = false, pinned = true, say = false } = {}) {
     clearMark();
     shown = { ...info, pinned };
-    activeEl = markEl || findMark(info);
-    if (activeEl) {
-      activeEl.classList.add('lit');
-      if (activeEl.hasAttribute('aria-expanded')) activeEl.setAttribute('aria-expanded', 'true');
-      if (activeEl.title !== info.text) activeEl.title = info.text;
-    }
+    syncMark(info, markEl);
     const words = h('div', { class: 'nt', tabindex: '-1' }, info.text);
     const card = info.kind === 'foot'
       ? h('div', { class: 'fnote' }, h('span', { class: 'fnmark', 'aria-hidden': 'true' }, info.no + ' '), words)
@@ -119,11 +130,19 @@ export function makeSecond(o) {
       const next = readAt(shown.kind, shown.pos, shown.id);
       if (!next) closeDock(false);
       else if (next.text !== shown.text || next.no !== shown.no) renderDock(next, findMark(next), { pinned: shown.pinned });
+      else {
+        shown.pos = next.pos;
+        shown.key = next.key;
+        syncMark(shown);
+      }
     }
   }
   function caught() { cancelAnimationFrame(frame); frame = 0; const c = owed; owed = null; if (c) view.dispatch({ changes: c }); }
 
   // It has no margins: what a footnote or a note to yourself says is shown over its mark on hover, previews in the dock on keyboard focus, and pins open in the dock on press or tap.
+  const endPress = () => { pressingMark = false; };
+  const onDocFocusIn = (e) => { if (shown && !shown.pinned && !page.contains(e.target)) closeDock(false); };
+  document.addEventListener('focusin', onDocFocusIn, true);
   view.dom.addEventListener('mouseover', (e) => {
     const el = e.target.closest?.('.ed-ref, .ed-mark'); if (!el) return;
     const info = readMark(el), now = info?.text || '';
@@ -135,14 +154,18 @@ export function makeSecond(o) {
       if (shown && !shown.pinned && !dock.contains(e.target)) closeDock(false);
       return;
     }
-    if (el === quietFocus) return;
+    if (pressingMark || el === quietFocus) return;
     const info = readMark(el);
     if (!info) return;
     if (shown && shown.key === info.key && shown.pinned) return;
     renderDock(info, el, { focus: false, pinned: false, say: true });
   });
   view.dom.addEventListener('focusout', (e) => {
-    if (shown && !shown.pinned && !e.relatedTarget?.closest?.('.ed-ref, .ed-mark') && !dock.contains(e.relatedTarget)) closeDock(false);
+    const next = e.relatedTarget;
+    if (shown && !shown.pinned && !(next && view.dom.contains(next) && next.closest?.('.ed-ref, .ed-mark')) && !dock.contains(next)) closeDock(false);
+  });
+  page.addEventListener('focusout', (e) => {
+    if (shown && !shown.pinned && (!e.relatedTarget || !page.contains(e.relatedTarget))) closeDock(false);
   });
   view.dom.addEventListener('click', (e) => {
     const el = e.target.closest?.('.ed-ref, .ed-mark');
@@ -158,7 +181,14 @@ export function makeSecond(o) {
     else renderDock(info, el, { focus: true, pinned: true, say: true });
   });
   page.addEventListener('pointerdown', (e) => {
-    if (shown && !dock.contains(e.target) && !e.target.closest?.('.ed-ref, .ed-mark')) closeDock(false);
+    const el = e.target.closest?.('.ed-ref, .ed-mark');
+    if (el) {
+      pressingMark = true;
+      window.addEventListener('pointerup', endPress, { once: true, capture: true });
+      window.addEventListener('pointercancel', endPress, { once: true, capture: true });
+      return;
+    }
+    if (shown && !dock.contains(e.target)) closeDock(false);
   });
 
   // As wide as the page is set, or as there is room for.
@@ -182,5 +212,5 @@ export function makeSecond(o) {
   }
 
   dress();
-  return { view, go, at, step, follow, dress, key, chapter: (n) => { caught(); const s = sectionOf(st(), 'chapter', n); if (s) go(s.body); return !!s; }, focus: () => view.contentDOM.focus({ preventScroll: true }), destroy() { clearTimeout(rest); cancelAnimationFrame(frame); closeDock(false); dock.remove(); view.destroy(); page.remove(); } };
+  return { view, go, at, step, follow, dress, key, chapter: (n) => { caught(); const s = sectionOf(st(), 'chapter', n); if (s) go(s.body); return !!s; }, focus: () => view.contentDOM.focus({ preventScroll: true }), destroy() { clearTimeout(rest); cancelAnimationFrame(frame); document.removeEventListener('focusin', onDocFocusIn, true); window.removeEventListener('pointerup', endPress, true); window.removeEventListener('pointercancel', endPress, true); closeDock(false); dock.remove(); view.destroy(); page.remove(); } };
 }

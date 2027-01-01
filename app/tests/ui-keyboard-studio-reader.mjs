@@ -87,6 +87,173 @@ const checks = [
     await p.close();
   }),
 
+  () => check('Studio beside & draft: real mouse press low in the pane (y = 720, 735, 750, 780) opens short and long notes, focus-out to draft hides preview, and typing before a mark keeps it lit and toggleable', async () => {
+    const longFoot = 'Long harbour note ' + 'detailing the northern mooring steps, iron rings, and winter tide tables across the quay. '.repeat(6);
+    const ch1Paras = Array.from({ length: 30 }, (_, i) => {
+      const n = i + 1;
+      const inline = n === 22 ? '<!-- Long inline note ' + 'describing the lanterns along the breakwater wall before dawn. '.repeat(5) + '-->' : '';
+      return `Step ${n} along the stone stair[^${n}] beside the winter harbour quay where the tide turns at dusk${inline}.`;
+    });
+    const ch1Defs = Array.from({ length: 30 }, (_, i) => {
+      const n = i + 1;
+      return `[^${n}]: ${n === 21 ? longFoot : `Short stair note ${n}.`}`;
+    });
+    const ch2Paras = Array.from({ length: 30 }, (_, i) => {
+      const n = i + 1;
+      const inline = n === 22 ? '<!-- Draft long inline note ' + 'recording the draft harbor lantern schedule before dawn. '.repeat(5) + '-->' : '';
+      return `Draft stair ${n} line[^${n}] overlooking the sheltered winter cove and stone breakwater${inline}.`;
+    });
+    const ch2Defs = Array.from({ length: 30 }, (_, i) => {
+      const n = i + 1;
+      return `[^${n}]: ${n === 21 ? 'Draft long footnote ' + 'with extended commentary about the harbor logbook and mooring ropes. '.repeat(6) : `Draft short note ${n}.`}`;
+    });
+
+    const { p } = await openDraft([
+      { n: 1, title: 'Stairway', text: [...ch1Paras, ...ch1Defs].join('\n\n') },
+      { n: 2, title: 'Cove Watch', text: [...ch2Paras, ...ch2Defs].join('\n\n') },
+    ]);
+
+    await p.keyboard.press('Alt+b');
+    await p.click('.beside-kinds button:text-is("Chapters")');
+    await p.locator('.beside-book', { hasText: 'Stairway' }).click();
+    await p.waitForSelector('.writing-page.second button.ed-ref');
+
+    // Scroll a mark in a pane to a specific viewport Y, click its center with the real mouse, and verify it opens cleanly.
+    const placeMarkAtY = async (paneSel, markSel, targetY) => {
+      return p.evaluate(async ({ paneSel, markSel, targetY }) => {
+        const sc = document.querySelector(`${paneSel} .cm-scroller`);
+        if (!sc) return null;
+        let el = document.querySelector(`${paneSel} ${markSel}`);
+        for (let step = 0; !el && step < 12; step++) {
+          sc.scrollTop += 260;
+          await new Promise((r) => requestAnimationFrame(r));
+          el = document.querySelector(`${paneSel} ${markSel}`);
+        }
+        if (!el) return null;
+        for (let i = 0; i < 4; i++) {
+          const r0 = el.getBoundingClientRect();
+          const dy = Math.round(r0.top + r0.height / 2 - targetY);
+          if (Math.abs(dy) <= 1) break;
+          sc.scrollTop += dy;
+          await new Promise((r) => requestAnimationFrame(r));
+          el = document.querySelector(`${paneSel} ${markSel}`);
+          if (!el) return null;
+        }
+        const r = el.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2, top: r.top, bottom: r.bottom };
+      }, { paneSel, markSel, targetY });
+    };
+
+    // 1. Beside pane: real mouse clicks on short footnotes at y = 720, 735, 750, 780 -> each opens pinned dock and toggles closed on a second press.
+    for (const [idx, y] of [[15, 720], [16, 735], [17, 750], [18, 780]]) {
+      const sel = `button.ed-ref[data-id="${idx}"]`;
+      const pt = await placeMarkAtY('.writing-page.second', sel, y);
+      ok(pt && Math.abs(pt.y - y) <= 4, `positioned beside ref ${idx} near y=${y}: ${JSON.stringify(pt)}`);
+      await p.mouse.click(pt.x, pt.y);
+      await p.waitForSelector('.writing-page.second .second-dock:not([hidden]) .fnote');
+      const state = await p.evaluate((s) => {
+        const dock = document.querySelector('.writing-page.second .second-dock');
+        const btn = document.querySelector(`.writing-page.second ${s}`);
+        const r = btn?.getBoundingClientRect();
+        return {
+          text: dock?.textContent || '',
+          inDock: Boolean(dock?.contains(document.activeElement)),
+          lit: Boolean(btn?.classList.contains('lit')),
+          expanded: btn?.getAttribute('aria-expanded'),
+          x: r ? r.left + r.width / 2 : 0,
+          y: r ? r.top + r.height / 2 : 0,
+        };
+      }, sel);
+      ok(state.text.includes(`Short stair note ${idx}.`), `beside y=${y} opened note ${idx}: ${JSON.stringify(state)}`);
+      ok(state.inDock && state.lit && state.expanded === 'true', `beside y=${y} pinned dock with focus inside dock: ${JSON.stringify(state)}`);
+      // Second real click on the mark closes the dock.
+      await p.mouse.click(state.x, state.y);
+      await p.waitForSelector('.writing-page.second .second-dock', { state: 'hidden' });
+    }
+
+    // 2. Beside pane: long footnote (tall dock) at y = 735 and long inline note at y = 750 both open pinned on first real mouse press.
+    for (const [sel, y, expectText, kind] of [
+      ['button.ed-ref[data-id="21"]', 735, 'Long harbour note', 'long footnote'],
+      ['button.ed-mark', 750, 'Long inline note', 'long inline note'],
+    ]) {
+      const pt = await placeMarkAtY('.writing-page.second', sel, y);
+      ok(pt && Math.abs(pt.y - y) <= 4, `positioned beside ${kind} near y=${y}: ${JSON.stringify(pt)}`);
+      await p.mouse.click(pt.x, pt.y);
+      await p.waitForSelector('.writing-page.second .second-dock:not([hidden])');
+      const st = await p.evaluate(() => {
+        const dock = document.querySelector('.writing-page.second .second-dock');
+        return { text: dock?.textContent || '', inDock: Boolean(dock?.contains(document.activeElement)) };
+      });
+      ok(st.text.includes(expectText) && st.inDock, `beside ${kind} at y=${y} pinned open: ${JSON.stringify(st)}`);
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('.writing-page.second .second-dock', { state: 'hidden' });
+    }
+
+    // 3. Draft pane (narrow while Beside is open): real mouse press on short and long footnotes/inline notes low in the pane opens .desk-dock cleanly.
+    for (const [sel, y, expectText, kind] of [
+      ['.ed-ref[data-id="16"]', 720, 'Draft short note 16.', 'draft short footnote'],
+      ['.ed-ref[data-id="21"]', 735, 'Draft long footnote', 'draft long footnote'],
+      ['.ed-mark', 735, 'Draft long inline note', 'draft long inline note'],
+    ]) {
+      const pt = await placeMarkAtY('.desk-host > .writing-page', sel, y);
+      ok(pt && Math.abs(pt.y - y) <= 6, `positioned ${kind} near y=${y}: ${JSON.stringify(pt)}`);
+      await p.mouse.click(pt.x, pt.y);
+      await p.waitForSelector('.desk-host > .desk-dock:not([hidden])');
+      const dockText = await p.textContent('.desk-host > .desk-dock');
+      ok(dockText.includes(expectText), `${kind} at y=${y} opened draft dock: ${dockText}`);
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('.desk-host > .desk-dock', { state: 'hidden' });
+    }
+
+    // 4. Later #1: keyboard focus preview in Beside closes and un-lights its mark when focus leaves for the draft.
+    await placeMarkAtY('.writing-page.second', 'button.ed-ref[data-id="15"]', 400);
+    await p.locator('.writing-page.second button.ed-ref[data-id="15"]').focus();
+    await p.waitForSelector('.writing-page.second .second-dock:not([hidden]) .fnote');
+    ok(await p.evaluate(() => document.querySelector('.writing-page.second button.ed-ref[data-id="15"]')?.classList.contains('lit')), 'preview mark is lit');
+    await p.locator('.desk-host > .writing-page .cm-content').click({ position: { x: 40, y: 80 } });
+    await p.waitForSelector('.writing-page.second .second-dock', { state: 'hidden' });
+    const afterLeave = await p.evaluate(() => {
+      const btn = document.querySelector('.writing-page.second button.ed-ref[data-id="15"]');
+      return { lit: Boolean(btn?.classList.contains('lit')), expanded: btn?.getAttribute('aria-expanded') };
+    });
+    equal([afterLeave.lit, afterLeave.expanded], [false, 'false'], 'leaving beside preview for draft clears lit and aria-expanded');
+
+    // 5. Later #2: stand Chapter 2 beside itself, pin open its inline note and footnote, type before each in the draft -> mark stays lit + aria-expanded="true", and clicking it closes instead of reopening.
+    await p.click('.beside-name');
+    await p.click('.beside-kinds button:text-is("Chapters")');
+    await p.locator('.beside-book', { hasText: 'Cove Watch' }).click();
+    await p.waitForSelector('.writing-page.second button.ed-ref');
+
+    for (const [sel, label] of [['button.ed-mark', 'inline note'], ['button.ed-ref[data-id="21"]', 'footnote']]) {
+      const pt = await placeMarkAtY('.writing-page.second', sel, 500);
+      ok(pt, `found ${label} in beside chapter`);
+      await p.mouse.click(pt.x, pt.y);
+      await p.waitForSelector('.writing-page.second .second-dock:not([hidden])');
+      // Type in the draft right before this chapter's first paragraph (shifting offsets before the mark).
+      await p.evaluate(() => {
+        const view = AX.state.page.view;
+        const pos = view.state.doc.toString().indexOf('Draft stair 1');
+        view.dispatch({ changes: { from: pos, insert: 'Added words ' } });
+      });
+      await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const afterType = await p.evaluate((s) => {
+        const btn = document.querySelector(`.writing-page.second ${s}`);
+        const r = btn?.getBoundingClientRect();
+        return {
+          dockOpen: !document.querySelector('.writing-page.second .second-dock')?.hidden,
+          lit: Boolean(btn?.classList.contains('lit')),
+          expanded: btn?.getAttribute('aria-expanded'),
+          x: r ? r.left + r.width / 2 : 0,
+          y: r ? r.top + r.height / 2 : 0,
+        };
+      }, sel);
+      equal([afterType.dockOpen, afterType.lit, afterType.expanded], [true, true, 'true'], `typing before ${label} keeps mark lit and expanded: ${JSON.stringify(afterType)}`);
+      await p.mouse.click(afterType.x, afterType.y);
+      await p.waitForSelector('.writing-page.second .second-dock', { state: 'hidden' });
+    }
+    await p.close();
+  }),
+
   () => check('Reader turned pages: Escape returns focus to a passage in sight on the open spread, never pages away', async () => {
     const { a, p } = await openDraft([{ n: 1, title: 'One', text: 'Draft.' }]);
     await p.goto(`${a.base}/ui/index.html?theme=mordant&light=day&nohint#reader/t-moby-dick-1`, { timeout: 45000 });
