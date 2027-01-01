@@ -353,10 +353,10 @@ try {
     const folderBtn = page.locator('.nc-dir', { hasText: 'Field Notes' }).first();
     await folderBtn.waitFor({ state: 'visible', timeout: 15000 });
     await folderBtn.click();
-    const noteRow = page.locator('.nc-row', { hasText: 'Shoal Soundings' }).first();
+    const noteRow = page.locator('a.nc-note', { hasText: 'Shoal Soundings' }).first();
     await noteRow.waitFor({ state: 'visible', timeout: 15000 });
     await noteRow.click();
-    await page.waitForFunction(() => Boolean(document.querySelector('.nt-leaf')?.textContent?.includes('Shoal Soundings')), null, { timeout: 15000, polling: 50 });
+    await page.waitForFunction(() => Boolean(document.querySelector('.nt-leaf')?.textContent?.includes('northern headland')), null, { timeout: 15000, polling: 50 });
     await page.waitForTimeout(300);
     const notesMainTop = await page.evaluate(() => document.getElementById('main')?.getBoundingClientRect().top || 0);
     assert.ok(notesMainTop >= 52, `Expected folded Notes #main top >= 52, got ${notesMainTop}`);
