@@ -480,6 +480,7 @@ export function makeWord(o) {
       bounds,
       label: 'Look up',
       className: 'word-panel word-leaf',
+      snapSelector: '.lw-entry',
       head: typedMode ? [field, language] : [headOf(null, cleaned), language],
       focus: typedMode ? field : true,
       from,

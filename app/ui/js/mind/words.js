@@ -10,6 +10,7 @@ import { nothing, toast } from '../pieces.js';
 import { replace } from '../router.js';
 import { runs } from '../script.js';
 import { state } from '../state.js';
+import { localDate } from './dates.js';
 
 const month = d => d.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
 const escaped = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -147,7 +148,7 @@ export async function words(P, ctx) {
     if (!all.length) A.meta.words = false;
     if (!all.length) { page.remove(); if (!none) P.page.append(none = nothing('No words yet', h('a', { class: 'primary', href: '#library' }, 'Go to the Library'))); return; }
     none?.remove(); none = null; let was = '';
-    run.replaceChildren(...all.flatMap(w => { const m = w.date ? month(new Date(w.date)) : was, head = m === was ? null : h('h2', null, was = m); return [head, entry(w)].filter(Boolean); }));
+    run.replaceChildren(...all.flatMap(w => { const m = w.date ? month(localDate(w.date)) : was, head = m === was ? null : h('h2', null, was = m); return [head, entry(w)].filter(Boolean); }));
     if (!page.isConnected) P.leaf.append(page);
     again();
   }

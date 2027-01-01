@@ -91,7 +91,7 @@ async function on(name, work, { hour = 12, before = null } = {}) {
   await page.addInitScript(() => addEventListener('message', e => e.data?.type === 'graph.ready' && (window.isReady = true)));
   try {
     await before?.(page);
-    await page.goto(`${srv.baseUrl}/ui/graphs/${name}/index.html?embed=1&hosted=1&calm=0.2`, { waitUntil: 'commit' });
+    await page.goto(`${srv.baseUrl}/ui/graphs/${name}/index.html?embed=1&hosted=1&calm=0.2&hour=12`, { waitUntil: 'commit' });
     await page.waitForFunction(() => window.isReady && window.graph?.wear);
     const wear = made => page.evaluate(m => window.graph.wear(m).catch(e => e.message), made && { graph: name, ...made });
     // The picture once the graph says that it rests. Two alike would not do: on a busy computer nothing may have come yet between them.
