@@ -9,7 +9,7 @@ const KEEP = 'ax.sides.';
 export function makeFacing(c) {
   const { o, pages, order, scroller } = c;
   const book = `${KEEP}${o.book?.id || order[0]}.${order.length}`;
-  let sig = '', cols = new Map(), mate = null, walking = false, later = 0, writing = 0, gone = false;
+  let sig = '', cols = new Map(), mate = null, walking = false, walkAgain = false, later = 0, writing = 0, gone = false;
 
   // ---- which side ----
   const paired = () => c.type().turned && Boolean(c.geo()?.spread) && !o.scan && order.length > 1;
@@ -184,8 +184,10 @@ export function makeFacing(c) {
     }
   }
   async function walk() {
-    if (walking || gone || !paired()) return;
+    if (gone || !paired()) return;
+    if (walking) { walkAgain = true; return; }
     walking = true;
+    walkAgain = false;
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     try {
       await wait(1200); await document.fonts.ready;
@@ -193,12 +195,15 @@ export function makeFacing(c) {
       for (const [id, n] of cols) o.onMeasured?.(id, n);   // what was counted before is told again
       for (const id of order) {
         if (have(id) !== null) continue;
-        while (!gone && !c.dead() && c.busy()) await wait(500);
+        while (!gone && !c.dead() && c.busy()) await wait(400);
         if (gone || c.dead() || !paired() || (current(), sig !== at)) break;
         if (!await measure(id)) break;
-        await wait(40);
+        await wait(24);
       }
-    } catch { /* counted another time */ } finally { walking = false; }
+    } catch { /* counted another time */ } finally {
+      walking = false;
+      if (walkAgain && !gone && !c.dead() && paired()) { walkAgain = false; walk(); }
+    }
   }
 
   // ---- what stands around the pages, and the leaf ----

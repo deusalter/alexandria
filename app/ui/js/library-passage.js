@@ -88,6 +88,80 @@ const skip = /^(h|heading|image|break|table|epigraph|motto|quote|chapter-marker|
 const usable = b => !b.duplicateTitle && !skip.test(b.kind) && !skip.test(b.type) &&
   b.text && /\p{L}/u.test(b.text) && !/^(?:(?:chapter|book|part)\s+)?(?:\d+|[ivxlcdm]+)[.:\s]*$/i.test(b.text.trim());
 
+/** Trim an unusually long sentence cleanly on a word boundary with an ellipsis. */
+export function trimPassageText(raw, maxChars = 320) {
+  const s = String(raw || '').trim();
+  if (!s || s.length <= maxChars) return s;
+  const cut = s.slice(0, maxChars - 1).replace(/\s+\S*$/, '').replace(/[,;:\s–—-]+$/, '');
+  return (cut || s.slice(0, maxChars - 1).trim()) + '…';
+}
+
+/**
+ * Pick the first whole sentence belonging to the page you stopped on (or last sentence when finished),
+ * shared by the Library details card and the book's own page so both always quote the same passage.
+ */
+export function pickPassageFromBlocks(blocks, { blockId = null, at = 0, done = false, skipTitles = [], maxChars = 320 } = {}) {
+  if (!Array.isArray(blocks) || !blocks.length) return null;
+  if (done) {
+    const b = blocks.at(-1);
+    const parts = sentences(b.text);
+    const start = parts.at(-1);
+    if (!start) return null;
+    const [s0, s1] = start;
+    return { block: b, start: s0, end: s1, text: trimPassageText(b.text.slice(s0, s1), maxChars) };
+  }
+
+  const hereIdx = blockId ? blocks.findIndex(b => b.id === blockId) : -1;
+  let b = null;
+  let start = null;
+  if (hereIdx >= 0) {
+    const here = blocks[hereIdx];
+    const parts = sentences(here.text);
+    const rawOff = Math.max(0, Number(at) || 0);
+    const off = rawOff + (here.text.slice(rawOff).match(/^\s*/)?.[0].length || 0);
+    // If the saved offset lands at the start (or opening words) of a sentence, quote that sentence;
+    // if it lands deep inside a carryover sentence from the previous page, take the first whole sentence
+    // that begins on this page (advancing to the next paragraph if this one ends with the carryover).
+    const nearStart = parts.find(([s0, s1]) => s1 > off && off - s0 <= 12);
+    const onPage = nearStart || parts.find(([s0]) => s0 >= off);
+    if (onPage) {
+      b = here;
+      start = onPage;
+    } else {
+      const next = blocks[hereIdx + 1];
+      const nextParts = next ? sentences(next.text) : [];
+      if (next && nextParts.length) {
+        b = next;
+        start = nextParts[0];
+      } else {
+        b = here;
+        start = parts.find(([, s1]) => s1 > off) || parts.at(-1);
+      }
+    }
+  } else {
+    const titleSet = new Set(skipTitles.filter(Boolean));
+    b = blocks.find(x => !titleSet.has(x.text) && (x.kind === 'verse' || /[.!?。！？।]/u.test(x.text)));
+    if (b) {
+      const parts = sentences(b.text);
+      start = parts[0] || null;
+    }
+  }
+  if (!b || !start) return null;
+
+  const [s0, s1] = start;
+  let text = trimPassageText(b.text.slice(s0, s1), maxChars);
+  if (!text.endsWith('…')) {
+    const next = blocks[blocks.indexOf(b) + 1];
+    const rest = b.text.slice(s1).trim() || next?.text || '';
+    for (const pair of sentences(rest)) {
+      const more = rest.slice(...pair).trim();
+      if (!more || text.length > 150 || text.length + 1 + more.length > maxChars) break;
+      text += ' ' + more;
+    }
+  }
+  return { block: b, start: s0, end: s1, text };
+}
+
 export async function passage(w, may) {
   if (w.id.startsWith('ms-')) return ending(w, may);
   if (!may(w.id)) return;
@@ -109,7 +183,7 @@ export async function passage(w, may) {
         } else if (mark.targetType === 'footnote' || !chapter.blocks?.some(b => b.id === target)) continue;
       }
       const quote = mark.quote.trim(), last = sentences(quote).at(-1);
-      return { text: last ? quote.slice(...last) : quote, href: '#reader/' + mark.textId + '?at=' + encodeURIComponent(mark.id) };
+      return { text: trimPassageText(last ? quote.slice(...last) : quote, 320), textId: mark.textId, href: '#reader/' + mark.textId + '?at=' + encodeURIComponent(mark.id) };
     }
   }
   // A lean catalogue may omit the contents, or group chapters under a section.
@@ -117,31 +191,26 @@ export async function passage(w, may) {
     ? (await A.loadWorkTexts(w.id)).map(t => ({ ...t, textId: t.id })) : w.toc || [];
   const body = toc.filter(t => !/-pre-\d+$/.test(t.textId) && t.matter !== 'front' && t.matter !== 'back');
   const last = body[endsWith(body.map(t => ({ id: t.textId, chars: t.chars })))];
-  const id = done ? last?.textId : kept?.textId || body.find(t => t.textId === w.startTextId)?.textId || body[0]?.textId || w.startTextId;
+  const id = done ? last?.textId : kept?.textId || store.get('last.' + w.id, null) || body.find(t => t.textId === w.startTextId)?.textId || body[0]?.textId || w.startTextId;
   if (!id || !may(id) || !A.loadText) return;
   const t = await A.loadText(id, { prefetch: false });
   if (t?.workId !== w.id) return;
   const hereAt = !done && kept?.block ? t.blocks.findIndex(b => b.id === kept.block) : 0;
   const blocks = t.blocks.slice(Math.max(0, hereAt)).filter(b => usable(b) && may(b.id));
-  const here = !done && blocks.find(b => b.id === kept?.block);
-  const b = done ? blocks.at(-1) : here || blocks.find(b => b.text !== t.title && b.text !== w.title &&
-    (b.kind === 'verse' || /[.!?。！？।]/u.test(b.text)));
-  if (!b) return;
-  const parts = sentences(b.text);
-  const start = done ? parts.at(-1) : parts.find(([, end]) => end > (here && kept.at || 0)) || parts.at(-1);
-  if (!start) return;
-  const [at, end] = start;
-  let text = b.text.slice(at, end).trim();
-  if (!done) {
-    const next = blocks[blocks.indexOf(b) + 1];
-    const rest = b.text.slice(end).trim() || next?.text || '';
-    for (const pair of sentences(rest)) {
-      const more = rest.slice(...pair).trim();
-      if (text.length > 150 || text.length + more.length > 340) break;
-      text += ' ' + more;
-    }
-  }
-  return { text, href: '#reader/' + id + '?at=' + encodeURIComponent(b.id) + '&start=' + at + '&end=' + end };
+  const picked = pickPassageFromBlocks(blocks, {
+    blockId: !done ? kept?.block : null,
+    at: !done ? (kept?.at || 0) : 0,
+    done,
+    skipTitles: [t.title, w.title],
+  });
+  if (!picked) return;
+  return {
+    text: picked.text,
+    textId: id,
+    block: picked.block.id,
+    title: t.title || '',
+    href: '#reader/' + id + '?at=' + encodeURIComponent(picked.block.id) + '&start=' + picked.start + '&end=' + picked.end,
+  };
 }
 
 // Try the whole first sentence, then complete phrases. Measure in the theme's own face.

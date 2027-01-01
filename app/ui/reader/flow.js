@@ -59,7 +59,7 @@ export function makeFlow(scroller, o) {
       const els = proseOf(P), g = geo, gen = lines.steps(P.col, els, g.letters + ',' + fontGen);
       while (!dead && g === geo && !gen.next().done) await yieldSlice();
       P.setting = g.letters + g.measure; for (const el of els) el._late = false;
-    }, busy: () => !!leafBed?.busy || hasSelection(active) || performance.now() - lastUserAt < 900, loadChunk: (P, ci, how) => loadChunk(P, ci, how), whole: (P) => ensureFullBlocks(P), relead: (P) => relead(P),
+    }, busy: () => !!leafBed?.busy || hasSelection(active) || performance.now() - lastUserAt < 1800 || Boolean(o.isBusy?.()), loadChunk: (P, ci, how) => loadChunk(P, ci, how), whole: (P) => ensureFullBlocks(P), relead: (P) => relead(P),
     measurePage: async (id) => { const c = await o.load(id), [hy] = await Promise.all([...[c.lang, ...(c.blocks || []).map((b) => b.lang).filter(Boolean)].map(hyphenatorFor), compositor()]); return () => makePage(c, hy.soften, { measure: true }); }, free: (P) => { stopSteps(P); lines?.free([...P.blocks.values()].map((x) => x.el)); },
     become: (Q, s) => become(Q, s) });
   const stopSteps = (P) => {

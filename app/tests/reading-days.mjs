@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readingDays, pace, sum } from '../ui/reading/days.js';
+import { countSittings, groupSittings, readingDays, pace, sum } from '../ui/reading/days.js';
 import { lastLine } from '../ui/reading/last-line.js';
 import { buildCandleTable } from '../ui/reading/candles-data.js';
 import { sitting } from './looks/reading-sitting.mjs';
@@ -111,4 +111,37 @@ assert.equal(pace([fast]), null);
 assert.deepEqual(pace([five, fast]), enough);
 assert.equal(pace([{ ...fast, paceWords: 5000 }]).wpm, 1000);
 assert.equal(pace([{ ...five, from: 1000, to: 0 }]), null);
+
+// Whole-sitting grouping: stretches less than 30 minutes apart belong to one sitting, across midnight too.
+{
+  const burst = Array.from({ length: 31 }, (_, i) => {
+    const start = Date.UTC(2026, 11, 26, 20, 0, i * 12);
+    const end = start + 10 * 1000;
+    return { id: `j-${i}`, book: 'w-moby-dick', start: new Date(start).toISOString(), end: new Date(end).toISOString(), seconds: 10 };
+  });
+  assert.equal(countSittings(burst), 1, '31 short stretches in 6 minutes count as 1 sitting');
+  assert.equal(groupSittings(burst)[0].seconds, 310);
+
+  // Across midnight (< 30 min gap joins; >= 30 min gap splits).
+  const midnightJoined = [
+    { id: 'm1', book: 'w-moby-dick', start: '2026-12-26T23:40:00Z', end: '2026-12-26T23:55:00Z', seconds: 900 },
+    { id: 'm2', book: 'w-moby-dick', start: '2026-12-27T00:24:59Z', end: '2026-12-27T00:35:00Z', seconds: 600 },
+  ];
+  assert.equal(countSittings(midnightJoined), 1, 'stretches 29m59s apart across midnight belong to one sitting');
+  assert.equal(readingDays(midnightJoined, {}, Date.parse('2026-12-27T12:00:00Z')).books.get('w-moby-dick').sittings, 1, 'readingDays shares the same sitting count');
+
+  const midnightSplit = [
+    { id: 'm1', book: 'w-moby-dick', start: '2026-12-26T23:40:00Z', end: '2026-12-26T23:55:00Z', seconds: 900 },
+    { id: 'm2', book: 'w-moby-dick', start: '2026-12-27T00:25:00Z', end: '2026-12-27T00:35:00Z', seconds: 600 },
+  ];
+  assert.equal(countSittings(midnightSplit), 2, 'stretches 30 minutes apart are two sittings');
+
+  // Unsorted input & distinct books counted per book.
+  const mixed = [
+    { id: 'b2', book: 'w-other', start: '2026-12-26T20:05:00Z', end: '2026-12-26T20:10:00Z', seconds: 300 },
+    { id: 'a2', book: 'w-moby-dick', start: '2026-12-26T20:15:00Z', end: '2026-12-26T20:20:00Z', seconds: 300 },
+    { id: 'a1', book: 'w-moby-dick', start: '2026-12-26T20:00:00Z', end: '2026-12-26T20:04:00Z', seconds: 240 },
+  ];
+  assert.equal(countSittings(mixed), 2, 'unsorted stretches group cleanly per book');
+}
 console.log('Reading days: all passed');

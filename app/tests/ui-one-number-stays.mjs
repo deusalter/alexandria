@@ -435,7 +435,15 @@ try {
     try {
       await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=${light}&nohint#library`, { waitUntil: 'load' });
       await page.waitForSelector('.page.library .shelf [role=option]');
-      await page.evaluate(() => document.fonts.ready);
+      await page.evaluate(() => {
+        window.__longTasks = [];
+        try {
+          new PerformanceObserver((list) => {
+            for (const e of list.getEntries()) window.__longTasks.push(Math.round(e.duration));
+          }).observe({ entryTypes: ['longtask'] });
+        } catch {}
+        return document.fonts.ready;
+      });
 
       // Snapshot cold unopened estimates for all 10 books (5 seeded classics + 5 synthetic books) before opening any of them.
       const { ids: tenIds, coldMap } = await page.evaluate(async (synIds) => {
@@ -465,11 +473,15 @@ try {
         const chIds = info.chapters;
 
         // Open Chapter 1 in Pages mode and wait for full offscreen count.
+        await page.evaluate(() => { window.__longTasks = []; });
+        const tCount0 = Date.now();
         await page.evaluate((cid) => { location.hash = '#reader/' + cid; }, chIds[0]);
         await page.waitForFunction((cid) => {
           const P = window.AX?.state?.page;
           return P?.id === cid && P.bookPages?.complete && P.bookPages?.certain && (!P._chunked || P._chunksComplete);
-        }, chIds[0], { timeout: 45000 });
+        }, chIds[0], { timeout: 60000 });
+        const countMs = Date.now() - tCount0;
+        const maxTaskMs = await page.evaluate(() => Math.max(0, ...(window.__longTasks || [])));
 
         const counted = await page.evaluate((cids) => {
           const bp = window.AX.state.page.bookPages;
@@ -531,12 +543,12 @@ try {
         }
 
         const pct = ((info.est - counted.total) / counted.total) * 100;
-        results.push({ id, title: info.title, est: info.est, pages: counted.total, scroll: scrollTotal, pct, chIds, starts: counted.starts });
+        results.push({ id, title: info.title, est: info.est, pages: counted.total, scroll: scrollTotal, pct, countMs, maxTaskMs, chIds, starts: counted.starts });
       }
 
       console.log(`\n=== [${label}] (${theme} ${light} ${viewport.width}x${viewport.height}, size 20) ===`);
       for (const r of results) {
-        console.log(`  ${r.title.padEnd(24)} est=${String(r.est).padStart(4)} (${(r.pct >= 0 ? '+' : '') + r.pct.toFixed(1).padStart(5)}%)  pages=${String(r.pages).padStart(4)}  scroll=${String(r.scroll).padStart(4)}  drift=0`);
+        console.log(`  ${r.title.padEnd(24)} est=${String(r.est).padStart(4)} (${(r.pct >= 0 ? '+' : '') + r.pct.toFixed(1).padStart(5)}%)  pages=${String(r.pages).padStart(4)}  scroll=${String(r.scroll).padStart(4)}  idle=${String(r.countMs).padStart(5)}ms  maxTask=${String(r.maxTaskMs).padStart(4)}ms  drift=0`);
       }
 
       // Check unopened estimate accuracy for mixed text kinds and mixed pictures (much closer than -21% / -16%).
