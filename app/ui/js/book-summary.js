@@ -207,16 +207,14 @@ export function fitBalancedTitle(heading, { ordinaryChars = 32 } = {}) {
   const startFs = parseFloat(cs.fontSize) || 24;
   const rootCs = getComputedStyle(document.documentElement);
   const bodyFs = parseFloat(rootCs.getPropertyValue('--t-2')) || 15;
-  // Never crush a heading down to body/author size just to trim lines; keep >= 78% of display size.
-  const lineFloorFs = Math.max(Math.min(startFs, Math.max(20, bodyFs * 1.25)), +(startFs * 0.78).toFixed(1));
-  const hyphenFloorFs = Math.max(lineFloorFs, +(startFs * 0.81).toFixed(1));
+  // Never crush a heading down to body/author size just to trim lines; keep a clear heading size (>= 22px and >= 1.35x body).
+  const lineFloorFs = Math.max(Math.min(startFs, Math.max(22, +(bodyFs * 1.35).toFixed(1))), +(startFs * 0.62).toFixed(1));
+  const longHyphenFloorFs = Math.max(lineFloorFs, +(startFs * 0.81).toFixed(1));
   const overflowFloorFs = Math.max(15, bodyFs);
 
-  let releasedHyphen = false;
   for (const sp of nowrapSpans) {
-    if (sp.textContent.length > 14 && sp.getBoundingClientRect().width * (hyphenFloorFs / startFs) > avail - 2) {
+    if (sp.textContent.length > 14 && sp.getBoundingClientRect().width * (longHyphenFloorFs / startFs) > avail - 2) {
       sp.classList.add('bk-nowrap-break');
-      releasedHyphen = true;
     }
   }
 
@@ -229,28 +227,30 @@ export function fitBalancedTitle(heading, { ordinaryChars = 32 } = {}) {
     const widest = Math.max(...m.overflowingSpans.map(sp => sp.getBoundingClientRect().width));
     if (widest > avail) {
       const needed = Math.floor(startFs * ((avail - 3) / widest) * 10) / 10;
-      if (needed >= hyphenFloorFs) {
+      const anyLong = m.overflowingSpans.some(sp => sp.textContent.length > 14);
+      const spanFloor = anyLong ? longHyphenFloorFs : lineFloorFs;
+      if (needed >= spanFloor) {
         fs = needed;
         heading.style.fontSize = fs + 'px';
         m = measureTitleLayout(heading);
       } else {
         for (const sp of m.overflowingSpans) sp.classList.add('bk-nowrap-break');
-        releasedHyphen = true;
         m = measureTitleLayout(heading);
       }
     }
   }
 
   if (m.lines > maxLines && fs > lineFloorFs) {
-    for (let i = 0; i < 8 && fs > lineFloorFs && m.lines > maxLines; i++) {
-      fs = Math.max(lineFloorFs, +(fs * 0.94).toFixed(1));
+    const beforeBalanceFs = fs;
+    for (let i = 0; i < 10 && fs > lineFloorFs && m.lines > maxLines; i++) {
+      fs = Math.max(lineFloorFs, +(fs * 0.93).toFixed(1));
       heading.style.fontSize = fs + 'px';
       m = measureTitleLayout(heading);
     }
-    // If stepping down to the heading floor still cannot hit maxLines, keep the full heading size.
+    // If stepping down to the heading floor still cannot hit maxLines, keep the size before line-balancing.
     if (m.lines > maxLines && !m.splitWord && !m.overflows) {
-      fs = startFs;
-      heading.style.fontSize = '';
+      fs = beforeBalanceFs;
+      heading.style.fontSize = beforeBalanceFs < startFs ? beforeBalanceFs + 'px' : '';
       m = measureTitleLayout(heading);
     }
   }

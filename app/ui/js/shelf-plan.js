@@ -222,12 +222,16 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
     // let those rows grow taller while keeping their facing covers.
     if (books.length <= 150 && p.rows.length < shown) {
       const cap = (air < 100 ? 560 : 480) * u;
+      const baseTop = h - Math.max(38 * u, h * .13) - 37 * u;
       for (let k = p.rows.length; k < shown; k++) {
-        const hk = drawn(caseH / k);
-        const q = lay('case', hk, Math.max(38 * u, hk * .13), 37 * u, undefined, 1, cap);
-        if (q.rows.length <= k) {
-          if (q.rows.length === 1) return { ...liftRow(q), over: 0, scrolls: false, shown: 1 };
-          return { ...q, over: 0, scrolls: false, shown: k };
+        const hk = drawn(caseH / k), gk = Math.max(38 * u, hk * .13), bk = 37 * u;
+        const maxTop = Math.min(cap, hk - gk - bk);
+        for (let top = maxTop; top > baseTop + 12 * u; top -= 12 * u) {
+          const q = lay('case', hk, hk - bk - top, bk, undefined, 1, top);
+          if (q.rows.length <= k) {
+            if (q.rows.length === 1) return { ...liftRow(q), over: 0, scrolls: false, shown: 1 };
+            return { ...q, over: 0, scrolls: false, shown: k };
+          }
         }
       }
     }
