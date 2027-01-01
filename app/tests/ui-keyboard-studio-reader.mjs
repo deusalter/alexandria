@@ -99,13 +99,13 @@ const checks = [
       return `[^${n}]: ${n === 21 ? longFoot : `Short stair note ${n}.`}`;
     });
     const ch2Paras = Array.from({ length: 30 }, (_, i) => {
-      const n = i + 1;
-      const inline = n === 22 ? '<!-- Draft long inline note ' + 'recording the draft harbor lantern schedule before dawn. '.repeat(5) + '-->' : '';
-      return `Draft stair ${n} line[^${n}] overlooking the sheltered winter cove and stone breakwater${inline}.`;
+      const n = 101 + i;
+      const inline = n === 122 ? '<!-- Draft long inline note ' + 'recording the draft harbor lantern schedule before dawn. '.repeat(5) + '-->' : '';
+      return `Draft stair ${i + 1} line[^${n}] overlooking the sheltered winter cove and stone breakwater${inline}.`;
     });
     const ch2Defs = Array.from({ length: 30 }, (_, i) => {
-      const n = i + 1;
-      return `[^${n}]: ${n === 21 ? 'Draft long footnote ' + 'with extended commentary about the harbor logbook and mooring ropes. '.repeat(6) : `Draft short note ${n}.`}`;
+      const n = 101 + i;
+      return `[^${n}]: ${n === 121 ? 'Draft long footnote ' + 'with extended commentary about the harbor logbook and mooring ropes. '.repeat(6) : `Draft short note ${i + 1}.`}`;
     });
 
     const { p } = await openDraft([
@@ -191,8 +191,8 @@ const checks = [
 
     // 3. Draft pane (narrow while Beside is open): real mouse press on short and long footnotes/inline notes low in the pane opens .desk-dock cleanly.
     for (const [sel, y, expectText, kind] of [
-      ['.ed-ref[data-id="16"]', 720, 'Draft short note 16.', 'draft short footnote'],
-      ['.ed-ref[data-id="21"]', 735, 'Draft long footnote', 'draft long footnote'],
+      ['.ed-ref[data-id="116"]', 720, 'Draft short note 16.', 'draft short footnote'],
+      ['.ed-ref[data-id="121"]', 735, 'Draft long footnote', 'draft long footnote'],
       ['.ed-mark', 735, 'Draft long inline note', 'draft long inline note'],
     ]) {
       const pt = await placeMarkAtY('.desk-host > .writing-page', sel, y);
@@ -224,7 +224,7 @@ const checks = [
     await p.locator('.beside-book', { hasText: 'Cove Watch' }).click();
     await p.waitForSelector('.writing-page.second button.ed-ref');
 
-    for (const [sel, label] of [['button.ed-mark', 'inline note'], ['button.ed-ref[data-id="21"]', 'footnote']]) {
+    for (const [sel, label] of [['button.ed-mark', 'inline note'], ['button.ed-ref[data-id="121"]', 'footnote']]) {
       const pt = await placeMarkAtY('.writing-page.second', sel, 500);
       ok(pt, `found ${label} in beside chapter`);
       await p.mouse.click(pt.x, pt.y);
