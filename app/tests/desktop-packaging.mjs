@@ -53,20 +53,39 @@ await runner.check('packaging: electron-builder.yml configures per-user Windows 
   assert.match(yml, /!dev-archive\/\*\*/);
 });
 
-await runner.check('packaging: an update ends the agents\' helpers without a question, and one that stays ends itself', async () => {
+await runner.check('packaging: an update ends the agents\' helpers without a question, keeps them down while copying, verifies exe version, and lets them come back afterwards', async () => {
   const nsh = await fsp.readFile(path.join(APP_DIR, 'desktop', 'installer.nsh'), 'utf8');
+  const guardPs1 = await fsp.readFile(path.join(APP_DIR, 'desktop', 'guard-helpers.ps1'), 'utf8');
   const own = /!macro customCheckAppRunning([\s\S]*?)!macroend/.exec(nsh)?.[1] || '';
-  assert.match(own, /Stop-Process[\s\S]*!insertmacro _CHECK_APP_RUNNING/, 'the helpers go first, then the usual question about a window');
-  const pattern = /CommandLine -match '([^']+)'/.exec(own)[1];
+  assert.match(own, /stopHelpersInInstDir[\s\S]*startHelperGuard[\s\S]*!insertmacro _CHECK_APP_RUNNING/, 'the helper guard stops existing helpers and starts watching before the usual question about a window');
+  assert.match(guardPs1, /Stop-Process/);
+  const pattern = /CommandLine -match '([^']+)'/.exec(guardPs1)[1];
   assert.match('"C:\\x\\Alexandria.exe" "C:\\x\\resources\\app.asar\\server\\mcp\\server.mjs" --external', new RegExp(pattern));
   assert.ok(!new RegExp(pattern).test('"C:\\x\\Alexandria.exe" --archive C:\\a'), 'never the app with its window');
+  const verifyMacro = /!macro verifyInstalledExe([\s\S]*?)!macroend/.exec(nsh)?.[1] || '';
+  assert.match(verifyMacro, /GetDllVersion "\$EXEPATH"/);
+  assert.match(verifyMacro, /GetDllVersion "\$INSTDIR\\Alexandria\.exe"/);
+  assert.match(verifyMacro, /CopyFiles \/SILENT "\$PLUGINSDIR\\7z-out\\\*" "\$INSTDIR"/);
+  assert.match(verifyMacro, /SetErrorLevel 1[\s\S]*Quit/);
+  assert.match(nsh, /!macro customFiles_x64[\s\S]*!insertmacro verifyInstalledExe/);
+  assert.match(nsh, /!macro customInstall[\s\S]*!insertmacro stopHelperGuard/);
 
-  const { replacedProgram } = await import('../server/mcp/replaced.mjs');
+  const { isUpdatingProgram, replacedProgram } = await import('../server/mcp/replaced.mjs');
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'alx-replaced-'));
-  const program = path.join(root, 'app.asar'), entry = path.join(program, 'server', 'mcp', 'server.mjs');
+  const resources = path.join(root, 'resources');
+  await fsp.mkdir(resources, { recursive: true });
+  const program = path.join(resources, 'app.asar'), entry = path.join(program, 'server', 'mcp', 'server.mjs');
+  const marker = path.join(root, '.alexandria-updating');
   await fsp.writeFile(program, 'old');
   const replaced = replacedProgram(entry);
   assert.equal(replaced(), false);
+  assert.equal(isUpdatingProgram(entry), false, 'no marker: helper runs normally');
+  await fsp.writeFile(marker, String(process.pid));
+  assert.equal(isUpdatingProgram(entry), true, 'live setup pid in marker: helper exits quietly');
+  assert.equal(isUpdatingProgram(entry, { isAlive: () => false }), false, 'dead setup pid in stale marker: helper runs normally');
+  await fsp.rm(marker);
+  assert.equal(isUpdatingProgram(entry), false, 'marker removed after setup: helper comes back');
+  assert.equal(isUpdatingProgram(path.join(APP_DIR, 'server', 'mcp', 'server.mjs')), false, 'from the source nothing is blocked');
   await fsp.rm(program);
   assert.equal(replaced(), false, 'half way through an update');
   await fsp.writeFile(program, 'the new program');

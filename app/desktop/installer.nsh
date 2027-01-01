@@ -68,16 +68,225 @@ ManifestDPIAware true
   !endif
 !macroend
 
+; Write helper-guard script and UTF-16LE config into $PLUGINSDIR once (handles spaces, quotes, and Unicode paths).
+!macro ensureHelperGuardFiles
+  InitPluginsDir
+  ${IfNot} ${FileExists} "$PLUGINSDIR\guard-helpers.cfg"
+    System::Call 'kernel32::GetCurrentProcessId() i.r0'
+    StrCpy $pid $0
+    File "/oname=$PLUGINSDIR\guard-helpers.ps1" "${PROJECT_DIR}\desktop\guard-helpers.ps1"
+    FileOpen $0 "$PLUGINSDIR\guard-helpers.cfg" w
+    FileWriteWord $0 0xFEFF
+    FileWriteUTF16LE $0 "$INSTDIR$\r$\n"
+    FileWriteUTF16LE $0 "$PLUGINSDIR\guard-helpers.run$\r$\n"
+    FileWriteUTF16LE $0 "$pid$\r$\n"
+    FileClose $0
+  ${EndIf}
+!macroend
+
+; Stop only agent helpers (Alexandria.exe running server\mcp\server.mjs) inside $INSTDIR.
+; Never touches an open Alexandria window or any other program.
+!macro stopHelpersInInstDir
+  ${If} $IsPowerShellAvailable == 0
+    !insertmacro ensureHelperGuardFiles
+    Push $OUTDIR
+    SetOutPath "$PLUGINSDIR"
+    nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File guard-helpers.ps1 -Once`
+    Pop $0
+    Pop $0
+    SetOutPath $0
+  ${EndIf}
+!macroend
+
+!ifndef BUILD_UNINSTALLER
+  !macro stopHelperGuard
+    ${If} ${FileExists} "$PLUGINSDIR\guard-helpers.run"
+      Delete "$PLUGINSDIR\guard-helpers.run"
+      Sleep 250
+    ${EndIf}
+    Delete "$INSTDIR\.alexandria-updating"
+    Delete "$INSTDIR\Alexandria.exe.old"
+    Delete "$INSTDIR\resources\app.asar.old"
+  !macroend
+
+  !macro startHelperGuard
+    !insertmacro ensureHelperGuardFiles
+
+    ; Keep a run flag in $PLUGINSDIR (never touched by the old uninstaller) and a marker in $INSTDIR
+    ; so any new helper exits quietly at startup without locking Alexandria.exe.
+    FileOpen $0 "$PLUGINSDIR\guard-helpers.run" w
+    FileWrite $0 "$pid"
+    FileClose $0
+
+    ${If} ${FileExists} "$INSTDIR\*.*"
+      FileOpen $0 "$INSTDIR\.alexandria-updating" w
+      FileWrite $0 "$pid"
+      FileClose $0
+    ${EndIf}
+
+    ${If} $IsPowerShellAvailable == 0
+      System::Call 'shell32::ShellExecuteW(p0, t "open", t "$PowerShellPath", t "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File guard-helpers.ps1", t "$PLUGINSDIR", i 0)'
+    ${EndIf}
+  !macroend
+
+  ; Verify that Alexandria.exe on disk matches this setup's version (and that extraction did not silently
+  ; fall back and skip locked files). Retries if needed; refuses to exit 0 if the exe still differs.
+  !macro verifyInstalledExe
+    Push $R0
+    Push $R1
+    Push $R2
+    Push $R3
+    Push $R4
+    Push $R5
+
+    ClearErrors
+    GetDllVersion "$EXEPATH" $R0 $R1
+    ClearErrors
+    GetDllVersion "$INSTDIR\Alexandria.exe" $R2 $R3
+    StrCpy $R5 "0"
+    ${If} ${Errors}
+    ${OrIf} $R2 != $R0
+    ${OrIf} $R3 != $R1
+    ${OrIfNot} ${FileExists} "$PLUGINSDIR\7z-out\Alexandria.exe"
+      StrCpy $R5 "1"
+    ${EndIf}
+
+    ${If} $R5 == "1"
+      ${IfNot} ${FileExists} "$PLUGINSDIR\7z-out\Alexandria.exe"
+        CreateDirectory "$PLUGINSDIR\7z-out"
+        SetOutPath "$PLUGINSDIR\7z-out"
+        Nsis7z::Extract "$PLUGINSDIR\app-$packageArch.7z"
+        SetOutPath "$INSTDIR"
+      ${EndIf}
+
+      StrCpy $R4 0
+      ${DoWhile} $R4 < 6
+        IntOp $R4 $R4 + 1
+        DetailPrint "Retrying file copy for Alexandria ${VERSION} (attempt $R4)..."
+        !insertmacro stopHelpersInInstDir
+        Sleep 100
+        ClearErrors
+        CopyFiles /SILENT "$PLUGINSDIR\7z-out\*" "$INSTDIR"
+        ${IfNot} ${Errors}
+          ClearErrors
+          GetDllVersion "$INSTDIR\Alexandria.exe" $R2 $R3
+          ${IfNot} ${Errors}
+          ${AndIf} $R2 == $R0
+          ${AndIf} $R3 == $R1
+            StrCpy $R5 "0"
+            ${ExitDo}
+          ${EndIf}
+        ${EndIf}
+      ${Loop}
+    ${EndIf}
+
+    ${If} $R5 == "0"
+      ; Clean up any parked .old files from the prior install once helpers have exited.
+      ${If} ${FileExists} "$INSTDIR\Alexandria.exe.old"
+      ${OrIf} ${FileExists} "$INSTDIR\resources\app.asar.old"
+        !insertmacro stopHelpersInInstDir
+        Sleep 150
+        Delete "$INSTDIR\Alexandria.exe.old"
+        Delete "$INSTDIR\resources\app.asar.old"
+      ${EndIf}
+    ${EndIf}
+
+    ${If} $R5 == "1"
+      !insertmacro stopHelperGuard
+      DetailPrint "Alexandria.exe could not be updated to version ${VERSION} because another program kept it open."
+      ${IfNot} ${Silent}
+        MessageBox MB_OK|MB_ICONSTOP "Alexandria could not update Alexandria.exe to version ${VERSION} because another program kept it in use.$\r$\n$\r$\nClose any program using Alexandria and run setup again."
+      ${EndIf}
+      Pop $R5
+      Pop $R4
+      Pop $R3
+      Pop $R2
+      Pop $R1
+      Pop $R0
+      SetErrorLevel 1
+      Quit
+    ${EndIf}
+
+    Pop $R5
+    Pop $R4
+    Pop $R3
+    Pop $R2
+    Pop $R1
+    Pop $R0
+  !macroend
+
+  !macro customFiles_x64
+    !insertmacro verifyInstalledExe
+  !macroend
+  !macro customFiles_arm64
+    !insertmacro verifyInstalledExe
+  !macroend
+  !macro customFiles_ia32
+    !insertmacro verifyInstalledExe
+  !macroend
+
+  Function .onInstFailed
+    ${IfNot} ${FileExists} "$INSTDIR\Alexandria.exe"
+      ${If} ${FileExists} "$INSTDIR\Alexandria.exe.old"
+        Rename "$INSTDIR\Alexandria.exe.old" "$INSTDIR\Alexandria.exe"
+      ${EndIf}
+    ${EndIf}
+    ${IfNot} ${FileExists} "$INSTDIR\resources\app.asar"
+      ${If} ${FileExists} "$INSTDIR\resources\app.asar.old"
+        Rename "$INSTDIR\resources\app.asar.old" "$INSTDIR\resources\app.asar"
+      ${EndIf}
+    ${EndIf}
+    !insertmacro stopHelperGuard
+  FunctionEnd
+!endif
+
 ; An agent's helper (Alexandria.exe running server\mcp\server.mjs) has no window: nobody can close what they cannot see,
-; so it is ended without a question. The question stays for a window that is open.
+; so it is ended without a question and kept down while files are copied. The question stays for a window that is open.
 !macro customCheckAppRunning
   !insertmacro IS_POWERSHELL_AVAILABLE
   ${If} $IsPowerShellAvailable == 0
-    nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "Get-CimInstance -ClassName Win32_Process | ? {$$_.Path -and $$_.Path.StartsWith('$INSTDIR\', 'CurrentCultureIgnoreCase') -and $$_.CommandLine -match 'server[\\/]mcp[\\/]server[.]mjs'} | % { Stop-Process -Id $$_.ProcessId -Force }"`
-    Pop $0
-    Sleep 500
+    !insertmacro stopHelpersInInstDir
   ${EndIf}
-  !insertmacro _CHECK_APP_RUNNING
+  !ifndef BUILD_UNINSTALLER
+    !insertmacro startHelperGuard
+  !endif
+  ; Only run _CHECK_APP_RUNNING if a non-helper GUI window is open (or PowerShell is unavailable),
+  ; so continuously restarting MCP helpers never cause _CHECK_APP_RUNNING to abort setup.
+  Push $R9
+  StrCpy $R9 "1"
+  ${If} $IsPowerShellAvailable == 0
+    Push $OUTDIR
+    SetOutPath "$PLUGINSDIR"
+    nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File guard-helpers.ps1 -HasWindow`
+    Pop $0
+    Pop $1
+    SetOutPath $1
+    ${If} $0 != 0
+      StrCpy $R9 "0"
+    ${EndIf}
+  ${EndIf}
+  ${If} $R9 == "1"
+    !insertmacro _CHECK_APP_RUNNING
+  ${EndIf}
+  Pop $R9
+  ; No GUI window is open now. Move any prior Alexandria.exe and app.asar aside atomically so external agents
+  ; cannot spawn the old binary and re-lock it between uninstallOldVersion and CopyFiles.
+  !ifndef BUILD_UNINSTALLER
+    ${If} ${FileExists} "$INSTDIR\Alexandria.exe"
+      Delete "$INSTDIR\Alexandria.exe.old"
+      Rename "$INSTDIR\Alexandria.exe" "$INSTDIR\Alexandria.exe.old"
+    ${EndIf}
+    ${If} ${FileExists} "$INSTDIR\resources\app.asar"
+      Delete "$INSTDIR\resources\app.asar.old"
+      Rename "$INSTDIR\resources\app.asar" "$INSTDIR\resources\app.asar.old"
+    ${EndIf}
+    ${If} $IsPowerShellAvailable == 0
+      !insertmacro stopHelpersInInstDir
+      Sleep 150
+      Delete "$INSTDIR\Alexandria.exe.old"
+      Delete "$INSTDIR\resources\app.asar.old"
+    ${EndIf}
+  !endif
 !macroend
 
 !ifndef BUILD_UNINSTALLER
@@ -208,6 +417,7 @@ ManifestDPIAware true
     WriteRegStr HKCU "Software\Classes\.epub\OpenWithProgids" "Alexandria.Book" ""
     WriteRegStr HKCU "Software\Classes\.pdf\OpenWithProgids" "Alexandria.Book" ""
   skip_assoc:
+  !insertmacro stopHelperGuard
 !macroend
 
 !macro customUnInstall
