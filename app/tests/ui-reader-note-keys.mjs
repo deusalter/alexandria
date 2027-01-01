@@ -3,9 +3,9 @@
 import { openReader, equal, ok } from './helpers/reader.mjs';
 
 const t = await openReader(['w-moby-dick']);
-const sizes = [[1280, 800], [700, 800]];
-for (const [w, h] of sizes) {
-  const p = await t.page('#reader/t-moby-dick-4', { w, h });
+const sizes = [[1280, 800, 't-moby-dick-4'], [700, 800, 't-moby-dick-5']];
+for (const [w, h, chapter] of sizes) {
+  const p = await t.page('#reader/' + chapter, { w, h });
   const words = () => p.evaluate(() => document.activeElement?.matches('.nt') ? document.activeElement.textContent : null);
   const inNote = () => p.waitForFunction(() => document.activeElement?.matches('.nt'));
   await t.runner.check(`${w}x${h}: the caret stays through Search and the note's button, and Escape goes to the sentence`, async () => {
@@ -24,13 +24,12 @@ for (const [w, h] of sizes) {
     await p.keyboard.press('Shift+Tab'); await inNote();
     await p.keyboard.type(' DELTA');
     equal(await words(), 'alpha DELTA GAMMA', 'after the button');
-    const id = await p.evaluate(() => document.activeElement.closest('[data-a]').dataset.a);
     await p.keyboard.press('Escape');
-    const onSentence = () => p.evaluate((id) => !!document.activeElement?.matches(`mark[data-a~="${CSS.escape(id)}"]`), id);
-    await p.waitForFunction((id) => document.activeElement?.matches(`mark[data-a~="${CSS.escape(id)}"]`), id);
-    await p.waitForFunction(() => !document.querySelector('.nt[data-unsaved]'));
+    // The sentence is the mark whose note holds these words. (The note's id changes once it is saved.)
+    const onSentence = () => { const a = document.activeElement; return !!a?.matches('mark[data-a]') && [...document.querySelectorAll('.nt')].some((n) => n.textContent === 'alpha DELTA GAMMA' && n.closest('[data-a]').dataset.a === a.dataset.a.split(' ')[0]); };
+    await p.waitForFunction(onSentence);
     await p.waitForTimeout(1200);   // the save and the laying out that follow must not take the focus away
-    ok(await onSentence(), 'the focus stays on the sentence');
+    ok(await p.evaluate(onSentence), 'the focus stays on the sentence');
   });
 }
 await t.finish();
