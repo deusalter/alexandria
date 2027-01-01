@@ -1328,7 +1328,7 @@ export async function mayTurnGoAlong(
         sources = mergeSources(sources, readBuilt.sources);
       }
     }
-  } else if (turn.by === 'you') {
+  } else if (turn.by === 'you' || (!turn.by && turn.role === 'you')) {
     const extra = Array.isArray(turn.passages)
       ? turn.passages.map((p) => (typeof p?.ref === 'string' ? p.ref : '')).filter(Boolean)
       : [];
