@@ -4,12 +4,52 @@
 import fs from 'node:fs/promises';
 
 import { lettersOf } from '../bare.mjs';
-import { readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
+import { atomicWriteJson, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { ensureNoteIndexReady } from '../notes/index-db.mjs';
 import { formerNames } from '../notes/moved-outside.mjs';
 import { evaluateAgentAccess } from '../notes/privacy.mjs';
+import { withArchiveLock } from './lock.mjs';
 import { decoded, leadToOpen, netOf, unsigned } from './names-net.mjs';
 import { exclusionsForAgents, matchExclusion } from './privacy.mjs';
+
+const FORMER_TITLES_REL = ['.alexandria', 'former-titles.json'];
+
+async function readFormerTitles(archiveDir) {
+  const raw = await readJsonIfExists(safeResolve(archiveDir, ...FORMER_TITLES_REL), null).catch(() => null);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [id, list] of Object.entries(raw)) {
+    if (!Array.isArray(list)) continue;
+    const clean = list.filter((x) => typeof x === 'string' && x.trim());
+    if (clean.length) out[id] = clean;
+  }
+  return out;
+}
+
+/** Remember previous titles of a book or manuscript in `.alexandria/former-titles.json`. */
+export async function rememberFormerTitles(archiveDir, id, titles) {
+  if (typeof id !== 'string' || !/^[\w.-]+$/.test(id)) return;
+  const fresh = (Array.isArray(titles) ? titles : [titles])
+    .filter((t) => typeof t === 'string' && fold(t))
+    .map((t) => t.trim());
+  if (!fresh.length) return;
+  await withArchiveLock(archiveDir, 'former-titles', async () => {
+    const current = await readFormerTitles(archiveDir);
+    const list = Array.isArray(current[id]) ? [...current[id]] : [];
+    const seen = new Set(list.map(fold));
+    let changed = false;
+    for (const t of fresh) {
+      const k = fold(t);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      list.push(t);
+      changed = true;
+    }
+    if (!changed) return;
+    current[id] = list;
+    await atomicWriteJson(safeResolve(archiveDir, ...FORMER_TITLES_REL), current);
+  }).catch(() => {});
+}
 
 /** Names are compared without regard to case, accents, spacing, signs that show nothing, or the way the accents are written. */
 const fold = (s) => lettersOf(s).toLowerCase().replace(/\s+/g, ' ').trim();
@@ -93,6 +133,26 @@ const ASKED = /(?<![`~])(`{3,}|~{3,})[ \t]*(base|dataview(?:js)?|query|tasks|mer
 const ASKS = /(?<![\p{L}\p{N}_]|\\(?!n))(?:n(?<=\\n))?(?:(?:inFolder|hasLink|link|file|image|pages?)\(\s*|file\.(?:path|name|basename|folder|link|links|embeds)\b[^"'`\n\\]{0,40}|FROM\s+-?\(?)(?:\\?"(?:(?!\\?")[^\n]){1,600}(?:\\?")?|'(?:[^'\n"\\]|\\+'|'(?=\p{L})){1,600}'?|`[^`\n"\\]{1,600}`?)/gu;
 /** What stands before the name of a file without quotation marks: path:Diary, "path includes Diary", the name of a view. */
 const KEYED = /(?:(?:path|file|filename|folder|root|section|heading|content|line|block|name|displayName):[ \t]*|(?:path|filename|folder|root|heading|description)[ \t]+(?:does not include|includes?|regex (?:matches|does not match))[ \t]+)\\?["'(]?$/i;
+const KEYED_HEAD = /(?:^|[\s([{-])(?:(?:path|file|filename|folder|root|section|heading|content|line|block|name|displayName):[ \t]*|(?:path|filename|folder|root|heading|description)[ \t]+(?:does not include|includes?|regex (?:matches|does not match))[ \t]+)/gi;
+function inKeyedExpr(lineBefore) {
+  let last = null;
+  KEYED_HEAD.lastIndex = 0;
+  for (let m; (m = KEYED_HEAD.exec(lineBefore));) last = m;
+  if (!last) return false;
+  const after = lineBefore.slice(last.index + last[0].length);
+  if (!after) return true;
+  if (/^\s*\(/.test(after)) {
+    let depth = 0;
+    for (const ch of after) {
+      if (ch === '(') depth += 1;
+      else if (ch === ')') depth -= 1;
+    }
+    return depth > 0;
+  }
+  if (/[)\]}]|(?:&&|\|\|)/.test(after)) return false;
+  if (/\s(?:tag|task|status|due|done|scheduled|starts|created|priority|limit|sort|group):/i.test(after)) return false;
+  return true;
+}
 /** Where even a part of a file's name can only be meant as one. */
 const OF_A_FILE = /(?:(?:path|file|filename):[ \t]*|(?:path|filename)[ \t]+(?:does not include|includes?)[ \t]+|file\.(?:path|name|basename)\b[^"'\n]{0,40}|hasLink\(\s*)\\?["'(]?$/i;
 /** The names of the boxes of a drawing that are links. */
@@ -157,6 +217,9 @@ export function hiddenLink(raw) {
 /** An address that opens a page in Obsidian, or its file, says the page's name: obsidian://open?vault=Mine&file=Diary%2FMarch */
 const PAGE_ADDRESS = /(?:obsidian:(?=[/%]|[\w-]+\?)|file:(?=\/))(?:(?!(?:obsidian|file):\/|\\")[^\s<>"])+/gi;
 const SCHEME = /^\s*(?:obsidian:(?=[/%]|[\w-]+\?)|file:(?=\/))\/*/i;
+/** A web address that may carry an encoded or plain obsidian:// or file:// address inside it. */
+const WEB_URL = /https?:\/\/(?:(?!\\")[^\s<>"])+/gi;
+const EMBEDDED_PAGE_START = /(?:obsidian|file)(?:%(?:25)*3a|:)/i;
 /** The end of such an address, where a text begins in the middle of one. */
 const CUT_PAGE_START = /^((?:…|\.\.\.)?)(?!(?:https?|ftp):\/\/)((?:(?!obsidian:|file:\/)[^\s<>"()[\]…])*(?:%[0-9a-f]{2}|[?&][\w-]+=)(?:(?!obsidian:|file:\/)[^\s<>"])*)/i;
 
@@ -324,6 +387,44 @@ function hideAddress(raw, names, cutHere, said) {
   return `${SCHEME.exec(raw)[0]}…${found.last && !broughtNames(names, rest) ? rest : /[^\p{L}\p{N}]*$/u.exec(raw)[0]}`;
 }
 
+/** Extract any obsidian:// or file:// addresses embedded (plain or encoded) inside a web URL. */
+function embeddedPageAddresses(url) {
+  const first = url.search(EMBEDDED_PAGE_START);
+  if (first < 0) return [];
+  const tail = url.slice(first);
+  const out = new Set();
+  const scan = (s) => {
+    for (const reading of partReadings(s)) {
+      PAGE_ADDRESS.lastIndex = 0;
+      for (let m; (m = PAGE_ADDRESS.exec(reading));) out.add(m[0]);
+    }
+  };
+  scan(tail);
+  for (const seg of url.split(/[?&#;]/).slice(1)) {
+    const eq = seg.indexOf('=');
+    const val = eq >= 0 ? seg.slice(eq + 1) : seg;
+    if (EMBEDDED_PAGE_START.test(val)) scan(val);
+  }
+  return [...out];
+}
+
+function hideWebWithPage(raw, names, cutHere, said) {
+  const embedded = embeddedPageAddresses(raw);
+  if (!embedded.length) return raw;
+  let hit = false;
+  for (const addr of embedded) {
+    const part = closedPart(names, addr, cutHere);
+    if (part) {
+      hit = true;
+      part.names.forEach((name) => said?.add(name));
+    }
+  }
+  if (!hit) return raw;
+  const idx = raw.search(EMBEDDED_PAGE_START);
+  if (idx < 0) return raw;
+  return `${raw.slice(0, idx)}…${/[^\p{L}\p{N}]*$/u.exec(raw)[0]}`;
+}
+
 /** What `target`, as a link or a canvas in `folder` gives it, says of something closed: { names }, or null. */
 function closedTarget(names, target, folder = null) {
   const found = new Set();
@@ -336,7 +437,15 @@ function closedTarget(names, target, folder = null) {
       const part = closedPart(names, reading.trim());
       any ||= Boolean(part);
       part?.names.forEach((name) => found.add(name));
-    // A web address is no name of yours, whatever its path says.
+    // A web address is no name of yours, unless it carries an embedded obsidian:// or file:// address.
+    } else if (/^\s*(?:https?|ftp):\/\//i.test(reading)) {
+      for (const addr of embeddedPageAddresses(reading.trim())) {
+        const part = closedPart(names, addr);
+        if (part) {
+          any = true;
+          part.names.forEach((name) => found.add(name));
+        }
+      }
     } else if (!/^\s*(?:[a-z][a-z0-9+.-]*:\/\/|(?:mailto|tel|data):)/i.test(reading)) {
       // Nothing need be there yet for its name to be private: the folder it would lie in is closed.
       const up = readings(reading).map((one) => upFrom(folder, one)).filter(Boolean);
@@ -530,6 +639,8 @@ function hideIn(text, names, { within = false, beside = '', said = null, whole =
         const t = asPath(plain(i, end));
         if (t.length >= 3 && names.some((name) => name.startsWith(t))) found = { to: end, shut: true };
       }
+      const lineStart = Math.max(from, all.lastIndexOf('\n', i - 1) + 1, (() => { const j = all.lastIndexOf('\\n', i - 1); return j >= from ? j + 2 : from; })());
+      const lineBefore = all.slice(lineStart, i);
       const name = found && plain(i, found.to);
       const one = name && !/[\s/\\]|\.[a-z0-9]{2,10}$/i.test(name);
       const quoted = /["'`]$/.test(before);
@@ -538,7 +649,7 @@ function hideIn(text, names, { within = false, beside = '', said = null, whole =
         const to = quoted ? end : i + /^\S*/.exec(all.slice(i, end))[0].length, t = asPath(plain(i, to));
         if (t.length >= 4 && names.some((name) => name.startsWith(t) && /^[^\p{L}\p{N}/]/u.test(name.slice(t.length)))) found = { to, shut: true };
       } else if (found?.shut && !goesOn) {
-        if (paths ? !/[/\\]|\.[a-z0-9]{2,10}$/i.test(name) : one && !(quoted || KEYED.test(before) || (boxes && (/[[({|>]\s*$/.test(before) || boxes.has(name))))) found = null;
+        if (paths ? !/[/\\]|\.[a-z0-9]{2,10}$/i.test(name) : one && !(quoted || KEYED.test(before) || inKeyedExpr(lineBefore) || (boxes && (/[[({|>]\s*$/.test(before) || boxes.has(name))))) found = null;
       }
       if (!found) return;
       if (found.shut) (out += all.slice(done, i) + '…'), (done = found.to), said?.add(asPath(name || ''));
@@ -614,7 +725,11 @@ function hideIn(text, names, { within = false, beside = '', said = null, whole =
       if (!to) return raw;
       return `${(to.told && !label) || tells(words, to.found) ? '[…]' : first}${label && to.told ? '[…]' : second || ''}`;
     })
-    .replace(PAGE_ADDRESS, (raw, at, all) => addressHeld(raw) ?? hideAddress(raw, names, !whole && /^(?:\n|"|<|$)/.test(all.slice(at + raw.length)), said))
+    .replace(PAGE_ADDRESS, (raw, at, all) => addressHeld(raw) ?? hideAddress(raw, names, !whole && /^(?:\n|"|<|$)/.test(all.slice(at + raw.length)), said));
+  if (EMBEDDED_PAGE_START.test(text)) {
+    text = text.replace(WEB_URL, (raw, at, all) => (EMBEDDED_PAGE_START.test(raw) ? hideWebWithPage(raw, names, !whole && /^(?:\n|"|<|$)/.test(all.slice(at + raw.length)), said) : raw));
+  }
+  text = text
     .replace(CUT_PAGE_START, (raw, dots, rest) => {
       if (within || whole) return raw; // a part of an address, not a text that begins in one
       if (heldIn(rest).length) return addressHeld(rest);
@@ -669,12 +784,19 @@ export async function closedNames(archiveDir) {
       if (file && into === names && bare(tail) === tail) files.add(tail);
     }
   };
-  /** A book or a manuscript goes by its titles. */
+  /** A book or a manuscript goes by its titles, including earlier ones it had. */
+  const formerTitles = await readFormerTitles(archiveDir);
+  const newlySeenTitles = new Map();
   const addTitles = async (shelf, id, file) => {
     if (!/^[\w.-]+$/.test(id)) return;
     const meta = await readJsonIfExists(safeResolve(archiveDir, shelf, id, file), null).catch(() => null);
-    add(meta?.title);
-    add(meta?.short);
+    const cur = [meta?.title, meta?.short].filter((t) => typeof t === 'string' && fold(t)).map((t) => t.trim());
+    for (const t of cur) add(t);
+    const known = formerTitles[id] || [];
+    for (const t of known) add(t);
+    const knownSet = new Set(known.map(fold));
+    const unseen = cur.filter((t) => !knownSet.has(fold(t)));
+    if (unseen.length) newlySeenTitles.set(id, [...(newlySeenTitles.get(id) || []), ...unseen]);
   };
 
   const closedAt = (rel) => !evaluateAgentAccess(exclusions, rel).allowed || Boolean(matchExclusion(exclusions, `note:${rel}`, { kind: 'linked-note' }));
@@ -700,6 +822,9 @@ export async function closedNames(archiveDir) {
     } else if (ref === 'all:manuscripts') {
       const all = await fs.readdir(safeResolve(archiveDir, 'manuscripts')).catch(() => []);
       for (const id of all) await addTitles('manuscripts', id, 'manuscript.json');
+      for (const [id, list] of Object.entries(formerTitles)) {
+        if (id.startsWith('ms-')) for (const t of list) add(t);
+      }
     } else if (ref.startsWith('w-')) {
       add(label);
       await addTitles('books', ref, 'meta.json');
@@ -708,11 +833,12 @@ export async function closedNames(archiveDir) {
       await addTitles('manuscripts', ref, 'manuscript.json');
     }
   }
+  for (const [id, list] of newlySeenTitles) await rememberFormerTitles(archiveDir, id, list);
 
   if (notes) {
     // Built first if it is not there, and brought up to date: without the list of notes a closed name would go out.
     const { db } = await ensureNoteIndexReady(archiveDir, { upToDate: true });
-    const { former, folders: formerFolders, last } = await formerNames(archiveDir);
+    const { former, folders: formerFolders, last, aliases: formerAliases = [] } = await formerNames(archiveDir);
     const gone = new Set(former.filter((x) => !x.here).map((x) => fold(x.was))); // the list may still have them for a moment
     for (const row of db.prepare('SELECT path, aliases_json FROM files').all()) {
       const shut = gone.has(fold(row.path)) || closedAt(row.path);
@@ -726,6 +852,7 @@ export async function closedNames(archiveDir) {
     // What a private note was called before, unless an open page is called so now.
     // One that went this moment may be that open page, under a name its rule does not know yet.
     for (const rel of last) if (!pages.has(fold(rel)) && !gone.has(fold(rel)) && closedAt(rel)) { addPath(rel); paths.push(rel); }
+    for (const a of formerAliases) if (!open.has(fold(a))) add(a);
     for (const { was, now } of former) {
       for (const rel of [was, ...now.filter(closedAt)]) { addPath(rel, names, true, open); if (pages.get(fold(rel)) !== 'open') paths.push(rel); }
       past.add(bare(fold(was)));

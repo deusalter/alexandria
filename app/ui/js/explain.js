@@ -5,7 +5,7 @@
 import { A, agentName, api, putSummons, refresh } from './archive.js';
 import { emit } from './bus.js';
 import { h, lead } from './dom.js';
-import { plainMarkdown } from './plain-markdown.js';
+import { plainLine } from './plain-markdown.js';
 import { openLeaf } from './leaf.js';
 import { preserveAnswerScroll, quietKnows, renderAnswerInto } from './mind/answer-md.js';
 import { chosenModel, signatureParts } from './models.js';
@@ -87,7 +87,7 @@ async function keepExplanationNote(source, content) {
   return res;
 }
 
-const firstWords = (text, n = 22) => lead(plainMarkdown(text, { collapse: true }), n).lead;
+const firstWords = (text, n = 22) => lead(plainLine(text, { ellipsis: false }), n).lead;
 const cleanText = (s) => String(s || '').replace(/\u00ad/g, '');
 const normPassage = (s) => cleanText(s).replace(/\s+/g, ' ').trim();
 const shutName = (ref) => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');
@@ -1084,7 +1084,7 @@ export function openExplain(opts = {}) {
   }
 
   let handle = null;
-  function close({ reason = 'close', outside = false, silent = false } = {}) {
+  function close({ reason = 'close', outside = false, silent = false, event = null } = {}) {
     if (session.closed) return;
     if (session.id && session.followInput) setDraft(session.id, session.followInput.value);
     session.closed = true;
@@ -1111,7 +1111,7 @@ export function openExplain(opts = {}) {
       openSignEl = null;
     }
     if (session.id && !session.removed) putSignInMargin();
-    if (!silent) onClose?.({ reason, outside, from });
+    if (!silent) onClose?.({ reason, outside, from, event });
   }
 
   // On narrow full-book pages, keep the quiet edge sign visible and marked open while its leaf is open.
@@ -1164,6 +1164,7 @@ export function openExplain(opts = {}) {
       el: session.rootEl,
       group: 'explain',
       dismissOutside: true,
+      swallowPress: false,
       handleFocus: false,
       ignoreOutside: (target, ev) => {
         if (ev && originPt && (performance.now() - openedAt < 450) && Math.hypot(ev.clientX - originPt.x, ev.clientY - originPt.y) <= 12) {
@@ -1183,8 +1184,8 @@ export function openExplain(opts = {}) {
         return Boolean(target.closest?.('.selbar, .ex-sign'));
       },
       isOpen: () => !session.closed && Boolean(session.rootEl?.isConnected),
-      onClose: ({ reason }) => {
-        if (!session.closed) close({ reason, outside: reason === 'outside-page' || reason === 'outside-control' });
+      onClose: ({ reason, event }) => {
+        if (!session.closed) close({ reason, outside: reason === 'outside-page' || reason === 'outside-control', event });
       },
     });
     session.overlayReg.open({ from });

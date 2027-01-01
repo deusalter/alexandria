@@ -68,6 +68,10 @@ try {
     await runner.check(`[${prof.name}] A: #rail-fold in Reader/Studio floats without docking, closes on choice or beside click, docks on 2nd press or drag`, async () => {
       await page.goto(url(`#reader/t-${WALDEN}-2`), { waitUntil: 'load' });
       await page.waitForSelector('.book .blk');
+      if (await page.locator('.book.turned').count()) {
+        await page.keyboard.press('p');
+        await page.waitForSelector('.book.scrolled .blk');
+      }
       await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
       const mainLeftBefore = await page.evaluate(() => Math.round(document.getElementById('main').getBoundingClientRect().left));
       assert.equal(mainLeftBefore, 0);
@@ -168,6 +172,10 @@ try {
     await runner.check(`[${prof.name}] C: #rail-corner is visible whenever .read-foot is visible, and wakes on top-left hover, selection, Look up, and Note`, async () => {
       await page.goto(url(`#reader/t-${WALDEN}-2`), { waitUntil: 'load' });
       await page.waitForSelector('.book .blk');
+      if (await page.locator('.book.turned').count()) {
+        await page.keyboard.press('p');
+        await page.waitForSelector('.book.scrolled .blk');
+      }
       await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
 
       // Scroll down deeply in scrolled Reader so shell/reader quiet mode activates

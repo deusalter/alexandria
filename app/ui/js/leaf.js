@@ -131,18 +131,19 @@ export function openLeaf(o = {}) {
     const minBand = Math.min(lr.height, Math.round(180 * sc));
 
     // 1. Stay in the same margin below or above the focused note when there is comfortable room.
-    const belowTop = fr.bottom + gap;
+    const sameTopFloor = clearCornerTop(lr.left, lr.width, box.top);
+    const belowTop = Math.max(sameTopFloor, fr.bottom + gap);
     const belowRoom = box.bottom - belowTop;
     const aboveBot = fr.top - gap;
-    const aboveRoom = aboveBot - box.top;
+    const aboveRoom = aboveBot - sameTopFloor;
     if (Math.max(belowRoom, aboveRoom) >= minBand) {
       const useBelow = belowRoom >= lr.height || belowRoom >= aboveRoom;
       const room = Math.floor(useBelow ? belowRoom : aboveRoom);
       const snapped = applyMaxHeight(Math.min(fullCap, room), sc);
       const actualH = Math.min(el.offsetHeight || lr.height, snapped);
       const y = useBelow
-        ? Math.round(clamp(belowTop, box.top, Math.max(box.top, box.bottom - actualH)))
-        : Math.round(clamp(aboveBot - actualH, box.top, Math.max(box.top, box.bottom - actualH)));
+        ? Math.round(clamp(belowTop, sameTopFloor, Math.max(sameTopFloor, box.bottom - actualH)))
+        : Math.round(clamp(aboveBot - actualH, sameTopFloor, Math.max(sameTopFloor, box.bottom - actualH)));
       el.style.top = y + 'px';
       dodgedForFocus = true;
       syncScrollFade();
@@ -189,10 +190,11 @@ export function openLeaf(o = {}) {
     const mw = Math.round(clamp(prefW, Math.min(readableW, availW), availW));
     el.classList.toggle('is-narrow', mw < 270);
     el.style.width = mw + 'px';
-    const snapped = applyMaxHeight(fullCap, sc);
-    const actualH = Math.min(el.offsetHeight || lr.height, snapped);
     const x = onLeft ? Math.round(clamp(destL, vp.left, vp.right - mw)) : Math.round(clamp(destR - mw, vp.left, vp.right - mw));
-    const y = Math.round(clamp(fr.top, box.top, Math.max(box.top, box.bottom - actualH)));
+    const destTopFloor = clearCornerTop(x, mw, box.top);
+    const snapped = applyMaxHeight(Math.min(fullCap, Math.max(MIN_H, box.bottom - destTopFloor)), sc);
+    const actualH = Math.min(el.offsetHeight || lr.height, snapped);
+    const y = Math.round(clamp(fr.top, destTopFloor, Math.max(destTopFloor, box.bottom - actualH)));
     el.style.left = x + 'px';
     el.style.top = y + 'px';
     dodgedForFocus = true;
@@ -381,6 +383,22 @@ export function openLeaf(o = {}) {
   setBody(o.body);
   setFoot(o.foot);
 
+  function cornerObstruction() {
+    const corner = document.getElementById('rail-corner');
+    if (!corner || corner.hidden) return null;
+    const cs = getComputedStyle(corner);
+    if (cs.display === 'none' || cs.visibility === 'hidden') return null;
+    const r = corner.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 ? r : null;
+  }
+
+  function clearCornerTop(left, width, minTop) {
+    const c = cornerObstruction();
+    if (!c) return minTop;
+    const overlapsX = left < c.right + 8 && left + width > c.left - 8;
+    return overlapsX ? Math.max(minTop, Math.ceil(c.bottom) + 8) : minTop;
+  }
+
   function viewportEdges() {
     const hs = headSpace();
     const footEl = document.querySelector('.reading-host > .read-foot:not([hidden])');
@@ -446,21 +464,6 @@ export function openLeaf(o = {}) {
     const vhCap = o.fullHeight ? boxH : (o.maxHeight ? o.maxHeight * sc : Math.round(innerHeight * 0.68));
     const fullCap = Math.max(MIN_H, Math.min(vhCap, boxH));
 
-    // Keep cards clear of the quiet top-left bar controls (|> <- ->) when the left rail is folded.
-    const topFloorFor = (left, width) => {
-      let floor = box.top;
-      if (document.documentElement.dataset.nav === 'left'
-        && document.documentElement.dataset.railFolded === 'true'
-        && document.documentElement.dataset.railPeek !== 'true') {
-        const ways = document.getElementById('ways') || document.getElementById('rail-edge');
-        const wr = ways && !ways.hidden ? ways.getBoundingClientRect() : null;
-        if (wr && wr.width > 0 && wr.height > 0 && left < wr.right + 8 && left + width > wr.left - 8) {
-          floor = Math.max(floor, Math.ceil(wr.bottom + 8));
-        }
-      }
-      return floor;
-    };
-
     const rawAnc = typeof o.anchor === 'function' ? o.anchor() : o.anchor;
     const anc = rectOf(rawAnc);
 
@@ -485,10 +488,12 @@ export function openLeaf(o = {}) {
     }
 
     if (!anc) {
-      applyMaxHeight(fullCap, sc);
       const x = Math.round(clamp(box.left + (boxW - w) / 2, box.left, Math.max(box.left, box.right - w)));
-      const floorTop = topFloorFor(x, w);
-      const y = Math.round(clamp(floorTop + Math.min(48 * sc, boxH * 0.14), floorTop, Math.max(floorTop, box.bottom - (el.offsetHeight || MIN_H))));
+      const topFloor = clearCornerTop(x, w, box.top);
+      const availH = Math.max(MIN_H, box.bottom - topFloor);
+      const cap = Math.max(MIN_H, Math.min(vhCap, availH));
+      applyMaxHeight(cap, sc);
+      const y = Math.round(clamp(topFloor + Math.min(48 * sc, availH * 0.14), topFloor, Math.max(topFloor, box.bottom - (el.offsetHeight || MIN_H))));
       el.style.left = x + 'px';
       el.style.top = y + 'px';
       el.style.setProperty('--lf-ox', '50%');
@@ -513,7 +518,7 @@ export function openLeaf(o = {}) {
       const loX = clampToBoxX ? box.left : vp.left;
       const hiX = clampToBoxX ? box.right : vp.right;
       const x = Math.round(clamp(left, loX, Math.max(loX, hiX - rw)));
-      const floorTop = Math.max(topFloorFor(x, rw), minTop ?? box.top);
+      const floorTop = clearCornerTop(x, rw, minTop ?? box.top);
       const ceilBot = Math.min(box.bottom, maxBottom ?? box.bottom);
       const availCap = Math.max(MIN_H, Math.min(maxH, Math.floor(ceilBot - floorTop)));
       const snapped = applyMaxHeight(availCap, sc);
@@ -973,11 +978,14 @@ export function openLeaf(o = {}) {
     });
   };
 
+  const onFonts = () => { if (isOpen && el.isConnected) onRailChange(); };
+
   document.addEventListener('keydown', onDocKey);
   document.addEventListener('pointerdown', onOutside, true);
   document.addEventListener('focusin', onDocFocusIn, true);
   document.addEventListener('focusout', onDocFocusOut, true);
   addEventListener('resize', onResize);
+  document.fonts?.addEventListener('loadingdone', onFonts);
   headElRef?.addEventListener('transitionend', onHeadTransition);
   const offRail = on('rail:layout', onRailChange);
   const offNav = on('nav:changed', onRailChange);
@@ -1003,6 +1011,7 @@ export function openLeaf(o = {}) {
     document.removeEventListener('focusin', onDocFocusIn, true);
     document.removeEventListener('focusout', onDocFocusOut, true);
     removeEventListener('resize', onResize);
+    document.fonts?.removeEventListener('loadingdone', onFonts);
     if (activeByHost.get(host) === api) activeByHost.delete(host);
     offRail();
     offNav();

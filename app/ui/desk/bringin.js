@@ -5,9 +5,11 @@ import { h } from '../js/dom.js';
 import { captioned, FOLDER, pictureIn, turned } from '../studio/picture.js';
 import { wordsIn } from '../studio/count.js';
 import { renderFormattedInline } from '../studio/table-plan.js';
+import { blocksOf, noteNumbers } from './bring-blocks.js';
 import { chosen, inFolder, isProjectFile, projectIn } from './scrivener.js';
 
 const many = (n) => n.toLocaleString('en');
+const BLOCK = '.bring-piece > :is(p, .bring-b)'; // what a cut may stand between
 // ---- the draft and its cuts. A piece: { title, text, part, out, mine }. mine: a cut you made, whose name was not in the file. ----
 /** Where one paragraph ends and the next begins: [[from, to], …] */
 export const gapsOf = (text) => [...text.matchAll(/\r?\n(?:[ \t]*\r?\n)+/g)].filter((m) => m.index > 0 && m.index + m[0].length < text.length).map((m) => [m.index, m.index + m[0].length]);
@@ -104,7 +106,7 @@ export function makeBringIn(o) {
   }
   function section(p, no) {
     let el = drawn.get(p); if (!el) {
-      const gaps = gapsOf(p.text), cuts = [[0, 0], ...gaps]; el = h('section', { class: 'bring-piece' }, h('h2'), p.text.trim() ? cuts.map(([, from], k) => { const s = prose(p.text.slice(from, gaps[k]?.[0] ?? p.text.length)), plate = plateOf(s), hd = /^#{1,6}\s+(.*)$/.exec(s.trim()), brk = !hd && /^\s*([*#•\-–—]\s*){1,5}$/.test(s); const x = plate || h('p', { class: hd ? 'hd' : brk ? 'brk' : null }, brk ? s : renderFormattedInline(hd ? hd[1] : s, { open: true })); x._gap = k ? gaps[k - 1] : null; return x; }) : h('p', { class: 'bring-void' }, 'Empty')); drawn.set(p, el); el._piece = p;
+      const numbers = noteNumbers(p.text), gaps = gapsOf(p.text), cuts = [[0, 0], ...gaps]; el = h('section', { class: 'bring-piece' }, h('h2'), p.text.trim() ? cuts.map(([, from], k) => { const s = prose(p.text.slice(from, gaps[k]?.[0] ?? p.text.length)), plate = plateOf(s), hd = /^#{1,6}\s+(.*)$/.exec(s.trim()), brk = !hd && /^\s*([*#•\-–—]\s*){1,5}$/.test(s); const b = plate || hd || brk ? null : blocksOf(s, numbers), x = plate || (hd || brk ? h('p', { class: hd ? 'hd' : 'brk' }, hd ? renderFormattedInline(hd[1], { open: true }) : s) : b.length === 1 && b[0].p ? h('p', null, b[0].p) : h('div', { class: 'bring-b' }, b.map((y) => (y.p ? h('p', null, y.p) : y)))); x._gap = k ? gaps[k - 1] : null; return x; }) : h('p', { class: 'bring-void' }, 'Empty')); drawn.set(p, el); el._piece = p;
     }
     el.querySelector('h2').textContent = p.title || (no ? 'Chapter ' + no : ''); el.classList.toggle('out', !!p.out); return el;
   }
@@ -118,10 +120,10 @@ export function makeBringIn(o) {
   const hide = () => { line = null; mark.hidden = true; };
   function rule(p) { if (!p?._gap) return hide(); line = p; const r = p.getBoundingClientRect(), v = text.getBoundingClientRect(), before = p.previousElementSibling.getBoundingClientRect(); mark.hidden = false; mark.style.top = (before.bottom + r.top) / 2 - v.top + 'px'; mark.style.left = r.left - v.left + 'px'; mark.style.width = r.width + 'px'; if (knife.parentNode !== mark) mark.prepend(knife); if (!knife.firstChild) handLine(knife, 'cut', { size: 1.8 }); }
   const make = (p) => { const s = p.closest('section'), i = d.pieces.indexOf(s._piece), y = p.getBoundingClientRect().top, had = document.activeElement === text; if (i < 0) return; change(cut(d.pieces, i, p._gap), i + 1); const el = text.children[i + 1]; to(text.scrollTop + el.getBoundingClientRect().top - y + 40); if (had) text.focus({ preventScroll: true }); };
-  text.addEventListener('pointermove', (e) => { const p = e.target.closest?.('.bring-piece p') || document.elementFromPoint(text.getBoundingClientRect().left + text.clientWidth / 2, e.clientY)?.closest('.bring-piece p'); if (!p) return; const r = p.getBoundingClientRect(), up = e.clientY < r.top + r.height / 2; rule(up ? p : p.nextElementSibling); });
+  text.addEventListener('pointermove', (e) => { const p = e.target.closest?.(BLOCK) || document.elementFromPoint(text.getBoundingClientRect().left + text.clientWidth / 2, e.clientY)?.closest(BLOCK); if (!p) return; const r = p.getBoundingClientRect(), up = e.clientY < r.top + r.height / 2; rule(up ? p : p.nextElementSibling); });
   root.addEventListener('pointerleave', hide); text.addEventListener('scroll', () => { if (dead || !root.isConnected) return; if (document.activeElement !== text) hide(); else if (line) rule(line); if (resized() || Math.abs(text.scrollTop - put) < 1) return; put = -1; const i = [...text.children].findLastIndex((s) => s.offsetTop - text.scrollTop < 60); if (i >= 0 && i !== at) { at = i; list.querySelectorAll('.bring-row').forEach((r) => { const is = +r.dataset.i === i; r.classList.toggle('on', is); if (is) r.scrollIntoView({ block: 'nearest' }); }); } }, { passive: true });
   text.addEventListener('keydown', (e) => {
-    const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (by) { e.preventDefault(); const all = [...text.querySelectorAll('.bring-piece p')].filter((p) => p._gap), top = text.getBoundingClientRect().top, i = line ? all.indexOf(line) + by : Math.max(0, all.findIndex((p) => p.getBoundingClientRect().top > top + 40)); const p = all[Math.max(0, Math.min(all.length - 1, i))]; if (!p) return; const r = p.getBoundingClientRect(), v = text.getBoundingClientRect(); if (r.top < v.top + 90) text.scrollTop -= v.top + 90 - r.top; else if (r.top > v.bottom - 120) text.scrollTop += r.top - v.bottom + 220; rule(p); }
+    const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (by) { e.preventDefault(); const all = [...text.querySelectorAll(BLOCK)].filter((p) => p._gap), top = text.getBoundingClientRect().top, i = line ? all.indexOf(line) + by : Math.max(0, all.findIndex((p) => p.getBoundingClientRect().top > top + 40)); const p = all[Math.max(0, Math.min(all.length - 1, i))]; if (!p) return; const r = p.getBoundingClientRect(), v = text.getBoundingClientRect(); if (r.top < v.top + 90) text.scrollTop -= v.top + 90 - r.top; else if (r.top > v.bottom - 120) text.scrollTop += r.top - v.bottom + 220; rule(p); }
     else if (e.key === 'Enter' && line) { e.preventDefault(); make(line); } else if (e.key === 'Escape' && line) { e.preventDefault(); e.stopPropagation(); hide(); }
   });
   const toName = (i) => { const next = list.querySelector(`[data-i="${i}"] input`); if (next && i === at) show(i); next?.focus({ preventScroll: true }); return next; };

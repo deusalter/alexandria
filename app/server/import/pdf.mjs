@@ -179,7 +179,7 @@ function parsePdfMetadata(metaObj, filename) {
   const INTERNAL_CODE_RE = /^[A-Z0-9]{1,6}(?:[:/_-][A-Z0-9]{1,6}){2,}$/;
   const STANDARD_TITLE_RE = /^(?:ISO|IEC|IEEE|RFC|ANSI|ASTM|DIN|NIST|FIPS|BS|EN|JIS)-\d/i;
   const isInternalCode = (s) => INTERNAL_CODE_RE.test(s) && /[0-9:/_]/.test(s) && !STANDARD_TITLE_RE.test(s);
-  const NOISY_PDF_TITLE_RE = /^(?:\(?untitled\)?|\(?anonymous\)?|document|microsoft\s+(?:word|powerpoint|excel)|adobe\s+\w+|latex|slide\s*\d*|presentation|print\s+job|arXiv:\s*\d{4}\.\d{4,5}(?:v\d+)?(?:\s+\[[^\]]+\])?(?:\s+.*)?|\d{4}\.\d{4,5}(?:v\d+)?|https?:\/\/\S+)$/i;
+  const NOISY_PDF_TITLE_RE = /^(?:\(?untitled\)?(?:[\s_-]*\d+)?|\(?anonymous\)?|document\d*|about:\S*|microsoft\s+(?:word|powerpoint|excel)(?:\s+-\s+.*)?|adobe\s+\w+|latex|slide\s*\d*|presentation|print\s+job|arXiv:\s*\d{4}\.\d{4,5}(?:v\d+)?(?:\s+\[[^\]]+\])?(?:\s+.*)?|\d{4}\.\d{4,5}(?:v\d+)?|https?:\/\/\S+)$/i;
   const NOISY_PDF_AUTHOR_GENERIC_RE = /^(?:user|admin|administrator|owner|author|default|unknown|\(?anonymous\)?|\(?unspecified\)?|microsoft|adobe|hp|dell|lenovo|apple|pc|macbook|desktop-[a-z0-9]+|laptop-[a-z0-9]+)$/i;
   const NOISY_PDF_AUTHOR_HANDLE_RE = /^[a-z][a-z0-9._-]*\d+[a-z0-9._-]*$/;
 
@@ -3573,7 +3573,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
   // Validate %PDF- magic bytes within the first 1024 bytes (per PDF spec).
   const headSlice = buf.subarray(0, Math.min(buf.length, 1024));
   if (headSlice.indexOf(Buffer.from('%PDF-')) === -1) {
-    throw httpError(400, 'File is not a valid PDF document.');
+    throw httpError(400, 'This file is damaged, or is not really a PDF.');
   }
 
   // Compute sourceHash before handing a copy to pdfjs-dist (pdfjs transfers data.buffer and detaches it).
@@ -3609,13 +3609,13 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
     ) {
       throw httpError(400, 'This PDF is password-protected and cannot be read.');
     }
-    throw httpError(400, 'File is not a valid PDF document.');
+    throw httpError(400, 'This file is damaged, or is not really a PDF.');
   }
 
   try {
     const pageCount = doc.numPages || 0;
     if (pageCount < 1) {
-      throw httpError(400, 'File is not a valid PDF document.');
+      throw httpError(400, 'This file is damaged, or is not really a PDF.');
     }
 
     const [metaObj, pdfPageLabels, rawOutline] = await Promise.all([

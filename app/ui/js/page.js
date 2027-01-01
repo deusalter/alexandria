@@ -109,7 +109,8 @@ const second = el => { const walk = document.createTreeWalker(el, NodeFilter.SHO
 export const said = (...words) => words.map(x => String(x ?? '').replace(/\s+/g, ' ').trim()).join('\n');
 /** An agent's words in the left margin: { kind, asked, title, text, fullText, foot, inferred }. */
 export function agentGloss(agent, opts) {
-  const gx = h('div', { class: 'gx', html: md(opts.text) });
+  const shortHtml = opts.html ?? md(opts.text);
+  const gx = h('div', { class: 'gx', html: shortHtml });
   let toggle = null;
   if (opts.fullText && opts.fullText !== opts.text) {
     let open = false;
@@ -120,7 +121,7 @@ export function agentGloss(agent, opts) {
       onclick: () => {
         open = !open;
         el.classList.toggle('is-expanded', open);
-        gx.innerHTML = md(open ? opts.fullText : opts.text);
+        gx.innerHTML = open ? md(opts.fullText) : shortHtml;
         toggle.textContent = open ? 'Show less' : 'Read the rest';
         toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
         if (state.page) layoutMargins(state.page);
@@ -142,5 +143,5 @@ export function agentGloss(agent, opts) {
     find(anchor) returns the block one belongs to, or null. */
 export function answersFor(find) {
   return A.summons.map(s => ({ s, target: s.anchor && find(s.anchor) })).filter(x => x.target)
-    .map(({ s, target }) => ({ agent: s.agent, id: s.id, target, quote: s.anchor.quote, el: glossOf(s) }));
+    .map(({ s, target }) => ({ agent: s.agent, id: s.id, target, quote: s.anchor.quote, ...(Number.isInteger(s.anchor?.start) ? { start: s.anchor.start } : {}), el: glossOf(s) }));
 }

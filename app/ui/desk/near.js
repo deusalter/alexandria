@@ -16,6 +16,8 @@ import { blank } from './withheld.js';
 export const READY = true;
 
 const REST = 2500, BREATH = 700, GAP = 10, SIDE = { agrees: 'for', contradicts: 'against' }, KEEP = 200;
+const WIKI_TEXT = /!?\[\[(?:[^\[\]\n|]*\|)?([^\[\]\n|]+)\]\]/g;
+const plainWiki = (text) => String(text || '').replace(WIKI_TEXT, (_, label) => label.slice(label.split('#')[0].lastIndexOf('/') + 1).replace(/#\^[\w-]+$/, ''));
 // Words of any script, also where no space parts them. Little words of Latin script do not count.
 const CUT = new Intl.Segmenter(undefined, { granularity: 'word' }), wordsOf = (t) => new Set([...CUT.segment(t.toLowerCase())].filter((s) => s.isWordLike && !/^[a-z0-9]{1,2}$/.test(s.segment)).map((s) => s.segment));
 // The sentence of yours that an open slip is about, underlined as lightly as can be, as long as it says what it said.
@@ -178,13 +180,14 @@ export function makeNear(room) {
   function draw() {
     const held = el?.contains(document.activeElement), agent = it.signs && it.judged && it.agent, side = agent && SIDE[it.relation] || 'for', by = h('div', { class: 'near-by' }, h('span', { class: !whole && it.wraps ? 'wraps' : '' }, whole ? from() : it.name || from()), agent ? h('b', null, room.agentName(agent)) : null), cls = `near even ${side}${agent ? ' signed' : ''}${whole ? ' whole' : ''}`, P = room.sides()?.P; if (!P) return take();
     if (!el) { el = h('div'); thread = h('div', { class: 'near-thread', 'aria-hidden': 'true' }); P.body.append(thread, el); el.addEventListener('mousedown', (e) => { if (!whole) e.preventDefault(); }); el.addEventListener('click', () => { if (!whole) open(); }); el.addEventListener('keydown', keys); el.addEventListener('focusout', (e) => { if (whole && !el.contains(e.relatedTarget) && document.hasFocus()) fold(); }); }
-    el.className = cls; if (agent) el.dataset.agent = agent; for (const [k, v] of Object.entries(whole ? { role: 'group', tabindex: '-1', 'aria-label': from(), title: '', 'aria-keyshortcuts': '' } : { role: 'button', tabindex: '-1', 'aria-label': `${from()}: ${it.quote}`, ...keyed('Alt W') })) if (v) el.setAttribute(k, v); else el.removeAttribute(k);
-    el.replaceChildren(...(whole ? [h('p', { class: 'near-words' }, it.rest[0] ? h('span', null, it.rest[0]) : null, it.quote, it.rest[1] ? h('span', null, it.rest[1]) : null), by, h('div', { class: 'near-acts' }, word('Open', read), it.kind === 'book' && it.workId && it.textId ? word('Quote', quote) : null, word('Not this', never))] : [h('p', { class: 'near-words' }, it.short || it.quote), by])); if (held) el.querySelector('button')?.focus({ preventScroll: true });
+    const shownQuote = plainWiki(it.quote);
+    el.className = cls; if (agent) el.dataset.agent = agent; for (const [k, v] of Object.entries(whole ? { role: 'group', tabindex: '-1', 'aria-label': from(), title: '', 'aria-keyshortcuts': '' } : { role: 'button', tabindex: '-1', 'aria-label': `${from()}: ${shownQuote}`, ...keyed('Alt W') })) if (v) el.setAttribute(k, v); else el.removeAttribute(k);
+    el.replaceChildren(...(whole ? [h('p', { class: 'near-words' }, it.rest[0] ? h('span', null, plainWiki(it.rest[0])) : null, shownQuote, it.rest[1] ? h('span', null, plainWiki(it.rest[1])) : null), by, h('div', { class: 'near-acts' }, word('Open', read), it.kind === 'book' && it.workId && it.textId ? word('Quote', quote) : null, word('Not this', never))] : [h('p', { class: 'near-words' }, it.short || shownQuote), by])); if (held) el.querySelector('button')?.focus({ preventScroll: true });
   }
   // The folded slip in this width: so many lines of its words, and a name that is whole.
   function fit(lines, width) {
     if (!el || whole) return; el.style.width = width + 'px'; const p = el.querySelector('.near-words'), s = el.querySelector('.near-by span'), high = parseFloat(getComputedStyle(p).lineHeight) * (lines + .5);
-    it.short = cutTo(it.quote, (t) => { p.textContent = t; return p.offsetHeight < high; }); p.textContent = it.short; s.className = ''; it.name = named().find((t) => { s.textContent = t; return s.scrollWidth <= s.clientWidth; }); it.wraps = !it.name; s.textContent = it.name ||= named().at(-1); s.className = it.wraps ? 'wraps' : ''; it.lines = lines; it.width = width;
+    it.short = cutTo(plainWiki(it.quote), (t) => { p.textContent = t; return p.offsetHeight < high; }); p.textContent = it.short; s.className = ''; it.name = named().find((t) => { s.textContent = t; return s.scrollWidth <= s.clientWidth; }); it.wraps = !it.name; s.textContent = it.name ||= named().at(-1); s.className = it.wraps ? 'wraps' : ''; it.lines = lines; it.width = width;
   }
   // The yes is for the agent you were asked about. If you have chosen another since, you are asked about that one, at once,
   // and a second click of the same hand is not a yes to it.

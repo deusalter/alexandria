@@ -1738,10 +1738,516 @@ async function loadStudioRejectedChanges(archiveDir, { msId, chapNum, chapterId,
  * Returns a rich structured context object including `contextItems` (for `previewOutbound` &
  * `recordOutbound`), `knows` (structured receipt with summary, sizes, and items), and `sizes`.
  */
+function clipFromStart(str, max) {
+  const s = String(str || '').trim();
+  if (!s || max <= 0) return '';
+  if (s.length <= max) return s;
+  const keep = Math.max(1, max - 1);
+  const cutAt = s.length - keep;
+  const para = s.indexOf('\n\n', cutAt);
+  if (para >= 0 && para - cutAt <= Math.floor(keep * 0.15)) {
+    const tail = s.slice(para + 2).trimStart();
+    if (tail) return '…' + tail;
+  }
+  const sp = s.indexOf(' ', cutAt);
+  if (sp >= 0 && sp - cutAt <= 32) {
+    const tail = s.slice(sp + 1).trimStart();
+    if (tail) return '…' + tail;
+  }
+  return '…' + s.slice(cutAt).trimStart();
+}
+
+function findMorningAnchorSpan(cleanText, { rawText = '', at = null, quote = '' } = {}) {
+  const q = String(quote || '').trim();
+  if (q) {
+    const direct = cleanText.lastIndexOf(q);
+    if (direct >= 0) return [direct, direct + q.length];
+    // Tolerate markdown marks, footnote markers, or collapsed spaces between words inside the quoted passage.
+    const words = q.replace(/\[\^[^\]\s]+\]/g, ' ').match(/[\p{L}\p{N}]+/gu) || [];
+    if (words.length >= 2) {
+      const searchable = cleanText.replace(/\[\^[^\]\s]+\]/g, (m) => ' '.repeat(m.length));
+      const pick = words.length > 10 ? words.slice(-10) : words;
+      const pat = pick.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[^\\p{L}\\p{N}]{1,12}');
+      try {
+        const re = new RegExp(pat, 'giu');
+        let last = null;
+        for (const m of searchable.matchAll(re)) last = m;
+        if (last) return [last.index, last.index + last[0].length];
+      } catch {}
+    }
+  }
+  if (Number.isInteger(at) && at >= 0) {
+    const denom = Math.max(1, String(rawText || cleanText).length);
+    const pos = Math.min(cleanText.length, Math.max(0, Math.round((at / denom) * cleanText.length)));
+    return [Math.max(0, pos - 80), pos];
+  }
+  return null;
+}
+
+function sliceMorningWindow(rawText, cleanText, { at = null, quote = '', max = 2000 } = {}) {
+  const s = String(cleanText || '').trim();
+  if (!s || max <= 0) return '';
+  if (s.length <= max) return s;
+  const span = findMorningAnchorSpan(s, { rawText, at, quote });
+  if (!span) return clipText(s, max);
+  const [hitStart, hitEnd] = span;
+  if (hitEnd >= s.length - Math.floor(max * 0.25)) {
+    return clipFromStart(s, max);
+  }
+  const afterRoom = Math.min(s.length - hitEnd, Math.floor(max * 0.25));
+  let end = Math.min(s.length, hitEnd + afterRoom);
+  const budget = Math.max(1, max - 2);
+  let start = Math.max(0, end - budget);
+  if (start > hitStart) start = Math.max(0, hitStart);
+  if (start > 0) {
+    const para = s.indexOf('\n\n', start);
+    if (para >= 0 && para + 2 <= hitStart && para - start <= Math.floor(budget * 0.12)) {
+      start = para + 2;
+    } else {
+      const sp = s.indexOf(' ', start);
+      if (sp >= 0 && sp + 1 <= hitStart && sp - start <= 24) start = sp + 1;
+    }
+  }
+  end = Math.min(s.length, start + budget);
+  if (end < hitEnd) {
+    end = Math.min(s.length, hitEnd);
+    start = Math.max(0, end - budget);
+  }
+  const piece = s.slice(start, end).trim();
+  return `${start > 0 ? '…' : ''}${piece}${end < s.length ? '…' : ''}`;
+}
+
+async function gatherMorningContext(resolvedArchiveDir, rawRefs, { places = null, maxTotalChars = KNOWS_MAX_CHARS, cleanMode = 'ask', t0 = performance.now() } = {}) {
+  const refs = [...new Set((Array.isArray(rawRefs) ? rawRefs : []).map((r) => String(r || '').trim()).filter(Boolean))].slice(0, 8);
+  const placeMap = places && typeof places === 'object' ? places : {};
+  const exclusions = await exclusionsForAgents(resolvedArchiveDir);
+  const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(resolvedArchiveDir) : null;
+  const leftOutCache = new Map();
+  const getLeftOut = async (wid) => {
+    if (!wid) return new Set();
+    if (!leftOutCache.has(wid)) {
+      const doc = await readBookLeftOut(resolvedArchiveDir, wid).catch(() => ({ leftOut: [] }));
+      leftOutCache.set(wid, new Set(doc.leftOut.map((x) => x.ref)));
+    }
+    return leftOutCache.get(wid);
+  };
+  const isExcluded = (ref, meta = {}) => exclusions.items.length > 0 && Boolean(matchExclusion(exclusions, ref, meta, archiveMap));
+
+  const morningItems = [];
+  const allowedRefs = [];
+  const excludedRefs = [];
+  const leftOutRefs = [];
+  let firstLeftOutItem = null;
+  const totalBudget = Math.min(maxTotalChars, 6_000);
+  const perItemCap = Math.max(600, Math.floor(totalBudget / Math.max(1, refs.length)));
+  let usedChars = 0;
+
+  for (const ref of refs) {
+    if (usedChars >= totalBudget) break;
+    const itemCap = Math.min(perItemCap, totalBudget - usedChars);
+    const rawPlace = placeMap[ref];
+    const placeList = Array.isArray(rawPlace) ? rawPlace.filter(Boolean) : (rawPlace ? [rawPlace] : []);
+    const normLineBreaks = (s) => String(s || '').replace(/\r\n?/g, '\n').replace(/\n[ \t]*\n+/g, '\n').trim();
+    const buildQSuffix = (allowedTexts) => {
+      const haystacks = allowedTexts.map(normLineBreaks).filter(Boolean);
+      if (!haystacks.length) return '';
+      const kept = [];
+      const seen = new Set();
+      for (const p of placeList) {
+        const q = typeof p?.question === 'string' ? p.question.trim() : '';
+        const w = normLineBreaks(p?.quote || '');
+        if (!q || !w || seen.has(q)) continue;
+        if (!haystacks.some((h) => h.includes(w))) continue;
+        seen.add(q);
+        kept.push(q);
+      }
+      return kept.length ? kept.map((q) => `\nQuestion on morning page: ${q}`).join('') : '';
+    };
+    const spots = placeList.filter((p) => p?.quote || Number.isInteger(p?.at));
+    const sliceSpots = (rawContent, cleanFull, cap) => {
+      if (spots.length === 0) return clipText(cleanFull, cap);
+      if (spots.length === 1) {
+        return sliceMorningWindow(rawContent, cleanFull, { at: spots[0].at, quote: spots[0].quote, max: cap });
+      }
+      const sep = '\n…\n';
+      const eachCap = Math.max(200, Math.floor((cap - sep.length * (spots.length - 1)) / spots.length));
+      const parts = [];
+      for (const sp of spots) {
+        const w = sliceMorningWindow(rawContent, cleanFull, { at: sp.at, quote: sp.quote, max: eachCap });
+        if (w && !parts.includes(w)) parts.push(w);
+      }
+      return parts.join(sep);
+    };
+
+    if (ref.startsWith('note:')) {
+      const loaded = await readAllowedLinkedNote(resolvedArchiveDir, ref, exclusions, archiveMap).catch(() => ({ note: null, excluded: true }));
+      if (loaded.excluded || !loaded.note) {
+        if (loaded.excluded) excludedRefs.push(ref);
+        continue;
+      }
+      const ownerNovel = await novelOfNote(resolvedArchiveDir, loaded.note.path).then((r) => r?.novel || null).catch(() => null);
+      if (ownerNovel?.id) {
+        const lo = await getLeftOut(ownerNovel.id);
+        if (lo.has(loaded.note.ref) || lo.has('kind:notes')) {
+          leftOutRefs.push(loaded.note.ref);
+          firstLeftOutItem ||= { workId: ownerNovel.id, ref: lo.has(loaded.note.ref) ? loaded.note.ref : 'kind:notes', kind: lo.has(loaded.note.ref) ? 'note' : 'notes', label: lo.has(loaded.note.ref) ? loaded.note.displayTitle : 'Notes' };
+          continue;
+        }
+      }
+      const rawContent = loaded.note.content || '';
+      const cleanFull = given(rawContent).trim();
+      const qSuffix = buildQSuffix([cleanFull]);
+      const bodyCap = Math.max(200, itemCap - qSuffix.length);
+      const body = sliceSpots(rawContent, cleanFull, bodyCap);
+      const clean = `${body}${qSuffix}`.trim();
+      if (!clean) continue;
+      morningItems.push({ ref: loaded.note.ref, kind: 'linked-note', title: loaded.note.displayTitle, text: clean });
+      allowedRefs.push(loaded.note.ref);
+      usedChars += clean.length;
+      continue;
+    }
+
+    if (/^ms-[a-z0-9._-]+/i.test(ref)) {
+      const base = ref.split(/[:#]/)[0];
+      const [msId, chapPart] = base.split('/');
+      const chapNum = chapPart && /^\d+$/.test(chapPart) ? Number(chapPart) : null;
+      let chapterId = chapNum != null ? `${msId}/${String(chapNum).padStart(2, '0')}` : null;
+      if (!chapterId) {
+        const asBook = await draftAsBook(resolvedArchiveDir, msId).catch(() => null);
+        chapterId = asBook?.texts?.[0]?.id || null;
+      }
+      if (isExcluded(msId, { manuscriptId: msId, kind: 'manuscript' }) || (chapterId && isExcluded(chapterId, { manuscriptId: msId, kind: 'chapter' }))) {
+        excludedRefs.push(chapterId || msId);
+        continue;
+      }
+      const lo = await getLeftOut(msId);
+      if (lo.has(msId) || (chapterId && lo.has(chapterId))) {
+        const loRef = chapterId && lo.has(chapterId) ? chapterId : msId;
+        leftOutRefs.push(loRef);
+        firstLeftOutItem ||= { workId: msId, ref: loRef, kind: 'chapter', label: loRef };
+        continue;
+      }
+      const readNear = async (quote, cap) => {
+        let remaining = cap;
+        let taken = 0;
+        let near = await draftNear(
+          resolvedArchiveDir,
+          { ref: chapterId, quote },
+          (r, meta) => isExcluded(r, meta) || lo.has(r),
+          (p) => {
+            const piece = given(String(p?.whole || '')).trim();
+            if (!piece) return true;
+            const needed = piece.length + (taken > 0 ? 2 : 0);
+            if (taken > 0 && remaining - needed < 0) return false;
+            remaining -= needed;
+            taken += 1;
+            return true;
+          },
+        ).catch(() => []);
+        if (quote && near.length === 1 && near[0]?.ref === chapterId) {
+          remaining = cap;
+          taken = 0;
+          near = await draftNear(
+            resolvedArchiveDir,
+            { ref: chapterId, quote: '' },
+            (r, meta) => isExcluded(r, meta) || lo.has(r),
+            (p) => {
+              const piece = given(String(p?.whole || '')).trim();
+              if (!piece) return true;
+              const needed = piece.length + (taken > 0 ? 2 : 0);
+              if (taken > 0 && remaining - needed < 0) return false;
+              remaining -= needed;
+              taken += 1;
+              return true;
+            },
+          ).catch(() => []);
+        }
+        return near;
+      };
+      let draftTitle = chapterId || msId;
+      let body = '';
+      let qSuffix = '';
+      if (chapterId) {
+        if (spots.length <= 1) {
+          const quote = spots[0]?.quote || '';
+          const near = await readNear(quote, itemCap);
+          if (near[0]?.title) draftTitle = near[0].title;
+          const joined = near.map((b) => given(String(b?.whole || '')).trim()).filter(Boolean).join('\n\n');
+          qSuffix = buildQSuffix([joined]);
+          const bodyCap = Math.max(200, itemCap - qSuffix.length);
+          body = joined.length <= bodyCap
+            ? joined
+            : (quote
+              ? sliceMorningWindow(joined, joined, { quote, max: bodyCap })
+              : clipFromStart(joined, bodyCap));
+        } else {
+          const sep = '\n…\n';
+          const readCap = Math.max(200, Math.floor((itemCap - sep.length * (spots.length - 1)) / spots.length));
+          const byRef = new Map();
+          const rawAllowed = [];
+          for (const sp of spots) {
+            const near = await readNear(sp.quote || '', readCap);
+            if (near[0]?.title) draftTitle = near[0].title;
+            const joinedNear = near.map((b) => given(String(b?.whole || '')).trim()).filter(Boolean).join('\n\n');
+            if (joinedNear) rawAllowed.push(joinedNear);
+            for (const b of near) {
+              const piece = given(String(b?.whole || '')).trim();
+              if (!piece) continue;
+              const key = b.ref || `${chapterId}:${byRef.size}`;
+              let entry = byRef.get(key);
+              if (!entry) {
+                entry = { ref: key, items: [] };
+                byRef.set(key, entry);
+              }
+              const from = Number.isInteger(b.from) ? b.from : 0;
+              const to = Number.isInteger(b.to) ? b.to : piece.length;
+              const long = Number.isInteger(b.long) ? b.long : piece.length;
+              const quote = sp.quote || '';
+              if (!entry.items.some((x) => x.from === from && x.to === to && x.quote === quote)) {
+                entry.items.push({ piece, from, to, long, quote });
+              }
+            }
+          }
+          qSuffix = buildQSuffix(rawAllowed);
+          const bodyCap = Math.max(200, itemCap - qSuffix.length);
+          const eachCap = Math.max(200, Math.floor((bodyCap - sep.length * (spots.length - 1)) / spots.length));
+          const ordered = [...byRef.values()].sort((a, b) => a.ref.localeCompare(b.ref, 'en', { numeric: true }));
+          const segments = [];
+          let prevNum = null;
+          for (const entry of ordered) {
+            const n = Number(String(entry.ref).split(':')[1]);
+            const prefix = segments.length === 0 ? '' : (Number.isFinite(n) && prevNum != null && n > prevNum + 1 ? sep : '\n\n');
+            let rendered = '';
+            if (entry.items.length === 1) {
+              const it = entry.items[0];
+              rendered = it.piece.length <= eachCap
+                ? it.piece
+                : (it.quote ? sliceMorningWindow(it.piece, it.piece, { quote: it.quote, max: eachCap }) : clipFromStart(it.piece, eachCap));
+            } else {
+              const shareCap = Math.min(bodyCap, eachCap * entry.items.length);
+              const wholeSame = entry.items.every((it) => it.from === 0 && it.to >= it.long && it.piece === entry.items[0].piece);
+              if (wholeSame && entry.items[0].piece.length <= shareCap) {
+                rendered = entry.items[0].piece;
+              } else {
+                const perCap = Math.max(200, Math.floor((shareCap - sep.length * (entry.items.length - 1)) / entry.items.length));
+                const windows = [];
+                for (const it of entry.items) {
+                  const w = it.piece.length <= perCap
+                    ? it.piece
+                    : (it.quote ? sliceMorningWindow(it.piece, it.piece, { quote: it.quote, max: perCap }) : clipFromStart(it.piece, perCap));
+                  if (!w) continue;
+                  const probe = w.replace(/^…|…$/g, '').slice(0, 48);
+                  const rel = probe ? it.piece.indexOf(probe) : 0;
+                  windows.push({ w, offset: it.from + (rel >= 0 ? rel : 0) });
+                }
+                windows.sort((a, b) => a.offset - b.offset);
+                const kept = [];
+                for (const { w } of windows) {
+                  if (!kept.some((existing) => existing === w || existing.includes(w))) kept.push(w);
+                }
+                rendered = kept.join(sep);
+              }
+            }
+            if (rendered) segments.push(prefix + rendered);
+            if (Number.isFinite(n)) prevNum = n;
+          }
+          body = segments.join('');
+        }
+      }
+      const text = `${body}${qSuffix}`.trim();
+      if (!text) continue;
+      const itemRef = chapterId || msId;
+      morningItems.push({ ref: itemRef, workId: msId, manuscriptId: msId, kind: 'chapter', title: draftTitle, text });
+      allowedRefs.push(itemRef);
+      usedChars += text.length;
+      continue;
+    }
+
+    if (ref.startsWith('a-')) {
+      const ann = await withArchiveIndex(resolvedArchiveDir, async (idx) => {
+        await idx.sync();
+        const row = idx.db?.prepare('SELECT id, work_id, text_id, target, quote, note, data_json FROM annotations WHERE id = ?').get(ref);
+        if (!row) return null;
+        let data = {};
+        try { data = JSON.parse(row.data_json || '{}'); } catch {}
+        const work = row.work_id ? (idx.getWorkById(row.work_id) || null) : null;
+        return {
+          id: row.id,
+          workId: row.work_id || data.workId || null,
+          textId: row.text_id || data.textId || null,
+          target: row.target || data.target || null,
+          quote: row.quote || data.quote || '',
+          note: row.note || data.note || '',
+          workTitle: work ? displayBook(work).title : (row.work_id || 'Book'),
+        };
+      }).catch(() => null);
+      if (!ann) continue;
+      if (
+        isExcluded(ann.id, { workId: ann.workId, textId: ann.textId, kind: 'annotation' }) ||
+        (ann.workId && isExcluded(ann.workId, { workId: ann.workId, kind: 'work' })) ||
+        (ann.textId && isExcluded(ann.textId, { workId: ann.workId, textId: ann.textId, kind: 'text' })) ||
+        (ann.target && isExcluded(ann.target, { workId: ann.workId, textId: ann.textId, kind: 'block' }))
+      ) {
+        excludedRefs.push(ann.id);
+        continue;
+      }
+      const lo = await getLeftOut(ann.workId);
+      if (lo.has(ann.id) || (ann.workId && lo.has(ann.workId)) || (ann.textId && lo.has(ann.textId)) || (ann.target && lo.has(ann.target)) || lo.has('kind:notes')) {
+        leftOutRefs.push(ann.id);
+        firstLeftOutItem ||= { workId: ann.workId, ref: ann.id, kind: 'annotation', label: ann.workTitle };
+        continue;
+      }
+      const noteText = given(ann.note || '').trim();
+      const quoteRaw = String(ann.quote || '').trim();
+      const qSuffix = buildQSuffix([noteText, quoteRaw]);
+      const bodyCap = Math.max(200, itemCap - qSuffix.length);
+      const quoteStr = quoteRaw ? `“${clipText(quoteRaw, Math.floor(bodyCap * 0.6))}”` : '';
+      const noteCap = Math.max(200, bodyCap - quoteStr.length - 8);
+      const shownNote = noteText ? sliceSpots(ann.note || '', noteText, noteCap) : '';
+      const parts = [quoteStr, shownNote ? `Note: ${shownNote}` : ''].filter(Boolean);
+      const text = `${parts.join('\n')}${qSuffix}`.trim();
+      if (!text) continue;
+      morningItems.push({ ref: ann.id, workId: ann.workId, textId: ann.textId, kind: 'annotation', title: `${ann.workTitle} (marked)`, text });
+      allowedRefs.push(ann.id);
+      usedChars += text.length;
+      continue;
+    }
+
+    if (/^(?:t-|w-)/.test(ref)) {
+      const textId = ref.startsWith('t-') ? ref.split(/[:#]/)[0] : null;
+      const blockRef = ref.includes(':') ? ref : null;
+      const loaded = await withArchiveIndex(resolvedArchiveDir, async (idx) => {
+        await idx.sync();
+        let chap = textId ? (idx.getTextById(textId) || (idx.isColdIndexing() ? await idx.readTextFromDiskAsync(textId) : null)) : null;
+        const wid = chap?.workId || (ref.startsWith('w-') ? ref : null);
+        const work = wid ? (idx.getWorkById(wid) || (idx.isColdIndexing() ? await idx.readWorkFromDiskAsync(wid) : null)) : null;
+        if (!chap && work) {
+          const firstId = work.anchorTexts?.[0] || idx.getWorkTexts(work.id, { includeBlocks: false })?.[0]?.id;
+          if (firstId) chap = idx.getTextById(firstId) || (idx.isColdIndexing() ? await idx.readTextFromDiskAsync(firstId) : null);
+        }
+        return work && chap ? { work, chap } : null;
+      }).catch(() => null);
+      if (!loaded) continue;
+      const { work, chap } = loaded;
+      const wid = work.id;
+      if (
+        isExcluded(wid, { workId: wid, kind: 'work' }) ||
+        isExcluded(chap.id, { workId: wid, textId: chap.id, kind: 'text' }) ||
+        (blockRef && isExcluded(blockRef, { workId: wid, textId: chap.id, kind: 'block' }))
+      ) {
+        excludedRefs.push(blockRef || chap.id);
+        continue;
+      }
+      const lo = await getLeftOut(wid);
+      if (lo.has(wid) || lo.has(chap.id) || (blockRef && lo.has(blockRef))) {
+        const loRef = blockRef && lo.has(blockRef) ? blockRef : (lo.has(chap.id) ? chap.id : wid);
+        leftOutRefs.push(loRef);
+        firstLeftOutItem ||= { workId: wid, ref: loRef, kind: 'chapter', label: displayBook(work).title };
+        continue;
+      }
+      const blocks = Array.isArray(chap.blocks) ? chap.blocks : [];
+      let endIdx = blockRef ? blocks.findIndex((b) => b?.id === blockRef || `${chap.id}:${b?.n}` === blockRef) : Math.min(blocks.length - 1, 1);
+      if (endIdx < 0) endIdx = Math.min(blocks.length - 1, 1);
+      const startIdx = Math.max(0, endIdx - 1);
+      const slice = [];
+      const plainSlice = [];
+      for (let i = startIdx; i <= endIdx; i++) {
+        const b = blocks[i];
+        const bRef = b?.id || `${chap.id}:${b?.n ?? i + 1}`;
+        if (isExcluded(bRef, { workId: wid, textId: chap.id, kind: 'block' }) || lo.has(bRef)) continue;
+        const txt = extractBlockText(b, { withEmphasis: true });
+        if (txt) slice.push(txt);
+        const plain = extractBlockText(b, { withEmphasis: false });
+        if (plain) plainSlice.push(plain);
+      }
+      const joined = slice.join('\n\n');
+      const qSuffix = buildQSuffix([joined, plainSlice.join('\n\n')]);
+      const bodyCap = Math.max(200, itemCap - qSuffix.length);
+      const passageText = spots.length && joined.length > bodyCap
+        ? sliceSpots(joined, joined, bodyCap)
+        : clipText(joined, bodyCap);
+      const text = `${passageText}${qSuffix}`.trim();
+      if (!text) continue;
+      const itemRef = blockRef || chap.id;
+      const bookTitle = displayBook(work).title;
+      const chapTitle = displayChapter(chap, work).title;
+      morningItems.push({ ref: itemRef, workId: wid, textId: chap.id, kind: 'block', title: chapTitle && chapTitle !== bookTitle ? `${bookTitle} · ${chapTitle}` : bookTitle, text });
+      allowedRefs.push(itemRef);
+      usedChars += text.length;
+      continue;
+    }
+
+    if (/^(?:h-|m-)/.test(ref)) {
+      if (isExcluded(ref, { kind: 'memory' })) {
+        excludedRefs.push(ref);
+        continue;
+      }
+      const mem = await withArchiveIndex(resolvedArchiveDir, async (idx) => {
+        await idx.sync();
+        const row = idx.db?.prepare('SELECT id, date, data_json FROM memories WHERE id = ?').get(ref);
+        if (!row) return null;
+        let data = {};
+        try { data = JSON.parse(row.data_json || '{}'); } catch {}
+        const body = Array.isArray(data.text) ? data.text.join('\n\n') : String(data.text || '');
+        return { id: row.id, title: data.title || row.date || row.id, body };
+      }).catch(() => null);
+      if (!mem) continue;
+      const cleanFull = given(mem.body).trim();
+      const qSuffix = buildQSuffix([cleanFull]);
+      const bodyCap = Math.max(200, itemCap - qSuffix.length);
+      const body = sliceSpots(mem.body, cleanFull, bodyCap);
+      const text = `${body}${qSuffix}`.trim();
+      if (!text) continue;
+      morningItems.push({ ref: mem.id, kind: 'memory', title: mem.title, text });
+      allowedRefs.push(mem.id);
+      usedChars += text.length;
+    }
+  }
+
+  const receiptItems = morningItems.map((it) => ({
+    kind: it.kind === 'linked-note' ? 'note' : it.kind === 'chapter' ? 'chapter' : 'item',
+    part: 'a',
+    ref: it.ref,
+    label: it.title,
+    href: null,
+  }));
+  const knows = morningItems.length > 0
+    ? {
+        workId: null,
+        horizon: null,
+        mode: cleanMode,
+        summary: `morning page (${morningItems.length === 1 ? '1 item' : `${morningItems.length} items`})`,
+        sizes: { a: usedChars, b: 0, c: 0, d: 0, e: 0, total: usedChars },
+        items: receiptItems,
+      }
+    : null;
+  const anchorOnlyLeftOut = morningItems.length === 0 && excludedRefs.length === 0 && leftOutRefs.length > 0;
+
+  return {
+    isBook: false,
+    isMorning: true,
+    mode: cleanMode,
+    workId: null,
+    title: 'Morning page',
+    blocks: morningItems,
+    morningItems,
+    allowedRefs,
+    excludedRefs,
+    leftOutRefs,
+    anchorOnlyLeftOut,
+    anchorLeftOutItem: anchorOnlyLeftOut ? firstLeftOutItem : null,
+    contextItems: morningItems,
+    sizes: { a: usedChars, b: 0, c: 0, d: 0, e: 0, total: usedChars },
+    knows,
+    gatherMs: Math.round((performance.now() - t0) * 10) / 10,
+  };
+}
+
 export async function gatherContext(
   archiveDir,
   {
     mode = 'ask',
+    place = '',
     anchor = null,
     prompt = '',
     explain = null,
@@ -1761,6 +2267,10 @@ export async function gatherContext(
   const maxTotalChars = Number.isInteger(budget) && budget > 0
     ? budget
     : (isQuick ? QUICK_MAX_CHARS : KNOWS_MAX_CHARS);
+
+  if (String(place || '').trim().toLowerCase() === 'morning' && !isExplain && Array.isArray(anchor?.refs) && anchor.refs.length > 0 && !anchor?.ref) {
+    return gatherMorningContext(resolvedArchiveDir, anchor.refs, { places: anchor.places, maxTotalChars, cleanMode, t0 });
+  }
 
   const anchorRef = resolveAnchorRef(anchor);
 

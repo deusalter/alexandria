@@ -803,6 +803,50 @@ function front(src, ctx) {
     cur.value = (blockMode === '>' ? cur.blockLines.join(' ') : cur.blockLines.join('\n')).trim();
   }
 
+  const headingNorm = ctx.quietFront
+    ? String(typeof ctx.heading === 'function' ? ctx.heading() : ctx.heading || '').trim().normalize('NFC').toLowerCase()
+    : '';
+  const bodyTags = ctx.quietFront && ctx.bodyTags instanceof Set ? ctx.bodyTags : null;
+  const fileDates = ctx.quietFront && ctx.fileDates ? (typeof ctx.fileDates === 'function' ? ctx.fileDates() : ctx.fileDates) : null;
+  const PLAIN_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+  const ymdLocal = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const sameFileDate = (val, ms) => {
+    if (!Number.isFinite(ms) || ms <= 0) return false;
+    const s = String(val || '').trim();
+    const m = PLAIN_DATE_RE.exec(s);
+    if (!m) return false;
+    const y = +m[1], mo = +m[2], da = +m[3];
+    const check = new Date(Date.UTC(y, mo - 1, da));
+    if (check.getUTCFullYear() !== y || check.getUTCMonth() !== mo - 1 || check.getUTCDate() !== da) return false;
+    const fd = new Date(ms);
+    const localDay = ymdLocal(fd), utcDay = fd.toISOString().slice(0, 10);
+    if (!m[4]) return `${m[1]}-${m[2]}-${m[3]}` === localDay || `${m[1]}-${m[2]}-${m[3]}` === utcDay;
+    const parsed = Date.parse(s.replace(' ', 'T'));
+    if (!Number.isFinite(parsed)) return false;
+    const pd = new Date(parsed);
+    return ymdLocal(pd) === localDay || pd.toISOString().slice(0, 10) === utcDay;
+  };
+  const isQuiet = (item, type, tagList) => {
+    if (!ctx.quietFront) return false;
+    const k = item.key.trim().toLowerCase();
+    if (k === 'title' && !item.nested.length && !item.list.length && headingNorm) {
+      return item.value.trim().normalize('NFC').toLowerCase() === headingNorm;
+    }
+    if ((k === 'updated' || k === 'created') && !item.nested.length && !item.list.length && fileDates) {
+      const mtimeMs = Number(fileDates.updated);
+      const bornMs = Number(fileDates.created);
+      const targetMs = k === 'updated'
+        ? mtimeMs
+        : (Number.isFinite(bornMs) && bornMs > 0 && (!Number.isFinite(mtimeMs) || mtimeMs <= 0 || bornMs <= mtimeMs + 60_000) ? bornMs : mtimeMs);
+      return sameFileDate(item.value, targetMs);
+    }
+    if (type === 'tags' && tagList?.length && bodyTags?.size) {
+      return tagList.every(t => bodyTags.has(t.replace(/^#/, '').toLowerCase()));
+    }
+    return false;
+  };
+  let hiddenProps = 0;
+
   // One without a value yet waits for it on a page that you can write on.
   const blank = item => (ctx.blanks ? h('span', { class: 'md-prop', 'data-prop-key': item.key }, h('i', { class: 'md-prop-key' }, item.key)) : null);
   const rows = props
@@ -814,6 +858,7 @@ function front(src, ctx) {
           : item.value
             ? item.value.split(/[,\s]+/).filter(Boolean)
             : [];
+        if (isQuiet(item, type, tagList)) { hiddenProps++; return null; }
         if (!tagList.length) return blank(item);
         return h(
           'span',
@@ -826,6 +871,7 @@ function front(src, ctx) {
           ),
         );
       }
+      if (isQuiet(item, type)) { hiddenProps++; return null; }
       if (item.nested.length) {
         return h(
           'span',
@@ -852,7 +898,7 @@ function front(src, ctx) {
     })
     .filter(Boolean);
 
-  return h('div', { class: 'md-front md-props', hidden: rows.length === 0 ? true : null }, rows);
+  return h('div', { class: 'md-front md-props', hidden: rows.length === 0 ? true : null, 'data-hidden-props': hiddenProps ? String(hiddenProps) : null }, rows);
 }
 
 /** Draws one block, running the way of its first letter. What has none runs as what is before or around it. */

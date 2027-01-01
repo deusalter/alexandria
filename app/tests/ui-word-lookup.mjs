@@ -3,7 +3,7 @@
 // with Elsewhere in the same leaf.
 import fs from 'node:fs';
 import path from 'node:path';
-import { openReader, equal, ok, select } from './helpers/reader.mjs';
+import { openReader, equal, ok, select, ensurePages } from './helpers/reader.mjs';
 
 const t = await openReader(['w-moby-dick']);
 const { check } = t.runner;
