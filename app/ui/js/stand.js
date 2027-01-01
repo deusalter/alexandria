@@ -105,10 +105,22 @@ export function boundCover(w, b, u = 1, { onerror, spine } = {}) {
   if (spine) style['--bk-book-spine'] = spine;
   else if (w.spineColor) style['--bk-book-spine'] = w.spineColor;
   const img = picture(coverOf(w), { class: 'st-bound-img', draggable: 'false', onerror });
+  const innerW = b.w - spineW - blockW;
+  const titleText = titleOf(w);
+  const rawAuthor = !w.id?.startsWith('ms-') && w.author && !/^unknown$/i.test(String(w.author).trim()) ? w.author : '';
+  let band = null;
+  if (innerW >= 84 * u) {
+    const titlePx = Math.round(Math.max(11.5, Math.min(16, innerW * .068)));
+    const authorPx = Math.round(Math.max(10.5, Math.min(12.5, innerW * .052)));
+    band = h('div', { class: 'st-bound-band', 'aria-hidden': 'true' },
+      h('div', { class: 'st-bound-title', ...runs(titleText, w.lang), style: { fontSize: titlePx + 'px' } }, titleText),
+      rawAuthor ? h('div', { class: 'st-bound-author', ...runs(rawAuthor, w.lang), style: { fontSize: authorPx + 'px' } }, rawAuthor) : null);
+  }
   return h('div', { class: 'st-bound', 'data-pages': String(pages), style },
     h('i', { class: 'st-bound-spine', 'aria-hidden': 'true' }),
     h('div', { class: 'st-bound-board' }, img),
-    h('i', { class: 'st-bound-pages', 'aria-hidden': 'true' }));
+    h('i', { class: 'st-bound-pages', 'aria-hidden': 'true' }),
+    band);
 }
 
 /** Sizes for a title in a cell this many units wide: near one another, so that a page of them is even. */
