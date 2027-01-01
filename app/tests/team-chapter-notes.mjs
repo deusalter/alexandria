@@ -110,15 +110,15 @@ try {
   assert.doesNotMatch(seen.join('\n'), /Secret|closed account/);
 
   // Loose quotation matching: omitted italics, NFD accent, and … for ... still find the exact anchor.
-  const looseChap = original + '\n\nHe *never* left the cafe\u0301...';
+  const looseChap = original + '\n\nAlma *never* left the cafe\u0301...';
   fs.writeFileSync(chapterFile, looseChap);
-  fs.writeFileSync(file('The Winter Post/Loose.md'), 'He *always* walked from the caf\u00e9\u2026');
+  fs.writeFileSync(file('The Winter Post/Alma notes.md'), 'Alma *always* walked from the caf\u00e9\u2026');
   setConversationRunner(async ({ prompt }) => {
     seen.push(prompt);
     const fenced = row => '```json\n' + JSON.stringify(row, null, 2) + '\n```';
-    const lo = Number(/\[Note (\d+)\] Loose/.exec(prompt)?.[1]);
+    const lo = Number(/\[Note (\d+)\] Alma notes/.exec(prompt)?.[1]);
     const rows = lo
-      ? [{ note: lo, sentence: 'He never left the caf\u00e9\u2026', words: 'He always walked from the cafe\u0301...' }]
+      ? [{ note: lo, sentence: 'Alma never left the caf\u00e9\u2026', words: 'Alma always walked from the cafe\u0301...' }]
       : [];
     return [...rows, { end: true }].map(fenced).join('\n');
   });
@@ -128,7 +128,7 @@ try {
   const pass1 = await ask();
   assert.equal(pass1.reads.notes.length, 24);
   assert.equal(pass1.noteCount, 26);
-  assert.ok(pass1.found.some(f => f.first.words === 'He *never* left the cafe\u0301...' && f.second.words === 'He *always* walked from the caf\u00e9\u2026'),
+  assert.ok(pass1.found.some(f => f.first.words === 'Alma *never* left the cafe\u0301...' && f.second.words === 'Alma *always* walked from the caf\u00e9\u2026'),
     'contradiction found across omitted italics, NFD accent, and ellipsis');
 
   // Between passes: remove one read note, empty another read note, rename one read note via API, and remove remaining unread notes.
