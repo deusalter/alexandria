@@ -469,10 +469,10 @@ export function mount(main, r, app) {
     stillPatch.hidden = false;
   };
   const armStillPress = (id, x, y) => {
-    stillPress = { id, x, y };
+    stillPress = { id, x, y, scrollTop: shelf.scrollTop };
   };
   if (sameShelf && initialChosen && restoredStillPress && restoredStillPress.id === initialChosen) {
-    stillPress = { id: restoredStillPress.id, x: restoredStillPress.x, y: restoredStillPress.y };
+    stillPress = { id: restoredStillPress.id, x: restoredStillPress.x, y: restoredStillPress.y, scrollTop: shelf.scrollTop };
   }
   const captureFlapOpen = id => {
     if (!shelf.isConnected) return;
@@ -575,14 +575,14 @@ export function mount(main, r, app) {
         return;
       }
       const wasClosed = !ctx.selected;
+      if (wasClosed) captureFlapOpen(id);
+      ctx.select(id, { keepStillPress: true });
+      ctx.anchorY = null;
       if (e && typeof e.clientX === 'number' && !(e.clientX === 0 && e.clientY === 0 && e.detail === 0)) {
         armStillPress(id, e.clientX, e.clientY);
       } else {
         clearStillPress();
       }
-      if (wasClosed) captureFlapOpen(id);
-      ctx.select(id, { keepStillPress: true });
-      ctx.anchorY = null;
       syncStillPatch();
     },
     menu(id, e) {
@@ -625,6 +625,11 @@ export function mount(main, r, app) {
   window.addEventListener('blur', clearStillPress);
   window.addEventListener('resize', onLayoutShift, { passive: true });
   const offRailShift = on('rail:layout', onLayoutShift);
+  const onShelfScroll = () => {
+    if (!stillPress) return;
+    if (Math.abs(shelf.scrollTop - stillPress.scrollTop) > 2) clearStillPress();
+  };
+  shelf.addEventListener('scroll', onShelfScroll, { passive: true });
   page.addEventListener('wheel', onStillWheel, { passive: true });
   page.addEventListener('click', e => {
     if (!stillPress || ctx.selected !== stillPress.id) return;
