@@ -5,7 +5,7 @@ import { openReader, equal, ok } from './helpers/reader.mjs';
 const t = await openReader(['w-moby-dick']);
 const sizes = [[1280, 800], [700, 800]];
 for (const [w, h] of sizes) {
-  const p = await t.page('#/read/w-moby-dick', { w, h });
+  const p = await t.page('#reader/t-moby-dick-4', { w, h });
   const words = () => p.evaluate(() => document.activeElement?.matches('.nt') ? document.activeElement.textContent : null);
   const inNote = () => p.waitForFunction(() => document.activeElement?.matches('.nt'));
   await t.runner.check(`${w}x${h}: the caret stays through Search and the note's button, and Escape goes to the sentence`, async () => {
