@@ -8,6 +8,7 @@ import { h, lead } from './dom.js';
 import { slip } from './errands.js';
 import { hand } from './hand.js';
 import { dialogue, exchanges, twoOf } from './mind/dialogue.js';
+import { keeps } from './mind/keeping.js';
 import { travel } from './mind/travel.js';
 import { agentGloss, said } from './page.js';
 import { announce, inOneBreath, toast } from './pieces.js';
@@ -126,6 +127,33 @@ function setDraft(slot, words, { immediate = false } = {}) {
   writeDraftMap(map, { immediate });
 }
 const draftFor = about => getDraft(draftSlotOf(about));
+function syncKept(o) {
+  const line = o?.view?.el?.querySelector?.('.dl-line');
+  if (!line) return;
+  if (!o.skipDraft && draftSlotOf(o.about).persist) line.dataset.kept = 'yes';
+  else delete line.dataset.kept;
+}
+keeps(async () => {
+  let dirty = false;
+  if (open && !open.skipDraft && draftSlotOf(open.about).persist) {
+    saveBoxDraft(open, open.view.words, open.refusedDraft || '', { immediate: false });
+    dirty = true;
+  }
+  if (quickHeld && quickAbout && draftSlotOf(quickAbout).persist) {
+    const line = quickHeld.leaf?.el?.querySelector?.('.qk-line');
+    if (line) {
+      setDraft(draftSlotOf(quickAbout), line.value, { immediate: false });
+      dirty = true;
+    }
+  }
+  if (!dirty) return true;
+  try {
+    await store.flush(DRAFTS_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+});
 function loadDraftInto(o) {
   if (!o || o.skipDraft) return '';
   const d = draftFor(o.about);
@@ -1063,6 +1091,7 @@ function show(o) {
   if (o.mark) getSelection().removeAllRanges();
   document.querySelectorAll('.selbar').forEach(b => { b.hidden = true; });
   open = o;
+  syncKept(o);
   stand(o);
   draw(o);
   return o;
@@ -1104,6 +1133,7 @@ function draw(o, notice, shut = null) {
     }
   }
   o.view.draw({ place: about.place, agentList: knownAgentList() || [], canWork: !!o.id && (o.toWork || canWorkHere(about) || (about.place === 'reader' && lastProject())) && !shut, hasEarlier: !o.turns.length && Boolean(latestSavedAnswer()), canKeep: !!o.id && !shut, keptNote: isConversationKept(o), keepingNote: !!o.keepingNote, canRemove: !o.run && !shut && (Boolean(o.id) || o.turns.some(t => t.status === 'failed' || t.status === 'stopped')), turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
+  syncKept(o);
   wear(o);
   // Asked on, two answers that faced each other make room for the next one.
   if (o.out && o.out.two !== twoOf(o)) openOut(o, canOpen(o.about) || twoOf(o)); else if (o.out) o.out.draw();
@@ -1417,6 +1447,7 @@ export async function openQuickAsk(opts = {}) {
     preferFacing: Boolean(about.P && about.place === 'reader'),
     marginRects: about.P ? () => visibleReadingRects(about.P) : null,
     initialWords: carried,
+    draftKept: slot.persist,
     onDraftChange(words) {
       setDraft(slot, words);
     },

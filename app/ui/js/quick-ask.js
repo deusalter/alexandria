@@ -138,7 +138,7 @@ export function closeQuickAsk() {
  *   onKeep        (savedThread) => void — called when the reader clicks Keep
  *   onClose       ({ kept }) => void
  */
-export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, preferFacing = false, marginRects = null, initialWords = null, onDraftChange = null, onSent = null, onSaveDraft = null, anchorPayload, book, place = 'reader', from = null, onKeep, onRemove, onOpenConversation, onClose } = {}) {
+export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, preferFacing = false, marginRects = null, initialWords = null, draftKept = false, onDraftChange = null, onSent = null, onSaveDraft = null, anchorPayload, book, place = 'reader', from = null, onKeep, onRemove, onOpenConversation, onClose } = {}) {
   closeQuickAsk();
   closeModelPicker(false);
 
@@ -199,6 +199,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     'aria-label': 'Quick question',
     autocomplete: 'off',
     spellcheck: 'true',
+    ...(draftKept ? { 'data-kept': 'yes' } : {}),
   });
   line.value = mergeDraft(initialWords, takeDraft());
   hadDraft = Boolean(cleanDraft(line.value));
