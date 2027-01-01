@@ -37,6 +37,7 @@ import { anchorPlaces, bookWords, notePlace } from '../passage-blocks.mjs';
 import { compareNoteOrder, hasChapterReferenceHint, inFolders, isEverydayNoteTitle, isOldPaper, novelOf, novelOfNote, parseMentionedChapters, textMentionsNoteTitle } from '../team/novel.mjs';
 import { safeRejectedForChapter } from '../team/rejected.mjs';
 import { AGENT_DISPLAY_NAME } from './cli.mjs';
+import { mergeSources } from './turn-sources.mjs';
 import { draftAsBook, draftNear } from './draft-near.mjs';
 import { given } from '../../ui/desk/withheld.js';
 
@@ -773,7 +774,7 @@ async function loadPartB(archiveDir, {
   if (candidates.length === 0) return { relevant: [], otherQuestions: [], chars: 0 };
 
   // Always check selected earlier threads through the single unified turn gate (reads the real
-  // conversation file + outbound records, follows transitive references, and fails closed).
+  // conversation file, checks flat source lists without cross-thread walking, and fails closed).
   const reading = readOnce(archiveDir);
   const verifyThreadPrivacy = async (cand) => {
     let out = cand;
@@ -784,17 +785,43 @@ async function loadPartB(archiveDir, {
     if (typeof filterPriorTurns !== 'function') return null;
     const checked = await filterPriorTurns(archiveDir, out.id, null, auditCtx, { asEarlierThread: true });
     if (!checked || checked.unreadable || !checked.thread) return null;
-    const safeAgent = checked.allowed.find((t) => t && t.by !== 'you' && t.status === 'done' && t.text);
-    const safeHuman = checked.allowed.find((t) => t && t.by === 'you' && t.text);
-    if (!safeAgent || !safeHuman) return null;
-    const turnIds = [safeHuman.id, safeAgent.id].filter(Boolean);
-    if (checked.excludedIds.size === 0) return { ...out, turnIds };
+    const safeHuman = checked.allowed.find((t) => t && t.by === 'you' && typeof t.text === 'string' && t.text.trim());
+    const safeAgents = checked.allowed.filter((t) =>
+      t && t.by !== 'you' && t.status === 'done' && typeof t.text === 'string' && t.text.trim()
+      && !textCitesAfterHorizon(t.text, chapterIdxById, horizon, horizonBlocks)
+    );
+    if (!safeHuman || safeAgents.length === 0) return null;
+    const sourcesOf = (turnsList) => mergeSources(
+      ...turnsList.map((t) => checked.sourcesByTurnId?.get(t.id) || t.sources || [])
+    );
+    const earliestUnknown = (turnsList) => {
+      let min = null;
+      for (const t of turnsList) {
+        const u = checked.unknownSinceByTurnId?.get(t.id) || t.unknownSince || null;
+        if (u && (!min || u < min)) min = u;
+      }
+      return min;
+    };
+    const firstAnsText = given(safeAgents[0].text).trim();
+    const fullAnsText = safeAgents.map((t) => given(t.text).trim()).filter(Boolean).join(' ');
+    const fullTurns = [safeHuman, ...safeAgents];
+    const shortTurns = [safeHuman, safeAgents[0]];
+    const titleTurns = [safeHuman];
     return {
       ...out,
-      turnIds,
       question: given(safeHuman.text).trim(),
-      rawAnswer: safeAgent.text,
-      answer: firstSentences(safeAgent.text, SHORT_ANSWER_MAX_CHARS),
+      firstAnswer: firstAnsText,
+      rawAnswer: fullAnsText,
+      answer: firstSentences(firstAnsText, SHORT_ANSWER_MAX_CHARS),
+      fullTurnIds: fullTurns.map((t) => t.id).filter(Boolean),
+      shortTurnIds: shortTurns.map((t) => t.id).filter(Boolean),
+      titleTurnIds: titleTurns.map((t) => t.id).filter(Boolean),
+      fullSources: sourcesOf(fullTurns),
+      shortSources: sourcesOf(shortTurns),
+      titleSources: sourcesOf(titleTurns),
+      fullUnknownSince: earliestUnknown(fullTurns),
+      shortUnknownSince: earliestUnknown(shortTurns),
+      titleUnknownSince: earliestUnknown(titleTurns),
     };
   };
 
@@ -832,7 +859,10 @@ async function loadPartB(archiveDir, {
     const isBest = relevant.length === 0 && cand.topicScore > 0;
     const renderedAnswer = isBest
       ? wholeAnswer(cand.rawAnswer, BEST_ANSWER_MAX_CHARS)
-      : firstSentences(cand.rawAnswer, SHORT_ANSWER_MAX_CHARS);
+      : firstSentences(cand.firstAnswer, SHORT_ANSWER_MAX_CHARS);
+    const turnIds = isBest ? cand.fullTurnIds : cand.shortTurnIds;
+    const sources = isBest ? cand.fullSources : cand.shortSources;
+    const unknownSince = isBest ? cand.fullUnknownSince : cand.shortUnknownSince;
 
     const head = `[${cand.place}${cand.date ? ` · ${cand.date}` : ''} · answered by ${cand.agentLabel}]`;
     const body = [
@@ -851,7 +881,9 @@ async function loadPartB(archiveDir, {
       anchorRef: cand.ref,
       workId,
       textId: cand.textId,
-      ...(cand.turnIds?.length ? { turnIds: cand.turnIds } : {}),
+      ...(turnIds?.length ? { turnIds } : {}),
+      ...(sources?.length ? { sources } : {}),
+      ...(unknownSince ? { unknownSince } : {}),
       kind: 'prior-question',
       by: cand.agentId,
       byName: cand.agentLabel,
@@ -888,7 +920,9 @@ async function loadPartB(archiveDir, {
         anchorRef: cand.ref,
         workId,
         textId: cand.textId,
-        ...(cand.turnIds?.length ? { turnIds: cand.turnIds } : {}),
+        ...(cand.titleTurnIds?.length ? { turnIds: cand.titleTurnIds } : {}),
+        ...(cand.titleSources?.length ? { sources: cand.titleSources } : {}),
+        ...(cand.titleUnknownSince ? { unknownSince: cand.titleUnknownSince } : {}),
         kind: 'prior-question-title',
         by: cand.agentId,
         byName: cand.agentLabel,
@@ -1000,12 +1034,14 @@ async function loadPartD(archiveDir, {
       if (term.length >= 3 && low.includes(term)) score += 2;
     }
 
+    const extraTargets = (parts.further || []).map((f) => f?.block).filter(Boolean);
     candidates.push({
       id: annRef,
       ref: annRef,
       workId,
       textId,
       target: target || textId,
+      ...(extraTargets.length ? { extraTargets } : {}),
       chapterIdx: cIdx,
       blockIdx: bIdx,
       blockDist,
@@ -1030,6 +1066,7 @@ async function loadPartD(archiveDir, {
     picked.push({
       ref: item.ref,
       target: item.target,
+      ...(item.extraTargets?.length ? { extraTargets: item.extraTargets } : {}),
       workId,
       textId: item.textId,
       kind: 'note',
@@ -1382,21 +1419,39 @@ async function loadEarlierThreadsForRef(archiveDir, {
     }
     // The question and the answer may speak of other words of it than the ones you chose.
     const tells = (...said) => tellsWithheld(archiveDir, out.ref, said, reading).catch(() => true);
-    if (await tells(out.question, out.rawAnswer)) return null;
     if (typeof filterPriorTurns !== 'function') return null;
     const checked = await filterPriorTurns(archiveDir, out.id, null, auditCtx, { asEarlierThread: true });
     if (!checked || checked.unreadable || !checked.thread) return null;
-    const safeAgent = checked.allowed.find((t) => t && t.by !== 'you' && t.status === 'done' && t.text);
-    const safeHuman = checked.allowed.find((t) => t && t.by === 'you' && t.text);
-    if (!safeAgent || !safeHuman || await tells(given(safeHuman.text), given(safeAgent.text))) return null;
-    const turnIds = [safeHuman.id, safeAgent.id].filter(Boolean);
-    if (checked.excludedIds.size === 0) return { ...out, turnIds };
+    const safeHuman = checked.allowed.find((t) => t && t.by === 'you' && typeof t.text === 'string' && t.text.trim());
+    const safeAgent = checked.allowed.find((t) => t && t.by !== 'you' && t.status === 'done' && typeof t.text === 'string' && t.text.trim());
+    if (!safeAgent || !safeHuman) return null;
+    const cleanQ = given(safeHuman.text).trim();
+    const cleanA = given(safeAgent.text).trim();
+    if (await tells(cleanQ, cleanA)) return null;
+    const pairTurns = [safeHuman, safeAgent];
+    const titleTurns = [safeHuman];
+    const sourcesOf = (turnsList) => mergeSources(
+      ...turnsList.map((t) => checked.sourcesByTurnId?.get(t.id) || t.sources || [])
+    );
+    const earliestUnknown = (turnsList) => {
+      let min = null;
+      for (const t of turnsList) {
+        const u = checked.unknownSinceByTurnId?.get(t.id) || t.unknownSince || null;
+        if (u && (!min || u < min)) min = u;
+      }
+      return min;
+    };
     return {
       ...out,
-      turnIds,
-      question: given(safeHuman.text).trim(),
-      rawAnswer: given(safeAgent.text).trim(),
-      answer: firstSentences(given(safeAgent.text).trim(), SHORT_ANSWER_MAX_CHARS),
+      question: cleanQ,
+      rawAnswer: cleanA,
+      answer: firstSentences(cleanA, SHORT_ANSWER_MAX_CHARS),
+      turnIds: pairTurns.map((t) => t.id).filter(Boolean),
+      titleTurnIds: titleTurns.map((t) => t.id).filter(Boolean),
+      sources: sourcesOf(pairTurns),
+      titleSources: sourcesOf(titleTurns),
+      unknownSince: earliestUnknown(pairTurns),
+      titleUnknownSince: earliestUnknown(titleTurns),
     };
   };
 
@@ -1449,6 +1504,8 @@ async function loadEarlierThreadsForRef(archiveDir, {
       anchorRef: cand.ref,
       href: cand.href,
       ...(cand.turnIds?.length ? { turnIds: cand.turnIds } : {}),
+      ...(cand.sources?.length ? { sources: cand.sources } : {}),
+      ...(cand.unknownSince ? { unknownSince: cand.unknownSince } : {}),
       kind: 'prior-question',
       by: cand.agentId,
       byName: cand.agentLabel,
@@ -1478,7 +1535,9 @@ async function loadEarlierThreadsForRef(archiveDir, {
         ref: cand.id,
         anchorRef: cand.ref,
         href: cand.href,
-        ...(cand.turnIds?.length ? { turnIds: cand.turnIds } : {}),
+        ...(cand.titleTurnIds?.length ? { turnIds: cand.titleTurnIds } : {}),
+        ...(cand.titleSources?.length ? { sources: cand.titleSources } : {}),
+        ...(cand.titleUnknownSince ? { unknownSince: cand.titleUnknownSince } : {}),
         kind: 'prior-question-title',
         by: cand.agentId,
         byName: cand.agentLabel,
@@ -1825,7 +1884,7 @@ async function gatherDayContext(
       if (!wid) return '';
       if (!workTitles.has(wid)) {
         const w = idx.getWorkById(wid);
-        workTitles.set(wid, w ? displayBook(w) : '');
+        workTitles.set(wid, w ? (displayBook(w)?.title || w.title || '') : '');
       }
       return workTitles.get(wid);
     };
@@ -1836,7 +1895,7 @@ async function gatherDayContext(
         ? idx.db.prepare('SELECT id, date, title, kind, voice, data_json FROM memories WHERE date = ? ORDER BY id ASC').all(spec.date)
         : idx.db.prepare('SELECT id, date, title, kind, voice, data_json FROM memories WHERE id = ? ORDER BY id ASC').all(spec.legacyId);
       const annRows = spec.date
-        ? idx.db.prepare('SELECT id, work_id, text_id, target, date, kind, quote, note FROM annotations WHERE date = ? ORDER BY id ASC').all(spec.date)
+        ? idx.db.prepare('SELECT id, work_id, text_id, target, date, kind, quote, note, data_json FROM annotations WHERE date = ? ORDER BY id ASC').all(spec.date)
         : [];
       const sumRows = spec.date
         ? idx.db.prepare('SELECT id, date, agent, surface, anchor_ref, anchor_quote, prompt, data_json FROM summons WHERE date = ? ORDER BY id ASC').all(spec.date)
@@ -1962,9 +2021,17 @@ async function gatherDayContext(
     const openMarks = [];
     for (const a of raw.annRows) {
       if (!a?.id) continue;
+      let annDoc = null;
+      if (typeof a.data_json === 'string' && a.data_json) {
+        try { annDoc = JSON.parse(a.data_json); } catch {}
+      }
+      const parts = notePlace(annDoc || a);
+      if (parts.unplacedBlocks) continue;
+      const extraTargets = (parts.further || []).map((f) => f?.block).filter(Boolean);
       if (exclusions.items.length > 0) {
         if (matchExclusion(exclusions, a.id, { workId: a.work_id, textId: a.text_id, kind: 'note' }, archiveMap)) continue;
         if (a.target && matchExclusion(exclusions, a.target, { workId: a.work_id, textId: a.text_id, kind: 'block' }, archiveMap)) continue;
+        if (extraTargets.some((blk) => matchExclusion(exclusions, blk, { workId: a.work_id, textId: blk.startsWith('t-') ? blk.split(/[:#]/)[0] : a.text_id, kind: 'block' }, archiveMap))) continue;
       }
       if (a.work_id) {
         const allow = await allowFor(a.work_id);
@@ -1972,7 +2039,8 @@ async function gatherDayContext(
           allow.leftOut(a.id, 'note') ||
           allow.leftOut('kind:notes', 'notes') ||
           (a.text_id && allow.leftOut(a.text_id, 'chapter')) ||
-          (a.target && allow.leftOut(a.target, 'chapter'))
+          (a.target && allow.leftOut(a.target, 'chapter')) ||
+          extraTargets.some((blk) => allow.leftOut(blk, 'chapter') || (blk.startsWith('t-') && allow.leftOut(blk.split(/[:#]/)[0], 'chapter')))
         )) continue;
       }
       const quote = scrub(a.quote || '');
@@ -1986,6 +2054,7 @@ async function gatherDayContext(
         workId: a.work_id || null,
         textId: a.text_id || null,
         target: a.target || null,
+        ...(extraTargets.length ? { extraTargets } : {}),
         kind: 'note',
         date: dayDate,
         title: a.workTitle ? `${a.workTitle} · ${dayDate}` : dayDate,
@@ -2017,12 +2086,14 @@ async function gatherDayContext(
 
       const lines = [];
       const sentTurnIds = [];
+      const sentTurns = [];
       let firstQuestion = '';
       for (const t of allowedTurns) {
         if (t.by !== 'you' && t.status !== 'done') continue;
         const cleaned = scrub(t.text);
         if (!cleaned) continue;
         if (t.id) sentTurnIds.push(t.id);
+        sentTurns.push(t);
         if (t.by === 'you') {
           if (!firstQuestion) firstQuestion = cleaned;
           lines.push(`Q: ${clipText(cleaned, 240)}`);
@@ -2033,11 +2104,21 @@ async function gatherDayContext(
       }
       const joined = lines.join('\n');
       if (!joined) continue;
+      const turnSources = mergeSources(
+        ...sentTurns.map((t) => checked.sourcesByTurnId?.get(t.id) || t.sources || [])
+      );
+      let unknownSince = null;
+      for (const t of sentTurns) {
+        const u = checked.unknownSinceByTurnId?.get(t.id) || t.unknownSince || null;
+        if (u && (!unknownSince || u < unknownSince)) unknownSince = u;
+      }
       openAnswers.push({
         ref: row.id,
         ...(fullThread.anchor?.workId ? { workId: fullThread.anchor.workId } : {}),
         ...(fullThread.anchor?.textId ? { textId: fullThread.anchor.textId } : {}),
         ...(sentTurnIds.length ? { turnIds: sentTurnIds } : {}),
+        ...(turnSources.length ? { sources: turnSources } : {}),
+        ...(unknownSince ? { unknownSince } : {}),
         kind: 'prior-question',
         date: dayDate,
         title: clipText(firstQuestion || row.prompt || row.id, 80),

@@ -7,6 +7,7 @@ export const bookWords = b => figureWords(b) ?? (Array.isArray(b.lines)
 
 // Keep even an unplaced passage distinct from an ordinary one-paragraph note.
 export function notePlace(a) {
+  if (a.unplacedBlocks) return { unplacedBlocks: a.unplacedBlocks };
   if (a.further === undefined) return {};
   if (ranges(a)) return { further: a.further };
   return { unplacedBlocks: Array.isArray(a.further) ? a.further.map(p => p?.block).filter(id => typeof id === 'string') : [] };

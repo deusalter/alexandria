@@ -1504,7 +1504,7 @@ export async function previewOutbound(
   for (const item of Array.isArray(contextItems) ? contextItems : []) {
     if (!item || typeof item !== 'object') continue;
     const ref = normalizeRef(item.ref || item.textId || '');
-    const hit = matchExclusion(
+    let hit = matchExclusion(
       exclusions,
       ref,
       {
@@ -1515,6 +1515,20 @@ export async function previewOutbound(
       },
       archiveMap
     );
+    if (!hit && Array.isArray(item.extraTargets)) {
+      for (const extra of item.extraTargets) {
+        const blk = normalizeRef(typeof extra === 'string' ? extra : extra?.block || '');
+        if (!blk) continue;
+        const ch = blk.startsWith('t-') ? blk.split(/[:#]/)[0] : item.textId;
+        hit = matchExclusion(
+          exclusions,
+          blk,
+          { workId: item.workId, textId: ch, kind: 'block' },
+          archiveMap
+        );
+        if (hit) break;
+      }
+    }
     if (hit) {
       excluded.push({
         ref: ref || hit.ref,
@@ -1530,8 +1544,11 @@ export async function previewOutbound(
       workId: item.workId || null,
       ...(item.textId ? { textId: item.textId } : {}),
       ...(item.target ? { target: item.target } : {}),
+      ...(Array.isArray(item.extraTargets) && item.extraTargets.length ? { extraTargets: item.extraTargets } : {}),
       ...(item.manuscriptId ? { manuscriptId: item.manuscriptId } : {}),
       ...(Array.isArray(item.turnIds) && item.turnIds.length ? { turnIds: item.turnIds } : {}),
+      ...(Array.isArray(item.sources) && item.sources.length ? { sources: item.sources } : {}),
+      ...(item.unknownSince ? { unknownSince: item.unknownSince } : {}),
       kind: item.kind || inferKindFromRef(ref),
       title: item.title || ref || 'Passage',
       text: body,
@@ -1557,9 +1574,14 @@ export async function previewOutbound(
     }
     // What you once answered goes with it (agents/prompt.mjs).
     const body = [mem.claim || mem.text || mem.summary, mem.reply?.text && `Reader reply: ${String(mem.reply.text).replace(/\s*\n\s*/g, ' ')}`].filter(Boolean).join('\n');
+    const evidenceRefs = [
+      ...(typeof mem.target === 'string' && mem.target.trim() ? [mem.target.trim()] : []),
+      ...(Array.isArray(mem.evidence) ? mem.evidence.map((ev) => (typeof ev?.ref === 'string' ? ev.ref.trim() : '')).filter(Boolean) : []),
+    ];
     willSend.push({
       ref: mem.id || null,
       workId: null,
+      ...(evidenceRefs.length ? { evidenceRefs } : {}),
       kind: `agent-memory:${mem.kind || 'entry'}`,
       title: mem.claim || mem.title || mem.question || mem.id || 'Agent memory',
       text: body,
@@ -1617,6 +1639,11 @@ export async function recordOutbound(
     folder = null,
     items = [],
     excluded = [],
+    sources = null,
+    humanSources = null,
+    unknownSince = null,
+    promptHash = null,
+    anchorRef = null,
     promptChars = 0,
   } = {}
 ) {
@@ -1648,6 +1675,7 @@ export async function recordOutbound(
         ...(it.workId ? { workId: it.workId } : {}),
         ...(it.textId ? { textId: it.textId } : {}),
         ...(it.target ? { target: it.target } : {}),
+        ...(Array.isArray(it.extraTargets) && it.extraTargets.length ? { extraTargets: it.extraTargets } : {}),
         ...(it.manuscriptId ? { manuscriptId: it.manuscriptId } : {}),
         ...(Array.isArray(it.turnIds) && it.turnIds.length ? { turnIds: it.turnIds } : {}),
         kind: it.kind || inferKindFromRef(it.ref || ''),
@@ -1686,6 +1714,11 @@ export async function recordOutbound(
       ...(typeof folder === 'string' && folder ? { folder } : {}),
       items: cleanItems,
       excluded: cleanExcluded,
+      ...(Array.isArray(sources) ? { sources } : {}),
+      ...(Array.isArray(humanSources) ? { humanSources } : {}),
+      ...(unknownSince ? { unknownSince } : {}),
+      ...(typeof promptHash === 'string' && promptHash ? { promptHash } : {}),
+      ...(typeof anchorRef === 'string' && anchorRef ? { anchorRef } : {}),
       promptChars: pChars,
       totalChars: pChars + itemChars,
     };

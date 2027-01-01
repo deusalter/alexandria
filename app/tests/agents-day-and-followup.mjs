@@ -302,8 +302,8 @@ async function seedArchive(dir) {
       prompt: 'Why does she check the gauge first?',
       response: ['DAY05_EARLIER_ANSWER_MARKER_22 The gauge tells her whether the outer lock leaked overnight.'],
       turns: [
-        { id: 'turn-1', by: 'you', text: 'Why does she check the gauge first?', at: '2026-12-05T15:00:00Z', status: 'done' },
-        { id: 'turn-2', by: 'claude', text: 'DAY05_EARLIER_ANSWER_MARKER_22 The gauge tells her whether the outer lock leaked overnight.', at: '2026-12-05T15:00:05Z', status: 'done' },
+        { id: 'turn-1', by: 'you', text: 'Why does she check the gauge first?', sources: [{ ref: 't-harbour-1:1', kind: 'block', workId: 'w-harbour', textId: 't-harbour-1' }], at: '2026-12-05T15:00:00Z', status: 'done' },
+        { id: 'turn-2', by: 'claude', text: 'DAY05_EARLIER_ANSWER_MARKER_22 The gauge tells her whether the outer lock leaked overnight.', sources: [{ ref: 't-harbour-1:1', kind: 'block', workId: 'w-harbour', textId: 't-harbour-1' }, { ref: 'w-harbour', kind: 'work', workId: 'w-harbour' }], at: '2026-12-05T15:00:05Z', status: 'done' },
       ],
     }, null, 2)
   );

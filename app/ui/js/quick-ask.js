@@ -184,6 +184,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
   let lastAnswer = '';
   let lastModel = null;
   let lastRoute = null;
+  let lastOutboundId = null;
   let kept = false;
   let keptId = null;
   let hasMoreTurns = false;
@@ -385,6 +386,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
               response: lastAnswer,
               anchor: anchorPayload,
               place,
+              ...(lastOutboundId ? { outboundId: lastOutboundId } : {}),
             });
             const saved = res.conversation || res.summon;
             kept = true;
@@ -626,6 +628,10 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
       },
       onEvent(kind, data) {
         if (run?.name !== name) return true;
+        if (kind === 'started') {
+          if (data?.outboundId) lastOutboundId = data.outboundId;
+          return false;
+        }
         if (kind === 'delta') {
           const chunk = typeof data === 'string' ? data : (data?.text || data?.delta || '');
           if (chunk) {
@@ -641,6 +647,8 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
           if (turn.text) lastAnswer = turn.text;
           if (turn.model) lastModel = turn.model;
           if (data?.route) lastRoute = data.route;
+          if (data?.outbound?.id) lastOutboundId = data.outbound.id;
+          else if (data?.outboundId) lastOutboundId = data.outboundId;
           if (lastAnswer) {
             rememberQuick(anchorPayload, lastQuestion, { agent, model: lastModel, answer: lastAnswer, route: lastRoute, kept, escalated });
           }

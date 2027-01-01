@@ -174,8 +174,8 @@ writeFile(dir, 'summons/s-100.json', {
   prompt: 'MARKER_B_CH1_EARLY_Q Why is Mira hiding the salt-ledger?',
   response: ['She keeps it in her oilskin coat so the customs clerks cannot seize it.'],
   turns: [
-    { id: 'turn-1', by: 'you', text: 'MARKER_B_CH1_EARLY_Q Why is Mira hiding the salt-ledger?', status: 'done', at: '2026-11-20T10:00:00Z' },
-    { id: 'turn-2', by: 'claude', text: 'She keeps it in her oilskin coat so the customs clerks cannot seize it.', status: 'done', at: '2026-11-20T10:00:05Z' },
+    { id: 'turn-1', by: 'you', text: 'MARKER_B_CH1_EARLY_Q Why is Mira hiding the salt-ledger?', sources: [{ ref: 't-harbour-1:2', kind: 'block', workId: 'w-harbour', textId: 't-harbour-1' }], status: 'done', at: '2026-11-20T10:00:00Z' },
+    { id: 'turn-2', by: 'claude', text: 'She keeps it in her oilskin coat so the customs clerks cannot seize it.', sources: [{ ref: 't-harbour-1:2', kind: 'block', workId: 'w-harbour', textId: 't-harbour-1' }, { ref: 'w-harbour', kind: 'work', workId: 'w-harbour' }], status: 'done', at: '2026-11-20T10:00:05Z' },
   ],
 });
 writeFile(dir, 'summons/s-101.json', {
@@ -188,8 +188,8 @@ writeFile(dir, 'summons/s-101.json', {
     'MARKER_B_REL_A Mira warns Alden that Corvus sold the northern berth to a merchant from Keldris before the river froze. This first sentence establishes the rivalry cleanly and runs long enough so the third sentence stays inside the 700-char whole-answer cap for the single best matching thread. '.repeat(3) + 'MARKER_B_REL_SENT3_TRIMMED should be trimmed out once past 700 characters so the answer ends with […].',
   ],
   turns: [
-    { id: 'turn-1', by: 'you', text: 'MARKER_B_REL_Q Why did Corvus sell the northern berth to Keldris?', status: 'done', at: '2026-11-28T10:00:00Z' },
-    { id: 'turn-2', by: 'codex', text: 'MARKER_B_REL_A Mira warns Alden that Corvus sold the northern berth to a merchant from Keldris before the river froze. This first sentence establishes the rivalry cleanly and runs long enough so the third sentence stays inside the 700-char whole-answer cap for the single best matching thread. '.repeat(3) + 'MARKER_B_REL_SENT3_TRIMMED should be trimmed out once past 700 characters so the answer ends with […].', status: 'done', at: '2026-11-28T10:00:05Z' },
+    { id: 'turn-1', by: 'you', text: 'MARKER_B_REL_Q Why did Corvus sell the northern berth to Keldris?', sources: [{ ref: 't-harbour-1:3', kind: 'block', workId: 'w-harbour', textId: 't-harbour-1' }], status: 'done', at: '2026-11-28T10:00:00Z' },
+    { id: 'turn-2', by: 'codex', text: 'MARKER_B_REL_A Mira warns Alden that Corvus sold the northern berth to a merchant from Keldris before the river froze. This first sentence establishes the rivalry cleanly and runs long enough so the third sentence stays inside the 700-char whole-answer cap for the single best matching thread. '.repeat(3) + 'MARKER_B_REL_SENT3_TRIMMED should be trimmed out once past 700 characters so the answer ends with […].', sources: [{ ref: 't-harbour-1:3', kind: 'block', workId: 'w-harbour', textId: 't-harbour-1' }, { ref: 'w-harbour', kind: 'work', workId: 'w-harbour' }], status: 'done', at: '2026-11-28T10:00:05Z' },
   ],
 });
 writeFile(dir, 'summons/s-103.json', {
@@ -199,8 +199,8 @@ writeFile(dir, 'summons/s-103.json', {
   prompt: 'MARKER_B_NEAR_Q What time of day is the watch?',
   response: ['MARKER_B_NEAR_A It is just before dawn in heavy fog.'],
   turns: [
-    { id: 'turn-1', by: 'you', text: 'MARKER_B_NEAR_Q What time of day is the watch?', status: 'done', at: '2026-12-19T09:00:00Z' },
-    { id: 'turn-2', by: 'antigravity', text: 'MARKER_B_NEAR_A It is just before dawn in heavy fog.', status: 'done', at: '2026-12-19T09:00:05Z' },
+    { id: 'turn-1', by: 'you', text: 'MARKER_B_NEAR_Q What time of day is the watch?', sources: [{ ref: 't-harbour-2:2', kind: 'block', workId: 'w-harbour', textId: 't-harbour-2' }], status: 'done', at: '2026-12-19T09:00:00Z' },
+    { id: 'turn-2', by: 'antigravity', text: 'MARKER_B_NEAR_A It is just before dawn in heavy fog.', sources: [{ ref: 't-harbour-2:2', kind: 'block', workId: 'w-harbour', textId: 't-harbour-2' }, { ref: 'w-harbour', kind: 'work', workId: 'w-harbour' }], status: 'done', at: '2026-12-19T09:00:05Z' },
   ],
 });
 writeFile(dir, 'summons/s-104.json', {
@@ -210,8 +210,8 @@ writeFile(dir, 'summons/s-104.json', {
   prompt: 'MARKER_B_LIST_OLD_Q What kind of beverage is chicory?',
   response: ['MARKER_B_LIST_OLD_ANS Roasted chicory root brewed like coffee.'],
   turns: [
-    { id: 'turn-1', by: 'you', text: 'MARKER_B_LIST_OLD_Q What kind of beverage is chicory?', status: 'done', at: '2026-11-10T08:00:00Z' },
-    { id: 'turn-2', by: 'claude', text: 'MARKER_B_LIST_OLD_ANS Roasted chicory root brewed like coffee.', status: 'done', at: '2026-11-10T08:00:05Z' },
+    { id: 'turn-1', by: 'you', text: 'MARKER_B_LIST_OLD_Q What kind of beverage is chicory?', sources: [{ ref: 't-harbour-1:5', kind: 'block', workId: 'w-harbour', textId: 't-harbour-1' }], status: 'done', at: '2026-11-10T08:00:00Z' },
+    { id: 'turn-2', by: 'claude', text: 'MARKER_B_LIST_OLD_ANS Roasted chicory root brewed like coffee.', sources: [{ ref: 't-harbour-1:5', kind: 'block', workId: 'w-harbour', textId: 't-harbour-1' }, { ref: 'w-harbour', kind: 'work', workId: 'w-harbour' }], status: 'done', at: '2026-11-10T08:00:05Z' },
   ],
 });
 writeFile(dir, 'summons/s-105.json', {
@@ -221,8 +221,8 @@ writeFile(dir, 'summons/s-105.json', {
   prompt: 'MARKER_B_LIST_NEW_Q What are wooden pilings made of?',
   response: ['MARKER_B_LIST_NEW_ANS Heavy timber posts driven into the riverbed.'],
   turns: [
-    { id: 'turn-1', by: 'you', text: 'MARKER_B_LIST_NEW_Q What are wooden pilings made of?', status: 'done', at: '2026-12-05T08:00:00Z' },
-    { id: 'turn-2', by: 'codex', text: 'MARKER_B_LIST_NEW_ANS Heavy timber posts driven into the riverbed.', status: 'done', at: '2026-12-05T08:00:05Z' },
+    { id: 'turn-1', by: 'you', text: 'MARKER_B_LIST_NEW_Q What are wooden pilings made of?', sources: [{ ref: 't-harbour-1:5', kind: 'block', workId: 'w-harbour', textId: 't-harbour-1' }], status: 'done', at: '2026-12-05T08:00:00Z' },
+    { id: 'turn-2', by: 'codex', text: 'MARKER_B_LIST_NEW_ANS Heavy timber posts driven into the riverbed.', sources: [{ ref: 't-harbour-1:5', kind: 'block', workId: 'w-harbour', textId: 't-harbour-1' }, { ref: 'w-harbour', kind: 'work', workId: 'w-harbour' }], status: 'done', at: '2026-12-05T08:00:05Z' },
   ],
 });
 // Wait — s-104 & s-105 have chapDist = 1 (proximityScore = 2.5), so add enough nearer/matching threads or put s-104/s-105 further away?
@@ -237,8 +237,8 @@ for (let k = 0; k < 5; k++) {
     prompt: `Nearby question ${k + 1} about Alden and Corvus on the gangway`,
     response: [`Nearby answer ${k + 1} about the confrontation.`],
     turns: [
-      { id: 'turn-1', by: 'you', text: `Nearby question ${k + 1} about Alden and Corvus on the gangway`, status: 'done', at: `2026-12-${12 + k}T09:00:00Z` },
-      { id: 'turn-2', by: 'claude', text: `Nearby answer ${k + 1} about the confrontation.`, status: 'done', at: `2026-12-${12 + k}T09:00:05Z` },
+      { id: 'turn-1', by: 'you', text: `Nearby question ${k + 1} about Alden and Corvus on the gangway`, sources: [{ ref: `t-harbour-2:${(k % 4) + 1}`, kind: 'block', workId: 'w-harbour', textId: 't-harbour-2' }], status: 'done', at: `2026-12-${12 + k}T09:00:00Z` },
+      { id: 'turn-2', by: 'claude', text: `Nearby answer ${k + 1} about the confrontation.`, sources: [{ ref: `t-harbour-2:${(k % 4) + 1}`, kind: 'block', workId: 'w-harbour', textId: 't-harbour-2' }, { ref: 'w-harbour', kind: 'work', workId: 'w-harbour' }], status: 'done', at: `2026-12-${12 + k}T09:00:05Z` },
     ],
   });
 }
