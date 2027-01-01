@@ -379,7 +379,7 @@ html[data-theme=selvedge] .note {
   padding-left: 18px;
   position: relative;
 }
-html[data-theme=selvedge] .margin.right .note {
+html[data-theme=selvedge] .margin .note {
   position: absolute;
 }
 html[data-theme=selvedge] .note::before {

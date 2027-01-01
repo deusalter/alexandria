@@ -148,10 +148,13 @@ export function yours(archive) {
       sched = given.sched;
       const { whole, wholeOfNote, folders } = part,
         count = wholeOfNote.length;
+      const folderOfNote = new Int32Array(count).fill(-1);
+      folders.forEach((f, fi) => { for (const k of f.notes) folderOfNote[k] = fi; });
       const most = Math.max(1, ...wholeOfNote.map(i => whole.nodes[i].weight || 0));
       notes = {
         count,
         folders,
+        pointed: () => (hover >= 0 ? folderOfNote[hover] : -1),
         weight: Float32Array.from(wholeOfNote, i => (whole.nodes[i].weight || 0) / most),
         title: k => whole.nodes[wholeOfNote[k]].label,
         subName: k => whole.nodes[wholeOfNote[k]].subName || '',

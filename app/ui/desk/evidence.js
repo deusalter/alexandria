@@ -372,7 +372,7 @@ export function createEvidencePicker({ A, api, store, go }) {
   return {
     action: (info) => {
       if (info?.say) lastSay = info.say;
-      return { label: 'Evidence', key: 'E', run: (runInfo) => open(runInfo) };
+      return { label: 'Evidence', key: 'Shift+E', run: (runInfo) => open(runInfo) };
     },
     isOpen: () => Boolean(pop),
     key(e, reader) {
@@ -380,7 +380,7 @@ export function createEvidencePicker({ A, api, store, go }) {
         if (e.key === 'Escape') { e.preventDefault(); close(true); return true; }
         return false;
       }
-      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
+      if (e.ctrlKey || e.metaKey || e.altKey || !e.shiftKey) return false;
       if (e.key.toLowerCase() !== 'e' || e.target?.closest?.(EDIT)) return false;
       const page = reader?.flow?.active;
       const host = page?.page?.closest?.('.reading-host');

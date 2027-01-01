@@ -11,7 +11,8 @@ export const numberOf = (block) => (block && block.includes(':') ? Number(/:(\d+
 // o: { host, book, store, here(), width(), go(place), back(), stay(), bookmarks(), notes(), earlier: where your notes are as they were, or null, page: where they stand on a page of their own, or null, highlight(q), onClose() }
 export function makePanel(o) {
   const lastTab = 'reader.tab.' + o.book.work.id;
-  let tab = o.store.get(lastTab, 'contents'), rows = [], on = -1, open = false, moved = false, wait = 0, drawn = null, coming = '', cachedChapters = null;   // drawn: the words the list was made for; coming: what still waits for the book's, 'words' or a 'place'
+  let tab = o.store.get(lastTab, 'contents'), rows = [], on = -1, open = false, moved = false, wait = 0, drawn = null, coming = '', cachedChapters = null, openedAs = 'contents';   // drawn: the words the list was made for; coming: what still waits for the book's, 'words' or a 'place'
+  let lastSearch = { query: '', scrollTop: 0, on: -1 }, restoringSearch = false;
   const field = h('input', { type: 'text', class: 'pp-find', 'aria-label': 'Find in this book', placeholder: 'Find', autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'pp-list' });
   const tabs = h('div', { class: 'pp-tabs', role: 'tablist' }), foot = o.earlier ? h('div', { class: 'pp-foot', hidden: true }, o.page ? h('a', { href: o.page }, 'As a page') : null, h('a', { href: o.earlier }, 'Earlier days')) : null, list = h('div', { class: 'pp-list', id: 'pp-list', role: 'listbox', tabindex: '-1' }), count = h('span', { class: 'pp-count', role: 'status' });
   const closeBtn = closeButton(() => close(undefined, { reason: 'close-button', restoreFocus: true }), { label: 'Close' });
@@ -66,14 +67,29 @@ export function makePanel(o) {
     return rows;
   }
 
+  const saveSearch = () => {
+    const q = field.value.trim();
+    if (q) lastSearch = { query: field.value, scrollTop: list.scrollTop, on };
+  };
+  list.addEventListener('scroll', () => { if (open && field.value.trim()) lastSearch.scrollTop = list.scrollTop; }, { passive: true });
   function draw(reopening = false) {
     rows = []; on = -1; coming = ''; const q = drawn = field.value.trim(), here = o.here(); count.textContent = '';
+    el.classList.toggle('pp-searching', openedAs === 'search' || !!q);
     const all = o.notes(), groups = { marks: all.filter(x => !x.note?.trim() && x.quote?.trim()), notes: all.filter(x => x.note?.trim()), bookmarks: o.bookmarks() };
     const kinds = ['contents', ...Object.keys(groups).filter(k => groups[k].length)]; if (!kinds.includes(tab)) tab = 'contents';
     list.setAttribute('aria-label', q ? 'Found' : tab === 'contents' ? 'Chapters' : NAMES[tab]);
     tabs.hidden = !!q || kinds.length < 2; if (foot) foot.hidden = !!q || (tab !== 'notes' && tab !== 'marks');
     tabs.replaceChildren(...kinds.map((k) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), tabindex: k === tab ? '0' : '-1', onclick: () => { tab = k; o.store.set(lastTab, k); draw(); field.focus(); } }, NAMES[k])));
-    if (q) { list.replaceChildren(); find(q); }
+    if (q) {
+      list.replaceChildren(); find(q);
+      if (restoringSearch && !coming && lastSearch.query.trim() === q) {
+        const savedTop = lastSearch.scrollTop, savedOn = lastSearch.on;
+        restoringSearch = false;
+        if (savedOn >= 0 && savedOn < rows.length) select(savedOn, false);
+        list.scrollTop = savedTop;
+        lastSearch.scrollTop = list.scrollTop;
+      }
+    }
     else if (tab === 'contents') {
       const built = chapterRows();
       // On reopening, the same chapters may have new marks and a new place.
@@ -88,7 +104,7 @@ export function makePanel(o) {
       for (const g of grouped(groups[tab])) list.append(...g.map((x, i) => i ? row(x, cls, h('div', { class: 'pp-body' }, ...noted(x)), pageBadge(o.placePage?.(x))) : head(x)));
       if (here) nearest(here);
     }
-    o.highlight(q);
+    o.highlight(q, on >= 0 ? rows[on]?._place : null);
   }
   const noted = (x, painted = [x.note]) => [x.note ? h('span', { class: 'pp-note', ...runs(x.note) }, painted) : null, x.quote || !x.note ? h('span', { class: 'pp-q', ...runs(x.quote) }, printed(x.quote || '', o.book.lang)) : null];
   // The list opens at where you are: at the last of them you have come to, or at the first.
@@ -130,6 +146,7 @@ export function makePanel(o) {
     if (!rows.length) return; i = Math.max(0, Math.min(rows.length - 1, i)); rows[on]?.setAttribute('aria-selected', 'false'); on = i;
     rows[on].setAttribute('aria-selected', 'true'); field.setAttribute('aria-activedescendant', rows[on].id);
     if (move || on > 0 || list.scrollTop > 0) rows[on].scrollIntoView({ block: move ? 'nearest' : 'center' });
+    if (field.value.trim()) saveSearch();
   }
   let going = null, shown = null;   // the row whose place the page behind is at, or on its way to
   function choose(i) { clearTimeout(wait); select(i); moved = true; shown = rows[on]; return going = Promise.resolve(o.go(shown._place)); }
@@ -144,7 +161,11 @@ export function makePanel(o) {
     if (coming === 'place' || (coming && !rows.length)) { await o.book.words().catch(() => {}); if (!open || field.value.trim() !== q) return; }
     if (on < 0 && rows.length) select(0); if (on >= 0) (moved && shown === rows[on] ? going : choose(on)).then(arrived);
   }
-  field.addEventListener('input', () => { clearTimeout(wait); wait = setTimeout(draw, 60); });
+  field.addEventListener('input', () => {
+    restoringSearch = false;
+    if (!field.value.trim()) lastSearch = { query: '', scrollTop: 0, on: -1 };
+    clearTimeout(wait); wait = setTimeout(draw, 60);
+  });
   el.addEventListener('keydown', (e) => {
     const step = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 }[e.key];
     if (step) { e.preventDefault(); later(on + step); }
@@ -159,6 +180,7 @@ export function makePanel(o) {
   function shut({ reason = 'program', restoreFocus = true } = {}) {
     if (!open) return;
     clearTimeout(wait);
+    if (field.value.trim()) saveSearch();
     let to;
     if (reason === 'escape') {
       if (moved) o.back();
@@ -172,8 +194,12 @@ export function makePanel(o) {
       if (moved) o.stay();
       moved = false;
     }
+    const keepQuery = reason !== 'escape' && to && drawn ? drawn : '';
     pendingTo = undefined;
-    open = false; el.hidden = true; o.highlight(''); o.onClose(from, to, { restoreFocus, reason });
+    open = false; el.hidden = true;
+    if (keepQuery) o.highlight(keepQuery, to, { keep: true });
+    else o.highlight('');
+    o.onClose(from, to, { restoreFocus, reason });
   }
   const reg = registerOverlay({
     el,
@@ -184,7 +210,25 @@ export function makePanel(o) {
     isOpen: () => open,
     onClose: (info) => shut(info),
   });
-  function show(what, focus) { from = focus || document.activeElement; const w = o.width(); el.style.width = w + 'px'; el.hidden = false; open = true; moved = false; reg.open({ from, trigger: focus || null }); if (what === 'search') { field.select(); } else field.value = ''; draw(true); field.focus({ preventScroll: true }); }
+  function show(what, focus) {
+    from = focus || document.activeElement;
+    openedAs = what || 'contents';
+    const w = o.width(); el.style.width = w + 'px'; el.hidden = false; open = true; moved = false;
+    reg.open({ from, trigger: focus || null });
+    if (what === 'search') {
+      if (!field.value.trim() && lastSearch.query) field.value = lastSearch.query;
+      restoringSearch = Boolean(field.value.trim() && lastSearch.query.trim() === field.value.trim());
+      draw(true);
+      field.focus({ preventScroll: true });
+      field.select();
+    } else {
+      if (field.value.trim()) saveSearch();
+      restoringSearch = false;
+      field.value = '';
+      draw(true);
+      field.focus({ preventScroll: true });
+    }
+  }
   function close(to, { reason = 'program', restoreFocus } = {}) {
     if (!open) return;
     pendingTo = to;
