@@ -79,6 +79,7 @@ let lastMouseY = -1;
 let pointerTrail = []; // recent { x, y, t } samples for safe-triangle & shoot-past detection
 let restAfterTurn = null;
 let restAfterPlace = null;
+let waitLeaveEdge = false;
 let afterPlacePending = false;
 let pointerDown = false;
 let railPointerDown = false;
@@ -797,6 +798,7 @@ export function syncRailState() {
     delete html.dataset.railNarrow;
     html.style.removeProperty('--rail-peek-w');
     peeking = false;
+    waitLeaveEdge = false;
     wasRailFloating = false;
     clearFootFade();
     if (head) head.inert = finderOpen;
@@ -829,6 +831,7 @@ export function syncRailState() {
   if (!folded) {
     peeking = false;
     peekHold = false;
+    waitLeaveEdge = false;
     afterPlacePending = false;
     clearTimeout(leaveTimer);
     leaveTimer = 0;
@@ -1015,9 +1018,89 @@ function leaveAfterPlace() {
   scheduleLeave(PLACE_LEAVE_GRACE_MS, { fromPlace: true });
 }
 
-// When the bar last came out by itself. A press on its sign in the moment after was already on its way, and is the first one.
-const ON_ITS_WAY_MS = 800;
-let cameOut = -Infinity;
+function inHandleBand(y) {
+  return Math.abs(y - innerHeight / 2) <= Math.round(52 * textZoom());
+}
+
+function handleBandW() {
+  const maxStrip = Math.round(36 * textZoom());
+  const col = document.querySelector('.book.turned .column');
+  if (!col) return Math.min(maxStrip, 28);
+  const colLeft = col.getBoundingClientRect().left;
+  return Math.max(24, Math.min(maxStrip, Math.floor(colLeft * 0.4)));
+}
+
+function leftStripW(y = innerHeight / 2) {
+  if (!document.documentElement.classList.contains('book-pages')) {
+    const edgeBtn = document.getElementById('rail-edge');
+    if (isStudioWriting()) return Math.max(EDGE_PX, Math.ceil(edgeBtn?.getBoundingClientRect().width || 16), 16);
+    return EDGE_PX;
+  }
+  return inHandleBand(y) ? handleBandW() : EDGE_PX;
+}
+
+function inLeftEdgeStrip(x, y) {
+  const html = document.documentElement;
+  if (!html.classList.contains('desktop-mac')) return x <= leftStripW(y);
+  const fs = html.classList.contains('desktop-fullscreen');
+  if (y < (fs ? MAC_FS_MENU_TOP_PX : MAC_LIGHTS_TOP_PX)) return false;
+  if (y > innerHeight - MAC_DOCK_BOT_PX) return false;
+  if (!fs) {
+    if (x <= MAC_RESIZE_EDGE_PX) return false;
+    return x <= Math.max(MAC_EDGE_OUTER_PX, leftStripW(y));
+  }
+  return x <= leftStripW(y);
+}
+
+function isOnFoldBtn(x, y) {
+  const corner = document.getElementById('rail-corner');
+  const foldBtn = document.getElementById('rail-fold');
+  if (!corner || corner.hidden || !foldBtn || foldBtn.hidden) return false;
+  const cs = getComputedStyle(corner);
+  if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) <= 0.05) return false;
+  const r = foldBtn.getBoundingClientRect();
+  return r.width > 0 && x >= r.left - 4 && x <= r.right + 4 && y >= r.top - 4 && y <= r.bottom + 4;
+}
+
+function isOnEdgeCue(x, y) {
+  return inLeftEdgeStrip(x, y) || isOnFoldBtn(x, y);
+}
+
+function inEdgeExitZone(x, y) {
+  if (isOnEdgeCue(x, y)) return true;
+  const z = currentZoom();
+  const pad = Math.round(18 * z);
+  const macMin = document.documentElement.classList.contains('desktop-mac') ? MAC_EDGE_OUTER_PX : 0;
+  let edgeXMax = Math.max(leftStripW(y), macMin);
+  const corner = document.getElementById('rail-corner');
+  const foldBtn = document.getElementById('rail-fold');
+  if (corner && !corner.hidden && foldBtn && !foldBtn.hidden) {
+    const r = foldBtn.getBoundingClientRect();
+    if (r.width > 0) {
+      if (x >= r.left - pad && x <= r.right + pad && y >= r.top - pad && y <= r.bottom + pad) return true;
+      if (r.right <= Math.round(64 * z)) edgeXMax = Math.max(edgeXMax, r.right);
+    }
+  }
+  return x <= edgeXMax + pad;
+}
+
+function cancelEdgeWait() {
+  clearTimeout(enterTimer);
+  enterTimer = 0;
+  edgeX = -1;
+  edgeY = -1;
+}
+
+function markClosedByHand() {
+  cancelEdgeWait();
+  railClosingUntil = 0;
+  const corner = document.getElementById('rail-corner');
+  const edge = document.getElementById('rail-edge');
+  waitLeaveEdge = lastMouseX >= 0
+    ? inEdgeExitZone(lastMouseX, lastMouseY)
+    : Boolean(corner?.matches(':hover') || edge?.matches(':hover'));
+  restAfterPlace = lastMouseX >= 0 ? { x: lastMouseX, y: lastMouseY } : null;
+}
 
 function setPeek(on, { hold = false, fromEdge = false, immediate = false } = {}) {
   if (!isLeft() || !isFolded()) on = false;
@@ -1041,6 +1124,7 @@ function setPeek(on, { hold = false, fromEdge = false, immediate = false } = {})
     swallowHeadClick = false;
     afterPlacePending = false;
   } else {
+    waitLeaveEdge = false;
     railClosingUntil = 0;
     afterPlacePending = false;
     if (hold) {
@@ -1059,7 +1143,6 @@ function setPeek(on, { hold = false, fromEdge = false, immediate = false } = {})
     railClosingUntil = 0;
   }
   peeking = on;
-  cameOut = on ? performance.now() : -Infinity;
   if (!peeking && isFolded()) {
     const head = document.getElementById('head');
     const corner = document.getElementById('rail-corner');
@@ -1083,6 +1166,7 @@ function keepRailOpen({ focus = false } = {}) {
   railWakeRaf = 0;
   edgeGuard = false;
   peekOrigin = null;
+  waitLeaveEdge = false;
   afterPlacePending = false;
   railClosingUntil = 0;
   if (!canDockKeep()) {
@@ -1155,6 +1239,7 @@ export function toggleFold(force) {
     const wantOpen = typeof force === 'boolean' ? !force : !peeking;
     if (!wantOpen) leaveHeadFocus();
     setPeek(wantOpen, { hold: wantOpen, immediate: !wantOpen });
+    if (!wantOpen) markClosedByHand();
     if (wantOpen) document.getElementById('places')?.querySelector('a')?.focus({ preventScroll: true });
     announce(wantOpen ? 'Navigation shown' : 'Navigation hidden');
     return;
@@ -1162,7 +1247,7 @@ export function toggleFold(force) {
   if (typeof force !== 'boolean' && isFolded() && peeking) {
     leaveHeadFocus();
     setPeek(false, { immediate: true });
-    restAfterPlace = lastMouseX >= 0 ? { x: lastMouseX, y: lastMouseY } : null;
+    markClosedByHand();
     announce('Navigation hidden');
     return;
   }
@@ -1174,7 +1259,9 @@ export function toggleFold(force) {
     peekHold = false;
     if (!studioRailOpen) {
       leaveHeadFocus();
-      restAfterPlace = lastMouseX >= 0 ? { x: lastMouseX, y: lastMouseY } : null;
+      markClosedByHand();
+    } else {
+      waitLeaveEdge = false;
     }
     syncRailState();
     announce(studioRailOpen ? 'Navigation shown' : 'Navigation hidden');
@@ -1189,7 +1276,9 @@ export function toggleFold(force) {
     peekHold = false;
     if (!readerRailOpen) {
       leaveHeadFocus();
-      restAfterPlace = lastMouseX >= 0 ? { x: lastMouseX, y: lastMouseY } : null;
+      markClosedByHand();
+    } else {
+      waitLeaveEdge = false;
     }
     syncRailState();
     announce(readerRailOpen ? 'Navigation shown' : 'Navigation hidden');
@@ -1203,7 +1292,9 @@ export function toggleFold(force) {
   store.set(KEY_FOLDED, userFolded, { immediate: true });
   if (userFolded) {
     leaveHeadFocus();
-    restAfterPlace = lastMouseX >= 0 ? { x: lastMouseX, y: lastMouseY } : null;
+    markClosedByHand();
+  } else {
+    waitLeaveEdge = false;
   }
   syncRailState();
   announce(userFolded ? 'Navigation hidden' : 'Navigation shown');
@@ -2174,14 +2265,12 @@ export function initRail() {
       railDownWhileAway = false;
       if (!isFolded()) {
         toggleFold(true);
-        restAfterPlace = lastMouseX >= 0 ? { x: lastMouseX, y: lastMouseY } : null;
       } else if (peeking && peekHold) {
         setPeek(false, { immediate: true });
-        restAfterPlace = lastMouseX >= 0 ? { x: lastMouseX, y: lastMouseY } : null;
+        markClosedByHand();
         announce('Navigation hidden');
-      } else if ((isReaderSurface() || isStudioWriting()) && (!peeking || performance.now() - cameOut < ON_ITS_WAY_MS)) {
+      } else if ((isReaderSurface() || isStudioWriting()) && !peeking) {
         setPeek(true);
-        cameOut = -Infinity;
         announce('Navigation shown');
       } else {
         keepRailOpen();
@@ -2308,49 +2397,6 @@ export function initRail() {
     };
   }
 
-  function inHandleBand(y) {
-    return Math.abs(y - innerHeight / 2) <= Math.round(52 * textZoom());
-  }
-
-  function handleBandW() {
-    const maxStrip = Math.round(36 * textZoom());
-    const col = document.querySelector('.book.turned .column');
-    if (!col) return Math.min(maxStrip, 28);
-    const colLeft = col.getBoundingClientRect().left;
-    return Math.max(24, Math.min(maxStrip, Math.floor(colLeft * 0.4)));
-  }
-
-  function leftStripW(y = innerHeight / 2) {
-    if (!document.documentElement.classList.contains('book-pages')) {
-      if (isStudioWriting()) return Math.max(EDGE_PX, Math.ceil(edgeBtn?.getBoundingClientRect().width || 16), 16);
-      return EDGE_PX;
-    }
-    return inHandleBand(y) ? handleBandW() : EDGE_PX;
-  }
-
-  function inLeftEdgeStrip(x, y) {
-    const html = document.documentElement;
-    if (!html.classList.contains('desktop-mac')) return x <= leftStripW(y);
-    const fs = html.classList.contains('desktop-fullscreen');
-    if (y < (fs ? MAC_FS_MENU_TOP_PX : MAC_LIGHTS_TOP_PX)) return false;
-    if (y > innerHeight - MAC_DOCK_BOT_PX) return false;
-    if (!fs) {
-      if (x <= MAC_RESIZE_EDGE_PX) return false;
-      return x <= Math.max(MAC_EDGE_OUTER_PX, leftStripW(y));
-    }
-    return x <= leftStripW(y);
-  }
-
-  function isOnEdgeCue(x, y) {
-    if (inLeftEdgeStrip(x, y)) return true;
-    const corner = document.getElementById('rail-corner');
-    if (!corner || corner.hidden || !foldBtn || foldBtn.hidden) return false;
-    const cs = getComputedStyle(corner);
-    if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) <= 0.05) return false;
-    const r = foldBtn.getBoundingClientRect();
-    return r.width > 0 && x >= r.left - 4 && x <= r.right + 4 && y >= r.top - 4 && y <= r.bottom + 4;
-  }
-
   function isHardBusyReading(forBookStrip = false) {
     if (document.body.classList.contains('in-pharos')) return true;
     if (pointerDown) return true;
@@ -2367,13 +2413,6 @@ export function initRail() {
 
   function isBusyReading(forBookStrip = false) {
     return isHardBusyReading(forBookStrip) || readingCooldownMs(forBookStrip) > 0;
-  }
-
-  function cancelEdgeWait() {
-    clearTimeout(enterTimer);
-    enterTimer = 0;
-    edgeX = -1;
-    edgeY = -1;
   }
 
   function armUnlockCheck(delayMs, opts = {}) {
@@ -2430,11 +2469,20 @@ export function initRail() {
 
     const corner = document.getElementById('rail-corner');
     if (onWays && !head.contains(target) && !corner?.contains(target)) { onWays = false; onWaysNav = false; }
-    if (!isLeft() || !isFolded()) { restAfterTurn = null; restAfterPlace = null; return; }
+    if (!isLeft() || !isFolded()) { restAfterTurn = null; restAfterPlace = null; waitLeaveEdge = false; return; }
     if (peeking && edgeGuard) {
       const edgeOut = Math.max(14, Math.round(14 * currentZoom()));
       const movedFar = !peekOrigin || Math.hypot(clientX - peekOrigin.x, clientY - peekOrigin.y) > 10;
       if (clientX > edgeOut || movedFar) edgeGuard = false;
+    }
+    if (waitLeaveEdge) {
+      cancelEdgeWait();
+      if (!inEdgeExitZone(clientX, clientY)) {
+        waitLeaveEdge = false;
+        restAfterPlace = null;
+      } else {
+        return;
+      }
     }
     if (restAfterTurn) {
       if (Math.hypot(clientX - restAfterTurn.x, clientY - restAfterTurn.y) < 12) return;
@@ -2706,6 +2754,10 @@ export function initRail() {
   // Track pointer drags, page turns, and word marking so hover-peek never interrupts them.
   document.addEventListener('pointerdown', (e) => {
     const corner = document.getElementById('rail-corner');
+    if (e.pointerType !== 'touch' && (e.clientX || e.clientY)) {
+      lastMouseX = e.clientX;
+      lastMouseY = e.clientY;
+    }
     pointerDown = true;
     railPointerDown = Boolean(head.contains(e.target) || corner?.contains(e.target));
     if (railPointerDown) menuOpenedByPointer = true;
@@ -2760,7 +2812,8 @@ export function initRail() {
     }
     if (document.body.classList.contains('book-away')) railDismissedEvent = e;
     if (document.documentElement.classList.contains('book-pages')) railDismissedClick = true;
-    setPeek(false);
+    setPeek(false, { immediate: true });
+    markClosedByHand();
   }, true);
   document.addEventListener('click', (e) => {
     if (swallowHeadClick) {
@@ -2792,7 +2845,12 @@ export function initRail() {
     cancelEdgeWait();
     if (dismissPeekOnUp) {
       dismissPeekOnUp = false;
-      setTimeout(() => { if (peeking) setPeek(false); }, 0);
+      setTimeout(() => {
+        if (peeking) {
+          setPeek(false, { immediate: true });
+          markClosedByHand();
+        }
+      }, 0);
       return;
     }
     if (wasRailDown && peeking && !peekHold) {
@@ -2916,6 +2974,7 @@ export function initRail() {
         e.preventDefault();
         e.stopImmediatePropagation();
         setPeek(false, { immediate: true });
+        markClosedByHand();
         document.getElementById('main')?.focus({ preventScroll: true });
       }
     }
