@@ -673,10 +673,16 @@ function parseOpfGuide(pkg, opfDir) {
 
 // ---------- Chapter Numbering & Front/Backmatter Classification ----------
 
+const STRICT_ROMAN_RE = /^M*(?:CM|CD|D?C{0,4})(?:XC|XL|L?X{0,4})(?:IX|IV|V?I{0,4})$/;
+
 function romanToInt(roman) {
   if (!roman || typeof roman !== 'string') return null;
-  const s = roman.toUpperCase().trim();
-  if (!/^[IVXLCDM]+$/.test(s)) return null;
+  const trimmed = roman.trim();
+  if (!trimmed) return null;
+  // Reject mixed-case English words whose letters happen to be Roman numerals ("Civil", "Mix", "Mild", "Dim").
+  if (trimmed !== trimmed.toUpperCase() && trimmed !== trimmed.toLowerCase()) return null;
+  const s = trimmed.toUpperCase();
+  if (!STRICT_ROMAN_RE.test(s)) return null;
   const map = { I: 1, V: 5, X: 10, L: 50, C: 100, D: 500, M: 1000 };
   let total = 0;
   for (let i = 0; i < s.length; i++) {

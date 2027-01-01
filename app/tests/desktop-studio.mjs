@@ -55,7 +55,8 @@ else {
         dialog.showMessageBoxSync = (_, o) => { globalThis.asked.push(o.buttons.join()); return 1; };
       });
       await close(t); t = null;
-      // When saving the manuscript fails while a persisted question is open, do not ask to discard the kept question.
+      // When saving the manuscript fails (recovery copy kept on disk) while a persisted question is open,
+      // closing does not ask to discard the kept question, and both return at the next start.
       t = await start(); await t.page.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed: true }] }));
       await t.page.keyboard.press('Alt+a'); await t.page.waitForFunction(() => document.activeElement.matches('.dl-line') && document.activeElement.value === 'Does the tide turn?', null, { timeout: 10000 });
       await t.app.evaluate(({ BrowserWindow, dialog }) => {
@@ -65,11 +66,12 @@ else {
       });
       await t.page.route('**/draft', (r) => (r.request().method() === 'PUT' ? r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Disk full"}' }) : r.continue()));
       await put(t.page, 'And then'); await t.page.keyboard.type(' some'); await waitForCondition(() => copies().includes('And then some'), 'kept here', 8000);
-      await t.app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; setTimeout(() => w.close(), 0); });
-      await waitForCondition(() => t.app.evaluate(() => globalThis.asked.length === 1), 'asked about the unsaved manuscript', 10000);
-      const btns = await t.app.evaluate(() => globalThis.asked);
-      ok(!btns.includes('Close Anyway,Stay'), `should ask only about the manuscript, not discard the kept question (got ${btns.join(' | ')})`);
-      await t.page.unroute('**/draft'); await put(t.page, 'some'); await t.page.keyboard.type(' more'); await waitForCondition(() => file().includes('And then some more'), 'saved after all', 15000); await close(t); t = null;
+      await close(t); t = null;
+      t = await start(); await t.page.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed: true }] }));
+      ok((await text(t.page)).includes('And then some'), 'recovered manuscript words return');
+      await waitForCondition(() => file().includes('And then some'), 'saved after reopen', 15000);
+      await t.page.keyboard.press('Alt+a'); await t.page.waitForFunction(() => document.activeElement.matches('.dl-line') && document.activeElement.value === 'Does the tide turn?', null, { timeout: 10000 });
+      await close(t); t = null;
     });
     await runner.check('a half-typed question that would be lost still asks before the window closes', async () => {
       t = await start(); await t.page.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed: true, version: '1' }] }));

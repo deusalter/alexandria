@@ -73,14 +73,27 @@ await check('line 33: mouse wheel over widened .turner outer margins turns pages
 });
 
 await check('line 39: Alt+C closes Type and reaches Contents after clicking a .face-option (top bar and left bar)', async () => {
+  const diag = (page, step) => async () => {
+    const info = await page.evaluate(() => ({
+      active: document.activeElement ? `${document.activeElement.tagName}.${document.activeElement.className}` : null,
+      typeHidden: document.querySelector('.type-sheet')?.hidden,
+      panelHidden: document.querySelector('.page-panel')?.hidden,
+      railFolded: document.documentElement.classList.contains('rail-folded'),
+      railPeeking: document.documentElement.classList.contains('rail-peeking'),
+      railChs: document.querySelectorAll('#rail-here .rh-ch').length,
+      nav: document.documentElement.dataset.nav,
+    }));
+    throw new Error(`${step}: ${JSON.stringify(info)}`);
+  };
+
   // 1. Top bar mode: Alt+C closes Type and opens .page-panel Contents.
   const pTop = await t.page('#reader/t-moby-dick-1', { w: 1280, h: 800, query: '?nav=top&theme=mordant&light=day', reduced: true, init: keepsNothing });
   await pTop.keyboard.press('y');
   await pTop.waitForSelector('.type-sheet:not([hidden]) .face-option');
   await pTop.locator('.type-sheet .face-option').nth(1).click();
-  await pTop.waitForFunction(() => document.activeElement?.classList.contains('face-option'));
+  await pTop.waitForFunction(() => document.activeElement?.classList.contains('face-option')).catch(diag(pTop, 'top-focus-face'));
   await pTop.keyboard.press('Alt+c');
-  await pTop.waitForFunction(() => document.querySelector('.type-sheet')?.hidden === true && document.querySelector('.page-panel')?.hidden === false);
+  await pTop.waitForFunction(() => document.querySelector('.type-sheet')?.hidden === true && document.querySelector('.page-panel')?.hidden === false).catch(diag(pTop, 'top-alt-c'));
   ok(await pTop.evaluate(() => Boolean(document.activeElement?.closest('.page-panel'))), 'top bar: focus moves into Contents panel');
   await pTop.close();
 
@@ -90,9 +103,9 @@ await check('line 39: Alt+C closes Type and reaches Contents after clicking a .f
   await pFolded.keyboard.press('y');
   await pFolded.waitForSelector('.type-sheet:not([hidden]) .face-option');
   await pFolded.locator('.type-sheet .face-option').nth(1).click();
-  await pFolded.waitForFunction(() => document.activeElement?.classList.contains('face-option'));
+  await pFolded.waitForFunction(() => document.activeElement?.classList.contains('face-option')).catch(diag(pFolded, 'folded-focus-face'));
   await pFolded.keyboard.press('Alt+c');
-  await pFolded.waitForFunction(() => document.querySelector('.type-sheet')?.hidden === true && document.querySelector('.page-panel')?.hidden === false);
+  await pFolded.waitForFunction(() => document.querySelector('.type-sheet')?.hidden === true && document.querySelector('.page-panel')?.hidden === false).catch(diag(pFolded, 'folded-alt-c'));
   ok(await pFolded.evaluate(() => Boolean(document.activeElement?.closest('.page-panel'))), 'folded left bar: focus moves into Contents panel');
   await pFolded.close();
 
@@ -106,13 +119,13 @@ await check('line 39: Alt+C closes Type and reaches Contents after clicking a .f
       await pLeft.waitForTimeout(80);
     }
   }
-  await pLeft.waitForFunction(() => !document.documentElement.classList.contains('rail-folded') && document.querySelectorAll('#rail-here .rh-ch').length > 0);
+  await pLeft.waitForFunction(() => !document.documentElement.classList.contains('rail-folded') && document.querySelectorAll('#rail-here .rh-ch').length > 0).catch(diag(pLeft, 'left-dock-rail'));
   await pLeft.keyboard.press('y');
   await pLeft.waitForSelector('.type-sheet:not([hidden]) .face-option');
   await pLeft.locator('.type-sheet .face-option').nth(1).click();
-  await pLeft.waitForFunction(() => document.activeElement?.classList.contains('face-option'));
+  await pLeft.waitForFunction(() => document.activeElement?.classList.contains('face-option')).catch(diag(pLeft, 'left-focus-face'));
   await pLeft.keyboard.press('Alt+c');
-  await pLeft.waitForFunction(() => document.querySelector('.type-sheet')?.hidden === true && Boolean(document.activeElement?.closest('#rail-here')));
+  await pLeft.waitForFunction(() => document.querySelector('.type-sheet')?.hidden === true && Boolean(document.activeElement?.closest('#rail-here'))).catch(diag(pLeft, 'left-alt-c'));
   await pLeft.close();
 });
 
@@ -121,11 +134,11 @@ await check('line 46: outer-margin pointer drag crosses chapter boundaries forwa
   await p.click('.read-foot button:text-is("Pages")');
   await p.waitForSelector('.book.turned.spread');
   await p.waitForFunction(() => (AX.state.page?.flow?.place?.()?.sheets || 0) >= 1);
-  // Jump to the last spread of Chapter 1.
+  // Jump to the last spread of Chapter 1 (flow.place().sheet is 1-based).
   await p.keyboard.press('End');
   await p.waitForFunction(() => {
     const x = AX.state.page?.flow?.place?.();
-    return x && x.sheets >= 1 && x.sheet === x.sheets - 1;
+    return x && x.sheets >= 1 && x.sheet === x.sheets;
   });
   const ch1 = await at(p);
   const bed = await p.locator('.leaf-bed').boundingBox();
@@ -143,7 +156,7 @@ await check('line 46: outer-margin pointer drag crosses chapter boundaries forwa
   await p.waitForFunction(() => !document.querySelector('.leaf-stage.active'));
   equal((await at(p)).textId, ch1.textId, 'short drag stays in chapter 1');
 
-  // Full drag past center from right outer margin -> crosses into Chapter 2, sheet 0.
+  // Full drag past center from right outer margin -> crosses into Chapter 2, sheet 1.
   await p.mouse.move(rightStartX, startY);
   await p.mouse.down();
   await p.mouse.move(bed.x + bed.width * 0.30, startY - 20, { steps: 14 });
@@ -154,7 +167,7 @@ await check('line 46: outer-margin pointer drag crosses chapter boundaries forwa
     return id && id !== was && !document.querySelector('.leaf-stage.active');
   }, ch1.textId);
   const ch2 = await at(p);
-  equal(ch2.sheet, 0, 'landed on first spread of next chapter');
+  equal(ch2.sheet, 1, 'landed on first spread of next chapter');
 
   // Full drag past center from left outer margin -> crosses back to Chapter 1's last spread.
   const leftStartX = bed.x + 28;

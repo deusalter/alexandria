@@ -124,6 +124,22 @@ try {
     assert.equal(texts[3].label, 'Chapter 2', 'Chapter 2 keeps its chapter number');
     assert.equal(texts[3].title, 'The Crossing');
   });
+
+  await check('mixed-case words like Part Civil and Part Mix are not parsed as Roman numeral part labels', async () => {
+    const buf = buildEpub({
+      title: 'Ordinary Words',
+      files: [
+        { href: 'c1.xhtml', body: '<section epub:type="chapter"><h1>Part Civil</h1><p>An ordinary chapter whose title starts with Part Civil.</p></section>' },
+        { href: 'c2.xhtml', body: '<section epub:type="chapter"><h1>Part Mix</h1><p>An ordinary chapter whose title starts with Part Mix.</p></section>' },
+      ],
+    });
+    const res = await importEpubBuffer(dir, buf, 'ordinary-words.epub');
+    const texts = await readTexts(dir, res.work.id);
+    assert.equal(texts[0].title, 'Part Civil');
+    assert.equal(texts[0].label, undefined);
+    assert.equal(texts[1].title, 'Part Mix');
+    assert.equal(texts[1].label, undefined);
+  });
 } finally {
   await fs.rm(dir, { recursive: true, force: true });
 }
