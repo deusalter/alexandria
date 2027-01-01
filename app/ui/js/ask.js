@@ -1671,6 +1671,7 @@ export function openAsk({ direct = false, unchosen = false } = {}) {
     if (live) { reopenComing(live); return; }
     const otherLive = streamingSummonHere(about);
     if (otherLive) { openThread(otherLive, null); return; }
+    if (openUnanswered(about)) return;
   }
   closeAsk();
   quick?.closeQuickAsk?.();
@@ -1697,6 +1698,7 @@ function send(o, words) {
   if (have.length && !have.includes(agent)) { draw(o, agentName(agent) + ' is not among your agents.'); return false; }
   store.set('lastAgent', agent);
   o.view.draw({ agent, notice: '' });
+  if (o.waitsHere) { o.extra = without(o.extra, o.waitsHere); o.waitsHere = ''; } // you asked something else in its place
   const renaming = pendingRename(o.about.refs || o.about.ref);
   if (renaming) {
     if (!o.waitingRename) {
@@ -2108,6 +2110,20 @@ function streamingSummonHere(about) {
     if (turnsOf(s).some(t => t.status === 'streaming')) return s;
   }
   return null;
+}
+/** Your last question here got no answer and its words still wait: it stands there again, to be tried again. The words are
+    not put in the line, where what you type next would run into them. */
+function openUnanswered(about) {
+  const list = Array.isArray(A?.summons) ? A.summons : [];
+  const s = list.findLast(s => s?.id && s.anchor && !s.anchor.textId && (about.ref ? s.anchor.ref === about.ref : !s.anchor.ref && isHere({ place: state.route.surface, anchor: s.anchor })));
+  if (!s) return false;
+  const last = exchanges(turnsOf(s)).at(-1), question = last?.asked?.text.trim();
+  if (!question || !last.answers.every(t => t.status === 'failed' && !t.text?.trim()) || !holds(draftFor(about), question)) return false;
+  const o = openThread(s, null);
+  if (!o) return false;
+  o.extra = o.waitsHere = question; // it is still yours to send, until you try again or ask something else
+  o.view.words = without(o.view.words, question);
+  return true;
 }
 function reopenComing(o) {
   if (!coming.has(o) && !o.run) return null;
