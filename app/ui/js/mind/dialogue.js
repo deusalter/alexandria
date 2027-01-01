@@ -346,7 +346,7 @@ export function dialogue(act) {
     const empty = !line.value.trim();
     const writing = !!now.slip || !empty || !now.turns.length;
     const inLeaf = Boolean(el.closest('.at-leaf'));
-    who.hidden = running() || who.childElementCount < 2 || !writing;
+    who.hidden = running() || !who.childElementCount || !writing;
     if (inLeaf) {
       if (writing !== lastWriting || (!now.turns.length && empty !== lastEmpty)) renderFoot();
       send.hidden = !!now.slip;
@@ -514,6 +514,7 @@ export function dialogue(act) {
       agents: choice, agent: now.agent, team: now.two, name: agentName,
       modelOf: id => {
         const m = chosenModel(id, place);
+        if (choice.length === 1) return chosenModelLabel(id, m, agentList);
         return m && m !== 'auto' ? chosenModelLabel(id, m, agentList) : '';
       },
       pickModel(id, btn) {
