@@ -2418,10 +2418,8 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       });
       others = await relinkBeyond(archiveDir, beyond, inOthers);
     } catch (err) {
-      // Every started worker has finished and no new one began. Finish the journal now (letting go of
-      // the failing write) and sync the index before answering with the error, so nothing keeps writing
-      // after the error reply.
-      await finishMove(archiveDir, { letGo: true }).catch(() => {});
+      // Every started worker has finished and no new one began. Keep the move journal on disk so the
+      // next start finishes any remaining link rewrites once the disk or file is free again.
       await syncNoteIndex(archiveDir, { alreadyQueued: true }).catch(() => {});
       throw err;
     }
