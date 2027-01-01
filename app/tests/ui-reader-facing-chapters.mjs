@@ -45,7 +45,7 @@ try {
     const look = () => page.evaluate(() => {
       const f = window.AX.state.page.flow, g = f.geo, sides = [[], []];
       const cut = f.active.col.getBoundingClientRect().left + g.measure + g.fold / 2;
-      for (const pg of document.querySelectorAll('.page-run .book.turned:not(.off)')) {
+      for (const pg of document.querySelectorAll('.page-run .book.turned:not(.off):not(.measured)')) {
         const c = pg.querySelector('.column').getBoundingClientRect(), half = pg.dataset.half;
         for (const el of pg.querySelectorAll('.column > .blk')) for (const r of el.getClientRects()) {
           if (!r.width || r.left < c.left - 9 || r.left >= c.right - 9) continue;

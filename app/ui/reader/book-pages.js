@@ -824,6 +824,14 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     clearTimeout(measuredTimer); measuredTimer = setTimeout(() => { if (!dead) { writeCache(currentKey); onUpdate?.(); } }, 300);
   }
 
+  /** The pages of a chapter, where they have really been counted for the page as it is set now. */
+  function exactCount(textId) {
+    if (dead || !scrollerReady()) return null;
+    ensureLayout();
+    const idx = model.indexOf(textId);
+    return idx < 0 ? null : model.exactOf(idx) ?? null;
+  }
+
   function hasIdleWork() {
     if (flow.type.turned && flow.geo?.spread) return false;
     return model.unmeasuredIndices(model.currentIdx).some((i) => !estimatedInIdle.has(i));
@@ -1303,7 +1311,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
           const cRect = P.col.getBoundingClientRect();
           const rtl = getComputedStyle(P.col).direction === 'rtl';
           const from = rtl ? cRect.right - r.right - P.col.scrollLeft : r.left - cRect.left + P.col.scrollLeft;
-          const localCol = Math.max(0, Math.floor((from + 2) / (flow.geo.measure + flow.geo.fold)));
+          const localCol = Math.max(0, Math.floor((from + 2) / (flow.geo.measure + flow.geo.fold)) - (flow.leadOf?.(P) || 0));   // not the empty column before a chapter that begins on a right page
           if (P._chunked) {
             const ownPages = Math.max(1, P.wordPages || P.pages || 1);
             const rawPage = clamp((P._chunkGlobalColStart || 0) + localCol + 1, 1, ownPages);
@@ -1406,6 +1414,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     },
     sync,
     measured,
+    exactCount,
     noteMove,
     capture,
     position,

@@ -25,10 +25,12 @@ export function makeFacing(c) {
     cols.set(id, n); o.onMeasured?.(id, n);
     clearTimeout(writing); writing = setTimeout(() => { try { localStorage.setItem(book, JSON.stringify({ sig, cols: [...cols] })); } catch { /* only a cache */ } }, 400);
   }
+  // Counted here, or kept with the page numbers from before: what was counted once is not counted a second time.
+  const have = (id) => cols.get(id) ?? o.counted?.(id) ?? null;
   /** 0 for a left page, 1 for a right one; null while a chapter before it has not been counted. */
   function side(id) {
-    const known = current(); let sum = 0;
-    for (const other of order) { if (other === id) return sum & 1; if (!known.has(other)) return null; sum += known.get(other); }
+    current(); let sum = 0;
+    for (const other of order) { if (other === id) return sum & 1; const n = have(other); if (n === null) return null; sum += n; }
     return null;
   }
   const leadOn = (P) => (P?.col?.firstElementChild?.classList.contains('lead') ? 1 : 0);
@@ -138,7 +140,7 @@ export function makeFacing(c) {
   // A turn into a chapter that does not share: it begins as it does after this one.
   function beside(P, Q, d) {
     if (!paired() || Q.page.isConnected) return;
-    const n = current().get(Q.id);
+    current(); const n = have(Q.id);
     if (d > 0 && complete(P)) Q.lead = (leadOn(P) + P.wordPages) & 1;
     else if (d < 0 && n != null) Q.lead = (leadOn(P) - n) & 1;
   }
@@ -159,16 +161,16 @@ export function makeFacing(c) {
   async function measure(id) {
     const make = await c.measurePage(id); if (gone || c.dead() || !paired()) return false;
     const P = make(); P.page.inert = true; P.page.style.cssText += ';position:fixed;left:0;top:0;width:100%;height:100%;visibility:hidden';
-    P.page.classList.add('measured'); scroller.append(P.page);
+    P.page.classList.add('measured'); delete P.page.dataset.text; scroller.append(P.page);   // not a chapter on the page, to anybody who looks for one
     try { P.page.remove(); c.dress(P); scroller.append(P.page); await c.setInSlices(P); c.dress(P); afresh(P); c.count(P); } finally { P.page.remove(); c.free(P); }
     return true;
   }
   // The browser keeps breaks it made while the lines were being set; laid out anew, as a chapter is when it is opened, they fall where they really fall.
   function afresh(P) { P.col.style.display = 'none'; void P.col.offsetHeight; P.col.style.display = ''; }
   async function count(end, until) {
-    const known = current(), at = sig;
+    current(); const at = sig;
     for (const id of order.slice(0, Math.max(0, end))) {
-      if (known.has(id)) continue;
+      if (have(id) !== null) continue;
       if (performance.now() > until || at !== sig) return;
       try { if (!await measure(id)) return; } catch { return; }
     }
@@ -182,7 +184,7 @@ export function makeFacing(c) {
       current(); const at = sig;
       for (const [id, n] of cols) o.onMeasured?.(id, n);   // what was counted before is told again
       for (const id of order) {
-        if (cols.has(id)) continue;
+        if (have(id) !== null) continue;
         while (!gone && !c.dead() && c.busy()) await wait(500);
         if (gone || c.dead() || !paired() || (current(), sig !== at)) break;
         if (!await measure(id)) break;
