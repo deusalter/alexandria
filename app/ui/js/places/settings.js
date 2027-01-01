@@ -296,28 +296,41 @@ function look(host) {
     const wordsEl = lecternBody.querySelector('.look-words');
     if (!wordsEl || !lecternBody.isConnected) return;
     wordsEl.style.maxHeight = '';
+    wordsEl.style.fontSize = '';
     wordsEl.style.maskImage = '';
     wordsEl.style.webkitMaskImage = '';
     const avail = lecternBody.clientHeight;
     if (avail < 12) return;
-    const baseTop = wordsEl.getBoundingClientRect().top;
-    const lh = parseFloat(getComputedStyle(wordsEl).lineHeight) || 24;
-    const range = document.createRange();
-    const walk = document.createTreeWalker(wordsEl, NodeFilter.SHOW_TEXT);
-    const bands = [];
-    for (let node; (node = walk.nextNode());) {
-      if (!node.nodeValue || !node.nodeValue.trim()) continue;
-      range.selectNodeContents(node);
-      for (const r of range.getClientRects()) {
-        if (r.width < 0.5 || r.height < 0.5) continue;
-        const top = r.top - baseTop, bottom = r.bottom - baseTop, mid = (top + bottom) / 2;
-        const hit = bands.find(b => Math.abs(mid - (b.top + b.bottom) / 2) < lh * 0.45);
-        if (hit) { hit.top = Math.min(hit.top, top); hit.bottom = Math.max(hit.bottom, bottom); }
-        else bands.push({ top, bottom });
+    const measureBands = () => {
+      const baseTop = wordsEl.getBoundingClientRect().top;
+      const lh = parseFloat(getComputedStyle(wordsEl).lineHeight) || 24;
+      const range = document.createRange();
+      const walk = document.createTreeWalker(wordsEl, NodeFilter.SHOW_TEXT);
+      const out = [];
+      for (let node; (node = walk.nextNode());) {
+        if (!node.nodeValue || !node.nodeValue.trim()) continue;
+        range.selectNodeContents(node);
+        for (const r of range.getClientRects()) {
+          if (r.width < 0.5 || r.height < 0.5) continue;
+          const top = r.top - baseTop, bottom = r.bottom - baseTop, mid = (top + bottom) / 2;
+          const hit = out.find(b => Math.abs(mid - (b.top + b.bottom) / 2) < lh * 0.45);
+          if (hit) { hit.top = Math.min(hit.top, top); hit.bottom = Math.max(hit.bottom, bottom); }
+          else out.push({ top, bottom });
+        }
       }
-    }
+      out.sort((a, b) => a.top - b.top);
+      return out;
+    };
+    let bands = measureBands();
     if (!bands.length) return;
-    bands.sort((a, b) => a.top - b.top);
+    // In a very low window or at large type sizes, scale the sample just enough that at least one line stands whole.
+    if (bands[0].bottom > avail + 0.5) {
+      const curSize = parseFloat(getComputedStyle(wordsEl).fontSize) || 16;
+      const ratio = Math.max(0.5, (avail - 1) / bands[0].bottom);
+      wordsEl.style.fontSize = Math.max(10, Math.floor(curSize * ratio * 10) / 10) + 'px';
+      bands = measureBands();
+      if (!bands.length) return;
+    }
     let lastFit = -1;
     for (let i = 0; i < bands.length; i++) {
       if (bands[i].bottom <= avail + 0.5) lastFit = i;
@@ -332,11 +345,13 @@ function look(host) {
     const nextTop = Math.floor(next.top);
     const cut = Math.max(0, Math.min(avail, nextTop >= safeBottom ? safeBottom + Math.min(2, Math.floor((nextTop - safeBottom) / 2)) : nextTop));
     wordsEl.style.maxHeight = cut + 'px';
-    const fadeStart = Math.max(0, Math.floor(last.top - 1));
-    const fadeEnd = Math.max(fadeStart + 4, cut);
-    const mask = `linear-gradient(to bottom, #000 0px, #000 ${fadeStart}px, rgba(0, 0, 0, 0.14) ${fadeEnd}px)`;
-    wordsEl.style.webkitMaskImage = mask;
-    wordsEl.style.maskImage = mask;
+    if (lastFit >= 1) {
+      const fadeStart = Math.max(0, Math.floor(last.top - 1));
+      const fadeEnd = Math.max(fadeStart + 4, cut);
+      const mask = `linear-gradient(to bottom, #000 0px, #000 ${fadeStart}px, rgba(0, 0, 0, 0.14) ${fadeEnd}px)`;
+      wordsEl.style.webkitMaskImage = mask;
+      wordsEl.style.maskImage = mask;
+    }
   };
   const drawLecternOpening = () => {
     if (!lecternOpens.isConnected || !lecternHead.clientWidth || !lecternTitle.textContent) return;
