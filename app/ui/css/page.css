@@ -150,10 +150,11 @@ html .book.narrow .reading-body { grid-template-columns: 0 minmax(0, var(--open-
 
 /* On a spread, what belongs to the far page answers to a number. */
 html[data-theme] .book .margin :is(.note, .cf)[data-no]::before { all: unset; }
-html[data-theme] .book .margin :is(.note, .cf)[data-no]::before, .book mark[data-no]::after { content: attr(data-no); font-family: var(--f-label); font-size: .72em; font-style: normal; font-variant-numeric: lining-nums; vertical-align: .45em; line-height: 0; color: var(--p-you); }
+html[data-theme] .book .margin :is(.note, .cf)[data-no]::before, .book :is(mark, .mark-sign)[data-no]::after { content: attr(data-no); font-family: var(--f-label); font-size: .72em; font-style: normal; font-variant-numeric: lining-nums; vertical-align: .45em; line-height: 0; color: var(--p-you); }
 html[data-theme] .book .margin :is(.note, .cf)[data-no]::before { position: absolute; right: calc(100% + 6px); top: .8em; vertical-align: 0; }
-.book mark[data-no]::after { padding-inline-start: .12em; }
-.book mark.hl[data-no]::after { color: var(--p-you); font-size: .54em; vertical-align: .68em; }
+.book :is(mark, .mark-sign)[data-no]::after { padding-inline-start: .12em; }
+.book :is(mark.hl, .mark-sign)[data-no]::after { color: var(--p-you); font-size: .54em; vertical-align: .68em; }
+.book .mark-sign[data-no] { cursor: pointer; white-space: nowrap; }
 .book .reference-leaf { background: var(--leaf); color: var(--ink); text-align: start; }
 .book .reference-leaf :is(.note, .fnote) { position: static; margin: 0; padding: 0; max-height: none; overflow-wrap: anywhere; }
 .book .reference-leaf .note-acts { position: static; opacity: 1; pointer-events: auto; margin-top: var(--s-2); }

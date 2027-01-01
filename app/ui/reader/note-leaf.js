@@ -46,7 +46,11 @@ export function noteLeaf(flow) {
       },
       className: 'reference-leaf', label: note, body: el,
       focus: false, from: ref,
-      ignoreOutside: target => printed ? ref.contains(target) : target.closest?.('mark[data-a]')?.dataset.a.split(' ').includes(it.id),
+      ignoreOutside: target => {
+        if (printed) return ref.contains(target);
+        const hit = target.closest?.('mark[data-a], .mark-sign[data-sign]');
+        return (hit?.dataset.a || hit?.dataset.sign || '').split(' ').includes(it.id);
+      },
       onClose({ from }) {
         observer.disconnect();
         current = it.leaf = null; it.open = false;

@@ -130,6 +130,23 @@ export function cutVerse(blocks) {
 /** Which lines of a stanza go on with the one before. A capital begins a line, unless the one before has not come to a pause. */
 const goesOver = (lines) => new Set(overOf(lines).filter((i) => SMALL.test(bareOf(lines[i])) || !/[.,;:!?—–][”’"')\]]*\s*$/u.test(bareOf(lines[i - 1]))));
 
+// If a mark ends in the middle of a word, return the offset right after the whole word so a note's sign never splits a word.
+const WORD_CHAR = /[\p{L}\p{M}\p{N}]/u;
+const UNSPACED_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+function isWordJoin(t, i) {
+  if (i <= 0 || i >= t.length) return false;
+  const a = t[i - 1], b = t[i];
+  if (UNSPACED_CHAR.test(a) || UNSPACED_CHAR.test(b)) return false;
+  const w = (j) => WORD_CHAR.test(t[j]) || ((/['’]/.test(t[j]) || t[j] === SHY) && WORD_CHAR.test(t[j - 1] || '') && WORD_CHAR.test(t[j + 1] || ''));
+  return w(i - 1) && w(i);
+}
+export function wordEndAt(text, at) {
+  if (!isWordJoin(text, at)) return null;
+  let i = at;
+  while (isWordJoin(text, i)) i++;
+  return i;
+}
+
 // b: a block. o: { cut: its chapter has lines of verse that were cut (cutVerse), marks, soften, lang: that of the chapter (a typewriter's marks are drawn as a printer's), asset(src), n, leaves: [{ at, page, label }], where a printed page begins in it,
 //   keys: in the guide, where what is strong is a key, how this computer's keyboard writes it }
 export function setBlock(b, o = {}) {
@@ -139,6 +156,11 @@ export function setBlock(b, o = {}) {
   spans.push(...dashes(shown));
   const points = (b.refs || []).map((r, i, all) => ({ at: r.at, el: h('a', { class: 'fnref' + (all[i - 1]?.at === r.at ? ' also' : /[.,]/.test(text[r.at - 1] || '') ? ' snug' : ''), href: '#', 'data-x': '', 'data-note': r.id, role: 'doc-noteref', 'aria-label': 'Note ' + (r.mark || '') }, r.mark || '*') }));
   for (const l of o.leaves || []) points.push({ at: Math.min(l.at, text.length), el: h('button', { type: 'button', class: 'leaf-no', tabindex: '-1', 'data-x': '', 'data-leaf': l.page, title: 'The printed page (O)', 'aria-label': `Page ${l.label} as it was printed` }, 'p. ' + l.label) });
+  for (const m of marks) {
+    if (m.cont) continue;
+    const end = wordEndAt(text, m.end);
+    if (end != null) points.push({ at: end, el: h('span', { class: 'mark-sign', 'data-x': '', 'data-sign': m.id }) });
+  }
   const put = (el, from = 0, to = text.length) => { points.filter((p) => p.at === from && !p.done).forEach((p) => { p.done = true; el.append(p.el); }); runsInto(el, shown, from, to, spans, points, soften, b.ruby); return el; };
   let el;
   if (kind === 'h') el = put(h('h' + Math.min(6, Math.max(2, (b.level || 2))), { class: 'blk blk-h' + (capitals(text) ? ' capitals' : ''), 'aria-level': Math.min(6, Math.max(2, (b.level || 2)) + 1), ...legible(text) }));
