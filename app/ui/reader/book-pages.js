@@ -825,7 +825,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   }
 
   /** The pages of a chapter, where they have really been counted for the page as it is set now. */
-  function exactCount(textId) {
+  function countedPages(textId) {
     if (dead || !scrollerReady()) return null;
     ensureLayout();
     const idx = model.indexOf(textId);
@@ -1414,7 +1414,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     },
     sync,
     measured,
-    exactCount,
+    countedPages,
     noteMove,
     capture,
     position,
