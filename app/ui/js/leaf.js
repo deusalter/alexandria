@@ -625,9 +625,9 @@ export function openLeaf(o = {}) {
           mSide = 'left'; mLeft = vp.left; mRight = edgeLeft - gap;
         } else if (!ancOnLeft && rightSpace >= NARROW_MARGIN_W) {
           mSide = 'right'; mLeft = edgeRight + gap; mRight = vp.right;
-        } else if (ancOnLeft && rightSpace >= NARROW_MARGIN_W) {
+        } else if (!o.nearAnchor && ancOnLeft && rightSpace >= NARROW_MARGIN_W) {
           mSide = 'right'; mLeft = edgeRight + gap; mRight = vp.right;
-        } else if (!ancOnLeft && leftSpace >= NARROW_MARGIN_W) {
+        } else if (!o.nearAnchor && !ancOnLeft && leftSpace >= NARROW_MARGIN_W) {
           mSide = 'left'; mLeft = vp.left; mRight = edgeLeft - gap;
         }
       } else {
@@ -635,7 +635,15 @@ export function openLeaf(o = {}) {
         const edgeRight = rects.length ? Math.max(anc.right, ...rects.map((r) => r.right)) : anc.right;
         const leftSpace = (edgeLeft - gap) - vp.left;
         const rightSpace = vp.right - (edgeRight + gap);
-        if (leftSpace >= NARROW_MARGIN_W) {
+        if (o.nearAnchor) {
+          const wordMid = (anc.left + anc.right) / 2;
+          const colMid = (edgeLeft + edgeRight) / 2;
+          if (wordMid >= colMid && rightSpace >= NARROW_MARGIN_W) {
+            mSide = 'right'; mLeft = edgeRight + gap; mRight = vp.right;
+          } else if (wordMid < colMid && leftSpace >= NARROW_MARGIN_W) {
+            mSide = 'left'; mLeft = vp.left; mRight = edgeLeft - gap;
+          }
+        } else if (leftSpace >= NARROW_MARGIN_W) {
           mSide = 'left'; mLeft = vp.left; mRight = edgeLeft - gap;
         } else if (rightSpace >= NARROW_MARGIN_W) {
           mSide = 'right'; mLeft = edgeRight + gap; mRight = vp.right;
@@ -670,8 +678,9 @@ export function openLeaf(o = {}) {
       }
     }
 
-    // When facing pages have no outer margin >= 190 px, stand over the facing page (never covering the paragraph being read).
-    if (o.preferFacing && isSpread) {
+    // When facing pages have no outer margin >= 190 px, stand over the facing page (for nearAnchor leaves, only when
+    // there is no comfortable room directly under the word, aligned beside the word vertically).
+    if (o.preferFacing && isSpread && (!o.nearAnchor || belowRoom < needH)) {
       const rawAnc = typeof o.anchor === 'function' ? o.anchor() : o.anchor;
       const spansBoth = Boolean(rawAnc?.otherPage || (anc.left < mid - gap && anc.right > mid + gap));
       if (!spansBoth) {
@@ -685,7 +694,8 @@ export function openLeaf(o = {}) {
           const topFloor = clearCornerTop(x, fw, box.top);
           const snapped = applyMaxHeight(Math.min(fullCap, Math.max(MIN_H, box.bottom - topFloor)), sc);
           const actualH = Math.min(el.offsetHeight || naturalH, snapped);
-          const y = Math.round(clamp(topFloor + Math.round(12 * sc), topFloor, Math.max(topFloor, box.bottom - actualH)));
+          const rawTop = o.nearAnchor ? anc.top : topFloor + Math.round(12 * sc);
+          const y = Math.round(clamp(rawTop, topFloor, Math.max(topFloor, box.bottom - actualH)));
           el.style.left = x + 'px';
           el.style.top = y + 'px';
           el.dataset.side = 'facing';
