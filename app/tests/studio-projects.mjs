@@ -355,7 +355,51 @@ try {
     });
     assert.equal(runningChange?.kind, 'running');
     assert.equal(runningChange?.who, 'Claude');
+    assert.equal(runningChange?.many, false);
     assert.equal(runningChange?.text, 'Check the tide clock.');
+
+    // Two-agent running asked record marks many: true so UI renders "Claude & Codex are working on".
+    const runningTwo = pickRecentWorkChange({
+      msId: firstId,
+      stoppedN: 1,
+      asked: [{ id: 'a-0004', agents: ['claude', 'codex'], asked: stoppedIso, state: 'running', ask: 'Audit chapter two.', about: { n: 2 } }],
+      suggestions: [],
+      latestCh: null,
+      latestPlan: null,
+      nowMs: Date.now(),
+    });
+    assert.equal(runningTwo?.kind, 'running');
+    assert.equal(runningTwo?.who, 'Claude & Codex');
+    assert.equal(runningTwo?.many, true);
+
+    // Two-agent finished asked record with answers in parts[].say (no top-level say) shows their answers, not your question.
+    const doneTwo = pickRecentWorkChange({
+      msId: firstId,
+      stoppedN: 1,
+      asked: [{
+        id: 'a-0005',
+        agents: ['claude', 'codex'],
+        asked: stoppedIso,
+        ended: stoppedIso,
+        state: 'done',
+        ask: 'Should we tighten the harbour scene?',
+        parts: [
+          { by: 'claude', say: 'Trimmed the fog opening.' },
+          { by: 'codex', say: 'Checked the bell timing.' },
+        ],
+        changes: [],
+        about: { n: 2 },
+      }],
+      suggestions: [],
+      latestCh: null,
+      latestPlan: null,
+      nowMs: Date.now(),
+    });
+    assert.equal(doneTwo?.kind, 'asked');
+    assert.equal(doneTwo?.answered, true);
+    assert.equal(doneTwo?.who, 'Claude & Codex');
+    assert.ok(doneTwo?.text.includes('Trimmed the fog opening.'), `expected parts[].say, got: ${JSON.stringify(doneTwo)}`);
+    assert.ok(!doneTwo?.text.includes('Should we tighten'), `must not show your question as answer: ${JSON.stringify(doneTwo)}`);
   });
 } finally {
   await srv.close();
