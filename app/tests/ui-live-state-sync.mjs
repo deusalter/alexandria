@@ -477,16 +477,18 @@ try {
           {
             name: 'G (Go to page)',
             run: async () => {
+              const beforeText = (await screenAt()).textId;
               const total = await mp.evaluate(() => {
                 const m = /of\s+~?(\d+)/.exec(document.querySelector('.read-foot .read-n')?.textContent || '');
                 return m ? Number(m[1]) : 10;
               });
-              const targetPage = Math.max(2, Math.min(total, Math.round(total * 0.6)));
+              const targetPage = Math.max(2, Math.min(total, Math.round(total * 0.48)));
               await mp.keyboard.press('g');
               await mp.waitForSelector('.goto-line:not([hidden]) .goto-input');
               await mp.locator('.goto-line .goto-input').fill(String(targetPage));
               await mp.keyboard.press('Enter');
               await mp.waitForSelector('.goto-line', { state: 'hidden' });
+              await mp.waitForFunction((w) => window.AX.state.page.flow.active?.id !== w, beforeText);
             },
           },
           {
@@ -555,7 +557,12 @@ try {
 
         for (const step of steps) {
           const before = await screenAt();
-          await step.run();
+          try {
+            await step.run();
+          } catch (err) {
+            const cur = await screenAt().catch(() => null);
+            throw new Error(`${mode} · ${step.name}: ${err.message} (screen=${JSON.stringify(cur)})`);
+          }
           await expectSavedMatchesScreen(`${mode} · ${step.name}`, before);
         }
 
