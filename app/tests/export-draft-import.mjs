@@ -1378,15 +1378,15 @@ try {
     ]);
     assert.equal(decodeBrokenUtf8(damaged), 'One café and bad byte ÿ here.\n');
     const damagedBom = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), damaged]);
-    const parsed = parseDraftBuffer(damaged, 'broken-utf8.txt');
-    assert.equal(parsed.chapters[0].body.trim(), 'One café and bad byte ÿ here.');
-    const parsedBom = parseDraftBuffer(damagedBom, 'broken-utf8-bom.txt');
-    assert.equal(parsedBom.chapters[0].body.trim(), 'One café and bad byte ÿ here.');
+    const parsed = await parseDraftBuffer(damaged, 'broken-utf8.txt');
+    assert.equal(parsed.chapters[0].text.trim(), 'One café and bad byte ÿ here.');
+    const parsedBom = await parseDraftBuffer(damagedBom, 'broken-utf8-bom.txt');
+    assert.equal(parsedBom.chapters[0].text.trim(), 'One café and bad byte ÿ here.');
 
     const pureCp1252 = Buffer.from([0x43, 0x41, 0x46, 0xc9, 0x94, 0x20, 0x97, 0x20, 0xe9, 0x0a]); // CAFÉ” — é
     assert.equal(decodeBrokenUtf8(pureCp1252), 'CAFÉ” — é\n');
-    const parsedCp1252 = parseDraftBuffer(pureCp1252, 'legacy-cp1252.txt');
-    assert.equal(parsedCp1252.chapters[0].body.trim(), 'CAFÉ” — é');
+    const parsedCp1252 = await parseDraftBuffer(pureCp1252, 'legacy-cp1252.txt');
+    assert.equal(parsedCp1252.chapters[0].text.trim(), 'CAFÉ” — é');
   });
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true });
