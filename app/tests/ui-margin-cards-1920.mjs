@@ -224,4 +224,4 @@ await check('1920x1080 margin Ask card separates "Ask Opus", "Open out", and "Mo
   }
 });
 
-await t.runner.finish();
+await t.finish();
