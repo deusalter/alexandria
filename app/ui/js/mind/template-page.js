@@ -1,7 +1,7 @@
 /* Your templates (#human-memory/templates), and one of them as the page it is, written like any other. */
 import { api } from '../archive.js';
 import { afterYou, onFiles } from '../bus.js';
-import { h } from '../dom.js';
+import { h, shape } from '../dom.js';
 import { arrow, openMenu } from '../menu.js';
 import { nothing, toast } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
@@ -14,9 +14,62 @@ import { failed, sayUndo } from './undo.js';
 
 const file = id => '/api/templates/file?id=' + encodeURIComponent(id);
 
+/** Miniature page schematic showing what each kind of template is, without numbers that read as counts. */
+function sheetGlyph(kind) {
+  const isBook = kind === 'book';
+  const svg = shape('svg', { class: 'tp-glyph', viewBox: isBook ? '0 0 150 112' : '0 0 84 112', 'aria-hidden': 'true' });
+  const line = (x1, y1, x2, y2, cls = 'tp-line') => shape('line', { class: cls, x1: String(x1), y1: String(y1), x2: String(x2), y2: String(y2) });
+  if (kind === 'note') {
+    svg.append(
+      line(14, 24, 54, 24, 'tp-accent'),
+      line(14, 40, 70, 40),
+      line(14, 50, 66, 50),
+      line(14, 60, 70, 60),
+      line(14, 70, 48, 70),
+    );
+  } else if (kind === 'day') {
+    svg.append(
+      line(14, 22, 70, 22, 'tp-accent'),
+      shape('rect', { class: 'tp-grid', x: '14', y: '32', width: '56', height: '42' }),
+      line(28, 32, 28, 74, 'tp-grid'),
+      line(42, 32, 42, 74, 'tp-grid'),
+      line(56, 32, 56, 74, 'tp-grid'),
+      line(14, 46, 70, 46, 'tp-grid'),
+      line(14, 60, 70, 60, 'tp-grid'),
+      shape('rect', { class: 'tp-today', x: '42', y: '46', width: '14', height: '14' }),
+      line(14, 86, 68, 86),
+      line(14, 95, 50, 95),
+    );
+  } else if (kind === 'book') {
+    svg.append(
+      line(75, 0, 75, 112, 'tp-spine'),
+      line(16, 34, 60, 34),
+      line(16, 44, 58, 44),
+      line(16, 54, 60, 54),
+      line(16, 64, 46, 64),
+      line(98, 28, 126, 28, 'tp-accent'),
+      line(90, 44, 134, 44),
+      line(90, 54, 132, 54),
+      line(90, 64, 134, 64),
+      line(90, 74, 118, 74),
+    );
+  } else if (kind === 'chapter') {
+    svg.append(
+      line(36, 28, 48, 28, 'tp-accent-thin'),
+      line(22, 38, 62, 38, 'tp-accent'),
+      shape('rect', { class: 'tp-dropcap', x: '14', y: '52', width: '13', height: '14' }),
+      line(33, 56, 70, 56),
+      line(33, 64, 68, 64),
+      line(14, 74, 70, 74),
+      line(14, 84, 66, 84),
+      line(14, 94, 50, 94),
+    );
+  }
+  return svg;
+}
+
 /** An empty sheet of each kind: one you press becomes a template, its name ready to be typed. */
 function sheets() {
-  const marks = { day: String(new Date().getDate()), chapter: '1' };
   const el = h('div', { class: 'tp-sheets', role: 'group', 'aria-label': 'New template' },
     KINDS.map(([kind, name]) => h('button', {
       type: 'button',
@@ -27,7 +80,7 @@ function sheets() {
         await useAsTemplate(kind, { name: '', content: '' });
         el.ariaBusy = null;
       },
-    }, h('span', { class: 'tp-sheet', 'aria-hidden': 'true' }, marks[kind] || null), name)));
+    }, h('span', { class: 'tp-sheet', 'aria-hidden': 'true' }, sheetGlyph(kind)), name)));
   return el;
 }
 

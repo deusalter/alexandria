@@ -416,6 +416,7 @@ export function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, tr
 
   const innerCtx = {
     ...baseCtx,
+    readOnly: true,
     links: linksByName(noteData?.content || cleanSrc),
     base: (text, how) => writtenBase(text, basePath, innerCtx, how),
     tick: () => {}, // read-only inside embeds: never rewrite the embedded note from here
