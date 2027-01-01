@@ -58,7 +58,8 @@ export function faceList({ store, voice, book, words, size, host, before, previe
     return option;
   }
   function focus() { (rows.querySelector('[aria-pressed=true]') || rows.firstChild)?.focus({ preventScroll: true }); }
-  const back = () => { draw(); focus(); };
+  // The list stays where it was read: a row that came under a resting pointer would be tried on the page.
+  const back = () => { const at = local ? 0 : rows.scrollTop; draw(); rows.scrollTop = at; focus(); };
   function draw() {
     local = false; error.textContent = '';
     const id = selected();
