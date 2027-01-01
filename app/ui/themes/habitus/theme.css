@@ -184,18 +184,23 @@ html[data-theme=habitus] .place-title .ep {
 /* what is drawn once and used again knows nothing of the drawing it stands in: its parts are told by themselves */
 .hb-k { fill: currentColor; } .hb-p { fill: var(--leaf); } .hb-o { fill: var(--leaf); stroke: currentColor; stroke-width: calc(.75 * var(--px)); } .hb-s { fill: none; stroke: currentColor; stroke-width: max(1.15 * var(--px), .42px); stroke-linecap: round; }
 .hb-ground .hb-sp { width: auto; height: auto; } .hb-ground use.is-at { color: var(--accent); }
-/* Cabinet shelf: lithographic buckram monograph bindings */
+/* Cabinet shelf: botanical buckram monograph bindings, taped year slips, herbarium portfolios */
 html[data-theme=habitus] .st-book {
   background-color: var(--hb-bg, var(--leaf));
-  background-image: linear-gradient(90deg, rgba(255, 255, 255, .09) 0, transparent 14%, rgba(0, 0, 0, .16) 100%);
+  background-image:
+    linear-gradient(90deg, rgba(255, 250, 236, .13) 0, rgba(255, 250, 236, .03) 10%, transparent 24%, rgba(0, 0, 0, .09) 74%, rgba(0, 0, 0, .28) 100%),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, .022) 0 1px, transparent 1px 3px);
   color: var(--hb-ink, var(--ink));
   border: 1px solid color-mix(in srgb, var(--ink) 32%, transparent);
-  box-shadow: 2px 3px 6px rgba(16, 16, 14, .16);
+  box-shadow: 2px 3px 6px rgba(16, 16, 14, .18);
   transition: translate var(--m-2);
 }
 html[data-theme=habitus][data-light=night] .st-book {
-  border-color: rgba(210, 206, 192, .22);
-  box-shadow: 2px 4px 10px rgba(0, 0, 0, .44);
+  background-image:
+    linear-gradient(90deg, rgba(255, 248, 230, .10) 0, rgba(255, 248, 230, .025) 10%, transparent 24%, rgba(0, 0, 0, .14) 74%, rgba(0, 0, 0, .42) 100%),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, .018) 0 1px, transparent 1px 3px);
+  border-color: rgba(210, 206, 192, .20);
+  box-shadow: 2px 4px 11px rgba(0, 0, 0, .50);
 }
 html[data-theme=habitus] .stand.live .st-stage > .st-book {
   transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1), translate var(--m-2);
@@ -205,10 +210,44 @@ html[data-theme=habitus][data-light=night] .st-bound { --bk-edge: #746e5f; --bk-
 html[data-theme=habitus] .hb-spine-top,
 html[data-theme=habitus] .hb-spine-bot {
   position: absolute; left: calc(3 * var(--u)); right: calc(3 * var(--u)); height: calc(2 * var(--u));
-  pointer-events: none; border-top: 1px solid color-mix(in srgb, currentColor 42%, transparent);
+  pointer-events: none; border-top: 1px solid color-mix(in srgb, currentColor 38%, transparent);
 }
 html[data-theme=habitus] .hb-spine-top { top: calc(4 * var(--u)); }
 html[data-theme=habitus] .hb-spine-bot { bottom: calc(4 * var(--u)); }
+
+/* Taped cream collector's specimen slip at the foot, carrying the book's year set horizontally */
+html[data-theme=habitus] .hb-slip {
+  position: absolute; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; justify-content: center;
+  box-sizing: border-box; pointer-events: none;
+  background: var(--hb-slip, #F3EEE0);
+  color: #1D1C19;
+  font-family: var(--f-text);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -.02em;
+  white-space: nowrap;
+  border: 1px solid rgba(29, 28, 25, .45);
+  box-shadow: inset 0 0 0 2px rgba(29, 28, 25, .18), 0 1px 2px rgba(0, 0, 0, .28);
+}
+html[data-theme=habitus] .hb-slip::before,
+html[data-theme=habitus] .hb-slip::after {
+  content: ""; position: absolute; left: 50%; transform: translateX(-50%);
+  width: 58%; height: calc(3 * var(--u)); pointer-events: none;
+  background: rgba(235, 228, 208, .58);
+  border: .5px solid rgba(29, 28, 25, .16);
+}
+html[data-theme=habitus] .hb-slip::before { top: calc(-1.5 * var(--u)); }
+html[data-theme=habitus] .hb-slip::after { bottom: calc(-1.5 * var(--u)); }
+html[data-theme=habitus] .st-row .hb-slip::before,
+html[data-theme=habitus] .st-row .hb-slip::after { height: calc(2 * var(--u)); }
+
+/* Paired natural-linen ribbon ties across oxblood herbarium portfolio manuscripts */
+html[data-theme=habitus] .hb-ties {
+  position: absolute; inset: 0; pointer-events: none;
+}
+
 html[data-theme=habitus] .hb-cover-rule {
   position: absolute; inset: calc(10 * var(--u)); pointer-events: none;
   border: 1px solid color-mix(in srgb, currentColor 32%, transparent);
@@ -230,8 +269,8 @@ html[data-theme=habitus] .st-author { font-family: var(--f-label); opacity: .88;
 html[data-theme=habitus] .st-book.yours .st-spine,
 html[data-theme=habitus] .st-book.yours .st-title { font-family: var(--f-draft); }
 html[data-theme=habitus] .hb-far {
-  position: absolute; left: 0; bottom: 0; height: calc(3.5 * var(--u)); pointer-events: none;
-  background: var(--accent); z-index: 2;
+  position: absolute; left: 0; bottom: 0; height: calc(3 * var(--u)); pointer-events: none;
+  background: var(--accent); z-index: 2; opacity: .85;
 }
 html[data-theme=habitus] .hb-mark {
   position: absolute; right: calc(4 * var(--u)); top: 0;
@@ -240,12 +279,22 @@ html[data-theme=habitus] .hb-mark {
   clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%);
 }
 html[data-theme=habitus] .st-row .hb-mark { height: calc(6 * var(--u)); width: calc(4.5 * var(--u)); right: calc(3 * var(--u)); }
-html[data-theme=habitus] .lib-stack :is(.hb-spine-top, .hb-spine-bot, .hb-mark) { display: none; }
-html[data-theme=habitus] .hb-shelf-rule {
-  position: absolute; left: 0; right: 0; height: 1.5px;
-  background: var(--ink); opacity: .68;
+html[data-theme=habitus] .lib-stack :is(.hb-spine-top, .hb-spine-bot, .hb-mark, .hb-slip, .hb-ties) { display: none; }
+
+/* Engraved archival millimeter specimen ruler along the cabinet shelf edge */
+html[data-theme=habitus] .hb-ruler {
+  position: absolute; left: 0; pointer-events: none; overflow: visible;
 }
-html[data-theme=habitus] .st-group { margin-top: calc(4 * var(--u)); font-family: var(--f-label); }
+html[data-theme=habitus] .hb-rl-bg { fill: #C5B391; opacity: .52; }
+html[data-theme=habitus] .hb-rl-rail { stroke: #62543B; stroke-width: 1; shape-rendering: crispEdges; }
+html[data-theme=habitus] .hb-rl-major { fill: none; stroke: #4D412C; stroke-width: 1; shape-rendering: crispEdges; }
+html[data-theme=habitus] .hb-rl-minor { fill: none; stroke: #6F5F43; stroke-width: .75; opacity: .72; shape-rendering: crispEdges; }
+html[data-theme=habitus][data-light=night] .hb-rl-bg { fill: #4E402B; opacity: .85; }
+html[data-theme=habitus][data-light=night] .hb-rl-rail { stroke: #A99570; }
+html[data-theme=habitus][data-light=night] .hb-rl-major { stroke: #C9B58E; }
+html[data-theme=habitus][data-light=night] .hb-rl-minor { stroke: #9D8A67; opacity: .72; }
+html[data-theme=habitus] .hb-ruler.is-case { opacity: .82; }
+html[data-theme=habitus] .st-group { margin-top: calc(7 * var(--u)); font-family: var(--f-label); }
 /* The colony beside a folder: a polyp for each note. The one you point at in the list is red. */
 .hb-colony { position: absolute; inset: calc(28 * var(--u)) calc(-1 * var(--edge)) 0 0; color: var(--ground-ink); pointer-events: none; }
 .hb-colony .hb-sp { width: auto; height: auto; } .hb-colony g.is-at { color: var(--accent); }
