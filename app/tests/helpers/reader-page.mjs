@@ -17,7 +17,7 @@ await t.together(mine([
     equal(r, ['text-head', 'The Whiteness of the Whale', true, true], 'opening');
   }),
   () => check('a theme that measures the paragraphs does not lay a long chapter out again for each of them', async () => {
-    const p = await t.page('#reader/t-phaedrus-1'), cdp = await p.context().newCDPSession(p); await cdp.send('Performance.enable'); const layouts = async () => (await cdp.send('Performance.getMetrics')).metrics.find((m) => m.name === 'LayoutCount').value, many = await p.locator('.book .blk').count(); ok(many > 300, 'a long chapter: ' + many);
+    const p = await t.page('#reader/t-phaedrus-1', { scroll: true }), cdp = await p.context().newCDPSession(p); await cdp.send('Performance.enable'); const layouts = async () => (await cdp.send('Performance.getMetrics')).metrics.find((m) => m.name === 'LayoutCount').value, many = await p.locator('.book .blk').count(); ok(many > 300, 'a long chapter: ' + many);
     for (const theme of ['tacet', 'engine', 'habitus', 'lucubration', 'selvedge']) { const was = await layouts(); await p.evaluate((x) => AX.userSetTheme(x, { quiet: true }), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x && document.querySelector('.book .blk'), theme); await settle(p); await settle(p); const n = await layouts() - was; ok(n < many / 2, `${theme}: ${n} times for ${many} paragraphs`); }
   }),
   () => check('while you write in a panel, Alt with a bracket still changes chapter', async () => {
@@ -185,7 +185,7 @@ await t.together(mine([
   }),
   () => check('on a large screen what stands beside the words keeps to its lines when pages turn, forth and back', async () => {
     besideThePage(t.dir, 'codex', 'Words of an agent beside the page.', ...[1, 5, 9, 12].map((n) => 't-moby-dick-32:' + n));
-    const p = await t.page(M + '32', { w: 1920, h: 1080 }); await p.waitForSelector('.margin.left .gloss'); await p.evaluate(() => AX.state.page.flow.setType({ turned: true })); await settle(p); const wrong = [], met = new Set();
+    const p = await t.page(M + '32', { w: 1920, h: 1080, scroll: true }); await p.waitForSelector('.margin.left .gloss'); await p.evaluate(() => AX.state.page.flow.setType({ turned: true })); await settle(p); const wrong = [], met = new Set();
     for (const key of ['', 'ArrowRight', 'ArrowRight', 'ArrowLeft', 'ArrowLeft']) {
       if (key) await press(p, key); const r = await p.evaluate(() => { const P = AX.state.page, top = P.body.getBoundingClientRect().top, foot = document.querySelector('.read-foot').getBoundingClientRect().top;
         return P.items.left.filter((x) => x._shown).map((x) => { const b = x.el.getBoundingClientRect(); return { id: x.block, sheet: P.flow.place().sheet, off: Math.round(b.top - top - x._top), line: Math.round(x._top - x._y), over: Math.round(b.bottom - foot) }; }); });
@@ -195,7 +195,7 @@ await t.together(mine([
   }),
   () => check('across two pages an agent’s words stand beside their own page, in every theme, with paragraph numbers or without, and no number is left over', async () => {
     besideThePage(t.dir, 'antigravity', 'Words of an agent beside the page.', 't-moby-dick-33:3');
-    const p = await t.page(M + '33', { w: 1920, h: 1300 }); await p.waitForSelector('.margin.left .gloss'); await press(p, 'y'); await p.click('.type-line [role=radio]:text-is("Turn")'); await press(p, 'Escape'); const wrong = {};
+    const p = await t.page(M + '33', { w: 1920, h: 1300, scroll: true }); await p.waitForSelector('.margin.left .gloss'); await press(p, 'y'); await p.click('.type-line [role=radio]:text-is("Turn")'); await press(p, 'Escape'); const wrong = {};
     for (const theme of await p.evaluate(async () => (await import('/ui/js/themes.js')).themeOrder)) for (const numbers of [false, true]) {
       await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x && AX.state.page?.page.isConnected, theme); await p.evaluate(() => document.fonts.ready); await p.evaluate((n) => AX.state.page.flow.setType({ numbers: n }), numbers); await settle(p);
       const bad = await p.evaluate(() => {

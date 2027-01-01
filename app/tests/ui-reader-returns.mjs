@@ -13,7 +13,7 @@ const show = async (p) => { await p.waitForSelector('.cf', { state: 'attached' }
 const MARK = find(ESSAYS, 'We aim above the mark, to hit the mark.'), ANSWER = find(WALDEN, 'In the long run men hit only what they aim at.');
 const next = texts(WALDEN).find((T) => T.id === HERE.replace(/2$/, '3')).blocks.filter((b) => b.kind !== 'heading' && b.text?.length > 300)[1], NEXT = { textId: HERE.replace(/2$/, '3'), block: next.id };
 
-{ const p = await t.page('#reader/' + MARK.textId); const kept = await api(p, 'POST', '/api/annotations', { ...MARK, kind: 'note', note: 'And yet a cabin first.' }); ok(!kept.error, kept.error); await p.close(); }
+{ const p = await t.page('#reader/' + MARK.textId, { scroll: true }); const kept = await api(p, 'POST', '/api/annotations', { ...MARK, kind: 'note', note: 'And yet a cabin first.' }); ok(!kept.error, kept.error); await p.close(); }
 
 await Promise.all([t.runner.check('a mark comes back beside the paragraph that answers it, in your own words, level with them', async () => {
   const p = await t.page('#reader/' + HERE, { scroll: true }); await show(p);
