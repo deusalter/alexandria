@@ -1093,6 +1093,75 @@ try {
     await gCtx.close();
   });
 
+  // 16. Peeked bar over facing pages puts #places at the exact same vertical height as the docked bar (wordmark stays on row 1, uncut)
+  await runner.check('16. Peeked bar over facing pages aligns #places with the docked bar so pressing Notes keeps the pointer on Notes', async () => {
+    const pCtx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+    await authenticateContext(pCtx, srv);
+    const pp = await pCtx.newPage();
+    pp.on('pageerror', err => errors.push(`peek-places: ${err.message}`));
+
+    for (const [theme, light, vw, vh] of [
+      ['proof', 'night', 1920, 1080],
+      ['mordant', 'day', 1920, 1080],
+      ['legenda', 'night', 1920, 1080],
+      ['selvedge', 'day', 1920, 1080],
+      ['proof', 'night', 1280, 800],
+    ]) {
+      await pp.setViewportSize({ width: vw, height: vh });
+      await pp.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}&light=${light}#reader/${ch1}`, { waitUntil: 'domcontentloaded' });
+      await pp.waitForSelector('.book .blk', { timeout: 15000 });
+      await pp.evaluate(() => { window.AX.store.set('pageMode', 'pages'); window.AX.redraw(); });
+      await pp.waitForSelector('.book.turned .column', { timeout: 15000 });
+      await pp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 5000 });
+      await pp.evaluate(() => document.fonts.ready);
+
+      // Peek the bar by gliding to the left edge
+      await glide(pp, [vw * 0.5, vh * 0.5], [3, vh * 0.5], { steps: 10, stepMs: 12 });
+      await pp.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && Math.abs(document.getElementById('head').getBoundingClientRect().left) < 2, null, { timeout: 3500 });
+      await pp.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+      const peekGeo = await pp.evaluate(() => {
+        const notes = document.querySelector('#places a[href="#human-memory"]');
+        const nr = notes.getBoundingClientRect();
+        const wm = document.querySelector('#head .wordmark');
+        const fwd = document.getElementById('forward').getBoundingClientRect();
+        const rg = document.createRange();
+        rg.selectNodeContents(wm);
+        const wmr = rg.getBoundingClientRect();
+        return {
+          notesTop: Math.round(nr.top),
+          notesMidX: Math.round(nr.left + nr.width / 2),
+          notesMidY: Math.round(nr.top + nr.height / 2),
+          wmScrollW: Math.ceil(wm.scrollWidth),
+          wmClientW: Math.ceil(wm.clientWidth),
+          wmLeft: Math.round(wmr.left),
+          fwdRight: Math.round(fwd.right),
+        };
+      });
+      assert.ok(peekGeo.wmScrollW <= peekGeo.wmClientW + 1, `${theme} ${vw}x${vh} peek wordmark truncated: ${JSON.stringify(peekGeo)}`);
+      assert.ok(peekGeo.wmLeft >= peekGeo.fwdRight - 1, `${theme} ${vw}x${vh} peek wordmark overlaps #forward: ${JSON.stringify(peekGeo)}`);
+
+      // Click Notes at its center and do NOT move the mouse; once Notes docks the bar, the pointer must still stand on Notes (not Graph)
+      await pp.mouse.move(peekGeo.notesMidX, peekGeo.notesMidY);
+      await pp.mouse.click(peekGeo.notesMidX, peekGeo.notesMidY);
+      await pp.waitForFunction(() => location.hash.startsWith('#human-memory') && !document.documentElement.dataset.railFolded, null, { timeout: 10000 });
+      await pp.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+      const dockedGeo = await pp.evaluate(({ x, y }) => {
+        const notes = document.querySelector('#places a[href="#human-memory"]');
+        const nr = notes.getBoundingClientRect();
+        const under = document.elementFromPoint(x, y)?.closest?.('#places a')?.getAttribute('href') || null;
+        return { notesTop: Math.round(nr.top), under };
+      }, { x: peekGeo.notesMidX, y: peekGeo.notesMidY });
+
+      assert.ok(Math.abs(dockedGeo.notesTop - peekGeo.notesTop) <= 2,
+        `${theme} ${vw}x${vh}: peeked vs docked Notes top shifted (${peekGeo.notesTop} -> ${dockedGeo.notesTop})`);
+      assert.equal(dockedGeo.under, '#human-memory',
+        `${theme} ${vw}x${vh}: after pressing Notes from peeked bar, stationary pointer stood on ${dockedGeo.under} instead of #human-memory`);
+    }
+    await pCtx.close();
+  });
+
   await ctx.close();
   assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
 } catch (err) {
