@@ -253,7 +253,7 @@ export function mount(host, route, ctx) {
   // 4) the name / way-back shortens with ellipsis, 5) Pages/Full yield to Type and padding tightens,
   // 6) the name goes, 7) Listen steps aside: it has its key, 8) the page stands without "of N".
   // The page number (.read-n) is never cut: with no room for it at all, it is not there.
-  let fitFrame = 0;
+  let fitFrame = 0, footPressing = false, footLayoutPending = false, footPlacePending = false, footReleaseTimer = 0;
   function fitFoot() {
     if (!dead && !fitFrame) fitFrame = requestAnimationFrame(() => {
       fitFrame = 0;
@@ -266,6 +266,7 @@ export function mount(host, route, ctx) {
   }
   function layoutFoot() {
     if (dead || scan || !foot.isConnected || foot.classList.contains('saying')) return;
+    if (footPressing) { footLayoutPending = true; return; }
     const f = foot.getBoundingClientRect();
     if (f.width <= 0) return;
     const prevFocus = document.activeElement;
@@ -384,45 +385,51 @@ export function mount(host, route, ctx) {
       }
     }
     // Set only when it says something else: each word put on the page is work for all of it, and a button you stand on stays.
-    const tail = [place.querySelector('.read-time'), place.querySelector('.read-year')].filter(Boolean);
-    if (says !== placed && to) {
-      const wb = h('button', { type: 'button', class: 'way-back', ...keyed('Alt ←'), onclick: back }, to);
-      wb.dataset.full = to;
-      if (shortTo) wb.dataset.short = shortTo;
-      place.replaceChildren(
-        ...(bookLink ? [bookLink, h('span', { class: 'read-sep', 'aria-hidden': 'true' }, '·')] : []),
-        wb,
-        count, leftEl, ...tail,
-      );
-    } else if (says !== placed) {
-      const sameTitle = (a, b) => String(a || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() === String(b || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-      const showName = name && (!bookLink || !sameTitle(name, bookTitle));
-      place.replaceChildren(
-        ...(bookLink ? [bookLink] : []),
-        ...(showName ? [...(bookLink ? [h('span', { class: 'read-sep', 'aria-hidden': 'true' }, '·')] : []), h('bdi', { class: 'read-name' + (capitals(name) ? ' capitals' : '') }, printed(name, book.lang))] : []),
-        count, leftEl, ...tail,
-      );
-    } else if (to) {
-      const wb = place.querySelector(':scope > .way-back');
-      if (wb) {
+    // While a pointer is pressed down on a foot control, defer DOM mutations and relayout until release so the press never misses.
+    if (footPressing) {
+      footPlacePending = true;
+    } else {
+      const tail = [place.querySelector('.read-time'), place.querySelector('.read-year')].filter(Boolean);
+      if (says !== placed && to) {
+        const wb = h('button', { type: 'button', class: 'way-back', ...keyed('Alt ←'), onclick: back }, to);
         wb.dataset.full = to;
         if (shortTo) wb.dataset.short = shortTo;
-        else delete wb.dataset.short;
+        place.replaceChildren(
+          ...(bookLink ? [bookLink, h('span', { class: 'read-sep', 'aria-hidden': 'true' }, '·')] : []),
+          wb,
+          count, leftEl, ...tail,
+        );
+      } else if (says !== placed) {
+        const sameTitle = (a, b) => String(a || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() === String(b || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+        const showName = name && (!bookLink || !sameTitle(name, bookTitle));
+        place.replaceChildren(
+          ...(bookLink ? [bookLink] : []),
+          ...(showName ? [...(bookLink ? [h('span', { class: 'read-sep', 'aria-hidden': 'true' }, '·')] : []), h('bdi', { class: 'read-name' + (capitals(name) ? ' capitals' : '') }, printed(name, book.lang))] : []),
+          count, leftEl, ...tail,
+        );
+      } else if (to) {
+        const wb = place.querySelector(':scope > .way-back');
+        if (wb) {
+          wb.dataset.full = to;
+          if (shortTo) wb.dataset.short = shortTo;
+          else delete wb.dataset.short;
+        }
       }
+      const countKey = `${where}|${approx ? 1 : 0}`;
+      const changed = countKey !== countShown || leftEl.textContent !== leftText || placed !== says;
+      if (countKey !== countShown) {
+        countShown = countKey;
+        const [page, total] = where.split(' of ');
+        count.replaceChildren(page, ...(total ? [h('span', { class: 'read-of' }, ' of ', ...(approx ? [h('span', { class: 'read-approx', 'aria-hidden': 'true' })] : []), total)] : []));
+      }
+      if (leftEl.textContent !== leftText) leftEl.textContent = leftText;
+      const pagesLeft = leftText ? String(sec ? sec.leftInChapter : pos.leftInChapter) : '';
+      if (leftEl.dataset.pages !== pagesLeft) leftEl.dataset.pages = pagesLeft;
+      if (leftEl.hidden !== !leftText) leftEl.hidden = !leftText;
+      if (gotoOpen) updateGotoHint();
+      pace?.moved(); if (changed) fitFootNow(); placed = says;
     }
-    const countKey = `${where}|${approx ? 1 : 0}`;
-    const changed = countKey !== countShown || leftEl.textContent !== leftText || placed !== says;
-    if (countKey !== countShown) {
-      countShown = countKey;
-      const [page, total] = where.split(' of ');
-      count.replaceChildren(page, ...(total ? [h('span', { class: 'read-of' }, ' of ', ...(approx ? [h('span', { class: 'read-approx', 'aria-hidden': 'true' })] : []), total)] : []));
-    }
-    if (leftEl.textContent !== leftText) leftEl.textContent = leftText;
-    const pagesLeft = leftText ? String(sec ? sec.leftInChapter : pos.leftInChapter) : '';
-    if (leftEl.dataset.pages !== pagesLeft) leftEl.dataset.pages = pagesLeft;
-    if (leftEl.hidden !== !leftText) leftEl.hidden = !leftText;
-    if (gotoOpen) updateGotoHint();
-    pace?.moved(); if (changed) fitFootNow(); placed = says; const bm = here(), m = !!bm;
+    const bm = here(), m = !!bm;
     if (m) {
       let onLeft = false;
       if (flow.type.turned && flow.geo.spread && flow.active) {
@@ -436,7 +443,13 @@ export function mount(host, route, ctx) {
       }
       ribbon.classList.toggle('on-left', onLeft);
     }
-    if (m !== marked) { marked = m; buttons.mark.textContent = m ? 'Bookmarked' : 'Bookmark'; buttons.mark.setAttribute('aria-pressed', String(m)); ribbon.hidden = !m; fitFootNow(); }
+    if (m !== marked) {
+      if (footPressing) {
+        footPlacePending = true;
+      } else {
+        marked = m; buttons.mark.textContent = m ? 'Bookmarked' : 'Bookmark'; buttons.mark.setAttribute('aria-pressed', String(m)); ribbon.hidden = !m; fitFootNow();
+      }
+    }
     if (counted) return;
     clearTimeout(sheetKept); rested = null;
     // Previewing rows in Contents/Search must not overwrite history until you commit the jump.
@@ -1155,20 +1168,76 @@ export function mount(host, route, ctx) {
     } else wake();
   };
   document.addEventListener('pointermove', onMove, { passive: true });
-  // Decide by whether a control is really visible at this moment, not by where it lies or whether another bar is faded.
-  // Stop at the chrome container itself so an ancestor's initial page fade-in (<main>) never masks a visible bar button.
+  // Decide by whether a chrome bar is actually auto-hidden, not by an in-progress opacity fade-in
+  // right after wake() has already cleared book-away (pointer-events is already auto while opacity
+  // climbs from 0 over 120 ms).
+  const isChromeHidden = (chrome) => {
+    if (!chrome || !chrome.isConnected) return true;
+    const cs = getComputedStyle(chrome);
+    if (cs.display === 'none' || cs.visibility !== 'visible') return true;
+    const r = chrome.getBoundingClientRect();
+    if ((r.width <= 0 && r.height <= 0) || r.right <= 0 || r.bottom <= 0 || r.left >= innerWidth || r.top >= innerHeight) return true;
+    const awayBook = flow.type.turned && document.body.classList.contains('book-away');
+    if (chrome === foot || chrome === thread) return awayBook;
+    if (chrome.id === 'head') {
+      if (document.documentElement.dataset.nav === 'left') return false;
+      if (awayBook) return true;
+      if ((document.body.classList.contains('quiet') || document.body.classList.contains('chrome-quiet')) && !chrome.matches(':hover, :focus-within')) return true;
+      return false;
+    }
+    if (chrome.id === 'rail-corner') {
+      if (chrome.matches(':hover, :focus-within') || barsBusy()) return false;
+      return awayBook || (document.body.classList.contains('quiet') && root.classList.contains('away'));
+    }
+    if (chrome.id === 'rail-edge') return cs.pointerEvents === 'none';
+    return parseFloat(cs.opacity) <= 0.01;
+  };
   const isSeen = (el, stopAt = null) => {
     if (!el || !el.isConnected) return false;
     const own = getComputedStyle(el);
     if (own.visibility !== 'visible' || own.pointerEvents === 'none') return false;
+    if (stopAt && isChromeHidden(stopAt)) return false;
     for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
       const cs = getComputedStyle(cur);
-      if (cs.display === 'none' || parseFloat(cs.opacity) <= 0.01) return false;
+      if (cs.display === 'none' || cs.visibility !== 'visible') return false;
+      if (!stopAt && parseFloat(cs.opacity) <= 0.01) return false;
       if (stopAt && cur === stopAt) break;
     }
     const r = el.getBoundingClientRect();
     return (r.width > 0 || r.height > 0) && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight; // a drawn line, like the line of the book, has no height of its own
   };
+  const flushFootPending = () => {
+    footReleaseTimer = 0;
+    if (dead || suspended || footPressing) return;
+    if (footPlacePending) {
+      footPlacePending = false;
+      footLayoutPending = false;
+      tellPlace(null, { counted: true });
+    } else if (footLayoutPending) {
+      footLayoutPending = false;
+      layoutFoot();
+    }
+  };
+  const endFootPress = () => {
+    if (!footPressing) return;
+    footPressing = false;
+    window.removeEventListener('pointerup', endFootPress, true);
+    window.removeEventListener('pointercancel', endFootPress, true);
+    window.removeEventListener('blur', endFootPress);
+    if ((footPlacePending || footLayoutPending) && !footReleaseTimer) {
+      footReleaseTimer = setTimeout(flushFootPending, 0);
+    }
+  };
+  const onFootPointerDown = (e) => {
+    if (dead || suspended || e.button !== 0 || isChromeHidden(foot)) return;
+    if (!e.target?.closest?.('button, a, .read-n')) return;
+    footPressing = true;
+    clearTimeout(footReleaseTimer); footReleaseTimer = 0;
+    window.addEventListener('pointerup', endFootPress, true);
+    window.addEventListener('pointercancel', endFootPress, true);
+    window.addEventListener('blur', endFootPress);
+  };
+  foot.addEventListener('pointerdown', onFootPointerDown, { capture: true, passive: true });
   const onDocPointerDown = (e) => {
     clearTimeout(edgeHoverTimer); edgeHoverTimer = 0;
     downHiddenChrome = null;
@@ -1185,11 +1254,11 @@ export function mount(host, route, ctx) {
       }
       return;
     }
-    if (!flow.type.turned || e.target?.closest?.('#finder, .menu, .ask-box, .dl-dock, .near-plate, .page-panel, .type-line, .goto-line, .word-leaf, .margin, .note, .gloss, .cf, .edge-sign-btn, .ex-sign, .ex-card, .fnote, .fnref')) return;
+    if (!flow.type.turned || e.target?.closest?.('#finder, .menu, .ask-box, .dl-dock, .near-plate, .page-panel, .type-line, .goto-line, .word-leaf, .note, .gloss, .cf, .edge-sign-btn, .ex-sign, .ex-card, .fnote, .fnref')) return;
     const strip = barStripAt(e.clientX, e.clientY);
     if (!strip) return;
     const barEl = strip === 'top' ? document.getElementById('head') : strip === 'corner' ? document.getElementById('rail-corner') : foot;
-    if (isSeen(barEl, barEl)) return;
+    if (!isChromeHidden(barEl)) return;
     downStrip = strip;
     if (!edgeWakeRaf) {
       edgeWakeRaf = requestAnimationFrame(() => { edgeWakeRaf = 0; if (!dead) wake({ stay: true }); });
@@ -1720,6 +1789,7 @@ export function mount(host, route, ctx) {
     clearTimeout(edgeHoverTimer); edgeHoverTimer = 0;
     clearTimeout(resting); clearTimeout(tapTimer); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); clearTimeout(dimmed);
     resting = tapTimer = sheetKept = sayTimer = ocrPollTimer = dimmed = 0;
+    endFootPress(); clearTimeout(footReleaseTimer); footReleaseTimer = 0; footLayoutPending = footPlacePending = false;
     downHiddenChrome = null; downStrip = null;
     chosenWord?.clear(); words?.clear(); came?.clear();
     if (words) CSS.highlights.delete('page-find');
@@ -1801,6 +1871,6 @@ export function mount(host, route, ctx) {
     follow() { flow.stay(() => { for (const c of book.chapters) { const P = flow.pageOf(c.id); if (P) { notes.follow(P, book.marks(P.id, P.chapter.blocks)); if (voices(P)) flow.settle(P); } } }); aloud?.draw(); },
     retune() { setFace(); flow.setType(tuned(), at); }, relayout() { flow.reflow(); },
     focus() { (flow.active?.col || scroller).focus({ preventScroll: true }); },
-    destroy() { dead = true; cancelAnimationFrame(fitFrame); document.fonts?.removeEventListener('loadingdone', fitFoot); document.removeEventListener('selectionchange', onSelClear); chosenWord?.clear(); ctx.closeExplain?.({ silent: true }); cancelAnimationFrame(edgeWakeRaf); clearTimeout(edgeHoverTimer); document.removeEventListener('pointerdown', onDocPointerDown, { capture: true }); document.removeEventListener('click', onDocChromeClick, { capture: true }); document.removeEventListener('keydown', onDocKeyClearAway, { capture: true }); window.removeEventListener('resize', onWinResize); document.removeEventListener('keydown', noteActivity, { capture: true }); document.removeEventListener('pointerdown', noteActivity, { capture: true }); document.removeEventListener('selectionchange', noteActivity); document.removeEventListener('selectionchange', onSelCancel); scroller.removeEventListener('scroll', onBookScroll); bookPages?.destroy(); pace?.destroy(); leaveFullReader?.(); removeEventListener('alexandria:closing', closing); document.removeEventListener('focusin', onFocusChrome); scroller.removeEventListener('pointerdown', onBookDown); scroller.removeEventListener('pointerup', onBookUp); if (!ctx.quote) document.body.classList.remove('book-away'); for (const b of bars) b.removeEventListener('wheel', overBar); clearTimeout(resting); clearTimeout(tapTimer); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); hideCrop(); if (at && !suspended) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); clearTimeout(dimmed); if (words) CSS.highlights.delete('page-find'); if (chosenWord) CSS.highlights.delete('page-find-here'); if (came) CSS.highlights.delete('page-came'); gotoEl.remove(); passage.destroy(); notes.destroy(); returns.then((r) => r?.destroy()); quoting.then((q) => q?.destroy()); aloud?.destroy(); panel.destroy(); look?.destroy(); line.destroy(); plate.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
+    destroy() { dead = true; endFootPress(); clearTimeout(footReleaseTimer); foot.removeEventListener('pointerdown', onFootPointerDown, { capture: true }); cancelAnimationFrame(fitFrame); document.fonts?.removeEventListener('loadingdone', fitFoot); document.removeEventListener('selectionchange', onSelClear); chosenWord?.clear(); ctx.closeExplain?.({ silent: true }); cancelAnimationFrame(edgeWakeRaf); clearTimeout(edgeHoverTimer); document.removeEventListener('pointerdown', onDocPointerDown, { capture: true }); document.removeEventListener('click', onDocChromeClick, { capture: true }); document.removeEventListener('keydown', onDocKeyClearAway, { capture: true }); window.removeEventListener('resize', onWinResize); document.removeEventListener('keydown', noteActivity, { capture: true }); document.removeEventListener('pointerdown', noteActivity, { capture: true }); document.removeEventListener('selectionchange', noteActivity); document.removeEventListener('selectionchange', onSelCancel); scroller.removeEventListener('scroll', onBookScroll); bookPages?.destroy(); pace?.destroy(); leaveFullReader?.(); removeEventListener('alexandria:closing', closing); document.removeEventListener('focusin', onFocusChrome); scroller.removeEventListener('pointerdown', onBookDown); scroller.removeEventListener('pointerup', onBookUp); if (!ctx.quote) document.body.classList.remove('book-away'); for (const b of bars) b.removeEventListener('wheel', overBar); clearTimeout(resting); clearTimeout(tapTimer); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); hideCrop(); if (at && !suspended) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); clearTimeout(dimmed); if (words) CSS.highlights.delete('page-find'); if (chosenWord) CSS.highlights.delete('page-find-here'); if (came) CSS.highlights.delete('page-came'); gotoEl.remove(); passage.destroy(); notes.destroy(); returns.then((r) => r?.destroy()); quoting.then((q) => q?.destroy()); aloud?.destroy(); panel.destroy(); look?.destroy(); line.destroy(); plate.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
   };
 }
