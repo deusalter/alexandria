@@ -31,7 +31,7 @@ const patchMeta = async (id, patch) => {
 };
 
 const thickMeta = await patchMeta(thick.id, { status: 'reading', progress: 0.48, spineMm: 46, pages: 760, note: 'Read slowly by lamplight.', collections: ['Sea'], tags: ['craft'] });
-await patchMeta(thin.id, { status: 'unread', progress: 0, spineMm: 11, pages: 120, acquired: new Date().toISOString().slice(0, 10) });
+await patchMeta(thin.id, { status: 'unread', progress: 0, spineMm: 11, pages: 120, acquired: new Date().toLocaleDateString('sv') });
 await patchMeta(rtlWork.id, { dir: 'rtl', status: 'reading', progress: 0.4, spineMm: 22 });
 
 // Add 40 marks (16 with notes) to thick
@@ -166,11 +166,13 @@ try {
     ok(Math.abs((await list.evaluate(el => el.scrollTop)) - scrolled) < 2, 'hover yanked user scroll');
   });
 
-  await runner.check('uses the same cached whole-book page counts as Reader (ax.bookpages.v1.<workId>)', async () => {
+  await runner.check('uses the same cached whole-book page counts as Reader', async () => {
     const fakeCounts = thickTocs.map((_, i) => 10 + i);
     const expectedTotal = fakeCounts.reduce((a, b) => a + b, 0);
-    await page.evaluate(([id, counts]) => {
-      localStorage.setItem('ax.bookpages.v1.' + id, JSON.stringify({ order: ['test-sig'], map: { 'test-sig': counts } }));
+    await page.evaluate(async ([id, counts]) => {
+      const { countKey } = await import('/ui/js/places/book-pages-count.js');
+      const { api } = await import('/ui/js/archive.js');
+      await api('PUT', '/api/book-pages', { id, key: countKey(window.ALEXANDRIA.get(id)), layout: 'test', exact: counts, pages: counts });
     }, [thick.id, fakeCounts]);
     await open(`library/${thick.id}/details`);
     await page.waitForSelector('.bs-facts');
@@ -334,6 +336,197 @@ try {
     const bareText = await page.locator('.page.book-sheet').innerText();
     ok(!bareText.includes('~1 page') && !bareText.includes('Page 1'), `bare book invented pages: ${bareText}`);
     ok(bareText.includes('Added today'), `bare book missing Added today: ${bareText}`);
+    ok((await page.locator('.bs-head .primary').innerText()).trim() === 'Open', 'bare book with 0 chapters should say Open');
+
+    // Nested TOC (e.g. Inferno -> Canto I, Canto II), an omitted chapter with a heading in its text,
+    // and an unnamed text: nested names appear, omitted headed text gets its heading, unnamed text
+    // counts toward page numbers without getting a row, and raw text ids never appear anywhere.
+    const { work: nestedWork } = await importEpubApi(
+      srv.baseUrl,
+      createSampleEpub({
+        title: 'Three Realms',
+        author: 'G. Alighieri',
+        year: '1320',
+        chapters: [
+          { title: 'Canto I', body: Array.from({ length: 12 }, (_, i) => `Canto one stanza ${i + 1}. Midway upon the journey of our life I found myself within a forest dark, for the straightforward pathway had been lost.`) },
+          { title: 'Canto II', body: Array.from({ length: 12 }, (_, i) => `Canto two stanza ${i + 1}. Day was departing, and the embrowned air released the animals that are on earth from their fatigues.`) },
+          { title: 'Interlude', body: Array.from({ length: 14 }, (_, i) => `Unnamed interlude line ${i + 1}. Quiet leaves between the canticles that still occupy real pages in the printed volume.`) },
+          { title: 'Epilogue Note', body: Array.from({ length: 12 }, (_, i) => `Epilogue stanza ${i + 1}. Thence we came forth to rebehold the stars in the clear morning sky above the mount.`) },
+        ],
+      }),
+      'three-realms.epub',
+    );
+    const nestedMetaPath = path.join(srv.archiveDir, 'books', nestedWork.id, 'meta.json');
+    const nestedMeta = JSON.parse(await fs.readFile(nestedMetaPath, 'utf8'));
+    const [nc1, nc2, ncUnnamed, ncHeaded] = nestedMeta.toc.map(t => t.textId);
+    // Make the 3rd chapter genuinely unnamed on disk (empty title/label) so it counts for pages without getting a row
+    const nestedTextDir = path.join(srv.archiveDir, 'books', nestedWork.id, 'text');
+    const nestedFiles = (await fs.readdir(nestedTextDir)).filter(f => f.endsWith('.json')).sort();
+    for (const f of nestedFiles) {
+      const p = path.join(nestedTextDir, f);
+      const raw = JSON.parse(await fs.readFile(p, 'utf8'));
+      if (raw.id === ncUnnamed) {
+        raw.title = ncUnnamed;
+        raw.label = '';
+        await fs.writeFile(p, JSON.stringify(raw, null, 2));
+      }
+    }
+    // Nested TOC includes Canto I and Canto II under INFERNO, omits ncUnnamed and ncHeaded (which still has its own heading in the index)
+    nestedMeta.toc = [{
+      label: 'INFERNO',
+      textId: nc1,
+      chars: nestedMeta.toc[0].chars,
+      depth: 0,
+      children: [
+        { label: 'Inferno: Canto I', textId: nc1, chars: nestedMeta.toc[0].chars, depth: 1 },
+        { label: 'Inferno: Canto II', textId: nc2, chars: nestedMeta.toc[1].chars, depth: 1 },
+      ],
+    }];
+    await fs.writeFile(nestedMetaPath, JSON.stringify(nestedMeta, null, 2));
+    // Wait for watcher to reindex the edited meta.json + text, then open the book page
+    await page.waitForTimeout(300);
+    await open(`library/${nestedWork.id}/details`, 'proof', 'night');
+    await page.waitForSelector('.bs-tab');
+    await page.waitForFunction(
+      (id) => {
+        const w = window.ALEXANDRIA?.get?.(id);
+        return Array.isArray(w?.pageChapters) && w.pageChapters.length === 4 && w.pageChapters[0] === 0 && w.pageChapters[1] === 1 && w._chapterHeadingsLoaded;
+      },
+      nestedWork.id,
+      { timeout: 10000 },
+    );
+    await page.locator('.bs-tab', { hasText: /part|chapter/i }).click();
+    await page.waitForFunction(
+      () => [...document.querySelectorAll('.bs-chap .bs-chap-name')].some(el => el.textContent.trim() === 'Epilogue Note'),
+      null,
+      { timeout: 10000 },
+    );
+    // Sweep keyboard focus on the book canvas to make sure announcements never leak raw ids either
+    await page.locator('.bs-canvas-wrap').focus();
+    await page.keyboard.press('ArrowRight');
+    const nestedState = await page.evaluate(async ({ id, nc1, nc2, ncUnnamed, ncHeaded }) => {
+      const { createBookPageModel } = await import('/ui/js/places/book-pages-count.js');
+      const w = window.ALEXANDRIA.get(id);
+      const pm = createBookPageModel(w);
+      const rows = [...document.querySelectorAll('.bs-chap')].map(el => ({
+        id: el.dataset.chId,
+        name: el.querySelector('.bs-chap-name')?.textContent?.trim() || '',
+        pg: el.querySelector('.bs-pg')?.textContent?.trim() || '',
+      }));
+      const allText = document.querySelector('.page.book-sheet')?.innerText || '';
+      const liveText = document.querySelector('.bs-sr')?.textContent || '';
+      const rawAttrs = [...document.querySelectorAll('.page.book-sheet [aria-label], .page.book-sheet [title]')].map(el => (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('title') || '')).join(' ');
+      return {
+        rows,
+        allText,
+        liveText,
+        rawAttrs,
+        chapterCount: pm.chapters.length,
+        unnamedLabel: pm.byId.get(ncUnnamed)?.label ?? 'MISSING',
+        unnamedPages: pm.chapterPages(ncUnnamed),
+        c2End: pm.chapterStart(nc2) + pm.chapterPages(nc2) - 1,
+        headedStart: pm.chapterStart(ncHeaded),
+        ids: [nc1, nc2, ncUnnamed, ncHeaded],
+      };
+    }, { id: nestedWork.id, nc1, nc2, ncUnnamed, ncHeaded });
+    ok(nestedState.rows.length === 3, `expected 3 named rows (unnamed omitted), got ${JSON.stringify(nestedState.rows)}`);
+    ok(nestedState.rows[0].name === 'Inferno: Canto I', `nested child 1 name wrong: ${JSON.stringify(nestedState.rows[0])}`);
+    ok(nestedState.rows[1].name === 'Inferno: Canto II', `nested child 2 name wrong: ${JSON.stringify(nestedState.rows[1])}`);
+    ok(nestedState.rows[2].name === 'Epilogue Note', `omitted headed chapter should use its index heading: ${JSON.stringify(nestedState.rows[2])}`);
+    ok(nestedState.unnamedLabel === '', `unnamed text must have empty label, got ${JSON.stringify(nestedState.unnamedLabel)}`);
+    ok(!nestedState.rows.some(r => r.id === ncUnnamed), `unnamed text must not have a row: ${JSON.stringify(nestedState.rows)}`);
+    ok(nestedState.unnamedPages >= 1 && nestedState.headedStart === nestedState.c2End + nestedState.unnamedPages + 1,
+      `unnamed text must still count for pages (${JSON.stringify(nestedState)})`);
+    for (const rawId of nestedState.ids) {
+      ok(!nestedState.allText.includes(rawId), `raw id ${rawId} leaked into page text`);
+      ok(!nestedState.liveText.includes(rawId), `raw id ${rawId} leaked into live announcement`);
+      ok(!nestedState.rawAttrs.includes(rawId), `raw id ${rawId} leaked into aria-label/title`);
+    }
+  });
+
+  await runner.check('books under an hour show minutes instead of about 1 hour, while longer books stay in hours', async () => {
+    const { work: shortWork } = await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Short Pamphlet', author: 'A. Bellamy', year: '1904', chapters: makeChapters(2, 'Short') }), 'short-pamphlet.epub');
+    await open(`library/${shortWork.id}/details`, 'proof', 'night');
+    await page.waitForSelector('.bs-facts');
+    const thinFacts = await page.locator('.bs-facts').innerText();
+    ok(/about \d+ minutes?\b/.test(thinFacts) && !thinFacts.includes('hour'), `short unread book should show minutes: ${thinFacts}`);
+
+    await open(`library/${thick.id}/details`, 'proof', 'night');
+    await page.waitForSelector('.bs-facts');
+    const thickFacts = await page.locator('.bs-facts').innerText();
+    ok(/about \d+ minutes? left\b/.test(thickFacts) && !thickFacts.includes('hour'), `short remaining reading should show minutes left: ${thickFacts}`);
+
+    const longId = 'w-long-hours-book';
+    await fs.mkdir(path.join(srv.archiveDir, 'books', longId), { recursive: true });
+    await fs.writeFile(path.join(srv.archiveDir, 'books', longId, 'meta.json'), JSON.stringify({
+      id: longId, title: 'Long Voyage', author: 'E. Finch', year: '1920',
+      status: 'unread', progress: 0, pages: 120, toc: [], anchorTexts: [],
+    }, null, 2));
+    await open(`library/${longId}/details`, 'proof', 'night');
+    await page.waitForSelector('.bs-facts');
+    const longFacts = await page.locator('.bs-facts').innerText();
+    ok(/about 3 hours\b/.test(longFacts), `long book should show hours: ${longFacts}`);
+  });
+
+  await runner.check('openLabel says Read on first paint with lean chapterCount even when anchorTexts is empty', async () => {
+    const labels = await page.evaluate(async () => {
+      const { openLabel } = await import('/ui/js/router.js');
+      return {
+        lean: openLabel({ id: 'w-lean-test', title: 'Lean Book', chapterCount: 12, anchorTexts: [], status: 'unread', progress: 0 }),
+        bare: openLabel({ id: 'w-bare-test', title: 'Bare Book', chapterCount: 0, anchorTexts: [], status: 'unread', progress: 0 }),
+      };
+    });
+    ok(labels.lean === 'Read', `expected Read for lean work with chapterCount > 0, got ${labels.lean}`);
+    ok(labels.bare === 'Open', `expected Open for work with 0 chapters, got ${labels.bare}`);
+  });
+
+  await runner.check('from the Reader, one press on the book name opens the book page, and Back or Escape returns to the exact line you were reading', async () => {
+    // Create a tall chapter so scrolling reaches a middle paragraph distinctly below the top
+    const tallBody = Array.from({ length: 36 }, (_, i) => `Paragraph ${i + 1}: The lantern swung above the oak table while the tide turned along the stone quay and the harbour bell struck twice in the cold air.`);
+    const { work: readerBook } = await importEpubApi(srv.baseUrl, createSampleEpub({
+      title: 'Harbour Watch',
+      author: 'M. Halstead',
+      year: '1912',
+      chapters: [
+        { title: 'Chapter 1. The Quay', body: tallBody },
+        { title: 'Chapter 2. The Bell', body: tallBody },
+      ],
+    }), 'harbour-watch.epub');
+    const rMeta = JSON.parse(await fs.readFile(path.join(srv.archiveDir, 'books', readerBook.id, 'meta.json'), 'utf8'));
+    const rChs = rMeta.toc.filter((t, i, arr) => i === arr.findIndex(x => x.textId === t.textId));
+    const ch1 = rChs[0].textId;
+    const ch2 = rChs[1].textId;
+
+    // 1. Mid-chapter in chapter 2: click the book name in the Reader foot -> book page -> Back -> exact paragraph
+    await open(`reader/${ch2}`, 'proof', 'night');
+    await page.waitForSelector('.page.reader .blk');
+    await page.waitForFunction(id => AX.state.page?.id === id, ch2);
+    await page.waitForSelector('.read-foot .read-book');
+    await page.locator('.page-run').evaluate(el => { el.scrollTop += 950; });
+    await page.waitForFunction(() => Boolean(AX.state.page?.flow?.place?.()?.block));
+    await page.waitForTimeout(320);
+    const spot = await page.evaluate(() => AX.state.page.flow.place());
+    ok(spot && spot.textId === ch2 && spot.block && !spot.block.endsWith(':1'), `did not scroll into middle of chapter: ${JSON.stringify(spot)}`);
+
+    await page.locator('.read-foot .read-book').click();
+    await page.waitForSelector('.page.book-sheet .bs-title');
+    ok(page.url().includes(`#library/${readerBook.id}/details`), `expected book page, got ${page.url()}`);
+    ok((await page.locator('.bs-title').innerText()).includes('Harbour Watch'), 'wrong book page opened');
+
+    await page.locator('#back').click();
+    await page.waitForFunction(({ textId, block }) => {
+      const p = AX.state.page?.flow?.place?.();
+      return Boolean(p && p.textId === textId && p.block === block);
+    }, { textId: spot.textId, block: spot.block }, { timeout: 10000 });
+
+    // 2. Opening page book title link -> book page -> Escape -> back to Reader chapter 1
+    await open(`reader/${ch1}`, 'mordant', 'day');
+    await page.waitForSelector('.book .book-title-link');
+    await page.locator('.book .book-title-link').click();
+    await page.waitForSelector('.page.book-sheet .bs-title');
+    ok(page.url().includes(`#library/${readerBook.id}/details`), `title click did not open book page: ${page.url()}`);
+    await page.keyboard.press('Escape');
+    await waitForCondition(() => page.url().includes(`#reader/${ch1}`), `Escape did not return to Reader: ${page.url()}`);
   });
 
   await runner.check('chapter list and marks list never slice a row horizontally at the bottom edge', async () => {

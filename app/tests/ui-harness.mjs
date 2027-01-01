@@ -206,6 +206,7 @@ export async function authenticateContext(ctx, srv) {
 }
 
 const serverTokensByBaseUrl = new Map();
+const activeServers = new Set();
 
 export async function startRealServer({ archiveDir, port = 0, keepArchive = false, env = process.env } = {}) {
   if (!fs.existsSync(SERVER_ENTRY)) {
@@ -220,6 +221,8 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  activeServers.add(proc);
+  proc.once('exit', () => activeServers.delete(proc));
   let stderr = '';
   proc.stderr.on('data', d => { stderr += d.toString(); });
 
@@ -263,12 +266,12 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
           }
           if (removeArchive) fs.rmSync(dir, { recursive: true, force: true });
         },
-        async restart() {
+        async restart({ newPort = false } = {}) {
           if (proc.exitCode === null) {
             proc.kill();
             await new Promise(r => proc.once('exit', r));
           }
-          return startRealServer({ archiveDir: dir, port: chosenPort, keepArchive: !ownsArchive, env });
+          return startRealServer({ archiveDir: dir, port: newPort ? 0 : chosenPort, keepArchive: !ownsArchive, env });
         },
       };
     }
@@ -327,6 +330,20 @@ export async function launchBrowser({ args = [] } = {}) {
       '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
       '--disable-backgrounding-occluded-windows', '--hide-scrollbars', ...args,
     ],
+  });
+  let closing = false;
+  const realClose = browser.close.bind(browser);
+  browser.close = (...closeArgs) => {
+    closing = true;
+    return realClose(...closeArgs);
+  };
+  browser.on('disconnected', () => {
+    if (closing) return;
+    for (const p of activeServers) {
+      try { if (p.exitCode === null) p.kill(); } catch {}
+    }
+    console.error('FAIL browser closed from outside');
+    process.exit(1);
   });
   await routeInForce(browser);
   return process.env.CI ? bePatient(browser) : browser;
@@ -505,3 +522,270 @@ export const dressAll = (page) => page.evaluate(() => Promise.all([...document.q
   link.addEventListener('error', () => fail(new Error(link.dataset.lazy + ' did not come')), { once: true });
   if (!link.getAttribute('href')) link.href = link.dataset.lazy;
 }))).then(() => {}));
+
+const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const exactRe = (name) => (name instanceof RegExp ? name : new RegExp('^' + escapeRe(name) + '$', 'i'));
+
+const LIBRARY_ORDER_NAMES = [
+  ['by shelf', 'By shelf'],
+  ['last opened first', 'Last opened'],
+  ['by author', 'Author'],
+  ['by title', 'Title'],
+  ['by year', 'Year'],
+  ['by date added', 'Date added'],
+  ['most marked first', 'Most marked'],
+];
+
+const GRAPH_NAMES = {
+  celestial: 'Uranographia',
+  cloisonne: 'Cloisonné',
+  murmuration: 'Murmuration',
+  pixelfield: 'Pixelfield',
+  planet: 'Planet',
+};
+
+/** Where controls live in either navigation layout (left bar by default, or top bar via ?nav=top).
+    Use these instead of hard-coding page-only selectors for controls that moved into the left bar
+    (#rail-here, #places, #tools, #ways) or fold away while reading, writing, or on narrow windows.
+    Every method inspects the live DOM so the same suite passes with either bar. */
+export const nav = {
+  /** True when the left navigation bar is active. */
+  isLeft: (page) => page.evaluate(() => document.documentElement.dataset.nav === 'left'),
+
+  /** True when the left bar is currently open or peeking (so duplicate page controls are hidden). */
+  isRailOpen: (page) => page.evaluate(() => {
+    const d = document.documentElement.dataset;
+    return d.nav === 'left' && (d.railFolded !== 'true' || d.railPeek === 'true');
+  }),
+
+  /** Ensure #head (places, Back/Forward, Search/Ask/Settings, #rail-here) is open and clickable.
+      No-op in top-bar mode or when the left bar is already open. */
+  async show(page) {
+    const folded = await page.evaluate(() => {
+      const d = document.documentElement.dataset;
+      return d.nav === 'left' && d.railFolded === 'true' && d.railPeek !== 'true';
+    });
+    if (!folded) return;
+    const edge = page.locator('#rail-edge');
+    if (await edge.isVisible()) await edge.click();
+    else await page.keyboard.press('Control+\\');
+    await page.waitForFunction(() => {
+      const h = document.getElementById('head');
+      return Boolean(h && !h.inert && getComputedStyle(h).visibility !== 'hidden' && h.getBoundingClientRect().left >= -1);
+    }, undefined, { timeout: 6000 });
+  },
+
+  /** Fold the left bar out of sight if it is open or peeking. No-op in top-bar mode. */
+  async hide(page) {
+    if (!await nav.isRailOpen(page)) return;
+    const fold = page.locator('#rail-fold');
+    if (await fold.isVisible()) await fold.click();
+    else await page.keyboard.press('Control+\\');
+    await page.waitForFunction(() => {
+      const d = document.documentElement.dataset;
+      return d.railFolded === 'true' && d.railPeek !== 'true';
+    }, undefined, { timeout: 6000 });
+  },
+
+  /** Click a control inside #head (#places, #back, #forward, #to-search, #ask, #to-settings, .wordmark),
+      revealing the left bar first when it is folded (Reader, Studio writing, narrow windows). */
+  async clickHead(page, selector) {
+    await nav.show(page);
+    await page.locator(selector).first().click();
+  },
+
+  /** Open one of the five places from #places by hash ("#library", "#studio", …) or label ("Library", …). */
+  async place(page, hrefOrName) {
+    await nav.show(page);
+    if (String(hrefOrName).startsWith('#')) {
+      await page.locator(`#places a[href="${hrefOrName}"]`).first().click();
+    } else {
+      await page.locator('#places a.place').filter({ hasText: exactRe(hrefOrName) }).first().click();
+    }
+  },
+
+  /** Choose a Library shelf narrowing ("All books", "Being read", "Marked", "Not opened yet",
+      "Manuscripts", a collection name, "Your reading", or a waiting-highlights entry). */
+  async libraryShow(page, name) {
+    const inRail = await page.evaluate(() => {
+      const d = document.documentElement.dataset;
+      if (d.nav !== 'left' || (d.railFolded === 'true' && d.railPeek !== 'true')) return false;
+      const lead = document.querySelector('.page.library:has(> .shelf) .lib-lead > h1');
+      return Boolean(lead && (getComputedStyle(lead).display === 'none' || lead.getBoundingClientRect().width <= 2));
+    });
+    if (inRail) {
+      await nav.show(page);
+      const shelves = page.locator('#rail-here .rh-group').filter({ has: page.locator('.rh-label', { hasText: /^Shelves$/ }) });
+      const item = shelves.locator('.rh-item').filter({ hasText: exactRe(name) }).first();
+      if (await item.count()) { await item.click(); return; }
+      const fallback = page.locator('#rail-here .rh-item').filter({ hasText: exactRe(name) }).first();
+      if (await fallback.count()) { await fallback.click(); return; }
+    }
+    if (name === 'Your reading') {
+      await page.locator('.page.library .lib-reading').first().click();
+      return;
+    }
+    await page.getByRole('button', { name: /^Which books/ }).first().click();
+    if (name instanceof RegExp) {
+      await page.locator('.menu-list button').filter({ hasText: name }).first().click();
+    } else {
+      const radio = page.getByRole('menuitemradio', { name, exact: true });
+      if (await radio.count()) await radio.first().click();
+      else await page.locator('.menu-list button', { hasText: name }).first().click();
+    }
+  },
+
+  /** Choose a Library shelf order. Accepts either the top-bar label ("by author", "last opened first", …)
+      or the left-bar label ("Author", "Last opened", …). */
+  async libraryOrder(page, name) {
+    const lower = String(name).toLowerCase();
+    const pair = LIBRARY_ORDER_NAMES.find(([top, left]) => top.toLowerCase() === lower || left.toLowerCase() === lower);
+    const topName = pair ? pair[0] : String(name);
+    const leftName = pair ? pair[1] : String(name);
+    const inRail = await page.evaluate(() => {
+      const d = document.documentElement.dataset;
+      if (d.nav !== 'left' || (d.railFolded === 'true' && d.railPeek !== 'true')) return false;
+      const lead = document.querySelector('.page.library:has(> .shelf) .lib-lead > h1');
+      return Boolean(lead && (getComputedStyle(lead).display === 'none' || lead.getBoundingClientRect().width <= 2));
+    });
+    if (inRail) {
+      await nav.show(page);
+      const group = page.locator('#rail-here .rh-group').filter({ has: page.locator('.rh-label', { hasText: /^Order$/ }) });
+      await group.locator('button.rh-item').filter({ hasText: exactRe(leftName) }).first().click();
+      return;
+    }
+    await page.getByRole('button', { name: /^Order/ }).first().click();
+    const radio = page.getByRole('menuitemradio', { name: topName, exact: true });
+    if (await radio.count()) await radio.first().click();
+    else await page.locator('.menu-list button', { hasText: topName }).first().click();
+  },
+
+  /** Open the Library's "Add from" menu (whether on the page or adopted into #rail-here) and optionally choose an item. */
+  async addFrom(page, item) {
+    const inRail = await page.evaluate(() => Boolean(document.querySelector('#rail-here .lib-from, #rail-here .rh-act')));
+    if (inRail) await nav.show(page);
+    await page.getByRole('button', { name: 'Add from' }).first().click();
+    if (item != null) {
+      const btn = item instanceof RegExp
+        ? page.locator('.menu-list button').filter({ hasText: item }).first()
+        : page.locator('.menu-list button', { hasText: item }).first();
+      await btn.click();
+    }
+  },
+
+  /** Switch to one of the five graphs via Settings → Look ("Uranographia", "Cloisonné", … or id "celestial", …). */
+  async graph(page, idOrName) {
+    const label = GRAPH_NAMES[String(idOrName).toLowerCase()] || String(idOrName);
+    const prevHash = await page.evaluate(() => location.hash || '#graph');
+    const wasSettings = prevHash.startsWith('#settings');
+    const hideIfPeeking = async () => {
+      if (await page.evaluate(() => document.documentElement.dataset.railPeek === 'true')) await nav.hide(page);
+    };
+    if (!wasSettings || (prevHash !== '#settings' && prevHash !== '#settings/look')) {
+      await nav.clickHead(page, '#to-settings');
+      await page.waitForSelector('.page.settings');
+      if (!(await page.locator('.set-graphs [role="radio"]').count())) {
+        await nav.settingsSection(page, 'look');
+      }
+      await page.waitForSelector('.set-graphs [role="radio"]');
+    }
+    await hideIfPeeking();
+    await page.locator('.set-graphs [role="radio"]').filter({ hasText: exactRe(label) }).first().click();
+    if (!wasSettings) {
+      const target = prevHash.startsWith('#graph') ? prevHash : '#graph';
+      if (target === '#graph') {
+        await nav.place(page, '#graph');
+      } else {
+        await page.evaluate(h => { location.hash = h; }, target);
+      }
+      await page.waitForSelector('.page.graph');
+      await hideIfPeeking();
+    }
+  },
+
+  /** Read the names of all graphs offered in Settings → Look. */
+  async graphNames(page) {
+    const prevHash = await page.evaluate(() => location.hash || '#graph');
+    const wasSettings = prevHash.startsWith('#settings');
+    if (!wasSettings || (prevHash !== '#settings' && prevHash !== '#settings/look')) {
+      await nav.clickHead(page, '#to-settings');
+      await page.waitForSelector('.page.settings');
+      if (!(await page.locator('.set-graphs [role="radio"]').count())) {
+        await nav.settingsSection(page, 'look');
+      }
+      await page.waitForSelector('.set-graphs [role="radio"]');
+    }
+    const names = await page.locator('.set-graphs [role="radio"] .sg-name').allTextContents();
+    if (!wasSettings) {
+      await page.evaluate(h => { location.hash = h; }, prevHash);
+      if (prevHash.startsWith('#graph')) await page.waitForSelector('.page.graph');
+    }
+    return names;
+  },
+
+  /** Open a Graph view or action ("Pictures", "Days", "Legend") from #rail-here or .gfoot. */
+  async graphView(page, name) {
+    const inRail = await page.evaluate(() => {
+      const d = document.documentElement.dataset;
+      return d.nav === 'left' && (d.railFolded !== 'true' || d.railPeek === 'true') && Boolean(document.querySelector('#rail-here .rh-item'));
+    });
+    if (inRail) {
+      await nav.show(page);
+      await page.locator('#rail-here .rh-item').filter({ hasText: exactRe(name) }).first().click();
+      return;
+    }
+    if (/^pictures$/i.test(name)) await page.locator('.page.graph .gfoot a[href="#graph/pictures"]').click();
+    else if (/^days$/i.test(name)) await page.locator('.page.graph .gfoot a[href="#graph/days"]').click();
+    else await page.locator('.page.graph .gfoot').getByRole('button', { name }).click();
+  },
+
+  /** Open a Settings section ("Look", "Agents", "Archive", "Keys", "About" or its hash id) in #rail-here or .set-nav. */
+  async settingsSection(page, idOrLabel) {
+    const id = String(idOrLabel).toLowerCase();
+    const sel = `a[href="#settings/${id}"]`;
+    const navHidden = await page.evaluate(() => {
+      const s = document.querySelector('.page.settings > .set-nav');
+      return !s || getComputedStyle(s).display === 'none';
+    });
+    if (navHidden && await nav.isLeft(page)) {
+      await nav.show(page);
+      const byHref = page.locator(`#rail-here ${sel}`);
+      if (await byHref.count()) await byHref.first().click();
+      else await page.locator('#rail-here a.rh-item').filter({ hasText: exactRe(idOrLabel) }).first().click();
+      return;
+    }
+    const byHref = page.locator(`.page.settings > .set-nav ${sel}`);
+    if (await byHref.count()) await byHref.first().click();
+    else await page.locator('.page.settings > .set-nav a').filter({ hasText: exactRe(idOrLabel) }).first().click();
+  },
+
+  /** Click a Studio tool ("People", "Notes", "Days", "Sources", "Versions", "Questions", "Export", "All projects")
+      whether it stands in #rail-here or on the Studio page. */
+  async studioTool(page, name) {
+    if (await nav.isRailOpen(page)) {
+      const item = page.locator('#rail-here.is-studio .rh-pinned .rh-item').filter({ hasText: exactRe(name) }).first();
+      if (await item.count()) { await item.click(); return; }
+    }
+    await page.locator('#main .tb-ways, #main .sh-tools, #main .sh-works, #main .read-foot')
+      .locator('a, button').filter({ hasText: exactRe(name) }).first().click();
+  },
+
+  /** Open a Reader chapter by title, using #rail-here when the left bar is open or .read-foot Contents otherwise. */
+  async readerChapter(page, title) {
+    if (await nav.isRailOpen(page)) {
+      const contentsTab = page.locator('#rail-here .rh-tabs').getByRole('tab', { name: 'Contents', exact: true });
+      if (await contentsTab.count()) await contentsTab.click();
+      await page.locator('#rail-here .rh-ch', { hasText: title }).first().click();
+      return;
+    }
+    await page.getByRole('button', { name: 'Contents', exact: true }).click();
+    await page.locator('.page-panel .pp-row.chapter', { hasText: title }).first().click();
+  },
+
+  /** Locator for a Reader panel tab ("Contents", "Notes", "Marks", "Bookmarks") scoped to .page-panel
+      so it never collides with #rail-here's tablist. */
+  readerPanelTab: (page, name) => page.locator('.page-panel').getByRole('tab', { name, exact: true }),
+
+  /** Locator for the Notes column (.nt-col), whether adopted into #rail-here or standing inside #main .nts. */
+  notesCol: (page) => page.locator('#rail-here.is-notes > .nt-col, #main .nts > .nt-col').first(),
+};

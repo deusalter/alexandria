@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { createSampleEpub } from './ui-harness.mjs';
+import { createSampleEpub, nav } from './ui-harness.mjs';
 import { equal, ok } from './helpers/bare.mjs';
 import { held, INES, MS, TWO, stage } from './helpers/team.mjs';
 
@@ -8,7 +8,7 @@ const answer = ({ prompt }) => prompt.includes('@@') ? ['say', 'I did it.', 'end
 const studio = () => open({ answer, ready: p => p.waitForFunction(() => window.AX?.state.page?.view) });
 const primary = p => p.textContent('.thr-form .thr-primary');
 const field = async p => {
-  await p.click('#ask');
+  await nav.clickHead(p, '#ask');
   await p.waitForSelector('.thr-with button');
 };
 
@@ -21,7 +21,7 @@ await run([
   () => check('quick Enter waits for the Studio plan and still means Work', async () => {
     const a = await studio(), { p } = a, wait = held();
     await p.route('**/asked/plan', async r => { await wait.wait(); await r.continue(); });
-    await p.click('#ask');
+    await nav.clickHead(p, '#ask');
     await p.fill('.thr-ask', 'Count all the carts.');
     await p.press('.thr-ask', 'Enter');
     wait.go();
@@ -119,7 +119,7 @@ await run([
     const [work, text] = await p.evaluate(() => [ALEXANDRIA.works[0].id, ALEXANDRIA.texts[0].id]);
     await p.goto(book + '#reader/' + text);
     await p.waitForSelector('.book [data-block]');
-    await p.click('#ask');
+    await nav.clickHead(p, '#ask');
     equal(await p.textContent('.dl-send'), 'Answer', 'only Answer');
     await p.fill('.dl-line', 'How does this begin?');
     await p.press('.dl-line', 'Enter');
@@ -142,7 +142,7 @@ await run([
       const { api } = await import('/ui/js/archive.js');
       await api('POST', '/api/privacy/exclusions', { ref, label: 'The Salt Assize' });
     }, MS);
-    await p.click('#ask');
+    await nav.clickHead(p, '#ask');
     await p.waitForSelector('.thr-notice:not([hidden])');
     equal(await p.isVisible('.thr-go:text-is("Work")'), false, 'no Work');
     equal(await primary(p), 'Answer', 'only Answer');
