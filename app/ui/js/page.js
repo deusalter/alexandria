@@ -9,52 +9,16 @@ import { coming, slot } from './themes.js';
 /** Lays the margins out again: what stands in them has grown or shrunk. */
 export const layoutMargins = P => P.lay?.();
 
-const furnSeenSig = (r) => (r ? `${Math.round(r.left)}:${Math.round(r.top)}:${Math.round(r.bottom)}:${Math.round(r.pageLeft ?? 0)}` : '');
-
 /** Asks the theme to draw around the page. */
 export function drawFurniture(P) {
   P.furniture.innerHTML = ''; P.onProgress = null;   // the last theme's marks went with it
-  P._furnDone = false; P._furnPending = false; P._furnReadsProgress = false; P._furnSeen = null;
   const wait = coming('furniture');
   if (wait) {
-    P._furnPending = true;
     const theme = state.theme, surface = state.route.surface;
-    wait.then(() => { if (P.furniture.isConnected && state.theme === theme && state.route.surface === surface) { P._furnKey = ''; drawFurniture(P); } }, () => {});
+    wait.then(() => { if (P.furniture.isConnected && state.theme === theme && state.route.surface === surface) drawFurniture(P); }, () => {});
     return;
   }
-  const rawSeen = P.seen;
-  const seenLog = rawSeen ? new Map() : null;
-  if (rawSeen) {
-    P.seen = (el) => {
-      const r = rawSeen(el);
-      if (el && !seenLog.has(el)) seenLog.set(el, furnSeenSig(r));
-      return r;
-    };
-  }
-  const ownProg = Object.getOwnPropertyDescriptor(P, 'progress');
-  let curProg = P.progress, wroteProg = false;
-  Object.defineProperty(P, 'progress', {
-    configurable: true,
-    enumerable: ownProg ? ownProg.enumerable : true,
-    get() { P._furnReadsProgress = true; return curProg; },
-    set(v) { curProg = v; wroteProg = true; },
-  });
-  const ctx = {
-    surface: state.route.surface, page: P, items: P.items, title: P.title, light: state.light,
-    get progress() { P._furnReadsProgress = true; return curProg; },
-  };
-  try {
-    slot('furniture', P.furniture, ctx);
-  } finally {
-    if (rawSeen) P.seen = rawSeen;
-    if (ownProg && !wroteProg) Object.defineProperty(P, 'progress', ownProg);
-    else if (!ownProg && !wroteProg) delete P.progress;
-    else Object.defineProperty(P, 'progress', { value: curProg, writable: true, enumerable: true, configurable: true });
-  }
-  P._furnSeen = seenLog && seenLog.size ? seenLog : null;
-  P._furnTheme = state.theme;
-  P._furnLight = state.light;
-  P._furnDone = true;
+  slot('furniture', P.furniture, { surface: state.route.surface, page: P, items: P.items, progress: P.progress, title: P.title, light: state.light });
 }
 
 /** Asks the theme to draw the opening of a chapter, behind its title and its first letter. Nothing in it takes room, so nothing moves:

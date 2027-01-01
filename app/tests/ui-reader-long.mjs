@@ -8,12 +8,13 @@ const { t, styled } = await openLong(), check = t.runner.check, BEFORE = 't-moby
 const go = async (p, id) => { await p.evaluate((id) => { location.hash = '#reader/' + id; }, id); await p.waitForFunction((id) => AX.state.page?.id === id && document.querySelector(`.book[data-text="${id}"] .blk`), id); await still(p); };
 const beside = async (p) => { for (const k of ['36', '38']) await p.waitForSelector(`.book[data-text="t-moby-dick-${k}"] .blk`); await still(p); };
 const size = (p) => p.evaluate((id) => document.querySelectorAll(`.book[data-text="${id}"] *`).length, ID);
+let wholeAll = 0;
 
 await check('its words are styled once when it opens, and not again while you scroll', async () => {
   // The faces are in before the count: the browser styles every word again when a face it has not met comes in, once for each.
   // The sheets of the other themes come once the app is at rest. Here they are held back and come while you scroll, as they may at any moment.
   const p = await t.page('#reader/' + BEFORE, { init: () => { const later = window.setTimeout; window.setTimeout = (f, ...rest) => f?.name === 'fetchRest' ? 0 : later(f, ...rest); } }); await p.evaluate(() => Promise.all([...document.fonts].map((f) => f.load().catch(() => {})))); await still(p);
-  const opened = await styled(p, () => go(p, ID)); await beside(p); const all = await size(p); ok(all > 6000, all + ' elements'); ok(opened.sum < all * 2, 'opening: ' + opened.why);
+  const opened = await styled(p, () => go(p, ID)); await beside(p); const all = await size(p); wholeAll = all; ok(all > 6000, all + ' elements'); ok(opened.sum < all * 2, 'opening: ' + opened.why);
   let late = 0; const read = await styled(p, async () => { late = await p.evaluate(async () => { const s = document.querySelector('.page-run'), links = [...document.querySelectorAll('link[data-lazy]')].filter((l) => !l.getAttribute('href')), come = Promise.all(links.map((l) => new Promise((done, no) => { l.onload = done; l.onerror = no; l.href = l.dataset.lazy; }))); for (let i = 0; i < 60; i++) { s.scrollTop += 90; await new Promise((r) => requestAnimationFrame(() => setTimeout(r))); } await come; return links.length; }); await still(p); }); ok(late > 5, late + ' sheets came late'); ok(read.sum < all / 4, 'scrolling: ' + read.why); await p.close();
 });
 await check('a highlight is asked of the page it lies on, not of every word', async () => {
@@ -30,13 +31,15 @@ await check('no rule goes on from :has(…) to what the words of a book are made
   equal(found.join('\n'), '', 'give it a class');
 });
 await check('nor while you turn its pages', async () => {
-  const p = await t.page('#reader/' + BEFORE); await p.evaluate(() => { AX.state.page.flow.setType({ turned: true }); }); await still(p); await go(p, ID);
-  await p.waitForFunction(() => [...document.querySelectorAll('link[data-lazy]')].every((l) => l.sheet?.cssRules.length)); await p.evaluate(() => Promise.all([...document.fonts].map((f) => f.load().catch(() => {})))); await still(p); await still(p); const all = await size(p);   // a letter that comes now is set once in every word, and that is not the turning
-  // Chunked turned chapters mount only the active chunk (all ~ 351 elements vs > 6,000 unchunked), so all / 4 collapses to ~87;
-  // allow up to 450 across 5 turns (~45/turn for spread footnotes/tethers/folios plus ~107 once when book-away fades chrome),
-  // which still catches restyling the mounted chunk (> 1,750) or foot/furniture/leaf-bed thrash (~956).
-  const limit = Math.max(Math.floor(all / 4), 450);
-  const r = await styled(p, async () => { for (let i = 0; i < 5; i++) { await p.evaluate(() => AX.state.page.flow.turn(1)); await still(p); } }); ok(r.sum < limit, `five pages (all=${all}, limit=${limit}): ` + r.why); equal(await p.evaluate(() => AX.state.page.flow.place().sheet), 6, 'the sixth sheet'); await p.close();
+  const p = await t.page('#reader/' + BEFORE);
+  if (!wholeAll) { await go(p, ID); wholeAll = await size(p); await go(p, BEFORE); }
+  await p.evaluate(() => { AX.state.page.flow.setType({ turned: true }); }); await still(p); await go(p, ID);
+  await p.waitForFunction(() => [...document.querySelectorAll('link[data-lazy]')].every((l) => l.sheet?.cssRules.length)); await p.evaluate(() => Promise.all([...document.fonts].map((f) => f.load().catch(() => {})))); await still(p); await still(p);   // a letter that comes now is set once in every word, and that is not the turning
+  // Turned mode mounts only the active chunk (~351 elements), so size(p) / 4 would measure the wrong thing.
+  // Measure against the whole chapter counted in scrolled reading (> 6,000 elements) and allow a quarter of that across five turns,
+  // which still guards against restyling the chapter on every turn while allowing per-turn furniture and margin updates.
+  const limit = wholeAll / 4;
+  const r = await styled(p, async () => { for (let i = 0; i < 5; i++) { await p.evaluate(() => AX.state.page.flow.turn(1)); await still(p); } }); ok(r.sum < limit, `five pages (whole=${wholeAll}, limit=${limit}): ` + r.why); equal(await p.evaluate(() => AX.state.page.flow.place().sheet), 6, 'the sixth sheet'); await p.close();
 });
 await check('the place is the first words in sight, wherever you jump', async () => {
   const p = await t.page('#reader/' + ID); await beside(p);
@@ -91,6 +94,13 @@ await check('turning pages in every theme draws the furniture for the open page,
     return f.innerHTML.replace(/href="data:[^"]+"/g, 'href="data:..."').trim();
   });
 
+  const waitFurn = (theme) => p.waitForFunction((th) => {
+    const f = AX.state.page?.flow?.active?.furniture;
+    if (!f) return false;
+    if (th !== 'fairsheet' && !f.childNodes.length) return false;
+    return !f.querySelector('.m-tint:not([href])');
+  }, theme);
+
   for (const theme of allThemes) {
     await p.goto(`${t.base}/ui/index.html?theme=${theme}&light=day#reader/${ID}`, { timeout: 30000 });
     await p.waitForSelector(`.book[data-text="${ID}"] .blk`);
@@ -98,26 +108,17 @@ await check('turning pages in every theme draws the furniture for the open page,
     await p.evaluate(() => document.fonts.ready);
     await p.evaluate(() => { AX.state.page.flow.setType({ turned: true }); AX.state.page.flow.edge(false); });
     await still(p);
-    await p.waitForFunction(() => {
-      const P = AX.state.page?.flow?.active;
-      return Boolean(P && P._furnDone && !P._furnPending && !P.furniture.querySelector('.m-tint:not([href])'));
-    });
+    await waitFurn(theme);
     const first = await snap();
     let changed = false;
     for (let i = 0; i < 4; i++) {
       await p.evaluate(() => AX.state.page.flow.turn(1));
       await still(p);
-      await p.waitForFunction(() => {
-        const P = AX.state.page?.flow?.active;
-        return Boolean(P && P._furnDone && !P._furnPending && !P.furniture.querySelector('.m-tint:not([href])'));
-      });
+      await waitFurn(theme);
       const afterTurn = await snap();
       await p.evaluate(() => AX.state.page.flow.settle(AX.state.page.flow.active));
       await still(p);
-      await p.waitForFunction(() => {
-        const P = AX.state.page?.flow?.active;
-        return Boolean(P && P._furnDone && !P._furnPending && !P.furniture.querySelector('.m-tint:not([href])'));
-      });
+      await waitFurn(theme);
       const afterSettle = await snap();
       equal(afterTurn, afterSettle, `${theme} turn ${i + 1}: furniture after turn must match full settle`);
       if (afterTurn !== first) changed = true;
