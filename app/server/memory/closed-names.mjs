@@ -4,12 +4,52 @@
 import fs from 'node:fs/promises';
 
 import { lettersOf } from '../bare.mjs';
-import { readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
+import { atomicWriteJson, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { ensureNoteIndexReady } from '../notes/index-db.mjs';
 import { formerNames } from '../notes/moved-outside.mjs';
 import { evaluateAgentAccess } from '../notes/privacy.mjs';
+import { withArchiveLock } from './lock.mjs';
 import { decoded, leadToOpen, netOf, unsigned } from './names-net.mjs';
 import { exclusionsForAgents, matchExclusion } from './privacy.mjs';
+
+const FORMER_TITLES_REL = ['.alexandria', 'former-titles.json'];
+
+async function readFormerTitles(archiveDir) {
+  const raw = await readJsonIfExists(safeResolve(archiveDir, ...FORMER_TITLES_REL), null).catch(() => null);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [id, list] of Object.entries(raw)) {
+    if (!Array.isArray(list)) continue;
+    const clean = list.filter((x) => typeof x === 'string' && x.trim());
+    if (clean.length) out[id] = clean;
+  }
+  return out;
+}
+
+/** Remember previous titles of a book or manuscript in `.alexandria/former-titles.json`. */
+export async function rememberFormerTitles(archiveDir, id, titles) {
+  if (typeof id !== 'string' || !/^[\w.-]+$/.test(id)) return;
+  const fresh = (Array.isArray(titles) ? titles : [titles])
+    .filter((t) => typeof t === 'string' && fold(t))
+    .map((t) => t.trim());
+  if (!fresh.length) return;
+  await withArchiveLock(archiveDir, 'former-titles', async () => {
+    const current = await readFormerTitles(archiveDir);
+    const list = Array.isArray(current[id]) ? [...current[id]] : [];
+    const seen = new Set(list.map(fold));
+    let changed = false;
+    for (const t of fresh) {
+      const k = fold(t);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      list.push(t);
+      changed = true;
+    }
+    if (!changed) return;
+    current[id] = list;
+    await atomicWriteJson(safeResolve(archiveDir, ...FORMER_TITLES_REL), current);
+  }).catch(() => {});
+}
 
 /** Names are compared without regard to case, accents, spacing, signs that show nothing, or the way the accents are written. */
 const fold = (s) => lettersOf(s).toLowerCase().replace(/\s+/g, ' ').trim();
@@ -669,12 +709,19 @@ export async function closedNames(archiveDir) {
       if (file && into === names && bare(tail) === tail) files.add(tail);
     }
   };
-  /** A book or a manuscript goes by its titles. */
+  /** A book or a manuscript goes by its titles, including earlier ones it had. */
+  const formerTitles = await readFormerTitles(archiveDir);
+  const newlySeenTitles = new Map();
   const addTitles = async (shelf, id, file) => {
     if (!/^[\w.-]+$/.test(id)) return;
     const meta = await readJsonIfExists(safeResolve(archiveDir, shelf, id, file), null).catch(() => null);
-    add(meta?.title);
-    add(meta?.short);
+    const cur = [meta?.title, meta?.short].filter((t) => typeof t === 'string' && fold(t)).map((t) => t.trim());
+    for (const t of cur) add(t);
+    const known = formerTitles[id] || [];
+    for (const t of known) add(t);
+    const knownSet = new Set(known.map(fold));
+    const unseen = cur.filter((t) => !knownSet.has(fold(t)));
+    if (unseen.length) newlySeenTitles.set(id, [...(newlySeenTitles.get(id) || []), ...unseen]);
   };
 
   const closedAt = (rel) => !evaluateAgentAccess(exclusions, rel).allowed || Boolean(matchExclusion(exclusions, `note:${rel}`, { kind: 'linked-note' }));
@@ -700,6 +747,9 @@ export async function closedNames(archiveDir) {
     } else if (ref === 'all:manuscripts') {
       const all = await fs.readdir(safeResolve(archiveDir, 'manuscripts')).catch(() => []);
       for (const id of all) await addTitles('manuscripts', id, 'manuscript.json');
+      for (const [id, list] of Object.entries(formerTitles)) {
+        if (id.startsWith('ms-')) for (const t of list) add(t);
+      }
     } else if (ref.startsWith('w-')) {
       add(label);
       await addTitles('books', ref, 'meta.json');
@@ -708,11 +758,12 @@ export async function closedNames(archiveDir) {
       await addTitles('manuscripts', ref, 'manuscript.json');
     }
   }
+  for (const [id, list] of newlySeenTitles) await rememberFormerTitles(archiveDir, id, list);
 
   if (notes) {
     // Built first if it is not there, and brought up to date: without the list of notes a closed name would go out.
     const { db } = await ensureNoteIndexReady(archiveDir, { upToDate: true });
-    const { former, folders: formerFolders, last } = await formerNames(archiveDir);
+    const { former, folders: formerFolders, last, aliases: formerAliases = [] } = await formerNames(archiveDir);
     const gone = new Set(former.filter((x) => !x.here).map((x) => fold(x.was))); // the list may still have them for a moment
     for (const row of db.prepare('SELECT path, aliases_json FROM files').all()) {
       const shut = gone.has(fold(row.path)) || closedAt(row.path);
@@ -726,6 +777,7 @@ export async function closedNames(archiveDir) {
     // What a private note was called before, unless an open page is called so now.
     // One that went this moment may be that open page, under a name its rule does not know yet.
     for (const rel of last) if (!pages.has(fold(rel)) && !gone.has(fold(rel)) && closedAt(rel)) { addPath(rel); paths.push(rel); }
+    for (const a of formerAliases) if (!open.has(fold(a))) add(a);
     for (const { was, now } of former) {
       for (const rel of [was, ...now.filter(closedAt)]) { addPath(rel, names, true, open); if (pages.get(fold(rel)) !== 'open') paths.push(rel); }
       past.add(bare(fold(was)));

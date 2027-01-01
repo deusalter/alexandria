@@ -806,8 +806,8 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
         }
         // Also scan margin notes attached to this excluded book (stored in notes/<workId>.jsonl).
         if (await scanBookAnnotations(ex, { targetWorkId: ref })) return;
-      } else if (ref.startsWith('t-')) {
-        const [textId, blockPart] = ref.split(':');
+      } else if (ref.startsWith('t-') || (!/^(?:note|note-folder|all):|^(?:w|ms|h|a)-/.test(ref) && archiveMap?.textToWork?.has(ref.split(/[:#]/)[0]))) {
+        const [textId, blockPart] = ref.split(/[:#]/);
         const workId = archiveMap?.textToWork?.get(textId) || null;
         if (workId) {
           const textDir = safeResolve(archiveDir, 'books', workId, 'text');
@@ -919,7 +919,7 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
     const direct = /^(w-[a-z0-9._-]+|ms-[a-z0-9._-]+)/i.exec(clean);
     if (direct) return direct[1];
     const base = clean.split(/[:#]/)[0];
-    if (base.startsWith('t-')) {
+    if (base && !/^(?:note|note-folder|all):|^(?:w|ms|h|a)-/.test(clean)) {
       if (!textWorkCache.has(base)) {
         const t = await getTextById(archiveDir, base).catch(() => null);
         textWorkCache.set(base, t?.workId || null);
