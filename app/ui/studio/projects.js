@@ -9,7 +9,7 @@ import { mountFolderHome } from './home.js';
 import { makeQuickThoughtBar } from './thought.js';
 import { renderFormattedInline } from './table-plan.js';
 import { projectLayersOf } from './table-ledger.js';
-import { nn, UNTITLED } from './basics.js';
+import { nn, savedChapterOf, UNTITLED } from './basics.js';
 
 const projHomeHref = (p, w = p.leadWork) => (p.notesOnly ? `#studio/folder/${enc(p.folder)}` : `#studio/${w.id}/home`);
 const projWriteHref = (p, w = p.leadWork) => (p.notesOnly ? `#studio/folder/${enc(p.folder)}` : `#studio/${w.id}/${nn(w.stoppedN)}`);
@@ -329,12 +329,10 @@ export function mountProjects(host, route, ctx) {
 
   function projectsQuery() {
     const params = new URLSearchParams();
-    const pairs = [];
-    const lastStudio = String(ctx.store?.get?.('last.studio', '') || '');
-    const [lastId, lastCh] = lastStudio.split('/');
+    const pairs = [], lastId = String(ctx.store?.get?.('last.studio', '') || '').split('/')[0];
     for (const m of ctx.A?.manuscripts || []) {
-      const saved = ctx.store?.get?.('place.' + m.id, null);
-      const n = Number(saved?.n) || (m.id === lastId ? Number(lastCh) : 0);
+      const saved = savedChapterOf(m, ctx.store);
+      const n = Number(saved?.n || 0);
       if (Number.isInteger(n) && n > 0) pairs.push(`${m.id}:${n}`);
     }
     if (pairs.length) params.set('places', pairs.join(','));
