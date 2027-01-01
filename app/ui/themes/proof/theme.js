@@ -108,8 +108,32 @@ function ditherTitle(h1) {
   });
 }
 
+const DM_X = 6 / 11; // Departure Mono native grid: 11 device px (1100 UPEM, 100 units/dot, x-height 6/11)
+function snapPixel(want, dpr, least = 13, maxUp = .12) {
+  const base = Math.max(least, want), k = Math.max(1, Math.round(base * dpr / 11)), cand = (k * 11) / dpr;
+  return cand >= least && (cand - base) / base <= maxUp && (base - cand) / base <= .12 ? +cand.toFixed(4) : +base.toFixed(2);
+}
+function syncPixelType() {
+  const root = document.documentElement;
+  if (root.dataset.theme !== 'proof') {
+    for (const p of ['--pf-t1', '--pf-t2', '--pf-t3', '--pf-t4', '--pf-rt1', '--pf-rt2', '--pf-rt3']) root.style.removeProperty(p);
+    return;
+  }
+  const u = kit.scale || 1, dpr = window.devicePixelRatio || 1, k = .47 / DM_X;
+  root.style.setProperty('--pf-t1', snapPixel(13 * u * k, dpr, 13, .005) + 'px');
+  root.style.setProperty('--pf-t2', snapPixel(15 * u * k, dpr, 13, .005) + 'px');
+  root.style.setProperty('--pf-t3', snapPixel(17 * u * k, dpr, Math.max(13, 17 * u * k), .005) + 'px');
+  root.style.setProperty('--pf-t4', snapPixel(21 * u * k, dpr, 13, .12) + 'px');
+  root.style.setProperty('--pf-rt1', snapPixel(13 * k, dpr, 13, .005) + 'px');
+  root.style.setProperty('--pf-rt2', snapPixel(15 * k, dpr, 13, .005) + 'px');
+  root.style.setProperty('--pf-rt3', snapPixel(17 * k, dpr, 13, .005) + 'px');
+}
+syncPixelType();
+new MutationObserver(syncPixelType).observe(document.documentElement, { attributeFilter: ['data-theme'] });
+
 let resizeTimer = null;
 addEventListener('resize', () => {
+  syncPixelType();
   if (document.documentElement.dataset.theme !== 'proof') return;
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
@@ -191,6 +215,7 @@ kit.registerTheme({
     },
   },
   decorate(main) {
+    syncPixelType();
     if (/^f\//.test(kit.state.route?.arg || '')) import('./range.js').then((m) => m.range(main), () => {});
     main.querySelectorAll('.place-title').forEach(ditherTitle);
     if (main.querySelector('.nts.days')) import('./halftone.js').then((m) => m.halftone(main), () => {});
