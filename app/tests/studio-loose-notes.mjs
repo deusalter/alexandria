@@ -20,6 +20,7 @@ const check = async (name, fn) => {
 
 await check('classifyLooseNote sorts loose person, place, plot, and history notes while leaving unrelated notes alone', () => {
   equal(classifyLooseNote({ title: 'Ines Duarte', opening: 'Thirty-four, harbour pilot and sister of the innkeeper. She keeps the salt ledger.' }), 'people', 'person by name and bio');
+  equal(classifyLooseNote({ title: 'Captain Hale', opening: 'Fifty-two, retired pilot who remembers every shoal.' }), 'people', 'person by honorific title');
   equal(classifyLooseNote({ title: 'Porto Vale', opening: 'A walled harbour town on the northern coast, built into the salt cliffs.' }), 'places', 'place by name and geography');
   equal(classifyLooseNote({ title: 'The Ending', opening: 'In the final scene the ship returns without a light and Ines leaves the quay.' }), 'plot', 'ending is plot');
   equal(classifyLooseNote({ title: 'The 1842 Flood', opening: 'Forty years before the story begins, the winter storm broke the old sea wall in 1842.' }), 'history', 'flood timeline is history');

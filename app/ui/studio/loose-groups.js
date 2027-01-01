@@ -53,7 +53,11 @@ const TITLE_HISTORY_YEAR = /\b(?:1[0-9]{3}|[5-9]\d{2})\b/;
 const TITLE_PLACES_DOC = /\b(?:world|worldbuilding|settings?|geography|map|atlas|locations?|places?)\b/i;
 const TITLE_PLACES = /\b(?:harbou?r|ports?|porto|bay|cove|cape|islands?|isles?|archipelago|coast|shore|beach|cliffs?|sea|ocean|strait|straits|river|creek|brook|lake|pond|marsh|fen|moor|valley|vale|glen|gorge|canyon|mountains?|mount|peak|ridge|hills?|forest|woods?|grove|meadow|plains?|desert|steppe|cit(?:y|ies)|towns?|villages?|hamlet|parish|borough|quarter|district|ward|county|shire|province|kingdom|empire|realm|duchy|republic|country|territory|border|frontier|streets?|roads?|lanes?|avenue|alley|square|plaza|market|bridge|wharf|quay|pier|dock|mole|lighthouse|beacon|tower|keep|castle|citadel|fort|fortress|palace|manor|estate|house|hall|abbey|monastery|priory|convent|church|cathedral|chapel|temple|shrine|inn|tavern|pub|hotel|lodge|cottage|villa|farm|mill|mine|quarry|station|school|college|university|library|museum|theat(?:re|er)|prison|gaol|hospital|asylum|gardens?|park|cemetery|graveyard|catacombs)\b/i;
 const TITLE_PEOPLE_WORD = /\b(?:characters?|cast|people|persons?|protagonists?|antagonists?|narrator|villain|hero|heroine|family\s+tree|lineage|bloodline)\b/i;
-const TITLE_HONORIFIC = /^(?:captain|capt\.?|dr\.?|doctor|mrs?\.?|ms\.?|miss|madam|lady|lord|sir|king|queen|prince|princess|duke|duchess|count|countess|baron|father|brother|sister|uncle|aunt|inspector|detective|professor|prof\.?|colonel|major|sergeant|lieutenant|reverend|rev\.?|old|young)\s+\p{Lu}/u;
+const HONORIFICS = new Set(['captain', 'capt', 'dr', 'doctor', 'mr', 'mrs', 'ms', 'miss', 'madam', 'lady', 'lord', 'sir', 'king', 'queen', 'prince', 'princess', 'duke', 'duchess', 'count', 'countess', 'baron', 'father', 'brother', 'sister', 'uncle', 'aunt', 'inspector', 'detective', 'professor', 'prof', 'colonel', 'major', 'sergeant', 'lieutenant', 'reverend', 'rev', 'old', 'young']);
+function hasHonorificTitle(title) {
+  const parts = String(title || '').trim().split(/\s+/);
+  return parts.length >= 2 && HONORIFICS.has(parts[0].toLowerCase().replace(/\.$/, '')) && /^\p{Lu}/u.test(parts[1]);
+}
 
 const HEADING_PEOPLE = /\b(?:appearance|personality|motivation|wants|fears|secrets?|flaws?|voice|relationships|family|occupation|background|biography|traits|habits|mannerisms|age|born)\b/i;
 const HEADING_PLACES = /\b(?:geography|climate|districts?|landmarks?|streets?|architecture|economy|atmosphere|population|layout|surroundings|map|location)\b/i;
@@ -171,7 +175,7 @@ export function classifyLooseNote(note, context = {}) {
   if (TITLE_PLACES_DOC.test(title)) score.places += 4.5;
   else if (TITLE_PLACES.test(title)) score.places += 3.5;
   if (TITLE_PEOPLE_WORD.test(title)) score.people += 5;
-  if (TITLE_HONORIFIC.test(title)) score.people += 4;
+  if (hasHonorificTitle(title)) score.people += 4;
 
   if (headings) {
     if (HEADING_PEOPLE.test(headings)) score.people += 2;
