@@ -2774,12 +2774,12 @@ export async function trashPath(
     const baseName = path.posix.basename(normPath);
     const trashRelPath = `${trashId}/${baseName}`;
     const destAbs = safeResolve(archiveDir, 'trash', 'notes', trashId, baseName);
-    const wentAt = nowIsoMs();
     const was = rulesIn(await readPrivacyDoc(archiveDir), normPath, isDir); // another may take its name, and be opened, before it comes back
     const held = isDir
       ? await isFolderHeldArrived(archiveDir, normPath).catch(() => false)
       : await isFileHeldArrived(archiveDir, normPath).catch(() => false);
     await lookForYours(archiveDir, root); // another program may have written over it a moment ago
+    const wentAt = nowIsoMs();
 
     const entry = {
       id: trashId,
