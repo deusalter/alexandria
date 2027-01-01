@@ -107,7 +107,7 @@ const second = el => { const walk = document.createTreeWalker(el, NodeFilter.SHO
 
 /** All that a card in the margin says, also what it shows only once it is opened: two that say the same are the same. */
 export const said = (...words) => words.map(x => String(x ?? '').replace(/\s+/g, ' ').trim()).join('\n');
-/** An agent's words in the left margin: { kind, title, text, fullText, foot, inferred }. */
+/** An agent's words in the left margin: { kind, asked, title, text, fullText, foot, inferred }. */
 export function agentGloss(agent, opts) {
   const gx = h('div', { class: 'gx', html: md(opts.text) });
   let toggle = null;
@@ -127,6 +127,7 @@ export function agentGloss(agent, opts) {
     }, 'Read the rest');
   }
   const el = h('div', { class: 'gloss mk-agent' + (opts.inferred !== false ? ' mk-inferred' : ''), 'data-agent': agent },
+    opts.asked ? h('div', { class: 'gq' }, opts.asked) : null,
     h('div', { class: 'who label' }, h('b', { class: 'mk-name' }, agentName(agent)), opts.kind === '' ? null : ' · ' + (opts.kind || 'reading')),
     opts.title ? h('div', { class: 'gt' }, opts.title) : null,
     gx,

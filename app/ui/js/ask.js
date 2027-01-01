@@ -1857,7 +1857,7 @@ export function glossOf(s) {
   const by = t ? t.by : s.agent;
   const text = String((t && t.text) || '').trim(), short = firstWords(text, 36), off = ['stopped', 'failed'].includes(t?.status), now = t?.status === 'streaming';
   const askedText = String(last.asked?.text || s.prompt || '').replace(/\s+/g, ' ').trim();
-  const el = agentGloss(by, { kind: now ? 'answering' : !off ? '' : t.status === 'stopped' ? 'stopped' : !text ? 'no answer' : 'broke off', text: short, foot: last.asked ? h('span', { class: 'mk-asked' }, last.asked.text) : null });
+  const el = agentGloss(by, { kind: now ? 'answering' : !off ? '' : t.status === 'stopped' ? 'stopped' : !text ? 'no answer' : 'broke off', asked: last.asked ? h('span', { class: 'mk-asked' }, last.asked.text) : null, text: short });
   el.append(h('button', { type: 'button', class: 'gloss-toggle', title: askedText || `Open ${agentName(by)}’s answer`, 'aria-expanded': 'false', onclick: () => openThread(s, el) }, text.length > short.length + 1 || turnsOf(s).length > 2 ? 'Read the rest' : off || now ? 'Open' : 'Reply'));
   el.addEventListener('click', (e) => {
     if (e.target.closest('button, a')) return;
@@ -1879,8 +1879,11 @@ export function glossOf(s) {
 function glossOfTwo(s) {
   const at = s.parting;
   const names = h('div', { class: 'who label' }, ...(at ? [h('b', { class: 'mk-name', 'data-agent': at.by }, agentName(at.by)), ` · ${agentName(at.against)} disagrees`] : s.two.flatMap((a, i) => [i ? ' · ' : '', h('b', { class: 'mk-name', 'data-agent': a }, agentName(a))])));
-  return h('div', { class: 'gloss mk-agent', 'data-agent': at ? at.by : s.two[0], 'data-two': s.id }, names, h('div', { class: 'gx' }, at ? firstWords(at.text, 36) : h('span', { class: 'mk-asked' }, s.prompt)),
-    at ? h('div', { class: 'gf' }, h('span', { class: 'mk-asked' }, s.prompt)) : null, h('a', { class: 'gloss-toggle', href: '#two/' + s.id }, s.two.length > 2 ? 'Read all three' : 'Read both'));
+  return h('div', { class: 'gloss mk-agent', 'data-agent': at ? at.by : s.two[0], 'data-two': s.id },
+    s.prompt ? h('div', { class: 'gq' }, h('span', { class: 'mk-asked' }, s.prompt)) : null,
+    names,
+    at ? h('div', { class: 'gx' }, firstWords(at.text, 36)) : null,
+    h('a', { class: 'gloss-toggle', href: '#two/' + s.id }, s.two.length > 2 ? 'Read all three' : 'Read both'));
 }
 /** The same with all that the archive has of it now: null if it is gone, nothing while it is being answered. */
 async function wholeGloss(id) {

@@ -61,6 +61,8 @@ const questions = [
   { id: 's-m4', block: 2, agent: 'antigravity', prompt: 'How did a sidereal clock differ from mean solar time?', answer: 'A sidereal clock gains nearly four minutes each solar day so that its hands always match the right ascension crossing the local meridian.' },
   { id: 's-m5', block: 3, agent: 'claude', kind: 'explain', prompt: 'Explain this passage', quote: 'the steady tick of the sidereal clock', answer: 'Sidereal time tracks Earth’s rotation relative to distant stars rather than the Sun, making meridian transits repeat at the same dial reading each night.' },
   { id: 's-m6', block: 3, agent: 'claude', two: ['claude', 'codex'], prompt: 'Was the linen ledger archived annually?', answer: 'Bound transit ledgers were typically stored in the observatory library at year end.' },
+  { id: 's-m7', block: 12, agent: 'claude', prompt: 'Why note the chill of the iron rail?', answer: 'Tube and mounting contraction shift the collimation slightly as temperature drops through the night.' },
+  { id: 's-m8', block: 15, agent: 'claude', two: ['claude', 'codex'], prompt: 'Did two observers share one ledger?', answer: 'Usually one assistant entered the readings while the meridian observer called out the transit seconds.' },
 ];
 
 for (const q of questions) {
@@ -172,6 +174,54 @@ try {
       await page.locator('.book .blk').first().scrollIntoViewIfNeeded();
       await page.waitForTimeout(150);
       await page.screenshot({ path: path.join(SHOT_DIR, '03-mordant-day-1280-folded-margin.png') });
+    }
+  });
+
+  await runner.check('Unfolded margin answers put the question first, then the answer (Proof night, Mordant day, Legenda night)', async () => {
+    for (const [theme, light] of [['proof', 'night'], ['mordant', 'day'], ['legenda', 'night']]) {
+      await page.setViewportSize({ width: 1920, height: 1080 });
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=${light}&nohint#reader/${chId}`, { waitUntil: 'load' });
+      await page.waitForSelector('.book .blk');
+      if (await page.locator('.book.turned').count()) {
+        await page.click('.read-foot button:text-is("Pages")');
+        await page.waitForSelector('.book.scrolled .blk');
+      }
+      await page.waitForFunction(() => document.querySelectorAll('.book .margin .gloss').length >= 8);
+      // Scroll to paragraph 12 so the uncrowded single-agent & two-agent glosses are unfolded in sight.
+      await page.evaluate(() => {
+        document.querySelector('[data-block$=":12"]')?.scrollIntoView({ block: 'center' });
+      });
+      await waitForCondition(() => page.evaluate(() =>
+        [...document.querySelectorAll('.book .margin .gloss:not(.folded):not(.ex-sign)')].some((el) => /chill of the iron rail/i.test(el.textContent || ''))
+      ), `expected unfolded Ask gloss in ${theme}/${light}`, 6000);
+
+      const checkOrder = await page.evaluate(() => {
+        const all = [...document.querySelectorAll('.book .margin .gloss:not(.folded):not(.ex-sign)')];
+        const single = all.find((el) => /chill of the iron rail/i.test(el.textContent || ''));
+        const two = all.find((el) => el.hasAttribute('data-two') && /share one ledger/i.test(el.textContent || ''));
+        const measure = (el) => {
+          if (!el) return null;
+          const gq = el.querySelector('.gq');
+          const asked = el.querySelector('.mk-asked');
+          const who = el.querySelector('.who');
+          const gx = el.querySelector('.gx');
+          return {
+            hasGq: Boolean(gq),
+            askedTop: asked?.getBoundingClientRect().top ?? 9999,
+            askedBottom: asked?.getBoundingClientRect().bottom ?? 9999,
+            whoTop: who?.getBoundingClientRect().top ?? 9999,
+            gxTop: gx?.getBoundingClientRect().top ?? 9999,
+            align: gq ? getComputedStyle(gq).textAlign : '',
+          };
+        };
+        return { single: measure(single), two: measure(two) };
+      });
+      ok(checkOrder.single?.hasGq, `${theme}/${light}: single-agent gloss renders .gq: ${JSON.stringify(checkOrder)}`);
+      ok(checkOrder.single.askedTop < checkOrder.single.whoTop && checkOrder.single.whoTop < checkOrder.single.gxTop,
+        `${theme}/${light}: single-agent gloss must read Question -> Agent -> Answer: ${JSON.stringify(checkOrder.single)}`);
+      ok(checkOrder.single.align !== 'justify', `${theme}/${light}: question must not be justified: ${JSON.stringify(checkOrder.single)}`);
+      ok(checkOrder.two?.hasGq && checkOrder.two.askedTop < checkOrder.two.whoTop,
+        `${theme}/${light}: two-agent gloss must put question before agent names: ${JSON.stringify(checkOrder.two)}`);
     }
   });
 
