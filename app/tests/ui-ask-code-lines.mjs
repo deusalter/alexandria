@@ -57,7 +57,7 @@ try {
   const open = async () => {
     await page.goto('about:blank');
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant#human-memory/n/Ferry.md`);
-    await page.waitForSelector('.sheet .md-block');
+    await page.waitForSelector('.sheet p.md-block, .sheet .md-block:not(.is-name)');
     await page.waitForFunction(() => window.ALEXANDRIA);
     await page.evaluate(() => document.activeElement?.blur());
     await page.keyboard.press('@');
