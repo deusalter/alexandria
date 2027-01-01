@@ -175,14 +175,16 @@ try {
       assert.equal(r.shown, r.expected, `after pin: bar page (${r.shown}) must match model (${r.expected}) for ${r.text} (foot: ${afterPin.foot})`);
     }
 
-    // Increase type size substantially so total pages clearly change while bar stays pinned open
+    // Increase type size via the Type sheet so total pages clearly change while bar stays pinned open
     const beforeType = await readBarAndModel();
-    await p.evaluate(async () => {
-      const s = window.AX.store;
-      s.set('type', { ...(s.get('type', {}) || {}), size: 28, turned: true }, { immediate: true });
-      await s.settled();
-    });
-    await p.evaluate(() => window.AX.state.place?.again?.());
+    await p.keyboard.press('y');
+    await p.waitForSelector('.type-line:not([hidden]) .dial[data-k="size"]', { timeout: 5000 });
+    for (let i = 0; i < 4; i++) {
+      const plus = p.locator('.type-line .dial[data-k="size"] button:has-text("+")');
+      if (await plus.isDisabled()) break;
+      await plus.click();
+    }
+    await p.keyboard.press('Escape');
     await p.waitForFunction((prevFoot) => {
       const cur = document.querySelector('.reading-host > .read-foot .read-n')?.textContent?.replace(/\s+/g, ' ').trim() || '';
       return cur && cur !== prevFoot;
