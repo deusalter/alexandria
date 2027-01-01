@@ -2935,7 +2935,7 @@ sched = createRest({
   travels: () => !!(cam.fly || cam.dragging || cam.keys.size > 0 || Math.abs(cam.targetLogZ - cam.logZ) > 0.004 || (Math.abs(cam.vx) + Math.abs(cam.vy)) * cam.zoom > FAST),
   onGrain: (k) => { grain = k; pixels(); },
 });
-mine.place(lanterns({ foldersDrawn: boxes => { waterNames = boxes; }, dusk: () => made?.dusk || ['46, 30, 66', '22, 16, 44'], sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), there: () => lookUp(farX, farY, 1), night: glow, reduced: REDUCED, corner: () => (HOSTEDQ ? [Math.max(footLine || 440, 180) + 16, Math.max(footBottom || 68, 44) + 12] : [0, 0]), years: () => (yearsVisible < 0.05 ? [] : yearTicks.map(([, el]) => el.getBoundingClientRect()).filter((r) => r.width).map((r) => [r.left - 12, r.top - 10, r.right + 12, r.bottom + 16])) }), { after: canvas, sched });
+mine.place(lanterns({ foldersDrawn: boxes => { waterNames = boxes; }, dusk: () => made?.dusk || ['46, 30, 66', '22, 16, 44'], sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), there: () => lookUp(farX, farY, 1), night: glow, reduced: REDUCED, corner: () => (HOSTEDQ ? [(footLine > 0 ? footLine : 440) + 16, Math.max(footBottom || 68, 44) + 12] : [0, 0]), years: () => (yearsVisible < 0.05 ? [] : yearTicks.map(([, el]) => el.getBoundingClientRect()).filter((r) => r.width).map((r) => [r.left - 12, r.top - 10, r.right + 12, r.bottom + 16])) }), { after: canvas, sched });
 if (hostGone()) { stopGraph(); return; }
 sched.loop(frame);
 

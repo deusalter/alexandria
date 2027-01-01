@@ -1,14 +1,13 @@
 /* Asking an agent. A question is asked beside what it is about, the answer comes back there, and the two grow down
    the margin (mind/dialogue.js). Everything said is in the archive's summons/ as it is said; closing loses nothing. */
 import { A, AGENTS, agentName, api, putSummons, refresh } from './archive.js';
-import { arrangeOnRedraw, arrangeOpen, arrangeState, closeArrange, handName, shouldArrange, startArrange, takeUpMorning } from './arrange.js';
+import { arrangeOnRedraw, arrangeOpen, arrangeState, closeArrange, handName, ordersCome, shouldArrange, startArrange, takeUpMorning } from './arrange.js';
 import { emit, on, onFiles } from './bus.js';
 import { addressee, blockIn, cameFrom, giveBack, marginPage, settleCard, takeCardAway, unfolds, withoutHandle } from './card.js';
 import { h, lead } from './dom.js';
 import { slip } from './errands.js';
 import { hand } from './hand.js';
-import { dialogue, exchanges } from './mind/dialogue.js';
-import { apart, beside, twoOf } from './mind/open-out.js';
+import { dialogue, exchanges, twoOf } from './mind/dialogue.js';
 import { travel } from './mind/travel.js';
 import { agentGloss, said } from './page.js';
 import { announce, inOneBreath, toast } from './pieces.js';
@@ -18,8 +17,8 @@ import { state } from './state.js';
 import { store } from './store.js';
 import { askServer, newRun, stopRun } from './stream.js';
 import { openLeaf } from './leaf.js';
+import { calm, leaveAndRemove, registerOverlay } from './overlay.js';
 import { chosenModel, closeModelPicker, escalatedKinds, rememberEscalation } from './models.js';
-import { closeQuickAsk, quickAskOpen, startQuickAsk } from './quick-ask.js';
 import { fetchAgents, invalidateAgents, knownAgentList, usableAgents } from './yours.js';
 import { headOf, offsetAt, rangeOf as spanOf, runs } from '../reader/offsets.js';
 
@@ -27,6 +26,7 @@ import { headOf, offsetAt, rangeOf as spanOf, runs } from '../reader/offsets.js'
    (passage()), at where it stands, id and turns the conversation as the archive has it, run what is being waited for,
    from where the keyboard was. */
 let open = null;
+let redrawing = null; // pending askOnRedraw re-mount waiting on its rAF
 let draft = ''; // words you wrote and did not send, until a line has them
 const draftFor = () => { const words = draft; draft = ''; return words; };
 const unsaid = (...words) => { draft = [...words, draft].filter(Boolean).join('\n'); };
@@ -229,6 +229,13 @@ const isNarrowMargin = P => {
 const piecesOf = (o, target) => [target, ...(o.mark?.rest || [])].flatMap(m => [...m.getClientRects()]).filter(r => r.width > 0 && r.height > 0);
 /** Pages that are turned stand side by side: the ones before and after the open ones lie beyond the edges of the column. */
 const inSight = (rects, P) => { const col = P.col.getBoundingClientRect(); return rects.filter(r => { const x = (r.left + r.right) / 2; return x > col.left && x < col.right; }); };
+const boundsOf = rects => {
+  const left = Math.min(...rects.map(r => r.left));
+  const top = Math.min(...rects.map(r => r.top));
+  const right = Math.max(...rects.map(r => r.right));
+  const bottom = Math.max(...rects.map(r => r.bottom));
+  return { left, top, right, bottom, width: right - left, height: bottom - top };
+};
 /** Bounding rect of the chosen words (or block) for anchoring a leaf. */
 function anchorRectOf(o) {
   const target = o.mark || o.about?.block;
@@ -236,16 +243,20 @@ function anchorRectOf(o) {
   // The words can stand in several pieces: the lines of a stanza, or on both sides of a word in italics.
   let rects = piecesOf(o, target);
   if (!rects.length) return target.getBoundingClientRect();
+  let otherPage = null;
   const host = o.about?.P?.col?.closest('.reading-host.turning')?.getBoundingClientRect();
   if (host) { // of words that run over to another page, those on the page where they begin, of the two that are open
     const half = host.left + host.width / 2, left = r => (r.left + r.right) / 2 < half, seen = inSight(rects, o.about.P);
-    if (seen.length) rects = seen.filter(r => left(r) === left(seen[0]));
+    if (seen.length) {
+      const startLeft = left(seen[0]);
+      const rest = seen.filter(r => left(r) !== startLeft);
+      rects = seen.filter(r => left(r) === startLeft);
+      if (rest.length) otherPage = boundsOf(rest);
+    }
   }
-  const left = Math.min(...rects.map(r => r.left));
-  const top = Math.min(...rects.map(r => r.top));
-  const right = Math.max(...rects.map(r => r.right));
-  const bottom = Math.max(...rects.map(r => r.bottom));
-  return { left, top, right, bottom, width: right - left, height: bottom - top };
+  const rect = boundsOf(rects);
+  if (otherPage) rect.otherPage = otherPage;
+  return rect;
 }
 /** You have gone on: what it is about stands on neither of the open pages, or not on the page at all any more. */
 function goneFrom(o) {
@@ -260,6 +271,15 @@ function pageBoundsOf(P, about, rect) {
   const host = P.col.closest('.reading-host.turning');
   if (host) {
     const hRect = host.getBoundingClientRect();
+    const isSpread = Boolean(P.page?.classList.contains('spread'));
+    if (!isSpread) {
+      return {
+        left: hRect.left + 12,
+        right: hRect.right - 12,
+        top: hRect.top + 8,
+        bottom: hRect.bottom - 48,
+      };
+    }
     const mid = hRect.left + hRect.width / 2;
     const cx = rect ? (rect.left + rect.right) / 2 : (colRect.left + colRect.width / 2);
     const onLeft = cx < mid;
@@ -281,13 +301,22 @@ function pageBoundsOf(P, about, rect) {
 /** In the left margin beside its words, in the shared leaf when the margin is narrow, or at the right edge when there is no margin. */
 function stand(o) {
   const { P, block } = o.about;
+  if (!o.view.el.hasAttribute('role')) o.view.el.setAttribute('role', 'dialog');
+  if (o.dockOverlay) { o.dockOverlay.destroy(); o.dockOverlay = null; }
   if (o.at && o.at.dock) o.at.dock.remove(); // it is made new each time
   if (o.leaf) { o.leaf.destroy(); o.leaf = null; }
   if (block?.matches('.shut')) P.unshut?.(block.dataset.block); // an agent had folded it: what you ask about is there to read
   if (P && o.about.place === 'reader' && isNarrowMargin(P)) {
     const item = (o.at && o.at.P === P && o.at.item) || P.items.left.find(i => o.id && i.summons === o.id) || {};
-    if (item.el && item.el !== o.view.el) item.el.remove();
-    o.at = { P, item, dock: null, leaf: true };
+    const keepSign = Boolean(P.page?.classList.contains('full-book') && P.page?.classList.contains('narrow') && item.el && item.el !== o.view.el && item.el.matches?.('.gloss'));
+    if (keepSign) {
+      item.el.classList.add('is-sign-open');
+      item.el.querySelector('.gloss-toggle')?.setAttribute('aria-expanded', 'true');
+    } else if (item.el && item.el !== o.view.el) {
+      item.el.remove();
+    }
+    const signEl = keepSign ? item.el : null;
+    o.at = { P, item, dock: null, leaf: true, signEl };
     o.leaf = openLeaf({
       anchor: () => anchorRectOf(o),
       bounds: () => pageBoundsOf(P, o.about, anchorRectOf(o)),
@@ -298,18 +327,24 @@ function stand(o) {
       width: 380,
       focus: false,
       from: o.from,
-      ignoreOutside: t => Boolean(t.closest?.('.dl-slip, .sl-menu, .mdl-list, .who-menu')),
+      ignoreOutside: t => Boolean(t.closest?.('.dl-slip, .sl-menu, .mdl-list, .who-menu, .dl-selbar, .word-leaf')),
       onKey(e) {
         if (e.key === 'Escape') {
+          if (document.querySelector('.word-leaf:not([hidden])')) return true;
           if (closeModelPicker(true)) { e.preventDefault(); e.stopPropagation(); return true; }
           if (o.run) { e.preventDefault(); e.stopPropagation(); stop(o); return true; }
         }
         return false;
       },
-      onClose() {
+      onClose({ outside, leaving, from } = {}) {
         if (open === o) {
           o.leaf = null;
+          if (outside || leaving) o.from = null;
           closeAsk();
+          if (!outside && !leaving) {
+            const back = (o.own && o.at?.item?.el?.querySelector?.('.gloss-toggle')) || from;
+            if (back?.isConnected) back.focus({ preventScroll: true });
+          }
         }
       },
     });
@@ -324,10 +359,29 @@ function stand(o) {
     P.left.append(item.el);
     o.at = { P, item, dock: null };
   } else {
-    const dock = h('div', { class: 'dl-dock' }, o.view.el);
+    const dock = calm(h('div', { class: 'dl-dock' }, o.view.el), { from: 'down' });
     document.getElementById('main').append(dock);
     document.body.classList.add('asking');
     o.at = { P: null, item: null, dock };
+    o.dockOverlay = registerOverlay({
+      el: dock,
+      group: 'ask',
+      dismissOutside: true,
+      trigger: document.getElementById('ask'),
+      ignoreOutside: t => Boolean(
+        t.closest?.('.dl-slip, .sl-menu, .mdl-list, .who-menu')
+        || (o.about.place === 'human-memory' && t.closest?.('.nt-leaf, textarea.ns-title, .ns-body, .md-edit'))
+      ),
+      handleFocus: false,
+      isOpen: () => open === o && !o.out && Boolean(o.at?.dock?.isConnected),
+      onClose({ reason }) {
+        if (open === o && !o.out) {
+          if (reason === 'escape' && o.run) { stop(o); return; }
+          closeAsk({ soft: true, keepFocus: reason === 'outside-control' });
+        }
+      },
+    });
+    o.dockOverlay.open();
   }
   settleCard(o.at);
 }
@@ -361,13 +415,18 @@ function amongRefused(o, turns) {
   return all;
 }
 /** Takes it off the page. What was answered stays in the margin, in a few words. */
-function leave(o) {
+function leave(o, { soft = false } = {}) {
   keepWords(o);
+  if (o.dockOverlay) { o.dockOverlay.destroy(); o.dockOverlay = null; }
   if (o.leaf) { o.leaf.destroy(); o.leaf = null; }
   if (o.out) o.out.remove();
   o.out = null;
   if (!open) document.body.classList.remove('asking');
-  const stays = !!o.id, { P, item } = o.at; // the archive has it, also when no word of an answer has come yet, or ever came
+  const stays = !!o.id, { P, item, signEl } = o.at; // the archive has it, also when no word of an answer has come yet, or ever came
+  if (signEl) {
+    signEl.classList.remove('is-sign-open');
+    signEl.querySelector('.gloss-toggle')?.setAttribute('aria-expanded', 'false');
+  }
   if (!stays) o.mark = unmark(o.mark);
   if (stays && P && P.col.isConnected) {
     o.mark ||= markWords(wordsIn(P, o.about.block, o.about), o.view.agent); // closed before its first word came, it had given them back
@@ -381,29 +440,64 @@ function leave(o) {
     item.el = glossOf({ id: o.id, turns: o.turns, crux: o.crux, anchor: { ...anchorOf(o.about), chosen: o.about.chosen } });
     P.left.append(item.el);
     unfolds(o.at);
-  } else if (!o.at.leaf) takeCardAway(o.at);
+  } else if (!o.at.leaf) {
+    if (soft && o.at.dock?.isConnected) {
+      const dock = o.at.dock;
+      o.at.dock = null;
+      o.view.el.removeAttribute('role');
+      if (dock.contains(document.activeElement)) document.activeElement.blur();
+      leaveAndRemove(dock);
+    } else {
+      takeCardAway(o.at);
+    }
+  }
   settleCard(o.at);
 }
 
-export const askOpen = () => !!open || arrangeOpen() || quickAskOpen();
+export const askOpen = () => !!open || !!redrawing || arrangeOpen() || Boolean(quick?.quickAskOpen());
 
+let quick = null; // the quick question: its module comes with the first one
+const closeQuickAsk = () => quick?.closeQuickAsk();
 /** Closes the open dialogue. An answer that is still coming goes on coming. */
-export function closeAsk() {
+export function closeAsk({ soft = false, keepFocus = false } = {}) {
   closeArrange();
   closeQuickAsk();
   closeModelPicker(false);
+  if (redrawing) {
+    const p = redrawing;
+    redrawing = null;
+    p.closed = true;
+    p.letGo();
+  }
   if (!open) return;
   const o = open; open = null;
   unsaid(o.view.words.trim());
   const here = o.view.el.contains(document.activeElement);
-  leave(o);
-  if (!here) return;
+  leave(o, { soft });
+  if (!here || keepFocus) return;
   giveBack((o.own && o.at.item?.el.querySelector('.gloss-toggle')) || o.from);
+}
+/** Closes a docked Ask box softly when the user presses beside it inside an embedded frame (such as Graph). */
+export function closeAskOnOutside() {
+  if (!open || open.out || !open.at?.dock?.isConnected) return false;
+  closeAsk({ soft: true });
+  return true;
 }
 /** Closes it when what stands in its line has been sent some other way. */
 const closeSent = o => { o.view.words = ''; closeAsk(); };
 /** Esc, wherever the keyboard is: opened out it goes back beside what it is about, else it closes. */
-export const backOutOfAsk = () => (open?.out ? open.back() : closeAsk());
+export function backOutOfAsk() {
+  if (open?.out) return open.back();
+  if (redrawing) {
+    if (redrawing.wasOut) { redrawing.wasOut = false; return; }
+    const p = redrawing;
+    redrawing = null;
+    p.closed = true;
+    p.letGo();
+    return;
+  }
+  return closeAsk({ soft: true });
+}
 let drawing = 0; // which drawing of a place this is
 /** A place is about to be drawn. If it is the same page again, the dialogue goes back where it was.
     stays: it drew itself again where it stands, and the dialogue in its margin with it. */
@@ -415,18 +509,20 @@ export function askOnRedraw(stays) {
   if (left.length) requestAnimationFrame(openLeft);
   if (!open) return;
   if (open.at?.dock && !open.out && open.hash === whereOf(open.about)) return; // it stands beside the place: only that is drawn again (shell.js)
-  const o = open, words = o.view.words, writing = o.view.el.contains(document.activeElement);
+  const o = open, words = o.view.words, writing = o.view.el.contains(document.activeElement), wasOut = Boolean(o.out);
   open = null;
   document.body.classList.remove('asking');
   // A Reader keeps its page and only moves it: what is let go of has to be taken off it.
-  const letGo = () => { unsaid(words.trim()); leave(o); };
+  const letGo = () => { if (redrawing?.mine === mine) redrawing = null; unsaid(words.trim()); leave(o); };
   if (o.hash !== whereOf(o.about)) { letGo(); return; }
   if (o.out) o.out.remove();
   o.out = null;
   o.mark = unmark(o.mark);
   if (o.at.item && o.id) o.at.item.summons = o.id;
+  const pending = redrawing = { o, mine, wasOut, words, writing, closed: false, letGo };
   requestAnimationFrame(() => {
-    if (open || mine !== drawing) { letGo(); return; }
+    if (redrawing === pending) redrawing = null;
+    if (open || mine !== drawing || pending.closed) { letGo(); return; }
     const P = (o.about.P && state.place.pageOf && state.place.pageOf(o.about.textId)) || marginPage(), block = P && blockOf(P, o.about.blockId, o.about);
     if (o.about.P && !block) { letGo(); return; }
     Object.assign(o.about, { P: o.about.P && P, block });
@@ -434,7 +530,8 @@ export function askOnRedraw(stays) {
     open = o;
     stand(o);
     draw(o);
-    if (writing) o.view.focus(words);
+    if (pending.wasOut) openOut(o, true);
+    else if (writing) o.view.focus(words);
   });
 }
 
@@ -476,6 +573,7 @@ async function letIn(x, then) {
   }
 }
 function begin(about, { id = null, turns = [], crux = null } = {}) {
+  ordersCome(); openedOut().catch(() => {}); // what sending and opening out need, while you write
   uncover(about);
   const o = { about, id, turns, crux, run: null, out: null, mark: null, hash: whereOf(about), from: cameFrom() };
   o.view = dialogue({
@@ -496,6 +594,16 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     unkeep: (t, id) => unkeep(o, t, id),
     loadKnows: workId => loadBookKnows(o, workId),
     leaveOut: (workId, item, out) => toggleBookLeftOut(o, workId, item, out),
+    wordContext: () => wordHorizon(o.about),
+    wordMet: async (word, chosen) => {
+      const ctx = wordHorizon(o.about);
+      if (!ctx?.workId || (chosen && !/\p{Lu}/u.test(word))) return null;
+      const { openBook: openReaderBook } = await import('../reader/book.js');
+      const book = openReaderBook({ A, api }, ctx.workId);
+      if (!book) return null;
+      await book.words();
+      return book.met(word, { textId: ctx.upTo || ctx.textId, block: ctx.upToBlock || ctx.blockId });
+    },
     named: shutName,
     open: t => letIn(t, () => { if (open === o) ask(o, { agent: t.by, retry: t }); }),
     openForAll: shut => letIn(shut, () => { if (open === o) { if (o.view.attended) o.view.focus(); o.view.submit(); } }), // the button goes: the keyboard is in the line, also when it is refused once more
@@ -670,16 +778,20 @@ async function workOn(o, q, a) {
   } catch (e) { if (open === o) draw(o, e.message); else toast(e.message); }
 }
 
-let quickAbout = null, quickAt = '', quickHeld = null; // what the quick question is about, the page it was asked on, and its marked words
+let quickAbout = null, quickAt = '', quickHeld = null, quickTurn = 0; // what the quick question is about, the page it was asked on, and its marked words
 /** Quick Ask (Shift+A in Reader, Alt+Shift+A elsewhere): one line at the chosen words in the shared leaf. */
 export async function openQuickAsk() {
   const about = passage();
   const from = cameFrom();
   closeAsk();
+  // What it needs may take a moment: nothing opens where you have gone on, or begun something else meanwhile.
+  const surface = state.route.surface, mine = ++quickTurn, still = () => mine === quickTurn && !open && state.route.surface === surface && (!about.P || about.P.col.isConnected);
   let list = knownAgentList();
   if (!list) {
     try { list = await findAgents(); } catch { list = []; }
   }
+  if (!quick) try { quick = await import('./quick-ask.js'); } catch { toast('That did not open. Try again.'); return; }
+  if (!still()) return;
   const have = usableAgents(list);
   const agent = usualAgent(have);
   let mark = agent ? markWords(about.range, agent) : null;
@@ -688,7 +800,7 @@ export async function openQuickAsk() {
   const holder = { about, mark };
   quickAbout = about; quickAt = whereOf(about); quickHeld = holder;
   document.addEventListener('scroll', goesOn, { capture: true, passive: true });
-  holder.leaf = startQuickAsk({
+  holder.leaf = quick.startQuickAsk({
     agent,
     anchor: () => anchorRectOf(holder),
     bounds: () => pageBoundsOf(about.P, about, anchorRectOf(holder)),
@@ -738,6 +850,7 @@ export function openAsk({ direct = false } = {}) {
   const chosen = !same && (!getSelection().isCollapsed || !!(inEditor && inEditor.quote));
   if (open && !chosen) { uncover(open.about); open.view.focus(); keepInView(open); return; }
   closeAsk();
+  quickTurn++; // a quick question still on its way does not open after this one
   const o = begin(about);
   findWho(o);
   o.view.focus(draftFor());
@@ -757,6 +870,8 @@ function send(o, words) {
   if (have.length && !have.includes(agent)) { draw(o, agentName(agent) + ' is not among your agents.'); return false; }
   store.set('lastAgent', agent);
   o.view.draw({ agent, notice: '' });
+  const coming = !o.toWork && !o.turns.length && !o.waited && ordersCome();
+  if (coming) { coming.then(() => { o.waited = true; if (open === o) o.view.submit(); }); return false; } // once: if it did not come, what you say is a question
   // In the Graph a request is about the drawing, unless you chose something in it to ask about.
   if (!o.toWork && !o.turns.length && shouldArrange(say, o.about.place === 'graph' && (o.about.ref || o.about.refs) ? 'reader' : o.about.place)) {
     closeSent(o);
@@ -861,6 +976,39 @@ function readerHorizonHint(about) {
     } else if (lastBlock) break;
   }
   return lastBlock ? { pageEnd: { textId: P.id, block: lastBlock } } : null;
+}
+
+/** Book, chapter, and furthest reading place for word lookups inside an Ask dialogue on an open book. */
+function wordHorizon(about) {
+  const work = wholeOf(about);
+  if (!work || A.typeOf(work.id) !== 'work') return null;
+  const textId = about?.textId || about?.P?.id || state.place?.at?.textId || '';
+  const hint = readerHorizonHint(about)?.pageEnd;
+  const curBlock = (hint?.textId === textId ? hint.block : null) || about?.blockId || (state.place?.at?.textId === textId ? state.place.at.block : '') || '';
+  const texts = work.anchorTexts || [];
+  const rank = (p) => {
+    if (!p?.textId) return [-1, -1];
+    const ci = texts.indexOf(p.textId);
+    const bm = /:(\d+)$/.exec(p.block || '');
+    return [ci, bm ? Number(bm[1]) : -1];
+  };
+  const further = (a, b) => {
+    const [ai, aj] = rank(a), [bi, bj] = rank(b);
+    return bi > ai || (bi === ai && bj > aj) ? b : a;
+  };
+  const spot = { textId, block: curBlock };
+  const reach = [
+    store.get('place.' + work.id, null),
+    store.get('furthest.' + work.id, null),
+    state.place?.at?.textId && texts.includes(state.place.at.textId) ? state.place.at : null,
+  ].reduce(further, spot);
+  return {
+    workId: work.id,
+    textId: textId || reach?.textId || '',
+    blockId: curBlock,
+    upTo: reach?.textId || textId || '',
+    upToBlock: reach?.block || '',
+  };
 }
 
 /** Asks: a question of yours, the same one of a second agent (blind: it does not see the first answer), or once more. */
@@ -978,14 +1126,20 @@ async function lay(o, t) {
 }
 
 // ---------- opened out ----------
+let sides = null; // what draws them: it comes when you first ask
+const openedOut = () => import('./mind/open-out.js').then(m => { sides = m; });
 /** The dialogue on the left and what it is about on the right; or two answers that differ, as two leaves. */
-function openOut(o, show = true) {
+async function openOut(o, show = true) {
+  const now = o.unfolding = {}; // going back meanwhile, or opening it again, is what counts
+  if (show && !sides) try { await openedOut(); } catch { toast('That did not open. Try again.'); return; }
+  if (open !== o || o.unfolding !== now) return;
   if (o.out) o.out.remove();
   o.out = null;
   if (!show) { stand(o); draw(o); o.view.focus(); return; }
   if (o.leaf) { o.leaf.destroy(); o.leaf = null; }
-  o.out = twoOf(o) ? apart(o) : beside(o);
-  if (o.at.dock) o.at.dock.remove();
+  o.out = twoOf(o) ? sides.apart(o) : sides.beside(o);
+  if (o.dockOverlay) { o.dockOverlay.destroy(); o.dockOverlay = null; }
+  if (o.at.dock) { o.at.dock.remove(); o.at.dock = null; }
   const margin = o.at.P ? o.at.P.items.left : [], mine = margin.indexOf(o.at.item);
   if (mine >= 0) margin.splice(mine, 1); // or the margin takes it back when it is laid out again
   document.getElementById('main').append(o.out);
@@ -999,9 +1153,10 @@ const firstWords = (text, n) => lead(String(text || '').replace(/\s+/g, ' ').tri
 export function glossOf(s) {
   if (s.two) return glossOfTwo(s);
   const last = exchanges(turnsOf(s)).at(-1), t = last.answers.find(x => x.text) || last.answers[0];
+  const by = t ? t.by : s.agent;
   const text = String((t && t.text) || '').trim(), short = firstWords(text, 36), off = ['stopped', 'failed'].includes(t?.status), now = t?.status === 'streaming';
-  const el = agentGloss(t ? t.by : s.agent, { kind: now ? 'answering' : !off ? '' : !text ? 'no answer' : t.status === 'stopped' ? 'stopped' : 'broke off', text: short, foot: last.asked ? h('span', { class: 'mk-asked' }, last.asked.text) : null });
-  el.append(h('button', { type: 'button', class: 'gloss-toggle', onclick: () => openThread(s, el) }, text.length > short.length + 1 || turnsOf(s).length > 2 ? 'Read the rest' : off || now ? 'Open' : 'Reply'));
+  const el = agentGloss(by, { kind: now ? 'answering' : !off ? '' : !text ? 'no answer' : t.status === 'stopped' ? 'stopped' : 'broke off', text: short, foot: last.asked ? h('span', { class: 'mk-asked' }, last.asked.text) : null });
+  el.append(h('button', { type: 'button', class: 'gloss-toggle', title: `Open ${agentName(by)}’s answer`, 'aria-expanded': 'false', onclick: () => openThread(s, el) }, text.length > short.length + 1 || turnsOf(s).length > 2 ? 'Read the rest' : off || now ? 'Open' : 'Reply'));
   el.says = said(...turnsOf(s).flatMap(x => [x.by, x.text, x.status === 'streaming' ? '…' : '']));
   return el;
 }
@@ -1022,6 +1177,10 @@ async function wholeGloss(id) {
 /** Opens a conversation again beside what it was about. */
 function openThread(s, el, { quietly = false } = {}) {
   if (s.two) { go('#two/' + s.id); return null; }
+  if (open && open.id === s.id && open.leaf && el?.classList.contains('is-sign-open')) {
+    closeAsk();
+    return null;
+  }
   const P = pageAt(el) || marginPage(), item = P && P.items.left.find(i => i.el === el);
   closeAsk();
   const a = s.anchor || {}, listed = A.get(s.id), known = item && item.anchor && item.anchor.closest('[data-block]');

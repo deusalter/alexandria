@@ -24,6 +24,8 @@ export const routes = [
         blockId: query.get('blockId'),
         manuscript: query.get('manuscript'),
         outside: query.get('outside'),
+        upTo: query.get('upTo'),
+        upToBlock: query.get('upToBlock'),
         before: (query.get('before') || '').slice(-240),
         after: (query.get('after') || '').slice(0, 240),
         year: query.get('year'),
