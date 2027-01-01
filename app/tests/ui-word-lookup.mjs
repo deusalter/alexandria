@@ -104,8 +104,12 @@ try {
 
   await check('in facing pages it opens in a wide outer margin at 2560, on the facing page at 1920, never over the word, and can be dragged', async () => {
     const p = await t.page('#reader/t-moby-dick-1', { w: 2560, h: 1440, reduced: false });
-    await p.click('.read-foot button:text-is("Pages")');
-    await p.waitForSelector('.book.turned.spread');
+    await p.evaluate(async () => {
+      window.AX?.store?.set('type', { ...window.AX.store.get('type', {}), size: 20, ownSize: true, turned: true }, { immediate: true });
+      await window.AX?.store?.settled?.();
+    });
+    await p.reload();
+    await p.waitForSelector('.book.turned.spread .blk');
     await lookUp(p, 't-moby-dick-1:2', 'insular');
 
     const geom = await p.evaluate(async () => {

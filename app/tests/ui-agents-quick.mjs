@@ -319,11 +319,11 @@ try {
     await page.keyboard.press('Enter');
     await page.waitForSelector('.qk-leaf .qk-keep');
     is = await covers('.qk-leaf');
-    const room = await page.evaluate(() => { const b = document.querySelector('.qk-leaf').getBoundingClientRect(); return { high: b.height, side: b.left > innerWidth / 2 }; });
-    assert.ok(!is.over && room.side && room.high > 200, JSON.stringify({ is, room }));
-    // It goes with its words when you turn the page, and closes when they are gone.
+    const room = await page.evaluate(() => { const b = document.querySelector('.qk-leaf').getBoundingClientRect(); return { high: b.height, width: Math.round(b.width), onFacing: b.right < innerWidth / 2 }; });
+    assert.ok(!is.over && room.onFacing && room.high > 200 && room.width >= 340 && room.width <= 424, JSON.stringify({ is, room }));
+    // It goes with its words when you turn the page (moving to the right facing page as words move to the left page), and closes when they are gone.
     await page.keyboard.press('ArrowRight');
-    await page.waitForFunction(() => { const b = document.querySelector('.qk-leaf').getBoundingClientRect(); return b.right < innerWidth / 2; });
+    await page.waitForFunction(() => { const b = document.querySelector('.qk-leaf').getBoundingClientRect(); return b.left > innerWidth / 2; });
     is = await covers('.qk-leaf');
     assert.ok(!is.over, 'on the next page ' + JSON.stringify(is));
     await page.keyboard.press('ArrowRight');

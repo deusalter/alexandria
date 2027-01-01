@@ -48,7 +48,22 @@ export default async ({ page, shot }) => {
   });
 
   await page.waitForSelector('.book .blk');
-  await page.evaluate(() => { window.AX?.store?.set('agents.yours', ['claude', 'codex']); });
+  await page.evaluate(async () => {
+    window.AX?.store?.set('agents.yours', ['claude', 'codex']);
+    if (window.innerWidth >= 2400) {
+      window.AX?.store?.set('type', { ...window.AX.store.get('type', {}), size: 20, ownSize: true, turned: true }, { immediate: true });
+      await window.AX?.store?.settled?.();
+    }
+  });
+  if (await page.evaluate(() => window.innerWidth >= 2400)) {
+    const cleanUrl = await page.evaluate(() => {
+      const u = new URL(location.href);
+      u.searchParams.delete('fresh');
+      return u.toString();
+    });
+    await page.goto(cleanUrl, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.book.turned.spread .blk');
+  }
   if (!(await page.locator('.book.turned.spread').count())) {
     await page.click('.read-foot button:text-is("Pages")');
     await page.waitForSelector('.book.turned.spread');

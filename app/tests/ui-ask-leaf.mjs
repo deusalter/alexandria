@@ -138,10 +138,12 @@ try {
     await page.setViewportSize({ width: 2560, height: 1440 });
     await page.goto(`${base}/ui/index.html?fresh&theme=proof&light=night#reader/${textId}`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.book .blk');
-    if (!await page.locator('.book.turned').count()) {
-      await page.keyboard.press('p');
-      await page.waitForSelector('.book.turned .blk');
-    }
+    await page.evaluate(async () => {
+      window.AX?.store?.set('type', { ...window.AX.store.get('type', {}), size: 20, ownSize: true, turned: true }, { immediate: true });
+      await window.AX?.store?.settled?.();
+    });
+    await page.goto(`${base}/ui/index.html?theme=proof&light=night#reader/${textId}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.book.turned .blk');
     await page.keyboard.press('j');
     await page.keyboard.press('a');
     await page.waitForSelector('.dl-leaf .dl-line');

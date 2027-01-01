@@ -218,8 +218,14 @@ try {
       await page.waitForSelector('.ex-leaf', { state: 'detached' });
     }
 
-    // (b) 2560x1440 facing pages (outer margin >= 340px): Explain & Ask stand in outer margin at 340-420px covering zero prose on either page!
+    // (b) 2560x1440 facing pages at type size 20 (outer margin >= 340px): Explain stands in outer margin at 340-420px covering zero prose on either page!
     await openFacing({ w: 2560, h: 1440, theme: 'proof', light: 'night' });
+    await page.evaluate(async () => {
+      window.AX?.store?.set('type', { ...window.AX.store.get('type', {}), size: 20, ownSize: true, turned: true }, { immediate: true });
+      await window.AX?.store?.settled?.();
+    });
+    await page.goto(`${base}/ui/index.html?theme=proof&light=night#reader/${textId}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.book.turned.spread [data-block]');
     await page.keyboard.press('ArrowRight');
     await page.waitForTimeout(160);
     for (const [label, pred] of [

@@ -160,9 +160,9 @@ export function openLeaf(o = {}) {
     const hRect = spread ? turning.getBoundingClientRect() : null;
     const isSpread = Boolean(hRect && hRect.width >= 2 * MIN_W + 4 * EDGE);
     const prefW = o.width
-      ? clamp(o.width * sc, Math.round(COMPACT_W * sc), Math.round(EXPANDED_W * sc))
-      : (expanded ? EXPANDED_W : COMPACT_W) * sc;
-    const readableW = Math.round(COMPACT_W * sc);
+      ? clamp(o.width, COMPACT_W, EXPANDED_W)
+      : (expanded ? EXPANDED_W : COMPACT_W);
+    const readableW = COMPACT_W;
 
     let destL = 0, destR = 0;
     if (colRect) {
@@ -433,9 +433,9 @@ export function openLeaf(o = {}) {
     const box = safeBounds();
     const boxW = box.right - box.left;
     const boxH = box.bottom - box.top;
-    const readableW = Math.round(COMPACT_W * sc);
-    const maxReadW = Math.round(EXPANDED_W * sc);
-    const prefW = o.width ? clamp(o.width * sc, readableW, maxReadW) : (expanded ? maxReadW : readableW);
+    const readableW = COMPACT_W;
+    const maxReadW = EXPANDED_W;
+    const prefW = o.width ? clamp(o.width, readableW, maxReadW) : (expanded ? maxReadW : readableW);
     const maxBoxW = Math.max(Math.min(MIN_W, boxW), Math.min(boxW, innerWidth - 2 * EDGE));
     const w = Math.round(clamp(prefW, Math.min(readableW, maxBoxW), maxBoxW));
     el.style.width = w + 'px';
@@ -564,12 +564,12 @@ export function openLeaf(o = {}) {
         const rightRects = rects.filter((r) => (r.left + r.right) / 2 >= mid);
         const edgeLeft = leftRects.length
           ? Math.min(leftChoice ? leftChoice.left : Infinity, ...leftRects.map((r) => r.left))
-          : (rects.length ? Math.min(anc.left, ...rects.map((r) => r.left)) : anc.left);
+          : (leftChoice ? leftChoice.left : null);
         const edgeRight = rightRects.length
           ? Math.max(rightChoice ? rightChoice.right : -Infinity, ...rightRects.map((r) => r.right))
-          : (rects.length ? Math.max(anc.right, ...rects.map((r) => r.right)) : anc.right);
-        const leftSpace = (edgeLeft - gap) - vp.left;
-        const rightSpace = vp.right - (edgeRight + gap);
+          : (rightChoice ? rightChoice.right : null);
+        const leftSpace = edgeLeft != null ? (edgeLeft - gap) - vp.left : 0;
+        const rightSpace = edgeRight != null ? vp.right - (edgeRight + gap) : 0;
         if (spansBoth) {
           if (Math.max(leftSpace, rightSpace) >= readableW) {
             if (rightSpace >= leftSpace) { mSide = 'right'; mLeft = edgeRight + gap; mRight = vp.right; }

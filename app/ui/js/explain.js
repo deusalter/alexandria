@@ -1162,6 +1162,15 @@ export function openExplain(opts = {}) {
         if (ev && originPt && (performance.now() - openedAt < 450) && Math.hypot(ev.clientX - originPt.x, ev.clientY - originPt.y) <= 12) {
           ev.preventDefault();
           ev.stopPropagation();
+          const dropClick = (ce) => {
+            if (Math.hypot(ce.clientX - originPt.x, ce.clientY - originPt.y) <= 12) {
+              ce.preventDefault();
+              ce.stopPropagation();
+            }
+            document.removeEventListener('click', dropClick, true);
+          };
+          document.addEventListener('click', dropClick, true);
+          setTimeout(() => document.removeEventListener('click', dropClick, true), 400);
           return true;
         }
         return Boolean(target.closest?.('.selbar, .ex-sign'));
