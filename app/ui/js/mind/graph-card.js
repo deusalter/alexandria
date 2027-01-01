@@ -162,18 +162,20 @@ export function graphCard(stage, tell, opts = {}) {
   /* parts, what Enter does next if you are not somewhere else, as in the drawing or in Ask, and what this is in words.
      The words name the group the focus goes into, so they are said once and before the button; if the focus stays
      where it is, they are announced. first: a moment to wait, when something else is about to stand here instead. */
-  const show = (parts, next, words, whole = words, first = null, at = null) => {
+  const show = (parts, next, words, whole = words, first = null, { at = null, refresh = false } = {}) => {
     const ae = document.activeElement;
-    const here = walking || !ae || ae === document.body || ae.id === 'main' || ae === stage || card.contains(ae) || (over && over.contains(ae)) || atFoot(ae);
+    const here = refresh
+      ? card.contains(ae) || (over && over.contains(ae))
+      : walking || !ae || ae === document.body || ae.id === 'main' || ae === stage || card.contains(ae) || (over && over.contains(ae)) || atFoot(ae);
     walking = false;
     if (over) over.remove();
     over = null;
     card.replaceChildren(h('div', { class: 'gc-in', role: 'group', 'aria-label': words }, parts));
     card.hidden = false;
-    card.scrollTop = 0;
+    if (!refresh) card.scrollTop = 0;
     fit();
-    placeBeside(at);
-    if (!here) return void announce(whole);
+    if (!refresh) placeBeside(at);
+    if (!here) return void (refresh || announce(whole));
     const el = card.querySelector(next) || focusables()[0];
     if (!first) return void el?.focus({ preventScroll: true });
     Promise.race([first, new Promise(r => setTimeout(r, 300))]).then(() => el.isConnected && !card.hidden && (lost() || atFoot(document.activeElement)) && el.focus({ preventScroll: true }));
@@ -369,7 +371,7 @@ export function graphCard(stage, tell, opts = {}) {
       if (was && hadFocus && typeof opts.onCloseFocus === 'function') opts.onCloseFocus();
       return was;
     },
-    node(n, at = null) {
+    node(n, { at = null, refresh = false } = {}) {
       const token = ++seq;
       from = n.id;
       cur = { type: 'node', id: n.id, node: n };
@@ -386,7 +388,7 @@ export function graphCard(stage, tell, opts = {}) {
           open(n),
         );
         card.style.setProperty('--cloth', n.id.startsWith('note:') ? 'transparent' : cloth(n.id) || 'transparent');
-        show([head, tiesOf(n)], '.main', words, words, null, at);
+        show([head, tiesOf(n)], '.main', words, words, null, { at, refresh });
       };
       if (!n.id.startsWith('note:')) return void openNow(null);
       // Ask for the note's first words at once; wait up to 250 ms before showing the card.
@@ -409,7 +411,7 @@ export function graphCard(stage, tell, opts = {}) {
       });
     },
     /** A link: both ends, and why. One that is a discovery is shown with both passages. */
-    link(l) {
+    link(l, { refresh = false } = {}) {
       seq++;
       const found = l.discovery && (A.discoveries || []).find(d => d.id === l.discovery);
       card.style.setProperty('--cloth', 'transparent');
@@ -428,7 +430,7 @@ export function graphCard(stage, tell, opts = {}) {
       const tie = TIE[l.kind] || l.kind;
       const pages = found && readFor(found.nodes);
       // Coming from one end you have heard it, and the button says the other: what is new is why.
-      show([end(top), why, end(foot)], '.gc-why + .gc-end', l.why ? who + l.why : tie, `${endName(top)} ${tie} ${endName(foot)}.${l.why ? ` ${who}${l.why}` : ''}`, pages);
+      show([end(top), why, end(foot)], '.gc-why + .gc-end', l.why ? who + l.why : tie, `${endName(top)} ${tie} ${endName(foot)}.${l.why ? ` ${who}${l.why}` : ''}`, pages, { refresh });
       if (!found) return;
       // Its two pages may have to be brought first; meanwhile the card says why.
       pages.then(() => {
