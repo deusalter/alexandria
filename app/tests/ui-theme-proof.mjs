@@ -38,7 +38,15 @@ try {
   await runner.check('the marks and the colour bar keep clear of the bar that scrolls', async () => {
     for (const size of [[700, 800], [1280, 800], [1920, 1080]]) {
       const p = await open('#reader', 'day', size); await p.waitForSelector('.p-bar i');
-      const at = await p.evaluate(() => [...document.querySelectorAll('.p-bar, .p-reg')].map((e) => e.getBoundingClientRect()).filter((r) => r.width).map((r) => [r.left, innerWidth - r.right])); assert.ok(at.length > 2);
+      const { at, footOverlap } = await p.evaluate(() => {
+        const foot = document.querySelector('.read-foot')?.getBoundingClientRect();
+        const regs = [...document.querySelectorAll('.p-reg')].map((e) => e.getBoundingClientRect()).filter((r) => r.width && r.height);
+        const footOverlap = foot ? regs.filter((r) => r.bottom > foot.top && r.top < foot.bottom).length : 0;
+        const at = [...document.querySelectorAll('.p-bar, .p-reg')].map((e) => e.getBoundingClientRect()).filter((r) => r.width).map((r) => [r.left, innerWidth - r.right]);
+        return { at, footOverlap };
+      });
+      assert.ok(at.length > 2);
+      assert.equal(footOverlap, 0, `${size}: bottom registration mark overlaps Reader foot`);
       for (const r of at) assert.ok(Math.min(...r) >= 16, `${size}: ${r}`); await p.context().close();
     }
   });
