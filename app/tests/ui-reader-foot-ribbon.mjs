@@ -242,10 +242,11 @@ try {
       await page.evaluate(async (t) => {
         const { wear } = await import('/ui/js/themes.js');
         wear(t);
+        await document.fonts.ready;
       }, theme);
       for (const m of matrix) {
         await page.setViewportSize({ width: m.w, height: m.h });
-        await page.evaluate(({ folded, mac }) => {
+        await page.evaluate(async ({ folded, mac }) => {
           document.documentElement.classList.toggle('desktop-mac', mac);
           document.documentElement.classList.remove('desktop-fullscreen');
           document.body.classList.remove('book-away');
@@ -256,23 +257,23 @@ try {
           }
           window.AX.state.page?.flow?.reflow?.();
           window.AX.state.page?.flow?.syncRibbon?.();
+          await document.fonts.ready;
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         }, m);
-        // Reflowing across widths/themes can move the bookmarked paragraph to another spread; re-bookmark current spread via foot button if hidden.
-        const vis = await page.evaluate(() => {
-          const r = document.querySelector('.ribbon');
-          return Boolean(r && !r.hidden && r.getBoundingClientRect().width > 0);
-        });
-        if (!vis) {
-          await page.evaluate(() => {
-            const btn = [...document.querySelectorAll('.read-foot button')].find((b) => /^Bookmark/i.test(b.textContent.trim()));
-            if (btn && btn.getAttribute('aria-pressed') !== 'true') btn.click();
-          });
-        }
+        // Reflowing across widths/themes can move the bookmarked paragraph off the current spread; wait for layout then re-bookmark if hidden.
         await waitForCondition(
-          () => page.evaluate(() => {
-            const r = document.querySelector('.ribbon');
-            return Boolean(r && !r.hidden && r.getBoundingClientRect().width > 0);
-          }),
+          async () => {
+            const vis = await page.evaluate(() => {
+              const r = document.querySelector('.ribbon');
+              return Boolean(r && !r.hidden && r.getBoundingClientRect().width > 0);
+            });
+            if (vis) return true;
+            await page.evaluate(() => {
+              const btn = [...document.querySelectorAll('.read-foot button')].find((b) => /^Bookmark/i.test(b.textContent.trim()));
+              if (btn && btn.getAttribute('aria-pressed') !== 'true') btn.click();
+            });
+            return false;
+          },
           `${theme}/${m.w}x${m.h}: ribbon missing`,
           5000,
         );
