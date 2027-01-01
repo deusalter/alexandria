@@ -48,7 +48,7 @@ try {
   page.setDefaultTimeout(90000);
   page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => addEventListener('message', e => e.data?.type === 'graph.ready' && (window.isReady = true)));
-  await page.goto(`${srv.baseUrl}/ui/graphs/cloisonne/index.html?embed=1&hosted=1&calm=0`, { waitUntil: 'commit' });
+  await page.goto(`${srv.baseUrl}/ui/graphs/cloisonne/index.html?embed=1&hosted=1&calm=0&hour=12`, { waitUntil: 'commit' });
   const control = m => page.evaluate(m => window.postMessage({ type: 'graph.control', ...m }, location.origin), m);
   const rests = async () => {
     await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));

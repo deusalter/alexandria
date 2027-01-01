@@ -89,7 +89,9 @@ try {
       if (n > 80) {
         // One notch of the wheel goes on by a whole row, and one back returns.
         const top = () => page.locator('.shelf').evaluate((e) => e.scrollTop); let bad = [], was = 0;
-        await page.keyboard.press('Home'); await waitForCondition(async () => await top() < 1, 'Home is not the top'); await page.mouse.move(200, 420);
+        await page.keyboard.press('Home'); await waitForCondition(async () => await top() < 1, 'Home is not the top');
+        const mid = await page.locator('.shelf').evaluate((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.left + r.width / 2), Math.round(r.top + Math.min(200, r.height / 2))]; });
+        await page.mouse.move(mid[0], mid[1]);
         for (const by of [100, 100, -100]) {
           let now = was, still = 0; await turn(page, by);
           await waitForCondition(async () => { const s = await top(); still = s === now ? still + 1 : 0; now = s; bad = (await wrong(page)).filter((x) => !/out of sight/.test(x)); return Math.sign(s - was) === Math.sign(by) && Math.abs(s - was) > 60 && still > 3 && !bad.length; }, '').catch(() => { throw new Error(`the wheel by ${by}, from ${was} to ${now}: ${bad.slice(0, 3).join('; ')}`); });

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // You are writing, and the light, the theme or the arrangement changes: nothing you type is lost, and the caret stays where it is.
 import { DAYBOOK } from './helpers/daybook.mjs';
-import { dressAll, startRealServer, launchBrowser, authenticateContext, createRunner, createSampleEpub, importEpubApi, waitForCondition } from './ui-harness.mjs';
+import { dressAll, startRealServer, launchBrowser, authenticateContext, createRunner, createSampleEpub, importEpubApi, nav, waitForCondition } from './ui-harness.mjs';
 
 const { check, finish } = createRunner(), errors = [], ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 const browser = await launchBrowser(), servers = [];
@@ -127,6 +127,91 @@ const within = (name, fn) => checks.push(() => check(name, async () => {
     let go; const held = new Promise((r) => { go = r; }); await p.route('**/api/notes/list?*', async (r) => { await held; await r.continue(); }); await p.evaluate(() => { document.querySelector('#main .page').old = true; });
     await p.emulateMedia({ colorScheme: 'light' }); await waitForCondition(() => p.evaluate(() => !document.querySelector('#main .page').old), 'not drawn again'); await p.click('.nc-find'); go();
     await waitForCondition(() => p.evaluate(() => document.querySelectorAll('.nc-hit').length === 2), 'the notes are not back'); await p.waitForTimeout(100); ok(await p.evaluate(() => document.activeElement.matches('.nc-find')), 'the keyboard was taken out of Find'); await p.context().close();
+  });
+
+  within('in the left bar: Find, inline rename, add by address, and Studio drawer keep words and caret across light, theme and archive changes', async ({ open, light, theme, ask, ms, field }) => {
+    await ask('POST', '/api/notes/file', { path: 'Coast/Harbour.md', content: 'The lamp on the wall is lit at four.\n' });
+    let seq = 0;
+    const hear = (p) => p.evaluate(() => import('/ui/js/bus.js').then((m) => { window.__heard = 0; m.on('elsewhere', () => { window.__heard++; }); }));
+    const archiveChange = async (p, kind = 'memory') => {
+      const was = await p.evaluate(() => window.__heard || 0);
+      if (kind === 'note') await ask('POST', '/api/notes/file', { path: `Coast/Arrival-${++seq}.md`, content: `Arrival ${seq}.\n` });
+      else await ask('POST', '/api/memory', { date: `2026-03-${String(10 + ++seq).padStart(2, '0')}`, title: `Entry ${seq}`, body: `Arrived ${seq}.` });
+      await waitForCondition(() => p.evaluate((n) => (window.__heard || 0) > n, was), `archive ${kind} change not heard`);
+      await p.waitForTimeout(450);
+    };
+    const survive = async (p, label, tail, kinds) => {
+      const want = await field(p);
+      for (let i = 0; i < tail.length; i++) await p.keyboard.press('ArrowLeft');
+      const head = want.slice(0, -tail.length);
+      let mid = '';
+      // Light change
+      const toLight = (await light(p)) === 'day' ? 'dark' : 'light', wantLight = toLight === 'dark' ? 'night' : 'day';
+      await p.emulateMedia({ colorScheme: toLight });
+      await waitForCondition(async () => await light(p) === wantLight, `${label}: light did not change`);
+      await p.waitForTimeout(450);
+      await p.keyboard.type('a '); mid += 'a ';
+      ok(await field(p) === head + mid + tail, `${label} after light: ${JSON.stringify(await field(p))}`);
+      // Theme change
+      const toTheme = (await theme(p)) === 'mordant' ? 'legenda' : 'mordant';
+      await p.evaluate((th) => { window.alexandria.direct([{ agent: 'claude', verb: 'theme.switch', params: { theme: th }, reason: 'You asked for it.' }]); }, toTheme);
+      await waitForCondition(async () => await theme(p) === toTheme, `${label}: theme did not change`);
+      await p.waitForTimeout(450);
+      await p.keyboard.type('b '); mid += 'b ';
+      ok(await field(p) === head + mid + tail, `${label} after theme: ${JSON.stringify(await field(p))}`);
+      // Archive changes
+      for (const kind of kinds) {
+        await archiveChange(p, kind);
+        await p.keyboard.type('c '); mid += 'c ';
+        ok(await field(p) === head + mid + tail, `${label} after archive (${kind}): ${JSON.stringify(await field(p))}`);
+      }
+      return head + mid + tail;
+    };
+
+    // 1. Notes' Find inside #rail-here on Daybook
+    let p = await open(DAYBOOK); await hear(p);
+    await p.waitForSelector('#rail-here .nc-find');
+    await p.click('#rail-here .nc-find'); await p.keyboard.type('harbour lamp');
+    await survive(p, 'Notes Find', 'lamp', ['memory', 'note']);
+    await p.context().close();
+
+    // 2. Notes inline rename (.nc-name) inside #rail-here on Daybook
+    p = await open(DAYBOOK); await hear(p);
+    await p.waitForSelector('#rail-here .nc-make');
+    await p.click('#rail-here .nc-make');
+    await p.waitForFunction(() => document.activeElement?.matches('#rail-here .nc-name'));
+    await p.keyboard.type('Harbour Notes');
+    await survive(p, 'Notes inline rename', 'Notes', ['memory', 'note']);
+    await p.context().close();
+
+    // 3. Library "add by address" (.adding-url-in) inside #rail-here (focused and blurred with unsent text)
+    p = await open('#library'); await hear(p);
+    await p.waitForSelector('#rail-here .lib-from');
+    await nav.addFrom(p, 'A web page');
+    await p.waitForFunction(() => document.activeElement?.matches('#rail-here .adding-url-in'));
+    await p.keyboard.type('https://example.org/essay');
+    const urlText = await survive(p, 'Add by address', 'essay', ['memory']);
+    await p.evaluate(() => document.activeElement.blur());
+    await p.emulateMedia({ colorScheme: (await light(p)) === 'day' ? 'dark' : 'light' });
+    await archiveChange(p, 'memory');
+    ok(await p.evaluate(() => document.querySelector('#rail-here .adding-url-in')?.value) === urlText, 'Add by address lost unsent words after blur');
+    await p.context().close();
+
+    // 4. Studio's embedded drawer inside #rail-here.is-studio (book title edit and drawer Notes search)
+    p = await open('#studio/' + ms.id); await hear(p);
+    await p.waitForFunction(() => window.AX?.state.page?.view);
+    await nav.show(p);
+    await p.waitForSelector('#rail-here.is-studio .pp-book-more');
+    await p.click('#rail-here.is-studio .pp-book-more');
+    await p.waitForFunction(() => document.activeElement?.matches('#rail-here .pp-book'));
+    await p.keyboard.press('Control+a'); await p.keyboard.press('Backspace');
+    await p.keyboard.type('The Harbour Ledger');
+    await survive(p, 'Studio drawer title', 'Ledger', ['memory', 'note']);
+    await p.click('#rail-here.is-studio [role=tab]:has-text("Notes")');
+    await p.waitForFunction(() => document.activeElement?.matches('#rail-here .pp-notes-find'));
+    await p.keyboard.type('lantern quay');
+    await survive(p, 'Studio drawer Notes find', 'quay', ['note', 'memory']);
+    await p.context().close();
   });
 
 try {
