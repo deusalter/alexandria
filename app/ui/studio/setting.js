@@ -168,6 +168,18 @@ export function setting(o = {}) {
     const near = view.visibleRanges, from = near[0]?.from ?? 0, to = near.at(-1)?.to ?? 0, all = directions(st, lines(st, from, to)), spread = woven(st.doc, all), others = st.facet(signs).flatMap((f) => f(st));
     const wordAnchor = (p) => p.kind === 'note' && /^ax-word-(start|end) \d+\b/.test(p.text);
     const wordStarts = new Map();
+    const scanTo = all[0]?.line.from ?? from;
+    if (scanTo > 0) {
+      const sFrom = section(st, indexAt(st, scanTo)), lo = Math.max(sFrom ? sFrom.body : 0, scanTo - 32768);
+      const above = scanTo > lo ? st.doc.sliceString(lo, scanTo) : '';
+      if (above.includes('ax-word-start')) {
+        const startAt = Math.max(scanTo, sFrom ? sFrom.body : 0);
+        for (const m of above.matchAll(/<!-- ax-word-(start|end) (\d+)(?: |-->)/g)) {
+          if (m[1] === 'start') wordStarts.set(m[2], startAt);
+          else wordStarts.delete(m[2]);
+        }
+      }
+    }
     let hang = [];                                   // how far in the last item stands: its class, and the room for its number
     let start = -1;                                  // the end of the last line that shows, while hidden ones follow it
     let fold = null, call = null;                    // the properties of the chapter we are in, the callout we are in
@@ -251,6 +263,15 @@ export function setting(o = {}) {
           }
           if (p.a) deco.push(sign.range(p.from, a));
           if (p.b) { deco.push(sign.range(b, p.to)); if (!on) markSpace(p.to); }
+        }
+      }
+    }
+    if (wordStarts.size && to < st.doc.length) {
+      for (const [id, began] of wordStarts) {
+        const sEnd = section(st, indexAt(st, began)), hi = Math.min(sEnd ? sEnd.end : st.doc.length, to + 32768);
+        const cap = Math.min(to, sEnd ? sEnd.end : to);
+        if (began < cap && hi > to && st.doc.sliceString(to, hi).includes(`<!-- ax-word-end ${id} `)) {
+          deco.push(Decoration.mark({ class: 'ed-commented' }).range(began, cap));
         }
       }
     }

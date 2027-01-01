@@ -821,10 +821,10 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row.p
   text-overflow: ellipsis;
   overflow-wrap: anywhere;
 }
-html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row .pp-more {
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row :is(.pp-cell, .pp-more) {
   display: none;
 }
-html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row:is(:hover, :focus-within) .pp-more {
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row:is(:hover, :focus-within) :is(.pp-cell, .pp-more) {
   display: inline-flex;
   opacity: 1;
   pointer-events: auto;

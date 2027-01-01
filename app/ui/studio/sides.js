@@ -75,6 +75,7 @@ export function makeSides(o) {
     const words = h('div', { class: 'nt', contenteditable: 'plaintext-only', role: 'textbox', spellcheck: 'true', 'aria-label': x.kind === 'note' ? 'Note to self' : 'Footnote' });
     const el = x.kind === 'note' ? h('div', { class: 'note mk-you k-note' }, words) : h('div', { class: 'fnote' }, h('span', { class: 'fnmark', 'aria-hidden': 'true' }), words);
     if (x.signed) {
+      el.classList.add('word-note');
       const by = [x.signed.author, x.signed.date && longDate(x.signed.date)].filter(Boolean).join(', ');
       words.setAttribute('aria-label', by ? 'Comment by ' + by : 'Comment');
       if (by) el.append(h('small', { class: 'word-signed' }, by));
@@ -142,9 +143,10 @@ export function makeSides(o) {
 
   // ---- laying it out ----
   function place({ deferOpenings = false } = {}) {
-    cancelAnimationFrame(frame); frame = 0; if (dead) return; const st = view.state, narrow = o.narrow(), want = collect(), old = new Map(mine.map((it) => [it.key, it])), next = [];
-    for (const x of want) { const it = old.get(x.key); if (it && it.signed?.prefix === x.signed?.prefix && it.signed?.parent === x.signed?.parent) { old.delete(x.key); const changed = it.text !== x.text || it.no !== x.no || it.prints !== x.prints; Object.assign(it, { from: x.from, to: x.to, text: x.text, no: x.no, def: x.def, prints: x.prints }); if (changed && document.activeElement !== it.words) show(it); next.push(it); } else { const made = make(x); right.append(made.el); next.push(made); } }
-    for (const it of old.values()) { if (it.el.contains(document.activeElement) && !it.gone) next.push(it); else it.el.remove(); }
+    cancelAnimationFrame(frame); frame = 0; if (dead) return; const st = view.state, narrow = o.narrow(), want = collect(), old = new Map(), kept = new Set(), next = [];
+    for (const it of mine) if (!old.has(it.key)) old.set(it.key, it);
+    for (const x of want) { const it = old.get(x.key); if (it && it.signed?.prefix === x.signed?.prefix && it.signed?.parent === x.signed?.parent) { old.delete(x.key); kept.add(it); const changed = it.text !== x.text || it.no !== x.no || it.prints !== x.prints; Object.assign(it, { from: x.from, to: x.to, text: x.text, no: x.no, def: x.def, prints: x.prints }); if (changed && document.activeElement !== it.words) show(it); next.push(it); } else { const made = make(x); right.append(made.el); next.push(made); } }
+    for (const it of mine) { if (kept.has(it)) continue; if (it.el.contains(document.activeElement) && !it.gone) next.push(it); else it.el.remove(); }
     mine = next; body.style.height = view.contentDOM.offsetHeight + 'px'; openings?.place({ defer: deferOpenings });
     // The dock displays one item. Keep a comment and its replies together
     // while the keyboard moves between them, then restore their margin places.
