@@ -12,6 +12,7 @@ const EXPANDED_W = 420;
 const MIN_W = 240;
 const MIN_H = 96;
 const COMFORT_H = 320; // question + at least six lines of answer + last row (at scale 1)
+const activeByHost = new WeakMap();
 
 /** Resolves an anchor or bounds argument (DOMRect, Element, Range, or function returning one) into a viewport rect. */
 function rectOf(target) {
@@ -50,12 +51,17 @@ const asNodes = (v) => (v == null ? [] : Array.isArray(v) ? v.filter((x) => x !=
  *   maxHeight     optional max height in px (defaults to min(60vh, available room on chosen side))
  *   focus         true (focus body/leaf) | Element | false
  *   from          element to return focus to on keyboard/button close (default document.activeElement)
+ *   coexist       when true, does not auto-close another open leaf on the same host (default false: one leaf at a time)
  *   ignoreOutside (target) => boolean; pointerdown on matching targets does not close the leaf
  *   onKey         (e) => boolean; runs BEFORE built-in Escape handling; return true or preventDefault to keep open
  *   onClose       ({ reason, outside, leaving, from }) => void
  */
 export function openLeaf(o = {}) {
   const host = o.host || document.body;
+  if (!o.coexist) {
+    const prior = activeByHost.get(host);
+    if (prior && prior.open) prior.close({ reason: 'replaced', leaving: true });
+  }
   const from = o.from !== undefined ? o.from : document.activeElement;
   let isOpen = true, expanded = false, dragged = false, chosenSide = null, sideLocked = false, dragPos = null;
 
@@ -493,7 +499,7 @@ export function openLeaf(o = {}) {
   headEl.addEventListener('pointercancel', endDrag);
 
   // ---- keyboard and press beside it ----
-  el.addEventListener('keydown', (e) => {
+  const handleKey = (e) => {
     if (!isOpen) return;
     if (o.onKey?.(e) || e.defaultPrevented) return;
     if (e.key === 'Escape') {
@@ -501,7 +507,12 @@ export function openLeaf(o = {}) {
       e.stopPropagation();
       close({ reason: 'escape' });
     }
-  });
+  };
+  el.addEventListener('keydown', handleKey);
+  const onDocKey = (e) => {
+    if (!isOpen || e.defaultPrevented || el.contains(e.target)) return;
+    if (e.key === 'Escape') handleKey(e);
+  };
 
   // A press beside the leaf only closes it: it neither starts a note in the margin nor turns the page.
   const beside = (t) => t.classList?.contains('margin') || t.closest?.('.turner');
@@ -519,6 +530,7 @@ export function openLeaf(o = {}) {
   };
   const onResize = () => place();
 
+  document.addEventListener('keydown', onDocKey);
   document.addEventListener('pointerdown', onOutside, true);
   addEventListener('resize', onResize);
   const offRail = on('rail:layout', onResize);
@@ -531,10 +543,10 @@ export function openLeaf(o = {}) {
   }
 
   function cleanup() {
+    document.removeEventListener('keydown', onDocKey);
     document.removeEventListener('pointerdown', onOutside, true);
     removeEventListener('resize', onResize);
-    offRail();
-    offNav();
+    if (activeByHost.get(host) === api) activeByHost.delete(host);
   }
 
   function close({ reason = 'api', outside = false, leaving = false, immediate = false } = {}) {
@@ -563,12 +575,7 @@ export function openLeaf(o = {}) {
     el.remove();
   }
 
-  host.append(el);
-  place({ refit: true });
-  if (o.focus instanceof HTMLElement) o.focus.focus({ preventScroll: true });
-  else if (o.focus !== false) bodyEl.focus({ preventScroll: true });
-
-  return {
+  const api = {
     el,
     headEl,
     bodyEl,
@@ -586,4 +593,12 @@ export function openLeaf(o = {}) {
     get expanded() { return expanded; },
     get dragged() { return dragged; },
   };
+  if (!o.coexist) activeByHost.set(host, api);
+
+  host.append(el);
+  place({ refit: true });
+  if (o.focus instanceof HTMLElement) o.focus.focus({ preventScroll: true });
+  else if (o.focus !== false) bodyEl.focus({ preventScroll: true });
+
+  return api;
 }

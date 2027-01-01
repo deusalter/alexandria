@@ -16,7 +16,7 @@ const book = (id, language, text, year = null) => {
 };
 book('w-latin', 'Latin', 'Arma virumque cano, Troiae qui primus ab oris.');
 book('w-german', 'German', 'Er war zu einem ungeheueren Ungeziefer verwandelt.');
-book('w-brewer', 'English', 'Of hops and yeast, and of zymurgy in all its parts.');
+book('w-brewer', 'English', 'Of hops and yeast, and of insular zymurgy in all its parts.');
 book('w-old', 'English', 'Thou belongest to that hopeless, sallow tribe; he carried the victual o’er the sea off lone Fanning’s Island with just-open’d eyes to prevent harm and calm his spleen.', 1851);
 fs.mkdirSync(path.join(t.dir, 'dictionaries', 'la'), { recursive: true });
 fs.writeFileSync(path.join(t.dir, 'dictionaries', 'la', 'small.tsv'), 'uir\ta man, a husband\n');
@@ -75,14 +75,29 @@ try {
     ok((await focused(p)).includes('lw-list'), 'the keyboard is at the meanings: ' + await focused(p));
 
     // Expanding with More opens the full entry with full source name and Elsewhere in the same leaf.
+    // On Chapter 1, Elsewhere shows other books (free) and NEVER spoils later chapters (Chapter 7 / Chapter 58).
     await p.click(`${leaf} .lw-more`);
     await p.waitForSelector(`${leaf} .lw-elsewhere`);
     ok((await p.locator(`${leaf} .lw-src`).first().textContent()).startsWith('Open English WordNet'), 'full source is named when expanded');
-    ok((await p.locator(`${leaf} .lw-where`).allTextContents()).some((w) => w.includes('Chapter 58')), 'another chapter is listed');
+    const whereCh1 = await p.locator(`${leaf} .lw-where`).allTextContents();
+    ok(whereCh1.some((w) => w.includes('brewer')), 'another book is listed: ' + JSON.stringify(whereCh1));
+    equal(whereCh1.some((w) => /Chapter (7|58)\b/.test(w)), false, 'later chapters of the same book are never spoiled: ' + JSON.stringify(whereCh1));
 
     await p.keyboard.press('Escape');
     equal(await p.locator(leaf).count(), 0);
     ok(await p.evaluate(() => !!document.activeElement.closest('.column')), 'and back at the page: ' + await focused(p));
+
+    // Once the reader reaches Chapter 58, earlier chapters (Chapter 1 / Chapter 7) ARE listed in Elsewhere.
+    await p.goto(`${t.base}/ui/index.html#reader/t-moby-dick-58`);
+    await p.waitForSelector('.book .blk');
+    const ch58Block = await p.evaluate(() => [...document.querySelectorAll('[data-block]')].find((el) => el._text?.includes('insular'))?.dataset.block);
+    ok(ch58Block, 'found insular in Chapter 58');
+    await lookUp(p, ch58Block, 'insular');
+    await p.click(`${leaf} .lw-more`);
+    await p.waitForSelector(`${leaf} .lw-elsewhere`);
+    const whereCh58 = await p.locator(`${leaf} .lw-where`).allTextContents();
+    ok(whereCh58.some((w) => /Chapter 1\b|Loomings/.test(w)), 'earlier chapter is listed once reached: ' + JSON.stringify(whereCh58));
+    await p.keyboard.press('Escape');
   });
 
   await check('in facing pages it opens on the word’s own page, under or above it, never over it, and can be dragged', async () => {
@@ -326,7 +341,7 @@ try {
   });
 
   await check('More opens the full entry with Elsewhere, five places become all of them, and a place is gone to with a way back', async () => {
-    const p = await t.page('#reader/t-moby-dick-1');
+    const p = await t.page('#reader/t-moby-dick-20');
     await p.keyboard.press('w');
     await p.keyboard.type('whale');
     await p.keyboard.press('Enter');
@@ -343,7 +358,7 @@ try {
     await row.click();
     await p.waitForSelector('.way-back');
     equal(await p.locator(leaf).count(), 0);
-    ok(text.length > 0 && !(await p.evaluate(() => window.AX.state.page.id)).endsWith('moby-dick-1'), 'another chapter is open');
+    ok(text.length > 0 && !(await p.evaluate(() => window.AX.state.page.id)).endsWith('moby-dick-20'), 'an earlier chapter is open');
     await p.waitForFunction(() => [...(CSS.highlights.get('page-find') || [])].some((r) => /^whales?$/i.test(r.toString())));
   });
 
@@ -359,7 +374,7 @@ try {
   };
 
   await check('when you go to a place, the next key is the page’s: none is left to the leaf that has gone', async () => {
-    const p = await t.page('#reader/t-moby-dick-1');
+    const p = await t.page('#reader/t-moby-dick-20');
     await p.keyboard.press('w'); await p.keyboard.type('whale'); await p.keyboard.press('Enter');
     await p.waitForSelector(`${leaf} .lw-more`); await p.click(`${leaf} .lw-more`);
     await p.locator(`${leaf} .pp-row`).first().waitFor();
@@ -367,7 +382,7 @@ try {
   });
 
   await check('the word lit where you went goes out with Escape and with the next chapter, and leaves a later search alone', async () => {
-    const p = await t.page('#reader/t-moby-dick-1');
+    const p = await t.page('#reader/t-moby-dick-20');
     await goTo(p, 'whale');
     await p.keyboard.press('Escape');
     equal(await lights(p), []);

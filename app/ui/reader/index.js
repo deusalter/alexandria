@@ -702,9 +702,10 @@ export function mount(host, route, ctx) {
   let lookedUp = null, lookedAt = null; const keepWord = () => { if (lookedUp && store.get('words.keep', true)) ctx.api('POST', '/api/words', lookedUp).then(({ word }) => { if (word) ctx.A.meta.words = true; }).catch((e) => console.error(e)); };
   // A name is told up to the words you chose, or up to the last paragraph you see; and where you only look back, up to where you had read: your own place, or the one you left first.
   const lastSeen = () => { const s = sight(); let on = null; for (const { el } of flow.active.blocks.values()) { if ([...el.getClientRects()].some((r) => r.right > s.left + 1 && r.left < s.right - 1 && r.bottom > s.top + 1 && r.top < s.bottom - 1)) on = el; else if (on) break; } return { textId: flow.active.id, block: on?.dataset.block }; };
+  const furthestPlace = (spot) => [store.get(KEY.place, null), store.get('furthest.' + book.work.id, null), trail[0]].reduce(book.further, spot);
   const met = async (word, chosen) => {
     if (chosen && !/\p{Lu}/u.test(word)) return null; const spot = chosen && lookedAt && flow.pageOf(lookedAt.textId)?.blocks.has(lookedAt.block) ? lookedAt : lastSeen();   // words of a printed note stand in no paragraph
-    await book.words(); return book.met(word, [store.get(KEY.place, null), trail[0]].reduce(book.further, spot));
+    await book.words(); return book.met(word, furthestPlace(spot));
   };
   let lookDismissedAt = 0;
   const look = ctx.api && makeWord({ host: root, api: ctx.api, light: lit, met, found: keepWord, yours: () => !!ctx.A.meta.words,
@@ -718,11 +719,11 @@ export function mount(host, route, ctx) {
       if (outside) lookDismissedAt = performance.now();
       closeRestoreBars();
       if (!from) return;
-      if (lookedAt?.block && flow.active?.id === lookedAt.textId && flow.active.blocks.has(lookedAt.block)) flow.active.land(lookedAt.block);
-      else if (foot.contains(from)) refocus(from);
+      if (from.closest?.('.fnote, .note, .gloss') || foot.contains(from)) refocus(from);
+      else if (lookedAt?.block && flow.active?.id === lookedAt.textId && flow.active.blocks.has(lookedAt.block)) flow.active.land(lookedAt.block);
       else home();
     } });
-  function lookBounds(anchorFn) {
+  function lookBounds(anchorFn, { fullHost = false } = {}) {
     const P = flow.active, g = flow.geo, hostRect = root.getBoundingClientRect();
     const hs = headSpace();
     const footRect = foot.getBoundingClientRect();
@@ -730,7 +731,7 @@ export function mount(host, route, ctx) {
     const top = Math.max(hostRect.top, hs.top) + 8;
     const leftEdge = Math.max(hostRect.left, hs.left) + 12;
     const bottom = (footVisible ? Math.min(hostRect.bottom, footRect.top) : hostRect.bottom) - 8;
-    if (P && g?.spread && flow.type.turned) {
+    if (!fullHost && P && g?.spread && flow.type.turned) {
       const c = P.col.getBoundingClientRect(), mid = c.left + g.measure + g.fold / 2, anc = anchorFn?.();
       if (anc) {
         const onRight = (anc.left + anc.right) / 2 >= mid;
@@ -753,16 +754,24 @@ export function mount(host, route, ctx) {
     const part = sel?.parts?.[0] || null;
     const anchorFn = part
       ? () => { const r = part.el.isConnected && rangeOf(part.el, part.start, part.end)?.getBoundingClientRect(); return r && (r.width || r.height) ? r : null; }
-      : null;
+      : sel?.aside
+        ? () => { const r = sel.range?.startContainer?.isConnected && sel.range.getBoundingClientRect(); return r && (r.width || r.height) ? r : sel.rect || null; }
+        : null;
     withBars(() => {
       ctx.closeExplain?.({ silent: true });
       closeGoto(true); panel.close(); line.close(); notes.hide();
-      const block = part ? part.block : flow.place()?.block, textId = part?.el.closest('.book')?.dataset.text || flow.active.id;
+      const block = part ? part.block : flow.place()?.block, textId = part?.el.closest('.book')?.dataset.text || sel?.page?.id || flow.active.id;
       const fullText = part?.el?._text || '';
-      const before = part && fullText ? fullText.slice(Math.max(0, part.start - 120), part.start) : '';
-      const after = part && fullText ? fullText.slice(part.end, part.end + 120) : '';
-      getSelection().removeAllRanges(); lookedUp = raw && sel.parts.length === 1 ? { workId: book.work.id, textId, block, start: part.start, end: part.end } : null; lookedAt = raw ? { textId, block, start: part.start } : null;
-      look.show(raw, { workId: book.work.id, textId, blockId: block, before, after }, flow.active.col, anchorFn, () => lookBounds(anchorFn));
+      const before = sel?.aside ? (sel.before || '') : (part && fullText ? fullText.slice(Math.max(0, part.start - 120), part.start) : '');
+      const after = sel?.aside ? (sel.after || '') : (part && fullText ? fullText.slice(part.end, part.end + 120) : '');
+      const spot = part ? { textId, block } : lastSeen();
+      const reach = furthestPlace(spot);
+      const backEl = sel?.aside && sel.focusEl ? sel.focusEl : flow.active.col;
+      if (sel?.aside && backEl && !backEl.matches('[contenteditable], button, a, input, textarea') && backEl.tabIndex < 0) backEl.tabIndex = -1;
+      getSelection().removeAllRanges();
+      lookedUp = part && raw && sel.parts.length === 1 ? { workId: book.work.id, textId, block, start: part.start, end: part.end } : null;
+      lookedAt = part && raw ? { textId, block, start: part.start } : null;
+      look.show(raw, { workId: book.work.id, textId, blockId: block, upTo: reach?.textId || textId, upToBlock: reach?.block || '', before, after }, backEl, anchorFn, () => lookBounds(anchorFn, { fullHost: Boolean(sel?.aside) }));
     });
   }
 
@@ -1073,7 +1082,7 @@ export function mount(host, route, ctx) {
   document.addEventListener('focusin', onFocusChrome);
 
   // ---- keys ----
-  const letters = { c: () => togglePanel('contents'), f: () => togglePanel('search'), g: () => toggleGoto(), b: bookmark, p: togglePages, y: () => toggleType(), get l() { return aloud && (() => aloud.press()); }, j: () => passage.choose(1), k: () => passage.choose(-1), m: () => { if (!notes.held) passage.mark(); }, n: () => notes.note(chosen() || sentence(), { byKey: true }), [ctx.quote ? 'q' : 'a']: () => notes[ctx.quote ? 'quote' : 'ask'](chosen() || sentence()), ...(!ctx.quote && ctx.explain && { e: () => explainPassage(chosen() || heldSel()) }), w: () => lookUp(chosen()), '[': () => step(-1), ']': () => step(1), ...(buttons.original && { o: () => original.toggle(buttons.original, leafOf(at)) }) };
+  const letters = { c: () => togglePanel('contents'), f: () => togglePanel('search'), g: () => toggleGoto(), b: bookmark, p: togglePages, y: () => toggleType(), get l() { return aloud && (() => aloud.press()); }, j: () => passage.choose(1), k: () => passage.choose(-1), m: () => { if (!notes.held) passage.mark(); }, n: () => notes.note(chosen() || sentence(), { byKey: true }), [ctx.quote ? 'q' : 'a']: () => notes[ctx.quote ? 'quote' : 'ask'](chosen() || sentence()), ...(!ctx.quote && ctx.explain && { e: () => explainPassage(chosen() || heldSel()) }), w: () => lookUp(chosen() || notes.aside({ editable: true })), '[': () => step(-1), ']': () => step(1), ...(buttons.original && { o: () => original.toggle(buttons.original, leafOf(at)) }) };
   // The chapter takes the keyboard when it is there, unless you have gone somewhere else meanwhile.
   const step = (d) => { const id = flow.active && flow.near(flow.active.id, d), from = document.activeElement; if (id) go({ textId: id }).then((there) => { const now = document.activeElement; if (there && !dead && (now === document.body || now === from) && !now.closest(EDITING) && !foot.contains(now) && !panel.open) flow.active.land(); }); };
   const chosen = () => { const sel = notes.current(); return sel && (!flow.type.turned || passage.shows(sel)) ? sel : null; };   // a page you have turned away from is not where you write
