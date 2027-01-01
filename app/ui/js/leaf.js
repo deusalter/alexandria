@@ -4,6 +4,7 @@ import { on } from './bus.js';
 import { keyed } from './commands.js';
 import { h } from './dom.js';
 import { headSpace } from './head-space.js';
+import { endPress } from './overlay.js';
 
 const GAP = 10;
 const EDGE = 12;
@@ -903,18 +904,12 @@ export function openLeaf(o = {}) {
   };
 
   // A press beside the leaf only closes it: it neither starts a note in the margin nor turns the page.
-  const beside = (t) => t.classList?.contains('margin') || t.closest?.('.turner');
+  const beside = (t) => t.classList?.contains('margin') || t.closest?.('.turner, .book');
   const onOutside = (e) => {
     if (!isOpen || el.contains(e.target)) return;
     if (o.ignoreOutside?.(e.target)) return;
-    if (beside(e.target)) swallowClick();
+    if (beside(e.target)) endPress(e);
     close({ reason: 'outside', outside: true, leaving: true });
-  };
-  // The click of that same press comes when the leaf is already gone: this waits for it, and no longer than to the next press or key.
-  const swallowClick = () => {
-    const over = () => { for (const [name, fn] of waits) document.removeEventListener(name, fn, true); };
-    const waits = [['click', (e) => { over(); if (beside(e.target)) { e.preventDefault(); e.stopPropagation(); } }], ['pointerdown', over], ['keydown', over]];
-    for (const [name, fn] of waits) document.addEventListener(name, fn, true);
   };
   const onResize = () => place();
   let railRaf = 0;

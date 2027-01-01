@@ -956,10 +956,11 @@ export async function note(P, at) {
       body.el.focus({ preventScroll: true });
     }
   });
+  // By the time its turn comes you may be at the name again: half a name is not one, and it is taken when you leave it.
   title.addEventListener('blur', () => {
     if (document.activeElement === title) return; // window lost focus (Alt+Tab): still in the name
     titleEdited = false;
-    inTurn(() => rename(true));
+    inTurn(() => (titleEdited ? P.path && !untitled && write() : rename(true)));
   });
   let chosen = false, waitingForWords = false;
   const hints = () => ({ template: begun?.template, cast: P.cast });

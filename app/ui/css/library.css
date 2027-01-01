@@ -10,12 +10,22 @@
 
 /* Main Library split: shelf on the left, book details flap on the right. */
 .lib-body { flex: 1; min-height: 0; display: flex; position: relative; overflow: hidden; }
+.lib-still-patch {
+  position: fixed;
+  width: 20px;
+  height: 20px;
+  margin: -10px 0 0 -10px;
+  z-index: 4;
+  background: transparent;
+  cursor: pointer;
+}
+.lib-still-patch[hidden] { display: none; }
 .lib-shelf-pane { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .lib-shelf-pane > .shelf { margin-top: var(--s-3); }
 .lib-shelf-pane > .lib-index { right: var(--edge); }
 .lib-body.has-flap .lib-shelf-pane > .lib-index { right: var(--s-3); }
 .lib-body.has-flap .lib-shelf-pane > .shelf.stand,
-.lib-body.has-flap .lib-shelf-pane > .shelf.m-shelf { padding-right: var(--s-5); }
+.lib-body.has-flap .lib-shelf-pane > .shelf.m-shelf { --side-end: var(--s-5); padding-right: var(--side-end); }
 
 /* Book details flap: reads like the inside flap of a book — no boxes, no form rows, no empty labels. */
 .lib-flap {
@@ -363,7 +373,7 @@ html[data-light=night] .lib-flap-cover {
     .lib-body.has-flap { flex-direction: column; }
     .lib-body.has-flap .lib-shelf-pane { flex: 1 1 48%; min-height: min(calc(160 * var(--u)), 44%); }
     .lib-body.has-flap .lib-shelf-pane > .shelf.stand,
-    .lib-body.has-flap .lib-shelf-pane > .shelf.m-shelf { padding-right: var(--edge); }
+    .lib-body.has-flap .lib-shelf-pane > .shelf.m-shelf { --side-end: var(--edge); padding-right: var(--side-end); }
     .lib-flap {
       flex: 1 1 52%;
       max-height: 56%;
@@ -379,7 +389,7 @@ html[data-light=night] .lib-flap-cover {
   .lib-body.has-flap { flex-direction: column; }
   .lib-body.has-flap .lib-shelf-pane { flex: 1 1 48%; min-height: min(calc(160 * var(--u)), 44%); }
   .lib-body.has-flap .lib-shelf-pane > .shelf.stand,
-  .lib-body.has-flap .lib-shelf-pane > .shelf.m-shelf { padding-right: var(--edge); }
+  .lib-body.has-flap .lib-shelf-pane > .shelf.m-shelf { --side-end: var(--edge); padding-right: var(--side-end); }
   .lib-flap {
     flex: 1 1 52%;
     max-height: 56%;
