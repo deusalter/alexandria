@@ -9,7 +9,7 @@ import { anchor, locate } from '../desk/passage.js';
 import { isIn } from './near.js';
 import { move } from '../reader/margin.js';
 import { makeAsking, mendsOf } from './asking.js';
-import { arrived, called, counted, drawnOf, entries, goesWith, handOf, eyeOf, inShort, makeBack, many, onWay, unseen, whoDid } from './back.js';
+import { arrived, called, counted, drawnOf, entries, goesWith, handOf, eyeOf, inShort, makeBack, many, onWay, stayedNote, unseen, whoDid } from './back.js';
 import { stretches, together } from './stand.js';
 import { makeThread } from './thread.js';
 import { leave } from './told.js';
@@ -55,7 +55,7 @@ export function makeNoted(room) {
   async function load() {
     if (!novel) return; if (loading) { stale = true; return loading; } return loading = (async () => { do { stale = false; let got; try { got = (await room.api('GET', url())).asked; } catch { break; } if (dead) return; const was = new Map(list.map((r) => [r.id, r])); list = got; for (const r of got.toReversed()) if (was.get(r.id)?.state === 'running' && r.state !== 'running' && shown(r) && opened.size) { const on = list.find(full); if (on && ([r.id, left].includes(on.id) || on.state !== 'done')) { left = null; openHere(r.id); } } mark(); draw(); for (const r of got) if (was.get(r.id)?.state === 'running' && r.state !== 'running' && shown(r)) announce(r.state === 'done' ? `${name(r)}: ${counted(r) || 'an answer'}.` : `${name(r)}: ${r.problem || 'Stopped.'}`); } while (stale); })().finally(() => { loading = null; });
   }
-  async function act(r, what, body) { try { if (what === 'back' || what === 'take') await room.save(); const { asked } = await room.api('POST', `${url()}/${r.id}/${what}`, body || {}); list = list.map((x) => (x.id === asked.id ? asked : x)); if (what === 'back' || what === 'take') { mine.add(r.id); await room.follow(); } if (asked.stayed?.length) room.say(`${many(asked.stayed.length, 'change')} stayed: you have written there since.`); mark(); draw(); return asked; } catch (e) { room.say(e.message || 'That did not work.'); return null; } }
+  async function act(r, what, body) { try { if (what === 'back' || what === 'take') await room.save(); const { asked } = await room.api('POST', `${url()}/${r.id}/${what}`, body || {}); list = list.map((x) => (x.id === asked.id ? asked : x)); if (what === 'back' || what === 'take') { mine.add(r.id); await room.follow(); } if (asked.stayed?.length) room.say(stayedNote(asked, what)); mark(); draw(); return asked; } catch (e) { room.say(e.message || 'That did not work.'); return null; } }
   function away(r) { shut.add(r.id); mine.delete(r.id); opened.delete(r.id); mark(); draw(); room.api('POST', `${url()}/${r.id}/seen`, {}).catch(() => {}); back(); }
   const back = () => { if (at == null) { const to = room.home(); to.focus({ preventScroll: true }); if (asking?.form.busy) to.addEventListener('click', (e) => { if (!e.detail && asking?.form.busy) { e.preventDefault(); e.stopImmediatePropagation(); } }, { capture: true, once: true }); /* a space you typed a moment too late is not a press */ } else room.body.back(at); if (!asking) at = null; }, full = (r) => opened.get(r.id) === room.path(), openHere = (id) => { for (const [x, path] of opened) if (path === room.path()) opened.delete(x); if (id) opened.set(id, room.path()); };
   const title = (n) => (n ? 'Chapter ' + n : novel.title);

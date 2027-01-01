@@ -27,8 +27,8 @@ export function makeSuggesting(room) {
   const reanchor = (state, x, ch) => {
     if (!ch || x.from == null || x.to == null || x.from < ch.body || x.to > ch.end) return x;
     if (!x.ok) return { ...x, at: Math.max(0, x.from - ch.body) };
-    const p = anchor(state.doc.sliceString(ch.body, ch.end), x.from - ch.body, x.to - ch.body);
-    return { ...x, before: p.before, after: p.after, at: p.at };
+    const p = anchor(state.doc.sliceString(ch.body, ch.end), x.from - ch.body, x.to - ch.body, x.instead);
+    return { ...x, before: p.before, after: p.after, at: p.at, need: p.need };
   };
   function place(state, x, extraChapters = null) {
     const own = sectionOf(state, 'chapter', x.chapter);
@@ -132,7 +132,7 @@ export function makeSuggesting(room) {
     if (changed) sides.soon();
   }
   const soon = () => { if (!due) { due = true; queueMicrotask(draw); } };
-  const watch = ViewPlugin.fromClass(class { update(u) { if (u.state.field(field) !== u.startState.field(field)) { for (const t of u.transactions) for (const e of t.effects) if (e.is(settle)) { tell(e.value); if (t.isUserEvent('undo')) queueMicrotask(() => after('Undone.')); else if (t.isUserEvent('redo')) queueMicrotask(() => announce('Done again.')); } const prev = new Map(u.startState.field(field).list.map((x) => [x.id, x])); const moved = new Map(); for (const x of u.state.field(field).list) { const was = prev.get(x.id); if (was && !x.gone && x.chapter !== was.chapter) moved.set(x.id, x.ok ? { chapter: x.chapter, before: x.before, after: x.after, at: x.at } : { chapter: x.chapter, at: x.at ?? 0 }); } if (moved.size) tellPlaces(moved); soon(); } else if (u.viewportChanged || u.geometryChanged) soon(); } });
+  const watch = ViewPlugin.fromClass(class { update(u) { if (u.state.field(field) !== u.startState.field(field)) { for (const t of u.transactions) for (const e of t.effects) if (e.is(settle)) { tell(e.value); if (t.isUserEvent('undo')) queueMicrotask(() => after('Undone.')); else if (t.isUserEvent('redo')) queueMicrotask(() => announce('Done again.')); } const prev = new Map(u.startState.field(field).list.map((x) => [x.id, x])); const moved = new Map(); for (const x of u.state.field(field).list) { const was = prev.get(x.id); if (was && !x.gone && x.chapter !== was.chapter) moved.set(x.id, x.ok ? { chapter: x.chapter, before: x.before, after: x.after, at: x.at, ...(x.need && { need: x.need }) } : { chapter: x.chapter, at: x.at ?? 0 }); } if (moved.size) tellPlaces(moved); soon(); } else if (u.viewportChanged || u.geometryChanged) soon(); } });
 
   // ---- what was decided goes to the archive ----
   const owed = new Map(), movedOwed = new Map(); let telling = null, retry = 0;

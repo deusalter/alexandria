@@ -55,6 +55,7 @@ export async function settleSuggestions(archiveDir, id, states, places = null) {
       if (p.before !== undefined && typeof p.before !== 'string') throw fail(400, 'place.before must be a string.');
       if (p.after !== undefined && typeof p.after !== 'string') throw fail(400, 'place.after must be a string.');
       if (p.at !== undefined && (!Number.isInteger(p.at) || p.at < 0)) throw fail(400, 'place.at must be a non-negative integer.');
+      if (p.need !== undefined && (!Array.isArray(p.need) || p.need.length < 2 || p.need.length > 4 || !p.need.every(Number.isInteger))) throw fail(400, 'place.need must be an array of integers.');
     }
   }
   return change(archiveDir, id, (list) => {
@@ -72,6 +73,7 @@ export async function settleSuggestions(archiveDir, id, states, places = null) {
         if (p.before !== undefined) s.before = p.before;
         if (p.after !== undefined) s.after = p.after;
         if (p.at !== undefined) s.at = p.at;
+        if (p.need !== undefined) s.need = p.need;
         moved++;
       }
     }
@@ -137,8 +139,8 @@ export function proposal(raw, text, from, to) {
   // Something new holds on to the word before it, or to the whole of a footnote's number or a source, never to a part of one.
   const whole = () => held.find(([p, q]) => p < a + x && a + x <= q);
   if (x === y) { while (x > 0 && !wide(x - 1) && !whole()) x--; if (whole()) x = Math.max(0, whole()[0] - a); else while (x > 0 && wide(x - 1)) x--; if (x === y) { while (y < mine.length && !wide(y)) y++; while (y < mine.length && wide(y)) y++; } }
-  const cut = list.map((r) => ({ ...r, from: r.from - x, to: r.to - x })), kept = anchor(text, a + x, a + y); if (!kept.words) return null;
-  return { kind: tidy(raw.kind, 24).toLowerCase(), why: tidy(raw.why, 140), ...kept, instead: reworded(kept.words, cut) };
+  const cut = list.map((r) => ({ ...r, from: r.from - x, to: r.to - x })), outInstead = reworded(text.slice(a + x, a + y), cut), kept = anchor(text, a + x, a + y, outInstead); if (!kept.words || (kept.need[0] < 0 && kept.need[1] < 0)) return null;
+  return { kind: tidy(raw.kind, 24).toLowerCase(), why: tidy(raw.why, 140), ...kept, instead: outInstead };
 }
 
 // ---- asking ----
@@ -178,7 +180,7 @@ export async function askForSuggestions(archiveDir, id, { agent: rawAgent, ask, 
       const others = mine.get(j.c.n) || [], a = p.at, b = p.at + p.words.length; if (others.some(([x, y]) => a < y && b > x)) { dropped++; return; } others.push([a, b]); mine.set(j.c.n, others);
       const { s, gone } = await change(archiveDir, id, (list) => {
         const gone = list.filter((o) => { if (o.state !== 'open' || o.chapter !== j.c.n) return false; const i = locate(j.text, o); return i >= 0 && i < b && i + o.words.length > a; }); for (const o of gone) { o.state = 'replaced'; o.settled = at; }
-        const s = { id: idOf(nextNo(list)), agent, date: at, asked: ask, chapter: j.c.n, kind: p.kind, before: p.before, words: p.words, after: p.after, instead: p.instead, why: p.why, at: p.at, state: 'open' }; list.push(s); return { s, gone: gone.map((o) => o.id) };
+        const s = { id: idOf(nextNo(list)), agent, date: at, asked: ask, chapter: j.c.n, kind: p.kind, before: p.before, words: p.words, after: p.after, instead: p.instead, ...(p.need && { need: p.need }), why: p.why, at: p.at, state: 'open' }; list.push(s); return { s, gone: gone.map((o) => o.id) };
       }); added++; tell('suggestion', { suggestion: s, gone });
     };
     const one = async (j) => {

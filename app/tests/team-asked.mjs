@@ -13,7 +13,8 @@ import { chooseRule } from '../server/agents/project-rules.mjs';
 import { saveNote } from '../server/notes/store.mjs';
 import { decide } from '../server/team/asked.mjs';
 import { against, changeIn, cutBy, layIn, putIn, readAnswer, seated, standing, takeOut, takesOut, turned } from '../server/team/hand.mjs';
-import { sentenceOf } from '../ui/team/near.js';
+import { stayedNote } from '../ui/team/back.js';
+import { placeOf, sentenceOf } from '../ui/team/near.js';
 import { stretches, together } from '../ui/team/stand.js';
 
 /** A stand-in that hands these pieces in, in the form it was told. */
@@ -425,6 +426,192 @@ await check('history keeps page reference when quoted plan exceeds budget and ha
   const { prompt } = seen[0];
   ok(prompt.includes('page [note:The Salt Assize/People/Long Plan.md]'), 'page ref kept even when full quote does not fit budget');
   ok(!prompt.includes('undefined'), 'lost edit without before/after never writes undefined');
+});
+
+await check('Step back, put in, and Step forward never rewrite a look-alike sheet when the changed block or line is gone or moved', async () => {
+  const REL = 'The Salt Assize/People/Roster.md';
+  const BRAM = '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Age: nineteen\n- Coat: dark wool\n- Home: Northgate\n';
+  const CORA = '## Cora\n- Role: guard of the north wall\n- Eyes: grey\n- Age: twenty\n- Coat: dark wool\n- Home: Northgate\n';
+  const TWO_SHEETS = BRAM + '\n' + CORA;
+
+  // 1. Four steps: two look-alike sheets, change one, cut that whole block, Step back -> Cora untouched, change stays with the line.
+  {
+    const a = await open({ notes: { [REL]: TWO_SHEETS } });
+    says({ ref: 'note:' + REL, words: '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Age: nineteen', instead: '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Age: twenty' });
+    const r = await a.ask({ about: { path: REL }, ask: 'Bram is twenty.' });
+    ok(a.note(REL).includes('## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Age: twenty'), 'Bram updated');
+    await saveNote(a.dir, REL, CORA);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal(a.note(REL), CORA, 'Cora is untouched when Bram block is cut');
+    equal([back.state, back.stayed, back.changes[0].state], ['done', ['c1'], 'made'], 'change stays and is reported');
+    ok(stayedNote(back, 'back').includes('- Age: twenty') && stayedNote(back, 'back').includes('you have written there since.'), 'stayed message names the line: ' + stayedNote(back, 'back'));
+  }
+
+  // 1b. Mirror check for standsAs: Cora already holds the original value ("nineteen"); cutting Bram must still report stayed, never "back".
+  {
+    const coraNineteen = CORA.replace('Age: twenty', 'Age: nineteen');
+    const a = await open({ notes: { [REL]: BRAM + '\n' + coraNineteen } });
+    says({ ref: 'note:' + REL, words: '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Age: nineteen', instead: '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Age: twenty' });
+    const r = await a.ask({ about: { path: REL }, ask: 'Bram is twenty.' });
+    await saveNote(a.dir, REL, coraNineteen);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal(a.note(REL), coraNineteen, 'Cora untouched');
+    equal([back.state, back.stayed], ['done', ['c1']], 'standsAs does not mistake Cora for Bram');
+  }
+
+  // 1c. Deletion undo (empty `instead`): deleting a line in Bram, then cutting Bram, never re-inserts into Cora.
+  {
+    const coraNoAge = CORA.replace('- Age: twenty\n', '');
+    const a = await open({ notes: { [REL]: BRAM + '\n' + coraNoAge } });
+    says({ ref: 'note:' + REL, words: '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Age: nineteen\n- Coat: dark wool', instead: '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Coat: dark wool' });
+    const r = await a.ask({ about: { path: REL }, ask: 'Drop Bram age.' });
+    await saveNote(a.dir, REL, coraNoAge);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal(a.note(REL), coraNoAge, 'deletion undo never inserts into Cora');
+    equal([back.state, back.stayed], ['done', ['c1']], 'deletion stays reported');
+  }
+
+  // 1d. Putting a change in (Show me first) and Step forward (Put it in again) never touch Cora after Bram is cut.
+  {
+    const bothNineteen = BRAM + '\n' + CORA.replace('Age: twenty', 'Age: nineteen');
+    const a = await open({ notes: { [REL]: bothNineteen } });
+    await a.call('PUT', '/belongs', { showFirst: true });
+    says({ ref: 'note:' + REL, words: '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Age: nineteen', instead: '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Age: twenty' });
+    const r = await a.ask({ about: { path: REL }, ask: 'Bram is twenty.' });
+    const onlyCora = CORA.replace('Age: twenty', 'Age: nineteen');
+    await saveNote(a.dir, REL, onlyCora);
+    const taken = (await a.call('POST', `/asked/${r.id}/take`, {})).asked;
+    equal(a.note(REL), onlyCora, 'Show me first take never touches Cora');
+    equal(taken.stayed, ['c1'], 'take reports stayed');
+
+    // Step forward: apply on both sheets, Step back, cut Bram, then Put it in again -> Cora stays untouched.
+    await a.call('PUT', '/belongs', { showFirst: false });
+    await saveNote(a.dir, REL, bothNineteen);
+    const r2 = await a.ask({ about: { path: REL }, ask: 'Bram is twenty.' });
+    await a.call('POST', `/asked/${r2.id}/back`, {});
+    equal(a.note(REL), bothNineteen, 'clean Step back while Bram is present');
+    await saveNote(a.dir, REL, onlyCora);
+    const fwd = (await a.call('POST', `/asked/${r2.id}/take`, {})).asked;
+    equal(a.note(REL), onlyCora, 'Put it in again never touches Cora');
+    equal(fwd.stayed, ['c1'], 'Step forward reports stayed');
+  }
+
+  // 2. Only the changed line removed (including long lines >= 12 letters and >= 40 chars): Cora stays untouched.
+  {
+    const longBram = '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Watch: stands silent at the north wall gate until dawn breaks\n- Coat: dark wool\n- Home: Northgate\n';
+    const longCora = '## Cora\n- Role: guard of the north wall\n- Eyes: grey\n- Watch: stands quiet at the north wall gate until dawn breaks\n- Coat: dark wool\n- Home: Northgate\n';
+    const a = await open({ notes: { [REL]: longBram + '\n' + longCora } });
+    says({ ref: 'note:' + REL, words: '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Watch: stands silent at the north wall gate until dawn breaks', instead: '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Watch: stands quiet at the north wall gate until dawn breaks' });
+    const r = await a.ask({ about: { path: REL }, ask: 'Quiet watch.' });
+    const withoutLine = a.note(REL).replace('- Watch: stands quiet at the north wall gate until dawn breaks\n', '');
+    await saveNote(a.dir, REL, withoutLine);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal(a.note(REL), withoutLine, 'removing only the changed line never touches Cora even for >40-char line');
+    equal([back.state, back.stayed], ['done', ['c1']], 'reports stayed');
+  }
+
+  // 3. Block moved to another note: Cora in original note and moved block in new note stay untouched.
+  {
+    const MOVED = 'The Salt Assize/People/Bram.md';
+    const a = await open({ notes: { [REL]: TWO_SHEETS } });
+    says({ ref: 'note:' + REL, words: '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Age: nineteen', instead: '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Age: twenty' });
+    const r = await a.ask({ about: { path: REL }, ask: 'Bram is twenty.' });
+    const bramNow = BRAM.replace('Age: nineteen', 'Age: twenty');
+    await createNote(a.dir, { path: MOVED, content: bramNow });
+    await saveNote(a.dir, REL, CORA);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal([a.note(REL), a.note(MOVED), back.stayed], [CORA, bramNow, ['c1']], 'moving block to another note leaves both untouched');
+  }
+});
+
+await check('three look-alike sheets with one changed twice, templated headings, and a three-item duplicate list', async () => {
+  const REL = 'The Salt Assize/People/Three.md';
+  const sheet = (name, age, role = 'guard of the north wall') => `## ${name}\n- Role: ${role}\n- Eyes: grey\n- Age: ${age}\n- Coat: dark wool\n- Home: Northgate\n`;
+
+  // 4. Three sheets alike, middle sheet (Cora) changed twice (two changes in one work, and two works in sequence).
+  {
+    const base = [sheet('Bram', 'nineteen'), sheet('Cora', 'twenty'), sheet('Dorian', 'twenty')].join('\n');
+    const a = await open({ notes: { [REL]: base } });
+    says(
+      { ref: 'note:' + REL, words: '## Cora\n- Role: guard of the north wall\n- Eyes: grey\n- Age: twenty', instead: '## Cora\n- Role: captain of the north wall\n- Eyes: grey\n- Age: nineteen' },
+    );
+    const r1 = await a.ask({ about: { path: REL }, ask: 'Update Cora role and age.' });
+    equal(r1.changes.map((c) => c.state), ['made'], 'first change made');
+    says({ ref: 'note:' + REL, words: '## Cora\n- Role: captain of the north wall\n- Eyes: grey\n- Age: nineteen', instead: '## Cora\n- Role: captain of the north wall\n- Eyes: grey\n- Age: twenty-one' });
+    const r2 = await a.ask({ about: { path: REL }, ask: 'Make Cora twenty-one.' });
+    ok(a.note(REL).includes('## Cora\n- Role: captain of the north wall\n- Eyes: grey\n- Age: twenty-one'), 'Cora changed twice');
+    // While Cora is present, stepping back r2 then r1 restores both cleanly without touching Bram or Dorian.
+    equal((await a.call('POST', `/asked/${r2.id}/back`, {})).asked.stayed, undefined, 'r2 steps back cleanly');
+    equal((await a.call('POST', `/asked/${r1.id}/back`, {})).asked.stayed, undefined, 'r1 steps back cleanly');
+    equal(a.note(REL), base, 'all three sheets back to original');
+
+    // Now put r1 back in (so Cora has Age: nineteen, matching Bram, and sits right above Dorian!), then cut Cora!
+    await a.call('POST', `/asked/${r1.id}/take`, {});
+    const withoutCora = [sheet('Bram', 'nineteen'), sheet('Dorian', 'twenty')].join('\n');
+    await saveNote(a.dir, REL, withoutCora);
+    const back = (await a.call('POST', `/asked/${r1.id}/back`, {})).asked;
+    equal(a.note(REL), withoutCora, 'cutting middle sheet Cora never rewrites Bram (even though Bram now sits directly above Dorian)');
+    equal(back.stayed, ['c1'], 'stayed reported');
+
+    // Unheaded three-block variant differing only at the bottom field: cutting middle never touches block 3.
+    const unheaded = (home, age) => `- Role: guard\n- Eyes: grey\n- Age: ${age}\n- Home: ${home}\n`;
+    const uBase = [unheaded('Northgate', 'nineteen'), unheaded('Eastgate', 'twenty'), unheaded('Westgate', 'nineteen')].join('\n');
+    const cMid = { id: 'c1', state: 'made', ...changeIn(uBase, { words: '- Age: twenty\n- Home: Eastgate', instead: '- Age: nineteen\n- Home: Eastgate' }, { note: true }) };
+    const uCut = [unheaded('Northgate', 'nineteen'), unheaded('Westgate', 'nineteen')].join('\n');
+    equal(turned(uCut, [cMid], ['c1'], true).done, [], 'unheaded cut middle never jumps to third block');
+  }
+
+  // 5. Templated headings (repeated subheadings under distinct parent headings).
+  {
+    const act = (n, status) => `# Act ${n}\n\n## Opening\n\n### Notes\n- Status: ${status}\n- Cue: lantern\n`;
+    const acts = [act('One', 'final'), act('Two', 'draft'), act('Three', 'final')].join('\n');
+    const a = await open({ notes: { [REL]: acts } });
+    says({ ref: 'note:' + REL, words: '# Act Two\n\n## Opening\n\n### Notes\n- Status: draft', instead: '# Act Two\n\n## Opening\n\n### Notes\n- Status: final' });
+    const r = await a.ask({ about: { path: REL }, ask: 'Mark Act Two final.' });
+    // Editing Act Two's Cue still allows Step back on Act Two's Status because # Act Two uniquely identifies it.
+    const cueEdited = a.note(REL).replace('# Act Two\n\n## Opening\n\n### Notes\n- Status: final\n- Cue: lantern', '# Act Two\n\n## Opening\n\n### Notes\n- Status: final\n- Cue: brass bell');
+    await saveNote(a.dir, REL, cueEdited);
+    equal((await a.call('POST', `/asked/${r.id}/back`, {})).asked.stayed, undefined, 'Act Two steps back cleanly even after Cue edit');
+    ok(a.note(REL).includes('# Act Two\n\n## Opening\n\n### Notes\n- Status: draft\n- Cue: brass bell'), 'Act Two restored and Cue edit kept');
+    // Put back, then cut Act Two completely -> Act One and Act Three stay untouched.
+    await a.call('POST', `/asked/${r.id}/take`, {});
+    const noActTwo = [act('One', 'final'), act('Three', 'final')].join('\n');
+    await saveNote(a.dir, REL, noActTwo);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal([a.note(REL), back.stayed], [noActTwo, ['c1']], 'cutting Act Two never touches Act One or Act Three');
+  }
+
+  // 6. A list with the same item three times.
+  {
+    const bare = '- lantern\n- lantern\n- lantern\n';
+    const c = { id: 'c1', state: 'made', ...changeIn(bare, { words: '- lantern\n- lantern\n- lantern', instead: '- lantern\n- oil lamp\n- lantern' }, { note: true }) };
+    const laid = layIn(bare, [c]);
+    equal(laid.text, '- lantern\n- oil lamp\n- lantern\n', 'middle item changed');
+    equal(turned(laid.text, laid.done.map((d) => ({ ...d, state: 'made' })), ['c1'], true).text, bare, 'middle item steps back cleanly when untouched');
+    // If middle item is gone and item 1 or item 3 has oil lamp, Step back refuses.
+    equal(turned('- oil lamp\n- lantern\n', laid.done.map((d) => ({ ...d, state: 'made' })), ['c1'], true).done, [], 'item 1 not mistaken for item 2');
+    equal(turned('- lantern\n- oil lamp\n', laid.done.map((d) => ({ ...d, state: 'made' })), ['c1'], true).done, [], 'item 3 not mistaken for item 2');
+
+    // Headed list where item 2 is changed to match item 3, then item 2 is deleted -> item 3 must stay untouched.
+    const gear = '## Gear\n- a coil of rope\n- a coil of rope\n- a coil of twine\n- a tin cup\n';
+    const cg = { id: 'c1', state: 'made', ...changeIn(gear, { words: '- a coil of rope\n- a coil of rope\n- a coil of twine', instead: '- a coil of rope\n- a coil of twine\n- a coil of twine' }, { note: true }) };
+    const gLaid = layIn(gear, [cg]);
+    const gList = gLaid.done.map((d) => ({ ...d, state: 'made' }));
+    equal(turned(gLaid.text, gList, ['c1'], true).text, gear, 'headed list steps back cleanly when untouched');
+    const gItem2Gone = '## Gear\n- a coil of rope\n- a coil of twine\n- a tin cup\n';
+    equal(turned(gItem2Gone, gList, ['c1'], true).done, [], 'deleting agent item never rewrites person item 3');
+
+    // Two identical copies of a changed block at Step back time -> ambiguous, neither touched.
+    const dupSheet = sheet('Bram', 'twenty');
+    const cDup = { id: 'c1', state: 'made', ...changeIn(sheet('Bram', 'nineteen'), { words: 'nineteen', instead: 'twenty' }, { note: true }) };
+    equal(placeOf(dupSheet + '\n' + dupSheet, cDup, 'twenty'), -1, 'two identical matching blocks are ambiguous');
+
+    // Indistinguishable even at change time (inside >2000-char identical regions): changeIn refuses.
+    const pad = '- a coil of hemp rope\n'.repeat(110);
+    const huge = pad + '- a coil of hemp rope\n' + pad + '- a coil of hemp rope\n' + pad;
+    const tooMany = changeIn(huge, { words: huge.slice(0, pad.length + 22), instead: pad + '- a coil of flax rope\n' }, { note: true });
+    equal(tooMany.problem, 'twice', 'un-anchorable change in >2000-char identical region is refused');
+  }
 });
 
 await end();

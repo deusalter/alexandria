@@ -188,6 +188,21 @@ const checks = [
     const msg = await p.textContent('.read-status');
     ok(!msg.includes('Secret Ledger') && !msg.includes('Hidden Room'), 'status never names private chapters: ' + msg);
   }),
+  () => check('a shown suggestion never jumps onto a look-alike block when its own block is cut', async () => {
+    const bram = '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Age: nineteen\n- Home: Northgate\n';
+    const cora = '## Cora\n- Role: guard of the north wall\n- Eyes: grey\n- Age: nineteen\n- Home: Northgate\n';
+    const both = bram + '\n' + cora;
+    const at = both.indexOf('nineteen');
+    const sug = { id: 's-0001', agent: 'claude', date: '2026-12-22T09:00:00.000Z', asked: 'update age', chapter: 1, kind: 'fact', why: 'Bram is twenty.', state: 'open', ...anchor(both, at, at + 8, 'twenty'), instead: 'twenty' };
+    const { p, one } = await open([sug], { before: (a) => fs.writeFileSync(a.file(1), cora) });
+    await p.waitForSelector('.read-foot >> text=/^1 edit$/');
+    equal(await p.locator('.ed-in[data-id=s-0001]').count(), 0, 'not drawn onto Cora');
+    await p.keyboard.press('Alt+n');
+    await p.waitForSelector('.sug.here:has-text("You have changed these words since.")');
+    equal(await p.locator('.sug.here >> text=Take').count(), 0, 'cannot be taken on Cora');
+    await p.keyboard.press('Alt+t');
+    equal(one(), cora, 'Cora stays untouched');
+  }),
 ];
 const lanes = [checks.filter((_, i) => i % 2), checks.filter((_, i) => i % 2 === 0)]; await Promise.all(lanes.map(async (l) => { for (const c of l) await c(); }));
 await t.finish();

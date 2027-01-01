@@ -68,7 +68,7 @@ const change = (archiveDir, ms, id, fn) => apart(archiveDir, ms, async () => { c
 function pointed(raw) {
   const a = raw && typeof raw === 'object' ? raw : {}, out = {};
   if (Number.isInteger(a.n)) out.n = a.n; else if (typeof a.path === 'string' && a.path) out.path = validateRelPath(a.path);
-  const p = a.part; if ((out.n || out.path) && p && typeof p.words === 'string' && p.words.trim()) out.part = { before: plain(String(p.before || '')).slice(-200), words: plain(p.words).slice(0, 20_000), after: plain(String(p.after || '')).slice(0, 200), at: Number(p.at) || 0 }; if (typeof a.name === 'string' && a.name.trim()) out.name = short(a.name, 120);
+  const p = a.part; if ((out.n || out.path) && p && typeof p.words === 'string' && p.words.trim()) out.part = { before: plain(String(p.before || '')).slice(-2000), words: plain(p.words).slice(0, 20_000), after: plain(String(p.after || '')).slice(0, 2000), at: Number(p.at) || 0, ...(Array.isArray(p.need) && p.need.length <= 4 && p.need.every(Number.isInteger) && { need: p.need }) }; if (typeof a.name === 'string' && a.name.trim()) out.name = short(a.name, 120);
   if (a.selectionOnly === true && out.n && !out.name) out.selectionOnly = true;
   if (!Object.keys(out).length) out.novel = true; return out;
 }
@@ -592,7 +592,7 @@ export function decide(text, was, entries, { note = false, showFirst = false, se
   const sides = (l) => l.map((d) => ({ by: its(d).by, words: d.instead || d.words, why: its(d).why || '' }));
   if (tooMuch(text, laid.text)) { const less = laid.done.filter((c) => c.words.length > c.instead.length); for (const c of less) { read.set(c, c.at); waits.push(c); } laid = layIn(text, laid.done.filter((c) => !less.includes(c))); }
   for (const [c, l] of clash) if (!over(c, laid.done).length) { read.set(c, c.at); waits.push(Object.assign(c, { sides: sides(l) })); }
-  for (const c of waits) if (c.place !== false) { const to = c.at + laid.done.reduce((n, d) => (d.at + d.words.length <= c.at ? n + d.instead.length - d.words.length : n), 0), i = laid.text.startsWith(c.words, to) && !laid.done.some((d) => d.at < c.at + c.words.length && d.at + d.words.length > c.at) ? to : placeOf(laid.text, c, c.words); const e = entries.find((x) => x.id === c.id); if (i >= 0) Object.assign(c, anchor(laid.text, i, i + c.words.length)); else if (e.proposed) Object.assign(e, { state: 'lost', problem: 'twice' }); }       // what waits is known by what stands there now, and by the others when they are in
+  for (const c of waits) if (c.place !== false) { const to = c.at + laid.done.reduce((n, d) => (d.at + d.words.length <= c.at ? n + d.instead.length - d.words.length : n), 0), i = laid.text.startsWith(c.words, to) && !laid.done.some((d) => d.at < c.at + c.words.length && d.at + d.words.length > c.at) ? to : placeOf(laid.text, c, c.words); const e = entries.find((x) => x.id === c.id); if (i >= 0) Object.assign(c, anchor(laid.text, i, i + c.words.length, c.instead)); else if (e.proposed) Object.assign(e, { state: 'lost', problem: 'twice' }); }       // what waits is known by what stands there now, and by the others when they are in
   for (const [c] of clash) { const l = over(c, laid.done), it = l.length && versus(text, laid, c, l); if (it) { const w = { ...it, id: c.id, sides: sides(l) }; read.set(w, c.at); waits.push(w); } else if (l.length) Object.assign(its(c), { state: 'lost', problem: 'twice' }); }
   for (const c of layIn(laid.text, waits.filter((c) => c.place !== false && laid.text.startsWith(c.words, c.at))).done) { const { to, ...own } = c; Object.assign(waits.find((x) => x.id === c.id), own); }       // two that go side by side share the line between them
   const done = laid.done.map(({ to, ...c }) => { const it = { ...c, at: to }; read.set(it, c.at); return it; }); seated([...done, ...waits.filter((c) => c.place !== false)], (c) => read.get(c)); return { text: laid.text, made: done, waits: waits.filter((c) => entries.find((e) => e.id === c.id).state !== 'lost') };
@@ -611,7 +611,7 @@ async function newPage(archiveDir, rel, content) {
 }
 const nameOfVersion = (r) => short(`Before ${(r.agents || [r.agent]).map((a) => AGENT_DISPLAY_NAME[a]).join(', ')}: ${r.ask}`, 90), told = ({ by, doubts, disputed, answer, since }) => ({ ...(by && { by }), ...(doubts && { doubts }), ...(disputed && { disputed }), ...(answer && { answer }), ...(since && { since }) });
 const further = (e) => (e.beyond ? { beyond: e.beyond, ...(e.story && { story: e.story }) } : {});       // beside your words too it says that it goes further than you asked
-const settledAs = (e, c, state) => { Object.assign(e, { before: c.before, words: c.words, after: c.after, at: c.at, instead: c.instead, ...(c.now && { now: c.now }), ...(c.seat && { seat: c.seat }), ...(c.sides && { disputed: true, doubts: [...(e.doubts || []), ...c.sides] }), state }); delete e.asked; };
+const settledAs = (e, c, state) => { Object.assign(e, { before: c.before, words: c.words, after: c.after, at: c.at, instead: c.instead, ...(c.need && { need: c.need }), ...(c.now && { now: c.now }), ...(c.seat && { seat: c.seat }), ...(c.sides && { disputed: true, doubts: [...(e.doubts || []), ...c.sides] }), state }); delete e.asked; };
 
 async function put(archiveDir, ms, id, got, was) {
   await apart(archiveDir, ms, async () => {
@@ -633,7 +633,7 @@ async function put(archiveDir, ms, id, got, was) {
       }, { before: async ({ list }) => { r.version ||= (await createNamedVersion(archiveDir, ms, { name: nameOfVersion(r) })).version.id; await jot(list); } });
       for (const c of work.list) settledAs(entry(fresh, c), c, 'made'); later.push(...work.waits);
     }
-    const beside = later.filter((c) => c.place !== false && c.words.trim()), ids = beside.length ? await addSuggestions(archiveDir, ms, beside.map((c) => { const e = entry(fresh, c); return { agent: e.by || r.agent, asked: r.ask, chapter: e.n, before: c.before, words: c.words, after: c.after, instead: c.instead, why: e.why, ...further(e), at: c.at, from: id }; })) : [];
+    const beside = later.filter((c) => c.place !== false && c.words.trim()), ids = beside.length ? await addSuggestions(archiveDir, ms, beside.map((c) => { const e = entry(fresh, c); return { agent: e.by || r.agent, asked: r.ask, chapter: e.n, before: c.before, words: c.words, after: c.after, instead: c.instead, ...(c.need && { need: c.need }), why: e.why, ...further(e), at: c.at, from: id }; })) : [];
     for (const c of later) { const e = entry(fresh, c), i = beside.indexOf(c); settledAs(e, c, 'waiting'); if (i >= 0) e.suggestion = ids[i]; else if (c.place === false) e.problem = 'lost'; }
     const protectedNotes = new Set((await choices(archiveDir)).map(r => r.path));
     for (const [rel, l] of notes) {
@@ -678,7 +678,7 @@ async function turn(archiveDir, ms, id, only, back) {
     if (back && (only || !stayed.length)) for (const e of all) if (e.state === 'waiting' && (!only || only.includes(e.id))) e.state = 'left';       // when something had to stay, what waits stays in sight
     if (again) for (const e of all) if (e.along) { if (e.state === 'left') e.state = 'waiting'; delete e.along; }
     if (!back && only) for (const f of r.found || []) if (only.includes(f.id) && f.state === 'meant') f.state = 'open';
-    const told = Object.fromEntries(r.changes.filter((c) => c.suggestion).map((c) => [c.suggestion, c.state === 'made' ? 'taken' : c.state === 'waiting' ? 'open' : 'left'])); if (Object.keys(told).length) { await settleSuggestions(archiveDir, ms, told); await placeSuggestions(archiveDir, ms, new Map(r.changes.filter((c) => c.suggestion && c.state === 'waiting').map((c) => [c.suggestion, { before: c.before, after: c.after, at: c.at }]))); }
+    const told = Object.fromEntries(r.changes.filter((c) => c.suggestion).map((c) => [c.suggestion, c.state === 'made' ? 'taken' : c.state === 'waiting' ? 'open' : 'left'])); if (Object.keys(told).length) { await settleSuggestions(archiveDir, ms, told); await placeSuggestions(archiveDir, ms, new Map(r.changes.filter((c) => c.suggestion && c.state === 'waiting').map((c) => [c.suggestion, { before: c.before, after: c.after, at: c.at, ...(c.need && { need: c.need }) }]))); }
     if (['done', 'back'].includes(r.state) && !r.against) r.state = all.some((e) => ['made', 'waiting'].includes(e.state)) || !back && r.state === 'done' ? 'done' : 'back';
     if (back) for (const e of all) if (stood.get(e) !== e.state) { if (!only || r.state === 'back') e.along = true; else delete e.along; }       // the last step back is what Put it in again undoes
     await keep(archiveDir, ms, r); return { ...r, ...(stayed.length && { stayed }) };
@@ -751,7 +751,7 @@ export async function besideAsked(archiveDir, ms, id, only) {
     const r = await read(archiveDir, ms, id), { texts } = await getDraft(archiveDir, ms), gone = [];
     for (const c of r.changes) if (c.state === 'made' && only.includes(c.id)) { const text = plain((c.n ? texts[formatChapterKey(c.n)]?.text : (await getNote(archiveDir, c.path).catch(() => null))?.content) || ''); if (standsAs(text, c, c.instead)) continue; c.state = 'waiting'; delete c.seen; const at = placeOf(text, c, c.words), now = at >= 0 ? { at } : standing(text, c, { note: !c.n });
       if (!now) c.problem = 'lost'; else { Object.assign(c, now); if (c.n && c.words.trim()) gone.push(c); } }       // you changed the very words: it is laid over what you made of them, or told as not put in
-    const ids = gone.length ? await addSuggestions(archiveDir, ms, gone.map((c) => ({ agent: c.by || r.agent, asked: r.ask, chapter: c.n, before: c.before, words: c.words, after: c.after, instead: c.instead, why: c.why, ...further(c), at: c.at, from: id }))) : []; gone.forEach((c, i) => { c.suggestion = ids[i]; });
+    const ids = gone.length ? await addSuggestions(archiveDir, ms, gone.map((c) => ({ agent: c.by || r.agent, asked: r.ask, chapter: c.n, before: c.before, words: c.words, after: c.after, instead: c.instead, ...(c.need && { need: c.need }), why: c.why, ...further(c), at: c.at, from: id }))) : []; gone.forEach((c, i) => { c.suggestion = ids[i]; });
     return keep(archiveDir, ms, r);
   });
 }

@@ -11,7 +11,7 @@ import { anchor, locate } from '../desk/passage.js';
 import { indexAt, section, sectionOf, sections, structural } from '../studio/text.js';
 import { move } from '../reader/margin.js';
 import { makeAsking, mendsOf } from './asking.js';
-import { arrived, called as calledBy, counted, drawnOf, entries, goesWith, handOf, eyeOf, inShort, makeBack, many, onWay, unseen, whoDid } from './back.js';
+import { arrived, called as calledBy, counted, drawnOf, entries, goesWith, handOf, eyeOf, inShort, makeBack, many, onWay, stayedNote, unseen, whoDid } from './back.js';
 import { stretches, together } from './stand.js';
 import { isIn, placeOf as near } from './near.js';
 import { makeThread } from './thread.js';
@@ -73,7 +73,7 @@ export function makeAsked(room) {
     }
     const view = room.view(), all = marks().filter((x) => x.id.startsWith(r.id + '/')), cur = here(view.state), at = all.find((x) => x.id === cur); if (at) return at.from; const box = view.scrollDOM.getBoundingClientRect(), a = view.lineBlockAtHeight(view.scrollDOM.scrollTop).from, b = view.lineBlockAtHeight(view.scrollDOM.scrollTop + box.height * .8).to, near = all.find((x) => x.from >= a && x.from <= b); if (near) return near.from; const p = view.state.field(field).find((x) => x.place === r.id)?.from ?? placeOf(r); return p ?? all[0]?.from ?? null; }
   const wide = () => { const P = room.sides()?.P; if (!P) return 280; return room.narrow() ? 408 : P.left.getBoundingClientRect().width / (room.scale?.() || 1) - (parseFloat(getComputedStyle(P.left).getPropertyValue('--thr-in')) || 0); };
-  const act = async (r, what, body) => { try { if (what === 'back' || what === 'take' || (r.checkNotes && what === 'go-on')) await room.save(); const { asked } = await room.api('POST', `${url}/${r.id}/${what}`, body || {}); list = list.map((x) => (x.id === asked.id ? asked : x)); if (what === 'back' || what === 'take') { mine.add(r.id); await room.follow?.(true); } beside(asked); if (asked.stayed?.length) room.say(`${many(asked.stayed.length, 'change')} stayed: you have written there since.`); mark(); draw(); return asked; } catch (e) { room.say(e.message || 'That did not work.'); return null; } };
+  const act = async (r, what, body) => { try { if (what === 'back' || what === 'take' || (r.checkNotes && what === 'go-on')) await room.save(); const { asked } = await room.api('POST', `${url}/${r.id}/${what}`, body || {}); list = list.map((x) => (x.id === asked.id ? asked : x)); if (what === 'back' || what === 'take') { mine.add(r.id); await room.follow?.(true); } beside(asked); if (asked.stayed?.length) room.say(stayedNote(asked, what)); mark(); draw(); return asked; } catch (e) { room.say(e.message || 'That did not work.'); return null; } };
   function away(r) { shut.add(r.id); mine.delete(r.id); mark(); draw(); room.api('POST', `${url}/${r.id}/seen`, {}).catch(() => {}); room.view().focus(); }
   const mending = new Set();
   function pointPair(r, f) {

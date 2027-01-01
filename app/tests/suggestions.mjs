@@ -103,4 +103,23 @@ await check('PATCH places updates a suggestion’s saved chapter and anchor, and
   equal(bad.status, 400, 'rejects non-positive chapter');
 });
 
+await check('a suggestion never jumps onto a look-alike block when its own block is gone or duplicated', () => {
+  const bramLine = 'Bram stood by the north wall gate with grey eyes and age nineteen in the dark wool coat of Northgate.';
+  const coraLine = 'Cora stood by the north wall gate with grey eyes and age nineteen in the dark wool coat of Northgate.';
+  const bothLines = bramLine + '\n\n' + coraLine + '\n';
+  const p = proposal({ words: bramLine, instead: bramLine.replace('nineteen', 'twenty') }, bothLines, 0, bothLines.length);
+  ok(p && locate(bothLines, p) === bothLines.indexOf('nineteen'), 'finds Bram when both paragraphs exist');
+  equal(locate(coraLine + '\n', p), -1, 'never jumps to Cora when Bram is cut');
+  equal(locate(bramLine + '\n\n' + bramLine + '\n', p), -1, 'refuses when two identical Bram paragraphs exist');
+  const bram = '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Age: nineteen\n- Home: Northgate\n';
+  const cora = '## Cora\n- Role: guard of the north wall\n- Eyes: grey\n- Age: nineteen\n- Home: Northgate\n';
+  const both = bram + '\n' + cora, at = both.indexOf('nineteen');
+  const a = anchor(both, at, at + 8, 'twenty');
+  equal([locate(both, a), locate(cora, a)], [at, -1], 'anchored suggestion from multi-line sheet never jumps to Cora');
+  const pad = 'a coil of hemp rope, '.repeat(120);
+  const huge = pad + 'a coil of hemp rope, ' + pad + 'a coil of hemp rope, ' + pad;
+  const ambig = anchor(huge, pad.length, pad.length + 21, 'a coil of flax rope, ');
+  equal([ambig.need[0], ambig.need[1], locate(huge, ambig)], [-1, -1, -1], 'refuses un-anchorable >2000-char identical region');
+});
+
 resetConversationRunner(); for (const s of servers) await (s.close?.() ?? s.stop?.()); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); console.log(`failed: ${failed}`); process.exit(failed ? 1 : 0);
