@@ -372,15 +372,17 @@ try {
       await p.keyboard.press('Escape');
       await waitForCondition(async () => (await p.evaluate((txt) => window.ALEXANDRIA.annotations.some(a => a.note === txt), tc.text)), `${tc.name}: note saved`);
 
-      // Remove the note via M on its words -> "Note removed." + Undo appears
+      // Remove the note via Unmark in the selection bar -> "Note removed." + Undo appears
       await selectSpan(tc.blk, tc.noteSpan[0], tc.noteSpan[1]);
-      await p.keyboard.press('m');
+      await p.waitForSelector('.selbar:not([hidden])');
+      await p.locator('.selbar button', { hasText: 'Unmark' }).click();
       await p.waitForFunction(() => document.querySelector('.read-foot')?.classList.contains('saying')
         && (document.querySelector('.read-foot')?.textContent || '').includes('Note removed.'));
 
       // Mark the new span (partly overlapping / same / inside) -> "Note removed." + Undo MUST stay!
       await selectSpan(tc.blk, tc.markSpan[0], tc.markSpan[1]);
-      await p.keyboard.press('m');
+      await p.waitForSelector('.selbar:not([hidden])');
+      await p.locator('.selbar button', { hasText: /^Mark\b/ }).click();
       await p.waitForTimeout(250);
       const stillSaying = await p.evaluate(() => ({
         saying: Boolean(document.querySelector('.read-foot')?.classList.contains('saying')),
@@ -438,7 +440,7 @@ try {
       assert.ok(ch67, 'Moby-Dick chapter 67 found');
 
       await p.evaluate((tid) => { location.hash = `#reader/${tid}`; }, ch67);
-      await p.waitForSelector('.page.reading .book');
+      await p.waitForSelector('.book .blk');
       await ensurePages(p, true);
       await p.waitForTimeout(500);
 
