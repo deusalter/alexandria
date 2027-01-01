@@ -177,8 +177,8 @@ export function hiddenLink(raw) {
 /** An address that opens a page in Obsidian, or its file, says the page's name: obsidian://open?vault=Mine&file=Diary%2FMarch */
 const PAGE_ADDRESS = /(?:obsidian:(?=[/%]|[\w-]+\?)|file:(?=\/))(?:(?!(?:obsidian|file):\/|\\")[^\s<>"])+/gi;
 const SCHEME = /^\s*(?:obsidian:(?=[/%]|[\w-]+\?)|file:(?=\/))\/*/i;
-/** A web address that carries an encoded or plain obsidian:// or file:// address inside it. */
-const WEB_WITH_PAGE = /https?:\/\/(?:(?!\\")[^\s<>"])*?(?:obsidian|file)(?:%(?:25)*3a|:)(?:(?!\\")[^\s<>"])*/gi;
+/** A web address that may carry an encoded or plain obsidian:// or file:// address inside it. */
+const WEB_URL = /https?:\/\/(?:(?!\\")[^\s<>"])+/gi;
 const EMBEDDED_PAGE_START = /(?:obsidian|file)(?:%(?:25)*3a|:)/i;
 /** The end of such an address, where a text begins in the middle of one. */
 const CUT_PAGE_START = /^((?:…|\.\.\.)?)(?!(?:https?|ftp):\/\/)((?:(?!obsidian:|file:\/)[^\s<>"()[\]…])*(?:%[0-9a-f]{2}|[?&][\w-]+=)(?:(?!obsidian:|file:\/)[^\s<>"])*)/i;
@@ -349,7 +349,9 @@ function hideAddress(raw, names, cutHere, said) {
 
 /** Extract any obsidian:// or file:// addresses embedded (plain or encoded) inside a web URL. */
 function embeddedPageAddresses(url) {
-  if (!EMBEDDED_PAGE_START.test(url)) return [];
+  const first = url.search(EMBEDDED_PAGE_START);
+  if (first < 0) return [];
+  const tail = url.slice(first);
   const out = new Set();
   const scan = (s) => {
     for (const reading of partReadings(s)) {
@@ -357,7 +359,7 @@ function embeddedPageAddresses(url) {
       for (let m; (m = PAGE_ADDRESS.exec(reading));) out.add(m[0]);
     }
   };
-  scan(url);
+  scan(tail);
   for (const seg of url.split(/[?&#;]/).slice(1)) {
     const eq = seg.indexOf('=');
     const val = eq >= 0 ? seg.slice(eq + 1) : seg;
@@ -683,8 +685,11 @@ function hideIn(text, names, { within = false, beside = '', said = null, whole =
       if (!to) return raw;
       return `${(to.told && !label) || tells(words, to.found) ? '[…]' : first}${label && to.told ? '[…]' : second || ''}`;
     })
-    .replace(PAGE_ADDRESS, (raw, at, all) => addressHeld(raw) ?? hideAddress(raw, names, !whole && /^(?:\n|"|<|$)/.test(all.slice(at + raw.length)), said))
-    .replace(WEB_WITH_PAGE, (raw, at, all) => hideWebWithPage(raw, names, !whole && /^(?:\n|"|<|$)/.test(all.slice(at + raw.length)), said))
+    .replace(PAGE_ADDRESS, (raw, at, all) => addressHeld(raw) ?? hideAddress(raw, names, !whole && /^(?:\n|"|<|$)/.test(all.slice(at + raw.length)), said));
+  if (EMBEDDED_PAGE_START.test(text)) {
+    text = text.replace(WEB_URL, (raw, at, all) => (EMBEDDED_PAGE_START.test(raw) ? hideWebWithPage(raw, names, !whole && /^(?:\n|"|<|$)/.test(all.slice(at + raw.length)), said) : raw));
+  }
+  text = text
     .replace(CUT_PAGE_START, (raw, dots, rest) => {
       if (within || whole) return raw; // a part of an address, not a text that begins in one
       if (heldIn(rest).length) return addressHeld(rest);
