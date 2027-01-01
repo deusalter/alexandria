@@ -246,30 +246,46 @@ export function mount(host, route, ctx) {
     : null;
   const count = h('span', { class: 'read-n', title: 'Go to page (G)', onclick: () => { if (!scan) toggleGoto(count); } });
   const leftEl = h('span', { class: 'read-left', hidden: true });
-  const FOOT_MODES = ['foot-no-left', 'foot-wide', 'foot-no-time', 'foot-compact', 'foot-no-name', 'foot-least', 'foot-page-only', 'foot-no-page'];
+  const tailEl = h('span', { class: 'read-tail' }, leftEl);
+  const FOOT_MODES = ['foot-no-year', 'foot-no-time', 'foot-no-left', 'foot-wide', 'foot-flow', 'foot-compact', 'foot-no-name', 'foot-least', 'foot-page-only', 'foot-no-page'];
   // Order of giving way when the foot is tight (at any window width or text scale):
-  // 1) "N left in this chapter" goes first, 2) unequal 1fr slack yields to auto,
-  // 3) reading time / year link goes before the chapter name shortens,
-  // 4) the name / way-back shortens with ellipsis, 5) Pages/Full yield to Type and padding tightens,
-  // 6) the name goes, 7) Listen steps aside: it has its key, 8) the page stands without "of N".
+  // 1) the way to "Your reading", 2) reading time (leaving "N left in this chapter"),
+  // 3) "N left in this chapter" last, 4) unequal 1fr slack yields to auto and name/way-back shortens,
+  // 5) Pages/Full yield to Type and padding tightens, 6) the name goes,
+  // 7) Listen steps aside: it has its key, 8) the page stands without "of N".
   // The page number (.read-n) is never cut: with no room for it at all, it is not there.
-  let fitFrame = 0;
-  function fitFoot() {
+  let fitFrame = 0, fitCycling = false, lastTailShift = 0, lastCoreKey = '';
+  function fitFoot(opts) {
+    if (opts?.cycling) fitCycling = true;
     if (!dead && !fitFrame) fitFrame = requestAnimationFrame(() => {
-      fitFrame = 0;
-      layoutFoot();
+      const cycling = fitCycling;
+      fitFrame = 0; fitCycling = false;
+      layoutFoot({ cycling });
     });
   }
-  function fitFootNow() {
+  function fitFootNow(opts) {
+    const cycling = Boolean(opts?.cycling || fitCycling);
     if (fitFrame) { cancelAnimationFrame(fitFrame); fitFrame = 0; }
-    layoutFoot();
+    fitCycling = false;
+    layoutFoot({ cycling });
   }
-  function layoutFoot() {
+  let tailMeasureCtx = null;
+  function measureFootText(s) {
+    const cs = getComputedStyle(place);
+    const fs = parseFloat(cs.fontSize) || 14;
+    if (!s) return 0;
+    tailMeasureCtx ||= document.createElement('canvas').getContext('2d');
+    if (!tailMeasureCtx) return Math.ceil(s.length * fs * 0.52);
+    tailMeasureCtx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    return Math.ceil(tailMeasureCtx.measureText(s).width);
+  }
+  function layoutFoot({ cycling = false } = {}) {
     if (dead || scan || !foot.isConnected || foot.classList.contains('saying')) return;
     const f = foot.getBoundingClientRect();
     if (f.width <= 0) return;
     const prevFocus = document.activeElement;
     if (FOOT_MODES.some((m) => foot.classList.contains(m))) foot.classList.remove(...FOOT_MODES);
+    if (place.style.getPropertyValue('--tail-shift')) place.style.removeProperty('--tail-shift');
     const nameEl = place.querySelector(':scope > :is(.read-name, .way-back)');
     if (nameEl?.classList.contains('way-back') && nameEl.dataset.full && nameEl.textContent !== nameEl.dataset.full) {
       nameEl.textContent = nameEl.dataset.full;
@@ -277,29 +293,143 @@ export function mount(host, route, ctx) {
     const actsOut = () => actsFar.getBoundingClientRect().right > f.right + 0.5 || actsNear.getBoundingClientRect().left < f.left - 0.5;
     const actsHit = () => {
       const m = middle.getBoundingClientRect();
-      return m.width <= 0 || actsNear.getBoundingClientRect().right > m.left + 0.5 || m.right > actsFar.getBoundingClientRect().left + 0.5 || actsOut();
+      const tr = tailEl.isConnected && tailEl.offsetWidth > 0 ? tailEl.getBoundingClientRect() : m;
+      return m.width <= 0 || actsNear.getBoundingClientRect().right > Math.min(m.left, tr.left) + 0.5 || Math.max(m.right, tr.right) > actsFar.getBoundingClientRect().left + 0.5 || actsOut();
     };
-    const tight = () => place.scrollWidth > place.clientWidth + 1
+    const coreOver = () => {
+      if (foot.classList.contains('foot-flow')) return place.scrollWidth > place.clientWidth + 1;
+      if (!count.textContent) return false;
+      const pr = place.getBoundingClientRect(), cr = count.getBoundingClientRect();
+      return cr.left < pr.left - 0.5 || cr.right > pr.right + 0.5;
+    };
+    const tight = () => coreOver()
       || Boolean(nameEl && nameEl.offsetWidth > 0 && nameEl.scrollWidth > nameEl.clientWidth + 1)
       || actsHit();
     const numCut = () => {
       if (!count.textContent) return false;
       const b = count.getBoundingClientRect(), p = place.getBoundingClientRect();
-      return b.width <= 0 || b.left < p.left - 0.5 || b.right > p.right + 0.5 || b.left < f.left - 0.5 || b.right > f.right + 0.5;
+      return b.width <= 0 || b.left < p.left - 0.5 || b.right > p.right + 0.5
+        || b.left < actsNear.getBoundingClientRect().right + 0.5
+        || b.right > actsFar.getBoundingClientRect().left - 0.5
+        || b.left < f.left - 0.5 || b.right > f.right + 0.5;
     };
-    if (!leftEl.hidden && tight()) foot.classList.add('foot-no-left');
-    if (tight()) foot.classList.add('foot-wide');
-    if (place.querySelector('.read-time, .read-year') && tight()) foot.classList.add('foot-no-time');
-    if (nameEl?.classList.contains('way-back') && nameEl.dataset.short && (tight() || numCut() || actsHit())) {
+
+    const footCs = getComputedStyle(foot);
+    const rtl = footCs.direction === 'rtl';
+    const gap = parseFloat(footCs.columnGap) || 12;
+    const nearR = actsNear.getBoundingClientRect().right;
+    const farL = actsFar.getBoundingClientRect().left;
+    const freeLeft = nearR + gap;
+    const freeRight = farL - gap;
+    const freeW = freeRight - freeLeft;
+    let pRect = place.getBoundingClientRect();
+    let nameClip = nameEl && nameEl.offsetWidth > 0 ? Math.max(0, nameEl.scrollWidth - nameEl.clientWidth) : 0;
+    let coreNaturalW = pRect.width + nameClip;
+    if (!ctx.quote && nameEl?.classList.contains('way-back') && nameEl.dataset.short && coreNaturalW > freeW + 0.5) {
       nameEl.textContent = nameEl.dataset.short;
+      pRect = place.getBoundingClientRect();
+      nameClip = Math.max(0, nameEl.scrollWidth - nameEl.clientWidth);
+      coreNaturalW = pRect.width + nameClip;
     }
-    if (numCut() || actsHit() || (nameEl?.classList.contains('way-back') && nameEl.offsetWidth < Math.min(nameEl.scrollWidth, 72))) {
-      foot.classList.add('foot-compact');
+    if (!ctx.quote && coreNaturalW <= freeW + 0.5 && (nameClip > 1 || pRect.left < freeLeft - 0.5 || pRect.right > freeRight + 0.5)) {
+      foot.classList.add('foot-wide');
+      pRect = place.getBoundingClientRect();
+      nameClip = nameEl && nameEl.offsetWidth > 0 ? Math.max(0, nameEl.scrollWidth - nameEl.clientWidth) : 0;
+      coreNaturalW = pRect.width + nameClip;
     }
-    if (numCut() || actsOut()) foot.classList.add('foot-no-name');
-    if (numCut() || actsNear.getBoundingClientRect().right > actsFar.getBoundingClientRect().left + 0.5 || actsOut()) foot.classList.add('foot-least');
-    if (numCut()) foot.classList.add('foot-page-only');
-    if (numCut()) foot.classList.add('foot-no-page');
+    const coreFits = !ctx.quote && nameClip <= 1 && pRect.width > 0 && pRect.width <= freeW + 0.5 && !actsOut() && !coreOver();
+
+    if (coreFits) {
+      const avail = Math.max(0, freeW - pRect.width);
+      const fs = parseFloat(getComputedStyle(place).fontSize) || 14;
+      const dotW = Math.ceil(fs * 0.95);
+      const candleW = Math.ceil(fs * 1.25);
+      const ps = pace?.state?.() || { keep: false, answered: true, hasTime: false, merged: false, hasYear: false, currentText: '', estTime: null };
+      const hasLeft = !leftEl.hidden && Boolean(leftEl.textContent.trim());
+      const leftW = hasLeft ? (dotW + measureFootText(leftEl.textContent.trim())) : 0;
+      const wantTime = Boolean(ps.hasTime || (ps.keep && !ps.answered && ps.estTime));
+      const timeObj = ps.hasTime ? { text: ps.currentText, merged: ps.merged } : (wantTime ? ps.estTime : null);
+      const timeBtnW = timeObj?.text ? (dotW + measureFootText(timeObj.text) + Math.ceil(fs * 0.25)) : 0;
+      const wantYear = Boolean(ps.hasYear || (ps.keep && !ps.answered));
+      const yearW = wantYear ? (wantTime ? candleW : (dotW + candleW + measureFootText('Your reading') + Math.ceil(fs * 0.2))) : 0;
+      const estAllW = wantTime ? ((timeObj?.merged ? timeBtnW : leftW + timeBtnW) + yearW) : (leftW + yearW);
+      const estNoYearW = wantTime ? (timeObj?.merged ? timeBtnW : leftW + timeBtnW) : leftW;
+      const liveW = () => (tailEl.isConnected ? tailEl.offsetWidth : 0);
+
+      // Drop only what does not fit, in order: way to "Your reading", time, last the count.
+      let targetTailW = 0;
+      const fitsRung = (estW) => {
+        const w = ps.answered ? liveW() : Math.max(estW, liveW());
+        return w <= avail + 0.5 ? w : -1;
+      };
+      let chosen = fitsRung(estAllW);
+      if (chosen >= 0) {
+        targetTailW = chosen;
+      } else {
+        foot.classList.add('foot-no-year');
+        chosen = fitsRung(estNoYearW);
+        if (chosen >= 0) {
+          targetTailW = chosen;
+        } else {
+          foot.classList.add('foot-no-time');
+          chosen = hasLeft ? fitsRung(leftW) : 0;
+          if (hasLeft && chosen >= 0) {
+            targetTailW = chosen;
+          } else {
+            foot.classList.add('foot-no-left');
+            targetTailW = 0;
+          }
+        }
+      }
+
+      const coreKey = `${placed || ''}|${countShown}|${Math.round(f.width)}|${foot.classList.contains('foot-wide') ? 1 : 0}`;
+      const keepShift = coreKey === lastCoreKey && (cycling || targetTailW > 0);
+      const footCenter = (f.left + f.right) / 2;
+      const totalW = pRect.width + targetTailW;
+      let shift = 0;
+      if (!rtl) {
+        const idealL = footCenter - totalW / 2;
+        const clampedL = Math.max(freeLeft, Math.min(freeRight - totalW, idealL));
+        shift = Math.round(clampedL - pRect.left);
+        if (keepShift) {
+          const keptL = pRect.left + lastTailShift;
+          if (keptL >= freeLeft - 0.5 && keptL + totalW <= freeRight + 0.5) shift = lastTailShift;
+        }
+      } else {
+        const idealR = footCenter + totalW / 2;
+        const clampedR = Math.max(freeLeft + totalW, Math.min(freeRight, idealR));
+        shift = Math.round(clampedR - pRect.right);
+        if (keepShift) {
+          const keptR = pRect.right + lastTailShift;
+          if (keptR <= freeRight + 0.5 && keptR - totalW >= freeLeft - 0.5) shift = lastTailShift;
+        }
+      }
+      lastTailShift = shift;
+      lastCoreKey = coreKey;
+      if (shift) place.style.setProperty('--tail-shift', `${shift}px`);
+    } else {
+      lastTailShift = 0;
+      lastCoreKey = '';
+      foot.classList.add('foot-wide', 'foot-flow');
+      if (!ctx.quote) {
+        if (tight()) foot.classList.add('foot-no-year');
+        if (tight()) foot.classList.add('foot-no-time');
+        if (!leftEl.hidden && tight()) foot.classList.add('foot-no-left');
+      } else {
+        if (!leftEl.hidden && tight()) foot.classList.add('foot-no-left');
+        if (place.querySelector('.read-time, .read-year') && tight()) foot.classList.add('foot-no-time');
+      }
+      if (nameEl?.classList.contains('way-back') && nameEl.dataset.short && (tight() || numCut() || actsHit())) {
+        nameEl.textContent = nameEl.dataset.short;
+      }
+      if (numCut() || actsHit() || (nameEl?.classList.contains('way-back') && nameEl.offsetWidth < Math.min(nameEl.scrollWidth, 72))) {
+        foot.classList.add('foot-compact');
+      }
+      if (numCut() || actsOut()) foot.classList.add('foot-no-name');
+      if (numCut() || actsNear.getBoundingClientRect().right > actsFar.getBoundingClientRect().left + 0.5 || actsOut()) foot.classList.add('foot-least');
+      if (numCut()) foot.classList.add('foot-page-only');
+      if (numCut()) foot.classList.add('foot-no-page');
+    }
     if (prevFocus && prevFocus.isConnected && document.activeElement !== prevFocus && getComputedStyle(prevFocus).display !== 'none') {
       prevFocus.focus({ preventScroll: true });
     }
@@ -384,7 +514,6 @@ export function mount(host, route, ctx) {
       }
     }
     // Set only when it says something else: each word put on the page is work for all of it, and a button you stand on stays.
-    const tail = [place.querySelector('.read-time'), place.querySelector('.read-year')].filter(Boolean);
     if (says !== placed && to) {
       const wb = h('button', { type: 'button', class: 'way-back', ...keyed('Alt ←'), onclick: back }, to);
       wb.dataset.full = to;
@@ -392,7 +521,7 @@ export function mount(host, route, ctx) {
       place.replaceChildren(
         ...(bookLink ? [bookLink, h('span', { class: 'read-sep', 'aria-hidden': 'true' }, '·')] : []),
         wb,
-        count, leftEl, ...tail,
+        count, tailEl,
       );
     } else if (says !== placed) {
       const sameTitle = (a, b) => String(a || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() === String(b || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -400,7 +529,7 @@ export function mount(host, route, ctx) {
       place.replaceChildren(
         ...(bookLink ? [bookLink] : []),
         ...(showName ? [...(bookLink ? [h('span', { class: 'read-sep', 'aria-hidden': 'true' }, '·')] : []), h('bdi', { class: 'read-name' + (capitals(name) ? ' capitals' : '') }, printed(name, book.lang))] : []),
-        count, leftEl, ...tail,
+        count, tailEl,
       );
     } else if (to) {
       const wb = place.querySelector(':scope > .way-back');
@@ -1689,7 +1818,7 @@ export function mount(host, route, ctx) {
   ensureOriginalButton();
   syncPages();
   if (ocrFoot && !book.work.machineReading) renderOcrFoot('ready');
-  pace = readingTime({ ctx, book, flow, root, sight, place, onDraw: fitFoot,
+  pace = readingTime({ ctx, book, flow, root, sight, place, tail: tailEl, onDraw: fitFoot,
     choosing: () => line.open, blocked: () => scan || panel.open || plate.open || visit.on || ctx.over?.({ key: 'k' }),
     aside: () => look?.open || notes.showing || root.contains(document.activeElement) && document.activeElement.matches(EDITING) });
   const ready = show(route); paint(); pressed(); if (original?.open) original.draw(); notes.recover();   // words that a closed window left behind
