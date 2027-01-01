@@ -62,6 +62,19 @@ export function closeOne() {
     redraw();
     return true;
   }
+  if (S?.manual && Array.isArray(S.found) && S.found.length && !S.report) {
+    S.manual = false;
+    S.unsent = false;
+    redraw();
+    return true;
+  }
+  if (S?.unsent && !S.report) {
+    S.unsent = false;
+    if (document.activeElement && document.activeElement !== document.body && document.activeElement.id !== 'main') {
+      document.activeElement.blur();
+    }
+    return true;
+  }
   S = null;
   return false;
 }
@@ -96,7 +109,14 @@ function where(page) {
   const foundHost = h('div', { class: 'mv-found', hidden: true });
   const chooseBtn = hasChooser ? b('Choose a folder', pickFolder, 'main big mv-choose', { disabled: !!S.busy }) : null;
   const lookBtn = b('Look inside', null, hasChooser ? 'mv-go' : 'main big mv-go', { type: 'submit', hidden: !box.value.trim() });
-  box.addEventListener('input', () => { lookBtn.hidden = !box.value.trim(); });
+  box.addEventListener('input', () => {
+    at.path = box.value;
+    at.unsent = Boolean(box.value.trim());
+    lookBtn.hidden = !box.value.trim();
+  });
+  box.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && box.value.trim()) at.unsent = false;
+  });
   const pathRow = h('div', { class: 'mv-row' }, box, hasChooser ? lookBtn : null);
   const acts = S.busy
     ? h('span', { class: 'mv-wait', role: 'status' }, 'Reading the folder')
