@@ -197,8 +197,28 @@ const checks = [
     ]) {
       const pt = await placeMarkAtY('.desk-host > .writing-page', sel, y);
       ok(pt && Math.abs(pt.y - y) <= 6, `positioned ${kind} near y=${y}: ${JSON.stringify(pt)}`);
+      const before = await p.evaluate(({ x, y }) => {
+        const hit = document.elementFromPoint(x, y);
+        const draft = document.querySelector('.desk-host > .writing-page');
+        const beside = document.querySelector('.desk-beside');
+        return {
+          hit: hit ? `${hit.tagName}.${hit.className}` : null,
+          hitInDraft: Boolean(draft?.contains(hit)),
+          narrow: Boolean(draft?.classList.contains('narrow')),
+          besideWhole: Boolean(beside?.classList.contains('whole')),
+          draftW: draft?.clientWidth || 0,
+        };
+      }, pt);
       await p.mouse.click(pt.x, pt.y);
-      await p.waitForSelector('.desk-host > .desk-dock:not([hidden])');
+      const opened = await p.waitForSelector('.desk-host > .desk-dock:not([hidden])', { timeout: 3000 }).then(() => true, () => false);
+      if (!opened) {
+        const after = await p.evaluate(() => ({
+          dockHidden: document.querySelector('.desk-host > .desk-dock')?.hidden,
+          dockKids: document.querySelector('.desk-host > .desk-dock')?.children.length || 0,
+          active: document.activeElement ? `${document.activeElement.tagName}.${document.activeElement.className}` : null,
+        }));
+        ok(false, `${kind} at y=${y} did not open draft dock (before=${JSON.stringify(before)}, after=${JSON.stringify(after)})`);
+      }
       const dockText = await p.textContent('.desk-host > .desk-dock');
       ok(dockText.includes(expectText), `${kind} at y=${y} opened draft dock: ${dockText}`);
       await p.keyboard.press('Escape');
