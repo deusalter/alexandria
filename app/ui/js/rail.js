@@ -1574,7 +1574,13 @@ function drawReaderRail(host, seq) {
           'data-text': c.id,
           'aria-current': on ? 'location' : null,
           title: pg ? `${label} · p. ${pg}` : label,
-          onclick: (e) => { e.preventDefault(); go('#reader/' + c.id); if (peeking) leaveAfterPlace(); },
+          onclick: (e) => {
+            if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+            e.preventDefault();
+            if (state.place?.jumpTo) state.place.jumpTo({ textId: c.id });
+            else go('#reader/' + c.id);
+            if (peeking) leaveAfterPlace();
+          },
         }, h('span', { class: 'rh-ch-t' }, label), pg ? h('span', { class: 'rh-ch-p', 'aria-hidden': 'true' }, pg) : null));
       }
     }

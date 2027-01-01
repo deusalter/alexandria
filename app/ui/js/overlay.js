@@ -264,6 +264,26 @@ function armSwallow() {
   addEventListener('blur', disarmSwallow);
 }
 
+/** What answers the first press on a page even while something is open: the text itself, notes and marks. */
+export const PAGE_THINGS = '.column, .note, .fnote, .fnref, .gloss, mark.hl, .mark-sign';
+
+// The press that closed something on its way to one of those; it is not also a tap on the page.
+let closedBy = null;
+export const pressClosed = (e) => Boolean(e && e === closedBy);
+
+/** After a press beside something open has closed it: on a thing of the page the press goes on, on the bare page it ends here. */
+export function endPress(e) {
+  if (e?.target?.closest?.(PAGE_THINGS)) { closedBy = e; return false; }
+  if (e && e.button != null && e.button !== 0) return false;
+  if (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+  }
+  armSwallow();
+  return true;
+}
+
 if (typeof addEventListener === 'function') addEventListener('pointerdown', (e) => {
   disarmSwallow();
   prune();
@@ -279,14 +299,20 @@ if (typeof addEventListener === 'function') addEventListener('pointerdown', (e) 
   }
   if (!hit.length) return;
   const onControl = isRealControl(e.target);
+  const passPage = !onControl && e.button === 0 && hit.every((it) => it.swallowPress === false);
   if (!onControl && e.button === 0) {
-    e.preventDefault();
-    e.stopPropagation();
-    e.stopImmediatePropagation();
-    armSwallow();
+    if (passPage) {
+      endPress(e);
+    } else {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      armSwallow();
+    }
   }
+  const passed = passPage && pressClosed(e);
   const reason = onControl ? 'outside-control' : 'outside-page';
-  for (const it of hit) it.close({ reason, restoreFocus: onControl ? false : undefined, event: e });
+  for (const it of hit) it.close({ reason, restoreFocus: (onControl || passed) ? false : undefined, event: e });
 }, true);
 
 /** Closes the topmost open overlay (or topmost in a given group). Returns true if one closed. */
@@ -313,6 +339,7 @@ export function registerOverlay({
   group = 'panel',
   coexist = false,
   dismissOutside = true,
+  swallowPress = true,
   trigger = null,
   ignoreOutside = null,
   onClose = null,
@@ -326,6 +353,7 @@ export function registerOverlay({
     group,
     coexist,
     dismissOutside,
+    swallowPress,
     trigger,
     ignoreOutside,
     onClose,
