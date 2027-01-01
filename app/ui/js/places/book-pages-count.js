@@ -117,6 +117,7 @@ export function pageBoxOf(w) {
   const [width, height, scale, size, leading, chars, edge = 'even', , , ownChars, ownSize] = s;
   const m = metricsOf(w?.id || '') || {};
   const avgRatio = Number.isFinite(m.avgRatio) && m.avgRatio > 0.25 && m.avgRatio < 0.85 ? m.avgRatio : 0.455;
+  const close = Number.isFinite(m.close) ? Math.max(-0.06, Math.min(0, m.close)) : 0;
   const macLights = Boolean(m.macLights);
   const manualSize = Boolean(ownSize) || size !== 20;
   const manualWidth = Boolean(ownChars) || chars !== 66;
@@ -159,7 +160,7 @@ export function pageBoxOf(w) {
   const pageH = Math.max(line * 8, Math.floor((height - baseTop - baseBot) / line) * line);
   const linesPerPage = Math.max(6, Math.floor(pageH / Math.max(1, line)));
   const cpl = Math.max(20, measure / Math.max(1, avg));
-  return { read, line, avg, avgRatio, measure, fold, pageH, linesPerPage, cpl, spread, edge, settingKey: JSON.stringify(s) };
+  return { read, line, avg, avgRatio, close, measure, fold, pageH, linesPerPage, cpl, spread, edge, settingKey: JSON.stringify(s) };
 }
 
 export function charsPerPage(w) {
@@ -173,19 +174,20 @@ export function estimatePages(chars, i, cpp) {
 
 /** Decompose one chapter's expected visual lines into chapter head, prose, verse, and headings/pictures/breaks/tables. */
 export function chapterLineParts(shape, fallbackChars, i, box, titleLen = 12) {
-  const { line, pageH, linesPerPage, cpl, edge } = box;
+  const { line, pageH, linesPerPage, cpl, edge, avgRatio = 0.455, close = 0 } = box;
   const padTop = Math.min(line * 3, pageH * 0.16);
   const titleLines = titleLen ? Math.max(1, Math.ceil(titleLen / 24)) : 1;
   const headLines = Math.ceil((padTop + line * (i === 0 ? 7.5 + titleLines : 2.5 + titleLines) + line * 2) / Math.max(1, line));
   if (!Array.isArray(shape)) {
-    const proseCpl = Math.max(20, cpl * (edge === 'ragged' ? 0.90 : 0.99));
+    const proseCpl = Math.max(20, cpl * (edge === 'ragged' ? 0.90 : 1.00));
     return { headLines, proseLines: Math.max(1, fallbackChars) / proseCpl, verseLines: 0, extraLines: 0 };
   }
   const [bodyChars = 0, paras = 0, stanzas = 0, vLines = 0, w50 = 0, w64 = 0, headings = 0, pictures = 0, breaks = 0, tableRows = 0] = shape;
-  const proseCpl = Math.max(20, cpl * (edge === 'ragged' ? 0.94 : 1.045));
+  const closeFactor = edge === 'ragged' ? 1 : 1 / (1 + 0.18 * (close / Math.max(0.25, avgRatio)));
+  const proseCpl = Math.max(20, cpl * (edge === 'ragged' ? 0.94 : 1.04) * closeFactor);
   const effChars = bodyChars + Math.max(0, paras - 1) * 3;
   const proseLines = paras > 0
-    ? Math.max(paras, effChars / proseCpl + paras * 0.48)
+    ? Math.max(paras, effChars / proseCpl + paras * 0.58)
     : (bodyChars > 0 ? bodyChars / proseCpl : 0);
   let verseLines = 0;
   if (vLines > 0) {
@@ -199,9 +201,8 @@ export function chapterLineParts(shape, fallbackChars, i, box, titleLen = 12) {
     const rawVerse = vLines + wrap + stanzas;
     const avgStanza = stanzas > 0 ? rawVerse / stanzas : 0;
     if (stanzas >= 3 && avgStanza > 1 && avgStanza <= 8 && rawVerse > proseLines) {
-      // In CSS multicolumn, the bottom stanza's trailing blank line collapses at the column break.
-      const stanzasPerCol = Math.max(1, Math.floor((linesPerPage + 1) / avgStanza));
-      verseLines = rawVerse * (linesPerPage / (stanzasPerCol * avgStanza));
+      // Short stanzas collapse their trailing blank line at column breaks, slightly offsetting break-inside push.
+      verseLines = rawVerse * (1 - 0.55 / Math.max(8, linesPerPage));
     } else {
       verseLines = rawVerse;
     }

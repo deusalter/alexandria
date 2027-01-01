@@ -218,7 +218,7 @@ registerBookPageModel(createBookPageModel, {
 });
 
 const SAMPLE_TEXT = 'the whole of that afternoon was spent by the window, and when the light went nobody got up to find the lamp but they sat on ';
-const AVG_RATIO_CACHE = new Map();
+const FONT_METRICS_CACHE = new Map();
 
 function readerWidth() {
   return innerWidth;
@@ -232,24 +232,45 @@ function readingFontFamily(workId) {
   return cut ? `${cut}, ${base}` : base;
 }
 
-function measureAvgRatio(workId) {
-  if (typeof document === 'undefined' || !document.body) return 0.455;
-  const fontFamily = readingFontFamily(workId);
-  if (AVG_RATIO_CACHE.has(fontFamily)) return AVG_RATIO_CACHE.get(fontFamily);
-  const probe = document.createElement('span');
-  probe.setAttribute('aria-hidden', 'true');
-  probe.style.cssText = 'position:fixed;left:-100000px;top:-100000px;visibility:hidden;pointer-events:none;white-space:nowrap;font-size:20px;font-kerning:normal;font-variant-ligatures:common-ligatures;text-rendering:optimizeLegibility;';
-  probe.style.fontFamily = fontFamily;
-  probe.textContent = SAMPLE_TEXT;
-  document.body.append(probe);
-  const w = probe.getBoundingClientRect().width;
-  probe.remove();
-  const ratio = w > 50 ? w / (SAMPLE_TEXT.length * 20) : 0.455;
+/** Measure average char width ratio and justified word-spacing adjustment matching reader/flow.js geometry(). */
+function measureFontMetrics(workId) {
+  if (typeof document === 'undefined' || !document.body) return { avgRatio: 0.455, close: 0 };
+  const t = store.get('type', {}), tune = hand.layout.tune || {};
+  const size = tune.size ?? t.size ?? 20;
+  const read = Math.round(size * scale * textZoom() * 2) / 2;
+  const cut = family(chosenFace(store, 'reading', workId));
+  const theme = document.documentElement.dataset.theme || '';
+  const cacheKey = `${theme}|${cut || ''}|${read}`;
+  if (FONT_METRICS_CACHE.has(cacheKey)) return FONT_METRICS_CACHE.get(cacheKey);
+  const probeStyle = 'position:absolute;visibility:hidden;white-space:nowrap;left:0;top:0';
+  const pSample = document.createElement('span');
+  const pGap = document.createElement('span');
+  const pTight = document.createElement('span');
+  pSample.style.cssText = pGap.style.cssText = pTight.style.cssText = probeStyle;
+  pSample.textContent = SAMPLE_TEXT;
+  pGap.textContent = 'n n';
+  pTight.textContent = 'nn';
+  const col = document.createElement('div');
+  col.className = 'column';
+  col.append(pSample, pGap, pTight);
+  const box = document.createElement('div');
+  box.className = 'book even';
+  box.setAttribute('aria-hidden', 'true');
+  box.style.cssText = `position:fixed;left:-100000px;top:-100000px;visibility:hidden;pointer-events:none;contain:layout style;--read:${read}px;`;
+  if (cut) box.style.setProperty('--reader-face', cut + ',');
+  box.append(col);
+  document.body.append(box);
+  const w = pSample.getBoundingClientRect().width;
+  const gapW = pGap.getBoundingClientRect().width - pTight.getBoundingClientRect().width;
+  box.remove();
+  const avgRatio = w > 50 ? w / (SAMPLE_TEXT.length * Math.max(1, read)) : 0.455;
+  const close = Math.max(-0.06, Math.min(0, 0.195 - gapW / Math.max(1, read)));
+  const res = { avgRatio, close };
   if (document.fonts?.status === 'loaded') {
-    AVG_RATIO_CACHE.set(fontFamily, ratio);
-    if (AVG_RATIO_CACHE.size > 32) AVG_RATIO_CACHE.delete(AVG_RATIO_CACHE.keys().next().value);
+    FONT_METRICS_CACHE.set(cacheKey, res);
+    if (FONT_METRICS_CACHE.size > 32) FONT_METRICS_CACHE.delete(FONT_METRICS_CACHE.keys().next().value);
   }
-  return ratio;
+  return res;
 }
 
 function isMacLights() {
@@ -266,7 +287,10 @@ configureCounts(
       chosenFace(store, 'reading', id), document.documentElement.dataset.theme, !!t.ownChars, !!t.ownSize];
   },
   row => api('PUT', '/api/book-pages', row, { keepalive: true }),
-  id => ({ avgRatio: measureAvgRatio(id), macLights: isMacLights(), works: () => A.works }),
+  id => {
+    const fm = measureFontMetrics(id);
+    return { avgRatio: fm.avgRatio, close: fm.close, macLights: isMacLights(), works: () => A.works };
+  },
 );
 
 // Quiet background chapter sampling for unopened books when no peer book has been counted at this setting yet.

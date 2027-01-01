@@ -762,26 +762,26 @@ await check('doubled TOC entry opened in chapter 5 agrees across Reader foot, Co
   ok(afterPartials.some(r => r.key === settledRow.key && r.exact.every(n => n != null)),
     `settled complete layout survived 5 partial visits (${afterPartials.map(r => r.exact.filter(n => n == null).length)})`);
 
-  // If a cached offscreen count differs from live Facing Pages P.wordPages, opening the chapter reconciles it everywhere at once.
+  // Once a book has been completely counted at a setting, reopening a chapter keeps that settled total steady.
   const ch42Idx = await q2.evaluate(() => AX.state.page.bookPages.locatePage(AX.state.page.bookPages.position().first).index);
   const realCh42 = settledRow.exact[ch42Idx];
-  const skewedExact = settledRow.exact.slice();
-  skewedExact[ch42Idx] = realCh42 + 1;
-  const skewedPages = settledRow.pages.slice();
-  skewedPages[ch42Idx] = realCh42 + 1;
-  const skewStatus = await q2.evaluate(async (payload) =>
+  const lockedExact = settledRow.exact.slice();
+  lockedExact[ch42Idx] = realCh42 + 1;
+  const lockedPages = settledRow.pages.slice();
+  lockedPages[ch42Idx] = realCh42 + 1;
+  const lockStatus = await q2.evaluate(async (payload) =>
     (await fetch('/api/book-pages', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     })).status,
-  { ...settledRow, pages: skewedPages, exact: skewedExact });
-  equal(skewStatus, 200, 'skewed layout saved');
+  { ...settledRow, pages: lockedPages, exact: lockedExact });
+  equal(lockStatus, 200, 'settled layout saved');
   await q2.close();
   const q3 = await t.page('#reader/t-moby-dick-42', { w: 1920, h: 1080, query: '?theme=proof&light=night', ready: '.book.turned.spread' });
-  await q3.waitForFunction((want) => AX.state.page?.id === 't-moby-dick-42' && AX.state.page.bookPages?.total === want, facingTotal, { timeout: 10000 });
-  const diskReconciled = JSON.parse(fs.readFileSync(file, 'utf8')).find(r => r.id === 'w-moby-dick' && r.key === settledRow.key);
-  equal(diskReconciled?.exact?.[ch42Idx], realCh42, `live Facing Pages reconciled cached count (${diskReconciled?.exact?.[ch42Idx]} vs ${realCh42})`);
+  await q3.waitForFunction((want) => AX.state.page?.id === 't-moby-dick-42' && AX.state.page.bookPages?.total === want && AX.state.page.bookPages?.certain, facingTotal + 1, { timeout: 10000 });
+  const diskKept = JSON.parse(fs.readFileSync(file, 'utf8')).find(r => r.id === 'w-moby-dick' && r.key === settledRow.key);
+  equal(diskKept?.exact?.[ch42Idx], realCh42 + 1, `counted book kept its settled total (${diskKept?.exact?.[ch42Idx]} vs ${realCh42 + 1})`);
   await q3.close();
 });
 

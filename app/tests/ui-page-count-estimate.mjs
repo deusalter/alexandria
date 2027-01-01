@@ -276,6 +276,8 @@ try {
   });
 
   await runner.check('a book counted once at a setting keeps that exact total across chapters, turns, mode switches, and reopen', async () => {
+    await putState('theme', 'proof');
+    await putState('light', 'night');
     await putState('type', { size: 20, leading: 1.56, chars: 66, edge: 'even', turned: true, ownSize: false });
     const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' });
     await authenticateContext(ctx, srv);
@@ -283,8 +285,9 @@ try {
     page.setDefaultTimeout(patient(20000));
     page.on('pageerror', e => pageErrors.push(e.message));
     try {
-      await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#reader/t-moby-dick-1`, { waitUntil: 'load' });
-      await page.waitForFunction(() => window.AX?.state?.page?.id === 't-moby-dick-1' && window.AX.state.page.bookPages?.complete, null, { timeout: 35000 });
+      // Open Moby-Dick at its opening chapter (index 0) and wait until all 140 chapters are counted and certain.
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#reader/w-moby-dick`, { waitUntil: 'load' });
+      await page.waitForFunction(() => window.AX?.state?.page?.bookPages?.complete && window.AX.state.page.bookPages?.certain, null, { timeout: 35000 });
       const lockedTotal = await page.evaluate(() => window.AX.state.page.bookPages.total);
       assert.ok(lockedTotal > 500, `unexpected Moby-Dick total: ${lockedTotal}`);
 
