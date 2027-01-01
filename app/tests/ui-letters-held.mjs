@@ -43,7 +43,7 @@ try {
   await runner.check('after Move the focus is in Find folder, and what you type stays there', async () => {
     await open('#human-memory/n/Inbox/Gamma.md');
     await chevron().click();
-    await page.locator('[role=menu] button', { hasText: 'Move' }).click();
+    await page.getByRole('menuitem', { name: 'Move', exact: true }).click();
     await waitForCondition(async () => (await focused()) === 'Find folder to move to', 'focus did not go to Find folder');
     const was = await look();
     await page.keyboard.type('Glass');
@@ -72,8 +72,7 @@ try {
     await open('#library');
     await page.waitForSelector('.shelf [role=option]');
     await page.locator('.shelf [role=option]').first().dblclick();
-    await page.waitForFunction(() => location.hash.startsWith('#reader/') || location.hash.startsWith('#library/'));
-    if (!page.url().includes('#reader/')) await page.getByRole('link', { name: /^(Read|Begin|Take up)/ }).first().click();
+    await page.waitForFunction(() => location.hash.startsWith('#reader/'));
     await page.waitForSelector('.column .blk');
     await page.keyboard.press('c');
     const panel = page.locator('.page-panel:visible').first();
@@ -97,8 +96,9 @@ try {
     await open('#library');
     await page.waitForSelector('.shelf [role=option]');
     await page.keyboard.press('ArrowRight');
-    await page.keyboard.press('e');
-    const sheet = page.locator('[role=dialog]:visible').first();
+    await page.keyboard.press('e'); // the page of the book
+    await page.getByRole('button', { name: 'Edit details' }).click();
+    const sheet = page.locator('.det-sheet');
     await sheet.waitFor();
     await sheet.locator('button:visible').first().focus();
     await held('the details of a book');
