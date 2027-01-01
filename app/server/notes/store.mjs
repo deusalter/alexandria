@@ -905,7 +905,6 @@ export async function listNotes(
       limit: cap,
       offset: 0,
       q: q.trim(),
-      ...(openTask ? { openTasks: true } : {}),
       notes: rows.map((r) => ({
         id: `note:${r.path}`,
         path: r.path,
