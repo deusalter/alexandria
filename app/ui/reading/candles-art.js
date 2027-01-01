@@ -278,40 +278,40 @@ export function computeLayout(table, W, H, u = 1, remaining = null, foreEdge = n
   const near = laid
     ? 1
     : clamp(table.nearness ?? (1 - Math.log(Math.max(1, count)) / Math.log(30)), 0, 1);
-  const nearSq = near * near;
+  const nearPow = Math.pow(near, 1.35);
 
   const tableLeft = 0;
   const tableRight = W;
   const tableW = tableRight - tableLeft;
-  const tableY = Math.round(H * ((table.multiMonth ? 0.82 : 0.83) - 0.048 * near));
-  const tableThickness = Math.max(10, Math.round((14 + 12 * near) * u));
+  const tableY = Math.round(H * ((table.multiMonth ? 0.82 : 0.83) - 0.044 * near));
+  const tableThickness = Math.max(12, Math.round((15 + 13 * near) * u));
   const hasBook = Boolean(table.currentBook);
-  const holderH = Math.max(3, Math.round((3.5 + 8.5 * near) * u));
+  const holderH = Math.max(5, Math.round((5.5 + 8.5 * near) * u));
   const candleBaseY = tableY - holderH;
 
-  const topClear = Math.max(66, Math.round(H * (0.095 + 0.045 * near)));
+  const topClear = Math.max(66, Math.round(H * (0.095 + 0.04 * near)));
   const maxCandleH = Math.max(120, candleBaseY - topClear);
-  const flameW = Math.round((21 + 18 * near) * u);
+  const flameW = Math.round((21 + 22 * near) * u);
 
   // Smoothly scale the resting book & unburnt remaining-wax taper with `near`.
   let bookDims = null;
   if (hasBook) {
     const bwMonth = Math.min(Math.max(232, Math.min(375 * u, tableW * 0.255)) * 0.62, 185 * u);
-    const bwNear = Math.min(tableW * 0.28, 390 * u);
+    const bwNear = Math.min(tableW * 0.31, 450 * u);
     const bw = Math.round(laid
-      ? Math.min(tableW * 0.28, 340 * u)
+      ? Math.min(tableW * 0.29, 360 * u)
       : bwMonth + (bwNear - bwMonth) * near);
     const bh = foreEdge?.pages
-      ? restingBookHeight(foreEdge.pages, u * (1 + 0.45 * near))
-      : Math.round(clamp((26 + 22 * near) * u, 24, 62 * u));
+      ? restingBookHeight(foreEdge.pages, u * (1 + 0.62 * near))
+      : Math.round(clamp((26 + 26 * near) * u, 24, 72 * u));
     const remFrac = remaining ? (remaining.finished ? 0.05 : Math.max(0.14, remaining.remainingFrac)) : 0.55;
-    const waxW = Math.round(clamp((30 + 24 * near) * u, 24, 62 * u));
-    const waxCapH = Math.min(maxCandleH * (0.86 - 0.22 * near), waxW * (4.6 + 5.2 * (1 - near)));
+    const waxW = Math.round(clamp((30 + 34 * near) * u, 24, 72 * u));
+    const waxCapH = Math.min(maxCandleH * (0.9 - 0.08 * near), waxW * (5.2 + 4.2 * (1 - near)));
     const waxH = remaining?.finished
       ? Math.round((14 + 6 * near) * u)
-      : Math.round(Math.max((34 + 54 * near) * u, remFrac * waxCapH));
-    const gap = Math.round((28 + 18 * near) * u);
-    const waxHolderW = Math.round(waxW * (1.38 + 0.42 * near));
+      : Math.round(Math.max((38 + 64 * near) * u, remFrac * waxCapH));
+    const gap = Math.round((28 + 22 * near) * u);
+    const waxHolderW = Math.round(waxW * (1.46 + 0.44 * near));
     const groupW = bw + gap + Math.max(waxW, waxHolderW);
     bookDims = { bw, bh, remFrac, waxW, waxH, waxMaxH: Math.round(waxCapH), gap, waxHolderW, groupW };
   }
@@ -320,31 +320,31 @@ export function computeLayout(table, W, H, u = 1, remaining = null, foreEdge = n
   const padL = Math.max(14, Math.round(tableW * 0.015));
   const padR = Math.max(18, Math.round(tableW * 0.02));
   const fullBookZoneW = hasBook ? Math.max(bookDims.groupW + Math.round(24 * u), Math.min(375 * u, tableW * 0.255)) : 0;
-  const fullStillGap = hasBook ? Math.max(28, Math.round((34 + 28 * near) * u)) : 0;
+  const fullStillGap = hasBook ? Math.max(28, Math.round((34 + 34 * near) * u)) : 0;
 
   let candleLeft = tableLeft + padL;
   let candleRight = hasBook ? tableRight - fullBookZoneW - fullStillGap : tableRight - padR;
   let bookGroupX = hasBook ? Math.round(tableRight - fullBookZoneW + (fullBookZoneW - bookDims.groupW) * 0.5) : tableRight;
 
-  // Natural candle widths scaled continuously with `near` (substantial pillar when near, slim taper at 30 days).
-  const targetMinW = (11 + 56 * nearSq) * u;
-  const targetMaxW = (30 + 62 * nearSq) * u;
+  // Natural candle widths scaled continuously with `near` (substantial pillar when near, clear taper at 30 days).
+  const targetMinW = (12 + 70 * nearPow) * u;
+  const targetMaxW = (30 + 82 * nearPow) * u;
   const idealStep = count > 0
     ? Math.max(targetMaxW * (1.65 + 0.45 * near), (candleRight - candleLeft) / Math.max(1, count))
     : 0;
   const compactStep = count > 0
-    ? Math.min((108 + 78 * near) * u, (candleRight - candleLeft) / Math.max(1, count))
+    ? Math.min((118 + 86 * near) * u, (candleRight - candleLeft) / Math.max(1, count))
     : 0;
   const step = count > 0 ? idealStep + (compactStep - idealStep) * near : 0;
   const naturalCandlesW = count > 0
-    ? (count === 1 ? Math.round(targetMaxW * 2.1) : Math.round(step * count))
+    ? (count === 1 ? Math.round(targetMaxW * 2.2) : Math.round(step * count))
     : 0;
 
   if (hasBook && !laid && count > 0 && near > 0.01) {
     const availW = tableW - padL - padR;
     const desiredSceneW = Math.min(availW, naturalCandlesW + fullStillGap + bookDims.groupW);
     const sceneLeftNear = Math.round(tableLeft + (tableW - desiredSceneW) * 0.5);
-    const candlesW = Math.max(Math.round(targetMaxW * 1.4), desiredSceneW - fullStillGap - bookDims.groupW);
+    const candlesW = Math.max(Math.round(targetMaxW * 1.45), desiredSceneW - fullStillGap - bookDims.groupW);
     const candleLeftNear = sceneLeftNear;
     const candleRightNear = sceneLeftNear + candlesW;
     const bookXNear = candleRightNear + fullStillGap;
@@ -365,7 +365,7 @@ export function computeLayout(table, W, H, u = 1, remaining = null, foreEdge = n
     }
   } else if (!hasBook && !laid && count > 0 && near > 0.01) {
     const blend = Math.pow(near, 0.85);
-    const spanNear = Math.min(tableW - padL - padR, Math.max(naturalCandlesW, tableW * 0.34));
+    const spanNear = Math.min(tableW - padL - padR, Math.max(naturalCandlesW, tableW * 0.36));
     const leftNear = Math.round(tableLeft + (tableW - spanNear) * 0.5);
     candleLeft = Math.round(candleLeft + (leftNear - candleLeft) * blend);
     candleRight = Math.round(candleRight + (leftNear + spanNear - candleRight) * blend);
@@ -377,8 +377,8 @@ export function computeLayout(table, W, H, u = 1, remaining = null, foreEdge = n
 
   if (count > 0) {
     const slotStep = candleSpan / count;
-    const minW = clamp(targetMinW, 9, Math.max(12, slotStep * 0.38));
-    const maxW = clamp(targetMaxW, minW + 4, Math.max(minW + 6, slotStep * (count === 1 ? 0.58 : 0.62)));
+    const minW = clamp(targetMinW, 9, Math.max(12, slotStep * 0.42));
+    const maxW = clamp(targetMaxW, minW + 4, Math.max(minW + 6, slotStep * (count === 1 ? 0.6 : 0.64)));
     for (let i = 0; i < count; i++) {
       const slot = table.slots[i];
       const x = Math.round(candleLeft + (i + 0.5) * slotStep);
@@ -388,12 +388,12 @@ export function computeLayout(table, W, H, u = 1, remaining = null, foreEdge = n
       }
       const w = Math.round(minW + slot.widthRatio * (maxW - minW));
       // Keep natural candle aspect ratio when near (never a thin tower!) while honoring real reading duration.
-      const aspectCapH = w * (3.35 + 6.4 * (1 - near));
-      const maxHHere = Math.min(maxCandleH * (0.94 - 0.24 * nearSq), aspectCapH);
-      const minHHere = Math.max(26 * u, Math.min(maxHHere * 0.32, (28 + 46 * nearSq) * u));
+      const aspectCapH = w * (3.25 + 4.35 * (1 - near));
+      const maxHHere = Math.min(maxCandleH * (0.94 - 0.14 * near), aspectCapH);
+      const minHHere = Math.max(28 * u, Math.min(maxHHere * 0.34, (28 + 56 * nearPow) * u));
       const h = Math.round(clamp(minHHere + slot.heightRatio * (maxHHere - minHHere), minHHere, maxHHere));
-      const wickH = Math.max(8, Math.round((10 + 7 * near) * u));
-      const holderW = Math.round(Math.min(slotStep * 0.92, w * (1.38 + 0.58 * near)));
+      const wickH = Math.max(9, Math.round((11 + 8 * near) * u));
+      const holderW = Math.round(Math.min(slotStep * 0.94, w * (1.46 + 0.56 * near)));
       const hasHandle = near > 0.28 && (slot.burning || count <= 3);
       candles.push({
         slot, x, y: candleBaseY, w, h, topY: candleBaseY - h, wickY: candleBaseY - h - wickH,
@@ -814,16 +814,16 @@ function drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDa
       ? (0.58 + 0.42 * Math.max(0, 1 - distFromFlame / (lightReach * 2.2))) : 1;
 
     const tiltSlope = burntDown ? (r() - 0.5) * Math.min(4.2, gw * 0.25) : (r() - 0.5) * Math.min(1.6, gw * 0.08);
-    const craterDepth = clamp(gw * (burntDown ? 0.24 : 0.19), 2.0, 7.5);
-    const topPinchDots = clamp(gw * (0.05 + 0.04 * near), 0.6, 3.2);
-    // 2-4 sculpted wax teardrops running down from the melted crater lip (bulbous tips, unmistakable candle!)
+    const craterDepth = clamp(gw * (burntDown ? 0.28 : 0.22), 2.2, 7.8);
+    const topPinchDots = clamp(gw * (0.06 + 0.04 * near), 0.7, 3.6);
+    // 1-3 sculpted wax teardrops running down from the melted crater lip (bulbous tips, unmistakable candle!)
     const dripList = [];
     const dripN = gw >= 14 ? 3 : (gw >= 8 ? 2 : 1);
     for (let di = 0; di < dripN; di++) {
       const frac = 0.18 + (di + 0.25 + r() * 0.5) * (0.64 / dripN);
       const dx = Math.round(gx0 + gw * frac);
-      const dr = Math.max(0.9, Math.min(2.6, gw * (0.065 + r() * 0.035)));
-      const dLen = Math.min(Math.round(gh * (0.28 + 0.14 * near)), Math.round((4 + r() * (9 + 12 * near))));
+      const dr = Math.max(0.95, Math.min(2.8, gw * (0.075 + r() * 0.035)));
+      const dLen = Math.min(Math.round(gh * (0.3 + 0.14 * near)), Math.round((4.5 + r() * (9 + 13 * near))));
       if (dLen >= 3) dripList.push({ x: dx, r: dr, len: dLen });
     }
 
@@ -1248,8 +1248,8 @@ function drawZwischenraum(ctx, layout, table, pal, bookColorFn, { hoverDate, sel
     ctx.fillStyle = aura;
     ctx.fillRect(x0 - c.w, c.topY - c.w * 0.6, c.w * 3, c.h + c.w * 0.6);
 
-    // Physical rim-lit saucer dish beneath the wax
-    drawZwischenHolder(c.x, c.holder, c.slot.burning ? 1 : prox, isFocus);
+    // Physical rim-lit saucer dish beneath the wax (keep silver-gold gleam unless actively hovered)
+    drawZwischenHolder(c.x, c.holder, c.slot.burning ? 1 : prox, c.slot.date === hoverDate);
 
     // Pure raking-light sculpted wax body: luminous cylindrical rim + translucent crown glow
     const hg = ctx.createLinearGradient(x0, 0, x1, 0);
@@ -1403,7 +1403,14 @@ function drawZwischenraum(ctx, layout, table, pal, bookColorFn, { hoverDate, sel
     }
   }
 
-  // 3. Razor-thin silver horizon line catching the pool of light (clean ground below for ticks!)
+  // 3. Razor-thin silver horizon line + darkroom tabletop plane catching the pool of light
+  const tablePlaneH = Math.round((12 + 12 * near) * u);
+  const planeGrad = ctx.createLinearGradient(0, tableY, 0, tableY + tablePlaneH);
+  planeGrad.addColorStop(0, rgbStr(warmSilver, burning ? (0.06 + 0.05 * near) : 0.04));
+  planeGrad.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = planeGrad;
+  ctx.fillRect(tableLeft, tableY, tableRight - tableLeft, tablePlaneH);
+
   const horizon = ctx.createLinearGradient(tableLeft, 0, tableRight, 0);
   horizon.addColorStop(0, rgbStr(silver, 0.08));
   if (burning) {

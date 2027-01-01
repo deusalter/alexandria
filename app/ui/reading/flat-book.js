@@ -147,6 +147,22 @@ function halftoneFill(ctx, x, y, w, h, col, strength, dot = 2, ox = 0, oy = 0) {
   }
 }
 
+function halftoneFadeX(ctx, x, y, w, h, col, strength0, fromLeft, dot = 2, ox = 0, oy = 0) {
+  ctx.fillStyle = rgb(col, 0.96);
+  const x0 = Math.floor(x / dot) * dot, y0 = Math.floor(y / dot) * dot;
+  const span = Math.max(dot, w);
+  for (let py = y0; py < y + h; py += dot) {
+    const by = (((py / dot) | 0) + oy) & 7;
+    for (let px = x0; px < x + w; px += dot) {
+      const t = fromLeft ? clamp(1 - (px - x) / span, 0, 1) : clamp((px - x) / span, 0, 1);
+      const s = strength0 * t * t;
+      if (s > B8[by * 8 + ((((px / dot) | 0) + ox) & 7)]) {
+        ctx.fillRect(px, py, dot, dot);
+      }
+    }
+  }
+}
+
 /**
  * Draws the closed resting book lying flat at the table's right end in the active theme's craft,
  * showing its true thickness, horizontal hour-lit read stripes, reread darkening, mark slips, and silk ribbon.
@@ -401,11 +417,21 @@ export function paintRestingBook(ctx, foreEdge, geom, { themeId, pal, bookColorS
     const fromLeft = flameLight.x <= x + w * 0.5;
     ctx.save();
     if (isProof) {
-      // Proof: Bayer halftone warm candlelight kisses the flame-facing spine & top board
-      const reach = Math.round(w * (0.38 + 0.24 * str));
-      const lx = fromLeft ? x - 1 : boardRight - reach;
-      halftoneFill(ctx, lx, boardTopY, reach, Math.max(boardH + 2, Math.round(fullH * 0.28)), flCol, clamp(0.28 + 0.42 * str, 0.22, 0.72), Math.max(2, Math.round(2 * u)), 2, 1);
-      halftoneFill(ctx, fromLeft ? x - 2 : boardRight - Math.round(spineW * 1.1), boardTopY, Math.round(spineW * 1.15), fullH, flCol, clamp(0.32 + 0.45 * str, 0.25, 0.76), Math.max(2, Math.round(2 * u)), 0, 3);
+      // Proof: feathered Bayer halftone warm candlelight kissing the spine, top board, and near page leaves (no hard box!)
+      const dot = Math.max(2, Math.round(2 * u));
+      ctx.save();
+      ctx.clip(spinePath);
+      halftoneFadeX(ctx, x - spineCurve, boardTopY, spineW + spineCurve, fullH, flCol, clamp(0.38 + 0.44 * str, 0.28, 0.82), fromLeft, dot, 0, 3);
+      ctx.restore();
+      const topReach = Math.round(w * (0.48 + 0.3 * str));
+      const tx = fromLeft ? pageX - 1 : boardRight - topReach;
+      halftoneFadeX(ctx, tx, boardTopY, topReach, boardH + 1, flCol, clamp(0.36 + 0.46 * str, 0.26, 0.82), fromLeft, dot, 2, 1);
+      ctx.save();
+      ctx.clip(pagePath);
+      const pageReach = Math.round(pageW * (0.28 + 0.24 * str));
+      const px = fromLeft ? pageX : pageX + pageW - pageReach;
+      halftoneFadeX(ctx, px, pageTopY, pageReach, blockH, flCol, clamp(0.18 + 0.26 * str, 0.14, 0.44), fromLeft, dot, 4, 2);
+      ctx.restore();
     } else {
       const gx0 = fromLeft ? x - 2 : boardRight + 2;
       const gx1 = fromLeft ? x + w * (0.58 + 0.25 * str) : boardRight - w * (0.58 + 0.25 * str);
