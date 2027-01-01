@@ -128,6 +128,105 @@ export function descriptionParagraphs(w) {
     .filter(p => p && !/^(?:null|undefined)$/i.test(p));
 }
 
+const HYPHEN_TOKEN = /\S[-\u2010\u2012\u2013]\S/;
+
+/**
+ * Populate a book title element so hyphenated words (such as "Moby-Dick;") stay whole
+ * instead of splitting at their own hyphen, while keeping exact plain-text content.
+ */
+export function setTitleContent(el, title) {
+  if (!el) return;
+  const text = String(title || '');
+  if (!HYPHEN_TOKEN.test(text)) {
+    el.textContent = text;
+    return;
+  }
+  const parts = text.split(/(\s+)/);
+  const nodes = [];
+  for (const part of parts) {
+    if (!part) continue;
+    if (HYPHEN_TOKEN.test(part)) {
+      nodes.push(h('span', { class: 'bk-nowrap' }, part));
+    } else {
+      nodes.push(document.createTextNode(part));
+    }
+  }
+  el.replaceChildren(...nodes);
+}
+
+function measureTitleLayout(heading) {
+  const cs = getComputedStyle(heading);
+  const lh = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) || 20) * 1.15;
+  const avail = heading.clientWidth;
+  const lineTops = [];
+  const pushTop = top => {
+    if (!lineTops.some(t => Math.abs(t - top) <= lh * 0.45)) lineTops.push(top);
+  };
+  let splitWord = false;
+  const rg = document.createRange();
+  const tw = document.createTreeWalker(heading, NodeFilter.SHOW_TEXT);
+  for (let tn; (tn = tw.nextNode());) {
+    for (const m of tn.data.matchAll(/\S+/gu)) {
+      rg.setStart(tn, m.index);
+      rg.setEnd(tn, m.index + m[0].length);
+      const rects = [...rg.getClientRects()].filter(q => q.width > 0.5 && q.height > 0.5);
+      for (const r of rects) pushTop(r.top);
+      if (rects.length > 1 && Math.abs(rects.at(-1).top - rects[0].top) > lh * 0.45) splitWord = true;
+    }
+  }
+  const overflowingSpans = [];
+  for (const sp of heading.querySelectorAll('.bk-nowrap')) {
+    if (sp.getBoundingClientRect().width > avail + 1.5) overflowingSpans.push(sp);
+  }
+  const overflows = heading.scrollWidth > avail + 1.5 || overflowingSpans.length > 0;
+  return { lines: lineTops.length, splitWord, overflows, overflowingSpans };
+}
+
+/**
+ * Fit a book title cleanly in the Library details flap and on the book's own page:
+ * - Never splits a hyphenated word at its hyphen when it fits otherwise.
+ * - Steps the font size down gently so an ordinary title sits in 1 or 2 balanced lines.
+ */
+export function fitBalancedTitle(heading, { ordinaryChars = 48, longChars = 84 } = {}) {
+  if (!heading || !heading.isConnected) return;
+  heading.style.fontSize = '';
+  for (const sp of heading.querySelectorAll('.bk-nowrap-break')) sp.classList.remove('bk-nowrap-break');
+  const avail = heading.clientWidth;
+  if (avail < 40) return;
+  const text = (heading.textContent || '').trim();
+  if (!text) return;
+  const maxLines = text.length <= ordinaryChars ? 2 : text.length <= longChars ? 3 : Infinity;
+  let m = measureTitleLayout(heading);
+  if (!m.splitWord && !m.overflows && m.lines <= maxLines) return;
+
+  const cs = getComputedStyle(heading);
+  const startFs = parseFloat(cs.fontSize) || 24;
+  const rootCs = getComputedStyle(document.documentElement);
+  const minFs = Math.max(15, parseFloat(rootCs.getPropertyValue('--t-2')) || 15);
+  let fs = startFs;
+
+  // Quick proportional shrink if a single non-breaking token exceeds available width
+  if (m.overflowingSpans.length) {
+    const widest = Math.max(...m.overflowingSpans.map(sp => sp.getBoundingClientRect().width));
+    if (widest > avail) {
+      fs = Math.max(minFs, Math.floor(startFs * ((avail - 3) / widest) * 10) / 10);
+      heading.style.fontSize = fs + 'px';
+      m = measureTitleLayout(heading);
+    }
+  }
+
+  for (let i = 0; i < 14 && fs > minFs && (m.splitWord || m.overflows || m.lines > maxLines); i++) {
+    fs = Math.max(minFs, +(fs * 0.93).toFixed(1));
+    heading.style.fontSize = fs + 'px';
+    m = measureTitleLayout(heading);
+  }
+
+  // Only if a single hyphenated token is genuinely wider than the column even at minFs, allow it to wrap.
+  if (m.overflowingSpans.length) {
+    for (const sp of m.overflowingSpans) sp.classList.add('bk-nowrap-break');
+  }
+}
+
 /**
  * Render a book's cleaned description capped to 2–3 paragraphs with a quiet "More" / "Less" toggle.
  * Returns null if the book has no description.

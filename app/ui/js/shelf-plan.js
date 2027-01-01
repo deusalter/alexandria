@@ -122,6 +122,14 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
   }
 
   const low = caseH > H && H - (air + 40) * u < 110 * u; // so low a window leaves the books no height in a row: a case has the smaller strip below it
+  // A single row with generous spare height sits in the upper-middle of the page rather than pinned to the floor.
+  const liftRow = (p, share = .24) => {
+    if (!p || p.scrolls || p.rows.length !== 1 || !p.rows[0]?.books?.length) return p;
+    const tallest = Math.max(0, ...p.rows[0].books.map((b) => b.h + (b.rise || 0)));
+    const need = p.growth + tallest + p.base, slack = H - need;
+    if (slack > 36 * u) p.rowH = drawn(need + slack * share);
+    return p;
+  };
   // With a handful of books the passage and the covers share a single shelf.
   if (preview != null && books.length <= 6 && !low && H >= 350 * u && W >= 820 * u) {
     const paired = preview && W >= 880 * u, room = W * (paired ? .49 : 1), growth = Math.min(air, 108) * u;
@@ -134,19 +142,28 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
       r.names = r.names.filter(n => [...n.name].length > 1);
       for (const name of r.names) name.x += shift;
       r.end += shift; p.width = W; p.paired = paired;
-      return p;
+      return liftRow(p, paired ? .42 : .24);
     };
     for (let h = high; h >= Math.min(high, 278 * u); h -= 18 * u) { const p = attempt(h); if (p) return p; }
     if (books.length > 3) { const p = attempt(Math.min(high, room * .75), 'row'); if (p) return p; }
   }
   if (journal && books.length === 1 && !low) {
-    const p = lay('faces', H, Math.min(air, 70) * u, 40 * u), r = p.rows[0], b = r.books[0];
+    const growth = Math.min(air, 70) * u, high = Math.min((air < 100 ? 620 : 560) * u, H - growth - 40 * u);
+    const p = lay('faces', H, growth, 40 * u, undefined, 1, high), r = p.rows[0], b = r.books[0];
     if (b && b.w <= W && b.w >= (books[0].least || 0)) {
       b.x = (W - b.w) / 2; r.end = r.runs[0].end = p.width = W;
-      return p;
+      return liftRow(p);
     }
   }
-  if (books.length <= 6 && !low) { const p = lay('faces', H, Math.min(air, 120) * u, 40 * u); if (p.rows.length === 1 && p.rows[0].books.every((b) => b.w >= (by.get(b.id).least || 0))) return p; } // a word in pieces: that book shows its spine
+  if (books.length <= 6 && !low) {
+    const growth = Math.min(air, 120) * u;
+    const cap = Math.min((air < 100 ? 620 : 560) * u, H - growth - 40 * u);
+    const floor = Math.min(cap, (air < 100 ? 380 : 340) * u);
+    for (let lim = cap; lim >= floor - 1; lim -= 24 * u) {
+      const p = lay('faces', H, growth, 40 * u, undefined, 1, Math.max(floor, lim));
+      if (p.rows.length === 1 && p.width <= W && p.rows[0].books.every((b) => b.w >= (by.get(b.id).least || 0))) return liftRow(p);
+    }
+  } // a word in pieces: that book shows its spine
   /** In one row: the books that face you, the ones being read and the most used first, for as long as there is room. */
   const facing = (at, still) => {
     const use = (b) => (b.id === chosen && !still ? 1e9 : 0) + (b.reading ? 1e6 : 0) + (room && !b.least ? 1e4 : 0) + (b.marks || 0) * 10 + (b.times || 0), some = new Set(); let p = at();
@@ -158,27 +175,34 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
     }
     return p;
   };
-  const row = (some, stopWidth = Infinity) => lay('row', H, air * u, 40 * u, some, 1, undefined, Infinity, stopWidth);
-  let p = row(undefined, W);
-  if (p.width <= W && !low) return facing(row, still);
+  const rowCap = (air < 100 ? 580 : 520) * u, baseCap = (air < 100 ? 560 : 420) * u;
+  if (!low) {
+    for (const lim of rowCap > baseCap ? [rowCap, baseCap] : [baseCap]) {
+      const row = (some, stopWidth = Infinity) => lay('row', H, air * u, 40 * u, some, 1, lim, Infinity, stopWidth);
+      const q = row(undefined, W);
+      if (q.width <= W) return liftRow(facing(row, still));
+    }
+  }
   if (preferRow && !low) {
-    const baseTop = Math.min((air < 100 ? 560 : 420) * u, H - air * u - 40 * u);
+    const baseTop = Math.min(baseCap, H - air * u - 40 * u);
     for (const f of [0.92, 0.85, 0.78, 0.72]) {
       const slim = (some, stopWidth = Infinity) => lay('row', H, air * u, 40 * u, some, f, baseTop * f, Infinity, stopWidth);
       const q = slim(undefined, W);
-      if (q.width <= W) return facing(slim, still);
+      if (q.width <= W) return liftRow(facing(slim, still));
     }
   }
-  if (journal && caseH >= 250 * u && (room || books.length > 150)) {
+  if (journal && caseH >= 250 * u && books.length > 150) {
     const shown = Math.max(1, Math.min(3, Math.floor(caseH / (250 * u)))), h = drawn(caseH / shown);
     const p = lay('case', h, Math.max(38 * u, h * .13), 37 * u);
     return { ...p, over: 0, scrolls: p.rows.length > shown, shown };
   }
   const over = 20 * u; // the plants of the first row need air above them
   // Two to four rows fill the window: in as few as will do, with the books as tall as they can be. What is left over goes to the plants.
-  let best = null;
+  let best = null, p;
   for (const n of [2, 3, 4]) {
-    const h = (caseH - over) / n, base = 30 * u, low = (n === 2 ? 150 : 112) * u, high = h - base - (n === 2 ? 58 : 30) * u;
+    const h = (caseH - over) / n, base = 30 * u, low = (n === 2 ? 150 : 112) * u;
+    const padTop = air < 100 ? (n === 2 ? 36 : 24) : (n === 2 ? 58 : 30);
+    const high = h - base - padTop * u;
     if (high < low) break;
     const at = (top, big, stopRows = Infinity) => lay('case', h, h - base - top, base, undefined, big, undefined, stopRows);
     if (at(low, 1, n + 1).rows.length > n + 1) continue; // one row too many may still go: a little taller, a title takes fewer lines
@@ -191,7 +215,18 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
     }
     if (best && air >= 100) break;
   }
-  if (best) return { ...best.p, over };
+  if (best) {
+    // If a flat stack compressed a small shelf onto a single case row, let that row grow tall instead of sitting in a thin top strip.
+    if (best.p.rows.length === 1 && caseH > best.p.rowH + 80 * u) {
+      const growH = caseH - over, padTop = (air < 100 ? 44 : 72) * u, base = 30 * u;
+      const cap = Math.min((air < 100 ? 580 : 500) * u, growH - padTop - base);
+      for (let top = cap; top > best.p.rowH - best.p.growth - best.p.base + 12 * u; top -= 18 * u) {
+        const taller = lay('case', growH, growH - base - top, base, undefined, 1, top, 1);
+        if (taller.rows.length === 1) return { ...liftRow(taller), over };
+      }
+    }
+    return { ...best.p, over };
+  }
   const base = 30 * u, shut = (n, some) => { const h = drawn(caseH / n); return lay('case', h, Math.max(16 * u, Math.min(26 * u + over / n, h - base - 120 * u)), base, some); }; // in a low window the air above the books gives way before the books do
   let whole = Math.max(1, Math.floor((caseH - over) / (158 * u))); p = shut(whole); // as many rows as go whole into the window, or as few as hold the books
   while (low && whole > 1 && p.rows.length < whole) { const q = shut(whole - 1); if (q.rows.length > whole - 1) break; p = q; whole--; }

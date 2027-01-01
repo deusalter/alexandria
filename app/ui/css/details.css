@@ -34,13 +34,16 @@
   font-family: var(--f-display);
   font-style: var(--title-style, normal);
   font-weight: var(--title-weight, 400);
-  font-size: clamp(calc(24 * var(--u)), 2.5vw, calc(40 * var(--u)));
+  font-size: clamp(calc(24 * var(--u)), 2.3vw, calc(38 * var(--u)));
   line-height: 1.08;
   color: var(--ground-ink);
   letter-spacing: -0.012em;
   text-wrap: balance;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  hyphens: none;
 }
+.bk-nowrap { white-space: nowrap; }
+.bk-nowrap.bk-nowrap-break { white-space: normal; }
 .bs-facts {
   margin: calc(8 * var(--u)) 0 0;
   font-family: var(--f-label);
