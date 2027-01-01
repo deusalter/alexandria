@@ -692,6 +692,7 @@ try {
       assert.equal(afterPreview[`place.${LONG_WORK}`]?.block, 't-long-1:400', 'bookmark preview + Escape kept saved block at t-long-1:400');
 
       // 2. Another computer writes t-long-1:700; resizing to 900x700 triggers finishChain in Pages and must NOT overwrite t-long-1:700.
+      await lp.evaluate(() => { document.hasFocus = () => true; });
       const stSync = JSON.parse(await fs.readFile(path.join(root, 'state.json'), 'utf8'));
       const newerSeq = Math.max(Date.now() * 1000 + 300000, (stSync._rev?.[`place.${LONG_WORK}`]?.seq || 0) + 10000);
       stSync[`place.${LONG_WORK}`] = { textId: 't-long-1', block: 't-long-1:700', at: 0, book: 0.48 };
