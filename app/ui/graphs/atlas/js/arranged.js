@@ -1029,7 +1029,27 @@ export function createArranged({
     update(next) {
       const oldNodeIds = nodes.map(n => n?.id || null);
       const renamedTo = next.renamedTo instanceof Map ? next.renamedTo : null;
+      const landRenamedTo = next.landRenamedTo instanceof Map && next.landRenamedTo.size ? next.landRenamedTo : null;
       const remapId = id => (typeof id === 'string' && renamedTo && renamedTo.has(id) ? renamedTo.get(id) : id);
+      const remapLand = id => {
+        if (typeof id !== 'string' || !landRenamedTo) return id;
+        if (landRenamedTo.has(id)) return landRenamedTo.get(id);
+        for (const [oldP, newP] of landRenamedTo) {
+          if (id.startsWith(oldP + '/')) return newP + id.slice(oldP.length);
+        }
+        return id;
+      };
+      const remapLandMap = obj => {
+        if (!obj || typeof obj !== 'object' || !landRenamedTo) return obj;
+        const out = {};
+        let changed = false;
+        for (const [k, v] of Object.entries(obj)) {
+          const nk = remapLand(k);
+          if (nk !== k) changed = true;
+          out[nk] = v;
+        }
+        return changed ? out : obj;
+      };
       nodes = next.nodes;
       edges = next.edges;
       lands = next.lands;
@@ -1037,13 +1057,32 @@ export function createArranged({
       tied = next.tied;
       membersOf = next.membersOf;
       rebuildIndices();
-      // Rewrite renamed note targets inside timeline entries and remap stored prevHeld maps to new indices.
+      // Rewrite renamed note & land targets inside timeline entries and remap stored prevHeld maps to new indices.
+      let userChanged = false;
       for (const e of entries) {
-        if (renamedTo && e.kind === 'agent' && Array.isArray(e.list)) {
+        if (landRenamedTo && e.by === 'you') {
+          if (typeof e.land === 'string') {
+            const nl = remapLand(e.land);
+            if (nl !== e.land) { e.land = nl; userChanged = true; }
+          }
+          if (e.prevLands) {
+            const np = remapLandMap(e.prevLands);
+            if (np !== e.prevLands) { e.prevLands = np; userChanged = true; }
+          }
+          if (e.afterLands) {
+            const na = remapLandMap(e.afterLands);
+            if (na !== e.afterLands) { e.afterLands = na; userChanged = true; }
+          }
+        }
+        if ((renamedTo || landRenamedTo) && e.kind === 'agent' && Array.isArray(e.list)) {
           for (const d of e.list) {
             if (!d || !d.target || typeof d.target !== 'object') continue;
-            if (typeof d.target.node === 'string') d.target = { ...d.target, node: remapId(d.target.node) };
-            else if (Array.isArray(d.target.nodes)) d.target = { ...d.target, nodes: d.target.nodes.map(remapId) };
+            const nt = { ...d.target };
+            if (typeof nt.node === 'string') nt.node = remapId(nt.node);
+            else if (Array.isArray(nt.nodes)) nt.nodes = nt.nodes.map(remapId);
+            if (typeof nt.land === 'string') nt.land = remapLand(nt.land);
+            else if (Array.isArray(nt.lands)) nt.lands = nt.lands.map(remapLand);
+            d.target = nt;
           }
         }
         if (e.prevHeld instanceof Map && e.prevHeld.size > 0) {
@@ -1071,6 +1110,7 @@ export function createArranged({
           }
         }
       }
+      return { userChanged };
     },
     pinnedNodes: () => state.gathers.flatMap(g => g.nodes),
     direct,

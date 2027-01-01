@@ -1,0 +1,433 @@
+#!/usr/bin/env node
+// Atlas walk-0213 Part B:
+// 1. Local graph ("Around" / 1 step / 2 steps) gathers connected notes radially around a note without mutating real places or history, and Esc returns cleanly.
+// 2. "Stand alone" in the left rail lights and lists unlinked notes; picking one focuses it and Esc returns.
+// 3. Renaming a folder (both live while open and offline across reload) keeps its place, hand-moved pin, colour, and state.json key.
+// 4. Colours hold still: an agent colouring one folder never repaints others, Step back restores exact colours, and dragging a small folder + reloading keeps its colour.
+// 5. After Find + Esc, narrowing the window to 760x600 refits the whole map cleanly inside the viewport.
+import assert from 'node:assert/strict';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { startRealServer, launchBrowser, authenticateContext, createRunner, waitInPage } from './ui-harness.mjs';
+
+const runner = createRunner();
+let srv = null;
+let browser = null;
+
+async function waitAtlasReady(page, timeout = 30000) {
+  await page.waitForFunction(
+    () => document.getElementById('graph-host')?.dataset.graph === 'atlas' && document.getElementById('graph-host')?.dataset.state === 'ready',
+    null,
+    { timeout },
+  );
+  const fh = await page.locator('#graph-host iframe:not([hidden])').elementHandle();
+  const f = await fh.contentFrame();
+  await f.waitForFunction(() => window.graph?.atlas && !window.graph.atlas.moving && !window.graph.atlas.travels, null, { timeout });
+  return f;
+}
+
+async function waitStill(f, timeout = 20000) {
+  await f.waitForFunction(() => window.graph?.atlas && !window.graph.atlas.moving && !window.graph.atlas.travels, null, { timeout });
+}
+
+try {
+  srv = await startRealServer();
+  const root = path.join(srv.archiveDir, 'memory', 'notes');
+
+  const writeNote = async (folder, title, body) => {
+    const dir = path.join(root, folder);
+    await fsp.mkdir(dir, { recursive: true });
+    await fsp.writeFile(path.join(dir, `${title}.md`), `# ${title}\n\n${body}\n`, 'utf8');
+  };
+
+  // Hub note in Harbor with 1-step ties across 3 folders, and 2-step ties beyond them
+  await writeNote('Harbor', 'Captain Vane', 'Keeps [[Tide Ledger]], [[North Quay]], [[Iron Bell]], and [[Chalk Rim]].');
+  await writeNote('Harbor', 'Tide Ledger', 'Cross-referenced with [[Salt Steps]] and [[Pilot House]].');
+  await writeNote('Harbor', 'North Quay', 'Connects to [[Stone Mole]].');
+  await writeNote('Harbor', 'Salt Steps', 'Low water steps by [[Tide Ledger]].');
+  await writeNote('Harbor', 'Pilot House', 'Watches the narrows.');
+  await writeNote('Harbor', 'Stone Mole', 'Outer granite arm.');
+
+  await writeNote('Chronicle', 'Iron Bell', 'Cast at [[Anneal Hearth]] and rung for [[Harbor Fog]].');
+  await writeNote('Chronicle', 'Harbor Fog', 'Winter record of visibility.');
+  await writeNote('Chronicle', 'Signal Lamp', 'Notes on [[Iron Bell]].');
+
+  await writeNote('Quarry', 'Chalk Rim', 'Cut above [[Lime Pit]] and [[Basalt Shelf]].');
+  await writeNote('Quarry', 'Lime Pit', 'Kiln supply.');
+  await writeNote('Quarry', 'Basalt Shelf', 'Dark stone stratum.');
+  await writeNote('Quarry', 'Drainage Cut', 'Channel by [[Chalk Rim]].');
+
+  await writeNote('Foundry', 'Anneal Hearth', 'Tempers fittings for [[Sand Mold]].');
+  await writeNote('Foundry', 'Sand Mold', 'Casting bed.');
+  await writeNote('Foundry', 'Crucible', 'Smelting pot beside [[Anneal Hearth]].');
+
+  // Three genuinely unlinked standalone notes in Orchard (zero links, zero title mentions)
+  await writeNote('Orchard', 'Cold Frame', 'Glass sashes over winter seedlings.');
+  await writeNote('Orchard', 'Quince Tree', 'Late autumn harvest along the south wall.');
+  await writeNote('Orchard', 'Cider Loft', 'Oak barrels stored on the upper beams.');
+
+  browser = await launchBrowser();
+
+  // 1. Local graph (1 step & 2 steps) + Esc back without mutating real positions or Ctrl+Z history
+  await runner.check('local graph gathers 1-step and 2-step neighbours radially around a note and Esc returns cleanly', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    try {
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#graph`, { waitUntil: 'domcontentloaded' });
+      const f = await waitAtlasReady(page);
+
+      const beforeSnap = await f.evaluate(() => {
+        const a = window.graph.atlas;
+        const idx = a.nodes.findIndex(n => n.label === 'Captain Vane');
+        const atCopy = Array.from(a.at.slice(0, a.nodes.length * 2));
+        return { idx, id: a.nodes[idx]?.id, atCopy, logLen: window.graph.log().length };
+      });
+      assert.ok(beforeSnap.idx >= 0, 'Captain Vane must exist in Atlas');
+
+      // Select Captain Vane through hosted go
+      await page.evaluate(id => {
+        const iframe = document.querySelector('#graph-host iframe:not([hidden])');
+        iframe.contentWindow.postMessage({ type: 'graph.control', op: 'go', id }, location.origin);
+      }, beforeSnap.id);
+
+      await page.locator('.gc .gc-around').waitFor({ state: 'visible', timeout: 10000 });
+      await page.locator('.gc .gc-around').click();
+
+      await f.waitForFunction(() => window.graph?.atlas?.localGraph?.depth === 1 && window.graph.atlas.localProg === 1 && !window.graph.atlas.travels, null, { timeout: 10000 });
+
+      const step1 = await f.evaluate(() => {
+        const a = window.graph.atlas;
+        const lg = a.localGraph;
+        const labels = [...lg.nodes].map(i => a.nodes[i]?.label);
+        const cx = a.drawAt[2 * lg.center], cy = a.drawAt[2 * lg.center + 1];
+        const radii = [...lg.hop1].map(i => Math.hypot(a.drawAt[2 * i] - cx, a.drawAt[2 * i + 1] - cy));
+        return { depth: lg.depth, count: lg.nodes.size, labels, radii, atSlice: Array.from(a.at.slice(0, a.nodes.length * 2)) };
+      });
+      assert.equal(step1.depth, 1);
+      assert.ok(step1.labels.includes('Captain Vane') && step1.labels.includes('Tide Ledger') && step1.labels.includes('Iron Bell') && step1.labels.includes('Chalk Rim'), `1-step must include direct ties: ${step1.labels}`);
+      assert.ok(!step1.labels.includes('Cold Frame'), 'unrelated orphan must not appear in 1-step local graph');
+      assert.ok(!step1.labels.includes('Anneal Hearth'), '2-step note must not appear in 1-step local graph');
+      assert.ok(step1.radii.every(r => r >= 70 && r <= 340), `1-step neighbours must sit on radial ring, got ${JSON.stringify(step1.radii)}`);
+      // Real positions `at` must be completely untouched
+      for (let i = 0; i < beforeSnap.atCopy.length; i++) {
+        assert.ok(Math.abs(step1.atSlice[i] - beforeSnap.atCopy[i]) < 0.01, `real at[${i}] mutated during local graph`);
+      }
+
+      // Expand to 2 steps
+      const step2Btn = page.locator('.gc .gc-step[data-depth="2"]');
+      await step2Btn.waitFor({ state: 'visible', timeout: 6000 });
+      await step2Btn.click();
+      await f.waitForFunction(() => window.graph?.atlas?.localGraph?.depth === 2 && window.graph.atlas.localProg === 1 && !window.graph.atlas.travels, null, { timeout: 10000 });
+
+      const step2 = await f.evaluate(() => {
+        const a = window.graph.atlas;
+        const lg = a.localGraph;
+        return { depth: lg.depth, count: lg.nodes.size, labels: [...lg.nodes].map(i => a.nodes[i]?.label) };
+      });
+      assert.equal(step2.depth, 2);
+      assert.ok(step2.count > step1.count, `2-step (${step2.count}) must include more notes than 1-step (${step1.count})`);
+      assert.ok(step2.labels.includes('Anneal Hearth') && step2.labels.includes('Salt Steps'), `2-step must include 2-hop notes: ${step2.labels}`);
+      assert.ok(!step2.labels.includes('Cold Frame'), 'unrelated orphan must stay excluded in 2-step local graph');
+
+      // Press Escape -> back to full map cleanly, history untouched
+      await page.keyboard.press('Escape');
+      await f.waitForFunction(() => !window.graph?.atlas?.localGraph && window.graph.atlas.localProg === 0 && window.graph.atlas.chosen < 0, null, { timeout: 10000 });
+      await page.waitForFunction(() => document.querySelector('.gc')?.hidden === true, null, { timeout: 6000 });
+      const afterEsc = await f.evaluate(() => ({
+        logLen: window.graph.log().length,
+        atSlice: Array.from(window.graph.atlas.at.slice(0, window.graph.atlas.nodes.length * 2)),
+      }));
+      assert.equal(afterEsc.logLen, beforeSnap.logLen, 'local graph must not enter Ctrl+Z history');
+      for (let i = 0; i < beforeSnap.atCopy.length; i++) {
+        assert.ok(Math.abs(afterEsc.atSlice[i] - beforeSnap.atCopy[i]) < 0.01, `real at[${i}] drifted after leaving local graph`);
+      }
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  // 2. Stand alone in left rail lights and lists unlinked notes; clicking opens note card; Esc returns
+  await runner.check('Stand alone in the left rail lights and lists unlinked notes, lets you jump to one, and Esc returns', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    try {
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#graph`, { waitUntil: 'domcontentloaded' });
+      const f = await waitAtlasReady(page);
+
+      const aloneBtn = page.locator('#rail-here button', { hasText: 'Stand alone' });
+      await aloneBtn.waitFor({ state: 'visible', timeout: 8000 });
+      await aloneBtn.click();
+
+      await page.waitForFunction(() => {
+        const c = document.querySelector('.gc');
+        return c && !c.hidden && c.querySelector('h2')?.textContent === 'Standing alone';
+      }, null, { timeout: 10000 });
+
+      const pressed = await aloneBtn.getAttribute('aria-pressed');
+      assert.equal(pressed, 'true', 'Stand alone button must report aria-pressed=true');
+
+      const cardRows = await page.locator('.gc .gc-ties button').allTextContents();
+      assert.equal(cardRows.length, 3, `expected 3 standalone notes in card, got ${JSON.stringify(cardRows)}`);
+      assert.ok(cardRows.some(t => t.includes('Cold Frame')) && cardRows.some(t => t.includes('Quince Tree')) && cardRows.some(t => t.includes('Cider Loft')), `missing expected orphans: ${JSON.stringify(cardRows)}`);
+
+      const litInfo = await f.evaluate(() => {
+        const a = window.graph.atlas;
+        const litLabels = a.nodes.map((n, i) => (a.litGoal[i] > 0.5 ? n.label : null)).filter(Boolean);
+        return { litLabels, orphanCount: a.orphanList?.length ?? 0 };
+      });
+      assert.equal(litInfo.orphanCount, 3);
+      assert.deepEqual(litInfo.litLabels.sort(), ['Cider Loft', 'Cold Frame', 'Quince Tree']);
+
+      // Clicking an orphan jumps to that note's card and clears Stand alone toggle
+      await page.locator('.gc .gc-ties button', { hasText: 'Cold Frame' }).click();
+      await page.waitForFunction(() => document.querySelector('.gc h2')?.textContent === 'Cold Frame', null, { timeout: 8000 });
+      assert.equal(await aloneBtn.getAttribute('aria-pressed'), 'false', 'Stand alone toggle must clear after selecting a note');
+
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => document.querySelector('.gc')?.hidden === true, null, { timeout: 6000 });
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  // 3. Colours hold still: agent colour never repaints others, Step back restores exact colours, and dragging a small folder + reload keeps its colour
+  await runner.check('agent colouring one folder never repaints others, Step back restores exact colours, and dragging a small folder keeps its colour across reload', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    try {
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#graph`, { waitUntil: 'domcontentloaded' });
+      const f = await waitAtlasReady(page);
+      // Wait for initial places + hues to be saved
+      await page.waitForTimeout(1200);
+
+      const initialColors = await f.evaluate(() => {
+        const map = {};
+        for (const l of window.graph.atlas.landColors()) {
+          map[l.id] = { family: l.family, shore: l.shore.map(v => Math.round(v * 255)) };
+        }
+        return map;
+      });
+      assert.ok(Object.keys(initialColors).length >= 5, `expected 5 lands, got ${Object.keys(initialColors).length}`);
+
+      // Pick a pigment that differs from Foundry's current family
+      const targetColour = initialColors.Foundry.family === 'ochre' ? 'rose' : 'ochre';
+      const dirRes = await page.evaluate(
+        col => window.alexandria.direct([{
+          agent: 'claude',
+          verb: 'graph.direct',
+          target: {},
+          params: { list: [{ verb: 'colour', target: { land: 'Foundry' }, colour: col }] },
+        }]),
+        targetColour,
+      );
+      assert.equal(dirRes[0]?.status, 'sent', `direct colour failed: ${JSON.stringify(dirRes)}`);
+      await page.waitForFunction(() => window.alexandria.log.at(-1)?.status === 'applied', null, { timeout: 8000 });
+
+      const afterAgent = await f.evaluate(() => {
+        const map = {};
+        for (const l of window.graph.atlas.landColors()) {
+          map[l.id] = { family: l.family, shore: l.shore.map(v => Math.round(v * 255)) };
+        }
+        return map;
+      });
+      assert.notDeepEqual(afterAgent.Foundry.shore, initialColors.Foundry.shore, 'Foundry colour must change under agent direction');
+      for (const [id, orig] of Object.entries(initialColors)) {
+        if (id === 'Foundry') continue;
+        assert.deepEqual(afterAgent[id], orig, `agent colouring Foundry must NOT repaint ${id}: was ${JSON.stringify(orig)}, now ${JSON.stringify(afterAgent[id])}`);
+      }
+
+      // Step back restores every land including Foundry to its exact initial colour
+      await f.evaluate(() => window.graph.stepBack());
+      const afterBack = await f.evaluate(() => {
+        const map = {};
+        for (const l of window.graph.atlas.landColors()) {
+          map[l.id] = { family: l.family, shore: l.shore.map(v => Math.round(v * 255)) };
+        }
+        return map;
+      });
+      assert.deepEqual(afterBack, initialColors, 'Step back must restore exact original colours for every land');
+
+      // Drag the small folder (Orchard) right next to Harbor, wait for settle + save, then reload -> Orchard keeps its colour!
+      const orchardFamilyBefore = initialColors.Orchard.family;
+      const dragPts = await f.evaluate(() => {
+        const a = window.graph.atlas;
+        const oi = a.lands.findIndex(l => l.id === 'Orchard');
+        const hi = a.lands.findIndex(l => l.id === 'Harbor');
+        const box = a.names.boxes.find(b => b[0] === oi);
+        const startX = box ? (box[1] + box[3]) / 2 : a.X(a.nodes.length + oi);
+        const startY = box ? (box[2] + box[4]) / 2 : a.Y(a.nodes.length + oi);
+        const targetX = a.X(a.nodes.length + hi) + 40;
+        const targetY = a.Y(a.nodes.length + hi) + 40;
+        return { startX, startY, targetX, targetY };
+      });
+      const frameBox = await page.locator('#graph-host iframe:not([hidden])').boundingBox();
+      await page.mouse.move(frameBox.x + dragPts.startX, frameBox.y + dragPts.startY);
+      await page.mouse.down();
+      await page.mouse.move(frameBox.x + dragPts.targetX, frameBox.y + dragPts.targetY, { steps: 10 });
+      await page.mouse.up();
+      await waitStill(f);
+      await waitInPage(page, async () => {
+        const s = await fetch('/api/state').then(r => r.json()).catch(() => null);
+        return Array.isArray(s?.state?.atlas?.moved?.Orchard);
+      }, null, 'Orchard move saved to state.json', 8000);
+      await page.waitForTimeout(1100);
+
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      const f2 = await waitAtlasReady(page);
+      const afterReload = await f2.evaluate(() => window.graph.atlas.landColors().find(l => l.id === 'Orchard'));
+      assert.equal(afterReload?.family, orchardFamilyBefore, `dragging Orchard and reloading must keep its colour family (${orchardFamilyBefore}), got ${afterReload?.family}`);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  // 4. Renamed folder keeps its place, hand-given pin, colour, and state.json key (live AND offline)
+  await runner.check('renaming a folder live and offline keeps its hand-given place, colour, and state.json key', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    try {
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#graph`, { waitUntil: 'domcontentloaded' });
+      const f = await waitAtlasReady(page);
+
+      // Drag Quarry to a distinct spot and wait for settle + save
+      const qDrag = await f.evaluate(() => {
+        const a = window.graph.atlas;
+        const qi = a.lands.findIndex(l => l.id === 'Quarry');
+        const box = a.names.boxes.find(b => b[0] === qi);
+        const startX = box ? (box[1] + box[3]) / 2 : a.X(a.nodes.length + qi);
+        const startY = box ? (box[2] + box[4]) / 2 : a.Y(a.nodes.length + qi);
+        return { startX, startY, endX: Math.min(1140, startX + 120), endY: Math.max(90, startY - 70) };
+      });
+      const frameBox = await page.locator('#graph-host iframe:not([hidden])').boundingBox();
+      await page.mouse.move(frameBox.x + qDrag.startX, frameBox.y + qDrag.startY);
+      await page.mouse.down();
+      await page.mouse.move(frameBox.x + qDrag.endX, frameBox.y + qDrag.endY, { steps: 10 });
+      await page.mouse.up();
+      await waitStill(f);
+
+      await waitInPage(page, async () => {
+        const s = await fetch('/api/state').then(r => r.json()).catch(() => null);
+        return Array.isArray(s?.state?.atlas?.moved?.Quarry);
+      }, null, 'Quarry hand move saved', 8000);
+
+      // Tag the iframe element to prove no remount happens on live rename
+      await page.evaluate(() => { document.querySelector('#graph-host iframe:not([hidden])').dataset.sameFrame = 'yes'; });
+      const quarryBefore = await f.evaluate(() => {
+        const a = window.graph.atlas;
+        const qi = a.lands.findIndex(l => l.id === 'Quarry');
+        const N = a.nodes.length;
+        const col = a.landColors().find(l => l.id === 'Quarry');
+        return { x: a.at[2 * (N + qi)], y: a.at[2 * (N + qi) + 1], family: col?.family, pinned: Boolean(a.lands[qi]?.pinned) };
+      });
+      assert.ok(quarryBefore.pinned, 'Quarry must be pinned after drag');
+
+      // Live rename on disk: Quarry -> Basalt (wait for live watcher update into same iframe)
+      await fsp.rename(path.join(root, 'Quarry'), path.join(root, 'Basalt'));
+      await f.waitForFunction(() => window.graph?.atlas?.lands?.some(l => l.id === 'Basalt'), null, { timeout: 15000 });
+      await waitStill(f);
+
+      const sameFrame = await page.evaluate(() => document.querySelector('#graph-host iframe:not([hidden])')?.dataset.sameFrame);
+      assert.equal(sameFrame, 'yes', 'live folder rename must keep the same iframe without remounting');
+
+      const basaltLive = await f.evaluate(() => {
+        const a = window.graph.atlas;
+        const bi = a.lands.findIndex(l => l.id === 'Basalt');
+        const N = a.nodes.length;
+        const col = a.landColors().find(l => l.id === 'Basalt');
+        return bi < 0 ? null : { x: a.at[2 * (N + bi)], y: a.at[2 * (N + bi) + 1], family: col?.family, pinned: Boolean(a.lands[bi]?.pinned) };
+      });
+      assert.ok(basaltLive, 'Basalt land must appear after live rename');
+      const liveDist = Math.hypot(basaltLive.x - quarryBefore.x, basaltLive.y - quarryBefore.y);
+      assert.ok(liveDist < 8, `live-renamed Basalt drifted ${liveDist.toFixed(1)} units from Quarry's hand-given place`);
+      assert.ok(basaltLive.pinned, 'live-renamed Basalt must keep pinned=true');
+      assert.equal(basaltLive.family, quarryBefore.family, `live-renamed Basalt must keep Quarry's colour (${quarryBefore.family}), got ${basaltLive.family}`);
+
+      await waitInPage(page, async () => {
+        const s = await fetch('/api/state').then(r => r.json()).catch(() => null);
+        return Array.isArray(s?.state?.atlas?.moved?.Basalt) && !s?.state?.atlas?.moved?.Quarry;
+      }, null, 'state.json rekeyed Quarry -> Basalt', 8000);
+      await page.waitForTimeout(1100);
+
+      // Offline rename while app is closed: Basalt -> Shale
+      await ctx.close();
+      const archiveDir = srv.archiveDir;
+      await srv.stop(false);
+      await fsp.rename(path.join(root, 'Basalt'), path.join(root, 'Shale'));
+      srv = await startRealServer({ archiveDir, keepArchive: true });
+
+      const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+      await authenticateContext(ctx2, srv);
+      const page2 = await ctx2.newPage();
+      try {
+        await page2.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#graph`, { waitUntil: 'domcontentloaded' });
+        const f2 = await waitAtlasReady(page2);
+        const shaleOffline = await f2.evaluate(() => {
+          const a = window.graph.atlas;
+          const si = a.lands.findIndex(l => l.id === 'Shale');
+          const N = a.nodes.length;
+          const col = a.landColors().find(l => l.id === 'Shale');
+          return si < 0 ? null : { x: a.at[2 * (N + si)], y: a.at[2 * (N + si) + 1], family: col?.family, pinned: Boolean(a.lands[si]?.pinned) };
+        });
+        assert.ok(shaleOffline, 'Shale land must appear after offline rename');
+        const offDist = Math.hypot(shaleOffline.x - quarryBefore.x, shaleOffline.y - quarryBefore.y);
+        assert.ok(offDist < 8, `offline-renamed Shale drifted ${offDist.toFixed(1)} units from hand-given place`);
+        assert.ok(shaleOffline.pinned, 'offline-renamed Shale must stay pinned');
+        assert.equal(shaleOffline.family, quarryBefore.family, `offline-renamed Shale must keep colour (${quarryBefore.family}), got ${shaleOffline.family}`);
+      } finally {
+        await ctx2.close();
+      }
+      return;
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  // 5. Smaller window fits the map again after Find + Esc
+  await runner.check('narrowing the window to 760x600 after Find and Esc refits the whole map cleanly inside the viewport', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    try {
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#graph`, { waitUntil: 'domcontentloaded' });
+      const f = await waitAtlasReady(page);
+
+      // Open Find, type a query, then Esc out
+      const input = page.locator('.gfoot-find');
+      await input.waitFor({ state: 'visible', timeout: 6000 });
+      await input.click();
+      await input.fill('Vane');
+      await page.locator('.gfoot-hits button').first().waitFor({ state: 'visible', timeout: 6000 });
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => document.querySelector('.gfoot-find')?.value === '', null, { timeout: 6000 });
+
+      // Narrow the window to 760x600
+      await page.setViewportSize({ width: 760, height: 600 });
+      await f.waitForFunction(() => window.innerWidth <= 760 && window.graph?.atlas && !window.graph.atlas.travels, null, { timeout: 10000 });
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+      const fit = await f.evaluate(() => {
+        const a = window.graph.atlas;
+        const N = a.nodes.length;
+        const W = window.innerWidth, H = window.innerHeight;
+        const tops = a.lands.map((l, k) => ({ l, k })).filter(({ l }) => l.parent < 0 && l.name);
+        const out = tops.map(({ l, k }) => {
+          const sx = a.X(N + k), sy = a.Y(N + k), sr = l.r * a.cam.k;
+          return { id: l.id, sx, sy, sr, inside: sx - sr >= -28 && sx + sr <= W + 28 && sy - sr >= -28 && sy + sr <= H + 28 };
+        });
+        return { W, H, k: a.cam.k, out };
+      });
+      const clipped = fit.out.filter(x => !x.inside);
+      assert.equal(clipped.length, 0, `lands clipped after narrowing to ${fit.W}x${fit.H}: ${JSON.stringify(clipped)}`);
+    } finally {
+      await ctx.close();
+    }
+  });
+} finally {
+  if (browser) await browser.close().catch(() => {});
+  if (srv) await srv.stop().catch(() => {});
+}
+runner.finish();

@@ -106,10 +106,11 @@ export function graphCard(stage, tell, opts = {}) {
   new ResizeObserver(fit).observe(card);
   let over = null,
     from = null, // the thing you came to a link from: it stands on top
-    cur = null,  // { type: 'node', id, node } | { type: 'link', link, from } | null
+    cur = null,  // { type: 'node', id, node } | { type: 'link', link, from } | { type: 'strait', strait } | { type: 'orphans', nodes, total } | null
     trail = [],  // node ids walked through, for ArrowLeft back-stepping
     walking = false, // whether the next selection came from a keyboard walk
     seq = 0, // guards async card opens so an older note fetch never overwrites a newer selection
+    localTarget = null, // { id, depth: 1|2 } when Atlas local graph is active
     side = 'right'; // 'right' by default, flips to 'left' so the card never opens over a pressed spot
 
   const setSide = next => {
@@ -417,7 +418,7 @@ export function graphCard(stage, tell, opts = {}) {
         }
         return stepHub(1);
       }
-      if (cur.type === 'strait') {
+      if (cur.type === 'strait' || cur.type === 'orphans') {
         const btn = ae && ae.closest?.('.gc-ties button');
         if (btn) {
           btn.click();
@@ -442,7 +443,7 @@ export function graphCard(stage, tell, opts = {}) {
       return false;
     }
     if (key === 'ArrowLeft') {
-      if (cur.type === 'strait') {
+      if (cur.type === 'strait' || cur.type === 'orphans') {
         const btn = ae && ae.closest?.('.gc-ties button');
         if (btn) {
           btn.click();
@@ -494,26 +495,51 @@ export function graphCard(stage, tell, opts = {}) {
       cur = null;
       trail = [];
       walking = false;
+      localTarget = null;
       card.hidden = true;
       setSide('right');
       if (was && hadFocus && typeof opts.onCloseFocus === 'function') opts.onCloseFocus();
       return was;
     },
-    node(n, { refresh = false, at = null } = {}) {
+    node(n, { refresh = false, at = null, localDepth = 0 } = {}) {
       const token = ++seq;
       from = n.id;
       cur = { type: 'node', id: n.id, node: n };
+      if (!refresh) localTarget = localDepth > 0 ? { id: n.id, depth: localDepth } : (localTarget?.id === n.id ? localTarget : null);
       const tied = n.tied || (n.ties || []).length;
       const words = [split(n)[1], above(n), tied ? `${tied} ${tied === 1 ? 'tie' : 'ties'}` : 'no ties'].join(', ');
+      const localActs = () => {
+        if (!opts.canLocal?.() || !tied || n.kind === 'discovery') return [];
+        const activeDepth = localTarget?.id === n.id ? localTarget.depth : 0;
+        if (!activeDepth) {
+          return [h('button', {
+            type: 'button',
+            class: 'mbt gc-around',
+            onclick: () => tell({ op: 'local', id: n.id, depth: 1 }),
+          }, 'Around')];
+        }
+        return [1, 2].map(d =>
+          h('button', {
+            type: 'button',
+            class: 'mbt gc-step' + (activeDepth === d ? ' on' : ''),
+            'data-depth': String(d),
+            'aria-pressed': String(activeDepth === d),
+            onclick: () => tell({ op: 'local', id: n.id, depth: activeDepth === d ? 0 : d }),
+          }, d === 1 ? '1 step' : '2 steps'),
+        );
+      };
       const openNow = (firstWords, slot = null) => {
         if (token !== seq) return;
+        const openBtn = open(n);
+        const aroundBtns = localActs();
+        const acts = openBtn || aroundBtns.length ? h('div', { class: 'gc-acts' }, openBtn, ...aroundBtns) : null;
         const head = h(
           'header',
           { class: 'gc-head' },
           h('span', { class: 'gc-kind' }, above(n)),
           h('h2', capitals(split(n)[1]), split(n)[1]),
           slot || (firstWords ? h('p', { class: 'gc-words' }, firstWords) : null),
-          open(n),
+          acts,
         );
         card.style.setProperty('--cloth', n.id.startsWith('note:') ? 'transparent' : cloth(n.id) || 'transparent');
         show([head, tiesOf(n)], '.main', words, words, null, { refresh, at });
@@ -673,6 +699,87 @@ export function graphCard(stage, tell, opts = {}) {
       });
       const words = `${title}, ${tieWords}, ${noteWords}`;
       show([head, h('ul', { class: 'gc-ties' }, rows)], '.gc-ties button', words, words, null, { refresh });
+    },
+    /** Notes with no links or mentions: clickable list to jump straight to any standalone note. */
+    orphans(list, total, { refresh = false } = {}) {
+      seq++;
+      from = null;
+      localTarget = null;
+      cur = { type: 'orphans', nodes: list, total };
+      card.style.setProperty('--cloth', 'transparent');
+      const count = total ?? list.length;
+      const countWords = count === 0 ? 'none' : `${count} ${count === 1 ? 'note' : 'notes'}`;
+      const head = h(
+        'header',
+        { class: 'gc-head' },
+        h('span', { class: 'gc-kind' }, countWords),
+        h('h2', capitals('Standing alone'), 'Standing alone'),
+      );
+      const rows = list.length
+        ? list.map((n, idx) =>
+            h(
+              'li',
+              { class: idx === 0 ? 'first' : null },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  'data-to-id': n.id,
+                  onclick: () => visitNode(n.id, { record: false, key: true }),
+                },
+                h('span', { class: 'gc-tie', 'aria-hidden': 'true' }, idx === 0 ? 'alone' : ''),
+                h(
+                  'span',
+                  { class: 'gc-to', 'aria-hidden': 'true' },
+                  split(n)[1],
+                  folderOf(n) && h('span', { class: 'gc-where' }, folderOf(n)),
+                ),
+              ),
+            ),
+          )
+        : [h('li', { class: 'gc-kind' }, 'Every note is tied to something')];
+      const more = count > list.length ? h('li', { class: 'gc-kind' }, `and ${count - list.length} more`) : null;
+      const words = `Standing alone, ${countWords}`;
+      show([head, h('ul', { class: 'gc-ties' }, rows, more)], '.gc-ties button', words, words, null, { refresh });
+    },
+    setLocalDepth(id, depth) {
+      localTarget = id && depth > 0 ? { id, depth } : null;
+      if (cur?.type !== 'node' || card.hidden) return;
+      const head = card.querySelector('.gc-head');
+      const acts = head?.querySelector('.gc-acts');
+      if (!acts || (id && cur.id !== id)) return;
+      const n = cur.node;
+      const tied = n.tied || (n.ties || []).length;
+      if (!opts.canLocal?.() || !tied || n.kind === 'discovery') return;
+      const activeDepth = localTarget?.id === n.id ? localTarget.depth : 0;
+      const prevAe = document.activeElement;
+      const wasStep = prevAe?.matches?.('.gc-around, .gc-step');
+      const prevDepth = prevAe?.dataset?.depth || '';
+      acts.querySelectorAll('.gc-around, .gc-step').forEach(el => el.remove());
+      if (!activeDepth) {
+        const btn = h('button', {
+          type: 'button',
+          class: 'mbt gc-around',
+          onclick: () => tell({ op: 'local', id: n.id, depth: 1 }),
+        }, 'Around');
+        acts.append(btn);
+        if (wasStep) btn.focus({ preventScroll: true });
+      } else {
+        const btns = [1, 2].map(d =>
+          h('button', {
+            type: 'button',
+            class: 'mbt gc-step' + (activeDepth === d ? ' on' : ''),
+            'data-depth': String(d),
+            'aria-pressed': String(activeDepth === d),
+            onclick: () => tell({ op: 'local', id: n.id, depth: activeDepth === d ? 0 : d }),
+          }, d === 1 ? '1 step' : '2 steps'),
+        );
+        acts.append(...btns);
+        if (wasStep) {
+          const target = btns.find(b => b.dataset.depth === (prevDepth || String(activeDepth))) || btns[0];
+          target?.focus({ preventScroll: true });
+        }
+      }
     },
   };
 }

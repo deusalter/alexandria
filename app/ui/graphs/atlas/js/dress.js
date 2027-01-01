@@ -379,7 +379,7 @@ export function assignLandHues(tops, lands, hues, { fixed = null, prev = null } 
     }
   }
 
-  // Pass 2: previously assigned lands keep their colour if conflict-free with already-placed neighbours.
+  // Pass 2: previously assigned lands keep their colour unless they clash with an explicit user-fixed neighbour.
   if (prev && prev.size > 0) {
     for (const k of tops) {
       if (result.has(k)) continue;
@@ -387,9 +387,9 @@ export function assignLandHues(tops, lands, hues, { fixed = null, prev = null } 
       if (typeof h !== 'number' || !Number.isInteger(h) || h < 0 || h >= n) continue;
       const nbs = adj.get(k);
       let clashes = false;
-      if (nbs) {
+      if (nbs && fixed && fixed.size > 0) {
         for (const nb of nbs) {
-          if (result.has(nb) && result.get(nb) === h) { clashes = true; break; }
+          if (fixed.has(nb) && result.has(nb) && result.get(nb) === h) { clashes = true; break; }
         }
       }
       if (!clashes) place(k, h);

@@ -54,7 +54,7 @@ const legend = () => {
   const l = document.getElementById('legend');
   return l && !l.hidden && getComputedStyle(l).pointerEvents !== 'none' ? l : null;
 };
-const OURS = ['light', 'find', 'go', 'link', 'clear', 'room', 'whole', 'nearer', 'further', 'index', 'pan', 'restore', 'inspect', 'open'];
+const OURS = ['light', 'find', 'go', 'link', 'clear', 'room', 'whole', 'nearer', 'further', 'index', 'pan', 'restore', 'inspect', 'open', 'orphans', 'local'];
 if (HOSTED) {
   addEventListener('keydown', e => {
     if (!e.isTrusted) return;
@@ -221,6 +221,8 @@ export function hosted(g) {
     chosenLink = -1,
     chosenStrait = null,
     chosenChapter = null,
+    orphansShowing = false,
+    localState = null,
     regionLit = false,
     before = null, // the view you had when you began to follow something
     away = false, // you went somewhere in it, by hand or by what you chose
@@ -292,8 +294,14 @@ export function hosted(g) {
     g.bring(list, free());
     freed();
   };
+  const orphanIndices = () =>
+    nodes
+      .map((n, i) => (n && n.type === 'note' && String(n.id || '').startsWith('note:') && touching[i].length === 0 ? i : -1))
+      .filter(i => i >= 0)
+      .sort((a, b) => String(nodes[a].folder || '').localeCompare(String(nodes[b].folder || '')) || String(nodes[a].label || '').localeCompare(String(nodes[b].label || '')));
+  const orphanPayload = list => list.slice(0, TIES).map(about);
   // The card is open while something is chosen, however it was chosen and wherever the view goes then.
-  const freed = () => g.freed && (chosen >= 0 || chosenLink >= 0 || chosenStrait) && g.freed(free());
+  const freed = () => g.freed && (chosen >= 0 || chosenLink >= 0 || chosenStrait || orphansShowing) && g.freed(free());
   const home = () => {
     away = false;
     say({ type: 'graph.whole' });
@@ -328,7 +336,7 @@ export function hosted(g) {
     zoomNear(Math.exp(step), e.clientX, e.clientY);
   }, { passive: false });
   addEventListener('wheel', e => {
-    if (away && e.deltaY > 0 && (e.ctrlKey || Math.abs(e.deltaX) <= Math.abs(e.deltaY) * 1.15) && chosen < 0 && chosenLink < 0 && !chosenStrait && g.atWhole?.()) home();
+    if (away && e.deltaY > 0 && (e.ctrlKey || Math.abs(e.deltaX) <= Math.abs(e.deltaY) * 1.15) && chosen < 0 && chosenLink < 0 && !chosenStrait && !orphansShowing && !localState && g.atWhole?.()) home();
   }, { passive: true });
   addEventListener(
     'pointerdown',
@@ -341,7 +349,7 @@ export function hosted(g) {
   addEventListener('pointermove', e => pushed && e.buttons & 1 && Math.hypot(e.clientX - pushed[0], e.clientY - pushed[1]) > 4 && went(), true);
   addEventListener('resize', freed);
   // The app's card is there while something is chosen: the legend stands beside it.
-  const beside = () => document.documentElement.style.setProperty('--beside', `${chosen >= 0 || chosenLink >= 0 || chosenStrait ? room.right : 0}px`);
+  const beside = () => document.documentElement.style.setProperty('--beside', `${chosen >= 0 || chosenLink >= 0 || chosenStrait || orphansShowing ? room.right : 0}px`);
 
   function nodeCardPayload(i) {
     // Put notes, marks, citations, discoveries and linked passages ABOVE plain `contains` chapters.
@@ -449,7 +457,9 @@ export function hosted(g) {
     cancelOpening();
     cancelFlash(false);
     chosenChapter = null;
-    if (chosen < 0 && chosenLink < 0 && !chosenStrait) before ??= snapNow();
+    if (chosen < 0 && chosenLink < 0 && !chosenStrait && !orphansShowing) before ??= snapNow();
+    if (orphansShowing) { orphansShowing = false; g.orphans?.(null); g.light(null); }
+    if (localState && localState.idx !== i) { localState = null; g.local?.(-1, 0); say({ type: 'graph.local', id: null, depth: 0 }); }
     if (chosenStrait) { chosenStrait = null; g.chooseStrait?.(null); }
     if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
     g.choose((chosen = i));
@@ -459,6 +469,7 @@ export function hosted(g) {
     say({
       type: 'graph.select',
       node: nodeCardPayload(i),
+      localDepth: localState && localState.idx === i ? localState.depth : 0,
       ...(at && Number.isFinite(at.x) && Number.isFinite(at.y) ? { at: { x: at.x, y: at.y } } : {}),
     });
   }
@@ -466,7 +477,9 @@ export function hosted(g) {
     cancelOpening();
     cancelFlash(false);
     chosenChapter = null;
-    if (chosen < 0 && chosenLink < 0 && !chosenStrait) before ??= snapNow();
+    if (chosen < 0 && chosenLink < 0 && !chosenStrait && !orphansShowing) before ??= snapNow();
+    if (orphansShowing) { orphansShowing = false; g.orphans?.(null); g.light(null); }
+    if (localState) { localState = null; g.local?.(-1, 0); say({ type: 'graph.local', id: null, depth: 0 }); }
     if (chosenStrait) { chosenStrait = null; g.chooseStrait?.(null); }
     if (chosen >= 0) g.choose((chosen = -1));
     g.chooseLink((chosenLink = k));
@@ -479,6 +492,8 @@ export function hosted(g) {
     cancelOpening();
     cancelFlash(false);
     chosenChapter = null;
+    if (orphansShowing) { orphansShowing = false; g.orphans?.(null); g.light(null); }
+    if (localState) { localState = null; g.local?.(-1, 0); say({ type: 'graph.local', id: null, depth: 0 }); }
     if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
     if (chosen >= 0) g.choose((chosen = -1));
     before ??= snapNow();
@@ -494,8 +509,18 @@ export function hosted(g) {
     cancelOpening();
     const hadFlash = !!flashId;
     cancelFlash(false);
-    const had = chosen >= 0 || chosenLink >= 0 || !!chosenStrait || regionLit || hadFlash;
+    const had = chosen >= 0 || chosenLink >= 0 || !!chosenStrait || orphansShowing || !!localState || regionLit || hadFlash;
     chosenChapter = null;
+    if (orphansShowing) {
+      orphansShowing = false;
+      g.orphans?.(null);
+      g.light(null);
+    }
+    if (localState) {
+      localState = null;
+      g.local?.(-1, 0);
+      say({ type: 'graph.local', id: null, depth: 0 });
+    }
     if (chosenStrait) { chosenStrait = null; g.chooseStrait?.(null); }
     if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
     if (chosen >= 0) g.choose((chosen = -1));
@@ -577,6 +602,8 @@ export function hosted(g) {
       cancelOpening();
       cancelFlash(false);
       chosenChapter = null;
+      if (orphansShowing) { orphansShowing = false; g.orphans?.(null); }
+      if (localState) { localState = null; g.local?.(-1, 0); say({ type: 'graph.local', id: null, depth: 0 }); }
       if (chosenStrait) { chosenStrait = null; g.chooseStrait?.(null); }
       if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
       if (chosen >= 0) g.choose((chosen = -1));
@@ -730,6 +757,63 @@ export function hosted(g) {
     open: m => {
       if (!m.id || !where.has(m.id)) return false;
       open(where.get(m.id));
+    },
+    orphans(m) {
+      cancelOpening();
+      cancelFlash(false);
+      const want = m.on !== false;
+      if (!want) {
+        if (orphansShowing) clear({ back: true, quiet: true });
+        say({ type: 'graph.orphans', nodes: null, total: 0 });
+        return true;
+      }
+      chosenChapter = null;
+      if (localState) { localState = null; g.local?.(-1, 0); say({ type: 'graph.local', id: null, depth: 0 }); }
+      if (chosenStrait) { chosenStrait = null; g.chooseStrait?.(null); }
+      if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
+      if (chosen >= 0) g.choose((chosen = -1));
+      regionLit = false;
+      before ??= snapNow();
+      const list = orphanIndices();
+      orphansShowing = true;
+      beside();
+      g.light(list.length ? new Set(list) : new Set());
+      g.orphans?.(list);
+      if (list.length) bring(list);
+      else { g.whole(); freed(); }
+      say({ type: 'graph.orphans', nodes: orphanPayload(list), total: list.length });
+      return true;
+    },
+    local(m) {
+      cancelOpening();
+      cancelFlash(false);
+      const depth = Math.max(0, Math.min(2, Number(m.depth) || 0));
+      if (!depth || !g.local) {
+        if (localState) {
+          localState = null;
+          g.local?.(-1, 0);
+          say({ type: 'graph.local', id: null, depth: 0 });
+        }
+        return true;
+      }
+      const idx = m.id && where.has(m.id) ? where.get(m.id) : chosen;
+      if (idx == null || idx < 0 || idx >= nodes.length) return false;
+      if (orphansShowing) { orphansShowing = false; g.orphans?.(null); g.light(null); }
+      if (chosenStrait) { chosenStrait = null; g.chooseStrait?.(null); }
+      if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
+      before ??= snapNow();
+      away = true;
+      if (chosen !== idx) {
+        chosenChapter = null;
+        g.choose((chosen = idx));
+        beside();
+        say({ type: 'graph.select', node: nodeCardPayload(idx), localDepth: depth });
+      }
+      localState = { idx, id: nodes[idx].id, depth };
+      g.local(idx, depth, free());
+      freed();
+      say({ type: 'graph.local', id: about(idx).id, depth });
+      return true;
     },
   };
   const STEPS = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, -0.12], ArrowDown: [0, 0.12] };
@@ -921,6 +1005,24 @@ export function hosted(g) {
           g.chooseStrait?.(null);
           beside();
           say({ type: 'graph.select', node: null });
+        }
+      }
+      if (orphansShowing) {
+        const list = orphanIndices();
+        g.light(list.length ? new Set(list) : new Set());
+        g.orphans?.(list);
+        say({ type: 'graph.orphans', nodes: orphanPayload(list), total: list.length, refresh: true });
+      }
+      if (localState) {
+        const mappedLocal = mapId(localState.id);
+        if (mappedLocal && where.has(mappedLocal)) {
+          localState = { idx: where.get(mappedLocal), id: mappedLocal, depth: localState.depth };
+          g.local?.(localState.idx, localState.depth, free());
+          say({ type: 'graph.local', id: about(localState.idx).id, depth: localState.depth });
+        } else {
+          localState = null;
+          g.local?.(-1, 0);
+          say({ type: 'graph.local', id: null, depth: 0 });
         }
       }
       say({ type: 'graph.index', nodes: indexNodes() });
