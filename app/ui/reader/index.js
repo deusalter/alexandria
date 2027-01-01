@@ -351,7 +351,7 @@ export function mount(host, route, ctx) {
       const candleW = Math.ceil(fs * 1.25);
       const ps = pace?.state?.() || { keep: false, answered: true, hasTime: false, merged: false, hasYear: false, currentText: '', estTime: null };
       const hasLeft = !leftEl.hidden && Boolean(leftEl.textContent.trim());
-      const leftW = hasLeft ? (dotW + measureFootText(leftEl.textContent.trim())) : 0;
+      const leftW = hasLeft ? (leftEl.offsetWidth || (dotW + measureFootText(leftEl.textContent.trim()))) : 0;
       const wantTime = Boolean(ps.hasTime || (ps.keep && !ps.answered && ps.estTime));
       const timeObj = ps.hasTime ? { text: ps.currentText, merged: ps.merged } : (wantTime ? ps.estTime : null);
       const timeBtnW = timeObj?.text ? (dotW + measureFootText(timeObj.text) + Math.ceil(fs * 0.25)) : 0;
@@ -387,7 +387,7 @@ export function mount(host, route, ctx) {
         }
       }
 
-      const coreKey = `${placed || ''}|${Math.round(pRect.width)}|${Math.round(f.width)}|${foot.classList.contains('foot-wide') ? 1 : 0}`;
+      const coreKey = `${placed || ''}|${countShown}|${Math.round(f.width)}|${foot.classList.contains('foot-wide') ? 1 : 0}`;
       const keepShift = coreKey === lastCoreKey && (cycling || targetTailW > 0);
       const footCenter = (f.left + f.right) / 2;
       const totalW = pRect.width + targetTailW;
