@@ -212,9 +212,11 @@ export function fitBalancedTitle(heading, { ordinaryChars = 32 } = {}) {
   const longHyphenFloorFs = Math.max(lineFloorFs, +(startFs * 0.81).toFixed(1));
   const overflowFloorFs = Math.max(15, bodyFs);
 
+  let releasedHyphen = false;
   for (const sp of nowrapSpans) {
     if (sp.textContent.length > 14 && sp.getBoundingClientRect().width * (longHyphenFloorFs / startFs) > avail - 2) {
       sp.classList.add('bk-nowrap-break');
+      releasedHyphen = true;
     }
   }
 
@@ -235,15 +237,17 @@ export function fitBalancedTitle(heading, { ordinaryChars = 32 } = {}) {
         m = measureTitleLayout(heading);
       } else {
         for (const sp of m.overflowingSpans) sp.classList.add('bk-nowrap-break');
+        releasedHyphen = true;
         m = measureTitleLayout(heading);
       }
     }
   }
 
-  if (m.lines > maxLines && fs > lineFloorFs) {
+  const balanceFloorFs = releasedHyphen ? longHyphenFloorFs : lineFloorFs;
+  if (m.lines > maxLines && fs > balanceFloorFs) {
     const beforeBalanceFs = fs;
-    for (let i = 0; i < 10 && fs > lineFloorFs && m.lines > maxLines; i++) {
-      fs = Math.max(lineFloorFs, +(fs * 0.93).toFixed(1));
+    for (let i = 0; i < 10 && fs > balanceFloorFs && m.lines > maxLines; i++) {
+      fs = Math.max(balanceFloorFs, +(fs * 0.93).toFixed(1));
       heading.style.fontSize = fs + 'px';
       m = measureTitleLayout(heading);
     }
