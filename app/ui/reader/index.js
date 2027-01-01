@@ -255,7 +255,7 @@ export function mount(host, route, ctx) {
   // 7) Listen steps aside: it has its key, 8) the page stands without "of N".
   // The page number (.read-n) is never cut: with no room for it at all, it is not there.
   let fitFrame = 0, fitCycling = false, lastTailShift = 0, lastCoreKey = '';
-  let lastFootFit = { ok: false, w: 0, fs: '', placed: null, leftHidden: null, marked: false, hasTime: false, whereLen: 0, leftLen: 0 };
+  let lastFootFit = { ok: false, w: 0, fs: '', placed: null, leftHidden: null, marked: false, hasTime: false, whereLen: 0, leftLen: 0, approx: null };
   let countShape = '', countPageNode = null, countTotalNode = null;
   function fitFoot(opts) {
     if (opts?.cycling) fitCycling = true;
@@ -439,7 +439,7 @@ export function mount(host, route, ctx) {
       if (numCut()) foot.classList.add('foot-page-only');
       if (numCut()) foot.classList.add('foot-no-page');
     }
-    lastFootFit = { ok: true, w: curW, fs: curFs, placed, leftHidden: leftEl.hidden, marked, hasTime, whereLen: curWhereLen, leftLen: curLeftLen };
+    lastFootFit = { ok: true, w: curW, fs: curFs, placed, leftHidden: leftEl.hidden, marked, hasTime, whereLen: curWhereLen, leftLen: curLeftLen, approx: countShown.endsWith('|1') };
     if (prevFocus && prevFocus.isConnected && document.activeElement !== prevFocus && getComputedStyle(prevFocus).display !== 'none') {
       prevFocus.focus({ preventScroll: true });
     }
@@ -573,7 +573,7 @@ export function mount(host, route, ctx) {
     pace?.moved();
     const whereLen = where.length, leftLen = leftEl.hidden ? 0 : leftText.length;
     const needsFoot = !lastFootFit.ok || placed !== says || leftEl.hidden !== lastFootFit.leftHidden
-      || whereLen !== lastFootFit.whereLen || leftLen !== lastFootFit.leftLen;
+      || whereLen !== lastFootFit.whereLen || leftLen !== lastFootFit.leftLen || approx !== lastFootFit.approx;
     placed = says;
     if (needsFoot) fitFootNow();
     const bm = here(), m = !!bm;
