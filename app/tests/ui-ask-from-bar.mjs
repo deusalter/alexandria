@@ -99,6 +99,7 @@ try {
   });
 
   const openReader = async ({ w, h, theme, light, mode = 'facing', full = false }) => {
+    await page.evaluate(() => document.fullscreenElement && document.exitFullscreen().catch(() => {}));
     await page.setViewportSize({ width: w, height: h });
     await page.goto('about:blank');
     await page.goto(`${base}/ui/index.html?fresh&theme=${theme}&light=${light}#reader/${textId}`, { waitUntil: 'domcontentloaded' });
@@ -159,7 +160,12 @@ try {
       .filter((r) => r.width > 8 && r.height > 6 && r.right > col.left + 1 && r.left < col.right - 1 && r.bottom > col.top + 1 && r.top < col.bottom - 1) : [];
     const hit = (r) => br.left < r.right - 1 && br.right > r.left + 1 && br.top < r.bottom - 1 && br.bottom > r.top + 1;
     const coversAny = allRects.some(hit);
-    const coversLeft = isSpread ? allRects.filter((r) => (r.left + r.right) / 2 < mid).some(hit) : coversAny;
+    const askedRect = [...document.querySelectorAll('.book .asked')].flatMap((el) => [...el.getClientRects()]).find((r) => r.width > 2 && r.height > 2) || null;
+    const askedOnLeft = isSpread && askedRect ? (askedRect.left + askedRect.right) / 2 < mid : true;
+    const anchoredRects = isSpread
+      ? allRects.filter((r) => (askedOnLeft ? (r.left + r.right) / 2 < mid : (r.left + r.right) / 2 >= mid))
+      : allRects;
+    const coversAnchoredPage = anchoredRects.some(hit);
     return {
       inLeaf: Boolean(leaf),
       side: leaf?.dataset.side || 'margin',
@@ -173,7 +179,8 @@ try {
       overlapsCorner,
       overlapsFoot,
       coversAny,
-      coversLeft,
+      askedOnLeft,
+      coversAnchoredPage,
       headingText: leaf?.querySelector('.dl-leaf-title')?.textContent?.trim() || '',
       headAboveLine: Boolean(hr && lineR && hr.bottom <= lineR.top + 2),
       closeAboveLine: Boolean(leaf ? (closeR && lineR && closeR.bottom <= lineR.top + 4) : true),
@@ -242,13 +249,29 @@ try {
       const after = await snapBook();
       assert.equal(m.peek, '', `${c.label}: peek dismissed`);
       assert.ok(['clear', 'facing'].includes(m.side), `${c.label}: no free margin -> uses clear/facing leaf: ${JSON.stringify(m)}`);
-      assert.equal(m.coversLeft, false, `${c.label}: must cover zero words on the page being read: ${JSON.stringify(m)}`);
+      assert.equal(m.coversAnchoredPage, false, `${c.label}: must cover zero words on the page being read: ${JSON.stringify(m)}`);
       assert.equal(m.overlapsCorner, false, `${c.label}: must clear #rail-corner: ${JSON.stringify(m)}`);
       assert.equal(m.overlapsFoot, false, `${c.label}: must clear footer: ${JSON.stringify(m)}`);
       assert.equal(m.headingText, 'Ask', `${c.label}: heading says Ask`);
       assert.equal(m.headAboveLine, true, `${c.label}: heading above writing line`);
       assert.ok(m.width >= 320, `${c.label}: facing leaf must be wide enough to read an answer in (${m.width}px)`);
       assert.deepEqual(after, before, `${c.label}: opening Ask must not lay out the book again`);
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.dl-leaf', { state: 'detached' });
+
+      // Turn to a full two-page spread (prose on both left and right pages): Ask stands on the right facing page off left prose.
+      await page.keyboard.press('ArrowRight');
+      await page.waitForTimeout(150);
+      const before2 = await snapBook();
+      await page.keyboard.press('Alt+a');
+      await page.waitForSelector('.dl-leaf .dl-line:focus');
+      const m2 = await measureAsk();
+      const after2 = await snapBook();
+      assert.equal(m2.askedOnLeft, true, `${c.label} spread 2: anchored on left page`);
+      assert.equal(m2.side, 'facing', `${c.label} spread 2: full spread uses facing page leaf: ${JSON.stringify(m2)}`);
+      assert.equal(m2.coversAnchoredPage, false, `${c.label} spread 2: covers zero words on the left page being read: ${JSON.stringify(m2)}`);
+      assert.equal(m2.overlapsCorner, false, `${c.label} spread 2: clears #rail-corner: ${JSON.stringify(m2)}`);
+      assert.deepEqual(after2, before2, `${c.label} spread 2: zero re-layout`);
       await page.keyboard.press('Escape');
       await page.waitForSelector('.dl-leaf', { state: 'detached' });
     }
@@ -325,7 +348,7 @@ try {
   });
 } finally {
   if (browser) await browser.close();
-  if (srv) await srv.stop();
+  if (srv) await srv.close();
   fs.rmSync(root, { recursive: true, force: true });
 }
 process.exit(runner.finish() ? 1 : 0);
