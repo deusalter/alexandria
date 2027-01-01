@@ -579,10 +579,17 @@ try {
       return lines.some((l) => l.textContent.includes('Paragraph 42')) && !lines.some((l) => l.textContent.includes('Paragraph 1 '));
     });
     const hasLongTint = await page.evaluate(() => {
+      const v = window.AX.state.page.view;
       const line = [...document.querySelectorAll('.writing-page .cm-line')].find((l) => l.textContent.includes('Paragraph 42'));
-      return Boolean(line?.querySelector('.ed-commented'));
+      return {
+        ok: Boolean(line?.querySelector('.ed-commented')),
+        vr: v.visibleRanges,
+        vp: v.viewport,
+        count: document.querySelectorAll('.writing-page .ed-commented').length,
+        html: line?.innerHTML?.slice(0, 260) ?? null,
+      };
     });
-    assert.equal(hasLongTint, true, 'long ranged Word comment must keep .ed-commented highlight after its start scrolls above viewport');
+    assert.equal(hasLongTint.ok, true, `long ranged Word comment must keep .ed-commented highlight after its start scrolls above viewport: ${JSON.stringify(hasLongTint)}`);
 
     // Scroll back to top for curly quote + anchor cleanup checks.
     await page.evaluate(() => {
