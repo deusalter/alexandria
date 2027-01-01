@@ -30,13 +30,13 @@ export function makeAsking(o) {
   const answer = h('button', { type: 'button', class: 'thr-go thr-answer', onclick: () => reply() }, 'Answer');
   const wantWork = () => {
     if (!both) return true;
-    if (source || o.draft || (plan && (team || against))) return true;
+    if (source || o.draft || (plan && against)) return true;
     if (plan === null) return false;
     return asksForWork(withoutHandle(line.value, agents || []));
   };
   function actions() {
     if (!both) return;
-    const onlyWork = Boolean(source || plan && (team || against));
+    const onlyWork = Boolean(source || (plan && against));
     const workMain = wantWork();
     answer.hidden = onlyWork;
     go.hidden = !plan;
@@ -238,11 +238,12 @@ export function makeAsking(o) {
     if (busy || dead) return;
     start();
     if (!agent) await find();
-    if (dead || !agent || busy) return;
+    const chosen = agent || team?.[0] || agents?.[0];
+    if (dead || !chosen || busy) return;
     const words = line.value;
     o.store.set('askedTogether', false);
     line.value = '';
-    o.answer({ words, agent, about, reads });
+    o.answer({ words, agent: chosen, about, reads });
   }
   async function send(checkNotes = false) {
     // Enter while Studio saves the chapter still means Work. Never switch the request

@@ -114,6 +114,28 @@ await run([
     await p.press('.thr-ask', 'Enter');
     await p.waitForSelector('.dl-work');
     equal(a.text(2), TWO, 'plain question leaves chapter untouched');
+    await p.click('.dl-close');
+
+    // A question beginning with a verb ("cut the last line or not?") stays Answer and never touches the chapter.
+    await field(p);
+    await p.fill('.thr-ask', 'cut the last line or not?');
+    equal(await primary(p), 'Answer', 'verb-led question with or not stays Answer');
+    equal(await p.isVisible('.thr-mode'), false, 'Change it stays hidden for verb-led question');
+    await p.press('.thr-ask', 'Enter');
+    await p.waitForSelector('.dl-work');
+    equal(a.text(2), TWO, 'verb-led question leaves chapter untouched');
+    await p.click('.dl-close');
+
+    // With Team chosen, a plain question still goes out as Answer and never changes the chapter.
+    await field(p);
+    await p.click('.thr-together');
+    await p.waitForSelector('.thr-together[aria-checked=true]');
+    await p.fill('.thr-ask', 'What is Bram hiding?');
+    equal(await primary(p), 'Answer', 'Team with a plain question keeps Answer primary');
+    equal(await p.isVisible('.thr-mode'), false, 'Team with a plain question hides Change it');
+    await p.press('.thr-ask', 'Enter');
+    await p.waitForSelector('.dl-work');
+    equal(a.text(2), TWO, 'Team with a plain question leaves chapter untouched');
   }),
   () => check('Ask in a project note lets your words decide and keeps explicit Work click', async () => {
     const a = await open({ answer, at: INES, ready: p => p.waitForSelector('.ns-work:not([hidden])') }), { p } = a;
