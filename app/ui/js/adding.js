@@ -155,7 +155,7 @@ export async function bring(first) {
   const words = () => [...document.querySelectorAll('.adding button')], on = document.activeElement, at = words().indexOf(on), same = leaves && from === 'waiting' ? '.shelf' : ['.shelf', '.lib-import', '.lib-from', '.lib-do > .word', '.lib-flap .primary', '.lib-flap .lib-about', '.lib-flap .still-reading', '.lib-flap .word', '.lib-hand .primary', '.lib-hand .lib-about', '.lib-hand .still-reading', '.lib-hand .word', '.lib-lead .menu-word:first-of-type button', '.lib-lead .menu-word:last-of-type button'].find(x => on?.matches(x));
   if (first) emit('library:choose', first);
   // Brought in from where you were adding it: the focus goes to the book itself.
-  const toBook = first && state.route.surface === 'library' && (at >= 0 || !on || on === document.body || on.matches('#main, .shelf, .lib-import, .lib-from, .lib-do > .word'));
+  const toBook = first && state.route.surface === 'library' && (!on || on === document.body || on.matches('#main, .shelf, .lib-import, .lib-from, .lib-do > .word'));
   const focusAfter = () => {
     if (toBook) {
       const shelf = document.querySelector('#main .page .shelf');
