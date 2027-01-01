@@ -1231,7 +1231,7 @@ export function focusReaderContents() {
   const target = host.querySelector('.rh-ch.on') || host.querySelector('.rh-ch') || host.querySelector('a, button');
   target?.scrollIntoView?.({ block: 'nearest' });
   target?.focus?.({ preventScroll: true });
-  return Boolean(target);
+  return Boolean(target && document.activeElement === target);
 }
 
 // ---------- Notes column adoption ----------

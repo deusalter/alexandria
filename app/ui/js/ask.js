@@ -8,6 +8,7 @@ import { h, lead } from './dom.js';
 import { slip } from './errands.js';
 import { hand } from './hand.js';
 import { dialogue, exchanges, twoOf } from './mind/dialogue.js';
+import { keeps } from './mind/keeping.js';
 import { travel } from './mind/travel.js';
 import { agentGloss, said } from './page.js';
 import { announce, inOneBreath, toast } from './pieces.js';
@@ -126,6 +127,32 @@ function setDraft(slot, words, { immediate = false } = {}) {
   writeDraftMap(map, { immediate });
 }
 const draftFor = about => getDraft(draftSlotOf(about));
+function syncKept(o) {
+  const line = o?.view?.el?.querySelector?.('.dl-line');
+  if (!line) return;
+  if (!o.skipDraft && draftSlotOf(o.about).persist) line.dataset.kept = 'yes';
+  else delete line.dataset.kept;
+}
+keeps(async () => {
+  if (open && !open.skipDraft && draftSlotOf(open.about).persist) {
+    saveBoxDraft(open, open.view.words, open.refusedDraft || '', { immediate: false });
+  }
+  if (quickHeld && quickAbout && draftSlotOf(quickAbout).persist) {
+    const pending = quickHeld.draftToKeep?.();
+    if (pending) {
+      const slot = draftSlotOf(quickAbout);
+      const combined = joinDraft(quickHeld.extra, pending.words);
+      if (combined) setDraft(slot, combined, { immediate: false });
+      else if (pending.clear) setDraft(slot, '', { immediate: false });
+    }
+  }
+  try {
+    await store.flush(DRAFTS_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+});
 function loadDraftInto(o) {
   if (!o || o.skipDraft) return '';
   const d = draftFor(o.about);
@@ -149,8 +176,7 @@ function saveBoxDraft(o, typedWords, refusedWords = '', { immediate = true } = {
 function keepRefused(o, question) {
   o.refusedDraft = question;
   if (open === o) return saveBoxDraft(o, o.view.words, question);
-  const slot = draftSlotOf(o.about);
-  if (slot.key) setDraft(slot, joinDraft(question, without(getDraft(slot), question)), { immediate: true }); // closed meanwhile: what you had typed stays
+  unsaidFor(o.about, question); // closed meanwhile: what you had typed stays, also if another box is open on this slot
 }
 /** The server has your question now: only that leaves what you have not sent. */
 function dropAsked(o, question) {
@@ -165,6 +191,11 @@ function unsaidFor(about, ...words) {
     open.extra = joinDraft(added, without(open.extra, added));
     open.hadDraft = true;
     setDraft(slot, joinDraft(open.extra, open.view.words), { immediate: true });
+    return;
+  }
+  if (quickHeld && quickAbout && sameSlot(draftSlotOf(quickAbout), slot)) {
+    quickHeld.extra = joinDraft(added, without(quickHeld.extra, added));
+    setDraft(slot, joinDraft(quickHeld.extra, quickHeld.draftToKeep?.()?.words || ''), { immediate: true });
     return;
   }
   setDraft(slot, joinDraft(added, without(getDraft(slot), added)), { immediate: true });
@@ -1063,6 +1094,7 @@ function show(o) {
   if (o.mark) getSelection().removeAllRanges();
   document.querySelectorAll('.selbar').forEach(b => { b.hidden = true; });
   open = o;
+  syncKept(o);
   stand(o);
   draw(o);
   return o;
@@ -1104,6 +1136,7 @@ function draw(o, notice, shut = null) {
     }
   }
   o.view.draw({ place: about.place, agentList: knownAgentList() || [], canWork: !!o.id && (o.toWork || canWorkHere(about) || (about.place === 'reader' && lastProject())) && !shut, hasEarlier: !o.turns.length && Boolean(latestSavedAnswer()), canKeep: !!o.id && !shut, keptNote: isConversationKept(o), keepingNote: !!o.keepingNote, canRemove: !o.run && !shut && (Boolean(o.id) || o.turns.some(t => t.status === 'failed' || t.status === 'stopped')), turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
+  syncKept(o);
   wear(o);
   // Asked on, two answers that faced each other make room for the next one.
   if (o.out && o.out.two !== twoOf(o)) openOut(o, canOpen(o.about) || twoOf(o)); else if (o.out) o.out.draw();
@@ -1401,7 +1434,7 @@ export async function openQuickAsk(opts = {}) {
   let mark = agent ? markWords(about.range, agent) : null;
   if (mark) getSelection().removeAllRanges();
   document.querySelectorAll('.selbar').forEach(b => { b.hidden = true; });
-  const holder = { about, mark };
+  const holder = { about, mark, extra: '' };
   quickAbout = about; quickAt = whereOf(about); quickHeld = holder;
   document.addEventListener('scroll', goesOn, { capture: true, passive: true });
   const baseAnchor = anchorOf(about);
@@ -1409,7 +1442,7 @@ export async function openQuickAsk(opts = {}) {
   const quickAnchor = baseAnchor && about.P && Number.isInteger(about.from) && about.from >= 0
     ? { ...baseAnchor, start: about.from, ...(quickClean && (!about.blockRefs || about.blockRefs.length <= 1) ? { end: about.from + quickClean.length } : {}) }
     : baseAnchor;
-  holder.leaf = quick.startQuickAsk({
+  const started = quick.startQuickAsk({
     agent,
     anchor: () => anchorRectOf(holder),
     bounds: () => pageBoundsOf(about.P, about, anchorRectOf(holder)),
@@ -1417,14 +1450,20 @@ export async function openQuickAsk(opts = {}) {
     preferFacing: Boolean(about.P && about.place === 'reader'),
     marginRects: about.P ? () => visibleReadingRects(about.P) : null,
     initialWords: carried,
+    draftKept: slot.persist,
     onDraftChange(words) {
-      setDraft(slot, words);
+      setDraft(slot, joinDraft(holder.extra, words));
     },
-    onSent() {
-      setDraft(slot, '', { immediate: true });
+    onSent(askedQuestion) {
+      if (askedQuestion) {
+        holder.extra = without(holder.extra, askedQuestion);
+        dropAsked({ about }, askedQuestion);
+      } else {
+        setDraft(slot, holder.extra, { immediate: true });
+      }
     },
     onSaveDraft(words) {
-      setDraft(slot, words, { immediate: true });
+      setDraft(slot, joinDraft(holder.extra, words), { immediate: true });
     },
     book: wholeOf(about)?.id,
     anchorPayload: quickAnchor,
@@ -1481,7 +1520,9 @@ export async function openQuickAsk(opts = {}) {
       if (quickHeld === holder) { quickAbout = quickHeld = null; document.removeEventListener('scroll', goesOn, true); }
       if (!kept && mark) mark = unmark(mark);
     },
-  }).leaf;
+  });
+  holder.leaf = started.leaf;
+  holder.draftToKeep = started.draftToKeep;
 }
 
 export function openAsk({ direct = false, unchosen = false } = {}) {

@@ -2346,6 +2346,7 @@ export function makeFlow(scroller, o) {
     folioPair: o.folioPair,
     bedFolios: o.bedFolios,
     canTurn: (d) => Boolean(active && ((sheet + d >= 0 && sheet + d < active.sheets) || near(active.id, d))),
+    onCrossChapter: (d) => turn(d),
     bookProgress: () => (active ? bookPlace() : 0),
     onStart(P) {
       if (geo.fullBook && geo.narrow) for (const it of P.items.right) if (it.kind === 'book' || it.kind === 'yours') it.open = false;
