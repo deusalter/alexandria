@@ -128,7 +128,9 @@ try {
     await page.evaluate(() => { window.ALEXANDRIA_PAGE_COUNTS = []; });
   };
 
-  async function measureTen({ label, typeSetting, defaultTurned, verifyOtherModeIds }) {
+  async function measureTen({ label, theme = 'proof', light = 'night', typeSetting, defaultTurned, verifyOtherModeIds }) {
+    await putState('theme', theme);
+    await putState('light', light);
     await putState('type', { leading: 1.56, chars: 66, edge: 'even', turned: defaultTurned, ...typeSetting });
     const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' });
     await authenticateContext(ctx, srv);
@@ -136,7 +138,7 @@ try {
     page.setDefaultTimeout(patient(20000));
     page.on('pageerror', e => pageErrors.push(e.message));
     try {
-      await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#library`, { waitUntil: 'load' });
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=${light}&nohint#library`, { waitUntil: 'load' });
       await page.waitForSelector('.page.library .shelf [role=option]');
       await page.evaluate(() => document.fonts.ready);
       await clearPageCounts(page);
@@ -240,21 +242,36 @@ try {
     }
   });
 
-  await runner.check('ten classics within 3% at 1920 wide normal setting (Pages and Scroll)', async () => {
+  await runner.check('ten classics within 3% at 1920 wide normal setting (Pages and Scroll, Proof)', async () => {
     await measureTen({
-      label: '1920x1080 normal (Pages + Scroll check)',
+      label: '1920x1080 normal Proof (Pages + Scroll)',
+      theme: 'proof',
+      light: 'night',
       typeSetting: { size: 20, ownSize: false },
       defaultTurned: true,
       verifyOtherModeIds: ['w-moby-dick', 'w-walden', 'w-divine-comedy', 'w-leaves-of-grass'],
     });
   });
 
-  await runner.check('ten classics within 3% at 1920 wide type 20 (Scroll and Pages)', async () => {
+  await runner.check('ten classics within 3% at 1920 wide type 20 (Scroll and Pages, Mordant)', async () => {
     await measureTen({
-      label: '1920x1080 type 20 (Scroll + Pages check)',
+      label: '1920x1080 type 20 Mordant (Scroll + Pages)',
+      theme: 'mordant',
+      light: 'day',
       typeSetting: { size: 20, ownSize: true },
       defaultTurned: false,
       verifyOtherModeIds: ['w-moby-dick', 'w-walden', 'w-divine-comedy', 'w-leaves-of-grass'],
+    });
+  });
+
+  await runner.check('ten classics within 3% at 1920 wide normal setting (Mordant, auto-grown read)', async () => {
+    await measureTen({
+      label: '1920x1080 normal Mordant (Pages)',
+      theme: 'mordant',
+      light: 'day',
+      typeSetting: { size: 20, ownSize: false },
+      defaultTurned: true,
+      verifyOtherModeIds: ['w-moby-dick', 'w-walden'],
     });
   });
 

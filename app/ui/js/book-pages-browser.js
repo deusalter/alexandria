@@ -221,13 +221,6 @@ const SAMPLE_TEXT = 'the whole of that afternoon was spent by the window, and wh
 const AVG_RATIO_CACHE = new Map();
 
 function readerWidth() {
-  if (typeof document !== 'undefined') {
-    const d = document.documentElement.dataset;
-    if (d.nav === 'left' && d.rail === 'dock' && d.railFolded !== 'true') {
-      const mainW = document.getElementById('main')?.clientWidth;
-      if (mainW > 0) return mainW;
-    }
-  }
   return innerWidth;
 }
 

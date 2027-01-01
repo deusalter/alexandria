@@ -164,7 +164,7 @@ export function pageBoxOf(w) {
 
 export function charsPerPage(w) {
   const box = pageBoxOf(w);
-  return Math.max(200, box.linesPerPage * box.cpl * (box.edge === 'ragged' ? 0.86 : 0.94));
+  return Math.max(200, box.linesPerPage * box.cpl * (box.edge === 'ragged' ? 0.90 : 0.99));
 }
 
 export function estimatePages(chars, i, cpp) {
@@ -178,18 +178,18 @@ export function chapterLineParts(shape, fallbackChars, i, box, titleLen = 12) {
   const titleLines = titleLen ? Math.max(1, Math.ceil(titleLen / 24)) : 1;
   const headLines = Math.ceil((padTop + line * (i === 0 ? 7.5 + titleLines : 2.5 + titleLines) + line * 2) / Math.max(1, line));
   if (!Array.isArray(shape)) {
-    const proseCpl = Math.max(20, cpl * (edge === 'ragged' ? 0.86 : 0.92));
+    const proseCpl = Math.max(20, cpl * (edge === 'ragged' ? 0.90 : 0.99));
     return { headLines, proseLines: Math.max(1, fallbackChars) / proseCpl, verseLines: 0, extraLines: 0 };
   }
   const [bodyChars = 0, paras = 0, stanzas = 0, vLines = 0, w50 = 0, w64 = 0, headings = 0, pictures = 0, breaks = 0, tableRows = 0] = shape;
-  const proseCpl = Math.max(20, cpl * (edge === 'ragged' ? 0.89 : 0.96));
+  const proseCpl = Math.max(20, cpl * (edge === 'ragged' ? 0.94 : 1.045));
   const effChars = bodyChars + Math.max(0, paras - 1) * 3;
   const proseLines = paras > 0
     ? Math.max(paras, effChars / proseCpl + paras * 0.48)
     : (bodyChars > 0 ? bodyChars / proseCpl : 0);
   let verseLines = 0;
   if (vLines > 0) {
-    const verseCpl = Math.max(20, cpl - 4);
+    const verseCpl = Math.max(20, cpl * 1.03);
     let wrap = 0;
     if (w50 > 0) {
       const t = (verseCpl - 50) / 14;
@@ -199,8 +199,9 @@ export function chapterLineParts(shape, fallbackChars, i, box, titleLen = 12) {
     const rawVerse = vLines + wrap + stanzas;
     const avgStanza = stanzas > 0 ? rawVerse / stanzas : 0;
     if (stanzas >= 3 && avgStanza > 1 && avgStanza <= 8 && rawVerse > proseLines) {
-      const effPage = Math.max(avgStanza, Math.floor(linesPerPage / avgStanza) * avgStanza);
-      verseLines = rawVerse * (linesPerPage / effPage);
+      // In CSS multicolumn, the bottom stanza's trailing blank line collapses at the column break.
+      const stanzasPerCol = Math.max(1, Math.floor((linesPerPage + 1) / avgStanza));
+      verseLines = rawVerse * (linesPerPage / (stanzasPerCol * avgStanza));
     } else {
       verseLines = rawVerse;
     }
@@ -245,26 +246,24 @@ export function settingCalibration(w, box = pageBoxOf(w)) {
       if (peerChs.length !== r.exact.length) continue;
       seen.add(r.id);
       const shapes = Array.isArray(peer.pageShape) && peer.pageShape.length === peerChs.length ? peer.pageShape : null;
-      let sumProse = 0, sumVerse = 0, sumFixed = 0, predPages = 0, measPages = 0;
+      let sumProse = 0, sumVerse = 0, predPages = 0, measPages = 0;
       for (let i = 0; i < peerChs.length; i++) {
         const parts = chapterLineParts(shapes ? shapes[i] : null, peerChs[i].chars, i, box, (peerChs[i].label || '').length);
         sumProse += parts.proseLines;
         sumVerse += parts.verseLines;
-        sumFixed += parts.headLines + parts.extraLines;
         predPages += estimateChapterFromParts(parts, box.linesPerPage);
         measPages += r.exact[i];
       }
       const content = sumProse + sumVerse;
       if (content <= 0 || predPages < 3) continue;
       const proseShare = sumProse / content;
-      const ceilLines = peerChs.length * box.linesPerPage * 0.45;
-      const obsContentLines = Math.max(box.linesPerPage, measPages * box.linesPerPage - ceilLines - sumFixed);
+      const deltaLines = (measPages - predPages) * box.linesPerPage;
       if (proseShare >= 0.7 && sumProse >= box.linesPerPage * 3) {
-        const obsProse = Math.max(0.5 * sumProse, obsContentLines - sumVerse);
+        const obsProse = Math.max(0.5 * sumProse, sumProse + deltaLines);
         proseNum += obsProse;
         proseDen += sumProse;
       } else if (proseShare <= 0.3 && sumVerse >= box.linesPerPage * 3) {
-        const obsVerse = Math.max(0.5 * sumVerse, obsContentLines - sumProse);
+        const obsVerse = Math.max(0.5 * sumVerse, sumVerse + deltaLines);
         verseNum += obsVerse;
         verseDen += sumVerse;
       }
@@ -298,7 +297,7 @@ export function recordQuietSample(w, measuredByIdx) {
   const box = pageBoxOf(w);
   const chs = chaptersOf(w);
   const shapes = Array.isArray(w.pageShape) && w.pageShape.length === chs.length ? w.pageShape : null;
-  let measSum = 0, predSum = 0, proseLines = 0, verseLines = 0, fixedLines = 0, sampledCount = 0;
+  let measSum = 0, predSum = 0, proseLines = 0, verseLines = 0, sampledCount = 0;
   for (const [i, n] of measuredByIdx) {
     if (!Number.isInteger(n) || n < 1 || i < 0 || i >= chs.length) continue;
     const parts = chapterLineParts(shapes ? shapes[i] : null, chs[i].chars, i, box, (chs[i].label || '').length);
@@ -306,7 +305,6 @@ export function recordQuietSample(w, measuredByIdx) {
     predSum += estimateChapterFromParts(parts, box.linesPerPage);
     proseLines += parts.proseLines;
     verseLines += parts.verseLines;
-    fixedLines += parts.headLines + parts.extraLines;
     sampledCount++;
   }
   if (!sampledCount || predSum <= 0) return;
@@ -317,16 +315,15 @@ export function recordQuietSample(w, measuredByIdx) {
 
   const content = proseLines + verseLines;
   if (content > 0 && measSum >= 4) {
-    const ceilLines = sampledCount * box.linesPerPage * 0.45;
-    const obsContent = Math.max(box.linesPerPage, measSum * box.linesPerPage - ceilLines - fixedLines);
+    const deltaLines = (measSum - predSum) * box.linesPerPage;
     const prev = QUIET_SETTING_CAL.get(box.settingKey) || { proseScale: 1, verseScale: 1, proseW: 0, verseW: 0 };
     if (proseLines / content >= 0.7 && proseLines >= box.linesPerPage * 2) {
-      const obs = Math.max(0.75, Math.min(1.30, Math.max(0.5 * proseLines, obsContent - verseLines) / proseLines));
+      const obs = Math.max(0.75, Math.min(1.30, Math.max(0.5 * proseLines, proseLines + deltaLines) / proseLines));
       const nextW = prev.proseW + measSum;
       prev.proseScale = (prev.proseScale * prev.proseW + obs * measSum) / nextW;
       prev.proseW = nextW;
     } else if (proseLines / content <= 0.3 && verseLines >= box.linesPerPage * 2) {
-      const obs = Math.max(0.75, Math.min(1.30, Math.max(0.5 * verseLines, obsContent - proseLines) / verseLines));
+      const obs = Math.max(0.75, Math.min(1.30, Math.max(0.5 * verseLines, verseLines + deltaLines) / verseLines));
       const nextW = prev.verseW + measSum;
       prev.verseScale = (prev.verseScale * prev.verseW + obs * measSum) / nextW;
       prev.verseW = nextW;

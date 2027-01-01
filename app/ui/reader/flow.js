@@ -229,7 +229,7 @@ export function makeFlow(scroller, o) {
       pageH = Math.max(line * 8, Math.floor((H - foot) / line) * line);
       top = 0;
       const canFull = !o.beside && !scroller.parentElement?.classList.contains('beside');
-      const sp = turnedBox(W, canFull ? window.innerHeight : H, canFull);
+      const sp = turnedBox(canFull ? window.innerWidth : W, canFull ? window.innerHeight : H, canFull);
       setPage = { read: sp.read, line: sp.line, avg: sp.avg, measure: sp.measure, fold: sp.fold, pageH: sp.pageH, spread: sp.spread, shownChars: sp.shownChars };
     }
     const shownChars = Math.round(clamp(Math.round(measure / Math.max(1, avg) / 2) * 2, 56, 72));
