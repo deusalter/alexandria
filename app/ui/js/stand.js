@@ -90,24 +90,38 @@ export function coverAspect(w) {
 
 const coverRgbCache = new Map();
 let sampleCanvas = null, sampleCtx = null, scrollQuietAt = 0;
-export function noteShelfScroll() { scrollQuietAt = performance.now() + 220; }
+const sampleQueue = [];
+let sampleScheduled = false;
+export function noteShelfScroll() { scrollQuietAt = performance.now() + 500; }
 const scheduleIdle = typeof globalThis.requestIdleCallback === 'function'
-  ? (fn) => globalThis.requestIdleCallback(fn, { timeout: 450 })
-  : (fn) => setTimeout(fn, 60);
+  ? (fn) => globalThis.requestIdleCallback(fn, { timeout: 600 })
+  : (fn) => setTimeout(fn, 80);
 
-function queueCoverSample(img, src, root) {
-  const run = () => {
-    if (!root || !root.isConnected) return;
-    const wait = scrollQuietAt - performance.now();
-    if (wait > 0) { setTimeout(() => scheduleIdle(run), wait + 20); return; }
-    const sampled = sampleCoverEdge(img, src);
-    if (sampled && root.isConnected) {
+function drainCoverSamples() {
+  sampleScheduled = false;
+  while (sampleQueue.length && !sampleQueue[0].root?.isConnected) sampleQueue.shift();
+  if (!sampleQueue.length) return;
+  const wait = scrollQuietAt - performance.now();
+  if (wait > 0) {
+    sampleScheduled = true;
+    setTimeout(() => scheduleIdle(drainCoverSamples), wait + 40);
+    return;
+  }
+  const job = sampleQueue.shift();
+  if (job?.root?.isConnected) {
+    const sampled = sampleCoverEdge(job.img, job.src);
+    if (sampled && job.root.isConnected) {
       const curNight = document.documentElement.dataset.light === 'night';
       const curTheme = document.documentElement.dataset.theme || '';
-      root.style.setProperty('--bk-book-spine', boundClothCss(sampled, { night: curNight, theme: curTheme }));
+      job.root.style.setProperty('--bk-book-spine', boundClothCss(sampled, { night: curNight, theme: curTheme }));
     }
-  };
-  scheduleIdle(run);
+  }
+  if (sampleQueue.length) { sampleScheduled = true; scheduleIdle(drainCoverSamples); }
+}
+
+function queueCoverSample(img, src, root) {
+  sampleQueue.push({ img, src, root });
+  if (!sampleScheduled) { sampleScheduled = true; scheduleIdle(drainCoverSamples); }
 }
 
 function parseHexRgb(hex) {
