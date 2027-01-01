@@ -447,4 +447,5 @@ if (typeof addEventListener === 'function') {
   addEventListener('focusin', comeBack, true);
   addEventListener('pointerdown', () => { standing(document.activeElement); pressed = true; }, true);
   for (const what of ['pointerup', 'pointercancel']) addEventListener(what, () => { pressed = false; }, true);
+  addEventListener('blur', () => { pressed = false; });
 }

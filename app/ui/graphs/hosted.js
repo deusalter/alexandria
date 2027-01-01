@@ -283,8 +283,10 @@ export function hosted(g) {
     const e = edges[k];
     return { id: String(k), kind: clean(e.kind), by: e.provenance, why: e.why || null, discovery: e.discovery || null };
   };
+  const snapNow = () => ({ view: g.view(), away, size: [innerWidth, innerHeight] });
+  const sameSize = sz => Array.isArray(sz) && sz[0] === innerWidth && sz[1] === innerHeight;
   const bring = list => {
-    before ??= { view: g.view(), away };
+    before ??= snapNow();
     away = true;
     g.bring(list, free());
     freed();
@@ -433,7 +435,7 @@ export function hosted(g) {
     cancelOpening();
     cancelFlash(false);
     chosenChapter = null;
-    if (chosen < 0 && chosenLink < 0) before ??= { view: g.view(), away };
+    if (chosen < 0 && chosenLink < 0) before ??= snapNow();
     if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
     g.choose((chosen = i));
     beside();
@@ -449,7 +451,7 @@ export function hosted(g) {
     cancelOpening();
     cancelFlash(false);
     chosenChapter = null;
-    if (chosen < 0 && chosenLink < 0) before ??= { view: g.view(), away };
+    if (chosen < 0 && chosenLink < 0) before ??= snapNow();
     if (chosen >= 0) g.choose((chosen = -1));
     g.chooseLink((chosenLink = k));
     beside();
@@ -471,7 +473,8 @@ export function hosted(g) {
     }
     beside();
     if (back && before) {
-      g.giveBack(before.view);
+      if (!before.away && !sameSize(before.size)) g.whole();
+      else g.giveBack(before.view, { away: before.away });
       away = before.away;
     }
     const returned = back && before && !away;
@@ -511,9 +514,9 @@ export function hosted(g) {
     if (opening && opening.id === id) return true;
     cancelOpening();
     cancelFlash(false);
-    const snap = before ? { view: before.view, away: before.away } : { view: g.view(), away };
+    const snap = before ? { view: before.view, away: before.away, size: before.size } : snapNow();
     if (instant || reducedMotion()) {
-      say({ type: 'graph.open', id, view: snap.view, away: snap.away });
+      say({ type: 'graph.open', id, view: snap.view, away: snap.away, size: snap.size });
       return true;
     }
     g.light(new Set([i]));
@@ -524,7 +527,7 @@ export function hosted(g) {
     wake();
     const timer = setTimeout(() => {
       opening = null;
-      say({ type: 'graph.open', id, view: snap.view, away: snap.away });
+      say({ type: 'graph.open', id, view: snap.view, away: snap.away, size: snap.size });
     }, 220);
     opening = { id, timer };
     return true;
@@ -547,14 +550,15 @@ export function hosted(g) {
       regionLit = false;
       before = null;
       beside();
-      const wantsWhole = m.view == null && !m.away && !m.selected;
+      const resized = m.size != null && !sameSize(m.size);
+      const wantsWhole = !m.away && !m.selected && (m.view == null || resized);
       if (wantsWhole) {
         g.whole();
       } else if (m.view != null) {
         const cur = g.view?.();
         const view = cur && !('books' in cur) && typeof m.view === 'object' && 'books' in m.view ? m.view.books : m.view;
-        if (g.restore) g.restore(view);
-        else g.giveBack(view);
+        if (g.restore) g.restore(view, { away: Boolean(m.away) });
+        else g.giveBack(view, { away: Boolean(m.away) });
       }
       away = Boolean(m.away);
       if (m.selected && where.has(m.selected)) {
@@ -715,8 +719,8 @@ export function hosted(g) {
     else if (e.key === 'i' || e.key === 'I') does.inspect();
     else if (e.key === 'Enter' && (chosenChapter || chosen >= 0)) {
       if (chosenChapter) {
-        const snap = before ? { view: before.view, away: before.away } : { view: g.view(), away };
-        say({ type: 'graph.open', id: chosenChapter, view: snap.view, away: snap.away });
+        const snap = before ? { view: before.view, away: before.away, size: before.size } : snapNow();
+        say({ type: 'graph.open', id: chosenChapter, view: snap.view, away: snap.away, size: snap.size });
       }
       else openWithMotion(chosen);
     }
@@ -735,7 +739,8 @@ export function hosted(g) {
 
   Object.assign((window.graph ??= {}), {
     view: g.view,
-    beforeView: () => (before ? { view: before.view, away: before.away } : null),
+    size: () => [innerWidth, innerHeight],
+    beforeView: () => (before ? { view: before.view, away: before.away, size: before.size } : null),
     at: g.at,
     resting: g.sched.isResting,
     legend: () => !!legend(),
