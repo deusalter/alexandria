@@ -425,7 +425,16 @@ export function shelf(el, ctx) {
   const night = () => document.documentElement.dataset.light === 'night';
   const unit = () => scale * textZoom();
 
-  const sizeNow = () => { const css = getComputedStyle(el), room = now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight }; return [el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight), room.row, room.case, unit(), night()].join(); };
+  const visWidth = () => { const css = getComputedStyle(el); return el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight); };
+  const lockedWidth = () => { const w = visWidth(); return now.flapLock?.width > w + 1 ? now.flapLock.width : w; };
+  const roomNow = () => {
+    const base = now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight };
+    if (now.flapLock?.width > 0 && now.flapLock.height > 0) {
+      return { row: now.flapLock.rowHeight || base.row, case: now.flapLock.height };
+    }
+    return base;
+  };
+  const sizeNow = () => { const room = roomNow(); return [lockedWidth(), visWidth(), room.row, room.case, unit(), night()].join(); };
   let stood = 0; // where you left it. In a larger window the browser pulls it up before it is laid out again
   el.addEventListener('scroll', () => { if (sizeNow() === size) stood = el.scrollTop; }, { passive: true });
   const name = h('span', { class: 'm-name', 'aria-hidden': 'true', style: { visibility: 'hidden', top: '0' } });
@@ -443,7 +452,7 @@ export function shelf(el, ctx) {
     return w;
   };
   function layout() {
-    const u = unit(), css = getComputedStyle(el), W = el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight), room = now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight };
+    const u = unit(), visW = visWidth(), W = lockedWidth(), room = roomNow();
     const books = now.all.map((w) => {
       let leastVal = hasPicture(w) ? 0 : -1;
       return {
@@ -463,6 +472,10 @@ export function shelf(el, ctx) {
     if (now.index) { look.index = now.index(!!p.scrolls); if (look.index) p = at(W - look.index); }
     el.classList.toggle('lib-paired', !!p.paired);
     look.small = p.mode === 'case';
+    const maxEnd = Math.max(p.width || 0, ...(p.rows || []).map(r => r.end || 0));
+    const panning = W > visW + 1 && maxEnd > visW + 1;
+    el.dataset.pan = String(panning);
+    stage.style.width = panning ? Math.ceil(Math.max(maxEnd, W)) + 'px' : '';
     size = sizeNow();
     el.dataset.mode = p.mode;
     el.dataset.scrolls = String(!!p.scrolls);
@@ -513,10 +526,11 @@ export function shelf(el, ctx) {
 
   // One row: each book has its own canvas, so that it can move when another turns to face you.
   function drawRow() {
-    const { u } = look, floor = p.rowH - p.base, edge = parseFloat(getComputedStyle(el).paddingLeft), row = p.rows[0], keep = new Map();
+    const { u } = look, floor = p.rowH - p.base, css = getComputedStyle(el), edge = parseFloat(css.paddingLeft), edgeR = parseFloat(css.paddingRight), row = p.rows[0], keep = new Map();
+    const fullW = Math.max(el.clientWidth, Math.ceil((parseFloat(stage.style.width) || row.end || 0) + edge + edgeR));
     stage.style.height = p.rowH + 'px';
     if (!line.isConnected) { stage.replaceChildren(line, under); shown.clear(); }
-    paint(line, { x: 0, y: 0, w: el.clientWidth, h: 16 * u, strokes: [ground(line, el.clientWidth, row.books.length, u, false, edge).stroke], blobs: [], look, seed: 1 });
+    paint(line, { x: 0, y: 0, w: fullW, h: 16 * u, strokes: [ground(line, fullW, row.books.length, u, false, edge).stroke], blobs: [], look, seed: 1 });
     line.style.transform = `translate(${-edge}px, ${floor - 6.5 * u}px)`;
     stage.querySelectorAll('.m-name').forEach((n) => n.remove());
     stage.append(...names(row, floor + 7 * u));
@@ -551,7 +565,9 @@ export function shelf(el, ctx) {
 
   // A case: one canvas to a row, painted when the row comes near.
   function paintCase(row) {
-    const { u } = look, edge = parseFloat(getComputedStyle(el).paddingLeft), floor = p.rowH - p.base, W = el.clientWidth - look.index, strokes = [], blobs = [], items = [];
+    const { u } = look, css = getComputedStyle(el), edge = parseFloat(css.paddingLeft), edgeR = parseFloat(css.paddingRight), floor = p.rowH - p.base;
+    const W = Math.max(el.clientWidth, Math.ceil((parseFloat(stage.style.width) || row.plan.end || 0) + edge + edgeR)) - look.index;
+    const strokes = [], blobs = [], items = [];
     for (const b of row.plan.books) {
       const w = workOf(b.id); if (!w) continue;
       const lift = b.id === now.selected && !b.flat ? LIFT * u : 0, d = drawing(w, b, p, look), dx = edge + b.x, dy = floor - lift - (b.rise || 0);
@@ -576,10 +592,11 @@ export function shelf(el, ctx) {
       return row;
     });
     stage.replaceChildren(h('div', { style: { height: (p.over || 0) + 'px' } }), ...rows.map((r) => r.el));
-    let top = standAgain(p, was, s);
+    const sameGrid = was && p.rows.length === was.rows.length && Math.abs(p.rowH - was.rowH) < 1 && p.rows[0]?.books?.length === was.rows[0]?.books?.length;
+    let top = sameGrid ? s : standAgain(p, was, s);
     if (p.scrolls && typeof now.restoreScrollTop === 'number') {
       top = now.restoreScrollTop;
-    } else if (p.scrolls && typeof now.anchorY === 'number') {
+    } else if (p.scrolls && !sameGrid && typeof now.anchorY === 'number') {
       const anchorId = now.selected || now.cursor;
       const r = rowByBook.get(anchorId);
       if (r) {
@@ -615,7 +632,39 @@ export function shelf(el, ctx) {
   };
   const rowOf = (id) => rowByBook.get(id);
   const holdStill = restOnRows(el, () => p);
+  function panToBook(id, smooth = false) {
+    if (!p || !id) return;
+    if (el.dataset.pan !== 'true' || el.scrollWidth <= el.clientWidth + 1) {
+      if (el.scrollLeft) el.scrollLeft = 0;
+      return;
+    }
+    let b = null;
+    for (const r of p.rows || []) {
+      b = r.books.find(x => x.id === id);
+      if (b) break;
+    }
+    if (!b) return;
+    const padL = parseFloat(getComputedStyle(el).paddingLeft) || 0;
+    const bLeft = padL + b.x;
+    const bRight = bLeft + b.w;
+    const sL = el.scrollLeft;
+    const cW = el.clientWidth;
+    const maxL = Math.max(0, el.scrollWidth - cW);
+    const gap = Math.min(20 * look.u, cW * 0.08);
+    if (bLeft >= sL + 2 && bRight <= sL + cW - 2) return;
+    let target = sL;
+    if (bRight > sL + cW - 2) {
+      target = Math.min(maxL, Math.ceil(bRight + gap - cW));
+      if (b.w + 8 <= cW && bLeft < target + 4) target = Math.max(0, Math.floor(bLeft - 4));
+    } else if (bLeft < sL + 2) {
+      target = Math.max(0, Math.floor(bLeft - gap));
+    }
+    if (Math.abs(target - sL) <= 1) return;
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.scrollTo({ left: target, behavior: smooth && !calm ? 'smooth' : 'auto' });
+  }
   function bringIn(id, smooth, first) {
+    panToBook(id, smooth);
     const r = rowOf(id); if (!r) return;
     const s = el.scrollTop, H = el.clientHeight, calm = matchMedia('(prefers-reduced-motion: reduce)').matches, to = standAt(p, r.i, s, first);
     if (to == null || Math.abs(to - s) <= 1) return;
@@ -629,6 +678,7 @@ export function shelf(el, ctx) {
     layout();
     if (p.mode === 'case') stood = drawCase(was, s, bring);
     else { if (watch) { watch.disconnect(); watch = null; rows = []; rowByEl = new WeakMap(); rowByBook = new Map(); } if (mode === 'case' || first) stage.replaceChildren(); drawRow(); stood = el.scrollTop; }
+    panToBook(focusId, false);
     if (p.mode !== mode && now.onMode) now.onMode(p.mode);
   }
   // A cover whose file has gone: the book is drawn again without one.
@@ -654,6 +704,9 @@ export function shelf(el, ctx) {
       const r = rowOf(focusId); if (r && !r.done) paintCase(r);
       syncDim();
       bringIn(focusId, true, c.first);
+    } else if (p.mode !== 'case' && same && sizeNow() === size) {
+      drawRow();
+      panToBook(focusId, true);
     } else draw();
   };
   let dead = false, measure = null, wait = 0, frame = 0, railAt = -Infinity, offRail = null;

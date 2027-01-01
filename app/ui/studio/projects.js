@@ -119,7 +119,8 @@ function renderRecentLine(proj, work, { isEmptyLeaf = false } = {}) {
   let text = '';
   if (change.kind === 'running') {
     href = change.id ? `#studio/${work.id}/${nn(change.n)}?asked=${encodeURIComponent(change.id)}` : projWriteHref(proj, work);
-    text = change.text ? `${change.who} is working on “${change.text}”` : `${change.who} is working on the draft…`;
+    const verb = change.many || /\s&\s/.test(change.who || '') ? 'are' : 'is';
+    text = change.text ? `${change.who} ${verb} working on “${change.text}”` : `${change.who} ${verb} working on the draft…`;
   } else if (change.kind === 'suggestion') {
     href = `#studio/${work.id}/${nn(change.n)}?panel=suggest${change.id ? '&item=' + encodeURIComponent(change.id) : ''}`;
     text = `${change.who} · Ch. ${change.n}: ${change.text}`;
@@ -263,9 +264,17 @@ export function mountProjects(host, route, ctx) {
               const isChosen = wk.id === w.id;
               return h('button', {
                 type: 'button', class: 'sp-work-tab' + (isChosen ? ' is-chosen' : ''), 'aria-pressed': String(isChosen),
-                onclick: () => {
+                'data-proj': proj.key, 'data-work': wk.id,
+                onclick: (e) => {
                   if (isChosen) ctx.go(`#studio/${wk.id}/home`);
-                  else { chosenByProj.set(proj.key, wk.id); render(); }
+                  else {
+                    const keepFocus = document.activeElement === e.currentTarget;
+                    chosenByProj.set(proj.key, wk.id);
+                    render();
+                    if (keepFocus) {
+                      root.querySelector(`.sp-work-tab[data-proj="${CSS.escape(proj.key)}"][data-work="${CSS.escape(wk.id)}"]`)?.focus({ preventScroll: true });
+                    }
+                  }
                 },
               }, h('span', { class: 'sp-work-tab-name' }, wk.title), h('span', { class: 'sp-work-tab-meta' }, workStateLabel(wk)));
             }))
