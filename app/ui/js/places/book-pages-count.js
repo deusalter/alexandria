@@ -207,9 +207,11 @@ export function chapterLineParts(shape, fallbackChars, i, box, titleLen = 12) {
       verseLines = rawVerse;
     }
   }
-  const picLines = picPct > 0
+  const picFullLines = picPct > 0
     ? (picPct / 100) * linesPerPage
     : pictures * Math.max(4, Math.round(linesPerPage * 0.72));
+  // flow.js pictures() shrinks tall plates up to 45% to tuck under prose on the same page.
+  const picLines = picFullLines - Math.min(proseLines * 0.65, picFullLines * 0.30);
   const extraLines = headings * 3.1
     + picLines
     + breaks * 2

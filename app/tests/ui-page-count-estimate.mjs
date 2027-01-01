@@ -541,7 +541,7 @@ try {
       const rows = JSON.parse(await fs.readFile(cacheFile, 'utf8'));
       const plateRow = rows.find(r => r.id === 'w-plates');
       assert.ok(plateRow, 'w-plates cache row exists on disk');
-      const stale = [6, 6, 6, 6, 6, 6, 6, 6, 6, 8];
+      const stale = Array.from({ length: 10 }, () => Math.max(2, readBefore.ch1Own - 2));
       const putRes = await page.evaluate(async (payload) =>
         (await fetch('/api/book-pages', {
           method: 'PUT',
