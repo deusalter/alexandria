@@ -70,29 +70,39 @@ await check('a late typeface re-lays the line beside a keyboard-chosen sentence'
 });
 
 await check('a late typeface repositions the bar over chosen words and over a clicked mark', async () => {
-  const p = await t.page('#reader/t-moby-dick-1');
+  const p = await t.page('#reader/t-moby-dick-8');
   const gate = await holdFaces(p);
   try {
-    const block = await p.locator('.book[data-text="t-moby-dick-1"] p.first').getAttribute('data-block');
-    const words = 'Call me Ishmael.';
-    await select(p, block, words);
+    const pick = await p.evaluate(() => {
+      const blks = [...document.querySelectorAll('.book[data-text="t-moby-dick-8"] .blk:not(.drop)')].filter((el) => el._text?.length > 80);
+      const el = blks[1] || blks[0];
+      return { id: el.dataset.block, words: el._text.slice(10, 40).trim() };
+    });
+    await select(p, pick.id, pick.words);
     await p.waitForSelector('.selbar:not([hidden])');
-    const barClear = (kind) => p.evaluate(async ([id, w, k]) => {
+    const barAligned = (kind) => p.evaluate(async ([id, w, k]) => {
       const { rangeOf } = await import('/ui/reader/offsets.js');
       const bar = document.querySelector('.selbar');
       if (!bar || bar.hidden) return { ok: false, why: 'hidden' };
       const b = bar.getBoundingClientRect();
       const el = document.querySelector(`[data-block="${id}"]`);
       const s = el._text.indexOf(w);
-      const r = k === 'mark'
-        ? el.querySelector('mark')?.getBoundingClientRect()
-        : rangeOf(el, s, s + w.length)?.getBoundingClientRect();
-      if (!r || !r.width) return { ok: false, why: 'no anchor' };
+      const rects = k === 'mark'
+        ? [...(el.querySelector('mark')?.getClientRects() || [])].filter((q) => q.width)
+        : [...(rangeOf(el, s, s + w.length)?.getClientRects() || [])].filter((q) => q.width);
+      if (!rects.length) return { ok: false, why: 'no anchor' };
+      const r = {
+        left: Math.min(...rects.map((q) => q.left)),
+        right: Math.max(...rects.map((q) => q.right)),
+        top: Math.min(...rects.map((q) => q.top)),
+        bottom: Math.max(...rects.map((q) => q.bottom)),
+      };
       const overlaps = b.left < r.right - 1 && b.right > r.left + 1 && b.top < r.bottom - 1 && b.bottom > r.top + 1;
       const inView = b.left >= 0 && b.right <= innerWidth && b.top >= 0 && b.bottom <= innerHeight;
-      const near = Math.abs((b.left + b.width / 2) - (r.left + r.width / 2)) < 180 && (Math.abs(b.top - r.bottom) < 60 || Math.abs(r.top - b.bottom) < 90);
-      return { ok: !overlaps && inView && near, overlaps, inView, near, bar: [Math.round(b.left), Math.round(b.top), Math.round(b.bottom)], anchor: [Math.round(r.left), Math.round(r.top), Math.round(r.bottom)] };
-    }, [block, words, kind]);
+      const dx = Math.abs((b.left + b.width / 2) - (r.left + r.right) / 2);
+      const dy = Math.abs(b.top - (r.bottom + 8));
+      return { ok: !overlaps && inView && dx < 4 && dy < 4, overlaps, inView, dx: +dx.toFixed(1), dy: +dy.toFixed(1), bar: [Math.round(b.left), Math.round(b.top), Math.round(b.bottom)], anchor: [Math.round(r.left), Math.round(r.top), Math.round(r.bottom)] };
+    }, [pick.id, pick.words, kind]);
 
     gate.hold();
     await p.evaluate(() => { AX.userSetTheme('engine'); AX.setLight('day'); });
@@ -100,20 +110,20 @@ await check('a late typeface repositions the bar over chosen words and over a cl
     await p.waitForTimeout(80);
     await gate.release();
     let res;
-    await until(async () => { res = await barClear('sel'); return res.ok; }, 'selbar aligned after engine face arrived').catch((e) => { throw new Error(e.message + ' ' + JSON.stringify(res)); });
+    await until(async () => { res = await barAligned('sel'); return res.ok; }, 'selbar aligned after engine face arrived').catch((e) => { throw new Error(e.message + ' ' + JSON.stringify(res)); });
 
     // Mark the passage, click the mark, and switch theme while its face is held back.
     await p.locator('.selbar button:text-is("Mark")').click();
-    await p.waitForSelector('mark.hl');
+    await p.waitForSelector('.book[data-text="t-moby-dick-8"] mark.hl');
     await p.evaluate(() => getSelection().removeAllRanges());
-    await p.locator('.book[data-text="t-moby-dick-1"] mark.hl').first().click();
+    await p.locator('.book[data-text="t-moby-dick-8"] mark.hl').first().click();
     await p.waitForSelector('.selbar:not([hidden])');
     gate.hold();
     await p.evaluate(() => { AX.userSetTheme('fairsheet'); AX.setLight('day'); });
     await until(() => gate.held.length > 0, 'fairsheet font request held for mark');
     await p.waitForTimeout(80);
     await gate.release();
-    await until(async () => { res = await barClear('mark'); return res.ok; }, 'mark selbar aligned after fairsheet face arrived').catch((e) => { throw new Error(e.message + ' ' + JSON.stringify(res)); });
+    await until(async () => { res = await barAligned('mark'); return res.ok; }, 'mark selbar aligned after fairsheet face arrived').catch((e) => { throw new Error(e.message + ' ' + JSON.stringify(res)); });
   } finally {
     await gate.done();
   }
