@@ -7,8 +7,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { areSameFile, atomicWriteFile, atomicWriteJson, moveToTrash, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { localMarkerKey } from './archive-meta.mjs';
-import { canonicalPathKey, isSyncTempFile, normalizeNfcPath, parseConflictFilename } from './names.mjs';
-import { copyIn, copyOfNote, copyOfNoteOnDisk } from './pages.mjs';
+import { buildSiblingLookup, canonicalPathKey, isSyncTempFile, normalizeNfcPath, parseConflictFilename } from './names.mjs';
+import { copyIn, copyOfNote, copyOfNoteOnDisk, knownComputerNames } from './pages.mjs';
 
 export const DEFAULT_IDENTICAL_COPY_QUIET_MS = 10 * 60 * 1000; // 10 quiet minutes
 const CLOCK_SKEW_MS = 5_000; // 5 s tolerance for clock skew between computers
@@ -474,6 +474,110 @@ export async function isWaitingIdenticalCopy(archiveDir, relPath, { checkSibling
     fs.readFile(copyAbs).catch(() => null),
   ]);
   return Boolean(pBuf && cBuf && pBuf.equals(cBuf));
+}
+
+/**
+ * Batch checker for `isWaitingIdenticalCopy` inside per-row loops (search hits, note lists,
+ * agent note scans): reads the waiting ledger once, known peer names once, and each touched
+ * folder's listing once instead of repeating `stat`/`readdir`/Map builds for every result.
+ */
+export function createWaitingCopyChecker(archiveDir) {
+  const base = archiveDir ? path.resolve(archiveDir) : '';
+  let waitingPromise = null;
+  let peersPromise = null;
+  const dirCache = new Map();
+
+  const loadWaiting = () => {
+    if (!waitingPromise) waitingPromise = getWaitingMap(base);
+    return waitingPromise;
+  };
+  const loadPeers = () => {
+    if (!peersPromise) peersPromise = knownComputerNames(base);
+    return peersPromise;
+  };
+  const loadDir = (dirAbs) => {
+    let p = dirCache.get(dirAbs);
+    if (!p) {
+      p = fs.readdir(dirAbs, { withFileTypes: true })
+        .then((entries) => {
+          const sibs = entries.filter((e) => e.isFile()).map((e) => e.name);
+          const byKey = new Map();
+          for (const n of sibs) {
+            if (n.startsWith('.') || isSyncTempFile(n)) continue;
+            const key = canonicalPathKey(n);
+            const list = byKey.get(key);
+            if (list) list.push(n);
+            else byKey.set(key, [n]);
+          }
+          return { sibs, byKey, sibLookup: buildSiblingLookup(sibs) };
+        })
+        .catch(() => ({ sibs: [], byKey: new Map(), sibLookup: new Map() }));
+      dirCache.set(dirAbs, p);
+    }
+    return p;
+  };
+
+  const twinPrimaryFromDir = (name, dirState) => {
+    if (dirState.sibs.length < 2) return null;
+    if (!TWIN_TEXT_EXTENSIONS.has(path.posix.extname(name).toLowerCase())) return null;
+    const raw = dirState.byKey.get(canonicalPathKey(name));
+    if (!raw || raw.length < 2) return null;
+    const matches = raw.slice().sort((a, b) => {
+      const aNfc = a === a.normalize('NFC') ? 0 : 1;
+      const bNfc = b === b.normalize('NFC') ? 0 : 1;
+      if (aNfc !== bNfc) return aNfc - bNfc;
+      return a.localeCompare(b, 'en');
+    });
+    return matches[0] === name ? null : matches[0];
+  };
+
+  return async function isWaiting(relPath, { checkSiblings = false } = {}) {
+    if (!base || !relPath) return false;
+    const normRel = normalizeNfcPath(relPath);
+    const copyAbs = safeResolve(base, ...normRel.split('/'));
+
+    const byCopyKey = await loadWaiting();
+    const entry = byCopyKey ? byCopyKey.get(canonicalPathKey(normRel)) : null;
+    if (entry) {
+      const copyBuf = await fs.readFile(copyAbs).catch(() => null);
+      if (copyBuf && sha256Hex(copyBuf) === entry.hash) return true;
+    }
+
+    if (!checkSiblings) return false;
+
+    const dirRel = path.posix.dirname(normRel) === '.' ? '' : path.posix.dirname(normRel);
+    const name = path.posix.basename(normRel);
+    const dirAbs = dirRel ? safeResolve(base, ...dirRel.split('/')) : base;
+    const dirState = await loadDir(dirAbs);
+    if (dirState.sibs.length < 2) return false;
+
+    let primaryName = twinPrimaryFromDir(name, dirState);
+    if (!primaryName) {
+      if (`${dirRel}/`.startsWith('memory/notes/')) {
+        const noteSubdir = dirRel === 'memory/notes' ? '' : dirRel.slice('memory/notes/'.length);
+        const peers = await loadPeers();
+        const copy = await copyOfNoteOnDisk(base, dirAbs, name, dirState.sibLookup, { peers, relPrefix: noteSubdir });
+        if (copy?.matchedSibling && copy.matchedSibling !== name) primaryName = copy.matchedSibling;
+      } else {
+        const copy = parseConflictFilename(name, dirState.sibLookup, { allowAmbiguous: false });
+        if (copy?.matchedSibling && copy.matchedSibling !== name) primaryName = copy.matchedSibling;
+      }
+    }
+    if (!primaryName) return false;
+
+    const primaryAbs = path.join(dirAbs, primaryName);
+    if (await areSameFile(primaryAbs, copyAbs)) return false;
+    const [pStat, cStat] = await Promise.all([
+      fs.stat(primaryAbs).catch(() => null),
+      fs.stat(copyAbs).catch(() => null),
+    ]);
+    if (!pStat?.isFile() || !cStat?.isFile() || pStat.size !== cStat.size) return false;
+    const [pBuf, cBuf] = await Promise.all([
+      fs.readFile(primaryAbs).catch(() => null),
+      fs.readFile(copyAbs).catch(() => null),
+    ]);
+    return Boolean(pBuf && cBuf && pBuf.equals(cBuf));
+  };
 }
 
 /**
