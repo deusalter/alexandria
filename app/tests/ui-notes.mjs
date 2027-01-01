@@ -298,6 +298,51 @@ try {
     must(read('Garden/Sunny wall.md') === 'Warm by noon.\r\n\r\n## Soil\r\n\r\nThin.\r\n', 'its own words changed');
   });
 
+  await runner.check('renaming a note whose first heading is its name renames both, never shows both, and one Step back undoes both', async () => {
+    put('Garden/Old Title.md', '# Old Title\n\n## Details\n\nStill here.\n');
+    put('Garden/Keep Heading.md', '# Different Heading\n\nUntouched.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+
+    await at('/n/Garden/Old Title.md');
+    await page.waitForSelector('textarea.ns-title');
+    must((await page.locator('.is-name').count()) === 1 && !(await page.isVisible('.is-name')), 'matching H1 hidden before rename');
+    await page.click('textarea.ns-title');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('New Title');
+    await page.keyboard.press('Enter');
+    await open('Garden/New Title.md');
+    await waitForCondition(() => has('Garden/New Title.md') && read('Garden/New Title.md').startsWith('# New Title\n'), 'leading heading did not rename with title');
+    must(!has('Garden/Old Title.md'), 'old file still exists');
+    must((await page.locator('.is-name').count()) === 1 && !(await page.isVisible('.is-name')), 'both title and heading visible after rename');
+    const visibleH2s = await page.locator('.sheet h2:visible').allTextContents();
+    must(!visibleH2s.some(t => t.trim() === 'Old Title' || t.trim() === 'New Title'), 'duplicate heading visible on page: ' + visibleH2s.join(', '));
+    // One Step back undoes both filename and heading
+    await page.waitForSelector('#toast >> text=Step back');
+    await page.click('#toast >> text=Step back');
+    await open('Garden/Old Title.md');
+    await waitForCondition(() => has('Garden/Old Title.md') && read('Garden/Old Title.md').startsWith('# Old Title\n'), 'Step back did not restore filename and heading together');
+    must(!has('Garden/New Title.md'), 'new file still exists after Step back');
+    must((await page.locator('textarea.ns-title').inputValue()) === 'Old Title', 'title did not revert on Step back');
+    must((await page.locator('.is-name').count()) === 1 && !(await page.isVisible('.is-name')), 'heading became visible after Step back');
+
+    // A heading that says something else is left alone
+    await at('/n/Garden/Keep Heading.md');
+    await page.waitForSelector('textarea.ns-title');
+    await page.click('textarea.ns-title');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('Renamed Keep');
+    await page.keyboard.press('Enter');
+    await open('Garden/Renamed Keep.md');
+    await waitForCondition(() => has('Garden/Renamed Keep.md'), 'file did not rename');
+    await page.keyboard.press('Escape');
+    must(read('Garden/Renamed Keep.md') === '# Different Heading\n\nUntouched.\n', 'non-matching heading was altered: ' + read('Garden/Renamed Keep.md'));
+    must(await page.locator('.sheet h2', { hasText: 'Different Heading' }).isVisible(), 'non-matching heading should remain visible');
+
+    // Return to Sunny wall for the subsequent move/trash test
+    await at('/n/Garden/Sunny wall.md');
+    await page.waitForSelector('.ns-head .nc-more');
+  });
+
   await runner.check('a note is moved into another folder, thrown away, and put back', async () => {
     await page.click('.ns-head .nc-more');
     await page.click('.mind-menu >> text=/^Move$/');
