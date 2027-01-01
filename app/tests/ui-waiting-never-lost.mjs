@@ -192,37 +192,37 @@ try {
       // Close with ×: a compact running indicator stays visible on the note.
       await p.locator('.dlg > .dl-close').click();
       await p.waitForSelector('.dlg', { state: 'detached' });
-      await p.waitForSelector('.dl-dock-coming .gloss');
-      assert.match(await p.locator('.dl-dock-coming .gloss .who').innerText(), /answering/i);
+      await p.waitForSelector('.dl-coming .gloss');
+      assert.match(await p.locator('.dl-coming .gloss .who').innerText(), /answering/i);
       assert.equal(calls[0].signal.aborted, false, '× must not abort the note question');
 
       // Go to Library: indicator hides there. Go to another note: hidden there too.
       await nav.place(p, '#library');
       await p.waitForSelector('.page.library');
-      assert.equal(await p.locator('.dl-dock-coming').count(), 0, 'Library must not show the note running indicator');
+      assert.equal(await p.locator('.dl-coming').count(), 0, 'Library must not show the note running indicator');
 
       await p.evaluate(() => { location.hash = '#human-memory/n/Other.md'; });
       await p.waitForFunction(() => (document.querySelector('.ns-body')?.innerText || '').includes('Another note'));
-      assert.equal(await p.locator('.dl-dock-coming').count(), 0, 'Another note must not show Lamps.md running indicator');
+      assert.equal(await p.locator('.dl-coming').count(), 0, 'Another note must not show Lamps.md running indicator');
 
       // Come back to Lamps.md: the running question is still shown on the note.
       await p.evaluate(() => { location.hash = '#human-memory/n/Lamps.md'; });
-      await p.waitForSelector('.dl-dock-coming .gloss');
+      await p.waitForSelector('.dl-coming .gloss');
 
       // Pressing Ask reopens the running question instead of an empty box.
       await nav.clickHead(p, '#ask');
       await p.waitForSelector('.dlg .dl-foot button:has-text("Stop")');
       assert.ok((await p.locator('.dlg .dl-a .ans-body').innerText()).includes('shields'));
-      assert.equal(await p.locator('.dl-dock-coming').count(), 0);
+      assert.equal(await p.locator('.dl-coming').count(), 0);
 
       // Escape puts it away without stopping it, back into the running indicator.
       await p.keyboard.press('Escape');
       await p.waitForSelector('.dlg', { state: 'detached' });
-      await p.waitForSelector('.dl-dock-coming .gloss');
+      await p.waitForSelector('.dl-coming .gloss');
       assert.equal(calls[0].signal.aborted, false, 'Escape on a note must not stop the running question');
 
       // Clicking Open on the running indicator restores it, and releasing the answer finishes cleanly.
-      await p.locator('.dl-dock-coming .gloss-toggle').click();
+      await p.locator('.dl-coming .gloss-toggle').click();
       await p.waitForSelector('.dlg .dl-foot button:has-text("Stop")');
       hold.go();
       await p.waitForFunction(() => (document.querySelector('.dlg .dl-a .ans-body')?.innerText || '').includes('swell'));
@@ -236,7 +236,7 @@ try {
       await p.locator('.dlg .dl-line').press('Enter');
       await p.waitForSelector('.dlg .dl-foot button:has-text("Stop")');
       await p.locator('.dlg > .dl-close').click();
-      await p.waitForSelector('.dl-dock-coming .gloss');
+      await p.waitForSelector('.dl-coming .gloss');
       await p.reload();
       await p.waitForSelector('.dlg .dl-foot button:has-text("Stop")');
       hold.go();
@@ -265,6 +265,7 @@ try {
       await p.locator('.dl-leaf .dlg .dl-line').fill('Facing page question');
       await p.locator('.dl-leaf .dlg .dl-line').press('Enter');
       await p.waitForSelector('.dl-leaf .dl-foot button:has-text("Stop")');
+      await waitForCondition(() => calls.length === 1, 'facing-page Ask did not reach agent');
       await p.keyboard.press('Escape');
       await p.waitForSelector('.dl-leaf', { state: 'detached' });
       assert.equal(calls[0].signal.aborted, false, 'Escape in facing-page Ask leaf must not abort');
@@ -284,6 +285,7 @@ try {
       await p.locator('.dlg .dl-line').fill('Draft dialogue question');
       await p.locator('.dlg .dl-line').press('Enter');
       await p.waitForSelector('.dlg .dl-foot button:has-text("Stop")');
+      await waitForCondition(() => calls.length === 1, 'draft Ask did not reach agent');
       await p.keyboard.press('Escape');
       await p.waitForSelector('.dlg', { state: 'detached' });
       assert.equal(calls[0].signal.aborted, false, 'Escape in Draft Ask must not abort');

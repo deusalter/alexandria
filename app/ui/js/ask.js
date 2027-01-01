@@ -877,7 +877,7 @@ export function askOnRedraw(stays) {
   if (quickAbout && quickAt !== whereOf(quickAbout)) closeQuickAsk();
   const mine = ++drawing;
   if (left.length) requestAnimationFrame(openLeft);
-  if (!open) { syncComingDock(); return; }
+  if (!open) { removeComingDock(); queueMicrotask(syncComingDock); return; }
   if (open.at?.dock && !open.out && open.hash === whereOf(open.about)) return; // it stands beside the place: only that is drawn again (shell.js)
   const o = open, words = o.view.words, writing = o.view.el.contains(document.activeElement), wasOut = Boolean(o.out);
   open = null;
@@ -1386,6 +1386,7 @@ let quickAbout = null, quickAt = '', quickHeld = null, quickTurn = 0; // what th
 /** Quick Ask (Shift+A in Reader, Alt+Shift+A elsewhere): one line at the chosen words in the shared leaf. */
 export async function openQuickAsk(opts = {}) {
   const about = opts?.about || passage();
+  if (opts?.unchosen) delete about.chosen;
   const from = opts?.from !== undefined ? opts.from : cameFrom();
   closeAsk();
   // What it needs may take a moment: nothing opens where you have gone on, or begun something else meanwhile.
@@ -1996,7 +1997,7 @@ function syncComingDock() {
     ...otherHere.map(s => glossOf(s)),
   ];
   if (!comingDock) {
-    comingDock = h('div', { class: 'dl-dock dl-dock-coming', role: 'region', 'aria-label': 'Answering' });
+    comingDock = h('div', { class: 'dl-coming', role: 'region', 'aria-label': 'Answering' });
   }
   comingDock.replaceChildren(...cards);
   if (!comingDock.isConnected) main.append(comingDock);
