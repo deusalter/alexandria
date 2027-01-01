@@ -72,23 +72,29 @@ function matchLinkAt(str, pos, state) {
   }
 
   if (state.noBracketClose) return null;
-
-  // Scan balanced [...] label (never across newline)
-  let depth = 1;
-  let i = openBracket + 1;
-  while (i < str.length && depth > 0) {
-    const ch = str[i];
-    if (ch === '\n') return null;
-    if (ch === '\\' && i + 1 < str.length) { i += 2; continue; }
-    if (ch === '[') depth++;
-    else if (ch === ']') depth--;
-    i++;
+  if (state.nextLinkSep === undefined || state.nextLinkSep < openBracket) {
+    state.nextLinkSep = str.indexOf('](', openBracket + 1);
   }
-  if (depth !== 0) {
+  if (state.nextLinkSep < 0) {
     state.noBracketClose = true;
     return null;
   }
-  const closeBracket = i - 1;
+
+  // Build a single O(N) balanced [...] index map lazily on the first candidate link on this line.
+  if (!state.bracketMatch) {
+    const map = new Map();
+    const stack = [];
+    for (let k = openBracket; k < str.length; k++) {
+      const ch = str[k];
+      if (ch === '\n') { stack.length = 0; continue; }
+      if (ch === '\\' && k + 1 < str.length) { k++; continue; }
+      if (ch === '[') stack.push(k);
+      else if (ch === ']' && stack.length) map.set(stack.pop(), k);
+    }
+    state.bracketMatch = map;
+  }
+  const closeBracket = state.bracketMatch.get(openBracket);
+  if (closeBracket === undefined) return null;
   if (str[closeBracket + 1] !== '(') return null;
   if (state.noParenClose) return null;
 
@@ -189,7 +195,7 @@ function classifyDelimRun(line, pos, count, ch) {
  * Resolve inline tokens on a single line (no '\n') in strictly linear O(N) time using a
  * CommonMark-style delimiter stack with per-delimiter opener-bottom tracking.
  */
-function parseInlineLine(line) {
+function parseInlineLine(line, depth = 0) {
   if (!line) return [];
   const state = { noBracketClose: false, noParenClose: false, noWikiClose: false, noCodeLen: new Set() };
 
@@ -259,7 +265,7 @@ function parseInlineLine(line) {
       const m = matchLinkAt(line, i, state);
       if (m) {
         flush();
-        const children = parseInlineLine(m.label);
+        const children = depth < 16 ? parseInlineLine(m.label, depth + 1) : [{ kind: 'text', raw: m.label, text: m.label }];
         appendNode({
           kind: m.kind,
           wiki: m.wiki,
@@ -280,8 +286,7 @@ function parseInlineLine(line) {
       if (canOpen || canClose) {
         flush();
         const raw = line.slice(i, runEnd);
-        const node = appendNode({ kind: 'text', raw, text: raw });
-        pushDelim({
+        const delim = {
           ch,
           count,
           origLen: count,
@@ -289,10 +294,13 @@ function parseInlineLine(line) {
           end: runEnd,
           canOpen,
           canClose,
-          node,
+          node: null,
           dPrev: null,
           dNext: null,
-        });
+        };
+        const node = appendNode({ kind: 'text', raw, text: raw, _delim: delim });
+        delim.node = node;
+        pushDelim(delim);
         i = runEnd;
         continue;
       }
@@ -366,24 +374,41 @@ function parseInlineLine(line) {
       cur = next;
     }
     const kind = closer.ch === '~' ? 'del' : closer.ch === '=' ? 'mark' : (use === 2 ? 'strong' : 'em');
-    const delimStr = closer.ch.repeat(use);
+    const rawStart = op.start + op.count - use;
+    const rawEnd = closer.start + (closer.origLen - closer.count) + use;
+    const rawSlice = line.slice(rawStart, rawEnd);
     let wrapped;
-    if (
+    if (children.length === 1 && children[0].kind === kind) {
+      wrapped = {
+        kind,
+        raw: rawSlice,
+        text: children[0].text,
+        children: children[0].children,
+      };
+    } else if (
       children.length === 1 &&
       ((kind === 'em' && children[0].kind === 'strong') || (kind === 'strong' && children[0].kind === 'em'))
     ) {
       wrapped = {
         kind: 'strong-em',
-        raw: `${delimStr}${children[0].raw}${delimStr}`,
+        raw: rawSlice,
         text: children[0].text,
         children: children[0].children,
       };
     } else {
+      const cleanChildren = children.map(({ prev: _p, next: _n, _delim, ...rest }) => {
+        if (_delim) {
+          const s = _delim.ch.repeat(_delim.count);
+          return { ...rest, raw: s, text: s };
+        }
+        return rest;
+      });
+      const textVal = cleanChildren.length === 1 ? cleanChildren[0].text : cleanChildren.map((c) => c.text).join('');
       wrapped = {
         kind,
-        raw: `${delimStr}${children.map((c) => c.raw).join('')}${delimStr}`,
-        text: children.map((c) => c.text).join(''),
-        children: children.map(({ prev: _p, next: _n, ...rest }) => rest),
+        raw: rawSlice,
+        text: textVal,
+        children: cleanChildren,
       };
     }
 
@@ -407,9 +432,6 @@ function parseInlineLine(line) {
       op.node.prev.next = op.node.next;
       op.node.next.prev = op.node.prev;
       removeDelim(op);
-    } else {
-      op.node.raw = op.ch.repeat(op.count);
-      op.node.text = op.node.raw;
     }
 
     if (closer.count === 0) {
@@ -418,16 +440,18 @@ function parseInlineLine(line) {
       closer.node.next.prev = closer.node.prev;
       removeDelim(closer);
       closer = nextD;
-    } else {
-      closer.node.raw = closer.ch.repeat(closer.count);
-      closer.node.text = closer.node.raw;
     }
   }
 
-  // Flatten linked list into clean token objects, merging adjacent plain text nodes.
+  // Flatten linked list into clean token objects, materializing remaining delimiter lengths once and merging adjacent plain text nodes.
   const out = [];
   for (let n = head.next; n && n !== tail; n = n.next) {
-    const { prev: _p, next: _n, ...tok } = n;
+    const { prev: _p, next: _n, _delim, ...tok } = n;
+    if (_delim) {
+      const s = _delim.ch.repeat(_delim.count);
+      tok.raw = s;
+      tok.text = s;
+    }
     if (tok.kind === 'text' && out.length && out[out.length - 1].kind === 'text') {
       out[out.length - 1].raw += tok.raw;
       out[out.length - 1].text += tok.text;
@@ -562,6 +586,28 @@ const RAW_BARE_URL_RE = /(^|[\s([{"'“‘«—–-])https?:\/\/[^\s<>)\]"'”�
 const INLINE_TAG_RE = /(^|[\s([{"'“‘«—–-])#([\p{L}][\p{L}\p{N}_/-]*)/gu;
 const MID_HEADING_RE = /(^|\s)#{1,6}[ \t]+(?=\S)/g;
 
+function stripTrailingTruncatedLink(s) {
+  const lineStart = s.lastIndexOf('\n') + 1;
+  const lastClose = s.lastIndexOf(']');
+  const wikiIdx = s.lastIndexOf('[[');
+  if (wikiIdx >= lineStart && wikiIdx > lastClose) {
+    const tail = s.slice(wikiIdx + 2);
+    const bar = tail.indexOf('|');
+    return s.slice(0, wikiIdx) + (bar >= 0 ? tail.slice(bar + 1) : tail);
+  }
+  if (lastClose >= lineStart && s[lastClose + 1] === '(' && s.indexOf(')', lastClose + 2) < 0) {
+    const openIdx = s.lastIndexOf('[', lastClose - 1);
+    if (openIdx >= lineStart && openIdx < lastClose) {
+      const label = s.slice(openIdx + 1, lastClose);
+      if (label.length > 0) {
+        const start = openIdx > lineStart && s[openIdx - 1] === '!' ? openIdx - 1 : openIdx;
+        return s.slice(0, start) + label;
+      }
+    }
+  }
+  return s;
+}
+
 function stripRawUrlsAndTags(str) {
   let s = String(str || '');
   // Preserve fallback host if the whole string is only a bare/angle URL
@@ -571,11 +617,8 @@ function stripRawUrlsAndTags(str) {
     .replace(RAW_ANGLE_URL_RE, '')
     .replace(RAW_BARE_URL_RE, '$1')
     .replace(/\(\s*\)/g, '')
-    .replace(/\[\s*\]/g, '')
-    // Clean truncated wikilinks or markdown links at the end of a cut string
-    .replace(/\[\[[^\]|\n]*\|([^\]\n]*)$/g, '$1')
-    .replace(/\[\[([^\]\n]*)$/g, '$1')
-    .replace(/!?\[([^\]\n]+)\]\([^)\n]*$/g, '$1')
+    .replace(/\[\s*\]/g, '');
+  s = stripTrailingTruncatedLink(s)
     .replace(/\[\[|\]\]/g, '')
     .replace(INLINE_TAG_RE, '$1$2');
   return s;
@@ -680,20 +723,28 @@ export function inlineMarkdownHtml(text, { maxWords = Infinity, maxChars = Infin
       runs.push({ text: cleaned, bold, italic });
     }
   };
-  const visit = (toks, bold, italic) => {
-    for (const tok of toks) {
-      if (tok.kind === 'strong') visit(tok.children || [{ kind: 'text', text: tok.text }], true, italic);
-      else if (tok.kind === 'em') visit(tok.children || [{ kind: 'text', text: tok.text }], bold, true);
-      else if (tok.kind === 'strong-em') visit(tok.children || [{ kind: 'text', text: tok.text }], true, true);
-      else if (tok.kind === 'link' || tok.kind === 'image') {
-        if (tok.children?.length) visit(tok.children, bold, italic);
-        else pushText(tok.text, bold, italic);
-      } else {
-        pushText(tok.text, bold, italic);
-      }
+  // Flatten formatted tokens iteratively (explicit stack so deep nesting never overflows the call stack).
+  const stack = [{ toks: tokens, idx: 0, bold: false, italic: false }];
+  while (stack.length) {
+    const frame = stack[stack.length - 1];
+    if (frame.idx >= frame.toks.length) {
+      stack.pop();
+      continue;
     }
-  };
-  visit(tokens, false, false);
+    const tok = frame.toks[frame.idx++];
+    if (tok.kind === 'strong') {
+      stack.push({ toks: tok.children || [{ kind: 'text', text: tok.text }], idx: 0, bold: true, italic: frame.italic });
+    } else if (tok.kind === 'em') {
+      stack.push({ toks: tok.children || [{ kind: 'text', text: tok.text }], idx: 0, bold: frame.bold, italic: true });
+    } else if (tok.kind === 'strong-em') {
+      stack.push({ toks: tok.children || [{ kind: 'text', text: tok.text }], idx: 0, bold: true, italic: true });
+    } else if (tok.kind === 'link' || tok.kind === 'image') {
+      if (tok.children?.length) stack.push({ toks: tok.children, idx: 0, bold: frame.bold, italic: frame.italic });
+      else pushText(tok.text, frame.bold, frame.italic);
+    } else {
+      pushText(tok.text, frame.bold, frame.italic);
+    }
+  }
 
   // Normalize whitespace across runs so consecutive spaces collapse cleanly without losing boundaries between styled runs.
   const normRuns = [];

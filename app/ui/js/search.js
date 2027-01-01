@@ -128,6 +128,17 @@ export function asSpoken(s) {
   if (/^[ \t]*!\[[^\]]*\]\([^)]*\)[ \t]*$/.test(str)) return '';
   return plainLine(str, { ellipsis: false });
 }
+/** Pair each raw paragraph with its spoken plain text, dropping paragraphs that clean to nothing so `text[i]` and `rawText[i]` stay aligned. */
+export function spokenPairs(rawList) {
+  const text = [], rawText = [];
+  for (const raw of rawList) {
+    const spoken = asSpoken(raw);
+    if (!spoken) continue;
+    text.push(spoken);
+    rawText.push(raw);
+  }
+  return { text, rawText };
+}
 const msParas = x => (Array.isArray(x) ? x.join('\n\n') : String(x || ''))
   .replace(/\r\n?/g, '\n')
   .replace(/([ \t]*)(?:<!--[\s\S]*?-->[ \t]*)+/g, (m, a) => (a || /-->[ \t]/.test(m) ? ' ' : ''))
@@ -183,6 +194,7 @@ function gather() {
     const chapter = foundPg ? joined([chapName, `p.\u00a0${foundPg}`]) : chapName;
     const pg = foundPg ? '' : repeatedChapterPage(w, textId, chapter);
     const followTexts = Array.isArray(s.followups) ? s.followups.map(f => (typeof f === 'string' ? f : f?.text)).filter(Boolean) : [];
+    const answerPairs = spokenPairs([...paras(s.response), ...followTexts.flatMap(paras)]);
     add({
       group: 'agents',
       is: s.id,
@@ -192,8 +204,8 @@ function gather() {
       run: s.two ? null : () => showQuestion(s.id),
       asked: true,
       agent: s.two ? null : s.agent,
-      text: [...paras(s.response), ...followTexts.flatMap(paras)].map(asSpoken).filter(Boolean),
-      rawText: [...paras(s.response), ...followTexts.flatMap(paras)],
+      text: answerPairs.text,
+      rawText: answerPairs.rawText,
     });
   }
   for (const x of out) { x.folded = foldAll([x.name, x.short, x.group === 'yours' || x.group === 'notes' || x.group === 'marked' ? '' : x.called ?? x.under, x.also].filter(Boolean).join(' ')); x.inside = x.text.map(foldAll); }
@@ -781,13 +793,14 @@ function lately(full) {
   const last = latestSavedAnswer(), here = state.route && thingAt(state.route.hash), seen = new Set([here ? here.is : state.route && placeName(state.route)]);
   let out = [];
   const add = x => { if (!seen.has(x.is || x.name)) { seen.add(x.is || x.name); out.push({ ...x, group: 'Lately' }); } };
+  const lastPairs = last ? spokenPairs(paras(last.text || last.saved.response)) : null;
   const lastRow = last && {
     group: 'Lately',
     name: plainLine(last.gloss || last.prompt, { maxWords: 24, maxChars: 140 }),
     under: joined(['Last answer', last.two ? last.two.map(agentName).join(', ') : agentName(last.agent)]),
     agent: last.agent || null,
-    text: paras(last.text || last.saved.response).map(asSpoken).filter(Boolean),
-    rawText: paras(last.text || last.saved.response),
+    text: lastPairs.text,
+    rawText: lastPairs.rawText,
     run: showLastAnswer,
   };
   if (lastRow) out.push(lastRow);
@@ -1503,7 +1516,10 @@ function showIt(x, failed) {
       const quote = (x.from || 0) + i >= x.own;
       const cls = 'fi-text' + (!quote && x.you || (x.group === 'books' && !x.chapter) ? ' mk-you' : '');
       const ag = (!quote && x.agent) || null;
-      if (rawSlice && rawSlice[i]) return h('p', { class: cls, 'data-agent': ag, html: inlineMarkdownHtml(rawSlice[i], { ellipsis: false }) });
+      if (rawSlice && rawSlice[i]) {
+        const rendered = inlineMarkdownHtml(rawSlice[i], { ellipsis: false });
+        if (rendered) return h('p', { class: cls, 'data-agent': ag, html: rendered });
+      }
       return h('p', { class: cls, 'data-agent': ag }, passageText(p, around?.[i], sure));
     }),
     ...(x.below || []).map(b => h('p', { class: 'fi-text' + (b.agent || b.quoted ? '' : ' mk-you'), 'data-agent': (!b.quoted && b.agent) || null }, preview(b.words))),
