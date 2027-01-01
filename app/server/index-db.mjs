@@ -15,6 +15,7 @@ import { notePlace } from './passage-blocks.mjs';
 import { span } from '../ui/reader/annotation-ranges.js';
 import { UNSPACED } from '../ui/js/match.js';
 import { nameOfNote, parseMarkdown } from './notes/markdown.mjs';
+import { knownIndexedNotePaths } from './notes/index-db.mjs';
 import { wordsOnly } from '../ui/js/mind/drawing-read.js';
 import { safePath } from './notes/safe-names.mjs';
 import { discoverUnlistedChapters, fileNameKey, fileOwners, formatChapterId, numberInName } from './manuscripts/paths.mjs';
@@ -27,6 +28,8 @@ import { AGENT_DISPLAY_NAME } from './agents/names.mjs';
 import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, copyOfNoteOnDisk, entriesInOrder, giveIds, isKeptFromObsidian, knownPeerMachines, naturalSort } from './sync/pages.mjs';
 export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
+import { isWaitingIdenticalCopy } from './sync/identical-hold.mjs';
+import { clearUnreadableFile, isUnreadableFileError, noteUnreadableFile } from './sync/unreadable.mjs';
 import { noteArchiveOpeningSync } from './sync/archive-meta.mjs';
 import { notifySourceFileChanged } from './runtime-hooks.mjs';
 import { isAnswering } from './agents/going-on.mjs';
@@ -35,7 +38,7 @@ import { madeOf } from './sync/made.mjs';
 import { watchFolder, watchTree } from './watch-tree.mjs';
 import { extractChapterTerms, GRAPH_CACHE_VERSION } from './graph-real.mjs';
 
-export const SCHEMA_VERSION = 15; // discovered chapter headings cache (small-prefix caps + page-top known headings)
+export const SCHEMA_VERSION = 16; // per-chapter body page-shape stats (prose/verse/headings/pictures without footnotes)
 
 /** Exact ISO timestamp of the last completed agent answer in a conversation, for ordering across replies and computers. */
 function answeredAtOf(s) {
@@ -573,6 +576,48 @@ function normalizeTextRecord(workMeta, dirName, fileName, seq, ch) {
   ]) {
     if (ch[key] !== undefined) extraText[key] = ch[key];
   }
+  {
+    let bodyChars = 0, bodyParas = 0, bodyStanzas = 0, bodyVerseLines = 0, vWrap50 = 0, vWrap64 = 0;
+    let bodyHeadings = 0, bodyPictures = 0, bodyBreaks = 0, bodyTableRows = 0, bodyPicPct = 0;
+    for (let i = 0; i < blocks.length; i++) {
+      const b = blocks[i];
+      if (!b || b.duplicateTitle) continue;
+      if (b.kind === 'h') {
+        bodyHeadings++;
+      } else if (b.kind === 'break') {
+        bodyBreaks++;
+      } else if (b.picture || b.kind === 'image' || b.kind === 'fig' || b.kind === 'pdf-page') {
+        bodyPictures++;
+        if (b.width > 0 && b.height > 0) {
+          const picW = b.kind === 'pdf-page' && b.picture ? b.width * 1.4 : b.width;
+          const form = b.width / b.height;
+          const estW = Math.min(600, picW, 740 * form);
+          const estH = estW / form + (b.caption ? 36 : 0);
+          bodyPicPct += estH >= 520 ? 100 : Math.max(20, Math.round((estH / 740) * 100));
+        } else {
+          bodyPicPct += 72;
+        }
+      } else if (b.kind === 'table' || Array.isArray(b.rows)) {
+        bodyTableRows += (Array.isArray(b.rows) ? b.rows.length : 2) + (b.headers ? 1 : 0);
+      } else if (b.kind === 'verse' || b.type === 'stanza' || Array.isArray(b.lines)) {
+        bodyStanzas++;
+        const ls = Array.isArray(b.lines) ? b.lines : [{ text: b.text || '' }];
+        for (let k = 0; k < ls.length; k++) {
+          const s = typeof ls[k] === 'string' ? ls[k] : (ls[k]?.text || '');
+          if (!s.trim()) continue;
+          bodyVerseLines++;
+          if (s.length > 50) vWrap50 += Math.ceil((s.length - 50) / 45);
+          if (s.length > 64) vWrap64 += Math.ceil((s.length - 64) / 59);
+        }
+      } else {
+        bodyParas++;
+        bodyChars += String(b.text || '').length;
+      }
+    }
+    const ps = [bodyChars, bodyParas, bodyStanzas, bodyVerseLines, vWrap50, vWrap64, bodyHeadings, bodyPictures, bodyBreaks, bodyTableRows, bodyPicPct];
+    while (ps.length > 2 && ps[ps.length - 1] === 0) ps.pop();
+    extraText.ps = ps;
+  }
 
   // Collect only non-standard block/footnote IDs (standard `${textId}:${n}` and `${textId}:fn${k}` resolve via `texts` PK)
   const customRefs = [];
@@ -793,37 +838,51 @@ function parseLinkedNoteContent(relPath, ext, raw, mtimeMs) {
 
 // ---------- File system helpers ----------
 
+const UNREADABLE = Symbol('UNREADABLE');
+
 async function safeReadDir(dirPath) {
   try {
     return await fsp.readdir(dirPath, { withFileTypes: true });
   } catch (err) {
     if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return [];
+    if (isUnreadableFileError(err)) return [];
     throw err;
   }
 }
 
 const FEW_NOTES = 200; // of more, all links are looked at
 
-async function safeStat(filePath) {
+async function safeStat(filePath, archiveDir = null, relPath = null) {
   try {
     return await fsp.stat(filePath);
   } catch (err) {
     if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return null;
+    if (isUnreadableFileError(err)) {
+      if (archiveDir && relPath) noteUnreadableFile(archiveDir, relPath, err);
+      return UNREADABLE;
+    }
     throw err;
   }
 }
 
-async function safeReadText(filePath) {
+async function safeReadText(filePath, archiveDir = null, relPath = null) {
   try {
-    return await fsp.readFile(filePath, 'utf8');
+    const text = await fsp.readFile(filePath, 'utf8');
+    if (archiveDir && relPath) clearUnreadableFile(archiveDir, relPath);
+    return text;
   } catch (err) {
     if (err && err.code === 'ENOENT') return null;
+    if (isUnreadableFileError(err)) {
+      if (archiveDir && relPath) noteUnreadableFile(archiveDir, relPath, err);
+      return UNREADABLE;
+    }
     throw err;
   }
 }
 
-async function safeReadJson(filePath) {
-  const raw = await safeReadText(filePath);
+async function safeReadJson(filePath, archiveDir = null, relPath = null) {
+  const raw = await safeReadText(filePath, archiveDir, relPath);
+  if (raw === UNREADABLE) return UNREADABLE;
   if (raw == null) return null;
   try {
     return JSON.parse(raw);
@@ -858,6 +917,7 @@ async function walkLinkedNoteFiles(notesRoot, limit = Infinity) {
   const results = [];
   const archiveDir = path.resolve(notesRoot, '..', '..');
   const peers = await knownPeerMachines(archiveDir);
+  const seenNotes = knownIndexedNotePaths(archiveDir);
   async function walk(absDir, relPrefix) {
     const entries = await safeReadDir(absDir);
     const siblingNames = entries.filter((e) => e.isFile()).map((e) => e.name);
@@ -865,11 +925,17 @@ async function walkLinkedNoteFiles(notesRoot, limit = Infinity) {
     for (const ent of entries) {
       if (results.length >= limit) break;
       if (ent.name.startsWith('.')) continue;
-      if (ent.isFile() && (isSyncTempFile(ent.name) || detectCloudPlaceholder(ent.name) || (await copyOfNoteOnDisk(archiveDir, absDir, ent.name, siblingLookup, { peers })))) {
-        continue;
-      }
       const abs = path.join(absDir, ent.name);
       const rel = relPrefix ? `${relPrefix}/${ent.name}` : ent.name;
+      if (
+        ent.isFile() &&
+        (isSyncTempFile(ent.name) ||
+          detectCloudPlaceholder(ent.name) ||
+          (await copyOfNoteOnDisk(archiveDir, absDir, ent.name, siblingLookup, { peers, seenNotes, relPrefix })) ||
+          (await isWaitingIdenticalCopy(archiveDir, `memory/notes/${rel}`, { siblingNames })))
+      ) {
+        continue;
+      }
       if (ent.isDirectory()) {
         await walk(abs, rel);
       } else if (ent.isFile()) {
@@ -1313,7 +1379,7 @@ function refreshBookLabels(db) {
         const credit = /[\s_][-–—][\s_]|\(/u;
         if (credit.test(meta.title) || credit.test(meta.sourceFilename)) refresh.run(id);
       }
-      db.exec("DELETE FROM graph_cache; UPDATE meta SET value = value + 1 WHERE key = 'revision'; UPDATE meta SET value = '15' WHERE key = 'schema_version'");
+      db.exec("DELETE FROM graph_cache; UPDATE meta SET value = value + 1 WHERE key = 'revision'; UPDATE meta SET value = '16' WHERE key = 'schema_version'");
     }
     db.exec('COMMIT');
   } catch (err) {
@@ -1321,7 +1387,7 @@ function refreshBookLabels(db) {
     if (isLockedOrBusyError(err) || isReadOnlyFsError(err)) throw err;
     return false; // incomplete cache, use the usual rebuild
   }
-  return db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value === '15';
+  return db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value === '16';
 }
 
 export class ArchiveIndex extends EventEmitter {
@@ -1434,7 +1500,7 @@ export class ArchiveIndex extends EventEmitter {
         if (hasMeta) {
           const row = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get();
           const currentVer = row ? Number(row.value) : 0;
-          if (currentVer !== SCHEMA_VERSION && !(currentVer === 10 && SCHEMA_VERSION === 15 && refreshBookLabels(db))) {
+          if (currentVer !== SCHEMA_VERSION && !(currentVer === 10 && SCHEMA_VERSION === 16 && refreshBookLabels(db))) {
             db.close();
             return { rebuild: true };
           }
@@ -1771,8 +1837,8 @@ export class ArchiveIndex extends EventEmitter {
       if (this.closed || !this.db) break;
       const slice = missing.slice(i, i + CHUNK);
       const loaded = await mapConcurrent(slice, 32, async (dirName) => {
-        const rawMeta = await safeReadJson(path.join(booksDir, dirName, 'meta.json'));
-        if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) return null;
+        const rawMeta = await safeReadJson(path.join(booksDir, dirName, 'meta.json'), this.archiveDir, `books/${dirName}/meta.json`);
+        if (rawMeta === UNREADABLE || !rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) return null;
         return { dirName, rawMeta, workObj: normalizeWorkRecord(dirName, rawMeta, 0) };
       });
       const valid = loaded.filter(Boolean);
@@ -1860,15 +1926,33 @@ export class ArchiveIndex extends EventEmitter {
 
   // notes.db holds the folder view and backlinks. It may finish after the
   // archive worker, even when that worker has no more rows to read.
-  startFolderList(sync) {
-    if (!this._largeFolder || this.folderList) return;
+  startFolderList(sync, { signal } = {}) {
+    if (!this._largeFolder || this.folderList || signal?.aborted) return;
     this.setMeta('notes_list_pending', 'folder');
     // Two parsers competing with the first page and the graph cost more than the work
-    // they save. Let the cold archive worker finish before scanning all notes a second time.
-    // Opening Notes or saving still runs at once.
-    const headStart = this.waitForColdIndex();
-    this.folderList = headStart.then(sync).then(() => {
-      if (!this.closed) this.setMeta('notes_list_pending', '');
+    // they save. Let the cold archive worker finish, and the page settle, before scanning
+    // all notes a second time. Opening Notes or saving still runs at once, and closing ends the wait.
+    const headStart = new Promise(resolve => {
+      let timer = null;
+      const done = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', done);
+        if (this._cancelFolderList === done) this._cancelFolderList = null;
+        resolve();
+      };
+      this._cancelFolderList = done;
+      signal?.addEventListener('abort', done, { once: true });
+      this.waitForColdIndex().then(() => {
+        if (this.closed || signal?.aborted) return done();
+        timer = setTimeout(done, 400);
+        timer.unref?.();
+      });
+    });
+    this.folderList = headStart.then(() => {
+      if (this.closed || signal?.aborted) return;
+      return sync();
+    }).then(() => {
+      if (!this.closed && !signal?.aborted) this.setMeta('notes_list_pending', '');
     }).catch(err => {
       if (!this.closed && err.name !== 'AbortError' && this.listenerCount('error')) this.emit('error', err);
     }).finally(() => {
@@ -2219,7 +2303,7 @@ export class ArchiveIndex extends EventEmitter {
     }
 
     for (const dirName of dirs) {
-      const meta = await safeReadJson(path.join(booksBase, dirName, 'meta.json'));
+      const meta = await safeReadJson(path.join(booksBase, dirName, 'meta.json'), this.archiveDir, `books/${dirName}/meta.json`);
       if (!meta || typeof meta !== 'object') continue;
       const wid = typeof meta.id === 'string' && meta.id ? meta.id : dirName;
       if (wid === raw || (raw.startsWith('t-') && raw.startsWith(`t-${wid.replace(/^w-/, '')}-`))) {
@@ -2237,7 +2321,7 @@ export class ArchiveIndex extends EventEmitter {
     const dirName = await this._findBookDirOnDisk(workId);
     if (!dirName) return null;
     const bookDir = path.join(this.archiveDir, 'books', dirName);
-    const rawMeta = await safeReadJson(path.join(bookDir, 'meta.json'));
+    const rawMeta = await safeReadJson(path.join(bookDir, 'meta.json'), this.archiveDir, `books/${dirName}/meta.json`);
     if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) return null;
     const work = normalizeWorkRecord(dirName, rawMeta, 0);
     const textFiles = (await safeReadDir(path.join(bookDir, 'text')))
@@ -2255,7 +2339,7 @@ export class ArchiveIndex extends EventEmitter {
     const dirName = await this._findBookDirOnDisk(workId);
     if (!dirName) return [];
     const bookDir = path.join(this.archiveDir, 'books', dirName);
-    const rawMeta = await safeReadJson(path.join(bookDir, 'meta.json'));
+    const rawMeta = await safeReadJson(path.join(bookDir, 'meta.json'), this.archiveDir, `books/${dirName}/meta.json`);
     if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) return [];
     const textDir = path.join(bookDir, 'text');
     const textFiles = (await safeReadDir(textDir))
@@ -2267,7 +2351,7 @@ export class ArchiveIndex extends EventEmitter {
       const slice = textFiles.slice(i, i + ASYNC_BLOCK_READ_BATCH);
       const batch = await Promise.all(
         slice.map(async (fileName, offset) => {
-          const ch = await safeReadJson(path.join(textDir, fileName));
+          const ch = await safeReadJson(path.join(textDir, fileName), this.archiveDir, `books/${dirName}/text/${fileName}`);
           if (!ch || typeof ch !== 'object' || Array.isArray(ch)) return null;
           const rec = normalizeTextRecord(rawMeta, dirName, fileName, i + offset, ch);
           if (this._coldIndexing.active && rec.id) {
@@ -2308,7 +2392,7 @@ export class ArchiveIndex extends EventEmitter {
     const dirName = (cachedLoc && cachedLoc.dirName) || (await this._findBookDirOnDisk(textId));
     if (!dirName) return null;
     const bookDir = path.join(this.archiveDir, 'books', dirName);
-    const rawMeta = await safeReadJson(path.join(bookDir, 'meta.json'));
+    const rawMeta = await safeReadJson(path.join(bookDir, 'meta.json'), this.archiveDir, `books/${dirName}/meta.json`);
     if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) return null;
     const textDir = path.join(bookDir, 'text');
     const textFiles = (await safeReadDir(textDir))
@@ -2325,7 +2409,7 @@ export class ArchiveIndex extends EventEmitter {
     for (const f of textFiles) if (f !== guessFile) tryOrder.push(f);
 
     for (const fileName of tryOrder) {
-      const ch = await safeReadJson(path.join(textDir, fileName));
+      const ch = await safeReadJson(path.join(textDir, fileName), this.archiveDir, `books/${dirName}/text/${fileName}`);
       if (!ch || typeof ch !== 'object' || Array.isArray(ch)) continue;
       const seq = textFiles.indexOf(fileName);
       const rec = normalizeTextRecord(rawMeta, dirName, fileName, seq, ch);
@@ -2450,7 +2534,7 @@ export class ArchiveIndex extends EventEmitter {
           .finally(() => {
             this._warmReconciling = false;
           });
-      }, 1500);
+      }, 4000);
       if (typeof this._warmBgTimer.unref === 'function') {
         this._warmBgTimer.unref();
       }
@@ -3788,9 +3872,12 @@ export class ArchiveIndex extends EventEmitter {
     const bookDir = path.join(this.archiveDir, 'books', dirName);
     const metaRel = `books/${dirName}/meta.json`;
     const metaPath = path.join(bookDir, 'meta.json');
-    const metaStat = await safeStat(metaPath);
+    const metaStat = await safeStat(metaPath, this.archiveDir, metaRel);
     let scanned = 1;
     if (this.closed || !this._stmts) {
+      return { dirName, deleted: false, hasChanges: false, scanned };
+    }
+    if (metaStat === UNREADABLE) {
       return { dirName, deleted: false, hasChanges: false, scanned };
     }
 
@@ -3805,8 +3892,8 @@ export class ArchiveIndex extends EventEmitter {
     let rawMeta = null;
     let metaContentChanged = metaChanged;
     if (metaChanged) {
-      rawMeta = await safeReadJson(metaPath);
-      if (this.closed || !this._stmts) {
+      rawMeta = await safeReadJson(metaPath, this.archiveDir, metaRel);
+      if (this.closed || !this._stmts || rawMeta === UNREADABLE) {
         return { dirName, deleted: false, hasChanges: false, scanned };
       }
       if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) {
@@ -3826,8 +3913,8 @@ export class ArchiveIndex extends EventEmitter {
     } else {
       const wRow = this._stmts.getWorkByDir.get(dirName);
       if (!wRow) {
-        rawMeta = await safeReadJson(metaPath);
-        if (this.closed || !this._stmts) {
+        rawMeta = await safeReadJson(metaPath, this.archiveDir, metaRel);
+        if (this.closed || !this._stmts || rawMeta === UNREADABLE) {
           return { dirName, deleted: false, hasChanges: false, scanned };
         }
         if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) {
@@ -3862,7 +3949,7 @@ export class ArchiveIndex extends EventEmitter {
 
     const textStats = await mapConcurrent(textFilesToCheck, STAT_CONCURRENCY, async (fileName) => {
       const rel = `books/${dirName}/text/${fileName}`;
-      const st = await safeStat(path.join(textDir, fileName));
+      const st = await safeStat(path.join(textDir, fileName), this.archiveDir, rel);
       return { fileName, rel, st };
     });
     scanned += textStats.length;
@@ -3871,6 +3958,7 @@ export class ArchiveIndex extends EventEmitter {
     const removedTextFiles = [];
 
     for (const { fileName, rel, st } of textStats) {
+      if (st === UNREADABLE) continue;
       if (!st || !st.isFile()) {
         if (existingFiles.has(rel)) removedTextFiles.push({ fileName, rel });
         continue;
@@ -3899,10 +3987,11 @@ export class ArchiveIndex extends EventEmitter {
       return { dirName, deleted: false, hasChanges: false, scanned };
     }
 
-    const parsedTexts = await mapConcurrent(changedTexts, 24, async ({ fileName, rel, st }) => {
-      const ch = await safeReadJson(path.join(textDir, fileName));
+    const parsedTexts = (await mapConcurrent(changedTexts, 24, async ({ fileName, rel, st }) => {
+      const ch = await safeReadJson(path.join(textDir, fileName), this.archiveDir, rel);
+      if (ch === UNREADABLE) return null;
       return { fileName, rel, st, ch };
-    });
+    })).filter(Boolean);
 
     return {
       dirName,
@@ -4368,8 +4457,11 @@ export class ArchiveIndex extends EventEmitter {
       return { scanned: 1, updated: 0, removed: 0, changes: [] };
     }
     const filePath = path.join(notesDir, fileName);
-    const st = await safeStat(filePath);
+    const st = await safeStat(filePath, this.archiveDir, rel);
     const prevRow = existingFiles.get(rel);
+    if (st === UNREADABLE) {
+      return { scanned: 1, updated: 0, removed: 0, changes: [] };
+    }
 
     if (!st || !st.isFile()) {
       if (!prevRow) return { scanned: 1, updated: 0, removed: 0, changes: [] };
@@ -4390,8 +4482,8 @@ export class ArchiveIndex extends EventEmitter {
       return { scanned: 1, updated: 0, removed: 0, changes: [] };
     }
 
-    const raw = await safeReadText(filePath);
-    if (raw == null) return { scanned: 1, updated: 0, removed: 0, changes: [] };
+    const raw = await safeReadText(filePath, this.archiveDir, rel);
+    if (raw === UNREADABLE || raw == null) return { scanned: 1, updated: 0, removed: 0, changes: [] };
     // Guard against half-written JSONL arriving over a slow sync: if the last non-empty line is
     // truncated JSON and we already indexed this file, keep the previous index until sync finishes.
     const trimmedEnd = raw.replace(/\r\n/g, '\n').trimEnd();
@@ -4548,7 +4640,10 @@ export class ArchiveIndex extends EventEmitter {
       return { scanned, updated: 0, removed: 0, changes: [] };
     }
 
-    const msRaw = metaStat && metaStat.isFile() ? await safeReadJson(path.join(msDir, 'manuscript.json')) : null;
+    const msRaw = metaStat && metaStat.isFile() ? await safeReadJson(path.join(msDir, 'manuscript.json'), this.archiveDir, metaRel) : null;
+    if (msRaw === UNREADABLE) {
+      return { scanned, updated: 0, removed: 0, changes: [] };
+    }
     if (metaStat && metaStat.isFile() && metaStat.size > 0 && msRaw === null && this._stmts.getManuscriptByDir.get(dirName)) {
       // Half-written manuscript.json during sync: keep previous indexed manuscript until complete.
       return { scanned, updated: 0, removed: 0, changes: [] };
@@ -4563,7 +4658,9 @@ export class ArchiveIndex extends EventEmitter {
     const mdByKey = new Map();
     const mdByNum = new Map();
     for (const m of mdStats) {
-      const content = (await safeReadText(path.join(msDir, m.fileName))) || '';
+      const read = await safeReadText(path.join(msDir, m.fileName), this.archiveDir, m.rel);
+      if (read === UNREADABLE) return { scanned, updated: 0, removed: 0, changes: [] };
+      const content = read || '';
       mdByName.set(m.fileName, content);
       mdByKey.set(fileNameKey(m.fileName), { fileName: m.fileName, content });
       const num = numberInName(m.fileName);
@@ -4723,7 +4820,9 @@ export class ArchiveIndex extends EventEmitter {
       const n = Number(m[1]);
       if (!Number.isInteger(n) || n < 1 || seenPlanN.has(n)) continue;
       seenPlanN.add(n);
-      const rawPlan = (await safeReadText(path.join(plansDir, p.fileName))) || '';
+      const readPlan = await safeReadText(path.join(plansDir, p.fileName), this.archiveDir, p.rel);
+      if (readPlan === UNREADABLE) return { scanned, updated: 0, removed: 0, changes: [] };
+      const rawPlan = readPlan || '';
       const parsed = parsePlan(rawPlan);
       const planText = [parsed.plan, ...parsed.scenes, ...parsed.lines, ...parsed.questions]
         .filter(Boolean)
@@ -4886,8 +4985,11 @@ export class ArchiveIndex extends EventEmitter {
     if (isSyncTempFile(memBase) || detectCloudPlaceholder(memBase) || (await copyOfEntry(path.dirname(absPath), memBase, siblingNames))) {
       return { scanned: 1, updated: 0, removed: 0, changes: [] };
     }
-    const st = await safeStat(absPath);
+    const st = await safeStat(absPath, this.archiveDir, relPath);
     const prevRow = existingFiles.get(relPath);
+    if (st === UNREADABLE) {
+      return { scanned: 1, updated: 0, removed: 0, changes: [] };
+    }
 
     if (!st || !st.isFile()) {
       if (!prevRow) return { scanned: 1, updated: 0, removed: 0, changes: [] };
@@ -4908,7 +5010,11 @@ export class ArchiveIndex extends EventEmitter {
       return { scanned: 1, updated: 0, removed: 0, changes: [] };
     }
 
-    const raw = (await safeReadText(absPath)) || '';
+    const readRaw = await safeReadText(absPath, this.archiveDir, relPath);
+    if (readRaw === UNREADABLE) {
+      return { scanned: 1, updated: 0, removed: 0, changes: [] };
+    }
+    const raw = readRaw || '';
     const fileName = path.posix.basename(relPath);
     const { fm, body } = parseFrontMatter(raw.replace(/^\uFEFF/, ''));
     const baseName = path.basename(fileName, '.md');
@@ -5046,7 +5152,8 @@ export class ArchiveIndex extends EventEmitter {
       if (m) usedIds.add(m[1]);
     }
     for (const f of fileStats) {
-      const raw = await safeReadText(path.join(agentDir, f.fileName));
+      const raw = await safeReadText(path.join(agentDir, f.fileName), this.archiveDir, f.rel);
+      if (raw === UNREADABLE) return { scanned: fileStats.length, updated: 0, removed: 0, changes: [] };
       const rows = parseJsonl(raw);
       allFileRows.push({ fileName: f.fileName, rows });
       for (const entry of rows) {
@@ -5119,8 +5226,11 @@ export class ArchiveIndex extends EventEmitter {
   async _syncSingleSummonFile(fileName, existingFiles) {
     const rel = `summons/${fileName}`;
     const filePath = path.join(this.archiveDir, 'summons', fileName);
-    const st = await safeStat(filePath);
+    const st = await safeStat(filePath, this.archiveDir, rel);
     const prevRow = existingFiles.get(rel);
+    if (st === UNREADABLE) {
+      return { scanned: 1, updated: 0, removed: 0, changes: [] };
+    }
 
     if (!st || !st.isFile()) {
       if (!prevRow) return { scanned: 1, updated: 0, removed: 0, changes: [] };
@@ -5141,7 +5251,10 @@ export class ArchiveIndex extends EventEmitter {
       return { scanned: 1, updated: 0, removed: 0, changes: [] };
     }
 
-    const s = await safeReadJson(filePath);
+    const s = await safeReadJson(filePath, this.archiveDir, rel);
+    if (s === UNREADABLE) {
+      return { scanned: 1, updated: 0, removed: 0, changes: [] };
+    }
     const changes = [];
     this._runTx(() => {
       const oldS = this._stmts.getSummonByFile.get(fileName);
@@ -5257,8 +5370,11 @@ export class ArchiveIndex extends EventEmitter {
   async _syncStateFile(existingFiles) {
     const rel = 'state.json';
     const filePath = path.join(this.archiveDir, 'state.json');
-    const st = await safeStat(filePath);
+    const st = await safeStat(filePath, this.archiveDir, rel);
     const prevRow = existingFiles.get(rel);
+    if (st === UNREADABLE) {
+      return { scanned: 1, updated: 0, removed: 0, changes: [] };
+    }
 
     if (!st || !st.isFile()) {
       if (!prevRow) return { scanned: 1, updated: 0, removed: 0, changes: [] };
@@ -5273,7 +5389,10 @@ export class ArchiveIndex extends EventEmitter {
       return { scanned: 1, updated: 0, removed: 0, changes: [] };
     }
 
-    const parsed = await safeReadJson(filePath);
+    const parsed = await safeReadJson(filePath, this.archiveDir, rel);
+    if (parsed === UNREADABLE) {
+      return { scanned: 1, updated: 0, removed: 0, changes: [] };
+    }
     if (st.size > 0 && parsed === null && prevRow) {
       // Half-written state.json during sync: keep previous indexed state until complete.
       return { scanned: 1, updated: 0, removed: 0, changes: [] };
@@ -5501,18 +5620,27 @@ export class ArchiveIndex extends EventEmitter {
       return folders.get(dir);
     };
     const statted = await mapConcurrent(candidates, STAT_CONCURRENCY, async (c) => {
-      const st = await safeStat(c.abs);
+      const fileRel = `memory/notes/${c.rel}`;
+      const st = await safeStat(c.abs, this.archiveDir, fileRel);
+      if (st === UNREADABLE) {
+        return { ...c, fileRel, st: null, unreadable: true };
+      }
       if (!isFullScan && st && st.isFile()) {
         const baseName = path.posix.basename(c.rel);
         const sibs = await besides(path.dirname(c.abs));
         if ((!sibs.includes(baseName) && sibs.some((name) => name.toLowerCase() === baseName.toLowerCase())) || (await isRenamed(path.dirname(c.abs)))) {
+          return { ...c, fileRel, st: null };
+        }
+        if (await isWaitingIdenticalCopy(this.archiveDir, `memory/notes/${c.rel}`, { siblingNames: sibs })) {
           return { ...c, fileRel: `memory/notes/${c.rel}`, st: null };
         }
-        if (isSyncTempFile(baseName) || detectCloudPlaceholder(baseName, st) || (await copyOfNoteOnDisk(this.archiveDir, path.dirname(c.abs), baseName, sibs))) {
-          return { ...c, fileRel: `memory/notes/${c.rel}`, st: null, skippedSyncArtifact: true };
+        const noteDir = path.posix.dirname(c.rel) === '.' ? '' : path.posix.dirname(c.rel);
+        const seenNotes = knownIndexedNotePaths(this.archiveDir);
+        if (isSyncTempFile(baseName) || detectCloudPlaceholder(baseName, st) || (await copyOfNoteOnDisk(this.archiveDir, path.dirname(c.abs), baseName, sibs, { seenNotes, relPrefix: noteDir }))) {
+          return { ...c, fileRel, st: null, skippedSyncArtifact: true };
         }
       }
-      return { ...c, fileRel: `memory/notes/${c.rel}`, st };
+      return { ...c, fileRel, st };
     });
     if (this.closed || !this.db) return { scanned: statted.length, updated: 0, removed: 0, changes: [] };
 
@@ -5520,7 +5648,7 @@ export class ArchiveIndex extends EventEmitter {
     const toRemove = [];
     const anew = isFullScan && this.getMeta('notes_called_by') !== 'file, 2'; // an older index called some of them otherwise
     for (const item of statted) {
-      if (item.skippedSyncArtifact) continue;
+      if (item.skippedSyncArtifact || item.unreadable) continue;
       if (!item.st || !item.st.isFile()) {
         if (existingFiles.has(item.fileRel) || this._stmts.getLinkedNoteByRel.get(item.rel)) {
           toRemove.push(item);
@@ -5533,7 +5661,7 @@ export class ArchiveIndex extends EventEmitter {
     }
 
     if (isFullScan) {
-      const diskSet = new Set(statted.filter((s) => s.st && s.st.isFile()).map((s) => s.fileRel));
+      const diskSet = new Set(statted.filter((s) => (s.st && s.st.isFile()) || s.unreadable).map((s) => s.fileRel));
       for (const [rel, row] of this._rowsUnder('memory/notes')) {
         if (row.kind === 'linked_note' && !diskSet.has(rel)) {
           const noteRel = rel.slice('memory/notes/'.length);
@@ -5599,11 +5727,13 @@ export class ArchiveIndex extends EventEmitter {
     for (let i = 0; i < toUpdate.length; i += NOTE_BATCH) {
       if (this.closed || !this.db) return { scanned: statted.length, updated, removed, changes };
       const batch = toUpdate.slice(i, i + NOTE_BATCH);
-      const parsedBatch = await mapConcurrent(batch, READ_CONC, async (item) => {
-        const raw = (await safeReadText(item.abs)) || '';
+      const parsedBatch = (await mapConcurrent(batch, READ_CONC, async (item) => {
+        const read = await safeReadText(item.abs, this.archiveDir, item.fileRel);
+        if (read === UNREADABLE) return null;
+        const raw = read || '';
         const parsed = parseLinkedNoteContent(item.rel, item.ext, raw, item.st.mtimeMs);
         return { item, parsed };
-      });
+      })).filter(Boolean);
       if (this.closed || !this.db) return { scanned: statted.length, updated, removed, changes };
 
       const liveCache = this._noteLinkCache && this._noteLinkCache.dataVersion === this._stmts.dataVersion.get().data_version ? this._noteLinkCache : null;
@@ -6080,7 +6210,7 @@ export class ArchiveIndex extends EventEmitter {
     const chaptersByDir = new Map();
     if (totalTextCount > 0) {
       const allChapterRows = db
-        .prepare('SELECT dir_name, id, chars FROM texts ORDER BY dir_name ASC, seq ASC, file_name ASC')
+        .prepare('SELECT dir_name, id, chars, paragraphs, speeches, stanzas, lines, extra_json FROM texts ORDER BY dir_name ASC, seq ASC, file_name ASC')
         .all();
       for (const r of allChapterRows) {
         let arr = chaptersByDir.get(r.dir_name);
@@ -6113,6 +6243,13 @@ export class ArchiveIndex extends EventEmitter {
           return [t.id, t.chars];
         });
       }
+      w.pageShape = rows.map(t => {
+        const ex = t.extra_json && t.extra_json !== '{}' ? parseCachedJson(t.extra_json) : null;
+        if (Array.isArray(ex?.ps)) return ex.ps;
+        const fb = [Number(t.chars) || 0, (Number(t.paragraphs) || 0) + (Number(t.speeches) || 0), Number(t.stanzas) || 0, Number(t.lines) || 0];
+        while (fb.length > 2 && fb[fb.length - 1] === 0) fb.pop();
+        return fb;
+      });
     }
 
     // 3. Annotations (assign fallback a-001.. ids in file naturalSort + row seq order, then sort by date/id)
@@ -6666,6 +6803,7 @@ export class ArchiveIndex extends EventEmitter {
   close({ skipCheckpoint = false } = {}) {
     if (this.closed) return;
     this.closed = true;
+    this._cancelFolderList?.();
     this._noteLinkCache = null;
     this._coldIndexing.active = false;
     if (this._warmBgTimer) {

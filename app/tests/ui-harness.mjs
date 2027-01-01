@@ -189,11 +189,29 @@ export async function checkHealth(baseUrl, token) {
   }
 }
 
-export async function authenticateContext(ctx, srv) {
+/** A library of a suite is one that has been read in: its books open scrolled, unless the suite chose pages. asNew: as a library
+    nobody has read in yet, whose first book opens as an open book (ui-reader-open-book-default tries that). */
+export async function authenticateContext(ctx, srv, { asNew = false } = {}) {
   if (!srv || !srv.token) return;
-  const payload = { token: srv.token, origin: srv.baseUrl };
-  await ctx.addInitScript(({ token, origin }) => {
+  const payload = { token: srv.token, origin: srv.baseUrl, asNew: asNew || Boolean(srv.asNew) };
+  await ctx.addInitScript(({ token, origin, asNew }) => {
     if (window.location.origin === origin) {
+      if (!asNew) {
+        // Each of the two is set once, by a script of the page: what is done then comes after it, and before the app starts.
+        const once = (name, then) => Object.defineProperty(window, name, {
+          configurable: true, enumerable: true, get: () => undefined,
+          set(v) { Object.defineProperty(window, name, { configurable: true, enumerable: true, writable: true, value: v }); then(v); },
+        });
+        once('ALEXANDRIA_STATE', (v) => { if (v && typeof v === 'object' && typeof v.type?.turned !== 'boolean') v.type = { ...v.type, turned: false }; });
+        // ?fresh forgets that again as the app starts, and so does a page that hears of another one's change and reads the archive
+        // anew: the same answer then, as long as nothing was chosen. Only now that the list of books is there: archive.js looks once.
+        once('ALEXANDRIA', () => {
+          import('/ui/js/store.js').then(({ store }) => {
+            const get = store.get;
+            store.get = (key, fallback) => { const x = get.call(store, key, fallback); return key === 'type' && typeof x?.turned !== 'boolean' ? { ...x, turned: false } : x; };
+          }).catch(() => {});
+        });
+      }
       window.localStorage.setItem('alexandria.token', token);
       window.__lastLetter = -1000; window.addEventListener('keydown', (e) => { if (e.key.length === 1) window.__lastLetter = performance.now(); }, true);
     }

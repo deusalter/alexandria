@@ -62,7 +62,13 @@ await check('Choose skills from the folder and name one in a question by keyboar
     await link.click();
     await page.waitForFunction(() => location.hash.endsWith('/skills/voice/SKILL.md'));
     await page.locator('.ns-head [aria-label="This note"]').click();
-    await page.getByText('Make a folder rule', { exact: true }).press('Enter');
+    await page.getByText('Make a folder skill', { exact: true }).press('Enter');
+    await page.locator('.ns-rule').waitFor();
+    await page.locator('.ns-head [aria-label="This note"]').click();
+    await page.getByText('Remove folder skill', { exact: true }).press('Enter');
+    await page.locator('.ns-rule').waitFor({ state: 'hidden' });
+    await page.locator('.ns-head [aria-label="This note"]').click();
+    await page.getByText('Make a folder skill', { exact: true }).press('Enter');
     await page.locator('.ns-rule').waitFor();
     await page.locator('.ns-rule').press('Enter');
     await page.getByText('Remove rule', { exact: true }).press('Enter');
