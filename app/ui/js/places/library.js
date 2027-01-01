@@ -449,14 +449,30 @@ export function mount(main, r, app) {
     stillPress = null;
     stillPatch.hidden = true;
   };
-  const armStillPress = (id, x, y) => {
-    stillPress = { id, x, y };
-    stillPatch.style.left = Math.round(x) + 'px';
-    stillPatch.style.top = Math.round(y) + 'px';
+  const syncStillPatch = () => {
+    if (!stillPress || ctx.selected !== stillPress.id) {
+      stillPatch.hidden = true;
+      return;
+    }
+    const bookEl = document.getElementById('book-' + stillPress.id);
+    if (bookEl && bookEl.isConnected) {
+      const r = bookEl.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0
+        && stillPress.x >= r.left && stillPress.x <= r.right
+        && stillPress.y >= r.top && stillPress.y <= r.bottom) {
+        stillPatch.hidden = true;
+        return;
+      }
+    }
+    stillPatch.style.left = Math.round(stillPress.x) + 'px';
+    stillPatch.style.top = Math.round(stillPress.y) + 'px';
     stillPatch.hidden = false;
   };
+  const armStillPress = (id, x, y) => {
+    stillPress = { id, x, y };
+  };
   if (sameShelf && initialChosen && restoredStillPress && restoredStillPress.id === initialChosen) {
-    armStillPress(restoredStillPress.id, restoredStillPress.x, restoredStillPress.y);
+    stillPress = { id: restoredStillPress.id, x: restoredStillPress.x, y: restoredStillPress.y };
   }
   const captureFlapOpen = id => {
     if (!shelf.isConnected) return;
@@ -564,6 +580,7 @@ export function mount(main, r, app) {
       if (wasClosed) captureFlapOpen(id);
       ctx.select(id, { keepStillPress: true });
       ctx.anchorY = null;
+      syncStillPatch();
     },
     menu(id, e) {
       const w = A.get(id);
@@ -681,6 +698,7 @@ export function mount(main, r, app) {
   };
 
   const { draw, told, leave } = shelve(page, shelf, app, ctx, () => hold(), 'Your books', w => { const { by, of } = linesOf(w); return isManuscript(w) ? joined([by, of]) : of; }, { indexHost: shelfPane, noStrip: true });
+  if (stillPress) { syncStillPatch(); requestAnimationFrame(syncStillPatch); }
   const shelfScrollEl = () => shelf.querySelector('.st-case, .plain-shelf') || shelf;
   if (r.restored && typeof r.state?.shelfTop === 'number' && r.state.shelfTop > 0 && !cameFromBook && !closedBook && !named) {
     const savedTop = r.state.shelfTop;
