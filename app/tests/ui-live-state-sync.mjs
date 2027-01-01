@@ -348,12 +348,12 @@ try {
   await runner.check('reading aloud saves the reading place as the voice advances (Pages and Scroll)', async () => {
     const aloudCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
     await aloudCtx.addInitScript(voices({ pace: 2 }));
-    await authenticateContext(aloudCtx, srv);
+    await authenticateContext(aloudCtx, { ...srv, baseUrl: base, headers: { 'X-Alexandria-Token': srv.token } });
     const ap = await aloudCtx.newPage();
     ap.setDefaultTimeout(patient(15000));
     try {
       for (const mode of ['pages', 'scroll']) {
-        await ap.goto(`${srv.baseUrl}/ui/index.html#reader/t-harbor-1`, { timeout: 30000 });
+        await ap.goto(`${base}/ui/index.html#reader/t-harbor-1`, { timeout: 30000 });
         await ap.waitForSelector('.book .blk');
         await ap.evaluate((wantTurned) => window.AX.state.page.flow.setType({ turned: wantTurned }), mode === 'pages');
         await ap.waitForSelector(mode === 'pages' ? '.book.turned .blk' : '.book.scrolled .blk');
@@ -390,10 +390,10 @@ try {
   });
 
   await runner.check('turning pages in a scanned PDF saves both leaf and place.book progress', async () => {
-    const scanImp = await importPdfBuffer(root, buildScannedPdf(8), { filename: 'harbor-scan.pdf', title: 'Harbor Scan' });
+    const scanImp = await importPdfBuffer(root, buildScannedPdf(8), 'harbor-scan.pdf', { title: 'Harbor Scan' });
     notifyArchiveChanged(root);
     await page.evaluate(async () => { await (await import('/ui/js/archive.js')).refresh(); });
-    await page.goto(`${srv.baseUrl}/ui/index.html#reader/${scanImp.texts[0]}`, { timeout: 30000 });
+    await page.goto(`${base}/ui/index.html#reader/${scanImp.texts[0]}`, { timeout: 30000 });
     await page.waitForSelector('.original .orig-n');
     await page.waitForFunction(() => document.querySelector('.original .orig-n')?.textContent?.trim() === '1 of 8');
     for (let i = 2; i <= 6; i += 1) {

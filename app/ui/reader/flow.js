@@ -2203,7 +2203,7 @@ export function makeFlow(scroller, o) {
     arrive(); const el = range || P.col, r = el.getBoundingClientRect(), first = el.startContainer ? headOf(el) : el.getClientRects?.()[0] || r;
     if (type.turned) { sheet = sheetOf(P, first); P.col.scrollLeft = to(P, sheet); settle(P); }
     else { const y = scroller.scrollTop + first.top - scroller.getBoundingClientRect().top - geo.H * top; scroller.scrollTop = y; short = y - scroller.scrollTop; if (carrying) { still = scroller.scrollTop; into = still - active.page.offsetTop; } }   // set again while held: held where it is now
-    if (P === active) { if (type.turned || byUser) tellNow(byUser); else { know(); tell(); } } else if (byUser) tellNow(true); else tell();
+    if (P === active) { if (type.turned) tellNow(byUser); else { know(); tell(byUser); } } else tell(byUser);
   }
   async function go(id, { block, at = 0, end = at, start = !block, top = .28, come = null, localPage = 0, localPages = 0, byUser = false } = {}) {   // come: the first and the last paragraph of what you came for
     const move = ++moving; arrive(); const P = await open(id, { block, localPage }); if (dead || move !== moving) return null; held = null;   // not before: when it cannot be brought, you are still at the same words
