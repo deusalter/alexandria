@@ -2,6 +2,7 @@
 // "Alexandria" in silence) -> three hand-driven stations (reading, sky, writing) -> sunrise ->
 // one setup page ("Make it yours") -> the real Library.
 // Accessible from Settings any time without altering theme, archive, or first-run flags.
+import { isMac } from '../commands.js';
 import { h } from '../dom.js';
 import { createPharosScene } from '../pharos/scene.js';
 import { mountPharosSetup } from '../pharos/setup.js';
@@ -115,6 +116,7 @@ export function mount(main, route, ctx) {
   const qStation = route.query?.get('station');
   const qOpened = route.query?.get('opened') === '1';
   const pinnedStation = qStation != null && [1, 2, 3, 4, 5].includes(Number(qStation)) ? Number(qStation) : null;
+  let initialPinned = pinnedStation;
   const pinnedTime = qTime != null && Number.isFinite(Number(qTime))
     ? Number(qTime)
     : qStep != null && STILL_TIMES[Number(qStep)] != null
@@ -171,6 +173,7 @@ export function mount(main, route, ctx) {
   const stepBack = () => {
     if (stations?.saving) return;
     if (phase === 'setup') {
+      initialPinned = null;
       setup?.destroy(); setup = null;
       document.body.classList.remove('in-pharos-setup');
       document.body.classList.add('in-pharos');
@@ -178,6 +181,7 @@ export function mount(main, route, ctx) {
       canvas.hidden = false;
       title.hidden = false;
       window.dispatchEvent(new Event('resize'));
+      ctx.replace(fromSettings ? '#pharos?from=settings' : '#pharos');
       enterSunrise();
       return;
     }
@@ -219,7 +223,9 @@ export function mount(main, route, ctx) {
     sunrise = null;
     sunriseWrap = null;
     fadingSunrise?.(); fadingSunrise = null;
-    if (prevWrap && !reduced && pinnedStation !== 5) {
+    const directSetup = initialPinned === 5;
+    initialPinned = null;
+    if (prevWrap && !reduced && !directSetup) {
       prevSunrise?.pause();
       prevWrap.classList.add('is-fading');
       const finishFade = () => { clearTimeout(sunriseFadeTimer); prevSunrise?.destroy(); prevWrap.remove(); if (fadingSunrise === finishFade) fadingSunrise = null; };
@@ -238,13 +244,13 @@ export function mount(main, route, ctx) {
     document.body.classList.remove('in-pharos');
     document.body.classList.add('in-pharos-setup');
     root.classList.add('is-setup');
-    if (wasNight && pinnedStation !== 5) softRailIn();
+    if (wasNight && !directSetup) softRailIn();
     // Top bar or left bar was hidden while in-pharos, so re-measure it now that it is visible again.
     window.dispatchEvent(new Event('resize'));
     requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
     root.dataset.station = '5';
     noteProgress(5);
-    if (pinnedStation !== 5) ctx.replace(fromSettings ? '#pharos?from=settings&station=5' : '#pharos?station=5');
+    if (!directSetup) ctx.replace(fromSettings ? '#pharos?from=settings&station=5' : '#pharos?station=5');
     if (setup) {
       setup.activate();
     } else {
@@ -365,8 +371,18 @@ export function mount(main, route, ctx) {
   });
 
   const key = (e) => {
+    const backCombo = (e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'ArrowLeft')
+      || (isMac && e.metaKey && !e.ctrlKey && !e.altKey && e.key === '[');
+    if (backCombo && (phase === 'setup' || phase === 'sunrise' || (phase === 'night' && stations.active >= 2))) {
+      stepBack();
+      return true;
+    }
     if (phase === 'setup') {
-      if (e.key === 'Escape') { leave({ skipped: true }); return true; }
+      if (e.key === 'Escape') {
+        if (document.querySelector('.dlg, #hand:not([hidden]), .menu:not([hidden]), [role="dialog"]:not([hidden])')) return false;
+        leave({ skipped: true });
+        return true;
+      }
       return false;
     }
     if (e.key === 'Escape') { leave({ skipped: true }); return true; }

@@ -1067,10 +1067,20 @@ export function mount(host, route, ctx) {
     const hPx = Math.max(48, Math.ceil(r.height || foot.offsetHeight || 48));
     return r.height > 0 ? Math.min(r.top, innerHeight - hPx) : innerHeight - hPx;
   };
-  const barStripAt = (y, x = -1) => {
+  const topCornerAt = (x, y) => {
+    const html = document.documentElement;
+    if (html.dataset.nav !== 'left' || html.dataset.railFolded !== 'true' || html.dataset.railPeek) return false;
+    const corner = document.getElementById('rail-corner');
+    if (!corner || corner.hidden || getComputedStyle(corner).display === 'none') return false;
+    const r = corner.getBoundingClientRect();
+    const pad = Math.round(14 * (ctx.scale?.() || 1));
+    if (r.width > 0) return x >= Math.max(0, r.left - pad) && x <= r.right + pad && y >= Math.max(0, r.top - pad) && y <= r.bottom + pad;
+    return y <= 72 && (x < 0 || x <= 180);
+  };
+  const barStripAt = (x, y) => {
     const topH = topStripH();
     if (topH > 0 && y <= topH) return 'top';
-    if (document.documentElement.dataset.nav === 'left' && y <= 72 && (x < 0 || x <= 180)) return 'corner';
+    if (topCornerAt(x, y)) return 'corner';
     if (y >= footStripTop()) return 'foot';
     return null;
   };
@@ -1078,7 +1088,7 @@ export function mount(host, route, ctx) {
   const away = (yes) => {
     const busy = barsBusy();
     const hide = Boolean(yes && !ctx.quote && flow.type.turned && !busy);
-    const inStrip = hide && !ignoreBarRest && px >= 0 && Boolean(barStripAt(py, px));
+    const inStrip = hide && !ignoreBarRest && px >= 0 && Boolean(barStripAt(px, py));
     root.classList.toggle('away', Boolean(yes && !busy));
     if (!ctx.quote && flow.type.turned) {
       document.body.classList.toggle('book-away', hide);
@@ -1116,7 +1126,7 @@ export function mount(host, route, ctx) {
     if (stay) return;
     barsHeld = false;
     resting = setTimeout(() => {
-      if (!dead && !flow.leafBusy && !barsBusy() && !foot.matches(':hover') && !foot.querySelector(':focus-visible') && !document.getElementById('head')?.matches(':hover') && !document.getElementById('head')?.querySelector(':focus-visible') && !document.getElementById('rail-corner')?.matches(':hover') && !document.getElementById('rail-corner')?.querySelector(':focus-visible')) away(true);
+      if (!dead && !flow.leafBusy && !barsBusy() && !foot.matches(':hover') && !foot.querySelector(':focus-visible') && !document.getElementById('head')?.matches(':hover') && !document.getElementById('head')?.querySelector(':focus-visible') && !document.getElementById('rail-corner')?.matches(':hover') && !document.getElementById('rail-corner')?.querySelector(':focus-visible') && !document.getElementById('rail-edge')?.matches(':hover')) away(true);
     }, flow.type.turned ? REST_BOOK : REST);
   }
   const onMove = (e) => {
@@ -1124,7 +1134,7 @@ export function mount(host, route, ctx) {
     if (px >= 0 && Math.abs(e.clientX - px) + Math.abs(e.clientY - py) <= 3) return;
     px = e.clientX; py = e.clientY;
     if (flow.type.turned && !ctx.quote) {
-      const strip = barStripAt(e.clientY, e.clientX);
+      const strip = barStripAt(e.clientX, e.clientY);
       if (ignoreBarRest) {
         // Ignore synthetic resize moves or tiny jitter on the clicked button until the pointer moves cleanly away or into a strip.
         if (performance.now() < settleUntil) return;
@@ -1165,7 +1175,7 @@ export function mount(host, route, ctx) {
     downStrip = null;
     if (ctx.quote || e.button !== 0) return;
     const hitEl = e.target?.closest?.('a, button, input, select, textarea, [role="button"], [role="link"]') || e.target;
-    const chrome = hitEl?.closest?.('#head, .read-foot, .read-thread');
+    const chrome = hitEl?.closest?.('#head, #rail-corner, #rail-edge, .read-foot, .read-thread');
     if (chrome && isSeen(hitEl, chrome)) return;
     if (chrome) {
       downHiddenChrome = chrome;
@@ -1176,7 +1186,7 @@ export function mount(host, route, ctx) {
       return;
     }
     if (!flow.type.turned || e.target?.closest?.('#finder, .menu, .ask-box, .dl-dock, .near-plate, .page-panel, .type-line, .goto-line, .word-leaf, .margin, .note, .gloss, .cf, .edge-sign-btn, .ex-sign, .ex-card, .fnote, .fnref')) return;
-    const strip = barStripAt(e.clientY, e.clientX);
+    const strip = barStripAt(e.clientX, e.clientY);
     if (!strip) return;
     const barEl = strip === 'top' ? document.getElementById('head') : strip === 'corner' ? document.getElementById('rail-corner') : foot;
     if (isSeen(barEl, barEl)) return;
@@ -1190,7 +1200,7 @@ export function mount(host, route, ctx) {
     const hitHidden = Boolean(downHiddenChrome && downHiddenChrome.contains(e.target));
     const hitStrip = Boolean(
       (downStrip === 'top' && e.target?.closest?.('#head, .turner'))
-      || (downStrip === 'corner' && e.target?.closest?.('#rail-corner, .turner'))
+      || (downStrip === 'corner' && e.target?.closest?.('#rail-corner, #rail-edge, .turner'))
       || (downStrip === 'foot' && e.target?.closest?.('.read-foot, .read-thread, .turner')),
     );
     downHiddenChrome = null;
@@ -1220,7 +1230,7 @@ export function mount(host, route, ctx) {
       const openOverlay = flow.active?.items.right.filter((x) => (x.kind === 'book' || x.kind === 'yours') && x.open);
       if (openOverlay?.length) { for (const x of openOverlay) x.open = false; flow.settle(flow.active); }
     }
-    if (!flow.type.turned || ctx.quote || e.button !== 0 || panel.open || line.open || look?.open || gotoOpen || !getSelection()?.isCollapsed || barStripAt(e.clientY) || e.target.closest?.('a, button, mark, summary, input, select, textarea, img, [role="button"], [role="link"], .note, .gloss, .ex-card, .ex-sign, .at-leaf, .fnote, .fnref, .plate, .selbar, .page-panel, .type-line, .goto-line, .read-foot, [contenteditable]')) { tapAt = null; return; }
+    if (!flow.type.turned || ctx.quote || e.button !== 0 || panel.open || line.open || look?.open || gotoOpen || !getSelection()?.isCollapsed || barStripAt(e.clientX, e.clientY) || e.target.closest?.('a, button, mark, summary, input, select, textarea, img, [role="button"], [role="link"], .note, .gloss, .ex-card, .ex-sign, .at-leaf, .fnote, .fnref, .plate, .selbar, .page-panel, .type-line, .goto-line, .read-foot, #rail-corner, #rail-edge, [contenteditable]')) { tapAt = null; return; }
     tapAt = { x: e.clientX, y: e.clientY, t: performance.now(), touch: e.pointerType === 'touch', inText: Boolean(e.target.closest?.('.blk, .text-head')) };
   };
   const toggleBars = () => {
@@ -1262,7 +1272,7 @@ export function mount(host, route, ctx) {
       const curIdx = book.headingIndexAt(flow.place() || at);
       const nextIdx = curIdx < 0 ? (d > 0 ? 0 : -1) : curIdx + (d > 0 ? 1 : -1);
       const hd = nextIdx >= 0 && nextIdx < book.headings.length ? book.headings[nextIdx] : null;
-      if (hd) target = { textId: hd.textId, block: hd.blockId, at: 0 };
+      if (hd) target = hd.blockId ? { textId: hd.textId, block: hd.blockId, at: 0 } : { textId: hd.textId };
     } else {
       const id = flow.near(flow.active.id, d);
       if (id) target = { textId: id };
@@ -1270,7 +1280,7 @@ export function mount(host, route, ctx) {
     if (!target) return;
     go(target).then((there) => {
       if (!there || dead) return;
-      if (book.headings?.length) landed();
+      landed();
       const now = document.activeElement;
       if ((now === document.body || now === from) && !now.closest(EDITING) && !foot.contains(now) && !panel.open) flow.active.land(target.block);
     });

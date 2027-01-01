@@ -677,9 +677,23 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
       try {
         const got = await fetch(rawUrl(resolvedPath));
         if (!got.ok) throw new Error();
+        const prev = VALUES.test(resolvedPath) ? body.querySelector('.md-table') : null;
+        const expanded = prev?.dataset?.all === '1';
         const text = await got.text(),
-          el = VALUES.test(resolvedPath) ? tableOf(text, stem(resolvedPath)) : DRAWN.test(resolvedPath) ? await drawingIn(text, resolvedPath, parsed) : (await import('./canvas-still.js')).canvasStill(P, resolvedPath, text, path => makePicture(path));
-        if (mine === turn) put(el);
+          el = VALUES.test(resolvedPath) ? tableOf(text, stem(resolvedPath), { all: expanded }) : DRAWN.test(resolvedPath) ? await drawingIn(text, resolvedPath, parsed) : (await import('./canvas-still.js')).canvasStill(P, resolvedPath, text, path => makePicture(path));
+        if (mine === turn) {
+          const cur = VALUES.test(resolvedPath) ? body.querySelector('.md-table') : null;
+          const focused = Boolean(cur?.contains(document.activeElement));
+          const wasMore = Boolean(document.activeElement?.matches?.('.md-more'));
+          const scrollLeft = cur?.scrollLeft || 0;
+          const scrollTop = cur?.scrollTop || 0;
+          put(el);
+          if (VALUES.test(resolvedPath) && el?.matches?.('.md-table')) {
+            if (scrollLeft) el.scrollLeft = scrollLeft;
+            if (scrollTop) el.scrollTop = scrollTop;
+            if (focused) ((wasMore && el.querySelector('.md-more')) || el).focus({ preventScroll: true });
+          }
+        }
       } catch {
         if (mine === turn) put(null);
       }
