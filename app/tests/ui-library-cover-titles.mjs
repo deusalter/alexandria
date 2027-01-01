@@ -43,9 +43,14 @@ try {
   const readyTen = realJson.works.filter(w => !w.id.startsWith('ms-')).slice(0, 10);
   ok(readyTen.length === 10, `expected 10 ready books in seed archive, got ${readyTen.length}`);
 
-  // Split the 10 ready books into 3 small "few books" groups (4, 3, 3) so every single ready book stands
-  // as a large face-out cover at "few books" size across all eleven themes.
-  const batches = [readyTen.slice(0, 4), readyTen.slice(4, 7), readyTen.slice(7, 10)];
+  // Split the 10 ready books into small "few books" groups so every single ready book stands
+  // as a large face-out cover across all eleven themes at both 1920x1080 (up to 3) and 1280x800 (up to 2).
+  const batchesFor = (w) => {
+    const step = w >= 1600 ? 3 : 2;
+    const out = [];
+    for (let i = 0; i < readyTen.length; i += step) out.push(readyTen.slice(i, i + step));
+    return out;
+  };
   const withWorks = (works) => corpusJs + `;(() => {
     const A = ALEXANDRIA, list = ${JSON.stringify(works)};
     for (const w of list) { w.status = 'unread'; w.progress = 0; }
@@ -59,13 +64,14 @@ try {
     const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' });
     await authenticateContext(ctx, srv);
     const page = await ctx.newPage();
-    let activeBody = withWorks(batches[0]);
+    let activeBody = withWorks(readyTen.slice(0, 3));
     await page.route('**/api/corpus.js*', r => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: activeBody }));
 
     try {
       for (const theme of THEMES) {
         for (const [light, vp] of [['night', { width: 1920, height: 1080 }], ['day', { width: 1280, height: 800 }]]) {
           await page.setViewportSize(vp);
+          const batches = batchesFor(vp.width);
           for (let bi = 0; bi < batches.length; bi++) {
             const batch = batches[bi];
             activeBody = withWorks(batch);

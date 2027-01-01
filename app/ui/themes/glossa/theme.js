@@ -39,21 +39,15 @@ const GL_MS = {
 };
 const glBind = (w, night) => (String(w.id || '').startsWith('ms-') ? GL_MS[night ? 'night' : 'day'] : (night ? GL_NIGHT : GL_DAY)[hash(w.kind || w.id) % GL_DAY.length]);
 
-/** Resolve the single volume being read now so only that book carries the vermilion silk ribbon. */
-function activeReadingId(all) {
+/** Resolve the single volume being read now from the exact same source as the left bar's Reader entry. */
+function activeReadingId(all, target = kit.readerTarget(null, { openedOnly: true })) {
   const list = (all && all.length ? all : kit.A.works) || [];
-  const eligible = w => w && !w.offered && !kit.unknown(w) && !String(w.id || '').startsWith('ms-') && (w.progress || 0) < .97;
-  const lt = kit.lastText('reader');
-  if (lt) {
-    const obj = kit.A.get(lt);
-    const wid = obj ? (obj.workId || obj.id) : list.find(w => w.anchorTexts?.includes(lt))?.id;
-    const hit = wid && list.find(w => w.id === wid && eligible(w));
+  const eligible = w => w && !w.offered && !kit.unknown(w) && !String(w.id || '').startsWith('ms-');
+  if (target?.work?.id) {
+    const hit = list.find(w => w.id === target.work.id && eligible(w));
     if (hit) return hit.id;
   }
-  const reading = list.filter(w => eligible(w) && /reading/i.test(w.status || ''));
-  if (!reading.length) return null;
-  reading.sort((a, b) => String(b.lastOpened || '').localeCompare(String(a.lastOpened || '')));
-  return reading[0].id;
+  return null;
 }
 
 /** Balanced 2-line split: returns the shortest achievable longest line for a title split across 2 lines. */
@@ -229,8 +223,9 @@ kit.registerTheme({
       let cacheKey = '', cachedNowId = null;
       const nowId = () => {
         const works = kit.A.works || ctx.all || [];
-        const key = `${works.length}|${works[0]?.id || ''}|${kit.lastText('reader') || ''}`;
-        if (key !== cacheKey) { cacheKey = key; cachedNowId = activeReadingId(works); }
+        const target = kit.readerTarget(null, { openedOnly: true });
+        const key = `${works.length}|${works[0]?.id || ''}|${target?.work?.id || ''}`;
+        if (key !== cacheKey) { cacheKey = key; cachedNowId = activeReadingId(works, target); }
         return cachedNowId;
       };
       kit.stand(el, ctx, {
