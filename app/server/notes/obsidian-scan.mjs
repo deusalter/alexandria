@@ -850,6 +850,25 @@ export function cleanChapterTitle(stem, parsedTitle) {
   return stem;
 }
 
+const FRONT_MATTER_RE = /^(?:\d+[\s._-]+)?(?:dedication|epigraph|foreword|preface|introduction|front\s*matter|note to the reader|prologue)(?![\p{L}\p{N}])/iu;
+const FRONT_MATTER_ORDER = [/dedication/i, /epigraph/i, /foreword/i, /preface/i, /introduction|front\s*matter|note to the reader/i, /prologue/i];
+const BACK_MATTER_RE = /^(?:\d+[\s._-]+)?(?:epilogue|afterword|coda|postscript|appendix|acknowledge?ments|author.s note|about the author)(?![\p{L}\p{N}])/iu;
+const BACK_MATTER_ORDER = [/epilogue/i, /afterword/i, /coda/i, /postscript/i, /appendix/i, /acknowledge?ments/i, /author.s note|about the author/i];
+
+function chapterBookBand(item) {
+  if (item.order !== null) return { band: 0, sub: item.order };
+  const stem = String(item.stem || '');
+  if (FRONT_MATTER_RE.test(stem)) {
+    const idx = FRONT_MATTER_ORDER.findIndex((re) => re.test(stem));
+    return { band: -1, sub: idx >= 0 ? idx : FRONT_MATTER_ORDER.length };
+  }
+  if (BACK_MATTER_RE.test(stem)) {
+    const idx = BACK_MATTER_ORDER.findIndex((re) => re.test(stem));
+    return { band: 2, sub: idx >= 0 ? idx : BACK_MATTER_ORDER.length };
+  }
+  return { band: 1, sub: 0 };
+}
+
 export function orderManuscriptChapters(chapterItems, explicitOrder = null) {
   const orderMap = new Map();
   if (Array.isArray(explicitOrder) && explicitOrder.length > 0) {
@@ -879,11 +898,10 @@ export function orderManuscriptChapters(chapterItems, explicitOrder = null) {
     if (ea !== null) return -1;
     if (eb !== null) return 1;
 
-    if (a.order !== null && b.order !== null && a.order !== b.order) {
-      return a.order - b.order;
-    }
-    if (a.order !== null && b.order === null) return -1;
-    if (a.order === null && b.order !== null) return 1;
+    const ba = chapterBookBand(a);
+    const bb = chapterBookBand(b);
+    if (ba.band !== bb.band) return ba.band - bb.band;
+    if (ba.sub !== bb.sub) return ba.sub - bb.sub;
 
     return naturalCompare(a.relPath, b.relPath);
   });
@@ -898,7 +916,6 @@ export function partName(folder) {
   return { n: lead ? Number(lead[1]) : null, title: (lead ? folder.slice(lead[0].length) : folder).trim() };
 }
 
-const LAST = /^(?:\d+[\s._-]+)?(?:epilogue|afterword|coda|postscript|appendix|acknowledge?ments|author.s note|about the author)(?![\p{L}\p{N}])/iu;
 // The chapters of a book in order, and the number of its part for each, when they stand in folders of their parts. Some may
 // stand beside those folders: an epilogue and what else ends a book after them, the others before them, in no part (0).
 // Numbers that run through the whole book decide; numbers that begin again in each part are read part by part.
@@ -917,7 +934,7 @@ export function orderWithParts(chapters, ownerFolder, explicitOrder = null) {
     dirs.sort((a, b) => (numbers.includes(null) ? 0 : partName(a).n - partName(b).n) || naturalCompare(a, b));
     return [...loose.filter((c) => !ends(c)), ...dirs.flatMap((d) => within(list.filter((c) => at(c).length > depth + 1 && at(c)[depth] === d), depth + 1)), ...loose.filter(ends)];
   };
-  const beside = sorted.filter((c) => folderOf(c) === null), ends = (c) => LAST.test(c.stem);
+  const beside = sorted.filter((c) => folderOf(c) === null), ends = (c) => BACK_MATTER_RE.test(c.stem);
   const ordered = explicitOrder?.length || throughout ? sorted : [...beside.filter((c) => !ends(c)), ...inOrder.flatMap((f) => within(sorted.filter((c) => folderOf(c) === f), 1)), ...beside.filter(ends)];
   const runs = ordered.map(folderOf).filter((f, i, all) => i === 0 || f !== all[i - 1]), parted = runs.filter((f, i) => f !== null || (i > 0 && i < runs.length - 1));
   if (parted.length !== folders.length || parted.includes(null)) return none(ordered);   // they are not parts if one is within another's run

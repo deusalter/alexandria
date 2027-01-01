@@ -1695,21 +1695,34 @@ function utf8Length(buf, at) {
 }
 
 /**
- * Text that is not valid UTF-8. One stray byte must not turn every accented letter into two wrong ones: where far
- * more characters are UTF-8 than not, only the stray bytes are read as Windows-1252.
+ * Text that is not valid UTF-8. One stray byte must not turn every accented letter into two wrong ones: where
+ * valid UTF-8 characters outnumber or match stray bytes with unmistakable UTF-8 sequences, only the stray bytes
+ * are read as Windows-1252.
  */
 export function decodeBrokenUtf8(buf) {
   const strays = [];
   let good = 0;
+  let strongUtf8 = 0;
   for (let i = 0; i < buf.length;) {
     if (buf[i] < 0x80) { i++; continue; }
     const n = utf8Length(buf, i);
-    if (n) good++;
-    else strays.push(i);
+    if (n) {
+      good++;
+      // 3/4-byte UTF-8 or Latin-1 Supplement (0xC3 lead or 0xC2+0xA0..0xBF).
+      // Excludes 0xC4..0xDF so short CP1252 texts with capital accented letters before symbols/NBSP (`ÉTÉ\u00a0?`, `SOUTÉ®`, `Ö\u00a0?`) stay CP1252.
+      if (n >= 3 || buf[i] === 0xc3 || (buf[i] === 0xc2 && buf[i + 1] >= 0xa0)) {
+        strongUtf8++;
+      }
+    } else {
+      strays.push(i);
+    }
     i += n || 1;
   }
   const old = new TextDecoder('windows-1252');
-  if (good < 3 || good < strays.length * 4) return old.decode(buf);
+  const repairUtf8 =
+    (good >= 3 && good >= strays.length * 4) ||
+    (good >= 1 && strongUtf8 >= 1 && good >= strays.length);
+  if (!repairUtf8) return old.decode(buf);
   const parts = [];
   let from = 0;
   for (const at of strays) {
