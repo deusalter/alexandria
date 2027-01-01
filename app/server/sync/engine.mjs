@@ -1336,12 +1336,16 @@ async function settleConflict(base, item, body, choice) {
   const currentAbs = safeResolve(base, ...detail.relPath.split('/'));
   const otherAbs = safeResolve(base, ...detail.otherRelPath.split('/'));
   const trashedPaths = [];
+  let currentTrashAbs = null;
+  let otherTrashAbs = null;
   let createdPath = null;
 
-  const trackTrash = (res) => {
+  const trackTrash = (res, role = null) => {
     const p = typeof res === 'string' ? res : res?.trashPath;
     if (p) {
       trashedPaths.push(path.relative(base, p).replace(/\\/g, '/'));
+      if (role === 'current') currentTrashAbs = p;
+      else if (role === 'other') otherTrashAbs = p;
     }
   };
 
@@ -1364,9 +1368,9 @@ async function settleConflict(base, item, body, choice) {
           throw httpError(400, 'mergedText for a .jsonl file must contain valid JSON on every line.');
         }
       }
-      if (await safeStat(currentAbs)) trackTrash(await copyToTrash(base, currentAbs));
+      if (await safeStat(currentAbs)) trackTrash(await copyToTrash(base, currentAbs), 'current');
       await atomicWriteFile(currentAbs, body.mergedText.endsWith('\n') || !body.mergedText ? body.mergedText : `${body.mergedText}\n`, 'utf8', seen);
-      if (isFilePair) trackTrash(await moveToTrash(base, otherAbs));
+      if (isFilePair) trackTrash(await moveToTrash(base, otherAbs), 'other');
     } else {
       const removed = await removedFrom(base, detail.relPath);
       const merged = mergeJsonlContent(detail.current.text, detail.other.text, { domain: detail.domain, removed });
@@ -1393,12 +1397,12 @@ async function settleConflict(base, item, body, choice) {
         }
         finalText = finalText + (extraLines.length > 0 ? extraLines.join('\n') + '\n' : '');
       }
-      if (await safeStat(currentAbs)) trackTrash(await copyToTrash(base, currentAbs));
+      if (await safeStat(currentAbs)) trackTrash(await copyToTrash(base, currentAbs), 'current');
       await atomicWriteFile(currentAbs, finalText, 'utf8', seen);
-      if (isFilePair) trackTrash(await moveToTrash(base, otherAbs));
+      if (isFilePair) trackTrash(await moveToTrash(base, otherAbs), 'other');
     }
   } else if (detail.kind === 'git-markers') {
-    trackTrash(await copyToTrash(base, currentAbs));
+    trackTrash(await copyToTrash(base, currentAbs), 'current');
     if (choice === 'keep-current') {
       await atomicWriteFile(currentAbs, detail.current.text, 'utf8', seen);
     } else if (choice === 'keep-other') {
@@ -1417,11 +1421,11 @@ async function settleConflict(base, item, body, choice) {
     const sameInode = await areSameFile(currentAbs, otherAbs);
     const nfcAbs = safeResolve(base, ...normalizeNfcPath(detail.relPath).split('/'));
     if (choice === 'keep-current') {
-      if (!sameInode) trackTrash(await moveToTrash(base, otherAbs));
+      if (!sameInode) trackTrash(await moveToTrash(base, otherAbs), 'other');
     } else if (choice === 'keep-other') {
       const otherFullBuf = await fs.readFile(otherAbs).catch(() => Buffer.from(detail.other.text, 'utf8'));
-      if (await safeStat(currentAbs)) trackTrash(await copyToTrash(base, currentAbs));
-      if (!sameInode) trackTrash(await moveToTrash(base, otherAbs));
+      if (await safeStat(currentAbs)) trackTrash(await copyToTrash(base, currentAbs), 'current');
+      if (!sameInode) trackTrash(await moveToTrash(base, otherAbs), 'other');
       await atomicWriteFile(nfcAbs, otherFullBuf);
     } else if (choice === 'keep-both') {
       const dirAbs = path.dirname(currentAbs);
@@ -1435,19 +1439,19 @@ async function settleConflict(base, item, body, choice) {
       }
       createdPath = path.relative(base, siblingAbs).replace(/\\/g, '/');
     } else if (choice === 'save-merged') {
-      if (await safeStat(currentAbs)) trackTrash(await copyToTrash(base, currentAbs));
-      if (!sameInode) trackTrash(await moveToTrash(base, otherAbs));
+      if (await safeStat(currentAbs)) trackTrash(await copyToTrash(base, currentAbs), 'current');
+      if (!sameInode) trackTrash(await moveToTrash(base, otherAbs), 'other');
       await atomicWriteFile(nfcAbs, body.mergedText, 'utf8');
     }
   } else {
     // Standard `file-copy` conflict (Syncthing, Dropbox, OneDrive, iCloud, Git .orig, Alexandria .conflict-*)
     if (choice === 'keep-current') {
-      trackTrash(await moveToTrash(base, otherAbs));
+      trackTrash(await moveToTrash(base, otherAbs), 'other');
     } else if (choice === 'keep-other') {
       const otherFullBuf = await fs.readFile(otherAbs).catch(() => Buffer.from(detail.other.text, 'utf8'));
-      if (await safeStat(currentAbs)) trackTrash(await copyToTrash(base, currentAbs));
+      if (await safeStat(currentAbs)) trackTrash(await copyToTrash(base, currentAbs), 'current');
       await atomicWriteFile(currentAbs, otherFullBuf);
-      trackTrash(await moveToTrash(base, otherAbs));
+      trackTrash(await moveToTrash(base, otherAbs), 'other');
     } else if (choice === 'keep-both') {
       const dirAbs = path.dirname(currentAbs);
       const siblingName = await allocateNonConflictSibling(dirAbs, path.basename(currentAbs), body.keepBothName, { domain: detail.domain });
@@ -1455,9 +1459,9 @@ async function settleConflict(base, item, body, choice) {
       await renameWithRetry(otherAbs, siblingAbs);
       createdPath = path.relative(base, siblingAbs).replace(/\\/g, '/');
     } else if (choice === 'save-merged') {
-      if (await safeStat(currentAbs)) trackTrash(await copyToTrash(base, currentAbs));
+      if (await safeStat(currentAbs)) trackTrash(await copyToTrash(base, currentAbs), 'current');
       await atomicWriteFile(currentAbs, body.mergedText, 'utf8');
-      trackTrash(await moveToTrash(base, otherAbs));
+      trackTrash(await moveToTrash(base, otherAbs), 'other');
     }
   }
 
@@ -1469,6 +1473,23 @@ async function settleConflict(base, item, body, choice) {
     }
   }
 
+  const afterRead = await safeReadBuffer(currentAbs);
+  const afterRev = afterRead ? contentRevision(afterRead.buf) : null;
+  const undoId = (currentTrashAbs || otherTrashAbs || createdPath)
+    ? rememberConflictUndo({
+        archiveDir: base,
+        conflictId: item.id,
+        kind: detail.kind,
+        choice,
+        relPath: detail.relPath,
+        otherRelPath: detail.otherRelPath,
+        currentTrashAbs,
+        otherTrashAbs,
+        createdPath,
+        afterRev,
+      })
+    : null;
+
   invalidateSyncCache(base);
   const after = await reconcileSyncArchive(base, { autoMerge: false, cleanCache: false, force: true });
   return {
@@ -1478,8 +1499,82 @@ async function settleConflict(base, item, body, choice) {
     keptPath: detail.relPath,
     trashedPaths,
     ...(createdPath ? { createdPath } : {}),
+    ...(undoId ? { undoId } : {}),
     remainingCount: after.conflicts.length,
   };
+}
+
+const conflictUndoRecords = new Map();
+const MAX_CONFLICT_UNDOS = 32;
+
+function rememberConflictUndo(rec) {
+  const id = `cu-${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}`;
+  conflictUndoRecords.set(id, rec);
+  if (conflictUndoRecords.size > MAX_CONFLICT_UNDOS) {
+    const oldest = conflictUndoRecords.keys().next().value;
+    if (oldest !== undefined) conflictUndoRecords.delete(oldest);
+  }
+  return id;
+}
+
+/**
+ * Undo a recent Two-versions resolution, putting the discarded version(s) back from `.trash/`
+ * so both versions stand side by side again. Refuses with 409 if the page changed meanwhile.
+ */
+export async function undoSyncConflictResolution(archiveDir, undoId) {
+  const base = path.resolve(archiveDir);
+  if (typeof undoId !== 'string' || !undoId.trim()) {
+    throw httpError(400, 'undoId is required.');
+  }
+  const rec = conflictUndoRecords.get(undoId.trim());
+  if (!rec || rec.archiveDir !== base) {
+    throw httpError(404, 'Nothing left to undo.');
+  }
+  return inTurn(base, rec.relPath, async () => {
+    const currentAbs = safeResolve(base, ...rec.relPath.split('/'));
+    const otherAbs = rec.otherRelPath ? safeResolve(base, ...rec.otherRelPath.split('/')) : null;
+    if (rec.afterRev) {
+      const nowRead = await safeReadBuffer(currentAbs);
+      const nowRev = nowRead ? contentRevision(nowRead.buf) : null;
+      if (nowRev !== rec.afterRev) {
+        throw httpError(409, 'This page has changed since you settled it.');
+      }
+    }
+    if (rec.currentTrashAbs) {
+      const prevRead = await safeReadBuffer(rec.currentTrashAbs);
+      if (!prevRead) throw httpError(404, 'The earlier version is no longer in .trash.');
+      await atomicWriteFile(currentAbs, prevRead.buf);
+      await fs.unlink(rec.currentTrashAbs).catch(() => {});
+    }
+    if (rec.otherTrashAbs && otherAbs) {
+      if (!(await safeStat(rec.otherTrashAbs))) {
+        throw httpError(404, 'The other version is no longer in .trash.');
+      }
+      if (!(await safeStat(otherAbs))) {
+        await renameWithRetry(rec.otherTrashAbs, otherAbs);
+      }
+    }
+    if (rec.createdPath) {
+      const createdAbs = safeResolve(base, ...rec.createdPath.split('/'));
+      if (await safeStat(createdAbs)) {
+        if (otherAbs && rec.kind !== 'git-markers' && !(await safeStat(otherAbs))) {
+          await renameWithRetry(createdAbs, otherAbs);
+        } else {
+          await moveToTrash(base, createdAbs).catch(() => {});
+        }
+      }
+    }
+    conflictUndoRecords.delete(undoId.trim());
+    invalidateSyncCache(base);
+    const after = await reconcileSyncArchive(base, { autoMerge: false, cleanCache: false, force: true });
+    const restored = after.conflicts.find((c) => c.relPath === rec.relPath) || null;
+    return {
+      ok: true,
+      conflictId: restored ? restored.id : rec.conflictId,
+      relPath: rec.relPath,
+      remainingCount: after.conflicts.length,
+    };
+  });
 }
 
 /**

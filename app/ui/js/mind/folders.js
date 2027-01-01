@@ -403,6 +403,23 @@ let browsingInBar = false; // true while exploring folders inside the bar itself
 let syncedRouteKey = null; // last route key synced into viewFolder
 let returnFrom = ''; // child folder path to mark & focus when stepping back up
 let pendingSlide = null; // 'in' | 'out' | null
+/** When an open note follows a folder rename done elsewhere, keep the side list with it. */
+export function followFolder(oldFolder, newFolder) {
+  const from = normFolder(oldFolder), to = normFolder(newFolder);
+  if (!from || from === to) return;
+  const cur = normFolder(viewFolder);
+  if (cur === from) {
+    viewFolder = to;
+    browsingInBar = false;
+    returnFrom = '';
+    pendingSlide = null;
+  } else if (cur.startsWith(from + '/')) {
+    viewFolder = (to ? to + '/' : '') + cur.slice(from.length + 1);
+    browsingInBar = false;
+    returnFrom = '';
+    pendingSlide = null;
+  }
+}
 const folderScroll = new Map(); // folder -> scrollTop kept while navigating
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 let treeSpot = null, fromTree = '', clickedTop = 0; // kept across navigations so clicking in the bar does not jump it
@@ -426,6 +443,8 @@ async function level(folder, again) {
   if (current) firstFolder = null;
   const tree = (current && reply) || await ask('/api/notes/tree', { folder });
   const it = {
+    exists: tree.exists !== false,
+    movedTo: tree.movedTo || '',
     trail: tree.trail || [],
     folders: [...(tree.folders || [])].filter(f => !pendingRemoved.has(f.path)).sort((a, b) => onlyPictures(a) - onlyPictures(b)), // those after the ones with something to read
     files: byName((tree.files || []).filter(f => !isNote(f.path) && !pendingRemoved.has(f.path)), f => called(f.name)),
@@ -1640,6 +1659,20 @@ export function column(P) {
       return;
     }
     if (mine !== turn) return;
+    if (cur && data.exists === false) {
+      const nextFolder = data.movedTo
+        ? normFolder(data.movedTo)
+        : (P.path && normFolder(parent(P.path)) !== cur ? normFolder(parent(P.path)) : normFolder(parent(cur)));
+      viewFolder = nextFolder;
+      browsingInBar = false;
+      returnFrom = '';
+      pendingSlide = null;
+      if ((state.route.arg || '').startsWith('f/') && normFolder(P.folder) === cur) {
+        P.folder = nextFolder;
+        go(toFolder(nextFolder), { replace: true });
+      }
+      return draw();
+    }
     P.at = data;
     if (moving) {
       const mv = top.querySelector('.nc-top-move');

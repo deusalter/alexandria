@@ -49,7 +49,22 @@ export function mount(main, route, ctx) {
       left.delete(id);
       for (const k of written.keys()) if (k.startsWith(id + '\n')) written.delete(k);
       if (!gone) go(home(), { replace: true });
-      toast(said(done));
+      const undo = done.undoId
+        ? {
+            label: 'Undo',
+            run: async () => {
+              try {
+                const back = await api('POST', '/api/sync/conflicts/undo', { undoId: done.undoId });
+                await Promise.all([look(), refresh([{ kind: 'notes' }]).catch(() => {})]);
+                go('#versions/' + encodeURIComponent(back.conflictId || id));
+                toast('Both versions are back.');
+              } catch (err) {
+                toast(err?.message || 'Could not undo.');
+              }
+            },
+          }
+        : null;
+      toast(said(done), undo ? 10000 : 4000, undo);
     } catch (e) {
       const hand = page.querySelector('.tw-hand')?.value, mine = hand ?? lastWritten()?.[1].words;
       if (e.status === 404 && mine !== undefined && !gone) { look(); settled(mine); }
@@ -59,7 +74,7 @@ export function mount(main, route, ctx) {
     }
     busy = false;
   }
-  const other = () => 'Kept. The other is in the trash.';
+  const other = () => 'Kept. The other is in your archive\u2019s .trash folder.';
   const taken = () => picks.some(p => p && (p.mine || p.theirs));
 
   function fork(x, i) {
@@ -107,7 +122,7 @@ export function mount(main, route, ctx) {
     left.set(id, { c, picks: one ? left.get(id)?.picks || picks : picks, hand: true });
     back = one ? null : () => { both(); page.querySelector('.tw-go').focus(); follow(); };
     box.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); back ? back() : ctx.back(); } });
-    const save = () => settle({ choice: 'save-merged', mergedText: /\r\n/.test(c.current.text) ? box.value.replace(/\n/g, '\r\n') : box.value }, () => 'Kept. Both versions are in the trash.');
+    const save = () => settle({ choice: 'save-merged', mergedText: /\r\n/.test(c.current.text) ? box.value.replace(/\n/g, '\r\n') : box.value }, () => 'Kept. Both versions are in your archive\u2019s .trash folder.');
     page.classList.remove('taking');
     page.replaceChildren(
       h('header', { class: 'tw-head' }, h('h1', null, name(c)), one ? h('a', { class: 'mbt', href: home() }, 'Open the page') : [press('Back to both', back), press('Keep this', save, 'main')]),

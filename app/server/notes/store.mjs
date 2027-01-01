@@ -612,6 +612,42 @@ async function forDisplay(archiveDir, sync, partial) {
  * latest `updated` ISO timestamp across its subtree, and `allowAgents`. With `forAgents` each also
  * says how many of its notes an agent may read (`open`): a note or a folder in it can be private by itself.
  */
+// Recent folder moves/renames per archive so another window whose side list is still open
+// in the old folder path can follow the folder to its new path cleanly.
+const recentFolderMoves = new Map(); // archiveKey -> Array<{ from, to, at }>
+const MAX_RECENT_FOLDER_MOVES = 64;
+
+function recordFolderMove(archiveDir, fromRel, toRel) {
+  const from = String(fromRel || '').normalize('NFC');
+  const to = String(toRel || '').normalize('NFC');
+  if (!from || !to || from === to) return;
+  const key = path.resolve(archiveDir);
+  const list = recentFolderMoves.get(key) || [];
+  list.push({ from, to, at: Date.now() });
+  if (list.length > MAX_RECENT_FOLDER_MOVES) list.splice(0, list.length - MAX_RECENT_FOLDER_MOVES);
+  recentFolderMoves.set(key, list);
+}
+
+async function resolveMovedFolder(archiveDir, folderNorm) {
+  const key = path.resolve(archiveDir);
+  const list = recentFolderMoves.get(key);
+  if (!list || !list.length) return null;
+  let cur = String(folderNorm || '').normalize('NFC');
+  let changed = false;
+  for (const m of list) {
+    if (cur === m.from) {
+      cur = m.to;
+      changed = true;
+    } else if (cur.startsWith(`${m.from}/`)) {
+      cur = m.to + cur.slice(m.from.length);
+      changed = true;
+    }
+  }
+  if (!changed || cur === folderNorm) return null;
+  const st = await pathStat(safeResolve(notesRootDir(archiveDir), cur));
+  return st && st.isDirectory() ? cur : null;
+}
+
 export async function getNotesTree(
   archiveDir,
   { folder = '', includeAttachments = true, sync = false, forAgents = false, partial = false, allFolders: wantAllFolders = false } = {}
@@ -782,10 +818,18 @@ export async function getNotesTree(
 
   const trail = buildTrail(folderNorm);
   const currentAllowAgents = evaluateAgentAccess(privacyDoc, folderNorm, { isFolder: true }).allowed;
+  let folderExists = !folderNorm || knownFolders.has(folderNorm);
+  if (!folderExists) {
+    const st = await pathStat(safeResolve(notesRootDir(archiveDir), folderNorm));
+    folderExists = Boolean(st && st.isDirectory());
+  }
+  const movedTo = !folderExists ? await resolveMovedFolder(archiveDir, folderNorm) : null;
 
   return {
     root: folderNorm,
     folder: folderNorm,
+    exists: folderExists,
+    ...(movedTo ? { movedTo } : {}),
     allowAgents: currentAllowAgents,
     trail,
     folders: foldersOut,
@@ -2448,6 +2492,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     const atlasFollowed = isDir
       ? await followAtlasFolderRename(archiveDir, fromPath, toPath).catch(() => false)
       : false;
+    if (isDir) recordFolderMove(archiveDir, fromPath, toPath);
 
     return {
       moved: {
@@ -2694,25 +2739,57 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
       throw httpError(404, 'Trashed file is no longer on disk.');
     }
     const there = await pathStat(destAbs);
+    let fillEmptyDir = false;
     if (there) {
-      if (targetPath) throw httpError(409, `Cannot restore: "${destRel}" already exists.`);
-      const { dir, name, ext } = path.posix.parse(destRel);
-      const [called, kind] = entry.isDir ? [name + ext, ''] : [name, ext];
-      if (!entry.isDir && there.isFile() && (await fsp.readFile(srcAbs)).equals(await fsp.readFile(destAbs))) {
-        throw httpError(409, `“${called}” is there already, word for word.`);
+      if (entry.isDir && there.isDirectory()) {
+        const kids = await fsp.readdir(destAbs).catch(() => null);
+        if (Array.isArray(kids) && kids.length === 0) {
+          fillEmptyDir = true;
+        }
       }
-      for (let n = 2; await pathStat(destAbs); n++) {
-        destRel = path.posix.join(dir, `${called} ${n}${kind}`);
-        destAbs = await assertNoSymlinkEscape(root, destRel);
+      if (!fillEmptyDir) {
+        if (targetPath) throw httpError(409, `Cannot restore: "${destRel}" already exists.`);
+        const { dir, name, ext } = path.posix.parse(destRel);
+        const [called, kind] = entry.isDir ? [name + ext, ''] : [name, ext];
+        if (!entry.isDir && there.isFile() && (await fsp.readFile(srcAbs)).equals(await fsp.readFile(destAbs))) {
+          throw httpError(409, `“${called}” is there already, word for word.`);
+        }
+        for (let n = 2; await pathStat(destAbs); n++) {
+          destRel = path.posix.join(dir, `${called} ${n}${kind}`);
+          destAbs = await assertNoSymlinkEscape(root, destRel);
+        }
       }
     }
     await closeAsBefore(archiveDir, entry.originalPath, destRel, entry.isDir, entry.rules || null);
     if (entry.rules) await comesBack(archiveDir, srcAbs, destRel, entry.isDir).catch(() => {});
 
     const newlyCreatedFolders = await missingAncestorFolders(root, destRel, entry.isDir);
-    await moveFileOrDirAtomic(srcAbs, destAbs, () => {
-      if (isThere(destAbs)) throw httpError(409, `Cannot restore: "${destRel}" already exists.`);
-    });
+    if (fillEmptyDir) {
+      try {
+        await fsp.rmdir(destAbs);
+      } catch (rmErr) {
+        if (rmErr && (rmErr.code === 'ENOTEMPTY' || rmErr.code === 'EEXIST')) {
+          fillEmptyDir = false;
+          const { dir, name, ext } = path.posix.parse(destRel);
+          const called = name + ext;
+          for (let n = 2; await pathStat(destAbs); n++) {
+            destRel = path.posix.join(dir, `${called} ${n}`);
+            destAbs = await assertNoSymlinkEscape(root, destRel);
+          }
+          await closeAsBefore(archiveDir, entry.originalPath, destRel, entry.isDir, entry.rules || null);
+        } else {
+          throw rmErr;
+        }
+      }
+    }
+    try {
+      await moveFileOrDirAtomic(srcAbs, destAbs, () => {
+        if (isThere(destAbs)) throw httpError(409, `Cannot restore: "${destRel}" already exists.`);
+      });
+    } catch (moveErr) {
+      if (fillEmptyDir) await fsp.mkdir(destAbs).catch(() => {});
+      throw moveErr;
+    }
     const keepClosed = !entry.rules || Boolean(entry.rules.closed) || Boolean(entry.held);
     if (!keepClosed) {
       if (!destRel.includes('/')) {
