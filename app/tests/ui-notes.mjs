@@ -391,7 +391,8 @@ try {
     const was = decodeURIComponent(page.url().split('#human-memory')[1] || '');
     put('Foot.canvas', '{"nodes":[],"edges":[]}');
     await at('/n/Foot.canvas');
-    await page.waitForSelector(`${narrow} .nc-foot`);
+    await page.waitForSelector('.nts .is-canvas');
+    await page.waitForSelector('.nc-foot');
     const beside = await stands();
     must(!beside.length, `beside a canvas, in ${beside.join(', ')} they take two lines, or run together`);
     await at(was);

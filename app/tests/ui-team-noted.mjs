@@ -19,7 +19,7 @@ const checks = [
     await a.done();
     const name = p.locator('.mg-named .mg-by', { hasText: 'The crossing' });
     await name.waitFor();
-    await p.click('.nc-work .thr-act >> text=Step back');
+    await p.click('.nt-col .thr-act >> text=Step back');
     await p.waitForSelector('.nc-work .thr[data-state=back]');
     await name.waitFor({ state: 'detached' });
   }),
@@ -28,7 +28,7 @@ const checks = [
     await a.ask('@codex deepen this character');
     await a.done();
     await p.locator('.mg-named .mg-by', { hasText: 'Style guide' }).waitFor();
-    await p.locator('.nc-work .thr-act', { hasText: 'Ask another' }).press('Enter');
+    await p.locator('.nt-col .thr-act', { hasText: 'Ask another' }).press('Enter');
     await p.waitForSelector('.thr-who [data-agent=claude][aria-checked=true]');
     a.said.answer = ['say', 'It holds.', 'end'];
     await p.fill('.thr-ask', 'Would you keep this?');
@@ -46,7 +46,7 @@ const checks = [
     equal(await p.textContent('.thr-own'), 'I do not know yet.', 'only what was there before');
     equal(await p.locator('.thr-own .thr-act').count(), 0, 'no second undo');
     equal(await p.evaluate(() => getComputedStyle(document.querySelector('.thr-to')).fontFamily === getComputedStyle(document.querySelector('.sheet .md-block')).fontFamily), true, 'the page face');
-    await p.click('.nc-work .thr-act >> text=Step back'); await within(() => a.ines() === PAGE && !a.text(1).includes('forty'), 'one step takes the work back'); await p.waitForSelector('.nc-work .thr[data-state=back]');
+    await p.click('.nt-col .thr-act >> text=Step back'); await within(() => a.ines() === PAGE && !a.text(1).includes('forty'), 'one step takes the work back'); await p.waitForSelector('.nc-work .thr[data-state=back]');
   }),
   () => check('what you write while it works stays, in the same file and in the same paragraph', async () => {
     const h = held(), a = await open({ wait: h.wait, answer: [...KNOWN, 'say', 'Done.', 'end'] }), { p } = a; await a.write('Keeper of the tally'); await a.ask('What does she know?'); await p.waitForSelector('.nc-work .thr[data-state=running]'); ok(await p.evaluate(() => document.activeElement.matches('.md-edit')), 'you are back in your text');
@@ -61,12 +61,12 @@ const checks = [
   () => check('when it could not be asked, you ask once more and write on where you were; a space right after Enter presses nothing', async () => {
     const a = await open({ answer: ['say', 'Done.', 'end'] }), { p } = a; let how = 'no'; await p.route('**/asked', async (r) => { if (r.request().method() !== 'POST') return r.fallback(); if (how === 'no') return r.fulfill({ status: 409, json: { error: 'Four are at work already.' } }); await new Promise((ok) => setTimeout(ok, 400)); return r.continue(); });
     await a.write('Keeper of the tally'); await p.keyboard.press('Alt+k'); await p.waitForSelector('.thr-with button'); await p.fill('.thr-ask', 'When?'); await p.keyboard.press('Enter'); await p.waitForFunction(() => document.activeElement.matches('.thr-ask') && !document.activeElement.readOnly); how = 'late'; await p.keyboard.press('Enter'); await p.keyboard.type(' She is thirty.'); await within(() => a.said.seen.length === 1, 'asked'); await within(() => a.ines().startsWith('Keeper of the tally. She is thirty.'), 'your letters are in the note'); await a.done();
-    await p.keyboard.press('Escape'); await p.click('.nc-work .thr-act >> text=Answer'); await p.waitForSelector('.thr-asking .thr-with button'); await p.evaluate(() => getSelection().removeAllRanges()); await p.fill('.thr-ask', 'And then?'); await p.keyboard.press('Enter'); await p.keyboard.press('Space'); ok(await p.evaluate(() => !document.activeElement.matches('.thr-ask')), 'you are not led back into a line that has gone'); await within(() => a.said.seen.length === 2, 'asked once'); await a.done();
+    await p.keyboard.press('Escape'); await p.click('.nt-col .thr-act >> text=Answer'); await p.waitForSelector('.thr-asking .thr-with button'); await p.evaluate(() => getSelection().removeAllRanges()); await p.fill('.thr-ask', 'And then?'); await p.keyboard.press('Enter'); await p.keyboard.press('Space'); ok(await p.evaluate(() => !document.activeElement.matches('.thr-ask')), 'you are not led back into a line that has gone'); await within(() => a.said.seen.length === 2, 'asked once'); await a.done();
   }),
   () => check('words in a note go along; in another note nothing is said of it, and here it is a line until you open it', async () => {
     const a = await open({ answer: [...KNOWN, 'end'] }), { p } = a; await p.evaluate(() => { const t = document.querySelector('.sheet .md-block').firstChild, r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 6); getSelection().removeAllRanges(); getSelection().addRange(r); }); await p.keyboard.press('Alt+k'); await p.waitForSelector('.thr-with button'); equal(await p.textContent('.thr-asking .thr-name'), '“Keeper”', 'what it is about'); await p.fill('.thr-ask', 'Say it better.'); await p.press('.thr-ask', 'Enter'); await a.done(); equal(a.record().about.part.words, 'Keeper', 'the words'); ok(/pointed at, in \[note:[^\]]+\]\nKeeper\n/.test(a.said.seen[0].prompt), 'are with it');
     await p.goto(p.url().replace(/#.*/, '#human-memory/n/Diary/Today.md')); await p.waitForSelector('.sheet .md-block:has-text("Rain")'); await p.waitForTimeout(300); equal(await p.locator('.nc-work .thr').count(), 0, 'nothing here'); equal(await p.isVisible('.ns-work'), false, 'nor a word on a note of no novel'); await p.goto(p.url().replace(/#.*/, INES)); await p.waitForSelector('.nc-work .thr'); await p.hover('.nc-work .thr'); await p.click('.nc-work .thr-close'); await p.waitForSelector('.nc-work .thr', { state: 'detached' }); ok(await p.isVisible('.nc-list'), 'the folders are back');
-    await p.keyboard.press('Alt+k'); await p.click('.thr-before button'); await a.done(); await p.click('.nc-work .thr-act >> text=Answer'); await p.waitForSelector('.thr-asking'); equal(await p.getAttribute('.thr-ask', 'aria-label'), 'Your answer', 'it goes on');
+    await p.keyboard.press('Alt+k'); await p.click('.thr-before button'); await a.done(); await p.click('.nt-col .thr-act >> text=Answer'); await p.waitForSelector('.thr-asking'); equal(await p.getAttribute('.thr-ask', 'aria-label'), 'Your answer', 'it goes on');
   }),
   () => check('several beside one note: its name once, one of them open, the others your question in a line, also while you ask; what comes back first opens', async () => {
     const gates = { claude: held(), codex: held() }, a = await open({ wait: (call) => gates[call.agent].wait(), answer: [...KNOWN, 'say', 'So she knows.', 'end'] }), { p } = a, seen = () => p.evaluate(() => [...document.querySelectorAll('.nc-work > .thr')].map((e) => [e.classList.contains('thr-asking') ? 'asking' : e.classList.contains('short') ? 'line' : 'open', e.querySelector('.thr-head').checkVisibility(), e.dataset.agent].join(' ')));
@@ -84,7 +84,7 @@ const checks = [
   () => check('a note you rename while an agent works on it gets the work all the same; you wrote right above it, and Step back takes it out', async () => {
     const h = held(), a = await open({ wait: h.wait, answer: [...KNOWN, 'end'] }), { p } = a, marsh = () => { try { return fs.readFileSync(a.note('People/Ines Marsh.md'), 'utf8'); } catch { return null; } }; await a.ask('What does she know?'); await p.waitForSelector('.nc-work .thr[data-state=running]'); await p.fill('textarea.ns-title', 'Ines Marsh'); await p.press('textarea.ns-title', 'Enter'); await within(() => marsh() === PAGE && a.record().about.path.endsWith('Ines Marsh.md'), 'renamed');
     h.go(); await a.done(); await within(async () => marsh().includes('by the summer') && (await a.inInk()).includes('by the summer'), 'in the note with the new name, in its ink'); await p.keyboard.press('Escape'); await a.write('Keeper of the tally'); await p.keyboard.type(' She is thirty.'); await within(() => marsh().includes('thirty'), 'you write on'); await within(async () => (await a.inInk()).includes('by the summer'), 'the ink stays');
-    await p.click('.nc-work .thr-act >> text=Step back'); await within(() => marsh() === PAGE.replace('Keeper of the tally.', 'Keeper of the tally. She is thirty.'), 'it is out, and yours stays');
+    await p.click('.nt-col .thr-act >> text=Step back'); await within(() => marsh() === PAGE.replace('Keeper of the tally.', 'Keeper of the tally. She is thirty.'), 'it is out, and yours stays');
   }),
   () => check('under a long answer what you can do with it stays in sight; the next question can be begun while the last is on its way', async () => {
     const a = await open({ answer: [...KNOWN, ...['One', 'Two', 'Three'].flatMap((x) => ['page People/' + x, 'She knew it. '.repeat(60)]), 'say', 'It holds, and here is why. '.repeat(60), 'end'] }), { p } = a, gate = held(), stands = () => p.evaluate(() => { const b = [...document.querySelectorAll('.nt-col .thr-act')].filter((x) => x.textContent === 'Step back'), r = b[0]?.getBoundingClientRect(); return [b.length, !!r?.height && r.top > 0 && r.bottom <= innerHeight, document.querySelector('.nc-work').scrollTop > 0]; });
