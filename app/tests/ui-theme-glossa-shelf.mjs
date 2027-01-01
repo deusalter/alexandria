@@ -74,6 +74,7 @@ try {
 
   await runner.check('Glossa row shelf (day & night, 1920x1080 & 1280x800): double-hairline ledge, § rubrics, raised bands, pasted titulus labels, stitched limp manuscripts, single reading ribbon', async () => {
     await page.route(/\/api\/corpus\.js/, r => r.fulfill({ contentType: 'application/javascript', body: multiReading }));
+    try {
     for (const light of ['night', 'day']) {
       for (const vp of [{ width: 1920, height: 1080 }, { width: 1280, height: 800 }]) {
         await page.setViewportSize(vp);
@@ -111,7 +112,7 @@ try {
               bg: cs?.backgroundColor,
               ink: cs?.color,
               bookBg: bcs.backgroundColor,
-              hasBands: b.classList.contains('lib-label') || bcs.backgroundImage.includes('180deg'),
+              hasBands: b.classList.contains('lib-label') || (bcs.backgroundImage.match(/linear-gradient\(/g) || []).length >= 2,
               hitsTop: !!(tr && topBand && tr.top < topBand.bottom + 0.5),
               hitsBot: !!(tr && botBand && tr.bottom > botBand.top - 0.5),
             };
@@ -173,14 +174,17 @@ try {
         ok(data.ribbons.length === 1, `${tag}: expected vermilion ribbon on ONLY the one book being read now, got ${JSON.stringify(data.ribbons)}`);
       }
     }
-    await page.unroute(/\/api\/corpus\.js/);
+    } finally {
+      await page.unroute(/\/api\/corpus\.js/);
+    }
   });
 
   await runner.check('Glossa 1,500 books: quiet per-row double-hairline ledge and at most one reading ribbon across visible rows', async () => {
     const bigBody = buildBig(1500);
     await page.route(/\/api\/corpus\.js/, r => r.fulfill({ contentType: 'application/javascript', body: bigBody }));
+    try {
     await page.setViewportSize({ width: 1920, height: 1080 });
-    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=glossa&light=night#library`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&big=1500&theme=glossa&light=night#library`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.st-row .st-book');
     await page.evaluate(() => document.fonts.ready);
     await page.waitForTimeout(160);
@@ -196,7 +200,9 @@ try {
     ok(res.overflow <= 1, `1,500 books overflow ${res.overflow}px`);
     ok(res.filled >= 2 && res.ledges.every(Boolean), `every filled row must carry a quiet double-hairline ledge: ${JSON.stringify(res.ledges)}`);
     ok(res.ribbons <= 1, `at most one book may carry the reading ribbon, got ${res.ribbons}`);
-    await page.unroute(/\/api\/corpus\.js/);
+    } finally {
+      await page.unroute(/\/api\/corpus\.js/);
+    }
   });
 
   await runner.check('Other themes (TACET, Mordant) do not receive Glossa folio ledge or stitches', async () => {
