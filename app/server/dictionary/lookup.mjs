@@ -206,12 +206,19 @@ async function placesOf(archiveDir, forms, here, all, outside, horizon = null) {
  */
 const codesFor = ({ code }) => (code === 'el' ? ['el', 'grc'] : code ? [code] : []);
 
-/** Reads the book's publication year from meta.json when present (e.g. 1851 for Moby-Dick). */
-async function bookYear(archiveDir, workId) {
+/** Reads book metadata from meta.json for historical era and domain context (year, author, translator, title, subjects). */
+async function bookMeta(archiveDir, workId) {
   if (!workId || !ID.test(workId)) return null;
   const meta = await readJson(safeResolve(archiveDir, 'books', workId, 'meta.json'));
-  const y = meta?.year;
-  return y != null && y !== '' && Number.isFinite(Number(y)) ? Number(y) : null;
+  if (!meta || typeof meta !== 'object') return null;
+  const y = meta.year;
+  return {
+    year: y != null && y !== '' && Number.isFinite(Number(y)) ? Number(y) : null,
+    author: typeof meta.author === 'string' ? meta.author : null,
+    translator: typeof meta.translator === 'string' ? meta.translator : null,
+    title: typeof meta.title === 'string' ? meta.title : null,
+    subjects: Array.isArray(meta.subjects) ? meta.subjects : null,
+  };
 }
 
 const LATIN_CLUE = new Set('ego est sunt non cum ad ut sed et si de qui quae quod quorum fui esse facit saltum beati scias primum motum'.split(' '));
@@ -235,19 +242,31 @@ function inLatinClause(plainWord, before, after) {
 }
 
 export async function lookUp(archiveDir, asked) {
-  const [resolvedLang, resolvedYear] = await Promise.all([
+  const [resolvedLang, meta] = await Promise.all([
     passageLanguage(archiveDir, asked),
-    asked.year != null && asked.year !== '' && Number.isFinite(Number(asked.year))
-      ? Number(asked.year)
-      : bookYear(archiveDir, asked.workId),
+    bookMeta(archiveDir, asked.workId),
     warmBook().catch(() => null),
   ]);
   let language = resolvedLang;
-  const year = resolvedYear;
+  const year = asked.year != null && asked.year !== '' && Number.isFinite(Number(asked.year))
+    ? Number(asked.year)
+    : (meta?.year ?? null);
+  const authorYear = asked.authorYear != null && asked.authorYear !== '' && Number.isFinite(Number(asked.authorYear))
+    ? Number(asked.authorYear)
+    : null;
+  const author = asked.author || meta?.author || null;
+  const translator = asked.translator || meta?.translator || null;
+  const title = asked.title || meta?.title || null;
+  const subjects = asked.subjects || meta?.subjects || null;
   const opts = {
     before: asked.before || '',
     after: asked.after || '',
     ...(year != null ? { year } : {}),
+    ...(authorYear != null ? { authorYear } : {}),
+    ...(author ? { author } : {}),
+    ...(translator ? { translator } : {}),
+    ...(title ? { title } : {}),
+    ...(subjects ? { subjects } : {}),
   };
   const [joined, hyphened] = spellings(asked.word);
   let builtIn = language.code === 'en';

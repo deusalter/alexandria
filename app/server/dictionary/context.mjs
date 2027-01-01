@@ -21,7 +21,10 @@ const REFLEXIVE = new Set(`myself yourself himself herself itself ourselves your
 const BE_AUX = new Set(`am is are was were be been being`.split(' '));
 const PASSIVE_AFTER = new Set(`by with for in from to at on of into upon out up off away`.split(' '));
 const CONTRACTIONS_S = new Set(`let's it's he's she's that's there's what's who's where's here's now's how's more's 'tis`.split(' '));
-const ARCHAIC_VERBS = new Set(`spake durst quoth wist hath doth dost hast wast wert shalt wilt canst couldst wouldst shouldst mayst mightst`.split(' '));
+const ARCHAIC_VERBS = new Set(`spake durst quoth wist hath doth dost hast wast wert shalt wilt canst couldst wouldst shouldst mayst mightst hove hove-to heave-to`.split(' '));
+const NUMBERS = new Set(`two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand dozen score`.split(' '));
+const MEASURE_AFTER = new Set(`deep long wide high tall broad thick away off apart`.split(' '));
+const IMP_NEXT = new Set([...TO_DET_OBJ, ...REFLEXIVE, 'here', 'not', 'unto']);
 
 const CLOSED = new Set([...DET, ...MODALS, ...HAVE, ...LINK, ...PREPS, ...CONJ, ...PRON, 'to', 'not', 'there', 'here', 'then', 'now']);
 
@@ -84,9 +87,12 @@ export function inferPos(word, before, after, can, hasPos) {
   const nextClosesNp = nextPunct || PREPS.has(next) || CONJ.has(next) || MODALS.has(next) || HAVE.has(next) || LINK.has(next) || PRON.has(next) || next === 'to';
   const nextIsNoun = Boolean(next) && !CLOSED.has(next) && hasPos(next, 'n') && !(next.endsWith('ly') && hasPos(next, 'r'));
 
-  // 2. Modals and auxiliaries ("I will ply", "they durst not consort"), including modal + adverb + verb
-  // ("I would fain return", "will oftenest leave") and inverted questions ("What does this word mean in Greek?").
-  if (!hasComma && MODALS.has(prev) && can.has('adverb') && !can.has('verb') && next && !CLOSED.has(next) && hasPos(next, 'v')) {
+  // 2. Modals and auxiliaries ("I will ply", "they durst not consort"), including modal + adverb + verb/be/have/adv
+  // ("I would fain return", "would fain be deaf", "wouldst fain so inwardly", "Thou fain wouldst have") and inverted questions.
+  if (!hasComma && MODALS.has(prev) && can.has('adverb') && !can.has('verb') && next && (BE_AUX.has(next) || HAVE.has(next) || MID_ADV.has(next) || DEGREE.has(next) || (!CLOSED.has(next) && hasPos(next, 'v')))) {
+    return { pos: 'adverb', sure: true };
+  }
+  if (!hasComma && (SUBJ_STRICT.has(prev) || SUBJ_PLURAL.has(prev)) && can.has('adverb') && !can.has('verb') && MODALS.has(next)) {
     return { pos: 'adverb', sure: true };
   }
   if (!hasComma && MODALS.has(prevBase) && can.has('verb')) {
@@ -106,8 +112,9 @@ export function inferPos(word, before, after, can, hasPos) {
     }
   }
 
-  // 3. Perfect auxiliary ("had victualled", "has cleaved").
-  if (!hasComma && HAVE.has(prevBase) && (/(?:ed|en|'d)$/.test(w) || hasPos(w, 'v')) && can.has('verb')) {
+  // 3. Perfect auxiliary ("had victualled", "has cleaved", "have duly inured").
+  const prevHave = !hasComma && (HAVE.has(prevBase) || (prev.endsWith('ly') && HAVE.has(prev2)));
+  if (prevHave && (/(?:ed|en|'d)$/.test(w) || hasPos(w, 'v')) && can.has('verb')) {
     // Exclude "have a/the ..." (handled by det) and "have courage" (noun object when not past participle).
     if (/(?:ed|en|'d)$/.test(w)) return { pos: 'verb', sure: true };
   }
@@ -153,11 +160,19 @@ export function inferPos(word, before, after, can, hasPos) {
   }
 
   // 8. Inside a determiner phrase ("the victual in...", "that hopeless, sallow tribe", "your insular city").
+  // Substantive adjective in fixed coordinated pairs ("the quick and the dead") stays adjective.
+  if (prev === 'the' && can.has('adjective') && /^\s*and\s+(?:the\s+)?dead\b/i.test(clean(after))) {
+    return { pos: 'adjective', sure: true };
+  }
   const isParticiple = /(?:ed|'d|ing)$/.test(w);
   if (DET.has(prev) || hasDeterminerInPhrase(tokens, hasPos)) {
     if (nextClosesNp && can.has('noun') && !isParticiple) return { pos: 'noun', sure: true };
     if (nextIsNoun && can.has('adjective') && !isParticiple) return { pos: 'adjective', sure: true };
     if (can.has('noun') && !isParticiple) return { pos: 'noun', sure: false };
+  }
+  // Cardinal number + measure noun ("twenty fathom deep", "three score").
+  if (!hasComma && NUMBERS.has(prev) && can.has('noun') && (nextClosesNp || MEASURE_AFTER.has(next))) {
+    return { pos: 'noun', sure: true };
   }
 
   // 9. After a preposition ("of spleen", "in sallow light", "with countenance").
@@ -179,12 +194,20 @@ export function inferPos(word, before, after, can, hasPos) {
     return { pos: 'adverb', sure: true };
   }
 
-  // 12. Past-tense/participle verb after a clause subject or before passive "by" ("where Michael wrought Vengeance", "disseminated by messengers").
+  // 12. Sentence-initial imperative verb before determiner/object ("Check this lying hospitality", "Belay that hawser!"),
+  // inverted verb-subject ("What news, trow you?"), and past-tense/participle verb after a clause subject or before passive "by"
+  // ("where Michael wrought Vengeance", "the breeze waxed fresh", "disseminated by messengers").
+  if (can.has('verb') && !tokens.length && !hasComma && IMP_NEXT.has(next)) {
+    return { pos: 'verb', sure: true };
+  }
+  if (can.has('verb') && !DET.has(prev) && !PREPS.has(prev) && (next === 'you' || next === 'thou' || next === 'ye') && (hasComma || !prev)) {
+    return { pos: 'verb', sure: false };
+  }
   if (can.has('verb') && !DET.has(prev) && !PREPS.has(prev) && !DEGREE.has(prev)) {
     if (next === 'by' && /(?:ed|en|'d)$/.test(w)) return { pos: 'verb', sure: false };
     const rawBefore = clean(before).trimEnd();
     const prevCap = /\b[A-Z][a-z]{2,}$/.test(rawBefore);
-    if (!hasComma && prev && !CONJ.has(prev) && (prevCap || hasPos(prev, 'n')) && next && !nextPunct && !PREPS.has(next) && !CONJ.has(next) && (hasPos(next, 'n') || DET.has(next) || PRON.has(next))) {
+    if (!hasComma && prev && !CONJ.has(prev) && (prevCap || hasPos(prev, 'n')) && next && !nextPunct && !PREPS.has(next) && !CONJ.has(next) && (hasPos(next, 'n') || DET.has(next) || PRON.has(next) || (/(?:ed|'d)$/.test(w) && hasPos(next, 'a')))) {
       return { pos: 'verb', sure: false };
     }
   }

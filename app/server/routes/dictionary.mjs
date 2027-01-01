@@ -29,6 +29,8 @@ export const routes = [
         before: (query.get('before') || '').slice(-240),
         after: (query.get('after') || '').slice(0, 240),
         year: query.get('year'),
+        author: query.get('author'),
+        authorYear: query.get('authorYear'),
         places: query.get('places') === '0' ? false : query.get('places') === 'all' ? 'all' : true,
       }));
     },
