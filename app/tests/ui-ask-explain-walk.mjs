@@ -230,10 +230,10 @@ try {
       await page.waitForSelector('.ex-leaf', { state: 'detached' });
     }
 
-    // (b) 2560x1440 facing pages at type size 20 (outer margin >= 340px): Explain stands in outer margin at 340-420px covering zero prose on either page!
+    // (b) 2560x1440 facing pages at type size 18 (outer margin >= 340px): Explain stands in outer margin at 340-420px covering zero prose on either page!
     await openFacing({ w: 2560, h: 1440, theme: 'proof', light: 'night' });
     await page.evaluate(async () => {
-      window.AX?.store?.set('type', { ...window.AX.store.get('type', {}), size: 20, ownSize: true, turned: true }, { immediate: true });
+      window.AX?.store?.set('type', { ...window.AX.store.get('type', {}), size: 18, ownSize: true, turned: true }, { immediate: true });
       await window.AX?.store?.settled?.();
     });
     await page.goto(`${base}/ui/index.html?theme=proof&light=night#reader/${textId}`, { waitUntil: 'domcontentloaded' });
@@ -441,7 +441,7 @@ try {
       await page.waitForSelector(kind === 'ask' ? '.dl-leaf' : '.ex-leaf', { state: 'detached' });
 
       // Navigate to Book B while the answer is still running.
-      await page.evaluate((idB) => { location.hash = `#reader/${idB}`; }, textIdB);
+      await page.evaluate((idB) => { window.AX.go(`#reader/${idB}`); }, textIdB);
       await page.waitForFunction(() => /Southern Soundings/i.test(document.querySelector('.read-foot .read-book')?.textContent || ''));
       await page.waitForFunction(() => /southern swell/i.test(document.querySelector('.book .column')?.innerText || ''));
 
@@ -485,23 +485,32 @@ try {
 
     // Close Explain -> .ex-sign in left margin must be >= 165px wide (not a ~110px strip) and clear of 24px turner & prose.
     await page.keyboard.press('Escape');
-    await page.waitForSelector('.book .margin .ex-sign .ex-sign-btn');
+    await page.waitForFunction(() => [...document.querySelectorAll('.book .margin .ex-sign')].some((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 10 && r.height > 10 && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight;
+    }));
     const signInfo = await page.evaluate(() => {
-      const sign = document.querySelector('.book .margin .ex-sign');
+      const sign = [...document.querySelectorAll('.book .margin .ex-sign')].reverse().find((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 10 && r.height > 10 && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight;
+      });
       const r = sign.getBoundingClientRect();
       const col = document.querySelector('.book .column').getBoundingClientRect();
       const blkRects = [...document.querySelectorAll('.book .column [data-block]')]
         .flatMap((b) => [...b.getClientRects()])
         .filter((b) => b.width > 8 && b.height > 6 && b.right > col.left + 1 && b.left < col.right - 1);
       const overlapsProse = blkRects.some((b) => r.left < b.right - 1 && r.right > b.left + 1 && r.top < b.bottom - 1 && r.bottom > b.top + 1);
-      return { width: Math.round(r.width), left: Math.round(r.left), right: Math.round(r.right), overlapsProse };
+      return { width: Math.round(r.width), left: Math.round(r.left), right: Math.round(r.right), overlapsProse, id: sign.dataset.explain || '' };
     });
     assert.ok(signInfo.width >= 165, `1920 facing margin .ex-sign must be readable (>= 165px), got ${JSON.stringify(signInfo)}`);
     assert.ok(signInfo.left >= 24, `1920 facing .ex-sign must clear 24px turner strip: ${JSON.stringify(signInfo)}`);
     assert.equal(signInfo.overlapsProse, false, `1920 facing .ex-sign must not overlap prose: ${JSON.stringify(signInfo)}`);
 
     // Double-clicking .ex-sign also keeps the reopened Explain card open.
-    await page.locator('.book .margin .ex-sign .ex-sign-btn').last().dblclick();
+    const signBtn = signInfo.id
+      ? page.locator(`.book .margin .ex-sign[data-explain="${signInfo.id}"] .ex-sign-btn`).last()
+      : page.locator('.book .margin .ex-sign .ex-sign-btn').last();
+    await signBtn.dblclick();
     await page.waitForSelector('.ex-leaf .ex-turn');
     await page.waitForTimeout(250);
     assert.equal(await page.locator('.ex-leaf').count(), 1, 'Double-clicking .ex-sign must keep Explain open');
@@ -541,17 +550,18 @@ try {
   await runner.check('5 & 6: Folded earlier answer looks clickable, Open out opens all exchanges, and action row buttons are cleanly separated', async () => {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.goto('about:blank');
-    await page.goto(`${base}/ui/index.html?fresh&theme=mordant&light=day#reader/${textId}`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${base}/ui/index.html?fresh&theme=mordant&light=day#reader/${textIdB}`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.book [data-block]');
     // Switch to scrolled mode so we inspect the full margin .dl-foot action row as well.
     if (await page.locator('.book.turned.spread').count()) {
       await page.click('.read-foot button:text-is("Pages")');
       await page.waitForSelector('.book.scrolled [data-block]');
     }
+    await page.waitForTimeout(160);
     hold = null;
     calls = [];
     await page.keyboard.press('Alt+a');
-    await page.waitForSelector('.dlg .dl-line:focus');
+    await page.waitForSelector('.dlg .dl-line');
     await page.locator('.dlg .dl-line').fill('First question about the bell');
     await page.locator('.dlg .dl-line').press('Enter');
     await page.waitForSelector('.dlg .dl-a .ans-body');

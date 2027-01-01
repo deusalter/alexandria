@@ -258,7 +258,12 @@ try {
     await page.waitForSelector('.dl-leaf .dlg .dl-line:focus');
     is = await covers('.dl-leaf');
     assert.ok(is.pieces >= 3 && !is.over, JSON.stringify(is));
-    const beside = await page.evaluate(() => { const l = document.querySelector('.dl-leaf').getBoundingClientRect(); return { x: l.left > innerWidth / 2 ? 300 : innerWidth - 300, y: 300 }; });
+    const beside = await page.evaluate(() => {
+      const l = document.querySelector('.dl-leaf').getBoundingClientRect();
+      const col = document.querySelector('.book .column').getBoundingClientRect();
+      const mid = col.left + col.width / 2;
+      return { x: Math.round(l.left > mid ? col.left + 40 : col.right - 40), y: Math.round(col.top + 200) };
+    });
     await page.mouse.click(beside.x, beside.y);
     await page.waitForSelector('.dl-leaf', { state: 'detached' });
     assert.ok(await page.locator('.reading-host.turning').count(), 'the page stays');

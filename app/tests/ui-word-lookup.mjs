@@ -190,6 +190,7 @@ try {
       const s = blk._text.indexOf('insular');
       const wordRect = rangeOf(blk, s, s + 7).getBoundingClientRect();
       const el = document.querySelector('.word-leaf:not([hidden])');
+      await Promise.allSettled((el.getAnimations?.() || []).map((a) => a.finished));
       const lr = el.getBoundingClientRect();
       const host = document.querySelector('.reading-host.turning').getBoundingClientRect();
       const mid = host.left + host.width / 2;
@@ -233,6 +234,7 @@ try {
       const s = blk._text.indexOf(word);
       const wr = rangeOf(blk, s, s + word.length).getBoundingClientRect();
       const el = document.querySelector('.word-leaf:not([hidden])');
+      await Promise.allSettled((el.getAnimations?.() || []).map((a) => a.finished));
       const lr = el.getBoundingClientRect();
       const overlaps = !(lr.bottom <= wr.top || lr.top >= wr.bottom || lr.right <= wr.left || lr.left >= wr.right);
       return {
@@ -296,6 +298,7 @@ try {
       const s = blk._text.indexOf(word);
       const wr = rangeOf(blk, s, s + word.length).getBoundingClientRect();
       const el = document.querySelector('.word-leaf:not([hidden])');
+      await Promise.allSettled((el.getAnimations?.() || []).map((a) => a.finished));
       const lr = el.getBoundingClientRect();
       const body = el.querySelector('.lf-body').getBoundingClientRect();
       const mid = document.querySelector('.reading-host.turning').getBoundingClientRect();
@@ -343,6 +346,7 @@ try {
       const s = blk._text.indexOf(word);
       const wr = rangeOf(blk, s, s + word.length).getBoundingClientRect();
       const el = document.querySelector('.word-leaf:not([hidden])');
+      await Promise.allSettled((el.getAnimations?.() || []).map((a) => a.finished));
       const lr = el.getBoundingClientRect();
       const body = el.querySelector('.lf-body').getBoundingClientRect();
       return { side: el.dataset.side, bodyH: body.height, clearAbove: lr.bottom <= wr.top + 1 };

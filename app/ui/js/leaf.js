@@ -160,10 +160,11 @@ export function openLeaf(o = {}) {
     const spread = turning?.querySelector('.book.turned.spread');
     const hRect = spread ? turning.getBoundingClientRect() : null;
     const isSpread = Boolean(hRect && hRect.width >= 2 * MIN_W + 4 * EDGE);
-    const prefW = o.width
+    const readableW = COMPACT_W;
+    const baseW = o.width
       ? clamp(o.width, COMPACT_W, EXPANDED_W)
       : (expanded ? EXPANDED_W : COMPACT_W);
-    const readableW = COMPACT_W;
+    const prefW = clamp(Math.round(baseW * Math.min(1.12, Math.max(1, sc))), COMPACT_W, EXPANDED_W);
 
     let destL = 0, destR = 0;
     if (colRect) {
@@ -186,7 +187,7 @@ export function openLeaf(o = {}) {
 
     const availW = Math.max(MIN_W, destR - destL);
     const mw = Math.round(clamp(prefW, Math.min(readableW, availW), availW));
-    el.classList.toggle('is-narrow', mw < Math.round(270 * sc));
+    el.classList.toggle('is-narrow', mw < 270);
     el.style.width = mw + 'px';
     const snapped = applyMaxHeight(fullCap, sc);
     const actualH = Math.min(el.offsetHeight || lr.height, snapped);
@@ -436,7 +437,8 @@ export function openLeaf(o = {}) {
     const boxH = box.bottom - box.top;
     const readableW = COMPACT_W;
     const maxReadW = EXPANDED_W;
-    const prefW = o.width ? clamp(o.width, readableW, maxReadW) : (expanded ? maxReadW : readableW);
+    const baseW = o.width ? clamp(o.width, readableW, maxReadW) : (expanded ? maxReadW : readableW);
+    const prefW = clamp(Math.round(baseW * Math.min(1.12, Math.max(1, sc))), readableW, maxReadW);
     const maxBoxW = Math.max(Math.min(MIN_W, boxW), Math.min(boxW, innerWidth - 2 * EDGE));
     const w = Math.round(clamp(prefW, Math.min(readableW, maxBoxW), maxBoxW));
     el.style.width = w + 'px';
@@ -506,7 +508,7 @@ export function openLeaf(o = {}) {
 
     const commitPlace = ({ left, top, width, maxH = fullCap, side, ox = '50%', oy = '0%', fromY = '-6px', clampToBoxX = false, minTop = null, maxBottom = null, alignBottom = false }) => {
       const rw = Math.round(width);
-      el.classList.toggle('is-narrow', rw < Math.round(270 * sc));
+      el.classList.toggle('is-narrow', rw < 270);
       el.style.width = rw + 'px';
       const loX = clampToBoxX ? box.left : vp.left;
       const hiX = clampToBoxX ? box.right : vp.right;

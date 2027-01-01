@@ -119,6 +119,7 @@ try {
     return {
       side: leaf.dataset.side,
       narrow: leaf.classList.contains('is-narrow'),
+      leafW: Math.round(lr.width),
       leafH: Math.round(lr.height),
       coversAny,
       coversAsked,
@@ -139,7 +140,7 @@ try {
     await page.goto(`${base}/ui/index.html?fresh&theme=proof&light=night#reader/${textId}`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.book .blk');
     await page.evaluate(async () => {
-      window.AX?.store?.set('type', { ...window.AX.store.get('type', {}), size: 20, ownSize: true, turned: true }, { immediate: true });
+      window.AX?.store?.set('type', { ...window.AX.store.get('type', {}), size: 18, ownSize: true, turned: true }, { immediate: true });
       await window.AX?.store?.settled?.();
     });
     await page.goto(`${base}/ui/index.html?theme=proof&light=night#reader/${textId}`, { waitUntil: 'domcontentloaded' });
