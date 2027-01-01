@@ -62,7 +62,7 @@ await check('your marks can be taken along as Markdown: of the book you look at,
   equal(await p.locator('.db-take').isVisible(), true, 'Save as Markdown visible when Find matches');
   const found = await take();
   ok(found.text.includes('Snow, and the albatross') && !found.text.includes('He steers asleep') && !found.text.includes('Ask what tree it was'), 'saves only found marks');
-  await p.keyboard.press('Escape'); await many(p, ALL);
+  await find(p, ''); await many(p, ALL);
   // Pressing Save as Markdown twice quickly produces only one file.
   let downloads = 0;
   const onDl = () => { downloads++; };

@@ -62,9 +62,9 @@ try {
   await check('a backup time with " · 2" keeps every row aligned in the same columns', async () => {
     const dup = path.join(root, 'dup-sec'); fs.mkdirSync(dup);
     const [first, second] = fs.readdirSync(kept).filter((n) => n.endsWith('.zip')).sort();
-    fs.copyFileSync(path.join(kept, first), path.join(dup, 'a-same.zip'));
-    fs.copyFileSync(path.join(kept, first), path.join(dup, 'b-same.zip'));
-    fs.copyFileSync(path.join(kept, second), path.join(dup, 'c-other.zip'));
+    fs.copyFileSync(path.join(kept, first), path.join(dup, first));
+    fs.copyFileSync(path.join(kept, first), path.join(dup, first.replace(/\.zip$/, '-2.zip')));
+    fs.copyFileSync(path.join(kept, second), path.join(dup, second));
     await p.click('.back button:text-is("Change")'); await p.fill('.back-path', dup); await p.keyboard.press('Enter');
     await p.waitForFunction(() => document.querySelectorAll('.back-list li').length === 3);
     const times = await p.locator('.back-time').allTextContents();
