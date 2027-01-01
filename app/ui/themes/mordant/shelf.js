@@ -1,6 +1,6 @@
 // Mordant's shelf: books bound in painted cloth, standing on an inked line, with a plant grown from what you did to each.
 // js/shelf-plan.js decides where a book stands; this draws it. grow.js is the pen, wash.js the colour.
-import { boundCover, coverAspect, coverOf, h, onBoard, onRailLayout, pagesOf, scale, state, textZoom } from '../../js/theme-kit.js';
+import { boundCover, coverAspect, coverOf, h, noteShelfScroll, onBoard, onRailLayout, pagesOf, scale, state, textZoom } from '../../js/theme-kit.js';
 import { Grow as G } from './grow.js';
 import { Wash } from './wash.js';
 import { boundWidth, longest, plan, restOnRows, seenAt, spineTitle, standAgain, standAt, verticalWalker } from '../../js/shelf-plan.js';
@@ -424,7 +424,7 @@ export function shelf(el, ctx) {
 
   const sizeNow = () => { const css = getComputedStyle(el), room = now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight }; return [el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight), room.row, room.case, unit(), night()].join(); };
   let stood = 0; // where you left it. In a larger window the browser pulls it up before it is laid out again
-  el.addEventListener('scroll', () => { if (sizeNow() === size) stood = el.scrollTop; }, { passive: true });
+  el.addEventListener('scroll', () => { noteShelfScroll(); if (sizeNow() === size) stood = el.scrollTop; }, { passive: true });
   const name = h('span', { class: 'm-name', 'aria-hidden': 'true', style: { visibility: 'hidden', top: '0' } });
   const nameWide = (t) => {
     const k = unit() + '|' + t;

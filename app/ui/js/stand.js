@@ -89,7 +89,26 @@ export function coverAspect(w) {
 }
 
 const coverRgbCache = new Map();
-let sampleCanvas = null, sampleCtx = null;
+let sampleCanvas = null, sampleCtx = null, scrollQuietAt = 0;
+export function noteShelfScroll() { scrollQuietAt = performance.now() + 220; }
+const scheduleIdle = typeof globalThis.requestIdleCallback === 'function'
+  ? (fn) => globalThis.requestIdleCallback(fn, { timeout: 450 })
+  : (fn) => setTimeout(fn, 60);
+
+function queueCoverSample(img, src, root) {
+  const run = () => {
+    if (!root || !root.isConnected) return;
+    const wait = scrollQuietAt - performance.now();
+    if (wait > 0) { setTimeout(() => scheduleIdle(run), wait + 20); return; }
+    const sampled = sampleCoverEdge(img, src);
+    if (sampled && root.isConnected) {
+      const curNight = document.documentElement.dataset.light === 'night';
+      const curTheme = document.documentElement.dataset.theme || '';
+      root.style.setProperty('--bk-book-spine', boundClothCss(sampled, { night: curNight, theme: curTheme }));
+    }
+  };
+  scheduleIdle(run);
+}
 
 function parseHexRgb(hex) {
   if (!/^#[0-9a-f]{6}$/i.test(hex || '')) return null;
@@ -205,11 +224,12 @@ export function boundCover(w, b, u = 1, { onerror, onaspect } = {}) {
     draggable: 'false',
     onerror,
     onload() {
-      const sampled = sampleCoverEdge(img, src);
-      if (sampled && root) {
+      if (coverRgbCache.has(src)) {
         const curNight = document.documentElement.dataset.light === 'night';
         const curTheme = document.documentElement.dataset.theme || '';
-        root.style.setProperty('--bk-book-spine', boundClothCss(sampled, { night: curNight, theme: curTheme }));
+        if (root) root.style.setProperty('--bk-book-spine', boundClothCss(coverRgbCache.get(src), { night: curNight, theme: curTheme }));
+      } else {
+        queueCoverSample(img, src, root);
       }
       if (img.naturalWidth > 0 && img.naturalHeight > 0 && w.cover && (!w.cover.width || !w.cover.height)) {
         w.cover.width = img.naturalWidth;
@@ -223,8 +243,8 @@ export function boundCover(w, b, u = 1, { onerror, onaspect } = {}) {
     h('div', { class: 'st-bound-board' }, img),
     h('i', { class: 'st-bound-pages', 'aria-hidden': 'true' }));
   if (img.complete && img.naturalWidth > 0) {
-    const sampled = sampleCoverEdge(img, src);
-    if (sampled) root.style.setProperty('--bk-book-spine', boundClothCss(sampled, { night, theme }));
+    if (coverRgbCache.has(src)) root.style.setProperty('--bk-book-spine', boundClothCss(coverRgbCache.get(src), { night, theme }));
+    else queueCoverSample(img, src, root);
   }
   return root;
 }
@@ -407,7 +427,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   const roomNow = () => (now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight });
   const width = () => { const css = getComputedStyle(el); return el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight); };
   let stood = 0; // where you left it. In a larger window the browser pulls it up before it is laid out again
-  el.addEventListener('scroll', () => { if (sizeNow() === size) stood = el.scrollTop; }, { passive: true });
+  el.addEventListener('scroll', () => { noteShelfScroll(); if (sizeNow() === size) stood = el.scrollTop; }, { passive: true });
   const sizeNow = () => [width(), roomNow().row, roomNow().case, units(), night()].join();
 
   // On a bent shelf x is measured along the arc.
