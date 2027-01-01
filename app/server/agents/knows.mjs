@@ -37,7 +37,12 @@ import { anchorPlaces, bookWords, notePlace } from '../passage-blocks.mjs';
 import { compareNoteOrder, hasChapterReferenceHint, inFolders, isEverydayNoteTitle, isOldPaper, novelOf, novelOfNote, parseMentionedChapters, textMentionsNoteTitle } from '../team/novel.mjs';
 import { safeRejectedForChapter } from '../team/rejected.mjs';
 import { AGENT_DISPLAY_NAME } from './cli.mjs';
-import { mergeSources } from './turn-sources.mjs';
+import {
+  anythingClosedOrLeftOutSince,
+  createTurnGateContext,
+  maySourcesGoAlong,
+  mergeSources,
+} from './turn-sources.mjs';
 import { draftAsBook, draftNear } from './draft-near.mjs';
 import { given } from '../../ui/desk/withheld.js';
 
@@ -341,6 +346,8 @@ function normalizeStoryEntry(raw) {
     agent: typeof raw.agent === 'string' ? raw.agent : null,
     threadId: typeof raw.threadId === 'string' ? raw.threadId : null,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : null,
+    ...(Array.isArray(raw.sources) ? { sources: mergeSources(raw.sources) } : {}),
+    ...(typeof raw.unknownSince === 'string' && raw.unknownSince ? { unknownSince: raw.unknownSince } : {}),
   };
 }
 
@@ -362,7 +369,7 @@ export async function readBookStory(archiveDir, workId) {
   };
 }
 
-export async function readBookStoryAtHorizon(archiveDir, workId, horizon, { exclusions = null, archiveMap = null, chapters = [] } = {}) {
+export async function readBookStoryAtHorizon(archiveDir, workId, horizon, { exclusions = null, archiveMap = null, chapters = [], leftOutSet = null, gateCtx = null } = {}) {
   if (!horizon) return null;
   const story = await readBookStory(archiveDir, workId);
   if (story.entries.length === 0) return null;
@@ -375,16 +382,35 @@ export async function readBookStoryAtHorizon(archiveDir, workId, horizon, { excl
   }
   if (!chosen) return null;
 
+  const upTo = chapters.slice(0, chosen.horizon.chapterIdx + 1);
   if (exclusions && exclusions.items.length > 0) {
-    const upTo = chapters.slice(0, chosen.horizon.chapterIdx + 1);
     if (bookHasAnyExclusion(exclusions, workId, upTo, archiveMap, chosen.updatedAt)) {
       return null;
     }
   }
-  return chosen;
+
+  const chapterSources = upTo
+    .map((c) => c?.id || c?.textId)
+    .filter(Boolean)
+    .map((cid) => ({ ref: cid, kind: 'text', workId, textId: cid }));
+  const effectiveSources = mergeSources(
+    chapterSources,
+    Array.isArray(chosen.sources) ? chosen.sources : []
+  );
+
+  const ctx = gateCtx || ((exclusions?.items?.length || leftOutSet?.size) ? await createTurnGateContext(archiveDir) : null);
+  if (ctx) {
+    if (chosen.unknownSince && anythingClosedOrLeftOutSince(chosen.unknownSince, ctx.exclusions, ctx.allAllowances)) {
+      return null;
+    }
+    const verdict = await maySourcesGoAlong(ctx, effectiveSources, { turnAt: chosen.updatedAt });
+    if (!verdict.allowed) return null;
+  }
+
+  return { ...chosen, effectiveSources };
 }
 
-export async function saveBookStory(archiveDir, workId, { horizon, summary, agent = null, threadId = null }) {
+export async function saveBookStory(archiveDir, workId, { horizon, summary, agent = null, threadId = null, sources = null, unknownSince = null }) {
   const cleanSummary = typeof summary === 'string' ? summary.trim() : '';
   if (!cleanSummary || !workId || !horizon || !Number.isInteger(horizon.chapterIdx) || !Number.isInteger(horizon.blockIdx)) {
     return null;
@@ -407,6 +433,8 @@ export async function saveBookStory(archiveDir, workId, { horizon, summary, agen
       agent: agent || null,
       threadId: threadId || null,
       updatedAt: new Date().toISOString(),
+      ...(Array.isArray(sources) ? { sources: mergeSources(sources) } : {}),
+      ...(typeof unknownSince === 'string' && unknownSince ? { unknownSince } : {}),
     };
 
     const kept = existing.entries.filter((e) => {
@@ -4095,6 +4123,8 @@ export async function gatherContext(
       exclusions,
       archiveMap,
       chapters,
+      leftOutSet,
+      gateCtx: await getSharedAuditCtx(),
     });
   }
   const storySoFar = storyEntry ? clipText(storyEntry.summary, cBudget) : '';
@@ -4356,6 +4386,10 @@ export async function gatherContext(
       kind: 'story-so-far',
       title: `${bookTitle} · Story so far`,
       text: storySoFar,
+      ...(Array.isArray(storyEntry?.effectiveSources) && storyEntry.effectiveSources.length
+        ? { sources: storyEntry.effectiveSources }
+        : {}),
+      ...(storyEntry?.unknownSince ? { unknownSince: storyEntry.unknownSince } : {}),
     }] : []),
     ...bookNotes,
     ...earlierHits,

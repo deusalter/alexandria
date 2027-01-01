@@ -738,45 +738,49 @@ function followRenameLog(renameLines, rel, sinceAt = null) {
 /**
  * Resolve the current archive ref(s) of a `note:<rel>` or `note-folder:<rel>` source entry,
  * following moves and renames made by the app or by another program.
+ *
+ * Returns `{ refs: string[], unknown: boolean }`:
+ * - As long as a file/folder still stands at the recorded path, that recorded path is ALWAYS
+ *   included in `refs`; any other place found by file identity, rename records, or content
+ *   hash is an ADDITIONAL address, never a replacement.
+ * - A move is concluded only when the old place is empty and another live file/folder is found.
+ * - When the old place is empty and neither identity, rename records, nor content hash leads
+ *   to any live file/folder on disk, returns `{ refs: [original], unknown: true }`.
  */
 async function resolveNoteSourceRefs(ctx, src, turnAt) {
   const ref = src.ref;
   const isFolder = ref.startsWith(FOLDER_PREFIX);
   const prefix = isFolder ? FOLDER_PREFIX : NOTE_PREFIX;
   const rel = normalizeNoteRel(ref.slice(prefix.length));
-  if (!rel) return [ref];
+  if (!rel) return { refs: [ref], unknown: false };
 
   const st = ctx.statNote(rel);
-  if (!isFolder && st?.isFile) {
-    if (src.fileId && st.fileId && st.fileId === src.fileId) {
-      return [`${NOTE_PREFIX}${rel}`];
-    }
-    if (!src.fileId) {
-      // Legacy source without fileId: still check rename log, outside watcher, and formerNames.
-      const out = new Set([`${NOTE_PREFIX}${rel}`]);
-      const outside = renamedOutside(ctx.archiveDir, rel);
-      if (outside?.to) out.add(`${NOTE_PREFIX}${outside.to}`);
-      const scan = await ctx.getNoteScan();
-      const followed = followRenameLog(scan.renameLines, rel, turnAt);
-      if (followed) out.add(`${NOTE_PREFIX}${followed}`);
-      const fNow = scan.formerByLow.get(sameName(rel));
-      if (fNow) for (const p of fNow) out.add(`${NOTE_PREFIX}${p}`);
-      return [...out];
-    }
+  const existsHere = isFolder ? Boolean(st?.isDir) : Boolean(st?.isFile);
+  if (!isFolder && st?.isFile && src.fileId && st.fileId && st.fileId === src.fileId) {
+    return { refs: [`${NOTE_PREFIX}${rel}`], unknown: false };
   }
   if (isFolder && st?.isDir && !src.fileId) {
-    return [`${FOLDER_PREFIX}${rel}`];
+    return { refs: [`${FOLDER_PREFIX}${rel}`], unknown: false };
   }
 
-  // Note/folder moved, renamed, replaced, or deleted — scan current notes once per request.
+  // Note/folder moved, renamed, replaced by an atomic save, or gone from its old path — scan once per request.
   const scan = await ctx.getNoteScan();
   const resolved = new Set();
+  const liveAt = (p) => {
+    const s = ctx.statNote(p);
+    return isFolder ? Boolean(s?.isDir) : Boolean(s?.isFile);
+  };
+
+  // While a file/folder still stands at the recorded address, always check that recorded address too.
+  if (existsHere) {
+    resolved.add(`${prefix}${rel}`);
+  }
 
   // 1. Exact OS file identity (`fileId`) — works across single-note rename, folder rename,
   //    edits after move, and server restarts.
   if (!isFolder && src.fileId && scan.byFileId.has(src.fileId)) {
     for (const p of scan.byFileId.get(src.fileId)) {
-      resolved.add(`${NOTE_PREFIX}${p}`);
+      if (liveAt(p)) resolved.add(`${NOTE_PREFIX}${p}`);
     }
   }
 
@@ -790,49 +794,58 @@ async function resolveNoteSourceRefs(ctx, src, turnAt) {
       const oldPrefix = `${sameName(oldFolder)}/`;
       if (sameName(rel).startsWith(oldPrefix)) {
         const suffix = rel.slice(oldFolder.length + 1);
+        let added = false;
         for (const newDir of movedDirs) {
-          resolved.add(`${NOTE_PREFIX}${newDir}/${suffix}`);
+          const cand = `${newDir}/${suffix}`;
+          if (liveAt(cand)) {
+            resolved.add(`${NOTE_PREFIX}${cand}`);
+            added = true;
+          }
         }
-        break;
+        if (added) break;
       }
     }
   }
 
   // 3. In-app rename log (`history/renamed/`).
   const followed = followRenameLog(scan.renameLines, rel, turnAt);
-  if (followed) {
+  if (followed && liveAt(followed)) {
     resolved.add(`${prefix}${followed}`);
-  } else {
+  } else if (!existsHere) {
     // Also check without timestamp filter when the file is gone from disk (e.g. clock skew).
     const followedAny = followRenameLog(scan.renameLines, rel, null);
-    if (followedAny && !st) resolved.add(`${prefix}${followedAny}`);
+    if (followedAny && liveAt(followedAny)) resolved.add(`${prefix}${followedAny}`);
   }
 
   // 4. In-memory external rename watcher (`renamed-outside.mjs`).
   if (!isFolder) {
     const outside = renamedOutside(ctx.archiveDir, rel);
-    if (outside?.to) resolved.add(`${NOTE_PREFIX}${outside.to}`);
+    if (outside?.to && liveAt(outside.to)) resolved.add(`${NOTE_PREFIX}${outside.to}`);
   }
 
   // 5. Former paths recorded by `moved-outside.mjs`.
   const fNow = scan.formerByLow.get(sameName(rel));
   if (fNow) {
-    for (const p of fNow) resolved.add(`${NOTE_PREFIX}${p}`);
+    for (const p of fNow) {
+      if (liveAt(p)) resolved.add(`${prefix}${p}`);
+    }
   }
 
-  // 6. Content hash fallback (for copy-then-delete moves where inode changed, matching `moved-outside.mjs`).
-  if (!isFolder && resolved.size === 0 && src.hash && src.says) {
+  // 6. Content hash fallback (always additional when `existsHere`; concludes a move only when `!existsHere`).
+  if (!isFolder && src.hash && src.says && (existsHere || resolved.size === 0)) {
     const byContent = await scan.findByHash(src.hash);
-    for (const p of byContent) resolved.add(`${NOTE_PREFIX}${p}`);
+    for (const p of byContent) {
+      if (liveAt(p)) resolved.add(`${NOTE_PREFIX}${p}`);
+    }
   }
 
-  // 7. If nothing found on disk (deleted or untracked), check the original address itself so
-  //    closing its path or folder still keeps the turn out.
-  if (resolved.size === 0) {
-    resolved.add(`${prefix}${rel}`);
+  // 7. Old place is empty and neither identity, rename records, nor content hash led anywhere live:
+  //    provenance is unknown (not open).
+  if (!existsHere && resolved.size === 0) {
+    return { refs: [`${prefix}${rel}`], unknown: true };
   }
 
-  return [...resolved];
+  return { refs: [...resolved], unknown: false };
 }
 
 /**
@@ -932,10 +945,23 @@ async function buildLegacySourcesFromTurn(ctx, thread, turn, seenTurnKeys = new 
           if (!found) return false;
           refTurns = [found];
         } else if (Array.isArray(it.turnIds) && it.turnIds.length > 0) {
+          const seenIds = new Set();
           for (const tid of it.turnIds) {
             const found = turns.find((t) => t?.id === tid);
             if (!found) return false;
+            seenIds.add(found.id);
             refTurns.push(found);
+          }
+          // Legacy `turnIds` lists could omit follow-up turns included in an excerpt: include
+          // every turn of the referenced conversation recorded up to `rec.at` as well.
+          const recMs = rec.at ? Date.parse(rec.at) : NaN;
+          for (const t of turns) {
+            if (!t || (t.id && seenIds.has(t.id))) continue;
+            if (Number.isFinite(recMs) && t.at) {
+              const tMs = Date.parse(t.at);
+              if (Number.isFinite(tMs) && tMs > recMs + 1000) continue;
+            }
+            refTurns.push(t);
           }
         } else {
           const recMs = rec.at ? Date.parse(rec.at) : NaN;
@@ -969,6 +995,14 @@ async function buildLegacySourcesFromTurn(ctx, thread, turn, seenTurnKeys = new 
         continue;
       }
       if (it.kind === 'state') continue;
+      if (it.kind === 'story-so-far') {
+        if (Array.isArray(it.sources) && it.sources.length > 0) {
+          out.push(...it.sources);
+        } else {
+          // Legacy story item without recorded chapter/source addresses: cannot be placed.
+          return false;
+        }
+      }
       if (refStr) {
         addRefSource(out, ctx.archiveDir, refStr, {
           kind: it.kind,
@@ -984,6 +1018,9 @@ async function buildLegacySourcesFromTurn(ctx, thread, turn, seenTurnKeys = new 
             for (const f of ann.further || []) {
               addRefSource(out, ctx.archiveDir, f, { kind: 'block', workId: ann.workId || it.workId, textId: f.split(/[:#]/)[0] });
             }
+          } else if (!Array.isArray(it.extraTargets)) {
+            // Mark is no longer on disk and this legacy ledger entry did not record its full target list.
+            return false;
           }
         }
       }
@@ -1094,6 +1131,127 @@ async function resolveWorkIdForSource(ctx, archiveMap, rawRef, explicitWorkId = 
 }
 
 /**
+ * Check a flat list of source addresses against current exclusions and per-work leave-outs.
+ * Used both by `mayTurnGoAlong` and by saved book stories (`story.json`).
+ */
+export async function maySourcesGoAlong(
+  ctx,
+  sources,
+  { turnAt = null, matchKeptFn = null } = {}
+) {
+  const { exclusions, hasExclusions, allAllowances, hasAnyLeftOut } = ctx;
+  if (!hasExclusions && !hasAnyLeftOut) return { allowed: true };
+  const archiveMap = hasExclusions ? await ctx.getArchiveMap() : null;
+  const matchEx = (ref, meta) => (matchKeptFn
+    ? matchKeptFn(exclusions, ref, meta, archiveMap)
+    : matchExclusion(exclusions, ref, meta, archiveMap));
+
+  for (const src of Array.isArray(sources) ? sources : []) {
+    if (!src || !src.ref) continue;
+    const isNoteLike = src.ref.startsWith(NOTE_PREFIX) || src.ref.startsWith(FOLDER_PREFIX);
+    let currentRefs = [src.ref];
+    if (isNoteLike) {
+      const resolved = await resolveNoteSourceRefs(ctx, src, turnAt);
+      if (resolved.unknown) {
+        return {
+          allowed: false,
+          ref: src.ref,
+          matchedExclusion: src.ref,
+          reason: 'Earlier turn draws on a note that can no longer be placed.',
+        };
+      }
+      currentRefs = resolved.refs;
+    }
+
+    for (const curRef of currentRefs) {
+      const workId = await resolveWorkIdForSource(ctx, archiveMap, curRef, src.workId);
+      const textId = src.textId || (curRef.startsWith('t-') ? curRef.split(/[:#]/)[0] : undefined);
+
+      if (hasExclusions) {
+        const hit = matchEx(curRef, {
+          workId: workId || undefined,
+          textId: textId || undefined,
+          kind: src.kind,
+          at: turnAt,
+        });
+        if (hit) {
+          return {
+            allowed: false,
+            ref: curRef,
+            matchedExclusion: hit.ref,
+            reason: hit.reason || `Earlier turn draws on private item (${hit.label || hit.ref}).`,
+          };
+        }
+        // Legacy mark fallback: if a live mark still exists on disk and has `further` blocks not
+        // yet flattened onto a legacy source list, check them too.
+        if (curRef.startsWith('a-')) {
+          const annMap = await ctx.getAnnotationMap();
+          const ann = annMap.get(curRef);
+          if (ann) {
+            for (const extra of [ann.textId, ann.target, ...(ann.further || [])]) {
+              if (!extra || extra === curRef) continue;
+              const eHit = matchEx(extra, {
+                workId: ann.workId || workId || undefined,
+                textId: extra.startsWith('t-') ? extra.split(/[:#]/)[0] : ann.textId || undefined,
+                at: turnAt,
+              });
+              if (eHit) {
+                return {
+                  allowed: false,
+                  ref: extra,
+                  matchedExclusion: eHit.ref,
+                  reason: eHit.reason || `Earlier turn draws on private item (${eHit.label || eHit.ref}).`,
+                };
+              }
+            }
+          }
+        }
+      }
+
+      if (hasAnyLeftOut && !String(src.kind || '').startsWith('agent-memory')) {
+        const allow = workId ? allAllowances.get(workId) : null;
+        if (allow && allow.leftOutList.length > 0) {
+          const kind = mapLeftOutKind(curRef, src.kind);
+          let lo = null;
+          if (src.kind === 'project-rule' || src.kind === 'skill') {
+            // Rules/skills only drop on explicit ref leave-out (not `kind:notes`).
+            if (allow.refs.has(curRef)) lo = allow.leftOutInfo(curRef, 'note');
+          } else {
+            lo = allow.leftOutInfo(curRef, kind);
+            if (!lo && kind === 'story') lo = allow.leftOutInfo('kind:story', 'story');
+            if (!lo && textId && textId !== curRef) lo = allow.leftOutInfo(textId, 'chapter');
+            if (!lo && (kind === 'note' || kind === 'book' || kind === 'manuscript' || curRef.startsWith('a-'))) {
+              lo = allow.leftOutInfo(workId, 'book');
+            }
+            if (!lo && curRef.startsWith('a-')) {
+              const annMap = await ctx.getAnnotationMap();
+              const ann = annMap.get(curRef);
+              if (ann) {
+                for (const extra of [ann.textId, ann.target, ...(ann.further || [])]) {
+                  if (!extra) continue;
+                  lo = allow.leftOutInfo(extra, 'chapter');
+                  if (lo) break;
+                }
+              }
+            }
+          }
+          if (lo) {
+            return {
+              allowed: false,
+              ref: curRef,
+              matchedExclusion: lo.ref,
+              leftOut: lo,
+              reason: `${lo.label} is left out for this book.`,
+            };
+          }
+        }
+      }
+    }
+  }
+  return { allowed: true };
+}
+
+/**
  * The single function that answers "may this turn go along now?" for every place in the app.
  *
  * Returns:
@@ -1198,99 +1356,9 @@ export async function mayTurnGoAlong(
   }
 
   // 2. Check EVERY address on the flat list against current exclusions and per-work leave-outs.
-  if (hasExclusions || hasAnyLeftOut) {
-    for (const src of sources) {
-      if (!src || !src.ref) continue;
-      const isNoteLike = src.ref.startsWith(NOTE_PREFIX) || src.ref.startsWith(FOLDER_PREFIX);
-      const currentRefs = isNoteLike
-        ? await resolveNoteSourceRefs(ctx, src, turnAt)
-        : [src.ref];
-
-      for (const curRef of currentRefs) {
-        const workId = await resolveWorkIdForSource(ctx, archiveMap, curRef, src.workId);
-        const textId = src.textId || (curRef.startsWith('t-') ? curRef.split(/[:#]/)[0] : undefined);
-
-        if (hasExclusions) {
-          const hit = matchEx(curRef, {
-            workId: workId || undefined,
-            textId: textId || undefined,
-            kind: src.kind,
-            at: turnAt,
-          });
-          if (hit) {
-            return {
-              allowed: false,
-              ref: curRef,
-              matchedExclusion: hit.ref,
-              reason: hit.reason || `Earlier turn draws on private item (${hit.label || hit.ref}).`,
-            };
-          }
-          // Legacy mark fallback: if a live mark still exists on disk and has `further` blocks not
-          // yet flattened onto a legacy source list, check them too.
-          if (curRef.startsWith('a-')) {
-            const annMap = await ctx.getAnnotationMap();
-            const ann = annMap.get(curRef);
-            if (ann) {
-              for (const extra of [ann.textId, ann.target, ...(ann.further || [])]) {
-                if (!extra || extra === curRef) continue;
-                const eHit = matchEx(extra, {
-                  workId: ann.workId || workId || undefined,
-                  textId: extra.startsWith('t-') ? extra.split(/[:#]/)[0] : ann.textId || undefined,
-                  at: turnAt,
-                });
-                if (eHit) {
-                  return {
-                    allowed: false,
-                    ref: extra,
-                    matchedExclusion: eHit.ref,
-                    reason: eHit.reason || `Earlier turn draws on private item (${eHit.label || eHit.ref}).`,
-                  };
-                }
-              }
-            }
-          }
-        }
-
-        if (hasAnyLeftOut && !String(src.kind || '').startsWith('agent-memory')) {
-          const allow = workId ? allAllowances.get(workId) : null;
-          if (allow && allow.leftOutList.length > 0) {
-            const kind = mapLeftOutKind(curRef, src.kind);
-            let lo = null;
-            if (src.kind === 'project-rule' || src.kind === 'skill') {
-              // Rules/skills only drop on explicit ref leave-out (not `kind:notes`).
-              if (allow.refs.has(curRef)) lo = allow.leftOutInfo(curRef, 'note');
-            } else {
-              lo = allow.leftOutInfo(curRef, kind);
-              if (!lo && kind === 'story') lo = allow.leftOutInfo('kind:story', 'story');
-              if (!lo && textId && textId !== curRef) lo = allow.leftOutInfo(textId, 'chapter');
-              if (!lo && (kind === 'note' || kind === 'book' || kind === 'manuscript' || curRef.startsWith('a-'))) {
-                lo = allow.leftOutInfo(workId, 'book');
-              }
-              if (!lo && curRef.startsWith('a-')) {
-                const annMap = await ctx.getAnnotationMap();
-                const ann = annMap.get(curRef);
-                if (ann) {
-                  for (const extra of [ann.textId, ann.target, ...(ann.further || [])]) {
-                    if (!extra) continue;
-                    lo = allow.leftOutInfo(extra, 'chapter');
-                    if (lo) break;
-                  }
-                }
-              }
-            }
-            if (lo) {
-              return {
-                allowed: false,
-                ref: curRef,
-                matchedExclusion: lo.ref,
-                leftOut: lo,
-                reason: `${lo.label} is left out for this book.`,
-              };
-            }
-          }
-        }
-      }
-    }
+  const srcVerdict = await maySourcesGoAlong(ctx, sources, { turnAt, matchKeptFn });
+  if (!srcVerdict.allowed) {
+    return srcVerdict;
   }
 
   // 3. Check directives, agent memory updates, and explicit archive refs written in the turn text.

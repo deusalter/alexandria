@@ -18,7 +18,7 @@ import { keepQuickAnswer, runConversationTurn } from '../server/agents/threads.m
 import { setExclusion } from '../server/memory/index.mjs';
 import { refsFollow } from '../server/notes/followed.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
-import { moveNoteOrFolder } from '../server/notes/store.mjs';
+import { moveNoteOrFolder, saveNote } from '../server/notes/store.mjs';
 import { answerCheck } from '../server/team/since.mjs';
 
 function makeRng(seed) {
@@ -56,6 +56,7 @@ async function createHistoryArchive(dir) {
   await fs.mkdir(path.join(dir, 'memory', 'yours'), { recursive: true });
   await fs.mkdir(path.join(dir, 'memory', 'notes', 'FolderA'), { recursive: true });
   await fs.mkdir(path.join(dir, 'memory', 'notes', 'FolderB'), { recursive: true });
+  await fs.mkdir(path.join(dir, 'memory', 'notes', 'FolderCopy'), { recursive: true });
   await fs.mkdir(path.join(dir, 'summons'), { recursive: true });
   await fs.mkdir(path.join(dir, 'notes'), { recursive: true });
 
@@ -80,20 +81,26 @@ async function createHistoryArchive(dir) {
     date: DAY1, kind: 'note', quote: `${p2Text.slice(p2LastWord)}\n\n${p3Text.slice(0, 21)}`, note: 'MK_MARK_A1 Lantern bridge note.',
   }) + '\n', 'utf8');
 
-  await fs.writeFile(path.join(dir, 'memory', 'yours', `${DAY1}.json`), JSON.stringify({
-    id: `h-${DAY1}`, date: DAY1, title: 'Day 1 main', kind: 'reflection', voice: 'you',
-    text: ['MK_DAY1_A Reflections on the lanterns and boats today.'],
-  }), 'utf8');
-  await fs.writeFile(path.join(dir, 'memory', 'yours', `${DAY1}-b.json`), JSON.stringify({
-    id: `h-${DAY1}-b`, date: DAY1, title: 'Day 1 evening', kind: 'reflection', voice: 'you',
-    text: ['MK_DAY1_B Evening ledger thoughts beside the bridge.'],
-  }), 'utf8');
-  await fs.writeFile(path.join(dir, 'memory', 'yours', `${DAY2}.json`), JSON.stringify({
-    id: `h-${DAY2}`, date: DAY2, title: 'Day 2 main', kind: 'reflection', voice: 'you',
-    text: ['MK_DAY2_A Second morning at the harbour pier.'],
-  }), 'utf8');
+  await fs.writeFile(
+    path.join(dir, 'memory', 'yours', `${DAY1}.md`),
+    `---\nid: h-${DAY1}\ndate: ${DAY1}\ntitle: Day 1 main\nkind: reflection\nvoice: you\n---\n\nMK_DAY1_A Reflections on the lanterns and boats today.\n`,
+    'utf8'
+  );
+  await fs.writeFile(
+    path.join(dir, 'memory', 'yours', `${DAY1}-b.md`),
+    `---\nid: h-${DAY1}-b\ndate: ${DAY1}\ntitle: Day 1 evening\nkind: reflection\nvoice: you\n---\n\nMK_DAY1_B Evening ledger thoughts beside the bridge.\n`,
+    'utf8'
+  );
+  await fs.writeFile(
+    path.join(dir, 'memory', 'yours', `${DAY2}.md`),
+    `---\nid: h-${DAY2}\ndate: ${DAY2}\ntitle: Day 2 main\nkind: reflection\nvoice: you\n---\n\nMK_DAY2_A Second morning at the harbour pier.\n`,
+    'utf8'
+  );
 
-  await fs.writeFile(path.join(dir, 'memory', 'notes', 'FolderA', 'Alpha.md'), '# Alpha\n\nMK_NOTE_1 Unique copper plate notes about the harbour bridge.\n', 'utf8');
+  const alphaBody = '# Alpha\n\nMK_NOTE_1 Unique copper plate notes about the harbour bridge.\n';
+  await fs.writeFile(path.join(dir, 'memory', 'notes', 'FolderA', 'Alpha.md'), alphaBody, 'utf8');
+  // Duplicate file holding the same initial text, left untouched when Alpha is edited.
+  await fs.writeFile(path.join(dir, 'memory', 'notes', 'FolderCopy', 'Twin.md'), alphaBody, 'utf8');
   await fs.writeFile(path.join(dir, 'memory', 'notes', 'FolderB', 'Beta.md'), '# Beta\n\nMK_NOTE_2 Separate silver seal notes about the timber quay.\n', 'utf8');
 
   await fs.writeFile(path.join(dir, 'manuscripts', 'ms-quill', 'manuscript.json'), JSON.stringify({
@@ -115,6 +122,87 @@ try {
   let totalSteps = 0;
   let totalPromptsChecked = 0;
   let totalTeamChecks = 0;
+  const everSeenKeys = new Set();
+
+  // Positive baseline check: confirm every expected source marker actually reaches the prompt
+  // before any closing or leave-out, so absence checks later cannot pass vacuously.
+  {
+    const baseDir = path.join(rootTmp, 'baseline-positive');
+    await createHistoryArchive(baseDir);
+    try {
+      const seenPrompts = [];
+      const captureRunner = async (opts) => {
+        seenPrompts.push(opts.prompt || '');
+        opts.onDelta?.('Baseline reply.');
+        return 'Baseline reply.';
+      };
+      const askBase = (spec) => runConversationTurn(baseDir, {
+        agent: 'claude',
+        place: spec.place,
+        prompt: spec.prompt,
+        anchor: spec.anchor,
+        ...(spec.horizonHint ? { horizonHint: spec.horizonHint } : {}),
+        allowRearrange: false,
+        useMcp: false,
+        runner: captureRunner,
+      });
+
+      await askBase({
+        place: 'reader',
+        anchor: { workId: 'w-voyage', textId: 't-voyage-1', ref: 't-voyage-1:1', block: 't-voyage-1:1' },
+        horizonHint: { wholePage: true, pageEnd: { textId: 't-voyage-1', block: 't-voyage-1:3' } },
+        prompt: 'Why the lanterns on the bridge?',
+      });
+      const readerP = seenPrompts.at(-1);
+      for (const mk of ['MK_BK_P1', 'MK_BK_P2', 'MK_BK_P3', 'MK_MARK_A1']) {
+        assert.ok(readerP.includes(mk), `baseline reader prompt must include ${mk}`);
+      }
+
+      await askBase({
+        place: 'human-memory',
+        anchor: { ref: `h-${DAY1}` },
+        prompt: 'Review day one lanterns.',
+      });
+      const day1P = seenPrompts.at(-1);
+      assert.ok(day1P.includes('MK_DAY1_A'), 'baseline single-day prompt must include MK_DAY1_A');
+      assert.ok(day1P.includes('MK_DAY1_B'), 'baseline single-day prompt must include MK_DAY1_B');
+
+      await askBase({
+        place: 'human-memory',
+        anchor: { refs: [`h-${DAY1}`, `h-${DAY2}`] },
+        prompt: 'Compare both days.',
+      });
+      const twoDayP = seenPrompts.at(-1);
+      for (const mk of ['MK_DAY1_A', 'MK_DAY1_B', 'MK_DAY2_A']) {
+        assert.ok(twoDayP.includes(mk), `baseline two-day prompt must include ${mk}`);
+      }
+
+      await askBase({
+        place: 'notes',
+        anchor: { ref: 'note:FolderA/Alpha.md' },
+        prompt: 'What does Alpha say?',
+      });
+      assert.ok(seenPrompts.at(-1).includes('MK_NOTE_1'), 'baseline Alpha note prompt must include MK_NOTE_1');
+
+      await askBase({
+        place: 'notes',
+        anchor: { ref: 'note:FolderB/Beta.md' },
+        prompt: 'What does Beta say?',
+      });
+      assert.ok(seenPrompts.at(-1).includes('MK_NOTE_2'), 'baseline Beta note prompt must include MK_NOTE_2');
+
+      await askBase({
+        place: 'studio',
+        anchor: { ref: 'ms-quill/01', textId: 'ms-quill/01' },
+        prompt: 'How does the draft open?',
+      });
+      assert.ok(seenPrompts.at(-1).includes('MK_MS_CH1'), 'baseline studio prompt must include MK_MS_CH1');
+    } finally {
+      try { closeArchiveIndex(baseDir); } catch {}
+      try { await closeNoteIndex(baseDir); } catch {}
+      await fs.rm(baseDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
 
   async function runOneHistory(h) {
     const openOnly = h < OPEN_ONLY_HISTORIES;
@@ -177,6 +265,7 @@ try {
       for (const s of SOURCE_DEFS) {
         if (prompt.includes(s.marker)) {
           seenKeys.add(s.key);
+          everSeenKeys.add(s.key);
           assert.ok(
             !isSourceWithheld(s.key),
             `History ${h} (seed ${20261231 + h * 7919}): leaked withheld source ${s.key} (${s.marker}) directly in prompt`
@@ -226,8 +315,8 @@ try {
       for (let step = 0; step < STEPS_PER_HISTORY; step++) {
         totalSteps += 1;
         const ops = openOnly
-          ? ['ask', 'ask', 'continue', 'continue', 'quick', 'keep', 'day', 'two-days', 'team', 'rename-app', 'restart']
-          : ['ask', 'continue', 'continue', 'quick', 'keep', 'day', 'two-days', 'team', 'rename-app', 'rename-ext', 'close', 'open', 'leave-out', 'put-back', 'restart'];
+          ? ['ask', 'ask', 'continue', 'continue', 'quick', 'keep', 'day', 'two-days', 'team', 'save-note', 'rename-app', 'restart']
+          : ['ask', 'continue', 'continue', 'quick', 'keep', 'day', 'two-days', 'team', 'save-note', 'rename-app', 'rename-ext', 'close', 'open', 'leave-out', 'put-back', 'restart'];
         const op = step === 0 ? 'ask' : pick(ops);
 
         if (op === 'ask' || op === 'day' || op === 'two-days') {
@@ -362,6 +451,15 @@ try {
               `Open-only history ${h} step ${step}: team answerCheck rejected open ${target.id}:${turnId}`
             );
           }
+        } else if (op === 'save-note') {
+          const curPath = notePaths.note1;
+          try {
+            const abs = path.join(dir, 'memory', 'notes', curPath);
+            const cur = await fs.readFile(abs, 'utf8');
+            await saveNote(dir, curPath, `${cur}\nExtra line ${step}.\n`);
+          } catch {
+            // Skip if locked or missing.
+          }
         } else if (op === 'rename-app') {
           renameSeq += 1;
           const oldPath = notePaths.note1;
@@ -450,7 +548,11 @@ try {
     }
   }));
 
-  console.log(`All ${TOTAL_HISTORIES} randomized histories passed (${totalSteps} steps, ${totalPromptsChecked} prompts checked, ${totalTeamChecks} team checks, 0 leaks, 0 false drops)`);
+  for (const s of SOURCE_DEFS) {
+    assert.ok(everSeenKeys.has(s.key), `Expected source ${s.key} (${s.marker}) to be observed during randomized histories`);
+  }
+
+  console.log(`All ${TOTAL_HISTORIES} randomized histories passed (${totalSteps} steps, ${totalPromptsChecked} prompts checked, ${totalTeamChecks} team checks, all ${everSeenKeys.size} sources exercised, 0 leaks, 0 false drops)`);
 } finally {
   if (origAppData === undefined) delete process.env.ALEXANDRIA_APP_DATA;
   else process.env.ALEXANDRIA_APP_DATA = origAppData;

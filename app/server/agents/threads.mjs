@@ -2609,14 +2609,26 @@ export async function runConversationTurn(
     }
     const ms = Date.now() - startedAt;
 
-    // Persist "the story so far" with the book whenever an answer returned one (separate from visible prose).
+    if (effectiveUseMcp && outboundRecord?.id) {
+      const mcpSources = await collectMcpReadSources(resolvedArchiveDir, agent, outboundRecord.id);
+      if (mcpSources.length) turnSources = mergeSources(turnSources || [], mcpSources);
+    }
+
+    // Persist "the story so far" with the book whenever an answer returned one (separate from visible prose),
+    // carrying the flat source addresses of everything it was made from.
     let savedStory = null;
     if (!isQuick && safeKnowsCtx?.isBook && parsed.story) {
+      const storyChapSources = (safeKnowsCtx.chaptersUpToHorizon || [])
+        .map((c) => c?.id || c?.textId)
+        .filter(Boolean)
+        .map((cid) => ({ ref: cid, kind: 'text', workId: safeKnowsCtx.workId, textId: cid }));
       savedStory = await saveBookStory(resolvedArchiveDir, safeKnowsCtx.workId, {
         horizon: safeKnowsCtx.horizon,
         summary: parsed.story,
         agent,
         threadId: thread.id,
+        sources: mergeSources(storyChapSources, turnSources || []),
+        ...(turnUnknownSince ? { unknownSince: turnUnknownSince } : {}),
       }).catch(() => null);
     }
 
@@ -2637,11 +2649,6 @@ export async function runConversationTurn(
       memoryResult.refused.push({ action: /"action"\s*:\s*"(?:withdraw|retract)"/i.test(parsed.raw) ? 'withdraw' : null, reason: 'What the agent wrote could not be read.' });
     }
     if (useMcp) memoryResult.applied.unshift(...await memoryChangedByTools(resolvedArchiveDir, agent, outboundRecord.id));
-
-    if (effectiveUseMcp && outboundRecord?.id) {
-      const mcpSources = await collectMcpReadSources(resolvedArchiveDir, agent, outboundRecord.id);
-      if (mcpSources.length) turnSources = mergeSources(turnSources || [], mcpSources);
-    }
 
     const doneAt = new Date().toISOString();
     const savedThread = await withArchiveLock(resolvedArchiveDir, 'summons', async () => {

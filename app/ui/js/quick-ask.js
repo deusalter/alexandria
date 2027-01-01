@@ -273,7 +273,6 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
   };
   if (onSaveDraft) session.onSaveDraft = onSaveDraft;
   if (onReopen) session.reopen = onReopen;
->>>>>>> origin/suites/joined-0213i
   let removing = false;
   let closed = false;
 

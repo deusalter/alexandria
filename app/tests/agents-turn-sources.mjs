@@ -8,9 +8,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { closeArchiveIndex, ensureArchiveLayout } from '../server/archive.mjs';
 import { resetConversationRunner, setConversationRunner } from '../server/agents/cli.mjs';
+import { setBookLeftOut } from '../server/agents/knows.mjs';
 import { startServer } from '../server/index.mjs';
 import { todayIso } from '../server/fs-atomic.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
+import { answerCheck } from '../server/team/since.mjs';
 
 function parseSse(text) {
   const events = [];
@@ -74,15 +76,8 @@ async function makeFixture() {
     'utf8'
   );
   await fs.writeFile(
-    path.join(archiveDir, 'memory', 'yours', `${today}.json`),
-    JSON.stringify({
-      id: `h-${today}`,
-      date: today,
-      title: 'Today entry',
-      kind: 'reflection',
-      voice: 'you',
-      text: ['TODAY_MAIN_TOKEN Thinking about boats, lanterns, and the winter bridge.'],
-    }, null, 2),
+    path.join(archiveDir, 'memory', 'yours', `${today}.md`),
+    `---\nid: h-${today}\ndate: ${today}\ntitle: Today entry\nkind: reflection\nvoice: you\n---\n\nTODAY_MAIN_TOKEN Thinking about boats, lanterns, and the winter bridge.\n`,
     'utf8'
   );
   await fs.writeFile(
@@ -645,15 +640,8 @@ try {
     const fx = await makeFixture();
     try {
       await fs.writeFile(
-        path.join(fx.archiveDir, 'memory', 'yours', `${fx.today}-second.json`),
-        JSON.stringify({
-          id: `h-${fx.today}-second`,
-          date: fx.today,
-          title: 'Second entry',
-          kind: 'reflection',
-          voice: 'you',
-          text: ['SECOND_ENTRY_TOKEN Details about the afternoon ledger.'],
-        }, null, 2),
+        path.join(fx.archiveDir, 'memory', 'yours', `${fx.today}-second.md`),
+        `---\nid: h-${fx.today}-second\ndate: ${fx.today}\ntitle: Second entry\nkind: reflection\nvoice: you\n---\n\nSECOND_ENTRY_TOKEN Details about the afternoon ledger.\n`,
         'utf8'
       );
       await fx.restart();
@@ -765,6 +753,351 @@ try {
       });
       assert.equal(cont.status, 200, cont.text);
       assert.ok(!fx.seen[idx].prompt.includes('PARTIAL_RIBBON_STOPPED_TOK'), 'stopped partial turn stays out once its source closes');
+    } finally {
+      await fx.cleanup();
+    }
+  }
+
+  // =========================================================================
+  // Case 8: Identical copy in another folder + atomic save keeps the recorded address checked
+  // =========================================================================
+  {
+    const fx = await makeFixture();
+    try {
+      const sunPath = path.join(fx.archiveDir, 'memory', 'notes', 'Ink', 'Sun.md');
+      const twinDir = path.join(fx.archiveDir, 'memory', 'notes', 'Copies');
+      const twinPath = path.join(twinDir, 'Duplicate.md');
+      const sunText = await fs.readFile(sunPath, 'utf8');
+      await fs.mkdir(twinDir, { recursive: true });
+      await fs.writeFile(twinPath, sunText, 'utf8');
+
+      fx.setReply(() => 'PARAPHRASE_ANS_TOK It could take three months.');
+      const qIdx = fx.seen.length;
+      const ask = await fx.api('POST', '/api/summon', {
+        agent: 'claude',
+        place: 'human-memory',
+        prompt: 'UNIQUE_ASK_TOK What is the cost if I move?',
+        anchor: { ref: 'note:Ink/Sun.md' },
+        useMcp: false,
+        allowRearrange: false,
+      });
+      assert.equal(ask.status, 200, ask.text);
+      assert.ok(fx.seen[qIdx].prompt.includes('INK_SUN_NOTE_TOKEN'), 'initial prompt carries note words');
+      const convId = parseSse(ask.text).find((e) => e.event === 'done')?.data?.thread?.id;
+      assert.ok(convId, 'conversation saved');
+
+      // Save the note in-app (atomic rewrite) while the copy stays untouched.
+      const saveRes = await fx.api('PUT', '/api/notes/file', {
+        path: 'Ink/Sun.md',
+        content: `${sunText}\nA weekend trip.\n`,
+      });
+      assert.equal(saveRes.status, 200, saveRes.text);
+
+      // Control before closing: day prompt carries the earlier answer while open.
+      const openDayIdx = fx.seen.length;
+      const openDay = await fx.api('POST', '/api/summon', {
+        agent: 'claude',
+        place: 'human-memory',
+        prompt: 'What about today before closing?',
+        anchor: fx.dayAnchor,
+      });
+      assert.equal(openDay.status, 200, openDay.text);
+      assert.ok(fx.seen[openDayIdx].prompt.includes('PARAPHRASE_ANS_TOK'), 'open note answer reaches day prompt before closing');
+
+      await fx.api('POST', '/api/privacy/exclusions', { ref: 'note:Ink/Sun.md', excluded: true });
+      await fx.restart();
+
+      const direct = await fx.api('POST', '/api/summon', {
+        agent: 'claude',
+        place: 'human-memory',
+        prompt: 'Read again.',
+        anchor: { ref: 'note:Ink/Sun.md' },
+      });
+      assert.equal(direct.status, 403, 'direct question on closed note gets 403');
+
+      const dayIdx = fx.seen.length;
+      const dayRes = await fx.api('POST', '/api/summon', {
+        agent: 'claude',
+        place: 'human-memory',
+        prompt: 'What about today?',
+        anchor: fx.dayAnchor,
+      });
+      assert.equal(dayRes.status, 200, dayRes.text);
+      assert.ok(!fx.seen[dayIdx].prompt.includes('UNIQUE_ASK_TOK'), 'day prompt omits question from closed saved note');
+      assert.ok(!fx.seen[dayIdx].prompt.includes('PARAPHRASE_ANS_TOK'), 'day prompt omits answer from closed saved note');
+
+      const contIdx = fx.seen.length;
+      const contRes = await fx.api('POST', `/api/conversations/${convId}/turns`, {
+        agent: 'claude',
+        place: 'reader',
+        prompt: 'Say more.',
+        anchor: fx.readerAnchor,
+        horizonHint: fx.readerHorizon,
+      });
+      assert.equal(contRes.status, 200, contRes.text);
+      assert.ok(!fx.seen[contIdx].prompt.includes('UNIQUE_ASK_TOK'), 'continuation omits question from closed saved note');
+      assert.ok(!fx.seen[contIdx].prompt.includes('PARAPHRASE_ANS_TOK'), 'continuation omits answer from closed saved note');
+
+      const teamChk = await answerCheck(fx.archiveDir, { threadId: convId, replyToTurnId: 'turn-2' });
+      assert.equal(teamChk.allowed, false, 'team answerCheck withholds closed saved note even with identical copy elsewhere');
+    } finally {
+      await fx.cleanup();
+    }
+  }
+
+  // =========================================================================
+  // Case 9: External rename followed by saving before next look -> unknown, not open
+  // =========================================================================
+  {
+    const fx = await makeFixture();
+    try {
+      const sunPath = path.join(fx.archiveDir, 'memory', 'notes', 'Ink', 'Sun.md');
+      const cloudPath = path.join(fx.archiveDir, 'memory', 'notes', 'Ink', 'Cloud.md');
+      const sunText = await fs.readFile(sunPath, 'utf8');
+
+      fx.setReply(() => 'RENAMED_SAVED_ANS_TOK Three months at the coast.');
+      const ask = await fx.api('POST', '/api/summon', {
+        agent: 'claude',
+        place: 'human-memory',
+        prompt: 'RENAMED_SAVED_Q_TOK How long is the voyage?',
+        anchor: { ref: 'note:Ink/Sun.md' },
+        useMcp: false,
+        allowRearrange: false,
+      });
+      assert.equal(ask.status, 200, ask.text);
+      const convId = parseSse(ask.text).find((e) => e.event === 'done')?.data?.thread?.id;
+      assert.ok(convId);
+
+      await fx.stop();
+      await fs.rename(sunPath, cloudPath);
+      await fx.start();
+
+      // Immediately save the renamed note so neither old inode nor old content hash remains.
+      const saveRes = await fx.api('PUT', '/api/notes/file', {
+        path: 'Ink/Cloud.md',
+        content: `${sunText}\nA weekend trip after moving.\n`,
+      });
+      assert.equal(saveRes.status, 200, saveRes.text);
+
+      await fx.api('POST', '/api/privacy/exclusions', { ref: 'note:Ink/Cloud.md', excluded: true });
+      await fx.restart();
+
+      const direct = await fx.api('POST', '/api/summon', {
+        agent: 'claude',
+        place: 'human-memory',
+        prompt: 'Read Cloud.',
+        anchor: { ref: 'note:Ink/Cloud.md' },
+      });
+      assert.equal(direct.status, 403, 'direct Cloud question gets 403');
+
+      const dayIdx = fx.seen.length;
+      const dayRes = await fx.api('POST', '/api/summon', {
+        agent: 'claude',
+        place: 'human-memory',
+        prompt: 'What about today?',
+        anchor: fx.dayAnchor,
+      });
+      assert.equal(dayRes.status, 200, dayRes.text);
+      assert.ok(!fx.seen[dayIdx].prompt.includes('RENAMED_SAVED_Q_TOK'), 'day prompt omits question whose moved+saved note cannot be placed');
+      assert.ok(!fx.seen[dayIdx].prompt.includes('RENAMED_SAVED_ANS_TOK'), 'day prompt omits answer whose moved+saved note cannot be placed');
+
+      const contIdx = fx.seen.length;
+      const contRes = await fx.api('POST', `/api/conversations/${convId}/turns`, {
+        agent: 'claude',
+        place: 'reader',
+        prompt: 'Say more.',
+        anchor: fx.readerAnchor,
+        horizonHint: fx.readerHorizon,
+      });
+      assert.equal(contRes.status, 200, contRes.text);
+      assert.ok(!fx.seen[contIdx].prompt.includes('RENAMED_SAVED_Q_TOK'), 'continuation omits question whose moved+saved note cannot be placed');
+      assert.ok(!fx.seen[contIdx].prompt.includes('RENAMED_SAVED_ANS_TOK'), 'continuation omits answer whose moved+saved note cannot be placed');
+
+      const teamChk = await answerCheck(fx.archiveDir, { threadId: convId, replyToTurnId: 'turn-2' });
+      assert.equal(teamChk.allowed, false, 'team answerCheck withholds turn whose moved+saved note cannot be placed');
+    } finally {
+      await fx.cleanup();
+    }
+  }
+
+  // =========================================================================
+  // Case 10: Legacy record with a removed mark and no recorded targets -> unknown on day and Reader
+  // =========================================================================
+  {
+    const fx = await makeFixture();
+    try {
+      const p2Text = fx.blocks[1].text;
+      const p3Text = fx.blocks[2].text;
+      const lastWordStart = p2Text.lastIndexOf(' ') + 1;
+      const annRes = await fx.api('POST', '/api/annotations', {
+        workId: 'w-cedar',
+        textId: 't-cedar-1',
+        block: 't-cedar-1:2',
+        target: 't-cedar-1:2',
+        start: lastWordStart,
+        end: p2Text.length,
+        further: [{ block: 't-cedar-1:3', start: 0, end: 26 }],
+        kind: 'note',
+        quote: `${p2Text.slice(lastWordStart)}\n\n${p3Text.slice(0, 26)}`,
+        note: 'LEGACY_MARK_NOTE lanterns on the arch.',
+      });
+      assert.equal(annRes.status, 201, annRes.text);
+      const markId = annRes.json?.id || annRes.json?.annotation?.id;
+      assert.ok(markId);
+
+      fx.setReply(() => 'LEGACY_MARK_ANS_TOK The bridge was built in summer.');
+      const ask = await fx.api('POST', '/api/summon', {
+        agent: 'claude',
+        place: 'reader',
+        prompt: 'What do my earlier notes on lanterns say?',
+        anchor: fx.readerAnchor,
+        horizonHint: fx.readerHorizon,
+      });
+      assert.equal(ask.status, 200, ask.text);
+      const convId = parseSse(ask.text).find((e) => e.event === 'done')?.data?.thread?.id;
+      assert.ok(convId);
+
+      // Rewrite the saved conversation + outbound record to resemble an older record
+      // that stored only `{ ref: markId, workId: "w-cedar" }` without target/textId/extraTargets.
+      const convFile = path.join(fx.archiveDir, 'summons', `${convId}.json`);
+      const convDoc = JSON.parse(await fs.readFile(convFile, 'utf8'));
+      const outId = convDoc.turns[1].outboundId;
+      delete convDoc.turns[0].sources;
+      delete convDoc.turns[1].sources;
+      await fs.writeFile(convFile, JSON.stringify(convDoc, null, 2), 'utf8');
+
+      const outFile = path.join(fx.archiveDir, 'privacy', 'outbound.jsonl');
+      const outLines = (await fs.readFile(outFile, 'utf8')).trim().split('\n').map((l) => {
+        const obj = JSON.parse(l);
+        if (obj.id === outId) {
+          delete obj.sources;
+          obj.items = [{ ref: markId, workId: 'w-cedar', kind: 'note', title: 'Mark' }];
+        }
+        return JSON.stringify(obj);
+      });
+      await fs.writeFile(outFile, outLines.join('\n') + '\n', 'utf8');
+
+      // Delete the mark, wait >1s, then leave out paragraph 3.
+      const del = await fx.api('DELETE', `/api/annotations/${markId}`);
+      assert.equal(del.status, 200, del.text);
+      await new Promise((r) => setTimeout(r, 1100));
+      await setBookLeftOut(fx.archiveDir, 'w-cedar', { ref: 't-cedar-1:3', kind: 'block', leaveOut: true });
+
+      const dayIdx = fx.seen.length;
+      const dayRes = await fx.api('POST', '/api/summon', {
+        agent: 'claude',
+        place: 'human-memory',
+        prompt: 'What about today?',
+        anchor: fx.dayAnchor,
+      });
+      assert.equal(dayRes.status, 200, dayRes.text);
+      assert.ok(!fx.seen[dayIdx].prompt.includes('LEGACY_MARK_ANS_TOK'), 'day prompt withholds legacy answer with unplaceable removed mark');
+
+      const contIdx = fx.seen.length;
+      const contRes = await fx.api('POST', `/api/conversations/${convId}/turns`, {
+        agent: 'claude',
+        place: 'reader',
+        prompt: 'Continue.',
+        anchor: fx.readerAnchor,
+        horizonHint: fx.readerHorizon,
+      });
+      assert.equal(contRes.status, 200, contRes.text);
+      assert.ok(!fx.seen[contIdx].prompt.includes('LEGACY_MARK_ANS_TOK'), 'Reader continuation withholds legacy answer with unplaceable removed mark');
+    } finally {
+      await fx.cleanup();
+    }
+  }
+
+  // =========================================================================
+  // Case 11: Saved book story carries source chapter addresses into derived answers
+  // =========================================================================
+  {
+    const fx = await makeFixture();
+    try {
+      // Expand w-cedar to 3 chapters.
+      const metaPath = path.join(fx.archiveDir, 'books', 'w-cedar', 'meta.json');
+      const meta = JSON.parse(await fs.readFile(metaPath, 'utf8'));
+      meta.textIds = ['t-cedar-1', 't-cedar-2', 't-cedar-3'];
+      meta.anchorTexts = ['t-cedar-1', 't-cedar-2', 't-cedar-3'];
+      await fs.writeFile(metaPath, JSON.stringify(meta, null, 2), 'utf8');
+      for (const n of [2, 3]) {
+        const cid = `t-cedar-${n}`;
+        await fs.writeFile(
+          path.join(fx.archiveDir, 'books', 'w-cedar', 'text', `00${n}.json`),
+          JSON.stringify({
+            id: cid,
+            workId: 'w-cedar',
+            n,
+            title: `Chapter ${n}`,
+            form: 'prose',
+            footnotes: [],
+            blocks: Array.from({ length: 6 }, (_, i) => ({
+              id: `${cid}:${i + 1}`,
+              n: i + 1,
+              kind: 'p',
+              text: `Chapter ${n} paragraph ${i + 1} along the coast road where the bell rang out over the water.`.repeat(4),
+            })),
+          }),
+          'utf8'
+        );
+      }
+      await fx.restart();
+
+      // Ask A on chapter 1 returning a fenced alexandria-story summary.
+      fx.setReply(() => 'Visible chapter 1 reply.\n\n```alexandria-story\nSTORY_CACHE_TOK A traveller leaves the harbour by boat.\n```');
+      const aRes = await fx.api('POST', '/api/summon', {
+        agent: 'claude',
+        place: 'reader',
+        prompt: 'What happens in chapter 1?',
+        anchor: { workId: 'w-cedar', textId: 't-cedar-1', ref: 't-cedar-1:1', block: 't-cedar-1:1' },
+        horizonHint: { wholePage: true, pageEnd: { textId: 't-cedar-1', block: 't-cedar-1:3' } },
+      });
+      assert.equal(aRes.status, 200, aRes.text);
+      const aId = parseSse(aRes.text).find((e) => e.event === 'done')?.data?.thread?.id;
+      assert.ok(aId);
+
+      // Leave out A by its question ID and earlier-places, while keeping the book's story open.
+      await setBookLeftOut(fx.archiveDir, 'w-cedar', { ref: aId, kind: 'question', leaveOut: true });
+      await setBookLeftOut(fx.archiveDir, 'w-cedar', { ref: 'kind:earlier-places', kind: 'earlier-places', leaveOut: true });
+
+      // Ask B on chapter 3 -> receives STORY_CACHE_TOK from story.json and answers STORY_DERIVED_ANS_TOK.
+      fx.setReply(() => 'STORY_DERIVED_ANS_TOK The traveller is no longer alone.');
+      const bIdx = fx.seen.length;
+      const bRes = await fx.api('POST', '/api/summon', {
+        agent: 'claude',
+        place: 'reader',
+        prompt: 'How has the story changed?',
+        anchor: { workId: 'w-cedar', textId: 't-cedar-3', ref: 't-cedar-3:3', block: 't-cedar-3:3' },
+        horizonHint: { wholePage: true, pageEnd: { textId: 't-cedar-3', block: 't-cedar-3:4' } },
+      });
+      assert.equal(bRes.status, 200, bRes.text);
+      assert.ok(fx.seen[bIdx].prompt.includes('STORY_CACHE_TOK'), 'chapter 3 prompt receives saved story');
+      const bId = parseSse(bRes.text).find((e) => e.event === 'done')?.data?.thread?.id;
+      assert.ok(bId);
+
+      // Close chapter 1 -> both day prompt and continuing B must withhold STORY_DERIVED_ANS_TOK.
+      await fx.api('POST', '/api/privacy/exclusions', { ref: 't-cedar-1', excluded: true });
+
+      const dayIdx = fx.seen.length;
+      const dayRes = await fx.api('POST', '/api/summon', {
+        agent: 'claude',
+        place: 'human-memory',
+        prompt: 'What about today?',
+        anchor: fx.dayAnchor,
+      });
+      assert.equal(dayRes.status, 200, dayRes.text);
+      assert.ok(!fx.seen[dayIdx].prompt.includes('STORY_DERIVED_ANS_TOK'), 'day prompt withholds answer derived from saved story once chapter 1 closes');
+
+      const contIdx = fx.seen.length;
+      const contRes = await fx.api('POST', `/api/conversations/${bId}/turns`, {
+        agent: 'claude',
+        place: 'reader',
+        prompt: 'Say more.',
+        anchor: { workId: 'w-cedar', textId: 't-cedar-3', ref: 't-cedar-3:3', block: 't-cedar-3:3' },
+        horizonHint: { wholePage: true, pageEnd: { textId: 't-cedar-3', block: 't-cedar-3:4' } },
+      });
+      assert.equal(contRes.status, 200, contRes.text);
+      assert.ok(!fx.seen[contIdx].prompt.includes('STORY_DERIVED_ANS_TOK'), 'continuation withholds answer derived from saved story once chapter 1 closes');
     } finally {
       await fx.cleanup();
     }
