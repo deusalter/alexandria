@@ -113,9 +113,10 @@ await check('several projects lie together on one desk with last lines, progress
   ok((await p.locator('.sp-folio').first().textContent()).includes('Ines returns.'), 'clicking a work tab switches that project live');
   await p.locator('.sp-work-tab').nth(0).click();
 
-  // Second active project shows real last lines and its open question; third shows pinned thought slip
-  ok((await p.locator('.sp-folio').nth(1).textContent()).includes('walk back into'), 'second folio shows real last lines');
-  ok((await p.locator('.sp-folio').nth(1).textContent()).includes('library analogy'), 'second folio shows open plan question');
+  // Essay project shows real last lines and its open plan question; thought-only project shows pinned thought slip
+  const essayFolio = p.locator('.sp-folio', { hasText: 'Against Frictionless Reading' });
+  ok((await essayFolio.textContent()).includes('walk back into'), 'essay folio shows real last lines');
+  ok((await essayFolio.textContent()).includes('library analogy'), 'essay folio shows open plan question');
   ok((await p.locator('.sp-thought-text').textContent()).includes('winter ferry'), 'thought-only project shows pinned thought slip');
 
   // Contrast check across all 11 themes, day and night: >= 4.5:1 on paper leaves, thought slips, titles, and ledger lines
