@@ -12,7 +12,7 @@ import { startRealServer, launchBrowser, authenticateContext, createRunner } fro
 
 const runner = createRunner();
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-atlas-zoom-pace-'));
-const notesDir = path.join(tmp, 'notes');
+const notesDir = path.join(tmp, 'memory', 'notes');
 fs.mkdirSync(notesDir, { recursive: true });
 
 const TOPS = ['Philosophy', 'Natural History', 'Architecture', 'Astronomy', 'Literature', 'Music', 'Botany', 'Geography'];
@@ -206,4 +206,4 @@ try {
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 
-runner.finish();
+process.exit(runner.finish() ? 1 : 0);
