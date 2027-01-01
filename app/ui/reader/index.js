@@ -179,7 +179,8 @@ export function mount(host, route, ctx) {
     // Reading on puts the app's bar out of the way; turning back brings it. Being put somewhere is neither.
     onPlace(p, went) { const prevAt = at; if (!flow.type.turned) { if (p.read && at && p.book !== at.book) ctx.quiet?.(p.block != null && p.book > at.book); else if (p.block == null) ctx.quiet?.(false); } at = p; bookPages?.sync(flow.active, pageTarget?.textId === flow.active?.id ? 'goto' : 'settle'); if (p.read && prevAt && p.book !== prevAt.book) bookPages?.noteMove?.(flow.active, p.book > prevAt.book ? 1 : -1); passage.moved(went); tellPlace(); }, onTrouble: (e, again) => trouble(e, again),
     onTurn() { putOut(); notes.leaf.close(); ctx.closeExplain?.({ silent: true }); ctx.askOnTurn?.(); look?.close(); noteActivity(); if (flow.type.turned) away(true); },
-    onSet(gone) { notes.leaf.resize(); noteActivity(); panel.resize(); look?.resize(); passage.set(gone); fitFoot(); },   // a face that came late moves the margin the panel stands on
+    onSet(gone) { notes.leaf.resize(); notes.reposition(); noteActivity(); panel.resize(); look?.resize(); passage.set(gone); if (aloud?.active) aloud.draw(); if (atPlace && looking) highlight(looking, lookingAt, { keep: true }); fitFoot(); },   // a face that came late moves the margin the panel stands on
+    onOverlays() { if (dead || suspended) return; notes.reposition(); notes.leaf.resize(); look?.resize(); if (passage.on) passage.set(false); if (aloud?.active) aloud.draw(); if (atPlace && looking) highlight(looking, lookingAt, { keep: true }); panel.resize(); fitFoot(); },
   });
   let lastActiveAt = performance.now();
   const noteActivity = () => { lastActiveAt = performance.now(); bookPages?.pause(); };
@@ -891,8 +892,13 @@ export function mount(host, route, ctx) {
       return;
     }
     const part = sel?.parts?.[0] || null;
+    const partTextId = part ? (part.el.closest?.('.book')?.dataset.text || flow.active.id) : null;
     const anchorFn = part
-      ? () => { const r = part.el.isConnected && rangeOf(part.el, part.start, part.end)?.getBoundingClientRect(); return r && (r.width || r.height) ? r : null; }
+      ? () => {
+          const blk = part.el.isConnected ? part.el : flow.pageOf(partTextId)?.blocks.get(part.block)?.el;
+          const r = blk && rangeOf(blk, part.start, part.end)?.getBoundingClientRect();
+          return r && (r.width || r.height) ? r : null;
+        }
       : sel?.aside
         ? () => { const r = sel.range?.startContainer?.isConnected && sel.range.getBoundingClientRect(); return r && (r.width || r.height) ? r : sel.rect || null; }
         : null;
