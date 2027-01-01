@@ -94,13 +94,39 @@ try {
     // Wait for the 4 s retry to run and move yours to a (yours) copy instead of claiming success.
     await waitForCondition(() => yours('LostType').length === 1, 'retry did not keep yours beside the other program: ' + JSON.stringify(fs.readdirSync(root)), 12000);
     // Now type on in the second line: must never overwrite the other program's line in LostType.md.
-    await page.locator('.sheet .md-block').nth(1).click();
+    await page.locator('.sheet .md-block', { hasText: 'Low at six.' }).click();
     await page.waitForSelector('.md-edit:focus');
     await page.keyboard.press('End');
     await page.keyboard.type(' Typed after.');
     await waitForCondition(() => is(yours('LostType')[0])?.includes('Typed after.'), 'later typing not saved in yours copy: ' + JSON.stringify(is(yours('LostType')[0])), 10000);
     must(is('LostType') === 'High at midnight, says the other program.\n\nLow at six.\n', 'other program line overwritten: ' + JSON.stringify(is('LostType')));
     must(is(yours('LostType')[0]) === 'High at noon. Mine.\n\nLow at six. Typed after.\n', 'yours copy wrong: ' + JSON.stringify(is(yours('LostType')[0])));
+    await page.close();
+  });
+
+  await runner.check('page refuses to drop unsent words if a 200 answer carries a different rev hash', async () => {
+    const page = await writingIn('HashCheck');
+    let spoofed = false;
+    await page.route((url) => url.pathname === '/api/notes/file', async (route) => {
+      if (route.request().method() === 'PUT' && !spoofed) {
+        spoofed = true;
+        const resp = await route.fetch();
+        const json = await resp.json();
+        // Return HTTP 200 with a mismatched rev and different disk content.
+        put('HashCheck', 'High at midnight from elsewhere.\n\nLow at six.\n');
+        const cur = await api('GET', '/api/notes/file?path=HashCheck.md');
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ ...json, note: cur.note }),
+        });
+      }
+      return route.continue();
+    });
+    await page.keyboard.type(' Kept.');
+    await waitForCondition(() => yours('HashCheck').length === 1, 'mismatched 200 rev dropped unsent words instead of keeping a copy', 10000);
+    must(is('HashCheck') === 'High at midnight from elsewhere.\n\nLow at six.\n', 'main note overwritten: ' + JSON.stringify(is('HashCheck')));
+    must(is(yours('HashCheck')[0]) === 'High at noon. Kept.\n\nLow at six.\n', 'copy wrong: ' + JSON.stringify(is(yours('HashCheck')[0])));
     await page.close();
   });
 
