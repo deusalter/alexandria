@@ -257,13 +257,16 @@ try {
           window.AX.state.page?.flow?.reflow?.();
           window.AX.state.page?.flow?.syncRibbon?.();
         }, m);
-        // Reflowing across widths/themes can move the bookmarked paragraph to another spread; re-bookmark current spread if hidden.
+        // Reflowing across widths/themes can move the bookmarked paragraph to another spread; re-bookmark current spread via foot button if hidden.
         const vis = await page.evaluate(() => {
           const r = document.querySelector('.ribbon');
           return Boolean(r && !r.hidden && r.getBoundingClientRect().width > 0);
         });
         if (!vis) {
-          await page.keyboard.press('b');
+          await page.evaluate(() => {
+            const btn = [...document.querySelectorAll('.read-foot button')].find((b) => /^Bookmark/i.test(b.textContent.trim()));
+            if (btn && btn.getAttribute('aria-pressed') !== 'true') btn.click();
+          });
         }
         await waitForCondition(
           () => page.evaluate(() => {
