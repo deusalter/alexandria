@@ -83,7 +83,7 @@ export function readAnswer(raw, nonce) {
 export function find(text, words, near = 0) {
   words = String(words || '').trim().replace(/^["“”]+|["“”]+$/g, '').trim(); if (words.length < 3 || words.length > 600) return null;
   const re = new RegExp(flat(words).split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'), 'g'), all = flat(text); let best = null; for (const m of all.matchAll(re)) if (!best || Math.abs(m.index - near) < Math.abs(best.index - near)) best = m;
-  return best && anchor(text, best.index, best.index + best[0].length);
+  return best && anchor(text, best.index, best.index + best[0].length, false);
 }
 const has = (s) => /[\p{L}\p{N}]/u.test(s), hidden = (s) => (s.match(/<!--|-->|%{2,}|[\uE000-\uF8FF]/g) || []).join();
 /** What a change may not touch in a note: its properties, and what is hidden in it. */

@@ -1,6 +1,6 @@
 // Finding a passage again in a text that goes on being written, and telling which of its words another wording changes.
 // Used by the page and by the server.
-import { buildTrace, carryTrace, readLineMap } from './carry.js';
+import { buildTrace, carryTrace, readLineMap, traceWords } from './carry.js';
 
 export const NEAR = 48;
 const same = (a, b) => { let n = 0; const most = Math.min(a.length, b.length); while (n < most && a[n] === b[n]) n++; return n; };
@@ -12,7 +12,7 @@ const sameEnd = (a, b) => { let n = 0; const most = Math.min(a.length, b.length)
 export function locate(text, p, maps = null, cache = null) {
   if (!p?.words) return -1;
   const tr = p.tr;
-  if (tr && typeof tr.map === 'string') {
+  if (tr && typeof tr.map === 'string' && traceWords(tr) === p.words) {
     const lines = readLineMap(tr.map, maps);
     if (lines) return carryTrace(tr, lines, text, p.instead ?? null, cache);
   }
@@ -29,7 +29,7 @@ export function stands(text, p, maps = null, cache = null) {
   const i = locate(text, p, maps, cache), grown = (now, was) => GOES_ON.test(now || ' ') && !GOES_ON.test(was || ' '); return i < 0 || grown(text[i - 1], (p.before || '').at(-1)) || grown(text[i + p.words.length], (p.after || '')[0]) ? -1 : i;
 }
 export function anchor(text, from, to, mapId = null) {
-  const tr = buildTrace(text, from, to, mapId);
+  const tr = mapId === false ? null : buildTrace(text, from, to, mapId);
   return {
     before: text.slice(Math.max(0, from - NEAR), from),
     words: text.slice(from, to),

@@ -421,9 +421,29 @@ function isWordSubseq(need, hay) {
   return true;
 }
 
+/** Extracts the sentence bounds `[from, to]` around `[col0, col1)` inside a single prose line. */
+function sentenceSlice(line, col0, col1) {
+  const END_RE = /[.!?…]["”’»)\]*_]*(?=\s|$)/g;
+  let from = 0, to = line.length;
+  for (const m of line.matchAll(END_RE)) {
+    const end = m.index + m[0].length;
+    if (end <= col0) {
+      let s = end;
+      while (s < col0 && /\s/.test(line[s])) s++;
+      from = s;
+    } else if (end >= col1) {
+      to = end;
+      break;
+    }
+  }
+  return { from, to };
+}
+
 /**
  * Rule 1: a line that is not byte-equal to what the agent left is recognised ONLY when:
- * - ALL of the changed line's other words (outside the agent's own change) are still there in the same order,
+ * - ALL of the changed line's other words (outside the agent's own change) are still there in the same order
+ *   (or, in a multi-sentence paragraph with no `:` field label, ALL of the changed sentence's other words — at
+ *   least two — remain in the same order in that sentence),
  * - any field label before `:` is identical, and
  * - the immediate non-space neighbours and word boundaries around the change are intact.
  */
@@ -441,6 +461,14 @@ function sameLineCarry(lineA, lineB, col0, col1, rep, now, lineBStart) {
   const labelA = hasLabel ? lineA.slice(0, colonA).trim() : null;
   const wantLeftWord = col0 > 0 && WORD_CHAR.test(lineA[col0 - 1]);
   const wantRightWord = col1 < lineA.length && WORD_CHAR.test(lineA[col1]);
+  const wantEndsSent = /[.!?…]["”’»)\]*_]*$/.test(want);
+
+  // Sentence-level context for multi-sentence paragraphs (only when no ':' field label).
+  const sentA = !hasLabel && colonA < 0 ? sentenceSlice(lineA, col0, col1) : null;
+  const multiSent = sentA && (sentA.from > 0 || sentA.to < lineA.length);
+  const sLeftWords = multiSent ? wordsOf(lineA.slice(sentA.from, col0)) : null;
+  const sRightWords = multiSent ? wordsOf(lineA.slice(col1, sentA.to)) : null;
+  const canSentFallback = Boolean(multiSent && (sLeftWords.length + sRightWords.length) >= 2);
 
   const hits = [];
   for (let p = lineB.indexOf(want); p >= 0; p = lineB.indexOf(want, p + 1)) {
@@ -453,11 +481,20 @@ function sameLineCarry(lineA, lineB, col0, col1, rep, now, lineBStart) {
     }
     const beforeB = lineB.slice(0, p), afterB = lineB.slice(endP);
     const wordsBeforeB = wordsOf(beforeB), wordsAfterB = wordsOf(afterB);
-    if (!isWordSubseq(leftWords, wordsBeforeB) || !isWordSubseq(rightWords, wordsAfterB)) continue;
+    let wordsOk = isWordSubseq(leftWords, wordsBeforeB) && isWordSubseq(rightWords, wordsAfterB);
+    if (!wordsOk && canSentFallback) {
+      const sentB = sentenceSlice(lineB, p, endP);
+      const sbLeft = wordsOf(lineB.slice(sentB.from, p));
+      const sbRight = wordsOf(lineB.slice(endP, sentB.to));
+      wordsOk = isWordSubseq(sLeftWords, sbLeft) && isWordSubseq(sRightWords, sbRight)
+        && (!sLeftWords.length || sbLeft.at(-1) === sLeftWords.at(-1))
+        && (!sRightWords.length || sbRight[0] === sRightWords[0]);
+    }
+    if (!wordsOk) continue;
     if (leftWords.length && wordsBeforeB.at(-1) !== leftWords.at(-1)) continue;
     if (rightWords.length && wordsAfterB[0] !== rightWords[0]) continue;
     if (rightA === '') {
-      if (afterB && !/^[.!?…]["”’»)\]*_]*(?:\s|$)/.test(afterB)) continue;
+      if (afterB && !/^[.!?…]["”’»)\]*_]*(?:\s|$)/.test(afterB) && !(wantEndsSent && /^\s+/.test(afterB))) continue;
     } else if (/^[^\p{L}\p{N}\s]/u.test(rightA) && !afterB.startsWith(rightA[0])) {
       continue;
     }
