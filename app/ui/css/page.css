@@ -736,3 +736,4 @@ html[data-theme] .scan .text-title { font-size: calc(var(--t-5) * .84); line-hei
 .book .be-title { font-family: var(--f-text); font-size: calc(var(--read) * .9); line-height: calc(var(--line) * .8); text-wrap: balance; overflow-wrap: anywhere; } .book .be-by { font-size: var(--t-2); line-height: var(--l-2); font-style: italic; color: var(--ink-soft); }
 .be-book [data-name] { visibility: hidden; }   /* its name stands under it */
 .book .book-end a:is(:hover, :focus-visible) .be-title { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .2em; }
+.type-over { display: flex; flex-wrap: wrap; column-gap: var(--s-3); flex-basis: 100%; }

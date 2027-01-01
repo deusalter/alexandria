@@ -42,7 +42,7 @@ export function makeDial({ name, key, show = String, get, change, labeled = true
   const [lo, hi, by] = STEP[key], v = get()[key];
   const to = (d) => change({ [key]: Math.round((v + d * by) * 100) / 100, ...(key === 'size' && { ownSize: true }), ...(key === 'chars' && { ownChars: true }) });
   // The track is for the mouse: the dial round it is what the keys and a screen reader use.
-  const slide = track && h('input', { type: 'range', class: 'dial-track', min: lo, max: hi, step: by, tabindex: '-1', 'aria-hidden': 'true', style: { '--at': (v - lo) / (hi - lo) },
+  const slide = track && h('input', { type: 'range', class: 'dial-track', min: lo, max: hi, step: by, value: v, tabindex: '-1', 'aria-hidden': 'true', style: `--at: ${(v - lo) / (hi - lo)}`,
     oninput: (e) => { const n = Number(e.target.value); e.target.style.setProperty('--at', (n - lo) / (hi - lo)); e.target.parentNode.querySelector('.dial-v').textContent = show(n); },
     onchange: (e) => to((Number(e.target.value) - v) / by) });
   return h('div', { class: 'dial', role: 'spinbutton', tabindex: '0', 'data-k': key, 'aria-label': name, 'aria-valuemin': lo, 'aria-valuemax': hi, 'aria-valuenow': v, 'aria-valuetext': show(v), onkeydown: (e) => { const d = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); to(d); } } },
@@ -99,7 +99,9 @@ export function makeTypeLine(o) {
     if (o.sheet) {
       dials.replaceChildren(...measurements);
       const spoken = options.filter((x) => x.dataset.k === 'voice');
-      turning.replaceChildren(...options.filter((x) => x.dataset.k !== 'voice'));
+      const ways = options.filter((x) => x.dataset.k !== 'voice');
+      // The two pairs first, then what can be laid over the page, together.
+      turning.replaceChildren(...ways.filter((x) => x.classList.contains('picks')), h('div', { class: 'type-over' }, ...ways.filter((x) => !x.classList.contains('picks'))));
       speaking.replaceChildren(...spoken); voiced.hidden = !spoken.length;
       list?.el.style.setProperty('--sample', o.sampleSize() + 'px');
     } else el.replaceChildren(...(o.face ? [face] : []), ...measurements, ...options, closeBtn);
