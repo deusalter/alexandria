@@ -706,14 +706,19 @@ export function mountTable(host, route, ctx) {
       const status = String(openPlan.status || '').trim();
       if (status && status !== 'empty') planParts.push(h('p', { class: 'tb-card-p tb-card-stage' }, `Stage: ${status}`));
       const summary = String(openPlan.plan || openPlan.summary || '').trim();
-      if (summary) planParts.push(h('p', { class: 'tb-card-p' }, summary));
-      for (const s of openPlan.scenes || []) { if (String(s || '').trim()) planParts.push(h('p', { class: 'tb-card-p' }, String(s).trim())); }
-      for (const t of openPlan.lines || openPlan.threads || []) { if (String(t || '').trim()) planParts.push(h('p', { class: 'tb-card-p' }, String(t).trim())); }
+      if (summary) {
+        for (const para of summary.split(/\r?\n/)) {
+          const line = para.trim();
+          if (line) planParts.push(h('p', { class: 'tb-card-p' }, renderFormattedInline(line, { open: true })));
+        }
+      }
+      for (const s of openPlan.scenes || []) { if (String(s || '').trim()) planParts.push(h('p', { class: 'tb-card-p' }, renderFormattedInline(String(s).trim(), { open: true }))); }
+      for (const t of openPlan.lines || openPlan.threads || []) { if (String(t || '').trim()) planParts.push(h('p', { class: 'tb-card-p' }, renderFormattedInline(String(t).trim(), { open: true }))); }
       (openPlan.questions || []).forEach((q, qi) => {
         const clean = String(q || '').trim();
         if (!clean) return;
         const lit = litQuestion && litQuestion.n === openN && litQuestion.qIndex === qi;
-        planParts.push(h('p', { class: 'tb-card-p tb-card-q' + (lit ? ' is-lit' : ''), 'data-q-index': String(qi), tabindex: '-1' }, clean));
+        planParts.push(h('p', { class: 'tb-card-p tb-card-q' + (lit ? ' is-lit' : ''), 'data-q-index': String(qi), tabindex: '-1' }, renderFormattedInline(clean, { open: true })));
       });
     }
     const planCard = showFocalPlan
