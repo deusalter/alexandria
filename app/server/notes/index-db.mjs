@@ -15,7 +15,7 @@ import { farFrom, nameWords } from './near.mjs';
 import { noticeRenames } from './renamed-outside.mjs';
 import { watchFolder, watchTree } from '../watch-tree.mjs';
 import { wordCount } from '../fs-atomic.mjs';
-import { canonicalPathKey, detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
+import { buildSiblingLookup, canonicalPathKey, detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { copyOfNoteOnDisk, knownComputerNames } from '../sync/pages.mjs';
 import { isWaitingIdenticalCopy } from '../sync/identical-hold.mjs';
 import { lookForYours } from '../written-over.mjs';
@@ -730,6 +730,7 @@ export async function walkNotesRoot(archiveDir, { seenNotes = null } = {}) {
     }
 
     const siblingFileNames = entries.filter((e) => e.isFile()).map((e) => e.name);
+    const siblingLookup = buildSiblingLookup(siblingFileNames);
     const subdirs = [];
     for (const entry of entries) {
       const name = entry.name;
@@ -741,7 +742,7 @@ export async function walkNotesRoot(archiveDir, { seenNotes = null } = {}) {
         entry.isFile() &&
         (isSyncTempFile(name) ||
           detectCloudPlaceholder(name) ||
-          (await copyOfNoteOnDisk(archiveDir, absDir, name, siblingFileNames, { peers, seenNotes: knownSeen, relPrefix })) ||
+          (await copyOfNoteOnDisk(archiveDir, absDir, name, siblingLookup, { peers, seenNotes: knownSeen, relPrefix })) ||
           (await isWaitingIdenticalCopy(archiveDir, `memory/notes/${relChild}`, { siblingNames: siblingFileNames })))
       ) {
         continue;
