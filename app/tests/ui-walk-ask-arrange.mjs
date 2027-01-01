@@ -15,6 +15,7 @@ import {
   pressShortcut,
   waitForCondition,
   authenticateContext,
+  nav,
 } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -171,7 +172,7 @@ try {
     }));
 
     try {
-      await page.locator('#ask').click();
+      await nav.clickHead(page, '#ask');
       await page.waitForSelector('.dl-line', { timeout: 5000 });
       await page.waitForSelector('.dl-who button[data-agent="claude"]', { timeout: 5000 });
       const askInput = page.locator('.dl-line');
@@ -207,7 +208,7 @@ try {
     }));
 
     try {
-      await page.locator('#ask').click();
+      await nav.clickHead(page, '#ask');
       await page.waitForSelector('.dl-line', { timeout: 5000 });
       const askInput = page.locator('.dl-line');
       await askInput.fill('@claude Explain this line.');
@@ -239,7 +240,7 @@ try {
     });
 
     try {
-      await page.locator('#ask').click();
+      await nav.clickHead(page, '#ask');
       await page.waitForSelector('.dl-line', { timeout: 5000 });
       const askInput = page.locator('.dl-line');
       await askInput.fill('@claude Explain the whole chapter.');
@@ -309,7 +310,7 @@ try {
 
       const beforeLeading = await page.evaluate(() => document.documentElement.style.getPropertyValue('--leading'));
 
-      await page.locator('#ask').click();
+      await nav.clickHead(page, '#ask');
       await page.waitForSelector('.dl-line', { timeout: 5000 });
       await page.waitForSelector('.dl-who button[data-agent="claude"]', { timeout: 5000 });
       const askInput = page.locator('.dl-line');

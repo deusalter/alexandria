@@ -12,6 +12,7 @@ import {
   pressShortcut,
   waitForCondition,
   authenticateContext,
+  nav,
 } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -106,7 +107,7 @@ try {
   // 4. Sort
   await runner.check('Library: the order is chosen in the line above the shelf, and the books follow it', async () => {
     const order = async () => (await page.locator('.shelf [role=option]').evaluateAll(all => all.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left).map(b => b.getAttribute('aria-label').split(',')[0]))).join(' | ');
-    const choose = async (name) => { await page.getByRole('button', { name: /^Order/ }).click(); await page.getByRole('menuitemradio', { name, exact: true }).click(); await page.waitForSelector('.shelf [role=option]'); };
+    const choose = async (name) => { await nav.libraryOrder(page, name); await page.waitForSelector('.shelf [role=option]'); };
     for (const [name, want] of [
       ['by author', 'Almanac of Tides | The Northern Soundings | Harbour Lights'],
       ['by title', 'Almanac of Tides | Harbour Lights | The Northern Soundings'],
@@ -147,9 +148,8 @@ try {
   });
 
   // 7. Enter opens
-  await runner.check('Library: Enter takes down the chosen book and Enter again reads it', async () => {
+  await runner.check('Library: Enter reads the chosen book on the first press', async () => {
     await page.locator('.shelf').focus();
-    await page.keyboard.press('Enter'); await page.waitForSelector('.lib-down[open]');
     await page.keyboard.press('Enter');
     await page.waitForFunction(
       () => location.hash.startsWith('#reader/') && document.querySelector('.page.reader .blk') !== null,
@@ -157,7 +157,7 @@ try {
       { timeout: 6000 }
     );
     // Return to Library
-    await page.locator('#places a[href="#library"]').click();
+    await nav.place(page, '#library');
     await page.waitForSelector('.page.library .lib-title', { timeout: 6000 });
   });
 
@@ -194,12 +194,6 @@ try {
     const msBtn = page.locator('.page.library .shelf').getByRole('option', { name: /Field Notes on Ice/i }).first();
     await msBtn.waitFor({ state: 'visible', timeout: 6000 });
     await msBtn.click();
-    await page.waitForFunction(
-      () => document.querySelector('.lib-title')?.textContent.includes('Field Notes on Ice'),
-      undefined,
-      { timeout: 15000 }
-    );
-    await page.locator('.lib-go .primary').click();
     await page.waitForFunction(
       () => location.hash.startsWith('#studio/'),
       undefined,

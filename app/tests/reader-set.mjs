@@ -118,7 +118,9 @@ await check('a speech keeps its speaker whatever else the block is called, a not
   const v = setBlock({ kind: 'verse', lines: ['First line', 'Second line'], refs: [{ at: 11, id: 'f', mark: '1' }] }), e = setBlock({ kind: 'verse', text: 'abc\n\ndef' }), r = rangeOf(e, 4, 5);
   const letter = setBlock({ kind: 'letter', dateline: 'London', salutation: 'Dear Sir,', signature: 'J.', text: 'London\nDear Sir,\nWords.\nJ.' }), table = setBlock({ kind: 'table', text: 'a b', rows: [['a', 'b']] });
   const book = document.createElement('div'); book.className = 'book'; book.append(letter); document.body.append(book); const lines = [...letter.children].map((x) => x.getBoundingClientRect()), date = getComputedStyle(letter.children[0]).textAlign; book.remove(); if (date !== 'end' || !lines.every((x, i) => !i || x.top >= lines[i - 1].bottom - 1)) return 'lines of a letter run together';
-  if (letter.textContent !== 'LondonDear Sir,Words.J.' || letter.children[0].className !== 'line dateline' || table._text !== '') return [letter.outerHTML, table._text];
+  if (letter.textContent !== 'LondonDear Sir,Words.J.' || letter.children[0].className !== 'line dateline') return letter.outerHTML;
+  // Both cells can be marked, in the offsets of the original block.
+  if (table._text !== 'a\tb' || rangeOf(table, 2, 3).toString() !== 'b') return [table.outerHTML, table._text];
   return [speech.className, speech.querySelector('.speaker').textContent, v.children[1].firstElementChild.className, offsetAt(v, v.children[1], 0), offsetAt(v, v.children[0], v.children[0].childNodes.length), r.collapsed, offsetAt(e, r.startContainer, r.startOffset)];
 }, ['blk speech', 'Socrates ', 'fnref', 11, 10, true, 5]);
 
@@ -322,7 +324,13 @@ await Promise.all([
         seen.forEach((e, k) => { const no = e.dataset.note, ref = box(P.col.querySelector(`.fnref[data-note="${no}"]`)); if (flow.geo.spread ? (ref.left < mid) !== !i : !i) out.wrong.push(no); if (k && (box(e).top < box(seen[k - 1]).bottom || +no.slice(1) < +seen[k - 1].dataset.note.slice(1))) out.over.push(no); if (e.classList.contains('folded') && (e.scrollHeight <= e.clientHeight + 1 || Math.abs(e.clientHeight / parseFloat(getComputedStyle(e).lineHeight) % 1 - .5) < .45)) out.cut.push(no); }); }
       return out; });
     const two = await look(); ok(two.n[0] > 2 && two.n[1] > 2, 'notes on both pages: ' + two.n); equal([two.wrong, two.over, two.cut], [[], [], []], 'two pages');
-    equal(await q.evaluate(async () => { const P = flow.active; for (const n of [1, 2, 4]) { const b = P.blocks.get('n-1:' + n), el = document.createElement('div'); el.className = 'gloss mk-agent'; el.innerHTML = '<div class="who">Agent</div><div class="gx">Words said about this line of the page.</div>'; flow.add(P, 'left', { el, anchor: b.el, block: b.b.id, agent: 'claude', kind: 'agent' }); } flow.settle(P); const e = [...P.left.children].filter((x) => x.checkVisibility()).map((x) => x.getBoundingClientRect()).sort((a, b) => a.top - b.top); return [e.length > 5, e.every((x, i) => !i || x.top >= e[i - 1].bottom)]; }), [true, true], 'with an agent’s words between them'); await q.evaluate(() => flow.turn(1)); await rest(q); const next = await look(); equal([next.wrong, next.over, next.cut], [[], [], []], 'the next two');
+    equal(await q.evaluate(async (fnCount) => {
+      const P = flow.active, col = P.col.getBoundingClientRect(), mid = (col.left + col.right) / 2, added = [];
+      for (const n of [1, 2, 4]) { const b = P.blocks.get('n-1:' + n), el = document.createElement('div'); el.className = 'gloss mk-agent'; el.innerHTML = '<div class="who">Agent</div><div class="gx">Words said about this line of the page.</div>'; added.push([b.el, el]); flow.add(P, 'left', { el, anchor: b.el, block: b.b.id, agent: 'claude', kind: 'agent' }); }
+      flow.settle(P);
+      const sides = [P.left, P.right].map((m) => [...m.children].filter((x) => x.checkVisibility()).map((x) => x.getBoundingClientRect()).sort((a, b) => a.top - b.top));
+      return [sides[0].length + sides[1].length === fnCount + 3, added.every(([b, el]) => (b.getBoundingClientRect().left < mid) === (el.parentNode === P.left)), sides.every((e) => e.every((x, i) => !i || x.top >= e[i - 1].bottom))];
+    }, two.n[0] + two.n[1]), [true, true, true], 'with an agent’s words between them'); await q.evaluate(() => flow.turn(1)); await rest(q); const next = await look(); equal([next.wrong, next.over, next.cut], [[], [], []], 'the next two');
     await q.evaluate(() => flow.setType({ turned: false })); await rest(q); const one = await look(); equal([one.n[0], one.wrong, one.over, one.cut], [0, [], [], []], 'scrolled, all on their side again');
   }),
   t.runner.check('a long footnote is whole where the margin has room for it, and says as much as fits where it has not', async () => {

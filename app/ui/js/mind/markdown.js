@@ -2,8 +2,10 @@
    from, and each block is drawn. sheet.js puts a block's own source under your hands when you press it. */
 import { h } from '../dom.js';
 import { address as webAddress, detailsEnd, entity, HTML, itemsOf, wholeLists } from './html.js';
-import { inPlace } from './line-ends.js';
 import { bothWays, direct, directionOf, languageOf, runs, speak } from '../script.js';
+
+/** Every line ends in \n or \r\n, and every letter is where it was. */
+const inPlace = t => (t.includes('\r') ? t.replace(/\r(?!\n)/g, '\n') : t);
 
 const FENCE = /^ {0,3}(`{3,}(?!.*`)|~{3,})/,
   HEAD = /^#{1,6}(\s|$)/,

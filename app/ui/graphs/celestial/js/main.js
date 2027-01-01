@@ -64,7 +64,7 @@ canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); fail('T
 
 // ------------------------------------------------------------------------------------------ the sky
 await document.fonts.ready;
-await Promise.all(['16px "IM Fell English"', 'italic 16px "IM Fell English"', '16px "IM Fell English SC"', '16px "Old Standard TT"', 'italic 16px "Old Standard TT"', '16px "GFS Didot"', '16px "EB Garamond"', '16px "IM Fell Double Pica"'].map((f) => document.fonts.load(f, 'Aαβ').catch(() => null)));
+await Promise.all(['16px "IM Fell English"', 'italic 16px "IM Fell English"', '16px "IM Fell English SC"', '16px "Old Standard TT"', 'italic 16px "Old Standard TT"', '16px "GFS Didot"', '16px "EB Garamond"', '16px "IM Fell Double Pica"', '20px "La Belle Aurore"'].map((f) => document.fonts.load(f, 'Aαβ').catch(() => null)));
 if (hostGone()) { stopGraph(); return; }
 const sky = buildSky(A, N, SEED);
 const { g, T, n, E, C, pos, comm } = sky;
@@ -837,9 +837,27 @@ function pick(px, py) {
     if (sth[i] > tm || !epochVis(i)) continue;
     const dx = sx[i] - px, dy = sy[i] - py, d2 = dx * dx + dy * dy;
     const r = Math.max(10, starR(i, zoomF) * 1.8 + 4);     // at least 10 px, or the star's halo
-    if (d2 < r * r && d2 - r * r * 0.15 < bd) { bd = d2 - r * r * 0.15; best = i; }
+    if (d2 < r * r && d2 < bd) { bd = d2; best = i; }
   }
   return best;
+}
+function singleBookOf(c) {
+  if (c < 0 || c >= C) return -1;
+  const works = sky.members[c].filter((i) => g.nodes[i].type === 'work' || g.nodes[i].type === 'manuscript');
+  return works.length === 1 ? works[0] : -1;
+}
+function clusterDiameterPx(c) {
+  if (c < 0 || c >= C) return 0;
+  return 2 * sky.rho[c] * scale();
+}
+function resolveTarget(x, y) {
+  const own = mine.hit(x, y), i = pick(x, y);
+  const starDist = i >= 0 ? Math.hypot(sx[i] - x, sy[i] - y) : Infinity;
+  if (own && (i < 0 || own.dist <= starDist)) return { own: true, hit: own };
+  if (i >= 0) return { node: i, size: Math.max(3.6 * starR(i, zoomF), zl >= 2.2 ? 6 : 0) };
+  const c = clusterAt(x, y);
+  if (c >= 0) return { cluster: c, book: singleBookOf(c), size: clusterDiameterPx(c) };
+  return {};
 }
 // is there a star within rad px of the pointer? (the sky stops turning while you reach for one)
 function nearStar(px, py, rad) {
@@ -1242,7 +1260,7 @@ canvas.addEventListener('pointermove', (e) => {
     if (st.ambient && (Math.abs(e.movementX) + Math.abs(e.movementY)) > 2) noteInput();
     hoverAt(e.clientX, e.clientY); return;
   }
-  if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 3) down.moved = true;
+  if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) down.moved = true;
   if (!down.moved) return;
   basis();
   const R = pin(down.w, e.clientX, e.clientY);
@@ -1258,13 +1276,21 @@ canvas.addEventListener('pointerup', (e) => {
   cam.dragging = false; canvas.classList.remove('dragging');
   if (down && !down.moved) {
     cam.omega = null;
-    const own = mine.pressed(e.clientX, e.clientY), i = own ? -1 : pick(e.clientX, e.clientY);
-    if (own) { /* a note of yours */ } else if (i >= 0) { if (app) app.pressed(i, e.clientX, e.clientY); else selectNode(i); }
-    else if (app && (mine.held || st.sel >= 0 || st.link >= 0 || pickLink(e.clientX, e.clientY) >= 0)) app.pressed(-1, e.clientX, e.clientY);
-    else {
-      const c = clusterAt(e.clientX, e.clientY);
-      if (c >= 0 && zl < 2.2) { app?.went(); goCluster(c); }
-      else if (st.sel >= 0) backOut();
+    if (app) {
+      const tgt = resolveTarget(e.clientX, e.clientY);
+      if (tgt.own) mine.pressed(e.clientX, e.clientY);
+      else if (tgt.node !== undefined) app.pressed(tgt.node, e.clientX, e.clientY, { size: tgt.size });
+      else if (mine.held || st.sel >= 0 || st.link >= 0 || pickLink(e.clientX, e.clientY) >= 0) app.pressed(-1, e.clientX, e.clientY);
+      else if (tgt.book >= 0) app.pressed(tgt.book, e.clientX, e.clientY, { size: tgt.size });
+      else if (tgt.cluster >= 0 && zl < 2.2) { app.went(); goCluster(tgt.cluster); }
+    } else {
+      const i = pick(e.clientX, e.clientY);
+      if (i >= 0) selectNode(i);
+      else {
+        const c = clusterAt(e.clientX, e.clientY);
+        if (c >= 0 && zl < 2.2) goCluster(c);
+        else if (st.sel >= 0) backOut();
+      }
     }
   } else if (down && cam.omega && performance.now() - down.lt > 80) cam.omega = null;
   down = null;
@@ -1273,7 +1299,23 @@ canvas.addEventListener('pointerup', (e) => {
 const letGo = () => { cam.dragging = false; cam.omega = null; down = null; keys.clear(); canvas.classList.remove('dragging'); };
 canvas.addEventListener('pointercancel', letGo);
 window.addEventListener('blur', letGo);
-canvas.addEventListener('dblclick', (e) => { if (!app || mine.opened(e.clientX, e.clientY)) return; const i = pick(e.clientX, e.clientY); if (i >= 0) app.opened(i); });
+canvas.addEventListener('contextmenu', (e) => {
+  if (!app) return;
+  e.preventDefault();
+  const tgt = resolveTarget(e.clientX, e.clientY);
+  if (tgt.own) mine.inspect(e.clientX, e.clientY);
+  else if (tgt.node !== undefined) app.inspect(tgt.node, e.clientX, e.clientY);
+  else if (tgt.book >= 0) app.inspect(tgt.book, e.clientX, e.clientY);
+  else app.inspect(-1, e.clientX, e.clientY);
+});
+canvas.addEventListener('dblclick', (e) => {
+  if (!app) return;
+  const tgt = resolveTarget(e.clientX, e.clientY);
+  if (tgt.own) mine.opened(e.clientX, e.clientY);
+  else if (tgt.node !== undefined) app.doublePressed(tgt.node, e.clientX, e.clientY, { size: tgt.size });
+  else if (tgt.book >= 0) app.doublePressed(tgt.book, e.clientX, e.clientY, { size: tgt.size });
+  else app.doublePressed(-1, e.clientX, e.clientY);
+});
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault(); noteInput(); clearHover();
   cam.fly = null; basis();
@@ -1281,12 +1323,8 @@ canvas.addEventListener('wheel', (e) => {
   if (now - wheelGesture.lastT > 380) wheelGesture.startLogS = cam.logS;
   wheelGesture.lastT = now;
   const dy = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
-  // clamp each event and cap one continuous gesture to ~2 powers so fast wheel glides instead of cutting
   const step = Math.sign(dy) * Math.min(Math.abs(dy), 200) * 0.00145;
-  const maxGesture = Math.log(4.15);
-  let targetLogS = cam.logST - step;
-  targetLogS = Math.max(wheelGesture.startLogS - maxGesture, Math.min(wheelGesture.startLogS + maxGesture, targetLogS));
-  cam.logST = targetLogS;
+  cam.logST = Math.max(Math.log(scaleFar() * (HOSTED ? 0.45 : 0.88)), Math.min(Math.log(scaleFar() * ZMAX), cam.logST - step));
   let ax = e.clientX, ay = e.clientY;
   if (dy < 0 && zl > 0.8 && !nearStar(e.clientX, e.clientY, 70) && !river.near(e.clientX, e.clientY, 120)) {
     // over empty sky, lean the zoom towards the nearest bright stars so it never dives into a void
@@ -1295,8 +1333,9 @@ canvas.addEventListener('wheel', (e) => {
     if (best >= 0) { const f = Math.min(0.35, 0.12 * Math.abs(dy) / 100 + 0.1); ax += (sx[best] - ax) * f; ay += (sy[best] - ay) * f; }
   }
   if (dy < 0 && zl > 1.6) {
-    // a ceiling that follows the sky: stop where the field would hold fewer than ten stars, never dive into blank sky
-    const top10 = new Float64Array(10);
+    // a ceiling that follows the sky: stop where the field would hold fewer than keepN stars, never dive into blank sky
+    const keepN = Math.min(10, Math.max(2, Math.floor((n + river.count) * 0.5)));
+    const top10 = new Float64Array(keepN);
     let cnt = 0, minIdx = 0, minVal = Infinity;
     const tm = thetaMax() - 0.05, m = 24, cx = e.clientX, cy = e.clientY;
     for (let i = 0, all = n + river.count; i < all; i++) {   // your notes are stars as well
@@ -1307,17 +1346,17 @@ canvas.addEventListener('wheel', (e) => {
       const fy = dy_ > 0 ? (H - m - cy) / dy_ : dy_ < 0 ? (m - cy) / dy_ : 1e9;
       const f = fx < fy ? fx : fy;
       if (f <= 0) continue;
-      if (cnt < 10) {
+      if (cnt < keepN) {
         top10[cnt] = f;
         if (f < minVal) { minVal = f; minIdx = cnt; }
         cnt++;
       } else if (f > minVal) {
         top10[minIdx] = f;
         minVal = top10[0]; minIdx = 0;
-        for (let k = 1; k < 10; k++) if (top10[k] < minVal) { minVal = top10[k]; minIdx = k; }
+        for (let k = 1; k < keepN; k++) if (top10[k] < minVal) { minVal = top10[k]; minIdx = k; }
       }
     }
-    const fK = cnt >= 10 ? minVal : 1;
+    const fK = cnt >= keepN ? minVal : 1;
     cam.logST = Math.min(cam.logST, Math.max(cam.logS, cam.logS + Math.log(Math.max(1, fK))));
   }
   cam.anchor = { sx: e.clientX, sy: e.clientY, w: unproject(ax, ay) };
@@ -4143,7 +4182,7 @@ if (Q.get('arrange')) {
   const steps = Q.get('arrange').split(',').map((x) => x.split(':'));
   setTimeout(() => { for (const [ag, rq, tg] of steps) hand.direct(hand.request(ag, rq, tg ? hand.clusterOf(tg) : viewCentreCluster())); if (sched) sched.wake(); }, reduceMotion ? 50 : 2600);
 }
-window.__atlas = { named: () => ({ books: titles.boxes, folders: folderNames }), names: () => namePlan && [...namePlan.plan].map(([c, p]) => clusterName[c] + ":" + (p.skip ? "skip" : "") + (p.cost||0).toFixed(2)).join(" | "), bundles, at: (i) => [Math.round(sx[i]), Math.round(sy[i])], perf: () => { const s = a => { const b = a.slice().sort((x, y) => x - y); return { avg: +(b.reduce((p, x) => p + x, 0) / b.length).toFixed(2), p95: +(b[Math.floor(b.length * 0.95)] || 0).toFixed(2) }; }; return { frame: s(frameMs), cpu: s(workMs), gpu: extTimer ? +gpuMs.toFixed(2) : null, n, E, px: canvas.width + "x" + canvas.height, layoutMs: Math.round(sky.ms) }; }, st, cam, sky, selectNode, flyTo, goCluster, nodeByRef, clusterByName, setAmbient, dbg: () => ({ shown: shown.size, la: labelAlpha.size, zl, wMid, inview: (() => { let k = 0; for (let i = 0; i < n; i++) if (sth[i] < thetaMax() - 0.06 && sx[i] > 0 && sx[i] < W && sy[i] > 0 && sy[i] < H) k++; return k; })(), ev: (() => { let k = 0; for (let i = 0; i < n; i++) if (epochVis(i)) k++; return k; })() }) };
+window.__atlas = { named: () => ({ books: titles.boxes, folders: folderNames }), river, names: () => namePlan && [...namePlan.plan].map(([c, p]) => clusterName[c] + ":" + (p.skip ? "skip" : "") + (p.cost||0).toFixed(2)).join(" | "), bundles, at: (i) => [Math.round(sx[i]), Math.round(sy[i])], perf: () => { const s = a => { const b = a.slice().sort((x, y) => x - y); return { avg: +(b.reduce((p, x) => p + x, 0) / b.length).toFixed(2), p95: +(b[Math.floor(b.length * 0.95)] || 0).toFixed(2) }; }; return { frame: s(frameMs), cpu: s(workMs), gpu: extTimer ? +gpuMs.toFixed(2) : null, n, E, px: canvas.width + "x" + canvas.height, layoutMs: Math.round(sky.ms) }; }, st, cam, sky, selectNode, flyTo, goCluster, nodeByRef, clusterByName, setAmbient, dbg: () => ({ shown: shown.size, la: labelAlpha.size, zl, wMid, inview: (() => { let k = 0; for (let i = 0; i < n; i++) if (sth[i] < thetaMax() - 0.06 && sx[i] > 0 && sx[i] < W && sy[i] > 0 && sy[i] < H) k++; return k; })(), ev: (() => { let k = 0; for (let i = 0; i < n; i++) if (epochVis(i)) k++; return k; })() }) };
 let lastErr = 0, lastCm = 0, lastZoomedCls = null, lastErrataCls = null;
 let lastScopeT = 0, lastOffT0 = 0, lastOffT1 = 0, lastFT = 0, lastFcT = 0;
 function frame(now, dt, wind) {
@@ -4384,8 +4423,21 @@ const joinApp = () => mine.join({
   at(i) { if (i < 0 || i >= n || !epochVis(i)) return null; basis(); const p = project(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2], {}); return p.th < thetaMax() - 0.05 && p.x >= 0 && p.x <= W && p.y >= 0 && p.y <= H ? [p.x, p.y] : null; },
   view: () => { if (cam.fly && cam.fly.turn) { const q = cam.fly.q1; return { F: qRot(q, [0, 0, 1]), U: qRot(q, [0, 1, 0]), s: Math.exp(cam.fly.l1), k: cam.fly.k1 ?? cam.k, off: (cam.fly.off1 || cam.off).slice() }; } basis(); return { F: B.F.slice(), U: B.U.slice(), s: scale(), k: cam.k, off: (aside && aside.to === st.hostOff ? aside.from : st.hostOff).slice() }; },
   giveBack: (v) => { hostFree = null; st.dome = v.k > 0.5; st.hostOff = v.off ? v.off.slice() : [0, 0]; turnTo(lookUpQ(v.F, v.U), v.s, 1.0, v.k, st.hostOff.slice()); },
+  restore: (v) => {
+    hostFree = null; aside = null; afterwards = null; cam.fly = null; cam.anchor = null; cam.omega = null;
+    clearHover();
+    st.dome = v.k > 0.5; cam.k = v.k || 0;
+    st.hostOff = v.off ? v.off.slice() : [0, 0]; cam.off = st.hostOff.slice();
+    lastOffT0 = cam.off[0]; lastOffT1 = cam.off[1];
+    cam.q = lookUpQ(v.F, v.U); cam.logS = cam.logST = Math.log(v.s);
+    basis();
+    sched.wake();
+  },
   move(dx, dy) { cam.fly = null; cam.anchor = null; basis(); const cx = W / 2 + cam.off[0], cy = H / 2 - cam.off[1]; pin(unproject(cx, cy), cx - dx * W, cy - dy * H); },
   zoom: (times) => zoomBy(Math.log(times)),
+  zoomAt: (times, x, y) => { cam.fly = null; basis(); cam.logST = Math.max(Math.log(scaleFar() * (HOSTED ? 0.45 : 0.88)), Math.min(Math.log(scaleFar() * ZMAX), cam.logST + Math.log(times))); cam.anchor = { sx: x, sy: y, w: unproject(x, y) }; },
+  atMaxZoom: () => cam.logS >= Math.log(scaleFar() * ZMAX) - 0.08,
+  hovered: () => st.hover,
   whole: () => { hostFree = null; st.focusCluster = -1; st.dome = false; st.hostOff = [0, 0]; turnTo(lookQ([0, 0, 1]), scaleFar(), 1.0, 0, [0, 0]); },
 });
 basis(); projectAll();

@@ -2,7 +2,7 @@
    or close the window; what could not be added stays in a list until you have said what to do with it. */
 import { A, api, refresh } from './archive.js';
 import { afterYou, emit, pressing } from './bus.js';
-import { h } from './dom.js';
+import { PAGE, h } from './dom.js';
 import { menuOpen, openMenu } from './menu.js';
 import { calm, closeButton, leaveGhost, registerOverlay } from './overlay.js';
 import { announce, count, toast } from './pieces.js';
@@ -58,6 +58,7 @@ function withoutSavedPageFrames(files) {
 const queue = new Map();  // id → { id, filename, state, same, error }, as the server says
 const over = new Set();   // ids of those that are on the shelf, or were let go: nothing more is heard of them
 const heard = new Set();  // ids of all that were ever heard of
+let stopped = Promise.resolve();
 let sending = [], onWay = null; // [{ file, into }] not yet with the server, and the one going there
 let added = [], stops = 0, events = null, closing = 0, fresh = 0, spoken = Promise.resolve(), drawing = Promise.resolve();
 const noHighlights = () => ({ files: 0, placed: 0, waiting: 0, duplicates: 0, names: 0, named: 0, noted: 0, removed: 0, works: new Set() });
@@ -145,14 +146,17 @@ export async function bring(first) {
   if (first) { store.set('libSel', first); store.set('libShow', 'all'); if (leaves) replace('#library/' + first); }
   // A menu that is open, or a press that is not over, is let finish. What you chose may have drawn the shelf by then, with the books that came.
   const page = document.querySelector('#main .page');
-  while (menuOpen() || pressing('#main')) await new Promise(done => (menuOpen() ? afterYou(150, done) : setTimeout(done, 150)));
+  while (menuOpen() || pressing(PAGE)) await new Promise(done => (menuOpen() ? afterYou(150, done) : setTimeout(done, 150)));
   if (document.querySelector('#main .page') !== page) return;
   // Nothing is drawn again under your hands: only the shelf, and a Reader that has no book open yet.
   if (document.querySelector('.adding-url-in:is(:focus, :not(:placeholder-shown))')) return;
   if (state.route.surface === 'library' ? /details$/.test(state.route.arg || '') : state.route.surface !== 'reader' || state.place?.page) return;
   // What you were on is drawn again too: stay on the same word; from a page that gives way to the shelf, go to the book that came.
-  const words = () => [...document.querySelectorAll('.adding button')], on = document.activeElement, at = words().indexOf(on), same = leaves && from === 'waiting' ? '.lib-hand .primary' : ['.shelf', '.lib-import', '.lib-from', '.lib-do > .word', '.lib-hand .primary', '.lib-hand .word', '.lib-lead .menu-word:first-of-type button', '.lib-lead .menu-word:last-of-type button'].find(x => on?.matches(x));
-  redraw(); (at >= 0 ? words()[at] || words()[0] : same && document.querySelector(same))?.focus({ preventScroll: true });
+  const words = () => [...document.querySelectorAll('.adding button')], on = document.activeElement, at = words().indexOf(on), same = leaves && from === 'waiting' ? '.lib-hand .primary, .lib-hand .lib-about, .shelf' : ['.shelf', '.lib-import', '.lib-from', '.lib-do > .word', '.lib-hand .primary', '.lib-hand .lib-about', '.lib-hand .still-reading', '.lib-hand .word', '.lib-lead .menu-word:first-of-type button', '.lib-lead .menu-word:last-of-type button'].find(x => on?.matches(x));
+  redraw();
+  const target = at >= 0 ? words()[at] || words()[0] : same && document.querySelector(same);
+  // Never put a pending press on another book's Still reading.
+  (same === '.lib-hand .still-reading' && target?.dataset.book !== on.dataset.book ? document.querySelector('.shelf') : target)?.focus({ preventScroll: true });
 }
 function highlightsLine(h) {
   if (!h.files) return '';
@@ -198,6 +202,7 @@ function settle() {
     const msg = [(elsewhere && n) ? `${count(n, 'book')} added.` : '', hlNote, marksLine(marks), (elsewhere && left) ? `${left} not added.` : ''].filter(Boolean).join(' ');
     if (msg) toast(msg, wait ? 9000 : 6000, wait && state.route.arg !== 'waiting' ? { label: 'See them', run: () => go('#library/waiting') } : marks.moved ? { label: 'Step back', run: () => marksGo(marks.works, 'back') } : null);
     else if (!elsewhere && (n || left)) announce([n && `${count(n, 'book')} added.`, left && `${left} not added.`].filter(Boolean).join(' '));   // seen on the shelf, and heard
+    if (n || heard.placed || heard.waiting || heard.noted) emit('import:kept');
     tell();
   }, 200);
 }
@@ -206,11 +211,17 @@ async function send() {
   if (onWay) return;
   listen();
   while ((onWay = sending.shift() || null)) {
-    const { file, into } = onWay, before = stops;
+    const current = onWay, { file, into } = current, before = stops;
+    await stopped;
+    if (current !== onWay) return;
+    current.upload = crypto.randomUUID();
     try {
-      const { item } = await api('POST', `/api/import/queue?name=${encodeURIComponent(file.name)}${into ? '&in=' + encodeURIComponent(into) : ''}`, file, { raw: true, headers: { 'Content-Type': 'application/octet-stream' } });
-      sent(item, before);
-    } catch (e) { queue.set('unsent-' + ++fails, { id: 'unsent-' + fails, filename: file.name, state: 'failed', error: e.message, file, into }); }
+      const { item } = await api('POST', `/api/import/queue?name=${encodeURIComponent(file.name)}${into ? '&in=' + encodeURIComponent(into) : ''}`, file, { raw: true, headers: { 'Content-Type': 'application/octet-stream', 'X-Upload-Id': current.upload } });
+      if (item) sent(item, before);
+    } catch (e) {
+      if (current === onWay) queue.set('unsent-' + ++fails, { id: 'unsent-' + fails, filename: file.name, state: 'failed', error: e.message, file, into });
+    }
+    if (current !== onWay) return;
     tell();
   }
   settle();
@@ -232,6 +243,8 @@ export async function addUrl(rawUrl) {
   const before = stops;
   listen();
   try {
+    await stopped;
+    if (before !== stops) return;
     const { item } = await api('POST', '/api/import/url', { url });
     if (item) sent(item, before);
   } catch (e) {
@@ -240,7 +253,16 @@ export async function addUrl(rawUrl) {
     settle();
   }
 }
-function stop() { stops += 1; stopTen?.(); if (!waiting()) return; sending = []; api('POST', '/api/import/cancel-all', { includeReading: true, dismiss: true }).catch(e => toast(e.message)); tell(); }
+function stop() {
+  stops += 1; stopTen?.();
+  if (!waiting()) return;
+  const upload = onWay?.upload;
+  sending = []; onWay = null;
+  // The next file waits for Stop to reach the queue, never for the cancelled upload.
+  stopped = stopped.then(() => api('POST', '/api/import/cancel-all', { includeReading: true, dismiss: true, upload }))
+    .catch(e => toast(e.message));
+  tell(); settle();
+}
 async function act(item, action) {
   told.delete(item.id); // tried once more, it is said once more
   if (item.file) { queue.delete(item.id); if (action === 'retry') add([item]); tell(); return; } // it never reached the server

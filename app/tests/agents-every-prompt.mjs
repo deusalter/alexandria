@@ -89,6 +89,9 @@ const asks = (name, words, fn, least = 1) => check(name, async () => {
 try {
   const talk = (anchor, prompt = 'What does this say?') => call('POST', '/api/conversations', { agent: 'claude', prompt, ...(anchor && { anchor }) });
   await asks('a conversation about a passage, and about nothing in particular', ['keeps his savings', 'What does this say?'], async () => { await talk({ textId: 't-ferry-1', block: '1' }); await talk(null); }, 2);
+  await asks('a quick question at a passage', ['keeps his savings'], async () => {
+    await call('POST', '/api/conversations', { agent: 'claude', quick: true, ephemeral: true, prompt: 'Who?', anchor: { textId: 't-ferry-1', block: 't-ferry-1:1', quote: ROPE } });
+  });
   await asks('an explanation of a passage with open margin notes', ['keeps his savings', 'Owning the rope'], async () => {
     await call('POST', '/api/conversations', { agent: 'claude', anchor: { workId: 'w-ferry', textId: 't-ferry-1', block: 't-ferry-1:1', quote: ROPE }, explain: { depth: 'brief', pageEnd: { textId: 't-ferry-1', block: 't-ferry-1:2' } } });
   });
@@ -193,7 +196,7 @@ try {
     }
     // Asked for above, once at least. A new one is added both here and there.
     assert.deepEqual(calls, {
-      'agents/errands.mjs': 1, 'agents/read-me.mjs': 1, 'agents/threads.mjs': 2, 'agents/two.mjs': 1, 'arrange.mjs': 1, 'compositions.mjs': 1, 'connections/judge.mjs': 5, 'connections/look.mjs': 1,
+      'agents/errands.mjs': 1, 'agents/read-me.mjs': 1, 'agents/threads.mjs': 3, 'agents/two.mjs': 1, 'arrange.mjs': 1, 'compositions.mjs': 1, 'connections/judge.mjs': 5, 'connections/look.mjs': 1,
       'connections/while-writing.mjs': 1, 'manuscripts/suggestions.mjs': 1, 'morning.mjs': 1, 'people/disagree.mjs': 1, 'scholar/table.mjs': 1, 'team/asked.mjs': 1,
     });
     const sent = new Set(ledger().map((l) => l.purpose)); assert.deepEqual([...purposes].filter((p) => !sent.has(p) && !['judge', 'contest-answer'].includes(p)), [], 'never sent here'); // these two: how the day's calls are counted

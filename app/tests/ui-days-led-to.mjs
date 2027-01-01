@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // UI test: years of days. A link to a day goes to that very day and stays at it; a tag in a day finds the others; today takes a
 // daily template as a page, with its properties and the days beside it, and offers the names of your notes after [[.
+import { notesAt } from './helpers/daybook.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,7 +24,7 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, reducedMotion: 'reduce' });
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage(); page.setDefaultTimeout(patient(12000)); page.on('pageerror', e => errors.push(e.message));
-  const at = async hash => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory${hash}`); await page.waitForSelector('.db.scroller .db-day'); };
+  const at = async hash => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant${notesAt(hash)}`); await page.waitForSelector('.db.scroller .db-day'); };
   /** How far under the top of the page this day begins, once the typefaces are here and nothing moves any more. */
   const top = id => page.evaluate(async id => {
     await document.fonts.ready;
@@ -63,9 +64,9 @@ try {
     await page.locator('.today button.db-then').waitFor({ state: 'attached' }); // and what can be done with a day can be done with it
   });
   await runner.check('you can give a property its value there', async () => {
-    await page.locator('.today .md-front').click(); await page.waitForSelector('.today .md-edit:focus');
-    await page.evaluate(() => { const e = document.activeElement, at = e.value.indexOf('weather:') + 9; e.setSelectionRange(at, at); });
+    await page.locator('.today .md-prop[data-prop-key="weather"]').click(); await page.waitForSelector('.today .md-prop-edit:focus');
     await page.keyboard.type('fog');
+    await page.keyboard.press('Enter');
     await waitForCondition(() => written().includes('weather: fog\n'), 'the value: ' + written());
   });
   await runner.check('you come back to the same page, and it is kept once', async () => { await at(''); await page.locator('.today .sheet', { hasText: 'A heron' }).waitFor(); must(written().match(/A heron/g).length === 1, written()); });
