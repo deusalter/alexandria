@@ -12,7 +12,24 @@ export const known = (c) => (c.now ? [
   { ...c, after: c.now.after, ...(mixNeed(c.need, c.now.need) && { need: mixNeed(c.need, c.now.need) }) },
 ] : [c]);
 const letters = (s) => (s.match(/[\p{L}\p{N}]/gu) || []).length, once = (text, s) => { if (!s) return -1; const i = text.indexOf(s); return i >= 0 && text.indexOf(s, i + 1) < 0 ? i : -1; };
-const hasDup = (s, dup, left) => dup >= 6 && /\n/.test(left ? s.slice(-dup) : s.slice(0, dup)) && /[\p{L}\p{N}]/u.test(left ? s.slice(-dup) : s.slice(0, dup));
+const hasDup = (s, dup, left) => dup >= 6 && (/\n/.test(left ? s.slice(-dup) : s.slice(0, dup)) || dup >= 16) && /[\p{L}\p{N}]/u.test(left ? s.slice(-dup) : s.slice(0, dup));
+
+/** The message when one or more changes could not be taken back or put in, naming the line(s) that stayed. */
+export function stayedNote(asked, what) {
+  const ids = asked?.stayed;
+  if (!ids?.length) return '';
+  const cut = (s) => (s.length > 64 ? s.slice(0, 44).replace(/\s+\S*$/, '') + '…' : s);
+  const quote = (s) => { const t = cut(s); return /^[“„«"‘]/.test(t) ? t : `“${t}”`; };
+  const lines = ids.map((id) => {
+    const c = asked.changes?.find((x) => x.id === id);
+    if (!c) return asked.pages?.find((x) => x.id === id)?.title || '';
+    const own = (what === 'back' ? c.instead : c.words) || c.words || c.instead || '';
+    const before = c.before || '', after = c.after || '';
+    return (before.slice(before.lastIndexOf('\n') + 1) + own + after.split('\n')[0]).trim();
+  }).filter(Boolean);
+  const shown = lines.length ? ` (${lines.slice(0, 2).map(quote).join(', ')}${lines.length > 2 ? '…' : ''})` : '';
+  return `${ids.length} change${ids.length === 1 ? '' : 's'} stayed${shown}: you have written there since.`;
+}
 
 /** Whether the distinguishing context from one side still stands close to `from..to` without crossing another heading. */
 function nearAnchor(text, c, from, to) {

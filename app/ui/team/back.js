@@ -5,7 +5,8 @@ import { enc } from '../js/address.js';
 import { h, md } from '../js/dom.js';
 import { parseInlineTokens, plainMarkdown, stripTruncatedMarks } from '../js/plain-markdown.js';
 import { runs } from '../desk/passage.js';
-import { sentenceOf } from './near.js';
+import { sentenceOf, stayedNote } from './near.js';
+export { stayedNote };
 import { crossing, plies } from './plies.js';
 
 export const many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`, entries = (r) => [...r.changes, ...r.pages, ...r.gone];
@@ -32,20 +33,6 @@ export const handOf = (r, e) => e?.by || r.agent, whoDid = (r, agentName) => (r.
 /** Words you pointed at, as the name of what is done about them. */
 const cleanQuote = (s) => stripTruncatedMarks(s);
 export const quoted = (s) => { const t = cutTo(cleanQuote(s), 44); return /^[“„«"‘]/.test(t) ? t : `“${t}”`; };
-/** The message when one or more changes could not be taken back or put in, naming the line(s) that stayed. */
-export function stayedNote(asked, what) {
-  const ids = asked?.stayed;
-  if (!ids?.length) return '';
-  const lines = ids.map((id) => {
-    const c = asked.changes?.find((x) => x.id === id);
-    if (!c) return asked.pages?.find((x) => x.id === id)?.title || '';
-    const own = (what === 'back' ? c.instead : c.words) || c.words || c.instead || '';
-    const before = c.before || '', after = c.after || '';
-    return (before.slice(before.lastIndexOf('\n') + 1) + own + after.split('\n')[0]).trim();
-  }).filter(Boolean);
-  const shown = lines.length ? ` (${lines.slice(0, 2).map(quoted).join(', ')}${lines.length > 2 ? '…' : ''})` : '';
-  return `${many(ids.length, 'change')} stayed${shown}: you have written there since.`;
-}
 /** What it was about, by its name. */
 export const called = (r, title) => (r.about.part && !r.about.name ? quoted(r.about.part.words) : r.name || (r.about.n ? title(r.about.n) : r.about.path ? base(r.about.path) : title()));
 /** What steps aside when you answer it: what it went on from, and it too unless something of it stands in your files. Then it stays as a line under the answer, to be taken back from there. */

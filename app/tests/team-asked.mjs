@@ -13,8 +13,7 @@ import { chooseRule } from '../server/agents/project-rules.mjs';
 import { saveNote } from '../server/notes/store.mjs';
 import { decide } from '../server/team/asked.mjs';
 import { against, changeIn, cutBy, layIn, putIn, readAnswer, seated, standing, takeOut, takesOut, turned } from '../server/team/hand.mjs';
-import { stayedNote } from '../ui/team/back.js';
-import { placeOf, sentenceOf } from '../ui/team/near.js';
+import { placeOf, sentenceOf, stayedNote } from '../ui/team/near.js';
 import { stretches, together } from '../ui/team/stand.js';
 
 /** A stand-in that hands these pieces in, in the form it was told. */

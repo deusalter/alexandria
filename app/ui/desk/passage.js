@@ -6,27 +6,27 @@ const WORD = /[\p{L}\p{N}]/u;
 const same = (a, b) => { let n = 0; const most = Math.min(a.length, b.length); while (n < most && a[n] === b[n]) n++; return n; };
 const sameEnd = (a, b) => { let n = 0; const most = Math.min(a.length, b.length); while (n < most && a.at(-1 - n) === b.at(-1 - n)) n++; return n; };
 const once = (text, s) => { if (!s) return false; const i = text.indexOf(s); return i >= 0 && text.indexOf(s, i + 1) < 0; };
-const hasDupLeft = (s, dup) => dup >= 6 && /\n/.test(s.slice(-dup)) && WORD.test(s.slice(-dup));
-const hasDupRight = (s, dup) => dup >= 6 && /\n/.test(s.slice(0, dup)) && WORD.test(s.slice(0, dup));
+const hasDupLeft = (s, dup) => dup >= 6 && (/\n/.test(s.slice(-dup)) || dup >= 16) && WORD.test(s.slice(-dup));
+const hasDupRight = (s, dup) => dup >= 6 && (/\n/.test(s.slice(0, dup)) || dup >= 16) && WORD.test(s.slice(0, dup));
 const crossesLeft = (before, n) => /\n\n/.test(before.slice(-n));
 const crossesRight = (after, n) => /\n\n|\n#/.test(after.slice(0, n));
 
 /** Whether a single surviving side may stand for both when the other side no longer matches. */
 export function singleSideAllowed(before, after, need, side) {
   const [needB = 0, needA = 0, dupB = 0, dupA = 0] = need;
-  const bothDup = hasDupLeft(before, dupB) && hasDupRight(after, dupA);
+  const dupL = hasDupLeft(before, dupB), dupR = hasDupRight(after, dupA);
   if (side === 'left') {
     if (!needA) return true;
     const rightInBlock = !crossesRight(after, needA);
-    if (rightInBlock && crossesLeft(before, needB)) return false;
-    if (bothDup && rightInBlock) return false;
+    if (rightInBlock && dupL && crossesLeft(before, needB)) return false;
+    if (dupL && dupR && rightInBlock) return false;
     return true;
   }
   if (!needB) return true;
-  if (/\n#/.test(after.slice(0, needA))) return false;
+  if (/\n#/.test(after.slice(0, needA)) && dupL) return false;
   const leftInBlock = !crossesLeft(before, needB);
-  if (crossesRight(after, needA) && (leftInBlock || hasDupLeft(before, dupB))) return false;
-  if (bothDup && leftInBlock) return false;
+  if (crossesRight(after, needA) && dupL && (leftInBlock || dupR)) return false;
+  if (dupL && dupR && leftInBlock) return false;
   return true;
 }
 
