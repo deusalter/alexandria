@@ -521,10 +521,12 @@ export function mount(host, route, ctx) {
       if (nameEl?.classList.contains('way-back') && nameEl.dataset.short && (tight() || numCut() || actsHit())) {
         nameEl.textContent = nameEl.dataset.short;
       }
-      if (numCut() || actsHit() || (nameEl?.classList.contains('way-back') && nameEl.offsetWidth < Math.min(nameEl.scrollWidth, 72))) {
+      // A name is read or it is not there: a letter or two before the dots is neither.
+      const stray = () => [...place.querySelectorAll(':scope > :is(.read-book, .read-name)')].some((n) => n.offsetWidth > 0 && n.scrollWidth > n.clientWidth + 1 && n.clientWidth < 4 * (parseFloat(getComputedStyle(n).fontSize) || 14));
+      if (numCut() || actsHit() || stray() || (nameEl?.classList.contains('way-back') && nameEl.offsetWidth < Math.min(nameEl.scrollWidth, 72))) {
         foot.classList.add('foot-compact');
       }
-      if (numCut() || actsOut()) foot.classList.add('foot-no-name');
+      if (numCut() || actsOut() || stray()) foot.classList.add('foot-no-name');
       if (numCut() || actsNear.getBoundingClientRect().right > actsFar.getBoundingClientRect().left + 0.5 || actsOut()) foot.classList.add('foot-least');
       if (numCut()) foot.classList.add('foot-page-only');
       if (numCut()) foot.classList.add('foot-no-page');
