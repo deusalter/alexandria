@@ -2119,7 +2119,7 @@ export function mount(host, route, ctx) {
             // Save the reading place on the initial transition from scan (or when the held page first turns into real text),
             // never overwriting what the person did on subsequent background page arrivals.
             const firstTextForHeld = Boolean(ocrHold?.block && ocrHold.block !== prevBlock);
-            tellPlace(null, { counted: !(wasScan || firstTextForHeld) });
+            tellPlace(null, { counted: !(wasScan || firstTextForHeld), forceSave: wasScan || firstTextForHeld });   // the text is a new thing to keep the place by, though you have not moved
             aloud?.draw();
           } finally {
             ocrSettledAt = performance.now();
