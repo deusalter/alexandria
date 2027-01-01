@@ -444,6 +444,218 @@ try {
     await page.unroute('**/api/templates/file*');
   });
 
+  await runner.check('chapter title, project title, note title, template, and folder save on close, reload, and after Ctrl+S', async () => {
+    const msDirs = await fs.readdir(path.join(archiveDir, 'manuscripts'));
+    const msId = msDirs[0];
+    const readMs = async () => JSON.parse(await fs.readFile(path.join(archiveDir, 'manuscripts', msId, 'manuscript.json'), 'utf8'));
+
+    // --- 1. Chapter title: close at once; wait + reload; Ctrl+S + type + close ---
+    const p1 = await ctx.newPage();
+    p1.setDefaultTimeout(20000);
+    p1.on('pageerror', (e) => errors.push(e.message));
+    await p1.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#studio/${msId}`, { timeout: 45000 });
+    await p1.waitForSelector('.cm-line.ed-opening');
+    await p1.click('.cm-line.ed-opening');
+    await p1.keyboard.press('End');
+    await p1.keyboard.type(' Close1');
+    await p1.close();
+    await waitForCondition(async () => (await readMs()).chapters[0].title.endsWith('Close1'), 'chapter title not saved on immediate close', 8000);
+
+    const p2 = await ctx.newPage();
+    p2.setDefaultTimeout(20000);
+    p2.on('pageerror', (e) => errors.push(e.message));
+    await p2.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#studio/${msId}`, { timeout: 45000 });
+    await p2.waitForSelector('.cm-line.ed-opening');
+    await p2.click('.cm-line.ed-opening');
+    await p2.keyboard.press('End');
+    await p2.keyboard.type(' Reload2');
+    await p2.waitForTimeout(1050);
+    await p2.reload();
+    await p2.waitForSelector('.cm-line.ed-opening');
+    await waitForCondition(async () => (await readMs()).chapters[0].title.endsWith('Reload2'), 'chapter title not saved on wait + reload', 8000);
+
+    await p2.click('.cm-line.ed-opening');
+    await p2.keyboard.press('End');
+    await p2.keyboard.type(' Save3');
+    await p2.keyboard.press('Control+s');
+    await waitForCondition(async () => (await readMs()).chapters[0].title.endsWith('Save3'), 'chapter title not saved on Ctrl+S', 8000);
+    await p2.keyboard.type(' After4');
+    await p2.close();
+    await waitForCondition(async () => (await readMs()).chapters[0].title.endsWith('After4'), 'chapter title typed after Ctrl+S not saved on close', 8000);
+
+    // --- 2. Project title (.pp-book): close at once; wait + reload; Ctrl+S + type + close ---
+    const openBookTitle = async (pg) => {
+      await pg.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#studio/${msId}`, { timeout: 45000 });
+      await pg.waitForSelector('.cm-content');
+      await pg.keyboard.press('Alt+c');
+      await pg.waitForSelector('.pp-book-more');
+      await pg.click('.pp-book-more');
+      await pg.waitForSelector('.pp-book:visible');
+      await pg.click('.pp-book');
+      await pg.keyboard.press('End');
+    };
+    const pp1 = await ctx.newPage();
+    pp1.setDefaultTimeout(20000);
+    pp1.on('pageerror', (e) => errors.push(e.message));
+    await openBookTitle(pp1);
+    await pp1.keyboard.type(' P1');
+    await pp1.close();
+    await waitForCondition(async () => (await readMs()).title.endsWith('P1'), 'project title not saved on close', 8000);
+
+    const pp2 = await ctx.newPage();
+    pp2.setDefaultTimeout(20000);
+    pp2.on('pageerror', (e) => errors.push(e.message));
+    await openBookTitle(pp2);
+    await pp2.keyboard.type(' P2');
+    await pp2.waitForTimeout(400);
+    await pp2.reload();
+    await pp2.waitForSelector('.cm-content');
+    await waitForCondition(async () => (await readMs()).title.endsWith('P2'), 'project title not saved on wait + reload', 8000);
+
+    await openBookTitle(pp2);
+    await pp2.keyboard.type(' P3');
+    await pp2.keyboard.press('Control+s');
+    await waitForCondition(async () => (await readMs()).title.endsWith('P3'), 'project title not saved on Ctrl+S', 8000);
+    await pp2.keyboard.type(' P4');
+    await pp2.close();
+    await waitForCondition(async () => (await readMs()).title.endsWith('P4'), 'project title typed after Ctrl+S not saved on close', 8000);
+
+    // --- 3. Note title: close at once; wait + reload; Ctrl+S + type + close ---
+    await createNote(archiveDir, { path: 'CloseNote.md', content: 'Body words.\n' });
+    const pn1 = await ctx.newPage();
+    pn1.setDefaultTimeout(20000);
+    pn1.on('pageerror', (e) => errors.push(e.message));
+    await pn1.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#human-memory/n/CloseNote.md`, { timeout: 45000 });
+    await pn1.waitForSelector('.ns-title');
+    await pn1.click('.ns-title');
+    await pn1.keyboard.press('End');
+    await pn1.keyboard.type(' One');
+    await pn1.close();
+    await waitForCondition(async () => (await listNoteFiles()).includes('CloseNote One.md'), 'note title not saved on close', 8000);
+
+    const pn2 = await ctx.newPage();
+    pn2.setDefaultTimeout(20000);
+    pn2.on('pageerror', (e) => errors.push(e.message));
+    await pn2.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#human-memory/n/${encodeURIComponent('CloseNote One.md')}`, { timeout: 45000 });
+    await pn2.waitForSelector('.ns-title');
+    await pn2.click('.ns-title');
+    await pn2.keyboard.press('End');
+    await pn2.keyboard.type(' Two');
+    await pn2.waitForTimeout(400);
+    await pn2.reload();
+    await waitForCondition(async () => (await listNoteFiles()).includes('CloseNote One Two.md'), 'note title not saved on wait + reload', 8000);
+
+    await pn2.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#human-memory/n/${encodeURIComponent('CloseNote One Two.md')}`, { timeout: 45000 });
+    await pn2.waitForSelector('.ns-title');
+    await pn2.click('.ns-title');
+    await pn2.keyboard.press('End');
+    await pn2.keyboard.type(' Three');
+    await pn2.keyboard.press('Control+s');
+    await waitForCondition(async () => (await listNoteFiles()).includes('CloseNote One Two Three.md'), 'note title not saved on Ctrl+S', 8000);
+    await pn2.keyboard.type(' Four');
+    await pn2.close();
+    await waitForCondition(async () => (await listNoteFiles()).includes('CloseNote One Two Three Four.md'), 'note title typed after Ctrl+S not saved on close', 8000);
+
+    // --- 4. Template name: close at once; wait + reload; Ctrl+S + type + close ---
+    await fs.writeFile(path.join(archiveDir, 'templates', 'note', 'CloseTpl.md'), 'Template line.\n');
+    const listTpls = async () => (await fs.readdir(path.join(archiveDir, 'templates', 'note')).catch(() => [])).filter((f) => f.endsWith('.md'));
+
+    const pt1 = await ctx.newPage();
+    pt1.setDefaultTimeout(20000);
+    pt1.on('pageerror', (e) => errors.push(e.message));
+    await pt1.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#human-memory/templates/note/CloseTpl.md`, { timeout: 45000 });
+    await pt1.waitForSelector('.ns-title');
+    await pt1.click('.ns-title');
+    await pt1.keyboard.press('End');
+    await pt1.keyboard.type(' One');
+    await pt1.close();
+    await waitForCondition(async () => (await listTpls()).includes('CloseTpl One.md'), 'template name not saved on close', 8000);
+
+    const pt2 = await ctx.newPage();
+    pt2.setDefaultTimeout(20000);
+    pt2.on('pageerror', (e) => errors.push(e.message));
+    await pt2.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#human-memory/templates/note/${encodeURIComponent('CloseTpl One.md')}`, { timeout: 45000 });
+    await pt2.waitForSelector('.ns-title');
+    await pt2.click('.ns-title');
+    await pt2.keyboard.press('End');
+    await pt2.keyboard.type(' Two');
+    await pt2.waitForTimeout(400);
+    await pt2.reload();
+    await waitForCondition(async () => (await listTpls()).includes('CloseTpl One Two.md'), 'template name not saved on wait + reload', 8000);
+
+    await pt2.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#human-memory/templates/note/${encodeURIComponent('CloseTpl One Two.md')}`, { timeout: 45000 });
+    await pt2.waitForSelector('.ns-title');
+    await pt2.click('.ns-title');
+    await pt2.keyboard.press('End');
+    await pt2.keyboard.type(' Three');
+    await pt2.keyboard.press('Control+s');
+    await waitForCondition(async () => (await listTpls()).includes('CloseTpl One Two Three.md'), 'template name not saved on Ctrl+S', 8000);
+    await pt2.keyboard.type(' Four');
+    await pt2.close();
+    await waitForCondition(async () => (await listTpls()).includes('CloseTpl One Two Three Four.md'), 'template name typed after Ctrl+S not saved on close', 8000);
+
+    // --- 5. Folder in the bar: close at once; wait + reload; Ctrl+S; externally renamed or deleted ---
+    await createNote(archiveDir, { path: 'CloseDir/Item.md', content: 'In folder.\n' });
+    const hasDir = async (name) => { try { return (await fs.stat(path.join(archiveDir, 'memory', 'notes', name))).isDirectory(); } catch { return false; } };
+    const openFolderRename = async (pg, folderName) => {
+      await pg.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#human-memory`, { timeout: 45000 });
+      const row = pg.locator(`.nc-row[data-branch="${folderName}"]`).first();
+      await row.waitFor({ state: 'visible' });
+      await row.locator('.nc-more').click();
+      await pg.locator('.menu-list button:has-text("Rename")').click();
+      await pg.waitForSelector('input.nc-name');
+    };
+
+    const pf1 = await ctx.newPage();
+    pf1.setDefaultTimeout(20000);
+    pf1.on('pageerror', (e) => errors.push(e.message));
+    await openFolderRename(pf1, 'CloseDir');
+    await pf1.keyboard.type('CloseDir1');
+    await pf1.close();
+    await waitForCondition(() => hasDir('CloseDir1'), 'folder rename not saved on close', 8000);
+
+    const pf2 = await ctx.newPage();
+    pf2.setDefaultTimeout(20000);
+    pf2.on('pageerror', (e) => errors.push(e.message));
+    await openFolderRename(pf2, 'CloseDir1');
+    await pf2.keyboard.type('CloseDir2');
+    await pf2.waitForTimeout(400);
+    await pf2.reload();
+    await waitForCondition(() => hasDir('CloseDir2'), 'folder rename not saved on wait + reload', 8000);
+
+    await openFolderRename(pf2, 'CloseDir2');
+    await pf2.keyboard.type('CloseDir3');
+    await pf2.keyboard.press('Control+s');
+    await waitForCondition(() => hasDir('CloseDir3'), 'folder rename not saved on Ctrl+S', 8000);
+
+    // Later point: another program renames the folder meanwhile -> Enter still renames the folder where it is now.
+    await createNote(archiveDir, { path: 'ExtDir/Note.md', content: 'External move.\n' });
+    await openFolderRename(pf2, 'ExtDir');
+    await pf2.keyboard.type('ExtFinal');
+    await fs.rename(
+      path.join(archiveDir, 'memory', 'notes', 'ExtDir'),
+      path.join(archiveDir, 'memory', 'notes', 'ExtMovedOutside'),
+    );
+    await pf2.waitForTimeout(300);
+    await pf2.keyboard.press('Enter');
+    await waitForCondition(() => hasDir('ExtFinal'), 'externally renamed folder did not take typed name on Enter', 8000);
+    assert.equal(await hasDir('ExtMovedOutside'), false, 'externally moved folder was renamed to ExtFinal');
+    await fs.access(path.join(archiveDir, 'memory', 'notes', 'ExtFinal', 'Note.md'));
+
+    // Another program deletes the folder meanwhile -> Enter says that it is gone (never silent).
+    await createNote(archiveDir, { path: 'ExtGone/Note.md', content: 'Gone.\n' });
+    await openFolderRename(pf2, 'ExtGone');
+    await pf2.keyboard.type('ExtGoneNew');
+    await fs.rm(path.join(archiveDir, 'memory', 'notes', 'ExtGone'), { recursive: true, force: true });
+    await pf2.waitForTimeout(300);
+    await pf2.keyboard.press('Enter');
+    await pf2.waitForSelector('#toast:not([hidden])', { timeout: 8000 });
+    const goneToast = await pf2.textContent('#toast');
+    assert.match(goneToast || '', /not here any more|not found/i, `expected plain toast when folder is gone, got: ${goneToast}`);
+
+    await pf2.close();
+  });
+
   await runner.check('no page errors', () => {
     assert.deepEqual(errors, []);
   });

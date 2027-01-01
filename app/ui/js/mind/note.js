@@ -337,7 +337,7 @@ export async function note(P, at) {
     late = false, // they could not be saved, and it goes on trying
     away = false, // you went to another page,
     left = false; // and its last words were sent
-  P.save = () => (clearTimeout(timer), inTurn(() => (untitled ? rename() : write()))); // it moves with the name it gets
+  P.save = () => (clearTimeout(timer), inTurn(() => (untitled || newPath() ? rename(false) : write()))); // it moves with the name it gets
   P.restoreRemoval = rec =>
     inTurn(async () => {
       clearTimeout(timer);
@@ -943,6 +943,12 @@ export async function note(P, at) {
   });
   title.addEventListener('input', () => { keepaliveSent = null; titleEdited = true; fit(); nameIn(); });
   title.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      titleEdited = false;
+      inTurn(() => rename(false));
+      return;
+    }
     const down = e.key === 'ArrowDown' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && (
       title.selectionStart === title.value.length ||
       (!title.value.slice(title.selectionEnd).includes('\n') && title.scrollHeight <= (parseFloat(getComputedStyle(title).lineHeight) || 32) * 1.6)
@@ -1400,7 +1406,7 @@ export async function note(P, at) {
     const last = async () => {
       await save();
       if (isEmptyDraft()) await inTurn(discardEmpty);
-      else if (untitled) await inTurn(rename); // it takes its name from its first line
+      else if (untitled || newPath()) await inTurn(() => rename(false)); // it takes its name from its first line or what was typed
       left = true;
       if (safe()) finish(); // or it goes on trying, and the window waits for it
     };

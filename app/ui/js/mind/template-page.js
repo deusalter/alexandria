@@ -197,6 +197,12 @@ async function one(P, path, naming) {
     rename(true);
   });
   title.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      titleEdited = false;
+      rename(false);
+      return;
+    }
     if (e.key === 'Enter' || (e.key === 'ArrowDown' && title.selectionStart === title.value.length)) {
       e.preventDefault();
       body.start();
@@ -273,7 +279,8 @@ async function one(P, path, naming) {
       if (allowPrompt && e) e.preventDefault();
       return;
     }
-    save();
+    if (nameChanged) rename(false);
+    else save();
     if (allowPrompt && e) e.preventDefault();
   };
   const onBeforeUnload = e => flushLeaving(e, { allowPrompt: true });
@@ -298,7 +305,8 @@ async function one(P, path, naming) {
   P.stop.push(() => {
     body.close();
     body.destroy();
-    const kept = save().then(() => {
+    const pendingName = Boolean(title.value.trim() && title.value.trim() !== t.name);
+    const kept = (pendingName ? rename(false) : save()).then(() => {
       left = true;
       if (safe()) finish(); // or it goes on trying, and the window waits for it
     });
