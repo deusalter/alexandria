@@ -178,8 +178,8 @@ function createEditSheet(w, app, { write, writingDone, addedGo, onUpdated, onClo
       box.value = line(box.value); box.setSelectionRange(at, at);
     };
     box.addEventListener('focus', () => { was = kept; });
-    box.addEventListener('input', () => { flat(); said.replaceChildren(); clearTimeout(wait); wait = setTimeout(keep, 900); });
-    box.addEventListener('change', () => { if (!box.value.trim() && !patchOf('')) box.value = kept; keep(); });
+    box.addEventListener('input', () => { flat(); said.replaceChildren(); clearTimeout(wait); if (id !== 'collections') wait = setTimeout(keep, 900); });
+    box.addEventListener('change', () => { if (!document.hasFocus() && document.activeElement === box) return; if (!box.value.trim() && !patchOf('')) box.value = kept; keep(); });
     if (id !== 'note') box.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); keep(); } });
     const tpl = id === 'note' ? makeBookNames(w, box, 'det-names') : null;
     rows.push({

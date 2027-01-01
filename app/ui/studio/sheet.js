@@ -53,12 +53,21 @@ export function blankSheet(host, { ctx, open, table }) {
   const all = () => (text.value.startsWith(shown) ? [...before, text.value.slice(shown.length)] : [text.value, ...before.filter((x) => typeof x !== 'string' && !x.getData('text/plain'))]);
   // The Studio does not take over in the middle of a sign you are composing, or of the title.
   const until = (el, what) => new Promise((done) => { hurry = () => { at_once = true; done(); }; el.addEventListener(what, () => setTimeout(done), { once: true }); });
-  async function rested() { while (!dead && (composing || (!at_once && document.activeElement === title))) await (composing ? until(text, 'compositionend') : until(title, 'blur')); hurry = null; }
+  const leftTitle = () => new Promise((done) => {
+    const onBlur = () => {
+      if (document.activeElement === title) return; // window lost focus (Alt+Tab): stay in the title
+      title.removeEventListener('blur', onBlur);
+      setTimeout(done);
+    };
+    hurry = () => { at_once = true; title.removeEventListener('blur', onBlur); done(); };
+    title.addEventListener('blur', onBlur);
+  });
+  async function rested() { while (!dead && (composing || (!at_once && document.activeElement === title))) await (composing ? until(text, 'compositionend') : leftTitle()); hurry = null; }
   const late = () => { const t = title.value.trim(); return t && t !== sent ? t : ''; };
   async function start() {
     said.textContent = ''; return going ||= (async () => {
       try {
-        if (!made) { sent = title.value.trim(); keep(); made = (await (making = ctx.api('POST', '/api/manuscripts', { title: sent || NONE, kind }))).manuscript; if (!dead) keep(); } await ctx.made?.(made); if (dead) return;
+        if (!made) { sent = document.activeElement === title ? '' : title.value.trim(); keep(); made = (await (making = ctx.api('POST', '/api/manuscripts', { title: sent || NONE, kind }))).manuscript; if (!dead) keep(); } await ctx.made?.(made); if (dead) return;
         root.classList.add('blank-over'); setHanding(true); under = open(made.id); await under.ready; if (dead) return;
         await rested(); if (!dead) handed();
       } catch (e) { setHanding(false); under?.destroy(); under = null; root.classList.remove('blank-over'); going = null; said.textContent = 'It could not be begun. ' + e.message; }

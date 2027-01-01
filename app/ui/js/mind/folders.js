@@ -2386,7 +2386,10 @@ function nameIt(P, was, done, anchor, prepend = false) {
       giveBack();
     }
   });
-  box.addEventListener('blur', leave);
+  box.addEventListener('blur', () => {
+    if (document.activeElement === box) return; // window lost focus (Alt+Tab): stay in the name
+    leave();
+  });
 }
 
 /** What you typed, as it can name a file. */
