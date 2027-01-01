@@ -30,6 +30,10 @@ import { SETTINGS_ARRIVING_MESSAGE, settingsPending } from '../sync/archive-meta
 import { castFor } from '../people/index.mjs';
 import { listDisagreements } from '../people/disagree.mjs';
 import { isNoteAllowedForAgents } from '../notes/privacy.mjs';
+import { syncNoteIndex } from '../notes/index-db.mjs';
+import { filesOf, noteFileIds } from '../notes/moved-outside.mjs';
+import { renamedOutside } from '../notes/renamed-outside.mjs';
+import { noteThatWas } from '../history/engine.mjs';
 import { withoutPlace } from '../notes/same-name.mjs';
 import { destination } from '../notes/filing.mjs';
 import { createNote, getNote, restoreTrash, saveNote, trashPath, validateRelPath } from '../notes/store.mjs';
@@ -598,10 +602,15 @@ export function decide(text, was, entries, { note = false, showFirst = false, se
   const done = laid.done.map(({ to, ...c }) => { const it = { ...c, at: to }; read.set(it, c.at); return it; }); seated([...done, ...waits.filter((c) => c.place !== false)], (c) => read.get(c)); return { text: laid.text, made: done, waits: waits.filter((c) => entries.find((e) => e.id === c.id).state !== 'lost') };
 }
 const signed = (agent, text) => { const by = `by: ${AGENT_DISPLAY_NAME[agent]}`; return (/^---\n/.test(text) ? text.replace(/^---\n/, `---\n${by}\n`) : `---\n${by}\n---\n\n${text}`) + '\n'; };
-function pagePath(novel, title) {
+function pagePath(novel, title, moved = []) {
   if (!novel.folders.length && !novel.guessed) return null;       // you have said that no notes belong to it
-  const clean = (s) => s.replace(/[<>:"\\|?*#^[\]\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, ''), parts = title.replace(/\.md$/i, '').split('/').map(clean).filter(Boolean), rel = parts.join('/');
-  return validateRelPath((inFolders(rel, novel.folders) ? rel : `${novel.folders[0] || clean(novel.title.replace(/\//g, ' ')) || 'Novel'}/${rel}`) + '.md');
+  const clean = (s) => s.replace(/[<>:"\\|?*#^[\]\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, ''), parts = title.replace(/\.md$/i, '').split('/').map(clean).filter(Boolean), raw = parts.join('/');
+  if (!raw) return null;
+  const replay = (p) => moved.reduce((x, [from, to]) => renamed(x, from, to), p);
+  const direct = replay(raw);
+  if (inFolders(direct, novel.folders)) return validateRelPath(direct + '.md');
+  const origRoot = moved.reduceRight((x, [from, to]) => renamed(x, to, from), novel.folders[0] || clean(novel.title.replace(/\//g, ' ')) || 'Novel');
+  return validateRelPath(replay(`${origRoot}/${raw}.md`));
 }
 async function newPage(archiveDir, rel, content) {
   const parts = rel.split('/'), file = parts.pop(), folder = parts.join('/');
@@ -639,12 +648,13 @@ async function put(archiveDir, ms, id, got, was) {
     for (const [rel, l] of notes) {
       if (protectedNotes.has(rel)) for (const entry of l) entry.proposed = true;
       let d = null; try { await intoNote(archiveDir, rel, (text) => (d = decide(text, was.get(`note:${rel}`), l, { note: true, showFirst, selection })), (d) => jot(d.made)); } catch (e) { for (const x of l) if (!x.problem) Object.assign(x, { state: 'lost', problem: short(e.message, 200) }); continue; }
-      for (const c of d.made) settledAs(entry(l, c), c, 'made'); for (const c of d.waits) settledAs(entry(l, c), c, 'waiting');
+      const fid = noteFileIds(archiveDir, [rel]).get(rel);
+      for (const c of d.made) { const e = entry(l, c); settledAs(e, c, 'made'); if (fid) e.fileId = fid; } for (const c of d.waits) { const e = entry(l, c); settledAs(e, c, 'waiting'); if (fid) e.fileId = fid; }
     }
     for (const e of r.changes) if (e.asked) { Object.assign(e, e.asked); delete e.asked; }
     for (const p of got.pages) {
       const e = { id: next(r.pages, 'p'), title: p.title, state: 'waiting', ...(p.proposed && { proposed: true }), ...told(p) }; r.pages.push(e);
-      try { const content = signed(p.by || r.agent, p.text); e.path = pagePath(novel, p.title); if (!e.path || reach.isSkillPath?.(e.path) || !await isNoteAllowedForAgents(archiveDir, e.path)) { if (!e.path) delete e.path; Object.assign(e, { state: 'lost', problem: 'outside', text: p.text }); continue; } if (showFirst || selection || p.proposed || p.disputed) { e.text = content; continue; } const made = await newPage(archiveDir, e.path, content); Object.assign(e, { path: made.path, title: made.path.split('/').at(-1).replace(/\.md$/i, ''), rev: made.rev, state: 'made', wrote: p.text }); await jot(); } catch (x) { Object.assign(e, { state: 'lost', problem: short(x.message, 200), text: p.text }); }
+      try { const content = signed(p.by || r.agent, p.text); e.path = pagePath(novel, p.title, moved); if (!e.path || reach.isSkillPath?.(e.path) || !await isNoteAllowedForAgents(archiveDir, e.path)) { if (!e.path) delete e.path; Object.assign(e, { state: 'lost', problem: 'outside', text: p.text }); continue; } if (showFirst || selection || p.proposed || p.disputed) { e.text = content; continue; } const made = await newPage(archiveDir, e.path, content); const fid = noteFileIds(archiveDir, [made.path]).get(made.path); Object.assign(e, { path: made.path, title: made.path.split('/').at(-1).replace(/\.md$/i, ''), rev: made.rev, ...(fid && { fileId: fid }), state: 'made', wrote: p.text }); await jot(); } catch (x) { Object.assign(e, { state: 'lost', problem: short(x.message, 200), text: p.text }); }
     }
     for (const g of got.gone) {
       const n = reach.notes.find((x) => `note:${x.path}`.toLowerCase() === g.ref.toLowerCase() && x.open), e = { id: next(r.gone, 'g'), path: n?.path || g.ref, title: n?.title || g.ref, state: 'waiting', ...told(g) }; r.gone.push(e); if (!n) { Object.assign(e, { state: 'lost', problem: 'outside' }); continue; } const now = plain((await getNote(archiveDir, n.path).catch(() => null))?.content || ''); if (g.since || now !== (was.get(`note:${n.path}`) ?? now)) e.since = true; if (showFirst || selection || protectedNotes.has(n.path) || g.disputed || e.since) continue;       // what you wrote in it since makes it stay
@@ -670,9 +680,33 @@ async function turn(archiveDir, ms, id, only, back) {
       const got = await intoDraft(archiveDir, ms, (textOf) => { const texts = new Map(), list = [], beside = []; for (const [n, l] of chapters) { const text = textOf(n); if (text === null) continue; const x = hand(text, l, 'n'); if (x.text !== text) texts.set(n, x.text); list.push(...l.filter((c) => x.done.includes(c.id))); beside.push(...x.beside); } return { texts, list, beside }; }, { back, before: async () => { if (!back) r.version ||= (await createNamedVersion(archiveDir, ms, { name: nameOfVersion(r) })).version.id; } });
       const done = got.list.map((c) => c.id); did([...chapters.values()].flat(), done); stand(got.beside);
     }
-    for (const [rel, l] of by('path')) { let x = { done: [], beside: [] }; try { await intoNote(archiveDir, rel, (text) => (x = hand(text, l, 'path'))); } catch (e) { if (e.statusCode !== 404) throw e; } did(l, x.done); stand(x.beside); }
+    for (const [rel, l] of by('path')) {
+      let target = rel, x = { done: [], beside: [] };
+      try {
+        await intoNote(archiveDir, target, (text) => (x = hand(text, l, 'path')));
+      } catch (e) {
+        if (e.statusCode !== 404) throw e;
+        const movedTo = await resolveOutsideMove(archiveDir, rel, l.find((c) => c.fileId)?.fileId || '');
+        if (movedTo) {
+          repathRecord(r, rel, movedTo);
+          target = movedTo;
+          try { await intoNote(archiveDir, target, (text) => (x = hand(text, l, 'path'))); } catch (e2) { if (e2.statusCode !== 404) throw e2; }
+        }
+      }
+      const fid = noteFileIds(archiveDir, [target]).get(target);
+      if (fid) for (const c of l) c.fileId = fid;
+      did(l, x.done); stand(x.beside);
+    }
     for (const p of r.pages.filter(mine)) {
-      if (back) { const n = await getNote(archiveDir, p.path).catch(() => null); if (n && n.rev !== p.rev) { stayed.push(p.id); continue; } if (n) p.trash = (await trashPath(archiveDir, p.path)).trashed.id; } else if (p.trash) { try { await restoreTrash(archiveDir, p.trash); delete p.trash; } catch { stayed.push(p.id); continue; } } else if (p.text) { const n = await newPage(archiveDir, p.path, p.text); Object.assign(p, { path: n.path, rev: n.rev, wrote: p.text }); delete p.text; } else { stayed.push(p.id); continue; } p.state = to;
+      if (back) {
+        let n = await getNote(archiveDir, p.path).catch(() => null);
+        if (!n) {
+          const movedTo = await resolveOutsideMove(archiveDir, p.path, p.fileId || '');
+          if (movedTo) { repathRecord(r, p.path, movedTo); n = await getNote(archiveDir, p.path).catch(() => null); }
+        }
+        if (n && n.rev !== p.rev) { stayed.push(p.id); continue; }
+        if (n) p.trash = (await trashPath(archiveDir, p.path)).trashed.id;
+      } else if (p.trash) { try { await restoreTrash(archiveDir, p.trash); delete p.trash; const fid = noteFileIds(archiveDir, [p.path]).get(p.path); if (fid) p.fileId = fid; } catch { stayed.push(p.id); continue; } } else if (p.text) { const n = await newPage(archiveDir, p.path, p.text); const fid = noteFileIds(archiveDir, [n.path]).get(n.path); Object.assign(p, { path: n.path, rev: n.rev, ...(fid && { fileId: fid }), wrote: p.text }); delete p.text; } else { stayed.push(p.id); continue; } p.state = to;
     }
     for (const g of r.gone.filter(mine)) try { if (back) { await restoreTrash(archiveDir, g.trash); delete g.trash; } else g.trash = (await trashPath(archiveDir, g.path)).trashed.id; g.state = to; } catch { stayed.push(g.id); }
     if (back && (only || !stayed.length)) for (const e of all) if (e.state === 'waiting' && (!only || only.includes(e.id))) e.state = 'left';       // when something had to stay, what waits stays in sight
@@ -701,22 +735,70 @@ function sharesNow(r, from, to, ref = x => refNow(x, from, to)) {
   for (const p of r.parts || []) { each(p.got?.changes); each(p.got?.pages); each(p.got?.gone); each(p.got?.saw?.flatMap((s) => [s, s.against || {}])); each(p.doubts); if (p.read) p.read = Object.fromEntries(Object.entries(p.read).map(([k, v]) => [ref(k), v])); }
   each(r.dropped); for (const e of [...r.changes, ...r.pages, ...r.gone]) each(e.doubts);
 }
+/** Applies a single note or folder path rename to an in-memory asked record. */
+function repathRecord(r, from, to, now = (p) => renamed(p, from, to)) {
+  const ref = (x) => (x.startsWith('note:') ? 'note:' + now(x.slice(5)) : x);
+  sharesNow(r, from, to, ref);
+  if (r.about?.path) r.about.path = now(r.about.path);
+  if (r.reads?.notes) r.reads.notes = [...new Set(r.reads.notes.map(now))];
+  for (const e of [...r.changes, ...r.pages, ...r.gone.filter((g) => g.state !== 'made')]) {
+    if (!e.path) continue;
+    const was = e.path;
+    e.path = now(was);
+    if (e.ref) e.ref = ref(e.ref);
+    for (const k of ['where', 'title']) if (e[k] === stem(was)) e[k] = stem(e.path);
+  }
+  for (const s of (r.found || []).flatMap((f) => [f.first, f.second])) if (s?.ref) s.ref = ref(s.ref);
+  if (r.within) {
+    r.within.notes = (r.within.notes || []).map(now);
+    for (const k of ['closed', 'read']) if (r.within[k]) r.within[k] = r.within[k].map(ref);
+  }
+}
+
+/** Finds where a note went after another program renamed or moved it on disk, or null if not uniquely found. */
+async function resolveOutsideMove(archiveDir, rel, fileId = '') {
+  await syncNoteIndex(archiveDir).catch(() => {});
+  const out = renamedOutside(archiveDir, rel);
+  if (out?.to && out.to !== rel && await getNote(archiveDir, out.to).catch(() => null)) return out.to;
+  const was = await noteThatWas(archiveDir, rel).catch(() => null);
+  if (was && was !== rel && await getNote(archiveDir, was).catch(() => null)) return was;
+  if (fileId) {
+    const { names } = await filesOf(archiveDir).catch(() => ({ names: [] }));
+    const ids = noteFileIds(archiveDir, names);
+    const hits = [...ids].filter(([, id]) => id === fileId).map(([p]) => p);
+    if (hits.length === 1 && hits[0] !== rel && await getNote(archiveDir, hits[0]).catch(() => null)) return hits[0];
+  }
+  return null;
+}
+
 /** You have given it one: the work on it goes along, so that it stands there and can be taken back, and a page that is private by its new place is no longer sent on. */
-export async function renamedInAsked(archiveDir, from, to) {
+export async function renamedInAsked(archiveDir, from, to, linkRevisions = null) {
   const filing = from instanceof Map ? from : null;
   const now = filing ? path => filing.get(path) || path : path => renamed(path, from, to);
-  const ref = x => x.startsWith('note:') ? 'note:' + now(x.slice(5)) : x;
   const moves = filing || [[from, to]];
   for (const m of await fs.readdir(safeResolve(archiveDir, 'manuscripts'), { withFileTypes: true }).catch(() => [])) if (m.isDirectory()) try {
     const ms = m.name; if (!filing) await folderRenamed(archiveDir, ms, from, to); const ids = (await fs.readdir(dirOf(archiveDir, ms)).catch(() => [])).map((f) => f.replace(/\.json$/, '')).filter((id) => ID.test(id));
     if (ids.length) await locked(archiveDir, ms, async () => { for (const id of ids) {
       const r = await read(archiveDir, ms, id).catch(() => null), old = JSON.stringify(r); if (!r) continue;
-      sharesNow(r, from, to, ref);
-      if (r.about?.path) r.about.path = now(r.about.path);
-      if (r.reads?.notes) r.reads.notes = [...new Set(r.reads.notes.map(now))];
-      for (const e of [...r.changes, ...r.pages, ...r.gone.filter((g) => g.state !== 'made')]) if (e.path) { const was = e.path; e.path = now(was); if (e.ref) e.ref = ref(e.ref); for (const k of ['where', 'title']) if (e[k] === stem(was)) e[k] = stem(e.path); }
-      for (const s of (r.found || []).flatMap((f) => [f.first, f.second])) if (s?.ref) s.ref = ref(s.ref);
-      if (r.within) { r.within.notes = (r.within.notes || []).map(now); for (const k of ['closed', 'read']) if (r.within[k]) r.within[k] = r.within[k].map(ref); } if (r.state === 'running') r.moved = [...(r.moved || []), ...moves];
+      repathRecord(r, from, to, now);
+      if (linkRevisions?.size) {
+        for (const p of r.pages) {
+          if (p.state !== 'made' || !p.path || !p.rev) continue;
+          const lr = linkRevisions.get(p.path);
+          if (lr && lr.was === p.rev) {
+            p.rev = lr.rev;
+            const fid = noteFileIds(archiveDir, [p.path]).get(p.path);
+            if (fid) p.fileId = fid;
+          }
+        }
+        for (const c of r.changes) {
+          if (c.path && linkRevisions.has(c.path)) {
+            const fid = noteFileIds(archiveDir, [c.path]).get(c.path);
+            if (fid) c.fileId = fid;
+          }
+        }
+      }
+      if (r.state === 'running') r.moved = [...(r.moved || []), ...moves];
       if (JSON.stringify(r) !== old) await keep(archiveDir, ms, r);
     } });
   } catch { /* the others go along all the same */ }
