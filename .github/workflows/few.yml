@@ -1,0 +1,41 @@
+name: few
+on:
+  push:
+    branches: ['suites/**']
+concurrency:
+  group: few-mycddqpl-30632
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  suites:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            app
+            .githooks
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+      - run: npx playwright-core install chromium-headless-shell
+      - name: Suites
+        run: |
+          set +e
+          node tests/run.mjs agents-book-left-out.mjs agents-earlier-turns-now.mjs agents-going-on.mjs agents-models.mjs agents-reader-prompts.mjs agents-two.mjs data-comes-back-closed.mjs graph-same-name-chapters.mjs notes-cast.mjs notes-import-work.mjs notes-overwrite.mjs notes-templates.mjs obsidian-stays-private.mjs ui-agents-see.mjs ui-ask-in-sight.mjs ui-notes-backlinks.mjs ui-notes-drawings.mjs ui-notes-move.mjs ui-notes-split.mjs ui-reader-notes-b.mjs ui-walk-ask-arrange.mjs > "$RUNNER_TEMP/out.txt" 2>&1
+          code=$?
+          cat "$RUNNER_TEMP/out.txt"
+          node -e 'const s=require("fs").readFileSync(process.env.RUNNER_TEMP+"/out.txt","utf8").slice(-45000);for(let i=0;i*15000<s.length;i++)console.log("::notice title=said "+(i+1)+"::"+s.slice(i*15000,(i+1)*15000).replace(/%/g,"%25").replace(/\r/g,"%0D").replace(/\n/g,"%0A"))'
+          exit $code
+        env:
+          ALEX_TEST_JOBS: 2
