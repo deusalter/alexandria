@@ -997,7 +997,15 @@ function syncThemeToChrome({ light, ground } = {}) {
   }
 }
 
+function cancelPreFullScreenBoundsTimer(st) {
+  if (st && st.preFsTimer) {
+    clearTimeout(st.preFsTimer);
+    st.preFsTimer = null;
+  }
+}
+
 function rememberPreFullScreenBounds(win, st) {
+  cancelPreFullScreenBoundsTimer(st);
   if (!win || win.isDestroyed() || !st || st.fullScreenTransition || win.isFullScreen() || win.isMaximized() || win.isMinimized()) {
     return;
   }
@@ -1012,6 +1020,18 @@ function rememberPreFullScreenBounds(win, st) {
     }
   }
   st.preFullScreenBounds = { x: b.x, y: b.y, width: b.width, height: b.height };
+}
+
+function scheduleRememberPreFullScreenBounds(win, st) {
+  if (!win || win.isDestroyed() || !st || st.fullScreenTransition || win.isFullScreen() || win.isMaximized() || win.isMinimized()) {
+    cancelPreFullScreenBoundsTimer(st);
+    return;
+  }
+  cancelPreFullScreenBoundsTimer(st);
+  st.preFsTimer = setTimeout(() => {
+    st.preFsTimer = null;
+    rememberPreFullScreenBounds(win, st);
+  }, 250);
 }
 
 function setFocusMode(next, targetWin = null) {
@@ -1985,9 +2005,10 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined, offse
   mainWindows.add(win);
   mainWindow = win;
 
-  win.on('move', () => { rememberPreFullScreenBounds(win, st); });
-  win.on('resize', () => { rememberPreFullScreenBounds(win, st); });
+  win.on('move', () => { scheduleRememberPreFullScreenBounds(win, st); });
+  win.on('resize', () => { scheduleRememberPreFullScreenBounds(win, st); });
   win.once('show', () => { rememberPreFullScreenBounds(win, st); });
+  win.on('closed', () => { cancelPreFullScreenBoundsTimer(st); });
 
   win.on('focus', () => {
     if (!win.isDestroyed()) mainWindow = win;
@@ -2123,6 +2144,7 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined, offse
 
   // Keep macOS bar padding and focus chrome in sync with native full screen.
   win.on('enter-full-screen', () => {
+    cancelPreFullScreenBoundsTimer(st);
     if (st.desiredFullScreen === false) {
       st.fullScreenTransition = true;
       win.setFullScreen(false);
