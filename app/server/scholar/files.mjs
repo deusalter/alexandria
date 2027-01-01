@@ -36,7 +36,7 @@ async function bring(archiveDir, id) {
       try { ({ work } = await importBuffer(archiveDir, buffer, file.filename, { within: pagesOf(source) })); } catch (err) { last = err; continue; }
       if (!work?.id) { last = httpError(400, 'It is no text that can be read as a book.'); continue; } // a list of highlights, say
       created = true;
-      ({ work } = await updateWorkMeta(archiveDir, work.id, namesFrom(source)));
+      ({ work } = await updateWorkMeta(archiveDir, work.id, namesFrom(source), { userEdit: false }));
     }
     // A volume you have cited stays what its quotations are cited by, and a chapter that brought its file is only read there.
     const theirs = !created && ((await listSources(archiveDir, { workId: work.id })).some((s) => s.id !== source.id) || (source.type === 'chapter' && foldText(source.title || '').trim() !== foldText(work.title || '').trim()));

@@ -927,6 +927,32 @@ try {
     }
   });
 
+  await runner.check('activating Still reading by keyboard moves focus to the Continue button that takes its place', async () => {
+    const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(c, srv);
+    const p = await c.newPage();
+    p.on('pageerror', e => errors.push('still-reading: ' + e.message));
+    await p.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#library`, { waitUntil: 'load' });
+    await p.waitForSelector('.page.library .shelf [role=option]');
+    await p.evaluate(async (id) => {
+      const { store } = await import('/ui/js/store.js');
+      store.set('place.' + id, { book: 1 });
+      store.set('said.' + id, { status: 'read', fromLastLine: true, at: 1 });
+    }, 'w-' + WALDEN);
+    await p.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=proof&light=night#library/w-${WALDEN}`, { waitUntil: 'load' });
+    await p.waitForSelector('.lib-flap button.still-reading');
+    await p.locator('.lib-flap button.still-reading').focus();
+    await p.keyboard.press('Enter');
+    await p.waitForFunction(() => document.querySelectorAll('.lib-flap button.still-reading').length === 0);
+    const active = await p.evaluate(() => ({
+      tag: document.activeElement?.tagName,
+      isOpenBtn: Boolean(document.activeElement?.matches('.lib-flap .lib-flap-open')),
+      text: document.activeElement?.textContent?.trim() || '',
+    }));
+    assert.equal(active.isOpenBtn, true, `expected focus on replacement Continue button, got ${JSON.stringify(active)}`);
+    await c.close();
+  });
+
   await runner.check('zero uncaught page errors', () => assert.deepEqual(errors, []));
   await ctx.close();
 } finally {

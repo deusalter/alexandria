@@ -1,6 +1,6 @@
 // A visible control in the navigation bar always answers the first press (part A: Proof night 1920x1080 + Full mode).
 // Mordant day 1280x800 + top bar are in ui-reader-bar-first-press-b.mjs.
-import { openReader, keepsNothing } from './helpers/reader.mjs';
+import { openReader, keepsNothing, ensurePages } from './helpers/reader.mjs';
 import { pressControlOnce, runThemeFirstPressChecks } from './helpers/reader-bar-first-press.mjs';
 
 const t = await openReader(['w-moby-dick']);
@@ -15,8 +15,7 @@ await runThemeFirstPressChecks(t, {
 
 await check('Full mode with peeking left bar answers first press on Library', async () => {
   const p = await t.page('#reader/t-moby-dick-42', { w: 1280, h: 800, query: '?theme=proof&light=night&nav=left', reduced: false, init: keepsNothing });
-  await p.click('.read-foot button:text-is("Pages")');
-  await p.waitForSelector('.book.turned.spread');
+  await ensurePages(p, true, { spread: true });
   await p.evaluate(() => document.documentElement.classList.add('reader-full'));
   await p.mouse.move(640, 400);
   await p.keyboard.press('ArrowRight');

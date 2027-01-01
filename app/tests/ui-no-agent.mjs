@@ -29,11 +29,11 @@ try {
   for (const title of ['The Fog Ferry', 'The Salt Road']) await importEpubApi(srv.baseUrl, createSampleEpub({ title, author: 'Henry Aldridge', year: '1902', chapters: [{ title: 'One', body: [title + ' lay under fog until the bells were heard.'] }] }), title + '.epub');
   const { manuscript } = await (await fetch(srv.baseUrl + '/api/manuscripts', { method: 'POST', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Lamps', kind: 'novel' }) })).json();
 
-  await runner.check('Ask leads to Settings when none is chosen, and has a line without a chooser row once one arrives', async () => {
+  await runner.check('Ask leads to Settings when none is chosen, and names the agent and model once one arrives', async () => {
     here = []; await open('library'); await page.waitForSelector('.shelf [role=option]'); await page.locator('#head').getByText('Ask', { exact: true }).click(); const dlg = page.locator('.dlg');
     await toSettings(dlg); ok(!await dlg.locator('.dl-line').isVisible(), 'a line that takes no words is shown');
     await back(); await page.waitForTimeout(200); ok(!await dlg.locator('.dl-line').isVisible(), 'nothing was installed');
-    here = ['codex']; await back(); await page.waitForSelector('.dl-line:focus'); ok(await dlg.locator('.dl-who').isHidden(), 'one agent shows no chooser row');
+    here = ['codex']; await back(); await page.waitForSelector('.dl-line:focus'); ok(await dlg.locator('.dl-who').isVisible() && /Codex.*Alexandria chooses/.test(await dlg.locator('.dl-who').textContent()), 'one agent must name agent and model');
     await page.keyboard.type('Why fog'); ok(await dlg.locator('.dl-line').inputValue() === 'Why fog' && !await dlg.locator('.no-agent-link').isVisible(), 'you cannot ask'); await page.keyboard.press('Escape');
   });
   await runner.check('Settings leads to each that is missing, and asks nothing for one that is not here', async () => {

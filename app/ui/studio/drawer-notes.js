@@ -4,6 +4,7 @@ import { h } from '../reader/set.js';
 import { on } from '../js/bus.js';
 import { shape } from '../js/dom.js';
 import { folderTier, isOldPaper } from './living.js';
+import { parseLooseKey } from './loose-groups.js';
 
 const PAGE_NOTES = 36;
 
@@ -43,6 +44,8 @@ export function makeDrawerNotes(o) {
 
   function relativeLabel(folderKey) {
     if (folderKey === '__old_paper__') return 'Archive';
+    const loose = parseLooseKey(folderKey);
+    if (loose) return loose.label;
     let label = folderKey;
     for (const root of belongs.folders || []) {
       const prefix = root.replace(/\/+$/, '') + '/';
@@ -55,8 +58,9 @@ export function makeDrawerNotes(o) {
   function sortedFolders() {
     return folders
       .map(({ folder, count: c }) => {
-        const old = folder === '__old_paper__' || isOldPaper(folder);
-        return { key: folder, label: relativeLabel(folder), count: Number(c || 0), tier: old ? 2 : folderTier(folder, belongs.folders || []) };
+        const loose = parseLooseKey(folder);
+        const old = !loose && (folder === '__old_paper__' || isOldPaper(folder));
+        return { key: folder, label: relativeLabel(folder), count: Number(c || 0), tier: loose ? 0 : old ? 2 : folderTier(folder, belongs.folders || []) };
       })
       .sort((a, b) => a.tier - b.tier || a.label.localeCompare(b.label, undefined, { numeric: true }));
   }

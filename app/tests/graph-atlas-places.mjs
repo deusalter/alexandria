@@ -139,6 +139,13 @@ await check('GET/PUT /api/graph/places?graph=atlas validates, caches atomically,
     assert.equal(overRes.status, 413, 'payload over 4 MB must return 413');
 
     // 2e. Valid PUT writes `.alexandria/graph/atlas-places.json` atomically and GET returns it
+    const badHues = await fetch(`${base}/api/graph/places?graph=atlas`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ nodes: {}, lands: {}, hues: { proof: { Quarry: 123 } } }),
+    });
+    assert.equal(badHues.status, 400, 'non-string hue family must be rejected with 400');
+
     const payload = {
       nodes: {
         'note:Quarry/ridge.md': [12.5, -4.25],
@@ -157,6 +164,15 @@ await check('GET/PUT /api/graph/places?graph=atlas validates, caches atomically,
         Ghost: [500, 500, false],
       },
       view: { x: 4.5, y: -1.25, k: 1.4 },
+      tidied: true,
+      hues: {
+        proof: {
+          Quarry: 'indigo',
+          Harbor: 'gold',
+          TempNotes: 'teal',
+          Ghost: 'rose',
+        },
+      },
     };
     const putRes = await fetch(`${base}/api/graph/places?graph=atlas`, {
       method: 'PUT',
@@ -181,6 +197,9 @@ await check('GET/PUT /api/graph/places?graph=atlas validates, caches atomically,
     assert.deepEqual(body1.lands.Quarry, [14, -3, true]);
     assert.deepEqual(body1.lands.Books, [0, 0, false]);
     assert.deepEqual(body1.view, { x: 4.5, y: -1.25, k: 1.4 });
+    assert.equal(body1.tidied, true);
+    assert.equal(body1.hues?.proof?.Ghost, undefined, 'nonexistent land hue must fall out on GET');
+    assert.equal(body1.hues?.proof?.Quarry, 'indigo');
 
     // 2f. Trash TempNotes/ephemeral.md -> both the note id and its now-empty folder fall out on next GET
     await trashPath(dir, 'TempNotes/ephemeral.md');
@@ -189,6 +208,7 @@ await check('GET/PUT /api/graph/places?graph=atlas validates, caches atomically,
     const body2 = await get2.json();
     assert.equal(body2.nodes['note:TempNotes/ephemeral.md'], undefined, 'trashed note must fall out on next GET');
     assert.equal(body2.lands.TempNotes, undefined, 'emptied folder land must fall out on next GET');
+    assert.equal(body2.hues?.proof?.TempNotes, undefined, 'emptied folder hue must fall out on next GET');
     assert.deepEqual(body2.nodes['note:Harbor/jetty.md'], [-40, 15]);
 
     // 2g. Save manual overrides in state.json under key `atlas`, then rename `Quarry` -> `Limestone` via POST /api/notes/move
@@ -245,6 +265,9 @@ await check('GET/PUT /api/graph/places?graph=atlas validates, caches atomically,
     assert.deepEqual(body3.nodes['note:Limestone/ridge.md'], [12.5, -4.25]);
     assert.deepEqual(body3.nodes['note:Limestone/Samples/chalk.md'], [18.0, -2.5]);
     assert.equal(body3.lands.Quarry, undefined);
+    assert.equal(body3.tidied, true, 'tidied flag must survive folder rename');
+    assert.equal(body3.hues?.proof?.Limestone, 'indigo', 'cached land hue must follow folder rename');
+    assert.equal(body3.hues?.proof?.Quarry, undefined);
 
     // 2h. Direct moveNoteOrFolder rename (`Limestone/Samples` -> `Harbor/Samples`) also moves nested state.json entry
     await moveNoteOrFolder(dir, 'Limestone/Samples', 'Harbor/Samples');

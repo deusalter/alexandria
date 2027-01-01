@@ -8,6 +8,23 @@ const FACE = .66;                                   // a cover's width for its h
 const drawn = (px) => Math.floor(px * 64) / 64;     // as fine as the browser draws. Reckoned finer, the last of many rows is some pixels from where it stands
 const tall = (mm) => (mm > 240 ? 240 + (mm - 240) * .4 : Math.max(165, mm)); // an atlas stands out, but dwarfs nobody
 
+/** Shorten any single word that still exceeds maxLen (even at the smallest spine/cover font size)
+    with an ellipsis instead of letting CSS wrap a single orphan letter onto the next line. */
+export function safeTitleWords(title, maxLen, px, measure) {
+  if (!title || !measure || !(maxLen > 0)) return title;
+  const limit = maxLen * .94;
+  return String(title).split(/(\s+)/).map((tok) => {
+    if (!tok || /^\s+$/.test(tok) || measure(tok, px) <= limit) return tok;
+    let lo = 1, hi = tok.length - 1, best = 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (measure(tok.slice(0, mid) + '…', px) <= limit) { best = mid; lo = mid + 1; }
+      else hi = mid - 1;
+    }
+    return tok.slice(0, Math.max(1, best)).replace(/[-–—.,;:]+$/, '') + '…';
+  }).join('');
+}
+
 /** A title as it stands on a spine. One that would take more than four or five lines ends after the words that fit. */
 export function spineTitle(title) {
   if (title.length <= 125) return title;
@@ -70,7 +87,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
         const caseBook = room && mode === 'case' && top >= 145 * u && W > 400 * u;
         const flat = caseBook && fitsPile && i < 3;
         const face = mode === 'faces' || facing.has(b.id) || (caseBook && !flat && (g.name === 'Reading' && i < 4 || i % 19 === feature && top * FACE >= b.least));
-        let label = false, h = Math.min(top, tall(b.mm || 200) * k), px = (mode === 'row' ? Math.max(big < 1 ? 12.5 : 15, Math.min(18, (b.thick || 20) * .34) * big) : Math.max(13, Math.min(17, 13 + (top / u - 150) * .04)) * big) * u, lines = 1, w = h * FACE;
+        let label = false, h = Math.min(top, tall(b.mm || 200) * k), px = (mode === 'row' ? Math.max(big < 1 ? 12.5 : 15, Math.min(21, (b.thick || 20) * Math.max(1, k) * .38) * big) : Math.max(13, Math.min(17, 13 + (top / u - 150) * .04)) * big) * u, lines = 1, w = h * FACE;
         if (flat) {
           h = Math.min(top / 3 - 4 * u, (39 + (b.thick || 20) / 3) * u);
           w = span - i * 7 * u;
@@ -84,31 +101,32 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
           const words = wordsOf(b);
           const avail = () => h - Math.max(26 * u, h * .092);
           const fit = () => { lines = linesOfWords(words, px, avail() / (journal ? 1.11 : 1.06), measure); }; // letters are cut a little differently at every size, and a word that just fits stays whole
-          // A word that does not fit makes the book taller, then its letters smaller; only then is it broken.
+          // A word that does not fit makes the book taller, then its letters smaller; only then is it ellipsized.
           let maxW = 0; for (const word of words) { const m = measure(word, px); if (m > maxW) maxW = m; }
-          const long = maxW * 1.03;
+          const long = maxW * 1.07;
           if (long > avail()) h = Math.min(top, Math.max(long + 26 * u, long / .908));
-          if (long > avail()) px = Math.max(Math.min(px, 10.5 * u), px * avail() / long);
+          if (long > avail()) px = Math.max(Math.min(px, 8.5 * u), px * avail() / long);
           fit();
           if (lines > 2) { h = top; fit(); }                    // a long title makes a tall book
           if (lines > 3 && px > 13 * u) { px = 13 * u; fit(); }
           // Room above and below a pasted label for the two bands and the binder's stamp.
-          if (journal && !b.id.startsWith('ms-') && (b.title.length + b.id.charCodeAt(b.id.length - 1)) % 4 === 0 && long < h * .38) {
-            const inField = linesOfWords(words, px, h * .40, measure);
+          if (journal && !b.id.startsWith('ms-') && (b.title.length + b.id.charCodeAt(b.id.length - 1)) % 4 === 0 && long < h * .34) {
+            const inField = linesOfWords(words, px, h * .36, measure);
             if (inField <= 3) { label = true; lines = inField; }
           }
           lines = Math.min(12, lines);
           w = Math.max((b.thick || 20) * k * 1.02 * big, px * (.62 + 1.12 * lines) + (journal ? 5 : 3) * u);
         }
         const last = row.books.at(-1); // and a group is at least as wide as its name, or a thin one would seem to belong to its neighbour
-        const lean = caseBook && first && last && !flat && !face && i === 0;
+        const start = i === 0;
+        const lean = caseBook && first && last && !flat && !face && start;
         const gap = !last ? 0 : first ? Math.max(mode === 'faces' ? wide : 0, lean ? Math.max(apart * u, h * .07) : apart * u, named + 1 - x) : face || last.face ? wide : 3 * u;
-        if (mode !== 'row' && last && x + gap + Math.max(w, first ? wideName : 0) > W) {
+        if (mode !== 'row' && last && x + gap + Math.max(w, start ? wideName : 0) > W) {
           row = { books: [], names: [], runs: [] }; rows.push(row); x = 0; named = -Infinity; first = true;
           if (rows.length > stopRows) break outer;
         } else x += gap;
-        // Every row a group runs onto keeps its name at the start, and leaves room before the next group's name.
-        if (first && g.name) { row.names.push({ x, name: g.name }); named = x + wideName + 14 * u; row.wide = x + wideName; }
+        // A group is named once, over its first row; a continuation row reads as one shelf.
+        if (start && g.name) { row.names.push({ x, name: g.name }); named = x + wideName + 14 * u; row.wide = x + wideName; }
         if (first) row.runs.push({ x });
         first = false;
         if (flat) stack = { x, rise: h + 2 * u };
@@ -329,19 +347,9 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
   // What is left over goes between the columns, up to a limit.
   const pitch = (c, w) => w + (n > c && c > 1 ? Math.max(gx, Math.min(w * .7, (W - c * w) / (c - 1))) : gx);
   // A name has the width up to the next one in its row, or up to the edge and a little of the margin.
-  const wideAt = (s, next, c, w) => (next < s - s % c + c ? (next - s) * pitch(c, w) - 8 * u : W - (s % c) * pitch(c, w) + 10 * u);
+  const wide = (j, c, w) => { const s = begins[j], next = begins[j + 1]; return next < s - s % c + c ? (next - s) * pitch(c, w) - 8 * u : W - (s % c) * pitch(c, w) + 10 * u; };
   const lines = (name, room) => (name ? linesIn(partsOf(name), room - .5) : 1); // half a pixel: letters stand a hair apart on another line
-  const linesOver = (c, w) => {
-    let most = 1;
-    for (let j = 0; j < sets.length; j++) {
-      const name = sets[j].name; if (!name) continue;
-      const s = begins[j], next = begins[j + 1];
-      most = Math.max(most, lines(name, wideAt(s, next, c, w)));
-      const tail = Math.floor((s + sets[j].ids.length - 1) / c) * c;
-      if (tail > s) most = Math.max(most, lines(name, wideAt(tail, next, c, w)));
-    }
-    return Math.min(3, most);
-  };
+  const linesOver = (c, w) => Math.min(3, Math.max(1, ...sets.map((g, j) => lines(g.name, wide(j, c, w)))));
   const topMin = head * u + (named ? 4 * u + line : 0);
   const top = (c, w) => head * u + (named ? 4 * u + line * linesOver(c, w) : 0);
   let foot = 0; const under = (c) => (c >= n ? 14 * u : foot); // a row alone does not stand on the line below it
@@ -484,7 +492,7 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
     const x = (i % at.c) * pitch(at.c, at.w);
     if (i % at.c === 0) rows.push({ books: [], names: [], runs: [], end: 0 });
     const r = rows.at(-1);
-    if ((k === 0 || (named && i % at.c === 0)) && g.name) { const w = wideAt(i, begins[j + 1], at.c, at.w), all = lines(g.name, w), own = Math.min(3, all); r.names.push({ x, name: g.name, y: (deep - own) * line, w: own > 1 ? w - .5 : 0, cut: all > 3 }); } // all of them end just above their books
+    if (k === 0 && g.name) { const w = wide(j, at.c, at.w), all = lines(g.name, w), own = Math.min(3, all); r.names.push({ x, name: g.name, y: (deep - own) * line, w: own > 1 ? w - .5 : 0, cut: all > 3 }); } // all of them end just above their books
     if (k === 0 || i % at.c === 0) r.runs.push({ x });
     r.books.push({ id, x, w: at.w, h, px: 0, lines: 1, face: false });
     r.end = r.runs.at(-1).end = x + at.w; i++;
