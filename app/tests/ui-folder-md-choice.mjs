@@ -138,8 +138,7 @@ try {
       const actual = fs.readFileSync(path.join(notesRoot, rel), 'utf8');
       assert.equal(actual, expected, `${rel} words were altered`);
     }
-    const toastText = await page.locator('#toast').innerText();
-    must(/5 notes and 1 picture added/.test(toastText), 'unexpected toast: ' + toastText);
+    await waitForCondition(async () => /5 notes and 1 picture added/.test(await page.locator('#toast').innerText().catch(() => '')), 'expected notes toast', 10000);
   });
 
   await runner.check('folder of numbered chapters defaults to As a book in chapters and Enter combines into one multi-chapter book', async () => {
@@ -163,7 +162,8 @@ try {
     const added = (await works()).find(w => w.title === 'Northern Voyage');
     must(added, 'Northern Voyage work missing');
     assert.equal(added.author, 'Clara Fenwick', 'frontmatter author not kept');
-    assert.equal(added.textCount, 3, `expected 1 book with 3 chapters, got textCount=${added.textCount}`);
+    const chapters = added.chapterCount || (added.anchorTexts || []).length;
+    assert.equal(chapters, 3, `expected 1 book with 3 chapters, got ${chapters} (${JSON.stringify(added)})`);
     assert.equal(fs.existsSync(path.join(notesRoot, 'Northern Voyage')), false, 'choosing book must not add notes');
   });
 
@@ -176,7 +176,8 @@ try {
 
     await waitForCondition(async () => (await works()).length === beforeWorks + 1, 'overridden notes folder did not become 1 book', 20000);
     const book = (await works()).find(w => w.title === 'Harbour Notes');
-    must(book && book.textCount === 5, 'expected 1 book with 5 chapters: ' + JSON.stringify(book));
+    const chapters = book ? (book.chapterCount || (book.anchorTexts || []).length) : 0;
+    must(book && chapters === 5, 'expected 1 book with 5 chapters: ' + JSON.stringify(book));
   });
 
   await runner.check('choice bar fits cleanly in Proof night, Mordant day, and Legenda day at 1280 and 1920', async () => {

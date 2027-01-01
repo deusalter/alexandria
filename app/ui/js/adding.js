@@ -443,7 +443,7 @@ const TEXT_EXT = /\.(?:md|markdown|txt)$/i;
 const CLIPPINGS_RE = /clippings\.txt$/i;
 const IMG_EXT = /\.(?:png|jpe?g|gif|webp|svg|bmp)$/i;
 const CHAPTER_NAME_RE = /^(?:ch(?:apter)?[\s._-]*\d+|\d{1,3}[\s._-]+\S|part[\s._-]*\d+|prologue|epilogue|preface|introduction|appendix)\b/i;
-const WIKI_OR_MD_LINK_RE = /\[\[[^\]\n]+\]\]|\[[^\]]+\]\([^)]+\.(?:md|markdown)(?:#[^)]+)?\)/i;
+const WIKI_OR_MD_LINK_RE = /(?<!!)\[\[[^\]\n]+\]\]|(?<!!)\[[^\]]+\]\([^)]+\.(?:md|markdown)(?:#[^)]+)?\)/i;
 const FRONTMATTER_RE = /^---\r?\n[\s\S]*?\r?\n---/;
 const BODY_TAG_RE = /(?:^|[\s([{"'])#[a-zA-Z][\w/-]*/;
 
