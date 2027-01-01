@@ -465,13 +465,13 @@ try {
       }
 
       // If banded long-scroll is active, verify all bands finish measuring in quiet moments and hydrate on reload.
-      const isBanded = await page.evaluate(() => Boolean(window.AX.state.page.flow.active?._scrollLazy));
+      const isBanded = await page.evaluate(() => Boolean(window.AX?.state?.page?.flow?.active?._scrollLazy));
       if (isBanded) {
-        await page.waitForFunction(() => Boolean(window.AX.state.page.flow.active?._bandsComplete), null, { timeout: 15000 });
+        await page.waitForFunction(() => Boolean(window.AX?.state?.page?.flow?.active?._bandsComplete), null, { timeout: 20000 });
         await page.waitForTimeout(250);
         await page.reload({ waitUntil: 'load' });
-        await page.waitForFunction(() => Boolean(window.AX.state.page.flow.active?._scrollLazy), null, { timeout: 15000 });
-        const hydrated = await page.evaluate(() => Boolean(window.AX.state.page.flow.active?._bandsComplete));
+        await page.waitForFunction(() => Boolean(window.AX?.state?.page?.flow?.active?._scrollLazy), null, { timeout: 15000 });
+        const hydrated = await page.evaluate(() => Boolean(window.AX?.state?.page?.flow?.active?._bandsComplete));
         must(hydrated, 'expected band heights to hydrate immediately from cache on reload');
       }
     } finally {

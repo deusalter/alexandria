@@ -46,7 +46,8 @@ export function makeFlow(scroller, o) {
   let pendingFaces = false, facesTimer = 0;
   const CHUNK_THRESHOLD = o.chunkThreshold ?? 600, CHUNK_FIRST = 84, CHUNK_STEP = 84, CHUNK_HEAD_COMPOSE = 12, TURN_QUIET = 380;
   const BAND_HEAD = 16, BAND_SIZE = 32;
-  const SCROLL_COMPOSE_BEFORE = 6, SCROLL_COMPOSE_AFTER = 18, SCROLL_OPEN_BUDGET = 4, SCROLL_SLICE_MAX = 4;
+  const SCROLL_COMPOSE_BEFORE = 28, SCROLL_COMPOSE_AFTER = 24, SCROLL_OPEN_BUDGET = 4, SCROLL_SLICE_MAX = 6;
+  const BAND_MEASURE_DELAY = 1200, BAND_MEASURE_QUIET = 900;
   const activeSteps = new Set();
   const stopSteps = (P) => {
     if (!P?._steps) return;
@@ -472,12 +473,13 @@ export function makeFlow(scroller, o) {
     }
     return hit;
   }
-  function activateBandsNearIndex(P, centerBand, radius = 2, { deactivateOthers = false } = {}) {
+  function activateBandsNearIndex(P, centerBand, radius = 2, { deactivateOthers = false, includeTail = true } = {}) {
     if (!P?._bands?.length) return;
     const bands = P._bands, n = bands.length;
     const lo = centerBand >= 0 ? Math.max(0, centerBand - radius) : 0;
     const hi = centerBand >= 0 ? Math.min(n - 1, centerBand + radius) : Math.min(n - 1, radius);
-    const keep = new Set([0, Math.max(0, n - 2), n - 1]);
+    const keep = new Set([0]);
+    if (includeTail) { keep.add(Math.max(0, n - 2)); keep.add(n - 1); }
     for (let i = lo; i <= hi; i++) keep.add(i);
     if (deactivateOthers) {
       for (let i = 0; i < n; i++) if (!keep.has(i) && bands[i].live) deactivateBand(P, bands[i]);
@@ -637,10 +639,11 @@ export function makeFlow(scroller, o) {
       if (dead || suspended || type.turned || active !== P || !P._scrollLazy || !P.page.isConnected) return;
       if (scrollAnimActive) { scheduleScrollRefill(P); return; }
       syncLiveBands(P, { padScreens: 2.5, allowDeactivate: true });
+      scheduleScrollCompose(P);
       if (!P._bandsComplete) scheduleBandMeasure(P);
     }, 140);
   }
-  function scheduleBandMeasure(P, delay = 90) {
+  function scheduleBandMeasure(P, delay = BAND_MEASURE_DELAY) {
     if (dead || suspended || type.turned || !P?._scrollLazy || !P._bands?.length || P._bandsComplete || !P.page.isConnected) return;
     if (bandMeasureTimer || bandMeasureIdle) return;
     const gen = ++bandMeasureGen;
@@ -648,8 +651,9 @@ export function makeFlow(scroller, o) {
     const step = () => {
       bandMeasureTimer = 0; bandMeasureIdle = 0;
       if (dead || suspended || type.turned || gen !== bandMeasureGen || active?.id !== activeId || !P._scrollLazy || P._bandsComplete || !P.page.isConnected) return;
-      if (scrollAnimActive || wheeling || carrying || pointerDown || hasSelection(P) || (performance.now() - lastUserAt < 180)) {
-        bandMeasureTimer = setTimeout(step, 160);
+      const panelOpen = Boolean(document.querySelector('.page-panel:not([hidden]), .type-sheet:not([hidden]), .selbar:not([hidden])'));
+      if (scrollAnimActive || wheeling || carrying || pointerDown || hasSelection(P) || panelOpen || (performance.now() - lastUserAt < BAND_MEASURE_QUIET)) {
+        bandMeasureTimer = setTimeout(step, 300);
         return;
       }
       const bands = P._bands, n = bands.length;
@@ -718,8 +722,9 @@ export function makeFlow(scroller, o) {
     hydrateScrollBandCache(P);
     const keyChanged = prevKey !== P._bandLayoutKey;
     const cb = centerIdx != null ? bandIndexForPos(P, centerIdx) : bandIndexForPos(P, P.near || 0);
-    activateBandsNearIndex(P, cb, 2, { deactivateOthers: keyChanged });
-    if (P.page.isConnected) {
+    const connected = P.page.isConnected;
+    activateBandsNearIndex(P, cb, connected ? 2 : 1, { deactivateOthers: keyChanged, includeTail: connected });
+    if (connected) {
       measureLiveBands(P);
       if (keyChanged && !P._bandsComplete) calibrateUnmeasuredBands(P);
     }
@@ -762,14 +767,18 @@ export function makeFlow(scroller, o) {
     if (!P._scrollComposed) P._scrollComposed = new Set();
     const idx = clamp(centerIdx ?? P.near ?? 0, 0, all.length - 1);
     const lo = Math.max(0, idx - SCROLL_COMPOSE_BEFORE), hi = Math.min(all.length, idx + SCROLL_COMPOSE_AFTER);
+    const isElLive = (el) => {
+      const bi = P._bandOfBlock?.get(el.dataset?.block);
+      return bi == null || bi < 0 || Boolean(P._bands?.[bi]?.live);
+    };
     const below = [], above = [];
     for (let i = idx; i < hi && below.length + above.length < budget; i++) {
       const el = all[i];
-      if (el._late && !folded(el)) below.push(el);
+      if (el._late && !folded(el) && isElLive(el)) below.push(el);
     }
     for (let i = idx - 1; i >= lo && below.length + above.length < budget; i--) {
       const el = all[i];
-      if (el._late && !folded(el)) above.push(el);
+      if (el._late && !folded(el) && isElLive(el)) above.push(el);
     }
     const syncBandsOf = (els) => {
       if (!P._bands?.length || !els.length) return;
@@ -798,7 +807,7 @@ export function makeFlow(scroller, o) {
       });
       for (const el of above) { el._late = false; P._scrollComposed.add(el); }
     }
-    for (let i = lo; i < hi; i++) if (all[i]._late && !folded(all[i])) return true;
+    for (let i = lo; i < hi; i++) if (all[i]._late && !folded(all[i]) && isElLive(all[i])) return true;
     return false;
   }
   function scheduleScrollCompose(P) {
@@ -2705,6 +2714,18 @@ export function makeFlow(scroller, o) {
       if (prevActive && P.page.isConnected) pruneFar(P.id);
       const activeId = P.id;
       const shortPage = P.page.isConnected && P.page.offsetHeight < geo.H * 1.5;
+      if (P._scrollLazy && P._bands?.length && P.page.isConnected) {
+        requestAnimationFrame(() => {
+          if (dead || suspended || type.turned || active?.id !== activeId || !P.page.isConnected || !P._bands?.length) return;
+          const n = P._bands.length;
+          if (!P._bands[n - 1].live || (n >= 2 && !P._bands[n - 2].live)) {
+            keepAnchor(P, () => {
+              if (n >= 2) activateBand(P, P._bands[n - 2]);
+              activateBand(P, P._bands[n - 1]);
+            });
+          }
+        });
+      }
       afterPaint(() => {
         if (active?.id !== activeId || type.turned) return;
         surround();
@@ -3252,6 +3273,7 @@ export function makeFlow(scroller, o) {
     scrollAnimActive = false; clearTimeout(scrollAnimTimer); scrollAnimTimer = 0;
     if (!dead && !suspended && !type.turned && active?._scrollLazy && active.page.isConnected) {
       syncLiveBands(active, { padScreens: 2.5, allowDeactivate: true });
+      scheduleScrollCompose(active);
       if (!active._bandsComplete) scheduleBandMeasure(active);
     }
   };   // not at once: it may be the end of another scroll than the wheel's
