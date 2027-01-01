@@ -390,14 +390,13 @@ export function makeFlow(scroller, o) {
       if (dead || suspended || type.turned || active?.id !== activeId || g !== geo || !P.page.isConnected) return;
       P.setting = setting;
       for (const el of todo) el._late = false;
-      if (aboveActive) pin();
-      settle(P);
+      if (aboveActive) steady(() => { pin(); settle(P); });
+      else settle(P);
       return;
     }
     if (!dead && !suspended && !type.turned && active?.id === activeId && g === geo && P.page.isConnected && P.setting !== setting) {
-      if (aboveActive) steady(() => compose(P));
-      else compose(P);
-      settle(P);
+      if (aboveActive) steady(() => { compose(P); settle(P); });
+      else { compose(P); settle(P); }
     }
   }
 
@@ -1935,7 +1934,7 @@ export function makeFlow(scroller, o) {
         steady(() => { active.page.before(P.page); deferred = compose(P, { defer: true }); evenHead(P); settle(P); });
         await yieldSlice();
         if (dead || suspended || type.turned || active?.id !== id) return;
-        settle(active);
+        stay(() => settle(active));
         if (deferred) { await yieldSlice(); await composeBeside(P, id, true); }
       }
     }
@@ -1965,7 +1964,7 @@ export function makeFlow(scroller, o) {
   }
   // Near the end of a chapter the page cannot go all the way until the next one stands below it: what is missing is made up then.
   let short = 0;
-  function shift(d) { const kept = !strayed(), was = still; scroller.scrollTop += d; still = kept ? scroller.scrollTop : still + d; into += still - was; }
+  function shift(d) { const kept = !strayed(), was = still; scroller.scrollTop += d; still = kept ? scroller.scrollTop : still + d; into += still - was; tell(); }
   // What stands above changes its height by itself too: a face arrives, a picture comes. The page has moved then and the
   // reader has not, so it is put back before anyone sees it, and never taken for scrolling.
   function pin() {
@@ -2409,7 +2408,7 @@ export function makeFlow(scroller, o) {
     if (mid) { const box = (e) => e.startContainer ? headOf(e) : e.getClientRects()[0] || e.getBoundingClientRect(), a = box(x), foot = P.col.getBoundingClientRect().bottom - a.top < geo.line * 3.5; if (foot && sheetOf(P, box(mid)) === sheetOf(P, a) + 1) { held = null; reveal(P, mid); return; } }
     if (x) { if (!type.turned) under(P); reveal(P, x, { top: at.top ?? (kept === null ? .02 : kept / geo.H) }); if (!type.turned) settle(P); }   // a passage you came to stays as far down the page as it was
     else if (type.turned) { sheet = 0; P.col.scrollLeft = 0; settle(P); tellNow(); } else { under(P); scroller.scrollTop = P.page.offsetTop + Math.max(0, off); settle(P); tell(); }
-    hold({ textId: P.id, block: at.block, at: at.at, top: at.top, mid: at.mid });
+    hold({ textId: P.id, block: at.block, at: at.at, top: !type.turned && at.top === undefined && kept !== null ? kept / geo.H : at.top, mid: at.mid });
   }
   const sameType = (a, b) => a.size === b.size && a.leading === b.leading && a.chars === b.chars && a.edge === b.edge && a.turned === b.turned && a.numbers === b.numbers && Boolean(a.ownSize) === Boolean(b.ownSize) && Boolean(a.ownChars) === Boolean(b.ownChars);
   const sameGeo = (a, b) => Boolean(a && b)
@@ -2493,11 +2492,13 @@ export function makeFlow(scroller, o) {
       pin(); return;
     }
     syncClamped();
-    const moved = strayed(); if (moved) { held = null; lastUserAt = performance.now(); } else pin();
+    const moved = strayed();
+    if (!moved) { pin(); return; }
+    held = null; lastUserAt = performance.now();
     const y = scroller.scrollTop + geo.H * .4;
-    let hit = active; if (moved) for (const [, P] of pages) if (P.page?.isConnected && P.page.offsetTop <= y && P.page.offsetTop + P.page.offsetHeight > y) hit = P;
+    let hit = active; for (const [, P] of pages) if (P.page?.isConnected && P.page.offsetTop <= y && P.page.offsetTop + P.page.offsetHeight > y) hit = P;
     if (hit && hit !== active) setActive(hit);
-    else if (moved && active?.page?.isConnected) {
+    else if (active?.page?.isConnected) {
       // If the reader scrolls close to either chapter edge before idle surround() ran, bring the neighbour immediately so there is no gap.
       const topGap = scroller.scrollTop - active.page.offsetTop;
       const botGap = active.page.offsetTop + active.page.offsetHeight - (scroller.scrollTop + geo.H);
