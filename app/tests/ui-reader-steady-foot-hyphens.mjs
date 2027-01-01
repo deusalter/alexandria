@@ -80,6 +80,12 @@ const longBook = seedBook('w-foot-long', {
   chTitle: 'Inferno: Canto XXXIV — The Frozen Lake',
   chLabel: 'Canto XXXIV',
 });
+const longChBook = seedBook('w-foot-longch', {
+  title: 'A Winter Chronicle of the Northern Soundings',
+  short: 'A Winter Chronicle of the Northern Soundings',
+  chTitle: 'Chapter XII: The Harbour',
+  chLabel: 'Chapter XII: The Harbour',
+});
 
 let srv = null, browser = null;
 const pageErrors = [];
@@ -381,6 +387,43 @@ try {
     must(sawLeftWithoutTime, 'expected intermediate width to drop year and time while keeping "N left in this chapter"');
 
     await putState('reading.keep', true);
+    await ctx.close();
+  });
+
+  await runner.check('way-back label restores its full text after narrowing and widening (1920 -> 900 -> 1920)', async () => {
+    await putState('type', { size: 20, leading: 1.56, chars: 66, turned: true, edge: 'even' });
+    await putState('reading.keep', true);
+    const ctx = await browser.newContext({ viewport: { width: 1920, height: 800 } });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    page.on('pageerror', (e) => pageErrors.push(`way-back-resize: ${e.message}`));
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#reader/${longChBook.id}`, { waitUntil: 'load' });
+    await page.waitForSelector('.book.turned.spread .blk', { timeout: 15000 });
+    await page.waitForFunction(() => Boolean(document.querySelector('.read-foot .read-n')?.textContent), null, { timeout: 15000 });
+    await page.keyboard.press('Alt+c');
+    await page.waitForSelector('.page-panel:not([hidden]) .pp-row', { timeout: 5000 });
+    await page.locator('.page-panel .pp-row', { hasText: 'Epilogue' }).first().click();
+    await page.waitForSelector('.read-foot .way-back', { timeout: 5000 });
+    await page.waitForTimeout(150);
+
+    const readWb = () => page.evaluate(() => {
+      const wb = document.querySelector('.read-foot .way-back');
+      return wb ? { text: wb.textContent.trim(), full: wb.dataset.full || '', short: wb.dataset.short || '' } : null;
+    });
+
+    const at1920a = await readWb();
+    must(at1920a && at1920a.full && at1920a.short && at1920a.text === at1920a.full, `expected full way-back at 1920: ${JSON.stringify(at1920a)}`);
+
+    await page.setViewportSize({ width: 900, height: 800 });
+    await page.waitForTimeout(200);
+    const at900 = await readWb();
+    must(at900 && at900.text === at900.short, `expected shortened way-back at 900: ${JSON.stringify(at900)}`);
+
+    await page.setViewportSize({ width: 1920, height: 800 });
+    await page.waitForTimeout(200);
+    const at1920b = await readWb();
+    must(at1920b && at1920b.text === at1920b.full, `way-back stayed shortened after widening back to 1920: ${JSON.stringify(at1920b)}`);
+
     await ctx.close();
   });
 
