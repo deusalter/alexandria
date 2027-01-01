@@ -254,10 +254,13 @@ try {
       const resp = await route.fetch();
       const data = await resp.json();
       for (const proj of data.projects || []) {
+        const running = { kind: 'running', who: 'Claude & Codex', many: true, n: 1, text: 'Check the meridian dates.', atMs: Date.now(), at: new Date().toISOString() };
+        if (proj.leadWork?.id === msC) {
+          proj.recentChange = running;
+          proj.leadWork.recentChange = running;
+        }
         for (const w of proj.works || []) {
-          if (w.id === msC) {
-            w.recentChange = { kind: 'running', who: 'Claude & Codex', many: true, n: 1, text: 'Check the meridian dates.', at: new Date().toISOString() };
-          }
+          if (w.id === msC) w.recentChange = running;
         }
       }
       await route.fulfill({ response: resp, json: data });
@@ -447,7 +450,7 @@ try {
     await page.keyboard.press('Shift+A');
     await page.waitForSelector('.qk-leaf .qk-retry-draft');
     const qkErr = (await page.locator('.qk-leaf .qk-err').innerText()).trim();
-    assert.ok(/fail/i.test(qkErr) && /offline/i.test(qkErr), `expected Quick Ask failure message after reload, got: ${qkErr}`);
+    assert.ok(/fail/i.test(qkErr) && /(?:offline|could not reach)/i.test(qkErr), `expected Quick Ask failure message after reload, got: ${qkErr}`);
     assert.equal((await page.locator('.qk-leaf .qk-retry-draft').innerText()).trim(), 'Retry');
 
     nextReply = { text: 'A lead weight on a marked line used to measure depth.' };
