@@ -294,7 +294,8 @@ async function begin() {
     return v;
   }
   const holding = (boxes, free, most, air) => around(boxes.flatMap(([l, t, r, b]) => [[l, t], [r, b]]), free, most, air);
-  const whole_ = () => { const f = room(); return holdingLands(tops, { x: f.x + 28, y: f.y + 26, w: f.w - 56, h: f.h - 52 }, 3.2, 1); };
+  let lastWholeK = 0;
+  const whole_ = () => { const f = room(), v = holdingLands(tops, { x: f.x + 28, y: f.y + 26, w: f.w - 56, h: f.h - 52 }, 3.2, 1); lastWholeK = v[2]; return v; };
   let follows = true; // the view holds everything until you go somewhere yourself
   const goTo = ([x, y, k]) => { anchor = null; to.x = x; to.y = y; to.k = clamp(k, 0.015, NEAREST); travels = true; sched.wake(); };
   const jump = v => { goTo(v); Object.assign(cam, to); travels = false; };
@@ -896,8 +897,18 @@ async function begin() {
     });
     return best;
   }
+  // Sticky click target: pressing a note slides the map (via aside()), so a second press without moving the mouse
+  // stays with that note and opens it instead of hitting whatever slid under the stationary pointer.
+  let lastPicked = null; // { i, x, y }
+  let justOpened = null; // { i, x, y, at }
+  const stickyPicked = (x, y) => (
+    lastPicked && chosen === lastPicked.i && chosen >= 0 && Math.hypot(x - lastPicked.x, y - lastPicked.y) <= 6
+      ? lastPicked.i
+      : -1
+  );
   function under(x, y) {
-    const i = noteAt(x, y), k = i >= 0 ? -1 : landAt(x, y);
+    const sticky = stickyPicked(x, y);
+    const i = sticky >= 0 ? sticky : noteAt(x, y), k = i >= 0 ? -1 : landAt(x, y);
     if (i !== hover || k !== hoverLand) { hover = i; hoverLand = k; outstanding(); }
     canvas.style.cursor = drag ? 'grabbing' : i >= 0 || k >= 0 ? 'pointer' : 'default';
   }
@@ -906,16 +917,20 @@ async function begin() {
     e.preventDefault(); // nothing is ever marked while you pull
     canvas.focus?.({ preventScroll: true });
     canvas.setPointerCapture(e.pointerId);
-    const i = noteAt(e.clientX, e.clientY), k = i >= 0 ? -1 : landAt(e.clientX, e.clientY);
+    const sticky = stickyPicked(e.clientX, e.clientY);
+    const i = sticky >= 0 ? sticky : noteAt(e.clientX, e.clientY), k = i >= 0 ? -1 : landAt(e.clientX, e.clientY);
     const landStart = k >= 0 ? lands.map((_, idx) => [at[2 * (N + idx)], at[2 * (N + idx) + 1]]) : null;
-    drag = { i, k, x: e.clientX, y: e.clientY, cx: to.x, cy: to.y, went: false, off: k >= 0 ? inWorld(e.clientX, e.clientY).map((v, a) => v - at[2 * (N + k) + a]) : null, landStart, landAt: null, v: [0, 0], last: performance.now() };
+    drag = { i, k, sticky: sticky >= 0, x: e.clientX, y: e.clientY, cx: to.x, cy: to.y, went: false, off: k >= 0 ? inWorld(e.clientX, e.clientY).map((v, a) => v - at[2 * (N + k) + a]) : null, landStart, landAt: null, v: [0, 0], last: performance.now() };
   });
   canvas.addEventListener('pointermove', e => {
     pointer = [e.clientX, e.clientY];
+    if (lastPicked && Math.hypot(e.clientX - lastPicked.x, e.clientY - lastPicked.y) > 6) lastPicked = null;
     if (!drag) return under(e.clientX, e.clientY);
     if (drag.dropped) return;
     if (!drag.went && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4) return;
     drag.went = true;
+    lastPicked = null;
+    if (drag.sticky && noteAt(drag.x, drag.y) !== drag.i) drag.i = -1;
     mine();
     canvas.style.cursor = 'grabbing';
     const [wx, wy] = inWorld(e.clientX, e.clientY);
@@ -968,19 +983,29 @@ async function begin() {
       else if (performance.now() - d.last < 60 && !still.matches) { const [nx, ny] = keepIn(to.x + d.v[0] * 170, to.y + d.v[1] * 170); to.x = nx; to.y = ny; travels = true; } // it goes on a little
     } else if (e.type === 'pointerup') {
       if (d.k >= 0) {
+        lastPicked = null;
         if (isLandDirectlyShut(d.k)) openLandMenuAt(d.k, e.clientX, e.clientY, canvas);
         else goLand(d.k);
+      } else if (app) {
+        if (d.i >= 0 && d.i === chosen) {
+          lastPicked = null;
+          justOpened = { i: d.i, x: e.clientX, y: e.clientY, at: performance.now() };
+          app.opened(d.i, e.clientX, e.clientY);
+        } else {
+          lastPicked = d.i >= 0 ? { i: d.i, x: e.clientX, y: e.clientY } : null;
+          app.choose(d.i, e.clientX, e.clientY);
+        }
       }
-      else app ? (d.i >= 0 && d.i === chosen ? app.opened(d.i, e.clientX, e.clientY) : app.choose(d.i, e.clientX, e.clientY)) : null;
     }
     under(e.clientX, e.clientY);
     sched.wake();
   };
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', up);
-  canvas.addEventListener('pointerleave', () => { if (!drag && (hover >= 0 || hoverLand >= 0)) { hover = hoverLand = -1; outstanding(); } });
+  canvas.addEventListener('pointerleave', () => { lastPicked = null; if (!drag && (hover >= 0 || hoverLand >= 0)) { hover = hoverLand = -1; outstanding(); } });
   canvas.addEventListener('contextmenu', e => {
     e.preventDefault();
+    lastPicked = null;
     const i = noteAt(e.clientX, e.clientY);
     if (i >= 0) { landMenu.close(); return void app?.inspect(i, e.clientX, e.clientY); }
     const k = landAt(e.clientX, e.clientY);
@@ -989,8 +1014,13 @@ async function begin() {
     app?.inspect(-1, e.clientX, e.clientY);
   });
   canvas.addEventListener('dblclick', e => {
-    const i = noteAt(e.clientX, e.clientY);
-    if (i >= 0) return app?.opened(i, e.clientX, e.clientY);
+    if (justOpened && performance.now() - justOpened.at < 500 && Math.hypot(e.clientX - justOpened.x, e.clientY - justOpened.y) <= 6) {
+      justOpened = null;
+      return;
+    }
+    const sticky = stickyPicked(e.clientX, e.clientY);
+    const i = sticky >= 0 ? sticky : noteAt(e.clientX, e.clientY);
+    if (i >= 0) { lastPicked = null; return app?.opened(i, e.clientX, e.clientY); }
     const k = landAt(e.clientX, e.clientY);
     if (k >= 0 && isLandDirectlyShut(k)) {
       landMenu.close();
@@ -1027,6 +1057,7 @@ async function begin() {
   };
   canvas.addEventListener('wheel', e => {
     e.preventDefault();
+    lastPicked = null;
     const kind = wheelKind(e);
     if (kind === 'pinch') return pinchBy(e);
     const unit = [1, 32, H][e.deltaMode] || 1;
@@ -1050,7 +1081,7 @@ async function begin() {
     e.preventDefault();
     pinchBy(e);
   }, { passive: false });
-  const mine = () => { follows = false; followLand = -1; slow = 0; };
+  const mine = () => { lastPicked = null; follows = false; followLand = -1; slow = 0; };
   let wheeledOut = false;
   function zoomAt(times, x, y, direct = false) {
     mine();
@@ -1071,6 +1102,7 @@ async function begin() {
   }
   let enteredLand = -1, enteredZoom = 0, followLand = -1;
   function goLand(k, { follow = false } = {}) {
+    lastPicked = null;
     const f = room();
     mine();
     app?.went();
@@ -1341,10 +1373,10 @@ async function begin() {
     const uploadAt = gpuAtGen !== posGen;
     draw.frame({ at: activeAt, seen: marks, cam, w: W, h: H, dpr, dim: dimNow, time: clock, focus: f, near: n, any: f >= 0 && !still.matches ? dimNow : 0, many: waysLit * (look.night ? 1 : 2.5), thin: clamp(0.55 + cam.k * 0.5, 0.6, 1.25), atDirty: uploadAt, marksDirty: uploadMarks });
     gpuAtGen = posGen;
+    crumbs();
     const hostKeep = app?.keep?.() || [];
     const keepBoxes = wayBox ? [wayBox, ...hostKeep] : hostKeep;
-    titlesMove = names.frame({ at: activeAt, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: keepBoxes, right: chosen >= 0 || chosenLink >= 0 ? room().x + room().w : W, close: closeNotes, notes: frameNotes, fading, reduced: still.matches, posGen, zooming: Boolean(travels || drag) });
-    crumbs();
+    titlesMove = names.frame({ at: activeAt, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: keepBoxes, right: chosen >= 0 || chosenLink >= 0 ? room().x + room().w : W, close: closeNotes, notes: frameNotes, fading, reduced: still.matches, posGen, zooming: Boolean(travels || drag), hereLand: wayNow >= 0 ? wayNow : -1, wholeK: lastWholeK });
     app?.frame?.();
     placeWay();
   }
@@ -1427,8 +1459,8 @@ async function begin() {
   const legend = createLegend();
   const h = hosted({
     graph, sched,
-    choose: i => { chosen = i; hover = -1; outstanding(); aside(); },
-    chooseLink: k => { chosenLink = k; hover = -1; outstanding(); aside(); },
+    choose: i => { if (lastPicked && i !== lastPicked.i) lastPicked = null; chosen = i; hover = -1; outstanding(); aside(); },
+    chooseLink: k => { lastPicked = null; chosenLink = k; hover = -1; outstanding(); aside(); },
     light: set => { litSet = set && set.size ? set : set ? new Set() : null; outstanding(); },
     bring: (list, free) => {
       mine();
@@ -1459,7 +1491,7 @@ async function begin() {
         return sx0 >= f.x - 24 && sx1 <= f.x + f.w + 24 && sy0 >= f.y - 24 && sy1 <= f.y + f.h + 24;
       });
     },
-    whole: () => { if (arranged.userOnlyLand() >= 0) arranged.clearUserOnly(); follows = true; slow = 0; goTo(whole_()); },
+    whole: () => { lastPicked = null; if (arranged.userOnlyLand() >= 0) arranged.clearUserOnly(); follows = true; slow = 0; goTo(whole_()); },
     pickLink: linkAt,
     hovered: () => hover,
     ink: () => null,
@@ -1805,6 +1837,8 @@ async function begin() {
       drawAt = new Float32Array(nextAt.length);
       drawAt.set(nextAt);
       drawAtDirty = true;
+      lastPicked = null;
+      justOpened = null;
       posGen++;
       marksDirty = true;
       litDirty = true;
@@ -1935,9 +1969,9 @@ async function begin() {
       cam, to, names, arranged, landMenu,
       openLandMenu: (k, x, y) => openLandMenuAt(k, x, y, canvas),
       userAtlas: () => ({ ...arranged.exportUserState(), onlyLand: arranged.userOnlyLand() }),
-      get at() { return at; }, get moving() { return moving || goal != null; }, get travels() { return travels; },
+      get at() { return at; }, get chosen() { return chosen; }, get moving() { return moving || goal != null; }, get travels() { return travels; },
       get resizeCount() { return resizeCount; }, get bufferResizeCount() { return bufferResizeCount; },
-      X, Y, noteAt, landAt,
+      X, Y, near, noteAt, landAt,
       look: () => look && { theme: look.theme, night: look.night, ground: look.ground, ink: look.ink, hues: look.hues.slice(), families: look.families?.slice() },
       landColors: () => tops.filter(k => lands[k].name).map(k => ({
         id: lands[k].id, name: lands[k].name, x: lands[k].x, y: lands[k].y, r: lands[k].r,
