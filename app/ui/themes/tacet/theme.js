@@ -80,8 +80,8 @@ function drawStaff(at, { u, floor, width, runs, small }) {
   }
   svg('path', { class: 't-staff-lines', d: linesD }, el);
   // Left system brace (in left shelf margin) + start barline
-  const bx = f(-2.5 * u), bw = f(6.5 * u), mid = f((y0 + y4) / 2);
-  const braceD = `M${bx} ${f(y0 - 1.2 * u)}C${f(bx - bw * .85)} ${f(y0 + staffH * .1)} ${f(bx - bw * .2)} ${f(mid - staffH * .14)} ${f(bx - bw)} ${mid}C${f(bx - bw * .2)} ${f(mid + staffH * .14)} ${f(bx - bw * .85)} ${f(y4 - staffH * .1)} ${bx} ${f(y4 + 1.2 * u)}`;
+  const bx = f(-1.6 * u), bw = f(4.2 * u), mid = f((y0 + y4) / 2);
+  const braceD = `M${bx} ${f(y0 - 0.8 * u)}C${f(bx - bw * .62)} ${f(y0 + staffH * .04)} ${f(bx - bw * .12)} ${f(mid - staffH * .06)} ${f(bx - bw)} ${mid}C${f(bx - bw * .12)} ${f(mid + staffH * .06)} ${f(bx - bw * .62)} ${f(y4 - staffH * .04)} ${bx} ${f(y4 + 0.8 * u)}`;
   svg('path', { class: 't-staff-brace', d: braceD }, el);
   let barsD = `M0.6 ${f(y0)}V${f(y4)}`;
   if (!small) barsD += `M${f(3.2 * u)} ${f(y0)}V${f(y4)}`;

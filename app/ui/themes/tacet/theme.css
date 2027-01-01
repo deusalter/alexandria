@@ -236,7 +236,14 @@ html[data-theme=tacet] .st-book:not(.face, .yours, .offered, .unknown, .lib-stac
   box-shadow: inset 0 0 0 1px var(--tc-plate-bg), inset 0 0 0 1.7px var(--tc-plate-inner), 0 1px 1px rgba(0, 0, 0, .24);
 }
 html[data-theme=tacet] .st-row .st-book:not(.face, .yours, .offered, .unknown, .lib-stack) .st-spine > span {
-  padding: calc(1.6 * var(--u)) calc(1 * var(--u));
+  padding: calc(1.3 * var(--u)) calc(.9 * var(--u));
+  background: #EAE6DC;
+  border-color: rgba(20, 23, 30, .34);
+  box-shadow: none;
+}
+html[data-theme=tacet][data-light=night] .st-row .st-book:not(.face, .yours, .offered, .unknown, .lib-stack) .st-spine > span {
+  background: #CFCBC0;
+  border-color: rgba(18, 21, 28, .44);
 }
 html[data-theme=tacet] .page.library .shelf[data-mode] .st-book.lib-label:not(.yours, .offered, .unknown) .st-spine {
   background: transparent;
