@@ -50,6 +50,7 @@ try {
     is(await page.inputValue('.nc-dest'), 'Glass', 'the box');
     is(await look(), was, 'the page');
     await page.keyboard.press('Escape'); // empties the box
+    await waitForCondition(async () => (await page.inputValue('.nc-dest')) === '' && (await focused()) === 'Find folder to move to', 'emptied, the focus left the box');
     await page.keyboard.press('ArrowDown');
     must(await page.evaluate(() => !!document.activeElement.closest('.nc-tree')), 'the arrow down does not walk into the folders');
   });
@@ -71,7 +72,7 @@ try {
   await runner.check('in the Contents of a book you read', async () => {
     await open('#library');
     await page.waitForSelector('.shelf [role=option]');
-    await page.locator('.shelf [role=option]').first().dblclick();
+    await page.locator('.shelf [role=option]', { hasNotText: 'Long Tide' }).first().dblclick(); // the book to read, not the one you write
     await page.waitForFunction(() => location.hash.startsWith('#reader/'));
     await page.waitForSelector('.column .blk');
     await page.keyboard.press('c');
@@ -95,7 +96,7 @@ try {
   await runner.check('in the sheet of a book’s details', async () => {
     await open('#library');
     await page.waitForSelector('.shelf [role=option]');
-    await page.keyboard.press('ArrowRight');
+    await page.locator('.shelf [role=option]', { hasNotText: 'Long Tide' }).first().click();
     await page.keyboard.press('e'); // the page of the book
     await page.getByRole('button', { name: 'Edit details' }).click();
     const sheet = page.locator('.det-sheet');

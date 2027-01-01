@@ -1060,6 +1060,7 @@ export function column(P) {
     if (!q) {
       destMatches = [];
       destActive = 0;
+      movingFocusDest = document.activeElement === destInput; // emptied, and still where you type
       await draw();
       return;
     }
