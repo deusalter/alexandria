@@ -70,12 +70,16 @@ await check('a late typeface re-lays the line beside a keyboard-chosen sentence'
 });
 
 await check('a late typeface repositions the bar over chosen words and over a clicked mark', async () => {
-  const p = await t.page('#reader/t-moby-dick-8');
+  const p = await t.page('#reader/t-moby-dick-1');
   const gate = await holdFaces(p);
   try {
-    const pick = await p.evaluate(() => {
-      const blks = [...document.querySelectorAll('.book[data-text="t-moby-dick-8"] .blk:not(.drop)')].filter((el) => el._text?.length > 80);
-      const el = blks[1] || blks[0];
+    const pick = await p.evaluate(async () => {
+      const blks = [...document.querySelectorAll('.book[data-text="t-moby-dick-1"] .blk:not(.drop)')].filter((el) => el._text?.length > 80);
+      const el = blks[0];
+      if (!el) throw new Error('no non-drop paragraph');
+      const sc = document.querySelector('.page-run');
+      sc.scrollTop += Math.max(0, el.getBoundingClientRect().top - 220);
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       return { id: el.dataset.block, words: el._text.slice(10, 40).trim() };
     });
     await select(p, pick.id, pick.words);
@@ -114,9 +118,9 @@ await check('a late typeface repositions the bar over chosen words and over a cl
 
     // Mark the passage, click the mark, and switch theme while its face is held back.
     await p.locator('.selbar button:text-is("Mark")').click();
-    await p.waitForSelector('.book[data-text="t-moby-dick-8"] mark.hl');
+    await p.waitForSelector('.book[data-text="t-moby-dick-1"] mark.hl');
     await p.evaluate(() => getSelection().removeAllRanges());
-    await p.locator('.book[data-text="t-moby-dick-8"] mark.hl').first().click();
+    await p.locator('.book[data-text="t-moby-dick-1"] mark.hl').first().click();
     await p.waitForSelector('.selbar:not([hidden])');
     gate.hold();
     await p.evaluate(() => { AX.userSetTheme('fairsheet'); AX.setLight('day'); });
