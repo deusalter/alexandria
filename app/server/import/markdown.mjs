@@ -544,7 +544,7 @@ function parseFrontmatter(text) {
     return { fm: {}, body: text };
   }
   // Without a known key, only plainly structured lowercase ASCII properties count as metadata;
-  // names in any script (Маша:, Zoë:, 太郎:, Korean), lowercase speakers (mom:/dad:, he:/she:),
+  // names in any script (Маша:, Zoë:, 太郎:, Korean), lowercase speakers (mom:/dad:),
   // lowercase phrases (for my mother:), capitalized labels (Alice:), and lone unknown keys stay text.
   if (!hasKnownKey) {
     const vals = Object.values(res.value);
