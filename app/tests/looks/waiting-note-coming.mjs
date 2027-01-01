@@ -16,7 +16,9 @@ export default async ({ page }) => {
   await page.route('**/api/agents', (r) => r.fulfill({ json: agents }));
   await page.route('**/api/summon', () => new Promise(() => {}));
   await page.evaluate(async () => {
+    const { store } = await import('/ui/js/store.js');
     const { invalidateAgents, fetchAgents } = await import('/ui/js/yours.js');
+    store.set('agents.yours', ['claude', 'codex']);
     invalidateAgents();
     await fetchAgents({ force: true });
   });
