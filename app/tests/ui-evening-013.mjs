@@ -157,11 +157,11 @@ try {
   const curIso = curMonthDate.toISOString();
   fs.writeFileSync(
     path.join(readingDir, `${ymOf(prevMonthDate)}.jsonl`),
-    JSON.stringify({ id: 'rs-prev', book: work.id, chapter: ch1.id, start: prevIso, end: new Date(prevMonthDate.getTime() + 25 * 60000).toISOString(), kind: 'read', seconds: 1500, words: 420, paceWords: 420, paceSeconds: 1500, pages: 4, printed: false, from: 0, to: 120 }) + '\n',
+    JSON.stringify({ id: 'rs-prev', book: work.id, chapter: ch1.id, start: prevIso, end: new Date(prevMonthDate.getTime() + 25 * 60000).toISOString(), kind: 'read', seconds: 1500, words: 420, paceWords: 420, paceSeconds: 1500, pages: 4, printed: false, from: 0, to: 420 }) + '\n',
   );
   fs.writeFileSync(
     path.join(readingDir, `${ymOf(curMonthDate)}.jsonl`),
-    JSON.stringify({ id: 'rs-cur', book: work.id, chapter: null, start: curIso, end: new Date(curMonthDate.getTime() + 18 * 60000).toISOString(), kind: 'read', seconds: 1080, words: 310, paceWords: 310, paceSeconds: 1080, pages: 3, printed: false, from: 0, to: 90 }) + '\n',
+    JSON.stringify({ id: 'rs-cur', book: work.id, chapter: '', start: curIso, end: new Date(curMonthDate.getTime() + 18 * 60000).toISOString(), kind: 'read', seconds: 1080, words: 310, paceWords: 310, paceSeconds: 1080, pages: 3, printed: false, from: 0, to: 310 }) + '\n',
   );
 
   // Initial state: left bar, Proof night, saved place in chapter 2, plus a stale raw lastAnswer gloss
