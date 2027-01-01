@@ -458,7 +458,7 @@ try {
     }
   });
 
-  await runner.check('Refused Ask question stays as draft on reload, and sent Quick Ask reloaded mid-stream does not return as unsent', async () => {
+  await runner.check('An unanswered Ask question stays on the page and out of the line, and sent Quick Ask reloaded mid-stream does not return as unsent', async () => {
     const { ctx, page } = await makePage(srv, { width: 1280, height: 800 });
     const settleStore = (p) => p.evaluate(async () => (await import('/ui/js/store.js')).store.settled());
     const readStateDrafts = () => { try { return JSON.parse(fs.readFileSync(path.join(archiveDir, 'state.json'), 'utf8'))['ask.drafts'] || {}; } catch { return {}; } };
@@ -468,21 +468,20 @@ try {
       await page.keyboard.press('a');
       await page.waitForSelector('.dlg .dl-line:focus');
 
-      // Refused Ask question persists immediately so reload recovers it.
+      // An agent that fails after the question was taken: the archive has it.
       nextReply = { fail: 'Agent unavailable.' };
       await page.locator('.dlg .dl-line').fill('Refused question that must survive reload');
       await page.locator('.dlg .dl-line').press('Enter');
       await page.waitForSelector('.dl-failed');
       await settleStore(page);
 
-      // Closed and opened again, its words are in the field once. Asked again from there, they leave it.
+      // Closed and opened again, it is there to be tried again and the field is free.
       const again = page.locator('.dlg .dl-line');
       await page.keyboard.press('Escape');
       await page.waitForSelector('.dlg', { state: 'detached' });
       await page.locator('.margin .gloss', { hasText: 'must survive reload' }).locator('button').first().click();
       await page.waitForSelector('.dlg .dl-again button');
-      await page.waitForFunction(() => document.querySelector('.dlg .dl-line').value);
-      assert.equal(await again.inputValue(), 'Refused question that must survive reload', 'The refused words must come back once');
+      assert.equal(await again.inputValue(), '', 'The unanswered words must not be put before the next question');
       nextReply = { text: 'Now it came.' };
       await page.locator('.dlg .dl-again button').first().click();
       await page.waitForFunction(() => /Now it came/.test(document.querySelector('.dlg')?.innerText || ''));
@@ -504,8 +503,8 @@ try {
       await page.waitForSelector('.book .blk');
       await page.keyboard.press('a');
       await page.waitForSelector('.dlg .dl-line:focus');
-      assert.equal(await page.locator('.dlg .dl-line').inputValue(), 'Refused question that must survive reload', 'Refused question must stay as draft across reload');
-      await page.locator('.dlg .dl-line').fill('');
+      assert.equal(await page.locator('.dlg .dl-line').inputValue(), '', 'The archive has the unanswered question, so the field is free after a reload');
+      assert.ok(await page.locator('.margin .gloss', { hasText: 'must survive reload' }).count() > 0, 'and it stands in the margin');
       await page.keyboard.press('Escape');
       await page.waitForSelector('.dlg', { state: 'detached' });
       await settleStore(page);
@@ -564,10 +563,10 @@ try {
       await line.press('Enter');
       await page.waitForSelector('.dl-failed');
     };
-    const reopen = async (question) => {
+    const reopen = async (question, field = '') => {
       await page.locator('.margin .gloss', { hasText: question }).locator('button').first().evaluate((b) => b.click()); // among several, it may be folded
       await page.waitForSelector('.dlg .dl-again button');
-      await page.waitForFunction((q) => document.querySelector('.dlg .dl-line').value.includes(q), question);
+      await page.waitForFunction((words) => document.querySelector('.dlg .dl-line').value === words, field);
     };
     try {
       await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#reader/${text2}`, { waitUntil: 'load' });
@@ -599,16 +598,15 @@ try {
       await line.fill('');
       await close();
 
-      // The question and your own words came back together.
+      // Only your own words come back: the question stands above them, to be tried again.
       await refuse('Second question again');
       await line.fill('My other words');
       await close();
-      await reopen('Second question again');
-      assert.equal(await line.inputValue(), 'Second question again\nMy other words');
+      await reopen('Second question again', 'My other words');
       nextReply = { text: 'Answered the second.' };
       await page.locator('.dlg .dl-again button').first().click();
       await page.waitForFunction(() => /Answered the second/.test(document.querySelector('.dlg')?.innerText || ''));
-      assert.equal(await line.inputValue(), 'My other words', 'only the question leaves the field');
+      assert.equal(await line.inputValue(), 'My other words', 'your own words stay in the field');
       await settleStore();
       assert.equal(kept(), 'My other words');
       await line.fill('');
