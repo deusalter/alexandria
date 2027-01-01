@@ -731,7 +731,7 @@ export function mount(host, route, ctx) {
     const pos = !scan && flow.active ? bookPages.position(flow.active) : null;
     const it = {
       textId: at.textId, block: at.block, at: at.at, book: Math.round(at.book * 1e4) / 1e4,
-      ...(pos && pos.page >= 1 ? { page: pos.page, ...(pos.certain ? { certain: true } : {}), ...(bookPages.layout ? { layout: bookPages.layout } : {}) } : {}),
+      ...(pos && pos.page >= 1 ? { page: pos.page, certain: Boolean(pos.certain), ...(bookPages.layout ? { layout: bookPages.layout } : {}) } : {}),
       ...(!scan && atEnd() && { end: true }),
     };   // end: on the last page of its last chapter, or behind it
     const was = visit.on; if (visit.holds(at)) { if (!book.work.guide) store.set('visiting', { ...it, work: book.work.id, began: visit.began, sought }); return; }
