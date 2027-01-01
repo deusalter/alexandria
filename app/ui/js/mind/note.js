@@ -292,6 +292,11 @@ export async function note(P, at) {
   let editSeq = 0, editText = null, editBaseRev = null;
   const draftKey = 'n-' + (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
   const utf8Len = s => new TextEncoder().encode(s).length;
+  const contentRevOf = async s => {
+    if (!globalThis.crypto?.subtle) return null;
+    const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+    return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('').slice(0, 32);
+  };
   const putSig = (path, moveTo, text) => 'PUT:' + path + ':' + (moveTo || '') + ':' + text;
   const clearKeepalive = () => { keepaliveSent = visKeepaliveSent = null; };
   const saveKeyFor = text => {
@@ -581,6 +586,22 @@ export async function note(P, at) {
       const ka = Boolean(opts.keepalive && utf8Len(JSON.stringify(payload)) < 60000);
       if (ka) visKeepaliveSent = putSig(P.path, '', text);
       const s = await api('PUT', '/api/notes/file', payload, ka ? { keepalive: true } : undefined).finally(() => (sent = null));
+      const wantedRev = await contentRevOf(text);
+      const ackRev = s?.note?.rev || null;
+      const ackMatches = wantedRev
+        ? Boolean(ackRev && ackRev === wantedRev)
+        : (s?.note?.content === undefined || s.note.content === text);
+      if (!ackMatches) {
+        const err = new Error('This note changed on disk since you opened it.');
+        err.status = 409;
+        err.data = {
+          conflict: true,
+          currentRev: ackRev,
+          currentContent: s?.note?.content ?? null,
+          diskMtimeMs: s?.note?.mtimeMs ?? mtime,
+        };
+        throw err;
+      }
       late = false;
       if (applyClosed) {
         if (begun) begun.startClosed = false;
@@ -588,7 +609,7 @@ export async function note(P, at) {
       }
       mtime = s.note.mtimeMs;
       if (s.note.birthtimeMs != null) bornMs = s.note.birthtimeMs;
-      rev = s.note.rev || null;
+      rev = ackRev;
       body?.refreshFront?.();
       wroteIn({ path: P.path }, saved, text);
       saved = text;
