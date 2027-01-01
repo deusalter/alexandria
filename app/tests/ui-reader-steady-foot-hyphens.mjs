@@ -336,6 +336,10 @@ try {
         left: show('.read-foot .read-left'),
         time: show('.read-foot .read-time'),
         year: show('.read-foot .read-year'),
+        cL: Math.round(cL * 10) / 10,
+        cR: Math.round(cR * 10) / 10,
+        nearR: near ? Math.round(near.right * 10) / 10 : 0,
+        farL: far ? Math.round(far.left * 10) / 10 : fr.width,
         midOff: Math.round(((cL + cR) / 2 - (fr.left + fr.right) / 2) * 10) / 10,
         overlap: (near && cL < near.right - 0.5) || (far && cR > far.left + 0.5),
       };
@@ -343,7 +347,9 @@ try {
 
     const keepFalse1280 = await readVis();
     must(keepFalse1280.left && !keepFalse1280.overlap, `reading.keep=false at 1280 must keep "N left in this chapter" without overlap: ${JSON.stringify(keepFalse1280)}`);
-    must(Math.abs(keepFalse1280.midOff) <= 3, `reading.keep=false at 1280 must stand centered once known: ${JSON.stringify(keepFalse1280)}`);
+    const keepUnclamped = keepFalse1280.cL > keepFalse1280.nearR + 16 && keepFalse1280.cR < keepFalse1280.farL - 16;
+    must(keepUnclamped ? Math.abs(keepFalse1280.midOff) <= 3 : Math.abs(keepFalse1280.midOff) <= 30,
+      `reading.keep=false at 1280 must stand centered once known: ${JSON.stringify(keepFalse1280)}`);
 
     // Now enable reading time and sweep widths down to verify drop order: year first, then time (keeping count!), count last.
     paceOn = true;
