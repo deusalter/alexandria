@@ -408,7 +408,7 @@ function folderOf(siblingNames) {
     if (byKey.has(key)) byKey.get(key).push(n);
     else byKey.set(key, [n]);
   }
-  foldersByListing.set(siblingNames, (folder = { count: siblingNames.length, byKey, waiting: null }));
+  foldersByListing.set(siblingNames, (folder = { count: siblingNames.length, byKey, waiting: new Map() }));
   return folder;
 }
 
@@ -442,7 +442,13 @@ export async function isWaitingIdenticalCopy(archiveDir, relPath, { checkSibling
   // 1. Check persisted waiting list first (fast stat-cached Map lookup, works across processes
   //    and even after the original was deleted from outside before the next reconcile pass).
   const folder = Array.isArray(siblingNames) ? folderOf(siblingNames) : null;
-  const byCopyKey = await (folder ? (folder.waiting ??= getWaitingMap(base)) : getWaitingMap(base));
+  const k = archiveKey(base);
+  let waitingPromise = folder?.waiting.get(k);
+  if (!waitingPromise) {
+    waitingPromise = getWaitingMap(base);
+    if (folder) folder.waiting.set(k, waitingPromise);
+  }
+  const byCopyKey = await waitingPromise;
   const entry = byCopyKey ? byCopyKey.get(canonicalPathKey(normRel)) : null;
   if (entry) {
     const copyBuf = await fs.readFile(copyAbs).catch(() => null);

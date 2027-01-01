@@ -30,6 +30,49 @@ try {
     await p.click('.back button:text-is("Choose a folder")'); await p.fill('.back-path', other); await p.keyboard.press('Enter'); await p.waitForSelector('.back-list li');
     await p.click('text=Back up now'); await p.waitForFunction(() => document.querySelector('.back-say').textContent === 'Already backed up.');
     equal(fs.readdirSync(other).filter((n) => n.endsWith('.zip')).length, 1, 'one');
+    // Losing the backup or changing folders within a minute must never say "Already backed up.".
+    for (const f of fs.readdirSync(other)) fs.rmSync(path.join(other, f), { force: true });
+    await p.click('text=Back up now');
+    await p.waitForFunction(() => document.querySelectorAll('.back-list li').length === 1 && !document.querySelector('.back-say').textContent.includes('Already backed up.'));
+    equal(fs.readdirSync(other).filter((n) => n.endsWith('.zip')).length, 1, 'wrote a fresh backup after file was removed');
+    const third = path.join(root, 'third'); fs.mkdirSync(third);
+    await p.click('.back button:text-is("Change")'); await p.fill('.back-path', third); await p.keyboard.press('Enter');
+    await p.waitForFunction(() => document.querySelectorAll('.back-list li').length === 1);
+    const zipsAfterChange = fs.readdirSync(third).filter((n) => n.endsWith('.zip')).length;
+    equal(zipsAfterChange, 1, 'wrote initial backup to new empty folder');
+    const fourth = path.join(root, 'fourth'); fs.mkdirSync(fourth);
+    // Changing to a folder that already has another computer's backup does not auto-write, and Back up now must write immediately.
+    const existing = fs.readdirSync(kept).find((n) => n.endsWith('.zip'));
+    fs.copyFileSync(path.join(kept, existing), path.join(fourth, existing));
+    await p.click('.back button:text-is("Change")'); await p.fill('.back-path', fourth); await p.keyboard.press('Enter');
+    await p.waitForFunction(() => document.querySelectorAll('.back-list li').length === 1);
+    await p.click('text=Back up now');
+    await p.waitForFunction(() => document.querySelectorAll('.back-list li').length === 2);
+    ok(!String(await p.textContent('.back-say')).includes('Already backed up.'), 'changing folder never says Already backed up.');
+    // Deleting the folder itself within a minute must also never say "Already backed up.".
+    fs.rmSync(fourth, { recursive: true, force: true });
+    await p.click('text=Back up now');
+    await p.waitForFunction(() => Boolean(document.querySelector('.back-say')?.textContent));
+    ok(!String(await p.textContent('.back-say')).includes('Already backed up.'), 'missing folder never says Already backed up.');
+  });
+  await check('a backup time with " · 2" keeps every row aligned in the same columns', async () => {
+    const dup = path.join(root, 'dup-sec'); fs.mkdirSync(dup);
+    const [first, second] = fs.readdirSync(kept).filter((n) => n.endsWith('.zip')).sort();
+    fs.copyFileSync(path.join(kept, first), path.join(dup, 'a-same.zip'));
+    fs.copyFileSync(path.join(kept, first), path.join(dup, 'b-same.zip'));
+    fs.copyFileSync(path.join(kept, second), path.join(dup, 'c-other.zip'));
+    await p.click('.back button:text-is("Change")'); await p.fill('.back-path', dup); await p.keyboard.press('Enter');
+    await p.waitForFunction(() => document.querySelectorAll('.back-list li').length === 3);
+    const times = await p.locator('.back-time').allTextContents();
+    ok(times.some((x) => x.includes(' · 2')) && times.some((x) => !x.includes(' · ')), `expected both plain and " · 2" times: ${JSON.stringify(times)}`);
+    const cols = await p.locator('.back-row').evaluateAll((rows) => rows.map((r) => ({
+      fromLeft: Math.round(r.querySelector('.back-from').getBoundingClientRect().left * 10) / 10,
+      sizeRight: Math.round(r.querySelector('.back-size').getBoundingClientRect().right * 10) / 10,
+    })));
+    for (let i = 1; i < cols.length; i++) {
+      ok(Math.abs(cols[i].fromLeft - cols[0].fromLeft) <= 0.5, `row ${i} .back-from shifted (${cols[0].fromLeft} vs ${cols[i].fromLeft})`);
+      ok(Math.abs(cols[i].sizeRight - cols[0].sizeRight) <= 0.5, `row ${i} .back-size shifted (${cols[0].sizeRight} vs ${cols[i].sizeRight})`);
+    }
   });
   equal(errors, [], 'no errors');
 } finally { await browser.close(); await server.stop?.(); await server.close?.(); fs.rmSync(root, { recursive: true, force: true }); }
