@@ -1779,13 +1779,14 @@ async function gatherDayContext(
     });
   };
 
+  const hasBroadDayExclusion = exclusions.items.some((x) => x?.ref === 'all:memory' || x?.ref === 'all:archive');
   for (const ref of dayAnchorRefs) {
     const hit = exclusions.items.length > 0
       ? matchExclusion(exclusions, ref, { kind: 'memory' }, archiveMap)
       : null;
     anchorHits.push({ ref, hit });
     if (hit) {
-      if (hit.ref === 'all:memory' || hit.ref === 'all:archive') broadExcluded = true;
+      if (hit.ref === 'all:memory' || hit.ref === 'all:archive' || hasBroadDayExclusion) broadExcluded = true;
       else excludedAnchorRefs.push(ref);
       noteExcluded(ref, hit);
     }
