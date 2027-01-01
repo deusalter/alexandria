@@ -680,8 +680,12 @@ export function dialogue(act) {
     },
     set words(words) {
       line.value = words;
+      const none = !!now.agents && !(now.agents || []).length;
+      const wasHidden = form.hidden;
+      form.hidden = running() || (none && !line.value.trim());
       grow();
       rows();
+      if (wasHidden !== form.hidden && act.grown) act.grown();
     },
     /** Whether you are here, or nowhere else (the button you pressed is gone). */
     get attended() {
@@ -692,7 +696,13 @@ export function dialogue(act) {
     /** While an answer comes there is no line to write on, but Esc still stops it. */
     wait: hold,
     focus(words) {
-      if (words != null) line.value = words;
+      if (words != null) {
+        line.value = words;
+        const none = !!now.agents && !(now.agents || []).length;
+        const wasHidden = form.hidden;
+        form.hidden = running() || (none && !line.value.trim());
+        if (wasHidden !== form.hidden && act.grown) act.grown();
+      }
       grow();
       rows();
       line.focus({ preventScroll: true });

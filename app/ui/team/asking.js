@@ -159,7 +159,7 @@ export function makeAsking(o) {
     o.grown();
   };
   async function readPlan(body = {}) {
-    const mine = ++turn; try { await o.ready?.(); const got = await o.api('POST', url + '/asked/plan', { about, near: o.near || '', ...(reads && { reads }), ...(team ? { agents: team } : against && agent && { agent }), ...(against && { against }), ...(o.after && { after: o.after.id }), ...body }); if (mine !== turn || dead) return; if (savedShowFirst !== null && got.novel) got.novel.showFirst = savedShowFirst; plan = got; about = got.about.novel ? {} : got.about; for (const c of got.could) if (!wide.some((x) => x.kind === c.kind && x.title === c.title)) wide.push(c); if (agents?.length !== 0) say(''); against &&= !!got.about.novel; hint(); draw(); whom(); } catch (e) { if (mine === turn && !dead) { plan = null; if (both && team) { agent = team[0] || agent; team = null; } whom(); if (e?.data?.leftOut) sayLeftOut(e.data.leftOut, () => look(body)); else say(e.message || 'The novel could not be read.'); } }
+    const mine = ++turn; try { await o.ready?.(); const got = await o.api('POST', url + '/asked/plan', { about, near: o.near || '', ...(reads && { reads }), ...(team ? { agents: team } : against && agent && { agent }), ...(against && { against }), ...(o.after && { after: o.after.id }), ...body }); if (mine !== turn || dead) return; if (savedShowFirst !== null && got.novel) got.novel.showFirst = savedShowFirst; plan = got; about = got.about.novel ? {} : got.about; for (const c of got.could) if (!wide.some((x) => x.kind === c.kind && x.title === c.title)) wide.push(c); if (agents?.length !== 0 && !signedOutAgent) say(''); against &&= !!got.about.novel; hint(); draw(); whom(); } catch (e) { if (mine === turn && !dead) { plan = null; if (both && team) { agent = team[0] || agent; team = null; } whom(); if (e?.data?.leftOut) sayLeftOut(e.data.leftOut, () => look(body)); else say(e.message || 'The novel could not be read.'); } }
   }
   const no = (n) => plan.chapters.findIndex((c) => c.n === n) + 1, kindOf = () => (about.name ? 'name' : about.part ? 'words' : about.n ? 'chapter' : about.path ? 'note' : 'novel'), here = () => wide.find((c) => c.kind === kindOf() && (c.kind !== 'name' || c.title === (plan.name || about.name)));
   function choose(what) { start(); pick = pick === what ? '' : what; if (pick === 'reads') rules = null; draw(); if (pick === 'reads') picker.querySelector('input')?.focus({ preventScroll: true }); else if (pick) (pick === 'could' ? could : picker).querySelector('[aria-checked=true]:not(:disabled), button:not(:disabled)')?.focus({ preventScroll: true }); }
@@ -205,7 +205,15 @@ export function makeAsking(o) {
       try { agents = await o.agents(); } catch { agents = []; }
       if (dead) return;
       agent = pickAgent(agents, knownAgentList(), agent);
-      if (!agents.length) say(NO_AGENT); else if (notice.querySelector('.no-agent-link')) say('');
+      const addr = addressedAgent(line.value, knownAgentList() || []);
+      if (addr.signedOut && addr.agent !== allowOnce) {
+        signedOutAgent = addr.agent;
+        say(signedOutNotice(addr.agent, { onLeave: () => o.close(), onAskAnyway: (id) => askAnywayInDraft(id, () => send()) }));
+      } else {
+        signedOutAgent = null;
+        if (!agents.length) say(NO_AGENT);
+        else if (notice.querySelector('.no-agent-link')) say('');
+      }
       if (team) { team = team.filter((a) => agents.includes(a)); if (team.length < 2 || (both && plan === null)) { agent = team[0] || agent; team = null; } }
       else if ((!both || (preferWork && plan !== null)) && !o.draft && !source && !o.after && !addressee(line.value, agents) && o.store.get('askedTogether', false) === true && agents.length > 1) team = [...agents];
       if (team) look(plan ? {} : begins);
