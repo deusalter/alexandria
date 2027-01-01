@@ -75,6 +75,32 @@ try {
     await page.close();
   });
 
+  await runner.check('reloading while an already-written save returns does not make a copy over a newer file', async () => {
+    put('Applied', 'One.\n');
+    const first = await api('GET', '/api/notes/file?path=Applied.md');
+    must(first.status === 200, 'read Applied');
+    const saveKey = 'applied-once-key-1';
+    const saved = await api('PUT', '/api/notes/file', {
+      path: 'Applied.md',
+      content: 'One, two.\n',
+      expectedRev: first.note.rev,
+      saveKey,
+    });
+    must(saved.status === 200 && is('Applied') === 'One, two.\n', 'first save');
+    // Another program writes newer words before the browser's unload retry of the same save arrives.
+    put('Applied', 'Newer outside.\n');
+    const lateRetry = await api('PUT', '/api/notes/file', {
+      path: 'Applied.md',
+      content: 'One, two.\n',
+      expectedRev: first.note.rev,
+      saveKey,
+      beside: true,
+    });
+    must(lateRetry.status === 200 && !lateRetry.beside, 'late retry created beside: ' + JSON.stringify(lateRetry));
+    must(is('Applied') === 'Newer outside.\n', 'outside edit overwritten: ' + JSON.stringify(is('Applied')));
+    must(!yours('Applied').length, 'copy created for already-applied save: ' + JSON.stringify(yours('Applied')));
+  });
+
   await runner.check('closing the window just after you typed leaves one note, when nobody else wrote in it', async () => {
     for (let i = 0; i < 6; i++) {
       const page = await writingIn('Shut ' + i); page.on('dialog', (d) => d.accept());

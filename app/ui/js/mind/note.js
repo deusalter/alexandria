@@ -284,9 +284,20 @@ export async function note(P, at) {
     heading.textContent = title.value.trim() || hint || 'Untitled';
   };
   let keepaliveSent = null, visKeepaliveSent = null;
+  let editSeq = 0, editText = null, editBaseRev = null;
+  const draftKey = 'n-' + (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
   const utf8Len = s => new TextEncoder().encode(s).length;
   const putSig = (path, moveTo, text) => 'PUT:' + path + ':' + (moveTo || '') + ':' + text;
   const clearKeepalive = () => { keepaliveSent = visKeepaliveSent = null; };
+  const saveKeyFor = text => {
+    const base = rev || '';
+    if (editText !== text || editBaseRev !== base) {
+      editText = text;
+      editBaseRev = base;
+      editSeq++;
+    }
+    return `${draftKey}:w${editSeq}`;
+  };
   const body = sheet({
     text: mine ? mine.text : n.content,
     ctx,
@@ -546,6 +557,7 @@ export async function note(P, at) {
         content: text,
         expectedMtimeMs: mtime,
         ...(rev ? { expectedRev: rev } : {}),
+        saveKey: saveKeyFor(text),
         ...(applyClosed ? { startClosed: true } : {}),
       };
       const ka = Boolean(opts.keepalive && utf8Len(JSON.stringify(payload)) < 60000);
@@ -731,7 +743,6 @@ export async function note(P, at) {
   async function beside(text) {
     return api('POST', '/api/notes/beside', { path: P.path, content: text, closed: closed || Boolean(begun?.startClosed || templateStartedClosed) });
   }
-  const draftKey = 'n-' + (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
   let renamingTo = null;
   /** The first words of a new note make its file. */
   async function make(text, opts = {}) {
@@ -1545,6 +1556,7 @@ export async function note(P, at) {
         expectedMtimeMs: mtime,
         ...(rev ? { expectedRev: rev } : {}),
         ...(sent !== null && sent !== saved ? { priorContent: sent } : {}),
+        saveKey: saveKeyFor(text),
         closed: closed || Boolean(begun?.startClosed || templateStartedClosed),
         ...((begun?.startClosed || templateStartedClosed) && !closed && text.trim() ? { startClosed: true } : {}),
         beside: true, // when it changed somewhere else, nobody is here any more to keep yours
