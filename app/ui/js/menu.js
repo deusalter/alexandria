@@ -2,6 +2,7 @@
    Its look is in css/pieces.css. */
 import { emit, on } from './bus.js';
 import { h } from './dom.js';
+import { headSpace } from './head-space.js';
 import { calm, leaveAndRemove, registerOverlay, setOrigin } from './overlay.js';
 
 let open = null; // { el, button, reg }
@@ -93,7 +94,12 @@ export function openMenu(button, items, { within = document.body, label = button
   reg.open({ from: button, trigger: button });
   el.showPopover();
   // Under the button, or over it when there is more room there; from its left edge, or up to its right one where
-  // the margin of the page would be crossed; always whole inside the window.
+  // the margin of the page would be crossed; always whole inside the window and clear of an open left column.
+  const head = document.getElementById('head');
+  const inHead = Boolean(head && head.contains(button));
+  const hs = inHead ? { top: 0, left: 0 } : headSpace();
+  const minLeft = hs.left ? Math.max(gap, hs.left + gap) : gap;
+  if (hs.left) el.style.maxWidth = Math.max(160, innerWidth - minLeft - gap) + 'px';
   const down = el.offsetHeight <= below || below >= above;
   el.dataset.ovFrom = down ? 'down' : 'up';
   el.style.maxHeight = Math.max(down ? below : above, 80) + 'px';
@@ -105,7 +111,7 @@ export function openMenu(button, items, { within = document.body, label = button
     : 0;
   const aligned = b.left - shift;
   const from = aligned + el.offsetWidth <= innerWidth - 32 ? aligned : b.right - el.offsetWidth;
-  el.style.left = Math.max(gap, Math.min(from, innerWidth - el.offsetWidth - gap)) + 'px';
+  el.style.left = Math.max(minLeft, Math.min(from, innerWidth - el.offsetWidth - gap)) + 'px';
   el.style.top = (down ? b.bottom + gap : b.top - gap - el.offsetHeight) + 'px';
   setOrigin(el, b, { edge: down ? 'down' : 'up' });
   (rows.find(r => r.classList.contains('on')) || rows[0]).focus();

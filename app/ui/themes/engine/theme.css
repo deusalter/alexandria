@@ -936,3 +936,4 @@ html[data-theme=engine] .fe[data-pipes] + .fe-tip { margin-right: calc(26 * var(
 html[data-theme=engine] { --title-face: .525; --title-most: calc(140 * var(--u, 1px)); --title-air: 7; }
 html[data-theme=engine] .book p.drop { --initial: 5; }
 html[data-theme=engine] .book p.drop::first-letter { color: var(--accent); margin-inline-end: .3em; }
+html[data-theme=engine] .book .text-head .chap { margin-bottom: var(--s-4); }

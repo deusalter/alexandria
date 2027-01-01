@@ -272,7 +272,7 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
     spread.addEventListener('blur', () => updateAim(false));
 
     keyHandler = (e) => {
-      if (marked || e.target?.closest?.('.ph-skip')) return false;
+      if (marked || e.target?.closest?.('.ph-nav, .ph-back')) return false;
       const vis = visibleSentences();
       if (!vis.length) return false;
       const pos = Math.max(0, vis.findIndex((s) => s.index === aimIdx));
@@ -344,7 +344,7 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
     layer.append(wrap);
 
     keyHandler = (e) => {
-      if (e.target?.closest?.('.ph-skip')) return false;
+      if (e.target?.closest?.('.ph-nav, .ph-back')) return false;
       if (e.key === 'Enter' || e.key === ' ') {
         if (e.target === nextBtn) return false; // native button click advances once
         openMarked();
@@ -439,7 +439,7 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
     });
     keyHandler = (e) => {
       if (saving) return true;
-      if (e.target === editor || e.target?.closest?.('.ph-skip')) return false;
+      if (e.target === editor || e.target?.closest?.('.ph-nav, .ph-back')) return false;
       if (e.key === 'ArrowLeft') { enter(2); return true; }
       return false;
     };

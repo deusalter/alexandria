@@ -130,6 +130,23 @@ export function cutVerse(blocks) {
 /** Which lines of a stanza go on with the one before. A capital begins a line, unless the one before has not come to a pause. */
 const goesOver = (lines) => new Set(overOf(lines).filter((i) => SMALL.test(bareOf(lines[i])) || !/[.,;:!?—–][”’"')\]]*\s*$/u.test(bareOf(lines[i - 1]))));
 
+// If a mark ends in the middle of a word, return the offset right after the whole word so a note's sign never splits a word.
+const WORD_CHAR = /[\p{L}\p{M}\p{N}]/u;
+const UNSPACED_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+function isWordJoin(t, i) {
+  if (i <= 0 || i >= t.length) return false;
+  const a = t[i - 1], b = t[i];
+  if (UNSPACED_CHAR.test(a) || UNSPACED_CHAR.test(b)) return false;
+  const w = (j) => WORD_CHAR.test(t[j]) || ((/['’]/.test(t[j]) || t[j] === SHY) && WORD_CHAR.test(t[j - 1] || '') && WORD_CHAR.test(t[j + 1] || ''));
+  return w(i - 1) && w(i);
+}
+export function wordEndAt(text, at) {
+  if (!isWordJoin(text, at)) return null;
+  let i = at;
+  while (isWordJoin(text, i)) i++;
+  return i;
+}
+
 // b: a block. o: { cut: its chapter has lines of verse that were cut (cutVerse), marks, soften, lang: that of the chapter (a typewriter's marks are drawn as a printer's), asset(src), n, leaves: [{ at, page, label }], where a printed page begins in it,
 //   keys: in the guide, where what is strong is a key, how this computer's keyboard writes it }
 export function setBlock(b, o = {}) {
@@ -139,6 +156,11 @@ export function setBlock(b, o = {}) {
   spans.push(...dashes(shown));
   const points = (b.refs || []).map((r, i, all) => ({ at: r.at, el: h('a', { class: 'fnref' + (all[i - 1]?.at === r.at ? ' also' : /[.,]/.test(text[r.at - 1] || '') ? ' snug' : ''), href: '#', 'data-x': '', 'data-note': r.id, role: 'doc-noteref', 'aria-label': 'Note ' + (r.mark || '') }, r.mark || '*') }));
   for (const l of o.leaves || []) points.push({ at: Math.min(l.at, text.length), el: h('button', { type: 'button', class: 'leaf-no', tabindex: '-1', 'data-x': '', 'data-leaf': l.page, title: 'The printed page (O)', 'aria-label': `Page ${l.label} as it was printed` }, 'p.\u00a0' + l.label) });
+  for (const m of marks) {
+    if (m.cont) continue;
+    const end = wordEndAt(text, m.end);
+    if (end != null) points.push({ at: end, el: h('span', { class: 'mark-sign', 'data-x': '', 'data-sign': m.id }) });
+  }
   const put = (el, from = 0, to = text.length) => { points.filter((p) => p.at === from && !p.done).forEach((p) => { p.done = true; el.append(p.el); }); runsInto(el, shown, from, to, spans, points, soften, b.ruby); return el; };
   let el;
   if (kind === 'h') el = put(h('h' + Math.min(6, Math.max(2, (b.level || 2))), { class: 'blk blk-h' + (capitals(text) ? ' capitals' : ''), 'aria-level': Math.min(6, Math.max(2, (b.level || 2)) + 1), ...legible(text) }));
@@ -233,17 +255,26 @@ export function bookOn(book, { blocks }, title) {
 // A sign as wide as it is high is so in every face: the theme's own width of a letter is not asked.
 const SIGN = /[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}]/gu, fitted = (name) => `--fit: ${fitOf(name)}` + ((name.match(SIGN)?.length || 0) > [...name].length / 2 ? '; --title-face: .465' : '');
 const lined = (name) => together(name).map(([s, one]) => one ? h('span', { class: 'one' }, s) : s);
-export function setOpening({ label, title, lang, way, book, drawn = true }) {
+export function setOpening({ label, title, lang, way, book, drawn = true, bookHref = null, onBookOpen = null, scanTitle = false }) {
   if (lang) [label, title] = [label, title].map((x) => x && printed(x, way?.lang || lang));
   const same = label && title && label.trim().toLowerCase() === title.trim().toLowerCase();
   const name = title || label || '', caps = capitals(name);
+  const linked = (nodes) => (bookHref ? [h('a', {
+    class: 'book-title-link',
+    href: bookHref,
+    onclick: (e) => {
+      if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if (getSelection && !getSelection().isCollapsed) { e.preventDefault(); return; }
+      if (onBookOpen) { e.preventDefault(); onBookOpen(); }
+    },
+  }, ...nodes)] : nodes);
   return h('header', { class: 'text-head' + (label && !same ? '' : ' unnumbered'), style: fitted(name), ...way },
     drawn ? h('div', { class: 'opens', 'aria-hidden': 'true' }) : null,
     book?.by ? h('div', { class: 'chap label book-by', 'data-x': '' }, book.by) : null,
-    book?.main ? h('div', { class: 'book-title' + (capitals(book.main) ? ' capitals' : ''), 'data-x': '', style: fitted(book.main), ...legible(book.main) }, ...lined(book.main)) : null,
+    book?.main ? h('div', { class: 'book-title' + (capitals(book.main) ? ' capitals' : ''), 'data-x': '', style: fitted(book.main), ...legible(book.main) }, ...linked(lined(book.main))) : null,
     book?.rest ? h('div', { class: 'book-rest', 'data-x': '' }, book.rest) : null,
     label && !same ? h('div', { class: 'chap label' }, label) : null,
-    h('h1', { class: 'text-title' + (caps ? ' capitals' : ''), 'aria-level': 2, ...legible(name) }, ...lined(name)));
+    h('h1', { class: 'text-title' + (caps ? ' capitals' : ''), 'aria-level': 2, ...legible(name) }, ...(scanTitle ? linked(lined(name)) : lined(name))));
 }
 // In small capitals some faces draw a hyphen wherever a word may be broken: there words are left whole. So in the first words,
 // and in the date and the signature of a letter. Soft hyphens of the book's own are letters of its text: they stay, unseen.
@@ -253,7 +284,41 @@ function entire(el, left = Infinity, own = el.dataset.shy === 'own') {
   for (let n; left > 0 && (n = walk.nextNode());) { const i = upTo(n.data); if (!n.parentNode.hidden) all.push([n, n.data.slice(0, i), n.data.slice(i)]); }
   for (const [n, s, rest] of all) if (s.includes(SHY)) { if (own) n.replaceWith(...s.split(SHY).flatMap((x, i) => i ? [h('span', { hidden: '' }, SHY), x] : [x]).concat(rest).filter((x) => x !== '')); else n.data = s.replaceAll(SHY, '') + rest; }
 }
-export function opening(el, ...is) { el.classList.add(...is); if (el.matches('p') && is.includes('first')) lead(el); }
+// A drop capital is never wrapped in a mark: lift its initial (and any space after a one-letter word) out before any mark that covers it.
+const DROP_LEAD = /^\p{Lu}\p{M}*(?:[’'][ \u00A0]*|[ \u00A0]+)?/u;
+export function dropSkip(el) {
+  if (!el?.matches?.('p.drop')) return 0;
+  return DROP_LEAD.exec(el._text || '')?.[0].length || 0;
+}
+function passInitial(el) {
+  const skip = dropSkip(el); if (!skip) return;
+  const own = el.dataset.shy === 'own';
+  for (let guard = 0; guard < 16; guard++) {
+    const walk = lettersOf(el); let at = 0, hit = null;
+    for (let n; at < skip && (n = walk.nextNode());) {
+      const len = own ? n.data.length : n.data.replaceAll(SHY, '').length;
+      const mark = n.parentElement?.closest('mark.hl, mark.tx-mark');
+      if (len && mark && el.contains(mark)) {
+        let k = 0, left = skip - at;
+        for (; k < n.data.length && left > 0; k++) if (own || n.data[k] !== SHY) left--;
+        hit = { mark, n, k }; break;
+      }
+      at += len;
+    }
+    if (!hit) break;
+    const { mark, n, k } = hit, r = document.createRange();
+    r.setStart(mark, 0); r.setEnd(n, k);
+    const frag = r.extractContents();
+    mark.before(frag);
+    while (mark.firstChild?.nodeType === 1 && !mark.firstChild.matches('[data-x]') && !mark.firstChild.childNodes.length) mark.firstChild.remove();
+    if (!mark.childNodes.length) mark.remove();
+  }
+}
+export function opening(el, ...is) {
+  el.classList.add(...is);
+  if (el.matches('p') && is.includes('drop')) passInitial(el);
+  if (el.matches('p') && is.includes('first')) lead(el);
+}
 // A chapter begins in small capitals, after its first letter. Old books have those words in capitals (CERTAINLY that man was): then it is
 // those. Not a number (IV. Of), not initials (J. R.), and not what is in capitals to its end.
 const LED = /^\P{L}{0,3}\p{Lu}[\p{Lu}\p{M}’'-]*(?:,? \p{Lu}[\p{Lu}\p{M}’'-]*)*(?![\p{L}\p{M}])/u;
@@ -287,9 +352,8 @@ export function markOpening(blocks) {
   // What stands over it, a motto or a few verses, is not where it begins.
   const at = blocks.indexOf(first), i = blocks.findIndex((el, i) => i >= at && el.matches('p.blk:not(.speech)') && el._text.length > 220), above = i < 0 ? [] : blocks.slice(at, i);
   if (above.length && above.length < 9 && above.some((el) => el.matches('.stanza, .blk-quote')) && above.every((el) => el.matches('.stanza, .blk-quote, .attribution, .break') || (el._text?.length || 0) < 90)) first = blocks[i];
-  opening(first, 'first');
-  if (blocks.slice(0, blocks.indexOf(first)).some((el) => el.matches('.plate'))) return;   // it may be its first letter
-  if (first.matches('p') && first._text.length > 220 && /^\p{Lu}[\p{L} ’']/u.test(first._text)) first.classList.add('drop');
+  const drop = !blocks.slice(0, blocks.indexOf(first)).some((el) => el.matches('.plate')) && first.matches('p') && first._text.length > 220 && /^\p{Lu}[\p{L} ’']/u.test(first._text);
+  opening(first, 'first', ...(drop ? ['drop'] : []));
 }
 
 // A footnote, beside its line or under it.
