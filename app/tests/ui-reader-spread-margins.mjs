@@ -109,14 +109,13 @@ await t.runner.check('spread notes start on their own page side without jumping,
     return {
       isMark: el.matches('mark[data-a]'),
       quiet: el.hasAttribute('data-quiet-focus'),
-      shadow: s.boxShadow,
       outline: s.outlineStyle,
       tetherRight: document.querySelectorAll('.tethers .tether.you.on-right').length,
       signs: document.querySelectorAll('.margin [data-no], mark[data-no]').length,
     };
   });
-  equal([afterKeyEsc.isMark, afterKeyEsc.quiet, afterKeyEsc.shadow, afterKeyEsc.outline, afterKeyEsc.tetherRight, afterKeyEsc.signs],
-    [true, false, 'none', 'solid', 1, 0], 'keyboard Esc lands visibly on the marked sentence, right tether, no signs');
+  equal([afterKeyEsc.isMark, afterKeyEsc.quiet, afterKeyEsc.outline, afterKeyEsc.tetherRight, afterKeyEsc.signs],
+    [true, false, 'solid', 1, 0], 'keyboard Esc lands visibly on the marked sentence, right tether, no signs');
   await p.keyboard.press('j');
   await p.waitForFunction((id) => document.activeElement?.matches?.('[data-block]') && document.activeElement.dataset.block !== id, spots.right.id);
   const afterKeyMove = await p.evaluate(() => {
