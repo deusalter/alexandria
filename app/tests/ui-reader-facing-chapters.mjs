@@ -104,6 +104,9 @@ try {
         const now = await go(chapters[n - 1].id);
         const want = seen.find((o) => [...o.left, ...o.right].includes(`C${n}P1`));
         assert.ok(same(now, want), `chapter ${n}: ${JSON.stringify(now)} for ${JSON.stringify(want)}`);
+        const listed = await page.evaluate((id) => window.AX.state.page.flow.active.bookPages.chapterLabel(id), chapters[n - 1].id);
+        const printed = now.folios[now.left.includes(`C${n}P1`) ? 0 : 1];
+        assert.equal(Number(listed.replaceAll(',', '')), printed, `chapter ${n}: Contents names the page it begins on`);
       }
     });
 

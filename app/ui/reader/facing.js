@@ -175,6 +175,7 @@ export function makeFacing(c) {
     try {
       await wait(1200); await document.fonts.ready;
       current(); const at = sig;
+      for (const [id, n] of cols) o.onMeasured?.(id, n);   // what was counted before is told again
       for (const id of order) {
         if (cols.has(id)) continue;
         while (!gone && !c.dead() && c.busy()) await wait(500);
