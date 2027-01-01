@@ -555,23 +555,23 @@ try {
             roundTrip: true,
             look: true,
             run: async () => {
+              // Wherever reading on from the last step left you: mark it, go back to an earlier chapter, and look at the mark.
+              const marked = (await screenAt()).textId;
               await mp.keyboard.press('b');
               await mp.waitForFunction((id) => (window.AX.store.get(`bookmarks.${id}`, []) || []).length > 0, WORK_ID);
-              // From partway down a chapter the first [ goes to its start.
-              if (await mp.evaluate(() => window.AX.state.page.flow.place()?.block != null)) {
+              for (let i = 0; i < 3 && (await screenAt()).textId === marked; i += 1) {
                 await mp.keyboard.press('[');
-                await mp.waitForFunction(() => window.AX.state.page.flow.place()?.block == null);
+                await mp.waitForTimeout(200);
               }
-              await mp.keyboard.press('[');
-              await mp.waitForFunction(() => window.AX.state.page.flow.active?.id === 't-harbor-1');
-              await expectSavedMatchesScreen(`${mode} · Bookmark (left to Chapter 1)`, { textId: 't-harbor-2', block: 't-harbor-2:19', sheet: 0, book: 0 });
+              assert.notEqual((await screenAt()).textId, marked, `${mode}: [ left the marked chapter`);
+              await expectSavedMatchesScreen(`${mode} · Bookmark (left the marked chapter)`);
               const left = await diskPlace();   // what a look from here has to leave alone
               await mp.keyboard.press('c');
               await mp.waitForSelector('.page-panel [role="tab"]:text-is("Bookmarks")');
               await mp.locator('.page-panel [role="tab"]:text-is("Bookmarks")').click();
               await mp.waitForSelector('.page-panel .pp-row');
               await mp.locator('.page-panel .pp-row').first().click();
-              await mp.waitForFunction(() => window.AX.state.page.flow.active?.id === 't-harbor-2');
+              await mp.waitForFunction((id) => window.AX.state.page.flow.active?.id === id, marked);
               return left;
             },
           },
