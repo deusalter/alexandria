@@ -7,6 +7,7 @@ import { planKeeper } from './plan-keeper.js';
 import { projectHref } from './switcher.js';
 import { makeQuickThoughtBar } from './thought.js';
 import { UNTITLED } from './basics.js';
+import { formatCitationText } from './cite-plain.js';
 import { pieces, spoken } from './inline.js';
 
 const num = (n) => Number(n || 0).toLocaleString('en');
@@ -63,7 +64,7 @@ function renderNoteInline(text, onWikiLink, open = false) {
     i = p.to;
     if (p.kind === 'esc') { pushPlain(text.slice(p.from + 1, p.to)); continue; }
     if (p.kind === 'note' || p.kind === 'ref') continue;
-    if (p.kind === 'cite') { pushPlain(p.text); continue; }
+    if (p.kind === 'cite') { pushPlain(formatCitationText(p.text)); continue; }
     if (p.kind === 'link') {
       const inner = text.slice(p.from + p.a, p.to - p.b);
       if (text.startsWith('[[', p.from)) {

@@ -233,7 +233,7 @@ export function renderLedgerView(ledgerCol, root, { msId, stoppedN, draft, plans
 }
 
 /** Render Section 6: Other projects (scaled piles) + New and Bring in. */
-export function renderProjectsFooterView(projectsFooter, root, { msId, projectsList, fallbackManuscripts }) {
+export function renderProjectsFooterView(projectsFooter, root, { msId, projectsList, fallbackManuscripts, sources = null }) {
   const list = projectsList?.length ? projectsList : (fallbackManuscripts || []).map((m) => ({ id: m.id, chosenWorkId: m.id, title: m.title, totalWords: m.words || 0, works: [m] }));
   const others = list.filter((p) => p.notesOnly || (p.id !== msId && p.chosenWorkId !== msId && !p.works?.some((w) => w.id === msId)));
   const myProj = list.find((p) => p.works?.some((w) => w.id === msId));
@@ -262,7 +262,7 @@ export function renderProjectsFooterView(projectsFooter, root, { msId, projectsL
       'a',
       { class: `tb-proj-pile ${p.isThought ? 'is-slip' : 'is-paper'} ${p.isThought ? '' : `layers-${projectLayersOf(p.words)}`}`.trim(), href: p.href },
       h('span', { class: 'tb-proj-name' }, p.title),
-      p.lastLine ? h('span', { class: 'tb-proj-line' }, renderFormattedInline(p.lastLine, { maxChars: 92, open: true })) : null
+      p.lastLine ? h('span', { class: 'tb-proj-line' }, renderFormattedInline(p.lastLine, { maxChars: 92, open: true, sources })) : null
     )))
   );
 }

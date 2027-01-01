@@ -3,6 +3,7 @@
 import { calm, closeButton, registerOverlay } from '../js/overlay.js';
 import { h } from '../reader/set.js';
 import { around, bind, dayAt, held, leafAt } from './book.js';
+import { formatCitationText } from './cite-plain.js';
 import { pieces } from './inline.js';
 
 const SVG = 'http://www.w3.org/2000/svg', s = (tag, attrs) => { const e = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
@@ -54,6 +55,7 @@ function renderDressed(text, open = true) {
     if (p.from < i) continue;
     if (p.kind === 'esc') { out.push(text.slice(i, p.from), text.slice(p.from + 1, p.to)); i = p.to; continue; }
     if (p.kind === 'note' || p.kind === 'ref') { out.push(text.slice(i, p.from)); i = p.to; continue; }
+    if (p.kind === 'cite') { out.push(text.slice(i, p.from), formatCitationText(p.text)); i = p.to; continue; }
     if (!p.a && !p.b) continue;
     out.push(text.slice(i, p.from));
     const inner = renderDressed(text.slice(p.from + p.a, p.to - p.b), false);

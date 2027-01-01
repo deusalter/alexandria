@@ -8,6 +8,8 @@ import { planningIndex, noteLabel } from './table-notes.js';
 import { enc } from '../js/address.js';
 import { altKey } from '../js/commands.js';
 import { h } from '../js/dom.js';
+import { sentences } from '../desk/sentences.js';
+import { buildSourceIndex } from './cite-plain.js';
 import { placeIn } from './laid.js';
 import { planKeeper } from './plan-keeper.js';
 import { makeStudioSwitcher } from './switcher.js';
@@ -55,55 +57,73 @@ function fitWholeLinesToCaret(proseEl) {
   if (!proseEl || proseEl.clientHeight <= 0) return;
   const overflows = () => proseEl.scrollHeight > proseEl.clientHeight + 1;
   if (!overflows()) return;
-  while (proseEl.children.length > 1 && overflows()) {
-    const first = proseEl.firstElementChild, second = first.nextElementSibling;
-    const removedH = second.getBoundingClientRect().top - first.getBoundingClientRect().top;
-    if (proseEl.scrollHeight - removedH > proseEl.clientHeight + 4) first.remove();
-    else break;
-  }
-  if (!overflows()) return;
-  const first = proseEl.firstElementChild;
-  if (!first) return;
-  const nodes = [];
-  const walker = document.createTreeWalker(first, NodeFilter.SHOW_TEXT);
-  for (let n; (n = walker.nextNode()); ) {
-    if (n.parentElement?.closest?.('.tb-caret')) continue;
-    if (n.nodeValue) nodes.push({ node: n, orig: n.nodeValue });
-  }
-  if (!nodes.length) return;
-  const starts = [];
-  let charPos = 0;
-  for (let ni = 0; ni < nodes.length; ni++) {
-    const s = nodes[ni].orig;
-    for (let i = 0; i < s.length; i++) {
-      const prev = i > 0 ? s[i - 1] : (ni > 0 ? nodes[ni - 1].orig.at(-1) : ' ');
-      if (/\s/.test(prev) && !/\s/.test(s[i])) starts.push({ ni, off: i, charPos: charPos + i });
+
+  while (proseEl.children.length > 0 && overflows()) {
+    while (proseEl.children.length > 1 && overflows()) {
+      const first = proseEl.firstElementChild, second = first.nextElementSibling;
+      const removedH = second.getBoundingClientRect().top - first.getBoundingClientRect().top;
+      if (proseEl.scrollHeight - removedH > proseEl.clientHeight + 4) first.remove();
+      else break;
     }
-    charPos += s.length;
-  }
-  if (starts.length <= 1) return;
-  const applyAt = (st) => {
-    for (let j = 0; j < nodes.length; j++) {
-      nodes[j].node.nodeValue = j < st.ni ? '' : j === st.ni ? nodes[j].orig.slice(st.off) : nodes[j].orig;
+    if (!overflows()) return;
+    const first = proseEl.firstElementChild;
+    if (!first) return;
+    const nodes = [];
+    const walker = document.createTreeWalker(first, NodeFilter.SHOW_TEXT);
+    let totalLen = 0;
+    for (let n; (n = walker.nextNode()); ) {
+      if (n.parentElement?.closest?.('.tb-caret')) continue;
+      if (n.nodeValue) {
+        nodes.push({ node: n, orig: n.nodeValue, start: totalLen, end: totalLen + n.nodeValue.length });
+        totalLen += n.nodeValue.length;
+      }
     }
-  };
-  let lo = 1, hi = starts.length - 1, best = -1;
-  first.classList.add('is-mid-para');
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    applyAt(starts[mid]);
-    if (!overflows()) { best = mid; hi = mid - 1; } else lo = mid + 1;
-  }
-  if (best >= 0) {
-    applyAt(starts[best]);
-    first.dataset.rawFrom = String(Number(first.dataset.rawFrom || 0) + starts[best].charPos);
-    for (const el of [...first.querySelectorAll('em, strong, u, mark, s, span.sc')]) {
-      if (!el.textContent) el.remove();
+    if (!nodes.length) {
+      if (proseEl.children.length > 1) { first.remove(); continue; }
+      return;
     }
-  } else if (proseEl.children.length > 1) first.remove();
-  else {
+    const flat = nodes.map((x) => x.orig).join('');
+    const starts = [];
+    let ni = 0;
+    for (const [from, to] of sentences(flat)) {
+      let pos = from;
+      while (pos < to && /\s/.test(flat[pos])) pos++;
+      if (pos >= to) continue;
+      while (ni < nodes.length - 1 && pos >= nodes[ni].end) ni++;
+      if (pos >= nodes[ni].start && pos < nodes[ni].end) {
+        starts.push({ ni, off: pos - nodes[ni].start, charPos: pos });
+      }
+    }
+    const applyAt = (st) => {
+      for (let j = 0; j < nodes.length; j++) {
+        nodes[j].node.nodeValue = j < st.ni ? '' : j === st.ni ? nodes[j].orig.slice(st.off) : nodes[j].orig;
+      }
+    };
+    let best = -1;
+    if (starts.length > 1) {
+      let lo = 1, hi = starts.length - 1;
+      first.classList.add('is-mid-para');
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        applyAt(starts[mid]);
+        if (!overflows()) { best = mid; hi = mid - 1; } else lo = mid + 1;
+      }
+    }
+    if (best >= 0) {
+      applyAt(starts[best]);
+      first.dataset.rawFrom = String(Number(first.dataset.rawFrom || 0) + starts[best].charPos);
+      for (const el of [...first.querySelectorAll('em, strong, u, mark, s, span.sc')]) {
+        if (!el.textContent) el.remove();
+      }
+      return;
+    }
+    if (proseEl.children.length > 1) {
+      first.remove();
+      continue;
+    }
     for (const item of nodes) item.node.nodeValue = item.orig;
     first.classList.remove('is-mid-para');
+    return;
   }
 }
 
@@ -147,7 +167,7 @@ export function mountTable(host, route, ctx) {
   const UNSET = Symbol('unset');
   const OPAQUE_KEY = /^k-[0-9a-f]{16}$/;
   let dead = false, draft = null, plansByN = new Map(), daysData = null, askedList = [], suggestionsList = [];
-  let askedLoaded = false, sugFull = null;
+  let askedLoaded = false, sugFull = null, sourceIndex = null, sourcesLoaded = false, sourcesLoading = false;
   let recentNotes = [], bookFolders = [], projectsList = [], stoppedN = 1, activePart = UNSET, plansEpoch = 0, reloadEpoch = 0, needFollow = false;
   let draggingN = null, statusTimer = 0, orderLine = Promise.resolve(), orderEpoch = 0, litQuestion = null;
   let notesLeafOpen = false, editingPlanN = null, emptyChoiceN = null, wantPlanFocus = false, redrawing = false;
@@ -639,19 +659,19 @@ export function mountTable(host, route, ctx) {
     const essay = isEssay(), openN = Number(openCh.n), openPlan = planNow(openN), openProse = proseOf(openN);
     const openForm = cardFormOf(openCh, openPlan);
     const openPartObj = openCh.part != null ? parts().find((p) => Number(p.n) === Number(openCh.part)) : null;
-    const tail = openForm === 'draft' ? tailParagraphs(openProse, { maxChars: 2600, maxParas: 7 }) : null;
+    const tail = openForm === 'draft' ? tailParagraphs(openProse, { maxChars: 2600, maxParas: 7, sources: sourceIndex }) : null;
     const openPlanPreview = openForm === 'plan' ? planPreviewText(openPlan) : '';
-    const planPreview = openPlanPreview ? cleanExcerpt(openPlanPreview, 520) : '';
+    const planPreview = openPlanPreview ? cleanExcerpt(openPlanPreview, 520, sourceIndex) : '';
 
     const openBodyEl = tail?.paragraphs?.length
       ? h('div', { class: 'tb-open-prose' }, ...tail.paragraphs.map((blk, i) => h(
           'p',
           { class: 'tb-open-p', 'data-block-from': String(blk.rawFrom), 'data-raw-from': String(blk.rawFrom), 'data-raw-to': String(blk.rawTo) },
-          renderFormattedInline(blk.raw ?? blk.text, { open: true }),
+          renderFormattedInline(blk.raw ?? blk.text, { open: true, sources: sourceIndex }),
           i === tail.paragraphs.length - 1 ? h('span', { class: 'tb-caret', 'aria-hidden': 'true' }) : null
         )))
       : planPreview
-        ? h('div', { class: 'tb-open-prose is-plan-only' }, h('p', { class: 'tb-open-p' }, renderFormattedInline(openPlanPreview, { maxChars: 520, open: true })))
+        ? h('div', { class: 'tb-open-prose is-plan-only' }, h('p', { class: 'tb-open-p' }, renderFormattedInline(openPlanPreview, { maxChars: 520, open: true, sources: sourceIndex })))
         : h('div', { class: 'tb-open-blank' }, h('span', { class: 'tb-caret is-blank', 'aria-hidden': 'true' }));
 
     const focalEditing = editingPlanN === openN || Boolean(planKeeper.conflictOf(msId, openN));
@@ -942,7 +962,7 @@ export function mountTable(host, route, ctx) {
               },
               h('div', { class: 'tb-sheet-top' }, h('span', { class: 'tb-sheet-no' }, String(idx + 1)), (ch.words || 0) > 0 ? h('span', { class: 'tb-sheet-words' }, plural(ch.words, 'word', 'words')) : null),
               h('div', { class: 'tb-sheet-title' }, title),
-              proseRaw ? h('div', { class: 'tb-sheet-excerpt is-prose' }, renderFormattedInline(proseRaw, { maxChars: cardChars, open: true })) : planText ? h('div', { class: 'tb-sheet-excerpt is-plan' }, renderFormattedInline(planPreviewRaw, { maxChars: cardChars, open: true })) : null
+              proseRaw ? h('div', { class: 'tb-sheet-excerpt is-prose' }, renderFormattedInline(proseRaw, { maxChars: cardChars, open: true, sources: sourceIndex })) : planText ? h('div', { class: 'tb-sheet-excerpt is-plan' }, renderFormattedInline(planPreviewRaw, { maxChars: cardChars, open: true, sources: sourceIndex })) : null
             ),
             canAddPlan ? h('button', { type: 'button', class: 'tb-plan-add tb-sheet-plan-add', 'aria-label': `Plan ${idx + 1}. ${title}`, onclick: (e) => { e.stopPropagation(); editingPlanN = n; wantPlanFocus = true; emptyChoiceN = null; renderManuscript(); } }, 'Plan') : null,
             form === 'plan' ? h('button', { type: 'button', class: 'tb-empty-act tb-plan-edit-link', onclick: (e) => { e.stopPropagation(); editingPlanN = n; wantPlanFocus = true; renderManuscript(); } }, 'Edit plan') : null,
@@ -1001,8 +1021,25 @@ export function mountTable(host, route, ctx) {
     if (target) { target.scrollIntoView({ block: 'nearest' }); target.focus({ preventScroll: true }); }
   }
 
-  const renderLedger = () => draft?.manuscript && renderLedgerView(ledgerCol, root, { msId, stoppedN, draft, plansByN, daysData, askedList, suggestionsList, recentNotes, bookFolders, dismissed, onDismiss, openChapterAt, onOpenQuestion });
-  const renderProjectsFooter = () => renderProjectsFooterView(projectsFooter, root, { msId, projectsList, fallbackManuscripts: ctx.A.manuscripts });
+  const renderLedger = () => draft?.manuscript && renderLedgerView(ledgerCol, root, { msId, stoppedN, draft, plansByN, daysData, askedList, suggestionsList, recentNotes, bookFolders, dismissed, onDismiss, openChapterAt, onOpenQuestion, sources: sourceIndex });
+  const renderProjectsFooter = () => renderProjectsFooterView(projectsFooter, root, { msId, projectsList, fallbackManuscripts: ctx.A.manuscripts, sources: sourceIndex });
+
+  function maybeLoadSources() {
+    if (sourcesLoaded || sourcesLoading || dead || reads.signal.aborted || !draft) return;
+    const hasCite = Object.values(draft.texts || {}).some((t) => t?.text && t.text.includes('@'));
+    if (!hasCite) return;
+    sourcesLoading = true;
+    read('/api/sources').then((res) => {
+      sourcesLoading = false;
+      if (dead || reads.signal.aborted) return;
+      sourceIndex = buildSourceIndex(res);
+      sourcesLoaded = true;
+      if (draft && !document.activeElement?.classList?.contains?.('tb-slip-editor')) {
+        renderManuscript();
+        renderProjectsFooter();
+      }
+    }).catch(() => { sourcesLoading = false; });
+  }
 
   function applyPlansRead(plansRes) {
     const map = plansRes?.plans || {};
@@ -1083,6 +1120,7 @@ export function mountTable(host, route, ctx) {
       renderProjectsFooter();
       renderLedger();
       renderManuscript();
+      maybeLoadSources();
 
       // Reconcile fresh server state in the background after any parting save lands.
       freshDraftReady = (async () => {
@@ -1114,6 +1152,7 @@ export function mountTable(host, route, ctx) {
         renderProjectsFooter();
         renderLedger();
         if (!document.activeElement?.classList?.contains?.('tb-slip-editor')) renderManuscript();
+        maybeLoadSources();
         await Promise.allSettled([notesReady, projectsReady]);
       })();
       return;
@@ -1152,6 +1191,7 @@ export function mountTable(host, route, ctx) {
     renderProjectsFooter();
     renderLedger();
     renderManuscript();
+    maybeLoadSources();
     if (!pendingSettled && pendingPromise) {
       pendingPromise.then(() => { if (!dead && !reads.signal.aborted) reloadDraft(); });
     } else if (needFollow) {
