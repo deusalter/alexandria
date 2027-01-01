@@ -573,7 +573,9 @@ ipcRenderer.on('desktop:prepare-close', async (_event, opts) => {
     const kept = await pageWords;
     ipcRenderer.send(
       'desktop:close-ready',
-      kept || result.dirty ? result : { saved: false, dirty: true, reason: 'open-composer' }
+      kept
+        ? result
+        : { ...result, saved: false, dirty: true, reason: 'open-composer', unsaved: Boolean(result.unsaved || (result.dirty && result.reason !== 'open-composer')) }
     );
   };
   // A note in a margin is saved when it is left. One that was refused before is tried once more.
