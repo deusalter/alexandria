@@ -88,8 +88,8 @@ export function surnameOf(author) {
  * Applied only to exported output — source files in the archive are never touched.
  */
 export function smartenText(input) {
-  // \uE000 parts the runs of a paragraph (see below): the rules look across it at the letters on the other side.
-  const S = '\uE000*', HE = '\\p{Script=Hebrew}', rule = (from, to, flags = 'gu') => { s = s.replace(new RegExp(from, flags), to); };
+  // \uE000 parts the runs of a paragraph, and \uE002..\uE003 marks Word comments: look across both.
+  const S = '(?:\\uE000|\\uE002\\d+\\uE003)*', HE = '\\p{Script=Hebrew}', rule = (from, to, flags = 'gu') => { s = s.replace(new RegExp(from, flags), to); };
   let s = String(input ?? '');
   if (!s) return s;
 
@@ -112,10 +112,10 @@ export function smartenText(input) {
   // or after em/en-dash only when starting a word (so "What the--"? and (he cried "No--") close properly).
   // Where one run of a paragraph ends and the next begins is not a start: the letter before it decides.
   // A single mark that itself opens may stand between the start and the double one.
-  rule(`((?:^|[\\s(\\[{\\u2018])'?${S})"(?=${S}[^\\s\\uE000])`, '$1\u201C');
+  rule(`((?:^|[\\s(\\[{\\u2018])'?${S})"(?=${S}[^\\s\\uE000\\uE002])`, '$1\u201C');
   rule(`([\\u2014\\u2013]${S})"(?=${S}[\\p{L}\\p{N}\\u2018\\u2026'])`, '$1\u201C');
   // half-*"truth"*: a quotation that begins with its italics, straight after a hyphen or a stroke.
-  rule(`([-/]\\uE000+)"(?=${S}[\\p{L}\\p{N}\\u2026])`, '$1\u201C');
+  rule(`([-/]\\uE000+${S})"(?=${S}[\\p{L}\\p{N}\\u2026])`, '$1\u201C');
   // Remaining double quotes are closing.
   rule(`(?<!${HE}\\p{M}*${S})"|"(?!${S}${HE})`, '\u201D');
 
@@ -124,7 +124,7 @@ export function smartenText(input) {
   // Leading apostrophe for elided years or words ('90s, 'tis, 'twas, 'em)
   rule(`((?:^|[\\s(\\[{\\u2014\\u2013\\u201C])${S})'(?=${S}(?:\\d{2}s?\\b|(?:tis|twas|twere|twill|em|cause|round|til)\\b))`, '$1\u2019', 'gi');
   // Opening single quotes (same dash rule)
-  rule(`((?:^|[\\s(\\[{\\u201C])${S})'(?=${S}[^\\s\\uE000])`, '$1\u2018');
+  rule(`((?:^|[\\s(\\[{\\u201C])${S})'(?=${S}[^\\s\\uE000\\uE002])`, '$1\u2018');
   rule(`([\\u2014\\u2013]${S})'(?=${S}[\\p{L}\\p{N}\\u201C"])`, '$1\u2018');
   // Remaining single quotes are closing / apostrophes
   return s.replace(/'/g, '\u2019');
@@ -1248,7 +1248,7 @@ export function inlinesToPlainText(inlines) {
     else if (node.children) out += inlinesToPlainText(node.children);
     else if (node.type === 'citation') out += node.raw || '';
   }
-  return out;
+  return out.replace(/\uE002\d+\uE003/g, '');
 }
 
 /**

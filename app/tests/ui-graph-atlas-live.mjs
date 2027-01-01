@@ -6,7 +6,9 @@
 // 2. 300 notes written within 10 seconds coalesce into few updates on the same iframe with no frame > 100 ms.
 // 3. Older drawing (Uranographia) coalesces and swaps softly at the same view when the archive changes.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
 
@@ -389,7 +391,7 @@ try {
         // 3. Ctrl+Z to step back the gather (after the live update!)
         await p2.keyboard.press('Control+z');
         await f2.waitForFunction(
-          () => window.graph.atlas.arranged.state().gathers.length === 0 && !window.graph.atlas.moving,
+          () => window.graph.atlas.arranged.state().gathers.length === 0 && !window.graph.atlas.moving && !window.graph.atlas.travels && window.graph.atlas.tidied,
           null,
           { timeout: 20000 },
         );
@@ -653,6 +655,71 @@ try {
     assert.ok(afterZoomedView.s > homeView.s * 1.3, `expected restored zoomed scale > ${(homeView.s * 1.3).toFixed(1)}, got ${afterZoomedView.s}`);
     assertSameView(zoomedView, afterZoomedView, 'reloaded Uranographia (zoomed in)');
     assert.equal(pageErrors.length, 0, `no page errors expected: ${pageErrors.join('; ')}`);
+  });
+
+  await runner.check('live edit that changes only a tie sentence updates the open Atlas and its open link card', async () => {
+    const dirTie = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-atlas-tie-why-'));
+    const rootTie = path.join(dirTie, 'memory', 'notes');
+    await fsp.mkdir(path.join(rootTie, 'Harbor'), { recursive: true });
+    await fsp.mkdir(path.join(rootTie, 'Quarry'), { recursive: true });
+    await fsp.writeFile(
+      path.join(rootTie, 'Quarry', 'North Lantern.md'),
+      '# North Lantern\n\nCoastal signal lamp above the quarry cliff.\n',
+      'utf8',
+    );
+    const watchPath = path.join(rootTie, 'Harbor', 'Spring Log.md');
+    await fsp.writeFile(
+      watchPath,
+      '# Spring Log\n\nIn spring the morning tide passed North Lantern in calm water.\n',
+      'utf8',
+    );
+    const srvTie = await startRealServer({ archiveDir: dirTie, keepArchive: true });
+    const ctxTie = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    try {
+      await authenticateContext(ctxTie, srvTie);
+      const pTie = await ctxTie.newPage();
+      await pTie.goto(`${srvTie.baseUrl}/ui/index.html?theme=proof&light=night&nohint#graph`, { waitUntil: 'domcontentloaded' });
+      const fTie = await waitAtlasReady(pTie);
+
+      const edgeIdx = await fTie.evaluate(() => {
+        const a = window.graph.atlas;
+        return a.edges.findIndex(e => e.kind === 'mentions' && /morning tide/i.test(e.why || ''));
+      });
+      assert.ok(edgeIdx >= 0, 'expected mentions edge carrying the initial sentence');
+
+      await pTie.evaluate(async (idx) => {
+        const { graphHost } = await import('/ui/js/places/graph.js');
+        graphHost.post({ type: 'graph.control', op: 'link', id: String(idx) });
+      }, edgeIdx);
+      await pTie.waitForSelector('.gc:not([hidden]) .gc-why', { timeout: 8000 });
+      const beforeWhy = await pTie.locator('.gc .gc-why').textContent();
+      assert.match(beforeWhy || '', /morning tide/i, `expected initial link card quote, got "${beforeWhy}"`);
+
+      // Alter ONLY the sentence around the same mention (same nodes, same lands, same edge endpoints & kind).
+      const beforeUpdates = await fTie.evaluate(() => window.graph.atlas.updates);
+      await fsp.writeFile(
+        watchPath,
+        '# Spring Log\n\nIn autumn the gale swept past North Lantern at dusk.\n',
+        'utf8',
+      );
+      await fTie.waitForFunction(
+        prev => window.graph.atlas.updates > prev && window.graph.atlas.edges.some(e => e.kind === 'mentions' && /gale swept/i.test(e.why || '')),
+        beforeUpdates,
+        { timeout: 20000 },
+      );
+      await pTie.waitForFunction(
+        () => /gale swept/i.test(document.querySelector('.gc .gc-why')?.textContent || ''),
+        null,
+        { timeout: 8000 },
+      );
+      const afterWhy = await pTie.locator('.gc .gc-why').textContent();
+      assert.match(afterWhy || '', /gale swept/i, `open link card must quote the updated sentence, got "${afterWhy}"`);
+      assert.ok(!/morning tide/i.test(afterWhy || ''), `open link card must no longer quote the old sentence: "${afterWhy}"`);
+    } finally {
+      await ctxTie.close();
+      await srvTie.stop(false).catch(() => {});
+      fs.rmSync(dirTie, { recursive: true, force: true, maxRetries: 5 });
+    }
   });
 
   await ctx.close();

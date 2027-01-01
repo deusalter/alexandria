@@ -713,6 +713,7 @@ export async function renamedInAsked(archiveDir, from, to) {
       const r = await read(archiveDir, ms, id).catch(() => null), old = JSON.stringify(r); if (!r) continue;
       sharesNow(r, from, to, ref);
       if (r.about?.path) r.about.path = now(r.about.path);
+      if (r.reads?.notes) r.reads.notes = [...new Set(r.reads.notes.map(now))];
       for (const e of [...r.changes, ...r.pages, ...r.gone.filter((g) => g.state !== 'made')]) if (e.path) { const was = e.path; e.path = now(was); if (e.ref) e.ref = ref(e.ref); for (const k of ['where', 'title']) if (e[k] === stem(was)) e[k] = stem(e.path); }
       for (const s of (r.found || []).flatMap((f) => [f.first, f.second])) if (s?.ref) s.ref = ref(s.ref);
       if (r.within) { r.within.notes = (r.within.notes || []).map(now); for (const k of ['closed', 'read']) if (r.within[k]) r.within[k] = r.within[k].map(ref); } if (r.state === 'running') r.moved = [...(r.moved || []), ...moves];

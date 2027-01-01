@@ -987,11 +987,13 @@ html[data-nav="left"]:not(.desktop-mac)[data-theme=selvedge] #ornament[data-sv-w
   left: calc(var(--sv-warp-w) + 10px);
 }
 html[data-nav="left"]:not(.desktop-mac)[data-theme=selvedge] #ornament[data-sv-warp] ~ #head .wordmark {
-  margin: calc(40 * var(--u)) 0 0;
-  padding: 0 var(--rail-pad);
-  max-width: 100%;
-  min-height: 0;
-  line-height: 1.3;
+  margin: 0 0 0 calc(var(--sv-warp-w) + 104 * var(--u));
+  padding: 0 var(--s-2) 0 0;
+  max-width: calc(100% - var(--sv-warp-w) - 104 * var(--u));
+  min-height: calc(32 * var(--u));
+  line-height: calc(32 * var(--u));
+  font-family: var(--f-text);
+  font-size: min(var(--t-2), 5.2cqi);
 }
 html[data-theme=selvedge] .page:is(.reading, .studio):has(> .nothing:not([hidden])) { margin-left: 0; }
 .page:has(.desk-days:not([hidden])) .sv-shuttle, .page.names .sv-shuttle { visibility: hidden; }

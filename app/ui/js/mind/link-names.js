@@ -21,7 +21,8 @@ export async function noteNames(q, but = null) {
       }));
   }
   // Typed words: look at names only (title, other names, folder), never at bodies.
-  const l = await ask('/api/notes/list', { q: typed, names: 1, limit: 40 }).catch(() => ({ notes: [] }));
+  const l = await ask('/api/notes/list', { q: typed, names: 1, limit: 40 }).catch(() => null);
+  if (!l) return []; // not known whether a note has this name: nothing is offered, least of all a new one
   const all = (l.notes || []).filter(x => isNote(x.path)),
     same = x => x.shared || all.some(y => y !== x && stem(y.path).toLowerCase() === stem(x.path).toLowerCase()); // then the folder says which
   const norm = s => String(s || '').normalize('NFC').toLowerCase();

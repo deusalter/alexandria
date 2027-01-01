@@ -172,8 +172,9 @@ export function fitTitle(strip) {
 const U = () => scale * textZoom(); // one unit, as the styles have it (--u)
 /** Any page of books: the shelf as the theme draws it, the letters or years beside one that scrolls, one Tab stop for all of it, and its keys.
     ctx: what the theme is given, with its groups, select(id) and open(id). held(): draws the strip below for the book in hand. more(book): what is said of it by ear after its title. */
-export function shelve(page, shelf, app, ctx, held, label, more, { indexHost = page, noStrip = false } = {}) {
+export function shelve(page, shelf, app, ctx, held, label, more, { indexHost = page, noStrip = false, hasFlap = false } = {}) {
   const { groups } = ctx;
+  const hasWordGroups = groups.some(g => [...(g.name || '')].length > 2);
   const index = h('nav', { class: 'lib-index', 'aria-label': 'Go to', hidden: true });
   indexHost.append(index);
   index.addEventListener('wheel', e => { // it stands beside the shelf, not in it: the wheel means the shelf
@@ -227,7 +228,7 @@ export function shelve(page, shelf, app, ctx, held, label, more, { indexHost = p
       return { row: free - 164 * U(), case: Math.max(free - (ctx.bind && free >= 445 * U() ? 164 : 92) * U(), innerWidth < 560 * textZoom() ? 140 * U() : 0) };
     },
     onMode(mode) { page.dataset.shelf = mode; hold(); },
-    index(on) { return showIndex(on && groups.length > 2); },
+    index(on) { return showIndex(on && groups.length > 2 && !(hasFlap && ctx.selected && hasWordGroups)); },
   });
   const waitShelf = coming('shelf');
   if (waitShelf) {
@@ -287,6 +288,10 @@ function later(name, load, make) {
 
 // Keep the shelf in view until the next page can be drawn in full. A direct
 // address waits for the same code and sheet before its first paint.
+let flapLoad = null;
+const loadFlap = () => (come.flap
+  ? Promise.resolve(come.flap)
+  : (flapLoad ||= import('../library-details.js').then(m => (come.flap = m)).catch(e => { flapLoad = null; throw e; })));
 const classics = r => r.arg === 'classics' || everything().every(x => x.guide);
 export function prepare(r) {
   if (r.arg === 'waiting' || r.arg === 'calibre') return;
@@ -295,7 +300,7 @@ export function prepare(r) {
   } else if (!come.details && r.arg?.split('/')[1] === 'details') {
     return Promise.all([import('./details.js'), partSheet('details')]).then(([m]) => { come.details = m; });
   } else if (!come.flap && r.arg && !r.arg.includes('/') && A.get(r.arg)) {
-    return import('../library-details.js').then(m => { come.flap = m; });
+    return loadFlap();
   }
 }
 
@@ -306,6 +311,7 @@ let keepCursorOnRedraw = undefined; // preserves cursor across Library redraws (
 let keepFlapLockOnRedraw = null; // preserves flap column/row lock across background Library redraws
 let keepPreFlapOnRedraw = null; // preserves pre-flap scroll position across background Library redraws
 let keepStillPressOnRedraw = null; // preserves still-hand second press across background Library redraws
+let focusFlapOpenOnRedraw = false;
 
 on('library:choose', id => {
   keepChosenOnRedraw = id;
@@ -321,6 +327,7 @@ on('route', () => {
     keepFlapLockOnRedraw = null;
     keepPreFlapOnRedraw = null;
     keepStillPressOnRedraw = null;
+    focusFlapOpenOnRedraw = false;
   }
 });
 
@@ -349,7 +356,7 @@ export function mount(main, r, app) {
   if (classics(r)) return come.classics.mountClassics(page, app, fitTitle);
   const [about, part] = (r.arg || '').split('/');
   if (part === 'details' && A.get(about) && !isManuscript(A.get(about))) {
-    const place = come.details.mountDetails(page, app, A.get(about));
+    const place = come.details.mountDetails(page, app, A.get(about), r);
     return { ...place, destroy: () => { place.destroy(); closed = about; setTimeout(() => { closed = null; }); } };
   }
 
@@ -421,7 +428,7 @@ export function mount(main, r, app) {
   const shelf = h('div', { class: 'shelf' });
   const shelfPane = h('div', { class: 'lib-shelf-pane' }, shelf);
   const flapEl = h('aside', { class: 'lib-flap', 'aria-label': 'Book details', hidden: true });
-  const body = h('div', { class: 'lib-body' + (initialChosen ? ' has-flap' : '') }, shelfPane, flapEl);
+  const body = h('div', { class: 'lib-body' + (initialChosen && come.flap ? ' has-flap' : '') }, shelfPane, flapEl);
   page.append(lead, web.el, body);
   emit('library:strip', body);
 
@@ -508,8 +515,6 @@ export function mount(main, r, app) {
       ctx.selected = id;
       ctx.cursor = id;
       store.set('libSel', id);
-      body.classList.add('has-flap');
-      flapEl.hidden = false;
       draw();
       const w = A.get(id);
       if (openedSame && shelf.contains(document.activeElement)) announce(`${w.title || w.id}, chosen.`);
@@ -563,7 +568,7 @@ export function mount(main, r, app) {
       const wasClosed = !ctx.selected;
       if (wasClosed) captureFlapOpen(id);
       ctx.select(id);
-      ctx.anchorY = null;
+      if (come.flap) ctx.anchorY = null;
     },
     press(id, e) {
       if (!A.get(id)) return;
@@ -577,7 +582,7 @@ export function mount(main, r, app) {
       const wasClosed = !ctx.selected;
       if (wasClosed) captureFlapOpen(id);
       ctx.select(id, { keepStillPress: true });
-      ctx.anchorY = null;
+      if (come.flap) ctx.anchorY = null;
       if (e && typeof e.clientX === 'number' && !(e.clientX === 0 && e.clientY === 0 && e.detail === 0)) {
         armStillPress(id, e.clientX, e.clientY);
       } else {
@@ -658,27 +663,44 @@ export function mount(main, r, app) {
     filterCollection: name => {
       if (shows.some(([id]) => id === 'in:' + name)) choose('libShow')('in:' + name);
     },
-    redraw: () => { keepChosenOnRedraw = ctx.selected; redraw(); },
+    redraw: ({ focusOpen = false } = {}) => {
+      keepChosenOnRedraw = ctx.selected;
+      focusFlapOpenOnRedraw = focusOpen;
+      redraw();
+    },
   };
   let flapInstance = come.flap ? come.flap.createBookFlap(flapEl, flapOpts) : null;
   let flapPending = null, flapDead = false;
   const flap = {
     show(w, opts) {
       flapPending = { w, opts };
-      flapEl.hidden = false;
-      if (flapInstance) { flapInstance.show(w, opts); return; }
-      import('../library-details.js').then(m => {
-        come.flap = m;
-        if (flapDead) return;
+      if (come.flap && !flapInstance) flapInstance = come.flap.createBookFlap(flapEl, flapOpts);
+      if (flapInstance) {
+        flapInstance.show(w, opts);
+        body.classList.add('has-flap');
+        flapEl.hidden = false;
+        return;
+      }
+      // Keep the column hidden until library-details.js has loaded so the column and its words arrive together.
+      loadFlap().then(m => {
+        if (flapDead || !flapPending || ctx.selected !== flapPending.w?.id) return;
         if (!flapInstance) flapInstance = m.createBookFlap(flapEl, flapOpts);
-        if (flapPending) {
-          flapInstance.show(flapPending.w, flapPending.opts);
-          if (shelf.isConnected) shelf._update?.({ ...ctx });
+        flapInstance.show(flapPending.w, flapPending.opts);
+        body.classList.add('has-flap');
+        flapEl.hidden = false;
+        if (shelf.isConnected) {
+          draw();
+          ctx.anchorY = null;
+          if (stillPress) {
+            stillPress.scrollTop = shelf.scrollTop;
+            syncStillPatch();
+          }
         }
       }).catch(e => console.error(e));
     },
     hide() {
       flapPending = null;
+      body.classList.remove('has-flap');
       if (flapInstance) flapInstance.hide();
       else { flapEl.hidden = true; flapEl.replaceChildren(); }
     },
@@ -695,17 +717,21 @@ export function mount(main, r, app) {
     const w = ctx.selected ? A.get(ctx.selected) : null;
     if (w) {
       state.about = { ref: w.id, title: A.label(w.id) };
-      body.classList.add('has-flap');
       flap.show(w);
     } else {
       const fallback = ctx.cursor ? A.get(ctx.cursor) : null;
       state.about = fallback ? { ref: fallback.id, title: A.label(fallback.id) } : null;
-      body.classList.remove('has-flap');
       flap.hide();
     }
   };
 
-  const { draw, told, leave } = shelve(page, shelf, app, ctx, () => hold(), 'Your books', w => { const { by, of } = linesOf(w); return isManuscript(w) ? joined([by, of]) : of; }, { indexHost: shelfPane, noStrip: true });
+  const { draw, told, leave } = shelve(page, shelf, app, ctx, () => hold(), 'Your books', w => { const { by, of } = linesOf(w); return isManuscript(w) ? joined([by, of]) : of; }, { indexHost: shelfPane, noStrip: true, hasFlap: true });
+  let warmIdle = 0, warmTimer = 0;
+  if (!come.flap) {
+    const warm = () => { warmIdle = 0; warmTimer = 0; if (!flapDead) loadFlap().catch(() => {}); };
+    if (typeof window.requestIdleCallback === 'function') warmIdle = window.requestIdleCallback(warm, { timeout: 600 });
+    else warmTimer = setTimeout(warm, 80);
+  }
   if (stillPress) { syncStillPatch(); requestAnimationFrame(syncStillPatch); }
   const shelfScrollEl = () => shelf.querySelector('.st-case, .plain-shelf') || shelf;
   if (r.restored && typeof r.state?.shelfTop === 'number' && r.state.shelfTop > 0 && !cameFromBook && !closedBook && !named) {
@@ -714,6 +740,11 @@ export function mount(main, r, app) {
     requestAnimationFrame(() => { const s = shelfScrollEl(); if (s && s.isConnected) s.scrollTop = savedTop; });
   }
   if (closed && closed === ctx.selected) shelf.focus({ preventScroll: true }); // back from its book page, you are at the book
+  if (focusFlapOpenOnRedraw) {
+    focusFlapOpenOnRedraw = false;
+    const target = (!flapEl.hidden && flapEl.querySelector('.lib-flap-open, .lib-about')) || shelf;
+    target?.focus({ preventScroll: true });
+  }
   const offRules = on('elsewhere', ({ changes }) => {
     if (changes?.some(c => c.kind === 'rules')) { keepChosenOnRedraw = ctx.selected; redraw(); }
   });
@@ -732,6 +763,8 @@ export function mount(main, r, app) {
       return false;
     },
     destroy: () => {
+      if (warmIdle && typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(warmIdle);
+      clearTimeout(warmTimer);
       const savedStill = stillPress;
       clearStillPress();
       window.removeEventListener('pointermove', onPointerMove);

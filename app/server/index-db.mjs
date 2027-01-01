@@ -27,14 +27,16 @@ import { AGENT_DISPLAY_NAME } from './agents/names.mjs';
 import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, copyOfNoteOnDisk, entriesInOrder, giveIds, isKeptFromObsidian, knownPeerMachines, naturalSort } from './sync/pages.mjs';
 export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
+import { isWaitingIdenticalCopy } from './sync/identical-hold.mjs';
 import { noteArchiveOpeningSync } from './sync/archive-meta.mjs';
 import { notifySourceFileChanged } from './runtime-hooks.mjs';
 import { isAnswering } from './agents/going-on.mjs';
 import { wordsOn } from '../ui/js/mind/words-on.js';
 import { madeOf } from './sync/made.mjs';
 import { watchFolder, watchTree } from './watch-tree.mjs';
+import { extractChapterTerms, GRAPH_CACHE_VERSION } from './graph-real.mjs';
 
-export const SCHEMA_VERSION = 15; // discovered chapter headings cache (small-prefix caps + page-top known headings)
+export const SCHEMA_VERSION = 16; // per-chapter body page-shape stats (prose/verse/headings/pictures without footnotes)
 
 /** Exact ISO timestamp of the last completed agent answer in a conversation, for ordering across replies and computers. */
 function answeredAtOf(s) {
@@ -572,6 +574,48 @@ function normalizeTextRecord(workMeta, dirName, fileName, seq, ch) {
   ]) {
     if (ch[key] !== undefined) extraText[key] = ch[key];
   }
+  {
+    let bodyChars = 0, bodyParas = 0, bodyStanzas = 0, bodyVerseLines = 0, vWrap50 = 0, vWrap64 = 0;
+    let bodyHeadings = 0, bodyPictures = 0, bodyBreaks = 0, bodyTableRows = 0, bodyPicPct = 0;
+    for (let i = 0; i < blocks.length; i++) {
+      const b = blocks[i];
+      if (!b || b.duplicateTitle) continue;
+      if (b.kind === 'h') {
+        bodyHeadings++;
+      } else if (b.kind === 'break') {
+        bodyBreaks++;
+      } else if (b.picture || b.kind === 'image' || b.kind === 'fig' || b.kind === 'pdf-page') {
+        bodyPictures++;
+        if (b.width > 0 && b.height > 0) {
+          const picW = b.kind === 'pdf-page' && b.picture ? b.width * 1.4 : b.width;
+          const form = b.width / b.height;
+          const estW = Math.min(600, picW, 740 * form);
+          const estH = estW / form + (b.caption ? 36 : 0);
+          bodyPicPct += estH >= 520 ? 100 : Math.max(20, Math.round((estH / 740) * 100));
+        } else {
+          bodyPicPct += 72;
+        }
+      } else if (b.kind === 'table' || Array.isArray(b.rows)) {
+        bodyTableRows += (Array.isArray(b.rows) ? b.rows.length : 2) + (b.headers ? 1 : 0);
+      } else if (b.kind === 'verse' || b.type === 'stanza' || Array.isArray(b.lines)) {
+        bodyStanzas++;
+        const ls = Array.isArray(b.lines) ? b.lines : [{ text: b.text || '' }];
+        for (let k = 0; k < ls.length; k++) {
+          const s = typeof ls[k] === 'string' ? ls[k] : (ls[k]?.text || '');
+          if (!s.trim()) continue;
+          bodyVerseLines++;
+          if (s.length > 50) vWrap50 += Math.ceil((s.length - 50) / 45);
+          if (s.length > 64) vWrap64 += Math.ceil((s.length - 64) / 59);
+        }
+      } else {
+        bodyParas++;
+        bodyChars += String(b.text || '').length;
+      }
+    }
+    const ps = [bodyChars, bodyParas, bodyStanzas, bodyVerseLines, vWrap50, vWrap64, bodyHeadings, bodyPictures, bodyBreaks, bodyTableRows, bodyPicPct];
+    while (ps.length > 2 && ps[ps.length - 1] === 0) ps.pop();
+    extraText.ps = ps;
+  }
 
   // Collect only non-standard block/footnote IDs (standard `${textId}:${n}` and `${textId}:fn${k}` resolve via `texts` PK)
   const customRefs = [];
@@ -860,14 +904,21 @@ async function walkLinkedNoteFiles(notesRoot, limit = Infinity) {
   async function walk(absDir, relPrefix) {
     const entries = await safeReadDir(absDir);
     const siblingNames = entries.filter((e) => e.isFile()).map((e) => e.name);
+    const siblingLookup = siblingNames.length > 1 ? buildSiblingLookup(siblingNames) : siblingNames;
     for (const ent of entries) {
       if (results.length >= limit) break;
       if (ent.name.startsWith('.')) continue;
-      if (ent.isFile() && (isSyncTempFile(ent.name) || detectCloudPlaceholder(ent.name) || (await copyOfNoteOnDisk(archiveDir, absDir, ent.name, siblingNames, { peers })))) {
-        continue;
-      }
       const abs = path.join(absDir, ent.name);
       const rel = relPrefix ? `${relPrefix}/${ent.name}` : ent.name;
+      if (
+        ent.isFile() &&
+        (isSyncTempFile(ent.name) ||
+          detectCloudPlaceholder(ent.name) ||
+          (await copyOfNoteOnDisk(archiveDir, absDir, ent.name, siblingLookup, { peers })) ||
+          (await isWaitingIdenticalCopy(archiveDir, `memory/notes/${rel}`, { siblingNames })))
+      ) {
+        continue;
+      }
       if (ent.isDirectory()) {
         await walk(abs, rel);
       } else if (ent.isFile()) {
@@ -1222,6 +1273,17 @@ CREATE TABLE IF NOT EXISTS graph_cache (
   value_json TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS graph_terms (
+  text_id TEXT PRIMARY KEY,
+  work_id TEXT NOT NULL,
+  dir_name TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  mtime_ms REAL NOT NULL,
+  size INTEGER NOT NULL,
+  terms_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_graph_terms_work ON graph_terms(work_id);
+
 CREATE TABLE IF NOT EXISTS linked_notes (
   id TEXT PRIMARY KEY,
   rel_path TEXT NOT NULL UNIQUE,
@@ -1300,7 +1362,7 @@ function refreshBookLabels(db) {
         const credit = /[\s_][-–—][\s_]|\(/u;
         if (credit.test(meta.title) || credit.test(meta.sourceFilename)) refresh.run(id);
       }
-      db.exec("DELETE FROM graph_cache; UPDATE meta SET value = value + 1 WHERE key = 'revision'; UPDATE meta SET value = '15' WHERE key = 'schema_version'");
+      db.exec("DELETE FROM graph_cache; UPDATE meta SET value = value + 1 WHERE key = 'revision'; UPDATE meta SET value = '16' WHERE key = 'schema_version'");
     }
     db.exec('COMMIT');
   } catch (err) {
@@ -1308,7 +1370,7 @@ function refreshBookLabels(db) {
     if (isLockedOrBusyError(err) || isReadOnlyFsError(err)) throw err;
     return false; // incomplete cache, use the usual rebuild
   }
-  return db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value === '15';
+  return db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value === '16';
 }
 
 export class ArchiveIndex extends EventEmitter {
@@ -1421,7 +1483,7 @@ export class ArchiveIndex extends EventEmitter {
         if (hasMeta) {
           const row = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get();
           const currentVer = row ? Number(row.value) : 0;
-          if (currentVer !== SCHEMA_VERSION && !(currentVer === 10 && SCHEMA_VERSION === 15 && refreshBookLabels(db))) {
+          if (currentVer !== SCHEMA_VERSION && !(currentVer === 10 && SCHEMA_VERSION === 16 && refreshBookLabels(db))) {
             db.close();
             return { rebuild: true };
           }
@@ -1443,6 +1505,11 @@ export class ArchiveIndex extends EventEmitter {
           String(SCHEMA_VERSION)
         );
         db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('revision', '0')").run();
+        if (!hasMeta) {
+          db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('graph_cache_version', ?)").run(
+            String(GRAPH_CACHE_VERSION)
+          );
+        }
         if (db.prepare(`SELECT 1 FROM summons WHERE data_json NOT LIKE '%"answeredAt":%' LIMIT 1`).get()) {
           db.exec("UPDATE files SET size = -1 WHERE kind = 'summons'");
         }
@@ -1591,6 +1658,12 @@ export class ArchiveIndex extends EventEmitter {
       getTextWorkById: db.prepare('SELECT work_id FROM texts WHERE id = ? ORDER BY dir_name ASC, seq ASC LIMIT 1'),
       deleteTextByDirFile: db.prepare('DELETE FROM texts WHERE dir_name = ? AND file_name = ?'),
       deleteTextsByDir: db.prepare('DELETE FROM texts WHERE dir_name = ?'),
+      upsertGraphTerms: db.prepare(`
+        INSERT OR REPLACE INTO graph_terms (text_id, work_id, dir_name, file_name, mtime_ms, size, terms_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `),
+      deleteGraphTermsByDirFile: db.prepare('DELETE FROM graph_terms WHERE dir_name = ? AND file_name = ?'),
+      deleteGraphTermsByDir: db.prepare('DELETE FROM graph_terms WHERE dir_name = ?'),
       sumWorkWordsByDir: db.prepare('SELECT COALESCE(SUM(words), 0) AS total FROM texts WHERE dir_name = ?'),
       listTextsForDir: db.prepare('SELECT dir_name, file_name, id, seq FROM texts WHERE dir_name = ?'),
       listTextMetaForDir: db.prepare('SELECT id, file_name, title, short, label, seq FROM texts WHERE dir_name = ? ORDER BY seq ASC, file_name ASC'),
@@ -1836,24 +1909,33 @@ export class ArchiveIndex extends EventEmitter {
 
   // notes.db holds the folder view and backlinks. It may finish after the
   // archive worker, even when that worker has no more rows to read.
-  startFolderList(sync) {
-    if (!this._largeFolder || this.folderList) return;
+  startFolderList(sync, { signal } = {}) {
+    if (!this._largeFolder || this.folderList || signal?.aborted) return;
     this.setMeta('notes_list_pending', 'folder');
-    // Two parsers competing with the first page cost more than the work
-    // they save. Give the archive a head start. A save still runs at once.
+    // Two parsers competing with the first page and the graph cost more than the work
+    // they save. Let the cold archive worker finish, and the page settle, before scanning
+    // all notes a second time. Opening Notes or saving still runs at once, and closing ends the wait.
     const headStart = new Promise(resolve => {
-      const check = () => {
-        const notes = this._coldIndexing.notes;
-        if (this.isColdIndexing() && !(notes && notes.indexedNotes * 3 >= notes.totalNotes)) return;
-        this.off('reading', check);
+      let timer = null;
+      const done = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', done);
+        if (this._cancelFolderList === done) this._cancelFolderList = null;
         resolve();
       };
-      this.on('reading', check);
-      this.waitForColdIndex().then(check);
-      check();
+      this._cancelFolderList = done;
+      signal?.addEventListener('abort', done, { once: true });
+      this.waitForColdIndex().then(() => {
+        if (this.closed || signal?.aborted) return done();
+        timer = setTimeout(done, 400);
+        timer.unref?.();
+      });
     });
-    this.folderList = headStart.then(sync).then(() => {
-      if (!this.closed) this.setMeta('notes_list_pending', '');
+    this.folderList = headStart.then(() => {
+      if (this.closed || signal?.aborted) return;
+      return sync();
+    }).then(() => {
+      if (!this.closed && !signal?.aborted) this.setMeta('notes_list_pending', '');
     }).catch(err => {
       if (!this.closed && err.name !== 'AbortError' && this.listenerCount('error')) this.emit('error', err);
     }).finally(() => {
@@ -2007,11 +2089,9 @@ export class ArchiveIndex extends EventEmitter {
         worker.on('exit', () => {
           if (!this.closed && this.db && !this.inMemory && doneMsg) {
             if (!doneMsg.walTruncated) {
-              try {
-                this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
-                this.db.exec('PRAGMA incremental_vacuum(2000);');
-                this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
-              } catch {}
+              // Never run blocking TRUNCATE/incremental_vacuum synchronously on the main HTTP thread;
+              // PASSIVE checkpoints what is free without stalling concurrent requests.
+              try { this.db.exec('PRAGMA wal_checkpoint(PASSIVE);'); } catch {}
             }
             this.emit('change', {
               changed: true,
@@ -2437,7 +2517,7 @@ export class ArchiveIndex extends EventEmitter {
           .finally(() => {
             this._warmReconciling = false;
           });
-      }, 1500);
+      }, 4000);
       if (typeof this._warmBgTimer.unref === 'function') {
         this._warmBgTimer.unref();
       }
@@ -3691,6 +3771,7 @@ export class ArchiveIndex extends EventEmitter {
       removed++;
     }
     this._stmts.deleteTextsByDir.run(dirName);
+    this._stmts.deleteGraphTermsByDir.run(dirName);
     this._stmts.deleteTargetRefsByDir.run(dirName);
     this._stmts.deleteBookHeadingsByDir.run(dirName);
 
@@ -3944,6 +4025,7 @@ export class ArchiveIndex extends EventEmitter {
             this._stmts.deleteSearchByKey.run(`text-file:${dirName}/${fileName}`);
             this._stmts.deleteTargetRefsByDirFile.run(dirName, fileName);
             this._stmts.deleteTextByDirFile.run(dirName, fileName);
+            this._stmts.deleteGraphTermsByDirFile.run(dirName, fileName);
             changes.push({ kind: 'text', action: 'removed', id: prevText.id, workId });
           }
           this._stmts.deleteFile.run(rel);
@@ -4058,6 +4140,19 @@ export class ArchiveIndex extends EventEmitter {
             sqlStr(rec.title),
             sqlStr(workYearLabel),
             sqlStr(plainText)
+          );
+
+          // Extract chapter terms while blocks are already parsed in memory so building the graph
+          // never has to re-read and re-parse every chapter JSON file from disk.
+          const terms = extractChapterTerms(rec.blocks, rec.id);
+          this._stmts.upsertGraphTerms.run(
+            sqlStr(rec.id),
+            sqlStr(rec.workId),
+            sqlStr(rec.dirName),
+            sqlStr(rec.fileName),
+            sqlReal(st.mtimeMs),
+            sqlInt(st.size),
+            JSON.stringify(terms)
           );
 
           this._stmts.upsertFile.run(rel, 'book_text', sqlStr(workId), sqlReal(st.mtimeMs), sqlInt(st.size));
@@ -5480,6 +5575,9 @@ export class ArchiveIndex extends EventEmitter {
         if ((!sibs.includes(baseName) && sibs.some((name) => name.toLowerCase() === baseName.toLowerCase())) || (await isRenamed(path.dirname(c.abs)))) {
           return { ...c, fileRel: `memory/notes/${c.rel}`, st: null };
         }
+        if (await isWaitingIdenticalCopy(this.archiveDir, `memory/notes/${c.rel}`, { siblingNames: sibs })) {
+          return { ...c, fileRel: `memory/notes/${c.rel}`, st: null };
+        }
         if (isSyncTempFile(baseName) || detectCloudPlaceholder(baseName, st) || (await copyOfNoteOnDisk(this.archiveDir, path.dirname(c.abs), baseName, sibs))) {
           return { ...c, fileRel: `memory/notes/${c.rel}`, st: null, skippedSyncArtifact: true };
         }
@@ -5565,11 +5663,13 @@ export class ArchiveIndex extends EventEmitter {
       }
     }
 
-    const NOTE_BATCH = 12;
+    const NOTE_BATCH = progress ? 64 : 24;
+    const READ_CONC = progress ? 32 : 12;
+    const coldEmptyNotes = isFullScan && !this.db.prepare('SELECT 1 FROM linked_notes LIMIT 1').get();
     for (let i = 0; i < toUpdate.length; i += NOTE_BATCH) {
       if (this.closed || !this.db) return { scanned: statted.length, updated, removed, changes };
       const batch = toUpdate.slice(i, i + NOTE_BATCH);
-      const parsedBatch = await mapConcurrent(batch, 12, async (item) => {
+      const parsedBatch = await mapConcurrent(batch, READ_CONC, async (item) => {
         const raw = (await safeReadText(item.abs)) || '';
         const parsed = parseLinkedNoteContent(item.rel, item.ext, raw, item.st.mtimeMs);
         return { item, parsed };
@@ -5581,14 +5681,16 @@ export class ArchiveIndex extends EventEmitter {
         this._runTx(() => {
           for (const { item, parsed } of parsedBatch) {
             if (changedSince(item)) continue;
-            const old = this._stmts.getLinkedNoteByRel.get(item.rel);
+            const old = coldEmptyNotes ? null : this._stmts.getLinkedNoteByRel.get(item.rel);
             const existed = Boolean(old);
             if (!existed) noteSetChanged = true;
             else if (old.title !== sqlStr(parsed.title) || old.aliases_json !== JSON.stringify(parsed.aliases)) resolveLinks = true;
             if (old) renamed.push(old);
             const nextMeta = { id: parsed.id, rel_path: parsed.relPath, file_name: parsed.fileName, ext: parsed.ext, title: parsed.title, aliases_json: JSON.stringify(parsed.aliases) };
-            renamed.push(nextMeta);
-            const led = new Map(this._stmts.noteLinksBySrc.all(parsed.id).map((l) => [`${l.kind}\0${l.target_raw}`, l]));
+            if (!coldEmptyNotes) renamed.push(nextMeta);
+            const led = coldEmptyNotes
+              ? null
+              : new Map(this._stmts.noteLinksBySrc.all(parsed.id).map((l) => [`${l.kind}\0${l.target_raw}`, l]));
 
             this._stmts.upsertLinkedNote.run(
               sqlStr(parsed.id),
@@ -5616,9 +5718,9 @@ export class ArchiveIndex extends EventEmitter {
               this._removeSrcLinksFromCache(liveCache, parsed.id);
             }
 
-            this._stmts.deleteNoteLinksBySrc.run(parsed.id);
+            if (!coldEmptyNotes) this._stmts.deleteNoteLinksBySrc.run(parsed.id);
             for (const lnk of parsed.rawLinks) {
-              const before = lnk.external ? null : led.get(`${sqlStr(lnk.kind)}\0${sqlStr(lnk.targetRaw)}`);
+              const before = lnk.external || !led ? null : led.get(`${sqlStr(lnk.kind)}\0${sqlStr(lnk.targetRaw)}`);
               if (!lnk.external && !before) resolveLinks = true;
               const ins = this._stmts.insertNoteLink.run(
                 sqlStr(parsed.id),
@@ -6048,7 +6150,7 @@ export class ArchiveIndex extends EventEmitter {
     const chaptersByDir = new Map();
     if (totalTextCount > 0) {
       const allChapterRows = db
-        .prepare('SELECT dir_name, id, chars FROM texts ORDER BY dir_name ASC, seq ASC, file_name ASC')
+        .prepare('SELECT dir_name, id, chars, paragraphs, speeches, stanzas, lines, extra_json FROM texts ORDER BY dir_name ASC, seq ASC, file_name ASC')
         .all();
       for (const r of allChapterRows) {
         let arr = chaptersByDir.get(r.dir_name);
@@ -6081,6 +6183,13 @@ export class ArchiveIndex extends EventEmitter {
           return [t.id, t.chars];
         });
       }
+      w.pageShape = rows.map(t => {
+        const ex = t.extra_json && t.extra_json !== '{}' ? parseCachedJson(t.extra_json) : null;
+        if (Array.isArray(ex?.ps)) return ex.ps;
+        const fb = [Number(t.chars) || 0, (Number(t.paragraphs) || 0) + (Number(t.speeches) || 0), Number(t.stanzas) || 0, Number(t.lines) || 0];
+        while (fb.length > 2 && fb[fb.length - 1] === 0) fb.pop();
+        return fb;
+      });
     }
 
     // 3. Annotations (assign fallback a-001.. ids in file naturalSort + row seq order, then sort by date/id)
@@ -6634,6 +6743,7 @@ export class ArchiveIndex extends EventEmitter {
   close({ skipCheckpoint = false } = {}) {
     if (this.closed) return;
     this.closed = true;
+    this._cancelFolderList?.();
     this._noteLinkCache = null;
     this._coldIndexing.active = false;
     if (this._warmBgTimer) {

@@ -1,7 +1,8 @@
 // The built-in English dictionary (english.bin, packed by scripts/build-dictionary.mjs). It is read from disk at the
 // first word looked up, not before, and let go again after ten quiet minutes.
 import fs from 'node:fs';
-import { unpack } from './packed.mjs';
+import fsp from 'node:fs/promises';
+import { unpack, unpackAsync } from './packed.mjs';
 import { fold } from './fold.mjs';
 import { contraction, guesses } from './endings.mjs';
 import { afterFrame, inferPos, isProgressiveBe } from './context.mjs';
@@ -12,20 +13,38 @@ const FILE = new URL('./english.bin', import.meta.url);
 const IDLE = 10 * 60 * 1000;
 const POS = { n: 'noun', v: 'verb', a: 'adjective', r: 'adverb' };
 let held = null;
+let warming = null;
 let timer = null;
 
-function book() {
-  held ||= unpack(fs.readFileSync(FILE));
+function touchIdle() {
   clearTimeout(timer);
   timer = setTimeout(() => { held = null; }, IDLE);
   timer.unref();
+}
+
+function book() {
+  held ||= unpack(fs.readFileSync(FILE));
+  touchIdle();
   return held;
+}
+
+/** Loads and unpacks the built-in English dictionary off the main event loop. */
+export async function warmBook() {
+  if (held) { touchIdle(); return held; }
+  if (!warming) {
+    warming = fsp.readFile(FILE)
+      .then((buf) => unpackAsync(buf))
+      .then((dict) => { held = dict; touchIdle(); return dict; })
+      .finally(() => { warming = null; });
+  }
+  return warming;
 }
 
 /** Forgets what was read, as the idle timer does. */
 export function release() {
   clearTimeout(timer);
   held = null;
+  warming = null;
 }
 
 export const sources = () => book().meta.sources;

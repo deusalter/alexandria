@@ -9,6 +9,7 @@ import {
   contentRevision,
   copyToTrash,
   ensureDir,
+  moveToTrash,
   readJsonIfExists,
   safeResolve,
   todayIso,
@@ -25,10 +26,11 @@ import { copiesInOrder, daysOfCopies, draftsFromObsidian, namesWithoutNumber, pr
 import { livesOf, nameThen } from './lives.mjs';
 import { forgetRenames, isNote, leftSince, readLines, under, wasRenamed } from './renamed.mjs';
 import { renamedOutside } from '../notes/renamed-outside.mjs';
+import { localComputerKey, localHistoryTag } from '../sync/archive-meta.mjs';
 import { noteOwnAppFile } from '../sync/folder-arrival.mjs';
 import { enqueueArchiveOp } from '../notes/index-db.mjs';
 import { closeAsThen as closeChaptersAsThen, setEntityAgentAccess, wasChapterClosed } from '../notes/privacy.mjs';
-import { bringingBack, forgettableMarks } from '../sync/removed.mjs';
+import { bringingBack, forgettableMarks, hasForgettableMarks } from '../sync/removed.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
 import { wentTo } from '../written-over.mjs';
 
@@ -517,24 +519,26 @@ function extractMemoryId(text) {
 /**
  * Return a stable, anonymous per-computer tag (`<platform>-<6hex>`) persisted inside machine-local
  * `.alexandria/machine-id` so two synced computers never overwrite each other's day manifest.
+ * Derived from `<appDataDir>/computer-id` when no tag exists yet so restoring a backup or
+ * rebuilding `.alexandria/` on the same computer keeps the same tag.
  */
 export async function getMachineHistoryTag(archiveDir, explicitTag = null) {
   if (typeof explicitTag === 'string' && /^[a-z0-9][a-z0-9_-]{1,31}$/i.test(explicitTag.trim())) {
     return explicitTag.trim().toLowerCase();
   }
-  const key = archiveKey(archiveDir);
-  if (cachedMachineTags.has(key)) return cachedMachineTags.get(key);
-
+  const key = `${archiveKey(archiveDir)}|${localComputerKey()}`;
   const idFile = path.join(path.resolve(archiveDir), '.alexandria', 'machine-id');
   try {
     const raw = (await fs.readFile(idFile, 'utf8')).trim();
     if (/^[a-z0-9][a-z0-9_-]{1,31}$/i.test(raw)) {
-      cachedMachineTags.set(key, raw.toLowerCase());
-      return raw.toLowerCase();
+      const tag = raw.toLowerCase();
+      cachedMachineTags.set(key, tag);
+      return tag;
     }
   } catch {}
+  if (cachedMachineTags.has(key)) return cachedMachineTags.get(key);
 
-  const fresh = `${process.platform}-${crypto.randomBytes(3).toString('hex')}`;
+  const fresh = localHistoryTag() || `${process.platform}-${crypto.randomBytes(3).toString('hex')}`;
   try {
     await ensureDir(path.dirname(idFile));
     await atomicWriteFile(idFile, `${fresh}\n`, 'utf8');
@@ -2291,6 +2295,8 @@ export async function listPageHistory(archiveDir, { relPath = null, ref = null, 
 
   versions.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.id.localeCompare(b.id)));
 
+  const hasRemovedMarks = cls.domain === 'annotations' ? await hasForgettableMarks(base, resolvedPath) : false;
+
   return {
     path: resolvedPath,
     ...(on ? { on } : {}),
@@ -2300,6 +2306,7 @@ export async function listPageHistory(archiveDir, { relPath = null, ref = null, 
     currentExists: Boolean(currentBuf),
     currentWords: currentText != null ? wordCount(currentText) : 0,
     currentRev,
+    ...(hasRemovedMarks ? { hasRemovedMarks: true } : {}),
     versions,
   };
 }
@@ -2657,8 +2664,41 @@ async function restorePageVersionUnlocked(
     throw httpError(400, 'mode must be replace or keep-both.');
   }
 
-  const asked = await pageAsked(base, { relPath, ref, on, versionId, sure: true }, await readAllSnapshotManifests(base));
+  const asked = await pageAsked(base, { relPath, ref, on, versionId: versionId === 'absent' ? null : versionId, sure: true }, await readAllSnapshotManifests(base));
   const { path: itsPath } = asked;
+  if (versionId === 'absent') {
+    if (mode !== 'replace' || typeof expectedCurrentRev !== 'string' || !expectedCurrentRev) {
+      throw httpError(400, 'Undoing a restore requires mode=replace and expectedCurrentRev.');
+    }
+    const targetAbs = await onDisk(base, itsPath);
+    const currentBuf = await safeReadBuf(targetAbs);
+    const currentRev = currentBuf ? contentRevision(currentBuf) : null;
+    if (currentRev !== expectedCurrentRev) {
+      const err = httpError(409, 'This page changed since you opened its history.');
+      err.currentRev = currentRev;
+      throw err;
+    }
+    let trashedPath = null;
+    await inTurnOf(base, itsPath, async () => {
+      const now = bytesNow(targetAbs);
+      if (!now || !currentBuf.equals(now)) {
+        const err = httpError(409, 'This page changed while an earlier day of it was undone.');
+        err.currentRev = now ? contentRevision(now) : null;
+        throw err;
+      }
+      const tPath = await moveToTrash(base, targetAbs);
+      if (tPath) trashedPath = path.relative(base, tPath).replace(/\\/g, '/');
+    });
+    return {
+      ok: true,
+      mode: 'replace',
+      path: itsPath,
+      versionId: 'absent',
+      checkpointId: null,
+      trashedPath,
+      newRev: null,
+    };
+  }
   const loaded = await loadPageVersionBytes(base, itsPath, versionId, asked.page);
   let resolvedPath = itsPath, targetAbs = await onDisk(base, itsPath);
   if (asked.page.apart && mode === 'replace' && (await safeStat(targetAbs))) { // another has its name: it comes back beside that one, as from the trash
@@ -2775,6 +2815,7 @@ async function restorePageVersionUnlocked(
     ...(resolvedPath === itsPath ? {} : { openRoute: classifyHistoryPath(resolvedPath).openRoute }),
     versionId,
     checkpointId,
+    ...(!currentBuf && !(page.chapter && !page.chapter.now) ? { wasAbsent: true } : {}),
     trashedPath,
     newRev: contentRevision(back),
   };
