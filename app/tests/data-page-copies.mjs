@@ -6,6 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { startServer } from '../server/index.mjs';
+import { setIdenticalCopyQuietMs } from '../server/sync/identical-hold.mjs';
 
 let failed = 0;
 async function check(name, fn) {
@@ -102,7 +103,16 @@ try {
       [note("Tide (Work PC's conflicted copy 2024-05-01)"), note('Guide-LAPTOP-4F7Q2K9B'), yours('2025-04-02-walk 2'), draft('01-quay 2.md')].sort());
     const there = await fs.readdir(path.join(dir, 'memory', 'yours'));
     for (const name of own) assert.ok(there.includes(name), `${name} is still in its place`);
-    assert.ok(!there.includes('2025-04-03-swim 2.md'), 'A copy that says the same goes to the trash, as before');
+    assert.ok(there.includes('2025-04-03-swim 2.md'), 'A copy that says the same waits on disk during the quiet hold');
+    setIdenticalCopyQuietMs(25);
+    try {
+      await new Promise((r) => setTimeout(r, 40));
+      await ask('POST', '/api/sync/scan');
+    } finally {
+      setIdenticalCopyQuietMs(null);
+    }
+    const thereAfter = await fs.readdir(path.join(dir, 'memory', 'yours'));
+    assert.ok(!thereAfter.includes('2025-04-03-swim 2.md'), 'A copy that says the same goes to the trash after the quiet hold, as before');
     // The second list of the draft's chapters is made one with the first: no chapter is lost by it, and both lists are in the trash as they were.
     const salt = path.join(dir, 'manuscripts', 'ms-salt'), list = JSON.parse(await fs.readFile(path.join(salt, 'manuscript.json'), 'utf8'));
     assert.deepEqual(list.chapters.map((c) => [c.id, c.n, c.title, c.file]), [['ms-salt/01', 1, 'Quay', '01-quay.md']]);

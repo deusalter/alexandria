@@ -240,6 +240,40 @@ try {
     await srv.close();
     srv = null;
     closeNoteIndex(peerDir);
+
+    // 3. Copy-first arrival: a conflict copy from a Mac host arrives and gets indexed
+    // before its original arrives moments later -> once the original arrives, it is
+    // classified as a conflict copy and leaves the note list.
+    const copyFirstDir = path.join(root, 'copy-first');
+    await ensureArchiveLayout(copyFirstDir);
+    await atomicWriteFile(
+      path.join(copyFirstDir, 'memory', 'notes', 'Reading', 'Harbor-Elenas-MacBook-Pro.md'),
+      '# Harbor\n\nLine one at the pier.\nLine two in the fog.\nLine three by the bell.\nMac copy edit.\n',
+      'utf8'
+    );
+    srv = await startServer({ archiveDir: copyFirstDir, port: 0 });
+    listRes = await fetch(`http://${srv.host}:${srv.port}/api/notes/list?sync=1`, {
+      headers: { 'X-Alexandria-Token': srv.token },
+    });
+    assert.deepEqual((await listRes.json()).notes.map((n) => n.path), ['Reading/Harbor-Elenas-MacBook-Pro.md']);
+    // Now the original arrives from sync
+    await atomicWriteFile(
+      path.join(copyFirstDir, 'memory', 'notes', 'Reading', 'Harbor.md'),
+      '# Harbor\n\nLine one at the pier.\nLine two in the fog.\nLine three by the bell.\n',
+      'utf8'
+    );
+    listRes = await fetch(`http://${srv.host}:${srv.port}/api/notes/list?sync=1`, {
+      headers: { 'X-Alexandria-Token': srv.token },
+    });
+    assert.deepEqual((await listRes.json()).notes.map((n) => n.path), ['Reading/Harbor.md']);
+    const cfRec = await reconcileSyncArchive(copyFirstDir, { autoMerge: true, cleanCache: false, force: true });
+    assert.deepEqual(
+      cfRec.conflicts.map((c) => c.otherRelPath),
+      ['memory/notes/Reading/Harbor-Elenas-MacBook-Pro.md']
+    );
+    await srv.close();
+    srv = null;
+    closeNoteIndex(copyFirstDir);
   });
 
   await check('manuscript chapters keep custom-ending files unless peer is known, and never hide listed chapters', async () => {

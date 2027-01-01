@@ -445,6 +445,15 @@ async function syncWatchedFiles(archiveDir, entry, pendingFiles) {
     if (!prev) {
       peers ??= await knownComputerNames(archiveDir);
       if (await copyOfNoteOnDisk(archiveDir, parentAbs, name, sibs, { peers, relPrefix: dir })) continue;
+      // If a sibling already indexed alone is now a conflict copy of this newly arrived file
+      // (copy-first sync arrival), fall back to a full sync so the copy leaves the note list.
+      for (const sib of sibs) {
+        if (sib === name) continue;
+        const sibRel = dir ? `${dir}/${sib}` : sib;
+        if (!byPath.get(sibRel)) continue;
+        const match = await copyOfNoteOnDisk(archiveDir, parentAbs, sib, sibs, { peers, relPrefix: dir });
+        if (match?.matchedSibling === name) return false;
+      }
       newFiles.push({ path: rel, absPath: abs, mtimeMs, size: st.size });
     }
     toParse.push({ path: rel, absPath: abs, mtimeMs, size: st.size, prev: prev || null });
