@@ -5,6 +5,7 @@ import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { startServer } from '../server/index.mjs';
 import { listOutbound, setExclusion } from '../server/memory/index.mjs';
+import { trashPath } from '../server/notes/store.mjs';
 import { resetConversationRunner, setConversationRunner } from '../server/agents/cli.mjs';
 import { prepare } from './looks/chapter-notes.mjs';
 
@@ -145,7 +146,7 @@ try {
   const toRemove = readOnes.find(p => p.includes('Account '));
   const toEmpty = readOnes.find(p => p.includes('Account ') && p !== toRemove);
   const toRename = readOnes.find(p => p.includes('Account ') && p !== toRemove && p !== toEmpty);
-  fs.rmSync(file(toRemove));
+  await trashPath(dir, toRemove);
   fs.writeFileSync(file(toEmpty), '   \n');
   const moveRes = await fetch('http://' + server.host + ':' + server.port + '/api/notes/move', {
     method: 'POST',
@@ -153,7 +154,7 @@ try {
     body: JSON.stringify({ from: toRename, to: 'The Winter Post/Renamed Account.md' }),
   });
   assert.ok(moveRes.ok, 'note move succeeded');
-  for (const p of unreadOnes) fs.rmSync(file(p));
+  for (const p of unreadOnes) await trashPath(dir, p);
 
   const callsBeforeReconcile = seen.length;
   const reconciled = await done(await call('/' + pass1.id + '/go-on', {}));
