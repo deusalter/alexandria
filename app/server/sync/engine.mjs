@@ -921,15 +921,25 @@ export async function reconcileSyncArchive(
 
         // Smart merge for `state.json` conflict copies (never resurrects stepped-back arrangements).
         if (cls.domain === 'state' && autoMerge && conflictInfo.status === 'ok' && conflictInfo.json) {
-          const primaryObj = primaryInfo && primaryInfo.status === 'ok' && primaryInfo.json ? primaryInfo.json : {};
-          const { merged, changed } = mergeStateJson(primaryObj, conflictInfo.json, {
-            primaryMtimeMs: primaryStat ? primaryStat.mtimeMs : 0,
-            conflictMtimeMs: st ? st.mtimeMs : 0,
-          });
-          if (changed || !primaryExists) {
-            if (primaryExists) await copyToTrash(base, primaryAbs).catch(() => {});
-            await atomicWriteJson(primaryAbs, merged);
-          }
+          await withArchiveLock(base, 'state', () => untilKept(async () => {
+            const curRaw = await fs.readFile(primaryAbs, 'utf8').catch((e) => (e?.code === 'ENOENT' ? null : Promise.reject(e)));
+            const curStat = curRaw !== null ? await safeStat(primaryAbs) : null;
+            let curObj = {};
+            if (curRaw !== null) {
+              try {
+                const parsed = JSON.parse(curRaw.replace(/^\uFEFF/, ''));
+                if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) curObj = parsed;
+              } catch {}
+            }
+            const { merged, changed } = mergeStateJson(curObj, conflictInfo.json, {
+              primaryMtimeMs: curStat ? curStat.mtimeMs : 0,
+              conflictMtimeMs: st ? st.mtimeMs : 0,
+            });
+            if (changed || curRaw === null) {
+              if (curRaw !== null) await copyToTrash(base, primaryAbs).catch(() => {});
+              await atomicWriteJson(primaryAbs, merged, { beforeRename: () => stillHolds(primaryAbs, curRaw) });
+            }
+          }));
           await moveToTrash(base, fullPath).catch(() => {});
           autoMerged += 1;
           mergedRelPaths.push(primaryRel);
@@ -954,7 +964,14 @@ export async function reconcileSyncArchive(
           const res = await merge(seen);
           if (res.recordConflicts.length === 0) {
             if (autoMerge) {
-              if (!(await mergeInto(base, primaryRel, seen, merge))) {
+              const runMerge = () => mergeInto(base, primaryRel, seen, merge);
+              const ok = primaryRel.startsWith('notes/')
+                ? await withArchiveLock(base, 'notes', async () => {
+                    const cur = await fs.readFile(primaryAbs, 'utf8').catch((e) => (e?.code === 'ENOENT' ? null : Promise.reject(e)));
+                    return mergeInto(base, primaryRel, cur, merge);
+                  })
+                : await runMerge();
+              if (!ok) {
                 incomplete.push({ relPath: primaryRel, openRoute: cls.openRoute, reason: 'File is busy or unavailable while syncing.' });
                 continue;
               }
