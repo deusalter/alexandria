@@ -3,9 +3,10 @@
 import * as kit from '../../js/theme-kit.js';
 
 const NS = 'http://www.w3.org/2000/svg';
-const svgEl = (tag, attrs) => {
+const svgEl = (tag, attrs, parent) => {
   const e = document.createElementNS(NS, tag);
   for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
   return e;
 };
 const hash = s => {
@@ -14,25 +15,85 @@ const hash = s => {
   for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
   return (h >>> 0);
 };
-// Commentary folio bindings: parchment, ink buckram, and Wuxing scholarly cloths (>= 6:1 ink contrast day & night)
+// Commentary folio calfskin bindings with contrasting pasted morocco title labels (titulus, >= 7:1 ink contrast day & night)
 const GL_DAY = [
-  { bg: '#EAE3D2', ink: '#1B1A17', trim: '#9E2813' }, // warm parchment folio
-  { bg: '#22211D', ink: '#F5F1E6', trim: '#D6A644' }, // deep ink buckram
-  { bg: '#1D3766', ink: '#F4F1E8', trim: '#D6A644' }, // lapis cloth
-  { bg: '#184A36', ink: '#F3F2EA', trim: '#D6A644' }, // malachite cloth
-  { bg: '#5E4720', ink: '#F6F2E6', trim: '#E5C67E' }, // ochre buckram
-  { bg: '#DCD5C2', ink: '#1B1A17', trim: '#18428A' }, // linen folio
+  { bg: '#452C3B', ink: '#F5EFE2', trim: '#D6A856', lbl: '#7D2418', lblInk: '#FAF3E6', lblRule: 'rgba(232,198,128,.68)' }, // plum calf + crimson morocco label
+  { bg: '#1E4333', ink: '#F3F0E6', trim: '#D4A852', lbl: '#422519', lblInk: '#F7F0E2', lblRule: 'rgba(226,192,122,.62)' }, // malachite calf + umber label
+  { bg: '#1E3458', ink: '#F3F0E7', trim: '#D6A854', lbl: '#7B2318', lblInk: '#FAF3E6', lblRule: 'rgba(232,198,128,.68)' }, // lapis calf + crimson morocco label
+  { bg: '#4F3928', ink: '#F6F0E4', trim: '#DFB668', lbl: '#1E1B18', lblInk: '#F5EFE2', lblRule: 'rgba(226,194,126,.62)' }, // walnut calf + ink-black label
+  { bg: '#2A2723', ink: '#F4EFE3', trim: '#D4A854', lbl: '#7A2318', lblInk: '#FAF3E6', lblRule: 'rgba(232,198,128,.68)' }, // dark ink calf + crimson morocco label
+  { bg: '#624829', ink: '#F7F1E5', trim: '#E2BE74', lbl: '#26382E', lblInk: '#F4EFE2', lblRule: 'rgba(228,196,130,.64)' }, // ochre calf + forest label
 ];
 const GL_NIGHT = [
-  { bg: '#2F2C26', ink: '#EBE5D6', trim: '#E8735A' },
-  { bg: '#23221F', ink: '#EAE4D5', trim: '#E3BA58' },
-  { bg: '#1A2D50', ink: '#EAEFF8', trim: '#8FB4F5' },
-  { bg: '#163D2E', ink: '#E7F2EC', trim: '#6FD0A6' },
-  { bg: '#45351A', ink: '#F2EBD8', trim: '#E3BA58' },
-  { bg: '#37332C', ink: '#ECE6D7', trim: '#E8735A' },
+  { bg: '#332332', ink: '#EFE8D8', trim: '#D4A554', lbl: '#6D1F15', lblInk: '#F7EFE0', lblRule: 'rgba(226,190,122,.62)' },
+  { bg: '#1B382B', ink: '#ECE7D9', trim: '#C99F52', lbl: '#392017', lblInk: '#F4ECDD', lblRule: 'rgba(218,184,118,.56)' },
+  { bg: '#1C2E4B', ink: '#EEF0F4', trim: '#CFA454', lbl: '#6D1F15', lblInk: '#F7EFE0', lblRule: 'rgba(226,190,122,.62)' },
+  { bg: '#3B2B1F', ink: '#F1EADB', trim: '#D4A858', lbl: '#1C1916', lblInk: '#F2EADB', lblRule: 'rgba(220,186,120,.56)' },
+  { bg: '#272420', ink: '#EFE8D8', trim: '#CFA352', lbl: '#6B1F15', lblInk: '#F7EFE0', lblRule: 'rgba(226,190,122,.62)' },
+  { bg: '#47341F', ink: '#F2EBDC', trim: '#D8AE60', lbl: '#1F3027', lblInk: '#F2EADB', lblRule: 'rgba(220,186,120,.58)' },
 ];
-const GL_MS = { day: { bg: '#8C2513', ink: '#FAF4EC', trim: '#F5D69E' }, night: { bg: '#6F1E10', ink: '#F8EFE6', trim: '#F08B73' } };
+// Person's own works: limp terracotta-parchment wrappers with exposed stitched cords
+const GL_MS = {
+  day:   { bg: '#9B4A31', ink: '#FDF7EF', trim: '#E8C59B' },
+  night: { bg: '#8B422B', ink: '#FAF0E4', trim: '#E0B484' },
+};
 const glBind = (w, night) => (String(w.id || '').startsWith('ms-') ? GL_MS[night ? 'night' : 'day'] : (night ? GL_NIGHT : GL_DAY)[hash(w.kind || w.id) % GL_DAY.length]);
+
+/** Resolve the single volume being read now so only that book carries the vermilion silk ribbon. */
+function activeReadingId(all) {
+  const list = (all && all.length ? all : kit.A.works) || [];
+  const eligible = w => w && !w.offered && !kit.unknown(w) && !String(w.id || '').startsWith('ms-') && (w.progress || 0) < .97;
+  const lt = kit.lastText('reader');
+  if (lt) {
+    const obj = kit.A.get(lt);
+    const wid = obj ? (obj.workId || obj.id) : list.find(w => w.anchorTexts?.includes(lt))?.id;
+    const hit = wid && list.find(w => w.id === wid && eligible(w));
+    if (hit) return hit.id;
+  }
+  const reading = list.filter(w => eligible(w) && /reading/i.test(w.status || ''));
+  if (!reading.length) return null;
+  reading.sort((a, b) => String(b.lastOpened || '').localeCompare(String(a.lastOpened || '')));
+  return reading[0].id;
+}
+
+/** Double-hairline folio shelf ledge with miter caps and fine marginal commentary ticks. */
+function drawLedge(at, { u, floor, width, runs, small }) {
+  const W = Math.max(1, Math.round(width));
+  const sp = (small ? 2.4 : 3.4) * u;
+  const padT = 1;
+  const H = Math.ceil(sp + padT + 2.5 * u);
+  const f = n => +n.toFixed(2);
+  const y0 = f(padT), y1 = f(padT + sp);
+  const el = svgEl('svg', {
+    class: 'gl-shelf-ledge' + (small ? ' is-case' : ''),
+    width: W,
+    height: H,
+    viewBox: `0 0 ${W} ${H}`,
+    style: `top:${(floor - padT).toFixed(1)}px`,
+    'aria-hidden': 'true',
+  });
+  // Primary upper folio rule + companion lower hairline
+  svgEl('line', { class: 'gl-ledge-top', x1: 0, y1: y0, x2: W, y2: y0 }, el);
+  svgEl('line', { class: 'gl-ledge-bot', x1: 0, y1: y1, x2: W, y2: y1 }, el);
+  // Subtle end caps and fine commentary apparatus ticks inside the double-rule channel
+  let ticks = `M0.6 ${y0}V${y1}M${f(W - 0.6)} ${y0}V${y1}`;
+  const step = (small ? 4.2 : 3.6) * u;
+  for (const run of (runs || [])) {
+    const span = run.end - run.x;
+    if (span < 18 * u) continue;
+    const clusters = small ? 2 : Math.min(4, Math.max(1, Math.floor(span / (110 * u))));
+    for (let c = 0; c < clusters; c++) {
+      const start = run.x + Math.min(span - 14 * u, (c + 0.12) * (span / clusters) + (c ? 6 * u : 10 * u));
+      const count = small ? 4 : (c % 2 === 0 ? 7 : 5);
+      for (let t = 0; t < count; t++) {
+        const tx = start + t * step;
+        if (tx > 4 && tx < Math.min(run.end - 3, W - 4)) ticks += `M${f(tx)} ${y0}V${y1}`;
+      }
+    }
+  }
+  svgEl('path', { class: 'gl-ledge-ticks', d: ticks }, el);
+  at.append(el);
+}
 
 kit.registerTheme({
   id: 'glossa',
@@ -62,27 +123,46 @@ kit.registerTheme({
     opening: kit.later(() => import('./opening.js').then((m) => m.opening)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     here: kit.later(() => import('./strand.js').then((m) => m.here)),
-    // The folio shelf: bound commentary volumes with nested hairline frames and a vermilion progress rule.
+    // The folio shelf: bound commentary volumes with raised bands, pasted titulus labels, limp stitched manuscripts,
+    // a vermilion silk ribbon on the book being read now, and a double-hairline folio ledge with § group rubrics.
     shelf(el, ctx) {
       const { h } = kit, far = w => Math.max(0, Math.min(1, w.progress || 0));
+      let cacheKey = '', cachedNowId = null;
+      const nowId = () => {
+        const works = kit.A.works || ctx.all || [];
+        const key = `${works.length}|${works[0]?.id || ''}|${kit.lastText('reader') || ''}`;
+        if (key !== cacheKey) { cacheKey = key; cachedNowId = activeReadingId(works); }
+        return cachedNowId;
+      };
       kit.stand(el, ctx, {
         spine: { font: '400 "Newsreader"' }, cover: { font: 'italic 400 "Newsreader"' }, air: 60,
         dress(book, w, b, { night }) {
           if (kit.unknown(w)) return;
           const pal = glBind(w, night);
+          const mine = String(w.id || '').startsWith('ms-');
           book.style.setProperty('--gl-bg', pal.bg);
           book.style.setProperty('--gl-ink', pal.ink);
           book.style.setProperty('--gl-trim', pal.trim);
+          if (pal.lbl) {
+            book.style.setProperty('--gl-lbl-bg', pal.lbl);
+            book.style.setProperty('--gl-lbl-ink', pal.lblInk);
+            book.style.setProperty('--gl-lbl-rule', pal.lblRule);
+          }
           if (!w.offered) { book.style.backgroundColor = pal.bg; book.style.color = pal.ink; }
           const own = b.face && kit.hasPicture(w);
           if (!own) {
-            book.prepend(h('i', { class: 'gl-band-top', 'aria-hidden': 'true' }), h('i', { class: 'gl-band-bot', 'aria-hidden': 'true' }));
+            if (!mine) {
+              book.prepend(h('i', { class: 'gl-band-top', 'aria-hidden': 'true' }), h('i', { class: 'gl-band-bot', 'aria-hidden': 'true' }));
+              if (b.face) book.prepend(h('i', { class: 'gl-hinge', 'aria-hidden': 'true' }));
+            } else if (!b.flat) {
+              book.prepend(h('i', { class: 'gl-stitches', 'aria-hidden': 'true' }));
+            }
             if (b.face) book.prepend(h('i', { class: 'gl-rings', 'aria-hidden': 'true' }));
           }
-          book.append(h('i', { class: 'gl-far', 'aria-hidden': 'true', style: { width: Math.round(far(w) * 100) + '%' } }));
-          if (/reading/i.test(w.status || '')) book.append(h('i', { class: 'gl-ribbon', 'aria-hidden': 'true' }));
+          if (far(w) > 0) book.append(h('i', { class: 'gl-far', 'aria-hidden': 'true', style: { width: Math.round(far(w) * 100) + '%' } }));
+          if (!ctx.plate && !b.flat && w.id === nowId()) book.append(h('i', { class: 'gl-ribbon', 'aria-hidden': 'true' }));
         },
-        row: (at, { floor }) => { if (!ctx.plate && !ctx.alone) at.append(h('i', { class: 'gl-shelf-rule', style: { top: floor + 'px' } })); },
+        row: (at, look) => { if (!ctx.plate && !ctx.alone) drawLedge(at, look); },
       });
     },
 
