@@ -537,7 +537,7 @@ try {
       btn: document.querySelector('.book-sheet .bs-actions button.primary')?.textContent?.trim() || '',
       where: document.querySelector('.book-sheet .bs-focus-where')?.textContent?.trim() || '',
     }));
-    if (!/^Continue on page \d+/.test(pausedDet.btn)) throw new Error(`expected "Continue on page N", got ${JSON.stringify(pausedDet)}`);
+    if (!/^Continue on page ~?\d+/.test(pausedDet.btn)) throw new Error(`expected "Continue on page N", got ${JSON.stringify(pausedDet)}`);
     if (/Pages\s+41/i.test(pausedDet.where) || !/Mara/i.test(pausedDet.where)) {
       throw new Error(`expected Where you paused to name Mara (not Pages 41–80), got ${JSON.stringify(pausedDet)}`);
     }
@@ -555,7 +555,7 @@ try {
     if (!flapA.names.includes('Mara') || flapA.names.some((n) => /Pages\s+1|Pages\s+41/i.test(n))) {
       throw new Error(`Library flap must show found chapters, not page ranges: ${JSON.stringify(flapA)}`);
     }
-    if (!/^Continue on page \d+/.test(flapA.openBtn)) throw new Error(`expected "Continue on page N" in Library flap, got ${JSON.stringify(flapA)}`);
+    if (!/^Continue on page ~?\d+/.test(flapA.openBtn)) throw new Error(`expected "Continue on page N" in Library flap, got ${JSON.stringify(flapA)}`);
   });
 
   await runner.check('Shape B (single-entry EPUB with dates + APPENDIX): Details says 4 chapters (never Section 1), [/] steps parts, Search names date', async () => {

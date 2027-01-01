@@ -470,6 +470,7 @@ export function mountDetails(page, app, w, route = null) {
     const here = pageModel.pageForPlace(place, progress);
     model.progress = progress >= 1 ? 1 : (progress > 0 || place ? here.frac : 0);
     model.currentPage = progress >= 1 ? pageModel.total : here.page;
+    model.currentPageExact = Boolean(progress >= 1 ? pageModel.complete : here.exact);
 
     const rawAnns = (A.annotations || []).filter(a => a.workId === w.id && !a.waits);
     const rawQuestions = bookQuestions(A, w);
@@ -505,6 +506,7 @@ export function mountDetails(page, app, w, route = null) {
         isQuestion: false,
         f: loc.f,
         page: loc.page,
+        pageExact: Boolean(loc.exact),
         chapter: loc.chapter,
         chapLabel: chName,
         hasNote: !!(a.note && a.note.trim()),
@@ -519,6 +521,7 @@ export function mountDetails(page, app, w, route = null) {
         hasNote: false,
         f: loc.f,
         page: loc.page,
+        pageExact: Boolean(loc.exact),
         chapter: loc.chapter,
         chapLabel: chName,
       };
@@ -1114,7 +1117,7 @@ export function mountDetails(page, app, w, route = null) {
     if ((activeTab === 'marks' || activeTab === 'notes' || activeTab === 'questions') && slips.length && activeSlipIndex >= 0) {
       const a = slips[activeSlipIndex];
       const targetHref = slipHref(a);
-      const where = [a.chapLabel, `p.\u00a0${pageModel.formatPage(a.page)}`].filter(Boolean).join(' · ');
+      const where = [a.chapLabel, `${a.pageExact ? '' : '~'}p.\u00a0${pageModel.formatPage(a.page)}`].filter(Boolean).join(' · ');
       focusEl.hidden = false;
       currentFocusSlip = a;
       if (a.isQuestion) {
@@ -1176,7 +1179,7 @@ export function mountDetails(page, app, w, route = null) {
       focusEl.hidden = false;
       const pausedPlace = store.get('place.' + w.id, null);
       const exLabel = chapterNameAt(w, pausedPlace || { textId: excerpt.textId }, cleanChapterLabel(excerpt.title), { hideRange: true });
-      const where = through(w) ? exLabel : ['Where you paused', exLabel, `p.\u00a0${pageModel.formatPage(model.currentPage)}`].filter(Boolean).join(' · ');
+      const where = through(w) ? exLabel : ['Where you paused', exLabel, `${model.currentPageExact ? '' : '~'}p.\u00a0${pageModel.formatPage(model.currentPage)}`].filter(Boolean).join(' · ');
       const href = openTarget(w.id);
       const openedStr = w.lastOpened ? fmtDate(w.lastOpened) : '';
       const sig = `paused|${href}|${where}|${openedStr}|${excerpt.lines[0]}`;
@@ -1232,7 +1235,7 @@ export function mountDetails(page, app, w, route = null) {
     row.dataset.slipIdx = String(idx);
     row.dataset.slipId = String(a.id || '');
     const pg = row.querySelector('.bs-pg');
-    const pgText = `p.\u00a0${pageModel.formatPage(a.page)}`;
+    const pgText = `${a.pageExact ? '' : '~'}p.\u00a0${pageModel.formatPage(a.page)}`;
     if (pg && pg.textContent !== pgText) pg.textContent = pgText;
     const dot = row.querySelector('.bs-dot');
     if (dot) {
@@ -1305,7 +1308,7 @@ export function mountDetails(page, app, w, route = null) {
           onfocus: () => setActiveSlip(row._slipIdx, { fromList: true }),
         },
         h('span', { class: 'bs-dot' + (a.isQuestion ? ' is-question' : a.hasNote ? ' is-note' : ''), 'data-agent': a.isQuestion ? a.agent : null, 'aria-hidden': 'true' }),
-        h('span', { class: 'bs-pg' }, `p.\u00a0${pageModel.formatPage(a.page)}`),
+        h('span', { class: 'bs-pg' }, `${a.pageExact ? '' : '~'}p.\u00a0${pageModel.formatPage(a.page)}`),
         a.isQuestion
           ? h('span', { class: 'bs-snip' },
             h('span', { class: 'bs-snip-q', dir: 'auto' }, a.question),
@@ -1462,7 +1465,8 @@ export function mountDetails(page, app, w, route = null) {
           const nameEl = row.querySelector('.bs-chap-name');
           if (nameEl && nameEl.textContent !== clean) nameEl.textContent = clean;
           const pgEl = row.querySelector('.bs-pg');
-          const pgText = `p.\u00a0${pageModel.formatPage(c.startPage)}`;
+          const chExact = c.found ? pageModel.isHeadingPageExact(c) : pageModel.isChapterStartExact(c.index);
+          const pgText = `${chExact ? '' : '~'}p.\u00a0${pageModel.formatPage(c.startPage)}`;
           if (pgEl && pgEl.textContent !== pgText) pgEl.textContent = pgText;
         }
         fitWholeRows(virtState.scroller, '.bs-chap');
@@ -1508,6 +1512,8 @@ export function mountDetails(page, app, w, route = null) {
         const incipit = isDup ? chapterIncipit(c.id, c.blockId) : '';
         const incipitEl = isDup ? h('span', { class: 'bs-chap-hint', dir: 'auto' }, incipit) : null;
         const href = c.found && c.blockId ? `#reader/${c.id}?at=${encodeURIComponent(c.blockId)}` : `#reader/${c.id}`;
+        const chExact = c.found ? pageModel.isHeadingPageExact(c) : pageModel.isChapterStartExact(c.index);
+        const chPgText = `${chExact ? '' : '~'}p.\u00a0${pageModel.formatPage(c.startPage)}`;
         const row = h('a', {
           class: `bs-chap ${isHere ? 'here' : isRead ? 'read' : 'unread'}${isHover ? ' hover-ch' : ''}`,
           role: 'listitem',
@@ -1524,7 +1530,9 @@ export function mountDetails(page, app, w, route = null) {
           onpointerenter: () => {
             const cur = row._chap, lbl = row._clean;
             if (!cur) return;
-            hoverPage = { frac: cur.f0, page: cur.startPage, chapter: cur, label: !cur.found && pageRange(cur.label) ? `p.\u00a0${pageModel.formatPage(cur.startPage)}` : `${lbl} · p.\u00a0${pageModel.formatPage(cur.startPage)}` };
+            const exact = cur.found ? pageModel.isHeadingPageExact(cur) : pageModel.isChapterStartExact(cur.index);
+            const pgLbl = `${exact ? '' : '~'}p.\u00a0${pageModel.formatPage(cur.startPage)}`;
+            hoverPage = { frac: cur.f0, page: cur.startPage, chapter: cur, label: !cur.found && pageRange(cur.label) ? pgLbl : `${lbl} · ${pgLbl}` };
             drawBook();
           },
           onpointerleave: () => { hoverPage = null; drawBook(); },
@@ -1533,7 +1541,7 @@ export function mountDetails(page, app, w, route = null) {
         h('span', { class: 'bs-chap-title' },
           h('span', { class: 'bs-chap-name', dir: 'auto' }, clean),
           incipitEl),
-        h('span', { class: 'bs-pg' }, `p.\u00a0${pageModel.formatPage(c.startPage)}`));
+        h('span', { class: 'bs-pg' }, chPgText));
         row._chap = c;
         row._clean = clean;
         scroller.append(row);

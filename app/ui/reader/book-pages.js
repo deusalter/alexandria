@@ -7,8 +7,9 @@ import { fitOf } from '../js/script.js';
 
 import { cachedCount, calibratedCpp as computeCalibratedCpp, charsPerPage, countKey, estimatePages, estimateWorkChapters, keepCount, lastCount } from '../js/places/book-pages-count.js';
 
-const IDLE_DELAY = 1800;
-const SLICE_BUDGET_MS = 12;
+const IDLE_DELAY = 1200;
+const RESIZE_IDLE_DELAY = 250;
+const SLICE_BUDGET_MS = 16;
 const MAX_DOM_BLOCKS = 420;
 
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
@@ -490,6 +491,8 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   let displayFloor = 0;
   let displayCeil = Infinity;
   let lastShown = null;
+  let pendingLayoutReconcile = false;
+  let measuredFontGen = null;
 
   function scrollerReady() {
     const sc = flow.scroller;
@@ -514,13 +517,14 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const r = Math.round(sp.read * 10);
     const l = Math.round(sp.line * 10);
     const face = (faceId?.() || '').replace(/[:\s]+/g, '_');
-    return `${mode}:${mPx}x${hPx}:${r}:${l}:${t.edge}:${face}:${chapters.length}:${totalChars}`;
+    const theme = typeof document !== 'undefined' ? (document.documentElement.dataset.theme || '').replace(/[:\s]+/g, '_') : '';
+    return `${mode}:${mPx}x${hPx}:${r}:${l}:${t.edge}:${face}:${theme}:${chapters.length}:${totalChars}`;
   }
 
   function writeCache(layout, { flushing = false } = {}) {
     if (!layout || layout !== currentKey || !contextKey || (!flushing && !scrollerReady())) return;
     const exact = model.snapshot();
-    const pages = model.complete ? exact.slice() : chapters.map((_, i) => model.chapterPages(i));
+    const pages = (model.complete && (model.certain || flushing)) ? exact.slice() : chapters.map((_, i) => model.chapterPages(i));
     const keptBreaks = breaks.size ? Object.fromEntries([...breaks.entries()].slice(-64)) : undefined;
     const stamp = JSON.stringify([pages, exact, keptBreaks || null]);
     if (stamp === lastSaved) return;
@@ -652,6 +656,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
       measureBox.remove();
       measureBox = null;
     }
+    flow.removeIdleMeasureBox?.();
   }
 
   function ensureMeasureBox() {
@@ -1013,23 +1018,28 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     return model.unmeasuredIndices(model.currentIdx).some((i) => !estimatedInIdle.has(i));
   }
 
-  function scheduleIdle() {
+  function scheduleIdle(fast = false) {
     if (dead || refining || model.complete || !hasIdleWork()) return;
     clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => {
-      idleTimer = 0;
-      if (dead || refining || model.complete || !hasIdleWork()) return;
-      if (isBusy?.()) { scheduleIdle(); return; }
-      if (typeof window.requestIdleCallback === 'function') {
-        idleUsingRic = true;
-        idleHandle = window.requestIdleCallback(() => {
-          idleHandle = 0;
-          if (!dead && !refining && !model.complete && hasIdleWork() && !isBusy?.()) startIdleRefine();
-        }, { timeout: 2500 });
-      } else {
-        startIdleRefine();
-      }
-    }, IDLE_DELAY);
+    const delay = fast || pendingLayoutReconcile ? RESIZE_IDLE_DELAY : IDLE_DELAY;
+    const wait = (ms) => {
+      idleTimer = setTimeout(() => {
+        idleTimer = 0;
+        if (dead || refining || model.complete || !hasIdleWork()) return;
+        if (isBusy?.()) { wait(200); return; }
+        if (typeof window.requestIdleCallback === 'function') {
+          idleUsingRic = true;
+          idleHandle = window.requestIdleCallback(() => {
+            idleHandle = 0;
+            if (!dead && !refining && !model.complete && hasIdleWork() && !isBusy?.()) startIdleRefine();
+            else if (!dead && !refining && !model.complete && hasIdleWork()) wait(200);
+          }, { timeout: fast || pendingLayoutReconcile ? 120 : 250 });
+        } else {
+          startIdleRefine();
+        }
+      }, ms);
+    };
+    wait(delay);
   }
 
   async function startIdleRefine() {
@@ -1040,38 +1050,68 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     measuredSinceSave = 0;
     try {
       await book.words();
+      if (flow.readyForMeasure) {
+        const langs = [book.lang, ...chapters.map((c) => c.lang)];
+        await flow.readyForMeasure(langs);
+      }
     } catch {
       refining = false;
       return;
     }
-    if (dead || runKey !== currentKey) { refining = false; return; }
+    if (dead || runKey !== currentKey || runKey !== layoutKey()) { refining = false; return; }
     const queue = model.unmeasuredIndices(model.currentIdx).filter((i) => !estimatedInIdle.has(i));
     if (!queue.length) { refining = false; return; }
+    let longJob = null;
 
     const scheduleStep = (fn) => {
       if (typeof window.requestIdleCallback === 'function') {
         idleUsingRic = true;
-        idleHandle = window.requestIdleCallback(fn, { timeout: 800 });
+        idleHandle = window.requestIdleCallback(fn, { timeout: 100 });
       } else {
         idleUsingRic = false;
-        idleHandle = setTimeout(() => fn({ timeRemaining: () => SLICE_BUDGET_MS }), 24);
+        idleHandle = setTimeout(() => fn({ timeRemaining: () => SLICE_BUDGET_MS }), 16);
+      }
+    };
+
+    const recordIdleResult = (idx, res) => {
+      if (res == null) return;
+      const hold = idx === model.currentIdx && !flow.type.turned
+        && (idx > 0 || (flow.progressOf?.(flow.active) || 0) > 0.01);
+      const kind = hold ? 'idle-hold' : 'idle';
+      if (res.exact) {
+        model.record(idx, res.count, kind);
+        measuredFontGen = flow.fontGen ?? 0;
+        measuredSinceSave++;
+      } else {
+        estimatedInIdle.add(idx);
+        model.recordEstimate(idx, res.count, kind);
       }
     };
 
     const runSlice = (deadline) => {
       idleHandle = 0;
-      if (dead || runKey !== currentKey || !scrollerReady()) { refining = false; removeMeasureBox(); return; }
+      if (dead || runKey !== currentKey || runKey !== layoutKey() || !scrollerReady()) { refining = false; removeMeasureBox(); return; }
       if (isBusy?.()) {
         // Never measure while a leaf is turning or user is interacting.
         refining = false;
         removeMeasureBox();
-        scheduleIdle();
+        scheduleIdle(pendingLayoutReconcile);
         return;
       }
       const sliceStart = performance.now();
       let didAny = false;
-      while (queue.length) {
-        if (didAny && (performance.now() - sliceStart >= SLICE_BUDGET_MS || (deadline?.timeRemaining?.() ?? 0) < 4)) break;
+      while (longJob || queue.length) {
+        if (didAny && (performance.now() - sliceStart >= SLICE_BUDGET_MS || (deadline?.timeRemaining?.() ?? 0) < 2)) break;
+        if (longJob) {
+          const stepRes = longJob.stepper.step();
+          didAny = true;
+          if (stepRes?.done) {
+            if (stepRes.exact && stepRes.count >= 1) recordIdleResult(longJob.idx, { count: stepRes.count, exact: true });
+            longJob = null;
+          }
+          if (performance.now() - sliceStart >= SLICE_BUDGET_MS) break;
+          continue;
+        }
         const idx = queue.shift();
         const ch = chapters[idx];
         const blocks = book.blocksOf?.(ch.id);
@@ -1081,34 +1121,59 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
         const mounted = flow.pageOf(ch.id);
         if (mounted?.page?.isConnected && flow.type.turned && mounted._chunked && !mounted._chunksComplete) continue;
         let res = null;
-        if (mounted?.page?.isConnected && flow.type.turned && mounted.wordPages && (!mounted._chunked || mounted._chunksComplete)) res = { count: mounted.wordPages, exact: true };
-        else res = measureBlocks(idx, blocks);
-        if (res != null) {
-          const hold = idx === model.currentIdx && !flow.type.turned
-            && (idx > 0 || (flow.progressOf?.(flow.active) || 0) > 0.01);
-          const kind = hold ? 'idle-hold' : 'idle';
-          if (res.exact) {
-            model.record(idx, res.count, kind);
-            measuredSinceSave++;
-          } else {
-            estimatedInIdle.add(idx);
-            model.recordEstimate(idx, res.count, kind);
+        if (mounted?.page?.isConnected && flow.type.turned && mounted.wordPages && (!mounted._chunked || mounted._chunksComplete)) {
+          res = { count: mounted.wordPages, exact: true };
+        } else if (flow.measureChapter && book.shapedOf) {
+          const shaped = book.shapedOf(ch.id);
+          if (shaped) {
+            for (const b of shaped.blocks) {
+              if (b.page || b.pageLabel || b.pageBreaks?.length) { seenPrintPages = true; break; }
+            }
+            const wantBreaks = !breaks.has(ch.id) && Boolean(shaped.marks?.length);
+            res = flow.measureChapter(shaped, { wantBreaks });
+            if (res && res.breaks && !breaks.has(ch.id)) {
+              breaks.set(ch.id, res.breaks);
+              breaksMode.set(ch.id, 'i');
+            }
+            if (res == null && flow.startMeasureLong) {
+              const job = flow.startMeasureLong(shaped);
+              if (job) {
+                if (job.done) {
+                  res = { count: job.count, exact: job.exact };
+                } else {
+                  longJob = { idx, stepper: job };
+                  didAny = true;
+                  continue;
+                }
+              }
+            }
           }
+        }
+        if (res == null) res = measureBlocks(idx, blocks);
+        if (res != null) {
+          recordIdleResult(idx, res);
           didAny = true;
         }
-        // Always yield after measuring at least one chapter so frames stay smooth (< 50ms).
-        if (performance.now() - sliceStart >= 6) break;
+        // Keep each slice well under 50ms so frames stay smooth.
+        if (performance.now() - sliceStart >= SLICE_BUDGET_MS) break;
       }
-      if (queue.length && measuredSinceSave >= 12) {
+      if ((longJob || queue.length) && measuredSinceSave >= 12) {
         writeCache(runKey);
         measuredSinceSave = 0;
       }
-      if (queue.length) {
+      if (longJob || queue.length) {
         scheduleStep(runSlice);
       } else {
         refining = false;
         removeMeasureBox();
-        model.commitAfter();
+        if (pendingLayoutReconcile && model.complete) {
+          pendingLayoutReconcile = false;
+          displayFloor = 0;
+          displayCeil = Infinity;
+          model.reconcileNow();
+        } else {
+          model.commitAfter();
+        }
         writeCache(runKey);
         onUpdate?.();
       }
@@ -1119,9 +1184,14 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
 
   function ensureLayout() {
     const sig = layoutKey();
-    if (!sig || sig === currentKey) return false;
+    const curFontGen = flow.fontGen ?? 0;
+    const fontBumped = Boolean(currentKey && sig === currentKey && measuredFontGen !== null && curFontGen !== measuredFontGen);
+    if (!sig || (sig === currentKey && !fontBumped)) return false;
+    const hadKey = Boolean(currentKey);
     cancelIdle();
     currentKey = sig;
+    measuredFontGen = null;
+    pendingLayoutReconcile = hadKey;
     estimatedInIdle = new Set();
     displayFloor = 0;
     displayCeil = Infinity;
@@ -1129,8 +1199,10 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const activeId = flow.active?.id || null;
     const activeIdx = activeId ? model.indexOf(activeId) : -1;
     contextKey = countKey(book.work);
-    const row = cachedCount(book.work, chapters.length, sig);
-    const fallback = row ? null : lastCount(book.work, chapters.length);
+    const row = fontBumped ? null : cachedCount(book.work, chapters.length, sig);
+    // On a cold open at an uncounted viewport, keep the last-seen count Library showed so frame 0 matches Library.
+    // On a live layout change (type size, theme, reading face, window resize while reading), start from the new layout's estimate.
+    const fallback = (row || hadKey) ? null : lastCount(book.work, chapters.length);
     breaks = new Map(Object.entries(row?.breaks || {}));
     breaksSig = new Map();
     breaksMode = new Map();
@@ -1209,7 +1281,12 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     } else {
       model.recordEstimate(idx, measured.count, kind);
     }
-    if ((kind === 'jump' || kind === 'open') && model.complete) model.reconcileNow();
+    if ((kind === 'jump' || kind === 'open' || pendingLayoutReconcile) && model.complete) {
+      pendingLayoutReconcile = false;
+      displayFloor = 0;
+      displayCeil = Infinity;
+      model.reconcileNow();
+    }
     if ((kind === 'step-forward' || kind === 'step-back') && model.complete && !model.certain) {
       noteMove(P, kind === 'step-forward' ? 1 : -1);
     }
@@ -1218,7 +1295,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     if (P.chapter?.marks?.length) capture(P);
     if (model.exactCount !== prevCached || reconciled || layoutChanged || kind !== 'active') writeCache(currentKey);
     if (chunksJustCompleted || ((reconciled || releaseMode || kind !== 'active') && (model.total !== prevTotal || model.certain !== prevCertain))) onUpdate?.();
-    if (!model.complete) scheduleIdle();
+    if (!model.complete) scheduleIdle(layoutChanged && pendingLayoutReconcile);
   }
 
   function rawTruePage(P) {
@@ -1245,35 +1322,27 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     return Math.min(tTotal, tStart + clamp(1 + Math.round(prog * (tPages - 1)), 1, tPages));
   }
 
-  // Once every chapter is counted, move cleanly to the true count without ever going against reading direction.
+  // Once every chapter is counted, move cleanly to the true count without ever going against reading direction or repeating.
   function noteMove(P = flow.active, dir = 0) {
     if (dead || !P || !flow.geo || !model.complete || (model.certain && displayFloor === 0 && displayCeil === Infinity)) return;
     if (!dir || !lastShown) return;
     const prevPage = lastShown.page;
     const tPage = rawTruePage(P);
     if (dir > 0) {
-      const floor = Math.max(displayFloor, prevPage);
-      if (tPage >= floor) {
+      if (tPage > prevPage) {
         displayFloor = 0;
         displayCeil = Infinity;
         model.reconcileNow();
         writeCache(currentKey);
         onUpdate?.();
-      } else {
-        displayFloor = floor;
-        displayCeil = Infinity;
       }
     } else if (dir < 0) {
-      const ceil = Math.min(displayCeil, prevPage);
-      if (tPage <= ceil) {
+      if (tPage < prevPage) {
         displayFloor = 0;
         displayCeil = Infinity;
         model.reconcileNow();
         writeCache(currentKey);
         onUpdate?.();
-      } else {
-        displayCeil = ceil;
-        displayFloor = 0;
       }
     }
   }
@@ -1578,7 +1647,20 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   function pause() {
     const hadWork = Boolean(refining || idleHandle || idleTimer);
     cancelIdle(true);
-    if (!dead && !model.complete && (hadWork || chapters.length > 1)) scheduleIdle();
+    if (!dead && !model.complete && (hadWork || chapters.length > 1)) scheduleIdle(pendingLayoutReconcile);
+  }
+
+  function reconcileOnLeave() {
+    if (dead) return;
+    if (flow.active && !flow.active._chunked && (flow.active.chapter?.blocks?.length || 0) <= MAX_DOM_BLOCKS) capture(flow.active);
+    model.releaseHold();
+    if (model.complete) {
+      pendingLayoutReconcile = false;
+      displayFloor = 0;
+      displayCeil = Infinity;
+      model.reconcileNow();
+    }
+    writeCache(currentKey, { flushing: true });
   }
 
   return {
@@ -1606,10 +1688,9 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     get certain() { return model.certain && displayFloor === 0 && displayCeil === Infinity; },
     get exactCount() { return model.exactCount; },
     pause,
+    reconcileOnLeave,
     destroy() {
-      if (flow.active && !flow.active._chunked && (flow.active.chapter?.blocks?.length || 0) <= MAX_DOM_BLOCKS) capture(flow.active);
-      model.releaseHold();
-      writeCache(currentKey, { flushing: true });
+      reconcileOnLeave();
       dead = true;
       cancelIdle(false);
     },
