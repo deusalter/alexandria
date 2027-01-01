@@ -58,8 +58,9 @@ const cloth = id => (id.startsWith('note:') ? 'var(--p-you)' : within(id).find(x
 const yearOf = n => within(n.id).find(x => x.yearLabel && x.year === n.year)?.yearLabel || (n.year < 0 ? `${-n.year} BC` : n.year);
 /* A chapter goes by "Its book · Its name": the book is said small, above. */
 const split = n => {
-  const at = n.title.indexOf(' · ');
-  return at > 0 && A.typeOf(n.id) !== 'work' ? [n.title.slice(0, at), n.title.slice(at + 3)] : [null, n.title];
+  const raw = plainLine(n.title, { ellipsis: false });
+  const at = raw.indexOf(' · ');
+  return at > 0 && A.typeOf(n.id) !== 'work' ? [raw.slice(0, at), raw.slice(at + 3)] : [null, raw];
 };
 const kindOf = n =>
   [isChapter(n.id) ? 'chapter' : THING[n.kind] || n.kind, n.by === 'book' ? null : provLabel(n.by), yearOf(n)].filter(Boolean).join(' · ');
@@ -171,8 +172,11 @@ export function graphCard(stage, tell, opts = {}) {
       ...n.ties.filter(t => t.marked).sort((a, b) => at.get(a).localeCompare(at.get(b), 'en', { numeric: true })),
       ...n.ties.filter(inside).sort((a, b) => at.get(a).localeCompare(at.get(b), 'en', { numeric: true })),
     ];
-    const book = (split(n)[0] || n.title) + ' · ';
-    const short = title => (title.startsWith(book) ? title.slice(book.length) : title);
+    const book = (split(n)[0] || plainLine(n.title, { ellipsis: false })) + ' · ';
+    const short = title => {
+      const clean = plainLine(title, { ellipsis: false });
+      return clean.startsWith(book) ? clean.slice(book.length) : clean;
+    };
     const word = t => (t.marked ? 'marked' : t.named ? 'named in' : !inside(t) ? TIE[t.kind] || t.kind : n.kind === 'work' || n.kind === 'author' ? 'holds' : 'in');
     let last = '';
     const many = new Map(); // how many of each word: of a long list only the first are shown until you ask
@@ -623,9 +627,10 @@ export function graphFind(foot, tell) {
         announce('Nothing by that name');
       }
       const titleOf = n => {
-        const at = n.kind === 'folder' ? n.title.indexOf(' · ') : -1;
-        if (at > 0) return h('span', { class: 'gc-to' }, h('span', { class: 'gc-pre' }, n.title.slice(0, at + 3)), n.title.slice(at + 3));
-        return h('span', { class: 'gc-to' }, n.title);
+        const clean = plainLine(n.title, { ellipsis: false });
+        const at = n.kind === 'folder' ? clean.indexOf(' · ') : -1;
+        if (at > 0) return h('span', { class: 'gc-to' }, h('span', { class: 'gc-pre' }, clean.slice(0, at + 3)), clean.slice(at + 3));
+        return h('span', { class: 'gc-to' }, clean);
       };
       const more = m.total > shown.length ? h('li', { class: 'gc-kind' }, `and ${m.total - shown.length} more`) : null;
       list.replaceChildren(

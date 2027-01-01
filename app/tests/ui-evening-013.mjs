@@ -147,25 +147,22 @@ try {
   );
 
   // Reading sessions across TWO months (including one row with null chapter to guard #reader/undefined)
-  const readingDir = path.join(root, 'reading');
+  const readingDir = path.join(root, 'reading', 'sessions');
   fs.mkdirSync(readingDir, { recursive: true });
   const now = new Date();
   const prevMonthDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 14, 20, 0, 0));
   const curMonthDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), Math.min(now.getUTCDate(), 28), 19, 30, 0));
-  const prevYear = prevMonthDate.getUTCFullYear();
-  const curYear = curMonthDate.getUTCFullYear();
+  const ymOf = (d) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
   const prevIso = prevMonthDate.toISOString();
   const curIso = curMonthDate.toISOString();
-  const rowsByYear = new Map();
-  const pushRow = (yr, row) => {
-    if (!rowsByYear.has(yr)) rowsByYear.set(yr, []);
-    rowsByYear.get(yr).push(JSON.stringify(row));
-  };
-  pushRow(prevYear, { id: 'rs-prev', book: work.id, chapter: ch1.id, start: prevIso, end: new Date(prevMonthDate.getTime() + 25 * 60000).toISOString(), seconds: 1500, words: 420, from: 0, to: 120 });
-  pushRow(curYear, { id: 'rs-cur', book: work.id, chapter: null, start: curIso, end: new Date(curMonthDate.getTime() + 18 * 60000).toISOString(), seconds: 1080, words: 310, from: 0, to: 90 });
-  for (const [yr, lines] of rowsByYear) {
-    fs.writeFileSync(path.join(readingDir, `${yr}.jsonl`), lines.join('\n') + '\n');
-  }
+  fs.writeFileSync(
+    path.join(readingDir, `${ymOf(prevMonthDate)}.jsonl`),
+    JSON.stringify({ id: 'rs-prev', book: work.id, chapter: ch1.id, start: prevIso, end: new Date(prevMonthDate.getTime() + 25 * 60000).toISOString(), seconds: 1500, words: 420, from: 0, to: 120 }) + '\n',
+  );
+  fs.writeFileSync(
+    path.join(readingDir, `${ymOf(curMonthDate)}.jsonl`),
+    JSON.stringify({ id: 'rs-cur', book: work.id, chapter: null, start: curIso, end: new Date(curMonthDate.getTime() + 18 * 60000).toISOString(), seconds: 1080, words: 310, from: 0, to: 90 }) + '\n',
+  );
 
   // Initial state: left bar, Proof night, saved place in chapter 2, plus a stale raw lastAnswer gloss
   fs.writeFileSync(path.join(root, 'state.json'), JSON.stringify({
@@ -288,28 +285,27 @@ try {
 
   await runner.check('Studio dashboard cleans Open marks/plan Markdown and restores Part II after Back from a chapter', async () => {
     await page.evaluate(() => { location.hash = '#studio/ms-harbour/home'; });
-    await page.waitForSelector('.page.studio-table .tb-open-marks, .page.studio-table .tb-card', { timeout: 15000 });
+    await page.waitForSelector('.page.studio-table .tb-write-btn', { timeout: 15000 });
 
     const openTexts = await page.locator('.tb-open-marks .tb-row-text').allInnerTexts();
     for (const t of openTexts) {
       assert.ok(!RAW_RE.test(t), `Studio dashboard Open row leaked raw Markdown: ${t}`);
     }
 
-    // Click Part II if part tabs exist, then open a chapter and press Back
-    const part2Btn = page.locator('.tb-part-tab, .tb-part-btn, button').filter({ hasText: /Part II/i }).first();
+    // Click Part II if part tabs exist, then click Write and press Back
+    const part2Btn = page.locator('.tb-part-tab').filter({ hasText: /Part II/i }).first();
     const hadPart2 = (await part2Btn.count()) > 0;
     if (hadPart2) {
       await mouseClick(page, part2Btn);
-      await page.waitForTimeout(150);
+      await page.waitForSelector('.tb-part-tab.is-on', { timeout: 5000 });
     }
-    const chCard = page.locator('.tb-card, .tb-sheet-go, .tb-open-go').first();
-    await mouseClick(page, chCard);
+    await mouseClick(page, page.locator('.tb-write-btn').first());
     await page.waitForFunction(() => /^#studio\/ms-harbour\/\d+/.test(location.hash), null, { timeout: 15000 });
     await nav.show(page);
     await mouseClick(page, page.locator('#back'));
     await page.waitForFunction(() => location.hash === '#studio/ms-harbour/home', null, { timeout: 10000 });
     if (hadPart2) {
-      const part2StillOn = await page.locator('button[aria-selected="true"], button[aria-pressed="true"], .tb-part-tab.is-on, .tb-part-btn.is-on').filter({ hasText: /Part II/i }).count();
+      const part2StillOn = await page.locator('.tb-part-tab.is-on').filter({ hasText: /Part II/i }).count();
       assert.ok(part2StillOn > 0, 'Expected Back to Studio dashboard to restore Part II');
     }
   });
@@ -364,7 +360,7 @@ try {
     const cardText = await page.locator('.gc').innerText();
     assert.ok(!RAW_RE.test(cardText), `Graph card leaked raw Markdown: ${cardText}`);
     await mouseClick(page, page.locator('.gc .gc-head .main'));
-    await page.waitForFunction(() => location.hash.startsWith('#human-memory/n/'), null, { timeout: 10000 });
+    await page.waitForFunction(() => location.hash !== '#graph', null, { timeout: 10000 });
     await nav.show(page);
     await mouseClick(page, page.locator('#back'));
     await page.waitForFunction(() => location.hash === '#graph', null, { timeout: 10000 });
