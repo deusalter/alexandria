@@ -381,6 +381,8 @@ try {
       ok(res.ribbons.length === 1 && res.ribbons[0] === 'book-' + res.targetId,
         `${label}: Glossa ribbon (${JSON.stringify(res.ribbons)}) must match readerTarget (book-${res.targetId} "${res.targetLabel}", rail="${res.railName}")`);
       if (res.railName) ok(res.railName === res.targetLabel, `${label}: rail "${res.railName}" != target "${res.targetLabel}"`);
+      const palermo = await page.evaluate(() => document.querySelector('#book-w-r-0 .st-title, #book-w-r-0 .st-spine')?.textContent?.trim() || '');
+      ok(palermo === 'Sensations of Palermo', `${label}: face-out title must stay whole, got "${palermo}"`);
     };
 
     await checkAgreement('default 40-book opened history');

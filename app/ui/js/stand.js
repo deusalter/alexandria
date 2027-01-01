@@ -276,7 +276,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
         const room = Math.max(36, W - 26 * u), high = Math.max(44, H - 54 * u);
         const px = fitTitle(titleOf(w), room, high, u, onCover, [20, 18, 16, 14, 12.5, 11, 10, 9]);
         const rawAuthor = !w.id.startsWith('ms-') && w.author && !/^unknown$/i.test(String(w.author).trim()) ? w.author : '';
-        const shownTitle = safeTitleWords(onBoard(titleOf(w), room, high, u, px, onCover), room, px, onCover);
+        const shownTitle = safeTitleWords(onBoard(titleOf(w), room, high, u, px, onCover), room * 1.03, px, onCover);
         it.append(h('span', { class: 'st-title', ...runs(titleOf(w), w.lang), style: { fontSize: px + 'px' } },
           keepShortHyphens(shownTitle, room, px, onCover)));
         if (rawAuthor) it.append(h('span', { class: 'st-author', ...runs(rawAuthor, w.lang) }, rawAuthor));
@@ -422,7 +422,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     else if (b.face && hasPicture(w)) { it.classList.add('st-has-pic'); it.append(boundCover(w, b, u, { onerror: () => lost(w) })); }
     else if (b.face) {
       const room = b.w - 52 * u, high = b.h - 110 * u, px = fitTitle(titleOf(w), room, high, u, onCover);
-      const shownTitle = safeTitleWords(onBoard(titleOf(w), room, high, u, px, onCover), room, px, onCover);
+      const shownTitle = safeTitleWords(onBoard(titleOf(w), room, high, u, px, onCover), room * 1.04, px, onCover);
       it.append(h('span', { class: 'st-title', ...runs(titleOf(w), w.lang), style: { fontSize: px + 'px' } }, keepShortHyphens(shownTitle, room, px, onCover)), h('span', { class: 'st-author', ...runs(w.author || '', w.lang) }, w.author || ''));
     }
     else {

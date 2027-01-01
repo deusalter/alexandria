@@ -490,7 +490,7 @@ export function shelf(el, ctx) {
     else if (b.face) {
       const measureCov = (text, px) => widthOf(text, px, 'cover');
       const room = b.w - 62 * u;
-      const shown = safeTitleWords(onBoard(titleOf(w), room, b.h - 100 * u, u, d.cover.px, measureCov), room, d.cover.px, measureCov);
+      const shown = safeTitleWords(onBoard(titleOf(w), room, b.h - 100 * u, u, d.cover.px, measureCov), room * 1.04, d.cover.px, measureCov);
       it.append(h('span', { class: 'm-title', ...runs(titleOf(w), w.lang), style: { fontSize: d.cover.px + 'px' } }, keepShortHyphens(shown, room, d.cover.px, measureCov)), h('span', { class: 'm-author', ...runs(w.author || '', w.lang) }, w.author || ''));
     }
     else {
