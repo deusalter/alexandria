@@ -1098,7 +1098,7 @@ async function begin() {
     e.preventDefault();
     pinchBy(e);
   }, { passive: false });
-  const mine = () => { lastPicked = null; follows = false; followLand = -1; slow = 0; };
+  const mine = () => { lastPicked = null; follows = false; followLand = -1; enteredTravel = false; slow = 0; };
   let wheeledOut = false;
   function zoomAt(times, x, y, direct = false) {
     mine();
@@ -1117,15 +1117,23 @@ async function begin() {
     }
     sched.wake();
   }
-  let enteredLand = -1, enteredZoom = 0, followLand = -1;
+  let enteredLand = -1, enteredZoom = 0, enteredTravel = false, followLand = -1;
+  const inLandTree = (k, ancestor) => {
+    for (let a = k; a >= 0; a = lands[a].parent) if (a === ancestor) return true;
+    return false;
+  };
   function goLand(k, { follow = false } = {}) {
     lastPicked = null;
+    if (arranged && arranged.userOnlyLand() >= 0 && !inLandTree(k, arranged.userOnlyLand())) {
+      arranged.clearUserOnly();
+    }
     const f = room();
     mine();
     app?.went();
     const v = holdingLands([k], { x: f.x + 24, y: f.y + 24, w: f.w - 48, h: f.h - 48 }, 6, 1.04);
     enteredLand = k;
     enteredZoom = v[2];
+    enteredTravel = true;
     followLand = follow && (moving || goal != null) ? k : -1;
     goTo(v);
   }
@@ -1137,24 +1145,67 @@ async function begin() {
   function crumbs() {
     if (travels && !slow && clock % 0.12 > 0.03) return;
     const f = room(), mx = f.x + f.w / 2, my = f.y + f.h / 2;
+    const minDim = Math.min(f.w, f.h);
+    const descendFrom = start => {
+      let cur = start;
+      for (;;) {
+        const list = cur < 0 ? tops : lands[cur].kids;
+        let best = -1, bestD = Infinity;
+        for (let idx = 0; idx < list.length; idx++) {
+          const i = list[idx], l = lands[i];
+          if (!l?.name) continue;
+          const half = l.inner * cam.k;
+          if (half <= minDim * 0.36) continue;
+          const d = Math.hypot(X(N + i) - mx, Y(N + i) - my);
+          if (d < half && d < bestD) { best = i; bestD = d; }
+        }
+        if (best < 0) break;
+        cur = best;
+      }
+      return cur;
+    };
+    if (!travels) enteredTravel = false;
     let k = -1;
     const onlyLand = arranged ? arranged.userOnlyLand() : -1;
     if (onlyLand >= 0 && lands[onlyLand]?.name) {
-      k = onlyLand;
+      k = descendFrom(onlyLand);
+      if (k === onlyLand && enteredLand >= 0 && lands[enteredLand]?.name && inLandTree(enteredLand, onlyLand)) {
+        const dEntered = Math.hypot(X(N + enteredLand) - mx, Y(N + enteredLand) - my);
+        const reach = Math.max(lands[enteredLand].r * cam.k, 120);
+        if (enteredTravel || (cam.k >= enteredZoom * 0.7 && dEntered < reach)) k = enteredLand;
+        else enteredLand = -1;
+      }
     } else {
       if (follows) enteredLand = -1;
       if (!follows) {
-        for (let i = 0; i < lands.length; i++) {
-          const l = lands[i], half = l.inner * cam.k;
-          if (l.name && l.parent === (k < 0 ? -1 : k) && half > Math.min(f.w, f.h) * 0.36 && Math.hypot(X(N + i) - mx, Y(N + i) - my) < half) (k = i), (i = -1);
-          if (i < 0) i = k;
-        }
-        if (k < 0 && enteredLand >= 0 && lands[enteredLand]?.name) {
-          const reach = Math.max(lands[enteredLand].inner * cam.k * 1.4, 200);
-          if ((travels || cam.k >= enteredZoom * 0.7) && Math.hypot(X(N + enteredLand) - mx, Y(N + enteredLand) - my) < reach) {
-            k = enteredLand;
-          } else if (!travels) {
+        if (enteredTravel && enteredLand >= 0 && lands[enteredLand]?.name) {
+          k = enteredLand;
+        } else {
+          k = descendFrom(-1);
+          if (k >= 0 && enteredLand >= 0 && !inLandTree(k, enteredLand) && !inLandTree(enteredLand, k)) {
             enteredLand = -1;
+          }
+          if ((k < 0 || (enteredLand >= 0 && k !== enteredLand && inLandTree(enteredLand, k))) && enteredLand >= 0 && lands[enteredLand]?.name) {
+            const dEntered = Math.hypot(X(N + enteredLand) - mx, Y(N + enteredLand) - my);
+            const reach = Math.max(lands[enteredLand].r * cam.k, 120);
+            const enteredTop = topOf(enteredLand);
+            let overOtherTop = false;
+            if (k < 0) {
+              for (let ti = 0; ti < tops.length; ti++) {
+                const t = tops[ti];
+                if (t === enteredTop || !lands[t]?.name) continue;
+                const dt = Math.hypot(X(N + t) - mx, Y(N + t) - my);
+                if (dt < lands[t].r * cam.k || dt < dEntered) {
+                  overOtherTop = true;
+                  break;
+                }
+              }
+            }
+            if (!overOtherTop && cam.k >= enteredZoom * 0.7 && dEntered < reach) {
+              k = enteredLand;
+            } else {
+              enteredLand = -1;
+            }
           }
         }
       }
@@ -1419,6 +1470,7 @@ async function begin() {
     setView: v => {
       if (!v) return;
       mine();
+      enteredLand = -1;
       const [nx, ny] = keepIn(v.x, v.y);
       goTo([nx, ny, v.k]);
     },
@@ -1436,12 +1488,16 @@ async function begin() {
         v[2] = nz;
       }
       const [nx, ny] = keepIn(v[0], v[1]);
+      enteredLand = lands[k]?.name ? k : -1;
+      enteredZoom = v[2];
+      enteredTravel = enteredLand >= 0;
       goTo([nx, ny, v[2]]);
     },
     frameNodes: (list, zoom) => {
       if (!list.length) return;
       const f = room();
       mine();
+      enteredLand = -1;
       const v = around(list.map(i => [at[2 * i], at[2 * i + 1], 14]), f, 4, 1.65);
       if (zoom != null) {
         const nz = clamp(zoom, limit(), NEAREST);
@@ -1454,7 +1510,7 @@ async function begin() {
       const [nx, ny] = keepIn(v[0], v[1]);
       goTo([nx, ny, v[2]]);
     },
-    frameWhole: () => { follows = true; slow = 0; goTo(whole_()); },
+    frameWhole: () => { follows = true; enteredLand = -1; slow = 0; goTo(whole_()); },
     holdNode: (i, x, y) => worker.postMessage({ op: 'hold', i, x, y, pin: true }),
     dropNode: i => worker.postMessage({ op: 'drop', i, pin: true }),
     onVisualChange: ({ colourChanged, lightChanged }) => {
@@ -1481,6 +1537,7 @@ async function begin() {
     light: set => { litSet = set && set.size ? set : set ? new Set() : null; outstanding(); },
     bring: (list, free) => {
       mine();
+      enteredLand = -1;
       const one = list.length === 1;
       const pts = (one ? [list[0], ...tied[list[0]].slice(0, 60).map(k => (edges[k].source === list[0] ? edges[k].target : edges[k].source))] : list).map(i => [at[2 * i], at[2 * i + 1], 14]);
       let v = around(pts, free, 3.4, 1.25);
@@ -1490,8 +1547,8 @@ async function begin() {
     at: i => { const x = X(i), y = Y(i); return x < 0 || y < 0 || x > W || y > H ? null : [x, y]; },
     freed: () => { placeWay(); sched.wake(); },
     view,
-    giveBack: v => v && (mine(), goTo([v.x, v.y, v.k])),
-    restore: v => v && (mine(), jump([v.x, v.y, v.k])),
+    giveBack: v => v && (mine(), enteredLand = -1, goTo([v.x, v.y, v.k])),
+    restore: v => v && (mine(), enteredLand = -1, jump([v.x, v.y, v.k])),
     move: (dx, dy) => { mine(); anchor = null; to.x += (dx * W) / to.k; to.y += (dy * H) / to.k; travels = true; },
     zoom: times => { const f = room(); zoomAt(times, f.x + f.w / 2, f.y + f.h / 2); },
     zoomAt,
@@ -1508,7 +1565,7 @@ async function begin() {
         return sx0 >= f.x - 24 && sx1 <= f.x + f.w + 24 && sy0 >= f.y - 24 && sy1 <= f.y + f.h + 24;
       });
     },
-    whole: () => { lastPicked = null; if (arranged.userOnlyLand() >= 0) arranged.clearUserOnly(); follows = true; slow = 0; goTo(whole_()); },
+    whole: () => { lastPicked = null; if (arranged.userOnlyLand() >= 0) arranged.clearUserOnly(); follows = true; enteredLand = -1; slow = 0; goTo(whole_()); },
     pickLink: linkAt,
     hovered: () => hover,
     ink: () => null,
@@ -1614,6 +1671,7 @@ async function begin() {
       const oldChosenId = chosen >= 0 ? nodes[chosen]?.id || null : null;
       const oldHoverId = hover >= 0 ? nodes[hover]?.id || null : null;
       const oldHoverLandId = hoverLand >= 0 ? lands[hoverLand]?.id || null : null;
+      const oldEnteredLandId = enteredLand >= 0 ? lands[enteredLand]?.id || null : null;
       const oldLitIds = litSet ? new Set([...litSet].map(i => nodes[i]?.id).filter(Boolean)) : null;
 
       const nextNodes = nextGraph.nodes;
@@ -1887,6 +1945,8 @@ async function begin() {
       chosen = mapNodeId(oldChosenId);
       hover = mapNodeId(oldHoverId);
       hoverLand = oldHoverLandId && newLandById.has(oldHoverLandId) ? newLandById.get(oldHoverLandId) : -1;
+      enteredLand = oldEnteredLandId && newLandById.has(oldEnteredLandId) ? newLandById.get(oldEnteredLandId) : -1;
+      if (enteredLand < 0) enteredZoom = 0;
       followLand = -1;
       if (chosenLink >= edges.length) chosenLink = -1;
       if (oldLitIds) {
