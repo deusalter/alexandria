@@ -136,7 +136,14 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
       hasFrontBlock = blocks[0]?.kind === 'front',
       headingNow = hasFrontBlock && ctx.heading ? String(typeof ctx.heading === 'function' ? ctx.heading() : ctx.heading || '').trim() : '',
       bodyTags = hasFrontBlock && ctx.heading ? bodyTagsOf() : null,
-      frontSig = bodyTags ? `\x1f${headingNow.toLowerCase()}\x1f${[...bodyTags].sort().join(',')}` : '';
+      datesNow = hasFrontBlock && ctx.fileDates ? (typeof ctx.fileDates === 'function' ? ctx.fileDates() : ctx.fileDates) : null,
+      dayKey = ms => {
+        const n = Number(ms);
+        if (!Number.isFinite(n) || n <= 0) return '';
+        const d = new Date(n);
+        return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}/${d.toISOString().slice(0, 10)}`;
+      },
+      frontSig = bodyTags ? `\x1f${headingNow.toLowerCase()}\x1f${[...bodyTags].sort().join(',')}\x1f${dayKey(datesNow?.created)}\x1f${dayKey(datesNow?.updated)}` : '';
     // A block that reads the same is the same element: a long page keeps its place, and only what changed is drawn. Those
     // above what you wrote and those below it are known by where they stand, the others by what they say.
     const fresh = [],

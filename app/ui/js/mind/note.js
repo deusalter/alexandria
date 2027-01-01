@@ -90,6 +90,7 @@ export async function note(P, at) {
   if (!P.beside) state.about = { ask: () => P.work?.ask(), get ref() { return P.path && P.page.isConnected ? 'note:' + P.path : null; }, get title() { return P.path ? stem(P.path) : ''; } };
   const madeHere = !P.path;
   let { mtime, rev, saved } = mine || { mtime: n.mtimeMs, rev: n.rev || null, saved: n.content },
+    bornMs = n.birthtimeMs ?? null,
     back = null,
     busy = null,
     timer = null,
@@ -236,6 +237,7 @@ export async function note(P, at) {
       }),
     base: (text, how) => writtenBase(text, P.path, ctx, how),
     heading: () => title.value.trim() || (P.path ? stem(P.path) : ''),
+    fileDates: () => ({ updated: mtime, created: bornMs }),
     blanks: true,
     up: () => {
       title.focus();
@@ -506,7 +508,9 @@ export async function note(P, at) {
     if (!now || now.content == null) return 'conflict';
     if (now.content === saved) {
       mtime = now.mtimeMs ?? mtime;
+      if (now.birthtimeMs != null) bornMs = now.birthtimeMs;
       rev = now.rev || rev;
+      body?.refreshFront?.();
       return 'same';
     }
     const mine = body.text();
@@ -514,7 +518,9 @@ export async function note(P, at) {
       if (!body.follow(now.content)) return 'wait';
       saved = now.content;
       mtime = now.mtimeMs ?? mtime;
+      if (now.birthtimeMs != null) bornMs = now.birthtimeMs;
       rev = now.rev || null;
+      body?.refreshFront?.();
       sameName(body.el, P);
       if (untitled && !title.value.trim()) fit();
       return 'merged';
@@ -524,7 +530,9 @@ export async function note(P, at) {
     if (!body.follow(got.text, got.shift)) return 'wait';
     saved = now.content;
     mtime = now.mtimeMs ?? mtime;
+    if (now.birthtimeMs != null) bornMs = now.birthtimeMs;
     rev = now.rev || null;
+    body?.refreshFront?.();
     sameName(body.el, P);
     if (untitled && !title.value.trim()) fit();
     if (schedule && body.text() !== saved) {
@@ -559,7 +567,9 @@ export async function note(P, at) {
         templateStartedClosed = false;
       }
       mtime = s.note.mtimeMs;
+      if (s.note.birthtimeMs != null) bornMs = s.note.birthtimeMs;
       rev = s.note.rev || null;
+      body?.refreshFront?.();
       wroteIn({ path: P.path }, saved, text);
       saved = text;
       if (s.note?.title && syncNoteTitle(P.path, s.note.title)) nowOpen()?.redrawColumn?.(false);
@@ -785,7 +795,9 @@ export async function note(P, at) {
     if (away) back = leaves(P.path, page);
     wasIn(P.path, undefined, made.note.title);
     mtime = made.note.mtimeMs;
+    if (made.note.birthtimeMs != null) bornMs = made.note.birthtimeMs;
     rev = made.note.rev || null;
+    body?.refreshFront?.();
     wroteIn({ path: P.path }, given || '', text);
     saved = text;
     untitled = !(name && named); // a name you give meanwhile is asked for next
