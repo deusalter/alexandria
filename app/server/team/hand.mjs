@@ -1,16 +1,43 @@
 // An agent's hand on a text: what it hands in, where exactly each change stands, and how it goes in and comes out again.
 // Nothing here reads or writes a file. A text is always with plain line ends; `asItWas` gives a file its own back.
 import { anchor, locate, reworded, runs } from '../../ui/desk/passage.js';
+import { endsOf, withEnds } from '../../ui/js/mind/line-ends.js';
 import { known, placeOf } from '../../ui/team/near.js';
 import { placesOf } from '../../ui/desk/withheld.js';
 import { wordsIn } from '../../ui/studio/count.js';
+import { computeLineDiff } from '../line-diff.mjs';
 import { curled, flat, guarded } from '../manuscripts/suggestions.mjs';
 import { LARGE_DELETE_WORDS } from '../manuscripts/versions.mjs';
 
 const MOST_CHANGES = 60, MOST_PAGES = 12, LONGEST_PAGE = 60_000, LONGEST_CHANGE = 30_000, MOST_SEEN = 12;
 
 export const plain = (raw) => raw.replace(/\r\n?/g, '\n');
-export const asItWas = (raw, text) => (/\r\n/.test(raw) ? text.replace(/\n/g, '\r\n') : text);
+/** Restores `raw`'s line endings onto `text`, keeping pure LF/CRLF/CR, BOM, and per-line mixed endings intact. */
+export function asItWas(raw, text) {
+  const ends = endsOf(raw);
+  if (typeof ends === 'string') return withEnds(text, ends);
+  const diff = computeLineDiff(plain(raw), text);
+  const outEnds = [];
+  let ai = 0;
+  for (let k = 0; k < diff.length;) {
+    if (diff[k].type === 'same') {
+      outEnds.push(ends[ai] || outEnds.at(-1) || '\n');
+      ai++;
+      k++;
+      continue;
+    }
+    const remStart = ai;
+    let rem = 0, add = 0;
+    while (k < diff.length && diff[k].type !== 'same') {
+      if (diff[k].type === 'removed') { rem++; ai++; } else add++;
+      k++;
+    }
+    const like = ends[remStart + Math.min(rem, add) - 1] || ends[remStart] || outEnds.at(-1) || ends[0] || '\n';
+    for (let j = 0; j < add; j++) outEnds.push((j < rem ? ends[remStart + j] : null) || like);
+  }
+  const newlines = (text.match(/\n/g) || []).length;
+  return withEnds(text, outEnds.slice(0, newlines));
+}
 export const tidy = (s, most) => s.replace(/\s+/g, ' ').trim().slice(0, most);
 
 // ---- what it hands in ----

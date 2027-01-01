@@ -24,7 +24,7 @@ import {
   renderFormattedInline,
   tailParagraphs,
 } from './table-plan.js';
-import { nn, UNTITLED } from './basics.js';
+import { nn, stoppedChapterOf, UNTITLED } from './basics.js';
 
 const num = (n) => Number(n || 0).toLocaleString('en');
 const plural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
@@ -139,20 +139,9 @@ function keepTableCache(msId, patch) {
 export function mountTable(host, route, ctx) {
   const arg = String(route.arg || '');
   const argId = arg.endsWith('/table') ? arg.slice(0, -6) : arg.endsWith('/home') ? arg.slice(0, -5) : arg.split('/')[0];
-  const lastRaw = String(ctx.store.get('last.studio', '') || ''), [lastId, lastChStr] = lastRaw.split('/');
+  const lastRaw = String(ctx.store.get('last.studio', '') || ''), [lastId] = lastRaw.split('/');
   const knownIds = (ctx.A.manuscripts || []).map((m) => m.id);
   const msId = (argId && knownIds.includes(argId) && argId) || (lastId && knownIds.includes(lastId) && lastId) || knownIds[0] || argId;
-  if (argId && argId === msId && lastId !== msId) {
-    const mObj = (ctx.A.manuscripts || []).find((m) => m.id === msId);
-    if (mObj) {
-      const savedPlace = ctx.store.get('place.' + msId, null);
-      const chs = mObj.chapters || [];
-      const n = savedPlace?.kind === 'chapter' && chs.some((c) => Number(c.n) === Number(savedPlace.n))
-        ? Number(savedPlace.n)
-        : Number(chs[0]?.n || 0);
-      ctx.store.set('last.studio', n ? `${msId}/${nn(n)}` : msId);
-    }
-  }
   const dismissKey = `table.dismissed.${msId}`;
 
   const UNSET = Symbol('unset');
@@ -244,14 +233,8 @@ export function mountTable(host, route, ctx) {
     if (!chs.length) return 1;
     const qCh = Number(route.query?.get?.('ch'));
     if (qCh && chs.some((c) => Number(c.n) === qCh)) return qCh;
-    const eligible = chs.some(c => proseOf(c.n).trim()) ? chs.filter(c => proseOf(c.n).trim()) : chs;
-    const kept = ctx.store.get('place.' + msId, null);
-    if (kept?.kind === 'chapter' && eligible.some((c) => Number(c.n) === Number(kept.n))) return Number(kept.n);
-    const lastCh = Number(lastChStr) || null;
-    if (lastId === msId && lastCh && eligible.some((c) => Number(c.n) === lastCh)) return lastCh;
-    let best = null;
-    for (const c of chs) { if ((c.words || 0) > 0 && (!best || String(c.lastEdited || '') >= String(best.lastEdited || ''))) best = c; }
-    return Number((best || eligible[0]).n);
+    const ch = stoppedChapterOf({ id: msId, chapters: chs }, ctx.store, { proseOf });
+    return Number((ch || chs[0]).n);
   }
 
   function openChapterAt(n, rawOffset = null, suffix = '') {

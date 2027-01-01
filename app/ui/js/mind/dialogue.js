@@ -51,6 +51,7 @@ export function dialogue(act) {
   const send = h('button', { type: 'submit', class: 'mbt dl-send' }, 'Ask');
   const who = h('div', { class: 'dl-who', role: 'group', 'aria-label': 'Who answers' }),
     modelSlot = h('div', { class: 'dl-model-slot', hidden: true }),
+    failedRow = h('div', { class: 'dl-failed-draft', role: 'status', hidden: true }),
     foot = h('div', { class: 'dl-foot' }),
     notice = h('p', { class: 'dl-notice', hidden: true }),
     way = h('div', { hidden: true }),
@@ -76,6 +77,7 @@ export function dialogue(act) {
     title,
     said,
     form,
+    failedRow,
     who,
     modelSlot,
     beside,
@@ -570,6 +572,24 @@ export function dialogue(act) {
     if (turned) grow(); // the question has more room beside it, or less
     notice.hidden = !now.notice;
     notice.textContent = now.notice || '';
+    const fd = !now.turns.length && !now.slip && !busy ? now.failedDraft : null;
+    failedRow.hidden = !fd;
+    if (fd) {
+      const detail = fd.shut
+        ? act.named(fd.shut) + ' is private.'
+        : fd.leftOut
+          ? `${fd.leftOut.label || 'This'} is left out for this book.`
+          : fd.error
+            ? whyNow(fd.error, fd.at)
+            : '';
+      const msg = detail && /\bfail/i.test(detail) ? detail : detail ? `Last answer failed — ${detail}` : 'Last answer failed.';
+      failedRow.replaceChildren(
+        h('span', { class: 'dl-failed-draft-msg' }, msg),
+        act.retryFailed ? button('Retry', () => act.retryFailed(), { class: 'mbt dl-retry-draft' }) : null,
+      );
+    } else {
+      failedRow.replaceChildren();
+    }
     way.hidden = !now.shut || !now.notice;
     way.replaceChildren(...(way.hidden ? [] : [h('div', { class: 'dl-again' }, button('Agents may read it', () => act.openForAll(now.shut)))]));
     if (act.grown) act.grown();
