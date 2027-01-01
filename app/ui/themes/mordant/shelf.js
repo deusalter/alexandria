@@ -457,8 +457,6 @@ export function shelf(el, ctx) {
       pinName.textContent = r.group;
     }
     pinName.style.top = 4 * look.u + 'px';
-    const nextHead = r.names.find((n) => n.x > 4);
-    pinName.style.maxWidth = nextHead ? Math.max(72, nextHead.x - 14 * look.u) + 'px' : '';
     pin.hidden = false;
   };
   el.addEventListener('scroll', () => { if (sizeNow() === size) stood = el.scrollTop; syncPin(); }, { passive: true });
