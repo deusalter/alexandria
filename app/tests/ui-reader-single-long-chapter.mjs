@@ -621,7 +621,10 @@ try {
     // After returning to the chapter directly at b1500 (no jump trail), the foot names the found chapter.
     await page.evaluate(() => { location.hash = '#library'; });
     await page.waitForSelector('.page.library', { timeout: 10000 });
-    await page.evaluate(() => { location.hash = '#reader/t-single-long-1?at=t-single-long-1:b1500'; });
+    // A link to words is a visit, with its way back in the foot. Here b1500 is your own place, and you come to it anew.
+    await page.evaluate(() => { window.AX.store.set('visiting', null); window.AX.store.set('place.w-single-long', { textId: 't-single-long-1', block: 't-single-long-1:b1500', at: 0, book: 0.75 }); location.hash = '#reader/t-single-long-1'; });
+    await page.evaluate(() => window.AX.store.flush?.());
+    await page.reload();   // a new start, with no way back left over from before
     await page.waitForFunction(() => Boolean(window.AX?.state?.page?.flow?.active?._chunksComplete) && /16 March 1884/.test(document.querySelector('.read-name')?.textContent || ''), null, { timeout: 15000 });
 
     // Stand on Chunk 1 (~page 19), record exact page & total, resize 1920 -> 1366x800 -> 1920, verify exact same page & total.

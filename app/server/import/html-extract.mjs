@@ -675,7 +675,7 @@ function getInlineFlags(node, cssHints) {
     sc = true;
   }
 
-  return { em, strong, sc, u: tag === 'u', mark: tag === 'mark', strike: tag === 'del' || tag === 's' || tag === 'strike', code: tag === 'code' || tag === 'kbd' || tag === 'samp' || tag === 'tt' };
+  return { em, strong, sc, u: tag === 'u', mark: tag === 'mark', strike: tag === 'del' || tag === 's' || tag === 'strike', sup: tag === 'sup', sub: tag === 'sub', code: tag === 'code' || tag === 'kbd' || tag === 'samp' || tag === 'tt' };
 }
 
 function getNodeIndent(node, cssHints) {
@@ -867,7 +867,7 @@ const readingText = (n) => n.type === 'text' ? n.data || '' : (n.children || [])
 // Note: Footnote marker text is KEPT in `text` with exact `[markerStart, markerEnd)` offsets,
 // so `epub.mjs` strips it ONLY when the reference actually resolves to a real footnote!
 
-const decorations = ['u', 'mark', 'strike'];
+const decorations = ['u', 'mark', 'strike', 'sup', 'sub'];
 function decorated(source, map = (ranges) => ranges) {
   const found = {};
   for (const key of decorations) if (source[key]?.length) found[key] = map(source[key]);
@@ -920,7 +920,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false, isPreformatted
       if (flags.strong) { if (curStrong < 0) curStrong = pos; } else if (curStrong >= 0) { strongRanges.push([curStrong, pos]); curStrong = -1; }
       if (flags.sc) { if (curSc < 0) curSc = pos; } else if (curSc >= 0) { scRanges.push([curSc, pos]); curSc = -1; }
       if (flags.code) { if (curCode < 0) curCode = pos; } else if (curCode >= 0) { codeRanges.push([curCode, pos]); curCode = -1; }
-      if (flags.u || flags.mark || flags.strike) {
+      if (decorations.some((k) => flags[k])) {
         for (const key of decorations) if (flags[key]) {
           const list = extra[key] ||= [], last = list.at(-1);
           if (last && last[1] === pos) last[1]++;
@@ -976,10 +976,10 @@ function normalizeSegmentList(segments, { preserveBreaks = false, isPreformatted
                 strong: pendingSpaceFlags.strong && seg.strong,
                 sc: pendingSpaceFlags.sc && seg.sc,
                 code: pendingSpaceFlags.code && seg.code,
-                u: pendingSpaceFlags.u && seg.u, mark: pendingSpaceFlags.mark && seg.mark, strike: pendingSpaceFlags.strike && seg.strike,
+                u: pendingSpaceFlags.u && seg.u, mark: pendingSpaceFlags.mark && seg.mark, strike: pendingSpaceFlags.strike && seg.strike, sup: pendingSpaceFlags.sup && seg.sup, sub: pendingSpaceFlags.sub && seg.sub,
                 dropcap: false,
               }
-              : { em: seg.em, strong: seg.strong, sc: seg.sc, code: seg.code, u: seg.u, mark: seg.mark, strike: seg.strike, dropcap: false };
+              : { em: seg.em, strong: seg.strong, sc: seg.sc, code: seg.code, u: seg.u, mark: seg.mark, strike: seg.strike, sup: seg.sup, sub: seg.sub, dropcap: false };
           }
         } else {
           const suppressSoftHyphenSpace = pendingSoftHyphen && pendingSpace && /^\p{L}/u.test(ch);
@@ -1006,7 +1006,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false, isPreformatted
                 (EAST_PUNCT_CP_RE.test(prevCp) && EAST_CORE_CP_RE.test(nextCp));
             }
             if (!suppressSoftHyphenSpace && !suppressAfterDropcap && !suppressEastWrap) {
-              if (pendingLineBreak && /\p{L}[-\u2010\u2011]$/u.test(out) && !/--$/.test(out) && /^\p{L}/u.test(ch)) {
+              if ((pendingLineBreak || pendingFromBr) && /\p{L}[-\u2010\u2011]$/u.test(out) && !/--$/.test(out) && /^\p{L}/u.test(ch)) {
                 lineHyphenAt.push(out.length - 1);
               }
               pushChar(' ', {
@@ -1014,7 +1014,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false, isPreformatted
                 strong: pendingSpaceFlags.strong && seg.strong,
                 sc: pendingSpaceFlags.sc && seg.sc,
                 code: pendingSpaceFlags.code && seg.code,
-                u: pendingSpaceFlags.u && seg.u, mark: pendingSpaceFlags.mark && seg.mark, strike: pendingSpaceFlags.strike && seg.strike,
+                u: pendingSpaceFlags.u && seg.u, mark: pendingSpaceFlags.mark && seg.mark, strike: pendingSpaceFlags.strike && seg.strike, sup: pendingSpaceFlags.sup && seg.sup, sub: pendingSpaceFlags.sub && seg.sub,
                 dropcap: false,
               });
             }
@@ -1196,7 +1196,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
         strong: state.strong,
         sc: state.sc,
         code: state.code,
-        u: state.u, mark: state.mark, strike: state.strike,
+        u: state.u, mark: state.mark, strike: state.strike, sup: state.sup, sub: state.sub,
         dropcap: state.dropcap,
         dropcapImage: state.dropcapImage,
         indent: state.indent,
@@ -1227,7 +1227,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
       const alt = collapseProseWhitespace(getAttr(n, 'alttext'));
       if (alt && !(NO_ALT_RE.test(alt) && extractPlainTextSimple(n).trim())) {
         hasAnyContent = true;
-        segments.push({ text: alt, em: state.em, strong: state.strong, sc: state.sc, u: state.u, mark: state.mark, strike: state.strike, dropcap: false, indent: state.indent });
+        segments.push({ text: alt, em: state.em, strong: state.strong, sc: state.sc, u: state.u, mark: state.mark, strike: state.strike, sup: state.sup, sub: state.sub, dropcap: false, indent: state.indent });
         return;
       }
       if (n.children) {
@@ -1256,7 +1256,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
       if (preserveBreaks) {
         segments.push({ lineBreak: true, indent: state.indent });
       } else {
-        segments.push({ text: ' ', em: state.em, strong: state.strong, sc: state.sc, u: state.u, mark: state.mark, strike: state.strike, dropcap: false, indent: 0, fromBr: true });
+        segments.push({ text: ' ', em: state.em, strong: state.strong, sc: state.sc, u: state.u, mark: state.mark, strike: state.strike, sup: state.sup, sub: state.sub, dropcap: false, indent: 0, fromBr: true });
       }
       return;
     }
@@ -1277,7 +1277,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
           em: state.em,
           strong: state.strong,
           sc: state.sc,
-        u: state.u, mark: state.mark, strike: state.strike,
+        u: state.u, mark: state.mark, strike: state.strike, sup: state.sup, sub: state.sub,
           dropcap: true,
           drawn: !n.apart,
           dropcapImage: imgRef,
@@ -1384,7 +1384,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
       strong: state.strong || ownFlags.strong,
       sc: state.sc || ownFlags.sc,
       code: state.code || ownFlags.code,
-      u: state.u || ownFlags.u, mark: state.mark || ownFlags.mark, strike: state.strike || ownFlags.strike,
+      u: state.u || ownFlags.u, mark: state.mark || ownFlags.mark, strike: state.strike || ownFlags.strike, sup: state.sup || ownFlags.sup, sub: state.sub || ownFlags.sub,
       dropcap: state.dropcap || isDcSpan,
       dropcapImage: state.dropcapImage,
       indent: lineIndent,
@@ -3000,6 +3000,14 @@ export function extractHtmlDocument(html, {
     }
     return false;
   }
+  function chapterHeading(node) {
+    for (let el = node; isElement(el); el = el.parent) {
+      const types = getEpubType(el);
+      if (types.includes('chapter') || getAttr(el, 'role') === 'doc-chapter') return true;
+      if (types.includes('part') || getAttr(el, 'role') === 'doc-part') break;
+    }
+    return false;
+  }
 
   function emitHeading(node, curDir, curLang) {
     const tag = tagName(node);
@@ -3043,6 +3051,7 @@ export function extractHtmlDocument(html, {
       pushTextItem({
         kind: 'h',
         ...(partHeading(node) && { partHeading: true }),
+        ...(chapterHeading(node) && { chapterHeading: true }),
         tag,
         level,
         text: rich.text,
@@ -3274,6 +3283,8 @@ export function extractHtmlDocument(html, {
           sc: rich.sc,
           ...decorated(rich),
           ruby: rich.ruby,
+          ...(rich.endsSoftHyphen ? { endsSoftHyphen: true } : {}),
+          ...(rich.lineHyphenAt ? { lineHyphenAt: rich.lineHyphenAt } : {}),
           ids,
           fnHrefs,
         };
@@ -3327,6 +3338,8 @@ export function extractHtmlDocument(html, {
       sc: rich.sc,
       ...decorated(rich),
       ruby: rich.ruby,
+      ...(rich.endsSoftHyphen ? { endsSoftHyphen: true } : {}),
+      ...(rich.lineHyphenAt ? { lineHyphenAt: rich.lineHyphenAt } : {}),
       ...(attribution ? { attribution } : {}),
       ids,
       fnHrefs,
@@ -3509,6 +3522,8 @@ export function extractHtmlDocument(html, {
         ...decorated(rich),
         ruby: rich.ruby,
         ...(rich.dropcap ? { dropcap: rich.dropcap } : {}),
+        ...(rich.endsSoftHyphen ? { endsSoftHyphen: true } : {}),
+        ...(rich.lineHyphenAt ? { lineHyphenAt: rich.lineHyphenAt } : {}),
         ids: flushPendingIds(chunkIds),
         fnHrefs,
       }, parentNode, curDir, curLang);

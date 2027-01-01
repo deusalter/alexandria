@@ -1,5 +1,5 @@
 /* Quick question at the chosen words: one line, Enter, a short answer in the shared leaf,
-   signed with agent and reported model, with "Ask <Stronger>" and "Keep". Gone on Esc unless kept. */
+   signed with agent and reported model, with "Ask <Stronger>" and "Keep". Closing while waiting lets the answer go on. */
 import { A, agentName, api, putSummons, refresh } from './archive.js';
 import { emit } from './bus.js';
 import { addressee, withoutHandle } from './card.js';
@@ -19,6 +19,50 @@ const normText = (s) => cleanText(s).replace(/\s+/g, ' ').trim().toLowerCase();
 
 const MAX_QUICK_CACHE = 80;
 const quickCache = new Map();
+const MAX_PENDING_QUICK = 20;
+const pendingSessions = []; // running or unseen quick sessions: closing the leaf never discards them
+
+function placeMatchKey(place, anchorPayload, book) {
+  return [place || 'reader', anchorPayload?.textId || anchorPayload?.ref || book || ''].join('\x1f');
+}
+
+function rememberPending(session) {
+  const idx = pendingSessions.indexOf(session);
+  if (idx >= 0) pendingSessions.splice(idx, 1);
+  pendingSessions.push(session);
+  while (pendingSessions.length > MAX_PENDING_QUICK) {
+    const drop = pendingSessions.findIndex((s) => s.status !== 'running');
+    pendingSessions.splice(drop >= 0 ? drop : 0, 1);
+  }
+}
+
+function dropPending(session) {
+  const idx = pendingSessions.indexOf(session);
+  if (idx >= 0) pendingSessions.splice(idx, 1);
+}
+
+function findPendingSession({ resumeSession = null, anchorPayload = null, place = 'reader', book = null, chosen = false } = {}) {
+  if (resumeSession) return resumeSession;
+  const wantAnchor = anchorMatchKey(anchorPayload);
+  if (wantAnchor) {
+    for (let i = pendingSessions.length - 1; i >= 0; i--) {
+      const s = pendingSessions[i];
+      if ((s.status === 'running' || !s.seen) && s.anchorKey === wantAnchor) return s;
+    }
+  }
+  if (!chosen) {
+    const wantPlace = placeMatchKey(place, anchorPayload, book);
+    for (let i = pendingSessions.length - 1; i >= 0; i--) {
+      const s = pendingSessions[i];
+      if ((s.status === 'running' || !s.seen) && s.placeKey === wantPlace) return s;
+    }
+  }
+  return null;
+}
+
+export function peekPendingQuick(opts = {}) {
+  return findPendingSession(opts);
+}
 
 function anchorMatchKey(a) {
   if (!a || typeof a !== 'object') return '';
@@ -115,6 +159,7 @@ if (typeof addEventListener === 'function') {
 const cleanDraft = (s) => String(s || '').replace(/\r\n?/g, '\n').trim();
 const takeDraft = () => { const prev = savedDraft; savedDraft = ''; return prev; };
 const mergeDraft = (...parts) => parts.map(cleanDraft).filter(Boolean).join('\n');
+const hasDraftLine = (haystack, needle) => Boolean(needle) && ('\n' + cleanDraft(haystack) + '\n').includes('\n' + cleanDraft(needle) + '\n');
 
 export const quickAskOpen = () => Boolean(active);
 
@@ -138,25 +183,42 @@ export function closeQuickAsk() {
  *   onKeep        (savedThread) => void — called when the reader clicks Keep
  *   onClose       ({ kept }) => void
  */
-export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, preferFacing = false, marginRects = null, initialWords = null, onDraftChange = null, onSent = null, onSaveDraft = null, anchorPayload, book, place = 'reader', from = null, onKeep, onRemove, onOpenConversation, onClose } = {}) {
+export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, preferFacing = false, marginRects = null, initialWords = null, failedDraft = null, draftKept = false, getDraft = null, onDraftChange = null, onSent = null, onSaveDraft = null, anchorPayload, book, place = 'reader', chosen = false, resumeSession = null, onReopen = null, from = null, onKeep, onRemove, onOpenConversation, onClose } = {}) {
   closeQuickAsk();
   closeModelPicker(false);
 
+  const restored = findPendingSession({ resumeSession, anchorPayload, place, book, chosen });
+  if (restored) {
+    if (restored.agent) agent = restored.agent;
+    if (restored.anchorPayload) anchorPayload = restored.anchorPayload;
+    if (restored.book) book = restored.book;
+    if (restored.place) place = restored.place;
+  }
+
   let hadDraft = false;
-  const persistDraft = (words) => {
+  let editingDraft = !restored;
+  const offerDraft = (words, failInfo = null) => {
+    const clean = cleanDraft(words);
+    if (!clean) return;
+    if (onSaveDraft) onSaveDraft(clean, failInfo);
+    else savedDraft = hasDraftLine(savedDraft, clean) ? savedDraft : mergeDraft(clean, savedDraft);
+  };
+  const syncBoxDraft = (words, opts = undefined) => {
+    if (!editingDraft) return;
     const clean = cleanDraft(words);
     if (clean) {
       hadDraft = true;
-      if (onSaveDraft) onSaveDraft(clean);
-      else savedDraft = mergeDraft(clean, savedDraft);
+      if (onDraftChange) onDraftChange(clean, opts);
+      else savedDraft = clean;
     } else if (hadDraft) {
       hadDraft = false;
-      if (onSaveDraft) onSaveDraft('');
+      if (onDraftChange) onDraftChange('', opts);
+      else savedDraft = '';
     }
   };
 
-  if (!agent) {
-    persistDraft(mergeDraft(initialWords, takeDraft()));
+  if (!agent && !restored) {
+    offerDraft(mergeDraft(initialWords, takeDraft()));
     let leaf;
     leaf = openLeaf({
       anchor,
@@ -174,23 +236,44 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
         onClose?.({ kept: false });
       },
     });
-    active = { leaf };
+    active = { leaf, draftToKeep: () => null, isEditing: () => false };
     return active;
   }
 
-  let run = null;
-  let lastQuestion = '';
-  let lastRawQuestion = '';
-  let lastAnswer = '';
-  let lastModel = null;
-  let lastRoute = null;
-  let kept = false;
-  let keptId = null;
-  let hasMoreTurns = false;
-  let escalated = false;
-  let reused = false;
+  let session = restored || {
+    agent,
+    anchorPayload,
+    anchorKey: anchorMatchKey(anchorPayload),
+    placeKey: placeMatchKey(place, anchorPayload, book),
+    book,
+    place,
+    run: null,
+    status: 'idle', // 'idle' | 'running' | 'done' | 'failed' | 'stopped'
+    question: '',
+    rawQuestion: '',
+    answer: '',
+    model: null,
+    route: null,
+    kept: false,
+    keptId: null,
+    hasMoreTurns: false,
+    escalated: false,
+    reused: false,
+    failed: false,
+    error: '',
+    failSaid: null,
+    trigger: 'quick',
+    quick: true,
+    modelOverride: undefined,
+    seen: true,
+    view: null,
+    onSaveDraft,
+    reopen: onReopen,
+  };
+  if (onSaveDraft) session.onSaveDraft = onSaveDraft;
+  if (onReopen) session.reopen = onReopen;
   let removing = false;
-  let failed = false;
+  let closed = false;
 
   const line = h('textarea', {
     rows: '1',
@@ -199,26 +282,48 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     'aria-label': 'Quick question',
     autocomplete: 'off',
     spellcheck: 'true',
+    ...(draftKept ? { 'data-kept': 'yes' } : {}),
   });
-  line.value = mergeDraft(initialWords, takeDraft());
-  hadDraft = Boolean(cleanDraft(line.value));
+  if (!restored) {
+    line.value = mergeDraft(initialWords, takeDraft());
+    hadDraft = Boolean(cleanDraft(line.value));
+  }
   const fitLine = () => {
     line.style.height = 'auto';
     if (line.scrollHeight > 0) line.style.height = Math.min(120, line.scrollHeight) + 'px';
   };
+  let activeFailedDraft = !restored && failedDraft && hasDraftLine(line.value, failedDraft.question) ? failedDraft : null;
+  const syncFailedDraftRow = () => {
+    if (!activeFailedDraft || session.question || session.run) return;
+    const detail = activeFailedDraft.error ? whyNow(activeFailedDraft.error, activeFailedDraft.at) : '';
+    errorEl.textContent = detail && /\bfail/i.test(detail) ? detail : detail ? `Last answer failed — ${detail}` : 'Last answer failed.';
+    errorEl.hidden = false;
+    retryRow.replaceChildren(h('button', {
+      type: 'button',
+      class: 'mbt qk-retry-draft',
+      onclick: () => {
+        const q = activeFailedDraft?.question || line.value;
+        activeFailedDraft = null;
+        errorEl.hidden = true;
+        retryRow.hidden = true;
+        ask(q, { trigger: 'quick', quick: true, fresh: true });
+      },
+    }, 'Retry'));
+    retryRow.hidden = false;
+  };
   line.addEventListener('input', () => {
     fitLine();
-    if (cleanDraft(line.value)) {
-      hadDraft = true;
-      onDraftChange?.(line.value);
-    } else if (hadDraft) {
-      hadDraft = false;
-      onDraftChange?.('');
+    if (activeFailedDraft && !hasDraftLine(line.value, activeFailedDraft.question)) {
+      activeFailedDraft = null;
+      errorEl.hidden = true;
+      retryRow.hidden = true;
+      retryRow.replaceChildren();
     }
+    syncBoxDraft(line.value);
     const have = usableAgents(knownAgentList() || []);
     const named = addressee(line.value, have);
-    if (named && named !== agent) {
-      agent = named;
+    if (named && named !== session.agent) {
+      session.agent = named;
       answerEl.dataset.agent = named;
       leaf.setAgent(named);
     }
@@ -232,7 +337,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
   const sendBtn = h('button', { type: 'submit', class: 'mbt qk-send' }, 'Ask');
   const form = h('form', { class: 'qk-form' }, line, sendBtn);
   const questionEl = h('p', { class: 'qk-q mk-you', hidden: true });
-  const answerEl = h('div', { class: 'qk-ans mk-agent', 'data-agent': agent, hidden: true });
+  const answerEl = h('div', { class: 'qk-ans mk-agent', 'data-agent': session.agent, hidden: true });
   const errorEl = h('p', { class: 'qk-err', role: 'alert', hidden: true });
   const retryRow = h('div', { class: 'qk-retry', hidden: true });
 
@@ -246,39 +351,35 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     marginRects,
     label: 'Quick question',
     className: 'qk-leaf',
-    agent,
-    width: 424,
+    agent: session.agent,
+    width: 400,
+    snapLines: true,
     body,
-    focus: line,
+    focus: restored ? true : line,
     from,
-    onKey(e) {
-      if (e.key === 'Escape' && run) {
-        e.preventDefault();
-        e.stopPropagation();
-        stopActive();
-        return true;
+    onClose({ reason } = {}) {
+      closed = true;
+      if (session.view === view) session.view = null;
+      if (session.status !== 'running') {
+        if (!session.question) syncBoxDraft(line.value, { immediate: true });
+        else if (session.failed && !session.answer && reason !== 'remove') offerDraft(session.rawQuestion || session.question);
       }
-      return false;
-    },
-    onClose() {
-      if (run) stopActive();
-      if (!lastQuestion) persistDraft(line.value);
-      else if (failed && !lastAnswer) persistDraft(lastRawQuestion || lastQuestion);
       if (active?.leaf === leaf) active = null;
-      onClose?.({ kept });
+      onClose?.({ kept: session.kept, running: session.status === 'running' });
     },
   });
   fitLine();
 
   async function removeQuick() {
-    if (run || removing) return;
-    if (!keptId) {
-      forgetQuick(anchorPayload, lastQuestion);
+    if (session.run || removing) return;
+    dropPending(session);
+    if (!session.keptId) {
+      forgetQuick(session.anchorPayload, session.question);
       leaf.close({ reason: 'remove' });
       return;
     }
     removing = true;
-    const id = keptId;
+    const id = session.keptId;
     try {
       await api('DELETE', `/api/conversations/${encodeURIComponent(id)}`);
     } catch (e) {
@@ -288,9 +389,9 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
       leaf.place();
       return;
     }
-    forgetQuick(anchorPayload, lastQuestion);
-    kept = false;
-    keptId = null;
+    forgetQuick(session.anchorPayload, session.question);
+    session.kept = false;
+    session.keptId = null;
     putSummons(id, null);
     onRemove?.(id);
     emit('archive:changed', { changes: [{ kind: 'summons', id }] });
@@ -315,20 +416,37 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
   }
 
   function stopActive() {
-    if (!run) return;
-    const r = run;
-    run = null;
+    if (!session.run) return;
+    const r = session.run;
+    session.run = null;
+    session.status = 'stopped';
+    session.seen = true;
+    dropPending(session);
     r.ctrl.abort();
     stopRun(r.name).catch(() => {});
-    if (!lastAnswer) {
+    if (!session.answer) {
+      const words = session.rawQuestion || session.question;
+      session.question = '';
+      session.rawQuestion = '';
+      session.failed = false;
+      const existing = cleanDraft(getDraft?.());
+      line.value = existing && !hasDraftLine(existing, words) ? mergeDraft(words, existing) : (existing || words);
+      editingDraft = true;
+      hadDraft = Boolean(cleanDraft(line.value));
+      syncBoxDraft(line.value, { immediate: true });
+      fitLine();
       questionEl.hidden = true;
+      answerEl.hidden = true;
+      errorEl.hidden = true;
+      retryRow.hidden = true;
+      retryRow.replaceChildren();
       form.hidden = false;
       line.focus({ preventScroll: true });
     } else {
       errorEl.textContent = 'Stopped.';
       errorEl.hidden = false;
       retryRow.replaceChildren(
-        h('button', { type: 'button', class: 'mbt', onclick: () => ask(lastQuestion, { trigger: 'quick', quick: true, fresh: true }) }, 'Try again'),
+        h('button', { type: 'button', class: 'mbt', onclick: () => ask(session.question, { trigger: 'quick', quick: true, fresh: true }) }, 'Try again'),
         h('button', { type: 'button', class: 'mbt qk-remove', onclick: removeQuick }, 'Remove'),
       );
       retryRow.hidden = false;
@@ -336,60 +454,162 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     drawFoot();
   }
 
+  function renderFailure() {
+    const q = session.question;
+    const { trigger, quick, modelOverride } = session;
+    const said = session.failSaid;
+    const message = session.error;
+    answerEl.hidden = !session.answer;
+    if (session.answer) renderAnswerInto(answerEl, session.answer);
+    const buttons = [];
+    if (said?.private) {
+      const shut = said.private;
+      errorEl.textContent = shutName(shut) + ' is private.';
+      let opening = false;
+      buttons.push(h('button', {
+        type: 'button',
+        class: 'mbt',
+        onclick: async () => {
+          if (opening) return;
+          opening = true;
+          try {
+            const { letRead } = await import('./places/agents-see.js');
+            await letRead(shut, shutName(shut));
+            ask(q, { trigger, quick, modelOverride });
+          } catch (err) {
+            errorEl.textContent = err?.message || 'Could not allow agents to read this item.';
+            retryRow.replaceChildren(h('button', {
+              type: 'button',
+              class: 'mbt',
+              onclick: () => ask(q, { trigger, quick, modelOverride }),
+            }, 'Try again'));
+            drawFoot();
+          } finally {
+            opening = false;
+          }
+        },
+      }, 'Agents may read it'));
+    } else if (said?.leftOut) {
+      const item = said.leftOut;
+      errorEl.textContent = `${item.label || 'This'} is left out for this book.`;
+      let putting = false;
+      buttons.push(h('button', {
+        type: 'button',
+        class: 'mbt',
+        onclick: async () => {
+          if (putting) return;
+          putting = true;
+          try {
+            await api('POST', `/api/works/${encodeURIComponent(item.workId)}/knows/leave-out`, {
+              ref: item.ref,
+              kind: item.kind,
+              label: item.label || '',
+              leaveOut: false,
+            });
+            ask(q, { trigger, quick, modelOverride });
+          } catch (err) {
+            errorEl.textContent = err?.message || 'Could not put this item back.';
+            retryRow.replaceChildren(h('button', {
+              type: 'button',
+              class: 'mbt',
+              onclick: () => ask(q, { trigger, quick, modelOverride }),
+            }, 'Try again'));
+            drawFoot();
+          } finally {
+            putting = false;
+          }
+        },
+      }, 'Put back'));
+    } else {
+      errorEl.textContent = whyNow(message || 'No answer came.', said?.at);
+      if (said?.code === 'model_unavailable') {
+        buttons.push(h('button', {
+          type: 'button',
+          class: 'mbt',
+          onclick: () => ask(q, { trigger, quick, modelOverride: '' }),
+        }, `Ask again as in ${agentName(session.agent)}`));
+      }
+      buttons.push(h('button', {
+        type: 'button',
+        class: 'mbt',
+        onclick: () => ask(q, { trigger, quick, modelOverride }),
+      }, 'Try again'));
+      const others = usableAgents(knownAgentList() || []).filter((id) => id !== session.agent);
+      for (const otherId of others) {
+        buttons.push(h('button', {
+          type: 'button',
+          class: 'mbt mk-name',
+          'data-agent': otherId,
+          onclick: () => {
+            session.agent = otherId;
+            answerEl.dataset.agent = otherId;
+            leaf.setAgent(otherId);
+            ask(q, { trigger, quick, modelOverride: undefined });
+          },
+        }, 'Ask ' + plainAgent(otherId)));
+      }
+    }
+    buttons.push(h('button', { type: 'button', class: 'mbt qk-remove', onclick: removeQuick }, 'Remove'));
+    errorEl.hidden = false;
+    retryRow.replaceChildren(...buttons);
+    retryRow.hidden = false;
+  }
+
   function drawFoot() {
-    if (!lastAnswer && !run) {
+    if (closed) return;
+    if (!session.answer && !session.run) {
       leaf.setFoot();
       leaf.place();
       return;
     }
-    const sig = signatureParts(agent, lastModel);
-    const sigEl = h('span', { class: 'qk-sig', 'data-agent': agent },
+    const sig = signatureParts(session.agent, session.model);
+    const sigEl = h('span', { class: 'qk-sig', 'data-agent': session.agent },
       h('b', { class: 'mk-name' }, sig.agent),
       sig.model ? h('span', { class: 'dl-model-sig' }, ' · ' + sig.model) : null,
     );
     const acts = [];
-    if (run) {
+    if (session.run) {
       acts.push(h('button', { type: 'button', class: 'mbt', onclick: stopActive }, 'Stop'));
-    } else if (lastAnswer) {
-      if (reused) {
+    } else if (session.answer) {
+      if (session.reused) {
         acts.push(h('button', {
           type: 'button',
           class: 'mbt qk-again',
-          onclick: () => ask(lastQuestion, { trigger: 'quick', quick: true, fresh: true }),
+          onclick: () => ask(session.question, { trigger: 'quick', quick: true, fresh: true }),
         }, 'Ask again'));
       }
-      if (!escalated && lastRoute?.strongerModel) {
-        const upLabel = lastRoute?.strongerLabel ? `Ask ${lastRoute.strongerLabel}` : 'Ask a stronger one';
+      if (!session.escalated && session.route?.strongerModel) {
+        const upLabel = session.route?.strongerLabel ? `Ask ${session.route.strongerLabel}` : 'Ask a stronger one';
         acts.push(h('button', {
           type: 'button',
           class: 'mbt qk-up',
           onclick: () => {
-            if (lastRoute?.kind) rememberEscalation(lastRoute.kind, book);
-            escalated = true;
-            ask(lastQuestion, { trigger: 'stronger', quick: false, fresh: true });
+            if (session.route?.kind) rememberEscalation(session.route.kind, session.book);
+            session.escalated = true;
+            ask(session.question, { trigger: 'stronger', quick: false, fresh: true });
           },
         }, upLabel));
       }
       const keepBtn = h('button', {
         type: 'button',
         class: 'mbt qk-keep',
-        disabled: kept,
+        disabled: session.kept,
         onclick: async () => {
-          if (kept) return;
+          if (session.kept) return;
           keepBtn.disabled = true;
           try {
             const res = await api('POST', '/api/conversations/keep', {
-              agent,
-              model: lastModel,
-              prompt: lastQuestion,
-              response: lastAnswer,
-              anchor: anchorPayload,
-              place,
+              agent: session.agent,
+              model: session.model,
+              prompt: session.question,
+              response: session.answer,
+              anchor: session.anchorPayload,
+              place: session.place,
             });
             const saved = res.conversation || res.summon;
-            kept = true;
-            keptId = saved?.id || null;
-            rememberQuick(anchorPayload, lastQuestion, { id: keptId, agent, model: lastModel, answer: lastAnswer, route: lastRoute, kept: true, escalated });
+            session.kept = true;
+            session.keptId = saved?.id || null;
+            rememberQuick(session.anchorPayload, session.question, { id: session.keptId, agent: session.agent, model: session.model, answer: session.answer, route: session.route, kept: true, escalated: session.escalated });
             keepBtn.textContent = 'Kept';
             onKeep?.(saved);
             drawFoot();
@@ -401,14 +621,14 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
             leaf.place();
           }
         },
-      }, kept ? 'Kept' : 'Keep');
+      }, session.kept ? 'Kept' : 'Keep');
       acts.push(keepBtn);
-      if (keptId && hasMoreTurns) {
+      if (session.keptId && session.hasMoreTurns) {
         acts.push(h('button', {
           type: 'button',
           class: 'mbt qk-open-thread',
           onclick: () => {
-            const id = keptId;
+            const id = session.keptId;
             leaf.close({ reason: 'open-thread' });
             onOpenConversation?.(id);
           },
@@ -421,86 +641,183 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     leaf.place({ refit: true });
   }
 
+  function renderSession() {
+    if (closed) return;
+    answerEl.dataset.agent = session.agent;
+    leaf.setAgent(session.agent);
+    form.hidden = true;
+    questionEl.textContent = session.question;
+    questionEl.hidden = false;
+    if (session.status === 'running') {
+      errorEl.hidden = true;
+      retryRow.hidden = true;
+      retryRow.replaceChildren();
+      answerEl.hidden = false;
+      if (session.answer) renderAnswerInto(answerEl, session.answer);
+      else answerEl.replaceChildren(h('span', { class: 'ans-pulse', role: 'img', 'aria-label': 'Thinking' }));
+      drawFoot();
+      return;
+    }
+    if (session.status === 'failed') {
+      renderFailure();
+      drawFoot();
+      return;
+    }
+    if (session.status === 'stopped') {
+      answerEl.hidden = !session.answer;
+      if (session.answer) renderAnswerInto(answerEl, session.answer);
+      errorEl.textContent = 'Stopped.';
+      errorEl.hidden = false;
+      retryRow.replaceChildren(
+        h('button', { type: 'button', class: 'mbt', onclick: () => ask(session.question, { trigger: 'quick', quick: true, fresh: true }) }, 'Try again'),
+        h('button', { type: 'button', class: 'mbt qk-remove', onclick: removeQuick }, 'Remove'),
+      );
+      retryRow.hidden = false;
+      drawFoot();
+      return;
+    }
+    errorEl.hidden = true;
+    retryRow.hidden = true;
+    retryRow.replaceChildren();
+    answerEl.hidden = false;
+    renderAnswerInto(answerEl, session.answer);
+    drawFoot();
+  }
+
+  const view = {
+    onDelta() {
+      if (closed) return;
+      renderAnswerInto(answerEl, session.answer);
+      leaf.place();
+    },
+    onDone() {
+      if (closed) return;
+      renderAnswerInto(answerEl, session.answer);
+      drawFoot();
+      announce(`${agentName(session.agent)} answered.`);
+    },
+    onFail() {
+      if (closed) return;
+      renderFailure();
+      if (!session.answer && !unloading) {
+        offerDraft(session.rawQuestion || session.question, {
+          question: session.question,
+          agent: session.agent,
+          error: session.error || '',
+          errorCode: session.failSaid?.code || null,
+          shut: session.failSaid?.private || null,
+          leftOut: session.failSaid?.leftOut || null,
+          at: session.failSaid?.at || new Date().toISOString(),
+        });
+      }
+      drawFoot();
+    },
+    onUnfinished() {
+      if (closed) return;
+      if (!session.answer) {
+        renderFailure();
+        if (!unloading) {
+          offerDraft(session.rawQuestion || session.question, {
+            question: session.question,
+            agent: session.agent,
+            error: session.error || 'No answer came.',
+            at: new Date().toISOString(),
+          });
+        }
+      }
+      drawFoot();
+    },
+  };
+  session.view = view;
+
+  if (restored) {
+    if (session.status !== 'running') {
+      session.seen = true;
+      dropPending(session);
+    }
+    renderSession();
+  } else if (activeFailedDraft) {
+    syncFailedDraftRow();
+  }
+
   function ask(prompt, { trigger = 'quick', quick = true, modelOverride = undefined, fresh = false } = {}) {
     const raw = cleanDraft(prompt);
     const have = usableAgents(knownAgentList() || []);
     const named = addressee(raw, have);
     if (named) {
-      agent = named;
+      session.agent = named;
       answerEl.dataset.agent = named;
       leaf.setAgent(named);
     }
     const q = withoutHandle(raw, have).trim();
     if (!q) { line.focus(); return; }
     savedDraft = '';
-    lastRawQuestion = raw;
-    lastQuestion = q;
-    failed = false;
+    session.rawQuestion = raw;
+    session.question = q;
+    session.failed = false;
+    session.error = '';
+    session.failSaid = null;
+    session.trigger = trigger;
+    session.quick = quick;
+    session.modelOverride = modelOverride;
     if (!fresh && trigger === 'quick' && quick && modelOverride === undefined) {
-      const hit = findExistingQuick(anchorPayload, q);
+      const hit = findExistingQuick(session.anchorPayload, q);
       if (hit) {
         if (hit.agent) {
-          agent = hit.agent;
-          answerEl.dataset.agent = agent;
-          leaf.setAgent(agent);
+          session.agent = hit.agent;
+          answerEl.dataset.agent = session.agent;
+          leaf.setAgent(session.agent);
         }
-        lastAnswer = hit.answer;
-        lastModel = hit.model || null;
-        lastRoute = hit.route || null;
-        kept = Boolean(hit.kept);
-        keptId = hit.id || null;
-        hasMoreTurns = Boolean(hit.hasMoreTurns);
-        escalated = Boolean(hit.escalated);
-        reused = true;
-        form.hidden = true;
-        questionEl.textContent = q;
-        questionEl.hidden = false;
-        errorEl.hidden = true;
-        retryRow.hidden = true;
-        retryRow.replaceChildren();
-        answerEl.hidden = false;
-        renderAnswerInto(answerEl, lastAnswer);
+        session.answer = hit.answer;
+        session.model = hit.model || null;
+        session.route = hit.route || null;
+        session.kept = Boolean(hit.kept);
+        session.keptId = hit.id || null;
+        session.hasMoreTurns = Boolean(hit.hasMoreTurns);
+        session.escalated = Boolean(hit.escalated);
+        session.reused = true;
+        session.status = 'done';
+        session.seen = true;
+        dropPending(session);
+        editingDraft = false;
         hadDraft = false;
-        onSent?.();
-        drawFoot();
-        announce(`${agentName(agent)} answered earlier.`);
+        onSent?.(raw);
+        renderSession();
+        announce(`${agentName(session.agent)} answered earlier.`);
         return;
       }
     }
-    lastAnswer = '';
-    lastModel = null;
-    kept = false;
-    keptId = null;
-    hasMoreTurns = false;
-    reused = false;
-    form.hidden = true;
-    questionEl.textContent = q;
-    questionEl.hidden = false;
-    errorEl.hidden = true;
-    retryRow.hidden = true;
-    retryRow.replaceChildren();
-    answerEl.hidden = false;
-    answerEl.replaceChildren(h('span', { class: 'ans-pulse', role: 'img', 'aria-label': 'Thinking' }));
+    session.answer = '';
+    session.model = null;
+    session.kept = false;
+    session.keptId = null;
+    session.hasMoreTurns = false;
+    session.reused = false;
+    session.status = 'running';
+    session.seen = false;
 
     const name = newRun();
     const ctrl = new AbortController();
-    run = { name, ctrl };
+    const curSession = session;
+    curSession.run = { name, ctrl };
+    rememberPending(curSession);
+    editingDraft = false;
     hadDraft = false;
-    onSent?.();
-    drawFoot();
+    onSent?.(raw);
+    renderSession();
 
-    const chosen = modelOverride !== undefined ? modelOverride : chosenModel(agent, place);
+    const chosenModelId = modelOverride !== undefined ? modelOverride : chosenModel(curSession.agent, curSession.place);
     const payload = {
       run: name,
-      agent,
-      ...(chosen ? { model: chosen } : {}),
+      agent: curSession.agent,
+      ...(chosenModelId ? { model: chosenModelId } : {}),
       prompt: q,
-      anchor: anchorPayload,
-      place,
+      anchor: curSession.anchorPayload,
+      place: curSession.place,
       quick,
       trigger,
       ephemeral: true,
-      escalatedKinds: escalatedKinds(book),
+      escalatedKinds: escalatedKinds(curSession.book),
       allowRearrange: false,
       useMcp: false,
     };
@@ -509,145 +826,98 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
       ctrl,
       otherwise: 'delta',
       onFail(message, said) {
-        if (run?.name !== name) return;
-        run = null;
-        if (!lastAnswer) failed = true;
-        answerEl.hidden = !lastAnswer;
-        const buttons = [];
-        if (said?.private) {
-          const shut = said.private;
-          errorEl.textContent = shutName(shut) + ' is private.';
-          let opening = false;
-          buttons.push(h('button', {
-            type: 'button',
-            class: 'mbt',
-            onclick: async () => {
-              if (opening) return;
-              opening = true;
-              try {
-                const { letRead } = await import('./places/agents-see.js');
-                await letRead(shut, shutName(shut));
-                ask(q, { trigger, quick, modelOverride });
-              } catch (err) {
-                errorEl.textContent = err?.message || 'Could not allow agents to read this item.';
-                retryRow.replaceChildren(h('button', {
-                  type: 'button',
-                  class: 'mbt',
-                  onclick: () => ask(q, { trigger, quick, modelOverride }),
-                }, 'Try again'));
-                drawFoot();
-              } finally {
-                opening = false;
-              }
-            },
-          }, 'Agents may read it'));
-        } else if (said?.leftOut) {
-          const item = said.leftOut;
-          errorEl.textContent = `${item.label || 'This'} is left out for this book.`;
-          let putting = false;
-          buttons.push(h('button', {
-            type: 'button',
-            class: 'mbt',
-            onclick: async () => {
-              if (putting) return;
-              putting = true;
-              try {
-                await api('POST', `/api/works/${encodeURIComponent(item.workId)}/knows/leave-out`, {
-                  ref: item.ref,
-                  kind: item.kind,
-                  label: item.label || '',
-                  leaveOut: false,
-                });
-                ask(q, { trigger, quick, modelOverride });
-              } catch (err) {
-                errorEl.textContent = err?.message || 'Could not put this item back.';
-                retryRow.replaceChildren(h('button', {
-                  type: 'button',
-                  class: 'mbt',
-                  onclick: () => ask(q, { trigger, quick, modelOverride }),
-                }, 'Try again'));
-                drawFoot();
-              } finally {
-                putting = false;
-              }
-            },
-          }, 'Put back'));
+        if (curSession.run?.name !== name) return;
+        curSession.run = null;
+        curSession.status = 'failed';
+        curSession.error = message || 'No answer came.';
+        curSession.failSaid = said || null;
+        if (!curSession.answer) curSession.failed = true;
+        if (curSession.view) {
+          curSession.seen = true;
+          dropPending(curSession);
+          curSession.view.onFail();
         } else {
-          errorEl.textContent = whyNow(message || 'No answer came.', said?.at);
-          if (said?.code === 'model_unavailable') {
-            buttons.push(h('button', {
-              type: 'button',
-              class: 'mbt',
-              onclick: () => ask(q, { trigger, quick, modelOverride: '' }),
-            }, `Ask again as in ${agentName(agent)}`));
-          }
-          buttons.push(h('button', {
-            type: 'button',
-            class: 'mbt',
-            onclick: () => ask(q, { trigger, quick, modelOverride }),
-          }, 'Try again'));
-          const others = usableAgents(knownAgentList() || []).filter((id) => id !== agent);
-          for (const otherId of others) {
-            buttons.push(h('button', {
-              type: 'button',
-              class: 'mbt mk-name',
-              'data-agent': otherId,
-              onclick: () => {
-                agent = otherId;
-                answerEl.dataset.agent = otherId;
-                leaf.setAgent(otherId);
-                ask(q, { trigger, quick, modelOverride: undefined });
-              },
-            }, 'Ask ' + plainAgent(otherId)));
+          curSession.seen = false;
+          rememberPending(curSession);
+          if (!curSession.answer && !unloading) {
+            curSession.onSaveDraft?.(curSession.rawQuestion || curSession.question, {
+              question: curSession.question,
+              agent: curSession.agent,
+              error: curSession.error || '',
+              errorCode: curSession.failSaid?.code || null,
+              shut: curSession.failSaid?.private || null,
+              leftOut: curSession.failSaid?.leftOut || null,
+              at: curSession.failSaid?.at || new Date().toISOString(),
+            });
           }
         }
-        buttons.push(h('button', { type: 'button', class: 'mbt qk-remove', onclick: removeQuick }, 'Remove'));
-        errorEl.hidden = false;
-        retryRow.replaceChildren(...buttons);
-        retryRow.hidden = false;
-        if (!lastAnswer && !unloading) persistDraft(lastRawQuestion || lastQuestion);
-        drawFoot();
       },
       unfinished() {
-        if (run?.name !== name) return;
-        run = null;
-        if (!lastAnswer) {
-          failed = true;
-          errorEl.textContent = 'No answer came.';
-          errorEl.hidden = false;
-          if (!unloading) persistDraft(lastRawQuestion || lastQuestion);
-          retryRow.replaceChildren(
-            h('button', { type: 'button', class: 'mbt', onclick: () => ask(q, { trigger, quick, modelOverride }) }, 'Try again'),
-            h('button', { type: 'button', class: 'mbt qk-remove', onclick: removeQuick }, 'Remove'),
-          );
-          retryRow.hidden = false;
+        if (curSession.run?.name !== name) return;
+        curSession.run = null;
+        if (!curSession.answer) {
+          curSession.status = 'failed';
+          curSession.failed = true;
+          curSession.error = 'No answer came.';
+          curSession.failSaid = null;
+        } else {
+          curSession.status = 'done';
         }
-        drawFoot();
+        if (curSession.view) {
+          curSession.seen = true;
+          dropPending(curSession);
+          curSession.view.onUnfinished();
+        } else {
+          curSession.seen = false;
+          rememberPending(curSession);
+          if (!curSession.answer && !unloading) {
+            curSession.onSaveDraft?.(curSession.rawQuestion || curSession.question, {
+              question: curSession.question,
+              agent: curSession.agent,
+              error: curSession.error || '',
+              errorCode: curSession.failSaid?.code || null,
+              shut: curSession.failSaid?.private || null,
+              leftOut: curSession.failSaid?.leftOut || null,
+              at: curSession.failSaid?.at || new Date().toISOString(),
+            });
+          }
+        }
       },
       onEvent(kind, data) {
-        if (run?.name !== name) return true;
+        if (curSession.run?.name !== name) return true;
         if (kind === 'delta') {
           const chunk = typeof data === 'string' ? data : (data?.text || data?.delta || '');
           if (chunk) {
-            lastAnswer += chunk;
-            renderAnswerInto(answerEl, lastAnswer);
-            leaf.place();
+            curSession.answer += chunk;
+            curSession.view?.onDelta();
           }
           return false;
         }
         if (kind === 'done') {
-          run = null;
+          curSession.run = null;
+          curSession.status = 'done';
           const turn = data?.turn || {};
-          if (turn.text) lastAnswer = turn.text;
-          if (turn.model) lastModel = turn.model;
-          if (data?.route) lastRoute = data.route;
-          if (lastAnswer) {
-            rememberQuick(anchorPayload, lastQuestion, { agent, model: lastModel, answer: lastAnswer, route: lastRoute, kept, escalated });
+          if (turn.text) curSession.answer = turn.text;
+          if (turn.model) curSession.model = turn.model;
+          if (data?.route) curSession.route = data.route;
+          if (curSession.answer) {
+            rememberQuick(curSession.anchorPayload, curSession.question, { agent: curSession.agent, model: curSession.model, answer: curSession.answer, route: curSession.route, kept: curSession.kept, escalated: curSession.escalated });
           }
-          renderAnswerInto(answerEl, lastAnswer);
-          onSent?.();
-          drawFoot();
-          announce(`${agentName(agent)} answered.`);
+          if (curSession.view) {
+            curSession.seen = true;
+            dropPending(curSession);
+            curSession.view.onDone();
+          } else {
+            curSession.seen = false;
+            rememberPending(curSession);
+            toast(
+              `${agentName(curSession.agent)} answered.`,
+              6000,
+              curSession.reopen ? { label: 'Show', run: () => curSession.reopen(curSession) } : null,
+              { keepAcrossPlaces: true },
+            );
+            announce(`${agentName(curSession.agent)} answered.`);
+          }
           return true;
         }
         return false;
@@ -660,6 +930,20 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     ask(line.value);
   });
 
-  active = { leaf, stop: stopActive };
+  const draftToKeep = () => {
+    if (editingDraft && !session.question) {
+      const clean = cleanDraft(line.value);
+      if (clean) return { words: clean, clear: false, editing: true };
+      if (hadDraft) return { words: '', clear: true, editing: true };
+      return null;
+    }
+    if ((session.failed || session.run) && !session.answer) {
+      const clean = cleanDraft(session.rawQuestion || session.question);
+      return clean ? { words: clean, clear: false, editing: false } : null;
+    }
+    return null;
+  };
+
+  active = { leaf, stop: stopActive, draftToKeep, isEditing: () => editingDraft && !session.question };
   return active;
 }

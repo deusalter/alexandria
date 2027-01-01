@@ -52,9 +52,13 @@ function claimPreload() {
 
 function atlasSig(g) {
   if (!g || !Array.isArray(g.nodes)) return '';
-  const n = g.nodes.map(x => `${x.id}\x1f${x.label || ''}\x1f${x.land ?? ''}`).join('\x1e');
+  const n = g.nodes
+    .map(x => `${x.id}\x1f${x.label || ''}\x1f${x.land ?? ''}\x1f${x.type || ''}\x1f${x.year ?? ''}\x1f${x.provenance || ''}\x1f${x.folder || ''}`)
+    .join('\x1e');
   const l = (g.lands || []).map(x => `${x.id}\x1f${x.parent ?? ''}\x1f${x.name || ''}`).join('\x1e');
-  const e = (g.edges || []).map(x => `${x.source}:${x.target}:${x.kind || ''}`).join(',');
+  const e = (g.edges || [])
+    .map(x => `${x.source}:${x.target}:${x.kind || ''}:${x.provenance || ''}:${x.weight ?? ''}:${x.discovery || ''}:${x.why || ''}`)
+    .join('\x1e');
   return `${g.nodes.length}|${(g.edges || []).length}|${n}|${l}|${e}`;
 }
 
@@ -204,9 +208,10 @@ async function begin() {
     const before = kept?.nodes || {}, was = nodes.map(n => before[n.id] || null), share = was.filter(Boolean).length / Math.max(1, N);
     if (share < 0.5) return 0;
     lands.forEach((l, k) => {
-      const p = l.parent < 0 ? null : lands[l.parent], [x, y] = kept.lands?.[l.id] || [l.hx + (p ? p.x : 0), l.hy + (p ? p.y : 0)], known = l.own.filter(i => was[i]);
+      const p = l.parent < 0 ? null : lands[l.parent], [x, y, pinned] = kept.lands?.[l.id] || [l.hx + (p ? p.x : 0), l.hy + (p ? p.y : 0), false], known = l.own.filter(i => was[i]);
       const mx = known.reduce((s, i) => s + was[i][0], 0) / (known.length || 1), my = known.reduce((s, i) => s + was[i][1], 0) / (known.length || 1);
       l.x = x; l.y = y; l.hx = x - (p ? p.x : 0); l.hy = y - (p ? p.y : 0);
+      if (pinned) l.pinned = true;
       if (known.length) (l.ox = mx - x), (l.oy = my - y);
       l.own.forEach((i, nth) => {
         const [a, b] = was[i] || [x + l.ox + Math.cos(nth * 2.4) * (6 + nth % 9), y + l.oy + Math.sin(nth * 2.4) * (6 + nth % 9)];
@@ -283,7 +288,7 @@ async function begin() {
     return [(l + r) / 2 + (W / 2 - free.x - free.w / 2) / k, (t + b) / 2 + (H / 2 - free.y - free.h / 2) / k, k];
   }
   /** The part of the window that nothing of the app covers now. Its card is there only while something is chosen. */
-  const room = () => { const f = app?.free() || { x: 0, y: 0, w: W, h: H - 64 }; return chosen < 0 && chosenLink < 0 ? { ...f, w: W - f.x } : f; };
+  const room = () => { const f = app?.free() || { x: 0, y: 0, w: W, h: H - 64 }; return chosen < 0 && chosenLink < 0 ? { ...f, x: 0, w: W } : f; };
   /** Where a land lies now, with its name as it is at this zoom: [left, top, right, bottom]. */
   function boxOf(k, zoom, laid = names.lay(at, zoom, N, posGen)) {
     const s = laid[k];
@@ -584,10 +589,13 @@ async function begin() {
       keptAt = from.slice(0, 2 * N);
       if (didTidy) needsUntidiedUpgrade = false;
       publishLayout(from);
+      const themeMap = Object.fromEntries(stableFamilyByLandId);
+      if (look?.theme && Object.keys(themeMap).length) keptHues[look.theme] = themeMap;
       const body = JSON.stringify({
         nodes: Object.fromEntries(nodes.map((n, i) => [n.id, [r(from[2 * i]), r(from[2 * i + 1])]])),
         lands: Object.fromEntries(lands.map((l, k) => [l.id, [r(from[2 * (N + k)]), r(from[2 * (N + k) + 1]), !!l.pinned]])),
         ...(didTidy ? { tidied: true } : {}),
+        ...(Object.keys(keptHues).length ? { hues: keptHues } : {}),
       });
       fetch(PLACES, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body }).catch(() => {}); // a place that is not kept is no loss
     };
@@ -620,13 +628,20 @@ async function begin() {
     return { how, col, top, ends, way, from, into };
   }
   let dressState = null; // { how, col, top, ends, way, from, into, landRgb, hueByTop, effectiveHues }
+  const keptHues = kept?.hues && typeof kept.hues === 'object' ? { ...kept.hues } : {};
   let stableTheme = null;
-  let stableFamilyByLandId = new Map(); // landId -> family name kept stable across live additions & day/night
+  let stableFamilyByLandId = new Map(); // landId -> family name kept stable across live additions, day/night, and reopens
   function dress(easeColour = false) {
     look = readDress();
     if (stableTheme !== look.theme) {
       stableTheme = look.theme;
       stableFamilyByLandId = new Map();
+      const savedForTheme = keptHues[look.theme];
+      if (savedForTheme && typeof savedForTheme === 'object') {
+        for (const [id, fam] of Object.entries(savedForTheme)) {
+          if (typeof fam === 'string' && fam) stableFamilyByLandId.set(id, fam);
+        }
+      }
     }
     document.documentElement.style.background = hex(look.ground);
     for (const [name, value] of Object.entries({ '--ground': hex(look.ground), '--ink': hex(look.ink), '--soft': hex(look.soft), '--accent': hex(look.accent), '--label': look.faces.label })) document.documentElement.style.setProperty(name, value);
@@ -1116,7 +1131,7 @@ async function begin() {
     e.preventDefault();
     pinchBy(e);
   }, { passive: false });
-  const mine = () => { lastPicked = null; follows = false; followLand = -1; slow = 0; };
+  const mine = () => { lastPicked = null; follows = false; followLand = -1; enteredTravel = false; slow = 0; };
   let wheeledOut = false;
   function zoomAt(times, x, y, direct = false) {
     mine();
@@ -1135,15 +1150,23 @@ async function begin() {
     }
     sched.wake();
   }
-  let enteredLand = -1, enteredZoom = 0, followLand = -1;
+  let enteredLand = -1, enteredZoom = 0, enteredTravel = false, followLand = -1;
+  const inLandTree = (k, ancestor) => {
+    for (let a = k; a >= 0; a = lands[a].parent) if (a === ancestor) return true;
+    return false;
+  };
   function goLand(k, { follow = false } = {}) {
     lastPicked = null;
+    if (arranged && arranged.userOnlyLand() >= 0 && !inLandTree(k, arranged.userOnlyLand())) {
+      arranged.clearUserOnly();
+    }
     const f = room();
     mine();
     app?.went();
     const v = holdingLands([k], { x: f.x + 24, y: f.y + 24, w: f.w - 48, h: f.h - 48 }, 6, 1.04);
     enteredLand = k;
     enteredZoom = v[2];
+    enteredTravel = true;
     followLand = follow && (moving || goal != null) ? k : -1;
     goTo(v);
   }
@@ -1155,24 +1178,67 @@ async function begin() {
   function crumbs() {
     if (travels && !slow && clock % 0.12 > 0.03) return;
     const f = room(), mx = f.x + f.w / 2, my = f.y + f.h / 2;
+    const minDim = Math.min(f.w, f.h);
+    const descendFrom = start => {
+      let cur = start;
+      for (;;) {
+        const list = cur < 0 ? tops : lands[cur].kids;
+        let best = -1, bestD = Infinity;
+        for (let idx = 0; idx < list.length; idx++) {
+          const i = list[idx], l = lands[i];
+          if (!l?.name) continue;
+          const half = l.inner * cam.k;
+          if (half <= minDim * 0.36) continue;
+          const d = Math.hypot(X(N + i) - mx, Y(N + i) - my);
+          if (d < half && d < bestD) { best = i; bestD = d; }
+        }
+        if (best < 0) break;
+        cur = best;
+      }
+      return cur;
+    };
+    if (!travels) enteredTravel = false;
     let k = -1;
     const onlyLand = arranged ? arranged.userOnlyLand() : -1;
     if (onlyLand >= 0 && lands[onlyLand]?.name) {
-      k = onlyLand;
+      k = descendFrom(onlyLand);
+      if (k === onlyLand && enteredLand >= 0 && lands[enteredLand]?.name && inLandTree(enteredLand, onlyLand)) {
+        const dEntered = Math.hypot(X(N + enteredLand) - mx, Y(N + enteredLand) - my);
+        const reach = Math.max(lands[enteredLand].r * cam.k, 120);
+        if (enteredTravel || (cam.k >= enteredZoom * 0.7 && dEntered < reach)) k = enteredLand;
+        else enteredLand = -1;
+      }
     } else {
       if (follows) enteredLand = -1;
       if (!follows) {
-        for (let i = 0; i < lands.length; i++) {
-          const l = lands[i], half = l.inner * cam.k;
-          if (l.name && l.parent === (k < 0 ? -1 : k) && half > Math.min(f.w, f.h) * 0.36 && Math.hypot(X(N + i) - mx, Y(N + i) - my) < half) (k = i), (i = -1);
-          if (i < 0) i = k;
-        }
-        if (k < 0 && enteredLand >= 0 && lands[enteredLand]?.name) {
-          const reach = Math.max(lands[enteredLand].inner * cam.k * 1.4, 200);
-          if ((travels || cam.k >= enteredZoom * 0.7) && Math.hypot(X(N + enteredLand) - mx, Y(N + enteredLand) - my) < reach) {
-            k = enteredLand;
-          } else if (!travels) {
+        if (enteredTravel && enteredLand >= 0 && lands[enteredLand]?.name) {
+          k = enteredLand;
+        } else {
+          k = descendFrom(-1);
+          if (k >= 0 && enteredLand >= 0 && !inLandTree(k, enteredLand) && !inLandTree(enteredLand, k)) {
             enteredLand = -1;
+          }
+          if ((k < 0 || (enteredLand >= 0 && k !== enteredLand && inLandTree(enteredLand, k))) && enteredLand >= 0 && lands[enteredLand]?.name) {
+            const dEntered = Math.hypot(X(N + enteredLand) - mx, Y(N + enteredLand) - my);
+            const reach = Math.max(lands[enteredLand].r * cam.k, 120);
+            const enteredTop = topOf(enteredLand);
+            let overOtherTop = false;
+            if (k < 0) {
+              for (let ti = 0; ti < tops.length; ti++) {
+                const t = tops[ti];
+                if (t === enteredTop || !lands[t]?.name) continue;
+                const dt = Math.hypot(X(N + t) - mx, Y(N + t) - my);
+                if (dt < lands[t].r * cam.k || dt < dEntered) {
+                  overOtherTop = true;
+                  break;
+                }
+              }
+            }
+            if (!overOtherTop && cam.k >= enteredZoom * 0.7 && dEntered < reach) {
+              k = enteredLand;
+            } else {
+              enteredLand = -1;
+            }
           }
         }
       }
@@ -1426,8 +1492,11 @@ async function begin() {
   const aside = () => {
     if (follows) return (slow = 0), goTo(whole_());
     if (chosen < 0) return;
-    const f = room(), x = (at[2 * chosen] - to.x) * to.k + W / 2, over = x - (f.x + f.w - 90);
-    if (over > 0) (anchor = null), goTo([to.x + over / to.k, to.y, to.k]);
+    const f = room(), x = (at[2 * chosen] - to.x) * to.k + W / 2;
+    const overR = x - (f.x + f.w - 90);
+    const overL = f.x + 90 - x;
+    if (overR > 0 && f.x + f.w < W - 4) (anchor = null), goTo([to.x + overR / to.k, to.y, to.k]);
+    else if (overL > 0 && f.x > 4) (anchor = null), goTo([to.x - overL / to.k, to.y, to.k]);
   };
   arranged = createArranged({
     nodes, edges, lands, landOf, tied, membersOf,
@@ -1437,6 +1506,7 @@ async function begin() {
     setView: v => {
       if (!v) return;
       mine();
+      enteredLand = -1;
       const [nx, ny] = keepIn(v.x, v.y);
       goTo([nx, ny, v.k]);
     },
@@ -1454,12 +1524,16 @@ async function begin() {
         v[2] = nz;
       }
       const [nx, ny] = keepIn(v[0], v[1]);
+      enteredLand = lands[k]?.name ? k : -1;
+      enteredZoom = v[2];
+      enteredTravel = enteredLand >= 0;
       goTo([nx, ny, v[2]]);
     },
     frameNodes: (list, zoom) => {
       if (!list.length) return;
       const f = room();
       mine();
+      enteredLand = -1;
       const v = around(list.map(i => [at[2 * i], at[2 * i + 1], 14]), f, 4, 1.65);
       if (zoom != null) {
         const nz = clamp(zoom, limit(), NEAREST);
@@ -1472,7 +1546,7 @@ async function begin() {
       const [nx, ny] = keepIn(v[0], v[1]);
       goTo([nx, ny, v[2]]);
     },
-    frameWhole: () => { follows = true; slow = 0; goTo(whole_()); },
+    frameWhole: () => { follows = true; enteredLand = -1; slow = 0; goTo(whole_()); },
     holdNode: (i, x, y) => worker.postMessage({ op: 'hold', i, x, y, pin: true }),
     dropNode: i => worker.postMessage({ op: 'drop', i, pin: true }),
     onVisualChange: ({ colourChanged, lightChanged }) => {
@@ -1499,6 +1573,7 @@ async function begin() {
     light: set => { litSet = set && set.size ? set : set ? new Set() : null; outstanding(); },
     bring: (list, free) => {
       mine();
+      enteredLand = -1;
       const one = list.length === 1;
       const pts = (one ? [list[0], ...tied[list[0]].slice(0, 60).map(k => (edges[k].source === list[0] ? edges[k].target : edges[k].source))] : list).map(i => [at[2 * i], at[2 * i + 1], 14]);
       let v = around(pts, free, 3.4, 1.25);
@@ -1508,8 +1583,8 @@ async function begin() {
     at: i => { const x = X(i), y = Y(i); return x < 0 || y < 0 || x > W || y > H ? null : [x, y]; },
     freed: () => { placeWay(); sched.wake(); },
     view,
-    giveBack: v => v && (mine(), goTo([v.x, v.y, v.k])),
-    restore: v => v && (mine(), jump([v.x, v.y, v.k])),
+    giveBack: v => v && (mine(), enteredLand = -1, goTo([v.x, v.y, v.k])),
+    restore: v => v && (mine(), enteredLand = -1, jump([v.x, v.y, v.k])),
     move: (dx, dy) => { mine(); anchor = null; to.x += (dx * W) / to.k; to.y += (dy * H) / to.k; travels = true; },
     zoom: times => { const f = room(); zoomAt(times, f.x + f.w / 2, f.y + f.h / 2); },
     zoomAt,
@@ -1526,7 +1601,7 @@ async function begin() {
         return sx0 >= f.x - 24 && sx1 <= f.x + f.w + 24 && sy0 >= f.y - 24 && sy1 <= f.y + f.h + 24;
       });
     },
-    whole: () => { lastPicked = null; if (arranged.userOnlyLand() >= 0) arranged.clearUserOnly(); follows = true; slow = 0; goTo(whole_()); },
+    whole: () => { lastPicked = null; if (arranged.userOnlyLand() >= 0) arranged.clearUserOnly(); follows = true; enteredLand = -1; slow = 0; goTo(whole_()); },
     pickLink: linkAt,
     hovered: () => hover,
     ink: () => null,
@@ -1821,9 +1896,13 @@ async function begin() {
           if (lk >= 0) {
             const anc = landAnchor[lk], nth = anc.added++;
             const ang = (anc.count + nth) * 2.399963;
-            const spread = anc.count > 0
-              ? Math.max(18, Math.min(nextLands[lk].ownR * 0.9, 18 + Math.sqrt(anc.count + nth) * 10))
-              : Math.min(nextLands[lk].ownR * 0.7, 10 + nth * 8);
+            const prevL = oldLandById.get(nextLands[lk].id);
+            const isShutLand = Boolean(prevL && prevL.shutProg > 0.01);
+            const spread = isShutLand
+              ? Math.min(14, nextLands[lk].ownR * 0.35, 4 + nth * 2)
+              : anc.count > 0
+                ? Math.max(18, Math.min(nextLands[lk].ownR * 0.9, 18 + Math.sqrt(anc.count + nth) * 10))
+                : Math.min(nextLands[lk].ownR * 0.7, 10 + nth * 8);
             nextAt[2 * i] = anc.cx + Math.cos(ang) * spread;
             nextAt[2 * i + 1] = anc.cy + Math.sin(ang) * spread;
           } else {
@@ -1912,6 +1991,7 @@ async function begin() {
       hoverLand = oldHoverLandId && newLandById.has(oldHoverLandId) ? newLandById.get(oldHoverLandId) : -1;
       followLand = oldFollowLandId && newLandById.has(oldFollowLandId) ? newLandById.get(oldFollowLandId) : -1;
       enteredLand = oldEnteredLandId && newLandById.has(oldEnteredLandId) ? newLandById.get(oldEnteredLandId) : -1;
+      if (enteredLand < 0) enteredZoom = 0;
       if (chosenLink >= edges.length) chosenLink = -1;
       if (oldLitIds) {
         const nextSet = new Set();

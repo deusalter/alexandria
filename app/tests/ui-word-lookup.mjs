@@ -3,7 +3,7 @@
 // with Elsewhere in the same leaf.
 import fs from 'node:fs';
 import path from 'node:path';
-import { openReader, equal, ok, select } from './helpers/reader.mjs';
+import { openReader, equal, ok, select, ensurePages } from './helpers/reader.mjs';
 
 const t = await openReader(['w-moby-dick']);
 const { check } = t.runner;
@@ -102,10 +102,14 @@ try {
     await p.keyboard.press('Escape');
   });
 
-  await check('in facing pages it opens on the word’s own page, under or above it, never over it, and can be dragged', async () => {
-    const p = await t.page('#reader/t-moby-dick-1', { w: 1920, h: 1080, reduced: false });
-    await p.click('.read-foot button:text-is("Pages")');
-    await p.waitForSelector('.book.turned.spread');
+  await check('in facing pages it opens in a wide outer margin at 2560, on the facing page at 1920, never over the word, and can be dragged', async () => {
+    const p = await t.page('#reader/t-moby-dick-1', { w: 2560, h: 1440, reduced: false });
+    await p.evaluate(async () => {
+      window.AX?.store?.set('type', { ...window.AX.store.get('type', {}), size: 20, ownSize: true, turned: true }, { immediate: true });
+      await window.AX?.store?.settled?.();
+    });
+    await p.reload();
+    await p.waitForSelector('.book.turned.spread .blk');
     await lookUp(p, 't-moby-dick-1:2', 'insular');
 
     const geom = await p.evaluate(async () => {
@@ -173,6 +177,31 @@ try {
     await p.mouse.up();
     const afterDrag = await p.locator(leaf).boundingBox();
     ok(Math.abs(afterDrag.x - geom.leafRect.left) > 40, 'leaf moved horizontally when dragged');
+    await p.keyboard.press('Escape');
+
+    // At 1920x1080 facing pages (outer margin < 340px), word leaf never squeezes into the narrow margin:
+    // it stands at readable width (340-420px) on the facing page, clear of the word's page.
+    await p.setViewportSize({ width: 1920, height: 1080 });
+    await p.waitForSelector('.book.turned.spread');
+    await lookUp(p, 't-moby-dick-1:2', 'insular');
+    const at1920 = await p.evaluate(async () => {
+      const { rangeOf } = await import('/ui/reader/offsets.js');
+      const blk = document.querySelector('[data-block="t-moby-dick-1:2"]');
+      const s = blk._text.indexOf('insular');
+      const wordRect = rangeOf(blk, s, s + 7).getBoundingClientRect();
+      const el = document.querySelector('.word-leaf:not([hidden])');
+      await Promise.allSettled((el.getAnimations?.() || []).map((a) => a.finished));
+      const lr = el.getBoundingClientRect();
+      const host = document.querySelector('.reading-host.turning').getBoundingClientRect();
+      const mid = host.left + host.width / 2;
+      const wordOnRight = (wordRect.left + wordRect.right) / 2 > mid;
+      const coversWordPage = wordOnRight ? lr.right > mid + 2 : lr.left < mid - 2;
+      return { side: el.dataset.side, width: Math.round(lr.width), coversWordPage, narrow: el.classList.contains('is-narrow') };
+    });
+    ok(at1920.width >= 336 && at1920.width <= 424, '1920 facing word leaf uses readable 340-420px width: ' + JSON.stringify(at1920));
+    equal(at1920.narrow, false, '1920 facing word leaf is never squeezed into narrow margin: ' + JSON.stringify(at1920));
+    ok(['facing', 'clear'].includes(at1920.side), '1920 facing word leaf stands on facing page or free space: ' + JSON.stringify(at1920));
+    equal(at1920.coversWordPage, false, '1920 facing word leaf never covers the page of the looked-up word: ' + JSON.stringify(at1920));
     ok(Math.abs(afterDrag.y - geom.leafRect.top) > 20, 'leaf moved vertically when dragged');
 
     // Close by ×, W, Alt+W, same word, press beside it; and verify instant appearance under reduced motion.
@@ -205,6 +234,7 @@ try {
       const s = blk._text.indexOf(word);
       const wr = rangeOf(blk, s, s + word.length).getBoundingClientRect();
       const el = document.querySelector('.word-leaf:not([hidden])');
+      await Promise.allSettled((el.getAnimations?.() || []).map((a) => a.finished));
       const lr = el.getBoundingClientRect();
       const overlaps = !(lr.bottom <= wr.top || lr.top >= wr.bottom || lr.right <= wr.left || lr.left >= wr.right);
       return {
@@ -218,7 +248,7 @@ try {
       };
     }, lastLine);
     const compactLast = await checkOffWord();
-    ok(['margin', 'above'].includes(compactLast.side), 'last-line word opens leaf in margin or above: ' + compactLast.side);
+    ok(['margin', 'facing', 'above'].includes(compactLast.side), 'last-line word opens leaf in margin, facing page, or above: ' + compactLast.side);
     equal(compactLast.overlaps, false, 'compact leaf never covers the last-line word: ' + JSON.stringify(compactLast));
     ok(compactLast.inViewport, 'compact leaf stays in viewport');
     if (await p.locator(`${leaf} .lw-more`).count()) {
@@ -268,6 +298,7 @@ try {
       const s = blk._text.indexOf(word);
       const wr = rangeOf(blk, s, s + word.length).getBoundingClientRect();
       const el = document.querySelector('.word-leaf:not([hidden])');
+      await Promise.allSettled((el.getAnimations?.() || []).map((a) => a.finished));
       const lr = el.getBoundingClientRect();
       const body = el.querySelector('.lf-body').getBoundingClientRect();
       const mid = document.querySelector('.reading-host.turning').getBoundingClientRect();
@@ -315,6 +346,7 @@ try {
       const s = blk._text.indexOf(word);
       const wr = rangeOf(blk, s, s + word.length).getBoundingClientRect();
       const el = document.querySelector('.word-leaf:not([hidden])');
+      await Promise.allSettled((el.getAnimations?.() || []).map((a) => a.finished));
       const lr = el.getBoundingClientRect();
       const body = el.querySelector('.lf-body').getBoundingClientRect();
       return { side: el.dataset.side, bodyH: body.height, clearAbove: lr.bottom <= wr.top + 1 };
