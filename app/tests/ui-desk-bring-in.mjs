@@ -171,6 +171,71 @@ const checks = [
     const seen = await p.evaluate(() => { const q = (s) => [...document.querySelectorAll('.bring-piece ' + s)].map((x) => x.textContent); return { lines: document.querySelector('.bring-piece > p').innerText, em: q('em'), items: q('li'), inner: q('li li'), cells: q(':is(th, td)'), note: q('.bring-note'), sup: q('sup'), signs: /[|*]|\[\^|^- |: Said/m.test(document.querySelector('.bring-text').innerText) }; });
     equal(seen, { lines: 'Roses are red,\nand violets\nblue.1', em: ['violetsblue'], items: ['rope', 'tarpitch', 'pitch'], inner: ['pitch'], cells: ['Ship', 'Hold', 'Tern', 'salt'], note: ['1Said the keeper.'], sup: ['1', '1'], signs: false }, 'as they will stand');
   }),
+  () => check('numbered lists stay one list, 0. stays numbered, bullets then numbers stay separate, bare-rule tables render, and wide tables scroll sideways', async () => {
+    const { p, give } = await open();
+    const cols = Array.from({ length: 12 }, (_, i) => `Column_${i + 1}`);
+    const wide = [
+      `| ${cols.join(' | ')} |`,
+      cols.map(() => '---').join(' | '),
+      `| ${cols.map((_, i) => `Measurement_${i + 1}`).join(' | ')} |`,
+    ].join('\n');
+    const md = [
+      '# Lists and Tables',
+      '',
+      '## One',
+      '',
+      '1. first',
+      '2. second',
+      '3. third',
+      '',
+      '0. zero',
+      '1. one',
+      '',
+      '- ash',
+      '- oak',
+      '1. elm',
+      '2. yew',
+      '',
+      '| Ship | Hold |',
+      '--- | ---',
+      '| Tern | salt |',
+      '',
+      'Port | Tide',
+      '--- | ---',
+      'Leith | high',
+      '',
+      wide,
+      '',
+    ].join('\n');
+    await give('blocks.md', md);
+    await p.waitForFunction(() => document.querySelectorAll('.bring-piece table').length === 3);
+    const out = await p.evaluate(() => {
+      const blocks = [...document.querySelectorAll('.bring-piece .bring-b')];
+      const listTags = (el) => [...el.children].map((c) => ({ tag: c.localName, start: c.getAttribute('start'), items: [...c.querySelectorAll(':scope > li')].map((li) => li.textContent) }));
+      const tables = [...document.querySelectorAll('.bring-piece table')].map((t) => [...t.querySelectorAll('th, td')].map((c) => c.textContent));
+      const wideBox = document.querySelectorAll('.bring-piece .bring-table')[2];
+      const text = document.querySelector('.bring-text');
+      return {
+        numbered: listTags(blocks[0]),
+        zero: listTags(blocks[1]),
+        mixed: listTags(blocks[2]),
+        t0: tables[0],
+        t1: tables[1],
+        wideScrolls: wideBox.scrollWidth > wideBox.clientWidth + 4,
+        wideOverflowX: getComputedStyle(wideBox).overflowX,
+        textNoOverflowX: text.scrollWidth <= text.clientWidth + 1,
+      };
+    });
+    equal(out.numbered, [{ tag: 'ol', start: null, items: ['first', 'second', 'third'] }], '1. 2. 3. stays one ordered list');
+    equal(out.zero, [{ tag: 'ol', start: '0', items: ['zero', 'one'] }], '0. stays an ordered list starting at 0');
+    equal(out.mixed, [
+      { tag: 'ul', start: null, items: ['ash', 'oak'] },
+      { tag: 'ol', start: null, items: ['elm', 'yew'] },
+    ], 'numbered list after bullets becomes its own ordered list');
+    equal(out.t0, ['Ship', 'Hold', 'Tern', 'salt'], 'table whose second line has no leading pipe renders as a table');
+    equal(out.t1, ['Port', 'Tide', 'Leith', 'high'], 'bare pipe table renders as a table');
+    equal([out.wideScrolls, out.wideOverflowX, out.textNoOverflowX], [true, 'auto', true], 'wide table scrolls sideways in its own box without overflowing the page');
+  }),
 ];
 try { for (const run of checks) await run(); await check('no errors on the page', () => equal(errors, [], 'errors')); }
 finally { await browser.close(); await server.stop(false); fs.rmSync(root, { recursive: true, force: true }); }

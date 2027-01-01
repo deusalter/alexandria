@@ -414,7 +414,7 @@ export function markOpening(blocks) {
 export function setNote(f, o = {}) {
   const paras = f.paragraphs || [f.text || ''], as = (t, lang) => o.lang ? printed(t, lang || o.lang) : t, page = o.page || {}, [first] = differing([paras.join('\n')], page), own = { dir: page.dir, ...first }, ways = differing(paras, { ...page, ...own });
   return h('aside', { class: 'fnote', 'data-note': f.id, role: 'doc-footnote', ...own },
-    paras.map((p, i) => { const el = h('p', { class: 'fpara', ...ways[i] });
+    paras.map((p, i) => { const el = h('p', { class: 'fpara' + (p.includes('\n') ? ' broken' : ''), ...ways[i] });
       if (i === 0) el.append(h('span', { class: 'fnmark', 'data-x': '' }, (f.mark || '*') + ' '));
       const pick = (k) => { const v = f[k]; return v && Array.isArray(v[i]) && Array.isArray(v[i][0]) ? v[i] : i === 0 && v && typeof v[0]?.[0] === 'number' ? v : []; };
       const shown = as(p, ways[i]?.lang || own.lang);

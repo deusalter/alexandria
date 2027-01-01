@@ -1626,7 +1626,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   try {
     containerParsed = xmlParser.parse(containerXml);
   } catch {
-    throw httpError(400, 'Could not read EPUB container.xml.');
+    throw httpError(400, 'This file is damaged, or is not really an EPUB.');
   }
 
   const rootfiles = toArray(containerParsed?.container?.rootfiles?.rootfile);
@@ -1635,7 +1635,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     rootfiles[0];
   const opfPath = opfRoot?.['@_full-path'];
   if (!opfPath) {
-    throw httpError(400, 'EPUB container.xml does not point to a package file.');
+    throw httpError(400, 'This file is damaged, or is not really an EPUB.');
   }
   assertSafeZipEntryPath(opfPath, 'OPF package path');
 
