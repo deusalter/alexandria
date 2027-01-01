@@ -1540,9 +1540,26 @@ export async function undoSyncConflictResolution(archiveDir, undoId) {
         throw httpError(409, 'This page has changed since you settled it.');
       }
     }
+    let keptMergedTrash = null;
+    let keptMergedNoteTrashId = null;
     if (rec.currentTrashAbs) {
       const prevRead = await safeReadBuffer(rec.currentTrashAbs);
       if (!prevRead) throw httpError(404, 'The earlier version is no longer in .trash.');
+      const keepBeforeOverwrite =
+        rec.choice === 'save-merged' ||
+        rec.kind === 'jsonl-record' ||
+        rec.relPath.endsWith('.jsonl');
+      if (keepBeforeOverwrite && (await safeStat(currentAbs))) {
+        const curRead = await safeReadBuffer(currentAbs);
+        const copied = await copyToTrash(base, currentAbs);
+        if (copied) keptMergedTrash = path.relative(base, copied).replace(/\\/g, '/');
+        if (curRead && rec.relPath.startsWith('memory/notes/')) {
+          const noteRel = rec.relPath.slice('memory/notes/'.length);
+          const { copyNoteToTrash } = await import('../notes/store.mjs');
+          const entry = await copyNoteToTrash(base, noteRel, curRead.buf).catch(() => null);
+          if (entry) keptMergedNoteTrashId = entry.id;
+        }
+      }
       await atomicWriteFile(currentAbs, prevRead.buf);
       await fs.unlink(rec.currentTrashAbs).catch(() => {});
     }
@@ -1573,6 +1590,8 @@ export async function undoSyncConflictResolution(archiveDir, undoId) {
       conflictId: restored ? restored.id : rec.conflictId,
       relPath: rec.relPath,
       remainingCount: after.conflicts.length,
+      ...(keptMergedTrash ? { keptMergedTrash } : {}),
+      ...(keptMergedNoteTrashId ? { keptMergedNoteTrashId } : {}),
     };
   });
 }

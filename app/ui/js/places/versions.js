@@ -57,7 +57,14 @@ export function mount(main, route, ctx) {
                 const back = await api('POST', '/api/sync/conflicts/undo', { undoId: done.undoId });
                 await Promise.all([look(), refresh([{ kind: 'notes' }]).catch(() => {})]);
                 go('#versions/' + encodeURIComponent(back.conflictId || id));
-                toast('Both versions are back.');
+                toast(
+                  back.keptMergedNoteTrashId
+                    ? 'Both versions are back. What you put together is in Notes\u2019 trash.'
+                    : back.keptMergedTrash
+                      ? 'Both versions are back. What you put together is in your archive\u2019s .trash folder.'
+                      : 'Both versions are back.',
+                  back.keptMergedNoteTrashId || back.keptMergedTrash ? 8000 : 4000,
+                );
               } catch (err) {
                 toast(err?.message || 'Could not undo.');
               }

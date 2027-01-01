@@ -633,15 +633,22 @@ async function resolveMovedFolder(archiveDir, folderNorm) {
   const list = recentFolderMoves.get(key);
   if (!list || !list.length) return null;
   let cur = String(folderNorm || '').normalize('NFC');
+  let afterIdx = -1;
   let changed = false;
-  for (const m of list) {
-    if (cur === m.from) {
-      cur = m.to;
-      changed = true;
-    } else if (cur.startsWith(`${m.from}/`)) {
-      cur = m.to + cur.slice(m.from.length);
-      changed = true;
+  for (let steps = 0; steps < list.length; steps++) {
+    let matchIdx = -1;
+    for (let i = list.length - 1; i > afterIdx; i--) {
+      const m = list[i];
+      if (cur === m.from || cur.startsWith(`${m.from}/`)) {
+        matchIdx = i;
+        break;
+      }
     }
+    if (matchIdx === -1) break;
+    const m = list[matchIdx];
+    cur = cur === m.from ? m.to : m.to + cur.slice(m.from.length);
+    afterIdx = matchIdx;
+    changed = true;
   }
   if (!changed || cur === folderNorm) return null;
   const st = await pathStat(safeResolve(notesRootDir(archiveDir), cur));
@@ -2692,6 +2699,38 @@ export async function trashPath(
   });
 }
 
+const IGNORABLE_OS_DIR_ENTRIES = new Set(['.ds_store', 'desktop.ini', 'thumbs.db']);
+
+/**
+ * Copy a note's bytes into Notes > Trash (`trash/notes/`) under the note's own name without
+ * removing the live file, so it appears in Notes > Trash and can be restored later.
+ */
+export async function copyNoteToTrash(archiveDir, relPath, contentBuf) {
+  const normPath = validateRelPath(relPath);
+  return enqueueWrite(archiveDir, async () => {
+    const trashId = `tr-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+    const baseName = path.posix.basename(normPath);
+    const trashRelPath = `${trashId}/${baseName}`;
+    const destAbs = safeResolve(archiveDir, 'trash', 'notes', trashId, baseName);
+    const was = rulesIn(await readPrivacyDoc(archiveDir), normPath, false);
+    const held = await isFileHeldArrived(archiveDir, normPath).catch(() => false);
+    const entry = {
+      id: trashId,
+      originalPath: normPath,
+      trashRelPath,
+      isDir: false,
+      trashedAt: new Date().toISOString(),
+      rules: was,
+      ...(held ? { held: true } : {}),
+    };
+    await atomicWriteFile(destAbs, contentBuf);
+    const entries = await readTrashEntries(archiveDir);
+    entries.push(entry);
+    await writeTrashEntries(archiveDir, entries);
+    return entry;
+  });
+}
+
 /** What is in the trash, the last thrown away first: a note with its first words, a folder with the first of the notes in it. */
 export async function listTrash(archiveDir) {
   const note = /\.(?:md|markdown|txt)$/i;
@@ -2740,11 +2779,20 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
     }
     const there = await pathStat(destAbs);
     let fillEmptyDir = false;
+    let ignorableInDest = [];
     if (there) {
       if (entry.isDir && there.isDirectory()) {
         const kids = await fsp.readdir(destAbs).catch(() => null);
-        if (Array.isArray(kids) && kids.length === 0) {
-          fillEmptyDir = true;
+        if (Array.isArray(kids) && kids.every((k) => IGNORABLE_OS_DIR_ENTRIES.has(k.toLowerCase()))) {
+          let allFiles = true;
+          for (const k of kids) {
+            const ks = await pathStat(path.join(destAbs, k));
+            if (!ks || !ks.isFile()) { allFiles = false; break; }
+          }
+          if (allFiles) {
+            fillEmptyDir = true;
+            ignorableInDest = kids;
+          }
         }
       }
       if (!fillEmptyDir) {
@@ -2766,6 +2814,9 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
     const newlyCreatedFolders = await missingAncestorFolders(root, destRel, entry.isDir);
     if (fillEmptyDir) {
       try {
+        for (const k of ignorableInDest) {
+          await fsp.unlink(path.join(destAbs, k)).catch(() => {});
+        }
         await fsp.rmdir(destAbs);
       } catch (rmErr) {
         if (rmErr && (rmErr.code === 'ENOTEMPTY' || rmErr.code === 'EEXIST')) {

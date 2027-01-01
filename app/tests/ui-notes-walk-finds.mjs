@@ -11,10 +11,17 @@ import path from 'node:path';
 import {
   createFolder,
   createNote,
+  getNotesTree,
   listTrash,
+  moveNoteOrFolder,
   restoreTrash,
   trashPath,
 } from '../server/notes/store.mjs';
+import {
+  reconcileSyncArchive,
+  resolveSyncConflict,
+  undoSyncConflictResolution,
+} from '../server/sync/engine.mjs';
 import { closeAllArchiveIndexes } from '../server/index-db.mjs';
 import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
 import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
@@ -124,6 +131,32 @@ try {
       assert.equal(fs.readFileSync(path.join(barDir, 'Two.md'), 'utf8'), mine, 'original version restored');
       assert.equal(fs.readFileSync(path.join(barDir, `Two.${COPY}.md`), 'utf8'), theirs, 'conflict copy restored');
 
+      // Put together by hand, Keep this, then Undo -> hand-written merged words are preserved in
+      // archive .trash AND in Notes > Trash under the note's name and can be brought back!
+      const mergedWords = 'Nine feet at the post, joined by hand with lantern light.\n';
+      await page.click('.tw-go');
+      await page.waitForSelector('.tw-hand');
+      await page.fill('.tw-hand', mergedWords);
+      await page.click('.tw-head button.main');
+      await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/n/Bar/Two.md');
+      assert.equal(fs.readFileSync(path.join(barDir, 'Two.md'), 'utf8'), mergedWords);
+      await page.waitForSelector('#toast button');
+      await page.click('#toast button');
+      await page.waitForSelector('.tw-fork', { timeout: 10000 });
+      assert.equal(fs.readFileSync(path.join(barDir, 'Two.md'), 'utf8'), mine, 'original version back after Undo');
+      assert.equal(fs.readFileSync(path.join(barDir, `Two.${COPY}.md`), 'utf8'), theirs, 'other version back after Undo');
+
+      const trashAfterUndo = await listTrash(dir);
+      const savedMerged = trashAfterUndo.items.find((it) => it.originalPath === 'Bar/Two.md');
+      assert.ok(savedMerged, 'hand-merged note is listed in Notes > Trash under its own name');
+      const broughtBack = await restoreTrash(dir, savedMerged.id);
+      assert.equal(
+        fs.readFileSync(path.join(dir, 'memory', 'notes', ...broughtBack.restored.path.split('/')), 'utf8'),
+        mergedWords,
+        'hand-merged words come back intact from Notes > Trash'
+      );
+      fs.rmSync(path.join(dir, 'memory', 'notes', ...broughtBack.restored.path.split('/')), { force: true });
+
       // Settling again and then editing the file makes Undo refuse with 409 instead of overwriting later edits.
       const keepRes = await page.evaluate(async () => {
         const { api } = await import('/ui/js/archive.js');
@@ -176,6 +209,61 @@ try {
 
     const leftTrash = await listTrash(dir);
     assert.equal(leftTrash.items.some((it) => it.id === trashed2.id), false);
+
+    // A folder holding only desktop.ini / .DS_Store still counts as empty and is filled on restore.
+    await createNote(dir, { path: 'HarbourMeta/Pier.md', content: '# Pier\n\nQuiet.\n' });
+    const { trashed: trashedMeta } = await trashPath(dir, 'HarbourMeta');
+    await createFolder(dir, 'HarbourMeta');
+    fs.writeFileSync(path.join(dir, 'memory', 'notes', 'HarbourMeta', 'desktop.ini'), '[.ShellClassInfo]\n');
+    fs.writeFileSync(path.join(dir, 'memory', 'notes', 'HarbourMeta', '.DS_Store'), 'junk');
+    const restoredMeta = await restoreTrash(dir, trashedMeta.id);
+    assert.equal(restoredMeta.restored.path, 'HarbourMeta', 'folder with only desktop.ini/.DS_Store is filled');
+    assert.equal(fs.existsSync(path.join(dir, 'memory', 'notes', 'HarbourMeta 2')), false);
+    assert.equal(fs.readFileSync(path.join(dir, 'memory', 'notes', 'HarbourMeta', 'Pier.md'), 'utf8'), '# Pier\n\nQuiet.\n');
+  });
+
+  await runner.check('Undo keeps hand-merged git-markers and .jsonl results in .trash; reused folder name follows latest move', async () => {
+    // 1. Git-markers file settled with save-merged -> Undo keeps merged words in .trash/.
+    const gitNoteAbs = path.join(dir, 'memory', 'notes', 'GitMerge.md');
+    fs.writeFileSync(
+      gitNoteAbs,
+      '<<<<<<< HEAD\nNorth lantern.\n=======\nSouth lantern.\n>>>>>>> other\n',
+    );
+    const gitScan = await reconcileSyncArchive(dir, { autoMerge: false, cleanCache: false, force: true });
+    const gitConf = gitScan.conflicts.find((c) => c.relPath === 'memory/notes/GitMerge.md');
+    assert.ok(gitConf, 'git-markers conflict detected');
+    const gitHand = 'North and south lanterns joined.\n';
+    const gitRes = await resolveSyncConflict(dir, gitConf.id, { choice: 'save-merged', mergedText: gitHand });
+    assert.ok(gitRes.undoId);
+    const gitUndo = await undoSyncConflictResolution(dir, gitRes.undoId);
+    assert.ok(gitUndo.keptMergedTrash, 'git-markers merged words copied to .trash');
+    assert.equal(fs.readFileSync(path.join(dir, ...gitUndo.keptMergedTrash.split('/')), 'utf8'), gitHand);
+    assert.ok(gitUndo.keptMergedNoteTrashId, 'git-markers merged note also listed in Notes > Trash');
+
+    // 2. .jsonl record conflict settled with save-merged -> Undo keeps merged JSONL in .trash/.
+    const annDir = path.join(dir, 'books', 'w-undo', 'annotations');
+    fs.mkdirSync(annDir, { recursive: true });
+    const annPath = path.join(annDir, 'marks.jsonl');
+    const annCopy = path.join(annDir, `marks.${COPY}.jsonl`);
+    fs.writeFileSync(annPath, JSON.stringify({ id: 'm1', quote: 'tide', note: 'mine' }) + '\n');
+    fs.writeFileSync(annCopy, JSON.stringify({ id: 'm1', quote: 'tide', note: 'theirs' }) + '\n');
+    const jsonlScan = await reconcileSyncArchive(dir, { autoMerge: false, cleanCache: false, force: true });
+    const jsonlConf = jsonlScan.conflicts.find((c) => c.relPath === 'books/w-undo/annotations/marks.jsonl');
+    assert.ok(jsonlConf, '.jsonl conflict detected');
+    const mergedJsonl = JSON.stringify({ id: 'm1', quote: 'tide', note: 'merged-by-hand' }) + '\n';
+    const jsonlRes = await resolveSyncConflict(dir, jsonlConf.id, { choice: 'save-merged', mergedText: mergedJsonl });
+    assert.ok(jsonlRes.undoId);
+    const jsonlUndo = await undoSyncConflictResolution(dir, jsonlRes.undoId);
+    assert.ok(jsonlUndo.keptMergedTrash, '.jsonl merged result copied to .trash');
+    assert.equal(fs.readFileSync(path.join(dir, ...jsonlUndo.keptMergedTrash.split('/')), 'utf8'), mergedJsonl);
+
+    // 3. Reused folder name: rename A -> B, make new A, rename A -> C -> tree for A answers movedTo: "C", not "B".
+    await createNote(dir, { path: 'ReuseA/One.md', content: 'One.\n' });
+    await moveNoteOrFolder(dir, 'ReuseA', 'ReuseB');
+    await createNote(dir, { path: 'ReuseA/Two.md', content: 'Two.\n' });
+    await moveNoteOrFolder(dir, 'ReuseA', 'ReuseC');
+    const tree = await getNotesTree(dir, { folder: 'ReuseA' });
+    assert.equal(tree.movedTo, 'ReuseC', `expected latest move ReuseC, got: ${tree.movedTo}`);
   });
 
   await runner.check('no errors on any page', () => {
