@@ -365,7 +365,7 @@ export function makeFlow(scroller, o) {
     scrollComposeFrame = requestAnimationFrame(() => {
       scrollComposeFrame = 0;
       if (dead || suspended || type.turned || active !== P || !P._scrollLazy || !P.page.isConnected) return;
-      if (hasSelection(P)) { scheduleScrollCompose(P); return; }
+      if (hasSelection(P)) return;
       const vis = visibleBlockIndex(P);
       P.near = vis;
       const more = composeScrollWindow(P, vis, { budget: SCROLL_SLICE_MAX });
@@ -1713,7 +1713,18 @@ export function makeFlow(scroller, o) {
   }
   // Where a block stands on the open page: its box there and the left edge of that page. Null when it is on another.
   function seen(P, el) {
-    if (!type.turned) { const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height, width: r.width, pageLeft: P.col.getBoundingClientRect().left }; }
+    if (!type.turned) {
+      if (P._bands?.length) {
+        const band = el.parentElement?.classList.contains('blk-band') ? el.parentElement : null;
+        if (band) {
+          const vh = geo?.H || window.innerHeight || 900;
+          const br = band.getBoundingClientRect();
+          if (br.bottom < -vh || br.top > vh * 2) return null;
+        }
+      }
+      const r = el.getBoundingClientRect();
+      return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height, width: r.width, pageLeft: P.col.getBoundingClientRect().left };
+    }
     const v = view(P), r = [...el.getClientRects()].find((q) => q.height > 1 && q.left >= v.left - 9 && q.left < v.right - 9); if (!r) return null;
     return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height, width: r.width, pageLeft: geo.spread && r.left > v.middle ? v.left + geo.measure + geo.fold : v.left };
   }

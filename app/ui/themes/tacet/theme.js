@@ -147,7 +147,7 @@ kit.registerTheme({
       const marked = isStudio || P.page.closest('.turned') || P.page.querySelector('.turned') ? new Set() : new Set([...P.col.querySelectorAll('mark.hl')].map(m => m.closest('[data-block]'))), markFracs = [];
       if (blocks.length) {
         const r0 = blocks[0].getBoundingClientRect();
-        const rN = blocks[blocks.length - 1].getBoundingClientRect();
+        const rN = P._bands?.length ? colR : blocks[blocks.length - 1].getBoundingClientRect();
         firstBlockY = r0.top - pageR.top - 10 * z;
         lastBlockY = Math.max(rN.bottom - pageR.top + 20 * z, firstBlockY + 120 * z);
       }

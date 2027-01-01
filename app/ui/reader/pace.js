@@ -119,7 +119,7 @@ export function readingTime({ ctx, book, flow, root, sight, place, tail = place,
     const estRate = rate || 220;
     const activeCh = flow.active;
     const leftEl = place.querySelector('.read-left');
-    const pages = leftEl && !leftEl.hidden ? Number(leftEl.dataset.pages) : 0;
+    const pages = leftEl && !leftEl.hidden ? Number(leftEl._pages ?? leftEl.dataset.pages) : 0;
     if (mode === 'page') return { text: '2 min left on this page', merged: false };
     if (mode === 'book') {
       const idx = activeCh ? book.chapters.findIndex(c => c.id === activeCh.id) : 0;
