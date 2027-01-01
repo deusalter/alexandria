@@ -26,6 +26,7 @@ import { copyOfNote, idsOfEntries, naturalSort, originalsOfNote } from '../sync/
 import { readRules, withRules } from '../sync/rules.mjs';
 import { SETTINGS_ARRIVING_MESSAGE, settingsPending, writeArchiveSettingsMark } from '../sync/archive-meta.mjs';
 import { heldExternalPaths, releaseArrivedFiles, releaseArrivedFolders } from '../sync/folder-arrival.mjs';
+import { settleRetiredForClosedRefs } from '../sync/identical-hold.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
 import { formerRefs, learnNoteRules, notesNow, takeRecentNotesWalk, waitForNoteRules } from '../notes/moved-outside.mjs';
 import { agentAccess, ensureSharedNotesClosedOnce, isFiledRefPresent, withoutHidden } from '../notes/privacy.mjs';
@@ -819,8 +820,8 @@ function refOf(rawRef) {
  * Mark or unmark a book, text, manuscript, memory, note, linked note/folder, agent memory entry,
  * or scope as never to be sent.
  */
-export async function setExclusion(archiveDir, rawRef, excluded = true, { label = '', kind = null } = {}) {
-  return changeExclusions(archiveDir, [{ ref: refOf(rawRef), label, kind }], excluded);
+export async function setExclusion(archiveDir, rawRef, excluded = true, { label = '', kind = null, ensureShared = true } = {}) {
+  return changeExclusions(archiveDir, [{ ref: refOf(rawRef), label, kind }], excluded, { ensureShared });
 }
 
 /** The same for many entries of your days at once, `[{ ref, label? }]`: all of them, or none. */
@@ -830,14 +831,48 @@ export async function setEntriesExcluded(archiveDir, entries, excluded = true) {
   return changeExclusions(archiveDir, [...new Map(all.map((x) => [x.ref, x])).values()], excluded);
 }
 
-async function changeExclusions(archiveDir, all, excluded) {
+async function changeExclusions(archiveDir, all, excluded, { ensureShared = true } = {}) {
+  const noteScopes = new Set(['all:linked-notes', 'all:notes', 'all:memory']);
+  const recursiveFolders = [];
+  const selfOnlyFolders = [];
+  const openedFiles = [];
   const done = await withRules(archiveDir, async () => {
     const current = withoutHidden(await getExclusions(archiveDir));
+    if (!excluded) {
+      const beforeAccess = agentAccess(current);
+      for (const { ref } of all) {
+        if (noteScopes.has(ref)) {
+          if (current.items.some((x) => x.ref === ref)) recursiveFolders.push('.');
+        } else if (ref === 'note-folder:.') {
+          const rootClosed =
+            current.items.some((x) => x.ref === 'note-folder:.' || noteScopes.has(x.ref)) &&
+            !current.allow.some((x) => x.ref === 'note-folder:.');
+          if (rootClosed) recursiveFolders.push('.');
+        } else if (ref.startsWith('note-folder:')) {
+          const folder = ref.slice('note-folder:'.length);
+          if (!beforeAccess(folder, { isFolder: true }).allowed) recursiveFolders.push(folder);
+          else selfOnlyFolders.push(folder);
+        } else if (ref.startsWith('note:')) {
+          openedFiles.push(ref.slice('note:'.length));
+        }
+      }
+    }
     // They would stay closed, and lose what says so of each of them.
     if (!excluded && all.length > 1 && current.items.some((x) => x.ref === 'all:memory')) throw httpError(409, 'All your days and notes are private. Open those first.');
     let rules = { items: current.items, allow: current.allow };
     const ids = all.length > 1 ? await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours')) : null; // read once for all of them
     for (const { ref, ...said } of all) rules = await withOne(archiveDir, rules, ref, excluded, said, ids);
+    if (excluded) {
+      const extraCopies = await settleRetiredForClosedRefs(archiveDir, all.map((x) => x.ref)).catch(() => []);
+      for (const extra of extraCopies) {
+        const extraName = sameName(extra.ref);
+        rules.allow = rules.allow.filter((x) => sameName(x.ref) !== extraName);
+        if (!rules.items.some((x) => sameName(x.ref) === extraName)) {
+          rules.items.push({ ref: extra.ref, kind: 'linked-note', label: extra.label, added: todayIso() });
+        }
+      }
+      if (extraCopies.length) rules.items.sort((a, b) => a.ref.localeCompare(b.ref));
+    }
     const next = {
       version: 1,
       updated: new Date().toISOString(),
@@ -854,15 +889,11 @@ async function changeExclusions(archiveDir, all, excluded) {
   // So that the file is known again when it is renamed.
   if (all.some((x) => x.ref.startsWith('h-'))) await learnEntryRules(archiveDir).catch(() => {});
   if (!excluded) {
-    const noteScopes = new Set(['all:linked-notes', 'all:notes', 'all:memory']);
-    const openedFolders = all
-      .filter((x) => x.ref.startsWith('note-folder:') || noteScopes.has(x.ref))
-      .map((x) => (x.ref.startsWith('note-folder:') ? x.ref.slice('note-folder:'.length) : '.'));
-    const openedFiles = all.filter((x) => x.ref.startsWith('note:')).map((x) => x.ref.slice('note:'.length));
-    if (openedFolders.length) await releaseArrivedFolders(archiveDir, openedFolders).catch(() => {});
+    if (recursiveFolders.length) await releaseArrivedFolders(archiveDir, recursiveFolders, { recursive: true }).catch(() => {});
+    if (selfOnlyFolders.length) await releaseArrivedFolders(archiveDir, selfOnlyFolders, { recursive: false }).catch(() => {});
     if (openedFiles.length) await releaseArrivedFiles(archiveDir, openedFiles).catch(() => {});
   }
-  if (excluded && all.some((x) => x.ref.startsWith('note:') || x.ref.startsWith('note-folder:'))) {
+  if (ensureShared && excluded && all.some((x) => x.ref.startsWith('note:') || x.ref.startsWith('note-folder:'))) {
     await ensureSharedNotesClosedOnce(archiveDir).catch(() => false);
   }
   return done;
@@ -881,8 +912,34 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
     throw httpError(400, 'Invalid ref.');
   }
 
+  const noteScopes = new Set(['all:linked-notes', 'all:notes', 'all:memory']);
+  let releaseFolder = null;
+  let releaseRecursive = false;
+  let releaseFile = null;
   const done = await withRules(archiveDir, async () => {
     const current = withoutHidden(await getExclusions(archiveDir));
+    if (allowed) {
+      if (noteScopes.has(ref)) {
+        if (current.items.some((x) => x.ref === ref)) {
+          releaseFolder = '.';
+          releaseRecursive = true;
+        }
+      } else if (ref === 'note-folder:.') {
+        const rootClosed =
+          current.items.some((x) => x.ref === 'note-folder:.' || noteScopes.has(x.ref)) &&
+          !current.allow.some((x) => x.ref === 'note-folder:.');
+        if (rootClosed) {
+          releaseFolder = '.';
+          releaseRecursive = true;
+        }
+      } else if (ref.startsWith('note-folder:')) {
+        const folder = ref.slice('note-folder:'.length);
+        releaseFolder = folder;
+        releaseRecursive = !agentAccess(current)(folder, { isFolder: true }).allowed;
+      } else if (ref.startsWith('note:')) {
+        releaseFile = ref.slice('note:'.length);
+      }
+    }
     const beside = await rulesBeside(archiveDir, current, ref, false);
     if (allowed) mustBeSure(beside);
     const { allow } = beside;
@@ -914,9 +971,8 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
   // So that the file is known again when it is renamed.
   if (ref.startsWith('h-')) await learnEntryRules(archiveDir).catch(() => {});
   if (allowed) {
-    if (ref.startsWith('note-folder:')) await releaseArrivedFolders(archiveDir, [ref.slice('note-folder:'.length)]).catch(() => {});
-    else if (ref === 'all:linked-notes' || ref === 'all:notes' || ref === 'all:memory') await releaseArrivedFolders(archiveDir, ['.']).catch(() => {});
-    else if (ref.startsWith('note:')) await releaseArrivedFiles(archiveDir, [ref.slice('note:'.length)]).catch(() => {});
+    if (releaseFolder !== null) await releaseArrivedFolders(archiveDir, [releaseFolder], { recursive: releaseRecursive }).catch(() => {});
+    else if (releaseFile !== null) await releaseArrivedFiles(archiveDir, [releaseFile]).catch(() => {});
   }
   return done;
 }

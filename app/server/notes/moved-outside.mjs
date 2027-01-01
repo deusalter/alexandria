@@ -1017,7 +1017,7 @@ export async function learnNoteRules(archiveDir) {
       const beforeSig = await inspectRulesSig(path.resolve(archiveDir)).catch(() => null);
       for (const list of [next.items, next.allow]) list.sort((a, b) => a.ref.localeCompare(b.ref));
       await atomicWriteJson(safeResolve(archiveDir, ...RULES), next);
-      if (beforeSig?.ready) await noteOwnRulesWrite(archiveDir, beforeSig.sig).catch(() => {});
+      if (beforeSig?.ready) await noteOwnRulesWrite(archiveDir, beforeSig.sig, beforeSig.maxUpdatedMs).catch(() => {});
     }
     access = agentAccess(next);
     const named = lowSet(all.names);

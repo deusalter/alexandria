@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Sync and lookup checks:
 // 1. Large arrivals into an open folder stay quick during the ten-minute hold (1,500 files).
-// 2. Opening a parent folder or all folders releases waiting arrived subfolders immediately.
+// 2. Opening a closed parent folder or scope, or a waiting folder/file itself, releases waiting arrivals;
+//    pressing open on an already-open folder or never-closed scope releases nothing waiting inside it.
 // 3. Checking many earlier conversations shares one archive load across quote and note checks.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -95,14 +96,16 @@ try {
     assert.ok(avgTotalMs < 220, `exclusionsForAgents with 1,500 arrived files too slow: ${avgTotalMs.toFixed(1)} ms`);
   });
 
-  await check('opening a parent folder or all folders releases waiting arrived subfolders immediately', async () => {
+  await check('opening releases only what was inside a closed folder or scope, or a waiting folder/file opened itself', async () => {
     const dir = path.join(root, 'parent-release');
     await ensureArchiveLayout(dir);
     await atomicWriteFile(path.join(dir, 'memory', 'notes', 'Open', 'Base.md'), '# Base\n\nOpen.\n', 'utf8');
-    await atomicWriteFile(path.join(dir, 'memory', 'notes', 'Open', 'LockedSub', 'Keep.md'), '# Keep\n\nExplicitly closed.\n', 'utf8');
+    await atomicWriteFile(path.join(dir, 'memory', 'notes', 'ClosedParent', 'Base.md'), '# Base\n\nClosed parent.\n', 'utf8');
+    await atomicWriteFile(path.join(dir, 'memory', 'notes', 'ClosedParent', 'LockedSub', 'Keep.md'), '# Keep\n\nExplicitly closed.\n', 'utf8');
     await atomicWriteFile(path.join(dir, 'memory', 'notes', 'Box', 'Item.md'), '# Item\n\nClosed.\n', 'utf8');
     await setFolderAgentAccess(dir, 'Box', false);
-    await setFolderAgentAccess(dir, 'Open/LockedSub', false);
+    await setFolderAgentAccess(dir, 'ClosedParent', false);
+    await setFolderAgentAccess(dir, 'ClosedParent/LockedSub', false);
     await atomicWriteJson(path.join(dir, '.alexandria', 'peers', 'other-mac.json'), {
       instanceId: 'darwin-other-2',
       machineId: 'darwin-other',
@@ -118,36 +121,48 @@ try {
       await initKnownFolders(dir);
       await exclusionsForAgents(dir);
 
-      // (a) Waiting arrived subfolder inside Open/ released when parent Open/ is opened by hand
+      // (a) Pressing open on an ALREADY-OPEN folder releases NOTHING waiting inside it (subfolder or loose file).
       await atomicWriteFile(path.join(dir, 'memory', 'notes', 'Open', 'ArrivedSub', 'One.md'), '# One\n\nArrived.\n', 'utf8');
+      await atomicWriteFile(path.join(dir, 'memory', 'notes', 'Open', 'Single.md'), '# Single\n\nLoose arrived file.\n', 'utf8');
       assert.equal(await isFolderAllowedForAgents(dir, 'Open/ArrivedSub'), false, 'arrived subfolder waits');
       assert.equal(await isNoteAllowedForAgents(dir, 'Open/ArrivedSub/One.md'), false);
+      assert.equal(await isNoteAllowedForAgents(dir, 'Open/Single.md'), false, 'arrived loose file waits');
       await setFolderAgentAccess(dir, 'Open', true);
-      assert.equal(await isFolderAllowedForAgents(dir, 'Open/ArrivedSub'), true, 'opening parent releases arrived subfolder');
+      assert.equal(await isFolderAllowedForAgents(dir, 'Open/ArrivedSub'), false, 'pressing open on already-open folder must not release waiting subfolder');
+      assert.equal(await isNoteAllowedForAgents(dir, 'Open/ArrivedSub/One.md'), false);
+      assert.equal(await isNoteAllowedForAgents(dir, 'Open/Single.md'), false, 'pressing open on already-open folder must not release waiting loose file');
+
+      // (b) Clearing all:notes when that scope was NEVER closed releases NOTHING waiting.
+      await setExclusion(dir, 'all:notes', false);
+      assert.equal(await isFolderAllowedForAgents(dir, 'Open/ArrivedSub'), false, 'clearing never-closed all:notes releases nothing waiting');
+      assert.equal(await isNoteAllowedForAgents(dir, 'Open/Single.md'), false);
+
+      // (c) Opening the waiting folder or waiting file ITSELF releases it.
+      await setFolderAgentAccess(dir, 'Open/ArrivedSub', true);
+      assert.equal(await isFolderAllowedForAgents(dir, 'Open/ArrivedSub'), true, 'opening waiting folder itself releases it');
       assert.equal(await isNoteAllowedForAgents(dir, 'Open/ArrivedSub/One.md'), true);
-      assert.equal(await isNoteAllowedForAgents(dir, 'Open/LockedSub/Keep.md'), false, 'explicitly closed subfolder stays closed');
+      assert.equal(await isNoteAllowedForAgents(dir, 'Open/Single.md'), false, 'other waiting sibling stays held');
+      await setExclusion(dir, 'note:Open/Single.md', false);
+      assert.equal(await isNoteAllowedForAgents(dir, 'Open/Single.md'), true, 'opening waiting file itself releases it');
 
-      // (b) Newly arrived subfolder not yet scanned by exclusionsForAgents is also released when parent is opened
-      await atomicWriteFile(path.join(dir, 'memory', 'notes', 'Open', 'FreshSub', 'Two.md'), '# Two\n\nFresh.\n', 'utf8');
-      await setFolderAgentAccess(dir, 'Open', true);
-      assert.equal(await isNoteAllowedForAgents(dir, 'Open/FreshSub/Two.md'), true, 'unseen subfolder released with parent');
+      // (d) Opening a REALLY-CLOSED parent folder releases waiting arrived subfolders inside it,
+      //     while keeping explicitly closed subfolders closed.
+      await atomicWriteFile(path.join(dir, 'memory', 'notes', 'ClosedParent', 'ArrivedInside', 'Two.md'), '# Two\n\nArrived inside closed parent.\n', 'utf8');
+      assert.equal(await isNoteAllowedForAgents(dir, 'ClosedParent/ArrivedInside/Two.md'), false);
+      await setFolderAgentAccess(dir, 'ClosedParent', true);
+      assert.equal(await isFolderAllowedForAgents(dir, 'ClosedParent/ArrivedInside'), true, 'opening closed parent releases waiting subfolder inside it');
+      assert.equal(await isNoteAllowedForAgents(dir, 'ClosedParent/ArrivedInside/Two.md'), true);
+      assert.equal(await isNoteAllowedForAgents(dir, 'ClosedParent/LockedSub/Keep.md'), false, 'explicitly closed subfolder stays closed');
 
-      // (c) Opening root / all folders releases waiting arrived subfolders while keeping explicit exclusions closed
-      await atomicWriteFile(path.join(dir, 'memory', 'notes', 'Open', 'AllSub', 'Three.md'), '# Three\n\nWaiting.\n', 'utf8');
-      assert.equal(await isNoteAllowedForAgents(dir, 'Open/AllSub/Three.md'), false);
-      await setFolderAgentAccess(dir, '', true);
-      assert.equal(await isNoteAllowedForAgents(dir, 'Open/AllSub/Three.md'), true, 'opening all folders releases arrived subfolder');
-      assert.equal(await isNoteAllowedForAgents(dir, 'Box/Item.md'), false, 'explicitly closed folder stays closed');
-
-      // (d) Opening all:linked-notes scope releases waiting arrived subfolders too
-      await setExclusion(dir, 'all:linked-notes', true);
-      await setFolderAgentAccess(dir, 'Open', true);
+      // (e) Opening a scope that WAS really closed releases waiting arrived subfolders while keeping explicit exclusions closed.
+      await setExclusion(dir, 'all:notes', true);
       await atomicWriteFile(path.join(dir, 'memory', 'notes', 'Open', 'ScopeSub', 'Four.md'), '# Four\n\nScope wait.\n', 'utf8');
       assert.equal(await isNoteAllowedForAgents(dir, 'Open/ScopeSub/Four.md'), false);
-      await setExclusion(dir, 'all:linked-notes', false);
-      assert.equal(await isNoteAllowedForAgents(dir, 'Open/ScopeSub/Four.md'), true, 'opening all:linked-notes releases arrived subfolder');
+      await setExclusion(dir, 'all:notes', false);
+      assert.equal(await isNoteAllowedForAgents(dir, 'Open/ScopeSub/Four.md'), true, 'opening really-closed all:notes releases arrived subfolder');
+      assert.equal(await isNoteAllowedForAgents(dir, 'Box/Item.md'), false, 'explicitly closed folder stays closed');
 
-      // (e) Settling a pre-existing settings conflict copy does not falsely release a waiting arrived file
+      // (f) Settling a pre-existing settings conflict copy does not falsely release a waiting arrived file
       const curDoc = await getExclusions(dir);
       await atomicWriteJson(path.join(dir, 'privacy', 'exclusions-DESKTOP-OTHER99.json'), {
         ...curDoc,
@@ -158,7 +173,7 @@ try {
       assert.equal(await settleRules(dir), true, 'settleRules merges pre-existing copy');
       assert.equal(await isNoteAllowedForAgents(dir, 'Open/DuringSettle.md'), false, 'settling pre-existing copy does not falsely release waiting file');
 
-      // (f) An older settings file (updated before the file arrived) does not falsely release a waiting file,
+      // (g) An older settings file (updated before the file arrived) does not falsely release a waiting file,
       //     nor does a subsequent local settings edit
       await atomicWriteFile(path.join(dir, 'memory', 'notes', 'Open', 'DuringOldRules.md'), '# Old\n\nArrived after older rules.\n', 'utf8');
       assert.equal(await isNoteAllowedForAgents(dir, 'Open/DuringOldRules.md'), false, 'file waits initially');

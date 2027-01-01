@@ -17,6 +17,7 @@ import { watchFolder, watchTree } from '../watch-tree.mjs';
 import { wordCount } from '../fs-atomic.mjs';
 import { canonicalPathKey, detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { copyOfNoteOnDisk, knownComputerNames } from '../sync/pages.mjs';
+import { isWaitingIdenticalCopy } from '../sync/identical-hold.mjs';
 import { lookForYours } from '../written-over.mjs';
 
 const SCHEMA_VERSION = 16;
@@ -427,17 +428,21 @@ async function syncWatchedFiles(archiveDir, entry, pendingFiles) {
 
     const name = path.posix.basename(rel);
     if (isSyncTempFile(name) || detectCloudPlaceholder(name, st)) continue;
-    if (!prev) {
-      const parentAbs = path.dirname(abs);
-      let sibs = siblingCache.get(parentAbs);
-      if (!sibs) {
-        try {
-          sibs = (await fsp.readdir(parentAbs, { withFileTypes: true })).filter((e) => e.isFile()).map((e) => e.name);
-        } catch {
-          return false;
-        }
-        siblingCache.set(parentAbs, sibs);
+    const parentAbs = path.dirname(abs);
+    let sibs = siblingCache.get(parentAbs);
+    if (!sibs) {
+      try {
+        sibs = (await fsp.readdir(parentAbs, { withFileTypes: true })).filter((e) => e.isFile()).map((e) => e.name);
+      } catch {
+        return false;
       }
+      siblingCache.set(parentAbs, sibs);
+    }
+    if (await isWaitingIdenticalCopy(archiveDir, `memory/notes/${rel}`, { siblingNames: sibs })) {
+      if (prev) return false;
+      continue;
+    }
+    if (!prev) {
       peers ??= await knownComputerNames(archiveDir);
       if (await copyOfNoteOnDisk(archiveDir, parentAbs, name, sibs, { peers, relPrefix: dir })) continue;
       newFiles.push({ path: rel, absPath: abs, mtimeMs, size: st.size });
@@ -730,11 +735,17 @@ export async function walkNotesRoot(archiveDir, { seenNotes = null } = {}) {
       const name = entry.name;
       if (name.startsWith('.')) continue;
       if (entry.isSymbolicLink()) continue; // Never follow symlinks inside archive notes
-      if (entry.isFile() && (isSyncTempFile(name) || detectCloudPlaceholder(name) || (await copyOfNoteOnDisk(archiveDir, absDir, name, siblingFileNames, { peers, seenNotes: knownSeen, relPrefix })))) {
-        continue;
-      }
       const absChild = path.join(absDir, name);
       const relChild = relPrefix ? `${relPrefix}/${name}` : name;
+      if (
+        entry.isFile() &&
+        (isSyncTempFile(name) ||
+          detectCloudPlaceholder(name) ||
+          (await copyOfNoteOnDisk(archiveDir, absDir, name, siblingFileNames, { peers, seenNotes: knownSeen, relPrefix })) ||
+          (await isWaitingIdenticalCopy(archiveDir, `memory/notes/${relChild}`, { siblingNames: siblingFileNames })))
+      ) {
+        continue;
+      }
 
       if (entry.isDirectory()) {
         folders.add(relChild);

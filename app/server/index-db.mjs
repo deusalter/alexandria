@@ -27,6 +27,7 @@ import { AGENT_DISPLAY_NAME } from './agents/names.mjs';
 import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, copyOfNoteOnDisk, entriesInOrder, giveIds, isKeptFromObsidian, knownPeerMachines, naturalSort } from './sync/pages.mjs';
 export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
+import { isWaitingIdenticalCopy } from './sync/identical-hold.mjs';
 import { noteArchiveOpeningSync } from './sync/archive-meta.mjs';
 import { notifySourceFileChanged } from './runtime-hooks.mjs';
 import { isAnswering } from './agents/going-on.mjs';
@@ -865,11 +866,17 @@ async function walkLinkedNoteFiles(notesRoot, limit = Infinity) {
     for (const ent of entries) {
       if (results.length >= limit) break;
       if (ent.name.startsWith('.')) continue;
-      if (ent.isFile() && (isSyncTempFile(ent.name) || detectCloudPlaceholder(ent.name) || (await copyOfNoteOnDisk(archiveDir, absDir, ent.name, siblingLookup, { peers })))) {
-        continue;
-      }
       const abs = path.join(absDir, ent.name);
       const rel = relPrefix ? `${relPrefix}/${ent.name}` : ent.name;
+      if (
+        ent.isFile() &&
+        (isSyncTempFile(ent.name) ||
+          detectCloudPlaceholder(ent.name) ||
+          (await copyOfNoteOnDisk(archiveDir, absDir, ent.name, siblingLookup, { peers })) ||
+          (await isWaitingIdenticalCopy(archiveDir, `memory/notes/${rel}`, { siblingNames })))
+      ) {
+        continue;
+      }
       if (ent.isDirectory()) {
         await walk(abs, rel);
       } else if (ent.isFile()) {
@@ -5506,6 +5513,9 @@ export class ArchiveIndex extends EventEmitter {
         const baseName = path.posix.basename(c.rel);
         const sibs = await besides(path.dirname(c.abs));
         if ((!sibs.includes(baseName) && sibs.some((name) => name.toLowerCase() === baseName.toLowerCase())) || (await isRenamed(path.dirname(c.abs)))) {
+          return { ...c, fileRel: `memory/notes/${c.rel}`, st: null };
+        }
+        if (await isWaitingIdenticalCopy(this.archiveDir, `memory/notes/${c.rel}`, { siblingNames: sibs })) {
           return { ...c, fileRel: `memory/notes/${c.rel}`, st: null };
         }
         if (isSyncTempFile(baseName) || detectCloudPlaceholder(baseName, st) || (await copyOfNoteOnDisk(this.archiveDir, path.dirname(c.abs), baseName, sibs))) {

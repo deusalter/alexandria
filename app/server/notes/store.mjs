@@ -15,6 +15,7 @@ import {
   atomicWriteFile,
   contentRevision,
   copyToTrash,
+  moveToTrash,
   rememberTime,
   renameLetters,
   readJsonIfExists,
@@ -44,6 +45,7 @@ import {
   applyMoveIndexUpdate,
   indexFiling,
   removeIndexedPaths,
+  knownIndexedNotePaths,
   settleNotes,
   getCachedLookup,
   extractTargetLeafLower,
@@ -79,6 +81,12 @@ import {
   openIfNeededForAppLocked,
 } from './privacy.mjs';
 import { isFileHeldArrived, isFolderHeldArrived, listNotePaths, noteOwnAppFile, noteOwnAppFolder, noteOwnAppPaths } from '../sync/folder-arrival.mjs';
+import {
+  acknowledgeLocalFileChange,
+  findIdenticalWaitingCopiesForFile,
+  isWaitingIdenticalCopy,
+  noteLocalFileMove,
+} from '../sync/identical-hold.mjs';
 import { fieldsIn } from './fields.mjs';
 import { getMachineHistoryTag, hadName } from '../history/engine.mjs';
 import { wasRenamed } from '../history/renamed.mjs';
@@ -86,7 +94,7 @@ import { followAtlasFolderRename } from '../graph-places.mjs';
 import { beginMove, endMove, finishMove, namesChanged } from './half-moved.mjs';
 import { comesBack, movedInApp, rememberNoteAliases, wroteHere } from './moved-outside.mjs';
 import { cannotBeHere, notForWindows } from './same-name.mjs';
-import { versionsGoAlong } from '../sync/pages.mjs';
+import { originalsOfNote, versionsGoAlong } from '../sync/pages.mjs';
 import { withRules } from '../sync/rules.mjs';
 import { openingOf } from './opening.mjs';
 
@@ -1017,12 +1025,22 @@ export async function listNotes(
     LIMIT ? OFFSET ?
   `).all(...params, cap, off);
 
+  const visibleRows = [];
+  let hiddenWaiting = 0;
+  for (const r of rows) {
+    if (await isWaitingIdenticalCopy(archiveDir, `memory/notes/${r.path}`, { checkSiblings: originalsOfNote(r.path).length > 0 })) {
+      hiddenWaiting += 1;
+      continue;
+    }
+    visibleRows.push(r);
+  }
+
   return {
-    total: totalRow?.c || 0,
+    total: Math.max(0, (totalRow?.c || 0) - hiddenWaiting),
     limit: cap,
     offset: off,
     ...(tagged ? { tagged: true } : {}),
-    notes: rows.map((r) => ({
+    notes: visibleRows.map((r) => ({
       id: `note:${r.path}`,
       path: r.path,
       folder: r.folder,
@@ -1486,6 +1504,7 @@ export async function createNote(
       }
     }
     const writtenMs = Math.round((await fsp.stat(absPath)).mtimeMs);
+    await acknowledgeLocalFileChange(archiveDir, `memory/notes/${relPath}`).catch(() => {});
     await began(archiveDir, absPath, content);
     await indexSingleFile(archiveDir, relPath, { reResolveAll: true });
     const note = await getNote(archiveDir, relPath, { alreadyQueued: true, written: { content, mtimeMs: writtenMs } });
@@ -1631,6 +1650,7 @@ export async function saveNote(
       await rememberTime(absPath);
     }
 
+    await acknowledgeLocalFileChange(archiveDir, `memory/notes/${normPath}`).catch(() => {});
     await indexSingleFile(archiveDir, normPath, { reResolveAll: false });
     safeNotifyDataIndex(archiveDir, [normPath]);
     return getNote(archiveDir, normPath, { alreadyQueued: true, written: { content, mtimeMs: writtenMs } });
@@ -1703,6 +1723,7 @@ export async function saveAttachment(archiveDir, relPath, buffer, { overwrite = 
         await noteOwnAppFile(archiveDir, normPath).catch(() => {});
       }
     }
+    await acknowledgeLocalFileChange(archiveDir, `memory/notes/${normPath}`).catch(() => {});
     await indexSingleFile(archiveDir, normPath, { reResolveAll: true });
     safeNotifyDataIndex(archiveDir, [normPath]);
     return getNote(archiveDir, normPath, { alreadyQueued: true });
@@ -2451,6 +2472,10 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     const atlasFollowed = isDir
       ? await followAtlasFolderRename(archiveDir, fromPath, toPath).catch(() => false)
       : false;
+    await noteLocalFileMove(archiveDir, `memory/notes/${fromPath}`, `memory/notes/${toPath}`, {
+      isFolder: isDir,
+      extraMoves: versions.map(([f, t]) => [`memory/notes/${f}`, `memory/notes/${t}`]),
+    }).catch(() => {});
 
     return {
       moved: {
@@ -2591,11 +2616,12 @@ export async function trashPath(
     }
 
     const isDir = st.isDirectory();
+    let existingBuf = null;
     if (guarded) {
       if (isDir) {
         throw httpError(409, 'This note changed somewhere else.');
       }
-      const existingBuf = await fsp.readFile(srcAbs);
+      existingBuf = await fsp.readFile(srcAbs);
       const existingDecoded = decodeStrictUtf8(existingBuf);
       const currentRev = contentRevision(existingBuf);
       const prevDiskMs = Math.round(st.mtimeMs);
@@ -2607,6 +2633,14 @@ export async function trashPath(
         throw httpError(409, 'This note changed somewhere else.');
       }
     }
+    if (!isDir && !existingBuf) {
+      existingBuf = await fsp.readFile(srcAbs).catch(() => null);
+    }
+    const waitingCopies = !isDir && existingBuf
+      ? await findIdenticalWaitingCopiesForFile(archiveDir, `memory/notes/${normPath}`, existingBuf, {
+          seenNotes: knownIndexedNotePaths(archiveDir),
+        }).catch(() => [])
+      : [];
     const trashId = `tr-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
     const baseName = path.posix.basename(normPath);
     const trashRelPath = `${trashId}/${baseName}`;
@@ -2640,13 +2674,24 @@ export async function trashPath(
     }
     wentTo(srcAbs);
     await takeAllowToTrash(archiveDir, normPath, isDir).catch(() => {});
+    const movedCopyNoteRels = [];
+    for (const copy of waitingCopies) {
+      const movedCopy = await moveToTrash(archiveDir, copy.abs).catch(() => null);
+      if (movedCopy) {
+        wentTo(copy.abs);
+        if (copy.rel.startsWith('memory/notes/')) {
+          movedCopyNoteRels.push(copy.rel.slice('memory/notes/'.length));
+        }
+      }
+    }
 
     if (isDir) {
       await syncNoteIndex(archiveDir, { alreadyQueued: true });
     } else {
-      await removeIndexedPaths(archiveDir, [normPath]);
+      await removeIndexedPaths(archiveDir, [normPath, ...movedCopyNoteRels]);
     }
-    safeNotifyDataIndex(archiveDir, isDir ? null : [normPath]);
+    await acknowledgeLocalFileChange(archiveDir, `memory/notes/${normPath}`, { prefix: isDir }).catch(() => {});
+    safeNotifyDataIndex(archiveDir, isDir ? null : [normPath, ...movedCopyNoteRels]);
 
     return { trashed: entry };
   });
@@ -2876,7 +2921,12 @@ export async function listTasks(archiveDir, { status = 'all', folder = '', tag =
 export async function searchNotes(archiveDir, query, opts = {}) {
   const { db } = await ensureNoteIndexReady(archiveDir, { force: Boolean(opts.sync) });
   const folder = opts.folder ? validateRelPath(opts.folder, { allowEmpty: true }) : null;
-  const results = querySearchNotes(db, query, { ...opts, folder });
+  const rawResults = querySearchNotes(db, query, { ...opts, folder });
+  const results = [];
+  for (const r of rawResults) {
+    if (await isWaitingIdenticalCopy(archiveDir, `memory/notes/${r.path}`, { checkSiblings: true })) continue;
+    results.push(r);
+  }
   return { query: String(query || ''), results };
 }
 
