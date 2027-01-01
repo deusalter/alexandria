@@ -49,7 +49,7 @@ export function makeFlow(scroller, o) {
       const els = proseOf(P), g = geo, gen = lines.steps(P.col, els, g.letters + ',' + fontGen);
       while (!dead && g === geo && !gen.next().done) await yieldSlice();
       P.setting = g.letters + g.measure; for (const el of els) el._late = false;
-    }, busy: () => !!leafBed?.busy || hasSelection(active) || performance.now() - lastUserAt < 900, loadChunk: (P, ci, how) => loadChunk(P, ci, how), whole: (P) => ensureFullBlocks(P),
+    }, busy: () => !!leafBed?.busy || hasSelection(active) || performance.now() - lastUserAt < 900, loadChunk: (P, ci, how) => loadChunk(P, ci, how), whole: (P) => ensureFullBlocks(P), relead: (P) => relead(P),
     measurePage: async (id) => { const c = await o.load(id), [hy] = await Promise.all([...[c.lang, ...(c.blocks || []).map((b) => b.lang).filter(Boolean)].map(hyphenatorFor), compositor()]); return () => makePage(c, hy.soften, { measure: true }); }, free: (P) => { stopSteps(P); lines?.free([...P.blocks.values()].map((x) => x.el)); },
     become: (Q, s) => become(Q, s) });
   const stopSteps = (P) => {
@@ -619,6 +619,7 @@ export function makeFlow(scroller, o) {
       P._blockIndex = idx;
     }
     P._chunked = true;
+    P._chunkLead = P.lead || 0;
     P._chunkIdx = 0;
     P._chunkLo = 0;
     P._chunkHi = 0;
@@ -651,6 +652,14 @@ export function makeFlow(scroller, o) {
     P._headingPages = new Map();
     P._chunkHeldTotal = Math.max(1, est0 + estRest);
     P._chunksComplete = false;
+  }
+  // A long chapter's pieces are cut for the side it begins on: begun on the other one, they are cut again.
+  function relead(P) {
+    if (!type.turned || !P._chunked || P._chunkLead === (P.lead || 0)) return;
+    stopSteps(P);
+    initChunks(P);
+    mountChunkForHint(P, null);
+    if (P.page.isConnected) dress(P);
   }
   const chunkIndexForBlock = (P, blockId) => {
     if (!P?._chunked || !blockId) return 0;
@@ -724,8 +733,8 @@ export function makeFlow(scroller, o) {
       P._chunkPages = Math.max(1, ownedColEnd - ownedColStart);
       P._chunkSheets = Math.max(1, P._chunkSheetEnd - P._chunkSheetStart) + tailSheets;
       const displayed = Math.max(P._chunkHeldTotal || 1, ownedColEnd);
-      P.wordPages = displayed - (P.lead || 0);
-      P.pages = displayed - (P.lead || 0);
+      P.wordPages = displayed - facing.leadOn(P);
+      P.pages = displayed - facing.leadOn(P);
       P.sheets = (geo.spread ? Math.ceil(displayed / 2) : displayed) + tailSheets;
       P.tail = tailSheets;
       return;
@@ -747,16 +756,16 @@ export function makeFlow(scroller, o) {
     if (complete) {
       const totalWordPages = Math.max(1, last.globalColStart + last.showEnd);
       P._chunkHeldTotal = null;
-      P.wordPages = totalWordPages - (P.lead || 0);
-      P.pages = totalWordPages - (P.lead || 0);
+      P.wordPages = totalWordPages - facing.leadOn(P);
+      P.pages = totalWordPages - facing.leadOn(P);
       const wordSheets = geo.spread ? Math.ceil(totalWordPages / 2) : totalWordPages;
       P.sheets = wordSheets + tailSheets;
       P.tail = tailSheets;
       return;
     }
     const displayed = Math.max(P._chunkHeldTotal || 1, ownedColEnd);
-    P.wordPages = displayed - (P.lead || 0);
-    P.pages = displayed - (P.lead || 0);
+    P.wordPages = displayed - facing.leadOn(P);
+    P.pages = displayed - facing.leadOn(P);
     const wordSheets = geo.spread ? Math.ceil(displayed / 2) : displayed;
     P.sheets = wordSheets + tailSheets;
     P.tail = tailSheets;
@@ -1003,6 +1012,7 @@ export function makeFlow(scroller, o) {
     if (firstOld) firstOld.before(frag);
     else P.col.append(frag);
     P._domStart = from;
+    facing.lay(P);
     const refs = new Map();
     for (const el of els) for (const a of el.querySelectorAll('.fnref')) if (!refs.has(a.dataset.note)) refs.set(a.dataset.note, a);
     if (refs.size) {
@@ -1312,6 +1322,7 @@ export function makeFlow(scroller, o) {
       } else {
         frag.append(...els);
       }
+      if (chunk.start === 0 && facing.leadOn(P)) frag.prepend(h('div', { class: 'lead' }));
       col.replaceChildren(frag);
       const pendingImgs = [...col.querySelectorAll('img')].filter((im) => !im.complete || !im.naturalHeight);
       if (pendingImgs.length) {
@@ -1321,7 +1332,7 @@ export function makeFlow(scroller, o) {
       }
       const M = {
         page: pageEl, col, own: P.own, blocks: sliceMap, kept: [], setting: null, end: null,
-        _chunked: true, _domStart: chunk.start, _chunkGlobalColStart: chunk.globalColStart, _evenHead: '',
+        lead: P.lead, _chunked: true, _domStart: chunk.start, _chunkGlobalColStart: chunk.globalColStart, _evenHead: '',
       };
       if (headClone) evenHead(M);
       if (type.edge !== 'ragged' && !rtl(P)) {

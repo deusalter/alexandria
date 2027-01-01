@@ -22,6 +22,42 @@ const body = (n, c) => (n === 0
   ? [`C${c}P1 Only this line.`]
   : Array.from({ length: n }, (_, i) => `C${c}P${i + 1} ${Array.from({ length: 45 + ((i + c) * 7) % 20 }, (_, j) => WORDS[(i * 3 + j + c) % WORDS.length]).join(' ')}.`));
 
+// What is done with a page by hand, and what is read off it.
+function hands(page) {
+  // What stands on the left page and on the right: the names of the paragraphs, as they begin.
+  const look = () => page.evaluate(() => {
+    const f = window.AX.state.page.flow, g = f.geo, sides = [[], []];
+    const cut = f.active.col.getBoundingClientRect().left + g.measure + g.fold / 2;
+    for (const pg of document.querySelectorAll('.page-run .book.turned:not(.off):not(.measured)')) {
+      const c = pg.querySelector('.column').getBoundingClientRect(), half = pg.dataset.half;
+      for (const el of pg.querySelectorAll('.column > .blk')) for (const r of el.getClientRects()) {
+        if (!r.width || r.left < c.left - 9 || r.left >= c.right - 9) continue;
+        const i = r.left > cut ? 1 : 0;
+        if (half && (half === 'left') !== (i === 0)) continue;
+        const name = el.textContent.replaceAll('­', '').match(/C\d+P\d+/)?.[0] || `${el.dataset.block}+`;
+        if (!sides[i].includes(name)) sides[i].push(name);
+      }
+    }
+    return { left: sides[0], right: sides[1], active: f.active.id, folios: [...document.querySelectorAll('.leaf-bed > .leaf-folio .folio-num')].map((e) => e.textContent).filter(Boolean).map(Number) };
+  });
+  const same = (a, b) => a.left.join() === b.left.join() && a.right.join() === b.right.join();
+  const rest = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 250))));
+  const turn = async (d) => {
+    const before = await look();
+    await page.keyboard.press(d > 0 ? 'ArrowRight' : 'ArrowLeft');
+    for (let i = 0; i < 40; i++) { await rest(); const now = await look(); if (!same(now, before)) return now; }
+    return before;
+  };
+  const go = async (id) => {
+    await page.evaluate((to) => window.AX.go(`#reader/${to}`), id);
+    await waitInPage(page, (to) => window.AX.state.page.flow.active?.id === to, id);
+    await rest(); await rest();
+    return look();
+  };
+
+  return { look, same, rest, turn, go };
+}
+
 try {
   await ensureArchiveLayout(root);
   srv = await startServer({ archiveDir: root, port: 0, host: '127.0.0.1' });
@@ -41,36 +77,7 @@ try {
     page.on('pageerror', (e) => errors.push(e.message));
     const where = `${viewport.width}x${viewport.height} ${theme} ${light}`;
 
-    // What stands on the left page and on the right: the names of the paragraphs, as they begin.
-    const look = () => page.evaluate(() => {
-      const f = window.AX.state.page.flow, g = f.geo, sides = [[], []];
-      const cut = f.active.col.getBoundingClientRect().left + g.measure + g.fold / 2;
-      for (const pg of document.querySelectorAll('.page-run .book.turned:not(.off):not(.measured)')) {
-        const c = pg.querySelector('.column').getBoundingClientRect(), half = pg.dataset.half;
-        for (const el of pg.querySelectorAll('.column > .blk')) for (const r of el.getClientRects()) {
-          if (!r.width || r.left < c.left - 9 || r.left >= c.right - 9) continue;
-          const i = r.left > cut ? 1 : 0;
-          if (half && (half === 'left') !== (i === 0)) continue;
-          const name = el.textContent.replaceAll('­', '').match(/C\d+P\d+/)?.[0] || `${el.dataset.block}+`;
-          if (!sides[i].includes(name)) sides[i].push(name);
-        }
-      }
-      return { left: sides[0], right: sides[1], active: f.active.id, folios: [...document.querySelectorAll('.leaf-bed > .leaf-folio .folio-num')].map((e) => e.textContent).filter(Boolean).map(Number) };
-    });
-    const same = (a, b) => a.left.join() === b.left.join() && a.right.join() === b.right.join();
-    const rest = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 250))));
-    const turn = async (d) => {
-      const before = await look();
-      await page.keyboard.press(d > 0 ? 'ArrowRight' : 'ArrowLeft');
-      for (let i = 0; i < 40; i++) { await rest(); const now = await look(); if (!same(now, before)) return now; }
-      return before;
-    };
-    const go = async (id) => {
-      await page.evaluate((to) => window.AX.go(`#reader/${to}`), id);
-      await waitInPage(page, (to) => window.AX.state.page.flow.active?.id === to, id);
-      await rest(); await rest();
-      return look();
-    };
+    const { look, same, rest, turn, go } = hands(page);
 
     await page.goto(`${base}/ui/index.html?fresh&nohint&nav=left&theme=${theme}&light=${light}#reader/${chapters[0].id}`);
     await page.waitForSelector('.book .blk');
@@ -134,6 +141,77 @@ try {
       assert.equal(await page.locator('.column > .lead, .book.partner').count(), 0);
     });
     await ctx.close();
+  }
+  // A chapter so long that it is laid out a piece at a time, begun on a right page: the empty column before it belongs to
+  // the chapter, not to its first piece. One such chapter ends on a right page, one on a left.
+  for (const long of [650, 645]) {
+    const sizes = [0, long, 2], title = `Long ${long}`;
+    const { work: book } = await importEpubApi(base, createSampleEpub({ title, author: 'Ada Wick', chapters: sizes.map((n, i) => ({ title: `${title} part ${i + 1}`, body: body(n, i + 1) })) }), `long-${long}.epub`, srv.token);
+    const got = await (await fetch(`${base}/api/works/${book.id}/texts?include=blocks`, { headers })).json();
+    const parts = got.texts || got;
+    const all = sizes.flatMap((n, i) => Array.from({ length: n || 1 }, (_, j) => `C${i + 1}P${j + 1}`));
+    const middle = parts[1].blocks.find((b) => b.text.replaceAll('\u00ad', '').startsWith('C2P300 ')).id;
+    const open = async (to) => {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+      await authenticateContext(ctx, { ...srv, baseUrl: base, headers });
+      const page = await ctx.newPage();
+      page.setDefaultTimeout(60000);
+      page.on('pageerror', (e) => errors.push(e.message));
+      await page.goto(`${base}/ui/index.html?fresh&nohint&nav=left&theme=mordant&light=day#reader/${to}`);
+      await page.waitForSelector('.book .blk');
+      if (!await page.locator('.book.turned.spread').count()) { await page.keyboard.press('p'); await page.waitForSelector('.book.turned.spread .blk'); }
+      const h = hands(page);
+      const whole = () => waitInPage(page, () => { const P = window.AX.state.page.flow.active; return !P._chunked || Boolean(P._chunksComplete); });
+      await h.rest(); await whole(); await h.rest();
+      return { ctx, page, whole, ...h };
+    };
+    // Straight to the middle, before any of the chapter has been laid out: asked first of one book, last of the other.
+    const jump = async () => {
+      const at = await open(`${parts[1].id}?at=${middle}`);
+      const shown = await at.look();
+      await at.ctx.close();
+      return shown;
+    };
+    const early = long === 645 ? await jump() : null;
+
+    const at = await open(parts[0].id);
+    const seen = [await at.look()];
+    await runner.check(`${long} paragraphs: every page once, across every piece`, async () => {
+      for (let i = 0; i < 120; i++) {
+        await at.whole();
+        const now = await at.turn(1);
+        if (at.same(now, seen.at(-1))) break;
+        seen.push(now);
+      }
+      const order = seen.flatMap((o) => [...o.left, ...o.right]).filter((n, i, a) => !n.endsWith('+') && a[i - 1] !== n);
+      assert.deepEqual(order, all, 'each paragraph comes once, in its order');
+      const numbers = seen.flatMap((o) => o.folios);
+      assert.deepEqual(numbers, numbers.map((_, i) => 1 + i), 'the page numbers go on without a gap');
+    });
+    const holding = (name) => seen.find((o) => [...o.left, ...o.right].includes(name));
+    await runner.check(`${long} paragraphs: turning back across every piece shows the same openings`, async () => {
+      for (let i = seen.length - 2; i >= 0; i--) {
+        await at.whole();
+        const now = await at.turn(-1);
+        assert.ok(at.same(now, seen[i]), `opening ${i}: ${JSON.stringify(now)} for ${JSON.stringify(seen[i])}`);
+        assert.deepEqual(now.folios, seen[i].folios, `opening ${i}: its page numbers`);
+      }
+    });
+    await runner.check(`${long} paragraphs: End shows the chapter's last words`, async () => {
+      await at.go(parts[1].id); await at.whole();
+      await at.page.keyboard.press('End'); await at.rest(); await at.rest();
+      const now = await at.look(), want = holding(`C2P${long}`);
+      assert.ok(at.same(now, want), `${JSON.stringify(now)} for ${JSON.stringify(want)}`);
+      assert.deepEqual(now.folios, want.folios);
+    });
+    await at.ctx.close();
+
+    await runner.check(`${long} paragraphs: a jump into the middle straight after opening`, async () => {
+      const now = early || await jump(), want = holding('C2P300');
+      assert.ok(now.folios.length === 2 && now.folios[0] % 2 === 1 && now.folios[1] === now.folios[0] + 1, `its page numbers: ${now.folios}`);
+      assert.deepEqual(now.folios, want.folios, 'the numbers that reading from the front gives');
+      assert.ok([...now.left, ...now.right].includes('C2P300'), JSON.stringify(now));
+    });
   }
   await runner.check('no errors on the page', async () => assert.deepEqual(errors, []));
 } finally {

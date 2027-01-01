@@ -33,14 +33,16 @@ export function makeFacing(c) {
     for (const other of order) { if (other === id) return sum & 1; const n = have(other); if (n === null) return null; sum += n; }
     return null;
   }
-  const leadOn = (P) => (P?.col?.firstElementChild?.classList.contains('lead') ? 1 : 0);
+  // The lead is the chapter's, whichever piece of a long one is on the page: every count and page number asks this.
+  const leadOn = (P) => (P?.lead && paired() ? 1 : 0);
   const complete = (P) => !P._chunked || Boolean(P._chunksComplete);
   const words = (P) => Math.max(1, (P.sheets || 1) - (P.tail || 0));
   const begin = (P) => { P.lead = paired() ? side(P.id) ?? 0 : 0; };
   // Before a chapter's pages are counted: the empty column is there or it is not.
   function lay(P) {
     let el = P.col.querySelector(':scope > .lead');
-    const need = Boolean(P.lead) && paired() && !(P._chunked && P._domStart > 0);
+    P.laid = leadOn(P);
+    const need = Boolean(P.laid) && !(P._chunked && P._domStart > 0);   // the column itself stands before the first piece only
     if (need && P.col.firstElementChild !== el) { el ||= Object.assign(document.createElement('div'), { className: 'lead' }); P.col.prepend(el); }
     else if (!need) el?.remove();
   }
@@ -66,12 +68,16 @@ export function makeFacing(c) {
     const fresh = !Q.page.isConnected;
     if (fresh) Q.lead = w.before ? side(Q.id) ?? 0 : 1;
     else if (!w.before && !Q.lead) Q.lead = 1;
-    else if (!(w.before && (Q.lead + Q.wordPages) % 2 === 0) && leadOn(Q) === Q.lead) return Q;
+    else if (!(w.before && (Q.lead + Q.wordPages) % 2 === 0) && Q.laid === Q.lead) return Q;
     if (fresh) { Q.page.classList.add('partner', 'off'); scroller.append(Q.page); c.dress(Q); }
-    // A long chapter seen from its far end has to be there whole: its last page is the one that shows.
-    if (w.before && Q._chunked) { if (complete(Q)) c.loadChunk(Q, Q._chunks.length - 1, { atEnd: 'words' }); else c.whole(Q); }
-    recount(Q);
-    if (w.before && (Q.lead + Q.wordPages) % 2 === 0) { Q.lead ^= 1; recount(Q); }
+    const set = () => {
+      c.relead(Q);
+      // A long chapter seen from its far end has to be there whole: its last page is the one that shows.
+      if (w.before && Q._chunked) { if (complete(Q)) c.loadChunk(Q, Q._chunks.length - 1, { atEnd: 'words' }); else c.whole(Q); }
+      recount(Q);
+    };
+    set();
+    if (w.before && (Q.lead + Q.wordPages) % 2 === 0) { Q.lead ^= 1; set(); }
     return Q;
   }
   function dressOff(Q) {
@@ -143,15 +149,17 @@ export function makeFacing(c) {
     current(); const n = have(Q.id);
     if (d > 0 && complete(P)) Q.lead = (leadOn(P) + P.wordPages) & 1;
     else if (d < 0 && n != null) Q.lead = (leadOn(P) - n) & 1;
+    c.relead(Q);
   }
   const reading = (id) => c.active()?.id === id && c.active().page.isConnected;
   /** Before a chapter is brought: the side is the one that reading from the front would give, as far as it is known by now.
       Asked before it is opened, because an opened chapter is on the page already. Within the one you read, nothing is asked. */
   async function before(id) { if (paired() && !reading(id) && side(id) === null) await count(order.indexOf(id), performance.now() + 700); }
   async function arrive(P) {
-    if (!paired()) { P.lead = 0; return; }
+    if (!paired()) { P.lead = 0; c.relead(P); return; }
     if (reading(P.id)) return;
     const s = side(P.id); if (s !== null && !P.page.isConnected) P.lead = s;
+    c.relead(P);
     // From another chapter, the two beside this one are fetched first, so that an opening comes whole.
     const i = order.indexOf(P.id);
     if (c.active()) await Promise.all([order[i - 1], order[i + 1]].filter((id) => id && !pages.has(id)).map((id) => c.open(id).catch(() => {})));
