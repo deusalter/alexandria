@@ -201,11 +201,12 @@ try {
     ]);
     await uploadDone;
 
-    // Wait for the embed to land inside the still-open editor, then keep typing without clicking again.
+    // Wait for the picture to render immediately under the line while the editor stays open and focused.
     await page.waitForFunction(() => {
       const box = document.querySelector('.sheet .md-edit');
-      return box && document.activeElement === box && /!\[\[Pasted image .*\.png\]\]/.test(box.value);
-    }, null, { timeout: 5000 });
+      const img = document.querySelector('.sheet .md-embed[data-kind="image"] img');
+      return box && document.activeElement === box && !/!\[\[/.test(box.value) && img && img.complete && img.naturalWidth > 0;
+    }, null, { timeout: 10000 });
 
     await page.keyboard.type('Words written right after pasting.');
 
@@ -277,11 +278,12 @@ try {
     await startedPromise;
     await page.keyboard.type('typed during upload');
 
-    // Now let the upload finish while the user is still typing.
+    // Now let the upload finish while the user is still typing: picture draws immediately below while editor stays focused.
     releaseUpload();
     await page.waitForFunction(() => {
       const box = document.querySelector('.sheet .md-edit');
-      return box && document.activeElement === box && box.value.includes('![[slow-sketch.png]]');
+      const img = document.querySelector('.sheet .md-embed[data-kind="image"] img');
+      return box && document.activeElement === box && !box.value.includes('![[') && img && img.complete && img.naturalWidth > 0;
     }, null, { timeout: 10000 });
 
     // Continue typing right after the upload landed — caret must still sit at the very end!
@@ -323,8 +325,9 @@ try {
     ]);
     await page.waitForFunction(() => {
       const box = document.querySelector('.sheet .md-edit');
-      return box && document.activeElement === box && box.value.includes('![[end-pic.png]]');
-    }, null, { timeout: 5000 });
+      const img = document.querySelector('.sheet .md-embed[data-kind="image"] img');
+      return box && document.activeElement === box && !box.value.includes('![[') && img && img.complete && img.naturalWidth > 0;
+    }, null, { timeout: 10000 });
     await page.keyboard.type('Caption at the end.');
     await waitForCondition(async () => {
       const text = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'WithEnd.md'), 'utf8');
@@ -340,8 +343,9 @@ try {
     ]);
     await page.waitForFunction(() => {
       const box = document.querySelector('.sheet .md-edit');
-      return box && document.activeElement === box && box.value.includes('![[empty-pic.png]]');
-    }, null, { timeout: 5000 });
+      const img = document.querySelector('.sheet .md-embed[data-kind="image"] img');
+      return box && document.activeElement === box && !box.value.includes('![[') && img && img.complete && img.naturalWidth > 0;
+    }, null, { timeout: 10000 });
     await page.keyboard.type('Caption in empty note.');
     await waitForCondition(async () => {
       const text = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'EmptyNote.md'), 'utf8');
@@ -359,8 +363,9 @@ try {
     ]);
     await page.waitForFunction(() => {
       const box = document.querySelector('.sheet .md-edit');
-      return box && document.activeElement === box && box.value.includes('![[fresh-pic.png]]');
-    }, null, { timeout: 5000 });
+      const img = document.querySelector('.sheet .md-embed[data-kind="image"] img');
+      return box && document.activeElement === box && !box.value.includes('![[') && img && img.complete && img.naturalWidth > 0;
+    }, null, { timeout: 10000 });
     await page.keyboard.type('Caption in new note.');
     await waitForCondition(async () => {
       const text = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'Fresh Caption Note.md'), 'utf8').catch(() => '');
@@ -407,16 +412,20 @@ try {
       { name: 'second-pair.png', type: 'image/png', b64: PNG_B.toString('base64') },
     ]);
     await page.waitForFunction(() => {
-      const v = document.querySelector('.sheet .md-edit')?.value || '';
-      return v.includes('![[first-pair.png]]') && v.includes('![[second-pair.png]]');
+      const imgs = [...document.querySelectorAll('.sheet .md-embed[data-kind="image"] img')];
+      return imgs.length === 2 && imgs.every(img => img.complete && img.naturalWidth > 0);
     }, null, { timeout: 10000 });
-    const pairVal = await page.locator('.sheet .md-edit').inputValue();
+    await waitForCondition(async () => {
+      const disk = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'OrderTwo.md'), 'utf8');
+      return disk.includes('![[first-pair.png]]') && disk.includes('![[second-pair.png]]');
+    }, 10000);
+    const pairVal = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'OrderTwo.md'), 'utf8');
     assert.ok(
       pairVal.indexOf('![[first-pair.png]]') < pairVal.indexOf('![[second-pair.png]]'),
       `two pastes came out reversed:\n${pairVal}`,
     );
 
-    // (b) Drop onto the paragraph you are writing in with caret inside a word -> goes after the paragraph, never splits the word.
+    // (b) Drop onto the paragraph you are writing in with caret inside a word -> goes after the paragraph, drawn at once, never splits the word.
     await page.goto(`${srv.baseUrl}/#human-memory/n/Field/Drawings/EdgeCases.md`, { waitUntil: 'domcontentloaded' });
     await page.locator('.sheet .md-block', { hasText: 'Second paragraph two.' }).click();
     await page.locator('.sheet .md-edit:focus').waitFor({ state: 'visible', timeout: 5000 });
@@ -428,11 +437,14 @@ try {
       { name: 'drop-after-para.png', type: 'image/png', b64: PNG_A.toString('base64') },
     ]);
     await page.waitForFunction(() => {
-      const v = document.querySelector('.sheet .md-edit')?.value || '';
-      return v.includes('![[drop-after-para.png]]');
+      const box = document.querySelector('.sheet .md-edit');
+      const img = document.querySelector('.sheet .md-embed[data-kind="image"] img');
+      return box && document.activeElement === box && box.value === 'Second paragraph two.' && box.selectionStart === 10 && img && img.complete && img.naturalWidth > 0;
     }, null, { timeout: 10000 });
-    const dropVal = await page.locator('.sheet .md-edit').inputValue();
-    assert.ok(dropVal.startsWith('Second paragraph two.\n\n![[drop-after-para.png]]'), `drop split word:\n${dropVal}`);
+    await waitForCondition(async () => {
+      const disk = await fs.readFile(path.join(notesDir, 'Field', 'Drawings', 'EdgeCases.md'), 'utf8');
+      return disk.includes('Second paragraph two.\n\n![[drop-after-para.png]]');
+    }, 10000);
 
     // (c) Slow upload: paste in paragraph 2, click earlier paragraph 1, type words, press Esc -> picture lands after paragraph 2, never mid-word in paragraph 1.
     let releaseSlow;

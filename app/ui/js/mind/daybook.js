@@ -554,7 +554,7 @@ function yours(P, m) {
   direct(still.children);
   still.append(h('div', { class: 'sheet-end' }));
   let now = null; // the same day under your hands
-  const boxes = el => [...el.querySelectorAll('.md-box:not(:disabled)')]; // of what is only shown none can be ticked
+  const boxes = el => [...el.querySelectorAll('.md-box:not(:disabled)')].filter(b => !b.closest('.md-base')); // of what is only shown none can be ticked; query blocks tick their own source notes
   const open = async (at, box = -1, wanted = () => !document.activeElement?.closest?.('[role="menu"], .menu-list'), stays = false) => {
     // What you pressed, and how high it stood then: the day may stand elsewhere by the time its file is here.
     const pressed = at ? [...still.children].findLastIndex(x => (at.target === still ? !x.hidden && x.getBoundingClientRect().top <= at.clientY : x.contains(at.target))) : -1,
@@ -619,7 +619,7 @@ function yours(P, m) {
     'click',
     e => {
       const box = e.target.closest('.md-box');
-      if (!box) return;
+      if (!box || box.closest('.md-base')) return;
       e.stopPropagation();
       open(null, boxes(still).indexOf(box));
     },

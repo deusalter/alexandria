@@ -39,7 +39,7 @@ try {
     is(await cells(all.nth(0)), [['Marten', 'ketch', '14.25', '14 Mar 2026', 'Mara'], ['Petrel', 'cutter', '12', '31 Jan 2026', ''], ['Wren', 'dinghy', '3.1', '2 Nov 2025', 'The keeper']], 'a table');
     is(await all.nth(1).locator('tbody tr').evaluateAll(rows => rows.map(r => [r.children[0].textContent, [...r.children[1].querySelectorAll('a')].map(a => a.textContent), r.children[2].textContent])), [['North quay', ['Marten', 'Wren'], '2'], ['South quay', ['Petrel'], '1']], 'groups');
     is([await all.nth(2).locator('.md-base-group').allTextContents(), await all.nth(2).locator('.md-task').allTextContents()], [['Petrel', 'Marten'], ['Find the second oar', 'Paint the name', 'Ask Mara about the rope [due:: 2026-03-20]', 'Tar the hull 📅 2026-04-02']], 'tasks');
-    is(await all.nth(2).locator('.md-box').evaluateAll(l => l.map(b => b.disabled)), [true, true, true, true], 'boxes');
+    is(await all.nth(2).locator('.md-box').evaluateAll(l => l.map(b => b.disabled)), [false, false, false, false], 'boxes');
     is(await all.nth(3).locator('li').allTextContents(), ['Marten · patient', 'Petrel · restless'], 'a list');
     await all.nth(0).locator('a', { hasText: 'Wren' }).click();
     await waitForCondition(async () => (await page.locator('h1').first().textContent()) === 'Wren', 'its link does not lead there');
@@ -77,7 +77,7 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/h-2026-03-14`);
     const its = page.locator('.db-day', { hasText: 'A clear day.' });
     await waitForCondition(async () => (await its.locator('.md-base li').allTextContents()).join() === 'Find the second oar,Paint the name,Marten · ketch, 14.25 m', 'the day is not answered');
-    await its.locator('.md-box:not(:disabled)').click();
+    await its.locator('.sheet > ul .md-box').click();
     await waitForCondition(() => fs.readFileSync(day, 'utf8') !== DAY, 'nothing is ticked');
     is(fs.readFileSync(day, 'utf8'), DAY.replace('- [ ] Buy rope', '- [x] Buy rope'), 'the day');
     is(await its.locator('.md-base li').count(), 3, 'its answers');

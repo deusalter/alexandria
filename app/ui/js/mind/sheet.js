@@ -229,6 +229,7 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
     if (before.length && before.at(-1).src === src) before[before.length - 1] = { src: was, ends: carry(ends, src, was) };
     open.was = was; // nothing written there: nothing changed
     open.gap = src.slice(was.length);
+    open.roomAt = was.length;
   }
   /** Opens a clean empty writing room right after source offset `pos` (or at the end of the note). */
   function openRoomAfter(pos) {
@@ -247,6 +248,7 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
     if (before.length && before.at(-1).src === src) before[before.length - 1] = { src: was, ends: carry(ends, src, was) };
     open.was = was;
     open.gap = '\n\n';
+    open.roomAt = at;
   }
   /** Writes for you, so that Ctrl+Z takes it back like anything you typed. */
   function put(box, text, from, to) {
@@ -420,6 +422,93 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
     box.focus({ preventScroll: true });
     box.setSelectionRange(caret, caret);
     seeCaret(box);
+    const splitActive = () => {
+      if (!open || open.box !== box || open.cell || composing || pressing) return;
+      if (CODE.has(open.kind) || open.kind === 'comment' || open.kind === 'details' || open.kind === 'table') return;
+      const at = box.selectionStart;
+      if (at !== box.selectionEnd) return;
+      const val = box.value;
+      const sub = blocksOf(val);
+      if (!sub.length) return;
+
+      let newStart = null, newEnd = null, newKind = 'text', newCaret = 0, isRoom = false;
+      if (sub.length > 1) {
+        const k = sub.findIndex(b => b.start <= at && at <= b.end);
+        if (k >= 0) {
+          const b = sub[k];
+          if (b.kind === 'table' || b.kind === 'front') return;
+          newStart = open.start + b.start;
+          newEnd = open.start + b.end;
+          newKind = b.kind;
+          newCaret = at - b.start;
+        } else {
+          newStart = newEnd = open.start + at;
+          isRoom = true;
+        }
+      } else {
+        const b = sub[0];
+        if (at > b.end && /\n\n/.test(val.slice(b.end, at))) {
+          newStart = newEnd = open.start + at;
+          isRoom = true;
+        } else if (at < b.start && /\n\n/.test(val.slice(at, b.start))) {
+          newStart = newEnd = open.start + at;
+          isRoom = true;
+        } else {
+          return;
+        }
+      }
+
+      const oldStart = open.start;
+      let newWas = null, newGap = null, newRoomAt = null;
+      if (isRoom) {
+        const beforeRoom = src.slice(0, newStart), afterRoom = src.slice(newEnd);
+        if (!afterRoom.trim()) {
+          const cleanBefore = beforeRoom.replace(/\n+$/, '');
+          newWas = cleanBefore;
+          newGap = beforeRoom.slice(cleanBefore.length);
+          newRoomAt = cleanBefore.length;
+        } else if (!beforeRoom.trim()) {
+          const cleanAfter = afterRoom.replace(/^\n+/, '');
+          newWas = cleanAfter;
+          newGap = '';
+          newRoomAt = 0;
+        } else {
+          const cleanBefore = beforeRoom.replace(/\n+$/, '');
+          const cleanAfter = afterRoom.replace(/^\n+/, '');
+          newWas = cleanBefore + '\n\n' + cleanAfter;
+          newGap = '\n\n';
+          newRoomAt = cleanBefore.length;
+        }
+        if (newWas !== src && before.at(-1)?.src !== newWas) {
+          before.push({ src: newWas, ends: carry(ends, src, newWas) });
+          if (before.length > 200) before.shift();
+          after.length = 0;
+        }
+      }
+
+      const slice = src.slice(newStart, newEnd);
+      open.start = newStart;
+      open.end = newEnd;
+      open.kind = newKind;
+      open.first = slice;
+      open.block = slice;
+      open.steps = stepsOf(slice);
+      open.had = new Map([[slice, ends]]);
+      open.was = newWas;
+      open.gap = newGap;
+      open.roomAt = newRoomAt;
+      editedAt = newStart;
+      box.className = 'md-edit is-' + newKind + (newKind === 'head' ? ' n' + headOf({ start: newStart, end: newEnd }, src).level : '');
+      box.value = slice;
+      box.setSelectionRange(newCaret, newCaret);
+      for (const m of pendingMarks) {
+        if (m.box === box && newStart > oldStart) m.box = null;
+      }
+      runs();
+      paint();
+      fit();
+      seeCaret(box);
+    };
     box.addEventListener('input', e => {
       if (!open || open.box !== box) return;
       open.steps.took(box.value, e.inputType);
@@ -433,6 +522,7 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
       open.end = open.start + now.length;
       runs();
       fit();
+      if (!cell && e.inputType !== 'historyUndo' && e.inputType !== 'historyRedo') splitActive();
       change();
       suggest(box);
     });
@@ -519,6 +609,18 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
       e.preventDefault();
       if (src.trim() || !ctx.down?.()) step(1); // an empty page may have something lying under it
     } else if (e.key === 'Backspace' && flat && at === 0) {
+      if (bare()) {
+        const pos = open.roomAt != null ? open.roomAt : open.start;
+        const i = blocks.findLastIndex(b => b.end <= pos);
+        if (i < 0) return;
+        e.preventDefault();
+        close();
+        const k = blocks.findLastIndex(b => b.end <= pos);
+        if (k < 0) return;
+        if (blocks[k].kind === 'table' || blocks[k].kind === 'front') return enter(k, blocks[k].end - blocks[k].start);
+        edit(blocks[k], blocks[k].end - blocks[k].start, el.children[k]);
+        return;
+      }
       // joins this block to the one above it
       const i = blocks.findLastIndex(b => b.end <= open.start);
       if (i < 0) return;
@@ -1126,17 +1228,6 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
         const nextBlank = text.indexOf('\n\n', clamped);
         return nextBlank < 0 ? text.length : nextBlank;
       };
-      const applyInBox = (box, ins, at, nextStart, nextEnd) => {
-        if (document.activeElement === box) {
-          put(box, ins, at, at);
-          box.setSelectionRange(nextStart, nextEnd);
-        } else {
-          box.setRangeText(ins, at, at, 'end');
-          box.setSelectionRange(nextStart, nextEnd);
-          box.dispatchEvent(new Event('input', { bubbles: true }));
-        }
-        seeCaret(box);
-      };
       const minFrontEnd = () => {
         const curBlocks = blocksOf(src);
         return curBlocks[0]?.kind === 'front' ? curBlocks[0].end : 0;
@@ -1203,19 +1294,35 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
         return null;
       };
 
+      const placeDrawnAndContinue = (rawPos, prevBox = null) => {
+        const pos = Math.max(minFrontEnd(), Math.min(rawPos, src.length));
+        const head = src.slice(0, pos),
+          tail = src.slice(pos),
+          lead = !head ? '' : head.endsWith('\n\n') ? '' : head.endsWith('\n') ? '\n' : '\n\n',
+          trail = !tail ? '' : tail.startsWith('\n\n') ? '' : tail.startsWith('\n') ? '\n' : '\n\n';
+        const picEnd = head.length + lead.length + snippet.length;
+        remember();
+        say(head + lead + snippet + trail + tail);
+        paint();
+        change();
+        openRoomAfter(tail ? picEnd : null);
+        if (prevBox && open) {
+          for (const m of pendingMarks) {
+            if (m.box === prevBox && !m.moved) {
+              m.box = open.box;
+              m.at = 0;
+              m.snapValue = '';
+              m.bare = true;
+              m.moved = false;
+              m.shiftedTo = null;
+              m.afterOffset = 0;
+            }
+          }
+        }
+      };
+
       // Quiet late arrival after navigating back to the note: never steal focus, never split a word, never touch the caret.
       if (quiet) {
-        if (open && !open.cell && open.kind === 'text' && open.end >= src.length) {
-          const box = open.box;
-          const curStart = box.selectionStart;
-          const curEnd = box.selectionEnd;
-          const at = box.value.length;
-          const lead = !box.value ? '' : box.value.endsWith('\n\n') ? '' : box.value.endsWith('\n') ? '\n' : '\n\n';
-          const isBare = bare();
-          const ins = lead + snippet + (isBare ? '\n\n' : '');
-          applyInBox(box, ins, at, isBare ? at + ins.length : curStart, isBare ? at + ins.length : curEnd);
-          return;
-        }
         if (open && !bare()) {
           insertOutside(src.length);
           return;
@@ -1324,18 +1431,19 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
         return;
       }
 
-      // Dropping a picture onto the paragraph currently being edited: always land after the paragraph, never splitting a word.
+      // Dropping a picture onto the paragraph currently being edited: always land after the paragraph, drawn at once, never splitting a word.
       if (mode === 'drop' && afterIndex === 'open' && open && !open.cell) {
         const box = open.box;
         const curStart = box.selectionStart;
         const curEnd = box.selectionEnd;
-        const at = box.value.length;
-        const atEndOfBox = curStart === at && curEnd === at;
-        const lead = !box.value ? '' : box.value.endsWith('\n\n') ? '' : box.value.endsWith('\n') ? '\n' : '\n\n';
-        const ins = lead + snippet + (atEndOfBox ? '\n\n' : '');
-        const nextStart = atEndOfBox ? at + ins.length : curStart;
-        const nextEnd = atEndOfBox ? at + ins.length : curEnd;
-        applyInBox(box, ins, at, nextStart, nextEnd);
+        const atEndOfBox = bare() || (curStart === box.value.length && curEnd === box.value.length);
+        if (atEndOfBox) {
+          const pos = bare() ? (open.roomAt ?? open.was.length) : open.end;
+          close();
+          placeDrawnAndContinue(pos, box);
+        } else {
+          insertOutside(open.end);
+        }
         return;
       }
 
@@ -1347,29 +1455,18 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
         const refAt = anchor.shiftedTo != null ? Math.min(anchor.shiftedTo, box.value.length) : Math.min(anchor.at, box.value.length);
         const still = !anchor.moved && box.value === anchor.snapValue && curStart === refAt && curEnd === refAt;
 
-        const at =
-          anchor.shiftedTo != null
-            ? Math.min(anchor.shiftedTo, box.value.length)
-            : box.value === ''
-              ? 0
-              : paragraphEnd(box.value, anchor.at);
-        const head = box.value.slice(0, at);
-        const tail = box.value.slice(at);
-        const lead = !head ? '' : head.endsWith('\n\n') ? '' : head.endsWith('\n') ? '\n' : '\n\n';
-        const trail = still
-          ? (tail ? (tail.startsWith('\n\n') ? '' : tail.startsWith('\n') ? '\n' : '\n\n') : '\n\n')
-          : (!tail ? '' : tail.startsWith('\n\n') ? '' : tail.startsWith('\n') ? '\n' : '\n\n');
-        const ins = lead + snippet + trail;
-        const nextStart = still ? at + ins.length : curStart > at ? curStart + ins.length : curStart;
-        const nextEnd = still ? at + ins.length : curEnd > at ? curEnd + ins.length : curEnd;
-        applyInBox(box, ins, at, nextStart, nextEnd);
-        for (const m of pendingMarks) {
-          if (m.box === box) {
-            m.shiftedTo = at + ins.length;
-            if (still) {
-              m.snapValue = box.value;
-              m.moved = false;
-            }
+        if (still) {
+          const pos = bare()
+            ? (open.roomAt ?? open.was.length)
+            : open.start + (box.value === '' ? 0 : paragraphEnd(box.value, anchor.at));
+          close();
+          placeDrawnAndContinue(pos, box);
+        } else {
+          const beforeLen = src.length;
+          insertOutside(open.end + (anchor.afterOffset || 0));
+          const added = src.length - beforeLen;
+          for (const m of pendingMarks) {
+            if (m.box === box) m.afterOffset = (m.afterOffset || 0) + added;
           }
         }
         return;
@@ -1377,13 +1474,11 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
 
       if (mode === 'paste' && open && !open.cell) {
         const box = open.box;
-        const at = box.value === '' ? 0 : paragraphEnd(box.value, box.selectionStart);
-        const head = box.value.slice(0, at);
-        const tail = box.value.slice(at);
-        const lead = !head ? '' : head.endsWith('\n\n') ? '' : head.endsWith('\n') ? '\n' : '\n\n';
-        const trail = tail ? (tail.startsWith('\n\n') ? '' : tail.startsWith('\n') ? '\n' : '\n\n') : '\n\n';
-        const ins = lead + snippet + trail;
-        applyInBox(box, ins, at, at + ins.length, at + ins.length);
+        const pos = bare()
+          ? (open.roomAt ?? open.was.length)
+          : open.start + (box.value === '' ? 0 : paragraphEnd(box.value, box.selectionStart));
+        close();
+        placeDrawnAndContinue(pos, box);
         return;
       }
 
