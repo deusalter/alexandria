@@ -2072,6 +2072,7 @@ export async function runConversationTurn(
           items: safeKnowsCtx.knows.items.filter((it) => it.kind === 'chapter' || (it.kind === 'note' && it.part === 'a') || it.leftOut || allowedRefs.has(it.ref)),
         }
       : null;
+  let turnKnowsReceipt = safeKnowsReceipt;
   const explainCtx = explainSpec ? knowsCtx : null;
   const about = isQuick ? null : await listAboutYou(resolvedArchiveDir); // it is told when this is not the whole list
   const keptBack = isQuick ? 0 : about.stays.length + about.goes.filter((e) => !safeMemory.some((m) => m.id === e.id)).length;
@@ -2425,7 +2426,6 @@ export async function runConversationTurn(
     if (typeof onDelta === 'function') onDelta(proseDelta);
   });
 
-  let turnKnowsReceipt = safeKnowsReceipt;
   try {
     // Re-check earlier turns against current privacy exclusions and per-book leave-outs.
     // Turns of the very conversation being continued always go along (the person has read them);

@@ -166,7 +166,7 @@ try {
     await page.waitForSelector('.db-day[data-id="h-2026-12-05"]');
 
     // Focus outside an editable box, press 'a' to open Ask anchored to this day.
-    await page.locator('.db-day[data-id="h-2026-12-05"] .db-date').click();
+    await page.locator('.db-day[data-date="2026-12-05"] .db-date').first().click();
     await page.keyboard.press('a');
     await page.waitForSelector('.dlg .dl-line');
     replyText = 'You weighed keeping the quiet opening against starting later.';
@@ -187,7 +187,7 @@ try {
     await setExclusion(srv.archiveDir, 'h-2026-12-05', true, { label: '5 December 2026' });
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.db-day[data-id="h-2026-12-05"]');
-    await page.locator('.db-day[data-id="h-2026-12-05"] .db-date').click();
+    await page.locator('.db-day[data-date="2026-12-05"] .db-date').first().click();
     await page.keyboard.press('a');
     await page.waitForSelector('.dlg .dl-line');
     const beforeClosedDay = seenPrompts.length;
@@ -210,7 +210,7 @@ try {
     await page.waitForSelector('.dlg .dl-line');
     replyText = 'UI_WIDE_FIRST_ANSWER_801 The opening introduces the central motif.';
     const beforeFirst = seenPrompts.length;
-    await page.fill('.dlg .dl-line', 'Explain what stands on this page.');
+    await page.fill('.dlg .dl-line', 'Analyze the opening of this page in light of my notes.');
     await page.keyboard.press('Enter');
     await waitForCondition(() => seenPrompts.length > beforeFirst, 'first Reader ask reached stand-in');
     await page.waitForSelector('.dlg .dl-a:has-text("UI_WIDE_FIRST_ANSWER_801")');
@@ -229,7 +229,7 @@ try {
     await page.waitForSelector('.dlg .dl-a:has-text("UI_FOLLOWUP_ANSWER_802")');
 
     const followPrompt = seenPrompts.at(-1);
-    must(followPrompt.includes('Explain what stands on this page.'), 'first question kept in Say more prompt');
+    must(followPrompt.includes('Analyze the opening of this page in light of my notes.'), 'first question kept in Say more prompt');
     must(followPrompt.includes('UI_WIDE_FIRST_ANSWER_801'), 'first answer kept in Say more prompt after shrinking viewport');
 
     // Now close the book note that the first answer drew on (a-ui-day05), then send another follow-up:
