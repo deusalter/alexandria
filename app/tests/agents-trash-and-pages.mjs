@@ -129,6 +129,65 @@ try {
     assert.doesNotMatch(await mcpAsk(dir, 'search_archive', { query: 'Dockyard records', kind: 'linked-note' }), /Dockyard records/);
   });
 
+  await check('trash: later folder or broad rule wins on restore', async () => {
+    // 1. Folder closed again while the note was in trash.
+    {
+      const { dir } = await makeArchive();
+      await createNote(dir, { path: 'Field/Tide.md', content: '# Tide\n\nHarbour tide note alpha.\n' });
+      await setFoldersAgentAccess(dir, [{ folder: 'Field', allowAgents: false }]);
+      await setAllowance(dir, 'note:Field/Tide.md', true);
+      const { trashed } = await trashPath(dir, 'Field/Tide.md');
+      await setFoldersAgentAccess(dir, [{ folder: 'Field', allowAgents: false }]);
+      await restoreTrash(dir, trashed.id);
+      await syncNoteIndex(dir, { force: true });
+      assert.doesNotMatch(await mcpAsk(dir, 'read_passage', { ref: 'note:Field/Tide.md' }), /Harbour tide note alpha/);
+    }
+
+    // 2. All notes closed before trash; the note's own folder closed while it was in trash.
+    {
+      const { dir } = await makeArchive();
+      await createNote(dir, { path: 'Field/Tide.md', content: '# Tide\n\nHarbour tide note beta.\n' });
+      await setExclusion(dir, 'all:linked-notes', true);
+      await setAllowance(dir, 'note:Field/Tide.md', true);
+      const { trashed } = await trashPath(dir, 'Field/Tide.md');
+      await setFoldersAgentAccess(dir, [{ folder: 'Field', allowAgents: false }]);
+      await restoreTrash(dir, trashed.id);
+      await syncNoteIndex(dir, { force: true });
+      assert.doesNotMatch(await mcpAsk(dir, 'read_passage', { ref: 'note:Field/Tide.md' }), /Harbour tide note beta/);
+    }
+
+    // 3. Subfolder closed before trash; parent folder closed while the note was in trash.
+    {
+      const { dir } = await makeArchive();
+      await createNote(dir, { path: 'Top/Field/Tide.md', content: '# Tide\n\nHarbour tide note gamma.\n' });
+      await setFoldersAgentAccess(dir, [{ folder: 'Top/Field', allowAgents: false }]);
+      await setAllowance(dir, 'note:Top/Field/Tide.md', true);
+      const { trashed } = await trashPath(dir, 'Top/Field/Tide.md');
+      await setFoldersAgentAccess(dir, [{ folder: 'Top', allowAgents: false }]);
+      await restoreTrash(dir, trashed.id);
+      await syncNoteIndex(dir, { force: true });
+      assert.doesNotMatch(await mcpAsk(dir, 'read_passage', { ref: 'note:Top/Field/Tide.md' }), /Harbour tide note gamma/);
+    }
+
+    // 4. Folder closed before trash; all notes, all folders, or all memory closed while it was in trash.
+    for (const [label, closeLater] of [
+      ['all-linked', (d) => setExclusion(d, 'all:linked-notes', true)],
+      ['all-notes', (d) => setExclusion(d, 'all:notes', true)],
+      ['all-memory', (d) => setExclusion(d, 'all:memory', true)],
+      ['root-folder', (d) => setFoldersAgentAccess(d, [{ folder: '', allowAgents: false }])],
+    ]) {
+      const { dir } = await makeArchive();
+      await createNote(dir, { path: 'Field/Tide.md', content: `# Tide\n\nHarbour tide note ${label}.\n` });
+      await setFoldersAgentAccess(dir, [{ folder: 'Field', allowAgents: false }]);
+      await setAllowance(dir, 'note:Field/Tide.md', true);
+      const { trashed } = await trashPath(dir, 'Field/Tide.md');
+      await closeLater(dir);
+      await restoreTrash(dir, trashed.id);
+      await syncNoteIndex(dir, { force: true });
+      assert.doesNotMatch(await mcpAsk(dir, 'read_passage', { ref: 'note:Field/Tide.md' }), new RegExp(`Harbour tide note ${label}`), label);
+    }
+  });
+
   await check('questions follow folder changes', async () => {
     const { dir, notes } = await makeArchive();
     await createNote(dir, {

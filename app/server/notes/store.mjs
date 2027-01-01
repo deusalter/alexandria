@@ -10,6 +10,7 @@ import { cleanClientKey, lookupClientKey, rememberClientKey, rekeyNotePath } fro
 import {
   safeResolve,
   todayIso,
+  nowIsoMs,
   ensureDir,
   atomicWriteFile,
   contentRevision,
@@ -2610,6 +2611,7 @@ export async function trashPath(
     const baseName = path.posix.basename(normPath);
     const trashRelPath = `${trashId}/${baseName}`;
     const destAbs = safeResolve(archiveDir, 'trash', 'notes', trashId, baseName);
+    const wentAt = nowIsoMs();
     const was = rulesIn(await readPrivacyDoc(archiveDir), normPath, isDir); // another may take its name, and be opened, before it comes back
     const held = isDir
       ? await isFolderHeldArrived(archiveDir, normPath).catch(() => false)
@@ -2621,7 +2623,7 @@ export async function trashPath(
       originalPath: normPath,
       trashRelPath,
       isDir,
-      trashedAt: new Date().toISOString(),
+      trashedAt: wentAt,
       rules: was, // also when agents could read it: what is allowed to another of its name is not allowed to it
       ...(held ? { held: true } : {}),
     };
@@ -2709,14 +2711,14 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
         destAbs = await assertNoSymlinkEscape(root, destRel);
       }
     }
-    await closeAsBefore(archiveDir, entry.originalPath, destRel, entry.isDir, entry.rules || null);
+    const beforeRes = await closeAsBefore(archiveDir, entry.originalPath, destRel, entry.isDir, entry.rules || null, { trashedAt: entry.trashedAt });
     if (entry.rules) await comesBack(archiveDir, srcAbs, destRel, entry.isDir).catch(() => {});
 
     const newlyCreatedFolders = await missingAncestorFolders(root, destRel, entry.isDir);
     await moveFileOrDirAtomic(srcAbs, destAbs, () => {
       if (isThere(destAbs)) throw httpError(409, `Cannot restore: "${destRel}" already exists.`);
     });
-    const keepClosed = !entry.rules || Boolean(entry.rules.closed) || Boolean(entry.held);
+    const keepClosed = !entry.rules || Boolean(entry.rules.closed) || Boolean(entry.held) || Boolean(beforeRes?.withheld);
     if (!keepClosed) {
       if (!destRel.includes('/')) {
         await openIfNeededForApp(archiveDir, destRel, entry.isDir).catch(() => false);

@@ -9,6 +9,7 @@ import {
   atomicWriteJson,
   readJsonIfExists,
   todayIso,
+  nowIsoMs,
 } from '../fs-atomic.mjs';
 import { withArchiveLock } from './lock.mjs';
 import { rulesChanged } from './rules-changed.mjs';
@@ -792,6 +793,7 @@ async function withOne(archiveDir, current, ref, excluded, { label = '', kind = 
       kind: typeof kind === 'string' && kind.trim() ? kind.trim() : inferKindFromRef(ref),
       label: typeof label === 'string' ? label.trim() : '',
       added: todayIso(),
+      closedAt: nowIsoMs(),
       ...beside.its(current.items, true),
     });
   }
