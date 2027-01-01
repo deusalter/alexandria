@@ -1128,6 +1128,12 @@ export function peekRail(on, opts) {
   setPeek(on, opts);
 }
 
+/** Hide the floating left bar immediately when an action inside it opens a panel or leaf on the page. */
+export function dismissRailPeek() {
+  if (!isLeft() || !peeking) return;
+  setPeek(false, { immediate: true });
+}
+
 /** Keeps the left bar folded away when Original PDF opens beside the words unless the person kept it open. */
 export function foldReaderForOriginal() {
   if (!isLeft()) return;

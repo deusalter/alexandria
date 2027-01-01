@@ -19,6 +19,7 @@ import { pendingRename, state } from './state.js';
 import { store } from './store.js';
 import { askServer, newRun, stopRun } from './stream.js';
 import { openLeaf } from './leaf.js';
+import { dismissRailPeek } from './rail.js';
 import { calm, clearGhosts, leaveAndRemove, leaveGhost, registerOverlay } from './overlay.js';
 import { chosenModel, closeModelPicker, escalatedKinds, rememberEscalation } from './models.js';
 import { fetchAgents, invalidateAgents, knownAgentList, usableAgents } from './yours.js';
@@ -650,6 +651,7 @@ function stand(o) {
       label: 'Ask',
       className: 'dl-leaf',
       agent: o.view.agent || lastOf(o)?.by || null,
+      head: h('span', { class: 'dl-leaf-title' }, 'Ask'),
       body: o.view.el,
       width: 380,
       focus: false,
@@ -705,9 +707,21 @@ function stand(o) {
       if (!box || !anchorEl?.isConnected) return top;
       const full = anchorEl.getBoundingClientRect();
       if (full.bottom <= box.top || full.top >= box.bottom) return top;
-      const avail = Math.max(160, Math.floor(box.bottom - box.top - 12));
+      let minTop = box.top;
+      const corner = document.getElementById('rail-corner');
+      if (corner && !corner.hidden) {
+        const cs = getComputedStyle(corner);
+        if (cs.display !== 'none' && cs.visibility !== 'hidden') {
+          const cr = corner.getBoundingClientRect();
+          const lr = P.left.getBoundingClientRect();
+          if (cr.width > 0 && cr.height > 0 && lr.left < cr.right + 8 && lr.right > cr.left - 8) {
+            minTop = Math.max(minTop, Math.ceil(cr.bottom) + 8);
+          }
+        }
+      }
+      const avail = Math.max(160, Math.floor(box.bottom - minTop - 12));
       const hNow = Math.min(Math.max(o.view.el.getBoundingClientRect().height || 0, 140), avail);
-      return Math.max(box.top, Math.min(top, Math.max(box.top, box.bottom - hNow - 8)));
+      return Math.max(minTop, Math.min(top, Math.max(minTop, box.bottom - hNow - 8)));
     } : undefined;
     Object.assign(item, { el: o.view.el, anchor: anchorEl, block: o.about.blockId, agent: o.view.agent, open: true, rise }); // you opened it: it is not folded away when the margin is full
     calm(o.view.el, { from: 'down', pace: 'quick' });
@@ -1582,6 +1596,7 @@ export async function openQuickAsk(opts = {}) {
 }
 
 export function openAsk({ direct = false, unchosen = false } = {}) {
+  dismissRailPeek();
   if (!direct && (state.place?.ask?.() || state.about?.ask?.())) return;
   const about = passage(), page = about.P, inEditor = page && page.getEditorSelection && page.getEditorSelection();
   if (unchosen) delete about.chosen;

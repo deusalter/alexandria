@@ -289,7 +289,7 @@ try {
     const state = await page.evaluate(() => {
       const form = document.querySelector('.dl-leaf .dl-form');
       const get = document.querySelector('.dl-leaf .dl-get');
-      const close = document.querySelector('.dl-leaf .dl-close');
+      const close = document.querySelector('.dl-leaf .lf-close');
       const gr = get.getBoundingClientRect();
       const cr = close.getBoundingClientRect();
       return {
