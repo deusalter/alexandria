@@ -1586,6 +1586,22 @@ export function makeFlow(scroller, o) {
     }
     if (moved && type.turned && P === active) { P.sheets = count(P); sheet = clamp(sheet, 0, Math.max(0, P.sheets - 1)); P.col.scrollLeft = to(P, sheet); leafBed.invalidate(); }
   }
+  const furnSeenSig = (P, el) => {
+    if (!el?.isConnected) return '';
+    const r = seen(P, el);
+    return r ? `${Math.round(r.left)}:${Math.round(r.top)}:${Math.round(r.bottom)}:${Math.round(r.pageLeft ?? 0)}` : '';
+  };
+  const furnItemsKey = (P) => {
+    let out = '';
+    for (const side of ['left', 'right']) {
+      for (const it of P.items[side]) {
+        if (!it._shown && it._top == null) continue;
+        const host = it.el?.parentNode === P.right ? 'r' : it.el?.parentNode === P.left ? 'l' : 'o';
+        out += `${it.id || ''}:${it.kind || ''}:${it._side || side}:${host}:${it._shown ? 1 : 0}:${it._top == null ? '' : Math.round(it._top * 10)}:${it._y == null ? '' : Math.round(it._y * 10)}:${it.agent || ''};`;
+      }
+    }
+    return out;
+  };
   function settle(P = active, { syncLeaf = true, turn = false } = {}) {
     if (!P || dead || !P.page.isConnected) return;
     under(P); P.page.classList.toggle('folded-left', !!o.foldLeft?.());
@@ -1595,6 +1611,12 @@ export function makeFlow(scroller, o) {
       for (const it of P.items.left) if (it.el.classList.contains('under')) it.el.querySelector('.who-no')?.remove();
     }
     outside(P);
+    let furnSeenSame = true;
+    if (turn && P._furnDone && !P._furnPending && !(P._furnReadsProgress && !P.onProgress) && P._furnSeen) {
+      for (const [el, sig] of P._furnSeen) {
+        if (furnSeenSig(P, el) !== sig) { furnSeenSame = false; break; }
+      }
+    }
     if (!geo.narrow) {
       P._narrowOverlay = false;
       for (const side of ['left', 'right']) for (const it of P.items[side]) {
@@ -1667,12 +1689,37 @@ export function makeFlow(scroller, o) {
           if (m) m.dataset.no = sign;
         }
       }
-      P.tethers.replaceChildren();
+      if (P.tethers.childNodes.length) P.tethers.replaceChildren();
     }
-    if (P.furniture.childNodes.length) P.furniture.replaceChildren();
-    o.furniture?.(P);
-    // What a theme fixes to the window's edge is there for one chapter at a time: the one you read.
-    for (const e of P.furniture.children) e.classList.toggle('at-edge', getComputedStyle(e).position === 'fixed');
+    const themeNow = document.documentElement.dataset.theme || '';
+    const lightNow = document.documentElement.dataset.light || '';
+    const furnKey = [
+      themeNow, lightNow,
+      geo.W, geo.H, geo.pageH, geo.read, geo.line, geo.measure, geo.scale,
+      type.size, type.chars, type.leading,
+      type.turned ? 1 : 0, geo.spread ? 1 : 0, geo.narrow ? 1 : 0, geo.edgeBook ? 1 : 0, geo.fullBook ? 1 : 0,
+      P.id, P.title || '', P.blocks.size, P._chunkLo ?? 0, P._chunkHi ?? 0,
+      P.chapter?.marks?.length || 0,
+      P.right?.classList.contains('brim') ? 1 : 0,
+      P.page.classList.contains('folded-left') ? 1 : 0,
+      furnItemsKey(P),
+    ].join('|');
+    const canReuseFurn = turn && P._furnDone && !P._furnPending
+      && !(P._furnReadsProgress && !P.onProgress)
+      && furnSeenSame
+      && P._furnKey === furnKey
+      && P._furnTheme === themeNow
+      && P._furnLight === lightNow;
+    if (canReuseFurn) {
+      P.onProgress?.(P.progress);
+    } else {
+      if (P.furniture.childNodes.length) P.furniture.replaceChildren();
+      P._furnKey = '';
+      o.furniture?.(P);
+      if (P._furnDone && !P._furnPending) P._furnKey = furnKey;
+      // What a theme fixes to the window's edge is there for one chapter at a time: the one you read.
+      if (!type.turned) for (const e of P.furniture.children) e.classList.toggle('at-edge', getComputedStyle(e).position === 'fixed');
+    }
     if (!type.turned || !turn || sheet === 0) o.opens?.(P);
     P.end?.placed();
     if (syncLeaf && P === active) leafBed.sync();
@@ -2170,7 +2217,7 @@ export function makeFlow(scroller, o) {
     if (type.turned) active.col.scrollLeft = to(active, sheet);
     else {
       if (strayed()) scroller.scrollTop = still;
-      for (const P of pages.values()) if (P !== active && P.page?.isConnected) { o.furniture?.(P); o.opens?.(P); }
+      for (const P of pages.values()) if (P !== active && P.page?.isConnected) { P._furnKey = ''; o.furniture?.(P); o.opens?.(P); }
     }
   }
   let told = 0;
@@ -2580,8 +2627,8 @@ export function makeFlow(scroller, o) {
     fontGen++; if (!dead && geo && !resized()) {   // also before the first page is there: its lines are counted already
       if (leafBed.busy || hasSelection(active)) {
         if (active?.page?.isConnected && !leafBed.busy) {
-          active.furniture.replaceChildren(); o.furniture?.(active);
-          for (const e of active.furniture.children) e.classList.toggle('at-edge', getComputedStyle(e).position === 'fixed');
+          active.furniture.replaceChildren(); active._furnKey = ''; o.furniture?.(active);
+          if (!type.turned) for (const e of active.furniture.children) e.classList.toggle('at-edge', getComputedStyle(e).position === 'fixed');
         }
         pendingFaces = true; clearTimeout(facesTimer); facesTimer = setTimeout(flushPendingFaces, 60); return;
       }
@@ -2607,6 +2654,11 @@ export function makeFlow(scroller, o) {
     if (P.furniture) {
       for (const c of P.furniture.querySelectorAll('canvas')) { c.width = 0; c.height = 0; }
       P.furniture.replaceChildren();
+      P._furnKey = '';
+      P._furnDone = false;
+      P._furnPending = false;
+      P._furnSeen = null;
+      P._furnReadsProgress = false;
       P.onProgress = null;
     }
   }

@@ -55,35 +55,78 @@ await check('a chapter without a word in it can be scrolled past its title', asy
   const said = await p.evaluate(async (id) => { const s = document.querySelector('.page-run'), P = document.querySelector(`.book[data-text="${id}"]`), title = P.querySelector('.text-title'); s.scrollTop += title.getBoundingClientRect().bottom - s.getBoundingClientRect().top + 4; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r)))); if (title.getBoundingClientRect().bottom > s.getBoundingClientRect().top) return 'the title is still in sight'; const { textId, block } = AX.state.page.flow.place(); return [textId, block]; }, EMPTY);
   equal(JSON.stringify(said), JSON.stringify([EMPTY, null]), 'where you are'); await p.close();
 });
-await check('turning pages in Tacet and Selvedge draws the furniture for the open page, matching a full settle', async () => {
-  for (const theme of ['tacet', 'selvedge']) {
-    const p = await t.page('#reader/' + ID, { w: 1920, h: 1080, query: `?theme=${theme}&light=day` });
-    await p.evaluate(() => { AX.state.page.flow.setType({ turned: true }); });
+await check('turning pages in every theme draws the furniture for the open page, matching a full settle', async () => {
+  const themesDir = new URL('../ui/themes', import.meta.url);
+  const allThemes = fs.readdirSync(themesDir, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && fs.existsSync(new URL(`${d.name}/theme.js`, themesDir)))
+    .map((d) => d.name)
+    .sort();
+  ok(allThemes.length >= 11, `expected all themes, got ${allThemes.length}: ${allThemes.join(', ')}`);
+
+  // Seed user notes across several pages of the chapter so every spread has notes alongside footnotes.
+  const p = await t.page('#reader/' + ID, { w: 1920, h: 1080, query: `?theme=${allThemes[0]}&light=day` });
+  await p.evaluate(async (textId) => {
+    const blks = [...document.querySelectorAll(`.book[data-text="${textId}"] [data-block]`)];
+    for (let i = 0; i < Math.min(blks.length, 42); i += 3) {
+      const b = blks[i], txt = (b._text || b.textContent || '').trim();
+      if (txt.length < 30) continue;
+      const quote = txt.slice(0, 24);
+      const r = await fetch('/api/annotations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kind: 'note', textId, block: b.dataset.block,
+          start: 0, end: quote.length, quote,
+          note: `Turn furniture check note ${i + 1}.`,
+          date: '2026-12-30',
+        }),
+      });
+      if (!r.ok) throw new Error(`POST /api/annotations failed: ${r.status}`);
+    }
+  }, ID);
+
+  const snap = () => p.evaluate(() => {
+    const f = AX.state.page?.flow?.active?.furniture;
+    if (!f) return '';
+    return f.innerHTML.replace(/href="data:[^"]+"/g, 'href="data:..."').trim();
+  });
+
+  for (const theme of allThemes) {
+    await p.goto(`${t.base}/ui/index.html?theme=${theme}&light=day#reader/${ID}`, { timeout: 30000 });
+    await p.waitForSelector(`.book[data-text="${ID}"] .blk`);
+    await p.waitForFunction((th) => document.documentElement.dataset.theme === th && document.documentElement.dataset.light === 'day' && AX.state.page?.flow?.active?.id === 't-moby-dick-37', theme);
+    await p.evaluate(() => document.fonts.ready);
+    await p.evaluate(() => { AX.state.page.flow.setType({ turned: true }); AX.state.page.flow.edge(false); });
     await still(p);
-    await p.waitForFunction((th) => {
-      const f = AX.state.page?.flow?.active?.furniture;
-      return Boolean(f && (th === 'tacet' ? f.querySelectorAll('text').length > 0 : f.querySelectorAll('.sv-weft-pick').length > 0));
-    }, theme);
-    const snap = () => p.evaluate((th) => {
-      const f = AX.state.page.flow.active.furniture;
-      if (th === 'tacet') return [...f.querySelectorAll('text')].map((e) => e.textContent.trim());
-      return [...f.querySelectorAll('.sv-weft-pick')].map((e) => `${e.className}@${e.style.top}`);
-    }, theme);
+    await p.waitForFunction(() => {
+      const P = AX.state.page?.flow?.active;
+      return Boolean(P && P._furnDone && !P._furnPending && !P.furniture.querySelector('.m-tint:not([href])'));
+    });
     const first = await snap();
     let changed = false;
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 4; i++) {
       await p.evaluate(() => AX.state.page.flow.turn(1));
       await still(p);
+      await p.waitForFunction(() => {
+        const P = AX.state.page?.flow?.active;
+        return Boolean(P && P._furnDone && !P._furnPending && !P.furniture.querySelector('.m-tint:not([href])'));
+      });
       const afterTurn = await snap();
       await p.evaluate(() => AX.state.page.flow.settle(AX.state.page.flow.active));
       await still(p);
+      await p.waitForFunction(() => {
+        const P = AX.state.page?.flow?.active;
+        return Boolean(P && P._furnDone && !P._furnPending && !P.furniture.querySelector('.m-tint:not([href])'));
+      });
       const afterSettle = await snap();
       equal(afterTurn, afterSettle, `${theme} turn ${i + 1}: furniture after turn must match full settle`);
-      if (JSON.stringify(afterTurn) !== JSON.stringify(first)) changed = true;
+      if (afterTurn !== first) changed = true;
     }
-    ok(changed, `${theme}: furniture must update across turns (stayed ${JSON.stringify(first)})`);
-    await p.close();
+    if (['mordant', 'proof', 'selvedge', 'tacet', 'engine', 'habitus', 'lucubration'].includes(theme)) {
+      ok(changed, `${theme}: furniture must update across turns`);
+    }
   }
+  await p.close();
 });
 await check('the way back keeps the keyboard while the page moves under it', async () => {
   const p = await t.page('#reader/' + BEFORE); await p.keyboard.press('c'); await p.click('.pp-row.chapter >> text=The Dart'); await p.waitForFunction(() => AX.state.page?.id === 't-moby-dick-62'); await p.keyboard.press('Escape'); await p.waitForSelector('.way-back'); await still(p);
