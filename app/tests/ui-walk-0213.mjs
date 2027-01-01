@@ -71,6 +71,24 @@ const mixedIds = await seedBook('w-unnamed-front', 'Harbour Tales', [
   { title: 'The Spouter-Inn', label: 'Chapter 2', paras: 10, repeat: 3 },
 ]);
 
+const PAUSE_CARRY = 'Earlier page opening sentence before the turn that goes on past the margin. Second sentence that begins cleanly on the page where you stopped reading. Third sentence right after it.';
+const PAUSE_LONG = 'Across the wide northern flats the tide drew back through every channel and wooden sluice while the lanterns along the pier swung slowly in the salt wind and the bell buoy off the outer bar tolled once for every swell that rolled in past the headland and broke over the sunken stones of the old breakwater before turning seaward again.';
+const pauseBookIds = await seedBook('w-pause-quote', 'Tide Ledger', [
+  { title: 'Chapter 1', label: 'Chapter 1', paras: 2, repeat: 1 },
+]);
+await fs.writeFile(
+  path.join(archiveDir, 'books', 'w-pause-quote', 'text', '001.json'),
+  JSON.stringify({
+    id: pauseBookIds[0], workId: 'w-pause-quote', n: 1, title: 'Chapter 1', label: 'Chapter 1', lang: 'en',
+    words: 120, chars: PAUSE_CARRY.length + PAUSE_LONG.length,
+    blocks: [
+      { id: `${pauseBookIds[0]}:1`, n: 1, kind: 'p', text: PAUSE_CARRY },
+      { id: `${pauseBookIds[0]}:2`, n: 2, kind: 'p', text: PAUSE_LONG },
+    ],
+    footnotes: [],
+  }, null, 2) + '\n',
+);
+
 const openPage = async (hash = '#library', { w = 1920, h = 1080, query = '?fresh&nohint&theme=proof&light=night' } = {}) => {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, timezoneId: 'UTC', reducedMotion: 'reduce' });
   await authenticateContext(ctx, { baseUrl: srv.baseUrl, token: srv.token });
@@ -520,6 +538,49 @@ try {
       if (mobySrv) await mobySrv.stop();
       await fs.rm(mobyDir, { recursive: true, force: true });
     }
+  });
+
+  await check('8. "Where you paused" quotes the same first whole sentence of the stopped page in Library details and Book details, ending cleanly or with ellipsis', async () => {
+    const p = await openPage('#library');
+    await p.waitForSelector('.lib-lead');
+    await p.evaluate(async ([tid, carry]) => {
+      const { store } = await import('/ui/js/store.js');
+      // Stop deep inside sentence 1 (carryover from previous page): must quote sentence 2 (first whole sentence on this page).
+      const atMidCarry = carry.indexOf('before the turn') + 5;
+      store.set('place.w-pause-quote', { book: 0.45, textId: tid, block: `${tid}:1`, at: atMidCarry });
+      const w = window.ALEXANDRIA.get('w-pause-quote');
+      if (w) w.progress = 0.45;
+      location.hash = '#library/w-pause-quote';
+    }, [pauseBookIds[0], PAUSE_CARRY]);
+    await p.waitForSelector('.lib-flap:not([hidden]) .lib-flap-excerpt-text');
+    const flapQuote1 = (await p.locator('.lib-flap-excerpt-text').innerText()).trim();
+
+    await p.evaluate(() => { location.hash = '#library/w-pause-quote/details'; });
+    await p.waitForSelector('.bs-focus-quote');
+    const detailsQuote1 = (await p.locator('.bs-focus-quote').innerText()).trim();
+
+    assert.equal(flapQuote1, detailsQuote1, `Library card and Book page must quote the exact same paused passage: flap=${JSON.stringify(flapQuote1)} details=${JSON.stringify(detailsQuote1)}`);
+    assert.ok(flapQuote1.startsWith('Second sentence that begins cleanly'), `must skip carryover fragment and start at first whole sentence on the stopped page, got: ${flapQuote1}`);
+    assert.ok(/[.!?…]$/.test(flapQuote1), `must end cleanly at a sentence or ellipsis, got: ${flapQuote1}`);
+
+    // Now stop at the start of the 350+ char sentence in block 2 -> both quote identically and end with an ellipsis (never mid-word).
+    await p.evaluate(async (tid) => {
+      const { store } = await import('/ui/js/store.js');
+      store.set('place.w-pause-quote', { book: 0.72, textId: tid, block: `${tid}:2`, at: 0 });
+      location.hash = '#library/w-pause-quote';
+    }, pauseBookIds[0]);
+    await p.waitForSelector('.lib-flap:not([hidden]) .lib-flap-excerpt-text');
+    await p.waitForFunction(() => (document.querySelector('.lib-flap-excerpt-text')?.textContent || '').includes('northern flats'));
+    const flapQuote2 = (await p.locator('.lib-flap-excerpt-text').innerText()).trim();
+
+    await p.evaluate(() => { location.hash = '#library/w-pause-quote/details'; });
+    await p.waitForSelector('.bs-focus-quote');
+    await p.waitForFunction(() => (document.querySelector('.bs-focus-quote')?.textContent || '').includes('northern flats'));
+    const detailsQuote2 = (await p.locator('.bs-focus-quote').innerText()).trim();
+
+    assert.equal(flapQuote2, detailsQuote2, `long paused sentence must match identically: flap=${JSON.stringify(flapQuote2)} details=${JSON.stringify(detailsQuote2)}`);
+    assert.ok(flapQuote2.endsWith('…'), `overlong paused sentence must end with ellipsis, got: ${flapQuote2}`);
+    await p.context().close();
   });
 } finally {
   if (browser) await browser.close();

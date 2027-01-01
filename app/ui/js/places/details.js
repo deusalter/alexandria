@@ -10,6 +10,7 @@ import { bookSummary, cachedReadingSessions, cleanChapterLabel, fmtDate, loadRea
 import { emit, on } from '../bus.js';
 import { measureChapterBreaks as sharedMeasureChapterBreaks } from '../book-pages-browser.js';
 import { h, picture as pictureOf } from '../dom.js';
+import { passage, shelfAccess, trimPassageText } from '../library-passage.js';
 import { inlineMarkdownHtml, plainLine } from '../plain-markdown.js';
 import { iso as localIso } from '../mind/dates.js';
 import { toNote } from '../mind/folders.js';
@@ -1189,7 +1190,7 @@ export function mountDetails(page, app, w, route = null) {
       const pausedPlace = store.get('place.' + w.id, null);
       const exLabel = chapterNameAt(w, pausedPlace || { textId: excerpt.textId }, cleanChapterLabel(excerpt.title), { hideRange: true });
       const where = through(w) ? exLabel : ['Where you paused', exLabel, `${model.currentPageExact ? '' : '~'}p.\u00a0${pageModel.formatPage(model.currentPage)}`].filter(Boolean).join(' · ');
-      const href = openTarget(w.id);
+      const href = excerpt.href || openTarget(w.id);
       const openedStr = w.lastOpened ? fmtDate(w.lastOpened) : '';
       const sig = `paused|${href}|${where}|${openedStr}|${excerpt.lines[0]}`;
       if (sig === lastFocusSig && focusEl.firstElementChild) return;
@@ -2102,41 +2103,38 @@ export function mountDetails(page, app, w, route = null) {
   });
 
   if (!model.slips.length && !pageModel.scanOnly && pageModel.chapters.length) {
-    const pausedId = model.progress > 0 ? (store.get('last.' + w.id, null) || store.get('place.' + w.id, null)?.textId) : null;
-    const pickChapter = (pausedId && pageModel.byId.get(pausedId))
-      || (model.progress > 0 ? pageModel.chapterAtFraction(model.progress)?.chapter : null)
-      || pageModel.chapters.find(c => !/-pre-|-end-/.test(c.id) && !/^(introduction|preface|foreword|contents|title)/i.test(c.label) && c.chars > 400)
-      || pageModel.chapters.find(c => !/-pre-|-end-/.test(c.id) && c.chars > 400)
-      || pageModel.chapters[0];
-    if (pickChapter) {
-      api('GET', '/api/texts/' + encodeURIComponent(pickChapter.id)).then(ch => {
-        if (dead || !ch?.blocks?.length) return;
-        chapterCache.set(pickChapter.id, ch);
-        const pausedPlace = model.progress > 0 ? store.get('place.' + w.id, null) : null;
-        let sourceBlocks = ch.blocks;
-        if (pausedPlace?.textId === pickChapter.id && pausedPlace?.block) {
-          const atIdx = ch.blocks.findIndex(b => b.id === pausedPlace.block);
-          if (atIdx >= 0) sourceBlocks = ch.blocks.slice(atIdx);
-        }
-        const paras = sourceBlocks.filter(b => b.text && b.text.trim().length > 20 && !/^PERSONS OF THE DIALOGUE:/i.test(b.text));
-        const exTitle = (ch.title && ch.title !== pickChapter.id ? ch.title : '') || pickChapter.label || '';
-        if (model.progress > 0) {
-          const first = (paras[0]?.text || '').trim();
-          const cut = first.match(/^.{60,220}?[.!?]["”’]?(?=\s|$)/)?.[0] || first.slice(0, 210);
-          excerpt = { kind: 'paused', textId: pickChapter.id, title: exTitle, lines: [cut], loaded: true };
-        } else {
+    if (model.progress > 0) {
+      // Share the exact same paused-passage resolver as the Library details card so both quote the same sentence.
+      shelfAccess().then(may => passage(w, may)).catch(() => null).then(p => {
+        if (dead || !p?.text?.trim()) return;
+        const tid = p.textId || store.get('place.' + w.id, null)?.textId || store.get('last.' + w.id, null) || '';
+        const chMeta = tid ? pageModel.byId.get(tid) : null;
+        const exTitle = (p.title && p.title !== tid ? p.title : '') || chMeta?.label || '';
+        excerpt = { kind: 'paused', textId: tid, title: exTitle, lines: [p.text.trim()], href: p.href, loaded: true };
+        renderFocus();
+      });
+    } else {
+      const pickChapter = pageModel.chapters.find(c => !/-pre-|-end-/.test(c.id) && !/^(introduction|preface|foreword|contents|title)/i.test(c.label) && c.chars > 400)
+        || pageModel.chapters.find(c => !/-pre-|-end-/.test(c.id) && c.chars > 400)
+        || pageModel.chapters[0];
+      if (pickChapter) {
+        api('GET', '/api/texts/' + encodeURIComponent(pickChapter.id)).then(ch => {
+          if (dead || !ch?.blocks?.length) return;
+          chapterCache.set(pickChapter.id, ch);
+          const paras = ch.blocks.filter(b => b.text && b.text.trim().length > 20 && !/^PERSONS OF THE DIALOGUE:/i.test(b.text));
+          const exTitle = (ch.title && ch.title !== pickChapter.id ? ch.title : '') || pickChapter.label || '';
           const picked = [];
           let totalLen = 0;
           for (const b of paras.slice(0, 4)) {
             const t = b.text.trim();
             if (picked.length && totalLen + t.length > 440) break;
-            picked.push(t.length > 360 ? (t.match(/^.{80,340}?[.!?]["”’]?(?=\s|$)/)?.[0] || t.slice(0, 340) + '…') : t);
+            picked.push(trimPassageText(t, 340));
             totalLen += t.length;
           }
           excerpt = { kind: 'opening', textId: pickChapter.id, title: exTitle, lines: picked, loaded: true };
-        }
-        renderFocus();
-      }).catch(() => {});
+          renderFocus();
+        }).catch(() => {});
+      }
     }
   }
 
