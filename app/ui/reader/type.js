@@ -11,6 +11,14 @@ export function fit(t) {
   return out;
 }
 
+export function makeDial({ name, key, show = String, get, change, labeled = true }) {
+  const [lo, hi, by] = STEP[key], v = get()[key];
+  const to = (d) => change({ [key]: Math.round((v + d * by) * 100) / 100, ...(key === 'size' && { ownSize: true }), ...(key === 'chars' && { ownChars: true }) });
+  return h('div', { class: 'dial', role: 'spinbutton', tabindex: '0', 'data-k': key, 'aria-label': name, 'aria-valuemin': lo, 'aria-valuemax': hi, 'aria-valuenow': v, 'aria-valuetext': show(v), onkeydown: (e) => { const d = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); to(d); } } },
+    labeled ? h('span', { class: 'dial-n' }, name) : null,
+    h('button', { type: 'button', tabindex: '-1', 'aria-hidden': 'true', disabled: v <= lo, onclick: () => to(-1) }, '−'), h('span', { class: 'dial-v' }, show(v)), h('button', { type: 'button', tabindex: '-1', 'aria-hidden': 'true', disabled: v >= hi, onclick: () => to(1) }, '+'));
+}
+
 export const READING = [['edge', ['even', 'Even'], ['ragged', 'Ragged']], ['turned', [false, 'Scroll'], [true, 'Turn']], ['numbers', 'Numbers']];
 // o: { host, get(), set(type), onClose(from), choices: [[key, [value, name], …] or [key, name]], more(): what else stands on it }
 export function makeTypeLine(o) {
@@ -20,12 +28,7 @@ export function makeTypeLine(o) {
   const dials = h('div', { class: 'type-dials' }), choices = h('div', { class: 'type-choices' });
   if (o.sheet) { el.classList.add('type-sheet'); el.append(h('div', { class: 'type-top' }, dials, closeBtn), choices); }
   const change = (patch) => { o.set(fit({ ...o.get(), ...patch }), patch); draw(); };
-  function dial(name, key, show) {
-    const [lo, hi, by] = STEP[key], v = o.get()[key], to = (d) => change({ [key]: Math.round((v + d * by) * 100) / 100, ...(key === 'size' && { ownSize: true }), ...(key === 'chars' && { ownChars: true }) });
-    return h('div', { class: 'dial', role: 'spinbutton', tabindex: '0', 'data-k': key, 'aria-label': name, 'aria-valuemin': lo, 'aria-valuemax': hi, 'aria-valuenow': v, 'aria-valuetext': show(v), onkeydown: (e) => { const d = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); to(d); } } },
-      h('span', { class: 'dial-n' }, name),
-      h('button', { type: 'button', tabindex: '-1', 'aria-hidden': 'true', disabled: v <= lo, onclick: () => to(-1) }, '−'), h('span', { class: 'dial-v' }, show(v)), h('button', { type: 'button', tabindex: '-1', 'aria-hidden': 'true', disabled: v >= hi, onclick: () => to(1) }, '+'));
-  }
+  const dial = (name, key, show) => makeDial({ name, key, show, get: o.get, change });
   const pick = (key, ...opts) => h('div', { class: 'picks', role: 'radiogroup', 'data-k': key }, opts.map(([v, name]) => { const yes = o.get()[key] === v; return h('button', { type: 'button', role: 'radio', 'aria-checked': String(yes), tabindex: yes ? '0' : '-1', onclick: () => change({ [key]: v }), onkeydown: (e) => { if (!/^Arrow/.test(e.key)) return; e.preventDefault(); e.stopPropagation(); const i = opts.findIndex((x) => x[0] === o.get()[key]); change({ [key]: opts[(i + 1) % opts.length][0] }); } }, name); }));
 
   const face = h('button', { type: 'button', 'data-k': 'face', 'aria-expanded': 'false', onclick: () => {
