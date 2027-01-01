@@ -112,7 +112,12 @@ try {
   // Loose quotation matching: omitted italics, NFD accent, and … for ... still find the exact anchor.
   const looseChap = original + '\n\nAlma *never* left the cafe\u0301...';
   fs.writeFileSync(chapterFile, looseChap);
-  fs.writeFileSync(file('The Winter Post/Alma notes.md'), 'Alma *always* walked from the caf\u00e9\u2026');
+  const createdLoose = await fetch('http://' + server.host + ':' + server.port + '/api/notes/file', {
+    method: 'POST',
+    headers: { 'X-Alexandria-Token': server.token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ folder: 'The Winter Post', title: 'Alma notes', content: 'Alma *always* walked from the caf\u00e9\u2026' }),
+  });
+  assert.ok(createdLoose.ok, 'created Alma notes via API');
   setConversationRunner(async ({ prompt }) => {
     seen.push(prompt);
     const fenced = row => '```json\n' + JSON.stringify(row, null, 2) + '\n```';
@@ -122,8 +127,8 @@ try {
       : [];
     return [...rows, { end: true }].map(fenced).join('\n');
   });
-  // Keep only 26 open notes so pass 1 checks 24 and pass 2 checks the remaining 2 (reconciling removals/renames).
-  for (let i = 23; i < 210; i++) fs.rmSync(file('The Winter Post/Account ' + i + '.md'), { force: true });
+  // Keep only 26 open notes (3 starter + Alma notes + Account 0..21) so pass 1 checks 24 and pass 2 reconciles the rest.
+  for (let i = 22; i < 210; i++) fs.rmSync(file('The Winter Post/Account ' + i + '.md'), { force: true });
   fs.rmSync(file('The Winter Post/Zed.md'), { force: true });
   const pass1 = await ask();
   assert.equal(pass1.reads.notes.length, 24);
