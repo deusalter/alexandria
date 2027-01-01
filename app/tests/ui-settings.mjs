@@ -11,9 +11,9 @@ await check('Look names the actual faces and the open page follows the Reader', 
   equal(await p.locator('.set-nav a').allTextContents(), ['Look', 'Agents', 'Archive', 'About'], 'parts');
   const faces = p.locator('.set-face');
   equal(await faces.allTextContents(), ['Junicode', 'Alegreya', 'Bodoni Moda'], 'Legenda');
-  const aligned = () => p.evaluate(() => [...document.querySelectorAll('.set-look .set-together')].every(group => {
-    const tops = [...group.children].map(el => el.offsetTop);
-    return Math.max(...tops) - Math.min(...tops) < 8;
+  const aligned = () => p.evaluate(() => [...document.querySelectorAll('.set-look .set-index .set-line')].every(line => {
+    const [name, what] = line.children, a = name.getBoundingClientRect(), b = what.getBoundingClientRect();
+    return a.top < b.bottom && b.top < a.bottom;
   }) && [...document.querySelectorAll('.set-face')].every(el => {
     const range = document.createRange(); range.selectNodeContents(el);
     return range.getBoundingClientRect().height < el.clientHeight;
@@ -200,9 +200,10 @@ await check('Settings Look fits cleanly at 1920x1080 without wrapping or cutting
       const sr = scroller.getBoundingClientRect();
       const look = document.querySelector('.set-look').getBoundingClientRect();
       const groups = [...document.querySelectorAll('.set-look .set-together')];
-      const wrapped = groups.some(g => {
-        const tops = [...g.children].map(el => el.getBoundingClientRect().top);
-        return Math.max(...tops) - Math.min(...tops) >= 8;
+      // A line is one row: its name, and what is chosen of it across from it, in letters of one size.
+      const wrapped = groups.length !== 2 || Math.abs(groups[0].getBoundingClientRect().top - groups[1].getBoundingClientRect().top) > 2 || [...document.querySelectorAll('.set-look .set-index .set-line')].some(line => {
+        const [name, what] = line.children, a = name.getBoundingClientRect(), b = what.getBoundingClientRect(), chosen = what.querySelector('.choice button, .set-face, .dial-v');
+        return !(a.top < b.bottom && b.top < a.bottom) || Math.abs(parseFloat(getComputedStyle(name).fontSize) - parseFloat(getComputedStyle(chosen).fontSize)) > 1;
       });
       const last = [...document.querySelectorAll('.set-look .set-line')].at(-1)?.getBoundingClientRect();
       return {
@@ -217,6 +218,27 @@ await check('Settings Look fits cleanly at 1920x1080 without wrapping or cutting
     ok(m.lookW >= m.scrollerW - 64, `${theme}: Look uses full width (${m.lookW} vs ${m.scrollerW})`);
     ok(!m.wrapped, `${theme}: no wrapped row in Look at 1920x1080`);
     ok(m.overflowY <= 2 && m.lastBottom <= m.scrollerBottom, `${theme}: Look fits inside 1920x1080 (${JSON.stringify(m)})`);
+  }
+});
+
+await check('Look at 1280x800: every line of the index is in the window, name and choices clear of each other, in every theme', async () => {
+  const p = await t.page('#settings/look', { ready: '.look-lectern .look-words', query: '?theme=mordant&light=day&nohint' });
+  for (const theme of ['mordant', 'legenda', 'proof', 'fairsheet', 'glossa', 'tacet', 'selvedge', 'habitus', 'engine', 'zwischenraum', 'lucubration']) {
+    await p.evaluate(async (th) => { (await import('/ui/js/themes.js')).wear(th, 'day'); }, theme);
+    await p.waitForFunction((th) => document.documentElement.dataset.theme === th, theme);
+    await p.waitForTimeout(150);
+    const m = await p.evaluate(() => {
+      const scroller = document.querySelector('.page.settings > .scroller').getBoundingClientRect();
+      const lines = [...document.querySelectorAll('.set-look .set-index .set-line')];
+      return {
+        names: lines.map(line => line.firstElementChild.textContent),
+        below: lines.filter(line => line.getBoundingClientRect().bottom > scroller.bottom + 1).map(line => line.firstElementChild.textContent),
+        over: lines.filter(line => { const [name, what] = line.children, a = name.getBoundingClientRect(), b = what.getBoundingClientRect(); return a.right > b.left + 1 && a.bottom > b.top + 1 && b.bottom > a.top + 1; }).map(line => line.firstElementChild.textContent),
+      };
+    });
+    equal(m.names, ['Light', 'Read', 'Type size', 'Reading', 'Writing', 'Names and buttons', 'Navigation', 'Bar beside chosen words', 'Opens at'], theme + ': the nine lines');
+    equal(m.below, [], theme + ': none below the window');
+    equal(m.over, [], theme + ': no name under its choices');
   }
 });
 
