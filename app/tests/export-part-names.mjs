@@ -81,7 +81,7 @@ await check('in Word and Markdown, the same part headings get no duplicate Part 
     .filter((s) => !s.startsWith('Chapter '));
   assert.deepEqual(h1s, [
     'Part I: Autumn', 'Part 2: Winter', 'PART THREE', 'Part 4', 'Part 5: Partings',
-    'Part I Autumn', 'Part 5 (Winter)', 'Part Thirteen: Late', 'Part 7\u2026 Later', 'Part 10: Part of Me',
+    'Part I Autumn', 'Part 5 (Winter)', 'Part Thirteen: Late', 'Part 7... Later', 'Part 10: Part of Me',
   ]);
   const md = (await exportManuscriptMarkdown(dir, novel.id, { layout: 'single' })).content;
   const mdParts = [...md.matchAll(/^## (.+)$/gm)].map((m) => m[1]).filter((s) => !s.startsWith('Name '));
