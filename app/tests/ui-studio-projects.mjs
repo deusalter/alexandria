@@ -66,7 +66,7 @@ await check('several projects lie together on one desk with last lines, progress
 
   await addWork({ title: 'Volume II · Spring Tide', kind: 'novel', folder: 'The Salt Assize', chTitle: 'The Melt', plan: { status: 'planned', plan: 'Ines returns.' } });
   await addWork({ title: 'The Salt Assize (Film)', kind: 'screenplay', folder: 'The Salt Assize', chTitle: 'Act I', text: 'EXT. QUAY. Ines watches the barge.' });
-  await addWork({ title: 'Against Frictionless Reading', kind: 'essay', chTitle: 'Memory as Geography', text: 'So the notebooks that lasted were *rooms* you could walk back into in the dark.', plan: { status: 'draft', questions: ['Is the library analogy too neat?'] } });
+  await addWork({ title: 'Against Frictionless Reading', kind: 'essay', chTitle: 'Memory as Geography', text: 'So the notebooks that lasted were *rooms* you could walk back into in the dark.', plan: { status: 'drafted', questions: ['Is the library analogy too neat?'] } });
   await addWork({ title: 'Winter Ferry', kind: 'novel', chTitle: '', plan: { status: 'thought', questions: ['What stays on the pier when the last winter ferry leaves?'] } });
 
   // Touch Volume I last so The Salt Assize is the leading project on the desk
