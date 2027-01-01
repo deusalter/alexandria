@@ -4,6 +4,7 @@ import { A, api, refresh } from './archive.js';
 import { afterYou, emit, pressing } from './bus.js';
 import { PAGE, h } from './dom.js';
 import { menuOpen, openMenu } from './menu.js';
+import { calm, closeButton, leaveGhost, registerOverlay } from './overlay.js';
 import { announce, count, toast } from './pieces.js';
 import { go, redraw, replace } from './router.js';
 import { state } from './state.js';
@@ -339,13 +340,29 @@ export function urlLine(onToggle) {
     autocomplete: 'off',
     spellcheck: 'false',
   });
-  const el = h('div', { class: 'adding-url', hidden: true }, input);
-  const close = (refocus = true) => {
+  const closeBtn = closeButton(() => close(true), { label: 'Close', compact: true });
+  const el = calm(h('div', { class: 'adding-url', hidden: true }, input, closeBtn), { from: 'top', pace: 'quick' });
+  el.dataset.ovInstantHide = 'true';
+  const shut = (refocus = true) => {
     if (el.hidden) return;
+    leaveGhost(el);
     el.hidden = true;
     input.value = '';
     onToggle?.(false);
     if (refocus && opener?.isConnected) opener.focus({ preventScroll: true });
+  };
+  const reg = registerOverlay({
+    el,
+    group: 'panel',
+    dismissOutside: true,
+    ignoreOutside: (t) => Boolean(opener?.contains?.(t)),
+    handleFocus: false,
+    isOpen: () => !el.hidden,
+    onClose: ({ restoreFocus }) => shut(restoreFocus),
+  });
+  const close = (refocus = true) => {
+    if (el.hidden) return;
+    if (!reg.close({ reason: 'program', restoreFocus: refocus })) shut(refocus);
   };
   const openLine = (btn) => {
     opener = btn || opener;
@@ -354,6 +371,7 @@ export function urlLine(onToggle) {
     input.value = '';
     if (wasHidden) onToggle?.(true);
     if (open) { open = false; tell(); }
+    reg.open({ from: opener, trigger: opener });
     input.focus({ preventScroll: true });
   };
   closeUrl = () => close(false);
@@ -446,7 +464,10 @@ export function addingLine() {
   const root = h('div', { class: 'adding' });
   const word = h('button', { type: 'button', class: 'word', 'aria-expanded': 'false', 'aria-haspopup': 'dialog', onclick: () => turn(!open) });
   halt ||= h('button', { type: 'button', class: 'word', onclick: stop }, 'Stop');
-  const list = h('div', { class: 'adding-list even', role: 'dialog', 'aria-label': 'Being added', tabindex: '-1', hidden: true, onkeydown: e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); turn(false); word.focus(); } } });
+  const list = calm(h('div', { class: 'adding-list even', role: 'dialog', 'aria-label': 'Being added', tabindex: '-1', hidden: true, onkeydown: e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); turn(false, { restoreFocus: true }); } } }), { from: 'down' });
+  list.dataset.ovInstantHide = 'true';
+  const closeListBtn = closeButton(() => turn(false, { restoreFocus: true }), { label: 'Close', compact: true });
+  const listHead = h('div', { class: 'adding-head' }, closeListBtn);
   const rows = new Map(); // so that a row you are on stays when another changes
   const does = (item, label, action) => h('button', { type: 'button', class: 'word', onclick: () => act(item, action) }, label);
   function rowOf(item) {
@@ -469,20 +490,48 @@ export function addingLine() {
             : null);
     rows.set(item.id, { key, el }); return el;
   }
-  function turn(on) { open = on; if (on && closeUrl) closeUrl(); draw(); if (on) (list.querySelector('.word') || list).focus({ preventScroll: true }); }
-  const outside = e => { if (open && !root.contains(e.target)) turn(false); };
+  const listReg = registerOverlay({
+    el: list,
+    group: 'panel',
+    dismissOutside: true,
+    trigger: word,
+    ignoreOutside: (t) => Boolean(root.contains(t)),
+    handleFocus: false,
+    isOpen: () => open && !list.hidden,
+    onClose: ({ restoreFocus }) => {
+      if (!open) return;
+      leaveGhost(list);
+      open = false;
+      draw();
+      if (restoreFocus && word.isConnected) word.focus({ preventScroll: true });
+    },
+  });
+  function turn(on, { restoreFocus = false } = {}) {
+    if (!on) {
+      if (!open) return;
+      if (!listReg.close({ reason: 'toggle', restoreFocus })) {
+        leaveGhost(list);
+        open = false;
+        draw();
+        if (restoreFocus && word.isConnected) word.focus({ preventScroll: true });
+      }
+      return;
+    }
+    open = true; if (closeUrl) closeUrl(); draw();
+    listReg.open({ from: word, trigger: word });
+    (list.querySelector('.adding-row .word, .adding-foot .word') || list).focus({ preventScroll: true });
+  }
   function draw() {
     const at = document.activeElement, inside = root.contains(at), left = waiting() + ten.length, ask = asked(), all = [...ask, ...active(), ...toSend().map((x, i) => ({ id: 'to-send-' + i + x.file.name, filename: x.file.name, state: 'waiting' })), ...ten.map((title, i) => ({ id: 'ten-' + title, filename: title, state: i ? 'waiting' : 'reading' }))];
-    root.hidden = !left && !ask.length; if (root.hidden) open = false;
+    root.hidden = !left && !ask.length; if (root.hidden) { open = false; listReg.destroy(); }
     const gone = left && !ten.length ? awaited() : ''; root.classList.toggle('away', !!gone); word.title = !gone || away.every(x => gone.includes(x.name)) ? '' : away.map(x => x.name).join('\n');
     word.textContent = gone ? gone : left > 1 ? `Adding, ${left.toLocaleString()} left` : left ? 'Adding…' : `${ask.length.toLocaleString()} not added`;
     halt.hidden = !left; word.setAttribute('aria-expanded', String(open)); list.hidden = !open;
     const held = list.contains(at) && at !== list;
-    if (open) list.replaceChildren(...all.slice(0, 200).map(rowOf), ...(ask.length > 1 ? [h('div', { class: 'adding-foot' }, h('button', { type: 'button', class: 'word', onclick: () => ask.forEach(x => act(x, 'dismiss')) }, 'Leave them all'))] : []));
+    if (open) list.replaceChildren(listHead, ...all.slice(0, 200).map(rowOf), ...(ask.length > 1 ? [h('div', { class: 'adding-foot' }, h('button', { type: 'button', class: 'word', onclick: () => ask.forEach(x => act(x, 'dismiss')) }, 'Leave them all'))] : []));
     if (root.hidden && inside) document.querySelector('.lib-import')?.focus({ preventScroll: true });
-    else if (held) (at.isConnected ? at : list.querySelector('.word') || list).focus({ preventScroll: true });
+    else if (held) (at.isConnected ? at : list.querySelector('.adding-row .word, .adding-foot .word') || list).focus({ preventScroll: true });
   }
   root.append(word, halt, list); line = draw; draw();
-  document.addEventListener('pointerdown', outside, true);
-  return { el: root, leave: () => { document.removeEventListener('pointerdown', outside, true); if (line === draw) line = null; } };
+  return { el: root, leave: () => { listReg.destroy(); if (line === draw) line = null; } };
 }
