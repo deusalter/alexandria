@@ -194,6 +194,7 @@ html[data-theme=mordant][data-light=night] .st-bound { --bk-edge: #7d7360; --bk-
 .m-book.flat[aria-selected=true] { box-shadow: inset calc(5 * var(--u)) 0 0 var(--accent), inset 0 0 0 calc(1.5 * var(--u)) var(--accent); }
 .m-shelf.live .m-stage > .m-under { transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1), width var(--m-3); }
 .m-name { position: absolute; white-space: nowrap; font: italic 400 var(--t-2)/var(--l-2) "Alegreya", serif; color: var(--ground-soft); }
+.m-shelf .shelf-pin-name { font: italic 400 var(--t-2)/var(--l-2) "Alegreya", serif; }
 
 /* People: the lines are the vines here */
 html[data-theme=mordant] .writing-page.names .m-vine { display: none; }

@@ -285,7 +285,11 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     return;
   }
   el.classList.add('stand', 'even'); el.classList.toggle('cells', !!inside);
-  const stage = h('div', { class: 'st-stage' }); if (bend) el.append(h('i', { class: 'st-frame', 'aria-hidden': 'true' })); el.append(stage);
+  const stage = h('div', { class: 'st-stage' });
+  const pinName = h('span', { class: 'shelf-pin-name' });
+  const pin = h('div', { class: 'shelf-pin', 'aria-hidden': 'true', hidden: true }, pinName);
+  if (bend) el.append(h('i', { class: 'st-frame', 'aria-hidden': 'true' }));
+  el.append(pin, stage);
   const onSpine = ruler(spine, el), onCover = ruler(cover || spine, el), inSmall = ruler({ font: '400 ' + getComputedStyle(document.documentElement).getPropertyValue('--f-label').trim() }, el);
   const name = h('span', { class: 'st-group', 'aria-hidden': 'true', style: { visibility: 'hidden', top: '0' } });
   let groupFont = '';
@@ -344,7 +348,33 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     return now.flapLock?.width > w + 1 ? now.flapLock.width : w;
   };
   let stood = 0; // where you left it. In a larger window the browser pulls it up before it is laid out again
-  el.addEventListener('scroll', () => { if (sizeNow() === size) stood = el.scrollTop; }, { passive: true });
+  const syncPin = () => {
+    if (!p || p.mode !== 'case' || !p.scrolls || !now.groups || now.groups.length < 2 || !p.rows.length) {
+      pin.hidden = true;
+      return;
+    }
+    const over = p.over || 0;
+    const topIdx = Math.max(0, Math.min(p.rows.length - 1, Math.floor((el.scrollTop - over + p.rowH * 0.15) / p.rowH)));
+    const r = p.rows[topIdx];
+    if (!r?.group) { pin.hidden = true; return; }
+    const gRow = r.groupRow ?? topIdx;
+    const headOutY = p.nameY != null
+      ? over + gRow * p.rowH + Math.min(p.growth || 24, 24 * look.u)
+      : over + gRow * p.rowH + (p.rowH - p.base) + 14 * look.u;
+    if (el.scrollTop < headOutY) { pin.hidden = true; return; }
+    if (pinName.textContent !== r.group) {
+      const rr = runs(r.group);
+      if (rr.lang) pinName.lang = rr.lang; else pinName.removeAttribute('lang');
+      if (rr.dir) pinName.dir = rr.dir; else pinName.removeAttribute('dir');
+      pinName.textContent = r.group;
+    }
+    const pinTop = (bend ? look.sag : 0) + 4 * look.u;
+    pinName.style.top = pinTop + 'px';
+    const nextHead = r.names.find(n => n.x > 4);
+    pinName.style.maxWidth = nextHead ? Math.max(72, nextHead.x - 14 * look.u) + 'px' : '';
+    pin.hidden = false;
+  };
+  el.addEventListener('scroll', () => { if (sizeNow() === size) stood = el.scrollTop; syncPin(); }, { passive: true });
   const sizeNow = () => [lockedWidth(), width(), roomNow().row, roomNow().case, units(), night()].join();
 
   // On a bent shelf x is measured along the arc.
@@ -493,6 +523,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     el.scrollTop = top; holdStill();
     watch = new IntersectionObserver(seen => { let some = false; for (const s of seen) { const r = rowByEl.get(s.target); if (s.isIntersecting && r && !r.done) { fill(r); some = true; } } if (some) mark(); }, { root: el, rootMargin: '240px 0px' });
     rows.forEach(r => watch.observe(r.el)); fillNear(top, viewH);
+    syncPin();
     return top;
   }
   const fillNear = (from = el.scrollTop, H = el.clientHeight) => {
@@ -548,7 +579,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     const was = p, mode = p && p.mode, s = resized ? stood : el.scrollTop, bring = was ? !resized || seenAt(was, focusId, s) : focusId !== now.unseen;
     layout();
     if (p.mode === 'case') stood = drawCase(was, s, bring);
-    else { if (watch) { watch.disconnect(); watch = null; rows = []; rowByEl = new WeakMap(); rowByBook = new Map(); } if (mode === 'case' || first) { stage.replaceChildren(); shown.clear(); } drawRow(); stood = el.scrollTop; }
+    else { if (watch) { watch.disconnect(); watch = null; rows = []; rowByEl = new WeakMap(); rowByBook = new Map(); } if (mode === 'case' || first) { stage.replaceChildren(); shown.clear(); } drawRow(); stood = el.scrollTop; pin.hidden = true; }
     panToBook(focusId, false);
     const strip = p.roomy ? 'row' : p.mode; if (strip !== el._strip && now.onMode) now.onMode(el._strip = strip);
   }
@@ -585,7 +616,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   el._rows = () => (p && p.mode === 'case' ? { p, rowH: p.rowH, over: p.over || 0 } : null);
 
   const faces = [spine, cover || spine].map(f => f.font.replace(/^(.*?)(")/, '$117px $2')); faces.push('17px ' + getComputedStyle(el).getPropertyValue('--f-label')); // the letters or years beside it are set in that
-  el.append(name); { const css = getComputedStyle(name); groupFont = `${document.documentElement.dataset.theme || ''}|${css.fontStyle}|${css.fontSize}|${css.fontFamily}`; faces.push(css.fontStyle + ' 17px ' + css.fontFamily); } name.remove();
+  el.append(name); { const css = getComputedStyle(name); groupFont = `${document.documentElement.dataset.theme || ''}|${css.fontStyle}|${css.fontSize}|${css.fontFamily}`; pinName.style.fontFamily = css.fontFamily; pinName.style.fontStyle = css.fontStyle; faces.push(css.fontStyle + ' 17px ' + css.fontFamily); } name.remove();
   const missing = faces.filter(f => !loadedFonts.has(f));
   const readyFonts = missing.length && document.fonts
     ? Promise.all(missing.map(f => document.fonts.load(f))).then(() => { for (const f of missing) loadedFonts.add(f); }).catch(() => {})
