@@ -118,6 +118,7 @@ export function makePanel(o) {
     tabs.hidden = !!q || kinds.length < 2;
     if (foot) {
       const hasMarks = groups.notes.length > 0 || groups.marks.length > 0;
+      if (hasMarks) earlierKnown = null;
       const onMarksTab = tab === 'notes' || tab === 'marks';
       if (pageLink) pageLink.hidden = !onMarksTab;
       if (q) foot.hidden = true;

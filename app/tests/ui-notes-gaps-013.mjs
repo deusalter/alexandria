@@ -321,7 +321,8 @@ try {
     const marksFile = path.join(archiveDir, 'notes', 'w-lamps.jsonl');
     assert.equal(fs.existsSync(marksFile), false, 'marks file should be absent after last mark removed');
 
-    // Open Reader on w-lamps: left-bar Contents offers "Earlier days" even with 0 marks left, and so does the folded panel.
+    // Open Reader on w-lamps (fresh reload so A.annotations reflects the server delete): left-bar and folded Contents both offer "Earlier days".
+    await page.goto('about:blank');
     await page.goto(`${baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#reader/t-lamps-1`, { waitUntil: 'load' });
     await page.waitForSelector('[data-block="t-lamps-1:1"]');
     if (await page.evaluate(() => document.documentElement.dataset.railFolded !== 'true')) {
@@ -330,6 +331,7 @@ try {
       await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
     }
     await page.keyboard.press('c');
+    await page.waitForSelector('.page-panel:not([hidden])');
     const earlierLink = page.locator('.page-panel .pp-foot a', { hasText: 'Earlier days' });
     await earlierLink.waitFor({ state: 'visible' });
     assert.equal(await page.locator('.page-panel .pp-foot a', { hasText: 'As a page' }).isVisible(), false, '"As a page" stays hidden with 0 marks');
