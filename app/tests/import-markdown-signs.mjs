@@ -113,7 +113,9 @@ await check('what is written between two rules stays in the book when it is not 
     'Alice: Where are you\nBob: Home',
     'mom: where are you going?\ndad: down to the harbour.',
     'mom: where are you\ndad: home',
+    'mom: Call me at 5\ndad: I will.',
     'he: did you lock the gate\nshe: before the rain started',
+    'he: A well-known fact.\nshe: Indeed.',
     'he: ready?\nshe: yes',
     'Маша: Где ты была\nИван: Дома, с мамой',
     'маша: где ты была\nиван: дома, с мамой',
@@ -132,7 +134,7 @@ await check('what is written between two rules stays in the book when it is not 
 });
 
 await check('lowercase ASCII single-word properties without a known name are not shown', async () => {
-  for (const top of ['status: draft\nsummary: A tale of the sea.\nrating: 4', 'gelesen: 2024\nbewertung: Ein sehr gutes Buch.']) {
+  for (const top of ['status: draft\nmood: calm', 'status: draft\nsummary: A tale of the sea.\nrating: 4', 'gelesen: 2024\nbewertung: Ein sehr gutes Buch.']) {
     assert.deepEqual((await bringIn(`---\n${top}\n---\nThe text.\n`)).blocks.map((b) => b.text), ['The text.'], top);
   }
 });

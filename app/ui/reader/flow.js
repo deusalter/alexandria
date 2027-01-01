@@ -1440,7 +1440,7 @@ export function makeFlow(scroller, o) {
     if (preferPage > 0 && P.chapter?.machineReading) {
       const prefIdx = vis.findIndex((v) => v.page === preferPage && v.kind !== 'pdf-page');
       if (prefIdx >= 0) {
-        if (firstProseIdx < 0 || firstProseIdx === prefIdx) return vis[prefIdx];
+        if (type.turned || firstProseIdx < 0 || firstProseIdx === prefIdx) return vis[prefIdx];
         const hasGapBetween = vis.slice(Math.min(firstProseIdx, prefIdx), Math.max(firstProseIdx, prefIdx) + 1).some((v) => v.kind === 'pdf-page');
         if (hasGapBetween) return vis[prefIdx];
       }
@@ -1547,12 +1547,15 @@ export function makeFlow(scroller, o) {
       const keepPage = requestedScanPage > 0 ? requestedScanPage : (P === active ? scanPageOf(P) : 1);
       apply();
       if (P === active) {
-        const target = keepPage > 1 ? [...P.blocks.values()].find((x) => Number(x.b?.page) === keepPage)?.el : null;
+        const targetEntry = keepPage > 1 ? [...P.blocks.values()].find((x) => Number(x.b?.page) === keepPage) : null;
+        const target = targetEntry?.el || null;
         if (type.turned) {
           if (target) {
             const rect = target.getClientRects?.()[0] || target.getBoundingClientRect();
             sheet = clamp(sheetOf(P, rect), 0, Math.max(0, P.sheets - 1));
             P.col.scrollLeft = to(P, sheet);
+            leafBed.invalidate();
+            settle(P);
           }
         } else if (target) {
           const top = scroller.scrollTop + target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 24;
@@ -1566,6 +1569,8 @@ export function makeFlow(scroller, o) {
           tall = scroller.scrollHeight;
           into = still - active.page.offsetTop;
         }
+        if (targetEntry) hold({ textId: P.id, block: targetEntry.b.id, at: 0, top: 0.05 });
+        else if (held?.textId === P.id && held.block && !P.blocks.has(held.block)) held = null;
         know();
       }
     } else {
@@ -2056,17 +2061,35 @@ export function makeFlow(scroller, o) {
     const y = () => { const b = box(); return b ? b.top + scroller.scrollTop : null; };
     if (type.turned) {
       change();
+      const directEntry = anchorId ? P.blocks.get(anchorId) : null;
+      const resolvedEntry = directEntry || (oldPage ? [...P.blocks.values()].find((x) => Number(x.b?.page) === oldPage) : null);
       const afterBox = box();
       if (!afterBox) return false;
       const nextSheet = clamp(sheetOf(P, afterBox), P._chunked ? P._chunkSheetStart : 0, P._chunked ? P._chunkSheetStart + P._chunkSheets - 1 : Math.max(0, P.sheets - 1));
-      if (nextSheet !== sheet) { sheet = nextSheet; P.col.scrollLeft = to(P, sheet); settle(P); return true; }
-      return false;
+      const moved = nextSheet !== sheet;
+      sheet = nextSheet;
+      P.col.scrollLeft = to(P, sheet);
+      if (resolvedEntry && (anchorBlock || anchorPage > 0 || (held?.textId === P.id && (!held.block || !P.blocks.has(held.block))))) {
+        hold({ textId: P.id, block: resolvedEntry.b.id, at: directEntry ? anchorAt : 0, top: .02 });
+      } else if (held?.textId === P.id && held.block && !P.blocks.has(held.block)) {
+        held = null;
+      }
+      leafBed.invalidate();
+      settle(P);
+      know();
+      return moved;
     }
     const was = y(), top = scroller.scrollTop; change(); const after = y();
     const d = was !== null && after !== null ? after - was : 0;
     if (carrying) { if (d || scroller.scrollTop !== top) { still += d; scroller.scrollTop = still; tall = scroller.scrollHeight; into = still - active.page.offsetTop; } return; }
     if (d || scroller.scrollTop !== top) scroller.scrollTop = Math.max(P.page.offsetTop, top + d);
     still = scroller.scrollTop; tall = scroller.scrollHeight; into = still - active.page.offsetTop;
+    if (held?.textId === P.id && (!held.block || !P.blocks.has(held.block))) {
+      const directEntry = anchorId ? P.blocks.get(anchorId) : null;
+      const resolvedEntry = directEntry || (oldPage ? [...P.blocks.values()].find((x) => Number(x.b?.page) === oldPage) : null);
+      if (resolvedEntry) hold({ textId: P.id, block: resolvedEntry.b.id, at: directEntry ? anchorAt : 0, top: .02 });
+      else held = null;
+    }
   }
   // Near the end of a chapter the page cannot go all the way until the next one stands below it: what is missing is made up then.
   let short = 0;
@@ -2295,6 +2318,9 @@ export function makeFlow(scroller, o) {
     arrive(); const el = range || P.col, r = el.getBoundingClientRect(), first = el.startContainer ? headOf(el) : el.getClientRects?.()[0] || r;
     if (type.turned) { sheet = sheetOf(P, first); P.col.scrollLeft = to(P, sheet); settle(P); }
     else { const y = scroller.scrollTop + first.top - scroller.getBoundingClientRect().top - geo.H * top; scroller.scrollTop = y; short = y - scroller.scrollTop; if (carrying) { still = scroller.scrollTop; into = still - active.page.offsetTop; } }   // set again while held: held where it is now
+    if (P === active && held?.textId === P.id && el?.dataset?.block && P.blocks.has(el.dataset.block) && (!held.block || !P.blocks.has(held.block))) {
+      hold({ textId: P.id, block: el.dataset.block, at: 0, top });
+    }
     if (P === active) { if (type.turned) tellNow(); else { know(); tell(); } } else tell();
   }
   async function go(id, { block, at = 0, end = at, start = !block, top = .28, come = null, localPage = 0, localPages = 0 } = {}) {   // come: the first and the last paragraph of what you came for

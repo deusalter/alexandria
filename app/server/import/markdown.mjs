@@ -510,9 +510,10 @@ function parseYamlMapping(lines, startIdx, baseIndent, depth, meta) {
  * stay in the book. When in doubt, it stays text.
  */
 const PLAIN_ASCII_KEY_RE = /^[a-z][a-z0-9_.-]*$/;
-const STRUCTURED_META_SCALAR_RE = /(?:\d|:\/\/|^\/|[_#-])/;
-const isStructuredMetaValue = (v) => v === null || typeof v !== 'string' || STRUCTURED_META_SCALAR_RE.test(v);
-const isPlainSingleWordValue = (v) => typeof v === 'string' && /^[a-z][a-z0-9_.-]*$/.test(v);
+const META_TOKEN_RE = /^(?:[a-z0-9][a-z0-9_.-]*|#[a-z0-9_/-]+|\/\S+|(?:https?|ftp|mailto|file):\/\/\S+)$/;
+const TYPED_META_SCALAR_RE = /^(?:-?\d+(?:\.\d+)?|true|false|(?:https?|ftp|mailto|file):\/\/\S+|\/\S+|#[a-z0-9_/-]+|\d{4}-\d{2}(?:-\d{2})?(?:[T ]\S+)?|[a-z0-9]+[_-][a-z0-9_.-]*)$/;
+const isNonProseMetaValue = (v) => v === null || typeof v !== 'string' || META_TOKEN_RE.test(v);
+const isTypedMetaValue = (v) => v === null || typeof v !== 'string' || TYPED_META_SCALAR_RE.test(v);
 
 function parseFrontmatter(text) {
   const match = /^---[ \t]*\n([\s\S]*?)\n(---|\.\.\.)[ \t]*(?:\n|$)/.exec(text);
@@ -548,7 +549,7 @@ function parseFrontmatter(text) {
   if (!hasKnownKey) {
     const vals = Object.values(res.value);
     const hasSpokenPunct = vals.some((v) => typeof v === 'string' && /[?!？！]["'”’»]?$/u.test(v));
-    const hasMetaShape = vals.some(isStructuredMetaValue) || (keys.length >= 3 && vals.some(isPlainSingleWordValue));
+    const hasMetaShape = vals.some(isTypedMetaValue) || vals.every(isNonProseMetaValue);
     if (keys.length < 2 || typed.some((name) => !PLAIN_ASCII_KEY_RE.test(name)) || hasSpokenPunct || !hasMetaShape) {
       return { fm: {}, body: text };
     }
