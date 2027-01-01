@@ -232,7 +232,7 @@ try {
   await runner.check('Signed-out or uninstalled agents show the sign-in / install instructions BEFORE asking (Ask, Explain, Settings)', async () => {
     const c = await newContext();
     try {
-      // 1. All installed agents signed out
+      // 1. All installed agents signed out (both when already chosen and when fresh/unchosen)
       const signedOut = [
         { id: 'claude', installed: true, signedIn: false, version: '2.1.0' },
         { id: 'codex', installed: true, signedIn: false, version: '0.5.0' },
@@ -245,6 +245,16 @@ try {
       assert.match(askSignedOutText, /signed out/i);
       assert.match(askSignedOutText, /"claude"/);
       assert.match(askSignedOutText, /"codex login"/);
+      await p.keyboard.press('Escape');
+
+      // Also when agents.yours has not been chosen yet
+      await p.evaluate(() => { window.AX?.store?.set('agents.yours', null); });
+      await p.reload();
+      await p.waitForSelector('.book [data-block]');
+      await nav.clickHead(p, '#ask');
+      await p.waitForSelector('.dlg .no-agent-link');
+      const freshSignedOutText = await p.locator('.dlg .no-agent-link').innerText();
+      assert.match(freshSignedOutText, /"claude"/);
       await p.keyboard.press('Escape');
 
       // Explain also shows the same sign-in hint before asking

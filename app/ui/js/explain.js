@@ -1265,7 +1265,8 @@ export function openExplain(opts = {}) {
     if (session.closed) return;
     const have = usableAgents(list || []);
     const chosen = usualAgent(have);
-    if (!chosen) {
+    const chosenInfo = chosen && (list || []).find((a) => a.id === chosen);
+    if (!chosen || (have.length > 0 && have.every((id) => (list || []).find((a) => a.id === id)?.signedIn === false)) || chosenInfo?.signedIn === false) {
       session.noAgent = true;
       renderHead();
       renderBody();

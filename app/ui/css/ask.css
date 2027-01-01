@@ -294,6 +294,7 @@ html[data-theme] .summon.composer.summon-bar {
   color: color-mix(in srgb, currentColor 68%, transparent);
 }
 .summon.answer .dl-elapsed[hidden] { display: none; }
+.dl-a.is-waiting > .who { justify-content: flex-start; gap: 2px .4em; flex-wrap: wrap; }
 .dl-a.is-waiting > .ans-body:empty { display: none; }
 .dl-stopped {
   margin: var(--s-1) 0 0;
