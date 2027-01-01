@@ -879,16 +879,20 @@ export function anythingClosedOrLeftOutSince(sinceAt, exclusions, allAllowances)
  */
 async function buildLegacySourcesFromTurn(ctx, thread, turn, seenTurnKeys = new Set()) {
   const out = [];
-  const outbound = await ctx.getOutbound();
   const recIds = [turn.outboundId, turn.read?.outboundId].filter(Boolean);
   if (recIds.length === 0) {
     return { unknown: true, sources: [] };
   }
+  const outbound = await ctx.getOutbound();
   if (outbound.unreadable) {
     return { unknown: true, sources: [] };
   }
 
-  const annMap = await ctx.getAnnotationMap();
+  let annMap = null;
+  const getAnn = async () => {
+    if (!annMap) annMap = await ctx.getAnnotationMap();
+    return annMap;
+  };
 
   const collectFromRec = async (rec) => {
     if (!rec || !Array.isArray(rec.items)) {
@@ -973,7 +977,7 @@ async function buildLegacySourcesFromTurn(ctx, thread, turn, seenTurnKeys = new 
           manuscriptId: it.manuscriptId,
         });
         if (refStr.startsWith('a-')) {
-          const ann = annMap.get(refStr);
+          const ann = (await getAnn()).get(refStr);
           if (ann) {
             if (ann.target) addRefSource(out, ctx.archiveDir, ann.target, { kind: 'block', workId: ann.workId || it.workId, textId: ann.textId || it.textId });
             if (ann.textId) addRefSource(out, ctx.archiveDir, ann.textId, { kind: 'text', workId: ann.workId || it.workId, textId: ann.textId });
