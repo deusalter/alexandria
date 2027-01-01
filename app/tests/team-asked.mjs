@@ -452,6 +452,48 @@ await check('words are found and edited across omitted italics, NFD accents, and
   // Unmatched arithmetic stars and underscore identifiers are not stripped.
   equal(find('Compute 2 * 3 * 4 now.', 'Compute 2 3 4 now.'), null, 'arithmetic stars stay literal');
   equal(find('Call foo_bar_baz today.', 'Call foobarbaz today.'), null, 'identifier underscores stay literal');
+
+  // An edit that starts or ends inside an italic or bold run never leaves a stray delimiter or drops
+  // emphasis outside the changed words; when it cannot be applied cleanly it answers lost.
+  const door = 'I saw the *old* man by the door. He did not move.';
+  for (const [label, src, words, instead] of [
+    ['straddle closing * replacement', door, 'old man', 'woman'],
+    ['straddle opening * replacement', door, 'I saw the old', 'Then came'],
+    ['straddle closing * deletion', door, 'old man by the door', ''],
+    ['straddle opening * deletion keeping rest', 'He saw *the old* man there.', 'He saw the', ''],
+    ['straddle closing * deletion multi-word', 'She was *very tired* that night.', 'very tired that night', ''],
+    ['straddle opening ** deletion', 'I saw the **old** man.', 'the old', ''],
+    ['straddle closing * deletion partial span', 'A *long, cold* winter came.', 'cold winter', ''],
+    ['inner partial deletion straddling closing *', 'He saw *the old* man.', 'He saw the old man.', 'He saw the man.'],
+  ]) {
+    equal(changeIn(src, { words, instead }).problem, 'lost', label);
+  }
+
+  // Replacing inside an existing italic run with italicized words keeps italic rather than turning bold.
+  const nested = changeIn(door, { words: 'the old man', instead: 'the *very old* man' });
+  ok(!nested.problem, 'nested italic change succeeds: ' + JSON.stringify(nested));
+  equal(layIn(door, [nested]).text, 'I saw the *very old* man by the door. He did not move.', 'stays italic, not bold');
+
+  const nestedDirect = changeIn(door, { words: 'old', instead: '*very old*' });
+  ok(!nestedDirect.problem, 'direct nested italic change succeeds: ' + JSON.stringify(nestedDirect));
+  equal(layIn(door, [nestedDirect]).text, 'I saw the *very old* man by the door. He did not move.', 'direct replacement stays italic');
+
+  const nestedBold = changeIn('I saw the **old** man.', { words: 'the old man', instead: 'the **very old** man' });
+  ok(!nestedBold.problem, 'nested bold change succeeds: ' + JSON.stringify(nestedBold));
+  equal(layIn('I saw the **old** man.', [nestedBold]).text, 'I saw the **very old** man.', 'stays bold, not triple');
+});
+
+await check('through the server, an agent edit straddling italics is recorded as lost and leaves the chapter untouched', async () => {
+  const chapter = 'I saw the *old* man by the door. He did not move.\n';
+  const a = await open({ texts: [ONE, chapter, THREE] });
+  says(
+    { ref: `${MS}/02`, words: 'old man', instead: 'woman' },
+    { ref: `${MS}/02`, words: 'I saw the old', instead: 'Then came' },
+    { ref: `${MS}/02`, words: 'old man by the door', instead: '' },
+  );
+  const r = await a.ask({ about: { n: 2 } });
+  equal(r.changes.map((c) => c.state), ['lost', 'lost', 'lost'], 'all three straddling edits are lost');
+  equal(a.chapter(2), chapter, 'chapter text stays completely untouched');
 });
 
 await check('Show me first: emptying a two-paragraph chapter meanwhile keeps it empty when putting the work in', async () => {
