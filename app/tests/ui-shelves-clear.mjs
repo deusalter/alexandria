@@ -284,7 +284,7 @@ try {
       { id: 'w-one', title: ONE, author: 'Clara Fenwick', lang: 'en', spineMm: 20, heightMm: 185 },
     ];
     activeBody = corpus + `;(() => {
-      const A = ALEXANDRIA, one = A.works[0], items = ${JSON.stringify(MULTI_BOOKS)};
+      const A = ALEXANDRIA, one = A.works.find(w => !w.id.startsWith('ms-') && ((w.chapterCount || 0) > 0 || (w.anchorTexts || []).length > 0)) || A.works[0], items = ${JSON.stringify(MULTI_BOOKS)};
       const more = Array.from({ length: 18 }, (_, i) => {
         const s = items[i % items.length];
         return { ...one, id: i < items.length ? s.id : 'w-fill-' + i, title: i < items.length ? s.title : 'Notes ' + i, short: '', author: s.author, authorSort: s.author, lang: s.lang, spineMm: s.spineMm, heightMm: s.heightMm, status: 'unread', progress: 0 };
@@ -327,7 +327,7 @@ try {
         const out = {};
         for (const id of ['w-ja', 'w-zh', 'w-th', 'w-hy']) {
           const el = document.querySelector('#book-' + id);
-          out[id] = el?.querySelector('.st-spine, .m-spine, .st-title, .m-title')?.textContent?.trim() || '';
+          out[id] = el?.querySelector('.st-spine, .m-spine, .st-title, .m-title, .lib-flat')?.textContent?.trim() || '';
         }
         return out;
       });
@@ -340,7 +340,7 @@ try {
 
   await runner.check('Glossa silk ribbon hangs on the exact same book the left bar names beside Reader (40 books)', async () => {
     activeBody = corpus + `;(() => {
-      const A = ALEXANDRIA, one = A.works[0], stress = ${JSON.stringify(STRESS_BOOKS)};
+      const A = ALEXANDRIA, one = A.works.find(w => !w.id.startsWith('ms-') && ((w.chapterCount || 0) > 0 || (w.anchorTexts || []).length > 0)) || A.works[0], stress = ${JSON.stringify(STRESS_BOOKS)};
       const more = Array.from({ length: 40 }, (_, i) => {
         const s = stress[i % stress.length];
         const title = i === 0 ? 'Sensations of Palermo' : i === 7 ? 'On Attentive Inferences' : (s.title + ' ' + (i + 1));
