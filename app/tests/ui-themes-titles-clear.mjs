@@ -357,7 +357,12 @@ try {
 
         for (const theme of checkThemes) {
           await p.evaluate((t) => window.AX.userSetTheme(t), theme);
-          await p.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+          try {
+            await p.waitForFunction((t) => document.documentElement.dataset.theme === t, theme, { timeout: 10000 });
+          } catch (e) {
+            const st = await p.evaluate(() => ({ theme: document.documentElement.dataset.theme, active: window.AX.state?.page?.flow?.active?.id, hash: location.hash }));
+            throw new Error(`waitTheme(${theme}) at ${vp[0]} sz=${fontSize} turned=${turned}: ${e.message} state=${JSON.stringify(st)}`);
+          }
           for (const c of chapters) {
             await p.evaluate(async (id) => {
               const f = window.AX.state.page.flow;
@@ -367,10 +372,18 @@ try {
                 await new Promise((r) => requestAnimationFrame(r));
               }
             }, c.id);
-            await p.waitForFunction(([id, isTurned]) => {
-              const b = document.querySelector(`.book[data-text="${id}"]`);
-              return b && b.querySelector('.text-title') && b.classList.contains(isTurned ? 'turned' : 'scrolled');
-            }, [c.id, turned], { timeout: 8000 });
+            try {
+              await p.waitForFunction(([id, isTurned]) => {
+                const b = document.querySelector(`.book[data-text="${id}"]`);
+                return b && b.querySelector('.text-title') && b.classList.contains(isTurned ? 'turned' : 'scrolled');
+              }, [c.id, turned], { timeout: 8000 });
+            } catch (e) {
+              const st = await p.evaluate((id) => {
+                const b = document.querySelector(`.book[data-text="${id}"]`);
+                return { active: window.AX.state?.page?.flow?.active?.id, books: [...document.querySelectorAll('.book[data-text]')].map((x) => [x.dataset.text, x.className]), hasTitle: !!b?.querySelector('.text-title') };
+              }, c.id);
+              throw new Error(`waitChapter(${c.id}) at ${vp[0]} sz=${fontSize} turned=${turned} theme=${theme}: ${e.message} state=${JSON.stringify(st)}`);
+            }
             await p.waitForFunction(([t, id, isTurned]) => {
               const o = document.querySelector(`.book[data-text="${id}"] .text-head > .opens`);
               if (!o || o._theme !== t || !o._key) return false;
@@ -408,6 +421,10 @@ try {
       for (const theme of themes) {
         await p.evaluate((t) => window.AX.userSetTheme(t), theme);
         await p.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+        await p.waitForFunction((t) => {
+          const o = document.querySelector('.writing-page .ed-opens > .opens');
+          return o && o._theme === t && !!o._key;
+        }, theme, { timeout: 6000 }).catch(() => {});
         await settleOpenings(p);
         const res = await measureOpening(p, { theme, surface: 'studio' });
         if (res.issues.length) failures.push(`${theme} studio ${c.id}: ${res.issues.join('; ')}`);
@@ -427,6 +444,10 @@ try {
     for (const theme of themes) {
       await p.evaluate((t) => window.AX.userSetTheme(t), theme);
       await p.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+      await p.waitForFunction((t) => {
+        const o = document.querySelector('.look-lectern .look-head > .opens');
+        return o && o._theme === t && !!o._key;
+      }, theme, { timeout: 6000 }).catch(() => {});
       await settleOpenings(p);
       const res = await measureOpening(p, { theme, surface: 'settings' });
       if (res.issues.length) failures.push(`${theme} settings: ${res.issues.join('; ')}`);
