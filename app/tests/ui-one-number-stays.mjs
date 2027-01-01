@@ -611,6 +611,163 @@ try {
     return results;
   }
 
+  await runner.check('Walden Sounds walk (Proof night 1920x1080, size 20, Scroll): honest ~ until settled, open/close Type with face hover keeps number, Pages/Scroll/Contents/Library/Book page agree', async () => {
+    await fs.rm(path.join(tmpDir, '.alexandria', 'book-pages.json'), { force: true }).catch(() => {});
+    await fs.rm(path.join(tmpDir, '.alexandria', 'chunk-cuts.json'), { force: true }).catch(() => {});
+    await putState(srv, 'theme', 'proof');
+    await putState(srv, 'light', 'night');
+    await putState(srv, 'type', { size: 20, leading: 1.56, chars: 66, edge: 'even', turned: false });
+
+    const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(patient(25000));
+    page.on('pageerror', (e) => pageErrors.push(e.message));
+    try {
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#library`, { waitUntil: 'load' });
+      await page.waitForSelector('.page.library .shelf [role=option]');
+      await page.evaluate(() => document.fonts.ready);
+
+      const waldenId = await page.evaluate(() => {
+        const w = window.ALEXANDRIA.works.find((x) => !x.guide && /walden/i.test(x.title || ''));
+        return w?.id || '';
+      });
+      assert.ok(waldenId, 'seeded Walden must exist');
+
+      // Open Walden's Book page -> Contents -> find "Sounds".
+      await page.evaluate((id) => { location.hash = '#work/' + id; }, waldenId);
+      await page.waitForSelector('.page.book-sheet .bs-tabs button');
+      const chTab = page.locator('.page.book-sheet .bs-tabs button').filter({ hasText: /chapter|contents|section/i }).first();
+      if (await chTab.count()) await chTab.click();
+      await page.waitForSelector('.page.book-sheet .bs-chap');
+
+      const coldSounds = await page.evaluate(() => {
+        const rows = [...document.querySelectorAll('.page.book-sheet .bs-chap')];
+        const hit = rows.find((r) => /\bSounds\b/i.test(r.textContent || ''));
+        if (!hit) return null;
+        return {
+          text: hit.querySelector('.bs-pg')?.textContent?.trim() || '',
+          chId: hit.dataset.chId || '',
+        };
+      });
+      assert.ok(coldSounds?.chId, 'Walden Book page Contents must list Sounds');
+      assert.ok(coldSounds.text.startsWith('~'), `cold Sounds on Book page must show ~ before counting, got ${coldSounds.text}`);
+
+      // Click "Sounds" -> opens Reader in Scroll mode.
+      await page.locator(`.page.book-sheet .bs-chap[data-ch-id="${coldSounds.chId}"]`).click();
+      await page.waitForFunction((cid) => window.AX?.state?.page?.id === cid && document.querySelector('.read-n')?.textContent?.includes(' of '), coldSounds.chId, { timeout: 20000 });
+
+      const readFoot = () => page.evaluate(() => {
+        const n = document.querySelector('.read-n');
+        const txt = n?.textContent?.replace(/\s+/g, ' ').trim() || '';
+        const hasApprox = Boolean(n?.querySelector('.read-approx'));
+        const m = /^([\d,]+)\s+of\s+([\d,]+)/.exec(txt);
+        const bp = window.AX?.state?.page?.bookPages;
+        return {
+          txt,
+          hasApprox,
+          page: m ? Number(m[1].replace(/,/g, '')) : 0,
+          total: m ? Number(m[2].replace(/,/g, '')) : 0,
+          complete: Boolean(bp?.complete),
+          certain: Boolean(bp?.certain),
+        };
+      });
+
+      // Immediately on opening uncounted mid-book chapter, total must carry ~ until settled.
+      const onOpen = await readFoot();
+      assert.ok(onOpen.page > 0 && onOpen.total > 0, `expected foot numbers on open, got ${JSON.stringify(onOpen)}`);
+      if (!onOpen.certain) {
+        assert.equal(onOpen.hasApprox, true, `unsettled total must carry ~: ${JSON.stringify(onOpen)}`);
+      }
+
+      // Wait for idle counting to finish all chapters.
+      await page.waitForFunction(() => Boolean(window.AX?.state?.page?.bookPages?.complete), null, { timeout: 35000 });
+      const beforeType = await readFoot();
+      if (!beforeType.certain) {
+        assert.equal(beforeType.hasApprox, true, `held mid-book total must keep ~ until reconciled: ${JSON.stringify(beforeType)}`);
+      }
+
+      // Open Type, hover across a different face option (specimen preview), then close Type without picking anything.
+      await page.keyboard.press('y');
+      await page.waitForSelector('.type-line:not([hidden]) .face-option');
+      const otherFace = page.locator('.type-line .face-option[aria-pressed="false"]').first();
+      if (await otherFace.count()) await otherFace.hover();
+      await page.waitForTimeout(80);
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => document.querySelector('.type-line')?.hidden === true, null, { timeout: 5000 });
+      await page.waitForTimeout(100);
+
+      const afterType = await readFoot();
+      assert.deepEqual(
+        { page: afterType.page, total: afterType.total, hasApprox: afterType.hasApprox },
+        { page: beforeType.page, total: beforeType.total, hasApprox: beforeType.hasApprox },
+        `opening and closing Type (with face hover) must not alter page, total, or ~: before=${JSON.stringify(beforeType)} after=${JSON.stringify(afterType)}`,
+      );
+
+      // Press "Pages" -> settles cleanly to exact page and total without ~.
+      const pagesBtn = page.locator('.read-foot .foot-pages:not(.foot-full)');
+      await pagesBtn.click();
+      await page.waitForFunction(() => Boolean(window.AX?.state?.page?.bookPages?.certain && document.querySelector('.book.turned')), null, { timeout: 20000 });
+      const inPages = await readFoot();
+      assert.equal(inPages.certain, true, `Pages mode must settle cleanly: ${JSON.stringify(inPages)}`);
+      assert.equal(inPages.hasApprox, false, `settled Pages mode must not show ~: ${JSON.stringify(inPages)}`);
+
+      // Open Type, hover a face, close Type while settled -> must stay exact with ZERO change and NO ~!
+      await page.keyboard.press('y');
+      await page.waitForSelector('.type-line:not([hidden]) .face-option');
+      if (await otherFace.count()) await otherFace.hover();
+      await page.waitForTimeout(80);
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => document.querySelector('.type-line')?.hidden === true, null, { timeout: 5000 });
+      await page.waitForTimeout(100);
+      const settledAfterType = await readFoot();
+      assert.deepEqual(
+        { page: settledAfterType.page, total: settledAfterType.total, hasApprox: settledAfterType.hasApprox },
+        { page: inPages.page, total: inPages.total, hasApprox: false },
+        `settled open/close Type changed foot: ${JSON.stringify(inPages)} -> ${JSON.stringify(settledAfterType)}`,
+      );
+
+      // Toggle Pages -> Scroll -> Pages -> Scroll: same exact page and total every time!
+      await pagesBtn.click();
+      await page.waitForSelector('.book.scrolled');
+      const backToScroll = await readFoot();
+      assert.deepEqual(
+        { page: backToScroll.page, total: backToScroll.total, hasApprox: backToScroll.hasApprox },
+        { page: inPages.page, total: inPages.total, hasApprox: false },
+        `Scroll after Pages disagreed: Pages=${JSON.stringify(inPages)} Scroll=${JSON.stringify(backToScroll)}`,
+      );
+
+      await pagesBtn.click();
+      await page.waitForSelector('.book.turned');
+      const backToPages = await readFoot();
+      assert.deepEqual(
+        { page: backToPages.page, total: backToPages.total, hasApprox: backToPages.hasApprox },
+        { page: inPages.page, total: inPages.total, hasApprox: false },
+        `Pages after Scroll disagreed: first=${JSON.stringify(inPages)} second=${JSON.stringify(backToPages)}`,
+      );
+
+      // Check Reader Contents drawer, Book's page Contents & summary, and Library flap -> ALL match!
+      await page.evaluate(() => window.AX.store.settled());
+      await verifyAllSixSurfaces(page, waldenId, {
+        wantTotal: inPages.total, wantPage: inPages.page, wantCertain: true, checkYourReading: false, tag: 'Walden Sounds settled',
+      });
+
+      // Verify Book's page Contents specifically shows exact p. <inPages.page> (no ~) for Sounds.
+      await page.evaluate((id) => { location.hash = '#work/' + id; }, waldenId);
+      await page.waitForSelector('.page.book-sheet .bs-tabs button');
+      const chTab2 = page.locator('.page.book-sheet .bs-tabs button').filter({ hasText: /chapter|contents|section/i }).first();
+      if (await chTab2.count()) await chTab2.click();
+      await page.waitForSelector('.page.book-sheet .bs-chap');
+      const settledSounds = await page.evaluate((cid) => {
+        const row = document.querySelector(`.page.book-sheet .bs-chap[data-ch-id="${cid}"]`);
+        return row?.querySelector('.bs-pg')?.textContent?.trim() || '';
+      }, coldSounds.chId);
+      assert.equal(settledSounds, `p.\u00a0${inPages.page}`, `Book page Contents for Sounds must match Reader foot exactly (${inPages.page}), got ${JSON.stringify(settledSounds)}`);
+    } finally {
+      await ctx.close();
+    }
+  });
+
   await runner.check('10 books in Proof night 1920x1080 (size 20, Pages & Scroll): zero offscreen-vs-live drift, twice with restart between, all 6 surfaces agree', async () => {
     await walkAllChaptersAndMeasure({
       label: 'Proof 1920x1080',

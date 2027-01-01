@@ -462,7 +462,7 @@ export function createPageModel(chapters, { geoCpp = 1800, work = null } = {}) {
  * Browser controller wiring createPageModel to flow, archive cache, idle offscreen measurement,
  * and printed-page lookup (EPUB page-list / PDF pages).
  */
-export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
+export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpdate }) {
   const chapters = book.chapters;
   const textLength = () => chapters.reduce((s, c) => s + (c.chars || 1), 0);
   let contextKey, lastSaved;
@@ -611,7 +611,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   }
 
   function capture(P = flow.active) {
-    if (dead || !P?.page?.isConnected || !flow.geo || !scrollerReady() || P._chunked || P._scrollLazy) return;
+    if (dead || !P?.page?.isConnected || !flow.geo || !scrollerReady() || P._chunked || P._scrollLazy || isPreviewing?.()) return;
     ensureLayout();
     if (!currentKey) return;
     const mode = flow.type.turned ? 't' : 's';
@@ -1179,6 +1179,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   }
 
   function ensureLayout() {
+    if (isPreviewing?.()) return false;
     const sig = layoutKey();
     if (!sig || sig === currentKey) return false;
     const hadKey = Boolean(currentKey);
@@ -1233,7 +1234,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   // Called when a chapter becomes active or is measured/settled.
   // reason: 'open' | 'step-forward' | 'step-back' | 'jump' | 'goto' | 'settle' | 'reflow'
   function sync(P = flow.active, reason = 'settle') {
-    if (dead || !P || !flow.geo || !scrollerReady()) return;
+    if (dead || !P || !flow.geo || !scrollerReady() || isPreviewing?.()) return;
     detectPrintInPage(P);
     const layoutChanged = ensureLayout();
     const idx = model.indexOf(P.id);

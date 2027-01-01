@@ -15,7 +15,7 @@ import {
 import { registerBookPageModel } from './found-headings.js';
 import { hand } from './hand.js';
 import { chosenFace, easier, family } from './typefaces.js';
-import { scale, textZoom } from './scale.js';
+import { fitScale, scale, textZoom } from './scale.js';
 import { state } from './state.js';
 
 const POS_CACHE = new Map();
@@ -342,6 +342,7 @@ function readingFontFamily(workId) {
 /** Measure average char width ratio and justified word-spacing adjustment matching reader/flow.js geometry(). */
 function measureFontMetrics(workId) {
   if (typeof document === 'undefined' || !document.body) return { avgRatio: 0.455, close: 0 };
+  fitScale();
   const t = store.get('type', {}), tune = hand.layout.tune || {};
   const size = tune.size ?? t.size ?? 20;
   const read = Math.round(size * scale * textZoom() * 2) / 2;
@@ -389,6 +390,7 @@ function isMacLights() {
 
 configureCounts(
   id => {
+    fitScale();
     const t = store.get('type', {}), tune = hand.layout.tune || {};
     return [readerWidth(), innerHeight, scale * textZoom(), tune.size ?? t.size ?? 20,
       tune.leading ?? t.leading ?? 1.56, tune.measure ?? t.chars ?? 66, readingEdge(id),

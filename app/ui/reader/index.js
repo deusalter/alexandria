@@ -296,7 +296,8 @@ export function mount(host, route, ctx) {
   document.addEventListener('selectionchange', noteActivity, { passive: true });
   bookPages = makeBookPages({
     book, flow, faceId,
-    isBusy: (fast = false) => flow.leafBusy || ctx.voice?.now?.on || (performance.now() - lastActiveAt < (fast ? 400 : 1800)) || notes.showing || Boolean(root.contains(document.activeElement) && document.activeElement.matches(EDITING)),
+    isPreviewing: () => specimen !== undefined,
+    isBusy: (fast = false) => specimen !== undefined || flow.leafBusy || ctx.voice?.now?.on || (performance.now() - lastActiveAt < (fast ? 400 : 1800)) || notes.showing || Boolean(root.contains(document.activeElement) && document.activeElement.matches(EDITING)),
     onUpdate: () => { if (!dead && !suspended) { tellPlace(null, { counted: true }); if (at && bookPages.certain) keep(); flow.syncFolios(); if (panel.open) panel.draw(); emit('reader:place', { workId: book.work.id, textId: at?.textId || null, block: at?.block || null, counted: true }); } },
   });
   syncPrintPages();
