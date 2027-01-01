@@ -321,9 +321,14 @@ try {
     const marksFile = path.join(archiveDir, 'notes', 'w-lamps.jsonl');
     assert.equal(fs.existsSync(marksFile), false, 'marks file should be absent after last mark removed');
 
-    // Open Reader on w-lamps and press C: Contents foot offers "Earlier days" even with 0 marks left.
+    // Open Reader on w-lamps: left-bar Contents offers "Earlier days" even with 0 marks left, and so does the folded panel.
     await page.goto(`${baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#reader/t-lamps-1`, { waitUntil: 'load' });
     await page.waitForSelector('[data-block="t-lamps-1:1"]');
+    if (await page.evaluate(() => document.documentElement.dataset.railFolded !== 'true')) {
+      await page.locator('#rail-here .rh-links a', { hasText: 'Earlier days' }).waitFor({ state: 'visible' });
+      await page.keyboard.press('Control+\\');
+      await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+    }
     await page.keyboard.press('c');
     const earlierLink = page.locator('.page-panel .pp-foot a', { hasText: 'Earlier days' });
     await earlierLink.waitFor({ state: 'visible' });

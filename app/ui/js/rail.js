@@ -12,6 +12,7 @@ import { chapterNameAt, displayHeadingTitle, estimatePageAt, headingIndexAt, hea
 import { emit, on } from './bus.js';
 import { keyed } from './commands.js';
 import { h } from './dom.js';
+import { daysHref } from './edge.js';
 import { hand } from './hand.js';
 import { menuOpen } from './menu.js';
 import { announce } from './pieces.js';
@@ -1497,12 +1498,22 @@ function drawReaderRail(host, seq) {
   if (bookmarks.length) tabs.push(['bookmarks', 'Bookmarks']);
   if (!tabs.some(([k]) => k === readerTab)) readerTab = 'contents';
 
+  const links = h('div', { class: 'rh-links' },
+    h('a', { href: '#human-memory/notes/' + work.id, class: 'rh-link' }, 'Notes on this book'),
+    !work.guide ? h('a', { href: '#library/' + work.id + '/details', class: 'rh-link' }, 'About') : null,
+  );
+  if (!work.guide) {
+    const earlier = h('a', { href: daysHref(`notes/${work.id}.jsonl`), class: 'rh-link', hidden: !allNotes.length }, 'Earlier days');
+    links.append(earlier);
+    if (!allNotes.length) {
+      api('GET', '/api/history/page?path=' + encodeURIComponent(`notes/${work.id}.jsonl`))
+        .then(r => { if (earlier.isConnected && (r?.versions?.length || r?.hasRemovedMarks)) earlier.hidden = false; })
+        .catch(() => {});
+    }
+  }
   const head = h('div', { class: 'rh-head' },
     h('div', { class: 'rh-title', title: work.title }, work.short || work.title),
-    h('div', { class: 'rh-links' },
-      h('a', { href: '#human-memory/notes/' + work.id, class: 'rh-link' }, 'Notes on this book'),
-      !work.guide ? h('a', { href: '#library/' + work.id + '/details', class: 'rh-link' }, 'About') : null,
-    ),
+    links,
   );
 
   const tabBar = tabs.length > 1
