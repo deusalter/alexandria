@@ -43,6 +43,18 @@ try {
   const meta = await (await fetch(`${base}/api/works/${work.id}`, { headers })).json();
   const textId = meta.texts?.[0]?.id || work.id;
 
+  const bodyB = Array.from({ length: 32 }, (_, i) =>
+    `Sounding ${i + 1}: A slow southern swell lifted the lead line past the brass rudder post while the navigator checked the depth against the faded chart on the cabin table.`,
+  );
+  const { work: workB } = await importEpubApi(
+    base,
+    createSampleEpub({ title: 'Southern Soundings', author: 'E. Mercer', chapters: [{ title: 'First Watch', body: bodyB }] }),
+    'southern-soundings.epub',
+    srv.token,
+  );
+  const metaB = await (await fetch(`${base}/api/works/${workB.id}`, { headers })).json();
+  const textIdB = metaB.texts?.[0]?.id || workB.id;
+
   let calls = [];
   let hold = null;
   setConversationRunner(async (call) => {
@@ -308,13 +320,28 @@ try {
     await page.waitForSelector('.dl-leaf', { state: 'detached' });
     assert.equal(calls[0].signal.aborted, false, 'Esc must NOT stop a running Ask question');
 
-    // Margin card header in Proof must NOT append "inferred" via ::after.
-    await page.waitForSelector('.book .margin .gloss .who');
+    // Margin card header in Proof must NOT append "inferred" via ::after,
+    // yet must still carry a distinct non-word mark for inferred agent cards.
+    await page.waitForSelector('.book .margin .gloss.mk-inferred .who');
     const inferredProof = await page.evaluate(() => {
-      const who = document.querySelector('.book .margin .gloss.mk-inferred .who');
-      return who ? getComputedStyle(who, '::after').content : '';
+      const card = document.querySelector('.book .margin .gloss.mk-inferred');
+      const who = card.querySelector('.who');
+      const cs = getComputedStyle(who, '::after');
+      const on = {
+        content: cs.content,
+        width: parseFloat(cs.width) || 0,
+        height: parseFloat(cs.height) || 0,
+        border: cs.borderTopStyle,
+      };
+      card.classList.remove('mk-inferred');
+      const offContent = getComputedStyle(who, '::after').content;
+      card.classList.add('mk-inferred');
+      return { on, offContent };
     });
-    assert.ok(!/inferred/i.test(inferredProof), `Proof margin card must not show INFERRED: ${JSON.stringify(inferredProof)}`);
+    assert.ok(!/inferred/i.test(inferredProof.on.content), `Proof margin card must not show INFERRED: ${JSON.stringify(inferredProof)}`);
+    assert.equal(inferredProof.on.content, '""', `Proof inferred mark must carry no word: ${JSON.stringify(inferredProof)}`);
+    assert.ok(inferredProof.on.width >= 4 && inferredProof.on.height >= 4 && inferredProof.on.border !== 'none', `Proof inferred mark must show a distinct visible mark: ${JSON.stringify(inferredProof)}`);
+    assert.equal(inferredProof.offContent, 'none', `Proof surely placed mark must not show the inferred ring: ${JSON.stringify(inferredProof)}`);
 
     // Fairsheet also drops the word "inferred".
     const inferredFairsheet = await page.evaluate(() => {
@@ -393,6 +420,53 @@ try {
     assert.equal(await page.locator('.read-foot .read-n').innerText(), spread1Foot, 'Show must turn back to the Explain spread');
     await page.keyboard.press('Escape');
     await page.waitForSelector('.ex-leaf', { state: 'detached' });
+
+    // 2c. Going to another book before the answer arrives: jumpTo returns false for a foreign chapter,
+    // and clicking "Show" opens Book A cleanly (title + prose match Book A, never Book B's title over Book A's prose).
+    for (const kind of ['ask', 'explain']) {
+      await openFacing({ w: 1920, h: 1080, theme: 'proof', light: 'night' });
+      hold = held();
+      calls = [];
+      await page.keyboard.press('j');
+      if (kind === 'ask') {
+        await page.keyboard.press('a');
+        await page.waitForSelector('.dl-leaf .dl-line:focus');
+        await page.locator('.dl-leaf .dl-line').fill('Cross-book Show question');
+        await page.locator('.dl-leaf .dl-line').press('Enter');
+      } else {
+        await page.keyboard.press('e');
+      }
+      await waitForCondition(() => calls.length === 1, `${kind} did not start`);
+      await page.keyboard.press('Escape');
+      await page.waitForSelector(kind === 'ask' ? '.dl-leaf' : '.ex-leaf', { state: 'detached' });
+
+      // Navigate to Book B while the answer is still running.
+      await page.evaluate((idB) => { location.hash = `#reader/${idB}`; }, textIdB);
+      await page.waitForFunction(() => /Southern Soundings/i.test(document.querySelector('.read-foot .read-book')?.textContent || ''));
+      await page.waitForFunction(() => /southern swell/i.test(document.querySelector('.book .column')?.innerText || ''));
+
+      // Direct contract check: Reader.jumpTo must return false for a chapter belonging to another book.
+      const foreignJump = await page.evaluate(async (idA) => {
+        const place = window.AX?.state?.place;
+        if (!place?.jumpTo) return 'missing';
+        return await place.jumpTo({ textId: idA });
+      }, textId);
+      assert.equal(foreignJump, false, `jumpTo must return false for another book's chapter (${kind})`);
+
+      // Release Book A's answer and click Show -> switches cleanly back to Book A and opens its card.
+      hold.go();
+      await page.waitForSelector('#toast:not([hidden]) button:text-is("Show")');
+      await page.locator('#toast button:text-is("Show")').click();
+      await page.waitForSelector(kind === 'ask' ? '.dl-leaf .dl-a .ans-body' : '.ex-leaf .ex-turn');
+      const landed = await page.evaluate(() => ({
+        bookTitle: document.querySelector('.read-foot .read-book')?.textContent?.trim() || '',
+        prose: document.querySelector('.book .column')?.innerText?.slice(0, 260) || '',
+      }));
+      assert.match(landed.bookTitle, /The Northern Watch/i, `Show (${kind}) must switch reader title to Book A, got ${JSON.stringify(landed)}`);
+      assert.match(landed.prose, /harbour bell/i, `Show (${kind}) must display Book A's prose, got ${JSON.stringify(landed)}`);
+      await page.keyboard.press('Escape');
+      await page.waitForSelector(kind === 'ask' ? '.dl-leaf' : '.ex-leaf', { state: 'detached' });
+    }
   });
 
   await runner.check('3 & 8: Facing pages 1920x1080: margin .ex-sign is readable (>= 165px, clear of turner & prose); double-clicking Explain asks once and stays open', async () => {

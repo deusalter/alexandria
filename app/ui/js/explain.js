@@ -948,20 +948,25 @@ export function openExplain(opts = {}) {
       const savedNow = session.id ? A.get(session.id) : null;
       const targetTextId = savedNow?.anchor?.textId || textId;
       const targetBlock = savedNow?.anchor?.block || blockId;
-      if (targetTextId && state.route.surface === 'reader' && state.place?.jumpTo) {
-        await state.place.jumpTo({
+      const chWork = targetTextId ? (A.get(targetTextId)?.workId || session.workId || null) : null;
+      if (targetTextId && state.route.surface === 'reader' && state.place?.jumpTo && state.place.work && chWork === state.place.work) {
+        const moved = await state.place.jumpTo({
           textId: targetTextId,
           block: targetBlock,
           ...(Number.isInteger(savedNow?.anchor?.start ?? startOffset) ? { start: savedNow?.anchor?.start ?? startOffset } : {}),
         });
-        if (savedNow) state.place.explainSaved?.(savedNow);
-        return;
+        if (moved) {
+          if (savedNow) state.place.explainSaved?.(savedNow);
+          return;
+        }
       }
       if (targetTextId) {
         const hash = `#reader/${targetTextId}${targetBlock ? '?at=' + targetBlock : ''}`;
         if (state.route.hash !== hash) go(hash);
+        const { route } = state;
         if (state.place?.arriving) await state.place.arriving;
         else await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        if (state.route !== route) return;
         if (savedNow) state.place?.explainSaved?.(savedNow);
       }
     };

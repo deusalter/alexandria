@@ -2146,7 +2146,8 @@ export async function showQuestion(id) {
     const atBlock = bookCh
       ? (block && block.startsWith(bookCh + ':') ? block : ref && ref.startsWith(bookCh + ':') ? ref : null)
       : null;
-    if (bookCh && state.route.surface === 'reader' && state.place?.jumpTo) {
+    const chWork = bookCh ? (A.get(bookCh)?.workId || null) : null;
+    if (bookCh && state.route.surface === 'reader' && state.place?.jumpTo && state.place.work && chWork === state.place.work) {
       const moved = await state.place.jumpTo({
         textId: bookCh,
         block: atBlock,
