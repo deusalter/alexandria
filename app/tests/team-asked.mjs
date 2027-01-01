@@ -613,4 +613,92 @@ await check('three look-alike sheets with one changed twice, templated headings,
   }
 });
 
+await check('heading path guards Step back and putting in on Mira/Tobit/Sal cases and restores a deleted last line as its own line', async () => {
+  const MIRA_TOBIT = '## Mira\n\n- Eyes: grey\n- Hair: black\n\n## Tobit\n\n- Eyes: brown\n- Hair: red';
+  const SAL_GREEN = '\n\n## Sal\n\n- Eyes: green\n- Hair: black';
+  const SAL_GREY = '\n\n## Sal\n\n- Eyes: grey\n- Hair: black';
+
+  // Case A (Step back): edit Mira's hair to "black, cut short" and add ## Sal with green/black -> Step back restores Mira, leaves Sal untouched.
+  {
+    const a = await open({ texts: ['Opening.', MIRA_TOBIT] });
+    says({ ref: `${MS}/02`, words: '## Mira\n\n- Eyes: grey', instead: '## Mira\n\n- Eyes: green' });
+    const r = await a.ask({ about: { n: 2 }, ask: 'Give Mira green eyes.' });
+    const edited = a.chapter(2).replace('- Hair: black', '- Hair: black, cut short') + SAL_GREEN;
+    await a.save(2, edited);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal(back.stayed, undefined, 'Case A Step back succeeds');
+    equal(a.chapter(2), MIRA_TOBIT.replace('- Hair: black', '- Hair: black, cut short') + SAL_GREEN, 'Case A restores Mira and leaves Sal untouched');
+  }
+
+  // Case B (Step back): cut Mira's sheet and add ## Sal with green/black -> nothing is touched, reports stayed with the line.
+  {
+    const a = await open({ texts: ['Opening.', MIRA_TOBIT] });
+    says({ ref: `${MS}/02`, words: '## Mira\n\n- Eyes: grey', instead: '## Mira\n\n- Eyes: green' });
+    const r = await a.ask({ about: { n: 2 }, ask: 'Give Mira green eyes.' });
+    const cut = '## Tobit\n\n- Eyes: brown\n- Hair: red' + SAL_GREEN;
+    await a.save(2, cut);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal(a.chapter(2), cut, 'Case B Step back leaves Sal untouched');
+    equal([back.state, back.stayed], ['done', ['c1']], 'Case B reports stayed');
+    ok(stayedNote(back, 'back').includes('- Eyes: green'), 'Case B stayed note names the line: ' + stayedNote(back, 'back'));
+  }
+
+  // Case A & Case B (putting a change in via Show me first and Step forward).
+  {
+    const a = await open({ texts: ['Opening.', MIRA_TOBIT] });
+    await a.call('PUT', '/belongs', { showFirst: true });
+    says({ ref: `${MS}/02`, words: '## Mira\n\n- Eyes: grey', instead: '## Mira\n\n- Eyes: green' });
+    const rA = await a.ask({ about: { n: 2 }, ask: 'Give Mira green eyes.' });
+    const editedA = MIRA_TOBIT.replace('- Hair: black', '- Hair: black, cut short') + SAL_GREY;
+    await a.save(2, editedA);
+    const takeA = (await a.call('POST', `/asked/${rA.id}/take`, {})).asked;
+    equal(takeA.stayed, undefined, 'Case A put in succeeds');
+    equal(a.chapter(2), editedA.replace('- Eyes: grey', '- Eyes: green'), 'Case A put in updates Mira and leaves Sal grey');
+
+    await a.save(2, MIRA_TOBIT);
+    const rB = await a.ask({ about: { n: 2 }, ask: 'Give Mira green eyes.' });
+    const cutB = '## Tobit\n\n- Eyes: brown\n- Hair: red' + SAL_GREY;
+    await a.save(2, cutB);
+    const takeB = (await a.call('POST', `/asked/${rB.id}/take`, {})).asked;
+    equal(a.chapter(2), cutB, 'Case B put in leaves Sal untouched');
+    equal(takeB.stayed, ['c1'], 'Case B put in reports stayed');
+    ok(stayedNote(takeB, 'take').includes('- Eyes: grey'), 'Case B put in stayed note names the line: ' + stayedNote(takeB, 'take'));
+  }
+
+  // Duplicate body under the same heading: several places fit under ## Mira, so leave it.
+  {
+    const a = await open({ texts: ['Opening.', MIRA_TOBIT] });
+    says({ ref: `${MS}/02`, words: '## Mira\n\n- Eyes: grey', instead: '## Mira\n\n- Eyes: green' });
+    const r = await a.ask({ about: { n: 2 }, ask: 'Give Mira green eyes.' });
+    const dupUnderMira = '## Mira\n\n- Eyes: green\n- Hair: black\n\n- Eyes: green\n- Hair: black\n\n## Tobit\n\n- Eyes: brown\n- Hair: red';
+    await a.save(2, dupUnderMira);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal([a.chapter(2), back.stayed], [dupUnderMira, ['c1']], 'two matching copies under the same heading stay untouched');
+  }
+
+  // Deleted last line restored as its own line, never spliced between the person's line and their added words.
+  {
+    const a = await open({ texts: ['Opening.', MIRA_TOBIT] });
+    says({ ref: `${MS}/02`, words: '## Tobit\n\n- Eyes: brown\n- Hair: red', instead: '## Tobit\n\n- Eyes: brown' });
+    const r = await a.ask({ about: { n: 2 }, ask: 'Drop Tobit hair.' });
+    const added = a.chapter(2).replace('- Eyes: brown', '- Eyes: brown, mostly.');
+    await a.save(2, added);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal(back.stayed, undefined, 'deleted last line steps back');
+    equal(a.chapter(2), added + '\n- Hair: red', 'deleted last line returns as its own line after the person’s words');
+  }
+
+  // Mirror: deleted first line under a heading returns on its own line before words prepended to the next line.
+  {
+    const a = await open({ texts: ['Opening.', MIRA_TOBIT] });
+    says({ ref: `${MS}/02`, words: '## Mira\n\n- Eyes: grey\n- Hair: black', instead: '## Mira\n\n- Hair: black' });
+    const r = await a.ask({ about: { n: 2 }, ask: 'Drop Mira eyes.' });
+    const prefixed = a.chapter(2).replace('- Hair: black', 'Note: - Hair: black');
+    await a.save(2, prefixed);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal(back.stayed, undefined, 'deleted first line steps back');
+    equal(a.chapter(2), prefixed.replace('Note: - Hair: black', '- Eyes: grey\nNote: - Hair: black'), 'deleted first line returns as its own line above the person’s words');
+  }
+});
+
 await end();

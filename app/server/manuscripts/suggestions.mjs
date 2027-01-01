@@ -56,6 +56,7 @@ export async function settleSuggestions(archiveDir, id, states, places = null) {
       if (p.after !== undefined && typeof p.after !== 'string') throw fail(400, 'place.after must be a string.');
       if (p.at !== undefined && (!Number.isInteger(p.at) || p.at < 0)) throw fail(400, 'place.at must be a non-negative integer.');
       if (p.need !== undefined && (!Array.isArray(p.need) || p.need.length < 2 || p.need.length > 4 || !p.need.every(Number.isInteger))) throw fail(400, 'place.need must be an array of integers.');
+      if (p.under !== undefined && (!Array.isArray(p.under) || !p.under.every((x) => typeof x === 'string'))) throw fail(400, 'place.under must be an array of strings.');
     }
   }
   return change(archiveDir, id, (list) => {
@@ -74,6 +75,7 @@ export async function settleSuggestions(archiveDir, id, states, places = null) {
         if (p.after !== undefined) s.after = p.after;
         if (p.at !== undefined) s.at = p.at;
         if (p.need !== undefined) s.need = p.need;
+        if (p.under !== undefined) s.under = p.under;
         moved++;
       }
     }
@@ -180,7 +182,7 @@ export async function askForSuggestions(archiveDir, id, { agent: rawAgent, ask, 
       const others = mine.get(j.c.n) || [], a = p.at, b = p.at + p.words.length; if (others.some(([x, y]) => a < y && b > x)) { dropped++; return; } others.push([a, b]); mine.set(j.c.n, others);
       const { s, gone } = await change(archiveDir, id, (list) => {
         const gone = list.filter((o) => { if (o.state !== 'open' || o.chapter !== j.c.n) return false; const i = locate(j.text, o); return i >= 0 && i < b && i + o.words.length > a; }); for (const o of gone) { o.state = 'replaced'; o.settled = at; }
-        const s = { id: idOf(nextNo(list)), agent, date: at, asked: ask, chapter: j.c.n, kind: p.kind, before: p.before, words: p.words, after: p.after, instead: p.instead, ...(p.need && { need: p.need }), why: p.why, at: p.at, state: 'open' }; list.push(s); return { s, gone: gone.map((o) => o.id) };
+        const s = { id: idOf(nextNo(list)), agent, date: at, asked: ask, chapter: j.c.n, kind: p.kind, before: p.before, words: p.words, after: p.after, instead: p.instead, ...(p.need && { need: p.need }), ...(p.under && { under: p.under }), why: p.why, at: p.at, state: 'open' }; list.push(s); return { s, gone: gone.map((o) => o.id) };
       }); added++; tell('suggestion', { suggestion: s, gone });
     };
     const one = async (j) => {

@@ -203,6 +203,31 @@ const checks = [
     await p.keyboard.press('Alt+t');
     equal(one(), cora, 'Cora stays untouched');
   }),
+  () => check('a shown suggestion keeps Mira when her hair is edited and Sal is added, and never touches Sal when Mira is cut', async () => {
+    const miraTobit = '## Mira\n\n- Eyes: grey\n- Hair: black\n\n## Tobit\n\n- Eyes: brown\n- Hair: red';
+    const salGrey = '\n\n## Sal\n\n- Eyes: grey\n- Hair: black';
+    const at = miraTobit.indexOf('grey');
+    const sug = { id: 's-0001', agent: 'claude', date: '2026-12-22T09:00:00.000Z', asked: 'update eyes', chapter: 1, kind: 'fact', why: 'Mira has green eyes.', state: 'open', ...anchor(miraTobit, at, at + 4, 'green'), instead: 'green' };
+
+    // Case A: Mira's hair edited + Sal added -> suggestion stands on Mira and taking it changes Mira, not Sal.
+    const caseA = miraTobit.replace('- Hair: black', '- Hair: black, cut short') + salGrey;
+    const { p: pA, one: oneA } = await open([sug], { before: (a) => fs.writeFileSync(a.file(1), caseA) });
+    await pA.waitForSelector('.ed-in[data-id=s-0001]');
+    await pA.click('.ed-in[data-id=s-0001]');
+    await pA.keyboard.press('Alt+t');
+    await within(() => oneA() === caseA.replace('- Eyes: grey', '- Eyes: green'), 'Case A takes on Mira and leaves Sal grey');
+
+    // Case B: Mira cut + Sal added -> suggestion is not drawn onto Sal and cannot be taken there.
+    const caseB = '## Tobit\n\n- Eyes: brown\n- Hair: red' + salGrey;
+    const { p: pB, one: oneB } = await open([sug], { before: (a) => fs.writeFileSync(a.file(1), caseB) });
+    await pB.waitForSelector('.read-foot >> text=/^1 edit$/');
+    equal(await pB.locator('.ed-in[data-id=s-0001]').count(), 0, 'Case B not drawn onto Sal');
+    await pB.keyboard.press('Alt+n');
+    await pB.waitForSelector('.sug.here:has-text("You have changed these words since.")');
+    equal(await pB.locator('.sug.here >> text=Take').count(), 0, 'Case B cannot be taken on Sal');
+    await pB.keyboard.press('Alt+t');
+    equal(oneB(), caseB, 'Case B leaves Sal untouched');
+  }),
 ];
 const lanes = [checks.filter((_, i) => i % 2), checks.filter((_, i) => i % 2 === 0)]; await Promise.all(lanes.map(async (l) => { for (const c of l) await c(); }));
 await t.finish();

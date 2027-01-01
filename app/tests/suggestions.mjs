@@ -120,6 +120,18 @@ await check('a suggestion never jumps onto a look-alike block when its own block
   const huge = pad + 'a coil of hemp rope, ' + pad + 'a coil of hemp rope, ' + pad;
   const ambig = anchor(huge, pad.length, pad.length + 21, 'a coil of flax rope, ');
   equal([ambig.need[0], ambig.need[1], locate(huge, ambig)], [-1, -1, -1], 'refuses un-anchorable >2000-char identical region');
+
+  // Mira/Tobit/Sal Case A and Case B for suggestions.
+  const miraTobit = '## Mira\n\n- Eyes: grey\n- Hair: black\n\n## Tobit\n\n- Eyes: brown\n- Hair: red';
+  const salGrey = '\n\n## Sal\n\n- Eyes: grey\n- Hair: black';
+  const sug = proposal({ words: '- Eyes: grey', instead: '- Eyes: green' }, miraTobit, 0, miraTobit.length);
+  ok(sug && Array.isArray(sug.under) && sug.under[0] === '## Mira', 'suggestion records heading path');
+  const caseA = miraTobit.replace('- Hair: black', '- Hair: black, cut short') + salGrey;
+  equal(locate(caseA, sug), caseA.indexOf('grey'), 'Case A suggestion stays on Mira when Hair is edited and Sal is added');
+  const caseB = '## Tobit\n\n- Eyes: brown\n- Hair: red' + salGrey;
+  equal(locate(caseB, sug), -1, 'Case B suggestion never jumps to Sal when Mira is cut');
+  const dupMira = '## Mira\n\n- Eyes: grey\n- Hair: black\n\n- Eyes: grey\n- Hair: black\n\n## Tobit\n\n- Eyes: brown\n- Hair: red';
+  equal(locate(dupMira, sug), -1, 'suggestion refuses when two matching copies stand under the same heading');
 });
 
 resetConversationRunner(); for (const s of servers) await (s.close?.() ?? s.stop?.()); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); console.log(`failed: ${failed}`); process.exit(failed ? 1 : 0);
