@@ -48,6 +48,96 @@ function layoutSignature(pageModel) {
   ].join('|');
 }
 
+/** Build a picture box matching page.css .book.turned .plate (.sized) geometry. */
+function buildPictureBox(b, { read, line, pageH }) {
+  const picH = Math.max(line * 4, pageH - line * 3);
+  const sized = b.width > 0 && b.height > 0;
+  const isLeafPlate = b.kind === 'pdf-page' && Boolean(b.picture);
+  const el = document.createElement('figure');
+  el.style.cssText = `margin:${line}px 0;padding:0;text-align:center;text-align-last:center;text-indent:0;break-inside:avoid;--pic-h:${picH}px;`;
+  const inner = document.createElement('div');
+  if (sized) {
+    const picW = isLeafPlate ? b.width * 1.4 : b.width;
+    const form = b.width / b.height;
+    el.style.setProperty('--pic-w', picW + 'px');
+    el.style.setProperty('--pic-form', form.toFixed(4));
+    inner.style.cssText = 'display:inline-block;vertical-align:top;max-width:100%;max-height:var(--pic-h);width:min(100%, var(--pic-w), calc(var(--pic-h) * var(--pic-form)));aspect-ratio:var(--pic-form);';
+    if (!isLeafPlate) el.dataset.sizedPlate = '1';
+  } else {
+    inner.style.cssText = `display:inline-block;vertical-align:top;width:100%;height:${Math.round(picH * 0.72)}px;`;
+  }
+  el.append(inner);
+  if (b.caption) {
+    const cap = document.createElement('figcaption');
+    cap.style.cssText = `font-size:var(--t-2, ${Math.round(read * 0.82)}px);line-height:var(--l-3, 1.35);font-style:italic;margin-top:var(--s-2, 8px);text-align:center;text-align-last:center;`;
+    cap.textContent = String(b.caption);
+    el.append(cap);
+  }
+  return el;
+}
+
+/** Mirror reader/flow.js pictures() whole-line snap and shrink-to-fit pass on offscreen sized plates. */
+function fitMeasurePlates(col, { line, pageH, measure, fold }) {
+  const all = [...col.querySelectorAll(':scope > [data-sized-plate]')];
+  if (!all.length) return;
+  const L = pageH / line;
+  const rtl = getComputedStyle(col).direction === 'rtl';
+  const even = (h) => { const r = h % line; return r > 0.5 ? line - r : 0; };
+  const picHBase = Math.max(line * 4, pageH - line * 3);
+  for (const el of all) {
+    const img = el.firstElementChild;
+    const high = img.getBoundingClientRect().height;
+    const own = el.getBoundingClientRect().height;
+    el._full = { high, more: own - high, to: null };
+  }
+  const draw = (el) => {
+    const { high, more, to } = el._full;
+    const pad = even((to ?? high) + more);
+    el.style.setProperty('--pic-h', (to ?? picHBase) + 'px');
+    el.style.paddingBlock = pad ? pad / 2 - 0.01 + 'px' : '';
+  };
+  const lines = ({ high, more, to }) => Math.round(((to ?? high) + more + even((to ?? high) + more)) / line);
+  const look = () => {
+    const c = col.getBoundingClientRect();
+    const at = (r, y) => Math.round((rtl ? c.right - r.right : r.left - c.left) / (measure + fold) - 0.2) * L + (y - c.top) / line;
+    return all.map((el) => {
+      const up = [...(el.previousElementSibling?.getClientRects() || [])].at(-1);
+      const r = el.getBoundingClientRect();
+      return { above: up ? at(up, up.bottom) : 0, top: at(r, r.top), foot: at(r, r.bottom) };
+    });
+  };
+  const fit = (f, room) => {
+    if (lines({ ...f, to: null }) <= room) return null;
+    const to = Math.floor(room) * line - f.more - 0.5;
+    return to >= f.high * 0.55 && to >= line * 5 ? to : false;
+  };
+  const roomAt = (above) => L - (((above - 0.05) % L + L) % L + 0.05) - 1;
+  all.forEach(draw);
+  for (let round = 0; round < 5; round++) {
+    const now = look();
+    const i = now.findIndex((x, k) => {
+      const f = all[k]._full;
+      const want = fit(f, roomAt(x.above) + 0.1);
+      const over = Math.floor(x.top / L + 0.01) > Math.floor((x.above - 0.05) / L);
+      return want === false ? f.to != null : over || Math.abs((want ?? f.high) - (f.to ?? f.high)) > 1;
+    });
+    if (i < 0) return;
+    let foot = null;
+    for (let n = i; n < all.length; n++) {
+      const f = all[n]._full;
+      const above = foot == null ? now[n].above : foot + now[n].above - now[n - 1].foot;
+      const to = fit(f, roomAt(above) + 0.1);
+      f.to = to || null;
+      foot = (to === false ? Math.ceil((above - 0.05) / L) * L : above + 1) + lines(f);
+      draw(all[n]);
+    }
+  }
+  const now = look();
+  all.forEach((el, k) => {
+    if (el._full.to != null && now[k].top % L < 0.1) { el._full.to = null; draw(el); }
+  });
+}
+
 /** Offscreen column measurement matching reader/book-pages.js for chapters not yet opened in the Reader. */
 export function measureChapterBreaks(pageModel, chId, blocks) {
   if (!blocks?.length || blocks.length > 420 || typeof document === 'undefined') return null;
@@ -108,8 +198,7 @@ export function measureChapterBreaks(pageModel, chId, blocks) {
       el.style.cssText = `margin:${Math.round(line * 0.5)}px 0;white-space:pre-wrap;`;
       el.textContent = txt;
     } else if (b.picture || b.kind === 'image' || b.kind === 'fig' || b.kind === 'pdf-page') {
-      el = document.createElement('div');
-      el.style.cssText = `margin:${line}px 0;height:${Math.min(pageH * 0.65, 320)}px;break-inside:avoid;`;
+      el = buildPictureBox(b, { read, line, pageH });
     } else {
       el = document.createElement('p');
       el.style.cssText = firstPara ? 'margin:0;text-indent:0;' : 'margin:0;text-indent:1.5em;';
@@ -123,6 +212,7 @@ export function measureChapterBreaks(pageModel, chId, blocks) {
   box.append(col);
   document.body.append(box);
   try {
+    fitMeasurePlates(col, { line, pageH, measure, fold });
     const stride = measure + fold;
     const ownPages = Math.max(1, Math.round((col.scrollWidth + fold) / stride));
     if (ownPages <= 1) {
@@ -353,8 +443,7 @@ function measureSampleChapter(box, fontFamily, chInfo, idx, blocks) {
       }
       noIndent = false; prevWasPara = false;
     } else if (b.picture || b.kind === 'image' || b.kind === 'fig' || b.kind === 'pdf-page') {
-      el = document.createElement('div');
-      el.style.cssText = `margin:${line}px 0;height:${Math.min(pageH * 0.65, 320)}px;break-inside:avoid;`;
+      el = buildPictureBox(b, { read, line, pageH });
       noIndent = true; prevWasPara = false;
     } else if (b.kind === 'quote') {
       el = document.createElement('p');
@@ -373,6 +462,7 @@ function measureSampleChapter(box, fontFamily, chInfo, idx, blocks) {
   boxEl.append(col);
   document.body.append(boxEl);
   try {
+    fitMeasurePlates(col, { line, pageH, measure, fold });
     const one = measure + fold;
     return Math.max(1, Math.round((col.scrollWidth + fold) / one));
   } finally {

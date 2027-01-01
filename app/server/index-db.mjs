@@ -574,7 +574,7 @@ function normalizeTextRecord(workMeta, dirName, fileName, seq, ch) {
   }
   {
     let bodyChars = 0, bodyParas = 0, bodyStanzas = 0, bodyVerseLines = 0, vWrap50 = 0, vWrap64 = 0;
-    let bodyHeadings = 0, bodyPictures = 0, bodyBreaks = 0, bodyTableRows = 0;
+    let bodyHeadings = 0, bodyPictures = 0, bodyBreaks = 0, bodyTableRows = 0, bodyPicPct = 0;
     for (let i = 0; i < blocks.length; i++) {
       const b = blocks[i];
       if (!b || b.duplicateTitle) continue;
@@ -584,6 +584,15 @@ function normalizeTextRecord(workMeta, dirName, fileName, seq, ch) {
         bodyBreaks++;
       } else if (b.picture || b.kind === 'image' || b.kind === 'fig' || b.kind === 'pdf-page') {
         bodyPictures++;
+        if (b.width > 0 && b.height > 0) {
+          const picW = b.kind === 'pdf-page' && b.picture ? b.width * 1.4 : b.width;
+          const form = b.width / b.height;
+          const estW = Math.min(600, picW, 740 * form);
+          const estH = estW / form + (b.caption ? 36 : 0);
+          bodyPicPct += estH >= 520 ? 100 : Math.max(20, Math.round((estH / 740) * 100));
+        } else {
+          bodyPicPct += 72;
+        }
       } else if (b.kind === 'table' || Array.isArray(b.rows)) {
         bodyTableRows += (Array.isArray(b.rows) ? b.rows.length : 2) + (b.headers ? 1 : 0);
       } else if (b.kind === 'verse' || b.type === 'stanza' || Array.isArray(b.lines)) {
@@ -601,7 +610,7 @@ function normalizeTextRecord(workMeta, dirName, fileName, seq, ch) {
         bodyChars += String(b.text || '').length;
       }
     }
-    const ps = [bodyChars, bodyParas, bodyStanzas, bodyVerseLines, vWrap50, vWrap64, bodyHeadings, bodyPictures, bodyBreaks, bodyTableRows];
+    const ps = [bodyChars, bodyParas, bodyStanzas, bodyVerseLines, vWrap50, vWrap64, bodyHeadings, bodyPictures, bodyBreaks, bodyTableRows, bodyPicPct];
     while (ps.length > 2 && ps[ps.length - 1] === 0) ps.pop();
     extraText.ps = ps;
   }

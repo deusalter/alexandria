@@ -182,7 +182,7 @@ export function chapterLineParts(shape, fallbackChars, i, box, titleLen = 12) {
     const proseCpl = Math.max(20, cpl * (edge === 'ragged' ? 0.90 : 1.00));
     return { headLines, proseLines: Math.max(1, fallbackChars) / proseCpl, verseLines: 0, extraLines: 0 };
   }
-  const [bodyChars = 0, paras = 0, stanzas = 0, vLines = 0, w50 = 0, w64 = 0, headings = 0, pictures = 0, breaks = 0, tableRows = 0] = shape;
+  const [bodyChars = 0, paras = 0, stanzas = 0, vLines = 0, w50 = 0, w64 = 0, headings = 0, pictures = 0, breaks = 0, tableRows = 0, picPct = 0] = shape;
   const closeFactor = edge === 'ragged' ? 1 : 1 / (1 + 0.18 * (close / Math.max(0.25, avgRatio)));
   const proseCpl = Math.max(20, cpl * (edge === 'ragged' ? 0.90 : 0.995) * closeFactor);
   const effChars = bodyChars + Math.max(0, paras - 1) * 3;
@@ -207,8 +207,11 @@ export function chapterLineParts(shape, fallbackChars, i, box, titleLen = 12) {
       verseLines = rawVerse;
     }
   }
+  const picLines = picPct > 0
+    ? (picPct / 100) * linesPerPage
+    : pictures * Math.max(4, Math.round(linesPerPage * 0.72));
   const extraLines = headings * 3.1
-    + pictures * Math.max(4, Math.round(linesPerPage * 0.55))
+    + picLines
     + breaks * 2
     + (tableRows ? tableRows * 1.5 + 2 : 0);
   return { headLines, proseLines, verseLines, extraLines };

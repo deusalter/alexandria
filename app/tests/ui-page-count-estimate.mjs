@@ -100,36 +100,92 @@ await runner.check('counted peer books calibrate unopened books at the same sett
   }
 });
 
-await runner.check('createPageModel.adjustLocked keeps a settled book total fixed while giving each live chapter 1-to-1 pages', () => {
-  const chs = Array.from({ length: 8 }, (_, i) => ({ id: `c-${i}`, chars: 12000 }));
+await runner.check('createPageModel never squeezes a measured chapter and sums measured chapters plus estimates for the rest', () => {
+  const chs = Array.from({ length: 10 }, (_, i) => ({ id: `c-${i}`, chars: 6000 }));
   const m = createPageModel(chs, { geoCpp: 1000 });
-  m.reset({ cpp: 1000, cached: [10, 10, 10, 10, 10, 10, 10, 10] });
-  const pinned = new Set();
-  assert.equal(m.total, 80);
-  // Stepping forward into ch 2 where live flow lays out 11 pages keeps start=21 and total=80.
-  m.adjustLocked(1, 10, 'open', pinned); pinned.add(1);
-  const s2Before = m.chapterStart(2);
-  m.adjustLocked(2, 11, 'step-forward', pinned); pinned.add(2);
-  assert.equal(m.total, 80, 'total remains strictly locked at 80 after forward +1');
-  assert.equal(m.chapterStart(2), s2Before, 'chapter 2 start stays steady');
-  assert.equal(m.chapterPages(2), 11, 'chapter 2 gets its exact 11 live pages');
+  m.reset({ cpp: 1000, cached: [6, 6, 6, 6, 6, 6, 6, 6, 6, 8] });
+  assert.equal(m.total, 62);
+  // Walking through all chapters when the live Reader lays out 8 pages each updates each chapter cleanly without squeezing others.
+  m.record(0, 8, 'open');
+  assert.equal(m.chapterPages(0), 8, 'chapter 0 keeps its live 8 pages');
+  assert.equal(m.total, 64, 'total is 8 + remaining 56');
+  for (let i = 1; i < 10; i++) {
+    const prevEnd = m.chapterStart(i - 1) + m.chapterPages(i - 1) - 1;
+    m.record(i, 8, 'step-forward');
+    assert.equal(m.chapterPages(i), 8, `chapter ${i} keeps its live 8 pages`);
+    assert.equal(m.chapterStart(i), prevEnd + 1, `chapter ${i} opens strictly at previous end + 1`);
+  }
+  assert.equal(m.total, 80, 'total arrives cleanly at 80');
   assert.equal(m.certain, true, 'certainty stays true');
-  // Stepping backward from ch 5 into ch 4 where live flow lays out 11 pages keeps ch 4 ending at starts[5] and total=80.
-  m.adjustLocked(5, 10, 'jump', pinned); pinned.add(5);
-  const s5 = m.chapterStart(5);
-  m.adjustLocked(4, 11, 'step-back', pinned); pinned.add(4);
-  assert.equal(m.total, 80, 'total remains strictly locked at 80 after backward +1');
-  assert.equal(m.chapterStart(4) + m.chapterPages(4) - 1, s5 - 1, 'chapter 4 ends strictly one page before chapter 5');
-  assert.equal(m.chapterPages(4), 11, 'chapter 4 gets its exact 11 live pages');
-  assert.equal(m.certain, true, 'certainty stays true after backward adjust');
 });
 
-// ---- 2. Live ten-classics accuracy + no-jump + stability checks ----
+// ---- 2. Live ten-classics accuracy + picture book + no-jump + stability checks ----
 const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-page-est-'));
 let srv = null, browser = null;
 try {
   const starters = await listStarters(tmpDir);
   for (const s of starters) await addStarter(tmpDir, s.name);
+
+  // Seed a synthetic picture book: 10 chapters of 18 blocks, six tall pictures (600x900) each.
+  {
+    const bookDir = path.join(tmpDir, 'books', 'w-plates');
+    const textDir = path.join(bookDir, 'text');
+    const assetDir = path.join(bookDir, 'assets');
+    await fs.mkdir(textDir, { recursive: true });
+    await fs.mkdir(assetDir, { recursive: true });
+    await fs.writeFile(path.join(assetDir, 'plate.svg'),
+      '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="900" viewBox="0 0 600 900"><rect width="600" height="900" fill="#8b9a9c"/><rect x="40" y="40" width="520" height="820" fill="none" stroke="#223" stroke-width="6"/></svg>\n');
+    const paraText = (ch, n) => `Along the northern seawall in plate chapter ${ch}, paragraph ${n}, the tide moved steadily past the granite steps and the harbour lanterns stayed lit until dawn broke over the shoals. `.repeat(2).trim();
+    const textIds = [];
+    const toc = [];
+    for (let c = 1; c <= 10; c++) {
+      const textId = `t-plates-${c}`;
+      textIds.push(textId);
+      const blocks = [];
+      let picNo = 0;
+      for (let b = 1; b <= 18; b++) {
+        if (b % 3 === 0) {
+          picNo++;
+          blocks.push({
+            id: `${textId}:${b}`,
+            n: b,
+            kind: 'image',
+            src: 'assets/plate.svg',
+            width: 600,
+            height: 900,
+            alt: `Coastal plate ${c}.${picNo}`,
+            caption: `Plate ${c}.${picNo}: North headland at low water.`,
+          });
+        } else {
+          blocks.push({ id: `${textId}:${b}`, n: b, kind: 'p', text: paraText(c, b) });
+        }
+      }
+      const chars = blocks.reduce((s, x) => s + (x.text ? x.text.length : 0), 0);
+      const words = blocks.reduce((s, x) => s + (x.text ? x.text.split(/\s+/).filter(Boolean).length : 0), 0);
+      toc.push({ label: `Plate ${c}`, textId, depth: 0, chars });
+      await fs.writeFile(path.join(textDir, `${String(c).padStart(3, '0')}.json`), JSON.stringify({
+        id: textId,
+        workId: 'w-plates',
+        label: `Plate ${c}`,
+        title: `Survey of Reach ${c}`,
+        form: 'prose',
+        words,
+        chars,
+        blocks,
+        footnotes: [],
+      }, null, 2) + '\n');
+    }
+    await fs.writeFile(path.join(bookDir, 'meta.json'), JSON.stringify({
+      id: 'w-plates',
+      title: 'Plates of the Coast',
+      short: 'Plates of the Coast',
+      author: 'H. M. Lind',
+      kind: 'essay',
+      language: 'English',
+      textIds,
+      toc,
+    }, null, 2) + '\n');
+  }
 
   srv = await startRealServer({ archiveDir: tmpDir, keepArchive: true });
   for (const end = Date.now() + 60000; (await (await fetch(`${srv.baseUrl}/api/health`, { headers: srv.headers })).json()).indexing;) {
@@ -172,7 +228,7 @@ try {
       const { cold, boxInfo } = await page.evaluate(async () => {
         await import('/ui/js/book-pages-browser.js');
         const { createBookPageModel, pageBoxOf } = await import('/ui/js/places/book-pages-count.js');
-        const list = window.ALEXANDRIA.works.filter(w => !w.guide);
+        const list = window.ALEXANDRIA.works.filter(w => !w.guide && w.id !== 'w-plates');
         const box = pageBoxOf(list[0]);
         return {
           boxInfo: { read: box.read, line: box.line, linesPerPage: box.linesPerPage, cpl: +box.cpl.toFixed(1), avgRatio: +box.avgRatio.toFixed(3), close: +box.close.toFixed(3) },
@@ -357,6 +413,174 @@ try {
       await page.waitForFunction(() => window.AX?.state?.page?.id === 't-moby-dick-42' && window.AX.state.page.bookPages?.certain, null, { timeout: 15000 });
       const reopenedScrollTotal = await page.evaluate(() => window.AX.state.page.bookPages.total);
       assert.equal(reopenedScrollTotal, lockedTotal, `reopened Scroll total drifted (${reopenedScrollTotal} vs ${lockedTotal})`);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  await runner.check('picture book (10 chapters, 6 tall pictures each): offscreen matches live, no folio repeats walking all pages, Contents/Library/foot agree before and after', async () => {
+    await putState('theme', 'proof');
+    await putState('light', 'night');
+    await putState('type', { size: 20, leading: 1.56, chars: 66, edge: 'even', turned: true, ownSize: false });
+    await fs.rm(path.join(tmpDir, '.alexandria', 'book-pages.json'), { force: true }).catch(() => {});
+    const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(patient(20000));
+    page.on('pageerror', e => pageErrors.push(e.message));
+    try {
+      // Unopened estimate on Library before opening the picture book.
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#library/w-plates`, { waitUntil: 'load' });
+      await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-facts');
+      await page.evaluate(() => document.fonts.ready);
+      const coldFacts = await page.locator('.lib-flap-facts').innerText();
+      const coldMatch = /~([\d,]+)\s+pages/.exec(coldFacts);
+      assert.ok(coldMatch, `expected unopened page estimate on picture book card: ${coldFacts}`);
+      const coldEst = Number(coldMatch[1].replace(/,/g, ''));
+
+      // Open Chapter 1 and wait for offscreen measurement of chapters 2..10 to finish.
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#reader/t-plates-1`, { waitUntil: 'load' });
+      await page.waitForSelector('.book.turned.spread');
+      await page.waitForFunction(() => window.AX?.state?.page?.id === 't-plates-1' && window.AX.state.page.bookPages?.complete && window.AX.state.page.bookPages?.certain, null, { timeout: 30000 });
+      await page.waitForTimeout(120);
+
+      const readBefore = await page.evaluate(() => {
+        const P = window.AX.state.page;
+        const bp = P.bookPages;
+        const starts = Array.from({ length: 10 }, (_, i) => bp.chapterLabel(`t-plates-${i + 1}`));
+        return { total: bp.total, ch1Own: P.wordPages, ch1Shown: bp.position(P).chapterPages, starts };
+      });
+      assert.ok(readBefore.total >= 70 && readBefore.total <= 95, `expected ~80 total for tall picture book, got ${readBefore.total}`);
+      assert.ok(Math.abs(coldEst - readBefore.total) / readBefore.total <= 0.15,
+        `unopened estimate (${coldEst}) should be near counted total (${readBefore.total})`);
+
+      // Check Book page agrees before walking.
+      await page.evaluate(() => { location.hash = '#library/w-plates/details'; });
+      await page.waitForSelector('.bs-facts');
+      const factsBefore = await page.locator('.bs-facts').innerText();
+      assert.ok(factsBefore.includes(`${readBefore.total} pages`) && !factsBefore.includes('~'),
+        `Book page before walk should say ${readBefore.total} pages: "${factsBefore}"`);
+
+      // Reopen Chapter 1 and walk through EVERY spread of ALL 10 chapters with ArrowRight.
+      await page.evaluate(() => { location.hash = '#reader/t-plates-1'; });
+      await page.waitForSelector('.book.turned.spread');
+      await page.waitForFunction(() => window.AX?.state?.page?.id === 't-plates-1' && !window.AX.state.page.flow.leafBusy);
+      await page.waitForTimeout(120);
+
+      const readSpread = () => page.evaluate(() => {
+        const P = window.AX.state.page;
+        const bp = P.bookPages;
+        const pos = bp.position(P);
+        const fl = document.querySelector('.leaf-folio.left .folio-num')?.textContent?.trim() || '';
+        const fr = document.querySelector('.leaf-folio.right .folio-num')?.textContent?.trim() || '';
+        const n = (s) => (s ? Number(s.replace(/,/g, '')) : 0);
+        return {
+          id: P.id,
+          sheet: P.flow.sheetIndex,
+          left: n(fl),
+          right: n(fr),
+          ownPages: P.wordPages || P.pages || 1,
+          shownPages: pos.chapterPages,
+          total: pos.total,
+          inEnd: pos.inEnd,
+        };
+      });
+
+      const seenFolios = [];
+      const seenChapters = new Map();
+      let guard = 120;
+      while (guard-- > 0) {
+        await page.waitForFunction(() => !window.AX.state.page.flow.leafBusy);
+        const st = await readSpread();
+        if (st.inEnd) break;
+        seenChapters.set(st.id, { own: st.ownPages, shown: st.shownPages });
+        assert.equal(st.shownPages, st.ownPages, `${st.id} must never be squeezed (shown ${st.shownPages} vs live ${st.ownPages})`);
+        if (st.left) seenFolios.push(st.left);
+        if (st.right) seenFolios.push(st.right);
+        if (st.id === 't-plates-10' && Math.max(st.left, st.right) >= st.total) break;
+        const prevId = st.id, prevSheet = st.sheet;
+        await page.keyboard.press('ArrowRight');
+        await page.waitForFunction(
+          ([id, sh]) => !window.AX.state.page.flow.leafBusy && (window.AX.state.page.id !== id || window.AX.state.page.flow.sheetIndex !== sh),
+          [prevId, prevSheet],
+          { timeout: 15000 },
+        );
+        if (await page.evaluate((id) => window.AX.state.page.id !== id, prevId)) await page.waitForTimeout(100);
+      }
+
+      assert.equal(seenChapters.size, 10, `expected to visit all 10 chapters, saw ${seenChapters.size}`);
+      for (let i = 1; i < seenFolios.length; i++) {
+        assert.equal(seenFolios[i], seenFolios[i - 1] + 1,
+          `folio must advance by +1 with no repeats at index ${i}: ${seenFolios.slice(Math.max(0, i - 3), i + 2).join(', ')}`);
+      }
+      assert.equal(seenFolios[0], 1, 'walk starts on page 1');
+      assert.equal(seenFolios.at(-1), readBefore.total, `walk ends on final page ${readBefore.total} (got ${seenFolios.at(-1)})`);
+
+      const readAfter = await page.evaluate(() => {
+        const bp = window.AX.state.page.bookPages;
+        const starts = Array.from({ length: 10 }, (_, i) => bp.chapterLabel(`t-plates-${i + 1}`));
+        return { total: bp.total, starts, foot: document.querySelector('.read-place .read-n')?.textContent?.trim() || '' };
+      });
+      assert.equal(readAfter.total, readBefore.total, `total changed across walk (${readBefore.total} -> ${readAfter.total})`);
+      assert.deepEqual(readAfter.starts, readBefore.starts, `Contents starts changed (${JSON.stringify(readBefore.starts)} -> ${JSON.stringify(readAfter.starts)})`);
+
+      // Library flap & Book page agree after walking all pages.
+      await page.evaluate(() => { location.hash = '#library/w-plates'; });
+      await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-facts');
+      const libAfter = await page.locator('.lib-flap-facts').innerText();
+      assert.ok(libAfter.includes(`${readAfter.total} pages`) && !libAfter.includes('~'),
+        `Library after walk should say ${readAfter.total} pages: "${libAfter}"`);
+      await page.evaluate(() => { location.hash = '#library/w-plates/details'; });
+      await page.waitForSelector('.bs-facts');
+      const factsAfter = await page.locator('.bs-facts').innerText();
+      assert.ok(factsAfter.includes(`${readAfter.total} pages`) && !factsAfter.includes('~'),
+        `Book page after walk should say ${readAfter.total} pages: "${factsAfter}"`);
+
+      // Now simulate a stale, too-small cached count (62 instead of 80): live Reader must win on every chapter without squeezing or repeating folios.
+      const cacheFile = path.join(tmpDir, '.alexandria', 'book-pages.json');
+      const rows = JSON.parse(await fs.readFile(cacheFile, 'utf8'));
+      const plateRow = rows.find(r => r.id === 'w-plates');
+      assert.ok(plateRow, 'w-plates cache row exists on disk');
+      const stale = [6, 6, 6, 6, 6, 6, 6, 6, 6, 8];
+      const putRes = await page.evaluate(async (payload) =>
+        (await fetch('/api/book-pages', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        })).status,
+      { ...plateRow, pages: stale, exact: stale });
+      assert.equal(putRes, 200, 'stale cache row saved');
+
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#reader/t-plates-1`, { waitUntil: 'load' });
+      await page.waitForSelector('.book.turned.spread');
+      await page.waitForFunction(() => window.AX?.state?.page?.id === 't-plates-1' && !window.AX.state.page.flow.leafBusy);
+      await page.waitForTimeout(120);
+
+      const staleFolios = [];
+      let staleGuard = 120;
+      while (staleGuard-- > 0) {
+        await page.waitForFunction(() => !window.AX.state.page.flow.leafBusy);
+        const st = await readSpread();
+        if (st.inEnd) break;
+        assert.equal(st.shownPages, st.ownPages, `stale-cache walk: ${st.id} squeezed (${st.shownPages} vs ${st.ownPages})`);
+        if (st.left) staleFolios.push(st.left);
+        if (st.right) staleFolios.push(st.right);
+        if (st.id === 't-plates-10' && Math.max(st.left, st.right) >= st.total) break;
+        const prevId = st.id, prevSheet = st.sheet;
+        await page.keyboard.press('ArrowRight');
+        await page.waitForFunction(
+          ([id, sh]) => !window.AX.state.page.flow.leafBusy && (window.AX.state.page.id !== id || window.AX.state.page.flow.sheetIndex !== sh),
+          [prevId, prevSheet],
+          { timeout: 15000 },
+        );
+        if (await page.evaluate((id) => window.AX.state.page.id !== id, prevId)) await page.waitForTimeout(100);
+      }
+      for (let i = 1; i < staleFolios.length; i++) {
+        assert.equal(staleFolios[i], staleFolios[i - 1] + 1,
+          `stale-cache walk folio repeated or skipped at index ${i}: ${staleFolios.slice(Math.max(0, i - 3), i + 2).join(', ')}`);
+      }
+      const recoveredTotal = await page.evaluate(() => window.AX.state.page.bookPages.total);
+      assert.equal(recoveredTotal, readAfter.total, `live Reader should recover full total ${readAfter.total} from stale 62 (got ${recoveredTotal})`);
     } finally {
       await ctx.close();
     }
