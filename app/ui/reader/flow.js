@@ -2221,7 +2221,8 @@ export function makeFlow(scroller, o) {
     if (P === active) { if (type.turned) tellNow(); else { know(); tell(); } } else tell();
   }
   async function go(id, { block, at = 0, end = at, start = !block, top = .28, come = null, localPage = 0, localPages = 0 } = {}) {   // come: the first and the last paragraph of what you came for
-    const move = ++moving; arrive(); const P = await open(id, { block, localPage }); if (dead || move !== moving) return null; held = null;   // not before: when it cannot be brought, you are still at the same words
+    const move = ++moving; arrive(); if (type.turned) { await facing.before(id); if (dead || move !== moving) return null; }
+    const P = await open(id, { block, localPage }); if (dead || move !== moving) return null; held = null;   // not before: when it cannot be brought, you are still at the same words
     if (come) P.come?.(...come);
     if (type.turned) { await facing.arrive(P); if (dead || move !== moving) return null; }
     if (!type.turned && P._chunked) ensureFullBlocks(P);

@@ -142,15 +142,17 @@ export function makeFacing(c) {
     if (d > 0 && complete(P)) Q.lead = (leadOn(P) + P.wordPages) & 1;
     else if (d < 0 && n != null) Q.lead = (leadOn(P) - n) & 1;
   }
-  /** Before a jump: the side is the one that reading from the front would give, as far as it is known by now. */
+  const reading = (id) => c.active()?.id === id && c.active().page.isConnected;
+  /** Before a chapter is brought: the side is the one that reading from the front would give, as far as it is known by now.
+      Asked before it is opened, because an opened chapter is on the page already. Within the one you read, nothing is asked. */
+  async function before(id) { if (paired() && !reading(id) && side(id) === null) await count(order.indexOf(id), performance.now() + 700); }
   async function arrive(P) {
     if (!paired()) { P.lead = 0; return; }
-    if (P === c.active() && P.page.isConnected) return;   // within the chapter you read, a jump waits for nothing
-    if (side(P.id) === null) await count(order.indexOf(P.id), performance.now() + 700);
-    if (gone) return;
+    if (reading(P.id)) return;
     const s = side(P.id); if (s !== null && !P.page.isConnected) P.lead = s;
+    // From another chapter, the two beside this one are fetched first, so that an opening comes whole.
     const i = order.indexOf(P.id);
-    await Promise.all([order[i - 1], order[i + 1]].filter(Boolean).map((id) => c.open(id).catch(() => {})));
+    if (c.active()) await Promise.all([order[i - 1], order[i + 1]].filter((id) => id && !pages.has(id)).map((id) => c.open(id).catch(() => {})));
   }
 
   // ---- counting out of sight ----
@@ -208,7 +210,7 @@ export function makeFacing(c) {
   }
 
   return {
-    begin, lay, counted, leadOn, sync, clear, wants, cross, owns, take, beside, arrive, walk, mateFor, pair, folios,
+    begin, lay, counted, leadOn, sync, clear, wants, cross, owns, take, beside, before, arrive, walk, mateFor, pair, folios,
     shows: (P) => mate?.P === P, get mate() { return mate?.P || null; },
     again() { cancelLater(); mate = null; for (const P of pages.values()) { if (P.page) P.lead = 0; } for (const P of pages.values()) if (P.page) P.lead = paired() ? side(P.id) ?? 0 : 0; },
     destroy() { gone = true; cancelLater(); clearTimeout(writing); },
