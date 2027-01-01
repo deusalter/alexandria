@@ -208,7 +208,7 @@ export function fitBalancedTitle(heading, { ordinaryChars = 48, longChars = 84 }
 
   let releasedHyphen = false;
   for (const sp of nowrapSpans) {
-    if (sp.getBoundingClientRect().width * (hyphenFloorFs / startFs) > avail - 2) {
+    if (sp.textContent.length > 14 && sp.getBoundingClientRect().width * (hyphenFloorFs / startFs) > avail - 2) {
       sp.classList.add('bk-nowrap-break');
       releasedHyphen = true;
     }
