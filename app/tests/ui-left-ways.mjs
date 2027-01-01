@@ -429,13 +429,20 @@ try {
     try {
       for (const [id, title, author] of [['w-divine-comedy', 'The Divine Comedy', 'Dante Alighieri'], ['w-walden', 'Walden', 'Henry David Thoreau']]) {
         const bdir = path.join(freshDir, 'books', id);
-        fs.mkdirSync(path.join(bdir, 'chapters'), { recursive: true });
+        const textId = `t-${id.slice(2)}-1`;
+        fs.mkdirSync(path.join(bdir, 'text'), { recursive: true });
         fs.writeFileSync(path.join(bdir, 'meta.json'), JSON.stringify({
           id, title, author, year: 1854, status: 'unread', progress: 0, timesRead: 0, lastOpened: null,
-          acquired: '2026-01-01', heightMm: 210, spineMm: 24,
-          chapters: [{ id: `${id}-01`, title: 'Chapter 1', file: 'chapters/01.md' }],
+          acquired: '2026-01-01', heightMm: 210, spineMm: 24, pages: 40, textIds: [textId],
         }));
-        fs.writeFileSync(path.join(bdir, 'chapters', '01.md'), `# Chapter 1\n\nOpening lines of ${title}.\n`);
+        fs.writeFileSync(path.join(bdir, 'text', '001.json'), JSON.stringify({
+          id: textId, workId: id, n: 1, title: 'Chapter 1', short: 'Ch 1', label: 'Chapter 1', form: 'prose', words: 12,
+          blocks: [
+            { id: `${textId}:1`, kind: 'h', text: 'Chapter 1' },
+            { id: `${textId}:2`, kind: 'p', text: `Opening lines of ${title} along the quiet shore.` },
+          ],
+          footnotes: [],
+        }));
       }
       freshSrv = await startRealServer({ archiveDir: freshDir, keepArchive: true });
       await authenticateContext(freshCtx, freshSrv);
