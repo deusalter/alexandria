@@ -278,7 +278,7 @@ async function begin() {
     if (bufChanged || sizeChanged) sched.nudge();
   }
   const near = () => 0.98 * cam.k ** 0.62;
-  const limit = () => clamp(whole_()[2] * 0.6, 0.02, 1);
+  const limit = () => clamp((lastWholeK || whole_()[2]) * 0.6, 0.02, 1);
   /** The view that holds these points: x, y and zoom. */
   function around(points, free, most = 3.2, air = 1.12) {
     let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
@@ -308,8 +308,17 @@ async function begin() {
     return v;
   }
   const holding = (boxes, free, most, air) => around(boxes.flatMap(([l, t, r, b]) => [[l, t], [r, b]]), free, most, air);
-  let lastWholeK = 0;
-  const whole_ = () => { const f = room(), v = holdingLands(tops, { x: f.x + 28, y: f.y + 26, w: f.w - 56, h: f.h - 52 }, 3.2, 1); lastWholeK = v[2]; return v; };
+  let lastWholeK = 0, wholeCache = null, wholeCacheKey = '';
+  const whole_ = () => {
+    const f = room();
+    const key = `${posGen}|${f.x}|${f.y}|${f.w}|${f.h}|${tops.length}`;
+    if (wholeCache && wholeCacheKey === key) return wholeCache;
+    const v = holdingLands(tops, { x: f.x + 28, y: f.y + 26, w: f.w - 56, h: f.h - 52 }, 3.2, 1);
+    lastWholeK = v[2];
+    wholeCache = v;
+    wholeCacheKey = key;
+    return v;
+  };
   let follows = true; // the view holds everything until you go somewhere yourself
   const goTo = ([x, y, k]) => { anchor = null; to.x = x; to.y = y; to.k = clamp(k, 0.015, NEAREST); travels = true; sched.wake(); };
   const jump = v => { goTo(v); Object.assign(cam, to); travels = false; };
