@@ -679,6 +679,7 @@ export function mount(host, route, ctx) {
           countTotalNode = total ? document.createTextNode(total) : null;
           count.replaceChildren(countPageNode, ...(total ? [h('span', { class: 'read-of' }, ' of ', ...(approx ? [h('span', { class: 'read-approx', 'aria-hidden': 'true' })] : []), countTotalNode)] : []));
         }
+        if (!counted) emit('reader:place', { workId: book.work.id, textId: at.textId, block: at.block || null, counted: true });
       }
       if (leftEl.textContent !== leftText) leftEl.textContent = leftText;
       leftEl._pages = leftText ? Number(sec ? sec.leftInChapter : pos.leftInChapter) || 0 : 0;
