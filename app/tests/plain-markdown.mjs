@@ -127,5 +127,29 @@ check('inlineMarkdownHtml keeps genuine bold and italic without raw signs and cl
   assert.equal(quoted, 'He said “a <strong>fathom-deep</strong> sea.”');
 });
 
+check('inlineMarkdownHtml and plainLine handle thousands of nested marks and brackets in linear time without RangeError', () => {
+  const cases = [
+    { name: 'nested **', text: '**'.repeat(10000) + 'a' + '**'.repeat(10000), expectHtml: '<strong>a</strong>' },
+    { name: 'deeply nested ** tree', text: '**x '.repeat(5000) + 'mid' + ' y**'.repeat(5000), expectContains: 'mid' },
+    { name: 'deeply nested * tree', text: '*x '.repeat(5000) + 'mid' + ' y*'.repeat(5000), expectContains: 'mid' },
+    { name: '50k open brackets', text: '['.repeat(50000), expectHtml: '' },
+    { name: 'balanced brackets + link', text: '['.repeat(25000) + ']'.repeat(25000) + '[hi](https://example.org)', expectContains: 'hi' },
+    { name: 'deeply nested links', text: '['.repeat(5000) + 'leaf' + '](u)'.repeat(5000), expectContains: 'leaf' },
+    { name: 'repeated unclosed wikilinks', text: '[[a|b'.repeat(10000), expectContains: 'a|b' },
+  ];
+  for (const c of cases) {
+    const t0 = performance.now();
+    const html = inlineMarkdownHtml(c.text, { ellipsis: false });
+    const plain = plainLine(c.text, { ellipsis: false });
+    const elapsed = performance.now() - t0;
+    assert.ok(elapsed < 500, `${c.name}: expected linear time (<500ms), took ${elapsed.toFixed(1)}ms`);
+    if (c.expectHtml !== undefined) assert.equal(html, c.expectHtml, `${c.name}: html mismatch`);
+    if (c.expectContains) {
+      assert.ok(html.includes(c.expectContains), `${c.name}: expected html to include ${c.expectContains}`);
+      assert.ok(plain.includes(c.expectContains), `${c.name}: expected plain to include ${c.expectContains}`);
+    }
+  }
+});
+
 console.log(failed ? `${failed} failed` : 'All passed');
 process.exit(failed ? 1 : 0);
