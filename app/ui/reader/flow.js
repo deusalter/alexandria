@@ -1098,7 +1098,7 @@ export function makeFlow(scroller, o) {
   const releaseBlockFocus = (P) => {
     if (!type.turned || !P?.col) return;
     const ae = document.activeElement;
-    if (ae && ae !== P.col && P.col.contains(ae) && ae.matches?.('[data-block], .text-title')) {
+    if (ae && ae !== P.col && P.col.contains(ae) && ae.matches?.('[data-block], .text-title, mark')) {
       P.col.focus({ preventScroll: true });
     }
   };
