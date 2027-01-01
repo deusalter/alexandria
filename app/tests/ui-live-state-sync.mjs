@@ -522,11 +522,13 @@ try {
           },
           {
             name: 'Bookmark (save, leave, return via Bookmarks tab)',
+            roundTrip: true,
             run: async () => {
               await mp.keyboard.press('b');
               await mp.waitForFunction((id) => (window.AX.store.get(`bookmarks.${id}`, []) || []).length > 0, WORK_ID);
               await mp.keyboard.press('[');
               await mp.waitForFunction(() => window.AX.state.page.flow.active?.id === 't-harbor-1');
+              await expectSavedMatchesScreen(`${mode} · Bookmark (left to Chapter 1)`, { textId: 't-harbor-2', block: 't-harbor-2:19', sheet: 0, book: 0 });
               await mp.keyboard.press('c');
               await mp.waitForSelector('.page-panel [role="tab"]:text-is("Bookmarks")');
               await mp.locator('.page-panel [role="tab"]:text-is("Bookmarks")').click();
@@ -563,7 +565,7 @@ try {
             const cur = await screenAt().catch(() => null);
             throw new Error(`${mode} · ${step.name}: ${err.message} (screen=${JSON.stringify(cur)})`);
           }
-          await expectSavedMatchesScreen(`${mode} · ${step.name}`, before);
+          await expectSavedMatchesScreen(`${mode} · ${step.name}`, step.roundTrip ? null : before);
         }
 
         // Automatic moves (Contents preview + Escape cancel, resize, switching Pages/Scroll) must NOT overwrite a newer synced place.
