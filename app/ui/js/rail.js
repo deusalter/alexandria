@@ -1022,7 +1022,7 @@ function leaveAfterPlace() {
 const ON_ITS_WAY_MS = 800;
 let cameOut = -Infinity;
 
-function setPeek(on, { hold = false, fromEdge = false, immediate = false } = {}) {
+function setPeek(on, { hold = false, fromEdge = false, immediate = false, fromTurn = false } = {}) {
   if (!isLeft() || !isFolded()) on = false;
   clearTimeout(enterTimer);
   enterTimer = 0;
@@ -1056,7 +1056,7 @@ function setPeek(on, { hold = false, fromEdge = false, immediate = false } = {})
     }
   }
   if (peeking === on) return;
-  if (!on && peeking && !immediate && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  if (!on && peeking && !immediate && !fromTurn && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     railClosingUntil = Date.now() + HIDE_SLIDE_MS;
   } else if (!on) {
     railClosingUntil = 0;
@@ -2548,6 +2548,7 @@ export function initRail() {
   // turns round smoothly from mid-hide if the pointer comes back while it is leaving.
   const handlePointerMove = (clientX, clientY, buttons, target) => {
     const now = performance.now();
+    const prevX = lastMouseX;
     const movedPx = lastMouseX >= 0 ? Math.abs(clientX - lastMouseX) + Math.abs(clientY - lastMouseY) : Infinity;
     if (movedPx <= 2) return;
     lastMouseX = clientX;
@@ -2575,7 +2576,7 @@ export function initRail() {
     const pNow = { x: clientX, y: clientY, t: now };
     // Mid-hide reversal: if the pointer comes back onto or toward the bar while it is still gliding away,
     // turn it round immediately from its current position (no jump, no second start).
-    if (!peeking && Date.now() < railClosingUntil && !buttons && !isBusyReading(document.documentElement.classList.contains('book-pages'))) {
+    if (!peeking && Date.now() < railClosingUntil && !buttons && !(prevX >= 0 && clientX > prevX) && !isBusyReading(document.documentElement.classList.contains('book-pages'))) {
       const onEdge = Boolean(target?.closest?.('#rail-edge, #rail-corner'));
       const liveR = head.getBoundingClientRect();
       if (!onEdge && liveR.right > 2 && (clientX <= liveR.right + BORDER_BUFFER_PX || isHeadingTowardBar(pNow, liveR))) {
@@ -2889,6 +2890,11 @@ export function initRail() {
     if (document.documentElement.classList.contains('book-pages')) railDismissedClick = true;
     setPeek(false);
   }, true);
+  // Keep an unseen left-strip tap from moving focus onto the underlying .turner button
+  // when a slow frame lets railWakeRaf open the bar before synthetic mousedown arrives.
+  document.addEventListener('mousedown', (e) => {
+    if (railDownWhileAway && e.target?.closest?.('.turner')) e.preventDefault();
+  }, true);
   document.addEventListener('click', (e) => {
     if (swallowHeadClick) {
       swallowHeadClick = false;
@@ -2948,7 +2954,7 @@ export function initRail() {
       lastTurnAt = Date.now();
       restAfterTurn = lastMouseX >= 0 ? { x: lastMouseX, y: lastMouseY } : null;
       cancelEdgeWait();
-      if (peeking) setPeek(false);
+      if (peeking) setPeek(false, { fromTurn: true });
     }
   }, { passive: true });
   document.addEventListener('keydown', (e) => {
@@ -2959,7 +2965,7 @@ export function initRail() {
         lastTurnAt = Date.now();
         restAfterTurn = lastMouseX >= 0 ? { x: lastMouseX, y: lastMouseY } : null;
         cancelEdgeWait();
-        if (peeking) setPeek(false);
+        if (peeking) setPeek(false, { fromTurn: true });
       } else if (peeking && !head.contains(e.target) && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1) {
         setPeek(false);
       }
@@ -2983,7 +2989,7 @@ export function initRail() {
         return;
       }
     }
-    if (!isLeft() || !peeking || onWays || railPointerDown) return;
+    if (!isLeft() || !peeking || onWays || railPointerDown || railDownWhileAway) return;
     const isOverlayCard = Boolean(e.target?.closest?.('.dlg, .dl-dock, .ex-card, .at-leaf, .thr'));
     if (isOverlayCard) {
       setPeek(false, { immediate: true });
