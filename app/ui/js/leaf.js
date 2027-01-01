@@ -600,18 +600,28 @@ export function openLeaf(o = {}) {
           mSide = 'left'; mLeft = vp.left; mRight = edgeLeft - gap;
         } else if (!ancOnLeft && rightSpace >= NARROW_MARGIN_W) {
           mSide = 'right'; mLeft = edgeRight + gap; mRight = vp.right;
+        } else if (!o.nearAnchor && ancOnLeft && rightSpace >= NARROW_MARGIN_W) {
+          mSide = 'right'; mLeft = edgeRight + gap; mRight = vp.right;
+        } else if (!o.nearAnchor && !ancOnLeft && leftSpace >= NARROW_MARGIN_W) {
+          mSide = 'left'; mLeft = vp.left; mRight = edgeLeft - gap;
         }
       } else {
         const edgeLeft = rects.length ? Math.min(anc.left, ...rects.map((r) => r.left)) : anc.left;
         const edgeRight = rects.length ? Math.max(anc.right, ...rects.map((r) => r.right)) : anc.right;
         const leftSpace = (edgeLeft - gap) - vp.left;
         const rightSpace = vp.right - (edgeRight + gap);
-        const wordMid = (anc.left + anc.right) / 2;
-        const colMid = (edgeLeft + edgeRight) / 2;
-        if (wordMid >= colMid && rightSpace >= NARROW_MARGIN_W) {
-          mSide = 'right'; mLeft = edgeRight + gap; mRight = vp.right;
-        } else if (wordMid < colMid && leftSpace >= NARROW_MARGIN_W) {
+        if (o.nearAnchor) {
+          const wordMid = (anc.left + anc.right) / 2;
+          const colMid = (edgeLeft + edgeRight) / 2;
+          if (wordMid >= colMid && rightSpace >= NARROW_MARGIN_W) {
+            mSide = 'right'; mLeft = edgeRight + gap; mRight = vp.right;
+          } else if (wordMid < colMid && leftSpace >= NARROW_MARGIN_W) {
+            mSide = 'left'; mLeft = vp.left; mRight = edgeLeft - gap;
+          }
+        } else if (leftSpace >= NARROW_MARGIN_W) {
           mSide = 'left'; mLeft = vp.left; mRight = edgeLeft - gap;
+        } else if (rightSpace >= NARROW_MARGIN_W) {
+          mSide = 'right'; mLeft = edgeRight + gap; mRight = vp.right;
         }
       }
       if (mSide) {
@@ -641,9 +651,9 @@ export function openLeaf(o = {}) {
       }
     }
 
-    // When facing pages have no outer margin >= 190 px on the word's own side and the leaf does not fit cleanly
-    // under the word (or asks for full height), stand beside it on the facing page without covering its paragraph.
-    if (o.preferFacing && isSpread && (o.fullHeight || belowRoom < needH)) {
+    // When facing pages have no outer margin >= 190 px, stand over the facing page (for nearAnchor leaves, only when
+    // there is no comfortable room directly under the word, aligned beside the word vertically).
+    if (o.preferFacing && isSpread && (!o.nearAnchor || belowRoom < needH)) {
       const rawAnc = typeof o.anchor === 'function' ? o.anchor() : o.anchor;
       const spansBoth = Boolean(rawAnc?.otherPage || (anc.left < mid - gap && anc.right > mid + gap));
       if (!spansBoth) {
@@ -657,7 +667,7 @@ export function openLeaf(o = {}) {
           const actualH = Math.min(el.offsetHeight || naturalH, snapped);
           const inset = Math.round(Math.min(24 * sc, Math.max(0, (fRight - fLeft - fw) / 2)));
           const x = ancOnLeft ? Math.round(fLeft + inset) : Math.round(fRight - fw - inset);
-          const rawTop = o.fullHeight ? box.top + Math.round(12 * sc) : anc.top;
+          const rawTop = o.nearAnchor ? anc.top : box.top + Math.round(12 * sc);
           const y = Math.round(clamp(rawTop, box.top, Math.max(box.top, box.bottom - actualH)));
           el.style.left = x + 'px';
           el.style.top = y + 'px';

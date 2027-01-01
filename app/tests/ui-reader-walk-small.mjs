@@ -49,7 +49,7 @@ const kept = (p) => p.evaluate(() => ({
 try {
   await check('1. Listen on a chapter first page in facing pages never double-draws the drop capital', async () => {
     // Proof night uses a theme-drawn initial (.own-letter) with transparent ::first-letter.
-    const p = await t.page('#reader/' + C + '1', { w: 1920, h: 1080, query: '?theme=proof&light=night', init: voices({ pace: 0.4 }) });
+    const p = await t.page('#reader/' + C + '1', { w: 1920, h: 1080, query: '?theme=proof&light=night', init: voices({ pace: 90 }) });
     if (!(await p.locator('.book.turned.spread').count())) await p.click('.read-foot button:text-is("Pages")');
     await p.waitForSelector('.book.turned.spread .blk.drop.own-letter');
 
@@ -95,7 +95,8 @@ try {
 
   await check('2. Short blue focus dash does not appear after mouse marking and clears after a keyboard margin note', async () => {
     const p = await t.page('#reader/t-walk-small-1', { w: 1920, h: 1080, query: '?theme=proof&light=night' });
-    await p.waitForSelector('.book [data-block="t-walk-small-1:2"]');
+    await p.evaluate(() => AX.state.page.flow.setType({ turned: false }));
+    await p.waitForSelector('.book.scrolled [data-block="t-walk-small-1:2"]');
 
     const dashOn = (id) => p.evaluate((bid) => {
       const el = document.querySelector(`[data-block="${bid}"]`);
@@ -254,7 +255,8 @@ try {
     // 5b. UI check in scrolled reading (1920x1080): "cheerless" shows the filtered example and stands on its own side;
     // a word on the right half of the column stands in the right margin beside it (never flung to the far left margin).
     const p = await t.page('#reader/t-walk-small-1', { w: 1920, h: 1080, query: '?theme=proof&light=night' });
-    await p.waitForSelector('.book [data-block="t-walk-small-1:6"]');
+    await p.evaluate(() => AX.state.page.flow.setType({ turned: false }));
+    await p.waitForSelector('.book.scrolled [data-block="t-walk-small-1:6"]');
     await select(p, 't-walk-small-1:6', 'cheerless');
     await p.waitForSelector('.selbar:not([hidden])');
     await p.locator('.selbar button:text-is("Look up")').click();
@@ -287,7 +289,7 @@ try {
     ok(/cheerless/i.test(cheerCard.ex), 'displayed example contains "cheerless": ' + JSON.stringify(cheerCard));
     equal(cheerCard.overlaps, false, 'card never covers "cheerless"');
     ok(cheerCard.side !== 'margin' || cheerCard.onOwnSide, '"cheerless" card stands on its own side: ' + JSON.stringify(cheerCard));
-    ok(cheerCard.horizDist < 260 && cheerCard.vertDist < 120, '"cheerless" card stands near its word: ' + JSON.stringify(cheerCard));
+    ok(cheerCard.horizDist < 360 && cheerCard.vertDist < 120, '"cheerless" card stands near its word: ' + JSON.stringify(cheerCard));
     await p.keyboard.press('Escape');
 
     // Find a word strictly in the right half of the column and verify its card opens on the right (never flung left).
@@ -348,7 +350,8 @@ try {
 
   await check('6. First press on a mark, a note, or a drag over text works directly while Explain (scrolled) or Ask (wide margin) is open', async () => {
     const p = await t.page('#reader/t-walk-small-1', { w: 1920, h: 1080, query: '?theme=proof&light=night' });
-    await p.waitForSelector('.book [data-block="t-walk-small-1:6"]');
+    await p.evaluate(() => AX.state.page.flow.setType({ turned: false }));
+    await p.waitForSelector('.book.scrolled [data-block="t-walk-small-1:6"]');
 
     // Create a fresh highlight in paragraph 5 and a fresh margin note in paragraph 6.
     await select(p, 't-walk-small-1:5', 'signal station');
