@@ -21,9 +21,10 @@ const [srv, browser] = await Promise.all([
 const runner = createRunner();
 
 try {
-  const realBody = await (await fetch(srv.baseUrl + '/api/corpus.js', { headers: srv.headers })).text();
-  const realJson = JSON.parse(realBody.replace(/^window\.ALEXANDRIA_DATA\s*=\s*/, '').replace(/;\s*$/, ''));
+  const corpusJs = await (await fetch(srv.baseUrl + '/api/corpus.js', { headers: srv.headers })).text();
+  const realJson = await (await fetch(srv.baseUrl + '/api/corpus.json', { headers: srv.headers })).json();
   const realCovers = realJson.works.filter(w => w.cover).map(w => w.cover);
+  const withWorks = (works) => corpusJs + `;(() => { const A = ALEXANDRIA, list = ${JSON.stringify(works)}; A.works.splice(0, A.works.length, ...list); A.manuscripts.splice(0, A.manuscripts.length); const prev = A.get; A.get = (id) => list.find((w) => w.id === id) || prev(id); })();`;
 
   await runner.check('all ten themes bind picture covers with spine, uncropped image, length-scaled pages, and night toning', async () => {
     const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' });
@@ -38,7 +39,7 @@ try {
         { ...realJson.works[0], id: 'w-four', title: 'Frankenstein', pages: 210, spineMm: 19, heightMm: 220, cover: realCovers[3 % realCovers.length], status: 'unread', progress: 0 },
         { ...realJson.works[0], id: 'w-five', title: 'Leaves of Grass', pages: 410, spineMm: 30, heightMm: 220, cover: realCovers[4 % realCovers.length], status: 'unread', progress: 0 },
       ];
-      const fiveBody = 'window.ALEXANDRIA_DATA = ' + JSON.stringify({ ...realJson, works: five, manuscripts: [] }) + ';';
+      const fiveBody = withWorks(five);
       await page.route('**/api/corpus.js*', r => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: fiveBody }));
 
       for (const theme of THEMES) {
@@ -149,7 +150,7 @@ try {
         toc: [{ textId: `t-big-${i}-1`, title: 'Chapter 1', chars: 12000 }],
       });
     }
-    const bigBody = 'window.ALEXANDRIA_DATA = ' + JSON.stringify({ ...realJson, works: bigWorks }) + ';';
+    const bigBody = withWorks(bigWorks);
 
     for (const [theme, light] of [['tacet', 'night'], ['glossa', 'day'], ['mordant', 'night']]) {
       const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'no-preference' });
