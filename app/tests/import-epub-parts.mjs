@@ -54,7 +54,7 @@ function buildEpub({ title = 'Sea Parts', author = 'A. Mariner', files = [] }) {
 }
 
 async function readTexts(dir, workId) {
-  const folder = path.join(dir, 'texts', workId);
+  const folder = path.join(dir, 'books', workId, 'text');
   const names = (await fs.readdir(folder)).filter((f) => f.endsWith('.json')).sort();
   return Promise.all(names.map(async (f) => JSON.parse(await fs.readFile(path.join(folder, f), 'utf8'))));
 }

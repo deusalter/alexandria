@@ -3,6 +3,8 @@
 // - Line 39: Alt+C closes Type and opens/focuses Contents even after clicking a .face-option button.
 // - Line 46: outer-margin pointer drag crosses chapter boundaries forward and back in Pages mode.
 // - Line 65: Reader Contents distinguishes "Part One" (and two-line part leaves) without misclassifying "Part Civil"/"Part Mix" or dropping Chapter 1's number.
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import AdmZip from 'adm-zip';
 import { openReader, at, equal, ok, keepsNothing } from './helpers/reader.mjs';
 import { importEpubBuffer } from '../server/import/epub.mjs';
@@ -71,7 +73,7 @@ await check('line 33: mouse wheel over widened .turner outer margins turns pages
 });
 
 await check('line 39: Alt+C closes Type and reaches Contents after clicking a .face-option (top bar and left bar)', async () => {
-  // Top bar mode: Alt+C closes Type and opens .page-panel Contents.
+  // 1. Top bar mode: Alt+C closes Type and opens .page-panel Contents.
   const pTop = await t.page('#reader/t-moby-dick-1', { w: 1280, h: 800, query: '?nav=top&theme=mordant&light=day', reduced: true, init: keepsNothing });
   await pTop.keyboard.press('y');
   await pTop.waitForSelector('.type-sheet:not([hidden]) .face-option');
@@ -82,11 +84,28 @@ await check('line 39: Alt+C closes Type and reaches Contents after clicking a .f
   ok(await pTop.evaluate(() => Boolean(document.activeElement?.closest('.page-panel'))), 'top bar: focus moves into Contents panel');
   await pTop.close();
 
-  // Left bar docked mode: Alt+C closes Type and moves focus into the rail Contents list.
+  // 2. Left bar folded mode: Alt+C closes Type and opens .page-panel Contents.
+  const pFolded = await t.page('#reader/t-moby-dick-1', { w: 1280, h: 800, query: '?nav=left&theme=mordant&light=day', reduced: true, init: keepsNothing });
+  await pFolded.waitForSelector('#rail-fold');
+  await pFolded.keyboard.press('y');
+  await pFolded.waitForSelector('.type-sheet:not([hidden]) .face-option');
+  await pFolded.locator('.type-sheet .face-option').nth(1).click();
+  await pFolded.waitForFunction(() => document.activeElement?.classList.contains('face-option'));
+  await pFolded.keyboard.press('Alt+c');
+  await pFolded.waitForFunction(() => document.querySelector('.type-sheet')?.hidden === true && document.querySelector('.page-panel')?.hidden === false);
+  ok(await pFolded.evaluate(() => Boolean(document.activeElement?.closest('.page-panel'))), 'folded left bar: focus moves into Contents panel');
+  await pFolded.close();
+
+  // 3. Left bar docked mode: Alt+C closes Type and moves focus into the rail Contents list.
   const pLeft = await t.page('#reader/t-moby-dick-1', { w: 1920, h: 1080, query: '?nav=left&theme=mordant&light=day', reduced: true, init: keepsNothing });
   await pLeft.waitForSelector('#rail-fold');
-  const folded = await pLeft.evaluate(() => document.documentElement.classList.contains('rail-folded'));
-  if (folded) await pLeft.click('#rail-fold');
+  // In Reader, first click floats the bar, second click keeps (docks) it open.
+  for (let i = 0; i < 2; i++) {
+    if (await pLeft.evaluate(() => document.documentElement.classList.contains('rail-folded'))) {
+      await pLeft.click('#rail-fold');
+      await pLeft.waitForTimeout(80);
+    }
+  }
   await pLeft.waitForFunction(() => !document.documentElement.classList.contains('rail-folded') && document.querySelectorAll('#rail-here .rh-ch').length > 0);
   await pLeft.keyboard.press('y');
   await pLeft.waitForSelector('.type-sheet:not([hidden]) .face-option');
@@ -112,20 +131,23 @@ await check('line 46: outer-margin pointer drag crosses chapter boundaries forwa
   const bed = await p.locator('.leaf-bed').boundingBox();
   ok(bed && bed.width > 400, 'leaf bed measured');
 
-  // Short drag from right outer margin released before center -> falls back and stays in Chapter 1.
-  const startX = bed.x + bed.width - 18;
-  const startY = bed.y + bed.height * 0.55;
-  await p.mouse.move(startX, startY);
+  // Short drag from right outer margin released before center (zero release velocity) -> falls back and stays in Chapter 1.
+  const rightStartX = bed.x + bed.width - 28;
+  const startY = bed.y + bed.height * 0.85;
+  await p.mouse.move(rightStartX, startY);
   await p.mouse.down();
-  await p.mouse.move(bed.x + bed.width * 0.80, startY, { steps: 6 });
+  await p.mouse.move(bed.x + bed.width * 0.72, startY - 20, { steps: 10 });
+  ok(await p.evaluate(() => document.querySelector('.leaf-stage.active') !== null), 'cross-chapter drag lifts the leaf from the last spread');
+  await p.waitForTimeout(110);
   await p.mouse.up();
   await p.waitForFunction(() => !document.querySelector('.leaf-stage.active'));
   equal((await at(p)).textId, ch1.textId, 'short drag stays in chapter 1');
 
   // Full drag past center from right outer margin -> crosses into Chapter 2, sheet 0.
-  await p.mouse.move(startX, startY);
+  await p.mouse.move(rightStartX, startY);
   await p.mouse.down();
-  await p.mouse.move(bed.x + bed.width * 0.28, startY, { steps: 10 });
+  await p.mouse.move(bed.x + bed.width * 0.30, startY - 20, { steps: 14 });
+  await p.waitForTimeout(110);
   await p.mouse.up();
   await p.waitForFunction((was) => {
     const id = AX.state.page?.flow?.place?.()?.textId;
@@ -135,10 +157,11 @@ await check('line 46: outer-margin pointer drag crosses chapter boundaries forwa
   equal(ch2.sheet, 0, 'landed on first spread of next chapter');
 
   // Full drag past center from left outer margin -> crosses back to Chapter 1's last spread.
-  const leftStartX = bed.x + 18;
+  const leftStartX = bed.x + 28;
   await p.mouse.move(leftStartX, startY);
   await p.mouse.down();
-  await p.mouse.move(bed.x + bed.width * 0.72, startY, { steps: 10 });
+  await p.mouse.move(bed.x + bed.width * 0.70, startY - 20, { steps: 14 });
+  await p.waitForTimeout(110);
   await p.mouse.up();
   await p.waitForFunction((want) => {
     const id = AX.state.page?.flow?.place?.()?.textId;
@@ -150,8 +173,11 @@ await check('line 46: outer-margin pointer drag crosses chapter boundaries forwa
 
 await check('line 65: Reader Contents marks Part One/Three as parts, leaves Part Civil/Mix as chapters, and keeps Chapter 1 number', async () => {
   const imported = await importEpubBuffer(t.dir, buildPartsEpub(), 'parts-and-chapters.epub');
+  const textDir = path.join(t.dir, 'books', imported.work.id, 'text');
+  const files = (await fs.readdir(textDir)).filter((f) => f.endsWith('.json')).sort();
+  const chapters = await Promise.all(files.map(async (f) => JSON.parse(await fs.readFile(path.join(textDir, f), 'utf8'))));
+  const ch1Id = chapters.find((c) => c.title === 'Loomings')?.id || chapters[0].id;
   await t.restart();
-  const ch1Id = imported.work.anchorTexts.find((id) => !id.endsWith('-1')) || imported.work.anchorTexts[2] || imported.work.anchorTexts[0];
   const p = await t.page('#reader/' + ch1Id, { w: 1280, h: 800, query: '?nav=top&theme=mordant&light=day', reduced: true, init: keepsNothing, ready: '.page-run' });
   await p.keyboard.press('c');
   await p.waitForSelector('.page-panel:not([hidden]) .pp-row.chapter');
