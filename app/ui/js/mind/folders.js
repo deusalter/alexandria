@@ -44,7 +44,11 @@ export const parent = p => p.split('/').slice(0, -1).join('/'),
 /* What the open page is, shared with mind/note.js: { page, col, leaf, side, find, folder, path, stop }. redrawAside: what the note leads to, and what leads to it. */
 let openPage = null;
 export const nowOpen = () => openPage;
-export const setOpen = P => (openPage = P);
+export const setOpen = P => {
+  openPage = P;
+  if (P && heard) { clearTimeout(heard); heard = null; forget(); }
+  return P;
+};
 /** A note just made by its name: it opens with the caret in it, once. */
 let made = null;
 export const nowMade = path => (made = path),
@@ -125,16 +129,20 @@ let heard = null,
   more = false; // something came while the last was still being drawn
 /** One at a time: two at once would leave an older page beside the newer. */
 async function afresh(ready = false) {
+  heard = null;
   more = true;
   if (drawing) return;
   drawing = true;
   while (more) {
     more = false;
+    const target = openPage;
     // The change is told of before the list of notes has it: asked this way, the list is brought up to date first.
     if (!ready) await ask('/api/notes/tree', { sync: 1 }).catch(() => {});
     ready = false;
     forget();
-    await Promise.all([openPage?.redrawColumn?.(), openPage?.redrawFolder?.(), openPage?.redrawAside?.()]).catch(() => {});
+    if (target && target === openPage) {
+      await Promise.all([target.redrawColumn?.(), target.redrawFolder?.(), target.redrawAside?.()]).catch(() => {});
+    }
   }
   drawing = false;
 }
@@ -1676,8 +1684,28 @@ function putBack(list, at) {
   const row = at && [...list.querySelectorAll(ROWS)].find(a => a.getAttribute('href') === at.href),
     put = () => (list.scrollTop += spot(list, row).top - at.top);
   if (!row) return false;
-  put();
-  requestAnimationFrame(() => row.isConnected && requestAnimationFrame(() => row.isConnected && put())); // the rows round it have their height now
+  let gen = 0, held = [];
+  const clearHeld = () => { for (const x of held) x.style.contentVisibility = ''; held = []; };
+  const settle = () => {
+    if (!row.isConnected) return;
+    const mine = ++gen;
+    clearHeld();
+    if (getComputedStyle(row).contentVisibility === 'auto') {
+      held.push(row);
+      for (let x = row, high = 2.5 * list.clientHeight; high > 0 && (x = x.previousElementSibling);) { held.push(x); high -= x.offsetHeight; }
+      for (const x of held) x.style.contentVisibility = 'visible';
+    }
+    put();
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (mine !== gen) return;
+      if (row.isConnected && list._pin === settle) put();
+      clearHeld();
+    }));
+  };
+  list._pin = settle;
+  const drop = () => { if (list._pin === settle) { list._pin = null; gen++; clearHeld(); } };
+  for (const ev of ['wheel', 'pointerdown', 'keydown', 'touchstart']) list.addEventListener(ev, drop, { once: true, passive: true });
+  settle();
   return true;
 }
 /** A day as it stands beside a note: this year's without the year, an older one without the day. */
