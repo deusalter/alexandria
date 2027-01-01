@@ -7,7 +7,7 @@ import { equal, ok, openReader } from './helpers/reader.mjs';
 
 const t = await openReader(['w-moby-dick']);
 const { check } = t.runner;
-const CH = 't-moby-dick-1';
+const CH = 't-moby-dick-54';
 
 let turnDir = 1;
 async function hideBars(p) {
@@ -54,6 +54,8 @@ await check('normal motion: pressing Pages, Contents, Find, Bookmark, or Type ri
   // on the first press right after book-away clears during the fade-in transition.
   await p.locator('.read-foot button.foot-pages:text-is("Pages")').click();
   await p.waitForSelector('.book.turned.spread', { timeout: 6000 });
+  // Let togglePages's 350ms settleUntil guard expire before testing foot-strip hover wake.
+  await p.waitForTimeout(400);
 
   for (const [label, checkOpen, close] of [
     ['Contents', () => p.waitForSelector('.page-panel:not([hidden])', { timeout: 4000 }), () => p.keyboard.press('Escape')],
@@ -76,7 +78,7 @@ await check('normal motion: pressing Pages, Contents, Find, Bookmark, or Type ri
 });
 
 await check('foot updates (chapter count, font loading, way-back redraw) between pointerdown and pointerup never swallow a press on Pages or Back', async () => {
-  const p = await t.page('#reader/t-moby-dick-2', { w: 1020, h: 800, query: '?theme=proof&light=night', reduced: true });
+  const p = await t.page('#reader/t-moby-dick-2', { w: 1280, h: 800, query: '?theme=proof&light=night', reduced: true });
   await p.evaluate(() => AX.state.page.flow.setType({ turned: true }));
   await p.waitForSelector('.book.turned .blk');
 
@@ -155,6 +157,48 @@ await check('holding back a chapter over the network while pressing Pages still 
   await p.waitForSelector('.book.scrolled .blk', { timeout: 10000 });
   equal(await p.evaluate(() => AX.state.page.flow.type.turned), false, 'chapter arrived in scrolled mode after pressing Pages mid-load');
   equal(await p.evaluate(() => AX.state.page.flow.active?.id), 't-moby-dick-5', 'arrived on the requested chapter');
+
+  await p.close();
+});
+
+await check('unseen left-strip tap right after key turn and pointer leaving still peeks the left bar even across a slow frame boundary', async () => {
+  const p = await t.page('#reader/t-moby-dick-54', { w: 1280, h: 800, query: '?nohint&nav=left&theme=mordant&light=day', reduced: false });
+  await p.evaluate(() => AX.state.page.flow.setType({ turned: true }));
+  await p.waitForSelector('.book.turned.spread');
+
+  await p.mouse.move(640, 400);
+  await p.keyboard.press('ArrowRight');
+  await p.waitForFunction(() => document.body.classList.contains('book-away') && !document.documentElement.dataset.railPeek);
+
+  // Peek the left rail, turn a page by key (starting the 260ms slide-out), then move the pointer
+  // rightward to the middle while the rail is still mid-slide: moving away must not reverse it open.
+  await p.mouse.move(24, 400, { steps: 10 });
+  await p.waitForFunction(() => document.documentElement.dataset.railPeek === 'true');
+  await p.keyboard.press('ArrowRight');
+  await p.waitForFunction(() => !document.documentElement.dataset.railPeek);
+  await p.mouse.move(640, 400, { steps: 6 });
+  equal(await p.evaluate(() => !!document.documentElement.dataset.railPeek), false, 'moving pointer away after a key turn must not reverse the closing rail');
+
+  // Simulate a slow touch tap where pointerdown and the synthetic mousedown/click fall on
+  // opposite sides of an animation frame (so railWakeRaf sets railPeek before mousedown focuses .turner.prev).
+  const sh = await p.evaluate(() => AX.state.page.flow.sheetIndex);
+  await p.evaluate(async () => {
+    const target = document.elementFromPoint(24, 400);
+    target.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true, cancelable: true, composed: true, pointerId: 7, pointerType: 'touch', button: 0, buttons: 1, clientX: 24, clientY: 400,
+    }));
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    target.dispatchEvent(new PointerEvent('pointerup', {
+      bubbles: true, cancelable: true, composed: true, pointerId: 7, pointerType: 'touch', button: 0, buttons: 0, clientX: 24, clientY: 400,
+    }));
+    const md = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, buttons: 1, clientX: 24, clientY: 400 });
+    const allowFocus = target.dispatchEvent(md);
+    if (allowFocus) target.focus?.();
+    target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0, buttons: 0, clientX: 24, clientY: 400 }));
+    target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, clientX: 24, clientY: 400 }));
+  });
+  await p.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 4000 });
+  equal(await p.evaluate(() => AX.state.page.flow.sheetIndex), sh, 'slow-frame unseen left-strip tap must not turn the page back');
 
   await p.close();
 });
