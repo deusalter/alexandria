@@ -48,7 +48,13 @@ import { drawButtons, edgeOptions, OWN_EDGE, TOP_EDGE_CSS } from './top-edge.mjs
 import { createAsker } from './ask.mjs';
 import { createUpdater, tidyUpdates } from './updates.mjs';
 import { startWelcomeServer } from './welcome-server.mjs';
-import { listBackups, restoreArchiveBackup, updateBackupSettings } from '../server/export/backup.mjs';
+import {
+  isDirEmptyOrMissing,
+  listBackups,
+  restoreArchiveBackup,
+  suggestFreeRestoreDir,
+  updateBackupSettings,
+} from '../server/export/backup.mjs';
 import { refreshStableMcpLauncher } from '../server/mcp/external.mjs';
 import { loadLook, loadWindowState, lookSaved, saveLook, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, rescueWindowBounds, resolveWindowBounds, trackWindowState } from './window-state.mjs';
 
@@ -1795,8 +1801,21 @@ function registerIpcHandlers() {
     if (!inspection.valid) {
       return { error: inspection.error || 'Choose a valid folder.' };
     }
+    const preferredName = typeof options.backupLibrary === 'string' ? options.backupLibrary.trim() : '';
+    const emptyState = await isDirEmptyOrMissing(inspection.path).catch(() => ({ empty: false, exists: true }));
+    if (!emptyState.empty) {
+      const suggestedPath = await suggestFreeRestoreDir(inspection.path, preferredName);
+      return {
+        error: 'This folder already has files. Choose an empty or new folder.',
+        code: 'RESTORE_TARGET_NOT_EMPTY',
+        suggestedPath,
+      };
+    }
     try {
-      await restoreArchiveBackup(inspection.path, options.backupPath);
+      await restoreArchiveBackup(inspection.path, options.backupPath, {
+        requireEmpty: true,
+        preferredName,
+      });
       if (typeof options.backupFolder === 'string' && options.backupFolder.trim()) {
         await updateBackupSettings(inspection.path, { folder: options.backupFolder.trim(), enabled: true }).catch(() => {});
       }
@@ -1805,7 +1824,11 @@ function registerIpcHandlers() {
         persistChoice: true,
       });
     } catch (err) {
-      return { error: (err && err.message) || 'Could not restore that backup.' };
+      return {
+        error: (err && err.message) || 'Could not restore that backup.',
+        ...(err && err.code ? { code: err.code } : {}),
+        ...(err && err.suggestedPath ? { suggestedPath: err.suggestedPath } : {}),
+      };
     }
   });
 

@@ -33,7 +33,11 @@ export function backup(host, o) {
   const see = h('a', { class: 'word', href: '#settings/backup', hidden: true }, 'See backups');
   const root = h('div', { class: 'back set-lines', hidden: true }, line('Last backup', h('div', { class: 'back-do' }, when, go, see)), say, place, every, restore); host.append(root);
 
-  const fromOf = (b) => [b.library, b.computer].filter(Boolean).join(' · ');
+  const fromOf = (b) => {
+    const base = [b.library, b.computer].filter(Boolean).join(' · ');
+    if (b.needsNewerApp) return base ? `${base} · Needs a newer Alexandria` : 'Needs a newer Alexandria';
+    return base;
+  };
   const shut = () => { form.hidden = true; place.hidden = path.hidden = !set.folder; pick.hidden = false; pick.focus(); };
   async function ask() { if (busy) return; if (chooser) { const to = await chooser(set?.folder || ''); if (to && !dead) use(to); return; } typed.value = set?.folder || ''; place.hidden = form.hidden = false; path.hidden = pick.hidden = true; typed.focus(); typed.select(); }
   // The first folder chosen turns Daily on, shows what is already there, and only writes a first backup when the folder is empty and this library is not.
@@ -57,7 +61,7 @@ export function backup(host, o) {
   const AWAY = 'The folder is not there.'; let unread = false, gone = false;
   async function read() { list = []; gone = false; unread = !!set.folder; if (set.folder) { const got = await o.api('GET', '/api/backup/list'); list = got.backups; gone = !!got.missing; empty = !!got.empty; if (gone) say.textContent ||= AWAY; else if (say.textContent === AWAY) say.textContent = ''; } unread = false; if (!list.some((b) => b.path === open)) open = ''; }
   function draw() {
-    const ownFirst = list.find((b) => b.own !== false);
+    const ownFirst = list.find((b) => b.own !== false && b.whole !== false && !b.needsNewerApp);
     root.hidden = false; when.textContent = broken ? 'A restore was cut short' : ownFirst ? saidOf(ownFirst.mtime) : gone && set.lastBackupAt ? saidOf(set.lastBackupAt) : unread || gone ? 'Not known' : 'Never'; go.textContent = broken ? 'Put it back' : 'Back up now'; pathInner.textContent = set.folder || ''; path.title = set.folder || ''; path.hidden = !form.hidden || !set.folder; pick.textContent = set.folder ? 'Change' : 'Choose a folder'; pick.disabled = broken || !!making; go.disabled = busy || !!making; go.hidden = !broken && !set.folder; every.hidden = !set.folder; restore.hidden = o.summary || !list.length;
     // Before the first backup, the choice belongs beside ?Never?.
     place.hidden = !set.folder && form.hidden && !broken;
@@ -76,6 +80,11 @@ export function backup(host, o) {
   }
   // A backup opened: what it holds, and the way back to it.
   function inside(b) {
+    if (b.needsNewerApp) {
+      const what = h('span', { class: 'back-holds' }, 'This backup was made by a newer version of Alexandria. Update Alexandria before restoring it.');
+      const bringer = h('button', { type: 'button', class: 'word', disabled: true }, 'Restore');
+      return h('div', { class: 'back-open' }, what, h('div', { class: 'back-acts' }, bringer, h('button', { type: 'button', class: 'word', onclick: () => turn(b) }, 'Close')));
+    }
     const what = h('span', { class: 'back-holds' }, b.holds || ''), bringer = h('button', { type: 'button', class: 'word', disabled: broken || busy || !!making || !b.sound, onclick: () => bring(b) }, 'Restore');
     if (!b.holds) o.api('GET', '/api/backup/inspect?file=' + encodeURIComponent(b.filename)).then((x) => { b.holds = holds(x.counts) || 'Nothing in it'; b.sound = true; what.textContent = b.holds; bringer.disabled = broken || busy || !!making; }, (e) => { b.holds = 'It cannot be read. ' + e.message; what.textContent = b.holds; });
     const warn = empty ? 'This restores this backup into this empty library.' : `This replaces everything here now${here ? ' (' + here + ')' : ''}, which is backed up first.`;

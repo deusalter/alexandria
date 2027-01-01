@@ -702,7 +702,22 @@ export const routes = [
         if (typeof body.path !== 'string' || !body.path.trim()) {
           throw httpError(400, 'Backup path must be a non-empty string.');
         }
-        result = await restoreArchiveBackup(archiveDir, body.path);
+        try {
+          result = await restoreArchiveBackup(archiveDir, body.path, {
+            requireEmpty: Boolean(body.requireEmpty),
+            preferredName: typeof body.preferredName === 'string' ? body.preferredName : '',
+          });
+        } catch (err) {
+          if (err && err.code === 'RESTORE_TARGET_NOT_EMPTY') {
+            sendJson(res, 409, {
+              error: err.message,
+              code: err.code,
+              suggestedPath: err.suggestedPath || null,
+            });
+            return;
+          }
+          throw err;
+        }
       } else {
         const tmpZip = await streamUploadToTempFile(req, MAX_BACKUP_UNCOMPRESSED_BYTES, httpError);
         try {

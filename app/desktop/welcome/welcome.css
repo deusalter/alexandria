@@ -386,3 +386,16 @@ html.desktop-mac .sheet, html.desktop-win .sheet {
   color: var(--ground-soft, var(--ink-soft));
   flex-shrink: 0;
 }
+
+.backup-use-free {
+  font-family: var(--f-label);
+  color: var(--ground-ink, var(--ink));
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  margin-left: var(--s-2);
+}
+
+.recent-item.is-newer:disabled {
+  opacity: 0.65;
+  cursor: default;
+}

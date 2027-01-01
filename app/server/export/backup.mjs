@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import {
@@ -20,8 +22,11 @@ import { getActiveArchiveIndex, closeArchiveIndex, retainArchiveIndex } from '..
 import { flushAndCloseNoteIndex } from '../notes/index-db.mjs';
 import { attachArchiveEvents } from '../events.mjs';
 import { withExclusiveArchiveAccess } from '../archive-gate.mjs';
+import { detectCloudPlaceholder } from '../sync/names.mjs';
 import { bringingBack } from '../sync/removed.mjs';
 import { recoverInterruptedReplaces } from '../import/common.mjs';
+
+const execFileAsync = promisify(execFile);
 
 export const BACKUP_FORMAT = 'alexandria-archive-backup';
 export const BACKUP_VERSION = 1;
@@ -2033,6 +2038,15 @@ function validateManifestSchema(manifest, { maxEntries = MAX_BACKUP_ENTRIES } = 
     throw httpError(400, `Unsupported backup format: ${String(manifest.format ?? 'missing')}.`);
   }
   if (manifest.version !== BACKUP_VERSION) {
+    if (typeof manifest.version === 'number' && manifest.version > BACKUP_VERSION) {
+      const err = httpError(
+        400,
+        'This backup was made by a newer version of Alexandria. Update Alexandria before restoring it.'
+      );
+      err.code = 'NEWER_BACKUP_VERSION';
+      err.backupVersion = manifest.version;
+      throw err;
+    }
     throw httpError(400, `Unsupported backup version: ${String(manifest.version ?? 'missing')}.`);
   }
   if (typeof manifest.createdAt !== 'string' || Number.isNaN(Date.parse(manifest.createdAt))) {
@@ -2566,17 +2580,124 @@ export async function recoverInterruptedRestore(archiveDir, options = {}) {
  * verifies extracted files by streaming, never overwrites files saved during restore, and
  * rolls back safely on failure without ever deleting preserved or concurrently written files.
  */
+/**
+ * Check whether `dirPath` does not exist yet or is a completely empty directory.
+ */
+export async function isDirEmptyOrMissing(dirPath) {
+  const base = path.resolve(String(dirPath || ''));
+  try {
+    const entries = await fs.readdir(base);
+    return { empty: entries.length === 0, exists: true, entryCount: entries.length };
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return { empty: true, exists: false, entryCount: 0 };
+    if (err && err.code === 'ENOTDIR') return { empty: false, exists: true, isFile: true, entryCount: 1 };
+    throw err;
+  }
+}
+
+function sanitizeFolderLeaf(name, fallback = 'Alexandria') {
+  const clean = String(name || '')
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[.\s]+|[.\s]+$/g, '')
+    .slice(0, 60)
+    .trim();
+  if (!clean || clean === '.' || clean === '..') return fallback;
+  return clean;
+}
+
+async function looksLikeArchiveDir(dirPath) {
+  try {
+    const entries = await fs.readdir(dirPath);
+    const set = new Set(entries.map((n) => n.toLowerCase()));
+    return (
+      set.has('books') ||
+      set.has('memory') ||
+      set.has('manuscripts') ||
+      set.has('state.json') ||
+      set.has('backup-settings.json')
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Offer a free (missing or empty) folder path beside or inside `targetDir` so a restore from
+ * the welcome window can continue with one press without touching anything in `targetDir`.
+ */
+export async function suggestFreeRestoreDir(targetDir, preferredName = '') {
+  const base = path.resolve(String(targetDir || ''));
+  const parent = path.dirname(base);
+  const baseLeaf = sanitizeFolderLeaf(path.basename(base), 'Alexandria');
+  const preferred = preferredName ? sanitizeFolderLeaf(preferredName, '') : '';
+  const state = await isDirEmptyOrMissing(base).catch(() => ({ empty: false, exists: true }));
+  if (state.empty) return base;
+
+  const isArchive = !state.isFile && (await looksLikeArchiveDir(base));
+  const candidates = [];
+  if (!isArchive && !state.isFile) {
+    // Ordinary non-empty folder (e.g. Documents): offer a fresh subfolder inside it first.
+    const leaf = preferred || 'Alexandria';
+    candidates.push(path.join(base, leaf));
+    for (let i = 2; i <= 50; i++) candidates.push(path.join(base, `${leaf} ${i}`));
+  }
+  // Existing library (or fallback): offer a free sibling folder beside it.
+  if (parent && parent !== base) {
+    if (preferred && preferred.toLowerCase() !== baseLeaf.toLowerCase()) {
+      candidates.push(path.join(parent, preferred));
+    }
+    const sibLeaf = preferred || baseLeaf;
+    candidates.push(path.join(parent, `${sibLeaf} (restored)`));
+    for (let i = 2; i <= 50; i++) candidates.push(path.join(parent, `${sibLeaf} ${i}`));
+  }
+
+  for (const cand of candidates) {
+    const cState = await isDirEmptyOrMissing(cand).catch(() => null);
+    if (cState && cState.empty) return cand;
+  }
+  return path.join(parent && parent !== base ? parent : base, `${preferred || 'Alexandria'}-${Date.now()}`);
+}
+
+async function assertEmptyRestoreTarget(base, preferredName = '') {
+  const state = await isDirEmptyOrMissing(base);
+  if (state.empty) return;
+  const err = httpError(409, 'This folder already has files. Choose an empty or new folder to restore into.');
+  err.code = 'RESTORE_TARGET_NOT_EMPTY';
+  err.suggestedPath = await suggestFreeRestoreDir(base, preferredName);
+  throw err;
+}
+
+/**
+ * Restore an Alexandria archive from a backup zip (file path or Buffer).
+ * Validates the entire backup first, preserves all current archive contents (leaving local
+ * `backup-settings.json` untouched), stages and verifies extracted files by streaming, never
+ * overwrites files saved during restore, and rolls back safely on failure without ever deleting
+ * preserved or concurrently written files.
+ * Pass `{ requireEmpty: true }` to refuse restoring into any non-empty folder without moving
+ * or creating a single file in it.
+ */
 export async function restoreArchiveBackup(archiveDir, backupInput, options = {}) {
   const { maxEntries, maxBytes } = normalizeLimits(options);
   const base = path.resolve(archiveDir);
   const now = normalizeNow(options.now);
+  const requireEmpty = Boolean(options && options.requireEmpty);
+  const preferredName = typeof options?.preferredName === 'string' ? options.preferredName : '';
+
+  if (requireEmpty) {
+    await assertEmptyRestoreTarget(base, preferredName);
+  }
 
   // 1. Validate thoroughly BEFORE touching archiveDir at all.
   const source = await openZipSource(backupInput, maxBytes);
   try {
     const inspected = await inspectBackupSource(source, { maxEntries, maxBytes });
+    const restorePreferred = preferredName || inspected.manifest?.archiveName || '';
 
     const done = await withArchiveLock(base, async () => withClosedArchiveIndexes(base, async () => {
+      if (requireEmpty) {
+        await assertEmptyRestoreTarget(base, restorePreferred);
+      }
       await ensureDir(base);
 
       const trashRoot = safeResolve(base, '.trash');
@@ -3064,12 +3185,92 @@ function labelFromArchiveTag(archiveId) {
   return spaced ? spaced[0].toUpperCase() + spaced.slice(1) : '';
 }
 
+const PEEK_META_CACHE = new Map();
+const MAX_PEEK_CACHE_ENTRIES = 512;
+const DEFAULT_MAX_PEEK_BACKUPS = 20;
+const WIN_ONLINE_ATTR_CACHE = new Map(); // absFolderLower -> { key, onlineSet }
+const WIN_OFFLINE_MASK = 0x00001000 | 0x00040000 | 0x00400000; // OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS
+
+function isLikelyCloudFolder(absFolder) {
+  const norm = String(absFolder || '').toLowerCase();
+  for (const envKey of ['OneDrive', 'OneDriveConsumer', 'OneDriveCommercial']) {
+    const root = process.env[envKey];
+    if (root && norm.startsWith(path.resolve(root).toLowerCase())) return true;
+  }
+  return /(?:^|[\\/])(onedrive[^\\/]*|icloud\s*drive|iclouddrive|dropbox|google\s*drive|box\s*sync|nextcloud|pcloud)(?:[\\/]|$)/i.test(norm);
+}
+
+async function detectWindowsOnlineOnlyNames(absFolder, names) {
+  if (process.platform !== 'win32' || !names.length || !isLikelyCloudFolder(absFolder)) {
+    return new Set();
+  }
+  const folderKey = absFolder.toLowerCase();
+  let folderMtime = 0;
+  try {
+    folderMtime = (await fs.stat(absFolder)).mtimeMs;
+  } catch {
+    return new Set();
+  }
+  const cacheKey = `${folderMtime}|${names.length}`;
+  const cached = WIN_ONLINE_ATTR_CACHE.get(folderKey);
+  if (cached && cached.key === cacheKey) return cached.onlineSet;
+
+  try {
+    // Check Win32 FileAttributes for all backup zips in one non-hydrating call.
+    const script =
+      'param($d) $m = ' + String(WIN_OFFLINE_MASK) + '; ' +
+      'Get-ChildItem -LiteralPath $d -File -Filter "alexandria-backup-*.zip" -ErrorAction SilentlyContinue | ' +
+      'ForEach-Object { if (([int]$_.Attributes -band $m) -ne 0) { $_.Name } }';
+    const { stdout } = await execFileAsync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', script, absFolder],
+      { timeout: 2500, windowsHide: true, maxBuffer: 1024 * 1024 }
+    );
+    const onlineSet = new Set(
+      String(stdout || '')
+        .split(/\r?\n/)
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean)
+    );
+    WIN_ONLINE_ATTR_CACHE.set(folderKey, { key: cacheKey, onlineSet });
+    return onlineSet;
+  } catch {
+    return new Set();
+  }
+}
+
+function createdAtFromFilename(date, time) {
+  if (!date) return null;
+  const hh = time && time.length === 6 ? time.slice(0, 2) : '00';
+  const mm = time && time.length === 6 ? time.slice(2, 4) : '00';
+  const ss = time && time.length === 6 ? time.slice(4, 6) : '00';
+  const d = new Date(`${date}T${hh}:${mm}:${ss}`);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
 /**
  * Fast metadata read of a backup zip's `backup-manifest.json` without hashing every file.
- * Returns `{ whole: true, archiveName, computer, createdAt, counts }` for a whole Alexandria
- * backup zip, or `{ whole: false }` for truncated, corrupt, or non-Alexandria zips.
+ * Returns `{ whole: true, archiveName, computer, createdAt, counts, needsNewerApp, backupVersion }`
+ * for a whole Alexandria backup zip (including backups made by a newer Alexandria version), or
+ * `{ whole: false }` for truncated, corrupt, or non-Alexandria zips.
  */
-async function peekBackupMeta(zipPath) {
+async function peekBackupMeta(zipPath, stat = null) {
+  if (stat && stat.size < 22) return { whole: false };
+  const cacheKey = stat ? `${zipPath}|${stat.size}|${stat.mtimeMs}` : null;
+  if (cacheKey && PEEK_META_CACHE.has(cacheKey)) {
+    return PEEK_META_CACHE.get(cacheKey);
+  }
+  const cachePut = (val) => {
+    if (cacheKey) {
+      if (PEEK_META_CACHE.size >= MAX_PEEK_CACHE_ENTRIES) {
+        const firstKey = PEEK_META_CACHE.keys().next().value;
+        if (firstKey !== undefined) PEEK_META_CACHE.delete(firstKey);
+      }
+      PEEK_META_CACHE.set(cacheKey, val);
+    }
+    return val;
+  };
+
   let source = null;
   try {
     source = await openZipSource(zipPath, MAX_BACKUP_UNCOMPRESSED_BYTES);
@@ -3079,25 +3280,44 @@ async function peekBackupMeta(zipPath) {
       only: (name) => name === 'backup-manifest.json',
     });
     const manifestEntry = entries.find((e) => e.name === 'backup-manifest.json' && !e.isDirectory);
-    if (!manifestEntry) return { whole: false };
+    if (!manifestEntry) return cachePut({ whole: false });
     const res = await streamZipEntry(source, manifestEntry, {
       remainingBudget: Math.min(MAX_BACKUP_UNCOMPRESSED_BYTES, 128 * 1024 * 1024),
       maxBytes: MAX_BACKUP_UNCOMPRESSED_BYTES,
       collectBuffer: true,
     });
     const manifest = JSON.parse(res.buffer.toString('utf8'));
-    if (!manifest || manifest.format !== BACKUP_FORMAT || manifest.version !== BACKUP_VERSION || !Array.isArray(manifest.files)) {
-      return { whole: false };
+    if (!manifest || manifest.format !== BACKUP_FORMAT || !Array.isArray(manifest.files)) {
+      return cachePut({ whole: false });
     }
-    return {
+    const archiveName = typeof manifest.archiveName === 'string' && manifest.archiveName.trim() ? manifest.archiveName.trim() : null;
+    const computer = typeof manifest.computer === 'string' && manifest.computer.trim() ? manifest.computer.trim() : null;
+    const createdAt = typeof manifest.createdAt === 'string' && !Number.isNaN(Date.parse(manifest.createdAt)) ? manifest.createdAt : null;
+    if (typeof manifest.version === 'number' && manifest.version > BACKUP_VERSION) {
+      return cachePut({
+        whole: true,
+        needsNewerApp: true,
+        backupVersion: manifest.version,
+        archiveName,
+        computer,
+        createdAt,
+        counts: manifest.counts || null,
+      });
+    }
+    if (manifest.version !== BACKUP_VERSION) {
+      return cachePut({ whole: false });
+    }
+    return cachePut({
       whole: true,
-      archiveName: typeof manifest.archiveName === 'string' && manifest.archiveName.trim() ? manifest.archiveName.trim() : null,
-      computer: typeof manifest.computer === 'string' && manifest.computer.trim() ? manifest.computer.trim() : null,
-      createdAt: typeof manifest.createdAt === 'string' && !Number.isNaN(Date.parse(manifest.createdAt)) ? manifest.createdAt : null,
+      needsNewerApp: false,
+      backupVersion: manifest.version,
+      archiveName,
+      computer,
+      createdAt,
       counts: manifest.counts || null,
-    };
+    });
   } catch {
-    return { whole: false };
+    return cachePut({ whole: false });
   } finally {
     if (source) await source.close().catch(() => {});
   }
@@ -3108,13 +3328,19 @@ async function peekBackupMeta(zipPath) {
  * Optionally filter to a single `options.archiveId`, or pass `includeOthers: true` to list
  * every whole backup in the folder (this library's own first, then others) with library name
  * and computer when known.
- * Ignores all non-Alexandria files and subdirectories.
+ * Sorts by filename, size, and time first and reads manifests only of the shown entries,
+ * skipping online-only cloud placeholder files so listing never triggers bulk downloads.
  */
 export async function listBackups(folder, options = {}) {
   if (typeof folder !== 'string' || !folder.trim()) {
     throw httpError(400, 'Backup folder must be a non-empty path.');
   }
   const includeOthers = Boolean(options && options.includeOthers);
+  const maxPeek =
+    Number.isInteger(options?.maxPeek) && options.maxPeek >= 0
+      ? options.maxPeek
+      : DEFAULT_MAX_PEEK_BACKUPS;
+  const isOnlineOnlyHook = typeof options?.isOnlineOnly === 'function' ? options.isOnlineOnly : null;
   let ownArchiveId =
     options && typeof options.archiveId === 'string' && options.archiveId
       ? options.archiveId
@@ -3133,7 +3359,8 @@ export async function listBackups(folder, options = {}) {
     throw err;
   }
 
-  const items = [];
+  // First pass: collect and sort by filename, own tag, date, time, and stat without opening any zip.
+  const candidates = [];
   for (const entry of dirEntries) {
     if (!entry.isFile()) continue;
     const match = BACKUP_FILENAME_RE.exec(entry.name);
@@ -3155,34 +3382,22 @@ export async function listBackups(folder, options = {}) {
     }
 
     const own = Boolean(ownArchiveId && archiveId === ownArchiveId);
-    let meta = null;
-    if (includeOthers) {
-      meta = await peekBackupMeta(fullPath);
-      if (!meta.whole && !own) continue;
-    }
-
-    items.push({
+    candidates.push({
       filename: entry.name,
       path: fullPath,
       date,
       archiveId,
       size: stat.size,
       mtime: stat.mtime.toISOString(),
-      ...(includeOthers
-        ? {
-            own,
-            library: meta?.archiveName || labelFromArchiveTag(archiveId) || 'Library',
-            computer: meta?.computer || null,
-            createdAt: meta?.createdAt || stat.mtime.toISOString(),
-          }
-        : {}),
+      own,
+      stat,
       _time: time,
       _seq: seq,
       _mtimeMs: stat.mtimeMs,
     });
   }
 
-  items.sort((a, b) => {
+  candidates.sort((a, b) => {
     if (includeOthers && Boolean(a.own) !== Boolean(b.own)) return a.own ? -1 : 1;
     if (a.date !== b.date) return a.date > b.date ? -1 : 1;
     if (a._time !== b._time) return a._time > b._time ? -1 : 1;
@@ -3191,7 +3406,81 @@ export async function listBackups(folder, options = {}) {
     return a.filename > b.filename ? -1 : a.filename < b.filename ? 1 : 0;
   });
 
-  return items.map(({ _time, _seq, _mtimeMs, ...rest }) => rest);
+  const winOnlineNames = includeOthers
+    ? await detectWindowsOnlineOnlyNames(absFolder, candidates.map((c) => c.filename))
+    : new Set();
+
+  const items = [];
+  let peekedCount = 0;
+  for (const cand of candidates) {
+    if (!includeOthers) {
+      items.push({
+        filename: cand.filename,
+        path: cand.path,
+        date: cand.date,
+        archiveId: cand.archiveId,
+        size: cand.size,
+        mtime: cand.mtime,
+        _rank: 0,
+        _time: cand._time,
+        _seq: cand._seq,
+        _mtimeMs: cand._mtimeMs,
+      });
+      continue;
+    }
+
+    const onlineOnly =
+      Boolean(detectCloudPlaceholder(cand.filename, cand.stat)) ||
+      winOnlineNames.has(cand.filename.toLowerCase()) ||
+      Boolean(isOnlineOnlyHook && (await isOnlineOnlyHook(cand.path, cand.stat, cand.filename)));
+
+    let meta = null;
+    if (!onlineOnly && peekedCount < maxPeek) {
+      peekedCount += 1;
+      meta = await peekBackupMeta(cand.path, cand.stat);
+      if (!meta.whole && !cand.own) continue;
+    }
+
+    const whole = onlineOnly || !meta ? true : Boolean(meta.whole);
+    const needsNewerApp = Boolean(meta && meta.needsNewerApp);
+    // Rank: 0 own valid, 1 other valid, 2 newer-version (own), 3 newer-version (other), 4 cut-off own.
+    const rank = !whole
+      ? 4
+      : needsNewerApp
+        ? (cand.own ? 2 : 3)
+        : (cand.own ? 0 : 1);
+
+    items.push({
+      filename: cand.filename,
+      path: cand.path,
+      date: cand.date,
+      archiveId: cand.archiveId,
+      size: cand.size,
+      mtime: cand.mtime,
+      own: cand.own,
+      whole,
+      ...(needsNewerApp ? { needsNewerApp: true, backupVersion: meta.backupVersion } : {}),
+      ...(onlineOnly ? { onlineOnly: true } : {}),
+      library: meta?.archiveName || labelFromArchiveTag(cand.archiveId) || 'Library',
+      computer: meta?.computer || null,
+      createdAt: meta?.createdAt || createdAtFromFilename(cand.date, cand._time) || cand.mtime,
+      _rank: rank,
+      _time: cand._time,
+      _seq: cand._seq,
+      _mtimeMs: cand._mtimeMs,
+    });
+  }
+
+  items.sort((a, b) => {
+    if (a._rank !== b._rank) return a._rank - b._rank;
+    if (a.date !== b.date) return a.date > b.date ? -1 : 1;
+    if (a._time !== b._time) return a._time > b._time ? -1 : 1;
+    if (a._seq !== b._seq) return b._seq - a._seq;
+    if (a._mtimeMs !== b._mtimeMs) return b._mtimeMs - a._mtimeMs;
+    return a.filename > b.filename ? -1 : a.filename < b.filename ? 1 : 0;
+  });
+
+  return items.map(({ _rank, _time, _seq, _mtimeMs, ...rest }) => rest);
 }
 
 function selectKeepSetForGroup(groupBackups, { keepDaily, keepWeekly, keepMonthly, nowDateStr }) {

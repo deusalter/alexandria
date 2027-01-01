@@ -198,22 +198,54 @@
     for (const b of list) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'recent-item';
+      btn.className = 'recent-item' + (b.needsNewerApp ? ' is-newer' : '');
       const title = [b.library || 'Library', b.computer].filter(Boolean).join(' · ');
       const nameEl = document.createElement('span');
       nameEl.className = 'recent-name t3';
       nameEl.textContent = title;
       const metaEl = document.createElement('span');
       metaEl.className = 'backup-meta t1';
-      metaEl.textContent = `${formatBackupDate(b.createdAt || b.mtime)} · ${formatSize(b.size)}`;
+      metaEl.textContent = b.needsNewerApp
+        ? `${formatBackupDate(b.createdAt || b.mtime)} · Needs a newer Alexandria`
+        : `${formatBackupDate(b.createdAt || b.mtime)} · ${formatSize(b.size)}`;
       btn.append(nameEl, metaEl);
-      btn.addEventListener('click', () => {
-        if (busy) return;
-        void restoreChosenBackup(b, backupFolder);
-      });
+      if (b.needsNewerApp) {
+        btn.disabled = true;
+      } else {
+        btn.addEventListener('click', () => {
+          if (busy) return;
+          void restoreChosenBackup(b, backupFolder);
+        });
+      }
       const li = document.createElement('li');
       li.append(btn);
       backupList.append(li);
+    }
+  }
+
+  function folderLeafOf(p) {
+    const clean = String(p || '').replace(/[\\/]+$/, '');
+    const parts = clean.split(/[\\/]/).filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : clean;
+  }
+
+  function showNotEmptySuggestion(message, suggestedPath, backup, backupFolder) {
+    backupFound.hidden = false;
+    backupStatus.classList.add('is-error');
+    backupStatus.replaceChildren(document.createTextNode(message || 'Choose an empty or new folder.'));
+    if (suggestedPath) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'backup-use-free t2';
+      btn.title = suggestedPath;
+      btn.textContent = `Use ${folderLeafOf(suggestedPath)}`;
+      btn.addEventListener('click', () => {
+        if (busy) return;
+        pathInput.value = suggestedPath;
+        void inspectCurrent();
+        void restoreChosenBackup(backup, backupFolder);
+      });
+      backupStatus.append(document.createTextNode(' '), btn);
     }
   }
 
@@ -231,9 +263,15 @@
         archivePath: targetPath,
         backupPath: backup.path,
         backupFolder,
+        backupLibrary: backup.library || '',
       });
       if (res && res.canceled) {
         setBusy(false, '');
+        return;
+      }
+      if (res && res.code === 'RESTORE_TARGET_NOT_EMPTY') {
+        setBusy(false, '');
+        showNotEmptySuggestion(res.error, res.suggestedPath, backup, backupFolder);
         return;
       }
       if (res && res.error) {
