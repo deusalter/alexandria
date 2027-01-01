@@ -378,6 +378,10 @@ try {
       return scr;
     };
     try {
+      // Ensure left rail starts folded (an earlier check clicked #rail-fold) so `c` opens .page-panel cleanly.
+      const stInit = JSON.parse(await fs.readFile(path.join(root, 'state.json'), 'utf8'));
+      stInit['nav.keep.reader'] = false;
+      await atomicWriteJson(path.join(root, 'state.json'), stInit);
       for (const mode of ['pages', 'scroll']) {
         await mp.goto(`${base}/ui/index.html?theme=proof&light=night&nohint#reader/t-harbor-1`, { timeout: 30000 });
         await mp.waitForSelector('.book .blk');
