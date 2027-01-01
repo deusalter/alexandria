@@ -565,6 +565,9 @@ try {
 
         // Preview in Contents then cancel with Escape.
         await mp.keyboard.press('c');
+        await mp.waitForSelector('.page-panel:not([hidden])');
+        const contentsTab = mp.locator('.page-panel [role="tab"]:text-is("Contents")');
+        if (await contentsTab.isVisible()) await contentsTab.click();
         await mp.waitForSelector('.page-panel:not([hidden]) .pp-row.chapter');
         await mp.keyboard.press('ArrowDown');
         await mp.waitForTimeout(150);

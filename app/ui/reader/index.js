@@ -1574,6 +1574,7 @@ export function mount(host, route, ctx) {
       const hadSaved = Boolean(freshSaved);
       const explicitMove = !isReload && Boolean((id && id !== kept?.textId && !visit.on) || (id && (r.fresh || (st && 'block' in st && !r.restored)) && !visit.on && !sameSpot(now, freshSaved)) || !hadSaved);
       if (!explicitMove) {
+        if (!visit.on && !isReload && store.get('visiting', null)) store.set('visiting', null);
         if (isReload && freshSaved?.textId && book.chapter(freshSaved.textId) && !sameSpot(now, freshSaved) && !visit.on && !anew && !q) {
           const savedSeq = seqOf(KEY.place);
           placeSeq = Math.max(0, savedSeq - 1);
@@ -1586,7 +1587,7 @@ export function mount(host, route, ctx) {
       } else {
         placeDirty = true;
       }
-      tellPlace(null, { save: explicitMove, forceSave: explicitMove });
+      tellPlace(null, { save: explicitMove || visit.on, forceSave: explicitMove });
       if (syncedOffer && !offeringSync && !explicitMove) offerSynced(syncedOffer);
     } if (!there || !flow.active) return false;
     if (scan) { const b = flow.active.blocks.get(p.block)?.b; if (anew) original.go(1); else if (r.restored && st?.leaf != null) original.go(st.leaf, 0, { automatic: isReload }); else if (b?.kind === 'pdf-page') original.go(b.page, 0, { automatic: true }); }
