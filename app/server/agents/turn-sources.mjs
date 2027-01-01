@@ -850,7 +850,9 @@ async function resolveNoteSourceRefs(ctx, src, turnAt) {
   const fEntry = scan.formerByLow.get(sameName(rel));
   if (fEntry) {
     const turnMs = typeof turnAt === 'string' && turnAt ? Date.parse(turnAt) : NaN;
-    const gaveUpMs = typeof fEntry.at === 'string' && fEntry.at ? Date.parse(fEntry.at) : NaN;
+    const gaveUpMs = typeof fEntry.at === 'number'
+      ? fEntry.at
+      : (typeof fEntry.at === 'string' && fEntry.at ? Date.parse(fEntry.at) : NaN);
     const afterNewPage = hereNow && fEntry.here && Number.isFinite(turnMs) && Number.isFinite(gaveUpMs) && turnMs > gaveUpMs;
     if (!afterNewPage) {
       for (const p of fEntry.now) {
