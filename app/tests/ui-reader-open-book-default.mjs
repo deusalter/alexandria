@@ -81,7 +81,7 @@ try {
   await runner.check('brand-new library shows Pages in Settings, opens as full facing pages on wide and single page on narrow, and stays Pages after reload', async () => {
     const a = await startArchive('fresh');
     const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' });
-    await authenticateContext(ctx, { ...a.srv, baseUrl: a.baseUrl, headers: a.headers });
+    await authenticateContext(ctx, { ...a.srv, asNew: true, baseUrl: a.baseUrl, headers: a.headers });
     const page = await ctx.newPage();
     page.setDefaultTimeout(15000);
     page.on('pageerror', (e) => errors.push(e.message));
@@ -228,7 +228,7 @@ try {
       });
     });
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
-    await authenticateContext(ctx, { ...a.srv, baseUrl: a.baseUrl, headers: a.headers });
+    await authenticateContext(ctx, { ...a.srv, asNew: true, baseUrl: a.baseUrl, headers: a.headers });
     const page = await ctx.newPage();
     page.setDefaultTimeout(15000);
     page.on('pageerror', (e) => errors.push(e.message));
@@ -255,7 +255,7 @@ try {
       });
     });
     const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' });
-    await authenticateContext(ctx, { ...a.srv, baseUrl: a.baseUrl, headers: a.headers });
+    await authenticateContext(ctx, { ...a.srv, asNew: true, baseUrl: a.baseUrl, headers: a.headers });
     const page = await ctx.newPage();
     page.setDefaultTimeout(15000);
     page.on('pageerror', (e) => errors.push(e.message));
@@ -307,7 +307,7 @@ try {
       fs.writeFileSync(path.join(dir, 'reading', 'sessions', '2026-01.jsonl'), JSON.stringify(row) + '\n', 'utf8');
     });
     const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' });
-    await authenticateContext(ctx, { ...a.srv, baseUrl: a.baseUrl, headers: a.headers });
+    await authenticateContext(ctx, { ...a.srv, asNew: true, baseUrl: a.baseUrl, headers: a.headers });
     const page = await ctx.newPage();
     page.setDefaultTimeout(15000);
     page.on('pageerror', (e) => errors.push(e.message));
@@ -334,7 +334,7 @@ try {
   await runner.check('explicit Scroll choice in Settings on a brand-new library opens the first book in Scroll', async () => {
     const a = await startArchive('explicit-scroll');
     const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' });
-    await authenticateContext(ctx, { ...a.srv, baseUrl: a.baseUrl, headers: a.headers });
+    await authenticateContext(ctx, { ...a.srv, asNew: true, baseUrl: a.baseUrl, headers: a.headers });
     const page = await ctx.newPage();
     page.setDefaultTimeout(15000);
     page.on('pageerror', (e) => errors.push(e.message));

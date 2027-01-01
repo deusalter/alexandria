@@ -534,7 +534,10 @@ export async function startServer({
   const entryRules = await followEntryRules(resolvedArchiveDir, archiveIndex);
   const noteRules = followNoteRules(resolvedArchiveDir, archiveIndex);
   const folder = new AbortController();
-  archiveIndex.startFolderList(() => syncNoteIndex(resolvedArchiveDir, { signal: folder.signal }));
+  archiveIndex.startFolderList(
+    () => syncNoteIndex(resolvedArchiveDir, { signal: folder.signal }),
+    { signal: folder.signal }
+  );
   startHistoryScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
   let releasedIndex = false;
   let mendScheduler = null;
@@ -543,9 +546,12 @@ export async function startServer({
   let checkStarted = false;
   let postListenTimer = null;
   let warmRestTimer = null;
+  let warmAtlasTimer = null;
+  let warmAtlasStarted = false;
   const clearPostListen = () => {
     if (postListenTimer) { clearTimeout(postListenTimer); postListenTimer = null; }
     if (warmRestTimer) { clearTimeout(warmRestTimer); warmRestTimer = null; }
+    if (warmAtlasTimer) { clearTimeout(warmAtlasTimer); warmAtlasTimer = null; }
   };
   const releaseIndexOnce = ({ closeHooks = true } = {}) => {
     if (releasedIndex) return;
@@ -651,7 +657,17 @@ export async function startServer({
       }
     }
     await nextTurn();
-    if (releasedIndex || archiveIndex.isColdIndexing()) return;
+    void runWarmAtlas();
+  };
+  const runWarmAtlas = async () => {
+    warmAtlasTimer = null;
+    if (releasedIndex || warmAtlasStarted) return;
+    if (archiveIndex.isColdIndexing()) {
+      warmAtlasTimer = setTimeout(runWarmAtlas, 250);
+      if (typeof warmAtlasTimer.unref === 'function') warmAtlasTimer.unref();
+      return;
+    }
+    warmAtlasStarted = true;
     try {
       const { warmAtlasGraphInBackground } = await import('./graph-cache.mjs');
       if (releasedIndex) return;

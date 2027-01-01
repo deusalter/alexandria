@@ -1909,15 +1909,33 @@ export class ArchiveIndex extends EventEmitter {
 
   // notes.db holds the folder view and backlinks. It may finish after the
   // archive worker, even when that worker has no more rows to read.
-  startFolderList(sync) {
-    if (!this._largeFolder || this.folderList) return;
+  startFolderList(sync, { signal } = {}) {
+    if (!this._largeFolder || this.folderList || signal?.aborted) return;
     this.setMeta('notes_list_pending', 'folder');
     // Two parsers competing with the first page and the graph cost more than the work
     // they save. Let the cold archive worker finish, and the page settle, before scanning
-    // all notes a second time. Opening Notes or saving still runs at once.
-    const headStart = this.waitForColdIndex().then(() => new Promise(done => { setTimeout(done, 400).unref?.(); }));
-    this.folderList = headStart.then(sync).then(() => {
-      if (!this.closed) this.setMeta('notes_list_pending', '');
+    // all notes a second time. Opening Notes or saving still runs at once, and closing ends the wait.
+    const headStart = new Promise(resolve => {
+      let timer = null;
+      const done = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', done);
+        if (this._cancelFolderList === done) this._cancelFolderList = null;
+        resolve();
+      };
+      this._cancelFolderList = done;
+      signal?.addEventListener('abort', done, { once: true });
+      this.waitForColdIndex().then(() => {
+        if (this.closed || signal?.aborted) return done();
+        timer = setTimeout(done, 400);
+        timer.unref?.();
+      });
+    });
+    this.folderList = headStart.then(() => {
+      if (this.closed || signal?.aborted) return;
+      return sync();
+    }).then(() => {
+      if (!this.closed && !signal?.aborted) this.setMeta('notes_list_pending', '');
     }).catch(err => {
       if (!this.closed && err.name !== 'AbortError' && this.listenerCount('error')) this.emit('error', err);
     }).finally(() => {
@@ -6725,6 +6743,7 @@ export class ArchiveIndex extends EventEmitter {
   close({ skipCheckpoint = false } = {}) {
     if (this.closed) return;
     this.closed = true;
+    this._cancelFolderList?.();
     this._noteLinkCache = null;
     this._coldIndexing.active = false;
     if (this._warmBgTimer) {

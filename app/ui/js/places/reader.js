@@ -320,6 +320,7 @@ export function mount(main, route, shell) {
   return {
     arriving: it.arriving,
     get page() { return it.page; },
+    get work() { return it.reader?.work || null; },
     follow: () => it.reader?.follow?.(),
     explainSaved: saved => it.reader?.explainSaved?.(saved),
     pageLabelFor: place => it.reader?.pageLabelFor?.(place) || '',

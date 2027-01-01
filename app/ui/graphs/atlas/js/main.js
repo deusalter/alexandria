@@ -52,9 +52,13 @@ function claimPreload() {
 
 function atlasSig(g) {
   if (!g || !Array.isArray(g.nodes)) return '';
-  const n = g.nodes.map(x => `${x.id}\x1f${x.label || ''}\x1f${x.land ?? ''}`).join('\x1e');
+  const n = g.nodes
+    .map(x => `${x.id}\x1f${x.label || ''}\x1f${x.land ?? ''}\x1f${x.type || ''}\x1f${x.year ?? ''}\x1f${x.provenance || ''}\x1f${x.folder || ''}`)
+    .join('\x1e');
   const l = (g.lands || []).map(x => `${x.id}\x1f${x.parent ?? ''}\x1f${x.name || ''}`).join('\x1e');
-  const e = (g.edges || []).map(x => `${x.source}:${x.target}:${x.kind || ''}`).join(',');
+  const e = (g.edges || [])
+    .map(x => `${x.source}:${x.target}:${x.kind || ''}:${x.provenance || ''}:${x.weight ?? ''}:${x.discovery || ''}:${x.why || ''}`)
+    .join('\x1e');
   return `${g.nodes.length}|${(g.edges || []).length}|${n}|${l}|${e}`;
 }
 
@@ -284,7 +288,7 @@ async function begin() {
     return [(l + r) / 2 + (W / 2 - free.x - free.w / 2) / k, (t + b) / 2 + (H / 2 - free.y - free.h / 2) / k, k];
   }
   /** The part of the window that nothing of the app covers now. Its card is there only while something is chosen. */
-  const room = () => { const f = app?.free() || { x: 0, y: 0, w: W, h: H - 64 }; return chosen < 0 && chosenLink < 0 ? { ...f, w: W - f.x } : f; };
+  const room = () => { const f = app?.free() || { x: 0, y: 0, w: W, h: H - 64 }; return chosen < 0 && chosenLink < 0 ? { ...f, x: 0, w: W } : f; };
   /** Where a land lies now, with its name as it is at this zoom: [left, top, right, bottom]. */
   function boxOf(k, zoom, laid = names.lay(at, zoom, N, posGen)) {
     const s = laid[k];
@@ -1488,8 +1492,11 @@ async function begin() {
   const aside = () => {
     if (follows) return (slow = 0), goTo(whole_());
     if (chosen < 0) return;
-    const f = room(), x = (at[2 * chosen] - to.x) * to.k + W / 2, over = x - (f.x + f.w - 90);
-    if (over > 0) (anchor = null), goTo([to.x + over / to.k, to.y, to.k]);
+    const f = room(), x = (at[2 * chosen] - to.x) * to.k + W / 2;
+    const overR = x - (f.x + f.w - 90);
+    const overL = f.x + 90 - x;
+    if (overR > 0 && f.x + f.w < W - 4) (anchor = null), goTo([to.x + overR / to.k, to.y, to.k]);
+    else if (overL > 0 && f.x > 4) (anchor = null), goTo([to.x - overL / to.k, to.y, to.k]);
   };
   arranged = createArranged({
     nodes, edges, lands, landOf, tied, membersOf,

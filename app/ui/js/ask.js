@@ -83,6 +83,7 @@ function draftKeyOf(about) {
     if (!target && state.about?.ref) target = state.about.ref;
     return target ? `human-memory:${target}` : '';
   }
+  if (place === 'morning') return '';
   const target = about.ref || about.of?.ref
     || (Array.isArray(about.refs) && about.refs.length ? [...about.refs].sort().join(',') : '')
     || (place && state.route?.surface === place && state.route.arg && A.get(state.route.arg) ? state.route.arg : '');
