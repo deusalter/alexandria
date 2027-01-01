@@ -114,6 +114,16 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
   /** Where a place in the page as drawn is in the source now. */
   const moved = at => (at > editedAt ? at + src.length - painted.length : at);
 
+  const BODY_TAG_RE = /(?<=^|[\s([{"'“‘.,;:!?])#([\p{L}\p{N}_/-]*\p{L}[\p{L}\p{N}_/-]*)/gu;
+  const bodyTagsOf = () => {
+    const out = new Set();
+    for (const b of blocks) {
+      if (b.kind === 'front' || b.kind === 'code' || b.kind === 'indented' || b.kind === 'math' || b.kind === 'comment') continue;
+      const chunk = src.slice(b.start, b.end);
+      for (const m of chunk.matchAll(BODY_TAG_RE)) out.add(m[1].toLowerCase());
+    }
+    return out;
+  };
   /** What stands on the page in place of the block under your hands: your words, or the table they are in. */
   const held = () => open && (open.cell ? open.cell.td.closest('.md-block') : open.box);
   function paint() {
@@ -122,13 +132,17 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
     blocks = blocksOf(src);
     const links = linksByName(src),
       led = JSON.stringify([...links]),
-      wordsOf = b => src.slice(b.start, b.end);
+      wordsOf = b => src.slice(b.start, b.end),
+      hasFrontBlock = blocks[0]?.kind === 'front',
+      headingNow = hasFrontBlock && ctx.heading ? String(typeof ctx.heading === 'function' ? ctx.heading() : ctx.heading || '').trim() : '',
+      bodyTags = hasFrontBlock && ctx.heading ? bodyTagsOf() : null,
+      frontSig = bodyTags ? `\x1f${headingNow.toLowerCase()}\x1f${[...bodyTags].sort().join(',')}` : '';
     // A block that reads the same is the same element: a long page keeps its place, and only what changed is drawn. Those
     // above what you wrote and those below it are known by where they stand, the others by what they say.
     const fresh = [],
       want = [],
       mine = held(),
-      reading = blocks.map(b => b.kind + wordsOf(b) + (links.size && wordsOf(b).includes(']') ? led : '')), // where a link by a name leads stands in another block
+      reading = blocks.map(b => b.kind + wordsOf(b) + (b.kind === 'front' ? frontSig : '') + (links.size && wordsOf(b).includes(']') ? led : '')), // where a link by a name leads stands in another block
       known = new Map(), // the number of a block → the element it was
       kids = [...el.children].filter(d => d !== end && d !== commentCue);
     let top = 0,
@@ -143,7 +157,8 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
       const reads = reading[i];
       let d = known.get(i) || had.get(reads)?.shift();
       if (!d) {
-        d = draw({ ...b, start: 0, end: b.end - b.start }, wordsOf(b), { ...ctx, links, tick: (at, on) => tick(d, at, on) });
+        const blockCtx = b.kind === 'front' && ctx.heading ? { ...ctx, links, quietFront: true, bodyTags, tick: (at, on) => tick(d, at, on) } : { ...ctx, links, tick: (at, on) => tick(d, at, on) };
+        d = draw({ ...b, start: 0, end: b.end - b.start }, wordsOf(b), blockCtx);
         d.classList.add('md-block');
         if (b.kind === 'front') {
           d.append(h('button', {
@@ -1009,6 +1024,16 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
       else write(to);
     },
     isOpen: () => !!open || !!activeProp,
+    hasFront: () => blocks[0]?.kind === 'front',
+    editFront() {
+      if (blocks[0]?.kind !== 'front') return false;
+      close();
+      edit(blocks[0], 0, el.children[0]);
+      return true;
+    },
+    refreshFront() {
+      if (blocks[0]?.kind === 'front' && !open && !activeProp) paint();
+    },
     /** While you write, a link there is not drawn. For each list of ways a link is written: on which line of the words under
         your hands the first of them stands, from the top of their field. */
     written(links) {

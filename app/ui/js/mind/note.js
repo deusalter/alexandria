@@ -195,6 +195,7 @@ export async function note(P, at) {
         baseCtx: ctx,
       }),
     base: (text, how) => writtenBase(text, P.path, ctx, how),
+    heading: () => title.value.trim() || (P.path ? stem(P.path) : ''),
     blanks: true,
     up: () => {
       title.focus();
@@ -240,6 +241,7 @@ export async function note(P, at) {
       title.style.height = title.scrollHeight + 'px';
     }
     heading.textContent = title.value.trim() || hint || 'Untitled';
+    if (typeof body !== 'undefined') body?.refreshFront?.();
   };
   let keepaliveSent = null, visKeepaliveSent = null;
   const utf8Len = s => new TextEncoder().encode(s).length;
@@ -979,8 +981,19 @@ export async function note(P, at) {
   const worked = h('button', { type: 'button', class: 'ns-work', hidden: true, onmousedown: e => e.preventDefault(), onclick: () => P.work?.begin(), ...keyed('Alt K', 'Ask for work') }, 'Work');
   const inlineBacklinks = h('section', { class: 'ns-backlinks', 'aria-label': 'Linked from', hidden: true });
   const isNarrowBack = () => !P.beside && !P.side.offsetWidth;
-  let marginIncomingOnly = false;
+  let marginIncomingOnly = false,
+    backTotalCount = 0,
+    backMarginCount = 0,
+    backHasOut = false,
+    backIntoClipped = false;
   const syncBackPressed = () => {
+    const narrowOrBeside = P.beside || !P.side.offsetWidth;
+    const useful = narrowOrBeside
+      ? backTotalCount > 0
+      : (marginIncomingOnly || (backHasOut && backMarginCount > 0 && backIntoClipped));
+    backCount.hidden = !useful;
+    const shownCount = narrowOrBeside || marginIncomingOnly || !backHasOut ? backTotalCount : backMarginCount;
+    if (shownCount) backCount.textContent = shownCount === 1 ? '1 backlink' : `${shownCount} backlinks`;
     if (P.beside) return;
     backCount.setAttribute('aria-pressed', String(isNarrowBack() ? !inlineBacklinks.hidden : marginIncomingOnly));
   };
@@ -1012,10 +1025,12 @@ export async function note(P, at) {
       }
     },
   });
-  P.onBacklinks = ({ count, backlinks, days, incomingOnly }) => {
+  P.onBacklinks = ({ count, marginCount = count, hasOut = false, clipped = false, backlinks, days, incomingOnly }) => {
     marginIncomingOnly = !!incomingOnly;
-    backCount.hidden = !count;
-    backCount.textContent = count === 1 ? '1 backlink' : `${count} backlinks`;
+    backTotalCount = count || 0;
+    backMarginCount = marginCount || 0;
+    backHasOut = !!hasOut;
+    backIntoClipped = !!clipped;
     if (count) {
       pendingInlineBacklinks = { backlinks, days };
       if (P.beside) {
@@ -1066,6 +1081,7 @@ export async function note(P, at) {
             const pickedForSplit = P.path ? pickedSlice(body) : null;
             openMenu(button, [
               ...(pickedForSplit ? [{ label: 'Make this a note of its own', act: () => runSplit(pickedForSplit) }] : []),
+              ...(body.hasFront() ? [{ label: 'Properties', act: () => body.editFront() }] : []),
               ...(P.openBeside ? [{ label: 'Open beside', act: () => P.openBeside() }] : []),
               ...(P.work && worked.hidden ? [{ label: 'Ask for work', act: () => P.work.begin() }] : []),
               {
