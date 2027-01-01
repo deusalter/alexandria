@@ -433,7 +433,7 @@ function canonicalTwinPrimary(name, siblingNames) {
  * was just removed externally — or, when `checkSiblings` or `siblingNames` is given, byte-identical
  * to an existing primary sibling file on disk).
  */
-export async function isWaitingIdenticalCopy(archiveDir, relPath, { checkSiblings = false, siblingNames = null } = {}) {
+export async function isWaitingIdenticalCopy(archiveDir, relPath, { checkSiblings = false, siblingNames = null, seenNotes = null } = {}) {
   if (!archiveDir || !relPath) return false;
   const base = path.resolve(archiveDir);
   const normRel = normalizeNfcPath(relPath);
@@ -470,7 +470,8 @@ export async function isWaitingIdenticalCopy(archiveDir, relPath, { checkSibling
   if (!primaryName && checkSiblings) {
     if (`${dirRel}/`.startsWith('memory/notes/')) {
       const noteSubdir = dirRel === 'memory/notes' ? '' : dirRel.slice('memory/notes/'.length);
-      const copy = await copyOfNoteOnDisk(base, dirAbs, name, sibs, { relPrefix: noteSubdir });
+      const knownSeen = seenNotes ?? (await import('../notes/index-db.mjs')).knownIndexedNotePaths(base);
+      const copy = await copyOfNoteOnDisk(base, dirAbs, name, sibs, { relPrefix: noteSubdir, seenNotes: knownSeen });
       if (copy?.matchedSibling && copy.matchedSibling !== name) primaryName = copy.matchedSibling;
     } else {
       const copy = parseConflictFilename(name, sibs, { allowAmbiguous: false });

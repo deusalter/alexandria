@@ -148,11 +148,10 @@ export async function copyOfNoteOnDisk(archiveDir, dirAbs, name, siblingNames, {
   const sure = copyOfNote(name, siblingNames);
   if (sure) return sure;
   const relNote = relPrefix ? `${relPrefix}/${name}` : name;
+  if (seenNotes && seenNotes.has(canonicalPathKey(relNote))) return null;
   const knownHosts = peers || (await knownComputerNames(archiveDir));
   const maybe = parseConflictFilename(name, siblingNames, { allowAmbiguous: true, knownHosts });
   if (!maybe || !maybe.matchedSibling || maybe.provider !== 'onedrive' || !maybe.device) return null;
-  const baseRel = relPrefix ? `${relPrefix}/${maybe.matchedSibling}` : maybe.matchedSibling;
-  if (seenNotes && seenNotes.has(canonicalPathKey(relNote)) && seenNotes.has(canonicalPathKey(baseRel))) return null;
   if (maybe.knownHost || knownHosts.has(normDevice(maybe.device))) return maybe;
   if (await areVersionsOfOneAnother(path.join(dirAbs, name), path.join(dirAbs, maybe.matchedSibling))) return maybe;
   return null;

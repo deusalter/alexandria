@@ -17,7 +17,7 @@ import { watchFolder, watchTree } from '../watch-tree.mjs';
 import { wordCount } from '../fs-atomic.mjs';
 import { canonicalPathKey, detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { clearUnreadableFile, isUnreadableFileError, noteUnreadableFile } from '../sync/unreadable.mjs';
-import { copyOfNoteOnDisk, knownComputerNames } from '../sync/pages.mjs';
+import { copyOfNote, copyOfNoteOnDisk, knownComputerNames } from '../sync/pages.mjs';
 import { isWaitingIdenticalCopy } from '../sync/identical-hold.mjs';
 import { lookForYours } from '../written-over.mjs';
 
@@ -478,8 +478,9 @@ async function syncWatchedFiles(archiveDir, entry, pendingFiles) {
     if (!prev) {
       peers ??= await knownComputerNames(archiveDir);
       if (await copyOfNoteOnDisk(archiveDir, parentAbs, name, sibs, { peers, relPrefix: dir })) continue;
-      // If a sibling already indexed alone is now a conflict copy of this newly arrived file
-      // (copy-first sync arrival), fall back to a full sync so the copy leaves the note list.
+      // If a sibling already indexed alone is now an unambiguous sync copy of this newly arrived
+      // file (copy-first sync arrival), fall back to a full sync so the copy leaves the note list.
+      // Ambiguous names already in the list before their partner arrived stay notes of their own.
       let sortedIndexed = indexedCache.get(parentAbs);
       if (!sortedIndexed) {
         const indexedNames = new Set(indexedInDir.all(dir).map((r) => r.name));
@@ -490,7 +491,7 @@ async function syncWatchedFiles(archiveDir, entry, pendingFiles) {
         indexedCache.set(parentAbs, sortedIndexed);
       }
       for (const sib of indexedPrefixNeighbors(sortedIndexed, name)) {
-        const match = await copyOfNoteOnDisk(archiveDir, parentAbs, sib, sibs, { peers, relPrefix: dir });
+        const match = copyOfNote(sib, sibs);
         if (match?.matchedSibling === name) return false;
       }
       newFiles.push({ path: rel, absPath: abs, mtimeMs, size: st.size });
