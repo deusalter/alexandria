@@ -279,7 +279,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
         },
       };
     });
-    const at = wide => lay({ books, groups: now.groups || [{ name: '', ids: books.map(b => b.id) }], W: wide, H: room.row - sag, caseH: room.case - sag, u, room: now.roomOrder, journal: !!now.bind, preview: now.preview, chosen: now.selected, still: now.still, air, apart, measure: onSpine, nameWide, partsOf, preferRow: now.flapLock?.mode === 'row', preferCols: now.flapLock?.cols || 0, preferRowH: now.flapLock?.rowH || 0 });
+    const at = wide => lay({ books, groups: now.groups || [{ name: '', ids: books.map(b => b.id) }], W: wide, H: room.row - sag, caseH: room.case - sag, u, room: now.roomOrder, journal: !!now.bind, preview: now.preview, chosen: now.selected, still: now.still, air, apart, measure: onSpine, nameWide, partsOf, preferRow: now.flapLock?.mode === 'row', preferCols: now.flapLock?.cols || 0, preferRowH: now.flapLock?.rowH || 0, preferCellW: now.flapLock?.cellW || 0, preferCellH: now.flapLock?.cellH || 0 });
     const paired = inside && now.preview && W >= 880 * u && room.row >= 350 * u;
     let across = paired ? W * .49 : W; p = at(across);
     if (paired && p.scrolls) { across = W; p = at(W); }

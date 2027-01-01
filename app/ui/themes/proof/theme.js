@@ -391,7 +391,9 @@ kit.registerTheme({
             if (img.complete && img.naturalWidth > 0) paintImg(img);
           }
           if (coverOnly) return c;
-          const reading = !w.offered && ((w.progress || 0) > 0 || /reading/i.test(w.status || ''));
+          const status = String(w.status || '').trim();
+          const done = (w.progress || 0) >= 1 || /^(read|finished)$/i.test(status);
+          const reading = !w.offered && !done && ((w.progress || 0) > 0 || /reading/i.test(status));
           const vol = h('div', {
             class: 'p-vol' + (mine ? ' is-ms' : '') + (reading ? ' is-reading' : ''),
             style: {
