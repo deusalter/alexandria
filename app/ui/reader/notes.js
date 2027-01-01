@@ -1,7 +1,7 @@
 // Marking and annotating in the fewest moves. Your words go into the right margin where they will stand; there is
 // no box to fill in and nothing to save. The words of the book are never touched.
 import { marksByBlock, passage, ranges, samePassage, span } from './annotation-ranges.js';
-import { h } from './set.js';
+import { dropSkip, h } from './set.js';
 import { asWritten } from './hyphenate.js';
 import { makeKeep } from './keep.js';
 import { bring } from './margin.js';
@@ -45,7 +45,7 @@ export function makeNotes(o) {
     const find = () => page.col.querySelector(`mark[data-a~="${CSS.escape(m.id)}"]`), marks = () => page.col.querySelectorAll(`mark[data-a~="${CSS.escape(m.id)}"]`);
     const words = h('div', { class: 'nt', contenteditable: 'plaintext-only', dir: 'auto', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Your note', 'aria-description': m.quote ? 'on “' + (m.quote.length > 60 ? m.quote.slice(0, 60).replace(/\s+\S*$/, '') + '…' : m.quote) + '”' : null, spellcheck: 'true' }, m.note);
     const el = h('div', { class: 'note mk-you k-note', 'data-a': m.id }, words, h('div', { class: 'note-acts' }, cameFrom(m), h('button', { type: 'button', onclick: (e) => remove(page, m, { quiet: e?.detail !== 0 }) }, 'Remove')));
-    const it = { el, find, marks, anchor: find(), last: () => m.further ? find() : [...marks()].at(-1), block: m.block, kind: 'yours', id: m.id };
+    const it = { el, find, marks, anchor: find() || page.blocks.get(m.block)?.el || null, last: () => m.further ? find() : [...marks()].at(-1), block: m.block, kind: 'yours', id: m.id };
     const lit = (yes) => marks().forEach((x) => x.classList.toggle('lit', yes));
     el.addEventListener('pointerenter', () => lit(true)); el.addEventListener('pointerleave', () => lit(false));
     let timer = 0, pointerFocus = false;
@@ -665,7 +665,7 @@ export function makeNotes(o) {
   }
   const glow = typeof Highlight === 'function' ? new Highlight() : null; if (glow) CSS.highlights.set('page-line', glow);
   let last = '';
-  on(host, 'pointermove', (e) => { if (!glow || e.buttons || o.byKey?.()) return; const hit = at(e), key = hit ? hit.part.block + hit.part.start : ''; if (key === last) return; last = key; glow.clear(); if (hit) glow.add(rangeOf(hit.part.el, hit.part.start, hit.part.end)); }, { passive: true });
+  on(host, 'pointermove', (e) => { if (!glow || e.buttons || o.byKey?.()) return; const hit = at(e), key = hit ? hit.part.block + hit.part.start : ''; if (key === last) return; last = key; glow.clear(); if (hit) { const from = Math.max(hit.part.start, dropSkip(hit.part.el)); if (hit.part.end > from) glow.add(rangeOf(hit.part.el, from, hit.part.end)); } }, { passive: true });
   on(host, 'click', (e) => {
     const s = getSelection(), only = letting; letting = false; if (only || (s && !s.isCollapsed)) return;
     const hit = at(e); if (!hit) return; glow?.clear(); last = '';
