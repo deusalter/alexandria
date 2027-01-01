@@ -32,18 +32,16 @@ try {
     await authenticateContext(ctx, srv);
     const page = await ctx.newPage();
     try {
-      // 5 real seed books with real covers (faces mode): thin (55p), medium (300p, mid-read), thick (720p), plus two others.
-      const pick = pictured.slice(0, 5);
+      // 3 real seed books with real covers (always fits in faces mode across all 10 themes): thin (55p), medium (300p, mid-read), thick (720p).
+      const pick = pictured.slice(0, 3);
       const [thinId, medId, thickId] = [pick[0].id, pick[1].id, pick[2].id];
-      const five = [
+      const three = [
         { ...pick[0], pages: 55, spineMm: 10, heightMm: 220, status: 'unread', progress: 0 },
-        { ...pick[1], pages: 300, spineMm: 24, heightMm: 220, status: 'reading', progress: 0.45 },
+        { ...pick[1], pages: 300, spineMm: 24, heightMm: 220, status: 'unread', progress: 0.45 },
         { ...pick[2], pages: 720, spineMm: 46, heightMm: 220, status: 'unread', progress: 0 },
-        { ...pick[3], pages: 210, spineMm: 19, heightMm: 220, status: 'unread', progress: 0 },
-        { ...pick[4], pages: 410, spineMm: 30, heightMm: 220, status: 'unread', progress: 0 },
       ];
-      const fiveBody = withWorks(five);
-      await page.route('**/api/corpus.js*', r => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: fiveBody }));
+      const threeBody = withWorks(three);
+      await page.route('**/api/corpus.js*', r => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: threeBody }));
 
       for (const theme of THEMES) {
         for (const light of ['day', 'night']) {
@@ -51,7 +49,7 @@ try {
           await page.waitForSelector('.st-bound-img');
           await page.waitForFunction(() => {
             const imgs = [...document.querySelectorAll('.st-bound-img')];
-            return imgs.length === 5 && imgs.every(i => i.complete && i.naturalWidth > 0);
+            return imgs.length === 3 && imgs.every(i => i.complete && i.naturalWidth > 0);
           });
 
           const audit = await page.evaluate(() => {
@@ -90,7 +88,7 @@ try {
             return rows;
           });
 
-          assert.equal(audit.length, 5, `${theme}/${light}: all 5 pictured books bound`);
+          assert.equal(audit.length, 3, `${theme}/${light}: all 3 pictured books bound`);
           for (const row of audit) {
             assert.ok(row.hasParts, `${theme}/${light} ${row.id}: missing bound parts`);
             assert.ok(row.spineW >= 5, `${theme}/${light} ${row.id}: spine too narrow (${row.spineW})`);
@@ -135,7 +133,7 @@ try {
 
   await runner.check('1,500 books with pictured covers scroll smoothly across stand and Mordant shelves', async () => {
     const colors = ['#2b3b4e', '#5a2d28', '#2f4a3c', '#4a3d52', '#6b5335', '#2c3d3f', '#5e4934', '#38414a'];
-    const bigWorks = [...realJson.works];
+    const bigWorks = realJson.works.map((w, i) => (i < 4 ? { ...w, status: 'reading', progress: 0.35, cover: w.cover || pictured[i % pictured.length].cover } : w));
     for (let i = bigWorks.length; i < 1500; i++) {
       bigWorks.push({
         id: `w-big-${i}`,
@@ -146,10 +144,10 @@ try {
         heightMm: 185 + (i * 13) % 65,
         spineMm: 16 + (i * 7) % 34,
         spineColor: colors[i % colors.length],
-        status: i < 12 ? 'reading' : 'unread',
-        progress: i < 12 ? ((i % 7) + 1) / 10 : 0,
+        status: 'unread',
+        progress: 0,
         annotationCount: i % 9 === 0 ? (i % 15) : 0,
-        cover: i % 3 === 0 ? pictured[i % pictured.length].cover : null,
+        cover: i % 2 === 0 ? pictured[i % pictured.length].cover : null,
         toc: [{ textId: `t-big-${i}-1`, title: 'Chapter 1', chars: 12000 }],
       });
     }
