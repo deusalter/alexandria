@@ -378,6 +378,7 @@ try {
     await put({ textId: id, block: `${id}:p1`, at: 0, book: 0.5 });
     await page.route(api, (r) => r.fulfill({ json: status() }));
     await page.route(`**/api/texts/${id}`, (r) => r.fulfill({ json: { id, workId: frWorkId, title: 'Cahier de Port', machineReading: done > 0, footnotes: [], blocks: [done > 0 ? para : picture(1), picture(2)] } }));
+    await page.goto('about:blank');   // the same address as the case before: a new start, not a jump on the page
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=mordant&light=day&nohint#reader/${frWorkId}`, { waitUntil: 'load' });
     await page.waitForSelector('.reading-host.scan .book');
     await put({ textId: id, block: `${id}:p2`, at: 0, book: 1 });   // read on elsewhere
