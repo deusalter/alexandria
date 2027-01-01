@@ -243,6 +243,7 @@ export function setBlock(b, o = {}) {
   }
   if (text.includes(SHY)) el.dataset.shy = 'own';
   turn(el, b, o.way);
+  if (b.breaks) el.classList.add('broken');   // its line breaks were typed, and stay
   if (b.id) el.dataset.block = b.id;
   el._text = kind === 'pdf-page' ? '' : text;   // what cannot be marked by its letters
   // The number goes in front: after the last word it makes Chromium justify the last line too.
