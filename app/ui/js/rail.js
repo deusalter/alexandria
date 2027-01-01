@@ -374,6 +374,7 @@ function updateFoldButton() {
   }
   if (edgeBtn) {
     edgeBtn.hidden = !left || !isFolded();
+    edgeBtn.tabIndex = -1; // a strip for the pointer: the keyboard has the button at the top, once
     const info = keyed('Ctrl \\', 'Show navigation');
     edgeBtn.title = info.title;
     edgeBtn.setAttribute('aria-label', 'Show navigation');
@@ -381,6 +382,7 @@ function updateFoldButton() {
   }
 }
 
+let openedFrom = null; // where the focus was when the bar was opened over the page
 let lastLayoutSig = '';
 let lastRouteHash = '';
 let lastRouteSurface = '';
@@ -1246,6 +1248,7 @@ export function toggleFold(force) {
   };
   if (!canDockKeep()) {
     const wantOpen = typeof force === 'boolean' ? !force : !peeking;
+    if (wantOpen && !peeking) openedFrom = document.activeElement;
     if (!wantOpen) leaveHeadFocus();
     setPeek(wantOpen, { hold: wantOpen, immediate: !wantOpen });
     if (!wantOpen) markClosedByHand();
@@ -2466,6 +2469,7 @@ export function initRail() {
       cancelAnimationFrame(railWakeRaf);
       railWakeRaf = 0;
       railDownWhileAway = false;
+      if (!peeking) openedFrom = foldBtn;
       if (!isFolded()) {
         toggleFold(true);
       } else if (peeking && peekHold) {
@@ -3176,6 +3180,27 @@ export function initRail() {
     if (peeking && isLeft() && isFolded() && !head.contains(e.target)) setPeek(false);
   }, true);
 
+  /* Open over the page, the bar is the next thing after its own buttons: Tab walks from them into it and on to the page,
+     which puts it away. The page behind it is not walked while it stands. */
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab' || e.ctrlKey || e.metaKey || e.altKey || !isLeft() || !isFolded() || !peeking || menuOpen()) return;
+    const seen = (box) => [...(box?.querySelectorAll('a[href], button, input, select, textarea, [tabindex]') || [])]
+      .filter((el) => el.tabIndex >= 0 && !el.disabled && !el.closest('[inert], [hidden]') && el.getClientRects().length);
+    const top = seen(document.getElementById('rail-corner')), bar = seen(head);
+    if (!top.length || !bar.length) return;
+    const at = document.activeElement;
+    let to = null;
+    if (!e.shiftKey && at === top.at(-1)) to = bar[0];
+    else if (e.shiftKey && at === bar[0]) to = top.at(-1);
+    else if (!e.shiftKey && at === bar.at(-1)) {
+      setPeek(false, { immediate: true });
+      to = document.getElementById('main');
+    }
+    if (!to) return;
+    e.preventDefault();
+    to.focus({ preventScroll: true });
+  }, true);
+
   // Escape dismisses a peeking bar before underlying page handlers (e.g. Reader book-away) consume it.
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && isLeft() && peeking && !e.defaultPrevented && !menuOpen() && !document.querySelector('#finder:not([hidden])')) {
@@ -3184,7 +3209,9 @@ export function initRail() {
         e.stopImmediatePropagation();
         setPeek(false, { immediate: true });
         markClosedByHand();
-        document.getElementById('main')?.focus({ preventScroll: true });
+        const back = openedFrom?.isConnected && openedFrom !== document.body && !openedFrom.closest('[inert], [hidden]') ? openedFrom : document.getElementById('main');
+        openedFrom = null;
+        back?.focus({ preventScroll: true });
       }
     }
   }, true);
