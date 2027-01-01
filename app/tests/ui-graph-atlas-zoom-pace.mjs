@@ -78,7 +78,7 @@ try {
     const gf = await fh.contentFrame();
     gf.on('pageerror', e => pageErrors.push(`atlas: ${e.message}`));
     await gf.waitForFunction(
-      () => Boolean(window.graph?.atlas?.nodes?.length >= 1000 && !window.graph.atlas.moving && window.graph.atlas.names.boxes.length >= 6),
+      () => Boolean(window.graph?.atlas?.nodes?.length >= 1000 && !window.graph.atlas.skeleton && !window.graph.atlas.moving && window.graph.atlas.names.boxes.length >= 6),
       null,
       { timeout: 60000 },
     );

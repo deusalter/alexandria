@@ -264,6 +264,19 @@ function armSwallow() {
   addEventListener('blur', disarmSwallow);
 }
 
+/** What answers the first press on a page even while something is open: the text itself, notes and marks. */
+export const PAGE_THINGS = '.column, .note, .fnote, .fnref, .gloss, mark.hl, .mark-sign';
+
+// The press that closed something on its way to one of those; it is not also a tap on the page.
+let closedBy = null;
+export const pressClosed = (e) => Boolean(e && e === closedBy);
+
+/** After a press beside something open has closed it: on a thing of the page the press goes on, on the bare page it ends here. */
+export function endPress(e) {
+  if (e?.target?.closest?.(PAGE_THINGS)) { closedBy = e; return false; }
+  return swallowPress(e);
+}
+
 /** Swallows the rest of a non-control press (mousedown, pointerup, click) after it finishes or closes something. */
 export function swallowPress(e, { stopDown = true } = {}) {
   if (e && e.button != null && e.button !== 0) return false;

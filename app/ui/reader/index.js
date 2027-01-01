@@ -28,7 +28,7 @@ import { altKey, ariaKeys, keyLabel, macsPress, keyed, optionWrites } from '../j
 import { fullscreen } from '../js/fullscreen.js';
 import { headSpace } from '../js/head-space.js';
 import { focusReaderContents, foldReaderForOriginal, isLeft, isRailOpen, justDismissedPeek, peekRail } from '../js/rail.js';
-import { isRealControl, swallowPress } from '../js/overlay.js';
+import { endPress, isRealControl, PAGE_THINGS, pressClosed, swallowPress } from '../js/overlay.js';
 import { bookQuestions } from '../js/book-questions.js';
 import { makePageWheel } from '../js/wheel.js';
 
@@ -1307,18 +1307,18 @@ export function mount(host, route, ctx) {
     if (document.querySelector('.at-leaf:not([hidden])') && !t.closest?.('.at-leaf')) return false;
     if (gotoOpen && !t.closest?.('.goto-line, .read-n')) {
       closeGoto(true);
-      return swallowPress(e);
+      return endPress(e);
     }
     if (!ocrCrop.hidden && !t.closest?.('.ocr-crop')) {
       hideCrop();
-      return swallowPress(e);
+      return endPress(e);
     }
     if (flow.geo.fullBook && flow.geo.narrow && !t.closest?.('.fnote, .fnref, .note, mark.hl, .mark-sign')) {
       const openOverlay = flow.active?.items.right.filter((x) => (x.kind === 'book' || x.kind === 'yours') && x.open);
       if (openOverlay?.length) {
         for (const x of openOverlay) x.open = false;
         flow.settle(flow.active);
-        return swallowPress(e);
+        return endPress(e);
       }
     }
     const ae = document.activeElement;
@@ -1326,13 +1326,13 @@ export function mount(host, route, ctx) {
       const box = ae.closest?.('.note, .dlg, .ask-box, .goto-line') || ae;
       if (!box.contains(t) && !t.closest?.(EDITING) && !t.closest?.('mark.hl, .mark-sign, .fnref') && !isRealControl(t)) {
         ae.blur();
-        return swallowPress(e);
+        return endPress(e);
       }
     }
     const sel = getSelection();
     const hasSel = Boolean(sel && !sel.isCollapsed && root.contains(sel.anchorNode));
     if ((notes.showing || passage.on || hasSel) && !t.closest?.('.selbar')) {
-      if (!t.closest?.('.column, .fnote, .gloss') && !isRealControl(t)) {
+      if (!t.closest?.(PAGE_THINGS) && !isRealControl(t)) {
         if (hasSel) sel.removeAllRanges();
         notes.hide();
         passage.letGo();
@@ -1395,7 +1395,7 @@ export function mount(host, route, ctx) {
   const onBookDown = (e) => {
     cancelTap();
     armFullGesture();
-    if (performance.now() - lookDismissedAt < 80 || justDismissedPeek(e)) { tapAt = null; return; }
+    if (performance.now() - lookDismissedAt < 80 || justDismissedPeek(e) || pressClosed(e)) { tapAt = null; return; }
     if (notes.showing && !e.target.closest?.('.selbar')) { tapAt = null; return; }
     if (gotoOpen && !e.target.closest?.('.goto-line, .read-n')) closeGoto(true);
     if (e.target.closest?.('.reference-leaf')) { tapAt = null; return; }
