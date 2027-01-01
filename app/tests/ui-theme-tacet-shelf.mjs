@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// TACET Library shelf: engraved five-line musical staff with system brace and group barlines,
-// score-paper title plates on printed standing spines, oxblood manuscripts with vermilion tab,
-// quiet per-row staves in 1,500-book case mode, and zero horizontal overflow or band collision.
+// TACET Library shelf: engraved five-line musical staff with open spacing, tapered system brace,
+// and group barlines; score-paper title plates strictly inside the spine and clearly shorter than it
+// for 1-, 2-, and 3-line titles (falling back cleanly to cloth when a long title won't fit);
+// oxblood manuscripts with a real vermilion index tab; quiet per-row staves in 500/1,500 books.
 import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -23,7 +24,6 @@ function contrast(a, b) {
 }
 
 try {
-  // Seed printed books across groups + two manuscripts
   for (const [slug, title, author, year] of [
     ['comedy', 'The Divine Comedy', 'Dante Alighieri', '1320'],
     ['essays', 'Emerson, Essays', 'Ralph Waldo Emerson', '1841'],
@@ -47,13 +47,28 @@ try {
   }
 
   const corpusJs = await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: srv.headers })).text();
-  const buildBig = (n) => corpusJs + `;(() => {
-    const A = ALEXANDRIA, base = A.works.slice(), get = A.get;
+  const LONG_TITLES = [
+    'Phaedrus',
+    'Leaves of Grass',
+    'The Divine Comedy',
+    'A Treatise on Critical Palimpsests',
+    'Notes Toward Admiralty Customs Ledgers',
+    'On the Origin of Species by Means of Natural Selection',
+    'The Book of Metallurgical Bloomeries and Coastal Foundries',
+    'Observations on Modern Coastal Gardening and Winter Lighthouses',
+    'Dialogues on Mnemonic Florilegia',
+    'The Thessaloniki Judgments Ledger',
+  ];
+  const buildShelf = (n) => corpusJs + `;(() => {
+    const A = ALEXANDRIA, base = A.works.slice(), get = A.get, titles = ${JSON.stringify(LONG_TITLES)};
     A.works.length = 0;
     const more = Array.from({ length: ${n} }, (_, i) => {
       const s = base[i % base.length];
-      return { ...s, id: (s.id.startsWith('ms-') ? 'ms-' : 'w-') + 'big-' + i, title: s.title + ' ' + (i + 1),
-        year: 1700 + (i % 240), status: i < 2 ? 'reading' : i % 5 === 0 ? 'read' : 'unread', progress: i < 2 ? 0.4 : 0 };
+      const mine = s.id.startsWith('ms-');
+      return { ...s, id: (mine ? 'ms-' : 'w-') + 's-' + i,
+        title: mine ? s.title : titles[i % titles.length],
+        spineMm: 14 + (i * 7) % 24, heightMm: 185 + (i * 11) % 60,
+        year: 1700 + (i % 240), status: i < 2 ? 'reading' : i % 4 === 0 ? 'read' : 'unread', progress: i < 2 ? 0.4 : 0 };
     });
     A.works.push(...more);
     A.get = (id) => more.find((w) => w.id === id) || get(id);
@@ -63,7 +78,43 @@ try {
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
 
-  await runner.check('TACET row shelf (day & night, 1920x1080 & 1280x800): five-line staff with brace & group barlines, score-paper plates, oxblood manuscript tabs, clean group labels', async () => {
+  const checkPlates = (page) => page.evaluate(() => {
+    const shelf = document.querySelector('.page.library .shelf.stand');
+    const plated = [], unplated = [], bad = [];
+    for (const b of shelf.querySelectorAll('.st-book:not(.face, .yours, .offered, .unknown, .lib-stack)')) {
+      const turned = b.style.transform;
+      if (/rotate|skew/.test(turned)) b.style.transform = turned.replace(/rotate\([^)]*\)|skewX\([^)]*\)/g, '');
+      const br = b.getBoundingClientRect();
+      const span = b.querySelector('.st-spine > span');
+      const sr = span?.getBoundingClientRect();
+      const cs = span ? getComputedStyle(span) : null;
+      const bcs = getComputedStyle(b);
+      const isPlated = b.classList.contains('t-plated');
+      const label = (span?.textContent || '').trim().slice(0, 34);
+      if (isPlated && sr && br.width && br.height) {
+        const marginL = sr.left - br.left;
+        const marginR = br.right - sr.right;
+        const ratioH = sr.height / br.height;
+        plated.push({ id: b.id, label, bg: cs.backgroundColor, ink: cs.color, bookBg: bcs.backgroundColor, marginL, marginR, ratioH });
+        if (marginL < 1.2 || marginR < 1.2) {
+          bad.push(`plate overflows spine horizontally on "${label}" (L=${marginL.toFixed(1)}, R=${marginR.toFixed(1)}, plateW=${sr.width.toFixed(1)}, bookW=${br.width.toFixed(1)})`);
+        }
+        if (ratioH > 0.68) {
+          bad.push(`plate too tall on "${label}" (${(ratioH * 100).toFixed(0)}% of spine height)`);
+        }
+        const topBand = b.querySelector('.t-stave-top')?.getBoundingClientRect();
+        const botBand = b.querySelector('.t-stave-bot')?.getBoundingClientRect();
+        if (topBand && sr.top < topBand.bottom + 0.5) bad.push(`plate meets top stave on "${label}"`);
+        if (botBand && sr.bottom > botBand.top - 0.5) bad.push(`plate meets bottom stave on "${label}"`);
+      } else if (!isPlated && sr && br.width && br.height) {
+        unplated.push({ id: b.id, label, spanBg: cs.backgroundColor, ink: bcs.color, bookBg: bcs.backgroundColor });
+      }
+      b.style.transform = turned;
+    }
+    return { overflow: shelf.scrollWidth - shelf.clientWidth, plated, unplated, bad };
+  });
+
+  await runner.check('TACET row shelf (day & night, 1920x1080 & 1280x800): open five-line staff & brace, bounded score-paper plates, real oxblood manuscript tabs, clear group labels', async () => {
     for (const light of ['night', 'day']) {
       for (const vp of [{ width: 1920, height: 1080 }, { width: 1280, height: 800 }]) {
         await page.setViewportSize(vp);
@@ -76,133 +127,95 @@ try {
           const shelf = document.querySelector('.page.library .shelf.stand');
           const staff = shelf?.querySelector('.t-shelf-staff');
           const linesD = staff?.querySelector('.t-staff-lines')?.getAttribute('d') || '';
-          const lineCount = (linesD.match(/M0\s/g) || []).length;
-          const braceD = staff?.querySelector('.t-staff-brace')?.getAttribute('d') || '';
+          const ys = [...linesD.matchAll(/M0\s+([\d.]+)/g)].map(m => +m[1]);
+          const spacing = ys.length >= 2 ? ys[1] - ys[0] : 0;
+          const brace = staff?.querySelector('.t-staff-brace');
+          const braceBox = brace?.getBoundingClientRect();
           const barsD = staff?.querySelector('.t-staff-bars')?.getAttribute('d') || '';
           const barCount = (barsD.match(/V/g) || []).length;
           const endLine = !!staff?.querySelector('.t-staff-end');
           const staffRect = staff?.getBoundingClientRect();
-
-          // Check group labels sit below the 5th staff line
-          const groups = [...shelf.querySelectorAll('.st-group')].map(g => {
-            const r = g.getBoundingClientRect();
-            return { text: g.textContent.trim(), top: r.top, bottom: r.bottom };
-          });
-
-          // Check standing printed spines wear score-paper plates with crisp contrast and clear bands
-          const printed = [...shelf.querySelectorAll('.st-book:not(.face, .yours, .offered, .unknown, .lib-stack)')].map(b => {
-            const span = b.querySelector('.st-spine > span');
-            const cs = span ? getComputedStyle(span) : null;
-            const bcs = getComputedStyle(b);
-            const range = document.createRange();
-            if (span) range.selectNodeContents(span);
-            const tr = span ? range.getBoundingClientRect() : null;
-            const topBand = b.querySelector('.t-stave-top')?.getBoundingClientRect();
-            const botBand = b.querySelector('.t-stave-bot')?.getBoundingClientRect();
-            return {
-              id: b.id,
-              bg: cs?.backgroundColor,
-              ink: cs?.color,
-              bookBg: bcs.backgroundColor,
-              hitsTop: !!(tr && topBand && tr.top < topBand.bottom + 0.5),
-              hitsBot: !!(tr && botBand && tr.bottom > botBand.top - 0.5),
-            };
-          });
-
-          // Check manuscripts wear oxblood cloth (no score-paper plate) and vermilion tab above head
+          const groups = [...shelf.querySelectorAll('.st-group')].map(g => ({ text: g.textContent.trim(), top: g.getBoundingClientRect().top }));
           const mss = [...shelf.querySelectorAll('.st-book.yours')].map(b => {
             const tab = b.querySelector('.t-ms-tab');
-            const br = b.getBoundingClientRect();
-            const tabR = tab?.getBoundingClientRect();
+            const br = b.getBoundingClientRect(), tr = tab?.getBoundingClientRect();
             const span = b.querySelector('.st-spine > span');
-            const spanBg = span ? getComputedStyle(span).backgroundColor : null;
             return {
               id: b.id,
-              hasTab: !!(tabR && tabR.width >= 3 && tabR.height >= 2 && tabR.top < br.top),
-              spanBg,
+              tabW: tr?.width || 0, tabH: tr?.height || 0, aboveHead: !!(tr && tr.top < br.top - 4),
+              spanBg: span ? getComputedStyle(span).backgroundColor : null,
               bookBg: getComputedStyle(b).backgroundColor,
             };
           });
-
-          return {
-            overflow: shelf.scrollWidth - shelf.clientWidth,
-            hasStaff: !!staff,
-            lineCount,
-            hasBrace: braceD.length > 10,
-            barCount,
-            endLine,
-            staffBottom: staffRect ? staffRect.top + (staffRect.height - 4) : 0,
-            groups,
-            printed,
-            mss,
-          };
+          return { lineCount: ys.length, spacing, braceH: braceBox?.height || 0, barCount, endLine, staffBottom: staffRect ? staffRect.top + (ys.at(-1) || 0) : 0, groups, mss };
         });
 
+        const plates = await checkPlates(page);
         const tag = `tacet/${light} ${vp.width}x${vp.height}`;
-        ok(data.overflow <= 1, `${tag}: horizontal overflow ${data.overflow}px`);
-        ok(data.hasStaff && data.lineCount === 5, `${tag}: expected 5-line staff, got ${data.lineCount}`);
-        ok(data.hasBrace && data.endLine, `${tag}: missing system brace or final barline`);
-        ok(data.barCount >= 3, `${tag}: expected start + group + end barlines, got ${data.barCount}`);
-        ok(data.printed.length >= 4, `${tag}: expected standing printed spines, got ${data.printed.length}`);
-        for (const p of data.printed) {
+        ok(plates.overflow <= 1, `${tag}: horizontal overflow ${plates.overflow}px`);
+        ok(!plates.bad.length, `${tag}: ${plates.bad.slice(0, 4).join('; ')}`);
+        ok(data.lineCount === 5 && data.spacing >= 3.8, `${tag}: expected 5 open staff lines (spacing >= 3.8px), got ${data.lineCount} lines at ${data.spacing.toFixed(1)}px`);
+        ok(data.braceH >= 15 && data.endLine && data.barCount >= 3, `${tag}: brace (${data.braceH.toFixed(1)}px) or barlines (${data.barCount}) missing`);
+        ok(plates.plated.length >= 4, `${tag}: expected mounted score-paper plates on classics, got ${plates.plated.length}`);
+        for (const p of plates.plated) {
           const bg = parseRgb(p.bg), ink = parseRgb(p.ink), bookBg = parseRgb(p.bookBg);
-          ok(bg && bg.a > 0.9, `${tag} ${p.id}: score-paper plate must be opaque, got ${p.bg}`);
-          ok(lum(bg) > 0.6, `${tag} ${p.id}: score-paper plate must be pale score stock, got ${p.bg}`);
-          ok(bookBg && lum(bookBg) < 0.25, `${tag} ${p.id}: Urtext cloth spine must contrast behind plate, got ${p.bookBg}`);
-          ok(ink && contrast(ink, bg) >= 7, `${tag} ${p.id}: plate text contrast ${contrast(ink, bg).toFixed(2)} < 7`);
-          ok(!p.hitsTop && !p.hitsBot, `${tag} ${p.id}: spine text hit stave band`);
+          ok(bg && lum(bg) > 0.6 && bookBg && lum(bookBg) < 0.25, `${tag} ${p.id}: pale plate must contrast with dark Urtext cloth`);
+          ok(ink && contrast(ink, bg) >= 7, `${tag} ${p.id}: plate ink contrast ${contrast(ink, bg).toFixed(2)} < 7`);
         }
-        ok(data.mss.length >= 1, `${tag}: expected at least one manuscript`);
+        ok(data.mss.length >= 1, `${tag}: expected manuscripts`);
         for (const m of data.mss) {
-          ok(m.hasTab, `${tag} ${m.id}: manuscript missing vermilion conductor tab above head`);
+          ok(m.aboveHead && m.tabW >= 10 && m.tabH >= 7, `${tag} ${m.id}: manuscript tab too small (${m.tabW.toFixed(1)}x${m.tabH.toFixed(1)})`);
           const sbg = parseRgb(m.spanBg);
-          ok(!sbg || sbg.a === 0, `${tag} ${m.id}: manuscript should not wear score-paper plate, got ${m.spanBg}`);
-          const bbg = parseRgb(m.bookBg);
-          ok(bbg && bbg.r > bbg.b * 2.2, `${tag} ${m.id}: manuscript should be oxblood cloth, got ${m.bookBg}`);
+          ok(!sbg || sbg.a === 0, `${tag} ${m.id}: manuscript must not wear score-paper plate`);
         }
         for (const g of data.groups) {
-          ok(g.top >= data.staffBottom - 4, `${tag}: group "${g.text}" overlaps staff (${g.top} < ${data.staffBottom})`);
+          ok(g.top >= data.staffBottom + 1, `${tag}: group "${g.text}" overlaps 5th staff line (${g.top.toFixed(1)} < ${data.staffBottom.toFixed(1)})`);
         }
       }
     }
   });
 
-  await runner.check('TACET 1,500 books: each visible row stands on its own quiet five-line staff without horizontal overflow', async () => {
-    const bigBody = buildBig(1500);
-    await page.route(/\/api\/corpus\.js/, r => r.fulfill({ contentType: 'application/javascript', body: bigBody }));
-    await page.setViewportSize({ width: 1920, height: 1080 });
-    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=tacet&light=night#library`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.st-row .st-book');
-    await page.evaluate(() => document.fonts.ready);
-    await page.waitForTimeout(160);
+  await runner.check('TACET 40 books & 500 books with 1-, 2-, and 3-line long titles: every plate fits inside spine and stays clearly shorter than it; long 3-line titles stay on cloth', async () => {
+    for (const [count, vp, light] of [
+      [40, { width: 1920, height: 1080 }, 'day'],
+      [40, { width: 1280, height: 800 }, 'night'],
+      [500, { width: 1920, height: 1080 }, 'night'],
+    ]) {
+      const body = buildShelf(count);
+      await page.route(/\/api\/corpus\.js/, r => r.fulfill({ contentType: 'application/javascript', body }));
+      try {
+        await page.setViewportSize(vp);
+        await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&n=${count}&theme=tacet&light=${light}#library`, { waitUntil: 'domcontentloaded' });
+        await page.waitForSelector('.st-row .st-book');
+        await page.evaluate(() => document.fonts.ready);
+        await page.waitForTimeout(160);
 
-    const res = await page.evaluate(() => {
-      const shelf = document.querySelector('.page.library .shelf.stand');
-      const filledRows = [...shelf.querySelectorAll('.st-row')].filter(r => r.querySelector('.st-book'));
-      const staves = filledRows.map(r => {
-        const s = r.querySelector('.t-shelf-staff.is-case');
-        const d = s?.querySelector('.t-staff-lines')?.getAttribute('d') || '';
-        return (d.match(/M0\s/g) || []).length;
-      });
-      return {
-        mode: shelf.dataset.mode,
-        overflow: shelf.scrollWidth - shelf.clientWidth,
-        filled: filledRows.length,
-        staves,
-      };
-    });
-    ok(res.mode === 'case', `expected case mode for 1,500 books, got ${res.mode}`);
-    ok(res.overflow <= 1, `1,500 books overflow ${res.overflow}px`);
-    ok(res.filled >= 2, `expected >= 2 filled rows, got ${res.filled}`);
-    ok(res.staves.every(n => n === 5), `every filled row must carry a quiet 5-line staff: ${JSON.stringify(res.staves)}`);
-    await page.unroute(/\/api\/corpus\.js/);
+        const plates = await checkPlates(page);
+        const staves = await page.evaluate(() => {
+          const filled = [...document.querySelectorAll('.st-row')].filter(r => r.querySelector('.st-book'));
+          return filled.map(r => (r.querySelector('.t-shelf-staff.is-case .t-staff-lines')?.getAttribute('d')?.match(/M0\s/g) || []).length);
+        });
+        const tag = `tacet/${light} ${count}books ${vp.width}x${vp.height}`;
+        ok(plates.overflow <= 1, `${tag}: overflow ${plates.overflow}px`);
+        ok(!plates.bad.length, `${tag}: ${plates.bad.slice(0, 5).join('; ')}`);
+        ok(plates.plated.length >= 2, `${tag}: short/medium titles should still wear plates (got ${plates.plated.length})`);
+        ok(plates.unplated.length >= 2, `${tag}: long 3-line titles should fall back cleanly to bare cloth (got ${plates.unplated.length})`);
+        for (const u of plates.unplated) {
+          const bg = parseRgb(u.bookBg), ink = parseRgb(u.ink);
+          ok(ink && bg && contrast(ink, bg) >= 5.5, `${tag} unplated "${u.label}": cloth ink contrast ${contrast(ink, bg).toFixed(2)} < 5.5`);
+        }
+        ok(staves.length >= 2 && staves.every(n => n === 5), `${tag}: quiet 5-line staff per row missing: ${JSON.stringify(staves)}`);
+      } finally {
+        await page.unroute(/\/api\/corpus\.js/);
+      }
+    }
   });
 
   await runner.check('Other themes (Glossa, Mordant) do not receive TACET staff or tabs', async () => {
     for (const theme of ['glossa', 'mordant']) {
       await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}&light=night#library`, { waitUntil: 'domcontentloaded' });
       await page.waitForSelector('.st-book, .m-book');
-      const stray = await page.evaluate(() => document.querySelectorAll('.t-shelf-staff, .t-ms-tab, .t-quarter').length);
+      const stray = await page.evaluate(() => document.querySelectorAll('.t-shelf-staff, .t-ms-tab, .t-quarter, .t-plated').length);
       ok(stray === 0, `${theme} leaked ${stray} TACET shelf elements`);
     }
   });

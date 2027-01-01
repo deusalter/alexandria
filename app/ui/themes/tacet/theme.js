@@ -55,10 +55,77 @@ const TC_MS = {
 };
 const tcBind = (w, night) => (String(w.id || '').startsWith('ms-') ? TC_MS[night ? 'night' : 'day'] : (night ? TC_NIGHT : TC_DAY)[hash(w.kind || w.id) % TC_DAY.length]);
 
+/** Balanced 2-line split: returns the shortest achievable longest line for a title split across 2 lines. */
+function twoLineMax(words, px, measure) {
+  let best = Infinity;
+  for (let k = 1; k < words.length; k++) {
+    const w1 = measure(words.slice(0, k).join(' '), px);
+    const w2 = measure(words.slice(k).join(' '), px);
+    const m = Math.max(w1, w2);
+    if (m < best) best = m;
+  }
+  return best;
+}
+
+/** Fit a mounted score-paper title plate strictly inside the spine and clearly shorter than it.
+ *  Tries 1 line, then 2 balanced lines (stepping type down slightly if needed). If a title still
+ *  cannot fit inside the spine with visible cloth on all sides, leaves it unplated on the cloth. */
+function fitScorePlate(book, b, { u, small, measure }) {
+  const spine = book.querySelector('.st-spine');
+  const span = spine?.querySelector(':scope > span');
+  const text = span?.textContent?.trim();
+  if (!spine || !span || !text) return;
+  const padY = (small ? 1.6 : 2.6) * u;
+  const padX = (small ? 1.1 : 1.7) * u;
+  const bdr = 2;
+  const sideCloth = (small ? 2.0 : 2.6) * u;
+  const maxW = b.w - 2 * sideCloth;
+  const maxH = b.label ? b.h * 0.44 : b.h * 0.62;
+  if (maxW < 10 * u || maxH < 24 * u) return;
+  const minPx = (small ? 9.5 : 10.5) * u;
+  const words = text.split(/\s+/).filter(Boolean);
+  const scales = [1, 0.92, 0.85, 0.78];
+
+  // 1. Try a single compact line first
+  for (const sc of scales) {
+    const px = b.px * sc;
+    if (px < minPx) break;
+    const len = measure(text, px);
+    const plateH = Math.ceil(len * 1.04 + 2 * padY + bdr + 2);
+    const plateW = px * 1.18 + 2 * padX + bdr;
+    if (plateH <= maxH && plateW <= maxW) {
+      book.classList.add('t-plated');
+      if (sc < 1) spine.style.fontSize = px.toFixed(2) + 'px';
+      spine.style.whiteSpace = 'nowrap';
+      span.style.height = '';
+      return;
+    }
+  }
+
+  // 2. Try two balanced lines with explicit tight inline-size so the plate never stretches to full spine height
+  if (words.length >= 2) {
+    for (const sc of scales) {
+      const px = b.px * sc;
+      if (px < minPx) break;
+      const lineLen = twoLineMax(words, px, measure);
+      const innerH = Math.ceil(lineLen * 1.10 + 3);
+      const plateH = innerH + Math.ceil(2 * padY + bdr);
+      const plateW = px * 1.18 * 2 + 2 * padX + bdr;
+      if (plateH <= maxH && plateW <= maxW) {
+        book.classList.add('t-plated');
+        if (sc < 1) spine.style.fontSize = px.toFixed(2) + 'px';
+        spine.style.whiteSpace = '';
+        span.style.height = plateH + 'px';
+        return;
+      }
+    }
+  }
+}
+
 /** Engraved five-line musical staff shelf with left system brace, double barlines, and group measure bars. */
 function drawStaff(at, { u, floor, width, runs, small }) {
   const W = Math.max(1, Math.round(width));
-  const sp = (small ? 1.9 : 2.7) * u;
+  const sp = (small ? 2.9 : 4.2) * u;
   const staffH = sp * 4;
   const padT = 2;
   const H = Math.ceil(staffH + padT + 4 * u);
@@ -72,19 +139,26 @@ function drawStaff(at, { u, floor, width, runs, small }) {
   });
   const y0 = padT, y4 = padT + staffH;
   const f = (n) => +n.toFixed(2);
-  // Five horizontal staff lines
+  // Five horizontal staff lines with open engraved spacing
   let linesD = '';
   for (let i = 0; i < 5; i++) {
     const y = f(y0 + i * sp);
     linesD += `M0 ${y}H${W}`;
   }
   svg('path', { class: 't-staff-lines', d: linesD }, el);
-  // Left system brace (in left shelf margin) + start barline
-  const bx = f(-1.6 * u), bw = f(4.2 * u), mid = f((y0 + y4) / 2);
-  const braceD = `M${bx} ${f(y0 - 0.8 * u)}C${f(bx - bw * .62)} ${f(y0 + staffH * .04)} ${f(bx - bw * .12)} ${f(mid - staffH * .06)} ${f(bx - bw)} ${mid}C${f(bx - bw * .12)} ${f(mid + staffH * .06)} ${f(bx - bw * .62)} ${f(y4 - staffH * .04)} ${bx} ${f(y4 + 0.8 * u)}`;
+  // Engraved filled orchestral system brace (classic tapered waist & curled tips) in the left margin
+  const bx = f(-2.0 * u), bw = f((small ? 5.6 : 8.2) * u), mid = f((y0 + y4) / 2);
+  const ty = f(y0 - 0.8 * u), by = f(y4 + 0.8 * u), tipX = f(bx - bw);
+  const braceD = [
+    `M${bx} ${ty}`,
+    `C${f(bx - bw * .74)} ${f(y0 + staffH * .04)} ${f(bx - bw * .12)} ${f(mid - staffH * .10)} ${tipX} ${mid}`,
+    `C${f(bx - bw * .12)} ${f(mid + staffH * .10)} ${f(bx - bw * .74)} ${f(y4 - staffH * .04)} ${bx} ${by}`,
+    `C${f(bx - bw * .54)} ${f(y4 - staffH * .06)} ${f(bx - bw * .02)} ${f(mid + staffH * .08)} ${f(tipX + bw * .22)} ${mid}`,
+    `C${f(bx - bw * .02)} ${f(mid - staffH * .08)} ${f(bx - bw * .54)} ${f(y0 + staffH * .06)} ${bx} ${ty}Z`,
+  ].join('');
   svg('path', { class: 't-staff-brace', d: braceD }, el);
   let barsD = `M0.6 ${f(y0)}V${f(y4)}`;
-  if (!small) barsD += `M${f(3.2 * u)} ${f(y0)}V${f(y4)}`;
+  if (!small) barsD += `M${f(3.4 * u)} ${f(y0)}V${f(y4)}`;
   // Group dividing barlines between consecutive runs
   if (runs && runs.length > 1) {
     for (let i = 1; i < runs.length; i++) {
@@ -93,13 +167,13 @@ function drawStaff(at, { u, floor, width, runs, small }) {
         if (small) {
           barsD += `M${f(gx)} ${f(y0)}V${f(y4)}`;
         } else {
-          barsD += `M${f(gx - 1.4 * u)} ${f(y0)}V${f(y4)}M${f(gx + 1.4 * u)} ${f(y0)}V${f(y4)}`;
+          barsD += `M${f(gx - 1.5 * u)} ${f(y0)}V${f(y4)}M${f(gx + 1.5 * u)} ${f(y0)}V${f(y4)}`;
         }
       }
     }
   }
   // Right final double barline
-  barsD += `M${f(W - 3.6 * u)} ${f(y0)}V${f(y4)}`;
+  barsD += `M${f(W - 3.8 * u)} ${f(y0)}V${f(y4)}`;
   svg('path', { class: 't-staff-bars', d: barsD }, el);
   svg('line', { class: 't-staff-end', x1: f(W - 0.9), y1: f(y0), x2: f(W - 0.9), y2: f(y4) }, el);
   at.append(el);
@@ -146,9 +220,9 @@ kit.registerTheme({
       const { h } = kit, far = w => Math.max(0, Math.min(1, w.progress || 0));
       kit.stand(el, ctx, {
         spine: { font: '400 "Newsreader"' }, cover: { font: 'italic 500 "Bodoni Moda"' }, air: 60,
-        dress(book, w, b, { night }) {
+        dress(book, w, b, look) {
           if (kit.unknown(w)) return;
-          const pal = tcBind(w, night);
+          const pal = tcBind(w, look.night);
           book.style.setProperty('--tc-bg', pal.bg);
           book.style.setProperty('--tc-ink', pal.ink);
           book.style.setProperty('--tc-rule', pal.rule);
@@ -160,6 +234,8 @@ kit.registerTheme({
             if (b.face) {
               if (!mine) book.prepend(h('i', { class: 't-quarter', 'aria-hidden': 'true' }));
               book.prepend(h('i', { class: 't-score-frame', 'aria-hidden': 'true' }));
+            } else if (!b.flat && !mine && !w.offered) {
+              fitScorePlate(book, b, look);
             }
           }
           if (mine && !w.offered && !b.flat && !ctx.plate) book.append(h('i', { class: 't-ms-tab', 'aria-hidden': 'true' }));
