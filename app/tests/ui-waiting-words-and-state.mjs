@@ -555,7 +555,12 @@ try {
       await waitForCondition(() => calls.length === 1, 'Plain follow-up did not send');
       assert.equal(calls[0].agent, 'codex', 'After one-shot Ask anyway, next plain question must route to signed-in Codex');
       hold.go();
-      await p.waitForFunction(() => document.querySelectorAll('.dlg .dl-a .ans-body').length >= 2);
+      await p.waitForFunction(() => {
+        const hasFold = Boolean(document.querySelector('.dlg .dl-fold'));
+        const ans = document.querySelector('.dlg .dl-a .ans-body')?.innerText || '';
+        const stop = [...document.querySelectorAll('.dlg .dl-foot button')].some((b) => b.textContent.trim() === 'Stop');
+        return hasFold && ans.includes('northern swell') && !stop;
+      });
 
       // Leading spaces before @claude still show Claude sign-in notice and survive focus re-check while signed out.
       calls = [];
@@ -668,6 +673,8 @@ try {
       await p.reload();
       await p.waitForSelector('.book [data-block]');
       calls = [];
+      // Move to sentence 2 (sentence 1 already has a saved Explain from an earlier check).
+      await p.keyboard.press('j');
       await p.keyboard.press('j');
       await p.keyboard.press('e');
       await p.waitForSelector('.ex-none .no-agent-link');

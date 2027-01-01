@@ -1625,12 +1625,12 @@ function send(o, words) {
     findWho(o);
     return false;
   }
+  const coming = !o.toWork && !o.turns.length && !o.waited && ordersCome();
+  if (coming) { coming.then(() => { o.waited = true; if (open === o) o.view.submit(); }); return false; } // once: if it did not come, what you say is a question
   o.allowOnce = null;
   if (!isAgentSignedOut(agent, list)) store.set('lastAgent', agent);
   const nextAgent = have.length && !have.includes(agent) ? pickAgent(have, list) : agent;
   o.view.draw({ agents: have, agent: nextAgent || agent, notice: '' });
-  const coming = !o.toWork && !o.turns.length && !o.waited && ordersCome();
-  if (coming) { coming.then(() => { o.waited = true; if (open === o) o.view.submit(); }); return false; } // once: if it did not come, what you say is a question
   // In the Graph a request is about the drawing, unless you chose something in it to ask about.
   if (!o.toWork && !o.turns.length && shouldArrange(say, o.about.place === 'graph' && (o.about.ref || o.about.refs) ? 'reader' : o.about.place)) {
     closeSent(o);
