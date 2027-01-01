@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
+import { startRealServer, launchBrowser, authenticateContext, createRunner, nav } from './ui-harness.mjs';
 
 const runner = createRunner();
 const must = (ok, what) => {
@@ -99,8 +99,7 @@ try {
   let night, day;
   await runner.check('by night the sun has gone, and the names can be read', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=night#graph`);
-    await page.click('.gfoot-which');
-    await page.click('.mind-menu >> text=Murmuration');
+    await nav.graph(page, 'Murmuration');
     night = await seen();
     must(night.sun < -6, `the sun stands at ${night.sun}`);
     const slide = await graph().evaluate(
