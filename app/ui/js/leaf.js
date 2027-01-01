@@ -1003,11 +1003,14 @@ export function openLeaf(o = {}) {
     });
   };
 
+  const onFonts = () => { if (isOpen && el.isConnected) onRailChange(); };
+
   document.addEventListener('keydown', onDocKey);
   document.addEventListener('pointerdown', onOutside, true);
   document.addEventListener('focusin', onDocFocusIn, true);
   document.addEventListener('focusout', onDocFocusOut, true);
   addEventListener('resize', onResize);
+  document.fonts?.addEventListener('loadingdone', onFonts);
   headElRef?.addEventListener('transitionend', onHeadTransition);
   const offRail = on('rail:layout', onRailChange);
   const offNav = on('nav:changed', onRailChange);
@@ -1033,6 +1036,7 @@ export function openLeaf(o = {}) {
     document.removeEventListener('focusin', onDocFocusIn, true);
     document.removeEventListener('focusout', onDocFocusOut, true);
     removeEventListener('resize', onResize);
+    document.fonts?.removeEventListener('loadingdone', onFonts);
     if (activeByHost.get(host) === api) activeByHost.delete(host);
     offRail();
     offNav();

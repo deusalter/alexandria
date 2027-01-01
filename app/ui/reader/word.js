@@ -808,7 +808,7 @@ export function makeWord(o) {
     close,
     get open() { return Boolean(leaf?.open); },
     get word() { return current; },
-    resize() { leaf?.place(); syncPronWrap(); },
+    resize() { leaf?.place({ refit: true }); syncPronWrap(); },
     destroy() { leaf?.destroy(); leaf = null; },
   };
 }
