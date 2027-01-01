@@ -166,7 +166,7 @@ try {
     await page.locator('.dl-leaf .dl-foot button:has-text("Stop")').click();
     await waitForCondition(() => calls[0].signal.aborted, 'Stop must abort the run');
     await page.waitForSelector('.dl-leaf .dl-stopped');
-    assert.match(await page.locator('.dl-leaf .dl-stopped').innerText(), /Stopped\./);
+    assert.match((await page.locator('.dl-leaf .dl-stopped').textContent()) || '', /Stopped\./);
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dl-leaf', { state: 'detached' });
   });
@@ -249,7 +249,7 @@ try {
     assert.equal(signInfo.overlapsProse, false, `1920 facing .ex-sign must not overlap prose: ${JSON.stringify(signInfo)}`);
 
     // Double-clicking .ex-sign also keeps the reopened Explain card open.
-    await page.locator('.book .margin .ex-sign .ex-sign-btn').dblclick();
+    await page.locator('.book .margin .ex-sign .ex-sign-btn').last().dblclick();
     await page.waitForSelector('.ex-leaf .ex-turn');
     await page.waitForTimeout(250);
     assert.equal(await page.locator('.ex-leaf').count(), 1, 'Double-clicking .ex-sign must keep Explain open');
@@ -302,6 +302,11 @@ try {
     await page.locator('.dlg .dl-line').fill('Follow-up about the quay');
     await page.locator('.dlg .dl-line').press('Enter');
     await page.waitForSelector('.dlg .dl-fold');
+    await page.waitForFunction(() => {
+      const said = document.querySelector('.dlg .dl-said')?.innerText || '';
+      const stop = [...document.querySelectorAll('.dlg .dl-foot button')].some((b) => b.textContent.trim() === 'Stop');
+      return said.includes('Answer #2') && !stop;
+    });
 
     // 5a. Folded earlier exchange has a visible disclosure cue (chevron ::before, border, pointer cursor).
     const foldStyle = await page.evaluate(() => {

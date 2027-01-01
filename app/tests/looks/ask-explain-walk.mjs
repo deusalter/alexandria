@@ -62,8 +62,8 @@ export default async ({ page, shot }) => {
       const col = document.querySelector('.book .column').getBoundingClientRect();
       const mid = col.left + col.width / 2;
       const blk = [...document.querySelectorAll('.book .column [data-block]')].find((b) => {
-        const r = [...b.getClientRects()].find((x) => x.width > 12 && x.height > 8 && x.left >= mid && x.top < 260);
-        return Boolean(r);
+        const rects = [...b.getClientRects()].filter((x) => x.width > 12 && x.height > 8 && x.right > col.left + 1 && x.left < col.right - 1);
+        return rects.length && rects[0].left >= mid && rects[0].top < 360;
       });
       if (!blk) return;
       const walk = document.createTreeWalker(blk, NodeFilter.SHOW_TEXT);
