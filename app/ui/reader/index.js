@@ -291,6 +291,9 @@ export function mount(host, route, ctx) {
     const prevShiftStr = place.style.getPropertyValue('--tail-shift');
     const prevShift = parseFloat(prevShiftStr) || 0;
     const nameEl = place.querySelector(':scope > :is(.read-name, .way-back)');
+    if (nameEl?.classList.contains('way-back') && nameEl.dataset.full && nameEl.textContent !== nameEl.dataset.full) {
+      nameEl.textContent = nameEl.dataset.full;
+    }
     const actsOut = () => actsFar.getBoundingClientRect().right > f.right + 0.5 || actsNear.getBoundingClientRect().left < f.left - 0.5;
     const actsHit = () => {
       const m = middle.getBoundingClientRect();
