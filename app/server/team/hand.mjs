@@ -188,11 +188,13 @@ export function turned(text, all, ids, back) {
 export const standsAs = (text, c, words) => known(c).some((k) => {
   const hasNeed = Array.isArray(k.need), [needB = 0, needA = 0] = hasNeed ? k.need : [];
   if (hasNeed && needB < 0 && needA < 0) return false;
-  const lb = hasNeed ? (needB > 0 ? Math.max(24, needB) : k.before.length) : 24, la = hasNeed ? (needA > 0 ? Math.max(24, needA) : k.after.length) : 24;
+  const paired = hasNeed && !needB && !needA;
+  const lb = paired ? Math.max(24, k.before.length) : Math.max(24, needB);
+  const la = paired ? Math.max(24, k.after.length) : Math.max(24, needA);
   const l = k.before.slice(-lb), r = k.after.slice(0, la), i = once(text, l + words + r);
   if (i < 0) return false;
   if (!(l.length >= lb || (i === 0 && l.length === k.before.length)) || !(r.length >= la || (i + l.length + words.length + r.length === text.length && r.length === k.after.length))) return false;
-  return !hasNeed || (needB === 0 && needA === 0 ? l.length === k.before.length && r.length === k.after.length : (needB > 0 && once(text, l) >= 0) || (needA > 0 && once(text, r) >= 0));
+  return !hasNeed || (paired ? l.length === k.before.length && r.length === k.after.length : (needB > 0 && once(text, l) >= 0) || (needA > 0 && once(text, r) >= 0));
 });
 
 /** Laid into the text by their places, which were all found in it; `to` is where each stands afterwards. Of two that cross, the second is not made. */

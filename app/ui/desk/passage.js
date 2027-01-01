@@ -103,8 +103,9 @@ export function locate(text, p) {
     }
     return matches.length === 1 ? matches[0] : -1;
   }
-  // Legacy / manual anchor without `need`: still refuse ties and look-alike headings.
-  if (!before && !after) return once(text, p.words) ? text.indexOf(p.words) : -1;
+  // Legacy / manual anchor without `need`: bare `{ words }` (no context) is used only to point at a selection;
+  // any anchor with context still refuses ties and look-alike headings.
+  if (!before && !after) return text.indexOf(p.words);
   const minChars = Math.min(20, before.length + after.length), matches = [];
   for (let i = text.indexOf(p.words); i >= 0; i = text.indexOf(p.words, i + 1)) {
     const lb = sameEnd(before, text.slice(Math.max(0, i - before.length), i));

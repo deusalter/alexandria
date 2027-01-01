@@ -99,8 +99,9 @@ export function placeOf(text, c, words) {
   const there = (i) => next(i) || (core.length > 24 && [core.slice(0, 24), core.slice(-24)].some((s) => text.slice(Math.max(0, i - other.length - 48), i + words.length + other.length + 48).includes(s)));
   const sides = known(c).filter((k) => !(Array.isArray(k.need) && k.need[0] < 0 && k.need[1] < 0)).map((k) => {
     const hasNeed = Array.isArray(k.need), [needB = 0, needA = 0] = hasNeed ? k.need : [];
-    const lb = hasNeed ? (needB > 0 ? Math.max(24, needB) : k.before.length) : 24;
-    const la = hasNeed ? (needA > 0 ? Math.max(24, needA) : k.after.length) : 24;
+    const paired = hasNeed && !needB && !needA;
+    const lb = paired ? Math.max(24, k.before.length) : Math.max(24, needB);
+    const la = paired ? Math.max(24, k.after.length) : Math.max(24, needA);
     return { k, l: k.before.slice(-lb), r: k.after.slice(0, la), lb, la, hasNeed, needB, needA };
   });
   const both = sides.map(({ k, l, r, lb, la, hasNeed, needB, needA }) => {
