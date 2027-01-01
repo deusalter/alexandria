@@ -395,20 +395,40 @@ const TWIN_TEXT_EXTENSIONS = new Set([
   '.ris',
 ]);
 
+const twinPrimaryBySibs = new WeakMap();
+
 function canonicalTwinPrimary(name, siblingNames) {
   if (!Array.isArray(siblingNames) || siblingNames.length < 2) return null;
   // Reconcile only holds/retires identical name-collision twins for text files (never binary attachments such as pictures).
   if (!TWIN_TEXT_EXTENSIONS.has(path.posix.extname(name).toLowerCase())) return null;
-  const targetKey = canonicalPathKey(name);
-  const matches = siblingNames.filter((n) => !n.startsWith('.') && !isSyncTempFile(n) && canonicalPathKey(n) === targetKey);
-  if (matches.length < 2) return null;
-  matches.sort((a, b) => {
-    const aNfc = a === a.normalize('NFC') ? 0 : 1;
-    const bNfc = b === b.normalize('NFC') ? 0 : 1;
-    if (aNfc !== bNfc) return aNfc - bNfc;
-    return a.localeCompare(b, 'en');
-  });
-  return matches[0] === name ? null : matches[0];
+  let byKey = twinPrimaryBySibs.get(siblingNames);
+  if (byKey === undefined) {
+    const groups = new Map();
+    for (const n of siblingNames) {
+      if (n.startsWith('.') || isSyncTempFile(n)) continue;
+      if (!TWIN_TEXT_EXTENSIONS.has(path.posix.extname(n).toLowerCase())) continue;
+      const key = canonicalPathKey(n);
+      const list = groups.get(key);
+      if (list) list.push(n);
+      else groups.set(key, [n]);
+    }
+    byKey = null;
+    for (const [key, list] of groups) {
+      if (list.length < 2) continue;
+      list.sort((a, b) => {
+        const aNfc = a === a.normalize('NFC') ? 0 : 1;
+        const bNfc = b === b.normalize('NFC') ? 0 : 1;
+        if (aNfc !== bNfc) return aNfc - bNfc;
+        return a.localeCompare(b, 'en');
+      });
+      if (!byKey) byKey = new Map();
+      byKey.set(key, list[0]);
+    }
+    twinPrimaryBySibs.set(siblingNames, byKey);
+  }
+  if (!byKey) return null;
+  const primary = byKey.get(canonicalPathKey(name));
+  return primary && primary !== name ? primary : null;
 }
 
 /**
