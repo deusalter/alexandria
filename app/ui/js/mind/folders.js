@@ -2538,6 +2538,8 @@ export function movesAhead() {
 let casts = null; const cast = () => import('./cast.js').then(m => (casts = m)); // the portraits come when a folder is first opened, and so do its pictures
 async function move(from, to, isFolder, { stay = false } = {}) {
   const here = openPage, portraits = cast().catch(() => null);
+  // Named from its row while you look at something else: you stay where you are. Asked before the open note takes its new name.
+  const elsewhere = stay && !(here?.path && newName(here.path, { from, to }) !== null) && !(!here?.path && here?.folder && newName(here.folder, { from, to }) !== null);
   await openPage?.save?.(); // the last words go with it
   markMovingAway(from);
   const posted = api('POST', '/api/notes/move', { from, to, updateLinks: true }),
@@ -2556,8 +2558,6 @@ async function move(from, to, isFolder, { stay = false } = {}) {
   linksFollowed(done);
   // The note on screen takes its new name first: what it saves as it closes goes there.
   await openPage?.shift?.();
-  // Named from its row while you look at something else: you stay where you are.
-  const elsewhere = stay && !(here?.path && newName(here.path, { from, to }) !== null) && !(!here?.path && here?.folder && newName(here.folder, { from, to }) !== null);
   if (openPage === here && elsewhere) await Promise.all([openPage?.redrawColumn?.(), openPage?.redrawFolder?.(), openPage?.redrawAside?.()]).catch(() => {});
   else if (openPage === here) go((isFolder ? toFolder : toNote)(to), { replace: true });
   else if (openPage && !openPage.shift) follow(openPage, { from, to }); // you went on to a page inside what has moved
