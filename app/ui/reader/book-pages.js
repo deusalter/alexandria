@@ -1084,6 +1084,10 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
       } else {
         model.commitAfter();
       }
+      clearTimeout(measuredTimer); measuredTimer = 0;
+      writeCache(currentKey);
+      onUpdate?.();
+      return;
     }
     clearTimeout(measuredTimer); measuredTimer = setTimeout(() => { if (!dead) { writeCache(currentKey); onUpdate?.(); } }, 300);
   }
@@ -1096,7 +1100,6 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
   }
 
   function hasIdleWork() {
-    if (flow.type.turned && flow.geo?.spread && chapters.length > 1) return false;
     return model.unmeasuredIndices(model.currentIdx).some((i) => !estimatedInIdle.has(i));
   }
 

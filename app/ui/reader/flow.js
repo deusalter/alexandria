@@ -2563,7 +2563,8 @@ export function makeFlow(scroller, o) {
     P.page.style.removeProperty('--sink'); if (!g.spread || rtl(P) || P.lead || (P._chunked && P._domStart > 0)) return;
     const from = P.col.getBoundingClientRect().left - P.col.scrollLeft + g.measure + g.fold / 2, r = document.createRange(), ends = [0, 0], over = from + g.measure + g.fold;
     const measure = () => { ends.fill(0); for (const el of P.col.children) { const l = el.getBoundingClientRect().left; if (l > over || el === P.end) break; r.selectNodeContents(el); for (const x of r.getClientRects()) if (x.width && x.left < over) { const i = x.left < from ? 0 : 1; ends[i] = Math.max(ends[i], x.bottom); } } return ends[0] ? (ends[1] - ends[0]) / g.line : 0; };
-    const free = measure(); if (Math.abs(free) < .04 || free > 3.5 || free < -1.4) return; P.page.style.setProperty('--sink', free - .01); if (Math.abs(measure()) > .1) P.page.style.removeProperty('--sink');   // not if anything went over the page for it
+    const beforeCols = P.col.scrollWidth;
+    const free = measure(); if (Math.abs(free) < .04 || free > 3.5 || free < -1.4) return; P.page.style.setProperty('--sink', free - .01); if (Math.abs(measure()) > .1 || Math.abs(P.col.scrollWidth - beforeCols) > 2) P.page.style.removeProperty('--sink');   // not if anything went over the page for it
   }
   // A page with nothing on it but names, because the first words just do not fit under them: they stand closer. Where that does not bring the words
   // either, it stays as it was. And a stanza that would leave two fifths of a page empty begins on it, a list of persons already for less.

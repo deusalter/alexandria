@@ -184,6 +184,8 @@ export function makeFacing(c) {
     }
   }
   async function walk() {
+    // When book-pages.js drives exact idle counting (via flow.measureChapter + counted()), avoid a second competing walk.
+    if (o.counted) return;
     if (gone || !paired()) return;
     if (walking) { walkAgain = true; return; }
     walking = true;
