@@ -152,44 +152,17 @@ await runner.check('a late preceding chapter does not shift scrolled words at th
         return { block: pl.block, at: pl.at };
       });
       const wordTop = () => p.evaluate(async (a) => {
-        const { rangeOf } = await import('/ui/reader/offsets.js');
+        const { headOf, rangeOf } = await import('/ui/reader/offsets.js');
         const run = document.querySelector('.page-run');
         const el = document.querySelector(`.book[data-text="t-moby-dick-8"] [data-block="${a.block}"]`);
         const rg = el ? rangeOf(el, a.at, a.at + 1) : null;
-        const wr = rg ? [...rg.getClientRects()].find((r) => r.width || r.height) : null;
+        const wr = rg ? headOf(rg) : null;
         return wr ? +(wr.top - run.getBoundingClientRect().top).toFixed(1) : null;
       }, anchor);
 
       const before = await wordTop();
       ok(before !== null, `${theme}: measured anchor word before prev`);
       equal(await p.locator('.book[data-text="t-moby-dick-7"]').count(), 0, `${theme}: prev is still held before release`);
-
-      await p.evaluate((a) => {
-        window.__diag = [];
-        const run = document.querySelector('.page-run');
-        const desc = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
-        const snap = () => {
-          const p8 = document.querySelector('.book[data-text="t-moby-dick-8"]');
-          const el = p8?.querySelector(`[data-block="${a.block}"]`);
-          return {
-            st: +desc.get.call(run).toFixed(1),
-            off: p8 ? p8.offsetTop : -1,
-            bt: el ? +(el.getBoundingClientRect().top - run.getBoundingClientRect().top).toFixed(1) : null,
-          };
-        };
-        Object.defineProperty(run, 'scrollTop', {
-          get() { return desc.get.call(this); },
-          set(v) {
-            const b = snap();
-            desc.set.call(this, v);
-            const st = (new Error().stack || '').split('\n').slice(1, 4).map((s) => s.trim()).join(' <- ');
-            window.__diag.push(`st ${b.st}->${+v.toFixed(1)} off=${b.off} bt=${b.bt}->${snap().bt} [${st}]`);
-          },
-        });
-        document.fonts.addEventListener('loadingdone', (e) => {
-          window.__diag.push(`loadingdone ${(e.fontfaces || []).map((f) => f.family + ':' + f.style).join(',')} ${JSON.stringify(snap())}`);
-        }, true);
-      }, anchor);
 
       releasePrev();
       await p.waitForSelector('.book[data-text="t-moby-dick-7"]', { timeout: patient(10000) });
@@ -201,10 +174,6 @@ await runner.check('a late preceding chapter does not shift scrolled words at th
       await p.evaluate(() => document.fonts.ready);
       await frames(p, 6);
       const afterFonts = await wordTop();
-      if (Math.abs(afterFonts - before) >= 3) {
-        const diag = await p.evaluate(() => ({ diag: window.__diag, pl: window.AX.state.page.flow.place() }));
-        console.log('DIAG', theme, anchor, JSON.stringify(diag, null, 2));
-      }
       ok(Math.abs(afterFonts - before) < 3, `${theme}: after fonts loadingdone ${afterFonts} vs ${before}`);
 
       await p.evaluate(() => document.fonts.dispatchEvent(new Event('loadingdone')));
