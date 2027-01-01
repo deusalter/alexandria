@@ -107,7 +107,7 @@ export function measureChapterBreaks(pageModel, chId, blocks) {
       el = document.createElement('div');
       el.style.cssText = `margin:${Math.round(line * 0.5)}px 0;white-space:pre-wrap;`;
       el.textContent = txt;
-    } else if (b.picture || b.kind === 'fig' || b.kind === 'pdf-page') {
+    } else if (b.picture || b.kind === 'image' || b.kind === 'fig' || b.kind === 'pdf-page') {
       el = document.createElement('div');
       el.style.cssText = `margin:${line}px 0;height:${Math.min(pageH * 0.65, 320)}px;break-inside:avoid;`;
     } else {
@@ -352,7 +352,7 @@ function measureSampleChapter(box, fontFamily, chInfo, idx, blocks) {
         el.append(lineEl);
       }
       noIndent = false; prevWasPara = false;
-    } else if (b.picture || b.kind === 'fig' || b.kind === 'pdf-page') {
+    } else if (b.picture || b.kind === 'image' || b.kind === 'fig' || b.kind === 'pdf-page') {
       el = document.createElement('div');
       el.style.cssText = `margin:${line}px 0;height:${Math.min(pageH * 0.65, 320)}px;break-inside:avoid;`;
       noIndent = true; prevWasPara = false;

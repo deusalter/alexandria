@@ -582,7 +582,7 @@ function normalizeTextRecord(workMeta, dirName, fileName, seq, ch) {
         bodyHeadings++;
       } else if (b.kind === 'break') {
         bodyBreaks++;
-      } else if (b.picture || b.kind === 'fig' || b.kind === 'pdf-page') {
+      } else if (b.picture || b.kind === 'image' || b.kind === 'fig' || b.kind === 'pdf-page') {
         bodyPictures++;
       } else if (b.kind === 'table' || Array.isArray(b.rows)) {
         bodyTableRows += (Array.isArray(b.rows) ? b.rows.length : 2) + (b.headers ? 1 : 0);
@@ -591,6 +591,7 @@ function normalizeTextRecord(workMeta, dirName, fileName, seq, ch) {
         const ls = Array.isArray(b.lines) ? b.lines : [{ text: b.text || '' }];
         for (let k = 0; k < ls.length; k++) {
           const s = typeof ls[k] === 'string' ? ls[k] : (ls[k]?.text || '');
+          if (!s.trim()) continue;
           bodyVerseLines++;
           if (s.length > 50) vWrap50 += Math.ceil((s.length - 50) / 45);
           if (s.length > 64) vWrap64 += Math.ceil((s.length - 64) / 59);

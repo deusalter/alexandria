@@ -15,6 +15,7 @@ import {
   estimateWorkChapters,
   recordQuietSample,
 } from '../ui/js/places/book-pages-count.js';
+import { createPageModel } from '../ui/reader/book-pages.js';
 
 const runner = createRunner();
 const pageErrors = [];
@@ -97,6 +98,30 @@ await runner.check('counted peer books calibrate unopened books at the same sett
   } finally {
     globalThis.ALEXANDRIA_PAGE_COUNTS = prevCounts;
   }
+});
+
+await runner.check('createPageModel.adjustLocked keeps a settled book total fixed while giving each live chapter 1-to-1 pages', () => {
+  const chs = Array.from({ length: 8 }, (_, i) => ({ id: `c-${i}`, chars: 12000 }));
+  const m = createPageModel(chs, { geoCpp: 1000 });
+  m.reset({ cpp: 1000, cached: [10, 10, 10, 10, 10, 10, 10, 10] });
+  const pinned = new Set();
+  assert.equal(m.total, 80);
+  // Stepping forward into ch 2 where live flow lays out 11 pages keeps start=21 and total=80.
+  m.adjustLocked(1, 10, 'open', pinned); pinned.add(1);
+  const s2Before = m.chapterStart(2);
+  m.adjustLocked(2, 11, 'step-forward', pinned); pinned.add(2);
+  assert.equal(m.total, 80, 'total remains strictly locked at 80 after forward +1');
+  assert.equal(m.chapterStart(2), s2Before, 'chapter 2 start stays steady');
+  assert.equal(m.chapterPages(2), 11, 'chapter 2 gets its exact 11 live pages');
+  assert.equal(m.certain, true, 'certainty stays true');
+  // Stepping backward from ch 5 into ch 4 where live flow lays out 11 pages keeps ch 4 ending at starts[5] and total=80.
+  m.adjustLocked(5, 10, 'jump', pinned); pinned.add(5);
+  const s5 = m.chapterStart(5);
+  m.adjustLocked(4, 11, 'step-back', pinned); pinned.add(4);
+  assert.equal(m.total, 80, 'total remains strictly locked at 80 after backward +1');
+  assert.equal(m.chapterStart(4) + m.chapterPages(4) - 1, s5 - 1, 'chapter 4 ends strictly one page before chapter 5');
+  assert.equal(m.chapterPages(4), 11, 'chapter 4 gets its exact 11 live pages');
+  assert.equal(m.certain, true, 'certainty stays true after backward adjust');
 });
 
 // ---- 2. Live ten-classics accuracy + no-jump + stability checks ----

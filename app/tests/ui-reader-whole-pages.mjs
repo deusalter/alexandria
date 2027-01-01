@@ -781,7 +781,8 @@ await check('doubled TOC entry opened in chapter 5 agrees across Reader foot, Co
   const q3 = await t.page('#reader/t-moby-dick-42', { w: 1920, h: 1080, query: '?theme=proof&light=night', ready: '.book.turned.spread' });
   await q3.waitForFunction((want) => AX.state.page?.id === 't-moby-dick-42' && AX.state.page.bookPages?.total === want && AX.state.page.bookPages?.certain, facingTotal + 1, { timeout: 10000 });
   const diskKept = JSON.parse(fs.readFileSync(file, 'utf8')).find(r => r.id === 'w-moby-dick' && r.key === settledRow.key);
-  equal(diskKept?.exact?.[ch42Idx], realCh42 + 1, `counted book kept its settled total (${diskKept?.exact?.[ch42Idx]} vs ${realCh42 + 1})`);
+  const diskTotal = diskKept?.exact?.reduce((s, n) => s + n, 0);
+  equal(diskTotal, facingTotal + 1, `counted book kept its settled total on disk (${diskTotal} vs ${facingTotal + 1})`);
   await q3.close();
 });
 

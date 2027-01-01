@@ -309,6 +309,59 @@ export function createPageModel(chapters, { geoCpp = 1800, work = null } = {}) {
     return applyCount(i, n, kind, false);
   }
 
+  // Adjust a live chapter's page count while keeping a settled book's total strictly locked by
+  // absorbing the small ±1 difference into an unvisited chapter on the side that preserves continuity.
+  function adjustLocked(idOrIdx, count, kind = 'active', pinned = null) {
+    const i = typeof idOrIdx === 'number' ? idOrIdx : indexOf.get(idOrIdx);
+    if (i == null || i < 0 || i >= C || !exact.every((v) => v != null)) return false;
+    const n = Math.max(1, Math.round(count));
+    const delta = n - exact[i];
+    if (delta === 0) return applyCount(i, exact[i], kind, true);
+    const sides = kind === 'step-back'
+      ? [[0, i]]
+      : kind === 'jump'
+        ? [[i + 1, C], [0, i]]
+        : [[i + 1, C]];
+    const step = delta > 0 ? -1 : 1;
+    const pickDonors = (lo, hi, allowPinned) => {
+      const out = [];
+      for (let j = lo; j < hi; j++) {
+        if (j === i) continue;
+        if (!allowPinned && pinned?.has(j)) continue;
+        if (step < 0 && exact[j] <= 2) continue;
+        out.push(j);
+      }
+      out.sort((a, b) => (exact[b] - exact[a]) || (b - a));
+      return out;
+    };
+    const next = exact.slice();
+    let rem = Math.abs(delta);
+    for (const [lo, hi] of sides) {
+      if (rem === 0) break;
+      for (const allowPinned of [false, true]) {
+        if (rem === 0) break;
+        const donors = pickDonors(lo, hi, allowPinned);
+        if (!donors.length) continue;
+        let guard = rem + donors.length + 1;
+        while (rem > 0 && guard-- > 0) {
+          let moved = false;
+          for (const j of donors) {
+            if (rem === 0) break;
+            if (step < 0 && next[j] <= 2) continue;
+            next[j] += step;
+            rem--;
+            moved = true;
+          }
+          if (!moved) break;
+        }
+      }
+    }
+    if (rem !== 0) return applyCount(i, exact[i], kind, true);
+    next[i] = n;
+    for (let k = 0; k < C; k++) exact[k] = next[k];
+    return applyCount(i, n, kind, true);
+  }
+
   // Commit refined counts for chapters after currentIdx (e.g. when idle sweep finishes) without moving current page.
   function commitAfter() {
     if (work) refreshWorkEst();
@@ -433,6 +486,7 @@ export function createPageModel(chapters, { geoCpp = 1800, work = null } = {}) {
     reset,
     record,
     recordEstimate,
+    adjustLocked,
     commitAfter,
     releaseHold,
     reconcileNow,
@@ -473,6 +527,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   let totalChars = textLength();
   let currentKey = '';
   let totalLocked = false;
+  let liveMeasured = new Set();
   let lastChapterId = null;
   let lastTurned = null;
   let idleTimer = 0;
@@ -717,11 +772,13 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
         const ls = Array.isArray(b.lines) ? b.lines : [{ text: b.text || '' }];
         let vl = 1;
         for (const l of ls) {
-          const len = (typeof l === 'string' ? l : (l?.text || '')).length;
+          const raw = typeof l === 'string' ? l : (l?.text || '');
+          if (!raw.trim()) continue;
+          const len = raw.length;
           vl += len > verseCpl ? Math.ceil(len / verseCpl) : 1;
         }
         totalLines += vl;
-      } else if (b.picture || b.kind === 'fig' || b.kind === 'pdf-page') {
+      } else if (b.picture || b.kind === 'image' || b.kind === 'fig' || b.kind === 'pdf-page') {
         totalLines += Math.max(4, Math.round(linesPerPage * 0.55));
       } else {
         totalLines += Math.max(1, Math.ceil((blockText(b).length + 3) / cpl));
@@ -782,7 +839,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
           el.append(lineEl);
         }
         noIndent = false; prevWasPara = false;
-      } else if (b.picture || b.kind === 'fig' || b.kind === 'pdf-page') {
+      } else if (b.picture || b.kind === 'image' || b.kind === 'fig' || b.kind === 'pdf-page') {
         el = document.createElement('div');
         el.style.cssText = `margin:${sp.line}px 0;height:${Math.min(sp.pageH * 0.65, 320)}px;break-inside:avoid;`;
         noIndent = true; prevWasPara = false;
@@ -944,7 +1001,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
         refining = false;
         removeMeasureBox();
         model.commitAfter();
-        if (model.complete) totalLocked = true;
+        if (model.complete && chapters.length > 1) totalLocked = true;
         writeCache(runKey);
         onUpdate?.();
       }
@@ -959,6 +1016,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     cancelIdle();
     currentKey = sig;
     estimatedInIdle = new Set();
+    liveMeasured = new Set();
     displayFloor = 0;
     displayCeil = Infinity;
     lastShown = null;
@@ -972,7 +1030,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     breaksMode = new Map();
     lastSaved = row && JSON.stringify([row.pages, row.exact, row.breaks || null]);
     const cached = row?.exact;
-    totalLocked = Boolean(Array.isArray(cached) && cached.length === chapters.length && cached.every((n) => Number.isInteger(n) && n >= 1));
+    totalLocked = Boolean(chapters.length > 1 && Array.isArray(cached) && cached.length === chapters.length && cached.every((n) => Number.isInteger(n) && n >= 1));
     model.reset({ cpp: charsPerPage(book.work), cached, initialShown: fallback?.pages, keepIndex: activeIdx });
     return true;
   }
@@ -1016,6 +1074,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const modeChanged = lastTurned !== null && lastTurned !== turned;
     lastTurned = turned;
     const releaseMode = (modeChanged && (model.heldIdx >= 0 || model.heldDirty)) || (turned && model.heldIdx >= 0);
+    const liveTurnedExact = Boolean(turned && P.page?.isConnected && (P.wordPages || P.pages) && (!P._chunked || P._chunksComplete));
     const measured = exactPagesOf(P);
     let kind = 'active';
     if (reason === 'goto' && !layoutChanged) {
@@ -1042,9 +1101,15 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const prevChunkComplete = P._chunked ? Boolean(P._chunksReportedComplete) : true;
     const nowChunkComplete = P._chunked ? Boolean(P._chunksComplete) : true;
     if (P._chunked) P._chunksReportedComplete = nowChunkComplete;
-    if (measured.exact) {
+    if (totalLocked && liveTurnedExact) {
+      const liveCount = Math.max(1, P.wordPages || P.pages || 1);
+      estimatedInIdle.delete(idx);
+      model.adjustLocked(idx, liveCount, kind, liveMeasured);
+      liveMeasured.add(idx);
+    } else if (measured.exact) {
       estimatedInIdle.delete(idx);
       model.record(idx, measured.count, kind);
+      if (liveTurnedExact) liveMeasured.add(idx);
       if (model.complete && chapters.length > 1 && kind !== 'open' && reason !== 'reflow') totalLocked = true;
     } else {
       model.recordEstimate(idx, measured.count, kind);
@@ -1053,7 +1118,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     if ((kind === 'step-forward' || kind === 'step-back') && model.complete && !model.certain) {
       noteMove(P, kind === 'step-forward' ? 1 : -1);
     }
-    const reconciled = measured.exact && prevExact !== measured.count;
+    const reconciled = measured.exact && prevExact !== model.exactOf(idx);
     const chunksJustCompleted = P._chunked && nowChunkComplete && !prevChunkComplete;
     if (P.chapter?.marks?.length) capture(P);
     if (model.exactCount !== prevCached || reconciled || layoutChanged || kind !== 'active') writeCache(currentKey);
