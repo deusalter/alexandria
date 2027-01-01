@@ -394,7 +394,7 @@ export function computeLayout(table, W, H, u = 1, remaining = null, foreEdge = n
       const h = Math.round(clamp(minHHere + slot.heightRatio * (maxHHere - minHHere), minHHere, maxHHere));
       const wickH = Math.max(9, Math.round((11 + 8 * near) * u));
       const holderW = Math.round(Math.min(slotStep * 0.94, w * (1.46 + 0.56 * near)));
-      const hasHandle = near > 0.28 && (slot.burning || count <= 3);
+      const hasHandle = near > 0.2 && (slot.burning || count <= 3) && (count === 1 || slotStep >= holderW + 18 * u);
       candles.push({
         slot, x, y: candleBaseY, w, h, topY: candleBaseY - h, wickY: candleBaseY - h - wickH,
         holder: { y: tableY, baseY: candleBaseY, h: holderH, w: holderW, hasHandle },
@@ -757,32 +757,19 @@ function drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDa
     for (let dx = -1; dx <= 1; dx++) setPx(gx + dx, ty0 - 1, e.slot.isFuture ? 0.15 : 0.34, 0, 0);
   }
 
-  // Streak connection in Proof:
-  // - Week view: the graceful loose upward arc from wick to wick!
-  // - Month view: lit vermilion embers on consecutive streak wicks, with NO thread at all!
-  const isMonth = table.mode === 'month';
+  // Streak connection in Proof: the same meaning as every other theme —
+  // a quiet vermilion thread joins consecutive days in a row (week and full month alike); only today burns.
   for (const run of table.runs) {
-    const { pts, links, tipAt } = collectStreakLinks(run, candles, tableLeft, layout.candleRight, u);
+    const { pts, links } = collectStreakLinks(run, candles, tableLeft, layout.candleRight, u);
     if (!pts.length) continue;
-    for (const c of pts) {
-      if (c.slot.burning) continue;
-      const tp = tipAt(c);
-      const ex = Math.round(tp.x / dot), ey = Math.round(tp.y / dot);
-      const rad = run.active ? 3 : 2;
-      for (let dy = -rad; dy <= rad; dy++) for (let dx = -rad; dx <= rad; dx++) {
-        const d = Math.hypot(dx, dy);
-        if (d <= rad + 0.4) setPx(ex + dx, ey + dy, 0, (run.active ? 0.96 : 0.72) * (1 - d / (rad + 1)));
-      }
-    }
-    if (isMonth) continue;
     for (const [ax, ay, bx, by] of links) {
       const x0 = ax / dot, y0 = ay / dot, x1 = bx / dot, y1 = by / dot;
       const dist = Math.hypot(x1 - x0, y1 - y0);
-      const lift = clamp(dist * 0.18, 7, 22);
+      const lift = clamp(dist * 0.18, 6, 22);
       const bias = Math.abs(y0 - y1) > 16 ? (y0 < y1 ? 0.35 : 0.65) : 0.5;
       const mx = x0 + (x1 - x0) * bias;
       const my = Math.min(y0, y1) - lift;
-      const steps = Math.max(20, Math.ceil(dist * 2.2));
+      const steps = Math.max(16, Math.ceil(dist * 2.2));
       for (let s = 0; s <= steps; s++) {
         const t = s / steps, q = 1 - t;
         const gx = Math.round(q * q * x0 + 2 * q * t * mx + t * t * x1);

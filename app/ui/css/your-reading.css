@@ -262,8 +262,15 @@ html[data-theme=fairsheet] .cd-fl-outer {
   box-sizing: border-box;
   padding: 6px 10px;
   white-space: normal;
-  text-wrap: balance;
+  text-wrap: pretty;
   z-index: 6;
+}
+.cd-cap-head {
+  display: inline-block;
+  max-width: 100%;
+}
+.cd-cap-pages {
+  white-space: nowrap;
 }
 .cd-note-today.is-center,
 .cd-follow.is-center {

@@ -1,4 +1,4 @@
-// Temporary look script for 1, 3, 7 and 30 reading days with one half-read book.
+// Temporary look script for 1, 3, 7, 8, 10, 14 and 30 reading days with one half-read book.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -31,8 +31,8 @@ function seedDays(dir, daysCount) {
   const files = new Map();
 
   for (let i = daysCount - 1; i >= 0; i--) {
-    // Realistic reading cadence for 30 days (a few quiet evenings, no gaps on 1 or 3 days)
-    if (daysCount === 7 && i === 4) continue;
+    if (daysCount >= 7 && daysCount < 20 && i === 4) continue;
+    if (daysCount >= 14 && daysCount < 20 && i === 9) continue;
     if (daysCount >= 20 && (i === 5 || i === 12 || i === 19 || i === 25)) continue;
     const d = new Date(Date.UTC(2026, 11, 26 - i, 20, (i * 19 + 10) % 50));
     const month = d.toISOString().slice(0, 7);
@@ -92,14 +92,9 @@ export default async function ({ page, shot, dir }) {
     await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
   };
 
-  await openAndWait(1);
-  await shot('1-day');
-
-  await openAndWait(3);
-  await shot('3-days');
-
-  await openAndWait(7);
-  await shot('7-days');
-
+  for (const d of [1, 3, 7, 8, 10, 14]) {
+    await openAndWait(d);
+    await shot(d === 1 ? '1-day' : `${d}-days`);
+  }
   await openAndWait(30);
 }

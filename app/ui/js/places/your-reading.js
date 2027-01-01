@@ -301,12 +301,36 @@ export function mount(main, route, ctx) {
         if (el.textContent !== name) el.textContent = name;
       }
       keep.add(el);
-      parts.push(el);
       const info = passageCache.get(last);
       const chName = byBook.length === 1 ? realChapterName(info?.chTitle, name) : '';
-      if (chName) parts.push(document.createTextNode(`, ${chName}`));
       const pages = eveningSpan(grp.rows.map(row => passageCache.get(row)));
-      if (pages) parts.push(document.createTextNode(', ' + pages));
+      if (chName || pages) {
+        let headSpan = el.parentElement?.classList.contains('cd-cap-head') ? el.parentElement : null;
+        if (!headSpan) headSpan = h('span', { class: 'cd-cap-head' }, el);
+        const tailText = (chName ? `, ${chName}` : '') + (pages ? ',' : '');
+        const afterEl = el.nextSibling;
+        if (tailText) {
+          if (afterEl && afterEl.nodeType === 3) {
+            if (afterEl.nodeValue !== tailText) afterEl.nodeValue = tailText;
+            while (afterEl.nextSibling) afterEl.nextSibling.remove();
+          } else {
+            while (el.nextSibling) el.nextSibling.remove();
+            headSpan.append(document.createTextNode(tailText));
+          }
+        } else {
+          while (el.nextSibling) el.nextSibling.remove();
+        }
+        keep.add(headSpan);
+        parts.push(headSpan);
+        if (pages) {
+          parts.push(document.createTextNode(' '));
+          const pgSpan = h('span', { class: 'cd-cap-pages' }, pages);
+          keep.add(pgSpan);
+          parts.push(pgSpan);
+        }
+      } else {
+        parts.push(el);
+      }
     });
     for (const extra of trailingNodes) if (extra) { keep.add(extra); parts.push(extra); }
     for (const child of [...host.childNodes]) {
@@ -606,22 +630,31 @@ export function mount(main, route, ctx) {
     );
     const pointedDate = pointedCandle?.slot.date || null;
 
-    // 1. Engraved day numbers along the front edge of the table
+    // 1. Engraved day numbers along the front edge of the table (density follows slot width, no jump at day 8/10/14)
     ticksLayer.replaceChildren();
     const totalSlots = table.slots.length;
+    const slotStep = (layout.candleRight - layout.candleLeft) / Math.max(1, totalSlots);
     const litDate = pointedDate || selectedDate;
-    for (const s of table.slots) {
+    const litCandle = layout.candles.find(c => c.slot.date === litDate);
+    const litEmpty = layout.empties.find(e => e.slot.date === litDate);
+    const litX = litCandle ? litCandle.x : litEmpty?.x ?? null;
+    for (let si = 0; si < totalSlots; si++) {
+      const s = table.slots[si];
       const candle = layout.candles.find(c => c.slot.date === s.date);
       const empty = layout.empties.find(e => e.slot.date === s.date);
       const x = candle ? candle.x : empty?.x;
       if (x == null) continue;
       let label = '';
-      if (table.mode === 'week') {
-        label = weekdayShort(s.date);
-      } else if (table.mode === 'month') {
+      if (totalSlots > 1) {
         const dayNum = +s.date.slice(8, 10);
-        if (s.date === litDate || dayNum === 1 || dayNum % 5 === 0 || dayNum === totalSlots) {
+        if (slotStep >= 62 * scale) {
+          label = weekdayShort(s.date);
+        } else if (slotStep >= 28 * scale) {
           label = String(dayNum);
+        } else if (s.date === litDate) {
+          label = String(dayNum);
+        } else if (si === 0 || dayNum % 5 === 0 || si === totalSlots - 1) {
+          if (litX == null || Math.abs(x - litX) >= 22 * scale) label = String(dayNum);
         }
       }
       if (!label) continue;
@@ -887,7 +920,14 @@ export function mount(main, route, ctx) {
           : `${dayGap > 0 && dayGap <= 6 ? weekdayOf(slot.date) : dateLong(slot.date)}, ${formatDuration(slot.seconds)}${pauses}`;
 
         const hasStreak = Boolean(streakText && activeRun?.active);
-        const maxW = Math.round(Math.min(280 * scale, Math.max(190, layout.W * 0.25)));
+        const flameTopForW = slot.burning ? todayCandle.wickY - flameClearTop : todayCandle.wickY - 26 * scale;
+        const tallCrowd = layout.candles.filter(c => c !== todayCandle && c.wickY - 24 < flameTopForW);
+        const crowdL = tallCrowd.filter(c => c.x < todayCandle.x);
+        const crowdR = tallCrowd.filter(c => c.x > todayCandle.x);
+        const clearLeft = crowdL.length ? Math.max(...crowdL.map(c => c.x + c.w / 2 + 24)) : 10;
+        const clearRight = crowdR.length ? Math.min(layout.W - 10, ...crowdR.map(c => c.x - c.w / 2 - 24)) : layout.W - 10;
+        const clearSpan = Math.max(240, clearRight - clearLeft);
+        const maxW = Math.round(Math.min(480 * scale, clearSpan, Math.max(220, layout.W * 0.44)));
         let note = existingNotes.find(el => el.classList.contains('cd-note-today') && el.dataset.date === slot.date);
         if (!note) {
           note = h('div', { class: 'cd-note cd-note-today', 'data-date': slot.date },

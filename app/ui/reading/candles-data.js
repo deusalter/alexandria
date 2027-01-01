@@ -150,12 +150,11 @@ export function buildCandleTable(data, { month = null, active = null } = {}) {
 
   const litOnTable = slotDates.map(d => allDays.get(d)).filter(Boolean);
   const peakSeconds = Math.max(0, ...litOnTable.map(d => d.seconds));
-  // Smooth continuous intimacy from 1 day (1.0) through 3 (~0.68) and 7 (~0.43) down to 30 days (0.0).
+  // Smooth continuous intimacy from 1 day (1.0) through 3 (~0.68), 7 (~0.43), 8 (~0.39), 10 (~0.32), 14 (~0.22) down to 30 days (0.0).
   const nearness = Math.max(0, Math.min(1, 1 - Math.log(Math.max(1, slotDates.length)) / Math.log(30)));
-  // Honest candle scale: a short sitting looks clearly burned down rather than stretching to full height.
-  const maxSeconds = mode === 'month'
-    ? Math.max(3600, peakSeconds)
-    : Math.max(peakSeconds, Math.min(3600, Math.max(1800, peakSeconds * 1.35)));
+  // Honest, continuous candle scale: no height jump when moving from a few days to the full month.
+  const nearFloor = 1800 + 1800 * (1 - nearness);
+  const maxSeconds = Math.max(peakSeconds, nearFloor, peakSeconds * (1 + 0.35 * nearness));
   const yesterday = shift(today, -1);
 
   const slots = slotDates.map((date, idx) => {
