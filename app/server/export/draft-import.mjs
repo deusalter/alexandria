@@ -11,6 +11,7 @@ import {
   slugify,
   todayIso,
 } from '../fs-atomic.mjs';
+import { decodeBrokenUtf8 } from '../import/common.mjs';
 import { equationText } from '../import/docx.mjs';
 import { keepPictures } from '../manuscripts/pictures.mjs';
 import { formatChapterId, formatChapterKey } from '../manuscripts/paths.mjs';
@@ -186,8 +187,8 @@ function decodeTextBuffer(buf, warnings = null) {
     try {
       return new TextDecoder('utf-8', { fatal: true }).decode(buf.subarray(3));
     } catch {
-      addWarning(warnings, 'Decoded text using Windows-1252 because the file was not valid UTF-8.');
-      return new TextDecoder('windows-1252').decode(buf.subarray(3));
+      addWarning(warnings, 'Recovered unreadable bytes using Windows-1252 because the file was not valid UTF-8.');
+      return decodeBrokenUtf8(buf.subarray(3));
     }
   }
 
@@ -222,8 +223,8 @@ function decodeTextBuffer(buf, warnings = null) {
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(buf);
   } catch {
-    addWarning(warnings, 'Decoded text using Windows-1252 because the file was not valid UTF-8.');
-    return new TextDecoder('windows-1252').decode(buf);
+    addWarning(warnings, 'Recovered unreadable bytes using Windows-1252 because the file was not valid UTF-8.');
+    return decodeBrokenUtf8(buf);
   }
 }
 
