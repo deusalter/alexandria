@@ -112,7 +112,7 @@ try {
     await page.waitForSelector('.dl-line');
     await page.locator('.dl-line').fill(q);
     await page.locator('.dl-line').press('Enter');
-    await page.waitForFunction(() => document.querySelectorAll('.dl-a .ans-body p').length >= 1 && !document.querySelector('.dl-form')?.hidden);
+    await page.waitForFunction(() => document.querySelectorAll('.dl-a .ans-body p').length >= 1 && !document.querySelector('.dlg[data-busy]'));
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => document.querySelectorAll('.dl-leaf').length === 0);
   }

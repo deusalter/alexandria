@@ -237,7 +237,7 @@ try {
       await p.waitForSelector('.dl-line:focus');
       await p.locator('.dl-line').fill(`Question ${i + 1}?`);
       await p.locator('.dl-line').press('Enter');
-      await p.waitForFunction(() => document.querySelectorAll('.dl-a .ans-body p').length >= 1 && !document.querySelector('.dl-form')?.hidden, null, { timeout: 8000 });
+      await p.waitForFunction(() => document.querySelectorAll('.dl-a .ans-body p').length >= 1 && !document.querySelector('.dlg[data-busy]'), null, { timeout: 8000 });
       await p.keyboard.press('Escape');
       await p.waitForFunction(() => !document.querySelector('.dl-line'));
       await settle(p);

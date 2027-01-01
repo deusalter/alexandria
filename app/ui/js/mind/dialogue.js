@@ -551,6 +551,7 @@ export function dialogue(act) {
       calls: several && now.two && `${2 * now.two.length} calls`,
     });
     const none = !!now.agents && !have.length; // nobody chosen: one line leads to Settings, Agents
+    el.toggleAttribute('data-busy', busy); // an answer is coming
     form.hidden = none && !line.value.trim();
     waits.hidden = !now.next;
     waits.firstChild.textContent = now.next || '';

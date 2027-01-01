@@ -206,7 +206,7 @@ try {
 
       // Sending Book 1 draft clears it across reloads.
       await page2.locator('.dlg .dl-line').press('Enter');
-      await page2.waitForFunction(() => (document.querySelector('.dlg .ans-body')?.textContent || '').includes('Answer to:') && document.querySelector('.dl-form') && !document.querySelector('.dl-form').hidden);
+      await page2.waitForFunction(() => (document.querySelector('.dlg .ans-body')?.textContent || '').includes('Answer to:') && document.querySelector('.dl-form') && !document.querySelector('.dlg[data-busy]'));
       await page2.keyboard.press('Escape');
       await page2.waitForSelector('.dlg', { state: 'detached' });
       await settleStore(page2);

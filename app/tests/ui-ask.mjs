@@ -113,7 +113,7 @@ try {
     await line.fill(words);
     await line.press('Enter');
   };
-  const rests = () => page.waitForFunction(() => document.querySelector('.dl-form') && !document.querySelector('.dl-form').hidden);
+  const rests = () => page.waitForFunction(() => document.querySelector('.dl-form') && !document.querySelector('.dlg[data-busy]'));
   /** Something else was written to the archive, and it has been read again. */
   const news = () => page.evaluate(async () => (await import('/ui/js/state.js')).state.place.follow());
   const wordsOf = () => page.locator('.dl-a .ans-body').allInnerTexts();
