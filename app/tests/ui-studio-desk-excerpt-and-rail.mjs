@@ -51,7 +51,9 @@ await check('project desk excerpt starts at a whole sentence up to the caret wit
 
   const giantTail = 'where the lanterns swung in pairs above the pitch kettles.';
   const giantSingleSentence = 'On day 1 Mr. Hale walked the shingle spit. On day 2 Mr. Hale checked the sluice. '
-    + 'From the high ridge above the harbour the surveyors watched the long winter swell break over the outer shingle bar and roll into the narrow sound where the timber barges lay moored end to end beneath the low grey clouds that promised another three days of east wind and salt sleet across every lane in the parish, across the flooded causeway and the old rope-walk, past the lime kilns and the stone customs house where the clerks tallied every cask of tallow and bundle of oak staves before dusk fell over the wet slates, past the watchman lighting the green beacon on the south breakwater while the ferryman hauled his skiff above the high-water stones and the parish bell rang out across the mudflats toward the salt pans, the cooperage, the boatyard sheds, the chandler’s loft, the sailmaker’s bench, and the narrow stone alleyways leading down to the dry-dock gates beside the outer wharf ' + giantTail;
+    + 'From the high ridge above the harbour the surveyors watched '
+    + Array.from({ length: 24 }, (_, i) => `the salt swell crossing stone marker ${i + 1} along the outer causeway beside the wet timber wharves`).join(', ')
+    + ' ' + giantTail;
 
   const verseTail = 'Line 60 holds the harbour bell until dawn';
   const verseNoStops = Array.from({ length: 59 }, (_, i) => `Line ${i + 1} crosses the cold marsh before tide`).concat([verseTail]).join('\n');
