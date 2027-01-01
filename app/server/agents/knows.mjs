@@ -787,9 +787,11 @@ async function loadPartB(archiveDir, {
     const safeAgent = checked.allowed.find((t) => t && t.by !== 'you' && t.status === 'done' && t.text);
     const safeHuman = checked.allowed.find((t) => t && t.by === 'you' && t.text);
     if (!safeAgent || !safeHuman) return null;
-    if (checked.excludedIds.size === 0) return out;
+    const turnIds = [safeHuman.id, safeAgent.id].filter(Boolean);
+    if (checked.excludedIds.size === 0) return { ...out, turnIds };
     return {
       ...out,
+      turnIds,
       question: given(safeHuman.text).trim(),
       rawAnswer: safeAgent.text,
       answer: firstSentences(safeAgent.text, SHORT_ANSWER_MAX_CHARS),
@@ -849,6 +851,7 @@ async function loadPartB(archiveDir, {
       anchorRef: cand.ref,
       workId,
       textId: cand.textId,
+      ...(cand.turnIds?.length ? { turnIds: cand.turnIds } : {}),
       kind: 'prior-question',
       by: cand.agentId,
       byName: cand.agentLabel,
@@ -885,6 +888,7 @@ async function loadPartB(archiveDir, {
         anchorRef: cand.ref,
         workId,
         textId: cand.textId,
+        ...(cand.turnIds?.length ? { turnIds: cand.turnIds } : {}),
         kind: 'prior-question-title',
         by: cand.agentId,
         byName: cand.agentLabel,
@@ -1385,9 +1389,11 @@ async function loadEarlierThreadsForRef(archiveDir, {
     const safeAgent = checked.allowed.find((t) => t && t.by !== 'you' && t.status === 'done' && t.text);
     const safeHuman = checked.allowed.find((t) => t && t.by === 'you' && t.text);
     if (!safeAgent || !safeHuman || await tells(given(safeHuman.text), given(safeAgent.text))) return null;
-    if (checked.excludedIds.size === 0) return out;
+    const turnIds = [safeHuman.id, safeAgent.id].filter(Boolean);
+    if (checked.excludedIds.size === 0) return { ...out, turnIds };
     return {
       ...out,
+      turnIds,
       question: given(safeHuman.text).trim(),
       rawAnswer: given(safeAgent.text).trim(),
       answer: firstSentences(given(safeAgent.text).trim(), SHORT_ANSWER_MAX_CHARS),
@@ -1442,6 +1448,7 @@ async function loadEarlierThreadsForRef(archiveDir, {
       ref: cand.id,
       anchorRef: cand.ref,
       href: cand.href,
+      ...(cand.turnIds?.length ? { turnIds: cand.turnIds } : {}),
       kind: 'prior-question',
       by: cand.agentId,
       byName: cand.agentLabel,
@@ -1471,6 +1478,7 @@ async function loadEarlierThreadsForRef(archiveDir, {
         ref: cand.id,
         anchorRef: cand.ref,
         href: cand.href,
+        ...(cand.turnIds?.length ? { turnIds: cand.turnIds } : {}),
         kind: 'prior-question-title',
         by: cand.agentId,
         byName: cand.agentLabel,
@@ -2008,11 +2016,13 @@ async function gatherDayContext(
       if (!hasDoneAnswer) continue;
 
       const lines = [];
+      const sentTurnIds = [];
       let firstQuestion = '';
       for (const t of allowedTurns) {
         if (t.by !== 'you' && t.status !== 'done') continue;
         const cleaned = scrub(t.text);
         if (!cleaned) continue;
+        if (t.id) sentTurnIds.push(t.id);
         if (t.by === 'you') {
           if (!firstQuestion) firstQuestion = cleaned;
           lines.push(`Q: ${clipText(cleaned, 240)}`);
@@ -2027,6 +2037,7 @@ async function gatherDayContext(
         ref: row.id,
         ...(fullThread.anchor?.workId ? { workId: fullThread.anchor.workId } : {}),
         ...(fullThread.anchor?.textId ? { textId: fullThread.anchor.textId } : {}),
+        ...(sentTurnIds.length ? { turnIds: sentTurnIds } : {}),
         kind: 'prior-question',
         date: dayDate,
         title: clipText(firstQuestion || row.prompt || row.id, 80),

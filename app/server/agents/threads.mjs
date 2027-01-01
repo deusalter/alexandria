@@ -1260,7 +1260,7 @@ export async function filterPriorTurnsForPrivacy(
 
   const currentThreadId = typeof thread?.id === 'string' ? thread.id.trim().toLowerCase() : '';
 
-  const evaluateReferencedConversation = async (targetThreadId, targetTurnId, recAt, refStr, itemWorkId = null) => {
+  const evaluateReferencedConversation = async (targetThreadId, targetTurnId, recAt, refStr, itemWorkId = null, itemTurnIds = null) => {
     const cleanTarget = targetThreadId.toLowerCase();
     // Check direct exclusions / leave-outs on the referenced conversation id itself.
     if (hasExclusions) {
@@ -1318,7 +1318,22 @@ export async function filterPriorTurnsForPrivacy(
       }
       return null;
     }
-    // Whole-conversation reference (e.g. `prior-question` / `prior-question-title`):
+    // When the outbound record recorded the exact turnIds that were sent from this conversation,
+    // verify those exact turns (so an already-excluded sibling turn never taints a clean turn).
+    if (Array.isArray(itemTurnIds) && itemTurnIds.length > 0) {
+      const turnIdSet = new Set((res.thread.turns || []).map((t) => t?.id).filter(Boolean));
+      for (const tid of itemTurnIds) {
+        if (!turnIdSet.has(tid)) {
+          return { ref: `${cleanTarget}:${tid}`, hit: { ref: `${cleanTarget}:${tid}`, reason: 'Earlier turn could not be read.' } };
+        }
+        if (res.excludedIds.has(tid)) {
+          const ex = res.excluded.find((e) => e.ref === `${cleanTarget}:${tid}`) || firstExcluded;
+          return { ref: `${cleanTarget}:${tid}`, hit: makeHit(ex) };
+        }
+      }
+      return null;
+    }
+    // Whole-conversation reference without recorded turnIds:
     // exclude if any turn that existed when this record was written is now excluded, or no finished answer remains.
     const recMs = recAt ? Date.parse(recAt) : NaN;
     const hasExcludedBeforeRec = (res.thread.turns || []).some((t) => {
@@ -1396,7 +1411,7 @@ export async function filterPriorTurnsForPrivacy(
           }
           continue;
         }
-        const transitiveHit = await evaluateReferencedConversation(targetTid, targetTurnId, rec.at, refStr, it.workId || null);
+        const transitiveHit = await evaluateReferencedConversation(targetTid, targetTurnId, rec.at, refStr, it.workId || null, it.turnIds || null);
         if (transitiveHit) return transitiveHit;
         continue;
       }
