@@ -753,6 +753,8 @@ export function mount(main, _route, ctx) {
       keptNotes.add(leaf);
       pruneNotes();
       leaf.classList.remove('is-center', 'is-right', 'is-left', 'has-ground');
+      leaf.style.left = '0px';
+      leaf.style.top = '0px';
       leaf.style.maxWidth = leafMaxW + 'px';
       const capHead = leaf.querySelector('.cd-cap-head');
       capHead.firstChild.textContent = dateLong(slot.date);
@@ -893,6 +895,8 @@ export function mount(main, _route, ctx) {
         todayNote = note;
         keptNotes.add(note);
         note.classList.remove('is-center', 'is-right', 'is-left', 'has-ground');
+        note.style.left = '0px';
+        note.style.top = '0px';
         note.style.maxWidth = maxW + 'px';
         let streakDiv = note.querySelector('.cd-note-streak');
         if (hasStreak) {

@@ -203,16 +203,30 @@ try {
     });
     return {
       ready: installed,
-      waitForHeld: () => heldCount > 0 ? Promise.resolve() : new Promise(r => waiters.push(r)),
+      waitForHeld: (ms = 8000) => heldCount > 0 ? Promise.resolve() : new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`Timed out waiting for held route: ${urlPattern}`)), ms);
+        waiters.push(() => { clearTimeout(timer); resolve(); });
+      }),
       release: () => release(),
     };
   }
+
+  // Force w-headed-scan chapter metadata to load on demand so openBook() makes a real network request.
+  const unloadHeadedBook = async (p) => p.evaluate(async () => {
+    const { A } = await import('/ui/js/archive.js');
+    A.meta = { ...(A.meta || {}), chaptersOnDemand: true };
+    A.texts = A.texts.filter(t => t.workId !== 'w-headed-scan');
+    const w = A.get('w-headed-scan');
+    if (w) { w.chapterCount = 1; w.anchorTexts = []; }
+    A.reindex();
+  });
 
   await check('Your reading keeps focus and mouse press on Still reading when late book metadata arrives between focus and Enter or between mousedown and mouseup', async () => {
     const chWords = headedBlocks.reduce((s, b) => s + b.text.split(/\s+/).filter(Boolean).length, 0);
     // 1. Laid table: late /api/works/w-headed-scan/texts arrives BETWEEN focus and Enter
     {
       const p = await openPage();
+      await unloadHeadedBook(p);
       await p.route('**/api/reading/sessions*', route => route.fulfill({ json: { rows: [], active: null } }));
       const textsGate = makeGate(p, '**/api/works/w-headed-scan/texts*');
       await textsGate.ready;
@@ -260,6 +274,7 @@ try {
     // 2. Laid table: late /api/works/w-headed-scan/texts arrives BETWEEN mousedown and mouseup
     {
       const p = await openPage();
+      await unloadHeadedBook(p);
       await p.route('**/api/reading/sessions*', route => route.fulfill({ json: { rows: [], active: null } }));
       const textsGate = makeGate(p, '**/api/works/w-headed-scan/texts*');
       await textsGate.ready;
@@ -301,6 +316,7 @@ try {
     };
     for (const how of ['enter', 'mouse']) {
       const p = await openPage();
+      await unloadHeadedBook(p);
       await p.clock.setFixedTime(new Date('2026-12-26T21:00:00Z'));
       await p.route('**/api/reading/sessions*', route => route.fulfill({ json: { rows: [sessionRow], active: null } }));
       const textsGate = makeGate(p, '**/api/works/w-headed-scan/texts*');
