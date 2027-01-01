@@ -200,7 +200,15 @@ export async function authenticateContext(ctx, srv, { asNew = false } = {}) {
         let state;
         Object.defineProperty(window, 'ALEXANDRIA_STATE', {
           configurable: true, enumerable: true, get: () => state,
-          set(v) { if (v && typeof v === 'object' && typeof v.type?.turned !== 'boolean') v.type = { ...v.type, turned: false }; state = v; },
+          set(v) {
+            if (v && typeof v === 'object' && typeof v.type?.turned !== 'boolean') v.type = { ...v.type, turned: false };
+            state = v;
+            // ?fresh forgets all of that again as the app starts: the same answer then, as long as nothing was chosen.
+            if (/[?&]fresh(?:=|&|$)/.test(location.search)) import('/ui/js/store.js').then(({ store }) => {
+              const get = store.get;
+              store.get = (key, fallback) => { const x = get.call(store, key, fallback); return key === 'type' && typeof x?.turned !== 'boolean' ? { ...x, turned: false } : x; };
+            }).catch(() => {});
+          },
         });
       }
       window.localStorage.setItem('alexandria.token', token);
