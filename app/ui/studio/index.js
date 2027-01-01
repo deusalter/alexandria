@@ -51,7 +51,7 @@ export function mount(host, route, ctx) {
   let desk = null, deskStarted = false, type = { ...TYPE, near: true, ...fit({ ...TYPE, ...store.get('type.studio', {}) }) }, dead = false, parked = Boolean(ctx.startParked), draft = null, ed = null, view = null, sides = null, geo = null, plans = null;
 
   // ---- the parts ----
-  const page = h('div', { class: 'page reading studio writing-page even' }), run = h('div', { class: 'desk-run' }), place = h('div', { class: 'read-place' }), status = h('div', { class: 'read-status', role: 'status' }), dock = h('div', { class: 'desk-dock', hidden: true }); page.append(run);
+  const page = h('div', { class: 'page reading studio writing-page even', 'data-ms': ms.id }), run = h('div', { class: 'desk-run' }), place = h('div', { class: 'read-place' }), status = h('div', { class: 'read-status', role: 'status' }), dock = h('div', { class: 'desk-dock', hidden: true }); page.append(run);
   const word = (name, key, fn) => h('button', { type: 'button', ...(key ? keyed(key, name) : {}), onclick: (e) => fn(e.currentTarget) }, name);
   const splitHere = (fromKey = true) => {
     if (!view) return;

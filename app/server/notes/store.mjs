@@ -855,8 +855,8 @@ export async function listNoteNames(archiveDir) {
 export async function studioNotes(archiveDir) {
   const { db } = await forDisplay(archiveDir, false, true);
   return db.prepare(`
-    SELECT path, folder, title, opening, words, aliases_json, mtime_ms FROM
-      (SELECT path, folder, title, opening, words, aliases_json, mtime_ms, kind FROM files ORDER BY path LIMIT 5000)
+    SELECT path, folder, title, opening, words, aliases_json, tags_json, headings_json, frontmatter_json, mtime_ms FROM
+      (SELECT path, folder, title, opening, words, aliases_json, tags_json, headings_json, frontmatter_json, mtime_ms, kind FROM files ORDER BY path LIMIT 5000)
     WHERE kind = 'markdown' ORDER BY path
   `).all();
 }
@@ -1042,7 +1042,7 @@ export async function listNotes(
 
   const totalRow = db.prepare(`SELECT COUNT(*) AS c FROM files f ${whereSql}`).get(...params);
   const rows = db.prepare(`
-    SELECT path, folder, name, ext, kind, title, opening, words, mtime_ms, size, has_frontmatter, tags_json, aliases_json
+    SELECT path, folder, name, ext, kind, title, opening, words, mtime_ms, size, has_frontmatter, tags_json, aliases_json, headings_json, frontmatter_json
     FROM files f
     ${whereSql}
     ${orderSql}
@@ -1080,6 +1080,8 @@ export async function listNotes(
       hasFrontMatter: Boolean(r.has_frontmatter),
       tags: JSON.parse(r.tags_json || '[]'),
       aliases: JSON.parse(r.aliases_json || '[]'),
+      headings: JSON.parse(r.headings_json || '[]'),
+      frontmatter: JSON.parse(r.frontmatter_json || '{}'),
       allowAgents: access(r.path).allowed,
     })),
   };

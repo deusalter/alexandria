@@ -99,6 +99,7 @@ let wired = false;
 let finderOpen = false;
 let adoptedNotes = null; // { col, host, parent, next }
 let adoptedStudioDrawer = null; // live studio.drawer placed into #rail-here via placeIn()
+let lastStudioMsId = ''; // last manuscript viewed in Studio so Sources/Bring in stay with it
 let adoptedLibAdd = null; // { btn, btnParent, btnNext, url, urlParent, urlNext }
 let dismissPeekOnUp = false;
 let contextSeq = 0;
@@ -1644,41 +1645,140 @@ function drawReaderRail(host, seq) {
   requestAnimationFrame(() => revealActiveInPane(list, '.rh-ch.on, .rh-item.on'));
 }
 
+function activeFolderForStudio() {
+  const r = state.route;
+  if (r.surface !== 'studio') return '';
+  const arg = String(r.arg || '');
+  if (arg.startsWith('folder/')) return dec(arg.slice('folder/'.length)).replace(/^\/+|\/+$/g, '');
+  if (arg === 'projects') return String(document.querySelector('#main .page.studio-home[data-folder]')?.dataset?.folder || '').replace(/^\/+|\/+$/g, '');
+  return '';
+}
+
 function activeManuscriptForStudio() {
   const all = A.manuscripts || [];
   if (!all.length) return null;
   const r = state.route;
-  const raw = r.surface === 'studio'
-    ? (r.arg && r.arg !== 'projects' && r.arg !== 'new' && !r.arg.startsWith('folder/') ? r.arg : lastText('studio'))
-    : (['export', 'questions'].includes(r.surface) && r.arg ? r.arg : lastText('studio'));
+  if (r.surface === 'studio') {
+    const arg = String(r.arg || '');
+    if (arg === 'new' || arg.startsWith('folder/')) return null;
+    if (arg === 'projects') {
+      const delegated = document.querySelector('#main .page.studio-table[data-ms]')?.dataset?.ms;
+      return delegated ? (all.find(m => m.id === delegated) || null) : null;
+    }
+    if (arg) {
+      const msId = arg.split('/')[0];
+      return all.find(m => m.id === msId) || null;
+    }
+    const raw = lastText('studio');
+    const msId = String(raw || '').split('/')[0];
+    return all.find(m => m.id === msId) || all[0];
+  }
+  if (['export', 'questions'].includes(r.surface) && r.arg) {
+    const msId = String(r.arg).split('/')[0];
+    return all.find(m => m.id === msId) || null;
+  }
+  const raw = lastStudioMsId || lastText('studio');
   const msId = String(raw || '').split('/')[0];
   return all.find(m => m.id === msId) || all[0];
 }
 
 function drawStudioRail(host, seq) {
   const all = A.manuscripts || [];
-  const ms = activeManuscriptForStudio();
   const r = state.route;
-  const activeChN = r.surface === 'studio' && r.arg && /^\d+$/.test(String(r.arg).split('/')[1] || '')
-    ? Number(String(r.arg).split('/')[1])
+  const arg = String(r.arg || '');
+  const folder = activeFolderForStudio();
+  const isProjects = r.surface === 'studio' && arg === 'projects' && !folder && !document.querySelector('#main .page.studio-table[data-ms]');
+  const isNew = r.surface === 'studio' && arg === 'new';
+
+  if (folder) {
+    releaseStudioDrawer();
+    host.classList.remove('is-studio');
+    const folderLabel = folder.split('/').pop() || folder;
+    const head = h('div', { class: 'rh-head' },
+      h('a', {
+        href: '#studio/folder/' + enc(folder),
+        class: 'rh-title rh-title-link on',
+        'aria-current': 'page',
+        title: folder,
+      }, folderLabel),
+    );
+    const toolsGroup = h('div', { class: 'rh-group' },
+      h('h2', { class: 'rh-label' }, 'Project'),
+      h('a', { href: '#human-memory/f/' + enc(folder), class: 'rh-item rh-studio-notes', title: folder }, h('span', { class: 'rh-name' }, 'In Notes')),
+      h('a', { href: '#sources', class: 'rh-item' }, h('span', { class: 'rh-name' }, 'Sources')),
+      h('a', { href: '#bring-in', class: 'rh-item' }, h('span', { class: 'rh-name' }, 'Bring in')),
+    );
+    const projGroup = h('div', { class: 'rh-group rh-projects' },
+      h('h2', { class: 'rh-label' }, 'Projects'),
+      h('div', { class: 'rh-proj-list' },
+        ...all.slice(0, 2).map(m =>
+          h('a', { href: `#studio/${m.id}/home`, class: 'rh-item rh-sub', title: m.title || 'Untitled' }, m.title || 'Untitled')),
+        h('a', { href: '#studio/projects', class: 'rh-item rh-sub' }, 'All projects'),
+      ),
+    );
+    redrawRail(host, [head, h('div', { class: 'rh-scroll', 'data-folder': folder }, toolsGroup, projGroup)]);
+    return;
+  }
+
+  if (isProjects) {
+    releaseStudioDrawer();
+    host.classList.remove('is-studio');
+    const projGroup = h('div', { class: 'rh-group rh-projects' },
+      h('h2', { class: 'rh-label' }, 'Projects'),
+      ...all.map(m =>
+        h('a', { href: `#studio/${m.id}/home`, class: 'rh-item', title: m.title || 'Untitled' },
+          h('span', { class: 'rh-name' }, m.title || 'Untitled'))),
+      h('a', { href: '#studio/projects', class: 'rh-item on', 'aria-current': 'page' }, h('span', { class: 'rh-name' }, 'All projects')),
+    );
+    const actsGroup = h('div', { class: 'rh-group' },
+      h('a', { href: '#studio/new', class: 'rh-item rh-sub' }, 'New project'),
+      h('a', { href: '#bring-in', class: 'rh-item rh-sub' }, 'Bring in'),
+      h('a', { href: '#sources', class: 'rh-item rh-sub' }, 'Sources'),
+    );
+    redrawRail(host, [h('div', { class: 'rh-scroll', 'data-studio-view': 'projects' }, projGroup, actsGroup)]);
+    return;
+  }
+
+  if (isNew) {
+    releaseStudioDrawer();
+    host.classList.remove('is-studio');
+    const head = h('div', { class: 'rh-head' }, h('span', { class: 'rh-title' }, 'New project'));
+    const projGroup = h('div', { class: 'rh-group rh-projects' },
+      h('h2', { class: 'rh-label' }, 'Projects'),
+      ...all.slice(0, 3).map(m =>
+        h('a', { href: `#studio/${m.id}/home`, class: 'rh-item rh-sub', title: m.title || 'Untitled' }, m.title || 'Untitled')),
+      all.length ? h('a', { href: '#studio/projects', class: 'rh-item rh-sub' }, 'All projects') : null,
+      h('a', { href: '#bring-in', class: 'rh-item rh-sub' }, 'Bring in'),
+    );
+    redrawRail(host, [head, h('div', { class: 'rh-scroll', 'data-studio-view': 'new' }, projGroup)]);
+    return;
+  }
+
+  const ms = activeManuscriptForStudio();
+  const activeChN = r.surface === 'studio' && arg && /^\d+$/.test(arg.split('/')[1] || '')
+    ? Number(arg.split('/')[1])
     : null;
-  const isHome = r.surface === 'studio' && (!r.arg || r.arg.endsWith('/home')) && !document.querySelector('#main .writing-page');
-  const isProjects = r.surface === 'studio' && r.arg === 'projects';
+  const isHome = r.surface === 'studio' && (!arg || arg.endsWith('/home') || arg.endsWith('/table')) && !document.querySelector('#main .writing-page');
 
   if (!ms) {
     releaseStudioDrawer();
     host.classList.remove('is-studio');
     redrawRail(host, [h('div', { class: 'rh-scroll' },
-      h('p', { class: 'rh-empty' }, 'No manuscripts yet'),
+      all.length
+        ? h('a', { href: '#studio/projects', class: 'rh-item' }, 'All projects')
+        : h('p', { class: 'rh-empty' }, 'No manuscripts yet'),
       h('a', { href: '#studio/new', class: 'rh-item' }, 'Start writing'),
       h('a', { href: '#bring-in', class: 'rh-item' }, 'Bring in a draft'),
     )]);
     return;
   }
 
+  lastStudioMsId = ms.id;
   host.classList.add('is-studio');
   const chapters = ms.chapters || [];
-  const onWritingPage = r.surface === 'studio' && !!document.querySelector('#main .writing-page:not(.blank-sheet)');
+  const writingPage = r.surface === 'studio' ? document.querySelector('#main .writing-page:not(.blank-sheet)') : null;
+  const writingMsId = writingPage?.dataset?.ms || state.place?.id || '';
+  const onWritingPage = Boolean(writingPage) && (!writingMsId || writingMsId === ms.id);
   const railDocked = !isFolded();
   const studioDrawer = onWritingPage && railDocked && state.place?.drawer && typeof state.place.drawer.placeIn === 'function'
     ? state.place.drawer
@@ -1698,12 +1798,14 @@ function drawStudioRail(host, seq) {
       document.getElementById('main')?.focus({ preventScroll: true });
     }
     if (peeking) setPeek(false, { immediate: true });
-    if (state.route?.surface === 'studio' && document.querySelector('#main .writing-page')) {
+    const wp = document.querySelector('#main .writing-page:not(.blank-sheet)');
+    const wpId = wp?.dataset?.ms || state.place?.id || '';
+    if (state.route?.surface === 'studio' && wp && (!wpId || wpId === ms.id)) {
       emit('studio:panel', which);
     } else {
       const ch = lastChapterOf(ms) || chapters[0];
       const chN = ch?.n || 1;
-      const fromHome = state.route?.surface === 'studio' && !document.querySelector('#main .writing-page:not(.blank-sheet)');
+      const fromHome = state.route?.surface === 'studio' && !wp;
       go(`#studio/${ms.id}/${String(chN).padStart(2, '0')}?panel=${which}${fromHome ? '&from=home' : ''}`);
     }
   };
@@ -2034,13 +2136,24 @@ export function syncRailHighlight() {
       }
     }
   } else if (r.surface === 'studio') {
+    const folder = activeFolderForStudio();
+    if (folder) {
+      if (host.querySelector('.rh-scroll[data-folder]')?.dataset?.folder !== folder) return drawRailContext();
+      return;
+    }
     const ms = activeManuscriptForStudio();
+    if (!ms) {
+      const wantView = r.arg === 'projects' ? 'projects' : r.arg === 'new' ? 'new' : '';
+      if (!wantView || host.querySelector('.rh-scroll[data-studio-view]')?.dataset?.studioView !== wantView) return drawRailContext();
+      return;
+    }
     if (adoptedStudioDrawer) {
       const slot = host.querySelector('.rh-studio-drawer[data-ms]');
-      if (slot && ms && slot.dataset.ms === ms.id && slot.contains(adoptedStudioDrawer.el)) return;
+      if (slot && slot.dataset.ms === ms.id && slot.contains(adoptedStudioDrawer.el)) return;
+      return drawRailContext();
     }
     const scroll = host.querySelector('.rh-chapters[data-ms], .rh-scroll[data-ms]');
-    if (!scroll || !ms || scroll.dataset.ms !== ms.id) return drawRailContext();
+    if (!scroll || scroll.dataset.ms !== ms.id) return drawRailContext();
     const chN = r.arg && /^\d+$/.test(String(r.arg).split('/')[1] || '') ? String(Number(String(r.arg).split('/')[1])) : '';
     for (const a of scroll.querySelectorAll('.rh-ch')) {
       const on = chN !== '' && a.dataset.ch === chN;
@@ -2994,12 +3107,16 @@ export function initRail() {
     if (drawer && state.route?.surface === 'studio') drawRailContext();
     else releaseStudioDrawer();
   });
+  on('studio:project', () => {
+    if (isLeft() && state.route?.surface === 'studio') drawRailContext();
+  });
   on('manuscripts:changed', () => {
     if (!isLeft()) return;
     syncPlaceResumes();
     if (state.route?.surface !== 'studio') return;
     const host = document.getElementById('rail-here');
-    if (adoptedStudioDrawer && host?.querySelector('.rh-studio-drawer')?.contains(adoptedStudioDrawer.el)) return;
+    const slot = host?.querySelector('.rh-studio-drawer');
+    if (adoptedStudioDrawer && slot?.dataset?.ms === activeManuscriptForStudio()?.id && slot.contains(adoptedStudioDrawer.el)) return;
     drawRailContext({ background: true });
   });
   on('notes:changed', () => {
@@ -3049,7 +3166,8 @@ export function initRail() {
     if (!isLeft()) return;
     syncPlaceResumes({ forceNotes: true });
     const host = document.getElementById('rail-here');
-    if (adoptedStudioDrawer && host?.querySelector('.rh-studio-drawer')?.contains(adoptedStudioDrawer.el)) return;
+    const slot = host?.querySelector('.rh-studio-drawer');
+    if (adoptedStudioDrawer && slot?.dataset?.ms === activeManuscriptForStudio()?.id && slot.contains(adoptedStudioDrawer.el)) return;
     drawRailContext({ background: true });
   });
   on('reader:place', ({ workId, headingIndex, counted } = {}) => {
