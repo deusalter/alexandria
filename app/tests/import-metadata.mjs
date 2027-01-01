@@ -868,7 +868,7 @@ async function run() {
         author: [{ given: 'Catalogue', family: 'Author' }],
         issued: { 'date-parts': [[1901]] },
         'x-alexandria': {
-          attachments: [{ filename: 'study.txt', mediaType: 'text/plain' }],
+          attachments: [{ filename: 'study.txt', path: `scholar/files/${srcId}/study.txt`, mimeType: 'text/plain' }],
         },
       }, null, 2), 'utf8');
 
