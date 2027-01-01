@@ -55,7 +55,7 @@ const GROUPS = [
     subs: ['Drafts', 'Published'],
     count: 34,
     titles: [
-      'On Keeping a Working Notebook', 'Against Smooth Interfaces', 'The Architecture of Indexes',
+      'On Keeping a Working Notebook', 'Against Smooth Interfaces', 'Notes on Reference Works',
       'Marginalia as Slow Correspondence', 'Paper Grain and Memory', 'How Long Should a Chapter Be',
       'The Quietness of Good Tools', 'Typography of Reference Books',
     ],

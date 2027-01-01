@@ -3379,15 +3379,20 @@ export async function newestNotes(P, first = null) {
     );
   };
 
-  const quietRow = n => {
-    const say = n.mtimeMs ? when(n.mtimeMs) : '';
-    return h(
-      'a',
-      { class: 'fp-row cat-item', href: toNote(n.path), 'data-id': n.path },
-      h('b', null, n.title || stem(n.path)),
-      h('i', { class: 'cat-dot', 'aria-hidden': 'true' }),
-      say ? h('span', { class: 'fp-when' }, say) : null,
-    );
+  const quietRows = list => {
+    let lastDate = '';
+    return list.map(n => {
+      const now = n.mtimeMs ? when(n.mtimeMs) : '';
+      const say = now === lastDate ? '' : now;
+      lastDate = now;
+      return h(
+        'a',
+        { class: 'fp-row cat-item' + (say ? ' has-when' : ''), href: toNote(n.path), 'data-id': n.path },
+        h('b', null, n.title || stem(n.path)),
+        say ? h('i', { class: 'cat-dot', 'aria-hidden': 'true' }) : null,
+        say ? h('span', { class: 'fp-when' }, say) : null,
+      );
+    });
   };
 
   const folderOrder = [...topFolders]
@@ -3419,7 +3424,7 @@ export async function newestNotes(P, first = null) {
             ]),
           )
         : null,
-      shown.length ? h('div', { class: 'cat-list' }, shown.map(quietRow)) : null,
+      shown.length ? h('div', { class: 'cat-list' }, quietRows(shown)) : null,
       more > 0
         ? h('a', { class: 'cat-more', href: toFolder(f.path) }, shown.length ? `${more.toLocaleString()} more` : `All ${totalIn.toLocaleString()}`)
         : null,
@@ -3430,11 +3435,11 @@ export async function newestNotes(P, first = null) {
   let flatMoreBtn = null;
   if (leaves.length && looseNotes.length) {
     const shownLoose = looseNotes.slice(0, PER_FOLDER);
-    const looseList = h('div', { class: 'cat-list' }, shownLoose.map(quietRow));
+    const looseList = h('div', { class: 'cat-list' }, quietRows(shownLoose));
     const looseMore = looseNotes.length > PER_FOLDER
       ? b(`${(looseNotes.length - PER_FOLDER).toLocaleString()} more`, e => {
           const btn = e.currentTarget;
-          const rest = looseNotes.slice(PER_FOLDER).map(quietRow);
+          const rest = quietRows(looseNotes.slice(PER_FOLDER));
           looseList.append(...rest);
           btn.remove();
           rest[0]?.focus();
@@ -3458,7 +3463,7 @@ export async function newestNotes(P, first = null) {
 
   let flatIndex = null;
   if (!leaves.length && looseNotes.length) {
-    const flatGrid = h('div', { class: 'cat-flat' }, looseNotes.map(quietRow));
+    const flatGrid = h('div', { class: 'cat-flat' }, quietRows(looseNotes));
     let asked = allNotes.length;
     if (totalNotes > asked) {
       flatMoreBtn = b(`${(totalNotes - asked).toLocaleString()} more`, async e => {
@@ -3468,7 +3473,7 @@ export async function newestNotes(P, first = null) {
           if (!btn.isConnected) return;
           const moreNotes = (next?.notes || []).filter(n => isNote(n.path) && !leadPaths.has(n.path));
           asked += (next?.notes || []).length;
-          const addedEls = moreNotes.map(quietRow);
+          const addedEls = quietRows(moreNotes);
           flatGrid.append(...addedEls);
           const left = (next?.total || totalNotes) - asked;
           if (left > 0 && moreNotes.length) btn.textContent = `${left.toLocaleString()} more`;
