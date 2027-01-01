@@ -80,6 +80,12 @@ const longBook = seedBook('w-foot-long', {
   chTitle: 'Inferno: Canto XXXIV — The Frozen Lake',
   chLabel: 'Canto XXXIV',
 });
+const longChBook = seedBook('w-foot-longch', {
+  title: 'A Winter Chronicle of the Northern Soundings',
+  short: 'A Winter Chronicle of the Northern Soundings',
+  chTitle: 'Part III: Astronomical Observations of the Northern Coast',
+  chLabel: 'Part III: Astronomical Observations of the Northern Coast',
+});
 
 let srv = null, browser = null;
 const pageErrors = [];
@@ -391,7 +397,7 @@ try {
     await authenticateContext(ctx, srv);
     const page = await ctx.newPage();
     page.on('pageerror', (e) => pageErrors.push(`way-back-resize: ${e.message}`));
-    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#reader/${longBook.id}`, { waitUntil: 'load' });
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#reader/${longChBook.id}`, { waitUntil: 'load' });
     await page.waitForSelector('.book.turned.spread .blk', { timeout: 15000 });
     await page.waitForFunction(() => Boolean(document.querySelector('.read-foot .read-n')?.textContent), null, { timeout: 15000 });
     await page.keyboard.press('Alt+c');
