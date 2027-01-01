@@ -45,7 +45,7 @@ const [
   },
   { attachArchiveEvents, broadcastArchiveChange, closeEventStreams },
   { notePeerActivity, startSyncMonitor, stopSyncMonitor },
-  { clearArchiveOpening, noteArchiveOpening },
+  { assertTestAppDataInTempDir, clearArchiveOpening, isTestSuiteProcess, noteArchiveOpening },
   { recordHistoryActivity, startHistoryScheduler, stopHistoryScheduler },
   { finishMove },
   { finishSplit },
@@ -483,6 +483,9 @@ export async function startServer({
   routesDir,
   token,
 } = {}) {
+  if (isTestSuiteProcess() || process.env.ALEXANDRIA_TEST_REQUIRE_TEMP_APP_DATA === '1') {
+    assertTestAppDataInTempDir('server');
+  }
   const resolvedArchiveDir = path.resolve(archiveDir || DEFAULT_ARCHIVE);
   const bindHost = BIND_HOST;
   if (host && host !== BIND_HOST) {

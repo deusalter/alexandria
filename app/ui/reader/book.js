@@ -73,7 +73,7 @@ export function openBook(ctx, id) {
   const textOrder = chapters.map((c) => c.id);
   const headingIdsByText = new Map();
   for (const hd of headings) {
-    if (hd.opening) continue;
+    if (hd.opening || !hd.blockId) continue;
     let set = headingIdsByText.get(hd.textId);
     if (!set) { set = new Set(); headingIdsByText.set(hd.textId, set); }
     set.add(hd.blockId);
@@ -108,7 +108,7 @@ export function openBook(ctx, id) {
       const needsOwn = own.has(b.id);
       const needsLang = Boolean(b.lang && written(b.lang) !== b.lang);
       if (!isFoundHead && !needsOwn && !needsLang) return b;
-      return { ...b, ...(needsOwn && { own: own.get(b.id) }), ...(needsLang && { lang: written(b.lang) }), ...(isFoundHead && { kind: 'h', foundHeading: true }) };
+      return { ...b, ...(needsOwn && { own: own.get(b.id) }), ...(needsLang && { lang: written(b.lang) }), ...(isFoundHead && { kind: 'h', level: 2, foundHeading: true }) };
     }), footnotes: notes, marks: marks(textId, blocks) };
   }
 

@@ -66,12 +66,12 @@ function lineSlice(text, lineOffsets, lineNum) {
   return text.slice(start, end).replace(/\r?\n$/, '');
 }
 
-const isStandaloneBlockId = (s) => /^(?:(?:>[ \t]*)*(?:(?:[-*+]|\d+[.)])[ \t]+(?:\[[^\]]\][ \t]+)?)?)?\^[A-Za-z0-9-]+$/.test(s);
+const isStandaloneBlockId = (s) => /^(?:(?:>[ \t]*)*(?:(?:[-*+]|\d+[.)])[ \t]+(?:\[[^\]]\][ \t]+)?)?)?\^[A-Za-z0-9_-]+$/.test(s);
 function stripTrailingBlockId(s) {
   let i = s.length - 1;
   while (i >= 0) {
     const c = s.charCodeAt(i);
-    if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 45) i--;
+    if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 45 || c === 95) i--;
     else break;
   }
   if (i === s.length - 1 || i < 0 || s.charCodeAt(i) !== 94) return s; // '^'
@@ -1131,7 +1131,7 @@ export function parseWikiInner(inner) {
       blockId = subpath.slice(1).trim() || null;
     } else {
       // Could be `Heading` or `Heading#Subheading` or `Heading#^block`
-      const blockMatch = /#\^([A-Za-z0-9-]+)$/.exec(subpath);
+      const blockMatch = /#\^([A-Za-z0-9_-]+)$/.exec(subpath);
       if (blockMatch) {
         blockId = blockMatch[1];
         heading = subpath.slice(0, blockMatch.index).trim() || null;
@@ -1264,7 +1264,7 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled', fileName = 
     }
 
     // Block ID (`^block-id` at end of line)
-    const blockMatch = /(?:^|\s)\^([A-Za-z0-9-]+)[ \t]*$/.exec(line);
+    const blockMatch = /(?:^|\s)\^([A-Za-z0-9_-]+)[ \t]*$/.exec(line);
     if (blockMatch && !/^#{1,6}\s/.test(line.trim())) {
       blocks.push({
         id: blockMatch[1],

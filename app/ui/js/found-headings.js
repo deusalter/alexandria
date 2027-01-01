@@ -2,9 +2,21 @@
 // books whose stored contents are only synthetic page ranges or a single entry.
 let bookPageModelFn = null;
 let bookPageModelLoading = null;
+let measuredMapsFn = null;
+let ensureMeasuredFn = null;
 
-export function registerBookPageModel(fn) {
+export function registerBookPageModel(fn, helpers = null) {
   if (typeof fn === 'function') bookPageModelFn = fn;
+  if (helpers && typeof helpers.measuredMaps === 'function') measuredMapsFn = helpers.measuredMaps;
+  if (helpers && typeof helpers.ensureMeasured === 'function') ensureMeasuredFn = helpers.ensureMeasured;
+}
+
+export function measuredChapterMaps(model, textId, blocks = null) {
+  return measuredMapsFn ? measuredMapsFn(model, textId, blocks) : null;
+}
+
+export function ensureChapterMeasured(model, textId) {
+  return ensureMeasuredFn ? ensureMeasuredFn(model, textId) : Promise.resolve(false);
 }
 
 export function loadBookPageModel(onReady) {
@@ -22,7 +34,129 @@ export function loadBookPageModel(onReady) {
   return null;
 }
 
-export const headingsOf = (work) => (Array.isArray(work?.foundHeadings) && work.foundHeadings.length ? work.foundHeadings : []);
+const headingsCache = new WeakMap();
+
+function tocCharsMap(work) {
+  const map = new Map();
+  const walk = (nodes) => {
+    for (const n of nodes || []) {
+      if (!n) continue;
+      if (n.textId && Number.isFinite(Number(n.chars)) && Number(n.chars) > 0 && !map.has(n.textId)) {
+        map.set(n.textId, Number(n.chars));
+      }
+      if (Array.isArray(n.children) && n.children.length) walk(n.children);
+    }
+  };
+  walk(work?.toc);
+  if (Array.isArray(work?.pageChapters)) {
+    const tocIds = [], seen = new Set();
+    flattenTocIds(work.toc, tocIds, seen);
+    for (const entry of work.pageChapters) {
+      if (Array.isArray(entry) && entry[0] && Number.isFinite(Number(entry[1])) && Number(entry[1]) > 0 && !map.has(entry[0])) {
+        map.set(entry[0], Number(entry[1]));
+      }
+    }
+  }
+  return map;
+}
+
+export function headingsOf(work) {
+  const base = Array.isArray(work?.foundHeadings) && work.foundHeadings.length ? work.foundHeadings : null;
+  if (!base) return [];
+  const order = textOrderOf(work);
+  const cached = headingsCache.get(work);
+  if (cached && cached.base === base && cached.toc === work.toc && cached.orderLen === order.length) return cached.list;
+  const orderMap = new Map(order.map((id, i) => [id, i]));
+  let lastHti = -1;
+  for (const h of base) {
+    const hti = orderMap.get(h.textId);
+    if (hti != null && hti > lastHti) lastHti = hti;
+  }
+  let list = base;
+  if (lastHti >= 0 && lastHti + 1 < order.length) {
+    const pending = [];
+    for (let ti = lastHti + 1; ti < order.length; ti++) {
+      const tid = order[ti];
+      const stored = tocTitleOf(work, tid);
+      if (!stored || SYNTHETIC_PAGE_RANGE_RE.test(stored)) continue;
+      pending.push({ ti, tid, title: stored });
+    }
+    if (pending.length) {
+      const charMap = tocCharsMap(work);
+      let totalTocChars = 0;
+      const charsBefore = new Array(order.length).fill(0);
+      for (let i = 0; i < order.length; i++) {
+        charsBefore[i] = totalTocChars;
+        totalTocChars += charMap.get(order[i]) || 0;
+      }
+      const hasAllChars = totalTocChars > 0 && pending.every((p) => (charMap.get(p.tid) || 0) > 0);
+      const last = base[base.length - 1];
+      const lastBookFrac = Number.isFinite(last?.bookFrac) ? Math.max(0, Math.min(0.99, last.bookFrac)) : 0;
+      const hasWords = Number.isFinite(last?.wordOffset) && Number.isFinite(last?.words);
+      const baseEndWords = hasWords ? Math.max(0, last.wordOffset + last.words) : 0;
+      const lastWordOffset = Number.isFinite(last?.wordOffset) ? Math.max(0, last.wordOffset) : 0;
+      const lastWords = Number.isFinite(last?.words) ? Math.max(0, last.words) : 0;
+
+      // Estimate per-trailing-text word counts while keeping wordOffset monotonic and within [lastWordOffset, baseEndWords].
+      let trailingWords = pending.map((p) => {
+        const c = charMap.get(p.tid) || 0;
+        if (hasAllChars && baseEndWords > 0) return Math.max(1, Math.round(baseEndWords * (c / totalTocChars)));
+        if (c > 0) return Math.max(1, Math.round(c / 5.5));
+        return 0;
+      });
+      if (hasWords && baseEndWords > 0) {
+        let sumW = trailingWords.reduce((s, n) => s + n, 0);
+        if (sumW <= 0) {
+          const share = Math.max(1, Math.round(lastWords / (pending.length + 1)));
+          trailingWords = pending.map(() => share);
+          sumW = share * pending.length;
+        }
+        const maxRoom = Math.max(0, lastWords - 1);
+        if (sumW > maxRoom && maxRoom >= pending.length) {
+          trailingWords = trailingWords.map((w) => Math.max(1, Math.round((w / sumW) * maxRoom)));
+          sumW = trailingWords.reduce((s, n) => s + n, 0);
+        }
+        if (sumW > lastWords) {
+          const each = Math.floor(lastWords / pending.length);
+          trailingWords = pending.map(() => each);
+        }
+      }
+      const sumTrailingW = trailingWords.reduce((s, n) => s + n, 0);
+      let curWordOffset = hasWords ? Math.max(lastWordOffset, baseEndWords - sumTrailingW) : 0;
+      let prevFrac = lastBookFrac;
+
+      const extra = pending.map((p, k) => {
+        const c = charMap.get(p.tid) || 0;
+        let bf;
+        if (hasAllChars) {
+          bf = Math.min(0.999999, Math.max(charsBefore[p.ti] / totalTocChars, prevFrac + 1e-4));
+        } else {
+          bf = lastBookFrac + (1 - lastBookFrac) * ((k + 1) / (pending.length + 1));
+        }
+        bf = Number(Math.max(0, Math.min(0.999999, bf)).toFixed(6));
+        prevFrac = bf;
+        const w = trailingWords[k];
+        const wo = curWordOffset;
+        curWordOffset += w;
+        return {
+          title: p.title,
+          textId: p.tid,
+          blockId: null,
+          blockIndex: 0,
+          frac: 0,
+          bookFrac: bf,
+          chars: c,
+          words: w,
+          wordOffset: wo,
+          trailingText: true,
+        };
+      });
+      list = [...base, ...extra];
+    }
+  }
+  headingsCache.set(work, { base, toc: work.toc, orderLen: order.length, list });
+  return list;
+}
 
 const SMALL_PREFIX_CAPS_RE = /(?:^|(?<=\s))(?:Mac|Mc|O['’]|(?:De|La|Le|Da|Di|Du|Van|Von)\s?)(?=\p{Lu}{2,})/gu;
 
@@ -69,7 +203,7 @@ function blockIdxOf(blockId, blocks) {
     const idx = blocks.findIndex((b) => b?.id === blockId);
     if (idx >= 0) return idx;
   }
-  const m = /:(\d+)$/.exec(String(blockId));
+  const m = /:b?(\d+)$/i.exec(String(blockId));
   return m ? Math.max(0, Number(m[1]) - 1) : -1;
 }
 
@@ -160,7 +294,6 @@ export function headingIndexAt(work, place, { textOrder = null, blocksOf = null 
   }
   const order = textOrder || textOrderOf(work);
   const orderMap = new Map(order.map((id, i) => [id, i]));
-  if (trailingNamedTextTitle(work, place.textId, null, orderMap, list)) return -1;
   const ti = orderMap.get(place.textId);
   const blocks = bid && typeof blocksOf === 'function' ? blocksOf(place.textId) : null;
   const bi = bid ? blockIdxOf(bid, blocks) : 0;
@@ -198,7 +331,6 @@ export function headingAtFraction(work, textId, frac = 0) {
   if (!list.length || !textId) return null;
   const order = textOrderOf(work);
   const orderMap = new Map(order.map((id, i) => [id, i]));
-  if (trailingNamedTextTitle(work, textId, null, orderMap, list)) return null;
   const ti = orderMap.get(textId);
   const targetFrac = Number.isFinite(frac) ? Math.max(0, Math.min(1, frac)) : 0;
   let best = null;
@@ -263,16 +395,35 @@ export function chapterNameAt(work, place, fallbackText = null, {
 }
 
 /** Estimate whole-book page number for a heading or place using the shared book page model. */
-export function estimatePageAt(work, place, model = null, onReady = null) {
+export function estimatePageAt(work, place, model = null, onReady = null, opts = null) {
   if (!work || !place?.textId) return '';
   const make = model ? null : loadBookPageModel(onReady);
   const m = model || (make ? make(work) : null);
-  if (!m) return '';
-  if (place.blockId && typeof m.headingPage === 'function') {
+  if (!m || !m.hasPages) return '';
+  if (place.blockId && !place.block && typeof m.headingPage === 'function') {
     return m.formatPage(m.headingPage(place));
   }
   const ch = m.chapters?.find((c) => c.id === place.textId);
   if (!ch) return '';
+  const bid = place.block || place.blockId || null;
+  if (bid) {
+    const off = Math.max(0, Number(place.start ?? place.at) || 0);
+    const fromBreak = typeof m.breakPageFor === 'function' ? m.breakPageFor(ch.id, bid, off) : 0;
+    if (fromBreak >= 1) return m.formatPage(fromBreak);
+    const maps = opts || measuredChapterMaps(m, ch.id);
+    if (maps && (maps.breaksByChapter?.has(ch.id) || maps.blockPositions?.has(ch.id)) && typeof m.locateAnnotation === 'function') {
+      const loc = m.locateAnnotation({ textId: ch.id, target: bid, start: off }, 0, 1, maps);
+      if (loc?.page) return m.formatPage(loc.page);
+    }
+    if (Number.isFinite(place.frac)) {
+      const frac = Math.max(0, Math.min(0.9999, place.frac));
+      return m.formatPage(ch.startPage + Math.min(ch.pages - 1, Math.floor(frac * ch.pages)));
+    }
+    if (typeof m.locateAnnotation === 'function') {
+      const loc = m.locateAnnotation({ textId: ch.id, target: bid, start: off }, 0, 1);
+      if (loc?.page) return m.formatPage(loc.page);
+    }
+  }
   const frac = Number.isFinite(place.frac) ? Math.max(0, Math.min(0.9999, place.frac)) : 0;
   const pg = ch.startPage + Math.min(ch.pages - 1, Math.floor(frac * ch.pages));
   return m.formatPage(pg);

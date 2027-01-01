@@ -155,6 +155,7 @@ html[data-light=night] .page.studio-table {
 .tb-spread.has-slips .tb-slot { padding-top: 23px; }
 .tb-slot.is-dragging { opacity: 0.45; }
 .tb-slot.is-drop-before::before { content: ""; position: absolute; left: -10px; top: 20px; bottom: 14px; width: 2px; background: var(--tb-here-ink); }
+.tb-slot.is-drop-after::after { content: ""; position: absolute; right: -10px; top: 20px; bottom: 14px; width: 2px; background: var(--tb-here-ink); }
 
 .tb-sheet-slip { position: absolute; top: 0; left: 14px; right: 16px; height: 27px; z-index: 1; display: flex; align-items: flex-start; padding: 4px 8px 0; box-sizing: border-box; background: var(--tb-slip-bg); border: 1px solid var(--tb-slip-edge); border-bottom: 0; }
 .tb-slip-words { font-family: var(--f-you); font-style: italic; font-size: max(11px, calc(11.5 * var(--u, 1px))); line-height: 1.25; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; width: 100%; }
@@ -326,7 +327,7 @@ html[data-theme=legenda] .tb-sheet-slip { border-top: 2px solid var(--p-you); }
 .tb-slot.form-plan .tb-plan-edit-link { position:absolute; right:5px; top:15px; }
 .tb-slot.form-plan .tb-sheet-top { padding-right:60px; }
 .tb-slot.form-plan .tb-sheet-open { min-height:0; }
-.tb-open-sheet.is-drop-before { outline:2px solid var(--tb-here-ink); }
+.tb-open-sheet:is(.is-drop-before, .is-drop-after) { outline:2px solid var(--tb-here-ink); }
 @media (min-width:1000px) {
   .is-few-chapters .tb-manuscript { display:grid; grid-template-columns:minmax(0, 875px) minmax(240px,1fr); align-items:start; gap:28px; }
   .is-few-chapters .tb-spread.is-compact .tb-sheets { grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr)); }

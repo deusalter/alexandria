@@ -160,6 +160,7 @@ const context = shell => ({
   replace: (address, more) => { if (state.route.surface !== 'studio') return; shell.replace(address, more); if (now) now.arg = state.route.arg; },
   push: (address, more) => { if (state.route.surface !== 'studio') return; shell.push(address, more); if (now) now.arg = state.route.arg; },
   back: () => shell.back(),
+  backFromPanel: (homeHash) => { const p = behind(); if (p && p.hash === homeHash) shell.back(); else shell.go(homeHash); },
   canStepBack: (hash, at) => { const p = behind(); return Boolean(p && p.hash === hash && p.state && p.state.at === at); },
   quiet: yes => document.body.classList.toggle('writing', yes),
   only: yes => document.body.classList.toggle('only-page', yes),
@@ -372,7 +373,7 @@ export function mount(main, route, shell) {
     get desk() { return it.studio.view ? it.studio.beside : null; }, // for the leaves an agent laid beside it (mind/desk.js)
     work: async draft => {
       await it.studio.ready;
-      if (now !== it || !it.studio.view || draft.id !== it.studio.id) return false;
+      if (now !== it || !it.studio.view || (draft.id && draft.id !== it.studio.id)) return false;
       return it.studio.ask({ ...draft, point: { about: {}, from: it.studio.view.state.selection.main.head } });
     },
     ask: () => (it.studio.view ? !!it.studio.ask?.() : false),

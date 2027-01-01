@@ -134,12 +134,12 @@ async function lastNote() {
   await Promise.race([allKept(), late]);
   const last = store.get('last.note', null), got = last && await Promise.race([api('GET', last.day ? '/api/memory/' + encodeURIComponent(last.day) : '/api/notes/file?path=' + encodeURIComponent(last.path)).catch(() => null), late]);
   const content = last?.day ? got?.body : got?.note?.content;
-  noted = typeof content === 'string' ? { ...last, content } : null;
+  noted = typeof content === 'string' ? { ...last, content, title: last?.day ? '' : (got?.note?.title || '') } : null;
 }
 function inNote() {
   const [plain, at] = noted ? plainAt(noted.content, noted.at) : [], found = noted && brokenAt(starred(plain), at), day = noted?.day && (A.get(noted.day) || { id: noted.day, date: noted.date }); if (!found) return null; // the first words of a day are here before the archive has heard of it
   if (day) return { kind: 'writing', href: '#human-memory/' + day.id, name: date(day.date), part: calledOf(day) && partOf(day.title, ''), keys: ['last.note'], from: { day: day.id, date: day.date, body: noted.content, at: noted.at }, mark: `${day.id} ${hash(found.words)}`, ...found };
-  const above = noted.content.slice(0, noted.at).replace(CODE, ''), head = (above.match(/^#{1,6}[ \t]+\S.*$/gm) || []).at(-1)?.replace(/^#+[ \t]+|[ \t]+#*[ \t]*$/g, '') || '', name = stem(noted.path);
+  const above = noted.content.slice(0, noted.at).replace(CODE, ''), head = (above.match(/^#{1,6}[ \t]+\S.*$/gm) || []).at(-1)?.replace(/^#+[ \t]+|[ \t]+#*[ \t]*$/g, '') || '', name = noted.title || stem(noted.path);
   return { kind: 'writing', href: toNote(noted.path) + (head ? '?at=' + encodeURIComponent(head) : ''), name, part: partOf(plainAt(head)[0], name, found.words), keys: ['last.note'], from: { path: noted.path, body: noted.content, at: noted.at }, mark: `${noted.path} ${hash(found.words)}`, ...found };
 }
 /** What you wrote last: in a note or a day, if you have not written in a manuscript since, or in a manuscript. */

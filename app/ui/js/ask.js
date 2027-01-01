@@ -37,6 +37,9 @@ if (typeof addEventListener === 'function') {
   for (const ev of ['beforeunload', 'pagehide']) addEventListener(ev, () => { unloading = true; });
 }
 const joinDraft = (...parts) => parts.map(p => String(p || '').trim()).filter(Boolean).join('\n');
+/** Among words of yours, a question that stands there on lines of its own; and those words without it. */
+const holds = (words, question) => Boolean(question) && ('\n' + words.trim() + '\n').includes('\n' + question + '\n');
+const without = (words, question) => (holds(words, question) ? ('\n' + words.trim() + '\n').replace('\n' + question + '\n', () => '\n').trim() : words);
 const decodePart = s => { try { return decodeURIComponent(s); } catch { return s; } };
 function memoryKeyOf(about) {
   if (about?._memKey) return about._memKey;
@@ -133,7 +136,7 @@ function saveBoxDraft(o, typedWords, refusedWords = '', { immediate = true } = {
   if (!o || o.skipDraft) return;
   const slot = draftSlotOf(o.about);
   if (!slot.key) return;
-  const combined = joinDraft(refusedWords, o.extra, typedWords);
+  const combined = joinDraft(holds(joinDraft(o.extra, typedWords), refusedWords) ? '' : refusedWords, o.extra, typedWords);
   if (combined) {
     o.hadDraft = true;
     setDraft(slot, combined, { immediate });
@@ -142,17 +145,29 @@ function saveBoxDraft(o, typedWords, refusedWords = '', { immediate = true } = {
     o.hadDraft = false;
   }
 }
+/** Your question got no answer: it is kept among what you have not sent, before your other words. */
+function keepRefused(o, question) {
+  o.refusedDraft = question;
+  if (open === o) return saveBoxDraft(o, o.view.words, question);
+  const slot = draftSlotOf(o.about);
+  if (slot.key) setDraft(slot, joinDraft(question, without(getDraft(slot), question)), { immediate: true }); // closed meanwhile: what you had typed stays
+}
+/** The server has your question now: only that leaves what you have not sent. */
+function dropAsked(o, question) {
+  const slot = draftSlotOf(o.about), kept = slot.key ? getDraft(slot) : '';
+  if (holds(kept, question)) setDraft(slot, without(kept, question), { immediate: true });
+}
 function unsaidFor(about, ...words) {
   const slot = draftSlotOf(about);
   const added = joinDraft(...words);
   if (!slot.key || !added) return;
   if (open && !open.skipDraft && sameSlot(draftSlotOf(open.about), slot)) {
-    open.extra = joinDraft(added, open.extra);
+    open.extra = joinDraft(added, without(open.extra, added));
     open.hadDraft = true;
     setDraft(slot, joinDraft(open.extra, open.view.words), { immediate: true });
     return;
   }
-  setDraft(slot, joinDraft(added, getDraft(slot)), { immediate: true });
+  setDraft(slot, joinDraft(added, without(getDraft(slot), added)), { immediate: true });
 }
 function pruneArchiveDrafts() {
   if (!A || !Array.isArray(A.works)) return;
@@ -694,6 +709,12 @@ function takeBack(o) {
   return words;
 }
 const keepWords = o => unsaidFor(o.about, takeBack(o));
+/** The words of a question that got no answer, once. */
+function yoursAgain(o) {
+  const back = takeBack(o), refused = o.refusedDraft;
+  o.refusedDraft = '';
+  return holds(back, refused) ? back : joinDraft(back, refused);
+}
 /** The server's turns, and among them, where you asked them, your questions that nobody took: they can still be tried again. */
 function amongRefused(o, turns) {
   const all = [...turns];
@@ -799,8 +820,7 @@ export function closeAsk({ soft = false, keepFocus = false } = {}) {
   }
   if (!open) return;
   const o = open; open = null;
-  const refused = joinDraft(takeBack(o), o.refusedDraft);
-  o.refusedDraft = '';
+  const refused = yoursAgain(o);
   const typed = o.view.words.trim();
   const keepTyped = typed && !(o.slip && o.view.words === exchanges(o.turns).at(-1)?.asked?.text) ? typed : '';
   o._savingDraft = true;
@@ -863,8 +883,7 @@ export function askOnRedraw(stays) {
   // A Reader keeps its page and only moves it: what is let go of has to be taken off it.
   const letGo = () => {
     if (redrawing?.mine === mine) redrawing = null;
-    const refused = joinDraft(takeBack(o), o.refusedDraft);
-    o.refusedDraft = '';
+    const refused = yoursAgain(o);
     o._savingDraft = true;
     saveBoxDraft(o, words.trim(), refused, { immediate: true });
     leave(o);
@@ -1057,6 +1076,7 @@ function wear(o) {
 }
 const lastOf = o => [...o.turns].reverse().find(t => t.by !== 'you');
 const canOpen = about => !!(about.P && about.blockId && about.quote);
+const canWorkHere = about => (about.place === 'studio' && Boolean(state.place?.work)) || (about.place === 'human-memory' && Boolean(state.place?.canWork?.()));
 function isConversationKept(o) {
   const kn = o?.keptNote;
   if (!kn || !kn.path) return false;
@@ -1083,7 +1103,7 @@ function draw(o, notice, shut = null) {
       if (nextSlot.persist && moved) setDraft(nextSlot, joinDraft(moved, o.view.words), { immediate: false });
     }
   }
-  o.view.draw({ place: about.place, agentList: knownAgentList() || [], canWork: !!o.id && (o.toWork || (about.place === 'reader' && lastProject())) && !shut, hasEarlier: !o.turns.length && Boolean(latestSavedAnswer()), canKeep: !!o.id && !shut, keptNote: isConversationKept(o), keepingNote: !!o.keepingNote, canRemove: !o.run && !shut && (Boolean(o.id) || o.turns.some(t => t.status === 'failed' || t.status === 'stopped')), turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
+  o.view.draw({ place: about.place, agentList: knownAgentList() || [], canWork: !!o.id && (o.toWork || canWorkHere(about) || (about.place === 'reader' && lastProject())) && !shut, hasEarlier: !o.turns.length && Boolean(latestSavedAnswer()), canKeep: !!o.id && !shut, keptNote: isConversationKept(o), keepingNote: !!o.keepingNote, canRemove: !o.run && !shut && (Boolean(o.id) || o.turns.some(t => t.status === 'failed' || t.status === 'stopped')), turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
   wear(o);
   // Asked on, two answers that faced each other make room for the next one.
   if (o.out && o.out.two !== twoOf(o)) openOut(o, canOpen(o.about) || twoOf(o)); else if (o.out) o.out.draw();
@@ -1141,6 +1161,7 @@ async function errand(o, yes) {
     if (o.view.words === original) o.view.words = '';
     o.view.draw({ slip: null, agent: o.beforeReading, notice: '' });
     delete o.beforeReading;
+    wear(o);
     o.view.focus();
     return;
   }
@@ -1167,9 +1188,22 @@ export function answerHere() {
   const here = passage();
   return ({ words, agent, reads, about, quote }, resume) => {
     closeAsk();
-    if (about.path) {
+    if (about?.path) {
       here.ref = 'note:' + about.path;
       here.quote = quote || '';
+      if (!about.part) delete here.chosen;
+    } else if (about && !about.part) {
+      // Writer broadened Studio scope from selected words to a chapter or the whole novel.
+      here.quote = '';
+      delete here.chosen;
+      delete here.range;
+      delete here.blockRefs;
+      const msId = here.textId?.split('/')[0] || state.route.arg?.split('/')[0];
+      if (msId) {
+        const scoped = about.n ? `${msId}/${String(about.n).padStart(2, '0')}` : msId;
+        here.ref = scoped;
+        here.textId = scoped;
+      }
     }
     const o = begin(here);
     o.skipDraft = true;
@@ -1287,8 +1321,9 @@ async function removeAsk(o) {
 
 async function workOn(o, q, a) {
   if (open !== o || !o.id || !q?.text || !a?.text) return;
-  const project = !o.toWork && lastProject();
-  if (!o.toWork && !project) return;
+  const localWork = !o.toWork && canWorkHere(o.about);
+  const project = !o.toWork && !localWork && lastProject();
+  if (!o.toWork && !localWork && !project) return;
   const source = { threadId: o.id, replyToTurnId: a.id };
   try {
     const preview = await api('POST', '/api/privacy/preview', { ...source, agent: a.by, includeQuestion: true });
@@ -1305,6 +1340,13 @@ async function workOn(o, q, a) {
     };
     closeSent(o);
     if (o.toWork) return o.toWork(draft);
+    if (localWork) {
+      if (!await state.place?.work?.(draft)) {
+        unsaidFor(o.about, typed);
+        toast('The project could not be opened.');
+      }
+      return;
+    }
     go('#studio/' + project.id + (project.chapter ? '/' + project.chapter : ''));
     // On a first visit the Studio module itself may still be loading.
     await state.place?.arriving;
@@ -1639,6 +1681,13 @@ function ask(o, { agent, prompt = '', blind = false, retry = null, model = undef
   // Tried again, an answer beside another one is still asked for unseen.
   if (retry) blind = exchanges(o.turns).some(x => x.answers.includes(retry) && x.answers.some(t => t.by !== retry.by && t.text));
   const before = retry?.text || ''; // what it had said before it broke off
+  if (retry && question?.text.trim()) { // it may have come back into the field, and is asked now
+    const words = question.text.trim();
+    if (holds(o.view.words, words)) o.view.words = without(o.view.words, words);
+    o.extra = without(o.extra, words);
+    o.refusedDraft = question.unsent ? words : ''; // until the server has it
+    saveBoxDraft(o, o.view.words, o.refusedDraft);
+  }
   if (retry) Object.assign(turn, { text: '', status: 'streaming', error: null, errorCode: null, shut: null, leftOut: null });
   else {
     // unsent: until the server says something, nobody has them but this page
@@ -1695,9 +1744,9 @@ function hear(o, { turn, question = null, before = '', name, url, payload = null
     }
     // Once, when it is all there: never word by word.
     if (open === o && !lays) announce(status === 'stopped' ? 'Stopped.' : heard());
-    if (!unloading && !o.skipDraft && question?.text?.trim() && ((status === 'failed' && !turn.text.trim()) || (status === 'stopped' && question.unsent && !turn.text.trim()))) {
-      o.refusedDraft = question.text.trim();
-      saveBoxDraft(o, open === o ? o.view.words : '', o.refusedDraft, { immediate: true });
+    const heardFrom = exchanges(o.turns).some(x => x.asked === question && x.answers.some(t => t !== turn && t.text?.trim())); // by another agent: it stands in the conversation, answered
+    if (!unloading && !o.skipDraft && !heardFrom && question?.text?.trim() && ((status === 'failed' && !turn.text.trim()) || (status === 'stopped' && question.unsent && !turn.text.trim()))) {
+      keepRefused(o, question.text.trim());
     }
     remember(o);
     refresh().catch(e => console.error(e)); // it is in the archive now
@@ -1737,10 +1786,8 @@ function hear(o, { turn, question = null, before = '', name, url, payload = null
     onEvent(kind, data) {
       const wasUnsent = Boolean(question?.unsent);
       for (const t of [question, turn]) if (t) delete t.unsent;
-      if ((wasUnsent || (o.refusedDraft && (kind === 'delta' || kind === 'done'))) && !o.skipDraft) {
-        if (kind === 'delta' || kind === 'done') o.refusedDraft = '';
-        if (o.hadDraft) saveBoxDraft(o, open === o ? o.view.words : '', o.refusedDraft, { immediate: true });
-      }
+      if (wasUnsent && !o.skipDraft) dropAsked(o, question.text.trim());
+      if (wasUnsent || kind === 'delta' || kind === 'done') o.refusedDraft = '';
       if (kind === 'started' && data) { o.id = data.threadId || o.id; turn.id = data.turnId || turn.id; if (data.text) { turn.text = data.text; o.view.more(turn); } return false; }
       if (kind === 'done') {
         const s = (data && (data.thread || data.summon)) || (data && typeof data === 'object' ? data : {});
@@ -1889,6 +1936,7 @@ async function whole(o, times = 10) {
   try {
     const { conversation: c } = await api('GET', '/api/conversations/' + encodeURIComponent(o.id));
     if (o.run || o.id !== c.id || seen(o) !== had) return; // you have gone on with it here meanwhile
+    if (c.anchor?.chosen && !o.about.chosen) o.about.chosen = true;
     // An answer you have just stopped may still be ending there: it is stopped, with the words you saw. One asked for in another window comes by and by.
     const again = isComing(c), mine = letGo.get(c.id);
     if (!again && o.turns.some(t => t.unsent)) return; // what was refused stands here with its reason, to be tried again
