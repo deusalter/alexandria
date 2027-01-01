@@ -10,6 +10,7 @@ import { bookSummary, cachedReadingSessions, cleanChapterLabel, fmtDate, loadRea
 import { emit, on } from '../bus.js';
 import { measureChapterBreaks as sharedMeasureChapterBreaks } from '../book-pages-browser.js';
 import { h, picture as pictureOf } from '../dom.js';
+import { inlineMarkdownHtml, plainLine } from '../plain-markdown.js';
 import { iso as localIso } from '../mind/dates.js';
 import { offer, takesBack } from '../mind/templates.js';
 import { choice, count, markChoice, roam, toast } from '../pieces.js';
@@ -326,14 +327,17 @@ function createEditSheet(w, app, { write, writingDone, addedGo, onUpdated, onClo
   };
 }
 
-export function mountDetails(page, app, w) {
+export function mountDetails(page, app, w, route = null) {
+  const rs = route?.restored && route.state && typeof route.state === 'object' ? route.state : null;
+  if (rs) route.restored = false;
   let dead = false;
   let pageModel = createBookPageModel(w);
   let sessions = [];
   let overallPace = cachedReadingSessions()?.overallPace || null;
   let excerpt = { kind: '', textId: '', title: '', lines: [], loaded: false };
-  let activeSlipIndex = -1;
-  let activeTab = 'marks'; // 'marks' | 'notes' | 'chapters' | 'opening'
+  let activeSlipIndex = typeof rs?.slip === 'number' ? rs.slip : -1;
+  let activeTab = typeof rs?.tab === 'string' ? rs.tab : 'marks'; // 'marks' | 'notes' | 'chapters' | 'opening'
+  let pendingListScroll = typeof rs?.scroll === 'number' && rs.scroll > 0 ? rs.scroll : null;
   let hoverPage = null; // { frac, page, chapter, label } | null
   let hoverBand = null; // { id, label, band } | null
   let userListScrollAt = 0;
@@ -576,7 +580,7 @@ export function mountDetails(page, app, w) {
     } else {
       activeSlipIndex = -1;
       if (pageModel.scanOnly) activeTab = 'chapters';
-      else activeTab = progress > 0 ? 'chapters' : 'opening';
+      else if (activeTab !== 'chapters') activeTab = progress > 0 ? 'chapters' : 'opening';
     }
     model.revision = ++revision;
   }
@@ -1017,7 +1021,7 @@ export function mountDetails(page, app, w) {
           h('span', null, where),
           a.date ? h('span', null, fmtDate(a.date)) : null),
         a.quote ? h('blockquote', { class: 'bs-focus-quote', dir: 'auto' }, wrapQuote(a.quote)) : null,
-        a.hasNote ? h('p', { class: 'bs-focus-note', dir: 'auto' }, a.note) : null);
+        a.hasNote ? h('p', { class: 'bs-focus-note', dir: 'auto', html: inlineMarkdownHtml(a.note, { ellipsis: false }) }) : null);
       focusEl.replaceChildren(link);
       return;
     }
@@ -1094,7 +1098,7 @@ export function mountDetails(page, app, w) {
             a.answer ? h('span', { class: 'bs-snip-ans', dir: 'auto' }, a.answer) : null)
           : h('span', { class: 'bs-snip' },
             a.quote ? h('span', { class: 'bs-snip-q', dir: 'auto' }, a.quote) : null,
-            a.hasNote ? h('span', { class: 'bs-snip-n', dir: 'auto' }, a.note) : null));
+            a.hasNote ? h('span', { class: 'bs-snip-n', dir: 'auto' }, plainLine(a.note, { maxWords: 24, maxChars: 140 })) : null));
         return row;
       };
 
@@ -1106,7 +1110,12 @@ export function mountDetails(page, app, w) {
         requestAnimationFrame(() => {
           if (dead || !scroller.isConnected) return;
           fitWholeRows(scroller, '.bs-item');
-          syncActiveRow({ reveal: true });
+          if (pendingListScroll != null) {
+            scroller.scrollTop = pendingListScroll;
+            pendingListScroll = null;
+          } else {
+            syncActiveRow({ reveal: true });
+          }
           fitWholeRows(scroller, '.bs-item');
         });
       } else {
@@ -1155,6 +1164,10 @@ export function mountDetails(page, app, w) {
         requestAnimationFrame(() => {
           if (dead || !scroller.isConnected) return;
           fitWholeRows(scroller, null, rowH);
+          if (pendingListScroll != null) {
+            scroller.scrollTop = pendingListScroll;
+            pendingListScroll = null;
+          }
           paintWindow();
         });
       }
@@ -1232,6 +1245,12 @@ export function mountDetails(page, app, w) {
     requestAnimationFrame(() => {
       if (dead || !scroller.isConnected) return;
       fitWholeRows(scroller, '.bs-chap');
+      if (pendingListScroll != null) {
+        scroller.scrollTop = pendingListScroll;
+        pendingListScroll = null;
+        fitWholeRows(scroller, '.bs-chap');
+        return;
+      }
       const here = scroller.querySelector('.bs-chap.here');
       if (here && here.offsetTop > scroller.clientHeight * 0.7) {
         snapWholeRowTop(scroller, '.bs-chap', Math.max(0, here.offsetTop - scroller.clientHeight * 0.35), here.offsetTop);
@@ -1821,6 +1840,7 @@ export function mountDetails(page, app, w) {
 
   return {
     follow: () => {},
+    snapshot: () => ({ state: { tab: activeTab, slip: activeSlipIndex, scroll: virtState?.scroller?.scrollTop || 0 } }),
     destroy: () => {
       dead = true;
       ro.disconnect();

@@ -13,6 +13,7 @@ import { emit, on } from './bus.js';
 import { keyed } from './commands.js';
 import { h } from './dom.js';
 import { daysHref } from './edge.js';
+import { plainLine } from './plain-markdown.js';
 import { hand } from './hand.js';
 import { menuOpen } from './menu.js';
 import { announce } from './pieces.js';
@@ -1593,12 +1594,14 @@ function drawReaderRail(host, seq) {
     const items = readerTab === 'notes' ? notesList : marksList;
     for (const a of items) {
       const target = `#reader/${a.textId || work.id}?at=${a.id}`;
+      const cleanNote = a.note ? plainLine(a.note, { maxWords: 24, maxChars: 140 }) : '';
       list.append(h('a', {
         href: target,
         class: 'rh-item rh-note-row',
+        title: cleanNote || undefined,
         onclick: (e) => { e.preventDefault(); go(target); if (peeking) leaveAfterPlace(); },
       },
-        a.note ? h('span', { class: 'rh-note-txt' }, a.note) : null,
+        cleanNote ? h('span', { class: 'rh-note-txt' }, cleanNote) : null,
         a.quote ? h('span', { class: 'rh-note-q' }, a.quote) : null,
       ));
     }

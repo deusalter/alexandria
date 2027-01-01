@@ -5,6 +5,7 @@ import { arrangeOnRedraw, arrangeOpen, arrangeState, closeArrange, handName, ord
 import { emit, on, onFiles } from './bus.js';
 import { addressee, blockIn, cameFrom, giveBack, marginPage, settleCard, takeCardAway, unfolds, withoutHandle } from './card.js';
 import { h, lead } from './dom.js';
+import { inlineMarkdownHtml, plainLine } from './plain-markdown.js';
 import { slip } from './errands.js';
 import { hand } from './hand.js';
 import { dialogue, exchanges, twoOf } from './mind/dialogue.js';
@@ -1922,16 +1923,16 @@ async function openOut(o, show = true) {
 }
 
 // ---------- in the margin, and back again ----------
-const firstWords = (text, n) => lead(String(text || '').replace(/\s+/g, ' ').trim(), n).lead;
+const firstWords = (text, n) => lead(plainLine(text, { ellipsis: false }), n).lead;
 /** A conversation as it stands in the margin: the first words of its last answer, and what was asked. */
 export function glossOf(s) {
   if (s.two) return glossOfTwo(s);
   const last = exchanges(turnsOf(s)).at(-1), t = last.answers.find(x => x.text) || last.answers[0];
   const by = t ? t.by : s.agent;
-  const text = String((t && t.text) || '').trim(), short = firstWords(text, 36), off = ['stopped', 'failed'].includes(t?.status), now = t?.status === 'streaming';
-  const askedText = String(last.asked?.text || s.prompt || '').replace(/\s+/g, ' ').trim();
-  const el = agentGloss(by, { kind: now ? 'answering' : !off ? '' : t.status === 'stopped' ? 'stopped' : !text ? 'no answer' : 'broke off', text: short, foot: last.asked ? h('span', { class: 'mk-asked' }, last.asked.text) : null });
-  el.append(h('button', { type: 'button', class: 'gloss-toggle', title: askedText || `Open ${agentName(by)}’s answer`, 'aria-expanded': 'false', onclick: () => openThread(s, el) }, text.length > short.length + 1 || turnsOf(s).length > 2 ? 'Read the rest' : off || now ? 'Open' : 'Reply'));
+  const text = String((t && t.text) || '').trim(), plainText = plainLine(text, { ellipsis: false }), short = firstWords(text, 36), off = ['stopped', 'failed'].includes(t?.status), now = t?.status === 'streaming';
+  const askedText = plainLine(last.asked?.text || s.prompt || '', { maxWords: 28, maxChars: 180 });
+  const el = agentGloss(by, { kind: now ? 'answering' : !off ? '' : t.status === 'stopped' ? 'stopped' : !text ? 'no answer' : 'broke off', text: short, html: inlineMarkdownHtml(text, { maxWords: 36 }), foot: last.asked ? h('span', { class: 'mk-asked' }, plainLine(last.asked.text, { maxWords: 24, maxChars: 160 })) : null });
+  el.append(h('button', { type: 'button', class: 'gloss-toggle', title: askedText || `Open ${agentName(by)}’s answer`, 'aria-expanded': 'false', onclick: () => openThread(s, el) }, plainText.length > short.length + 1 || turnsOf(s).length > 2 ? 'Read the rest' : off || now ? 'Open' : 'Reply'));
   el.addEventListener('click', (e) => {
     if (e.target.closest('button, a')) return;
     const sel = getSelection();
@@ -1951,9 +1952,10 @@ export function glossOf(s) {
 /** Two answers have a page of their own. Here stands where they disagree first, or only what was asked: never one of them as if it were the answer. */
 function glossOfTwo(s) {
   const at = s.parting;
+  const cleanPrompt = plainLine(s.prompt, { maxWords: 28, maxChars: 180 });
   const names = h('div', { class: 'who label' }, ...(at ? [h('b', { class: 'mk-name', 'data-agent': at.by }, agentName(at.by)), ` · ${agentName(at.against)} disagrees`] : s.two.flatMap((a, i) => [i ? ' · ' : '', h('b', { class: 'mk-name', 'data-agent': a }, agentName(a))])));
-  return h('div', { class: 'gloss mk-agent', 'data-agent': at ? at.by : s.two[0], 'data-two': s.id }, names, h('div', { class: 'gx' }, at ? firstWords(at.text, 36) : h('span', { class: 'mk-asked' }, s.prompt)),
-    at ? h('div', { class: 'gf' }, h('span', { class: 'mk-asked' }, s.prompt)) : null, h('a', { class: 'gloss-toggle', href: '#two/' + s.id }, s.two.length > 2 ? 'Read all three' : 'Read both'));
+  return h('div', { class: 'gloss mk-agent', 'data-agent': at ? at.by : s.two[0], 'data-two': s.id }, names, at ? h('div', { class: 'gx', html: inlineMarkdownHtml(at.text, { maxWords: 36 }) }) : h('div', { class: 'gx' }, h('span', { class: 'mk-asked' }, cleanPrompt)),
+    at ? h('div', { class: 'gf' }, h('span', { class: 'mk-asked' }, cleanPrompt)) : null, h('a', { class: 'gloss-toggle', href: '#two/' + s.id }, s.two.length > 2 ? 'Read all three' : 'Read both'));
 }
 /** The same with all that the archive has of it now: null if it is gone, nothing while it is being answered. */
 async function wholeGloss(id) {
@@ -2161,7 +2163,7 @@ export function latestSavedAnswer() {
           saved: localSaved,
         };
       }
-      return { ...last, answeredAt: localStamp, saved: localSaved };
+      return { ...last, gloss: last.gloss ? plainLine(last.gloss, { maxWords: 28, maxChars: 160 }) : plainLine(localSaved.prompt || '', { maxWords: 28, maxChars: 160 }), answeredAt: localStamp, saved: localSaved };
     }
   }
   if (!best) return null;

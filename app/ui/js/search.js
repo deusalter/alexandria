@@ -8,6 +8,7 @@ import { chapterNameAt, ensureChapterMeasured, estimatePageAt, headingAt, headin
 import { emit, on } from './bus.js';
 import { commands, keyed, keyLabel } from './commands.js';
 import { h, picture, twin } from './dom.js';
+import { inlineMarkdownHtml, plainLine } from './plain-markdown.js';
 import { inSight as inSightOf, putBack } from './in-sight.js';
 import { daysHref } from './edge.js';
 import { COMMON, HOW, beginsAt, bestIn, fold, grownIn, holds, holdsWhole, isSmall, loosely, marked, nearly, outgrown, saysIt, seek, telling, telltale, termsOf, unbroken } from './match.js';
@@ -124,16 +125,8 @@ const paras = x => (Array.isArray(x) ? x : String(x || '').split(/\n\n+/)).filte
 export function asSpoken(s) {
   const str = String(s || '');
   if (/^[ \t]*(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(str)) return '';
-  let out = str
-    .replace(/^[ \t]*!\[[^\]]*\]\([^)]*\)[ \t]*$/gm, '').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/^[ \t]*(?:[-*+]|#{1,6}|>)[ \t]+/gm, '');
-  if (/[*_]/.test(out)) {
-    for (let prev; prev !== out;) {
-      prev = out;
-      out = out.replace(/(?<![\p{L}\p{N}*_])(\*{1,3}|_{1,3})(?=\S)([^\n]*?\S)\1(?![\p{L}\p{N}*_])/gu, '$2');
-    }
-  }
-  return out.trim();
+  if (/^[ \t]*!\[[^\]]*\]\([^)]*\)[ \t]*$/.test(str)) return '';
+  return plainLine(str, { ellipsis: false });
 }
 const msParas = x => (Array.isArray(x) ? x.join('\n\n') : String(x || ''))
   .replace(/\r\n?/g, '\n')
@@ -166,7 +159,7 @@ function gather() {
   for (const b of theTen()) if (!A.works.some(w => w.id === b.workId || (w.title === b.title && w.author === b.author))) add({ group: 'books', name: b.title, short: b.short, under: joined([b.author, 'Ten classics']), called: b.author, hash: '#library/classics?book=' + b.name, last: true }); // their page is found by its own name, not each of them by it
   // What you marked in any book, the newest first: your note in the margin if there is one, then the words.
   for (const a of [...A.annotations].reverse()) {
-    const w = A.get(a.workId), t = a.textId ? A.get(a.textId) : null, book = w && (w.short || w.title), note = paras(a.note);
+    const w = A.get(a.workId), t = a.textId ? A.get(a.textId) : null, book = w && (w.short || w.title), note = paras(a.note).map(asSpoken).filter(Boolean);
     const place = a.textId ? { textId: a.textId, block: a.target, start: a.start } : null;
     const hasFound = Boolean(w && headingsOf(w).length);
     const foundPg = hasFound && place ? pageAtPlace(w, place) : '';
@@ -193,13 +186,14 @@ function gather() {
     add({
       group: 'agents',
       is: s.id,
-      name: s.prompt,
+      name: plainLine(s.prompt, { maxWords: 28, maxChars: 180 }),
       under: joined([book, chapter && chapter !== (w && w.title) && chapter, pg, (s.two || [s.agent]).map(agentName).join(', '), date(s.date)]),
       hash: s.two ? '#two/' + s.id : textId ? `#reader/${textId}${atBlock ? '?at=' + atBlock : ''}` : null,
       run: s.two ? null : () => showQuestion(s.id),
       asked: true,
       agent: s.two ? null : s.agent,
-      text: [...paras(s.response), ...followTexts.flatMap(paras)],
+      text: [...paras(s.response), ...followTexts.flatMap(paras)].map(asSpoken).filter(Boolean),
+      rawText: [...paras(s.response), ...followTexts.flatMap(paras)],
     });
   }
   for (const x of out) { x.folded = foldAll([x.name, x.short, x.group === 'yours' || x.group === 'notes' || x.group === 'marked' ? '' : x.called ?? x.under, x.also].filter(Boolean).join(' ')); x.inside = x.text.map(foldAll); }
@@ -213,10 +207,10 @@ const study = () => { const now = studying = bringStudied(() => now === studying
 async function bringStudied(isLast) {
   const { lines, sources, projects = [] } = await api('GET', '/api/scholar/for-search'); if (!isLast()) return;
   const by = new Map(lines.map(n => [n.project.id + ' ' + n.id, n])), under = new Map(), said = agent => (agent ? agentName(agent) : null);
-  for (const n of lines) { const up = n.project.id + ' ' + n.parentId; if (by.has(up)) under.set(up, [...(under.get(up) || []), { words: n.title, agent: n.agent, quoted: n.quoted }]); }
+  for (const n of lines) { const up = n.project.id + ' ' + n.parentId; if (by.has(up)) under.set(up, [...(under.get(up) || []), { words: plainLine(n.title, { ellipsis: false }), agent: n.agent, quoted: n.quoted }]); }
   const out = lines.map(n => {
-    const key = n.project.id + ' ', draft = n.project.manuscriptId && A.get(n.project.manuscriptId), over = by.get(key + n.parentId)?.title || draft?.title || n.project.title, own = n.text.flatMap(paras);
-    return { group: 'questions', name: n.title, under: joined([said(n.agent), over]), hash: `#questions/${encodeURIComponent(draft ? draft.id : n.project.id)}?at=${encodeURIComponent(n.id)}`, quoted: n.quoted, asked: !n.agent && !n.quoted, you: !n.agent, agent: n.agent, text: [...own, ...n.quotes.flatMap(paras)], own: own.length, below: under.get(key + n.id), folded: foldAll(n.title) };
+    const key = n.project.id + ' ', draft = n.project.manuscriptId && A.get(n.project.manuscriptId), over = by.get(key + n.parentId)?.title || draft?.title || n.project.title, own = n.text.flatMap(paras).map(asSpoken).filter(Boolean);
+    return { group: 'questions', name: plainLine(n.title, { ellipsis: false }), under: joined([said(n.agent), over]), hash: `#questions/${encodeURIComponent(draft ? draft.id : n.project.id)}?at=${encodeURIComponent(n.id)}`, quoted: n.quoted, asked: !n.agent && !n.quoted, you: !n.agent, agent: n.agent, text: [...own, ...n.quotes.flatMap(paras)], own: own.length, below: under.get(key + n.id), folded: foldAll(plainLine(n.title, { ellipsis: false })) };
   });
   for (const p of projects) {
     const draft = p.manuscriptId && A.get(p.manuscriptId);
@@ -789,10 +783,11 @@ function lately(full) {
   const add = x => { if (!seen.has(x.is || x.name)) { seen.add(x.is || x.name); out.push({ ...x, group: 'Lately' }); } };
   const lastRow = last && {
     group: 'Lately',
-    name: last.gloss || last.prompt,
+    name: plainLine(last.gloss || last.prompt, { maxWords: 24, maxChars: 140 }),
     under: joined(['Last answer', last.two ? last.two.map(agentName).join(', ') : agentName(last.agent)]),
     agent: last.agent || null,
-    text: paras(last.text || last.saved.response),
+    text: paras(last.text || last.saved.response).map(asSpoken).filter(Boolean),
+    rawText: paras(last.text || last.saved.response),
     run: showLastAnswer,
   };
   if (lastRow) out.push(lastRow);
@@ -1302,7 +1297,7 @@ function asKept(a, read) {
   const from = !a.quote ? -1 : here.slice(a.start, a.end) === a.quote ? a.start : here.indexOf(a.quote), to = from + (a.quote || '').length;
   const p = (...of) => h('p', { class: 'fi-text' }, ...of), paint = (...of) => h('mark', { class: 'hl k-' + a.kind }, ...of), begin = startFor(here, from, 300);
   const words = from < 0 ? paras(a.quote).map(q => p(paint(preview(q)))) : [p(begin ? '…\u00A0' : null, preview(here.slice(begin, from)), paint(preview(a.quote)), preview(here.slice(to))), ...read.slice(at + 1, at + 8).map(b => p(preview(b.text)))];
-  return [...paras(a.note).map(n => h('p', { class: 'fi-text mk-you fi-beside' }, preview(n))), ...words];
+  return [...paras(a.note).map(n => { const clean = asSpoken(n); return clean ? h('p', { class: 'fi-text mk-you fi-beside' }, terms.length ? preview(clean) : h('span', { html: inlineMarkdownHtml(n, { ellipsis: false }) })) : null; }).filter(Boolean), ...words];
 }
 /** Where a paragraph begins to be shown, for the words at `at` to stand near: with a sentence at most `before` letters ahead of them, or at its beginning when they are not far down in it. */
 function startFor(s, at, before) {
@@ -1502,8 +1497,15 @@ function showIt(x, failed) {
   const first = x.piece ? firstWords(x.piece) : opening && passageText(opening.text, opening, []);
   const words = around ? around.map((b, i) => (others.length ? excerpt(b.text, 200, 420) : i || !x.block ? b.text : excerpt(b.text, 300))) : x.chapter ? [x.line].filter(Boolean) : x.text.slice(x.from || 0, (x.from || 0) + 8);
   const sure = words.length ? grownIn(foldAll(words[0]), terms) : terms; // around a place that has the word itself, longer words that begin so are not marked
+  const rawSlice = !terms.length && !around && !x.chapter && Array.isArray(x.rawText) ? x.rawText.slice(x.from || 0, (x.from || 0) + 8) : null;
   lay(header(), over,
-    x.drawn, ...(x.drawn ? [] : words).map((p, i) => { const quote = (x.from || 0) + i >= x.own; return h('p', { class: 'fi-text' + (!quote && x.you || (x.group === 'books' && !x.chapter) ? ' mk-you' : ''), 'data-agent': (!quote && x.agent) || null }, passageText(p, around?.[i], sure)); }),
+    x.drawn, ...(x.drawn ? [] : words).map((p, i) => {
+      const quote = (x.from || 0) + i >= x.own;
+      const cls = 'fi-text' + (!quote && x.you || (x.group === 'books' && !x.chapter) ? ' mk-you' : '');
+      const ag = (!quote && x.agent) || null;
+      if (rawSlice && rawSlice[i]) return h('p', { class: cls, 'data-agent': ag, html: inlineMarkdownHtml(rawSlice[i], { ellipsis: false }) });
+      return h('p', { class: cls, 'data-agent': ag }, passageText(p, around?.[i], sure));
+    }),
     ...(x.below || []).map(b => h('p', { class: 'fi-text' + (b.agent || b.quoted ? '' : ' mk-you'), 'data-agent': (!b.quoted && b.agent) || null }, preview(b.words))),
     x.passage ? sample(x.passage) : first ? h('p', { class: 'fi-text' + (x.you ? ' mk-you' : '') }, first) : null,
     besides.length ? listOf(besides) : null);

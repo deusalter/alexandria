@@ -2372,16 +2372,31 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     const undoSnap = savedMove && savedMove.archiveDir === archiveDir && savedMove.to === fromPath && savedMove.from === toPath ? savedMove : null;
     const originals = new Map(undoSnap?.notes.map(entry => [entry.path, entry]));
     for (const rel of originals.keys()) if (isMarkdownPath(rel)) candidateSources.add(rel);
+    const runLimited = async (items, limit, fn) => {
+      if (!items.length) return [];
+      const out = new Array(items.length);
+      let next = 0;
+      const worker = async () => {
+        while (next < items.length) {
+          const i = next++;
+          out[i] = await fn(items[i], i);
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+      return out;
+    };
     const pages = [];
     for (const [rels, work] of [[[...candidateSources].filter(isMarkdownPath), linksIn], [movedMap.size > 0 ? canvasFiles : [], boardOf]]) {
-      for (const rel of rels) {
+      const built = await runLimited(rels, 16, async (rel) => {
         const rawBuf = await readIfThere(rel);
         const page = rawBuf && work(rel, rawBuf);
         const old = originals.get(rel);
         if (old && rawBuf && contentRevision(rawBuf) === old.afterRev) {
-          pages.push({ path: movedMap.get(rel) || rel, was: old.afterRev, text: old.beforeText, changes: page?.changes || (old.headingChanged ? 0 : 1), headingChanged: !!(page?.headingChanged || old.headingChanged), dirty: true, rel, work });
-        } else if (page) pages.push({ ...page, rel, work });
-      }
+          return { path: movedMap.get(rel) || rel, was: old.afterRev, text: old.beforeText, changes: page?.changes || (old.headingChanged ? 0 : 1), headingChanged: !!(page?.headingChanged || old.headingChanged), dirty: true, rel, work };
+        }
+        return page ? { ...page, rel, work } : null;
+      });
+      for (const p of built) if (p) pages.push(p);
     }
     // Chapters of your books and your days stand outside the notes: their links are read from the top. No note has this name.
     const lead = following('.beyond.md', () => {}), inOthers = (text, isOwn) => rewriteLinksInMarkdown(text, (link) => (link.target && isOwn(link.target) ? null : lead(link)));
@@ -2413,8 +2428,8 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       }
       if (selfDone.skipped) skippedFiles.push({ path: selfDone.path, reason: selfDone.skipped });
     }
-    for (const planned of pages) {
-      if (selfDone && planned.path === toPath) continue;
+    const toWritePages = pages.filter((planned) => !(selfDone && planned.path === toPath));
+    await runLimited(toWritePages, 8, async (planned) => {
       const file = safeResolve(root, planned.path);
       // Another program may write in it meanwhile: then its links are changed in what that one wrote. One that is written
       // in again and again keeps its links, for the move itself is done.
@@ -2439,7 +2454,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         if (err?.statusCode !== 503) throw err;
         skippedFiles.push({ path: planned.path, reason: 'busy' });
       }
-    }
+    });
     const others = await relinkBeyond(archiveDir, beyond, inOthers);
     const snapBeyond = !undoSnap
       ? beyond

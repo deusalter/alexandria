@@ -69,16 +69,19 @@ async function resolvePassage(row) {
   return { chTitle, p0, p1 };
 }
 
-export function mount(main, _route, ctx) {
+export function mount(main, route, ctx) {
   const page = h('div', { class: 'page even yr-page cd-page' });
   main.append(page);
+
+  const rs = route?.restored && route.state && typeof route.state === 'object' ? route.state : null;
+  if (rs) route.restored = false;
 
   let sessions = [];
   let activeLive = null;
   let data = null;
   let table = null;
-  let activeMonth = null;
-  let selectedDate = null;
+  let activeMonth = rs?.month || null;
+  let selectedDate = rs?.date || null;
   let hoverDate = null;
   let focusedKeyboardDate = null;
   let editingDate = null;
@@ -243,8 +246,9 @@ export function mount(main, _route, ctx) {
       if (idx > 0) nodes.push(idx === byBook.length - 1 ? ', and ' : ', ');
       const last = grp.rows.at(-1);
       const name = titleOf(grp.book);
+      const bookHref = last?.chapter ? '#reader/' + encodeURIComponent(last.chapter) : openTarget(grp.book);
       nodes.push(A.get(grp.book)
-        ? h('a', { class: 'cd-cap-book', href: '#reader/' + encodeURIComponent(last.chapter) }, name)
+        ? h('a', { class: 'cd-cap-book', href: bookHref }, name)
         : h('span', { class: 'cd-cap-book' }, name));
       const info = passageCache.get(last);
       const chName = byBook.length === 1 ? realChapterName(info?.chTitle, name) : '';
@@ -454,7 +458,7 @@ export function mount(main, _route, ctx) {
             h('span', { class: 'cd-pop-at' }, hourOf(row)),
             h('span', { class: 'cd-trim-inline' }, `${formatDuration(row.seconds)} · reading now`)),
           A.get(row.book) ? h('div', { class: 'cd-pop-acts' },
-            h('a', { class: 'word cd-open', href: '#reader/' + encodeURIComponent(row.chapter || row.book) }, 'Open')) : null));
+            h('a', { class: 'word cd-open', href: openTarget(row.book) }, 'Open')) : null));
         continue;
       }
       const { editor, keepBtn } = timeEditor(row);
@@ -469,7 +473,7 @@ export function mount(main, _route, ctx) {
             class: 'word cd-danger',
             'aria-label': `Remove ${titleOf(row.book)} at ${hourOf(row)}`,
           }),
-          A.get(row.book) ? h('a', { class: 'word cd-open', href: '#reader/' + encodeURIComponent(row.chapter) }, 'Open') : null));
+          A.get(row.book) ? h('a', { class: 'word cd-open', href: row.chapter ? '#reader/' + encodeURIComponent(row.chapter) : openTarget(row.book) }, 'Open') : null));
       list.append(rowEl);
     }
     pop.append(list);
@@ -934,7 +938,7 @@ export function mount(main, _route, ctx) {
       const bookExists = Boolean(work);
       const choice = bookExists && lastLineChoice(work), done = bookExists && through(work);
       const href = done ? '#reader/' + encodeURIComponent(cur.id) + '?from=start'
-        : cur.href || ('#reader/' + encodeURIComponent(cur.lastRow.chapter || cur.id));
+        : cur.href || openTarget(cur.id);
       const bookName = titleOf(cur.id);
       const bookActionLabel = done ? `Read ${bookName} again` : `Continue ${bookName}`;
       const onStillReading = () => {
@@ -1481,6 +1485,7 @@ export function mount(main, _route, ctx) {
 
   return {
     focus() { (page.querySelector('.cd-hit[tabindex="0"], button, a'))?.focus(); },
+    snapshot() { return { state: { month: activeMonth, date: selectedDate } }; },
     closeOne() {
       if (!editingDate) return false;
       const was = editingDate;
