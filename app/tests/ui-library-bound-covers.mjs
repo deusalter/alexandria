@@ -67,7 +67,7 @@ try {
               const pr = pages?.getBoundingClientRect();
               const cs = img ? getComputedStyle(img) : null;
               const natRatio = img && img.naturalHeight ? img.naturalWidth / img.naturalHeight : 0;
-              const renRatio = ir && ir.height ? ir.width / ir.height : 0;
+              const renRatio = img && img.offsetHeight ? img.offsetWidth / img.offsetHeight : 0;
               const ribbon = book.querySelector('.lib-ribbon');
               const rr = ribbon?.getBoundingClientRect();
               return {
@@ -133,26 +133,37 @@ try {
 
   await runner.check('1,500 books with pictured covers scroll smoothly across stand and Mordant shelves', async () => {
     const colors = ['#2b3b4e', '#5a2d28', '#2f4a3c', '#4a3d52', '#6b5335', '#2c3d3f', '#5e4934', '#38414a'];
-    const bigWorks = pictured.slice(0, 4).map((w) => ({ ...w, binding: undefined, progress: 0.35 }));
-    const readingIds = bigWorks.map(w => w.id);
-    for (let i = bigWorks.length; i < 1500; i++) {
-      bigWorks.push({
-        id: `w-big-${i}`,
-        title: `Chronicle of the Harbour Volume ${i}`,
-        author: `Author ${i % 47}`,
-        year: 1700 + (i % 320),
-        pages: 90 + (i * 37) % 680,
-        heightMm: 185 + (i * 13) % 65,
-        spineMm: 16 + (i * 7) % 34,
-        spineColor: colors[i % colors.length],
-        status: 'unread',
-        progress: 0,
-        annotationCount: i % 9 === 0 ? (i % 15) : 0,
-        cover: i % 2 === 0 ? pictured[i % pictured.length].cover : null,
-        toc: [{ textId: `t-big-${i}-1`, title: 'Chapter 1', chars: 12000 }],
-      });
-    }
-    const bigBody = withWorks(bigWorks);
+    const readingIds = pictured.slice(0, 4).map(w => w.id);
+    const bigBody = corpusJs + `;(() => {
+      const A = ALEXANDRIA, prev = A.get, colors = ${JSON.stringify(colors)};
+      const pics = A.works.filter(w => w.cover && w.binding !== 'cloth');
+      const more = [];
+      for (let i = A.works.length; i < 1500; i++) {
+        const base = pics[i % pics.length];
+        more.push({
+          ...base,
+          id: 'w-big-' + i,
+          workId: 'w-big-' + i,
+          title: 'Chronicle of the Harbour Volume ' + i,
+          short: '',
+          author: 'Author ' + (i % 47),
+          authorSort: 'Author ' + (i % 47),
+          year: 1700 + (i % 320),
+          pages: 90 + (i * 37) % 680,
+          heightMm: 185 + (i * 13) % 65,
+          spineMm: 16 + (i * 7) % 34,
+          spineColor: colors[i % colors.length],
+          binding: undefined,
+          status: 'unread',
+          progress: 0,
+          annotationCount: i % 9 === 0 ? (i % 15) : 0,
+          cover: i % 2 === 0 ? base.cover : null,
+        });
+      }
+      A.works.push(...more);
+      const byId = new Map(more.map(w => [w.id, w]));
+      A.get = (id) => byId.get(id) || prev(id);
+    })();`;
 
     for (const [theme, light] of [['tacet', 'night'], ['glossa', 'day'], ['mordant', 'night']]) {
       const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'no-preference' });
@@ -161,6 +172,8 @@ try {
       }, readingIds);
       await authenticateContext(ctx, srv);
       const page = await ctx.newPage();
+      const errs = [];
+      page.on('pageerror', e => errs.push(e.message));
       try {
         await page.route('**/api/corpus.js*', r => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: bigBody }));
         await page.route('**/api/works/w-big-*/cover*', r => r.fulfill({ contentType: 'image/jpeg', body: sampleCoverBytes }));
@@ -186,6 +199,7 @@ try {
           return { avg: +avg.toFixed(1), p95: +p95.toFixed(1), boundCount: maxBound, scrollTop: Math.round(shelf.scrollTop) };
         });
         console.log(`scroll 1500 ${theme}/${light}: avg=${res.avg}ms p95=${res.p95}ms bound=${res.boundCount} scrolled=${res.scrollTop}px`);
+        assert.deepEqual(errs, [], `${theme}/${light}: uncaught page errors`);
         assert.ok(res.scrollTop > 3000, `${theme}/${light}: scrolled through shelf (${res.scrollTop})`);
         assert.ok(res.boundCount >= 2, `${theme}/${light}: bound covers rendered during scroll (${res.boundCount})`);
         assert.ok(res.avg < 80, `${theme}/${light}: smooth scrolling (avg=${res.avg}ms)`);
