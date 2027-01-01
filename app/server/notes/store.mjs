@@ -10,6 +10,7 @@ import { cleanClientKey, lookupClientKey, rememberClientKey, rekeyNotePath } fro
 import {
   safeResolve,
   todayIso,
+  nowIsoMs,
   ensureDir,
   atomicWriteFile,
   contentRevision,
@@ -72,6 +73,7 @@ import {
   isNoteAllowedForAgents,
   noteRef,
   rulesIn,
+  takeAllowToTrash,
   setEntityAgentAccess,
   openIfNeededForApp,
   openIfNeededForAppLocked,
@@ -82,7 +84,7 @@ import { getMachineHistoryTag, hadName } from '../history/engine.mjs';
 import { wasRenamed } from '../history/renamed.mjs';
 import { followAtlasFolderRename } from '../graph-places.mjs';
 import { beginMove, endMove, finishMove, namesChanged } from './half-moved.mjs';
-import { comesBack, movedInApp, wroteHere } from './moved-outside.mjs';
+import { comesBack, movedInApp, rememberNoteAliases, wroteHere } from './moved-outside.mjs';
 import { cannotBeHere, notForWindows } from './same-name.mjs';
 import { versionsGoAlong } from '../sync/pages.mjs';
 import { withRules } from '../sync/rules.mjs';
@@ -1606,6 +1608,7 @@ export async function saveNote(
 
     // Write the closing rule before the new words appear on disk.
     if (startClosed) await closeAsBefore(archiveDir, normPath, normPath, false, { closed: true });
+    if (existingDecoded.ok && isMarkdownPath(normPath)) await rememberNoteAliases(archiveDir, normPath, existingDecoded.text).catch(() => {});
     // Write the person's words verbatim, atomically.
     await wroteHere(archiveDir, normPath, content).catch(() => {});
     const write = () => atomicWriteFile(absPath, content, 'utf8', { lastLook });
@@ -2613,13 +2616,14 @@ export async function trashPath(
       ? await isFolderHeldArrived(archiveDir, normPath).catch(() => false)
       : await isFileHeldArrived(archiveDir, normPath).catch(() => false);
     await lookForYours(archiveDir, root); // another program may have written over it a moment ago
+    const wentAt = nowIsoMs();
 
     const entry = {
       id: trashId,
       originalPath: normPath,
       trashRelPath,
       isDir,
-      trashedAt: new Date().toISOString(),
+      trashedAt: wentAt,
       rules: was, // also when agents could read it: what is allowed to another of its name is not allowed to it
       ...(held ? { held: true } : {}),
     };
@@ -2635,6 +2639,7 @@ export async function trashPath(
       throw err;
     }
     wentTo(srcAbs);
+    await takeAllowToTrash(archiveDir, normPath, isDir).catch(() => {});
 
     if (isDir) {
       await syncNoteIndex(archiveDir, { alreadyQueued: true });
@@ -2706,14 +2711,14 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
         destAbs = await assertNoSymlinkEscape(root, destRel);
       }
     }
-    await closeAsBefore(archiveDir, entry.originalPath, destRel, entry.isDir, entry.rules || null);
+    const beforeRes = await closeAsBefore(archiveDir, entry.originalPath, destRel, entry.isDir, entry.rules || null, { trashedAt: entry.trashedAt });
     if (entry.rules) await comesBack(archiveDir, srcAbs, destRel, entry.isDir).catch(() => {});
 
     const newlyCreatedFolders = await missingAncestorFolders(root, destRel, entry.isDir);
     await moveFileOrDirAtomic(srcAbs, destAbs, () => {
       if (isThere(destAbs)) throw httpError(409, `Cannot restore: "${destRel}" already exists.`);
     });
-    const keepClosed = !entry.rules || Boolean(entry.rules.closed) || Boolean(entry.held);
+    const keepClosed = !entry.rules || Boolean(entry.rules.closed) || Boolean(entry.held) || Boolean(beforeRes?.withheld);
     if (!keepClosed) {
       if (!destRel.includes('/')) {
         await openIfNeededForApp(archiveDir, destRel, entry.isDir).catch(() => false);

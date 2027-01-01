@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { safeResolve, ensureDir, atomicWriteFile, atomicWriteJson, readJsonIfExists } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { wrote } from '../writers.mjs';
+import { rememberFormerTitles } from '../memory/closed-names.mjs';
 import { placeMarksIn } from './place-marks.mjs';
 import {
   inspectAndSanitizeImage,
@@ -317,6 +318,9 @@ export async function updateWorkMeta(archiveDir, workId, patch) {
     }
 
     next.fingerprint = computeWorkFingerprint(next.title, next.author);
+    if (next.title !== existing.title || next.short !== existing.short) {
+      await rememberFormerTitles(archiveDir, next.id, [existing.title, existing.short]).catch(() => {});
+    }
     await atomicWriteJson(metaPath, next);
     return { work: displayBook(next) };
   });
