@@ -170,7 +170,7 @@ export function renderDescription(w, { maxParas = 3, maxChars = 480, className =
         onclick: () => { expanded = !expanded; paint(); },
       }, expanded ? 'Less' : 'More')
       : null;
-    wrap.replaceChildren(...shown.map(text => h('p', { dir: 'auto' }, text)), ...(toggle ? [toggle] : []));
+    wrap.replaceChildren(...shown.map(text => h('p', { class: 'bk-desc-p', dir: 'auto' }, text)), ...(toggle ? [toggle] : []));
   };
   paint();
   return wrap;

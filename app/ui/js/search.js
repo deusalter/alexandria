@@ -4,7 +4,7 @@ import { dec } from './address.js';
 import { SOURCES } from './adding.js';
 import { latestSavedAnswer, showLastAnswer, showQuestion } from './ask.js';
 import { A, AGENTS, agentName, api, date, hasWords, isChapter, openBook } from './archive.js';
-import { chapterNameAt, estimatePageAt, headingAt, headingsOf, loadBookPageModel } from './found-headings.js';
+import { chapterNameAt, ensureChapterMeasured, estimatePageAt, headingAt, headingsOf, loadBookPageModel, measuredChapterMaps } from './found-headings.js';
 import { emit, on } from './bus.js';
 import { commands, keyed, keyLabel } from './commands.js';
 import { h, picture, twin } from './dom.js';
@@ -29,17 +29,24 @@ const FROM_RIGHT = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Scrip
 const joined = parts => parts.map(x => String(x == null || x === false ? '' : x).trim()).filter(Boolean).map(x => (FROM_RIGHT.test(x) ? `\u2068${x}\u2069` : x)).join(', ');
 const foldAll = s => fold(unbroken(s)); // to look through, not to cut: its places are not those of the text
 const workPageInfo = new WeakMap();
-const warmBookPageModel = () => loadBookPageModel(() => {
+const onPageModelReady = () => {
   things = null;
   asked.clear();
   if (searching() && !soon) look(false);
-});
+};
+const warmBookPageModel = () => loadBookPageModel(onPageModelReady);
 let thingsPageKey = '';
+function pageCountsStamp() {
+  const rows = globalThis.ALEXANDRIA_PAGE_COUNTS;
+  if (!Array.isArray(rows) || !rows.length) return '';
+  return rows.map(r => `${r.id}:${r.key}:${r.pages?.length || 0}:${r.exact?.filter(Boolean).length || 0}:${r.breaks ? Object.keys(r.breaks).length : 0}`).join('|');
+}
 function currentGlobalPageKey() {
   const make = warmBookPageModel();
-  if (make?.globalKey) return make.globalKey();
-  const t = store.get('type', {});
-  return JSON.stringify([innerWidth, innerHeight, uiScale, t.size ?? 20, t.leading ?? 1.56, t.chars ?? 66, document.documentElement.dataset.theme]);
+  const base = make?.globalKey
+    ? make.globalKey()
+    : JSON.stringify([innerWidth, innerHeight, uiScale, store.get('type', {}).size ?? 20, store.get('type', {}).leading ?? 1.56, store.get('type', {}).chars ?? 66, document.documentElement.dataset.theme]);
+  return `${base}|${pageCountsStamp()}`;
 }
 function invalidateIfPagesChanged() {
   const key = currentGlobalPageKey();
@@ -54,15 +61,17 @@ function pageInfoFor(w) {
   if (!w || typeof w !== 'object') return null;
   const make = warmBookPageModel();
   if (!make) return null;
-  const key = make.keyOf ? make.keyOf(w) : currentGlobalPageKey();
+  const c = globalThis.ALEXANDRIA_PAGE_COUNTS?.find(r => r.id === w.id);
+  const breaksCount = c?.breaks ? Object.keys(c.breaks).length : 0;
+  const key = `${make.keyOf ? make.keyOf(w) : currentGlobalPageKey()}|b${breaksCount}`;
   let info = workPageInfo.get(w);
   if (!info || info.key !== key) {
     const pm = make(w);
     const titleCounts = info?.titleCounts || new Map();
     if (!info) {
       const list = w.toc?.length ? w.toc : A.texts.filter(t => t.workId === w.id);
-      for (const c of list) {
-        const k = fold(c.title || c.label || '');
+      for (const ch of list) {
+        const k = fold(ch.title || ch.label || '');
         if (k) titleCounts.set(k, (titleCounts.get(k) || 0) + 1);
       }
     }
@@ -70,6 +79,35 @@ function pageInfoFor(w) {
     workPageInfo.set(w, info);
   }
   return info;
+}
+const pageModelFor = w => pageInfoFor(w)?.pm || null;
+const pageAtPlace = (w, place) => {
+  const m = pageModelFor(w);
+  if (!m) return '';
+  const maps = place?.textId ? measuredChapterMaps(m, place.textId, A.get(place.textId)?.blocks) : null;
+  return estimatePageAt(w, place, m, onPageModelReady, maps);
+};
+function warmVisiblePages(slice) {
+  const jobs = [];
+  const seen = new Set();
+  for (const x of slice) {
+    if (!x || !x.work || !x.chapter?.id || (x.group !== 'marked' && x.group !== 'agents' && x.group !== 'words')) continue;
+    if (!headingsOf(x.work).length) continue;
+    const chId = x.chapter.id;
+    if (seen.has(chId)) continue;
+    seen.add(chId);
+    const m = pageModelFor(x.work);
+    if (!m?.hasPages || m.cachedBreaks?.[chId] || measuredChapterMaps(m, chId, A.get(chId)?.blocks)) continue;
+    jobs.push(ensureChapterMeasured(m, chId));
+  }
+  if (jobs.length) {
+    Promise.all(jobs).then(results => {
+      if (results.some(Boolean) && searching()) {
+        things = null; asked.clear();
+        if (!soon) look(false);
+      }
+    });
+  }
 }
 function repeatedChapterPage(w, textId, title, batchCount = 0) {
   if (!w || !textId) return '';
@@ -129,12 +167,12 @@ function gather() {
   // What you marked in any book, the newest first: your note in the margin if there is one, then the words.
   for (const a of [...A.annotations].reverse()) {
     const w = A.get(a.workId), t = a.textId ? A.get(a.textId) : null, book = w && (w.short || w.title), note = paras(a.note);
-    const place = a.textId ? { textId: a.textId, block: a.target } : null;
-    const foundHd = w && place && headingsOf(w).length ? headingAt(w, place) : null;
-    const foundPg = foundHd ? estimatePageAt(w, foundHd) : '';
+    const place = a.textId ? { textId: a.textId, block: a.target, start: a.start } : null;
+    const hasFound = Boolean(w && headingsOf(w).length);
+    const foundPg = hasFound && place ? pageAtPlace(w, place) : '';
     const chapName = chapterNameAt(w, place, t);
-    const chapter = foundHd ? joined([chapName, foundPg && `p.\u00a0${foundPg}`]) : chapName;
-    const pg = foundHd ? '' : repeatedChapterPage(w, a.textId, chapter);
+    const chapter = foundPg ? joined([chapName, `p.\u00a0${foundPg}`]) : chapName;
+    const pg = foundPg ? '' : repeatedChapterPage(w, a.textId, chapter);
     add({ group: 'marked', name: '', under: joined([book, chapter !== (w && w.title) && chapter, pg]), hash: a.textId ? `#reader/${a.textId}?at=${a.id}` : '#library/' + a.workId, work: w, kept: a, block: a.target, chapter: a.textId ? { id: a.textId, title: (chapName || book) } : null, text: [...note, ...paras(a.quote)], yours: note.length });
   }
   for (const m of A.memories) add({ group: 'notes', name: calledOf(m), also: !calledOf(m) && (m.date?.length > 10 || m.title !== longDate(m.date || iso())) && m.title, under: date(m.date), day: m.date && foldAll(longDate(m.date) + ' \n ' + m.date.slice(0, 10)), date: m.date, hash: '#human-memory/' + m.id, you: true, text: paras(m.text).map(asRead) });
@@ -145,12 +183,12 @@ function gather() {
     const w = t ? A.get(t.workId) : (s.anchor?.workId ? A.get(s.anchor.workId) : null);
     const book = w && (w.short || w.title);
     const atBlock = s.anchor?.block || (/^t-.+:/.test(ref) ? ref : null);
-    const place = textId ? { textId, block: atBlock } : null;
-    const foundHd = w && place && headingsOf(w).length ? headingAt(w, place) : null;
-    const foundPg = foundHd ? estimatePageAt(w, foundHd) : '';
+    const place = textId ? { textId, block: atBlock, start: s.anchor?.start } : null;
+    const hasFound = Boolean(w && headingsOf(w).length);
+    const foundPg = hasFound && place ? pageAtPlace(w, place) : '';
     const chapName = chapterNameAt(w, place, t);
-    const chapter = foundHd ? joined([chapName, foundPg && `p.\u00a0${foundPg}`]) : chapName;
-    const pg = foundHd ? '' : repeatedChapterPage(w, textId, chapter);
+    const chapter = foundPg ? joined([chapName, `p.\u00a0${foundPg}`]) : chapName;
+    const pg = foundPg ? '' : repeatedChapterPage(w, textId, chapter);
     const followTexts = Array.isArray(s.followups) ? s.followups.map(f => (typeof f === 'string' ? f : f?.text)).filter(Boolean) : [];
     add({
       group: 'agents',
@@ -255,8 +293,9 @@ const FIRST_PART = 60, PART = 200, asked = new Map(); let wanted = false, asking
 const hitOf = x => {
   const w = A.get(x.workId) || {}, book = w.short || w.title, said = x.snippet.map(s => s[0]).join(''), it = { group: 'words', line: said.replace(/…$/, ''), hash: x.open, work: w };
   if (!x.textId) return { ...it, name: book, under: w.author || '', text: [said].filter(Boolean) }; // the book itself: what it is about says it, or who wrote it
-  const foundPg = x.foundHeading
-    ? ((state.route?.surface === 'reader' && state.place?.pageLabelFor?.({ textId: x.textId, block: x.block, frac: x.frac })) || estimatePageAt(w, { textId: x.textId, frac: x.frac }) || x.pageLabel || '')
+  const hitPlace = { textId: x.textId, block: x.block || x.blockId || null, start: x.start, frac: x.frac };
+  const foundPg = (x.foundHeading || headingsOf(w).length)
+    ? ((state.route?.surface === 'reader' && state.place?.pageLabelFor?.(hitPlace)) || pageAtPlace(w, hitPlace) || x.pageLabel || '')
     : '';
   const pg = foundPg ? `p.\u00a0${foundPg}` : repeatedChapterPage(w, x.textId, x.subtitle);
   return { ...it, under: joined([book, x.subtitle !== w.title && x.subtitle, pg]), chapter: { id: x.textId, title: x.subtitle || w.title }, block: x.block, near: x.near, less: x.less, inARow: x.inARow }; // near: it answers what you typed as a question. less: one of your words is not in it
@@ -293,7 +332,7 @@ async function chapters(words, signal) {
     .filter(({ t, w, name }) => (chapterCount(w) > 1 || counts.get(t.workId) > 1 || headingsOf(w).length > 1) && fold(t.title) !== fold(w.title) && tells.some(x => seek(foldAll(name), x) >= 0)) // not every chapter of a book that is called so, nor its title page
     .map(({ t, w, book, name }) => {
       const foundPg = t.blockId
-        ? ((state.route?.surface === 'reader' && state.place?.pageLabelFor?.({ textId: t.id, block: t.blockId, frac: t.frac })) || estimatePageAt(w, { textId: t.id, frac: t.frac }) || t.pageLabel || '')
+        ? ((state.route?.surface === 'reader' && state.place?.pageLabelFor?.({ textId: t.id, block: t.blockId, frac: t.frac })) || pageAtPlace(w, { textId: t.id, blockId: t.blockId, frac: t.frac }) || t.pageLabel || '')
         : '';
       const pg = foundPg ? `p.\u00a0${foundPg}` : repeatedChapterPage(w, t.id, t.title, titleCounts.get(`${t.workId}\0${fold(t.title || '')}`) || 0);
       return {
@@ -1171,6 +1210,7 @@ function more(upTo = shown + 60, loadMore = true) {
   if (!make.hidden && make !== list.lastChild) list.append(make);
   syncListbox();
   cutLines([...list.querySelectorAll('.fi-line')].filter(el => el.closest('.fi-hit').dataset.i >= first));
+  warmVisiblePages(rows.slice(first, shown));
   if (loadMore && rows.length && shown > rows.length - 40 && rows.at(-1).group === 'words' && only === 'words') further();
 }
 const deferringEnter = () =>

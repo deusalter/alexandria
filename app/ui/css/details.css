@@ -131,7 +131,7 @@
   max-width: 58ch;
 }
 .bs-desc p { margin: 0; }
-.bs-desc p + p { margin-top: calc(8 * var(--u)); }
+.bs-desc .bk-desc-p + .bk-desc-p { margin-top: calc(8 * var(--u)); }
 .bs-desc .bk-desc-more {
   margin-top: calc(6 * var(--u));
   padding: 0;

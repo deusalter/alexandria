@@ -8,7 +8,7 @@ import { askOpen, showQuestion } from '../ask.js';
 import { bookQuestions, questionHref } from '../book-questions.js';
 import { bookSummary, cachedReadingSessions, cleanChapterLabel, fmtDate, loadReadingSessions, renderDescription } from '../book-summary.js';
 import { emit, on } from '../bus.js';
-import '../book-pages-browser.js';
+import { measureChapterBreaks as sharedMeasureChapterBreaks } from '../book-pages-browser.js';
 import { h, picture as pictureOf } from '../dom.js';
 import { iso as localIso } from '../mind/dates.js';
 import { offer, takesBack } from '../mind/templates.js';
@@ -344,118 +344,7 @@ export function mountDetails(page, app, w) {
   const breaksByChapter = new Map();
   const loadingBlocks = new Set();
 
-  /** Offscreen column measurement matching reader/book-pages.js for chapters not yet opened in the Reader. */
-  function measureChapterBreaks(chId, blocks) {
-    if (!blocks?.length || blocks.length > 420) return null;
-    const chInfo = pageModel?.byId?.get(chId);
-    const idx = chInfo ? chInfo.index : 0;
-    const m = /^(sp|sg):(\d+)x(\d+):(\d+):(\d+):([^:]*)/.exec(pageModel?.cachedLayout || '');
-    const sc = scale * textZoom();
-    const t = store.get('type', {});
-    const read = m ? +m[4] / 10 : (t.size ?? 20) * sc;
-    const line = m ? +m[5] / 10 : read * (t.leading ?? 1.56);
-    const edge = m ? (m[6] || 'even') : (t.edge || 'even');
-    const measure = m ? +m[2] : Math.max(240, Math.round(Math.min((t.chars ?? 66) * read * 0.48, (innerWidth >= 1100 * sc ? innerWidth / 2 : innerWidth) - 96 * sc)));
-    const pageH = m ? +m[3] : Math.max(240, Math.round(innerHeight - 120 * sc));
-    const fold = 32;
-    const cs = getComputedStyle(document.documentElement);
-    const fontFamily = cs.getPropertyValue('--f-text').trim() || 'serif';
-    const box = document.createElement('div');
-    const col = document.createElement('div');
-    box.setAttribute('aria-hidden', 'true');
-    box.inert = true;
-    box.style.cssText = 'position:fixed;left:-100000px;top:-100000px;visibility:hidden;pointer-events:none;contain:strict;z-index:-1;overflow:hidden;';
-    box.style.width = measure + 'px';
-    box.style.height = pageH + 'px';
-    col.style.cssText = 'box-sizing:border-box;margin:0;padding:0;column-fill:auto;word-break:normal;overflow-wrap:break-word;';
-    col.style.width = measure + 'px';
-    col.style.height = pageH + 'px';
-    col.style.columnWidth = measure + 'px';
-    col.style.columnGap = fold + 'px';
-    col.style.fontFamily = fontFamily;
-    col.style.fontSize = read + 'px';
-    col.style.lineHeight = line + 'px';
-    col.style.textAlign = edge === 'ragged' ? 'start' : 'justify';
-    col.style.hyphens = edge === 'ragged' ? 'none' : 'auto';
-    const frag = document.createDocumentFragment();
-    const head = document.createElement('div');
-    const headLines = idx === 0 ? 7 : 5;
-    const titleStr = chInfo?.label || '';
-    const headH = Math.max(line * headLines, Math.round(line * (headLines + (titleStr.length > 36 ? 1 : 0))));
-    head.style.cssText = `height:${headH}px;margin:0 0 ${line}px;break-inside:avoid;`;
-    frag.append(head);
-    const els = new Array(blocks.length).fill(null);
-    let firstPara = true;
-    for (let i = 0; i < blocks.length; i++) {
-      const b = blocks[i];
-      if (!b || b.duplicateTitle) continue;
-      const txt = Array.isArray(b.lines)
-        ? b.lines.map(l => (typeof l === 'string' ? l : l?.text || '')).join('\n')
-        : String(b.text || '');
-      let el;
-      if (b.kind === 'h') {
-        el = document.createElement('div');
-        el.style.cssText = `margin:${line}px 0 ${Math.round(line * 0.5)}px;font-weight:600;break-after:avoid;`;
-        el.textContent = txt;
-      } else if (b.kind === 'verse' || Array.isArray(b.lines)) {
-        el = document.createElement('div');
-        el.style.cssText = `margin:${Math.round(line * 0.5)}px 0;white-space:pre-wrap;`;
-        el.textContent = txt;
-      } else if (b.picture || b.kind === 'fig' || b.kind === 'pdf-page') {
-        el = document.createElement('div');
-        el.style.cssText = `margin:${line}px 0;height:${Math.min(pageH * 0.65, 320)}px;break-inside:avoid;`;
-      } else {
-        el = document.createElement('p');
-        el.style.cssText = firstPara ? 'margin:0;text-indent:0;' : 'margin:0;text-indent:1.5em;';
-        firstPara = false;
-        el.textContent = txt;
-      }
-      els[i] = el;
-      frag.append(el);
-    }
-    col.append(frag);
-    box.append(col);
-    document.body.append(box);
-    try {
-      const stride = measure + fold;
-      const ownPages = Math.max(1, Math.round((col.scrollWidth + fold) / stride));
-      if (ownPages <= 1) return [];
-      const cRect = col.getBoundingClientRect();
-      const colOf = r => Math.max(0, Math.min(ownPages - 1, Math.floor((r.left - cRect.left + 2) / stride)));
-      const out = new Array(ownPages - 1).fill(null);
-      let nextPage = 1;
-      const range = document.createRange();
-      for (let i = 0; i < els.length && nextPage < ownPages; i++) {
-        const el = els[i];
-        if (!el) continue;
-        const rects = el.getClientRects();
-        if (!rects.length) continue;
-        const c0 = colOf(rects[0]);
-        const c1 = colOf(rects[rects.length - 1]);
-        while (nextPage < ownPages && c0 >= nextPage) { out[nextPage - 1] = [i, 0]; nextPage++; }
-        const tn = el.firstChild;
-        const textLen = tn && tn.nodeType === 3 ? tn.length : 0;
-        while (nextPage < ownPages && c1 >= nextPage) {
-          if (textLen <= 1) { out[nextPage - 1] = [i, 0]; nextPage++; continue; }
-          let lo = 0, hi = textLen - 1, ans = textLen - 1;
-          while (lo <= hi) {
-            const mid = (lo + hi) >> 1;
-            range.setStart(tn, mid);
-            range.setEnd(tn, mid + 1);
-            const r = range.getClientRects()[0];
-            if (r && colOf(r) >= nextPage) { ans = mid; hi = mid - 1; }
-            else lo = mid + 1;
-          }
-          out[nextPage - 1] = [i, ans];
-          nextPage++;
-        }
-      }
-      while (nextPage < ownPages) { out[nextPage - 1] = [blocks.length, 0]; nextPage++; }
-      return out;
-    } finally {
-      box.remove();
-    }
-  }
+  const measureChapterBreaks = (chId, blocks) => sharedMeasureChapterBreaks(pageModel, chId, blocks);
 
   const close = () => {
     const from = behind();
