@@ -340,7 +340,7 @@ export function hosted(g) {
   // The app's card is there while something is chosen: the legend stands beside it.
   const beside = () => document.documentElement.style.setProperty('--beside', `${chosen >= 0 || chosenLink >= 0 ? room.right : 0}px`);
 
-  function choose(i, seek = false) {
+  function choose(i, seek = false, at = null) {
     cancelOpening();
     cancelFlash(false);
     chosenChapter = null;
@@ -433,7 +433,11 @@ export function hosted(g) {
     }
     const tie = ({ k, otherIdx, marked }) => ({ ...aboutLink(k), ...(marked ? { marked: true } : {}), ...(edges[k].kind === 'mentions' && edges[k].source !== i ? { named: true } : {}), to: about(otherIdx) });
     const allTies = [...list.map(tie), ...extraTies];
-    say({ type: 'graph.select', node: { ...about(i), tied: allTies.length, ties: allTies.slice(0, TIES) } });
+    say({
+      type: 'graph.select',
+      node: { ...about(i), tied: allTies.length, ties: allTies.slice(0, TIES) },
+      ...(at && Number.isFinite(at.x) && Number.isFinite(at.y) ? { at: { x: at.x, y: at.y } } : {}),
+    });
   }
   function chooseLink(k) {
     cancelOpening();
@@ -750,7 +754,7 @@ export function hosted(g) {
           openWithMotion(i, x, y);
           return;
         }
-        return choose(i);
+        return choose(i, false, Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null);
       }
       const k = g.pickLink(x, y);
       if (k >= 0) chooseLink(k);
@@ -761,7 +765,7 @@ export function hosted(g) {
       cancelOpening();
       cancelFlash(false);
       if (i >= 0) {
-        choose(i);
+        choose(i, false, Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null);
         wake();
         return;
       }
