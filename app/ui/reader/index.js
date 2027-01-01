@@ -159,6 +159,7 @@ export function mount(host, route, ctx) {
   let ocrSettledAt = 0;
   let ocrUserMoved = false;
   let ocrTurned = false;
+  let ocrClickScrollTop = null;
   const pinTargetBlock = (P, pageNum) => (P && pageNum > 0 ? [...P.blocks.values()].find((x) => Number(x.b?.page) === pageNum) || null : null);
   const heldBlockOf = (P) => {
     if (!P || !ocrHold) return null;
@@ -182,6 +183,7 @@ export function mount(host, route, ctx) {
   };
   const onOcrUserMove = (turned = false) => {
     ocrSettledAt = 0;
+    ocrClickScrollTop = null;
     if (ocrHold && !scan) {
       ocrUserMoved = true;
       if (turned) ocrTurned = true;
@@ -194,6 +196,7 @@ export function mount(host, route, ctx) {
       ocrHold = { page: anchor.page, block: anchor.kind === 'pdf-page' ? null : anchor.block };
       ocrUserMoved = false;
       ocrTurned = false;
+      ocrClickScrollTop = null;
     }
   };
   const onOcrPointerDown = (e) => {
@@ -207,6 +210,7 @@ export function mount(host, route, ctx) {
       ocrSettledAt = 0;
       ocrUserMoved = false;
       ocrTurned = false;
+      ocrClickScrollTop = flow.type.turned ? null : scroller.scrollTop;
       if (moved && at) {
         at = { ...at, textId: flow.active.id, block: entry.b.id, at: 0 };
         tellPlace();
@@ -240,7 +244,9 @@ export function mount(host, route, ctx) {
     // Reading on puts the app's bar out of the way; turning back brings it. Being put somewhere is neither.
     onPlace(p, went) {
       const fromOcr = ocrUpdating || (ocrHold && performance.now() - ocrSettledAt < 250);
-      const userMoved = Boolean(went || ocrUserMoved);
+      const clickStill = ocrClickScrollTop !== null && !flow.type.turned && Math.abs(scroller.scrollTop - ocrClickScrollTop) <= 2;
+      if (ocrClickScrollTop !== null && !clickStill) ocrClickScrollTop = null;
+      const userMoved = Boolean((went && !clickStill) || ocrUserMoved);
       if (ocrHold && !scan && flow.active) {
         if (fromOcr || !userMoved) {
           p = pinPlace(p, { force: true });
@@ -1666,7 +1672,7 @@ export function mount(host, route, ctx) {
             const firstTextForHeld = Boolean(ocrHold?.block && ocrHold.block !== prevBlock);
             tellPlace(null, { counted: !(wasScan || firstTextForHeld) });
             aloud?.draw();
-            if (o?.status === 'done' || (total > 0 && done >= total)) { ocrHold = null; ocrUserMoved = false; ocrTurned = false; }
+            if (o?.status === 'done' || (total > 0 && done >= total)) { ocrHold = null; ocrUserMoved = false; ocrTurned = false; ocrClickScrollTop = null; }
           } finally {
             ocrSettledAt = performance.now();
             ocrUpdating = false;

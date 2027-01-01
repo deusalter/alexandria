@@ -2042,6 +2042,11 @@ export function makeFlow(scroller, o) {
       const hit = [...P.blocks.values()].find((x) => Number(x.b?.page) === anchorPage);
       if (hit) { anchorId = hit.b.id; oldPage = anchorPage; }
     }
+    if (!anchorId && p?.block && P.blocks.has(p.block) && P.blocks.get(p.block)?.b?.kind !== 'pdf-page') {
+      anchorId = p.block;
+      anchorAt = p.at || 0;
+      oldPage = Number(P.blocks.get(anchorId)?.b?.page) || 0;
+    }
     if (!anchorId && P.chapter?.machineReading) {
       const vis = visibleAnchor(P, { preferProse: true });
       if (vis) { anchorId = vis.block; oldPage = vis.page; }
@@ -2055,7 +2060,8 @@ export function makeFlow(scroller, o) {
     const words = () => {
       const direct = anchorId ? P.blocks.get(anchorId)?.el : null;
       const el = direct || (oldPage ? [...P.blocks.values()].find((x) => Number(x.b?.page) === oldPage)?.el : null);
-      return el && (direct && el._text && anchorAt > 0 && rangeOf(el, anchorAt, anchorAt + 1) || el);
+      const off = direct ? anchorAt : 0;
+      return el && (el._text && rangeOf(el, off, off + 1) || el);
     };
     const box = () => { const x = words(); return x && (x.startContainer ? headOf(x) : x.getClientRects()[0] || x.getBoundingClientRect()); };
     const y = () => { const b = box(); return b ? b.top + scroller.scrollTop : null; };
