@@ -203,9 +203,10 @@ async function begin() {
     const before = kept?.nodes || {}, was = nodes.map(n => before[n.id] || null), share = was.filter(Boolean).length / Math.max(1, N);
     if (share < 0.5) return 0;
     lands.forEach((l, k) => {
-      const p = l.parent < 0 ? null : lands[l.parent], [x, y] = kept.lands?.[l.id] || [l.hx + (p ? p.x : 0), l.hy + (p ? p.y : 0)], known = l.own.filter(i => was[i]);
+      const p = l.parent < 0 ? null : lands[l.parent], [x, y, pinned] = kept.lands?.[l.id] || [l.hx + (p ? p.x : 0), l.hy + (p ? p.y : 0), false], known = l.own.filter(i => was[i]);
       const mx = known.reduce((s, i) => s + was[i][0], 0) / (known.length || 1), my = known.reduce((s, i) => s + was[i][1], 0) / (known.length || 1);
       l.x = x; l.y = y; l.hx = x - (p ? p.x : 0); l.hy = y - (p ? p.y : 0);
+      if (pinned) l.pinned = true;
       if (known.length) (l.ox = mx - x), (l.oy = my - y);
       l.own.forEach((i, nth) => {
         const [a, b] = was[i] || [x + l.ox + Math.cos(nth * 2.4) * (6 + nth % 9), y + l.oy + Math.sin(nth * 2.4) * (6 + nth % 9)];
@@ -575,10 +576,13 @@ async function begin() {
       keptAt = from.slice(0, 2 * N);
       needsUntidiedUpgrade = false;
       publishLayout(from);
+      const themeMap = Object.fromEntries(stableFamilyByLandId);
+      if (look?.theme && Object.keys(themeMap).length) keptHues[look.theme] = themeMap;
       const body = JSON.stringify({
         nodes: Object.fromEntries(nodes.map((n, i) => [n.id, [r(from[2 * i]), r(from[2 * i + 1])]])),
         lands: Object.fromEntries(lands.map((l, k) => [l.id, [r(from[2 * (N + k)]), r(from[2 * (N + k) + 1]), !!l.pinned]])),
         tidied: true,
+        ...(Object.keys(keptHues).length ? { hues: keptHues } : {}),
       });
       fetch(PLACES, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body }).catch(() => {}); // a place that is not kept is no loss
     };
@@ -611,13 +615,20 @@ async function begin() {
     return { how, col, top, ends, way, from, into };
   }
   let dressState = null; // { how, col, top, ends, way, from, into, landRgb, hueByTop, effectiveHues }
+  const keptHues = kept?.hues && typeof kept.hues === 'object' ? { ...kept.hues } : {};
   let stableTheme = null;
-  let stableFamilyByLandId = new Map(); // landId -> family name kept stable across live additions & day/night
+  let stableFamilyByLandId = new Map(); // landId -> family name kept stable across live additions, day/night, and reopens
   function dress(easeColour = false) {
     look = readDress();
     if (stableTheme !== look.theme) {
       stableTheme = look.theme;
       stableFamilyByLandId = new Map();
+      const savedForTheme = keptHues[look.theme];
+      if (savedForTheme && typeof savedForTheme === 'object') {
+        for (const [id, fam] of Object.entries(savedForTheme)) {
+          if (typeof fam === 'string' && fam) stableFamilyByLandId.set(id, fam);
+        }
+      }
     }
     document.documentElement.style.background = hex(look.ground);
     for (const [name, value] of Object.entries({ '--ground': hex(look.ground), '--ink': hex(look.ink), '--soft': hex(look.soft), '--accent': hex(look.accent), '--label': look.faces.label })) document.documentElement.style.setProperty(name, value);
@@ -1798,9 +1809,13 @@ async function begin() {
           if (lk >= 0) {
             const anc = landAnchor[lk], nth = anc.added++;
             const ang = (anc.count + nth) * 2.399963;
-            const spread = anc.count > 0
-              ? Math.max(18, Math.min(nextLands[lk].ownR * 0.9, 18 + Math.sqrt(anc.count + nth) * 10))
-              : Math.min(nextLands[lk].ownR * 0.7, 10 + nth * 8);
+            const prevL = oldLandById.get(nextLands[lk].id);
+            const isShutLand = Boolean(prevL && prevL.shutProg > 0.01);
+            const spread = isShutLand
+              ? Math.min(14, nextLands[lk].ownR * 0.35, 4 + nth * 2)
+              : anc.count > 0
+                ? Math.max(18, Math.min(nextLands[lk].ownR * 0.9, 18 + Math.sqrt(anc.count + nth) * 10))
+                : Math.min(nextLands[lk].ownR * 0.7, 10 + nth * 8);
             nextAt[2 * i] = anc.cx + Math.cos(ang) * spread;
             nextAt[2 * i + 1] = anc.cy + Math.sin(ang) * spread;
           } else {
