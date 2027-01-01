@@ -85,7 +85,7 @@ await check('normal motion: pressing Pages, Contents, Find, Bookmark, or Type ri
     ['Contents', () => p.waitForSelector('.page-panel:not([hidden])', { timeout: 4000 }), () => p.keyboard.press('Escape')],
     ['Find', () => p.waitForSelector('.page-panel:not([hidden]) .pp-find', { timeout: 4000 }), () => p.keyboard.press('Escape')],
     ['Type', () => p.waitForSelector('.type-line:not([hidden])', { timeout: 4000 }), () => p.keyboard.press('Escape')],
-    ['Bookmark', () => p.waitForFunction(() => document.querySelector('.read-foot button[title^="Bookmark"]')?.getAttribute('aria-pressed') === 'true', null, { timeout: 4000 }), () => p.locator('.read-foot button[title^="Bookmark"]').click()],
+    ['Bookmark', () => p.waitForFunction(() => [...document.querySelectorAll('.read-foot button')].some((b) => b.textContent === 'Bookmarked' && b.getAttribute('aria-pressed') === 'true'), null, { timeout: 4000 }), () => p.locator('.read-foot button:text-is("Bookmarked")').click()],
   ]) {
     await hideBars(p, label);
     // Wake via foot-strip hover so book-away clears and opacity begins transitioning 0 -> 1.
