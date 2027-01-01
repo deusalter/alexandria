@@ -400,7 +400,7 @@ window.addEventListener('message', ev => {
         const sb = document.querySelector('.graph-stage')?.getBoundingClientRect();
         if (sb) stageAt = { x: fb.left - sb.left + m.at.x, y: fb.top - sb.top + m.at.y };
       }
-      card.node(m.node, { at: stageAt, refresh: Boolean(m.refresh) });
+      card.node(m.node, { refresh: Boolean(m.refresh), at: stageAt });
     } else card.close();
     state.about = m.node ? { ref: m.node.id, title: m.node.title } : null; // Ask is about it
     if (m.node) days?.chose(m.node.id);
@@ -409,6 +409,9 @@ window.addEventListener('message', ev => {
     const { source, target } = m.link;
     card.link(m.link, { refresh: Boolean(m.refresh) });
     state.about = { refs: [source.id, target.id], title: `${source.title}, ${target.title}` };
+  } else if (m.type === 'graph.strait') {
+    card.strait(m.strait, { refresh: Boolean(m.refresh) });
+    state.about = { title: `${m.strait.a.name}, ${m.strait.b.name}` };
   }
   if (m.type === 'graph.found') find.found(m);
   else if (m.type === 'graph.open') {
