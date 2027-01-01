@@ -332,10 +332,6 @@ try {
 
   browser = await launchBrowser();
 
-  const TEN_IDS = [
-    'w-moby-dick', 'w-walden', 'w-divine-comedy', 'w-leaves-of-grass', 'w-frankenstein',
-    'w-syn-verse', 'w-syn-play', 'w-syn-mixed', 'w-syn-pics', 'w-syn-huge',
-  ];
   const SYNTHETIC_IDS = ['w-syn-verse', 'w-syn-play', 'w-syn-mixed', 'w-syn-pics', 'w-syn-huge'];
 
   async function verifyAllSixSurfaces(page, workId, { wantTotal, wantPage, wantCertain = true, checkYourReading = false, tag }) {
@@ -361,9 +357,19 @@ try {
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => document.querySelector('.page-panel')?.hidden === true, null, { timeout: 5000 });
 
-    // 3. Left bar Contents (peek/open rail briefly via model check / rail DOM if visible)
+    // 3. Left bar Contents (peek the folded bar from the left edge without docking/resizing #main, compare, then move away)
+    const wasFolded = await page.evaluate(() => document.documentElement.dataset.railFolded === 'true');
+    if (wasFolded) {
+      await page.mouse.move(2, 400);
+      await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(80);
+    }
     const barPages = await page.evaluate(() =>
       [...document.querySelectorAll('#rail-here .rh-ch .rh-ch-p')].map((e) => e.textContent.trim()));
+    if (wasFolded) {
+      await page.mouse.move(700, 400);
+      await page.waitForFunction(() => document.documentElement.dataset.railPeek !== 'true', null, { timeout: 5000 }).catch(() => {});
+    }
     if (barPages.length && tocPages.length) {
       assert.deepEqual(barPages, tocPages, `${tag} left bar Contents disagreed with Reader Contents`);
     }
@@ -431,10 +437,13 @@ try {
       await page.waitForSelector('.page.library .shelf [role=option]');
       await page.evaluate(() => document.fonts.ready);
 
-      // Snapshot cold unopened estimates for all 10 books before opening any of them.
-      const coldMap = await page.evaluate(async (ids) => {
+      // Snapshot cold unopened estimates for all 10 books (5 seeded classics + 5 synthetic books) before opening any of them.
+      const { ids: tenIds, coldMap } = await page.evaluate(async (synIds) => {
         await import('/ui/js/book-pages-browser.js');
         const { createBookPageModel } = await import('/ui/js/places/book-pages-count.js');
+        const synSet = new Set(synIds);
+        const classics = window.ALEXANDRIA.works.filter((w) => !w.guide && !synSet.has(w.id)).map((w) => w.id);
+        const ids = [...classics, ...synIds];
         const out = {};
         for (const id of ids) {
           const w = window.ALEXANDRIA.get(id);
@@ -446,10 +455,11 @@ try {
             chapters: pm.chapters.map((c) => c.id),
           };
         }
-        return out;
-      }, TEN_IDS);
+        return { ids, coldMap: out };
+      }, SYNTHETIC_IDS);
+      assert.equal(tenIds.length, 10, `expected 10 books, got ${tenIds.length}: ${JSON.stringify(tenIds)}`);
 
-      for (const id of TEN_IDS) {
+      for (const id of tenIds) {
         const info = coldMap[id];
         assert.equal(info.complete, false, `${label} ${id}: cold estimate must not claim complete`);
         const chIds = info.chapters;
