@@ -13,6 +13,7 @@ import { announce } from '../js/pieces.js';
 import { newRun, stopRun } from '../js/stream.js';
 import { indexAt, section, sectionOf, sections } from '../studio/text.js';
 import { FURTHER } from '../team/back.js';
+import { carryStandsAs, loadSnaps, readSnap } from './carry.js';
 import { anchor, locate, runs } from './passage.js';
 
 const many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
@@ -27,8 +28,8 @@ export function makeSuggesting(room) {
   const reanchor = (state, x, ch) => {
     if (!ch || x.from == null || x.to == null || x.from < ch.body || x.to > ch.end) return x;
     if (!x.ok) return { ...x, at: Math.max(0, x.from - ch.body) };
-    const p = anchor(state.doc.sliceString(ch.body, ch.end), x.from - ch.body, x.to - ch.body, x.instead);
-    return { ...x, before: p.before, after: p.after, at: p.at, need: p.need, under: p.under };
+    const p = anchor(state.doc.sliceString(ch.body, ch.end), x.from - ch.body, x.to - ch.body);
+    return { ...x, before: p.before, after: p.after, at: p.at, snap: p.snap };
   };
   function place(state, x, extraChapters = null) {
     const own = sectionOf(state, 'chapter', x.chapter);
@@ -132,7 +133,7 @@ export function makeSuggesting(room) {
     if (changed) sides.soon();
   }
   const soon = () => { if (!due) { due = true; queueMicrotask(draw); } };
-  const watch = ViewPlugin.fromClass(class { update(u) { if (u.state.field(field) !== u.startState.field(field)) { for (const t of u.transactions) for (const e of t.effects) if (e.is(settle)) { tell(e.value); if (t.isUserEvent('undo')) queueMicrotask(() => after('Undone.')); else if (t.isUserEvent('redo')) queueMicrotask(() => announce('Done again.')); } const prev = new Map(u.startState.field(field).list.map((x) => [x.id, x])); const moved = new Map(); for (const x of u.state.field(field).list) { const was = prev.get(x.id); if (was && !x.gone && x.chapter !== was.chapter) moved.set(x.id, x.ok ? { chapter: x.chapter, before: x.before, after: x.after, at: x.at, ...(x.need && { need: x.need }), ...(x.under && { under: x.under }) } : { chapter: x.chapter, at: x.at ?? 0 }); } if (moved.size) tellPlaces(moved); soon(); } else if (u.viewportChanged || u.geometryChanged) soon(); } });
+  const watch = ViewPlugin.fromClass(class { update(u) { if (u.state.field(field) !== u.startState.field(field)) { for (const t of u.transactions) for (const e of t.effects) if (e.is(settle)) { tell(e.value); if (t.isUserEvent('undo')) queueMicrotask(() => after('Undone.')); else if (t.isUserEvent('redo')) queueMicrotask(() => announce('Done again.')); } const prev = new Map(u.startState.field(field).list.map((x) => [x.id, x])); const moved = new Map(); for (const x of u.state.field(field).list) { const was = prev.get(x.id); if (was && !x.gone && x.chapter !== was.chapter) { const base = x.ok ? readSnap(x.snap) : null; moved.set(x.id, x.ok ? { chapter: x.chapter, before: x.before, after: x.after, at: x.at, ...(x.snap && { snap: x.snap }), ...(base != null && { base }) } : { chapter: x.chapter, at: x.at ?? 0 }); } } if (moved.size) tellPlaces(moved); soon(); } else if (u.viewportChanged || u.geometryChanged) soon(); } });
 
   // ---- what was decided goes to the archive ----
   const owed = new Map(), movedOwed = new Map(); let telling = null, retry = 0;
@@ -204,7 +205,7 @@ export function makeSuggesting(room) {
       ctrl, otherwise: 'message', onFail(m, said) { if (payload || said?.code) return over(m, said?.code !== 'stopped'); run = null; if (!dead) start(); /* over before it was heard: what came of it is in the archive */ }, unfinished: () => over('The answer was broken off.', true),
       onEvent(kind, data) {
         if (dead) return true;
-        if (kind === 'started') { it.pieces = data.pieces; it.held = Math.max(it.held, Number(data.held) || 0); if (!payload) { it.added = data.added || 0; if (data.done) it.text = far(data.done); reading(); } } else if (kind === 'suggestion') { it.added++; room.view().dispatch({ effects: put.of({ items: [data.suggestion], gone: data.gone || [] }) }); }
+        if (kind === 'started') { it.pieces = data.pieces; it.held = Math.max(it.held, Number(data.held) || 0); if (!payload) { it.added = data.added || 0; if (data.done) it.text = far(data.done); reading(); } } else if (kind === 'suggestion') { if (data.base && data.suggestion?.snap) loadSnaps({ [data.suggestion.snap]: data.base }); it.added++; room.view().dispatch({ effects: put.of({ items: [data.suggestion], gone: data.gone || [] }) }); }
         else if (kind === 'read' && it.pieces > 1 && data.done < it.pieces) { it.text = far(data.done); reading(); }
         else if (kind === 'done') {
           it.added = Math.max(it.added, data.added || 0);
@@ -223,16 +224,25 @@ export function makeSuggesting(room) {
   let readyP = null;
   function start(seed = null) {
     return readyP = (async () => {
-      let list, asked;
+      let list, asked, bases;
       if (seed && Array.isArray(seed.suggestions)) {
         list = seed.suggestions;
         asked = seed.asked;
+        bases = seed.bases;
       } else {
-        try { ({ suggestions: list, asked } = await room.api('GET', url)); } catch { return; }
+        try { ({ suggestions: list, asked, bases } = await room.api('GET', url)); } catch { return; }
       }
+      if (bases) loadSnaps(bases);
       const view = room.view(); if (dead || !view) return; if (asked && !run) hear(asked.agent, room.id).begin(null, '/api/answers/' + encodeURIComponent(room.id)); const there = new Set(list.map((x) => x.id)), gone = open(view.state).filter((x) => !there.has(x.id)).map((x) => x.id); if (!list.length && !gone.length) return; view.dispatch({ effects: put.of({ items: list, gone }) });
       // Taken, but the window closed before that was written down: the new words stand where the old ones were.
-      const done = open(view.state).filter((x) => { const s = !x.ok && x.instead && sectionOf(view.state, 'chapter', x.chapter); return s && locate(view.state.doc.sliceString(s.body, s.end), { ...x, words: x.instead }) >= 0; }); if (done.length) view.dispatch({ effects: put.of({ items: [], gone: done.map((x) => x.id) }) }), tell(done.map((x) => [x.id, 'taken']));
+      const done = open(view.state).filter((x) => {
+        const s = !x.ok && x.instead && sectionOf(view.state, 'chapter', x.chapter);
+        if (!s) return false;
+        const text = view.state.doc.sliceString(s.body, s.end);
+        const base = readSnap(x.snap);
+        if (typeof base === 'string' && typeof x.at === 'number' && base.startsWith(x.words, x.at)) return carryStandsAs(base, text, x.at, x.at + x.words.length, x.instead);
+        return locate(text, { ...x, words: x.instead }) >= 0;
+      }); if (done.length) view.dispatch({ effects: put.of({ items: [], gone: done.map((x) => x.id) }) }), tell(done.map((x) => [x.id, 'taken']));
     })();
   }
   const focusId = (id) => { const view = room.view(); const x = view && open(view.state).find((y) => y.id === id); if (!x) return false; see(x); return true; };

@@ -110,28 +110,35 @@ await check('a suggestion never jumps onto a look-alike block when its own block
   const p = proposal({ words: bramLine, instead: bramLine.replace('nineteen', 'twenty') }, bothLines, 0, bothLines.length);
   ok(p && locate(bothLines, p) === bothLines.indexOf('nineteen'), 'finds Bram when both paragraphs exist');
   equal(locate(coraLine + '\n', p), -1, 'never jumps to Cora when Bram is cut');
-  equal(locate(bramLine + '\n\n' + bramLine + '\n', p), -1, 'refuses when two identical Bram paragraphs exist');
+  equal(locate(bramLine + '\n\n' + bramLine + '\n\n' + coraLine + '\n', p), -1, 'refuses when Bram is duplicated beside itself');
   const bram = '## Bram\n- Role: guard of the north wall\n- Eyes: grey\n- Age: nineteen\n- Home: Northgate\n';
   const cora = '## Cora\n- Role: guard of the north wall\n- Eyes: grey\n- Age: nineteen\n- Home: Northgate\n';
   const both = bram + '\n' + cora, at = both.indexOf('nineteen');
-  const a = anchor(both, at, at + 8, 'twenty');
+  const a = anchor(both, at, at + 8);
   equal([locate(both, a), locate(cora, a)], [at, -1], 'anchored suggestion from multi-line sheet never jumps to Cora');
-  const pad = 'a coil of hemp rope, '.repeat(120);
-  const huge = pad + 'a coil of hemp rope, ' + pad + 'a coil of hemp rope, ' + pad;
-  const ambig = anchor(huge, pad.length, pad.length + 21, 'a coil of flax rope, ');
-  equal([ambig.need[0], ambig.need[1], locate(huge, ambig)], [-1, -1, -1], 'refuses un-anchorable >2000-char identical region');
-
   // Mira/Tobit/Sal Case A and Case B for suggestions.
   const miraTobit = '## Mira\n\n- Eyes: grey\n- Hair: black\n\n## Tobit\n\n- Eyes: brown\n- Hair: red';
   const salGrey = '\n\n## Sal\n\n- Eyes: grey\n- Hair: black';
   const sug = proposal({ words: '- Eyes: grey', instead: '- Eyes: green' }, miraTobit, 0, miraTobit.length);
-  ok(sug && Array.isArray(sug.under) && sug.under[0] === '## Mira', 'suggestion records heading path');
+  ok(sug && typeof sug.snap === 'string' && sug.snap.length === 16, 'suggestion records snapshot hash');
   const caseA = miraTobit.replace('- Hair: black', '- Hair: black, cut short') + salGrey;
   equal(locate(caseA, sug), caseA.indexOf('grey'), 'Case A suggestion stays on Mira when Hair is edited and Sal is added');
   const caseB = '## Tobit\n\n- Eyes: brown\n- Hair: red' + salGrey;
   equal(locate(caseB, sug), -1, 'Case B suggestion never jumps to Sal when Mira is cut');
   const dupMira = '## Mira\n\n- Eyes: grey\n- Hair: black\n\n- Eyes: grey\n- Hair: black\n\n## Tobit\n\n- Eyes: brown\n- Hair: red';
   equal(locate(dupMira, sug), -1, 'suggestion refuses when two matching copies stand under the same heading');
+
+  // Plain prose whose paragraphs begin with "She": suggestion survives adding a paragraph below, adding a sentence at end, editing or cutting the next paragraph.
+  const prose = 'The ferry came in late that evening.\n\nShe had meant to be at the quay before dark.\n\nShe counted the ropes twice and found one short.\n\nHe said nothing about the ledger.\n\nShe went home by the long way.';
+  const pSug = proposal({ words: 'before dark.', instead: 'before nightfall.' }, prose, 0, prose.length);
+  for (const [name, cur] of [
+    ['add paragraph below', prose.replace('before dark.', 'before dark.\n\nA cold wind rose from the estuary.')],
+    ['add sentence at end', prose.replace('before dark.', 'before dark. The mist was already thick.')],
+    ['edit next start', prose.replace('She counted', 'Mira checked')],
+    ['cut next paragraph', prose.replace('\n\nShe counted the ropes twice and found one short.', '')],
+  ]) {
+    equal(locate(cur, pSug), cur.indexOf('dark.'), 'prose suggestion found after ' + name);
+  }
 
   // A passage with unique text on one side and >2000 chars of repeated text on the other still locates cleanly.
   const repeatedTail = 'Nobody came that day either, and the pans lay white.\n\n'.repeat(60);

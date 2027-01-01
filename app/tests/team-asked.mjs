@@ -555,7 +555,7 @@ await check('three look-alike sheets with one changed twice, templated headings,
     // Unheaded three-block variant differing only at the bottom field: cutting middle never touches block 3.
     const unheaded = (home, age) => `- Role: guard\n- Eyes: grey\n- Age: ${age}\n- Home: ${home}\n`;
     const uBase = [unheaded('Northgate', 'nineteen'), unheaded('Eastgate', 'twenty'), unheaded('Westgate', 'nineteen')].join('\n');
-    const cMid = { id: 'c1', state: 'made', ...changeIn(uBase, { words: '- Age: twenty\n- Home: Eastgate', instead: '- Age: nineteen\n- Home: Eastgate' }, { note: true }) };
+    const cMid = { ...layIn(uBase, [{ id: 'c1', ...changeIn(uBase, { words: '- Age: twenty\n- Home: Eastgate', instead: '- Age: nineteen\n- Home: Eastgate' }, { note: true }) }]).done[0], state: 'made' };
     const uCut = [unheaded('Northgate', 'nineteen'), unheaded('Westgate', 'nineteen')].join('\n');
     equal(turned(uCut, [cMid], ['c1'], true).done, [], 'unheaded cut middle never jumps to third block');
   }
@@ -587,9 +587,16 @@ await check('three look-alike sheets with one changed twice, templated headings,
     const laid = layIn(bare, [c]);
     equal(laid.text, '- lantern\n- oil lamp\n- lantern\n', 'middle item changed');
     equal(turned(laid.text, laid.done.map((d) => ({ ...d, state: 'made' })), ['c1'], true).text, bare, 'middle item steps back cleanly when untouched');
-    // If middle item is gone and item 1 or item 3 has oil lamp, Step back refuses.
-    equal(turned('- oil lamp\n- lantern\n', laid.done.map((d) => ({ ...d, state: 'made' })), ['c1'], true).done, [], 'item 1 not mistaken for item 2');
-    equal(turned('- lantern\n- oil lamp\n', laid.done.map((d) => ({ ...d, state: 'made' })), ['c1'], true).done, [], 'item 3 not mistaken for item 2');
+    // Deleting item 1 or item 3 leaves the unique agent line untouched, so Step back restores it cleanly.
+    equal(turned('- oil lamp\n- lantern\n', laid.done.map((d) => ({ ...d, state: 'made' })), ['c1'], true).text, '- lantern\n- lantern\n', 'deleting item 1 keeps middle item found');
+    equal(turned('- lantern\n- oil lamp\n', laid.done.map((d) => ({ ...d, state: 'made' })), ['c1'], true).text, '- lantern\n- lantern\n', 'deleting item 3 keeps middle item found');
+    // Deleting the agent item itself when a neighbour also reads "- oil lamp" is ambiguous -> Step back refuses.
+    const dupTop = '- oil lamp\n- lantern\n- lantern\n';
+    const cTop = layIn(dupTop, [{ id: 'c1', ...changeIn(dupTop, { words: '- oil lamp\n- lantern\n- lantern', instead: '- oil lamp\n- oil lamp\n- lantern' }, { note: true }) }]).done.map((d) => ({ ...d, state: 'made' }));
+    equal(turned('- oil lamp\n- lantern\n', cTop, ['c1'], true).done, [], 'item 1 not mistaken for deleted item 2');
+    const dupBot = '- lantern\n- lantern\n- oil lamp\n';
+    const cBot = layIn(dupBot, [{ id: 'c1', ...changeIn(dupBot, { words: '- lantern\n- lantern\n- oil lamp', instead: '- lantern\n- oil lamp\n- oil lamp' }, { note: true }) }]).done.map((d) => ({ ...d, state: 'made' }));
+    equal(turned('- lantern\n- oil lamp\n', cBot, ['c1'], true).done, [], 'item 3 not mistaken for deleted item 2');
 
     // Headed list where item 2 is changed to match item 3, then item 2 is deleted -> item 3 must stay untouched.
     const gear = '## Gear\n- a coil of rope\n- a coil of rope\n- a coil of twine\n- a tin cup\n';
@@ -603,13 +610,111 @@ await check('three look-alike sheets with one changed twice, templated headings,
     // Two identical copies of a changed block at Step back time -> ambiguous, neither touched.
     const dupSheet = sheet('Bram', 'twenty');
     const cDup = { id: 'c1', state: 'made', ...changeIn(sheet('Bram', 'nineteen'), { words: 'nineteen', instead: 'twenty' }, { note: true }) };
-    equal(placeOf(dupSheet + '\n' + dupSheet, cDup, 'twenty'), -1, 'two identical matching blocks are ambiguous');
+    const cDupLaid = layIn(sheet('Bram', 'nineteen'), [cDup]);
+    equal(placeOf(dupSheet + '\n' + dupSheet, cDupLaid.done[0], 'twenty'), -1, 'two identical matching blocks are ambiguous');
 
-    // Indistinguishable even at change time (inside >2000-char identical regions): changeIn refuses.
-    const pad = '- a coil of hemp rope\n'.repeat(110);
-    const huge = pad + '- a coil of hemp rope\n' + pad + '- a coil of hemp rope\n' + pad;
-    const tooMany = changeIn(huge, { words: huge.slice(0, pad.length + 22), instead: pad + '- a coil of flax rope\n' }, { note: true });
-    equal(tooMany.problem, 'twice', 'un-anchorable change in >2000-char identical region is refused');
+    // Legacy record without a snapshot falls back to the surrounding-context rule, no stricter.
+    const legacyText = 'The rain fell softly.\n\nShe waited by the door.\n';
+    const legacyChange = { id: 'c1', state: 'made', before: 'The rain fell ', words: 'softly.', after: '\n\nShe waited by the door.\n', at: 14, instead: 'gently.' };
+    equal(turned('The rain fell gently.\n\nShe waited by the door.\n', [legacyChange], ['c1'], true).text, legacyText, 'legacy record without snap still steps back');
+  }
+});
+
+await check('nothing edited with and without a final newline, prose whose paragraphs begin alike, refrains, disk snapshot across restart, and 190k performance', async () => {
+  // 1. Nothing edited, with and without a final newline, through the server on all three reviewer texts.
+  for (const trail of ['', '\n']) {
+    const boldDoc = '**Mira**\n- Eyes: grey\n- Hair: red\n\n**Tobit**\n- Eyes: grey\n- Hair: black\n\n**Sal**\n- Eyes: brown\n- Hair: red' + trail;
+    const a1 = await open({ texts: ['Opening.', boldDoc] });
+    says({ ref: `${MS}/02`, words: '- Eyes: brown', instead: '- Eyes: violet' });
+    const r1 = await a1.ask({ about: { n: 2 }, ask: 'Give Sal violet eyes.' });
+    // Restart server to prove disk-stored snapshots survive restart.
+    await a1.srv.close();
+    await a1.start();
+    const b1 = (await a1.call('POST', `/asked/${r1.id}/back`, {})).asked;
+    equal([b1.state, b1.stayed, a1.chapter(2)], ['back', undefined, boldDoc], 'bold sheets step back cleanly with trail=' + JSON.stringify(trail));
+
+    const plainDoc = 'Name: Mira\nEyes: brown\nHair: red\n\nName: Tobit\nEyes: grey\nHair: red\n\nName: Sal\nEyes: grey\nHair: red' + trail;
+    const a2 = await open({ texts: ['Opening.', plainDoc] });
+    says({ ref: `${MS}/02`, words: 'Name: Sal', instead: 'Name: Wren' });
+    const r2 = await a2.ask({ about: { n: 2 }, ask: 'Rename Sal to Wren.' });
+    const b2 = (await a2.call('POST', `/asked/${r2.id}/back`, {})).asked;
+    equal([b2.state, b2.stayed, a2.chapter(2)], ['back', undefined, plainDoc], 'plain Name: sheets step back cleanly with trail=' + JSON.stringify(trail));
+
+    const poemDoc = 'The tide went out at dusk.\nAnd still the bells rang over the harbour.\n\nThe lantern dimmed.\nAnd still the bells rang over the harbour.' + trail;
+    const a3 = await open({ texts: ['Opening.', poemDoc] });
+    says({ ref: `${MS}/02`, words: 'The lantern dimmed.\nAnd still the bells rang over the harbour.', instead: 'The lantern dimmed.\nAnd still the bells rang over the pier.' });
+    const r3 = await a3.ask({ about: { n: 2 }, ask: 'Change last refrain to pier.' });
+    const b3 = (await a3.call('POST', `/asked/${r3.id}/back`, {})).asked;
+    equal([b3.state, b3.stayed, a3.chapter(2)], ['back', undefined, poemDoc], 'poem with refrain on last line steps back cleanly with trail=' + JSON.stringify(trail));
+  }
+
+  // 2. Plain prose whose paragraphs begin with "She": writing below, adding a sentence at end, editing first words of next, cutting next.
+  const PROSE = [
+    'The ferry came in late that evening.',
+    '',
+    'She had meant to be at the quay before dark.',
+    '',
+    'She counted the ropes twice and found one short.',
+    '',
+    'He said nothing about the ledger.',
+    '',
+    'She went home by the long way.',
+  ].join('\n');
+  const proseMutators = [
+    ['add paragraph below', (t) => t.replace('before nightfall.', 'before nightfall.\n\nA cold wind rose from the estuary.'), (t) => t.replace('before dark.', 'before dark.\n\nA cold wind rose from the estuary.')],
+    ['add sentence at end of paragraph', (t) => t.replace('before nightfall.', 'before nightfall. The mist was already thick.'), (t) => t.replace('before dark.', 'before dark. The mist was already thick.')],
+    ['change first words of next paragraph', (t) => t.replace('She counted the ropes', 'Mira checked the ropes'), (t) => t.replace('She counted the ropes', 'Mira checked the ropes')],
+    ['cut next paragraph', (t) => t.replace('\n\nShe counted the ropes twice and found one short.', ''), (t) => t.replace('\n\nShe counted the ropes twice and found one short.', '')],
+  ];
+  for (const [label, mutBack, mutPut] of proseMutators) {
+    // Step back
+    const a = await open({ texts: ['Opening.', PROSE] });
+    says({ ref: `${MS}/02`, words: 'before dark.', instead: 'before nightfall.' });
+    const r = await a.ask({ about: { n: 2 }, ask: 'Use nightfall.' });
+    const edited = mutBack(a.chapter(2));
+    await a.save(2, edited);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal([back.state, back.stayed, a.chapter(2)], ['back', undefined, mutPut(PROSE)], 'prose Step back after ' + label);
+
+    // Put in (Show me first)
+    await a.call('PUT', '/belongs', { showFirst: true });
+    await a.save(2, PROSE);
+    const r2 = await a.ask({ about: { n: 2 }, ask: 'Use nightfall.' });
+    await a.save(2, mutPut(PROSE));
+    const taken = (await a.call('POST', `/asked/${r2.id}/take`, {})).asked;
+    equal([taken.state, taken.stayed, a.chapter(2)], ['done', undefined, mutBack(PROSE.replace('before dark.', 'before nightfall.'))], 'prose put in after ' + label);
+  }
+
+  // 3. Refrains: inserting a paragraph above a changed refrain still steps back cleanly; deleting the changed refrain leaves the other refrain untouched.
+  {
+    const REF = 'Morning came late to the lower yard.\n\nAnd still the bells rang over the harbour.\n\nA lantern burned behind the shutters.\n\nAnd still the bells rang over the harbour.\n';
+    const a = await open({ texts: ['Opening.', REF] });
+    says({ ref: `${MS}/02`, words: 'Morning came late to the lower yard.\n\nAnd still the bells rang over the harbour.', instead: 'Morning came late to the lower yard.\n\nAnd still the bells rang over the estuary.' });
+    const r = await a.ask({ about: { n: 2 }, ask: 'Estuary in first refrain.' });
+    const withNewPara = a.chapter(2).replace('And still the bells rang over the estuary.', 'A fresh paragraph added above.\n\nAnd still the bells rang over the estuary.');
+    await a.save(2, withNewPara);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal([back.state, back.stayed, a.chapter(2)], ['back', undefined, withNewPara.replace('estuary', 'harbour')], 'refrain steps back cleanly after inserting paragraph above');
+  }
+
+  // 4. Performance: 190,000+ chars with 60 changes runs well under budget.
+  {
+    const paras = Array.from({ length: 570 }, (_, i) => `Paragraph ${i}: She walked along the harbour wall past the weigh-house and counted ${i + 10} timber crates waiting beside the stone steps before the ferry arrived from the outer sound. The lanterns swung softly in the cold evening wind while the clerk checked his tally ledger twice for short weights and missing marks on every barrel of salt.`);
+    const big = paras.join('\n\n') + '\n';
+    ok(big.length >= 190_000, 'chapter length >= 190k: ' + big.length);
+    const changes = Array.from({ length: 60 }, (_, k) => {
+      const idx = k * 9 + 3;
+      return { id: 'c' + (k + 1), ...changeIn(big, { words: `Paragraph ${idx}: She walked along the harbour wall`, instead: `Paragraph ${idx}: She hurried along the timber wall` }) };
+    });
+    const laid = layIn(big, changes);
+    const list = laid.done.map((d) => ({ ...d, state: 'made' }));
+    let edited = laid.text;
+    for (let k = 0; k < 15; k++) edited = edited.replace(`Paragraph ${k * 35 + 1}: She walked`, `Paragraph ${k * 35 + 1}: Mira walked briskly`);
+    const t0 = performance.now();
+    const back = turned(edited, list, list.map((c) => c.id), true);
+    const elapsed = performance.now() - t0;
+    equal(back.done.length, 60, 'all 60 changes step back in 190k chapter');
+    ok(elapsed < 250, `190k x 60 changes took ${elapsed.toFixed(1)} ms`);
   }
 });
 

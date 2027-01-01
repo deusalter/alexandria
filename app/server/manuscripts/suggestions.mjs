@@ -10,6 +10,7 @@ import { anchor, locate, reworded, runs } from '../../ui/desk/passage.js';
 import { closed, given, HELD, placesOf, struck } from '../../ui/desk/withheld.js';
 import { hiddenIn } from '../../ui/studio/picture.js';
 import { getDraft } from './draft.mjs';
+import { readSnapTexts, storeSnapText } from './versions.mjs';
 import { safeRejectedForChapter } from '../team/rejected.mjs';
 import { assertManuscriptId, formatChapterId, formatChapterKey, manuscriptDir, manuscriptMetaPath, withManuscriptLock } from './paths.mjs';
 
@@ -25,6 +26,10 @@ async function read(archiveDir, id) {
 }
 const exists = async (archiveDir, id) => { assertManuscriptId(id); try { await fs.access(manuscriptMetaPath(archiveDir, id)); } catch { throw fail(404, `Manuscript "${id}" not found.`); } };
 export async function listSuggestions(archiveDir, id, { all = false } = {}) { await exists(archiveDir, id); return (await read(archiveDir, id)).list.filter((s) => all || s.state === 'open'); }
+/** Snapshot texts referenced by `list` (`{ [snap]: text }`), so the Studio can compare against the text each suggestion came from. */
+export async function suggestionBases(archiveDir, id, list) {
+  return readSnapTexts(archiveDir, id, (list || []).map((s) => s?.snap).filter(Boolean));
+}
 function change(archiveDir, id, fn) {
   return withManuscriptLock(archiveDir, id, async () => {
     const { list, broken } = await read(archiveDir, id), out = fn(list);
@@ -55,8 +60,11 @@ export async function settleSuggestions(archiveDir, id, states, places = null) {
       if (p.before !== undefined && typeof p.before !== 'string') throw fail(400, 'place.before must be a string.');
       if (p.after !== undefined && typeof p.after !== 'string') throw fail(400, 'place.after must be a string.');
       if (p.at !== undefined && (!Number.isInteger(p.at) || p.at < 0)) throw fail(400, 'place.at must be a non-negative integer.');
-      if (p.need !== undefined && (!Array.isArray(p.need) || p.need.length < 2 || p.need.length > 4 || !p.need.every(Number.isInteger))) throw fail(400, 'place.need must be an array of integers.');
-      if (p.under !== undefined && (!Array.isArray(p.under) || !p.under.every((x) => typeof x === 'string'))) throw fail(400, 'place.under must be an array of strings.');
+      if (p.snap !== undefined && (typeof p.snap !== 'string' || !/^[0-9a-f]{16}$/.test(p.snap))) throw fail(400, 'place.snap must be a 16-hex snapshot id.');
+      if (p.base !== undefined && typeof p.base !== 'string') throw fail(400, 'place.base must be a string.');
+    }
+    for (const p of Object.values(places)) {
+      if (typeof p.base === 'string') p.snap = await storeSnapText(archiveDir, id, p.base);
     }
   }
   return change(archiveDir, id, (list) => {
@@ -74,8 +82,7 @@ export async function settleSuggestions(archiveDir, id, states, places = null) {
         if (p.before !== undefined) s.before = p.before;
         if (p.after !== undefined) s.after = p.after;
         if (p.at !== undefined) s.at = p.at;
-        if (p.need !== undefined) s.need = p.need;
-        if (p.under !== undefined) s.under = p.under;
+        if (p.snap !== undefined) s.snap = p.snap;
         moved++;
       }
     }
@@ -141,8 +148,8 @@ export function proposal(raw, text, from, to) {
   // Something new holds on to the word before it, or to the whole of a footnote's number or a source, never to a part of one.
   const whole = () => held.find(([p, q]) => p < a + x && a + x <= q);
   if (x === y) { while (x > 0 && !wide(x - 1) && !whole()) x--; if (whole()) x = Math.max(0, whole()[0] - a); else while (x > 0 && wide(x - 1)) x--; if (x === y) { while (y < mine.length && !wide(y)) y++; while (y < mine.length && wide(y)) y++; } }
-  const cut = list.map((r) => ({ ...r, from: r.from - x, to: r.to - x })), outInstead = reworded(text.slice(a + x, a + y), cut), kept = anchor(text, a + x, a + y, outInstead); if (!kept.words || (kept.need[0] < 0 && kept.need[1] < 0)) return null;
-  return { kind: tidy(raw.kind, 24).toLowerCase(), why: tidy(raw.why, 140), ...kept, instead: outInstead };
+  const cut = list.map((r) => ({ ...r, from: r.from - x, to: r.to - x })), kept = anchor(text, a + x, a + y); if (!kept.words) return null;
+  return { kind: tidy(raw.kind, 24).toLowerCase(), why: tidy(raw.why, 140), ...kept, instead: reworded(kept.words, cut) };
 }
 
 // ---- asking ----
@@ -178,12 +185,14 @@ export async function askForSuggestions(archiveDir, id, { agent: rawAgent, ask, 
     const { skills = [] } = await namedSkills(archiveDir, { ref: id }, ask);
     const total = todo.length; let row = 0; open(); tell('started', { pieces: total, held: skippedRefs.size }); let done = 0, added = 0, dropped = 0, unread = 0, went = 0, left = 0, shut = 'This is marked never to be sent to agents.', failed = null; const mine = new Map(), at = new Date().toISOString(), stop = new AbortController(), off = () => stop.abort(); signal?.addEventListener('abort', off); if (signal?.aborted) off();
     // Kept before it is shown. What an agent said earlier about the same words makes way for what you asked now.
+    const savedSnaps = new Set();
     const keep = async (j, p) => {
       const others = mine.get(j.c.n) || [], a = p.at, b = p.at + p.words.length; if (others.some(([x, y]) => a < y && b > x)) { dropped++; return; } others.push([a, b]); mine.set(j.c.n, others);
+      if (p.snap && !savedSnaps.has(p.snap)) { await storeSnapText(archiveDir, id, j.text); savedSnaps.add(p.snap); }
       const { s, gone } = await change(archiveDir, id, (list) => {
         const gone = list.filter((o) => { if (o.state !== 'open' || o.chapter !== j.c.n) return false; const i = locate(j.text, o); return i >= 0 && i < b && i + o.words.length > a; }); for (const o of gone) { o.state = 'replaced'; o.settled = at; }
-        const s = { id: idOf(nextNo(list)), agent, date: at, asked: ask, chapter: j.c.n, kind: p.kind, before: p.before, words: p.words, after: p.after, instead: p.instead, ...(p.need && { need: p.need }), ...(p.under && { under: p.under }), why: p.why, at: p.at, state: 'open' }; list.push(s); return { s, gone: gone.map((o) => o.id) };
-      }); added++; tell('suggestion', { suggestion: s, gone });
+        const s = { id: idOf(nextNo(list)), agent, date: at, asked: ask, chapter: j.c.n, kind: p.kind, before: p.before, words: p.words, after: p.after, instead: p.instead, ...(p.snap && { snap: p.snap }), why: p.why, at: p.at, state: 'open' }; list.push(s); return { s, gone: gone.map((o) => o.id) };
+      }); added++; tell('suggestion', { suggestion: s, gone, ...(p.snap && { base: j.text }) });
     };
     const one = async (j) => {
       // It may read for minutes: what you have closed or left out since it began does not go out.

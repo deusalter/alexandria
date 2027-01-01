@@ -1,9 +1,9 @@
 import { askedOf, goOn } from '../agents/going-on.mjs';
-import { askForSuggestions, listSuggestions, settleSuggestions } from '../manuscripts/suggestions.mjs';
+import { askForSuggestions, listSuggestions, settleSuggestions, suggestionBases } from '../manuscripts/suggestions.mjs';
 
 const labels = { id: 'manuscript id' };
 export const routes = [
-  { method: 'GET', path: '/api/manuscripts/:id/suggestions', paramLabels: labels, async handler(_req, res, { archiveDir, params, sendJson }) { sendJson(res, 200, { suggestions: await listSuggestions(archiveDir, params.id), asked: askedOf(archiveDir, params.id) }); } },
+  { method: 'GET', path: '/api/manuscripts/:id/suggestions', paramLabels: labels, async handler(_req, res, { archiveDir, params, sendJson }) { const suggestions = await listSuggestions(archiveDir, params.id); const bases = await suggestionBases(archiveDir, params.id, suggestions); sendJson(res, 200, { suggestions, asked: askedOf(archiveDir, params.id), bases }); } },
   { method: 'PATCH', path: '/api/manuscripts/:id/suggestions', paramLabels: labels, async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) { const body = await readJsonBody(req); sendJson(res, 200, await settleSuggestions(archiveDir, params.id, body?.states, body?.places)); } },
   {
     // With `run`, a name of its own, it goes on when the window that asked is gone (agents/going-on.mjs).
