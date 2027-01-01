@@ -3,7 +3,7 @@
 // on a shelf of several rows; a hit in Search is not said again when more of them come in.
 import { EAR, listen, twice } from './ear.mjs';
 import { ownTime } from './helpers/time.mjs';
-import { ALL_THEMES, authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer, dressAll } from './ui-harness.mjs';
+import { ALL_THEMES, authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, nav, startRealServer, dressAll } from './ui-harness.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 const srv = await startRealServer(), browser = await launchBrowser({ args: EAR }), pageErrors = [];
@@ -126,7 +126,7 @@ try {
     await page.waitForSelector('.page.settings');
     await ear.said();
     await page.keyboard.press('Tab');
-    once(await ear.said(), /^Settings, navigation › Look, link, current$/, 'Settings');
+    once(await ear.said(), await nav.isRailOpen(page) ? /^Theme, radiogroup › Mordant, radio, chosen$/ : /^Settings, navigation › Look, link, current$/, 'Settings');
     await page.close();
   });
 
