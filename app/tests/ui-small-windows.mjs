@@ -76,11 +76,18 @@ try {
 
   await runner.check('you see the name of a new chapter as you type it, in a low window too', async () => {
     const wrong = [];
-    for (const [i, p] of pages.entries()) {
+    const look = async (p, size) => {
       await go(p, DRAFT); await p.locator('.read-foot').getByRole('button', { name: 'Contents', exact: true }).click(); await p.getByRole('button', { name: 'New chapter', exact: true }).click(); await p.keyboard.type('Ice'); await still(p);
-      const sees = await p.evaluate(() => { const e = document.activeElement, r = e.getBoundingClientRect(); return e.value === 'Ice' && document.elementFromPoint(r.left + 20, r.bottom - 3) === e; }); if (!sees) wrong.push(SIZES[i].join('×'));
+      const sees = await p.evaluate(() => {
+        const e = document.activeElement, r = e.getBoundingClientRect(), box = (q) => document.querySelector('.pp-toc ' + q).getBoundingClientRect(), card = box('.pp-card'), over = (o) => Math.min(card.bottom, o.bottom) - Math.max(card.top, o.top) > 3;
+        return [e.value === 'Ice' && document.elementFromPoint(r.left + 20, r.bottom - 3) === e || 'the name is hidden', !over(box('.pp-end')) || 'the card lies on New chapter', !over(box('.pp-foot')) || 'the card lies on the foot'].filter((x) => x !== true);
+      });
+      if (sees.length) wrong.push(size.join('×') + ': ' + sees.join(', '));
       await p.keyboard.press('Escape'); await p.keyboard.press('Escape');
-    }
+    };
+    for (const [i, p] of pages.entries()) await look(p, SIZES[i]);
+    // Between the two ways of the drawer: the foot takes its second row only after the card is there.
+    await pages[0].setViewportSize({ width: 700, height: 460 }); await look(pages[0], [700, 460]); await pages[0].setViewportSize({ width: SIZES[0][0], height: SIZES[0][1] });
     assert.deepEqual(wrong, []);
   });
 
