@@ -272,11 +272,12 @@ export function mount(host, route, ctx) {
       const prevAt = at; if (!flow.type.turned) { if (p.read && at && p.book !== at.book) ctx.quiet?.(p.block != null && p.book > at.book); else if (p.block == null) ctx.quiet?.(false); } at = p; bookPages?.sync(flow.active, pageTarget?.textId === flow.active?.id ? 'goto' : 'settle'); if (p.read && prevAt && p.book !== prevAt.book) bookPages?.noteMove?.(flow.active, p.book > prevAt.book ? 1 : -1); passage.moved(went); tellPlace(null, { counted: Boolean(fromOcr || (ocrHold && !scan && !userMoved)) });
     }, onTrouble: (e, again) => trouble(e, again),
     onTurn() { onOcrUserMove(true); putOut(); notes.leaf.close(); ctx.closeExplain?.({ silent: true }); ctx.askOnTurn?.(); look?.close(); noteActivity(); if (flow.type.turned) away(true); },
-    onSet(gone) { notes.leaf.resize(); notes.reposition(); noteActivity(); panel.resize(); look?.resize(); passage.set(gone); if (aloud?.active) aloud.draw(); if (atPlace && looking) highlight(looking, lookingAt, { keep: true }); lastFootFit.ok = false; fitFoot(); },   // a face that came late moves the margin the panel stands on
+    onSet(gone) { notes.leaf.resize(); notes.reposition(); bookPages?.pause(false); panel.resize(); look?.resize(); passage.set(gone); if (aloud?.active) aloud.draw(); if (atPlace && looking) highlight(looking, lookingAt, { keep: true }); lastFootFit.ok = false; fitFoot(); },   // a face that came late moves the margin the panel stands on
     onOverlays() { if (dead || suspended) return; notes.reposition(); notes.leaf.resize(); look?.resize(); if (passage.on) passage.set(false); if (aloud?.active) aloud.draw(); if (atPlace && looking) highlight(looking, lookingAt, { keep: true }); panel.resize(); lastFootFit.ok = false; fitFoot(); },
   });
-  let lastActiveAt = performance.now();
-  const noteActivity = () => { lastActiveAt = performance.now(); bookPages?.pause(); };
+  let lastActiveAt = 0;
+  const USER_QUIET_MS = 1800;
+  const noteActivity = () => { lastActiveAt = performance.now(); bookPages?.pause(true); };
   const onBookScroll = () => noteActivity();
   const onOcrScrollMove = () => { if (!flow.type.turned) onOcrUserMove(false); };
   const onPinKey = (e) => { if (ocrHold && !flow.type.turned && ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', ' ', 'Home', 'End', '[', ']'].includes(e.key) && !ocrFoot?.contains(e.target)) onOcrUserMove(false); };
@@ -290,7 +291,7 @@ export function mount(host, route, ctx) {
   document.addEventListener('selectionchange', noteActivity, { passive: true });
   bookPages = makeBookPages({
     book, flow, faceId,
-    isBusy: () => flow.leafBusy || ctx.voice?.now?.on || (performance.now() - lastActiveAt < 400) || notes.showing || Boolean(root.contains(document.activeElement) && document.activeElement.matches(EDITING)),
+    isBusy: () => flow.leafBusy || ctx.voice?.now?.on || (performance.now() - lastActiveAt < USER_QUIET_MS) || notes.showing || Boolean(root.contains(document.activeElement) && document.activeElement.matches(EDITING)),
     onUpdate: () => { if (!dead && !suspended) { tellPlace(null, { counted: true }); if (at && bookPages.certain) keep(); flow.syncFolios(); if (panel.open) panel.draw(); emit('reader:place', { workId: book.work.id, textId: at?.textId || null, block: at?.block || null, counted: true }); } },
   });
   syncPrintPages();
@@ -2239,7 +2240,7 @@ export function mount(host, route, ctx) {
       const pushTrail = !same && r.dir !== 'back' && (!r.restored || isVisit);
       const hop = () => { let step = null; if (pushTrail) leave(r.arg); else if (same && trail.at(-1)?.textId === r.arg && (trail.at(-1).to === r.arg || trail.at(-1).pushed)) step = trail.pop(); show(r, hop).then((there) => { if (there || dead) return; if (pushTrail) trail.pop(); else if (step) trail.push(step); }); }; hop(); } return true; },
     // Drawn again in the same place (another theme, a window opened over it): the same words stay under the eye.
-    again() { lastFootFit.ok = false; bookPages?.pause(); plate.close(true); const p = ocrAnchorPlace() || at; setFace(); flow.setType(tuned(), p); if (p && p.block == null && !flow.type.turned) flow.edge(false); panel.again(); passage.again(); tellPlace(null, { counted: Boolean(ocrHold) }); paint(); aloud?.draw(); if (flow.active) ctx.opened?.(flow.active); },
+    again() { lastFootFit.ok = false; bookPages?.pause(false); plate.close(true); const p = ocrAnchorPlace() || at; setFace(); flow.setType(tuned(), p); if (p && p.block == null && !flow.type.turned) flow.edge(false); panel.again(); passage.again(); tellPlace(null, { counted: Boolean(ocrHold) }); paint(); aloud?.draw(); if (flow.active) ctx.opened?.(flow.active); },
     // The archive was read again: marks made, changed or taken away elsewhere, and what agents say, are followed on the pages that are here.
     follow() { flow.stay(() => { for (const c of book.chapters) { const P = flow.pageOf(c.id); if (P) { notes.follow(P, book.marks(P.id, P.chapter.blocks)); if (voices(P)) flow.settle(P); } } }, ocrHold ? { anchorBlock: ocrHold.block, anchorPage: ocrHold.page } : undefined); aloud?.draw(); },
     retune() { setFace(); flow.setType(tuned(), ocrAnchorPlace() || at); }, relayout() { flow.reflow(ocrAnchorPlace() || undefined); },

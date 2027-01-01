@@ -1735,7 +1735,8 @@ export function mount(main, route, ctx) {
       selectedDate = table.candles.at(-1)?.date || null;
     }
 
-    const readingDays = table.candles.filter(c => c.seconds >= 60).length;
+    const minDaySeconds = (data?.rules?.minutes ?? 1) * 60;
+    const readingDays = table.candles.filter(c => c.seconds >= minDaySeconds).length;
     const periodText = table.heading && readingDays >= 2
       ? `${table.heading} · ${plural(readingDays, 'day')}`
       : (table.heading || '');

@@ -13,9 +13,11 @@ import {
   authenticateContext,
   createRunner,
   launchBrowser,
+  seedStarterArchive,
   startRealServer,
   waitForCondition,
 } from './ui-harness.mjs';
+import { ensurePages } from './helpers/reader.mjs';
 
 const runner = createRunner();
 const { check } = runner;
@@ -220,6 +222,23 @@ try {
     assert.ok(period.includes('10 days'), `header names the 10 days on the table: ${period}`);
     assert.equal(streakB, 'Longest run · 4 days in a row', `non-active longest streak reads plainly: ${streakB}`);
     await p2.context().close();
+
+    // Case C: a sitting across the 04:00 day boundary puts only 30s on Dec 24 (< 1 min) and 5 min on Dec 25,
+    // plus 5 min on Dec 26. Both heading "N days" and "days in a row" require >= 1 min, so both count 2 days.
+    await writeSessions('2026-12', [
+      { id: 'split-1', book: 'w-whaler', chapter: mobyIds[1], start: '2026-12-25T03:59:30Z', end: '2026-12-25T04:05:00Z', seconds: 330, words: 800, paceWords: 800, paceSeconds: 330, from: 0, to: 800, pages: 3, printed: false, kind: 'read' },
+      { id: 'split-2', book: 'w-whaler', chapter: mobyIds[1], start: '2026-12-26T20:00:00Z', end: '2026-12-26T20:10:00Z', seconds: 600, words: 1500, paceWords: 1500, paceSeconds: 600, from: 0, to: 1500, pages: 6, printed: false, kind: 'read' },
+    ]);
+    const p3 = await openPage('#library');
+    await p3.clock.setFixedTime(new Date('2026-12-26T22:00:00Z'));
+    await p3.waitForSelector('.lib-lead');
+    await p3.evaluate(() => { location.hash = '#your-reading'; });
+    await p3.waitForSelector('.cd-note-streak');
+    const periodC = (await p3.locator('.cd-period').innerText()).trim();
+    const streakC = (await p3.locator('.cd-note-streak').innerText()).trim();
+    assert.ok(periodC.includes('2 days') && !periodC.includes('3 days'), `heading must count only >= 1 min days: ${periodC}`);
+    assert.equal(streakC, '2 days in a row', `streak must agree with heading day count: ${streakC}`);
+    await p3.context().close();
     await clearSessions();
   });
 
@@ -329,7 +348,172 @@ try {
     await p.waitForTimeout(200);
     const secondCount = await p.evaluate((tid) => window.AX.state.page.chapter.marks.filter(m => !m.gone && m.block === `${tid}:2`).length, mobyIds[1]);
     assert.equal(secondCount, 1, 're-marking the same words clears Undo and never creates a duplicate mark');
+
+    // Removing a NOTE with words must NEVER lose its Undo when marking partly overlapping, exact same, or inside words;
+    // restoring brings the note back with its words intact beside the new mark.
+    const selectSpan = (blkNum, a, b) => p.evaluate(async ([tid, bn, s0, s1]) => {
+      const { rangeOf } = await import('/ui/reader/offsets.js');
+      const blk = document.querySelector(`[data-block="${tid}:${bn}"]`);
+      const s = getSelection();
+      s.removeAllRanges();
+      s.addRange(rangeOf(blk, s0, s1));
+    }, [mobyIds[1], blkNum, a, b]);
+
+    const noteCases = [
+      { name: 'partly overlapping', blk: 3, noteSpan: [0, 24], markSpan: [16, 40], text: 'Keep across partial overlap' },
+      { name: 'exact same passage', blk: 4, noteSpan: [0, 24], markSpan: [0, 24], text: 'Keep across exact same passage' },
+      { name: 'inside passage', blk: 5, noteSpan: [0, 32], markSpan: [6, 20], text: 'Keep across inside mark' },
+    ];
+    for (const tc of noteCases) {
+      await selectSpan(tc.blk, tc.noteSpan[0], tc.noteSpan[1]);
+      await p.keyboard.press('n');
+      await p.waitForTimeout(80);
+      await p.keyboard.type(tc.text);
+      await p.keyboard.press('Escape');
+      await waitForCondition(async () => (await p.evaluate((txt) => window.ALEXANDRIA.annotations.some(a => a.note === txt), tc.text)), `${tc.name}: note saved`);
+
+      // Remove the note via M on its words -> "Note removed." + Undo appears
+      await selectSpan(tc.blk, tc.noteSpan[0], tc.noteSpan[1]);
+      await p.keyboard.press('m');
+      await p.waitForFunction(() => document.querySelector('.read-foot')?.classList.contains('saying')
+        && (document.querySelector('.read-foot')?.textContent || '').includes('Note removed.'));
+
+      // Mark the new span (partly overlapping / same / inside) -> "Note removed." + Undo MUST stay!
+      await selectSpan(tc.blk, tc.markSpan[0], tc.markSpan[1]);
+      await p.keyboard.press('m');
+      await p.waitForTimeout(250);
+      const stillSaying = await p.evaluate(() => ({
+        saying: Boolean(document.querySelector('.read-foot')?.classList.contains('saying')),
+        text: document.querySelector('.read-foot')?.textContent || '',
+      }));
+      assert.ok(stillSaying.saying && stillSaying.text.includes('Note removed.'), `${tc.name}: Undo must stay after marking: ${JSON.stringify(stillSaying)}`);
+
+      // Restore via Ctrl+Z -> note comes back with its words intact, standing beside the new mark!
+      await p.keyboard.press('Control+z');
+      await waitForCondition(async () => (await p.evaluate((txt) => window.ALEXANDRIA.annotations.some(a => a.note === txt), tc.text)), `${tc.name}: note restored by Undo`);
+      const afterRestore = await p.evaluate(([tid, bn, txt]) => {
+        const blkId = `${tid}:${bn}`;
+        const live = window.AX.state.page.chapter.marks.filter(m => !m.gone && m.block === blkId);
+        return { count: live.length, hasNote: live.some(m => m.note === txt), hasPlain: live.some(m => !m.note) };
+      }, [mobyIds[1], tc.blk, tc.text]);
+      assert.equal(afterRestore.count, 2, `${tc.name}: restored note must stand beside the new mark (${JSON.stringify(afterRestore)})`);
+      assert.equal(afterRestore.hasNote, true, `${tc.name}: restored note words missing`);
+      assert.equal(afterRestore.hasPlain, true, `${tc.name}: new mark must remain alongside restored note`);
+    }
+
+    // Removing a plain mark and marking only a partly overlapping span also keeps Undo.
+    await selectSpan(6, 0, 22);
+    await p.keyboard.press('m');
+    await waitForCondition(async () => (await p.evaluate((tid) => window.ALEXANDRIA.annotations.some(a => a.target === `${tid}:6`), mobyIds[1])), 'plain mark saved');
+    await selectSpan(6, 0, 22);
+    await p.keyboard.press('m');
+    await p.waitForFunction(() => (document.querySelector('.read-foot')?.textContent || '').includes('Mark removed.'));
+    await selectSpan(6, 14, 34);
+    await p.keyboard.press('m');
+    await p.waitForTimeout(200);
+    const plainStill = await p.evaluate(() => document.querySelector('.read-foot')?.classList.contains('saying') && (document.querySelector('.read-foot')?.textContent || '').includes('Mark removed.'));
+    assert.equal(plainStill, true, 'plain mark Undo must stay when only partly overlapping words are marked');
     await p.context().close();
+  });
+
+  await check('7. Background page counting pauses while turning pages (6x CPU Moby-Dick ch. 67) and slices cleanly when standing still', async () => {
+    const mobyDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alx-moby-paging-'));
+    let mobySrv = null;
+    try {
+      seedStarterArchive(mobyDir);
+      mobySrv = await startRealServer({ archiveDir: mobyDir });
+      const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, timezoneId: 'UTC', reducedMotion: 'reduce' });
+      await authenticateContext(ctx, { baseUrl: mobySrv.baseUrl, token: mobySrv.token });
+      const p = await ctx.newPage();
+      p.setDefaultTimeout(30000);
+      const cdp = await ctx.newCDPSession(p);
+
+      await p.goto(`${mobySrv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#library`);
+      await p.waitForSelector('.lib-lead');
+      const ch67 = await p.evaluate(() => {
+        const moby = window.ALEXANDRIA.works.find(w => /moby/i.test(w.id) || /moby/i.test(w.title || ''));
+        const list = moby?.textIds || moby?.toc?.map(t => t.textId) || [];
+        return list[Math.min(67, list.length - 1)];
+      });
+      assert.ok(ch67, 'Moby-Dick chapter 67 found');
+
+      await p.evaluate((tid) => { location.hash = `#reader/${tid}`; }, ch67);
+      await p.waitForSelector('.page.reading .book');
+      await ensurePages(p, true);
+      await p.waitForTimeout(500);
+
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+      await p.evaluate(() => {
+        window.__lt = [];
+        window.__po = new PerformanceObserver((list) => {
+          for (const e of list.getEntries()) window.__lt.push({ start: e.startTime, dur: e.duration });
+        });
+        window.__po.observe({ entryTypes: ['longtask'] });
+        window.__kp = [];
+        window.addEventListener('keydown', (e) => {
+          if (e.key === 'ArrowRight') {
+            const t0 = performance.now();
+            requestAnimationFrame(() => requestAnimationFrame(() => {
+              window.__kp.push(performance.now() - t0);
+            }));
+          }
+        }, { capture: true });
+      });
+
+      // Resize window, then press ArrowRight every 650ms for 30s (exact reviewer benchmark)
+      await p.setViewportSize({ width: 1280, height: 800 });
+      await p.waitForTimeout(200);
+      await p.evaluate(() => { window.__lt.length = 0; window.__kp.length = 0; });
+      const exactBefore = await p.evaluate(() => window.AX?.state?.page?.bookPages?.exactCount || 0);
+      const tStart = Date.now();
+      while (Date.now() - tStart < 30000) {
+        await p.keyboard.press('ArrowRight');
+        await p.waitForTimeout(650);
+      }
+      await p.waitForTimeout(200);
+      const turnStats = await p.evaluate(() => {
+        const kp = [...window.__kp].sort((a, b) => a - b);
+        const pct = (arr, q) => arr.length ? +arr[Math.min(arr.length - 1, Math.floor(arr.length * q))].toFixed(1) : 0;
+        const lt = window.__lt.filter(x => x.dur >= 50);
+        return {
+          keys: kp.length,
+          medianMs: pct(kp, 0.5),
+          p90Ms: pct(kp, 0.9),
+          longTasks: lt.length,
+          longTaskSumMs: Math.round(lt.reduce((s, x) => s + x.dur, 0)),
+          longTaskMaxMs: lt.length ? Math.round(Math.max(...lt.map(x => x.dur))) : 0,
+          exactAfter: window.AX?.state?.page?.bookPages?.exactCount || 0,
+        };
+      });
+      console.log('MOBY_6X_TURNING:', JSON.stringify({ exactBefore, ...turnStats }));
+
+      // Wait 2.2s quiet, then resize to a fresh window size and stand still until counting finishes.
+      await p.waitForTimeout(2200);
+      await p.evaluate(() => { window.__lt.length = 0; });
+      const standStart = Date.now();
+      await p.setViewportSize({ width: 1360, height: 840 });
+      await p.waitForFunction(() => Boolean(window.AX?.state?.page?.bookPages?.complete && window.AX?.state?.page?.bookPages?.certain), null, { timeout: 25000 });
+      const settledMs = Date.now() - standStart;
+      const standStats = await p.evaluate(() => {
+        const lt = window.__lt.filter(x => x.dur >= 50);
+        return {
+          longTasks: lt.length,
+          longTaskSumMs: Math.round(lt.reduce((s, x) => s + x.dur, 0)),
+          longTaskMaxMs: lt.length ? Math.round(Math.max(...lt.map(x => x.dur))) : 0,
+        };
+      });
+      console.log('MOBY_6X_STANDING:', JSON.stringify({ settledMs, ...standStats }));
+
+      // Background idle counting must NOT run during active 650ms turning (exactCount only advances for newly visited chapters).
+      assert.ok(turnStats.exactAfter - exactBefore <= 15, `background counting ran while turning pages: exactCount jumped ${exactBefore} -> ${turnStats.exactAfter}`);
+      assert.ok(settledMs < 20000, `standing still after resize took too long: ${settledMs}ms`);
+
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+      await ctx.close();
+    } finally {
+      if (mobySrv) await mobySrv.stop();
+      await fs.rm(mobyDir, { recursive: true, force: true });
+    }
   });
 } finally {
   if (browser) await browser.close();

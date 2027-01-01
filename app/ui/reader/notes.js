@@ -278,7 +278,7 @@ export function makeNotes(o) {
     // Its page, if it is held: it may come or go while the archive is asked. One you have turned past is held a while, out of sight, and comes back as it is.
     const its = () => flow()?.pageOf?.(entry.kept.textId) || null;
     const curPage = its();
-    if (curPage && (curPage.chapter.marks || []).some((x) => !x.gone && samePassage(x, entry.kept))) return false;
+    if (!(entry.note || '').trim() && curPage && (curPage.chapter.marks || []).some((x) => !x.gone && samePassage(x, entry.kept))) return false;
     const again = () => { entry.done = false; removed.push(entry); o.say('It could not be brought back.', { word: 'Try again', fn: () => restore(entry) }); return false; };
     if (entry.trash && entry.id) {
       let annotation, both = false;
@@ -382,15 +382,15 @@ export function makeNotes(o) {
   const pageOf = (el) => { const id = el.closest('.book')?.dataset.text; const p = P(); return p && p.id === id ? p : flow().pageOf?.(id) || p; };
   const covers = (p, part) => p.block === part.block && p.start <= part.start && p.end >= part.end;
   const same = (page, part) => (page.chapter.marks || []).find((m) => covers(m, part) || m.further?.some(p => covers(p, part)));
-  const spansOf = (p) => [p, ...(p.further || [])];
-  const spansOverlap = (a, b) => a.block === b.block && a.start < b.end && b.start < a.end;
-  const overlapsPassage = (a, b) => spansOf(a).some((x) => spansOf(b).some((y) => spansOverlap(x, y)));
   function supersedeRemoved(page, marked) {
     if (!page || !marked) return;
     for (let i = removed.length - 1; i >= 0; i--) {
       const entry = removed[i];
       if (entry.kept.textId !== page.id) continue;
-      if (!samePassage(entry.kept, marked) && !overlapsPassage(entry.kept, marked)) continue;
+      // Never discard a removed note that carries words of the person — even on the exact same passage;
+      // only a plain mark without words on the exact same passage is superseded.
+      if ((entry.note || '').trim()) continue;
+      if (!samePassage(entry.kept, marked)) continue;
       entry.done = true;
       removed.splice(i, 1);
       o.hush?.(entry);
