@@ -151,29 +151,40 @@ export function makeLines() {
           }
         }
         yield;
-        let measureHost = col._measureHost;
-        if (col.parentNode && (!measureHost || measureHost.parentNode !== col.parentNode)) {
-          measureHost = document.createElement('div');
-          measureHost.className = 'line-measure';
-          measureHost.setAttribute('data-x', '');
-          measureHost.setAttribute('aria-hidden', 'true');
-          col.parentNode.append(measureHost);
-          col._measureHost = measureHost;
+        // On banded content-visibility:auto scrolled chapters, measure inside an isolated contain:strict host
+        // on document.body so measuring boxes never touch .reading-body or force off-screen bands to lay out.
+        let target = col;
+        if (col.closest?.('.long-scroll') && document.body) {
+          let measureHost = document.body._lineMeasureHost;
+          if (!measureHost || !measureHost.isConnected) {
+            measureHost = document.createElement('div');
+            measureHost.className = 'line-measure';
+            measureHost.setAttribute('data-x', '');
+            measureHost.setAttribute('aria-hidden', 'true');
+            document.body.append(measureHost);
+            document.body._lineMeasureHost = measureHost;
+          }
+          if (measureHost._letters !== letters || measureHost._col !== col) {
+            const cs = getComputedStyle(col);
+            measureHost.style.fontFamily = cs.fontFamily;
+            measureHost.style.fontSize = cs.fontSize;
+            measureHost.style.fontWeight = cs.fontWeight;
+            measureHost.style.fontStyle = cs.fontStyle;
+            measureHost.style.fontOpticalSizing = cs.fontOpticalSizing;
+            measureHost.style.fontVariantNumeric = cs.fontVariantNumeric;
+            measureHost.style.fontFeatureSettings = cs.fontFeatureSettings;
+            measureHost.style.fontKerning = cs.fontKerning;
+            measureHost.style.fontVariantLigatures = cs.fontVariantLigatures;
+            measureHost.style.textRendering = cs.textRendering;
+            measureHost.style.letterSpacing = cs.letterSpacing;
+            measureHost.style.wordSpacing = cs.wordSpacing;
+            measureHost.style.direction = cs.direction;
+            measureHost._letters = letters;
+            measureHost._col = col;
+          }
+          target = measureHost;
         }
-        if (measureHost && measureHost._letters !== letters) {
-          const cs = getComputedStyle(col);
-          measureHost.style.fontFamily = cs.fontFamily;
-          measureHost.style.fontSize = cs.fontSize;
-          measureHost.style.fontWeight = cs.fontWeight;
-          measureHost.style.fontStyle = cs.fontStyle;
-          measureHost.style.fontOpticalSizing = cs.fontOpticalSizing;
-          measureHost.style.fontVariantNumeric = cs.fontVariantNumeric;
-          measureHost.style.fontFeatureSettings = cs.fontFeatureSettings;
-          measureHost.style.letterSpacing = cs.letterSpacing;
-          measureHost.style.wordSpacing = cs.wordSpacing;
-          measureHost._letters = letters;
-        }
-        (measureHost || col).append(...boxes.map((b) => b[1]));
+        target.append(...boxes.map((b) => b[1]));
         try {
           since = performance.now();
           for (const [key, box, text, list] of boxes) {

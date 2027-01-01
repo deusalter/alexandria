@@ -271,7 +271,7 @@ export function mount(host, route, ctx) {
     fitCycling = false;
     layoutFoot({ cycling });
   }
-  const onFontsLoaded = () => { lastFootFit.ok = false; lastCoreKey = ''; fitFoot(); };
+  const onFontsLoaded = () => { lastFootFit.ok = false; fitFoot(); };
   let tailMeasureCtx = null;
   function measureFootText(s) {
     const cs = getComputedStyle(place);
@@ -288,7 +288,8 @@ export function mount(host, route, ctx) {
     if (f.width <= 0) return;
     const prevFocus = document.activeElement;
     if (FOOT_MODES.some((m) => foot.classList.contains(m))) foot.classList.remove(...FOOT_MODES);
-    if (place.style.getPropertyValue('--tail-shift')) place.style.removeProperty('--tail-shift');
+    const prevShiftStr = place.style.getPropertyValue('--tail-shift');
+    const prevShift = parseFloat(prevShiftStr) || 0;
     const nameEl = place.querySelector(':scope > :is(.read-name, .way-back)');
     const actsOut = () => actsFar.getBoundingClientRect().right > f.right + 0.5 || actsNear.getBoundingClientRect().left < f.left - 0.5;
     const actsHit = () => {
@@ -333,9 +334,11 @@ export function mount(host, route, ctx) {
       nameClip = Math.max(0, nameEl.scrollWidth - nameEl.clientWidth);
       coreNaturalW = pRect.width + nameClip;
     }
-    if (!ctx.quote && coreNaturalW <= freeW + 0.5 && (nameClip > 1 || pRect.left < freeLeft - 0.5 || pRect.right > freeRight + 0.5)) {
+    let baseL = pRect.left - prevShift, baseR = pRect.right - prevShift;
+    if (!ctx.quote && coreNaturalW <= freeW + 0.5 && (nameClip > 1 || baseL < freeLeft - 0.5 || baseR > freeRight + 0.5)) {
       foot.classList.add('foot-wide');
       pRect = place.getBoundingClientRect();
+      baseL = pRect.left - prevShift; baseR = pRect.right - prevShift;
       nameClip = nameEl && nameEl.offsetWidth > 0 ? Math.max(0, nameEl.scrollWidth - nameEl.clientWidth) : 0;
       coreNaturalW = pRect.width + nameClip;
     }
@@ -392,26 +395,30 @@ export function mount(host, route, ctx) {
       if (!rtl) {
         const idealL = footCenter - totalW / 2;
         const clampedL = Math.max(freeLeft, Math.min(freeRight - totalW, idealL));
-        shift = Math.round(clampedL - pRect.left);
+        shift = Math.round(clampedL - baseL);
         if (keepShift) {
-          const keptL = pRect.left + lastTailShift;
+          const keptL = baseL + lastTailShift;
           if (keptL >= freeLeft - 0.5 && keptL + totalW <= freeRight + 0.5) shift = lastTailShift;
         }
       } else {
         const idealR = footCenter + totalW / 2;
         const clampedR = Math.max(freeLeft + totalW, Math.min(freeRight, idealR));
-        shift = Math.round(clampedR - pRect.right);
+        shift = Math.round(clampedR - baseR);
         if (keepShift) {
-          const keptR = pRect.right + lastTailShift;
+          const keptR = baseR + lastTailShift;
           if (keptR <= freeRight + 0.5 && keptR - totalW >= freeLeft - 0.5) shift = lastTailShift;
         }
       }
       lastTailShift = shift;
       lastCoreKey = coreKey;
-      if (shift) place.style.setProperty('--tail-shift', `${shift}px`);
+      if (shift !== prevShift || (shift === 0 && prevShiftStr)) {
+        if (shift) place.style.setProperty('--tail-shift', `${shift}px`);
+        else place.style.removeProperty('--tail-shift');
+      }
     } else {
       lastTailShift = 0;
       lastCoreKey = '';
+      if (prevShiftStr) place.style.removeProperty('--tail-shift');
       foot.classList.add('foot-wide', 'foot-flow');
       if (!ctx.quote) {
         if (tight()) foot.classList.add('foot-no-year');
