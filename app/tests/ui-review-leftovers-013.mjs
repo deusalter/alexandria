@@ -123,8 +123,9 @@ try {
     if (folder) await api('PUT', `/api/manuscripts/${id}/belongs`, { folders: [folder], showFirst: false });
     return id;
   };
-  const msA = await makeMs('Salt Volume I', 'Salt Project', 'The jetty stood dark against the winter squall.');
   const msB = await makeMs('Salt Volume II', 'Salt Project', 'Spring thaw opened the upper estuary.');
+  await new Promise(r => setTimeout(r, 40));
+  const msA = await makeMs('Salt Volume I', 'Salt Project', 'The jetty stood dark against the winter squall.');
   const msC = await makeMs('Meridian Study', null, 'Surveyors marked the noon shadow along the wall.');
 
   // Write a finished two-agent asked record with parts[].say on msA, and a running two-agent record on msC
