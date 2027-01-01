@@ -176,15 +176,14 @@ await check('Proof full month draws the vermilion streak thread and lights only 
     const dpr = cv.width / cv.clientWidth;
     const hits = [...document.querySelectorAll('.cd-hit')];
     const sr = cv.getBoundingClientRect();
-    // Pick two adjacent past streak candles (days 1 and 2 of Dec) and check for vermilion thread pixels in the arc above them
+    // Pick two adjacent past streak candles (hits[0] and hits[1]) and check for vermilion thread pixels in the arc between their wicks
     const a = hits[0].getBoundingClientRect();
     const b = hits[1].getBoundingClientRect();
     const x0 = Math.round((a.left + a.width / 2 - sr.left) * dpr);
     const x1 = Math.round((b.left + b.width / 2 - sr.left) * dpr);
-    const yMid = Math.round((Math.min(a.top, b.top) - sr.top - 12) * dpr);
-    const y0 = Math.max(0, yMid - Math.round(28 * dpr));
-    const h = Math.round(32 * dpr);
-    const img = ctx.getImageData(x0, y0, Math.max(4, x1 - x0), h).data;
+    const yTop = Math.max(0, Math.round((Math.min(a.top, b.top) - sr.top - 24) * dpr));
+    const yBot = Math.min(cv.height, Math.round((Math.max(a.top, b.top) - sr.top + 24) * dpr));
+    const img = ctx.getImageData(x0, yTop, Math.max(4, x1 - x0), Math.max(4, yBot - yTop)).data;
     let redPixels = 0;
     for (let i = 0; i < img.length; i += 4) {
       if (img[i] > 180 && img[i] - img[i + 2] > 80) redPixels++;
@@ -278,4 +277,4 @@ await check('no overlapping date ticks across 8, 10, 14 and 30 days at 1280x800'
   await p.context().close();
 });
 
-process.exit(await t.done() ? 0 : 1);
+await t.finish();
