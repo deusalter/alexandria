@@ -416,6 +416,7 @@ export function mount(host, route, ctx) {
       countShown = countKey;
       const [page, total] = where.split(' of ');
       count.replaceChildren(page, ...(total ? [h('span', { class: 'read-of' }, ' of ', ...(approx ? [h('span', { class: 'read-approx', 'aria-hidden': 'true' })] : []), total)] : []));
+      if (!counted) emit('reader:place', { workId: book.work.id, textId: at.textId, block: at.block || null, counted: true });
     }
     if (leftEl.textContent !== leftText) leftEl.textContent = leftText;
     const pagesLeft = leftText ? String(sec ? sec.leftInChapter : pos.leftInChapter) : '';
