@@ -75,6 +75,7 @@ export function makeSides(o) {
     const words = h('div', { class: 'nt', contenteditable: 'plaintext-only', role: 'textbox', spellcheck: 'true', 'aria-label': x.kind === 'note' ? 'Note to self' : 'Footnote' });
     const el = x.kind === 'note' ? h('div', { class: 'note mk-you k-note' }, words) : h('div', { class: 'fnote' }, h('span', { class: 'fnmark', 'aria-hidden': 'true' }), words);
     if (x.signed) {
+      el.classList.add('word-note');
       const by = [x.signed.author, x.signed.date && longDate(x.signed.date)].filter(Boolean).join(', ');
       words.setAttribute('aria-label', by ? 'Comment by ' + by : 'Comment');
       if (by) el.append(h('small', { class: 'word-signed' }, by));

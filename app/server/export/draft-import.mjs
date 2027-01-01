@@ -259,6 +259,7 @@ function trimBlankEdgeLines(text) {
 
 function extractFirstWords(text, maxWords = 18) {
   const cleaned = captioned(String(text || ''))
+    .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/^\s*#{1,6}\s+/gm, '')
     .replace(/^\s*>\s?/gm, '')
     .replace(/\s+/g, ' ')

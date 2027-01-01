@@ -41,7 +41,7 @@ export function wordComments(warnings) {
     return text.split(/(\uE002\d+\uE003)/).map(part => {
       const item = tokens.get(part);
       if (!item) return part ? render(part, style) : '';
-      if (!item.note) { item.seen = true; return item.xml; }
+      if (!item.note) { if (!item.xml) return ''; item.seen = true; return item.xml; }
       const { id } = item.note;
       item.note.seen = true;
       return (item.open?.seen ? `<w:commentRangeEnd w:id="${id}"/>` : '') + reference(id);
