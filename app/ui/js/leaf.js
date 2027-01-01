@@ -4,7 +4,7 @@ import { on } from './bus.js';
 import { keyed } from './commands.js';
 import { h } from './dom.js';
 import { headSpace } from './head-space.js';
-import { swallowPress } from './overlay.js';
+import { endPress } from './overlay.js';
 
 const GAP = 10;
 const EDGE = 12;
@@ -904,10 +904,11 @@ export function openLeaf(o = {}) {
   };
 
   // A press beside the leaf only closes it: it neither starts a note in the margin nor turns the page.
+  const beside = (t) => t.classList?.contains('margin') || t.closest?.('.turner, .book');
   const onOutside = (e) => {
     if (!isOpen || el.contains(e.target)) return;
     if (o.ignoreOutside?.(e.target)) return;
-    swallowPress(e);
+    if (beside(e.target)) endPress(e);
     close({ reason: 'outside', outside: true, leaving: true });
   };
   const onResize = () => place();

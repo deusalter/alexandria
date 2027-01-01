@@ -328,6 +328,118 @@ await check('scrolled reading: pressing empty margin while finishing a note, dic
   await p.close();
 });
 
+// What stands on the page itself answers the first press, whatever is open beside it.
+const agents = (p) => p.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', name: 'Claude', installed: true, ok: true, models: [] }] }));
+const openAsk = async (p, side) => { await selectIn(p, side); await p.click('.selbar button:text-is("Ask")'); await p.waitForSelector('.dl-leaf .dl-line:focus'); await still(p); };
+const openGoto = async (p) => { await p.keyboard.press('g'); await p.waitForSelector('.goto-line:not([hidden])'); await still(p); };
+const shut = (p) => p.evaluate(() => !document.querySelector('.dl-leaf .dl-line:focus') && !document.querySelector('.goto-line:not([hidden])'));
+// The middle of an element that the pointer really reaches, whatever lies over the page now.
+const middle = (p, css) => p.evaluate((q) => {
+  for (const el of document.querySelectorAll(q)) for (const r of el.getClientRects()) {
+    const x = Math.round((r.left + r.right) / 2), y = Math.round((r.top + r.bottom) / 2);
+    if (r.width > 8 && r.height > 4 && x > 0 && y > 0 && x < innerWidth && y < innerHeight && document.elementFromPoint(x, y)?.closest(q) === el) return { x, y };
+  }
+  return null;
+}, css);
+// A line of plain text that nothing lies over: from and to for the pointer.
+const plainLine = (p) => p.evaluate(() => {
+  const P = AX.state.page.flow.active, c = P.col.getBoundingClientRect();
+  for (const { el } of P.blocks.values()) {
+    if (!el._text || el._text.length < 120 || el.querySelector('mark')) continue;
+    const r = document.createRange(); r.selectNodeContents(el);
+    for (const q of r.getClientRects()) {
+      if (q.width < 240 || q.height < 8 || q.left < c.left - 2 || q.right > c.right + 2 || q.top < 90 || q.bottom > innerHeight - 90) continue;
+      const y = Math.round((q.top + q.bottom) / 2), a = Math.round(q.left + 30), z = Math.round(q.left + 190);
+      if ([a, z].every((x) => document.elementFromPoint(x, y)?.closest('[data-block]') === el)) return { a, z, y };
+    }
+  }
+  return null;
+});
+const barsAway = (p) => p.evaluate(() => document.body.classList.contains('book-away'));
+
+for (const [label, w, h, spread] of [['facing pages (1920x1080)', 1920, 1080, true], ['a single page (820x800)', 820, 800, false]]) {
+  await check(`${label}: with Ask or Go to page open, the first press on a mark, a note or the text does what it always does`, async () => {
+    const p = await t.page('#reader/t-moby-dick-' + (spread ? 5 : 6), { w, h, query: '?theme=proof&light=day' });
+    await agents(p);
+    await p.evaluate(() => AX.state.page.flow.setType({ turned: true }));
+    await p.waitForSelector(spread ? '.book.turned.spread' : '.book.turned.narrow:not(.spread)');
+    await p.evaluate(() => AX.state.page.flow.turn(1));
+    await p.waitForFunction(() => AX.state.page.flow.place().sheet === 2);
+    await still(p);
+    if (spread) { // a note of their own on the right page
+      await selectIn(p, 'right');
+      await p.click('.selbar button:text-is("Note")');
+      await p.waitForSelector('.note .nt:focus');
+      await p.keyboard.type('Written before.');
+      await p.keyboard.press('Escape');
+      await still(p);
+    }
+    await selectIn(p, spread ? 'left' : 'any');
+    await p.click('.selbar button:text-is("Mark")');
+    await p.waitForSelector('mark.hl');
+    await p.evaluate(() => getSelection().removeAllRanges());
+    await still(p);
+    const sheet = await sheetOf(p);
+
+    for (const [what, open] of [['Ask', () => openAsk(p, spread ? 'right' : 'any')], ['Go to page', () => openGoto(p)]]) {
+      // 1. a mark
+      await open();
+      let pt = await middle(p, '.book mark.hl' + (spread ? ':not(.noted)' : ''));
+      ok(pt, `${what}: a mark is in reach`);
+      await p.mouse.click(pt.x, pt.y);
+      await p.waitForFunction(() => { const b = document.querySelector('.selbar'); return b && !b.hidden && b.textContent.includes('Remove'); });
+      ok(await shut(p), `${what} closed by the press on a mark`);
+      await p.keyboard.press('Escape');
+      await still(p);
+
+      // 2. a note: the letters go into it
+      if (spread) {
+        await open();
+        pt = await middle(p, '.note .nt');
+        ok(pt, `${what}: the note is in reach`);
+        await p.mouse.click(pt.x, pt.y);
+        await p.waitForSelector('.note .nt:focus');
+        await p.keyboard.type(what === 'Ask' ? 'one' : 'two');
+        ok(await p.evaluate((word) => document.activeElement.textContent.includes(word), what === 'Ask' ? 'one' : 'two'), `${what}: what is typed goes into the note`);
+        ok(await shut(p), `${what} closed by the press on a note`);
+        await p.keyboard.press('Escape');
+        await still(p);
+      }
+
+      // 3. the text: one press only closes, a drag selects
+      await open();
+      let line = await plainLine(p);
+      ok(line, `${what}: a line of text is in reach`);
+      const bars = await barsAway(p);
+      await p.mouse.click(line.a, line.y);
+      await p.waitForFunction(() => !document.querySelector('.goto-line:not([hidden]), .dl-leaf'));
+      await p.waitForTimeout(260); // a tap on the text waits 180 ms for a second one
+      equal(await barsAway(p), bars, `${what}: a press on the text that closes it leaves the bars as they are`);
+      equal(await sheetOf(p), sheet, `${what}: and the page too`);
+      await open();
+      line = await plainLine(p);
+      await p.mouse.move(line.a, line.y); await p.mouse.down(); await p.mouse.move(line.a + 80, line.y, { steps: 3 }); await p.mouse.move(line.z, line.y, { steps: 3 }); await p.mouse.up();
+      await p.waitForFunction(() => getSelection().toString().trim().length > 5 && !document.querySelector('.selbar').hidden);
+      ok(await shut(p), `${what} closed by the drag`);
+      await p.keyboard.press('Escape');
+      await p.evaluate(() => getSelection().removeAllRanges());
+      await still(p);
+    }
+
+    // 4. while a note is being written, a drag over the text finishes it and selects
+    if (spread) {
+      const pt = await middle(p, '.note .nt');
+      await p.mouse.click(pt.x, pt.y);
+      await p.waitForSelector('.note .nt:focus');
+      const line = await plainLine(p);
+      await p.mouse.move(line.a, line.y); await p.mouse.down(); await p.mouse.move(line.z, line.y, { steps: 5 }); await p.mouse.up();
+      await p.waitForFunction(() => getSelection().toString().trim().length > 5 && !document.activeElement?.matches?.('.nt'));
+    }
+    equal(await sheetOf(p), sheet, 'nothing of this turned the page');
+    await p.close();
+  });
+}
+
 await check('leaving a spread with a noted paragraph and returning leaves no stray focus dash above the paragraph', async () => {
   const p = await t.page('#reader/t-moby-dick-3', { w: 1920, h: 1080, query: '?theme=proof&light=night' });
   await p.evaluate(() => AX.state.page.flow.setType({ turned: true }));
