@@ -240,10 +240,29 @@ export function makeFlow(scroller, o) {
   // How the pages lie, for what stands on them: the ribbon hangs between the words and what is written beside them.
   function lie() {
     const s = scroller.parentElement; s.classList.toggle('turning', type.turned); s.classList.toggle('full-book', !!geo.fullBook);
-    const rOff = geo.fullBook ? (geo.W + geo.open) / 2 + 22 * geo.scale : (geo.W + geo.open + (geo.narrow ? 30 : geo.gutter)) / 2;
-    const lOff = geo.fullBook ? (geo.W - geo.open) / 2 - 22 * geo.scale : (geo.W - geo.open - (geo.narrow ? 30 : geo.gutter)) / 2;
+    const halfRib = 6.5 * geo.scale, ribH = 54 * geo.scale, gap = 8 * geo.scale;
+    let rOff = geo.fullBook ? (geo.W + geo.open) / 2 + 22 * geo.scale : (geo.W + geo.open + (geo.narrow ? 30 : geo.gutter)) / 2;
+    rOff = Math.min(geo.W - 12 * geo.scale, rOff);
+    let lOff = geo.fullBook ? (geo.W - geo.open) / 2 - 22 * geo.scale : (geo.W - geo.open - (geo.narrow ? 30 : geo.gutter)) / 2;
+    lOff = Math.max(12 * geo.scale, lOff);
+    const corner = document.getElementById('rail-corner');
+    let hitsNav = false, navRight = 0;
+    if (corner && !corner.hidden) {
+      const hr = s.getBoundingClientRect(), cr = corner.getBoundingClientRect();
+      if (cr.width > 0 && cr.height > 0 && (cr.top - hr.top) < ribH && (cr.bottom - hr.top) > 0) {
+        navRight = cr.right - hr.left;
+        if (navRight > 0 && lOff - halfRib < navRight + gap) hitsNav = true;
+      }
+    }
+    const leftText = (geo.W - geo.open) / 2;
+    const hitsText = lOff + halfRib > leftText - 4 * geo.scale;
+    if ((hitsNav || hitsText) && geo.spread && geo.fold >= 24 * geo.scale) {
+      lOff = geo.W / 2 - geo.fold / 4;
+    } else if (hitsNav) {
+      lOff = Math.max(lOff, navRight + gap + halfRib);
+    }
     s.style.setProperty('--ribbon', Math.round(rOff) + 'px');
-    s.style.setProperty('--ribbon-left', Math.round(Math.max(12 * geo.scale, lOff)) + 'px');
+    s.style.setProperty('--ribbon-left', Math.round(lOff) + 'px');
   }
   function dress(P, { deferCompose = false, headOnly = false } = {}) {
     const g = geo, s = P.page.style; s.removeProperty('--sink'); s.setProperty('--close', g.close + 'em');
@@ -2801,6 +2820,7 @@ export function makeFlow(scroller, o) {
     if (!suspended || dead) return false;
     suspended = false;
     syncRootClasses(geo);
+    lie();
     document.fonts.addEventListener('loadingdone', faces);
     ro.observe(scroller); window.addEventListener('resize', onWinResize); window.addEventListener('keydown', onUser, { passive: true }); scroller.addEventListener('pointermove', onUser, { passive: true }); scroller.addEventListener('pointerdown', onUser, { passive: true });
     for (const P of pages.values()) if (P.page) above.observe(P.page);
@@ -2841,6 +2861,6 @@ export function makeFlow(scroller, o) {
     return hit ? { block: hit.block, page: hit.page, kind: hit.kind } : null;
   }
 
-  return { go, turn, turnSelecting, arrive, ending, edge, place, stands, scanPage, readingAnchor, rejoin, settle, unfold, stay, setType, reflow, resized, reveal, add, drop, swap, replaceBlock, updateChapter, suspend, resume, poseLeaf: (u, d) => leafBed.pose(u, d), get leafStats() { return leafBed.stats; }, syncFolios: () => leafBed.sync(), progressOf: (P) => (P ? progress(P) : 0), scroller, get active() { return active; }, get sheetIndex() { return sheet; }, get leafBusy() { return leafBed.busy; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
+  return { go, turn, turnSelecting, arrive, ending, edge, place, stands, scanPage, readingAnchor, rejoin, settle, unfold, stay, setType, reflow, resized, reveal, add, drop, swap, replaceBlock, updateChapter, suspend, resume, syncRibbon: lie, poseLeaf: (u, d) => leafBed.pose(u, d), get leafStats() { return leafBed.stats; }, syncFolios: () => leafBed.sync(), progressOf: (P) => (P ? progress(P) : 0), scroller, get active() { return active; }, get sheetIndex() { return sheet; }, get leafBusy() { return leafBed.busy; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
     destroy() { dead = true; suspended = true; pointerDown = false; cancelNeighbors(); clearTimeout(facesTimer); facesTimer = 0; clearTimeout(retry); if (!o.beside) { document.documentElement.classList.remove('book-pages', 'book-edge'); } leafBed.destroy(); endCarry(); clearTimeout(wheelTimer); ro.disconnect(); above.disconnect(); window.removeEventListener('resize', onWinResize); window.removeEventListener('keydown', onUser); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); scroller.removeEventListener('pointermove', onUser); scroller.removeEventListener('pointerdown', onUser); scroller.removeEventListener('focusin', onFocus); scroller.removeEventListener('wheel', onWheel); scroller.removeEventListener('scrollend', onScrollEnd); scroller.removeEventListener('pointerdown', onPtrDown); for (const ev of ['pointerup', 'pointercancel', 'blur']) window.removeEventListener(ev, onPtrUp); for (const ev of ['pointerdown', 'touchstart']) scroller.removeEventListener(ev, endCarry); window.removeEventListener('keydown', endCarry); cancelAnimationFrame(told); for (const P of pages.values()) releaseOrnaments(P); for (const c of scroller.querySelectorAll('canvas')) { c.width = 0; c.height = 0; } pages.clear(); } };
 }

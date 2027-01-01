@@ -152,7 +152,7 @@ const SECONDS = {
   'ui-obsidian-embeds': 15, 'ui-search-vault': 15, 'ui-studio-long': 15, 'ui-walk-themes-b': 15,
   'data-sync-two-computers': 14, 'notes-links-stay': 14, 'self-check-backups': 14, 'team-against': 14, 'ui-calm-reader': 14,
   'ui-direction': 14, 'ui-engine-moons': 14, 'ui-first-days': 14, 'ui-from-obsidian': 14, 'ui-graph-planet-chosen': 14,
-  'ui-margin-scale-resize': 14, 'ui-mordant-sheets': 14, 'ui-pictures-asked-c': 14, 'ui-proof-days': 14, 'ui-settings': 14,
+  'ui-margin-scale-resize': 14, 'ui-mordant-sheets': 14, 'ui-pictures-asked-c': 14, 'ui-proof-days': 14, 'ui-reader-foot-ribbon': 14, 'ui-settings': 14,
   'ui-shelves-e': 14, 'ui-shelves-f': 14, 'ui-walk-mends': 14, 'ui-your-marks': 14, 'agents-gone-wrong': 13, 'starters': 13,
   'ui-about': 13, 'ui-book-questions': 13, 'ui-graph-rest-b': 13, 'ui-legenda-days': 13, 'ui-lucubration': 13,
   'ui-menu': 13, 'ui-mordant-flower': 13, 'ui-mordant-folder': 13, 'ui-morning-marks': 13, 'ui-names-plain': 13,
