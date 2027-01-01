@@ -49,7 +49,7 @@ export async function openReader(books = ['w-moby-dick'], beside = null) {
       own.getStore()?.push(c); if (init) await c.addInitScript(init); await authenticateContext(c, srv); if (aside) await c.addInitScript(keepsNothing); const p = await c.newPage(); p.setDefaultTimeout(patient(15000)); p.on('pageerror', (e) => errors.push(e.message));
       if (scroll) {
         await p.route('**/api/start.js*', async (route) => {
-          const res = await route.fetch();
+          const res = await route.fetch({ headers: { ...route.request().headers(), ...srv.headers } });
           const body = (await res.text()) + '\nwindow.ALEXANDRIA_STATE.type = { ...(window.ALEXANDRIA_STATE.type || {}), turned: false };\n';
           const headers = { ...res.headers() };
           delete headers['content-length'];

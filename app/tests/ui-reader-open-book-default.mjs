@@ -192,7 +192,7 @@ try {
     });
     assert.ok(readerTotal >= 2, `Reader shows whole-book page count (got ${readerTotal})`);
     await page.evaluate((id) => window.AX.go(`#library/${id}/details`), a.work.id);
-    await page.waitForSelector('.bs-page');
+    await page.waitForSelector('.page.book-sheet .bs-title');
     const cardTotal = await page.evaluate(async (id) => {
       const { createBookPageModel } = await import('/ui/js/places/book-pages-count.js');
       return createBookPageModel(window.ALEXANDRIA.get(id)).total;
