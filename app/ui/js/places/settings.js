@@ -1,6 +1,6 @@
 /* Settings: #settings/<part>. Each part is one entry of PARTS and draws itself into the host it is given. */
 import { backup, sizeOf } from '../../desk/backup.js';
-import { fit, makeDial } from '../../reader/type.js';
+import { fit, makeDial, readingType } from '../../reader/type.js';
 import { goOnAdding } from '../adding.js';
 import { openGuide } from '../guide.js';
 import { A, AGENTS, agentName, api, date, hasWords, isChapter, nameless, openChapter } from '../archive.js';
@@ -517,20 +517,23 @@ function look(host) {
   const graphBand = h('div', { class: 'set-graph-band' }, plate, graphRow);
   const graphBlock = h('div', { class: 'set-graph-block' }, h('span', { class: 'set-name' }, 'Graph'), graphBand);
   const light = choice('Light', [['day', 'Day'], ['night', 'Night'], ['computer', 'System']], '', light => chooseLight(light, turn));
-  const type = fit(store.get('type', {}));
+  const type = readingType(store, A);
   row.style.setProperty('--sample-leading', type.leading);
   const sizeSlot = h('span', { class: 'set-size' });
   const drawSize = () => {
     const focused = sizeSlot.contains(document.activeElement);
-    const cur = fit(store.get('type', {}));
+    const cur = readingType(store, A);
     row.style.setProperty('--sample-size', cur.size);
     sizeSlot.replaceChildren(makeDial({
       name: 'Type size',
       key: 'size',
       labeled: false,
-      get: () => fit(store.get('type', {})),
+      get: () => readingType(store, A),
       change: (patch) => {
-        store.set('type', fit({ ...store.get('type', {}), ...patch }));
+        const prev = store.get('type', {});
+        const next = fit({ ...readingType(store, A), ...patch });
+        if (typeof prev?.turned !== 'boolean') delete next.turned;
+        store.set('type', next);
         drawSize();
         scheduleLectern();
       },
@@ -633,7 +636,11 @@ function look(host) {
   host.append(slot, row, graphBlock, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens)), together(...choices), together(line('Type size', sizeSlot), line('Navigation', nav), line('Bar beside chosen words', bar))));
   draw();
   const stop = on('theme', draw);
-  const leave = () => { if (lineRaf) cancelAnimationFrame(lineRaf); if (plateRaf) cancelAnimationFrame(plateRaf); if (fitRaf) cancelAnimationFrame(fitRaf); clearOpening(lecternOpens); lecternSized.disconnect(); plateSized.disconnect(); window.removeEventListener('keydown', onStepBack, true); list?.destroy(); stop(); };
+  const stopState = on('state:changed', () => {
+    markChoice(mode, readingType(store, A).turned ? 'turn' : 'scroll');
+    drawSize();
+  });
+  const leave = () => { if (lineRaf) cancelAnimationFrame(lineRaf); if (plateRaf) cancelAnimationFrame(plateRaf); if (fitRaf) cancelAnimationFrame(fitRaf); clearOpening(lecternOpens); lecternSized.disconnect(); plateSized.disconnect(); window.removeEventListener('keydown', onStepBack, true); list?.destroy(); stop(); stopState(); };
   leave.closeOne = () => { if (!list) return false; list.close(); return true; };
   return leave;
 }

@@ -93,6 +93,11 @@ let srv = null, browser = null;
 
 try {
   srv = await startRealServer();
+  await fetch(`${srv.baseUrl}/api/state`, {
+    method: 'PUT',
+    headers: { ...srv.headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key: 'type', value: { turned: false } }),
+  });
   const scanImp = await importPdfBuffer(srv.archiveDir, buildScannedImagePdf(4, { title: 'Harbor Ledger Scan', author: 'Clara Vale' }), 'harbor-scan.pdf');
   const frImp = await importPdfBuffer(srv.archiveDir, buildScannedImagePdf(2, { title: 'Cahier de Port', author: 'Henri Morel' }), 'cahier-fr.pdf');
   const midImp = await importPdfBuffer(srv.archiveDir, buildScannedImagePdf(24, { title: 'Mid Page Scan', author: 'Bram Holt' }), 'mid-page-scan.pdf');
