@@ -145,13 +145,42 @@ export function mount(main, route, ctx) {
       const done = await api('POST', `/api/sync/conflicts/${encodeURIComponent(id)}/resolve`, { ...body, rev: c.rev });
       await Promise.all([look(), refresh([{ kind: 'notes' }]).catch(e => console.error(e))]); // what every page knows of it
       left.delete(id);
+      const droppedEntry = activeSlot ? written.get(activeSlot) || null : null;
       if (activeSlot) dropSlot(activeSlot);
+      const undo = done.undoId
+        ? {
+            label: 'Undo',
+            run: async () => {
+              try {
+                const back = await api('POST', '/api/sync/conflicts/undo', { undoId: done.undoId });
+                const restoredId = back.conflictId || id;
+                if (droppedEntry) {
+                  written.delete(droppedEntry.slot);
+                  written.set(droppedEntry.slot, { ...droppedEntry, id: restoredId });
+                  saveWritten();
+                }
+                await Promise.all([look(), refresh([{ kind: 'notes' }]).catch(() => {})]);
+                go('#versions/' + encodeURIComponent(restoredId));
+                toast(
+                  back.keptMergedNoteTrashId
+                    ? 'Both versions are back. What you put together is in Notes\u2019 trash.'
+                    : back.keptMergedTrash
+                      ? 'Both versions are back. What you put together is in your archive\u2019s .trash folder.'
+                      : 'Both versions are back.',
+                  back.keptMergedNoteTrashId || back.keptMergedTrash ? 8000 : 4000,
+                );
+              } catch (err) {
+                toast(err?.message || 'Could not undo.');
+              }
+            },
+          }
+        : null;
       const rem = lastWritten();
       if (rem && !gone) {
-        settled(rem, `${said(done)} Another draft is still here: copy it or save it as a note.`);
+        settled(rem, `${said(done)} Another draft is still here: copy it or save it as a note.`, undo);
       } else {
         if (!gone) go(home(), { replace: true });
-        toast(said(done));
+        toast(said(done), undo ? 10000 : 4000, undo);
       }
     } catch (e) {
       const hand = page.querySelector('.tw-hand')?.value, saved = (activeSlot && written.get(activeSlot)) || lastWritten(), mine = hand ?? saved?.words;
@@ -166,7 +195,7 @@ export function mount(main, route, ctx) {
     }
     busy = false;
   }
-  const other = () => 'Kept. The other is in the trash.';
+  const other = () => 'Kept. The other is in your archive\u2019s .trash folder.';
   const taken = () => picks.some(p => p && (p.mine || p.theirs));
 
   function fork(x, i) {
@@ -194,11 +223,11 @@ export function mount(main, route, ctx) {
       h('div', { class: 'tw scroller', tabindex: '0', role: 'group', 'aria-label': 'Both versions' }, h('div', { class: 'tw-text' }, kids)));
   }
   /** There is one version now, and words you wrote by hand are in none: they stay before you until you have put them somewhere. */
-  function settled(savedEntry, message = 'It was settled somewhere else. Your words are still here: copy them or save them as a note.') {
+  function settled(savedEntry, message = 'It was settled somewhere else. Your words are still here: copy them or save them as a note.', action = null) {
     one = true;
     const entry = typeof savedEntry === 'string' ? write(freshSlot(), savedEntry) : savedEntry;
     byHand({ words: entry.words, slot: entry.slot, entry });
-    if (message) toast(message, 12000);
+    if (message) toast(message, 12000, action);
   }
   /** One page out of both, yours to finish by hand before it is kept. */
   function byHand(given = null) {
@@ -234,7 +263,7 @@ export function mount(main, route, ctx) {
     const fit = () => { box.style.height = 'auto'; box.style.height = box.scrollHeight + 'px'; };
     const save = () => settle(
       { choice: 'save-merged', mergedText: /\r\n/.test(c.current.text) ? box.value.replace(/\n/g, '\r\n') : box.value },
-      () => 'Kept. Both versions are in the trash.',
+      () => 'Kept. Both versions are in your archive\u2019s .trash folder.',
       { activeSlot },
     );
     const keepBtn = one ? null : press('Keep this', save, 'main');
