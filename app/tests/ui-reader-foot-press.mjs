@@ -9,9 +9,14 @@ const t = await openReader(['w-moby-dick']);
 const { check } = t.runner;
 const CH = 't-moby-dick-1';
 
+let turnDir = 1;
 async function hideBars(p) {
+  await p.evaluate(() => {
+    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+  });
   await p.mouse.move(960, 540);
-  await p.keyboard.press('ArrowRight');
+  await p.keyboard.press(turnDir > 0 ? 'ArrowRight' : 'ArrowLeft');
+  turnDir = -turnDir;
   await p.waitForFunction(() => document.body.classList.contains('book-away'));
   await p.waitForFunction(() => parseFloat(getComputedStyle(document.querySelector('.read-foot')).opacity) <= 0.01);
 }
@@ -21,9 +26,9 @@ await check('normal motion: pressing Pages, Contents, Find, Bookmark, or Type ri
   await p.evaluate(() => AX.state.page.flow.setType({ turned: true }));
   await p.waitForSelector('.book.turned.spread');
 
-  // Hold the foot's opacity near 0 during the start of its wake transition so the wake window
-  // (book-away cleared while opacity <= 0.01) is hit deterministically on every single press.
-  await p.addStyleTag({ content: '.reading-host.turning.full-book > .read-foot { transition: opacity 900ms cubic-bezier(0.95, 0, 1, 1) !important; }' });
+  // Hold the foot's opacity near 0 during the start of its wake fade-in (leaving fade-out fast)
+  // so the wake window (book-away cleared while opacity <= 0.01) is hit deterministically every time.
+  await p.addStyleTag({ content: 'body:not(.book-away) .reading-host.turning.full-book > .read-foot { transition: opacity 900ms cubic-bezier(0.95, 0, 1, 1) !important; }' });
 
   // 1. Blind press while book-away IS still active must only wake the bar, never switch out of Pages.
   await hideBars(p);
@@ -35,11 +40,12 @@ await check('normal motion: pressing Pages, Contents, Find, Bookmark, or Type ri
   equal(await p.evaluate(() => AX.state.page.flow.type.turned), true, 'blind press while hidden only wakes the foot, does not toggle Pages');
 
   // 2. Wake by moving into the foot strip (the exact sequence of ui-left-nav.mjs), then click Pages
-  //    the instant book-away clears while opacity is still transitioning from 0.
+  //    the instant book-away clears while opacity is still <= 0.01.
   await hideBars(p);
   await p.mouse.move(960, 1060, { steps: 4 });
   await p.waitForFunction(() => !document.body.classList.contains('book-away'));
   const sawLowOpacity = await p.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.read-foot')).opacity));
+  ok(sawLowOpacity <= 0.05, `clicked Pages right at start of fade-in (opacity=${sawLowOpacity.toFixed(4)})`);
   await p.locator('.read-foot button.foot-pages:text-is("Pages")').click();
   await p.waitForSelector('.book.scrolled .blk', { timeout: 6000 });
   equal(await p.evaluate(() => AX.state.page.flow.type.turned), false, `Pages worked while waking (opacity was ${sawLowOpacity.toFixed(4)})`);
@@ -56,8 +62,8 @@ await check('normal motion: pressing Pages, Contents, Find, Bookmark, or Type ri
     ['Bookmark', () => p.waitForFunction(() => document.querySelector('.read-foot button[title^="Bookmark"]')?.getAttribute('aria-pressed') === 'true', null, { timeout: 4000 }), () => p.locator('.read-foot button[title^="Bookmark"]').click()],
   ]) {
     await hideBars(p);
-    // Wake via paper click (middle tap) so book-away clears immediately and opacity begins transitioning 0 -> 1.
-    await p.mouse.click(960, 540);
+    // Wake via foot-strip hover so book-away clears and opacity begins transitioning 0 -> 1.
+    await p.mouse.move(960, 1060, { steps: 4 });
     await p.waitForFunction(() => !document.body.classList.contains('book-away'));
     const btn = p.locator(`.read-foot button:text-is("${label}")`);
     await btn.click();
