@@ -299,7 +299,13 @@ try {
     await page.keyboard.press('Escape');
     await page.waitForSelector('.qk-leaf', { state: 'detached' });
 
-    const scFootSel = await selectBlockText((r) => r.bottom > 680 && r.bottom < 748);
+    await page.evaluate(() => {
+      const sc = document.querySelector('.scroller, .page-run');
+      const blk = document.querySelectorAll('.book .column [data-block]')[10];
+      if (sc && blk) sc.scrollTop += Math.round(blk.getBoundingClientRect().top - 700);
+    });
+    await page.waitForTimeout(80);
+    const scFootSel = await selectBlockText((r) => r.top > 665 && r.top < 735);
     assert.ok(scFootSel, 'Selected foot words in 1280 scrolled');
     await page.keyboard.press('Shift+A');
     await page.waitForSelector('.qk-leaf .qk-line:focus');
