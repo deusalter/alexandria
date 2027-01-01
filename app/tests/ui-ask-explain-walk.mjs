@@ -218,9 +218,9 @@ try {
       assert.equal(info.coversAncPage, false, `${label} must keep the page being read unobstructed: ${JSON.stringify(info)}`);
       assert.equal(info.colLeft, colBefore.left, `${label} must never lay the book out again`);
       assert.equal(info.colWidth, colBefore.width, `${label} must never narrow the book column`);
-      // Check Explain actions sit on one row (not stacked vertically).
+      // Check Explain action links (direct children of .ex-acts, excluding the follow-up Send button below) sit on one row.
       const actsStacked = await page.evaluate(() => {
-        const btns = [...document.querySelectorAll('.ex-leaf .ex-acts button:not([hidden])')].filter((b) => b.getBoundingClientRect().width > 0);
+        const btns = [...document.querySelectorAll('.ex-leaf .ex-acts > button:not([hidden])')].filter((b) => b.getBoundingClientRect().width > 0);
         if (btns.length < 2) return false;
         const tops = btns.map((b) => Math.round(b.getBoundingClientRect().top));
         return Math.max(...tops) - Math.min(...tops) > 8;
@@ -427,14 +427,15 @@ try {
       await openFacing({ w: 1920, h: 1080, theme: 'proof', light: 'night' });
       hold = held();
       calls = [];
-      await page.keyboard.press('j');
-      if (kind === 'explain') await page.keyboard.press('j');
       if (kind === 'ask') {
+        await page.keyboard.press('j');
         await page.keyboard.press('a');
         await page.waitForSelector('.dl-leaf .dl-line:focus');
         await page.locator('.dl-leaf .dl-line').fill('Cross-book Show question');
         await page.locator('.dl-leaf .dl-line').press('Enter');
       } else {
+        const selA = await selectBlockText((r, mid) => r.left < mid && r.top > 280);
+        assert.ok(selA, 'Selected fresh Book A passage for cross-book Explain');
         await page.keyboard.press('e');
       }
       await waitForCondition(() => calls.length === 1, `${kind} did not start`);
