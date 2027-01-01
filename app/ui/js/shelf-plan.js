@@ -8,6 +8,23 @@ const FACE = .66;                                   // a cover's width for its h
 const drawn = (px) => Math.floor(px * 64) / 64;     // as fine as the browser draws. Reckoned finer, the last of many rows is some pixels from where it stands
 const tall = (mm) => (mm > 240 ? 240 + (mm - 240) * .4 : Math.max(165, mm)); // an atlas stands out, but dwarfs nobody
 
+/** Shorten any single word that still exceeds maxLen (even at the smallest spine/cover font size)
+    with an ellipsis instead of letting CSS wrap a single orphan letter onto the next line. */
+export function safeTitleWords(title, maxLen, px, measure) {
+  if (!title || !measure || !(maxLen > 0)) return title;
+  const limit = maxLen * .94;
+  return String(title).split(/(\s+)/).map((tok) => {
+    if (!tok || /^\s+$/.test(tok) || measure(tok, px) <= limit) return tok;
+    let lo = 1, hi = tok.length - 1, best = 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (measure(tok.slice(0, mid) + '…', px) <= limit) { best = mid; lo = mid + 1; }
+      else hi = mid - 1;
+    }
+    return tok.slice(0, Math.max(1, best)).replace(/[-–—.,;:]+$/, '') + '…';
+  }).join('');
+}
+
 /** A title as it stands on a spine. One that would take more than four or five lines ends after the words that fit. */
 export function spineTitle(title) {
   if (title.length <= 125) return title;
@@ -70,7 +87,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
         const caseBook = room && mode === 'case' && top >= 145 * u && W > 400 * u;
         const flat = caseBook && fitsPile && i < 3;
         const face = mode === 'faces' || facing.has(b.id) || (caseBook && !flat && (g.name === 'Reading' && i < 4 || i % 19 === feature && top * FACE >= b.least));
-        let label = false, h = Math.min(top, tall(b.mm || 200) * k), px = (mode === 'row' ? Math.max(big < 1 ? 12.5 : 15, Math.min(18, (b.thick || 20) * .34) * big) : Math.max(13, Math.min(17, 13 + (top / u - 150) * .04)) * big) * u, lines = 1, w = h * FACE;
+        let label = false, h = Math.min(top, tall(b.mm || 200) * k), px = (mode === 'row' ? Math.max(big < 1 ? 12.5 : 15, Math.min(21, (b.thick || 20) * Math.max(1, k) * .38) * big) : Math.max(13, Math.min(17, 13 + (top / u - 150) * .04)) * big) * u, lines = 1, w = h * FACE;
         if (flat) {
           h = Math.min(top / 3 - 4 * u, (39 + (b.thick || 20) / 3) * u);
           w = span - i * 7 * u;
@@ -84,17 +101,17 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
           const words = wordsOf(b);
           const avail = () => h - Math.max(26 * u, h * .092);
           const fit = () => { lines = linesOfWords(words, px, avail() / (journal ? 1.11 : 1.06), measure); }; // letters are cut a little differently at every size, and a word that just fits stays whole
-          // A word that does not fit makes the book taller, then its letters smaller; only then is it broken.
+          // A word that does not fit makes the book taller, then its letters smaller; only then is it ellipsized.
           let maxW = 0; for (const word of words) { const m = measure(word, px); if (m > maxW) maxW = m; }
-          const long = maxW * 1.03;
+          const long = maxW * 1.07;
           if (long > avail()) h = Math.min(top, Math.max(long + 26 * u, long / .908));
-          if (long > avail()) px = Math.max(Math.min(px, 10.5 * u), px * avail() / long);
+          if (long > avail()) px = Math.max(Math.min(px, 8.5 * u), px * avail() / long);
           fit();
           if (lines > 2) { h = top; fit(); }                    // a long title makes a tall book
           if (lines > 3 && px > 13 * u) { px = 13 * u; fit(); }
           // Room above and below a pasted label for the two bands and the binder's stamp.
-          if (journal && !b.id.startsWith('ms-') && (b.title.length + b.id.charCodeAt(b.id.length - 1)) % 4 === 0 && long < h * .38) {
-            const inField = linesOfWords(words, px, h * .40, measure);
+          if (journal && !b.id.startsWith('ms-') && (b.title.length + b.id.charCodeAt(b.id.length - 1)) % 4 === 0 && long < h * .34) {
+            const inField = linesOfWords(words, px, h * .36, measure);
             if (inField <= 3) { label = true; lines = inField; }
           }
           lines = Math.min(12, lines);
@@ -197,9 +214,23 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
       if (q.width <= W) return liftRow(facing(slim, still));
     }
   }
-  if (journal && caseH >= 250 * u && books.length > 150) {
+  if (journal && caseH >= 250 * u && (room || books.length > 150)) {
     const shown = Math.max(1, Math.min(3, Math.floor(caseH / (250 * u)))), h = drawn(caseH / shown);
     const p = lay('case', h, Math.max(38 * u, h * .13), 37 * u);
+    // Keep the streaming shelf with facing covers whenever it fills the window (e.g. 40 books By shelf).
+    // When a smaller shelf sits in fewer rows than the window holds (leaving half the screen empty, e.g. 12 books beside open details),
+    // let those rows grow taller while keeping their facing covers.
+    if (books.length <= 150 && p.rows.length < shown) {
+      const cap = (air < 100 ? 560 : 480) * u;
+      for (let k = p.rows.length; k < shown; k++) {
+        const hk = drawn(caseH / k);
+        const q = lay('case', hk, Math.max(38 * u, hk * .13), 37 * u, undefined, 1, cap);
+        if (q.rows.length <= k) {
+          if (q.rows.length === 1) return { ...liftRow(q), over: 0, scrolls: false, shown: 1 };
+          return { ...q, over: 0, scrolls: false, shown: k };
+        }
+      }
+    }
     return { ...p, over: 0, scrolls: p.rows.length > shown, shown };
   }
   const over = 20 * u; // the plants of the first row need air above them

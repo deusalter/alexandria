@@ -16,6 +16,10 @@
   const progressFill = document.getElementById('progress-fill');
   const recentBlock = document.getElementById('recent-block');
   const recentList = document.getElementById('recent-list');
+  const backupBtn = document.getElementById('backup-btn');
+  const backupFound = document.getElementById('backup-found');
+  const backupStatus = document.getElementById('backup-status');
+  const backupList = document.getElementById('backup-list');
   const cancelBtn = document.getElementById('cancel-btn');
   const lightBtn = document.getElementById('light-btn');
 
@@ -157,12 +161,130 @@
     browseBtn.disabled = nextBusy;
     starterCheck.disabled = nextBusy;
     openBtn.disabled = nextBusy || !lastInfo || !lastInfo.valid;
+    if (backupBtn) backupBtn.disabled = nextBusy;
     cancelBtn.disabled = nextBusy;
     progressLine.hidden = !message;
     progressLine.textContent = message;
     if (!nextBusy) {
       progressTrack.hidden = true;
       progressFill.style.width = '0%';
+    }
+  }
+
+  function formatBackupDate(iso) {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    const sameYear = d.getFullYear() === new Date().getFullYear();
+    const day = `${d.getDate()} ${d.toLocaleDateString('en', { month: 'long' })}${sameYear ? '' : ' ' + d.getFullYear()}`;
+    const time = d.toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    return `${day}, ${time}`;
+  }
+
+  function formatSize(n) {
+    return n < 1e6 ? Math.max(1, Math.round(n / 1e3)) + ' KB' : n < 1e9 ? (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + ' MB' : (n / 1e9).toFixed(1) + ' GB';
+  }
+
+  function renderBackups(backups, backupFolder) {
+    if (!backupFound || !backupList || !backupStatus) return;
+    backupFound.hidden = false;
+    backupList.innerHTML = '';
+    const list = Array.isArray(backups) ? backups : [];
+    backupStatus.classList.remove('is-error');
+    if (!list.length) {
+      backupStatus.textContent = 'No backups found in that folder.';
+      return;
+    }
+    backupStatus.textContent = '';
+    for (const b of list) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'recent-item' + (b.needsNewerApp ? ' is-newer' : '');
+      const title = [b.library || 'Library', b.computer].filter(Boolean).join(' · ');
+      const nameEl = document.createElement('span');
+      nameEl.className = 'recent-name t3';
+      nameEl.textContent = title;
+      const metaEl = document.createElement('span');
+      metaEl.className = 'backup-meta t1';
+      metaEl.textContent = b.needsNewerApp
+        ? `${formatBackupDate(b.createdAt || b.mtime)} · Needs a newer Alexandria`
+        : `${formatBackupDate(b.createdAt || b.mtime)} · ${formatSize(b.size)}`;
+      btn.append(nameEl, metaEl);
+      if (b.needsNewerApp) {
+        btn.disabled = true;
+      } else {
+        btn.addEventListener('click', () => {
+          if (busy) return;
+          void restoreChosenBackup(b, backupFolder);
+        });
+      }
+      const li = document.createElement('li');
+      li.append(btn);
+      backupList.append(li);
+    }
+  }
+
+  function folderLeafOf(p) {
+    const clean = String(p || '').replace(/[\\/]+$/, '');
+    const parts = clean.split(/[\\/]/).filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : clean;
+  }
+
+  function showNotEmptySuggestion(message, suggestedPath, backup, backupFolder) {
+    backupFound.hidden = false;
+    backupStatus.classList.add('is-error');
+    backupStatus.replaceChildren(document.createTextNode(message || 'Choose an empty or new folder.'));
+    if (suggestedPath) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'backup-use-free t2';
+      btn.title = suggestedPath;
+      btn.textContent = `Use ${folderLeafOf(suggestedPath)}`;
+      btn.addEventListener('click', () => {
+        if (busy) return;
+        pathInput.value = suggestedPath;
+        void inspectCurrent();
+        void restoreChosenBackup(backup, backupFolder);
+      });
+      backupStatus.append(document.createTextNode(' '), btn);
+    }
+  }
+
+  async function restoreChosenBackup(backup, backupFolder) {
+    if (!setup || busy || typeof setup.restoreFromBackup !== 'function') return;
+    const targetPath = pathInput.value.trim();
+    if (!targetPath) {
+      backupStatus.textContent = 'Choose an archive folder above first.';
+      backupStatus.classList.add('is-error');
+      return;
+    }
+    setBusy(true, 'Restoring backup…');
+    try {
+      const res = await setup.restoreFromBackup({
+        archivePath: targetPath,
+        backupPath: backup.path,
+        backupFolder,
+        backupLibrary: backup.library || '',
+      });
+      if (res && res.canceled) {
+        setBusy(false, '');
+        return;
+      }
+      if (res && res.code === 'RESTORE_TARGET_NOT_EMPTY') {
+        setBusy(false, '');
+        showNotEmptySuggestion(res.error, res.suggestedPath, backup, backupFolder);
+        return;
+      }
+      if (res && res.error) {
+        setBusy(false, '');
+        backupFound.hidden = false;
+        backupStatus.textContent = res.error;
+        backupStatus.classList.add('is-error');
+      }
+    } catch (err) {
+      setBusy(false, '');
+      backupFound.hidden = false;
+      backupStatus.textContent = (err && err.message) || 'Could not restore that backup.';
+      backupStatus.classList.add('is-error');
     }
   }
 
@@ -222,6 +344,23 @@
     if (busy || !lastInfo || !lastInfo.valid) return;
     void submitArchive(pathInput.value, !starterRow.hidden && starterCheck.checked);
   });
+
+  if (backupBtn) {
+    backupBtn.addEventListener('click', async () => {
+      if (!setup || busy || typeof setup.browseBackupFolder !== 'function') return;
+      const chosen = await setup.browseBackupFolder();
+      if (!chosen) return;
+      const res = await setup.listBackupsInFolder(chosen);
+      if (res && res.error) {
+        backupFound.hidden = false;
+        backupList.innerHTML = '';
+        backupStatus.textContent = res.error;
+        backupStatus.classList.add('is-error');
+        return;
+      }
+      renderBackups(res?.backups || [], chosen);
+    });
+  }
 
   cancelBtn.addEventListener('click', () => {
     if (!setup || busy || !canCancel) return;

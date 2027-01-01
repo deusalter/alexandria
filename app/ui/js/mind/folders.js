@@ -403,6 +403,23 @@ let browsingInBar = false; // true while exploring folders inside the bar itself
 let syncedRouteKey = null; // last route key synced into viewFolder
 let returnFrom = ''; // child folder path to mark & focus when stepping back up
 let pendingSlide = null; // 'in' | 'out' | null
+/** When an open note follows a folder rename done elsewhere, keep the side list with it. */
+export function followFolder(oldFolder, newFolder) {
+  const from = normFolder(oldFolder), to = normFolder(newFolder);
+  if (!from || from === to) return;
+  const cur = normFolder(viewFolder);
+  if (cur === from) {
+    viewFolder = to;
+    browsingInBar = false;
+    returnFrom = '';
+    pendingSlide = null;
+  } else if (cur.startsWith(from + '/')) {
+    viewFolder = (to ? to + '/' : '') + cur.slice(from.length + 1);
+    browsingInBar = false;
+    returnFrom = '';
+    pendingSlide = null;
+  }
+}
 const folderScroll = new Map(); // folder -> scrollTop kept while navigating
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 let treeSpot = null, fromTree = '', clickedTop = 0; // kept across navigations so clicking in the bar does not jump it
@@ -426,6 +443,8 @@ async function level(folder, again) {
   if (current) firstFolder = null;
   const tree = (current && reply) || await ask('/api/notes/tree', { folder });
   const it = {
+    exists: tree.exists !== false,
+    movedTo: tree.movedTo || '',
     trail: tree.trail || [],
     folders: [...(tree.folders || [])].filter(f => !pendingRemoved.has(f.path)).sort((a, b) => onlyPictures(a) - onlyPictures(b)), // those after the ones with something to read
     files: byName((tree.files || []).filter(f => !isNote(f.path) && !pendingRemoved.has(f.path)), f => called(f.name)),
@@ -745,6 +764,15 @@ export async function lastNotes() {
 
 /** What the column looks for when it is next drawn. */
 export const lookFor = words => ((seekingAt = location.hash), (searchAll = true), (sought = words));
+/** Resets the column's Find query when leaving Notes for another place so returning shows the folders again. */
+export function clearFind() {
+  sought = '';
+  seekingAt = null;
+  searchFolder = '';
+  searchAll = true;
+  told = '';
+  syncedRouteKey = '';
+}
 let seekingAt = null; // the page on which you look for something: in a very narrow window what is found stands above it there, and under what you open from it
 let told = ''; // what was looked for when it was last said how much there is: not again beside every note you open from there
 export function column(P) {
@@ -774,6 +802,28 @@ export function column(P) {
     }
   }
   if (!sought.trim()) { searchFolder = viewFolder || ''; searchAll = true; }
+  const findClear = h('button', {
+    type: 'button',
+    class: 'nc-find-clear',
+    'aria-label': 'Clear search',
+    hidden: !sought.trim(),
+    onclick: () => clearFindNow({ focus: true }),
+  }, '×');
+  const syncFindClear = () => { findClear.hidden = !P.find.value; };
+  function clearFindNow({ focus = false } = {}) {
+    clearTimeout(timer); timer = null;
+    clearTimeout(telling);
+    P.find.value = sought = '';
+    viewFolder = normFolder(P.folder);
+    browsingInBar = false;
+    searchFolder = viewFolder || '';
+    searchAll = true;
+    told = '';
+    syncFindClear();
+    seek(false);
+    void runDraw();
+    if (focus) P.find.focus({ preventScroll: true });
+  }
   P.find = h('input', {
     class: 'nc-find',
     type: 'search',
@@ -784,6 +834,7 @@ export function column(P) {
       if (P.find.value === sought && shownFor) return;
       const wasEmpty = !sought.trim();
       sought = P.find.value;
+      syncFindClear();
       if (wasEmpty || !sought.trim()) { searchFolder = viewFolder || ''; searchAll = true; }
       seek(true);
       clearTimeout(timer);
@@ -791,6 +842,13 @@ export function column(P) {
       timer = setTimeout(() => { timer = null; void runDraw(); }, 70);
     },
   });
+  P.closeColumnFind = () => {
+    if (!P.find.value) return false;
+    const ae = document.activeElement;
+    if (!ae || (!P.col.contains(ae) && !ae.closest?.('#head'))) return false;
+    clearFindNow({ focus: P.col.contains(ae) });
+    return true;
+  };
   const seek = on => P.page.classList.toggle('seeking', !!((seekingAt = on ? location.hash : null) && sought.trim()));
   seek(seekingAt === location.hash);
   const pickedCount = h('span', { class: 'nc-picked-n' });
@@ -978,6 +1036,7 @@ export function column(P) {
     told = '';
     searchAll = true;
     P.find.value = sought = words;
+    syncFindClear();
     seek(true);
     draw();
   };
@@ -1162,7 +1221,7 @@ export function column(P) {
         h(
           'div',
           { class: 'nc-top' },
-          P.find,
+          h('div', { class: 'nc-find-wrap' }, P.find, findClear),
           b('New note', () => newNote(P, viewFolder), 'nc-new', keyed('N', 'New note')),
         ),
         h('div', { class: 'nc-root-drop', 'aria-hidden': 'true' }, 'Drop here for Notes'),
@@ -1582,24 +1641,27 @@ export function column(P) {
     );
   }
 
-  const rootNav = day => [
-    keyedEl(
-      'day:home',
-      h('a', {
-        class: 'nc-day' + (day === 'daybook' || (P.days && !/^(notes|marks)/.test(day)) ? ' on' : ''),
-        href: HOME + '/daybook',
-        'aria-current': day === 'daybook' || (P.days && !/^(notes|marks)/.test(day)) ? 'page' : null,
-        onclick: () => { browsingInBar = false; if (hand.layout.lists['human-memory']) hand.userSuperseded('list.arrange', 'human-memory'); },
-      }, 'Daybook'),
-    ),
-    A.annotations.some(a => a.date && (a.quote || a.note))
-      ? keyedEl('day:marks', h('a', { class: 'nc-day' + (day === 'marks' ? ' on' : ''), href: HOME + '/marks', 'aria-current': day === 'marks' ? 'page' : null, onclick: () => { browsingInBar = false; } }, 'Marks'))
-      : null,
-    ...(inMarks() ? booksOf(allMarks()).map(bookRow) : []),
-    A.meta.words
-      ? keyedEl('day:words', h('a', { class: 'nc-day' + (day === 'words' ? ' on' : ''), href: HOME + '/words', 'aria-current': day === 'words' ? 'page' : null, onclick: () => { browsingInBar = false; } }, 'Words'))
-      : null,
-  ].filter(Boolean);
+  const rootNav = day => {
+    const dayOn = day === 'daybook' || (P.days && (!day || /^h-/.test(day)));
+    return [
+      keyedEl(
+        'day:home',
+        h('a', {
+          class: 'nc-day' + (dayOn ? ' on' : ''),
+          href: HOME + '/daybook',
+          'aria-current': dayOn ? 'page' : null,
+          onclick: () => { browsingInBar = false; if (hand.layout.lists['human-memory']) hand.userSuperseded('list.arrange', 'human-memory'); },
+        }, 'Daybook'),
+      ),
+      A.annotations.some(a => a.date && (a.quote || a.note))
+        ? keyedEl('day:marks', h('a', { class: 'nc-day' + (day === 'marks' ? ' on' : ''), href: HOME + '/marks', 'aria-current': day === 'marks' ? 'page' : null, onclick: () => { browsingInBar = false; } }, 'Marks'))
+        : null,
+      ...(inMarks() ? booksOf(allMarks()).map(bookRow) : []),
+      A.meta.words
+        ? keyedEl('day:words', h('a', { class: 'nc-day' + (day === 'words' ? ' on' : ''), href: HOME + '/words', 'aria-current': day === 'words' ? 'page' : null, onclick: () => { browsingInBar = false; } }, 'Words'))
+        : null,
+    ].filter(Boolean);
+  };
 
   async function draw() {
     const mine = ++turn;
@@ -1649,6 +1711,20 @@ export function column(P) {
       return;
     }
     if (mine !== turn) return;
+    if (cur && data.exists === false) {
+      const nextFolder = data.movedTo
+        ? normFolder(data.movedTo)
+        : (P.path && normFolder(parent(P.path)) !== cur ? normFolder(parent(P.path)) : normFolder(parent(cur)));
+      viewFolder = nextFolder;
+      browsingInBar = false;
+      returnFrom = '';
+      pendingSlide = null;
+      if ((state.route.arg || '').startsWith('f/') && normFolder(P.folder) === cur) {
+        P.folder = nextFolder;
+        go(toFolder(nextFolder), { replace: true });
+      }
+      return draw();
+    }
     P.at = data;
     if (moving) {
       const mv = top.querySelector('.nc-top-move');
@@ -2075,14 +2151,8 @@ export function column(P) {
     }
     if (e.key === 'Escape' && P.find.value) {
       e.stopPropagation();
-      clearTimeout(timer);
-      timer = null;
-      P.find.value = sought = '';
-      searchFolder = viewFolder || '';
-      searchAll = true;
-      seek(false);
-      void runDraw();
-      P.find.focus();
+      e.preventDefault();
+      clearFindNow({ focus: true });
       return;
     }
     if (e.target === P.find && e.key === 'Enter' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing) {
@@ -2258,6 +2328,7 @@ export function column(P) {
     if (sought.trim()) {
       sought = '';
       P.find.value = '';
+      syncFindClear();
       seek(false);
     }
     const prev = viewFolder;

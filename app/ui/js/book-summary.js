@@ -12,7 +12,7 @@ import { openLabel } from './router.js';
 import { runs } from './script.js';
 import { store } from './store.js';
 import { pace } from '../reading/days.js';
-import './book-pages-browser.js';
+import { scheduleQuietSample } from './book-pages-browser.js';
 import { createBookPageModel } from './places/book-pages-count.js';
 
 export const fmtDate = raw => {
@@ -190,7 +190,7 @@ function measureTitleLayout(heading) {
  *   below 80% of its display size; very long compounds wrap cleanly at their hyphen.
  * - Steps the font size down gently so an ordinary title sits in 1 or 2 balanced lines.
  */
-export function fitBalancedTitle(heading, { ordinaryChars = 48, longChars = 84 } = {}) {
+export function fitBalancedTitle(heading, { ordinaryChars = 32 } = {}) {
   if (!heading || !heading.isConnected) return;
   heading.style.fontSize = '';
   const nowrapSpans = [...heading.querySelectorAll('.bk-nowrap')];
@@ -199,12 +199,18 @@ export function fitBalancedTitle(heading, { ordinaryChars = 48, longChars = 84 }
   if (avail < 40) return;
   const text = (heading.textContent || '').trim();
   if (!text) return;
-  const maxLines = text.length <= ordinaryChars ? 2 : text.length <= longChars ? 3 : Infinity;
+  // Only genuinely short ordinary titles (not subtitled works) aim for 1–2 balanced lines;
+  // longer and subtitled titles stay at full heading size and wrap naturally.
+  const hasSubtitle = /[:—–]\s|\s-\s/.test(text);
+  const maxLines = (!hasSubtitle && text.length <= ordinaryChars) ? 2 : Infinity;
   const cs = getComputedStyle(heading);
   const startFs = parseFloat(cs.fontSize) || 24;
   const rootCs = getComputedStyle(document.documentElement);
-  const minFs = Math.max(15, parseFloat(rootCs.getPropertyValue('--t-2')) || 15);
-  const hyphenFloorFs = Math.max(minFs, +(startFs * 0.81).toFixed(1));
+  const bodyFs = parseFloat(rootCs.getPropertyValue('--t-2')) || 15;
+  // Never crush a heading down to body/author size just to trim lines; keep >= 78% of display size.
+  const lineFloorFs = Math.max(Math.min(startFs, Math.max(20, bodyFs * 1.25)), +(startFs * 0.78).toFixed(1));
+  const hyphenFloorFs = Math.max(lineFloorFs, +(startFs * 0.81).toFixed(1));
+  const overflowFloorFs = Math.max(15, bodyFs);
 
   let releasedHyphen = false;
   for (const sp of nowrapSpans) {
@@ -218,19 +224,40 @@ export function fitBalancedTitle(heading, { ordinaryChars = 48, longChars = 84 }
   if (!m.splitWord && !m.overflows && m.lines <= maxLines) return;
 
   let fs = startFs;
-  const targetMinFs = releasedHyphen ? hyphenFloorFs : minFs;
 
   if (m.overflowingSpans.length) {
     const widest = Math.max(...m.overflowingSpans.map(sp => sp.getBoundingClientRect().width));
     if (widest > avail) {
-      fs = Math.max(targetMinFs, Math.floor(startFs * ((avail - 3) / widest) * 10) / 10);
+      const needed = Math.floor(startFs * ((avail - 3) / widest) * 10) / 10;
+      if (needed >= hyphenFloorFs) {
+        fs = needed;
+        heading.style.fontSize = fs + 'px';
+        m = measureTitleLayout(heading);
+      } else {
+        for (const sp of m.overflowingSpans) sp.classList.add('bk-nowrap-break');
+        releasedHyphen = true;
+        m = measureTitleLayout(heading);
+      }
+    }
+  }
+
+  if (m.lines > maxLines && fs > lineFloorFs) {
+    for (let i = 0; i < 8 && fs > lineFloorFs && m.lines > maxLines; i++) {
+      fs = Math.max(lineFloorFs, +(fs * 0.94).toFixed(1));
       heading.style.fontSize = fs + 'px';
+      m = measureTitleLayout(heading);
+    }
+    // If stepping down to the heading floor still cannot hit maxLines, keep the full heading size.
+    if (m.lines > maxLines && !m.splitWord && !m.overflows) {
+      fs = startFs;
+      heading.style.fontSize = '';
       m = measureTitleLayout(heading);
     }
   }
 
-  for (let i = 0; i < 14 && fs > targetMinFs && (m.splitWord || m.overflows || m.lines > maxLines); i++) {
-    fs = Math.max(targetMinFs, +(fs * 0.93).toFixed(1));
+  // Only shrink below lineFloorFs when a single unbreakable word still physically overflows or splits mid-word.
+  for (let i = 0; i < 14 && fs > overflowFloorFs && (m.splitWord || m.overflows); i++) {
+    fs = Math.max(overflowFloorFs, +(fs * 0.93).toFixed(1));
     heading.style.fontSize = fs + 'px';
     m = measureTitleLayout(heading);
   }
@@ -304,6 +331,7 @@ export function renderDescription(w, { maxParas = 3, maxChars = 480, className =
 export function bookSummary(w, { sessions = null, overallPace = null, pageModel = null } = {}) {
   const isManuscript = w.id.startsWith('ms-');
   const model = isManuscript ? null : (pageModel || createBookPageModel(w));
+  if (model && !model.complete && !model.scanOnly) scheduleQuietSample(w);
   const place = store.get('place.' + w.id, null);
   const rawProgress = Math.max(0, Math.min(1, w.progress || 0));
   const here = model ? model.pageForPlace(place, rawProgress) : { page: 0, frac: rawProgress };

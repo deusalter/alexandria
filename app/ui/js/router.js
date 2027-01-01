@@ -50,6 +50,7 @@ const PARTS = { daybook: 'Daybook', templates: 'Templates', trash: 'Trash', mark
 /** What an address in Notes is called: a day, a note or a folder by its name, or one of the pages beside them. */
 function noteName(arg) {
   const m = A.get(arg), [kind, ...rest] = arg.split('/'); if (m) return date(m.date);
+  if ((kind === 'notes' || kind === 'marks') && rest[0]) return bookName(rest[0]) || PARTS[kind] || '';
   const name = dec(rest.at(-1) || '');
   return ((kind === 'n' || kind === 'f' || (kind === 'templates' && rest.length)) && name.replace(/\.(md|markdown|txt|canvas)$/i, '')) || PARTS[kind] || '';
 }
@@ -265,7 +266,7 @@ export function historyList(dir = 'back', limit = 10) {
   return out;
 }
 
-function arrive(restore = null, dir = null) {
+function arrive(restore = null, dir = null, { reloaded = false } = {}) {
   const r = parse(location.hash);
   if (state.route && state.route.hash === r.hash && restore == null) return;
   guardAutoScroll(260);
@@ -277,6 +278,7 @@ function arrive(restore = null, dir = null) {
   armPickedTimer();
   r.state = trail.entries[trail.at].state || null;
   r.restored = restore != null; // you were here before, and are put back where you were
+  r.reloaded = Boolean(reloaded);
   r.dir = dir;
   if (state.route && state.route.surface !== r.surface) state.prevRoute = state.route;
   state.route = r;
@@ -808,7 +810,8 @@ export function startRouter({ fresh = false, first = null } = {}) {
     addEventListener('wheel', onSwipeGuardWheel, { capture: true, passive: true });
     on('here', (e) => { if (e?.type === 'wheel') lastSwipeGuardAt = performance.now(); });
   }
-  arrive();
+  const navType = typeof performance !== 'undefined' ? performance.getEntriesByType?.('navigation')?.[0]?.type : '';
+  arrive(null, null, { reloaded: matchedIdx >= 0 || navType === 'reload' });
   // A reload ends a temporary reading. Its underlying page is already here.
   if (st?.besideNote) history.back();
 }

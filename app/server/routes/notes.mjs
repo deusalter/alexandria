@@ -71,6 +71,7 @@ import {
 } from '../notes/templates.mjs';
 import { getCast } from '../notes/cast.mjs';
 import { getDaysLeading } from '../notes/in-days.mjs';
+import { resolveBookLink } from '../notes/book-links.mjs';
 import { getQuotedPassages, getQuotingNotes } from '../notes/quoted.mjs';
 import { MAX_UPLOAD_BYTES } from '../http.mjs';
 
@@ -274,11 +275,15 @@ export const routes = [
         });
         await followRules(archiveDir, note.path, null, rev, note.rev).catch(() => {});
         if (typeof body.moveTo === 'string' && body.moveTo.trim() && body.moveTo.trim() !== note.path) {
+          const linkRevisions = new Map();
           const moved = await moveNoteOrFolder(archiveDir, note.path, body.moveTo.trim(), {
             updateLinks: body.updateLinks !== false,
+            linkRevisions,
           }).catch(() => null);
-          if (moved?.to) {
-            const after = await getNote(archiveDir, moved.to).catch(() => null);
+          const dest = moved?.moved?.to || moved?.to;
+          if (dest) {
+            await loadAsked().then(({ renamedInAsked }) => renamedInAsked(archiveDir, note.path, dest, linkRevisions)).catch(() => {});
+            const after = await getNote(archiveDir, dest).catch(() => null);
             if (after) return after;
           }
         }
@@ -381,7 +386,7 @@ export const routes = [
       if (body.filing && !result.moved.isDir) await learnFolder(archiveDir, result.moved.from, result.moved.to, body.filing).catch(() => {});
       // Discoveries and conversations about it go along, and the work asked of agents on it. The note is in its new place by now, whatever comes of that.
       await followRules(archiveDir, result.moved.from, result.moved.to, null, null, linkRevisions).catch(() => {});
-      await loadAsked().then(({ renamedInAsked }) => renamedInAsked(archiveDir, result.moved.from, result.moved.to)).catch(() => {});
+      await loadAsked().then(({ renamedInAsked }) => renamedInAsked(archiveDir, result.moved.from, result.moved.to, linkRevisions)).catch(() => {});
       const followed = await refsFollow(archiveDir, result.moved).catch(() => []);
       const told = [
         ...followed,
@@ -437,7 +442,7 @@ export const routes = [
       for (const item of batch.moved) {
         const { linkRevisions, ...clean } = item;
         await followRules(archiveDir, clean.moved.from, clean.moved.to, null, null, linkRevisions).catch(() => {});
-        await renamedInAsked(archiveDir, clean.moved.from, clean.moved.to).catch(() => {});
+        await renamedInAsked(archiveDir, clean.moved.from, clean.moved.to, linkRevisions).catch(() => {});
         const followed = await refsFollow(archiveDir, clean.moved).catch(() => []);
         totalFollowed += followed.length;
         for (const p of followed) told.add(p);
@@ -569,8 +574,13 @@ export const routes = [
       const sync = parseBoolParam(query.get('sync'), false);
       const result = await resolveLink(archiveDir, target, from, { sync });
       const meant = /^\.\.?\//.test(target) ? path.posix.join(path.posix.dirname(from), target) : target; // from where the link stands
-      const chapter = result.resolvedPath ? null : await loadObsidian().then(({ movedChapter }) => movedChapter(archiveDir, meant)).catch(() => null);
-      sendJson(res, 200, chapter ? { ...result, chapter } : result);
+      const chapter = result.resolvedPath || result.status === 'ambiguous' ? null : await loadObsidian().then(({ movedChapter }) => movedChapter(archiveDir, meant)).catch(() => null);
+      if (chapter) return sendJson(res, 200, { ...result, chapter });
+      if (!result.resolvedPath && result.status !== 'ambiguous') {
+        const bookHit = await resolveBookLink(archiveDir, target).catch(() => null);
+        if (bookHit) return sendJson(res, 200, { ...result, ...bookHit });
+      }
+      sendJson(res, 200, result);
     },
   },
   {

@@ -70,8 +70,8 @@ try {
       heightMm: 185 + (i * 17) % 55,
       spineMm: 16 + (i * 7) % 28,
       spineColor: cloths[i % cloths.length],
-      status: i < 3 ? 'waiting' : 'unread',
-      progress: 0,
+      status: ${n} >= 30 && i < 3 ? 'reading' : (i < 6 ? 'waiting' : 'unread'),
+      progress: ${n} >= 30 && i < 3 ? 0.25 + i * 0.15 : 0,
       description: '',
     }));
     A.works.splice(0, A.works.length, base, ...more);
@@ -117,6 +117,7 @@ try {
       const sr = shelf.getBoundingClientRect();
       const books = [...shelf.querySelectorAll('[role=option]')];
       const rects = books.map(b => b.getBoundingClientRect()).filter(r => r.width > 0 && r.height > 0);
+      const facing = books.filter(b => b.classList.contains('face') || b.dataset.face === 'true').length;
       const minTop = Math.min(...rects.map(r => r.top)) - sr.top;
       const maxBot = Math.max(...rects.map(r => r.bottom)) - sr.top;
       const maxH = Math.max(...rects.map(r => r.height));
@@ -133,6 +134,7 @@ try {
         scrolls: shelf.dataset.scrolls === 'true',
         shelfH: Math.round(sr.height),
         count: rects.length,
+        facing,
         rows: rowBottoms.length,
         minTop: Math.round(minTop),
         maxBot: Math.round(maxBot),
@@ -220,6 +222,39 @@ try {
     const gm = await titleMetrics('.lib-flap-title');
     assert.equal(gm.text, giant);
     assert.equal(gm.overflows, false, `overlong hyphenated title overflowed flap: ${JSON.stringify(gm)}`);
+
+    // Long subtitled titles stay readable headings (never crushed to 15px small print) and wrap naturally
+    for (const [theme, light, textSize, title] of [
+      ['mordant', 'day', 20, 'On Cloud Atlases and Salvage Cases: An Inquiry into Clouds & Currents'],
+      ['proof', 'night', 20, 'Sensations of Palermo: A Study in Philosophy of Perception'],
+      ['mordant', 'day', 17, 'On Cloud Atlases and Salvage Cases: An Inquiry into Clouds & Currents'],
+    ]) {
+      await openView({ n: 6, title, theme, light, width: 1920, height: 1080, textSize, hash: '#library/w-moby-dick' });
+      const tm = await titleMetrics('.lib-flap-title');
+      const byFs = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.lib-flap-by')).fontSize));
+      assert.equal(tm.text, title);
+      assert.equal(tm.overflows, false, `${theme}: subtitled title overflowed flap (${JSON.stringify(tm)})`);
+      assert.ok(tm.fs >= (textSize >= 20 ? 24 : 21), `${theme} (${textSize}px): subtitled title shrank to ${tm.fs}px (author ${byFs}px)`);
+      assert.ok(tm.fs >= byFs * 1.25, `${theme}: title (${tm.fs}px) must stay clearly larger than author (${byFs}px)`);
+    }
+  });
+
+  // 2b. With 40 books By shelf, the facing covers stay (at least as many as on base) at 1920x1080 and 1280x800
+  await runner.check('40 books By shelf keep facing covers at 1920x1080 and 1280x800', async () => {
+    for (const [theme, light, width, height, textSize] of [
+      ['mordant', 'day', 1920, 1080, 20],
+      ['mordant', 'day', 1280, 800, 20],
+      ['zwischenraum', 'day', 1920, 1080, 20],
+      ['zwischenraum', 'day', 1280, 800, 20],
+      ['fairsheet', 'day', 1920, 1080, 20],
+      ['legenda', 'night', 1920, 1080, 20],
+      ['legenda', 'night', 1280, 800, 20],
+    ]) {
+      await openView({ n: 40, theme, light, width, height, textSize, hash: '#library' });
+      const m = await shelfMetrics();
+      assert.ok(m.facing >= 4, `${theme} ${width}x${height}: expected >= 4 facing covers on 40-book By shelf, got ${JSON.stringify(m)}`);
+      assert.equal(m.overflowX, false, `${theme} ${width}x${height}: horizontal overflow`);
+    }
   });
 
   // 3. Few books (3, 6, 10) stand large and higher up; 40 books fill cleanly (Proof night 20px, Mordant day, Legenda night)

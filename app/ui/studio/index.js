@@ -151,10 +151,10 @@ export function mount(host, route, ctx) {
   // one after another steps aside, no more than must, until there is more of it (they have their keys).
   function roomy() {
     fitLow(); if (!geo) return; const small = geo.W < 860 * geo.scale; if (foot.classList.contains('saying')) return void root.classList.toggle('tight', small || Boolean(beside?.open));
-    root.classList.remove('closer'); for (const b of spare) b.classList.remove('aside'); root.classList.toggle('tight', small);
-    const wb = place.querySelector('.way-back'), wbRoom = wb ? (wb.scrollWidth || wb.offsetWidth) / geo.scale + 16 : 0;
+    root.classList.remove('closer', 'cramped'); for (const b of spare) b.classList.remove('aside'); root.classList.toggle('tight', small);
+    const wb = place.querySelector('.way-back'), wbRoom = wb ? (wb.scrollWidth || wb.offsetWidth) / geo.scale + 16 + Math.min(place.querySelector('.read-name')?.scrollWidth || 0, nameLeast()) / geo.scale + 12 : 0;
     const wordsRoom = Math.max(24 + least() / geo.scale, wbRoom), middle = Math.max(120, wordsRoom), [near, , far] = foot.children, wide = (el) => { const l = [...el.children].filter((b) => b.offsetWidth); return l.length ? l.at(-1).offsetLeft + l.at(-1).offsetWidth - l[0].offsetLeft : 0; };
-    const steps = wb ? ['tight', ...spare, 'closer'] : ['tight', 'closer', ...spare];
+    const steps = wb ? ['tight', ...spare, 'closer', 'cramped'] : ['tight', 'closer', ...spare, 'cramped'];
     for (const more of steps) { const css = getComputedStyle(foot), out = parseFloat(getComputedStyle(near).marginInlineStart) + parseFloat(getComputedStyle(far).marginInlineEnd); if (wide(near) + wide(far) + (root.classList.contains('closer') ? 6 : root.classList.contains('tight') ? wordsRoom : middle) * geo.scale <= foot.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) - out) return; if (more.classList) more.classList.add('aside'); else root.classList.add(more); }   // out: the words begin at the edge, so the room around the first and the last stands outside it
   }
   const full = new ResizeObserver(() => { if (!dead && !parked) { roomy(); brief(); } }); full.observe(foot.children[0]); full.observe(far);
@@ -185,18 +185,21 @@ export function mount(host, route, ctx) {
     if (beside.open) return show();
     captureBesideSpot();
     making = true; show();
-    requestAnimationFrame(() => requestAnimationFrame(() => { making = false; }));
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (!dead && beside.open) keepHeadingInView(); making = false; }));
   }
   function keepHeadingInView() {
-    if (!view || !shown()) return;
+    if (!view || !shown()) return false;
     const s = now();
-    if (!s) return;
+    if (!s) return false;
     const topY = openingTop(s), end = view.coordsAtPos(s.head), box = view.scrollDOM.getBoundingClientRect();
-    if (topY == null || !end) return;
+    if (topY == null || !end) return false;
     if (topY < box.top + 12 && end.bottom > box.top) {
+      cancelAnimationFrame(restoreFrame); restoreFrame = 0;
       view.scrollDOM.scrollTop = Math.max(0, view.scrollDOM.scrollTop + (topY - box.top - 16));
       anchored = null; anchored = { ...stood(), top: view.scrollDOM.scrollTop };   // the place it has now, not the one it was led away from
+      return true;
     }
+    return false;
   }
   let dressFrame = 0;
   function dress(where, { deferOpenings = false, uncut: keepUncut = false } = {}) {
@@ -204,7 +207,7 @@ export function mount(host, route, ctx) {
     requestAnimationFrame(() => fits(foot, status));
     if (aimed && missed(aimed)) return again();
     const keepSpot = besideSpot;
-    const uncut = (making || keepUncut) && !keepSpot, { from, off } = where?.from <= st().doc.length ? where : stood();
+    const uncut = making || keepUncut, { from, off } = where?.from <= st().doc.length ? where : stood();
     anchored = { top: view.scrollDOM.scrollTop, from, off };
     dressing = true;
     const textChanged = measure();
@@ -224,7 +227,7 @@ export function mount(host, route, ctx) {
       if (dead) return;
       const spot = besideSpot;
       besideSpot = null;
-      if (!aimed && spot) restoreWordPlace(spot);
+      if (!aimed && spot) restoreWordPlace(spot, { uncut });
       else if (!aimed && textChanged) rest();
       else if (!aimed && uncut) keepHeadingInView();
       dressing = false;
@@ -433,7 +436,8 @@ export function mount(host, route, ctx) {
   };
   function told(name, all, first) {
     numbers = all ? all.split(AND) : []; yields = first || numbers.slice(1).reverse();
-    const to = !days?.open && gone(), lead = to ? wayBack(to) : h('bdi', { class: 'read-name' }, name);
+    const to = !days?.open && gone(), back = to ? wayBack(to) : null, named = place.querySelector('.read-name') || h('bdi', { class: 'read-name' });   // the name stays; the way back stands beside it
+    if (named.textContent !== name) named.textContent = name;
     const wasWb = !!place.querySelector('.way-back');
     const { prev, next, count } = !days?.open ? adjacentChapters() : { prev: null, next: null, count: 0 };
     const showSteps = count > 1;
@@ -443,22 +447,24 @@ export function mount(host, route, ctx) {
     }
     const existingNum = place.querySelector('.read-n');
     const numEl = existingNum || h('span', { class: 'read-n' });
-    const want = showSteps ? [prevChapterBtn, lead, nextChapterBtn, numEl] : [lead, numEl];
+    const want = [...(showSteps ? [prevChapterBtn, named, nextChapterBtn] : [named]), ...(back ? [back] : []), numEl];
     const same = place.children.length === want.length && want.every((el, i) => place.children[i] === el);
     if (same) numEl.textContent = '';
     else place.replaceChildren(...want);
     if (wasWb !== !!to) roomy();
     brief();
   }
+  const nameLeast = () => 110 * geo.scale;
   function brief() {
     const n = place.querySelector('.read-n'); if (!n) return;
     let left = numbers; n.textContent = left.join(AND);
-    const wb = place.querySelector('.way-back');
+    const wb = place.querySelector('.way-back'), named = wb && place.querySelector('.read-name');
+    const over = () => place.scrollWidth > place.clientWidth || (named && named.clientWidth < Math.min(named.scrollWidth, nameLeast()));   // beside the way back, numbers give way before the name is cut to nothing
     for (const x of yields) {
-      if ((!wb && left.length < 2) || place.scrollWidth <= place.clientWidth) return;
+      if ((!wb && left.length < 2) || !over()) return;
       left = left.filter((y) => y !== x); n.textContent = left.join(AND);
     }
-    if (wb && place.scrollWidth > place.clientWidth && left.length) n.textContent = '';
+    if (wb && over() && left.length) n.textContent = '';
   }
   /** Your place, for the next time and for the morning page. */
   // ---- the way back ----
@@ -584,7 +590,7 @@ export function mount(host, route, ctx) {
     const mapped = u.changes.mapPos(Math.min(oldS.end, oldS.pos + p.at), 1);
     return { ...p, at: Math.max(0, Math.min(newS.end - newS.pos, mapped - newS.pos)) };
   }
-  function restoreWordPlace(place) {
+  function restoreWordPlace(place, { uncut = false } = {}) {
     if (!place || !view) return;
     const s = sectionOf(st(), place.kind, place.n);
     if (!s) return;
@@ -592,7 +598,7 @@ export function mount(host, route, ctx) {
     cancelAnimationFrame(aiming); aimed = null;
     cancelAnimationFrame(restoreFrame); restoreFrame = 0;
     const yMargin = Math.max(0, Math.round(place.screenY ?? 0));
-    let tries = 0, steady = 0;
+    let tries = 0, steady = 0, heldHeading = false;
     const setTop = () => {
       if (dead || !view || !shown()) return false;
       const cur = sectionOf(st(), place.kind, place.n);
@@ -613,23 +619,24 @@ export function mount(host, route, ctx) {
         diff = Math.abs(target - view.scrollDOM.scrollTop);
         if (diff >= 1) view.scrollDOM.scrollTop = target;
       }
+      if (uncut && keepHeadingInView()) { heldHeading = true; return true; }
       anchored = { ...stood(), top: view.scrollDOM.scrollTop };
       return diff < 1 && p >= view.viewport.from && p <= view.viewport.to;
     };
     const settle = () => {
       restoreFrame = 0;
-      if (dead || !view) return;
+      if (dead || !view || heldHeading) return;
       view.requestMeasure();
       const ok = setTop();
       steady = ok ? steady + 1 : 0;
-      if (steady < 2 && ++tries < 8) restoreFrame = requestAnimationFrame(settle);
+      if (!heldHeading && steady < 2 && ++tries < 8) restoreFrame = requestAnimationFrame(settle);
     };
     view.requestMeasure();
     if (pos < view.viewport.from || pos > view.viewport.to) {
       view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'start', yMargin }) });
     }
     setTop();
-    restoreFrame = requestAnimationFrame(settle);
+    if (!heldHeading) restoreFrame = requestAnimationFrame(settle);
   }
   let kept = null;
   const spot = () => {

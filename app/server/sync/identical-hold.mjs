@@ -379,10 +379,44 @@ async function getWaitingMap(archiveDir) {
   return byCopyKey;
 }
 
+const TWIN_TEXT_EXTENSIONS = new Set([
+  '.md',
+  '.markdown',
+  '.txt',
+  '.json',
+  '.jsonl',
+  '.csv',
+  '.tsv',
+  '.yaml',
+  '.yml',
+  '.xml',
+  '.csl',
+  '.bib',
+  '.ris',
+]);
+
+/** What one listing of a folder says, worked out once for all its files: a folder of 250 notes is not read 250 times over.
+    The listing is the key, so it is forgotten with it; whoever lists the folder again asks again. */
+const foldersByListing = new WeakMap();
+function folderOf(siblingNames) {
+  let folder = foldersByListing.get(siblingNames);
+  if (folder?.count === siblingNames.length) return folder;
+  const byKey = new Map();
+  for (const n of siblingNames) {
+    if (n.startsWith('.') || isSyncTempFile(n)) continue;
+    const key = canonicalPathKey(n);
+    if (byKey.has(key)) byKey.get(key).push(n);
+    else byKey.set(key, [n]);
+  }
+  foldersByListing.set(siblingNames, (folder = { count: siblingNames.length, byKey, waiting: null }));
+  return folder;
+}
+
 function canonicalTwinPrimary(name, siblingNames) {
   if (!Array.isArray(siblingNames) || siblingNames.length < 2) return null;
-  const targetKey = canonicalPathKey(name);
-  const matches = siblingNames.filter((n) => !n.startsWith('.') && !isSyncTempFile(n) && canonicalPathKey(n) === targetKey);
+  // Reconcile only holds/retires identical name-collision twins for text files (never binary attachments such as pictures).
+  if (!TWIN_TEXT_EXTENSIONS.has(path.posix.extname(name).toLowerCase())) return null;
+  const matches = [...(folderOf(siblingNames).byKey.get(canonicalPathKey(name)) || [])];
   if (matches.length < 2) return null;
   matches.sort((a, b) => {
     const aNfc = a === a.normalize('NFC') ? 0 : 1;
@@ -407,7 +441,8 @@ export async function isWaitingIdenticalCopy(archiveDir, relPath, { checkSibling
 
   // 1. Check persisted waiting list first (fast stat-cached Map lookup, works across processes
   //    and even after the original was deleted from outside before the next reconcile pass).
-  const byCopyKey = await getWaitingMap(base);
+  const folder = Array.isArray(siblingNames) ? folderOf(siblingNames) : null;
+  const byCopyKey = await (folder ? (folder.waiting ??= getWaitingMap(base)) : getWaitingMap(base));
   const entry = byCopyKey ? byCopyKey.get(canonicalPathKey(normRel)) : null;
   if (entry) {
     const copyBuf = await fs.readFile(copyAbs).catch(() => null);

@@ -190,7 +190,7 @@ export async function loadArchiveExclusionMap(archiveDir, first = null) {
 
   const trashedAnnotationToWork = await loadTrashedAnnotations(archiveDir, annotationToWork);
 
-  const rules = await getExclusions(archiveDir);
+  const rules = await getExclusions(archiveDir).catch(() => ({ items: [], allow: [] }));
   const entries = await entriesForRules(archiveDir, rules);
   const chapters = await chaptersForRules(archiveDir, rules);
   const former = await formerRefs(archiveDir);
@@ -729,7 +729,30 @@ export async function exclusionsForAgents(archiveDir) {
   const entries = await entriesReady(dir).catch(() => false);
   const waited = await waitForNoteRules(dir).catch(() => false);
   const notes = waited ? await notesRead(dir).catch(() => false) : false;
-  const rules = await getExclusions(dir);
+  let rules;
+  try {
+    rules = await getExclusions(dir);
+  } catch (err) {
+    // Rules file cannot be read right now (e.g. online-only or locked): fail closed so nothing goes to any agent.
+    const reason = err?.unreadable && typeof err.message === 'string'
+      ? err.message
+      : 'Your privacy rules could not be read right now, so nothing is sent to agents.';
+    return {
+      version: 1,
+      updated: null,
+      unreadable: true,
+      reason,
+      items: ['all:memory', 'all:notes', 'all:linked-notes', 'all:manuscripts', 'all:agent-memory', 'all:archive'].map((ref) => ({
+        ref,
+        kind: 'scope',
+        label: '',
+        added: '',
+        reason,
+      })),
+      allow: [],
+      allowedUnisolatedAgents: [],
+    };
+  }
   const hold = (ref, prefix) => {
     rules.items.push({ ref, kind: 'scope', label: '', added: '' });
     rules.allow = rules.allow.filter(x => !x.ref.startsWith(prefix));
@@ -1449,6 +1472,7 @@ export function isMemoryEntryExcluded(exclusionsData, mem, archiveMap = null) {
 
 export async function isExcluded(archiveDir, ref, meta = {}) {
   const exclusions = await exclusionsForAgents(archiveDir);
+  if (exclusions.unreadable) return true;
   if (exclusions.items.length === 0) return false;
   const archiveMap = await loadArchiveExclusionMap(archiveDir);
   return Boolean(matchExclusion(exclusions, ref, meta, archiveMap));
@@ -1459,6 +1483,10 @@ export async function isExcluded(archiveDir, ref, meta = {}) {
  */
 export async function filterOutboundItems(archiveDir, items = []) {
   const exclusions = await exclusionsForAgents(archiveDir);
+  if (exclusions.unreadable) {
+    const reason = exclusions.reason || 'Your privacy rules could not be read right now, so nothing is sent to agents.';
+    return { allowed: [], excluded: items.map((item) => ({ ...item, reason })) };
+  }
   const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
   const allowed = [];
   const excluded = [];
@@ -1984,6 +2012,20 @@ export async function previewOutbound(
     };
   }
   const exclusions = await exclusionsForAgents(archiveDir);
+  if (exclusions.unreadable) {
+    return {
+      allowed: false,
+      blockedReason: exclusions.reason || 'Your privacy rules could not be read right now, so nothing is sent to agents.',
+      blockedRef: null,
+      agent: agent || null,
+      place: place || '',
+      prompt: String(prompt || ''),
+      willSend: [],
+      excluded: [],
+      totalChars: 0,
+      estimatedTokens: 0,
+    };
+  }
   const first = resolveAnchorRef(anchor);
   const wantBlocks = Boolean(anchor?.quote && first && !/^(?:note|note-folder|all):|^ms-/.test(first) && first.includes(':'));
   const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir, wantBlocks ? first : null) : null;

@@ -90,6 +90,10 @@ function bookStamp(workId) {
   ].join('\x1e');
 }
 
+on('state:changed', () => {
+  now?.reader?.syncPlace?.();
+});
+
 on('archive:changed', ({ changes } = {}) => {
   if (now?.suspended) {
     const workId = now.reader?.work;
@@ -152,6 +156,7 @@ const evidence = createEvidencePicker({ A, api, store, go });
 const trialStore = {
   get: (key, fallback) => store.get(key, fallback),
   when: (key) => store.when(key),
+  seq: (key) => store.seq(key),
   hasPlace: (textId) => store.hasPlace(textId),
   hasReadingHistory: () => store.hasReadingHistory(),
   ignoresDiskHistory: () => store.ignoresDiskHistory(),
@@ -320,6 +325,7 @@ export function mount(main, route, shell) {
   return {
     arriving: it.arriving,
     get page() { return it.page; },
+    get work() { return it.reader?.work || null; },
     follow: () => it.reader?.follow?.(),
     explainSaved: saved => it.reader?.explainSaved?.(saved),
     pageLabelFor: place => it.reader?.pageLabelFor?.(place) || '',

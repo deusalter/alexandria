@@ -19,7 +19,7 @@ import { onWhileThere } from './bus.js';
 import { h, picture } from './dom.js';
 import { scale, textZoom } from './scale.js';
 import { runs } from './script.js';
-import { layGrid, linesOf, longest, plan, restOnRows, seenAt, spineTitle, standAgain, standAt, verticalWalker } from './shelf-plan.js';
+import { layGrid, linesOf, longest, plan, restOnRows, safeTitleWords, seenAt, spineTitle, standAgain, standAt, verticalWalker } from './shelf-plan.js';
 
 const pen = document.createElement('canvas').getContext('2d');
 const units = () => scale * textZoom();
@@ -73,6 +73,92 @@ export const unknown = w => !!w.offered && !w.pages;
 /** One you may add, as it would look were it yours: that is drawn, and is faint until it is chosen. */
 export const asYours = w => (w.offered && !unknown(w) ? { ...w, offered: false } : w);
 export const hasPicture = w => !!w.cover && !w.coverLost && w.binding !== 'cloth' && !w.offered;
+
+/** Length in pages (best available estimate from the work's metadata), used to scale a bound book's page-block thickness. */
+function pagesOf(w) {
+  if (w.pages > 0) return w.pages;
+  if (w.spineMm > 0) return Math.round(w.spineMm * 16);
+  if (w.words > 0) return Math.max(36, Math.round(w.words / 260));
+  if (w.id?.startsWith('ms-')) return Math.max(48, (w.chapters?.length || 1) * 20);
+  return 220;
+}
+
+/** Wraps a cover picture inside a real bound volume: spine strip with pressed hinge at the left,
+    hardcover board frame (never cropping or colouring over the picture), and a stepped page block
+    at the right whose thickness comes from the book's length. */
+export function boundCover(w, b, u = 1, { onerror, spine } = {}) {
+  const pages = pagesOf(w);
+  const t = Math.max(0, Math.min(1, Math.log10(Math.max(40, pages) / 40) / Math.log10(900 / 40)));
+  const scaleF = Math.min(1, Math.max(.35, b.w / Math.max(1, 220 * u)));
+  const spineW = Math.max(4, Math.min(Math.round(b.w * .085), Math.round((6.5 + 5 * scaleF) * u)));
+  const blockW = Math.max(3, Math.min(Math.round(b.w * .075), Math.round((3.5 + 8.5 * t) * (.5 + .5 * scaleF) * u)));
+  const boardY = Math.max(2, Math.round((2 + scaleF) * u));
+  const padX = Math.max(2, Math.round((2.5 + 3.5 * scaleF) * u));
+  const padY = Math.max(2, Math.round((3 + 3 * scaleF) * u));
+  const style = {
+    '--bk-spine-w': spineW + 'px',
+    '--bk-block-w': blockW + 'px',
+    '--bk-board-y': boardY + 'px',
+    '--bk-pad-x': padX + 'px',
+    '--bk-pad-y': padY + 'px',
+  };
+  if (spine) style['--bk-book-spine'] = spine;
+  else if (w.spineColor) style['--bk-book-spine'] = w.spineColor;
+  const img = picture(coverOf(w), { class: 'st-bound-img', draggable: 'false', onerror });
+  return h('div', { class: 'st-bound', 'data-pages': String(pages), style },
+    h('i', { class: 'st-bound-spine', 'aria-hidden': 'true' }),
+    h('div', { class: 'st-bound-board' }, img),
+    h('i', { class: 'st-bound-pages', 'aria-hidden': 'true' }));
+}
+
+/** Measures where a standing spine's lettering reaches (in px from the top of the book) so themes
+    with bands, rules, or stitches draw ONLY in the free vertical space below it, or draw none when
+    no room is free. */
+export function spineFreeBand(book, b, { u = 1, measure } = {}, { padY = 0, bottomReserve = 10 * u, gap = 10 * u } = {}) {
+  const spine = book.querySelector('.st-spine');
+  const span = spine?.querySelector(':scope > span');
+  const text = span?.textContent?.trim() || '';
+  if (!spine || !span || !text || !b.h) {
+    return { textTop: 0, textBot: b.h || 0, freeTop: b.h || 0, freeBot: b.h || 0, freeH: 0, bands: () => [] };
+  }
+  const px = parseFloat(spine.style.fontSize) || b.px || 14 * u;
+  const insetTop = b.label ? b.h * .205 : Math.max(11 * u, b.h * .046);
+  const insetBot = b.label ? b.h * .275 : Math.max(11 * u, b.h * .046);
+  const avail = Math.max(12, b.h - insetTop - insetBot);
+  let reach = 0;
+  const explicitH = parseFloat(span.style.height);
+  if (explicitH > 0) {
+    reach = explicitH;
+  } else if (spine.style.whiteSpace === 'nowrap' || b.lines === 1) {
+    const raw = measure ? measure(text, px) : text.length * px * .56;
+    reach = Math.min(avail, raw * 1.09 + 4 + 2 * padY);
+  } else {
+    const words = text.split(/\s+/).filter(Boolean);
+    const space = measure ? measure(' ', px) : px * .26;
+    let cur = 0, maxLine = 0;
+    for (const wd of words) {
+      const w = measure ? measure(wd, px) : wd.length * px * .56;
+      if (w > avail) { maxLine = avail; cur = 0; continue; }
+      if (cur && cur + space + w > avail * .95) { maxLine = Math.max(maxLine, cur); cur = w; }
+      else cur = cur ? cur + space + w : w;
+    }
+    maxLine = Math.max(maxLine, cur);
+    reach = Math.min(avail, maxLine * 1.14 + 6 + 2 * padY);
+  }
+  const textTop = b.label ? insetTop + Math.max(0, (avail - reach) / 2) : insetTop;
+  const textBot = Math.min(b.h - insetBot, textTop + reach);
+  const freeTop = textBot + gap;
+  const freeBot = b.h - bottomReserve;
+  const freeH = Math.max(0, freeBot - freeTop);
+  const bands = (maxCount = 3, minStep = 16 * u) => {
+    if (freeH < minStep) return [];
+    const count = Math.min(maxCount, Math.max(1, Math.floor(freeH / minStep)));
+    if (count === 1) return [Math.round((freeTop + freeBot) / 2)];
+    const step = freeH / (count + 1);
+    return Array.from({ length: count }, (_, i) => Math.round(freeTop + step * (i + 1)));
+  };
+  return { textTop, textBot, freeTop, freeBot, freeH, bands };
+}
 
 /** Sizes for a title in a cell this many units wide: near one another, so that a page of them is even. */
 export const sizesFor = (width, low = 13) => { const top = Math.round(Math.max(15, Math.min(24, width / 8.5))); return Array.from({ length: Math.max(1, top - low + 1) }, (_, i) => top - i); };
@@ -162,12 +248,15 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
         for (const n of nodes) if (n?.classList?.contains('p-plate')) { n.classList.add('lib-flap-plate'); plateNode = n; }
         it.append(...nodes);
       } else if (hasPicture(w)) {
-        it.append(picture(coverOf(w), { draggable: 'false', onerror: () => { w.coverLost = true; paintCover(); } }));
+        it.classList.add('st-has-pic');
+        it.append(boundCover(w, b, cu, { onerror: () => { w.coverLost = true; paintCover(); } }));
       } else {
-        const room = Math.max(40, b.w - 32 * cu), high = Math.max(48, b.h - 74 * cu), px = fitTitle(titleOf(w), room, high, cu, onCover);
+        const room = Math.max(36, W - 26 * u), high = Math.max(44, H - 54 * u);
+        const px = fitTitle(titleOf(w), room, high, u, onCover, [20, 18, 16, 14, 12.5, 11, 10, 9]);
         const rawAuthor = !w.id.startsWith('ms-') && w.author && !/^unknown$/i.test(String(w.author).trim()) ? w.author : '';
+        const shownTitle = safeTitleWords(onBoard(titleOf(w), room, high, u, px, onCover), room, px, onCover);
         it.append(h('span', { class: 'st-title', ...runs(titleOf(w), w.lang), style: { fontSize: px + 'px' } },
-          onBoard(titleOf(w), room, high, cu, px, onCover).replace(/-/g, '\u2011')));
+          shownTitle.replace(/-/g, '\u2011')));
         if (rawAuthor) it.append(h('span', { class: 'st-author', ...runs(rawAuthor, w.lang) }, rawAuthor));
       }
       dress(it, w, b, look);
@@ -308,12 +397,16 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
       oncontextmenu: e => now.menu?.(w.id, e) });
     if (inside) it.append(...[inside(w, b, look)].flat());
     else if (b.flat) it.append(h('span', { class: 'lib-flat', ...runs(titleOf(w), w.lang) }, titleOf(w)));
-    else if (b.face && hasPicture(w)) it.append(picture(coverOf(w), { draggable: 'false', onerror: () => lost(w) }));
+    else if (b.face && hasPicture(w)) { it.classList.add('st-has-pic'); it.append(boundCover(w, b, u, { onerror: () => lost(w) })); }
     else if (b.face) {
-      const room = b.w - 48 * u, high = b.h - 110 * u, px = fitTitle(titleOf(w), room, high, u, onCover);
+      const room = b.w - 52 * u, high = b.h - 110 * u, px = fitTitle(titleOf(w), room, high, u, onCover);
       it.append(h('span', { class: 'st-title', ...runs(titleOf(w), w.lang), style: { fontSize: px + 'px' } }, onBoard(titleOf(w), room, high, u, px, onCover).replace(/-/g, '\u2011')), h('span', { class: 'st-author', ...runs(w.author || '', w.lang) }, w.author || ''));
     }
-    else it.append(h('span', { class: 'st-spine', style: { fontSize: b.px + 'px', whiteSpace: b.lines === 1 ? 'nowrap' : '' } }, h('span', {}, spineTitle(titleOf(w)))));
+    else {
+      const avail = b.label ? b.h * .44 : b.h - Math.max(26 * u, b.h * .092);
+      const text = safeTitleWords(spineTitle(titleOf(w)), avail, b.px, onSpine);
+      it.append(h('span', { class: 'st-spine', style: { fontSize: b.px + 'px', whiteSpace: b.lines === 1 ? 'nowrap' : '' } }, h('span', {}, text)));
+    }
     dress(it, w, b, look);
     if (!inside) now.bind?.(it, w, b);
     return it;
