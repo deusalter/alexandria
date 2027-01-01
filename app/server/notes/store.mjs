@@ -28,6 +28,7 @@ import {
 } from '../fs-atomic.mjs';
 import { normalizeHeading, parseMarkdown, renameLeadingHeading, rewriteLinksInMarkdown, slugifyHeading } from './markdown.mjs';
 import { pagesBeyond, relinkBeyond } from './beyond.mjs';
+import { resolveBookLinks } from './book-links.mjs';
 import {
   classifyExtension,
   notesRootDir,
@@ -1138,10 +1139,15 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false, writ
     const parsed = parseMarkdown(content, { fallbackTitle: isUntitledEmpty ? '' : (stem || name), fileName: stem });
     const lookup = getCachedLookup(archiveDir, db);
     const aboutFile = db.prepare('SELECT title, opening FROM files WHERE path = ?');
+    const unresolvedTargets = [];
     const outgoingLinks = parsed.links.map((link) => {
       const resolved = resolveLinkTarget(lookup, link, normPath);
       const targetInfo = resolved.resolvedPath ? lookup.byPath.get(resolved.resolvedPath) : null;
       const about = resolved.resolvedPath ? aboutFile.get(resolved.resolvedPath) : null;
+      const bookQuery = !link.external && !resolved.resolvedPath && resolved.status === 'unresolved' && link.target
+        ? (link.heading ? `${link.target}#${link.heading}` : link.target)
+        : '';
+      if (bookQuery) unresolvedTargets.push(bookQuery);
       return {
         kind: link.kind,
         raw: link.raw,
@@ -1159,8 +1165,22 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false, writ
         targetKind: targetInfo?.kind || null,
         title: about?.title || null,
         opening: about?.opening || '',
+        ...(bookQuery ? { _bookQuery: bookQuery } : {}),
       };
     });
+    if (unresolvedTargets.length) {
+      const bookHits = await resolveBookLinks(archiveDir, unresolvedTargets).catch(() => new Map());
+      for (const item of outgoingLinks) {
+        if (!item._bookQuery) continue;
+        const hit = bookHits.get(item._bookQuery);
+        delete item._bookQuery;
+        if (hit) {
+          item.status = hit.status;
+          if (hit.book) item.book = hit.book;
+          if (hit.bookCandidates) item.bookCandidates = hit.bookCandidates;
+        }
+      }
+    }
 
     return {
       id: `note:${normPath}`,

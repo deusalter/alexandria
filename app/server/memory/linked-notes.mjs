@@ -86,6 +86,15 @@ function isLinkTargetExcluded(exclusions, privacyDoc, archiveMap, link, sourcePa
       return true;
     }
   }
+  if (link.book?.workId) {
+    if (matchExclusion(exclusions, link.book.workId, { workId: link.book.workId, kind: 'work' }, archiveMap)) return true;
+    if (link.book.textId && matchExclusion(exclusions, link.book.textId, { workId: link.book.workId, textId: link.book.textId, kind: 'text' }, archiveMap)) return true;
+  }
+  if (Array.isArray(link.bookCandidates)) {
+    for (const bc of link.bookCandidates) {
+      if (bc?.workId && matchExclusion(exclusions, bc.workId, { workId: bc.workId, kind: 'work' }, archiveMap)) return true;
+    }
+  }
   if (Array.isArray(link.candidates)) {
     for (const cand of link.candidates) {
       if (cand && checkNoteExcluded(exclusions, privacyDoc, archiveMap, cand, { isFolder: false })) {
