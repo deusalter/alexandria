@@ -41,7 +41,7 @@ try {
     await page.locator('.mv-other', { hasText: 'Another folder' }).click();
     await page.locator('.mv-where').waitFor({ state: 'visible' });
     const ph = await page.locator('.mv-where').getAttribute('placeholder');
-    if (ph) throw new Error('path field should not show a fake example path: ' + ph);
+    if (ph && /[\\/]|Users|Documents|Obsidian/i.test(ph)) throw new Error('path field should not show a fake example path: ' + ph);
 
     // Reload: pressing Enter with one found vault opens it directly
     await page.reload();

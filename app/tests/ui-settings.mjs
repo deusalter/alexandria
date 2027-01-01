@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { equal, ok, openReader } from './helpers/reader.mjs';
 
 const t = await openReader(), { check } = t.runner;
@@ -97,6 +99,24 @@ await check('Archive starts with backup and asks before bringing in a Zotero lib
   await p.click('.set-found button');
   await p.waitForFunction(() => location.hash === '#sources');
   equal(sent, [{ kind: 'zotero', path }], 'only the chosen library');
+});
+
+await check('Archive Holds counts both days and notes in folders together', async () => {
+  fs.mkdirSync(path.join(t.dir, 'memory', 'yours'), { recursive: true });
+  fs.writeFileSync(path.join(t.dir, 'memory', 'yours', '2026-12-20-day.md'), '---\nid: h-2026-12-20\ndate: 2026-12-20\ntitle: A Day\n---\n\nA day entry.\n');
+  fs.mkdirSync(path.join(t.dir, 'memory', 'notes', 'Characters'), { recursive: true });
+  fs.mkdirSync(path.join(t.dir, 'memory', 'notes', 'Places', 'Harbour'), { recursive: true });
+  fs.writeFileSync(path.join(t.dir, 'memory', 'notes', 'Characters', 'One.md'), '# One\n\nFirst note.\n');
+  fs.writeFileSync(path.join(t.dir, 'memory', 'notes', 'Places', 'Harbour', 'Two.md'), '# Two\n\nSecond note.\n');
+  fs.writeFileSync(path.join(t.dir, 'memory', 'notes', 'Three.txt'), 'Third plain-text note.\n');
+  fs.writeFileSync(path.join(t.dir, 'memory', 'notes', 'picture.png'), Buffer.from([137, 80, 78, 71]));
+  const p = await t.page('#settings/archive', { ready: '.back:not([hidden])' });
+  await p.waitForFunction(() => {
+    const row = [...document.querySelectorAll('.set-line')].find(el => el.querySelector('.set-name')?.textContent === 'Holds');
+    return row && /\b4 notes\b/.test(row.querySelector('.set-what')?.textContent || '');
+  });
+  const health = await p.evaluate(() => fetch('/api/health', { headers: { 'X-Alexandria-Token': localStorage.getItem('alexandria.token') } }).then(r => r.json()));
+  equal([health.counts.memory, health.counts.notes], [1, 3], 'health counts days and folder notes separately');
 });
 
 await t.finish();
