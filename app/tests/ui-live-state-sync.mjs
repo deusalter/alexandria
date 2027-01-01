@@ -394,8 +394,9 @@ try {
     };
     const pickChapter = async (n) => {
       await mp.keyboard.press('c');
-      await mp.waitForSelector('.page-panel:not([hidden]) [role="tab"]:text-is("Contents")');
-      await mp.locator('.page-panel [role="tab"]:text-is("Contents")').click();
+      await mp.waitForSelector('.page-panel:not([hidden])');
+      const tab = mp.locator('.page-panel [role="tab"]:text-is("Contents")');   // there are tabs once there is a bookmark
+      if (await tab.isVisible()) await tab.click();
       await mp.waitForSelector('.page-panel:not([hidden]) .pp-row.chapter');
       await mp.locator(`.page-panel .pp-row.chapter:has-text("Chapter ${n}")`).click();
       await mp.waitForFunction((id) => window.AX.state.page.flow.active?.id === id, `t-harbor-${n}`);
