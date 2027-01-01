@@ -166,7 +166,9 @@ function measureTitleLayout(heading) {
   const rg = document.createRange();
   const tw = document.createTreeWalker(heading, NodeFilter.SHOW_TEXT);
   for (let tn; (tn = tw.nextNode());) {
-    for (const m of tn.data.matchAll(/\S+/gu)) {
+    const allowHyphenBreak = Boolean(tn.parentElement?.classList?.contains('bk-nowrap-break'));
+    const tokenRe = allowHyphenBreak ? /[^\s\-\u2010\u2012\u2013]+/gu : /\S+/gu;
+    for (const m of tn.data.matchAll(tokenRe)) {
       rg.setStart(tn, m.index);
       rg.setEnd(tn, m.index + m[0].length);
       const rects = [...rg.getClientRects()].filter(q => q.width > 0.5 && q.height > 0.5);
@@ -175,7 +177,7 @@ function measureTitleLayout(heading) {
     }
   }
   const overflowingSpans = [];
-  for (const sp of heading.querySelectorAll('.bk-nowrap')) {
+  for (const sp of heading.querySelectorAll('.bk-nowrap:not(.bk-nowrap-break)')) {
     if (sp.getBoundingClientRect().width > avail + 1.5) overflowingSpans.push(sp);
   }
   const overflows = heading.scrollWidth > avail + 1.5 || overflowingSpans.length > 0;
@@ -184,44 +186,55 @@ function measureTitleLayout(heading) {
 
 /**
  * Fit a book title cleanly in the Library details flap and on the book's own page:
- * - Never splits a hyphenated word at its hyphen when it fits otherwise.
+ * - Never splits a hyphenated word at its hyphen when it fits without shrinking the title
+ *   below 80% of its display size; very long compounds wrap cleanly at their hyphen.
  * - Steps the font size down gently so an ordinary title sits in 1 or 2 balanced lines.
  */
 export function fitBalancedTitle(heading, { ordinaryChars = 48, longChars = 84 } = {}) {
   if (!heading || !heading.isConnected) return;
   heading.style.fontSize = '';
-  for (const sp of heading.querySelectorAll('.bk-nowrap-break')) sp.classList.remove('bk-nowrap-break');
+  const nowrapSpans = [...heading.querySelectorAll('.bk-nowrap')];
+  for (const sp of nowrapSpans) sp.classList.remove('bk-nowrap-break');
   const avail = heading.clientWidth;
   if (avail < 40) return;
   const text = (heading.textContent || '').trim();
   if (!text) return;
   const maxLines = text.length <= ordinaryChars ? 2 : text.length <= longChars ? 3 : Infinity;
-  let m = measureTitleLayout(heading);
-  if (!m.splitWord && !m.overflows && m.lines <= maxLines) return;
-
   const cs = getComputedStyle(heading);
   const startFs = parseFloat(cs.fontSize) || 24;
   const rootCs = getComputedStyle(document.documentElement);
   const minFs = Math.max(15, parseFloat(rootCs.getPropertyValue('--t-2')) || 15);
-  let fs = startFs;
+  const hyphenFloorFs = Math.max(minFs, +(startFs * 0.81).toFixed(1));
 
-  // Quick proportional shrink if a single non-breaking token exceeds available width
+  let releasedHyphen = false;
+  for (const sp of nowrapSpans) {
+    if (sp.getBoundingClientRect().width * (hyphenFloorFs / startFs) > avail - 2) {
+      sp.classList.add('bk-nowrap-break');
+      releasedHyphen = true;
+    }
+  }
+
+  let m = measureTitleLayout(heading);
+  if (!m.splitWord && !m.overflows && m.lines <= maxLines) return;
+
+  let fs = startFs;
+  const targetMinFs = releasedHyphen ? hyphenFloorFs : minFs;
+
   if (m.overflowingSpans.length) {
     const widest = Math.max(...m.overflowingSpans.map(sp => sp.getBoundingClientRect().width));
     if (widest > avail) {
-      fs = Math.max(minFs, Math.floor(startFs * ((avail - 3) / widest) * 10) / 10);
+      fs = Math.max(targetMinFs, Math.floor(startFs * ((avail - 3) / widest) * 10) / 10);
       heading.style.fontSize = fs + 'px';
       m = measureTitleLayout(heading);
     }
   }
 
-  for (let i = 0; i < 14 && fs > minFs && (m.splitWord || m.overflows || m.lines > maxLines); i++) {
-    fs = Math.max(minFs, +(fs * 0.93).toFixed(1));
+  for (let i = 0; i < 14 && fs > targetMinFs && (m.splitWord || m.overflows || m.lines > maxLines); i++) {
+    fs = Math.max(targetMinFs, +(fs * 0.93).toFixed(1));
     heading.style.fontSize = fs + 'px';
     m = measureTitleLayout(heading);
   }
 
-  // Only if a single hyphenated token is genuinely wider than the column even at minFs, allow it to wrap.
   if (m.overflowingSpans.length) {
     for (const sp of m.overflowingSpans) sp.classList.add('bk-nowrap-break');
   }

@@ -49,7 +49,7 @@ export function linesIn(parts, room) {
     measure(text, px): its width on a spine; nameWide(name): the width of a group's name, where it is set in another face.
     Returns { mode: 'faces' | 'row' | 'case', rows: [{ books: [{ id, x, w, h, px, lines, face }], names: [{ x, name }], runs: [{ x, end }] }],
     rowH, growth (room for plants), base (room under the line), width, scrolls }. */
-export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, journal, preview, air = 130, apart = 16, measure, nameWide = (t) => measure(t, 15 * u), preferRow = false }) {
+export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, journal, preview, air = 130, apart = 16, measure, nameWide = (t) => measure(t, 15 * u), preferRow = false, preferRowH = 0 }) {
   const by = new Map(books.map((b) => [b.id, b]));
   const sets = groups.map((g) => ({ name: g.name, books: g.ids.map((id) => by.get(id)).filter(Boolean) })).filter((g) => g.books.length);
   const wordsByBook = new Map();
@@ -123,10 +123,16 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
 
   const low = caseH > H && H - (air + 40) * u < 110 * u; // so low a window leaves the books no height in a row: a case has the smaller strip below it
   // A single row with generous spare height sits in the upper-middle of the page rather than pinned to the floor.
+  // When a book's details flap opens beside the row, preferRowH holds the shelf line steady so nothing jumps vertically.
   const liftRow = (p, share = .24) => {
     if (!p || p.scrolls || p.rows.length !== 1 || !p.rows[0]?.books?.length) return p;
     const tallest = Math.max(0, ...p.rows[0].books.map((b) => b.h + (b.rise || 0)));
-    const need = p.growth + tallest + p.base, slack = H - need;
+    const need = p.growth + tallest + p.base;
+    if (preferRowH > 0) {
+      p.rowH = drawn(Math.min(H, Math.max(need, preferRowH)));
+      return p;
+    }
+    const slack = H - need;
     if (slack > 36 * u) p.rowH = drawn(need + slack * share);
     return p;
   };
