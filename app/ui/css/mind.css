@@ -1620,7 +1620,7 @@ html[data-theme=engine] .nb .pe-ray { display: none; } /* the years stand there 
 .dl-next-words { flex: 1 1 100%; margin: 0; font-family: var(--f-you); font-size: var(--t-3); line-height: 1.4; color: var(--own, var(--ink-you)); overflow-wrap: anywhere; white-space: pre-wrap; max-height: 5.6em; overflow-y: auto; }
 .gloss > .gf:first-child { margin: 0 0 4px; }
 html[data-theme] .gloss > .gf:first-child .mk-asked { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-.gloss .gx { overflow-wrap: anywhere; }
+.gloss .gx { overflow-wrap: break-word; }
 .at-leaf.dl-leaf.is-narrow .dl-get { margin-right: 0; margin-top: 0; }
 .at-leaf.dl-leaf.is-narrow .dl-foot { gap: 0 var(--s-3); justify-content: space-between; }
 .at-leaf.dl-leaf.is-narrow .dl-foot .dl-more { margin-left: 0; }
