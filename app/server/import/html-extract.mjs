@@ -3000,6 +3000,14 @@ export function extractHtmlDocument(html, {
     }
     return false;
   }
+  function chapterHeading(node) {
+    for (let el = node; isElement(el); el = el.parent) {
+      const types = getEpubType(el);
+      if (types.includes('chapter') || getAttr(el, 'role') === 'doc-chapter') return true;
+      if (types.includes('part') || getAttr(el, 'role') === 'doc-part') break;
+    }
+    return false;
+  }
 
   function emitHeading(node, curDir, curLang) {
     const tag = tagName(node);
@@ -3043,6 +3051,7 @@ export function extractHtmlDocument(html, {
       pushTextItem({
         kind: 'h',
         ...(partHeading(node) && { partHeading: true }),
+        ...(chapterHeading(node) && { chapterHeading: true }),
         tag,
         level,
         text: rich.text,

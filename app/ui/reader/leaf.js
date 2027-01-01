@@ -752,7 +752,7 @@ export function makeLeaf(scroller, o) {
     return fold;
   }
 
-  function prepareTurn(P, fromSheet, toSheet, d, { cornerY, mode = 'anim' } = {}) {
+  function prepareTurn(P, fromSheet, toSheet, d, { cornerY, mode = 'anim', crossChapter = false } = {}) {
     cancelWarm();
     const box = boxOf(P);
     if (!box) return null;
@@ -763,19 +763,21 @@ export function makeLeaf(scroller, o) {
     layoutStageBox(st, P, box, rtl);
     st._front.classList.toggle('single-back', singleBack);
 
-    const destScroll = o.to(P, toSheet);
+    const destScroll = crossChapter ? 0 : o.to(P, toSheet);
     if (singleBack) {
       if (st._frontCol && st._frontCol.parentNode !== st._front) st._front.prepend(st._frontCol);
       if (st._frontCol) {
-        Object.assign(st._frontCol.style, { left: `${box.colX}px`, top: `${box.colY}px`, height: `${box.colH}px` });
-        st._frontCol.scrollLeft = destScroll;
+        Object.assign(st._frontCol.style, { left: `${box.colX}px`, top: `${box.colY}px`, height: `${box.colH}px`, visibility: crossChapter ? 'hidden' : '' });
+        if (!crossChapter) st._frontCol.scrollLeft = destScroll;
       }
+      if (st._underCol) st._underCol.style.visibility = '';
     } else {
       if (st._frontCol?.parentNode) st._frontCol.remove();
-      st._underCol.scrollLeft = destScroll;
+      st._underCol.style.visibility = crossChapter ? 'hidden' : '';
+      if (!crossChapter) st._underCol.scrollLeft = destScroll;
     }
 
-    const [ul, ur] = folioPair(P, toSheet, box.spread, rtl);
+    const [ul, ur] = crossChapter ? ['', ''] : folioPair(P, toSheet, box.spread, rtl);
     if (st._underFolioL.textContent !== ul) st._underFolioL.textContent = ul;
     if (st._underFolioR.textContent !== ur) st._underFolioR.textContent = ur;
     st._underFolioL.hidden = !ul; st._underFolioR.hidden = !ur;
@@ -786,7 +788,8 @@ export function makeLeaf(scroller, o) {
       if (st._backCol.classList.contains('leaf-bleed-through')) st._backCol.classList.remove('leaf-bleed-through');
       const backLeft = `${side === 'right' ? box.colX : box.colX - box.leafW}px`;
       if (st._backCol.style.left !== backLeft) st._backCol.style.left = backLeft;
-      st._backCol.scrollLeft = destScroll;
+      st._backCol.style.visibility = crossChapter ? 'hidden' : '';
+      if (!crossChapter) st._backCol.scrollLeft = destScroll;
       const bf = side === 'right' ? ul : ur;
       const padOut = `${st._backFolio._padOut ?? Math.round(box.padOut)}px`;
       if (side === 'right') { st._backFolio.style.left = padOut; st._backFolio.style.right = 'auto'; }
@@ -798,7 +801,9 @@ export function makeLeaf(scroller, o) {
       if (!st._backCol.classList.contains('leaf-bleed-through')) st._backCol.classList.add('leaf-bleed-through');
       const backLeft = `${box.colX}px`;
       if (st._backCol.style.left !== backLeft) st._backCol.style.left = backLeft;
-      st._backCol.scrollLeft = o.to(P, singleBack ? toSheet : fromSheet);
+      const hideBack = crossChapter && singleBack;
+      st._backCol.style.visibility = hideBack ? 'hidden' : '';
+      if (!hideBack) st._backCol.scrollLeft = o.to(P, singleBack ? toSheet : fromSheet);
       st._backFolio.hidden = true;
     }
 
@@ -809,7 +814,7 @@ export function makeLeaf(scroller, o) {
     }
 
     return {
-      mode, P, fromSheet, toSheet, d, side, singleBack, rtl, box, diag,
+      mode, P, fromSheet, toSheet, d, side, singleBack, crossChapter, rtl, box, diag,
       cornerY: cornerY ?? box.h, frame: 0, watchdog: 0, commit: true,
       tx: singleBack ? -box.leafW : box.leafW - 1,
       ty: cornerY ?? box.h,
@@ -822,6 +827,9 @@ export function makeLeaf(scroller, o) {
       stage.classList.remove('active');
       stage._front.classList.remove('single-back');
       if (stage._frontCol?.parentNode) stage._frontCol.remove();
+      if (stage._underCol) stage._underCol.style.visibility = '';
+      if (stage._backCol) stage._backCol.style.visibility = '';
+      if (stage._frontCol) stage._frontCol.style.visibility = '';
       stage._under.style.clipPath = '';
       stage._front.style.clipPath = '';
       stage._back.style.clipPath = '';
@@ -849,7 +857,12 @@ export function makeLeaf(scroller, o) {
     cancelAnimationFrame(turn.frame);
     clearTimeout(turn.watchdog);
     if (activeTurn === turn) activeTurn = null;
-    const { P, toSheet } = turn;
+    const { P, toSheet, crossChapter, d } = turn;
+    if (commit && crossChapter) {
+      teardownStage();
+      o.onCrossChapter?.(d);
+      return;
+    }
     if (commit) {
       o.setSheet(toSheet);
       P.col.scrollLeft = o.to(P, toSheet);
@@ -1014,9 +1027,10 @@ export function makeLeaf(scroller, o) {
     if (!zone) return;
     const fromSheet = o.sheet();
     const toSheet = fromSheet + zone.d;
-    if (toSheet < 0 || toSheet >= (P.sheets || 1)) return;
+    const crossChapter = toSheet < 0 || toSheet >= (P.sheets || 1);
+    if (crossChapter && !o.canTurn?.(zone.d)) return;
     drag = {
-      id: e.pointerId, P, box, zone, rtl, fromSheet, toSheet,
+      id: e.pointerId, P, box, zone, rtl, fromSheet, toSheet, crossChapter,
       startX: e.clientX, startY: e.clientY,
       lastX: e.clientX, lastT: performance.now(), vx: 0,
       started: false, turn: null,
@@ -1048,7 +1062,7 @@ export function makeLeaf(scroller, o) {
         drag.started = true;
         try { hostEl.setPointerCapture(e.pointerId); } catch {}
         getSelection()?.removeAllRanges();
-        drag.turn = prepareTurn(drag.P, drag.fromSheet, drag.toSheet, drag.zone.d, { cornerY: drag.zone.cornerY, mode: 'drag' });
+        drag.turn = prepareTurn(drag.P, drag.fromSheet, drag.toSheet, drag.zone.d, { cornerY: drag.zone.cornerY, mode: 'drag', crossChapter: drag.crossChapter });
         if (!drag.turn) { drag = null; return; }
         activeTurn = drag.turn;
       }
@@ -1081,10 +1095,11 @@ export function makeLeaf(scroller, o) {
     if (!side) { clearPeek(); return; }
     const d = (side === 'right') !== o.rtl() ? 1 : -1;
     const fromSheet = o.sheet(), toSheet = fromSheet + d;
-    if (toSheet < 0 || toSheet >= (P.sheets || 1) || (!box.spread && d < 0)) { clearPeek(); return; }
+    const crossChapter = toSheet < 0 || toSheet >= (P.sheets || 1);
+    if ((crossChapter && !o.canTurn?.(d)) || (!box.spread && d < 0)) { clearPeek(); return; }
     if (activeTurn?.mode === 'peek' && activeTurn.side !== side) clearPeek();
     if (!activeTurn) {
-      const turn = prepareTurn(P, fromSheet, toSheet, d, { cornerY: box.h, mode: 'peek' });
+      const turn = prepareTurn(P, fromSheet, toSheet, d, { cornerY: box.h, mode: 'peek', crossChapter });
       if (!turn) return;
       activeTurn = turn;
     }

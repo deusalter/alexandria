@@ -10,6 +10,23 @@ import { pattern } from './book.js';
 /** Where a paragraph stands in its chapter: its number. The chapter itself is before all of them, a note at its foot after them. */
 export const numberOf = (block) => (block && block.includes(':') ? Number(/:(\d+)$/.exec(block)?.[1] ?? Infinity) : -1);
 
+const PART_NUM_WORDS = '(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[\\s-](?:one|two|three|four|five|six|seven|eight|nine))?|hundred|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|thirtieth|fortieth|fiftieth|sixtieth|seventieth|eightieth|ninetieth';
+const PART_TITLE_RE = new RegExp(`^part\\s+(?:the\\s+)?(\\d+(?:st|nd|rd|th)?|${PART_NUM_WORDS}|[ivxlcdm]+)(?=$|[\\s:.\\u2026\\-\\u2014\\u2013(\\[,;])`, 'i');
+const PART_WORD_RE = new RegExp(`^(?:${PART_NUM_WORDS})$`, 'i');
+const PART_ROMAN_RE = /^(?:(?:XL|X{0,3})(?:IX|IV|V?I{0,3})|L)$/;
+function isPartTitle(title) {
+  const m = PART_TITLE_RE.exec(String(title || '').trim());
+  if (!m) return false;
+  const tok = m[1];
+  if (/^\d/.test(tok)) return true;
+  if (PART_WORD_RE.test(tok)) return true;
+  // Reject mixed-case words ("Civil", "Mix", "Mild", "Dim") and non-numeral words.
+  if (tok !== tok.toUpperCase() && !/^[ivx]+$/.test(tok)) return false;
+  const upper = tok.toUpperCase();
+  return Boolean(upper) && PART_ROMAN_RE.test(upper);
+}
+const isPartChapter = (c) => Boolean(c.partHeading || /^part\s/i.test(c.label || '') || isPartTitle(c.title));
+
 // o: { host, book, store, here(), width(), go(place), back(), stay(), bookmarks(), notes(), earlier: where your notes are as they were, or null, page: where they stand on a page of their own, or null, highlight(q), onClose() }
 export function makePanel(o) {
   const lastTab = 'reader.tab.' + o.book.work.id;
@@ -40,7 +57,7 @@ export function makePanel(o) {
         h('span', { class: 'pp-t' + (capitals(text) ? ' capitals' : ''), ...runs(text) }, printed(text, o.book.lang)),
         pageBadge(o.placePage?.({ textId: c.textId, block: c.blockId, frac: c.frac })));
     }
-    const part = c.partHeading || /^part\s/i.test(c.label || '') || /^part\s+(?:\d+|[ivxlcdm]+)\b/i.test(c.title || '');
+    const part = isPartChapter(c);
     const text = part ? [c.label, c.title].filter(Boolean).join(' · ') : c.title || c.label || '';
     return row({ textId: c.id }, part ? 'chapter pp-part' : 'chapter',
       c.label && !part ? h('span', { class: 'pp-n' }, short(c.label)) : null,
@@ -82,9 +99,11 @@ export function makePanel(o) {
     if (!cachedChapters || cachedChapters.length !== chs.length || cachedChapters._found) {
       cachedChapters = chs.map((c, i) => {
         const p = pageBadge(o.chapterPage?.(c.id));
-        const r = h('div', { class: 'pp-row chapter', role: 'option', id: 'pp-' + i, 'aria-selected': 'false' },
-          c.label ? h('span', { class: 'pp-n' }, short(c.label)) : null,
-          h('span', { class: 'pp-t' + (capitals(c.title || c.label || '') ? ' capitals' : ''), ...runs(c.title), style: c.depth ? `padding-left:${c.depth}em` : null }, printed(c.title || c.label || '', o.book.lang)),
+        const part = isPartChapter(c);
+        const text = part ? [c.label, c.title].filter(Boolean).join(' · ') : c.title || c.label || '';
+        const r = h('div', { class: part ? 'pp-row chapter pp-part' : 'pp-row chapter', role: 'option', id: 'pp-' + i, 'aria-selected': 'false' },
+          c.label && !part ? h('span', { class: 'pp-n' }, short(c.label)) : null,
+          h('span', { class: 'pp-t' + (capitals(text) ? ' capitals' : ''), ...runs(text), style: c.depth ? `padding-left:${c.depth}em` : null }, printed(text, o.book.lang)),
           p);
         r._place = { textId: c.id };
         r._badge = p; namePage(r);

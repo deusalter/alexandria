@@ -25,6 +25,7 @@ const saidAs = Object.create(null);  // each list or record as it was last set h
 const unsent = new Set();           // keys whose value the server has not been told yet
 const inFlight = new Set();         // keys currently being sent, so a closing tab does not drop them
 const keySeq = Object.create(null); // latest monotonic seq issued for each key in this window
+const lastError = Object.create(null); // last send error per key, cleared on edit or successful send
 let seqFloor = typeof META.seq === 'number' && Number.isSafeInteger(META.seq) && META.seq > 0 ? META.seq : 0;
 let sending = Promise.resolve();    // one after the other, so that an older value never arrives last
 const deeds = Object.create(null);  // what was put into a list or taken out of it, and the server has not confirmed (laid.js)
@@ -147,6 +148,7 @@ async function sendLot(keys, opts) {
     let reconciled = false;
     const serverState = res?.state && typeof res.state === 'object' ? res.state : null;
     for (const { key, seq } of ready) {
+      if (keySeq[key] === seq) delete lastError[key];
       if (seq) clearPending(key, seq);
       if (!forgot && serverState && !deeds[key]?.length && keySeq[key] === seq && !unsent.has(key)) {
         const hasKey = key in serverState;
@@ -169,6 +171,7 @@ async function sendLot(keys, opts) {
     const refused = Boolean(err) && (err.status === 400 || err.status === 413);
     alone = refused && ready.length > 1;   // one of them is refused, not all: each is told by itself
     for (const { key, seq } of ready) {
+      if (keySeq[key] === seq) lastError[key] = err;
       if (!refused || alone) { if (keySeq[key] === seq) unsent.add(key); } else { delete saidAs[key]; if (seq) clearPending(key, seq); }
     }
     if (!alone) throw err;
@@ -294,6 +297,7 @@ function hold(key, value) {
   if (clean === undefined) delete memory[key];
   else memory[key] = clean;
   keySeq[key] = seq;
+  delete lastError[key];
   savePending(key, clean, seq);
   unsent.add(key);
   clearTimeout(timers[key]);
@@ -339,6 +343,17 @@ export const store = {
     keepDeeds(key);
     return (sending = sending.then(() => tell(key)).catch(() => {}));
   },
+  /** Tells the archive now what is still unsent for `key`, throwing if the archive refuses or fails to keep it. */
+  async flush(key) {
+    if (FORBIDDEN.has(key)) return;
+    if (inFlight.has(key)) await sending;
+    if (unsent.has(key)) {
+      clearTimeout(timers[key]);
+      await send(key, {});
+    } else if (lastError[key]) {
+      throw lastError[key];
+    }
+  },
   /** Tells the archive now what it has not been told yet. Resolves when it has answered. */
   settled() {
     closing();
@@ -358,6 +373,7 @@ export const store = {
     for (const k of Object.keys(saidAs)) delete saidAs[k];
     for (const k of Object.keys(deeds)) { delete deeds[k]; delete found[k]; }
     for (const k of Object.keys(keySeq)) delete keySeq[k];
+    for (const k of Object.keys(lastError)) delete lastError[k];
   },
   /** Pulls newer state written on disk by another computer or window, without clobbering unsent local writes. */
   refresh() {
