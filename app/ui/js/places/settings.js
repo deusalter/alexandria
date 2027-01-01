@@ -633,7 +633,10 @@ function look(host) {
     store.set('studio.selectionBar', id === 'on');
     markChoice(bar, id);
   });
-  host.append(slot, row, graphBlock, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens)), together(...choices), together(line('Type size', sizeSlot), line('Navigation', nav), line('Bar beside chosen words', bar))));
+  // Two columns of one index: on the left how the page looks, on the right how the app stands round it.
+  const index = (...kids) => h('div', { class: 'set-together set-index' }, kids);
+  const [reading, writing_, names] = choices;
+  host.append(slot, row, graphBlock, lines(index(line('Light', light), line('Read', mode), line('Type size', sizeSlot), reading, writing_), index(names, line('Navigation', nav), line('Bar beside chosen words', bar), line('Opens at', opens))));
   draw();
   const stop = on('theme', draw);
   const stopState = on('state:changed', () => {
