@@ -949,10 +949,6 @@ html[data-nav="left"][data-theme=zwischenraum] #rail-here .rh-item {
   margin-inline-start: 6px;
   padding-inline-start: calc(var(--rail-pad) - var(--s-2) - 6px);
 }
-html[data-nav="left"][data-theme=zwischenraum] #rail-here.is-studio .rh-tools-grid .rh-item {
-  width: 100%;
-  max-width: none;
-}
 html[data-nav="left"][data-theme=zwischenraum] #tools { border-top-color: transparent; }
 html[data-nav="left"][data-theme=zwischenraum] #places :is(.place, .rail-morning) {
   text-transform: uppercase;
