@@ -221,7 +221,8 @@ const checks = [
       }
       const dockText = await p.textContent('.desk-host > .desk-dock');
       ok(dockText.includes(expectText), `${kind} at y=${y} opened draft dock: ${dockText}`);
-      await p.keyboard.press('Escape');
+      // Enter leaves the draft note and closes the dock without closing the Beside pane.
+      await p.keyboard.press('Enter');
       await p.waitForSelector('.desk-host > .desk-dock', { state: 'hidden' });
     }
 
