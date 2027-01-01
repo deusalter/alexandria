@@ -146,6 +146,12 @@ async function begin() {
     for (const c of x.kids) shiftLandInFirst(c, dx, dy);
   };
   let anyPinned = false;
+  let userMovedAny = Object.keys(savedMoved).length > 0;
+  if (kept?.lands && typeof kept.lands === 'object') {
+    for (const v of Object.values(kept.lands)) {
+      if (Array.isArray(v) && v[2]) { anyPinned = true; userMovedAny = true; break; }
+    }
+  }
   lands.forEach((l, idx) => {
     const mv = savedMoved[l.id];
     if (!Array.isArray(mv) || mv.length < 2 || !Number.isFinite(mv[0]) || !Number.isFinite(mv[1])) return;
@@ -155,7 +161,9 @@ async function begin() {
     l.hy = l.y - (p ? p.y : 0);
     l.pinned = true;
     anyPinned = true;
+    userMovedAny = true;
   });
+  let needsUntidiedUpgrade = Boolean(stays >= 0.5 && kept && kept.tidied !== true && !userMovedAny);
   // When places cache is gone and a hand-placed land overlaps another, push unpinned lands apart once; pinned lands stay.
   if (!stays && anyPinned) {
     for (let pass = 0; pass < 24; pass++) {
@@ -480,7 +488,7 @@ async function begin() {
   };
   /** Once the notes have found each other their lands are smaller than at first, and not round: the lands move together, so that
       there is no more water between them than they need. Only the first time: after that everything stays where it is. */
-  const tidy = stays || isSkeleton ? [] : [0.42, 0.16];
+  const tidy = isSkeleton ? [] : (!stays ? [0.42, 0.16] : needsUntidiedUpgrade ? [0.16] : []);
   function together(now) {
     const discs = lands.map(() => []), far = lands.map(() => 0);
     lands.forEach((l, k) => {
@@ -558,15 +566,20 @@ async function begin() {
   /** What lies where is kept once it is still, so that you find everything again where it was. */
   function keepPlaces(now = false) {
     clearTimeout(keeping);
-    if (moving || drag || !N || isSkeleton) return;
+    if (moving || drag || !N || isSkeleton || tidy.length > 0) return;
     let far = keptAt ? 0 : 9;
     if (keptAt) for (let i = 0; i < 2 * N && far < 1; i++) far = Math.max(far, Math.abs(at[i] - keptAt[i]));
-    if (far < 1) return;
+    if (far < 1 && !needsUntidiedUpgrade) return;
     const keep = () => {
       const from = goal || at, r = v => Math.round(v * 10) / 10;
       keptAt = from.slice(0, 2 * N);
+      needsUntidiedUpgrade = false;
       publishLayout(from);
-      const body = JSON.stringify({ nodes: Object.fromEntries(nodes.map((n, i) => [n.id, [r(from[2 * i]), r(from[2 * i + 1])]])), lands: Object.fromEntries(lands.map((l, k) => [l.id, [r(from[2 * (N + k)]), r(from[2 * (N + k) + 1]), !!l.pinned]])) });
+      const body = JSON.stringify({
+        nodes: Object.fromEntries(nodes.map((n, i) => [n.id, [r(from[2 * i]), r(from[2 * i + 1])]])),
+        lands: Object.fromEntries(lands.map((l, k) => [l.id, [r(from[2 * (N + k)]), r(from[2 * (N + k) + 1]), !!l.pinned]])),
+        tidied: true,
+      });
       fetch(PLACES, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body }).catch(() => {}); // a place that is not kept is no loss
     };
     now ? keep() : (keeping = setTimeout(keep, 900));
@@ -958,8 +971,12 @@ async function begin() {
       return;
     }
     if (d.went) {
-      if (d.i >= 0) worker.postMessage({ op: 'drop', i: d.i });
+      if (d.i >= 0) {
+        userMovedAny = true;
+        worker.postMessage({ op: 'drop', i: d.i });
+      }
       else if (d.k >= 0) {
+        userMovedAny = true;
         worker.postMessage({ op: 'landDrop', k: d.k });
         const l = lands[d.k];
         if (l) {
@@ -1382,8 +1399,8 @@ async function begin() {
   }
   sched.loop(renderFrame);
   jump(whole_());
-  if (stays >= 0.5) publishLayout(at);
-  start(isSkeleton ? 0 : stays > 0.98 ? 0 : stays ? 0.18 : still.matches ? 0.4 : 0.9);
+  if (stays >= 0.5 && !needsUntidiedUpgrade) publishLayout(at);
+  start(isSkeleton ? 0 : needsUntidiedUpgrade ? (still.matches ? 0.14 : 0.26) : stays > 0.98 ? 0 : stays ? 0.18 : still.matches ? 0.4 : 0.9);
 
   // ---------- the app around it ----------
   const view = () => ({ x: to.x, y: to.y, k: to.k });
@@ -1907,8 +1924,20 @@ async function begin() {
       outstanding();
 
       const pinnedNodes = arranged.pinnedNodes();
-      const gentleAlpha = prevN === 0 && N > 0 ? (still.matches ? 0.35 : 0.65) : wasSkeleton && !nextSkeleton ? (still.matches ? 0.02 : 0.035) : structuralChange ? 0.035 : 0;
+      const shouldTidyNow = wasSkeleton && !nextSkeleton && (!stays || needsUntidiedUpgrade) && !userMovedAny;
+      if (shouldTidyNow) {
+        tidy.length = 0;
+        tidy.push(...(stays ? [0.16] : [0.42, 0.16]));
+      }
+      const gentleAlpha = prevN === 0 && N > 0
+        ? (still.matches ? 0.35 : 0.65)
+        : shouldTidyNow
+          ? (stays ? (still.matches ? 0.18 : 0.3) : (still.matches ? 0.4 : 0.9))
+          : wasSkeleton && !nextSkeleton
+            ? (still.matches ? 0.02 : 0.035)
+            : structuralChange ? 0.035 : 0;
       moving = gentleAlpha > 0 || (drag && (drag.i >= 0 || drag.k >= 0));
+      if (wasSkeleton && !nextSkeleton && follows && !drag && chosen < 0 && !still.matches) slow = 1;
       worker.postMessage({
         op: 'update',
         places: at.slice(0, 2 * N),
@@ -1965,11 +1994,12 @@ async function begin() {
       get updates() { return liveUpdates; },
       get maxUpdateMs() { return maxUpdateMs; },
       get skeleton() { return isSkeleton; },
+      get tidied() { return tidy.length === 0 && !isSkeleton; },
       update: applyLiveUpdate,
       cam, to, names, arranged, landMenu,
       openLandMenu: (k, x, y) => openLandMenuAt(k, x, y, canvas),
       userAtlas: () => ({ ...arranged.exportUserState(), onlyLand: arranged.userOnlyLand() }),
-      get at() { return at; }, get chosen() { return chosen; }, get moving() { return moving || goal != null; }, get travels() { return travels; },
+      get at() { return at; }, get chosen() { return chosen; }, get moving() { return moving || goal != null || isSkeleton; }, get travels() { return travels; },
       get resizeCount() { return resizeCount; }, get bufferResizeCount() { return bufferResizeCount; },
       X, Y, near, noteAt, landAt,
       look: () => look && { theme: look.theme, night: look.night, ground: look.ground, ink: look.ink, hues: look.hues.slice(), families: look.families?.slice() },
