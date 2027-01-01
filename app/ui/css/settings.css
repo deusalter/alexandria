@@ -509,7 +509,15 @@ body.in-trial .reading-host .read-foot .middle { visibility: hidden; }
 
 /* Settings, Look, under the case of looks: an index. Every line is a name, what is chosen of it at the far side, and a rule;
    names and choices are one size. A theme brings only its inks and faces. */
-.set-look .set-lines:has(> .set-index) { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(320 * var(--u))), 1fr)); column-gap: var(--s-6); row-gap: 0; align-content: start; }
+/* Its two columns are the ones the case of looks and the graph's plate stand in above it, at every width. */
+.set-look .set-lines:has(> .set-index) { display: grid; grid-template-columns: minmax(0, 44%) minmax(0, 56%); column-gap: calc(24 * var(--u)); row-gap: 0; align-content: start; }
+@media (max-width: 90em) { .set-look .set-lines:has(> .set-index) { grid-template-columns: minmax(0, 42%) minmax(0, 58%); column-gap: calc(18 * var(--u)); } }
+@media (max-width: 56.1875em) { .set-look .set-lines:has(> .set-index) { grid-template-columns: minmax(0, 1fr); } }
+@container (max-width: 34rem) { .set-look .set-lines:has(> .set-index) { grid-template-columns: minmax(0, 1fr); } }
+/* One right edge: the last of each line's choices ends where its rule does. */
+.set-look .set-index .set-what :is(.choice button, .dial button):last-child { padding-inline-end: 0; }
+.set-look .set-index .set-what .choice button:last-child[aria-checked=true]::after { inset-inline-end: 0; }
+.set-look .set-index .set-what .dial button:last-child { min-width: 0; }
 .set-look .set-together.set-index { display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 0; min-width: 0; }
 .set-look .set-index .set-line { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: var(--s-3); row-gap: 0; min-height: calc(38 * var(--u)); padding-block: calc(2 * var(--u)); border-bottom: 1px solid color-mix(in srgb, var(--rule) 60%, transparent); }
 .set-look .set-index .set-what { margin-inline-start: auto; justify-content: flex-end; flex-wrap: wrap; }

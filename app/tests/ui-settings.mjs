@@ -230,7 +230,13 @@ await check('Look at 1280x800: every line of the index is in the window, name an
     const m = await p.evaluate(() => {
       const scroller = document.querySelector('.page.settings > .scroller').getBoundingClientRect();
       const lines = [...document.querySelectorAll('.set-look .set-index .set-line')];
+      const left = (s) => Math.round(document.querySelector(s).getBoundingClientRect().left), right = (s) => Math.round(document.querySelector(s).getBoundingClientRect().right);
+      const columns = [...document.querySelectorAll('.set-look .set-index')].map(c => { const b = c.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.right)]; });
+      // Where the words of the last choice of a line end, which is what the eye sees as its edge.
+      const ends = [...document.querySelectorAll('.set-look .set-index')].map(c => [...c.querySelectorAll('.set-what')].map(w => { const last = [...w.querySelectorAll('.choice button, .set-face, .dial button')].at(-1), r = document.createRange(); r.selectNodeContents(last); return Math.round(r.getBoundingClientRect().right); }));
       return {
+        edges: [columns, [[left('.look-lectern'), right('.look-lectern')], [left('.look-case'), right('.look-case')]]],
+        ragged: ends.filter(e => Math.max(...e) - Math.min(...e) > 2),
         names: lines.map(line => line.firstElementChild.textContent),
         below: lines.filter(line => line.getBoundingClientRect().bottom > scroller.bottom + 1).map(line => line.firstElementChild.textContent),
         over: lines.filter(line => { const [name, what] = line.children, a = name.getBoundingClientRect(), b = what.getBoundingClientRect(); return a.right > b.left + 1 && a.bottom > b.top + 1 && b.bottom > a.top + 1; }).map(line => line.firstElementChild.textContent),
@@ -238,6 +244,8 @@ await check('Look at 1280x800: every line of the index is in the window, name an
     });
     equal(m.names, ['Light', 'Read', 'Type size', 'Reading', 'Writing', 'Names and buttons', 'Navigation', 'Bar beside chosen words', 'Opens at'], theme + ': the nine lines');
     equal(m.below, [], theme + ': none below the window');
+    m.edges[0].forEach((column, i) => column.forEach((x, j) => ok(Math.abs(x - m.edges[1][i][j]) <= 2, `${theme}: the index stands in the columns above it (${JSON.stringify(m.edges)})`)));
+    equal(m.ragged, [], theme + ': one right edge for the choices of a column');
     equal(m.over, [], theme + ': no name under its choices');
   }
 });
