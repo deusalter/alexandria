@@ -429,6 +429,125 @@ try {
     await page.waitForSelector('.margin.left > .dlg', { state: 'detached' });
   });
 
+  await runner.check('Short Ask leaf keeps 1 action + More and quieter knows receipt; resting margin Explain + Ask stay short (2-3 lines) and open on press', async () => {
+    await page.unroute('**/api/summon');
+    let shortN = 0;
+    await page.route('**/api/summon', async (r) => {
+      shortN++;
+      const b = r.request().postDataJSON?.() || {};
+      const id = `s-short-${shortN}`;
+      const isExplain = b.mode === 'explain' || b.kind === 'explain';
+      const text = isExplain
+        ? 'The harbour bell sounds twice at slack water before the ebb begins, warning coasters near the breakwater shoals to check their lines and watch the set of the tide along the outer wall.'
+        : 'Two strokes mark slack water before the ebb begins, a standard coastal signal along nineteenth-century stone breakwaters so vessels clear the channel in time.';
+      const knows = { workId: work.id, summary: 'this page, 1 earlier question, the story so far', items: [{ kind: 'chapter', label: 'Chapter One', href: `#reader/${textId}` }] };
+      const turn = {
+        id: `t-short-${shortN}`,
+        by: 'claude',
+        text,
+        status: 'done',
+        at: new Date().toISOString(),
+        route: { tier: 'quick', strongerModel: 'opus', strongerLabel: 'Opus' },
+        knows,
+      };
+      const turns = [
+        { id: `t-q-${shortN}`, by: 'you', text: b.prompt || 'Why twice?', status: 'done', at: new Date().toISOString() },
+        turn,
+      ];
+      const doc = {
+        id,
+        agent: 'claude',
+        ...(isExplain ? { kind: 'explain', explain: { depth: 'brief', wholePage: false } } : {}),
+        date: new Date().toLocaleDateString('sv'),
+        anchor: b.anchor || { workId: work.id, textId, block: `${textId}:0`, quote: 'The harbour bell' },
+        prompt: b.prompt || 'Why twice?',
+        response: [text],
+        turns,
+        followups: [],
+        residue: { gloss: '', crossrefs: [], memory: [] },
+      };
+      fs.writeFileSync(path.join(root, 'summons', `${id}.json`), JSON.stringify(doc, null, 2));
+      const sse = [
+        `event: started\ndata: ${JSON.stringify({ threadId: id, turnId: turn.id, agent: 'claude' })}\n\n`,
+        `event: delta\ndata: ${JSON.stringify({ text })}\n\n`,
+        `event: done\ndata: ${JSON.stringify({ thread: doc, turn, knows })}\n\n`,
+      ].join('');
+      return r.fulfill({ status: 200, contentType: 'text/event-stream', body: sse });
+    });
+
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.goto(`${base}/ui/index.html?fresh&theme=proof&light=night#reader/${textId}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.book .blk');
+    if (!await page.locator('.reading-host.turning').count()) {
+      await page.keyboard.press('p');
+      await page.waitForSelector('.reading-host.turning .book .blk');
+    }
+    // Turn to a clean spread with no earlier cards.
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(160);
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(160);
+
+    // 1. Short answer in Ask leaf -> only 1 primary next action + More (Ask Opus & Open out folded in More), quiet knows label.
+    await page.keyboard.press('j');
+    await page.keyboard.press('a');
+    await page.waitForSelector('.dl-leaf .dl-line:focus');
+    await page.fill('.dl-leaf .dl-line', 'Why twice?');
+    await page.press('.dl-leaf .dl-line', 'Enter');
+    await page.waitForSelector('.dl-leaf .dl-knows-toggle');
+    const shortLeaf = await page.evaluate(() => {
+      const foot = document.querySelector('.dl-leaf .dl-foot');
+      const directBtns = [...foot.querySelectorAll(':scope > button:not([hidden])')].map((b) => b.textContent.trim());
+      const trayBtns = [...foot.querySelectorAll('.dl-more-tray button')].map((b) => b.textContent.trim());
+      const trayHidden = foot.querySelector('.dl-more-tray')?.hidden === true;
+      const knows = document.querySelector('.dl-leaf .dl-knows-toggle')?.textContent?.trim() || '';
+      return { directBtns, trayBtns, trayHidden, knows };
+    });
+    assert.ok(shortLeaf.directBtns.includes('More'), `Short Ask leaf must have More button: ${JSON.stringify(shortLeaf)}`);
+    const shortNonMore = shortLeaf.directBtns.filter((t) => t !== 'More');
+    assert.equal(shortNonMore.length, 1, `Short Ask leaf keeps 1 next action beside More (no Ask Opus / Open out clutter): ${JSON.stringify(shortLeaf)}`);
+    assert.equal(shortLeaf.trayHidden, true, `More tray starts closed: ${JSON.stringify(shortLeaf)}`);
+    assert.ok(shortLeaf.trayBtns.some((t) => /Opus/i.test(t)) && shortLeaf.trayBtns.includes('Open out'), `Ask Opus and Open out stay tucked inside More for short answers: ${JSON.stringify(shortLeaf)}`);
+    assert.equal(shortLeaf.knows, 'This page · 1 earlier · story so far', `Quiet receipt drops "knows:" and uses concise words: ${JSON.stringify(shortLeaf)}`);
+
+    // Close Ask so its resting card stands in the margin; then Explain the same spread and close it too.
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dl-leaf', { state: 'detached' });
+    await page.keyboard.press('e');
+    await page.waitForSelector('.ex-leaf .ex-turn');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.ex-leaf', { state: 'detached' });
+
+    // Both resting cards in the Proof night 1920 margin stay short (<= 175px each, <= 340px combined) and open on a press.
+    await page.waitForFunction(() => [...document.querySelectorAll('.book .margin > .gloss')].filter((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 40 && r.height > 20 && r.left >= 0 && r.right <= innerWidth;
+    }).length >= 2);
+    const resting = await page.evaluate(() => {
+      const vis = [...document.querySelectorAll('.book .margin > .gloss')].filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 40 && r.height > 20 && r.left >= 0 && r.right <= innerWidth;
+      });
+      return vis.map((el) => ({
+        isExplain: el.classList.contains('ex-sign'),
+        h: Math.round(el.getBoundingClientRect().height),
+        gxClamp: getComputedStyle(el.querySelector('.gx') || el).webkitLineClamp,
+      }));
+    });
+    assert.ok(resting.length >= 2, `Expected both Explain and Ask resting cards in margin: ${JSON.stringify(resting)}`);
+    for (const card of resting) {
+      assert.ok(card.h <= 175, `Resting margin card must stay short (2-3 lines), got ${JSON.stringify(card)}`);
+    }
+    const combinedH = resting.reduce((sum, c) => sum + c.h, 0);
+    assert.ok(combinedH <= 340, `Explain + Ask resting cards together must stay calm beside the spread (<= 340px), got ${combinedH}: ${JSON.stringify(resting)}`);
+
+    // Clicking the resting Ask margin card opens its full conversation in the leaf.
+    await page.locator('.book .margin > .gloss:not(.ex-sign)').last().click();
+    await page.waitForSelector('.dl-leaf .dl-a .ans-body');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dl-leaf', { state: 'detached' });
+  });
+
   await runner.check('zero uncaught page errors', () => assert.equal(errors.length, 0, errors.join(' | ')));
   await ctx.close();
 } finally {

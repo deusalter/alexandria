@@ -119,6 +119,7 @@ export function agentGloss(agent, opts) {
       'aria-expanded': 'false',
       onclick: () => {
         open = !open;
+        el.classList.toggle('is-expanded', open);
         gx.innerHTML = md(open ? opts.fullText : opts.text);
         toggle.textContent = open ? 'Show less' : 'Read the rest';
         toggle.setAttribute('aria-expanded', open ? 'true' : 'false');

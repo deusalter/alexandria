@@ -213,7 +213,7 @@ try {
     // 2. Quiet knows: line appears and expands on click.
     await page.waitForSelector('.ex-card .ex-knows-toggle', { timeout: 5000 });
     const knowsLabel = (await page.locator('.ex-card .ex-knows-toggle').textContent()).trim();
-    must(knowsLabel.startsWith('knows: '), `Quiet knows line shown: ${knowsLabel}`);
+    must(!/^knows:/i.test(knowsLabel) && /this (chapter|page)/i.test(knowsLabel), `Quiet knows line shown: ${knowsLabel}`);
     await page.click('.ex-card .ex-knows-toggle');
     await page.waitForSelector('.ex-card .ex-knows-list .ex-knows-item', { timeout: 4000 });
     const omit = page.locator('.ex-card .ex-knows-out').first();
