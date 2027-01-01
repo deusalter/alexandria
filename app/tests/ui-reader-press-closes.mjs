@@ -215,7 +215,7 @@ await check('single-page Pages mode (820x800): closing a narrow note card, dicti
   const s1 = await sheetOf(p);
 
   // Narrow note in leaf -> right side
-  await selectIn(p, 'any');
+  const narrowBlk = await selectIn(p, 'any');
   await p.click('.selbar button:text-is("Note")');
   await p.waitForSelector('.reference-leaf .nt:focus');
   await p.keyboard.type('Narrow page note');
@@ -231,7 +231,15 @@ await check('single-page Pages mode (820x800): closing a narrow note card, dicti
   equal(await sheetOf(p), s1, 'left press turns back on single page');
 
   // Narrow note reopened -> left side closes without turning, next press turns back
-  await p.locator('.book mark.hl').first().click();
+  const markPt = await p.evaluate((blk) => {
+    const P = AX.state.page.flow.active;
+    const c = P.col.getBoundingClientRect();
+    const el = P.blocks.get(blk)?.el?.querySelector('mark.hl');
+    const r = el && [...el.getClientRects()].find((q) => q.width > 4 && q.height > 4 && q.left >= c.left && q.right <= c.right);
+    return r ? { x: Math.round((r.left + r.right) / 2), y: Math.round((r.top + r.bottom) / 2) } : null;
+  }, narrowBlk);
+  ok(markPt, 'found visible mark on current single page');
+  await p.mouse.click(markPt.x, markPt.y);
   await p.waitForSelector('.reference-leaf:not([hidden])');
   await p.mouse.click(leftPt.x, leftPt.y);
   await still(p);
