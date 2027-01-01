@@ -756,18 +756,31 @@ try {
   await page.waitForTimeout(300);
   const searchMetrics = await page.evaluate(() => {
     const finder = document.getElementById('finder');
+    const sheet = finder?.querySelector('.fi-sheet');
     const field = finder?.querySelector('.fi-field');
     const input = field?.querySelector('input');
+    const fr = field ? field.getBoundingClientRect() : null;
+    const sr = sheet ? sheet.getBoundingClientRect() : null;
     return {
-      fieldLeft: field ? field.getBoundingClientRect().left : 0,
-      inputLeft: input ? input.getBoundingClientRect().left : 0,
+      innerWidth: window.innerWidth,
+      fieldLeft: fr ? Math.round(fr.left) : 0,
+      fieldTop: fr ? Math.round(fr.top) : 0,
+      sheetRight: sr ? Math.round(sr.right) : 0,
+      inputLeft: input ? Math.round(input.getBoundingClientRect().left) : 0,
       finderDrag: finder ? getComputedStyle(finder).webkitAppRegion : '',
       fieldDrag: field ? getComputedStyle(field).webkitAppRegion : '',
       inputDrag: input ? getComputedStyle(input).webkitAppRegion : '',
     };
   });
   console.log('macOS Search metrics:', searchMetrics);
-  assert.ok(searchMetrics.fieldLeft >= 96, `Expected Search .fi-field left >= 96 to clear traffic lights, got ${searchMetrics.fieldLeft}`);
+  assert.ok(
+    searchMetrics.fieldLeft >= 96 || searchMetrics.fieldTop >= 44,
+    `Expected Search .fi-field to clear traffic lights (left >= 96 or top >= 44), got ${JSON.stringify(searchMetrics)}`
+  );
+  assert.ok(
+    searchMetrics.sheetRight <= searchMetrics.innerWidth + 1,
+    `Expected Search .fi-sheet to fit inside window width, got ${JSON.stringify(searchMetrics)}`
+  );
   assert.equal(searchMetrics.finderDrag, 'no-drag', 'Search overlay must be no-drag');
   assert.equal(searchMetrics.fieldDrag, 'no-drag', 'Search field must be no-drag');
   assert.equal(searchMetrics.inputDrag, 'no-drag', 'Search input must be no-drag');
