@@ -130,7 +130,12 @@ export function buildConversationPrompt({
       ? formatManuscriptMaterialLines(knowsCtx, { anchor })
       : knowsCtx?.isNote
         ? formatNoteMaterialLines(knowsCtx, { anchor })
-        : (() => {
+        : knowsCtx?.isMorning && Array.isArray(knowsCtx.morningItems) && knowsCtx.morningItems.length > 0
+          ? [
+              'On your morning page today:',
+              ...knowsCtx.morningItems.flatMap((it) => ['', `[${it.title} | ${it.ref}]`, it.text]),
+            ]
+          : (() => {
         const lines = [];
         if (anchor && typeof anchor === 'object') {
           if (anchor.title) lines.push(`Work / Title: ${anchor.title}`);

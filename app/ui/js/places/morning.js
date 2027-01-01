@@ -118,7 +118,7 @@ export function mount(main, route, ctx) {
   const name = h('h1', { class: 'mn-day' }, new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }).format(now).replace(',', ''));
   const headRow = h('header', { class: 'mn-head' }, name, h('span', { class: 'mn-where' }, 'Morning page'));
   main.append(page); sheet.append(headRow);
-  let gone = false;
+  let gone = false, visibleThings = [];
   // Where you stopped: the last place you were in, whatever it was.
   const onward = () => { const left = goOn(leftOff(), page.querySelector('[data-id="morning:reading"]')?.getAttribute('href')), late = page.querySelector('.mn-lead:has(.mn-today)')?.getAttribute('href'); if (late && !left?.startsWith(late.split('?')[0])) ctx.go(late); else ctx.go(left && !/^#library\b/.test(left) ? left : (page.querySelector(':is(.mn-reading, .mn-writing):not([data-id="morning:shelf"])') || page.querySelector('.mn-reading'))?.getAttribute('href') || '#library'); };
   // The page an agent made for today while you were away is laid once, signed, and one Step back leaves the app's own.
@@ -181,9 +181,11 @@ export function mount(main, route, ctx) {
       if (getComputedStyle(sheet).getPropertyValue('--below').trim()) over(STEPS[0]); // it is scrolled anyway: nothing is left out
       else if (nearest() && last && !last.contains(document.activeElement)) { last.hidden = true; nearest(); } // one thing fewer is better than a page that is cut
       sheet.classList.toggle('is-grown', full());
+      visibleThings = made.things.filter((t, i) => !things[i].hidden);
     };
     placed = () => { drawing.flatten(); settle(); drawing.draw(); };
     keepSettled(sheet, placed); seen(made.things.filter((t, i) => !things[i].hidden));
+    visibleThings = made.things.filter((t, i) => !things[i].hidden);
     page.classList.add('is-set'); if (back) { back = false; page.querySelector('.mn-it')?.focus(); }
     return Promise.race([drawing.there, new Promise(r => setTimeout(r, 400))]); // the page is seen with its drawing, unless that takes long
   }).catch(e => { console.error(e); if (!gone) ctx.go('#library', { replace: true }); });
@@ -195,6 +197,62 @@ export function mount(main, route, ctx) {
   ctx.onKey(['ArrowRight', 'ArrowDown', 'j'], () => step(1));
   ctx.onKey(['ArrowLeft', 'ArrowUp', 'k'], () => step(-1));
   ctx.onKey(['Enter'], onward);
+  const refOfThing = (t) => {
+    if (!t) return null;
+    if (t.kind === 'marked' || t.kind === 'note') return t.id || null;
+    if (t.kind === 'writing') {
+      if (t.from?.ms && t.from?.n != null) return `${t.from.ms}/${String(t.from.n).padStart(2, '0')}`;
+      if (t.from?.path) return `note:${t.from.path}`;
+      if (t.from?.day) return t.from.day;
+      if (t.href?.startsWith('#studio/')) return t.href.slice('#studio/'.length).split('?')[0];
+    }
+    if (t.kind === 'reading' || t.kind === 'shelf') return t.ref || t.work?.id || null;
+    if (t.kind === 'question') {
+      if (t.id) return t.id;
+      if (t.about) return t.about;
+      if (t.href?.startsWith('#reader/')) {
+        const [id, qs] = t.href.slice('#reader/'.length).split('?');
+        const at = qs && new URLSearchParams(qs).get('at');
+        return at && (/^a-/.test(at) || at.includes(':')) ? at : id;
+      }
+      if (t.href?.startsWith('#studio/')) return t.href.slice('#studio/'.length).split('?')[0];
+      if (t.href?.startsWith('#human-memory/n/')) return 'note:' + decodeURIComponent(t.href.slice('#human-memory/n/'.length).split('?')[0]);
+      if (t.href?.startsWith('#human-memory/')) return decodeURIComponent(t.href.slice('#human-memory/'.length).split('?')[0]);
+    }
+    return null;
+  };
+  const placeOfThing = (t) => {
+    if (!t) return null;
+    const out = {};
+    if (Number.isInteger(t.from?.at) && t.from.at >= 0) out.at = t.from.at;
+    if (t.kind === 'question' && t.agent) {
+      if (typeof t.beside?.words === 'string' && t.beside.words.trim()) out.quote = t.beside.words.trim();
+      if (typeof t.words === 'string' && t.words.trim()) out.question = t.words.trim();
+    } else if (typeof t.words === 'string' && t.words.trim()) {
+      out.quote = t.words.trim().slice(0, 240);
+    }
+    return Object.keys(out).length ? out : null;
+  };
+  const about = () => {
+    const refs = [];
+    const seenRefs = new Set();
+    const places = {};
+    for (const t of visibleThings) {
+      const ref = refOfThing(t);
+      if (!ref) continue;
+      if (!seenRefs.has(ref)) {
+        seenRefs.add(ref);
+        refs.push(ref);
+      }
+      const pl = placeOfThing(t);
+      if (pl) {
+        if (!places[ref]) places[ref] = pl;
+        else if (Array.isArray(places[ref])) places[ref].push(pl);
+        else places[ref] = [places[ref], pl];
+      }
+    }
+    return refs.length ? { refs, ...(Object.keys(places).length ? { places } : {}), title: 'Morning page' } : null;
+  };
   let here = false; set.finally(() => { here = true; });
-  return { get arriving() { return here || gone ? null : set; }, focus: () => page.querySelector('.mn-it'), destroy: () => { gone = true; heard(); } };
+  return { get arriving() { return here || gone ? null : set; }, about, focus: () => page.querySelector('.mn-it'), destroy: () => { gone = true; heard(); } };
 }
