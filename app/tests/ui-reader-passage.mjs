@@ -12,8 +12,8 @@ await t.restart();
 const file = path.join(t.dir, 'notes', workId + '.jsonl');
 const saved = () => fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)) : [];
 const open = async turned => {
-  const p = await t.page('#reader/' + id, { w: 1920, h: 1080, query: '?theme=proof&light=night&nohint', init: keepsNothing });
-  if (turned) { await p.keyboard.press('p'); await p.waitForSelector('.book.turned.spread'); }
+  const p = await t.page('#reader/' + id, { w: 1920, h: 1080, query: '?theme=proof&light=night&nohint', init: keepsNothing, scroll: !turned });
+  await p.waitForSelector(turned ? '.book.turned.spread' : '.book.scrolled');
   return p;
 };
 

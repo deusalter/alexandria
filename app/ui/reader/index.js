@@ -16,7 +16,7 @@ import { makePassage } from './passage.js';
 import { daysHref } from '../js/edge.js';
 import { makePanel, numberOf } from './panel.js';
 import { makeWord, cleanWord } from './word.js';
-import { makeTypeLine, fit, fits } from './type.js';
+import { makeTypeLine, fit, fits, readingType } from './type.js';
 import { makeOriginal } from './original.js';
 import { makeVisit } from './visit.js';
 import { readingTime } from './pace.js';
@@ -69,7 +69,11 @@ export function mount(host, route, ctx) {
   const book = openBook(ctx, route.arg) || openBook(ctx, last) || openBook(ctx, ctx.A.works?.[0]?.id);
   if (!book) { const left = ctx.empty(host); return { destroy() { left?.(); host.replaceChildren(); }, focus() { host.querySelector('a, button')?.focus(); }, show: () => false }; }
   const KEY = { place: 'place.' + book.work.id, last: 'last.' + book.work.id, marks: 'bookmarks.' + book.work.id, leaf: 'leaf.' + book.work.id, original: 'original.' + book.work.id, print: 'printPages.' + book.work.id };
-  let type = fit(store.get('type', {})), printPages = !!store.get(KEY.print, false), at = null, trail = [], dead = false, suspended = false, snapEnv = '', sheetKept = 0, rested = null, named = null, asked = null, late = false;
+  const savedType = store.get('type', null);
+  let type = readingType(store, ctx.A), printPages = !!store.get(KEY.print, false), at = null, trail = [], dead = false, suspended = false, snapEnv = '', sheetKept = 0, rested = null, named = null, asked = null, late = false;
+  if (!ctx.quote && !ctx.trial && typeof savedType?.turned !== 'boolean' && type.turned) {
+    store.set('type', { ...(savedType && typeof savedType === 'object' ? savedType : {}), turned: true });
+  }
   const visit = makeVisit({ store, work: book.work.id, place: KEY.place, last: KEY.last, all: () => all, upTo: (id) => upTo(id) });
   const opened = (id) => { if (!book.work.guide) store.set('last.reader', id); store.set(KEY.last, id); };   // the chapter you read last, in all your books and in this one
 
@@ -1767,7 +1771,7 @@ export function mount(host, route, ctx) {
     addEventListener('alexandria:closing', closing);
     for (const b of bars) b.addEventListener('wheel', overBar, { passive: false });
     ro.observe(root); ro.observe(foot);
-    type = fit(store.get('type', {}));
+    type = readingType(store, ctx.A);
     const resized = flow.resume();
     const changed = resized || envKey() !== snapEnv;
     pace?.resume?.();

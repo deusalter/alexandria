@@ -343,7 +343,7 @@ try {
         await page.click('.read-foot button:text-is("Pages")');
         await page.waitForSelector('.reading-host.turning .book [data-block]');
       } else if (c.mode === 'scrolled' && isTurned) {
-        await page.click('.read-foot button:text-is("Scroll")');
+        await page.click('.read-foot button:text-is("Pages")');
         await page.waitForSelector('.reading-host:not(.turning) .book [data-block]');
       }
 

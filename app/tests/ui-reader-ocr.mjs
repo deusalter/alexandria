@@ -249,6 +249,11 @@ try {
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(buildChapter(done)) });
     });
 
+    await fetch(`${srv.baseUrl}/api/state`, {
+      method: 'PUT',
+      headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'type', value: { turned: false } }),
+    });
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#reader/${scanWorkId}`, { waitUntil: 'load' });
     await page.waitForSelector('.reading-host.scan .ocr-foot .ocr-start');
     await page.locator('.ocr-foot .ocr-start').click();

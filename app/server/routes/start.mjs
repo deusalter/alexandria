@@ -1,4 +1,5 @@
 import { getStateWithMeta } from '../writes.mjs';
+import { hasReadingHistory } from '../reading/sessions.mjs';
 import { readFile } from 'node:fs/promises';
 import { atomicWriteFile, safeResolve } from '../fs-atomic.mjs';
 
@@ -156,9 +157,14 @@ export const routes = [
     method: 'GET',
     path: '/api/start.js',
     async handler(_req, res, { archiveDir }) {
-      const [{ state, meta }, counts, cuts] = await Promise.all([getStateWithMeta(archiveDir), pageCounts(archiveDir), chunkCuts(archiveDir)]);
+      const [{ state, meta }, counts, cuts, hasReading] = await Promise.all([
+        getStateWithMeta(archiveDir),
+        pageCounts(archiveDir),
+        chunkCuts(archiveDir),
+        hasReadingHistory(archiveDir),
+      ]);
       const body = Buffer.from(
-        script(state, meta) +
+        script(state, { ...meta, hasReading }) +
         'window.ALEXANDRIA_PAGE_COUNTS = ' + JSON.stringify(counts) + ';\n' +
         'window.ALEXANDRIA_CHUNK_CUTS = ' + JSON.stringify(cuts) + ';\n',
         'utf8',

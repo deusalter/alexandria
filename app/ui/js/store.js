@@ -308,6 +308,42 @@ export const store = {
   when(key) { return key in memory ? Math.max(keySeq[key] || 0, (META.keys && META.keys[key]) || 0) / 1000 : 0; },
   /** Whether a saved reading place exists for this chapter, or you are at a passage in it that you came for. */
   hasPlace(textId) { return Object.entries(memory).some(([k, v]) => (k === 'visiting' || k.startsWith('place.')) && v && v.textId === textId); },
+  /** Whether this archive already has a saved reading place or reading record (ignoring a welcome mark placed before first reading). */
+  hasReadingHistory() {
+    if (!forgot && META.hasReading) return true;
+    const pharosTextIds = new Set();
+    for (const [k, v] of Object.entries(memory)) {
+      if (k.startsWith('place.') && v && typeof v === 'object' && v.fromPharos && typeof v.textId === 'string') {
+        pharosTextIds.add(v.textId);
+      }
+    }
+    for (const [k, v] of Object.entries(memory)) {
+      if (v == null) continue;
+      if (k === 'visiting') return true;
+      if (k === 'last.reader') {
+        if (typeof v === 'string' && pharosTextIds.has(v)) continue;
+        return true;
+      }
+      if (k.startsWith('place.')) {
+        if (v && typeof v === 'object' && typeof v.textId === 'string') {
+          if (v.fromPharos) continue;
+          return true;
+        }
+        continue;
+      }
+      if (k.startsWith('last.') && typeof v === 'string' && (k.startsWith('last.w-') || v.startsWith('t-'))) {
+        if (pharosTextIds.has(v)) continue;
+        return true;
+      }
+      if (k.startsWith('furthest.') || k.startsWith('said.') || k.startsWith('leaf.') || k.startsWith('original.')) {
+        return true;
+      }
+      if (k.startsWith('bookmarks.') && Array.isArray(v) && v.length > 0) {
+        return true;
+      }
+    }
+    return false;
+  },
   set(key, value, { immediate = false } = {}) {
     if (FORBIDDEN.has(key)) return;
     forgot = false;
