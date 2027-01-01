@@ -284,7 +284,7 @@ function agents(host) {
     }
   }
 
-  fetchAgents().then(got => {
+  fetchAgents({ force: true }).then(got => {
     if (!list.isConnected) return;
     found = got;
     fresh = newlyInstalled(got);
