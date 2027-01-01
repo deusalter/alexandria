@@ -6,7 +6,7 @@ import { h, shape } from '../js/dom.js';
 import { mountTable } from './table.js';
 import { mountFolderHome } from './home.js';
 import { makeQuickThoughtBar } from './thought.js';
-import { nn, UNTITLED } from './basics.js';
+import { nn, savedChapterOf, UNTITLED } from './basics.js';
 
 const projHomeHref = (p) => (p.notesOnly ? `#studio/folder/${enc(p.folder)}` : `#studio/${p.leadWork.id}/home`);
 const projWriteHref = (p, w = p.leadWork) => (p.notesOnly ? `#studio/folder/${enc(p.folder)}` : `#studio/${w.id}/${nn(w.stoppedN)}`);
@@ -303,11 +303,9 @@ export function mountProjects(host, route, ctx) {
 
   function savedPlacesQuery() {
     const pairs = [];
-    const lastStudio = String(ctx.store?.get?.('last.studio', '') || '');
-    const [lastId, lastCh] = lastStudio.split('/');
     for (const m of ctx.A?.manuscripts || []) {
-      const saved = ctx.store?.get?.('place.' + m.id, null);
-      const n = Number(saved?.n) || (m.id === lastId ? Number(lastCh) : 0);
+      const saved = savedChapterOf(m, ctx.store);
+      const n = Number(saved?.n || 0);
       if (Number.isInteger(n) && n > 0) pairs.push(`${m.id}:${n}`);
     }
     return pairs.length ? `?places=${encodeURIComponent(pairs.join(','))}` : '';

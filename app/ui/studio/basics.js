@@ -22,3 +22,39 @@ export const awaited = (all, store) => {
   const kept = store.get(WORDS, null);
   return kept ? (all || []).find((ms) => begins(kept, ms)) : undefined;
 };
+
+/** Saved chapter for a manuscript from `place.<id>` or `last.studio` (whichever is newer), or null. */
+export function savedChapterOf(ms, store, { chapters = ms?.chapters || [] } = {}) {
+  if (!ms || !chapters.length) return null;
+  const find = (n) => (Number.isInteger(n) && n > 0 ? chapters.find((c) => Number(c.n) === n) || null : null);
+  const saved = store?.get?.('place.' + ms.id, null);
+  const placeCh = saved && (!saved.kind || saved.kind === 'chapter') ? find(Number(saved.n)) : null;
+  const lastRaw = String(store?.get?.('last.studio', '') || '');
+  const [lastId, lastChStr] = lastRaw.split('/');
+  const lastCh = lastId === ms.id ? find(Number(lastChStr)) : null;
+  if (placeCh && lastCh && placeCh !== lastCh && (store?.when?.('last.studio') || 0) > (store?.when?.('place.' + ms.id) || 0)) {
+    return lastCh;
+  }
+  return placeCh || lastCh || null;
+}
+
+/** Single source for which chapter of a manuscript is "where you stopped":
+    shared by the dashboard card, the left bar's word beside Studio, Continue/Write, and All projects.
+    Never mutates store. */
+export function stoppedChapterOf(ms, store, { chapters = ms?.chapters || [], proseOf = null } = {}) {
+  if (!ms || !chapters.length) return null;
+  const saved = savedChapterOf(ms, store, { chapters });
+  if (saved) return saved;
+  const hasWords = (c) => {
+    if (proseOf) return Boolean(String(proseOf(c.n) || '').trim());
+    if (typeof c.rawText === 'string') return Boolean(c.rawText.trim());
+    if (Array.isArray(c.text) && c.text.length) return c.text.some((p) => String(p || '').trim());
+    return (c.words || 0) > 0 || Boolean(c.hasFullText);
+  };
+  let best = null;
+  for (const c of chapters) {
+    if (!hasWords(c)) continue;
+    if (!best || String(c.lastEdited || '') >= String(best.lastEdited || '')) best = c;
+  }
+  return best || chapters[0];
+}
