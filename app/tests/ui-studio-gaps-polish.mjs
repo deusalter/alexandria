@@ -539,6 +539,7 @@ try {
 
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=selvedge&light=day#studio/${wcId}/01`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => Boolean(window.AX?.state?.page?.view));
+    await page.evaluate(() => document.fonts.ready);
 
     // 1. Multi-paragraph Word comment renders on two lines in the margin.
     await page.locator('.writing-page .note.word-note .nt').first().waitFor({ state: 'visible', timeout: 8000 });
@@ -551,27 +552,7 @@ try {
     assert.equal(multiLine.ws, 'pre-wrap', 'signed Word comment must preserve paragraph breaks');
     assert.ok(multiLine.h >= multiLine.lh * 1.6, `multi-paragraph Word comment must wrap onto two lines: ${JSON.stringify(multiLine)}`);
 
-    // 2. Narrow Selvedge view: dock reply has position: relative so ::before aligns with the reply, not parent top.
-    await page.setViewportSize({ width: 920, height: 760 });
-    await page.waitForFunction(() => document.querySelector('.writing-page')?.classList.contains('narrow'));
-    await page.locator('.writing-page .ed-mark').first().click();
-    await page.locator('.desk-dock .note.word-reply').waitFor({ state: 'visible', timeout: 8000 });
-    const dockReply = await page.evaluate(() => {
-      const reply = document.querySelector('.desk-dock .note.word-reply');
-      const cs = getComputedStyle(reply);
-      const nt = document.querySelector('.desk-dock .note.word-note .nt');
-      return { pos: cs.position, ws: getComputedStyle(nt).whiteSpace };
-    });
-    assert.equal(dockReply.pos, 'relative', 'Selvedge docked reply must be position: relative so ::before stays on the reply');
-    assert.equal(dockReply.ws, 'pre-wrap', 'docked multi-paragraph Word comment must keep white-space: pre-wrap');
-
-    // Close dock and widen back.
-    await page.keyboard.press('Escape');
-    await page.locator('.desk-dock').waitFor({ state: 'hidden', timeout: 5000 });
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.waitForFunction(() => !document.querySelector('.writing-page')?.classList.contains('narrow'));
-
-    // 3. Long ranged Word comment keeps .ed-commented after scrolling past ax-word-start.
+    // 2. Long ranged Word comment keeps .ed-commented after scrolling past ax-word-start.
     await page.evaluate(() => {
       const sc = document.querySelector('.writing-page .cm-scroller');
       sc.scrollTop = sc.scrollHeight;
@@ -593,14 +574,14 @@ try {
     });
     assert.equal(hasLongTint.ok, true, `long ranged Word comment must keep .ed-commented highlight after its start scrolls above viewport: ${JSON.stringify(hasLongTint)}`);
 
-    // Scroll back to top for curly quote + anchor cleanup checks.
+    // Scroll back to top for curly quote + anchor cleanup + narrow dock checks.
     await page.evaluate(() => {
       const sc = document.querySelector('.writing-page .cm-scroller');
       sc.scrollTop = 0;
     });
     await page.waitForFunction(() => [...document.querySelectorAll('.writing-page .cm-line')].some((l) => l.textContent.includes('grey sea')));
 
-    // 4. Typing " right after <!-- ax-word-start 0 --> produces opening curly quote “ (not ”).
+    // 3. Typing " right after <!-- ax-word-start 0 --> produces opening curly quote “ (not ”).
     await page.evaluate(() => {
       const view = window.AX.state.page.view;
       const doc = view.state.doc.toString();
@@ -614,7 +595,7 @@ try {
     await page.keyboard.press('Control+z');
     await page.keyboard.press('Control+z');
 
-    // 5. Deleting a Word comment mark with Backspace twice removes its ax-word-end, replies, and paired ax-word-start; Ctrl+Z restores all.
+    // 4. Deleting a Word comment mark with Backspace twice removes its ax-word-end, replies, and paired ax-word-start; Ctrl+Z restores all.
     await page.evaluate(() => {
       const view = window.AX.state.page.view;
       const doc = view.state.doc.toString();
@@ -630,6 +611,20 @@ try {
     await page.keyboard.press('Control+z');
     const afterUndo = await page.evaluate(() => window.AX.state.page.view.state.doc.toString());
     assert.ok(afterUndo.includes('ax-word-start 0') && afterUndo.includes('ax-word-end 0'), 'Ctrl+Z must restore both the Word comment and its start anchor');
+
+    // 5. Narrow Selvedge view: dock reply has position: relative so ::before aligns with the reply, not parent top.
+    await page.setViewportSize({ width: 920, height: 760 });
+    await page.waitForFunction(() => document.querySelector('.writing-page')?.classList.contains('narrow'));
+    await page.locator('.writing-page .ed-mark').first().click();
+    await page.locator('.desk-dock .note.word-reply').waitFor({ state: 'visible', timeout: 8000 });
+    const dockReply = await page.evaluate(() => {
+      const reply = document.querySelector('.desk-dock .note.word-reply');
+      const cs = getComputedStyle(reply);
+      const nt = document.querySelector('.desk-dock .note.word-note .nt');
+      return { pos: cs.position, ws: getComputedStyle(nt).whiteSpace };
+    });
+    assert.equal(dockReply.pos, 'relative', 'Selvedge docked reply must be position: relative so ::before stays on the reply');
+    assert.equal(dockReply.ws, 'pre-wrap', 'docked multi-paragraph Word comment must keep white-space: pre-wrap');
 
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await ctx.close();
