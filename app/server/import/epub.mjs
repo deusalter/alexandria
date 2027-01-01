@@ -1603,14 +1603,14 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     throw httpError(413, 'EPUB archive exceeds the maximum allowed size.');
   }
   if (!hasZipMagic(buf)) {
-    throw httpError(400, 'File is not a valid EPUB archive.');
+    throw httpError(400, 'This file is damaged, or is not really an EPUB.');
   }
 
   let zip;
   try {
     zip = new AdmZip(buf);
   } catch {
-    throw httpError(400, 'File is not a valid EPUB archive.');
+    throw httpError(400, 'This file is damaged, or is not really an EPUB.');
   }
 
   validateEpubZip(buf, zip);
@@ -1618,7 +1618,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   // 1. Read META-INF/container.xml
   const containerXml = readZipText(zip, 'META-INF/container.xml');
   if (!containerXml) {
-    throw httpError(400, 'EPUB is missing META-INF/container.xml.');
+    throw httpError(400, 'This file is damaged, or is not really an EPUB.');
   }
   assertSafeXml(containerXml, 'META-INF/container.xml');
 

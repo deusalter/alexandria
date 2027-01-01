@@ -1866,7 +1866,10 @@ export function parseExplicitChapterInfo(headingText) {
       : (romanToInt(numStr) ?? wordNumberToInt(numStr));
     const rest = m[3].replace(/^[\s.:—–-]+/, '').replace(/\.$/, '').trim();
     if (num !== null) {
-      return { unit, number: num, label: `${unit} ${num}`, rest };
+      // "Chapter One" stays "Chapter One": a number written as a word is a word of the book.
+      const worded = !/^\d+$/.test(numStr) && romanToInt(numStr) === null;
+      const word = numStr === numStr.toUpperCase() || numStr === numStr.toLowerCase() ? numStr[0].toUpperCase() + numStr.slice(1).toLowerCase() : numStr;
+      return { unit, number: num, label: `${unit} ${worded ? word : num}`, rest };
     }
   }
 
