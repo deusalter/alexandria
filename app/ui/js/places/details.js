@@ -11,6 +11,7 @@ import { emit, on } from '../bus.js';
 import { measureChapterBreaks as sharedMeasureChapterBreaks } from '../book-pages-browser.js';
 import { h, picture as pictureOf } from '../dom.js';
 import { iso as localIso } from '../mind/dates.js';
+import { toNote } from '../mind/folders.js';
 import { offer, takesBack } from '../mind/templates.js';
 import { choice, count, markChoice, roam, toast } from '../pieces.js';
 import { lastLineChoice, stillReading, tell, through, youSay } from '../read.js';
@@ -829,8 +830,26 @@ export function mountDetails(page, app, w) {
 
   const descSlot = h('div', { class: 'bs-desc-slot', hidden: true });
   const editBtn = h('button', { type: 'button', class: 'word bs-edit-btn', onclick: () => editSheet.open() }, 'Edit details');
+  const linkedRow = h('div', { class: 'bs-action-row bs-linked-row', hidden: true });
+  async function loadBookBacklinks() {
+    try {
+      const res = await api('GET', `/api/works/${encodeURIComponent(w.id)}/backlinks`);
+      if (dead || !linkedRow.isConnected) return;
+      const seen = new Set();
+      const notes = (res?.backlinks || []).filter(b => b?.path && !seen.has(b.path) && seen.add(b.path));
+      linkedRow.hidden = !notes.length;
+      if (!notes.length) return;
+      linkedRow.replaceChildren(
+        h('span', { class: 'bs-action-label' }, 'Linked from'),
+        h('span', { class: 'bs-action-items' },
+          ...notes.slice(0, 8).map(b => h('a', { class: 'word', href: toNote(b.path) }, b.title || b.path)),
+          notes.length > 8 ? h('span', { class: 'bs-action-val' }, `+${notes.length - 8} more`) : null),
+      );
+    } catch {}
+  }
+  loadBookBacklinks();
   const metaLine = h('div', { class: 'bs-meta-line' });
-  const underEl = h('div', { class: 'bs-under' }, descSlot, noteWrap, addedRow, movedRow, mendedRow, metaLine);
+  const underEl = h('div', { class: 'bs-under' }, descSlot, noteWrap, addedRow, movedRow, mendedRow, linkedRow, metaLine);
   const tableEl = h('section', { class: 'bs-table' }, bookHit, underEl);
 
   const tabsEl = h('div', { class: 'bs-tabs', role: 'tablist', 'aria-label': 'In this book' });

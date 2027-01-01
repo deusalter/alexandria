@@ -7,7 +7,7 @@ import { h, orWords } from '../dom.js';
 import { inSight, putBack, recall } from '../in-sight.js';
 import { keyed } from '../commands.js';
 import { announce, clearToast, nothing, nowhere, toast } from '../pieces.js';
-import { go, guardAutoScroll, isAutoPicked, placeName, replace } from '../router.js';
+import { go, guardAutoScroll, isAutoPicked, openTarget, placeName, replace } from '../router.js';
 import { capitals } from '../script.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -106,31 +106,67 @@ export async function note(P, at) {
   };
   const { learn: learned, find: resolved } = linksOf(n.outgoingLinks);
   const leads = new WeakMap(); // each link on the page: what is written in it
+  const bookHref = b => (b.textId ? '#reader/' + b.textId + (b.blockId ? '?at=' + encodeURIComponent(b.blockId) : '') : openTarget(b.workId));
+  const chooseBook = (anchorEl, list) => {
+    const items = list.map(b => ({
+      label: [b.short || b.title, b.author, b.year || b.edition].filter(Boolean).join(' · '),
+      act: () => go(bookHref(b)),
+    }));
+    if (anchorEl?.isConnected) openMenu(anchorEl, items, { label: 'Choose a book' });
+    else if (items[0]) items[0].act();
+  };
+  const chooseNote = (anchorEl, list, target, openBeside) => {
+    const items = list.map(p => ({
+      label: p.replace(/\.(?:md|markdown)$/i, '').split('/').join(' › '),
+      act: () => {
+        if (openBeside && P.openBeside) return P.openBeside(p, { at: placeAfter(target, p) || null });
+        return lead(p, undefined, placeAfter(target, p));
+      },
+    }));
+    if (anchorEl?.isConnected) openMenu(anchorEl, items, { label: 'Choose a note' });
+    else if (items[0]) items[0].act();
+  };
   const link = (target, shown) => {
     target = target.trim();
     const l = resolved(target),
       path = l && l.resolvedPath,
-      day = l && !path && dayAt(target),
+      book = l && !path && l.book,
+      bookChoice = l && !path && !book && l.bookCandidates?.length > 1 ? l.bookCandidates : null,
+      noteChoice = l && !path && !book && !bookChoice && l.status === 'ambiguous' && l.candidates?.length > 1 ? l.candidates : null,
+      day = l && !path && !book && !bookChoice && !noteChoice && dayAt(target),
       place = path ? placeAfter(target, path) : target.slice(1),
       here = target[0] === '#' || (!!place && !!path && path === P.path); // in this note: it goes there each time, and nothing is read again
     const a = h(
       'a',
       {
-        class: 'wl' + (l && !path && !day ? ' new' : ''),
-        'data-to': path ? null : target,
-        href: path ? toNote(path) + spotAt(place) : day ? toDay(day) : '#',
+        class: 'wl' + (l && !path && !book && !bookChoice && !noteChoice && !day ? ' new' : ''),
+        'data-to': path || book ? null : target,
+        'data-book': book ? book.workId : null,
+        'data-book-text': book?.textId || null,
+        'data-book-chapter': book?.chapterTitle || null,
+        href: path ? toNote(path) + spotAt(place) : book ? bookHref(book) : day ? toDay(day) : '#',
         onclick: here
           ? e => {
               if (e.ctrlKey || e.metaKey || e.shiftKey) return;
               e.preventDefault();
               arrive(place);
             }
-          : path || day
-            ? null
-            : e => {
+          : bookChoice
+            ? e => {
                 e.preventDefault();
-                follow(target, undefined, !P.beside && (e.ctrlKey || e.metaKey));
-              },
+                chooseBook(e.currentTarget, bookChoice);
+              }
+            : noteChoice
+              ? e => {
+                  e.preventDefault();
+                  chooseNote(e.currentTarget, noteChoice, target, !P.beside && (e.ctrlKey || e.metaKey));
+                }
+              : path || book || day
+                ? null
+                : e => {
+                    e.preventDefault();
+                    follow(target, undefined, !P.beside && (e.ctrlKey || e.metaKey), e.currentTarget);
+                  },
       },
       shown,
     );
@@ -143,7 +179,7 @@ export async function note(P, at) {
     for (const step of way.split('/')) if (step === '..') at.pop(); else if (step && step !== '.') at.push(step);
     return at.join('/');
   };
-  async function follow(target, from, openBeside = false) {
+  async function follow(target, from, openBeside = false, triggerEl = null) {
     // a link typed a moment ago, or to a note that does not exist yet; from: the note it is written in, when that is shown in this one
     if (!from && target.startsWith('#')) return arrive(target.slice(1));
     await save(); // a new note has its place only now
@@ -154,17 +190,21 @@ export async function note(P, at) {
         if (openBeside && P.openBeside) return P.openBeside(path, { at: placeAfter(target, path) || null });
         return lead(path, undefined, placeAfter(target, path));
       }
+      if (x?.status === 'ambiguous' && x.candidates?.length > 1) {
+        return chooseNote(triggerEl, x.candidates, target, openBeside);
+      }
       if (x?.chapter) return go('#studio/' + x.chapter.id); // what you link to is in the Studio now
+      if (x?.book) return go(bookHref(x.book));
+      if (x?.bookCandidates?.length > 1) return chooseBook(triggerEl, x.bookCandidates);
       const day = dayAt(target);
       if (day) return go(toDay(day));
+      // A name that exists nowhere never makes a file by the press alone: open an unsaved new note with that name.
       const to = target.split('#')[0].replace(/^\/+/, ''),
         home = from ? parent(from) : P.folder,
-        folder = /^\.\.?\//.test(to) ? walk(home, parent(to)) : to.includes('/') ? parent(to) : home;
-      const made = await api('POST', '/api/notes/file', { folder, title: to.split('/').pop(), content: '' });
-      forget();
-      nowMade(made.note.path);
-      if (openBeside && P.openBeside) return P.openBeside(made.note.path);
-      lead(made.note.path);
+        folder = /^\.\.?\//.test(to) ? walk(home, parent(to)) : to.includes('/') ? parent(to) : home,
+        nameOnly = to.split('/').pop().replace(/\.(?:md|markdown)$/i, '').trim();
+      const baseHref = [HOME + '/new', enc(folder)].filter(Boolean).join('/');
+      go(nameOnly ? `${baseHref}?name=${encodeURIComponent(nameOnly)}` : baseHref);
     } catch (e) {
       failed(e);
     }
@@ -223,6 +263,8 @@ export async function note(P, at) {
     'data-kept': 'yes',
     spellcheck: 'true',
   });
+  const prefilledName = Boolean(!P.path && P.called);
+  let nameEdited = false;
   title.value = untitled ? P.called || '' : stem(P.path);
   const heading = h('h1', { class: 'sr-only', id: 'note-name' }, title.value || 'Untitled'); // the name is a field, so the page has its heading beside it
   const fit = () => {
@@ -650,7 +692,7 @@ export async function note(P, at) {
   }
   P.follow = () => inTurn(catchUp);
   // What the Graph draws of a note: its name, and what it leads to.
-  const drawnOf = x => JSON.stringify([x.path, x.title, (x.outgoingLinks || []).map(l => l.resolvedPath || l.target)]);
+  const drawnOf = x => JSON.stringify([x.path, x.title, (x.outgoingLinks || []).map(l => l.resolvedPath || l.book?.workId || l.target)]);
   let drawn = drawnOf(n),
     closed = n.allowAgents === false, // your words in it stay as private as it is
     held = Boolean(n.agentHeld),
@@ -694,7 +736,7 @@ export async function note(P, at) {
     let asked = title.value,
       named = true;
     const name = fileName(asked);
-    if (blank(text) && !name) return;
+    if (blank(text) && (!name || (prefilledName && !nameEdited))) return;
     const post = title => {
       const payload = {
         folder: P.folder,
@@ -702,7 +744,7 @@ export async function note(P, at) {
         content: text,
         clientKey: draftKey,
         ...((begun?.startClosed || templateStartedClosed) ? { startClosed: true } : {}),
-        ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }),
+        ...(chosen || (prefilledName && P.folder) ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }),
       };
       const ka = Boolean(opts.keepalive && JSON.stringify(payload).length < 60000);
       if (ka) keepaliveSent = 'POST:' + P.folder + ':' + title + ':' + text;
@@ -933,7 +975,7 @@ export async function note(P, at) {
     fit();
   }
   title.addEventListener('focus', () => { titleEdited = false; });
-  title.addEventListener('input', () => { keepaliveSent = null; titleEdited = true; fit(); nameIn(); });
+  title.addEventListener('input', () => { keepaliveSent = null; titleEdited = true; nameEdited = true; fit(); nameIn(); });
   title.addEventListener('keydown', e => {
     const down = e.key === 'ArrowDown' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && (
       title.selectionStart === title.value.length ||

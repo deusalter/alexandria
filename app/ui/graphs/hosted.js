@@ -344,6 +344,7 @@ export function hosted(g) {
     cancelOpening();
     cancelFlash(false);
     chosenChapter = null;
+    if (chosen < 0 && chosenLink < 0) before ??= { view: g.view(), away };
     if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
     g.choose((chosen = i));
     beside();
@@ -438,6 +439,7 @@ export function hosted(g) {
     cancelOpening();
     cancelFlash(false);
     chosenChapter = null;
+    if (chosen < 0 && chosenLink < 0) before ??= { view: g.view(), away };
     if (chosen >= 0) g.choose((chosen = -1));
     g.chooseLink((chosenLink = k));
     beside();
@@ -499,7 +501,7 @@ export function hosted(g) {
     if (opening && opening.id === id) return true;
     cancelOpening();
     cancelFlash(false);
-    const snap = { view: g.view(), away };
+    const snap = before ? { view: before.view, away: before.away } : { view: g.view(), away };
     if (instant || reducedMotion()) {
       say({ type: 'graph.open', id, view: snap.view, away: snap.away });
       return true;
@@ -535,7 +537,10 @@ export function hosted(g) {
       regionLit = false;
       before = null;
       beside();
-      if (m.view != null) {
+      const wantsWhole = !m.away && !m.selected;
+      if (wantsWhole) {
+        g.whole();
+      } else if (m.view != null) {
         const cur = g.view?.();
         const view = cur && !('books' in cur) && typeof m.view === 'object' && 'books' in m.view ? m.view.books : m.view;
         if (g.restore) g.restore(view);
@@ -699,7 +704,10 @@ export function hosted(g) {
     else if (e.key === '0') whole();
     else if (e.key === 'i' || e.key === 'I') does.inspect();
     else if (e.key === 'Enter' && (chosenChapter || chosen >= 0)) {
-      if (chosenChapter) say({ type: 'graph.open', id: chosenChapter, view: g.view(), away });
+      if (chosenChapter) {
+        const snap = before ? { view: before.view, away: before.away } : { view: g.view(), away };
+        say({ type: 'graph.open', id: chosenChapter, view: snap.view, away: snap.away });
+      }
       else openWithMotion(chosen);
     }
     else if (e.key === 'Escape') {
@@ -717,6 +725,7 @@ export function hosted(g) {
 
   Object.assign((window.graph ??= {}), {
     view: g.view,
+    beforeView: () => (before ? { view: before.view, away: before.away } : null),
     at: g.at,
     resting: g.sched.isResting,
     legend: () => !!legend(),
