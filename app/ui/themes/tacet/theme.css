@@ -223,7 +223,8 @@ html[data-theme=tacet] .t-score-frame {
   border: 1px solid var(--tc-rule, var(--rule));
 }
 html[data-theme=tacet] .st-book.yours .t-score-frame { left: calc(10 * var(--u)); }
-html[data-theme=tacet] .st-book.face:not(.st-has-pic, .yours, .lib-pocket) { padding-left: calc(28 * var(--u)); }
+html[data-theme=tacet] .shelf:not(.cover-only) .st-book.face:not(.st-has-pic, .yours, .lib-pocket) { padding-left: calc(28 * var(--u)); }
+html[data-theme=tacet] .cover-only :is(.t-quarter, .t-score-frame) { display: none; }
 html[data-theme=tacet] .st-spine { inset: max(calc(11 * var(--u)), 4.6%) 0; font-family: var(--f-text); font-weight: 400; }
 /* Mounted pale score-paper title plates — only where fitScorePlate verified the plate fits inside the spine and leaves cloth clear */
 html[data-theme=tacet] .st-book.t-plated .st-spine > span {

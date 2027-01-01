@@ -166,30 +166,9 @@ html[data-theme=glossa][data-light=night] .st-book {
   border-color: rgba(212, 200, 178, .18);
   box-shadow: inset 1px 0 0 rgba(255, 242, 214, .09), 0 2px 0 rgba(0, 0, 0, .54);
 }
-/* Sculpted horizontal raised sewing bands (hubs) across standing calfskin folio spines */
-html[data-theme=glossa] .st-book:not(.face, .yours, .offered, .unknown, .lib-stack, .lib-label) {
-  background-image:
-    linear-gradient(180deg,
-      transparent 0%,
-      transparent 55.5%, rgba(255, 242, 212, .16) 56.2%, rgba(0, 0, 0, .42) 57.6%, transparent 58.6%,
-      transparent 69.5%, rgba(255, 242, 212, .16) 70.2%, rgba(0, 0, 0, .42) 71.6%, transparent 72.6%,
-      transparent 83.5%, rgba(255, 242, 212, .16) 84.2%, rgba(0, 0, 0, .42) 85.6%, transparent 86.6%,
-      transparent 100%),
-    linear-gradient(90deg,
-      rgba(255, 245, 224, .18) 0%, rgba(255, 245, 224, .05) 18%,
-      transparent 48%, rgba(0, 0, 0, .15) 80%, rgba(0, 0, 0, .30) 100%);
-}
-html[data-theme=glossa][data-light=night] .st-book:not(.face, .yours, .offered, .unknown, .lib-stack, .lib-label) {
-  background-image:
-    linear-gradient(180deg,
-      transparent 0%,
-      transparent 55.5%, rgba(255, 238, 206, .13) 56.2%, rgba(0, 0, 0, .56) 57.6%, transparent 58.6%,
-      transparent 69.5%, rgba(255, 238, 206, .13) 70.2%, rgba(0, 0, 0, .56) 71.6%, transparent 72.6%,
-      transparent 83.5%, rgba(255, 238, 206, .13) 84.2%, rgba(0, 0, 0, .56) 85.6%, transparent 86.6%,
-      transparent 100%),
-    linear-gradient(90deg,
-      rgba(255, 242, 216, .14) 0%, rgba(255, 242, 216, .04) 18%,
-      transparent 48%, rgba(0, 0, 0, .18) 78%, rgba(0, 0, 0, .36) 100%);
+/* Sculpted horizontal raised sewing bands (positioned by spineFreeBand strictly in free space below the title) */
+html[data-theme=glossa] .gl-bands {
+  position: absolute; inset: 0; pointer-events: none;
 }
 /* Limp terracotta-parchment wrappers for the person's own manuscripts */
 html[data-theme=glossa] .st-book.yours {
@@ -200,18 +179,16 @@ html[data-theme=glossa] .st-book.yours {
 }
 html[data-theme=glossa] .gl-stitches {
   position: absolute; inset: 0; pointer-events: none;
+}
+html[data-theme=glossa] .st-book.yours.face .gl-stitches {
+  width: calc(13 * var(--u)); left: 0; right: auto;
   background-image:
     repeating-linear-gradient(90deg, transparent 0 calc(2.5 * var(--u)), rgba(52, 18, 8, .54) calc(2.5 * var(--u)) calc(6.5 * var(--u)), rgba(255, 234, 204, .28) calc(6.5 * var(--u)) calc(7.5 * var(--u)), transparent calc(7.5 * var(--u)) calc(10 * var(--u))),
     repeating-linear-gradient(90deg, transparent 0 calc(2.5 * var(--u)), rgba(52, 18, 8, .54) calc(2.5 * var(--u)) calc(6.5 * var(--u)), rgba(255, 234, 204, .28) calc(6.5 * var(--u)) calc(7.5 * var(--u)), transparent calc(7.5 * var(--u)) calc(10 * var(--u))),
     repeating-linear-gradient(90deg, transparent 0 calc(2.5 * var(--u)), rgba(52, 18, 8, .54) calc(2.5 * var(--u)) calc(6.5 * var(--u)), rgba(255, 234, 204, .28) calc(6.5 * var(--u)) calc(7.5 * var(--u)), transparent calc(7.5 * var(--u)) calc(10 * var(--u)));
-  background-size: 86% calc(2.4 * var(--u));
-  background-position: center 59%, center 74%, center 88%;
-  background-repeat: no-repeat;
-}
-html[data-theme=glossa] .st-book.yours.face .gl-stitches {
-  width: calc(13 * var(--u)); left: 0; right: auto;
   background-size: 76% calc(2.4 * var(--u));
   background-position: center 22%, center 50%, center 78%;
+  background-repeat: no-repeat;
 }
 html[data-theme=glossa] .stand.live .st-stage > .st-book {
   transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1), translate var(--m-2);
@@ -242,7 +219,8 @@ html[data-theme=glossa] .gl-rings {
   outline-offset: calc(-3 * var(--u));
 }
 html[data-theme=glossa] .st-book.yours .gl-rings { left: calc(15 * var(--u)); }
-html[data-theme=glossa] .st-book.face:not(.st-has-pic, .lib-pocket) { padding-left: calc(28 * var(--u)); }
+html[data-theme=glossa] .shelf:not(.cover-only) .st-book.face:not(.st-has-pic, .lib-pocket) { padding-left: calc(28 * var(--u)); }
+html[data-theme=glossa] .cover-only :is(.gl-hinge, .gl-rings, .gl-stitches) { display: none; }
 html[data-theme=glossa] .st-spine { inset: max(calc(11 * var(--u)), 4.6%) 0; font-family: var(--f-text); font-weight: 400; }
 /* Contrasting pasted morocco title labels (titulus) — only where fitTitulus verified the label fits inside the spine */
 html[data-theme=glossa] .st-book.gl-plated .st-spine > span {
@@ -268,7 +246,7 @@ html[data-theme=glossa] .page.library .shelf[data-mode] .st-book.gl-plated.lib-l
 html[data-theme=glossa] .st-title { font-family: var(--f-text); font-style: italic; font-weight: 400; line-height: 1.1; }
 html[data-theme=glossa] .st-author { font-family: var(--f-label); opacity: .88; }
 html[data-theme=glossa] .st-book.yours .st-spine,
-html[data-theme=glossa] .st-book.yours .st-title { font-family: var(--f-you); }
+html[data-theme=glossa] .st-book.yours .st-title { font-family: var(--f-you); font-size-adjust: .49; }
 html[data-theme=glossa] .gl-far {
   position: absolute; left: 0; bottom: 0; height: calc(3 * var(--u)); pointer-events: none;
   background: var(--accent); z-index: 2;
@@ -292,7 +270,7 @@ html[data-theme=glossa] .st-row .gl-ribbon {
   left: calc(-1 * var(--u)); top: calc(-1.5 * var(--u));
   width: calc(4.2 * var(--u)); height: min(34%, calc(40 * var(--u)));
 }
-html[data-theme=glossa] .lib-stack :is(.gl-band-top, .gl-band-bot, .gl-ribbon, .gl-stitches) { display: none; }
+html[data-theme=glossa] .lib-stack :is(.gl-band-top, .gl-band-bot, .gl-bands, .gl-ribbon, .gl-stitches) { display: none; }
 html[data-theme=glossa] .lib-pocket :is(.gl-hinge, .gl-rings, .gl-stitches) { display: none; }
 /* Double-hairline folio shelf ledge with commentary apparatus ticks */
 html[data-theme=glossa] .gl-shelf-ledge {

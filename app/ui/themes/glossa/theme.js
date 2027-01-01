@@ -85,7 +85,7 @@ function fitTitulus(book, b, { u, small, measure }) {
   if (maxW < 10 * u || maxH < 24 * u) return;
   const minPx = (small ? 9.5 : 10.5) * u;
   const words = text.split(/\s+/).filter(Boolean);
-  const scales = [1, 0.92, 0.85, 0.78];
+  const scales = [1, 0.93];
 
   for (const sc of scales) {
     const px = b.px * sc;
@@ -119,6 +119,40 @@ function fitTitulus(book, b, { u, small, measure }) {
       }
     }
   }
+}
+
+/** Paints sculpted horizontal raised leather sewing bands strictly inside the free space below the title. */
+function makeRaisedBands(ys, night) {
+  const hi = night ? 'rgba(255,238,206,.14)' : 'rgba(255,242,212,.18)';
+  const lo = night ? 'rgba(0,0,0,.58)' : 'rgba(0,0,0,.44)';
+  const stops = ['transparent 0'];
+  for (const y of ys) {
+    stops.push(`transparent ${y - 2}px`, `${hi} ${y - 1}px`, `${lo} ${y + 1.5}px`, `transparent ${y + 3}px`);
+  }
+  stops.push('transparent 100%');
+  return kit.h('i', {
+    class: 'gl-bands',
+    'data-bands': ys.join(','),
+    'aria-hidden': 'true',
+    style: { backgroundImage: `linear-gradient(180deg, ${stops.join(', ')})` },
+  });
+}
+
+/** Paints horizontal hand-sewn linen cord stitches on a limp terracotta-parchment manuscript strictly
+    inside the free vertical space below its title, or returns null if no room is free. */
+function makeStitches(ys, u) {
+  const seg = `repeating-linear-gradient(90deg, transparent 0 ${(2.5 * u).toFixed(1)}px, rgba(52,18,8,.56) ${(2.5 * u).toFixed(1)}px ${(6.5 * u).toFixed(1)}px, rgba(255,234,204,.28) ${(6.5 * u).toFixed(1)}px ${(7.5 * u).toFixed(1)}px, transparent ${(7.5 * u).toFixed(1)}px ${(10 * u).toFixed(1)}px)`;
+  return kit.h('i', {
+    class: 'gl-stitches',
+    'data-bands': ys.join(','),
+    'aria-hidden': 'true',
+    style: {
+      backgroundImage: ys.map(() => seg).join(', '),
+      backgroundSize: ys.map(() => `86% ${(2.4 * u).toFixed(1)}px`).join(', '),
+      backgroundPosition: ys.map(y => `center ${y}px`).join(', '),
+      backgroundRepeat: 'no-repeat',
+    },
+  });
 }
 
 /** Double-hairline folio shelf ledge with miter caps and fine marginal commentary ticks. */
@@ -218,10 +252,24 @@ kit.registerTheme({
           if (!own) {
             if (!mine) {
               book.prepend(h('i', { class: 'gl-band-top', 'aria-hidden': 'true' }), h('i', { class: 'gl-band-bot', 'aria-hidden': 'true' }));
-              if (b.face) book.prepend(h('i', { class: 'gl-hinge', 'aria-hidden': 'true' }));
-              else if (!b.flat && !w.offered) fitTitulus(book, b, look);
+              if (b.face) {
+                book.prepend(h('i', { class: 'gl-hinge', 'aria-hidden': 'true' }));
+              } else if (!b.flat && !w.offered) {
+                fitTitulus(book, b, look);
+                if (!b.label) {
+                  const plated = book.classList.contains('gl-plated');
+                  const padY = plated ? (look.small ? 1.5 : 2.6) * look.u : 0;
+                  const ys = kit.spineFreeBand(book, b, look, { padY, bottomReserve: 12 * look.u, gap: 11 * look.u }).bands(3, 18 * look.u);
+                  if (ys.length) book.prepend(makeRaisedBands(ys, look.night));
+                }
+              }
             } else if (!b.flat) {
-              book.prepend(h('i', { class: 'gl-stitches', 'aria-hidden': 'true' }));
+              if (b.face) {
+                book.prepend(h('i', { class: 'gl-stitches', 'aria-hidden': 'true' }));
+              } else {
+                const ys = kit.spineFreeBand(book, b, look, { bottomReserve: 12 * look.u, gap: 11 * look.u }).bands(3, 18 * look.u);
+                if (ys.length) book.prepend(makeStitches(ys, look.u));
+              }
             }
             if (b.face) book.prepend(h('i', { class: 'gl-rings', 'aria-hidden': 'true' }));
           }

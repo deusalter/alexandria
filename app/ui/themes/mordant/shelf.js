@@ -3,7 +3,7 @@
 import { boundCover, coverOf, h, onBoard, onRailLayout, scale, state, textZoom } from '../../js/theme-kit.js';
 import { Grow as G } from './grow.js';
 import { Wash } from './wash.js';
-import { longest, plan, restOnRows, seenAt, spineTitle, standAgain, standAt, verticalWalker } from '../../js/shelf-plan.js';
+import { longest, plan, restOnRows, safeTitleWords, seenAt, spineTitle, standAgain, standAt, verticalWalker } from '../../js/shelf-plan.js';
 import { runs } from '../../js/script.js';
 
 const INK = { day: { type: '#1f1b17', earth: '#4a2412' }, night: { type: '#6d5a48', earth: '#cdb48e' } }, PALE = '#f3eddd', DRY = { day: { ...INK.day, [PALE]: INK.day.type }, night: INK.night }; // on a board without its colour yet, pale lettering is dark too
@@ -388,12 +388,21 @@ export function shelf(el, ctx) {
         it.append(boundCover(w, b, cu, { onerror: () => { w.coverLost = true; paintCover(); }, spine: clothCss }));
       } else {
         const rawAuthor = !w.id.startsWith('ms-') && w.author && !/^unknown$/i.test(String(w.author).trim()) ? w.author : '';
-        const room = Math.max(40, W - 30 * u);
+        const room = Math.max(36, W - 26 * u);
         const authorReserve = rawAuthor ? Math.min(2, Math.max(1, Math.ceil(rawAuthor.length / 15))) * 15 * u + 12 * u : 0;
-        const high = Math.max(36, H - 36 * u - authorReserve);
-        const px = Math.max(11 * u, Math.min(d.cover.px, 16 * u));
+        const high = Math.max(36, H - 34 * u - authorReserve);
+        const measureCov = (text, sz) => widthOf(text, sz, 'cover');
+        let px = Math.max(9 * u, Math.min(d.cover.px, 16 * u));
+        for (const sz of [16, 14, 12.5, 11, 10, 9]) {
+          const cand = sz * u;
+          if (cand > px) continue;
+          const words = titleOf(w).split(/\s+/);
+          if (words.every(wd => measureCov(wd, cand) <= room * .95)) { px = cand; break; }
+          px = cand;
+        }
+        const shown = safeTitleWords(onBoard(titleOf(w), room, high, u, px, measureCov), room, px, measureCov);
         it.append(h('span', { class: 'm-title', ...runs(titleOf(w), w.lang), style: { fontSize: px + 'px' } },
-          onBoard(titleOf(w), room, high, cu, px, (text, sz) => widthOf(text, sz, 'cover')).replace(/-/g, '\u2011')));
+          shown.replace(/-/g, '\u2011')));
         if (rawAuthor) it.append(h('span', { class: 'm-author', ...runs(rawAuthor, w.lang) }, rawAuthor));
       }
       ctx.bind?.(it, w, b);
@@ -479,7 +488,11 @@ export function shelf(el, ctx) {
       it.append(boundCover(w, b, u, { onerror: () => lost(w), spine: clothCss }));
     }
     else if (b.face) it.append(h('span', { class: 'm-title', ...runs(titleOf(w), w.lang), style: { fontSize: d.cover.px + 'px' } }, onBoard(titleOf(w), b.w - 62 * u, b.h - 100 * u, u, d.cover.px, (text, px) => widthOf(text, px, 'cover')).replace(/-/g, '\u2011')), h('span', { class: 'm-author', ...runs(w.author || '', w.lang) }, w.author || ''));
-    else it.append(h('span', { class: 'm-spine', style: { fontSize: b.px + 'px' } }, spineTitle(titleOf(w))));
+    else {
+      const avail = b.label ? b.h * .44 : b.h - Math.max(26 * u, b.h * .092);
+      const text = safeTitleWords(spineTitle(titleOf(w)), avail, b.px, widthOf);
+      it.append(h('span', { class: 'm-spine', style: { fontSize: b.px + 'px' } }, text));
+    }
     if (d.sprigBox) it.dataset.artBox = [d.sprigBox.top, d.sprigBox.bottom, d.sprigBox.left, d.sprigBox.right].map((n) => Math.round(n)).join(',');
     it._onInk = () => {
       if (!w._hasInk && d.sprigBox) {
