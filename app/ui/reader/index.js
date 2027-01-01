@@ -387,7 +387,7 @@ export function mount(host, route, ctx) {
         }
       }
 
-      const coreKey = `${placed || ''}|${count.textContent}|${Math.round(f.width)}|${foot.classList.contains('foot-wide') ? 1 : 0}`;
+      const coreKey = `${placed || ''}|${Math.round(pRect.width)}|${Math.round(f.width)}|${foot.classList.contains('foot-wide') ? 1 : 0}`;
       const keepShift = coreKey === lastCoreKey && (cycling || targetTailW > 0);
       const footCenter = (f.left + f.right) / 2;
       const totalW = pRect.width + targetTailW;
