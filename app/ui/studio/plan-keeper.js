@@ -152,7 +152,7 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout 
     }, wait);
   }
 
-  function startPump(e, send, expectedRev, fromConflict) {
+  function startPump(e, send, expectedRev, fromConflict, opts = {}) {
     if (send) e.lastSend = send;
     clearTimer(e, 'debounceTimer');
     clearTimer(e, 'retryTimer');
@@ -169,8 +169,10 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout 
           const sentKeys = new Set(Object.keys(sentDraft));
           const prevBase = e.basePlan ? clonePlan(e.basePlan, e.n, emptyRevOf(e.msId)) : null;
           const payload = { ...sentDraft, expectedRev: curExpectedRev };
+          const ka = Boolean(opts.keepalive && JSON.stringify(payload).length < 60000);
+          if (ka) e.keepaliveGen = sentGen;
           try {
-            const res = await send(e.msId, e.n, payload);
+            const res = await send(e.msId, e.n, payload, ka ? { keepalive: true } : undefined);
             if (!res?.plan || typeof res.plan !== 'object' || !res.plan.rev) {
               throw new Error('Could not confirm saved chapter plan.');
             }
@@ -445,6 +447,24 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout 
     return !hasUnsaved(msId);
   }
 
+  /** Synchronously flush every dirty chapter plan with keepalive so it survives window close without beforeunload. */
+  function flushKeepalive() {
+    for (const e of entries.values()) {
+      clearTimer(e, 'debounceTimer');
+      const rev = e.baseRev || emptyRevOf(e.msId);
+      if (!e.draft || e.conflict || !rev || !e.lastSend) continue;
+      if (e.keepaliveGen === e.draftGen) continue;
+      const payload = { ...clonePatch(e.draft), expectedRev: rev };
+      if (JSON.stringify(payload).length >= 60000) continue;
+      if (!e.inFlight) {
+        startPump(e, e.lastSend, rev, false, { keepalive: true });
+      } else {
+        e.keepaliveGen = e.draftGen;
+        try { Promise.resolve(e.lastSend(e.msId, e.n, payload, { keepalive: true })).catch(() => {}); } catch {}
+      }
+    }
+  }
+
   function subscribe(fn) {
     listeners.add(fn);
     return () => listeners.delete(fn);
@@ -475,6 +495,7 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout 
     type,
     edit,
     flush,
+    flushKeepalive,
     keepMine,
     useOther,
     settle,
@@ -484,3 +505,12 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout 
 }
 
 export const planKeeper = createPlanKeeper();
+
+if (typeof addEventListener === 'function') {
+  addEventListener('pagehide', () => planKeeper.flushKeepalive());
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') planKeeper.flushKeepalive();
+    });
+  }
+}
