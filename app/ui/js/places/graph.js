@@ -958,12 +958,18 @@ const anyNote = (fresh = false) => (!fresh && atlasPreload?.graphP
   : api('GET', '/api/graph?notesLimit=1').then(g => g.slice.total > 0, () => null)); // null: nobody can say
 const onlyNotes = () => !A.works.length && !(A.manuscripts || []).length && !(A.memories || []).length;
 heed('archive:changed', changed);
-heed('notes:changed', e => { if (!e?.words) changed(e); }); // a word mended in a note leaves the graph as you left it
+heed('notes:changed', e => {
+  if (!e?.words) changed(e);
+  if (G.shown) find?.replay?.();
+}); // a word mended in a note leaves the graph as you left it
 heed('elsewhere', ({ changes, own } = {}) => {
   if (own) return;
   if (changes && !changes.some(c => GRAPH_KINDS.has(c.kind))) return;
   scheduleChange(changes || null);
+  if (G.shown) find?.replay?.();
 });
+heed('rail:layout', () => { if (G.shown) room(); });
+heed('graph:foot', () => { if (G.shown) room(); });
 
 let left = null; // how far the days were when another theme came
 let pendingRestore = null; // saved camera & selection when returning to Graph via Back/Forward
@@ -1036,6 +1042,8 @@ export function mount(main, route, app) {
   let tall = 0; // the line is higher in a large window, and in some themes
   const grown = new ResizeObserver(() => line.offsetHeight !== tall && ((tall = line.offsetHeight), room()));
   grown.observe(line);
+  const onStageResize = () => { if (G.shown) room(); };
+  window.addEventListener('resize', onStageResize);
   foot = { bare, again: app.again };
   onKey(['f', 'F'], () => wide());
   onKey(['l', 'L'], () => readLegend());
@@ -1104,6 +1112,7 @@ export function mount(main, route, app) {
     },
     destroy() {
       grown.disconnect();
+      window.removeEventListener('resize', onStageResize);
       line.remove();
       tell({ op: 'clear' });
       left = days && state.theme !== theme ? days.now() : null;

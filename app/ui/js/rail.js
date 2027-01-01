@@ -1433,6 +1433,7 @@ function adoptGraphFoot(slot) {
   foot.classList.add('in-rail');
   slot.replaceChildren(foot);
   if (active && slot.contains(active)) active.focus({ preventScroll: true });
+  emit('graph:foot');
   requestAnimationFrame(() => dispatchEvent(new Event('resize')));
   return true;
 }
@@ -1448,6 +1449,7 @@ function releaseGraphFoot() {
     else footParent.append(foot);
   }
   if (active && active.isConnected) active.focus({ preventScroll: true });
+  emit('graph:foot');
   requestAnimationFrame(() => dispatchEvent(new Event('resize')));
 }
 

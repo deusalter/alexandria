@@ -808,25 +808,34 @@ export function graphFind(foot, tell) {
     if (norm.length >= 3 && !ALONE_PHRASE.test(norm)) {
       const mySeq = ++reqSeq;
       pendingAsync = true;
-      bodyTimer = setTimeout(() => {
-        bodyTimer = null;
-        api('GET', `/api/notes/list?limit=30&finder=notes&q=${encodeURIComponent(q)}`)
+      const runBody = (sync = false) => {
+        api('GET', `/api/notes/list?limit=30&finder=notes${sync ? '&sync=1' : ''}&q=${encodeURIComponent(q)}`)
           .then(res => {
             if (mySeq !== reqSeq || q !== box.value.trim()) return;
-            pendingAsync = false;
             const ids = (res?.notes || []).filter(n => n?.path).map(n => `note:${n.path}`);
             if (ids.length) {
+              pendingAsync = false;
               lastExtraIds = ids;
               ask(ids, expanded ? Math.max(lastTotal, rows.length) : 0);
-            } else if (!rows.length && !list.hidden && !announcedEmpty) {
-              announcedEmpty = true;
-              announce('Nothing by that name');
+            } else if (!sync && !rows.length) {
+              // On a newly written archive whose watcher debounce hasn't flushed yet, one synced retry surfaces body hits.
+              runBody(true);
+            } else {
+              pendingAsync = false;
+              if (!rows.length && !list.hidden && !announcedEmpty) {
+                announcedEmpty = true;
+                announce('Nothing by that name');
+              }
             }
           })
           .catch(() => {
             if (mySeq !== reqSeq) return;
             pendingAsync = false;
           });
+      };
+      bodyTimer = setTimeout(() => {
+        bodyTimer = null;
+        runBody(false);
       }, 150);
     }
   };
