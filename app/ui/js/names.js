@@ -9,6 +9,7 @@ let label = null, timer = 0;
 let owed = null; // { el, frame, byKeys, box, since }: what a label is waited for or shown for
 let over = null; // what the pointer is over, with a name
 let at = { x: 0, y: 0 }; // where the pointer is, in this window
+let quietAt = null; // where the pointer stood when a press or key hushed tips; synthetic pointerover there stays quiet until it moves
 let walked = false; // the keys last moved the focus, as Tab and the arrows do
 
 const titled = (el) => lent.has(el) || el.hasAttribute('title');
@@ -245,6 +246,7 @@ function wait(el, frame, byKeys) {
 function away() {
   for (const el of [...lent.keys()]) giveBack(el);
   over = null;
+  quietAt = null;
   hush();
 }
 
@@ -254,6 +256,7 @@ export function watchNames(doc, frame = null) {
   const place = (e) => {
     const f = frame?.getBoundingClientRect();
     at = { x: e.clientX + (f?.left || 0), y: e.clientY + (f?.top || 0) };
+    if (quietAt && Math.hypot(at.x - quietAt.x, at.y - quietAt.y) > 2) quietAt = null;
   };
   const point = (e) => {
     if (e.pointerType === 'touch') return;
@@ -264,15 +267,19 @@ export function watchNames(doc, frame = null) {
     const el = names[0] || null;
     if (el === over) return;
     over = el;
-    if (el) wait(el, frame, false);
-    else hush();
+    if (el) {
+      if (!quietAt || Math.hypot(at.x - quietAt.x, at.y - quietAt.y) > 2) {
+        quietAt = null;
+        wait(el, frame, false);
+      }
+    } else hush();
   };
   doc.addEventListener('pointerover', point, true);
   win.addEventListener('mouseover', point); // after the element's own listeners, which may only now have named it
   doc.addEventListener('pointermove', place, { capture: true, passive: true });
   doc.addEventListener('pointerout', (e) => { if (!e.relatedTarget) away(); }, true);
-  doc.addEventListener('pointerdown', () => { walked = false; hush(); }, true);
-  doc.addEventListener('keydown', (e) => { walked = e.key === 'Tab' || e.key.startsWith('Arrow'); hush(); }, true);
+  doc.addEventListener('pointerdown', (e) => { place(e); walked = false; quietAt = { x: at.x, y: at.y }; hush(); }, true);
+  doc.addEventListener('keydown', (e) => { walked = e.key === 'Tab' || e.key.startsWith('Arrow'); quietAt = { x: at.x, y: at.y }; hush(); }, true);
   doc.addEventListener('scroll', look, { capture: true, passive: true }); // at once, not at the next look
   win.addEventListener('resize', () => { if (owed) look(); });
   win.addEventListener('blur', hush);

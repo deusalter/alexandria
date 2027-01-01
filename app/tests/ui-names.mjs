@@ -248,6 +248,36 @@ try {
     await away();
   });
 
+  await runner.check('names: closing Search with Escape does not leave the Search tip behind under a still pointer', async () => {
+    await page.evaluate(() => { document.getElementById('probe')?.remove(); window.AX.go('#library'); });
+    await page.waitForSelector('#to-search');
+    await away();
+    const expectedTip = await page.locator('#to-search').getAttribute('title');
+    assert.ok(expectedTip && /^Search\b/.test(expectedTip), `expected Search title, got ${expectedTip}`);
+    const box = await page.locator('#to-search').boundingBox();
+    assert.ok(box, '#to-search button must be visible');
+    const cx = Math.round(box.x + box.width / 2), cy = Math.round(box.y + box.height / 2);
+
+    // Click Search with the pointer, wait for #finder, press Escape without moving the mouse.
+    await page.mouse.move(cx, cy);
+    await page.mouse.click(cx, cy);
+    await page.waitForSelector('#finder:not([hidden]) input');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.getElementById('finder')?.hidden === true);
+
+    // Tip must stay away even past RAIL_WAIT (700ms) while the pointer remains still, and native title stays lent.
+    await page.waitForTimeout(950);
+    assert.equal(await said(), null, 'Search tip must not linger or reappear after Escape closes Search');
+    assert.equal(await page.evaluate(() => document.getElementById('to-search').getAttribute('title')), null, 'native title stays lent while pointer rests there');
+
+    // Moving the pointer away and back onto Search restores normal hover tip behavior.
+    await away();
+    await page.mouse.move(cx, cy);
+    await shows(expectedTip);
+    await away();
+    await unshown();
+  });
+
   await runner.check('names: no page error', () => assert.deepEqual(pageErrors, []));
 } finally {
   await browser.close();

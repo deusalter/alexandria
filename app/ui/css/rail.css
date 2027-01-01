@@ -473,21 +473,21 @@ html[data-nav="left"] #head .wordmark {
 }
 @container (max-width: 249px) {
   html[data-nav="left"] #head .wordmark {
-    margin: calc(40 * var(--u)) 0 0;
-    padding: 0 var(--rail-pad);
-    max-width: 100%;
-    min-height: 0;
-    line-height: 1.3;
-    font-size: min(var(--t-4), 7.2cqi);
+    margin: 0 0 0 calc(104 * var(--u));
+    padding: 0 var(--s-2) 0 0;
+    max-width: calc(100% - 104 * var(--u));
+    min-height: calc(32 * var(--u));
+    line-height: calc(32 * var(--u));
+    font-size: min(var(--t-3), 6cqi);
   }
 }
 html[data-nav="left"][data-rail-narrow="true"] #head .wordmark {
-  margin: calc(40 * var(--u)) 0 0;
-  padding: 0 var(--rail-pad);
-  max-width: 100%;
-  min-height: 0;
-  line-height: 1.3;
-  font-size: min(var(--t-3), 7cqi);
+  margin: 0 0 0 calc(104 * var(--u));
+  padding: 0 var(--s-2) 0 0;
+  max-width: calc(100% - 104 * var(--u));
+  min-height: calc(32 * var(--u));
+  line-height: calc(32 * var(--u));
+  font-size: min(var(--t-3), 6cqi);
 }
 html.desktop-mac[data-nav="left"]:not(.desktop-fullscreen) #head .wordmark {
   margin: 0;
