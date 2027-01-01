@@ -154,6 +154,7 @@ const trialStore = {
   when: (key) => store.when(key),
   hasPlace: (textId) => store.hasPlace(textId),
   hasReadingHistory: () => store.hasReadingHistory(),
+  ignoresDiskHistory: () => store.ignoresDiskHistory(),
   set: () => {},
   change: () => Promise.resolve(),
   settled: () => Promise.resolve(),

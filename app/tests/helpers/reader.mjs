@@ -51,7 +51,9 @@ export async function openReader(books = ['w-moby-dick'], beside = null) {
         await p.route('**/api/start.js*', async (route) => {
           const res = await route.fetch();
           const body = (await res.text()) + '\nwindow.ALEXANDRIA_STATE.type = { ...(window.ALEXANDRIA_STATE.type || {}), turned: false };\n';
-          await route.fulfill({ response: res, body });
+          const headers = { ...res.headers() };
+          delete headers['content-length'];
+          await route.fulfill({ status: res.status(), headers, body });
         });
       }
       await p.goto(`${srv.baseUrl}/ui/index.html${query}${hash}`, { timeout: 30000 }); await p.waitForSelector(ready); await p.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));

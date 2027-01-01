@@ -93,6 +93,11 @@ let srv = null, browser = null;
 
 try {
   srv = await startRealServer();
+  await fetch(`${srv.baseUrl}/api/state`, {
+    method: 'PUT',
+    headers: { ...srv.headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key: 'type', value: { turned: false } }),
+  });
   const scanImp = await importPdfBuffer(srv.archiveDir, buildScannedImagePdf(4, { title: 'Harbor Ledger Scan', author: 'Clara Vale' }), 'harbor-scan.pdf');
   const frImp = await importPdfBuffer(srv.archiveDir, buildScannedImagePdf(2, { title: 'Cahier de Port', author: 'Henri Morel' }), 'cahier-fr.pdf');
   const textImp = await importPdfBuffer(srv.archiveDir, buildTextPdf(), 'printed-tides.pdf');
@@ -249,11 +254,6 @@ try {
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(buildChapter(done)) });
     });
 
-    await fetch(`${srv.baseUrl}/api/state`, {
-      method: 'PUT',
-      headers: { ...srv.headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ key: 'type', value: { turned: false } }),
-    });
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#reader/${scanWorkId}`, { waitUntil: 'load' });
     await page.waitForSelector('.reading-host.scan .ocr-foot .ocr-start');
     await page.locator('.ocr-foot .ocr-start').click();

@@ -72,7 +72,7 @@ export function mount(host, route, ctx) {
   const savedType = store.get('type', null);
   let type = readingType(store, ctx.A), printPages = !!store.get(KEY.print, false), at = null, trail = [], dead = false, suspended = false, snapEnv = '', sheetKept = 0, rested = null, named = null, asked = null, late = false;
   if (!ctx.quote && !ctx.trial && typeof savedType?.turned !== 'boolean' && type.turned) {
-    store.set('type', { ...(savedType && typeof savedType === 'object' ? savedType : {}), turned: true });
+    store.set('type', { ...(savedType && typeof savedType === 'object' ? savedType : {}), turned: true }, { immediate: true });
   }
   const visit = makeVisit({ store, work: book.work.id, place: KEY.place, last: KEY.last, all: () => all, upTo: (id) => upTo(id) });
   const opened = (id) => { if (!book.work.guide) store.set('last.reader', id); store.set(KEY.last, id); };   // the chapter you read last, in all your books and in this one

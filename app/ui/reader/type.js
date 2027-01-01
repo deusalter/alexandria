@@ -18,11 +18,13 @@ export function defaultTurned(store, A = globalThis.ALEXANDRIA) {
   const saved = store?.get?.('type', null);
   if (saved && typeof saved.turned === 'boolean') return saved.turned;
   if (store?.hasReadingHistory?.()) return false;
-  const works = A && Array.isArray(A.works) ? A.works : [];
-  for (const w of works) {
-    if (!w || w.guide || String(w.id || '').startsWith('ms-')) continue;
-    if ((Number(w.progress) || 0) > 0 || (Number(w.timesRead) || 0) > 0 || w.lastOpened || /^(?:reading|read)$/i.test(String(w.status || '').trim())) {
-      return false;
+  if (!store?.ignoresDiskHistory?.()) {
+    const works = A && Array.isArray(A.works) ? A.works : [];
+    for (const w of works) {
+      if (!w || w.guide || String(w.id || '').startsWith('ms-')) continue;
+      if ((Number(w.progress) || 0) > 0 || (Number(w.timesRead) || 0) > 0 || w.lastOpened || /^read$/i.test(String(w.status || '').trim())) {
+        return false;
+      }
     }
   }
   return true;
