@@ -70,13 +70,15 @@ try {
     must(info.realColor !== info.missColor && info.missStyle === 'dashed', 'unresolved link not visually distinct: ' + JSON.stringify(info));
 
     await page.locator('.sheet a.wl.new').click();
-    await page.waitForFunction(() => decodeURIComponent(location.hash).endsWith('/Harbour/New Shoal.md'));
+    await page.waitForFunction(() => decodeURIComponent(location.hash).includes('#human-memory/new/Harbour?name=New Shoal'));
     await page.waitForSelector('.md-edit:focus');
+    must(!fs.existsSync(path.join(root, 'Harbour/New Shoal.md')), 'clicking unresolved link must not create empty file before typing');
     await page.keyboard.type('First sounding on the new shoal.');
     await waitForCondition(
       () => fs.existsSync(path.join(root, 'Harbour/New Shoal.md')) && fs.readFileSync(path.join(root, 'Harbour/New Shoal.md'), 'utf8').includes('First sounding on the new shoal.'),
       'typing right after clicking unresolved link did not save into new note',
     );
+    await page.waitForFunction(() => decodeURIComponent(location.hash).endsWith('/Harbour/New Shoal.md'));
     must(fs.readFileSync(path.join(root, 'Harbour/Index.md'), 'utf8').includes('Multiline Obsidian comment'), 'multiline comment stripped from file');
   });
 

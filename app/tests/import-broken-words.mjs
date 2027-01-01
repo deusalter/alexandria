@@ -325,6 +325,35 @@ try {
     const ch = await read(path.join(root, 'pdf-cross'), typed([lines(p1), lines(p2)]));
     assert.ok(ch.blocks.some((b) => b.text.includes('always repels every traveller')), JSON.stringify(ch.blocks));
   });
+
+  await check('Stray space before full stop, short French .txt, leading lowercase elision, and HTML/EPUB <br/> line hyphens', async () => {
+    // 1. Stray space before sentence-final full stop removed; spaced ellipses, decimals, and spaced letter expressions stay intact.
+    const dotTxt = 'Answer . Yes! And wait . . . done. Value 3 .5 stays. Spaced a . b . c and A . B . C stay.\n';
+    const { chapters: dotChaps } = await importAndRead(Buffer.from(dotTxt, 'utf8'), 'dots.txt');
+    assert.equal(dotChaps[0].blocks[0].text, 'Answer. Yes! And wait . . . done. Value 3 .5 stays. Spaced a . b . c and A . B . C stay.');
+
+    // 2. Very short French .txt without a Language header preserves spaces before ! and ?, while short English cleans them.
+    const shortFr = 'Bonjour ! Comment allez-vous ?\n';
+    const { chapters: frShortChaps } = await importAndRead(Buffer.from(shortFr, 'utf8'), 'bonjour.txt');
+    assert.equal(frShortChaps[0].blocks[0].text, 'Bonjour ! Comment allez-vous ?');
+    const shortEn = 'Hello ! How are you ?\n';
+    const { chapters: enShortChaps } = await importAndRead(Buffer.from(shortEn, 'utf8'), 'hello.txt');
+    assert.equal(enShortChaps[0].blocks[0].text, 'Hello! How are you?');
+
+    // 3. Leading lowercase elision apostrophe outside dialogue does not open a quote or block line-hyphen joins.
+    const elisionTxt = "He went 'round the corner with a stop-\nwatch.\n";
+    const { chapters: elisionChaps } = await importAndRead(Buffer.from(elisionTxt, 'utf8'), 'elision.txt');
+    assert.equal(elisionChaps[0].blocks[0].text, "He went 'round the corner with a stopwatch.");
+
+    // 4. Visible hyphen immediately before an explicit <br/> joins in both EPUB and HTML prose.
+    const brHtml = '<html lang="en"><body><h1>Chapter I</h1><p>Wait-<br/>ing for dawn.</p><div>She was wait-<br/>ing too.</div></body></html>';
+    const { chapters: htmlBrChaps } = await importAndRead(Buffer.from(brHtml, 'utf8'), 'br.html');
+    assert.equal(htmlBrChaps[0].blocks[0].text, 'Waiting for dawn.');
+    assert.equal(htmlBrChaps[0].blocks[1].text, 'She was waiting too.');
+
+    const { chapters: epubBrChaps } = await importAndRead(makeEpub('Dawn', '<p>Wait-<br/>ing for dawn.</p>'), 'dawn.epub');
+    assert.equal(epubBrChaps[0].blocks[0].text, 'Waiting for dawn.');
+  });
 } finally {
   await fs.rm(root, { recursive: true, force: true });
 }

@@ -277,9 +277,13 @@ try {
     await page.waitForSelector('.page.book-sheet .bs-title');
     await record('walden details');
 
-    // Step 2: Open Reader on Walden chapter 2
+    // Step 2: Open Reader on Walden chapter 2 (explicitly scrolled before Step 8 switches to facing pages)
     await pushRoute(page, `#reader/t-${WALDEN}-2`);
     await page.waitForFunction((id) => AX.state.page?.id === id && AX.state.page?.flow?.place(), `t-${WALDEN}-2`);
+    if (await page.evaluate(() => AX.state.page?.flow?.type?.turned)) {
+      await page.keyboard.press('p');
+      await page.waitForFunction(() => AX.state.page?.flow?.type?.turned === false);
+    }
     // Move inside the book by reading on (scrolling down): MUST NOT add a history step!
     const lenBeforeRead = (await trailState(page)).len;
     await page.mouse.move(640, 400);
@@ -363,7 +367,7 @@ try {
     // Step 8: Another book (Moby-Dick), facing pages mode (owner's setup: Proof dark, facing pages, size 20)
     await pushRoute(page, '#reader/t-moby-dick-3');
     await page.waitForFunction(() => AX.state.page?.id === 't-moby-dick-3');
-    await page.keyboard.press('p'); // turn on facing pages
+    if (!(await page.evaluate(() => AX.state.page?.flow?.type?.turned))) await page.keyboard.press('p'); // turn on facing pages
     await page.waitForFunction(() => AX.state.page?.flow?.type?.turned === true);
     await page.keyboard.press('ArrowRight'); // reading on in facing pages -> NOT a step!
     await page.waitForTimeout(300);

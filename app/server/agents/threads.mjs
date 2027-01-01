@@ -135,7 +135,31 @@ export function normalizeAnchorInput(rawAnchor) {
   if (!rawAnchor || typeof rawAnchor !== 'object') return null;
   if (Array.isArray(rawAnchor.refs)) {
     const refs = rawAnchor.refs.map((r) => String(r || '').trim()).filter(Boolean);
-    return refs.length > 0 ? { refs, quote: typeof rawAnchor.quote === 'string' ? rawAnchor.quote : '' } : null;
+    if (refs.length === 0) return null;
+    const out = { refs, quote: typeof rawAnchor.quote === 'string' ? rawAnchor.quote : '' };
+    if (rawAnchor.places && typeof rawAnchor.places === 'object' && !Array.isArray(rawAnchor.places)) {
+      const cleanPlace = (p) => {
+        if (!p || typeof p !== 'object' || Array.isArray(p)) return null;
+        const entry = {};
+        if (Number.isInteger(p.at) && p.at >= 0) entry.at = p.at;
+        if (typeof p.quote === 'string' && p.quote.trim()) entry.quote = p.quote.trim().slice(0, 4000);
+        if (typeof p.question === 'string' && p.question.trim()) entry.question = p.question.trim().slice(0, 1000);
+        return Object.keys(entry).length > 0 ? entry : null;
+      };
+      const places = {};
+      for (const r of refs) {
+        const rawP = rawAnchor.places[r];
+        if (Array.isArray(rawP)) {
+          const list = rawP.map(cleanPlace).filter(Boolean).slice(0, 4);
+          if (list.length > 0) places[r] = list.length === 1 ? list[0] : list;
+        } else {
+          const one = cleanPlace(rawP);
+          if (one) places[r] = one;
+        }
+      }
+      if (Object.keys(places).length > 0) out.places = places;
+    }
+    return out;
   }
   const ref = resolveAnchorRef(rawAnchor);
   const out = {
@@ -801,8 +825,8 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
         }
         // Also scan margin notes attached to this excluded book (stored in notes/<workId>.jsonl).
         if (await scanBookAnnotations(ex, { targetWorkId: ref })) return;
-      } else if (ref.startsWith('t-')) {
-        const [textId, blockPart] = ref.split(':');
+      } else if (ref.startsWith('t-') || (!/^(?:note|note-folder|all):|^(?:w|ms|h|a)-/.test(ref) && archiveMap?.textToWork?.has(ref.split(/[:#]/)[0]))) {
+        const [textId, blockPart] = ref.split(/[:#]/);
         const workId = archiveMap?.textToWork?.get(textId) || null;
         if (workId) {
           const textDir = safeResolve(archiveDir, 'books', workId, 'text');
@@ -1252,6 +1276,13 @@ function anchorForOutboundPreview(safeAnchor, resolvedAnchor, knowsCtx) {
   ) {
     return null;
   }
+  if (knowsCtx?.isMorning) {
+    return {
+      ...safeAnchor,
+      refs: knowsCtx.allowedRefs.length > 0 ? knowsCtx.allowedRefs : knowsCtx.excludedRefs,
+      title: 'Morning page',
+    };
+  }
   return {
     ...safeAnchor,
     ref: resolvedAnchor.ref || knowsCtx.anchorRef || undefined,
@@ -1282,6 +1313,7 @@ export async function previewConversationOutbound(
 
   const knowsCtx = await gatherContext(archiveDir, {
     mode,
+    place: explainSpec ? 'reader' : place,
     anchor: safeAnchor,
     prompt: effectivePrompt,
     explain: explainSpec,
@@ -1722,6 +1754,7 @@ export async function runConversationTurn(
   // Single unified context gatherer (`knows.mjs`) for Explain, Ask, Reply, and Quick.
   const knowsCtx = await gatherContext(resolvedArchiveDir, {
     mode: knowsMode,
+    place: resolvedPlace,
     anchor: safeAnchor,
     prompt: effectivePrompt,
     explain: explainSpec,
@@ -1819,6 +1852,12 @@ export async function runConversationTurn(
                 }))
                 .filter((d) => d.entries.length || d.notes.length || d.marks.length || d.answers.length),
             }
+          : knowsCtx.isMorning
+            ? {
+                ...knowsCtx,
+                blocks: knowsCtx.blocks.filter((b) => allowedRefs.has(b.ref)),
+                morningItems: (knowsCtx.morningItems || []).filter((b) => allowedRefs.has(b.ref)),
+              }
           : null;
   const safeKnowsReceipt = safeKnowsCtx?.isBook && safeKnowsCtx.knows
     ? buildKnowsReceipt({

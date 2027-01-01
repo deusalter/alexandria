@@ -39,6 +39,7 @@ import {
   MIN_WINDOW_WIDTH,
   rescueWindowBounds,
   resolveWindowBounds,
+  restoreBoundsAfterFullScreen,
   saveWindowState,
 } from '../desktop/window-state.mjs';
 import { ensureArchiveLayout } from '../server/archive.mjs';
@@ -332,7 +333,58 @@ try {
     assert.match(desktopMainSrc, /screen\.on\('display-metrics-changed',\s*keepWindowsOnScreen\)/, 'main.mjs rescues windows on display-metrics-changed');
     assert.match(desktopMainSrc, /w\.isMaximized\(\)\s*\|\|\s*w\.isFullScreen\(\)\s*\|\|\s*w\.isMinimized\(\)/, 'main.mjs skips maximized, full-screen, and minimized windows');
     assert.match(desktopMainSrc, /rescueWindowBounds\(w\.getBounds\(\)/, 'main.mjs rescues only unreachable live windows');
+    assert.match(desktopMainSrc, /restoreBoundsAfterFullScreen\(/, 'main.mjs restores and clamps bounds on leave-full-screen');
     assert.doesNotMatch(desktopMainSrc, /html\.desktop-mac\s+#finder\s+\.fi-field\s*\{\s*margin-left:/, 'MAC_CHROME_CSS must not override search.css narrow-only fi-field margin');
+
+    // Leaving full screen returns to pre-fullscreen bounds and never exceeds the current screen work area.
+    const macSmall = { workArea: { x: 0, y: 25, width: 1024, height: 677 } };
+    assert.deepEqual(
+      restoreBoundsAfterFullScreen({ x: 0, y: 25, width: 1024, height: 677 }, { x: 0, y: 25, width: 1280, height: 677 }, [macSmall], macSmall),
+      { x: 0, y: 25, width: 1024, height: 677 },
+      'macOS leave-full-screen restores pre-fullscreen 1024x677 when OS expands window wider than the display'
+    );
+    assert.deepEqual(
+      restoreBoundsAfterFullScreen({ x: 120, y: 80, width: 1100, height: 740 }, { x: 0, y: 25, width: 1512, height: 916 }, [macPrimary], macPrimary),
+      { x: 120, y: 80, width: 1100, height: 740 },
+      'leave-full-screen restores exact pre-fullscreen size and position when it fits'
+    );
+    assert.equal(
+      restoreBoundsAfterFullScreen({ x: 120, y: 80, width: 1100, height: 740 }, { x: 120, y: 80, width: 1100, height: 740 }, [macPrimary], macPrimary),
+      null,
+      'leave-full-screen returns null when OS already restored the exact bounds'
+    );
+    // Display shrank / scaling changed while in full screen (macOS and Windows): never wider or taller than the new screen.
+    assert.deepEqual(
+      restoreBoundsAfterFullScreen({ x: 100, y: 60, width: 1400, height: 900 }, { x: 100, y: 60, width: 1400, height: 900 }, [macSmall], macSmall),
+      { x: 0, y: 25, width: 1024, height: 677 },
+      'macOS display shrank during full screen: clamped to current workArea'
+    );
+    assert.deepEqual(
+      restoreBoundsAfterFullScreen({ x: 140, y: 50, width: 1440, height: 860 }, { x: 140, y: 50, width: 1440, height: 860 }, [win150Primary], win150Primary),
+      { x: 0, y: 0, width: 1280, height: 693 },
+      'Windows display scaled/shrank during full screen: clamped to current workArea'
+    );
+    assert.deepEqual(
+      restoreBoundsAfterFullScreen({ x: 600, y: 100, width: 900, height: 600 }, { x: 600, y: 100, width: 900, height: 600 }, [win150Primary], win150Primary),
+      { x: 380, y: 93, width: 900, height: 600 },
+      'Windows window stays same size and pulls inside workArea when display narrows'
+    );
+    // External display unplugged while in full screen: returns to live display keeping size if it fits, clamped if not.
+    assert.deepEqual(
+      restoreBoundsAfterFullScreen({ x: -1600, y: 120, width: 1100, height: 740 }, { x: 0, y: 25, width: 1512, height: 916 }, [macPrimary], macPrimary),
+      { x: 206, y: 113, width: 1100, height: 740 },
+      'unplugged external display during full screen: centers with pre-fullscreen size on remaining display'
+    );
+    assert.deepEqual(
+      restoreBoundsAfterFullScreen({ x: -1800, y: 80, width: 1600, height: 960 }, { x: 0, y: 25, width: 1600, height: 960 }, [macSmall], macSmall),
+      { x: 0, y: 25, width: 1024, height: 677 },
+      'unplugged larger display during full screen: clamps oversized restore to smaller remaining display'
+    );
+    assert.equal(
+      restoreBoundsAfterFullScreen({ x: -1800, y: 80, width: 1600, height: 960 }, { x: 0, y: 25, width: 1024, height: 677 }, [macSmall], macSmall),
+      null,
+      'unplugged larger display during full screen: returns null if OS already clamped to the remaining display'
+    );
 
     const clamped = resolveWindowBounds({ x: 40, y: 40, width: 200, height: 150 }, [primary], primary);
     assert.equal(clamped.width, MIN_WINDOW_WIDTH);

@@ -132,6 +132,11 @@ export function buildConversationPrompt({
         ? formatNoteMaterialLines(knowsCtx, { anchor })
         : knowsCtx?.isDay
           ? formatDayMaterialLines(knowsCtx, { anchor })
+          : knowsCtx?.isMorning && Array.isArray(knowsCtx.morningItems) && knowsCtx.morningItems.length > 0
+            ? [
+                'On your morning page today:',
+                ...knowsCtx.morningItems.flatMap((it) => ['', `[${it.title} | ${it.ref}]`, it.text]),
+              ]
           : (() => {
         const lines = [];
         if (anchor && typeof anchor === 'object') {
