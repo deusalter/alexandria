@@ -1861,9 +1861,7 @@ async function run() {
 
       // Removing one source exclusion manually and re-importing with allowAgents: false restores it
       const firstWorkId = r1.sources[0].id;
-      const pruned = JSON.parse(rawAfterReimport);
-      pruned.items = pruned.items.filter((x) => x.ref !== firstWorkId);
-      await fsp.writeFile(privPath, JSON.stringify(pruned, null, 2), 'utf8');
+      await setEntityAgentAccess(bArchive, [{ ref: firstWorkId, kind: 'work', allowAgents: true }]);
       assert.equal((await readPrivacyDoc(bArchive)).items.length, 79);
 
       const r3 = await importObsidianVault(bArchive, { vaultPath: bVault, folders: choices });
