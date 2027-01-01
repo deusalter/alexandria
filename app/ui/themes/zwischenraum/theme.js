@@ -72,7 +72,7 @@ kit.registerTheme({
       const leaf = document.createElement('div'); leaf.className = 'z-leaf';
       // the leaf lies wholly on the table and follows .reading-body's zoomed height at 1920 and 2560
       const k = kit.scale, L = Math.max(10, P.left.getBoundingClientRect().right - pageR.left + Math.round((P.page.classList.contains('narrow') ? 2 : 13) * k));
-      const R = Math.min(pageR.width - (ctx.surface === 'studio' ? 20 : 10), (rightR.width ? rightR.right + 28 * z : colR.right + 48 * z) - pageR.left); // without a margin it ends as far from the text as it begins
+      const R = Math.min(pageR.width - (ctx.surface === 'studio' ? 20 : 10), (rightR.width ? rightR.right + 28 * k : colR.right + 48 * k) - pageR.left); // without a margin it ends as far from the text as it begins
       let T = (ctx.surface === 'studio' ? 0 : bodyR.top - pageR.top) + Math.round(22 * z);   // in the Studio the words move and the sheet stays, wherever they were when it was drawn
       let H = Math.ceil(bodyR.height + 30 * z);
       // In a book the title of a chapter is thrown on the cloth (opening.js): the sheet begins with the text.
