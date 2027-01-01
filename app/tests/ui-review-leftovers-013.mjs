@@ -79,7 +79,21 @@ try {
   );
 
   const textsRes = await (await fetch(`${base}/api/works/${harbourBook.id}/texts`, { headers })).json();
-  const ch1 = (textsRes.texts || textsRes)[0];
+  const textsList = textsRes.texts || textsRes;
+  const ch1 = textsList[0];
+  const ch2 = textsList[1];
+  const ch2Data = await (await fetch(`${base}/api/texts/${ch2.id}`, { headers })).json();
+  const ch2Block = (ch2Data.blocks || ch2Data.text?.blocks || []).find(b => b.text && b.text.length > 20);
+  const { json: annRes } = await api('POST', '/api/annotations', {
+    textId: ch2.id,
+    block: ch2Block.id,
+    start: 0,
+    end: 18,
+    quote: ch2Block.text.slice(0, 18),
+    kind: 'note',
+    note: 'Sounding mark note in chapter two.',
+  });
+  const ch2Ann = annRes.annotation;
 
   // Seed notes for Item 1 (missing link Ctrl+click beside + detached chooser)
   const notesRoot = path.join(root, 'memory', 'notes');
@@ -144,7 +158,7 @@ try {
 
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
-  await authenticateContext(ctx, srv);
+  await authenticateContext(ctx, { ...srv, baseUrl: base });
   const page = await ctx.newPage();
   page.setDefaultTimeout(20000);
   page.on('pageerror', e => errors.push(e.message));
@@ -223,6 +237,20 @@ try {
     }, harbourBook.id, { timeout: 10000 });
     const savedPlace = await page.evaluate((wid) => window.AX.store.get('place.' + wid, null), harbourBook.id);
     assert.equal(typeof savedPlace.certain, 'boolean', `saved reading place with page must carry explicit boolean certain flag: ${JSON.stringify(savedPlace)}`);
+    const beforeCount = (await page.locator('.read-n').innerText()).trim();
+    const shownPage = /^(\d[\d,]*)\s+of\s+/.exec(beforeCount)?.[1];
+    assert.ok(shownPage, `expected "X of N" page count, got: ${beforeCount}`);
+
+    // Opening a note from a mark in the book (Notes -> mark back into ch2) must offer "Back to p. X" with the exact same page number & kind
+    await page.evaluate((wid) => { location.hash = `#human-memory/marks/${wid}`; }, harbourBook.id);
+    await page.waitForSelector('.db-quote, .db-at, a[href*="#reader/"]', { timeout: 10000 });
+    await page.evaluate(({ cid, aid }) => { location.hash = `#reader/${cid}?at=${encodeURIComponent(aid)}`; }, { cid: ch2.id, aid: ch2Ann.id });
+    await page.waitForSelector('.read-foot .way-back', { timeout: 10000 });
+    const wayBack = await page.evaluate(() => {
+      const b = document.querySelector('.read-foot .way-back');
+      return { text: b?.textContent?.trim() || '', full: b?.dataset?.full || '', short: b?.dataset?.short || '' };
+    });
+    assert.equal(wayBack.short, `Back to p. ${shownPage}`, `Back-to page must match foot "${beforeCount}" (same kind and value): ${JSON.stringify(wayBack)}`);
   });
 
   await runner.check('2. Studio all-projects desk shows two-agent parts[].say, "are working on", and keeps keyboard focus on work tab', async () => {

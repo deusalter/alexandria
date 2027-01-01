@@ -283,7 +283,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   const roomNow = () => {
     const base = now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight };
     if (now.flapLock?.width > 0 && now.flapLock.height > 0) {
-      return { row: Math.min(base.row, now.flapLock.rowHeight || base.row), case: Math.min(base.case, now.flapLock.height) };
+      return { row: now.flapLock.rowHeight || base.row, case: now.flapLock.height };
     }
     return base;
   };

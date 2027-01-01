@@ -512,7 +512,7 @@ try {
         const el = [...shelf.querySelectorAll('[role=option]')].find(o => {
           if (o.id === 'book-' + curId) return false;
           const r = o.getBoundingClientRect();
-          return r.width > 12 && r.height > 20 && r.top >= sr.top + 4 && r.bottom <= sr.bottom - 4 && r.right <= maxX;
+          return r.width > 12 && r.height > 20 && r.top >= sr.top + 4 && r.bottom <= sr.bottom - 4 && r.left >= sr.left + 4 && r.right <= maxX;
         });
         if (!el) return null;
         const r = el.getBoundingClientRect();

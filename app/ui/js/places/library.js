@@ -494,7 +494,7 @@ export function mount(main, r, app) {
     const cellW = firstBook?.w || 0;
     const cellH = firstBook?.h || 0;
     preFlap = { id, scrollTop: shelf.scrollTop, scrollLeft: shelf.scrollLeft };
-    ctx.flapLock = { width: preWidth, height: preRoom.case, rowHeight: preRoom.row, mode: shelf.dataset.mode || '', cols, rowH, cellW, cellH, theme: state.theme };
+    ctx.flapLock = { width: preWidth >= 700 ? preWidth : 0, height: preRoom.case, rowHeight: preRoom.row, mode: shelf.dataset.mode || '', cols, rowH, cellW, cellH, theme: state.theme };
     const bookEl = document.getElementById('book-' + id);
     if (bookEl) {
       ctx.anchorY = bookEl.getBoundingClientRect().top - shelf.getBoundingClientRect().top;
