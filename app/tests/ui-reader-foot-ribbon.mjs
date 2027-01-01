@@ -198,10 +198,11 @@ try {
         }
         const textHits = [];
         for (const el of document.querySelectorAll('.book .blk, .book .text-head')) {
-          const tr = el.getBoundingClientRect();
-          if (tr.width < 1 || tr.height < 1 || tr.right < hr.left || tr.left > hr.right) continue;
-          const h = inter(rr, tr, 1);
-          if (h) textHits.push({ cls: el.className, ...h, tr: [Math.round(tr.left), Math.round(tr.top), Math.round(tr.right), Math.round(tr.bottom)] });
+          for (const tr of el.getClientRects()) {
+            if (tr.width < 1 || tr.height < 1 || tr.right < hr.left || tr.left > hr.right) continue;
+            const h = inter(rr, tr, 1);
+            if (h) textHits.push({ cls: el.className, ...h, tr: [Math.round(tr.left), Math.round(tr.top), Math.round(tr.right), Math.round(tr.bottom)] });
+          }
         }
         return {
           hidden: false,
