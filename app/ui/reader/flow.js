@@ -2060,10 +2060,15 @@ export function makeFlow(scroller, o) {
     const words = () => {
       const direct = anchorId ? P.blocks.get(anchorId)?.el : null;
       const el = direct || (oldPage ? [...P.blocks.values()].find((x) => Number(x.b?.page) === oldPage)?.el : null);
-      const off = direct ? anchorAt : 0;
-      return el && (el._text && rangeOf(el, off, off + 1) || el);
+      return el && (direct && el._text && anchorAt > 0 && rangeOf(el, anchorAt, anchorAt + 1) || el);
     };
-    const box = () => { const x = words(); return x && (x.startContainer ? headOf(x) : x.getClientRects()[0] || x.getBoundingClientRect()); };
+    const box = () => {
+      const x = words();
+      if (!x) return null;
+      if (x.startContainer) return headOf(x);
+      const rects = [...(x.getClientRects?.() || [])];
+      return rects.find((r) => r.width > 1 && r.height > 1) || rects[0] || x.getBoundingClientRect();
+    };
     const y = () => { const b = box(); return b ? b.top + scroller.scrollTop : null; };
     if (type.turned) {
       change();
@@ -2241,7 +2246,7 @@ export function makeFlow(scroller, o) {
   const colOf = (P, q) => {
     const c = P.col.getBoundingClientRect();
     const from = rtl(P) ? c.right - q.right - P.col.scrollLeft : q.left - c.left + P.col.scrollLeft;
-    return (P?._chunked ? (P._chunkGlobalColStart || 0) : 0) + Math.floor((from + 2) / colStride());
+    return (P?._chunked ? (P._chunkGlobalColStart || 0) : 0) + Math.max(0, Math.floor((from + geo.fold / 2) / colStride()));
   };
   const firstOffset = (el, past) => {
     const text = el._text;
@@ -2315,7 +2320,7 @@ export function makeFlow(scroller, o) {
 
   function sheetOf(P, r) {
     const c = P.col.getBoundingClientRect(), from = rtl(P) ? c.right - r.right - P.col.scrollLeft : r.left - c.left + P.col.scrollLeft;
-    const localCol = Math.max(0, Math.floor((from + 2) / colStride()));
+    const localCol = Math.max(0, Math.floor((from + geo.fold / 2) / colStride()));
     const globalCol = (P?._chunked ? (P._chunkGlobalColStart || 0) : 0) + localCol;
     const globalSheet = geo.spread ? Math.floor(globalCol / 2) : globalCol;
     return clamp(globalSheet, 0, Math.max(0, (P.sheets || 1) - 1));
