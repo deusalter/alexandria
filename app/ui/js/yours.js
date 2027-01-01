@@ -1,6 +1,6 @@
 /* Which agents are yours: chosen on the first evening or in Settings, Agents. Everywhere else only the taken
    ones exist. Taking one away leaves its old answers signed as they were. */
-import { AGENTS, api } from './archive.js';
+import { AGENTS, agentName, api } from './archive.js';
 import { emit } from './bus.js';
 import { h } from './dom.js';
 import { store } from './store.js';
@@ -170,16 +170,58 @@ export async function yourAgents({ force = false } = {}) {
   return usableAgents(list);
 }
 
-/** One-line link to Settings -> Agents when no agent is taken. */
-export function toAgentsSettings(onLeave) {
+export const SIGN_IN_CMD = {
+  claude: 'claude',
+  codex: 'codex login',
+  antigravity: 'agy login',
+};
+
+/** One-line guidance (and link to Settings -> Agents) when no agent is ready to ask. */
+export function toAgentsSettings(onLeave, list = knownAgentList()) {
+  const link = (label) => h('a', {
+    href: '#settings/agents',
+    onclick: () => onLeave?.(),
+  }, label);
+  const known = Array.isArray(list) && list.length > 0 ? list : null;
+  if (known) {
+    const installed = known.filter((a) => a && a.installed === true);
+    if (!installed.length) {
+      return h(
+        'span',
+        { class: 'no-agent-link' },
+        'No agent is installed on this computer. Install Claude Code ("claude"), Codex ("codex"), or Antigravity ("agy"), sign in, then come back, or open ',
+        link('Settings'),
+        '.',
+      );
+    }
+    if (installed.every((a) => a.signedIn === false)) {
+      if (installed.length === 1) {
+        const id = installed[0].id;
+        const cmd = SIGN_IN_CMD[id];
+        return h(
+          'span',
+          { class: 'no-agent-link' },
+          `${agentName(id)} is signed out. ${cmd ? `Run "${cmd}" in a terminal to sign in` : 'Sign in from a terminal'}, or open `,
+          link('Settings'),
+          '.',
+        );
+      }
+      const cmds = installed.map((a) => SIGN_IN_CMD[a.id]).filter(Boolean).map((c) => `"${c}"`);
+      const how = cmds.length === 2 ? `${cmds[0]} or ${cmds[1]}` : cmds.length > 2 ? `${cmds.slice(0, -1).join(', ')}, or ${cmds.at(-1)}` : '';
+      return h(
+        'span',
+        { class: 'no-agent-link' },
+        `Your agents are signed out. ${how ? `Run ${how} in a terminal to sign in` : 'Sign in from a terminal'}, or open `,
+        link('Settings'),
+        '.',
+      );
+    }
+  }
   return h(
     'span',
     { class: 'no-agent-link' },
     'No agent chosen. ',
-    h('a', {
-      href: '#settings/agents',
-      onclick: () => onLeave?.(),
-    }, 'Choose one in Settings'),
+    link('Choose one in Settings'),
     '.',
   );
 }

@@ -1739,9 +1739,9 @@ html :is(.ex-card, .ex-leaf, .ex-leaf > .lf-body):focus { outline: none !importa
 .ex-stop:hover, .ex-stop:focus-visible, .ex-retry:hover, .ex-retry:focus-visible { color: var(--ink); }
 .ex-body, .ex-leaf > .lf-body { font: var(--t-3)/1.58 var(--f-body); color: inherit; }
 .ex-turn > p { margin: 0; }
-.ex-turn .ans-pulse { display: inline-block; width: .4em; height: .4em; background: currentColor; }
+.ex-turn .ans-pulse:not(.dl-wait) { display: inline-block; width: .4em; height: .4em; background: currentColor; }
 @media (prefers-reduced-motion: no-preference) {
-  .ex-turn .ans-pulse { animation: live-summon-pulse 1.2s ease-in-out infinite; }
+  .ex-turn .ans-pulse:not(.dl-wait) { animation: live-summon-pulse 1.2s ease-in-out infinite; }
 }
 .ex-turn > p:not(:first-child) { margin-top: .65em; }
 .ex-rule { border: 0; border-top: 1px solid var(--rule); margin: var(--s-3) 0; }

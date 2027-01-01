@@ -232,6 +232,7 @@ export function dialogue(act) {
 
   let everConnected = false;
   const cleanupWordLook = () => {
+    if (waitTimer) { clearInterval(waitTimer); waitTimer = 0; }
     hideSelBar();
     selBarReg.destroy();
     selBar.remove();
@@ -426,19 +427,64 @@ export function dialogue(act) {
     return h('div', { class: 'dl-knows is-open' }, toggle, list);
   }
 
+  let waitTimer = 0;
+  const elapsedText = (t) => {
+    const start = Number.isFinite(t?.startedAt) ? t.startedAt : (typeof t?.at === 'string' ? Date.parse(t.at) : NaN);
+    if (!Number.isFinite(start)) return '';
+    const mins = Math.floor((Date.now() - start) / 60_000);
+    return mins >= 1 ? ` · ${mins} min` : '';
+  };
+  function syncElapsed() {
+    if (!running() || !el.isConnected) {
+      if (waitTimer) { clearInterval(waitTimer); waitTimer = 0; }
+      return;
+    }
+    for (const t of now.turns) {
+      if (t.status !== 'streaming') continue;
+      const span = el.querySelector(`.dl-a[data-turn="${CSS.escape(t.id)}"] .dl-elapsed`);
+      if (!span) continue;
+      const text = elapsedText(t);
+      if (span.textContent !== text) span.textContent = text;
+      span.hidden = !text;
+    }
+  }
+  function ensureWaitTimer() {
+    if (running() && el.isConnected) {
+      syncElapsed();
+      if (!waitTimer) waitTimer = setInterval(syncElapsed, 15_000);
+    } else if (waitTimer) {
+      clearInterval(waitTimer);
+      waitTimer = 0;
+    }
+  }
+  const waitNodes = () => {
+    const r = now.reading;
+    if (!r) return ['is answering'];
+    return r.target ? [r.verb + ' ', h('i', null, r.target)] : [r.verb];
+  };
+
   function answer(t, retryOthers = []) {
+    const waiting = t.status === 'streaming' && !t.text;
     const body = renderAnswerInto(h('div', { class: 'ans-body' }), t.text);
     bodies.set(t, body);
-    if (t.status === 'streaming' && !t.text) body.append(h('span', { class: 'ans-pulse', role: 'img', 'aria-label': 'Thinking' }));
     if (t.status === 'failed') body.append(h('p', { class: 'dl-failed' }, t.shut ? act.named(t.shut) + ' is private.' : t.leftOut ? `${t.leftOut.label || 'This'} is left out for this book.` : whyNow(t.error || 'No answer came.', t.at)));
+    else if (t.status === 'stopped') body.append(h('p', { class: 'dl-stopped' }, 'Stopped.'));
     const sig = signatureParts(t.by, t.model);
     const otherButtons = !t.shut && !t.leftOut && retryOthers.length
       ? retryOthers.map(id => button('Ask ' + plain(id), () => { now.agent = id; act.too(id); }, { class: 'mbt mk-name', 'data-agent': id }))
       : [];
+    const elap = t.status === 'streaming' ? elapsedText(t) : '';
+    const whoEl = h(
+      'div',
+      { class: 'who label' },
+      h('span', { class: 'dl-sig' }, h('b', { class: 'mk-name' }, sig.agent), sig.model ? h('span', { class: 'dl-model-sig' }, ' · ' + sig.model) : null),
+      waiting ? [' ', h('span', { class: 'dl-wait ans-pulse', role: 'status' }, ...waitNodes())] : null,
+      t.status === 'streaming' ? h('span', { class: 'dl-elapsed', hidden: !elap }, elap) : null,
+    );
     return h(
       'div',
-      { class: 'dl-a summon answer mk-agent', 'data-agent': t.by, 'data-turn': t.id },
-      h('div', { class: 'who label' }, h('span', { class: 'dl-sig' }, h('b', { class: 'mk-name' }, sig.agent), sig.model ? h('span', { class: 'dl-model-sig' }, ' · ' + sig.model) : null)),
+      { class: 'dl-a summon answer mk-agent' + (waiting ? ' is-waiting' : ''), 'data-agent': t.by, 'data-turn': t.id },
+      whoEl,
       body,
       knowsRow(t),
       // It may have said that it forgot something, and nothing came of it.
@@ -544,10 +590,17 @@ export function dialogue(act) {
       }),
       calls: several && now.two && `${2 * now.two.length} calls`,
     });
-    const none = !!now.agents && !have.length; // nobody chosen: one line leads to Settings, Agents
+    const none = !!now.agents && !have.length; // nobody chosen: one line explains why and leads to Settings, Agents
     form.hidden = busy || (none && !line.value.trim());
     get.hidden = !none;
-    if (none && !get.firstChild) { get.append(toAgentsSettings(() => act.close())); act.grown?.(); }
+    if (none) {
+      const nextMsg = toAgentsSettings(() => act.close(), agentList);
+      if (get.textContent !== nextMsg.textContent) {
+        get.replaceChildren(nextMsg);
+        act.grown?.();
+      }
+    }
+    ensureWaitTimer();
     beside.hidden = !now.slip;
     const turned = now.slip ? beside.firstChild !== now.slip.el : !!beside.firstChild;
     if (turned) beside.replaceChildren(...(now.slip ? [now.slip.el] : []));
@@ -581,7 +634,14 @@ export function dialogue(act) {
     /** More of an answer has arrived. */
     more(t) {
       const body = bodies.get(t);
-      if (body) renderAnswerInto(body, t.text);
+      if (body) {
+        const card = body.closest('.dl-a');
+        if (card?.classList.contains('is-waiting')) {
+          card.classList.remove('is-waiting');
+          card.querySelector('.dl-wait')?.remove();
+        }
+        renderAnswerInto(body, t.text);
+      }
       if (act.grown) act.grown();
     },
     /** Update the set of left-out refs for a book and redraw. */

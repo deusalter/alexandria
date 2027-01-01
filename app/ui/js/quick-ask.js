@@ -480,7 +480,8 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     retryRow.hidden = true;
     retryRow.replaceChildren();
     answerEl.hidden = false;
-    answerEl.replaceChildren(h('span', { class: 'ans-pulse', role: 'img', 'aria-label': 'Thinking' }));
+    const waitTitle = (anchorPayload?.textId && A.get(anchorPayload.textId)?.title) || (anchorPayload?.ref?.startsWith('note:') ? shutName(anchorPayload.ref) : '');
+    answerEl.replaceChildren(h('span', { class: 'dl-wait ans-pulse', role: 'status' }, waitTitle ? ['Reads ', h('i', null, waitTitle)] : 'Reads this passage'));
 
     const name = newRun();
     const ctrl = new AbortController();

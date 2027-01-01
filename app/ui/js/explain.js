@@ -14,7 +14,7 @@ import { announce, toast, whyNow } from './pieces.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { askServer, newRun, stopRun } from './stream.js';
-import { fetchAgents, knownAgentList, usableAgents } from './yours.js';
+import { fetchAgents, knownAgentList, toAgentsSettings, usableAgents } from './yours.js';
 import { bring } from '../reader/margin.js';
 import { rangeOf, wordsIn } from '../reader/offsets.js';
 
@@ -486,14 +486,7 @@ export function openExplain(opts = {}) {
     const nodes = [];
 
     if (session.noAgent) {
-      nodes.push(
-        h(
-          'p',
-          { class: 'ex-none' },
-          'No agent chosen. ',
-          h('a', { href: '#settings', onclick: () => close({ reason: 'nav' }) }, 'Choose one in Settings'),
-        ),
-      );
+      nodes.push(h('p', { class: 'ex-none' }, toAgentsSettings(() => close({ reason: 'nav' }))));
       preserveAnswerScroll(session.bodyEl, () => {
       session.bodyEl.replaceChildren(...nodes);
     });
@@ -519,7 +512,7 @@ export function openExplain(opts = {}) {
       if (t.text) {
         renderAnswerInto(wrap, t.text);
       } else if (t.status === 'streaming') {
-        wrap.append(h('span', { class: 'ans-pulse', role: 'img', 'aria-label': 'Explaining' }));
+        wrap.append(h('span', { class: 'dl-wait ans-pulse', role: 'status' }, session.wholePage ? 'Reads this page' : 'Reads this passage'));
       }
       if (t.status === 'failed') {
         const acts = [];
@@ -594,7 +587,7 @@ export function openExplain(opts = {}) {
           h('p', { class: 'ex-err' }, t.shut ? shutName(t.shut) + ' is private.' : t.leftOut ? `${t.leftOut.label || 'This'} is left out for this book.` : whyNow(t.error || 'No explanation came.', t.at)),
           acts.length ? h('div', { class: 'ex-err-acts' }, ...acts) : null,
         );
-      } else if (t.status === 'stopped' && !t.text && !running()) {
+      } else if (t.status === 'stopped' && !running()) {
         wrap.append(
           h('p', { class: 'ex-err' }, 'Stopped.'),
           h('button', { type: 'button', class: 'ex-retry', onclick: () => sendDepth(t.depth || 'brief', t.retryPrompt || '') }, 'Try again'),

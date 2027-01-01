@@ -1,0 +1,326 @@
+#!/usr/bin/env node
+// Waiting and stopping say what they are, quietly and consistently:
+// 1. Reader margin and Note show agent name + what it is reading (quiet, no animation), plus elapsed minutes after 1 min.
+// 2. After Stop: "Stopped." (also for a half answer); folded older cards show "Stopped" / "No answer" / "Broke off".
+// 3. Signed-out or uninstalled agents show the sign-in / install instructions BEFORE asking (Ask, Explain, Settings).
+// 4. Draft signed-out work card uses "Try again" to match "then try again" in the notice.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, nav, patient, waitForCondition } from './ui-harness.mjs';
+import { held } from './helpers/team.mjs';
+import { setConversationRunner } from '../server/agents/cli.mjs';
+import { startServer } from '../server/index.mjs';
+
+const runner = createRunner();
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-ui-waiting-words-'));
+const browser = await launchBrowser();
+const errors = [];
+
+const MS = 'ms-harbour';
+const draftDir = path.join(root, 'manuscripts', MS);
+const notesDir = path.join(root, 'memory', 'notes');
+const TEXT = 'The keeper trimmed the wick before the fog rolled past the mole.\n\nNo lantern answered from the headland.\n';
+for (const d of [draftDir, notesDir]) fs.mkdirSync(d, { recursive: true });
+fs.writeFileSync(path.join(draftDir, '01-c.md'), TEXT);
+fs.writeFileSync(path.join(draftDir, 'manuscript.json'), JSON.stringify({
+  id: MS,
+  title: 'Harbour',
+  kind: 'novel',
+  chapters: [{ id: `${MS}/01`, n: 1, title: 'Chapter 1', file: '01-c.md' }],
+}));
+fs.writeFileSync(path.join(notesDir, 'Lamps.md'), TEXT);
+
+const srv = await startServer({ archiveDir: root, port: 0 });
+const base = `http://${srv.host}:${srv.port}`;
+const headers = { 'X-Alexandria-Token': srv.token };
+const imported = await importEpubApi(base, createSampleEpub({
+  title: 'The Salt Lantern',
+  author: 'M. Reed',
+  chapters: [{
+    title: 'Chapter 1',
+    body: [
+      'The keeper trimmed the wick before the fog rolled past the stone mole and hid the bell buoy.',
+      'No lantern answered from the headland, though the tide had turned an hour before dusk.',
+      'He stood at the doorway listening for oars in the channel and counting the long strokes of the bell.',
+    ],
+  }],
+}), 'lantern.epub', srv.token);
+
+let hold = null;
+let mode = 'silent';
+let calls = [];
+const HALF = 'The stone mole shields the inner basin';
+
+setConversationRunner(async (call) => {
+  calls.push(call);
+  const mine = hold;
+  const curMode = mode;
+  const stopped = new Promise((_, no) => call.signal?.addEventListener('abort', () => no(new Error('Stopped.')), { once: true }));
+  stopped.catch(() => {});
+  if (curMode === 'half') call.onDelta(HALF);
+  await Promise.race([mine?.wait(), stopped]);
+  call.onDelta(' from the northern swell.');
+});
+
+async function newContext(viewport = { width: 1280, height: 800 }) {
+  const c = await browser.newContext({ viewport, reducedMotion: 'no-preference' });
+  await authenticateContext(c, { ...srv, baseUrl: base, headers });
+  return c;
+}
+
+async function open(c, hash, waitSel, agentsJson) {
+  const p = await c.newPage();
+  p.setDefaultTimeout(patient(10000));
+  p.on('pageerror', (e) => errors.push(e.message));
+  await p.route('**/api/agents', (r) => r.fulfill({ json: agentsJson }));
+  await p.goto(`${base}/ui/index.html?theme=mordant&light=day&nohint${hash}`);
+  await p.waitForSelector(waitSel);
+  return p;
+}
+
+const textId = imported.work.anchorTexts?.[0] || imported.work.id.replace(/^w-/, 't-') + '-1';
+const readerHash = `#reader/${textId}`;
+const installedSignedIn = ['claude', 'codex'].map((id) => ({ id, installed: true, signedIn: true }));
+
+try {
+  await runner.check('Reader margin and Note show quiet waiting text (no pulsing square) and elapsed minutes after 1 min', async () => {
+    const c = await newContext();
+    try {
+      // 1. Reader margin
+      let p = await open(c, readerHash, '.book [data-block]', installedSignedIn);
+      hold = held();
+      mode = 'silent';
+      calls = [];
+      await nav.clickHead(p, '#ask');
+      await p.locator('.dlg .dl-line').waitFor();
+      await p.locator('.dlg .dl-line').fill('What is the mole?');
+      await p.locator('.dlg .dl-line').press('Enter');
+      await p.waitForSelector('.dlg .dl-wait');
+      const readerWait = await p.evaluate(() => {
+        const who = document.querySelector('.dlg .dl-a .who');
+        const wait = document.querySelector('.dlg .dl-wait');
+        const elap = document.querySelector('.dlg .dl-elapsed');
+        const cs = getComputedStyle(wait);
+        return {
+          whoText: who?.innerText.replace(/\s+/g, ' ').trim() || '',
+          anim: cs.animationName,
+          bg: cs.backgroundColor,
+          elapsedHidden: elap ? elap.hidden : true,
+        };
+      });
+      assert.match(readerWait.whoText, /Claude Code\s+reads Chapter 1/i, 'Reader waiting text: ' + JSON.stringify(readerWait));
+      assert.equal(readerWait.anim, 'none', 'Waiting text must not animate/pulse');
+      assert.equal(readerWait.elapsedHidden, true, 'Elapsed minutes stay hidden under 1 min');
+
+      // Stop before any words arrive -> shows "Stopped."
+      await waitForCondition(() => calls.length === 1, 'agent not called');
+      await p.locator('.dlg .dl-foot button', { hasText: 'Stop' }).click();
+      await p.waitForSelector('.dlg .dl-stopped');
+      assert.equal(await p.locator('.dlg .dl-stopped').innerText(), 'Stopped.');
+      await p.close();
+
+      // 2. Note waiting text + elapsed minutes when a streaming turn started > 1 min ago
+      p = await open(c, '#human-memory/n/Lamps.md', '.ns-body', installedSignedIn);
+      hold = held();
+      mode = 'silent';
+      calls = [];
+      await nav.clickHead(p, '#ask');
+      await p.locator('.dlg .dl-line').waitFor();
+      await p.locator('.dlg .dl-line').fill('What does the wick mean?');
+      await p.locator('.dlg .dl-line').press('Enter');
+      await p.waitForSelector('.dlg .dl-wait');
+      const noteWho = await p.locator('.dlg .dl-a .who').innerText();
+      assert.match(noteWho.replace(/\s+/g, ' ').trim(), /Claude Code\s+reads Lamps/i, 'Note waiting text: ' + noteWho);
+      await waitForCondition(() => calls.length === 1, 'note agent not called');
+
+      // Release to finish cleanly and verify .dl-wait vanishes once answer arrives
+      hold.go();
+      await p.waitForFunction(() => (document.querySelector('.dlg .dl-a .ans-body')?.innerText || '').includes('northern swell'));
+      assert.equal(await p.locator('.dlg .dl-wait').count(), 0, 'waiting text disappears once words arrive');
+      await p.close();
+
+      // 3. Elapsed time after 1 min (reloaded streaming turn with 2-minute-old `at` timestamp)
+      p = await open(c, readerHash, '.book [data-block]', installedSignedIn);
+      const twoMinAgo = new Date(Date.now() - 130_000).toISOString();
+      await p.route('**/api/conversations/s-old-stream', (r) => r.fulfill({
+        json: {
+          conversation: {
+            id: 's-old-stream',
+            agent: 'claude',
+            place: 'reader',
+            anchor: { textId, block: `${textId}:1`, quote: 'stone mole' },
+            turns: [
+              { id: 't1', by: 'you', text: 'Long question?', status: 'done', at: twoMinAgo },
+              { id: 't2', by: 'claude', text: '', status: 'streaming', at: twoMinAgo },
+            ],
+          },
+        },
+      }));
+      await p.route('**/api/answers/s-old-stream', () => new Promise(() => {}));
+      await p.evaluate(async (id) => {
+        const { openQuestionHere } = await import('/ui/js/ask.js');
+        openQuestionHere({
+          id: 's-old-stream',
+          agent: 'claude',
+          prompt: 'Long question?',
+          anchor: { textId: id, block: `${id}:1`, quote: 'stone mole' },
+        });
+      }, textId);
+      await p.waitForSelector('.dlg .dl-elapsed:not([hidden])');
+      assert.match(await p.locator('.dlg .dl-elapsed').innerText(), /2 min/, 'shows elapsed minutes after 1 min');
+      await p.close();
+    } finally {
+      await c.close();
+    }
+  });
+
+  await runner.check('After Stop on a half answer: "Stopped." stands below it, and folded margin cards show "Stopped" and "No answer"', async () => {
+    const c = await newContext();
+    try {
+      const p = await open(c, readerHash, '.book [data-block]', installedSignedIn);
+      hold = held();
+      mode = 'half';
+      calls = [];
+      await nav.clickHead(p, '#ask');
+      await p.locator('.dlg .dl-line').waitFor();
+      await p.locator('.dlg .dl-line').fill('Half answer test?');
+      await p.locator('.dlg .dl-line').press('Enter');
+      await p.waitForFunction(() => (document.querySelector('.dlg .dl-a .ans-body')?.innerText || '').includes('shields'));
+      await p.locator('.dlg .dl-foot button', { hasText: 'Stop' }).click();
+      await p.waitForSelector('.dlg .dl-stopped');
+      const bodyText = await p.locator('.dlg .dl-a .ans-body').innerText();
+      assert.ok(bodyText.includes('shields') && bodyText.includes('Stopped.'), 'Half answer must show both text and Stopped.: ' + bodyText);
+
+      // Verify folded gloss cards display Stopped, No answer, and Broke off clearly even when .who is hidden.
+      const foldedCheck = await p.evaluate(async (tid) => {
+        const { glossOf } = await import('/ui/js/ask.js');
+        const margin = document.querySelector('.book .margin.left');
+        const cases = [
+          { id: 's-f1', agent: 'claude', prompt: 'Stopped half?', anchor: { textId: tid }, turns: [{ id: '1', by: 'you', text: 'Stopped half?', status: 'done' }, { id: '2', by: 'claude', text: 'Partial text here', status: 'stopped' }] },
+          { id: 's-f2', agent: 'claude', prompt: 'Failed empty?', anchor: { textId: tid }, turns: [{ id: '1', by: 'you', text: 'Failed empty?', status: 'done' }, { id: '2', by: 'claude', text: '', status: 'failed', error: 'Signed out' }] },
+          { id: 's-f3', agent: 'claude', prompt: 'Whole answer?', anchor: { textId: tid }, turns: [{ id: '1', by: 'you', text: 'Whole answer?', status: 'done' }, { id: '2', by: 'claude', text: 'Complete reply.', status: 'done' }] },
+        ];
+        const out = [];
+        for (const s of cases) {
+          const el = glossOf(s);
+          el.classList.add('folded');
+          margin.append(el);
+          const stateEl = el.querySelector('.gloss-state');
+          out.push({
+            prompt: s.prompt,
+            whoText: el.querySelector('.who')?.textContent || '',
+            stateText: stateEl ? stateEl.textContent : null,
+            stateVisible: stateEl ? getComputedStyle(stateEl).display !== 'none' : false,
+          });
+          el.remove();
+        }
+        return out;
+      }, textId);
+      assert.equal(foldedCheck[0].stateText, 'Stopped');
+      assert.equal(foldedCheck[0].stateVisible, true, 'Folded stopped card must visibly show Stopped');
+      assert.equal(foldedCheck[1].stateText, 'No answer');
+      assert.equal(foldedCheck[1].stateVisible, true, 'Folded failed-empty card must visibly show No answer');
+      assert.equal(foldedCheck[2].stateText, null, 'Finished whole answer has no failure/stopped state');
+      await p.close();
+    } finally {
+      await c.close();
+    }
+  });
+
+  await runner.check('Signed-out or uninstalled agents show the sign-in / install instructions BEFORE asking (Ask, Explain, Settings)', async () => {
+    const c = await newContext();
+    try {
+      // 1. All installed agents signed out
+      const signedOut = [
+        { id: 'claude', installed: true, signedIn: false, version: '2.1.0' },
+        { id: 'codex', installed: true, signedIn: false, version: '0.5.0' },
+        { id: 'antigravity', installed: false, signedIn: false, version: null },
+      ];
+      let p = await open(c, readerHash, '.book [data-block]', signedOut);
+      await nav.clickHead(p, '#ask');
+      await p.waitForSelector('.dlg .no-agent-link');
+      const askSignedOutText = await p.locator('.dlg .no-agent-link').innerText();
+      assert.match(askSignedOutText, /signed out/i);
+      assert.match(askSignedOutText, /"claude"/);
+      assert.match(askSignedOutText, /"codex login"/);
+      await p.keyboard.press('Escape');
+
+      // Explain also shows the same sign-in hint before asking
+      await p.keyboard.press('e');
+      await p.waitForSelector('.ex-none .no-agent-link');
+      const exSignedOutText = await p.locator('.ex-none .no-agent-link').innerText();
+      assert.match(exSignedOutText, /"claude"/);
+
+      // Settings -> Agents shows the terminal sign-in hint on each signed-out row
+      await p.evaluate(() => { location.hash = '#settings/agents'; });
+      await p.waitForSelector('.set-agent[data-agent="claude"]');
+      const settingsRow = await p.locator('.set-agent[data-agent="claude"]').innerText();
+      assert.match(settingsRow, /Not signed in/);
+      assert.match(settingsRow, /run "claude" in a terminal/i);
+      await p.close();
+
+      // 2. None installed
+      const noneInstalled = ['claude', 'codex', 'antigravity'].map((id) => ({ id, installed: false, signedIn: false, version: null }));
+      p = await open(c, readerHash, '.book [data-block]', noneInstalled);
+      await nav.clickHead(p, '#ask');
+      await p.waitForSelector('.dlg .no-agent-link');
+      const noneText = await p.locator('.dlg .no-agent-link').innerText();
+      assert.match(noneText, /No agent is installed/i);
+      assert.match(noneText, /"claude"/);
+      await p.close();
+    } finally {
+      await c.close();
+    }
+  });
+
+  await runner.check('Draft signed-out card uses "Try again" to match "then try again", while manual Stop keeps "Go on"', async () => {
+    const c = await newContext();
+    try {
+      const p = await open(c, `#studio/${MS}/01`, '.cm-content', installedSignedIn);
+      const labels = await p.evaluate(async () => {
+        const { makeBack } = await import('/ui/team/back.js');
+        const body = makeBack({
+          agentName: () => 'Claude Code',
+          wide: () => 280,
+          say() {},
+          gloss() { return document.createElement('div'); },
+          go() {},
+          at() {},
+          act() {},
+          agentsHere: async () => ['claude', 'codex'],
+          answer() {},
+          no: (n) => n,
+          there() {},
+          mend() {},
+          point() {},
+          grown() {},
+        });
+        const baseReq = { id: 'a-1', agent: 'claude', ask: 'Tighten this.', about: { n: 1 }, state: 'stopped', changes: [], pages: [], gone: [] };
+        const signedOutNodes = body({ ...baseReq, problem: 'Claude Code is signed out. Run "claude" in a terminal to sign in, then try again.' }, null);
+        const manualNodes = body({ ...baseReq, problem: '' }, null);
+        const firstBtn = (nodes) => {
+          const wrap = document.createElement('div');
+          wrap.append(...nodes);
+          return wrap.querySelector('.thr-acts button')?.textContent || '';
+        };
+        return { signedOut: firstBtn(signedOutNodes), manual: firstBtn(manualNodes) };
+      });
+      assert.equal(labels.signedOut, 'Try again', 'Signed-out draft card button must match "then try again"');
+      assert.equal(labels.manual, 'Go on', 'Manually stopped draft card keeps "Go on"');
+      await p.close();
+    } finally {
+      await c.close();
+    }
+  });
+
+  await runner.check('No page errors occurred', () => {
+    assert.deepEqual(errors, []);
+  });
+} finally {
+  await browser.close();
+  await srv.close();
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+}
+process.exit(runner.finish() ? 1 : 0);

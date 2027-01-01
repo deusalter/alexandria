@@ -1090,6 +1090,24 @@ function isConversationKept(o) {
   }
   return count > 0;
 }
+function readingOf(about) {
+  if (!about) return { verb: 'is answering', target: '' };
+  if (about.place === 'reader') {
+    const ch = about.textId && A.get(about.textId);
+    const title = ch?.title || wholeOf(about)?.title || '';
+    return title ? { verb: 'reads', target: title } : { verb: 'reads this page', target: '' };
+  }
+  if (about.place === 'human-memory') {
+    const title = about.title || (about.ref?.startsWith('note:') ? shutName(about.ref) : '');
+    return title ? { verb: 'reads', target: title } : { verb: 'reads this note', target: '' };
+  }
+  if (about.place === 'studio') {
+    const ch = about.textId && A.get(about.textId);
+    return ch?.title ? { verb: 'reads', target: ch.title } : { verb: 'reads the draft', target: '' };
+  }
+  const title = about.title || (about.ref && A.get(about.ref) ? A.label(about.ref) : '');
+  return title ? { verb: 'reads', target: title } : { verb: 'is answering', target: '' };
+}
 function draw(o, notice, shut = null) {
   const { about } = o; // asked beside a new note: once it has a file, that is what the question is about
   if (!about.P && !about.ref && !about.refs && about.of?.ref) {
@@ -1103,7 +1121,7 @@ function draw(o, notice, shut = null) {
       if (nextSlot.persist && moved) setDraft(nextSlot, joinDraft(moved, o.view.words), { immediate: false });
     }
   }
-  o.view.draw({ place: about.place, agentList: knownAgentList() || [], canWork: !!o.id && (o.toWork || canWorkHere(about) || (about.place === 'reader' && lastProject())) && !shut, hasEarlier: !o.turns.length && Boolean(latestSavedAnswer()), canKeep: !!o.id && !shut, keptNote: isConversationKept(o), keepingNote: !!o.keepingNote, canRemove: !o.run && !shut && (Boolean(o.id) || o.turns.some(t => t.status === 'failed' || t.status === 'stopped')), turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
+  o.view.draw({ place: about.place, reading: readingOf(about), agentList: knownAgentList() || [], canWork: !!o.id && (o.toWork || canWorkHere(about) || (about.place === 'reader' && lastProject())) && !shut, hasEarlier: !o.turns.length && Boolean(latestSavedAnswer()), canKeep: !!o.id && !shut, keptNote: isConversationKept(o), keepingNote: !!o.keepingNote, canRemove: !o.run && !shut && (Boolean(o.id) || o.turns.some(t => t.status === 'failed' || t.status === 'stopped')), turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
   wear(o);
   // Asked on, two answers that faced each other make room for the next one.
   if (o.out && o.out.two !== twoOf(o)) openOut(o, canOpen(o.about) || twoOf(o)); else if (o.out) o.out.draw();
@@ -1688,11 +1706,11 @@ function ask(o, { agent, prompt = '', blind = false, retry = null, model = undef
     o.refusedDraft = question.unsent ? words : ''; // until the server has it
     saveBoxDraft(o, o.view.words, o.refusedDraft);
   }
-  if (retry) Object.assign(turn, { text: '', status: 'streaming', error: null, errorCode: null, shut: null, leftOut: null });
+  if (retry) Object.assign(turn, { text: '', status: 'streaming', startedAt: Date.now(), error: null, errorCode: null, shut: null, leftOut: null });
   else {
     // unsent: until the server says something, nobody has them but this page
     if (prompt) o.turns.push((question = { id: 'mine-' + o.turns.length, by: 'you', text: prompt, status: 'done', unsent: true }));
-    o.turns.push((turn = { id: 'theirs-' + o.turns.length, by: agent, text: '', status: 'streaming', unsent: true }));
+    o.turns.push((turn = { id: 'theirs-' + o.turns.length, by: agent, text: '', status: 'streaming', startedAt: Date.now(), unsent: true }));
   }
   const known = !!(retry && o.id && !retry.unsent); // the archive has the question already
   const chosen = model !== undefined ? model : chosenModel(agent, about.place);
@@ -1704,7 +1722,13 @@ function ask(o, { agent, prompt = '', blind = false, retry = null, model = undef
     own: nobody else hears it. It is shown as it comes, and what it would lay on the page waits in it until you press it. */
 function follow(o, own = false) {
   const turn = o.turns.findLast(t => t.status === 'streaming');
-  if (turn) hear(o, { turn, name: o.id, url: '/api/answers/' + encodeURIComponent(o.id), follows: true, own });
+  if (turn) {
+    if (!turn.startedAt) {
+      const parsed = typeof turn.at === 'string' ? Date.parse(turn.at) : NaN;
+      turn.startedAt = Number.isFinite(parsed) ? parsed : Date.now();
+    }
+    hear(o, { turn, name: o.id, url: '/api/answers/' + encodeURIComponent(o.id), follows: true, own });
+  }
 }
 /** An answer comes, word by word. payload: what is asked; without it, it is only listened to. name: what it is stopped by. */
 function hear(o, { turn, question = null, before = '', name, url, payload = null, follows = false, own = true }) {
@@ -1859,8 +1883,13 @@ export function glossOf(s) {
   const last = exchanges(turnsOf(s)).at(-1), t = last.answers.find(x => x.text) || last.answers[0];
   const by = t ? t.by : s.agent;
   const text = String((t && t.text) || '').trim(), short = firstWords(text, 36), off = ['stopped', 'failed'].includes(t?.status), now = t?.status === 'streaming';
+  const stateLabel = now ? 'Answering' : !off ? '' : t.status === 'stopped' ? 'Stopped' : !text ? 'No answer' : 'Broke off';
   const askedText = String(last.asked?.text || s.prompt || '').replace(/\s+/g, ' ').trim();
-  const el = agentGloss(by, { kind: now ? 'answering' : !off ? '' : t.status === 'stopped' ? 'stopped' : !text ? 'no answer' : 'broke off', text: short, foot: last.asked ? h('span', { class: 'mk-asked' }, last.asked.text) : null });
+  const el = agentGloss(by, { kind: stateLabel, text: short, foot: last.asked ? h('span', { class: 'mk-asked' }, last.asked.text) : null });
+  if (stateLabel) {
+    el.dataset.state = stateLabel.toLowerCase();
+    el.append(h('span', { class: 'gloss-state label' }, stateLabel));
+  }
   el.append(h('button', { type: 'button', class: 'gloss-toggle', title: askedText || `Open ${agentName(by)}’s answer`, 'aria-expanded': 'false', onclick: () => openThread(s, el) }, text.length > short.length + 1 || turnsOf(s).length > 2 ? 'Read the rest' : off || now ? 'Open' : 'Reply'));
   el.addEventListener('click', (e) => {
     if (e.target.closest('button, a')) return;

@@ -137,6 +137,7 @@ mark.hl.lit, .flash { outline: 2px solid var(--p-you); outline-offset: 2px; }
 .gloss .gf { margin-top: 6px; }
 .gloss .gf a, .summon a { color: inherit; }
 .glosses-folded .gloss .gt, .glosses-folded .gloss .gx, .glosses-folded .gloss .gloss-toggle, .glosses-folded .gloss .gf { display: none; }
+.glosses-folded .gloss > .gloss-state { display: block; margin-top: 2px; font-size: var(--t-1); text-transform: none; letter-spacing: normal; opacity: .78; }
 .glosses-folded .gloss { padding: 4px 10px; cursor: pointer; }
 .glosses-folded .gloss:hover .gx { display: block; }
 .glosses-folded .gloss:has(.gf .mk-asked) .who { display: none; }
