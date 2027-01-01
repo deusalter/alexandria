@@ -1694,9 +1694,6 @@ function utf8Length(buf, at) {
   return n;
 }
 
-// Trail bytes that in Windows-1252 are common punctuation right after an uppercase accented letter (e.g. `CAFÉ”` = 0xC9 0x94).
-const CP1252_PUNCT_TRAIL = new Set([0x85, 0x91, 0x92, 0x93, 0x94, 0x96, 0x97, 0xab, 0xbb]);
-
 /**
  * Text that is not valid UTF-8. One stray byte must not turn every accented letter into two wrong ones: where
  * valid UTF-8 characters outnumber or match stray bytes with unmistakable UTF-8 sequences, only the stray bytes
@@ -1711,8 +1708,9 @@ export function decodeBrokenUtf8(buf) {
     const n = utf8Length(buf, i);
     if (n) {
       good++;
-      // 3/4-byte UTF-8, Latin-1 Supplement (0xC2/0xC3 lead = `Â`/`Ã` + symbol in CP1252), or 2-byte not ending in CP1252 quote/dash.
-      if (n >= 3 || buf[i] === 0xc2 || buf[i] === 0xc3 || !CP1252_PUNCT_TRAIL.has(buf[i + 1])) {
+      // 3/4-byte UTF-8 or Latin-1 Supplement (0xC3 lead or 0xC2+0xA0..0xBF).
+      // Excludes 0xC4..0xDF so short CP1252 texts with capital accented letters before symbols/NBSP (`ÉTÉ\u00a0?`, `SOUTÉ®`, `Ö\u00a0?`) stay CP1252.
+      if (n >= 3 || buf[i] === 0xc3 || (buf[i] === 0xc2 && buf[i + 1] >= 0xa0)) {
         strongUtf8++;
       }
     } else {

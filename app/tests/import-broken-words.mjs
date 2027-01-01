@@ -327,10 +327,10 @@ try {
   });
 
   await check('Stray space before full stop, short French .txt, leading lowercase elision, and HTML/EPUB <br/> line hyphens', async () => {
-    // 1. Stray space before sentence-final full stop removed; spaced ellipses and decimals stay intact.
-    const dotTxt = 'Answer . Yes! And wait . . . done. Value 3 .5 stays.\n';
+    // 1. Stray space before sentence-final full stop removed; spaced ellipses, decimals, and spaced letter expressions stay intact.
+    const dotTxt = 'Answer . Yes! And wait . . . done. Value 3 .5 stays. Spaced a . b . c and A . B . C stay.\n';
     const { chapters: dotChaps } = await importAndRead(Buffer.from(dotTxt, 'utf8'), 'dots.txt');
-    assert.equal(dotChaps[0].blocks[0].text, 'Answer. Yes! And wait . . . done. Value 3 .5 stays.');
+    assert.equal(dotChaps[0].blocks[0].text, 'Answer. Yes! And wait . . . done. Value 3 .5 stays. Spaced a . b . c and A . B . C stay.');
 
     // 2. Very short French .txt without a Language header preserves spaces before ! and ?, while short English cleans them.
     const shortFr = 'Bonjour ! Comment allez-vous ?\n';

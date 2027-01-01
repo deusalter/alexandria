@@ -852,6 +852,57 @@ async function run() {
       assert.equal(rest2.work.title, 'Renamed Before Trash');
       assert.equal(rest2.work.author, 'Author Before Trash');
     });
+
+    await check('Restoring a trashed source book keeps the person’s own title, author, and year over the catalogue name', async () => {
+      const txtContent = 'Raw File Heading\n\nChapter 1\n\nThe tide gauges were inspected before the winter gale.\n';
+      const srcId = 'cat-study-1';
+      const srcDir = path.join(tmpArchive, 'scholar', 'sources');
+      const fileDir = path.join(tmpArchive, 'scholar', 'files', srcId);
+      await fs.mkdir(srcDir, { recursive: true });
+      await fs.mkdir(fileDir, { recursive: true });
+      await fs.writeFile(path.join(fileDir, 'study.txt'), txtContent, 'utf8');
+      await fs.writeFile(path.join(srcDir, `${srcId}.json`), JSON.stringify({
+        id: srcId,
+        type: 'book',
+        title: 'Catalogue Title: a Study',
+        author: [{ given: 'Catalogue', family: 'Author' }],
+        issued: { 'date-parts': [[1901]] },
+        'x-alexandria': {
+          attachments: [{ filename: 'study.txt', mediaType: 'text/plain' }],
+        },
+      }, null, 2), 'utf8');
+
+      // 1. Read source into Library (applies catalogue title/author/year without stamping user edits).
+      const read1 = await apiJson(srv.baseUrl, 'POST', `/api/scholar/sources/${srcId}/read`, {});
+      assert.equal(read1.status, 200, read1.text);
+      const wid = read1.json.workId;
+      assert.ok(wid);
+
+      // 2. Person edits title, author, and year.
+      const patchRes = await apiJson(srv.baseUrl, 'PATCH', `/api/works/${wid}`, {
+        title: 'What I Call It',
+        author: 'My Own Author',
+        year: 1925,
+      });
+      assert.equal(patchRes.status, 200, patchRes.text);
+
+      // 3. Delete (trash) the book.
+      const delRes = await apiJson(srv.baseUrl, 'DELETE', `/api/works/${wid}`);
+      assert.equal(delRes.status, 200, delRes.text);
+      const trashId = delRes.json.id || delRes.json.trashId;
+      assert.ok(trashId, JSON.stringify(delRes.json));
+
+      // 4. Read the same source again (re-imports with catalogue title/author/year).
+      const read2 = await apiJson(srv.baseUrl, 'POST', `/api/scholar/sources/${srcId}/read`, {});
+      assert.equal(read2.status, 200, read2.text);
+
+      // 5. Restore the trashed book -> person's own title, author, and year must survive.
+      const restRes = await apiJson(srv.baseUrl, 'POST', `/api/trash/${encodeURIComponent(trashId)}/restore`);
+      assert.equal(restRes.status, 200, restRes.text);
+      assert.equal(restRes.json.work.title, 'What I Call It');
+      assert.equal(restRes.json.work.author, 'My Own Author');
+      assert.equal(restRes.json.work.year, 1925);
+    });
   } finally {
     if (srv) { try { await srv.close(); } catch {} }
     try { await fs.rm(tmpArchive, { recursive: true, force: true }); } catch {}

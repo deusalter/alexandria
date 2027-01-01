@@ -614,11 +614,17 @@ export function mendBlockText(text, { isEnglish, keepPunctSpace, keepColumnSpace
 
   // 4. Stray spaces before punctuation in languages that do not put spaces there (French keeps its own before `; : ? !`).
   if (/[ \t]\.(?!\.|[ \t]+\.)/.test(text)) {
-    // Space(s) before a single sentence-final full stop (never touches ellipses `. . .` or `..`, or decimals ` .5`).
+    // Space(s) before a single sentence-final full stop (never touches ellipses `. . .` or `..`, decimals ` .5`,
+    // or spaced letter/dot expressions like `a . b . c` or `A . B . C`).
     runPass((pushEdit) => {
-      const re = /(?<=[\p{L}\p{N})\]]|["”’])([ \t]+)(?=\.(?!\.|[ \t]+\.)(?:$|[\s)\]"”’]))/gu;
+      const re = /(?<=[\p{L}\p{N})\]]|["”’])([ \t]+)(?=\.(?!\.|[ \t]+\.)(?:$|[\r\n)\]"”’]|[ \t]+(?:$|[^\p{Ll}])))/gu;
       let m;
-      while ((m = re.exec(text)) !== null) pushEdit(m.index, m.index + m[1].length, '');
+      while ((m = re.exec(text)) !== null) {
+        const before = text.slice(0, m.index);
+        const after = text.slice(m.index + m[1].length + 1);
+        if (/(?:^|[\s(\["“‘])\p{L}$/u.test(before) && /^[ \t]+\p{L}(?=$|[\s.)\]"”’])/u.test(after)) continue;
+        pushEdit(m.index, m.index + m[1].length, '');
+      }
     });
   }
   if (/[ \t][,;:?!]/.test(text) && !text.includes('«') && !text.includes('»')) {

@@ -206,7 +206,7 @@ const STRING_LISTS = [
  * Update metadata in `<archive>/books/<workId>/meta.json` atomically.
  * Never modifies chapter text files or the person's notes.
  */
-export async function updateWorkMeta(archiveDir, workId, patch) {
+export async function updateWorkMeta(archiveDir, workId, patch, { userEdit = true } = {}) {
   const { safeId, bookDir } = resolveBookDir(archiveDir, workId);
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
     throw httpError(400, 'Metadata update must be a JSON object.');
@@ -239,38 +239,45 @@ export async function updateWorkMeta(archiveDir, workId, patch) {
 
     const has = (k) => Object.prototype.hasOwnProperty.call(patch, k) && patch[k] !== undefined;
     const next = { ...existing, id: existing.id || safeId };
-    const editedAt =
-      existing.editedAt && typeof existing.editedAt === 'object' && !Array.isArray(existing.editedAt)
-        ? { ...existing.editedAt }
+    // Stored under `fieldEdits` (never `editedAt`, which mend-existing.mjs treats as an edited book text).
+    const fieldEdits =
+      existing.fieldEdits && typeof existing.fieldEdits === 'object' && !Array.isArray(existing.fieldEdits)
+        ? { ...existing.fieldEdits }
         : {};
     const editStamp = new Date().toISOString();
-    const markEdited = (k) => { editedAt[k] = editStamp; };
+    const markEdited = (k) => { if (userEdit) fieldEdits[k] = editStamp; };
 
-    if (has('title')) { next.title = parseNonEmptyString(patch.title, 'Title'); next.titleEdited = true; markEdited('title'); }
-    if (has('short')) {
-      next.shortEdited = !!patch.short;
+    const canAutoSet = (k) => userEdit || !(fieldEdits[k] || (k === 'title' && existing.titleEdited) || (k === 'short' && existing.shortEdited));
+
+    if (has('title') && canAutoSet('title')) {
+      next.title = parseNonEmptyString(patch.title, 'Title');
+      if (userEdit) next.titleEdited = true;
+      markEdited('title');
+    }
+    if (has('short') && canAutoSet('short')) {
+      if (userEdit) next.shortEdited = !!patch.short;
       next.short = parseNullableString(patch.short, 'Short title', null) || computeShortTitle(next.title);
       markEdited('short');
-    } else if (has('title') && next.title !== existing.title) {
+    } else if (has('title') && canAutoSet('title') && next.title !== existing.title && canAutoSet('short')) {
       next.short = computeShortTitle(next.title);
       markEdited('short');
     }
 
-    if (has('author')) { next.author = parseNullableString(patch.author, 'Author', 'Unknown'); markEdited('author'); }
-    if (has('authorSort')) {
+    if (has('author') && canAutoSet('author')) { next.author = parseNullableString(patch.author, 'Author', 'Unknown'); markEdited('author'); }
+    if (has('authorSort') && canAutoSet('authorSort') && canAutoSet('author')) {
       next.authorSort =
         parseNullableString(patch.authorSort, 'Author sort name', null) || computeAuthorSort(next.author);
       markEdited('authorSort');
-    } else if (has('author') && next.author !== existing.author) {
+    } else if (has('author') && canAutoSet('author') && next.author !== existing.author && canAutoSet('authorSort')) {
       next.authorSort = computeAuthorSort(next.author);
       markEdited('authorSort');
     }
 
-    if (has('year')) { next.year = parseNullableYear(patch.year, 'Year'); markEdited('year'); }
-    if (has('yearLabel')) {
+    if (has('year') && canAutoSet('year')) { next.year = parseNullableYear(patch.year, 'Year'); markEdited('year'); }
+    if (has('yearLabel') && canAutoSet('yearLabel') && canAutoSet('year')) {
       next.yearLabel = parseNullableString(patch.yearLabel, 'Year label', '');
       markEdited('yearLabel');
-    } else if (has('year') && next.year !== existing.year) {
+    } else if (has('year') && canAutoSet('year') && next.year !== existing.year && canAutoSet('yearLabel')) {
       next.yearLabel = computeYearLabel(next.year);
       markEdited('yearLabel');
     }
@@ -335,7 +342,7 @@ export async function updateWorkMeta(archiveDir, workId, patch) {
       markEdited('quotable');
     }
 
-    if (Object.keys(editedAt).length) next.editedAt = editedAt;
+    if (Object.keys(fieldEdits).length) next.fieldEdits = fieldEdits;
     next.fingerprint = computeWorkFingerprint(next.title, next.author);
     await atomicWriteJson(metaPath, next);
     return { work: displayBook(next) };
@@ -868,8 +875,8 @@ async function mergeSameFileTrashedWork(archiveDir, safeTrashId, trashDir, trash
   }
 
   // Keep the person's newer metadata edits made on the re-imported active copy while preserving older edits on the trashed copy.
-  const tEdited = trashedMeta.editedAt && typeof trashedMeta.editedAt === 'object' ? trashedMeta.editedAt : {};
-  const aEdited = activeMeta.editedAt && typeof activeMeta.editedAt === 'object' ? activeMeta.editedAt : {};
+  const tEdited = trashedMeta.fieldEdits && typeof trashedMeta.fieldEdits === 'object' ? trashedMeta.fieldEdits : {};
+  const aEdited = activeMeta.fieldEdits && typeof activeMeta.fieldEdits === 'object' ? activeMeta.fieldEdits : {};
   const mergedEdited = { ...tEdited };
   const editableScalars = [
     'title', 'short', 'author', 'authorSort', 'language', 'description', 'spineColor',
@@ -909,7 +916,7 @@ async function mergeSameFileTrashedWork(archiveDir, safeTrashId, trashDir, trash
       mergedEdited[key] = val;
     }
   }
-  if (Object.keys(mergedEdited).length) merged.editedAt = mergedEdited;
+  if (Object.keys(mergedEdited).length) merged.fieldEdits = mergedEdited;
 
   if (activeMeta.quotable === false || trashedMeta.quotable === false) {
     merged.quotable = false;

@@ -1387,6 +1387,14 @@ try {
     assert.equal(decodeBrokenUtf8(pureCp1252), 'CAFÉ” — é\n');
     const parsedCp1252 = await parseDraftBuffer(pureCp1252, 'legacy-cp1252.txt');
     assert.equal(parsedCp1252.chapters[0].text.trim(), 'CAFÉ” — é');
+
+    // Short Windows-1252 with capital accented letter before NBSP or symbol must stay Windows-1252.
+    const eteNbsp = Buffer.from([0xc9, 0x54, 0xc9, 0xa0, 0x3f]); // ÉTÉ\u00a0?
+    assert.equal(decodeBrokenUtf8(eteNbsp), 'ÉTÉ\u00a0?');
+    const souteReg = Buffer.from([0x53, 0x4f, 0x55, 0x54, 0xc9, 0xae, 0x20, 0x62, 0x72, 0x61, 0x6e, 0x64, 0x20, 0x63, 0x61, 0x66, 0xe9]); // SOUTÉ® brand café
+    assert.equal(decodeBrokenUtf8(souteReg), 'SOUTÉ® brand café');
+    const oeNbsp = Buffer.from([0xd6, 0xa0, 0x3f]); // Ö\u00a0?
+    assert.equal(decodeBrokenUtf8(oeNbsp), 'Ö\u00a0?');
   });
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true });
