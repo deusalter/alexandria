@@ -44,9 +44,9 @@ export async function openReader(books = ['w-moby-dick'], beside = null) {
   let aside = false;   // pages open side by side: what one saves (its place, its type) would move the others, so nothing of it is kept
   const t = {
     dir, browser, runner, errors, also, get base() { return srv.baseUrl; },
-    async page(hash, { w = 1280, h = 800, query = '', reduced = true, ready = '.book .blk', init = null, scroll = false } = {}) {
+    async page(hash, { w = 1280, h = 800, query = '', reduced = true, ready = '.book .blk', init = null, scroll = false, asNew = false } = {}) {
       const c = await browser.newContext({ timezoneId: t.timezoneId, viewport: { width: w, height: h }, reducedMotion: reduced ? 'reduce' : 'no-preference', permissions: ['clipboard-read', 'clipboard-write'] });
-      own.getStore()?.push(c); if (init) await c.addInitScript(init); await authenticateContext(c, srv); if (aside) await c.addInitScript(keepsNothing); const p = await c.newPage(); p.setDefaultTimeout(patient(15000)); p.on('pageerror', (e) => errors.push(e.message));
+      own.getStore()?.push(c); if (init) await c.addInitScript(init); await authenticateContext(c, srv, { asNew }); if (aside) await c.addInitScript(keepsNothing); const p = await c.newPage(); p.setDefaultTimeout(patient(15000)); p.on('pageerror', (e) => errors.push(e.message));
       if (scroll) {
         await p.route('**/api/start.js*', async (route) => {
           const res = await route.fetch({ headers: { ...route.request().headers(), ...srv.headers } });
