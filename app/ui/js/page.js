@@ -140,5 +140,5 @@ export function agentGloss(agent, opts) {
     find(anchor) returns the block one belongs to, or null. */
 export function answersFor(find) {
   return A.summons.map(s => ({ s, target: s.anchor && find(s.anchor) })).filter(x => x.target)
-    .map(({ s, target }) => ({ agent: s.agent, id: s.id, target, quote: s.anchor.quote, el: glossOf(s) }));
+    .map(({ s, target }) => ({ agent: s.agent, id: s.id, target, quote: s.anchor.quote, ...(Number.isInteger(s.anchor?.start) ? { start: s.anchor.start } : {}), el: glossOf(s) }));
 }

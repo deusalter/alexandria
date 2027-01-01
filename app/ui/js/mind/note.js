@@ -9,7 +9,7 @@ import { keyed } from '../commands.js';
 import { announce, clearToast, nothing, nowhere, toast } from '../pieces.js';
 import { go, guardAutoScroll, isAutoPicked, placeName, replace } from '../router.js';
 import { capitals } from '../script.js';
-import { state } from '../state.js';
+import { state, trackRename } from '../state.js';
 import { store } from '../store.js';
 import { coming, slot } from '../themes.js';
 import { dayAt, iso, toDay } from './daybook.js';
@@ -948,7 +948,12 @@ export async function note(P, at) {
       body.el.focus({ preventScroll: true });
     }
   });
-  title.addEventListener('blur', () => { titleEdited = false; inTurn(() => rename(true)); });
+  const runRename = (writing, opts) => {
+    const from = P.path, p = inTurn(() => rename(writing, opts));
+    if (from && newPath()) trackRename('note:' + from, p);
+    return p;
+  };
+  title.addEventListener('blur', () => { titleEdited = false; runRename(true); });
   let chosen = false, waitingForWords = false;
   const hints = () => ({ template: begun?.template, cast: P.cast });
   async function relocate(folder, automatic = false) {
@@ -1538,7 +1543,7 @@ export async function note(P, at) {
         ? (safe() && renamedTo ? 'MOVE:' + P.path + ':' + renamedTo : putSig(targetPath, renamedTo, text))
         : 'POST:' + P.folder + ':' + fileName(title.value) + ':' + text;
       if (keepaliveSent === sig) return;
-      if (renamedTo) inTurn(() => rename(false, { keepOnFail: true }));
+      if (renamedTo) runRename(false, { keepOnFail: true });
       else save({ keepalive: true });
     }
   };

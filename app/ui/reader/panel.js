@@ -15,7 +15,8 @@ export function makePanel(o) {
   let tab = o.store.get(lastTab, 'contents'), rows = [], on = -1, open = false, moved = false, wait = 0, drawn = null, coming = '', cachedChapters = null, openedAs = 'contents';   // drawn: the words the list was made for; coming: what still waits for the book's, 'words' or a 'place'
   let lastSearch = { query: '', scrollTop: 0, on: -1 }, restoringSearch = false;
   const field = h('input', { type: 'text', class: 'pp-find', 'aria-label': 'Find in this book', placeholder: 'Find', autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'pp-list' });
-  const tabs = h('div', { class: 'pp-tabs', role: 'tablist' }), foot = o.earlier ? h('div', { class: 'pp-foot', hidden: true }, o.page ? h('a', { href: o.page }, 'As a page') : null, h('a', { href: o.earlier }, 'Earlier days')) : null, list = h('div', { class: 'pp-list', id: 'pp-list', role: 'listbox', tabindex: '-1' }), count = h('span', { class: 'pp-count', role: 'status' });
+  const tabs = h('div', { class: 'pp-tabs', role: 'tablist' }), pageLink = o.page ? h('a', { href: o.page }, 'As a page') : null, foot = o.earlier ? h('div', { class: 'pp-foot', hidden: true }, pageLink, h('a', { href: o.earlier }, 'Earlier days')) : null, list = h('div', { class: 'pp-list', id: 'pp-list', role: 'listbox', tabindex: '-1' }), count = h('span', { class: 'pp-count', role: 'status' });
+  let earlierKnown = null, earlierGen = 0;
   const closeBtn = closeButton(() => close(undefined, { reason: 'close-button', restoreFocus: true }), { label: 'Close' });
   const el = calm(h('aside', { class: 'page-panel even', 'aria-label': 'Contents', hidden: true }, h('div', { class: 'pp-top' }, field, count, closeBtn), tabs, list, ...(foot ? [foot] : [])), { from: 'left' }); o.host.append(el);
   const NAMES = { contents: 'Contents', marks: 'Marks', notes: 'Notes', questions: 'Questions', bookmarks: 'Bookmarks' };
@@ -114,7 +115,26 @@ export function makePanel(o) {
     const all = o.notes(), groups = { marks: all.filter(x => !x.note?.trim() && x.quote?.trim()), notes: all.filter(x => x.note?.trim()), questions: o.questions?.() || [], bookmarks: o.bookmarks() };
     const kinds = ['contents', ...Object.keys(groups).filter(k => groups[k].length)]; if (!kinds.includes(tab)) tab = 'contents';
     list.setAttribute('aria-label', q ? 'Found' : tab === 'contents' ? 'Chapters' : NAMES[tab]);
-    tabs.hidden = !!q || kinds.length < 2; if (foot) foot.hidden = !!q || (tab !== 'notes' && tab !== 'marks');
+    tabs.hidden = !!q || kinds.length < 2;
+    if (foot) {
+      const hasMarks = groups.notes.length > 0 || groups.marks.length > 0;
+      if (hasMarks) earlierKnown = null;
+      const onMarksTab = tab === 'notes' || tab === 'marks';
+      if (pageLink) pageLink.hidden = !onMarksTab;
+      if (q) foot.hidden = true;
+      else if (onMarksTab) foot.hidden = false;
+      else if (!hasMarks && tab === 'contents' && o.hasEarlier) {
+        foot.hidden = !earlierKnown;
+        if (reopening || earlierKnown === null) {
+          const gen = ++earlierGen;
+          o.hasEarlier().then((yes) => {
+            if (gen !== earlierGen || !el.isConnected) return;
+            earlierKnown = Boolean(yes);
+            if (!field.value.trim() && tab === 'contents' && !o.notes().length) foot.hidden = !earlierKnown;
+          });
+        }
+      } else foot.hidden = true;
+    }
     tabs.replaceChildren(...kinds.map((k) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), tabindex: k === tab ? '0' : '-1', onclick: () => { tab = k; o.store.set(lastTab, k); draw(); field.focus(); } }, NAMES[k])));
     if (q) {
       list.replaceChildren(); find(q);

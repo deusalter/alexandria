@@ -63,7 +63,7 @@ const topOf = (it, view = null) => {
   if (it.anchorRect) { const r = it.anchorRect(view); return r && (r.width || r.height) ? r : null; }
   const rectsOf = (x) => { const rs = x ? [...x.getClientRects()].filter((r) => r.width || r.height) : []; return rs.length ? rs : null; };
   const span = it.wholePage ? 12 : 1;
-  const fromStart = Number.isInteger(it.start) && it.anchor._text ? rectsOf(rangeOf(it.anchor, it.start, Math.min(it.anchor._text.length, it.start + span))) : null;
+  const fromStart = Number.isInteger(it.start) && it.anchor._text && it.start >= 0 && it.start < it.anchor._text.length ? rectsOf(rangeOf(it.anchor, it.start, Math.min(it.anchor._text.length, it.start + span))) : null;
   if (view && it.wholePage) {
     const inView = (r) => r.right > view.left + 2 && r.left < view.right - 2 && r.top < view.bottom && r.bottom > view.top;
     const on = fromStart?.find(inView) || ((!fromStart || it.open) && rectsOf(it.anchor)?.find(inView));
