@@ -268,16 +268,17 @@ try {
     assert.equal(cardSecond.title, 'The Outer Light', `dashboard card after Library -> Studio: ${JSON.stringify(cardSecond)}`);
     assert.equal(cardSecond.folio, '40', `dashboard card folio after Library -> Studio: ${JSON.stringify(cardSecond)}`);
 
-    // 4. All projects: Continue shows chapter 40 ("Continue · The Outer Light") and links to /40.
+    // 4. All projects: the card shows the page of chapter 40 under its title, and Continue links to /40.
     await p.evaluate(() => window.AX.go('#studio/projects'));
     await p.waitForSelector('.page.studio-projects a[href*="' + MS_FORTY + '"]');
     const projContinue = await p.evaluate((id) => {
       const links = [...document.querySelectorAll('.page.studio-projects a.sp-continue-btn, .page.studio-projects a.sp-continue-quiet')];
       const match = links.find((a) => (a.getAttribute('href') || '').startsWith(`#studio/${id}/`));
-      return match ? { text: match.textContent.trim(), href: match.getAttribute('href') } : null;
+      return match ? { text: match.textContent.trim(), href: match.getAttribute('href'), leaf: match.closest('.sp-folio')?.querySelector('.sp-leaf-head')?.textContent?.trim() } : null;
     }, MS_FORTY);
     assert.ok(projContinue, 'missing Continue link for Forty Bearings on All projects');
-    assert.equal(projContinue.text, 'Continue · The Outer Light', `All projects Continue label: ${JSON.stringify(projContinue)}`);
+    assert.equal(projContinue.leaf, 'The Outer Light', `All projects shows another chapter's page: ${JSON.stringify(projContinue)}`);
+    assert.equal(projContinue.text, 'Continue', `All projects Continue label: ${JSON.stringify(projContinue)}`);
     assert.equal(projContinue.href, `#studio/${MS_FORTY}/40`, `All projects Continue href: ${JSON.stringify(projContinue)}`);
 
     // 5. Return to dashboard and click Write: opens chapter 40 (never chapter 1).
