@@ -232,7 +232,8 @@ try {
     await page.keyboard.press('ArrowRight');
     await page.waitForFunction((wid) => {
       const pl = window.AX?.store?.get?.('place.' + wid, null);
-      return pl && Number.isInteger(pl.page) && pl.page >= 1;
+      const txt = (document.querySelector('.read-n')?.textContent || '').trim();
+      return pl && Number.isInteger(pl.page) && pl.page >= 2 && txt.startsWith(pl.page + ' of ');
     }, harbourBook.id, { timeout: 10000 });
     const savedPlace = await page.evaluate((wid) => window.AX.store.get('place.' + wid, null), harbourBook.id);
     assert.equal(typeof savedPlace.certain, 'boolean', `saved reading place with page must carry explicit boolean certain flag: ${JSON.stringify(savedPlace)}`);
