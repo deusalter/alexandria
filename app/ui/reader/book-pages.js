@@ -1020,7 +1020,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const chunksJustCompleted = P._chunked && nowChunkComplete && !prevChunkComplete;
     if (P.chapter?.marks?.length) capture(P);
     if (model.exactCount !== prevCached || reconciled || layoutChanged || kind !== 'active') writeCache(currentKey);
-    if (chunksJustCompleted || ((reconciled || releaseMode || kind !== 'active') && (model.total !== prevTotal || model.certain !== prevCertain))) onUpdate?.();
+    if (reconciled || layoutChanged || chunksJustCompleted || ((releaseMode || kind !== 'active') && (model.total !== prevTotal || model.certain !== prevCertain))) onUpdate?.();
     if (!model.complete) scheduleIdle();
   }
 

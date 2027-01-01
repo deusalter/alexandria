@@ -1547,8 +1547,25 @@ function activeWorkForReader() {
 
 let bookQuestionsMod = null;
 let bookQuestionsLoading = null;
+const loadingBookTexts = new Set();
 
-function drawReaderRail(host, seq) {
+function applyChapterBadge(row, pg, baseTitle, sep = ' · p. ') {
+  let badge = row.querySelector('.rh-ch-p');
+  if (pg) {
+    if (!badge) {
+      badge = h('span', { class: 'rh-ch-p', 'aria-hidden': 'true' }, pg);
+      row.append(badge);
+    } else if (badge.textContent !== pg) {
+      badge.textContent = pg;
+    }
+    row.title = `${baseTitle}${sep}${pg}`;
+  } else {
+    if (badge) badge.remove();
+    row.title = baseTitle;
+  }
+}
+
+function drawReaderRail(host, seq, { preserveAnchor = false } = {}) {
   const work = activeWorkForReader();
   if (!work) {
     redrawRail(host, [h('div', { class: 'rh-scroll' },
@@ -1564,6 +1581,8 @@ function drawReaderRail(host, seq) {
   const chapters = byOrder.length
     ? [...byOrder, ...rawChapters.filter(t => !seenChapters.has(t.id))]
     : rawChapters;
+  const expectedChapters = Number(work.chapterCount) || (work.anchorTexts || []).length || 0;
+  const needsChapters = !A.isWorkTextsLoaded(work.id) || (expectedChapters > 0 && chapters.length < expectedChapters);
   const allNotes = (A.annotations || []).filter(a => a.workId === work.id);
   const notesList = allNotes.filter(a => a.note && a.note.trim());
   const marksList = allNotes.filter(a => (!a.note || !a.note.trim()) && a.quote && a.quote.trim());
@@ -1643,14 +1662,16 @@ function drawReaderRail(host, seq) {
       }
     } else if (!chapters.length && !A.isWorkTextsLoaded(work.id)) {
       list.append(h('p', { class: 'rh-empty' }, 'Loading chapters…'));
-      openBook(work.id).then(() => {
-        if (seq === contextSeq && state.route?.surface === 'reader') drawReaderRail(host, seq);
-      }).catch(() => {});
     } else {
       const usePrint = Boolean(store.get('printPages.' + work.id, false));
       const livePages = state.place?.work === work.id && typeof state.place?.pageLabelFor === 'function' ? state.place.pageLabelFor : null;
       const makeModel = !livePages && chapters.length > 1
-        ? loadBookPageModel(() => { if (seq === contextSeq && state.route?.surface === 'reader') drawReaderRail(host, seq); })
+        ? loadBookPageModel(() => {
+          if (state.route?.surface === 'reader' && activeWorkForReader()?.id === work.id) {
+            if (!isRailOpen()) deferredRailDraw = true;
+            else drawReaderRail(host, ++contextSeq, { preserveAnchor: true });
+          }
+        })
         : null;
       const pageModel = makeModel ? makeModel(work) : null;
       for (const c of chapters) {
@@ -1668,6 +1689,14 @@ function drawReaderRail(host, seq) {
           onclick: (e) => { e.preventDefault(); go('#reader/' + c.id); if (peeking) leaveAfterPlace(); },
         }, h('span', { class: 'rh-ch-t' }, label), pg ? h('span', { class: 'rh-ch-p', 'aria-hidden': 'true' }, pg) : null));
       }
+    }
+    if (needsChapters && !loadingBookTexts.has(work.id)) {
+      loadingBookTexts.add(work.id);
+      openBook(work.id).then(() => {
+        if (state.route?.surface !== 'reader' || activeWorkForReader()?.id !== work.id) return;
+        if (!isRailOpen()) { deferredRailDraw = true; return; }
+        if (readerTab === 'contents') drawReaderRail(host, ++contextSeq, { preserveAnchor: true });
+      }).catch(() => {}).finally(() => { loadingBookTexts.delete(work.id); });
     }
   } else if (readerTab === 'notes' || readerTab === 'marks') {
     const items = readerTab === 'notes' ? notesList : marksList;
@@ -1717,8 +1746,49 @@ function drawReaderRail(host, seq) {
     }
   }
 
-  redrawRail(host, [head, tabBar, list]);
-  requestAnimationFrame(() => revealActiveInPane(list, '.rh-ch.on, .rh-item.on'));
+  let anchor = null;
+  if (preserveAnchor && readerTab === 'contents') {
+    const prevList = host.querySelector(`.rh-list[data-work="${CSS.escape(work.id)}"]`);
+    if (prevList) {
+      const row = prevList.querySelector('.rh-ch:hover')
+        || (prevList.contains(document.activeElement) && document.activeElement.closest('.rh-ch'))
+        || prevList.querySelector('.rh-ch.on');
+      if (row) {
+        anchor = {
+          headingIdx: row.dataset.headingIdx ?? '',
+          text: row.dataset.text || '',
+          block: row.dataset.block || '',
+          offset: row.getBoundingClientRect().top - prevList.getBoundingClientRect().top,
+          scrollTop: prevList.scrollTop,
+        };
+      } else {
+        anchor = { scrollTop: prevList.scrollTop };
+      }
+    }
+  }
+
+  const ok = redrawRail(host, [head, tabBar, list], {
+    after: () => {
+      if (!anchor) return;
+      let match = null;
+      if (anchor.headingIdx !== '') {
+        match = list.querySelector(`.rh-ch[data-heading-idx="${CSS.escape(anchor.headingIdx)}"]`);
+      } else if (anchor.text) {
+        match = anchor.block
+          ? list.querySelector(`.rh-ch[data-text="${CSS.escape(anchor.text)}"][data-block="${CSS.escape(anchor.block)}"]`)
+          : list.querySelector(`.rh-ch[data-text="${CSS.escape(anchor.text)}"]`);
+      }
+      if (match) {
+        const curOffset = match.getBoundingClientRect().top - list.getBoundingClientRect().top;
+        list.scrollTop = Math.max(0, list.scrollTop + (curOffset - anchor.offset));
+      } else if (typeof anchor.scrollTop === 'number') {
+        list.scrollTop = anchor.scrollTop;
+      }
+    },
+  });
+  if (ok && !preserveAnchor) {
+    requestAnimationFrame(() => revealActiveInPane(list, '.rh-ch.on, .rh-item.on'));
+  }
 }
 
 function activeManuscriptForStudio() {
@@ -2719,10 +2789,10 @@ export function initRail() {
   const onIdleMoveEndDrag = (e) => { if (railDragging && e.buttons === 0) endRailDrag({ immediate: true }); };
   document.addEventListener('pointermove', onIdleMoveEndDrag, true);
   document.addEventListener('mousemove', onIdleMoveEndDrag, true);
-  document.addEventListener('pointerup', () => { if (railDragging) endRailDrag({ immediate: true }); }, true);
-  document.addEventListener('mouseup', () => {
+  document.addEventListener('pointerup', (e) => { if (railDragging) endRailDrag({ immediate: true, event: e }); }, true);
+  document.addEventListener('mouseup', (e) => {
     if (railPointerDown) onPointerRelease();
-    if (railDragging) endRailDrag({ immediate: true });
+    if (railDragging) endRailDrag({ immediate: true, event: e });
   }, true);
   document.addEventListener('keydown', (e) => { if (railDragging && e.key === 'Escape') endRailDrag({ immediate: true }); }, true);
   window.addEventListener('blur', () => { if (railDragging) endRailDrag({ immediate: true }); });
@@ -3097,36 +3167,76 @@ export function initRail() {
     if (adoptedStudioDrawer && host?.querySelector('.rh-studio-drawer')?.contains(adoptedStudioDrawer.el)) return;
     drawRailContext({ background: true });
   });
-  on('reader:place', ({ workId, headingIndex, counted } = {}) => {
+  on('archive:named', () => {
     if (!isLeft() || state.route?.surface !== 'reader' || readerTab !== 'contents') return;
-    const list = document.querySelector('#rail-here .rh-list[data-work]');
-    if (!list || (workId && list.dataset.work !== workId)) return;
-    const work = workId ? A.get(workId) : activeWorkForReader();
-    const found = headingsOf(work);
-    if (!found.length) return;
-    const rows = list.querySelectorAll('.rh-ch[data-heading-idx]');
-    if (rows.length !== found.length) {
-      if (isRailOpen()) drawReaderRail(document.getElementById('rail-here'), ++contextSeq);
+    const work = activeWorkForReader();
+    if (!work) return;
+    const host = document.getElementById('rail-here');
+    const curList = host?.querySelector(`.rh-list[data-work="${CSS.escape(work.id)}"]`);
+    const rendered = curList ? curList.querySelectorAll('.rh-ch').length : 0;
+    const avail = headingsOf(work).length || A.texts.filter(t => t.workId === work.id).length;
+    if (avail > rendered) {
+      if (!isRailOpen()) deferredRailDraw = true;
+      else drawReaderRail(host, ++contextSeq, { preserveAnchor: true });
+    }
+  });
+  on('reader:place', ({ workId, textId, headingIndex, counted } = {}) => {
+    if (!isLeft() || state.route?.surface !== 'reader' || readerTab !== 'contents') return;
+    if (!isRailOpen()) {
+      if (counted) deferredRailDraw = true;
       return;
     }
-    if (typeof headingIndex === 'number') {
-      rows.forEach((row, i) => {
-        const on = i === headingIndex;
+    const host = document.getElementById('rail-here');
+    const list = host?.querySelector('.rh-list[data-work]');
+    if (!list || (workId && list.dataset.work !== workId)) return;
+    const work = workId ? A.get(workId) : activeWorkForReader();
+    if (!work) return;
+    const found = headingsOf(work);
+    if (found.length) {
+      const rows = list.querySelectorAll('.rh-ch[data-heading-idx]');
+      if (rows.length !== found.length) {
+        drawReaderRail(host, ++contextSeq, { preserveAnchor: true });
+        return;
+      }
+      if (typeof headingIndex === 'number') {
+        rows.forEach((row, i) => {
+          const on = i === headingIndex;
+          row.classList.toggle('on', on);
+          if (on) row.setAttribute('aria-current', 'location');
+          else row.removeAttribute('aria-current');
+        });
+        revealActiveInPane(list, '.rh-ch.on');
+      }
+      if (counted) {
+        rows.forEach((row, i) => {
+          const hd = found[i];
+          const pg = state.place?.pageLabelFor?.({ textId: hd.textId, block: hd.blockId, frac: hd.frac }) || estimatePageAt(work, hd);
+          applyChapterBadge(row, pg || '', displayHeadingTitle(hd.title), ', p.\u00a0');
+        });
+      }
+      return;
+    }
+    const rows = list.querySelectorAll('.rh-ch[data-text]');
+    if (!rows.length) return;
+    if (textId && !counted) {
+      rows.forEach((row) => {
+        const on = row.dataset.text === textId;
         row.classList.toggle('on', on);
         if (on) row.setAttribute('aria-current', 'location');
         else row.removeAttribute('aria-current');
       });
-      if (isRailOpen()) revealActiveInPane(list, '.rh-ch.on');
     }
-    if (counted) {
-      rows.forEach((row, i) => {
-        const hd = found[i];
-        const pg = state.place?.pageLabelFor?.({ textId: hd.textId, block: hd.blockId, frac: hd.frac }) || estimatePageAt(work, hd);
-        const badge = row.querySelector('.rh-ch-p');
-        if (badge && pg && badge.textContent !== pg) {
-          badge.textContent = pg;
-          row.title = `${displayHeadingTitle(hd.title)}, p.\u00a0${pg}`;
-        }
+    if (counted && rows.length > 1) {
+      const livePages = state.place?.work === work.id && typeof state.place?.pageLabelFor === 'function' ? state.place.pageLabelFor : null;
+      const usePrint = Boolean(store.get('printPages.' + work.id, false));
+      rows.forEach((row) => {
+        const tid = row.dataset.text;
+        const ch = A.get(tid);
+        const label = row.querySelector('.rh-ch-t')?.textContent || ch?.title || ch?.label || tid;
+        const pg = livePages
+          ? (livePages({ textId: tid }) || '')
+          : (usePrint && (ch?.pageLabel || ch?.page) ? String(ch.pageLabel || ch.page) : '');
+        applyChapterBadge(row, pg, label, ' · p. ');
       });
     }
   });
