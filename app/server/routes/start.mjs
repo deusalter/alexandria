@@ -16,15 +16,19 @@ const validChunk = c => Array.isArray(c) && c.length === 9 &&
   count(c[8]);
 const validHeadingPage = p => Array.isArray(p) && p.length === 2 &&
   typeof p[0] === 'string' && p[0].length > 0 && p[0].length <= 256 && count(p[1]);
+const validBandH = n => typeof n === 'number' && Number.isFinite(n) && n > 0 && n <= 1000000;
 function validChunkEntry(entry) {
-  return typeof entry?.key === 'string' && entry.key.length > 0 && entry.key.length <= 512 &&
-    Array.isArray(entry.chunks) && entry.chunks.length >= 1 && entry.chunks.length <= 200 && entry.chunks.every(validChunk) &&
+  if (!(typeof entry?.key === 'string' && entry.key.length > 0 && entry.key.length <= 512)) return false;
+  if (Array.isArray(entry.bands) && entry.chunks === undefined) {
+    return entry.bands.length >= 1 && entry.bands.length <= 500 && entry.bands.every(validBandH);
+  }
+  return Array.isArray(entry.chunks) && entry.chunks.length >= 1 && entry.chunks.length <= 200 && entry.chunks.every(validChunk) &&
     (entry.headingPages === undefined || (Array.isArray(entry.headingPages) && entry.headingPages.length <= 1000 && entry.headingPages.every(validHeadingPage)));
 }
 async function chunkCuts(dir) {
   try {
     const rows = JSON.parse(await readFile(chunkCacheFile(dir), 'utf8'));
-    return Array.isArray(rows) ? rows.filter(validChunkEntry).slice(0, 24) : [];
+    return Array.isArray(rows) ? rows.filter(validChunkEntry).slice(0, 32) : [];
   } catch { return []; }
 }
 const validBreak = pair => Array.isArray(pair) && pair.length === 2 &&
@@ -142,14 +146,16 @@ export const routes = [
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
       const entry = await readJsonBody(req);
       if (!validChunkEntry(entry)) return sendJson(res, 400, { error: 'Invalid chunk cuts.' });
-      const clean = {
-        key: entry.key,
-        chunks: entry.chunks,
-        ...(entry.headingPages?.length ? { headingPages: entry.headingPages } : {}),
-      };
+      const clean = Array.isArray(entry.bands)
+        ? { key: entry.key, bands: entry.bands }
+        : {
+          key: entry.key,
+          chunks: entry.chunks,
+          ...(entry.headingPages?.length ? { headingPages: entry.headingPages } : {}),
+        };
       const save = pending.then(async () => {
         const rows = await chunkCuts(archiveDir);
-        const next = [clean, ...rows.filter(old => old.key !== clean.key)].slice(0, 24);
+        const next = [clean, ...rows.filter(old => old.key !== clean.key)].slice(0, 32);
         await atomicWriteFile(chunkCacheFile(archiveDir), JSON.stringify(next));
       });
       pending = save.catch(() => {});

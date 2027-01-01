@@ -52,6 +52,14 @@ export function makeNotes(o) {
     const el = h('div', { class: 'note mk-you k-note', 'data-a': m.id }, words, h('div', { class: 'note-acts' }, cameFrom(m), h('button', { type: 'button', onclick: (e) => remove(page, m, { quiet: e?.detail !== 0 }) }, 'Remove')));
     const it = { el, find, marks, anchor: find() || own() || page.blocks.get(m.block)?.el || null, last: () => sign() || lastMark(), block: m.block, kind: 'yours', id: m.id };
     const lit = (yes) => marks().forEach((x) => x.classList.toggle('lit', yes));
+    // Escape leaves you on the sentence the note is written at. A note left empty goes, so then the paragraph keeps the keys.
+    it.back = (quiet) => {
+      const mark = find();
+      if (!mark || !now().trim() || (flow().type.turned && !page.seen(mark))) return;
+      mark.tabIndex = -1;
+      if (quiet) { mark.dataset.quietFocus = ''; mark.addEventListener('focusout', () => delete mark.dataset.quietFocus, { once: true }); }
+      mark.focus({ preventScroll: true });
+    };
     el.addEventListener('pointerenter', () => lit(true)); el.addEventListener('pointerleave', () => lit(false));
     let timer = 0, pointerFocus = false, afterPointer = null;
     const cancelPointer = () => {
@@ -92,7 +100,7 @@ export function makeNotes(o) {
     });
     words.addEventListener('blur', async (e) => { cancelPointer(); if (!e.relatedTarget || !el.contains(e.relatedTarget)) it.open = false; lit(false); if (!m.conflict) await keep(true); if (!dead) flow().settle(page); });
     el.addEventListener('focusout', (e) => { if (!m.conflict && (!e.relatedTarget || !el.contains(e.relatedTarget)) && it.open && flow().geo.fullBook && flow().geo.narrow) { it.open = false; flow().settle(page); } });
-    words.addEventListener('keydown', (e) => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); e.stopPropagation(); if (it.leaf) { it.leaf.close(); return; } const quiet = !!it._fromMouse; it._fromMouse = false; it.open = false; words.blur(); page.land(m.block, { quiet }); } });
+    words.addEventListener('keydown', (e) => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); e.stopPropagation(); if (it.leaf) { it.leaf.close(); return; } const quiet = !!it._fromMouse; it._fromMouse = false; it.open = false; words.blur(); page.land(m.block, { quiet }); it.back(quiet); } });
     m._words = words; m._syncEmpty = syncEmpty; return it;
   }
   function items(page) {

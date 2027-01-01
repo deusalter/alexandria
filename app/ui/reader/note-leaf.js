@@ -108,7 +108,7 @@ export function noteLeaf(flow) {
         it._fromMouse = false;
         if (from && page.page.isConnected) {
           if (printed && (!flow().type.turned || page.seen(from))) from.focus({ preventScroll: true });
-          else page.land(it.block, { quiet });
+          else { page.land(it.block, { quiet }); it.back?.(quiet); }
         }
       },
     });
