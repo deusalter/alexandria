@@ -25,6 +25,7 @@ import {
   otherAt,
   statHere,
   untilKept,
+  DEFAULT_LOCK_WAIT_MS,
   translateWriteError,
   wordCount,
 } from '../fs-atomic.mjs';
@@ -558,9 +559,9 @@ async function versionsBeside(root, fromPath, toPath) {
 async function moveFileOrDirAtomic(srcAbs, destAbs, free = () => {}) {
   await ensureDir(path.dirname(destAbs));
   let lastErr = null;
-  // Windows moves no folder while a file in it is open, and its notes may be read just now: that takes a little longer.
-  const tries = (await fsp.stat(srcAbs).catch(() => null))?.isDirectory() ? 15 : 6;
-  for (let attempt = 0; attempt < tries; attempt++) {
+  const startedAt = Date.now();
+  const delays = [25, 50, 75, 100, 150, 200, 250];
+  for (let attempt = 0; ; attempt++) {
     try {
       free();
       wrote(srcAbs, destAbs);
@@ -568,9 +569,11 @@ async function moveFileOrDirAtomic(srcAbs, destAbs, free = () => {}) {
       return;
     } catch (err) {
       lastErr = err;
-      if (err && (err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'EBUSY')) {
-        await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
-        continue;
+      if (err && (err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'EBUSY' || err.code === 'UNKNOWN')) {
+        if (Date.now() - startedAt < DEFAULT_LOCK_WAIT_MS) {
+          await new Promise((r) => setTimeout(r, delays[Math.min(attempt, delays.length - 1)]));
+          continue;
+        }
       }
       if (err && err.code === 'ENOENT') throw httpError(404, 'It is not here any more.'); // another program took it away a moment ago
       if (err && err.code === 'EXDEV') {
@@ -578,10 +581,9 @@ async function moveFileOrDirAtomic(srcAbs, destAbs, free = () => {}) {
         await fsp.rm(srcAbs, { recursive: true, force: true });
         return;
       }
-      throw err;
+      throw translateWriteError(err, destAbs || srcAbs);
     }
   }
-  throw translateWriteError(lastErr);
 }
 
 function safeNotifyDataIndex(archiveDir, relNotePaths = null) {

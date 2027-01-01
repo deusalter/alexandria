@@ -56,6 +56,15 @@ import {
   retireOrphanedWaitingCopies,
 } from './identical-hold.mjs';
 import { clearSyncInstance, noteSyncInstance } from './shared.mjs';
+import {
+  clearUnreadableFile,
+  httpReadError,
+  isUnreadableFileError,
+  listUnreadableFiles,
+  noteUnreadableFile,
+  plainReadErrorMessage,
+  waitForUnreadableRecovery,
+} from './unreadable.mjs';
 import { ensureSharedNotesClosedOnce } from '../notes/privacy.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
@@ -167,6 +176,7 @@ async function safeReadDir(dirPath) {
     return await fs.readdir(dirPath, { withFileTypes: true });
   } catch (err) {
     if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return [];
+    if (isUnreadableFileError(err)) return [];
     throw err;
   }
 }
@@ -196,8 +206,11 @@ async function safeReadBuffer(filePath, maxBytes = MAX_CONFLICT_TEXT_BYTES) {
     const buf = await fs.readFile(filePath);
     return { buf, stat: st, truncated: false };
   } catch (err) {
-    if (err && (err.code === 'ENOENT' || err.code === 'EACCES' || err.code === 'EBUSY')) {
+    if (err && err.code === 'ENOENT') {
       return null;
+    }
+    if (isUnreadableFileError(err)) {
+      return { unreadable: true, err };
     }
     throw err;
   }
@@ -230,7 +243,7 @@ function hasNullPadding(buf) {
  * Inspect whether a text/JSON/JSONL file is ready to read, half-written during sync,
  * a cloud placeholder, or contains git in-file conflict markers.
  */
-export async function inspectFileIntegrity(filePath, fileName, preStat = null) {
+export async function inspectFileIntegrity(filePath, fileName, preStat = null, { archiveDir = null, relPath = null } = {}) {
   const stat = preStat || (await safeStat(filePath));
   const placeholder = detectCloudPlaceholder(fileName, stat);
   if (placeholder) {
@@ -247,6 +260,17 @@ export async function inspectFileIntegrity(filePath, fileName, preStat = null) {
   if (!read) {
     return { status: 'incomplete', reason: 'File is busy or unavailable while syncing.', stat };
   }
+  if (read.unreadable) {
+    if (archiveDir && relPath) noteUnreadableFile(archiveDir, relPath, read.err);
+    return {
+      status: 'incomplete',
+      unreadable: true,
+      code: read.err?.code || 'UNKNOWN',
+      reason: plainReadErrorMessage(relPath || fileName, read.err),
+      stat,
+    };
+  }
+  if (archiveDir && relPath) clearUnreadableFile(archiveDir, relPath);
   const { buf } = read;
   if (hasNullPadding(buf)) {
     return { status: 'incomplete', reason: 'File contains unwritten zero blocks (still syncing).', stat };
@@ -515,6 +539,7 @@ export async function reconcileSyncArchive(
     let unchanged =
       snap.incompleteCount === 0 &&
       (snap.pendingIdenticalCount || 0) === 0 &&
+      listUnreadableFiles(base).length === 0 &&
       (snap.autoMerge || !autoMerge);
     if (unchanged) {
       for (const [dirAbs, prevMtime] of snap.dirMtimes) {
@@ -637,8 +662,8 @@ export async function reconcileSyncArchive(
         const absA = path.join(dirAbs, primary.name);
         const absB = path.join(dirAbs, secondary.name);
         const isUnicode = primary.name.normalize('NFC') === secondary.name.normalize('NFC');
-        const infoA = await inspectFileIntegrity(absA, primary.name);
-        const infoB = await inspectFileIntegrity(absB, secondary.name);
+        const infoA = await inspectFileIntegrity(absA, primary.name, null, { archiveDir: base, relPath: relA });
+        const infoB = await inspectFileIntegrity(absB, secondary.name, null, { archiveDir: base, relPath: relB });
 
         if (infoA.status === 'incomplete' || infoB.status === 'incomplete') {
           const badRel = infoA.status === 'incomplete' ? relA : relB;
@@ -738,9 +763,10 @@ export async function reconcileSyncArchive(
       const abs = path.join(dirAbs, name);
       const stat = await safeStat(abs);
       if (!stat?.isFile() || stat.size > 256 * 1024 || detectCloudPlaceholder(name, stat)) return;
-      const cached = fileCheckCache.get(relPrefix + '/' + name);
+      const noteRel = relPrefix + '/' + name;
+      const cached = fileCheckCache.get(noteRel);
       if (cached?.status === 'ok' && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return { stat };
-      const info = await inspectFileIntegrity(abs, name, stat);
+      const info = await inspectFileIntegrity(abs, name, stat, { archiveDir: base, relPath: noteRel });
       return { stat, info };
     }
     const knownHosts = notes ? await getPeerMachines() : null;
@@ -833,7 +859,7 @@ export async function reconcileSyncArchive(
         const primaryAbs = path.join(dirAbs, primaryName);
         const cls = classifyArchiveFile(primaryRel);
 
-        const conflictInfo = await inspectFileIntegrity(fullPath, name, st);
+        const conflictInfo = await inspectFileIntegrity(fullPath, name, st, { archiveDir: base, relPath });
         if (conflictInfo.status === 'missing') continue; // put away since, with another one
         if (conflictInfo.status === 'incomplete') {
           incomplete.push({ relPath, openRoute: classifyArchiveFile(relPath).openRoute, reason: conflictInfo.reason });
@@ -842,7 +868,7 @@ export async function reconcileSyncArchive(
 
         const primaryStat = await safeStat(primaryAbs);
         const primaryExists = Boolean(primaryStat && primaryStat.isFile());
-        const primaryInfo = primaryExists ? await inspectFileIntegrity(primaryAbs, primaryName, primaryStat) : null;
+        const primaryInfo = primaryExists ? await inspectFileIntegrity(primaryAbs, primaryName, primaryStat, { archiveDir: base, relPath: primaryRel }) : null;
         if (primaryInfo && primaryInfo.status === 'incomplete') {
           incomplete.push({ relPath: primaryRel, openRoute: classifyArchiveFile(primaryRel).openRoute, reason: primaryInfo.reason });
           continue;
@@ -1026,7 +1052,7 @@ export async function reconcileSyncArchive(
         if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size && cached.status === 'ok') {
           continue;
         }
-        const info = early?.info || await inspectFileIntegrity(fullPath, name, st);
+        const info = early?.info || await inspectFileIntegrity(fullPath, name, st, { archiveDir: base, relPath });
         if (st) {
           fileCheckCache.set(relPath, { mtimeMs: st.mtimeMs, size: st.size, status: info.status });
         }
@@ -1142,13 +1168,32 @@ export async function reconcileSyncArchive(
   const peers = await listActivePeers(base, {
     selfInstanceId: state ? state.instanceId : null,
   });
+  const waiting = listUnreadableFiles(base);
+  const incompleteByRel = new Map();
+  for (const x of incomplete) {
+    incompleteByRel.set(x.relPath, { ...x, openRoute: classifyArchiveFile(x.relPath).openRoute });
+  }
+  for (const w of waiting) {
+    if (!incompleteByRel.has(w.relPath)) {
+      incompleteByRel.set(w.relPath, {
+        relPath: w.relPath,
+        name: w.name,
+        reason: w.reason,
+        code: w.code,
+        openRoute: w.openRoute,
+      });
+    }
+  }
+  const mergedIncomplete = [...incompleteByRel.values()];
+
   const summary = {
     machineId: PROCESS_MACHINE_ID,
     multipleOpen: peers.length > 0,
     peers,
     conflictsCount: conflicts.length,
     placeholders,
-    incomplete: incomplete.map(x => ({ ...x, openRoute: classifyArchiveFile(x.relPath).openRoute })),
+    waiting,
+    incomplete: mergedIncomplete,
     nameIssues,
     autoMerged,
     cacheCleaned,
@@ -1174,7 +1219,7 @@ export async function reconcileSyncArchive(
     state.lastSnapshot = {
       dirMtimes: visitedDirMtimes,
       conflictFileStats,
-      incompleteCount: incomplete.length,
+      incompleteCount: mergedIncomplete.length,
       pendingIdenticalCount,
       autoMerge,
       status: summary,
@@ -1194,6 +1239,7 @@ export async function reconcileSyncArchive(
   if (autoMerged > 0 && typeof onAutoMerged === 'function') {
     await onAutoMerged(mergedRelPaths);
   }
+  await waitForUnreadableRecovery(base);
 
   return { status: summary, conflicts };
 }
@@ -1283,11 +1329,13 @@ async function readConflict(base, item) {
   } else {
     const curRead = await safeReadBuffer(currentAbs);
     const othRead = await safeReadBuffer(otherAbs);
-    currentText = curRead ? curRead.buf.toString('utf8') : '';
-    otherText = othRead ? othRead.buf.toString('utf8') : '';
-    held = curRead ? currentText : null;
-    currentRev = curRead ? contentRevision(curRead.buf) : null;
-    otherRev = othRead ? contentRevision(othRead.buf) : null;
+    if (curRead?.unreadable) throw httpReadError(item.relPath, curRead.err);
+    if (othRead?.unreadable) throw httpReadError(item.otherRelPath, othRead.err);
+    currentText = curRead && curRead.buf ? curRead.buf.toString('utf8') : '';
+    otherText = othRead && othRead.buf ? othRead.buf.toString('utf8') : '';
+    held = curRead && curRead.buf ? currentText : null;
+    currentRev = curRead && curRead.buf ? contentRevision(curRead.buf) : null;
+    otherRev = othRead && othRead.buf ? contentRevision(othRead.buf) : null;
     currentBy = item.currentBy || null;
     otherBy = item.otherBy || null;
   }
