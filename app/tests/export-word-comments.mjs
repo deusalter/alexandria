@@ -83,7 +83,7 @@ try {
 
   // 2. Smart quotes immediately after ax-word-start must open (“), not close (”).
   write('He said <!-- ax-word-start 0 -->"grey sea"<!-- Word · An Editor · 2021-05-17 — Check. --><!-- ax-word-end 0 2021-05-17T14:39:00Z An%20Editor --> softly.');
-  const smartXml = new AdmZip((await exportManuscriptDocx(dir, id)).buffer).readAsText('word/document.xml');
+  const smartXml = new AdmZip((await exportManuscriptDocx(dir, id, { smartTypography: true })).buffer).readAsText('word/document.xml');
   assert.match(smartXml, /<w:commentRangeStart w:id="0"\/>[^]*?\u201Cgrey sea\u201D[^]*?<w:commentRangeEnd w:id="0"\/>/, 'quote after ax-word-start must export as opening curly quote');
 
   // 3. Cross-chapter ranged comment must not emit an unmatched <w:commentRangeEnd>.

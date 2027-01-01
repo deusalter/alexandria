@@ -91,13 +91,21 @@ export function stripMarkdownInline(text) {
  * Render chapter prose inline formatting (italic, bold, underline, mark, strike, smallcaps)
  * with all raw signs removed, optionally truncated cleanly on a word boundary.
  */
-export function renderFormattedInline(text, { maxChars = Infinity, open = true } = {}) {
+// breaks: a new line stays one. ref: what stands where a footnote is called; without it nothing does.
+export function renderFormattedInline(text, { maxChars = Infinity, open = true, breaks = false, ref = null } = {}) {
   const { masked: src, spans: codeSpans } = maskCodeSpans(String(text || '').replace(/\r\n?/g, '\n'));
   const state = { left: maxChars, cut: false, started: false, pendingSpace: false };
   const TIGHT_PUNCT = /^[.,;:!?\])”’»…]/;
 
   const appendText = (parent, raw) => {
     if (!raw || state.cut) return;
+    if (breaks && raw.includes('\n')) {
+      raw.split('\n').forEach((line, k) => {
+        if (k && !state.cut) { parent.append(h('br')); state.pendingSpace = false; state.started = false; }
+        appendText(parent, line);
+      });
+      return;
+    }
     const flat = restoreCodeSpans(raw, codeSpans).replace(/\s+/g, ' ');
     const leadSpace = flat.startsWith(' ');
     const trailSpace = flat.endsWith(' ');
@@ -143,6 +151,7 @@ export function renderFormattedInline(text, { maxChars = Infinity, open = true }
       if (state.cut) return;
       i = p.to;
       if (p.kind === 'esc') { appendText(parent, str.slice(p.from + 1, p.to)); continue; }
+      if (p.kind === 'ref' && ref) { parent.append(ref(p.id)); state.started = true; continue; }
       if (p.kind === 'note' || p.kind === 'ref') continue;
       if (p.kind === 'cite') { appendText(parent, p.text); continue; }
       const innerStr = str.slice(p.from + p.a, p.to - p.b);
