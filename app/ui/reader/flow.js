@@ -1361,7 +1361,14 @@ export function makeFlow(scroller, o) {
       if (at._quietWake) { at.removeEventListener('focusout', at._quietWake); at.removeEventListener('keydown', at._quietWake); at._quietWake = null; }
     };
     P.land = (block, { quiet = false } = {}) => {
-      const el = (block != null && P.blocks.get(block)?.el) || head.querySelector('.text-title'), at = el?.textContent.trim() ? el : col;
+      const raw = (block != null && P.blocks.get(block)?.el) || head.querySelector('.text-title');
+      let el = raw?.textContent.trim() ? raw : null;
+      if (type.turned && el && !seen(P, el)) {
+        const titleEl = head.querySelector('.text-title');
+        el = [...P.blocks.values()].find((x) => x.el.textContent.trim() && seen(P, x.el))?.el
+          || (titleEl?.textContent.trim() && seen(P, titleEl) ? titleEl : null);
+      }
+      const at = el || col;
       clearQuiet(at);
       if (quiet) {
         at.dataset.quietFocus = '';
