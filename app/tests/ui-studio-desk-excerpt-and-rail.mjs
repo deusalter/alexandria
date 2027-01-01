@@ -29,6 +29,12 @@ await check('cite-plain formats author-year-page citations cleanly from keys and
     '(Thoreau, 1854, 44)'
   );
   assert.equal(
+    formatCitationText('[@walden, 44]', [
+      { key: 'walden', id: 'walden', author: 'Henry David Thoreau', year: '1854', title: 'Walden' },
+    ]),
+    '(Thoreau, 1854, 44)'
+  );
+  assert.equal(
     replaceCitationsInText('Cost of a thing [@thoreau-1854, 31] and [a note](https://example.org) and [who @x](https://a.b).'),
     'Cost of a thing (Thoreau, 1854, 31) and [a note](https://example.org) and [who @x](https://a.b).'
   );

@@ -103,10 +103,19 @@ export function buildSourceIndex(sources) {
   for (const src of list) {
     if (!src || typeof src !== 'object') continue;
     add(src['citation-key'], src);
+    add(src.key, src);
     add(src.id, src);
   }
   map._citePlainIndex = true;
   return map;
+}
+
+function surnameOfPlain(name) {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return '';
+  let i = parts.length - 1;
+  while (i > 0 && PARTICLES.has(parts[i - 1].toLowerCase())) i--;
+  return parts.slice(i).join(' ');
 }
 
 function familyOf(person) {
@@ -115,8 +124,7 @@ function familyOf(person) {
     const s = person.trim();
     if (!s) return '';
     if (s.includes(',')) return s.split(',')[0].trim();
-    const parts = s.split(/\s+/);
-    return parts.at(-1) || s;
+    return surnameOfPlain(s);
   }
   if (person.literal) return String(person.literal).trim();
   const fam = [person['non-dropping-particle'], person.family].filter(Boolean).join(' ').trim();
@@ -125,12 +133,17 @@ function familyOf(person) {
 }
 
 function authorFromSource(src) {
-  const people = src.author?.length ? src.author
-    : src.editor?.length ? src.editor
-      : src.translator?.length ? src.translator
-        : src['container-author']?.length ? src['container-author']
-          : [];
-  const names = people.map(familyOf).filter(Boolean);
+  let names = [];
+  if (typeof src.author === 'string' && src.author.trim()) {
+    names = src.author.split(',').map(surnameOfPlain).filter(Boolean);
+  } else {
+    const people = Array.isArray(src.author) && src.author.length ? src.author
+      : Array.isArray(src.editor) && src.editor.length ? src.editor
+        : Array.isArray(src.translator) && src.translator.length ? src.translator
+          : Array.isArray(src['container-author']) && src['container-author'].length ? src['container-author']
+            : [];
+    names = people.map(familyOf).filter(Boolean);
+  }
   if (names.length === 1) return names[0];
   if (names.length === 2) return `${names[0]} and ${names[1]}`;
   if (names.length > 2) return `${names[0]} et al.`;
