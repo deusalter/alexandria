@@ -138,10 +138,15 @@ try {
       updatedAt: '2026-03-12T10:00:00.000Z',
       prompt: 'What does **fathom-deep** mean in [[Dockside|the harbour note]]?',
       anchor: { workId: work.id, textId: ch1.id, block: b0.id, quote: quoteText },
-      response: ['### Meaning\nHere the word means a **fathom-deep** *sounding* recorded in [[Dockside|the harbour note]] — see [OED](https://example.org/oed) <https://example.org/raw> #nautical.'],
+      response: [
+        '![chart](chart.png)',
+        '### Meaning\nHere the word means a **fathom-deep** *sounding* recorded in [[Dockside|the harbour note]] — see [OED](https://example.org/oed) <https://example.org/raw> #nautical.',
+        '---',
+        'Second **neighbour** paragraph stays aligned.',
+      ],
       turns: [
         { id: 't1', by: 'you', text: 'What does **fathom-deep** mean in [[Dockside|the harbour note]]?', at: '2026-03-12T09:59:50.000Z', status: 'done' },
-        { id: 't2', by: 'claude', text: '### Meaning\nHere the word means a **fathom-deep** *sounding* recorded in [[Dockside|the harbour note]] — see [OED](https://example.org/oed) <https://example.org/raw> #nautical.', at: '2026-03-12T10:00:00.000Z', status: 'done' },
+        { id: 't2', by: 'claude', text: '![chart](chart.png)\n\n### Meaning\nHere the word means a **fathom-deep** *sounding* recorded in [[Dockside|the harbour note]] — see [OED](https://example.org/oed) <https://example.org/raw> #nautical.\n\n---\n\nSecond **neighbour** paragraph stays aligned.', at: '2026-03-12T10:00:00.000Z', status: 'done' },
       ],
     }, null, 2),
   );
@@ -206,6 +211,14 @@ try {
     const seeText = (await page.locator('#finder .fi-see').innerText()).trim();
     const strongCount = await page.locator('#finder .fi-see .fi-text strong').count();
     const emCount = await page.locator('#finder .fi-see .fi-text em').count();
+
+    const seeParas = await page.evaluate(() => [...document.querySelectorAll('#finder .fi-see .fi-text')].map((el) => ({
+      text: el.textContent.trim(),
+      html: el.innerHTML,
+    })));
+    assert.equal(seeParas.length, 2, `Expected 2 aligned paragraphs (dropping image & rule): ${JSON.stringify(seeParas)}`);
+    assert.ok(seeParas[0].html.includes('<strong>fathom-deep</strong>') && seeParas[0].html.includes('<em>sounding</em>'), `First visible paragraph shifted: ${JSON.stringify(seeParas[0])}`);
+    assert.ok(seeParas[1].html.includes('<strong>neighbour</strong>'), `Second visible paragraph shifted: ${JSON.stringify(seeParas[1])}`);
 
     assert.ok(!RAW_RE.test(hitText), `Search hit leaked raw Markdown: ${hitText}`);
     assert.ok(!RAW_RE.test(titleText), `Search title leaked raw Markdown: ${titleText}`);

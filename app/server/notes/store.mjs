@@ -2328,13 +2328,20 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       if (!items.length) return [];
       const out = new Array(items.length);
       let next = 0;
+      let firstErr = null;
       const worker = async () => {
-        while (next < items.length) {
+        while (!firstErr && next < items.length) {
           const i = next++;
-          out[i] = await fn(items[i], i);
+          try {
+            out[i] = await fn(items[i], i);
+          } catch (err) {
+            if (!firstErr) firstErr = err;
+            return;
+          }
         }
       };
-      await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+      await Promise.allSettled(Array.from({ length: Math.min(limit, items.length) }, worker));
+      if (firstErr) throw firstErr;
       return out;
     };
     const pages = [];
@@ -2381,33 +2388,43 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       if (selfDone.skipped) skippedFiles.push({ path: selfDone.path, reason: selfDone.skipped });
     }
     const toWritePages = pages.filter((planned) => !(selfDone && planned.path === toPath));
-    await runLimited(toWritePages, 8, async (planned) => {
-      const file = safeResolve(root, planned.path);
-      // Another program may write in it meanwhile: then its links are changed in what that one wrote. One that is written
-      // in again and again keeps its links, for the move itself is done.
-      try {
-        await untilKept(async () => {
-          const rawBuf = await readIfThere(planned.path);
-          if (!rawBuf) return;
-          const page = planned.was === contentRevision(rawBuf) ? planned : planned.work(planned.rel, rawBuf);
-          if (page?.dirty || page?.changes > 0) {
-            const beforeText = rawBuf.toString('utf8');
-            await atomicWriteFile(file, page.text, 'utf8', { lastLook: () => holdsNow(file, beforeText) });
-            const afterRev = contentRevision(page.text);
-            linkRevisions?.set(page.path, { was: page.was, rev: afterRev });
-            writtenPaths.add(page.path);
-            if (page.changes > 0) updatedFiles.push({ path: page.path, count: page.changes });
-            if (page.headingChanged) headingUpdated = true;
-            if (!undoSnap) snapNotes.push({ path: page.path, beforeText, afterRev, ...(page.headingChanged ? { headingChanged: true } : {}) });
-          }
-          if (page?.skipped) skippedFiles.push({ path: page.path, reason: page.skipped });
-        });
-      } catch (err) {
-        if (err?.statusCode !== 503) throw err;
-        skippedFiles.push({ path: planned.path, reason: 'busy' });
-      }
-    });
-    const others = await relinkBeyond(archiveDir, beyond, inOthers);
+    let others;
+    try {
+      await runLimited(toWritePages, 8, async (planned) => {
+        const file = safeResolve(root, planned.path);
+        // Another program may write in it meanwhile: then its links are changed in what that one wrote. One that is written
+        // in again and again keeps its links, for the move itself is done.
+        try {
+          await untilKept(async () => {
+            const rawBuf = await readIfThere(planned.path);
+            if (!rawBuf) return;
+            const page = planned.was === contentRevision(rawBuf) ? planned : planned.work(planned.rel, rawBuf);
+            if (page?.dirty || page?.changes > 0) {
+              const beforeText = rawBuf.toString('utf8');
+              await atomicWriteFile(file, page.text, 'utf8', { lastLook: () => holdsNow(file, beforeText) });
+              const afterRev = contentRevision(page.text);
+              linkRevisions?.set(page.path, { was: page.was, rev: afterRev });
+              writtenPaths.add(page.path);
+              if (page.changes > 0) updatedFiles.push({ path: page.path, count: page.changes });
+              if (page.headingChanged) headingUpdated = true;
+              if (!undoSnap) snapNotes.push({ path: page.path, beforeText, afterRev, ...(page.headingChanged ? { headingChanged: true } : {}) });
+            }
+            if (page?.skipped) skippedFiles.push({ path: page.path, reason: page.skipped });
+          });
+        } catch (err) {
+          if (err?.statusCode !== 503) throw err;
+          skippedFiles.push({ path: planned.path, reason: 'busy' });
+        }
+      });
+      others = await relinkBeyond(archiveDir, beyond, inOthers);
+    } catch (err) {
+      // Every started worker has finished and no new one began. Finish the journal now (letting go of
+      // the failing write) and sync the index before answering with the error, so nothing keeps writing
+      // after the error reply.
+      await finishMove(archiveDir, { letGo: true }).catch(() => {});
+      await syncNoteIndex(archiveDir, { alreadyQueued: true }).catch(() => {});
+      throw err;
+    }
     const snapBeyond = !undoSnap
       ? beyond
           .filter((b) => others.updated.some((u) => u.path === b.path))

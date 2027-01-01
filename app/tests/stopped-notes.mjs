@@ -343,6 +343,55 @@ try {
     assert.equal(await isNoteAllowedForAgents(dir, 'Family/Mother.md'), false);
     closeAllNoteIndexes();
   });
+
+  await check('a failing link rewrite stops new workers, finishes started writes and the journal before answering', async () => {
+    const dir = path.join(tmp, 'move-mid-fail');
+    await ensureArchiveLayout(dir);
+    await fs.mkdir(at(dir, ''), { recursive: true });
+    await fs.writeFile(at(dir, 'Target.md'), '# Target\n\nOriginal target note.\n');
+    const total = 80;
+    for (let i = 1; i <= total; i++) {
+      const name = `b${String(i).padStart(3, '0')}.md`;
+      await fs.writeFile(at(dir, name), `Note ${i} links to [[Target]].\n`);
+    }
+    const { resetAtomicFsHooks, setAtomicFsHooks } = await import('../server/fs-atomic.mjs');
+    let replied = false;
+    let renamesAfterReply = 0;
+    let b005Attempts = 0;
+    setAtomicFsHooks({
+      rename: async (from, to) => {
+        if (replied) renamesAfterReply += 1;
+        if (to.endsWith(`${path.sep}b005.md`) || to.endsWith('/b005.md')) {
+          b005Attempts += 1;
+          throw Object.assign(new Error('permission denied'), { code: 'EPERM' });
+        }
+        await fs.rename(from, to);
+      },
+    });
+    try {
+      await assert.rejects(
+        moveNoteOrFolder(dir, 'Target.md', 'Moved.md'),
+        (err) => err?.code === 'EPERM' || err?.statusCode === 403 || err?.statusCode === 500,
+      );
+      replied = true;
+      // Write to the last note immediately after the error reply and wait briefly to ensure zero stray background writes.
+      const lastPath = at(dir, `b${String(total).padStart(3, '0')}.md`);
+      const beforeEdit = await fs.readFile(lastPath, 'utf8');
+      assert.ok(beforeEdit.includes('[[Moved]]'), `journal should finish remaining rewrites before replying, got: ${beforeEdit}`);
+      await fs.writeFile(lastPath, beforeEdit + 'Typed right after reply.\n', 'utf8');
+      await new Promise((r) => setTimeout(r, 150));
+
+      assert.equal(renamesAfterReply, 0, 'no move worker may keep renaming after the error reply');
+      assert.ok(b005Attempts >= 1, 'b005.md failed as injected');
+      await assert.rejects(fs.stat(path.join(dir, '.alexandria', 'note-move.json')), { code: 'ENOENT' });
+      assert.equal(await fs.readFile(at(dir, 'b005.md'), 'utf8'), 'Note 5 links to [[Target]].\n');
+      assert.equal(await fs.readFile(at(dir, 'b001.md'), 'utf8'), 'Note 1 links to [[Moved]].\n');
+      assert.ok((await fs.readFile(lastPath, 'utf8')).endsWith('Typed right after reply.\n'));
+    } finally {
+      resetAtomicFsHooks();
+      closeAllNoteIndexes();
+    }
+  });
 } finally {
   closeAllNoteIndexes();
   await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
