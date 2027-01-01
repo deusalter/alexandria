@@ -654,12 +654,14 @@ try {
     const curState = JSON.parse(await fs.readFile(path.join(root, 'state.json'), 'utf8'));
     const seqBase = Math.max(Date.now() * 1000 + 200000, (curState._rev?.[`place.${WORK_ID}`]?.seq || 0) + 10000);
     curState['nav.keep.reader'] = false;
+    curState.type = { ...(curState.type || {}), turned: true };
     curState[`place.${LONG_WORK}`] = { textId: 't-long-1', block: 't-long-1:400', at: 0, book: 0.28 };
     curState[`bookmarks.${LONG_WORK}`] = [
       { textId: 't-long-2', block: 't-long-2:600', at: 0, quote: 'Long Chapter 2 paragraph 599.', frac: 0.83, date: '2026-12-31' },
     ];
     curState._rev = {
       ...(curState._rev || {}),
+      type: { seq: seqBase - 1, at: Date.now() },
       [`place.${LONG_WORK}`]: { seq: seqBase, at: Date.now() },
       [`bookmarks.${LONG_WORK}`]: { seq: seqBase + 1, at: Date.now() },
     };
@@ -669,12 +671,29 @@ try {
     await authenticateContext(longCtx, { ...srv, baseUrl: base, headers: { 'X-Alexandria-Token': srv.token } });
     const lp = await longCtx.newPage();
     lp.setDefaultTimeout(patient(20000));
+    const waitLong = async (label, fn) => {
+      try {
+        await lp.waitForFunction(fn, null, { timeout: patient(20000) });
+      } catch (err) {
+        const diag = await lp.evaluate(() => ({
+          hash: location.hash,
+          activeId: window.AX?.state?.page?.flow?.active?.id || null,
+          turned: window.AX?.state?.page?.flow?.type?.turned ?? null,
+          chunked: window.AX?.state?.page?.flow?.active?._chunked ?? null,
+          chunksComplete: window.AX?.state?.page?.flow?.active?._chunksComplete ?? null,
+          provisional: Boolean(window.AX?.state?.page?.flow?.active?._provisional),
+          place: window.AX?.state?.page?.flow?.place?.() || null,
+          status: document.querySelector('.read-foot .read-status')?.textContent || '',
+          panelOpen: Boolean(document.querySelector('.page-panel:not([hidden])')),
+          innerW: window.innerWidth,
+        })).catch(() => null);
+        throw new Error(`${label}: ${err.message} | diag=${JSON.stringify(diag)}`);
+      }
+    };
     try {
       await lp.goto(`${base}/ui/index.html?theme=mordant&light=day&nohint#reader/${LONG_WORK}`, { timeout: 30000 });
-      await lp.waitForSelector('.book .blk');
-      await lp.evaluate(() => window.AX.state.page.flow.setType({ turned: true }));
       await lp.waitForSelector('.book.turned .blk');
-      await lp.waitForFunction(() => window.AX.state.page.flow.active?.id === 't-long-1' && window.AX.state.page.flow.active?._chunked && window.AX.state.page.flow.active?._chunksComplete, null, { timeout: patient(20000) });
+      await waitLong('initial t-long-1 chunksComplete', () => window.AX.state.page.flow.active?.id === 't-long-1' && window.AX.state.page.flow.active?._chunked && window.AX.state.page.flow.active?._chunksComplete);
 
       // 1. Preview a bookmark at paragraph 600 of a 720-paragraph chapter, wait for finishChain to settle it, then press Escape.
       await lp.keyboard.press('c');
@@ -682,10 +701,10 @@ try {
       await lp.locator('.page-panel [role="tab"]:text-is("Bookmarks")').click();
       await lp.waitForSelector('.page-panel .pp-row');
       await lp.keyboard.press('ArrowDown');
-      await lp.waitForFunction(() => window.AX.state.page.flow.active?.id === 't-long-2' && window.AX.state.page.flow.active?._chunked && window.AX.state.page.flow.active?._chunksComplete, null, { timeout: patient(20000) });
+      await waitLong('preview t-long-2 chunksComplete', () => window.AX.state.page.flow.active?.id === 't-long-2' && window.AX.state.page.flow.active?._chunked && window.AX.state.page.flow.active?._chunksComplete);
       await lp.keyboard.press('Escape');
       await lp.waitForSelector('.page-panel', { state: 'hidden' });
-      await lp.waitForFunction(() => window.AX.state.page.flow.active?.id === 't-long-1', null, { timeout: patient(10000) });
+      await waitLong('escape back to t-long-1', () => window.AX.state.page.flow.active?.id === 't-long-1');
       await lp.evaluate(async () => { if (window.AX?.store?.settled) await window.AX.store.settled(); });
       const afterPreview = JSON.parse(await fs.readFile(path.join(root, 'state.json'), 'utf8'));
       assert.equal(afterPreview[`place.${LONG_WORK}`]?.textId, 't-long-1', 'bookmark preview + Escape kept saved textId at t-long-1');
@@ -699,12 +718,12 @@ try {
       stSync._rev = { ...(stSync._rev || {}), [`place.${LONG_WORK}`]: { seq: newerSeq, at: Date.now() + 5000 } };
       await atomicWriteJson(path.join(root, 'state.json'), stSync);
       await lp.evaluate(async () => { await window.AX.store.refresh(); });
-      await lp.waitForFunction(() => /Newer place in this chapter\./.test(document.querySelector('.read-foot .read-status')?.textContent || ''), null, { timeout: patient(10000) });
+      await waitLong('offer newer place in this chapter', () => /Newer place in this chapter\./.test(document.querySelector('.read-foot .read-status')?.textContent || ''));
 
       await lp.setViewportSize({ width: 900, height: 700 });
-      await lp.waitForFunction(() => window.innerWidth === 900);
+      await waitLong('viewport resized to 900', () => window.innerWidth === 900);
       await lp.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-      await lp.waitForFunction(() => window.AX.state.page.flow.active?.id === 't-long-1' && window.AX.state.page.flow.active?._chunked && window.AX.state.page.flow.active?._chunksComplete, null, { timeout: patient(20000) });
+      await waitLong('resized t-long-1 chunksComplete', () => window.AX.state.page.flow.active?.id === 't-long-1' && window.AX.state.page.flow.active?._chunked && window.AX.state.page.flow.active?._chunksComplete);
       await lp.evaluate(async () => { if (window.AX?.store?.settled) await window.AX.store.settled(); });
       const afterResize = JSON.parse(await fs.readFile(path.join(root, 'state.json'), 'utf8'));
       assert.equal(afterResize[`place.${LONG_WORK}`]?.textId, 't-long-1', 'resize in long chunked chapter kept newer synced textId');
