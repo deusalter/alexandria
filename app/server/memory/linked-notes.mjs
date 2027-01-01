@@ -25,7 +25,7 @@ import {
 import { filesOf } from '../notes/moved-outside.mjs';
 import { isSyncTempFile } from '../sync/names.mjs';
 import { CJK_RE, askedFor, rowsAsSeen } from '../search.mjs';
-import { matchExclusion } from './privacy.mjs';
+import { humanPrivacyLabel, matchExclusion } from './privacy.mjs';
 import { closedNames, hiddenLink, mayName, namesClosed, withoutNames } from './closed-names.mjs';
 
 export const TEXT_NOTE_KINDS = new Set(['markdown', 'text', 'table', 'canvas']);
@@ -68,11 +68,13 @@ function checkNoteExcluded(exclusions, privacyDoc, archiveMap, relPath, { isFold
   if (privacyDoc) {
     const evalRes = evaluateAgentAccess(privacyDoc, relPath, { isFolder });
     if (!evalRes.allowed) {
+      const label = humanPrivacyLabel(relPath ? (isFolder ? `note-folder:${relPath}` : `note:${relPath}`) : 'note-folder:.');
+      const ruleLabel = humanPrivacyLabel(evalRes.matchedRule || ref);
       return {
         ref: evalRes.matchedRule || ref,
         kind,
-        label: relPath || 'Notes root',
-        reason: `Marked never to be sent (${evalRes.matchedRule || ref}).`,
+        label: label || 'Notes root',
+        reason: `Marked never to be sent (${ruleLabel || label}).`,
       };
     }
   }

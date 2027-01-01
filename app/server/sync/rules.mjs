@@ -7,6 +7,7 @@ import { atomicWriteJson, copyToTrash, moveToTrash, safeResolve } from '../fs-at
 import { numbersOfTwo, underNumbersNow } from '../manuscripts/chapter-numbers.mjs';
 import { nameOfWaiting } from '../memory/entry-rules.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
+import { bumpPrivacyEpoch, getPrivacyScopeValue } from '../memory/read-scope.mjs';
 import { agentAccess, withoutHidden } from '../notes/privacy.mjs';
 import { sameName, wholeRef } from '../notes/same-name.mjs';
 import { detectGitConflictMarkers, unwrapConflictFilename } from './names.mjs';
@@ -165,8 +166,10 @@ async function readAll(archiveDir) {
  * have the numbers that the chapters have now; `asWritten` leaves them as they are.
  */
 export async function readRules(archiveDir, { asWritten = false } = {}) {
-  const { rules } = await readAll(archiveDir);
-  return asWritten ? rules : underNumbersNow(archiveDir, rules);
+  return getPrivacyScopeValue(archiveDir, `rules:${asWritten ? 'raw' : 'now'}`, async () => {
+    const { rules } = await readAll(archiveDir);
+    return asWritten ? rules : underNumbersNow(archiveDir, rules);
+  });
 }
 
 /** Writes one file of all there are, and puts the others away. True when there was something to do. Call it in the lock. */
@@ -181,18 +184,24 @@ export async function settleRules(archiveDir) {
   if (before?.ready) {
     await noteOwnRulesWrite(archiveDir, before.sig).catch(() => {});
   }
+  bumpPrivacyEpoch(archiveDir);
   return true;
 }
 
 /** Does `work`, which changes the rules, with one file of them: else what you open would be closed again by the other one. */
 export const withRules = (archiveDir, work) =>
   withArchiveLock(archiveDir, 'privacy', async () => {
+    bumpPrivacyEpoch(archiveDir);
     // A copy that cannot be put away now still counts at reading.
     await settleRules(archiveDir).catch(() => false);
     const before = await inspectRulesSig(path.resolve(archiveDir)).catch(() => null);
-    const result = await work();
-    if (before?.ready) {
-      await noteOwnRulesWrite(archiveDir, before.sig).catch(() => {});
+    try {
+      const result = await work();
+      if (before?.ready) {
+        await noteOwnRulesWrite(archiveDir, before.sig).catch(() => {});
+      }
+      return result;
+    } finally {
+      bumpPrivacyEpoch(archiveDir);
     }
-    return result;
   });

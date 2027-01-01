@@ -7,6 +7,7 @@ import path from 'node:path';
 import { atomicWriteJson, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { withArchiveLock } from './lock.mjs';
+import { bumpPrivacyEpoch, getPrivacyScopeValue } from './read-scope.mjs';
 
 function isValidWorkOrMsId(id) {
   return typeof id === 'string' && /^(?:w|ms)-[a-z0-9._-]+$/i.test(id.trim());
@@ -67,6 +68,7 @@ export async function setBookLeftOut(archiveDir, workId, { ref, kind = 'item', l
     }
     const next = { version: 1, workId: cleanWorkId, leftOut: list };
     await atomicWriteJson(leftOutFilePath(resolvedArchiveDir, cleanWorkId), next);
+    bumpPrivacyEpoch(resolvedArchiveDir);
     return next;
   });
 }
@@ -87,61 +89,64 @@ function normalizeCandidateRef(ref, kind) {
  * - `leftOutInfo(ref, kind?, label?)`: structured `{ workId, ref, kind, label }` for Put-back UI
  */
 export async function bookAllowance(archiveDir, workId) {
-  const doc = await readBookLeftOut(archiveDir, workId).catch(() => ({ workId: workId || '', leftOut: [] }));
-  const cleanWorkId = doc.workId || (typeof workId === 'string' ? workId.trim() : '');
-  const refs = new Set(doc.leftOut.map((x) => x.ref));
-  const byRef = new Map(doc.leftOut.map((x) => [x.ref, x]));
+  const cleanId = typeof workId === 'string' ? workId.trim() : '';
+  return getPrivacyScopeValue(archiveDir, `allow:${cleanId}`, async () => {
+    const doc = await readBookLeftOut(archiveDir, workId).catch(() => ({ workId: workId || '', leftOut: [] }));
+    const cleanWorkId = doc.workId || cleanId;
+    const refs = new Set(doc.leftOut.map((x) => x.ref));
+    const byRef = new Map(doc.leftOut.map((x) => [x.ref, x]));
 
-  const matchRef = (rawRef, kind = '') => {
-    const ref = normalizeCandidateRef(rawRef, kind);
-    if (!ref && cleanWorkId && refs.has(cleanWorkId)) return cleanWorkId;
-    if (!ref) return null;
-    if (refs.has(ref)) return ref;
-    const isNote = kind === 'note' || kind === 'linked-note' || ref.startsWith('note:');
-    if (isNote && refs.has('kind:notes')) return 'kind:notes';
-    if (kind === 'plan' && refs.has('kind:plan')) return 'kind:plan';
-    if (kind === 'story' && refs.has('kind:story')) return 'kind:story';
-    if (kind === 'question' && refs.has('kind:earlier-questions')) return 'kind:earlier-questions';
-    const base = (ref.includes(':') || ref.includes('#')) && !ref.startsWith('note:') && !ref.startsWith('kind:')
-      ? ref.split(/[:#]/)[0]
-      : '';
-    if (base && refs.has(base)) return base;
-    if (cleanWorkId && refs.has(cleanWorkId) && (kind === 'chapter' || kind === 'manuscript' || kind === 'book' || /^(?:ms-|t-|w-)/.test(ref))) {
-      return cleanWorkId;
-    }
-    return null;
-  };
+    const matchRef = (rawRef, kind = '') => {
+      const ref = normalizeCandidateRef(rawRef, kind);
+      if (!ref && cleanWorkId && refs.has(cleanWorkId)) return cleanWorkId;
+      if (!ref) return null;
+      if (refs.has(ref)) return ref;
+      const isNote = kind === 'note' || kind === 'linked-note' || ref.startsWith('note:');
+      if (isNote && refs.has('kind:notes')) return 'kind:notes';
+      if (kind === 'plan' && refs.has('kind:plan')) return 'kind:plan';
+      if (kind === 'story' && refs.has('kind:story')) return 'kind:story';
+      if (kind === 'question' && refs.has('kind:earlier-questions')) return 'kind:earlier-questions';
+      const base = (ref.includes(':') || ref.includes('#')) && !ref.startsWith('note:') && !ref.startsWith('kind:')
+        ? ref.split(/[:#]/)[0]
+        : '';
+      if (base && refs.has(base)) return base;
+      if (cleanWorkId && refs.has(cleanWorkId) && (kind === 'chapter' || kind === 'manuscript' || kind === 'book' || /^(?:ms-|t-|w-)/.test(ref))) {
+        return cleanWorkId;
+      }
+      return null;
+    };
 
-  const isLeftOut = (ref, kind = '') => Boolean(matchRef(ref, kind));
-  const mayGo = (ref, kind = '') => !isLeftOut(ref, kind);
-  const leftOutInfo = (ref, kind = '', fallbackLabel = '') => {
-    const hit = matchRef(ref, kind);
-    if (!hit) return null;
-    const saved = byRef.get(hit);
-    const hitKind = hit === 'kind:notes'
-      ? 'notes'
-      : hit === 'kind:plan'
-        ? 'plan'
-        : (saved?.kind && saved.kind !== 'item' ? saved.kind : (kind || (hit.startsWith('note:') ? 'note' : 'chapter')));
-    const hitLabel = hit === 'kind:notes'
-      ? 'Notes'
-      : (hit === cleanWorkId
-        ? (saved?.label || fallbackLabel || cleanWorkId)
-        : (fallbackLabel || saved?.label || hit.replace(/^note:/, '').split('/').at(-1).replace(/\.md$/i, '')));
+    const isLeftOut = (ref, kind = '') => Boolean(matchRef(ref, kind));
+    const mayGo = (ref, kind = '') => !isLeftOut(ref, kind);
+    const leftOutInfo = (ref, kind = '', fallbackLabel = '') => {
+      const hit = matchRef(ref, kind);
+      if (!hit) return null;
+      const saved = byRef.get(hit);
+      const hitKind = hit === 'kind:notes'
+        ? 'notes'
+        : hit === 'kind:plan'
+          ? 'plan'
+          : (saved?.kind && saved.kind !== 'item' ? saved.kind : (kind || (hit.startsWith('note:') ? 'note' : 'chapter')));
+      const hitLabel = hit === 'kind:notes'
+        ? 'Notes'
+        : (hit === cleanWorkId
+          ? (saved?.label || fallbackLabel || cleanWorkId)
+          : (fallbackLabel || saved?.label || hit.replace(/^note:/, '').split('/').at(-1).replace(/\.md$/i, '')));
+      return {
+        workId: cleanWorkId,
+        ref: hit,
+        kind: hitKind,
+        label: hitLabel,
+      };
+    };
+
     return {
       workId: cleanWorkId,
-      ref: hit,
-      kind: hitKind,
-      label: hitLabel,
+      leftOutList: doc.leftOut,
+      refs,
+      leftOut: isLeftOut,
+      mayGo,
+      leftOutInfo,
     };
-  };
-
-  return {
-    workId: cleanWorkId,
-    leftOutList: doc.leftOut,
-    refs,
-    leftOut: isLeftOut,
-    mayGo,
-    leftOutInfo,
-  };
+  });
 }
