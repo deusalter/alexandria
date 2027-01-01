@@ -108,6 +108,56 @@ try {
   await assert.rejects(call('/' + beforeClosing.id + '/go-on', {}), /not for agents/);
   assert.equal(seen.length, calls);
   assert.doesNotMatch(seen.join('\n'), /Secret|closed account/);
+
+  // Loose quotation matching: omitted italics, NFD accent, and … for ... still find the exact anchor.
+  const looseChap = original + '\n\nHe *never* left the cafe\u0301...';
+  fs.writeFileSync(chapterFile, looseChap);
+  fs.writeFileSync(file('The Winter Post/Loose.md'), 'He *always* walked from the caf\u00e9\u2026');
+  setConversationRunner(async ({ prompt }) => {
+    seen.push(prompt);
+    const fenced = row => '```json\n' + JSON.stringify(row, null, 2) + '\n```';
+    const lo = Number(/\[Note (\d+)\] Loose/.exec(prompt)?.[1]);
+    const rows = lo
+      ? [{ note: lo, sentence: 'He never left the caf\u00e9\u2026', words: 'He always walked from the cafe\u0301...' }]
+      : [];
+    return [...rows, { end: true }].map(fenced).join('\n');
+  });
+  // Keep only 26 notes so pass 1 checks 24 and pass 2 checks the remaining 2 (reconciling removals/renames).
+  for (let i = 22; i < 210; i++) fs.rmSync(file('The Winter Post/Account ' + i + '.md'), { force: true });
+  fs.rmSync(file('The Winter Post/Zed.md'), { force: true });
+  const pass1 = await ask();
+  assert.equal(pass1.reads.notes.length, 24);
+  assert.equal(pass1.noteCount, 26);
+  assert.ok(pass1.found.some(f => f.first.words === 'He *never* left the cafe\u0301...' && f.second.words === 'He *always* walked from the caf\u00e9\u2026'),
+    'contradiction found across omitted italics, NFD accent, and ellipsis');
+
+  // Between passes: remove one read note, empty another read note, rename one read note via API, and remove remaining unread notes.
+  const readOnes = pass1.reads.notes;
+  const unreadOnes = fs.readdirSync(path.join(dir, 'memory/notes/The Winter Post'))
+    .map(f => 'The Winter Post/' + f)
+    .filter(p => p.endsWith('.md') && !p.endsWith('/Secret.md') && !readOnes.includes(p));
+  assert.equal(unreadOnes.length, 2, 'two unread notes left before removal');
+  const toRemove = readOnes.find(p => p.includes('Account '));
+  const toEmpty = readOnes.find(p => p.includes('Account ') && p !== toRemove);
+  const toRename = readOnes.find(p => p.includes('Account ') && p !== toRemove && p !== toEmpty);
+  fs.rmSync(file(toRemove));
+  fs.writeFileSync(file(toEmpty), '   \n');
+  const moveRes = await fetch('http://' + server.host + ':' + server.port + '/api/notes/move', {
+    method: 'POST',
+    headers: { 'X-Alexandria-Token': server.token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from: toRename, to: 'The Winter Post/Renamed Account.md' }),
+  });
+  assert.ok(moveRes.ok, 'note move succeeded');
+  for (const p of unreadOnes) fs.rmSync(file(p));
+
+  const callsBeforeReconcile = seen.length;
+  const reconciled = await done(await call('/' + pass1.id + '/go-on', {}));
+  assert.equal(seen.length, callsBeforeReconcile, 'no extra model call when no unread notes remain');
+  assert.equal(reconciled.noteCount, 22, 'noteCount reconciled to remaining live notes');
+  assert.equal(reconciled.reads.notes.length, 22, 'reads.notes reconciled with removed/emptied notes dropped');
+  assert.ok(!reconciled.reads.notes.includes(toRemove) && !reconciled.reads.notes.includes(toEmpty), 'removed and emptied notes dropped from reads');
+  assert.ok(reconciled.reads.notes.includes('The Winter Post/Renamed Account.md') && !reconciled.reads.notes.includes(toRename), 'renamed read note tracked under new path');
+
   const sent = await listOutbound(dir, { agent: 'claude', limit: 100 });
   assert.ok(sent.some(x => x.items.some(i => i.ref === 'note:' + note)));
   assert.doesNotMatch(JSON.stringify(sent), /Secret|closed account/);
