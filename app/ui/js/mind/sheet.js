@@ -1,7 +1,8 @@
 /* A page of Markdown you edit where you read it. Everything is drawn except the block under your hands,
    which shows its own source. Only the characters you type change: the rest of the file is kept as it was. */
+import { on } from '../bus.js';
 import { h } from '../dom.js';
-import { announce } from '../pieces.js';
+import { announce, clearToast } from '../pieces.js';
 import { direct, directionOf, languageOf, speak } from '../script.js';
 import { begun, cellAt, grid, placeIn as placeInTable } from './cells.js';
 import { chooser } from './choose.js';
@@ -44,7 +45,7 @@ function stepsOf(first) {
 
 /* text: the source. ctx: as in markdown.js, without tick. onChange(text) after every keystroke.
    complete(query) → Promise of [{ label, insert }] for what follows "[[". */
-export function sheet({ text, ctx, onChange, complete, label = 'The note', prompt = '' }) {
+export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The note', prompt = '' }) {
   let src = plain(text),
     ends = endsOf(text), // what its lines end in in the file, also when that is not the same for all of them
     blocks = [],
@@ -74,9 +75,9 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     const cur = liveSrc();
     return cur === src ? withEnds(src, ends) : withEnds(cur, carry(ends, src, cur));
   };
-  const change = () => {
+  const change = opts => {
     told = src;
-    onChange(words());
+    onChange(words(), opts);
   };
   const remember = () => {
     if (before.at(-1)?.src !== src) before.push({ src, ends });
@@ -92,7 +93,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     const box = [...el.querySelectorAll('.md-box')].indexOf(document.activeElement);
     paint();
     if (box >= 0) el.querySelectorAll('.md-box')[box]?.focus({ preventScroll: true }); // drawn again under your hand
-    change();
+    change({ immediate: true });
   };
 
   /* While a press is under way the page stays as it is, so that what was pressed is still there when it is let go. */
@@ -129,7 +130,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
       mine = held(),
       reading = blocks.map(b => b.kind + wordsOf(b) + (links.size && wordsOf(b).includes(']') ? led : '')), // where a link by a name leads stands in another block
       known = new Map(), // the number of a block → the element it was
-      kids = [...el.children].filter(d => d !== end);
+      kids = [...el.children].filter(d => d !== end && d !== commentCue);
     let top = 0,
       low = 0;
     while (top < reading.length && kids[top]?.reads === reading[top]) known.set(top, kids[top++]);
@@ -165,6 +166,9 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     });
     if (open && !want.includes(mine)) want.push(mine);
     direct(want);
+    const onlyHiddenComments = !open && want.length > 0 && want.every(d => d.hidden) && want.some(d => d.classList.contains('md-obs-comment'));
+    commentCue.hidden = !onlyHiddenComments;
+    if (onlyHiddenComments) want.push(commentCue);
     want.push(end);
     const wide = [...el.children].find(d => d.reads === null), // a table you were in
       left = wide?.scrollLeft;
@@ -192,6 +196,22 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     }
     el.classList.toggle('is-empty', Boolean(prompt && !blocks.length && !open));
   }
+  const commentCue = h(
+    'button',
+    {
+      type: 'button',
+      class: 'md-comment-cue',
+      hidden: true,
+      onclick: () => {
+        const idx = blocks.findIndex((b, i) => b.kind === 'comment' || el.children[i]?.classList.contains('md-obs-comment'));
+        if (idx >= 0) {
+          close();
+          edit(blocks[idx], 0, el.children[idx]);
+        }
+      },
+    },
+    'Comment',
+  );
   const end = h('button', {
     type: 'button',
     class: 'sheet-end',
@@ -304,15 +324,31 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     open = null;
     hide();
     paint();
-    if (a !== null && blocks.length) {
-      const i = blockAt(a), b = blocks[i], within = x => Math.max(0, Math.min(x, b.end) - b.start);
-      if (b.kind === 'table' && kind !== 'table') {
-        cells.enter(i, within(a));
-        const to = cellAt(src.slice(b.start, b.end), within(z ?? a)), { r, c } = open.cell;
-        if (to.r === r && to.c === c && to.n > open.box.selectionStart) open.box.selectionEnd = to.n;
+    if (a !== null) {
+      const clamped = Math.max(0, Math.min(a, src.length));
+      const i = blocks.findLastIndex(b => b.start <= clamped), b = blocks[i];
+      if (b && clamped <= b.end) {
+        const within = x => Math.max(0, Math.min(x, b.end) - b.start);
+        if (b.kind === 'table' && kind !== 'table') {
+          cells.enter(i, within(clamped));
+          const to = cellAt(src.slice(b.start, b.end), within(z ?? clamped)), { r, c } = open.cell;
+          if (to.r === r && to.c === c && to.n > open.box.selectionStart) open.box.selectionEnd = to.n;
+        } else {
+          edit(b, within(clamped), el.children[i]);
+          open.box.setSelectionRange(within(clamped), within(z ?? clamped));
+        }
+      } else if (b && !src.slice(b.end, clamped).includes('\n')) {
+        const to = Math.max(clamped, z != null && z <= src.length && !src.slice(b.end, z).includes('\n') ? z : clamped);
+        edit({ ...b, end: to }, clamped - b.start, el.children[i]);
+        open.box.setSelectionRange(clamped - b.start, to - b.start);
       } else {
-        edit(b, within(a), el.children[i]);
-        open.box.setSelectionRange(within(a), within(z ?? a));
+        // The caret stands on a blank line that belongs to no block: keep it in its own room between blocks.
+        const nextBlock = blocks[i + 1];
+        const to = z != null && z >= clamped && z <= src.length && (!nextBlock || z <= nextBlock.start) ? z : clamped;
+        const room = h('div');
+        el.insertBefore(room, el.children[i + 1] || null);
+        edit({ start: clamped, end: to, kind: 'text' }, 0, room);
+        open.box.setSelectionRange(0, to - clamped);
       }
     } else el.focus({ preventScroll: true });
     back();
@@ -379,12 +415,13 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
       change();
       suggest(box);
     });
-    box.addEventListener('blur', () => {
-      if (open && open.box === box && !box.isSameNode(document.activeElement)) {
-        shut();
-        if (pressing) stale = true;
-        else paint();
-      }
+    box.addEventListener('blur', e => {
+      if (!open || open.box !== box || box.isSameNode(document.activeElement)) return;
+      // Keep the editor and caret alive while Search or a context/command menu holds focus temporarily.
+      if (e.relatedTarget?.closest?.('.menu-list') || document.getElementById('main')?.inert) return;
+      shut();
+      if (pressing) stale = true;
+      else paint();
     });
     box.addEventListener('keydown', keys);
     if (cell) box.addEventListener('paste', e => cells.paste(e) && e.stopPropagation());
@@ -496,6 +533,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     }
   }
   function undo(from, to) {
+    clearToast('sheet-choose');
     if (!from.length) return;
     let was = from.pop();
     while (was.src === src && from.length) was = from.pop();
@@ -666,6 +704,8 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
     el,
     close,
     replace,
+    raw: words,
+    onRemove,
     write: at => write(at),
     paint: () => stale && paint(),
     get src() {
@@ -863,6 +903,19 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
   }
 
   let next = null; // where to begin in a page that was written for you, while it is as it was written
+  const pendingMarks = [];
+
+  const settleHeld = () => {
+    queueMicrotask(() => {
+      if (!el.isConnected || !open || document.activeElement === open.box) return;
+      if (document.getElementById('main')?.inert || document.activeElement?.closest?.('.menu-list')) return;
+      shut();
+      if (pressing) stale = true;
+      else paint();
+    });
+  };
+  const offMenu = on('menu:shut', settleHeld);
+  const offSearch = on('search:visibility', showing => { if (!showing) settleHeld(); });
 
   paint();
   return {
@@ -914,6 +967,225 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
       copy.remove();
       return { box, lines };
     },
+    /** Captures the current editing paragraph before an async upload so text typed meanwhile is never lost or split. */
+    mark() {
+      if (!open) return null;
+      const box = open.box;
+      const val = box.value;
+      const caret = box.selectionStart;
+      const pStart = val.lastIndexOf('\n\n', Math.max(0, caret - 1));
+      const pEnd = val.indexOf('\n\n', caret);
+      const paraStart = pStart < 0 ? 0 : pStart + 2;
+      const paraEnd = pEnd < 0 ? val.length : pEnd;
+      const blockIdx = Math.max(0, blocks.findLastIndex(b => b.start <= open.start));
+      const anchor = {
+        box,
+        cell: Boolean(open.cell),
+        bare: bare(),
+        at: caret,
+        blockText: open.cell ? open.block : val.slice(paraStart, paraEnd),
+        blockIdxFromEnd: Math.max(0, blocks.length - 1 - blockIdx),
+        snapValue: val,
+        moved: false,
+        shiftedTo: null,
+      };
+      const onInput = () => {
+        anchor.moved = true;
+      };
+      box.addEventListener('input', onInput);
+      pendingMarks.push(anchor);
+      anchor.release = () => {
+        box.removeEventListener('input', onInput);
+        const idx = pendingMarks.indexOf(anchor);
+        if (idx >= 0) pendingMarks.splice(idx, 1);
+      };
+      return anchor;
+    },
+    /** Inserts a dropped or pasted snippet (such as `![[picture.png]]`) as one undoable step without ever splitting words. */
+    insert(snippet, { mode = 'drop', afterIndex = null, anchor = null, quiet = false } = {}) {
+      anchor?.release?.();
+      const paragraphEnd = (text, pos) => {
+        const clamped = Math.max(0, Math.min(pos, text.length));
+        const nextBlank = text.indexOf('\n\n', clamped);
+        return nextBlank < 0 ? text.length : nextBlank;
+      };
+      const applyInBox = (box, ins, at, nextStart, nextEnd) => {
+        if (document.activeElement === box) {
+          put(box, ins, at, at);
+          box.setSelectionRange(nextStart, nextEnd);
+        } else {
+          box.setRangeText(ins, at, at, 'end');
+          box.setSelectionRange(nextStart, nextEnd);
+          box.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        seeCaret(box);
+      };
+      const resolveClosedAnchorPos = a => {
+        if (a.bare) return src.length;
+        if (a.blockText && a.blockText.trim()) {
+          const matches = blocks.filter(b => src.slice(b.start, b.end).includes(a.blockText));
+          if (matches.length === 1) return matches[0].end;
+        }
+        if (!blocks.length) return src.length;
+        const idx = Math.max(0, Math.min(blocks.length - 1, blocks.length - 1 - (a.blockIdxFromEnd || 0)));
+        return blocks[idx].end;
+      };
+
+      // Quiet late arrival after navigating back to the note: never steal focus, never split a word, never touch the caret.
+      if (quiet) {
+        if (open && !open.cell && open.end >= src.length) {
+          const box = open.box;
+          const curStart = box.selectionStart;
+          const curEnd = box.selectionEnd;
+          const at = box.value.length;
+          const lead = !box.value ? '' : box.value.endsWith('\n\n') ? '' : box.value.endsWith('\n') ? '\n' : '\n\n';
+          const isBare = bare();
+          const ins = lead + snippet + (isBare ? '\n\n' : '');
+          applyInBox(box, ins, at, isBare ? at + ins.length : curStart, isBare ? at + ins.length : curEnd);
+          return;
+        }
+        if (open && !bare()) {
+          const head = src;
+          const lead = !head ? '' : head.endsWith('\n\n') ? '' : head.endsWith('\n') ? '\n' : '\n\n';
+          remember();
+          say(head + lead + snippet);
+          paint();
+          change();
+          return;
+        }
+        close();
+        remember();
+        const lead = !src ? '' : src.endsWith('\n\n') ? '' : src.endsWith('\n') ? '\n' : '\n\n';
+        say(src + lead + snippet);
+        paint();
+        change();
+        return;
+      }
+
+      // Same writing field is still open (including empty "Write at the end", empty note, or new note).
+      if (anchor && open && open.box === anchor.box) {
+        const box = open.box;
+        const curStart = box.selectionStart;
+        const curEnd = box.selectionEnd;
+        const refAt = anchor.shiftedTo != null ? Math.min(anchor.shiftedTo, box.value.length) : Math.min(anchor.at, box.value.length);
+        const still = !anchor.moved && box.value === anchor.snapValue && curStart === refAt && curEnd === refAt;
+
+        if (anchor.cell || open.cell) {
+          const inline = snippet.replace(/\n+/g, ' ');
+          const at = still ? refAt : box.value.length;
+          const nextStart = still ? at + inline.length : curStart > at ? curStart + inline.length : curStart;
+          const nextEnd = still ? at + inline.length : curEnd > at ? curEnd + inline.length : curEnd;
+          applyInBox(box, inline, at, nextStart, nextEnd);
+          for (const m of pendingMarks) {
+            if (m.box === box) {
+              m.shiftedTo = at + inline.length;
+              if (still) { m.snapValue = box.value; m.moved = false; }
+            }
+          }
+          return;
+        }
+
+        const at =
+          anchor.shiftedTo != null
+            ? Math.min(anchor.shiftedTo, box.value.length)
+            : box.value === ''
+              ? 0
+              : paragraphEnd(box.value, anchor.at);
+        const head = box.value.slice(0, at);
+        const tail = box.value.slice(at);
+        const lead = !head ? '' : head.endsWith('\n\n') ? '' : head.endsWith('\n') ? '\n' : '\n\n';
+        const trail = still
+          ? (tail ? (tail.startsWith('\n\n') ? '' : tail.startsWith('\n') ? '\n' : '\n\n') : '\n\n')
+          : (!tail ? '' : tail.startsWith('\n\n') ? '' : tail.startsWith('\n') ? '\n' : '\n\n');
+        const ins = lead + snippet + trail;
+        const nextStart = still ? at + ins.length : curStart > at ? curStart + ins.length : curStart;
+        const nextEnd = still ? at + ins.length : curEnd > at ? curEnd + ins.length : curEnd;
+        applyInBox(box, ins, at, nextStart, nextEnd);
+        for (const m of pendingMarks) {
+          if (m.box === box) {
+            m.shiftedTo = at + ins.length;
+            if (still) {
+              m.snapValue = box.value;
+              m.moved = false;
+            }
+          }
+        }
+        return;
+      }
+
+      if (mode === 'paste' && open?.cell) {
+        const inline = snippet.replace(/\n+/g, ' ');
+        const at = open.box.value.length;
+        applyInBox(open.box, inline, at, at + inline.length, at + inline.length);
+        return;
+      }
+
+      if (mode === 'paste' && open && !open.cell) {
+        const box = open.box;
+        const at = box.value === '' ? 0 : paragraphEnd(box.value, box.selectionStart);
+        const head = box.value.slice(0, at);
+        const tail = box.value.slice(at);
+        const lead = !head ? '' : head.endsWith('\n\n') ? '' : head.endsWith('\n') ? '\n' : '\n\n';
+        const trail = tail ? (tail.startsWith('\n\n') ? '' : tail.startsWith('\n') ? '\n' : '\n\n') : '\n\n';
+        const ins = lead + snippet + trail;
+        applyInBox(box, ins, at, at + ins.length, at + ins.length);
+        return;
+      }
+
+      // Dropping a picture onto the paragraph currently being edited: always land after the paragraph, never splitting a word.
+      if (mode === 'drop' && afterIndex === 'open' && open && !open.cell) {
+        const box = open.box;
+        const curStart = box.selectionStart;
+        const curEnd = box.selectionEnd;
+        const at = box.value.length;
+        const atEndOfBox = curStart === at && curEnd === at;
+        const lead = !box.value ? '' : box.value.endsWith('\n\n') ? '' : box.value.endsWith('\n') ? '\n' : '\n\n';
+        const ins = lead + snippet + (atEndOfBox ? '\n\n' : '');
+        const nextStart = atEndOfBox ? at + ins.length : curStart;
+        const nextEnd = atEndOfBox ? at + ins.length : curEnd;
+        applyInBox(box, ins, at, nextStart, nextEnd);
+        return;
+      }
+
+      // Slow upload whose original writing field was already closed (or another block is now open).
+      let atFrom, atTo;
+      if (anchor) {
+        const pos = resolveClosedAnchorPos(anchor);
+        if (open && !bare()) {
+          const head = src.slice(0, pos), tail = src.slice(pos);
+          const lead = !head ? '' : head.endsWith('\n\n') ? '' : head.endsWith('\n') ? '\n' : '\n\n';
+          const trail = !tail ? '' : tail.startsWith('\n\n') ? '' : tail.startsWith('\n') ? '\n' : '\n\n';
+          const ins = lead + snippet + trail;
+          remember();
+          say(head + ins + tail);
+          if (pos <= open.start) {
+            open.start += ins.length;
+            open.end += ins.length;
+          }
+          paint();
+          change();
+          return;
+        }
+        close();
+        atFrom = atTo = Math.min(pos, src.length);
+      } else if (mode === 'drop' && typeof afterIndex === 'number' && blocks[afterIndex]) {
+        const pos = moved(blocks[afterIndex].end);
+        close();
+        atFrom = atTo = Math.min(pos, src.length);
+      } else {
+        close();
+        atFrom = atTo = src.length;
+      }
+      remember();
+      const head = src.slice(0, atFrom),
+        tail = src.slice(atTo),
+        lead = !head ? '' : head.endsWith('\n\n') ? '' : head.endsWith('\n') ? '\n' : '\n\n',
+        trail = !tail ? '' : tail.startsWith('\n\n') ? '' : tail.startsWith('\n') ? '\n' : '\n\n';
+      say(head + lead + snippet + trail + tail);
+      paint();
+      change();
+      el.focus({ preventScroll: true });
+    },
     /** One step back, or on again. */
     undo(on) {
       close();
@@ -953,7 +1225,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
       const begin = next?.src === src ? next.to : null;
       next = null;
       if (begin != null) return write(begin);
-      const i = blocks.findIndex(b => b.kind !== 'front');
+      const i = blocks.findIndex((b, idx) => b.kind !== 'front' && !el.querySelector(`:scope > [data-i="${idx}"].is-name`));
       if (i < 0) atEnd();
       else enter(i, blocks[i].end - blocks[i].start);
     },
@@ -966,13 +1238,22 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
       hide();
       paint();
     },
+    apply(t) {
+      close();
+      remember();
+      src = plain(t);
+      ends = endsOf(t);
+      paint();
+      change();
+    },
     /** Takes in what was written elsewhere, all you wrote being saved. The block under your hands keeps its place and your
         caret; false when a press is under way, or a word being put together, and nothing was done. */
-    follow(t) {
+    follow(t, moveCaret = null) {
       if (pressing || activeProp) return false;
       const now = plain(t),
-        moves = samePlace(bare() ? open.was : src, now);
+        moves = moveCaret || samePlace(bare() ? open.was : src, now);
       let next = now;
+      let inPlace = null;
       if (bare()) {
         open.was = now;
         open.gap = gap(now);
@@ -980,21 +1261,53 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
         open.start = open.end = next.length;
       } else if (open) {
         const mine = placeIn(now);
-        if (!mine) return !composing && (reopen(now, endsOf(t), moves), true);
-        if (open.was != null) {
-          // begun at the end: this is the page again when you take your words out
-          const above = now.slice(0, mine.start),
-            below = now.slice(mine.end);
-          open.was = open.gap && above.endsWith(open.gap) ? above.slice(0, -open.gap.length) + below : above + below.replace(/^\n+/, '');
+        if (!mine) {
+          if (composing) return false;
+          if (moveCaret && !open.cell) {
+            const { box, start } = open;
+            const a = moves(box.selectionStart + start), z = moves(box.selectionEnd + start);
+            const nextBlocks = blocksOf(now);
+            const bi = a == null ? -1 : nextBlocks.findIndex(b => b.end >= a);
+            const nb = bi >= 0 ? nextBlocks[bi] : null;
+            if (nb && nb.kind === open.kind && a >= nb.start && a <= nb.end && (z == null || (z >= nb.start && z <= nb.end))) {
+              inPlace = { nb, a, z: z ?? a };
+            }
+          }
+          if (!inPlace) return (reopen(now, endsOf(t), moves), true);
+        } else {
+          if (open.was != null) {
+            // begun at the end: this is the page again when you take your words out
+            const above = now.slice(0, mine.start),
+              below = now.slice(mine.end);
+            open.was = open.gap && above.endsWith(open.gap) ? above.slice(0, -open.gap.length) + below : above + below.replace(/^\n+/, '');
+          }
+          open.start = mine.start;
+          open.end = mine.end;
         }
-        open.start = mine.start;
-        open.end = mine.end;
       }
       const back = steady(moves);
       src = told = now;
       ends = endsOf(t);
       say(next);
       before.length = after.length = 0; // going back would take away what the other wrote
+      if (inPlace) {
+        const { nb, a, z } = inPlace;
+        if (open.was != null) {
+          const above = now.slice(0, nb.start),
+            below = now.slice(nb.end);
+          open.was = open.gap && above.endsWith(open.gap) ? above.slice(0, -open.gap.length) + below : above + below.replace(/^\n+/, '');
+        }
+        const val = src.slice(nb.start, nb.end);
+        open.start = nb.start;
+        open.end = nb.end;
+        open.block = val;
+        open.first = val;
+        open.steps = stepsOf(val);
+        open.box.value = val;
+        open.box.setSelectionRange(Math.max(0, a - nb.start), Math.max(0, z - nb.start));
+        open.box.style.height = '0';
+        open.box.style.height = open.box.scrollHeight + 'px';
+      }
       if (open) {
         open.had = new Map([[src.slice(open.start, open.end), ends]]);
         editedAt = open.start;
@@ -1006,6 +1319,10 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note', promp
       return true;
     },
     destroy() {
+      offMenu();
+      offSearch();
+      pressing = false;
+      composing = false;
       hide();
       chosen.destroy();
       removeEventListener('pointerup', released);

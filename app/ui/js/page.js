@@ -12,12 +12,18 @@ export const layoutMargins = P => P.lay?.();
 /** Asks the theme to draw around the page. */
 export function drawFurniture(P) {
   P.furniture.innerHTML = ''; P.onProgress = null;   // the last theme's marks went with it
+  const wait = coming('furniture');
+  if (wait) {
+    const theme = state.theme, surface = state.route.surface;
+    wait.then(() => { if (P.furniture.isConnected && state.theme === theme && state.route.surface === surface) drawFurniture(P); }, () => {});
+    return;
+  }
   slot('furniture', P.furniture, { surface: state.route.surface, page: P, items: P.items, progress: P.progress, title: P.title, light: state.light });
 }
 
 /** Asks the theme to draw the opening of a chapter, behind its title and its first letter. Nothing in it takes room, so nothing moves:
     it is drawn once the page is set, and again only when what it was drawn around is another. All places are from the head's corner. */
-export function drawOpening(P, work = null, part = null) {
+export function drawOpening(P, work = null, part = null, waited = false) {
   const head = P.col.querySelector(':scope > .text-head'), el = head?.querySelector(':scope > .opens'); if (!el) return;
   const at = head.getBoundingClientRect(), first = P.col.querySelector('.first'), book = head.querySelector(':scope > .book-title'), title = book || head.querySelector('.text-title'), line = parseFloat(getComputedStyle(P.page).getPropertyValue('--line')) || 0;
   // The words the title stands over, whatever they are: a verse, a date, the first of a list. On another page than it they are not under it.
@@ -30,23 +36,45 @@ export function drawOpening(P, work = null, part = null) {
   const low = initial ? initial.y + initial.h : (body ? body.bottom - at.top : at.height) + line * 3, beside = Math.min(...[...P.left.children].map((e) => e.getBoundingClientRect()).filter((r) => r.width && r.bottom > at.top && r.top - at.top < low + line * 2).map((r) => at.left - r.right));
   // On the first page of a book its name is drawn, down to where the chapter's begins.
   const then = book && head.querySelector(':scope > :is(.chap:not(.book-by), .text-title)').getBoundingClientRect(), stage = then ? { width: at.width, height: then.top - at.top, left: at.left, top: at.top } : at;
-  open(P, el, title, stage, { seed: P.id, part, initial, beside, rest: wordsIn(head.querySelector(':scope > .book-rest')), text: then || body, label: wordsIn(head.querySelector(':scope > .chap')), words: () => P.chapter.blocks.map((b) => b.text || '').join(' ') }, work);
+  open(P, el, title, stage, { seed: P.id, part, initial, beside, rest: wordsIn(head.querySelector(':scope > .book-rest')), text: then || body, label: wordsIn(head.querySelector(':scope > .chap')), words: () => P.chapter.blocks.map((b) => b.text || '').join(' ') }, work, waited ? null : () => drawOpening(P, work, part, true));
 }
 /** The same in the Studio, behind a name as it is written: at is its corner, text where the words after it begin. */
-export const drawOpeningAt = (P, { el, title, at, seed, part, text, label, words }) => open(P, el, title, at, { seed, part, initial: null, text, label, words }, null);
+export const drawOpeningAt = (P, { el, title, at, seed, part, text, label, words, work = null, turned = null }) => open(P, el, title, at, { seed, part, initial: null, text, label, words, turned }, work, null);
 
 /** Takes away what is drawn, and calls off what a theme still had coming for it (el._off). The first letter is the page's again:
     a theme that draws it itself, or lays colour under it, says so (ctx.letter('own-letter'), 'on-colour'), and only for as long as that stands there. It is
     said on its paragraph: said on the head, every word of the chapter would be styled again. */
 const letterOf = (el) => el.closest('.column')?.querySelector(':scope > .drop');
-export function clearOpening(el) { el._off?.(); el._off = null; el.replaceChildren(); letterOf(el)?.classList.remove('own-letter', 'on-colour'); }
+export function clearOpening(el) {
+  el._off?.(); el._off = null; el._key = null; el._sizes = null; el._want = null;
+  for (const c of el.querySelectorAll('canvas')) { c.width = 0; c.height = 0; }
+  el.replaceChildren();
+  letterOf(el)?.classList.remove('own-letter', 'on-colour');
+}
 /** When an opening is, or comes, within half a window of being seen. Of a long book only the openings you come to are drawn. */
 const NEAR = .5, close = (r) => r.bottom > -NEAR * innerHeight && r.top < (1 + NEAR) * innerHeight && r.right > -NEAR * innerWidth && r.left < (1 + NEAR) * innerWidth;
 const near = (el) => new Promise((ok) => { (el._near = new IntersectionObserver((all, o) => { if (!all.at(-1).isIntersecting) return; o.disconnect(); el._near = null; ok(); }, { rootMargin: NEAR * 100 + '%', scrollMargin: NEAR * 100 + '%' })).observe(el); });
 
 const wordsIn = (el) => { if (!el) return null; const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect(); };
 let pencil = null;
-function open(P, el, title, at, { seed, part, initial, text, label, rest, words, beside = Infinity }, work) {
+function open(P, el, title, at, { seed, part, initial, text, label, rest, words, beside = Infinity, turned: turnedOpt = null }, work, redraw) {
+  const theme = document.documentElement.dataset.theme;
+  if (el._theme !== theme) clearOpening(el);
+  el._near?.disconnect();
+  const token = (el._wait = (el._wait || 0) + 1);
+  if (redraw) {
+    const ready = () => {
+      const all = [coming('opening'), document.fonts.status === 'loading' && document.fonts.ready].filter(Boolean);
+      return all.length ? Promise.all(all) : null;
+    };
+    const go = () => { if (el._wait !== token || !el.isConnected) return; redraw(); };
+    if (!close(title.getBoundingClientRect())) {
+      near(el).then(() => { if (el._wait !== token || !el.isConnected) return; const p = ready(); if (p) p.then(go); else go(); });
+      return;
+    }
+    const p = ready();
+    if (p) { p.then(go); return; }
+  }
   const from = r => ({ x: r.left - at.left, y: r.top - at.top, w: r.width, h: r.height }), css = getComputedStyle(P.page), px = name => parseFloat(css.getPropertyValue(name)) || 0;
   const r = document.createRange(), walk = document.createTreeWalker(title, NodeFilter.SHOW_TEXT), lines = []; let apart = true;
   for (let n; (n = walk.nextNode());) { for (const { 0: word, index } of n.data.matchAll(/\S+/g)) {
@@ -59,17 +87,21 @@ function open(P, el, title, at, { seed, part, initial, text, label, rest, words,
   const face = getComputedStyle(title), pen = pencil ??= document.createElement('canvas').getContext('2d'), size = parseFloat(face.fontSize);
   for (const l of lines) { let m; l.used = size; for (let i = 0; i < 3; i++) { pen.font = `${face.fontStyle} ${face.fontWeight} ${l.used}px ${face.fontFamily}`; pen.letterSpacing = (parseFloat(face.letterSpacing) * l.used / size || 0) + 'px'; m = pen.measureText(l.text); l.used *= l.w / m.width || 1; }   // a face may be narrower the larger it is
     l.base = l.y + l.h * m.fontBoundingBoxAscent / (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent); }
-  const page = P.page.getBoundingClientRect(), turned = P.page.classList.contains('turned');
+  const page = P.page.getBoundingClientRect(), turned = turnedOpt ?? P.page.classList.contains('turned');
   const ctx = { surface: state.route.surface, light: state.light, seed, part, title: { lines, text: title.textContent, size, face: { fontStyle: face.fontStyle, fontWeight: face.fontWeight, fontFamily: face.fontFamily, letterSpacing: face.letterSpacing } }, head: { w: at.width, h: at.height }, initial, text: text && from(text), label: label ? from(label) : null, rest: rest ? from(rest) : null, words, letter: (is) => letterOf(el)?.classList.add(is),
     line: px('--line'), measure: px('--measure'), turned, narrow: P.page.classList.contains('narrow'),
     // How far it may reach to either side: to the edge of the window, but on a turned page not out of the page.
     room: turned ? { left: 0, right: at.width } : { left: at.left - page.left, right: page.right - at.left } }; ctx.beside = Math.min(beside, ctx.room.left);
   // Half a point more or less is the same.
-  const sizes = [], key = JSON.stringify([document.documentElement.dataset.theme, ctx], (k, v) => typeof v === 'number' ? (sizes.push(v), 0) : v), same = () => el._key === key && el._sizes.every((x, i) => Math.abs(x - sizes[i]) < .5); if (same()) return; el._key = key; el._sizes = sizes;
+  if (!initial) letterOf(el)?.classList.remove('own-letter', 'on-colour');
+  const sizes = [], key = JSON.stringify([theme, ctx], (k, v) => typeof v === 'number' ? (sizes.push(v), 0) : v);
+  const sameAs = (k, s) => k === key && s?.length === sizes.length && s.every((x, i) => Math.abs(x - sizes[i]) < .5);
+  if (sameAs(el._key, el._sizes) || (el._key != null && sameAs(el._want?.key, el._want?.sizes))) return;
+  el._want = { key, sizes };
   // It is drawn once, when you are near it, and the theme's drawing and the faces are here: what they measure would be another size a moment later.
-  const theme = document.documentElement.dataset.theme, draw = () => { if (el._sizes !== sizes) return; if (!el.isConnected) { el._key = null; return; } clearOpening(el); el._theme = theme; slot('opening', el, { ...ctx, work }); };
-  const late = () => { const all = [coming('opening'), document.fonts.status === 'loading' && document.fonts.ready].filter(Boolean); return all.length ? Promise.all(all).then(draw) : draw(); };
-  if (el._theme !== theme) clearOpening(el); el._near?.disconnect(); if (close(title.getBoundingClientRect())) late(); else near(el).then(late);
+  const draw = () => { if (el._want?.sizes !== sizes) return; if (!el.isConnected) { el._key = null; el._want = null; return; } clearOpening(el); el._theme = theme; slot('opening', el, { ...ctx, work }); el._key = key; el._sizes = sizes; el._want = { key, sizes }; };
+  const late = () => { const all = [coming('opening'), document.fonts.status === 'loading' && document.fonts.ready].filter(Boolean); return all.length ? Promise.all(all).then(draw) : requestAnimationFrame(draw); };
+  if (close(title.getBoundingClientRect())) late(); else near(el).then(late);
 }
 const second = el => { const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let seen = false; for (let n; (n = walk.nextNode());) { if (n.parentElement.closest('[data-x]')) continue; for (let i = 0; i < n.length; i++) { if (!/[\p{L}\p{N}]/u.test(n.data[i])) continue; if (seen) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); return r.getClientRects()[0]; } seen = true; } } };
 

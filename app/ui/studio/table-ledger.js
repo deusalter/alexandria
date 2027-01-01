@@ -5,7 +5,7 @@ import { h, shape } from '../js/dom.js';
 import { noteLabel } from './table-notes.js';
 import { isOldPaper } from './living.js';
 import { cleanExcerpt, renderFormattedInline } from './table-plan.js';
-import { nn, UNTITLED } from './text.js';
+import { nn, UNTITLED } from './basics.js';
 
 const num = (n) => Number(n || 0).toLocaleString('en');
 const plural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
@@ -238,12 +238,12 @@ export function renderProjectsFooterView(projectsFooter, root, { msId, projectsL
   const others = list.filter((p) => p.notesOnly || (p.id !== msId && p.chosenWorkId !== msId && !p.works?.some((w) => w.id === msId)));
   const myProj = list.find((p) => p.works?.some((w) => w.id === msId));
   const siblings = (myProj?.works || []).filter((w) => w.id !== msId).map((w) => ({
-    title: w.title || UNTITLED, words: w.words || 0, lastLine: (w.lastPage || []).at(-1) || '', href: `#studio/${w.id}/table`, isThought: !w.words,
+    title: w.title || UNTITLED, words: w.words || 0, lastLine: (w.lastPageFormatted || w.lastPage || []).at(-1) || '', href: `#studio/${w.id}/table`, isThought: !w.words,
   }));
   const cards = [
     ...siblings,
     ...others.map((p) => ({
-      title: p.title || UNTITLED, words: p.totalWords || 0, lastLine: (p.leadWork?.lastPage || []).at(-1) || '',
+      title: p.title || UNTITLED, words: p.totalWords || 0, lastLine: (p.leadWork?.lastPageFormatted || p.leadWork?.lastPage || []).at(-1) || '',
       href: p.notesOnly ? `#studio/folder/${enc(p.folder)}` : `#studio/${p.chosenWorkId || p.id}/table`,
       isThought: Boolean(p.notesOnly || p.totalWords === 0),
     })),

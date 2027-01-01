@@ -1,19 +1,120 @@
 /* Quick question at the chosen words: one line, Enter, a short answer in the shared leaf,
    signed with agent and reported model, with "Ask <Stronger>" and "Keep". Gone on Esc unless kept. */
-import { A, agentName, api } from './archive.js';
+import { A, agentName, api, putSummons, refresh } from './archive.js';
+import { emit } from './bus.js';
+import { addressee, withoutHandle } from './card.js';
 import { h } from './dom.js';
 import { openLeaf } from './leaf.js';
-import { paragraphs } from './mind/dialogue.js';
+import { renderAnswerInto } from './mind/answer-md.js';
 import { chosenModel, closeModelPicker, escalatedKinds, rememberEscalation, signatureParts } from './models.js';
-import { announce, whyNow } from './pieces.js';
+import { announce, toast, whyNow } from './pieces.js';
+import { state } from './state.js';
 import { askServer, newRun, stopRun } from './stream.js';
 import { knownAgentList, toAgentsSettings, usableAgents } from './yours.js';
 
 const shutName = (ref) => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');
 const plainAgent = (id) => agentName(id).replace(/ Code$/, '');
+const cleanText = (s) => String(s || '').replace(/\u00ad/g, '');
+const normText = (s) => cleanText(s).replace(/\s+/g, ' ').trim().toLowerCase();
+
+const MAX_QUICK_CACHE = 80;
+const quickCache = new Map();
+
+function anchorMatchKey(a) {
+  if (!a || typeof a !== 'object') return '';
+  const block = a.block || a.ref || a.textId || (Array.isArray(a.refs) ? a.refs.join(',') : '');
+  const quote = normText(a.quote);
+  const start = Number.isInteger(a.start) ? String(a.start) : '';
+  const end = Number.isInteger(a.end) ? String(a.end) : (start !== '' && a.quote ? String(Number(start) + cleanText(a.quote).length) : '');
+  return [block, start, end, quote].join('\x1f');
+}
+
+function rememberQuick(anchorPayload, question, entry) {
+  const k = anchorMatchKey(anchorPayload) + '\x1e' + normText(question);
+  if (!k || !entry?.answer) return;
+  quickCache.delete(k);
+  quickCache.set(k, { ...entry });
+  if (quickCache.size > MAX_QUICK_CACHE) {
+    const first = quickCache.keys().next().value;
+    if (first !== undefined) quickCache.delete(first);
+  }
+}
+
+function forgetQuick(anchorPayload, question) {
+  const k = anchorMatchKey(anchorPayload) + '\x1e' + normText(question);
+  if (k) quickCache.delete(k);
+}
+
+function conversationHasMoreTurns(s) {
+  if (!s || typeof s !== 'object') return false;
+  if (Array.isArray(s.two) && s.two.length > 1) return true;
+  if (Array.isArray(s.followups) && s.followups.length > 0) return true;
+  if (Array.isArray(s.turns)) {
+    const youCount = s.turns.filter(t => t && t.by === 'you').length;
+    const agentCount = s.turns.filter(t => t && t.by !== 'you' && String(t.text || '').trim()).length;
+    if (youCount > 1 || agentCount > 1) return true;
+  }
+  return false;
+}
+
+function findExistingQuick(anchorPayload, question) {
+  const wantQ = normText(question);
+  const wantKey = anchorMatchKey(anchorPayload);
+  if (!wantQ || !wantKey) return null;
+  const cached = quickCache.get(wantKey + '\x1e' + wantQ);
+  if (cached?.answer) {
+    if (cached.id) {
+      const live = A.get(cached.id);
+      if (live) return { ...cached, hasMoreTurns: conversationHasMoreTurns(live) };
+      if (cached.kept) quickCache.delete(wantKey + '\x1e' + wantQ);
+      else return { ...cached, hasMoreTurns: false };
+    } else {
+      return { ...cached, hasMoreTurns: false };
+    }
+  }
+  const list = Array.isArray(A.summons) ? A.summons : [];
+  const wantBlock = anchorPayload?.block || anchorPayload?.ref || anchorPayload?.textId || '';
+  const wantQuote = normText(anchorPayload?.quote);
+  const wantStart = Number.isInteger(anchorPayload?.start) ? anchorPayload.start : null;
+  const wantEnd = Number.isInteger(anchorPayload?.end)
+    ? anchorPayload.end
+    : (wantStart != null && anchorPayload?.quote ? wantStart + cleanText(anchorPayload.quote).length : null);
+  for (let i = list.length - 1; i >= 0; i--) {
+    const s = list[i];
+    if (!s || s.kind === 'explain' || normText(s.prompt) !== wantQ) continue;
+    const sa = s.anchor || {};
+    if ((sa.block || sa.ref || sa.textId || '') !== wantBlock) continue;
+    if (normText(sa.quote) !== wantQuote) continue;
+    const sStart = Number.isInteger(sa.start) ? sa.start : null;
+    const sEnd = Number.isInteger(sa.end)
+      ? sa.end
+      : (sStart != null && sa.quote ? sStart + cleanText(sa.quote).length : null);
+    if (wantStart != null && sStart != null && (sStart !== wantStart || (wantEnd != null && sEnd != null && sEnd !== wantEnd))) continue;
+    const ansText = Array.isArray(s.response) ? s.response.join('\n\n').trim() : String(s.response || '').trim();
+    if (!ansText) continue;
+    return {
+      id: s.id || null,
+      agent: s.agent || null,
+      model: s.model || null,
+      answer: ansText,
+      route: null,
+      kept: true,
+      escalated: false,
+      hasMoreTurns: conversationHasMoreTurns(s),
+    };
+  }
+  return null;
+}
 
 let active = null;
 let savedDraft = '';
+let unloading = false;
+if (typeof addEventListener === 'function') {
+  for (const ev of ['beforeunload', 'pagehide']) addEventListener(ev, () => { unloading = true; });
+}
+const cleanDraft = (s) => String(s || '').replace(/\r\n?/g, '\n').trim();
+const takeDraft = () => { const prev = savedDraft; savedDraft = ''; return prev; };
+const mergeDraft = (...parts) => parts.map(cleanDraft).filter(Boolean).join('\n');
 
 export const quickAskOpen = () => Boolean(active);
 
@@ -37,15 +138,32 @@ export function closeQuickAsk() {
  *   onKeep        (savedThread) => void — called when the reader clicks Keep
  *   onClose       ({ kept }) => void
  */
-export function startQuickAsk({ agent, anchor, bounds, anchorPayload, book, place = 'reader', from = null, onKeep, onClose } = {}) {
+export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, preferFacing = false, marginRects = null, initialWords = null, onDraftChange = null, onSent = null, onSaveDraft = null, anchorPayload, book, place = 'reader', from = null, onKeep, onRemove, onOpenConversation, onClose } = {}) {
   closeQuickAsk();
   closeModelPicker(false);
 
+  let hadDraft = false;
+  const persistDraft = (words) => {
+    const clean = cleanDraft(words);
+    if (clean) {
+      hadDraft = true;
+      if (onSaveDraft) onSaveDraft(clean);
+      else savedDraft = mergeDraft(clean, savedDraft);
+    } else if (hadDraft) {
+      hadDraft = false;
+      if (onSaveDraft) onSaveDraft('');
+    }
+  };
+
   if (!agent) {
+    persistDraft(mergeDraft(initialWords, takeDraft()));
     let leaf;
     leaf = openLeaf({
       anchor,
       bounds,
+      preferMargin,
+      preferFacing,
+      marginRects,
       label: 'Quick question',
       className: 'qk-leaf',
       width: 340,
@@ -62,21 +180,55 @@ export function startQuickAsk({ agent, anchor, bounds, anchorPayload, book, plac
 
   let run = null;
   let lastQuestion = '';
+  let lastRawQuestion = '';
   let lastAnswer = '';
   let lastModel = null;
   let lastRoute = null;
   let kept = false;
+  let keptId = null;
+  let hasMoreTurns = false;
   let escalated = false;
+  let reused = false;
+  let removing = false;
+  let failed = false;
 
-  const line = h('input', {
-    type: 'text',
+  const line = h('textarea', {
+    rows: '1',
     class: 'qk-line mk-you',
     placeholder: 'Quick question',
     'aria-label': 'Quick question',
     autocomplete: 'off',
     spellcheck: 'true',
   });
-  line.value = savedDraft;
+  line.value = mergeDraft(initialWords, takeDraft());
+  hadDraft = Boolean(cleanDraft(line.value));
+  const fitLine = () => {
+    line.style.height = 'auto';
+    if (line.scrollHeight > 0) line.style.height = Math.min(120, line.scrollHeight) + 'px';
+  };
+  line.addEventListener('input', () => {
+    fitLine();
+    if (cleanDraft(line.value)) {
+      hadDraft = true;
+      onDraftChange?.(line.value);
+    } else if (hadDraft) {
+      hadDraft = false;
+      onDraftChange?.('');
+    }
+    const have = usableAgents(knownAgentList() || []);
+    const named = addressee(line.value, have);
+    if (named && named !== agent) {
+      agent = named;
+      answerEl.dataset.agent = named;
+      leaf.setAgent(named);
+    }
+  });
+  line.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      ask(line.value);
+    }
+  });
   const sendBtn = h('button', { type: 'submit', class: 'mbt qk-send' }, 'Ask');
   const form = h('form', { class: 'qk-form' }, line, sendBtn);
   const questionEl = h('p', { class: 'qk-q mk-you', hidden: true });
@@ -89,6 +241,9 @@ export function startQuickAsk({ agent, anchor, bounds, anchorPayload, book, plac
   const leaf = openLeaf({
     anchor,
     bounds,
+    preferMargin,
+    preferFacing,
+    marginRects,
     label: 'Quick question',
     className: 'qk-leaf',
     agent,
@@ -107,11 +262,57 @@ export function startQuickAsk({ agent, anchor, bounds, anchorPayload, book, plac
     },
     onClose() {
       if (run) stopActive();
-      if (!lastQuestion) savedDraft = line.value.trim();
+      if (!lastQuestion) persistDraft(line.value);
+      else if (failed && !lastAnswer) persistDraft(lastRawQuestion || lastQuestion);
       if (active?.leaf === leaf) active = null;
       onClose?.({ kept });
     },
   });
+  fitLine();
+
+  async function removeQuick() {
+    if (run || removing) return;
+    if (!keptId) {
+      forgetQuick(anchorPayload, lastQuestion);
+      leaf.close({ reason: 'remove' });
+      return;
+    }
+    removing = true;
+    const id = keptId;
+    try {
+      await api('DELETE', `/api/conversations/${encodeURIComponent(id)}`);
+    } catch (e) {
+      removing = false;
+      errorEl.textContent = e?.message || 'Could not remove this answer.';
+      errorEl.hidden = false;
+      leaf.place();
+      return;
+    }
+    forgetQuick(anchorPayload, lastQuestion);
+    kept = false;
+    keptId = null;
+    putSummons(id, null);
+    onRemove?.(id);
+    emit('archive:changed', { changes: [{ kind: 'summons', id }] });
+    leaf.close({ reason: 'remove' });
+    refresh().catch(() => {});
+    state.place?.follow?.();
+    toast('Removed.', 7000, {
+      label: 'Step back',
+      run: async () => {
+        try {
+          const { conversation } = await api('POST', `/api/conversations/${encodeURIComponent(id)}/restore`);
+          if (conversation) putSummons(id, conversation);
+          emit('archive:changed', { changes: [{ kind: 'summons', id }] });
+          await refresh().catch(() => {});
+          state.place?.follow?.();
+          announce('Put back.');
+        } catch (err) {
+          toast(err?.message || 'Could not put this back.', 6000);
+        }
+      },
+    }, { keepAcrossPlaces: true });
+  }
 
   function stopActive() {
     if (!run) return;
@@ -123,6 +324,14 @@ export function startQuickAsk({ agent, anchor, bounds, anchorPayload, book, plac
       questionEl.hidden = true;
       form.hidden = false;
       line.focus({ preventScroll: true });
+    } else {
+      errorEl.textContent = 'Stopped.';
+      errorEl.hidden = false;
+      retryRow.replaceChildren(
+        h('button', { type: 'button', class: 'mbt', onclick: () => ask(lastQuestion, { trigger: 'quick', quick: true, fresh: true }) }, 'Try again'),
+        h('button', { type: 'button', class: 'mbt qk-remove', onclick: removeQuick }, 'Remove'),
+      );
+      retryRow.hidden = false;
     }
     drawFoot();
   }
@@ -142,6 +351,13 @@ export function startQuickAsk({ agent, anchor, bounds, anchorPayload, book, plac
     if (run) {
       acts.push(h('button', { type: 'button', class: 'mbt', onclick: stopActive }, 'Stop'));
     } else if (lastAnswer) {
+      if (reused) {
+        acts.push(h('button', {
+          type: 'button',
+          class: 'mbt qk-again',
+          onclick: () => ask(lastQuestion, { trigger: 'quick', quick: true, fresh: true }),
+        }, 'Ask again'));
+      }
       if (!escalated && lastRoute?.strongerModel) {
         const upLabel = lastRoute?.strongerLabel ? `Ask ${lastRoute.strongerLabel}` : 'Ask a stronger one';
         acts.push(h('button', {
@@ -150,7 +366,7 @@ export function startQuickAsk({ agent, anchor, bounds, anchorPayload, book, plac
           onclick: () => {
             if (lastRoute?.kind) rememberEscalation(lastRoute.kind, book);
             escalated = true;
-            ask(lastQuestion, { trigger: 'stronger', quick: false });
+            ask(lastQuestion, { trigger: 'stronger', quick: false, fresh: true });
           },
         }, upLabel));
       }
@@ -170,9 +386,13 @@ export function startQuickAsk({ agent, anchor, bounds, anchorPayload, book, plac
               anchor: anchorPayload,
               place,
             });
+            const saved = res.conversation || res.summon;
             kept = true;
+            keptId = saved?.id || null;
+            rememberQuick(anchorPayload, lastQuestion, { id: keptId, agent, model: lastModel, answer: lastAnswer, route: lastRoute, kept: true, escalated });
             keepBtn.textContent = 'Kept';
-            onKeep?.(res.conversation || res.summon);
+            onKeep?.(saved);
+            drawFoot();
             announce('Kept in the margin.');
           } catch (e) {
             keepBtn.disabled = false;
@@ -183,19 +403,76 @@ export function startQuickAsk({ agent, anchor, bounds, anchorPayload, book, plac
         },
       }, kept ? 'Kept' : 'Keep');
       acts.push(keepBtn);
+      if (keptId && hasMoreTurns) {
+        acts.push(h('button', {
+          type: 'button',
+          class: 'mbt qk-open-thread',
+          onclick: () => {
+            const id = keptId;
+            leaf.close({ reason: 'open-thread' });
+            onOpenConversation?.(id);
+          },
+        }, 'Open conversation'));
+      } else {
+        acts.push(h('button', { type: 'button', class: 'mbt qk-remove', onclick: removeQuick }, 'Remove'));
+      }
     }
     leaf.setFoot(h('div', { class: 'qk-foot' }, sigEl, h('div', { class: 'qk-acts' }, ...acts)));
     leaf.place({ refit: true });
   }
 
-  function ask(prompt, { trigger = 'quick', quick = true, modelOverride = undefined } = {}) {
-    const q = String(prompt || '').trim();
+  function ask(prompt, { trigger = 'quick', quick = true, modelOverride = undefined, fresh = false } = {}) {
+    const raw = cleanDraft(prompt);
+    const have = usableAgents(knownAgentList() || []);
+    const named = addressee(raw, have);
+    if (named) {
+      agent = named;
+      answerEl.dataset.agent = named;
+      leaf.setAgent(named);
+    }
+    const q = withoutHandle(raw, have).trim();
     if (!q) { line.focus(); return; }
     savedDraft = '';
+    lastRawQuestion = raw;
     lastQuestion = q;
+    failed = false;
+    if (!fresh && trigger === 'quick' && quick && modelOverride === undefined) {
+      const hit = findExistingQuick(anchorPayload, q);
+      if (hit) {
+        if (hit.agent) {
+          agent = hit.agent;
+          answerEl.dataset.agent = agent;
+          leaf.setAgent(agent);
+        }
+        lastAnswer = hit.answer;
+        lastModel = hit.model || null;
+        lastRoute = hit.route || null;
+        kept = Boolean(hit.kept);
+        keptId = hit.id || null;
+        hasMoreTurns = Boolean(hit.hasMoreTurns);
+        escalated = Boolean(hit.escalated);
+        reused = true;
+        form.hidden = true;
+        questionEl.textContent = q;
+        questionEl.hidden = false;
+        errorEl.hidden = true;
+        retryRow.hidden = true;
+        retryRow.replaceChildren();
+        answerEl.hidden = false;
+        renderAnswerInto(answerEl, lastAnswer);
+        hadDraft = false;
+        onSent?.();
+        drawFoot();
+        announce(`${agentName(agent)} answered earlier.`);
+        return;
+      }
+    }
     lastAnswer = '';
     lastModel = null;
     kept = false;
+    keptId = null;
+    hasMoreTurns = false;
+    reused = false;
     form.hidden = true;
     questionEl.textContent = q;
     questionEl.hidden = false;
@@ -208,6 +485,8 @@ export function startQuickAsk({ agent, anchor, bounds, anchorPayload, book, plac
     const name = newRun();
     const ctrl = new AbortController();
     run = { name, ctrl };
+    hadDraft = false;
+    onSent?.();
     drawFoot();
 
     const chosen = modelOverride !== undefined ? modelOverride : chosenModel(agent, place);
@@ -232,6 +511,7 @@ export function startQuickAsk({ agent, anchor, bounds, anchorPayload, book, plac
       onFail(message, said) {
         if (run?.name !== name) return;
         run = null;
+        if (!lastAnswer) failed = true;
         answerEl.hidden = !lastAnswer;
         const buttons = [];
         if (said?.private) {
@@ -261,6 +541,37 @@ export function startQuickAsk({ agent, anchor, bounds, anchorPayload, book, plac
               }
             },
           }, 'Agents may read it'));
+        } else if (said?.leftOut) {
+          const item = said.leftOut;
+          errorEl.textContent = `${item.label || 'This'} is left out for this book.`;
+          let putting = false;
+          buttons.push(h('button', {
+            type: 'button',
+            class: 'mbt',
+            onclick: async () => {
+              if (putting) return;
+              putting = true;
+              try {
+                await api('POST', `/api/works/${encodeURIComponent(item.workId)}/knows/leave-out`, {
+                  ref: item.ref,
+                  kind: item.kind,
+                  label: item.label || '',
+                  leaveOut: false,
+                });
+                ask(q, { trigger, quick, modelOverride });
+              } catch (err) {
+                errorEl.textContent = err?.message || 'Could not put this item back.';
+                retryRow.replaceChildren(h('button', {
+                  type: 'button',
+                  class: 'mbt',
+                  onclick: () => ask(q, { trigger, quick, modelOverride }),
+                }, 'Try again'));
+                drawFoot();
+              } finally {
+                putting = false;
+              }
+            },
+          }, 'Put back'));
         } else {
           errorEl.textContent = whyNow(message || 'No answer came.', said?.at);
           if (said?.code === 'model_unavailable') {
@@ -290,17 +601,26 @@ export function startQuickAsk({ agent, anchor, bounds, anchorPayload, book, plac
             }, 'Ask ' + plainAgent(otherId)));
           }
         }
+        buttons.push(h('button', { type: 'button', class: 'mbt qk-remove', onclick: removeQuick }, 'Remove'));
         errorEl.hidden = false;
         retryRow.replaceChildren(...buttons);
         retryRow.hidden = false;
+        if (!lastAnswer && !unloading) persistDraft(lastRawQuestion || lastQuestion);
         drawFoot();
       },
       unfinished() {
         if (run?.name !== name) return;
         run = null;
         if (!lastAnswer) {
+          failed = true;
           errorEl.textContent = 'No answer came.';
           errorEl.hidden = false;
+          if (!unloading) persistDraft(lastRawQuestion || lastQuestion);
+          retryRow.replaceChildren(
+            h('button', { type: 'button', class: 'mbt', onclick: () => ask(q, { trigger, quick, modelOverride }) }, 'Try again'),
+            h('button', { type: 'button', class: 'mbt qk-remove', onclick: removeQuick }, 'Remove'),
+          );
+          retryRow.hidden = false;
         }
         drawFoot();
       },
@@ -310,7 +630,7 @@ export function startQuickAsk({ agent, anchor, bounds, anchorPayload, book, plac
           const chunk = typeof data === 'string' ? data : (data?.text || data?.delta || '');
           if (chunk) {
             lastAnswer += chunk;
-            answerEl.replaceChildren(...paragraphs(lastAnswer));
+            renderAnswerInto(answerEl, lastAnswer);
             leaf.place();
           }
           return false;
@@ -321,7 +641,11 @@ export function startQuickAsk({ agent, anchor, bounds, anchorPayload, book, plac
           if (turn.text) lastAnswer = turn.text;
           if (turn.model) lastModel = turn.model;
           if (data?.route) lastRoute = data.route;
-          answerEl.replaceChildren(...paragraphs(lastAnswer));
+          if (lastAnswer) {
+            rememberQuick(anchorPayload, lastQuestion, { agent, model: lastModel, answer: lastAnswer, route: lastRoute, kept, escalated });
+          }
+          renderAnswerInto(answerEl, lastAnswer);
+          onSent?.();
           drawFoot();
           announce(`${agentName(agent)} answered.`);
           return true;

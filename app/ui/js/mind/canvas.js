@@ -1032,7 +1032,13 @@ export async function canvasView(P, n, tools, before = null) {
       const innerBody = e.target.closest('.cv-body');
       if (innerBody && !e.ctrlKey && !e.metaKey && innerBody.scrollHeight > innerBody.clientHeight + 2) return;
       e.preventDefault();
-      zoomAt(e.deltaY < 0 ? 1.12 : 1 / 1.12, e.clientX, e.clientY);
+      if (!e.ctrlKey && Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      const dy = e.deltaY * ([1, 16, 120][e.deltaMode] || 1);
+      if (!dy) return;
+      const dz = e.ctrlKey
+        ? Math.max(-0.12, Math.min(0.12, -dy * 0.009))
+        : Math.max(-0.35, Math.min(0.35, -Math.max(-120, Math.min(120, dy)) * 0.00113));
+      zoomAt(Math.exp(dz), e.clientX, e.clientY);
     },
     { passive: false },
   );

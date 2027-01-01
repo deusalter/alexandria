@@ -6,8 +6,6 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { setExclusion } from '../server/memory/privacy.mjs';
-import { setFoldersAgentAccess } from '../server/notes/privacy.mjs';
 import { entriesOf, installAgentPrograms, openArchive } from './fixtures/agent-programs.mjs';
 import { authenticateContext, createSampleEpub, importEpubApi, launchBrowser, createRunner, startRealServer, waitForCondition } from './ui-harness.mjs';
 
@@ -26,7 +24,10 @@ try {
   const note = (name, words) => { const at = path.join(dir, 'memory', 'notes', name); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, words); };
   note('Coast/Soundings.md', 'The surveyors measured in calm weather, I think, because the lead line drifts.\n');
   note('Diary/March.md', 'The surveyors remind me of my father.\n');
-  await setFoldersAgentAccess(dir, [{ folder: 'Diary', allowAgents: false }]); await setExclusion(dir, shut.id, true, { label: shut.title });
+  // Closed as the app closes them: a change written by another program looks like one from a second computer, and new folders then wait.
+  const tell = async (method, at, body) => { const r = await fetch(srv.baseUrl + at, { method, headers: { 'Content-Type': 'application/json', ...srv.headers }, body: JSON.stringify(body) }); ok(r.ok, `${at}: ${r.status}`); };
+  ok((await fetch(srv.baseUrl + '/api/notes/tree?sync=1', { headers: srv.headers })).ok, 'the notes were not read');
+  await tell('PUT', '/api/notes/privacy', { folder: 'Diary', allowAgents: false }); await tell('POST', '/api/privacy/exclusions', { ref: shut.id, excluded: true, label: shut.title });
 
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(page.context(), srv);
   page.setDefaultTimeout(15000); page.on('pageerror', e => errors.push(e.message));

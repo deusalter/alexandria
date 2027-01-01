@@ -28,6 +28,7 @@ kit.registerTheme({
     if (page && surface === 'human-memory' && /^f\//.test(arg || '')) import('./wall.js').then((m) => page.isConnected && m.wall(page, arg.slice(2).split('/').map(decodeURIComponent).join('/')), (e) => console.error('wall', e));
   },
   slots: {
+    bar: kit.later(() => import('./bar.js').then((m) => m.bar)),
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
     day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('100px "Instrument Serif"', '0123456789')]).then(([m]) => m.day)),
@@ -50,8 +51,8 @@ kit.registerTheme({
         row(at, { u, floor, top, runs, small, width, paired }) {
           if (ctx.plate) return; // one book on the morning page is a print by itself: theme.css
           const rim = (small ? 7 : 10) * u, room = Math.max(small ? 6 : 26, Math.min(ctx.above || 0, small ? 36 : 99)) * u, side = 17 * u; // as far out as the shelf is set in: theme.css
-          // One run is one photograph as wide as the page: it ends where the lines above and below it end.
-          for (const r of runs) { const wide = !paired && !ctx.alone && runs.length === 1 ? Math.max(r.end, width) : r.end; at.append(kit.h('div', { class: 'z-photo', style: { left: r.x - side + 'px', width: wide - r.x + 2 * side + 'px', top: top - room - rim + 'px', height: floor - top + room + 2 * rim + 'px', borderWidth: rim + 'px' } }, kit.h('i', { class: 'z-pin' }))); }
+          // One run is one photograph as wide as the page when its books fill the row; short trailing runs stay framed snugly around their own books.
+          for (const r of runs) { const wide = !paired && !ctx.alone && runs.length === 1 && (r.end - r.x) >= width * .72 ? Math.max(r.end, width) : r.end; at.append(kit.h('div', { class: 'z-photo', style: { left: r.x - side + 'px', width: wide - r.x + 2 * side + 'px', top: top - room - rim + 'px', height: floor - top + room + 2 * rim + 'px', borderWidth: rim + 'px' } }, kit.h('i', { class: 'z-pin' }))); }
         },
       });
     },

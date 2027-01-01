@@ -26,7 +26,7 @@ import { getActiveArchiveIndex } from './archive.mjs';
 import { cleanClientKey, lookupClientKey, rememberClientKey } from './idempotency.mjs';
 import { idBeside, noteIds } from './note-ids.mjs';
 import { formerFiles } from './manuscripts/former-files.mjs';
-import { chapterNameBeside, fileOwners, lastNumberIn, numberInName } from './manuscripts/paths.mjs';
+import { chapterNameBeside, fileOwners, formatChapterId, formatChapterKey, lastNumberIn, numberInName } from './manuscripts/paths.mjs';
 import { markUids } from './sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { bringingBack, removedMarkName } from './sync/removed.mjs';
@@ -867,8 +867,8 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
       throw httpError(404, 'Manuscript not found.');
     }
 
-    const nn = String(chNum).padStart(2, '0');
-    const chId = `${msId}/${nn}`;
+    const nn = formatChapterKey(chNum);
+    const chId = formatChapterId(msId, chNum);
     const chapters = Array.isArray(meta.chapters) ? [...meta.chapters] : [];
     const existingIdx = chapters.findIndex((c) => c && (c.n === chNum || c.id === chId));
     const existing = existingIdx !== -1 ? chapters[existingIdx] : null;
@@ -1263,9 +1263,13 @@ export async function createMemoryEntry(archiveDir, body) {
     ].join('\n');
 
     // Before anybody can read it. A rule for all entries holds for this one by itself.
-    const rules = typeof body.beside === 'string' && (await getExclusions(archiveDir).catch(() => null)); // rules that cannot be read open nothing
-    const closedBy = rules && matchExclusion(rules, body.beside, { kind: 'memory' }, await loadArchiveExclusionMap(archiveDir));
-    if (closedBy && !closedBy.ref.startsWith('all:')) await setExclusion(archiveDir, id, true, { kind: 'memory' });
+    const rules = (typeof body.beside === 'string' || body.startClosed) && (await getExclusions(archiveDir).catch(() => null)); // rules that cannot be read open nothing
+    const map = rules && (await loadArchiveExclusionMap(archiveDir));
+    const closedBy = rules && typeof body.beside === 'string' && matchExclusion(rules, body.beside, { kind: 'memory' }, map);
+    const alreadyAll = rules && matchExclusion(rules, id, { kind: 'memory' }, map)?.ref?.startsWith('all:');
+    if ((body.startClosed || (closedBy && !closedBy.ref.startsWith('all:'))) && !alreadyAll) {
+      await setExclusion(archiveDir, id, true, { kind: 'memory', label: title });
+    }
 
     // Preserve the user's body verbatim.
     await atomicWriteFile(filePath, frontMatter + body.body, 'utf8');
@@ -1381,6 +1385,74 @@ export async function getState(archiveDir) {
 export async function putState(archiveDir, body) {
   assertObject(body);
 
+  if (Array.isArray(body.entries)) {
+    if (body.entries.length === 0 || body.entries.length > 64) {
+      throw httpError(400, 'State entries must contain between 1 and 64 items.');
+    }
+    const items = [];
+    for (const entry of body.entries) {
+      assertObject(entry);
+      if (typeof entry.key !== 'string' || entry.key.length === 0) {
+        throw httpError(400, 'State key must be a non-empty string.');
+      }
+      if (FORBIDDEN_STATE_KEYS.has(entry.key)) {
+        throw httpError(400, 'Invalid state key.');
+      }
+      let clientSeq = null;
+      if (entry.seq !== undefined && entry.seq !== null) {
+        if (!Number.isSafeInteger(entry.seq) || entry.seq <= 0) {
+          throw httpError(400, 'State seq must be a positive integer.');
+        }
+        clientSeq = entry.seq;
+      }
+      items.push({ key: entry.key, value: entry.value, clientSeq });
+    }
+    return enqueueWrite(archiveQueueKey(archiveDir, 'state'), async () => {
+      const statePath = safeResolve(archiveDir, 'state.json');
+      const { data: existing, corrupt } = await readStateJson(statePath);
+      const { state: nextState, rev, maxSeq } = splitStateAndRev(existing);
+      let changed = false;
+      let runningMaxSeq = maxSeq;
+      const nowMs = Date.now();
+      for (const item of items) {
+        const prevEntry = rev[item.key] || null;
+        const prevSeq = prevEntry ? prevEntry.seq : 0;
+        const prevAt = prevEntry ? prevEntry.at : 0;
+        if (item.clientSeq !== null) {
+          if (item.clientSeq < prevSeq) continue;
+          const sameVal =
+            item.value === undefined
+              ? !(item.key in nextState)
+              : item.key in nextState && jsonValueEqual(nextState[item.key], item.value);
+          if (item.clientSeq === prevSeq && sameVal) continue;
+        }
+        const nextSeq = item.clientSeq !== null ? item.clientSeq : Math.max(nowMs * 1000, runningMaxSeq + 1);
+        runningMaxSeq = Math.max(runningMaxSeq, nextSeq);
+        const nextAt = Math.max(nowMs, prevAt);
+        if (item.value === undefined) {
+          delete nextState[item.key];
+          rev[item.key] = { seq: nextSeq, at: nextAt, deleted: true };
+        } else {
+          nextState[item.key] = item.value;
+          rev[item.key] = { seq: nextSeq, at: nextAt };
+        }
+        changed = true;
+      }
+      const plainState = Object.fromEntries(Object.entries(nextState));
+      if (!changed) return { state: plainState };
+      const diskState = { ...plainState, _rev: Object.fromEntries(Object.entries(rev)) };
+      let corruptBackupPath = null;
+      if (corrupt) corruptBackupPath = await copyToTrash(archiveDir, statePath);
+      try {
+        await atomicWriteJson(statePath, diskState);
+      } catch (writeErr) {
+        await safeUnlink(corruptBackupPath);
+        throw writeErr;
+      }
+      return { state: plainState };
+    });
+  }
+
   if (typeof body.key !== 'string' || body.key.length === 0) {
     throw httpError(400, 'State key must be a non-empty string.');
   }
@@ -1461,5 +1533,48 @@ export async function putState(archiveDir, body) {
     }
 
     return { state: plainState, ...(body.did && { seq: nextSeq }) };
+  });
+}
+
+/** Atomically read-modify-write one key of `state.json` under the state write queue. No-op when `updater` returns the same reference. */
+export async function updateStateKey(archiveDir, key, updater) {
+  if (typeof key !== 'string' || key.length === 0 || FORBIDDEN_STATE_KEYS.has(key)) {
+    throw httpError(400, 'Invalid state key.');
+  }
+  return enqueueWrite(archiveQueueKey(archiveDir, 'state'), async () => {
+    const statePath = safeResolve(archiveDir, 'state.json');
+    const { data: existing, corrupt } = await readStateJson(statePath);
+    const { state: nextState, rev, maxSeq } = splitStateAndRev(existing);
+    const prevVal = nextState[key];
+    const nextVal = updater(prevVal);
+    if (nextVal === prevVal) {
+      return { changed: false, state: Object.fromEntries(Object.entries(nextState)) };
+    }
+    const prevEntry = rev[key] || null;
+    const prevAt = prevEntry ? prevEntry.at : 0;
+    const nowMs = Date.now();
+    const nextSeq = Math.max(nowMs * 1000, maxSeq + 1);
+    const nextAt = Math.max(nowMs, prevAt);
+    if (nextVal === undefined) {
+      delete nextState[key];
+      rev[key] = { seq: nextSeq, at: nextAt, deleted: true };
+    } else {
+      nextState[key] = nextVal;
+      rev[key] = { seq: nextSeq, at: nextAt };
+    }
+    const plainState = Object.fromEntries(Object.entries(nextState));
+    const diskState = {
+      ...plainState,
+      _rev: Object.fromEntries(Object.entries(rev)),
+    };
+    let corruptBackupPath = null;
+    if (corrupt) corruptBackupPath = await copyToTrash(archiveDir, statePath);
+    try {
+      await atomicWriteJson(statePath, diskState);
+    } catch (writeErr) {
+      await safeUnlink(corruptBackupPath);
+      throw writeErr;
+    }
+    return { changed: true, state: plainState };
   });
 }

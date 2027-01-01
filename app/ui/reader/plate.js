@@ -2,6 +2,7 @@
 // larger still, and follows the hand. What brought it takes it back: Escape, a press beside it, or Close.
 // The pictures of a manuscript come nearer in the same way (desk/pictures.js).
 import { h } from './set.js';
+import { makeWheelKind } from '../js/wheel.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), AIR = 28;
 /** The picture at this place on the page, when there is more of it to see than the page shows (set.js says which). */
@@ -38,13 +39,13 @@ export function makePlate(o) {
     if (!img || own) return; own = img; from = document.activeElement; const mine = ++turn; said ??= img.closest('.plate')?.querySelector('figcaption')?.textContent || '';
     pic.src = img.currentSrc || img.src; pic.alt = img.alt; el.setAttribute('aria-label', img.alt || said || 'Picture'); name.textContent = said; name.lang = lang || img.closest('[lang]')?.lang || '';
     el.hidden = false; k = 1; measure(); const r = home(); if (r) { pic.classList.add('still'); fly(r); } void el.offsetWidth; if (mine !== turn) return;
-    const main = document.getElementById('main'); if (main) main.style.zIndex = '35';
+    const main = document.getElementById('main'); if (main) main.classList.add('plate-open');
     img.classList.add('lent'); el.classList.add('here'); put(); el.focus({ preventScroll: true });
   }
   // once: something else is coming in its place. Returns where the keyboard came from, if it was here.
   function close(once = false) {
     if (!own) return null; const img = own, had = el.contains(document.activeElement) ? (from === document.body ? img : from) : null, r = !once && home(), mine = ++turn; drop(); el.classList.remove('here', 'closer'); pic.classList.remove('still'); if (r) fly(r); own = from = null;
-    const done = () => { if (img !== own) img.classList.remove('lent'); if (mine === turn) { el.hidden = true; pic.removeAttribute('src'); const main = document.getElementById('main'); if (main && main.style.zIndex === '35') main.style.zIndex = ''; } }; if (once) done(); else Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished)).then(done);
+    const done = () => { if (img !== own) img.classList.remove('lent'); if (mine === turn) { el.hidden = true; pic.removeAttribute('src'); const main = document.getElementById('main'); if (main) main.classList.remove('plate-open'); } }; if (once) done(); else Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished)).then(done);
     if (had && !once) o.onClose(had);
     return had;
   }
@@ -53,7 +54,19 @@ export function makePlate(o) {
   stage.addEventListener('pointermove', (e) => { if (!hand) return; const dx = e.clientX - hand.x, dy = e.clientY - hand.y; hand.x = e.clientX; hand.y = e.clientY; hand.far += Math.abs(dx) + Math.abs(dy); if (k > 1.01 && hand.far > 5) { stage.classList.add('held'); x += dx; y += dy; put(true); } });
   const drop = () => { hand = null; stage.classList.remove('held'); }; stage.addEventListener('pointercancel', drop);
   stage.addEventListener('pointerup', (e) => { if (!hand) return; const { far } = hand; drop(); if (far > 5) return; const px = e.clientX - room.left, py = e.clientY - room.top; if (px >= x && px <= x + w * k && py >= y && py <= y + tall * k) look(px, py); else close(); });
-  stage.addEventListener('wheel', (e) => { if (!own) return; e.preventDefault(); if (e.ctrlKey) return to(k * Math.exp(-e.deltaY * .01), e.clientX - room.left, e.clientY - room.top, true); if (k > 1.01) { x -= e.deltaX; y -= e.deltaY; put(true); } }, { passive: false });
+  const wheelKind = makeWheelKind();
+  el.addEventListener('wheel', (e) => {
+    if (!own) return;
+    e.preventDefault();
+    const unit = [1, 16, 120][e.deltaMode] || 1;
+    const dx = e.deltaX * unit, dy = e.deltaY * unit;
+    const kind = wheelKind(e);
+    const px = clamp(e.clientX - room.left, 0, room.w);
+    const py = clamp(e.clientY - room.top, 0, room.h);
+    if (kind === 'pinch') return to(k * Math.exp(clamp(-dy * .009, -0.12, 0.12)), px, py, true);
+    if (kind === 'wheel') return to(k * Math.exp(clamp(-dy * .0025, -0.35, 0.35)), px, py, true);
+    if (k > 1.01) { x -= dx; y -= dy; put(true); }
+  }, { passive: false });
   const ro = new ResizeObserver(() => { if (own && el.classList.contains('here')) { measure(); put(true); } }); ro.observe(stage);
 
   const STEP = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
@@ -70,5 +83,5 @@ export function makePlate(o) {
     const s = scroller.getBoundingClientRect(), far = (r) => Math.abs((r.top + r.bottom) / 2 - (s.top + s.bottom) / 2);
     return [...scroller.querySelectorAll(all)].map((img) => [img, img.getBoundingClientRect()]).filter(([, r]) => r.width && r.bottom > s.top + 20 && r.top < s.bottom - 20 && r.left >= s.left - 1 && r.right <= s.right + 1).filter(([img]) => !seen || seen(img)).sort((a, b) => far(a[1]) - far(b[1]))[0]?.[0] || null;
   }
-  return { el, show, close, key, inSight, get open() { return !!own; }, destroy() { ro.disconnect(); if (own) { const main = document.getElementById('main'); if (main && main.style.zIndex === '35') main.style.zIndex = ''; } el.remove(); } };
+  return { el, show, close, key, inSight, get open() { return !!own; }, destroy() { ro.disconnect(); if (own) { const main = document.getElementById('main'); if (main) main.classList.remove('plate-open'); } el.remove(); } };
 }

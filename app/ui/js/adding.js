@@ -1,9 +1,10 @@
 /* Adding books, papers and folders of them. The files wait in the archive's own queue, so you can go on reading,
    or close the window; what could not be added stays in a list until you have said what to do with it. */
 import { A, api, refresh } from './archive.js';
-import { afterYou, emit, pressing } from './bus.js';
+import { afterYou, emit, on, pressing } from './bus.js';
 import { PAGE, h } from './dom.js';
 import { menuOpen, openMenu } from './menu.js';
+import { calm, closeButton, leaveGhost, registerOverlay } from './overlay.js';
 import { announce, count, toast } from './pieces.js';
 import { go, redraw, replace } from './router.js';
 import { state } from './state.js';
@@ -151,11 +152,30 @@ export async function bring(first) {
   if (document.querySelector('.adding-url-in:is(:focus, :not(:placeholder-shown))')) return;
   if (state.route.surface === 'library' ? /details$/.test(state.route.arg || '') : state.route.surface !== 'reader' || state.place?.page) return;
   // What you were on is drawn again too: stay on the same word; from a page that gives way to the shelf, go to the book that came.
-  const words = () => [...document.querySelectorAll('.adding button')], on = document.activeElement, at = words().indexOf(on), same = leaves && from === 'waiting' ? '.lib-hand .primary, .lib-hand .lib-about, .shelf' : ['.shelf', '.lib-import', '.lib-from', '.lib-do > .word', '.lib-hand .primary', '.lib-hand .lib-about', '.lib-hand .still-reading', '.lib-hand .word', '.lib-lead .menu-word:first-of-type button', '.lib-lead .menu-word:last-of-type button'].find(x => on?.matches(x));
+  const words = () => [...document.querySelectorAll('.adding button')], on = document.activeElement, at = words().indexOf(on), same = leaves && from === 'waiting' ? '.shelf' : ['.shelf', '.lib-import', '.lib-from', '.lib-do > .word', '.lib-flap .primary', '.lib-flap .lib-about', '.lib-flap .still-reading', '.lib-flap .word', '.lib-hand .primary', '.lib-hand .lib-about', '.lib-hand .still-reading', '.lib-hand .word', '.lib-lead .menu-word:first-of-type button', '.lib-lead .menu-word:last-of-type button'].find(x => on?.matches(x));
+  if (first) emit('library:choose', first);
+  const focusAfter = () => {
+    const target = at >= 0 ? words()[at] || words()[0] : same && document.querySelector(same);
+    // Never put a pending press on another book's Still reading.
+    ((same === '.lib-hand .still-reading' || same === '.lib-flap .still-reading') && target?.dataset.book !== on.dataset.book ? document.querySelector('.shelf') : target)?.focus({ preventScroll: true });
+  };
   redraw();
-  const target = at >= 0 ? words()[at] || words()[0] : same && document.querySelector(same);
-  // Never put a pending press on another book's Still reading.
-  (same === '.lib-hand .still-reading' && target?.dataset.book !== on.dataset.book ? document.querySelector('.shelf') : target)?.focus({ preventScroll: true });
+  if (document.querySelector('#main .page') !== page) {
+    focusAfter();
+  } else if (at >= 0 || same) {
+    const main = document.getElementById('main');
+    if (main) {
+      let done = false;
+      const mo = new MutationObserver(() => {
+        const cur = document.querySelector('#main .page');
+        if (done || !cur || cur === page) return;
+        done = true; mo.disconnect(); clearTimeout(t);
+        focusAfter();
+      });
+      const t = setTimeout(() => { done = true; mo.disconnect(); }, 5000);
+      mo.observe(main, { childList: true });
+    }
+  }
 }
 function highlightsLine(h) {
   if (!h.files) return '';
@@ -218,7 +238,8 @@ async function send() {
       const { item } = await api('POST', `/api/import/queue?name=${encodeURIComponent(file.name)}${into ? '&in=' + encodeURIComponent(into) : ''}`, file, { raw: true, headers: { 'Content-Type': 'application/octet-stream', 'X-Upload-Id': current.upload } });
       if (item) sent(item, before);
     } catch (e) {
-      if (current === onWay) queue.set('unsent-' + ++fails, { id: 'unsent-' + fails, filename: file.name, state: 'failed', error: e.message, file, into });
+      const permanent = e.status === 400 || e.status === 413 || e.status === 415 || e.status === 422;
+      if (current === onWay) queue.set('unsent-' + ++fails, { id: 'unsent-' + fails, filename: file.name, state: 'failed', error: e.message, ...(permanent ? { retryable: false } : {}), file, into });
     }
     if (current !== onWay) return;
     tell();
@@ -320,11 +341,31 @@ export function addFrom(onUrl, { ten: shown = false, files = false } = {}) {
 /** Marks of yours whose words stand twice now, or nowhere, since their book was read in again. */
 export const lost = () => A.annotations.filter(a => a.waits && A.get(a.workId));
 export const waitsFor = () => (lost().length && lost().length >= howMany.last ? 'Waiting for their place' : 'Waiting for their book');
+let waitingPromise = null;
+let waitingAt = 0;
+let waitingTotal = null;
+const resetWaiting = () => { waitingPromise = null; waitingAt = 0; waitingTotal = null; };
+on('archive:changed', resetWaiting);
+on('elsewhere', resetWaiting);
+on('highlights:wait', resetWaiting);
 /** How many highlights wait, for their book or their place in it: the last that is known, and told(n) once the server has said. */
 export function howMany(told) {
-  api('GET', '/api/import/highlights/waiting').then(got => told(howMany.last = got.total + lost().length)).catch(() => {});
+  const now = Date.now();
+  const req = waitingTotal !== null && now - waitingAt < 1500
+    ? Promise.resolve({ total: waitingTotal })
+    : (waitingPromise ||= api('GET', '/api/import/highlights/waiting').then(
+        got => { waitingTotal = got.total; waitingAt = Date.now(); waitingPromise = null; return got; },
+        err => { waitingPromise = null; throw err; },
+      ));
+  req.then(got => told(howMany.last = got.total + lost().length)).catch(() => {});
   return howMany.last || 0;
 }
+howMany.set = total => {
+  waitingTotal = total;
+  waitingAt = Date.now();
+  waitingPromise = null;
+  howMany.last = total + lost().length;
+};
 
 let open = false, closeUrl = null;
 /** One line to write a web address in (like Find: no box, no dialogue). Enter adds it, Esc closes it. */
@@ -339,13 +380,29 @@ export function urlLine(onToggle) {
     autocomplete: 'off',
     spellcheck: 'false',
   });
-  const el = h('div', { class: 'adding-url', hidden: true }, input);
-  const close = (refocus = true) => {
+  const closeBtn = closeButton(() => close(true), { label: 'Close', compact: true });
+  const el = calm(h('div', { class: 'adding-url', hidden: true }, input, closeBtn), { from: 'top', pace: 'quick' });
+  el.dataset.ovInstantHide = 'true';
+  const shut = (refocus = true) => {
     if (el.hidden) return;
+    leaveGhost(el);
     el.hidden = true;
     input.value = '';
     onToggle?.(false);
     if (refocus && opener?.isConnected) opener.focus({ preventScroll: true });
+  };
+  const reg = registerOverlay({
+    el,
+    group: 'panel',
+    dismissOutside: true,
+    ignoreOutside: (t) => Boolean(opener?.contains?.(t) || input.value.trim()),
+    handleFocus: false,
+    isOpen: () => !el.hidden,
+    onClose: ({ restoreFocus }) => shut(restoreFocus),
+  });
+  const close = (refocus = true) => {
+    if (el.hidden) return;
+    if (!reg.close({ reason: 'program', restoreFocus: refocus })) shut(refocus);
   };
   const openLine = (btn) => {
     opener = btn || opener;
@@ -354,6 +411,7 @@ export function urlLine(onToggle) {
     input.value = '';
     if (wasHidden) onToggle?.(true);
     if (open) { open = false; tell(); }
+    reg.open({ from: opener, trigger: opener });
     input.focus({ preventScroll: true });
   };
   closeUrl = () => close(false);
@@ -446,7 +504,10 @@ export function addingLine() {
   const root = h('div', { class: 'adding' });
   const word = h('button', { type: 'button', class: 'word', 'aria-expanded': 'false', 'aria-haspopup': 'dialog', onclick: () => turn(!open) });
   halt ||= h('button', { type: 'button', class: 'word', onclick: stop }, 'Stop');
-  const list = h('div', { class: 'adding-list even', role: 'dialog', 'aria-label': 'Being added', tabindex: '-1', hidden: true, onkeydown: e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); turn(false); word.focus(); } } });
+  const list = calm(h('div', { class: 'adding-list even', role: 'dialog', 'aria-label': 'Being added', tabindex: '-1', hidden: true, onkeydown: e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); turn(false, { restoreFocus: true }); } } }), { from: 'down' });
+  list.dataset.ovInstantHide = 'true';
+  const closeListBtn = closeButton(() => turn(false, { restoreFocus: true }), { label: 'Close', compact: true });
+  const listHead = h('div', { class: 'adding-head' }, closeListBtn);
   const rows = new Map(); // so that a row you are on stays when another changes
   const does = (item, label, action) => h('button', { type: 'button', class: 'word', onclick: () => act(item, action) }, label);
   function rowOf(item) {
@@ -455,8 +516,9 @@ export function addingLine() {
     const said = changed
       ? 'Changed since. Take the new one?'
       : ({ waiting: 'Waiting', reading: 'Reading', same: 'You have this already.' }[item.state] || item.error);
-    const key = item.state + '|' + (item.sameReason || '') + '|' + title + '|' + (item.error || ''), had = rows.get(item.id);
+    const key = item.state + '|' + (item.sameReason || '') + '|' + title + '|' + (item.error || '') + '|' + (item.retryable === false ? '0' : '1'), had = rows.get(item.id);
     if (had && had.key === key) return had.el;
+    const canRetry = item.retryable !== false && !/^Unsupported file type/.test(item.error || '');
     const el = h('div', { class: 'adding-row ' + item.state },
       h('p', { class: 'adding-file' }, title),
       h('p', { class: 'adding-said' }, said),
@@ -465,24 +527,52 @@ export function addingLine() {
         : item.state === 'same'
           ? h('div', null, does(item, 'Leave it', 'dismiss'), does(item, 'Replace', 'replace'), does(item, 'Keep both', 'keep-both'))
           : item.state === 'failed'
-            ? h('div', null, does(item, 'Leave it', 'dismiss'), /^Unsupported file type/.test(item.error) ? null : does(item, 'Try again', 'retry')) // the same file stays what it is
+            ? h('div', null, does(item, 'Leave it', 'dismiss'), canRetry ? does(item, 'Try again', 'retry') : null) // the same file stays what it is
             : null);
     rows.set(item.id, { key, el }); return el;
   }
-  function turn(on) { open = on; if (on && closeUrl) closeUrl(); draw(); if (on) (list.querySelector('.word') || list).focus({ preventScroll: true }); }
-  const outside = e => { if (open && !root.contains(e.target)) turn(false); };
+  const listReg = registerOverlay({
+    el: list,
+    group: 'panel',
+    dismissOutside: true,
+    trigger: word,
+    ignoreOutside: (t) => Boolean(root.contains(t)),
+    handleFocus: false,
+    isOpen: () => open && !list.hidden,
+    onClose: ({ restoreFocus }) => {
+      if (!open) return;
+      leaveGhost(list);
+      open = false;
+      draw();
+      if (restoreFocus && word.isConnected) word.focus({ preventScroll: true });
+    },
+  });
+  function turn(on, { restoreFocus = false } = {}) {
+    if (!on) {
+      if (!open) return;
+      if (!listReg.close({ reason: 'toggle', restoreFocus })) {
+        leaveGhost(list);
+        open = false;
+        draw();
+        if (restoreFocus && word.isConnected) word.focus({ preventScroll: true });
+      }
+      return;
+    }
+    open = true; if (closeUrl) closeUrl(); draw();
+    listReg.open({ from: word, trigger: word });
+    (list.querySelector('.adding-row .word, .adding-foot .word') || list).focus({ preventScroll: true });
+  }
   function draw() {
     const at = document.activeElement, inside = root.contains(at), left = waiting() + ten.length, ask = asked(), all = [...ask, ...active(), ...toSend().map((x, i) => ({ id: 'to-send-' + i + x.file.name, filename: x.file.name, state: 'waiting' })), ...ten.map((title, i) => ({ id: 'ten-' + title, filename: title, state: i ? 'waiting' : 'reading' }))];
-    root.hidden = !left && !ask.length; if (root.hidden) open = false;
+    root.hidden = !left && !ask.length; if (root.hidden) { open = false; listReg.destroy(); }
     const gone = left && !ten.length ? awaited() : ''; root.classList.toggle('away', !!gone); word.title = !gone || away.every(x => gone.includes(x.name)) ? '' : away.map(x => x.name).join('\n');
     word.textContent = gone ? gone : left > 1 ? `Adding, ${left.toLocaleString()} left` : left ? 'Adding…' : `${ask.length.toLocaleString()} not added`;
     halt.hidden = !left; word.setAttribute('aria-expanded', String(open)); list.hidden = !open;
     const held = list.contains(at) && at !== list;
-    if (open) list.replaceChildren(...all.slice(0, 200).map(rowOf), ...(ask.length > 1 ? [h('div', { class: 'adding-foot' }, h('button', { type: 'button', class: 'word', onclick: () => ask.forEach(x => act(x, 'dismiss')) }, 'Leave them all'))] : []));
+    if (open) list.replaceChildren(listHead, ...all.slice(0, 200).map(rowOf), ...(ask.length > 1 ? [h('div', { class: 'adding-foot' }, h('button', { type: 'button', class: 'word', onclick: () => ask.forEach(x => act(x, 'dismiss')) }, 'Leave them all'))] : []));
     if (root.hidden && inside) document.querySelector('.lib-import')?.focus({ preventScroll: true });
-    else if (held) (at.isConnected ? at : list.querySelector('.word') || list).focus({ preventScroll: true });
+    else if (held) (at.isConnected ? at : list.querySelector('.adding-row .word, .adding-foot .word') || list).focus({ preventScroll: true });
   }
   root.append(word, halt, list); line = draw; draw();
-  document.addEventListener('pointerdown', outside, true);
-  return { el: root, leave: () => { document.removeEventListener('pointerdown', outside, true); if (line === draw) line = null; } };
+  return { el: root, leave: () => { listReg.destroy(); if (line === draw) line = null; } };
 }

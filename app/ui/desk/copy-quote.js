@@ -122,7 +122,7 @@ export function renderSourceQuotations(quotations, { source, api, store, A, styl
     'div',
     { class: 'src-quotes', role: 'list', 'aria-label': 'Saved quotations' },
     quotations.map((q) => {
-      const place = q.page ? `p. ${q.page}` : (q.chapterTitle || '');
+      const place = q.page ? `p.\u00a0${q.page}` : (q.chapterTitle || '');
       return h(
         'div',
         { class: 'src-quote', role: 'listitem' },

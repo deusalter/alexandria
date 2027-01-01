@@ -7,6 +7,7 @@ import { mock } from 'node:test';
 import path from 'node:path';
 import { startServer } from '../server/index.mjs';
 import { getActiveArchiveIndex } from '../server/index-db.mjs';
+import { indexSingleFile } from '../server/notes/index-db.mjs';
 import { launchBrowser } from './ui-harness.mjs';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'reading-folder-'));
@@ -26,7 +27,7 @@ try {
   // scan here can finish indexing the folder before its first worker batch.
   const begin = mock.method(getActiveArchiveIndex(archiveDir), 'beginMutation');
   try {
-    const picture = await fetch(url + '/api/graph/sight?graph=planet&light=night', {
+    const picture = await fetch(url + '/api/graph/sight?graph=planet&theme=mordant&light=night', {
       method: 'POST', headers: { 'Content-Type': 'image/jpeg', 'X-Alexandria-Token': srv.token },
       body: new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]),
     });
@@ -60,21 +61,35 @@ try {
     assert.equal(await page.locator('#finder .fi-hit').count(), 0, 'no row to create a duplicate');
   };
   // The worker can be busy before the first progress count is known.
+  const readingNote = page.locator('#finder .fi-reading');
   const cold = mock.method(index, 'isColdIndexing', () => true);
   try {
     index.emit('reading', null);
     await none.waitFor({ state: 'detached' });
+    await readingNote.waitFor();
+    assert.equal((await readingNote.textContent()).trim(), 'Still reading your notes');
     await noOffer();
   } finally { cold.mock.restore(); }
   index.emit('reading', null);
   await none.waitFor();
+  assert.equal(await readingNote.count(), 0, 'notice clears when reading stops');
   index.importing(1, 240);
   await page.locator('#finder .reading-files').waitFor();
+  await readingNote.waitFor();
   await noOffer();
   await page.keyboard.press('Shift+Enter');
   await page.keyboard.press('Enter');
   assert.equal(await input.inputValue(), 'whimbrel');
   assert.ok(await input.evaluate(el => el === document.activeElement));
+  // Notes arriving mid-reading appear in an open Search before reading ends, while the notice stays visible.
+  await input.fill('curlew');
+  await page.locator('#hits[aria-busy=false]').waitFor({ state: 'attached' });
+  await noOffer();
+  fs.writeFileSync(path.join(archiveDir, 'memory', 'notes', 'Curlew.md'), '# Curlew\n\nCalling over the marsh.\n');
+  await indexSingleFile(archiveDir, 'Curlew.md');
+  index.importing(120, 240);
+  await page.locator('#finder .fi-hit').filter({ hasText: 'Curlew' }).first().waitFor();
+  assert.equal(await readingNote.isVisible(), true, 'notice stays while reading is still active');
   await input.fill('Shore');
   await page.locator('#finder .fi-hit').filter({ hasText: 'Shore' }).first().waitFor();
   await input.fill('whimbrel');
@@ -103,17 +118,21 @@ try {
   for (const label of ['Reading files', 'Reading notes']) {
     const steps = counts.filter(([what]) => what === label);
     for (const [, n, total, text] of steps) assert.equal(text, n + ' of ' + total + (label === 'Reading files' ? ' files' : ' notes'));
-    assert.ok(steps.some(([,n,total]) => n > 0 && n < total && total === (label === 'Reading files' ? 240 : 241)),
+    assert.ok(steps.some(([,n,total]) => n > 0 && n < total && total === (label === 'Reading files' ? 240 : 242)),
       label + ' ' + JSON.stringify({ last: steps.slice(-5), events: events.slice(-8) }));
   }
   assert.equal(getActiveArchiveIndex(archiveDir).readingNow(), null);
   assert.equal(await input.inputValue(), 'whimbrel');
   assert.equal(await page.locator('#finder .reading-files').count(), 0);
+  assert.equal(await readingNote.count(), 0, 'notice clears when reading finishes');
   assert.equal(await page.locator('#reading-files').isVisible(), false);
   await page.keyboard.press('Escape');
   await note.locator('.mg-from .mg-by').filter({ hasText: 'Whimbrel' }).first().waitFor({ state: 'attached' });
-  await graph.waitForSelector(ready + ' .graph-frame:not([data-before])', { state: 'attached' });
-  assert.equal(getActiveArchiveIndex(archiveDir).db.prepare('SELECT count(*) AS n FROM linked_notes').get().n, 241);
+  // The graph that was open takes the new notes in where it stands: the same frame, with them in it.
+  const map = await (await graph.waitForSelector(ready + ' .graph-frame', { state: 'attached' })).contentFrame();
+  await map.waitForFunction(() => window.graph?.atlas?.nodes.some((n) => /Whimbrel/.test(n.id)), null, { timeout: 30000 });
+  assert.equal(await graph.locator('.graph-frame[data-before=yes]').count(), 1, 'the graph you had open was not drawn anew');
+  assert.equal(getActiveArchiveIndex(archiveDir).db.prepare('SELECT count(*) AS n FROM linked_notes').get().n, 242);
   console.log('PASS Search fills in while you stay where you are');
 } finally {
   await browser.close();

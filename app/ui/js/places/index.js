@@ -14,14 +14,11 @@ export const places = {
   // evidence picker and chapter notes even before the first idle callback.
   reader: opening(() => import('./reader.js'), 'page', 'desk', 'citing', 'team', 'library', 'stand', 'details',
     'agents-see', 'errands', 'two', 'edge', 'questions'),
-  'your-reading': whenOpened(() => import('./your-reading.js'), 'your-reading'),
-  // Start the editor and its command tree alongside the place. Otherwise the browser
-  // discovers these imports one request at a time, down through studio/index.js.
-  studio: whenOpened(() => Promise.all([
-    import('./studio.js'), import('../../studio/index.js'), import('../../vendor/codemirror/commands.js'),
-  ]).then(([studio]) => studio)),
+  'your-reading': opening(() => import('./your-reading.js'), 'your-reading'),
+  // Load the Studio place lightly for its dashboard; writing routes pull in CodeMirror and the desk via prepare().
+  studio: opening(() => import('./studio.js'), 'page', 'desk', 'home', 'projects', 'studio-table', 'citing', 'suggesting', 'team', 'near', 'edge', 'errands', 'two'),
   'human-memory': whenOpened(() => import('./your-memory.js')),
-  graph: whenOpened(() => Promise.all([import('./graph.js'), import('../mind/graph-card.js')]).then(([graph]) => graph)),
+  graph: opening(() => Promise.all([import('./graph.js'), import('../mind/graph-card.js'), import('../mind/first-sight.js')]).then(([graph]) => graph)),
   gathered: whenOpened(() => import('./gathered.js')), // what an agent laid side by side: no place of its own in the bar
   settings: { ...whenOpened(() => import('./settings.js')), themes: true }, // it shows every theme
   export: whenOpened(() => import('./export.js')),

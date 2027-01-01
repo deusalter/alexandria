@@ -10,12 +10,11 @@
 // - Forty steps through everything, back all forty, and forward all forty again, returning to exact
 //   book pages, chapter lines, list scroll positions, opened folders, and the graph's place.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as filled from '../scripts/look-full.mjs';
-import { REPO_ROOT, authenticateContext, createRunner, dressAll, launchBrowser, nav, startRealServer } from './ui-harness.mjs';
+import { REPO_ROOT, authenticateContext, createRunner, dressAll, launchBrowser, nav, seedStarterArchive, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner();
 const app = path.join(REPO_ROOT, 'app');
@@ -85,8 +84,7 @@ async function pushRoute(page, hash) {
 }
 
 try {
-  const seed = spawnSync(process.execPath, ['scripts/seed.mjs', '--archive', dir], { cwd: app, encoding: 'utf8' });
-  assert.equal(seed.status, 0, seed.stderr);
+  seedStarterArchive(dir);
   await filled.files(dir, app);
 
   // Add printed page numbers to Walden so page-number jumps can be verified.
@@ -217,21 +215,30 @@ try {
     assert.ok(macBox.fRight <= macBox.mLeft + 1, `Mac #forward (${macBox.fRight}) overlaps wordmark (${macBox.mLeft})`);
     await topPage.close();
 
-    // Left-bar macOS chrome simulation: clears traffic lights vertically (padding-top) without overlapping wordmark.
+    // Left-bar macOS chrome simulation (matching desktop/main.mjs): #rail-corner stands to the right of the traffic lights (x: 20..80) and above the wordmark.
     const macLeft = await page.evaluate(() => {
       const style = document.createElement('style');
       style.id = 'test-mac-left';
-      style.textContent = 'html.desktop-mac[data-nav="left"] #head { padding-top: calc(var(--s-4) + 28px); }';
+      style.textContent = 'html.desktop-mac[data-nav="left"] #head { padding-top: 52px; }';
       document.head.append(style);
       document.documentElement.classList.add('desktop-mac');
       dispatchEvent(new Event('resize'));
+      const fold = document.getElementById('rail-fold').getBoundingClientRect();
       const b = document.getElementById('back').getBoundingClientRect();
       const f = document.getElementById('forward').getBoundingClientRect();
+      const m = document.querySelector('#head .wordmark').getBoundingClientRect();
       document.documentElement.classList.remove('desktop-mac');
       style.remove();
-      return { bTop: b.top, fTop: f.top };
+      return {
+        foldLeft: Math.round(fold.left),
+        bLeft: Math.round(b.left),
+        fLeft: Math.round(f.left),
+        fBottom: Math.round(f.bottom),
+        mTop: Math.round(m.top),
+      };
     });
-    assert.ok(macLeft.bTop >= 32 && macLeft.fTop >= 32, `Left-bar Mac #back/#forward must clear traffic lights vertically (>= 32), got ${JSON.stringify(macLeft)}`);
+    assert.ok(macLeft.foldLeft >= 84 && macLeft.bLeft >= 84 && macLeft.fLeft > macLeft.bLeft, `Left-bar Mac #rail-corner must clear traffic lights horizontally (>= 84), got ${JSON.stringify(macLeft)}`);
+    assert.ok(macLeft.mTop >= macLeft.fBottom - 2, `Left-bar Mac wordmark must stand below #rail-corner, got ${JSON.stringify(macLeft)}`);
   });
 
   await runner.check('panels and drawers close with Escape and never create history steps', async () => {
@@ -587,6 +594,7 @@ try {
     assert.equal((await trailState(page)).at, beforeDedup - 1, 'Simultaneous mouse button 3 + app-command must move exactly 1 step');
     // Step back forward to totalSteps so we walk cleanly from totalSteps -> 0
     await stepForward(page, 'click');
+    await page.waitForSelector('.writing-page .cm-content');
     assert.equal((await trailState(page)).at, totalSteps);
 
     // ---- Walk ALL 40 steps BACK ----
@@ -617,6 +625,8 @@ try {
         assert.ok(heading.includes('Reading') || heading.includes('Classical'), 'Opened folder restored');
       } else if (log[target].note === 'notes daybook scrolled') {
         await page.waitForFunction(() => (document.querySelector('.page.days .scroller')?.scrollTop || 0) > 150, null, { timeout: 8000 });
+      } else if (log[target].note === 'studio ch2 end') {
+        await page.waitForSelector('.writing-page .cm-content');
       } else if (log[target].note === 'studio ch3 line') {
         await page.waitForFunction((line) => AX.state.page?.view && AX.state.page.view.state.doc.lineAt(AX.state.page.view.state.selection.main.head).number === line, studioCh3Spot.line, { timeout: 10000 });
       } else if (log[target].note === 'studio ch1 line') {
@@ -654,6 +664,8 @@ try {
         await page.waitForFunction((line) => AX.state.page?.view && AX.state.page.view.state.doc.lineAt(AX.state.page.view.state.selection.main.head).number === line, studioCh3Spot.line, { timeout: 10000 });
       } else if (log[target].note === 'notes daybook scrolled') {
         await page.waitForFunction(() => (document.querySelector('.page.days .scroller')?.scrollTop || 0) > 150, null, { timeout: 8000 });
+      } else if (log[target].note === 'studio ch2 end') {
+        await page.waitForSelector('.writing-page .cm-content');
       }
     }
 

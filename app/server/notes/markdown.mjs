@@ -1149,6 +1149,8 @@ export function parseWikiInner(inner) {
     alias,
     pipeEscaped,
     targetLengthInInner: hashIdx === -1 ? targetAndSub.length : hashIdx,
+    subpathStartInInner: hashIdx === -1 ? null : hashIdx + 1,
+    subpathEndInInner: hashIdx === -1 ? null : targetAndSub.length,
   };
 }
 
@@ -1389,6 +1391,8 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled', fileName = 
       innerEnd,
       targetStart: innerStart,
       targetEnd: innerStart + parsed.targetLengthInInner,
+      subpathStart: parsed.subpathStartInInner === null ? null : innerStart + parsed.subpathStartInInner,
+      subpathEnd: parsed.subpathEndInInner === null ? null : innerStart + parsed.subpathEndInInner,
       target: unescapeYaml(parsed.target),
       subpath: unescapeYaml(parsed.subpath),
       heading: unescapeYaml(parsed.heading),
@@ -1816,43 +1820,134 @@ function addressLike(was, target, angled) {
  * `{ target: string }` to replace ONLY the link's target path portion.
  * `edits` says what went where: [{ start, end, replacement }], the last first.
  */
+/**
+ * When a note opens (after optional front matter and blank lines) with a level-1 heading
+ * whose text IS `oldName`, replace ONLY that heading's words with `newName`.
+ * Preserves front matter, line endings, trailing `#`, and everything else byte-for-byte.
+ * Leaves any heading that says something else (or any deeper heading / non-heading first block) untouched.
+ */
+export function renameLeadingHeading(content, oldName, newName) {
+  const src = String(content || '');
+  const oldClean = String(oldName || '').trim().normalize('NFC');
+  const newClean = String(newName || '').trim();
+  if (!oldClean || !newClean || oldClean === newClean.normalize('NFC')) {
+    return { content: src, changed: false };
+  }
+  const { bodyOffset } = parseFrontMatter(src);
+  let pos = bodyOffset;
+  while (pos < src.length) {
+    const nl = src.indexOf('\n', pos);
+    const end = nl < 0 ? src.length : nl + 1;
+    if (/^[ \t]*\r?\n?$/.test(src.slice(pos, end))) {
+      pos = end;
+      continue;
+    }
+    break;
+  }
+  if (pos >= src.length) return { content: src, changed: false };
+
+  const nl = src.indexOf('\n', pos);
+  const lineEnd = nl < 0 ? src.length : nl;
+  const rawLine = src.slice(pos, lineEnd);
+  const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+
+  const atx = /^( {0,3}#[ \t]+)(.+?)([ \t]+#+)?([ \t]*)$/.exec(line);
+  if (atx) {
+    if (atx[2].trim().normalize('NFC') !== oldClean) return { content: src, changed: false };
+    const replacement = `${atx[1]}${newClean}${atx[3] || ''}${atx[4]}`;
+    return {
+      content: src.slice(0, pos) + replacement + src.slice(pos + line.length),
+      changed: true,
+    };
+  }
+
+  if (nl >= 0 && !/^\s*(?:[#>|]|[*+-](?:\s|$)|\d+\.)/.test(line)) {
+    const nextStart = nl + 1;
+    const nextNl = src.indexOf('\n', nextStart);
+    const nextEnd = nextNl < 0 ? src.length : nextNl;
+    const nextLine = src.slice(nextStart, nextEnd).replace(/\r$/, '');
+    if (/^ {0,3}={3,}[ \t]*$/.test(nextLine) && line.trim().normalize('NFC') === oldClean) {
+      const lead = line.slice(0, line.length - line.trimStart().length);
+      const trail = line.slice(line.trimEnd().length);
+      const replacement = `${lead}${newClean}${trail}`;
+      return {
+        content: src.slice(0, pos) + replacement + src.slice(pos + line.length),
+        changed: true,
+      };
+    }
+  }
+
+  return { content: src, changed: false };
+}
+
+function escapeYamlWiki(val, yamlQuote) {
+  if (yamlQuote === "'") return val.replace(/'/g, "''");
+  if (yamlQuote === '"') return val.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  return val;
+}
+
+function encodeSubpathLike(origHash, nextSubpath, angled) {
+  const segs = nextSubpath.split('#');
+  const origSegs = origHash.split('#');
+  return segs.map((seg, i) => addressLike(origSegs[i] ?? origHash, seg, angled)).join('#');
+}
+
 export function rewriteLinksInMarkdown(content, rewriter) {
   const text = String(content || '');
   const parsed = parseMarkdown(text);
   const edits = [];
+  let linksChanged = 0;
 
   for (const link of parsed.links) {
     if (link.external) continue;
     const result = rewriter(link);
-    if (!result || typeof result.target !== 'string') continue;
-    if (result.target === link.target) continue;
+    if (!result) continue;
+    const hasTarget = typeof result.target === 'string' && result.target !== link.target;
+    const hasSubpath = typeof result.subpath === 'string' && result.subpath !== link.subpath;
+    if (!hasTarget && !hasSubpath) continue;
 
     if (link.kind === 'wikilink' || link.kind === 'embed') {
-      // Preserve leading/trailing whitespace if any, and keep `#subpath` and `|alias` untouched
-      const originalSlice = text.slice(link.targetStart, link.targetEnd);
-      const leadWs = originalSlice.match(/^\s*/)[0];
-      const trailWs = originalSlice.match(/\s*$/)[0];
-      let nextTarget = result.target;
-      // Preserve valid YAML escaping when rewriting a wiki-link inside quoted front matter
-      if (link.yamlQuote === "'") {
-        nextTarget = nextTarget.replace(/'/g, "''");
-      } else if (link.yamlQuote === '"') {
-        nextTarget = nextTarget.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+      let touched = false;
+      if (hasTarget) {
+        // Preserve leading/trailing whitespace if any, and keep `#subpath` and `|alias` untouched
+        const originalSlice = text.slice(link.targetStart, link.targetEnd);
+        const leadWs = originalSlice.match(/^\s*/)[0];
+        const trailWs = originalSlice.match(/\s*$/)[0];
+        edits.push({
+          start: link.targetStart,
+          end: link.targetEnd,
+          replacement: leadWs + escapeYamlWiki(result.target, link.yamlQuote) + trailWs,
+        });
+        touched = true;
       }
-      edits.push({
-        start: link.targetStart,
-        end: link.targetEnd,
-        replacement: leadWs + nextTarget + trailWs,
-      });
+      if (hasSubpath && link.subpathStart != null && link.subpathEnd != null) {
+        const originalSub = text.slice(link.subpathStart, link.subpathEnd);
+        const leadWs = originalSub.match(/^\s*/)[0];
+        const trailWs = originalSub.match(/\s*$/)[0];
+        edits.push({
+          start: link.subpathStart,
+          end: link.subpathEnd,
+          replacement: leadWs + escapeYamlWiki(result.subpath, link.yamlQuote) + trailWs,
+        });
+        touched = true;
+      }
+      if (touched) linksChanged++;
     } else if (link.kind === 'markdown' || link.kind === 'md-embed' || link.kind === 'md-refdef') {
       const origUrl = text.slice(link.targetStart, link.targetEnd);
       const hashIdx = origUrl.indexOf('#');
-      const suffix = hashIdx === -1 ? '' : origUrl.slice(hashIdx);
-      edits.push({
-        start: link.targetStart,
-        end: link.targetEnd,
-        replacement: addressLike(hashIdx === -1 ? origUrl : origUrl.slice(0, hashIdx), result.target, link.angled) + suffix,
-      });
+      const origPath = hashIdx === -1 ? origUrl : origUrl.slice(0, hashIdx);
+      const origHash = hashIdx === -1 ? '' : origUrl.slice(hashIdx + 1);
+      const nextPath = hasTarget ? addressLike(origPath, result.target, link.angled) : origPath;
+      const nextSuffix = hashIdx === -1 ? '' : '#' + (hasSubpath ? encodeSubpathLike(origHash, result.subpath, link.angled) : origHash);
+      const replacement = nextPath + nextSuffix;
+      if (replacement !== origUrl) {
+        edits.push({
+          start: link.targetStart,
+          end: link.targetEnd,
+          replacement,
+        });
+        linksChanged++;
+      }
     }
   }
 
@@ -1866,5 +1961,5 @@ export function rewriteLinksInMarkdown(content, rewriter) {
   for (const edit of edits) {
     out = out.slice(0, edit.start) + edit.replacement + out.slice(edit.end);
   }
-  return { content: out, changes: edits.length, edits };
+  return { content: out, changes: linksChanged, edits };
 }

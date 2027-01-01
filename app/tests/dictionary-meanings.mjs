@@ -11,6 +11,8 @@ import { ensureArchiveLayout } from '../server/archive.mjs';
 import { atomicWriteJson, safeResolve } from '../server/fs-atomic.mjs';
 import { lookup } from '../server/dictionary/english.mjs';
 import { plainIpa } from '../server/dictionary/pronounce.mjs';
+import { WEBSTER_EXTRA } from '../server/dictionary/webster-extra.mjs';
+import { EXTRA as BUILD_EXTRA } from '../scripts/build-dictionary.mjs';
 
 let failed = 0;
 async function check(name, fn) {
@@ -139,15 +141,19 @@ await check('missing IPA is borrowed cleanly from sibling forms and plain letter
   assert.equal(plainIpa('ʁy'), null, 'non-English IPA is omitted');
 });
 
-await check('pre-1930 books carry a distinct Webster 1913 sense matching the part of speech, and rare/dated tags come from dictionary markers', () => {
-  const preventOld = lookup('prevent', { before: 'to', after: 'him on the road', year: 1851 })[0];
-  assert.equal(preventOld.historical?.year, 1913);
-  assert.match(preventOld.historical?.definition || '', /To go before/i);
+await check('pre-1930 books carry a distinct Webster 1913 sense matching the part of speech, and skip [Obs.] when a living sense exists after 1700', () => {
+  // Early-modern books (<= 1700) still surface obsolete senses like KJV "prevent" ("To go before").
+  const preventEarly = lookup('prevent', { before: 'shall not', after: 'them which are asleep', year: 1611 })[0];
+  assert.equal(preventEarly.historical?.year, 1913);
+  assert.match(preventEarly.historical?.definition || '', /To go before/i);
+  // Modern / 19th-century books (> 1700) do not show an [Obs.] 1913 sense when a living sense exists for the same use.
+  const propose1851 = lookup('propose', { before: 'I do not', after: 'to write an ode', year: 1851 })[0];
+  assert.match(propose1851.groups[0].senses[0].definition, /propose or intend/i);
+  assert.equal(propose1851.historical, undefined, 'propose does not show obsolete "To set forth. [Obs.]"');
   assert.equal(lookup('prevent', { before: 'to', after: 'it', year: 2020 })[0].historical, undefined);
 
   const cleaveOld = lookup('cleave', { before: 'Laurel crowns', after: 'to deserts', year: 1841 })[0];
-  assert.equal(cleaveOld.historical?.year, 1913);
-  assert.match(cleaveOld.historical?.definition || '', /adhere|stick/i);
+  assert.match(cleaveOld.groups[0].senses[0].definition, /stick or hold together/i, 'cleave to puts adhere/stick sense first');
   // When nearby "together" already selects WordNet's "stick or hold together", 1913 does not duplicate it.
   const cleaveTogether = lookup('cleave', { before: 'they', after: 'together', year: 1851 })[0];
   assert.match(cleaveTogether.groups[0].senses[0].definition, /stick or hold together/i);
@@ -174,6 +180,31 @@ await check('pre-1930 books carry a distinct Webster 1913 sense matching the par
   assert.equal(windOld.plain, undefined, 'heteronymic noun wind omits ambiguous plain pronunciation');
   const spleenOld = lookup('spleen', { before: 'driving off the', after: 'and regulating', year: 1851 })[0];
   assert.equal(spleenOld.historical, undefined, 'anatomical spleen paraphrase is not attached as 1913 sense');
+
+  // Verb complement grammar (to + verb, to + person, person + that, that + clause, inverted auxiliary questions).
+  const proposeTo = lookup('propose', { before: 'I do not', after: 'to write an ode', year: 1851 })[0];
+  assert.equal(proposeTo.groups[0].pos, 'verb');
+  assert.match(proposeTo.groups[0].senses[0].definition, /propose or intend/i);
+  const proposeMarry = lookup('propose', { before: 'He meant to', after: 'to Elizabeth in June', year: 1851 })[0];
+  assert.match(proposeMarry.groups[0].senses[0].definition, /marry/i);
+  const proposeToast = lookup('propose', { before: 'He rose to', after: 'a toast at dinner', year: 1851 })[0];
+  assert.match(proposeToast.groups[0].senses[0].definition, /proposal/i);
+  const meanTo = lookup('mean', { before: 'I did not', after: 'to offend you', year: 1851 })[0];
+  assert.match(meanTo.groups[0].senses[0].definition, /have in mind as a purpose/i);
+  const meanThat = lookup('mean', { before: 'The shortage will', after: 'that we must ration water', year: 1851 })[0];
+  assert.match(meanThat.groups[0].senses[0].definition, /logical consequence/i);
+  const meanQ = lookup('mean', { before: 'What does this word', after: 'in Greek?', year: 1851 })[0];
+  assert.equal(meanQ.groups[0].pos, 'verb');
+  assert.match(meanQ.groups[0].senses[0].definition, /express or convey/i);
+  const resolveTo = lookup('resolve', { before: 'He did', after: 'to keep silent', year: 1851 })[0];
+  assert.match(resolveTo.groups[0].senses[0].definition, /reach a decision/i);
+  const observeThat = lookup('observe', { before: 'I', after: 'that the wind has turned', year: 1851 })[0];
+  assert.match(observeThat.groups[0].senses[0].definition, /make mention of/i);
+  const strikeThat = lookup('strike', { before: 'It did', after: 'me that he was right', year: 1851 })[0];
+  assert.match(strikeThat.groups[0].senses[0].definition, /impact/i);
+  const affectTo = lookup('affect', { before: 'He did', after: 'to despise all praise', year: 1851 })[0];
+  assert.match(affectTo.groups[0].senses[0].definition, /make believe/i);
+  assert.equal(affectTo.historical, undefined, 'affect does not show already-covered sense 1 as 1913');
 
   // Sentence words and domains promote the matching sense inside the chosen POS group.
   const hullSea = lookup("hull's", { before: 'all four oceans, her old', after: 'complexion', year: 1851 })[0];
@@ -212,17 +243,39 @@ await check('old forms, contractions, aphaeresis and dialect spellings reach the
   assert.ok(!answered("saw'st").includes('>saw'));
   assert.deepEqual(answered("warn't"), ['>be', '>not']);
   assert.ok(!/To wear/i.test(lookup("warn't")[0].brief || ''), "warn't resolves to verb be, not obsolete 'were = to wear'");
+  assert.equal(lookup("warn't")[0].contraction, true, "two-word contraction carries contraction: true");
+  assert.equal(lookup("don't")[0].contraction, true, "don't carries contraction: true");
+  assert.deepEqual(answered("didn't"), ['>did', '>not']);
+  assert.deepEqual(answered("hadn't"), ['>had', '>not']);
+  assert.equal(Boolean(lookup("'bout")[0].contraction), false, "single-word aphaeresis is not a two-word contraction");
+  assert.equal(Boolean(lookup("he'd")[0].contraction), false, "single-part 'd contraction is not marked multi-part");
   assert.equal(answered("'bout")[0], '>about');
   assert.ok(answered("runnin'").includes('>running') || answered("runnin'").includes('>run'));
   assert.equal(answered("not'ing")[0], '>nothing');
+  // Contraction briefs read cleanly: no Gutenberg #29765 truncated quote on "be", no stray leading dot on I'm/I've, no trailing Etym on Might.
+  assert.equal(lookup('be')[0].brief, 'To exist actually, or in the world of fact.');
+  assert.equal(lookup("warn't")[0].brief, 'To exist actually, or in the world of fact.');
+  assert.ok(!/to have ex|Pope/i.test(lookup("warn't")[0].brief || ''), 'warn’t brief has no garbled quote');
+  assert.equal(lookup("I'm")[0].brief, 'A contraction of I am.');
+  assert.equal(lookup("I've")[0].brief, 'Colloquial contraction of I have.');
+  assert.equal(lookup("mightn't")[0].brief, 'imp. of May.');
+});
+
+await check('scripts/build-dictionary.mjs EXTRA stays in sync with server/dictionary/webster-extra.mjs', () => {
+  assert.deepEqual([...BUILD_EXTRA].sort(), [...WEBSTER_EXTRA.keys()].sort());
+  assert.ok(BUILD_EXTRA.size >= 8, 'all restored Webster entries are included');
 });
 
 await check('cross-references name only real dictionary headwords and ignore quotation proper nouns', () => {
-  assert.deepEqual(lookup("o'er")[0].refs, ['Over']);
+  // Bare Webster pointers ("o'er", "durst", "spake") put the resolved base word first and keep the pointer entry with its refs below.
+  assert.equal(lookup("o'er")[0].word.toLowerCase(), 'over');
+  assert.deepEqual(lookup("o'er").find((e) => e.refs?.includes('Over'))?.refs, ['Over']);
   assert.deepEqual(lookup("ain't")[0].refs, ["An't"]);
-  assert.deepEqual(lookup('durst')[0].refs, ['Dare']);
-  assert.equal(lookup('spake')[0].brief, 'archaic imp. of Speak.');
-  assert.deepEqual(lookup('spake')[0].refs, ['Speak']);
+  assert.equal(lookup('durst')[0].word.toLowerCase(), 'dare');
+  assert.deepEqual(lookup('durst').find((e) => e.refs?.includes('Dare'))?.refs, ['Dare']);
+  assert.equal(lookup('spake')[0].word.toLowerCase(), 'speak');
+  assert.equal(lookup('spake').find((e) => e.brief === 'archaic imp. of Speak.')?.brief, 'archaic imp. of Speak.');
+  assert.deepEqual(lookup('spake').find((e) => e.refs?.includes('Speak'))?.refs, ['Speak']);
   // Quotation proper nouns ("of England", "of Italy") are not cross-references.
   assert.ok(!(lookup("they've")[0].refs || []).includes('Italy'));
   assert.ok(!(lookup("we've")[0].refs || []).includes('England'));
@@ -259,11 +312,17 @@ try {
     assert.equal(r1.body.entries[0].groups[0].pos, 'adjective');
     assert.equal(r1.body.entries[0].surePos, true);
 
-    const q2 = new URLSearchParams({ word: 'prevent', before: 'to', after: 'harm', workId: 'w-moby', textId: 't-moby-1', places: '0' });
+    const q2 = new URLSearchParams({ word: 'fain', before: 'We were', after: 'to button up', workId: 'w-moby', textId: 't-moby-1', places: '0' });
     const r2 = await get(q2);
     assert.equal(r2.status, 200);
     assert.equal(r2.body.entries[0].historical?.year, 1913);
-    assert.match(r2.body.entries[0].historical?.definition || '', /To go before/i);
+    assert.match(r2.body.entries[0].historical?.definition || '', /Well-pleased; glad/i);
+
+    const q3 = new URLSearchParams({ word: 'propose', before: 'I do not', after: 'to write an ode', workId: 'w-moby', textId: 't-moby-1', places: '0' });
+    const r3 = await get(q3);
+    assert.equal(r3.status, 200);
+    assert.match(r3.body.entries[0].groups[0].senses[0].definition, /propose or intend/i);
+    assert.equal(r3.body.entries[0].historical, undefined);
 
     // Warm lookup latency with places=0 stays fast (well under 60ms locally; generous ceiling for busy CI runners).
     const samples = [];

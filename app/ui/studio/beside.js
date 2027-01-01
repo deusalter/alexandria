@@ -3,7 +3,6 @@
 // or one of your notes, to read and to write in (js/mind/note-beside.js), or one of your questions, with the passages
 // under it (desk/asked.js).
 import { h } from '../reader/set.js';
-import { mount as openReader } from '../reader/index.js';
 import { pattern } from '../reader/book.js';
 import { rangeOf } from '../reader/offsets.js';
 import { altKey, keyed } from '../js/commands.js';
@@ -46,10 +45,13 @@ export function makeBeside(o) {
 
   // In the pane the book has type and a place of its own; its marks and bookmarks are the book's.
   const own = { type: 'type.beside', 'last.reader': 'last.beside', visiting: 'visiting.beside' }, store = { get: (k, d) => k === 'type' ? { ...o.store.get('type', {}), size: 18, chars: 60, turned: false, ...o.store.get(own.type, {}) } : o.store.get(own[k] || k, d), set: (k, v) => o.store.set(own[k] || k, v), change: (k, to) => o.store.change(own[k] || k, to) };
+  let readerModule = null;
   async function read(id, to, focusChoose = true) {
     leave(); const work = o.ctx.A.get(id); if (!work) { choose(typeof focusChoose === 'function' ? focusChoose() : focusChoose); return false; } name.textContent = work.title; const mine = last = ++asked;
+    const mod = (readerModule ??= import('../reader/index.js'));
     for (let i = 0; i < 2 && !o.ctx.A.isWorkTextsLoaded(work.id); i++) try { await o.ctx.A.loadWorkTexts(work.id); }   // twice: the archive may have been read again meanwhile
      catch (e) { if (mine === asked && open) place.replaceChildren(o.ctx.stuck(e.message, () => read(id))); return false; }
+    const { mount: openReader } = await mod;
     if (mine !== asked || !open) return false;   // another book, or none, in the meantime
     const kept = o.store.get('place.' + work.id, null); reader = openReader(place, { arg: to?.text || kept?.textId || work.id, query: new URLSearchParams(), state: to ? { block: to.block, at: to.start } : kept?.block ? { block: kept.block, at: kept.at } : null, visit: !!to }, { ...o.ctx, store, ask: null, opened: (P) => P.col.setAttribute('aria-label', [work.title, P.title].filter(Boolean).join(', ')), replace() {}, quiet() {}, furniture() {}, glosses: () => [], tuned: () => ({}), notesUnder: () => true, quote: (q) => { aside(); o.quote({ ...q, work }); } });
     return true;
@@ -99,14 +101,80 @@ export function makeBeside(o) {
     // Your questions are asked for each time: with none, there is no word for them.
     questions().then((m) => m.asked(o.ctx.api, P.ms, (id) => o.ctx.A.get(id)?.title)).catch(() => []).then((l) => { if (!list.isConnected) return; awaited = false; all.questions = l; const i = ways.indexOf('questions'); if (l.length && i < 0) { ways.push('questions'); press.push(word('questions')); kinds.append(press.at(-1)); } else if (!l.length && i >= 0) { ways.splice(i, 1); press.splice(i, 1)[0].remove(); if (kind === 'questions') kind = ways[0]; } if (shown === 'questions' || kind === 'questions' || field.value) { const n = l.findIndex((x) => same(x.question, prior)); if (n > 0 && !field.value) on = n; draw(); } });
     const field = h('input', { type: 'text', class: 'pp-find', autocomplete: 'off', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'beside-list' }), list = h('div', { class: 'begin-list', id: 'beside-list', role: 'listbox' }); field.value = first?.words || '';
-    // Your notes are looked through where they lie; with nothing typed, the notes for this chapter come first.
-    const typed = () => field.value.trim(), seek = () => asking ||= (async () => { const m = await notes(); while (list.isConnected && heard !== typed()) { const q = typed(); const [forChap, rest] = await Promise.all([q ? Promise.resolve([]) : (o.chapterNotes?.() || Promise.resolve([])), m.found(q).catch(() => [])]); const seen = new Set(forChap.map((x) => String(x.note || '').toLowerCase())); all.notes = [...forChap, ...rest.filter((x) => !seen.has(String(x.note || '').toLowerCase()))]; heard = q; if (list.isConnected) draw(); } })().finally(() => { asking = null; });
+    // Your notes are looked through where they lie: this chapter and the book's own folders (same as Contents -> Notes) first, everything else after.
+    let bookPromise = null;
+    const loadBook = () => bookPromise ||= (o.bookNotes?.() || Promise.resolve({ folders: [], notes: [] }));
+    const inRoots = (path, roots) => {
+      if (!roots?.length) return false;
+      const low = String(path || '').replace(/\\/g, '/').toLowerCase();
+      return roots.some((r) => { const rl = String(r || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase(); return rl && (low === rl || low.startsWith(rl + '/')); });
+    };
+    const typed = () => field.value.trim(), seek = () => asking ||= (async () => {
+      const m = await notes();
+      while (list.isConnected && heard !== typed()) {
+        const q = typed(), ql = q.toLowerCase();
+        const [forChap, book, rest] = await Promise.all([
+          q ? Promise.resolve([]) : (o.chapterNotes?.() || Promise.resolve([])),
+          loadBook(),
+          m.found(q).catch(() => []),
+        ]);
+        const seen = new Set(), firstList = [], otherList = [];
+        const bookByPath = new Map(book.notes.map((x) => [String(x.note || '').toLowerCase(), x]));
+        const addTo = (arr, item, own) => {
+          const k = String(item.note || '').toLowerCase();
+          if (!k || seen.has(k)) return;
+          seen.add(k);
+          const merged = own && bookByPath.has(k) ? bookByPath.get(k) : item;
+          arr.push(own ? { ...merged, own: true } : merged);
+        };
+        for (const x of forChap) addTo(firstList, x, true);
+        if (!q) {
+          for (const x of rest) if (inRoots(x.note, book.folders)) addTo(firstList, x, true);
+          for (const x of book.notes) addTo(firstList, x, true);
+          for (const x of rest) if (!inRoots(x.note, book.folders)) addTo(otherList, x, false);
+        } else if (q.startsWith('#')) {
+          for (const x of rest) { const own = inRoots(x.note, book.folders); addTo(own ? firstList : otherList, x, own); }
+        } else {
+          const terms = ql.split(/\s+/).filter(Boolean);
+          const rank = (x) => {
+            const nl = String(x.name || '').toLowerCase();
+            if (nl === ql) return 0;
+            if (nl.startsWith(ql)) return 1;
+            if (nl.includes(ql)) return 2;
+            if (terms.length > 1 && terms.every((t) => nl.includes(t))) return 3;
+            const loc = `${x.by || ''} ${x.folder || ''}`.toLowerCase();
+            if (loc.includes(ql) || (terms.length > 1 && terms.every((t) => `${nl} ${loc}`.includes(t)))) return 4;
+            const allText = `${nl} ${loc} ${String(x.opening || '').toLowerCase()}`;
+            if (allText.includes(ql) || (terms.length > 1 && terms.every((t) => allText.includes(t)))) return 5;
+            return 6;
+          };
+          const ownHits = [];
+          for (const x of book.notes) {
+            const r = rank(x);
+            if (r < 6) ownHits.push([r, x]);
+          }
+          ownHits.sort((a, b) => a[0] - b[0]);
+          for (const [r, x] of ownHits) if (r <= 3) addTo(firstList, x, true);
+          for (const x of rest) {
+            const own = inRoots(x.note, book.folders);
+            const nl = String(x.name || '').toLowerCase();
+            if (own && (nl.includes(ql) || (terms.length > 1 && terms.every((t) => nl.includes(t))))) addTo(firstList, x, true);
+          }
+          for (const [r, x] of ownHits) if (r > 3) addTo(firstList, x, true);
+          for (const x of rest) { const own = inRoots(x.note, book.folders); addTo(own ? firstList : otherList, x, own); }
+        }
+        if (firstList.length && otherList.length) otherList[0] = { ...otherList[0], split: true };
+        all.notes = [...firstList, ...otherList];
+        heard = q;
+        if (list.isConnected) draw();
+      }
+    })().finally(() => { asking = null; });
     const news = () => typed().startsWith('#') || (typed() && all.notes.length) || all.notes.some((x) => x.name.toLowerCase() === typed().toLowerCase()) ? [] : [{ name: typed() || 'New note', by: typed() && 'New note', called: typed() }];
     // The row you are on stays the row it was while you type: drawn again, a screen reader would say it at every letter.
     const put = (els) => { const was = list.querySelector('[aria-selected=true]'), now = els[on]; if (!was || !now || was.id !== now.id || was.textContent !== now.textContent) { list.replaceChildren(...els); return false; } while (was.previousSibling) was.previousSibling.remove(); while (was.nextSibling) was.nextSibling.remove(); was.onclick = now.onclick; was.before(...els.slice(0, on)); was.after(...els.slice(on + 1)); return true; };
     // What is not among the ones you look through may be among the others.
     const draw = () => { const re = pattern(field.value), of = (k) => k === 'notes' ? (kind === k || heard === typed() ? all.notes : []) : all[k].filter((x) => !re || (re.lastIndex = 0, re.test(x.find))); shown = of(kind).length ? kind : ways.find((k) => of(k).length) || kind; if ((kind === 'notes' && (!typed() || heard !== typed())) || (kind === 'questions' && awaited)) shown = kind; rows = [...of(shown), ...(shown === 'notes' ? news() : [])]; on = Math.min(on, Math.max(0, rows.length - 1)); press.forEach((b, i) => b.setAttribute('aria-pressed', String(ways[i] === shown))); field.placeholder = { books: 'Title or author', chapters: 'Title', questions: 'Question or claim', notes: 'Title or words' }[shown]; list.setAttribute('aria-label', WORD[shown]);
-      const kept = put(rows.map((x, i) => h('div', { role: 'option', id: 'bs-' + i, class: 'beside-book', 'aria-selected': String(i === on), onclick: () => take(x) }, h('span', { class: 'begin-name' }, x.name), h('span', { class: 'begin-n' }, x.by)))); if (!kept) field.setAttribute('aria-activedescendant', rows.length ? 'bs-' + on : ''); list.children[on]?.scrollIntoView({ block: 'nearest' }); };
+      const kept = put(rows.map((x, i) => h('div', { role: 'option', id: 'bs-' + i, class: 'beside-book' + (x.split ? ' is-other-first' : ''), 'aria-selected': String(i === on), onclick: () => take(x) }, h('span', { class: 'begin-name' }, x.name), h('span', { class: 'begin-n' }, x.by)))); if (!kept) field.setAttribute('aria-activedescendant', rows.length ? 'bs-' + on : ''); list.children[on]?.scrollIntoView({ block: 'nearest' }); };
     field.addEventListener('input', () => { on = 0; draw(); seek(); }); field.addEventListener('keydown', (e) => { const d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; const side = { ArrowRight: 1, ArrowLeft: -1 }[e.key], next = side && !field.value && ways[ways.indexOf(kind) + side]; if (d) { e.preventDefault(); on = Math.max(0, Math.min(rows.length - 1, on + d)); draw(); } else if (next) { e.preventDefault(); kind = next; start(); } else if (e.key === 'Enter') { e.preventDefault(); const go = () => { if (list.isConnected && rows[on]) take(rows[on]); }; if (asking && (shown === 'notes' || !rows.length)) asking.then(go); else go(); } });
     // Of the chapters, first the one before the one you are in.
     function start() { on = 0; if (kind === 'chapters' && !field.value) { const i = all.chapters.findIndex((x) => x.chapter === chapterAt(P.at())?.n); on = i > 0 ? i - 1 : Math.min(1, all.chapters.length - 1); } draw(); const row = list.children[on]; if (row) list.scrollTop = row.offsetTop - list.offsetTop - list.clientHeight / 2; }
@@ -133,7 +201,7 @@ export function makeBeside(o) {
     };
   }
   // It takes the keyboard when you open it, not when it opens with the manuscript.
-  function show(by, to = true, { fresh = false } = {}) { from = by || null; open = true; el.hidden = false; resize(); if (fresh) { choose(to, { kind: 'notes' }); return; } if (to) el.focus({ preventScroll: true }); const still = to ? watch() : () => false; const it = o.get(); const n = it?.chapter != null && [o.store.get(P.kept, null)?.n, it.chapter].find((k) => k != null && sectionOf(P.of(), 'chapter', k)); const then = () => { if (to) focus(still); }; if (n || n === 0) { chapter(n).then(then); } else if (it?.note) note(it.note, { quiet: !to }).then(then); else if (it?.question) question(it.question, to).then(then); else if (it?.work && o.ctx.A.get(it.work)) read(it.work, null, still).then((ok) => ok && then()); else choose(to); }
+  function show(by, to = true, { fresh = false } = {}) { from = by || null; open = true; resize(); el.hidden = false; if (fresh) { choose(to, { kind: 'notes' }); return; } if (to) el.focus({ preventScroll: true }); const still = to ? watch() : () => false; const it = o.get(); const n = it?.chapter != null && [o.store.get(P.kept, null)?.n, it.chapter].find((k) => k != null && sectionOf(P.of(), 'chapter', k)); const then = () => { if (to) focus(still); }; if (n || n === 0) { chapter(n).then(then); } else if (it?.note) note(it.note, { quiet: !to }).then(then); else if (it?.question) question(it.question, to).then(then); else if (it?.work && o.ctx.A.get(it.work)) read(it.work, null, still).then((ok) => ok && then()); else choose(to); }
   // At one line of one book, whatever stood here before.
   async function at(id, to, { focus: takeFocus = true } = {}) {
     if (editing() || (takeFocus === false && whole())) return false;

@@ -54,7 +54,7 @@ const legend = () => {
   const l = document.getElementById('legend');
   return l && !l.hidden && getComputedStyle(l).pointerEvents !== 'none' ? l : null;
 };
-const OURS = ['light', 'find', 'go', 'link', 'clear', 'room', 'whole', 'nearer', 'further', 'index', 'pan', 'restore', 'inspect'];
+const OURS = ['light', 'find', 'go', 'link', 'clear', 'room', 'whole', 'nearer', 'further', 'index', 'pan', 'restore', 'inspect', 'open'];
 if (HOSTED) {
   addEventListener('keydown', e => {
     if (!e.isTrusted) return;
@@ -109,50 +109,96 @@ function watchLegend() {
 const say = message => window.parent.postMessage(message, location.origin);
 
 export function hosted(g) {
-  const { nodes, edges, clusters = [], workChapters = null } = g.graph;
+  let nodes = [], edges = [], clusters = [], workChapters = null;
+  let touching = [];
   wake = () => g.sched.wake();
   watchLegend();
   const where = new Map();
-  nodes.forEach((n, i) => {
-    if (n.ref) where.set(n.ref, i);
-    where.set(n.id, i);
-  });
   const collapsedChapterById = new Map();
-  if (workChapters && typeof workChapters === 'object') {
-    for (const [workId, chs] of Object.entries(workChapters)) {
-      const workIdx = where.get(workId);
-      if (workIdx == null || !Array.isArray(chs)) continue;
-      for (const ch of chs) {
-        if (!ch?.id || where.has(ch.id)) continue;
-        collapsedChapterById.set(ch.id, { workIdx, ch });
-      }
-    }
-  }
-  const touching = nodes.map(() => []);
-  edges.forEach((e, k) => {
-    touching[e.source].push(k);
-    touching[e.target].push(k);
-  });
   const folderById = new Map();
   const folderRegions = [];
-  if (Array.isArray(clusters) && clusters.length) {
-    const byCluster = new Map();
+  function rebuildGraph(nextGraph) {
+    nodes = nextGraph.nodes || [];
+    edges = nextGraph.edges || [];
+    clusters = nextGraph.clusters || [];
+    workChapters = nextGraph.workChapters || null;
+    where.clear();
     nodes.forEach((n, i) => {
-      if (n.cluster == null) return;
-      let list = byCluster.get(n.cluster);
-      if (!list) byCluster.set(n.cluster, (list = []));
-      list.push(i);
+      if (n.ref) where.set(n.ref, i);
+      where.set(n.id, i);
     });
-    clusters.forEach((c, ci) => {
-      if (!c || c.kind !== 'folder' || c.unnamed || !c.name) return;
-      const members = (byCluster.get(ci) || []).slice().sort((a, b) => (nodes[b].weight || 0) - (nodes[a].weight || 0) || touching[b].length - touching[a].length);
-      if (!members.length) return;
-      const id = c.id || `c-folder-${ci}`;
-      const rec = { id, title: c.name, kind: 'folder', by: 'human', year: null, cluster: ci, members };
+    collapsedChapterById.clear();
+    if (workChapters && typeof workChapters === 'object') {
+      for (const [workId, chs] of Object.entries(workChapters)) {
+        const workIdx = where.get(workId);
+        if (workIdx == null || !Array.isArray(chs)) continue;
+        for (const ch of chs) {
+          if (!ch?.id || where.has(ch.id)) continue;
+          collapsedChapterById.set(ch.id, { workIdx, ch });
+        }
+      }
+    }
+    touching = nodes.map(() => []);
+    edges.forEach((e, k) => {
+      touching[e.source].push(k);
+      touching[e.target].push(k);
+    });
+    folderById.clear();
+    folderRegions.length = 0;
+    const seenFolderPaths = new Set();
+    if (Array.isArray(clusters) && clusters.length) {
+      const byCluster = new Map();
+      nodes.forEach((n, i) => {
+        if (n.cluster == null) return;
+        let list = byCluster.get(n.cluster);
+        if (!list) byCluster.set(n.cluster, (list = []));
+        list.push(i);
+      });
+      clusters.forEach((c, ci) => {
+        if (!c || c.kind !== 'folder' || c.unnamed || !c.name) return;
+        const members = (byCluster.get(ci) || []).slice().sort((a, b) => (nodes[b].weight || 0) - (nodes[a].weight || 0) || touching[b].length - touching[a].length);
+        if (!members.length) return;
+        const id = c.id || `c-folder-${ci}`;
+        const rec = { id, title: c.name, kind: 'folder', by: 'human', year: null, cluster: ci, members };
+        folderRegions.push(rec);
+        folderById.set(id, rec);
+        if (typeof c.folder === 'string' && c.folder) seenFolderPaths.add(c.folder.toLowerCase());
+        seenFolderPaths.add(c.name.toLowerCase());
+      });
+    }
+    // Also index nested subfolders inside folded regions so typing a subfolder name finds and lights its notes.
+    const bySubfolder = new Map();
+    nodes.forEach((n, i) => {
+      if (!n || !n.folder) return;
+      const segs = String(n.folder).split('/').filter(Boolean);
+      let acc = '';
+      for (let s = 0; s < segs.length; s++) {
+        acc = acc ? `${acc}/${segs[s]}` : segs[s];
+        const key = acc.toLowerCase();
+        if (seenFolderPaths.has(key)) continue;
+        let list = bySubfolder.get(acc);
+        if (!list) bySubfolder.set(acc, (list = []));
+        list.push(i);
+      }
+    });
+    for (const [fp, rawMembers] of bySubfolder) {
+      const members = rawMembers.slice().sort((a, b) => (nodes[b].weight || 0) - (nodes[a].weight || 0) || touching[b].length - touching[a].length);
+      if (!members.length) continue;
+      const id = `sub:${fp}`;
+      const rec = {
+        id,
+        title: fp.replaceAll('/', ' · '),
+        kind: 'folder',
+        by: 'human',
+        year: null,
+        cluster: nodes[members[0]].cluster,
+        members,
+      };
       folderRegions.push(rec);
       folderById.set(id, rec);
-    });
+    }
   }
+  rebuildGraph(g.graph);
   const room = { left: 0, top: 0, right: 0, bottom: 0, line: 0 };
   const free = () => ({
     x: room.left,
@@ -204,7 +250,7 @@ export function hosted(g) {
 
   const about = i => {
     const n = nodes[i];
-    return { id: n.ref || n.id, title: n.label, kind: n.type, by: n.provenance, year: n.year || null, cluster: n.cluster };
+    return { id: n.ref || n.id, title: n.label, kind: n.type, by: n.provenance, year: n.year || null, cluster: n.cluster, ...(n.folder ? { folder: n.folder } : {}) };
   };
   const TOP_KINDS = new Set(['work', 'manuscript', 'folder', 'memory', 'discovery', 'note']);
   const indexNodes = () => {
@@ -265,7 +311,18 @@ export function hosted(g) {
     else g.zoom(times);
     wake();
   };
-  addEventListener('wheel', went, { capture: true, passive: true });
+  document.documentElement.style.overscrollBehavior = 'none';
+  if (document.body) document.body.style.overscrollBehavior = 'none';
+  addEventListener('wheel', e => {
+    if (e.ctrlKey || (e.deltaY !== 0 && Math.abs(e.deltaX) <= Math.abs(e.deltaY) * 1.15)) went();
+  }, { capture: true, passive: true });
+  addEventListener('wheel', e => {
+    if (!e.ctrlKey || e.defaultPrevented) return;
+    e.preventDefault();
+    if (!e.deltaY) return;
+    const step = Math.max(-0.35, Math.min(0.35, -e.deltaY * 0.009));
+    zoomNear(Math.exp(step), e.clientX, e.clientY);
+  }, { passive: false });
   addEventListener(
     'pointerdown',
     e => {
@@ -369,7 +426,7 @@ export function hosted(g) {
         });
       }
     }
-    const tie = ({ k, otherIdx, marked }) => ({ ...aboutLink(k), ...(marked ? { marked: true } : {}), to: about(otherIdx) });
+    const tie = ({ k, otherIdx, marked }) => ({ ...aboutLink(k), ...(marked ? { marked: true } : {}), ...(edges[k].kind === 'mentions' && edges[k].source !== i ? { named: true } : {}), to: about(otherIdx) });
     const allTies = [...list.map(tie), ...extraTies];
     say({ type: 'graph.select', node: { ...about(i), tied: allTies.length, ties: allTies.slice(0, TIES) } });
   }
@@ -521,6 +578,8 @@ export function hosted(g) {
     },
     find(m) {
       const words = plain(m.text).split(' ').filter(Boolean);
+      const phrase = words.join(' ');
+      const ALONE_RE = /^(?:alone|standing alone|stand alone|unlinked|orphans?|isolated|no links?|no ties?)$/;
       names ??= nodes.map(n => plain(n.label));
       folderNames ??= folderRegions.map(f => plain(f.title));
       const fHits = words.length
@@ -530,6 +589,26 @@ export function hosted(g) {
       const hits = words.length ? nodes.map((_, i) => i).filter(i => words.every(w => names[i].includes(w))) : [];
       const starts = i => (names[i].startsWith(words[0]) ? 0 : 1);
       hits.sort((a, b) => starts(a) - starts(b) || (nodes[b].weight || 0) - (nodes[a].weight || 0));
+      const seenHit = new Set(hits);
+      if (words.length && ALONE_RE.test(phrase)) {
+        const orphans = nodes
+          .map((n, i) => (n && n.type === 'note' && String(n.id || '').startsWith('note:') && touching[i].length === 0 ? i : -1))
+          .filter(i => i >= 0 && !seenHit.has(i))
+          .sort((a, b) => String(nodes[a].folder || '').localeCompare(String(nodes[b].folder || '')) || String(nodes[a].label || '').localeCompare(String(nodes[b].label || '')));
+        for (const i of orphans) {
+          seenHit.add(i);
+          hits.push(i);
+        }
+      }
+      if (words.length && Array.isArray(m.extraIds) && m.extraIds.length) {
+        for (const id of m.extraIds) {
+          const i = where.get(id);
+          if (i !== undefined && !seenHit.has(i)) {
+            seenHit.add(i);
+            hits.push(i);
+          }
+        }
+      }
       const litSet = new Set(hits);
       for (const { f } of fHits) for (const mi of f.members) litSet.add(mi);
       regionLit = false;
@@ -600,6 +679,10 @@ export function hosted(g) {
     further: () => zoom(1 / 1.5),
     index: () => void say({ type: 'graph.index', nodes: indexNodes() }),
     pan: m => void move(Number(m.dx) || 0, Number(m.dy) || 0),
+    open: m => {
+      if (!m.id || !where.has(m.id)) return false;
+      open(where.get(m.id));
+    },
   };
   const STEPS = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, -0.12], ArrowDown: [0, 0.12] };
   answer = e => {
@@ -692,5 +775,21 @@ export function hosted(g) {
     free,
     /** With every picture: the ring goes where the thing goes. */
     ring,
+    /** Updates the live graph in place without remounting the frame. */
+    update(nextGraph, { renamedTo } = {}) {
+      const oldChosenId = chosen >= 0 ? nodes[chosen]?.id || null : null;
+      const mappedId = oldChosenId && renamedTo?.get(oldChosenId) ? renamedTo.get(oldChosenId) : oldChosenId;
+      g.graph = nextGraph;
+      rebuildGraph(nextGraph);
+      names = null;
+      folderNames = null;
+      if (mappedId && where.has(mappedId)) {
+        chosen = where.get(mappedId);
+      } else {
+        chosen = -1;
+      }
+      if (chosenLink >= edges.length) chosenLink = -1;
+      say({ type: 'graph.index', nodes: indexNodes() });
+    },
   };
 }

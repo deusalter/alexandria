@@ -12,6 +12,7 @@ import { store } from '../store.js';
 import { readingDays, pace } from '../../reading/days.js';
 import { dayPph, bookRemaining, buildCandleTable, formatDuration, realChapterName } from '../../reading/candles-data.js';
 import { lastLineChoice, stillReading, through } from '../read.js';
+import { chapterNameAt } from '../found-headings.js';
 import { flameSvg, renderCandlesCanvas, renderMonthStubs } from '../../reading/candles-art.js';
 import { buildBookForeEdge } from '../../reading/flat-book.js';
 import { createBookPageModel, formatPage } from './book-pages-count.js';
@@ -24,7 +25,7 @@ const hourOf = row => new Date(row.start).toLocaleTimeString('en-US', {
   hour: 'numeric', minute: '2-digit', second: row.seconds < 60 ? '2-digit' : undefined,
 }).toLowerCase();
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
-const pageSpan = (a, b) => (a === b ? `p. ${a}` : `p. ${a} to ${b}`);
+const pageSpan = (a, b) => (a === b ? `p.\u00a0${a}` : `p.\u00a0${a} to ${b}`);
 
 // Whole-book page numbers matching the Reader (book-pages-count.js).
 function countedRows(rows) {
@@ -52,7 +53,8 @@ async function resolvePassage(row) {
   }
   const chapter = A.get(row.chapter);
   if (!chapter || chapter.workId !== row.book) return null;
-  const chTitle = pageRange(chapter.title || chapter.short || chapter.label) ? '' : chapter.title || chapter.short || chapter.label || '';
+  const endFrac = row.to > 0 ? Math.min(1, row.to / Math.max(1, chapter.words || row.to)) : 0;
+  const chTitle = chapterNameAt(work, { textId: row.chapter, frac: endFrac }, chapter, { hideRange: true });
   let p0 = null, p1 = null;
   if (row.to > row.from) {
     const model = createBookPageModel(work);
@@ -84,6 +86,7 @@ export function mount(main, _route, ctx) {
   let foreEdge = null;
   let remainingForBook = null;
   let pendingFocusRestore = false;
+  let focusBookAfterRepaint = false;
   let lastPtrX = NaN;
   let lastPtrY = NaN;
   let busy = false;
@@ -125,11 +128,12 @@ export function mount(main, _route, ctx) {
     let placeFrac = Number.isFinite(place?.book) && place.book > 0 ? place.book
       : Number.isFinite(w.progress) && w.progress > 0 ? w.progress : 0;
     if (!placeFrac && pmEntry) placeFrac = Math.max(0.02, pmEntry.f0);
-    const rawChTitle = ch?.title || ch?.short || ch?.label || pmEntry?.label || '';
+    const rawChTitle = chapterNameAt(w, { textId: chapterId, block: place?.block, book: place?.book }, ch || pmEntry?.label || '');
+    const cleanChTitle = rawChTitle && rawChTitle !== chapterId ? realChapterName(rawChTitle, w.short || w.title || '') : '';
     return {
       work: w,
       chapterId,
-      chapterTitle: rawChTitle && rawChTitle !== chapterId ? rawChTitle : '',
+      chapterTitle: cleanChTitle,
       placeFrac: Math.max(0.02, Math.min(0.98, placeFrac || 0.04)),
       href: openTarget(w.id) || ('#reader/' + encodeURIComponent(chapterId || w.id)),
     };
@@ -190,7 +194,8 @@ export function mount(main, _route, ctx) {
         phraseCache.set(id, map[id] || null);
       }
       if (!dead && page.isConnected && lastLayout && (hoverDate === slot.date || focusedKeyboardDate === slot.date)) {
-        paintDynamic(lastLayout);
+        if (stageStale()) redrawStage();
+        else paintDynamic(lastLayout);
       }
     }).catch(() => {
       for (const id of ids) phraseInFlight.delete(id);
@@ -218,7 +223,10 @@ export function mount(main, _route, ctx) {
       const res = await resolvePassage(row);
       passageCache.set(row, res);
     })).then(() => {
-      if (!dead && page.isConnected && lastLayout) paintDynamic(lastLayout);
+      if (!dead && page.isConnected && lastLayout) {
+        if (stageStale()) redrawStage();
+        else paintDynamic(lastLayout);
+      }
     }).catch(() => {});
   }
 
@@ -502,7 +510,16 @@ export function mount(main, _route, ctx) {
     }
   }
 
+  let monthsRaf = 0;
+  function scheduleMonthsCanvas() {
+    if (monthsRaf || dead || !monthsCanvas || !monthsNav || !table?.multiMonth) return;
+    monthsRaf = requestAnimationFrame(() => {
+      monthsRaf = 0;
+      if (!dead) redrawMonthsCanvas();
+    });
+  }
   function redrawMonthsCanvas() {
+    if (monthsRaf) { cancelAnimationFrame(monthsRaf); monthsRaf = 0; }
     if (!monthsCanvas || !monthsNav || !table?.multiMonth || !monthsNav.isConnected) return;
     renderMonthStubs(monthsCanvas, monthsNav, {
       months: table.months,
@@ -735,9 +752,17 @@ export function mount(main, _route, ctx) {
       };
 
       leaf.classList.add(best.align);
-      if (best.overlap > 0) leaf.classList.add('has-ground');
       leaf.style.left = Math.round(best.x) + 'px';
       leaf.style.top = Math.round(best.y) + 'px';
+      const placedBox = {
+        x0: Math.round(best.x),
+        x1: Math.round(best.x) + leaf.offsetWidth,
+        y0: Math.round(best.y),
+        y1: Math.round(best.y) + leaf.offsetHeight,
+      };
+      if (best.overlap > 0 || obstacleOverlap(placedBox, { pad: 10, ignore: pc, includeBook: true }) > 0) {
+        leaf.classList.add('has-ground');
+      }
     } else if (table.mode === 'laid') {
       // Laid table before the first evening: no candle callout above the unlit wax.
     } else {
@@ -903,18 +928,27 @@ export function mount(main, _route, ctx) {
     if (layout.book && table.currentBook) {
       const b = layout.book;
       const cur = table.currentBook;
-      const bookExists = Boolean(A.get(cur.id));
-      const choice = bookExists && lastLineChoice(A.get(cur.id)), done = bookExists && through(A.get(cur.id));
+      const work = A.get(cur.id);
+      const bookExists = Boolean(work);
+      const choice = bookExists && lastLineChoice(work), done = bookExists && through(work);
       const href = done ? '#reader/' + encodeURIComponent(cur.id) + '?from=start'
         : cur.href || ('#reader/' + encodeURIComponent(cur.lastRow.chapter || cur.id));
       const bookName = titleOf(cur.id);
+      const bookActionLabel = done ? `Read ${bookName} again` : `Continue ${bookName}`;
+      const onStillReading = () => {
+        focusBookAfterRepaint = true;
+        stillReading(A.get(cur.id));
+        remainingForBook = null;
+        loadBookRemaining();
+        scheduleStage(false);
+      };
 
       if (bookExists) {
         const hitRight = b.waxX + b.waxW / 2 + 6;
         calloutsLayer.append(h('a', {
           class: 'cd-book-hit',
           href,
-          'aria-label': `Continue ${bookName}`,
+          'aria-label': bookActionLabel,
           style: {
             left: Math.round(b.x - 6) + 'px',
             top: Math.round(b.waxTopY - 12) + 'px',
@@ -925,19 +959,26 @@ export function mount(main, _route, ctx) {
       }
 
       if (table.mode === 'laid') {
+        const place = store.get('place.' + cur.id, null);
         const ch = cur.lastRow?.chapter ? A.get(cur.lastRow.chapter) : null;
-        const chName = cur.chapterTitle || ch?.title || ch?.short || ch?.label || '';
+        const chName = realChapterName(chapterNameAt(work, { textId: cur.lastRow?.chapter || place?.textId, block: place?.block, book: place?.book }, cur.chapterTitle || ch), bookName);
         const pct = cur.placeFrac >= 0.01 ? `${Math.round(cur.placeFrac * 100)}%` : '';
         const meta = [chName, pct].filter(Boolean).join(' · ');
         const boxW = Math.max(b.w + b.waxW + 140, 360);
         const boxLeft = Math.max(8, Math.min(layout.W - boxW - 8, Math.round(b.cx - boxW / 2)));
         const boxTop = Math.round(layout.tableY + layout.tableThickness + 16);
+        const laidSub = done
+          ? h('div', { class: 'cd-laid-ch' }, 'Finished',
+              choice === 'read' ? actionBtn('Still reading', onStillReading, { class: 'word still-reading' }) : null)
+          : choice === 'reading'
+            ? h('div', { class: 'cd-laid-ch' }, [chName, 'Reading'].filter(Boolean).join(' · '))
+            : meta ? h('div', { class: 'cd-laid-ch' }, meta) : null;
         calloutsLayer.append(h('div', {
           class: 'cd-book-info is-laid',
           style: { left: boxLeft + 'px', top: boxTop + 'px', width: boxW + 'px' },
         },
-        h('a', { class: 'cd-laid-go', href }, `Continue ${bookName}`),
-        meta ? h('div', { class: 'cd-laid-ch' }, meta) : null));
+        h('a', { class: 'cd-laid-go', href }, bookActionLabel),
+        laidSub));
       } else {
         const waxTimeText = !choice && remaining && !remaining.finished && remaining.remainingSeconds
           ? `${formatDuration(remaining.remainingSeconds)} left`
@@ -979,18 +1020,23 @@ export function mount(main, _route, ctx) {
           ? h('a', { class: 'cd-book-title', href }, bookName)
           : h('div', { class: 'cd-book-title' }, bookName),
         subText ? h('div', { class: waxTimeText ? 'cd-book-pages' : 'cd-book-left' }, subText,
-          choice === 'read' ? actionBtn('Still reading', () => {
-            stillReading(A.get(cur.id));
-            remainingForBook = null;
-            loadBookRemaining();
-          }, { class: 'word still-reading' }) : null) : null,
+          choice === 'read' ? actionBtn('Still reading', onStillReading, { class: 'word still-reading' }) : null) : null,
         paceLine ? h('div', { class: 'cd-book-pace' }, paceLine) : null));
+      }
+
+      if (focusBookAfterRepaint) {
+        focusBookAfterRepaint = false;
+        (calloutsLayer.querySelector('.cd-book-info a') || calloutsLayer.querySelector('.cd-book-hit'))?.focus({ preventScroll: true });
       }
     }
   }
 
+  let lastStageW = 0, lastStageH = 0, lastStageScale = 0;
+  const stageStale = () => !lastLayout || stage.clientWidth !== lastStageW || stage.clientHeight !== lastStageH || scale !== lastStageScale;
+
   function repaintPointer() {
     if (!table || table.empty || !stage.isConnected) return;
+    if (stageStale()) { redrawStage(); return; }
     const pointedDate = editingDate ? null : (hoverDate || focusedKeyboardDate);
     const rendered = renderCandlesCanvas(canvas, stage, {
       table,
@@ -1008,7 +1054,21 @@ export function mount(main, _route, ctx) {
     paintDynamic(rendered.layout);
   }
 
+  let redrawRaf = 0, redrawNeedFull = false;
+  function scheduleStage(full = true) {
+    if (full) redrawNeedFull = true;
+    if (redrawRaf || dead) return;
+    redrawRaf = requestAnimationFrame(() => {
+      redrawRaf = 0;
+      const doFull = redrawNeedFull;
+      redrawNeedFull = false;
+      if (dead || !stage.isConnected) return;
+      if (doFull || stageStale()) redrawStage();
+      else repaintPointer();
+    });
+  }
   function redrawStage() {
+    if (redrawRaf) { cancelAnimationFrame(redrawRaf); redrawRaf = 0; redrawNeedFull = false; }
     if (!table || table.empty || !stage.isConnected) return;
     const pointedDate = editingDate ? null : (hoverDate || focusedKeyboardDate);
     const rendered = renderCandlesCanvas(canvas, stage, {
@@ -1025,12 +1085,16 @@ export function mount(main, _route, ctx) {
     if (!rendered) return;
     const { layout } = rendered;
     lastLayout = layout;
+    lastStageW = layout.W;
+    lastStageH = layout.H;
+    lastStageScale = scale;
     const focusedElDate = groupLayer.contains(document.activeElement) ? document.activeElement.dataset?.date || null : null;
     const existingPop = popLayer.firstElementChild;
     const keepPop = Boolean(editingDate && existingPop && existingPop.dataset?.date === editingDate);
+    const existingFlames = new Map([...flamesLayer.querySelectorAll('.cd-flame')].map(el => [el.dataset.date, el]));
+    const keptFlames = new Set();
 
     groupLayer.replaceChildren();
-    flamesLayer.replaceChildren();
     if (!keepPop) popLayer.replaceChildren();
 
     const dates = layout.candles.map(c => c.slot.date);
@@ -1120,18 +1184,31 @@ export function mount(main, _route, ctx) {
       if (slot.burning) {
         const fw = Math.round((table.mode === 'single' ? 30 : 21) * scale);
         const fh = Math.round(fw * 34 / 24);
-        flamesLayer.append(h('span', {
-          class: 'cd-flame',
-          'aria-hidden': 'true',
-          html: flameSvg(state.theme),
-          style: {
-            left: Math.round(c.x - fw / 2) + 'px',
-            top: Math.round(c.wickY - fh + 4 * scale) + 'px',
-            width: fw + 'px',
-            height: fh + 'px',
-          },
-        }));
+        const leftPx = Math.round(c.x - fw / 2) + 'px';
+        const topPx = Math.round(c.wickY - fh + 4 * scale) + 'px';
+        const prev = existingFlames.get(slot.date);
+        if (prev && prev.dataset.theme === state.theme) {
+          prev.style.left = leftPx;
+          prev.style.top = topPx;
+          prev.style.width = fw + 'px';
+          prev.style.height = fh + 'px';
+          keptFlames.add(prev);
+        } else {
+          const el = h('span', {
+            class: 'cd-flame',
+            'data-date': slot.date,
+            'data-theme': state.theme,
+            'aria-hidden': 'true',
+            html: flameSvg(state.theme),
+            style: { left: leftPx, top: topPx, width: fw + 'px', height: fh + 'px' },
+          });
+          flamesLayer.append(el);
+          keptFlames.add(el);
+        }
       }
+    }
+    for (const el of existingFlames.values()) {
+      if (!keptFlames.has(el)) el.remove();
     }
 
     paintDynamic(layout);
@@ -1157,7 +1234,7 @@ export function mount(main, _route, ctx) {
       groupLayer.querySelector(`.cd-hit[data-date="${focusedElDate}"]`)?.focus({ preventScroll: true });
     }
 
-    redrawMonthsCanvas();
+    scheduleMonthsCanvas();
   }
 
   // ---------- Month ribbon with larger engraved candle stubs & theme label typography ----------
@@ -1227,7 +1304,7 @@ export function mount(main, _route, ctx) {
     if (!cur || !A.get(cur.id)) { remaining = null; foreEdge = null; remainingForBook = null; return; }
     const saved = store.get('place.' + cur.id, null)?.book;
     if (Number.isFinite(saved)) cur.placeFrac = Math.max(0, Math.min(1, saved));
-    const overallPace = pace(countedRows(data?.rows || [])) || table?.overallPace || null;
+    const overallPace = table?.overallPace || pace(data?.rows || []) || null;
     const key = cur.id + ':' + (cur.lastRow?.chapter || '') + ':' + (cur.lastRow?.to || 0) + ':' + (cur.pace?.wpm || 0) + ':' + (overallPace?.wpm || 0) + ':' + (cur.rows?.length || 0) + ':' + (cur.placeFrac ?? '');
     if (remainingForBook === key) return;
     remainingForBook = key;
@@ -1238,7 +1315,10 @@ export function mount(main, _route, ctx) {
       const chapters = w?.anchorTexts?.length ? w.anchorTexts.map(id => A.get(id)).filter(Boolean) : list;
       if (!cur.rows?.length) {
         const ch = cur.lastRow?.chapter ? A.get(cur.lastRow.chapter) : null;
-        if (ch && !cur.chapterTitle) cur.chapterTitle = ch.title || ch.short || ch.label || '';
+        const place = store.get('place.' + cur.id, null);
+        if (!cur.chapterTitle) {
+          cur.chapterTitle = realChapterName(chapterNameAt(w, { textId: cur.lastRow?.chapter || place?.textId, block: place?.block, book: place?.book }, ch), titleOf(cur.id));
+        }
         remaining = { remainingFrac: Math.max(0.14, 1 - cur.placeFrac), finished: cur.placeFrac >= 0.985, remainingPages: 0, remainingSeconds: 0 };
       } else {
         const bookPace = pace(countedRows(cur.rows)) || overallPace;
@@ -1251,7 +1331,7 @@ export function mount(main, _route, ctx) {
         remaining.finished = through(w);
         if (foreEdge) foreEdge.finished = remaining.finished;
       }
-      if (lastLayout) repaintPointer(); else redrawStage();
+      scheduleStage(!lastLayout);
     }).catch(() => {});
   }
 
@@ -1263,11 +1343,18 @@ export function mount(main, _route, ctx) {
     if (!missing.size) return;
     await Promise.allSettled([...missing].map(openBook));
     if (dead || current !== table) return;
+    let changed = false;
     for (const slot of current.candles) {
       const speed = dayPph({ rows: countedRows(slot.rows) });
-      if (speed.measured) slot.widthRatio = Math.max(0, Math.min(1, (speed.pph - 12) / 56));
+      if (speed.measured) {
+        const next = Math.max(0, Math.min(1, (speed.pph - 12) / 56));
+        if (Math.abs(next - (slot.widthRatio ?? -1)) > 1e-4) {
+          slot.widthRatio = next;
+          changed = true;
+        }
+      }
     }
-    redrawStage();
+    if (changed) scheduleStage(true);
   }
 
   function rebuild() {
@@ -1321,13 +1408,18 @@ export function mount(main, _route, ctx) {
 
     loadBookRemaining();
     ensurePassages(table.candles.find(c => c.isToday) || table.candles.at(-1));
-    if (stage.clientWidth > 0 && stage.clientHeight > 0) redrawStage();
-    else {
+    // Defer the initial canvas render to the next frame so microtask-cached book metadata
+    // (openBook / loadBookRemaining) settles first and Proof paints the canvas once instead of twice.
+    if (!lastLayout) {
       groupLayer.replaceChildren();
       flamesLayer.replaceChildren();
       ticksLayer.replaceChildren();
       calloutsLayer.replaceChildren();
-      requestAnimationFrame(redrawStage);
+      scheduleStage(true);
+    } else if (stage.clientWidth > 0 && stage.clientHeight > 0) {
+      redrawStage();
+    } else {
+      scheduleStage(true);
     }
   }
 
@@ -1370,9 +1462,18 @@ export function mount(main, _route, ctx) {
   };
   page.addEventListener('click', onDocClick);
 
-  resizeObs = new ResizeObserver(() => { if (!dead) redrawStage(); });
+  const syncStageSize = () => {
+    if (dead || !stage.isConnected) return;
+    const w = stage.clientWidth, h = stage.clientHeight;
+    if (!w || !h || (w === lastStageW && h === lastStageH && scale === lastStageScale)) return;
+    redrawStage();
+  };
+  resizeObs = new ResizeObserver(syncStageSize);
   resizeObs.observe(stage);
+  window.addEventListener('resize', syncStageSize);
   const offTheme = on('theme', () => { if (!dead) requestAnimationFrame(redrawStage); });
+  const onFonts = () => { if (!dead && lastLayout) scheduleStage(false); };
+  document.fonts?.addEventListener?.('loadingdone', onFonts);
 
   retry();
 
@@ -1389,8 +1490,12 @@ export function mount(main, _route, ctx) {
     destroy() {
       dead = true;
       clearInterval(liveTimer);
+      if (redrawRaf) cancelAnimationFrame(redrawRaf);
+      if (monthsRaf) cancelAnimationFrame(monthsRaf);
       resizeObs?.disconnect();
+      window.removeEventListener('resize', syncStageSize);
       offTheme();
+      document.fonts?.removeEventListener?.('loadingdone', onFonts);
       page.removeEventListener('click', onDocClick);
     },
   };

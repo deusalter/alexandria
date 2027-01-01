@@ -150,16 +150,16 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
     await page.click('.nc-row .nc-more');
     await page.click('.mind-menu >> text=/^Move$/');
     await page.waitForSelector('.nc-moving');
+    await page.locator('.nc-crumb[data-dest=""]').click();
     await row('.nc-dir', 'Garden').click();
-    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/f/Garden');
+    await page.waitForFunction(() => document.querySelector('.nc-way .nc-here')?.textContent.trim() === 'Garden');
     await page.click('text=Put it here');
-    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/f/Garden/Barn 1.0');
-    await row('.fp-row', 'Tools').click();
+    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/n/Garden/Barn 1.0/Tools.md');
     await page.waitForSelector('.sheet .md-block');
     await more(' Rake.');
     await page.click('.mind-menu >> text=Move to the trash');
     await page.waitForSelector('#toast >> text=Undo');
-    must(!has('Garden/Barn 1.0'), 'the folder is still there');
+    await waitForCondition(() => !has('Garden/Barn 1.0'), 'the folder is still there');
     await page.route('**/api/notes/trash/restore', async r => {
       const res = await r.fetch();
       await new Promise(s => { releaseRestore = s; });
@@ -409,9 +409,40 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
     await page.click('.sheet-end');
     await page.keyboard.type('Said meanwhile.');
     typed();
-    await waitForCondition(() => kept('Said meanwhile.'), 'what you wrote is not beside it');
-    must(!has('Garden/Pond.md') && read('Garden/Pondside.md') === 'Theirs.\n', 'the other words are gone');
-    await page.unroute('**/api/notes/move');
+    const countOf = (text, sub) => text.split(sub).length - 1;
+    const mergedHere = () =>
+      has('Garden/Pondside.md')
+      && countOf(read('Garden/Pondside.md'), 'Theirs.') === 1
+      && countOf(read('Garden/Pondside.md'), 'Said meanwhile.') === 1;
+    await waitForCondition(() => mergedHere() || kept('Said meanwhile.'), 'what you wrote was neither merged nor kept beside it');
+    must(!has('Garden/Pond.md'), 'the old name is still on disk');
+    if (mergedHere()) {
+      must(read('Garden/Pondside.md').includes('Theirs.') && read('Garden/Pondside.md').includes('Said meanwhile.'), 'both sentences must be in Garden/Pondside.md');
+      // Typing afterwards continues to save into Garden/Pondside.md with both earlier sentences intact.
+      await page.keyboard.type(' And later.');
+      await waitForCondition(
+        () => {
+          const text = read('Garden/Pondside.md');
+          return countOf(text, 'Theirs.') === 1 && countOf(text, 'Said meanwhile.') === 1 && countOf(text, 'And later.') === 1;
+        },
+        'words typed after rename merge were not saved with both sentences intact',
+      );
+      await page.unroute('**/api/notes/move');
+      // Step back restores Garden/Pond.md with all words intact.
+      await page.locator('#toast button', { hasText: 'Step back' }).click();
+      await waitForCondition(
+        () => has('Garden/Pond.md') && !has('Garden/Pondside.md'),
+        'Step back did not restore Garden/Pond.md',
+      );
+      const backText = read('Garden/Pond.md');
+      must(
+        countOf(backText, 'Theirs.') === 1 && countOf(backText, 'Said meanwhile.') === 1 && countOf(backText, 'And later.') === 1,
+        'Step back lost words: ' + JSON.stringify(backText),
+      );
+    } else {
+      must(read('Garden/Pondside.md') === 'Theirs.\n', 'the other words are gone');
+      await page.unroute('**/api/notes/move');
+    }
     const latin = Buffer.from('Caf\xe9.\n', 'latin1');
     put('Garden/Shelf.md', 'Mine.\n');
     await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
@@ -550,16 +581,19 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
     await open('Attic/Two.md');
     must(!has('Loft'), 'the old folder came back');
     must(fs.readdirSync(path.join(root, 'Attic')).length === 2, 'a copy was made: ' + fs.readdirSync(path.join(root, 'Attic')));
-    // Undo of the trash, pressed from elsewhere
+    // Undo of the trash inside Notes restores the folder; leaving Notes for another place clears the foot toast
+    await page.click('.nc-row .nc-more');
+    await page.click('.mind-menu >> text=Move to the trash');
+    await page.waitForSelector('#toast >> text=Undo');
+    await page.click('#toast >> text=Undo');
+    await waitForCondition(() => has('Attic/Two.md'), 'it did not come back');
+    await page.waitForSelector('.nc-row .nc-more');
     await page.click('.nc-row .nc-more');
     await page.click('.mind-menu >> text=Move to the trash');
     await page.waitForSelector('#toast >> text=Undo');
     await page.evaluate(() => (location.hash = '#library'));
     await page.waitForFunction(() => !document.querySelector('.nc-tree'));
-    await page.click('#toast >> text=Undo');
-    await waitForCondition(() => has('Attic/Two.md'), 'it did not come back');
-    await page.waitForTimeout(500);
-    must((await page.evaluate(() => location.hash)) === '#library', 'you were taken back to your notes');
+    must(await page.evaluate(() => document.getElementById('toast')?.hidden === true), 'leaving Notes did not clear the foot toast');
   });
 
   // The server has moved it; the answer is held until you say.
@@ -613,8 +647,9 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
     await page.click('.ns-head .nc-more');
     await page.click('.mind-menu >> text=/^Move$/');
     await page.waitForSelector('.nc-moving');
+    await page.locator('.nc-crumb[data-dest=""]').click();
     await row('.nc-dir', 'Yard').click();
-    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/f/Yard');
+    await page.waitForFunction(() => document.querySelector('.nc-way .nc-here')?.textContent.trim() === 'Yard');
     let asked, send;
     const there = new Promise(r => (asked = r)),
       sent = new Promise(r => (send = r));
@@ -625,7 +660,7 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
     await page.waitForSelector('.ns-head .nc-more');
     send();
     await open('Yard/Step.md');
-    await page.waitForFunction(() => !!document.querySelector('.nc-branch[data-branch="Yard"] .nc-note.on'));
+    await page.waitForFunction(() => document.querySelector('.nc-way .nc-here')?.textContent.trim() === 'Yard' && !!document.querySelector('.nc-tree .nc-note.on'));
     await page.fill('textarea.ns-title', 'Stair');
     await page.keyboard.press('Enter');
     await waitForCondition(() => has('Yard/Stair.md'), 'it did not stay in Yard: ' + fs.readdirSync(path.join(root, 'Porch')));

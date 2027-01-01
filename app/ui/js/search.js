@@ -2,8 +2,9 @@
    left, all of them; the chosen one is at the right, in its place. Enter opens it. */
 import { dec } from './address.js';
 import { SOURCES } from './adding.js';
-import { showLastAnswer, showQuestion } from './ask.js';
+import { latestSavedAnswer, showLastAnswer, showQuestion } from './ask.js';
 import { A, AGENTS, agentName, api, date, hasWords, isChapter, openBook } from './archive.js';
+import { chapterNameAt, estimatePageAt, headingAt, headingsOf, loadBookPageModel } from './found-headings.js';
 import { emit, on } from './bus.js';
 import { commands, keyed, keyLabel } from './commands.js';
 import { h, picture, twin } from './dom.js';
@@ -14,9 +15,10 @@ import { calledOf, iso, longDate, onlyDate } from './mind/dates.js';
 import { asRead, fileName, forget, isNote, lastNotes, nowMade, stem, toFolder, toNote, wasIn } from './mind/folders.js';
 import { blocksOf, draw } from './mind/markdown.js';
 import { hasTag, tagsAsked } from './mind/tags.js';
-import { capitals, languageOf, runs } from './script.js';
+import { capitals, languageOf, runs, together } from './script.js';
 import { toast } from './pieces.js';
-import { PLACES, chapterCount, go, lastText, openLabel, openTarget, parse, placeName, trail } from './router.js';
+import { PLACES, chapterCount, go, goToTrail, isAutoPicked, lastText, openLabel, openTarget, parse, placeName, studioTarget, trail } from './router.js';
+import { scale as uiScale } from './scale.js';
 import { state } from './state.js';
 import { store } from './store.js';
 
@@ -26,12 +28,57 @@ const GROUPS = [['books', 'Books', 5], ['folders', 'Folders', 3], ['do', 'Go and
 const FROM_RIGHT = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Adlam}]/u;
 const joined = parts => parts.map(x => String(x == null || x === false ? '' : x).trim()).filter(Boolean).map(x => (FROM_RIGHT.test(x) ? `\u2068${x}\u2069` : x)).join(', ');
 const foldAll = s => fold(unbroken(s)); // to look through, not to cut: its places are not those of the text
+const workPageInfo = new WeakMap();
+const warmBookPageModel = () => loadBookPageModel(() => { if (searching() && !soon) look(false); });
+function pageInfoFor(w) {
+  if (!w || typeof w !== 'object') return null;
+  const make = warmBookPageModel();
+  if (!make) return null;
+  let info = workPageInfo.get(w);
+  if (!info) {
+    const pm = make(w);
+    const titleCounts = new Map();
+    const list = w.toc?.length ? w.toc : A.texts.filter(t => t.workId === w.id);
+    for (const c of list) {
+      const k = fold(c.title || c.label || '');
+      if (k) titleCounts.set(k, (titleCounts.get(k) || 0) + 1);
+    }
+    info = { pm, titleCounts };
+    workPageInfo.set(w, info);
+  }
+  return info;
+}
+function repeatedChapterPage(w, textId, title, batchCount = 0) {
+  if (!w || !textId) return '';
+  const info = pageInfoFor(w);
+  if (!info?.pm?.hasPages) return '';
+  const k = fold(title || '');
+  if (!((k && (info.titleCounts.get(k) || 0) > 1) || batchCount > 1)) return '';
+  const pg = info.pm.chapterStart(textId);
+  return pg ? `p.\u00a0${info.pm.formatPage(pg)}` : '';
+}
 const nameAs = s => foldAll(String(s).normalize('NFC')).trim(); // one name, however its accents are written
 const paras = x => (Array.isArray(x) ? x : String(x || '').split(/\n\n+/)).filter(Boolean).map(String);
+/** A paragraph of yours as it reads, without the marks that only mean something in the source. A line that is only a picture has no words. */
+export function asSpoken(s) {
+  const str = String(s || '');
+  if (/^[ \t]*(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(str)) return '';
+  let out = str
+    .replace(/^[ \t]*!\[[^\]]*\]\([^)]*\)[ \t]*$/gm, '').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^[ \t]*(?:[-*+]|#{1,6}|>)[ \t]+/gm, '');
+  if (/[*_]/.test(out)) {
+    for (let prev; prev !== out;) {
+      prev = out;
+      out = out.replace(/(?<![\p{L}\p{N}*_])(\*{1,3}|_{1,3})(?=\S)([^\n]*?\S)\1(?![\p{L}\p{N}*_])/gu, '$2');
+    }
+  }
+  return out.trim();
+}
 const msParas = x => (Array.isArray(x) ? x.join('\n\n') : String(x || ''))
+  .replace(/\r\n?/g, '\n')
   .replace(/([ \t]*)(?:<!--[\s\S]*?-->[ \t]*)+/g, (m, a) => (a || /-->[ \t]/.test(m) ? ' ' : ''))
   .replace(/[ \t]+\n|\n[ \t]+/g, '\n')
-  .split(/\n\n+/).map(s => s.trim()).filter(Boolean);
+  .split(/\n\n+/).map(asSpoken).filter(Boolean);
 
 /** What a chapter of yours is called: without a title by its place, as the Studio counts them. Its own number stays when others are moved or removed. */
 const chapterCalled = (m, c) => c.title || (m.kind === 'essay' ? 'Untitled' : 'Chapter ' + (m.chapters.findIndex(x => x.id === c.id) + 1));
@@ -44,7 +91,7 @@ let things = null, draft = '', mentioned = new Map();
 let ten = null;
 function theTen() {
   if (ten) return ten; ten = [];
-  api('GET', '/api/starters').then(({ books }) => { ten = books; things = null; if (searching()) look(false); }, () => { ten = null; });
+  api('GET', '/api/starters').then(({ books }) => { ten = books; things = null; if (searching() && !soon) look(false); }, () => { ten = null; });
   return ten;
 }
 function gather() {
@@ -57,11 +104,42 @@ function gather() {
   for (const b of theTen()) if (!A.works.some(w => w.id === b.workId || (w.title === b.title && w.author === b.author))) add({ group: 'books', name: b.title, short: b.short, under: joined([b.author, 'Ten classics']), called: b.author, hash: '#library/classics?book=' + b.name, last: true }); // their page is found by its own name, not each of them by it
   // What you marked in any book, the newest first: your note in the margin if there is one, then the words.
   for (const a of [...A.annotations].reverse()) {
-    const w = A.get(a.workId), t = a.textId ? A.get(a.textId) : null, book = w && (w.short || w.title), chapter = t && (t.title || t.label), note = paras(a.note);
-    add({ group: 'marked', name: '', under: joined([book, chapter !== (w && w.title) && chapter]), hash: a.textId ? `#reader/${a.textId}?at=${a.id}` : '#library/' + a.workId, work: w, kept: a, block: a.target, chapter: t ? { id: a.textId, title: chapter || book } : null, text: [...note, ...paras(a.quote)], yours: note.length });
+    const w = A.get(a.workId), t = a.textId ? A.get(a.textId) : null, book = w && (w.short || w.title), note = paras(a.note);
+    const place = a.textId ? { textId: a.textId, block: a.target } : null;
+    const foundHd = w && place && headingsOf(w).length ? headingAt(w, place) : null;
+    const foundPg = foundHd ? estimatePageAt(w, foundHd) : '';
+    const chapName = chapterNameAt(w, place, t);
+    const chapter = foundHd ? joined([chapName, foundPg && `p.\u00a0${foundPg}`]) : chapName;
+    const pg = foundHd ? '' : repeatedChapterPage(w, a.textId, chapter);
+    add({ group: 'marked', name: '', under: joined([book, chapter !== (w && w.title) && chapter, pg]), hash: a.textId ? `#reader/${a.textId}?at=${a.id}` : '#library/' + a.workId, work: w, kept: a, block: a.target, chapter: a.textId ? { id: a.textId, title: (chapName || book) } : null, text: [...note, ...paras(a.quote)], yours: note.length });
   }
   for (const m of A.memories) add({ group: 'notes', name: calledOf(m), also: !calledOf(m) && (m.date?.length > 10 || m.title !== longDate(m.date || iso())) && m.title, under: date(m.date), day: m.date && foldAll(longDate(m.date) + ' \n ' + m.date.slice(0, 10)), date: m.date, hash: '#human-memory/' + m.id, you: true, text: paras(m.text).map(asRead) });
-  for (const s of A.summons) add({ group: 'agents', is: s.id, name: s.prompt, under: joined([(s.two || [s.agent]).map(agentName).join(', '), date(s.date)]), hash: s.two ? '#two/' + s.id : s.anchor && /^t-/.test(s.anchor.ref || '') ? `#reader/${s.anchor.ref.split(':')[0]}?at=${s.anchor.ref}` : null, run: () => showQuestion(s.id), asked: true, agent: s.two ? null : s.agent, text: paras(s.response) });
+  for (const s of A.summons) {
+    const ref = s.anchor?.ref || s.anchor?.block || '';
+    const textId = s.anchor?.textId || (/^t-/.test(ref) ? ref.split(':')[0] : null);
+    const t = textId ? A.get(textId) : null;
+    const w = t ? A.get(t.workId) : (s.anchor?.workId ? A.get(s.anchor.workId) : null);
+    const book = w && (w.short || w.title);
+    const atBlock = s.anchor?.block || (/^t-.+:/.test(ref) ? ref : null);
+    const place = textId ? { textId, block: atBlock } : null;
+    const foundHd = w && place && headingsOf(w).length ? headingAt(w, place) : null;
+    const foundPg = foundHd ? estimatePageAt(w, foundHd) : '';
+    const chapName = chapterNameAt(w, place, t);
+    const chapter = foundHd ? joined([chapName, foundPg && `p.\u00a0${foundPg}`]) : chapName;
+    const pg = foundHd ? '' : repeatedChapterPage(w, textId, chapter);
+    const followTexts = Array.isArray(s.followups) ? s.followups.map(f => (typeof f === 'string' ? f : f?.text)).filter(Boolean) : [];
+    add({
+      group: 'agents',
+      is: s.id,
+      name: s.prompt,
+      under: joined([book, chapter && chapter !== (w && w.title) && chapter, pg, (s.two || [s.agent]).map(agentName).join(', '), date(s.date)]),
+      hash: s.two ? '#two/' + s.id : textId ? `#reader/${textId}${atBlock ? '?at=' + atBlock : ''}` : null,
+      run: s.two ? null : () => showQuestion(s.id),
+      asked: true,
+      agent: s.two ? null : s.agent,
+      text: [...paras(s.response), ...followTexts.flatMap(paras)],
+    });
+  }
   for (const x of out) { x.folded = foldAll([x.name, x.short, x.group === 'yours' || x.group === 'notes' || x.group === 'marked' ? '' : x.called ?? x.under, x.also].filter(Boolean).join(' ')); x.inside = x.text.map(foldAll); }
   draft = out.filter(x => x.group === 'yours').flatMap(x => x.inside).join('\n');
   mentioned.clear();
@@ -94,17 +172,45 @@ const studies = () => studied.filter(x => !x.of || !A.get(x.of)); // a source th
 /** What you can do: the places, and the commands. */
 const doable = () => [...PLACES.map(p => ({ name: p.name, key: p.key, run: () => go('#' + p.id) })), ...commands().filter(c => !c.id.startsWith('go.') && c.id !== 'search').map(c => ({ name: c.name, also: c.also, key: c.keys && c.keys.at(-1), run: () => c.run() }))]
   .map(x => ({ ...x, group: 'do', under: '', text: [], folded: fold([x.name, x.also].filter(Boolean).join(' ')) }));
+const studioMs = () => {
+  const argId = state.route?.surface === 'studio' ? String(state.route.arg || '').split('/')[0] : '';
+  return (argId && A.manuscripts.find(m => m.id === argId)) || studioTarget()?.ms || null;
+};
+const openStudioTool = (ms, which) => {
+  if (state.route?.surface === 'studio' && document.querySelector('#main .writing-page:not(.blank-sheet)')) {
+    emit('studio:panel', { which, open: true });
+    return;
+  }
+  const saved = String(store.get('last.studio', '') || '');
+  const chN = (saved.startsWith(ms.id + '/') && Number(saved.split('/')[1])) || ms.chapters?.[0]?.n || 1;
+  const fromHome = state.route?.surface === 'studio' && !document.querySelector('#main .writing-page:not(.blank-sheet)') ? '&from=home' : '';
+  go(`#studio/${ms.id}/${String(chN).padStart(2, '0')}?panel=${which}${fromHome}`);
+};
 /** What stands inside a place, and has a name you would look for: name, where, how to get there, and what else it is called. The name of the place helps to find it, and does not find it alone. */
-const inside = () => [
-  ['Your reading', 'Library', '#your-reading', 'pace streak time history pages words days in a row'],
-  ['Look', 'Settings', '#settings/look', 'themes dark mode'], ['Bar beside chosen words', 'Settings', '#settings/look', 'format bar selection italic bold underline mark writing'], ['Agents', 'Settings', '#settings/agents', AGENTS.map(agentName).join(' ')], ['Archive', 'Settings', '#settings/archive', 'removed trash'], ['Backup', 'Settings', '#settings/backup', 'restore'], ['About', 'Settings', '#settings/about', 'version updates'],
-  ['Move in from Obsidian', 'Notes', '#human-memory/movein', 'vault'], ['Templates', 'Notes', '#human-memory/templates'], ['Trash', 'Notes', '#human-memory/trash', 'removed'],
-  ...SOURCES.filter(Boolean).map(x => [x.label, 'Add from', x.act]),
-  ...(state.route?.surface === 'studio' ? [] : A.manuscripts.map(m => ['Export', m.title, '#export/' + m.id])),
-].map(([name, under, to, also = '']) => ({ group: 'do', name, under, run: () => (typeof to === 'string' ? go(to) : to()), text: [], folded: fold(name + ' ' + also), within: fold(under) }));
+const inside = () => {
+  const ms = studioMs();
+  return [
+    ['Your reading', 'Library', '#your-reading', 'pace streak time history pages words days in a row'],
+    ['Look', 'Settings', '#settings/look', 'themes dark mode'], ['Bar beside chosen words', 'Settings', '#settings/look', 'format bar selection italic bold underline mark writing'], ['Agents', 'Settings', '#settings/agents', AGENTS.map(agentName).join(' ')], ['Archive', 'Settings', '#settings/archive', 'removed trash'], ['Backup', 'Settings', '#settings/backup', 'restore'], ['About', 'Settings', '#settings/about', 'version updates'],
+    ['Bring in a folder', 'Notes', '#human-memory/movein', 'obsidian vault markdown notes move in'], ['Templates', 'Notes', '#human-memory/templates'], ['Trash', 'Notes', '#human-memory/trash', 'removed'],
+    ...(ms ? [
+      ['People', ms.title || 'Studio', () => openStudioTool(ms, 'people'), 'characters places cast glossary'],
+      ['Days', ms.title || 'Studio', () => openStudioTool(ms, 'days'), 'writing pace streak word count'],
+      ['Versions', ms.title || 'Studio', () => openStudioTool(ms, 'versions'), 'snapshots drafts history'],
+    ] : []),
+    ...SOURCES.filter(Boolean).map(x => [x.label, 'Add from', x.act]),
+    ...(state.route?.surface === 'studio' ? [] : A.manuscripts.map(m => ['Export', m.title, '#export/' + m.id])),
+  ].map(([name, under, to, also = '']) => ({ group: 'do', name, under, run: () => (typeof to === 'string' ? go(to) : to()), text: [], folded: fold(name + ' ' + also), within: fold(under) }));
+};
 
-/** Whether words mean a part of a place by its name and the name of the place together. "The" is no name of either. */
-const inPlace = (x, loose) => { const some = x.within ? loose.filter(t => !isSmall(t.s)) : [], own = some.filter(t => seek(x.folded, t) >= 0); return own.length > 0 && own.length < some.length && holds(x.folded + ' \n ' + x.within, loose); };
+/** Whether words mean a part of a place by its name and the name of the place together. "The" is no name of either unless the whole name is made of small words. */
+const inPlace = (x, loose) => {
+  if (!x.within) return false;
+  const hasBig = x.within.split(/\s+/).some(w => w && !isSmall(w));
+  const some = hasBig ? loose.filter(t => !isSmall(t.s)) : loose;
+  const own = some.filter(t => seek(x.folded, t) >= 0);
+  return own.length > 0 && own.length < some.length && holds(x.folded + ' \n ' + x.within, loose);
+};
 
 /** Whether words are the date of a day of yours, or its month and year: 2 June 2024, June 2, 2024-06-02. A year or a month by itself is a word like any other. */
 const onDay = (x, terms, typed) => !!x.day && /\d/.test(typed) && (onlyDate(typed, x.date) || (terms.length > 1 || /\d\D+\d/.test(terms[0].s)) && holds(x.day, terms.map(t => ({ ...t, whole: /^\d+$/.test(t.s) }))));
@@ -115,7 +221,11 @@ const FIRST_PART = 60, PART = 200, asked = new Map(); let wanted = false, asking
 const hitOf = x => {
   const w = A.get(x.workId) || {}, book = w.short || w.title, said = x.snippet.map(s => s[0]).join(''), it = { group: 'words', line: said.replace(/…$/, ''), hash: x.open, work: w };
   if (!x.textId) return { ...it, name: book, under: w.author || '', text: [said].filter(Boolean) }; // the book itself: what it is about says it, or who wrote it
-  return { ...it, under: joined([book, x.subtitle !== w.title && x.subtitle]), chapter: { id: x.textId, title: x.subtitle || w.title }, block: x.block, near: x.near, less: x.less, inARow: x.inARow }; // near: it answers what you typed as a question. less: one of your words is not in it
+  const foundPg = x.foundHeading
+    ? ((state.route?.surface === 'reader' && state.place?.pageLabelFor?.({ textId: x.textId, block: x.block, frac: x.frac })) || estimatePageAt(w, { textId: x.textId, frac: x.frac }) || x.pageLabel || '')
+    : '';
+  const pg = foundPg ? `p.\u00a0${foundPg}` : repeatedChapterPage(w, x.textId, x.subtitle);
+  return { ...it, under: joined([book, x.subtitle !== w.title && x.subtitle, pg]), chapter: { id: x.textId, title: x.subtitle || w.title }, block: x.block, near: x.near, less: x.less, inARow: x.inARow }; // near: it answers what you typed as a question. less: one of your words is not in it
 };
 /** As the server wants it: finished words and phrases in quotes, the word that may still grow without, O'Bri and whale-sh too. */
 const asQuery = words => termsOf(words).flatMap(({ s, whole }) => { const last = whole ? '' : s.split(' ').at(-1), said = s.slice(0, s.length - last.length).trim(); return [said && `"${said}"`, /^(?:[\p{L}\p{N}\p{M}]+(?:['-][\p{L}\p{N}\p{M}]+)*)?$/u.test(last) ? last : `"${last}"`]; }).filter(Boolean).join(' ');
@@ -124,7 +234,7 @@ async function planHits(words, signal) {
   const q = asQuery(words); if (!q) return [];
   const res = await api('GET', `/api/search?kind=plan&limit=20&q=${encodeURIComponent(q)}`, null, signal ? { signal } : {});
   return (res.hits || []).map(x => {
-    const said = (x.snippet || []).map(s => s[0]).join('').replace(/…$/, '');
+    const said = asSpoken((x.snippet || []).map(s => s[0]).join('').replace(/…$/, ''));
     return { group: 'yours', name: x.title || 'Chapter plan', under: 'Plan', hash: x.open, you: true, line: said, text: said ? [said] : [], rank: 1.5 };
   });
 }
@@ -139,10 +249,30 @@ async function chapters(words, signal) {
   // The catalogue can still say zero or one during initial indexing even
   // though this reply already has several chapters from the same book.
   const counts = new Map();
-  for (const t of texts) counts.set(t.workId, (counts.get(t.workId) || 0) + 1);
+  const titleCounts = new Map();
+  for (const t of texts) {
+    counts.set(t.workId, (counts.get(t.workId) || 0) + 1);
+    const tk = `${t.workId}\0${fold(t.title || '')}`;
+    titleCounts.set(tk, (titleCounts.get(tk) || 0) + 1);
+  }
   const all = texts.map(t => { const w = A.get(t.workId) || {}, book = w.short || w.title, label = String(t.short || '').split(' · ').at(-1); return { t, w, book, name: label && label !== t.title && label !== book ? label + '. ' + t.title : t.title }; })
-    .filter(({ t, w, name }) => (chapterCount(w) > 1 || counts.get(t.workId) > 1) && fold(t.title) !== fold(w.title) && tells.some(x => seek(foldAll(name), x) >= 0)) // not every chapter of a book that is called so, nor its title page
-    .map(({ t, w, book, name }) => ({ group: 'chapters', name, under: book, hash: '#reader/' + t.id, work: w, chapter: { id: t.id, title: t.title }, text: [], rank: nameRank(foldAll(name), tells) }));
+    .filter(({ t, w, name }) => (chapterCount(w) > 1 || counts.get(t.workId) > 1 || headingsOf(w).length > 1) && fold(t.title) !== fold(w.title) && tells.some(x => seek(foldAll(name), x) >= 0)) // not every chapter of a book that is called so, nor its title page
+    .map(({ t, w, book, name }) => {
+      const foundPg = t.blockId
+        ? ((state.route?.surface === 'reader' && state.place?.pageLabelFor?.({ textId: t.id, block: t.blockId, frac: t.frac })) || estimatePageAt(w, { textId: t.id, frac: t.frac }) || t.pageLabel || '')
+        : '';
+      const pg = foundPg ? `p.\u00a0${foundPg}` : repeatedChapterPage(w, t.id, t.title, titleCounts.get(`${t.workId}\0${fold(t.title || '')}`) || 0);
+      return {
+        group: 'chapters',
+        name,
+        under: joined([book, pg]),
+        hash: t.blockId ? `#reader/${t.id}?at=${encodeURIComponent(t.blockId)}` : '#reader/' + t.id,
+        work: w,
+        chapter: { id: t.id, title: t.title },
+        text: [],
+        rank: nameRank(foldAll(name), tells),
+      };
+    });
   all.sort((a, b) => !!a.work.guide - !!b.work.guide || (a.rank < 1 ? 0 : 1) - (b.rank < 1 ? 0 : 1)); all.count = all.length.toLocaleString() + (all.length === 100 ? '+' : ''); return all; // it names a hundred at most
 }
 /** How well a name answers, the best first: where your words are whole in it before a longer one that begins so, and at its head before further in. "a" or
@@ -150,7 +280,7 @@ async function chapters(words, signal) {
 const nameRank = (name, loose) => { const whole = holdsWhole(name, loose); return (whole && !isSmall(loose.at(-1).s) ? 0 : 1) + (seek(name, loose[0]) ? .5 : 0) + (whole ? 0 : .25); };
 // Read titles once, in advance. An old response cannot put a renamed note back.
 let titles = null, loadingTitles = null;
-function warmTitles() {
+export function warmTitles() {
   if (titles || loadingTitles) return;
   const request = loadingTitles = api('GET', '/api/notes/names');
   request.then(({ notes, folders }) => ({
@@ -165,7 +295,6 @@ function warmTitles() {
     if (searching() && !soon && asked.get(typed) === null) look(false);
   });
 }
-window.requestIdleCallback?.(warmTitles);
 
 function prefixNotes(words) {
   const prefix = nameAs(words);
@@ -288,8 +417,9 @@ function askFor(words) {
   asking = setTimeout(async () => {
     const ctrl = new AbortController();
     inflight = ctrl;
-    let got = sofar = { typed: words, chapters: [], notes: [], plans: [], words: [], total: 0 }, left = 3; const many = stood?.words === words ? Math.max(FIRST_PART, Math.min(PART, stood.got.words.length)) : FIRST_PART; // as many as are shown
-    const here = part => { if (ctrl.signal.aborted) return; Object.assign(got, part); if (--left && searching() && field.value === words) look(false); };
+    const wantPlans = A.manuscripts.length > 0;
+    let got = sofar = { typed: words, chapters: [], notes: [], plans: [], words: [], total: 0 }, left = wantPlans ? 4 : 3; const many = stood?.words === words ? Math.max(FIRST_PART, Math.min(PART, stood.got.words.length)) : FIRST_PART; // as many as are shown
+    const here = (part, quiet = false) => { if (ctrl.signal.aborted) return; Object.assign(got, part); if (--left && !quiet && searching() && field.value === words) look(false); };
     // Indexing can change the snapshot while a passage worker is reading it.
     // Retry that read once. A busy index must not erase a known chapter name.
     const read = () => passages(words, 0, many, ctrl.signal, asTyped.has(words) || onPage(words) ? '' : words);
@@ -303,9 +433,10 @@ function askFor(words) {
       }
     };
     try {
-      await Promise.all([ // the books are asked first, and do not wait for the notes
+      await Promise.all([ // the books are asked first, and do not wait for the notes or chapter plans
         chapters(words, ctrl.signal).then(chapters => here({ chapters })),
-        Promise.all([inBooks(), planHits(words, ctrl.signal).catch(() => [])]).then(([found, plans]) => here({ why: found.why, instead: found.instead, guess: found.guess, told: found.told, plans, words: found.hits.map(hitOf), total: found.total })),
+        inBooks().then(found => here({ why: found.why, instead: found.instead, guess: found.guess, told: found.told, words: found.hits.map(hitOf), total: found.total })),
+        wantPlans ? planHits(words, ctrl.signal).catch(() => []).then(plans => here({ plans }, !plans.length)) : null,
         notes(words, ctrl.signal).catch(() => []).then(yours => here({ notes: yours })), studying,
         // The earlier days may take a second when there are thousands of pages: the rest does not wait for them that long.
         Promise.race([earlier(words, ctrl.signal).catch(() => { if (ctrl.signal.aborted && asked.get(words) === got) asked.delete(words); return []; }).then(cut => { if (ctrl.signal.aborted || !cut.length) return; got.earlier = cut; if (searching() && field.value === words) look(false); }), new Promise(r => setTimeout(r, 300))])]); late = ctrl;
@@ -411,16 +542,84 @@ function find(typed) {
   hits.notes = written;
   const said = ([id, all]) => id !== 'words' && all.some(x => !x.near); // it is called so, or has all your words
   if (got.guess && Object.entries(hits).some(said)) { hits.words = inBooks.filter(x => !x.near); total -= inBooks.length - hits.words.length; } // one of your words stands in no book, and something of yours has them all
+  const markedBlocks = new Set(hits.marked.map(x => x.block).filter(Boolean));
+  if (markedBlocks.size) {
+    const before = hits.words.length;
+    hits.words = hits.words.filter(x => !markedBlocks.has(x.block));
+    total = Math.max(hits.words.length, total - (before - hits.words.length));
+  }
   const tells = [...telling(terms), terms.at(-1)], exact = Object.values(hits).some(all => all.some(x => x.line && !x.longer && (x.group === 'words' || x.group === 'earlier' ? holdsWhole(foldAll(x.line), tells) : !x.less))); // your words stand somewhere to the letter
   return { terms, nearTerms: words ? words.flatMap(w => w.forms) : terms, hits, exact, why, instead, count: id => (id === 'words' ? total.toLocaleString() : hits[id].count || hits[id].length.toLocaleString()) };
 }
-let reading = Boolean(A?.meta?.indexing?.active);
-on('search:reading', ({ active, counted }) => {
-  if (active === reading) return;
+let reading = Boolean(A?.meta?.indexing?.active), readingTimer = 0, readingCtrl = null, lastReadingDone = -1;
+function stopReadingPoll() {
+  clearTimeout(readingTimer); readingTimer = 0;
+  if (readingCtrl) { readingCtrl.abort(); readingCtrl = null; }
+}
+async function refreshNotesWhileReading() {
+  readingTimer = 0;
+  if (!reading || !searching()) return;
+  const words = typed;
+  if (!words.trim()) {
+    if (notesFirst) {
+      api('GET', '/api/notes/list?sort=updated&limit=30').then(({ notes: got = [] }) => {
+        const next = got.filter(n => isNote(n.path));
+        if (searching() && notesFirst && !typed.trim() && (next.length !== newest.length || next[0]?.path !== newest[0]?.path)) {
+          newest = next; look(false);
+        }
+      }).catch(() => {});
+    }
+    scheduleReadingPoll(800);
+    return;
+  }
+  if (inflight) { scheduleReadingPoll(450); return; }
+  const got = asked.get(words);
+  if (!got) { scheduleReadingPoll(450); return; }
+  const ctrl = new AbortController();
+  readingCtrl = ctrl;
+  try {
+    const yours = await notes(words, ctrl.signal);
+    if (ctrl.signal.aborted || !searching() || typed !== words) return;
+    const prev = got.notes || [];
+    const changed = yours.length !== prev.length || yours.total !== prev.total || yours.fileCount !== prev.fileCount
+      || (yours.folders?.length || 0) !== (prev.folders?.length || 0)
+      || yours.some((x, i) => prev[i]?.hash !== x.hash);
+    if (changed) {
+      got.notes = yours;
+      if (got.instead && (yours.folders?.length || yours.fileCount || yours.some(x => !x.near))) got.instead = null;
+      loadingTitles = titles = null;
+      warmTitles();
+      look(false);
+    }
+  } catch {} finally {
+    if (readingCtrl === ctrl) readingCtrl = null;
+    if (reading && searching()) scheduleReadingPoll(800);
+  }
+}
+function scheduleReadingPoll(ms) {
+  if (!reading || !searching() || readingTimer || readingCtrl) return;
+  readingTimer = setTimeout(refreshNotesWhileReading, ms);
+}
+on('search:reading', ({ active, counted, done = 0 }) => {
+  const was = reading;
   reading = active;
+  if (!active) {
+    lastReadingDone = -1;
+    stopReadingPoll();
+    if (!searching()) return;
+    if (was && !counted) refreshResults();
+    else if (was) look(false);
+    return;
+  }
   if (!searching()) return;
-  if (active) look(false);
-  else if (!counted) refreshResults();
+  if (!was) {
+    lastReadingDone = done;
+    look(false);
+    scheduleReadingPoll(450);
+  } else if (done !== lastReadingDone) {
+    lastReadingDone = done;
+    scheduleReadingPoll(450);
+  }
 });
 const newName = () => fileName([...typed.replace(/\.md\s*$/i, '')].slice(0, 60).join('')), called = () => find(typed).hits.notes.find(x => x.note && nameAs(x.name) === nameAs(newName()));
 /** The note of the name you typed: the one there is, or a new one. */
@@ -445,15 +644,21 @@ const noteAt = hash => {
   return m && dec(m[1]);
 };
 const noteIt = () => {
+  if (isAutoPicked()) return;
   const r = state.route;
   if (!r?.arg || (r.surface !== 'reader' && r.surface !== 'studio')) return;
   const at = r.hash.split('?')[0];
   wasIn(at);
   // Which book and chapter it is is kept beside the address: naming it later must not bring its words into the page.
   // An address may name a book, not a chapter of it: the Reader moves on to the chapter, and that is what is asked for.
-  if (r.surface === 'reader' && isChapter(r.arg)) A.loadText(r.arg, { prefetch: false }).then(t => store.set('lately.book', { at, work: t.workId || t.id, title: t.title || t.label || '' }), () => {});
+  if (r.surface === 'reader' && isChapter(r.arg)) A.loadText(r.arg, { prefetch: false }).then(t => {
+    const w = A.get(t.workId);
+    const saved = w && store.get('place.' + w.id, null);
+    const title = chapterNameAt(w, saved?.textId === t.id ? saved : { textId: t.id }, t);
+    store.set('lately.book', { at, work: t.workId || t.id, title });
+  }, () => {});
 };
-on('route', noteIt); on('address', noteIt); // a Reader and a draft run on into the next chapter
+on('route', noteIt); on('address', noteIt); on('picked:touched', noteIt); // a Reader and a draft run on into the next chapter
 /** What stands at an address, by its own name: a book, a chapter of yours, a note. Null for any other place. */
 function thingAt(hash) {
   const path = noteAt(hash);
@@ -463,7 +668,10 @@ function thingAt(hash) {
     const id = arg || lastText('reader'), t = A.get(id), kept = store.get('lately.book', null), was = !t && kept?.at === '#reader/' + id ? kept : null;
     const w = t ? A.get(t.workId) || t : was && A.get(was.work);
     if (!w) return null;
-    const book = w.short || w.title, part = id !== w.id, chapter = part && (t ? t.title || t.label : was.title);
+    const book = w.short || w.title, part = id !== w.id;
+    const saved = store.get('place.' + w.id, null);
+    const place = (saved?.textId === id || (!part && saved?.textId)) ? saved : (part ? { textId: id } : null);
+    const chapter = part ? chapterNameAt(w, place, t || (was ? was.title : null)) : '';
     return { is: w.id, name: book, under: chapter && chapter !== w.title && chapter !== book ? chapter : '', hash: '#reader/' + id, work: w, chapter: part ? { id, title: chapter || book } : null, text: [] };
   }
   if (surface === 'studio') {
@@ -483,30 +691,38 @@ function lately(full) {
     }
     return out;
   }
-  const last = store.get('lastAnswer', null), here = state.route && thingAt(state.route.hash), seen = new Set([here ? here.is : state.route && placeName(state.route)]);
+  const last = latestSavedAnswer(), here = state.route && thingAt(state.route.hash), seen = new Set([here ? here.is : state.route && placeName(state.route)]);
   let out = [];
   const add = x => { if (!seen.has(x.is || x.name)) { seen.add(x.is || x.name); out.push({ ...x, group: 'Lately' }); } };
-  if (last && last.id && A.get(last.id)) out.push({ group: 'Lately', name: last.gloss || last.prompt, under: joined(['Last answer', agentName(last.agent)]), agent: last.agent, text: paras(A.get(last.id).response), run: showLastAnswer });
+  const lastRow = last && {
+    group: 'Lately',
+    name: last.gloss || last.prompt,
+    under: joined(['Last answer', last.two ? last.two.map(agentName).join(', ') : agentName(last.agent)]),
+    agent: last.agent || null,
+    text: paras(last.text || last.saved.response),
+    run: showLastAnswer,
+  };
+  if (lastRow) out.push(lastRow);
   for (let i = trail.at - 1; i >= 0; i--) {
     const e = trail.entries[i]; if (!e) continue;
     const x = thingAt(e.hash);
-    if (x || full) add({ ...(x || { name: placeName(parse(e.hash)) }), back: trail.at - i });
+    if (x || full) add({ ...(x || { name: placeName(parse(e.hash)) }), back: trail.at - i, trailIndex: i });
   }
   // What you were in before this window was opened, in the order you left it.
   for (const what of store.get('lately', [])) {
     const x = what[0] === '#' ? thingAt(what) : recent.some(n => n.path === what) && thingAt(toNote(what));
     if (x) add(x);
   }
-  // Three on opening, eight on the full page, always keeping the last book and the last chapter of yours, however many notes came after.
-  const kept = ['#reader/', '#studio/'].map(at => out.find(x => x.hash?.startsWith(at))).filter(Boolean);
-  let room = (full ? 8 : 3) - kept.length;
+  // Three on opening, eight on the full page, always keeping the last book, the last chapter of yours, and the last answer.
+  const kept = [lastRow, ...['#reader/', '#studio/'].map(at => out.find(x => x.hash?.startsWith(at)))].filter(Boolean);
+  let room = Math.max(0, (full ? 8 : 3) - kept.length);
   out = out.filter(x => kept.includes(x) || room-- > 0);
   return full ? [...doable(), ...out] : out;
 }
 
 // ---------- the screen ----------
 let directory = null, browse, notesFirst = false, newest = []; // on the commands page, keep the search to return to; notesFirst: Ctrl+O opens notes first
-let groups = [], field, make, chips, list, see, from = null;        // its parts, and what had the focus before
+let groups = [], field, make, chips, list, listbox, see, from = null;        // its parts, and what had the focus before
 let typed = '', only = 'all', terms = [], nearTerms = [], rows = [], shown = 0, chosen = 0; // what it says; it says it again when it is opened again
 let asks = false; // you have typed since it was opened, or said where to look
 let soon = 0; // the list is a moment behind the typing
@@ -523,9 +739,116 @@ function foundBy(x, what) {
 /** A passage on its one line, from a little before what was found, or from at most `ahead` letters before it. */
 const inLine = (s, ahead) => { s = unbroken(s); const some = marked(s, terms, 150, ahead); return [some.length && !s.startsWith(some.map(p => p[0]).join('')) ? '…' : '', ...painted(some)]; };
 let high = 0, wide = 0; // the list, when all its lines were last cut
+/** Ends overflowing snippet lines on a whole word with an ellipsis without interleaving per-row layout reflows. */
+function trimTails(elements) {
+  if (!elements.length) return;
+  const cutAt = (raw, idx) => { const part = raw.slice(0, idx).replace(/[,;:\s]+$/, ''); return part ? part + '…' : '…'; };
+  // Pass 0: single read pass across all candidate lines to find the overflowing ones.
+  let active = [];
+  for (const el of elements) {
+    const cw = el.clientWidth;
+    if (el.scrollWidth > cw + 1) active.push({ el, cw, firstMark: el.querySelector('mark'), trimmed: false, phase: 'outer', node: null, raw: '', cuts: null, lo: 0, hi: -1, mid: 0, best: -1, needEll: false });
+  }
+  const finishEll = [];
+  // Parallel batched rounds: every round writes all candidates first, then reads scrollWidth once across all.
+  while (active.length) {
+    const needsRead = [];
+    for (const s of active) {
+      if (s.phase === 'check-outer') {
+        needsRead.push(s);
+      } else if (s.phase === 'outer') {
+        const node = s.el.lastChild;
+        if (!node || node === s.firstMark) { s.phase = 'done'; if (s.trimmed) finishEll.push(s); continue; }
+        if (node.nodeType === 3) {
+          const raw = node.data.replace(/…$/, '');
+          const cuts = [];
+          for (const m of raw.matchAll(/\s+(?=\S)/g)) cuts.push(m.index);
+          if (cuts.length) {
+            s.node = node; s.raw = raw; s.cuts = cuts; s.lo = 0; s.hi = cuts.length - 1; s.best = -1;
+            s.mid = (s.lo + s.hi) >> 1;
+            node.data = cutAt(raw, cuts[s.mid]);
+            s.phase = 'bsearch';
+            needsRead.push(s);
+          } else if (s.firstMark && node.previousSibling) {
+            node.remove(); s.trimmed = true;
+            needsRead.push(s);
+          } else {
+            node.data = raw;
+            s.phase = 'done';
+          }
+        } else if (s.firstMark && (s.firstMark.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) {
+          node.remove(); s.trimmed = true;
+          needsRead.push(s);
+        } else {
+          s.phase = 'done';
+          if (s.trimmed) finishEll.push(s);
+        }
+      } else if (s.phase === 'bsearch') {
+        s.mid = (s.lo + s.hi) >> 1;
+        s.node.data = cutAt(s.raw, s.cuts[s.mid]);
+        needsRead.push(s);
+      }
+    }
+    if (!needsRead.length) break;
+    // Single batched read pass for this round.
+    const fits = needsRead.map(s => s.el.scrollWidth <= s.cw + 1);
+    const next = [];
+    for (let i = 0; i < needsRead.length; i++) {
+      const s = needsRead[i], ok = fits[i];
+      if (s.phase === 'outer' || s.phase === 'check-outer') {
+        if (ok) { s.phase = 'done'; if (s.trimmed) finishEll.push(s); }
+        else { s.phase = 'outer'; next.push(s); }
+      } else if (s.phase === 'bsearch') {
+        if (ok) { s.best = s.mid; s.lo = s.mid + 1; }
+        else s.hi = s.mid - 1;
+        if (s.lo <= s.hi) {
+          next.push(s);
+        } else if (s.best >= 0) {
+          s.node.data = cutAt(s.raw, s.cuts[s.best]);
+          s.phase = 'done';
+        } else if (s.firstMark && s.node.previousSibling) {
+          s.node.remove(); s.trimmed = true; s.node = null; s.phase = 'check-outer';
+          next.push(s);
+        } else {
+          s.node.data = s.raw;
+          s.phase = 'done';
+        }
+      }
+    }
+    active = next;
+  }
+  // Rare case: trailing elements after firstMark were removed and an ellipsis node must be appended.
+  const ellPending = [];
+  for (const s of finishEll) {
+    if (s.el.lastChild && !String(s.el.lastChild.textContent || '').endsWith('…')) {
+      const ell = document.createTextNode('…');
+      s.el.append(ell);
+      ellPending.push({ el: s.el, cw: s.cw, firstMark: s.firstMark, ell });
+    }
+  }
+  for (const item of ellPending) {
+    const { el, cw, firstMark, ell } = item;
+    while (el.scrollWidth > cw + 1 && ell.previousSibling && ell.previousSibling !== firstMark) {
+      const prev = ell.previousSibling;
+      if (prev.nodeType === 3) {
+        const raw = prev.data.replace(/…$/, '');
+        const cuts = [...raw.matchAll(/\s+(?=\S)/g)].map(m => m.index);
+        let best = -1;
+        for (let i = cuts.length - 1; i >= 0; i--) {
+          prev.data = raw.slice(0, cuts[i]).replace(/[,;:\s]+$/, '');
+          if (el.scrollWidth <= cw + 1) { best = i; break; }
+        }
+        if (best >= 0) break;
+      }
+      prev.remove();
+    }
+    if (ell.previousSibling?.nodeType === 3) ell.previousSibling.data = ell.previousSibling.data.replace(/[,;:\s]+$/, '');
+  }
+}
 /** What was found is in view, however short the line is and however wide its letters: where it would stand past the soft end, the line begins closer to it. */
 function cutLines(lines) {
-  const soft = 32 * (parseFloat(getComputedStyle(list).getPropertyValue('--ax-scale')) || 1);
+  const all = [...lines];
+  const soft = 32 * (uiScale || 1);
   for (let again = 0; again < 3 && lines.length; again++) {
     const past = [];
     for (const el of lines) {
@@ -539,7 +862,10 @@ function cutLines(lines) {
     for (const [el, ahead] of past) el.replaceChildren(...foundBy(rowOf(el), () => inLine(lineOf(el), ahead)));
     lines = past.map(p => p[0]);
   }
-  for (const e of list.querySelectorAll('.fi-line[dir=rtl]')) e.classList.toggle('long', e.scrollWidth > e.clientWidth + 2); // its end fades only when it is cut (a found word reaches a hair past its letters)
+  trimTails(all);
+  const allLines = [...list.querySelectorAll('.fi-line')];
+  const overflows = allLines.map(e => e.scrollWidth > e.clientWidth + 2);
+  for (let i = 0; i < allLines.length; i++) allLines[i].classList.toggle('long', overflows[i]); // its end fades only when it still overflows
 }
 /** What a row is, wherever it stands among the others. */
 const idOf = x => [x.group, x.hash, x.is, x.name].filter(Boolean).join(' ');
@@ -614,7 +940,10 @@ function fitList(fixedThrough) {
     return { el, x, n, i, height: el.getBoundingClientRect().height };
   });
   for (const item of [...entries].reverse().sort((a, b) => b.n - a.n)) {
-    if (excess <= 0 && list.scrollHeight <= list.clientHeight) break;
+    if (excess <= 0) {
+      excess = list.scrollHeight - list.clientHeight;
+      if (excess <= 0) break;
+    }
     if (item.i <= fixedThrough || item.x === current || item.x.expand) continue;
     excess -= item.height; item.el.remove();
   }
@@ -622,17 +951,36 @@ function fitList(fixedThrough) {
     el.dataset.i = i; el.id = 'hit-' + i; return x;
   });
   shown = rows.length; chosen = Math.max(0, rows.indexOf(current));
+  syncListbox();
   field.setAttribute('aria-activedescendant', 'hit-' + chosen);
 }
 
+function syncListbox() {
+  if (!listbox || !list) return;
+  const ids = [...list.querySelectorAll('.fi-hit[role="option"]')].map(el => el.id).filter(Boolean);
+  if (ids.length) listbox.setAttribute('aria-owns', ids.join(' '));
+  else listbox.removeAttribute('aria-owns');
+  listbox.setAttribute('aria-label', list.getAttribute('aria-label') || 'Found');
+  listbox.setAttribute('aria-busy', list.getAttribute('aria-busy') || 'false');
+}
+
 // Groups with all the words precede those with only some. Passages follow the other groups.
+function syncChips(instead = null) {
+  chips.replaceChildren(...[
+    reading ? h('p', { class: 'fi-reading', role: 'status' }, 'Still reading your notes') : null,
+    instead ? h('p', { class: 'fi-instead' }, h('span', runs(instead), instead),
+      h('button', { type: 'button', class: 'word', onclick: () => { asTyped.add(typed); asked.delete(typed); chosen = 0; look(); field.focus(); } }, '“', h('bdi', null, typed), '” as typed')) : null,
+  ].filter(Boolean));
+}
 function look(afresh = true) {
   if (!titles && termsOf(typed).length && stood?.words !== typed && !asked.get(typed)) {
     warmTitles();
     const got = askFor(typed);
-    if (got.notes.total == null) {
+    // Show ready book passages at once even while note names and note bodies are still reading in.
+    if (got.notes.total == null && !got.words?.some(x => x.chapter)) {
+      syncChips();
       list.setAttribute('aria-busy', 'true');
-      rows = []; shown = 0; list.replaceChildren(); mark(false);
+      rows = []; shown = 0; list.replaceChildren(); syncListbox(); mark(false);
       return;
     }
   }
@@ -643,24 +991,20 @@ function look(afresh = true) {
   const lastTitle = notesFirst ? -1 : some.findLastIndex(([id]) => ranks.get(id) < 0);
   if (found.exact || asked.get(typed) !== null || terms.at(-1)?.s !== exactOf) exact = found.exact; exactOf = terms.at(-1)?.s; // while the books are asked again for the same last word it is as it was
   if (only !== 'all' && !found.hits[only].length && asked.get(typed) !== null) only = 'all';
-  chips.replaceChildren(...[
-    found.instead ? h('p', { class: 'fi-instead' }, h('span', runs(found.instead), found.instead),
-      h('button', { type: 'button', class: 'word', onclick: () => { asTyped.add(typed); asked.delete(typed); chosen = 0; look(); field.focus(); } }, '“', h('bdi', null, typed), '” as typed')) : null,
-  ].filter(Boolean));
+  syncChips(found.instead);
   groups = some.map(([id, name]) => ({ id, name, count: found.count(id) }));
   const passages = new Map();
   for (const p of found.hits.words) if (p.chapter && !p.less && !passages.has(p.work)) passages.set(p.work, p);
+  for (const m of found.hits.marked) if (m.work && m.chapter && !m.less && !passages.has(m.work)) passages.set(m.work, m);
   for (const x of found.hits.books) if (x.work) x.passage = sampleOf(x.work, passages.get(x.work));
-  const marks = new Set(); // the paragraphs that stand under Marked, so that they do not come again under In books
   rows = !terms.length ? lately(!!directory) : only !== 'all' ? found.hits[only] : some.flatMap(([id, , few], group) => {
     const limit = notesFirst && id === 'notes' ? 10 : Math.min(few, some.length === 1 ? 10 : 4);
-    const all = id === 'words' ? found.hits[id].filter(x => !marks.has(x.block)) : found.hits[id];
+    const all = found.hits[id];
     const keep = x => heldRows?.has(idOf(x));
     const before = locked && id !== was?.group && all.some(keep);
     const first = all.filter(x => keep(x) || (!before && (!exact || !x.longer) && (group >= lastTitle || !x.line)))
       .slice(0, Math.max(limit, locked ? all.filter(keep).length : 0));
     if (!before && id === 'notes' && all.at(-1)?.expand && !first.includes(all.at(-1))) first.push(all.at(-1));
-    if (id === 'marked') for (const x of first) marks.add(x.block);
     return first;
   });
   if (was) { const i = rows.findIndex(x => x.group === was.group && x.hash === was.hash && x.is === was.is && (x.name === was.name || (x.note && x.hash))); if (i >= 0) chosen = i; } // the one you had moved to, though more came before it
@@ -686,6 +1030,7 @@ function look(afresh = true) {
   if (none) list.append(h('p', { class: 'fi-none' }, found.why || 'Nothing found'));
   more(drawn, false); if (held) keep(held);
   if (list.classList.contains('fi-short')) fitList(locked ? chosen : 0);
+  syncListbox();
   wide = list.clientWidth; high = list.clientHeight;
   putBack(list, at, '.fi-hit');
   mark(afresh);
@@ -739,8 +1084,12 @@ function resume(x, read) {
   queueMicrotask(() => inHand(m => {
     if (!band.isConnected) return;
     const f = Math.min(1, Math.max(0, fraction || 0));
-    m.handLine(line, x.name, { at: [f, f, f], size: 3 });
-    const mark = h('i', { class: 'whole-at', style: { left: f * 100 + '%' } });
+    const w = line.clientWidth || 400;
+    const scale = parseFloat(getComputedStyle(line).getPropertyValue('--ax-scale')) || 1;
+    const inset = Math.min(0.14, (44 * scale) / w); // keeps the whole swell and mark inside the strand at 0 and 1
+    const pos = inset + f * (1 - 2 * inset);
+    m.handLine(line, x.name, { at: [pos, pos, pos], size: 3 });
+    const mark = h('i', { class: 'whole-at', style: { left: pos * 100 + '%' } });
     band.append(mark); m.handMark(mark, 44);
   }));
   return [band, h('p', { class: 'fi-text' + (x.you ? ' mk-you' : '') }, words)];
@@ -749,18 +1098,21 @@ function resume(x, read) {
 function sampleOf(w, match) {
   const p = store.get('place.' + w.id, null);
   if (!p?.textId || !p.block) return match;
-  return { chapter: { id: p.textId }, block: p.block, hash: '#reader/' + p.textId + '?at=' + p.block, saved: true, match };
+  return { chapter: { id: p.textId }, block: p.block, hash: '#reader/' + p.textId + '?at=' + p.block, saved: true, match, work: w };
 }
 function sample(p) {
   const t = A.get(p.chapter.id), block = t?.blocks?.find(b => b.id === p.block);
   if (!block?.text && p.match) return sample(p.match);
   if (!block?.text && p.saved) {
-    const first = t?.blocks?.find(b => b.text?.length > 50) || t?.blocks?.find(b => b.text?.trim());
+    const fall = t || (p.work && firstChapter(A.get(p.work.id) || p.work));
+    const first = fall?.blocks?.find(b => b.text?.length > 50) || fall?.blocks?.find(b => b.text?.trim());
     if (first) return h('p', { class: 'fi-text' }, passageText(first.text, first));
   }
   if (!block?.text && !p.line) return null;
+  const w = (t?.workId ? A.get(t.workId) : null) || p.work || null;
+  const chName = chapterNameAt(w, { textId: p.chapter.id, block: p.block }, t);
   return h('button', { type: 'button', class: 'fi-sample', onclick: () => open(p) },
-    h('span', { class: 'fi-over' }, p.saved ? joined(['Where you stopped', t.title]) : p.chapter.title),
+    h('span', { class: 'fi-over' }, p.saved ? joined(['Where you stopped', chName]) : p.chapter.title),
     h('span', { class: 'fi-text' }, passageText(block?.text || p.line, block)));
 }
 /** Draws the next rows, as far as they are wanted. */
@@ -781,6 +1133,7 @@ function more(upTo = shown + 60, loadMore = true) {
   }
   if (!first && only === 'all') for (const g of groups) if (!rows.some(x => x.group === g.id)) list.append(heading(g));
   if (!make.hidden && make !== list.lastChild) list.append(make);
+  syncListbox();
   cutLines([...list.querySelectorAll('.fi-line')].filter(el => el.closest('.fi-hit').dataset.i >= first));
   if (loadMore && rows.length && shown > rows.length - 40 && rows.at(-1).group === 'words' && only === 'words') further();
 }
@@ -799,22 +1152,25 @@ function mark(into = true, moved = false) {
   const provisional = rows[chosen]?.longer && asked.get(typed) === null && !selection?.moved;
   underline(now); aside = null; show(directory || provisional ? null : rows[chosen]);
 }
+let underlineRaf = 0;
 /** The chosen row has a line under it in the hand of the theme, thick under what was found. */
 function underline(row, afresh = false) {
+  if (underlineRaf) { cancelAnimationFrame(underlineRaf); underlineRaf = 0; }
   for (const old of list.querySelectorAll('.fi-hand')) if (afresh || old.parentNode !== row) old.remove();
   if (!row || row.lastChild?.matches?.('.fi-hand')) return;
-  const el = h('i', { class: 'fi-hand', 'aria-hidden': 'true' }), marks = [...row.querySelectorAll('.fi-line mark, .fi-name mark')]; row.append(el); inHand(m => m.handLine(el, row.id, { under: marks, size: 1.25 }));
+  const el = h('i', { class: 'fi-hand', 'aria-hidden': 'true' }), marks = [...row.querySelectorAll('.fi-line mark, .fi-name mark')];
+  row.append(el);
+  underlineRaf = requestAnimationFrame(() => {
+    underlineRaf = 0;
+    if (!el.isConnected) return;
+    inHand(m => el.isConnected && m.handLine(el, row.id, { under: marks, size: 1.25 }));
+  });
 }
 /** The chapter a book begins with, past the title page and the thanks. */
 function firstChapter(book) {
   const texts = A.isWorkTextsLoaded(book.id) ? (book.anchorTexts || []).map(id => A.get(id)).filter(Boolean) : [];
   return texts.find(t => /^\W*(chapter|book|canto|part|letter)?\s*(1|i|one|the first)\b/i.test([t.label, t.title].join(' '))) || texts.find(t => t.words > 800) || texts[0];
 }
-/** A paragraph of yours as it reads, without the marks that only mean something in the source. A line that is only a picture has no words. */
-export const asSpoken = s => s
-  .replace(/^[ \t]*!\[[^\]]*\]\([^)]*\)[ \t]*$/gm, '').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-  .replace(/^[ \t]*(?:[-*+]|#{1,6}|>)[ \t]+/gm, '')
-  .replace(/(?<![\p{L}\p{N}*_])(\*{1,3}|_{1,3})(?=\S)([^\n]*?\S)\1(?![\p{L}\p{N}*_])/gu, '$2').trim();
 /** The same of what you write yourself: its first long paragraph, or its first words. */
 function firstWords(piece) {
   for (const c of piece.chapters) { const all = msParas(c.text).map(asSpoken).filter(p => /[\p{L}\p{N}]/u.test(p)); if (all.length) return all.find(p => p.length > 160) || all[0]; }
@@ -822,7 +1178,10 @@ function firstWords(piece) {
 }
 /** Fetches what `show` needs of a chapter, or of the chapter a book begins with. Fails when there is none, so that it is not asked for twice. */
 async function bring(x) {
-  if (x.chapter) return A.loadText(x.chapter.id, { prefetch: false });
+  if (x.chapter) {
+    try { return await A.loadText(x.chapter.id, { prefetch: false }); }
+    catch (e) { if (!x.work) throw e; }
+  }
   await openBook(x.work.id); const t = firstChapter(A.get(x.work.id) || x.work);
   if (!t || hasWords(t.id)) throw new Error('nothing more'); await A.loadText(t.id, { prefetch: false });
 }
@@ -894,6 +1253,7 @@ function lineOver(x) {
     if (!got.at.length) { room.hidden = true; return; }
     if (!whole) { inHand(() => { if (room.isConnected && sought === by) put(got); }); return; }
     if (line?.key === key) line.it.at(w.here); else {
+      line?.it?.stop?.();
       const chapters = got.chapters.map(([f, id, title]) => ({ f, id, title }));
       line = { key, it: whole.wholeLine({ name: w.of.short || w.of.title, words: sought.trim(), chapters, here: w.here, hits: got.at.map(([f, block, i, n]) => ({ f, block, n, chapter: chapters[i].id })), go: hit => toPlace(w, chapters.find(c => c.id === hit.chapter), hit) }) };
     }
@@ -933,28 +1293,48 @@ function showIt(x, failed) {
     return;
   }
   if (!x || (!x.hash && !(x.text || []).length)) { see.replaceChildren(); return; }
-  const book = x.work, begins = book && !x.chapter && x.group === 'books' && !x.passage, chapter = x.chapter ? A.get(x.chapter.id) : begins ? firstChapter(book) : null;
+  const book = x.work, begins = book && !x.chapter && x.group === 'books' && !x.passage;
+  const rawChapter = x.chapter ? A.get(x.chapter.id) : begins ? firstChapter(book) : null;
+  const staleChapter = !!(x.chapter && book && !rawChapter && A.isWorkTextsLoaded(book.id));
+  const chapter = rawChapter || (staleChapter ? firstChapter(book) : null);
   const read = chapter && hasWords(chapter.id) ? chapter.blocks : null; // its words, once they are here
+  const passageReady = x.passage && (hasWords(x.passage.chapter.id) || (x.passage.work && A.isWorkTextsLoaded(x.passage.work.id) && !A.get(x.passage.chapter.id) && hasWords(firstChapter(A.get(x.passage.work.id) || x.passage.work)?.id)));
   let coming = null;
-  if (x.passage && !hasWords(x.passage.chapter.id)) coming = () => bring(x.passage);
+  if (x.passage && !passageReady) coming = () => bring(x.passage);
   else if (!read && (x.chapter || begins)) coming = () => bring(x);
   else if (x.note && !x.drawn) coming = () => readNote(x, was);
   if (coming && !failed) { const then = no => { if (searching() && (aside || rows[chosen]) === x) show(x, no); }; coming().then(() => then(false), () => was && then(true)).catch(() => {}); if (was) return; }
   const keys = () => [...see.querySelectorAll('button, a[href], .whole-book')], held = was ? keys().indexOf(document.activeElement) : -1, hold = () => { const to = keys()[held]; if (!to) return; if (to.matches('.fi-place')) for (const x of to.parentNode.children) x.tabIndex = x === to ? 0 : -1; to.focus({ preventScroll: true }); }; // the keyboard stays on Open, or where it was
   standing = { x, typed };
-  const said = !x.asked && !x.quoted && (x.by || x.agent), named = (name) => h('h2', { class: 'fi-title' + (String(name).length > 26 ? ' long' : '') + (x.asked ? ' mk-you' : said ? ' voice' : ''), 'data-agent': said || null, ...capitals(name) }, name); // a question is yours, whoever answered it
+  const kept = (s) => together(String(s || '')).map(([t, stay]) => (stay ? h('span', { class: 'fi-keep' }, t) : t));
+  const fitTitle = () => {
+    const t = see.querySelector('.fi-title');
+    if (!t) return;
+    const room = t.parentElement?.clientWidth || t.clientWidth;
+    for (const cls of ['long', 'longer']) {
+      const lh = parseFloat(getComputedStyle(t).lineHeight) || 40;
+      t.style.overflowWrap = 'normal';
+      const splitWord = room > 0 && t.scrollWidth > room + 1;
+      t.style.overflowWrap = '';
+      if (!splitWord && t.getBoundingClientRect().height <= lh * 2.35) break;
+      t.classList.add(cls);
+    }
+  };
+  const shortOpen = (w) => openLabel(w).split(',')[0];
+  const said = !x.asked && !x.quoted && (x.by || x.agent), named = (name) => h('h2', { class: 'fi-title' + (String(name).length > 26 ? ' long' : '') + (x.asked ? ' mk-you' : said ? ' voice' : ''), 'data-agent': said || null, ...capitals(name) }, ...kept(name)); // a question is yours, whoever answered it
   const openBeside = notesFirst && x.note && state.route?.surface === 'studio' && !!state.place?.desk?.showNote;
   const header = () => h('header', null,
     h('div', null, h('p', { class: 'fi-over' }, x.chapter ? joined([book.author, book.short || book.title]) : x.under), named(x.chapter ? x.chapter.title : x.name || (book && (book.short || book.title)) || '')),
-    h('div', { class: 'fi-go' }, h('button', { type: 'button', class: 'primary', onclick: () => open(x) }, openBeside ? 'Beside' : (book && x.group === 'books') || x.piece ? openLabel(x.piece || book) : !terms.length ? (book ? 'Read' : x.you ? 'Write' : 'Open') : 'Open'), x.shelf ? h('button', { type: 'button', class: 'word', onclick: () => open({ hash: x.shelf }) }, 'On the shelf') : null));
+    h('div', { class: 'fi-go' }, h('button', { type: 'button', class: 'primary', onclick: () => open(x) }, openBeside ? 'Beside' : (book && x.group === 'books') || x.piece ? shortOpen(x.piece || book) : !terms.length ? (book ? 'Read' : x.you ? 'Write' : 'Open') : 'Open'), x.shelf ? h('button', { type: 'button', class: 'word', onclick: () => open({ hash: x.shelf }) }, 'On the shelf') : null));
+  const syncSeeFade = () => { see.classList.toggle('can-scroll', see.scrollHeight - see.scrollTop - see.clientHeight > 4); };
   if (!terms.length && x.group === 'Lately' && (x.work || x.you && !x.note)) {
-    see.replaceChildren(header(), ...resume(x, read)); hold(); return;
+    see.replaceChildren(header(), ...resume(x, read)); fitTitle(); hold(); syncSeeFade(); return;
   }
   const over = lineOver(x), lay = (...parts) => { // the line of the same book stays in the page, and so does the keyboard on it
     const all = parts.flat().filter(Boolean), i = over?.parentNode === see ? all.indexOf(over) : -1; if (i < 0) { see.replaceChildren(...all); return; }
     for (const old of [...see.childNodes]) if (old !== over) old.remove(); over.before(...all.slice(0, i)); over.after(...all.slice(i + 1));
   };
-  if (x.kept) { lay(header(), over, asKept(x.kept, read)); see.scrollTop = at; if (still) inSight(); hold(); return; }
+  if (x.kept) { lay(header(), over, asKept(x.kept, read)); fitTitle(); see.scrollTop = at; if (still) inSight(); hold(); syncSeeFade(); return; }
   const foot = read && x.block && chapter.footnotes?.find(f => f.id === x.block); // a note at the foot of the page is shown itself
   let around = foot ? foot.paragraphs.map(text => ({ id: foot.id, text })) : x.chapter ? read && read.slice(x.block ? Math.max(0, read.findIndex(b => b.id === x.block)) : 0).slice(0, 8) : null;
   const others = around && x.block && !x.less ? places(read, x.chapter).filter(p => p.b.id !== x.block) : [];
@@ -969,10 +1349,12 @@ function showIt(x, failed) {
     ...(x.below || []).map(b => h('p', { class: 'fi-text' + (b.agent || b.quoted ? '' : ' mk-you'), 'data-agent': (!b.quoted && b.agent) || null }, preview(b.words))),
     x.passage ? sample(x.passage) : first ? h('p', { class: 'fi-text' + (x.you ? ' mk-you' : '') }, first) : null,
     besides.length ? listOf(besides) : null);
+  fitTitle();
   see.scrollTop = at; const rest = see.querySelector('.fi-places'); // as many of the other places as you had come past
   for (let n = 0; rest && see.scrollTop < at - 1 && rest.children.length > n;) { n = rest.children.length; rest.more(); see.scrollTop = at; }
   if (still) inSight();
   hold();
+  syncSeeFade();
   const { theme, light } = document.documentElement.dataset, dress = theme + light;
   if (x.drawn) previewPictures();
   if (x.drawn && x.dress !== dress) { x.dress = dress; for (const d of x.drawn.querySelectorAll('[data-mermaid-done]:not([data-mermaid-fallback])')) delete d.dataset.mermaidDone; } // drawn for another theme
@@ -994,7 +1376,8 @@ function open(x) {
   const lost = () => { const a = document.activeElement; return !a || a === document.body || a.id === 'main'; };
   searchFor(false, true);
   if (inStudioBeside) { inStudioBeside(x.note); return; }
-  if (x.run && !x.hash) { x.run(); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); } // done where you are: so you are still there
+  if (x.run && (!x.hash || x.group === 'agents')) { x.run(); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); } // done where you are, or jumps to an agent answer and opens it
+  else if (typeof x.trailIndex === 'number') goToTrail(x.trailIndex);
   else if (x.back) history.go(-x.back);
   else { go(x.group === 'books' && x.work && !x.chapter ? openTarget(x.work.id) : foundBy(x, () => toWords(x))); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); }
 }
@@ -1013,7 +1396,7 @@ function commandsPage() {
 let savedSearch = null;
 /** Opens the quick note switcher (Ctrl+O): notes first, and in Studio opens the chosen note beside the page. */
 export function openNoteFinder() {
-  if (!notesFirst && !savedSearch) savedSearch = { typed, only, chosen };
+  if (!notesFirst && !savedSearch) savedSearch = directory ? { ...directory } : { typed, only, chosen };
   notesFirst = true;
   typed = ''; only = 'all'; chosen = 0;
   if (!host.hidden) {
@@ -1031,25 +1414,44 @@ export function openNoteFinder() {
   }).catch(() => {});
 }
 
+let listResize = null, hoverTimer = 0;
 /** Opens or closes it. keepFocus: leave the focus where what was chosen puts it. words: what to look for, brought from elsewhere. */
 export function searchFor(show = host.hidden, keepFocus = false, words = null, forNotes = false) {
+  const switchingFromNotes = show && !forNotes && notesFirst;
   if (show) notesFirst = !!forNotes;
-  if (show && words != null) { typed = words; only = 'all'; chosen = 0; }
-  if (show === !host.hidden) { if (show) { field.placeholder = notesFirst ? 'Open a note' : 'Search'; look(); field.select(); } return; }
+  if (show && words != null) { typed = words; only = 'all'; chosen = 0; if (!forNotes) savedSearch = null; }
+  else if (switchingFromNotes && savedSearch) { ({ typed, only, chosen } = savedSearch); savedSearch = null; }
+  if (show === !host.hidden) {
+    if (show) {
+      if (directory) { directory = null; browse.firstChild.textContent = 'Commands'; }
+      field.value = typed;
+      field.placeholder = notesFirst ? 'Open a note' : 'Search';
+      look();
+      field.focus();
+      field.select();
+    }
+    return;
+  }
+  if (show) from = document.activeElement;
   for (const id of ['head', 'main']) document.getElementById(id).inert = show;
   emit('search:visibility', show);
-  if (!show) { notesFirst = false; if (directory) { ({ typed, only, chosen } = directory); directory = null; } if (savedSearch) { ({ typed, only, chosen } = savedSearch); savedSearch = null; } host.hidden = true; plates?.disconnect(); stood = null; cancelAsking(); host.replaceChildren(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
-  emit('search:open'); inHand(() => {}); warmTitles();
+  if (!show) { stopReadingPoll(); clearTimeout(hoverTimer); hoverTimer = 0; clearTimeout(lineSoon); lineSoon = 0; notesFirst = false; if (directory) { ({ typed, only, chosen } = directory); directory = null; } if (savedSearch) { ({ typed, only, chosen } = savedSearch); savedSearch = null; } host.hidden = true; listResize?.disconnect(); listResize = null; plates?.disconnect(); plates = null; line?.it?.stop?.(); line = null; stood = null; listbox = null; cancelAsking(); host.replaceChildren(); whole?.pruneLines?.(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
+  emit('search:open'); inHand(() => {}); warmTitles(); warmBookPageModel();
   host.hidden = false;
-  from = document.activeElement;
-  field = h('input', { type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'hits', placeholder: notesFirst ? 'Open a note' : 'Search', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'go' });
+  field = h('input', { type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'hits-options', placeholder: notesFirst ? 'Open a note' : 'Search', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'go' });
   field.value = typed;
   make = h('button', { type: 'button', class: 'fi-make', 'aria-label': 'New note', hidden: true, ...keyed('Shift Enter'), onclick: toNamed });
-  chips = h('div', { class: 'fi-chips' }); list = h('div', { class: 'fi-list', id: 'hits', role: 'listbox', 'aria-label': 'Found' }); see = h('div', { class: 'fi-see', tabindex: -1 });
+  chips = h('div', { class: 'fi-chips' }); list = h('div', { class: 'fi-list', id: 'hits', 'aria-label': 'Found' }); listbox = h('div', { class: 'sr-only', id: 'hits-options', role: 'listbox', 'aria-label': 'Found' }); see = h('div', { class: 'fi-see', tabindex: -1 });
   browse = h('button', { type: 'button', class: 'word fi-browse', ...keyed('F2'), onclick: commandsPage }, 'Commands', h('kbd', { 'aria-hidden': 'true' }, 'F2'));
-  host.append(h('div', { class: 'fi-field' }, field, browse, h('button', { type: 'button', class: 'word', onclick: () => searchFor(false) }, 'Close')), chips, h('div', { class: 'fi-body' }, list, see));
+  const sheet = h('div', { class: 'fi-sheet' },
+    h('div', { class: 'fi-field' }, field, browse, h('button', { type: 'button', class: 'word', onclick: () => searchFor(false) }, 'Close')),
+    chips,
+    listbox,
+    h('div', { class: 'fi-body' }, list, see),
+  );
+  host.append(sheet);
   const got = asked.get(typed); asked.clear(); if (got) stood = { words: typed, got }; // since you closed it, something may have been written or taken out
-  study(); look(); field.focus(); field.select();
+  study(); look(); if (reading) scheduleReadingPoll(450); field.focus(); field.select();
   lastNotes().then(got => {
     const changed = recent.length || got.length;
     recent = got;
@@ -1058,31 +1460,39 @@ export function searchFor(show = host.hidden, keepFocus = false, words = null, f
 
   asks = false;
   field.addEventListener('input', () => {
+    stopReadingPoll();
     if (directory) { directory = null; field.placeholder = 'Search'; browse.firstChild.textContent = 'Commands'; }
     if (!asks) { asks = true; only = 'all'; } // what it was narrowed to was for what you looked for the last time
     typed = field.value; if (asked.get(typed)?.why) asked.delete(typed); // it failed: it is asked again when you type it again, and not whenever the list is drawn
     selection = null; chosen = 0; wanted = false; clearTimeout(soon); soon = 0;
     if (typed.trim().length === 1) soon = setTimeout(upToDate, 12);
     else look();
+    if (reading) scheduleReadingPoll(600);
   });
-  see.addEventListener('scroll', () => { if (see.scrollTop + 2 * see.clientHeight > see.scrollHeight) see.querySelector('.fi-places')?.more(); });
-  new ResizeObserver(() => { if (!list.clientWidth || (list.clientWidth === wide && list.clientHeight === high)) return; if (list.classList.contains('fi-short')) { look(false); return; } wide = list.clientWidth; const lines = [...list.querySelectorAll('.fi-line')]; for (const el of lines) el.replaceChildren(...foundBy(rowOf(el), () => inLine(lineOf(el)))); cutLines(lines); underline(list.querySelector('[aria-selected=true]'), true); }).observe(list);
+  see.addEventListener('scroll', () => { if (see.scrollTop + 2 * see.clientHeight > see.scrollHeight) see.querySelector('.fi-places')?.more(); see.classList.toggle('can-scroll', see.scrollHeight - see.scrollTop - see.clientHeight > 4); });
+  listResize?.disconnect();
+  listResize = new ResizeObserver(() => { see.classList.toggle('can-scroll', see.scrollHeight - see.scrollTop - see.clientHeight > 4); if (!list.clientWidth || (list.clientWidth === wide && list.clientHeight === high)) return; if (list.classList.contains('fi-short')) { look(false); return; } wide = list.clientWidth; const lines = [...list.querySelectorAll('.fi-line')]; for (const el of lines) el.replaceChildren(...foundBy(rowOf(el), () => inLine(lineOf(el)))); cutLines(lines); underline(list.querySelector('[aria-selected=true]'), true); });
+  listResize.observe(list);
   list.addEventListener('scroll', () => { if (list.scrollTop + 2 * list.clientHeight > list.scrollHeight) more(); });
   // The pointer chooses where it rests, not what it crosses on its way to Open.
-  let rest = 0;
-  list.addEventListener('pointermove', e => { clearTimeout(rest); const hit = e.target.closest('.fi-hit'); if (hit && Number(hit.dataset.i) !== chosen) rest = setTimeout(() => { if (hit.isConnected) { chosen = Number(hit.dataset.i); mark(false, true); staying(); } }, 80); });
-  list.addEventListener('pointerleave', () => clearTimeout(rest));
+  list.addEventListener('pointermove', e => { clearTimeout(hoverTimer); const hit = e.target.closest('.fi-hit'); if (hit && Number(hit.dataset.i) !== chosen) hoverTimer = setTimeout(() => { if (hit.isConnected) { chosen = Number(hit.dataset.i); mark(false, true); staying(); } }, 80); });
+  list.addEventListener('pointerleave', () => { clearTimeout(hoverTimer); hoverTimer = 0; });
   list.addEventListener('click', e => { const hit = e.target.closest('.fi-hit'); if (hit) { chosen = Number(hit.dataset.i); open(rows[chosen]); } });
 }
 /** The line you stood on was another book's: the keyboard goes back to what you typed. */
 const staying = () => { if (!host.contains(document.activeElement)) field.focus({ preventScroll: true }); };
 export const searching = () => !host.hidden;
 
-host.addEventListener('click', () => { if (searching() && document.activeElement === document.body) field.focus(); });
+host.addEventListener('click', e => {
+  if (!searching()) return;
+  if (e.target === host) { searchFor(false); return; }
+  if (document.activeElement === document.body) field.focus();
+});
 host.addEventListener('keydown', e => {
   if (e.key.length > 1 && e.key !== 'Escape') upToDate();
   const inField = e.target === field, place = e.target.closest('.fi-place'), page = Math.max(1, Math.floor(list.clientHeight / 60)), by = { ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page }[e.key];
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'o') { openNoteFinder(); }
+  else if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') { searchFor(true); }
   else if ((e.key === 'F2' && !e.altKey && !e.ctrlKey && !e.metaKey) || (directory && e.key === 'Escape')) { if (!e.repeat) commandsPage(); }
   else if (e.key === 'Escape') searchFor(false);
   else if (e.target.matches('.fi-group') && /^Arrow/.test(e.key)) {
@@ -1095,7 +1505,7 @@ host.addEventListener('keydown', e => {
   }
   else if (by) { chosen = Math.max(0, Math.min(rows.length - 1, chosen + by)); mark(true, true); staying(); }
   else if (e.key === 'Enter' && e.shiftKey && inField) { if (!toNamed()) return; }
-  else if (e.key === 'Enter' && inField) { if (asked.get(typed) === null && (!rows.length || !chosen && !aside && terms.length && !fixed())) wanted = true; else open(aside || rows[chosen]); } // an exact name may still arrive ahead of the first result
+  else if (e.key === 'Enter' && inField) { if (asked.get(typed) === null && (!rows.length || !chosen && !aside && !selection?.moved && terms.length)) wanted = true; else open(aside || rows[chosen]); } // nothing opens before all has come, unless you chose it
   else if (e.key === 'Enter' && e.target.closest('.whole-book')) open(aside || rows[chosen]);
   else if (e.key === 'Tab') { // it goes round inside
     const all = [...host.querySelectorAll('input, button:not([hidden]):not([tabindex="-1"]), .whole-book')], i = all.indexOf(document.activeElement) + (e.shiftKey ? -1 : 1);
@@ -1112,9 +1522,9 @@ function refreshResults() {
   const enter = wanted, got = asked.get(typed);
   if (!searching()) stood = null;
   else if (got) stood = { words: typed, got };
-  cancelAsking(); things = null; line = null; whereOf.clear(); asked.clear();
-  if (searching()) { look(false); wanted = enter; }
+  cancelAsking(); things = null; line?.it?.stop?.(); line = null; whereOf.clear(); asked.clear();
+  if (searching()) { if (!soon) look(false); wanted = enter; }
 } // what was found stands until the new answer is here: you stay where you are in the list, and an Enter still waits
-on('theme', () => { if (line?.it.el.isConnected && searching()) line.it.again(); else line = null; if (searching()) underline(list.querySelector('.fi-hit[aria-selected=true]'), true); }); // each theme draws them in its own hand
+on('theme', () => { if (line?.it.el.isConnected && searching()) line.it.again(); else { line?.it?.stop?.(); line = null; } if (searching()) underline(list.querySelector('.fi-hit[aria-selected=true]'), true); }); // each theme draws them in its own hand
 on('elsewhere', ({ changes }) => { if (searching() && (!changes || changes.some(c => c.kind === 'research'))) study(); });
-on('manuscripts:changed', () => { things = null; line = null; if (searching()) look(false); });
+on('manuscripts:changed', () => { things = null; line?.it?.stop?.(); line = null; if (searching() && !soon) look(false); });

@@ -59,7 +59,7 @@ html[data-light=night] .page.studio-projects {
 .sp-sheet-body.is-plan, .sp-sheet-body.is-thought { font-style: italic; }
 .sp-sheet-foot { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; padding-top: 5px; border-top: 1px solid color-mix(in srgb, var(--rule) 65%, transparent); font-family: var(--f-label); font-size: max(13px, var(--t-1)); color: var(--ink-soft); font-variant-numeric: oldstyle-nums; }
 .sp-stopped-mark { color: var(--accent-ink); font-weight: 600; }
-.sp-sheet-cap { margin-top: 14px; min-height: 30px; padding-right: 8px; font-family: var(--f-text); font-size: max(14px, var(--t-2)); line-height: 1.28; color: var(--ink); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.sp-sheet-cap { margin-top: 14px; min-height: 30px; padding-right: 8px; font-family: var(--f-text); font-size: max(14px, var(--t-2)); line-height: 1.28; color: var(--ink); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 
 .sp-hero-threads-wrap { position: relative; pointer-events: none; }
 .sp-hero-threads-wrap[hidden] { display: none; }

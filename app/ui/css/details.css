@@ -121,6 +121,25 @@
 .book-sheet[data-dir=rtl] .bs-under {
   padding: calc(14 * var(--u)) 0 0 calc(32 * var(--u));
 }
+.bs-desc-slot[hidden] { display: none; }
+.bs-desc {
+  font-family: var(--f-text);
+  font-size: var(--t-3);
+  line-height: 1.54;
+  color: var(--ground-ink);
+  text-wrap: pretty;
+  max-width: 58ch;
+}
+.bs-desc p { margin: 0; }
+.bs-desc p + p { margin-top: calc(8 * var(--u)); }
+.bs-desc .bk-desc-more {
+  margin-top: calc(6 * var(--u));
+  padding: 0;
+  height: auto;
+  font-size: var(--t-2);
+  color: var(--ground-soft);
+}
+.bs-desc .bk-desc-more:hover, .bs-desc .bk-desc-more:focus-visible { color: var(--ground-ink); }
 .bs-note-wrap {
   position: relative;
   display: grid;
@@ -218,6 +237,7 @@
   margin: 0;
   padding: 0;
   height: auto;
+  min-height: calc(24 * var(--u));
   font-size: inherit;
   color: var(--ground-ink);
 }
@@ -311,6 +331,33 @@
   font-style: italic;
   color: var(--p-you, var(--ground-ink));
 }
+.bs-focus-q {
+  margin: 0;
+  font-family: var(--f-you, var(--f-text));
+  font-size: clamp(calc(16 * var(--u)), 1.25vw, calc(19 * var(--u)));
+  line-height: 1.46;
+  color: var(--ground-ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.bs-focus-ans {
+  margin: calc(10 * var(--u)) 0 0;
+  padding-left: calc(14 * var(--u));
+  border-left: 2px solid var(--q-ink, var(--accent));
+  font-family: var(--f-text);
+  font-size: calc(15 * var(--u));
+  line-height: 1.5;
+  color: var(--ground-soft);
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.bs-focus-ans[data-agent=claude] { --q-ink: var(--v-claude, var(--p-claude)); }
+.bs-focus-ans[data-agent=codex] { --q-ink: var(--v-codex, var(--p-codex)); }
+.bs-focus-ans[data-agent=antigravity] { --q-ink: var(--v-antigravity, var(--p-antigravity)); }
 
 .bs-opening-scene {
   margin: 0 0 calc(12 * var(--u));
@@ -325,6 +372,7 @@
   font-size: clamp(calc(16 * var(--u)), 1.25vw, calc(19 * var(--u)));
   line-height: 1.56;
   color: var(--ground-ink);
+  overflow-wrap: anywhere;
 }
 .bs-opening-p:last-child { margin-bottom: 0; }
 .bs-speaker {
@@ -348,7 +396,11 @@
   overflow-y: auto;
   overflow-x: hidden;
   position: relative;
-  padding-bottom: calc(64 * var(--u));
+  padding-bottom: calc(24 * var(--u));
+  --bs-top-fade: 0px;
+  --bs-bot-fade: 0px;
+  -webkit-mask-image: linear-gradient(transparent 0, #000 var(--bs-top-fade), #000 calc(100% - var(--bs-bot-fade)), transparent 100%);
+  mask-image: linear-gradient(transparent 0, #000 var(--bs-top-fade), #000 calc(100% - var(--bs-bot-fade)), transparent 100%);
 }
 .bs-virt-stage { position: relative; width: 100%; }
 .bs-virt-row { position: absolute; left: 0; right: 0; box-sizing: border-box; }
@@ -372,6 +424,10 @@
   background: var(--slip-mark, #d4a63a);
 }
 .bs-dot.is-note { background: var(--p-you, var(--accent)); }
+.bs-dot.is-question { background: var(--q-ink, var(--s-claude, var(--accent))); }
+.bs-dot.is-question[data-agent=claude] { --q-ink: var(--v-claude, var(--p-claude)); }
+.bs-dot.is-question[data-agent=codex] { --q-ink: var(--v-codex, var(--p-codex)); }
+.bs-dot.is-question[data-agent=antigravity] { --q-ink: var(--v-antigravity, var(--p-antigravity)); }
 .bs-pg {
   font-family: var(--f-label);
   font-size: max(13px, var(--t-1, 13px));
@@ -399,6 +455,14 @@
   font-size: calc(14 * var(--u));
   font-style: italic;
   color: var(--p-you, var(--ground-soft));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bs-snip-ans {
+  font-family: var(--f-text);
+  font-size: calc(14 * var(--u));
+  color: var(--ground-soft);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -503,7 +567,7 @@
   .bs-canvas-wrap { flex: none; height: clamp(180px, 42vh, 320px); max-height: none; }
   .bs-margin { border-left: 0; border-top: 1px solid var(--rule); padding: calc(20 * var(--u)) 0 calc(28 * var(--u)); overflow: visible; }
   .bs-list-wrap { flex: none; }
-  .bs-list, .bs-chaps { flex: none; overflow: visible; padding-bottom: 0; }
+  .bs-list, .bs-chaps { flex: none; overflow: visible; padding-bottom: 0; max-height: none !important; -webkit-mask-image: none; mask-image: none; }
   .bs-under { padding-inline: 0; }
 }
 @media (max-width: 53.6875em) {

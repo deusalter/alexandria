@@ -4,13 +4,14 @@ import { addingLine, chooseFiles, howMany, lost, waitsFor } from '../adding.js';
 import { A, api, canOpen, date, known, putNote, refresh } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
+import { chapterNameAt } from '../found-headings.js';
 import { inSight, putBack } from '../in-sight.js';
 import { fold } from '../match.js';
 import { openMenu } from '../menu.js';
 import { count, toast } from '../pieces.js';
 import { behind, back, go, openTarget } from '../router.js';
 import { store } from '../store.js';
-import { currentTheme, slot } from '../themes.js';
+import { coming, currentTheme, slot } from '../themes.js';
 
 const FROM = { kindle: 'Kindle', kobo: 'Kobo', readwise: 'Readwise', koreader: 'KOReader', 'apple-books': 'Apple Books', 'moon-reader': 'Moon+ Reader', hypothesis: 'Hypothesis', calibre: 'Calibre' };
 const url = '/api/import/highlights/waiting';
@@ -38,7 +39,8 @@ function lostBooks() {
   const books = new Map();
   for (const a of lost()) {
     const w = A.get(a.workId), t = known(a.textId); if (!books.has(w.id)) books.set(w.id, { key: 'yours:' + w.id, title: w.title, author: w.author, source: 'yours', matchedWorkId: w.id, items: [] });
-    books.get(w.id).items.push({ id: a.id, quote: a.quote, note: a.note, date: a.date, location: [t && (t.label || t.title), a.waits === 'twice' && 'stands twice now'].filter(Boolean).join(' · '), was: canOpen(a.textId) ? `#reader/${a.textId}?at=${a.target}` : null });
+    const chName = chapterNameAt(w, { textId: a.textId, block: a.target }, t);
+    books.get(w.id).items.push({ id: a.id, quote: a.quote, note: a.note, date: a.date, location: [chName, a.waits === 'twice' && 'stands twice now'].filter(Boolean).join(' · '), was: canOpen(a.textId) ? `#reader/${a.textId}?at=${a.target}` : null });
   }
   return [...books.values()];
 }
@@ -99,7 +101,7 @@ export function mountWaiting(page, app) {
   function draw() { drawWords(); if (shelf._update) shelf._update(ctx); }
 
   async function load() {
-    const got = await api('GET', url), all = [...lostBooks(), ...got.books]; howMany.last = got.total + lost().length; title.textContent = waitsFor();
+    const got = await api('GET', url), all = [...lostBooks(), ...got.books]; howMany.set(got.total); title.textContent = waitsFor();
     if (gone) return;
     if (!all.length) { go('#library', { replace: true }); return; }
     const was = store.get('waitSel', null);
@@ -108,7 +110,11 @@ export function mountWaiting(page, app) {
     ctx = { alone: books.length === 1, all: books, works: books, groups: [{ name: '', ids: books.map(b => b.id) }], selected: chosen, still: true, bare: true, matches: null,
       select(id) { ctx.selected = id; store.set('waitSel', inHand().key); list.scrollTop = 0; draw(); }, open: id => { const w = here(books.find(b => b.id === id)); if (w) app.go(openTarget(w.id)); else chooseFiles(); },
       room: () => ({ row: shelf.clientHeight, case: shelf.clientHeight }) };
-    if (!shelf._update) { if (currentTheme().outlines) slot('shelf', shelf, ctx, names); else names(shelf, ctx); }
+    if (!shelf._update) {
+      const wait = currentTheme().outlines && coming('shelf');
+      if (wait) { await wait.catch(() => {}); if (gone) return; }
+      if (currentTheme().outlines) slot('shelf', shelf, ctx, names); else names(shelf, ctx);
+    }
     draw();
   }
   load().catch(e => { if (!gone) { toast(e.message, 6000); go('#library', { replace: true }); } });

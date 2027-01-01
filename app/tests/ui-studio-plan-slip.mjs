@@ -357,9 +357,12 @@ await studioSuite(({ t, check, open, here, within }) => [
       await p.keyboard.type('Harbour Bell');
       equal(await p.inputValue('.desk-panel .pp-name'), 'Harbour Bell', `${theme}: New chapter name took every immediate key`);
       await p.keyboard.press('Enter');
+      // The page goes to the new chapter and its address with it. A menu opened while the address changes is closed again
+      await p.waitForFunction(() => location.hash.endsWith('/03') && document.activeElement?.closest('.cm-content'));
+      await focusEditor();
+      await p.waitForFunction(() => location.hash.endsWith('/01'));
 
       // 6. Insert -> Margin note (comment) and type AT ONCE
-      await focusEditor();
       await p.click('.desk-host .read-foot button:text-is("Insert")');
       await p.waitForSelector('.menu-list button:text-is("Margin note")');
       await p.click('.menu-list button:text-is("Margin note")');

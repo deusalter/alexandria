@@ -3,6 +3,17 @@
 // nearer, and the dashes are the titles.
 const HEADING = '"Tiny5", "Departure Mono", monospace';
 const HAND = '"La Belle Aurore", "Redaction", cursive';
+const HAS_TINY5 = /^[ -~\u00a0-\u0182\u0218-\u021b\u1e00-\u1e95\u1e9e\u2013\u2014\u2018-\u201a\u201c-\u201e\u2020\u2022\u2026\u2032\u2033\u2039\u203a\u20ac\u2122\u2191\u2193]*$/;
+const dprOf = () => Math.min((typeof devicePixelRatio === 'number' && devicePixelRatio) || 1, 2);
+function scaleFor(text, px) {
+  const dpr = dprOf(), nfc = text.normalize('NFC');
+  if (HAS_TINY5.test(nfc)) {
+    const sc = Math.max(Math.max(2, Math.round(dpr * 1.5)), Math.round((px * dpr) / 8));
+    return { tiny: true, sc, k: sc / dpr, em: (8 * sc) / dpr };
+  }
+  const devPx = Math.max(12, Math.round(px * dpr));
+  return { tiny: false, sc: 1, k: 1 / dpr, em: devPx / dpr, devPx };
+}
 
 /* eye(): { x, y, z, w, h, home } what the window shows: the middle, pixels to a unit, its size, and z with all in view;
    clouds(): the books' places [{ x, y, r }], or null while they are still moving; sea(): what the window shows of the map with all in
@@ -32,7 +43,11 @@ export const page = ({ eye, clouds, sea, ink, bring, lies, plot = () => null, fo
   }
   // The name of a folder over its column, in at most two lines: disambiguated names put the parent smaller on the first line.
   // What does not fit in them ends in an ellipsis: no name runs into the next one, or out of the page.
-  const wideAt = (text, px) => { measure.font = `${Math.round(px / 1.5)}px ${HEADING}`; return Math.ceil(measure.measureText(text).width) * 1.5 + 6; };
+  const wideAt = (text, px) => {
+    const s = scaleFor(text, px);
+    measure.font = s.tiny ? '8px "Tiny5"' : `${s.devPx}px sans-serif`;
+    return Math.ceil(measure.measureText(text.normalize('NFC')).width) * s.k + 4;
+  };
   function cut(text, px, room, more = false) {
     if (!more && wideAt(text, px) <= room) return text;
     const signs = [...new Intl.Segmenter().segment(text)].map((g) => g.segment);
@@ -74,7 +89,7 @@ export const page = ({ eye, clouds, sea, ink, bring, lies, plot = () => null, fo
       for (const f of [...folders.keys()].sort((a, b) => folders[b].notes.length - folders[a].notes.length)) {
         const c = tall.indexOf(Math.min(...tall)), left = sheet.x - sheet.w / 2 + c * (wide + gap); let at = tall[c] + (tall[c] ? head * 0.55 : 0), run = 0;
         const block = put && { f, x: left, y: sheet.y - sheet.h / 2 + at + head / 2, px, lines: lines[f], top: at, w: wide }; if (put) heads.push(block);
-        if (lines[f].length > 0) at += head * (1.12 + 0.88 * (lines[f].length - 1));
+        if (lines[f].length > 0) at += head * (1.22 + 0.96 * (lines[f].length - 1));
         for (const k of folders[f].notes) {
           const w = Math.min(wide, long[k] * u); if (run && run + w > wide) { run = 0; at += u * lineStep; }
           if (put) { X[k] = left + run + w / 2; Y[k] = sheet.y - sheet.h / 2 + at + u; L[k] = w; } run += w + u * (count <= 20 ? 1.55 : 1.25);
@@ -86,11 +101,14 @@ export const page = ({ eye, clouds, sea, ink, bring, lies, plot = () => null, fo
     // As many columns as let your notes be largest, but no more than the names have room for; and smaller names rather than a page that
     // is all names. Then the page is as tall as what is written on it, in the middle of its place.
     const most = Math.max(1, Math.min(count <= 4 ? 1 : count <= 20 ? 3 : 4, folders.length)); let best = null;
+    const minColPx = eye().w >= 1600 ? 21 : 15;
     for (cols = 1; cols <= most; cols++) {
-      if (cols > 1 && names.filter((n) => n && wideAt(n, 21) > across(cols) * z).length > names.length / 4) break;
+      if (cols > 1 && (across(cols) * z < 68 || names.filter((n) => n && wideAt(n, minColPx) > across(cols) * z).length > names.length / 4)) break;
       const large = eye().w >= 1600 ? 3 : 0;
       const preferred = (count <= 20 ? 27 : 25) + large;
-      heading(names.every((n) => !n || wideAt(n, preferred) <= across(cols) * z) ? preferred : 22 + large); while (px > 14 && set(1.2 / z) > sheet.h) heading(px - 2);
+      let startPx = names.every((n) => !n || wideAt(n, preferred) <= across(cols) * z) ? preferred : 22 + large;
+      while (startPx > minColPx && names.filter((n) => n && wideAt(n, startPx) > across(cols) * z).length > names.length / 4) startPx -= 2;
+      heading(startPx); while (px > 14 && set(1.2 / z) > sheet.h) heading(px - 2);
       let lo = 0.2 / z, hi = (count <= 20 ? 22 : all.length ? 11 : 15) / z; for (let t = 0; t < 22; t++) { const m = (lo + hi) / 2; if (set(m) <= sheet.h) lo = m; else hi = m; }
       const tall = set(lo); if (!best || lo > best.u * 1.02 || (lo > best.u * 0.98 && tall < best.tall)) best = { u: lo, cols, px, tall };
     }
@@ -105,13 +123,48 @@ export const page = ({ eye, clouds, sea, ink, bring, lies, plot = () => null, fo
   // the names of folders in your hand, on the same coarse grain as everything here
   const PAD = 15, paper = (v) => { const a = v.w / 2 + (sheet.x - sheet.w / 2 - v.x) * v.z - PAD, b = v.h / 2 + (sheet.y - sheet.h / 2 - v.y) * v.z - PAD; return [a, b, a + sheet.w * v.z + 2 * PAD, b + sheet.h * v.z + 2 * PAD]; };
   lies?.(() => sheet && paper(eye()), () => sheet && [sheet.x - sheet.w / 2 - PAD / laid, sheet.y - sheet.h / 2 - PAD / laid, sheet.x + sheet.w / 2 + PAD / laid, sheet.y + sheet.h / 2 + PAD / laid]);
-  const plates = new Map(); Promise.all([HAND, HEADING].map(font => document.fonts?.load(`20px ${font}`))).then(() => { if (sheet) { plates.clear(); sheet = null; } });
+  const plates = new Map();
+  Promise.all([document.fonts?.load('8px "Tiny5"'), document.fonts?.load(`20px ${HAND}`)]).then(() => { if (sheet) { plates.clear(); sheet = null; } });
   function plate(text, px, colour) {
-    const key = text + px + colour; let c = plates.get(key); if (c) return c;
-    const small = Math.round(px / 1.5); measure.font = `${small}px ${HEADING}`; c = document.createElement('canvas'); c.width = Math.ceil(measure.measureText(text).width) + 6; c.height = Math.ceil(small * 1.7);
-    const p = c.getContext('2d', { willReadFrequently: true }); p.font = measure.font; p.fillStyle = colour; p.textBaseline = 'middle'; p.fillText(text, 2, c.height / 2);
-    const d = p.getImageData(0, 0, c.width, c.height); for (let q = 3; q < d.data.length; q += 4) d.data[q] = d.data[q] > 105 ? 255 : 0; p.putImageData(d, 0, 0);
-    if (plates.size > 60) plates.clear(); plates.set(key, c); return c;
+    const nfc = text.normalize('NFC'), s = scaleFor(nfc, px);
+    const key = s.tiny ? `t|${nfc}|${colour}` : `o|${nfc}|${s.devPx}|${colour}`;
+    let c = plates.get(key);
+    if (!c) {
+      const fPx = s.tiny ? 8 : s.devPx, font = s.tiny ? '8px "Tiny5"' : `${fPx}px sans-serif`;
+      measure.font = font;
+      const rawW = Math.ceil(measure.measureText(nfc).width) + 6, rawH = Math.ceil(fPx * (s.tiny ? 1.75 : 1.6)) + 4;
+      const tmp = document.createElement('canvas'); tmp.width = rawW; tmp.height = rawH;
+      const p = tmp.getContext('2d', { willReadFrequently: true });
+      p.font = font; p.fillStyle = colour; p.textBaseline = 'alphabetic';
+      p.fillText(nfc, 2, Math.round(fPx * 1.15) + 1);
+      const d = p.getImageData(0, 0, rawW, rawH).data, thresh = s.tiny ? 170 : 110;
+      let minX = rawW, maxX = -1, minY = rawH, maxY = -1;
+      for (let yy = 0; yy < rawH; yy++) for (let xx = 0; xx < rawW; xx++) {
+        if (d[(yy * rawW + xx) * 4 + 3] >= thresh) {
+          if (xx < minX) minX = xx; if (xx > maxX) maxX = xx;
+          if (yy < minY) minY = yy; if (yy > maxY) maxY = yy;
+        }
+      }
+      if (maxX < minX) {
+        c = tmp;
+      } else {
+        const pad = 1, x0 = Math.max(0, minX - pad), y0 = Math.max(0, minY - pad);
+        const ow = Math.min(rawW - x0, maxX - x0 + 1 + pad), oh = Math.min(rawH - y0, maxY - y0 + 1 + pad);
+        c = document.createElement('canvas'); c.width = Math.max(1, ow); c.height = Math.max(1, oh);
+        const o = c.getContext('2d'), img = o.createImageData(c.width, c.height), out = img.data;
+        for (let yy = 0; yy < c.height; yy++) for (let xx = 0; xx < c.width; xx++) {
+          const si = ((yy + y0) * rawW + (xx + x0)) * 4;
+          if (d[si + 3] >= thresh) {
+            const di = (yy * c.width + xx) * 4;
+            out[di] = d[si]; out[di + 1] = d[si + 1]; out[di + 2] = d[si + 2]; out[di + 3] = 255;
+          }
+        }
+        o.putImageData(img, 0, 0);
+      }
+      if (plates.size > 120) plates.clear();
+      plates.set(key, c);
+    }
+    return { c, k: s.k, sc: s.sc, tiny: s.tiny };
   }
   return {
     get ink() { return ink().ink; }, get halo() { return ink().paper; }, get thread() { return ink().ink; }, titleSize: 21, world: true,
@@ -133,7 +186,7 @@ export const page = ({ eye, clouds, sea, ink, bring, lies, plot = () => null, fo
     },
     dots(pen, shade) {
       if (!view) return; const u = unit * view.z, tall = Math.max(1, u * 0.62), read = u >= 7.5; pen.fillStyle = ink().ink; if (read) { pen.font = this.font(u * 1.5); pen.textBaseline = 'middle'; }
-      const g = devicePixelRatio || 1, snap = (v) => Math.round(v * g) / g;
+      const g = (typeof devicePixelRatio === 'number' && devicePixelRatio) || 1, snap = (v) => Math.round(v * g) / g;
       for (let k = 0; k < count; k++) {
         if (!seen[k]) continue; pen.globalAlpha = shade(k);
         if (read) pen.fillText(notes.title(k), x[k] - r[k], y[k], 2 * r[k] + 1); else pen.fillRect(snap(x[k] - r[k]), snap(y[k] - tall / 2), Math.max(1.5, snap(2 * r[k])), Math.max(1 / g, snap(tall)));
@@ -147,29 +200,44 @@ export const page = ({ eye, clouds, sea, ink, bring, lies, plot = () => null, fo
       if (!view) return; pen.imageSmoothingEnabled = false;
       const fb = foot?.();
       const hitsFoot = (x0, y0, x1, y1) => fb && x0 < fb[2] && x1 > fb[0] && y0 < fb[3] && y1 > fb[1];
+      const dpr = dprOf(), snap = (v) => Math.round(v * dpr) / dpr;
       for (const h of heads) {
         if (!h.lines.length) continue;
         // nearer, a name grows less than its column; in a window that has become smaller it shrinks with it
-        const [a, b] = at(h.x, h.y), near = view.z / laid, px = Math.min(46, h.px * (near > 1 ? Math.pow(near, 0.7) : near)), k = 1.5;
+        const [a, b] = at(h.x, h.y), near = view.z / laid, px = Math.min(46, h.px * (near > 1 ? Math.pow(near, 0.7) : near)), colW = h.w * view.z;
         const keptLines = [];
         h.lines.forEach((line, i) => {
           const yLine = b + i * px * 1.06;
           if (line.pre) {
-            const pPx = Math.max(6, Math.floor(px * 0.78)), mPx = Math.max(6, Math.floor(px));
-            const c1 = plate(line.pre, pPx, ink().ink), c2 = plate(line.main, mPx, ink().ink);
-            const x0 = Math.round(a - 3), y0 = Math.round(yLine - Math.max(c1.height, c2.height) * k / 2), x1 = x0 + (c1.width - 3 + c2.width) * k, y1 = y0 + Math.max(c1.height, c2.height) * k;
+            const pPx = Math.max(8, Math.floor(px * 0.78)), mPx = Math.max(8, Math.floor(px));
+            const p1 = plate(line.pre, pPx, ink().ink);
+            let mainText = line.main, p2 = plate(mainText, mPx, ink().ink);
+            const w1 = p1.c.width * p1.k, h1 = p1.c.height * p1.k;
+            let w2 = p2.c.width * p2.k, h2 = p2.c.height * p2.k;
+            if (w1 + w2 + 2 > colW) {
+              mainText = cut(mainText, mPx, Math.max(8, colW - w1 - 2));
+              p2 = plate(mainText, mPx, ink().ink);
+              w2 = p2.c.width * p2.k; h2 = p2.c.height * p2.k;
+            }
+            const x0 = snap(a - 2), y0 = snap(yLine - Math.max(h1, h2) / 2), x1 = x0 + w1 + w2 + 2, y1 = y0 + Math.max(h1, h2);
             if (hitsFoot(x0, y0, x1, y1)) return;
-            pen.globalAlpha = shade(h.f) * 0.86; pen.drawImage(c1, x0, Math.round(yLine - c1.height * k / 2 + px * 0.04), c1.width * k, c1.height * k);
-            pen.globalAlpha = shade(h.f); pen.drawImage(c2, Math.round(a - 3 + (c1.width - 3) * k), Math.round(yLine - c2.height * k / 2), c2.width * k, c2.height * k);
-            headBoxes.push([x0, y0, x1, y1]); keptLines.push(`${line.pre} ${line.main}`);
+            pen.globalAlpha = shade(h.f) * 0.86; pen.drawImage(p1.c, x0, snap(yLine - h1 / 2 + px * 0.04), w1, h1);
+            pen.globalAlpha = shade(h.f); pen.drawImage(p2.c, snap(x0 + w1 + 2), snap(yLine - h2 / 2), w2, h2);
+            headBoxes.push([x0, y0, x1, y1]); keptLines.push(`${line.pre} ${mainText}`);
           } else {
-            const lPx = Math.max(6, Math.floor(line.fit ? px * line.fit : (line.small ? px * 0.78 : px)));
-            const c = plate(line.text, lPx, ink().ink);
-            const x0 = Math.round(a - 3), y0 = Math.round(yLine - c.height * k / 2);
-            if (hitsFoot(x0, y0, x0 + c.width * k, y0 + c.height * k)) return;
+            const lPx = Math.max(8, Math.floor(line.fit ? px * line.fit : (line.small ? px * 0.78 : px)));
+            let text = line.text, pl = plate(text, lPx, ink().ink);
+            let w = pl.c.width * pl.k, ht = pl.c.height * pl.k;
+            if (w > colW) {
+              text = cut(text, lPx, colW);
+              pl = plate(text, lPx, ink().ink);
+              w = pl.c.width * pl.k; ht = pl.c.height * pl.k;
+            }
+            const x0 = snap(a - 2), y0 = snap(yLine - ht / 2);
+            if (hitsFoot(x0, y0, x0 + w, y0 + ht)) return;
             pen.globalAlpha = shade(h.f) * (line.small ? 0.86 : 1);
-            pen.drawImage(c, x0, y0, c.width * k, c.height * k);
-            headBoxes.push([x0, y0, x0 + c.width * k, y0 + c.height * k]); keptLines.push(line.text);
+            pen.drawImage(pl.c, x0, y0, w, ht);
+            headBoxes.push([x0, y0, x0 + w, y0 + ht]); keptLines.push(text);
           }
         });
         if (keptLines.length) drawnHeads.push(keptLines.join('\n'));

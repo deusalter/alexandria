@@ -9,14 +9,15 @@ import { h } from '../dom.js';
 import { putAway } from '../formula.js';
 import { hand } from '../hand.js';
 import { inSight as sightOf, putBack as toSight, recall } from '../in-sight.js';
-import { go, hrefFor, redraw, replace } from '../router.js';
+import { go, hrefFor, isAutoPicked, redraw, replace } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { fold, holds, sameName, termsOf } from '../match.js';
-import { iso, longDate } from './dates.js';
+import { MONTHS, dayOf as calendarDay, iso, longDate } from './dates.js';
+import { daysNamed } from './day-names.js';
 import { allMarks, booksOf, finder, pieces } from './marks.js';
-import { announce, nothing, nowhere, toast } from '../pieces.js';
-import { arrow, openMenu } from '../menu.js';
+import { announce, clearToast, nothing, nowhere, rekeyToast, toast } from '../pieces.js';
+import { arrow, dots, openMenu } from '../menu.js';
 import { failed, sayUndo } from './undo.js';
 import { awaited } from '../versions.js';
 import { daysHref } from '../edge.js';
@@ -44,7 +45,11 @@ export const parent = p => p.split('/').slice(0, -1).join('/'),
 /* What the open page is, shared with mind/note.js: { page, col, leaf, side, find, folder, path, stop }. redrawAside: what the note leads to, and what leads to it. */
 let openPage = null;
 export const nowOpen = () => openPage;
-export const setOpen = P => (openPage = P);
+export const setOpen = P => {
+  openPage = P;
+  if (P && heard) { clearTimeout(heard); heard = null; forget(); }
+  return P;
+};
 /** A note just made by its name: it opens with the caret in it, once. */
 let made = null;
 export const nowMade = path => (made = path),
@@ -76,6 +81,213 @@ export const forget = folder => {
   allFolderList = null;
   emit('notes:changed'); // Search asks again
 };
+
+/** Updates a renamed note's entry inside its cached folder level immediately, returning a revert callback. */
+export function renameInLevels(from, to) {
+  const dir = normFolder(parent(from));
+  const lvl = levels.get(dir);
+  const base = to.split('/').pop();
+  const list = lvl ? (isNote(from) ? lvl.notes : lvl.files) : null;
+  const idx = list ? list.findIndex(x => x.path === from) : -1;
+  if (idx < 0) return () => {};
+  const prev = list[idx];
+  const next = { ...prev, path: to, name: base, ...(isNote(to) ? { title: stem(to) } : {}) };
+  list[idx] = next;
+  if (isNote(to)) lvl.notes = byName(lvl.notes, n => n.title || stem(n.path));
+  else lvl.files = byName(lvl.files, f => called(f.name));
+  let reverted = false;
+  return () => {
+    if (reverted) return;
+    reverted = true;
+    const curLvl = levels.get(dir);
+    const curList = curLvl ? (isNote(to) ? curLvl.notes : curLvl.files) : null;
+    const at = curList ? curList.findIndex(x => x.path === to) : -1;
+    if (at >= 0) {
+      curList[at] = prev;
+      if (isNote(from)) curLvl.notes = byName(curLvl.notes, n => n.title || stem(n.path));
+      else curLvl.files = byName(curLvl.files, f => called(f.name));
+    }
+  };
+}
+
+/** Invalidates only the touched folders and their ancestors, leaving unrelated cached folders intact. */
+export const forgetFolders = (foldersToDrop, { deep = false } = {}) => {
+  firstFolder = null;
+  allFolderList = null;
+  for (const raw of foldersToDrop) {
+    const f = normFolder(raw);
+    levels.delete(f);
+    for (const anc of ancestorsOf(f)) levels.delete(anc);
+    levels.delete('');
+    if (deep && f) {
+      const prefix = f + '/';
+      for (const k of [...levels.keys()]) if (k === f || k.startsWith(prefix)) levels.delete(k);
+    }
+  }
+  emit('notes:changed');
+};
+
+// Serialized queue for move/trash/undo mutations so rapid consecutive moves and immediate Step back never race.
+let opQueue = Promise.resolve();
+let pendingOps = 0;
+let toastGen = 0;
+const dirtyFolders = new Set();
+let dirtyDeep = false;
+const pendingRemoved = new Set(); // paths optimistically moved away or trashed until server settles
+const pendingAdded = new Map(); // folder -> Map<path, noteEntry> optimistically moved into folder
+const recentlyMoved = new Map(); // old path/folder -> timestamp (ms), prevents stray follow() 404 while route shifts
+export function markMovingAway(from) {
+  if (!from) return;
+  recentlyMoved.set(from, Date.now());
+}
+function isMovingAway(path) {
+  if (!path) return false;
+  if (pendingRemoved.has(path)) return true;
+  for (const m of moves) if (!m.over && m.from && newName(path, m) !== null) return true;
+  const now = Date.now();
+  for (const [from, at] of recentlyMoved) {
+    if (now - at > 5000) { recentlyMoved.delete(from); continue; }
+    if (newName(path, { from, to: '' }) !== null) return true;
+  }
+  return false;
+}
+
+function enqueueOp(fn) {
+  pendingOps++;
+  const run = opQueue.then(fn, fn);
+  opQueue = run.then(() => {}, () => {});
+  return run.finally(() => { pendingOps--; });
+}
+
+function markDirty(foldersToMark, { deep = false } = {}) {
+  for (const f of foldersToMark) dirtyFolders.add(normFolder(f));
+  if (deep) dirtyDeep = true;
+}
+
+function flushDirty() {
+  if (pendingOps > 0 || !dirtyFolders.size) return;
+  const list = [...dirtyFolders], deep = dirtyDeep;
+  dirtyFolders.clear();
+  dirtyDeep = false;
+  forgetFolders(list, { deep });
+}
+
+function bumpFolderCount(folderPath, delta) {
+  if (!delta) return;
+  let cur = normFolder(folderPath);
+  while (cur) {
+    const par = normFolder(parent(cur));
+    const lvl = levels.get(par);
+    const row = lvl?.folders?.find(f => normFolder(f.path) === cur);
+    if (row) row.notes = Math.max(0, (row.notes || 0) + delta);
+    cur = par;
+  }
+}
+
+function sortLevel(lvl) {
+  lvl.folders.sort((a, b) => onlyPictures(a) - onlyPictures(b));
+  lvl.files = byName(lvl.files, f => called(f.name));
+  lvl.notes = byName(lvl.notes, n => n.title || stem(n.path));
+}
+
+function removeFromLevel(folderPath, itemPath, isFolder) {
+  const lvl = levels.get(normFolder(folderPath));
+  if (!lvl) return null;
+  const list = isFolder ? lvl.folders : isNote(itemPath) ? lvl.notes : lvl.files;
+  const idx = list.findIndex(x => x.path === itemPath);
+  if (idx < 0) return null;
+  return list.splice(idx, 1)[0];
+}
+
+function insertIntoLevel(folderPath, entry, isFolder) {
+  const lvl = levels.get(normFolder(folderPath));
+  if (!lvl || !entry) return;
+  const list = isFolder ? lvl.folders : isNote(entry.path) ? lvl.notes : lvl.files;
+  if (!list.some(x => x.path === entry.path)) {
+    list.push(entry);
+    sortLevel(lvl);
+  }
+}
+
+function patchMoveItem(from, to, isFolder) {
+  const fromDir = normFolder(parent(from)), toDir = normFolder(parent(to));
+  const base = to.split('/').pop();
+  const removed = removeFromLevel(fromDir, from, isFolder);
+  const delta = isFolder ? (removed?.notes || 0) : (isNote(from) ? 1 : 0);
+  const movedEntry = removed
+    ? { ...removed, path: to, name: base, ...(isFolder ? {} : { folder: toDir }) }
+    : (isFolder
+      ? { path: to, name: base, notes: 0, pictures: 0, attachments: 0 }
+      : { path: to, name: base, title: stem(to), folder: toDir });
+  insertIntoLevel(toDir, movedEntry, isFolder);
+  if (fromDir !== toDir && delta) {
+    bumpFolderCount(fromDir, -delta);
+    bumpFolderCount(toDir, delta);
+  }
+  const shiftedSublevels = [];
+  if (isFolder) {
+    const fromNorm = normFolder(from), toNorm = normFolder(to), prefix = fromNorm + '/';
+    for (const [k, v] of [...levels.entries()]) {
+      if (k === fromNorm || k.startsWith(prefix)) {
+        const nk = toNorm + k.slice(fromNorm.length);
+        shiftedSublevels.push([k, nk]);
+        levels.delete(k);
+        levels.set(nk, v);
+      }
+    }
+  }
+  pendingRemoved.add(from);
+  let map = pendingAdded.get(toDir);
+  if (!map) pendingAdded.set(toDir, (map = new Map()));
+  map.set(to, { ...movedEntry, _isFolder: isFolder });
+  return { from, to, isFolder, fromDir, toDir, removed, movedEntry, delta, shiftedSublevels, reverted: false };
+}
+
+function settleMovePatch(p) {
+  pendingRemoved.delete(p.from);
+  const map = pendingAdded.get(p.toDir);
+  if (map) {
+    map.delete(p.to);
+    if (!map.size) pendingAdded.delete(p.toDir);
+  }
+}
+
+function revertMoveItem(p) {
+  if (!p || p.reverted) return;
+  p.reverted = true;
+  settleMovePatch(p);
+  removeFromLevel(p.toDir, p.to, p.isFolder);
+  if (p.removed) insertIntoLevel(p.fromDir, p.removed, p.isFolder);
+  else {
+    const base = p.from.split('/').pop();
+    insertIntoLevel(p.fromDir, { ...p.movedEntry, path: p.from, name: base, ...(p.isFolder ? {} : { folder: p.fromDir }) }, p.isFolder);
+  }
+  if (p.fromDir !== p.toDir && p.delta) {
+    bumpFolderCount(p.toDir, -p.delta);
+    bumpFolderCount(p.fromDir, p.delta);
+  }
+  for (const [oldK, newK] of p.shiftedSublevels) {
+    const v = levels.get(newK);
+    if (v) { levels.delete(newK); levels.set(oldK, v); }
+  }
+}
+
+function patchTrashItem(path, isFolder) {
+  const dir = normFolder(parent(path));
+  const removed = removeFromLevel(dir, path, isFolder);
+  const delta = isFolder ? (removed?.notes || 0) : (isNote(path) ? 1 : 0);
+  if (delta) bumpFolderCount(dir, -delta);
+  pendingRemoved.add(path);
+  return { path, isFolder, dir, removed, delta, reverted: false };
+}
+
+function revertTrashItem(p) {
+  if (!p || p.reverted) return;
+  p.reverted = true;
+  pendingRemoved.delete(p.path);
+  if (p.removed) insertIntoLevel(p.dir, p.removed, p.isFolder);
+  if (p.delta) bumpFolderCount(p.dir, p.delta);
+}
 let moving = null, // array of { path, isFolder } being moved, or null
   movingFocusDest = false,
   movingQuery = '',
@@ -125,16 +337,20 @@ let heard = null,
   more = false; // something came while the last was still being drawn
 /** One at a time: two at once would leave an older page beside the newer. */
 async function afresh(ready = false) {
+  heard = null;
   more = true;
   if (drawing) return;
   drawing = true;
   while (more) {
     more = false;
+    const target = openPage;
     // The change is told of before the list of notes has it: asked this way, the list is brought up to date first.
     if (!ready) await ask('/api/notes/tree', { sync: 1 }).catch(() => {});
     ready = false;
     forget();
-    await Promise.all([openPage?.redrawColumn?.(), openPage?.redrawFolder?.(), openPage?.redrawAside?.()]).catch(() => {});
+    if (target && target === openPage) {
+      await Promise.all([target.redrawColumn?.(), target.redrawFolder?.(), target.redrawAside?.()]).catch(() => {});
+    }
   }
   drawing = false;
 }
@@ -146,29 +362,46 @@ on('elsewhere', ({ changes, own }) => {
   if (notes && !notes.length) return;
   firstFolder = null;
   const P = openPage;
-  if (P?.path && (!notes || notes.some(c => !c.relPath || c.relPath === P.path))) P.follow?.(); // also after your own save: what another wrote right after it is told of as yours
+  const pathChanges = P?.path && notes ? notes.filter(c => !c.relPath || c.relPath === P.path) : null;
+  const onlyRemovedOwn = Boolean(own && pathChanges && pathChanges.length && pathChanges.every(c => c.relPath === P.path && c.action === 'removed'));
+  if (P?.path && (!pathChanges || pathChanges.length) && !onlyRemovedOwn && !isMovingAway(P.path)) P.follow?.(); // also after your own save: what another wrote right after it is told of as yours
   if (own) return;
   clearTimeout(heard);
   heard = setTimeout(afresh, 300); // many files may change at once
 });
 
-// ---------- the column: a collapsible tree of folders and notes ----------
+// ---------- the column: one folder at a time, with the way back above ----------
 const OPEN_KEY = 'notes.open';
+const SORT_KEY = 'notes.sort';
 const normFolder = p => String(p || '').normalize('NFC');
 const readOpen = () => new Set((store.get(OPEN_KEY, []) || []).filter(x => typeof x === 'string' && x).map(normFolder));
 const writeOpen = set => store.set(OPEN_KEY, [...set]);
+const getSort = () => (store.get(SORT_KEY, 'name') === 'updated' ? 'updated' : 'name');
+const setSort = mode => store.set(SORT_KEY, mode === 'updated' ? 'updated' : 'name');
 const ancestorsOf = folder => {
   if (!folder) return [];
   const parts = normFolder(folder).split('/'), out = [];
   for (let i = 0; i < parts.length; i++) out.push(parts.slice(0, i + 1).join('/'));
   return out;
 };
-let autoExpandedFor = null; // route key whose ancestors were already expanded on navigation
-let treeSpot = null, fromTree = '', clickedTop = 0; // kept across navigations so clicking in the tree does not jump it
+let viewFolder = ''; // folder currently shown in the column
+let browsingInBar = false; // true while exploring folders inside the bar itself
+let syncedRouteKey = null; // last route key synced into viewFolder
+let returnFrom = ''; // child folder path to mark & focus when stepping back up
+let pendingSlide = null; // 'in' | 'out' | null
+const folderScroll = new Map(); // folder -> scrollTop kept while navigating
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+let treeSpot = null, fromTree = '', clickedTop = 0; // kept across navigations so clicking in the bar does not jump it
 
 const onlyPictures = f => !f.notes && f.pictures > 0 && f.pictures === f.attachments;
 const counted = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }), // Day 2 comes before Day 10, and apple before Zoo
-  byName = (list, name) => list.map(x => [name(x), x]).sort((a, b) => counted.compare(a[0], b[0])).map(x => x[1]);
+  byName = (list, name) => list.map(x => [name(x), x]).sort((a, b) => counted.compare(a[0], b[0])).map(x => x[1]),
+  byUpdated = (list, name) => [...list].sort((a, b) => (b.mtimeMs || 0) - (a.mtimeMs || 0) || counted.compare(name(a), name(b))),
+  orderedFolders = (list, mode) => [...list].sort((a, b) =>
+    onlyPictures(a) - onlyPictures(b)
+    || (mode === 'updated' ? (b.mtimeMs || 0) - (a.mtimeMs || 0) : 0)
+    || counted.compare(a.name, b.name)),
+  orderedLeaves = (list, name, mode) => (mode === 'updated' ? byUpdated(list, name) : byName(list, name));
 async function level(folder, again) {
   const key = normFolder(folder);
   if (!again && levels.has(key)) return levels.get(key);
@@ -180,11 +413,19 @@ async function level(folder, again) {
   const tree = (current && reply) || await ask('/api/notes/tree', { folder });
   const it = {
     trail: tree.trail || [],
-    folders: [...(tree.folders || [])].sort((a, b) => onlyPictures(a) - onlyPictures(b)), // those after the ones with something to read
-    files: byName((tree.files || []).filter(f => !isNote(f.path)), f => called(f.name)),
-    notes: byName((tree.files || []).filter(n => isNote(n.path)), n => n.title || stem(n.path)),
+    folders: [...(tree.folders || [])].filter(f => !pendingRemoved.has(f.path)).sort((a, b) => onlyPictures(a) - onlyPictures(b)), // those after the ones with something to read
+    files: byName((tree.files || []).filter(f => !isNote(f.path) && !pendingRemoved.has(f.path)), f => called(f.name)),
+    notes: byName((tree.files || []).filter(n => isNote(n.path) && !pendingRemoved.has(n.path)), n => n.title || stem(n.path)),
     allowAgents: tree.allowAgents,
   };
+  const added = pendingAdded.get(key);
+  if (added?.size) {
+    for (const entry of added.values()) {
+      const list = entry._isFolder ? it.folders : isNote(entry.path) ? it.notes : it.files;
+      if (!list.some(x => x.path === entry.path)) list.push(entry);
+    }
+    sortLevel(it);
+  }
   levels.set(key, it);
   return it;
 }
@@ -227,24 +468,37 @@ function reconcile(container, rows) {
   clear(at, null);
 }
 function updateNode(old, next) {
-  if (old.classList.contains('nc-branch') && next.classList.contains('nc-branch')) {
+  if (old.classList.contains('nc-row') && next.classList.contains('nc-row')) {
+    updateRow(old, next);
+    return;
+  }
+  if (old.classList.contains('nc-note-row') && next.classList.contains('nc-note-row')) {
     patchAttrs(old, next);
-    const oldRow = old.querySelector(':scope > .nc-row'), nextRow = next.querySelector(':scope > .nc-row');
-    if (oldRow && nextRow) updateRow(oldRow, nextRow);
-    const oldKids = old.querySelector(':scope > .nc-kids'), nextKids = next.querySelector(':scope > .nc-kids');
-    if (oldKids && nextKids) {
-      patchAttrs(oldKids, nextKids);
-      reconcile(oldKids, [...nextKids.children]);
-    } else if (nextKids) {
-      old.append(nextKids);
-    } else if (oldKids) {
-      oldKids.remove();
+    const oldA = old.querySelector(':scope > a.nc-note'), nextA = next.querySelector(':scope > a.nc-note');
+    if (oldA && nextA) {
+      patchAttrs(oldA, nextA);
+      const os = oldA.querySelector('.nc-note-t'), ns = nextA.querySelector('.nc-note-t');
+      if (os && ns && os.textContent !== ns.textContent) os.textContent = ns.textContent;
+      else if (!os && !ns && oldA.textContent !== nextA.textContent) oldA.textContent = nextA.textContent;
     }
+    const oldAct = old.querySelector(':scope > .nc-row-act'), nextAct = next.querySelector(':scope > .nc-row-act');
+    if (oldAct && !nextAct) oldAct.remove();
+    else if (!oldAct && nextAct) old.append(nextAct);
+    else if (oldAct && nextAct) { const exp = oldAct.getAttribute('aria-expanded'); patchAttrs(oldAct, nextAct); if (exp === 'true') oldAct.setAttribute('aria-expanded', 'true'); }
     return;
   }
   if (old.classList.contains('nc-tree') && next.classList.contains('nc-tree')) {
     patchAttrs(old, next);
     reconcile(old, [...next.children]);
+    return;
+  }
+  if (old.classList.contains('nc-pane') && next.classList.contains('nc-pane')) {
+    patchAttrs(old, next);
+    reconcile(old, [...next.children]);
+    return;
+  }
+  if (old.classList.contains('nc-win') && next.classList.contains('nc-win')) {
+    patchAttrs(old, next);
     return;
   }
   if (old.classList.contains('nc-recent') || old.classList.contains('project-rules')) return; // manages its own body
@@ -255,6 +509,8 @@ function updateNode(old, next) {
       if (os && ns && os.textContent !== ns.textContent) os.textContent = ns.textContent;
       const ob = old.querySelector('b'), nb = next.querySelector('b');
       if (ob && nb && ob.textContent !== nb.textContent) ob.textContent = nb.textContent;
+      else if (!ob && nb) { const goEl = old.querySelector('.nc-go'); if (goEl) goEl.before(nb.cloneNode(true)); else old.append(nb.cloneNode(true)); }
+      else if (ob && !nb) ob.remove();
     } else if (old.textContent !== next.textContent) {
       old.textContent = next.textContent;
     }
@@ -264,9 +520,7 @@ function updateRow(oldRow, nextRow) {
   patchAttrs(oldRow, nextRow);
   const oldA = oldRow.querySelector(':scope > a.nc-dir'), nextA = nextRow.querySelector(':scope > a.nc-dir');
   if (oldA && nextA) updateNode(oldA, nextA);
-  const oldT = oldRow.querySelector(':scope > .nc-twisty'), nextT = nextRow.querySelector(':scope > .nc-twisty');
-  if (oldT && nextT) patchAttrs(oldT, nextT);
-  const oldM = oldRow.querySelector(':scope > .nc-more'), nextM = nextRow.querySelector(':scope > .nc-more');
+  const oldM = oldRow.querySelector(':scope > .nc-row-act'), nextM = nextRow.querySelector(':scope > .nc-row-act');
   if (oldM && !nextM) oldM.remove();
   else if (!oldM && nextM) oldRow.append(nextM);
   else if (oldM && nextM) { const exp = oldM.getAttribute('aria-expanded'); patchAttrs(oldM, nextM); if (exp === 'true') oldM.setAttribute('aria-expanded', 'true'); }
@@ -402,6 +656,16 @@ export function lastWroteMoved(from, to) {
   if (path) store.set('last.note', { ...last, path });
   const lastOpened = store.get('last.notes', null), movedOpened = typeof lastOpened === 'string' && newName(lastOpened, { from, to });
   if (movedOpened) { store.set('last.notes', movedOpened); verifiedLastNote = null; emit('notes:place'); }
+  const lately = store.get('lately', []);
+  if (lately.length) {
+    let changedLately = false;
+    const nextLately = lately.map((x) => {
+      const nx = typeof x === 'string' && x[0] !== '#' ? newName(x, { from, to }) : null;
+      if (nx) { changedLately = true; return nx; }
+      return x;
+    });
+    if (changedLately) store.set('lately', [...new Set(nextLately)]);
+  }
   const scrollMap = store.get(SCROLL_KEY, null);
   if (scrollMap && typeof scrollMap === 'object') {
     let changed = false;
@@ -430,11 +694,25 @@ let seekingAt = null; // the page on which you look for something: in a very nar
 let told = ''; // what was looked for when it was last said how much there is: not again beside every note you open from there
 export function column(P) {
   const list = h('div', { class: 'nc-list', 'data-held': 'column' });
+  const way = h('div', { class: 'nc-way', hidden: true });
+  Object.defineProperty(P, 'viewFolder', { get: () => viewFolder, configurable: true });
   let turn = 0,
     timer = null,
     telling = null;
-  // Everything is searched; the folder you are in is one press away, for as long as you look for the same thing.
-  if (!sought.trim()) { searchFolder = P.folder || ''; searchAll = true; }
+  // Sync viewFolder when arriving from a note/folder opened outside the bar, never ripping it away while browsing inside.
+  const routeKey = (P.folder || '') + '\0' + (P.path || '') + '\0' + (state.route?.arg || '');
+  if (routeKey !== syncedRouteKey) {
+    syncedRouteKey = routeKey;
+    const openingNew = (state.route?.arg || '').split('/')[0] === 'new';
+    const inBar = Boolean(P.col.contains(document.activeElement));
+    if (openingNew || !browsingInBar || !inBar) {
+      viewFolder = normFolder(P.folder);
+      browsingInBar = false;
+      returnFrom = '';
+      pendingSlide = null;
+    }
+  }
+  if (!sought.trim()) { searchFolder = viewFolder || ''; searchAll = true; }
   P.find = h('input', {
     class: 'nc-find',
     type: 'search',
@@ -444,7 +722,7 @@ export function column(P) {
     oninput: () => {
       const wasEmpty = !sought.trim();
       sought = P.find.value;
-      if (wasEmpty || !sought.trim()) { searchFolder = P.folder || ''; searchAll = true; }
+      if (wasEmpty || !sought.trim()) { searchFolder = viewFolder || ''; searchAll = true; }
       seek(true);
       clearTimeout(timer);
       clearTimeout(telling); // you have not stopped typing
@@ -461,11 +739,12 @@ export function column(P) {
     b('Move', () => startMoving([...selected.values()], false, { focusDest: true }), 'main'),
     b('Clear', () => clearSelection()),
   );
+  const pickableRows = () => [...P.col.querySelectorAll('.nc-tree a[data-id]'), ...P.page.querySelectorAll('.fp a.fp-row[data-id]')];
   P.syncSelection = () => {
     const n = selected.size;
     pickedBar.hidden = !n || !!moving;
     if (n) pickedCount.textContent = `${n} selected`;
-    for (const el of P.page.querySelectorAll('.nc-tree a[data-id], .fp a.fp-row[data-id]')) {
+    for (const el of pickableRows()) {
       const on = selected.has(el.dataset.id);
       el.classList.toggle('is-picked', on);
       if (el.getAttribute('role') === 'treeitem') el.setAttribute('aria-selected', on ? 'true' : 'false');
@@ -473,10 +752,12 @@ export function column(P) {
   };
   const togglePick = (path, isFolder, visibleEls, e) => {
     if (e.shiftKey) {
-      const ids = visibleEls.map(el => ({ path: el.dataset.id, isFolder: el.classList.contains('nc-dir') }));
+      const ids = flatIndex.length && visibleEls === null
+        ? flatIndex.filter(x => x.id).map(x => ({ path: x.id, isFolder: x.isDir }))
+        : visibleEls.map(el => ({ path: el.dataset.id, isFolder: el.classList.contains('nc-dir') }));
       const toIdx = ids.findIndex(x => x.path === path);
       let fromIdx = anchorPath ? ids.findIndex(x => x.path === anchorPath) : -1;
-      if (fromIdx < 0) fromIdx = visibleEls.findIndex(el => el.classList.contains('on'));
+      if (fromIdx < 0) fromIdx = ids.findIndex(x => x.path === P.path || x.path === viewFolder);
       if (fromIdx < 0) fromIdx = toIdx;
       if (!(e.ctrlKey || e.metaKey)) selected.clear();
       const [lo, hi] = fromIdx <= toIdx ? [fromIdx, toIdx] : [toIdx, fromIdx];
@@ -498,16 +779,18 @@ export function column(P) {
       const id = a.dataset.id;
       if (id) {
         e.preventDefault();
-        const visible = [...list.querySelectorAll('.nc-tree a[role="treeitem"]:not(.nc-root)[data-id]')];
-        togglePick(id, a.classList.contains('nc-dir'), visible, e);
+        togglePick(id, a.classList.contains('nc-dir'), null, e);
         return;
       }
     }
     if (selected.size && !e.ctrlKey && !e.metaKey && !e.shiftKey) clearSelection();
-    if (a.closest('.nc-tree')) {
+    if (a.closest('.nc-tree') && !a.classList.contains('nc-dir')) {
+      browsingInBar = false;
       fromTree = a.getAttribute('href') || '';
       clickedTop = a.getBoundingClientRect().top - list.getBoundingClientRect().top;
       treeSpot = sightOf(list);
+    } else if (a.closest('.nc-recent') || a.closest('.nc-hit')) {
+      browsingInBar = false;
     }
     seek(false);
     P.page.scrollTop = 0;
@@ -520,10 +803,12 @@ export function column(P) {
     if (dropTarget) { dropTarget.classList.remove('is-drop'); dropTarget = null; }
   };
   const endDrag = () => {
+    const was = Boolean(dragItems || P.col.classList.contains('is-dragging-tree'));
     clearDrop();
     dragItems = null;
     P.col.classList.remove('is-dragging-tree');
-    for (const el of P.page.querySelectorAll('.is-dragging')) el.classList.remove('is-dragging');
+    for (const el of [...P.col.querySelectorAll('.is-dragging'), ...P.page.querySelectorAll('.is-dragging')]) el.classList.remove('is-dragging');
+    if (was) emit('notes:dragend');
   };
   P.beginDrag = (e, path, isFolder) => {
     if (moving) return e.preventDefault();
@@ -533,7 +818,7 @@ export function column(P) {
     try { e.dataTransfer.setData('text/plain', items.map(x => x.path).join('\n')); } catch {}
     P.col.classList.add('is-dragging-tree');
     const paths = new Set(items.map(x => x.path));
-    for (const el of P.page.querySelectorAll('.nc-tree a[data-id], .fp a.fp-row[data-id]')) {
+    for (const el of pickableRows()) {
       if (paths.has(el.dataset.id)) el.classList.add('is-dragging');
     }
   };
@@ -544,13 +829,32 @@ export function column(P) {
     P.beginDrag(e, a.dataset.id, a.classList.contains('nc-dir'));
   });
   list.addEventListener('dragend', endDrag);
+  // When hovering a folder opens it mid-drag, the dragged row is removed from the DOM and dragend no longer bubbles.
+  // End the drag from the document/window on dragend, drop, idle move (no button), pointerup, Escape, or window blur.
+  const onDocDragEnd = () => { if (dragItems) endDrag(); };
+  const onDocDrop = () => { if (dragItems) endDrag(); };
+  const onDocIdleMove = e => { if (dragItems && e.buttons === 0) endDrag(); };
+  const onDocPointerUp = () => { if (dragItems) endDrag(); };
+  const onDocDragKey = e => { if (dragItems && e.key === 'Escape') endDrag(); };
+  const onWinBlur = () => { if (dragItems) endDrag(); };
+  document.addEventListener('dragend', onDocDragEnd, true);
+  document.addEventListener('drop', onDocDrop);
+  document.addEventListener('pointermove', onDocIdleMove, true);
+  document.addEventListener('mousemove', onDocIdleMove, true);
+  document.addEventListener('pointerup', onDocPointerUp, true);
+  document.addEventListener('keydown', onDocDragKey, true);
+  window.addEventListener('blur', onWinBlur);
   const dropZoneOf = target => {
+    const crumb = target.closest('.nc-crumb');
+    if (crumb && crumb.dataset.dest != null) return { el: crumb, dest: crumb.dataset.dest, enterable: false };
     const rootDrop = target.closest('.nc-root-drop');
-    if (rootDrop) return { el: rootDrop, dest: '', dirLink: null };
-    const row = target.closest('.nc-row');
+    if (rootDrop) return { el: rootDrop, dest: '', enterable: false };
+    const hereRow = target.closest('.nc-here-row[data-branch]');
+    if (hereRow) return { el: hereRow, dest: hereRow.dataset.branch, enterable: false };
+    const row = target.closest('.nc-row[data-branch]:not(.nc-here-row)');
     if (row) {
       const dirLink = row.querySelector(':scope > a.nc-dir');
-      if (dirLink && dirLink.dataset.id != null) return { el: row, dest: dirLink.dataset.id, dirLink };
+      if (dirLink && dirLink.dataset.id != null) return { el: row, dest: dirLink.dataset.id, enterable: true };
     }
     return null;
   };
@@ -568,12 +872,12 @@ export function column(P) {
       dropTarget = zone.el;
       dropTarget.classList.add('is-drop');
     }
-    if (zone.dirLink && zone.dirLink.getAttribute('aria-expanded') === 'false' && expandFor !== zone.dest) {
+    if (zone.enterable && expandFor !== zone.dest) {
       clearTimeout(expandTimer);
       expandFor = zone.dest;
       expandTimer = setTimeout(() => {
-        if (dragItems && expandFor === zone.dest) toggleFolder(zone.dest, true);
-      }, 550);
+        if (dragItems && expandFor === zone.dest) void enterFolder(zone.dest, { focusFirst: false });
+      }, 650);
     }
   });
   P.col.addEventListener('dragleave', e => {
@@ -590,7 +894,18 @@ export function column(P) {
     clearSelection();
     void moveMany(items, zone.dest, { stay: true });
   });
-  P.stop.push(() => (clearTimeout(timer), clearTimeout(telling), endDrag()));
+  P.stop.push(() => {
+    clearTimeout(timer);
+    clearTimeout(telling);
+    document.removeEventListener('dragend', onDocDragEnd, true);
+    document.removeEventListener('drop', onDocDrop);
+    document.removeEventListener('pointermove', onDocIdleMove, true);
+    document.removeEventListener('mousemove', onDocIdleMove, true);
+    document.removeEventListener('pointerup', onDocPointerUp, true);
+    document.removeEventListener('keydown', onDocDragKey, true);
+    window.removeEventListener('blur', onWinBlur);
+    endDrag();
+  });
   P.seek = words => {
     told = '';
     searchAll = true;
@@ -722,16 +1037,20 @@ export function column(P) {
       },
     });
   }
+  const moveDestName = (dir = viewFolder) => (dir ? stem(dir) : 'Notes');
+  const announceMoveHere = (dir = viewFolder) => {
+    if (!moving) return;
+    announce(`Move ${moveLabel()} to ${moveDestName(dir)}, Put it here`);
+  };
   const top = moving
     ? h(
         'div',
         { class: 'nc-head' },
         h(
           'div',
-          { class: 'nc-top', role: 'group', 'aria-label': 'Move ' + moveLabel() + (P.folder ? ' to ' + stem(P.folder) : '') },
+          { class: 'nc-top nc-top-move', role: 'group', 'aria-label': 'Move ' + moveLabel() + ' to ' + moveDestName(viewFolder) },
           h('span', { class: 'nc-moving' }, moveLabel()),
-          b('Put it here', () => putHere(P), 'main'),
-          b('Cancel', cancelMoving),
+          h('div', { class: 'nc-move-acts' }, b('Put it here', () => putHere(P), 'main'), b('Cancel', cancelMoving)),
         ),
         h('div', { class: 'nc-dest-wrap' }, destInput),
       )
@@ -742,102 +1061,458 @@ export function column(P) {
           'div',
           { class: 'nc-top' },
           P.find,
-          b('New', () => newNote(P), '', keyed('N', 'New note')),
+          b('New note', () => newNote(P, viewFolder), 'nc-new', keyed('N', 'New note')),
         ),
         h('div', { class: 'nc-root-drop', 'aria-hidden': 'true' }, 'Drop here for Notes'),
         pickedBar,
       );
   const here = (state.route.arg || '').split('/')[0],
     foot = (to, name) => h('a', { class: 'mbt', href: HOME + '/' + to, 'aria-current': here === to ? 'page' : null }, name);
-  P.col.append(top, list, h('div', { class: 'nc-foot' }, foot('templates', 'Templates'), foot('trash', 'Trash')));
+  P.col.append(top, way, list, h('div', { class: 'nc-foot' }, foot('templates', 'Templates'), foot('trash', 'Trash')));
   if (moving) {
-    if (movingFocusDest && destInput) destInput.focus({ preventScroll: true });
-    else top.querySelector('.nc-top button').focus({ preventScroll: true }); // you are putting it somewhere: here, or in a folder of the list under this
+    if (movingFocusDest && destInput) {
+      movingFocusDest = false;
+      destInput.focus({ preventScroll: true });
+    } else top.querySelector('.nc-top button').focus({ preventScroll: true }); // you are putting it somewhere: here, or in a folder of the list under this
   }
   P.syncSelection();
   let placed = false, shownFor = ''; // whether the column has settled for this page, and the words it was last looked through for
-  const hideShortLeaders = () => {
-    const min = 24 * (parseFloat(getComputedStyle(list).getPropertyValue('--u')) || 1);
-    for (const dot of list.querySelectorAll('.nc-dir > i')) dot.classList.toggle('bare', dot.getBoundingClientRect().width < min);
+  const VIRT_MIN = 40, OVERSCAN = 12;
+  let windows = [], flatIndex = [], winRaf = 0;
+  list.style.overflowAnchor = 'none';
+  const estRowH = isDir => Math.max(24, Math.round((isDir ? 32 : 34) * (parseFloat(getComputedStyle(list).getPropertyValue('--u')) || 1)));
+  function renderWindow(w, { force = false } = {}) {
+    if (!w.el.isConnected) return;
+    if (w.el.querySelector('.nc-name')) return;
+    const total = w.items.length;
+    if (!total) { w.el.replaceChildren(); w.lo = 0; w.hi = -1; w.outFocusIdx = -1; return; }
+    const lr = list.getBoundingClientRect();
+    const viewH = list.clientHeight || lr.height || 800;
+    const winTop = w.el.getBoundingClientRect().top - lr.top + list.scrollTop;
+    const relTop = list.scrollTop - winTop;
+    const relBot = relTop + viewH;
+    const rowH = w.rowH || estRowH(w.isDir);
+    const estH = total * rowH;
+    let lo, hi;
+    if (relBot < -OVERSCAN * rowH || relTop > estH + OVERSCAN * rowH) {
+      lo = 0; hi = -1;
+    } else {
+      lo = Math.max(0, Math.floor(relTop / rowH) - OVERSCAN);
+      hi = Math.min(total - 1, Math.ceil(relBot / rowH) + OVERSCAN);
+    }
+    if (w.keepIdx >= 0 && w.keepIdx < total) {
+      if (hi < lo) { lo = Math.max(0, w.keepIdx - OVERSCAN); hi = Math.min(total - 1, w.keepIdx + OVERSCAN); }
+      else { lo = Math.min(lo, w.keepIdx); hi = Math.max(hi, w.keepIdx); }
+    }
+    const activeEl = w.el.contains(document.activeElement) ? document.activeElement : null;
+    const activeLink = activeEl ? (activeEl.closest('.nc-note-row, .nc-row')?.querySelector(':scope > a[data-id]') || activeEl) : null;
+    const hadFocus = activeLink?.dataset?.id || null;
+    const hadActFocus = Boolean(activeEl?.classList?.contains('nc-row-act'));
+    const focusIdx = hadFocus != null ? w.items.findIndex(item => w.idOf(item) === hadFocus) : -1;
+    const outFocusIdx = focusIdx >= 0 && (hi < lo || focusIdx < lo || focusIdx > hi) ? focusIdx : -1;
+    if (!force && w.lo === lo && w.hi === hi && w.outFocusIdx === outFocusIdx) return;
+    const liveHeads = w.el.querySelector(':scope > .nc-heads');
+    if (liveHeads) w.el._heads = liveHeads;
+    const heads = w.activeIdx >= 0 ? w.el._heads : null;
+    const makePad = (cls, px) => {
+      const d = h('div', { class: cls, 'aria-hidden': 'true' });
+      d.style.height = Math.max(0, px) + 'px';
+      return d;
+    };
+    const renderOne = i => {
+      const el = w.render(w.items[i]);
+      // Virtualized windows already cap mounted rows; disabling content-visibility: auto inside them
+      // keeps overscan rows at their real rendered height so padTop/rowH never drift.
+      el.style.contentVisibility = 'visible';
+      return { el, withHeads: Boolean(heads && (el.classList.contains('on') || el.querySelector?.(':scope > .nc-note.on'))) };
+    };
+    const frag = document.createDocumentFragment();
+    const spacers = [];
+    const addPad = (cls, count) => {
+      const d = makePad(cls, count * rowH);
+      spacers.push([d, count]);
+      frag.append(d);
+    };
+    const appendIdx = i => {
+      const { el, withHeads } = renderOne(i);
+      frag.append(el);
+      if (withHeads) frag.append(heads);
+    };
+    if (hi >= lo) {
+      if (outFocusIdx >= 0 && outFocusIdx < lo) {
+        // Keep a wheel-scrolled-away focused row mounted at its virtual offset so focus never drops to body.
+        addPad('nc-pad-top', outFocusIdx);
+        appendIdx(outFocusIdx);
+        addPad('nc-pad-top', lo - outFocusIdx - 1);
+      } else {
+        addPad('nc-pad-top', lo);
+      }
+      for (let i = lo; i <= hi; i++) appendIdx(i);
+      if (outFocusIdx > hi && outFocusIdx < total) {
+        addPad('nc-pad-bot', outFocusIdx - hi - 1);
+        appendIdx(outFocusIdx);
+        addPad('nc-pad-bot', total - 1 - outFocusIdx);
+      } else {
+        addPad('nc-pad-bot', total - 1 - hi);
+      }
+    } else if (outFocusIdx >= 0 && outFocusIdx < total) {
+      addPad('nc-pad-top', outFocusIdx);
+      appendIdx(outFocusIdx);
+      addPad('nc-pad-bot', total - 1 - outFocusIdx);
+    } else {
+      addPad('nc-pad-top', total);
+      addPad('nc-pad-bot', 0);
+    }
+    const prevTop = list.scrollTop;
+    w.el.replaceChildren(frag);
+    w.lo = lo; w.hi = hi; w.outFocusIdx = outFocusIdx;
+    if (!w.rowH && (hi >= lo || outFocusIdx >= 0)) {
+      const mounted = [...w.el.querySelectorAll(':scope > .nc-note-row, :scope > .nc-row')];
+      if (mounted.length) {
+        const avg = mounted.reduce((s, el) => s + el.getBoundingClientRect().height, 0) / mounted.length;
+        if (avg >= 18 && avg <= 96) {
+          w.rowH = Math.round(avg * 2) / 2;
+          w.el._rowH = w.rowH;
+          for (const [d, count] of spacers) d.style.height = Math.max(0, count * w.rowH) + 'px';
+        }
+      }
+    }
+    if (list.scrollTop !== prevTop) list.scrollTop = prevTop;
+    if (hadFocus) {
+      const sameLink = w.el.querySelector(`a[data-id="${CSS.escape(hadFocus)}"]`);
+      const same = hadActFocus ? (sameLink?.parentElement?.querySelector(':scope > .nc-row-act') || sameLink) : sameLink;
+      if (same && document.activeElement !== same) same.focus({ preventScroll: true });
+    }
+  }
+  function updateWindows(opts) {
+    if (!windows.length || !list.isConnected) return;
+    for (const w of windows) renderWindow(w, opts);
+  }
+  const scheduleWindows = () => {
+    if (!windows.length || winRaf) return;
+    winRaf = requestAnimationFrame(() => { winRaf = 0; updateWindows(); });
   };
-  const sized = new ResizeObserver(hideShortLeaders);
+  list.addEventListener('scroll', scheduleWindows, { passive: true });
+  const bringElIntoSight = (el, { offsetTop = null, align = 'center' } = {}) => {
+    if (!el || !el.isConnected || !list.contains(el)) return false;
+    const lr = list.getBoundingClientRect(), er = el.getBoundingClientRect();
+    const margin = offsetTop != null ? 0 : (align === 'nearest' ? 4 : 24);
+    let delta = 0;
+    if (offsetTop != null) {
+      const diff = (er.top - lr.top) - offsetTop;
+      if (Math.abs(diff) > 1) delta = diff;
+    } else if (er.top < lr.top + margin) {
+      delta = align === 'nearest'
+        ? er.top - (lr.top + margin)
+        : (er.top + er.height / 2) - (lr.top + lr.height / 2);
+    } else if (er.bottom > lr.bottom - margin) {
+      delta = align === 'nearest'
+        ? er.bottom - (lr.bottom - margin)
+        : (er.top + er.height / 2) - (lr.top + lr.height / 2);
+    }
+    if (Math.abs(delta) <= 0.5) return false;
+    const before = list.scrollTop;
+    list.scrollTop = Math.max(0, Math.round(before + delta));
+    return list.scrollTop !== before;
+  };
+  const scrollToWinItem = (w, idx, offsetTop = null, { align = 'center' } = {}) => {
+    if (!w || !w.el.isConnected || idx < 0 || idx >= w.items.length) return null;
+    const id = w.idOf(w.items[idx]);
+    let el = id ? w.el.querySelector(`a[data-id="${CSS.escape(id)}"]`) : null;
+    w.keepIdx = idx;
+    if (!el) {
+      const rowH = w.rowH || estRowH(w.isDir);
+      const lr = list.getBoundingClientRect();
+      const winTop = w.el.getBoundingClientRect().top - lr.top + list.scrollTop;
+      const viewH = list.clientHeight || lr.height || 800;
+      const itemTop = winTop + idx * rowH;
+      const margin = offsetTop != null ? 0 : (align === 'nearest' ? 4 : 24);
+      if (offsetTop != null) {
+        list.scrollTop = Math.max(0, Math.round(itemTop - offsetTop));
+      } else if (itemTop < list.scrollTop + margin) {
+        list.scrollTop = Math.max(0, Math.round(align === 'nearest' ? itemTop - margin : itemTop - viewH / 2 + rowH / 2));
+      } else if (itemTop + rowH > list.scrollTop + viewH - margin) {
+        list.scrollTop = Math.max(0, Math.round(align === 'nearest' ? itemTop + rowH - viewH + margin : itemTop - viewH / 2 + rowH / 2));
+      }
+      updateWindows({ force: true });
+      el = id ? w.el.querySelector(`a[data-id="${CSS.escape(id)}"]`) : null;
+    }
+    for (let pass = 0; pass < 4 && el; pass++) {
+      const moved = bringElIntoSight(el, { offsetTop, align });
+      if (moved) updateWindows();
+      el = id ? w.el.querySelector(`a[data-id="${CSS.escape(id)}"]`) : null;
+      if (!moved) break;
+    }
+    w.keepIdx = -1;
+    return el;
+  };
+  list._bring = id => {
+    const existing = list.querySelector(`[data-id="${CSS.escape(id)}"]`);
+    if (existing) return existing;
+    const item = flatIndex.find(x => x.id === id);
+    if (!item?.win || !item.win.el.isConnected) return null;
+    item.win.keepIdx = item.winIdx;
+    renderWindow(item.win, { force: true });
+    item.win.keepIdx = -1;
+    return item.win.el.querySelector(`[data-id="${CSS.escape(id)}"]`) || null;
+  };
+  const focusLogical = (item, { align = 'nearest' } = {}) => {
+    if (!item) return;
+    let el = null;
+    if (item.win && item.win.el.isConnected) {
+      el = scrollToWinItem(item.win, item.winIdx, null, { align });
+    } else {
+      el = list.querySelector(`.nc-tree a[role="treeitem"][data-id="${CSS.escape(item.id)}"]`);
+      if (el && bringElIntoSight(el, { align })) updateWindows();
+    }
+    if (!el) el = list.querySelector(`.nc-tree a[role="treeitem"][data-id="${CSS.escape(item.id)}"]`);
+    if (el) el.focus({ preventScroll: true });
+  };
+  P.stepNote = by => {
+    if (!P.path) return null;
+    const notes = flatIndex.filter(x => !x.isDir && x.id);
+    const i = notes.findIndex(x => x.id === P.path);
+    const next = i >= 0 ? notes[i + by] : null;
+    return next ? toNote(next.id) : null;
+  };
+  const sized = new ResizeObserver(() => { updateWindows(); });
   sized.observe(list);
-  P.stop.push(() => { sized.disconnect(); if (!P.find.value.trim() && list.childElementCount) treeSpot = sightOf(list); });
-  const entry = (n, depth) =>
-    keyedEl(
-      'note:' + n.path,
-      h(
-        'a',
-        {
-          class: 'nc-note' + (P.path === n.path ? ' on' : '') + (selected.has(n.path) ? ' is-picked' : ''),
-          role: 'treeitem',
-          'aria-level': String(depth + 1),
-          'aria-current': P.path === n.path ? 'page' : null,
-          'aria-selected': selected.has(n.path) ? 'true' : 'false',
-          draggable: moving ? 'false' : 'true',
-          href: toNote(n.path),
-          'data-id': n.path,
-          title: n.title || stem(n.path),
+  P.stop.push(() => { sized.disconnect(); cancelAnimationFrame(winRaf); list.removeEventListener('scroll', scheduleWindows); if (!P.find.value.trim() && list.childElementCount) treeSpot = sightOf(list); });
+
+  const makeSortButton = () => {
+    const mode = getSort();
+    return h('button', {
+      type: 'button',
+      class: 'nc-sort',
+      'aria-label': mode === 'updated' ? 'Ordered by last change. Press to order by name.' : 'Ordered by name. Press to order by last change.',
+      title: mode === 'updated' ? 'Order: last change (click for name)' : 'Order: name (click for last change)',
+      onclick: () => {
+        setSort(getSort() === 'updated' ? 'name' : 'updated');
+        void draw();
+      },
+    }, mode === 'updated' ? 'Last change' : 'Name');
+  };
+
+  async function enterFolder(target, { focusFirst = false } = {}) {
+    const next = normFolder(target);
+    if (next === viewFolder) return;
+    folderScroll.set(viewFolder, list.scrollTop);
+    browsingInBar = true;
+    returnFrom = '';
+    pendingSlide = 'in';
+    viewFolder = next;
+    await draw();
+    if (!P.page.isConnected) return;
+    list.scrollTop = 0;
+    updateWindows({ force: true });
+    if (moving) {
+      const firstFolder = flatIndex.find(x => x.isDir);
+      if (firstFolder) {
+        if (focusFirst) focusLogical(firstFolder);
+        else if (P.col.contains(document.activeElement) || document.activeElement === document.body) {
+          way.querySelector('.nc-here')?.focus({ preventScroll: true });
+        }
+      } else {
+        top.querySelector('.nc-top-move button')?.focus({ preventScroll: true });
+      }
+      announceMoveHere();
+    } else if (focusFirst) {
+      if (flatIndex.length) focusLogical(flatIndex[0]);
+      else way.querySelector('.nc-here')?.focus({ preventScroll: true });
+    } else if (P.col.contains(document.activeElement) || document.activeElement === document.body) {
+      way.querySelector('.nc-here')?.focus({ preventScroll: true });
+    }
+  }
+
+  async function leaveFolder(target = parent(viewFolder), { focusReturned = true } = {}) {
+    if (!viewFolder) return;
+    const dest = normFolder(target);
+    const tail = dest ? (viewFolder.startsWith(dest + '/') ? viewFolder.slice(dest.length + 1) : '') : viewFolder;
+    const cameFrom = tail ? (dest ? dest + '/' : '') + tail.split('/')[0] : '';
+    folderScroll.set(viewFolder, list.scrollTop);
+    browsingInBar = true;
+    returnFrom = cameFrom;
+    pendingSlide = 'out';
+    viewFolder = dest;
+    await draw();
+    if (!P.page.isConnected) return;
+    const savedTop = folderScroll.get(dest);
+    if (savedTop != null) {
+      list.scrollTop = savedTop;
+      updateWindows({ force: true });
+    }
+    const backItem = cameFrom ? flatIndex.find(x => x.id === cameFrom) : null;
+    if (backItem) {
+      if (focusReturned) {
+        focusLogical(backItem, { align: 'nearest' });
+      } else if (backItem.win) {
+        scrollToWinItem(backItem.win, backItem.winIdx, null, { align: 'nearest' });
+      } else {
+        const backEl = list.querySelector(`.nc-tree a[role="treeitem"][data-id="${CSS.escape(cameFrom)}"]`);
+        if (backEl && bringElIntoSight(backEl, { align: 'nearest' })) updateWindows();
+      }
+    } else if (focusReturned) {
+      (way.querySelector('.nc-here') || list.querySelector('.nc-tree a[role="treeitem"]'))?.focus({ preventScroll: true });
+    }
+    if (moving) announceMoveHere();
+  }
+
+  const noteRow = (item, isFile) => {
+    const label = isFile ? called(item.name) : (item.title || stem(item.path));
+    const isOn = P.path === item.path;
+    const link = h(
+      'a',
+      {
+        class: 'nc-note' + (isFile && !/\.(canvas|base)$/i.test(item.path) ? ' file' : '') + (isOn ? ' on' : '') + (selected.has(item.path) ? ' is-picked' : ''),
+        role: 'treeitem',
+        'aria-current': isOn ? 'page' : null,
+        'aria-selected': selected.has(item.path) ? 'true' : 'false',
+        draggable: moving ? 'false' : 'true',
+        href: toNote(item.path),
+        'data-id': item.path,
+        title: label,
+        oncontextmenu: e => {
+          e.preventDefault();
+          noteRowMenu(P, e.currentTarget, item.path);
         },
-        n.title || stem(n.path),
-      ),
+      },
+      h('span', { class: 'nc-note-t' }, label),
     );
-  const fileEntry = (f, depth) =>
-    keyedEl(
-      'note:' + f.path,
-      h(
-        'a',
-        {
-          class: 'nc-note' + (/\.(canvas|base)$/i.test(f.path) ? '' : ' file') + (P.path === f.path ? ' on' : '') + (selected.has(f.path) ? ' is-picked' : ''),
-          role: 'treeitem',
-          'aria-level': String(depth + 1),
-          'aria-current': P.path === f.path ? 'page' : null,
-          'aria-selected': selected.has(f.path) ? 'true' : 'false',
-          draggable: moving ? 'false' : 'true',
-          href: toNote(f.path),
-          'data-id': f.path,
-          title: called(f.name),
-        },
-        called(f.name),
-      ),
-    );
+    const act = moving ? null : h('button', {
+      type: 'button',
+      class: 'nc-row-act',
+      'aria-label': `More for ${label}`,
+      'aria-haspopup': 'menu',
+      'aria-expanded': 'false',
+      onclick: e => {
+        e.preventDefault();
+        e.stopPropagation();
+        noteRowMenu(P, e.currentTarget, item.path);
+      },
+    }, dots());
+    return keyedEl('note:' + item.path, h('div', { class: 'nc-note-row' + (isOn ? ' on' : ''), 'data-note-row': item.path }, link, act));
+  };
+  const entry = n => noteRow(n, false);
+  const fileEntry = f => noteRow(f, true);
   // On the page of your marks the books you marked stand under it, each with its own page.
   const inMarks = () => /^marks(\/|$)/.test(state.route.arg || ''),
     bookRow = x => {
       const href = `${HOME}/marks/${x.id}`, on = state.route.arg === 'marks/' + x.id;
-      return keyedEl('book:' + href, h('a', { class: 'nc-dir nc-book' + (on ? ' on' : ''), href, 'aria-current': on ? 'page' : null }, h('span', null, x.name), h('i'), h('b', null, x.count)));
+      return keyedEl('book:' + href, h('a', { class: 'nc-dir nc-book' + (on ? ' on' : ''), href, 'aria-current': on ? 'page' : null, title: x.name }, h('span', null, x.name), h('b', null, x.count)));
     };
-  async function toggleFolder(folderPath, force) {
-    const key = normFolder(folderPath);
-    const open = readOpen();
-    const want = force == null ? !open.has(key) : !!force;
-    if (want === open.has(key)) return;
-    if (want) open.add(key);
-    else open.delete(key);
-    writeOpen(open);
-    await draw();
+
+  function paintWay(cur) {
+    if (!cur || (P.find.value.trim() && !moving)) {
+      way.hidden = true;
+      way.dataset.cur = '';
+      way.dataset.moving = '';
+      way.replaceChildren();
+      return;
+    }
+    const onFolderPage = (state.route.arg || '').startsWith('f/') && normFolder(P.folder) === cur;
+    const mvKey = String(Boolean(moving));
+    if (way.dataset.cur === cur && way.dataset.moving === mvKey && way.querySelector('.nc-here-row')) {
+      way.hidden = false;
+      const hereEl = way.querySelector('.nc-here');
+      if (hereEl) {
+        hereEl.classList.toggle('on', onFolderPage);
+        if (onFolderPage) hereEl.setAttribute('aria-current', 'page');
+        else hereEl.removeAttribute('aria-current');
+      }
+      const sortEl = way.querySelector('.nc-sort');
+      if (sortEl) {
+        const mode = getSort();
+        sortEl.textContent = mode === 'updated' ? 'Last change' : 'Name';
+        sortEl.setAttribute('aria-label', mode === 'updated' ? 'Ordered by last change. Press to order by name.' : 'Ordered by name. Press to order by last change.');
+        sortEl.title = mode === 'updated' ? 'Order: last change (click for name)' : 'Order: name (click for last change)';
+      }
+      return;
+    }
+    const parts = cur.split('/');
+    const crumbs = [
+      h('button', {
+        type: 'button',
+        class: 'nc-crumb',
+        'data-dest': '',
+        title: 'Notes',
+        onclick: () => void leaveFolder('', { focusReturned: true }),
+      }, h('span', { class: 'nc-back-mark', 'aria-hidden': 'true' }, '‹'), h('span', { class: 'nc-crumb-t' }, 'Notes')),
+    ];
+    for (let i = 0; i < parts.length - 1; i++) {
+      const ancPath = parts.slice(0, i + 1).join('/');
+      const ancName = parts[i];
+      crumbs.push(h('button', {
+        type: 'button',
+        class: 'nc-crumb',
+        'data-dest': ancPath,
+        title: ancPath.split('/').join(' / '),
+        onclick: () => void leaveFolder(ancPath, { focusReturned: true }),
+      }, h('span', { class: 'nc-back-mark', 'aria-hidden': 'true' }, '‹'), h('span', { class: 'nc-crumb-t' }, ancName)));
+    }
+    const curName = parts.at(-1);
+    const hereLink = h('a', {
+      class: 'nc-here' + (onFolderPage ? ' on' : ''),
+      href: toFolder(cur),
+      'data-id': cur,
+      'aria-current': onFolderPage ? 'page' : null,
+      title: curName,
+      onclick: () => { browsingInBar = false; },
+    }, curName);
+    const moreBtn = moving ? null : h('button', {
+      type: 'button',
+      class: 'nc-more',
+      'aria-label': 'This folder',
+      'aria-haspopup': 'menu',
+      'aria-expanded': 'false',
+      onclick: e => {
+        e.stopPropagation();
+        folderMenu(P, e.currentTarget, cur);
+      },
+    }, dots());
+    way.hidden = false;
+    way.dataset.cur = cur;
+    way.dataset.moving = mvKey;
+    way.replaceChildren(
+      h('nav', { class: 'nc-crumbs', 'aria-label': 'Way back' }, ...crumbs),
+      h('div', { class: 'nc-here-row nc-row', 'data-branch': cur }, hereLink, h('span', { class: 'nc-here-acts' }, makeSortButton(), moreBtn)),
+    );
   }
+
+  const rootNav = day => [
+    keyedEl(
+      'day:home',
+      h('a', {
+        class: 'nc-day' + (day === 'daybook' || (P.days && !/^(notes|marks)/.test(day)) ? ' on' : ''),
+        href: HOME + '/daybook',
+        'aria-current': day === 'daybook' || (P.days && !/^(notes|marks)/.test(day)) ? 'page' : null,
+        onclick: () => { browsingInBar = false; if (hand.layout.lists['human-memory']) hand.userSuperseded('list.arrange', 'human-memory'); },
+      }, 'Daybook'),
+    ),
+    A.annotations.some(a => a.date && (a.quote || a.note))
+      ? keyedEl('day:marks', h('a', { class: 'nc-day' + (day === 'marks' ? ' on' : ''), href: HOME + '/marks', 'aria-current': day === 'marks' ? 'page' : null, onclick: () => { browsingInBar = false; } }, 'Marks'))
+      : null,
+    ...(inMarks() ? booksOf(allMarks()).map(bookRow) : []),
+    A.meta.words
+      ? keyedEl('day:words', h('a', { class: 'nc-day' + (day === 'words' ? ' on' : ''), href: HOME + '/words', 'aria-current': day === 'words' ? 'page' : null, onclick: () => { browsingInBar = false; } }, 'Words'))
+      : null,
+  ].filter(Boolean);
+
   async function draw() {
     const mine = ++turn;
     P.narrow?.(moving ? '' : P.find.value.trim());
     if (P.find.value.trim() && !moving) {
+      way.hidden = true;
+      way.replaceChildren();
       return results(P.find.value.trim(), mine);
     }
     clearTimeout(telling);
     told = shownFor = '';
-    const open = readOpen();
-    const routeKey = (P.folder || '') + '\0' + (P.path || '');
-    if (routeKey !== autoExpandedFor) {
-      autoExpandedFor = routeKey;
-      let changed = false;
-      for (const anc of ancestorsOf(P.folder)) {
-        if (!open.has(anc)) { open.add(anc); changed = true; }
-      }
-      if (changed) writeOpen(open);
+    const cur = normFolder(viewFolder);
+    if (!cur && !moving && !levels.has('') && !list.querySelector('.nc-pane')) {
+      paintWay('');
+      settle(list, [keyedEl('pane:', h('div', { class: 'nc-pane', 'data-folder': '' }, ...rootNav(state.route.arg || '')))]);
     }
-    const want = new Set(['', ...open]);
-    if (P.folder) want.add(P.folder);
-    let root;
+    let data;
     // The first time, a large folder of notes takes some seconds to read.
     const slow = setTimeout(
       () => {
@@ -848,182 +1523,221 @@ export function column(P) {
       600,
     );
     try {
-      const entries = await Promise.all([...want].map(f => level(f).then(d => [f, d], () => [f, null]))).finally(() => clearTimeout(slow));
-      root = entries.find(([f]) => f === '')?.[1];
-      if (!root) throw new Error('Root folder could not be read.');
+      data = await level(cur).finally(() => clearTimeout(slow));
+      if (!data) throw new Error('Folder could not be read.');
     } catch (e) {
+      if (cur) {
+        // Folder may have vanished; step cleanly up to root.
+        viewFolder = '';
+        return draw();
+      }
       if (mine === turn) list.replaceChildren(h('p', { class: 'nc-none' }, 'Your folders could not be read.'), b('Try again', draw));
       return;
     }
     if (mine !== turn) return;
+    P.at = data;
+    if (moving) {
+      const mv = top.querySelector('.nc-top-move');
+      if (mv) mv.setAttribute('aria-label', 'Move ' + moveLabel() + ' to ' + moveDestName(cur));
+    }
+    paintWay(cur);
     const day = state.route.arg || '',
       onFolderPage = day.startsWith('f/'),
-      curFolder = normFolder(P.folder);
-    P.at = levels.get(curFolder) || root;
-    const seenFolders = new Set();
-    const branch = (f, depth) => {
-      const fKey = normFolder(f.path);
-      seenFolders.add(fKey);
-      const isOpen = open.has(fKey),
-        isHere = onFolderPage && curFolder === fKey,
-        hasMenu = !moving && curFolder === fKey,
-        child = isOpen ? levels.get(fKey) : null,
-        countText = onlyPictures(f) ? f.pictures.toLocaleString('en') + (f.pictures === 1 ? ' picture' : ' pictures') : f.notes || '';
-      const twisty = h(
-        'button',
+      sortMode = getSort();
+    const prevSight = placed && !pendingSlide && list.scrollHeight > list.clientHeight + 1 ? sightOf(list) : null;
+    const nextWindows = [];
+    const nextFlat = [];
+    const existingWin = key => [...list.querySelectorAll('.nc-win')].find(el => el._k === key) || null;
+    const makeWin = (key, items, render, idOf, { isDir = false, activeIdx = -1 } = {}) => {
+      const el = existingWin(key) || keyedEl(key, h('div', { class: 'nc-win', role: 'none', 'data-win': key }));
+      if (activeIdx < 0) el._heads = null;
+      const w = { key, el, items, render, idOf, isDir, activeIdx, keepIdx: -1, outFocusIdx: -1, lo: 0, hi: -1, rowH: el._rowH || 0 };
+      nextWindows.push(w);
+      return w;
+    };
+    const folderRow = (f, record = true) => {
+      if (record) nextFlat.push({ id: f.path, label: f.name, isDir: true, win: null, winIdx: -1 });
+      const fKey = normFolder(f.path),
+        isHere = onFolderPage && normFolder(P.folder) === fKey,
+        isBack = Boolean(returnFrom && returnFrom === fKey),
+        countText = onlyPictures(f)
+          ? f.pictures.toLocaleString('en') + (f.pictures === 1 ? ' picture' : ' pictures')
+          : f.notes ? f.notes.toLocaleString('en') : '';
+      const link = h(
+        'a',
         {
-          type: 'button',
-          class: 'nc-twisty' + (isOpen ? ' is-open' : ''),
-          tabindex: '-1',
-          'aria-hidden': 'true',
+          class: 'nc-dir' + (isHere ? ' on' : '') + (isBack ? ' is-back' : '') + (selected.has(f.path) ? ' is-picked' : ''),
+          role: 'treeitem',
+          'aria-current': isHere ? 'page' : null,
+          'aria-selected': selected.has(f.path) ? 'true' : 'false',
+          draggable: moving ? 'false' : 'true',
+          href: toFolder(f.path),
+          'data-id': f.path,
+          title: f.name,
           onclick: e => {
+            if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
             e.preventDefault();
-            e.stopPropagation();
-            toggleFolder(f.path);
+            void enterFolder(f.path, { focusFirst: e.detail === 0 });
+          },
+          oncontextmenu: e => {
+            e.preventDefault();
+            folderMenu(P, e.currentTarget, f.path);
           },
         },
-        h('span', { class: 'nc-chev' }),
+        h('span', { class: 'nc-dir-t' }, f.name),
+        countText ? h('b', null, countText) : null,
+        h('span', { class: 'nc-go', 'aria-hidden': 'true' }, '›'),
       );
-      const link = keyedEl(
-        'dir:' + f.path,
-        h(
-          'a',
-          {
-            class: 'nc-dir' + (isHere ? ' on' : '') + (isOpen ? ' is-open' : '') + (selected.has(f.path) ? ' is-picked' : ''),
-            role: 'treeitem',
-            'aria-expanded': String(isOpen),
-            'aria-level': String(depth + 1),
-            'aria-current': isHere ? 'page' : null,
-            'aria-selected': selected.has(f.path) ? 'true' : 'false',
-            draggable: moving ? 'false' : 'true',
-            href: toFolder(f.path),
-            'data-id': f.path,
-            title: f.name,
-            oncontextmenu: e => {
-              e.preventDefault();
-              folderMenu(P, e.currentTarget, f.path);
-            },
-          },
-          h('span', null, f.name),
-          h('i'),
-          h('b', null, countText),
-        ),
-      );
-      const more = hasMenu
-        ? h('button', {
-            type: 'button',
-            class: 'nc-more',
-            'aria-label': 'This folder',
-            'aria-haspopup': 'menu',
-            'aria-expanded': 'false',
-            onclick: e => {
-              e.stopPropagation();
-              folderMenu(P, e.currentTarget, f.path);
-            },
-          }, arrow())
-        : null;
-      const row = h('div', { class: 'nc-row' + (hasMenu ? ' has-more' : '') }, twisty, link, more);
-      const kids = isOpen && child
-        ? h(
-            'div',
-            { class: 'nc-kids', role: 'group' },
-            ...child.folders.map(sub => branch(sub, depth + 1)),
-            ...(moving ? [] : child.notes.map(n => entry(n, depth + 1))),
-            ...(moving ? [] : child.files.map(x => fileEntry(x, depth + 1))),
-            !moving && curFolder === fKey ? keyedEl('rules:' + f.path, ruleLine({ folder: f.path })) : null,
-          )
-        : null;
-      return keyedEl('branch:' + f.path, h('div', { class: 'nc-branch', 'data-branch': f.path }, row, kids));
+      const act = moving ? null : h('button', {
+        type: 'button',
+        class: 'nc-row-act',
+        'aria-label': `More for ${f.name}`,
+        'aria-haspopup': 'menu',
+        'aria-expanded': 'false',
+        onclick: e => {
+          e.preventDefault();
+          e.stopPropagation();
+          folderMenu(P, e.currentTarget, f.path);
+        },
+      }, dots());
+      return keyedEl('row:' + f.path, h('div', { class: 'nc-row' + (isBack ? ' is-back' : ''), 'data-branch': f.path }, link, act));
     };
+
+    const dirs = orderedFolders(data.folders, sortMode);
+    const notes = orderedLeaves(data.notes, n => n.title || stem(n.path), sortMode);
+    const files = orderedLeaves(data.files, f => called(f.name), sortMode);
+    const combinedLeaves = moving ? [] : [...notes.map(n => ({ kind: 'note', x: n })), ...files.map(x => ({ kind: 'file', x }))];
+
+    const dirNodes = (() => {
+      if (!dirs.length) return [];
+      if (dirs.length > VIRT_MIN) {
+        const activeIdx = returnFrom
+          ? dirs.findIndex(f => normFolder(f.path) === returnFrom)
+          : (onFolderPage ? dirs.findIndex(f => normFolder(f.path) === normFolder(P.folder)) : -1);
+        const w = makeWin(`win:dirs:${cur}:${sortMode}`, dirs, f => folderRow(f, false), f => f.path, { isDir: true, activeIdx });
+        dirs.forEach((f, idx) => nextFlat.push({ id: f.path, label: f.name, isDir: true, win: w, winIdx: idx }));
+        return [w.el];
+      }
+      return dirs.map(f => folderRow(f, true));
+    })();
+
+    const leafNodes = (() => {
+      if (!combinedLeaves.length) return [];
+      if (combinedLeaves.length > VIRT_MIN) {
+        const activeIdx = P.path ? combinedLeaves.findIndex(c => c.x.path === P.path) : -1;
+        const w = makeWin(`win:leaves:${cur}:${sortMode}`, combinedLeaves, c => (c.kind === 'note' ? entry(c.x) : fileEntry(c.x)), c => c.x.path, { isDir: false, activeIdx });
+        combinedLeaves.forEach((c, idx) => {
+          nextFlat.push({ id: c.x.path, label: c.kind === 'note' ? (c.x.title || stem(c.x.path)) : called(c.x.name), isDir: false, win: w, winIdx: idx });
+        });
+        return [w.el];
+      }
+      return combinedLeaves.map(c => {
+        nextFlat.push({ id: c.x.path, label: c.kind === 'note' ? (c.x.title || stem(c.x.path)) : called(c.x.name), isDir: false, win: null, winIdx: -1 });
+        return c.kind === 'note' ? entry(c.x) : fileEntry(c.x);
+      });
+    })();
+
+    const emptyNotice = !moving && !dirs.length && !combinedLeaves.length && cur
+      ? h('p', { class: 'nc-none nc-empty-folder' }, 'No notes in this folder')
+      : null;
+
     const treeChildren = [
-      moving
-        ? keyedEl(
-            'dir:',
-            h(
-              'a',
-              {
-                class: 'nc-dir nc-root' + (!P.folder ? ' on' : ''),
-                role: 'treeitem',
-                'aria-level': '1',
-                'aria-current': !P.folder ? 'page' : null,
-                href: HOME,
-                'data-id': '',
-              },
-              h('span', null, 'Notes'),
-            ),
-          )
-        : null,
-      ...root.folders.map(f => branch(f, 0)),
-      ...(moving ? [] : root.notes.map(n => entry(n, 0))),
-      ...(moving ? [] : root.files.map(f => fileEntry(f, 0))),
-      !moving && !P.folder ? keyedEl('rules:', ruleLine({ folder: '' })) : null,
+      ...dirNodes,
+      dirNodes.length && leafNodes.length ? keyedEl('sep:' + cur, h('hr', { class: 'nc-sep' })) : null,
+      ...leafNodes,
+      emptyNotice,
+      !moving ? keyedEl('rules:' + cur, ruleLine({ folder: cur })) : null,
     ].filter(Boolean);
-    // Prune vanished folders from persisted open set only when their parent loaded cleanly.
-    let pruned = false;
-    for (const p of [...open]) {
-      if (!seenFolders.has(p) && levels.has(normFolder(parent(p)))) {
-        open.delete(p);
-        pruned = true;
+    windows = nextWindows;
+    flatIndex = nextFlat;
+
+    const isRoot = !cur;
+    const orderBar = isRoot && !moving && (dirs.length + combinedLeaves.length > 1)
+      ? keyedEl('order:root', h('div', { class: 'nc-order-bar' }, h('span', { class: 'nc-sec-lbl' }, 'Folders'), makeSortButton()))
+      : null;
+    const tree = keyedEl('tree:' + cur, h('div', { class: 'nc-tree', role: 'tree', 'aria-label': cur ? stem(cur) : 'Folders and notes', 'data-count': String(dirs.length + combinedLeaves.length) }, ...treeChildren));
+    const paneChildren = [
+      ...(isRoot && !moving ? rootNav(day) : []),
+      isRoot && !moving ? keyedEl('hr:root', h('hr')) : null,
+      isRoot && !moving && !P.newest ? keyedEl('recent', h('div', { class: 'nc-recent' })) : null,
+      orderBar,
+      tree,
+      moving ? null : keyedEl('make:folder', b('New folder', () => newFolder(P, cur), 'nc-make')),
+      isRoot && !moving ? keyedEl('make:obsidian', h('a', { class: 'mbt nc-make', href: HOME + '/movein', 'aria-current': day === 'movein' ? 'page' : null }, 'Bring in a folder')) : null,
+    ].filter(Boolean);
+
+    const slide = pendingSlide;
+    pendingSlide = null;
+    const pane = keyedEl('pane:' + cur, h('div', {
+      class: 'nc-pane' + (slide && !reducedMotion() ? ' slide-' + slide : ''),
+      'data-folder': cur,
+    }, ...paneChildren));
+    settle(list, [pane]);
+    if (slide && !reducedMotion()) {
+      const livePane = list.querySelector('.nc-pane');
+      if (livePane) {
+        livePane.classList.remove('slide-in', 'slide-out');
+        void livePane.offsetWidth;
+        livePane.classList.add('slide-' + slide);
       }
     }
-    if (pruned) writeOpen(open);
-    const tree = keyedEl('tree', h('div', { class: 'nc-tree', role: 'tree', 'aria-label': 'Folders and notes' }, ...treeChildren));
-    settle(
-      list,
-      [
-        moving
-          ? null
-          : keyedEl(
-              'day:home',
-              h('a', {
-                class: 'nc-day' + (day === 'daybook' || (P.days && !/^(notes|marks)/.test(day)) ? ' on' : ''),
-                href: HOME + '/daybook',
-                'aria-current': day === 'daybook' || (P.days && !/^(notes|marks)/.test(day)) ? 'page' : null,
-                onclick: () => { if (hand.layout.lists['human-memory']) hand.userSuperseded('list.arrange', 'human-memory'); },
-              }, 'Daybook'),
-            ),
-        moving || !A.annotations.some(a => a.date && (a.quote || a.note))
-          ? null
-          : keyedEl('day:marks', h('a', { class: 'nc-day' + (day === 'marks' ? ' on' : ''), href: HOME + '/marks', 'aria-current': day === 'marks' ? 'page' : null }, 'Marks')),
-        ...(moving || !inMarks() ? [] : booksOf(allMarks()).map(bookRow)),
-        moving || !A.meta.words
-          ? null
-          : keyedEl('day:words', h('a', { class: 'nc-day' + (day === 'words' ? ' on' : ''), href: HOME + '/words', 'aria-current': day === 'words' ? 'page' : null }, 'Words')),
-        moving ? null : keyedEl('hr:root', h('hr')),
-        moving || P.newest ? null : keyedEl('recent', h('div', { class: 'nc-recent' })),
-        tree,
-        moving ? null : keyedEl('make:folder', b('New folder', () => newFolder(P, ''), 'nc-make')),
-        moving ? null : keyedEl('make:obsidian', h('a', { class: 'mbt nc-make', href: HOME + '/movein', 'aria-current': day === 'movein' ? 'page' : null }, 'From Obsidian')),
-      ].filter(Boolean),
-    );
-    if (!moving && !P.newest) recent(list.querySelector('.nc-recent'), mine);
-    P.unfold?.(list);
-    hideShortLeaders();
-    P.syncSelection();
-    // Keep the tree's place across clicks; scroll the active note/folder into sight when it arrived out of view (link, Search, Back).
+    if (isRoot && !moving && !P.newest) recent(list.querySelector('.nc-recent'), mine);
+    updateWindows({ force: true });
+    if (prevSight) {
+      toSight(list, prevSight);
+      updateWindows({ force: true });
+    }
+    // Keep the list's place across clicks; scroll the active note into sight when opened from elsewhere (Search, link, Graph, Back).
     if (!placed) {
       placed = true;
-      const on = list.querySelector('.nc-tree .nc-note.on') || list.querySelector('.on');
-      const stayed = !!fromTree && on?.getAttribute('href') === fromTree;
+      const activeWin = windows.find(w => w.activeIdx >= 0);
+      const stayedHref = fromTree;
       fromTree = '';
+      const activeHref = P.path ? toNote(P.path) : (onFolderPage ? toFolder(P.folder) : '');
+      const stayed = !!stayedHref && activeHref === stayedHref;
       const recalled = recall(list);
+      if (recalled) updateWindows({ force: true });
+      if (stayed && activeWin && clickedTop >= 0 && clickedTop < (list.clientHeight || 800)) {
+        scrollToWinItem(activeWin, activeWin.activeIdx, clickedTop);
+      } else if (!stayed && !recalled && activeWin) {
+        if (treeSpot) { toSight(list, treeSpot); updateWindows({ force: true }); }
+        scrollToWinItem(activeWin, activeWin.activeIdx);
+      }
+      const on = list.querySelector('.nc-tree .nc-note.on') || list.querySelector('.on');
       if (list.scrollHeight > list.clientHeight + 1) {
-        // A long branch has estimated heights. Restore the clicked row itself,
-        // since the first visible row may move as its neighbours are laid out.
-        if (stayed && on.dataset.id && clickedTop >= 0 && clickedTop < list.clientHeight) {
+        if (stayed && on?.dataset?.id && clickedTop >= 0 && clickedTop < list.clientHeight) {
           toSight(list, { top: 0, seen: [[on.dataset.id, clickedTop]] }, 'a[data-id]');
-        } else if (!recalled) {
+          updateWindows({ force: true });
+        } else if (!recalled && !activeWin) {
           if (treeSpot) toSight(list, treeSpot);
           if (on) {
             const hr = on.getBoundingClientRect(), lr = list.getBoundingClientRect();
             if (hr.bottom > lr.bottom - 24 || hr.top < lr.top + 24) on.scrollIntoView({ block: 'center' });
           }
+          updateWindows({ force: true });
         }
         treeSpot = sightOf(list);
       }
     }
+    P.unfold?.(list);
+    P.syncSelection();
   }
-  /** The notes you wrote on last, in any folder (visible even when inside a folder, excluding only the open note). */
+  /** Names a daily note in Recent as a calendar day ("26 December", with year when another year); the file keeps its name. */
+  function recentName(n) {
+    const raw = n.title || stem(n.path);
+    const bare = n.path.replace(/\.(?:md|markdown|txt)$/i, '');
+    if (raw === stem(n.path) || daysNamed(raw).length === 1) {
+      const dates = daysNamed(bare);
+      if (dates.length === 1) {
+        const date = dates[0];
+        const d = calendarDay(date);
+        const year = date.slice(0, 4);
+        return `${d.getDate()} ${MONTHS[d.getMonth()]}${year !== iso().slice(0, 4) ? ' ' + year : ''}`;
+      }
+    }
+    return raw;
+  }
+  /** The notes you wrote on last, in any folder (shown at top level). */
   async function recent(box, mine) {
     if (!box) return;
     const paint = (raw) => {
@@ -1044,18 +1758,20 @@ export function column(P) {
       } else {
         settle(box, [
           h('h3', null, 'Recent'),
-          ...notes.map(n => h('a', {
-            class: 'nc-note',
-            href: toNote(n.path),
-            title: n.folder ? `${n.title || stem(n.path)} — ${n.folder}` : (n.title || stem(n.path)),
-          }, n.title || stem(n.path))),
+          ...notes.map(n => {
+            const label = recentName(n);
+            return h('a', {
+              class: 'nc-note',
+              href: toNote(n.path),
+              title: n.folder ? `${label} — ${n.folder}` : label,
+            }, label);
+          }),
         ]);
       }
       if (beforeTop != null && vis?.isConnected) {
         const delta = vis.getBoundingClientRect().top - beforeTop;
         if (Math.abs(delta) > 0.5) list.scrollTop = Math.max(0, list.scrollTop + delta);
       }
-      if (list) list.style.overflowAnchor = '';
     };
     if (recentCache) paint(recentCache);
     const got = await ask('/api/notes/list', { kind: 'note', sort: 'updated', limit: 6 }).catch(() => null);
@@ -1064,30 +1780,38 @@ export function column(P) {
     paint(recentCache);
   }
   async function results(q, mine) {
+    const cur = normFolder(viewFolder);
     const scoped = !!searchFolder && !searchAll;
-    let found;
+    let found, localFound = null;
     try {
-      found = await ask('/api/notes/list', scoped ? { q, folder: searchFolder, recursive: true, limit: 60 } : { q, limit: 60 });
+      if (scoped) {
+        found = await ask('/api/notes/list', { q, folder: searchFolder, recursive: true, limit: 60 });
+      } else if (cur) {
+        [localFound, found] = await Promise.all([
+          ask('/api/notes/list', { q, folder: cur, recursive: true, limit: 40 }).catch(() => null),
+          ask('/api/notes/list', { q, limit: 60 }),
+        ]);
+      } else {
+        found = await ask('/api/notes/list', { q, limit: 60 });
+      }
     } catch (e) {
       return;
     }
     if (mine !== turn) return;
-    const scopeKey = q + '\0' + (scoped ? searchFolder : '*');
+    const scopeKey = q + '\0' + (scoped ? searchFolder : '*' + cur);
     const held = list.contains(document.activeElement) && document.activeElement.getAttribute('href'), stood = scopeKey === shownFor && sightOf(list, 'a');
     shownFor = scopeKey;
-    placed = false; // when you have looked, clearing Find restores the tree's place and brings the open note into sight
+    placed = false; // when you have looked, clearing Find restores the folder's place and brings the open note into sight
     const terms = termsOf(q),
       { tags, rest } = tagsAsked(q),
-      asWords = m => holds(fold(entire(m.title + ' \n ' + (m.text || []).join(' \n '))), terms), // each of the words, wherever it stands, as in a note
+      asWords = m => holds(fold(entire(m.title + ' \n ' + (m.text || []).join(' \n '))), terms),
       wordsToo = rest ? termsOf(rest) : [],
       tagged = tags.length ? A.memories.filter(m => tags.every(t => hasTag((m.text || []).join('\n'), t)) && (!rest || holds(fold(entire(m.title + ' \n ' + (m.text || []).join(' \n '))), wordsToo))) : [],
-      isTag = found.tagged || (!scoped && tagged.length > 0), // where nothing has the tag, it is a word
+      isTag = found.tagged || Boolean(localFound?.tagged) || (!scoped && tagged.length > 0),
       days = scoped ? [] : (isTag ? tagged : A.memories.filter(asWords))
         .slice(-12)
         .reverse();
-    /** The words round the place that says it best, as they are read and not as they are typed. */
     const say = source => h('span', { class: 'nc-say mk-you' }, pieces(asRead(entire(source).replace(/^[^[\]]*\]\]/, '')).replace(/\s+/g, ' ').trim(), q).map(([words, is]) => (is ? h('mark', null, words) : words)));
-    // Your marks: on their own page the books that have some, elsewhere the last of them, each leading to its place in the book.
     const marks = scoped || isTag ? [] : allMarks().filter(finder(q)), FEW = 8,
       books = inMarks() ? booksOf(marks).map(bookRow) : [],
       last = inMarks() ? [] : marks.slice(0, FEW).map(a => {
@@ -1097,37 +1821,97 @@ export function column(P) {
           h('span', { class: 'nc-say ' + (yours ? 'mk-you' : 'mk-book') }, pieces(yours ? a.note : a.quote, q).map(([words, is]) => is ? h('mark', null, words) : words)));
       });
     if (last.length && marks.length > FEW) last.push(h('a', { class: 'nc-all', href: HOME + '/marks' }, `All ${marks.length} marks`));
-    const rows = books.concat((isTag && !found.tagged ? [] : found.notes || [])
-      .map(n =>
-        h(
-          'a',
-          { class: 'nc-hit', href: toNote(n.path) },
-          h('span', { class: 'nc-t' }, n.title || stem(n.path)),
-          n.match ? say(n.match.text) : null,
-          n.folder ? h('span', { class: 'nc-in' }, n.folder.split('/').pop()) : null,
-        ),
-      ))
-      .concat(
-        days.map(m => h('a', { class: 'nc-hit', href: `${HOME}/${m.id}` }, h('span', { class: 'nc-t' }, longDate(m.date)), say((m.text || []).join('\n\n')))),
-      )
+    const hitEl = n => {
+      const folderText = n.folder ? n.folder.split('/').join(' › ') : 'Notes';
+      return h(
+        'a',
+        { class: 'nc-hit', href: toNote(n.path), title: n.folder ? `${n.title || stem(n.path)} — ${n.folder}` : (n.title || stem(n.path)) },
+        h('span', { class: 'nc-t' }, n.title || stem(n.path)),
+        n.match ? say(n.match.text) : null,
+        h('span', { class: 'nc-in' }, folderText),
+      );
+    };
+    const allNotes = isTag && !found.tagged && !localFound?.tagged ? [] : (found.notes || []);
+    const noteTotal = isTag && !found.tagged && !localFound?.tagged ? 0 : Math.max(allNotes.length, Number(found.total) || 0);
+    const seen = new Set();
+    const noteNodes = [];
+    if (!scoped && cur && localFound) {
+      const localNotes = localFound.notes || [];
+      for (const n of localNotes) seen.add(n.path);
+      const restNotes = allNotes.filter(n => !seen.has(n.path));
+      if (localNotes.length) {
+        noteNodes.push(h('h3', { class: 'nc-find-sec' }, `In ${cur.split('/').pop()}`));
+        noteNodes.push(...localNotes.map(hitEl));
+      }
+      if (restNotes.length) {
+        if (localNotes.length) noteNodes.push(h('h3', { class: 'nc-find-sec' }, 'Elsewhere'));
+        noteNodes.push(...restNotes.map(hitEl));
+      }
+    } else {
+      noteNodes.push(...allNotes.map(hitEl));
+    }
+    let loaded = allNotes.length, loadingMore = false;
+    let moreBtn = null;
+    if (loaded < noteTotal) {
+      moreBtn = h('button', {
+        type: 'button',
+        class: 'word nc-all nc-more-hits',
+        onclick: async () => {
+          if (loadingMore || mine !== turn) return;
+          loadingMore = true;
+          moreBtn.disabled = true;
+          try {
+            const next = await ask('/api/notes/list', scoped
+              ? { q, folder: searchFolder, recursive: true, limit: 60, offset: loaded }
+              : { q, limit: 60, offset: loaded });
+            if (mine !== turn || !moreBtn.isConnected) return;
+            const rawNext = next.notes || [];
+            loaded += rawNext.length;
+            const added = rawNext.filter(n => !seen.has(n.path)).map(hitEl);
+            if (added.length) moreBtn.before(...added);
+            const totalNow = Math.max(loaded, Number(next.total) || noteTotal);
+            const left = totalNow - loaded;
+            if (left > 0 && rawNext.length > 0) {
+              moreBtn.textContent = `${left} more`;
+              moreBtn.disabled = false;
+            } else {
+              moreBtn.remove();
+            }
+            if (added.length) added[0].focus({ preventScroll: true });
+          } catch {
+            if (moreBtn.isConnected) moreBtn.disabled = false;
+          } finally {
+            loadingMore = false;
+          }
+        },
+      }, `${noteTotal - loaded} more`);
+    }
+    const rows = books.concat(noteNodes)
+      .concat(moreBtn ? [moreBtn] : [])
+      .concat(days.map(m => h('a', { class: 'nc-hit', href: `${HOME}/${m.id}` }, h('span', { class: 'nc-t' }, longDate(m.date)), say((m.text || []).join('\n\n')))))
       .concat(last);
-    const activeFolder = scoped ? searchFolder : (P.folder || searchFolder);
+    const activeFolder = scoped ? searchFolder : (cur || searchFolder);
     const folderLabel = activeFolder ? activeFolder.split('/').pop() : '';
     const scopeBar = activeFolder
       ? h(
           'div',
           { class: 'nc-scope' },
-          h('span', null, scoped ? 'In ' + folderLabel : 'All notes'),
+          h(
+            'span',
+            { class: scoped ? 'nc-scope-in' : 'nc-scope-all', title: scoped ? 'In ' + folderLabel : null },
+            scoped ? 'In ' + folderLabel : 'All notes',
+          ),
           h(
             'button',
             {
               type: 'button',
-              class: 'word nc-scope-btn',
+              class: 'word nc-scope-btn ' + (scoped ? 'nc-scope-all' : 'nc-scope-in'),
+              title: scoped ? 'Search all notes' : 'In ' + folderLabel,
               onclick: () => {
                 if (scoped) {
                   searchAll = true;
                 } else {
-                  searchFolder = P.folder || searchFolder;
+                  searchFolder = cur || searchFolder;
                   searchAll = false;
                 }
                 told = '';
@@ -1140,11 +1924,11 @@ export function column(P) {
         )
       : null;
     list.replaceChildren(...(scopeBar ? [scopeBar] : []), ...(rows.length ? rows : [h('p', { class: 'nc-none' }, 'Nothing')]));
-    // How much there is, for who does not see it, once you have stopped typing.
     clearTimeout(telling);
-    const count = rows.length - books.length - last.length + marks.length;
+    const hitLinks = rows.filter(r => r.tagName === 'A');
+    const count = Math.max(noteTotal, hitLinks.length - books.length - last.length - days.length) + days.length + marks.length;
     if (scopeKey !== told) telling = setTimeout(() => ((told = scopeKey), announce(count ? count + ' found' : 'Nothing found')), 450);
-    const same = held && rows.find(r => r.getAttribute('href') === held); // you had moved to it, and something came from elsewhere
+    const same = held && hitLinks.find(r => r.getAttribute('href') === held);
     if (same) same.focus({ preventScroll: !!stood });
     if (stood) toSight(list, stood, 'a');
     else if (!same) list.scrollTop = 0;
@@ -1152,9 +1936,10 @@ export function column(P) {
   let typeBuf = '', typeTimer = 0;
   P.stop.push(() => clearTimeout(typeTimer));
   const rowText = el => (el.querySelector('span')?.textContent || el.textContent || '').trim();
-  const focusableRows = () => [...list.querySelectorAll('a.nc-day, a.nc-book, .nc-tree a.nc-dir, .nc-tree a.nc-note, a.nc-hit')];
+  const focusableRows = () => [...P.col.querySelectorAll('.nc-crumb, .nc-here, a.nc-day, a.nc-book, .nc-recent a, .nc-tree a.nc-dir, .nc-tree a.nc-note, a.nc-hit, button.nc-more-hits')];
   P.col.addEventListener('keydown', e => {
     if (e.target.classList?.contains('nc-name') || e.target.classList?.contains('nc-dest')) return;
+    const inInput = /^(INPUT|TEXTAREA)$/.test(e.target?.tagName || '');
     if (e.key === 'Escape' && moving) {
       e.stopPropagation();
       cancelMoving();
@@ -1168,7 +1953,7 @@ export function column(P) {
     if (e.key === 'Escape' && P.find.value) {
       e.stopPropagation();
       P.find.value = sought = '';
-      searchFolder = P.folder || '';
+      searchFolder = viewFolder || '';
       searchAll = true;
       seek(false);
       draw();
@@ -1178,73 +1963,94 @@ export function column(P) {
     const at = document.activeElement;
     const isTreeItem = at?.matches?.('.nc-tree a[role="treeitem"]');
     const isDir = isTreeItem && at.classList.contains('nc-dir') && !at.classList.contains('nc-root');
-    if (isTreeItem && e.key === 'Enter' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+    const isNoteItem = isTreeItem && at.classList.contains('nc-note');
+    const isMoveAct = Boolean(moving && at?.matches?.('.nc-top-move button'));
+    if (isDir && (e.key === 'Enter' || e.key === 'ArrowRight') && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      void enterFolder(at.dataset.id, { focusFirst: true });
+      return;
+    }
+    if (isNoteItem && e.key === 'Enter' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      browsingInBar = false;
       fromTree = at.getAttribute('href') || '';
       clickedTop = at.getBoundingClientRect().top - list.getBoundingClientRect().top;
       treeSpot = sightOf(list);
       return;
     }
-    if (isDir && e.key === 'ArrowRight' && !e.altKey && !e.ctrlKey && !e.metaKey) {
-      e.preventDefault();
-      const folderPath = at.dataset.id;
-      if (at.getAttribute('aria-expanded') === 'false') {
-        toggleFolder(folderPath, true);
-      } else {
-        const firstChild = at.closest('.nc-branch')?.querySelector(':scope > .nc-kids a[role="treeitem"]');
-        if (firstChild) firstChild.focus();
+    if (!inInput && viewFolder && (e.key === 'ArrowLeft' || e.key === 'Backspace') && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      if (isTreeItem || isMoveAct || at?.matches?.('.nc-here, .nc-crumb')) {
+        e.preventDefault();
+        e.stopPropagation();
+        void leaveFolder(parent(viewFolder), { focusReturned: true });
+        return;
       }
-      return;
-    }
-    if (isTreeItem && e.key === 'ArrowLeft' && !e.altKey && !e.ctrlKey && !e.metaKey) {
-      e.preventDefault();
-      if (isDir && at.getAttribute('aria-expanded') === 'true') {
-        toggleFolder(at.dataset.id, false);
-      } else {
-        const parentDir = at.closest('.nc-kids')?.closest('.nc-branch')?.querySelector(':scope > .nc-row > a.nc-dir');
-        if (parentDir) parentDir.focus();
-      }
-      return;
-    }
-    if (isDir && e.key === ' ' && !e.altKey && !e.ctrlKey && !e.metaKey) {
-      e.preventDefault();
-      toggleFolder(at.dataset.id);
-      return;
     }
     if (isDir && (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey))) {
       e.preventDefault();
       folderMenu(P, at, at.dataset.id);
       return;
     }
+    if (isNoteItem && (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey))) {
+      e.preventDefault();
+      noteRowMenu(P, at, at.dataset.id);
+      return;
+    }
     if ((e.key === 'Home' || e.key === 'End') && isTreeItem && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      if (flatIndex.length) {
+        e.preventDefault();
+        focusLogical(e.key === 'Home' ? flatIndex[0] : flatIndex.at(-1));
+        return;
+      }
       const items = [...list.querySelectorAll('.nc-tree a[role="treeitem"]')];
       if (items.length) {
         e.preventDefault();
-        (e.key === 'Home' ? items[0] : items.at(-1)).focus();
+        const target = e.key === 'Home' ? items[0] : items.at(-1);
+        if (bringElIntoSight(target, { align: 'nearest' })) updateWindows();
+        target.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if ((e.key === 'PageDown' || e.key === 'PageUp') && isTreeItem && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      const rowH = Math.max(20, at.getBoundingClientRect().height || estRowH(isDir));
+      const pageStep = Math.max(1, Math.floor((list.clientHeight || 400) / rowH) - 1);
+      const dir = e.key === 'PageDown' ? 1 : -1;
+      if (flatIndex.length) {
+        const idx = flatIndex.findIndex(x => x.id === at.dataset.id);
+        if (idx >= 0) {
+          e.preventDefault();
+          const nextIdx = Math.max(0, Math.min(flatIndex.length - 1, idx + dir * pageStep));
+          focusLogical(flatIndex[nextIdx]);
+          return;
+        }
+      }
+      const items = [...list.querySelectorAll('.nc-tree a[role="treeitem"]')];
+      const idx = items.indexOf(at);
+      if (idx >= 0) {
+        e.preventDefault();
+        const target = items[Math.max(0, Math.min(items.length - 1, idx + dir * pageStep))];
+        if (bringElIntoSight(target, { align: 'nearest' })) updateWindows();
+        target.focus({ preventScroll: true });
       }
       return;
     }
     if (isTreeItem && e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      const items = [...list.querySelectorAll('.nc-tree a[role="treeitem"]')];
-      if (items.length) {
+      if (flatIndex.length) {
         clearTimeout(typeTimer);
         typeTimer = setTimeout(() => (typeBuf = ''), 650);
         const char = fold(e.key),
           sameSingle = typeBuf.length === 1 && typeBuf === char;
         typeBuf = sameSingle ? char : typeBuf + char;
-        const idx = items.indexOf(at),
-          start = sameSingle || typeBuf.length === 1 ? (idx + 1) % items.length : idx;
+        const idx = flatIndex.findIndex(x => x.id === at.dataset.id),
+          start = sameSingle || typeBuf.length === 1 ? (idx + 1) % flatIndex.length : Math.max(0, idx);
         const findFrom = prefix => {
-          for (let n = 0; n < items.length; n++) {
-            const candidate = items[(start + n) % items.length];
-            if (fold(rowText(candidate)).startsWith(prefix)) return candidate;
+          for (let n = 0; n < flatIndex.length; n++) {
+            const candidate = flatIndex[(start + n) % flatIndex.length];
+            if (fold(candidate.label).startsWith(prefix)) return candidate;
           }
           return null;
         };
         const hit = findFrom(typeBuf) || (typeBuf.length > 1 ? ((typeBuf = char), findFrom(char)) : null);
-        if (hit) {
-          hit.focus();
-          hit.scrollIntoView({ block: 'nearest' });
-        }
+        if (hit) focusLogical(hit);
         e.preventDefault();
         e.stopPropagation();
         return;
@@ -1252,11 +2058,48 @@ export function column(P) {
     }
     const s = { ArrowDown: 1, ArrowUp: -1 }[e.key];
     if (!s) return;
-    const all = [P.find, ...focusableRows()],
+    if (isTreeItem && flatIndex.length) {
+      const idx = flatIndex.findIndex(x => x.id === at.dataset.id);
+      if (idx >= 0) {
+        const nextIdx = idx + s;
+        if (nextIdx >= 0 && nextIdx < flatIndex.length) {
+          e.preventDefault();
+          focusLogical(flatIndex[nextIdx]);
+          return;
+        }
+        if (nextIdx >= flatIndex.length) {
+          e.preventDefault();
+          focusLogical(flatIndex.at(-1));
+          return;
+        }
+      }
+    }
+    const rows = focusableRows();
+    if (isMoveAct) {
+      if (s > 0 && rows.length) {
+        e.preventDefault();
+        const nextEl = rows[0];
+        if (nextEl.matches('.nc-tree a[role="treeitem"]') && flatIndex.length) {
+          focusLogical(flatIndex[0]);
+        } else {
+          if (bringElIntoSight(nextEl, { align: 'nearest' })) updateWindows();
+          nextEl.focus({ preventScroll: true });
+        }
+      }
+      return;
+    }
+    const topEl = moving ? top.querySelector('.nc-top-move button') : P.find;
+    const all = [topEl, ...rows].filter(Boolean),
       i = all.indexOf(at);
     if (i < 0) return;
     e.preventDefault();
-    (all[i + s] || all[i]).focus();
+    const nextEl = all[i + s] || all[i];
+    if (s > 0 && !isTreeItem && nextEl?.matches?.('.nc-tree a[role="treeitem"]') && flatIndex.length) {
+      focusLogical(flatIndex[0]);
+      return;
+    }
+    if (nextEl && nextEl !== topEl && bringElIntoSight(nextEl, { align: 'nearest' })) updateWindows();
+    nextEl.focus({ preventScroll: true });
   });
   P.redrawColumn = again => {
     if (again) forget();
@@ -1266,7 +2109,7 @@ export function column(P) {
 }
 const within = (path, folder) => sameName(path).startsWith(sameName(folder) + '/');
 /** Private closes everything inside as well. Opening leaves a private folder inside it private, unless you say all. */
-async function mayRead(P, allowAgents, all, targetFolder = P.folder) {
+async function mayRead(P, allowAgents, all, targetFolder = viewFolder) {
   try {
     const { folders, notes } = await api('GET', '/api/notes/privacy'),
       inside = folders
@@ -1280,27 +2123,72 @@ async function mayRead(P, allowAgents, all, targetFolder = P.folder) {
     failed(e);
   }
 }
-const newFolder = (P, targetFolder = P.folder) => {
-  if (targetFolder) {
-    const open = readOpen();
-    if (!open.has(targetFolder)) { open.add(targetFolder); writeOpen(open); }
+async function mayReadNote(P, notePath, allowAgents) {
+  try {
+    const ref = 'note:' + notePath;
+    if (allowAgents) {
+      await api('DELETE', '/api/privacy/exclusions?' + new URLSearchParams({ ref }));
+      const check = await api('GET', '/api/notes/privacy');
+      const cur = check.notes?.find(n => sameName(n.path) === sameName(notePath));
+      if (cur && !cur.allowAgents) await api('POST', '/api/privacy/exclusions', { ref, label: stem(notePath), allow: true });
+    } else {
+      await api('POST', '/api/privacy/exclusions', { ref, label: stem(notePath) });
+    }
+    forget(parent(notePath));
+    await P.redrawColumn();
+  } catch (e) {
+    failed(e);
   }
-  const anchor = targetFolder
-    ? P.col.querySelector(`.nc-branch[data-branch="${CSS.escape(targetFolder)}"] > .nc-row`)
+}
+const newFolder = (P, targetFolder = viewFolder) => {
+  const dir = normFolder(targetFolder);
+  const anchor = dir && dir !== viewFolder
+    ? P.col.querySelector(`.nc-row[data-branch="${CSS.escape(dir)}"]`)
     : P.col.querySelector('.nc-tree');
   nameIt(P, '', async name => {
-    const created = (targetFolder ? targetFolder + '/' : '') + name;
+    const created = (dir ? dir + '/' : '') + name;
     await api('POST', '/api/notes/folder', { path: created });
-    forget(targetFolder);
+    forget(dir);
     await P.redrawColumn(true);
-  }, anchor, !targetFolder);
+  }, anchor, !dir || dir === viewFolder);
 };
-async function folderMenu(P, button, targetFolder = P.folder) {
+async function noteRowMenu(P, button, notePath) {
+  const dir = normFolder(parent(notePath));
+  const at = await level(dir).catch(() => null);
+  const entry = at?.notes?.find(n => n.path === notePath) || at?.files?.find(f => f.path === notePath);
+  const allowAgents = entry ? entry.allowAgents !== false : true;
+  if (!button.isConnected) return;
+  const rowAnchor = P.col.querySelector(`.nc-note-row[data-note-row="${CSS.escape(notePath)}"]`);
+  const ext = notePath.match(/\.(md|markdown|txt|canvas|base|excalidraw)$/i)?.[0] || '.md';
+  openMenu(button, [
+    {
+      label: 'Rename',
+      act: () => nameIt(P, stem(notePath), name => {
+        const clean = fileName(name);
+        if (!clean) return Promise.resolve();
+        return move(notePath, [dir, clean + ext].filter(Boolean).join('/'), false);
+      }, rowAnchor),
+    },
+    {
+      label: 'Move',
+      act: () => startMoving(notePath, false, { focusDest: true }),
+    },
+    null,
+    { label: 'Private', on: !allowAgents, act: () => mayReadNote(P, notePath, false) },
+    { label: 'Agents may read', on: allowAgents, act: () => mayReadNote(P, notePath, true) },
+    null,
+    {
+      label: 'Move to the trash',
+      act: () => throwAway(notePath, P.path === notePath ? toFolder(dir) : location.hash),
+    },
+  ], { label: stem(notePath) });
+}
+async function folderMenu(P, button, targetFolder = viewFolder) {
   const at = await level(targetFolder).catch(() => P.at),
     { folders } = await ask('/api/notes/privacy').catch(() => ({ folders: (at?.folders || []).map(f => ({ folder: f.path, ...f })) })),
     shut = folders.some(f => within(f.folder, targetFolder) && !f.allowAgents);
   if (!button.isConnected) return;
-  const rowAnchor = P.col.querySelector(`.nc-branch[data-branch="${CSS.escape(targetFolder)}"] > .nc-row`);
+  const rowAnchor = P.col.querySelector(`.nc-row[data-branch="${CSS.escape(targetFolder)}"]`);
   openMenu(button, [
     {
       label: 'New folder',
@@ -1353,7 +2241,7 @@ export const fileName = s =>
     .trim()
     .replace(/^\.+|[. ]+$/g, '');
 /** An empty page. It has no file until something is written on it. */
-export const newNote = P => go([HOME + '/new', enc(P.folder)].filter(Boolean).join('/'));
+export const newNote = (P, folder = P?.folder ?? '') => go([HOME + '/new', enc(folder)].filter(Boolean).join('/'));
 /* The renames and moves this window has made. A page goes by the new names of those not yet answered when it was
    opened and of all that come after, and waits for one that is on its way before it saves. */
 const moves = [];
@@ -1368,16 +2256,15 @@ let casts = null; const cast = () => import('./cast.js').then(m => (casts = m));
 async function move(from, to, isFolder) {
   const here = openPage, portraits = cast().catch(() => null);
   await openPage?.save?.(); // the last words go with it
+  markMovingAway(from);
   const posted = api('POST', '/api/notes/move', { from, to, updateLinks: true }),
-    one = { over: false };
+    one = { over: false, from, to };
   one.done = posted.then(() => ((one.over = true), { from, to }), () => ((one.over = true), null));
   moves.push(one);
   const done = await posted; await portraits;
   if (isFolder) {
-    const open = readOpen(), next = new Set();
-    for (const p of open) next.add(normFolder(newName(p, { from: normFolder(from), to: normFolder(to) }) || p));
-    for (const anc of ancestorsOf(to)) next.add(anc);
-    writeOpen(next);
+    const shiftedView = viewFolder && newName(viewFolder, { from: normFolder(from), to: normFolder(to) });
+    if (shiftedView) viewFolder = normFolder(shiftedView);
   }
   lastWroteMoved(from, to);
   renamed(place => newName(place, { from, to }));
@@ -1406,40 +2293,95 @@ export function linksFollowed(done) {
 }
 async function applyMoveRecord({ from, to, isFolder }) {
   if (isFolder) {
-    const open = readOpen(), next = new Set();
-    for (const p of open) next.add(normFolder(newName(p, { from: normFolder(from), to: normFolder(to) }) || p));
-    for (const anc of ancestorsOf(to)) next.add(anc);
-    writeOpen(next);
+    const shiftedView = viewFolder && newName(viewFolder, { from: normFolder(from), to: normFolder(to) });
+    if (shiftedView) viewFolder = normFolder(shiftedView);
   }
   lastWroteMoved(from, to);
   renamed(place => newName(place, { from, to }));
   casts?.castMoved(from, to);
 }
-async function undoBatch(completed) {
+async function undoBatch(completed, { alreadyReverted = false } = {}) {
   const portraits = cast().catch(() => null);
   await openPage?.save?.();
+  const revPatches = alreadyReverted ? [] : [...completed].reverse().map(it => patchMoveItem(it.to, it.from, it.isFolder));
+  if (!alreadyReverted) openPage?.redrawColumn?.().catch(() => {});
   const undone = [];
   let anyFollowed = false, failedErr = null;
-  for (const it of [...completed].reverse()) {
-    const posted = api('POST', '/api/notes/move', { from: it.to, to: it.from, updateLinks: true, ...(it.undoId ? { undoId: it.undoId } : {}) }),
-      one = { over: false };
-    one.done = posted.then(() => ((one.over = true), { from: it.to, to: it.from }), () => ((one.over = true), null));
-    moves.push(one);
-    try {
-      const done = await posted;
-      await portraits;
-      await applyMoveRecord({ from: it.to, to: it.from, isFolder: it.isFolder });
-      undone.push({ from: it.to, to: it.from, isFolder: it.isFolder });
-      if (done.followed) anyFollowed = true;
-    } catch (e) {
-      failedErr = e;
+  await enqueueOp(async () => {
+    const ordered = [...completed].reverse();
+    if (ordered.length > 1) {
+      const reqItems = ordered.map(it => ({
+        from: it.to,
+        to: it.from,
+        ...(it.undoId ? { undoId: it.undoId } : {}),
+      }));
+      for (const it of ordered) markMovingAway(it.to);
+      const posted = api('POST', '/api/notes/move-batch', { items: reqItems, updateLinks: true });
+      for (const it of ordered) {
+        const one = { over: false, from: it.to, to: it.from };
+        one.done = posted.then(
+          res => {
+            one.over = true;
+            const ok = (res?.moved || []).some(m => m.moved?.from === it.to && m.moved?.to === it.from);
+            return ok ? { from: it.to, to: it.from } : null;
+          },
+          () => ((one.over = true), null),
+        );
+        moves.push(one);
+      }
+      try {
+        const res = await posted;
+        await portraits;
+        const okSet = new Set((res.moved || []).map(m => `${m.moved.from}\0${m.moved.to}`));
+        if (res.followed) anyFollowed = true;
+        for (let i = 0; i < ordered.length; i++) {
+          const it = ordered[i], p = revPatches[i];
+          if (okSet.has(`${it.to}\0${it.from}`)) {
+            await applyMoveRecord({ from: it.to, to: it.from, isFolder: it.isFolder });
+            if (p) settleMovePatch(p);
+            markDirty([parent(it.to), parent(it.from)], { deep: it.isFolder });
+            undone.push({ from: it.to, to: it.from, isFolder: it.isFolder });
+          } else {
+            if (p) revertMoveItem(p);
+            const f = (res.failed || []).find(x => x.from === it.to);
+            failedErr = new Error(f?.error || 'Could not put back.');
+          }
+        }
+      } catch (e) {
+        for (const p of revPatches) if (p) revertMoveItem(p);
+        failedErr = e;
+      }
+      return;
     }
-  }
+    for (let i = 0; i < ordered.length; i++) {
+      const it = ordered[i];
+      const p = revPatches[i];
+      markMovingAway(it.to);
+      const posted = api('POST', '/api/notes/move', { from: it.to, to: it.from, updateLinks: true, ...(it.undoId ? { undoId: it.undoId } : {}) }),
+        one = { over: false, from: it.to, to: it.from };
+      one.done = posted.then(() => ((one.over = true), { from: it.to, to: it.from }), () => ((one.over = true), null));
+      moves.push(one);
+      try {
+        const done = await posted;
+        await portraits;
+        await applyMoveRecord({ from: it.to, to: it.from, isFolder: it.isFolder });
+        if (p) settleMovePatch(p);
+        markDirty([parent(it.to), parent(it.from)], { deep: it.isFolder });
+        undone.push({ from: it.to, to: it.from, isFolder: it.isFolder });
+        if (done.followed) anyFollowed = true;
+      } catch (e) {
+        if (p) revertMoveItem(p);
+        failedErr = e;
+      }
+    }
+  });
   if (!undone.length) {
     if (failedErr) failed(failedErr);
+    openPage?.redrawColumn?.().catch(() => {});
+    openPage?.redrawFolder?.().catch(() => {});
     return;
   }
-  forget();
+  flushDirty();
   if (anyFollowed) refresh().catch(e => console.error(e));
   await openPage?.shift?.();
   const cur = openPage;
@@ -1464,7 +2406,7 @@ async function undoBatch(completed) {
   toast(failedErr ? 'Some items could not be put back.' : 'Put back.');
 }
 async function moveMany(items, destFolder, { stay = true, openMoved = false } = {}) {
-  const here = openPage, portraits = cast().catch(() => null);
+  const here = openPage, startHash = location.hash, portraits = cast().catch(() => null);
   const dest = normFolder(destFolder);
   const plan = pruneNested(items).filter(it => {
     const p = normFolder(it.path);
@@ -1476,40 +2418,140 @@ async function moveMany(items, destFolder, { stay = true, openMoved = false } = 
     return [];
   }
   await openPage?.save?.(); // the last words go with it
+
+  // Show the move immediately (< 100 ms) from cached folder levels, then run server moves sequentially.
+  const patches = plan.map(it => {
+    const name = it.path.split('/').pop(), to = (dest ? dest + '/' : '') + name;
+    return patchMoveItem(it.path, to, it.isFolder);
+  });
+  const hadMoveBanner = Boolean(openPage?.col?.querySelector('.nc-dest'));
+  if (hadMoveBanner) drawnAgain();
+  else if (openPage?.page?.isConnected) {
+    openPage.redrawColumn?.().catch(() => {});
+    for (const it of plan) {
+      const rowEl = openPage.leaf?.querySelector(`.fp-row[data-id="${CSS.escape(it.path)}"]`);
+      if (rowEl && normFolder(openPage.folder) === normFolder(parent(it.path))) rowEl.remove();
+    }
+  }
+
+  const destLabel = dest ? dest.split('/').pop() : 'Notes';
+  const allNotesPlan = plan.every(x => !x.isFolder);
+  const initialMsg = plan.length === 1
+    ? `Moved “${stem(plan[0].path)}” to ${destLabel}.`
+    : `Moved ${plan.length} ${allNotesPlan ? 'notes' : 'items'} to ${destLabel}.`;
+
+  let steppedBack = false;
   const completed = [];
   const updatedNotePaths = new Set(), updatedBeyondPaths = new Set();
   let anyFollowed = false, failedErr = null;
-  for (const it of plan) {
-    const name = it.path.split('/').pop(),
-      to = (dest ? dest + '/' : '') + name;
-    const posted = api('POST', '/api/notes/move', { from: it.path, to, updateLinks: true }),
-      one = { over: false };
-    one.done = posted.then(() => ((one.over = true), { from: it.path, to }), () => ((one.over = true), null));
-    moves.push(one);
-    try {
-      const done = await posted;
-      await portraits;
-      await applyMoveRecord({ from: it.path, to, isFolder: it.isFolder });
-      completed.push({ from: it.path, to, isFolder: it.isFolder, undoId: done.undoId || null });
-      for (const f of done.updatedFiles || []) updatedNotePaths.add(f.path);
-      for (const f of done.updatedBeyond || []) updatedBeyondPaths.add(f.path);
-      if (done.followed) anyFollowed = true;
-    } catch (e) {
-      failedErr = e;
+  let resolveServer;
+  const serverDone = new Promise(r => (resolveServer = r));
+
+  const onStepBack = () => {
+    if (steppedBack) return;
+    steppedBack = true;
+    for (const p of [...patches].reverse()) revertMoveItem(p);
+    openPage?.redrawColumn?.().catch(() => {});
+    openPage?.redrawFolder?.().catch(() => {});
+    serverDone.then(() => {
+      if (completed.length) void undoBatch(completed, { alreadyReverted: true });
+    });
+  };
+  const myToast = ++toastGen;
+  toast(initialMsg, 12000, { label: 'Step back', run: onStepBack });
+
+  await enqueueOp(async () => {
+    if (plan.length > 1) {
+      const reqItems = plan.map(it => {
+        const name = it.path.split('/').pop();
+        return { from: it.path, to: (dest ? dest + '/' : '') + name };
+      });
+      for (const reqIt of reqItems) markMovingAway(reqIt.from);
+      const posted = api('POST', '/api/notes/move-batch', { items: reqItems, updateLinks: true });
+      for (const reqIt of reqItems) {
+        const one = { over: false, from: reqIt.from, to: reqIt.to };
+        one.done = posted.then(
+          res => {
+            one.over = true;
+            const ok = (res?.moved || []).some(m => m.moved?.from === reqIt.from && m.moved?.to === reqIt.to);
+            return ok ? { from: reqIt.from, to: reqIt.to } : null;
+          },
+          () => ((one.over = true), null),
+        );
+        moves.push(one);
+      }
+      try {
+        const res = await posted;
+        await portraits;
+        const byFrom = new Map((res.moved || []).map(m => [m.moved.from, m]));
+        if (res.followed) anyFollowed = true;
+        for (let i = 0; i < plan.length; i++) {
+          const it = plan[i], p = patches[i], reqIt = reqItems[i];
+          const done = byFrom.get(reqIt.from);
+          if (done) {
+            await applyMoveRecord({ from: done.moved.from, to: done.moved.to, isFolder: it.isFolder });
+            settleMovePatch(p);
+            markDirty([parent(it.path), dest], { deep: it.isFolder });
+            completed.push({ from: done.moved.from, to: done.moved.to, isFolder: it.isFolder, undoId: done.undoId || null });
+            for (const f of done.updatedFiles || []) updatedNotePaths.add(f.path);
+            for (const f of done.updatedBeyond || []) updatedBeyondPaths.add(f.path);
+            if (done.followed) anyFollowed = true;
+          } else {
+            revertMoveItem(p);
+            const f = (res.failed || []).find(x => x.from === reqIt.from);
+            failedErr = new Error(f?.error || 'Could not move.');
+          }
+        }
+      } catch (e) {
+        for (const p of patches) revertMoveItem(p);
+        failedErr = e;
+      }
+      return;
     }
-  }
+    for (let i = 0; i < plan.length; i++) {
+      const it = plan[i], p = patches[i];
+      const name = it.path.split('/').pop(),
+        to = (dest ? dest + '/' : '') + name;
+      markMovingAway(it.path);
+      const posted = api('POST', '/api/notes/move', { from: it.path, to, updateLinks: true }),
+        one = { over: false, from: it.path, to };
+      one.done = posted.then(() => ((one.over = true), { from: it.path, to }), () => ((one.over = true), null));
+      moves.push(one);
+      try {
+        const done = await posted;
+        await portraits;
+        await applyMoveRecord({ from: it.path, to, isFolder: it.isFolder });
+        settleMovePatch(p);
+        markDirty([parent(it.path), dest], { deep: it.isFolder });
+        completed.push({ from: it.path, to, isFolder: it.isFolder, undoId: done.undoId || null });
+        for (const f of done.updatedFiles || []) updatedNotePaths.add(f.path);
+        for (const f of done.updatedBeyond || []) updatedBeyondPaths.add(f.path);
+        if (done.followed) anyFollowed = true;
+      } catch (e) {
+        revertMoveItem(p);
+        failedErr = e;
+      }
+    }
+  });
+  resolveServer();
+
+  if (steppedBack) return completed;
+
   if (!completed.length) {
+    flushDirty();
     if (failedErr) failed(failedErr);
-    if (here && here.page?.isConnected) drawnAgain();
+    if (openPage && openPage.page?.isConnected) {
+      await Promise.all([openPage.redrawColumn?.(), openPage.redrawFolder?.()]).catch(() => {});
+    }
     return [];
   }
-  forget();
+  flushDirty();
   if (anyFollowed) refresh().catch(e => console.error(e));
   // The note on screen takes its new name first: what it saves as it closes goes there.
   await openPage?.shift?.();
   if (openMoved && completed.length === 1) {
     const only = completed[0];
-    if (openPage === here) go((only.isFolder ? toFolder : toNote)(only.to), { replace: true });
+    if (location.hash === startHash && openPage?.page?.isConnected) go((only.isFolder ? toFolder : toNote)(only.to), { replace: true });
     else if (openPage && !openPage.shift) follow(openPage, only);
     else {
       openPage?.redrawColumn?.().catch(() => {});
@@ -1535,15 +2577,16 @@ async function moveMany(items, destFolder, { stay = true, openMoved = false } = 
       if (openPage.col?.querySelector('.nc-dest')) drawnAgain();
     }
   }
-  const destLabel = dest ? dest.split('/').pop() : 'Notes';
   const allNotes = completed.every(x => !x.isFolder);
   const totalLinks = updatedNotePaths.size + updatedBeyondPaths.size, anyBeyond = updatedBeyondPaths.size > 0;
-  let msg = completed.length === 1
-    ? `Moved “${stem(completed[0].from)}” to ${destLabel}.`
-    : `Moved ${completed.length} ${allNotes ? 'notes' : 'items'} to ${destLabel}.`;
-  if (totalLinks) msg += ' ' + (totalLinks === 1 ? 'One link follows.' : `${totalLinks} ${anyBeyond ? 'pages' : 'notes'} link to it. Their links follow.`);
-  if (failedErr) msg += ' Some could not be moved.';
-  toast(msg, 12000, { label: 'Step back', run: () => undoBatch(completed) });
+  if ((totalLinks || failedErr || completed.length !== plan.length) && myToast === toastGen) {
+    let msg = completed.length === 1
+      ? `Moved “${stem(completed[0].from)}” to ${destLabel}.`
+      : `Moved ${completed.length} ${allNotes ? 'notes' : 'items'} to ${destLabel}.`;
+    if (totalLinks) msg += ' ' + (totalLinks === 1 ? 'One link follows.' : `${totalLinks} ${anyBeyond ? 'pages' : 'notes'} link to it. Their links follow.`);
+    if (failedErr) msg += ' Some could not be moved.';
+    toast(msg, 12000, { label: 'Step back', run: onStepBack });
+  }
   return completed;
 }
 async function putHere(P) {
@@ -1553,7 +2596,7 @@ async function putHere(P) {
   movingQuery = '';
   clearSelection();
   try {
-    await moveMany(items, P.folder || '', { stay: items.length > 1, openMoved: items.length === 1 });
+    await moveMany(items, P?.viewFolder ?? P?.folder ?? '', { stay: items.length > 1, openMoved: items.length === 1 });
   } catch (e) {
     failed(e);
     if (P.page.isConnected) drawnAgain(); // else you have gone somewhere else
@@ -1565,25 +2608,72 @@ function drawnAgain() {
   if (nowhere()) document.querySelector('.nc-find')?.focus({ preventScroll: true });
 }
 export async function throwAway(path, then) {
-  const from = openPage;
+  const from = openPage, wasHash = location.hash;
   try {
     await openPage?.save?.();
-    const { trashed } = await api('POST', '/api/notes/trash', { path });
-    clearLastOpened(path);
-    const open = readOpen();
-    let pruned = false;
-    for (const p of [...open]) if (p === path || p.startsWith(path + '/')) { open.delete(p); pruned = true; }
-    if (pruned) writeOpen(open);
-    forget();
-    if (openPage === from) go(then, { replace: true });
-    sayUndo('In the trash.', async () => {
-      const here = openPage; // none when you have left your notes: you are not brought back
-      const { restored } = await api('POST', '/api/notes/trash/restore', { id: trashed.id });
-      forget();
-      if (here && openPage === here) go((restored.isDir ? toFolder : toNote)(restored.path), { replace: true });
-    });
   } catch (e) {
     failed(e);
+    return;
+  }
+  const dir = normFolder(parent(path));
+  const isFolder = Boolean(levels.get(dir)?.folders?.some(f => f.path === path)) || (!isNote(path) && !/\.[a-z0-9]+$/i.test(path.split('/').pop()));
+  const prevOpen = readOpen();
+  const patch = patchTrashItem(path, isFolder);
+  clearLastOpened(path);
+  if (isFolder && (viewFolder === normFolder(path) || viewFolder.startsWith(normFolder(path) + '/'))) viewFolder = dir;
+  const open = new Set(prevOpen);
+  let pruned = false;
+  for (const p of [...open]) if (p === path || p.startsWith(path + '/')) { open.delete(p); pruned = true; }
+  if (pruned) writeOpen(open);
+
+  if (openPage === from) {
+    if (location.hash === then) {
+      openPage?.redrawColumn?.().catch(() => {});
+      const rowEl = openPage?.leaf?.querySelector(`.fp-row[data-id="${CSS.escape(path)}"]`);
+      if (rowEl) rowEl.remove();
+    } else {
+      go(then, { replace: true });
+    }
+  } else {
+    openPage?.redrawColumn?.().catch(() => {});
+  }
+
+  const myToast = ++toastGen, pendingKey = 'trash-pending:' + myToast;
+  let undone = false;
+  const trashReq = enqueueOp(() => api('POST', '/api/notes/trash', { path }));
+  sayUndo('In the trash.', async () => {
+    if (undone) return;
+    undone = true;
+    const here = openPage; // none when you have left your notes: you are not brought back
+    revertTrashItem(patch);
+    if (pruned) writeOpen(prevOpen);
+    openPage?.redrawColumn?.().catch(() => {});
+    const res = await trashReq.catch(() => null);
+    if (!res?.trashed) return;
+    const { restored } = await enqueueOp(() => api('POST', '/api/notes/trash/restore', { id: res.trashed.id }));
+    markDirty([parent(restored.path)], { deep: restored.isDir });
+    flushDirty();
+    if (here && openPage === here) go((restored.isDir ? toFolder : toNote)(restored.path), { replace: true });
+    else openPage?.redrawColumn?.().catch(() => {});
+  }, pendingKey);
+
+  try {
+    const res = await trashReq;
+    if (!undone && res?.trashed?.id) rekeyToast(pendingKey, 'trash:' + res.trashed.id);
+    pendingRemoved.delete(path);
+    markDirty([dir], { deep: isFolder });
+    flushDirty();
+  } catch (e) {
+    if (undone) return;
+    revertTrashItem(patch);
+    if (pruned) writeOpen(prevOpen);
+    failed(e);
+    if (openPage && location.hash === then && wasHash !== then) {
+      go(wasHash, { replace: true });
+    } else {
+      openPage?.redrawColumn?.().catch(() => {});
+      openPage?.redrawFolder?.().catch(() => {});
+    }
   }
 }
 
@@ -1676,8 +2766,28 @@ function putBack(list, at) {
   const row = at && [...list.querySelectorAll(ROWS)].find(a => a.getAttribute('href') === at.href),
     put = () => (list.scrollTop += spot(list, row).top - at.top);
   if (!row) return false;
-  put();
-  requestAnimationFrame(() => row.isConnected && requestAnimationFrame(() => row.isConnected && put())); // the rows round it have their height now
+  let gen = 0, held = [];
+  const clearHeld = () => { for (const x of held) x.style.contentVisibility = ''; held = []; };
+  const settle = () => {
+    if (!row.isConnected) return;
+    const mine = ++gen;
+    clearHeld();
+    if (getComputedStyle(row).contentVisibility === 'auto') {
+      held.push(row);
+      for (let x = row, high = 2.5 * list.clientHeight; high > 0 && (x = x.previousElementSibling);) { held.push(x); high -= x.offsetHeight; }
+      for (const x of held) x.style.contentVisibility = 'visible';
+    }
+    put();
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (mine !== gen) return;
+      if (row.isConnected && list._pin === settle) put();
+      clearHeld();
+    }));
+  };
+  list._pin = settle;
+  const drop = () => { if (list._pin === settle) { list._pin = null; gen++; clearHeld(); } };
+  for (const ev of ['wheel', 'pointerdown', 'keydown', 'touchstart']) list.addEventListener(ev, drop, { once: true, passive: true });
+  settle();
   return true;
 }
 /** A day as it stands beside a note: this year's without the year, an older one without the day. */
@@ -1727,8 +2837,10 @@ export async function contents(P) {
     asked += notes.length;
     come.set(P.folder, asked);
     const left = total - asked;
+    const extra = [...(pendingAdded.get(normFolder(P.folder))?.values() || [])].filter(a => !notes.some(n => n.path === a.path));
+    const shown = [...extra, ...notes.filter(n => !pendingRemoved.has(n.path))];
     return [
-      ...notes
+      ...shown
         .filter(n => isNote(n.path))
         .map(n => {
           const now = n.mtimeMs ? when(n.mtimeMs) : '',
@@ -1845,7 +2957,7 @@ export async function openDefault(P, fallbackDaybook, { front = false } = {}) {
       transientError = true;
     } else if (res.status === 'exists' && !P.col.contains(document.activeElement)) {
       hasAnyNotes = true;
-      go(toNote(res.path), { replace: true });
+      go(toNote(res.path), { replace: true, picked: isAutoPicked() });
       return;
     }
   }
@@ -1854,7 +2966,7 @@ export async function openDefault(P, fallbackDaybook, { front = false } = {}) {
   const any = (got?.notes || []).some(n => isNote(n.path));
   hasAnyNotes = any;
   if (!any && !moving && hasDaybookEntries()) return fallbackDaybook();
-  if (!transientError && !state.route?.arg && !state.route?.state?.front) replace(HOME, { state: { front: true } });
+  if (!transientError && !state.route?.arg && !state.route?.state?.front) replace(HOME, { state: { front: true }, picked: false });
   return newestNotes(P, got);
 }
 
@@ -1977,6 +3089,7 @@ export async function trash(P) {
           b('Put back', async () => {
             try {
               const { restored, template } = await api('POST', t.back, { id: t.id }), now = restored ? stem(restored.path) : template?.name;
+              clearToast('trash:' + t.id);
               forget();
               if (P.page.isConnected) lifted = i;
               redraw();

@@ -1,6 +1,8 @@
 // The Reader keeps the specimens between the two groups of controls. Studio has a line above the foot.
+import { looks } from '../js/dom.js';
 import { faceList } from '../js/face-list.js';
-import { calm, closeButton, registerOverlay } from '../js/overlay.js';
+import { calm, closeButton, prefersReducedMotion, registerOverlay } from '../js/overlay.js';
+import { warmFaces } from '../js/typefaces.js';
 import { h } from './set.js';
 
 export const TYPE = { size: 20, leading: 1.56, chars: 66, edge: 'even', turned: false, numbers: false };
@@ -11,21 +13,30 @@ export function fit(t) {
   return out;
 }
 
+export function makeDial({ name, key, show = String, get, change, labeled = true }) {
+  const [lo, hi, by] = STEP[key], v = get()[key];
+  const to = (d) => change({ [key]: Math.round((v + d * by) * 100) / 100, ...(key === 'size' && { ownSize: true }), ...(key === 'chars' && { ownChars: true }) });
+  return h('div', { class: 'dial', role: 'spinbutton', tabindex: '0', 'data-k': key, 'aria-label': name, 'aria-valuemin': lo, 'aria-valuemax': hi, 'aria-valuenow': v, 'aria-valuetext': show(v), onkeydown: (e) => { const d = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); to(d); } } },
+    labeled ? h('span', { class: 'dial-n' }, name) : null,
+    h('button', { type: 'button', tabindex: '-1', 'aria-hidden': 'true', disabled: v <= lo, onclick: () => to(-1) }, '−'), h('span', { class: 'dial-v' }, show(v)), h('button', { type: 'button', tabindex: '-1', 'aria-hidden': 'true', disabled: v >= hi, onclick: () => to(1) }, '+'));
+}
+
 export const READING = [['edge', ['even', 'Even'], ['ragged', 'Ragged']], ['turned', [false, 'Scroll'], [true, 'Turn']], ['numbers', 'Numbers']];
 // o: { host, get(), set(type), onClose(from), choices: [[key, [value, name], …] or [key, name]], more(): what else stands on it }
 export function makeTypeLine(o) {
-  let open = false, from = null, list, sheetOpts = null;
+  let open = false, from = null, list, leaving = null, leaveTimer = 0, leaveEnd = null, sheetOpts = null;
+  const clearLeaving = () => {
+    clearTimeout(leaveTimer); leaveTimer = 0;
+    if (leaveEnd) { el.removeEventListener('transitionend', leaveEnd); leaveEnd = null; }
+    if (leaving) { const l = leaving; leaving = null; l.destroy(); }
+  };
   const el = calm(h('div', { class: 'type-line even', role: 'group', 'aria-label': 'Type', hidden: true }), { from: o.sheet ? 'right' : 'bottom' }); o.host.append(el);
   const closeBtn = closeButton(() => close({ reason: 'close-button', restoreFocus: true }), { label: 'Close', compact: !o.sheet });
   const dials = h('div', { class: 'type-dials' }), choices = h('div', { class: 'type-choices' });
   if (o.sheet) { el.classList.add('type-sheet'); el.append(h('div', { class: 'type-top' }, dials, closeBtn), choices); }
+  const warmTimer = o.sheet ? setTimeout(() => { looks('faces').catch(() => {}); warmFaces(); }, 120) : 0;
   const change = (patch) => { o.set(fit({ ...o.get(), ...patch }), patch); draw(); };
-  function dial(name, key, show) {
-    const [lo, hi, by] = STEP[key], v = o.get()[key], to = (d) => change({ [key]: Math.round((v + d * by) * 100) / 100, ...(key === 'size' && { ownSize: true }), ...(key === 'chars' && { ownChars: true }) });
-    return h('div', { class: 'dial', role: 'spinbutton', tabindex: '0', 'data-k': key, 'aria-label': name, 'aria-valuemin': lo, 'aria-valuemax': hi, 'aria-valuenow': v, 'aria-valuetext': show(v), onkeydown: (e) => { const d = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); to(d); } } },
-      h('span', { class: 'dial-n' }, name),
-      h('button', { type: 'button', tabindex: '-1', 'aria-hidden': 'true', disabled: v <= lo, onclick: () => to(-1) }, '−'), h('span', { class: 'dial-v' }, show(v)), h('button', { type: 'button', tabindex: '-1', 'aria-hidden': 'true', disabled: v >= hi, onclick: () => to(1) }, '+'));
-  }
+  const dial = (name, key, show) => makeDial({ name, key, show, get: o.get, change });
   const pick = (key, ...opts) => h('div', { class: 'picks', role: 'radiogroup', 'data-k': key }, opts.map(([v, name]) => { const yes = o.get()[key] === v; return h('button', { type: 'button', role: 'radio', 'aria-checked': String(yes), tabindex: yes ? '0' : '-1', onclick: () => change({ [key]: v }), onkeydown: (e) => { if (!/^Arrow/.test(e.key)) return; e.preventDefault(); e.stopPropagation(); const i = opts.findIndex((x) => x[0] === o.get()[key]); change({ [key]: opts[(i + 1) % opts.length][0] }); } }, name); }));
 
   const face = h('button', { type: 'button', 'data-k': 'face', 'aria-expanded': 'false', onclick: () => {
@@ -56,15 +67,32 @@ export function makeTypeLine(o) {
   }
   function shut({ restoreFocus = true, reason = 'program' } = {}) {
     if (!open) return;
+    const keep = o.beforeClose?.() || null;
     open = false;
+    el.hidden = true;
     if (list) {
       const l = list, opts = sheetOpts;
       list = null; sheetOpts = null;
-      l.destroy();
-      if (o.sheet) opts?.done(false);
+      if (o.sheet) {
+        opts?.done(false);
+        clearLeaving();
+        if (prefersReducedMotion()) {
+          l.destroy();
+        } else {
+          leaving = l;
+          l.el.inert = true;
+          leaveEnd = (e) => { if (e.target === el && (e.propertyName === 'transform' || e.propertyName === 'opacity')) clearLeaving(); };
+          el.addEventListener('transitionend', leaveEnd);
+          const raw = getComputedStyle(el).transitionDuration;
+          const ms = Math.max(0, ...String(raw || '').split(',').map((s) => { const n = parseFloat(s); return Number.isFinite(n) && n > 0 ? (/ms$/i.test(s.trim()) ? n : n * 1000) : 0; }));
+          if (ms <= 0) clearLeaving();
+          else leaveTimer = setTimeout(clearLeaving, Math.ceil(ms) + 60);
+        }
+      } else {
+        l.destroy();
+      }
     }
-    el.hidden = true;
-    o.onClose(from, { restoreFocus, reason });
+    o.onClose(from, { restoreFocus, reason, keep });
   }
   const reg = registerOverlay({
     el,
@@ -77,17 +105,17 @@ export function makeTypeLine(o) {
     onClose: (info) => shut(info),
   });
   function show(by) {
+    clearLeaving();
     from = by || document.activeElement;
     const opts = o.sheet && o.face();
     sheetOpts = opts || null;
     open = true; el.hidden = false;
     reg.open({ from, trigger: o.trigger || by || null });
     if (opts) {
-      list = faceList({ ...opts, host: el,
+      list = faceList({ ...opts, host: el, before: choices,
         picked() { opts.done(true); draw(); },
         done() { list = null; sheetOpts = null; opts.done(false); reg.close({ reason: 'escape', restoreFocus: true }); },   // read the current place before the book widens
       });
-      choices.before(list.el);
     }
     draw();
     el.querySelector('.dial').focus({ preventScroll: true });
@@ -97,7 +125,7 @@ export function makeTypeLine(o) {
     if (!reg.close({ reason, restoreFocus })) shut({ reason, restoreFocus: restoreFocus ?? true });
   }
   el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close({ reason: 'escape', restoreFocus: true }); } });
-  return { el, show, close, draw, get open() { return open; }, destroy() { reg.destroy(); list?.destroy(); foot.disconnect(); el.remove(); } };
+  return { el, show, close, draw, get open() { return open; }, destroy() { clearTimeout(warmTimer); clearLeaving(); reg.destroy(); list?.destroy(); foot.disconnect(); el.remove(); } };
 }
 
 // A message that is wider than the room between the buttons stands on a line of its own above them.

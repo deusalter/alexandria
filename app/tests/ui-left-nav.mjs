@@ -11,12 +11,11 @@
 // - Agent layout.arrange (chrome: quiet) and Step back work cleanly.
 // - All eleven themes render cleanly in left mode with aligned Search / Ask / Settings and zero errors.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as filled from '../scripts/look-full.mjs';
-import { REPO_ROOT, authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { REPO_ROOT, authenticateContext, createRunner, launchBrowser, seedStarterArchive, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner();
 const app = path.join(REPO_ROOT, 'app');
@@ -26,8 +25,7 @@ const errors = [];
 let srv = null, browser = null;
 
 try {
-  const seed = spawnSync(process.execPath, ['scripts/seed.mjs', '--archive', dir], { cwd: app, encoding: 'utf8' });
-  assert.equal(seed.status, 0, seed.stderr);
+  seedStarterArchive(dir);
   await filled.files(dir, app);
 
   // Add a second manuscript with a long title so project switching and non-truncation are tested.
@@ -81,8 +79,7 @@ try {
   });
   fs.writeFileSync(path.join(sessDir, `${ym}.jsonl`), sessLines.join('\n') + '\n');
 
-  srv = await startRealServer({ archiveDir: dir, keepArchive: false });
-  browser = await launchBrowser();
+  [srv, browser] = await Promise.all([startRealServer({ archiveDir: dir, keepArchive: false }), launchBrowser()]);
 
   const corpusRes = await fetch(srv.baseUrl + '/api/corpus.json', { headers: srv.headers });
   const corpus = await corpusRes.json();
@@ -348,18 +345,21 @@ try {
     const sheetBeforeEdge = await page.evaluate(() => window.AX.state.page.flow.sheetIndex);
 
     // Mouse: move slowly to edge, wait for bar to slide out under resting pointer, click there over a row ->
-    // keeps bar open without triggering the row, stays open when moving away, and leaves on press beside / Esc / fold / Ctrl+\
+    // keeps bar open without triggering the row, leaves .read-foot completely still (0px shift), stays open when moving away, and leaves on press beside / Esc / fold / Ctrl+\
     const hashBeforeEdge = await page.evaluate(() => location.hash);
+    const footBeforePeek = await page.evaluate(() =>
+      [...document.querySelectorAll('.reading-host > .read-foot button, .reading-host > .read-foot .read-place > *')]
+        .filter(el => !el.hidden && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0)
+        .map(el => ({ t: el.textContent.trim(), l: Math.round(el.getBoundingClientRect().left), y: Math.round(el.getBoundingClientRect().top) })),
+    );
     await page.mouse.move(4, 540, { steps: 10 });
     await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 2500 });
-    // Reader foot controls stand clear of the open left bar
-    const footClear = await page.evaluate(() => {
-      const h = document.getElementById('head').getBoundingClientRect();
-      const btn = [...document.querySelectorAll('.reading-host > .read-foot .acts button')]
-        .find(b => getComputedStyle(b).display !== 'none' && !b.hidden && b.getBoundingClientRect().width > 0);
-      return { headRight: Math.round(h.right), btnLeft: btn ? Math.round(btn.getBoundingClientRect().left) : -1 };
-    });
-    assert.ok(footClear.btnLeft >= footClear.headRight - 1, 'Reader foot controls must stay clear of open left bar: ' + JSON.stringify(footClear));
+    const footDuringPeek = await page.evaluate(() =>
+      [...document.querySelectorAll('.reading-host > .read-foot button, .reading-host > .read-foot .read-place > *')]
+        .filter(el => !el.hidden && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0)
+        .map(el => ({ t: el.textContent.trim(), l: Math.round(el.getBoundingClientRect().left), y: Math.round(el.getBoundingClientRect().top) })),
+    );
+    assert.deepEqual(footDuringPeek, footBeforePeek, 'Peeking left bar must move 0px of Reader foot controls');
     await page.mouse.click(4, 540);
     await page.mouse.move(960, 540, { steps: 10 });
     await page.waitForTimeout(320);
@@ -440,16 +440,28 @@ try {
     await page.locator('.read-foot button.foot-pages:has-text("Pages")').click();
     await page.waitForSelector('.book.scrolled .blk', { timeout: 15000 });
     await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+    await page.waitForTimeout(250);
 
-    // Hover-peek overlays without moving text
+    // Hover-peek overlays without moving text (track the same visible paragraph node across peek)
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const foldedBefore = await page.evaluate(() => {
-      const r = document.querySelector('.book .blk').getBoundingClientRect();
+      const blks = [...document.querySelectorAll('.book .blk')];
+      const el = blks.find((b) => {
+        const r = b.getBoundingClientRect();
+        return r.top >= 0 && r.bottom <= window.innerHeight && r.height > 10;
+      }) || blks.find((b) => {
+        const r = b.getBoundingClientRect();
+        return r.bottom > 40 && r.top < window.innerHeight - 40 && r.height > 10;
+      }) || blks[0];
+      window.__peekBlk = el;
+      const r = el.getBoundingClientRect();
       return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
     });
     await page.mouse.move(2, 420);
     await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 2500 });
     const duringPeek = await page.evaluate(() => {
-      const r = document.querySelector('.book .blk').getBoundingClientRect();
+      const r = (window.__peekBlk?.isConnected ? window.__peekBlk : document.querySelector('.book .blk')).getBoundingClientRect();
+      delete window.__peekBlk;
       return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
     });
     assert.deepEqual(duringPeek, foldedBefore, 'hover-peek in scrolled Reader must move 0px of text');
@@ -522,6 +534,8 @@ try {
     assert.equal(backToFull, 0, 'folding scrolled Reader restores full width');
     await page.locator('#rail-edge').click();
     await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
+    await page.locator('#rail-fold').click();
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
   });
 
   await runner.check('Studio dashboard hides duplicate header links while open, restores them on fold, and aligns Notes in Project', async () => {
@@ -547,7 +561,7 @@ try {
     });
     assert.equal(homeOpen.toolsVis, false, 'Studio dashboard .tb-ways links must hide while left bar is open');
     assert.equal(homeOpen.sameLine, true, 'Studio home title, words, and Write must stay on one line');
-    for (const needed of ['People', 'Notes', 'Days', 'Versions', 'Sources', 'Questions', 'Export']) {
+    for (const needed of ['People', 'Note folder', 'Days', 'Versions', 'Sources', 'Questions', 'Export']) {
       assert.ok(homeOpen.railItems.includes(needed), `Studio rail missing ${needed}: ${homeOpen.railItems.join(', ')}`);
     }
 
@@ -708,13 +722,30 @@ try {
     assert.ok(desk.projTexts.includes('Letters from the Northern Archipelago in Late Winter'), `long project title missing or cut: ${desk.projTexts.join(', ')}`);
     assert.equal(desk.footBtns.some(t => /^Contents\b/.test(t)), false, `Contents should hide in Studio foot while bar is open: ${desk.footBtns.join(', ')}`);
     assert.equal(desk.footBtns.some(t => /^Ask\b/.test(t)), false, `Ask should hide in Studio foot while bar is open: ${desk.footBtns.join(', ')}`);
-    assert.ok(desk.footBtns.includes('Notes') && desk.footBtns.includes('Find') && desk.footBtns.includes('Insert') && desk.footBtns.includes('Type'), `expected foot buttons missing: ${desk.footBtns.join(', ')}`);
+    assert.ok(desk.footBtns.includes('Beside') && desk.footBtns.includes('Find') && desk.footBtns.includes('Insert') && desk.footBtns.includes('Type'), `expected foot buttons missing: ${desk.footBtns.join(', ')}`);
 
     // Switching to Notes tab inside the embedded Studio left column works cleanly
     await page.locator('#rail-here .pp-tabs button:has-text("Notes")').click();
     await page.waitForSelector('#rail-here .pp-notes-pane:not([hidden])', { timeout: 5000 });
     await page.locator('#rail-here .pp-tabs button:has-text("Chapters")').click();
     await page.waitForSelector('#rail-here .pp-list:not([hidden])', { timeout: 5000 });
+
+    // Opening the left bar on a later chapter scrolls the active chapter into view inside #rail-here
+    await page.locator('#rail-fold').click();
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
+    const msId = await page.evaluate(() => location.hash.split('/')[1]);
+    await page.evaluate((id) => { location.hash = `#studio/${id}/35`; }, msId);
+    await page.waitForFunction(() => location.hash.endsWith('/35'));
+    await page.locator('#rail-edge').click();
+    await page.waitForSelector('#rail-here.is-studio .pp-list .pp-row.here');
+    await page.waitForFunction(() => {
+      const list = document.querySelector('#rail-here.is-studio .pp-list');
+      const row = list?.querySelector('.pp-row.here');
+      if (!list || !row) return false;
+      const lr = list.getBoundingClientRect();
+      const rr = row.getBoundingClientRect();
+      return rr.height > 0 && rr.top >= lr.top - 2 && rr.bottom <= lr.bottom + 2;
+    }, null, { timeout: 4000 });
 
     // #1539 Insert menu stays clear of the open left column and closes cleanly
     await page.locator('.desk-host > .read-foot button:has-text("Insert")').click();
@@ -793,6 +824,8 @@ try {
     assert.ok(foldedAfter.footBtns.includes('Contents') && foldedAfter.footBtns.includes('Ask'));
     await page.keyboard.press('Control+\\');
     await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
+    await page.keyboard.press('Control+\\');
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
   });
 
   await runner.check('Opening a Studio chapter from Library, Search, Notes, or the bar never unfolds and refolds the bar', async () => {
@@ -835,7 +868,7 @@ try {
     };
 
     // 1. From Library: open a manuscript chapter
-    await page.locator('#places a[href="#library"]').click();
+    await page.evaluate(() => window.AX.go('#library'));
     await page.waitForSelector('.page.library .shelf [id^="book-"]', { timeout: 15000 });
     await page.evaluate(() => window.AX.go('#library/ms-sixty-chapters'));
     await page.waitForSelector('.page.library .shelf #book-ms-sixty-chapters', { timeout: 8000 });
@@ -873,10 +906,12 @@ try {
     await finishAndCheck('from the bar', false);
     await page.keyboard.press('Control+\\');
     await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
+    await page.keyboard.press('Control+\\');
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
   });
 
   await runner.check('Notes adopts its live .nt-col into #rail-here with no duplicate left column', async () => {
-    await page.locator('#places a[href="#human-memory"]').click();
+    await page.evaluate(() => window.AX.go('#human-memory'));
     await page.waitForSelector('#rail-here.is-notes > .nt-col', { timeout: 15000 });
     const counts = await page.evaluate(() => {
       const footBtns = [...document.querySelectorAll('#rail-here .nc-foot button, #rail-here .nc-foot a')].filter(b => b.offsetParent !== null);
@@ -986,10 +1021,12 @@ try {
         await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true');
         const openState = await page.evaluate(() => ({
           left: Math.round(document.getElementById('main').getBoundingClientRect().left),
-          addVis: !!document.querySelector('.page.library .lib-lead .lib-from'),
+          addOnPage: !!document.querySelector('.page.library .lib-lead .lib-from'),
+          addInRail: !!document.querySelector('#rail-here .rh-foot :is(.rh-act, .lib-from)'),
         }));
         assert.equal(openState.left, 0, `rail must overlay at ${vp.width}x${vp.height}, not push #main`);
-        assert.equal(openState.addVis, false, `Library header Add must move into rail while overlay is open at ${vp.width}x${vp.height}`);
+        assert.equal(openState.addOnPage, true, `floating overlay must not hide or steal Library header Add at ${vp.width}x${vp.height}`);
+        assert.equal(openState.addInRail, true, `floating overlay still offers Add in rail at ${vp.width}x${vp.height}`);
         // Focus inside overlay then fold with Ctrl+\: focus must leave #head so Enter does not activate a hidden link
         await page.evaluate(() => document.querySelector('#places a[href="#reader"]')?.focus());
         await page.keyboard.press('Control+\\');
@@ -1062,25 +1099,28 @@ try {
     }
   });
 
-  await runner.check('At 1366x768 Library fits shelves and order without clipping and overflowing Studio lists fade softly', async () => {
-    await page.setViewportSize({ width: 1366, height: 768 });
-    for (const [theme, light] of [['mordant', 'day'], ['proof', 'night']]) {
-      await page.evaluate(([th, lt]) => { window.AX.userSetTheme(th, { quiet: true }); window.AX.setLight(lt); }, [theme, light]);
-      await page.goto(`${srv.baseUrl}/ui/index.html#library`);
-      await page.waitForSelector('#rail-here .rh-scroll', { timeout: 15000 });
-      await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
-      const lib = await page.evaluate(() => {
-        const sc = document.querySelector('#rail-here .rh-scroll');
-        const sr = sc.getBoundingClientRect();
-        const clipped = [...sc.querySelectorAll('.rh-item')].filter((el) => {
-          const r = el.getBoundingClientRect();
-          return r.top < sr.bottom - 1 && r.bottom > sr.bottom + 1;
-        }).map((el) => el.textContent.trim());
-        return { overflow: sc.scrollHeight - sc.clientHeight, clipped };
-      });
-      assert.ok(lib.overflow <= 2, `${theme}/${light} 1366x768 Library rail overflowed by ${lib.overflow}px`);
-      assert.deepEqual(lib.clipped, [], `${theme}/${light} 1366x768 Library rail clipped items: ${lib.clipped}`);
+  await runner.check('At 1366x768 and 1280x800 Library fits shelves and order without clipping and overflowing Studio lists fade softly', async () => {
+    for (const [vw, vh] of [[1366, 768], [1280, 800]]) {
+      await page.setViewportSize({ width: vw, height: vh });
+      for (const [theme, light] of [['mordant', 'day'], ['proof', 'night'], ['legenda', 'night'], ['lucubration', 'night']]) {
+        await page.evaluate(([th, lt]) => { window.AX.userSetTheme(th, { quiet: true }); window.AX.setLight(lt); }, [theme, light]);
+        await page.goto(`${srv.baseUrl}/ui/index.html#library`);
+        await page.waitForSelector('#rail-here .rh-scroll', { timeout: 15000 });
+        await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
+        const lib = await page.evaluate(() => {
+          const sc = document.querySelector('#rail-here .rh-scroll');
+          const sr = sc.getBoundingClientRect();
+          const clipped = [...sc.querySelectorAll('.rh-item')].filter((el) => {
+            const r = el.getBoundingClientRect();
+            return r.top < sr.bottom - 1 && r.bottom > sr.bottom + 1;
+          }).map((el) => el.textContent.trim());
+          return { overflow: sc.scrollHeight - sc.clientHeight, clipped };
+        });
+        assert.ok(lib.overflow <= 2, `${theme}/${light} ${vw}x${vh} Library rail overflowed by ${lib.overflow}px`);
+        assert.deepEqual(lib.clipped, [], `${theme}/${light} ${vw}x${vh} Library rail clipped items: ${lib.clipped}`);
+      }
     }
+    await page.setViewportSize({ width: 1366, height: 768 });
 
     await page.goto(`${srv.baseUrl}/ui/index.html#studio/ms-sixty-chapters/1`);
     await page.waitForSelector('.writing-page .cm-content', { timeout: 15000 });
@@ -1108,26 +1148,29 @@ try {
   });
 
   await runner.check('At 2560x1440 and 1280x800 in Proof night, wordmark stands whole and Search / Ask / Settings stay on one line', async () => {
-    await page.evaluate(() => { window.AX.userSetTheme('proof', { quiet: true }); window.AX.setLight('night'); });
-    for (const [vw, vh] of [[2560, 1440], [1280, 800]]) {
-      await page.setViewportSize({ width: vw, height: vh });
-      await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
-      const geo = await page.evaluate(() => {
-        const wm = document.querySelector('#head .wordmark');
-        const tools = ['#to-search', '#ask', '#to-settings'].map(s => document.querySelector(s)?.getBoundingClientRect());
-        return {
-          wmText: wm?.textContent?.trim() || '',
-          wmScroll: wm ? Math.ceil(wm.scrollWidth) : 0,
-          wmClient: wm ? Math.ceil(wm.clientWidth) : 0,
-          tops: tools.map(r => r ? Math.round(r.top) : -1),
-          bottoms: tools.map(r => r ? Math.round(r.bottom) : -1),
-        };
-      });
-      assert.equal(geo.wmText, 'Alexandria');
-      assert.ok(geo.wmScroll <= geo.wmClient + 1, `Proof night ${vw}x${vh} wordmark truncated: ${JSON.stringify(geo)}`);
-      assert.ok(Math.max(...geo.tops) - Math.min(...geo.tops) <= 2, `Proof night ${vw}x${vh} #tools wrapped onto two lines: ${JSON.stringify(geo)}`);
+    try {
+      await page.evaluate(() => { window.AX.userSetTheme('proof', { quiet: true }); window.AX.setLight('night'); });
+      for (const [vw, vh] of [[2560, 1440], [1280, 800]]) {
+        await page.setViewportSize({ width: vw, height: vh });
+        await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
+        const geo = await page.evaluate(() => {
+          const wm = document.querySelector('#head .wordmark');
+          const tools = ['#to-search', '#ask', '#to-settings'].map(s => document.querySelector(s)?.getBoundingClientRect());
+          return {
+            wmText: wm?.textContent?.trim() || '',
+            wmScroll: wm ? Math.ceil(wm.scrollWidth) : 0,
+            wmClient: wm ? Math.ceil(wm.clientWidth) : 0,
+            tops: tools.map(r => r ? Math.round(r.top) : -1),
+            bottoms: tools.map(r => r ? Math.round(r.bottom) : -1),
+          };
+        });
+        assert.equal(geo.wmText, 'Alexandria');
+        assert.ok(geo.wmScroll <= geo.wmClient + 1, `Proof night ${vw}x${vh} wordmark truncated: ${JSON.stringify(geo)}`);
+        assert.ok(Math.max(...geo.tops) - Math.min(...geo.tops) <= 2, `Proof night ${vw}x${vh} #tools wrapped onto two lines: ${JSON.stringify(geo)}`);
+      }
+    } finally {
+      await page.setViewportSize({ width: 1920, height: 1080 });
     }
-    await page.setViewportSize({ width: 1920, height: 1080 });
   });
 
   await runner.check('Folded in Reader, a new mark changes nothing in #rail-here until the bar opens, then shows the new mark', async () => {

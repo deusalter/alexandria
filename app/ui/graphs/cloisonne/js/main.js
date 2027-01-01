@@ -153,9 +153,9 @@ async function finish(world, tb) {
   if (PARAM.zoom === 'far') setView(...farView());
   if (PARAM.focus && !PARAM.zoom) enterFrom(PARAM.focus);
   if (PARAM.ambient) startAmbient();
-  if (HOSTED) { cartoon.stop(); app = joinApp(); }
-  else { cartoon.handOver(glaze ? 'glazing the archive' : ''); cartoon.ownLoop = false; }
   ready = true;
+  if (HOSTED) { cartoon.stop(); if (innerWidth > 0 && innerHeight > 0) frame(performance.now(), 0, 0); app = joinApp(); }
+  else { cartoon.handOver(glaze ? 'glazing the archive' : ''); cartoon.ownLoop = false; }
   if (readyResolve) readyResolve();
   sched.loop(frame);
 }
@@ -395,12 +395,17 @@ const toWorld = (sx, sy) => [state.cx + (sx - state.W / 2) / state.zoom, state.c
 const toScreen = (wx, wy) => [(wx - state.cx) * state.zoom + state.W / 2, state.H / 2 - (wy - state.cy) * state.zoom];
 
 canvas.addEventListener('wheel', (e) => {
-  e.preventDefault(); if (!ready) return; userInput();
+  e.preventDefault(); if (!ready) return;
+  if (!e.ctrlKey && (e.deltaY === 0 || Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.15)) return;
+  userInput();
   state.hoverMoved = false; state.hoverDim = false;
   if (state.hover >= 0) setHover(-1);
   state.fly = null;
-  const dy = Math.max(-240, Math.min(240, e.deltaY));
-  state.targetLogZ = Math.log(clampZ(Math.exp(state.targetLogZ - dy * 0.00145)));
+  const raw = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
+  const gain = e.ctrlKey ? 0.009 : 0.00145;
+  const cap = e.ctrlKey ? 0.12 : 0.35;
+  const dz = Math.max(-cap, Math.min(cap, -raw * gain));
+  state.targetLogZ = Math.log(clampZ(Math.exp(state.targetLogZ + dz)));
   state.anchor = { sx: e.clientX, sy: e.clientY, w: toWorld(e.clientX, e.clientY) };
 }, { passive: false });
 let downX = 0, downY = 0, downMoved = false;
@@ -694,8 +699,7 @@ function neighbours(i) { const out = []; for (let k = W.off[i]; k < W.off[i + 1]
 const alone = () => (state.link >= 0 ? new Set([W.src[state.link], W.dst[state.link]]) : state.selected < 0 ? state.lit : null);
 function applyFocus() {
   const sel = state.selected, al = alone(), hov = al ? -1 : state.hover;
-  const zf = fitZoom ? state.zoom / fitZoom : 1;
-  const dimByHover = sel < 0 && !al && hov >= 0 && zf >= 1.65 && state.hoverDim && state.hoverMoved;
+  const dimByHover = sel < 0 && !al && hov >= 0 && state.hoverDim && state.hoverMoved;
   if (al) {
     W.fT.fill(0.0); W.rimT.fill(0);
     for (let k = W.N; k < W.S; k++) W.fT[k] = 0.2;
@@ -744,7 +748,7 @@ function updateHover(now) {
   const dwellTip = zf < 1.65 ? 240 : 120;
   if (state.hover >= 0 && s !== state.hover && zf >= 1.65 && !state.hoverMoved) setHover(-1); // the picture went to another place under a still pointer
   if (s !== state.hover && now - state.hoverSince > dwellTip && (zf < 1.65 || state.hoverMoved)) setHover(s);
-  if (state.hoverMoved && s >= 0 && s === state.hover && zf >= 1.65 && !state.hoverDim && now - state.hoverSince > 750) {
+  if (state.hoverMoved && s >= 0 && s === state.hover && !state.hoverDim && now - state.hoverSince > (zf < 1.65 ? 280 : 420)) {
     state.hoverDim = true;
     if (state.selected < 0) buildFocusSeams(s);
     applyFocus();

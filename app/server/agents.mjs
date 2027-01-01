@@ -12,6 +12,7 @@ import {
 import {
   runConversationTurn,
   keepQuickAnswer,
+  keepConversationAsNote,
   stopConversation,
   isConversationRunning,
   computeCrux,
@@ -36,6 +37,7 @@ export {
   resetConversationRunner,
   runConversationTurn,
   keepQuickAnswer,
+  keepConversationAsNote,
   stopConversation,
   isConversationRunning,
   computeCrux,
@@ -206,7 +208,11 @@ async function answerAs(run, { res, archiveDir, payload, agent, threadId, retry,
     return;
   }
   if (!preflight.allowed) {
-    sendJson(res, 403, { error: preflight.blockedReason || 'This item is marked never to be sent to agents.', ...(preflight.blockedRef ? { private: preflight.blockedRef } : {}) });
+    sendJson(res, preflight.leftOut ? 409 : 403, {
+      error: preflight.blockedReason || 'This item is marked never to be sent to agents.',
+      ...(preflight.blockedRef ? { private: preflight.blockedRef } : {}),
+      ...(preflight.leftOut ? { code: 'left_out', leftOut: preflight.leftOut } : {}),
+    });
     return;
   }
 

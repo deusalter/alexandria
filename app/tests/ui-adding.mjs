@@ -12,7 +12,7 @@ const browser = await launchBrowser(), pageErrors = [];
 put('broken.epub', 'this is not a book');
 
 // First what is added to an empty Library, one thing after another; beside it, what you were doing there meanwhile, and a disk that is away.
-await inLanes(runner.check, [/^(a page you are reading|files dropped|the keyboard stays on Read|a menu above|books on a disk|when the disk|what was still asked|it is not said once)/], async (check, after, early) => {
+await inLanes(runner.check, [/^(a page you are reading|files dropped|the keyboard stays on Read|a menu above|books on a disk|when the disk|a book you add|what was still asked|it is not said once)/], async (check, after, early) => {
   const srv = await startRealServer(); after(() => srv.stop());
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(page.context(), srv); page.on('pageerror', (e) => pageErrors.push(e.message));
   const works = async () => (await (await fetch(srv.baseUrl + '/api/corpus.json', { headers: srv.headers })).json()).works, queue = async () => (await (await fetch(srv.baseUrl + '/api/import', { headers: srv.headers })).json()).items;
@@ -27,17 +27,32 @@ await inLanes(runner.check, [/^(a page you are reading|files dropped|the keyboar
     await waitForCondition(async () => (await queue()).length === 0, 'the queue keeps what is done');
   });
   await check('what you have already, and what cannot be read, is asked about; the rest goes on', async () => {
-    await files.setInputFiles([path.join(dir, 'soundings.epub'), put('broken.epub', 'this is not a book'), put('Third.md', words('Third'))]);
-    await reads(/^2 not added$/, 'the line'); ok((await works()).length === 4, 'the third is not there'); await page.locator('.adding > .word').first().click();
-    let said = []; await waitForCondition(async () => { said = await rows.allInnerTexts(); return said.length === 2 && /soundings\.epub\s+You have this already\.\s+Leave it\s+Replace\s+Keep both/.test(said[0]) && /broken\.epub\s+\S.*\s+Leave it\s+Try again/s.test(said[1]); }, 'the list does not say so'); // the shelf may be drawn again while it is read
+    await files.setInputFiles([path.join(dir, 'soundings.epub'), put('broken.epub', 'this is not a book'), put('broken.pdf', 'not a pdf either'), put('Third.md', words('Third'))]);
+    await reads(/^3 not added$/, 'the line'); ok((await works()).length === 4, 'the third is not there'); await page.locator('.adding > .word').first().click();
+    let said = []; await waitForCondition(async () => { said = await rows.allInnerTexts(); return said.length === 3 && /soundings\.epub\s+You have this already\.\s+Leave it\s+Replace\s+Keep both/.test(said[0]) && /broken\.epub\s+\S.*\s+Leave it$/s.test(said[1]) && !/Try again/.test(said[1]) && /broken\.pdf\s+\S.*\s+Leave it$/s.test(said[2]) && !/Try again/.test(said[2]); }, 'the list does not say so: ' + JSON.stringify(said)); // the shelf may be drawn again while it is read
     let b; await waitForCondition(async () => (b = await page.locator('.adding-list').boundingBox()), 'the list is not there'); ok(b.x >= 0 && b.x + b.width <= 1280 && b.y + b.height <= 800, 'the list leaves the window');
+    await rows.filter({ hasText: 'broken.pdf' }).getByRole('button', { name: 'Leave it' }).click(); await reads(/^2 not added/, 'two are left');
   });
   await check('an answer that comes late does not stand over what has happened since', async () => {
     const row = (name) => rows.filter({ hasText: name }), idOf = async (name) => (await queue()).find((x) => x.filename === name).id, later = async (name, how) => page.route('**/api/import/' + await idOf(name), how);
-    const broken = await idOf('broken.epub'); // tried again, it has failed once more before the page hears that it is tried
-    await later('broken.epub', async (route) => { const said = await route.fetch(); await waitForCondition(async () => (await queue()).find((x) => x.id === broken)?.state === 'failed', 'it does not fail again'); await page.waitForTimeout(40); await route.fulfill({ response: said }); });
-    let heard = page.waitForResponse((r) => r.url().endsWith(broken)); await row('broken').getByRole('button', { name: 'Try again' }).click(); await heard; await page.waitForTimeout(400); await page.unroute('**/api/import/' + broken);
-    await reads(/^2 not added/, 'it is tried without end');
+    // A missing local file (404) is retryable, unlike a corrupt file.
+    const slowFile = path.join(srv.archiveDir, 'Slow Hold.md'), goneFile = path.join(srv.archiveDir, 'gone.md');
+    fs.writeFileSync(slowFile, words('Slow Hold') + Array.from({ length: 30000 }, (_, i) => `Line ${i} of Slow Hold.\n`).join('\n'));
+    fs.writeFileSync(goneFile, words('Gone'));
+    const enq = await fetch(srv.baseUrl + '/api/import/queue', { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ paths: ['Slow Hold.md', 'gone.md'] }) });
+    ok(enq.status === 202, 'enqueue paths: ' + enq.status);
+    fs.unlinkSync(goneFile);
+    await waitForCondition(async () => (await queue()).find((x) => x.filename === 'gone.md')?.state === 'failed', 'gone.md did not fail', 20000);
+    await page.evaluate(async () => (await import('/ui/js/adding.js')).goOnAdding());
+    await waitForCondition(async () => await row('gone.md').getByRole('button', { name: 'Try again' }).isVisible(), 'missing file offers Try again');
+    const goneId = await idOf('gone.md'); // tried again, it has failed once more before the page hears that it is tried
+    await later('gone.md', async (route) => { const said = await route.fetch(); await waitForCondition(async () => (await queue()).find((x) => x.id === goneId)?.state === 'failed', 'it does not fail again'); await page.waitForTimeout(40); await route.fulfill({ response: said }); });
+    let heard = page.waitForResponse((r) => r.url().endsWith(goneId)); await row('gone.md').getByRole('button', { name: 'Try again' }).click(); await heard; await page.waitForTimeout(400); await page.unroute('**/api/import/' + goneId);
+    await reads(/^3 not added/, 'it is tried without end');
+    await row('gone.md').getByRole('button', { name: 'Leave it' }).click(); await reads(/^2 not added/, 'gone.md dismissed');
+    const slowWork = (await works()).find((w) => w.title === 'Slow Hold');
+    if (slowWork) { await fetch(srv.baseUrl + '/api/works/' + slowWork.id, { method: 'DELETE', headers: srv.headers }); await waitForCondition(async () => !(await works()).some((w) => w.id === slowWork.id), 'slow work removed'); }
+    fs.rmSync(slowFile, { force: true });
     await files.setInputFiles(path.join(dir, 'Third.md')); await reads(/^3 not added/, 'the third is not asked about'); await page.waitForTimeout(500); // nobody listens to the queue any more
     const third = await idOf('Third.md'); let go; const held = new Promise((r) => { go = r; }); // you say Replace, it takes long, and you let it go
     await later('Third.md', async (route) => { if (route.request().postDataJSON().action === 'replace') await held; await route.continue(); });
@@ -152,13 +167,13 @@ await inLanes(runner.check, [/^(a page you are reading|files dropped|the keyboar
     await page.evaluate(() => { const d = new DataTransfer(); d.items.add(new File(['# Dropped\n\nIt fell from the sky, and nobody asked whose it was.\n'], 'Dropped.md')); document.querySelector('.page.details').dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true })); });
     await waitForCondition(async () => /^1 book added\.$/.test(await page.locator('#toast').innerText()), 'nothing is said', 15000); ok(await page.locator('#bs-note').isVisible(), 'the details were closed'); ok((await works()).some((w) => w.title === 'Dropped'), 'it is not there');
     await page.click('#bs-note'); await page.keyboard.type('Written after they came.'); await page.press('#bs-note', 'Tab'); await waitForCondition(async () => (await works()).some((w) => w.note === 'Written after they came.'), 'the note is not kept');
-    await page.keyboard.press('Escape'); await waitForCondition(async () => /Written after they came/.test(await page.locator('.lib-hand').innerText()), 'the Library shows the book as it was before');
-    await page.locator('a.lib-about').click(); await page.waitForSelector('#bs-note'); ok(await page.inputValue('#bs-note') === 'Written after they came.', 'and so do its details'); await page.keyboard.press('Escape'); await page.waitForSelector('.lib-lead .menu-word');
+    await page.keyboard.press('Escape'); await waitForCondition(async () => /Written after they came/.test(await page.locator('.lib-flap').innerText()), 'the Library shows the book as it was before');
+    await page.locator('.lib-flap a.lib-about').click(); await page.waitForSelector('#bs-note'); ok(await page.inputValue('#bs-note') === 'Written after they came.', 'and so do its details'); await page.keyboard.press('Escape'); await page.waitForSelector('.lib-lead .menu-word');
   });
   await check('the keyboard stays on Read while the shelf is drawn again, and the list lies over the books', async () => {
-    await page.locator('.lib-hand .lib-about').focus(); const n = (await works()).length; await files.setInputFiles([put('Two more, one.md', words('Two more, one')), put('Two more, two.md', words('Two more, two')), path.join(dir, 'broken.epub')]);
-    await reads(/^1 not added$/, 'the line'); await waitForCondition(async () => await page.locator('.shelf [role=option]').count() === n + 2, 'they are not on the shelf'); await page.waitForTimeout(400); ok(await page.evaluate(() => document.activeElement.matches('.lib-hand .lib-about')), 'the keyboard is left nowhere');
-    let more = n + 2; for (const at of ['.lib-hand a.word', '.lib-lead .menu-word:last-of-type button']) { await page.locator(at).focus(); more++; await files.setInputFiles(put(`Now ${more}.md`, words(`Now ${more}`))); await waitForCondition(async () => await page.locator('.shelf [role=option]').count() === more, 'it is not on the shelf'); await page.waitForTimeout(400); ok(await page.evaluate((at) => document.activeElement.matches(at), at), 'the keyboard has left ' + at); }
+    await page.locator('.lib-flap .lib-about').focus(); const n = (await works()).length; await files.setInputFiles([put('Two more, one.md', words('Two more, one')), put('Two more, two.md', words('Two more, two')), path.join(dir, 'broken.epub')]);
+    await reads(/^1 not added$/, 'the line'); await waitForCondition(async () => await page.locator('.shelf [role=option]').count() === n + 2, 'they are not on the shelf'); await page.waitForTimeout(400); ok(await page.evaluate(() => document.activeElement.matches('.lib-flap .lib-about')), 'the keyboard is left nowhere');
+    let more = n + 2; for (const at of ['.lib-flap a.lib-about', '.lib-lead .menu-word:last-of-type button']) { await page.locator(at).focus(); more++; await files.setInputFiles(put(`Now ${more}.md`, words(`Now ${more}`))); await waitForCondition(async () => await page.locator('.shelf [role=option]').count() === more, 'it is not on the shelf'); await page.waitForTimeout(400); ok(await page.evaluate((at) => document.activeElement.matches(at), at), 'the keyboard has left ' + at); }
     await page.locator('.adding > .word').first().click(); ok(await page.evaluate(() => Number(getComputedStyle(document.querySelector('.lib-lead')).zIndex) > 20), 'a book can lie over it'); await rows.getByRole('button', { name: 'Leave it' }).click(); await waitForCondition(async () => !await line.isVisible(), 'the row stays');
   });
   await check('a menu above the shelf stays open while books arrive, and they stand there once you have chosen', async () => {
@@ -192,6 +207,40 @@ await inLanes(runner.check, [/^(a page you are reading|files dropped|the keyboar
   await check('when the disk is back they go on by themselves, and the line goes', async () => {
     await waitForCondition(async () => { try { fs.renameSync(shelf + ' away', shelf); return true; } catch { return false; } }, 'it cannot be put back');
     await waitForCondition(async () => (await works()).length === before + 30, 'they do not come', 40000); await waitForCondition(async () => !await line.isVisible(), 'the line stays');
+  });
+  await check('a book you add with none chosen is taken in hand and scrolled to, while one from outside moves nothing', async () => {
+    // Open the large shelf (~45 books) cleanly with no book chosen and move the cursor down with arrows.
+    await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' });
+    await page.waitForSelector('.shelf [role=option][data-cursor=true]');
+    ok(await page.locator('.shelf [aria-selected=true]').count() === 0 && await page.locator('.lib-flap').isHidden(), 'no book should be chosen on arrival');
+    await page.locator('.shelf').focus();
+    await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowRight');
+    const scroller = () => page.evaluate(() => { const s = document.querySelector('.shelf'); return s.scrollHeight > s.clientHeight ? s.scrollTop : (s.querySelector('.st-case, .plain-shelf')?.scrollTop || 0); });
+    const cursorId = () => page.evaluate(() => document.querySelector('.shelf [data-cursor=true]')?.id || null);
+    const beforeCursor = await cursorId(), beforeCount = (await works()).length, beforeTop = await scroller();
+    ok(beforeCursor, 'cursor is set on the large shelf');
+
+    // A book arriving from outside (sync / another program) moves nothing and opens no panel.
+    await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Outside Arrival', author: 'Sync Hand' }), 'outside-arrival.epub');
+    await waitForCondition(async () => (await works()).length === beforeCount + 1 && await page.evaluate((n) => window.ALEXANDRIA.works.length >= n, beforeCount + 1), 'outside book did not reach the open Library', 15000);
+    await page.waitForTimeout(400);
+    ok(await page.locator('.shelf [aria-selected=true]').count() === 0 && await page.locator('.lib-flap').isHidden(), 'outside arrival must not open the panel or choose a book');
+    ok(await cursorId() === beforeCursor, `outside arrival moved cursor from ${beforeCursor} to ${await cursorId()}`);
+    ok(Math.abs((await scroller()) - beforeTop) <= 4, 'outside arrival moved the shelf scroll');
+
+    // A book added by the person (via Add / file picker) is always chosen, scrolled into view, and shown in its panel.
+    await files.setInputFiles(put('Zebra Harbour.md', words('Zebra Harbour')));
+    await waitForCondition(async () => (await page.locator('.lib-flap:not([hidden]) .lib-title').textContent().catch(() => ''))?.includes('Zebra Harbour'), 'added book panel did not open', 20000);
+    const added = await page.evaluate(() => {
+      const sel = document.querySelector('.shelf [aria-selected=true]');
+      const s = document.querySelector('.shelf'), sr = s?.getBoundingClientRect(), br = sel?.getBoundingClientRect();
+      return {
+        label: sel?.getAttribute('aria-label') || '',
+        inView: Boolean(sr && br && br.height > 10 && br.top >= sr.top - 4 && br.bottom <= sr.bottom + 4),
+      };
+    });
+    ok(added.label.includes('Zebra Harbour'), 'added book is not chosen on the shelf: ' + added.label);
+    ok(added.inView, 'added book was not scrolled into view on the large shelf');
   });
   await check('what was still asked when the window closed is asked again', async () => {
     await files.setInputFiles(path.join(dir, 'broken.epub')); await waitForCondition(async () => (await queue()).some((x) => x.state === 'failed'), 'it did not fail'); await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`); await reads(/^1 not added$/, 'the line');

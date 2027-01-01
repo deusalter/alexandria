@@ -18,16 +18,18 @@ import { menuOpen } from './menu.js';
 import { dress, fetchRest, fetchScreen, screen } from './loader.js';
 import { comes } from './mind/travel.js';
 import { drawFurniture } from './page.js';
-import { announce, breathing, nothing } from './pieces.js';
+import { announce, breathing, clearToastOnSurface, nothing } from './pieces.js';
 import { places } from './places/index.js';
 import { dayOf, opensHere } from './morning.js';
-import { PLACES, back, go, goPlace, placeName, push, replace, savedScroll, standing, startRouter, trail } from './router.js';
+import { PLACES, back, go, goPlace, parse, placeName, push, replace, savedScroll, standing, startRouter, trail } from './router.js';
 import { placeOf } from './where.js';
 import { fitScale, textZoom } from './scale.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { placesFollow } from './went.js';
-import { decorate, drew, lightFor, slot, themeOrder, themes, wear } from './themes.js';
+import { decorate, drew, lightFor, slot, coming as comingSlot, themeOrder, themes, wear } from './themes.js';
+import { warmTitles } from './search.js';
+import { abortTrial, isTrying, wireTrialRenderer } from './try-look.js';
 import { drawUnsent, startUnsent } from './unsent.js';
 import { drawRailContext, initRail, isLeft, syncRailHighlight, syncRailState } from './rail.js';
 import { watchVersions } from './versions.js';
@@ -76,14 +78,24 @@ function drawHead({ light = false } = {}) {
   const here = (el, on) => { if (!el || on === el.hasAttribute('aria-current')) return; el.classList.toggle('here', on); if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); };
   document.documentElement.dataset.place = owned || '';
   // The places stand there for good, so the keyboard stays on the one it is on, whatever is drawn.
-  if (!bar.firstElementChild) bar.append(...PLACES.map(p => h('a', {
-    href: '#' + p.id,
-    class: 'place' + (p.id === FOUND ? ' apart' : ''),
-    ...keyed(p.key, p.name),
-    onclick: e => { if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return; e.preventDefault(); goPlace(p.id); },
-  }, p.name)));
+  if (!bar.firstElementChild) bar.append(
+    h('a', {
+      href: '#morning',
+      class: 'rail-morning',
+      'aria-label': 'Morning',
+      onclick: e => { if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return; e.preventDefault(); go('#morning'); },
+    }, 'Morning'),
+    ...PLACES.map(p => h('a', {
+      href: '#' + p.id,
+      class: 'place' + (p.id === FOUND ? ' apart' : ''),
+      ...keyed(p.key, p.name),
+      'aria-label': p.name,
+      onclick: e => { if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return; e.preventDefault(); goPlace(p.id); },
+    }, p.name)),
+  );
   const placeLinks = bar.querySelectorAll('.place');
   PLACES.forEach((p, i) => here(placeLinks[i], p.id === owned));
+  here(bar.querySelector('.rail-morning'), owned === 'morning');
   here(document.getElementById('ask'), owned === 'ask');
   here(document.getElementById('to-settings'), owned === 'settings');
   here(document.querySelector('#head .wordmark'), owned === 'morning');
@@ -109,25 +121,54 @@ let landed = null; // until the frame after that: whether you are where it put y
 let lateScroll = null; // observer waiting for an async list scroller to fill on Back/Forward
 let named = ''; // the place last said
 
+function neededSlots(name) {
+  const out = [];
+  if (name !== 'graph') out.push(comingSlot('ornament'));
+  if (name === 'library' || name === 'morning' || name === 'sources') out.push(comingSlot('shelf'));
+  if (name === 'reader' || name === 'studio') out.push(comingSlot('furniture'));
+  return out.filter(Boolean);
+}
+
 function drawOrnament() {
   const ornament = document.getElementById('ornament'); ornament.innerHTML = '';
-  slot('ornament', ornament, { surface: state.route.surface, light: state.light });
+  const surface = state.route.surface, light = state.light, theme = state.theme;
+  const wait = comingSlot('ornament');
+  if (wait) {
+    wait.then(() => { if (state.theme === theme && state.route.surface === surface) { ornament.innerHTML = ''; slot('ornament', ornament, { surface, light: state.light }); } }, () => {});
+    return;
+  }
+  slot('ornament', ornament, { surface, light });
 }
 function leave(main) {
   if (state.place && state.place.destroy) try { state.place.destroy(); } catch (e) { console.error(e); }
   state.place = null;
   state.about = null;
   clearPlaceKeys();
-  for (const x of [...main.childNodes]) if (!x.matches?.('.dl-dock')) x.remove();
+  // Drawings give their memory back, but for those that are kept: they come back as they are.
+  for (const x of [...main.childNodes]) if (!x.matches?.('.dl-dock')) {
+    if (!x.matches?.('.reader-place') && x.querySelectorAll) for (const c of x.querySelectorAll('canvas')) if (!c.closest('.m-washes, [data-kept]')) { c.width = 0; c.height = 0; }
+    x.remove();
+  }
+}
+let backgroundStarted = false;
+function startBackground() {
+  if (backgroundStarted || document.body.classList.contains('in-preview')) return;
+  backgroundStarted = true;
+  takeUp().catch(e => console.error(e));
+  goOnAdding();
+  if (store.get('ten.coming', []).length) import('./places/classics.js').then(m => m.goOnWithTheTen()).catch(() => { /* at the next start */ }); // those of the ten that had not come when the window closed
+  renewGuide();
 }
 // Leave the first frame and its entrance to the page. This also runs if
 // the first place could not load and we showed the retry button instead.
 async function afterOpening(runs = []) {
   if (document.body.classList.contains('in-preview')) return;
+  startBackground();
   await Promise.allSettled(runs.map(run => run.finished));
   await new Promise(requestAnimationFrame);
-  if (window.requestIdleCallback) window.requestIdleCallback(watchVersions, { timeout: 600 });
-  else requestAnimationFrame(watchVersions);
+  const idle = fn => (window.requestIdleCallback ? window.requestIdleCallback(fn, { timeout: 600 }) : requestAnimationFrame(fn));
+  idle(watchVersions);
+  if (window.requestIdleCallback) window.requestIdleCallback(warmTitles);
 }
 
 /** A page is seen when its faces are here, and the first one when its words are too, with the bar: nothing then changes its shape before your
@@ -143,6 +184,7 @@ async function whole(main, ornament, another) {
     await Promise.race([arriving.then(() => facesHere(600)).then(() => new Promise(requestAnimationFrame)).then(() => facesHere(200)), within(900)]);
     if (mine !== seeing || !root.hasAttribute('data-first')) return; // drawn again meanwhile, which sees to it
     fitHead(); delete root.dataset.first;
+    startBackground();
   } else {
     void main.offsetWidth;
     const held = document.fonts.status === 'loading' || Boolean(state.place.arriving), runs = comes(...all);
@@ -162,11 +204,18 @@ let drawing = 0, rested = false, drawn = null; // drawn: the screen that stands 
 function whenHere(main, name, coming, options) {
   const mine = drawing, from = options.from || document.activeElement; // what had the keyboard when the place was asked for
   // Said now, with what is being said (an answer and the page it opens): later it would cut that off.
-  const said = options.said || (breathing() && !options.keepScroll);
-  if (said && !options.said) announce(placeName(state.route));
+  // If focus already rests on #head's own link for this place, drawHead() marking aria-current="page" will speak it once.
+  const routeName = placeName(state.route);
+  const fromOwnsRoute = Boolean(
+    from && from.getAttribute?.('aria-current') !== 'page'
+    && document.getElementById('head')?.contains(from)
+    && (from.getAttribute('aria-label') || from.textContent || '').trim() === routeName
+  );
+  const said = options.said || (breathing() && !options.keepScroll && !fromOwnsRoute);
+  if (said && !options.said) announce(routeName);
   const done = coming.then(() => {
     if (mine !== drawing) return;
-    render({ ...options, waited: true, from, said });
+    render({ ...options, waited: true, from, said: said || fromOwnsRoute });
     return state.place.arriving;
   }, async e => {
     console.error(e);
@@ -187,7 +236,7 @@ function whenHere(main, name, coming, options) {
     }
     setTimeout(() => { if (mine === drawing) again(); }, 2000); // the server may only have been away; what it says stays meanwhile
   });
-  if (drawn !== name) { if (!options.retrying) leave(main); drawn = null; state.place = { late: true, arriving: done }; drawHead(); }
+  if (drawn !== name) { if (!options.retrying) leave(main); clearToastOnSurface(name); drawn = null; state.place = { late: true, arriving: done }; drawHead(); }
   return done;
 }
 /** A field of yours has the keyboard, or you are pressing something, or words stand in a field that nothing keeps until you send them
@@ -223,7 +272,8 @@ function render(options = {}) {
   drawing++;
   const dressing = waited ? null : dress(state.theme); // once: a sheet that will not come does not hold the screen
   const place = screen(name), preparing = place?.prepare?.(r);
-  if (dressing || !place || preparing) return whenHere(main, name, Promise.all([dressing, place || fetchScreen(name), preparing]), options);
+  const slots = neededSlots(name);
+  if (dressing || !place || preparing || slots.length) return whenHere(main, name, Promise.all([dressing, place || fetchScreen(name), preparing, ...slots]), options);
   drawn = name;
   ctx.from = options.from || null; // a place that has waited for its files is told, since you may have gone on meanwhile
   // A page of words draws itself again where it stands, and the keyboard stays in it.
@@ -234,10 +284,12 @@ function render(options = {}) {
     return;
   }
   const began = performance.now(), from = document.documentElement.dataset.surface, keep = !keepScroll ? null : state.place && state.place.arriving || landed && landed() ? landing : standing();
+  const wasCurrent = document.activeElement?.getAttribute?.('aria-current') === 'page';
   if (!stays) {
     if (restore && typeof restore === 'object' && restore.held) seedHeld(restore.held);
     else remember(keepScroll && pageRoots());
   }
+  if (from && from !== r.surface) clearToastOnSurface(r.surface);
   document.documentElement.dataset.surface = r.surface;
   askOnRedraw(stays);
   if (!stays) {
@@ -283,6 +335,7 @@ function render(options = {}) {
       const tryPut = () => {
         if (done) return;
         const box = main.querySelector('.scroller');
+        if (box && box._pin) { stop(); return; }
         if (box && box.scrollHeight > box.clientHeight + 2) {
           if (!box.hasAttribute('data-held') && !box.scrollTop) { putBack(box, scroll); box._placed = box.scrollTop; }
           stop();
@@ -310,6 +363,7 @@ function render(options = {}) {
       let told = mine.leaf === document.activeElement && mine.leaf.getAttribute('aria-label') === placeName(r);
       for (let p = main.contains(at) && at; p && p !== main; p = p.parentElement) told ||= p.getAttribute('aria-label') === placeName(r);
       const name = placeName(r);
+      if (!wasCurrent && at && at.getAttribute?.('aria-current') === 'page' && (at.getAttribute('aria-label') || at.textContent || '').trim() === name) told = true;
       if (!told && !options.said && !(name === named && at && at !== main && main.contains(at))) announce(name);
       named = name;
       // A place that puts you into a part of it in a moment does that at once: stopping here first, all of the page would be read on the way.
@@ -323,7 +377,7 @@ function render(options = {}) {
 }
 
 function rememberPlace() {
-  if (document.body.classList.contains('in-preview')) return;
+  if (document.body.classList.contains('in-preview') || isTrying()) return;
   const r = state.route;
   if (['settings', 'morning', 'nowhere', 'pharos'].includes(r.surface)) return; // none of them is where you stopped
   if (store.get('lastPlace', null) !== r.hash) store.set('lastPlace', r.hash);
@@ -356,7 +410,11 @@ function wireHead() {
     if (s.scrollTop === s._placed) { s._placed = null; return; }
     document.body.classList.toggle('quiet', s.scrollTop > 140 && !up);
   }, true);
-  document.addEventListener('mousemove', e => { if (!isLeft() && e.clientY < id('head').offsetHeight + 6) document.body.classList.remove('quiet'); });
+  document.addEventListener('mousemove', e => {
+    if (!isLeft() ? e.clientY < id('head').offsetHeight + 6 : (e.clientY <= 72 && e.clientX <= 180)) {
+      document.body.classList.remove('quiet');
+    }
+  });
   id('head').addEventListener('focusin', () => document.body.classList.remove('quiet'));
   addEventListener('resize', () => { fitScale(); fitHead(); });
   // A theme's faces may come after it is put on, and are wider or narrower than what stood in for them.
@@ -422,8 +480,27 @@ export async function start() {
   hand.start();
   wireHead();
   startFullscreen();
+  wireTrialRenderer({
+    renderTrial(trialRoute) {
+      lost?.stop();
+      state.route = trialRoute;
+      render({ keepScroll: false });
+    },
+    restoreSettings(focusSel) {
+      lost?.stop();
+      state.route = parse(location.hash);
+      const done = render({ keepScroll: false });
+      const focusBack = () => {
+        const el = focusSel && document.querySelector(focusSel);
+        if (el) el.focus({ preventScroll: true });
+      };
+      if (done && typeof done.then === 'function') done.then(focusBack);
+      else requestAnimationFrame(focusBack);
+    },
+  });
   on('face:bar', fitHead);
   on('route', o => {
+    if (isTrying()) abortTrial();
     fullscreen.flushExit();
     if (!o.keepScroll) document.activeElement?.closest('#places a')?.blur(); // you went somewhere: from the bar the keyboard goes to the page
     if (o.waits) return drawAgain(o);
@@ -441,9 +518,6 @@ export async function start() {
   startRouter({ fresh, first });
   if (preview) return;
   startUnsent();
-  takeUp().catch(e => console.error(e));
-  goOnAdding();
-  if (store.get('ten.coming', []).length) import('./places/classics.js').then(m => m.goOnWithTheTen()).catch(() => { /* at the next start */ }); // those of the ten that had not come when the window closed
-  renewGuide();
+  setTimeout(startBackground, 1500);
   turnDays();
 }

@@ -52,6 +52,9 @@ try {
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
     await page.waitForSelector('.ph-s1 .ph-sent.is-marked');
+    if (!(await page.evaluate(() => document.querySelector('.ph-s1 .ph-cue')?.hidden === true))) {
+      throw new Error('Station 1 cue must hide as soon as a sentence is marked');
+    }
     await page.waitForSelector('.ph-s2 .ph-sky .ph-stone.is-lit', { timeout: 6000 });
 
     // Station 2: 10 real books, zero connecting lines, only Moby-Dick burning
@@ -71,29 +74,51 @@ try {
     const cardCheck = await page.evaluate(() => {
       const cards = [...document.querySelectorAll('.ph-stone-card')];
       const cr = cards[0].getBoundingClientRect();
+      const horizonY = window.innerHeight * 0.74;
       const overlaps = [...document.querySelectorAll('.ph-stone:not(.is-lit)')].filter((el) => {
         const r = el.getBoundingClientRect();
         return !(cr.right < r.left || cr.left > r.right || cr.bottom < r.top || cr.top > r.bottom);
       }).map((el) => el.textContent.trim());
+      const belowHorizon = [...document.querySelectorAll('.ph-stone')].filter((el) => el.getBoundingClientRect().bottom > horizonY).map((el) => el.textContent.trim());
       const cueHidden = document.querySelector('.ph-cue')?.hidden === true;
-      return { count: cards.length, overlaps, cueHidden };
+      return { count: cards.length, overlaps, belowHorizon, cueHidden };
     });
-    if (cardCheck.count !== 1 || !cardCheck.cueHidden || cardCheck.overlaps.length) {
+    if (cardCheck.count !== 1 || !cardCheck.cueHidden || cardCheck.overlaps.length || cardCheck.belowHorizon.length) {
       throw new Error('Station 2 opened card check failed: ' + JSON.stringify(cardCheck));
     }
 
-    // Continue into Station 3: Quote renders a rich quote block (no Markdown signs) and fits cleanly at 960x640
+    // Continue into Station 3: Tab from editor lands on Quote before Continue; Quote moves passage into sheet without jumping sheet left edge, hides right card and cue; Undo brings card back cleanly
     await page.locator('.ph-card-next').click();
     await page.waitForSelector('.ph-s3 .ph-editor');
+    await page.locator('.ph-editor').focus();
+    await page.keyboard.press('Tab');
+    if (!(await page.evaluate(() => document.activeElement?.classList?.contains('ph-quote-btn')))) {
+      throw new Error('Tab from Station 3 editor should land on Quote before Continue');
+    }
+    const sheetBeforeLeft = await page.evaluate(() => document.querySelector('.ph-sheet').getBoundingClientRect().left);
+    await page.locator('.ph-quote-btn').click();
+    const sheetAfterLeft = await page.evaluate(() => document.querySelector('.ph-sheet').getBoundingClientRect().left);
+    if (Math.abs(sheetAfterLeft - sheetBeforeLeft) > 2) {
+      throw new Error(`Station 3 sheet jumped horizontally on Quote: ${sheetBeforeLeft} -> ${sheetAfterLeft}`);
+    }
+    if (!(await page.evaluate(() => document.querySelector('.ph-carry')?.hidden === true && document.querySelector('.ph-s3 .ph-cue')?.hidden === true))) {
+      throw new Error('Right quote card and Station 3 cue should hide once quoted into the sheet');
+    }
+    await page.locator('.ph-unquote-btn').click();
+    if (!(await page.evaluate(() => document.querySelector('.ph-carry')?.hidden === false && document.querySelector('.ph-sheet-quote')?.hidden === true))) {
+      throw new Error('Undo in the sheet did not bring back the quote card');
+    }
     await page.locator('.ph-quote-btn').click();
     await page.setViewportSize({ width: 960, height: 640 });
     const s3Quote = await page.evaluate(() => {
       const q = document.querySelector('.ph-sheet-quote');
+      const undo = document.querySelector('.ph-unquote-btn');
       const ed = document.querySelector('.ph-editor');
       const btn = document.querySelector('.ph-continue');
-      const qr = q.getBoundingClientRect(), er = ed.getBoundingClientRect(), br = btn.getBoundingClientRect();
+      const qr = q.getBoundingClientRect(), ur = undo.getBoundingClientRect(), er = ed.getBoundingClientRect(), br = btn.getBoundingClientRect();
       return {
         visible: !q.hidden && qr.top >= 0 && qr.bottom <= window.innerHeight + 1 && qr.height >= 40,
+        undoVisible: ur.top >= qr.top - 1 && ur.bottom <= qr.bottom + 1 && ur.height >= 14,
         editorFits: er.height >= 80 && er.bottom <= window.innerHeight + 1,
         continueFits: br.top >= 0 && br.bottom <= window.innerHeight + 1 && br.height >= 28,
         quoteText: document.querySelector('.ph-sq-text')?.textContent || '',
@@ -101,7 +126,7 @@ try {
         editorVal: ed.value || '',
       };
     });
-    if (!s3Quote.visible || !s3Quote.editorFits || !s3Quote.continueFits || !s3Quote.quoteText.startsWith('\u201c') || !s3Quote.srcText.includes('Moby-Dick, Loomings') || /[>*]/.test(s3Quote.editorVal)) {
+    if (!s3Quote.visible || !s3Quote.undoVisible || !s3Quote.editorFits || !s3Quote.continueFits || !s3Quote.quoteText.startsWith('\u201c') || !s3Quote.srcText.includes('Moby-Dick, Loomings') || /[>*]/.test(s3Quote.editorVal)) {
       throw new Error('Station 3 quote failed layout or formatting at 960x640: ' + JSON.stringify(s3Quote));
     }
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -169,12 +194,14 @@ try {
       return {
         theme: document.documentElement.dataset.theme,
         light: document.documentElement.dataset.light,
+        title: full?.note?.title ?? first?.title ?? null,
         content: full?.note?.content ?? null,
       };
     });
     const expectedQuote = s3Quote.quoteText.slice(1, -1);
     const expectedSaved = `> "${expectedQuote}"\n> \u2014 *Moby-Dick*, Loomings\n\n${updatedDraft}`;
     if (savedNote.content !== expectedSaved) throw new Error('Saved note content mismatch: ' + JSON.stringify(savedNote.content));
+    if (savedNote.title !== 'Indented line kept verbatim') throw new Error('Note title should come from first own words: ' + JSON.stringify(savedNote.title));
     if (savedNote.theme !== 'legenda' || savedNote.light !== 'night') throw new Error('Pharos altered theme/light: ' + JSON.stringify(savedNote));
 
     if (errors.length) throw new Error('Page errors: ' + errors.join(' | '));
@@ -285,6 +312,152 @@ try {
     await page.waitForSelector('.ph-s3 .ph-editor');
     if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)) throw new Error('Phone station 3 overflow');
     await ctx.close();
+  });
+
+  await runner.check('Compact desktop (1024x677) keeps Station 2 stars & Continue visible, and Station 3 quit keeps note and reopens empty', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1024, height: 677 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(process.env.CI ? 20000 : 10000);
+
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint#pharos?station=2&opened=1`);
+    await page.waitForSelector('.ph-stone-card .ph-card-next');
+    const s2Compact = await page.evaluate(() => {
+      const card = document.querySelector('.ph-stone-card')?.getBoundingClientRect();
+      const foot = document.querySelector('.ph-stone-foot')?.getBoundingClientRect();
+      const moby = document.querySelector('.ph-stone.is-lit .ph-gem')?.getBoundingClientRect();
+      const dante = [...document.querySelectorAll('.ph-stone:not(.is-lit)')].find((el) => /Divine Comedy/i.test(el.textContent || ''))?.getBoundingClientRect();
+      const overlapDante = Boolean(moby && dante && !(moby.right < dante.left || moby.left > dante.right || moby.bottom < dante.top || moby.top > dante.bottom));
+      const horizonY = window.innerHeight * 0.74;
+      const cardOverlaps = [...document.querySelectorAll('.ph-stone:not(.is-lit)')].filter((el) => {
+        const r = el.getBoundingClientRect();
+        return Boolean(card && !(card.right < r.left || card.left > r.right || card.bottom < r.top || card.top > r.bottom));
+      }).map((el) => el.textContent.trim());
+      const belowHorizon = [...document.querySelectorAll('.ph-stone')].filter((el) => el.getBoundingClientRect().bottom > horizonY).map((el) => el.textContent.trim());
+      return {
+        footInsideCard: Boolean(card && foot && foot.top >= card.top && foot.bottom <= card.bottom + 1),
+        footInView: Boolean(foot && foot.bottom <= window.innerHeight + 1),
+        overlapDante,
+        cardOverlaps,
+        belowHorizon,
+      };
+    });
+    if (!s2Compact.footInsideCard || !s2Compact.footInView || s2Compact.overlapDante || s2Compact.cardOverlaps.length || s2Compact.belowHorizon.length) {
+      throw new Error('Compact 1024x677 Station 2 check failed: ' + JSON.stringify(s2Compact));
+    }
+
+    // Station 3: editor marks itself kept for clean quit; closing the window keeps the quoted + typed words as a real note,
+    // and reopening The Pharos in a new window starts with an empty sheet so it never replays over a note later.
+    await page.locator('.ph-card-next').click();
+    await page.waitForSelector('.ph-s3 .ph-editor');
+    await page.locator('.ph-quote-btn').click();
+    const half = 'Ishmael goes to sea whenever November';
+    await page.locator('.ph-editor').fill(half);
+    const keptAttr = await page.locator('.ph-editor').getAttribute('data-kept');
+    if (keptAttr !== '1') throw new Error('Station 3 editor missing data-kept="1": ' + JSON.stringify(keptAttr));
+    await page.close({ runBeforeUnload: true });
+
+    const tab2 = await ctx.newPage();
+    await tab2.goto(`${srv.baseUrl}/ui/index.html?nohint#pharos?station=3`);
+    await tab2.waitForSelector('.ph-s3 .ph-editor');
+    const savedOnQuit = await tab2.evaluate(async (expected) => {
+      const deadline = Date.now() + 8000;
+      while (Date.now() < deadline) {
+        const res = await fetch('/api/notes/list');
+        const list = (await res.json()).notes || [];
+        for (const n of list) {
+          const full = await (await fetch('/api/notes/file?path=' + encodeURIComponent(n.path))).json();
+          if (full?.note?.content?.includes(expected)) return full.note.content;
+        }
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      return '';
+    }, half);
+    if (!savedOnQuit.includes(half) || !savedOnQuit.includes('Moby-Dick')) {
+      throw new Error('Station 3 quoted draft was not saved as a note on quit: ' + JSON.stringify(savedOnQuit));
+    }
+    const reopened = await tab2.evaluate(() => ({
+      val: document.querySelector('.ph-s3 .ph-editor')?.value || '',
+      quoted: !document.querySelector('.ph-sheet-quote')?.hidden,
+      carryHidden: Boolean(document.querySelector('.ph-carry')?.hidden),
+    }));
+    if (reopened.val !== '' || reopened.quoted || reopened.carryHidden) {
+      throw new Error('Station 3 reopened after quit should start empty: ' + JSON.stringify(reopened));
+    }
+    await ctx.close();
+  });
+
+  await runner.check('Empty archive: deferred mark lands in Moby-Dick Loomings when ten books arrive later, opens at Loomings, and quote-only note avoids Untitled', async () => {
+    const emptySrv = await startRealServer();
+    try {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+      await authenticateContext(ctx, emptySrv);
+      const page = await ctx.newPage();
+      page.setDefaultTimeout(process.env.CI ? 30000 : 15000);
+      await page.route('**/api/import/found', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"obsidian":[],"calibre":[],"zotero":[],"books":[]}' }));
+
+      // Start in an empty archive, mark sentence 1 ("Some years ago..."), quote it with no own text yet, then bring ten books in on Setup
+      await page.goto(`${emptySrv.baseUrl}/ui/index.html?fresh&nohint#pharos?station=1`);
+      await page.waitForSelector('.ph-s1 .ph-spread .ph-sent');
+      const navLabels = await page.evaluate(() => ({
+        skip: document.querySelector('.ph-skip')?.textContent?.trim(),
+        leave: document.querySelector('.ph-leave')?.textContent?.trim(),
+      }));
+      if (navLabels.skip !== 'Next' || navLabels.leave !== 'Skip welcome') {
+        throw new Error('Unexpected Pharos nav labels: ' + JSON.stringify(navLabels));
+      }
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('.ph-s2 .ph-sky .ph-stone.is-lit', { timeout: 6000 });
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('.ph-stone-card .ph-card-next');
+      await page.locator('.ph-card-next').click();
+      await page.waitForSelector('.ph-s3 .ph-editor');
+      await page.locator('.ph-quote-btn').click();
+      await page.locator('.ph-continue').click();
+      await page.waitForSelector('.ph-sunrise .ph-sunrise-next', { timeout: 6000 });
+      await page.locator('.ph-sunrise-next').click();
+      await page.waitForSelector('.ph-setup .ph-bring', { timeout: 10000 });
+      await page.locator('.ph-bring', { hasText: 'Bring them in' }).click();
+      await page.waitForSelector('.ph-ten-done .ph-ten-shown', { timeout: 25000 });
+
+      // Quote-only note must never be titled Untitled or the quotation itself, and Moby-Dick becomes the opening book for Reader and Library
+      const noteInfo = await page.evaluate(async () => {
+        const { api } = await import('/ui/js/archive.js');
+        const list = await api('GET', '/api/notes/list');
+        const first = (list.notes || [])[0];
+        const moby = (window.ALEXANDRIA?.works || []).find((w) => /moby[- ]dick/i.test(w.title || ''));
+        return {
+          title: first?.title || null,
+          mobyId: moby?.id || null,
+          lastReader: window.AX?.store?.get('last.reader', null),
+          libSel: window.AX?.store?.get('libSel', null),
+        };
+      });
+      if (!noteInfo.title || /^untitled/i.test(noteInfo.title) || /Some years ago/i.test(noteInfo.title)) {
+        throw new Error('Quote-only note had bad title: ' + JSON.stringify(noteInfo));
+      }
+      if (!noteInfo.mobyId) throw new Error('Moby-Dick missing after Bring them in');
+      if (noteInfo.libSel !== noteInfo.mobyId || !String(noteInfo.lastReader || '').includes(noteInfo.mobyId.slice(2))) {
+        throw new Error('Moby-Dick should be selected for Library and Reader after Pharos Bring them in: ' + JSON.stringify(noteInfo));
+      }
+
+      // Opening Moby-Dick by workId (not chapter id) lands directly on Loomings with the marked sentence highlighted
+      await page.evaluate((id) => window.AX.go('#reader/' + id), noteInfo.mobyId);
+      await page.waitForSelector('mark.hl', { timeout: 12000 });
+      const opened = await page.evaluate(() => {
+        const clean = (s) => String(s || '').replace(/\u00AD/g, '').replace(/\u00A0/g, ' ').replace(/\s+/g, ' ').trim();
+        const hostText = clean(document.querySelector('.reading-host, .page.reader, #main')?.textContent);
+        const hl = clean([...document.querySelectorAll('mark.hl')].map((m) => m.textContent).join(''));
+        return { hostText, hl };
+      });
+      const expected = 'Some years ago\u2014never mind how long precisely\u2014having little or no money in my purse, and nothing particular to interest me on shore, I thought I would sail about a little and see the watery part of the world.';
+      if (!/Call\s*me\s*Ishmael/i.test(opened.hostText) || !/Loomings/i.test(opened.hostText) || opened.hl !== expected) {
+        throw new Error('Moby-Dick did not open at Loomings with deferred mark: ' + JSON.stringify({ hl: opened.hl, sample: opened.hostText.slice(0, 120) }));
+      }
+      await ctx.close();
+    } finally {
+      await emptySrv.stop(true).catch(() => {});
+    }
   });
 } finally {
   await browser?.close().catch(() => {});

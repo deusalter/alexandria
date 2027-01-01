@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   httpError,
@@ -176,14 +177,9 @@ function sortAllowMethods(methodsSet) {
   return list;
 }
 
-/**
- * Discover and load all route modules from `routesDir` (every `*.mjs` file
- * whose name does not start with `_` or `.`).
- */
-export async function loadRoutes(routesDir = DEFAULT_ROUTES_DIR) {
-  const dir = path.resolve(routesDir);
+async function listRouteFiles(dir) {
   const entries = await fs.readdir(dir, { withFileTypes: true });
-  const files = entries
+  return entries
     .filter(
       (entry) =>
         entry.isFile() &&
@@ -193,22 +189,31 @@ export async function loadRoutes(routesDir = DEFAULT_ROUTES_DIR) {
     )
     .map((entry) => entry.name)
     .sort((a, b) => a.localeCompare(b, 'en'));
+}
 
+async function importRouteModules(dir, files) {
+  return Promise.all(
+    files.map(async (fileName) => {
+      const filePath = path.join(dir, fileName);
+      try {
+        const mod = await import(pathToFileURL(filePath).href);
+        return { fileName, mod };
+      } catch (err) {
+        throw new Error(
+          `Failed to load route module ${fileName}: ${err?.message || err}`,
+          { cause: err }
+        );
+      }
+    })
+  );
+}
+
+function compileRouteModules(loaded) {
   const compiled = [];
   const registered = new Map();
   let order = 0;
 
-  for (const fileName of files) {
-    const filePath = path.join(dir, fileName);
-    let mod;
-    try {
-      mod = await import(pathToFileURL(filePath).href);
-    } catch (err) {
-      throw new Error(
-        `Failed to load route module ${fileName}: ${err?.message || err}`,
-        { cause: err }
-      );
-    }
+  for (const { fileName, mod } of loaded) {
     const defs = Array.isArray(mod.routes)
       ? mod.routes
       : Array.isArray(mod.default)
@@ -237,6 +242,140 @@ export async function loadRoutes(routesDir = DEFAULT_ROUTES_DIR) {
 
   compiled.sort(compareRoutes);
   return Object.freeze(compiled);
+}
+
+/**
+ * Discover and load all route modules from `routesDir` (every `*.mjs` file
+ * whose name does not start with `_` or `.`).
+ */
+export async function loadRoutes(routesDir = DEFAULT_ROUTES_DIR) {
+  const dir = path.resolve(routesDir);
+  const files = await listRouteFiles(dir);
+  const loaded = await importRouteModules(dir, files);
+  return compileRouteModules(loaded);
+}
+
+/**
+ * Load a fast boot subset of routes before listening, then load the remaining
+ * route modules in parallel in the background. Any request that does not match
+ * a boot route transparently awaits `loadRest()` before dispatching against
+ * the full sorted route table.
+ */
+export async function loadRoutesTwoTier(bootFileNames, routesDir = DEFAULT_ROUTES_DIR, { hints = [] } = {}) {
+  const dir = path.resolve(routesDir);
+  const files = await listRouteFiles(dir);
+  const bootSet = new Set(bootFileNames);
+  const bootFiles = files.filter((f) => bootSet.has(f));
+  const restFiles = files.filter((f) => !bootSet.has(f));
+  const loadedByFile = new Map();
+  const pendingByFile = new Map();
+  const loadOne = (fileName) => {
+    if (loadedByFile.has(fileName)) return Promise.resolve(loadedByFile.get(fileName));
+    if (!pendingByFile.has(fileName)) {
+      pendingByFile.set(
+        fileName,
+        importRouteModules(dir, [fileName]).then(
+          ([item]) => {
+            loadedByFile.set(fileName, item);
+            pendingByFile.delete(fileName);
+            return item;
+          },
+          (err) => {
+            pendingByFile.delete(fileName);
+            throw err;
+          }
+        )
+      );
+    }
+    return pendingByFile.get(fileName);
+  };
+
+  const bootLoaded = await Promise.all(bootFiles.map(loadOne));
+  let activeRoutes = compileRouteModules(bootLoaded);
+
+  if (restFiles.length === 0) {
+    return {
+      bootRoutes: activeRoutes,
+      fullRoutes: activeRoutes,
+      loadRest: () => Promise.resolve(activeRoutes),
+      warmRest: () => Promise.resolve(activeRoutes),
+      resolve: () => Promise.resolve(activeRoutes),
+    };
+  }
+
+  let fullRoutes = null;
+  let restPromise = null;
+  const rebuildActive = () => {
+    const present = files.filter((f) => loadedByFile.has(f)).map((f) => loadedByFile.get(f));
+    activeRoutes = compileRouteModules(present);
+    if (present.length === files.length) fullRoutes = activeRoutes;
+    return activeRoutes;
+  };
+  const loadRest = () => {
+    if (fullRoutes) return Promise.resolve(fullRoutes);
+    if (!restPromise) {
+      restPromise = Promise.all(restFiles.map(loadOne)).then(
+        () => rebuildActive(),
+        (err) => {
+          restPromise = null;
+          throw err;
+        }
+      );
+    }
+    return restPromise;
+  };
+
+  let warmPromise = null;
+  const warmRest = ({ shouldPause } = {}) => {
+    if (fullRoutes) return Promise.resolve(fullRoutes);
+    if (warmPromise) return warmPromise;
+    warmPromise = (async () => {
+      for (const fileName of restFiles) {
+        if (fullRoutes) return fullRoutes;
+        if (loadedByFile.has(fileName)) continue;
+        if (typeof shouldPause === 'function' && shouldPause()) return activeRoutes;
+        await loadOne(fileName);
+        rebuildActive();
+        await nextTurn();
+      }
+      return fullRoutes || activeRoutes;
+    })().finally(() => {
+      warmPromise = null;
+    });
+    return warmPromise;
+  };
+
+  const resolve = async (method, pathname) => {
+    if (fullRoutes) return fullRoutes;
+    if (hasRouteMatch(activeRoutes, method, pathname)) return activeRoutes;
+    for (const [prefix, fileName] of hints) {
+      if ((pathname === prefix || pathname.startsWith(`${prefix}/`)) && restFiles.includes(fileName) && !loadedByFile.has(fileName)) {
+        await loadOne(fileName);
+        rebuildActive();
+        if (hasRouteMatch(activeRoutes, method, pathname)) return activeRoutes;
+      }
+    }
+    return loadRest();
+  };
+
+  return {
+    bootRoutes: activeRoutes,
+    get fullRoutes() {
+      return fullRoutes;
+    },
+    loadRest,
+    warmRest,
+    resolve,
+  };
+}
+
+/** Whether `routes` has an exact method + path match for `(method, pathname)`. */
+export function hasRouteMatch(routes, method, pathname) {
+  const upper = String(method || 'GET').toUpperCase();
+  for (const route of routes) {
+    if (route.methods.includes(upper) && route.match(pathname)) return true;
+  }
+  return false;
 }
 
 /**

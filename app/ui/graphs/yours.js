@@ -96,6 +96,10 @@ export function yours(archive) {
       opened: () => false,
       through: door => door,
       join: () => null,
+      direct: (list, runInner, opts) => (typeof runInner === 'function' ? runInner(list, opts) : { ok: false, applied: 0, refused: [] }),
+      stepBack: (inner) => (typeof inner === 'function' ? inner() : false),
+      revert: (inner) => (typeof inner === 'function' ? inner() : undefined),
+      untouched: (on, inner) => (typeof inner === 'function' ? inner(on) : undefined),
       state: () => ({ notes: null, stand: null, threads: 0, dim: 0, hover: -1 }),
     };
   }
@@ -115,6 +119,9 @@ export function yours(archive) {
     chosenLink = -1,
     lit = null,
     hover = -1,
+    hoverLit = -1, // hovered note whose ties are softly previewed
+    hoverTimer = null,
+    lendBooks = null,
     pointer = null,
     dim = 0,
     dirty = true;
@@ -124,7 +131,165 @@ export function yours(archive) {
     ties = null,
     lent = false, // books are lit for the sake of a note
     names = [], // written beside your notes now
-    spots = new Map(); // which of its places the name of a note has: it keeps it while it can
+    spots = new Map(), // which of its places the name of a note has: it keeps it while it can
+    agentFocus = null, // Set of note indices highlighted/framed by an agent directive
+    agentFolded = null, // Set of note indices folded/dimmed by an agent directive
+    agentMask = false, // stronger dimming outside agentFocus (mask/isolate)
+    agentUntouched = false, // hold-U preview: temporarily hide agent folder arrangement
+    agentSavedView = null, // { books, yours } saved before the first agent folder move
+    agentSteps = []; // [{ mine, inner, prev }] coordinated one-step-back stack
+
+  const normKey = s => String(s || '').trim().toLowerCase().replace(/\s*·\s*/g, '/').replace(/\s+/g, ' ');
+  const FOLDER_FOCUS_VERBS = new Set([
+    'promote', 'frame', 'look', 'orient', 'mask', 'highlight', 'focus', 'isolate',
+    'gather', 'horizon', 'develop', 'gild', 'show', 'stream', 'note', 'annotate',
+  ]);
+  const FOLDER_FRAME_VERBS = new Set([
+    'promote', 'frame', 'look', 'orient', 'mask', 'focus', 'isolate', 'gather', 'horizon', 'show',
+  ]);
+  const FOLDER_FOLD_VERBS = new Set(['fold', 'dim', 'hide']);
+
+  function extractTargetStrings(target) {
+    if (target == null) return [];
+    if (typeof target === 'string') return [target];
+    if (Array.isArray(target)) return target.flatMap(extractTargetStrings);
+    if (typeof target === 'object') {
+      const vals = [];
+      for (const k of ['folder', 'cluster', 'motif', 'massif', 'flock', 'constellation', 'name', 'id', 'target']) {
+        if (target[k] != null) vals.push(...extractTargetStrings(target[k]));
+      }
+      return vals;
+    }
+    return [];
+  }
+
+  function matchOneFolder(raw) {
+    if (!part) return null;
+    const key = normKey(raw).replace(/^sub:/, '');
+    if (!key) return null;
+    const { whole, folders, wholeOfNote } = part;
+    // 1. Exact top-level folder region match (name, id, or folder path)
+    for (let fi = 0; fi < folders.length; fi++) {
+      const f = folders[fi];
+      const cl = whole.clusters[f.at];
+      const candidates = [f.name, f.id, cl?.folder, ...(Array.isArray(cl?.folders) ? cl.folders : [])];
+      if (candidates.some(c => c && normKey(c) === key)) {
+        return { label: f.name, notes: f.notes.slice() };
+      }
+    }
+    // 2. Nested subfolder match (full path, prefix, or folder segment)
+    const matched = [];
+    for (let k = 0; k < wholeOfNote.length; k++) {
+      const nf = whole.nodes[wholeOfNote[k]]?.folder;
+      if (!nf) continue;
+      const nfk = normKey(nf);
+      const segs = nfk.split('/').filter(Boolean);
+      if (nfk === key || nfk.startsWith(key + '/') || segs.includes(key)) matched.push(k);
+    }
+    if (matched.length) return { label: String(raw).trim(), notes: matched };
+    return null;
+  }
+
+  function matchFolderTarget(target) {
+    const strs = extractTargetStrings(target);
+    if (!strs.length) return null;
+    const out = new Set();
+    const labels = [];
+    for (const s of strs) {
+      const m = matchOneFolder(s);
+      if (!m) return null;
+      labels.push(m.label);
+      for (const k of m.notes) out.add(k);
+    }
+    return out.size ? { label: labels.join(', '), notes: [...out] } : null;
+  }
+
+  function folderTies(noteSet) {
+    const { whole, wholeOfNote, noteOf } = part;
+    if (!ties) {
+      ties = whole.nodes.map(() => []);
+      whole.edges.forEach((e, k) => {
+        ties[e.source].push([e.target, e.weight || 0, k]);
+        ties[e.target].push([e.source, e.weight || 0, k]);
+      });
+    }
+    const picked = [];
+    const seenEdge = new Set();
+    for (const k of noteSet) {
+      const wi = wholeOfNote[k];
+      for (const [b, w, e] of ties[wi] || []) {
+        if (seenEdge.has(e)) continue;
+        const bNote = noteOf[b];
+        if (bNote >= 0 && noteSet.has(bNote)) continue; // prefer cross-folder and book ties
+        seenEdge.add(e);
+        picked.push({ a: wi, b, e, w: (bNote < 0 ? 1.5 : 1) * (w || 0.5) });
+      }
+    }
+    picked.sort((x, y) => y.w - x.w);
+    return picked.slice(0, THREADS).map(({ a, b, e }) => ({ a, b, e }));
+  }
+
+  function bringFolder(noteList, threadList) {
+    if (!painter || !part || !noteList.length) return;
+    const { bookOf } = part;
+    const books = [];
+    const seenB = new Set();
+    for (const t of threadList) {
+      const bi = bookOf[t.b];
+      if (bi >= 0 && !seenB.has(bi)) { seenB.add(bi); books.push(bi); }
+    }
+    const free = app?.free?.() || { x: 0, y: 0, w: innerWidth, h: innerHeight, line: 0 };
+    if (!painter.world && base) {
+      if (books.length) base.face?.(books, free);
+      else base.whole?.();
+    }
+    painter.bring?.(noteList, free, books, noteList);
+  }
+
+  function normalizeInnerRes(raw, count) {
+    if (!raw) return { ok: true, applied: count, refused: [] };
+    if (Array.isArray(raw) && !Array.isArray(raw.refused) && typeof raw.applied !== 'number') {
+      const refused = [];
+      let applied = 0;
+      raw.forEach((r, idx) => {
+        if (r && r.ok) applied++;
+        else refused.push({ index: idx, verb: String(r?.verb || r?.d?.verb || ''), reason: String(r?.why || r?.reason || 'Directive refused.') });
+      });
+      return { ok: refused.length === 0, applied, refused };
+    }
+    const refused = Array.isArray(raw.refused)
+      ? raw.refused.map(r => ({ index: r.index ?? 0, verb: String(r.verb || ''), reason: String(r.reason || r.why || 'Directive refused.') }))
+      : [];
+    const applied = typeof raw.applied === 'number' ? raw.applied : Math.max(0, count - refused.length);
+    return { ok: refused.length === 0, applied, refused };
+  }
+
+  function syncAgentBooks() {
+    if (!lendBooks || chosen >= 0 || chosenLink >= 0 || lit) return;
+    if (!agentUntouched && agentFocus && agentFocus.size) {
+      lendBooks(threads.map(t => t.b));
+    } else {
+      lendBooks(null);
+    }
+  }
+
+  function clearAgentState(restoreView = true) {
+    agentFocus = null;
+    agentFolded = null;
+    agentMask = false;
+    agentUntouched = false;
+    if (restoreView && agentSavedView) {
+      const saved = agentSavedView;
+      agentSavedView = null;
+      if (saved.books != null) base?.giveBack?.(saved.books);
+      if (saved.yours !== undefined) painter?.giveBack?.(saved.yours);
+    } else if (!restoreView) {
+      agentSavedView = null;
+    }
+    settle();
+    syncAgentBooks();
+    sched?.wake?.();
+  }
 
   const mine = {
     archive: Object.create(archive, {
@@ -284,13 +449,152 @@ export function yours(archive) {
           }
         : door,
     join,
+    async direct(list, runInner, opts = {}) {
+      if (!part || !Array.isArray(list)) {
+        const res = typeof runInner === 'function' ? await runInner(list, opts) : { ok: false, applied: 0, refused: [] };
+        return normalizeInnerRes(res, Array.isArray(list) ? list.length : 0);
+      }
+      const prev = {
+        focus: agentFocus ? new Set(agentFocus) : null,
+        folded: agentFolded ? new Set(agentFolded) : null,
+        mask: agentMask,
+      };
+      const innerList = [];
+      const innerIdxMap = [];
+      let mineApplied = 0;
+      let sawRevert = false;
+      let frameNotes = null;
+      for (let i = 0; i < list.length; i++) {
+        const d = list[i];
+        const verb = String(d?.verb || '').toLowerCase();
+        if (verb === 'revert') {
+          sawRevert = true;
+          innerList.push(d);
+          innerIdxMap.push(i);
+          continue;
+        }
+        const matched = matchFolderTarget(d?.target);
+        if (matched && (FOLDER_FOCUS_VERBS.has(verb) || FOLDER_FOLD_VERBS.has(verb) || verb === 'home')) {
+          if (!agentSavedView && painter && base) {
+            agentSavedView = { books: base.view?.() ?? null, yours: painter.view?.() ?? null };
+          }
+          if (FOLDER_FOCUS_VERBS.has(verb)) {
+            const next = d?.params?.add && agentFocus ? new Set(agentFocus) : new Set();
+            for (const k of matched.notes) {
+              next.add(k);
+              agentFolded?.delete(k);
+            }
+            if (agentFolded && !agentFolded.size) agentFolded = null;
+            agentFocus = next;
+            agentMask = verb === 'mask' || verb === 'isolate';
+            if (FOLDER_FRAME_VERBS.has(verb)) frameNotes = [...next];
+            mineApplied++;
+          } else if (FOLDER_FOLD_VERBS.has(verb)) {
+            const next = agentFolded ? new Set(agentFolded) : new Set();
+            for (const k of matched.notes) {
+              next.add(k);
+              agentFocus?.delete(k);
+            }
+            if (agentFocus && !agentFocus.size) agentFocus = null;
+            agentFolded = next;
+            mineApplied++;
+          } else if (verb === 'home') {
+            for (const k of matched.notes) {
+              agentFocus?.delete(k);
+              agentFolded?.delete(k);
+            }
+            if (agentFocus && !agentFocus.size) agentFocus = null;
+            if (agentFolded && !agentFolded.size) agentFolded = null;
+            mineApplied++;
+          }
+        } else {
+          innerList.push(d);
+          innerIdxMap.push(i);
+        }
+      }
+      if (sawRevert) {
+        agentSteps.length = 0;
+        clearAgentState(true);
+      } else if (mineApplied > 0) {
+        agentUntouched = false;
+        settle();
+        syncAgentBooks();
+        if (frameNotes && frameNotes.length && !opts?.instant) {
+          bringFolder(frameNotes, threads);
+        }
+        sched?.wake?.();
+      }
+      let innerRes = { ok: true, applied: 0, refused: [] };
+      if (innerList.length > 0 && typeof runInner === 'function') {
+        innerRes = normalizeInnerRes(await runInner(innerList, opts), innerList.length);
+      }
+      const refused = innerRes.refused.map(r => ({
+        index: innerIdxMap[r.index] ?? r.index,
+        verb: r.verb || String(list[innerIdxMap[r.index] ?? r.index]?.verb || ''),
+        reason: r.reason,
+      }));
+      const applied = mineApplied + innerRes.applied;
+      if (!sawRevert && applied > 0) {
+        agentSteps.push({ mine: mineApplied > 0, inner: innerRes.applied > 0, prev });
+      }
+      return { ok: refused.length === 0, applied, refused };
+    },
+    stepBack(innerStepBack) {
+      if (!part || !agentSteps.length) {
+        return typeof innerStepBack === 'function' ? Boolean(innerStepBack()) : false;
+      }
+      const step = agentSteps.pop();
+      let ok = false;
+      if (step.mine) {
+        agentFocus = step.prev.focus ? new Set(step.prev.focus) : null;
+        agentFolded = step.prev.folded ? new Set(step.prev.folded) : null;
+        agentMask = Boolean(step.prev.mask);
+        if (!agentFocus && !agentFolded) {
+          if (agentSavedView) {
+            const saved = agentSavedView;
+            agentSavedView = null;
+            if (saved.books != null) base?.giveBack?.(saved.books);
+            if (saved.yours !== undefined) painter?.giveBack?.(saved.yours);
+          }
+        }
+        settle();
+        syncAgentBooks();
+        sched?.wake?.();
+        ok = true;
+      }
+      if (step.inner && typeof innerStepBack === 'function') {
+        ok = Boolean(innerStepBack()) || ok;
+      }
+      return ok;
+    },
+    revert(innerRevert) {
+      agentSteps.length = 0;
+      if (part) clearAgentState(true);
+      if (typeof innerRevert === 'function') return innerRevert();
+    },
+    untouched(on, innerUntouched) {
+      if (part) {
+        agentUntouched = Boolean(on);
+        settle();
+        syncAgentBooks();
+        sched?.wake?.();
+      }
+      if (typeof innerUntouched === 'function') return innerUntouched(on);
+    },
     /** For the checks: where the notes are and what stands out. */
-    state: () => ({ notes, stand, threads: threads.length, dim, hover }),
+    state: () => ({ notes, stand, threads: threads.length, dim, hover, hoverLit, agentFocus: agentFocus ? [...agentFocus] : null, agentFolded: agentFolded ? [...agentFolded] : null }),
   };
   return mine;
 
   function goal() {
-    return stand ? 1 : 0;
+    return stand || (!agentUntouched && agentFolded && agentFolded.size) ? 1 : 0;
+  }
+  function cancelHoverLit() {
+    if (hoverTimer) {
+      clearTimeout(hoverTimer);
+      hoverTimer = null;
+    }
+    hoverLit = -1;
   }
   function pick(x, y) {
     if (!painter) return -1;
@@ -311,6 +615,29 @@ export function yours(archive) {
     if (next === hover) return;
     hover = next;
     document.documentElement.toggleAttribute('data-on-yours', hover >= 0);
+    if (hoverTimer) {
+      clearTimeout(hoverTimer);
+      hoverTimer = null;
+    }
+    if (chosen < 0 && chosenLink < 0 && !lit) {
+      if (hover < 0) {
+        if (hoverLit >= 0) {
+          hoverLit = -1;
+          settle();
+          lendBooks?.(null);
+        }
+      } else {
+        const delay = hoverLit >= 0 ? 40 : 140;
+        const target = hover;
+        hoverTimer = setTimeout(() => {
+          hoverTimer = null;
+          if (hover !== target || chosen >= 0 || chosenLink >= 0 || lit) return;
+          hoverLit = target;
+          settle();
+          lendBooks?.(threads.map(t => t.b));
+        }, delay);
+      }
+    }
     dirty = true;
     if (!quiet) sched.nudge();
   }
@@ -318,6 +645,24 @@ export function yours(archive) {
     const k = part.noteOf[i];
     if (k < 0) return base?.at(part.bookOf[i]) ?? null;
     return notes.seen[k] > 0.05 ? [notes.x[k], notes.y[k]] : null;
+  }
+  function tiesOf(wholeIdx) {
+    const { whole, noteOf } = part;
+    if (!ties) {
+      ties = whole.nodes.map(() => []);
+      whole.edges.forEach((e, k) => {
+        ties[e.source].push([e.target, e.weight || 0, k]);
+        ties[e.target].push([e.source, e.weight || 0, k]);
+      });
+    }
+    const near = ties[wholeIdx]
+      .filter(([i]) => noteOf[i] >= 0 || noteOf[wholeIdx] >= 0)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, THREADS);
+    return {
+      threads: near.map(([b, , e]) => ({ a: wholeIdx, b, e })),
+      stand: new Set([wholeIdx, ...near.map(([i]) => i)].filter(i => noteOf[i] >= 0).map(i => noteOf[i])),
+    };
   }
   /** What stands out among your notes, and the threads that are drawn. */
   function settle() {
@@ -329,19 +674,16 @@ export function yours(archive) {
       stand = new Set([link.source, link.target].filter(i => noteOf[i] >= 0).map(i => noteOf[i]));
       if (stand.size) threads = [{ a: link.source, b: link.target, e: chosenLink }];
     } else if (chosen >= 0) {
-      if (!ties) {
-        ties = whole.nodes.map(() => []);
-        whole.edges.forEach((e, k) => {
-          ties[e.source].push([e.target, e.weight || 0, k]);
-          ties[e.target].push([e.source, e.weight || 0, k]);
-        });
-      }
-      const near = ties[chosen]
-        .filter(([i]) => noteOf[i] >= 0 || noteOf[chosen] >= 0)
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, THREADS);
-      threads = near.map(([b, , e]) => ({ a: chosen, b, e }));
-      stand = new Set([chosen, ...near.map(([i]) => i)].filter(i => noteOf[i] >= 0).map(i => noteOf[i]));
+      const out = tiesOf(chosen);
+      threads = out.threads;
+      stand = out.stand;
+    } else if (!lit && hoverLit >= 0) {
+      const out = tiesOf(part.wholeOfNote[hoverLit]);
+      threads = out.threads;
+      stand = out.stand;
+    } else if (!lit && !agentUntouched && agentFocus && agentFocus.size) {
+      stand = new Set(agentFocus);
+      threads = folderTies(agentFocus);
     }
     dirty = true;
     sched.nudge();
@@ -382,13 +724,22 @@ export function yours(archive) {
 
   function draw() {
     const { w, h, dpr } = size,
-      shade = k => (stand && !stand.has(k) ? 1 - 0.84 * dim : 1) * came.there(k);
+      hoverOnly = hoverLit >= 0 && chosen < 0 && chosenLink < 0 && !lit,
+      agentOnly = !hoverOnly && chosen < 0 && chosenLink < 0 && !lit && !agentUntouched && Boolean(agentFocus?.size),
+      dotDim = hoverOnly ? 0.72 : (agentOnly && agentMask ? 0.90 : 0.84),
+      folderDim = hoverOnly ? 0.58 : (agentOnly && agentMask ? 0.82 : 0.7),
+      folded = !agentUntouched && agentFolded && agentFolded.size ? agentFolded : null,
+      shade = k => {
+        let a = stand && !stand.has(k) ? 1 - dotDim * dim : 1;
+        if (folded && folded.has(k)) a *= 1 - 0.86 * dim;
+        return a * came.there(k);
+      };
     pen.setTransform(dpr, 0, 0, dpr, 0, 0);
     pen.clearRect(0, 0, w, h);
-    painter.under(pen, dim);
+    painter.under(pen, hoverOnly ? dim * 0.75 : dim);
     const activeThreads = threads.length ? threads : (!stand && chosen < 0 && chosenLink < 0 && ambientThreads.length ? ambientThreads : []);
     const inlineText = !threads.length && painter.world && notes.count > 0 && painter.written?.(0);
-    const threadAlpha = threads.length ? dim : (inlineText ? 0.34 : 0.72);
+    const threadAlpha = threads.length ? (hoverOnly ? dim * 0.88 : dim) : (inlineText ? 0.34 : 0.72);
     if (activeThreads.length) {
       pen.lineCap = 'round';
       for (const t of activeThreads) {
@@ -409,7 +760,12 @@ export function yours(archive) {
       pen.globalAlpha = 1;
     }
     painter.dots(pen, shade);
-    painter.names(pen, f => (stand && !part.folders[f].notes.some(k => stand.has(k)) ? 1 - 0.7 * dim : 1) * notes.begun[f]);
+    painter.names(pen, f => {
+      const fNotes = part.folders[f].notes;
+      let a = stand && !fNotes.some(k => stand.has(k)) ? 1 - folderDim * dim : 1;
+      if (folded && fNotes.length && fNotes.every(k => folded.has(k))) a *= 1 - 0.82 * dim;
+      return a * notes.begun[f];
+    });
     titles();
   }
 
@@ -516,17 +872,19 @@ export function yours(archive) {
     if (!part) return (app = hosted(ops));
     const { whole, bookOf, noteOf, edgeOf, wholeOfBook, wholeOfEdge } = part;
     const only = (list, map) => [...list].filter(i => map[i] >= 0).map(i => map[i]);
-    // The books tied to a chosen note are lit with it. When it is let go, what the app had lit is lit again.
+    // The books tied to a chosen or hovered note are lit with it. When it is let go, what the app had lit is lit again.
     const lend = list => {
       if (!list && !lent) return;
       lent = !!list;
       const set = list || lit;
       ops.light(set && new Set(only(set, bookOf)));
     };
+    lendBooks = lend;
     const inner = hosted({
       ...ops,
       graph: whole,
       choose(i) {
+        cancelHoverLit();
         chosen = i;
         settle();
         const note = i >= 0 && noteOf[i] >= 0;
@@ -534,6 +892,7 @@ export function yours(archive) {
         ops.choose(note || i < 0 ? -1 : bookOf[i]);
       },
       chooseLink(e) {
+        cancelHoverLit();
         chosenLink = e;
         settle();
         const note = e >= 0 && edgeOf[e] < 0;
@@ -541,6 +900,7 @@ export function yours(archive) {
         ops.chooseLink(note || e < 0 ? -1 : edgeOf[e]);
       },
       light(set) {
+        cancelHoverLit();
         lit = set;
         lent = false;
         settle();
@@ -580,6 +940,15 @@ export function yours(archive) {
     });
     app = inner;
     window.graph.written = () => ({ names, others: painter?.others?.() ?? [], folders: painter?.drawn?.() ?? null });
+    window.graph.yours = () => ({
+      hover,
+      hoverLit,
+      threads: threads.length,
+      dim,
+      agentFocus: !agentUntouched && agentFocus ? [...agentFocus] : null,
+      agentFolded: !agentUntouched && agentFolded ? [...agentFolded] : null,
+      agentSteps: agentSteps.length,
+    });
     return {
       pressed: (i, x, y, opts) => inner.pressed(i >= 0 ? wholeOfBook[i] : -1, x, y, opts),
       inspect: (i, x, y) => inner.inspect(i >= 0 ? wholeOfBook[i] : -1, x, y),

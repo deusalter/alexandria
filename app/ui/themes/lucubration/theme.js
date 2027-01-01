@@ -128,6 +128,7 @@ kit.registerTheme({
   graph: 'celestial',
   reading: 'Light is ink: the book sits in warm Literata inside a lamp-black shadow well, your notes stand on the right under a warm flame, and agents speak on the left in borrowed light — moon phase for Claude Code (Newsreader), shuttered slit for Codex (Commit Mono), phosphor grains for Antigravity (Archivo). Under a book you have opened, the hairline’s ember colour marks how long since you last opened it.',
   slots: {
+    bar: kit.later(() => import('./bar.js').then((m) => m.bar)),
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
     day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('600 100px "Cormorant Garamond"', '0123456789')]).then(([m]) => m.day)),
@@ -162,7 +163,7 @@ kit.registerTheme({
         spine: { font: '420 "Literata"', track: .02 }, cover: { font: '400 "Cormorant Garamond"' }, air: 60,
         dress: (book, w) => { if (w.lastOpened && !ctx.plate && !w.id.startsWith('ms-')) book.append(kit.h('i', { class: 'luc-ember', style: { background: afterglow(w.lastOpened, day) } })); },
         row: (at, { floor }) => ctx.plate || at.append(kit.h('i', { class: 'luc-rule', style: { top: floor + 'px' } })),
-        lit: (list, look, id) => { books = list; chosen = id; light(); },
+        lit: (list, look, id, cur) => { books = list; chosen = id || cur; light(); },
       });
     },
 

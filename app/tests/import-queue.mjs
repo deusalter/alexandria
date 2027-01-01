@@ -378,11 +378,12 @@ async function run() {
         // Retry failed item works cleanly (transitions back to failed) and dismiss removes it
         const retryRes = await apiJson(srv.baseUrl, 'POST', `/api/import/${encodeURIComponent(itemBad.id)}`, { action: 'retry' });
         assert.equal(retryRes.status, 200);
-        await waitFor(async () => {
+        const failedAgain = await waitFor(async () => {
           const res = await apiJson(srv.baseUrl, 'GET', '/api/import');
           const cur = res.json.items.find((x) => x.id === itemBad.id);
           return cur && cur.state === 'failed' ? cur : null;
         });
+        assert.equal(failedAgain.retryable, false, 'a permanently unreadable file is marked non-retryable');
 
         const disRes = await apiJson(srv.baseUrl, 'POST', `/api/import/${encodeURIComponent(itemBad.id)}`, { action: 'dismiss' });
         assert.equal(disRes.status, 200);

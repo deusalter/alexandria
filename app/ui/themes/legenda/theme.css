@@ -15,6 +15,12 @@ html[data-theme=legenda] {
   --ground-soft: #5B5966;
   --rule: #C8C8BF;
   --accent: #2438C8;
+  --act: #2438C8;
+  --on-act: #F3F3EE;
+  --lg-sheet: #FAF9F4;
+  --lg-edge: #C2C0B6;
+  --lg-shadow: rgba(24, 23, 30, .16);
+  --lg-veil: rgba(24, 23, 30, .14);
 
   --p-book: #24232B;
   --p-you: #2438C8;
@@ -110,6 +116,12 @@ html[data-theme=legenda][data-light=night] {
   --ground-soft: #9D98A8;
   --rule: #37333F;
   --accent: #8D9CFF;
+  --act: #3447C4;
+  --on-act: #F0EAE0;
+  --lg-sheet: #211E28;
+  --lg-edge: #4B4657;
+  --lg-shadow: rgba(6, 5, 10, .64);
+  --lg-veil: rgba(11, 10, 15, .22);
 
   --p-book: #D3CCBD;
   --p-you: #8D9CFF;
@@ -184,7 +196,7 @@ html[data-theme=legenda] .k {
 }
 
 /* Bodoni draws a cross in hairlines, which vanish at the size of a button: what closes is drawn in the face you write in. */
-html[data-theme=legenda] :is(.ask-close, .dl-close, .ev-shut, .beside-shut, .lf-close, .pp-close, .ov-close, .hand-head .x) { font-family: var(--f-you); }
+html[data-theme=legenda] :is(.ask-close, .dl-close, .ev-shut, .beside-shut, .lf-close, .pp-close, .ov-close, .wd-close, .hand-head .x) { font-family: var(--f-you); }
 
 /* ------------------------------------------------------------------ running head (#head) */
 
@@ -230,11 +242,13 @@ html[data-theme=legenda] .st-book.face:has(img) { background: var(--leaf); }
 .lg-wash { position: absolute; inset: auto 0 0; pointer-events: none; background: var(--genus); opacity: .2; }
 .lg-head { inset: 0 0 auto; height: calc(9 * var(--u)); border-bottom: 1px solid var(--ink-soft); }
 /* However it is divided, 18 units of a spine are not for its title: stand.js counts on that. */
-html[data-theme=legenda] .st-spine { inset: calc(9 * var(--u) - 1px) 0 0; grid-template-rows: 100%; font-family: var(--f-text); font-weight: 500; }
+html[data-theme=legenda] .st-spine { inset: max(calc(12 * var(--u)), 4.6%) 0 0; grid-template-rows: 100%; font-family: var(--f-text); font-weight: 500; }
 html[data-theme=legenda] .st-spine > span { display: grid; align-content: center; padding: calc(4 * var(--u)) 0 calc(5 * var(--u) - 2px); background: var(--leaf); border-bottom: 1px solid var(--ink-soft); }
-html[data-theme=legenda] [data-mode=case] .st-spine { inset: calc(5 * var(--u) - 1px) 0; } html[data-theme=legenda] [data-mode=case] .st-spine > span { padding: calc(4 * var(--u)) 0 calc(4 * var(--u) - 1px); } [data-mode=case] .lg-head { height: calc(5 * var(--u)); }
+html[data-theme=legenda] [data-mode=case] .st-spine { inset: max(calc(9 * var(--u)), 4.6%) 0; } html[data-theme=legenda] [data-mode=case] .st-spine > span { padding: calc(4 * var(--u)) 0 calc(4 * var(--u) - 1px); } [data-mode=case] .lg-head { height: calc(5 * var(--u)); }
 html[data-theme=legenda] .st-title { font: italic 400 1em/1.1 var(--f-display); } html[data-theme=legenda] .st-author { font-family: var(--f-display); color: var(--ink-soft); }
-.lg-beast { position: absolute; inset: 36% calc(18 * var(--u)) 18%; display: grid; place-items: center; } .lg-beast svg { width: 100%; max-height: 100%; }
+.lg-beast { position: relative; flex: 1 1 0; min-height: 0; margin: calc(10 * var(--u)) 0; display: flex; align-items: center; justify-content: center; overflow: hidden; pointer-events: none; } .lg-beast svg { max-width: 100%; max-height: 100%; width: auto; height: auto; display: block; }
+html[data-theme=legenda] .st-book.face:has(.lg-beast) .st-author { margin-top: 0; flex: none; }
+html[data-theme=legenda] .st-book.face:has(.lib-ink) .lg-beast, html[data-theme=legenda] .lib-pocket .lg-beast { display: none; }
 .lg-tabs { position: absolute; left: 0; right: 0; top: calc(-8 * var(--u)); height: calc(7 * var(--u)); display: flex; justify-content: center; gap: calc(2 * var(--u)); }
 .lg-tabs i { width: calc(2.4 * var(--u)); background: var(--p-you); }
 .lg-ribbon { position: absolute; left: 50%; bottom: calc(-14 * var(--u)); margin-left: calc(-4 * var(--u)); width: calc(8 * var(--u)); height: calc(14 * var(--u)); background: var(--lg-yolk); border: .6px solid var(--ink-soft); border-top: 0; clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%); }
@@ -247,7 +261,7 @@ html[data-theme=legenda] .st-book.yours { --genus: var(--p-you); border-color: v
 /* One you may add is faint until you choose it, one nobody knows is in outline. */
 html[data-theme=legenda] .st-book.offered:not(.unknown, [aria-selected=true], :hover) { background: linear-gradient(color-mix(in srgb, var(--leaf) 58%, transparent) 0 0), var(--pen) var(--at) / var(--lg-tile) var(--leaf); border-color: color-mix(in srgb, var(--ink-soft) 50%, transparent); } html[data-theme=legenda] .st-book.offered:not(.unknown, [aria-selected=true], :hover) :is(.lg-beast, .lg-head) { opacity: .42; } html[data-theme=legenda] .st-book.offered:not(.unknown, [aria-selected=true], :hover) :is(.lg-leaf, .st-spine > span) { border-color: color-mix(in srgb, var(--ink-soft) 50%, transparent); }
 html[data-theme=legenda] .st-book.unknown { border-style: dashed; } html[data-theme=legenda] .st-book.unknown .st-spine > span { border-bottom-style: dashed; } .unknown .lg-leaf { border-style: dashed; }
-html[data-theme=legenda] .page.library .lib-journal .lib-title { margin-top: calc(10 * var(--u, 1px)); line-height: 1.24; }
+html[data-theme=legenda] .page.library .lib-journal .lib-title { margin-top: calc(7 * var(--u, 1px)); line-height: 1.28; }
 
 /* ------------------------------------------------------------------ Reader & Studio (Books II & III) */
 html[data-theme=legenda] .page.reading { padding: 0 0 140px; }
@@ -633,10 +647,11 @@ html[data-theme=legenda] .vb {
 }
 html[data-theme=legenda] .vb:hover { color: var(--accent); border-bottom-color: var(--accent); }
 html[data-theme=legenda] .selbar {
-  background: var(--leaf);
+  background: var(--lg-sheet);
   color: var(--ink);
-  border-top: 1px solid var(--ink);
-  border-bottom: 1px solid var(--ink);
+  border-top: 1.5px solid var(--p-you);
+  border-bottom: 1.5px solid var(--p-you);
+  box-shadow: 0 8px 24px var(--lg-shadow);
   font: 500 10.5px/1 var(--f-label);
   letter-spacing: .18em;
   text-transform: uppercase;
@@ -867,11 +882,69 @@ html[data-theme=legenda] .writing-page.names :is(.lg-rule-v, .lg-art-mark, .lg-b
 html[data-theme=legenda] .pp-list.lg-fish { padding-bottom: calc(150 * var(--u, 1px)); }
 html[data-theme=legenda] .pp-list.lg-fish > .pp-row { padding-right: calc(27 * var(--u, 1px)); } html[data-theme=legenda] .pp-list.lg-fish .pp-t { min-width: 0; overflow-wrap: anywhere; } /* a name ends before the spine */
 html[data-theme=legenda] .pp-list.lg-fish > .pp-row:last-child { scroll-margin-bottom: calc(140 * var(--u, 1px)); }
-html[data-theme=legenda] .pp-list.lg-fish > .pp-row:has(.pp-p) { padding-right: calc(6 * var(--u)); }
-html[data-theme=legenda] .pp-list.lg-fish .pp-p { min-width: calc(42 * var(--u)); margin-left: calc(27 * var(--u)); text-align: right; }
-.lg-bone { position: absolute; left: 0; pointer-events: none; }
+html[data-theme=legenda] .pp-list.lg-fish > .pp-row:has(.pp-p) { padding-right: calc(16 * var(--u)); }
+html[data-theme=legenda] .pp-list.lg-fish .pp-p { min-width: calc(42 * var(--u)); margin-left: calc(30 * var(--u)); text-align: right; }
+html[data-theme=legenda] .pp-list.lg-fish > .pp-row > :not(.lg-bone) { position: relative; z-index: 1; }
+.lg-bone { position: absolute; left: 0; z-index: 0; pointer-events: none; }
+html[data-theme=legenda][data-light=night] .lg-bone { opacity: .68; }
 .lg-bone canvas { position: absolute; inset: 0 auto auto 0; }
 @media (forced-colors: active) { .pp-list.lg-fish { --p-you: CanvasText; } .lg-bone { forced-color-adjust: none; --p-you: CanvasText; } }
+/* Sheets laid over the page: a lighter stock of their own with a real cut edge; the page behind steps back. */
+html[data-theme=legenda] :is(.page-panel, .reading-host.turning.full-book > .page-panel, .book.turned.full-book .page-panel) {
+  --leaf: var(--lg-sheet);
+  background: var(--lg-sheet);
+  border-top: 1px solid color-mix(in srgb, var(--lg-edge) 55%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--lg-edge) 55%, transparent);
+  border-right: 1px solid var(--lg-edge);
+  box-shadow: 18px 0 44px var(--lg-shadow), 3px 0 10px var(--lg-shadow);
+}
+html[data-theme=legenda] :is(.reading-host > .type-sheet, .reading-host > .faces, #hand) {
+  --leaf: var(--lg-sheet);
+  background: var(--lg-sheet);
+  border-top: 1px solid color-mix(in srgb, var(--lg-edge) 55%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--lg-edge) 55%, transparent);
+  border-left: 1px solid var(--lg-edge);
+  box-shadow: -18px 0 44px var(--lg-shadow), -3px 0 10px var(--lg-shadow);
+}
+html[data-theme=legenda] :is(.type-line:not(.type-sheet), .desk-dock) {
+  --leaf: var(--lg-sheet);
+  background: var(--lg-sheet);
+  border-color: var(--lg-edge);
+  box-shadow: 0 -10px 30px var(--lg-shadow);
+}
+html[data-theme=legenda] :is(.dl-dock, .menu, .menu-list, .qbox, .summon.composer) {
+  --leaf: var(--lg-sheet);
+  background: var(--lg-sheet);
+  border-color: var(--lg-edge);
+  box-shadow: 0 10px 30px var(--lg-shadow);
+}
+html[data-theme=legenda][data-light=night] .selbar {
+  --leaf: var(--lg-sheet);
+  background: var(--lg-sheet);
+  border-color: var(--lg-edge);
+  box-shadow: 0 10px 30px var(--lg-shadow), 0 2px 8px var(--lg-shadow);
+}
+html[data-theme=legenda] :is(.reading-host:has(> .page-panel:not([hidden], .pp-searching, .type-sheet, .faces)), .desk-host:has(> .desk-panel:not([hidden], .pp-searching, .type-sheet, .faces)))::after,
+html[data-theme=legenda] body.hand-open :is(.reading-host, .desk-host)::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 calc(48 * var(--u, 1px)) 0;
+  z-index: 19;
+  pointer-events: none;
+  background: var(--lg-veil);
+}
+@media (max-width: 87.5em) {
+  html[data-theme=legenda] { --lg-veil: rgba(24, 23, 30, .07); }
+  html[data-theme=legenda][data-light=night] { --lg-veil: rgba(11, 10, 15, .12); }
+  html[data-theme=legenda] .page-panel:not(.desk-panel) { --edge: calc(24 * var(--u, 1px)); }
+}
+html[data-theme=legenda] .page-panel:not(.desk-panel) .pp-row.chapter { gap: var(--s-2); align-items: baseline; }
+html[data-theme=legenda] .page-panel:not(.desk-panel) .pp-n { position: static; flex: none; min-width: 2.2ch; width: auto; text-align: start; }
+html[data-theme=legenda][data-light=night] .leaf-stack {
+  background: repeating-linear-gradient(90deg, #1F1C26 0 1px, #121017 1px 2px);
+  border-color: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+html[data-theme=legenda][data-light=night] .leaf-bed.leaf-bleed .leaf-stack { opacity: 1; }
 /* An open panel has an edge of its own there. */
 html[data-theme=legenda] .reading-host:has(> .page-panel:not([hidden])) .lg-rule-v.left { display: none; }
 /* How another place, or another light, comes: hatched in with crayon, from the left. */
@@ -882,6 +955,386 @@ html[data-theme=legenda] { --title-face: .54; --title-most: calc(150 * var(--u, 
 html[data-theme=legenda] .book :is(.text-title, .book-title), html[data-theme=legenda] .writing-page .cm-content .ed-opening { font-family: var(--f-text); font-stretch: 100%; line-height: 1; }
 html[data-theme=legenda] .book p.drop { --initial: 5; }
 html[data-theme=legenda] .book p.drop.own-letter::first-letter { color: transparent; }
-html[data-theme=legenda] .mind .ns-title { line-height: 1.24; padding-block: calc(2 * var(--u, 1px)); }
+html[data-theme=legenda] .mind .ns-title { line-height: 1.28; padding-block: calc(4 * var(--u, 1px)); }
 html[data-theme=legenda] .db-date b { margin-bottom: calc(6 * var(--u, 1px)); }
 html[data-theme=legenda] .fi-title { margin-top: calc(10 * var(--u, 1px)); line-height: 1.18; }
+
+/* Left navigation bar face (bar.js): hand-hatched bestiary pencil ribbon & wet blue fathom mark. */
+html[data-nav="left"][data-theme=legenda] #head {
+  background-color: var(--ground);
+  border-right: 1px solid color-mix(in srgb, var(--rule) 90%, transparent);
+  padding-right: calc(9 * var(--u));
+}
+html[data-nav="left"][data-theme=legenda] #places :is(.place, .rail-morning).here { color: var(--ink); background: transparent; }
+html[data-nav="left"][data-theme=legenda][data-light=night] #places :is(.place, .rail-morning).here { color: #F0EAE0; }
+html[data-nav="left"][data-theme=legenda] #places :is(.place, .rail-morning).here::after { display: none; }
+@media (forced-colors: active) {
+  html[data-nav="left"][data-theme=legenda] #places :is(.place, .rail-morning).here::after { display: block; }
+}
+
+/* ------------------------------------------------------------------ Bestiary Codex finish:
+   pen-hatched specimen bands, hand-drawn wavy rules, fathom corner glyph, and swallowtail bookmark ribbons. */
+html[data-theme=legenda] {
+  --lg-wave: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='6' viewBox='0 0 64 6' fill='none'%3E%3Cpath d='M0 3.2Q8 1.2 16 3.1T32 3.2T48 3.0T64 3.2' stroke='%23000' stroke-width='1.15' stroke-linecap='round'/%3E%3C/svg%3E");
+  --lg-wave-v: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='64' viewBox='0 0 6 64' fill='none'%3E%3Cpath d='M3.2 0Q1.2 8 3.1 16T3.2 32T3.0 48T3.2 64' stroke='%23000' stroke-width='1.15' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+
+/* Primary action (Write, Continue, Open): swallowtail silk bookmark ribbon in wet Admiralty blue & italic Bodoni Moda. */
+html[data-theme=legenda] :is(.primary, .bs-actions .primary, .tb-head .primary, .fi-see .primary) {
+  background-color: var(--act);
+  color: var(--on-act);
+  border: 0;
+  border-radius: 0;
+  min-height: var(--action-h);
+  padding: 0 calc(28 * var(--u, 1px)) 0 calc(18 * var(--u, 1px));
+  font-family: var(--f-display);
+  font-style: italic;
+  font-weight: 500;
+  font-size: var(--t-4);
+  letter-spacing: .02em;
+  clip-path: polygon(0 0, 100% 0, calc(100% - 11 * var(--u, 1px)) 50%, 100% 100%, 0 100%);
+}
+html[data-theme=legenda] :is(.primary, .bs-actions .primary, .tb-head .primary, .fi-see .primary):hover {
+  filter: brightness(1.12);
+}
+
+/* Studio Dashboard (Book III): unboxed codex plates with diagonal pen-hatched genus bands, fathom glyph, wavy pen rules & hanging bookmark ribbon. */
+html[data-theme=legenda] .page.studio-table {
+  --tb-paper: transparent;
+  --tb-paper-edge: transparent;
+  --tb-pile-leaf: transparent;
+  --tb-pile-rule: transparent;
+  --tb-slip-bg: transparent;
+  --tb-slip-edge: transparent;
+  --tb-here-ink: var(--p-you);
+  --tb-day-ink: var(--ink);
+  --tb-day-today: var(--p-you);
+}
+html[data-theme=legenda][data-light=night] .page.studio-table {
+  --tb-day-today: var(--lg-yolk);
+}
+html[data-theme=legenda] .page.studio-table .tb-head {
+  position: relative;
+  border-bottom: 0;
+  padding-bottom: calc(15 * var(--u, 1px));
+}
+html[data-theme=legenda] .page.studio-table .tb-head::after {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: calc(6 * var(--u, 1px));
+  background: var(--ink);
+  opacity: .55;
+  -webkit-mask: var(--lg-wave) 0 50% / calc(64 * var(--u, 1px)) calc(6 * var(--u, 1px)) repeat-x;
+  mask: var(--lg-wave) 0 50% / calc(64 * var(--u, 1px)) calc(6 * var(--u, 1px)) repeat-x;
+  pointer-events: none;
+}
+/* Open codex leaf: unboxed, anchored by a 12px diagonal pen-hatched left spine band and the fathom corner glyph. */
+html[data-theme=legenda] .page.studio-table .tb-open-sheet {
+  position: relative;
+  background: transparent;
+  border: 0;
+  outline: 0;
+  box-shadow: none;
+  background-image: repeating-linear-gradient(-48deg, color-mix(in srgb, var(--ink) 40%, transparent) 0 1.2px, transparent 1.2px 4.5px);
+  background-size: calc(12 * var(--u, 1px)) 100%;
+  background-repeat: no-repeat;
+  background-position: left top;
+}
+html[data-theme=legenda] .page.studio-table .tb-open-sheet::before {
+  content: "";
+  position: absolute;
+  left: calc(18 * var(--u, 1px));
+  top: calc(14 * var(--u, 1px));
+  width: calc(12 * var(--u, 1px));
+  height: calc(18 * var(--u, 1px));
+  background: var(--lg-fnum-head) center / contain no-repeat;
+  pointer-events: none;
+}
+html[data-theme=legenda] .page.studio-table .tb-open-sheet .tb-open-hit {
+  padding: calc(14 * var(--u, 1px)) calc(18 * var(--u, 1px)) calc(18 * var(--u, 1px)) calc(38 * var(--u, 1px));
+}
+html[data-theme=legenda] .page.studio-table .tb-open-title {
+  font-family: var(--f-display);
+  font-style: italic;
+  font-weight: 400;
+}
+/* Chapter plates: unboxed codex slips with a diagonal pen-hatched top genus band; active chapter adds cross-hatching & hanging swallowtail ribbon. */
+html[data-theme=legenda] .page.studio-table .tb-parts-bar {
+  position: relative;
+  border-bottom: 0;
+  padding-bottom: calc(10 * var(--u, 1px));
+}
+html[data-theme=legenda] .page.studio-table .tb-parts-bar::after {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: calc(6 * var(--u, 1px));
+  background: var(--ink);
+  opacity: .38;
+  -webkit-mask: var(--lg-wave) 0 50% / calc(64 * var(--u, 1px)) calc(6 * var(--u, 1px)) repeat-x;
+  mask: var(--lg-wave) 0 50% / calc(64 * var(--u, 1px)) calc(6 * var(--u, 1px)) repeat-x;
+  pointer-events: none;
+}
+html[data-theme=legenda] .page.studio-table .tb-sheet.form-draft,
+html[data-theme=legenda] .page.studio-table .tb-sheet.form-plan {
+  position: relative;
+  background-color: transparent;
+  border: 0;
+  outline: 0;
+  box-shadow: none;
+  border-top: 1.2px solid var(--ink);
+  padding-top: calc(11 * var(--u, 1px));
+  background-image: repeating-linear-gradient(-48deg, color-mix(in srgb, var(--ink) 38%, transparent) 0 1.2px, transparent 1.2px 4.5px);
+  background-size: 100% calc(10 * var(--u, 1px));
+  background-repeat: no-repeat;
+  background-position: left top;
+}
+html[data-theme=legenda] .page.studio-table .tb-sheet.is-here {
+  border-top: 1.6px solid var(--p-you);
+  background-image:
+    repeating-linear-gradient(-48deg, color-mix(in srgb, var(--p-you) 52%, var(--ink)) 0 1.3px, transparent 1.3px 4.5px),
+    repeating-linear-gradient(48deg, color-mix(in srgb, var(--ink) 34%, transparent) 0 1.1px, transparent 1.1px 5px);
+  background-size: 100% calc(11 * var(--u, 1px)), 100% calc(11 * var(--u, 1px));
+}
+html[data-theme=legenda] .page.studio-table .tb-sheet.is-here::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: calc(12 * var(--u, 1px));
+  width: calc(12 * var(--u, 1px));
+  height: calc(22 * var(--u, 1px));
+  background: var(--act);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% calc(100% - 6 * var(--u, 1px)), 0 100%);
+  pointer-events: none;
+}
+html[data-theme=legenda] .page.studio-table .tb-sheet:hover {
+  border-top-color: var(--p-you);
+}
+html[data-theme=legenda] .page.studio-table .tb-sheet-open {
+  padding: calc(10 * var(--u, 1px)) calc(10 * var(--u, 1px)) calc(12 * var(--u, 1px)) calc(4 * var(--u, 1px));
+}
+html[data-theme=legenda] .page.studio-table .tb-sheet-no {
+  font-family: var(--f-display);
+  font-style: italic;
+  font-size: calc(16 * var(--u, 1px));
+}
+html[data-theme=legenda] .page.studio-table .tb-sheet-title {
+  font-family: var(--f-text);
+  font-weight: 500;
+}
+html[data-theme=legenda] .page.studio-table .tb-plan-card {
+  background: transparent;
+  border: 0;
+  border-left: 1.5px dashed var(--p-you);
+  padding: calc(6 * var(--u, 1px)) 0 calc(6 * var(--u, 1px)) calc(14 * var(--u, 1px));
+}
+html[data-theme=legenda] .page.studio-table .tb-sheet-slip {
+  background: transparent;
+  border: 0;
+  border-top: 1.5px dashed var(--p-you);
+  left: 0; right: 0;
+  padding: calc(3 * var(--u, 1px)) 0 0;
+}
+html[data-theme=legenda] .page.studio-table .tb-ledger {
+  position: relative;
+  border-left: 0;
+  padding-left: calc(24 * var(--u, 1px));
+}
+html[data-theme=legenda] .page.studio-table .tb-ledger::before {
+  content: "";
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: calc(6 * var(--u, 1px));
+  background: var(--ink);
+  opacity: .36;
+  -webkit-mask: var(--lg-wave-v) 50% 0 / calc(6 * var(--u, 1px)) calc(64 * var(--u, 1px)) repeat-y;
+  mask: var(--lg-wave-v) 50% 0 / calc(6 * var(--u, 1px)) calc(64 * var(--u, 1px)) repeat-y;
+  pointer-events: none;
+}
+html[data-theme=legenda] .page.studio-table .tb-projects-foot {
+  position: relative;
+  border-top: 0;
+  padding-top: calc(16 * var(--u, 1px));
+}
+html[data-theme=legenda] .page.studio-table .tb-projects-foot::before {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; top: 0;
+  height: calc(6 * var(--u, 1px));
+  background: var(--ink);
+  opacity: .4;
+  -webkit-mask: var(--lg-wave) 0 50% / calc(64 * var(--u, 1px)) calc(6 * var(--u, 1px)) repeat-x;
+  mask: var(--lg-wave) 0 50% / calc(64 * var(--u, 1px)) calc(6 * var(--u, 1px)) repeat-x;
+  pointer-events: none;
+}
+html[data-theme=legenda] .page.studio-table .tb-proj-pile {
+  background-color: transparent;
+  border: 0;
+  box-shadow: none;
+  border-top: 1px solid var(--ink);
+  padding: calc(14 * var(--u, 1px)) calc(6 * var(--u, 1px)) calc(6 * var(--u, 1px)) 0;
+  background-image: repeating-linear-gradient(-48deg, color-mix(in srgb, var(--ink) 32%, transparent) 0 1.1px, transparent 1.1px 4.5px);
+  background-size: 100% calc(8 * var(--u, 1px));
+  background-repeat: no-repeat;
+  background-position: left top;
+}
+html[data-theme=legenda] .page.studio-table .tb-proj-pile:hover {
+  border-top-color: var(--p-you);
+}
+html[data-theme=legenda] .page.studio-table :is(.tb-switcher-menu, .tb-notes-leaf, .tb-slot-plan-editor) {
+  background: var(--lg-sheet);
+  border: 1px solid var(--lg-edge);
+  box-shadow: 0 calc(14 * var(--u, 1px)) calc(34 * var(--u, 1px)) var(--lg-shadow);
+}
+
+/* Book details page: unboxed codex specimen plate — pen-hatched left band, fathom corner glyph, wavy ink rules, content-hugging margin. */
+html[data-theme=legenda] .page.library.book-sheet .bs-head {
+  position: relative;
+  border-bottom: 0;
+  padding-bottom: calc(18 * var(--u));
+}
+html[data-theme=legenda] .page.library.book-sheet .bs-head::after {
+  content: "";
+  position: absolute;
+  left: var(--edge); right: var(--edge); bottom: 0;
+  height: calc(6 * var(--u));
+  background: var(--ink);
+  opacity: .52;
+  -webkit-mask: var(--lg-wave) 0 50% / calc(64 * var(--u)) calc(6 * var(--u)) repeat-x;
+  mask: var(--lg-wave) 0 50% / calc(64 * var(--u)) calc(6 * var(--u)) repeat-x;
+  pointer-events: none;
+}
+html[data-theme=legenda] .page.library.book-sheet .bs-margin {
+  position: relative;
+  align-self: start;
+  max-height: calc(100% - 36 * var(--u));
+  border-left: 0;
+  background-color: transparent;
+  background-image: repeating-linear-gradient(-48deg, color-mix(in srgb, var(--ink) 40%, transparent) 0 1.2px, transparent 1.2px 4.5px);
+  background-size: calc(10 * var(--u)) 100%;
+  background-repeat: no-repeat;
+  background-position: left top;
+  margin-top: calc(18 * var(--u));
+  padding: calc(14 * var(--u)) 0 calc(16 * var(--u)) calc(36 * var(--u));
+}
+html[data-theme=legenda] .page.library.book-sheet .bs-margin::before {
+  content: "";
+  position: absolute;
+  left: calc(16 * var(--u));
+  top: calc(14 * var(--u));
+  width: calc(12 * var(--u));
+  height: calc(18 * var(--u));
+  background: var(--lg-fnum-head) center / contain no-repeat;
+  pointer-events: none;
+}
+html[data-theme=legenda] .page.library.book-sheet .bs-tabs {
+  font-family: var(--f-display);
+  font-style: italic;
+}
+html[data-theme=legenda] .page.library.book-sheet .bs-tab.on::after {
+  height: calc(5 * var(--u));
+  background: var(--p-you);
+  -webkit-mask: var(--lg-wave) 0 50% / calc(48 * var(--u)) calc(5 * var(--u)) repeat-x;
+  mask: var(--lg-wave) 0 50% / calc(48 * var(--u)) calc(5 * var(--u)) repeat-x;
+}
+html[data-theme=legenda] .page.library.book-sheet .bs-focus {
+  position: relative;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 0 0 calc(18 * var(--u));
+  margin-bottom: calc(14 * var(--u));
+}
+html[data-theme=legenda] .page.library.book-sheet .bs-focus::after {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: calc(6 * var(--u));
+  background: var(--ink);
+  opacity: .36;
+  -webkit-mask: var(--lg-wave) 0 50% / calc(64 * var(--u)) calc(6 * var(--u)) repeat-x;
+  mask: var(--lg-wave) 0 50% / calc(64 * var(--u)) calc(6 * var(--u)) repeat-x;
+  pointer-events: none;
+}
+html[data-theme=legenda] .page.library.book-sheet .bs-focus-quote {
+  border-left: 0;
+  padding-left: calc(18 * var(--u));
+  background-image: repeating-linear-gradient(-48deg, color-mix(in srgb, var(--p-you) 48%, var(--ink)) 0 1.3px, transparent 1.3px 4.5px);
+  background-size: calc(8 * var(--u)) 100%;
+  background-repeat: no-repeat;
+  background-position: left top;
+}
+html[data-theme=legenda] .page.library.book-sheet .bs-focus-note {
+  color: var(--ink-you);
+  margin-left: calc(18 * var(--u));
+}
+html[data-theme=legenda] .page.library.book-sheet .bs-item {
+  border-bottom: 1px dotted color-mix(in srgb, var(--ink) 28%, transparent);
+  padding-left: calc(16 * var(--u));
+}
+html[data-theme=legenda] .page.library.book-sheet .bs-item:is(:hover, .active) {
+  background-color: transparent;
+  background-image: repeating-linear-gradient(-48deg, color-mix(in srgb, var(--p-you) 52%, var(--ink)) 0 1.2px, transparent 1.2px 4px);
+  background-size: calc(6 * var(--u)) 100%;
+  background-repeat: no-repeat;
+  background-position: left top;
+}
+
+/* Search sheet: Legenda paper/carta-nera stock with pen-hatched head band, wavy field rule, and legible pencil marks. */
+html[data-theme=legenda] #finder .fi-sheet {
+  --leaf: var(--lg-sheet);
+  background-color: var(--lg-sheet);
+  background-image: repeating-linear-gradient(-48deg, color-mix(in srgb, var(--ink) 32%, transparent) 0 1.1px, transparent 1.1px 4.5px);
+  background-size: 100% calc(9 * var(--u));
+  background-repeat: no-repeat;
+  background-position: left top;
+  padding-top: calc(11 * var(--u));
+  border: 1px solid var(--lg-edge);
+  box-shadow: 0 18px 48px var(--lg-shadow);
+}
+html[data-theme=legenda] #finder .fi-field {
+  position: relative;
+  border-bottom: 0;
+  padding-bottom: calc(6 * var(--u));
+}
+html[data-theme=legenda] #finder .fi-field::after {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: calc(6 * var(--u));
+  background: var(--ink);
+  opacity: .5;
+  -webkit-mask: var(--lg-wave) 0 50% / calc(64 * var(--u)) calc(6 * var(--u)) repeat-x;
+  mask: var(--lg-wave) 0 50% / calc(64 * var(--u)) calc(6 * var(--u)) repeat-x;
+  pointer-events: none;
+}
+html[data-theme=legenda] #finder .fi-hit:hover {
+  background-color: transparent;
+  background-image: repeating-linear-gradient(-48deg, color-mix(in srgb, var(--p-you) 48%, var(--ink)) 0 1.2px, transparent 1.2px 4px);
+  background-size: calc(6 * var(--u)) 100%;
+  background-repeat: no-repeat;
+  background-position: left top;
+}
+html[data-theme=legenda][data-light=night] #finder :is(.fi-hit, .fi-see) mark {
+  background: color-mix(in srgb, var(--lg-yolk) 24%, transparent);
+  color: #F6F0E4;
+}
+
+/* Graph Find pill: translucent Legenda sheet stock with crisp placeholder contrast */
+html[data-theme=legenda] .page.graph .gfoot {
+  background: color-mix(in srgb, var(--lg-sheet) 92%, transparent);
+  color: var(--ink);
+  border: 1px solid var(--lg-edge);
+  box-shadow: 0 6px 20px var(--lg-shadow);
+}
+html[data-theme=legenda] .page.graph .gfoot .gfoot-find::placeholder {
+  color: var(--ink-soft);
+  opacity: 1;
+}
+html[data-theme=legenda][data-light=night] .page.graph .gfoot .gfoot-find::placeholder {
+  color: color-mix(in srgb, var(--ink) 78%, var(--ink-soft));
+}
+html[data-nav="left"][data-theme=legenda] .rh-item.on::before {
+  background: var(--p-you);
+}

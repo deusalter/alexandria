@@ -12,7 +12,7 @@ import {
   smartenText,
 } from './markdown-ast.mjs';
 import { bookWay, hasCapitals, lineWay, setChapterWays, tableHtml, upright, wayAttrs } from './script.mjs';
-import { isPartHeading } from './draft-import.mjs';
+import { hasPartNumber } from './draft-import.mjs';
 import { cslRunsToInlines, prepareManuscriptCitations, runsInto } from './scholar-citations.mjs';
 import { buildZip } from './zip.mjs';
 
@@ -416,7 +416,7 @@ code {
   font-size: 0.9em;
 }
 
-mark { background-color: #ff0; color: #111; print-color-adjust: exact; }
+mark { background-color: #f0d69b; color: #111; padding: 0.04em 0.08em; -webkit-box-decoration-break: clone; box-decoration-break: clone; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .small-caps {
   font-variant-caps: small-caps;
   letter-spacing: 0.04em;
@@ -1000,10 +1000,11 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
     } else if (partKey !== currentPartKey) {
       currentPartKey = partKey;
       partCounter++;
-      const partName = smartTypography ? smartenText(partTitles.get(partKey)) : partTitles.get(partKey);
+      const rawPartTitle = partTitles.get(partKey);
+      const partName = smartTypography ? smartenText(rawPartTitle) : rawPartTitle;
       const partId = `part-${String(partCounter).padStart(2, '0')}`;
       const partHref = `${partId}.xhtml`;
-      const numbered = isPartHeading(partName, { asHeading: true }), said = numbered ? partName : `Part ${partKey}: ${partName}`; // "Part One: Out" says its number itself
+      const numbered = hasPartNumber(rawPartTitle), said = numbered ? partName : `Part ${partKey}: ${partName}`; // "Part One: Out" says its number itself
       const partXhtml = wrapXhtml({
         title: said,
         lang, dir,

@@ -6,6 +6,7 @@ import { api } from '../archive.js';
 import { h } from '../dom.js';
 import { edge } from '../edge.js';
 import { announce } from '../pieces.js';
+import { timelineOf } from '../places/graph.js';
 import { replace } from '../router.js';
 
 export const DAYS = '#graph/days';
@@ -182,7 +183,7 @@ export function graphDays({ graph, show, letGo, chosen, drop, from, left }) {
   }
 
   async function read() {
-    const g = await api('GET', '/api/graph/timeline');
+    const g = await api('GET', timelineOf());
     if (gone) return;
     const place = new Map(g.timeline.days.map((day, k) => [day, k]));
     const k = x => place.get(x.day) ?? -1; // without a day: there from the start

@@ -448,10 +448,22 @@ export function createPharosScene(canvas, opts = {}) {
           const pMask = smoothstep(0.28, 0.68, patch + lit * 0.14);
           const rMask = smoothstep(0.22, 0.68, ripple + lit * 0.12);
           let gAmt = clamp((lit - 0.08) * 1.32 * pMask * rMask, 0, 1);
-          if (station > 0 && gAmt > 0.01) {
-            const cueX = W * (W <= 760 ? 0.50 : 0.58), cueY = H - (W <= 760 ? 70 : clamp(H * 0.046, 28, 58) + 16);
-            const cd = Math.hypot((xm - cueX) / (W <= 760 ? 175 : 250), (yBase - cueY) / 50);
-            gAmt *= smoothstep(0.50, 1.55, cd);
+          if (gAmt > 0.01) {
+            if (station === 1 && W > 760) {
+              // Paper is opaque: keep sea glitter clear of the open book's footprint (even during fade-in),
+              // leaving only a soft warm reflection below the book's lower edge.
+              const bookL = W * 0.34, bookR = W * 0.96, bookBot = H * 0.875;
+              if (xm > bookL && xm < bookR && yBase < bookBot) gAmt = 0;
+            }
+            if (station > 0 && gAmt > 0.01) {
+              const cueX = W * (W <= 760 ? 0.50 : 0.58), cueY = H - (W <= 760 ? 70 : clamp(H * 0.046, 28, 58) + 16);
+              const cd = Math.hypot((xm - cueX) / (W <= 760 ? 175 : 250), (yBase - cueY) / 50);
+              gAmt *= smoothstep(0.50, 1.55, cd);
+            }
+            // Quiet the specular water under bottom-right Skip / Leave so they stay crisp at every second.
+            const navX = W - Math.max(82, W * 0.055), navY = H - Math.max(34, H * 0.036);
+            const nd = Math.hypot((xm - navX) / 140, (yBase - navY) / 48);
+            gAmt *= smoothstep(0.45, 1.45, nd);
           }
           if (gAmt > 0.04) {
             const r = Math.round(mix(196, 255, gAmt)), g = Math.round(mix(132, 242, gAmt)), b = Math.round(mix(66, 200, gAmt));
@@ -618,11 +630,11 @@ export function createPharosScene(canvas, opts = {}) {
     ctx.restore();
   }
 
-  // Station lighting targets: 0 = arrival, 1 = open book, 2 = sky stones, 3 = writing sheet
+  // Station lighting targets: 0 = arrival, 1 = open book (warm thin beam, never grey haze), 2 = sky stars (aims at Moby-Dick), 3 = writing sheet
   const STATION_TARGETS = [
     null,
-    { angle: 0.34, lenMul: 1.24, spread: 1.46, beamA: 0.86, waterA: 0.52 },
-    { angle: 0.14, lenMul: 1.18, spread: 1.32, beamA: 0.72, waterA: 0.38 },
+    { angle: 0.25, lenMul: 1.08, spread: 1.18, beamA: 0.78, waterA: 0.42 },
+    { angle: 0.09, lenMul: 1.24, spread: 1.22, beamA: 0.82, waterA: 0.34 },
     { angle: 0.31, lenMul: 1.22, spread: 1.42, beamA: 0.82, waterA: 0.44 },
   ];
   let station = 0, curPose = { angle: 0.46, lenMul: 1.18, spread: 1.38, beamA: 0.98, waterA: 1.0 };
@@ -631,8 +643,8 @@ export function createPharosScene(canvas, opts = {}) {
     if (!L || !layers) resize();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const tgt = STATION_TARGETS[station];
-    const firePower = tgt ? 1.0 : mix(0.14, 1.0, smoothstep(1.3, 3.6, t));
-    const beamAlpha = tgt ? tgt.beamA : smoothstep(2.0, 4.4, t), sweep = smoothstep(4.8, 8.8, t);
+    const firePower = tgt ? 1.0 : mix(0.24, 1.0, smoothstep(0.35, 2.0, t));
+    const beamAlpha = tgt ? tgt.beamA : smoothstep(0.85, 2.8, t), sweep = smoothstep(2.4, 5.4, t);
     const arrivalPose = { angle: mix(0.28, 0.46, sweep), lenMul: mix(0.92, 1.18, sweep), spread: mix(1.0, 1.38, sweep), beamA: beamAlpha * 0.98, waterA: 1.0 };
     if (!tgt) {
       // Arrival follows the exact deterministic ignition curve with zero initial beam flash.
@@ -647,14 +659,14 @@ export function createPharosScene(canvas, opts = {}) {
     }
     ctx.drawImage(layers.sky, 0, 0, L.W, L.H);
     const wPower = (tgt ? 0.85 : beamAlpha * 0.92) * curPose.waterA;
-    const fSweep = (tgt ? 0.65 : smoothstep(5.2, 8.8, t) * 1.08) * curPose.waterA;
+    const fSweep = (tgt ? 0.65 : smoothstep(2.6, 5.4, t) * 1.08) * curPose.waterA;
     drawOrganicWater(t, firePower, L.W * mix(0.74, 0.58, tgt ? 1 : sweep), L.W * mix(0.24, 0.36, tgt ? 1 : sweep), wPower, fSweep);
     ctx.drawImage(layers.fg, 0, 0, L.W, L.H);
     drawHarbourBoat(t, firePower);
     drawFireAndFlicker(t, firePower, () => {
       drawBeamAndDust(t, curPose.angle, L.W * curPose.lenMul, curPose.spread, curPose.beamA);
     });
-    return { nameAlpha: tgt ? 0 : smoothstep(6.2, 8.6, t), ready: t >= 8.2 };
+    return { nameAlpha: tgt ? 0 : smoothstep(3.6, 5.4, t), ready: t >= 5.2 };
   }
 
   let raf = 0, running = false, paused = false, startMs = 0, elapsed = 0, lastFrameMs = 0;

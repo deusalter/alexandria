@@ -19,7 +19,7 @@ const inks = (p) => p.evaluate(() => Object.fromEntries([...document.querySelect
   for (let i = 0; i < d.length; i += 4) { const [r, g, z] = [d[i], d[i + 1], d[i + 2]]; if (r > 200 && z > 200 && g < 190) n.pink++; else if (z > r + 80) n.blue++; else if (r > z + 120) n.red++; }
   for (const k in n) n[k] = n[k] * 4 / d.length; return [b.id, { ...n, chosen: b.getAttribute('aria-selected') === 'true' }];
 })));
-const shelf = (p) => p.waitForSelector('.st-book[aria-selected=true] .p-plate');
+const shelf = (p) => p.waitForSelector('.st-book .p-plate');
 
 try {
   for (const light of ['day', 'night']) await runner.check(`ten classics by ${light}: first pulls, and the chosen one printed`, async () => {
@@ -38,7 +38,15 @@ try {
   await runner.check('the marks and the colour bar keep clear of the bar that scrolls', async () => {
     for (const size of [[700, 800], [1280, 800], [1920, 1080]]) {
       const p = await open('#reader', 'day', size); await p.waitForSelector('.p-bar i');
-      const at = await p.evaluate(() => [...document.querySelectorAll('.p-bar, .p-reg')].map((e) => e.getBoundingClientRect()).filter((r) => r.width).map((r) => [r.left, innerWidth - r.right])); assert.ok(at.length > 2);
+      const { at, footOverlap } = await p.evaluate(() => {
+        const foot = document.querySelector('.read-foot')?.getBoundingClientRect();
+        const regs = [...document.querySelectorAll('.p-reg')].map((e) => e.getBoundingClientRect()).filter((r) => r.width && r.height);
+        const footOverlap = foot ? regs.filter((r) => r.bottom > foot.top && r.top < foot.bottom).length : 0;
+        const at = [...document.querySelectorAll('.p-bar, .p-reg')].map((e) => e.getBoundingClientRect()).filter((r) => r.width).map((r) => [r.left, innerWidth - r.right]);
+        return { at, footOverlap };
+      });
+      assert.ok(at.length > 2);
+      assert.equal(footOverlap, 0, `${size}: bottom registration mark overlaps Reader foot`);
       for (const r of at) assert.ok(Math.min(...r) >= 16, `${size}: ${r}`); await p.context().close();
     }
   });
@@ -64,6 +72,91 @@ try {
     assert.ok(few.px >= 30 && few.wide >= 220, `small library title too small or cramped: ${JSON.stringify(few)}`);
     if (few.authorPx && few.footByPx) assert.ok(Math.abs(few.authorPx - few.footByPx) <= 1, `small library author size must match foot label: ${JSON.stringify(few)}`);
     await p.context().close();
+  });
+  await runner.check('Departure Mono stays >= 13px with bars within 2px across 100/125/150/200%, primary actions use Proof cobalt, and other themes are untouched', async () => {
+    for (const dpr of [1, 1.25, 1.5, 2]) {
+      const c = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: dpr, reducedMotion: 'reduce' });
+      await authenticateContext(c, srv);
+      const p = await c.newPage(); p.setDefaultTimeout(20000); p.on('pageerror', (e) => errors.push(e.message));
+      await p.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#library`, { waitUntil: 'load' });
+      await p.waitForSelector('#to-search');
+      await p.locator('#to-search').click();
+      await p.waitForSelector('#finder:not([hidden]) input');
+      await p.locator('#finder input').first().fill('Soundings');
+      await p.waitForSelector('#finder .fi-go .primary');
+      await p.evaluate(() => document.fonts.ready);
+      const lib = await p.evaluate(() => {
+        const act = getComputedStyle(document.querySelector('#finder .fi-go .primary'));
+        return { actBg: act.backgroundColor, actFg: act.color, actPx: parseFloat(act.fontSize), actAdj: act.fontSizeAdjust };
+      });
+      assert.equal(lib.actBg, 'rgb(46, 64, 214)', `night primary press must be Proof cobalt: ${lib.actBg}`);
+      assert.equal(lib.actFg, 'rgb(236, 234, 226)', `night primary press ink: ${lib.actFg}`);
+      assert.equal(lib.actAdj, 'none');
+      if (dpr === 1) assert.equal(lib.actPx, 22, `primary press at 100% snaps to 22px: ${lib.actPx}`);
+      await p.evaluate(async () => { (await import('/ui/js/themes.js')).setLight('day', { quiet: true }); });
+      const dayAct = await p.evaluate(() => {
+        const act = getComputedStyle(document.querySelector('#finder .fi-go .primary'));
+        return { bg: act.backgroundColor, fg: act.color };
+      });
+      assert.equal(dayAct.bg, 'rgb(43, 59, 217)', `day primary press must be Proof cobalt: ${dayAct.bg}`);
+      assert.equal(dayAct.fg, 'rgb(244, 243, 238)', `day primary press ink: ${dayAct.fg}`);
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('#finder', { state: 'hidden' });
+      await p.evaluate(() => { location.hash = '#reader'; });
+      await p.waitForSelector('.book .text-head .chap');
+      await p.evaluate(() => document.fonts.ready);
+      const bars = await p.evaluate(() => {
+        const widths = () => ['#places', '#tools', '.read-foot .acts:not(.far)', '.read-foot .acts.far'].map((s) => document.querySelector(s)?.getBoundingClientRect().width || 0);
+        const now = widths();
+        const dmEls = [...document.querySelectorAll('body *')].filter((e) => {
+          const r = e.getBoundingClientRect(); if (!r.width || !r.height) return false;
+          const txt = [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data.trim()).join('');
+          return txt && getComputedStyle(e).fontFamily.includes('Departure Mono');
+        });
+        const minPx = Math.min(...dmEls.map((e) => parseFloat(getComputedStyle(e).fontSize)));
+        const navAdj = getComputedStyle(document.querySelector('#head .place')).fontSizeAdjust;
+        const chapAdj = getComputedStyle(document.querySelector('.book .text-head .chap')).fontSizeAdjust;
+        // Compare against un-snapped baseline (font-size-adjust: .47 with standard scale tokens)
+        const base = document.createElement('style');
+        base.textContent = '#head { font-size: var(--t-3) !important; font-size-adjust: .47 !important; } #head .place, #head .tool { font-size: inherit !important; font-size-adjust: inherit !important; } .read-foot button { font-size: var(--t-2) !important; font-size-adjust: .47 !important; }';
+        document.head.append(base);
+        const before = widths();
+        base.remove();
+        return { minPx, navAdj, chapAdj, diffs: now.map((w, i) => +(w - before[i]).toFixed(2)) };
+      });
+      assert.ok(bars.minPx >= 13, `dpr=${dpr}: pixel letter under 13px: ${bars.minPx}`);
+      assert.equal(bars.navAdj, 'none', `dpr=${dpr}: nav font-size-adjust`);
+      assert.equal(bars.chapAdj, 'none', `dpr=${dpr}: chap font-size-adjust`);
+      assert.ok(bars.diffs.every((d) => d <= 2), `dpr=${dpr}: bar wider by >2px: ${JSON.stringify(bars.diffs)}`);
+      // Check switching away to every other theme leaves zero Proof overrides behind
+      if (dpr === 1) {
+        await p.evaluate(() => { location.hash = '#library'; });
+        await p.waitForSelector('#to-search');
+        await p.locator('#to-search').click();
+        await p.waitForSelector('#finder:not([hidden]) input');
+        await p.locator('#finder input').first().fill('Soundings');
+        await p.waitForSelector('#finder .fi-go .primary');
+        const others = ['mordant', 'legenda', 'engine', 'fairsheet', 'glossa', 'habitus', 'lucubration', 'selvedge', 'tacet', 'zwischenraum'];
+        for (const t of others) {
+          await p.evaluate(async (name) => {
+            await (await import('/ui/js/themes.js')).setTheme(name, { transient: true });
+          }, t);
+          await p.waitForFunction((name) => document.documentElement.dataset.theme === name, t);
+          const check = await p.evaluate((name) => {
+            const root = document.documentElement.style;
+            const left = ['--pf-t1', '--pf-t2', '--pf-t3', '--pf-t4', '--pf-rt1', '--pf-rt2', '--pf-rt3'].filter((k) => root.getPropertyValue(k));
+            const nav = getComputedStyle(document.querySelector('#head .place'));
+            const act = getComputedStyle(document.querySelector('#finder .fi-go .primary'));
+            return { name, left, navAdj: nav.fontSizeAdjust, actBg: act.backgroundColor };
+          }, t);
+          assert.deepEqual(check.left, [], `${t} kept Proof CSS variables`);
+          assert.equal(check.navAdj, '0.47', `${t} lost font-size-adjust: ${check.navAdj}`);
+          assert.notEqual(check.actBg, 'rgb(46, 64, 214)', `${t} took Proof night cobalt`);
+          assert.notEqual(check.actBg, 'rgb(43, 59, 217)', `${t} took Proof day cobalt`);
+        }
+      }
+      await c.close();
+    }
   });
   await runner.check('by night empty-state and morning halftones never print pink where blue and vermilion meet', async () => {
     const p = await open('#errands', 'night', [1920, 1080]);
@@ -268,7 +361,6 @@ try {
       body: JSON.stringify({ type: { turned: false } }),
     });
   });
-
   await runner.check('Search in a book and Studio Find drop no veil in Proof (night and day), keep matches lit with the chosen one stronger, and remember the last search', async () => {
     for (const mode of ['night', 'day']) {
       await fetch(srv.baseUrl + '/api/state', {
@@ -426,6 +518,249 @@ try {
     const mordant = await p.evaluate(() => getComputedStyle(document.querySelector('#finder .fi-go .primary')).backgroundColor);
     assert.notEqual(mordant, 'rgb(43, 59, 217)', 'Mordant must not inherit Proof cobalt');
     await p.context().close();
+  });
+
+  await runner.check('cached shelf plates match fresh pulls pixel-for-pixel across sort, light, size, and cover change, and stay bounded', async () => {
+    const p = await open('#library', 'night', [1280, 800]);
+    await shelf(p);
+    await p.waitForTimeout(150);
+    const snap = () => p.evaluate((wid) => {
+      const c = document.querySelector(`#book-${CSS.escape(wid)} .p-plate`);
+      return c ? { w: c.width, h: c.height, url: c.toDataURL() } : null;
+    }, id);
+    const freshNight = await snap();
+    assert.ok(freshNight && freshNight.w > 20, 'missing plate on initial night shelf');
+    const sizeAfterFirst = await p.evaluate(async () => (await import('/ui/themes/proof/theme.js')).plateCacheSize());
+    assert.ok(sizeAfterFirst > 0 && sizeAfterFirst <= 240, `unexpected cache size: ${sizeAfterFirst}`);
+
+    // Re-draw via Library sort change -> cache hit must be pixel-for-pixel identical
+    await p.evaluate(async () => { (await import('/ui/js/router.js')).redraw(); });
+    await shelf(p);
+    await p.waitForTimeout(100);
+    const cachedNight = await snap();
+    assert.equal(cachedNight.url, freshNight.url, 'cached night plate differs from fresh pull');
+
+    // Clear cache and re-draw -> fresh pull must also be pixel-for-pixel identical
+    await p.evaluate(async () => {
+      (await import('/ui/themes/proof/theme.js')).clearPlateCache();
+      (await import('/ui/js/router.js')).redraw();
+    });
+    await shelf(p);
+    await p.waitForTimeout(100);
+    const freshAgain = await snap();
+    assert.equal(freshAgain.url, freshNight.url, 're-pulled plate differs from cached plate');
+
+    // Switch night -> day: pixels must update and match a fresh day pull
+    await p.evaluate(async () => {
+      const { setLight } = await import('/ui/js/themes.js');
+      setLight('day');
+    });
+    await p.waitForTimeout(150);
+    const cachedDay = await snap();
+    assert.notEqual(cachedDay.url, freshNight.url, 'day plate stayed stuck on night pixels');
+    await p.evaluate(async () => {
+      (await import('/ui/themes/proof/theme.js')).clearPlateCache();
+      (await import('/ui/js/router.js')).redraw();
+    });
+    await shelf(p);
+    await p.waitForTimeout(100);
+    const freshDay = await snap();
+    assert.equal(cachedDay.url, freshDay.url, 'cached day plate differs from fresh day pull');
+
+    // Resize viewport: plate dimensions & pixels must update
+    await p.setViewportSize({ width: 1920, height: 1080 });
+    await p.waitForTimeout(250);
+    const bigDay = await snap();
+    assert.ok(bigDay.w !== cachedDay.w || bigDay.h !== cachedDay.h, `plate did not resize at 1920x1080: ${JSON.stringify([cachedDay.w, cachedDay.h, bigDay.w, bigDay.h])}`);
+
+    // Upload a brand-new cover image and call newCover -> plate must update (not serve stale cache)
+    const png1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEklEQVR4nGP4z8AARwzEcIIBAH/8AwH5V/2eAAAAAElFTkSuQmCC', 'base64');
+    const up = await fetch(`${srv.baseUrl}/api/works/${encodeURIComponent(id)}/cover`, {
+      method: 'PUT', headers: { ...srv.headers, 'Content-Type': 'image/png' }, body: png1,
+    });
+    assert.ok(up.ok, 'cover upload failed');
+    const { work: updatedWork } = await up.json();
+    await p.evaluate(async ({ wid, cover }) => {
+      const { A, newCover } = await import('/ui/js/archive.js');
+      const w = A.get(wid);
+      if (w) { w.cover = cover; w.binding = 'picture'; w.coverLost = false; newCover(w); }
+      (await import('/ui/js/router.js')).redraw();
+    }, { wid: id, cover: updatedWork.cover });
+    await shelf(p);
+    await p.waitForTimeout(250);
+    const withCover = await snap();
+    assert.notEqual(withCover.url, bigDay.url, 'cover change served stale plate from cache');
+    const finalSize = await p.evaluate(async () => (await import('/ui/themes/proof/theme.js')).plateCacheSize());
+    assert.ok(finalSize > 0 && finalSize <= 240, `plate cache exceeded bound: ${finalSize}`);
+    await p.context().close();
+  });
+
+  await runner.check('Proof small shelf: one very long word breaks or shrinks by itself without shrinking neighbouring titles below author size', async () => {
+    const fewSrv = await startRealServer();
+    try {
+      await importEpubApi(fewSrv.baseUrl, createSampleEpub({ title: 'A Short Treatise on Sea Soundings', author: 'A. Bellamy' }), 'soundings.epub');
+      await importEpubApi(fewSrv.baseUrl, createSampleEpub({ title: 'Moby-Dick', author: 'H. Melville' }), 'moby.epub');
+      const measureShelf = async (light, size) => {
+        const c = await browser.newContext({ viewport: { width: size[0], height: size[1] }, reducedMotion: 'reduce' });
+        await authenticateContext(c, fewSrv);
+        const p = await c.newPage();
+        p.on('pageerror', (e) => errors.push(e.message));
+        await p.goto(`${fewSrv.baseUrl}/ui/index.html?theme=proof&light=${light}&nohint#library`);
+        await shelf(p);
+        await p.evaluate(() => document.fonts.ready);
+        const books = await p.evaluate(() => [...document.querySelectorAll('.st-book')].map((b) => {
+          const t = b.querySelector('.p-title'), a = b.querySelector('.p-author'), w = b.querySelector('.p-words');
+          return {
+            title: t?.textContent?.trim() || '',
+            titlePx: t ? parseFloat(getComputedStyle(t).fontSize) : 0,
+            authorPx: a ? parseFloat(getComputedStyle(a).fontSize) : 0,
+            overflowX: w ? t.getBoundingClientRect().right - w.getBoundingClientRect().right : 0,
+          };
+        }));
+        await c.close();
+        return books;
+      };
+      await importEpubApi(fewSrv.baseUrl, createSampleEpub({ title: 'Über die Brücke zur Donaudampfschifffahrtsgesellschaft und weiter hinaus in die Nacht', author: 'K. Lindemann' }), 'longword.epub');
+      for (const [light, size] of [['night', [1920, 1080]], ['day', [1280, 800]]]) {
+        const books = await measureShelf(light, size);
+        assert.equal(books.length, 3, `expected 3 books on p-few shelf (${size})`);
+        for (const b of books) {
+          assert.ok(b.titlePx > b.authorPx, `title must stay larger than author (${size}): ${JSON.stringify(b)}`);
+          assert.ok(b.overflowX <= 2, `long-word title must not overflow its column (${size}): ${JSON.stringify(b)}`);
+        }
+        const normal = books.filter((b) => !b.title.includes('Donaudampf'));
+        assert.ok(normal.every((b) => b.titlePx >= (size[0] >= 1920 ? 24 : 20)), `neighbouring titles must keep display size (${size}): ${JSON.stringify(books)}`);
+      }
+    } finally {
+      await fewSrv.stop(true);
+    }
+  });
+
+  await runner.check('Reader Search restores veil when cleared, wheel in Scrolled mode clears lit hits, and leaving removes page-find-here', async () => {
+    await fetch(srv.baseUrl + '/api/state', {
+      method: 'PATCH', headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ theme: 'proof', light: 'night', type: { size: 20, leading: 1.56, chars: 66, edge: 'even', turned: false, numbers: false } }),
+    });
+    const p = await open(`#reader/${srv._sheetsTextId}`, 'night', [1920, 1080]);
+    await p.waitForSelector('.book .blk');
+
+    // Open Search (no veil), type "ledger" (no veil), clear input -> veil comes back with Contents/tabs
+    await p.keyboard.press('f');
+    await p.waitForSelector('.page-panel:not([hidden]) .pp-find');
+    await p.fill('.pp-find', 'ledger');
+    await p.waitForSelector('.page-panel .pp-row.words');
+    assert.equal(await p.evaluate(() => getComputedStyle(document.querySelector('.reading-host'), '::after').content), 'none', 'Search with query has no veil');
+    await p.fill('.pp-find', '');
+    await p.waitForFunction(() => !document.querySelector('.page-panel')?.classList.contains('pp-searching'));
+    assert.notEqual(await p.evaluate(() => getComputedStyle(document.querySelector('.reading-host'), '::after').content), 'none', 'Emptying Search must restore Proof veil');
+
+    // Search in Scrolled mode, click a hit -> lit; scroll with wheel -> clears both highlights
+    await p.fill('.pp-find', 'ledger');
+    await p.waitForSelector('.page-panel .pp-row.words');
+    await p.locator('.page-panel .pp-row.words').first().click();
+    await p.waitForSelector('.page-panel', { state: 'hidden' });
+    const litBefore = await p.evaluate(() => ({ find: CSS.highlights?.get('page-find')?.size || 0, here: CSS.highlights?.get('page-find-here')?.size || 0 }));
+    assert.ok(litBefore.here === 1 && litBefore.find >= 1, `expected lit search hits in Scrolled mode: ${JSON.stringify(litBefore)}`);
+    await p.mouse.move(960, 500);
+    await p.mouse.wheel(0, 900);
+    await p.waitForTimeout(150);
+    const litAfterWheel = await p.evaluate(() => ({ find: CSS.highlights?.get('page-find')?.size || 0, here: CSS.highlights?.get('page-find-here')?.size || 0 }));
+    assert.deepEqual(litAfterWheel, { find: 0, here: 0 }, `wheel scroll in Scrolled mode must clear search highlights: ${JSON.stringify(litAfterWheel)}`);
+
+    // Light again, then leave the book -> both page-find and page-find-here are deleted from CSS.highlights
+    await p.keyboard.press('f');
+    await p.waitForSelector('.page-panel:not([hidden]) .pp-row.words');
+    await p.locator('.page-panel .pp-row.words').first().click();
+    await p.waitForSelector('.page-panel', { state: 'hidden' });
+    await p.evaluate(() => { location.hash = '#library'; });
+    await p.waitForSelector('.page.library');
+    const leftover = await p.evaluate(() => ({
+      hasFind: CSS.highlights?.has('page-find') || false,
+      hasHere: CSS.highlights?.has('page-find-here') || false,
+    }));
+    assert.deepEqual(leftover, { hasFind: false, hasHere: false }, `leaving Reader must delete both search highlights: ${JSON.stringify(leftover)}`);
+    await p.context().close();
+  });
+
+  await runner.check('Type sheet keeps its Proof paper, full-book position, and face specimens while sliding away', async () => {
+    const c = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'no-preference' });
+    await authenticateContext(c, srv);
+    const p = await c.newPage();
+    p.setDefaultTimeout(20000);
+    p.on('pageerror', (e) => errors.push(e.message));
+    await p.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#reader/${srv._sheetsTextId}`);
+    await p.waitForSelector('.book .blk');
+    if (!await p.evaluate(() => document.querySelector('.reading-host')?.classList.contains('full-book'))) {
+      await p.locator('button.foot-pages:not(.foot-full)').first().click();
+      await p.waitForSelector('.reading-host.full-book .book.turned .blk');
+    }
+    await p.keyboard.press('y');
+    await p.waitForSelector('.type-sheet:not([hidden]) .face-option');
+    await p.waitForTimeout(260);
+    const result = await p.evaluate(async () => {
+      const sheet = document.querySelector('.type-sheet');
+      const openBg = getComputedStyle(sheet).backgroundColor;
+      const openTop = getComputedStyle(sheet).top;
+      const openFaces = sheet.querySelectorAll('.face-option').length;
+      sheet.querySelector('.type-top .ov-close').click();
+      const closingHidden = sheet.hidden;
+      const closingBg = getComputedStyle(sheet).backgroundColor;
+      const closingTop = getComputedStyle(sheet).top;
+      const closingFaces = sheet.querySelectorAll('.face-option').length;
+      await new Promise((r) => setTimeout(r, 360));
+      const afterFaces = sheet.querySelectorAll('.face-option').length;
+      return { openBg, openTop, openFaces, closingHidden, closingBg, closingTop, closingFaces, afterFaces };
+    });
+    assert.equal(result.closingHidden, true, 'Type sheet should begin closing immediately');
+    assert.equal(result.closingBg, result.openBg, `Type sheet lost Proof paper while sliding away: ${JSON.stringify(result)}`);
+    assert.equal(result.closingTop, result.openTop, `Type sheet jumped vertically while sliding away: ${JSON.stringify(result)}`);
+    assert.equal(result.closingFaces, result.openFaces, `Type sheet emptied its faces before finishing slide-out: ${JSON.stringify(result)}`);
+    assert.equal(result.afterFaces, 0, `Type sheet must clean up leaving faces after exit completes: ${JSON.stringify(result)}`);
+    await c.close();
+  });
+
+  await runner.check('dithered covers and screens align to whole device pixels at 1x, 1.25x, 1.5x and 2x', async () => {
+    for (const dpr of [1, 1.25, 1.5, 2]) {
+      const c = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: dpr });
+      await authenticateContext(c, srv);
+      const p = await c.newPage();
+      p.on('pageerror', (e) => errors.push(e.message));
+      await p.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#library`);
+      await p.waitForSelector('canvas.p-plate');
+      const plates = await p.evaluate(() => {
+        const d = window.devicePixelRatio || 1;
+        return [...document.querySelectorAll('canvas.p-plate')].slice(0, 6).map((el) => {
+          const r = el.getBoundingClientRect();
+          const sx = (r.width * d) / el.width, sy = (r.height * d) / el.height;
+          return { w: el.width, h: el.height, sx: +sx.toFixed(4), sy: +sy.toFixed(4), offX: +Math.abs(sx - Math.round(sx)).toFixed(4), offY: +Math.abs(sy - Math.round(sy)).toFixed(4) };
+        });
+      });
+      assert.ok(plates.length > 0, `no covers drawn at dpr ${dpr}`);
+      for (const pl of plates) {
+        assert.ok(pl.offX < 0.02 && pl.offY < 0.02, `cover plate fractional dot at dpr ${dpr}: ${JSON.stringify(pl)}`);
+      }
+      await p.evaluate(() => { location.hash = '#errands'; });
+      await p.waitForSelector('canvas.no-proof');
+      const screenDot = await p.evaluate(() => {
+        const d = window.devicePixelRatio || 1, el = document.querySelector('canvas.no-proof'), r = el.getBoundingClientRect();
+        const sx = (r.width * d) / el.width, sy = (r.height * d) / el.height;
+        return { sx: +sx.toFixed(4), sy: +sy.toFixed(4), offX: +Math.abs(sx - Math.round(sx)).toFixed(4), offY: +Math.abs(sy - Math.round(sy)).toFixed(4) };
+      });
+      assert.ok(screenDot.offX < 0.02 && screenDot.offY < 0.02, `no-proof screen fractional dot at dpr ${dpr}: ${JSON.stringify(screenDot)}`);
+      await c.close();
+    }
+  });
+
+  await runner.check('Search sheet and Graph Find carry Proof sheet stock by day and night', async () => {
+    for (const [light, wantBg] of [['day', 'rgb(244, 243, 238)'], ['night', 'rgb(27, 29, 37)']]) {
+      const p = await open('#library', light, [1440, 900]);
+      await p.waitForSelector('#to-search');
+      await p.keyboard.press('Control+k');
+      await p.waitForSelector('#finder:not([hidden]) .fi-sheet');
+      const bg = await p.evaluate(() => getComputedStyle(document.querySelector('#finder .fi-sheet')).backgroundColor);
+      assert.equal(bg, wantBg, `Proof ${light} Search sheet stock: ${bg}`);
+      await p.context().close();
+    }
   });
 
   await runner.check('no page threw an error', async () => assert.deepEqual(errors, []));

@@ -68,7 +68,7 @@ await check('head links, Proof cobalt primary Write, flush days bars, click-to-c
 
   // 1. Head links all present with real routes
   const ways = await p.locator('.tb-ways .tb-way').evaluateAll((els) => els.map((e) => [e.textContent, e.getAttribute('href')]));
-  equal(ways.map(([w]) => w), ['People', 'Notes', 'Sources', 'Versions', 'Questions', 'Export'], 'all six head links shown');
+  equal(ways.map(([w]) => w), ['People', 'Note folder', 'Sources', 'Versions', 'Questions', 'Export'], 'all six head links shown');
   ok(ways[0][1].includes('?panel=people'), 'People opens panel=people');
   ok(ways[1][1].includes('#human-memory/f/Salt%20Notes'), 'Notes opens book folder');
   ok(ways[2][1].includes('?panel=sources'), 'Sources opens panel=sources');
@@ -346,7 +346,7 @@ await check('immediate Back after typing + Ctrl+I (including 1s held-up save), l
     base: Object.fromEntries(Object.entries(otherDraft.texts || {}).map(([k, v]) => [k, v.rev])),
     orderRev: otherDraft.orderRev,
     order: [{ n: 1, title: '' }],
-    texts: { '01': 'A *distant* bell across the harbour.' },
+    texts: { '01': 'A *distant* **iron** ~~rusty~~ bell across the harbour.' },
   });
 
   const p = t.watch(await (await t.context()).newPage());
@@ -372,6 +372,9 @@ await check('immediate Back after typing + Ctrl+I (including 1s held-up save), l
       longEllipsis: longEx ? getComputedStyle(longEx).textOverflow : '',
       longWrap: longEx ? getComputedStyle(longEx).overflowWrap : '',
       projText: proj?.textContent || '',
+      projEm: proj?.querySelector('em')?.textContent || '',
+      projStrong: proj?.querySelector('strong')?.textContent || '',
+      projStrike: proj?.querySelector('s')?.textContent || '',
     };
   });
   equal(pileFormat.em, ['salt'], 'chapter pile renders italic only outside inline code');
@@ -383,7 +386,10 @@ await check('immediate Back after typing + Ctrl+I (including 1s held-up save), l
   ok(!/==|<u>|~~|<!--|<span/.test(pileFormat.text), `chapter pile hides raw signs (${pileFormat.text})`);
   ok(pileFormat.longText.endsWith('…'), `very long word cut at pile edge ends in ellipsis (${pileFormat.longText})`);
   equal([pileFormat.longEllipsis, pileFormat.longWrap], ['ellipsis', 'anywhere'], 'pile excerpt clamps long words with ellipsis');
-  ok(pileFormat.projText.includes('distant') && !pileFormat.projText.includes('*'), 'Other projects line hides raw signs');
+  ok(pileFormat.projText.includes('distant') && !/[*~]/.test(pileFormat.projText), 'Other projects line hides raw signs');
+  equal(pileFormat.projEm, 'distant', 'Other projects line renders italic');
+  equal(pileFormat.projStrong, 'iron', 'Other projects line renders bold');
+  equal(pileFormat.projStrike, 'rusty', 'Other projects line renders strike');
 
   // Open chapter 2 from the dashboard, type an 8-word sentence (28 -> 36 words), press Ctrl+I on a word
   const statsBefore = await p.locator('.tb-stats').textContent();
@@ -414,10 +420,12 @@ await check('immediate Back after typing + Ctrl+I (including 1s held-up save), l
     }
     await r.continue();
   });
+  const saveDone = p.waitForResponse((res) => res.url().includes(`/api/manuscripts/${t.MS}/draft`) && res.request().method() === 'PUT' && res.ok(), { timeout: 15000 });
   await nav.clickHead(p, '#back');
   // Even while the 1s save is still in flight, the dashboard must show the book rather than a heading over nothing
   await p.waitForSelector('.page.studio-table .tb-open-sheet', { timeout: 900 });
   ok(putSeen && !putDone, 'dashboard painted immediately while slow save was still in flight');
+  await saveDone;
   await p.waitForSelector('.page.studio-table .tb-open-prose em', { timeout: 15000 });
   await p.unroute(`**/api/manuscripts/${t.MS}/draft`);
 
@@ -580,7 +588,7 @@ await check('a plan slip left open takes the newer plan', async () => {
   const taSel = '[data-plan-n="2"] .tb-slip-editor';
   await p.waitForSelector(`${taSel}:focus`);
   equal(await p.locator(taSel).inputValue(), 'Old plan for chapter two.');
-  await p.locator('.tb-head').click();
+  await p.locator(taSel).blur();
   await p.waitForFunction((sel) => document.activeElement !== document.querySelector(sel), taSel);
 
   // Replace chapter 2's plan from elsewhere with longer text
@@ -612,7 +620,7 @@ await check('a plan slip left open takes the newer plan', async () => {
   // If the open unfocused slip DOES have an unsaved draft, an external edit surfaces the conflict choice instead of discarding it
   await p.route(`**/api/manuscripts/${t.MS}/plans/2`, (r) => (r.request().method() === 'PUT' ? r.abort() : r.continue()));
   await p.keyboard.type(' Local draft.');
-  await p.locator('.tb-head').click();
+  await p.locator(taSel).blur();
   await p.waitForTimeout(200);
   const mid = await a.api('GET', `/api/manuscripts/${t.MS}/plans`);
   const rev2 = mid.plans['02'].rev;
@@ -630,6 +638,53 @@ await check('a plan slip left open takes the newer plan', async () => {
     { timeout: 5000 }
   );
 
+  await p.close();
+});
+
+await check('at 1920 in Proof dark, roomy chapter cards and planning note folders fill the table without overflow', async () => {
+  const para = 'The upper weir froze hard after the second gale, leaving a shelf of pewter ice along both banks and a narrow channel running dark through the middle of the flats.';
+  const prose = [para, para, para, para].join('\n\n');
+  const a = await t.archive({
+    title: 'The Winter Weir',
+    parts: [{ n: 1, title: 'Ice' }, { n: 2, title: 'Thaw' }],
+    chapters: [
+      { n: 1, part: 1, title: 'Frost', text: prose },
+      { n: 2, part: 1, title: 'Soundings', text: prose },
+      { n: 3, part: 1, title: 'Low Water', text: prose },
+      { n: 4, part: 2, title: 'The Village', text: prose },
+      { n: 5, part: 2, title: 'Spring', text: prose },
+      { n: 6, part: 2, title: 'What Was Left', text: prose },
+    ],
+  });
+  await a.api('POST', '/api/manuscripts', { title: 'The Cost of a Thing', kind: 'essay' });
+  for (const [folder, names] of [['People', ['Aldous Fen', 'Clara Fenwick', 'Owen Pritchard', 'Nadia Haddad']], ['Plot', ['The Ice Breaks', 'The Lantern Signal', 'Tally Dispute']], ['Places', ['North Breakwater', 'The Old Weir', 'Salt Flats']]]) {
+    for (const name of names) writeFile(a.dir, `memory/notes/Weir Notes/${folder}/${name}.md`, `# ${name}\nField note for ${name}.\n`);
+  }
+  await a.api('GET', '/api/notes/tree?sync=1');
+  await a.api('PUT', `/api/manuscripts/${t.MS}/belongs`, { folders: ['Weir Notes'] });
+
+  const p = await openTable(a, t.MS, { theme: 'proof', light: 'night', width: 1920, height: 1080 });
+  await p.waitForSelector('.tb-notebook:not([hidden]) .tb-folio');
+  const m = await p.evaluate(() => {
+    const page = document.querySelector('.page.studio-table');
+    const cards = [...document.querySelectorAll('.tb-sheet.form-draft')].map((c) => Math.round(c.getBoundingClientRect().height));
+    const nb = document.querySelector('.tb-notebook').getBoundingClientRect();
+    const foot = document.querySelector('.tb-projects-foot').getBoundingClientRect();
+    const folios = [...document.querySelectorAll('.tb-folio')].map((f) => [...f.querySelectorAll(':scope > a')].filter((a) => getComputedStyle(a).display !== 'none').length);
+    return {
+      roomy: !!document.querySelector('.tb-spread.is-roomy'),
+      overflowX: page.scrollWidth - page.clientWidth,
+      overflowY: page.scrollHeight - page.clientHeight,
+      minCardH: Math.min(...cards),
+      folios,
+      gapToFoot: Math.round(foot.top - nb.bottom),
+    };
+  });
+  ok(m.roomy, 'part with <= 6 chapters uses roomy card layout');
+  ok(m.overflowX <= 1 && m.overflowY <= 1, `no overflow at 1920x1080 (ox=${m.overflowX}, oy=${m.overflowY})`);
+  ok(m.minCardH >= 148, `roomy chapter cards are substantial (${m.minCardH}px)`);
+  ok(m.folios.length === 3 && m.folios.every((n) => n >= 3), `all three planning folders expanded (${JSON.stringify(m.folios)})`);
+  ok(m.gapToFoot >= 0 && m.gapToFoot <= 160, `balanced gap above Other projects (${m.gapToFoot}px)`);
   await p.close();
 });
 

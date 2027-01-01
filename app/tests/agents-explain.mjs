@@ -717,6 +717,37 @@ try {
     }
     const kAfter = await apiCall('GET', '/api/works/w-harbour/knows');
     assert.equal(kAfter.json.leftOut.length, 0);
+
+    // Leaving out the anchor chapter itself keeps its passage and quote out of Ask and refuses Explain with Put back.
+    await apiCall('POST', '/api/works/w-harbour/knows/leave-out', { ref: 't-harbour-2', kind: 'chapter', label: 'The Upper Gangway', leaveOut: true });
+    try {
+      const beforeExpOut = seenCalls.length;
+      const expOut = await apiCall('POST', '/api/conversations', {
+        agent: 'claude',
+        place: 'reader',
+        explain: { depth: 'brief' },
+        anchor: { workId: 'w-harbour', textId: 't-harbour-2', block: 't-harbour-2:5', quote: 'laid the brass astrolabe on the barrel' },
+        horizonHint: { pageEnd: { textId: 't-harbour-2', block: 't-harbour-2:6' } },
+      });
+      assert.equal(expOut.status, 409, `Explain on left-out chapter refuses with 409, got ${expOut.status}: ${JSON.stringify(expOut.json)}`);
+      assert.equal(expOut.json?.code, 'left_out');
+      assert.equal(expOut.json?.leftOut?.ref, 't-harbour-2');
+      assert.equal(seenCalls.length, beforeExpOut, 'Explain does not call agent when anchor chapter is left out');
+
+      const beforeAskOut = seenCalls.length;
+      const askOut = await apiCall('POST', '/api/conversations', {
+        agent: 'claude',
+        place: 'reader',
+        prompt: 'What do my notes say?',
+        anchor: { workId: 'w-harbour', textId: 't-harbour-2', block: 't-harbour-2:5', quote: 'laid the brass astrolabe on the barrel' },
+        horizonHint: { pageEnd: { textId: 't-harbour-2', block: 't-harbour-2:6' } },
+      });
+      assert.equal(askOut.status, 200);
+      assert.ok(!seenCalls[beforeAskOut].prompt.includes('MARKER_A_PASSAGE'), 'Left-out chapter passage stays out of Ask');
+      assert.ok(!seenCalls[beforeAskOut].prompt.includes('laid the brass astrolabe on the barrel'), 'Left-out chapter quote stays out of Ask');
+    } finally {
+      await apiCall('POST', '/api/works/w-harbour/knows/leave-out', { ref: 't-harbour-2', leaveOut: false });
+    }
   });
 
   await check('Re-reading: earlier questions/answers behind current furthest read stay out', async () => {

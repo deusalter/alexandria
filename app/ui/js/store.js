@@ -1,6 +1,7 @@
 /* What the app remembers between visits: the theme, where you were, what you kept. The server keeps it
    beside the archive, and hands it over in /api/start.js before the page is drawn. */
 import { api, WINDOW } from './archive.js';
+import { emit, on } from './bus.js';
 import { areDeeds, between, laid, latest } from './laid.js';
 
 const META = (typeof window !== 'undefined' && window.ALEXANDRIA_STATE_META) || {};
@@ -13,7 +14,10 @@ const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype', '_rev']);
 const encoder = typeof TextEncoder === 'function' ? new TextEncoder() : null;
 
 let memory = { ...(typeof window !== 'undefined' && window.ALEXANDRIA_STATE) };
+let forgot = false;
 const timers = Object.create(null);
+let batchTimer = 0, batchDelay = Infinity, batchSince = 0;
+const saidAs = Object.create(null);  // each list or record as it was last set here, in words: changed where it lies, it would seem the same
 const unsent = new Set();           // keys whose value the server has not been told yet
 const inFlight = new Set();         // keys currently being sent, so a closing tab does not drop them
 const keySeq = Object.create(null); // latest monotonic seq issued for each key in this window
@@ -87,26 +91,86 @@ const canKeepalive = payload => {
   } catch { return false; }
 };
 
-async function send(key, opts) {
-  if (!unsent.delete(key)) return;
-  const value = memory[key];
-  const seq = keySeq[key];
-  const payload = seq ? { key, value, seq } : { key, value };
-  const reqOpts = opts || (canKeepalive(payload) ? { keepalive: true } : undefined);
-  inFlight.add(key);
-  try {
-    await api('PUT', '/api/state', payload, reqOpts);
-    if (seq) clearPending(key, seq);
-  } catch (err) {
-    if (err && (err.status === 400 || err.status === 413)) {
-      if (seq) clearPending(key, seq);
-    } else if (keySeq[key] === seq) {
-      unsent.add(key);
-    }
-    throw err;
-  } finally {
-    inFlight.delete(key);
+// What waits goes together, but at most 64 things and about 40 kB in one go, one lot after the other: a browser lets no more
+// than that outlive the page at a time. All of it leaves at once when the window closes, for then there is no after.
+async function sendBatch(keys, opts, atOnce = false) {
+  const lots = [];
+  let lot = [], size = 0;
+  for (const key of keys) {
+    if (!unsent.has(key)) continue;
+    const n = key.length + (JSON.stringify(memory[key])?.length || 0) + 40;
+    if (lot.length && (lot.length >= 64 || size + n > 40000)) { lots.push(lot); lot = []; size = 0; }
+    lot.push(key); size += n;
   }
+  if (lot.length) lots.push(lot);
+  if (atOnce) { await Promise.all(lots.map(one => sendLot(one, opts))); return; }
+  let failed = null;
+  for (const one of lots) await sendLot(one, opts).catch(err => { failed ||= err; });
+  if (failed) throw failed;
+}
+
+async function sendLot(keys, opts) {
+  const ready = [];
+  for (const key of keys) if (unsent.delete(key)) ready.push(keySeq[key] ? { key, value: memory[key], seq: keySeq[key] } : { key, value: memory[key] });
+  if (!ready.length) return;
+  const payload = ready.length === 1 ? ready[0] : { entries: ready };
+  const reqOpts = opts || (canKeepalive(payload) ? { keepalive: true } : undefined);
+  for (const { key } of ready) inFlight.add(key);
+  let alone = false;
+  try {
+    const res = await api('PUT', '/api/state', payload, reqOpts);
+    let reconciled = false;
+    const serverState = res?.state && typeof res.state === 'object' ? res.state : null;
+    for (const { key, seq } of ready) {
+      if (seq) clearPending(key, seq);
+      if (!forgot && serverState && !deeds[key]?.length && keySeq[key] === seq && !unsent.has(key)) {
+        const hasKey = key in serverState;
+        const differs = hasKey
+          ? !(key in memory) || JSON.stringify(memory[key]) !== JSON.stringify(serverState[key])
+          : key in memory;
+        if (differs) {
+          if (hasKey) memory[key] = serverState[key];
+          else delete memory[key];
+          delete saidAs[key];
+          reconciled = true;
+        }
+      }
+    }
+    if (reconciled) {
+      emit('state:changed');
+      schedulePull();
+    }
+  } catch (err) {
+    const refused = Boolean(err) && (err.status === 400 || err.status === 413);
+    alone = refused && ready.length > 1;   // one of them is refused, not all: each is told by itself
+    for (const { key, seq } of ready) {
+      if (!refused || alone) { if (keySeq[key] === seq) unsent.add(key); } else { delete saidAs[key]; if (seq) clearPending(key, seq); }
+    }
+    if (!alone) throw err;
+  } finally {
+    for (const { key } of ready) inFlight.delete(key);
+  }
+  if (alone) await Promise.all(ready.map(({ key }) => sendLot([key], opts).catch(() => {})));
+}
+
+async function send(key, opts) {
+  return sendBatch([key], opts);
+}
+
+function scheduleBatch(delay) {
+  const now = Date.now();
+  if (!batchTimer) batchSince = now;
+  if (batchTimer && delay > batchDelay) return;
+  const remaining = delay >= 250 ? Math.max(20, Math.min(delay, 650 - (now - batchSince))) : delay;
+  clearTimeout(batchTimer);
+  batchDelay = delay;
+  batchTimer = setTimeout(() => {
+    batchTimer = 0;
+    batchDelay = Infinity;
+    batchSince = 0;
+    const keys = [...unsent];
+    if (keys.length) sending = sending.then(() => sendBatch(keys)).catch(() => {});
+  }, remaining);
 }
 
 async function tell(key, opts) {
@@ -202,17 +266,26 @@ export const store = {
   hasPlace(textId) { return Object.entries(memory).some(([k, v]) => (k === 'visiting' || k.startsWith('place.')) && v && v.textId === textId); },
   set(key, value, { immediate = false } = {}) {
     if (FORBIDDEN.has(key)) return;
-    hold(key, value);
+    forgot = false;
+    const clean = tidyStored(key, value), words = clean && typeof clean === 'object' ? JSON.stringify(clean) : null;
+    if (!unsent.has(key) && !inFlight.has(key)) {
+      const same = clean === undefined ? !(key in memory)
+        : key in memory && (words === null ? memory[key] === clean : saidAs[key] === words && JSON.stringify(memory[key]) === words);
+      if (same) return immediate ? sending : undefined;
+    }
+    if (words !== null && words.length < 20000) saidAs[key] = words; else delete saidAs[key];
+    hold(key, clean);
     if (immediate) {
       sending = sending.then(() => send(key)).catch(() => {});
       return sending;
     }
-    timers[key] = setTimeout(() => { sending = sending.then(() => send(key)).catch(() => {}); }, /^(scroll|place)\./.test(key) ? 300 : 80);
+    scheduleBatch(/^(scroll\.|place\.|last(?:\.|Place)|lately(?:\.|$))/.test(key) ? 300 : 80);
   },
   /** Changes a list that another window may have changed too: change(old) gives the list with your own change. The
       archive is told only what you put in and took out, and when. Resolves when it has been told. */
   change(key, change) {
     if (FORBIDDEN.has(key)) return Promise.resolve();
+    forgot = false;
     const old = Array.isArray(memory[key]) ? memory[key] : [], now = change(old);
     deeds[key] = latest([...(deeds[key] || []), ...between(old, now, nextSeq)]);
     memory[key] = now; // at once: for the screen, and for a window that closes now
@@ -223,60 +296,122 @@ export const store = {
   /** Tells the archive now what it has not been told yet. Resolves when it has answered. */
   settled() {
     closing();
+    clearTimeout(batchTimer); batchTimer = 0; batchDelay = Infinity; batchSince = 0;
     for (const key of unsent) clearTimeout(timers[key]);
-    const now = [...Object.keys(deeds).map(key => tell(key, {})), ...[...unsent].map(key => send(key, {}))]; // all at once: what stands in line does not wait its turn
+    const keys = [...unsent];
+    const now = [...Object.keys(deeds).map(key => tell(key, {})), ...(keys.length ? [sendBatch(keys, {})] : [])]; // all at once: what stands in line does not wait its turn
     return Promise.all([sending, ...now.map(one => one.catch(() => {}))]);
-  },
-  /** Pulls server state changed in another window or synced from another computer, keeping local unsent writes intact. */
-  async refresh() {
-    const asked = { ...keySeq }, onTheWay = new Set([...unsent, ...inFlight, ...Object.keys(deeds).filter(k => deeds[k]?.length)]);
-    const res = await api('GET', '/api/state').catch(() => null);
-    const next = res?.state;
-    if (!next || typeof next !== 'object' || Array.isArray(next)) return false;
-    let changed = false;
-    // What was set here while the answer was on its way is newer than the answer, and so is what the archive had not been told when it was asked.
-    const localBusy = k => keySeq[k] !== asked[k] || onTheWay.has(k) || unsent.has(k) || inFlight.has(k) || Boolean(deeds[k]?.length);
-    for (const [k, v] of Object.entries(next)) {
-      if (FORBIDDEN.has(k) || localBusy(k)) continue;
-      if (JSON.stringify(memory[k]) !== JSON.stringify(v)) {
-        memory[k] = v;
-        keySeq[k] = nextSeq();
-        changed = true;
-      }
-    }
-    for (const k of Object.keys(memory)) {
-      if (FORBIDDEN.has(k) || localBusy(k) || (k in next)) continue;
-      delete memory[k];
-      delete keySeq[k];
-      changed = true;
-    }
-    return changed;
   },
   /** Starts with nothing remembered. What is kept on disk stays until something new is set. */
   forget() {
+    forgot = true;
     memory = {};
+    clearTimeout(batchTimer); batchTimer = 0; batchDelay = Infinity; batchSince = 0;
     for (const k of Object.keys(timers)) { clearTimeout(timers[k]); delete timers[k]; }
     unsent.clear();
+    for (const k of Object.keys(saidAs)) delete saidAs[k];
     for (const k of Object.keys(deeds)) { delete deeds[k]; delete found[k]; }
     for (const k of Object.keys(keySeq)) delete keySeq[k];
   },
+  /** Pulls newer state written on disk by another computer or window, without clobbering unsent local writes. */
+  refresh() {
+    return pullState();
+  },
 };
+
+let pulling = null, pullAgain = false, pullTimer = 0;
+function pullState() {
+  if (FRESH || forgot || typeof window === 'undefined') return Promise.resolve(false);
+  if (pulling) { pullAgain = true; return pulling; }
+  pulling = (async () => {
+    let changed = false;
+    try {
+      const asked = { ...keySeq };
+      const onTheWay = new Set([...unsent, ...inFlight, ...Object.keys(deeds).filter(k => deeds[k]?.length)]);
+      const res = await api('GET', '/api/state?meta=1');
+      if (forgot || !res || typeof res.state !== 'object' || !res.state) return false;
+      const fresh = res.state;
+      const meta = res.meta && typeof res.meta === 'object' ? res.meta : {};
+      const serverKeys = meta.keys && typeof meta.keys === 'object' ? meta.keys : {};
+      const serverLists = meta.lists && typeof meta.lists === 'object' ? meta.lists : {};
+      if (typeof meta.seq === 'number' && Number.isSafeInteger(meta.seq) && meta.seq > seqFloor) seqFloor = meta.seq;
+      if (META.keys && typeof META.keys === 'object') Object.assign(META.keys, serverKeys);
+      if (META.lists && typeof META.lists === 'object') Object.assign(META.lists, serverLists);
+      const localBusy = k => keySeq[k] !== asked[k] || onTheWay.has(k) || unsent.has(k) || inFlight.has(k);
+      const allKeys = new Set([...Object.keys(memory), ...Object.keys(fresh)]);
+      for (const k of allKeys) {
+        if (FORBIDDEN.has(k)) continue;
+        if (deeds[k]?.length) {
+          if (Array.isArray(fresh[k])) {
+            const merged = laid(fresh[k], serverLists[k], deeds[k]).list;
+            if (JSON.stringify(memory[k]) !== JSON.stringify(merged)) {
+              memory[k] = merged;
+              changed = true;
+            }
+          }
+          continue;
+        }
+        const diskSeq = typeof serverKeys[k] === 'number' ? serverKeys[k] : 0;
+        const localSeq = typeof keySeq[k] === 'number' ? keySeq[k] : 0;
+        const remoteNewer = diskSeq > 0 && localSeq > 0 && diskSeq > localSeq;
+        if (localBusy(k) && !(remoteNewer && keySeq[k] === asked[k])) continue;
+        if (localSeq > 0 && diskSeq > 0 && diskSeq < localSeq) continue;
+        if (remoteNewer) {
+          unsent.delete(k);
+          clearPending(k, localSeq);
+          delete saidAs[k];
+        }
+        if (k in fresh) {
+          if (JSON.stringify(memory[k]) !== JSON.stringify(fresh[k])) {
+            memory[k] = fresh[k];
+            changed = true;
+          }
+          if (diskSeq > 0) keySeq[k] = diskSeq;
+        } else {
+          delete memory[k];
+          delete keySeq[k];
+          changed = true;
+        }
+      }
+    } catch {}
+    pulling = null;
+    if (pullAgain) {
+      pullAgain = false;
+      const more = await pullState();
+      return changed || more;
+    }
+    return changed;
+  })();
+  return pulling;
+}
+
+function schedulePull() {
+  if (FRESH || forgot) return;
+  clearTimeout(pullTimer);
+  pullTimer = setTimeout(() => {
+    pullTimer = 0;
+    pullState().then(changed => { if (changed) emit('state:changed'); }).catch(() => {});
+  }, 120);
+}
 
 // The window closes or hides: whatever is still waiting or in flight goes now, and outlives the page.
 const flushAll = () => {
   closing();
+  clearTimeout(batchTimer); batchTimer = 0; batchDelay = Infinity;
   for (const key of Object.keys(deeds)) tell(key).catch(() => {});
-  for (const key of new Set([...unsent, ...inFlight])) {
-    clearTimeout(timers[key]);
-    unsent.add(key);
-    const seq = keySeq[key];
-    const payload = seq ? { key, value: memory[key], seq } : { key, value: memory[key] };
-    send(key, canKeepalive(payload) ? { keepalive: true } : undefined).catch(() => {});
-  }
+  const keys = [...new Set([...unsent, ...inFlight])];
+  for (const key of keys) { clearTimeout(timers[key]); unsent.add(key); }
+  if (keys.length) sendBatch(keys, undefined, true).catch(() => {});
 };
 if (typeof addEventListener === 'function') {
   addEventListener('pagehide', flushAll);
+  addEventListener('focus', schedulePull);
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') flushAll();
+    else schedulePull();
+  });
+  on('elsewhere', ({ changes, own }) => {
+    if (own) return;
+    if (!changes || changes.some(c => c.kind === 'state' || c.kind === 'sync')) schedulePull();
   });
 }

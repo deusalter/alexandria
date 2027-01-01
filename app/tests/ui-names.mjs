@@ -64,6 +64,18 @@ try {
     assert.equal((await of('say-three')).title, 'Only this one');
   });
 
+  await runner.check('names: at the foot of the window it stands above the whole sign, wherever the pointer is on it', async () => {
+    await put(); await away();
+    await page.evaluate(() => Object.assign(document.getElementById('probe').style, { top: 'auto', bottom: '4px', padding: '0 20px' }));
+    const sign = await page.locator('#say-two').boundingBox();
+    await page.mouse.move(sign.x + sign.width / 2, sign.y + sign.height - 2, { steps: 4 });
+    await shows('A second one');
+    const label = await page.locator('.name-said').boundingBox();
+    assert.ok(label.y + label.height <= sign.y, `the label ends above the sign and not on what is beside it: ${JSON.stringify({ label, sign })}`);
+    await away();
+    await unshown();
+  });
+
   await runner.check('names: gone on a press and a key, and the newest title is the one given back', async () => {
     for (const how of ['press', 'key']) {
       await put(); await away();
@@ -193,6 +205,47 @@ try {
     assert.ok(Math.abs(top - (at.y + 20)) < 3, 'by the pointer, wherever the frame stands');
     await page.mouse.move(at.x, at.y - 150);
     await unshown();
+  });
+
+  await runner.check('names: stops polling once still at rest and restores lent titles when removed', async () => {
+    await put(); await away();
+    await page.hover('#say-one');
+    await shows('Close (Esc)');
+    // Removing a hovered element without moving the pointer must hide the label and restore its title.
+    const restoredTitle = await page.evaluate(() => {
+      const btn = document.getElementById('say-one');
+      document.getElementById('probe').remove();
+      return new Promise((resolve) => setTimeout(() => resolve(btn.getAttribute('title')), 150));
+    });
+    await unshown();
+    assert.equal(restoredTitle, 'Close (Esc)', 'title restored when hovered element is detached');
+
+    // Leaving the pointer still on a button does not keep a 50 ms setInterval running forever.
+    await put(); await away();
+    await page.evaluate(() => {
+      window.__intervals = 0;
+      window.__timeouts = 0;
+      const origSetTimeout = window.setTimeout;
+      const origSetInterval = window.setInterval;
+      window.__origSetTimeout = origSetTimeout;
+      window.__origSetInterval = origSetInterval;
+      window.setTimeout = function (...args) { window.__timeouts++; return origSetTimeout.apply(this, args); };
+      window.setInterval = function (...args) { window.__intervals++; return origSetInterval.apply(this, args); };
+    });
+    await page.hover('#say-two');
+    await shows('A second one');
+    await page.waitForTimeout(3300); // past ACTIVE_MS (3000ms) -> backoff from 50ms to 250ms
+    const intervals = await page.evaluate(() => { const n = window.__intervals; window.__timeouts = 0; return n; });
+    await page.waitForTimeout(1000);
+    const backedOffTimeouts = await page.evaluate(() => {
+      const n = window.__timeouts;
+      window.setTimeout = window.__origSetTimeout;
+      window.setInterval = window.__origSetInterval;
+      return n;
+    });
+    assert.equal(intervals, 0, `expected no setInterval polling (intervals=${intervals})`);
+    assert.ok(backedOffTimeouts <= 8, `expected backed-off polling <= 8/s after 3 s stillness, got ${backedOffTimeouts}`);
+    await away();
   });
 
   await runner.check('names: no page error', () => assert.deepEqual(pageErrors, []));

@@ -250,15 +250,65 @@ try {
     await page.keyboard.press('Escape');
     await waitForCondition(async () => (await page.locator('.ex-card').count()) === 0, 'Expected Reader state', 4000);
 
-    // 6. Pressing E with nothing selected explains the whole page in view.
+    // 5b. Asking Explain again on the very same words (same block, same start and end) opens the existing explanation with NO second agent call.
+    const anySurf = ':is(.ex-card, .at-leaf.ex-leaf:not([hidden]))';
+    const beforeReuse = seenCalls.length;
+    await selectWordsInBlock(page, `[data-block="${firstBlockId}"]`, 0, 32);
+    await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")', { timeout: 5000 });
+    await page.click('.selbar button:text-is("Explain")');
+    await page.waitForSelector('.ex-card .ex-turn[data-depth="followup"] p', { timeout: 6000 });
+    must(seenCalls.length === beforeReuse, `Explain on the very same words must not call agent again (was ${beforeReuse}, now ${seenCalls.length})`);
+    // Since More was already used on this explanation, Ask again offers a second look in one press.
+    await page.waitForSelector('.ex-card .ex-again', { timeout: 4000 });
+    await page.click('.ex-card .ex-again');
+    await waitForCondition(async () => seenCalls.length === beforeReuse + 1, 'Ask again starts a fresh explanation', 6000);
+    await page.waitForSelector(`${anySurf} .ex-turn p`, { timeout: 8000 });
+    await page.keyboard.press('Escape');
+    await waitForCondition(async () => (await page.locator(anySurf).count()) === 0, 'Expected Reader state', 4000);
+
+    // 5c. On a brief explanation without More yet, asking Explain again on the same words reopens it with 0 calls and keeps only More (no extra button).
+    const beforeSpan2 = seenCalls.length;
+    await selectWordsInBlock(page, `[data-block="${firstBlockId}"]`, 6, 18);
+    await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")', { timeout: 5000 });
+    await page.click('.selbar button:text-is("Explain")');
+    await page.waitForSelector(`${anySurf} .ex-more`, { timeout: 8000 });
+    must(seenCalls.length === beforeSpan2 + 1, 'Fresh span fired 1 agent call');
+    await page.keyboard.press('Escape');
+    await waitForCondition(async () => (await page.locator(anySurf).count()) === 0, 'Expected Reader state', 4000);
+    await selectWordsInBlock(page, `[data-block="${firstBlockId}"]`, 6, 18);
+    await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")', { timeout: 5000 });
+    await page.click('.selbar button:text-is("Explain")');
+    await page.waitForSelector(`${anySurf} .ex-more`, { timeout: 6000 });
+    must(seenCalls.length === beforeSpan2 + 1, 'Re-explaining brief span must not call agent again');
+    must((await page.locator(`${anySurf} .ex-more`).textContent()).trim() === 'More', 'Brief explanation keeps More as the one second-look button');
+    await page.keyboard.press('Escape');
+    await waitForCondition(async () => (await page.locator(anySurf).count()) === 0, 'Expected Reader state', 4000);
+
+    // 6. Pressing E with nothing selected explains the whole page in view, with a visible space before "· This page".
+    // Three signs already stand in the opening margin from steps 1, 5b, and 5c, so the crowded-margin rule may open E in the shared leaf.
+    const wholeSurf = ':is(.ex-card, .at-leaf.ex-leaf:not([hidden]))';
     await page.evaluate(() => getSelection().removeAllRanges());
     await page.evaluate(() => document.querySelector('.book .column')?.focus());
     const beforeWhole = seenCalls.length;
     await page.keyboard.press('e');
-    await page.waitForSelector('.ex-card .ex-scope', { timeout: 8000 });
-    await waitForCondition(async () => (await page.locator('.ex-card .ex-turn p').count()) > 0, 'Expected Reader state', 8000);
+    await page.waitForSelector(`${wholeSurf} .ex-scope`, { timeout: 8000 });
+    await waitForCondition(async () => (await page.locator(`${wholeSurf} .ex-turn p`).count()) > 0, 'Expected Reader state', 8000);
     must(seenCalls.length === beforeWhole + 1, 'E with no selection triggered whole-page Explain');
     must(seenCalls[beforeWhole].prompt.includes('Page currently in view (explain this):'), 'Whole-page Explain prompt sent');
+    const scopeGap = await page.evaluate(() => {
+      const name = document.querySelector(':is(.ex-card, .at-leaf.ex-leaf:not([hidden])) .ex-sig .mk-name')?.getBoundingClientRect();
+      const scope = document.querySelector(':is(.ex-card, .at-leaf.ex-leaf:not([hidden])) .ex-sig .ex-scope')?.getBoundingClientRect();
+      return name && scope ? Math.round((scope.left - name.right) * 10) / 10 : -1;
+    });
+    must(scopeGap >= 2, `Whole-page signature must keep a visible space before "· This page" (gap=${scopeGap}px)`);
+    await page.keyboard.press('Escape');
+    await waitForCondition(async () => (await page.locator(wholeSurf).count()) === 0, 'Expected Reader state', 4000);
+    // Pressing E again on the very same page reopens the existing whole-page explanation without a second call.
+    await page.evaluate(() => getSelection().removeAllRanges());
+    await page.evaluate(() => document.querySelector('.book .column')?.focus());
+    await page.keyboard.press('e');
+    await page.waitForSelector(`${wholeSurf} .ex-scope`, { timeout: 6000 });
+    must(seenCalls.length === beforeWhole + 1, 'Whole-page Explain on the same page must not call agent again');
     await page.keyboard.press('Escape');
     await ctx.close();
   });
@@ -793,13 +843,15 @@ try {
     must((await page.locator('.ev-pick').count()) === 0, 'Plain E with chosen words opened Explain, not Evidence');
     must(seenCalls.length === callsBeforeE + 1 && !seenCalls[callsBeforeE].prompt.includes('Page currently in view'), 'Plain E with chosen words explained the selection');
 
-    // (3) Shared leaf at 1920 facing pages: agent name never cut, knows: accessible, More works, stays above foot.
+    // (3) Shared leaf at 1920 facing pages: stands in outer margin off prose, agent name never cut, stays above foot; narrow margin folds knows until More.
     const leafState = await page.evaluate(() => {
       const leaf = document.querySelector('.at-leaf.ex-leaf');
       const sig = leaf?.querySelector('.ex-sig .mk-name');
       const foot = document.querySelector('.read-foot')?.getBoundingClientRect();
       const lr = leaf?.getBoundingClientRect();
       return {
+        side: leaf?.dataset?.side || '',
+        narrow: Boolean(leaf?.classList.contains('is-narrow')),
         leafW: lr?.width || 0,
         leafBottom: lr?.bottom || 0,
         footTop: foot?.top || window.innerHeight,
@@ -808,10 +860,10 @@ try {
         knowsCount: leaf?.querySelectorAll('.ex-knows-toggle').length || 0,
       };
     });
-    must(leafState.leafW >= 320, `Shared leaf should be full width, got ${JSON.stringify(leafState)}`);
+    must(leafState.leafW >= 190 && (leafState.side === 'margin' || leafState.leafW >= 320), `Shared leaf should be readable in margin or full width, got ${JSON.stringify(leafState)}`);
     must(!leafState.sigCut && /Claude/.test(leafState.sigText), `Agent name must never be cut (${JSON.stringify(leafState)})`);
     must(leafState.leafBottom <= leafState.footTop + 2, `Explain leaf must never extend below the foot (${JSON.stringify(leafState)})`);
-    must(leafState.knowsCount >= 1, `knows: toggle visible in leaf (${JSON.stringify(leafState)})`);
+    if (!leafState.narrow) must(leafState.knowsCount >= 1, `knows: toggle visible in wide leaf (${JSON.stringify(leafState)})`);
 
     // Pressing More expands deeper explanation cleanly inside the leaf.
     await page.click('.at-leaf.ex-leaf .ex-more');
@@ -931,11 +983,23 @@ try {
     await page.click(`.ex-sign[data-explain="${jSignId}"] .ex-sign-btn`);
     await page.waitForSelector(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow', { timeout: 6000 });
     must(await page.inputValue(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow') === draftMsg, 'Draft survived ×');
-    // 4. Library and Back
-    await nav.place(page, '#library');
+    // 4. Library and Back (float the left bar by hover rather than clicking #rail-edge, so Reader stays unpinned)
+    if (await nav.isLeft(page)) {
+      await page.mouse.move(4, 300);
+      await waitForCondition(async () => page.evaluate(() => {
+        const h = document.getElementById('head');
+        return document.documentElement.dataset.railPeek === 'true' && h && !h.inert && Math.abs(h.getBoundingClientRect().left) < 1;
+      }), 'Left bar floated from edge', 4000);
+      await page.locator('#places a[href="#library"]').first().click();
+    } else {
+      await nav.place(page, '#library');
+    }
     await page.waitForFunction(() => location.hash.startsWith('#library'), { timeout: 6000 });
     await nav.clickHead(page, '#back');
     await page.waitForSelector(`.ex-sign[data-explain="${jSignId}"] .ex-sign-btn`, { timeout: 8000 });
+    // The bar waits under the pointer after Back: the pointer goes to the page, and the bar goes away
+    await page.mouse.move(700, 420);
+    await waitForCondition(async () => page.evaluate(() => !document.documentElement.dataset.railPeek && document.getElementById('head').getBoundingClientRect().right <= 0), 'The bar went away once the pointer was on the page', 6000);
     await page.click(`.ex-sign[data-explain="${jSignId}"] .ex-sign-btn`);
     await page.waitForSelector(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow', { timeout: 6000 });
     must(await page.inputValue(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow') === draftMsg, 'Draft survived Library and Back');
@@ -1084,7 +1148,9 @@ try {
         await page.keyboard.press('p');
       }
       await page.waitForSelector(wantTurned ? '.book.turned .blk' : '.book.scrolled .blk', { timeout: 10000 });
-      await waitForCondition(async () => (await page.locator('.ex-sign').count()) >= signCount, `At least ${signCount} signs in ${mode} ${width}x${height}`, 8000);
+      await page.evaluate(() => document.fonts.ready);
+      const ch2Sel = `.book[data-text="${longText2Id}"]`;
+      await waitForCondition(async () => (await page.locator(`${ch2Sel} .ex-sign`).count()) >= signCount, `At least ${signCount} signs in ${mode} ${width}x${height}`, 8000);
 
       const selRect = await selectWordsInBlock(page, `[data-block="${targetBlock.id}"]`, 20, 26);
       must(selRect, `Selected words in ${mode} ${width}x${height} (${signCount} signs)`);
@@ -1093,10 +1159,13 @@ try {
 
       // Must take the shared leaf and stay completely inside the window.
       await page.waitForSelector('.at-leaf.ex-leaf:not([hidden]) .ex-turn p', { timeout: 8000 });
-      const geom = await page.evaluate((orig) => {
+      const geom = await page.evaluate(async ({ orig, blkId }) => {
+        const { rangeOf } = await import('/ui/reader/offsets.js');
         const el = document.querySelector('.at-leaf.ex-leaf');
         const r = el?.getBoundingClientRect();
         const foot = document.querySelector('.read-foot')?.getBoundingClientRect();
+        const blk = document.querySelector(`[data-block="${blkId}"]`);
+        const live = blk && blk._text ? rangeOf(blk, 20, Math.min(blk._text.length, 46))?.getBoundingClientRect() : null;
         return {
           inDom: Boolean(el),
           cardCount: document.querySelectorAll('.ex-card').length,
@@ -1104,9 +1173,9 @@ try {
           footTop: foot && foot.height > 0 ? foot.top : window.innerHeight,
           innerWidth: window.innerWidth,
           innerHeight: window.innerHeight,
-          orig,
+          orig: live && (live.width || live.height) ? { left: live.left, right: live.right, top: live.top, bottom: live.bottom } : orig,
         };
-      }, selRect);
+      }, { orig: selRect, blkId: targetBlock.id });
       const label = `${signCount} signs, ${mode}, ${width}x${height}`;
       must(geom.inDom && geom.r, `Expected .at-leaf.ex-leaf (${label}): ${JSON.stringify(geom)}`);
       must(geom.cardCount === 0, `Crowded margin must use leaf, not .ex-card (${label})`);
@@ -1120,7 +1189,7 @@ try {
       await waitForCondition(async () => (await page.locator('.at-leaf.ex-leaf:not([hidden])').count()) === 0, `Closed leaf (${label})`, 4000);
 
       // Reopening an existing sign from the crowded margin also opens the leaf in view.
-      await page.locator('.ex-sign .ex-sign-btn:visible').first().click();
+      await page.locator(`${ch2Sel} .ex-sign .ex-sign-btn:visible`).first().click();
       await page.waitForSelector('.at-leaf.ex-leaf:not([hidden]) .ex-turn p', { timeout: 6000 });
       const reopened = await page.evaluate(() => {
         const r = document.querySelector('.at-leaf.ex-leaf')?.getBoundingClientRect();

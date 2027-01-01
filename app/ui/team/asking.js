@@ -41,7 +41,7 @@ export function makeAsking(o) {
       else b.removeAttribute('aria-keyshortcuts');
     }
   }
-  const who = h('div', { class: 'thr-who', role: 'radiogroup', 'aria-label': 'Who does it' }), told = h('div', { class: 'thr-with' }), picker = h('div', { class: 'thr-pick', hidden: true }), notice = h('p', { class: 'thr-notice', role: 'status', hidden: true }), before = h('div', { class: 'thr-before', role: 'group', 'aria-label': 'Asked before' });
+  const who = h('div', { class: 'thr-who', role: 'radiogroup', 'aria-label': 'Who does it', hidden: true }), told = h('div', { class: 'thr-with' }), picker = h('div', { class: 'thr-pick', hidden: true }), notice = h('p', { class: 'thr-notice', role: 'status', hidden: true }), before = h('div', { class: 'thr-before', role: 'group', 'aria-label': 'Asked before' });
   const check = h('button', { type: 'button', class: 'thr-check-notes', hidden: true, onclick: () => send(true) }, 'Check this chapter against my notes');
   const showCheck = () => { check.hidden = !!(line.value.trim() || !agents?.length || team || o.after || !o.about.n || mends || !plan?.notes.some(n => n.open)); };
   // Keep the controls in place when the plan comes back, including keyboard focus.
@@ -87,33 +87,69 @@ export function makeAsking(o) {
   });
   const el = h('section', { class: 'thr thr-asking even', role: 'group', 'aria-label': both ? 'Ask' : 'Ask for work' }, h('button', { type: 'button', class: 'thr-close', 'aria-label': 'Close', title: 'Close (Esc)', onclick: () => o.close() }), h('div', { class: 'thr-head' }, name), could, thread.el, h('div', { class: 'thr-form' }, line, ...(both ? [answer, go] : [go])), who, told, mode, check, picker, notice, before);
   offerSkills(line, o.id, o.grown);
-  const say = (t) => { notice.replaceChildren(...(t === NO_AGENT ? [toAgentsSettings(() => o.close())] : [t || ''])); notice.hidden = !t; o.grown(); }, grow = () => { line.style.height = 'auto'; line.style.height = line.scrollHeight + 'px'; before.hidden = !!line.value.trim() || !before.childElementCount; o.grown(); }, hint = () => { const t = against ? WHOLE : what; if (line.placeholder !== t) { line.placeholder = t; grow(); } };
+  let grownHeight = '', grownBefore = before.hidden;
+  const say = (t) => { notice.replaceChildren(...(t === NO_AGENT ? [toAgentsSettings(() => o.close())] : [t || ''])); notice.hidden = !t; o.grown(); }, grow = (quiet = false) => { line.style.height = 'auto'; const nextHeight = line.scrollHeight + 'px'; line.style.height = nextHeight; const nextBefore = !!line.value.trim() || !before.childElementCount; before.hidden = nextBefore; const changed = nextHeight !== grownHeight || nextBefore !== grownBefore; grownHeight = nextHeight; grownBefore = nextBefore; if (!quiet && changed) o.grown(); }, hint = () => { const t = against ? WHOLE : what; if (line.placeholder !== t) { line.placeholder = t; grow(); } };
 
   /** What you began and did not send comes back, to an answer only what was meant for it. Words you were offered and left as they were are not yours. */
   function resume() { if (came || line.value) return; came = true; const here = (x) => x.ms === o.id, of = o.after?.id; let i = unsent.findLastIndex((x) => here(x) && x.of === of); if (i < 0 && !of) i = unsent.findLastIndex(here); if (i >= 0) { const [x] = unsent.splice(i, 1); line.value = x.words; mends = x.mends; source = x.source; actions(); } }
   function keep() { const words = line.value; if (words.trim() && (o.draft || words !== o.words) && !unsent.some((x) => x.words === words && x.ms === o.id)) unsent.push({ words, ms: o.id, of: o.after?.id, mends, source }); }
 
   // ---- what it is about ----
-  let planned;
+  let planned, finding = null, started = false, startFrame = 0;
   function look(body) { return planned = readPlan(body); }
+  function start() {
+    if (started || dead) return;
+    started = true;
+    if (startFrame) { cancelAnimationFrame(startFrame); startFrame = 0; }
+    look(begins);
+    find();
+  }
+  const sayLeftOut = (leftOut, then) => {
+    let putting = false;
+    const btn = h('button', {
+      type: 'button',
+      class: 'mbt',
+      onclick: async () => {
+        if (putting) return;
+        putting = true;
+        try {
+          await o.api('POST', `/api/works/${encodeURIComponent(leftOut.workId)}/knows/leave-out`, {
+            ref: leftOut.ref,
+            kind: leftOut.kind,
+            label: leftOut.label || '',
+            leaveOut: false,
+          });
+          if (!dead) { say(''); then(); }
+        } catch (err) {
+          if (!dead) say(err?.message || 'Could not put this item back.');
+        } finally {
+          putting = false;
+        }
+      },
+    }, 'Put back');
+    notice.replaceChildren(`${leftOut.label || 'This'} is left out for this book. `, btn);
+    notice.hidden = false;
+    o.grown();
+  };
   async function readPlan(body = {}) {
-    const mine = ++turn; try { await o.ready?.(); const got = await o.api('POST', url + '/asked/plan', { about, near: o.near || '', ...(reads && { reads }), ...(team ? { agents: team } : against && agent && { agent }), ...(against && { against }), ...(o.after && { after: o.after.id }), ...body }); if (mine !== turn || dead) return; plan = got; about = got.about.novel ? {} : got.about; for (const c of got.could) if (!wide.some((x) => x.kind === c.kind && x.title === c.title)) wide.push(c); if (agents?.length !== 0) say(''); against &&= !!got.about.novel; hint(); draw(); whom(); } catch (e) { if (mine === turn && !dead) { plan = null; actions(); say(e.message || 'The novel could not be read.'); } }
+    const mine = ++turn; try { await o.ready?.(); const got = await o.api('POST', url + '/asked/plan', { about, near: o.near || '', ...(reads && { reads }), ...(team ? { agents: team } : against && agent && { agent }), ...(against && { against }), ...(o.after && { after: o.after.id }), ...body }); if (mine !== turn || dead) return; plan = got; about = got.about.novel ? {} : got.about; for (const c of got.could) if (!wide.some((x) => x.kind === c.kind && x.title === c.title)) wide.push(c); if (agents?.length !== 0) say(''); against &&= !!got.about.novel; hint(); draw(); whom(); } catch (e) { if (mine === turn && !dead) { plan = null; actions(); if (e?.data?.leftOut) sayLeftOut(e.data.leftOut, () => look(body)); else say(e.message || 'The novel could not be read.'); } }
   }
   const no = (n) => plan.chapters.findIndex((c) => c.n === n) + 1, kindOf = () => (about.name ? 'name' : about.part ? 'words' : about.n ? 'chapter' : about.path ? 'note' : 'novel'), here = () => wide.find((c) => c.kind === kindOf() && (c.kind !== 'name' || c.title === (plan.name || about.name)));
-  function choose(what) { pick = pick === what ? '' : what; draw(); if (pick === 'reads') picker.querySelector('input')?.focus({ preventScroll: true }); else if (pick) (pick === 'could' ? could : picker).querySelector('[aria-checked=true]:not(:disabled), button:not(:disabled)')?.focus({ preventScroll: true }); }
+  function choose(what) { start(); pick = pick === what ? '' : what; draw(); if (pick === 'reads') picker.querySelector('input')?.focus({ preventScroll: true }); else if (pick) (pick === 'could' ? could : picker).querySelector('[aria-checked=true]:not(:disabled), button:not(:disabled)')?.focus({ preventScroll: true }); }
   const option = (c) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(c === here()), class: 'is-' + c.kind, onclick: () => { about = c.about; reads = null; pick = ''; draw(); look().then(() => line.focus({ preventScroll: true })); } }, c.kind === 'words' ? quoted(c.title) : c.title);
   // One of several with the arrows, as everywhere; in a list you tick, each is a stop of its own.
   const along = (e) => { const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!d) return; const all = [...e.currentTarget.querySelectorAll('button:not(:disabled)')].filter(b => !b.matches('.thr-open:has(+ :enabled)') || b === document.activeElement), i = all.indexOf(document.activeElement); if (i < 0) return; e.preventDefault(); e.stopPropagation(); all[(i + d + all.length) % all.length].focus({ preventScroll: e.currentTarget !== picker }); if (e.currentTarget === who && !team && document.activeElement.role === 'radio') document.activeElement.click(); }; who.addEventListener('keydown', along); could.addEventListener('keydown', along); picker.addEventListener('keydown', along);
 
   // ---- what it begins with, and what belongs to the novel ----
   const tick = (label, on, off, fn) => h('button', { type: 'button', role: 'checkbox', 'aria-checked': String(on), disabled: off, 'data-k': label, onclick: fn }, label);
-  const choices = makeChoices((list, picked, remove) => {
+  let choices = null;
+  const getChoices = () => (choices ||= makeChoices((list, picked, remove) => {
     const next = new Set(plan.reads[list]);
     for (const x of picked) if (remove) next.delete(x); else next.add(x);
     reads = { ...plan.reads, [list]: [...next].sort(list === 'chapters' ? (a, b) => a - b : undefined) };
     plan.reads = reads;
     draw();
-  }, o.grown);
+  }, o.grown));
   let rules;
   async function belongs(what) { try { rules = null; await o.api('PUT', url + '/belongs', what); reads = null; await look(); } catch (e) { say(e.message); } }
   function draw() {
@@ -125,7 +161,7 @@ export function makeAsking(o) {
     showMode();
     showCheck();
     picker.hidden = !['reads', 'folders'].includes(pick); picker.classList.toggle('is-folders', pick === 'folders');
-    const items = pick === 'reads' ? choices(plan, novel.folders.length ? [
+    const items = pick === 'reads' ? getChoices()(plan, novel.folders.length ? [
       h('button', { type: 'button', class: 'thr-of', title: 'The notes of this novel', onclick: () => choose('folders') }, some(novel.folders.map(base))),
       rules ||= ruleLine({ work: novel.id }),
     ] : [])
@@ -137,7 +173,19 @@ export function makeAsking(o) {
   }
 
   // ---- who ----
-  async function find() { try { agents = await o.agents(); } catch { agents = []; } if (dead) return; const last = o.store.get('lastAgent', null); agent = agents.includes(agent) ? agent : agents.includes(last) ? last : agents[0] || null; if (!agents.length) say(NO_AGENT); else if (notice.querySelector('.no-agent-link')) say(''); if (team) { team = team.filter((a) => agents.includes(a)); if (team.length < 2) { agent = team[0] || agent; team = null; } } else if ((!both || preferWork) && !o.draft && !source && !o.after && !addressee(line.value, agents) && o.store.get('askedTogether', false) === true && agents.length > 1) team = [...agents]; if (team) look(plan ? {} : begins); whom(); }
+  function find() {
+    return finding ||= (async () => {
+      try { agents = await o.agents(); } catch { agents = []; }
+      if (dead) return;
+      const last = o.store.get('lastAgent', null);
+      agent = agents.includes(agent) ? agent : agents.includes(last) ? last : agents[0] || null;
+      if (!agents.length) say(NO_AGENT); else if (notice.querySelector('.no-agent-link')) say('');
+      if (team) { team = team.filter((a) => agents.includes(a)); if (team.length < 2) { agent = team[0] || agent; team = null; } }
+      else if ((!both || preferWork) && !o.draft && !source && !o.after && !addressee(line.value, agents) && o.store.get('askedTogether', false) === true && agents.length > 1) team = [...agents];
+      if (team) look(plan ? {} : begins);
+      whom();
+    })().finally(() => { finding = null; });
+  }
   const back = comingBack(() => { if (agents && !agents.length) find(); });
   // Chosen with the mouse, you write on in the line; by keyboard you stay among the names.
   /** One of them; or together, where they divide it and question one another. Then a name takes one in or leaves it out. */
@@ -173,6 +221,7 @@ export function makeAsking(o) {
     if (source) return;
     if (!line.value.trim()) return line.focus();
     if (busy || dead) return;
+    start();
     if (!agent) await find();
     if (dead || !agent || busy) return;
     const words = line.value;
@@ -184,6 +233,7 @@ export function makeAsking(o) {
   async function send(checkNotes = false) {
     // Enter while Studio saves the chapter still means Work. Never switch the request
     // to Answer when the plan fails, or send words edited while we were waiting.
+    start();
     if ((both || source) && plan === undefined) {
       const words = line.value;
       while (!dead && plan === undefined) await planned;
@@ -204,13 +254,17 @@ export function makeAsking(o) {
     if (!team) o.store.set('lastAgent', agent); o.store.set('askedTogether', !!team);
     const rawChosen = !team && agent ? chosenModel(agent, 'studio') : '';
     const chosen = rawChosen && rawChosen !== 'auto' ? rawChosen : '';
-    try { await o.send({ ...(team ? { agents: team } : { agent, ...(chosen ? { model: chosen } : {}) }), ask, ...(source && !checkNotes && { source }), ...(checkNotes ? { checkNotes, about: { n: o.about.n } } : { about }), ...(!checkNotes && against && { against }), ...(reads && { reads }), ...(o.after && { after: o.after.id }), ...(mends && { mends }) }); } catch (e) { if (dead) { keep(); o.failed(e.message || 'It could not be asked.'); } else { say(e.message || 'It could not be asked.'); if (!wrote) line.focus({ preventScroll: true }); } } removeEventListener('keydown', on, true); busy = go.disabled = line.readOnly = false;
+    try { await o.send({ ...(team ? { agents: team } : { agent, ...(chosen ? { model: chosen } : {}) }), ask, ...(source && !checkNotes && { source }), ...(checkNotes ? { checkNotes, about: { n: o.about.n } } : { about }), ...(!checkNotes && against && { against }), ...(reads && { reads }), ...(o.after && { after: o.after.id }), ...(mends && { mends }) }); } catch (e) { if (dead) { keep(); o.failed(e.message || 'It could not be asked.'); } else if (e?.data?.leftOut) { sayLeftOut(e.data.leftOut, () => { look(); send(checkNotes); }); } else { say(e.message || 'It could not be asked.'); if (!wrote) line.focus({ preventScroll: true }); } } removeEventListener('keydown', on, true); busy = go.disabled = line.readOnly = false;
   }
   el.addEventListener('keydown', (e) => {
     if (e.isComposing) return; if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (pick) { const was = pick; pick = ''; draw(); (was === 'could' ? name : told.querySelector('button'))?.focus({ preventScroll: true }); } else o.close(); } else if (e.target === line && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); if (both && !answer.hidden && answer.classList.contains('thr-primary')) reply(); else send(); }
   });
   /** What you asked before and does not stand here. */
-  function earlier(l) { before.replaceChildren(...l.slice(0, 4).map((r) => h('button', { type: 'button', 'data-agent': r.agent, onclick: () => o.open(r.id) }, r.ask))); before.hidden = !!line.value.trim() || !l.length; o.grown(); }
-  if (o.words) line.value = o.words; const begins = { guess: !o.after && !o.words }; look(begins); find();
-  return { el, earlier, name: () => name.textContent, about: () => about, plan: () => plan, focus() { resume(); line.focus({ preventScroll: true }); line.setSelectionRange(line.value.length, line.value.length); grow(); }, redraw: draw, get typed() { return !!line.value.trim(); }, get busy() { return busy; }, destroy() { dead = true; closeModelPicker(false); back(); if (!busy) keep(); el.remove(); }, sent() { line.value = ''; } };
+  function earlier(l, quiet = false) { before.replaceChildren(...l.slice(0, 4).map((r) => h('button', { type: 'button', 'data-agent': r.agent, onclick: () => o.open(r.id) }, r.ask))); before.hidden = !!line.value.trim() || !l.length; grownBefore = before.hidden; if (!quiet) o.grown(); }
+  if (o.words) line.value = o.words; const begins = { guess: !o.after && !o.words };
+  // Show the leaf first; fill in plan, sources, choices and agents after the first paint.
+  startFrame = requestAnimationFrame(() => {
+    startFrame = requestAnimationFrame(() => { startFrame = 0; start(); });
+  });
+  return { el, earlier, name: () => name.textContent, about: () => about, plan: () => plan, focus() { resume(); line.focus({ preventScroll: true }); line.setSelectionRange(line.value.length, line.value.length); grow(!line.value); }, redraw: draw, get typed() { return !!line.value.trim(); }, get busy() { return busy; }, destroy() { dead = true; if (startFrame) { cancelAnimationFrame(startFrame); startFrame = 0; } closeModelPicker(false); back(); if (!busy) keep(); el.remove(); }, sent() { line.value = ''; } };
 }

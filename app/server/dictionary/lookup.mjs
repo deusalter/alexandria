@@ -1,10 +1,11 @@
 // A word, looked up: in the language of the passage it stands in, and then in your own archive.
 import fs from 'node:fs/promises';
 import { safeResolve } from '../fs-atomic.mjs';
+import { withArchiveIndex } from '../archive.mjs';
 import { ISO3_TO_ISO1 } from '../import/calibre.mjs';
 import { LANG_MAP } from '../import/common.mjs';
 import { searchArchive } from '../search.mjs';
-import { isMidSentenceName, lookup } from './english.mjs';
+import { isMidSentenceName, knowsWord, lookup } from './english.mjs';
 import { isLatin } from './latin.mjs';
 import { keyOf, lookupYours } from './yours.mjs';
 
@@ -116,10 +117,62 @@ async function everyPlace(archiveDir, asked, found, elsewhere, most) {
   return { places: lists.flatMap((list, i) => list.slice(0, share[i])), more: cut };
 }
 
-/** Other places the word stands, leaving out the chapter you are reading, or all pages of the book (`outside`): a handful, or with `all` every one. */
-async function placesOf(archiveDir, forms, here, all, outside) {
-  // A book whose title has the word is not a place in its pages.
-  const elsewhere = (hit) => !(hit.kind === 'passage' && !hit.textId) && !(here && (hit.textId === here || hit.id === here)) && !(outside && hit.kind === 'passage' && hit.workId === outside);
+/** Reading order of chapters in a book (textId -> 0-based index): index-backed when available, else text/*.json on disk. */
+async function chapterOrder(archiveDir, workId) {
+  if (!workId || !ID.test(workId)) return null;
+  const fromIndex = await withArchiveIndex(archiveDir, (index) => index.getWorkById(workId)?.anchorTexts).catch(() => null);
+  if (Array.isArray(fromIndex) && fromIndex.length) {
+    return new Map(fromIndex.map((id, i) => [id, i]));
+  }
+  const folder = safeResolve(archiveDir, 'books', workId, 'text');
+  const files = (await fs.readdir(folder).catch(() => []))
+    .filter((f) => f.endsWith('.json'))
+    .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+  const ids = [];
+  for (const name of files) {
+    const ch = await readJson(safeResolve(folder, name));
+    if (ch?.id) ids.push(ch.id);
+  }
+  return ids.length ? new Map(ids.map((id, i) => [id, i])) : null;
+}
+
+/** Block reading order for one chapter (blockId -> 0-based index), used when upTo differs from the chapter being read. */
+async function blockOrderOf(archiveDir, workId, textId) {
+  if (!workId || !ID.test(workId) || !textId) return null;
+  const ch = await chapterOf(safeResolve(archiveDir, 'books', workId, 'text'), textId);
+  const blocks = ch?.blocks;
+  if (!Array.isArray(blocks) || !blocks.length) return null;
+  return new Map(blocks.map((b, i) => [b.id, i]));
+}
+
+/** Other places the word stands, leaving out the chapter you are reading, any pages of that book ahead of `horizon.upTo`, or all pages of `outside`: a handful, or with `all` every one. */
+async function placesOf(archiveDir, forms, here, all, outside, horizon = null) {
+  const capWork = horizon?.workId && horizon?.upTo && ID.test(horizon.workId) ? horizon.workId : null;
+  const order = capWork ? await chapterOrder(archiveDir, capWork) : null;
+  const limitIdx = capWork ? (order?.has(horizon.upTo) ? order.get(horizon.upTo) : -1) : -1;
+  const checkBlock = Boolean(capWork && limitIdx >= 0 && horizon.upToBlock && horizon.upTo !== here);
+  const blockOrder = checkBlock ? await blockOrderOf(archiveDir, capWork, horizon.upTo) : null;
+  const blockLimit = blockOrder?.has(horizon.upToBlock) ? blockOrder.get(horizon.upToBlock) : -1;
+
+  // A book whose title has the word is not a place in its pages; inside the book you are reading, never show pages past your furthest place.
+  const elsewhere = (hit) => {
+    if (hit.kind === 'passage' && !hit.textId) return false;
+    if (here && (hit.textId === here || hit.id === here)) return false;
+    if (outside && hit.kind === 'passage' && hit.workId === outside) return false;
+    if (capWork && hit.kind === 'passage' && hit.workId === capWork) {
+      const idx = order?.get(hit.textId);
+      if (idx == null || idx > limitIdx) return false;
+      if (idx === limitIdx && checkBlock && hit.blockId) {
+        if (blockLimit >= 0) {
+          const bIdx = blockOrder.get(hit.blockId);
+          if (bIdx == null ? String(hit.blockId).localeCompare(String(horizon.upToBlock), 'en', { numeric: true }) > 0 : bIdx > blockLimit) return false;
+        } else if (String(hit.blockId).localeCompare(String(horizon.upToBlock), 'en', { numeric: true }) > 0) {
+          return false;
+        }
+      }
+    }
+    return true;
+  };
   const asked = forms.map((form) => `"${form.replace(/"/g, ' ')}"`);
   const most = all ? ALL_PLACES : PLACES;
   const lists = [];
@@ -161,6 +214,26 @@ async function bookYear(archiveDir, workId) {
   return y != null && y !== '' && Number.isFinite(Number(y)) ? Number(y) : null;
 }
 
+const LATIN_CLUE = new Set('ego est sunt non cum ad ut sed et si de qui quae quod quorum fui esse facit saltum beati scias primum motum'.split(' '));
+
+/** True when a single word inside an English book sits inside a Latin clause (e.g. "Scias quod ego fui", "Beati quorum tecta sunt peccata"). */
+function inLatinClause(plainWord, before, after) {
+  if (!plainWord || /\s/.test(plainWord)) return false;
+  if (!isLatin(keyOf(plainWord, 'la'))) return false;
+  const nearBefore = (String(before || '').split(/[.!?;:\u2014\u2013\n"“‘]/).pop() || '').match(/[A-Za-z]{2,}/g) || [];
+  const nearAfter = (String(after || '').split(/[.!?;:\u2014\u2013\n"”’]/)[0] || '').match(/[A-Za-z]{2,}/g) || [];
+  const neighbors = [...nearBefore.slice(-3), ...nearAfter.slice(0, 3)].map((w) => w.toLowerCase());
+  if (!neighbors.length) return false;
+  let latinOnly = 0;
+  let latinCue = 0;
+  for (const w of neighbors) {
+    const la = isLatin(keyOf(w, 'la'));
+    if (la && !knowsWord(w)) latinOnly += 1;
+    if (la && LATIN_CLUE.has(w)) latinCue += 1;
+  }
+  return latinOnly >= 2 || (latinOnly >= 1 && latinCue >= 1);
+}
+
 export async function lookUp(archiveDir, asked) {
   let language = await passageLanguage(archiveDir, asked);
   const year = asked.year != null && asked.year !== '' && Number.isFinite(Number(asked.year))
@@ -173,6 +246,11 @@ export async function lookUp(archiveDir, asked) {
   };
   const [joined, hyphened] = spellings(asked.word);
   let builtIn = language.code === 'en';
+  const plain = (joined || '').replace(/^['’‘]+|['’‘]+$/g, '');
+  if (builtIn && inLatinClause(plain, opts.before, opts.after)) {
+    language = languageOf('la');
+    builtIn = false;
+  }
   const meanings = async (word) => {
     const yours = await lookupYours(archiveDir, codesFor(language), word, languageOf);
     return { ...yours, entries: [...(builtIn ? lookup(word, opts) : []), ...yours.entries] };
@@ -184,7 +262,6 @@ export async function lookUp(archiveDir, asked) {
     if (other.entries.length) { word = hyphened; result = other; }
   }
   // An English book has Latin in it: a word that English does not know and Latin does is looked up as Latin.
-  const plain = (joined || '').replace(/^['’‘]+|['’‘]+$/g, '');
   if (builtIn && !result.entries.length && isLatin(keyOf(plain, 'la'))) {
     language = languageOf('la');
     builtIn = false;
@@ -198,7 +275,8 @@ export async function lookUp(archiveDir, asked) {
     // The word as you met it, and the words it is a form of: "went" also finds "go".
     const forms = [...new Set([word, ...entries.filter((e) => e.form).map((e) => e.word)].map((w) => w.toLowerCase()))].slice(0, 3);
     // Without the archive's index there is still a meaning to give.
-    const found = await placesOf(archiveDir, forms, asked.textId, asked.places === 'all', asked.outside).catch(() => null);
+    const horizon = asked.workId && asked.upTo ? { workId: asked.workId, upTo: asked.upTo, upToBlock: asked.upToBlock || null } : null;
+    const found = await placesOf(archiveDir, forms, asked.textId, asked.places === 'all', asked.outside, horizon).catch(() => null);
     answer.places = found?.places ?? null;
     if (found?.more) answer.more = true;
   }

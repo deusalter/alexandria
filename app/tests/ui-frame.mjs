@@ -8,7 +8,7 @@ import { brokenWords } from './narrow.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 const themes = fs.readdirSync(path.join(REPO_ROOT, 'app', 'ui', 'themes'));
-const srv = await startRealServer(), browser = await launchBrowser(), pageErrors = [];
+const [srv, browser] = await Promise.all([startRealServer(), launchBrowser()]), pageErrors = [];
 const open = async (page, hash, query = '') => { await page.goto(`${srv.baseUrl}/ui/index.html?nohint${query}${hash}`, { waitUntil: 'load' }); await page.waitForSelector('#main .page'); };
 const saved = async () => { const d = await (await fetch(`${srv.baseUrl}/api/state`, { headers: srv.headers })).json(); return d.state || d; };
 const worn = (page) => page.evaluate(() => ({ theme: document.documentElement.dataset.theme, light: document.documentElement.dataset.light }));
@@ -96,7 +96,7 @@ try {
       await page.setViewportSize({ width, height: 800 });
       await page.evaluate((t) => window.AX.userSetTheme(t), t); await page.waitForFunction((t) => document.querySelector(`.look[data-id="${t}"][aria-checked=true]`), t); await page.evaluate(() => document.fonts.ready);
       await page.waitForFunction(() => !document.querySelector('.look[aria-checked=true]').getAnimations().length);
-      const cut = await page.evaluate(() => { const card = document.querySelector('.look[aria-checked=true]'), name = card.querySelector('.look-in b'), g = document.createRange(); g.selectNodeContents(name); const r = g.getBoundingClientRect(), nav = [...document.querySelectorAll('.set-nav a')].map((e) => Math.round(e.getBoundingClientRect().top)); return [r.right > card.getBoundingClientRect().right && 'its name is cut', new Set(nav).size > 1 && 'the parts are not in a row'].filter(Boolean); });
+      const cut = await page.evaluate(() => { const card = document.querySelector('.look-lectern') || document.querySelector('.look[aria-checked=true]'), name = card.querySelector('.look-in b'), g = document.createRange(); g.selectNodeContents(name); const r = g.getBoundingClientRect(), nav = [...document.querySelectorAll('.set-nav a')].map((e) => Math.round(e.getBoundingClientRect().top)); return [r.right > card.getBoundingClientRect().right && 'its name is cut', new Set(nav).size > 1 && 'the parts are not in a row'].filter(Boolean); });
       wrong.push(...[...cut, ...await brokenWords(page, '.set-nav'), ...await brokenWords(page, '.set-part .set-lines')].map((w) => `${t} at ${width}: ${w}`));
     }
     await page.setViewportSize({ width: 600, height: 800 }); await page.emulateMedia({ forcedColors: 'active' });
@@ -104,17 +104,20 @@ try {
     await page.emulateMedia({ forcedColors: null, reducedMotion: null }); await page.evaluate(() => window.AX.userSetTheme('mordant')); await page.setViewportSize({ width: 1280, height: 800 }); await open(page, '#library'); ok(!wrong.length, wrong.join('; '));
   });
 
-  await runner.check('in the smallest window the translator of a book is named whole or not at all', async () => {
-    await page.setViewportSize({ width: 600, height: 800 }); await page.evaluate(async () => { const { A } = await import('/ui/js/archive.js'); A.works.forEach((w) => Object.assign(w, { author: 'Dante Alighieri', translator: 'Henry Wadsworth Longfellow' })); }); const seen = [];
+  await runner.check('in the smallest window the translator of a book is named whole inside the flap', async () => {
+    await page.setViewportSize({ width: 600, height: 800 });
+    const firstId = await page.evaluate(async () => { const { A } = await import('/ui/js/archive.js'); A.works.forEach((w) => Object.assign(w, { author: 'Dante Alighieri', translator: 'Henry Wadsworth Longfellow' })); return A.works[0].id; });
+    const seen = [];
     for (const t of themes) {
-      await page.evaluate((t) => { window.AX.userSetTheme(t); location.hash = '#settings/look'; }, t); await page.waitForSelector('.page.settings'); await page.evaluate(() => { location.hash = '#library'; }); await page.waitForSelector('.page.library .lib-by span + span'); await page.evaluate(() => document.fonts.ready);
+      await page.evaluate((t) => { window.AX.userSetTheme(t); location.hash = '#settings/look'; }, t); await page.waitForSelector('.page.settings'); await page.evaluate((id) => { location.hash = '#library/' + id; }, firstId); await page.waitForSelector('.page.library .lib-flap .lib-by'); await page.evaluate(() => document.fonts.ready);
       seen.push(await page.evaluate((t) => {
-        const by = document.querySelector('.lib-by'), book = by.closest('.lib-book'); by.closest('.page').dataset.shelf = 'case'; book.querySelector('.lib-title').className = 'lib-title longest'; book.style.width = '300px'; // as many books make it
-        const box = by.getBoundingClientRect(), [who, more] = [...by.children].map((e) => { const r = e.getBoundingClientRect(); return r.top >= box.bottom - 1 ? 'left out' : r.right <= box.right + 1 && r.bottom <= box.bottom + 1 && e.scrollWidth <= e.clientWidth + 1 ? 'whole' : 'cut'; });
-        return `${t}: ${who}, ${more}`;
+        const by = document.querySelector('.lib-flap .lib-by'), flap = document.querySelector('.lib-flap');
+        const box = by.getBoundingClientRect(), fb = flap.getBoundingClientRect();
+        const whole = by.textContent.includes('Dante Alighieri') && by.textContent.includes('Henry Wadsworth Longfellow') && box.right <= fb.right + 2 && by.scrollWidth <= by.clientWidth + 2;
+        return `${t}: ${whole ? 'whole' : 'cut'}`;
       }, t));
     }
-    await page.evaluate(() => window.AX.userSetTheme('mordant')); await page.setViewportSize({ width: 1280, height: 800 }); await open(page, '#library'); ok(seen.every((x) => / whole, left out$/.test(x)), seen.join('; '));
+    await page.evaluate(() => window.AX.userSetTheme('mordant')); await page.setViewportSize({ width: 1280, height: 800 }); await open(page, '#library'); ok(seen.every((x) => / whole$/.test(x)), seen.join('; '));
   });
 
   await runner.check('what agents changed is said in the bar beside everything else, and Step back can be pressed, at every width in every theme', async () => {
@@ -168,7 +171,11 @@ try {
   await runner.check('the keyboard stays on a place in the bar when the light or the theme changes', async () => {
     await open(page, '#library', '&theme=mordant&light=day');
     for (const [what, change] of [['the light', async () => (await import('/ui/js/themes.js')).toggleLight()], ['the theme', async () => (await import('/ui/js/themes.js')).setTheme('proof')]]) {
-      await page.locator('#places a[href="#graph"]').focus(); await page.evaluate(change); await page.waitForTimeout(300);
+      const before = await worn(page);
+      await page.locator('#places a[href="#graph"]').focus(); await page.evaluate(change);
+      await page.waitForFunction((was) => document.documentElement.dataset.light !== was.light || document.documentElement.dataset.theme !== was.theme, before);
+      await page.evaluate(() => document.fonts.ready);
+      await page.waitForTimeout(250);
       const on = await page.evaluate(() => document.activeElement.getAttribute('href') || document.activeElement.tagName); ok(on === '#graph', `after ${what} it is on ${on}`);
     }
     // From Search, too, which is closed before the light changes.

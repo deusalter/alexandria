@@ -14,6 +14,7 @@ import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
 import { commandOf, heldKey, keyName, run } from '../commands.js';
 import { onKey } from '../keys.js';
+import { partSheet } from '../loader.js';
 import { arrow, openMenu } from '../menu.js';
 import { all, onChange, pictureOf, wear, worn } from '../mind/compositions.js';
 import { toast } from '../pieces.js';
@@ -21,6 +22,7 @@ import { PLACES, back, forward, go, goPlace, redraw, step } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { currentTheme, nextTheme, toggleLight } from '../themes.js';
+import { handleTrialKey, isTrying, trialGraph } from '../try-look.js';
 
 /* "/" goes to the place's own Find while it shows one. Everywhere else it opens Search. */
 const typing = t => t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName);
@@ -36,6 +38,7 @@ const slashTo = find => e => {
 const isNight = () => document.documentElement.dataset.light === 'night';
 const graph = (id, name) => ({ id, name, embed: true, url: () => `graphs/${id}/index.html?embed=1&hosted=1` });
 export const GRAPHS = {
+  atlas: graph('atlas', 'Atlas'),
   celestial: graph('celestial', 'Uranographia'),
   cloisonne: graph('cloisonne', 'Cloisonné'),
   murmuration: graph('murmuration', 'Murmuration'),
@@ -55,13 +58,17 @@ export const dressed = () => (on()?.id ? on() : null);
 /** The graph of that picture (mind/compositions.js), the one you chose with this theme, or the theme's own. */
 export function currentGraph() {
   if (on()?.graph) return on().graph;
-  const t = currentTheme(), chosen = store.get('graph.' + t.id, null);
-  return GRAPHS[chosen] ? chosen : GRAPHS[t.graph] ? t.graph : 'celestial';
+  const themeId = currentTheme().id;
+  const chosen = store.get('graph.of.' + themeId, null);   // 'graph.<theme>' was chosen before there was the Atlas: it was never chosen instead of it
+  return GRAPHS[chosen] ? chosen : 'atlas';
 }
+/** When each thing came: asked for in the shape the graph on the screen was asked for, whose ties are counted differently. */
+export const timelineOf = () => '/api/graph/timeline' + ((graphHost.gid || currentGraph()) === 'atlas' ? '?shape=atlas' : '');
 
 const PICTURES = '#graph/pictures', DAYS = '#graph/days'; // mind/pictures.js and mind/graph-days.js, fetched when the graph is first opened
 let pictures = null, dayByDay = null;
-const picturesHere = () => import('../mind/pictures.js').then(m => (pictures = m)), daysHere = () => import('../mind/graph-days.js').then(m => (dayByDay = m));
+const picturesHere = () => import('../mind/pictures.js').then(m => (pictures = m)),
+  daysHere = () => Promise.all([import('../mind/graph-days.js'), partSheet('edge')]).then(([m]) => (dayByDay = m));
 /** The place is drawn once what draws it is here. */
 function late(main, app, fetched) {
   let left = false;
@@ -74,6 +81,43 @@ const KEEP = 3;
 export const graphHost = { gid: null, frame: null, ready: false, shown: false, frames: {} };
 const G = graphHost;
 let host, veil;
+let atlasPreload = null;
+let pendingSketchPress = null;
+function prefetchAtlas() {
+  const token = localStorage.getItem('alexandria.token') || '';
+  const headers = token ? { 'X-Alexandria-Token': token } : undefined;
+  const graphP = fetch('/api/graph?shape=atlas&stale=1', { cache: 'no-store', headers })
+    .then(async r => {
+      if (!r.ok) throw new Error('The graph could not be read.');
+      return {
+        data: await r.json(),
+        stale: r.headers.get('x-graph-stale') === '1',
+        revision: Number(r.headers.get('x-graph-revision') || 0) || 0,
+      };
+    });
+  const placesP = fetch('/api/graph/places?graph=atlas', { cache: 'no-store', headers })
+    .then(r => (r.status === 200 ? r.json() : null))
+    .catch(() => null);
+  const stateP = fetch('/api/state', { cache: 'no-store', headers })
+    .then(r => (r.ok ? r.json() : null))
+    .catch(() => null);
+  const freshP = graphP.then(
+    res => (res.stale
+      ? fetch('/api/graph?shape=atlas', { cache: 'no-store', headers })
+          .then(r => (r.ok ? r.json() : null))
+          .catch(() => null)
+      : null),
+    () => null,
+  );
+  return { graphP, placesP, stateP, freshP, view: null };
+}
+if (typeof window !== 'undefined') {
+  window.__axTakeAtlasPreload = () => {
+    const p = atlasPreload;
+    atlasPreload = null;
+    return p;
+  };
+}
 /** Under Search the graph is still the page you are on: it rests, and one that is still loading goes on loading. */
 function cover(covered) {
   host.classList.toggle('on', G.shown && !covered);
@@ -83,9 +127,25 @@ function ensureHost() {
   if (host) return;
   host = h('div', { id: 'graph-host', 'aria-hidden': 'true' }, veil = h('div', { class: 'graph-veil', 'aria-hidden': 'true' }, h('span', { class: 'gv-name' })));
   document.body.append(host);
+  veil.addEventListener('click', e => {
+    if (G.ready || !G.gid) return;
+    const hit = e.target?.closest?.('.gv-sketch [data-id], .gv-sketch [data-land]');
+    if (!hit) return;
+    veil.querySelectorAll('.gv-hit.picked').forEach(el => el.classList.remove('picked'));
+    hit.classList.add('picked');
+    const id = hit.getAttribute('data-id');
+    const land = hit.getAttribute('data-land');
+    pendingSketchPress = id ? { gid: G.gid, kind: 'node', id } : land ? { gid: G.gid, kind: 'land', land } : null;
+  });
   // Search covers the whole window. The graph watches its host's visibility
   // to stop drawing and resume the same view, just as when leaving the page.
   heed('search:visibility', cover);
+  heed('theme', () => {
+    if (shown && shown.startsWith('last-')) {
+      veil.querySelector('.gv-pic')?.remove();
+      shown = null;
+    }
+  });
   addEventListener('resize', () => { if (G.shown) { place(); room(); } });
   heed('rail:layout', () => { if (G.shown) { place(); room(); } });
   heed('nav:changed', () => { if (G.shown) requestAnimationFrame(() => { place(); room(); }); });
@@ -115,8 +175,10 @@ function load(gid) {
     else forget(old);
   }
   G.gid = gid;
+  pendingSketchPress = null;
   const g = GRAPHS[gid];
   host.dataset.graph = gid;
+  if (gid === 'atlas' && !G.frames[gid] && !atlasPreload) atlasPreload = prefetchAtlas();
   const seen = veiled(gid);
   let rec = G.frames[gid];
   if (!rec) {
@@ -151,7 +213,18 @@ function wire(f, rec) {
   win.__axWired = true;
   forwardKeys(win);
   watchNames(doc, f);
-  for (const what of ['pointermove', 'pointerdown', 'keydown', 'wheel']) win.addEventListener(what, e => emit('here', e), { capture: true, passive: true }); // that you are here is not seen from outside the frame
+  for (const what of ['pointermove', 'pointerdown', 'keydown', 'wheel']) win.addEventListener(what, e => {
+    emit('here', e);
+    if (what !== 'pointermove' && G.gid && G.gid !== 'atlas' && shadows.has(G.gid)) {
+      requestAnimationFrame(() => {
+        if (G.gid && G.gid !== 'atlas' && shadows.has(G.gid) && (state.about || askOpen() || G.api()?.away?.())) {
+          cancelShadow(G.gid);
+          old = true;
+          updateInFlight = false;
+        }
+      });
+    }
+  }, { capture: true, passive: true }); // that you are here is not seen from outside the frame
   // It says when it is ready. If it cannot draw on this computer it says that on its own page, which is then shown.
   const cannot = () => {
     try { return !!f.contentDocument && [...f.contentDocument.querySelectorAll('#fail, #nogl')].some(e => e.getClientRects().length); }
@@ -194,7 +267,7 @@ export const closeGraphSelection = () => {
   if (find && legendOpen()) return readLegend(false), true;
   if (find?.close()) return true;
   if (putDown()) return true;
-  if (G.shown && G.ready && G.api()?.away?.()) {
+  if (G.shown && G.ready && (G.api()?.away?.() || G.api()?.atlas?.arranged?.userOnlyLand?.() >= 0)) {
     tell({ op: 'whole' });
     return true;
   }
@@ -204,6 +277,7 @@ const putDown = () => {
   if (!card || !card.close()) return false;
   state.about = null;
   tell({ op: 'clear', back: true });
+  if (old && !askOpen()) scheduleChange(null);
   return true;
 };
 // The card stands on the right and the line at the foot: what the graph shows you comes into the rest. By night its key is dark.
@@ -233,6 +307,12 @@ const graphRest = () => {
 window.addEventListener('message', ev => {
   const m = ev.data || {};
   if (m.type === 'graph.ready') {
+    const sh = shadowByWin(ev.source);
+    if (sh) {
+      if (Array.isArray(m.index)) sh.index = m.index;
+      finishShadow(sh);
+      return;
+    }
     const gid = G.gidOf(ev.source);
     if (gid) {
       wire(G.frames[gid].frame, G.frames[gid]);
@@ -241,13 +321,21 @@ window.addEventListener('message', ev => {
     }
     return;
   }
+  if (m.type === 'graph.controlled' && m.op === 'update') {
+    if (ev.source === G.win()) finishLiveUpdate(m.count);
+    return;
+  }
   if (m.type === 'graph.index') {
     const gid = G.gidOf(ev.source);
     if (gid && Array.isArray(m.nodes)) G.frames[gid].index = m.nodes;
     return;
   }
+  if (m.type === 'atlas.layout' && Array.isArray(m.lands)) {
+    firstSight().then(mod => mod.saveAtlasLayout(m.lands)).catch(() => {});
+    return;
+  }
   if (ev.source !== G.win()) return;
-  if (m.type === 'graph.whole') return void (old && changed());
+  if (m.type === 'graph.whole') return void (old && scheduleChange(null));
   if (m.type === 'graph.legend') {
     hear(m.on);
     if (m.on || !G.shown || document.activeElement !== G.frame || before === G.frame) return;
@@ -264,6 +352,7 @@ window.addEventListener('message', ev => {
     else card.close();
     state.about = m.node ? { ref: m.node.id, title: m.node.title } : null; // Ask is about it
     if (m.node) days?.chose(m.node.id);
+    else if (old && !askOpen() && !G.api()?.away?.()) scheduleChange(null);
   } else if (m.type === 'graph.link') {
     const { source, target } = m.link;
     card.link(m.link);
@@ -286,22 +375,30 @@ function applyPendingRestore(gid) {
 /** The last picture of a plain graph, or your books in pencil the first time (mind/first-sight.js, fetched when the graph is opened). */
 const firstSight = () => import('../mind/first-sight.js');
 const SOON = 2000; // however slow that is, the graph waits no longer
-const painted = () => new Promise(done => requestAnimationFrame(() => setTimeout(done)));
+const painted = () => Promise.race([
+  new Promise(done => requestAnimationFrame(() => setTimeout(done))),
+  new Promise(done => setTimeout(done, 32)),
+]);
 /** Settles once that can be seen. */
 const soon = there => Promise.race([there.then(painted, () => {}), new Promise(done => setTimeout(done, SOON))]);
 function atFirst(gid) {
+  const theme = document.documentElement.dataset.theme || 'mordant';
+  const light = document.documentElement.dataset.light === 'night' ? 'night' : 'day';
+  const key = `last-${gid}-${theme}-${light}`;
   const waits = () => G.gid === gid && !G.frames[gid]?.ready && !shown;
-  const byName = () => waits() && (veil.querySelector('.gv-name').textContent = GRAPHS[gid].name);
-  return firstSight().then(m => m.show(veil, gid, waits, src => shows({ plain: true, id: `last-${gid}` }, src))).then(there => there || byName(), byName);
+  const byName = () => waits() && gid !== 'atlas' && (veil.querySelector('.gv-name').textContent = GRAPHS[gid].name);
+  const pre = gid === 'atlas' ? atlasPreload : null;
+  return firstSight().then(m => m.show(veil, gid, waits, src => shows({ plain: true, id: key }, src), pre)).then(there => there || byName(), byName);
 }
 /** Keeps what it looks like now that it is drawn, if it is as it always opens. */
 function keepLook(gid, rec) {
+  if (isTrying()) return;
   const plain = () => G.frames[gid] === rec && G.gid === gid && G.shown && !rec.wears && !rec.asked && !hand.graphHeld(gid) && !state.about && !days;
   firstSight().then(m => m.keep(gid, rec.frame.contentWindow, plain)).catch(() => {}); // the next first sight is the one before, or the pencil
 }
 // ---------- the picture it wears ----------
 /** The one that is on, if it is of this graph. */
-const due = gid => (dressed()?.graph === gid ? dressed() : null);
+const due = gid => (trialGraph() ? null : dressed()?.graph === gid ? dressed() : null);
 /** Puts it on the graph, or takes it off, before you see it: what there is to wait for, or null when it wears what it should. */
 function dress(gid, expected = null) {
   const rec = G.frames[gid];
@@ -354,7 +451,7 @@ function takesOff() {
 }
 /** You put a picture on: that comes before what agents did to its graph, and before what one of them put there. */
 function puts(c, img) {
-  if (c.plain) store.set('graph.' + state.theme, c.graph); // one of the five as it is
+  if (c.plain) store.set('graph.of.' + state.theme, c.graph); // one of the five as it is
   hand.graphChosen();
   wear(c.plain ? null : c);
   if (hand.graphHeld(c.graph)) {
@@ -394,6 +491,18 @@ async function markReady(gid) {
   G.ready = true; host.dataset.state = 'ready'; hand.redraw();
   applyPendingRestore(gid);
   days?.ready();
+  const pressed = pendingSketchPress && pendingSketchPress.gid === gid ? pendingSketchPress : null;
+  pendingSketchPress = null;
+  if (pressed && G.shown && G.gid === gid) {
+    if (pressed.kind === 'node') {
+      const hash = parts.addressOf(pressed.id);
+      if (hash) openNode(hash, pressed.id);
+      else tell({ op: 'open', id: pressed.id });
+    } else if (pressed.kind === 'land') {
+      tell({ op: 'goLand', land: pressed.land });
+    }
+  }
+  if (G.shown && !pressed) find?.replay?.(); // what was pressed on the sketch goes before what was typed in Find
   keepLook(gid, rec);
 }
 
@@ -423,6 +532,13 @@ function forwardKeys(win) {
     if (e.button === 0 && closeAskOnOutside()) stop(e);
   }, true);
   win.addEventListener('keydown', e => {
+    if (isTrying() && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && /^(ArrowLeft|ArrowRight|Enter|Escape)$/.test(e.key)) {
+      stop(e);
+      if (G.frame) G.frame.blur();
+      window.focus();
+      handleTrialKey(e);
+      return;
+    }
     if (e.key === 'Escape' && askOpen()) {
       stop(e);
       if (G.frame) G.frame.blur();
@@ -440,6 +556,8 @@ function forwardKeys(win) {
     if (e.key === '?') { stop(e); run('keys'); return; }
     if (e.key === 'F1') { stop(e); run('guide'); return; }
     if (e.key === 'Escape') {
+      if (win.document.querySelector('#land-menu.on')) return;
+      if (win.graph?.atlas?.arranged?.userOnlyLand?.() >= 0) return;
       stop(e);
       document.body.dispatchEvent(new KeyboardEvent('keydown', { key: e.key, bubbles: true, cancelable: true }));
       return;
@@ -465,7 +583,7 @@ function forwardKeys(win) {
       along(e.shiftKey ? 'PageUp' : 'PageDown');
       return;
     }
-    if (!e.shiftKey && !e.altKey && !e.ctrlKey && (/^(Arrow(Up|Down|Left|Right)|Page(Up|Down))$/.test(e.key) || (days && ENDS.test(e.key))) && card) {
+    if (!e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && (/^(Arrow(Up|Down|Left|Right)|Page(Up|Down))$/.test(e.key) || (days && ENDS.test(e.key))) && card) {
       stop(e);
       if (G.frame) G.frame.blur();
       window.focus();
@@ -488,10 +606,14 @@ G.show = function (gid) {
     going.then(() => { if (G.frame === rec.frame && !rec.dead && !rec.dressing) host.dataset.state = 'ready'; });
   }
   requestAnimationFrame(place); place();
-  if (G.ready) room(gid);
+  if (G.ready) {
+    room(gid);
+    if (gid === 'atlas') G.post({ type: 'graph.control', op: 'shown' }, gid);
+  }
 };
 G.hide = function () {
   if (!host || !G.shown) return;
+  pendingSketchPress = null;
   G.shown = false; cover(false);
   // Focus must not stay in a hidden frame, or the next keys would go nowhere visible.
   if (document.activeElement && document.activeElement.tagName === 'IFRAME') { G.frame?.blur(); window.focus(); document.getElementById('main')?.focus({ preventScroll: true }); }
@@ -499,7 +621,8 @@ G.hide = function () {
   for (const id of Object.keys(G.frames)) {
     if (!G.frames[id].ready) forget(id);
   }
-  if (old) drop();
+  for (const id of [...shadows.keys()]) cancelShadow(id);
+  if (old || pendingDirty) drop();
 };
 G.post = function (msg, gid) { const w = G.win(gid); if (!w) return false; w.postMessage(msg, '*'); return true; };
 // ---------- the place ----------
@@ -513,23 +636,65 @@ function wide(on) {
 }
 export function chooseGraph(gid) {
   if (!GRAPHS[gid]) return;
-  store.set('graph.' + state.theme, gid);
+  store.set('graph.of.' + state.theme, gid);
+  const prev = store.get('graphs.recent', []);
+  const next = [gid, ...(Array.isArray(prev) ? prev.filter(x => x !== gid && GRAPHS[x]) : [])].slice(0, 4);
+  store.set('graphs.recent', next);
   hand.graphChosen();
   if (worn()) wear(null);
 }
+export function showTrialGraph(gid) {
+  if (!GRAPHS[gid] || !G.shown) return;
+  G.show(gid);
+}
+export function recentGraphs() {
+  const saved = store.get('graphs.recent', []);
+  return Array.isArray(saved) ? saved.filter(id => Boolean(GRAPHS[id])) : [];
+}
 
-// The archive changed: the frames kept from before show the old one, so they go, and the open one is drawn again.
-// While you have chosen something in it, are asking, or have gone nearer or aside in it, it stays as it is until you leave or see
-// all of it again: an answer is a change too, and the new drawing may have put everything elsewhere.
-// Active graph arrangements stay in hand.log and replay automatically when the fresh frame reports ready.
+// The archive changed:
+// - When the graph is hidden, drop cached frames immediately so returning opens fresh.
+// - While the graph is open, coalesce bursts (at most one update every ~2.4 s while changes keep arriving, plus one at the end).
+// - On the Atlas, changes flow into the living iframe in place (same iframe, view, choice, "Only this", drag, and Ctrl+Z stay).
+// - On older drawings (or any full redraw), the old frame stays visible until a shadow frame stands at the same view, then swaps softly.
+const GRAPH_KINDS = new Set(['note-doc', 'note-file', 'work', 'text', 'annotation', 'manuscript', 'memory', 'discovery']);
+const QUIET_MS = 350;
+const BURST_INTERVAL = 2400;
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 let old = false;
 let written = null; // whether there is a note of yours: asked when there is nothing else to draw
+let quietTimer = 0, burstTimer = 0, lastUpdateAt = 0, updateInFlight = false;
+let pendingChanges = [], pendingDirty = false;
+const shadows = new Map(); // gid -> shadowRec
+
+function shadowByWin(win) {
+  for (const sh of shadows.values()) {
+    try { if (!sh.dead && sh.frame.contentWindow === win) return sh; } catch {}
+  }
+  return null;
+}
+function cancelShadow(gid) {
+  const sh = shadows.get(gid);
+  if (!sh) return;
+  sh.dead = true;
+  shadows.delete(gid);
+  try { sh.frame.contentWindow?.stop?.(); } catch {}
+  try { sh.frame.src = 'about:blank'; } catch {}
+  sh.frame.remove();
+}
 function drop() {
   old = false;
   written = null;
+  clearTimeout(quietTimer); quietTimer = 0;
+  clearTimeout(burstTimer); burstTimer = 0;
+  pendingChanges = []; pendingDirty = false;
+  updateInFlight = false;
+  for (const id of [...shadows.keys()]) cancelShadow(id);
   Object.keys(G.frames).forEach(forget);
 }
 function forget(id) {
+  if (id === 'atlas') atlasPreload = null;
+  cancelShadow(id);
   const rec = G.frames[id];
   if (rec) {
     rec.dead = true;
@@ -541,13 +706,164 @@ function forget(id) {
   }
   if (G.gid === id) { G.frame = null; G.gid = null; G.ready = false; }
 }
-function changed() {
+function finishLiveUpdate(count) {
+  updateInFlight = false;
+  lastUpdateAt = Date.now();
+  if (foot && typeof count === 'number' && (count > 0) !== !foot.bare) {
+    firstOrLast();
+  }
+  if (pendingDirty) scheduleChange(null);
+}
+/** Double-buffered soft swap for drawings that must redraw whole: keeps old frame visible until new stands at the same view. */
+function swapFrame(gid) {
+  const prev = G.frames[gid];
+  if (!prev || prev.dead || !prev.ready) return;
+  cancelShadow(gid);
+  const g = GRAPHS[gid];
+  const snapView = G.api()?.view?.() ?? null;
+  const snapAway = Boolean(G.api()?.away?.());
+  const f = h('iframe', { class: 'graph-frame', 'data-shadow': '1', 'aria-label': g.name, tabindex: '-1', 'aria-hidden': 'true' });
+  const calm = reducedMotion();
+  Object.assign(f.style, {
+    opacity: '0',
+    pointerEvents: 'none',
+    transition: calm ? 'none' : 'opacity 220ms ease',
+    zIndex: '2',
+  });
+  const sh = { frame: f, url: g.url(), ready: false, dead: false, at: Date.now(), index: [], gid, snapView, snapAway };
+  shadows.set(gid, sh);
+  host.append(f);
+  f.addEventListener('load', () => { if (!sh.dead) wire(f, sh); });
+  f.src = sh.url;
+}
+async function finishShadow(sh) {
+  if (sh.dead || shadows.get(sh.gid) !== sh || !sh.frame.isConnected) return;
+  const gid = sh.gid;
+  const prev = G.frames[gid];
+  if (!G.shown || G.gid !== gid || !prev || prev.dead) {
+    cancelShadow(gid);
+    return;
+  }
+  wire(sh.frame, sh);
+  const c = due(gid);
+  if (c) {
+    sh.wears = pictureOf(c);
+    await putOn(sh, c);
+    if (sh.dead || shadows.get(gid) !== sh || !sh.frame.isConnected) return;
+  }
+  sh.ready = true;
+  // Re-read the live camera right before swapping so panning/zooming during load is never lost.
+  const curView = G.api()?.view?.() ?? sh.snapView;
+  const curAway = Boolean(G.api()?.away?.() ?? sh.snapAway);
+  const postTo = (msg) => { try { sh.frame.contentWindow?.postMessage(msg, '*'); } catch {} };
+  const stage = document.querySelector('.graph-stage')?.getBoundingClientRect();
+  const ft = document.querySelector('.gfoot')?.getBoundingClientRect();
+  postTo({ type: 'graph.control', op: 'room', right: card ? card.room() : 0, bottom: ft?.height ? Math.ceil(stage.bottom - ft.top) + 4 : 64, line: ft?.height ? Math.ceil(ft.right - stage.left) + 4 : 0, night: isNight() });
+  if (sh.url !== GRAPHS[gid].url()) {
+    postTo({ type: 'graph.control', op: 'late', on: isNight() });
+    sh.url = GRAPHS[gid].url();
+  }
+  if (curView != null) {
+    postTo({ type: 'graph.control', op: 'restore', view: curView, away: curAway });
+  }
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  if (sh.dead || shadows.get(gid) !== sh || !sh.frame.isConnected || G.gid !== gid) {
+    cancelShadow(gid);
+    return;
+  }
+  if (state.about || askOpen() || G.api()?.away?.()) {
+    cancelShadow(gid);
+    old = true;
+    updateInFlight = false;
+    return;
+  }
+  shadows.delete(gid);
+  delete sh.frame.dataset.shadow;
+  G.frames[gid] = sh;
+  G.frame = sh.frame;
+  G.ready = true;
+  host.dataset.state = 'ready';
+  hand.replayGraph(gid);
+  days?.ready();
+  sh.frame.style.pointerEvents = '';
+  sh.frame.style.opacity = '1';
+  const removeOld = () => {
+    sh.frame.style.zIndex = '';
+    sh.frame.style.transition = '';
+    prev.dead = true;
+    try { prev.frame.contentWindow?.stop?.(); } catch {}
+    try { prev.frame.src = 'about:blank'; } catch {}
+    prev.frame.remove();
+  };
+  if (reducedMotion()) removeOld();
+  else setTimeout(removeOld, 240);
+  finishLiveUpdate();
+}
+function flushChange() {
+  clearTimeout(quietTimer); quietTimer = 0;
+  clearTimeout(burstTimer); burstTimer = 0;
   const open = G.shown && G.gid;
-  if (open && (state.about || askOpen() || (!foot?.bare && G.api()?.away?.()))) { old = true; return; }
+  const changes = pendingChanges;
+  pendingChanges = [];
+  pendingDirty = false;
+  if (!open) {
+    drop();
+    return;
+  }
+  const rec = G.frames[open];
+  // Drop any parked hidden frames for other drawings so they open fresh later.
+  for (const id of Object.keys(G.frames)) {
+    if (id !== open) forget(id);
+  }
+  // Atlas updates in place on the living iframe: view, choice, "Only this", drag, and Ctrl+Z stay intact.
+  if (open === 'atlas' && rec && !rec.dead && rec.ready) {
+    old = false;
+    updateInFlight = true;
+    lastUpdateAt = Date.now();
+    G.post({ type: 'graph.control', op: 'update', changes: changes.length ? changes : null }, 'atlas');
+    days?.again();
+    // Safety release if iframe never answers (e.g. hidden mid-update).
+    setTimeout(() => { if (updateInFlight && Date.now() - lastUpdateAt >= 8000) finishLiveUpdate(); }, 8500);
+    return;
+  }
+  // Older drawings (or a still-loading frame): defer while card/Ask is open or you have zoomed/panned away, else soft double-buffered swap.
+  if (state.about || askOpen() || G.api()?.away?.()) {
+    old = true;
+    return;
+  }
+  if (rec && !rec.dead && rec.ready) {
+    old = false;
+    updateInFlight = true;
+    lastUpdateAt = Date.now();
+    swapFrame(open);
+    days?.again();
+    firstOrLast();
+    return;
+  }
   drop();
-  if (open) G.show(open);
+  G.show(open);
   days?.again();
-  if (open) firstOrLast();
+  firstOrLast();
+}
+function scheduleChange(changes) {
+  if (Array.isArray(changes) && changes.length) {
+    if (pendingChanges.length < 200) pendingChanges.push(...changes.slice(0, 200 - pendingChanges.length));
+  }
+  if (!G.shown || !G.gid) {
+    drop();
+    return;
+  }
+  pendingDirty = true;
+  if (updateInFlight) return;
+  clearTimeout(quietTimer);
+  quietTimer = setTimeout(flushChange, QUIET_MS);
+  if (!burstTimer) {
+    const wait = Math.max(QUIET_MS, BURST_INTERVAL - (Date.now() - lastUpdateAt));
+    burstTimer = setTimeout(flushChange, wait);
+  }
+}
+function changed(payload) {
+  scheduleChange(payload?.changes || null);
 }
 /** There is nothing in the archive but, perhaps, notes of yours. */
 let foot = null; // of the open graph: { bare, again }
@@ -561,15 +877,27 @@ async function firstOrLast() {
 const anyNote = () => api('GET', '/api/graph?notesLimit=1').then(g => g.slice.total > 0, () => null); // null: nobody can say
 const onlyNotes = () => !A.works.length && !(A.manuscripts || []).length && !(A.memories || []).length;
 heed('archive:changed', changed);
-heed('notes:changed', ({ words }) => { if (!words) changed(); }); // a word mended in a note leaves the graph as you left it
+heed('notes:changed', e => { if (!e?.words) changed(e); }); // a word mended in a note leaves the graph as you left it
+heed('elsewhere', ({ changes, own } = {}) => {
+  if (own) return;
+  if (changes && !changes.some(c => GRAPH_KINDS.has(c.kind))) return;
+  scheduleChange(changes || null);
+});
 
 let left = null; // how far the days were when another theme came
 let pendingRestore = null; // saved camera & selection when returning to Graph via Back/Forward
-const shownNow = () => (GRAPHS[hand.layout.graph] ? hand.layout.graph : currentGraph());
+const shownNow = () => {
+  const tg = trialGraph();
+  if (tg && GRAPHS[tg]) return tg;
+  return GRAPHS[hand.layout.graph] ? hand.layout.graph : currentGraph();
+};
 /** The card and Find come with the first visit: the rest of this file is wanted as the app opens. */
 let parts = null;
 export const prepare = () => (parts ? null : import('../mind/graph-card.js').then(m => { parts = m; }));
 export function mount(main, route, app) {
+  if (shownNow() === 'atlas' && !G.frames['atlas'] && !atlasPreload && state.route.arg !== 'pictures' && state.route.arg !== 'days') {
+    atlasPreload = prefetchAtlas();
+  }
   const bare = onlyNotes() && !written; // the sky without a bird, the globe without land: it waits for a book
   if (bare) {
     if (written === null) {
@@ -674,6 +1002,10 @@ export function mount(main, route, app) {
       if (slash(e)) return true;
       const t = e.target;
       if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.closest?.('.mind-menu, .menu-list, #finder, .dlg, #hand'))) return false;
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z' && shownNow() === 'atlas') {
+        tell({ op: e.shiftKey ? 'redo' : 'undo' });
+        return true;
+      }
       if (e.ctrlKey || e.metaKey || e.altKey) return false;
       if (e.shiftKey && PAN[e.key]) { const [dx, dy] = PAN[e.key]; tell({ op: 'pan', dx, dy }); return true; }
       if (e.key === '+') { tell({ op: 'nearer' }); return true; }

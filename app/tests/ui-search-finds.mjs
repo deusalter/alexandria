@@ -99,7 +99,7 @@ try {
   });
   await runner.check('the bar beside a long passage stands in the margin, and Open ends where Close does', async () => {
     await type('lantern'); await page.waitForFunction(() => { const e = document.querySelector('.fi-see'); return e.scrollHeight > e.clientHeight + 40; });
-    const far = await page.evaluate(() => { const right = (e) => e.getBoundingClientRect().right, see = document.querySelector('.fi-see'), open = right(see.querySelector('.fi-go .primary')); return { bar: see.getBoundingClientRect().left + see.clientLeft + see.clientWidth - open, end: right(document.querySelector('.fi-field')) - open, out: right(see) - innerWidth }; });
+    const far = await page.evaluate(() => { const right = (e) => e.getBoundingClientRect().right, sheet = document.querySelector('.fi-sheet'), see = document.querySelector('.fi-see'), open = right(see.querySelector('.fi-go .primary')), sheetInnerRight = right(sheet) - (parseFloat(getComputedStyle(sheet).borderRightWidth) || 0); return { bar: see.getBoundingClientRect().left + see.clientLeft + see.clientWidth - open, end: right(document.querySelector('.fi-field')) - open, out: right(see) - sheetInnerRight }; });
     ok(far.bar >= 20 && Math.abs(far.end) <= 1 && Math.abs(far.out) <= 1, JSON.stringify(far));
     // Nor can it be moved sideways. These browsers draw no bar: an edge as wide takes the same room.
     const aside = await page.evaluate(() => { const see = document.querySelector('.fi-see'); see.style.borderRight = '15px solid transparent'; see.scrollLeft = 50; const by = see.scrollLeft; see.style.borderRight = ''; see.scrollLeft = 0; return by; });
@@ -234,7 +234,7 @@ try {
   });
   await runner.check('a part of Settings, moving in from Obsidian, a way to add and an export are found by name, and listed only then', async () => {
     const list = await type(''); ok(list.length <= 3 && !list.includes('Sources') && !list.some((r) => /^(Backup|Trash|Kindle)/.test(r)), 'before you type: ' + list.join(' / '));
-    for (const [name, row, to] of [['backup', /^Backup Settings$/, '#settings/backup'], ['obsidian', /^Move in from Obsidian Notes$/, '#human-memory/movein'], ['trash', /^Trash Notes$/, '#human-memory/trash'], ['export', /^Export Field Notes on Ice$/, '#export/' + manuscript.id], ['codex', /^Agents Settings$/, '#settings/agents']]) {
+    for (const [name, row, to] of [['backup', /^Backup Settings$/, '#settings/backup'], ['obsidian', /^Bring in a folder Notes$/, '#human-memory/movein'], ['trash', /^Trash Notes$/, '#human-memory/trash'], ['export', /^Export Field Notes on Ice$/, '#export/' + manuscript.id], ['codex', /^Agents Settings$/, '#settings/agents']]) {
       const first = (await type(name))[0]; ok(row.test(first), `${name}: ${(await rows()).join(' / ')}`); await page.keyboard.press('Enter'); await page.waitForFunction((to) => location.hash === to, to).catch(async () => { throw new Error(`${name} leads to ${await at()}`); });
     }
     ok(/^Kindle highlights Add from$/.test((await type('kindle'))[0]), (await rows()).join(' / ')); await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Enter')]);

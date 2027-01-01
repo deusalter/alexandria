@@ -1,11 +1,12 @@
 /* Mordant — theme manifest and slots. Ported from design/directions/04-illuminated. */
 import * as kit from '../../js/theme-kit.js';
-import { shelf } from './shelf.js';
-import { vine } from './vine.js';
-import { Wash } from './wash.js';
 
-// The router also moves by pushState, without a browser hashchange.
-kit.onRoute(Wash.arrive);
+let washPromise = null;
+const loadWash = () => (washPromise ??= import('./wash.js').then(({ Wash }) => {
+  // The router also moves by pushState, without a browser hashchange.
+  kit.onRoute(Wash.arrive);
+  return Wash;
+}, e => { washPromise = null; throw e; }));
 
 // Pools of colour that ran to the edges of the sheet: [pigment, side, y as a part of the sheet, size, seed, reach], in units.
 // Each is painted around its own middle on a strip laid along the line where words begin, so it has one shape in every window and
@@ -14,7 +15,7 @@ const POOLS = { ochre: [.95, .72, .3], rose: [.93, .55, .45], sage: [.62, .75, .
 const EDGES = [['sage', 'right', .2, 84, 9, 71], ['ochre', 'left', .42, 92, 0, 82], ['rose', 'right', .74, 96, 10, 101], ['slate', 'left', .8, 84, 10, 95]];
 const WIDE = 126, HIGH = 400, PAST = 36, ABOVE = 170; // of a strip; what of it lies past the line, and above the middle
 let pools = null; // painted once for a scale and a light, away from the page, then carried from place to place
-function washes(host) {
+function washes(Wash, host) {
   const u = kit.scale, night = kit.state.light === 'night', key = [u, night].join();
   if (pools?.key === key) { host.prepend(pools.el); return; }
   pools?.stop();
@@ -41,15 +42,16 @@ kit.registerTheme({
   graph: 'cloisonne', outlines: true,
   reading: 'The book is set in type. Your words stand in relief, in earth ink, on the right. An agent’s words are white letters bitten out of its own ground: Prussian and stippled for Claude Code, green-black and ruled for Codex, madder and blotted for Antigravity. A dotted edge is an inference. On the shelf, what grows from a spine is how much you have marked it. In a chapter, every passage you mark opens a blossom, and a note puts out leaves.',
   slots: {
+    bar: kit.later(() => import('./bar.js').then((m) => m.bar)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
     day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('100px "IM Fell Double Pica"', '0123456789')]).then(([m]) => m.day)),
     here: kit.later(() => import('./strand.js').then((m) => m.here)),
     opening: kit.later(() => import('./opening.js').then((m) => m.opening)),
-    shelf(el, ctx) { shelf(el, ctx); if (!ctx.plate) washes(el.closest('.page')); }, // on the Library's own sheet, where the books are painted
-    ornament(el, ctx) { if (!['graph', 'library'].includes(ctx.surface)) washes(el); },
-    furniture: vine,
+    shelf: kit.later(() => Promise.all([import('./shelf.js'), loadWash()]).then(([{ shelf }, Wash]) => (el, ctx) => { shelf(el, ctx); if (!ctx.plate) washes(Wash, el.closest('.page')); })), // on the Library's own sheet, where the books are painted
+    ornament: kit.later(() => loadWash().then((Wash) => (el, ctx) => { if (!['graph', 'library'].includes(ctx.surface)) washes(Wash, el); })),
+    furniture: kit.later(() => import('./vine.js').then((m) => m.vine)),
   },
   decorate(main, { surface, light }) {
     if (surface !== 'human-memory') return; const night = light === 'night'; import('./margin.js').then((m) => m.margin(main, night), () => {});

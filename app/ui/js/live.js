@@ -43,7 +43,7 @@ function busy() {
     || !!pageOne('input:focus, select:focus, [contenteditable]:focus, .ix-find:not(:placeholder-shown), .adding-url-in:not(:placeholder-shown), .menu-list')
     || !!document.querySelector('[role=menu]:not([hidden])')
     // Your days keep your words when the page is drawn again (mind/daybook.js), and a box there you have not written in holds none.
-    || pageAll('textarea').some(t => t.checkVisibility() && (t === document.activeElement ? !(t.matches('.days .db-write:not([data-typed])') && !t.value) && !t.closest('[data-ready]') : !t.matches('.days .db-write, .days .md-edit')));
+    || pageAll('textarea').some(t => t.checkVisibility() && (t === document.activeElement ? !(t.matches('.days .db-write:not([data-typed])') && !t.value) && !t.closest('[data-ready]') : !t.matches('.days .db-write, .days .md-edit, .bs-note-box')));
 }
 /** Words chosen, or a note open, in the book beside a manuscript. */
 function inHand(where) {
@@ -58,7 +58,7 @@ function show() {
   if (state.place?.follow) { state.place.follow(); return; }
   if (state.route.surface !== 'library' && !(state.route.surface === 'human-memory' && days())) return;
   const at = inPage(document.activeElement) ? document.activeElement : null;
-  const name = x => [x.tagName, x.getAttribute('href') || x.getAttribute('aria-label') || x.textContent, x.getAttribute('role')].join();
+  const name = x => [x.tagName, x.getAttribute('href') || '', x.getAttribute('aria-label') || x.textContent, x.getAttribute('role')].join('\0');
   const was = at && name(at);
   redraw();
   const same = at && pageAll('a[href], button, [tabindex]').find(x => name(x) === was);
@@ -110,7 +110,7 @@ function reading(count) {
   const done = count?.indexedNotes ?? count?.files, total = count?.totalNotes ?? count?.total;
   // A rebuild can finish without ever needing a folder counter. Otherwise
   // notes:changed below already asks Search for the final results.
-  emit('search:reading', { active: !!count, counted: !slot.hidden });
+  emit('search:reading', { active: !!count, counted: !slot.hidden, done: done || 0, total: total || 0 });
   if (!total) {
     if (slot.hidden) return;
     slot.hidden = true;

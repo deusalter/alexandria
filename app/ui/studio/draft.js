@@ -14,6 +14,15 @@ const WHOLE = [['input.paste', 'pasted'], ['input.drop', 'pasted'], ['input.quot
 const PAUSE = 800, LONGEST = 5000, KEEP = 300, UNDO = 20000, AGAIN = [2000, 5000, 15000, 30000];
 // Words as they are written here. The empty lines a file ends with are not shown, and go back as they were.
 const plain = (t) => t.replace(/\r\n?/g, '\n').replace(/\n+$/, ''), tailOf = (t) => /\n*$/.exec(t.replace(/\r\n?/g, '\n'))[0];
+const tailsOf = (state) => {
+  const out = {};
+  for (const s of sections(state)) {
+    if (s.kind !== 'chapter') continue;
+    const t = tailOf(bodyOf(state, s));
+    if (t) out[nn(s.n)] = t;
+  }
+  return Object.keys(out).length ? out : null;
+};
 // Tells whether two texts are the same without keeping either.
 const print = (doc) => { const s = doc.toString(); let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return (h >>> 0).toString(36) + '.' + s.length; };
 
@@ -24,7 +33,7 @@ export async function openDraft(id, o) {
   try { return await load(id, o, key, free, both); } catch (e) { free(); throw e; }
 }
 async function load(id, o, KEY, free, both) {
-  const url = '/api/manuscripts/' + encodeURIComponent(id), got = await o.api('GET', url + '/draft');
+  const url = '/api/manuscripts/' + encodeURIComponent(id), got = o.initialDraft || await o.api('GET', url + '/draft');
   // The title and the numbers count everywhere at once: `sure` is what the archive has said, `asked` what is on its way to it, `given` what it took.
   let sure = got.manuscript, meta = sure; const asked = [], given = [], told = (outside) => { meta = Object.assign({}, sure, ...asked); o.onMeta?.(meta, outside); }, says = (m, since = given.length, outside = false) => { sure = Object.assign({}, m, ...given.slice(since)); told(outside); };
   let nextN = got.nextN, st = null, dead = false, had = new Map(), order = '';
@@ -57,7 +66,39 @@ async function load(id, o, KEY, free, both) {
     for (const e of first) if (e.kind === 'chapter') nextN = Math.max(nextN, e.n + 1);
   }
   let came = Array.isArray(kept?.came) ? kept.came : [];
-  const doc = join(first, texts), mine = print(doc), undo = [found?.undo, got.undo?.state].find((u) => u && u.print === mine) || null;
+  let doc = join(first, texts), mine = print(doc), undo = [found?.undo, got.undo?.state].find((u) => u && u.print === mine) || null;
+  if (!undo) {
+    for (const u of [found?.undo, got.undo?.state]) {
+      if (!u?.print || !u.tails || typeof u.tails !== 'object') continue;
+      const nextTexts = { ...texts };
+      let changedAny = false;
+      for (const [k, extra] of Object.entries(u.tails)) {
+        if (typeof extra !== 'string' || !/^\n+$/.test(extra) || !(k in nextTexts)) continue;
+        const h = had.get(k);
+        if (kept && k in kept.texts) continue;
+        if (h && h.tail.length >= extra.length) {
+          nextTexts[k] = nextTexts[k] + extra;
+          changedAny = true;
+        }
+      }
+      if (!changedAny) continue;
+      const nextDoc = join(first, nextTexts);
+      if (print(nextDoc) === u.print) {
+        for (const [k, extra] of Object.entries(u.tails)) {
+          if (typeof extra !== 'string' || !/^\n+$/.test(extra) || !(k in texts)) continue;
+          const h = had.get(k);
+          if (!(kept && k in kept.texts) && h && h.tail.length >= extra.length) {
+            texts[k] = nextTexts[k];
+            had.set(k, { ...h, body: nextTexts[k], tail: h.tail.slice(extra.length) });
+          }
+        }
+        doc = nextDoc;
+        mine = u.print;
+        undo = u;
+        break;
+      }
+    }
+  }
 
   // ---- what is not in the archive yet ----
   function dirty(state) {
@@ -75,7 +116,8 @@ async function load(id, o, KEY, free, both) {
     const it = { at: new Date(wrote || Date.now()).toISOString(), base: revs(), ...(!clean && { was: JSON.parse(order) }), order: now, texts: Object.fromEntries(words.map(([k, b]) => [k, b])), ...(came.length && !clean && { came }), ...(clean && { clean }) };
     const keep = (x) => { try { const s = JSON.stringify(x); o.local.setItem(KEY, s); copy = s; o.onKept?.(); return true; } catch { return false; } };   // no room
     // The words first: a long undo history takes a moment to pack, and a window that closes may not have it.
-    const safe = !clean && keep(it), u = withUndo && packUndo(st); if ((u && keep({ ...it, undo: { print: print(st.doc), ...u } })) || safe || (clean && keep(it))) return;
+    const safe = !clean && keep(it), u = withUndo && packUndo(st), tails = u && tailsOf(st);
+    if ((u && keep({ ...it, undo: { print: print(st.doc), ...(tails && { tails }), ...u } })) || safe || (clean && keep(it))) return;
     nowhere = !clean;
   }
 
@@ -90,7 +132,7 @@ async function load(id, o, KEY, free, both) {
   const missing = () => `${lost.length} chapters have lost their words here. The archive still has them.`;
   let nowhere = false;                               // the archive has not taken the words, and this browser has no room for them
   let wrote = Date.parse(kept?.at) || 0;             // when the last word was written, not when it was last kept
-  let denied = false, elsewhere = false, met = 0, since = 0, timer = 0, keeping = 0, busy = null, again = false, tries = 0, undoing = 0, undone = '', trouble = null;
+  let denied = false, elsewhere = false, met = 0, since = 0, timer = 0, keeping = 0, busy = null, again = false, tries = 0, undoing = 0, undone = '', undoUrgent = false, trouble = null;
   const say = (t) => { if (t !== trouble) { trouble = t; o.onTrouble?.(t); } };
   const stay = () => nowhere ? 'Keep this window open.' : 'Your words are kept in this window.';
   function changed(u) {
@@ -115,12 +157,16 @@ async function load(id, o, KEY, free, both) {
   }
   async function once() {
     const state = st; if (!state) return true; const all = dirty(state); lost = emptied(state, all); const words = all.filter(([k]) => !lost.includes(k)), now = sent(state), named = JSON.stringify(now); if (!words.length && named === order) { since = 0; if (!lost.length) came = []; say(lost.length ? missing() : null); journal(); return !lost.length; }
+    const emptiedAny = words.some(([k, body]) => !body.trim() && had.get(k)?.body.trim());
+    if (emptiedAny) undoUrgent = true;
     const whole = came, taken = given.length; tried.add(named);
     try {
+      o.onSaving?.();
       const r = await o.api('PUT', url + '/draft', { base: revs(), order: now, ...(orderRev !== undefined && { orderRev }), texts: Object.fromEntries(words.map(([k, b, end, tail]) => [k, (b + tail).replaceAll('\n', end).toWellFormed()])), ...(whole.length && { came: whole }) }); came = came.filter((c) => !whole.includes(c));
       for (const [k, body, end, tail] of words) { had.set(k, { body, end, tail, rev: r.revs[k] }); meant.delete(k); } order = named; orderRev = r.orderRev; saves++; tried.clear(); met = 0; tries = 0; since = 0; denied = false; say(lost.length ? missing() : null);
       const here = new Set(now.filter((e) => e.n != null).map((e) => nn(e.n))); for (const k of had.keys()) if (!here.has(k)) had.delete(k);
-      says(r.manuscript, taken); o.onSaved?.(); if (st.doc === state.doc && !lost.length) touched.clear(); journal(); undoing ||= setTimeout(keepUndo, UNDO);
+      says(r.manuscript, taken); o.onSaved?.(); if (st.doc === state.doc && !lost.length) touched.clear();
+      if (undoUrgent) { undoUrgent = false; journal(true); keepUndo(); } else { journal(); undoing ||= setTimeout(keepUndo, UNDO); }
       if ([...had].some(([k, v]) => r.revs[k] && v.rev !== r.revs[k])) elsewhere = true;
       return !lost.length;
     } catch (e) {
@@ -133,8 +179,8 @@ async function load(id, o, KEY, free, both) {
     }
   }
   async function keepUndo() {
-    clearTimeout(undoing); undoing = 0; if (!st || !settled(st)) return; const mark = print(st.doc); if (mark === undone) return; const u = packUndo(st);
-    if (u) try { await o.api('PUT', url + '/undo', { revs: revs(), state: { print: mark, ...u } }); undone = mark; } catch { /* only the undo history is lost */ }
+    clearTimeout(undoing); undoing = 0; if (!st || !settled(st)) return; const mark = print(st.doc); if (mark === undone) return; const u = packUndo(st), tails = u && tailsOf(st);
+    if (u) try { await o.api('PUT', url + '/undo', { revs: revs(), state: { print: mark, ...(tails && { tails }), ...u } }); undone = mark; } catch { /* only the undo history is lost */ }
   }
 
   // ---- what changed elsewhere ----
@@ -208,7 +254,7 @@ async function load(id, o, KEY, free, both) {
   addEventListener('pagehide', leave); document.addEventListener('visibilitychange', back); addEventListener('focus', back);
 
   return {
-    id, doc, undo, more, get meta() { return meta; }, get trouble() { return trouble; }, get refused() { return denied; }, get lost() { return lost; }, get kept() { return !!kept; }, changed, save, check, follow, settled: () => !st || settled(st),
+    id, doc, undo, more, get meta() { return meta; }, get trouble() { return trouble; }, get refused() { return denied; }, get lost() { return lost; }, get kept() { return !!kept; }, isTouched: (n) => touched.has(Number(n)), changed, save, persistUndo() { undoUrgent = true; journal(true); if (st && settled(st)) keepUndo(); }, check, follow, settled: () => !st || settled(st),
     async start(state) { st = state; if (crossed.length || renamed) await keepOther(crossed, (key) => had.get(key).rev, renamed).catch(() => { for (const key of crossed) had.get(key).rev = kept.base[key]; if (renamed) { order = JSON.stringify(kept.was); orderRev = ''; } }); else if (both) o.onOutside?.(both); if (found) { if (settled(st)) journal(); else later(); } },
     // What to do about chapters that have lost their words: put them back as the archive has them, or leave them empty there too.
     bringBack() { const all = lost.map((k) => { const s = sectionOf(st, 'chapter', Number(k)); return s && rewrite(st, s.i, had.get(k).body); }).filter(Boolean); if (all.length) o.apply(change(st, all.map((x) => x.changes), { userEvent: 'structure.kept', annotations: [structural.of(true), isolateHistory.of('full')] })); return save(); },

@@ -268,7 +268,7 @@ await check('three sittings span the gap even when the last returns to an earlie
     const { eveningSpan } = await import('/ui/js/places/your-reading.js');
     return eveningSpan([{ p0: 4, p1: 5 }, { p0: 11, p1: 12 }, { p0: 4, p1: 5 }]);
   });
-  equal(span, 'p. 4 to 12', 'the middle sitting extends the range');
+  equal(span, 'p.\u00a04 to 12', 'the middle sitting extends the range');
 });
 
 await check('the saved place moves pages, time and ribbon both forward and back', async () => {
@@ -396,6 +396,16 @@ await check('today and pointed candle leaves never cross a flame, header, or (wi
         await p.locator(`.cd-hit[data-date="${date}"]`).dispatchEvent('pointerleave');
       }
     }
+    if (theme === 'mordant') {
+      // Hovering immediately after a resize (before ResizeObserver ticks) must still sync candle hitboxes and follow callout.
+      await p.setViewportSize({ width: 1920, height: 1080 });
+      await p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      await p.setViewportSize({ width: 2560, height: 1440 });
+      await p.locator('.cd-hit[data-date="2026-12-01"]').dispatchEvent('pointerenter');
+      await p.waitForSelector('.cd-follow');
+      await checkGeometry(p, 'mordant-day immediate-resize 2560x1440 hover 2026-12-01');
+      await p.locator('.cd-hit[data-date="2026-12-01"]').dispatchEvent('pointerleave');
+    }
     await p.context().close();
   }
 
@@ -440,6 +450,90 @@ await check('today and pointed candle leaves never cross a flame, header, or (wi
   ok(!/\b0\s+pages\s+an\s+hour\b/i.test(zeroPace), 'zero pages an hour omitted while index has no chapter words: ' + zeroPace);
   ok(/words\s+a\s+minute/i.test(zeroPace), 'known words a minute still shown: ' + zeroPace);
   await pZero.context().close();
+});
+
+await check('Proof candle canvas reuses buffers cleanly across resize with zero stale pixels', async () => {
+  const p = await t.page('#your-reading', { ready: '.cd-hit', w: 1280, h: 800, query: '?theme=proof&light=night' });
+  await p.waitForSelector('.cd-book-left, .cd-book-pages', { timeout: 5000 }).catch(() => {});
+  await p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const copyHash = () => p.evaluate(() => {
+    const c = document.querySelector('.cd-stage canvas');
+    const tmp = document.createElement('canvas');
+    tmp.width = c.width; tmp.height = c.height;
+    tmp.getContext('2d').drawImage(c, 0, 0);
+    const d = tmp.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, tmp.width, tmp.height).data;
+    let h = 2166136261, nz = 0;
+    for (let i = 0; i < d.length; i++) { if (d[i]) nz++; h = Math.imul(h ^ d[i], 16777619) >>> 0; }
+    return { w: c.width, h: c.height, nz, hash: h };
+  });
+  const first = await copyHash();
+  ok(first.nz > 5000, 'Proof stage drew visible halftone candles');
+  await p.setViewportSize({ width: 1024, height: 700 });
+  await p.waitForFunction((w) => document.querySelector('.cd-stage canvas')?.width !== w, first.w);
+  await p.setViewportSize({ width: 1280, height: 800 });
+  await p.waitForFunction((w) => document.querySelector('.cd-stage canvas')?.width === w, first.w);
+  await p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const again = await copyHash();
+  equal(again, first, 'restored viewport matches initial Proof canvas pixel for pixel');
+});
+
+await check('Legenda and Lucubration paint theme-matched unburnt wax at night and day', async () => {
+  const sampleWax = async (theme, light) => {
+    const p = await t.page('#library', { ready: '.lib-lead', w: 1440, h: 900, query: `?theme=${theme}&light=${light}` });
+    await p.clock.setFixedTime(new Date('2026-12-31T22:30:00Z'));
+    await p.evaluate(() => { location.hash = '#your-reading'; });
+    await p.waitForSelector('.cd-hit');
+    await p.waitForSelector('.cd-wax-left');
+    await p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const stats = await p.evaluate(() => {
+      const c = document.querySelector('.cd-stage canvas');
+      const cr = c.getBoundingClientRect();
+      const lr = document.querySelector('.cd-wax-left').getBoundingClientRect();
+      const sx = c.width / cr.width, sy = c.height / cr.height;
+      const cx = Math.round((lr.left + lr.width / 2 - cr.left) * sx);
+      const y0 = Math.round((lr.bottom + 28 - cr.top) * sy);
+      const y1 = Math.min(c.height - 20, y0 + Math.round(140 * sy));
+      const halfW = Math.max(4, Math.round(12 * sx));
+      const ctx = c.getContext('2d', { willReadFrequently: true });
+      const data = ctx.getImageData(Math.max(0, cx - halfW), y0, halfW * 2, Math.max(10, y1 - y0)).data;
+      let warm = 0, chromaSum = 0, n = 0, lumaMin = 255, lumaMax = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const a = data[i + 3];
+        if (a < 80) continue;
+        const r = data[i], g = data[i + 1], b = data[i + 2];
+        const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+        if (luma < lumaMin) lumaMin = luma;
+        if (luma > lumaMax) lumaMax = luma;
+        const ch = Math.max(r, g, b) - Math.min(r, g, b);
+        chromaSum += ch;
+        if (r - b >= 18) warm++;
+        n++;
+      }
+      return { n, avgChroma: n ? chromaSum / n : 0, warmFrac: n ? warm / n : 0, lumaSpan: lumaMax - lumaMin };
+    });
+    await p.context().close();
+    return stats;
+  };
+
+  const lgNight = await sampleWax('legenda', 'night');
+  ok(lgNight.n > 200, `Legenda night unburnt wax rendered (${lgNight.n} px)`);
+  ok(lgNight.avgChroma >= 18 && lgNight.lumaSpan >= 45, `Legenda night unburnt wax shows hatched colour & contrast (${JSON.stringify(lgNight)})`);
+
+  const lucNight = await sampleWax('lucubration', 'night');
+  ok(lucNight.n > 200, `Lucubration night unburnt wax rendered (${lucNight.n} px)`);
+  ok(lucNight.warmFrac >= 0.45 && lucNight.lumaSpan >= 55, `Lucubration night unburnt wax shows warm beeswax chiaroscuro (${JSON.stringify(lucNight)})`);
+
+  const lgDay = await sampleWax('legenda', 'day');
+  ok(lgDay.n > 200 && lgDay.avgChroma >= 12, `Legenda day unburnt wax rendered (${JSON.stringify(lgDay)})`);
+
+  const lucDay = await sampleWax('lucubration', 'day');
+  ok(lucDay.n > 200 && lucDay.warmFrac >= 0.35, `Lucubration day unburnt wax rendered (${JSON.stringify(lucDay)})`);
+
+  const mdNight = await sampleWax('mordant', 'night');
+  ok(mdNight.n > 200 && mdNight.warmFrac >= 0.45 && mdNight.avgChroma >= 25 && mdNight.lumaSpan >= 35, `Mordant night unburnt wax shows carved chiaroscuro & madder band (${JSON.stringify(mdNight)})`);
+
+  const mdDay = await sampleWax('mordant', 'day');
+  ok(mdDay.n > 200 && mdDay.lumaSpan >= 55, `Mordant day unburnt wax shows burin hatching contrast (${JSON.stringify(mdDay)})`);
 });
 
 // Clean up any leftover month files created by readings(70)

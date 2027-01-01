@@ -1,7 +1,8 @@
+import fs from 'node:fs/promises';
 import { preview, putAway } from '../notes/put-away.mjs';
-import { lookupClientKey } from '../idempotency.mjs';
+import { listDailyNotes } from '../notes/daily.mjs';
+import { lookupClientKey, rememberClientKey } from '../idempotency.mjs';
 import { makeNote, destination, evaluate, learnFolder, projectAt } from '../notes/filing.mjs';
-import { followRules } from '../agents/project-rules.mjs';
 import { notifyArchiveChanged } from '../archive.mjs';
 import { refsFollow } from '../notes/followed.mjs';
 import path from 'node:path';
@@ -16,6 +17,7 @@ import {
   saveAttachment,
   readAttachment,
   moveNoteOrFolder,
+  moveNotesBatch,
   trashPath,
   listTrash,
   restoreTrash,
@@ -28,6 +30,7 @@ import {
   searchNotes,
 } from '../notes/store.mjs';
 import { safePath } from '../notes/safe-names.mjs';
+import { splitNote, undoSplitNote } from '../notes/split.mjs';
 import {
   agentAccess, readPrivacyDoc,
   getNotesPrivacy,
@@ -36,22 +39,26 @@ import {
 } from '../notes/privacy.mjs';
 import { noteThatWas } from '../history/engine.mjs';
 import { openNoteIndex, syncNoteIndex } from '../notes/index-db.mjs';
-import { renamedInAsked } from '../team/asked.mjs';
 import { inTurn } from '../turns.mjs';
-import {
-  validateObsidianVaultPath,
-  validateFolderChoices,
-  dryRunObsidianVault,
-  importObsidianVault,
-  listObsidianReports,
-  stopObsidianImport,
-  getObsidianImportProgress,
-  registerPendingObsidianImport,
-  releasePendingObsidianImport,
-  recordObsidianImportFailure,
-  movedChapter,
-} from '../notes/obsidian.mjs';
 import { whatArrived } from '../notes/arrival.mjs';
+
+let obsidianModPromise = null;
+const loadObsidian = () => (obsidianModPromise ||= import('../notes/obsidian.mjs'));
+let askedModPromise = null;
+const loadAsked = () => (askedModPromise ||= import('../team/asked.mjs'));
+let projectRulesModPromise = null;
+const loadProjectRules = () => (projectRulesModPromise ||= import('../agents/project-rules.mjs'));
+async function followRules(archiveDir, ...args) {
+  try {
+    await fs.access(path.join(archiveDir, 'memory', 'project-rules.json'));
+  } catch {
+    return;
+  }
+  const mod = await loadProjectRules();
+  await mod.followRules(archiveDir, ...args);
+}
+let mentionsModPromise = null;
+const loadMentions = () => (mentionsModPromise ||= import('../notes/mentions.mjs'));
 import {
   listTemplates,
   getTemplate,
@@ -63,7 +70,6 @@ import {
   restoreTemplate,
 } from '../notes/templates.mjs';
 import { getCast } from '../notes/cast.mjs';
-import { getMentions } from '../notes/mentions.mjs';
 import { getDaysLeading } from '../notes/in-days.mjs';
 import { getQuotedPassages, getQuotingNotes } from '../notes/quoted.mjs';
 import { MAX_UPLOAD_BYTES } from '../http.mjs';
@@ -98,6 +104,17 @@ async function asKept(relPath, read) {
 }
 
 export const routes = [
+  // List Obsidian-style daily notes in memory/notes/ (read-only) for the Daybook
+  {
+    method: 'GET',
+    path: '/api/notes/daily',
+    async handler(_req, res, { archiveDir, query, sendJson }) {
+      const sync = parseBoolParam(query.get('sync'), false);
+      const result = await listDailyNotes(archiveDir, { sync });
+      sendJson(res, 200, result);
+    },
+  },
+
   // One-level folder tree + trail + counts
   {
     method: 'GET',
@@ -137,7 +154,7 @@ export const routes = [
       const sync = parseBoolParam(query.get('sync'), false);
       const among = query.getAll('path'); // these notes and no others, in this order
       const list = () => listNotes(archiveDir, { folder, recursive, tag, kind, q, sort, limit, offset, sync, among, finder: query.get('finder'), near: parseBoolParam(query.get('near'), false), partial: true });
-      const result = await (q ? inTurn(res, list) : list());
+      const result = await (q ? inTurn(res, list, 'notes') : list());
       if (result) sendJson(res, 200, result);
     },
   },
@@ -182,7 +199,7 @@ export const routes = [
       const moves = await putAway(archiveDir, await readJsonBody(req, 16 * 1024 * 1024));
       const filing = new Map(moves.map(m => [m.from, m.to]));
       await followRules(archiveDir, filing).catch(() => {});
-      await renamedInAsked(archiveDir, filing).catch(() => {});
+      await loadAsked().then(({ renamedInAsked }) => renamedInAsked(archiveDir, filing)).catch(() => {});
       const told = await refsFollow(archiveDir, { filing }).catch(() => []);
       if (told.length) await notifyArchiveChanged(archiveDir, told).catch(() => {});
       sendJson(res, 200, { count: moves.length });
@@ -210,8 +227,22 @@ export const routes = [
     path: '/api/notes/file',
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
       const body = await readJsonBody(req);
-      const note = await makeNote(archiveDir, body);
-      sendJson(res, 201, { note });
+      try {
+        const note = await makeNote(archiveDir, body);
+        sendJson(res, 201, { note });
+      } catch (err) {
+        if (err && err.statusCode === 409 && err.conflict) {
+          sendJson(res, 409, {
+            error: err.message || 'This note changed on disk since you opened it.',
+            conflict: true,
+            currentRev: err.currentRev ?? null,
+            currentContent: err.currentContent ?? null,
+            diskMtimeMs: err.diskMtimeMs ?? null,
+          });
+          return;
+        }
+        throw err;
+      }
     },
   },
 
@@ -238,6 +269,7 @@ export const routes = [
           expectedMtimeMs: mtime,
           priorContent: typeof body.priorContent === 'string' ? body.priorContent : null,
           allowEncodingConversion: Boolean(body.allowEncodingConversion),
+          startClosed: Boolean(body.startClosed),
         });
         await followRules(archiveDir, note.path, null, rev, note.rev).catch(() => {});
         if (typeof body.moveTo === 'string' && body.moveTo.trim() && body.moveTo.trim() !== note.path) {
@@ -253,13 +285,18 @@ export const routes = [
       };
       try {
         const note = await saveTo(body.path);
+        if (body.clientKey) rememberClientKey(archiveDir, 'note', body.clientKey, { path: note.path, rev: note.rev });
         sendJson(res, 200, { note });
       } catch (err) {
         if (err?.statusCode === 404 && body.clientKey) {
           const cur = lookupClientKey(archiveDir, 'note', body.clientKey);
           if (cur?.path && cur.path !== body.path) {
             try {
-              const note = await saveTo(cur.path, expectedRev, body.expectedMtimeMs ?? null);
+              const revToCheck = expectedRev !== null && expectedRev !== undefined
+                ? expectedRev
+                : (cur.rev || null);
+              const note = await saveTo(cur.path, revToCheck, body.expectedMtimeMs ?? null);
+              rememberClientKey(archiveDir, 'note', body.clientKey, { path: note.path, rev: note.rev });
               sendJson(res, 200, { note });
               return;
             } catch (retryErr) {
@@ -268,7 +305,7 @@ export const routes = [
           }
         }
         if (body.beside === true && (err?.conflict || [404, 422].includes(err?.statusCode)) && typeof body.content === 'string' && body.content.trim()) {
-          sendJson(res, 200, { note: await keepBeside(archiveDir, body.path, body.content, { closed: body.closed === true }), beside: true });
+          sendJson(res, 200, { note: await keepBeside(archiveDir, body.path, body.content, { closed: body.closed === true || body.startClosed === true }), beside: true });
           return;
         }
         if (err && err.statusCode === 409 && err.conflict) {
@@ -343,11 +380,76 @@ export const routes = [
       if (body.filing && !result.moved.isDir) await learnFolder(archiveDir, result.moved.from, result.moved.to, body.filing).catch(() => {});
       // Discoveries and conversations about it go along, and the work asked of agents on it. The note is in its new place by now, whatever comes of that.
       await followRules(archiveDir, result.moved.from, result.moved.to, null, null, linkRevisions).catch(() => {});
-      await renamedInAsked(archiveDir, result.moved.from, result.moved.to).catch(() => {});
+      await loadAsked().then(({ renamedInAsked }) => renamedInAsked(archiveDir, result.moved.from, result.moved.to)).catch(() => {});
       const followed = await refsFollow(archiveDir, result.moved).catch(() => []);
-      const told = [...followed, ...(result.updatedBeyond || []).map((f) => f.path)];
+      const told = [
+        ...followed,
+        ...(result.atlasFollowed && !followed.includes('state.json') ? ['state.json'] : []),
+        ...(result.updatedBeyond || []).map((f) => f.path),
+      ];
       if (told.length) await notifyArchiveChanged(archiveDir, told).catch(() => {});
       sendJson(res, 200, { ...result, ...(followed.length ? { followed: followed.length } : {}) });
+    },
+  },
+
+  // Split a heading section or chosen passage into a new note beside it (with one-step undo)
+  {
+    method: 'POST',
+    path: '/api/notes/split',
+    async handler(req, res, { archiveDir, readJsonBody, httpError, sendJson }) {
+      const body = await readJsonBody(req);
+      if (typeof body.path !== 'string' || !body.path.trim()) {
+        throw httpError(400, 'Note path is required.');
+      }
+      const result = await splitNote(archiveDir, body);
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/notes/split/undo',
+    async handler(req, res, { archiveDir, readJsonBody, httpError, sendJson }) {
+      const body = await readJsonBody(req);
+      if (typeof body.splitId !== 'string' || !body.splitId.trim()) {
+        throw httpError(400, 'Split id is required.');
+      }
+      const result = await undoSplitNote(archiveDir, body.splitId);
+      sendJson(res, 200, result);
+    },
+  },
+
+  // Batch move / Step back for multiple notes or folders in one request
+  {
+    method: 'POST',
+    path: '/api/notes/move-batch',
+    async handler(req, res, { archiveDir, readJsonBody, httpError, sendJson }) {
+      const body = await readJsonBody(req);
+      if (!Array.isArray(body.items) || !body.items.length) {
+        throw httpError(400, 'An "items" array of { from, to } moves is required.');
+      }
+      const updateLinks = body.updateLinks !== false;
+      const batch = await moveNotesBatch(archiveDir, body.items, { updateLinks });
+      const { renamedInAsked } = await loadAsked();
+      const told = new Set();
+      let totalFollowed = 0;
+      const moved = [];
+      for (const item of batch.moved) {
+        const { linkRevisions, ...clean } = item;
+        await followRules(archiveDir, clean.moved.from, clean.moved.to, null, null, linkRevisions).catch(() => {});
+        await renamedInAsked(archiveDir, clean.moved.from, clean.moved.to).catch(() => {});
+        const followed = await refsFollow(archiveDir, clean.moved).catch(() => []);
+        totalFollowed += followed.length;
+        for (const p of followed) told.add(p);
+        if (clean.atlasFollowed) told.add('state.json');
+        for (const f of clean.updatedBeyond || []) told.add(f.path);
+        moved.push({ ...clean, ...(followed.length ? { followed: followed.length } : {}) });
+      }
+      if (told.size) await notifyArchiveChanged(archiveDir, [...told]).catch(() => {});
+      sendJson(res, 200, {
+        moved,
+        failed: batch.failed,
+        ...(totalFollowed ? { followed: totalFollowed } : {}),
+      });
     },
   },
 
@@ -405,6 +507,7 @@ export const routes = [
     async handler(_req, res, { archiveDir, query, httpError, sendJson }) {
       const relPath = query.get('path');
       if (!relPath) throw httpError(400, 'Query parameter "path" is required.');
+      const { getMentions } = await loadMentions();
       sendJson(res, 200, await getMentions(archiveDir, relPath));
     },
   },
@@ -465,7 +568,7 @@ export const routes = [
       const sync = parseBoolParam(query.get('sync'), false);
       const result = await resolveLink(archiveDir, target, from, { sync });
       const meant = /^\.\.?\//.test(target) ? path.posix.join(path.posix.dirname(from), target) : target; // from where the link stands
-      const chapter = result.resolvedPath ? null : await movedChapter(archiveDir, meant).catch(() => null);
+      const chapter = result.resolvedPath ? null : await loadObsidian().then(({ movedChapter }) => movedChapter(archiveDir, meant)).catch(() => null);
       sendJson(res, 200, chapter ? { ...result, chapter } : result);
     },
   },
@@ -592,6 +695,7 @@ export const routes = [
       if (typeof body.vaultPath !== 'string' || !body.vaultPath.trim()) {
         throw httpError(400, 'Vault path is required.');
       }
+      const { dryRunObsidianVault } = await loadObsidian();
       const result = await dryRunObsidianVault(archiveDir, { vaultPath: body.vaultPath });
       sendJson(res, 200, result);
     },
@@ -600,6 +704,14 @@ export const routes = [
     method: 'POST',
     path: '/api/notes/import/obsidian/run',
     async handler(req, res, { archiveDir, query, readJsonBody, httpError, sendJson }) {
+      const {
+        recordObsidianImportFailure,
+        registerPendingObsidianImport,
+        validateObsidianVaultPath,
+        validateFolderChoices,
+        releasePendingObsidianImport,
+        importObsidianVault,
+      } = await loadObsidian();
       const body = await readJsonBody(req);
       if (typeof body.vaultPath !== 'string' || !body.vaultPath.trim()) {
         const err = httpError(400, 'Vault path is required.');
@@ -668,6 +780,7 @@ export const routes = [
     method: 'POST',
     path: '/api/notes/import/obsidian/stop',
     async handler(_req, res, { archiveDir, sendJson }) {
+      const { stopObsidianImport } = await loadObsidian();
       const state = stopObsidianImport(archiveDir);
       sendJson(res, 200, state);
     },
@@ -676,6 +789,7 @@ export const routes = [
     method: 'GET',
     path: '/api/notes/import/obsidian/progress',
     async handler(_req, res, { archiveDir, sendJson }) {
+      const { getObsidianImportProgress } = await loadObsidian();
       const progress = getObsidianImportProgress(archiveDir);
       sendJson(res, 200, progress);
     },
@@ -691,6 +805,7 @@ export const routes = [
     method: 'GET',
     path: '/api/notes/import/obsidian/reports',
     async handler(_req, res, { archiveDir, sendJson }) {
+      const { listObsidianReports } = await loadObsidian();
       const reports = await listObsidianReports(archiveDir);
       sendJson(res, 200, { reports });
     },

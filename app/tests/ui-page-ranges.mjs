@@ -38,7 +38,7 @@ try {
         await page.goto('about:blank');
         const url = server.baseUrl + '/ui/index.html?theme=' + theme + '&light=' + light + '&nohint';
         await page.goto(url + '#reader/t-v-1');
-        await page.waitForSelector('[data-block="t-v-1:1"]');
+        await page.waitForSelector('.book [data-block="t-v-1:1"]');
         await page.locator('.read-left').first().waitFor({ state: 'attached' });
         assert.equal(await page.locator('.text-head:visible').count(), 0);
         assert.equal(await page.locator('.read-left:visible').count(), 0);
@@ -50,7 +50,7 @@ try {
         assert.equal(await rows.count(), 2);
         assert.match(await rows.last().innerText(), /Pages 41.80/i);
         await rows.last().click();
-        await page.waitForSelector('[data-block="t-v-2:1"]');
+        await page.waitForSelector('.book [data-block="t-v-2:1"]');
         assert.equal(await page.locator('.text-head:visible').count(), 0);
         await page.keyboard.press('Escape');
         await page.keyboard.press('p');

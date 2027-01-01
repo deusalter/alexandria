@@ -141,11 +141,11 @@ export function makeSides(o) {
   const mark = (it, yes) => { const e = [...view.contentDOM.querySelectorAll('.ed-mark, .ed-ref')].find((x) => view.posAtDOM(x) === it.from); e?.classList.toggle('lit', yes); };
 
   // ---- laying it out ----
-  function place() {
+  function place({ deferOpenings = false } = {}) {
     cancelAnimationFrame(frame); frame = 0; if (dead) return; const st = view.state, narrow = o.narrow(), want = collect(), old = new Map(mine.map((it) => [it.key, it])), next = [];
     for (const x of want) { const it = old.get(x.key); if (it && it.signed?.prefix === x.signed?.prefix && it.signed?.parent === x.signed?.parent) { old.delete(x.key); const changed = it.text !== x.text || it.no !== x.no || it.prints !== x.prints; Object.assign(it, { from: x.from, to: x.to, text: x.text, no: x.no, def: x.def, prints: x.prints }); if (changed && document.activeElement !== it.words) show(it); next.push(it); } else { const made = make(x); right.append(made.el); next.push(made); } }
     for (const it of old.values()) { if (it.el.contains(document.activeElement) && !it.gone) next.push(it); else it.el.remove(); }
-    mine = next; body.style.height = view.contentDOM.offsetHeight + 'px'; openings?.place();
+    mine = next; body.style.height = view.contentDOM.offsetHeight + 'px'; openings?.place({ defer: deferOpenings });
     // The dock displays one item. Keep a comment and its replies together
     // while the keyboard moves between them, then restore their margin places.
     const roots = new Map(), active = new Set();
@@ -222,7 +222,7 @@ export function makeSides(o) {
   function hush(target) { const inIt = !!what()?.contains(target); if (!told || !(inIt || o.page.contains(target))) return false; const b = spots.get(told); tell(null); if (inIt) (b?.isConnected && !b.hidden ? b : view).focus(); return true; }
   const still = () => { if (told) tell(null); };
   o.page.addEventListener('pointerdown', (e) => { if (told && !e.target.closest('.said-spot')) tell(null); });
-  const soon = () => { frame ||= requestAnimationFrame(place); }, lay = () => { layoutMargins(P); openings?.beside(P.items.left.filter((it) => it._shown).map((it) => it.el)); };
+  const soon = (deferOpenings = false) => { deferNext ||= deferOpenings; frame ||= requestAnimationFrame(() => { const d = deferNext; deferNext = false; place({ deferOpenings: d }); }); }, lay = () => { layoutMargins(P); openings?.beside(P.items.left.filter((it) => it._shown).map((it) => it.el)); }; let deferNext = false;
   // One that is asked to keep in sight rises from the foot of the window as far as it must, with what stands under it, and goes away with its words.
   P.rise = (el, under = () => [], edge = 0) => (top) => {
     const box = view.scrollDOM.getBoundingClientRect(), high = under().reduce((n, e) => n + 14 + e.getBoundingClientRect().height, el.getBoundingClientRect().height);
@@ -267,5 +267,5 @@ export function makeSides(o) {
   // Pressing a mark in the text goes to its words.
   view.contentDOM.addEventListener('mousedown', (e) => { const m = e.target.closest?.('.ed-mark, .ed-ref'); if (!m) return; const pos = view.posAtDOM(m), it = mine.find((x) => x.from === pos) || mine.find((x) => x.id === m.dataset.id && x.what === 'foot'); if (it) { e.preventDefault(); focus(it); } });
   remarks();
-  return { P, place, soon, tell, under: hang, update, remarks, note, foot, hush, still, get open() { return mine.some((x) => x.open && x.what !== 'cite'); }, dress() { P.furniture.replaceChildren(); layer.replaceChildren(); openings?.place(); const page = Object.assign(Object.create(P), { items: { left: [], right: [] }, notes: () => P.items.right, layer, onProgress: null, onNotes: null }); o.furniture?.(page); P.onProgress = page.onProgress; P.onNotes = page.onNotes; }, destroy() { dead = true; cancelAnimationFrame(frame); grown.disconnect(); openings?.clear(); openings?.layer.remove(); body.remove(); furniture.remove(); o.dock.replaceChildren(); } };
+  return { P, place, soon, tell, under: hang, update, remarks, note, foot, hush, still, get open() { return mine.some((x) => x.open && x.what !== 'cite'); }, dress() { P.furniture.replaceChildren(); layer.replaceChildren(); const page = Object.assign(Object.create(P), { items: { left: [], right: [] }, notes: () => P.items.right, layer, onProgress: null, onNotes: null }); o.furniture?.(page); P.onProgress = page.onProgress; P.onNotes = page.onNotes; }, destroy() { dead = true; cancelAnimationFrame(frame); grown.disconnect(); openings?.clear(); openings?.layer.remove(); body.remove(); furniture.remove(); o.dock.replaceChildren(); } };
 }

@@ -1,8 +1,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { getTextById } from './archive.mjs';
 import { PARTS } from '../ui/graphs/composed.js';
 import { dayOf } from './manuscripts/days.mjs';
+import { novelOfNote } from './team/novel.mjs';
 import {
   safeResolve,
   ensureDir,
@@ -104,7 +106,7 @@ function enqueueSave(archiveDir, fn) {
 
 // ---------- CLI execution (delegated to the single isolated launcher in agents/cli.mjs) ----------
 
-async function runCliAgent({ agent, bin, prompt, typed, archiveDir, outboundId, signal, onProgress, useMcp = true }) {
+async function runCliAgent({ agent, bin, prompt, typed, archiveDir, outboundId, signal, onProgress, useMcp = true, leftOutWorkId = null }) {
   let notifiedReceiving = false;
   const fullText = await streamAgentReply({
     agent,
@@ -115,6 +117,7 @@ async function runCliAgent({ agent, bin, prompt, typed, archiveDir, outboundId, 
     outboundId,
     signal,
     useMcp,
+    leftOutWorkId,
     timeoutMs: ARRANGE_TIMEOUT_MS,
     onDelta: () => {
       if (!notifiedReceiving && typeof onProgress === 'function') {
@@ -124,6 +127,43 @@ async function runCliAgent({ agent, bin, prompt, typed, archiveDir, outboundId, 
     },
   });
   return String(fullText || '').trim();
+}
+
+async function resolveArrangeLeftOutWorkId(archiveDir, { place = '', payload = null, state = null } = {}) {
+  const validId = (v) => {
+    if (typeof v !== 'string') return null;
+    const trimmed = v.trim();
+    const m = /^(w-[a-z0-9._-]+|ms-[a-z0-9._-]+)/i.exec(trimmed);
+    return m ? m[1] : null;
+  };
+  const direct = validId(payload?.workId)
+    || validId(payload?.manuscriptId)
+    || validId(state?.workId)
+    || validId(state?.manuscriptId)
+    || validId(state?.openText?.workId)
+    || validId(state?.openText?.manuscriptId)
+    || validId(state?.openText?.id);
+  if (direct) return direct;
+
+  const openId = typeof state?.openText?.id === 'string' ? state.openText.id.trim() : '';
+  if (openId.startsWith('t-')) {
+    const text = await getTextById(archiveDir, openId.split(/[:#]/)[0]).catch(() => null);
+    if (validId(text?.workId)) return validId(text.workId);
+  }
+  if (openId.startsWith('note:')) {
+    const owner = await novelOfNote(archiveDir, openId.slice(5).trim()).then((r) => r?.novel?.id || null).catch(() => null);
+    if (validId(owner)) return validId(owner);
+  }
+  const notePath = typeof payload?.notePath === 'string' ? payload.notePath.trim()
+    : (typeof state?.openNote === 'string' ? state.openNote.trim() : '');
+  if (notePath) {
+    const rel = notePath.startsWith('note:') ? notePath.slice(5).trim() : notePath;
+    const owner = await novelOfNote(archiveDir, rel).then((r) => r?.novel?.id || null).catch(() => null);
+    if (validId(owner)) return validId(owner);
+  }
+  if (place === 'reader' && validId(state?.lastOpen?.book?.id)) return validId(state.lastOpen.book.id);
+  if (place === 'studio' && validId(state?.lastOpen?.manuscript?.id)) return validId(state.lastOpen.manuscript.id);
+  return null;
 }
 
 // ---------- Strict JSON Extraction ----------
@@ -1027,6 +1067,12 @@ async function arrangeAs(run, { res, archiveDir, payload, agent, opts }) {
   const { cleanState, excludedRefs } = sanitizeStateForPrivacy(page.state, exclusions, archiveMap);
   excludedRefs.push(...page.excluded);
 
+  const leftOutWorkId = await resolveArrangeLeftOutWorkId(resolvedArchiveDir, {
+    place,
+    payload,
+    state: cleanState || state,
+  });
+
   let promptState = cleanState;
   const clientAdvertisesArchiveVerbs = Array.isArray(cleanState?.supportedVerbs)
     && cleanState.supportedVerbs.some((v) => ARCHIVE_REF_VERBS.has(v));
@@ -1035,7 +1081,7 @@ async function arrangeAs(run, { res, archiveDir, payload, agent, opts }) {
     (isGraphPlace && Boolean(cleanState?.lastOpen))
   );
   if (needsContext) {
-    const archiveContext = await buildArchivePromptContext(resolvedArchiveDir, { place, state: cleanState });
+    const archiveContext = await buildArchivePromptContext(resolvedArchiveDir, { place, state: cleanState, leftOutWorkId });
     if (archiveContext) {
       promptState = { ...(cleanState || {}), archiveContext };
     }
@@ -1144,6 +1190,7 @@ async function arrangeAs(run, { res, archiveDir, payload, agent, opts }) {
         archiveDir: resolvedArchiveDir,
         signal,
         onProgress,
+        leftOutWorkId,
       });
       return typeof out === 'string' ? out : out == null ? '' : String(out);
     }
@@ -1158,6 +1205,7 @@ async function arrangeAs(run, { res, archiveDir, payload, agent, opts }) {
       signal,
       onProgress,
       useMcp: useMcpForArrange,
+      leftOutWorkId,
     });
   };
 
@@ -1202,6 +1250,60 @@ async function arrangeAs(run, { res, archiveDir, payload, agent, opts }) {
       valid: Array.isArray(validation?.valid) ? validation.valid : [],
       refused: [...unsupportedRefused, ...(Array.isArray(validation?.refused) ? validation.refused : [])],
     };
+    // Refuse any returned graph directive naming a closed note or closed folder (never leaking that it exists).
+    if (exclusions && Array.isArray(exclusions.items) && exclusions.items.length > 0 && all.valid.length > 0) {
+      const isClosedLand = raw => {
+        if (typeof raw !== 'string' || !raw.trim()) return false;
+        const norm = raw.trim().replace(/^\/+|\/+$/g, '');
+        const segs = norm.split('/').filter(Boolean);
+        let acc = '';
+        for (const s of segs) {
+          acc = acc ? `${acc}/${s}` : s;
+          if (matchExclusion(exclusions, `note-folder:${acc}`, {}, archiveMap)) return true;
+        }
+        return false;
+      };
+      const isClosedNode = raw => {
+        if (typeof raw !== 'string' || !raw.trim()) return false;
+        const id = raw.trim();
+        if (matchExclusion(exclusions, id, {}, archiveMap)) return true;
+        if (id.startsWith('note:')) {
+          const rel = id.slice(5);
+          const slash = rel.lastIndexOf('/');
+          if (slash > 0 && isClosedLand(rel.slice(0, slash))) return true;
+        }
+        return false;
+      };
+      const targetClosed = t => {
+        if (!t || typeof t !== 'object') return false;
+        if (t.node && isClosedNode(t.node)) return true;
+        if (Array.isArray(t.nodes) && t.nodes.some(isClosedNode)) return true;
+        if (t.land && isClosedLand(t.land)) return true;
+        if (Array.isArray(t.lands) && t.lands.some(isClosedLand)) return true;
+        return false;
+      };
+      const keptValid = [];
+      for (const d of all.valid) {
+        if (d.verb === 'graph.direct' && Array.isArray(d.params?.list)) {
+          const innerKept = [];
+          for (const inner of d.params.list) {
+            if (targetClosed(inner?.target)) {
+              all.refused.push({ index: allowedList.indexOf(d), verb: String(inner?.verb || 'graph.direct'), reason: 'Target was not found.' });
+            } else {
+              innerKept.push(inner);
+            }
+          }
+          if (innerKept.length > 0) keptValid.push({ ...d, params: { ...d.params, list: innerKept } });
+          continue;
+        }
+        if (targetClosed(d.target)) {
+          all.refused.push({ index: allowedList.indexOf(d), verb: String(d.verb || ''), reason: 'Target was not found.' });
+          continue;
+        }
+        keptValid.push(d);
+      }
+      all.valid = keptValid;
+    }
     // A question on the morning page is held against its words a second time before anybody sees it.
     for (const d of all.valid.filter((x) => x.verb === 'morning.compose' && x.params.question)) {
       const wrong = await morning.look(d, (prompt) => executeAttempt(1, null, prompt));

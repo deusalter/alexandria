@@ -8,8 +8,26 @@ import { bookName, workOf } from './things.js';
 import { known } from './compositions.js';
 import { hrefFor } from '../router.js';
 import { state } from '../state.js';
-import { atDesk, book } from './desk.js';
+import { store } from '../store.js';
 import { isNote } from './note-leaf.js';
+
+const whole = id => String(id || '').split('/')[0];
+
+/** Whether the page you are on is the one the desk was set for: any chapter of that manuscript, or that chapter of a book. */
+export const atDesk = p => {
+  const { surface, arg } = state.route;
+  return surface === 'studio' ? !!arg && whole(arg) === whole(p.chapter) : surface === 'reader' && arg === p.chapter;
+};
+
+/** A new desk is seen at once: the book that stood open beside that draft gives way to it, and stands there again when the
+    desk is stepped back (yes). Says whether there was one. */
+export function book(p, yes) {
+  const id = whole(p.chapter),
+    key = 'beside.' + id;
+  if (A.typeOf(id) !== 'manuscript' || store.get(key, false) === yes) return false;
+  if (!(atDesk(p) && state.place?.desk?.stand(yes, true))) store.set(key, yes);
+  return true;
+}
 
 const real = ref => typeof ref === 'string' && !!hrefFor(ref) && (isNote(ref) || !!workOf(ref).id); // an address that opens, in a book you have or among your notes
 const PAGE = ['text', 'chapter', 'memory', 'annotation']; // what has words of its own to show, and what is in one

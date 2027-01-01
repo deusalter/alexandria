@@ -1,8 +1,9 @@
+import { chapterId } from '../js/address.js';
 import { chosenFace, family, resolveFace } from '../js/typefaces.js';
 // The Studio: one manuscript, open where you left it. mount(host, route, ctx) puts it in a place and returns
 // { ready, destroy, focus, show(route) }. Everything it needs from the app comes in ctx; it knows no theme and no server.
-import { StateEffect, Transaction } from '../vendor/codemirror/state.js';
-import { EditorView } from '../vendor/codemirror/view.js';
+import { EditorSelection, StateEffect, StateField, Transaction } from '../vendor/codemirror/state.js';
+import { Decoration, EditorView, WidgetType } from '../vendor/codemirror/view.js';
 import { redo, undo } from '../vendor/codemirror/commands.js';
 import { fitLow } from '../js/scale.js';
 import { altKey, keyLabel, macsPress, keyed, optionWrites } from '../js/commands.js';
@@ -23,6 +24,7 @@ import { makeSides, numberOf } from './sides.js';
 import { blank } from './blank.js';
 import { lone } from './setting.js';
 import { makeContents } from './contents.js';
+import { folderTier, isOldPaper } from './living.js';
 import { makePlanCards } from './plan-card.js';
 import { hits, makeFind } from './find.js';
 import { makeBeside } from './beside.js';
@@ -30,7 +32,6 @@ import { hiddenIn } from './picture.js';
 import { apart } from './carry.js';
 import { begin } from './begin.js';
 import { blankSheet, firstWords } from './sheet.js';
-import { clearTableTyping, consumeTableTyping } from './table-plan.js';
 import { draftPage, draftText } from '../aloud/draft.js';
 import { makeReading } from '../aloud/reading.js';
 import { closed, NOTES, struck } from '../desk/withheld.js';
@@ -46,19 +47,42 @@ export function mount(host, route, ctx) {
   if (!ms || route.arg === 'new') return all.length ? begin(host, { ctx, all }) : blankSheet(host, { ctx, open: (id) => mount(host, { arg: id, query: route.query }, ctx), table: (all) => begin(host, { ctx, all }) });
   const essay = /^essays?$/.test(ms.kind || ''), PLACE = 'place.' + ms.id;
   let selection;
-  let desk = null, type = { ...TYPE, near: true, ...fit({ ...TYPE, ...store.get('type.studio', {}) }) }, dead = false, draft = null, ed = null, view = null, sides = null, geo = null, plans = null;
+  let desk = null, deskStarted = false, type = { ...TYPE, near: true, ...fit({ ...TYPE, ...store.get('type.studio', {}) }) }, dead = false, parked = Boolean(ctx.startParked), draft = null, ed = null, view = null, sides = null, geo = null, plans = null;
 
   // ---- the parts ----
   const page = h('div', { class: 'page reading studio writing-page even' }), run = h('div', { class: 'desk-run' }), place = h('div', { class: 'read-place' }), status = h('div', { class: 'read-status', role: 'status' }), dock = h('div', { class: 'desk-dock', hidden: true }); page.append(run);
   const word = (name, key, fn) => h('button', { type: 'button', ...(key ? keyed(key, name) : {}), onclick: (e) => fn(e.currentTarget) }, name);
+  const splitHere = (fromKey = true) => {
+    if (!view) return;
+    const n = draft.newN(), s = split(st(), n);
+    if (s) { view.dispatch(s); view.focus(); contents?.started(n); return; }
+    if (fromKey) { enter(view); view.focus(); return; }
+    view.focus();
+    say(essay ? 'Place the cursor in a section to start a new one here.' : 'Place the cursor in a chapter to start a new one here.');
+  };
   const insertMenu = (b) => openMenu(b, [
     { label: 'Margin note', act: () => onPage(() => sides?.note()) },
     { label: 'Footnote', act: () => onPage(() => sides?.foot()) },
     ...(ctx.desk ? [{ label: 'Picture', act: () => onPage(() => desk?.pictures.choose()) }] : []),
+    null,
+    { label: essay ? 'New section here' : 'New chapter here', act: () => onPage(() => splitHere(false)) },
   ], { within: root, label: 'Insert' });
+  const LAND = StateEffect.define();
+  const LAND_MARK = Decoration.mark({ class: 'ed-hit here ed-land' });
+  const landed = StateField.define({
+    create: () => Decoration.none,
+    update(v, tr) {
+      for (const e of tr.effects) {
+        if (e.is(LAND)) return e.value && e.value.to > e.value.from ? Decoration.set([LAND_MARK.range(e.value.from, e.value.to)]) : Decoration.none;
+      }
+      if (tr.docChanged || tr.selection) return Decoration.none;
+      return v;
+    },
+    provide: (f) => EditorView.decorations.from(f),
+  });
   const buttons = {
     contents: word('Contents', 'Alt C', (b) => toggle('contents', b)),
-    beside: word('Notes', 'Alt B', (b) => next(b)),
+    beside: word('Beside', 'Alt B', (b) => next(b)),
     ask: word('Ask', 'Alt K', () => work()),
     suggest: h('button', { type: 'button', hidden: true, ...keyed('Alt G', 'Edits'), onclick: (e) => toggle('suggest', e.currentTarget) }, 'Edits'),
     find: word('Find', 'Ctrl F', (b) => toggle('find', b)),
@@ -66,7 +90,9 @@ export function mount(host, route, ctx) {
     type: word('Type', 'Alt Y', (b) => toggle('type', b)),
   };
   const far = h('div', { class: 'acts far' }, buttons.find, buttons.insert, buttons.type), foot = h('div', { class: 'read-foot even' }, h('div', { class: 'acts' }, buttons.contents, buttons.beside, ...(ctx.desk ? [buttons.ask, buttons.suggest] : [])), h('div', { class: 'middle' }, place, status), far); const spare = [buttons.find];
-  const label = h('div', { class: 'thread-label', hidden: true }), thread = h('div', { class: 'read-thread', 'aria-hidden': 'true' }), named = h('h1', { class: 'sr-only' }, ms.title), root = h('div', { class: 'reading-host desk-host' }, named, page, dock, foot, thread, label); host.append(root);
+  const label = h('div', { class: 'thread-label', hidden: true }), thread = h('div', { class: 'read-thread', 'aria-hidden': 'true' }), named = h('h1', { class: 'sr-only' }, ms.title), root = h('div', { class: 'reading-host desk-host' }, named, page, dock, foot, thread, label);
+  if (ms.title) place.textContent = ms.title;
+  host.append(root);
 
 
   function setFace(id = chosenFace(store, 'writing'), cut = family(id)) {
@@ -92,23 +118,45 @@ export function mount(host, route, ctx) {
       done() { const here = stood(); setFace(); dress(here); },
     };
   }
+  const pageVars = Object.create(null);
   function measure() {
-    const W = page.clientWidth, { scale, write, line, wide: room } = letters(page, type, ctx);
+    const W = page.clientWidth, H = page.clientHeight, { scale, write, line, wide: room } = letters(page, type, ctx);
     const css = getComputedStyle(page), rail = Math.max(parseFloat(css.getPropertyValue('--rail-l')) || 0, parseFloat(css.getPropertyValue('--rail-r')) || 0) * scale, edge = 24 * scale + rail, gutter = Math.round((W < 1200 ? 30 : 46) * scale);
     let wide = room; const narrow = W - 2 * edge < wide + 2 * (gutter + 188 * scale); if (narrow) wide = Math.max(120, Math.min(wide, W - 2 * edge - 24));
-    geo = { W, H: page.clientHeight, scale, write, line, measure: wide, gutter, narrow, margin: Math.round(Math.max(0, Math.min(320 * scale, (W - wide) / 2 - gutter - edge))) };
-    for (const [k, v] of Object.entries({ write, line, measure: wide, gutter, 'margin-w': geo.margin })) page.style.setProperty('--' + k, v + 'px'); page.classList.toggle('narrow', narrow); page.classList.toggle('lone', !!type.lone); roomy(); brief(); if (view) beside?.dress();
+    const prev = geo;
+    const textChanged = !prev || prev.write !== write || prev.line !== line || prev.measure !== wide || prev.gutter !== gutter || prev.narrow !== narrow || prev.scale !== scale;
+    geo = { W, H, scale, write, line, measure: wide, gutter, narrow, margin: Math.round(Math.max(0, Math.min(320 * scale, (W - wide) / 2 - gutter - edge))) };
+    for (const [k, v] of Object.entries({ write, line, measure: wide, gutter, 'margin-w': geo.margin })) {
+      const next = v + 'px';
+      if (pageVars[k] !== next) { pageVars[k] = next; page.style.setProperty('--' + k, next); }
+    }
+    if (page.classList.contains('narrow') !== narrow) page.classList.toggle('narrow', narrow);
+    if (page.classList.contains('lone') !== !!type.lone) page.classList.toggle('lone', !!type.lone);
+    roomy(); brief(); if (view) beside?.dress();
+    return textChanged;
   }
   /** How wide the one number is that is left when the others have given way, with the room between it and the name. */
-  function least() { const n = place.querySelector('.read-n'), first = yields.slice(0, numbers.length - 1), last = numbers.find((x) => !first.includes(x)); if (!n || !last) return 0; const was = n.textContent; n.textContent = last; const w = n.offsetWidth; n.textContent = was; return w + (parseFloat(getComputedStyle(n).marginInlineStart) || 0); }
+  let leastCache = null;
+  function least() {
+    const n = place.querySelector('.read-n'), first = yields.slice(0, numbers.length - 1), last = numbers.find((x) => !first.includes(x));
+    if (!n || !last) return 0;
+    const key = last + '\0' + (geo?.scale || 1);
+    if (leastCache?.key === key) return leastCache.w;
+    const was = n.textContent; n.textContent = last; const w = n.offsetWidth + (parseFloat(getComputedStyle(n).marginInlineStart) || 0); n.textContent = was;
+    leastCache = { key, w };
+    return w;
+  }
   // The words of the foot have the room they need: in a small window, or with a book beside it, they stand closer, and then
   // one after another steps aside, no more than must, until there is more of it (they have their keys).
   function roomy() {
     fitLow(); if (!geo) return; const small = geo.W < 860 * geo.scale; if (foot.classList.contains('saying')) return void root.classList.toggle('tight', small || Boolean(beside?.open));
-    root.classList.remove('closer'); for (const b of spare) b.classList.remove('aside'); root.classList.toggle('tight', small); const wordsRoom = 24 + least() / geo.scale, middle = Math.max(120, wordsRoom), [near, , far] = foot.children, wide = (el) => { const l = [...el.children].filter((b) => b.offsetWidth); return l.length ? l.at(-1).offsetLeft + l.at(-1).offsetWidth - l[0].offsetLeft : 0; };
-    for (const more of ['tight', 'closer', ...spare]) { const css = getComputedStyle(foot), out = parseFloat(getComputedStyle(near).marginInlineStart) + parseFloat(getComputedStyle(far).marginInlineEnd); if (wide(near) + wide(far) + (root.classList.contains('closer') ? 6 : root.classList.contains('tight') ? wordsRoom : middle) * geo.scale <= foot.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) - out) return; if (more.classList) more.classList.add('aside'); else root.classList.add(more); }   // out: the words begin at the edge, so the room around the first and the last stands outside it
+    root.classList.remove('closer'); for (const b of spare) b.classList.remove('aside'); root.classList.toggle('tight', small);
+    const wb = place.querySelector('.way-back'), wbRoom = wb ? (wb.scrollWidth || wb.offsetWidth) / geo.scale + 16 : 0;
+    const wordsRoom = Math.max(24 + least() / geo.scale, wbRoom), middle = Math.max(120, wordsRoom), [near, , far] = foot.children, wide = (el) => { const l = [...el.children].filter((b) => b.offsetWidth); return l.length ? l.at(-1).offsetLeft + l.at(-1).offsetWidth - l[0].offsetLeft : 0; };
+    const steps = wb ? ['tight', ...spare, 'closer'] : ['tight', 'closer', ...spare];
+    for (const more of steps) { const css = getComputedStyle(foot), out = parseFloat(getComputedStyle(near).marginInlineStart) + parseFloat(getComputedStyle(far).marginInlineEnd); if (wide(near) + wide(far) + (root.classList.contains('closer') ? 6 : root.classList.contains('tight') ? wordsRoom : middle) * geo.scale <= foot.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) - out) return; if (more.classList) more.classList.add('aside'); else root.classList.add(more); }   // out: the words begin at the edge, so the room around the first and the last stands outside it
   }
-  const full = new ResizeObserver(() => { if (!dead) { roomy(); brief(); } }); full.observe(foot.children[0]); full.observe(far);
+  const full = new ResizeObserver(() => { if (!dead && !parked) { roomy(); brief(); } }); full.observe(foot.children[0]); full.observe(far);
   // Only while something comes to stand beside the page: at any other time a new width or a new face leaves the page where you have it.
   let making = false;
   function besides(show) {
@@ -127,21 +175,44 @@ export function mount(host, route, ctx) {
       anchored = null; anchored = { ...stood(), top: view.scrollDOM.scrollTop };   // the place it has now, not the one it was led away from
     }
   }
-  function dress(where) { if (!view) { measure(); return; } requestAnimationFrame(() => fits(foot, status)); if (aimed) return again(); const prev = geo, uncut = making, { from, off } = where?.from <= st().doc.length ? where : stood(); measure();
-    if (!where && prev && prev.measure === geo.measure && prev.line === geo.line && prev.write === geo.write && prev.narrow === geo.narrow) {
-      requestAnimationFrame(() => { if (dead) return; if (uncut) keepHeadingInView(); sides.dress(); sides.soon(); panelWidth(); paint(); days?.draw(); }); return;
+  let dressFrame = 0;
+  function dress(where, { deferOpenings = false, uncut: keepUncut = false } = {}) {
+    if (!view) { measure(); return; }
+    requestAnimationFrame(() => fits(foot, status));
+    if (aimed && missed(aimed.pos)) return again();
+    const uncut = making || keepUncut, { from, off } = where?.from <= st().doc.length ? where : stood();
+    anchored = { top: view.scrollDOM.scrollTop, from, off };
+    dressing = true;
+    const textChanged = measure();
+    if (aimed && textChanged) { dressing = false; return again(); }
+    const rest = () => { if (from > st().doc.length) return; const target = view.lineBlockAt(from).top + inset() + off * geo.line; if (Math.abs(target - view.scrollDOM.scrollTop) >= 1) view.scrollDOM.scrollTop = target; anchored = { top: view.scrollDOM.scrollTop, from, off }; if (uncut) keepHeadingInView(); };
+    if (textChanged) {
+      view.requestMeasure();
+      if (from < view.viewport.from || from > view.viewport.to) view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'start', yMargin: 0 }) });
+      // At once, not only with the next frame: a press in between would find the words of another place under it.
+      if (shown()) { view.coordsAtPos(from); rest(); }
     }
-    anchored = { top: view.scrollDOM.scrollTop, from, off }; dressing = true; view.requestMeasure();
-    if (from < view.viewport.from || from > view.viewport.to) view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'start', yMargin: 0 }) });
-    // At once, not only with the next frame: a press in between would find the words of another place under it.
-    const rest = () => { if (from > st().doc.length) return; const target = view.lineBlockAt(from).top + inset() + off * geo.line; if (Math.abs(target - view.scrollDOM.scrollTop) >= 1) view.scrollDOM.scrollTop = target; anchored = { top: view.scrollDOM.scrollTop, from, off }; if (uncut) keepHeadingInView(); }; if (shown()) { view.coordsAtPos(from); rest(); }
-    cancelAnimationFrame(dressFrame); dressFrame = requestAnimationFrame(() => { dressFrame = 0; if (dead) return; dressing = false; if (!aimed) rest(); sides.dress(); sides.soon(); panelWidth(); paint(); days?.draw(); }); }
+    cancelAnimationFrame(dressFrame);
+    dressFrame = requestAnimationFrame(() => {
+      dressFrame = 0;
+      if (dead) return;
+      if (!aimed && textChanged) rest();
+      else if (!aimed && uncut) keepHeadingInView();
+      dressing = false;
+      sides.dress();
+      sides.soon(deferOpenings);
+      desk?.near.again();
+      panelWidth();
+      paint();
+      days?.draw();
+    });
+  }
   // Where the page is on its way to, until it is there: a face or a new width that comes in between does not lead it back.
-  let aimed = null, aiming = 0, glances = 0, dressFrame = 0;
+  let aimed = null, aiming = 0, glances = 0;
   function aim(a, more = 2) { aimed = a; glances = more; cancelAnimationFrame(aiming); const soon = (n) => { aiming = requestAnimationFrame(() => { if (dead) return; if (n) return soon(n - 1); if (!shown()) return; if (glances && missed(a.pos)) { view.dispatch({ effects: EditorView.scrollIntoView(Math.min(a.pos, st().doc.length), a.how) }); return aim(a, glances - 1); } aimed = null; anchored = { ...stood(), top: view.scrollDOM.scrollTop }; }); }; soon(2); }
   // The editor lets a way go when it cannot measure the place at that moment, as while the letters are being changed: then once more, unless you have turned the wheel yourself since.
   const missed = (pos) => { const r = view.coordsAtPos(Math.min(pos, st().doc.length)), b = view.scrollDOM.getBoundingClientRect(); return !r || r.bottom < b.top || r.top > b.bottom; };
-  function again() { const a = aimed; measure(); view.requestMeasure(); view.dispatch({ effects: EditorView.scrollIntoView(Math.min(a.pos, st().doc.length), a.how) }); aim(a); requestAnimationFrame(() => { if (dead) return; sides.dress(); sides.soon(); panelWidth(); paint(); days?.draw(); }); }
+  function again() { const a = aimed; measure(); view.requestMeasure(); view.dispatch({ effects: EditorView.scrollIntoView(Math.min(a.pos, st().doc.length), a.how) }); aim(a); requestAnimationFrame(() => { if (dead) return; sides.dress(); sides.soon(); desk?.near.again(); panelWidth(); paint(); days?.draw(); }); }
   // The line at the head of the page and how far into it the page begins, in lines. Kept through several changes in a row.
   // While the page is set anew it is nowhere for a moment, and what it shows then is not your place.
   let anchored = null, dressing = false; const shown = () => page.isConnected && page.clientHeight > 0, inset = () => parseFloat(getComputedStyle(view.contentDOM).paddingTop) || 0;
@@ -166,10 +237,80 @@ export function mount(host, route, ctx) {
   const goals = () => { const a = ctx.aim?.(ms.id), m = draft.meta; return { words: a?.words || m.targetWords || null, until: (a?.words && a.until) || m.targetDate || null, day: a?.day || m.dayTarget || null, hand: a }; };
   // What an agent laid here and you leave as it is becomes yours with what you change.
   const want = (what) => { const { words, until, day, hand } = goals(); return draft.patch({ ...(hand && { targetWords: words, targetDate: until, dayTarget: day }), ...what }).then(() => { ctx.aimed?.(ms.id); noteDay(); tell(); }); };
-  // What you wrote today by hand, as the archive counts it. It is asked only while somebody wants to know.
-  let written = null, asking = 0; const counts = () => { const g = goals(); return !!(contents?.open || g.day || (g.words && g.until)); };
-  function noteDay(wait = 0) { clearTimeout(asking); if (!dead && counts()) asking = setTimeout(async () => { const k = date(); try { const { days, words } = await draft.days(k), d = days.find((x) => x.day === k), came = Object.values(d?.came || {}).reduce((a, b) => a + b, d?.elsewhere || 0), hand = (d?.written || 0) + (d?.untold?.added || 0); written = { day: k, n: hand, began: words - (hand + came - (d?.out || 0) - (d?.untold?.out || 0)) }; } catch { written = null; } if (!dead) { tell(); contents?.sums(); } }, wait); }
-  const today = () => (written?.day === date() ? written.n : null);
+  // What you wrote today by hand, as the archive counts it. Live edits move the count at once; saves reconcile it with the archive.
+  let written = null, asking = 0, handDay = '', handAdded = 0, savingHand = 0, savedHand = 0;
+  const counts = () => { const g = goals(); return !!(contents?.open || g.day || (g.words && g.until)); };
+  const resetHandIfNewDay = () => { const k = date(); if (handDay !== k) { handDay = k; handAdded = savingHand = savedHand = 0; } };
+  function noteDay(wait = 0) { clearTimeout(asking); if (!dead && counts()) asking = setTimeout(async () => { resetHandIfNewDay(); const k = date(), at = savedHand; try { const { days, words } = await draft.days(k), d = days.find((x) => x.day === k), came = Object.values(d?.came || {}).reduce((a, b) => a + b, d?.elsewhere || 0), hand = (d?.written || 0) + (d?.untold?.added || 0); written = { day: k, n: hand, at, began: words - (hand + came - (d?.out || 0) - (d?.untold?.out || 0)) }; } catch { written = null; } if (!dead) { tell(); contents?.sums(); } }, wait); }
+  const today = () => { if (written?.day !== date()) return null; resetHandIfNewDay(); return Math.max(0, written.n + (handAdded - written.at)); };
+  function inHtmlComment(doc, body, pos) {
+    if (pos <= body) return false;
+    const before = doc.sliceString(body, pos);
+    const open = before.lastIndexOf('<!--');
+    return open >= 0 && open > before.lastIndexOf('-->');
+  }
+  function frontmatterEnd(doc, s) {
+    if (s.end <= s.body || doc.sliceString(s.body, Math.min(s.end, s.body + 4)) !== '---\n') return 0;
+    const head = doc.sliceString(s.body, Math.min(s.end, s.body + 8192));
+    const m = /^---\n(?=[A-Za-z_][\w -]{0,40}:(?:\s|$))(?:[\s\S]*?\n)??---[ \t]*(?=\n|$)/.exec(head);
+    return m ? s.body + m[0].length : 0;
+  }
+  function wordsDelta(u) {
+    let minA = Infinity, maxA = -1, minB = Infinity, maxB = -1;
+    u.changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+      if (fromA < minA) minA = fromA;
+      if (toA > maxA) maxA = toA;
+      if (fromB < minB) minB = fromB;
+      if (toB > maxB) maxB = toB;
+    });
+    if (maxA < 0) return 0;
+    const oldState = u.startState, newState = u.state;
+    const iOldA = indexAt(oldState, minA), iOldB = indexAt(oldState, maxA);
+    const iNewA = indexAt(newState, minB), iNewB = indexAt(newState, maxB);
+    if (iOldA === iOldB && iNewA === iNewB) {
+      const sOld = section(oldState, iOldA), sNew = section(newState, iNewA);
+      if (sOld && sNew && sOld.n === sNew.n && sOld.kind === 'chapter' && sNew.kind === 'chapter') {
+        if (maxA <= sOld.body && maxB <= sNew.body) return 0;
+        if (minA >= sOld.body && maxA <= sOld.end && minB >= sNew.body && maxB <= sNew.end) {
+          const lineA1 = Math.max(sOld.body, oldState.doc.lineAt(minA).from);
+          const lineA2 = Math.min(sOld.end, oldState.doc.lineAt(maxA).to);
+          const lineB1 = Math.max(sNew.body, newState.doc.lineAt(minB).from);
+          const lineB2 = Math.min(sNew.end, newState.doc.lineAt(maxB).to);
+          const oldSlice = oldState.doc.sliceString(lineA1, lineA2);
+          const newSlice = newState.doc.sliceString(lineB1, lineB2);
+          const pOld = frontmatterEnd(oldState.doc, sOld);
+          const pNew = frontmatterEnd(newState.doc, sNew);
+          const complex = oldSlice.includes('<!--') || oldSlice.includes('-->') || newSlice.includes('<!--') || newSlice.includes('-->')
+            || (pOld && minA <= pOld) || (pNew && minB <= pNew)
+            || inHtmlComment(oldState.doc, sOld.body, lineA1) || inHtmlComment(newState.doc, sNew.body, lineB1)
+            || ((lineA1 === sOld.body || lineB1 === sNew.body) && (oldSlice.startsWith('---') || newSlice.startsWith('---')))
+            || oldSlice.includes('\uE000') || newSlice.includes('\uE000');
+          if (!complex) return wordsIn(newSlice) - wordsIn(oldSlice);
+        }
+        const before = words(sOld, oldState);
+        return words(sNew, newState) - before;
+      }
+    }
+    const sum = (state) => sections(state).reduce((n, s) => n + (s.kind === 'chapter' ? words(s, state) : 0), 0);
+    const before = sum(oldState);
+    return sum(newState) - before;
+  }
+  function trackToday(u) {
+    if (!u.docChanged) return;
+    const trs = (u.transactions || []).filter((t) => t.docChanged);
+    if (!trs.length) return;
+    const isWholeOnly = trs.every((t) => ['input.quote', 'suggestion.take', 'input.replace', 'structure.kept', 'undo', 'redo'].some((ev) => t.isUserEvent(ev)));
+    if (isWholeOnly) return;
+    const isHand = trs.some((t) => t.isUserEvent('input') || t.isUserEvent('delete'));
+    if (!isHand) return;
+    resetHandIfNewDay();
+    const delta = wordsDelta(u);
+    if (!delta) return;
+    const isLargePaste = delta >= 250 && trs.every((t) => t.isUserEvent('input.paste') || t.isUserEvent('input.drop'));
+    if (isLargePaste) return;
+    if (delta > 0) handAdded += delta;
+    else handAdded = Math.max(written?.day === date() ? written.at - written.n : 0, handAdded + delta);
+  }
   /** So many words today: what you set, or the share of what is left until your day, which stands still while you write. */
   function share() { const g = goals(); if (g.day) return g.day; if (!g.words || !g.until || written?.day !== date()) return null; const days = Math.round((Date.parse(g.until) - Date.parse(written.day)) / 864e5) + 1, left = g.words - written.began; return days > 0 && left > 0 ? Math.ceil(left / days) : null; }
   const num = (n) => n.toLocaleString('en');
@@ -183,8 +324,68 @@ export function mount(host, route, ctx) {
   // ---- the foot ----
   let telling = 0, sayTimer = 0, numbers = [], yields = []; const AND = '  ·  ';
   // What stands at the foot: a name, and its numbers. Where there is no room for all of them, the first to go are those in `first`; none is ever cut.
-  function told(name, all, first) { numbers = all ? all.split(AND) : []; yields = first || numbers.slice(1).reverse(); const to = !days?.open && gone(), lead = to ? wayBack(to) : h('bdi', { class: 'read-name' }, name); if (lead.isConnected) { place.querySelector('.read-n').textContent = ''; } else place.replaceChildren(lead, h('span', { class: 'read-n' })); brief(); }
-  function brief() { const n = place.querySelector('.read-n'); if (!n) return; let left = numbers; n.textContent = left.join(AND); for (const x of yields) { if (left.length < 2 || place.scrollWidth <= place.clientWidth) return; left = left.filter((y) => y !== x); n.textContent = left.join(AND); } }
+  const adjacentChapters = () => {
+    if (!view) return { prev: null, next: null, count: 0 };
+    const state = st(), chs = sections(state).filter((x) => x.kind === 'chapter');
+    if (chs.length < 2) return { prev: null, next: null, count: chs.length };
+    const cur = now();
+    if (!cur) return { prev: null, next: null, count: chs.length };
+    const idx = chs.findIndex((x) => x.i === cur.i);
+    if (idx >= 0) return { prev: chs[idx - 1] || null, next: chs[idx + 1] || null, count: chs.length };
+    const prev = chs.findLast((x) => x.i < cur.i) || null;
+    const next = chs.find((x) => x.i > cur.i) || null;
+    return { prev, next, count: chs.length };
+  };
+  const jumpChapter = (target) => {
+    if (!target || !view) return;
+    shut(null); uncover(); sides?.soon(true);
+    go(target.body, { immediate: true });
+    if (!naming()) ctx.announce?.(nameOf(target));
+  };
+  const stepBtn = (dir) => h('button', {
+    type: 'button',
+    class: `ch-step ${dir < 0 ? 'ch-prev' : 'ch-next'}`,
+    onclick: () => {
+      const { prev, next } = adjacentChapters();
+      jumpChapter(dir < 0 ? prev : next);
+    },
+  }, h('span', { 'aria-hidden': 'true' }, dir < 0 ? '‹' : '›'));
+  const prevChapterBtn = stepBtn(-1), nextChapterBtn = stepBtn(1);
+  const syncStepBtn = (btn, target, kind) => {
+    btn.disabled = !target;
+    const label = target ? nameOf(target) : '';
+    btn.title = label;
+    btn.setAttribute('aria-label', label ? `${kind} chapter: ${label}` : `${kind} chapter`);
+  };
+  function told(name, all, first) {
+    numbers = all ? all.split(AND) : []; yields = first || numbers.slice(1).reverse();
+    const to = !days?.open && gone(), lead = to ? wayBack(to) : h('bdi', { class: 'read-name' }, name);
+    const wasWb = !!place.querySelector('.way-back');
+    const { prev, next, count } = !days?.open ? adjacentChapters() : { prev: null, next: null, count: 0 };
+    const showSteps = count > 1;
+    if (showSteps) {
+      syncStepBtn(prevChapterBtn, prev, 'Previous');
+      syncStepBtn(nextChapterBtn, next, 'Next');
+    }
+    const existingNum = place.querySelector('.read-n');
+    const numEl = existingNum || h('span', { class: 'read-n' });
+    const want = showSteps ? [prevChapterBtn, lead, nextChapterBtn, numEl] : [lead, numEl];
+    const same = place.children.length === want.length && want.every((el, i) => place.children[i] === el);
+    if (same) numEl.textContent = '';
+    else place.replaceChildren(...want);
+    if (wasWb !== !!to) roomy();
+    brief();
+  }
+  function brief() {
+    const n = place.querySelector('.read-n'); if (!n) return;
+    let left = numbers; n.textContent = left.join(AND);
+    const wb = place.querySelector('.way-back');
+    for (const x of yields) {
+      if ((!wb && left.length < 2) || place.scrollWidth <= place.clientWidth) return;
+      left = left.filter((y) => y !== x); n.textContent = left.join(AND);
+    }
+    if (wb && place.scrollWidth > place.clientWidth && left.length) n.textContent = '';
+  }
   /** Your place, for the next time and for the morning page. */
   // ---- the way back ----
   // Where you wrote last, or where you were when the Studio opened. Gone from there to look at something, by whichever way,
@@ -207,7 +408,7 @@ export function mount(host, route, ctx) {
     shut(null); uncover(); since = 0;
     const targetAt = Math.max(0, Math.min(left, st().doc.length) - to.pos);
     if (to.kind === 'chapter' && ctx.canStepBack?.(`#studio/${ms.id}/${two(to.n)}`, targetAt)) { ctx.announce?.(nameOf(to)); ctx.back?.(); return true; }
-    go(left, { y: geo.H * .42 }); ctx.announce?.(nameOf(to)); return true;
+    go(left, { y: geo.H * .42, immediate: true }); ctx.announce?.(nameOf(to)); return true;
   }
   const wayBack = (s) => { const says = 'Back to ' + (s.i === now()?.i ? 'where you were' : s.kind === 'chapter' && !essay ? generic(s.i, st()) : nameOf(s)), was = place.querySelector('.way-back'); if (was?.textContent === says) return was; return h('button', { type: 'button', class: 'way-back', ...(keyLabel('Alt ←') === 'Alt ←' ? keyed('Alt ←', nameOf(s)) : { title: nameOf(s) }) /* on a Mac ⌥ ← moves by a word */, onclick: goBack }, says); };
   const keepPlace = (s) => { store.set(PLACE, { n: s.n, kind: s.kind, at: st().selection.main.head - s.pos }); if (mine) store.set(WROTE, inChapter(Math.min(left, st().doc.length))); if (s.kind === 'chapter') store.set('last.studio', ms.id + '/' + two(s.n)); };
@@ -225,8 +426,8 @@ export function mount(host, route, ctx) {
   }
   const closing = () => { if (telling) { clearTimeout(telling); tellNow(); } }; addEventListener('alexandria:closing', closing);   // store.js
   function tellNow() {
-      telling = 0; if (dead || !view) return; const s = now(); if (!s) return;
-      tellFoot(); paint();
+      telling = 0; if (dead || parked || !view) return; const s = now(); if (!s) return;
+      tellFoot(); paint(); contents?.syncHere?.();
       keepPlace(s); if (s.kind === 'chapter') ctx.replace?.(`#studio/${ms.id}/${two(s.n)}`, { state: { n: s.n, kind: s.kind, at: Math.max(0, st().selection.main.head - s.pos) } });
   }
   // What the foot offers goes away with its message: a keyboard that stood on it goes into the panel or line that is open, and to the text when none is.
@@ -257,21 +458,120 @@ export function mount(host, route, ctx) {
     for (let n = doc.lineAt(Math.max(props, saidTwice(st(), s)?.to ?? 0)).number + 1; n <= end; n++) { const t = doc.line(n).text; if (CALL.test(t)) remark = true; else if (!t.trim()) remark = false; else if (!(remark && t.startsWith('>'))) return doc.line(n).from; }
     return s.end;
   }
-  function go(pos, { focus = true, to = pos, y, jumpFrom = null } = {}) {
-    pos = Math.min(pos, st().doc.length); const s = section(st(), indexAt(st(), pos)), opening = s && pos <= s.body, props = s && pos === s.body && to === pos ? propsEnd(st(), s) : 0; if (props) pos = to = wordsFrom(props, s);   // to the words below the properties and the name, which stay folded
-    const a = { pos: opening ? s.pos : pos, how: { y: 'start', yMargin: y ?? (opening ? air(s) : geo.H * .3) } }; view.dispatch({ selection: { anchor: pos, head: Math.min(to, st().doc.length) }, effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); if (focus) view.focus();
+  function go(pos, { focus = true, to = pos, markTo = null, y, jumpFrom = null, immediate = false } = {}) {
+    coverSpot = null; cancelAnimationFrame(restoreFrame); restoreFrame = 0;
+    pos = Math.min(pos, st().doc.length); const s = section(st(), indexAt(st(), pos)), opening = s && pos <= s.body, props = s && pos === s.body && to === pos && markTo == null ? propsEnd(st(), s) : 0; if (props) pos = to = wordsFrom(props, s);   // to the words below the properties and the name, which stay folded
+    const a = { pos: opening ? s.pos : pos, how: { y: 'start', yMargin: y ?? (opening ? air(s) : geo.H * .3) } };
+    const effects = [EditorView.scrollIntoView(a.pos, a.how)];
+    if (markTo != null && markTo > pos) effects.push(LAND.of({ from: pos, to: Math.min(markTo, st().doc.length) }));
+    view.dispatch({ selection: { anchor: pos, head: Math.min(to, st().doc.length) }, effects }); aim(a); if (focus) view.focus();
+    let toldNow = false;
     if (jumpFrom != null && ctx.push) {
       const from = stateAt(jumpFrom), dest = stateAt(pos);
       if (from && dest && (from.hash !== dest.hash || Math.abs(pos - jumpFrom) > 120)) {
         ctx.push(dest.hash, { state: dest.state, from });
-        clearTimeout(telling); tellNow();
+        clearTimeout(telling); tellNow(); toldNow = true;
       }
     }
+    if (immediate && !toldNow) { clearTimeout(telling); tellNow(); }
   }
   // Coming to the writing with Tab, the caret is where you see it.
   function sight() { if (dead || !shown()) return; const pos = st().selection.main.head, r = view.coordsAtPos(pos), box = page.getBoundingClientRect(); if (r && r.top >= box.top && r.bottom <= box.bottom) return; const a = { pos, how: { y: 'start', yMargin: geo.H * .42 } }; view.dispatch({ effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); }
-  let kept = null; const spot = () => (kept = { sel: st().selection, top: view.scrollDOM.scrollTop });   // it follows what changes meanwhile
-  function back(p) { if (p.top == null) return go(p.sel.main.head, { focus: false, y: geo.H * .42 }); /* it has gone elsewhere */ view.dispatch({ selection: p.sel }); view.scrollDOM.scrollTop = p.top; }
+  let restoreFrame = 0;
+  function wordPlace() {
+    if (view && shown()) {
+      const r = view.scrollDOM.getBoundingClientRect();
+      if (r.height > 0) {
+        const probeY = r.top + Math.min(r.height * 0.25, 160);
+        const pos = view.posAtCoords({ x: r.left + r.width / 2, y: probeY }, false);
+        if (pos != null) {
+          const line = st().doc.lineAt(Math.min(pos, st().doc.length));
+          const c = view.coordsAtPos(line.from);
+          const s = section(st(), indexAt(st(), line.from));
+          if (c && s) return { kind: s.kind, n: s.n, at: Math.max(0, line.from - s.pos), screenY: c.top - r.top };
+        }
+      }
+    }
+    const { from, off } = stood(), s = section(st(), indexAt(st(), from));
+    return s ? { kind: s.kind, n: s.n, at: Math.max(0, from - s.pos), off } : null;
+  }
+  function wordPlacePos(place) {
+    if (!place || !view) return null;
+    const s = sectionOf(st(), place.kind, place.n);
+    return s ? Math.min(s.end, s.pos + place.at) : null;
+  }
+  function mapWordPlace(p, u) {
+    if (!p || !u.docChanged || u.transactions.some((t) => t.annotation(structural))) return p;
+    const oldS = sectionOf(u.startState, p.kind, p.n), newS = sectionOf(u.state, p.kind, p.n);
+    if (!oldS || !newS) return p;
+    const mapped = u.changes.mapPos(Math.min(oldS.end, oldS.pos + p.at), 1);
+    return { ...p, at: Math.max(0, Math.min(newS.end - newS.pos, mapped - newS.pos)) };
+  }
+  function restoreWordPlace(place) {
+    if (!place || !view) return;
+    const s = sectionOf(st(), place.kind, place.n);
+    if (!s) return;
+    const pos = Math.min(s.end, s.pos + place.at);
+    cancelAnimationFrame(aiming); aimed = null;
+    cancelAnimationFrame(restoreFrame); restoreFrame = 0;
+    const yMargin = Math.max(0, Math.round(place.screenY ?? 0));
+    let tries = 0, steady = 0;
+    const setTop = () => {
+      if (dead || !view || !shown()) return false;
+      const cur = sectionOf(st(), place.kind, place.n);
+      if (!cur) return false;
+      const p = Math.min(cur.end, cur.pos + place.at);
+      if (p < view.viewport.from || p > view.viewport.to) {
+        view.dispatch({ effects: EditorView.scrollIntoView(p, { y: 'start', yMargin }) });
+      }
+      const c = view.coordsAtPos(p);
+      let diff = 0;
+      if (place.screenY != null && c) {
+        const r = view.scrollDOM.getBoundingClientRect();
+        const delta = (c.top - r.top) - place.screenY;
+        diff = Math.abs(delta);
+        if (diff >= 1) view.scrollDOM.scrollTop += delta;
+      } else {
+        const target = view.lineBlockAt(p).top + inset() + (place.off || 0) * geo.line;
+        diff = Math.abs(target - view.scrollDOM.scrollTop);
+        if (diff >= 1) view.scrollDOM.scrollTop = target;
+      }
+      anchored = { ...stood(), top: view.scrollDOM.scrollTop };
+      return diff < 1 && p >= view.viewport.from && p <= view.viewport.to;
+    };
+    const settle = () => {
+      restoreFrame = 0;
+      if (dead || !view) return;
+      view.requestMeasure();
+      const ok = setTop();
+      steady = ok ? steady + 1 : 0;
+      if (steady < 2 && ++tries < 8) restoreFrame = requestAnimationFrame(settle);
+    };
+    view.requestMeasure();
+    if (pos < view.viewport.from || pos > view.viewport.to) {
+      view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'start', yMargin }) });
+    }
+    setTop();
+    restoreFrame = requestAnimationFrame(settle);
+  }
+  let kept = null;
+  const spot = () => {
+    const head = st().selection.main.head, s = section(st(), indexAt(st(), head));
+    return (kept = { sel: st().selection, selRef: s ? { kind: s.kind, n: s.n, at: Math.max(0, head - s.pos) } : null, place: wordPlace() });
+  };
+  function back(p) {
+    let sel = p.sel;
+    if (p.selRef) {
+      const s = sectionOf(st(), p.selRef.kind, p.selRef.n);
+      if (s && sel.main.empty) sel = EditorSelection.single(Math.min(s.end, s.pos + p.selRef.at));
+    }
+    if (p.place && sectionOf(st(), p.place.kind, p.place.n)) {
+      view.dispatch({ selection: sel });
+      restoreWordPlace(p.place);
+      return;
+    }
+    go(sel.main.head, { focus: false, y: geo.H * .42 });
+  }
   function hold() { const r = view.coordsAtPos(st().selection.main.head); if (r) view.scrollDOM.scrollTop += r.top - page.getBoundingClientRect().top - geo.H * .42; }
 
   // ---- what stays while you write ----
@@ -280,7 +580,7 @@ export function mount(host, route, ctx) {
   function wake() { away(false); clearTimeout(resting); clearTimeout(typing); typing = 0; }
   function wrote() { if (!typing && !root.classList.contains('away')) typing = setTimeout(() => { typing = 0; if (!dead && !busy()) away(true); }, REST); }
   root.addEventListener('pointerdown', () => { tabbed = false; }, true);
-  let px = 0, py = 0; const onMove = (e) => { if (e.pointerType === 'touch' || (e.pointerType === 'pen' && e.buttons)) return; /* a finger is never quite still: see onTap */ if (Math.abs(e.clientX - px) + Math.abs(e.clientY - py) > 6) { px = e.clientX; py = e.clientY; wake(); } }; document.addEventListener('pointermove', onMove, { passive: true });
+  let px = 0, py = 0; const onMove = (e) => { if (parked || e.pointerType === 'touch' || (e.pointerType === 'pen' && e.buttons)) return; /* a finger is never quite still: see onTap */ if (Math.abs(e.clientX - px) + Math.abs(e.clientY - py) > 6) { px = e.clientX; py = e.clientY; wake(); } }; document.addEventListener('pointermove', onMove, { passive: true });
   // A finger comes down without having moved. What it brings back can be pressed a moment later: the tap itself, and the second of a double one, belong to the page. Where there is no text under it, the caret stays.
   // On a slow computer the second one is heard late: what counts is when the finger came down.
   page.addEventListener('wheel', () => { if (type.lone) wake(); }, { passive: true });   // to read again what you wrote is to see it
@@ -288,13 +588,14 @@ export function mount(host, route, ctx) {
   // even while hidden or coming back into sight. A tap on the paper or hidden margin still only wakes the page.
   const CHROME = '#head, #ways, .read-foot, .read-thread, .way-back, .desk-panel, .page-panel, :not(html)[data-nav]';
   const onChrome = (e) => !!e.target?.closest?.(CHROME);
-  let tapped = -Infinity; const twice = (e) => e.timeStamp - tapped < 500, hidden = (e) => root.classList.contains('away') || root.classList.contains('waking') || twice(e), onDown = (e) => { if (onChrome(e)) { wake(); return; } if (hidden(e) && view?.hasFocus && !e.target.closest?.('.cm-content, .desk-beside :is(input, textarea)')) e.preventDefault(); }; document.addEventListener('mousedown', onDown, true);
-  let waking = 0; const onTap = (e) => { if (onChrome(e)) { wake(); return; } if (!root.classList.contains('away')) { if (e.detail && twice(e) && !e.target.closest?.('.cm-content, .desk-beside')) { e.preventDefault(); e.stopImmediatePropagation(); } return; } tapped = e.timeStamp; root.classList.add('waking'); clearTimeout(waking); waking = setTimeout(() => root.classList.remove('waking'), 500); wake(); }; document.addEventListener('click', onTap, true);
+  let tapped = -Infinity; const twice = (e) => e.timeStamp - tapped < 500, hidden = (e) => root.classList.contains('away') || root.classList.contains('waking') || twice(e), onDown = (e) => { if (parked) return; if (onChrome(e)) { wake(); return; } if (hidden(e) && view?.hasFocus && !e.target.closest?.('.cm-content, .desk-beside :is(input, textarea)')) e.preventDefault(); }; document.addEventListener('mousedown', onDown, true);
+  let waking = 0; const onTap = (e) => { if (parked) return; if (onChrome(e)) { wake(); return; } if (!root.classList.contains('away')) { if (e.detail && twice(e) && !e.target.closest?.('.cm-content, .desk-beside')) { e.preventDefault(); e.stopImmediatePropagation(); } return; } tapped = e.timeStamp; root.classList.add('waking'); clearTimeout(waking); waking = setTimeout(() => root.classList.remove('waking'), 500); wake(); }; document.addEventListener('click', onTap, true);
 
   // ---- contents, find, type ----
   const press = (b, yes) => b?.setAttribute('aria-expanded', String(yes)), refocus = (from) => { if (from?.isConnected && foot.contains(from)) from.focus({ preventScroll: true }); else view?.focus(); };
   // The panels at the left leave free the mark that hangs before a quotation (.ed-from), also where a scroll bar moves the page a little. The foot stands beside them (--panel).
-  const leftRoom = () => { const g = geo, W = root.clientWidth || g.W, w = Math.round(Math.min(340 * g.scale, Math.max(260 * g.scale, W * 0.24))); root.style.setProperty('--panel', w + 'px'); return w; }; let contents = null, people = null, find = null, versions = null, days = null; const syncDrawer = () => { const shift = Boolean(contents?.open && !contents?.embedded && geo && root.clientWidth >= 900 * geo.scale); if (root.classList.contains('contents-open') !== shift) root.classList.toggle('contents-open', shift); }; const panelWidth = () => { contents?.resize(); syncDrawer(); people?.resize(); find?.resize(); versions?.resize(); desk?.sources.resize(); };
+  let rootPanel = null, rootWidth = 0;
+  const leftRoom = () => { const g = geo, W = (rootWidth = root.clientWidth || g.W), w = Math.round(Math.min(340 * g.scale, Math.max(260 * g.scale, W * 0.24))); if (rootPanel !== w) { rootPanel = w; root.style.setProperty('--panel', w + 'px'); } return w; }; let contents = null, people = null, find = null, versions = null, days = null; const syncDrawer = () => { const shift = Boolean(contents?.open && !contents?.embedded && geo && (rootWidth || root.clientWidth) >= 900 * geo.scale); if (root.classList.contains('contents-open') !== shift) root.classList.toggle('contents-open', shift); }; const panelWidth = () => { rootWidth = root.clientWidth; contents?.resize(); syncDrawer(); people?.resize(); find?.resize(); versions?.resize(); desk?.sources.resize(); };
   let exportBox = null, exportPress = null, exportGen = 0;
   function closeExport(quiet) {
     exportGen++;
@@ -375,8 +676,28 @@ export function mount(host, route, ctx) {
     at.setSelectionRange(end + queued.length, end + queued.length);
     at.dispatchEvent(new Event('input', { bubbles: true }));
   }
-  function toggle(what, by, more) {
+  let coverSpot = null, switchingCover = false;
+  const COVER_NAV_KEYS = new Set(['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End']);
+  const onCoverWheel = (e) => { if (coverSpot && view?.scrollDOM.contains(e.target)) coverSpot = null; };
+  const onCoverTouch = (e) => { if (coverSpot && view?.scrollDOM.contains(e.target)) coverSpot = null; };
+  const onCoverPointer = (e) => { if (coverSpot && view && (e.target === view.scrollDOM || e.target === page)) coverSpot = null; };
+  const onCoverKey = (e) => {
+    if (!coverSpot || !view || !COVER_NAV_KEYS.has(e.key)) return;
+    if (e.target?.closest?.('input, textarea')) return;
+    const inPanel = e.target?.closest?.('.desk-panel, .people-page, .desk-days');
+    if (inPanel && !(e.ctrlKey || e.metaKey)) return;
+    coverSpot = null;
+  };
+  document.addEventListener('wheel', onCoverWheel, { capture: true, passive: true });
+  document.addEventListener('touchstart', onCoverTouch, { capture: true, passive: true });
+  document.addEventListener('touchmove', onCoverTouch, { capture: true, passive: true });
+  document.addEventListener('pointerdown', onCoverPointer, { capture: true, passive: true });
+  document.addEventListener('mousedown', onCoverPointer, { capture: true, passive: true });
+  document.addEventListener('keydown', onCoverKey, { capture: true });
+  function toggle(what, by, more, opts) {
     if (!view) return; asked = null; pendingKeys = [];
+    const isCover = what === 'people' || what === 'versions' || what === 'days';
+    if (isCover && !coverSpot && !people?.open && !versions?.open && !days?.open) coverSpot = wordPlace();
     if (later[what] && !{ people, versions, days }[what]) {
       if (view.hasFocus) view.contentDOM.blur();
       else if (document.activeElement && page.contains(document.activeElement)) document.activeElement.blur();
@@ -384,11 +705,11 @@ export function mount(host, route, ctx) {
       later[what]().then(() => {
         if (!still(mine)) return;
         const queued = pendingKeys.splice(0);
-        toggle(what, by, more);
+        toggle(what, by, more, opts);
         flushPending(queued);
       }, () => {
         if (!still(mine)) return;
-        asked = null; pendingKeys = [];
+        asked = null; pendingKeys = []; coverSpot = null;
         say((buttons[what]?.textContent || (what[0].toUpperCase() + what.slice(1))) + ' could not be opened.');
         if (document.activeElement === document.body) view.focus();
       });
@@ -396,7 +717,14 @@ export function mount(host, route, ctx) {
     }
     const x = { contents, people, find, versions, days, type: line, sources: desk?.sources, suggest: desk?.suggest }[what]; if (!x) return;
     if (what === 'contents' && contents.embedded) { wake(); ctx.reveal?.(); if (more === 'notes') contents.setTab('notes', true); else if (more) contents.show(by, more); else contents.focus(); return; }
-    if (x.open && !more) return x.close(); shut(x); wake(); x.show(by, more); press(buttons[what], true);
+    if (x.open && !more) {
+      if (opts?.open) { wake(); x.el?.focus?.({ preventScroll: true }); return; }
+      return x.close();
+    }
+    if (isCover) switchingCover = true;
+    shut(x);
+    switchingCover = false;
+    wake(); x.show(by, more); press(buttons[what], true);
   }
 
   // ---- a page with nothing on it but your lines ----
@@ -434,6 +762,29 @@ export function mount(host, route, ctx) {
       .then((r) => (r?.notes || []).map((n) => ({ name: n.title || String(n.path || '').split('/').pop().replace(/\.md$/i, ''), by: 'This chapter', note: n.path })))
       .catch(() => []);
   };
+  const bookNotes = () => {
+    if (!draft) return Promise.resolve({ folders: [], notes: [] });
+    return ctx.api('POST', '/api/studio/notes', { id: ms.id, find: true })
+      .then((r) => {
+        const roots = r?.belongs?.folders || [];
+        const rel = (folder) => {
+          let label = folder || '';
+          for (const root of roots) {
+            const prefix = root.replace(/\/+$/, '') + '/';
+            if (label.toLowerCase() === root.toLowerCase()) { label = root.split('/').pop() || root; break; }
+            if (label.toLowerCase().startsWith(prefix.toLowerCase())) { label = label.slice(prefix.length); break; }
+          }
+          return label || (folder ? folder.split('/').pop() : '');
+        };
+        const notes = (r?.notes || []).map((n) => {
+          const folder = n.folder || '', label = rel(folder), tier = isOldPaper(folder, roots) ? 2 : folderTier(folder, roots);
+          const name = n.title || String(n.path || '').split('/').pop().replace(/\.md$/i, '');
+          return { name, by: label, note: n.path, folder, tier, opening: n.opening || '', own: true };
+        }).sort((a, b) => a.tier - b.tier || a.by.localeCompare(b.by, undefined, { numeric: true }) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+        return { folders: roots, notes };
+      })
+      .catch(() => ({ folders: [], notes: [] }));
+  };
   let asideOrder = [];
   const noteAside = (kind) => { asideOrder = [...asideOrder.filter((k) => k !== kind), kind]; };
   function closeLastAside() {
@@ -449,7 +800,7 @@ export function mount(host, route, ctx) {
     if (live.beside()) { beside.close(); view?.focus(); return true; }
     return false;
   }
-  const beside = ctx.reader && makeBeside({ project: ms.id, page: leaf, host, root, ctx: ctx.reader, store, chapterNotes, scale: () => ctx.scale?.() || 1, get: () => draft.meta.beside, set: (v) => draft.patch({ beside: v }).catch(() => say('It could not be kept for next time.')), quote: (q) => desk?.quote ? desk.quote(q) : take(q), onClose: (from) => { press(buttons.beside, beside.open); store.set('beside.' + ms.id, beside.open); refocus(from); } });
+  const beside = ctx.reader && makeBeside({ project: ms.id, page: leaf, host, root, ctx: ctx.reader, store, chapterNotes, bookNotes, scale: () => ctx.scale?.() || 1, get: () => draft.meta.beside, set: (v) => draft.patch({ beside: v }).catch(() => say('It could not be kept for next time.')), quote: (q) => desk?.quote ? desk.quote(q) : take(q), onClose: (from) => { press(buttons.beside, beside.open); store.set('beside.' + ms.id, beside.open); refocus(from); } });
   function readAt(id, to, opts) { if (beside.editing?.() || (opts?.focus === false && beside.whole?.())) return; if (opts?.focus !== false) shut(null); wake(); noteAside('beside'); besides(() => beside.at(id, to, opts)); press(buttons.beside, true); store.set('beside.' + ms.id, true); }
   // What a link in the page names stands beside it: your note, or the chapter it has become.
   async function follow(target) {
@@ -466,7 +817,7 @@ export function mount(host, route, ctx) {
   // where there is room for the book and the page, as when the Studio opens. The room is measured around the Studio: what the
   // book comes back for still takes some of it.
   function stand(yes, both = false) { if (!view || !beside || beside.open === yes || (yes && both && host.parentElement.clientWidth < 1000 * (ctx.scale?.() || 1))) return false; const held = document.activeElement, there = beside.el.contains(held); if (yes) next(null, there); else beside.close(); if (!there) held?.focus?.({ preventScroll: true }); return true; }
-  function next(by, to) { if (!view) return; if (beside.open) { beside.close(); return ctx.announce?.('The notes are closed.'); } shut(null); wake(); noteAside('beside'); besides(() => beside.show(by, to, { fresh: by === buttons.beside })); press(buttons.beside, true); store.set('beside.' + ms.id, true); }
+  function next(by, to) { if (!view) return; if (beside.open) { beside.close(); return ctx.announce?.('The notes are closed.'); } shut(null); wake(); noteAside('beside'); besides(() => beside.show(by, to)); press(buttons.beside, true); store.set('beside.' + ms.id, true); }
   // A quotation goes in where the caret is: within the line when it is short, on its own when it is long or verse.
   function take({ text }) {
     const long = /\n/.test(text) || text.split(/\s+/).length > 40; let at = st().selection.main.to; const s = section(st(), indexAt(st(), at)); if (s.kind !== 'chapter') return say('A part has no text of its own.'); let gap = ''; if (at < s.body) ({ at, gap } = begun(st(), s)); let insert = '“' + text + '”';
@@ -485,10 +836,10 @@ export function mount(host, route, ctx) {
   const entitle = (title) => draft.patch({ title }).catch(() => say('The title could not be saved.'));
   // ---- keys ----
   const doing = {
-    'alt+h': () => ctx.go?.('#studio/' + ms.id + '/home'), 'alt+m': () => ctx.go?.('#studio/' + ms.id + '/table'), 'alt+c': () => toggle('contents'), 'alt+i': () => { const s = now(); if (s?.kind === 'chapter') plans?.toggle(s.n, true); }, 'alt+o': () => toggle('people'), 'alt+v': () => toggle('versions'), 'alt+j': () => toggle('days'), 'alt+s': () => toggle('sources'), 'alt+g': () => toggle('suggest'), 'alt+k': () => work(), 'alt+b': () => next(), 'alt+y': () => toggle('type'), 'mod+f': () => find.open ? find.focus() : toggle('find'), 'mod+h': () => find.open ? find.swap() : toggle('find', null, 'replace'), 'mod+alt+m': () => onPage(() => sides.note()), 'mod+alt+f': () => onPage(() => sides.foot()), 'mod+alt+p': () => onPage(() => desk?.pictures.choose()), 'alt+z': () => desk?.pictures.look(), 'alt+w': () => { onlyPage(false); desk?.near.open(); }, 'alt+a': () => ctx.ask?.(), ...(ctx.voice && { 'alt+r': () => aloud?.press() }),
-    'mod+g': (back) => onPage(() => find.next(back ? -1 : 1)), 'f3': (back) => onPage(() => find.next(back ? -1 : 1)), 'mod+s': () => { const bad = draft.trouble; draft.save().then((kept) => kept && !bad && !dead && ctx.announce?.('Saved.')); }, 'mod+enter': () => { const n = draft.newN(), s = split(st(), n); if (s) view.dispatch(s); else enter(view); view.focus(); if (s) contents.started(n); }, 'alt+pageup': () => contents.leap(-1) || onPage(() => step(-1)), 'alt+pagedown': () => contents.leap(1) || onPage(() => step(1)),
+    'alt+h': () => ctx.go?.('#studio/' + ms.id + '/home'), 'alt+m': () => ctx.go?.('#studio/' + ms.id + '/table'), 'alt+c': () => toggle('contents'), 'alt+i': () => { const s = now(); if (s?.kind === 'chapter') plans?.toggle(s.n, true); }, 'alt+o': () => toggle('people'), 'alt+v': () => toggle('versions'), 'alt+j': () => toggle('days'), 'alt+s': () => toggle('sources'), 'alt+g': () => toggle('suggest'), 'alt+k': () => work(), 'alt+b': () => next(), 'alt+y': () => toggle('type'), 'mod+f': () => find.open ? find.focus() : toggle('find'), 'mod+h': () => find.open ? find.swap() : toggle('find', null, 'replace'), 'mod+alt+r': () => find.open ? find.swap() : toggle('find', null, 'replace'), 'mod+alt+m': () => onPage(() => sides.note()), 'mod+alt+f': () => onPage(() => sides.foot()), 'mod+alt+p': () => onPage(() => desk?.pictures.choose()), 'alt+z': () => desk?.pictures.look(), 'alt+w': () => { onlyPage(false); desk?.near.open(); }, 'alt+a': () => ctx.ask?.(), ...(ctx.voice && { 'alt+r': () => aloud?.press() }),
+    'mod+g': (back) => onPage(() => find.next(back ? -1 : 1)), 'f3': (back) => onPage(() => find.next(back ? -1 : 1)), 'mod+s': () => { const bad = draft.trouble; draft.save().then((kept) => kept && !bad && !dead && ctx.announce?.('Saved.')); }, 'mod+enter': () => splitHere(true), 'alt+pageup': () => contents.leap(-1) || onPage(() => step(-1)), 'alt+pagedown': () => contents.leap(1) || onPage(() => step(1)),
   };
-  const step = (d) => { const l = sections(st()), i = now()?.i ?? 0, s = l[i + d]; if (s) { go(s.kind === 'chapter' ? s.body : s.name); if (!naming()) ctx.announce?.(nameOf(s)); } };
+  const step = (d) => { const l = sections(st()), i = now()?.i ?? 0, s = l[i + d]; if (s) { sides?.soon(true); go(s.kind === 'chapter' ? s.body : s.name, { immediate: true }); if (!naming()) ctx.announce?.(nameOf(s)); } };
   // In a panel Tab goes round, as it does in Search: past the end of the window the keyboard would be nowhere. What the foot offers just now, like Undo, belongs to it.
   function round(e) {
     if (e.key !== 'Tab' || e.ctrlKey || e.altKey || e.metaKey) return false;
@@ -498,8 +849,8 @@ export function mount(host, route, ctx) {
   }
   function key(e) {
     if (dead || !view || (e.target.closest?.('.faces') && !e.altKey && !e.ctrlKey && !e.metaKey) || ctx.over?.(e) || (e.key.length === 1 && e.getModifierState?.('AltGraph'))) return false; /* AltGr types a sign */
-    if (exportBox) { if (e.key === 'Escape') { closeExport(); return true; } if (round(e)) return true; if (exportPress?.key?.(e)) return true; return !exportBox.contains(e.target); }
     if (e.key === 'Escape' && menuOpen()) { closeMenu(); return true; }
+    if (exportBox) { if (exportPress?.key?.(e)) return true; if (e.key === 'Escape') { closeExport(); return true; } if (round(e)) return true; return !exportBox.contains(e.target); }
     if (selection?.key(e)) return true;
     if (desk?.pictures.key(e)) return true; if (macsPress(e)) return false;
     if (asked) {
@@ -543,9 +894,16 @@ export function mount(host, route, ctx) {
       return false;
     }
     if (k === 'alt+arrowleft' && !optionWrites(e) && !history.state?.besideNote && goBack()) return true;
+    if (k === 'alt+o' || k === 'alt+j' || k === 'alt+v' || k === 'alt+s') {
+      const ownPanel = { 'alt+o': people, 'alt+j': days, 'alt+v': versions, 'alt+s': desk?.sources }[k];
+      const inOwnPanel = Boolean(ownPanel?.open && (ownPanel.el?.contains(e.target) || ownPanel.then?.contains(e.target)));
+      const menuUp = Boolean(e.target?.closest?.('.menu, [role="menu"]') || document.querySelector('.menu:not([hidden]), [role="menu"]:not([hidden])'));
+      if (menuUp) return false;
+      if (!inOwnPanel && e.target?.closest?.('input, textarea, select')) return false;
+    }
     const back = e.shiftKey && (k === 'f3' || k === 'mod+g'); if (!doing[k] || (e.shiftKey && !back) || (k === 'mod+enter' && !view.hasFocus)) return false; desk?.pictures.back(); doing[k](back); return true;   // a chapter begins where you write; in a panel or a note the same keys are theirs
   }
-  let tabbed = false; const onKey = (e) => { tabbed = e.key === 'Tab'; if (!e.defaultPrevented && key(e)) { e.preventDefault(); e.stopImmediatePropagation(); } }; document.addEventListener('keydown', onKey, true);
+  let tabbed = false; const onKey = (e) => { if (parked) return; tabbed = e.key === 'Tab'; if (!e.defaultPrevented && key(e)) { e.preventDefault(); e.stopImmediatePropagation(); } }; document.addEventListener('keydown', onKey, true);
 
   // ---- read aloud ----
   let aloud = null, draftVoice = null, voicePage = null, drawing = 0;
@@ -558,16 +916,65 @@ export function mount(host, route, ctx) {
   }
 
   // ---- opening it ----
+  let lastVisible = null;
+  function refreshVisible() {
+    if (!view || !shown()) return;
+    const sc = view.scrollDOM.getBoundingClientRect();
+    if (!sc.height) return;
+    const cx = sc.left + sc.width / 2;
+    const a = view.posAtCoords({ x: cx, y: sc.top + 4 }, false);
+    const b = view.posAtCoords({ x: cx, y: sc.bottom - 4 }, false);
+    if (a != null && b != null) lastVisible = { from: Math.min(a, b), to: Math.max(a, b) };
+  }
+  function checkEmptiedChapters(u) {
+    if (!u.docChanged) return;
+    const trs = (u.transactions || []).filter((t) => t.docChanged);
+    if (!trs.length) return;
+    const userEdit = trs.some((t) => (t.isUserEvent('delete') || t.isUserEvent('input')) && !t.isUserEvent('input.replace') && !t.isUserEvent('undo') && !t.isUserEvent('redo') && !t.annotation(structural));
+    if (!userEdit) return;
+    const oldSel = u.startState.selection.main;
+    const selStart = section(u.startState, indexAt(u.startState, oldSel.from));
+    const selEnd = section(u.startState, indexAt(u.startState, oldSel.to));
+    const multiChapter = Boolean(selStart && selEnd && (selStart.kind !== selEnd.kind || selStart.n !== selEnd.n));
+    const vis = lastVisible;
+    const gone = [];
+    for (const sOld of sections(u.startState)) {
+      if (sOld.kind !== 'chapter') continue;
+      if (!bodyOf(u.startState, sOld).trim()) continue;
+      const sNew = sectionOf(u.state, 'chapter', sOld.n);
+      if (!sNew || bodyOf(u.state, sNew).trim()) continue;
+      const seenAll = !multiChapter && vis && sOld.body >= vis.from && sOld.end <= vis.to;
+      if (!seenAll) gone.push(nameOf(sOld, u.startState));
+    }
+    if (!gone.length) return;
+    draft?.persistUndo?.();
+    const msg = `Emptied ${gone.join(', ')}.`;
+    say(msg, { word: 'Undo', fn: () => { undo(view); view.focus(); } });
+    ctx.announce?.(msg);
+  }
   function update(u) {
     selection?.update(u);
     if (u.docChanged) beside?.follow(u);
-    if (kept && u.docChanged) kept.sel = kept.sel.map(u.changes);
+    if (kept && u.docChanged) {
+      kept.sel = kept.sel.map(u.changes);
+      kept.place = mapWordPlace(kept.place, u);
+      if (kept.selRef) kept.selRef = mapWordPlace(kept.selRef, u);
+    }
+    if (coverSpot && u.docChanged) coverSpot = mapWordPlace(coverSpot, u);
     keepUp(u);
     if ((asked || days?.open || versions?.covers) && u.transactions.some(seen)) uncover();
     if (u.docChanged && draft && chapterless()) queueMicrotask(aChapter); // an undo history kept from before it was so
-    draft.changed(u); draftVoice?.changed(u); if (aloud && !drawing) drawing = requestAnimationFrame(() => { drawing = 0; if (!dead) aloud.draw(); }); sides?.update(u); if (view && u.selectionSet) atName(); if (u.transactions.some((t) => t.scrollIntoView)) aim({ pos: st().selection.main.head, how: { y: 'nearest', yMargin: u.transactions.some((t) => t.isUserEvent('structure')) ? 96 : 5 } }); if (u.docChanged || u.selectionSet) { const s = now(); if (s && s.end - s.body < 60000) tellFoot(); tell(); }
-    if (u.docChanged) { contents?.later(); find?.later(); if (u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete') || t.isUserEvent('undo') || t.isUserEvent('redo'))) { wrote(); voicePage?.wrote(); } }
+    if (u.docChanged) { anchored = null; trackToday(u); }
+    draft.changed(u); checkEmptiedChapters(u); draftVoice?.changed(u); if (aloud && !drawing) drawing = requestAnimationFrame(() => { drawing = 0; if (!dead) aloud.draw(); }); sides?.update(u); if (view && u.selectionSet) atName(); if (u.transactions.some((t) => t.scrollIntoView)) aim({ pos: st().selection.main.head, how: { y: 'nearest', yMargin: u.transactions.some((t) => t.isUserEvent('structure')) ? 96 : 5 } }); if (u.docChanged || u.selectionSet) { const s = now(); if (s && s.end - s.body < 60000) tellFoot(); tell(); }
+    if (u.docChanged) {
+      const orderChanged = u.startState.field(places).map((e) => e.kind + e.n).join(',') !== u.state.field(places).map((e) => e.kind + e.n).join(',');
+      contents?.later(orderChanged);
+      if (contents?.open) contents.sums();
+      find?.later();
+      if (u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete') || t.isUserEvent('undo') || t.isUserEvent('redo'))) { wrote(); voicePage?.wrote(); }
+    }
     if (type.held && u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete') || (t.isUserEvent('select') && !t.isUserEvent('select.pointer')))) requestAnimationFrame(() => !dead && !find.open && hold());
+    refreshVisible();
   }
   // Words are kept chapter by chapter, so there is always one: the first is not yours to undo.
   const chapterless = () => !sections(st()).some((s) => s.kind === 'chapter');
@@ -578,14 +985,59 @@ export function mount(host, route, ctx) {
     shut(null); wake(); noteAside('beside'); besides(() => beside.bring({ note: path }, typeof s === 'string' ? undefined : s)); press(buttons.beside, true); store.set('beside.' + ms.id, true);
   }
   async function start() {
-    measure(); draft = await openDraft(ms.id, { api: ctx.api, local: ctx.local, apply: (s) => view.dispatch(s), onTrouble: (t) => { hush(); if (!t) ctx.announce?.('Saved.'); }, onMeta: (m, others) => { if (named.textContent !== m.title) { named.textContent = m.title; if (view) { view.dispatch({ effects: RENAMED.of(null) }); tell(); } } if (draftVoice) draftVoice.title = m.title; ctx.kept?.(m); if (others) contents?.later(); }, onKept: () => ctx.unsaved?.(), onSaved: () => { noteDay(1200); desk?.asked?.kept(); }, meet: (...a) => desk?.asked?.meet(...a) ?? null, onOutside: () => say('A chapter was changed somewhere else. Both texts are kept.') }); if (dead) return draft.close();
-    desk = ctx.desk?.({ showNote, id: ms.id, root, essay, view: () => view, meta: () => draft.meta, patch: (what) => draft.patch(what), say, hush, saying: () => foot.classList.contains('saying'), words, announce: ctx.announce, printed: () => sides?.soon(), width: leftRoom, scale: () => geo.scale, see: (pos) => go(pos, { focus: false }), readAt, open: (what, more) => toggle(what, null, more), closed: (from, what = 'sources') => { press(buttons[what], false); refocus(from); }, onAskOpen: () => noteAside('ask'), dock, narrow: () => geo.narrow, sides: () => sides, save: () => draft.save(), follow: () => draft.check(true), title: (n) => { const s = n && sectionOf(st(), 'chapter', n); return s ? nameOf(s) : draft.meta.title || ms.title; }, worked: (n) => { buttons.ask.textContent = 'Ask' + (n ? ' ' + n : ''); roomy(); }, to: (pos) => { sides?.still(); go(pos); }, told: (n) => { buttons.suggest.hidden = !n; buttons.suggest.textContent = n === 1 ? '1 edit' : `${n} edits`; roomy(); } }); await desk?.pictures.learn(draft.doc); if (dead) return;
-    plans = makePlanCards({ msId: ms.id, api: ctx.api, draft, view: () => view, say, onOpen: () => { cancelAnimationFrame(aiming); cancelAnimationFrame(dressFrame); dressFrame = 0; dressing = false; aimed = null; anchored = null; }, onPlansChange: () => contents?.later(), onReturnFocus: () => view?.focus() });
-    ed = makeEditor({ parent: run, doc: draft.doc, undo: draft.undo, newN: () => draft.newN(), curl: type.curl, lang: ms.lang || 'en', label: over, unnamed: generic, titled, refs, cites: (state) => desk?.printed?.all(state), picture: desk?.pictures.draw, follow, onChange: update, extensions: [hits, clear, lone, plans.ext, desk?.extensions || [], blank(() => draft.meta)] }); view = ed.view;
+    measure(); draft = await openDraft(ms.id, { api: ctx.api, local: ctx.local, initialDraft: ctx.initialDraft, apply: (s) => view.dispatch(s), onTrouble: (t) => { hush(); if (!t) ctx.announce?.('Saved.'); }, onMeta: (m, others) => { if (named.textContent !== m.title) { named.textContent = m.title; if (view) { view.dispatch({ effects: RENAMED.of(null) }); tell(); } } if (draftVoice) draftVoice.title = m.title; ctx.kept?.(m); if (others) contents?.later(); }, onKept: () => ctx.unsaved?.(), onSaving: () => { resetHandIfNewDay(); savingHand = handAdded; }, onSaved: () => { savedHand = savingHand; noteDay(150); desk?.asked?.kept(); }, meet: (...a) => desk?.asked?.meet(...a) ?? null, onOutside: () => say('A chapter was changed somewhere else. Both texts are kept.') }); if (dead) return draft.close();
+    desk = ctx.desk?.({ showNote, id: ms.id, root, essay, view: () => view, meta: () => draft.meta, patch: (what) => draft.patch(what), say, hush, saying: () => foot.classList.contains('saying'), words, announce: ctx.announce, printed: () => sides?.soon(), width: leftRoom, scale: () => geo.scale, see: (pos) => go(pos, { focus: false }), readAt, open: (what, more) => toggle(what, null, more), closed: (from, what = 'sources') => { press(buttons[what], false); refocus(from); }, onAskOpen: () => noteAside('ask'), dock, narrow: () => geo.narrow, sides: () => sides, save: () => draft.save(), follow: () => draft.check(true), title: (n) => { const s = n && sectionOf(st(), 'chapter', n); return s ? nameOf(s) : draft.meta.title || ms.title; }, worked: (n) => { const label = 'Ask' + (n ? ' ' + n : ''); if (buttons.ask.textContent !== label) { buttons.ask.textContent = label; roomy(); } }, to: (pos) => { sides?.still(); go(pos); }, told: (n) => { const hide = !n, label = n === 1 ? '1 edit' : `${n} edits`; if (buttons.suggest.hidden !== hide || buttons.suggest.textContent !== label) { buttons.suggest.hidden = hide; buttons.suggest.textContent = label; roomy(); } } }); await desk?.pictures.learn(draft.doc); if (dead) return;
+    plans = makePlanCards({ msId: ms.id, api: ctx.api, draft, view: () => view, say, onOpen: () => { cancelAnimationFrame(aiming); cancelAnimationFrame(dressFrame); dressFrame = 0; dressing = false; aimed = null; anchored = null; }, scrollTo: (pos) => { const a = { pos, how: { y: 'start', yMargin: 48 } }; view.dispatch({ effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); }, onPlansChange: () => contents?.later(), onReturnFocus: () => view?.focus() });
+    class ChapterTail extends WidgetType {
+      constructor(nextN, label) { super(); this.nextN = nextN; this.label = label; }
+      eq(other) { return other.nextN === this.nextN && other.label === this.label; }
+      toDOM() {
+        const btn = h('button', {
+          type: 'button',
+          class: 'ch-tail-next',
+          title: 'Next chapter: ' + this.label,
+          'aria-label': 'Next chapter: ' + this.label,
+          onmousedown: (e) => e.preventDefault(),
+          onclick: (e) => {
+            e.preventDefault(); e.stopPropagation();
+            const target = sectionOf(st(), 'chapter', this.nextN);
+            if (target) jumpChapter(target);
+          },
+        }, h('span', { class: 'ch-tail-title' }, this.label), h('span', { class: 'ch-tail-arrow', 'aria-hidden': 'true' }, ' →'));
+        return h('div', { class: 'ch-tail' }, btn);
+      }
+      ignoreEvent() { return true; }
+    }
+    const buildTails = (state) => {
+      const chs = sections(state).filter((x) => x.kind === 'chapter');
+      if (chs.length < 2) return { deco: Decoration.none, sig: '' };
+      const ranges = [], sigParts = [];
+      for (let i = 0; i < chs.length - 1; i++) {
+        const cur = chs[i], nxt = chs[i + 1];
+        const hasWords = cur.end > cur.body && /\S/.test(state.doc.sliceString(cur.body, Math.min(cur.end, cur.body + 256)));
+        if (!hasWords) continue;
+        const label = nameOf(nxt, state);
+        sigParts.push(`${cur.n}:${nxt.n}:${label}`);
+        ranges.push(Decoration.widget({ widget: new ChapterTail(nxt.n, label), block: true, side: 1 }).range(cur.end));
+      }
+      return { deco: ranges.length ? Decoration.set(ranges, true) : Decoration.none, sig: sigParts.join('\n') };
+    };
+    const chapterTails = StateField.define({
+      create: (state) => buildTails(state),
+      update(val, tr) {
+        if (!tr.docChanged) return val;
+        if (tr.startState.field(places) !== tr.state.field(places)) return buildTails(tr.state);
+        const rebuilt = buildTails(tr.state);
+        if (rebuilt.sig !== val.sig) return rebuilt;
+        return { deco: val.deco.map(tr.changes), sig: val.sig };
+      },
+      provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
+    });
+    ed = makeEditor({ parent: run, doc: draft.doc, undo: draft.undo, newN: () => draft.newN(), curl: type.curl, lang: ms.lang || 'en', label: over, unnamed: generic, titled, refs, cites: (state) => desk?.printed?.all(state), picture: desk?.pictures.draw, follow, onChange: update, extensions: [hits, landed, clear, lone, plans.ext, chapterTails, desk?.extensions || [], blank(() => ({ ...draft.meta, id: ms.id }))] }); view = ed.view;
     aChapter();
     selection = selectionBar({ root, view, say, enabled: () => !only && store.get('studio.selectionBar', true), ask: desk ? () => { shut(null); wake(); onPage(() => desk.asked.beginSelection()); } : null, note: () => onPage(() => sides.note()) });
     sides = makeSides({ printed: desk?.printed, press: desk?.press, placed: desk?.seat, seen: aside, view, page, dock, narrow: () => geo.narrow, remarks: () => ctx.remarks?.(ms.id) || [], letGo: () => ctx.letGo?.(), clear: () => shut(null), furniture: (P) => ctx.furniture?.(P), id: ms.id, opens: (what) => ctx.opens?.({ page }, what), title: () => { const s = now(); return s ? nameOf(s) : ''; } });
-    sides.P.getEditorSelection = () => { const r = st().selection.main, seen = view.coordsAtPos(r.head), box = page.getBoundingClientRect(); let { from, to } = r, seenFrom = r.head; if (r.empty && !(seen && seen.top > box.top && seen.bottom < box.bottom)) seenFrom = from = to = view.posAtCoords({ x: box.left + box.width / 2, y: box.top + 2 * geo.line }, false); const s = section(st(), indexAt(st(), from)), open = struck(st().sliceDoc(s?.pos ?? 0, section(st(), indexAt(st(), to))?.end ?? st().doc.length), NOTES), told = (a, b) => open.slice(a - (s?.pos ?? 0), b - (s?.pos ?? 0)); if (r.empty) { const l = st().doc.lineAt(from), t = told(l.from, l.to), a = Math.max(t.lastIndexOf('. ', from - l.from - 1) + 1, 0), b = t.indexOf('. ', from - l.from); from = l.from + a; to = b < 0 ? l.to : l.from + b + 1; } sides.P.asked = r.empty ? Math.max(from, seenFrom) : from; const el = view.domAtPos(from).node, own = told(from, to), nth = own ? open.slice(0, from - (s?.pos ?? 0)).split(own).length : 0; return { nth, el: (el.nodeType === 1 ? el : el.parentElement).closest('.cm-line') || page, quote: bodyless(closed(own)), near: r.empty, block: null, textId: s ? `${ms.id}/${two(s.n)}` : ms.id }; };
+    sides.P.getEditorSelection = () => { const r = st().selection.main, seen = view.coordsAtPos(r.head), box = page.getBoundingClientRect(); let { from, to } = r, seenFrom = r.head; if (r.empty && !(seen && seen.top > box.top && seen.bottom < box.bottom)) seenFrom = from = to = view.posAtCoords({ x: box.left + box.width / 2, y: box.top + 2 * geo.line }, false); const s = section(st(), indexAt(st(), from)), open = struck(st().sliceDoc(s?.pos ?? 0, section(st(), indexAt(st(), to))?.end ?? st().doc.length), NOTES), told = (a, b) => open.slice(a - (s?.pos ?? 0), b - (s?.pos ?? 0)); if (r.empty) { const l = st().doc.lineAt(from), t = told(l.from, l.to), a = Math.max(t.lastIndexOf('. ', from - l.from - 1) + 1, 0), b = t.indexOf('. ', from - l.from); from = l.from + a; to = b < 0 ? l.to : l.from + b + 1; } sides.P.asked = r.empty ? Math.max(from, seenFrom) : from; const el = view.domAtPos(from).node, own = told(from, to), nth = own ? open.slice(0, from - (s?.pos ?? 0)).split(own).length : 0; return { nth, el: (el.nodeType === 1 ? el : el.parentElement).closest('.cm-line') || page, quote: bodyless(closed(own)), near: r.empty, block: null, textId: s ? chapterId(ms.id, s.n) : ms.id }; };
     view.contentDOM.addEventListener('focus', () => { atName(true); if (tabbed) requestAnimationFrame(sight); });
     const room = { ways: ctx.ways?.(ms.id) || [], everywhere: ctx.everywhere, host: root, page, view, draft, essay, width: leftRoom, go, back, spot, nameOf, generic, words, total, today, goals, want, share, noteDay, num, say, hush, announce: ctx.announce, meta: () => draft.meta, undo: () => undo(view), redo: () => redo(view) };
     contents = makeContents({
@@ -611,27 +1063,35 @@ export function mount(host, route, ctx) {
       openTool: (what) => (what === 'export' ? openExport() : toggle(what)),
       bringDraft: ctx.bring,
       bringNotes: '#human-memory/movein',
+      triggers: () => [buttons.contents, status],
       onLayout: syncDrawer,
-      onClose: (from) => { press(buttons.contents, false); refocus(from); },
+      onClose: (from, info) => { press(buttons.contents, false); if (info?.restoreFocus !== false) refocus(from); },
     }); find = makeFind({ ...room, onClose: (from) => { press(buttons.find, false); refocus(from); } });
-    const out = (what) => (from, opts) => { press(buttons[what], false); if (opts?.focus !== false) refocus(from); };
+    const out = (what) => (from, opts) => {
+      press(buttons[what], false);
+      const isCover = what === 'people' || what === 'versions' || what === 'days';
+      const keepSpot = isCover && !switchingCover && !people?.open && !versions?.open && !days?.open ? coverSpot : null;
+      if (keepSpot) coverSpot = null;
+      if (opts?.focus !== false) refocus(from);
+      if (keepSpot && view) restoreWordPlace(keepSpot);
+    };
     later = {
       people: fetched(() => Promise.all([import('./people.js'), looks('people', 'aloud'), ctx.coming?.('strand')?.catch(() => { /* then the plain one */ })]), ([m]) => { people = m.makePeople({ ...room, newNote: beside && ((called, cast) => { shut(null); wake(); noteAside('beside'); besides(() => beside.bring({ called, cast })); press(buttons.beside, true); store.set('beside.' + ms.id, true); }), api: ctx.api, id: ms.id, store, scale: () => geo.scale, slot: ctx.slot || ((_name, el, c, plain) => plain(el, c)), coming: ctx.coming, agents: ctx.agents, open: () => { if (!people.open) toggle('people'); }, onClose: out('people') }); }),
       versions: fetched(() => import('./versions.js'), (m) => { versions = m.makeVersions({ ...room, onClose: out('versions') }); }),
       days: fetched(() => import('./days.js'), (m) => { days = m.makeDays({ host: page, num, scale: () => ctx.scale?.() || 1, load: async () => { await draft.save(); const got = await draft.days(), { words } = goals(); return { ...got, target: words ? { left: Math.max(0, words - got.words) } : null }; }, foot: (...t) => { root.classList.toggle('dayed', t.length > 0); if (t.length) told(...t); else tell(); }, open: (day, n) => toggle('versions', null, { day, n, back: () => toggle('days', null, day) }), onClose: out('days') }); }),
     };
-    await draft.start(st()); if (dead) return; plans.load(); speaking(); const wrote = stands(store.get(WROTE, null)), was = stands(store.get(PLACE, null)); landing(route, false); if ((!route.arg || !route.arg.includes('/')) && now()?.kind === 'chapter') ctx.replace?.(`#studio/${ms.id}/${two(now().n)}`, { state: { n: now().n, kind: now().kind, at: Math.max(0, st().selection.main.head - now().pos) } }); mine = wrote === null ? 0 : 40; left = wrote ?? was ?? st().selection.main.head; noteDay(300); aloud?.start(); sides.dress(); sides.place(); paint(); tell(); desk?.start(); ctx.opened?.(sides.P); arranged(); if (beside && store.get('beside.' + ms.id, false) && host.clientWidth >= 1000 * (ctx.scale?.() || 1)) { noteAside('beside'); beside.show(null, false); press(buttons.beside, true); } view.scrollDOM.addEventListener('scroll', onScroll, { passive: true }); for (const by of ['wheel', 'touchmove']) view.scrollDOM.addEventListener(by, () => { glances = 0; }, { passive: true }); if (draft.trouble) hush(); (window.requestIdleCallback || setTimeout)(soon); firstWords(view, ms, store, entitle);
-    if (route.query?.get?.('line') || route.query?.get?.('at')) clearTableTyping();
-    else consumeTableTyping(view, ms.id, now()?.n);
-    const wantPanel = route.query?.get?.('panel'), wantItem = route.query?.get?.('item'), wantAsked = route.query?.get?.('asked');
-    if (wantAsked && desk?.asked?.showId) desk.asked.load().then(() => !dead && desk.asked.showId(wantAsked));
-    else if (wantPanel === 'notes') { contents.show(null, 'notes'); press(buttons.contents, true); }
-    else if (wantPanel === 'suggest' && wantItem && desk?.suggestFocus) desk.suggestReady?.().then(() => !dead && (desk.suggestFocus(wantItem) || toggle('suggest', buttons.suggest)));
-    else if (wantPanel && ['contents', 'people', 'versions', 'days', 'sources', 'suggest'].includes(wantPanel)) toggle(wantPanel, buttons[wantPanel]);
-    if (route.query?.has?.('plan')) { const s = now(); if (s?.kind === 'chapter') plans.open(s.n, false); }
+    await draft.start(st()); if (dead) return; if (!parked) plans.load(); speaking(); const wrote = stands(store.get(WROTE, null)), was = stands(store.get(PLACE, null)); if (!parked) { landing(route, false); if ((!route.arg || !route.arg.includes('/')) && now()?.kind === 'chapter') ctx.replace?.(`#studio/${ms.id}/${two(now().n)}`, { state: { n: now().n, kind: now().kind, at: Math.max(0, st().selection.main.head - now().pos) } }); } mine = wrote === null ? 0 : 40; left = wrote ?? was ?? st().selection.main.head; noteDay(0); aloud?.start(); sides.dress(); sides.place(); paint(); tell(); if (!parked && desk && !deskStarted) { deskStarted = true; desk.start(); } ctx.opened?.(sides.P); arranged(); if (!parked && beside && store.get('beside.' + ms.id, false) && host.clientWidth >= 1000 * (ctx.scale?.() || 1)) { noteAside('beside'); beside.show(null, false); press(buttons.beside, true); } view.scrollDOM.addEventListener('scroll', onScroll, { passive: true }); for (const by of ['wheel', 'touchmove']) view.scrollDOM.addEventListener(by, () => { glances = 0; }, { passive: true }); if (draft.trouble) hush(); if (!parked) (window.requestIdleCallback || setTimeout)(soon); if (!parked) firstWords(view, ms, store, entitle);
+    if (!parked) {
+      const wantPanel = route.query?.get?.('panel'), wantItem = route.query?.get?.('item'), wantAsked = route.query?.get?.('asked');
+      if (wantAsked && desk?.asked?.showId) desk.asked.load().then(() => !dead && desk.asked.showId(wantAsked));
+      else if (wantPanel === 'notes') { contents.show(null, 'notes'); press(buttons.contents, true); }
+      else if (wantPanel === 'suggest' && wantItem && desk?.suggestFocus) desk.suggestReady?.().then(() => !dead && (desk.suggestFocus(wantItem) || toggle('suggest', buttons.suggest)));
+      else if (wantPanel && ['contents', 'people', 'versions', 'days', 'sources', 'suggest'].includes(wantPanel)) toggle(wantPanel, buttons[wantPanel]);
+      if (route.query?.has?.('plan')) { const s = now(); if (s?.kind === 'chapter') plans.open(s.n, false); }
+    }
   }
   const bodyless = (t) => t.replace(/\[\^[^\]]*\]/g, '').replace(/[*_]{1,3}(?=\S)|(?<=\S)[*_]{1,3}/g, '').trim();
-  let scrolled = 0; const onScroll = () => { if (!scrolled) scrolled = requestAnimationFrame(() => { scrolled = 0; if (dead || !shown()) return; page.classList.toggle('cut', view.scrollDOM.scrollTop > 8); if (!dressing && !aimed) anchored = { ...stood(), top: view.scrollDOM.scrollTop }; sides.P.onProgress?.(sides.P.progress = view.scrollDOM.scrollTop / Math.max(1, view.scrollDOM.scrollHeight - view.scrollDOM.clientHeight)); }); };
+  let scrolled = 0; const onScroll = () => { if (!scrolled) scrolled = requestAnimationFrame(() => { scrolled = 0; if (dead || !shown()) return; refreshVisible(); page.classList.toggle('cut', view.scrollDOM.scrollTop > 8); if (!dressing && !aimed) anchored = { ...stood(), top: view.scrollDOM.scrollTop }; sides.P.onProgress?.(sides.P.progress = view.scrollDOM.scrollTop / Math.max(1, view.scrollDOM.scrollHeight - view.scrollDOM.clientHeight)); }); };
   // The chapter asked for, or the very place you left. While it opens you may have gone to something else, so then it is
   // the place that says whether the keyboard comes here (focus()).
   function landing(r, focus = true) {
@@ -649,20 +1109,126 @@ export function mount(host, route, ctx) {
       const n = st().doc.lineAt(s.body).number + line - 1;
       if (n <= st().doc.lineAt(s.end).number) return go(st().doc.line(n).from, { focus });
     }
-    if (words && s) { const all = bodyOf(st(), s), open = struck(all), body = open.includes(words) ? open : all; let i = body.indexOf(words); for (let k = Number(r.query.get('nth')) || 0, j = i; k > 0 && (j = body.indexOf(words, j + 1)) >= 0; k--) i = j; if (i >= 0) return go(s.body + i, { focus, to: s.body + i + words.length }); }
+    if (words && s) { const all = bodyOf(st(), s), open = struck(all), body = open.includes(words) ? open : all; let i = body.indexOf(words); for (let k = Number(r.query.get('nth')) || 0, j = i; k > 0 && (j = body.indexOf(words, j + 1)) >= 0; k--) i = j; if (i >= 0) return go(s.body + i, { focus, markTo: s.body + i + words.length }); }
     if (k && (!n || (n === kept.n && store.get('last.studio', '') === r.arg))) pos = Math.min(k.end, k.pos + Math.max(0, kept.at || 0)); else if (s) pos = s.body; else { const x = sections(st()).find((x) => x.kind === 'chapter'); pos = !essay && !x.title.trim() && !st().sliceDoc(x.body, x.end).trim() ? x.head : x.body; }   // you begin with the chapter's name, and Enter goes on into the text
     const inside = section(st(), indexAt(st(), pos)); go(pos, { focus, y: inside && pos <= inside.body + 1 ? air(inside) : geo.H * .42 });
   }
-  const ro = new ResizeObserver(() => { if (geo && shown() && (page.clientWidth !== geo.W || page.clientHeight !== geo.H)) dress(); }); ro.observe(page); const wider = new ResizeObserver(() => beside?.resize()); wider.observe(host); const faces = () => { if (!dead && geo) dress(anchored); }; document.fonts.addEventListener('loadingdone', faces); const going = () => contents?.commit(); addEventListener('pagehide', going, true);
+  let resizeFrame = 0, resizeAnchor = null, resizeUncut = false, resizeLastW = 0, resizeLastH = 0;
+  function scheduleResizeDress() {
+    if (parked || !geo || !shown()) return;
+    const w = page.clientWidth, h = page.clientHeight;
+    if (w === geo.W && h === geo.H) return;
+    if (!resizeAnchor && view) {
+      const cp = wordPlacePos(coverSpot);
+      resizeAnchor = cp != null && coverSpot.off != null ? { from: cp, off: coverSpot.off } : stood();
+    }
+    if (making) resizeUncut = true;
+    resizeLastW = w; resizeLastH = h;
+    if (resizeFrame) return;
+    // Wait until the panel or window finishes moving, then run one dress() for what is in sight.
+    const check = () => {
+      resizeFrame = 0;
+      if (dead || parked || !geo || !shown()) { resizeAnchor = null; resizeUncut = false; return; }
+      const cw = page.clientWidth, ch = page.clientHeight;
+      if (cw !== resizeLastW || ch !== resizeLastH) {
+        resizeLastW = cw; resizeLastH = ch;
+        resizeFrame = requestAnimationFrame(check);
+        return;
+      }
+      const anchor = resizeAnchor, uncut = resizeUncut;
+      resizeAnchor = null; resizeUncut = false;
+      if (cw !== geo.W || ch !== geo.H) dress(anchor, { deferOpenings: true, uncut });
+    };
+    resizeFrame = requestAnimationFrame(check);
+  }
+  const ro = new ResizeObserver(scheduleResizeDress); ro.observe(page); const wider = new ResizeObserver(() => { if (!parked) beside?.resize(); }); wider.observe(host); const faces = () => { if (dead || parked || !geo || !shown()) return; const next = letters(page, type, ctx); if (next.wide === geo.measure && next.write === geo.write && next.line === geo.line && next.scale === geo.scale) { sides?.soon(); return; } dress(); }; document.fonts.addEventListener('loadingdone', faces); const going = () => contents?.commit(); addEventListener('pagehide', going, true);
+  if (!parked) measure();
   const ready = start().catch((e) => { if (dead) return; run.replaceChildren(h('p', { class: 'desk-gone' }, e.status === 404 ? 'This manuscript is not in the archive.' : 'The manuscript could not be opened. ' + e.message)); });
+
+  function park(yes, deskSeed = null) {
+    parked = Boolean(yes);
+    if (parked) {
+      if (view) contents?.commit();
+      if (view && telling && !dead && now()) keepPlace(now());
+      clearTimeout(resting); clearTimeout(typing); clearTimeout(telling); clearTimeout(waking);
+      cancelAnimationFrame(aiming); cancelAnimationFrame(drawing); cancelAnimationFrame(dressFrame); cancelAnimationFrame(resizeFrame); dressFrame = 0; resizeFrame = 0; resizeAnchor = null; resizeUncut = false;
+      shut(null); closeExport(true); selection?.hide(); desk?.asked?.close?.();
+      if (only) onlyPage(false);
+      away(false);
+      ctx.quiet?.(false); ctx.only?.(false);
+    } else if (view && !dead) {
+      // Detaching while parked cleared the browser's DOM selection while CodeMirror kept its cached
+      // observer range; force the next focus/update to write state.selection back to the DOM.
+      view.observer?.readSelectionRange?.();
+      if (view.docView) view.docView.forceSelection = true;
+      if (!deskStarted && desk) { deskStarted = true; desk.start(deskSeed); }
+      plans?.load();
+      tell();
+      (window.requestIdleCallback || setTimeout)(soon);
+    }
+  }
+
+  function snapshotDraft() {
+    if (!view || !draft) return null;
+    const state = st(), all = sections(state);
+    const parts = [], chapters = [], texts = {};
+    let curPart = null, totalWords = 0;
+    const prevByN = new Map((draft.meta.chapters || []).map((c) => [Number(c.n), c]));
+    for (const s of all) {
+      if (s.kind === 'part') {
+        curPart = Number(s.n);
+        parts.push({ n: curPart, title: s.title || '' });
+      } else if (s.kind === 'chapter') {
+        const n = Number(s.n), body = bodyOf(state, s), prev = prevByN.get(n), more = draft.more.get(n);
+        const w = !draft.isTouched?.(n) && prev?.words != null ? Number(prev.words) : words(s, state);
+        totalWords += w;
+        chapters.push({
+          ...(prev || {}),
+          n,
+          title: s.title || '',
+          part: curPart,
+          words: w,
+          summary: more?.summary ?? prev?.summary ?? '',
+          target: more?.target ?? prev?.target ?? null,
+        });
+        texts[two(n)] = { text: body, rev: '' };
+      }
+    }
+    return {
+      manuscript: { ...draft.meta, parts, chapters, words: totalWords },
+      texts,
+      nextN: Math.max(Number(draft.meta.nextN || 1), ...chapters.map((c) => c.n + 1)),
+      orderRev: undefined,
+      provisional: true,
+    };
+  }
 
   let drawerRef = null;
   const drawer = () => (contents ? (drawerRef ||= { el: contents.el, placeIn: (target) => contents.placeIn(target), setTab: (t, f) => contents.setTab(t, f), refreshNotes: () => contents.refreshNotes(), get open() { return contents.open; }, get embedded() { return contents.embedded; } }) : null);
   return {
-    ready, key, entitle, panel: (what) => toggle(what, buttons[what]), ask: draft => (desk ? (work(draft), true) : false), name: () => toggle('contents', null, 'title'), reloadPlans: () => plans?.load(), id: ms.id, get view() { return view; }, get draft() { return draft; }, get sides() { return sides; }, get drawer() { return drawer(); }, only: onlyPage, clear() { asked = null; pendingKeys = []; for (const x of [contents, people, find, versions, days, desk?.sources]) if (x?.open && !x?.embedded) x.close(); }, beside: { readAt, showNote, quote: (q) => desk?.quote(q), focus: () => view?.focus(), stand }, get book() { return beside; },
+    ready, key, entitle, park, snapshotDraft, panel: (what, opts) => toggle(what, buttons[what], undefined, opts), ask: draft => (desk ? (work(draft), true) : false), name: () => toggle('contents', null, 'title'), reloadPlans: () => { if (!parked) plans?.load(); }, id: ms.id, get view() { return view; }, get draft() { return draft; }, get sides() { return sides; }, get drawer() { return drawer(); }, only: onlyPage, clear() { asked = null; pendingKeys = []; for (const x of [contents, people, find, versions, days, desk?.sources]) if (x?.open && !x?.embedded) x.close(); }, beside: { readAt, showNote, quote: (q) => desk?.quote(q), focus: () => view?.focus(), stand }, get book() { return beside; },
     snapshot() { const s = view ? stateAt() : null; return s ? { state: s.state } : null; },
-    show(r) { clearTableTyping(); const id = String(r.arg || ms.id).split('/')[0]; if (id !== ms.id) return false; if (r.arg && view) { const s = now(); if (`${ms.id}/${two(s?.n ?? 0)}` !== r.arg || r.query?.get?.('at') || r.query?.get?.('line') || (r.restored && r.state && typeof r.state.at === 'number')) landing({ ...r, fresh: true }); } const wantPanel = r.query?.get?.('panel'), wantItem = r.query?.get?.('item'), wantAsked = r.query?.get?.('asked'); if (wantAsked && desk?.asked?.showId) desk.asked.load().then(() => !dead && desk.asked.showId(wantAsked)); else if (wantPanel === 'notes') { contents?.show(null, 'notes'); press(buttons.contents, true); } else if (wantPanel === 'suggest' && wantItem && desk?.suggestFocus) desk.suggestReady?.().then(() => !dead && (desk.suggestFocus(wantItem) || toggle('suggest', buttons.suggest))); else if (wantPanel === 'contents' && !contents?.open) { contents?.show(null); press(buttons.contents, true); } if (r.query?.has?.('plan')) { const s = now(); if (s?.kind === 'chapter') plans?.open(s.n, false); } return true; },
+    show(r, opts = {}) {
+      const fromTable = Boolean(opts?.fromTable);
+      const id = String(r.arg || ms.id).split('/')[0];
+      if (id !== ms.id) return false;
+      if (r.arg && view) {
+        const s = now();
+        if (fromTable || chapterId(ms.id, s?.n ?? 0) !== r.arg || r.query?.get?.('at') || r.query?.get?.('line') || (r.restored && r.state && typeof r.state.at === 'number')) {
+          landing({ ...r, fresh: true });
+          if (fromTable && !mine) { left = st().selection.main.head; tellFoot(); }
+        }
+      }
+      const wantPanel = r.query?.get?.('panel'), wantItem = r.query?.get?.('item'), wantAsked = r.query?.get?.('asked');
+      if (wantAsked && desk?.asked?.showId) desk.asked.load().then(() => !dead && desk.asked.showId(wantAsked));
+      else if (wantPanel === 'notes') { contents?.show(null, 'notes'); press(buttons.contents, true); }
+      else if (wantPanel === 'suggest' && wantItem && desk?.suggestFocus) desk.suggestReady?.().then(() => !dead && (desk.suggestFocus(wantItem) || toggle('suggest', buttons.suggest)));
+      else if (wantPanel === 'contents' && !contents?.open) { contents?.show(null); press(buttons.contents, true); }
+      else if (wantPanel && ['people', 'versions', 'days', 'sources', 'suggest'].includes(wantPanel)) toggle(wantPanel, buttons[wantPanel]);
+      if (r.query?.has?.('plan')) { const s = now(); if (s?.kind === 'chapter') plans?.open(s.n, false); }
+      return true;
+    },
     leave() { if (view) contents?.commit(); if (view && telling && !dead && now()) keepPlace(now()); }, again() { if (!view) return; if (!store.get('studio.selectionBar', true)) selection?.hide(); setFace(); desk?.pictures.back(); aloud?.draw(); contents?.commit(true); beside?.resize(); dress(anchored); beside?.again(); sides.remarks(); arranged(); desk?.asked?.again(); exportPress?.redraw?.(); ctx.only?.(!!only); }, retune() { setFace(); if (view) dress(); }, focus() { view ? view.focus() : page.focus?.(); }, save: () => { if (!draft || !view) return null; contents?.commit(); const more = desk?.pictures.still(); const draftSave = more ? draft.last().then(() => more).then(() => draft.last()) : draft.last(); return plans ? Promise.all([draftSave, plans.settle()]).then(([a, b]) => Boolean(a) && Boolean(b)) : draftSave; },
-    destroy() { clearTableTyping(); if (view) contents?.commit(); plans?.destroy(); closeExport(true); removeEventListener('pagehide', going, true); removeEventListener('alexandria:closing', closing); dead = true; const closed = draft?.close(), late = desk?.pictures.leave(closed), left = late ? Promise.all([closed, late]).then(([ok]) => ok) : closed; cancelAnimationFrame(aiming); cancelAnimationFrame(drawing); aloud?.destroy(); clearTimeout(resting); clearTimeout(typing); clearTimeout(telling); clearTimeout(asking); clearTimeout(sayTimer); document.removeEventListener('pointermove', onMove); document.removeEventListener('mousedown', onDown, true); document.removeEventListener('click', onTap, true); clearTimeout(waking); document.removeEventListener('keydown', onKey, true); document.fonts.removeEventListener('loadingdone', faces); ro.disconnect(); full.disconnect(); wider.disconnect(); beside?.destroy(); contents?.destroy(); people?.destroy(); find?.destroy(); versions?.destroy(); days?.destroy(); selection?.destroy(); desk?.destroy(); line.destroy(); sides?.destroy(); ed?.destroy(); ctx.quiet?.(false); ctx.only?.(false); root.remove(); return left; },
+    destroy() { if (view) contents?.commit(); plans?.destroy(); closeExport(true); removeEventListener('pagehide', going, true); removeEventListener('alexandria:closing', closing); dead = true; const closed = draft?.close(), late = desk?.pictures.leave(closed), left = late ? Promise.all([closed, late]).then(([ok]) => ok) : closed; cancelAnimationFrame(aiming); cancelAnimationFrame(drawing); cancelAnimationFrame(dressFrame); cancelAnimationFrame(resizeFrame); cancelAnimationFrame(restoreFrame); aloud?.destroy(); clearTimeout(resting); clearTimeout(typing); clearTimeout(telling); clearTimeout(asking); clearTimeout(sayTimer); document.removeEventListener('pointermove', onMove); document.removeEventListener('mousedown', onDown, true); document.removeEventListener('click', onTap, true); document.removeEventListener('wheel', onCoverWheel, true); document.removeEventListener('touchstart', onCoverTouch, true); document.removeEventListener('touchmove', onCoverTouch, true); document.removeEventListener('pointerdown', onCoverPointer, true); document.removeEventListener('mousedown', onCoverPointer, true); document.removeEventListener('keydown', onCoverKey, true); view?.scrollDOM?.removeEventListener('scroll', onScroll); clearTimeout(waking); document.removeEventListener('keydown', onKey, true); document.fonts.removeEventListener('loadingdone', faces); ro.disconnect(); full.disconnect(); wider.disconnect(); beside?.destroy(); contents?.destroy(); people?.destroy(); find?.destroy(); versions?.destroy(); days?.destroy(); selection?.destroy(); desk?.destroy(); line.destroy(); sides?.destroy(); ed?.destroy(); ctx.quiet?.(false); ctx.only?.(false); root.remove(); return left; },
   };
 }

@@ -2,6 +2,7 @@
 // the export itself, in a frame; here they are turned, looked at closely, and kept where they were when a choice changes.
 import { h } from '../js/dom.js';
 import { pick } from '../js/pieces.js';
+import { makePageWheel } from '../js/wheel.js';
 
 /** "et al." stays in one piece at the end of a line, also where a style sets it apart. As CSV it is plain text, and stands as the file has it. */
 export const tied = (runs) => { const all = runs.map((r) => r.text ?? '').join('').replaceAll(' et al.', '\u00a0et\u00a0al.'); let at = 0; return runs.map((r) => ({ ...r, text: all.slice(at, at += (r.text ?? '').length) })); };
@@ -59,7 +60,7 @@ export function makePress(o) {
   const under = h('div', { class: 'press-under', hidden: true }, track, h('div', { class: 'press-line' }, h('div', { class: 'press-chapters' }, jump, where), nearer, page));
   const by = h('input', { type: 'text', class: 'press-by', 'aria-label': 'Author', placeholder: 'Your name', value: ms.byline || '', autocomplete: 'off', spellcheck: 'false' });
   const kindOf = (f) => h('button', { type: 'button', role: 'radio', 'data-id': f.id, onclick: () => become(f.id) }, f.name, f.suffix && h('small', null, ' ' + f.suffix)), kinds = h('div', { class: 'press-kinds', role: 'radiogroup', 'aria-label': 'Save as' }, FORMATS.map(kindOf));
-  const asks = h('div', { class: 'press-asks' }), save = h('button', { type: 'button', class: 'primary', onclick: () => keep() }, 'Save'), stop = h('button', { type: 'button', class: 'word', hidden: true, onclick: () => making?.abort() }, 'Stop');
+  const asks = h('div', { class: 'press-asks' }), save = h('button', { type: 'button', class: 'primary', 'aria-label': 'Save', onclick: () => keep() }, 'Save'), stop = h('button', { type: 'button', class: 'word', hidden: true, onclick: () => making?.abort() }, 'Stop');
   const root = h('div', { class: 'page press even' }, h('div', { class: 'press-stage' }, h('div', { class: 'press-view' }, hold, wait), under), h('aside', { class: 'press-side', 'aria-label': 'Export' }, h('h1', null, ms.title), by, kinds, asks, h('div', { class: 'press-do' }, save, stop), say)); o.host.append(root);
 
   // ---- the choices ----
@@ -156,11 +157,40 @@ export function makePress(o) {
   let from = null; hold.addEventListener('pointerdown', (e) => { if (!stage || e.button) return; from = { x: e.clientX, y: e.clientY, far: 0 }; hold.setPointerCapture(e.pointerId); });
   hold.addEventListener('pointermove', (e) => { if (!from) { const r = hold.getBoundingClientRect(); hold.dataset.side = e.clientX < r.left + r.width / 2 ? 'back' : 'on'; return; } if (close) pan(from.x - e.clientX, from.y - e.clientY); from.far += Math.abs(e.clientX - from.x) + Math.abs(e.clientY - from.y); from.x = e.clientX; from.y = e.clientY; });
   hold.addEventListener('pointerup', (e) => { if (!from) return; const far = from.far; from = null; if (far > 6 || close) return; const r = hold.getBoundingClientRect(); step(e.clientX < r.left + r.width / 2 ? -1 : 1); }); hold.addEventListener('pointercancel', () => { from = null; });
-  let wheeled = 0; hold.addEventListener('wheel', (e) => { if (!stage) return; e.preventDefault(); if (close) return pan(e.deltaX, e.deltaY); const now = performance.now(); if (now - wheeled < 260 || Math.abs(e.deltaY) + Math.abs(e.deltaX) < 8) return; wheeled = now; step((e.deltaY || e.deltaX) > 0 ? 1 : -1); }, { passive: false });
+  const pageWheel = makePageWheel({ threshold: 50, cooldown: 220, line: 30, page: 600 });
+  hold.addEventListener('wheel', (e) => {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      if (!stage || !e.deltaY) return;
+      if (e.deltaY < 0) {
+        if (!close) {
+          const r = hold.getBoundingClientRect();
+          look(true, e.clientX < r.left + r.width / 2 ? 0 : 1);
+        }
+      } else if (close) {
+        whole();
+      }
+      return;
+    }
+    if (!stage) return;
+    e.preventDefault();
+    if (close) return pan(e.deltaX, e.deltaY);
+    const scale = pageWheel.unit(e, 30, 600);
+    const dx = e.deltaX * scale, dy = e.deltaY * scale;
+    const dir = pageWheel.step(e, Math.abs(dx) > Math.abs(dy) ? dx : dy);
+    if (dir) step(dir);
+  }, { passive: false });
   const KEYS = { ArrowRight: () => across(1), ArrowLeft: () => across(-1), PageDown: () => step(1), PageUp: () => step(-1), Home: () => turn(1, 0), End: () => turn(info?.count, 0) };
   function key(e) {
-    if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input')) return false;
-    if (e.key === 'Escape') { if (!close || !(stage || hold.querySelector('.coming')) || !(root.contains(e.target) || e.target === document.body)) return false; whole(); return true; }   // also from the choices beside the pages
+    if (e.ctrlKey || e.metaKey || e.altKey) return false;
+    if (e.target.closest('input')) {
+      if (e.key === 'Escape' && e.target === by) {
+        const was = ms.byline || '';
+        if (by.value !== was) { by.value = was; return true; }
+      }
+      return false;
+    }
+    if (e.key === 'Escape') { if (!close || !(stage || hold.querySelector('.coming')) || !(root.contains(e.target) || e.target === document.body || e.target.closest?.('.desk-export'))) return false; whole(); return true; }   // also from the choices beside the pages
     if (!stage || e.target.closest('[role=radiogroup], .menu-word')) return false;
     if (close && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { pan(0, e.key === 'ArrowDown' ? 90 : -90); return true; } if (/^z$/i.test(e.key)) { if (close) whole(); else look(true); return true; }
     if (!KEYS[e.key]) return false; KEYS[e.key](); return true;

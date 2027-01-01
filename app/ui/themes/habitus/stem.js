@@ -4,7 +4,7 @@ import { between, cited } from '../../js/cited.js';
 import * as kit from '../../js/theme-kit.js';
 import { rounds } from '../fairsheet/years.js';
 import { dice, mix, specimen } from './specimens.js';
-import { drawing } from './theme.js';
+import { drawing } from './drawing.js';
 
 const f = (n) => +n.toFixed(1), along = (n, at) => Array.from({ length: n + 1 }, (_, i) => at(i / n));
 /** A piece of wood: pts its middle, wide(t) how thick. Paper within, an edge that is heavy in the shade, and strokes across it that make it round. */

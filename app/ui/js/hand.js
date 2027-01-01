@@ -11,11 +11,23 @@ import { families, names, voices } from './typefaces.js';
 import { graphLooks } from './graph-looks.js';
 import { computeLibraryPull } from './library-pull.js';
 import { PAINTED, known, making, worn } from './mind/compositions.js';
-import { lay } from './mind/desk.js';
 import { LAID } from './mind/laid.js';
+
+let deskLay = null;
+let deskPending = null;
+function layDesk(laid) {
+  deskPending = laid || null;
+  if (deskLay) return void deskLay(deskPending);
+  if (!deskPending) return;
+  import('./mind/desk.js').then(({ lay }) => {
+    deskLay = lay;
+    deskLay(deskPending);
+  }).catch(() => {});
+}
 import { walk } from './mind/path.js';
 import { travel } from './mind/travel.js';
 import { dayOf } from './morning.js';
+import { calm, registerOverlay } from './overlay.js';
 import { announce, toast } from './pieces.js';
 import { GRAPHS, currentGraph, graphHost } from './places/graph.js';
 import { backTo, go, redraw } from './router.js';
@@ -137,6 +149,8 @@ export const hand = {
 };
 let nextBatch = 1;
 let nextN = 1;
+let lastTs = 0;
+const nextTs = () => (lastTs = Math.max(Date.now(), lastTs + 1));
 const MAX_STORED_HISTORY = 40;
 const replayedOnFrame = new WeakMap(); // iframe -> Set<entry>
 
@@ -166,6 +180,8 @@ function saveState(drawn = true) {
     .filter(e => keepSet.has(e))
     .map(e => ({
       n: e.n,
+      ...(typeof e.ts === 'number' && Number.isFinite(e.ts) ? { ts: e.ts } : {}),
+      ...(typeof e.redoAt === 'number' && Number.isFinite(e.redoAt) ? { redoAt: e.redoAt } : {}),
       batch: e.batch,
       d: cleanDirectiveForStore(e.d),
       status: e.status,
@@ -416,7 +432,7 @@ hand.applyLayout = function () {
   const pageAgent = by.page || by.notes || by.glosses || by.chapters;
   if (col && pageAgent && !hand.holding) col.dataset.arrangedBy = agentName(pageAgent); else if (col) delete col.dataset.arrangedBy;
   walk(hand.layout.laid.path);
-  lay(hand.layout.laid.desk);
+  layDesk(hand.layout.laid.desk);
   drawStamp();
 };
 
@@ -496,7 +512,7 @@ hand.direct = function (list, { light, stay = false } = {}) {
     const d = JSON.parse(JSON.stringify(d0)); d.target = d.target || {}; d.params = d.params || {};
     if (d.verb === 'morning.compose') { delete d.why; delete d.reason; } // nothing says why there: docs/design/morning.md
     const c = check(d);
-    const e = { n: nextN++, batch: batchId, d, status: c.ok ? 'applied' : 'refused', why: c.why || null, statusNote: null, at: new Date().toTimeString().slice(0, 5) };
+    const e = { n: nextN++, ts: nextTs(), batch: batchId, d, status: c.ok ? 'applied' : 'refused', why: c.why || null, statusNote: null, at: new Date().toTimeString().slice(0, 5) };
     if (light && d.verb === 'theme.switch') e.light = light;
     if (c.ok && d.verb === 'view.keep') {
       e.status = 'applied';
@@ -680,22 +696,46 @@ function markReplayed(frame, e) {
   if (!set) { set = new Set(); replayedOnFrame.set(frame, set); }
   set.add(e);
 }
-function sendGraph(e, list, gid = graphHost.gid, isReplay = false) {
+function sendGraph(e, list, gid = graphHost.gid, isReplay = false, opts = {}) {
   const q = queueOf(gid);
-  q.push({ entry: e, replay: isReplay });
+  const undone = Boolean(isReplay && opts.undone);
+  q.push({ entry: e, replay: isReplay, undone });
   const fr = graphHost.frames[gid] && graphHost.frames[gid].frame;
   markReplayed(fr, e);
-  graphHost.post({ type: 'graph.direct', list }, gid);
+  if (!isReplay) {
+    let cleared = false;
+    for (const x of hand.log) {
+      if (x.d.verb === 'graph.direct' && x.graph === gid && x.redoAt != null) {
+        delete x.redoAt;
+        cleared = true;
+      }
+    }
+    if (cleared) saveState();
+  }
+  const at = typeof e?.ts === 'number' && Number.isFinite(e.ts) ? e.ts : (isReplay ? (Number(e?.n) || 0) : nextTs());
+  graphHost.post({
+    type: 'graph.direct',
+    list,
+    entryId: e?.n ?? null,
+    at,
+    replay: isReplay,
+    ...(undone ? { undone: true, redoAt: opts.redoAt } : {}),
+  }, gid);
   if (e && !isReplay) setTimeout(() => { if (e.status === 'sent') { e.status = 'silent'; const i = q.findIndex(x => x.entry === e); if (i >= 0) q.splice(i, 1); saveState(); hand.redraw(); } }, 45000);
 }
-/** Replays any active graph.direct arrangements onto a freshly loaded or redrawn graph frame. */
+/** Replays any active (and on Atlas, Ctrl+Z-undone redoable) graph.direct arrangements onto a freshly loaded frame. */
 hand.replayGraph = function (gid) {
   const rec = graphHost.frames[gid];
   if (!rec || !rec.frame || !rec.ready) return;
   const seen = replayedOnFrame.get(rec.frame);
   if (!seen) graphQueues[gid] = [];
-  const activeForGraph = hand.log.filter(x => x.status === 'applied' && x.d.verb === 'graph.direct' && x.graph === gid);
-  for (const e of activeForGraph) {
+  const forGraph = hand.log.filter(
+    x =>
+      x.d.verb === 'graph.direct' &&
+      x.graph === gid &&
+      (x.status === 'applied' || (gid === 'atlas' && x.status === 'stepped-back' && typeof x.redoAt === 'number' && Number.isFinite(x.redoAt))),
+  );
+  for (const e of forGraph) {
     if (seen && seen.has(e)) continue;
     const rawList = (e.d.params && (e.d.params._sendList || e.d.params.list)) || [];
     if (!rawList.length) continue;
@@ -703,7 +743,8 @@ hand.replayGraph = function (gid) {
     const badIdx = new Set((val.refused || []).map(r => r.index));
     const sendList = rawList.filter((_, idx) => !badIdx.has(idx));
     if (!sendList.length) continue;
-    sendGraph(e, sendList.map(x => Object.assign({ agent: e.d.agent }, x)), gid, true);
+    const undone = e.status === 'stepped-back';
+    sendGraph(e, sendList.map(x => Object.assign({ agent: e.d.agent }, x)), gid, true, undone ? { undone: true, redoAt: e.redoAt } : {});
   }
 };
 function graphControl(msg) { graphHost.post(Object.assign({ type: 'graph.control' }, msg)); }
@@ -711,7 +752,7 @@ function graphControl(msg) { graphHost.post(Object.assign({ type: 'graph.control
 function stepGraphBack(e) {
   if (e.applied === 0) return; // refused whole; a reply still on its way still counts (the graph takes messages in order)
   if (!graphHost.frames[e.graph]) return;
-  graphHost.post({ type: 'graph.control', op: 'stepBack' }, e.graph);
+  graphHost.post({ type: 'graph.control', op: 'stepBack', entryId: e?.n ?? null }, e.graph);
 }
 // Your graph was let go with an arrangement still on it: say so in the log, once.
 hand.graphLeft = function (gid) {
@@ -721,8 +762,43 @@ hand.graphLeft = function (gid) {
 };
 hand.redraw = () => { if (!document.getElementById('hand').hidden) draw(); };
 // Every graph answers in one shape: { type:'graph.directed', ok, applied, refused:[{ index, verb, reason }] }.
+// Atlas also notifies the shell when Ctrl+Z / Ctrl+Shift+Z inside the map undoes or redoes an agent's entry.
 window.addEventListener('message', ev => {
   const m = ev.data || {};
+  if (m.type === 'graph.branched') {
+    const gid = graphHost.gidOf(ev.source); if (!gid) return;
+    let cleared = false;
+    for (const x of hand.log) {
+      if (x.d.verb === 'graph.direct' && x.graph === gid && x.redoAt != null) {
+        delete x.redoAt;
+        cleared = true;
+      }
+    }
+    if (cleared) saveState();
+    return;
+  }
+  if (m.type === 'graph.undid' || m.type === 'graph.redid') {
+    const gid = graphHost.gidOf(ev.source); if (!gid) return;
+    const entry = m.entryId != null
+      ? hand.log.find(x => x.n === m.entryId && x.d.verb === 'graph.direct' && x.graph === gid)
+      : (m.type === 'graph.undid'
+          ? [...hand.log].reverse().find(x => (x.status === 'applied' || x.status === 'sent') && x.d.verb === 'graph.direct' && x.graph === gid)
+          : [...hand.log].reverse().find(x => x.status === 'stepped-back' && x.d.verb === 'graph.direct' && x.graph === gid));
+    if (!entry) return;
+    const nextStatus = m.type === 'graph.undid' ? 'stepped-back' : 'applied';
+    const nextRedoAt = m.type === 'graph.undid'
+      ? (typeof m.redoAt === 'number' && Number.isFinite(m.redoAt) ? m.redoAt : nextTs())
+      : undefined;
+    if (entry.status !== nextStatus || entry.redoAt !== nextRedoAt) {
+      entry.status = nextStatus;
+      if (nextRedoAt !== undefined) entry.redoAt = nextRedoAt;
+      else delete entry.redoAt;
+      saveState();
+      drawStamp();
+      hand.redraw();
+    }
+    return;
+  }
   if (m.type !== 'graph.directed') return;
   const gid = graphHost.gidOf(ev.source); if (!gid) return;
   const item = queueOf(gid).shift(); if (!item) return;
@@ -918,21 +994,48 @@ function draw() {
   // Drawn again under your fingers: the same word has the focus, so that you can step back once more.
   if (at != null) ([...el.querySelectorAll('button:enabled')].find(b => b.textContent === at) || el.querySelector('button')).focus({ preventScroll: true });
 }
-let handFrom = null;
-hand.toggle = function (show) {
+let handFrom = null, handReg = null;
+function ensureHandReg(el) {
+  if (handReg) return handReg;
+  calm(el, { from: 'right' });
+  handReg = registerOverlay({
+    el,
+    group: 'hand',
+    coexist: true,
+    dismissOutside: true,
+    ignoreOutside: (t) => Boolean(t?.closest?.('#stamp')),
+    handleFocus: false,
+    isOpen: () => !el.hidden,
+    onClose: ({ restoreFocus }) => hideHand(el, restoreFocus),
+  });
+  return handReg;
+}
+function hideHand(el, restoreFocus = true) {
+  if (el.hidden) return;
+  el.hidden = true;
+  document.body.classList.toggle('hand-open', false);
+  dispatchEvent(new Event('resize'));
+  if (restoreFocus && (el.contains(document.activeElement) || document.activeElement === document.body)) {
+    const back = (handFrom && handFrom.isConnected && !handFrom.closest('[hidden]') && handFrom) || twin(handFrom) || document.getElementById('main');
+    handFrom = null;
+    back?.focus({ preventScroll: true });
+  } else {
+    handFrom = null;
+  }
+}
+hand.toggle = function (show, { restoreFocus = true } = {}) {
   const el = document.getElementById('hand');
+  const reg = ensureHandReg(el);
   show = show == null ? el.hidden : show;
   if (show) {
     if (el.hidden) handFrom = document.activeElement;
     draw();
-  }
-  el.hidden = !show; document.body.classList.toggle('hand-open', show);
-  dispatchEvent(new Event('resize')); // the place is narrower now, or as wide as it was
-  if (show) (el.querySelector('button:not([disabled])') || el).focus({ preventScroll: true });
-  else if (el.contains(document.activeElement) || document.activeElement === document.body) {
-    const back = (handFrom && handFrom.isConnected && !handFrom.closest('[hidden]') && handFrom) || twin(handFrom) || document.getElementById('main');
-    handFrom = null;
-    back?.focus({ preventScroll: true });
+    el.hidden = false; document.body.classList.toggle('hand-open', true);
+    reg.open({ from: handFrom });
+    dispatchEvent(new Event('resize')); // the place is narrower now, or as wide as it was
+    (el.querySelector('button:not([disabled])') || el).focus({ preventScroll: true });
+  } else {
+    if (!reg.close({ reason: 'program', restoreFocus })) hideHand(el, restoreFocus);
   }
 };
 /** Once, when the app starts: the views and active arrangements you kept, and the way in from outside. */
@@ -952,24 +1055,32 @@ hand.start = function () {
   if (saved && Array.isArray(saved.log) && saved.log.length) {
     hand.log = saved.log
       .filter(e => e && typeof e === 'object' && e.d && typeof e.d.verb === 'string' && !isOver(e))
-      .map((e, idx) => ({
-        n: Number(e.n) || idx + 1,
-        batch: Number(e.batch) || 1,
-        d: Object.assign({ target: {}, params: {} }, e.d),
-        status: e.status === 'sent' && e.d.verb === 'graph.direct' ? 'applied' : (e.status || 'applied'),
-        why: e.why || null,
-        statusNote: e.statusNote || null,
-        at: e.at || '',
-        ...(e.graph ? { graph: e.graph } : {}),
-        ...(e.from ? { from: e.from } : {}),
-        ...(e.chosen ? { chosen: true } : {}),
-        ...(Array.isArray(e.ownFaces) ? { ownFaces: e.ownFaces.filter(k => Object.hasOwn(voices, k)) } : {}),
-        ...(e.gave ? { gave: true } : {}),
-        ...(e.light ? { light: e.light } : {}),
-        ...(e.applied != null ? { applied: e.applied } : {}),
-        ...(e.shellRefused ? { shellRefused: e.shellRefused } : {}),
-        ...(e.graphRefused ? { graphRefused: e.graphRefused } : {}),
-      }));
+      .map((e, idx) => {
+        const ts = typeof e.ts === 'number' && Number.isFinite(e.ts) ? e.ts : idx + 1;
+        if (ts > lastTs) lastTs = ts;
+        const redoAt = typeof e.redoAt === 'number' && Number.isFinite(e.redoAt) ? e.redoAt : null;
+        if (redoAt != null && redoAt > lastTs) lastTs = redoAt;
+        return {
+          n: Number(e.n) || idx + 1,
+          ts,
+          ...(redoAt != null ? { redoAt } : {}),
+          batch: Number(e.batch) || 1,
+          d: Object.assign({ target: {}, params: {} }, e.d),
+          status: e.status === 'sent' && e.d.verb === 'graph.direct' ? 'applied' : (e.status || 'applied'),
+          why: e.why || null,
+          statusNote: e.statusNote || null,
+          at: e.at || '',
+          ...(e.graph ? { graph: e.graph } : {}),
+          ...(e.from ? { from: e.from } : {}),
+          ...(e.chosen ? { chosen: true } : {}),
+          ...(Array.isArray(e.ownFaces) ? { ownFaces: e.ownFaces.filter(k => Object.hasOwn(voices, k)) } : {}),
+          ...(e.gave ? { gave: true } : {}),
+          ...(e.light ? { light: e.light } : {}),
+          ...(e.applied != null ? { applied: e.applied } : {}),
+          ...(e.shellRefused ? { shellRefused: e.shellRefused } : {}),
+          ...(e.graphRefused ? { graphRefused: e.graphRefused } : {}),
+        };
+      });
     const maxBatch = hand.log.reduce((m, e) => Math.max(m, Number(e.batch) || 0), 0);
     const maxN = hand.log.reduce((m, e) => Math.max(m, Number(e.n) || 0), 0);
     nextBatch = Math.max(1, Number(saved.nextBatch) || 1, maxBatch + 1);

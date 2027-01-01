@@ -120,7 +120,7 @@ await run([
     await p.goto(book + '#reader/' + text);
     await p.waitForSelector('.book [data-block]');
     await nav.clickHead(p, '#ask');
-    equal(await p.textContent('.dl-send'), 'Answer', 'only Answer');
+    equal(await p.textContent('.dl-send'), 'Ask', 'Ask in the Reader');
     await p.fill('.dl-line', 'How does this begin?');
     await p.press('.dl-line', 'Enter');
     await p.click('.dl-work');

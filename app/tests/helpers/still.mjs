@@ -132,7 +132,7 @@ export async function openWatched(browser, srv, { address = '#library', viewport
         const why = [now.moving.length && `moves: ${tally(now.moving).join(', ')}`, now.rested <= rest && `runs: ${tally(now.log.slice(-30)).slice(0, 5).join(', ')}`, since <= rest && `asks: ${tally(sent.slice(-10)).join(', ')}`, due.length && `waits for a picture: ${due.map((t) => `${t.at}, for ${t.age} ms`).join(', ')}`, open.size && `waits for: ${[...open].map((r) => new URL(r.url()).pathname).join(', ')}`];
         throw new Error(`${what} is never still. ${why.filter(Boolean).join('. ')}`);
       }
-      await wait(Math.min(150, rest / 2));
+      await wait(Math.min(35, rest / 2));
     }
   }
   /** Whether so many ms pass in which no picture of the window is drawn. A blinking cursor is one of the things only this
@@ -167,7 +167,7 @@ export async function openWatched(browser, srv, { address = '#library', viewport
 }
 
 const SOON = 5000; // what comes within five seconds is waited for
-const ONCE = /^setTimeout 6000 js\/main\.js/; // asks once, soon after the start, what the check of your files found
+const ONCE = /^setTimeout (6000 js\/main\.js|\d{1,5} js\/router\.js)/; // asks once, soon after the start, what the check of your files found; after ten seconds a page the app opened by itself is one you are on
 const CLOCK = /^setInterval 5000 reader\/pace\.js/; // says every five seconds that you are still reading, and draws nothing
 const name1 = (t) => `${t.what} ${t.ms} ${t.at}`;
 

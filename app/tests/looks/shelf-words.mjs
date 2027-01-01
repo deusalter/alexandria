@@ -15,9 +15,9 @@ export async function prepare(dir) {
 
 export default async ({ page, shot }) => {
   await page.waitForSelector('#book-w-moby-dick');
-  if (!await page.locator('#book-w-moby-dick[aria-selected=true]').count()) await page.keyboard.press('ArrowRight');
-  await page.waitForSelector('.lib-passage[href^="#reader/"] svg');
+  if (!await page.locator('#book-w-moby-dick[aria-selected=true]').count()) await page.locator('#book-w-moby-dick').click();
+  await page.waitForSelector('.lib-flap-excerpt[href^="#reader/"]');
   await shot('book');
-  await page.keyboard.press('ArrowRight');
-  await page.waitForSelector('.lib-passage[href^="#studio/"] svg');
+  await page.locator('#book-ms-the-salt-assize').click();
+  await page.waitForSelector('.lib-flap-excerpt[href^="#studio/"]');
 };

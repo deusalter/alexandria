@@ -98,11 +98,32 @@ try {
 
   await runner.check('a folder that is not there is said to be missing, and what you typed stays', async () => {
     await at('human-memory');
-    await page.click('.nc-list >> text=From Obsidian');
+    await page.click('.nc-list >> text=Bring in a folder');
+    await page.locator('h1', { hasText: 'A folder of notes' }).waitFor();
+    // Browser (no desktop chooser): path line comes first, Look inside stays hidden until something is typed
+    must(await page.locator('.mv-choose').count() === 0, 'no Choose a folder button in browser without desktop chooser');
+    must(await page.locator('.mv-go').isHidden(), 'Look inside stays hidden while path line is empty');
     await page.fill('.mv-where', path.join(vault, 'nothing'));
+    await page.locator('.mv-go').waitFor({ state: 'visible' });
     await page.click('text=Look inside');
     await page.waitForSelector('.mv-error');
     must((await page.inputValue('.mv-where')).endsWith('nothing'), 'the path is gone');
+
+    // Desktop app (alexandriaDesktop.chooseFolder present): one large Choose a folder button above the quiet path line, choosing goes straight to preview
+    await page.fill('.mv-where', '');
+    await page.keyboard.press('Escape');
+    await page.evaluate((v) => {
+      window.alexandriaDesktop = { ...(window.alexandriaDesktop || {}), chooseFolder: async () => v };
+      window.AX.store.set('movein.path', '');
+    }, vault);
+    await page.click('.nc-list >> text=Bring in a folder');
+    await page.locator('.mv-choose.main', { hasText: 'Choose a folder' }).waitFor();
+    must(await page.locator('.mv-go').isHidden(), 'Look inside stays hidden until text is typed under desktop chooser');
+    await page.click('.mv-choose');
+    await page.waitForSelector('.nb [role=option]');
+    await page.evaluate(() => { if (window.alexandriaDesktop) delete window.alexandriaDesktop.chooseFolder; });
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.mv-where');
   });
 
   await runner.check('each folder stands on the shelf under the place it goes to, with its years, and lies open below', async () => {
@@ -239,7 +260,7 @@ try {
     await page.goBack();
     await page.waitForSelector('.ar-lead');
     await page.click('text=Open them');
-    await page.locator('.nc-tree').getByText('Tides', { exact: true }).first().click();
+    await page.locator('.nc-way .nc-here', { hasText: 'Tides' }).click();
     await page.waitForSelector('.fp-row >> text=Spring tide');
   });
 

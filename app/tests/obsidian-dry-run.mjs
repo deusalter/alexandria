@@ -231,6 +231,32 @@ async function run() {
       assert.deepEqual(repJson.reports, []);
       assert.deepEqual(await listObsidianReports(archiveDir), []);
     });
+
+    await check('short Markdown folders stay notes whatever their name; only EPUB/PDF/DOCX or long texts suggest Library', async () => {
+      const mdVault = path.join(tmpRoot, 'md-folder-vault');
+      await fsp.mkdir(mdVault, { recursive: true });
+      await writeFixture(mdVault, 'Reading/moby-notes.md', '# Moby Notes\n\nShort thoughts on chapter one.\n');
+      await writeFixture(mdVault, 'Reading/sea-imagery.md', '# Sea Imagery\n\nWater as mirror and boundary.\n');
+      await writeFixture(mdVault, 'Sources/quick-ref.md', '# Quick Ref\n\nThree lines of notes.\n');
+      await writeFixture(mdVault, 'Books/short-list.md', '# Short List\n\nTwo titles to look up.\n');
+      await writeFixture(mdVault, 'Papers/article.pdf', Buffer.from('%PDF-1.4\n%%EOF\n', 'utf8'));
+      const longText = Array.from({ length: 3200 }, (_, i) => `word${i}`).join(' ');
+      await writeFixture(mdVault, 'Library/full-book.md', `# Full Book\n\n${longText}\n`);
+      await writeFixture(mdVault, 'Clippings/web-piece.md', '---\nsource: https://example.com/piece\n---\n\nSaved excerpt.\n');
+      await writeFixture(mdVault, 'Clippings/first-line.md', '[Article](https://example.com/art)\n\nAnother excerpt.\n');
+      await writeFixture(mdVault, 'Scrap/Clippings/plain-a.md', 'Short note with no link.\n');
+      await writeFixture(mdVault, 'Scrap/Clippings/plain-b.md', 'Another short note.\n');
+
+      const dry = await dryRunObsidianVault(archiveDir, { vaultPath: mdVault });
+      const byPath = new Map(dry.folders.map((f) => [f.path, f]));
+      assert.equal(byPath.get('Reading')?.suggest, 'notes', 'Reading with short plain Markdown files suggests notes');
+      assert.equal(byPath.get('Sources')?.suggest, 'notes', 'Sources with short plain Markdown files suggests notes');
+      assert.equal(byPath.get('Books')?.suggest, 'notes', 'Books with short plain Markdown files suggests notes');
+      assert.equal(byPath.get('Papers')?.suggest, 'sources', 'Papers with a PDF suggests Library (sources)');
+      assert.equal(byPath.get('Library')?.suggest, 'sources', 'Library with a long text (>= 3000 words) suggests Library (sources)');
+      assert.equal(byPath.get('Clippings')?.suggest, 'sources', 'Clippings with source:/url: or first-line links suggests Library (sources)');
+      assert.equal(byPath.get('Scrap/Clippings')?.suggest, 'notes', 'Clippings with short plain notes without sources suggests notes');
+    });
   } finally {
     if (srv) await srv.close().catch(() => {});
     closeNoteIndex(archiveDir);

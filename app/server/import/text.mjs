@@ -15,6 +15,7 @@ import {
   SCENE_BREAK_TEXT_RE,
   safeResolve,
 } from './common.mjs';
+import { hasColumnSpaces } from './mend-words.mjs';
 
 // ---------- Project Gutenberg Header / Footer Extraction ----------
 
@@ -374,7 +375,21 @@ function parsePlainTextItems(bodyText) {
       continue;
     }
 
-    // 5. Indented block (all lines indented by >= 4 spaces or tab)
+    // 5. Columnar lines (runs of spaces/tabs separating columns, including tables with a short title or dashed rule) keep their internal column spacing.
+    const colLineCount = trimmedLines.filter((l) => hasColumnSpaces(l)).length;
+    const isColumnarChunk = trimmedLines.length > 0 && (
+      colLineCount === trimmedLines.length
+      || (colLineCount >= 2 && trimmedLines.every((l) => hasColumnSpaces(l) || (l.length <= 64 && (/^[-=_~*+|]+$/.test(l) || !/[.!?]$/.test(l)))))
+    );
+    if (isColumnarChunk) {
+      items.push({
+        kind: 'p',
+        text: trimmedLines.join('\n'),
+      });
+      continue;
+    }
+
+    // 6. Indented block (all lines indented by >= 4 spaces or tab)
     const allIndented = rawLines.every((l) => /^(?: {4,}|\t)/.test(l));
     if (allIndented && rawLines.length >= 2) {
       if (looksLikeVerseChunk(rawLines, { docNarrowCol })) {

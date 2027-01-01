@@ -17,13 +17,14 @@ import {
   verseEms,
   smartenText,
 } from './markdown-ast.mjs';
-import { isPartHeading } from './draft-import.mjs';
+import { hasPartNumber } from './draft-import.mjs';
 import { cslRunsToInlines, prepareManuscriptCitations, runsInto } from './scholar-citations.mjs';
 import { printedLetters } from './pdf-letters.mjs';
 import { hyphenateIn } from './hyphenate.mjs';
 import { around, facesFor } from '../../ui/js/faces.js';
 import { bookWay, hasCapitals, lineWay, setChapterWays, tableHtml, upright, wayAttrs } from './script.mjs';
 import { sizeIn } from '../manuscripts/pictures.mjs';
+import { registerShutdownHook } from '../runtime-hooks.mjs';
 
 const __dir = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.resolve(__dir, '..', '..');
@@ -2346,7 +2347,7 @@ li.cont-li {
   list-style: none;
 }
 
-mark { background-color: #ff0; color: #111; print-color-adjust: exact; }
+mark { background-color: #f0d69b; color: #111; padding: 0.04em 0.08em; -webkit-box-decoration-break: clone; box-decoration-break: clone; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 span.lead-in,
 span.sc {
   font-variant-caps: small-caps;
@@ -2631,6 +2632,7 @@ export async function closePdfWorkers() {
     entries.map((entry) => terminateChildProcess(entry.child, { detached: entry.detached }))
   );
 }
+registerShutdownHook('pdf', closePdfWorkers);
 
 function makePdfError(statusCode, code, message, cause) {
   const err = new Error(message);
@@ -3153,7 +3155,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
     } else if (partKey !== currentPartKey) {
       currentPartKey = partKey;
       const partNum = /^[1-9]\d*$/.test(partKey) ? toRoman(Number(partKey)) : partKey, given = partTitles.get(partKey) || `Part ${partNum.toUpperCase()}`;
-      const partName = smartTypography ? smartenText(given) : given, numbered = isPartHeading(given, { asHeading: true }); // "Part One: Out" says its number itself
+      const partName = smartTypography ? smartenText(given) : given, numbered = hasPartNumber(given); // "Part One: Out" says its number itself
       sections.push(
         `<section data-kind="part"><div class="part-opener">${numbered ? '' : `<p class="part-num">Part ${escapeXml(partNum)}</p>`}<h1${line(partName)}>${escapeXml(partName)}</h1></div></section>`
       );

@@ -23,10 +23,10 @@ const open = async (hash, light = 'night', width = 1280, reducedMotion = 'reduce
 try {
   await Promise.all([
     ...['reduce', 'no-preference'].map((motion) => runner.check(`the lamp of the Library stands before the chosen book, and goes with it (motion: ${motion})`, async () => {
-      const p = await open('#library', 'night', 1920, motion), before = () => p.waitForFunction(() => { const lamp = document.querySelector('.luc-lamp'), book = document.querySelector('.shelf [aria-selected=true]')?.getBoundingClientRect(); return lamp && book && Math.abs(new DOMMatrix(getComputedStyle(lamp).transform).e - book.left - book.width / 2) < 3; });
-      await before(); const first = await p.locator('.shelf [aria-selected=true]').getAttribute('aria-label');
+      const p = await open('#library', 'night', 1920, motion), activeSel = '.shelf [aria-selected=true], .shelf [data-cursor=true]', before = () => p.waitForFunction((sel) => { const lamp = document.querySelector('.luc-lamp'), book = document.querySelector(sel)?.getBoundingClientRect(); return lamp && book && Math.abs(new DOMMatrix(getComputedStyle(lamp).transform).e - book.left - book.width / 2) < 3; }, activeSel);
+      await before(); const first = await p.locator(activeSel).first().getAttribute('aria-label');
       await p.locator('.shelf').focus(); for (let i = 0; i < 3; i++) await p.keyboard.press('ArrowRight');
-      await p.waitForFunction((was) => document.querySelector('.shelf [aria-selected=true]').getAttribute('aria-label') !== was, first); await before();
+      await p.waitForFunction(([sel, was]) => document.querySelector(sel)?.getAttribute('aria-label') !== was, [activeSel, first]); await before();
       for (const key of ['Home', 'End']) { await p.keyboard.press(key); await p.waitForFunction(() => !document.getAnimations().some((a) => a.playState === 'running')); await before(); }
       await p.context().close();
     })),
@@ -49,6 +49,49 @@ try {
         assert.equal(seen.shown, !seen.long, `${width}: ${JSON.stringify(seen)}`); if (seen.shown) assert.ok(!seen.meets && seen.inside, `${width}: ${JSON.stringify(seen)}`); await p.context().close();
       }
     })),
+    runner.check('night sheets carry distinct umber stock with a veil behind Contents (none behind Type or Search) and primary actions use burnished amber', async () => {
+      const p = await open('#reader/' + other, 'night', 1440);
+      await p.waitForSelector('.book .blk');
+      const act = await p.evaluate(() => {
+        const cs = getComputedStyle(document.documentElement);
+        return { act: cs.getPropertyValue('--act').trim(), onAct: cs.getPropertyValue('--on-act').trim() };
+      });
+      assert.equal(act.act.toLowerCase(), '#9c501b', `Lucubration night --act: ${JSON.stringify(act)}`);
+      await p.keyboard.press('c');
+      await p.waitForSelector('.page-panel:not([hidden]) .pp-row');
+      const contentsState = await p.evaluate(() => {
+        const panel = document.querySelector('.page-panel'), host = document.querySelector('.reading-host');
+        return { bg: getComputedStyle(panel).backgroundColor, veil: getComputedStyle(host, '::after').backgroundColor };
+      });
+      assert.equal(contentsState.bg, 'rgb(32, 27, 22)', `Lucubration night sheet stock: ${JSON.stringify(contentsState)}`);
+      assert.ok(contentsState.veil && contentsState.veil !== 'rgba(0, 0, 0, 0)', `Lucubration night Contents veil missing: ${contentsState.veil}`);
+      await p.fill('.pp-find', 'the');
+      await p.waitForSelector('.page-panel.pp-searching');
+      const searchVeil = await p.evaluate(() => getComputedStyle(document.querySelector('.reading-host'), '::after').backgroundColor);
+      assert.ok(searchVeil === 'rgba(0, 0, 0, 0)' || searchVeil === 'transparent', `Search must not cast a veil: ${searchVeil}`);
+      await p.keyboard.press('Escape');
+      await p.context().close();
+    }),
+    runner.check('book page keeps a content-hugging lamplit margin and Studio lights the chosen chapter above dark unselected chapters', async () => {
+      const p = await open(`#library/${books[0]}/details`, 'night', 1440);
+      await p.waitForSelector('.book-sheet .bs-head');
+      const bookState = await p.evaluate(() => {
+        const margin = document.querySelector('.bs-margin');
+        const btn = document.querySelector('.bs-actions .primary');
+        const mcs = margin ? getComputedStyle(margin) : null;
+        const bcs = getComputedStyle(btn);
+        return {
+          marginAlign: mcs ? mcs.alignSelf : 'start',
+          marginBg: mcs ? mcs.backgroundImage : 'radial-gradient',
+          btnBg: bcs.backgroundImage,
+          btnH: Math.round(btn.getBoundingClientRect().height),
+        };
+      });
+      assert.equal(bookState.marginAlign, 'start', `margin align-self: ${JSON.stringify(bookState)}`);
+      assert.ok(bookState.marginBg.includes('radial-gradient'), `lamplit margin: ${bookState.marginBg}`);
+      assert.ok(bookState.btnBg.includes('radial-gradient') && bookState.btnH >= 34, `lamplit primary button: ${JSON.stringify(bookState)}`);
+      await p.context().close();
+    }),
   ]);
   await runner.check('no page had an error', () => assert.deepEqual(errors, []));
 } finally {

@@ -10,6 +10,7 @@ import { closeTopOverlay } from './overlay.js';
 import { closeGraphSelection, graphHost } from './places/graph.js';
 import { back, behind, go, trail } from './router.js';
 import { state } from './state.js';
+import { isTrying } from './try-look.js';
 import { escapeTarget } from './where.js';
 
 const typing = e => { const t = e.target; return t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)); };
@@ -88,7 +89,7 @@ addEventListener('keydown', e => { const c = keyName(e) === 'F1' && commandFor('
 
 const pressable = 'a[href], button, input, select, textarea, summary, [role="button"], [role="link"], [role="menuitem"], [role="menuitemradio"], [role="option"], [role="radio"], [role="tab"]';
 document.addEventListener('keydown', e => {
-  if (e.defaultPrevented) return;
+  if (e.defaultPrevented || isTrying()) return;
   // The open place sees every key first, unless something lies over it.
   if (state.place?.key && !searching() && state.place.key(e)) { e.preventDefault(); return; }
   const name = keyName(e), held = typing(e) ? heldKey(e) : /^(Ctrl|Alt) /.test(name); // a Mac's Option in a field is writing
@@ -105,7 +106,7 @@ document.addEventListener('keydown', e => {
   const burst = !held && !onward && name !== '/' && typingBurst(e); // Search takes what is typed after its key
   if (name === 'U') { if (!e.repeat) hand.untouched(true); e.preventDefault(); return; } // it does something only while you hold it, so it needs no guard against typing
   if (burst) return;
-  if (name === 'Esc' && closeOne()) return; // else it is the open place's
+  if (name === 'Esc' && closeOne()) { e.preventDefault(); return; } // else it is the open place's
   if (name === 'Shift D' && graphHost.shown) { e.preventDefault(); graphHost.forwardD(); return; }
   const c = commandOf(name);
   if (c) { e.preventDefault(); if (number) since = 0; if (c.id.startsWith('go.') && document.activeElement?.closest('#head')) document.activeElement.blur(); /* the keyboard goes there with you */ if (c.slow && !held) later(c.run); else c.run(); return; }
