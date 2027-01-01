@@ -2316,27 +2316,27 @@ export function makeFlow(scroller, o) {
   }
   // A chapter on or back; the start or the end of this one.
   function edge(end, { automatic = false } = {}) {
-    const P = active; if (!P) return; held = null; endCarry();
+    const P = active; if (!P) return;
     if (type.turned) {
       if (P._chunked) {
         if (end) {
           if (P._chunksComplete) {
             const targetCi = P._chunks.length - 1;
-            if (P._provisional || P._chunkIdx !== targetCi) { lastTurnAt = performance.now(); loadChunk(P, targetCi, { atEnd: 'words', automatic }); return; }
+            if (P._provisional || P._chunkIdx !== targetCi) { held = null; endCarry(); lastTurnAt = performance.now(); loadChunk(P, targetCi, { atEnd: 'words', automatic }); return; }
           } else {
-            lastTurnAt = performance.now();
+            held = null; endCarry(); lastTurnAt = performance.now();
             go(P.id, { block: P.chapter.blocks.at(-1).id, at: 0, automatic });
             return;
           }
         } else if (P._provisional || P._chunkLo !== 0) {
-          lastTurnAt = performance.now();
+          held = null; endCarry(); lastTurnAt = performance.now();
           loadChunk(P, 0, { atEnd: false, automatic });
           return;
         }
       }
-      const from = sheet, next = end ? words(P) - 1 : 0; if (next === from) return; lastTurnAt = performance.now(); leafBed.animate(P, from, next, next > from ? 1 : -1);
+      const from = sheet, next = end ? words(P) - 1 : 0; if (next === from) return; held = null; endCarry(); lastTurnAt = performance.now(); leafBed.animate(P, from, next, next > from ? 1 : -1);
     }
-    else { scroller.scrollTo({ top: P.page.offsetTop + (end ? P.page.offsetHeight - geo.H * .8 : 0) }); tellNow(!automatic); }
+    else { held = null; endCarry(); scroller.scrollTo({ top: P.page.offsetTop + (end ? P.page.offsetHeight - geo.H * .8 : 0) }); tellNow(!automatic); }
   }
   const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   // When a smooth scroll has ended. At the start or the end of a book nothing moves and nothing ends, so not for ever.

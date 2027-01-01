@@ -451,12 +451,12 @@ try {
             },
           },
           {
-            name: 'End (chapter end)',
-            run: async () => { await mp.keyboard.press('End'); },
-          },
-          {
             name: 'Home (chapter start)',
             run: async () => { await mp.keyboard.press('Home'); },
+          },
+          {
+            name: 'End (chapter end)',
+            run: async () => { await mp.keyboard.press('End'); },
           },
           {
             name: '] (next chapter)',
@@ -604,6 +604,10 @@ try {
     ap.setDefaultTimeout(patient(15000));
     try {
       for (const mode of ['pages', 'scroll']) {
+        const stAloud = JSON.parse(await fs.readFile(path.join(root, 'state.json'), 'utf8'));
+        delete stAloud[`place.${WORK_ID}`];
+        delete stAloud[`aloud.${WORK_ID}`];
+        await atomicWriteJson(path.join(root, 'state.json'), stAloud);
         await ap.goto(`${base}/ui/index.html#reader/t-harbor-1`, { timeout: 30000 });
         await ap.waitForSelector('.book .blk');
         await ap.evaluate((wantTurned) => window.AX.state.page.flow.setType({ turned: wantTurned }), mode === 'pages');
