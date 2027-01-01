@@ -173,10 +173,12 @@ try {
     }));
     assert.deepEqual(afterBoxes, beforeBoxes, 'switching books in the flap must not move the shelf');
 
-    // Bring Walden into view, select it, and verify second press on the same book opens it where you stopped.
+    // Bring Walden into view, select it if not already chosen, and verify second press on the same book opens it where you stopped.
     const waldenLoc = await bringBook(`w-${WALDEN}`);
-    await waldenLoc.click();
-    await page.waitForFunction(() => /Walden/i.test(document.querySelector('.lib-flap-title')?.textContent || ''));
+    if (otherVisible !== `book-w-${WALDEN}`) {
+      await waldenLoc.click();
+      await page.waitForFunction(() => /Walden/i.test(document.querySelector('.lib-flap-title')?.textContent || ''));
+    }
     await waldenLoc.click();
     await page.waitForFunction((s) => AX.state.page?.id === s.textId && AX.state.page?.flow?.place()?.block === s.block, stopped);
 
