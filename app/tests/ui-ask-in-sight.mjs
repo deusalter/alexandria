@@ -28,12 +28,12 @@ const checks = PANELS.map(([key, name]) => () => check(`with ${name} open, a new
   await put(p, 'Line 4'); await p.keyboard.press('Alt+a'); await p.waitForSelector('.dlg .dl-line:focus'); await put(p, 'Line 4'); await panel(p, key); await put(p, 'Line 4'); await asks(p, 'Why'); equal(await text(), before, 'asked again'); equal(a.files()['01'], was, 'and in the file');
 }));
 const within = (p) => p.evaluate(() => document.querySelector('.dlg').contains(document.activeElement));
-checks.push(() => check('while an answer is on its way what you type goes nowhere near your text, with a panel open or none, and then the line is there', async () => {
+checks.push(() => check('while an answer is on its way what you type goes nowhere near your text but into the line, with a panel open or none', async () => {
   const { a, p, text } = await open(), before = await text(), was = a.files()['01']; let answer; const held = new Promise((r) => { answer = r; });
   await p.route('**/api/summon', async (r) => { await held; await r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"No answer came."}' }); });
-  await put(p, 'Line 2'); await asks(p, 'Why'); await p.keyboard.press('Enter'); await p.waitForSelector('.dlg .ans-pulse'); ok(await p.evaluate(() => { const d = document.activeElement; return d.matches('.dlg') && !d.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })); }), 'a space does not turn the page');
+  await put(p, 'Line 2'); await asks(p, 'Why'); await p.keyboard.press('Enter'); await p.waitForSelector('.dlg .ans-pulse'); await p.waitForSelector('.dlg .dl-line:focus');
   for (const key of [null, 'Alt+c']) { await put(p, 'Line 2'); if (key) { await panel(p, key); await put(p, 'Line 2'); } await p.keyboard.press('Alt+a'); await p.keyboard.type('And then'); equal([await within(p), await text() === before], [true, true], 'the keys are the dialogue\'s, ' + (key || 'no panel')); }
-  answer(); await p.waitForSelector('.dlg .dl-line:focus'); await p.keyboard.type('And then'); equal([await p.inputValue('.dlg .dl-line'), await text() === before, a.files()['01'] === was], ['And then', true, true], 'asked on');
+  answer(); await p.waitForSelector('.dlg .dl-again'); await p.waitForSelector('.dlg .dl-line:focus'); equal([await p.inputValue('.dlg .dl-line'), await text() === before, a.files()['01'] === was], ['And thenAnd then', true, true], 'asked on');
 }));
 checks.push(() => check('the words still chosen, Alt A goes back to the question that waits; other words are a new one', async () => {
   const { p } = await open(); await p.route('**/api/summon', () => {}); await put(p, 'Line 2', true); await asks(p, 'Why'); await p.keyboard.press('Enter'); await p.waitForSelector('.dlg .ans-pulse'); await p.evaluate(() => { document.querySelector('.dlg').dataset.first = ''; });

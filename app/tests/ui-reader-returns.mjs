@@ -13,10 +13,10 @@ const show = async (p) => { await p.waitForSelector('.cf', { state: 'attached' }
 const MARK = find(ESSAYS, 'We aim above the mark, to hit the mark.'), ANSWER = find(WALDEN, 'In the long run men hit only what they aim at.');
 const next = texts(WALDEN).find((T) => T.id === HERE.replace(/2$/, '3')).blocks.filter((b) => b.kind !== 'heading' && b.text?.length > 300)[1], NEXT = { textId: HERE.replace(/2$/, '3'), block: next.id };
 
-{ const p = await t.page('#reader/' + MARK.textId); const kept = await api(p, 'POST', '/api/annotations', { ...MARK, kind: 'note', note: 'And yet a cabin first.' }); ok(!kept.error, kept.error); await p.close(); }
+{ const p = await t.page('#reader/' + MARK.textId, { scroll: true }); const kept = await api(p, 'POST', '/api/annotations', { ...MARK, kind: 'note', note: 'And yet a cabin first.' }); ok(!kept.error, kept.error); await p.close(); }
 
 await Promise.all([t.runner.check('a mark comes back beside the paragraph that answers it, in your own words, level with them', async () => {
-  const p = await t.page('#reader/' + HERE); await show(p);
+  const p = await t.page('#reader/' + HERE, { scroll: true }); await show(p);
   const is = await p.evaluate((b) => { const e = document.querySelector('.cf'), q = document.querySelector(`[data-block="${b}"]`), r = q.getBoundingClientRect(), c = e.getBoundingClientRect(); return { from: e.querySelector('.cf-from').textContent, quote: e.querySelector('.cf-quote').textContent, note: e.querySelector('.cf-note').textContent, beside: c.top > r.top - 4 && c.top < r.bottom && c.left > r.right, page: q._text }; }, ANSWER.block);
   equal([is.quote, is.note, is.beside], [MARK.quote, 'And yet a cabin first.', true], 'what stands there'); ok(/^cf\. Essays(, \d+)?$/.test(is.from), is.from);
   equal(is.page, texts(WALDEN).flatMap((T) => T.blocks).find((b) => b.id === ANSWER.block).text.replace(/\s+$/, ''), 'the book is untouched');
@@ -24,13 +24,13 @@ await Promise.all([t.runner.check('a mark comes back beside the paragraph that a
   await p.focus('.cf-from'); equal(await p.evaluate(() => [...CSS.highlights.get('page-cf')].map((r) => r.toString())), ['hit', 'aim'], 'the words the two share, while you are at it');
   await p.keyboard.press('Enter'); await p.waitForFunction((id) => AX.state.page?.id === id, MARK.textId); await p.close();
 }), t.runner.check('a mark you linked to a paragraph yourself stands beside that paragraph, and a chapter that answers nothing has none', async () => {
-  const p = await t.page('#reader/' + NEXT.textId); await p.reload({ waitUntil: 'commit' }); await p.waitForResponse((r) => r.url().includes('for=chapter')); equal(await items(p, NEXT.textId), [], 'nothing answers here'); equal(await p.locator('.cf').count(), 0, 'and nothing stands there');
+  const p = await t.page('#reader/' + NEXT.textId, { scroll: true }); await p.reload({ waitUntil: 'commit' }); await p.waitForResponse((r) => r.url().includes('for=chapter')); equal(await items(p, NEXT.textId), [], 'nothing answers here'); equal(await p.locator('.cf').count(), 0, 'and nothing stands there');
   await api(p, 'POST', '/api/annotations', { ...find(ESSAYS, 'Our strength grows out of our weakness.'), kind: 'mark', links: [NEXT.block] }); await p.reload(); await show(p);
   ok(await p.evaluate((b) => { const e = document.querySelector('.cf').getBoundingClientRect(), r = document.querySelector(`[data-block="${b}"]`).getBoundingClientRect(); return Math.abs(e.top - r.top) < 40 && e.left > r.right; }, NEXT.block), 'at the head of the paragraph');
   await p.focus('.cf-from'); equal(await p.evaluate(() => CSS.highlights.get('page-cf').size), 0, 'no word of it is singled out'); await p.close();
 })]);
 await t.runner.check('it is there again when you come back, and in a window without room it is in nobody’s way', async () => {
-  const p = await t.page('#reader/' + HERE); await show(p); await p.evaluate(() => AX.go('#library')); await p.waitForSelector('.page.library'); await p.evaluate((h) => AX.go(h), '#reader/' + HERE); await show(p); equal(await p.locator('.cf').count(), 1, 'once');
+  const p = await t.page('#reader/' + HERE, { scroll: true }); await show(p); await p.evaluate(() => AX.go('#library')); await p.waitForSelector('.page.library'); await p.evaluate((h) => AX.go(h), '#reader/' + HERE); await show(p); equal(await p.locator('.cf').count(), 1, 'once');
   await p.evaluate((h) => AX.go(h), '#reader/' + HERE.replace(/2$/, '12')); await p.waitForFunction(() => !document.querySelector('.cf')); await p.evaluate((h) => AX.go(h), '#reader/' + HERE); await show(p); equal(await p.locator('.cf').count(), 1, 'also from a chapter far away');
   await p.setViewportSize({ width: 860, height: 760 }); await p.waitForFunction(() => { const cf = document.querySelector('.cf'), q = cf?.querySelector('.cf-quote'), col = document.querySelector('.book.narrow .column'); if (!cf || !col) return false; const r = cf.getBoundingClientRect(), cr = col.getBoundingClientRect(); return getComputedStyle(q).display === 'none' && r.width > 8 && r.width <= 28 && r.left >= cr.right - 1 && r.right <= innerWidth && getComputedStyle(cf).visibility === 'visible'; }); await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForFunction(() => { const cf = document.querySelector('.cf'), q = cf?.querySelector('.cf-quote'); return Boolean(cf && q && getComputedStyle(cf).visibility === 'visible' && getComputedStyle(q).display !== 'none' && q.getBoundingClientRect().width > 40); }); await p.close();
 });
@@ -51,7 +51,7 @@ await t.runner.check('an answer that comes when you have gone on is asked for ag
   const id = await p.evaluate(async (t) => (await (await fetch('/api/scholar/returns?for=chapter&limit=2&textId=' + t)).json()).items[0].annotationId, HERE); await p.evaluate(async (id) => (await import('/ui/js/archive.js')).putNote(id, null), id); await p.waitForFunction(() => !document.querySelector('.cf')); await p.close();
 });
 await t.runner.check('let go, it stays away, and Undo brings it back', async () => {
-  const p = await t.page('#reader/' + HERE); await show(p); await p.hover('.cf-quote'); await p.click('.cf-acts button'); await p.waitForFunction(() => !document.querySelector('.cf'));
+  const p = await t.page('#reader/' + HERE, { scroll: true }); await show(p); await p.hover('.cf-quote'); await p.click('.cf-acts button'); await p.waitForFunction(() => !document.querySelector('.cf'));
   await p.click('.read-status button:has-text("Undo")'); await show(p); await p.focus('.cf-acts button'); await p.keyboard.press('Enter'); await p.waitForFunction(() => !document.querySelector('.cf')); ok(await p.evaluate(() => document.activeElement === AX.state.page.col), 'you are on the page again'); await p.close();
   const q = await t.page('#reader/' + HERE); await q.reload({ waitUntil: 'commit' }); await q.waitForResponse((r) => r.url().includes('for=chapter')); equal(await items(q, HERE), [], 'let go'); equal(await q.locator('.cf').count(), 0, 'and nothing stands there'); await q.close();
 });

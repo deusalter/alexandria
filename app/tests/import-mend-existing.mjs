@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { mendExistingBook, recoverPendingMends, restoreBookAsItWas } from '../server/import/mend-existing.mjs';
+import { updateWorkMeta } from '../server/import/works.mjs';
 import { startServer } from '../server/index.mjs';
 import { passageNow } from '../server/import/same-words.mjs';
 import { shelfOf } from '../server/scholar/quotations.mjs';
@@ -637,6 +638,23 @@ try {
     const r3 = await mendExistingBook(dir, 'w-clean');
     assert.equal(r3.status, 'mended');
     assert.ok(r3.count >= 1, 'cache invalidated when chapter file changed');
+  });
+
+  await check('a book with a note and a changed title via updateWorkMeta is still mended', async () => {
+    const dir = path.join(root, 'details-edited');
+    await seedBook(dir, 'w-noted', {
+      chapters: [
+        { id: 't-noted-1', title: 'Chapter 1', blocks: [{ id: 't-noted-1:1', kind: 'p', text: 'She stood Wait\u00AC ing on the steps.' }] },
+      ],
+    });
+    await updateWorkMeta(dir, 'w-noted', { note: 'A personal book note.', title: 'My Renamed Ledger' });
+    const dry = await mendExistingBook(dir, 'w-noted', { dryRun: true });
+    assert.equal(dry.status, 'mended', JSON.stringify(dry));
+    assert.ok(dry.count >= 1, JSON.stringify(dry));
+    const applied = await mendExistingBook(dir, 'w-noted');
+    assert.equal(applied.status, 'mended', JSON.stringify(applied));
+    const ch = JSON.parse(await fs.readFile(path.join(dir, 'books', 'w-noted', 'text', '001.json'), 'utf8'));
+    assert.equal(ch.blocks[0].text, 'She stood Waiting on the steps.');
   });
 
 } finally {

@@ -92,7 +92,7 @@ try {
     const asked = await ear.press('Enter');
     ok(asked.filter((l) => l === '¶ Claude Code is answering.').length === 1, 'Asked: ' + JSON.stringify(asked));
     answer();
-    await page.waitForFunction(() => /fixed/.test(document.querySelector('.dl-a .ans-body')?.textContent) && !document.querySelector('.dl-form').hidden);
+    await page.waitForFunction(() => /fixed/.test(document.querySelector('.dl-a .ans-body')?.textContent) && !document.querySelector('.dlg[data-busy]'));
     const heard = await ear.said({ quiet: 300 });
     ok(JSON.stringify(heard.filter((l) => l.startsWith('¶'))) === '["¶ Claude Code: The mark is fixed."]', 'Answered: ' + JSON.stringify(heard));
     await page.keyboard.press('Escape');

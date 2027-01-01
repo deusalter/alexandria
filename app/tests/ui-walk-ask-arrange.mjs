@@ -187,7 +187,7 @@ try {
       await askInput.fill('No — the text says calm weather, not winter.');
       await askInput.press('Enter');
       await page.waitForFunction(
-        () => [...document.querySelectorAll('.dl-q')].at(-1)?.textContent === 'No — the text says calm weather, not winter.' && !document.querySelector('.dl-form').hidden,
+        () => [...document.querySelectorAll('.dl-q')].at(-1)?.textContent === 'No — the text says calm weather, not winter.' && !document.querySelector('.dlg[data-busy]'),
         undefined,
         { timeout: 6000 }
       );

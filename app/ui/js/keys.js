@@ -50,6 +50,7 @@ let since = 0; // how many keys ago that was. The app itself may open at such a 
 const escapeTo = () => escapeTarget(state.route, { trail, behind, menuOpen: menuOpen() });
 addEventListener('keydown', e => {
   since++;
+  if (typing(e) || (e.key.length !== 1 && !/^(Shift|Alt|Control|Meta|CapsLock)$/.test(e.key))) lastPrintable = -1000;
   // Studio and other panels hear keys on capture, before a menu inside them.
   if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing && escapeTo() === 'menu') {
     e.preventDefault(); e.stopPropagation(); closeMenu();
