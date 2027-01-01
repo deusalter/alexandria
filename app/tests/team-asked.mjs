@@ -464,7 +464,7 @@ await check('Show me first: emptying a two-paragraph chapter meanwhile keeps it 
   );
   const { id } = await a.ask({ about: { n: 2 } });
   await a.save(2, '\n');
-  const taken = (await a.call('POST', `/asked/${id}/take`, {})).asked;
+  const taken = (await a.call('POST', `/asked/${id}/take`, { only: ['c1', 'c2'] })).asked;
   equal(a.chapter(2), '\n', 'chapter stays empty');
   equal(taken.stayed, ['c1', 'c2'], 'both waiting deletions report stayed instead of made');
   equal(taken.changes.map((c) => c.state), ['waiting', 'waiting'], 'neither deletion falsely marked made');
@@ -479,7 +479,7 @@ await check('Show me first: emptying a two-paragraph chapter meanwhile keeps it 
   );
   const r2 = await b.ask({ about: { n: 2 } });
   await b.save(2, '\n');
-  const t2 = (await b.call('POST', `/asked/${r2.id}/take`, {})).asked;
+  const t2 = (await b.call('POST', `/asked/${r2.id}/take`, { only: ['c1', 'c2'] })).asked;
   equal(b.chapter(2), '\n', 'emptied chapter is never restored or written into');
   equal(t2.stayed, ['c1', 'c2'], 'changes stay unapplied');
 });

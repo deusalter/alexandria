@@ -122,8 +122,8 @@ try {
       : [];
     return [...rows, { end: true }].map(fenced).join('\n');
   });
-  // Keep only 26 notes so pass 1 checks 24 and pass 2 checks the remaining 2 (reconciling removals/renames).
-  for (let i = 22; i < 210; i++) fs.rmSync(file('The Winter Post/Account ' + i + '.md'), { force: true });
+  // Keep only 26 open notes so pass 1 checks 24 and pass 2 checks the remaining 2 (reconciling removals/renames).
+  for (let i = 23; i < 210; i++) fs.rmSync(file('The Winter Post/Account ' + i + '.md'), { force: true });
   fs.rmSync(file('The Winter Post/Zed.md'), { force: true });
   const pass1 = await ask();
   assert.equal(pass1.reads.notes.length, 24);
