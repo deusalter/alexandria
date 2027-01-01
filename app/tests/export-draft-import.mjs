@@ -10,6 +10,7 @@ import AdmZip from 'adm-zip';
 
 import { ensureArchiveLayout, loadArchive } from '../server/archive.mjs';
 import { safeResolve } from '../server/fs-atomic.mjs';
+import { decodeBrokenUtf8 } from '../server/import/common.mjs';
 import { MAX_DRAFT_BYTES, MAX_JSON_BYTES } from '../server/http.mjs';
 import { startServer } from '../server/index.mjs';
 import { inlinesToPlainText, parseMarkdown } from '../server/export/markdown-ast.mjs';
@@ -1368,6 +1369,24 @@ try {
     } finally {
       await srv.close().catch(() => {});
     }
+  });
+  await check('Studio draft and text decoding preserve valid UTF-8 accents beside a single damaged byte without breaking pure Windows-1252', async () => {
+    const damaged = Buffer.concat([
+      Buffer.from('One café and bad byte ', 'utf8'),
+      Buffer.from([0xff]),
+      Buffer.from(' here.\n', 'utf8'),
+    ]);
+    assert.equal(decodeBrokenUtf8(damaged), 'One café and bad byte ÿ here.\n');
+    const damagedBom = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), damaged]);
+    const parsed = parseDraftBuffer(damaged, 'broken-utf8.txt');
+    assert.equal(parsed.chapters[0].body.trim(), 'One café and bad byte ÿ here.');
+    const parsedBom = parseDraftBuffer(damagedBom, 'broken-utf8-bom.txt');
+    assert.equal(parsedBom.chapters[0].body.trim(), 'One café and bad byte ÿ here.');
+
+    const pureCp1252 = Buffer.from([0x43, 0x41, 0x46, 0xc9, 0x94, 0x20, 0x97, 0x20, 0xe9, 0x0a]); // CAFÉ” — é
+    assert.equal(decodeBrokenUtf8(pureCp1252), 'CAFÉ” — é\n');
+    const parsedCp1252 = parseDraftBuffer(pureCp1252, 'legacy-cp1252.txt');
+    assert.equal(parsedCp1252.chapters[0].body.trim(), 'CAFÉ” — é');
   });
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true });

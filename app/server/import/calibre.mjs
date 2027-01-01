@@ -882,7 +882,18 @@ async function locateBookFiles(folder, b) {
 /** What was marked in Calibre's viewer in these books, as one file of highlights. */
 const marksOf = (books) => ({
   filename: 'Highlights from Calibre.json',
-  buffer: Buffer.from(JSON.stringify({ version: 1, type: 'calibre_annotation_collection', annotations: books.flatMap((b) => b._marks.map((annotation) => ({ title: b.title, authors: b.authors, annotation }))) })),
+  buffer: Buffer.from(JSON.stringify({
+    version: 1,
+    type: 'calibre_annotation_collection',
+    annotations: books.flatMap((b) =>
+      b._marks.map((annotation) => ({
+        title: b.title,
+        authors: b.authors,
+        ...(b.calibreKey ? { calibreKey: b.calibreKey } : {}),
+        annotation,
+      }))
+    ),
+  })),
 });
 
 async function inspectCalibreLibrary(archiveDir, rawFolder) {

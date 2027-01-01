@@ -5,8 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { dryRunCalibreLibrary, runCalibreImport } from '../server/import/calibre.mjs';
-import { listWaitingHighlights } from '../server/import/highlights.mjs';
+import { importHighlightsBuffer, listWaitingHighlights } from '../server/import/highlights.mjs';
 import { closeImportQueue, getImportQueue } from '../server/import/queue.mjs';
+import { updateWorkMeta } from '../server/import/works.mjs';
 import { calibreLibrary } from './helpers/calibre-library.mjs';
 
 let failed = 0;
@@ -62,6 +63,41 @@ await check('later only what is new comes, also when the book is here already, a
   const none = await runCalibreImport(archive, { folder: library, bookIds: [] });
   assert.deepEqual([none.enqueued, none.highlights], [0, 0]);
   assert.deepEqual(await fresh(), [0, 1]);
+});
+
+await check('short Calibre highlights match after renaming the book in Alexandria or when the file had another embedded title', async () => {
+  const renamedArchive = path.join(root, 'archive-renamed'), renamedLib = path.join(root, 'library-renamed');
+  const prose = 'The salt wind rose before dawn along the pier.';
+  const diffTitleBook = (marks) => ({
+    title: 'Harbour Light',
+    author: 'Ada Tester',
+    files: { txt: `Different Embedded Title\nby Ada Tester\n\nChapter 1\n\n${prose}\n` },
+    marks,
+  });
+
+  // 1. A short highlight already waiting reconciles as soon as the Calibre book arrives with its Calibre title & key.
+  const preFile = Buffer.from(JSON.stringify({
+    version: 1,
+    type: 'calibre_annotation_collection',
+    annotations: [{ title: 'Harbour Light', authors: ['Ada Tester'], annotation: { type: 'highlight', highlighted_text: 'salt wind', timestamp: '2024-03-05T12:00:00Z' } }],
+  }));
+  assert.equal((await importHighlightsBuffer(renamedArchive, preFile, 'Highlights from Calibre.json')).waiting, 1);
+
+  await calibreLibrary(renamedLib, [diffTitleBook([{ text: 'salt wind' }])]);
+  await runCalibreImport(renamedArchive, { folder: renamedLib });
+  await over(renamedArchive);
+  assert.equal((await listWaitingHighlights(renamedArchive)).total, 0, 'waiting short highlight reconciled after Calibre metadata applied');
+
+  // 2. Rename the imported book inside Alexandria, then sync a new short (<6 word) highlight from Calibre.
+  const [workId] = await fs.readdir(path.join(renamedArchive, 'books'));
+  await updateWorkMeta(renamedArchive, workId, { title: 'My Completely Renamed Edition' });
+  await fs.rm(renamedLib, { recursive: true, force: true });
+  await calibreLibrary(renamedLib, [diffTitleBook([{ text: 'salt wind' }, { text: 'before dawn' }])]);
+  await runCalibreImport(renamedArchive, { folder: renamedLib, bookIds: [1] });
+  await over(renamedArchive);
+  assert.equal((await listWaitingHighlights(renamedArchive)).total, 0, 'short highlight placed into renamed book via calibreKey');
+  assert.deepEqual((await marksOf(renamedArchive)).map((m) => m.quote).sort(), ['before dawn', 'salt wind']);
+  closeImportQueue(renamedArchive);
 });
 
 closeImportQueue(archive);

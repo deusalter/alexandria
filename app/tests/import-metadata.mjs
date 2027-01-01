@@ -821,6 +821,37 @@ async function run() {
       assert.equal(await pathExists(old), false);
       assert.equal(await fs.readFile(bookFile('w-done', 'source.md'), 'utf8'), 'new words');
     });
+
+    await check('Restoring a trashed copy after re-adding keeps newer title/author edits while preserving earlier edits on other fields', async () => {
+      const sameBuf = buildEpub({
+        title: 'Original Sea Title',
+        author: 'Original Author',
+        bodyParagraph: 'The fog lay thick over the outer buoy while the keeper logged the tide.',
+      });
+      const first = await importEpub(srv.baseUrl, sameBuf, 'fog-buoy.epub');
+      await updateWorkMeta(tmpArchive, first.work.id, { publisher: 'Harbour Press' });
+      const trashed = await trashWork(tmpArchive, first.work.id);
+      const second = await importEpub(srv.baseUrl, sameBuf, 'fog-buoy.epub');
+      await updateWorkMeta(tmpArchive, second.work.id, { title: 'Edited Sea Title', author: 'Edited Author' });
+      const restored = await restoreWork(tmpArchive, trashed.id);
+      assert.equal(restored.work.title, 'Edited Sea Title');
+      assert.equal(restored.work.author, 'Edited Author');
+      assert.equal(restored.work.publisher, 'Harbour Press');
+
+      // Reverse: if only the trashed copy was edited before trashing and the re-import was not edited, keep the trashed edits.
+      const sameBuf2 = buildEpub({
+        title: 'Second Original',
+        author: 'Second Author',
+        bodyParagraph: 'The winter bell rang three times from the wooden jetty.',
+      });
+      const a1 = await importEpub(srv.baseUrl, sameBuf2, 'winter-bell.epub');
+      await updateWorkMeta(tmpArchive, a1.work.id, { title: 'Renamed Before Trash', author: 'Author Before Trash' });
+      const tr2 = await trashWork(tmpArchive, a1.work.id);
+      await importEpub(srv.baseUrl, sameBuf2, 'winter-bell.epub');
+      const rest2 = await restoreWork(tmpArchive, tr2.id);
+      assert.equal(rest2.work.title, 'Renamed Before Trash');
+      assert.equal(rest2.work.author, 'Author Before Trash');
+    });
   } finally {
     if (srv) { try { await srv.close(); } catch {} }
     try { await fs.rm(tmpArchive, { recursive: true, force: true }); } catch {}

@@ -1694,22 +1694,37 @@ function utf8Length(buf, at) {
   return n;
 }
 
+// Trail bytes that in Windows-1252 are common punctuation right after an uppercase accented letter (e.g. `CAFÉ”` = 0xC9 0x94).
+const CP1252_PUNCT_TRAIL = new Set([0x85, 0x91, 0x92, 0x93, 0x94, 0x96, 0x97, 0xab, 0xbb]);
+
 /**
- * Text that is not valid UTF-8. One stray byte must not turn every accented letter into two wrong ones: where far
- * more characters are UTF-8 than not, only the stray bytes are read as Windows-1252.
+ * Text that is not valid UTF-8. One stray byte must not turn every accented letter into two wrong ones: where
+ * valid UTF-8 characters outnumber or match stray bytes with unmistakable UTF-8 sequences, only the stray bytes
+ * are read as Windows-1252.
  */
 export function decodeBrokenUtf8(buf) {
   const strays = [];
   let good = 0;
+  let strongUtf8 = 0;
   for (let i = 0; i < buf.length;) {
     if (buf[i] < 0x80) { i++; continue; }
     const n = utf8Length(buf, i);
-    if (n) good++;
-    else strays.push(i);
+    if (n) {
+      good++;
+      // 3/4-byte UTF-8, Latin-1 Supplement (0xC2/0xC3 lead = `Â`/`Ã` + symbol in CP1252), or 2-byte not ending in CP1252 quote/dash.
+      if (n >= 3 || buf[i] === 0xc2 || buf[i] === 0xc3 || !CP1252_PUNCT_TRAIL.has(buf[i + 1])) {
+        strongUtf8++;
+      }
+    } else {
+      strays.push(i);
+    }
     i += n || 1;
   }
   const old = new TextDecoder('windows-1252');
-  if (good < 3 || good < strays.length * 4) return old.decode(buf);
+  const repairUtf8 =
+    (good >= 3 && good >= strays.length * 4) ||
+    (good >= 1 && strongUtf8 >= 1 && good >= strays.length);
+  if (!repairUtf8) return old.decode(buf);
   const parts = [];
   let from = 0;
   for (const at of strays) {

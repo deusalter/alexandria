@@ -239,32 +239,45 @@ export async function updateWorkMeta(archiveDir, workId, patch) {
 
     const has = (k) => Object.prototype.hasOwnProperty.call(patch, k) && patch[k] !== undefined;
     const next = { ...existing, id: existing.id || safeId };
+    const editedAt =
+      existing.editedAt && typeof existing.editedAt === 'object' && !Array.isArray(existing.editedAt)
+        ? { ...existing.editedAt }
+        : {};
+    const editStamp = new Date().toISOString();
+    const markEdited = (k) => { editedAt[k] = editStamp; };
 
-    if (has('title')) { next.title = parseNonEmptyString(patch.title, 'Title'); next.titleEdited = true; }
+    if (has('title')) { next.title = parseNonEmptyString(patch.title, 'Title'); next.titleEdited = true; markEdited('title'); }
     if (has('short')) {
       next.shortEdited = !!patch.short;
       next.short = parseNullableString(patch.short, 'Short title', null) || computeShortTitle(next.title);
+      markEdited('short');
     } else if (has('title') && next.title !== existing.title) {
       next.short = computeShortTitle(next.title);
+      markEdited('short');
     }
 
-    if (has('author')) next.author = parseNullableString(patch.author, 'Author', 'Unknown');
+    if (has('author')) { next.author = parseNullableString(patch.author, 'Author', 'Unknown'); markEdited('author'); }
     if (has('authorSort')) {
       next.authorSort =
         parseNullableString(patch.authorSort, 'Author sort name', null) || computeAuthorSort(next.author);
+      markEdited('authorSort');
     } else if (has('author') && next.author !== existing.author) {
       next.authorSort = computeAuthorSort(next.author);
+      markEdited('authorSort');
     }
 
-    if (has('year')) next.year = parseNullableYear(patch.year, 'Year');
+    if (has('year')) { next.year = parseNullableYear(patch.year, 'Year'); markEdited('year'); }
     if (has('yearLabel')) {
       next.yearLabel = parseNullableString(patch.yearLabel, 'Year label', '');
+      markEdited('yearLabel');
     } else if (has('year') && next.year !== existing.year) {
       next.yearLabel = computeYearLabel(next.year);
+      markEdited('yearLabel');
     }
 
     if (has('translationYear')) {
       next.translationYear = parseNullableYear(patch.translationYear, 'Translation year');
+      markEdited('translationYear');
     }
     if (has('seriesIndex')) {
       if (patch.seriesIndex === null || patch.seriesIndex === '') {
@@ -274,33 +287,37 @@ export async function updateWorkMeta(archiveDir, workId, patch) {
       } else {
         next.seriesIndex = patch.seriesIndex;
       }
+      markEdited('seriesIndex');
     }
     for (const [key, label] of REQUIRED_STRINGS) {
-      if (has(key)) next[key] = parseNonEmptyString(patch[key], label);
+      if (has(key)) { next[key] = parseNonEmptyString(patch[key], label); markEdited(key); }
     }
     for (const [key, label, emptyAs] of NULLABLE_STRINGS) {
-      if (has(key)) next[key] = parseNullableString(patch[key], label, emptyAs);
+      if (has(key)) { next[key] = parseNullableString(patch[key], label, emptyAs); markEdited(key); }
     }
     for (const [key, plural, singular] of STRING_LISTS) {
-      if (has(key)) next[key] = normalizeStringList(patch[key], plural, singular);
+      if (has(key)) { next[key] = normalizeStringList(patch[key], plural, singular); markEdited(key); }
     }
 
     if (has('note')) {
       if (patch.note === null) next.note = '';
       else if (typeof patch.note !== 'string') throw httpError(400, 'Note must be a string or null.');
       else next.note = patch.note;
+      markEdited('note');
     }
     if (has('description')) {
       if (patch.description === null) delete next.description;
       else if (typeof patch.description !== 'string') throw httpError(400, 'Description must be a string or null.');
       else if (patch.description.trim()) next.description = patch.description.trim();
       else delete next.description;
+      markEdited('description');
     }
     if (has('spineColor')) {
       if (typeof patch.spineColor !== 'string' || !HEX_COLOR_RE.test(patch.spineColor.trim())) {
         throw httpError(400, 'Spine color must be a six-digit hex value like #3d4c53.');
       }
       next.spineColor = patch.spineColor.trim().toLowerCase();
+      markEdited('spineColor');
     }
     if (has('binding')) {
       if (patch.binding === null || patch.binding === '') {
@@ -310,12 +327,15 @@ export async function updateWorkMeta(archiveDir, workId, patch) {
       } else {
         throw httpError(400, 'Binding must be picture or cloth.');
       }
+      markEdited('binding');
     }
     if (has('quotable')) {
       if (typeof patch.quotable !== 'boolean') throw httpError(400, 'Quotable must be true or false.');
       next.quotable = patch.quotable;
+      markEdited('quotable');
     }
 
+    if (Object.keys(editedAt).length) next.editedAt = editedAt;
     next.fingerprint = computeWorkFingerprint(next.title, next.author);
     await atomicWriteJson(metaPath, next);
     return { work: displayBook(next) };
@@ -847,6 +867,50 @@ async function mergeSameFileTrashedWork(archiveDir, safeTrashId, trashDir, trash
     if (curEmpty && activePresent) merged[key] = activeVal;
   }
 
+  // Keep the person's newer metadata edits made on the re-imported active copy while preserving older edits on the trashed copy.
+  const tEdited = trashedMeta.editedAt && typeof trashedMeta.editedAt === 'object' ? trashedMeta.editedAt : {};
+  const aEdited = activeMeta.editedAt && typeof activeMeta.editedAt === 'object' ? activeMeta.editedAt : {};
+  const mergedEdited = { ...tEdited };
+  const editableScalars = [
+    'title', 'short', 'author', 'authorSort', 'language', 'description', 'spineColor',
+    ...optionalScalars,
+  ];
+  for (const key of editableScalars) {
+    const tAt = typeof tEdited[key] === 'string' ? tEdited[key] : '';
+    const aAt = typeof aEdited[key] === 'string' ? aEdited[key] : '';
+    const preferActive =
+      (aAt && (!tAt || aAt >= tAt)) ||
+      (!tAt && !aAt && key === 'title' && activeMeta.titleEdited === true && !trashedMeta.titleEdited) ||
+      (!tAt && !aAt && key === 'short' && activeMeta.shortEdited === true && !trashedMeta.shortEdited);
+    if (preferActive) {
+      if (Object.prototype.hasOwnProperty.call(activeMeta, key) && activeMeta[key] !== undefined) {
+        merged[key] = activeMeta[key];
+      } else {
+        delete merged[key];
+      }
+      if (key === 'title') {
+        if (activeMeta.titleEdited) merged.titleEdited = true;
+        if (!tEdited.short && !aEdited.short && activeMeta.short) merged.short = activeMeta.short;
+      }
+      if (key === 'short' && activeMeta.shortEdited) merged.shortEdited = true;
+      if (key === 'author' && !tEdited.authorSort && !aEdited.authorSort && activeMeta.authorSort) {
+        merged.authorSort = activeMeta.authorSort;
+      }
+      if (key === 'year' && !tEdited.yearLabel && !aEdited.yearLabel && activeMeta.yearLabel !== undefined) {
+        merged.yearLabel = activeMeta.yearLabel;
+      }
+      if (aAt) mergedEdited[key] = aAt;
+    } else if (tAt) {
+      mergedEdited[key] = tAt;
+    }
+  }
+  for (const [key, val] of Object.entries(aEdited)) {
+    if (typeof val === 'string' && (!mergedEdited[key] || val > mergedEdited[key])) {
+      mergedEdited[key] = val;
+    }
+  }
+  if (Object.keys(mergedEdited).length) merged.editedAt = mergedEdited;
+
   if (activeMeta.quotable === false || trashedMeta.quotable === false) {
     merged.quotable = false;
   }
@@ -906,6 +970,21 @@ async function mergeSameFileTrashedWork(archiveDir, safeTrashId, trashDir, trash
     await renameWithRetry(trashDir, replacedDir);
   } else {
     // Make the trashed folder the active book again, setting the fresh re-import aside in trash/replaced/.
+    // Carry over a newer custom cover edited on the active copy before putting the active copy aside.
+    if (activeMeta.coverCustom === true && !trashedMeta.coverCustom) {
+      const copied = await copyCustomCoverFromDir(
+        archiveDir,
+        destDir,
+        activeMeta,
+        trashDir,
+        originalId,
+        trashedMeta.cover
+      );
+      if (copied) {
+        merged.cover = copied;
+        merged.coverCustom = true;
+      }
+    }
     // What you said of that one is in it before: the app may stop at any moment.
     await atomicWriteJson(safeResolve(trashDir, 'meta.json'), merged);
     await renameWithRetry(destDir, replacedDir);
