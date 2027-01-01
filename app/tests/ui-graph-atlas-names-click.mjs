@@ -221,13 +221,30 @@ try {
           const grandInfo = a.names.landInfo.get(grandK) || null;
           const neighbours = [];
           for (const [k, info] of a.names.landInfo.entries()) {
-            if (info.neighbour) neighbours.push({ id: a.lands[k].id, px: Math.round(info.px * 10) / 10, sub: info.subNeighbour });
+            if (info.neighbour) {
+              // Compute screen bbox of land k's own notes + children to verify label stays anchored near its own land.
+              let ll = Infinity, lr = -Infinity, lt = Infinity, lb = -Infinity;
+              const walk = idx => {
+                const l = a.lands[idx];
+                for (const i of l.own) {
+                  const sx = a.X(i), sy = a.Y(i);
+                  if (sx < ll) ll = sx; if (sx > lr) lr = sx;
+                  if (sy < lt) lt = sy; if (sy > lb) lb = sy;
+                }
+                for (const c of l.kids) walk(c);
+              };
+              walk(k);
+              const dx = info.x < ll ? ll - info.x : info.x > lr ? info.x - lr : 0;
+              const dy = info.y < lt ? lt - info.y : info.y > lb ? info.y - lb : 0;
+              neighbours.push({ id: a.lands[k].id, px: Math.round(info.px * 10) / 10, sub: info.subNeighbour, dist: Math.round(Math.hypot(dx, dy)), wide: Math.round(info.wide) });
+            }
           }
           return { grandInfo, neighbours };
         });
         for (const nb of grandStanding.neighbours) {
           assert.ok(nb.px <= 26.5, `neighbour "${nb.id}" exceeded signpost cap (${nb.px}px)`);
           if (nb.sub) assert.ok(nb.px <= 16.5, `neighbour sub-folder "${nb.id}" exceeded sub cap (${nb.px}px)`);
+          assert.ok(nb.dist <= Math.max(140, nb.wide * 0.9), `neighbour "${nb.id}" detached from its land (dist=${nb.dist}px): ${JSON.stringify(nb)}`);
         }
       } finally {
         await ctx.close();

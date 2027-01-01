@@ -848,10 +848,10 @@ export function createNames(canvas, init) {
             if (landT > 6 + m.high + padY) cands.push([edgeX, Math.max(6 + m.high / 2, landT - padY - m.high / 2)]);
             if (landB < h - 6 - m.high - padY) cands.push([edgeX, Math.min(h - 6 - m.high / 2, landB + padY + m.high / 2)]);
             if (visCx < end / 2) {
-              cands.push([6 + m.wide / 2 + 4, edgeY]);
+              if (landL < 60) cands.push([6 + m.wide / 2 + 4, edgeY]);
               if (landR < end - m.wide - 14) cands.push([landR + 10 + m.wide / 2, edgeY]);
             } else {
-              cands.push([end - 6 - m.wide / 2 - 4, edgeY]);
+              if (landR > end - 60) cands.push([end - 6 - m.wide / 2 - 4, edgeY]);
               if (landL > m.wide + 14) cands.push([landL - 10 - m.wide / 2, edgeY]);
             }
             cands.push([edgeX, edgeY]);
