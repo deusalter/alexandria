@@ -189,11 +189,20 @@ export async function checkHealth(baseUrl, token) {
   }
 }
 
-export async function authenticateContext(ctx, srv) {
+/** A library of a suite is one that has been read in: its books open scrolled, unless the suite chose pages. asNew: as a library
+    nobody has read in yet, whose first book opens as an open book (ui-reader-open-book-default tries that). */
+export async function authenticateContext(ctx, srv, { asNew = false } = {}) {
   if (!srv || !srv.token) return;
-  const payload = { token: srv.token, origin: srv.baseUrl };
-  await ctx.addInitScript(({ token, origin }) => {
+  const payload = { token: srv.token, origin: srv.baseUrl, asNew: asNew || Boolean(srv.asNew) };
+  await ctx.addInitScript(({ token, origin, asNew }) => {
     if (window.location.origin === origin) {
+      if (!asNew) {
+        let state;
+        Object.defineProperty(window, 'ALEXANDRIA_STATE', {
+          configurable: true, enumerable: true, get: () => state,
+          set(v) { if (v && typeof v === 'object' && typeof v.type?.turned !== 'boolean') v.type = { ...v.type, turned: false }; state = v; },
+        });
+      }
       window.localStorage.setItem('alexandria.token', token);
       window.__lastLetter = -1000; window.addEventListener('keydown', (e) => { if (e.key.length === 1) window.__lastLetter = performance.now(); }, true);
     }
