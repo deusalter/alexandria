@@ -1,0 +1,71 @@
+name: again
+# Runs once when a pull request is ready, not on every push: GitHub gives us twenty machines at a time, and many work at once.
+# After a change, ask for it again: gh workflow run ci.yml --ref <branch>. A draft runs nothing.
+# What lands is tested together on its own branch a moment before, so master is not tested again.
+on:
+  push:
+    branches: ['train/again-*']
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            app
+            .githooks
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+      # The Edge that is there takes 20 to 40 seconds to start the first time: the disk is slow. This one takes five in all.
+      - run: npx playwright-core install chromium-headless-shell
+      - run: npm run check
+      - name: Tests
+        run: |
+          set +e
+          npm test > out.txt 2>&1; code=$?
+          tail -c 90000 out.txt
+          grep -n -i -A8 "not ok\|failed\|FAIL " out.txt | head -c 3600 | awk 'BEGIN{printf "::error title=words::"}{gsub("%","%25");printf "%s~",$0}END{print ""}'
+          exit $code
+        env:
+          ALEX_TEST_PART: ${{ matrix.part }}/6
+          ALEX_TEST_JOBS: 2 # four cores, and a browser without a graphics card uses two
+  desktop-windows:
+    name: Windows Electron & durability
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check
+      - name: Run desktop, durability, and export-backup suites
+        run: node tests/run.mjs desktop durability export-backup
+        env:
+          ALEX_TEST_JOBS: 1
+          ALEXANDRIA_HIDE_WINDOW: 1
