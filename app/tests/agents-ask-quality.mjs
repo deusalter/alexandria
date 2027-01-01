@@ -12,6 +12,7 @@ import { ensureArchiveLayout } from '../server/archive.mjs';
 import { resetConversationRunner, setConversationRunner } from '../server/agents/cli.mjs';
 import { setBookLeftOut } from '../server/agents/knows.mjs';
 import { startServer } from '../server/index.mjs';
+import { createMcpDispatcher } from '../server/mcp/server.mjs';
 import { recordOutbound, setExclusion } from '../server/memory/index.mjs';
 import { setFolderAgentAccess } from '../server/notes/privacy.mjs';
 
@@ -403,6 +404,58 @@ try {
     const bigPrompt = seen[bigIdx].prompt;
     assert.ok(bigPrompt.includes('MARA_PAGE_FACT_TOKEN'), 'still finds Mara by name in a large folder');
     assert.ok(bigPrompt.includes('were searched by text for this question'), 'tells agent when a large folder was only searched in part by text');
+
+    // What is closed or left out is not counted, and takes no place among the notes searched or listed.
+    const inNovel = path.join(tmpDir, 'memory', 'notes', 'Harbour Novel');
+    const put = (name, body) => fs.writeFile(path.join(inNovel, name), `# ${path.basename(name, '.md')}\n\n${body}\n`, 'utf8');
+    const askMara = async () => {
+      const at = seen.length;
+      const res = await api('POST', '/api/conversations', { agent: 'claude', place: 'studio', prompt: 'What do we know about Mara?', anchor: { ref: 'ms-harbour/01', textId: 'ms-harbour/01' } });
+      assert.equal(res.status, 200, res.text);
+      return { prompt: seen[at].prompt, answer: res.text };
+    };
+    const partial = (prompt) => prompt.split('\n').find((l) => l.includes('were searched by text for this question'));
+    await put('Extra Note 050 b.md', 'The ferryman says MARA_BODY_ONLY_TOKEN Mara paid him in salt.');
+    const before = await askMara();
+    assert.ok(before.prompt.includes('MARA_BODY_ONLY_TOKEN'), 'an open note is found by its text');
+    for (let i = 10; i < 22; i++) {
+      await put(`Aaa Closed ${i}.md`, 'Mara quincetoken, closed.');
+      await put(`Private/Aaa Hidden ${i}.md`, 'Mara quincetoken, private.');
+      const closed = await api('POST', '/api/privacy/exclusions', { ref: `note:Harbour Novel/Aaa Closed ${i}.md`, excluded: true, label: `Aaa Closed ${i}` });
+      assert.equal(closed.status, 200, closed.text);
+    }
+    await put('Bbb Open.md', 'A quincetoken that is open.');
+    await put('Bbb Open too.md', 'Another quincetoken that is open.');
+    for (let i = 10; i < 22; i++) {
+      await put(`Aaa Out ${i}.md`, 'Mara quincetoken quincetoken, left out.');
+      await setBookLeftOut(tmpDir, 'ms-harbour', { ref: `note:Harbour Novel/Aaa Out ${i}.md`, kind: 'note', label: `Aaa Out ${i}` }, true);
+    }
+    const after = await askMara();
+    // The two open notes added since are the only ones the number may grow by.
+    const total = (prompt) => Number(/ of (\d+) other notes/.exec(partial(prompt))[1]);
+    assert.equal(total(after.prompt), total(before.prompt) + 2, `closed, private and left-out notes are not counted: ${partial(after.prompt)}`);
+    assert.ok(after.prompt.includes('MARA_BODY_ONLY_TOKEN'), 'closed and left-out notes take no place among the notes searched');
+
+    const tools = createMcpDispatcher({ archiveDir: tmpDir, agent: 'claude', leftOutWorkId: 'ms-harbour' });
+    const call = async (name, args) => JSON.stringify(await tools.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }));
+    const searched = await call('search_archive', { query: 'quincetoken', limit: 2 });
+    assert.ok(searched.includes('2 shown') && searched.includes('that is open'), `left-out notes take no place among what search shows: ${searched.slice(0, 300)}`);
+    const listed = await call('list_notes', { folder: 'Harbour Novel', limit: 60 });
+    assert.ok(listed.includes('Notes (60 shown'), `closed and left-out notes take no place in the list: ${listed.slice(0, 120)}`);
+
+    // A note that cannot be read is said on the line of what the agent was given.
+    const readFile = fs.readFile;
+    fs.readFile = async (file, ...rest) => {
+      if (String(file).endsWith('Mara Vance.md')) throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+      return readFile(file, ...rest);
+    };
+    try {
+      const unread = await askMara();
+      assert.ok(unread.answer.includes('notes could not be read this time'), 'says the notes could not be read this time');
+    } finally {
+      fs.readFile = readFile;
+    }
+    assert.ok(!(await askMara()).answer.includes('could not be read this time'), 'and says nothing when they could');
   }
 
   console.log('All 0.2.13 Ask quality checks (a)-(d) passed');

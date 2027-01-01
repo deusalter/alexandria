@@ -30,7 +30,7 @@ import {
   matchExclusion,
   resolveAnchorRef,
 } from '../memory/index.mjs';
-import { parseLinkedNoteRef, readAllowedLinkedNote } from '../memory/linked-notes.mjs';
+import { parseLinkedNoteRef, notesThatMayBeAsked, readAllowedLinkedNote } from '../memory/linked-notes.mjs';
 import { studioNotes } from '../notes/store.mjs';
 import { askedFor, findPassages } from '../search.mjs';
 import { anchorPlaces, bookWords, notePlace } from '../passage-blocks.mjs';
@@ -1526,7 +1526,7 @@ async function loadMentionedChapters(archiveDir, msId, prompt, { excludeChapterN
   if (isExcluded(msId, { manuscriptId: msId, kind: 'manuscript' }) || leftOutSet?.has(msId)) {
     return { chapters: [], omitted: [], chars: 0 };
   }
-  const asBook = await draftAsBook(archiveDir, msId).catch(() => null);
+  const asBook = await draftAsBook(archiveDir, msId); // a failure is the caller's to say
   const all = Array.isArray(asBook?.texts) ? asBook.texts : [];
   if (all.length === 0) return { chapters: [], omitted: [], chars: 0 };
 
@@ -1708,6 +1708,9 @@ function textHasLabel(hay, label, opts) {
   return textMentionsNoteTitle(hay, label, opts);
 }
 
+/** What the line of what an agent was given says when something could not be gathered. */
+const couldNotRead = (unread) => `${[...unread].sort().reverse().join(' and ')} could not be read this time`;
+
 async function loadStudioNamedNotes(archiveDir, { texts, prompt = '', novelFolders = [], wantPlot = false, includeStyle = true, excludeNoteRel = null, exclusions, archiveMap, leftOutSet, budget }) {
   if (budget <= 120 || leftOutSet.has('kind:notes')) return { notes: [], chars: 0 };
   const rawTargets = [];
@@ -1736,10 +1739,16 @@ async function loadStudioNamedNotes(archiveDir, { texts, prompt = '', novelFolde
   const personRegexes = personQueries.map((q) => safeWordRegex(q, 'iu')).filter(Boolean);
   const excludeLower = excludeNoteRel ? String(excludeNoteRel).toLowerCase() : null;
 
+  const mayAsk = await notesThatMayBeAsked(archiveDir, exclusions, archiveMap);
+  let unread = false;
+
   // Resolve wikilinks AND living-core project notes whose title/stem/aliases/headings/body match the prompt or chapter text (never old paper!).
   const { resolvedEntries, personBodyCandidates, bodyScanTotal } = await withArchiveIndex(archiveDir, async (idx) => {
     await idx.sync();
-    if (!idx.db) return { resolvedEntries: [], personBodyCandidates: [], bodyScanTotal: 0 };
+    if (!idx.db) {
+      unread = true;
+      return { resolvedEntries: [], personBodyCandidates: [], bodyScanTotal: 0 };
+    }
     const rows = idx.db.prepare('SELECT rel_path, file_name, title, aliases_json, headings_json FROM linked_notes').all();
     const byKey = new Map();
     for (const r of rows) {
@@ -1771,6 +1780,8 @@ async function loadStudioNamedNotes(archiveDir, { texts, prompt = '', novelFolde
         const rel = String(r.rel_path || '');
         if (!inFolders(rel, folders) || isOldPaper(rel, folders)) continue;
         if (excludeLower && rel.toLowerCase() === excludeLower) continue;
+        // Before anything is ranked, counted or cut: a closed or left-out note is no note here.
+        if (leftOutSet.has(`note:${rel}`) || !mayAsk(rel)) continue;
         const isPersonFolder = STUDIO_PEOPLE_NOTE_RE.test(rel);
         const stem = String(r.file_name || '').replace(/\.[^.]+$/, '');
         const title = String(r.title || '').trim();
@@ -1833,7 +1844,10 @@ async function loadStudioNamedNotes(archiveDir, { texts, prompt = '', novelFolde
       if (leftOutSet.has(noteRef)) {
         loadedCache.set(rel, null);
       } else {
-        loadedCache.set(rel, await readAllowedLinkedNote(archiveDir, noteRef, exclusions, archiveMap).catch(() => null));
+        loadedCache.set(rel, await readAllowedLinkedNote(archiveDir, noteRef, exclusions, archiveMap).catch(() => {
+          unread = true;
+          return null;
+        }));
       }
     }
     return loadedCache.get(rel);
@@ -1897,7 +1911,7 @@ async function loadStudioNamedNotes(archiveDir, { texts, prompt = '', novelFolde
   const notesSearchPartial = personRegexes.length > 0 && bodyScanTotal > personBodyCandidates.length
     ? { searched: personBodyCandidates.length, total: bodyScanTotal }
     : null;
-  return { notes, chars, notesSearchPartial };
+  return { notes, chars, notesSearchPartial, unread };
 }
 
 async function loadStudioRejectedChanges(archiveDir, { msId, chapNum, chapterId, leftOutSet, budget }) {
@@ -2048,6 +2062,7 @@ export async function gatherContext(
         let notesSearchPartial = null;
         let mentionedChapters = [];
         let omittedChapters = [];
+        const unread = new Set();
         let fChars = 0;
         if (!isQuick) {
           const fRoom = Math.max(0, noteBudgetTotal - clipped.length - partB.chars);
@@ -2059,7 +2074,10 @@ export async function gatherContext(
               isExcluded: noteIsExcluded,
               leftOutSet,
               budget: Math.min(3600, fRoom),
-            }).catch(() => ({ chapters: [], omitted: [], chars: 0 }));
+            }).catch(() => {
+              unread.add('chapters');
+              return { chapters: [], omitted: [], chars: 0 };
+            });
             mentionedChapters = resChaps.chapters;
             omittedChapters = resChaps.omitted;
             fChars += resChaps.chars;
@@ -2077,7 +2095,8 @@ export async function gatherContext(
               archiveMap,
               leftOutSet,
               budget: Math.min(2400, notesRoom),
-            }).catch(() => ({ notes: [], chars: 0, notesSearchPartial: null }));
+            }).catch(() => ({ notes: [], chars: 0, notesSearchPartial: null, unread: true }));
+            if (resNotes.unread) unread.add('notes');
             namedNotes = resNotes.notes;
             notesSearchPartial = resNotes.notesSearchPartial || null;
             fChars += resNotes.chars;
@@ -2107,6 +2126,7 @@ export async function gatherContext(
           receiptParts.push(namedNotes.length === 1 ? '1 linked note' : `${namedNotes.length} linked notes`);
           for (const n of namedNotes) receiptItems.push({ kind: 'note', part: 'f', ref: n.ref, label: n.title, href: n.href });
         }
+        if (unread.size > 0) receiptParts.push(couldNotRead(unread));
         const knows = (ownerWorkId || receiptParts.length > 1)
           ? { workId: ownerWorkId, horizon: null, mode: cleanMode, summary: receiptParts.join(', '), sizes, items: receiptItems }
           : null;
@@ -2445,6 +2465,7 @@ export async function gatherContext(
     let mentionedChapters = [];
     let omittedChapters = [];
     let rejectedChanges = [];
+    const unread = new Set();
     let fChars = 0;
     if (!isQuick) {
       const fRoom = Math.max(0, maxTotalChars - aChars - bChars);
@@ -2462,7 +2483,10 @@ export async function gatherContext(
           isExcluded: isMsExcluded,
           leftOutSet,
           budget: Math.min(3600, fRoom - fChars),
-        }).catch(() => ({ chapters: [], omitted: [], chars: 0 }));
+        }).catch(() => {
+              unread.add('chapters');
+              return { chapters: [], omitted: [], chars: 0 };
+            });
         mentionedChapters = resChaps.chapters;
         omittedChapters = resChaps.omitted;
         fChars += resChaps.chars;
@@ -2479,7 +2503,8 @@ export async function gatherContext(
           archiveMap,
           leftOutSet,
           budget: Math.min(extractPersonQueries(prompt).length > 0 ? 4200 : 3200, notesRoom),
-        }).catch(() => ({ notes: [], chars: 0, notesSearchPartial: null }));
+        }).catch(() => ({ notes: [], chars: 0, notesSearchPartial: null, unread: true }));
+            if (resNotes.unread) unread.add('notes');
         namedNotes = resNotes.notes;
         notesSearchPartial = resNotes.notesSearchPartial || null;
         fChars += resNotes.chars;
@@ -2541,6 +2566,7 @@ export async function gatherContext(
         receiptItems.push({ kind: 'note', part: 'f', ref: n.ref, label: n.title, href: n.href });
       }
     }
+    if (unread.size > 0) receiptParts.push(couldNotRead(unread));
     const knows = receiptParts.length > 0
       ? { workId: msId, horizon: null, mode: cleanMode, summary: receiptParts.join(', '), sizes, items: receiptItems }
       : null;
