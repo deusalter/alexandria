@@ -616,18 +616,18 @@ await check('three look-alike sheets with one changed twice, templated headings,
     // Legacy record without a snapshot falls back to the surrounding-context rule, no stricter.
     const legacyText = 'The rain fell softly.\n\nShe waited by the door.\n';
     const legacyChange = { id: 'c1', state: 'made', before: 'The rain fell ', words: 'softly.', after: '\n\nShe waited by the door.\n', at: 14, instead: 'gently.' };
-    equal(turned('The rain fell gently.\n\nShe waited by the door.\n', [legacyChange], ['c1'], true).text, legacyText, 'legacy record without snap still steps back');
+    equal(turned('The rain fell gently.\n\nShe waited by the door.\n', [legacyChange], ['c1'], true).text, legacyText, 'legacy record without trace still steps back');
   }
 });
 
-await check('nothing edited with and without a final newline, prose whose paragraphs begin alike, refrains, disk snapshot across restart, and 190k performance', async () => {
+await check('nothing edited with and without a final newline, prose whose paragraphs begin alike, refrains, trace across restart, and 190k performance', async () => {
   // 1. Nothing edited, with and without a final newline, through the server on all three reviewer texts.
   for (const trail of ['', '\n']) {
     const boldDoc = '**Mira**\n- Eyes: grey\n- Hair: red\n\n**Tobit**\n- Eyes: grey\n- Hair: black\n\n**Sal**\n- Eyes: brown\n- Hair: red' + trail;
     const a1 = await open({ texts: ['Opening.', boldDoc] });
     says({ ref: `${MS}/02`, words: '- Eyes: brown', instead: '- Eyes: violet' });
     const r1 = await a1.ask({ about: { n: 2 }, ask: 'Give Sal violet eyes.' });
-    // Restart server to prove disk-stored snapshots survive restart.
+    // Restart server to prove persisted line-hash traces survive restart.
     await a1.srv.close();
     await a1.start();
     const b1 = (await a1.call('POST', `/asked/${r1.id}/back`, {})).asked;
@@ -804,6 +804,246 @@ await check('heading path guards Step back and putting in on Mira/Tobit/Sal case
     equal(back.stayed, undefined, 'deleted first line steps back');
     equal(a.chapter(2), prefixed.replace('Note: - Hair: black', '- Eyes: grey\nNote: - Hair: black'), 'deleted first line returns as its own line above the person’s words');
   }
+});
+
+await check('rewritten lines, replaced fields, swapped sheets, and Put it in after Step back stay untouched; 5-sheet random comparison has 0 wrong lines', async () => {
+  // 1. A rewritten line stays untouched on Step back and on Put it in after Step back.
+  {
+    const ch = '"I will come," she said.\n"When?" he asked.\n';
+    const a = await open({ texts: ['Opening.', ch] });
+    says({ ref: `${MS}/02`, words: 'I will come', instead: 'I might come' });
+    const r = await a.ask({ about: { n: 2 }, ask: 'Soften will.' });
+    const rewritten = '"You might come," he offered.\n"When?" he asked.\n';
+    await a.save(2, rewritten);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal([a.chapter(2), back.stayed], [rewritten, ['c1']], 'rewritten line stays untouched on Step back');
+
+    // Take back cleanly first, then rewrite and try Put it in -> stays untouched.
+    await a.save(2, ch.replace('I will come', 'I might come'));
+    equal((await a.call('POST', `/asked/${r.id}/back`, {})).asked.stayed, undefined, 'clean Step back');
+    const rewrittenPut = '"You will come," he ordered.\n"When?" he asked.\n';
+    await a.save(2, rewrittenPut);
+    const put = (await a.call('POST', `/asked/${r.id}/take`, {})).asked;
+    equal([a.chapter(2), put.stayed], [rewrittenPut, ['c1']], 'rewritten line stays untouched on Put it in after Step back');
+  }
+
+  // 2. Another field typed where the changed one was (- Coat / - Scarf / - Door of her house) stays on Step back and Put it in.
+  {
+    const sheet = '## Mira\n- Age: 30\n- Eyes: brown\n- Hair: red\n';
+    const a = await open({ texts: ['Opening.', sheet] });
+    says({ ref: `${MS}/02`, words: 'brown', instead: 'green' });
+    const r = await a.ask({ about: { n: 2 }, ask: 'Green eyes.' });
+    for (const replacement of ['- Coat: green', '- Scarf: green', '- Door of her house: green']) {
+      const edited = sheet.replace('- Eyes: brown', replacement);
+      await a.save(2, edited);
+      const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+      equal([a.chapter(2), back.stayed], [edited, ['c1']], `Step back leaves ${replacement} untouched`);
+    }
+    await a.save(2, sheet.replace('brown', 'green'));
+    equal((await a.call('POST', `/asked/${r.id}/back`, {})).asked.stayed, undefined, 'clean Step back on field sheet');
+    const coatBrown = sheet.replace('- Eyes: brown', '- Coat: brown');
+    await a.save(2, coatBrown);
+    const put = (await a.call('POST', `/asked/${r.id}/take`, {})).asked;
+    equal([a.chapter(2), put.stayed], [coatBrown, ['c1']], 'Put it in leaves - Coat: brown untouched');
+  }
+
+  // 3. Another character's unheaded sheet (Tobit replaced with Wren) stays untouched.
+  {
+    const REL = 'The Salt Assize/People/Cast.md';
+    const base = 'Mira\nEyes: grey\nHair: blue\n\nTobit\nEyes: brown\nHair: black\n';
+    const a = await open({ notes: { [REL]: base } });
+    says({ ref: 'note:' + REL, words: 'Tobit\nEyes: brown', instead: 'Tobit\nEyes: violet' });
+    const r = await a.ask({ about: { path: REL }, ask: 'Give Tobit violet eyes.' });
+    const withWren = 'Mira\nEyes: grey\nHair: blue\n\nWren\nEyes: violet\nHair: red\n';
+    await saveNote(a.dir, REL, withWren);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal([a.note(REL), back.stayed], [withWren, ['c1']], 'replacing Tobit sheet with Wren leaves Wren untouched');
+  }
+
+  // 4. Rewritten sentence ending with the same word stays untouched.
+  {
+    const ch = 'The ferry came in late.\n\nShe reached the harbour before dark.\n\nHe said nothing.\n';
+    const a = await open({ texts: ['Opening.', ch] });
+    says({ ref: `${MS}/02`, words: 'before dark.', instead: 'before nightfall.' });
+    const r = await a.ask({ about: { n: 2 }, ask: 'Use nightfall.' });
+    const rewritten = ch.replace('She reached the harbour before dark.', 'At dusk she heard the sound of nightfall.');
+    await a.save(2, rewritten);
+    const back = (await a.call('POST', `/asked/${r.id}/back`, {})).asked;
+    equal([a.chapter(2), back.stayed], [rewritten, ['c1']], 'rewritten sentence ending with same word stays untouched');
+  }
+
+  // 5. Fixed-seed random comparison across five kinds of sheets (400 runs each, Step back and Put it in).
+  // Baseline on trial/next (4,000 runs each, Step back): bare-name 848 wrong, ## Name 1019 wrong, **Name** 1708 wrong,
+  // several ## Appearance 1016 wrong, prose 1152 wrong. Here wrong must be 0 across all five for both existing and new lines.
+  {
+    const NAMES = ['Mira', 'Tobit', 'Sal', 'Wren', 'Bram', 'Cora', 'Orin', 'Linden'];
+    const EYES = ['brown', 'green', 'grey', 'hazel', 'blue', 'amber'];
+    const HAIR = ['red', 'black', 'silver', 'flaxen', 'chestnut'];
+    const FIELDS = ['Coat', 'Scarf', 'Cloak', 'Gloves', 'Door of her house'];
+    const PROSE_P = [
+      'She walked to the harbour before dark.',
+      'She waited by the stone wall until dusk.',
+      'She opened the gate and looked down the lane.',
+      'She counted the lanterns along the quay.',
+      'She folded the letter and set it on the bench.',
+    ];
+    const lineIndexAt = (lines, off) => { let pos = 0; for (let i = 0; i < lines.length; i++) { const end = pos + lines[i].text.length; if (off <= end) return i; pos = end + 1; } return lines.length - 1; };
+    for (const kind of ['bare-name', 'h2-name', 'bold-name', 'several-appearance', 'prose']) {
+      let s = 42 >>> 0;
+      const rnd = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296);
+      const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
+      let wrong = 0;
+      for (let n = 0; n < 400; n++) {
+        let lines, targetId, words, instead, newColor, oldColor, isNote, targetBlock = 0;
+        if (kind === 'prose') {
+          const paras = Array.from({ length: 5 }, (_, i) => ({ id: 'p' + i, text: pick(PROSE_P) }));
+          const t = 1 + Math.floor(rnd() * 3);
+          paras[t].text = 'She reached the harbour before dark.';
+          lines = paras.flatMap((p, i) => (i ? [{ id: 'b' + i, text: '' }, p] : [p]));
+          targetId = 'p' + t; words = 'She reached the harbour before dark.'; instead = 'She reached the harbour before nightfall.'; isNote = false;
+        } else {
+          const names = [...NAMES].sort(() => rnd() - 0.5).slice(0, 4);
+          const blocks = names.map((name, i) => {
+            const eye = pick(EYES), hair = pick(HAIR);
+            const bl = kind === 'bare-name'
+              ? [{ id: `s${i}h`, text: name }, { id: `s${i}e`, text: `Eyes: ${eye}` }, { id: `s${i}r`, text: `Hair: ${hair}` }]
+              : kind === 'h2-name'
+                ? [{ id: `s${i}h`, text: `## ${name}` }, { id: `s${i}e`, text: `- Eyes: ${eye}` }, { id: `s${i}r`, text: `- Hair: ${hair}` }]
+                : kind === 'bold-name'
+                  ? [{ id: `s${i}h`, text: `**${name}**` }, { id: `s${i}e`, text: `- Eyes: ${eye}` }, { id: `s${i}r`, text: `- Hair: ${hair}` }]
+                  : [{ id: `s${i}h`, text: '## Appearance' }, { id: `s${i}n`, text: `- Name: ${name}` }, { id: `s${i}e`, text: `- Eyes: ${eye}` }, { id: `s${i}r`, text: `- Hair: ${hair}` }];
+            return { lines: bl };
+          });
+          targetBlock = Math.floor(rnd() * blocks.length);
+          const oldEye = blocks[targetBlock].lines.find((l) => l.id.endsWith('e')).text;
+          oldColor = oldEye.split(': ')[1];
+          newColor = pick(EYES.filter((e) => e !== oldColor));
+          const newEye = oldEye.replace(/: \w+/, ': ' + newColor);
+          words = blocks[targetBlock].lines.map((l) => l.text).join('\n');
+          instead = blocks[targetBlock].lines.map((l) => (l.id.endsWith('e') ? newEye : l.text)).join('\n');
+          lines = blocks.flatMap((b, i) => (i ? [{ id: 'b' + i, text: '' }, ...b.lines] : b.lines));
+          targetId = `s${targetBlock}e`; isNote = true;
+        }
+        const baseText = lines.map((l) => l.text).join('\n') + '\n';
+        const raw = changeIn(baseText, { words, instead }, { note: isNote });
+        if (raw.problem) continue;
+        const laid = layIn(baseText, [{ id: 'c1', ...raw }]);
+        const c = { ...laid.done[0], state: 'made' };
+        const postSplit = laid.text.split('\n');
+        const postLines = lines.map((l, idx) => ({ ...l, text: postSplit[idx], origin: l.id === targetId ? 'target' : 'other-orig' }));
+        const dirBack = n % 2 === 0;
+        const curLines = (dirBack ? postLines : lines.map((l) => ({ ...l, origin: l.id === targetId ? 'target' : 'other-orig' }))).map((l) => ({ ...l }));
+        const tIdx = curLines.findIndex((l) => l.id === targetId);
+        const valColor = dirBack ? newColor : oldColor;
+        const valWord = dirBack ? 'nightfall' : 'dark';
+        if (kind === 'prose') {
+          const op = pick(['addBelow', 'addSentenceEnd', 'rewriteEnd', 'cutAndNew', 'move', 'dup']);
+          if (op === 'addBelow') curLines.push({ id: 'n1', text: '', origin: 'new' }, { id: 'n2', text: 'She stayed by the lamp.', origin: 'new' });
+          else if (op === 'addSentenceEnd') curLines[tIdx] = { ...curLines[tIdx], text: curLines[tIdx].text + ' The mist was thick.', origin: 'target-ext' };
+          else if (op === 'rewriteEnd') curLines[tIdx] = { id: 'rw', text: `At dusk she heard the sound of ${valWord}.`, origin: 'new' };
+          else if (op === 'cutAndNew') curLines.splice(tIdx, 1, { id: 'np', text: `By the river before ${valWord}, he waited.`, origin: 'new' });
+          else if (op === 'move') { const [it] = curLines.splice(tIdx, 1); curLines.push({ id: 'nb', text: '', origin: 'new' }, { ...it, origin: 'moved' }); }
+          else if (op === 'dup') curLines.push({ id: 'nb', text: '', origin: 'new' }, { id: 'nd', text: curLines[tIdx].text, origin: 'new' });
+        } else {
+          const bStart = curLines.findIndex((l) => l.id === `s${targetBlock}h`);
+          let bEnd = bStart + 1; while (bEnd < curLines.length && curLines[bEnd].text !== '') bEnd++;
+          const pre = kind === 'bare-name' ? '' : '- ';
+          const op = pick(['editHair', 'addSheet', 'cutSheet', 'replaceField', 'replaceChar', 'cutAndMatchOther', 'dupSheet', 'moveSheet']);
+          const fresh = (nm) => (kind === 'bare-name'
+            ? [{ id: 'nh', text: nm, origin: 'new' }, { id: 'ne', text: `Eyes: ${valColor}`, origin: 'new' }, { id: 'nr', text: 'Hair: white', origin: 'new' }]
+            : kind === 'h2-name'
+              ? [{ id: 'nh', text: `## ${nm}`, origin: 'new' }, { id: 'ne', text: `- Eyes: ${valColor}`, origin: 'new' }, { id: 'nr', text: '- Hair: white', origin: 'new' }]
+              : kind === 'bold-name'
+                ? [{ id: 'nh', text: `**${nm}**`, origin: 'new' }, { id: 'ne', text: `- Eyes: ${valColor}`, origin: 'new' }, { id: 'nr', text: '- Hair: white', origin: 'new' }]
+                : [{ id: 'nh', text: '## Appearance', origin: 'new' }, { id: 'nn', text: `- Name: ${nm}`, origin: 'new' }, { id: 'ne', text: `- Eyes: ${valColor}`, origin: 'new' }, { id: 'nr', text: '- Hair: white', origin: 'new' }]);
+          if (op === 'editHair') { const j = curLines.findIndex((l, k) => k >= bStart && k < bEnd && l.id.endsWith('r')); if (j >= 0) curLines[j] = { ...curLines[j], text: `${pre}Hair: white` }; }
+          else if (op === 'addSheet') curLines.push({ id: 'nb', text: '', origin: 'new' }, ...fresh('Nora'));
+          else if (op === 'cutSheet') curLines.splice(bStart, bEnd - bStart + (bEnd < curLines.length ? 1 : 0));
+          else if (op === 'replaceField') curLines[tIdx] = { id: 'nf', text: `${pre}${pick(FIELDS)}: ${valColor}`, origin: 'new' };
+          else if (op === 'replaceChar') curLines.splice(bStart, bEnd - bStart, ...fresh('Nora'));
+          else if (op === 'cutAndMatchOther') { const oe = curLines.findIndex((l, k) => (k < bStart || k >= bEnd) && l.id.endsWith('e')); if (oe >= 0) curLines[oe] = { ...curLines[oe], text: `${pre}Eyes: ${valColor}` }; curLines.splice(bStart, bEnd - bStart + (bEnd < curLines.length ? 1 : 0)); }
+          else if (op === 'dupSheet') curLines.push({ id: 'nb', text: '', origin: 'new' }, ...curLines.slice(bStart, bEnd).map((l, k) => ({ id: 'd' + k, text: l.text, origin: 'new' })));
+          else if (op === 'moveSheet') {
+            const chunk = curLines.splice(bStart, bEnd - bStart + (bEnd < curLines.length ? 1 : 0)).filter((l) => l.text !== '');
+            if (bStart > 0 && bEnd >= lines.length) curLines.unshift(...chunk.map((l) => ({ ...l, origin: 'moved' })), { id: 'nb', text: '', origin: 'new' });
+            else curLines.push({ id: 'nb', text: '', origin: 'new' }, ...chunk.map((l) => ({ ...l, origin: 'moved' })));
+          }
+        }
+        const nowText = curLines.map((l) => l.text).join('\n') + '\n';
+        const pos = placeOf(nowText, c, dirBack ? c.instead : c.words);
+        if (pos >= 0) {
+          const orig = curLines[lineIndexAt(curLines, pos)]?.origin;
+          if (orig !== 'target' && orig !== 'target-ext') wrong++;
+        }
+      }
+      equal(wrong, 0, `${kind}: 0 wrong lines across 400 random runs`);
+    }
+  }
+});
+
+await check('no whole copies of notes or chapters are kept on disk; traces are pruned when settled, closed, left out, trashed, and legacy snap files are removed on start', async () => {
+  const REL = 'The Salt Assize/People/Ledger.md';
+  const SECRET_LINE = 'Unrelated private paragraph never touched by any change.';
+  const HIDDEN_NOTE = '<!-- private note to self -->';
+  const NOTE = `## Mira\n- Eyes: grey ${HIDDEN_NOTE}\n- Hair: black\n\n${SECRET_LINE}\n`;
+  const a = await open({ notes: { [REL]: NOTE } });
+  says({ ref: 'note:' + REL, words: '## Mira\n- Eyes: grey', instead: '## Mira\n- Eyes: green' });
+  const r = await a.ask({ about: { path: REL }, ask: 'Give Mira green eyes.' });
+
+  // 1. No snap-*.md files exist under versions/text/.
+  const vTextDir = path.join(a.at, 'versions', 'text');
+  const vFiles = fs.existsSync(vTextDir) ? fs.readdirSync(vTextDir) : [];
+  equal(vFiles.filter((f) => /^snap-/.test(f)), [], 'no snap-*.md whole copies on disk');
+
+  // 2. The asked JSON holds neither untouched note lines nor hidden comments in any trace or elsewhere, only one-way line hashes.
+  const askedFile = path.join(a.at, 'asked', r.id + '.json');
+  const rawBefore = fs.readFileSync(askedFile, 'utf8');
+  const parsedBefore = JSON.parse(rawBefore);
+  ok(!rawBefore.includes(SECRET_LINE), 'untouched lines are never stored in asked record');
+  ok(!JSON.stringify(parsedBefore.changes.map((c) => [c.tr, c.now?.tr])).includes('private note to self'), 'hidden comments are never stored in trace');
+  ok(parsedBefore.lineMaps && Object.keys(parsedBefore.lineMaps).length > 0, 'active change keeps its line-hash map');
+
+  // 3. Closing the note's folder removes its trace and lineMaps immediately.
+  await setFolderAgentAccess(a.dir, 'The Salt Assize/People', false);
+  const afterClose = JSON.parse(fs.readFileSync(askedFile, 'utf8'));
+  equal([afterClose.changes[0].tr, afterClose.changes[0].now?.tr, afterClose.lineMaps], [undefined, undefined, undefined], 'closing folder purges note trace and lineMaps');
+
+  // 4. Leaving a note out or trashing it also purges its trace and lineMaps.
+  await setFolderAgentAccess(a.dir, 'The Salt Assize/People', true);
+  says({ ref: 'note:' + REL, words: '## Mira\n- Eyes: green', instead: '## Mira\n- Eyes: hazel' });
+  const r2 = await a.ask({ about: { path: REL }, ask: 'Hazel eyes.' });
+  const f2 = path.join(a.at, 'asked', r2.id + '.json');
+  ok(JSON.parse(fs.readFileSync(f2, 'utf8')).lineMaps, 'r2 has lineMaps while active');
+  await setBookLeftOut(a.dir, MS, { ref: 'note:' + REL, kind: 'note', leaveOut: true });
+  const afterLeftOut = JSON.parse(fs.readFileSync(f2, 'utf8'));
+  equal([afterLeftOut.changes[0].tr, afterLeftOut.changes[0].now?.tr, afterLeftOut.lineMaps], [undefined, undefined, undefined], 'leaving note out purges trace and lineMaps');
+  await setBookLeftOut(a.dir, MS, { ref: 'note:' + REL, kind: 'note', leaveOut: false });
+
+  says({ ref: 'note:' + REL, words: '## Mira\n- Eyes: hazel', instead: '## Mira\n- Eyes: amber' });
+  const r3 = await a.ask({ about: { path: REL }, ask: 'Amber eyes.' });
+  const f3 = path.join(a.at, 'asked', r3.id + '.json');
+  ok(JSON.parse(fs.readFileSync(f3, 'utf8')).lineMaps, 'r3 has lineMaps while active');
+  await trashPath(a.dir, REL);
+  const afterTrash = JSON.parse(fs.readFileSync(f3, 'utf8'));
+  equal([afterTrash.changes[0].tr, afterTrash.changes[0].now?.tr, afterTrash.lineMaps], [undefined, undefined, undefined], 'trashing note purges trace and lineMaps');
+
+  // 5. Leaving a waiting change strips its trace and lineMaps when settled for good.
+  await a.call('PUT', '/belongs', { showFirst: true });
+  says({ ref: `${MS}/02`, words: 'The horse ate a hat.', instead: 'The horse ate a cap.' });
+  const r4 = await a.ask({ about: { n: 2 }, ask: 'Cap.' });
+  const f4 = path.join(a.at, 'asked', r4.id + '.json');
+  ok(JSON.parse(fs.readFileSync(f4, 'utf8')).lineMaps, 'waiting change has lineMaps');
+  await a.call('POST', `/asked/${r4.id}/leave`, { only: ['c1'] });
+  const afterLeave = JSON.parse(fs.readFileSync(f4, 'utf8'));
+  equal([afterLeave.changes[0].tr, afterLeave.lineMaps], [undefined, undefined], 'leaving change strips trace and lineMaps');
+
+  // 6. Legacy snap-*.md files left by an earlier trial copy are removed on server start.
+  fs.mkdirSync(vTextDir, { recursive: true });
+  const legacySnap = path.join(vTextDir, 'snap-0123456789abcdef.md');
+  fs.writeFileSync(legacySnap, 'old snapshot');
+  await a.srv.close();
+  await a.start();
+  equal(fs.existsSync(legacySnap), false, 'legacy snap-*.md file removed on startup');
 });
 
 await end();

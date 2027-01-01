@@ -1751,6 +1751,11 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
     }
     // stuck: kept copies of what was forgotten that are still on the disk
     const gone = await finishForgetting(base, [rec, ...earlier], manifests, manifests._unreadable);
+    const noteTargets = targetList.filter((t) => t.startsWith('memory/notes/')).map((t) => t.slice('memory/notes/'.length));
+    if (noteTargets.length) {
+      const { purgeNoteTracesInAsked } = await import('../team/asked.mjs');
+      for (const rel of noteTargets) await purgeNoteTracesInAsked(base, { path: rel, isFolder: false }).catch(() => {});
+    }
     let { removedObjects, freedBytes } = gone;
     const { removedCopies } = gone;
     const stuck = new Set(gone.stuck.filter((x) => ours(x.pages)).map((x) => x.file)).size;

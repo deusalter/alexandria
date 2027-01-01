@@ -808,8 +808,14 @@ async function changeExclusions(archiveDir, all, excluded) {
     if (openedFolders.length) await releaseArrivedFolders(archiveDir, openedFolders).catch(() => {});
     if (openedFiles.length) await releaseArrivedFiles(archiveDir, openedFiles).catch(() => {});
   }
-  if (excluded && all.some((x) => x.ref.startsWith('note:') || x.ref.startsWith('note-folder:'))) {
+  if (excluded && all.some((x) => x.ref.startsWith('note:') || x.ref.startsWith('note-folder:') || ['all:linked-notes', 'all:notes', 'all:memory'].includes(x.ref))) {
     await ensureSharedNotesClosedOnce(archiveDir).catch(() => false);
+    const { purgeNoteTracesInAsked } = await import('../team/asked.mjs');
+    for (const x of all) {
+      if (['all:linked-notes', 'all:notes', 'all:memory'].includes(x.ref)) await purgeNoteTracesInAsked(archiveDir, 'all').catch(() => {});
+      else if (x.ref.startsWith('note-folder:')) await purgeNoteTracesInAsked(archiveDir, { path: x.ref.slice('note-folder:'.length), isFolder: true }).catch(() => {});
+      else if (x.ref.startsWith('note:')) await purgeNoteTracesInAsked(archiveDir, { path: x.ref.slice('note:'.length), isFolder: false }).catch(() => {});
+    }
   }
   return done;
 }

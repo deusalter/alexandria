@@ -1,18 +1,22 @@
-// Carrying a changed passage from the text it stood in to the text of today by comparing the two texts
-// line by line (and by words inside a single changed line), instead of guessing from look-alike surroundings.
+// Carrying a changed passage from the text it stood in to the text of today using only the changed line(s)
+// and a one-way hash of each line (never keeping whole copies of notes or chapters).
 // Used by Step back, putting a change in, and shown suggestions, on both server and browser.
 
 const HEADING = /^[ \t]*(#{1,6})[ \t]+(.+?)(?:[ \t]+#+[ \t]*)?$/;
 const BOLD_HEADING = /^[ \t]*(\*\*|__)([^*\n_]{1,80})\1[ \t]*$/;
+const ID_FIELD = /^[ \t]*(?:[-*+][ \t]+)?(?:Name|Character|Person|Title|Subject|Id)[ \t]*:[ \t]+\S/i;
 const FIELD = /^[ \t]*[A-Za-z][A-Za-z0-9 _-]{0,28}:[ \t]+\S/;
 const FIELD_CONT = /^[ \t]*(?:[A-Za-z][A-Za-z0-9 _-]{0,28}:|[-*+])[ \t]+\S/;
+const BARE_NAME = /^[ \t]*[\p{L}\p{N}][^\n]{0,58}$/u;
 const FENCE = /^[ \t]*(`{3,}|~{3,})/;
-const TOKEN = /[\p{L}\p{N}]+|[^\S\n]+|./gu;
-const SPACE = /^\s+$/;
+const WORD = /[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu;
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+const COMMENT = /<!--[\s\S]*?-->/g;
 const MAX_D = 2000;
-const MAX_SNAPS = 512;
+const MAX_MAPS = 512;
 
-const snaps = new Map();
+// In-memory cache of line-hash arrays keyed by 16-hex document hash (holds ONLY one-way hashes, never text).
+const lineMaps = new Map();
 
 /** Fast deterministic 64-bit hex hash of a string, synchronous in both Node and browser. */
 export function snapHash(text) {
@@ -27,47 +31,48 @@ export function snapHash(text) {
   return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
 }
 
-/** Remembers `text` under its content hash in the in-memory cache and returns that 16-hex-char hash. */
-export function rememberSnap(text) {
-  if (typeof text !== 'string') return null;
-  const h = snapHash(text);
-  if (snaps.has(h)) {
-    snaps.delete(h);
-    snaps.set(h, text);
-    return h;
-  }
-  snaps.set(h, text);
-  if (snaps.size > MAX_SNAPS) snaps.delete(snaps.keys().next().value);
-  return h;
-}
-
-/** Looks up a snapshot text by hash from an optional override map/object or the in-memory cache. */
-export function readSnap(hash, extra = null) {
-  if (!hash || typeof hash !== 'string') return null;
-  if (extra) {
-    const hit = extra instanceof Map ? extra.get(hash) : Object.hasOwn(extra, hash) ? extra[hash] : undefined;
-    if (typeof hit === 'string') return hit;
-  }
-  const hit = snaps.get(hash);
-  return typeof hit === 'string' ? hit : null;
-}
-
-/** Hydrates the in-memory snapshot cache from a Map or plain object `{ [hash]: text }`. */
-export function loadSnaps(entries) {
-  if (!entries) return;
-  const pairs = entries instanceof Map ? entries.entries() : Object.entries(entries);
-  for (const [h, text] of pairs) {
-    if (typeof h === 'string' && typeof text === 'string') {
-      if (snaps.has(h)) snaps.delete(h);
-      snaps.set(h, text);
-      if (snaps.size > MAX_SNAPS) snaps.delete(snaps.keys().next().value);
-    }
-  }
-}
-
+const lineHash = (path, lineText) => snapHash(path.length ? path.join('\0') + '\0' + lineText : lineText).slice(0, 12);
+const pathHashOf = (path) => (path.length ? snapHash(path.join('\0')).slice(0, 12) : '');
 const samePath = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
-/** Builds a heading-section lookup so `pathAt(offset, beforeHeading)` gives the section path (ATX heading, standalone bold heading, or key-value record header) above `offset`. */
+function putLineMap(id, lines) {
+  if (lineMaps.has(id)) lineMaps.delete(id);
+  lineMaps.set(id, lines);
+  if (lineMaps.size > MAX_MAPS) lineMaps.delete(lineMaps.keys().next().value);
+}
+
+/** Looks up a line-hash array by document hash from an optional override map/object or the in-memory cache. */
+export function readLineMap(id, extra = null) {
+  if (!id || typeof id !== 'string') return null;
+  if (extra) {
+    const hit = extra instanceof Map ? extra.get(id) : Object.hasOwn(extra, id) ? extra[id] : undefined;
+    if (Array.isArray(hit)) return hit;
+  }
+  const hit = lineMaps.get(id);
+  return Array.isArray(hit) ? hit : null;
+}
+
+/** Hydrates the in-memory line-hash cache from a Map or plain object `{ [hash]: string[] }`. */
+export function loadLineMaps(entries) {
+  if (!entries) return;
+  const pairs = entries instanceof Map ? entries.entries() : Object.entries(entries);
+  for (const [id, lines] of pairs) {
+    if (typeof id === 'string' && Array.isArray(lines)) putLineMap(id, lines);
+  }
+}
+
+/** Removes a cached line-hash array by id. */
+export function forgetLineMap(id) {
+  if (id) lineMaps.delete(id);
+}
+
+/**
+ * Builds a section-path lookup for `text`:
+ * - ATX headings (`#`..`######`, levels 1..6)
+ * - Standalone bold sheet headings (`**Name**`, level 0 when top-level else 7)
+ * - Standalone plain sheet name lines (`Name` followed by `Key: val`, `- item`, or `## Sub`, level 0 when before `##` else 8)
+ * - Identity field lines (`Name: Mira`, `- Name: Mira`, etc., level 8) and first `Key: val` of an unheaded block.
+ */
 function makePathLookup(text) {
   const sections = [];
   const stack = [];
@@ -77,6 +82,17 @@ function makePathLookup(text) {
     sections.push({ start: 0, end: fm[0].length, path: [] });
     pos = fm[0].length;
   }
+  const peekNextNonBlank = (afterPos) => {
+    let look = afterPos;
+    let nextNl = text.indexOf('\n', look);
+    let nextLine = text.slice(look, nextNl < 0 ? text.length : nextNl);
+    if (!nextLine.trim() && nextNl >= 0) {
+      look = nextNl + 1;
+      nextNl = text.indexOf('\n', look);
+      nextLine = text.slice(look, nextNl < 0 ? text.length : nextNl);
+    }
+    return nextLine;
+  };
   while (pos <= text.length) {
     const nl = text.indexOf('\n', pos);
     const end = nl < 0 ? text.length : nl + 1;
@@ -94,29 +110,34 @@ function makePathLookup(text) {
         else sections.push({ start: pos, end, path: cur });
       } else {
         const hm = HEADING.exec(line);
-        let bm = null, isFieldRec = false;
-        if (!hm && prevBlank) {
+        let hdr = null;
+        if (hm) {
+          hdr = { lvl: hm[1].length, kind: 'atx', label: `${hm[1]} ${hm[2].trim()}` };
+        } else if (ID_FIELD.test(line)) {
+          hdr = { lvl: 8, kind: 'field', label: line.trim() };
+        } else if (prevBlank) {
           const b = BOLD_HEADING.exec(line);
-          if (b && !/[.!?…]$/.test(b[2].trim())) bm = b;
-          else if (FIELD.test(line) && nl >= 0) {
-            let look = end;
-            let nextNl = text.indexOf('\n', look);
-            let nextLine = text.slice(look, nextNl < 0 ? text.length : nextNl);
-            if (!nextLine.trim() && nextNl >= 0) {
-              look = nextNl + 1;
-              nextNl = text.indexOf('\n', look);
-              nextLine = text.slice(look, nextNl < 0 ? text.length : nextNl);
+          if (b && !/[.!?…]$/.test(b[2].trim())) {
+            const hasAtx = stack.some((h) => h.kind === 'atx');
+            hdr = { lvl: hasAtx ? 7 : 0, kind: 'bold', label: `**${b[2].trim()}**` };
+          } else if (nl >= 0) {
+            const nextLine = peekNextNonBlank(end);
+            if (FIELD.test(line) && FIELD_CONT.test(nextLine)) {
+              hdr = { lvl: 8, kind: 'field', label: line.trim() };
+            } else if (BARE_NAME.test(line) && !/^[ \t]*[-*+>#]/.test(line) && !/[.!?…,:;]$/.test(line.trim())) {
+              if (HEADING.test(nextLine) && !stack.some((h) => h.kind === 'atx')) {
+                hdr = { lvl: 0, kind: 'name', label: line.trim() };
+              } else if (FIELD_CONT.test(nextLine)) {
+                hdr = { lvl: 8, kind: 'name', label: line.trim() };
+              }
             }
-            if (FIELD_CONT.test(nextLine)) isFieldRec = true;
           }
         }
-        if (hm || bm || isFieldRec) {
+        if (hdr) {
           const prePath = stack.map((h) => h.label);
-          const lvl = hm ? hm[1].length : bm ? 7 : 8;
-          const label = hm ? `${hm[1]} ${hm[2].trim()}` : bm ? `**${bm[2].trim()}**` : line.trim();
-          while (stack.length && stack.at(-1).lvl >= lvl) stack.pop();
+          while (stack.length && stack.at(-1).lvl >= hdr.lvl) stack.pop();
           sections.push({ start: pos, end, path: stack.map((h) => h.label), prePath });
-          stack.push({ lvl, label });
+          stack.push(hdr);
         } else {
           if (prevBlank && stack.length && stack.at(-1).lvl === 8 && !FIELD_CONT.test(line)) stack.pop();
           const cur = stack.map((h) => h.label), prev = sections.at(-1);
@@ -162,100 +183,196 @@ function splitLines(text) {
   return out;
 }
 
-/** Binary search: index of line containing `offset` (inclusive of line's trailing `\n`). */
+/** Binary search for the line index containing character offset `offset`. */
 function lineAt(lines, offset) {
   let lo = 0, hi = lines.length - 1;
   while (lo <= hi) {
-    const mid = (lo + hi) >> 1, l = lines[mid];
-    if (offset < l.start) hi = mid - 1;
-    else if (offset >= l.fullEnd && mid < lines.length - 1) lo = mid + 1;
+    const mid = (lo + hi) >> 1;
+    if (offset < lines[mid].start) hi = mid - 1;
+    else if (offset >= lines[mid].fullEnd && mid < lines.length - 1) lo = mid + 1;
     else return mid;
   }
-  return lines.length - 1;
+  return Math.max(0, lines.length - 1);
 }
 
-/** Exact Myers LCS alignment for slices `a[a0..a1)` vs `b[b0..b1)`. Writes `map[i] = j` (or leaves -1).
-    Prefers earlier (leftmost) matches on ties. Falls back to Patience unique anchors when edit distance > MAX_D. */
-function myersRange(a, a0, a1, b, b0, b1, map) {
-  // Trim equal prefix first, then equal suffix.
-  while (a0 < a1 && b0 < b1 && a[a0] === b[b0]) { map[a0++] = b0++; }
-  while (a0 < a1 && b0 < b1 && a[a1 - 1] === b[b1 - 1]) { map[--a1] = --b1; }
-  const n = a1 - a0, m = b1 - b0;
-  if (!n || !m) return;
+/** Strips HTML comments (`<!-- ... -->`) outside `[keepFrom, keepTo)` from a single line, adjusting `[keepFrom, keepTo)`. */
+function stripHiddenOutside(line, keepFrom, keepTo) {
+  if (!line.includes('<!--')) return { text: line, from: keepFrom, to: keepTo };
+  let out = '', last = 0, dFrom = 0, dTo = 0;
+  for (const m of line.matchAll(COMMENT)) {
+    const s = m.index, e = s + m[0].length;
+    if (s < keepTo && e > keepFrom) continue;
+    out += line.slice(last, s);
+    if (e <= keepFrom) { dFrom += e - s; dTo += e - s; }
+    else if (e <= keepTo) dTo += e - s;
+    last = e;
+  }
+  out += line.slice(last);
+  return { text: out, from: keepFrom - dFrom, to: keepTo - dTo };
+}
 
-  const max = Math.min(n + m, MAX_D);
-  const v = new Int32Array(2 * max + 1);
+// Two-slot transient parse cache for batched `anchor()`/`buildTrace()` calls on the same string (never persisted).
+let parsedA = null, parsedB = null;
+function parsedOf(text) {
+  if (parsedA?.text === text) return parsedA;
+  if (parsedB?.text === text) return parsedB;
+  const entry = { text, A: splitLines(text), pathA: makePathLookup(text) };
+  parsedB = parsedA;
+  parsedA = entry;
+  return entry;
+}
+
+/** Computes and caches the line-hash array for `text`, returning its 16-hex document hash. */
+export function rememberLineMap(text) {
+  if (typeof text !== 'string') return null;
+  const id = snapHash(text);
+  if (lineMaps.has(id)) {
+    putLineMap(id, lineMaps.get(id));
+    return id;
+  }
+  const { A, pathA } = parsedOf(text);
+  const lines = A.map((l) => lineHash(pathA(l.start), l.text));
+  putLineMap(id, lines);
+  return id;
+}
+
+/**
+ * Builds a compact, self-contained trace for `[from, to)` inside `text`.
+ * Stores ONLY the changed line(s) (with any hidden comments outside the span stripped) and the document's line-map id.
+ */
+export function buildTrace(text, from, to, mapId = null) {
+  if (typeof text !== 'string' || from < 0 || to < from || to > text.length) return null;
+  const id = (typeof mapId === 'string' && /^[0-9a-f]{16}$/.test(mapId) && lineMaps.has(mapId))
+    ? mapId
+    : rememberLineMap(text);
+  const { A, pathA } = parsedOf(text);
+  const l0 = lineAt(A, from);
+  const l1 = to > from ? lineAt(A, to - 1) : l0;
+  const c0 = from - A[l0].start;
+  const tnl = to > from && text[to - 1] === '\n';
+  const c1 = to > from ? (tnl ? A[l1].text.length : to - A[l1].start) : c0;
+  let oc0 = c0, oc1 = c1;
+  const leadNl = to > from && from === A[l0].end && l0 < l1;
+  const eof = to === from && !A[l0].text && l0 === A.length - 1 && l0 > 0;
+  const eol = to === from && from === A[l0].end;
+  const own = [];
+  for (let i = l0; i <= l1; i++) {
+    const kFrom = i === l0 ? c0 : 0;
+    const kTo = i === l1 ? c1 : A[i].text.length;
+    const clean = stripHiddenOutside(A[i].text, kFrom, kTo);
+    if (i === l0) oc0 = clean.from;
+    if (i === l1) oc1 = clean.to;
+    own.push(clean.text);
+  }
+  const ph = pathHashOf(pathA(leadNl ? A[l0 + 1].start : from, false));
+  const pph = pathHashOf(pathA(from, true));
+  return {
+    map: id,
+    l0,
+    ...(l1 !== l0 && { l1 }),
+    c0,
+    c1,
+    ...(oc0 !== c0 && { oc0 }),
+    ...(oc1 !== c1 && { oc1 }),
+    ...(leadNl && { nl: 1 }),
+    ...(tnl && { tnl: 1 }),
+    ...(eof && { eof: 1 }),
+    ...(eol && { eol: 1 }),
+    own,
+    ...(ph && { ph }),
+    ...(pph && pph !== ph && { pph }),
+  };
+}
+
+/** Exact Myers O((N+M)D) LCS over `[a0, a1)` x `[b0, b1)`, writing matched indices into `map`. */
+function myersRange(a, a0, a1, b, b0, b1, map) {
+  let loA = a0, hiA = a1, loB = b0, hiB = b1;
+  while (loA < hiA && loB < hiB && a[loA] === b[loB]) map[loA++] = loB++;
+  while (loA < hiA && loB < hiB && a[hiA - 1] === b[hiB - 1]) map[--hiA] = --hiB;
+  const n = hiA - loA, m = hiB - loB;
+  if (n <= 0 || m <= 0) return;
+
+  const maxD = Math.min(n + m, MAX_D);
+  const off = maxD;
+  const v = new Int32Array(2 * maxD + 1);
   const trace = [];
-  let found = -1;
-  for (let d = 0; d <= max; d++) {
-    trace.push(v.slice(max - d, max + d + 1));
+  let foundD = -1;
+
+  for (let d = 0; d <= maxD; d++) {
+    trace.push(v.slice(off - d, off + d + 1));
     for (let k = -d; k <= d; k += 2) {
-      let x = k === -d || (k !== d && v[max + k - 1] < v[max + k + 1]) ? v[max + k + 1] : v[max + k - 1] + 1;
+      let x;
+      if (k === -d || (k !== d && v[off + k - 1] < v[off + k + 1])) x = v[off + k + 1];
+      else x = v[off + k - 1] + 1;
       let y = x - k;
-      while (x < n && y < m && a[a0 + x] === b[b0 + y]) { x++; y++; }
-      v[max + k] = x;
-      if (x >= n && y >= m) { found = d; break; }
+      while (x < n && y < m && a[loA + x] === b[loB + y]) { x++; y++; }
+      v[off + k] = x;
+      if (x >= n && y >= m) { foundD = d; break; }
     }
-    if (found >= 0) break;
+    if (foundD >= 0) break;
   }
 
-  if (found < 0) {
-    // Huge edit distance (> MAX_D): anchor on lines unique to both ranges via Patience LIS, then align gaps.
-    const posA = new Map(), posB = new Map();
-    for (let i = a0; i < a1; i++) posA.set(a[i], posA.has(a[i]) ? -1 : i);
-    for (let j = b0; j < b1; j++) posB.set(b[j], posB.has(b[j]) ? -1 : j);
-    const pairs = [];
-    for (const [s, i] of posA) {
-      if (i < 0) continue;
-      const j = posB.get(s);
-      if (j !== undefined && j >= 0) pairs.push([i, j]);
+  if (foundD >= 0) {
+    let x = n, y = m;
+    for (let d = foundD; d > 0; d--) {
+      const prev = trace[d];
+      const k = x - y;
+      const pk = (k === -d || (k !== d && prev[d + k - 1] < prev[d + k + 1])) ? k + 1 : k - 1;
+      const px = prev[d + pk], py = px - pk;
+      while (x > px && y > py) { x--; y--; map[loA + x] = loB + y; }
+      x = px; y = py;
     }
-    if (!pairs.length) return;
-    pairs.sort((p, q) => p[0] - q[0]);
-    // Longest increasing subsequence on j
-    const tails = [], prev = new Int32Array(pairs.length).fill(-1);
-    for (let idx = 0; idx < pairs.length; idx++) {
-      const j = pairs[idx][1];
-      let lo = 0, hi = tails.length;
-      while (lo < hi) { const mid = (lo + hi) >> 1; if (pairs[tails[mid]][1] < j) lo = mid + 1; else hi = mid; }
-      if (lo > 0) prev[idx] = tails[lo - 1];
-      tails[lo] = idx;
-    }
-    const anchors = [];
-    for (let idx = tails.at(-1); idx >= 0; idx = prev[idx]) anchors.push(pairs[idx]);
-    anchors.reverse();
-    let curA = a0, curB = b0;
-    for (const [ia, jb] of anchors) {
-      if (ia > curA && jb > curB) myersRange(a, curA, ia, b, curB, jb, map);
-      map[ia] = jb;
-      curA = ia + 1; curB = jb + 1;
-    }
-    if (curA < a1 && curB < b1) myersRange(a, curA, a1, b, curB, b1, map);
+    while (x > 0 && y > 0) { x--; y--; map[loA + x] = loB + y; }
     return;
   }
 
-  let x = n, y = m;
-  for (let d = found; d > 0; d--) {
-    const prevV = trace[d], k = x - y;
-    const prevK = k === -d || (k !== d && prevV[k - 1 + d] < prevV[k + 1 + d]) ? k + 1 : k - 1;
-    const prevX = prevV[prevK + d], prevY = prevX - prevK;
-    const midX = prevK === k + 1 ? prevX : prevX + 1, midY = midX - k;
-    while (x > midX && y > midY) { x--; y--; map[a0 + x] = b0 + y; }
-    x = prevX; y = prevY;
+  // Fallback for huge diffs (D > MAX_D): unique-element patience LIS anchors, then recurse on sub-ranges.
+  const countA = new Map(), countB = new Map();
+  for (let i = loA; i < hiA; i++) countA.set(a[i], (countA.get(a[i]) || 0) + 1);
+  for (let j = loB; j < hiB; j++) countB.set(b[j], (countB.get(b[j]) || 0) + 1);
+  const posB = new Map();
+  for (let j = loB; j < hiB; j++) if (countB.get(b[j]) === 1) posB.set(b[j], j);
+  const pairs = [];
+  for (let i = loA; i < hiA; i++) {
+    if (countA.get(a[i]) === 1 && posB.has(a[i])) pairs.push([i, posB.get(a[i])]);
   }
-  while (x > 0 && y > 0) { x--; y--; map[a0 + x] = b0 + y; }
+  if (!pairs.length) return;
+  const tails = [], prevIdx = new Int32Array(pairs.length).fill(-1);
+  for (let i = 0; i < pairs.length; i++) {
+    const val = pairs[i][1];
+    let lo = 0, hi = tails.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (pairs[tails[mid]][1] < val) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo > 0) prevIdx[i] = tails[lo - 1];
+    tails[lo] = i;
+  }
+  const anchors = [];
+  for (let idx = tails.at(-1); idx >= 0; idx = prevIdx[idx]) anchors.push(pairs[idx]);
+  anchors.reverse();
+  let curA = loA, curB = loB;
+  for (const [ai, bi] of anchors) {
+    map[ai] = bi;
+    if (ai > curA && bi > curB) myersRange(a, curA, ai, b, curB, bi, map);
+    curA = ai + 1; curB = bi + 1;
+  }
+  if (hiA > curA && hiB > curB) myersRange(a, curA, hiA, b, curB, hiB, map);
 }
 
-/** Computes both leftmost (`fwd`) and rightmost (`rev`) optimal LCS index mappings from `a` to `b`. */
+/** Computes both leftmost (`fwd`) and rightmost (`rev`) optimal LCS alignments between sequences `a` and `b`. */
 function alignSeq(a, b) {
   const n = a.length, m = b.length;
-  const fwd = new Int32Array(n).fill(-1);
-  const rev = new Int32Array(n).fill(-1);
-  let same = n === m;
-  if (same) { for (let i = 0; i < n; i++) if (a[i] !== b[i]) { same = false; break; } }
-  if (same) {
-    for (let i = 0; i < n; i++) { fwd[i] = i; rev[i] = i; }
-    return { fwd, rev };
+  const fwd = new Int32Array(n).fill(-1), rev = new Int32Array(n).fill(-1);
+  if (!n || !m) return { fwd, rev };
+  if (n === m) {
+    let eq = true;
+    for (let i = 0; i < n; i++) if (a[i] !== b[i]) { eq = false; break; }
+    if (eq) {
+      for (let i = 0; i < n; i++) { fwd[i] = i; rev[i] = i; }
+      return { fwd, rev };
+    }
   }
   myersRange(a, 0, n, b, 0, m, fwd);
   const ra = a.slice().reverse(), rb = b.slice().reverse();
@@ -265,33 +382,20 @@ function alignSeq(a, b) {
   return { fwd, rev };
 }
 
-/** Builds (or retrieves from `cache`) the line-level alignment and heading lookups between `was` and `now`. */
-function getAlignment(was, now, cache) {
-  let byNow = cache?.get(was);
+/** Builds (or retrieves from `cache`) the line-hash alignment between `linesA` (string[]) and `now` (string). */
+function getLineAlignment(linesA, now, cache) {
+  let byNow = cache?.get(linesA);
   if (byNow && byNow.has(now)) return byNow.get(now);
-  const A = splitLines(was), B = splitLines(now);
-  const pathA = makePathLookup(was), pathB = makePathLookup(now);
-  // Key each line under an ATX heading with its heading path so lines from one section (e.g. ## Mira)
-  // never align onto identical lines appended under another heading (e.g. ## Sal).
-  const keyOf = (lines, pathFn) => lines.map((l) => {
-    const p = pathFn(l.start);
-    return p.length ? p.join('\0') + '\0' + l.text : l.text;
-  });
-  const { fwd, rev } = alignSeq(keyOf(A, pathA), keyOf(B, pathB));
-  const data = { A, B, fwd, rev, pathA, pathB };
+  const B = splitLines(now);
+  const pathB = makePathLookup(now);
+  const keysB = B.map((l) => lineHash(pathB(l.start), l.text));
+  const { fwd, rev } = alignSeq(linesA, keysB);
+  const data = { B, fwd, rev, pathB };
   if (cache) {
-    if (!byNow) cache.set(was, (byNow = new Map()));
+    if (!byNow) cache.set(linesA, (byNow = new Map()));
     byNow.set(now, data);
   }
   return data;
-}
-
-/** Tokenizes a line into `{ text, start, end }` word/space/punctuation tokens. */
-function tokenizeLine(line) {
-  const out = [];
-  if (!line) return out;
-  for (const m of line.matchAll(TOKEN)) out.push({ text: m[0], start: m.index, end: m.index + m[0].length });
-  return out;
 }
 
 /** Resolves a `(fwd, rev)` candidate pair: returns the unique offset, or either offset when both give the exact same resulting text, else -1. */
@@ -304,85 +408,123 @@ function resolvePair(now, posF, lenF, posR, lenR, rep) {
   return textF === textR ? posF : -1;
 }
 
-/** Collapses every contiguous occurrence of `span` tokens into one atomic token so punctuation ties (like a trailing '.') cannot split the span. */
-function collapseSpan(tokens, span) {
-  const k = span.length;
-  if (k <= 1) return tokens;
-  const out = [];
-  for (let i = 0; i < tokens.length; ) {
-    let hit = i + k <= tokens.length;
-    for (let j = 0; hit && j < k; j++) if (tokens[i + j].text !== span[j]) hit = false;
-    if (hit) {
-      out.push({ text: '\0' + span.join(''), start: tokens[i].start, end: tokens[i + k - 1].end, isSpan: true });
-      i += k;
-    } else {
-      out.push(tokens[i++]);
-    }
+const wordsOf = (s) => (s.replace(COMMENT, '').match(WORD) || []);
+
+/** True when every word in `need` appears in `hay` in the exact same order. */
+function isWordSubseq(need, hay) {
+  let j = 0;
+  for (let i = 0; i < need.length; i++) {
+    while (j < hay.length && hay[j] !== need[i]) j++;
+    if (j >= hay.length) return false;
+    j++;
   }
-  return out;
+  return true;
 }
 
-/** Carries a non-empty span `[col0, col1)` inside one edited line `lineA -> lineB` by word-level LCS. */
-function carryInLine(lineA, lineB, col0, col1, rep, now, lineBStart) {
+/**
+ * Rule 1: a line that is not byte-equal to what the agent left is recognised ONLY when:
+ * - ALL of the changed line's other words (outside the agent's own change) are still there in the same order,
+ * - any field label before `:` is identical, and
+ * - the immediate non-space neighbours and word boundaries around the change are intact.
+ */
+function sameLineCarry(lineA, lineB, col0, col1, rep, now, lineBStart) {
+  const leftA = lineA.slice(0, col0);
   const want = lineA.slice(col0, col1);
-  const rawA = tokenizeLine(lineA), rawB = tokenizeLine(lineB);
-  if (!rawA.length || !rawB.length) return -1;
-  let r0 = -1, r1 = -1;
-  for (let i = 0; i < rawA.length; i++) {
-    if (rawA[i].end > col0 && rawA[i].start < col1) {
-      if (r0 < 0) r0 = i;
-      r1 = i + 1;
+  const rightA = lineA.slice(col1);
+  if (!want) return -1;
+
+  const leftWords = wordsOf(leftA), rightWords = wordsOf(rightA);
+  if (!leftWords.length && !rightWords.length) return -1;
+
+  const colonA = lineA.indexOf(':');
+  const hasLabel = colonA >= 0 && colonA < col0;
+  const labelA = hasLabel ? lineA.slice(0, colonA).trim() : null;
+  const wantLeftWord = col0 > 0 && WORD_CHAR.test(lineA[col0 - 1]);
+  const wantRightWord = col1 < lineA.length && WORD_CHAR.test(lineA[col1]);
+
+  const hits = [];
+  for (let p = lineB.indexOf(want); p >= 0; p = lineB.indexOf(want, p + 1)) {
+    const endP = p + want.length;
+    if (p > 0 && WORD_CHAR.test(lineB[p - 1]) !== wantLeftWord) continue;
+    if (endP < lineB.length && WORD_CHAR.test(lineB[endP]) !== wantRightWord) continue;
+    if (hasLabel) {
+      const colonB = lineB.indexOf(':');
+      if (colonB < 0 || colonB >= p || lineB.slice(0, colonB).trim() !== labelA) continue;
     }
+    const beforeB = lineB.slice(0, p), afterB = lineB.slice(endP);
+    const wordsBeforeB = wordsOf(beforeB), wordsAfterB = wordsOf(afterB);
+    if (!isWordSubseq(leftWords, wordsBeforeB) || !isWordSubseq(rightWords, wordsAfterB)) continue;
+    if (leftWords.length && wordsBeforeB.at(-1) !== leftWords.at(-1)) continue;
+    if (rightWords.length && wordsAfterB[0] !== rightWords[0]) continue;
+    if (rightA === '') {
+      if (afterB && !/^[.!?…]["”’»)\]*_]*(?:\s|$)/.test(afterB)) continue;
+    } else if (/^[^\p{L}\p{N}\s]/u.test(rightA) && !afterB.startsWith(rightA[0])) {
+      continue;
+    }
+    if (leftA === '' && beforeB && !/(?:^|[.!?…]["”’»)\]*_]*)\s+$/.test(beforeB)) continue;
+    hits.push(lineBStart + p);
   }
-  if (r0 < 0) return -1;
-  const leadCut = col0 - rawA[r0].start;
-  const tailCut = rawA[r1 - 1].end - col1;
-  const span = rawA.slice(r0, r1).map((t) => t.text);
-  const tokA = collapseSpan(rawA, span), tokB = collapseSpan(rawB, span);
-  const t0 = tokA.findIndex((t) => t.start === rawA[r0].start && t.end === rawA[r1 - 1].end);
-  if (t0 < 0) return -1;
-  const { fwd, rev } = alignSeq(tokA.map((t) => t.text), tokB.map((t) => t.text));
-
-  // Nearest non-whitespace neighbour tokens inside `lineA` outside `t0`.
-  let leftTok = t0 - 1;
-  while (leftTok >= 0 && SPACE.test(tokA[leftTok].text)) leftTok--;
-  let rightTok = t0 + 1;
-  while (rightTok < tokA.length && SPACE.test(tokA[rightTok].text)) rightTok++;
-
-  const checkDir = (map) => {
-    const u0 = map[t0];
-    if (u0 < 0) return -1;
-    // Require at least one directly adjacent non-space token in `lineA` to remain directly adjacent in `lineB`
-    // (no inserted words between them), so rewriting the stretch and reusing the same word later in the line stays refused.
-    if (leftTok >= 0 || rightTok >= 0) {
-      const noNonSpaceBetween = (fromIdx, toIdx) => {
-        for (let k = fromIdx; k < toIdx; k++) if (!SPACE.test(tokB[k].text)) return false;
-        return true;
-      };
-      const leftAdj = leftTok >= 0 && map[leftTok] >= 0 && map[leftTok] < u0 && noNonSpaceBetween(map[leftTok] + 1, u0);
-      const rightAdj = rightTok < tokA.length && map[rightTok] >= 0 && map[rightTok] > u0 && noNonSpaceBetween(u0 + 1, map[rightTok]);
-      if (!leftAdj && !rightAdj) return -1;
-    }
-    const newCol0 = tokB[u0].start + leadCut;
-    const newCol1 = tokB[u0].end - tailCut;
-    if (newCol1 - newCol0 !== want.length || lineB.slice(newCol0, newCol1) !== want) return -1;
-    return lineBStart + newCol0;
-  };
-
-  const posF = checkDir(fwd), posR = checkDir(rev);
-  return resolvePair(now, posF, want.length, posR, want.length, rep);
+  if (!hits.length) return -1;
+  if (hits.length === 1) return hits[0];
+  return resolvePair(now, hits[0], want.length, hits.at(-1), want.length, rep);
 }
 
-/** Whether a single unmatched line `lineA` still has its words present in `lineB` (e.g. user appended ", mostly." to a line). */
-function lineStillStands(lineA, lineB) {
-  const tokA = tokenizeLine(lineA).filter((t) => !SPACE.test(t.text));
-  if (!tokA.length) return false;
-  const tokB = tokenizeLine(lineB).filter((t) => !SPACE.test(t.text));
-  if (!tokB.length) return false;
-  const { fwd } = alignSeq(tokA.map((t) => t.text), tokB.map((t) => t.text));
-  let matched = 0;
-  for (let i = 0; i < fwd.length; i++) if (fwd[i] >= 0) matched++;
-  return matched >= Math.max(1, Math.ceil(tokA.length * 0.6));
+/**
+ * Rule 1 for a whole-line neighbour of a deleted line (e.g. `- Eyes: brown` -> `- Eyes: brown, mostly.`):
+ * all words of `lineA` must still stand in `lineB` in the same order, and any label before `:` must be identical.
+ */
+function sameLineWords(lineA, lineB) {
+  const wA = wordsOf(lineA);
+  if (!wA.length) return false;
+  const colonA = lineA.indexOf(':');
+  if (colonA >= 0) {
+    const labelA = lineA.slice(0, colonA).trim();
+    if (labelA && !lineB.includes(labelA + ':')) return false;
+  }
+  return isWordSubseq(wA, wordsOf(lineB));
+}
+
+/** Rule 1 for an inline empty span inside an edited line `lineA -> lineB`. */
+function sameLineEmpty(lineA, lineB, col0, rep, now, lineBStart) {
+  const leftA = lineA.slice(0, col0), rightA = lineA.slice(col0);
+  const leftWords = wordsOf(leftA), rightWords = wordsOf(rightA);
+  if (!leftWords.length && !rightWords.length) return -1;
+  const colonA = lineA.indexOf(':');
+  if (colonA >= 0) {
+    const colonB = lineB.indexOf(':');
+    if (colonB < 0 || lineB.slice(0, colonB).trim() !== lineA.slice(0, colonA).trim()) return -1;
+  }
+  const wB = [];
+  for (const m of lineB.matchAll(WORD)) wB.push({ text: m[0], start: m.index, end: m.index + m[0].length });
+  const wTexts = wB.map((x) => x.text);
+  const allA = [...leftWords, ...rightWords];
+  if (!isWordSubseq(allA, wTexts)) return -1;
+
+  if (!leftWords.length) {
+    // Anchor at start of line before first right word.
+    if (col0 === 0 && wB.length && wB[0].text === rightWords[0]) return lineBStart;
+    return -1;
+  }
+  if (!rightWords.length) {
+    // Anchor at end of line after last left word.
+    if (col0 === lineA.length && wB.length && wB.at(-1).text === leftWords.at(-1)) return lineBStart + lineB.length;
+    return -1;
+  }
+  // Anchor strictly between last word of leftWords and first word of rightWords when still adjacent.
+  const lLast = leftWords.at(-1), rFirst = rightWords[0];
+  const sep = lineA.slice(leftA.lastIndexOf(lLast) + lLast.length, col0 + rightA.indexOf(rFirst));
+  const sepBefore = lineA.slice(leftA.lastIndexOf(lLast) + lLast.length, col0);
+  const hits = [];
+  for (let i = 0; i + 1 < wB.length; i++) {
+    if (wB[i].text !== lLast || wB[i + 1].text !== rFirst) continue;
+    if (lineB.slice(wB[i].end, wB[i + 1].start) !== sep) continue;
+    if (!isWordSubseq(leftWords, wTexts.slice(0, i + 1))) continue;
+    if (!isWordSubseq(rightWords, wTexts.slice(i + 1))) continue;
+    hits.push(lineBStart + wB[i].end + sepBefore.length);
+  }
+  if (!hits.length) return -1;
+  if (hits.length === 1) return hits[0];
+  return resolvePair(now, hits[0], 0, hits.at(-1), 0, rep);
 }
 
 /** Finds the unmatched gap `(prevA, nextA) -> (prevB, nextB)` enclosing line `l0` in alignment `map`. */
@@ -396,41 +538,44 @@ function gapOf(map, l0, nB) {
   return { prevA, nextA, prevB, nextB };
 }
 
-/** Pairs an unmatched line `l0` with the unique corresponding edited line `j` in `B` when both alignments agree on the gap boundary. */
-function gapPair(fwd, rev, l0, nB) {
-  const gF = gapOf(fwd, l0, nB), gR = gapOf(rev, l0, nB);
-  if (gF.nextA - gF.prevA === 2 && gR.nextA - gR.prevA === 2 && gF.prevB === gR.prevB && gF.nextB === gR.nextB && gF.nextB - gF.prevB === 2) return gF.prevB + 1;
-  if (gF.prevA === gR.prevA && gF.prevB === gR.prevB && l0 === gF.prevA + 1 && gF.prevB + 1 < gF.nextB && gF.prevB + 1 < gR.nextB) return gF.prevB + 1;
-  if (gF.nextA === gR.nextA && gF.nextB === gR.nextB && l0 === gF.nextA - 1 && gF.nextB - 1 > gF.prevB && gF.nextB - 1 > gR.prevB) return gF.nextB - 1;
-  return -1;
+const sameGap = (gF, gR) => gF.prevA === gR.prevA && gF.nextA === gR.nextA && gF.prevB === gR.prevB && gF.nextB === gR.nextB;
+
+/** Extracts the exact span string from `trace` (`own`, `oc0`/`c0`, `oc1`/`c1`, `tnl`). */
+export function traceWords(tr) {
+  if (!tr || !Array.isArray(tr.own) || !tr.own.length) return '';
+  const c0 = tr.oc0 ?? tr.c0, c1 = tr.oc1 ?? tr.c1;
+  const body = tr.own.length === 1
+    ? tr.own[0].slice(c0, c1)
+    : [tr.own[0].slice(c0), ...tr.own.slice(1, -1), tr.own.at(-1).slice(0, c1)].join('\n');
+  return tr.tnl ? body + '\n' : body;
 }
 
 /**
- * Carries span `[from, to)` from `was` into `now` (with intended replacement `rep` used only to break genuine ties
- * when both choices yield the exact same resulting text). Returns the exact offset in `now`, or -1 if edited, moved,
- * cut, or ambiguous.
+ * Carries a span described by `trace` (plus its line-hash array `linesA`) into `now`.
+ * Returns the exact character offset in `now`, or -1 if edited, moved, cut, or ambiguous.
  */
-export function carrySpan(was, now, from, to, rep = null, cache = null) {
-  if (typeof was !== 'string' || typeof now !== 'string') return -1;
-  if (from < 0 || to < from || to > was.length) return -1;
-  if (was === now) return from;
+export function carryTrace(tr, linesA, now, rep = null, cache = null) {
+  if (!tr || !Array.isArray(linesA) || typeof now !== 'string') return -1;
+  const l0 = tr.l0, l1 = tr.l1 ?? l0, col0 = tr.c0, col1 = tr.c1;
+  const ocol0 = tr.oc0 ?? col0, ocol1 = tr.oc1 ?? col1;
+  if (l0 < 0 || l1 < l0 || l1 >= linesA.length) return -1;
 
-  const al = getAlignment(was, now, cache);
-  const { A, B, fwd, rev } = al;
-  const headingOk = (offA, offB, pre = false) => {
-    const pA = al.pathA(offA, pre);
-    if (!pA.length) return true;
-    return samePath(pA, al.pathB(offB, pre));
+  const words = traceWords(tr);
+  const nonEmpty = words.length > 0;
+  const al = getLineAlignment(linesA, now, cache);
+  const { B, fwd, rev, pathB } = al;
+  const wantPh = tr.ph || '';
+  const wantPph = tr.pph ?? wantPh;
+  const headingOk = (offB, pre = false) => {
+    const need = pre ? wantPph : wantPh;
+    if (!need) return true;
+    return pathHashOf(pathB(offB, pre)) === need;
   };
 
   // ---- Non-empty span ----
-  if (to > from) {
-    const words = was.slice(from, to);
-    const l0 = lineAt(A, from), l1 = lineAt(A, to - 1);
-
-    // A deleted whole line/paragraph whose span begins on the preceding newline (e.g. "\n- Hair: red"):
-    // carry its own content lines `[l0 + 1 .. l1]` so editing the line above does not block putting it in.
-    if (from === A[l0].end && l0 < l1) {
+  if (nonEmpty) {
+    // Deleted whole line/paragraph whose span begins on the preceding newline (e.g. "\n- Hair: red"):
+    if (tr.nl && l0 < l1) {
       const c0 = l0 + 1;
       const checkLead = (map) => {
         const j0 = map[c0];
@@ -438,40 +583,33 @@ export function carrySpan(was, now, from, to, rep = null, cache = null) {
         for (let k = c0; k <= l1; k++) if (map[k] !== j0 + (k - c0)) return -1;
         const pos = B[j0].start - 1;
         if (pos < 0 || !now.startsWith(words, pos)) return -1;
-        return headingOk(A[c0].start, B[j0].start) ? pos : -1;
+        return headingOk(B[j0].start) ? pos : -1;
       };
       return resolvePair(now, checkLead(fwd), words.length, checkLead(rev), words.length, rep);
     }
 
-    const col0 = from - A[l0].start;
     const checkContig = (map) => {
       const j0 = map[l0];
       if (j0 < 0) return -1;
       for (let k = l0; k <= l1; k++) if (map[k] !== j0 + (k - l0)) return -1;
       const pos = B[j0].start + col0;
       if (!now.startsWith(words, pos)) return -1;
-      return headingOk(from, pos) ? pos : -1;
+      return headingOk(pos) ? pos : -1;
     };
     const posF = checkContig(fwd), posR = checkContig(rev);
     if (posF >= 0 || posR >= 0) return resolvePair(now, posF, words.length, posR, words.length, rep);
 
-    // Single line was edited (e.g. a sentence added at the end of the paragraph): compare by words inside that one line.
-    if (l0 === l1 && fwd[l0] < 0 && rev[l0] < 0) {
+    // Single line was edited: Rule 1 + Rule 2 (never pair by first-in-gap; require agreed gap + same sheet + all other words in order + same label before ':').
+    if (l0 === l1 && fwd[l0] < 0 && rev[l0] < 0 && tr.own?.[0]) {
       const gF = gapOf(fwd, l0, B.length), gR = gapOf(rev, l0, B.length);
-      const jOne = gapPair(fwd, rev, l0, B.length);
-      if (jOne >= 0) {
-        const pos = carryInLine(A[l0].text, B[jOne].text, col0, to - A[l0].start, rep, now, B[jOne].start);
-        if (pos >= 0 && headingOk(from, pos)) return pos;
-      }
-      if (gF.nextA - gF.prevA === 2 && gR.nextA - gR.prevA === 2 && gF.prevB === gR.prevB && gF.nextB === gR.nextB) {
+      if (sameGap(gF, gR)) {
         const bCount = gF.nextB - gF.prevB - 1;
-        // User edited this line AND inserted line(s) right beside it in the same gap (no blank line between):
-        // find a unique candidate line in the gap where word-level carry succeeds.
-        if (bCount > 1 && bCount <= 8) {
+        if (bCount >= 1 && bCount <= 12) {
           const hits = [];
           for (let j = gF.prevB + 1; j < gF.nextB; j++) {
-            const pos = carryInLine(A[l0].text, B[j].text, col0, to - A[l0].start, rep, now, B[j].start);
-            if (pos >= 0 && headingOk(from, pos)) hits.push(pos);
+            if (!headingOk(B[j].start)) continue;
+            const pos = sameLineCarry(tr.own[0], B[j].text, ocol0, ocol1, rep, now, B[j].start);
+            if (pos >= 0 && headingOk(pos)) hits.push(pos);
           }
           if (hits.length === 1) return hits[0];
           if (hits.length > 1) return resolvePair(now, hits[0], words.length, hits.at(-1), words.length, rep);
@@ -482,41 +620,41 @@ export function carrySpan(was, now, from, to, rep = null, cache = null) {
   }
 
   // ---- Empty span (undoing a deletion or putting in a pure insertion) ----
-  const l0 = lineAt(A, from), col0 = from - A[l0].start;
   const r = typeof rep === 'string' ? rep : '';
-  // Never re-insert words that already stand in that exact place (e.g. an older version was restored).
-  if (r && carryStandsAs(was, now, from, to, r, cache)) return -1;
+  if (r && carryTraceStandsAs(tr, linesA, now, r, cache)) return -1;
 
   // Deleted whole line/paragraph attached to the end of line `l0` (e.g. "\n- Hair: red").
-  if (r.startsWith('\n') && from === A[l0].end) {
+  if (r.startsWith('\n') && (tr.eol || (tr.own?.[0] !== undefined && ocol0 === tr.own[0].length))) {
     const checkEnd = (map) => {
       const j = map[l0];
       if (j < 0) return -1;
       const pos = B[j].end;
-      return headingOk(from, pos, true) ? pos : -1;
+      return headingOk(pos, true) ? pos : -1;
     };
     const posF = checkEnd(fwd), posR = checkEnd(rev);
     if (posF >= 0 || posR >= 0) return resolvePair(now, posF, 0, posR, 0, r);
-    // Line `l0` itself was edited (e.g. "- Eyes: brown" -> "- Eyes: brown, mostly."): restore as its own line after it.
-    if (fwd[l0] < 0 && rev[l0] < 0) {
+    if (fwd[l0] < 0 && rev[l0] < 0 && tr.own[0]) {
       const gF = gapOf(fwd, l0, B.length), gR = gapOf(rev, l0, B.length);
-      if (gF.nextA - gF.prevA === 2 && gR.nextA - gR.prevA === 2 && gF.prevB === gR.prevB && gF.nextB === gR.nextB && gF.nextB - gF.prevB === 2) {
-        const j = gF.prevB + 1;
-        if (lineStillStands(A[l0].text, B[j].text) && headingOk(from, B[j].end, true)) return B[j].end;
+      if (sameGap(gF, gR) && gF.nextB - gF.prevB - 1 >= 1 && gF.nextB - gF.prevB - 1 <= 12) {
+        const hits = [];
+        for (let j = gF.prevB + 1; j < gF.nextB; j++) {
+          if (sameLineWords(tr.own[0], B[j].text) && headingOk(B[j].end, true)) hits.push(B[j].end);
+        }
+        if (hits.length === 1) return hits[0];
+        if (hits.length > 1) return resolvePair(now, hits[0], 0, hits.at(-1), 0, r);
       }
     }
     return -1;
   }
 
   // Deleted whole line/paragraph attached to the start of line `l0` (e.g. "- Eyes: grey\n").
-  if (r.endsWith('\n') && from === A[l0].start) {
-    // Trailing empty line at EOF after a final newline: anchor to the line before it if that line survived.
-    if (!A[l0].text && l0 === A.length - 1 && l0 > 0) {
+  if (r.endsWith('\n') && col0 === 0) {
+    if (tr.eof && l0 > 0) {
       const checkEof = (map) => {
         const j = map[l0 - 1];
         if (j < 0) return -1;
         const pos = B[j].fullEnd;
-        return headingOk(from, pos, true) ? pos : -1;
+        return headingOk(pos, true) ? pos : -1;
       };
       return resolvePair(now, checkEof(fwd), 0, checkEof(rev), 0, r);
     }
@@ -524,15 +662,19 @@ export function carrySpan(was, now, from, to, rep = null, cache = null) {
       const j = map[l0];
       if (j < 0) return -1;
       const pos = B[j].start;
-      return headingOk(from, pos, true) ? pos : -1;
+      return headingOk(pos, true) ? pos : -1;
     };
     const posF = checkStart(fwd), posR = checkStart(rev);
     if (posF >= 0 || posR >= 0) return resolvePair(now, posF, 0, posR, 0, r);
-    if (fwd[l0] < 0 && rev[l0] < 0) {
+    if (fwd[l0] < 0 && rev[l0] < 0 && tr.own?.[0]) {
       const gF = gapOf(fwd, l0, B.length), gR = gapOf(rev, l0, B.length);
-      if (gF.nextA - gF.prevA === 2 && gR.nextA - gR.prevA === 2 && gF.prevB === gR.prevB && gF.nextB === gR.nextB && gF.nextB - gF.prevB === 2) {
-        const j = gF.prevB + 1;
-        if (lineStillStands(A[l0].text, B[j].text) && headingOk(from, B[j].start, true)) return B[j].start;
+      if (sameGap(gF, gR) && gF.nextB - gF.prevB - 1 >= 1 && gF.nextB - gF.prevB - 1 <= 12) {
+        const hits = [];
+        for (let j = gF.prevB + 1; j < gF.nextB; j++) {
+          if (sameLineWords(tr.own[0], B[j].text) && headingOk(B[j].start, true)) hits.push(B[j].start);
+        }
+        if (hits.length === 1) return hits[0];
+        if (hits.length > 1) return resolvePair(now, hits[0], 0, hits.at(-1), 0, r);
       }
     }
     return -1;
@@ -543,73 +685,181 @@ export function carrySpan(was, now, from, to, rep = null, cache = null) {
     const j = map[l0];
     if (j < 0) return -1;
     const pos = B[j].start + col0;
-    return headingOk(from, pos, true) ? pos : -1;
+    return headingOk(pos, true) ? pos : -1;
   };
   const posF = checkInline(fwd), posR = checkInline(rev);
   if (posF >= 0 || posR >= 0) return resolvePair(now, posF, 0, posR, 0, r);
 
-  if (fwd[l0] < 0 && rev[l0] < 0) {
-    const j = gapPair(fwd, rev, l0, B.length);
-    if (j >= 0) {
-      const tokA = tokenizeLine(A[l0].text), tokB = tokenizeLine(B[j].text);
-      const { fwd: tf, rev: tr } = alignSeq(tokA.map((t) => t.text), tokB.map((t) => t.text));
-      let beforeIdx = -1, afterIdx = -1;
-      for (let i = 0; i < tokA.length; i++) {
-        if (tokA[i].end <= col0) beforeIdx = i;
-        if (afterIdx < 0 && tokA[i].start >= col0) afterIdx = i;
+  if (fwd[l0] < 0 && rev[l0] < 0 && tr.own?.[0]) {
+    const gF = gapOf(fwd, l0, B.length), gR = gapOf(rev, l0, B.length);
+    if (sameGap(gF, gR) && gF.nextB - gF.prevB - 1 >= 1 && gF.nextB - gF.prevB - 1 <= 12) {
+      const hits = [];
+      for (let j = gF.prevB + 1; j < gF.nextB; j++) {
+        if (!headingOk(B[j].start, true)) continue;
+        const pos = sameLineEmpty(tr.own[0], B[j].text, ocol0, r, now, B[j].start);
+        if (pos >= 0 && headingOk(pos, true)) hits.push(pos);
       }
-      const mapPoint = (tmap) => {
-        if (beforeIdx >= 0 && afterIdx >= 0) {
-          if (tmap[beforeIdx] >= 0 && tmap[afterIdx] === tmap[beforeIdx] + 1) return B[j].start + tokB[tmap[beforeIdx]].end;
-          return -1;
-        }
-        if (beforeIdx >= 0 && tmap[beforeIdx] >= 0 && tmap[beforeIdx] === tokB.length - 1) return B[j].end;
-        if (afterIdx >= 0 && tmap[afterIdx] === 0) return B[j].start;
-        return -1;
-      };
-      const pF = mapPoint(tf), pR = mapPoint(tr);
-      const pos = resolvePair(now, pF, 0, pR, 0, r);
-      return pos >= 0 && headingOk(from, pos, true) ? pos : -1;
+      if (hits.length === 1) return hits[0];
+      if (hits.length > 1) return resolvePair(now, hits[0], 0, hits.at(-1), 0, r);
     }
   }
   return -1;
 }
 
-/** Whether `now` already holds `want` in the exact place where `was` had `[from, to)` (e.g. an older version was restored). */
+/**
+ * Whether `now` already holds `want` in the exact place described by `trace` (e.g. an older version was restored),
+ * computed directly from the trace + line hashes without needing the full original text.
+ */
+export function carryTraceStandsAs(tr, linesA, now, want, cache = null) {
+  if (!tr || !Array.isArray(linesA) || typeof now !== 'string' || typeof want !== 'string') return false;
+  const old = traceWords(tr);
+  const l0 = tr.l0, l1 = tr.l1 ?? l0;
+  if (!Array.isArray(tr.own) || !tr.own.length) return false;
+
+  const oc0 = tr.oc0 ?? tr.c0, oc1 = tr.oc1 ?? tr.c1;
+  const joinedOwn = tr.own.join('\n') + (tr.tnl ? '\n' : '');
+  const startInOwn = oc0;
+  const endInOwn = tr.own.slice(0, -1).reduce((n, s) => n + s.length + 1, 0) + oc1 + (tr.tnl ? 1 : 0);
+  const revOwnText = joinedOwn.slice(0, startInOwn) + want + joinedOwn.slice(endInOwn);
+  if (tr.tnl && !want.length && !startInOwn) {
+    // Removing whole line(s) `[l0..l1]` together with their trailing newline leaves zero replacement lines.
+    const alNow = getLineAlignment(linesA, now, cache);
+    const { B, pathB } = alNow;
+    const keysB = B.map((l) => lineHash(pathB(l.start), l.text));
+    const synLines = [...linesA.slice(0, l0), ...linesA.slice(l1 + 1)];
+    if (synLines.length !== keysB.length) return false;
+    for (let i = 0; i < synLines.length; i++) if (synLines[i] !== keysB[i]) return false;
+    return true;
+  }
+  const revOwnLines = revOwnText.split('\n');
+
+  const alNow = getLineAlignment(linesA, now, cache);
+  const { B, pathB } = alNow;
+  const wantPh = tr.ph || '';
+  const wantPph = tr.pph ?? wantPh;
+  const keysB = B.map((l) => lineHash(pathB(l.start), l.text));
+
+  // Candidate character offsets `p` where `want` could stand in `now`.
+  const candidates = [];
+  if (want.length) {
+    for (let p = now.indexOf(want); p >= 0; p = now.indexOf(want, p + 1)) candidates.push(p);
+  } else {
+    for (let j = 0; j < B.length; j++) {
+      const clean = stripHiddenOutside(B[j].text, 0, 0);
+      if (clean.text === revOwnLines[0] && startInOwn <= clean.text.length) {
+        candidates.push(B[j].start + Math.min(tr.c0, B[j].text.length));
+      }
+    }
+  }
+
+  for (const p of candidates) {
+    const j0 = lineAt(B, p);
+    const j1 = (!want.length || want.endsWith('\n')) ? lineAt(B, p + want.length) : lineAt(B, p + want.length - 1);
+    const revLeadNl = want.length > 0 && p === B[j0].end && j0 < j1;
+    const refOff = revLeadNl ? B[j0 + 1].start : p;
+    const pAt = pathB(refOff, !want.length);
+    if ((want.length ? wantPh : wantPph) && pathHashOf(pAt) !== (want.length ? wantPh : wantPph)) continue;
+
+    // Check that the line(s) containing `want` match `revOwnLines` (ignoring untouched hidden comments outside the span),
+    // or pass Rule 1 when single line edited.
+    let singleEdited = false;
+    const lineHashesRev = [];
+    if (revOwnLines.length === 1 && j0 === j1) {
+      const colB0 = p - B[j0].start;
+      const clean = stripHiddenOutside(B[j0].text, colB0, colB0 + want.length);
+      const exactLine = clean.text === revOwnLines[0] && clean.from === startInOwn;
+      const editedOk = !exactLine && want.length > 0
+        && sameLineCarry(revOwnLines[0], B[j0].text, startInOwn, startInOwn + want.length, old, now, B[j0].start) === p;
+      if (!exactLine && !editedOk) continue;
+      singleEdited = !exactLine;
+      lineHashesRev.push(exactLine ? keysB[j0] : lineHash(pathB(B[j0].start), revOwnLines[0]));
+    } else {
+      if (j1 - j0 + 1 !== revOwnLines.length) continue;
+      let matchAll = true;
+      for (let k = 0; k < revOwnLines.length; k++) {
+        const line = B[j0 + k].text;
+        const kFrom = k === 0 ? p - B[j0].start : 0;
+        const kTo = k === revOwnLines.length - 1
+          ? (want.endsWith('\n') ? 0 : p + want.length - B[j1].start)
+          : line.length;
+        const clean = stripHiddenOutside(line, kFrom, kTo);
+        if (clean.text !== revOwnLines[k] || (k === 0 && clean.from !== startInOwn)) { matchAll = false; break; }
+        lineHashesRev.push(keysB[j0 + k]);
+      }
+      if (!matchAll) continue;
+    }
+
+    // Check that the surrounding lines (`linesA[0..l0-1]` and `linesA[l1+1..]`) still align cleanly around `[j0..j1]`.
+    const synLines = [
+      ...linesA.slice(0, l0),
+      ...lineHashesRev,
+      ...linesA.slice(l1 + 1),
+    ];
+    const { fwd, rev } = alignSeq(synLines, keysB);
+    const revL1 = l0 + revOwnLines.length - 1;
+    let aligned = true;
+    if (singleEdited) {
+      const gF = gapOf(fwd, l0, B.length), gR = gapOf(rev, l0, B.length);
+      aligned = sameGap(gF, gR) && j0 > gF.prevB && j0 < gF.nextB;
+    } else {
+      const cStart = revLeadNl ? l0 + 1 : l0;
+      const bStart = revLeadNl ? j0 + 1 : j0;
+      for (let k = cStart; k <= revL1; k++) {
+        if (fwd[k] !== bStart + (k - cStart) || rev[k] !== bStart + (k - cStart)) { aligned = false; break; }
+      }
+    }
+    if (!aligned) continue;
+
+    // When `want` is shorter than `old` (e.g. `old` appended/prepended extra text to `want`), verify that
+    // edited remnants of `old` do not still sit directly at the grown seam(s).
+    if (want.length && want.length < old.length) {
+      const endInRev = startInOwn + want.length;
+      const endB = p + want.length;
+      if (!old.startsWith(want)) {
+        if (startInOwn === 0) {
+          if (p !== B[j0].start) continue;
+          if (l0 === 0 ? j0 !== 0 : (fwd[l0 - 1] !== j0 - 1 || rev[l0 - 1] !== j0 - 1)) continue;
+        } else if (singleEdited) {
+          const prevA = revOwnLines[0].slice(Math.max(0, startInOwn - 12), startInOwn);
+          if (prevA && !now.slice(B[j0].start, p).endsWith(prevA)) continue;
+        }
+      }
+      if (!old.endsWith(want)) {
+        const lastRevLine = revOwnLines.at(-1);
+        const endColInLast = revOwnLines.length === 1 ? endInRev : (endInRev - (revOwnLines.slice(0, -1).reduce((n, s) => n + s.length + 1, 0)));
+        if (endColInLast === lastRevLine.length) {
+          if (endB !== B[j1].end) continue;
+          if (revL1 === synLines.length - 1) { if (j1 !== B.length - 1) continue; }
+          else if (tr.eof || (revL1 === synLines.length - 2 && linesA[l1 + 1] === lineHash([], ''))) {
+            if (j1 !== B.length - 2 || B[j1 + 1].text) continue;
+          } else if (fwd[revL1 + 1] !== j1 + 1 || rev[revL1 + 1] !== j1 + 1) continue;
+        } else if (singleEdited) {
+          const nextA = lastRevLine.slice(endColInLast, Math.min(lastRevLine.length, endColInLast + 12));
+          if (nextA && !now.slice(endB, B[j1].end).startsWith(nextA)) continue;
+        }
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
+/** Convenience wrapper for tests / direct callers with full `was` and `now` strings. */
+export function carrySpan(was, now, from, to, rep = null, cache = null) {
+  if (typeof was !== 'string' || typeof now !== 'string') return -1;
+  if (from < 0 || to < from || to > was.length) return -1;
+  if (was === now) return from;
+  const tr = buildTrace(was, from, to);
+  const linesA = readLineMap(tr.map);
+  return carryTrace(tr, linesA, now, rep, cache);
+}
+
+/** Convenience wrapper for tests / direct callers with full `was` and `now` strings. */
 export function carryStandsAs(was, now, from, to, want, cache = null) {
   if (typeof was !== 'string' || typeof now !== 'string' || typeof want !== 'string') return false;
   if (from < 0 || to < from || to > was.length) return false;
-  const old = was.slice(from, to);
-  const reverted = was.slice(0, from) + want + was.slice(to);
-  if (reverted === now) return true;
-  const pos = carrySpan(reverted, now, from, from + want.length, old, cache);
-  if (pos < 0) return false;
-  if (!want.length || want.length >= old.length) return true;
-  // When `want` is shorter than `old`, verify that edited remnants of `old` do not sit directly at the grown seam(s).
-  const al = getAlignment(reverted, now, cache);
-  const { A, B, fwd, rev } = al;
-  const endA = from + want.length, endB = pos + want.length;
-  const l0 = lineAt(A, from), l1 = lineAt(A, endA - 1);
-  const j0 = lineAt(B, pos), j1 = lineAt(B, endB - 1);
-  if (!old.startsWith(want)) {
-    if (from === A[l0].start) {
-      if (pos !== B[j0].start) return false;
-      if (l0 === 0 ? j0 !== 0 : (fwd[l0 - 1] !== j0 - 1 || rev[l0 - 1] !== j0 - 1)) return false;
-    } else if (fwd[l0] !== j0 || rev[l0] !== j0) {
-      const prevA = reverted.slice(Math.max(A[l0].start, from - 12), from);
-      if (prevA && !now.slice(B[j0].start, pos).endsWith(prevA)) return false;
-    }
-  }
-  if (!old.endsWith(want)) {
-    if (endA === A[l1].end) {
-      if (endB !== B[j1].end) return false;
-      if (l1 === A.length - 1) { if (j1 !== B.length - 1) return false; }
-      else if (l1 === A.length - 2 && !A[l1 + 1].text) { if (j1 !== B.length - 2 || B[j1 + 1].text) return false; }
-      else if (fwd[l1 + 1] !== j1 + 1 || rev[l1 + 1] !== j1 + 1) return false;
-    } else if (fwd[l1] !== j1 || rev[l1] !== j1) {
-      const nextA = reverted.slice(endA, Math.min(A[l1].end, endA + 12));
-      if (nextA && !now.slice(endB, B[j1].end).startsWith(nextA)) return false;
-    }
-  }
-  return true;
+  if (was.slice(0, from) + want + was.slice(to) === now) return true;
+  const tr = buildTrace(was, from, to);
+  const linesA = readLineMap(tr.map);
+  return carryTraceStandsAs(tr, linesA, now, want, cache);
 }

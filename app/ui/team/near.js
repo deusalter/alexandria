@@ -1,6 +1,7 @@
-// How a change is known again. When the text it stood in is kept, compare that text with the text of today line by line;
-// otherwise fall back to what stood on both sides of it (for changes kept by earlier versions).
-import { carrySpan, readSnap } from '../desk/carry.js';
+// How a change is known again. When a compact line-hash trace is kept, compare line hashes against today's text
+// (and require all other words of an edited line to still stand in order); otherwise fall back to what stood on
+// both sides of it (for changes kept by earlier versions).
+import { carryTrace, readLineMap, traceWords } from '../desk/carry.js';
 import { NEAR, stands } from '../desk/passage.js';
 
 /** Whether it stands in the text: also while the rest of the work is still being put in, so that words you save in that moment meet it. */
@@ -25,20 +26,20 @@ export function stayedNote(asked, what) {
   return `${ids.length} change${ids.length === 1 ? '' : 's'} stayed${shown}: you have written there since.`;
 }
 
-/** Finds the snapshot anchor `{ at, snap, base }` for `words` on change `c`, or null when no snapshot is kept. */
-export function snapAnchorFor(c, words) {
+/** Finds the line-hash trace `{ tr, lines }` for `words` on change `c`, or null when no trace is kept. */
+export function traceAnchorFor(c, words, maps = null) {
   const other = (words === c.instead ? c.words : c.instead) || '';
   const order = words === c.instead ? [c.now, c] : [c, c.now];
   for (const k of order) {
-    if (!k || typeof k.at !== 'number' || !k.snap) continue;
-    const base = readSnap(k.snap);
-    if (typeof base !== 'string' || k.at < 0 || k.at > base.length) continue;
-    if (words) {
-      if (!base.startsWith(words, k.at)) continue;
-      if (other.length > words.length && base.startsWith(other, k.at)) continue;
-      return { at: k.at, snap: k.snap, base };
-    }
-    if (!other || !base.startsWith(other, k.at)) return { at: k.at, snap: k.snap, base };
+    const tr = k?.tr;
+    if (!tr || typeof tr.map !== 'string') continue;
+    const lines = readLineMap(tr.map, maps);
+    if (!lines) continue;
+    const tw = traceWords(tr);
+    if (tw !== words) continue;
+    const oc0 = tr.oc0 ?? tr.c0;
+    if (words && other.length > words.length && tr.own?.length === 1 && tr.own[0].startsWith(other, oc0)) continue;
+    return { tr, lines };
   }
   return null;
 }
@@ -56,20 +57,26 @@ export function sentenceOf(c) {
   return [DONE.test(before) && (/\s$/.test(before) || /^\s/.test(own)) ? '' : l.replace(/^\s*(?:[-*+>]|\d+[.)])\s+/, ''), DONE.test(own) || (!own.trim() && !l) ? '' : r];
 }
 /** Where these words (its own, or those it took the place of) stand; -1 when they do not. Where no word is left, the place is known by what stands on both sides of it, or on one side by enough of it: but not when the other words, those of before or those it put there, are there already. */
-export function placeOf(text, c, words, cache = null) {
+export function placeOf(text, c, words, cache = null, maps = null) {
   const other = (words === c.instead ? c.words : c.instead) || '';
-  const hit = snapAnchorFor(c, words);
+  const hit = traceAnchorFor(c, words, maps);
   if (hit) {
-    const pos = carrySpan(hit.base, text, hit.at, hit.at + words.length, other, cache);
+    if (!words && other) {
+      const otherHit = traceAnchorFor(c, other, maps);
+      if (otherHit && carryTrace(otherHit.tr, otherHit.lines, text, words, cache) >= 0) return -1;
+    }
+    const pos = carryTrace(hit.tr, hit.lines, text, other, cache);
     if (pos >= 0 && words && other.length > words.length) {
+      const own0 = hit.tr.own?.[0] || '', oc0 = hit.tr.oc0 ?? hit.tr.c0;
       for (let k = other.indexOf(words); k >= 0; k = other.indexOf(words, k + 1)) {
-        if (pos >= k && text.startsWith(other, pos - k) && !(hit.at >= k && hit.base.startsWith(other, hit.at - k))) return -1;
+        const wasAlready = hit.tr.own?.length === 1 && oc0 >= k && own0.startsWith(other, oc0 - k);
+        if (pos >= k && text.startsWith(other, pos - k) && !wasAlready) return -1;
       }
     }
     return pos;
   }
 
-  // Legacy fallback (changes kept without a snapshot): identical to trial/next, no stricter.
+  // Legacy fallback (changes kept without a trace): identical to trial/next, no stricter.
   const within = (i) => { for (let k = other.indexOf(words); k >= 0; k = other.indexOf(words, k + 1)) if (other.length > words.length && i >= k && text.startsWith(other, i - k)) return true; return false; };
   if (letters(words)) { for (const k of known(c)) { const i = stands(text, { ...k, words }); if (i >= 0 && !within(i)) return i; } for (const k of known(c)) { const i = inItsLines(text, k, words); if (i >= 0 && !within(i)) return i; } return -1; }
   const core = other.trim(), next = (i) => letters(core) > 0 && (text.slice(i + words.length).trimStart().startsWith(core) || text.slice(0, i).trimEnd().endsWith(core));

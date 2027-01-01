@@ -28,7 +28,6 @@ import {
   withManuscriptLock,
 } from './paths.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
-import { loadSnaps, readSnap, rememberSnap } from '../../ui/desk/carry.js';
 
 export const SITTING_GAP_MS = 30 * 60 * 1000; // 30 minutes
 export const LARGE_DELETE_WORDS = 200;
@@ -202,43 +201,17 @@ export async function storeVersionText(archiveDir, msId, n, buf) {
   return { textFile: shortFile, rev };
 }
 
-const SNAP_HASH = /^[0-9a-f]{16}$/;
+const LEGACY_SNAP = /^snap-[0-9a-f]{16}\.md$/i;
 
-/** Stores normalized snapshot text once under `versions/text/snap-<hash>.md` and remembers it in memory. */
-export async function storeSnapText(archiveDir, msId, text) {
-  if (typeof text !== 'string') return null;
-  const h = rememberSnap(text);
-  const textDir = manuscriptVersionsTextDir(archiveDir, msId);
-  await ensureDir(textDir);
-  const snapPath = safeResolve(textDir, `snap-${h}.md`);
-  try {
-    await fs.access(snapPath);
-    return h;
-  } catch (err) {
-    if (!err || err.code !== 'ENOENT') throw err;
-  }
-  await atomicWriteFile(snapPath, Buffer.from(text, 'utf8'));
-  return h;
-}
-
-/** Loads any disk-stored snapshots for `hashes` under `versions/text/snap-<hash>.md` into memory and returns `{ [hash]: text }`. */
-export async function readSnapTexts(archiveDir, msId, hashes) {
-  const out = {};
-  const unique = [...new Set([...(hashes || [])].filter((h) => typeof h === 'string' && SNAP_HASH.test(h)))];
-  if (!unique.length) return out;
-  const textDir = manuscriptVersionsTextDir(archiveDir, msId);
-  await Promise.all(unique.map(async (h) => {
-    const cached = readSnap(h);
-    if (cached !== null) { out[h] = cached; return; }
-    try {
-      const raw = await fs.readFile(safeResolve(textDir, `snap-${h}.md`), 'utf8');
-      out[h] = raw;
-    } catch (err) {
-      if (err && err.code !== 'ENOENT') throw err;
-    }
+/** Removes any `versions/text/snap-*.md` files written by earlier trial builds so no whole copies remain on disk. */
+export async function removeLegacySnapFiles(archiveDir) {
+  const msRoot = safeResolve(archiveDir, 'manuscripts');
+  const dirs = await fs.readdir(msRoot, { withFileTypes: true }).catch(() => []);
+  await Promise.all(dirs.filter((d) => d.isDirectory()).map(async (d) => {
+    const textDir = safeResolve(msRoot, d.name, 'versions', 'text');
+    const files = await fs.readdir(textDir).catch(() => []);
+    await Promise.all(files.filter((f) => LEGACY_SNAP.test(f)).map((f) => fs.unlink(safeResolve(textDir, f)).catch(() => {})));
   }));
-  loadSnaps(out);
-  return out;
 }
 
 async function allocateVersionId(versionsDir, nowMs) {

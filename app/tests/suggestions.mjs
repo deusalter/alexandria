@@ -120,13 +120,16 @@ await check('a suggestion never jumps onto a look-alike block when its own block
   const miraTobit = '## Mira\n\n- Eyes: grey\n- Hair: black\n\n## Tobit\n\n- Eyes: brown\n- Hair: red';
   const salGrey = '\n\n## Sal\n\n- Eyes: grey\n- Hair: black';
   const sug = proposal({ words: '- Eyes: grey', instead: '- Eyes: green' }, miraTobit, 0, miraTobit.length);
-  ok(sug && typeof sug.snap === 'string' && sug.snap.length === 16, 'suggestion records snapshot hash');
+  ok(sug && sug.tr && typeof sug.tr.map === 'string' && sug.tr.map.length === 16, 'suggestion records line-hash trace');
   const caseA = miraTobit.replace('- Hair: black', '- Hair: black, cut short') + salGrey;
   equal(locate(caseA, sug), caseA.indexOf('grey'), 'Case A suggestion stays on Mira when Hair is edited and Sal is added');
   const caseB = '## Tobit\n\n- Eyes: brown\n- Hair: red' + salGrey;
   equal(locate(caseB, sug), -1, 'Case B suggestion never jumps to Sal when Mira is cut');
   const dupMira = '## Mira\n\n- Eyes: grey\n- Hair: black\n\n- Eyes: grey\n- Hair: black\n\n## Tobit\n\n- Eyes: brown\n- Hair: red';
   equal(locate(dupMira, sug), -1, 'suggestion refuses when two matching copies stand under the same heading');
+  // Rewritten line with a different label before ":" or dropped words refuses.
+  const fieldReplaced = miraTobit.replace('- Eyes: grey', '- Coat: grey');
+  equal(locate(fieldReplaced, sug), -1, 'suggestion refuses when line label before colon changed');
 
   // Plain prose whose paragraphs begin with "She": suggestion survives adding a paragraph below, adding a sentence at end, editing or cutting the next paragraph.
   const prose = 'The ferry came in late that evening.\n\nShe had meant to be at the quay before dark.\n\nShe counted the ropes twice and found one short.\n\nHe said nothing about the ledger.\n\nShe went home by the long way.';

@@ -1,8 +1,8 @@
 // An agent's hand on a text: what it hands in, where exactly each change stands, and how it goes in and comes out again.
 // Nothing here reads or writes a file. A text is always with plain line ends; `asItWas` gives a file its own back.
-import { carryStandsAs, rememberSnap } from '../../ui/desk/carry.js';
+import { carryTraceStandsAs, rememberLineMap } from '../../ui/desk/carry.js';
 import { anchor, locate, reworded, runs } from '../../ui/desk/passage.js';
-import { known, placeOf, snapAnchorFor } from '../../ui/team/near.js';
+import { known, placeOf, traceAnchorFor } from '../../ui/team/near.js';
 import { placesOf } from '../../ui/desk/withheld.js';
 import { wordsIn } from '../../ui/studio/count.js';
 import { curled, flat, guarded } from '../manuscripts/suggestions.mjs';
@@ -168,7 +168,13 @@ const swap = (text, c, from, to, cache) => { const i = placeOf(text, c, from, ca
 function each(text, list, one) { const done = []; let left = list; for (let more = true; more && left.length;) { more = false; left = left.filter((c) => { const next = one(text, c); if (next === null) return true; text = next; done.push(c.id); more = true; return false; }); } return { text, done }; }
 const filled = (c) => !c.before && !c.after && !has(c.words);       // it was the first there was
 export const putIn = (text, list) => each(text, list, (t, c) => (!filled(c) ? swap(t, c, c.words, c.instead) : has(t) ? null : c.instead));
-export const takeOut = (text, list) => each(text, [...list].reverse(), (t, c) => (!filled(c) ? swap(t, c, c.instead, c.words) : t.trim() === c.instead.trim() ? c.words : swap(t, c, c.instead.trim(), '')));
+export const takeOut = (text, list) => {
+  if (list.length > 1 && list.every((c) => !filled(c))) {
+    const r = turned(text, list.map((c) => ({ ...c, state: 'made' })), list.map((c) => c.id), true);
+    return { text: r.text, done: r.done };
+  }
+  return each(text, [...list].reverse(), (t, c) => (!filled(c) ? swap(t, c, c.instead, c.words) : t.trim() === c.instead.trim() ? c.words : swap(t, c, c.instead.trim(), '')));
+};
 /** Where several stand at one and the same place, because nothing is left of them there, each keeps its turn: `seat`, counted from the second. */
 export function seated(list, turn) { for (const x of list) { const n = list.filter((y) => y.at === x.at && turn(y) < turn(x)).length; if (n) x.seat = n; else delete x.seat; } return list; }
 /**
@@ -188,31 +194,31 @@ export function turned(text, all, ids, back) {
     }
   }
   const found = seated(it.filter((x) => x.at >= 0), (x) => x.k);
-  const outSnap = rememberSnap(text);
-  return { text, done, beside: new Map(found.filter((x) => !filled(x.c)).map((x) => { const { before, after, at, snap } = anchor(text, x.at, x.at + x.now.length, outSnap); return [x.c.id, { before, after, at, snap, seat: x.seat }]; })) };
+  const outMap = rememberLineMap(text);
+  return { text, done, beside: new Map(found.filter((x) => !filled(x.c)).map((x) => { const { before, after, at, tr } = anchor(text, x.at, x.at + x.now.length, outMap); return [x.c.id, { before, after, at, ...(tr && { tr }), seat: x.seat }]; })) };
 }
 /** Whether these words (its own, or those it took the place of) stand there with exactly what stood on both sides of them. */
-export const standsAs = (text, c, words, cache = null) => {
+export const standsAs = (text, c, words, cache = null, maps = null) => {
   const from = words === c.instead ? c.words : c.instead;
-  const hit = snapAnchorFor(c, from);
-  if (hit) return carryStandsAs(hit.base, text, hit.at, hit.at + from.length, words, cache);
+  const hit = traceAnchorFor(c, from, maps);
+  if (hit) return carryTraceStandsAs(hit.tr, hit.lines, text, words, cache);
   return known(c).some((k) => { const l = k.before.slice(-24), r = k.after.slice(0, 24), i = once(text, l + words + r); return i >= 0 && (l.length === 24 || i === 0) && (r.length === 24 || i + (l + words + r).length === text.length); });
 };
 
 /** Laid into the text by their places, which were all found in it; `to` is where each stands afterwards. Of two that cross, the second is not made. */
 export function layIn(text, list) {
   const sorted = [...list].sort((a, b) => a.at - b.at || a.words.length - b.words.length), done = [], crossed = [], ends = (c) => c.at + c.words.length;
-  const inSnap = rememberSnap(text);
+  const inMap = rememberLineMap(text);
   // The last paragraph goes with the empty line before it, any other with the one after it, and so do the lines of a list with their break and sentences with their space. When both go, that gap is only one: those before the last take the one before them too, or the last leaves it.
   const share = (c) => {
     const gap = c.instead ? '' : /^(?:\n\n|\n| )/.exec(c.words)?.[0] || '', g = gap.length, goes = (d) => !d.instead && d.words.endsWith(gap); if (!gap || ends(done.at(-1)) !== c.at + g || !goes(done.at(-1))) return null;
-    let k = done.length - 1; while (k > 0 && ends(done[k - 1]) === done[k].at && goes(done[k - 1])) k--; const at = done[k].at - g; if (at < 0 || text.slice(at, at + g) !== gap || (k > 0 && ends(done[k - 1]) > at)) return { ...c, ...anchor(text, c.at + g, ends(c), inSnap) };
-    for (; k < done.length; k++) done[k] = { ...done[k], ...anchor(text, done[k].at - g, ends(done[k]) - g, inSnap) }; return c;
+    let k = done.length - 1; while (k > 0 && ends(done[k - 1]) === done[k].at && goes(done[k - 1])) k--; const at = done[k].at - g; if (at < 0 || text.slice(at, at + g) !== gap || (k > 0 && ends(done[k - 1]) > at)) return { ...c, ...anchor(text, c.at + g, ends(c), inMap) };
+    for (; k < done.length; k++) done[k] = { ...done[k], ...anchor(text, done[k].at - g, ends(done[k]) - g, inMap) }; return c;
   };
   for (const c of sorted) { const it = done.length && c.at < ends(done.at(-1)) ? share(c) : c; if (it) done.push(it); else crossed.push(c); }
   let out = text, more = 0; for (const c of [...done].reverse()) out = out.slice(0, c.at) + c.instead + out.slice(c.at + c.words.length);
-  const outSnap = rememberSnap(out);
-  const beside = done.map(({ now, ...c }) => { const at = c.at + more; more += c.instead.length - c.words.length; const { before, after } = anchor(out, at, at + c.instead.length, outSnap); return { ...c, snap: c.snap || inSnap, to: at, now: { before, after, at, snap: outSnap } }; }); return { text: out, done: beside, crossed };
+  const outMap = rememberLineMap(out);
+  const beside = done.map(({ now, ...c }) => { const at = c.at + more; more += c.instead.length - c.words.length; const { before, after, tr } = anchor(out, at, at + c.instead.length, outMap); return { ...c, to: at, now: { before, after, at, ...(tr && { tr }) } }; }); return { text: out, done: beside, crossed };
 }
 /** Whether so much would go that you should see it first: the chapter, half of it, or more than two hundred words. */
 const A_PASSAGE = 25;
