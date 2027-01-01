@@ -109,7 +109,7 @@ export function humanPrivacyLabel(raw) {
   const s = typeof raw === 'string' ? raw.trim() : '';
   if (!s) return '';
   if (s.startsWith('note:')) {
-    const rel = s.slice(5).trim().replace(/[#].*$/, '').replace(/:\d+(?:-\d+)?$/, '');
+    const rel = withoutPlace(s.slice(5).trim().replace(/:\d+(?:-\d+)?$/, ''));
     const base = rel.split('/').filter(Boolean).pop() || rel;
     return base.replace(/\.(?:md|markdown|txt)$/i, '') || base;
   }

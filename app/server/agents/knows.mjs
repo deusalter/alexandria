@@ -1600,6 +1600,23 @@ async function loadMentionedChapters(archiveDir, msId, prompt, { excludeChapterN
 const STUDIO_PEOPLE_NOTE_RE = /(?:^|\/)(?:characters?|people|cast|persons?|protagonists?|bios?)\//i;
 const STUDIO_PERSON_ASK_RE = /\b(?:what do we know about|what is known about|tell me about|who is|who was|notes?\s+(?:on|about)|everything about|details?\s+(?:on|about)|remind me about)\s+([^?!.,;\n]{2,60})/gi;
 const PERSON_TRAIL_RE = /\s+\b(?:so far|in (?:this|the) (?:draft|novel|book|story|chapter)|here|now|yet|right now|at this point)\b.*$/i;
+const STUDIO_BODY_SCAN_LIMIT = 60;
+
+export function escapeRegExp(s) {
+  return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function safeWordRegex(term, flags = 'iu') {
+  const clean = String(term || '').trim();
+  if (!clean) return null;
+  try {
+    const lead = /^[\p{L}\p{N}]/u.test(clean) ? '(?<![\\p{L}\\p{N}])' : '(?<!\\S)';
+    const tail = /[\p{L}\p{N}]$/u.test(clean) ? '(?![\\p{L}\\p{N}])' : '(?!\\S)';
+    return new RegExp(`${lead}${escapeRegExp(clean)}${tail}`, flags);
+  } catch {
+    return null;
+  }
+}
 
 function clipAtParagraph(raw, maxChars) {
   const s = String(raw || '').replace(/\r\n/g, '\n').trim();
@@ -1646,7 +1663,8 @@ function extractPersonQueries(promptStr) {
   for (const m of src.matchAll(STUDIO_PERSON_ASK_RE)) {
     const phrase = (m[1] || '').trim();
     add(phrase);
-    for (const part of phrase.split(/\s+/)) {
+    for (const rawPart of phrase.split(/\s+/)) {
+      const part = rawPart.replace(/^[\s"'“”‘’*_~`()[\]{}:;,.!?]+|[\s"'“”‘’*_~`()[\]{}:;,.!?]+$/g, '');
       if (part.length >= 3 && !isEverydayNoteTitle(part, { isPerson: true }) && !COMMON_CAPS.has(part.toLowerCase())) {
         add(part);
       }
@@ -1660,7 +1678,8 @@ function excerptAroundTerms(raw, terms, maxChars) {
   if (clean.length <= maxChars) return clean;
   const paras = clean.split(/\n\s*\n+/).map((p) => p.trim()).filter(Boolean);
   if (!terms.length || paras.length <= 1) return clipAtParagraph(clean, maxChars).text;
-  const regexes = terms.map((t) => new RegExp(`(?<![\\p{L}\\p{N}])${t.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu'));
+  const regexes = terms.map((t) => safeWordRegex(t, 'iu')).filter(Boolean);
+  if (!regexes.length) return clipAtParagraph(clean, maxChars).text;
   const hitIndices = [];
   for (let i = 0; i < paras.length; i++) {
     if (regexes.some((re) => re.test(paras[i]))) hitIndices.push(i);
@@ -1714,13 +1733,13 @@ async function loadStudioNamedNotes(archiveDir, { texts, prompt = '', novelFolde
   const joinedText = texts.filter(Boolean).join('\n');
   const promptStr = String(prompt || '');
   const personQueries = extractPersonQueries(promptStr);
-  const personRegexes = personQueries.map((q) => new RegExp(`(?<![\\p{L}\\p{N}])${q.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu'));
+  const personRegexes = personQueries.map((q) => safeWordRegex(q, 'iu')).filter(Boolean);
   const excludeLower = excludeNoteRel ? String(excludeNoteRel).toLowerCase() : null;
 
   // Resolve wikilinks AND living-core project notes whose title/stem/aliases/headings/body match the prompt or chapter text (never old paper!).
-  const { resolvedEntries, personBodyCandidates } = await withArchiveIndex(archiveDir, async (idx) => {
+  const { resolvedEntries, personBodyCandidates, bodyScanTotal } = await withArchiveIndex(archiveDir, async (idx) => {
     await idx.sync();
-    if (!idx.db) return { resolvedEntries: [], personBodyCandidates: [] };
+    if (!idx.db) return { resolvedEntries: [], personBodyCandidates: [], bodyScanTotal: 0 };
     const rows = idx.db.prepare('SELECT rel_path, file_name, title, aliases_json, headings_json FROM linked_notes').all();
     const byKey = new Map();
     for (const r of rows) {
@@ -1795,11 +1814,13 @@ async function loadStudioNamedNotes(archiveDir, { texts, prompt = '', novelFolde
       }
     }
 
+    bodyScanPool.sort((a, b) => compareNoteOrder(a, b, folders));
     return {
       resolvedEntries: [...ranked.entries()]
         .sort((a, b) => (a[1].prio - b[1].prio) || (b[1].hits - a[1].hits) || compareNoteOrder(a[0], b[0], folders))
         .map(([rel, info]) => ({ rel, prio: info.prio, bodyMatch: info.bodyMatch, hits: info.hits })),
-      personBodyCandidates: bodyScanPool.slice(0, 40),
+      personBodyCandidates: bodyScanPool.slice(0, STUDIO_BODY_SCAN_LIMIT),
+      bodyScanTotal: bodyScanPool.length,
     };
   });
 
@@ -1829,8 +1850,10 @@ async function loadStudioNamedNotes(archiveDir, { texts, prompt = '', novelFolde
       if (!body) continue;
       let hits = 0;
       for (const re of personRegexes) {
-        const gRe = new RegExp(re.source, 'giu');
-        hits += (body.match(gRe) || []).length;
+        try {
+          const gRe = new RegExp(re.source, 'giu');
+          hits += (body.match(gRe) || []).length;
+        } catch {}
       }
       if (hits > 0) {
         bodyHits.push({ rel, prio: 1.5, bodyMatch: true, hits });
@@ -1871,7 +1894,10 @@ async function loadStudioNamedNotes(archiveDir, { texts, prompt = '', novelFolde
     });
     if (chars >= budget - 120) break;
   }
-  return { notes, chars };
+  const notesSearchPartial = personRegexes.length > 0 && bodyScanTotal > personBodyCandidates.length
+    ? { searched: personBodyCandidates.length, total: bodyScanTotal }
+    : null;
+  return { notes, chars, notesSearchPartial };
 }
 
 async function loadStudioRejectedChanges(archiveDir, { msId, chapNum, chapterId, leftOutSet, budget }) {
@@ -2019,6 +2045,7 @@ export async function gatherContext(
             });
         const allQ = [...partB.relevant, ...partB.otherQuestions];
         let namedNotes = [];
+        let notesSearchPartial = null;
         let mentionedChapters = [];
         let omittedChapters = [];
         let fChars = 0;
@@ -2032,7 +2059,7 @@ export async function gatherContext(
               isExcluded: noteIsExcluded,
               leftOutSet,
               budget: Math.min(3600, fRoom),
-            });
+            }).catch(() => ({ chapters: [], omitted: [], chars: 0 }));
             mentionedChapters = resChaps.chapters;
             omittedChapters = resChaps.omitted;
             fChars += resChaps.chars;
@@ -2050,8 +2077,9 @@ export async function gatherContext(
               archiveMap,
               leftOutSet,
               budget: Math.min(2400, notesRoom),
-            });
+            }).catch(() => ({ notes: [], chars: 0, notesSearchPartial: null }));
             namedNotes = resNotes.notes;
+            notesSearchPartial = resNotes.notesSearchPartial || null;
             fChars += resNotes.chars;
           }
         }
@@ -2094,6 +2122,7 @@ export async function gatherContext(
           earlierThreads: partB.relevant,
           otherQuestions: partB.otherQuestions,
           namedNotes,
+          ...(notesSearchPartial ? { notesSearchPartial } : {}),
           mentionedChapters,
           omittedChapters,
           contextItems: [...noteBlocks, ...partB.relevant, ...partB.otherQuestions, ...mentionedChapters, ...namedNotes],
@@ -2412,6 +2441,7 @@ export async function gatherContext(
     const bChars = partB.chars;
 
     let namedNotes = [];
+    let notesSearchPartial = null;
     let mentionedChapters = [];
     let omittedChapters = [];
     let rejectedChanges = [];
@@ -2432,7 +2462,7 @@ export async function gatherContext(
           isExcluded: isMsExcluded,
           leftOutSet,
           budget: Math.min(3600, fRoom - fChars),
-        });
+        }).catch(() => ({ chapters: [], omitted: [], chars: 0 }));
         mentionedChapters = resChaps.chapters;
         omittedChapters = resChaps.omitted;
         fChars += resChaps.chars;
@@ -2449,8 +2479,9 @@ export async function gatherContext(
           archiveMap,
           leftOutSet,
           budget: Math.min(extractPersonQueries(prompt).length > 0 ? 4200 : 3200, notesRoom),
-        });
+        }).catch(() => ({ notes: [], chars: 0, notesSearchPartial: null }));
         namedNotes = resNotes.notes;
+        notesSearchPartial = resNotes.notesSearchPartial || null;
         fChars += resNotes.chars;
       }
       const rejRoom = Math.max(0, fRoom - fChars);
@@ -2461,7 +2492,7 @@ export async function gatherContext(
           chapterId,
           leftOutSet,
           budget: Math.min(900, rejRoom),
-        });
+        }).catch(() => ({ items: [], chars: 0 }));
         rejectedChanges = resRej.items;
         fChars += resRej.chars;
       }
@@ -2533,6 +2564,7 @@ export async function gatherContext(
       mentionedChapters,
       omittedChapters,
       namedNotes,
+      ...(notesSearchPartial ? { notesSearchPartial } : {}),
       rejectedChanges,
       contextItems,
       searchTerms,

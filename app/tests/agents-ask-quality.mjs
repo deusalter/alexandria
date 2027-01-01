@@ -129,6 +129,8 @@ try {
   await setFolderAgentAccess(tmpDir, 'Journal private', false);
   await fs.writeFile(path.join(tmpDir, 'memory', 'notes', 'Private Diary.md'), '# Private Diary\n\nSecret individual note.\n', 'utf8');
   await setExclusion(tmpDir, 'note:Private Diary.md', true);
+  await fs.writeFile(path.join(tmpDir, 'memory', 'notes', 'C# tips.md'), '# C# tips\n\nPrivate language notes.\n', 'utf8');
+  await setExclusion(tmpDir, 'note:C# tips.md', true);
 
   // --- Fixture for (d): manuscript with a folder of notes about a person ---
   await fs.writeFile(path.join(tmpDir, 'manuscripts', 'ms-harbour', 'manuscript.json'), JSON.stringify({
@@ -299,6 +301,25 @@ try {
     const singleErr = singleRefused.json?.error || singleRefused.text;
     assert.ok(!singleErr.includes('note:') && !singleErr.includes('.md'), `single note refusal omits raw ref (${singleErr})`);
     assert.ok(singleErr.includes('Private Diary'), `single note refusal names the note (${singleErr})`);
+
+    // A note with `#` in its name (`C# tips.md`) keeps the full name instead of cutting at `#`.
+    const hashPrev = await api('POST', '/api/privacy/preview', {
+      agent: 'claude',
+      place: 'notes',
+      prompt: 'Read these tips.',
+      anchor: { ref: 'note:C# tips.md' },
+    });
+    assert.equal(hashPrev.status, 200, hashPrev.text);
+    assert.equal(hashPrev.json.allowed, false, 'C# tips is refused');
+    assert.ok(hashPrev.json.blockedReason.includes('C# tips'), `refusal keeps full C# tips name (${hashPrev.json.blockedReason})`);
+    const hashRefused = await api('POST', '/api/conversations', {
+      agent: 'claude',
+      place: 'notes',
+      prompt: 'Read these tips.',
+      anchor: { ref: 'note:C# tips.md' },
+    });
+    assert.equal(hashRefused.status, 403, hashRefused.text);
+    assert.ok((hashRefused.json?.error || hashRefused.text).includes('C# tips'), `403 keeps full C# tips name (${hashRefused.text})`);
   }
 
   // --- Test (d): Draft "what do we know about <person>" brings notes about that person in the draft's folder ---
@@ -317,6 +338,71 @@ try {
     assert.ok(prompt.includes('MARA_PLOT_BODY_TOKEN'), 'brings paragraph mentioning the person inside a long plot note');
     assert.ok(!prompt.includes('MARA_LEFTOUT_TOKEN'), 'respects per-draft leave-out on person notes');
     assert.ok(!prompt.includes('MARA_PRIVATE_TOKEN'), 'respects private folder on person notes');
+
+    // Special regex characters (brackets, asterisk, ++, dot inside bracket) never break asking, preview, or follow-ups.
+    const specialQuestions = [
+      { q: 'Who is Mara (see ch. 3)?', expectMara: true },
+      { q: 'What do we know about Mara :)', expectMara: true },
+      { q: 'Who is *Mara*?', expectMara: true },
+      { q: 'Tell me about Mara (the clerk', expectMara: true },
+      { q: 'Notes on C++ for Mara', expectMara: true },
+      { q: 'Tell me about the ending (the last page, e.g. the bell)', expectMara: false },
+    ];
+    for (const { q, expectMara } of specialQuestions) {
+      const prev = await api('POST', '/api/privacy/preview', {
+        agent: 'claude',
+        place: 'studio',
+        prompt: q,
+        anchor: { ref: 'ms-harbour/01', textId: 'ms-harbour/01' },
+      });
+      assert.equal(prev.status, 200, `preview failed for "${q}": ${prev.text}`);
+      assert.equal(prev.json?.allowed, true, `preview should allow "${q}"`);
+
+      const askIdx = seen.length;
+      const ask = await api('POST', '/api/conversations', {
+        agent: 'claude',
+        place: 'studio',
+        prompt: q,
+        anchor: { ref: 'ms-harbour/01', textId: 'ms-harbour/01' },
+      });
+      assert.equal(ask.status, 200, `ask failed for "${q}": ${ask.text}`);
+      if (expectMara) {
+        assert.ok(seen[askIdx].prompt.includes('MARA_PAGE_FACT_TOKEN'), `ask "${q}" still finds Mara note`);
+      }
+
+      const convId = ask.json?.conversation?.id || ask.json?.id;
+      assert.ok(convId, `conversation id returned for "${q}"`);
+      const followIdx = seen.length;
+      const follow = await api('POST', `/api/conversations/${encodeURIComponent(convId)}/turns`, {
+        agent: 'claude',
+        prompt: q,
+        anchor: { ref: 'ms-harbour/01', textId: 'ms-harbour/01' },
+      });
+      assert.equal(follow.status, 200, `follow-up failed for "${q}": ${follow.text}`);
+      if (expectMara) {
+        assert.ok(seen[followIdx].prompt.includes('MARA_PAGE_FACT_TOKEN'), `follow-up "${q}" still finds Mara note`);
+      }
+    }
+
+    // Large folder (> 60 extra notes): notes matched by name are still found, and prompt tells the agent body search was partial.
+    for (let i = 1; i <= 65; i++) {
+      await fs.writeFile(
+        path.join(tmpDir, 'memory', 'notes', 'Harbour Novel', `Extra Note ${String(i).padStart(3, '0')}.md`),
+        `# Extra Note ${i}\n\nRoutine harbour log entry ${i}.\n`,
+        'utf8',
+      );
+    }
+    const bigIdx = seen.length;
+    const bigAsk = await api('POST', '/api/conversations', {
+      agent: 'claude',
+      place: 'studio',
+      prompt: 'What do we know about Mara?',
+      anchor: { ref: 'ms-harbour/01', textId: 'ms-harbour/01' },
+    });
+    assert.equal(bigAsk.status, 200, bigAsk.text);
+    const bigPrompt = seen[bigIdx].prompt;
+    assert.ok(bigPrompt.includes('MARA_PAGE_FACT_TOKEN'), 'still finds Mara by name in a large folder');
+    assert.ok(bigPrompt.includes('were searched by text for this question'), 'tells agent when a large folder was only searched in part by text');
   }
 
   console.log('All 0.2.13 Ask quality checks (a)-(d) passed');

@@ -557,6 +557,10 @@ function formatManuscriptMaterialLines(knowsCtx, { anchor = null } = {}) {
     mat.push('', 'Notes for this project (reference material):');
     for (const n of knowsCtx.namedNotes) mat.push(`[${n.title}] ${n.text}`);
   }
+  if (knowsCtx.notesSearchPartial?.total > knowsCtx.notesSearchPartial?.searched) {
+    const { searched, total } = knowsCtx.notesSearchPartial;
+    mat.push('', `Only the first ${searched} of ${total} other notes in this project's folder were searched by text for this question; use search_archive to look through the rest.`);
+  }
   if ((Array.isArray(knowsCtx.mentionedChapters) && knowsCtx.mentionedChapters.length > 0) || (Array.isArray(knowsCtx.omittedChapters) && knowsCtx.omittedChapters.length > 0)) {
     const chaps = knowsCtx.mentionedChapters || [];
     const omitted = knowsCtx.omittedChapters || [];
@@ -609,6 +613,10 @@ function formatNoteMaterialLines(knowsCtx, { anchor = null, useMcp = false } = {
   if (Array.isArray(knowsCtx.namedNotes) && knowsCtx.namedNotes.length > 0) {
     mat.push('', 'Linked notes:');
     for (const n of knowsCtx.namedNotes) mat.push(`[${n.title}] ${n.text}`);
+  }
+  if (knowsCtx.notesSearchPartial?.total > knowsCtx.notesSearchPartial?.searched) {
+    const { searched, total } = knowsCtx.notesSearchPartial;
+    mat.push('', `Only the first ${searched} of ${total} other notes in this project's folder were searched by text for this question${useMcp ? '; use search_archive to look through the rest' : ''}.`);
   }
   if ((Array.isArray(knowsCtx.mentionedChapters) && knowsCtx.mentionedChapters.length > 0) || (Array.isArray(knowsCtx.omittedChapters) && knowsCtx.omittedChapters.length > 0)) {
     const chaps = knowsCtx.mentionedChapters || [];
