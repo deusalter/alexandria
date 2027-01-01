@@ -132,6 +132,13 @@ await check('a suggestion never jumps onto a look-alike block when its own block
   equal(locate(caseB, sug), -1, 'Case B suggestion never jumps to Sal when Mira is cut');
   const dupMira = '## Mira\n\n- Eyes: grey\n- Hair: black\n\n- Eyes: grey\n- Hair: black\n\n## Tobit\n\n- Eyes: brown\n- Hair: red';
   equal(locate(dupMira, sug), -1, 'suggestion refuses when two matching copies stand under the same heading');
+
+  // A passage with unique text on one side and >2000 chars of repeated text on the other still locates cleanly.
+  const repeatedTail = 'Nobody came that day either, and the pans lay white.\n\n'.repeat(60);
+  const withTail = 'The carts stood ready.\n\nHis brown eyes went to the door.\n\n' + repeatedTail;
+  const tailAt = withTail.indexOf('His brown eyes went to the door.');
+  const tailAnchor = anchor(withTail, tailAt, tailAt + 32);
+  equal(locate(withTail, tailAnchor), tailAt, 'unique left locates cleanly beside a >2000-char repeated tail');
 });
 
 resetConversationRunner(); for (const s of servers) await (s.close?.() ?? s.stop?.()); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); console.log(`failed: ${failed}`); process.exit(failed ? 1 : 0);

@@ -224,8 +224,8 @@ export function locate(text, p) {
       const leftOk = needB > 0 && lb >= needB && onceUnder(text, pathAt, p.under, leftKey, true);
       const rightOk = needA > 0 && la >= needA && onceUnder(text, pathAt, p.under, rightKey, false);
       if (!leftOk && !rightOk) continue;
-      const leftAtBound = !needB && lb === before.length && i === before.length;
-      const rightAtBound = !needA && la === after.length && i + p.words.length + la === text.length;
+      const leftAtBound = !needB && lb === before.length && ((p.before || '').length >= NEAR || i === before.length);
+      const rightAtBound = !needA && la === after.length && ((p.after || '').length >= NEAR || i + p.words.length + la === text.length);
       const floor = Math.min(12, before.length + after.length);
       if ((leftOk && rightOk) || (leftOk && rightAtBound) || (rightOk && leftAtBound)) {
         if (lb + la >= floor) matches.push(i);
