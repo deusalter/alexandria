@@ -44,25 +44,30 @@ const { work } = await importEpubApi(
     title: 'Meridian Ledger',
     author: 'Clara Finch',
     year: '1898',
-    chapters: [{ title: 'Chapter 1. The Observatory Hill', body }],
+    chapters: [
+      { title: 'Chapter 1. The Observatory Hill', body },
+      { title: 'Chapter 2. The Transit Room', body },
+    ],
   }),
   'meridian-margin-q.epub',
 );
 
 const meta = JSON.parse(fs.readFileSync(path.join(srv.archiveDir, 'books', work.id, 'meta.json'), 'utf8'));
 const chId = meta.toc[0].textId;
+const ch2Id = meta.toc[1].textId;
 
-// Seed 6 questions on nearby early paragraphs so margin auto-folds in scrolled view, and renders narrow signs on 1280 facing pages!
+// Seed 6 questions on nearby early paragraphs in Chapter 1 so margin auto-folds in scrolled view,
+// and 2 spaced questions in Chapter 2 so unfolded margin cards are checked cleanly.
 const seedSummons = (s) => put(`summons/${s.id}.json`, JSON.stringify(s));
 const questions = [
-  { id: 's-m1', block: 1, agent: 'claude', prompt: 'Why did they swing the dome before dawn?', answer: 'Thermal equilibrium between inside and outside air keeps star images sharp before sunrise, avoiding shimmering distortion from daytime heat stored in the stone.' },
-  { id: 's-m2', block: 1, agent: 'codex', prompt: 'What was the brass eyepiece calibrated for?', answer: 'Micrometer threads inside the focal plane measured angular separations in arc-seconds across meridian transits.' },
-  { id: 's-m3', block: 2, agent: 'claude', prompt: 'Why record barometric pressure alongside transit times?', answer: 'Atmospheric refraction bends starlight near the horizon proportionally to air density, which depends on both barometer height and thermometer reading.' },
-  { id: 's-m4', block: 2, agent: 'antigravity', prompt: 'How did a sidereal clock differ from mean solar time?', answer: 'A sidereal clock gains nearly four minutes each solar day so that its hands always match the right ascension crossing the local meridian.' },
-  { id: 's-m5', block: 3, agent: 'claude', kind: 'explain', prompt: 'Explain this passage', quote: 'the steady tick of the sidereal clock', answer: 'Sidereal time tracks Earth’s rotation relative to distant stars rather than the Sun, making meridian transits repeat at the same dial reading each night.' },
-  { id: 's-m6', block: 3, agent: 'claude', two: ['claude', 'codex'], prompt: 'Was the linen ledger archived annually?', answer: 'Bound transit ledgers were typically stored in the observatory library at year end.' },
-  { id: 's-m7', block: 12, agent: 'claude', prompt: 'Why note the chill of the iron rail?', answer: 'Tube and mounting contraction shift the collimation slightly as temperature drops through the night.' },
-  { id: 's-m8', block: 15, agent: 'claude', two: ['claude', 'codex'], prompt: 'Did two observers share one ledger?', answer: 'Usually one assistant entered the readings while the meridian observer called out the transit seconds.' },
+  { id: 's-m1', ch: chId, block: 1, agent: 'claude', prompt: 'Why did they swing the dome before dawn?', answer: 'Thermal equilibrium between inside and outside air keeps star images sharp before sunrise, avoiding shimmering distortion from daytime heat stored in the stone.' },
+  { id: 's-m2', ch: chId, block: 1, agent: 'codex', prompt: 'What was the brass eyepiece calibrated for?', answer: 'Micrometer threads inside the focal plane measured angular separations in arc-seconds across meridian transits.' },
+  { id: 's-m3', ch: chId, block: 2, agent: 'claude', prompt: 'Why record barometric pressure alongside transit times?', answer: 'Atmospheric refraction bends starlight near the horizon proportionally to air density, which depends on both barometer height and thermometer reading.' },
+  { id: 's-m4', ch: chId, block: 2, agent: 'antigravity', prompt: 'How did a sidereal clock differ from mean solar time?', answer: 'A sidereal clock gains nearly four minutes each solar day so that its hands always match the right ascension crossing the local meridian.' },
+  { id: 's-m5', ch: chId, block: 3, agent: 'claude', kind: 'explain', prompt: 'Explain this passage', quote: 'the steady tick of the sidereal clock', answer: 'Sidereal time tracks Earth’s rotation relative to distant stars rather than the Sun, making meridian transits repeat at the same dial reading each night.' },
+  { id: 's-m6', ch: chId, block: 3, agent: 'claude', two: ['claude', 'codex'], prompt: 'Was the linen ledger archived annually?', answer: 'Bound transit ledgers were typically stored in the observatory library at year end.' },
+  { id: 's-m7', ch: ch2Id, block: 2, agent: 'claude', prompt: 'Why note the chill of the iron rail?', answer: 'Tube and mounting contraction shift the collimation slightly as temperature drops through the night.' },
+  { id: 's-m8', ch: ch2Id, block: 10, agent: 'claude', two: ['claude', 'codex'], prompt: 'Did two observers share one ledger?', answer: 'Usually one assistant entered the readings while the meridian observer called out the transit seconds.' },
 ];
 
 for (const q of questions) {
@@ -76,9 +81,9 @@ for (const q of questions) {
     response: [q.answer],
     anchor: {
       workId: work.id,
-      textId: chId,
-      block: `${chId}:${q.block}`,
-      ref: `${chId}:${q.block}`,
+      textId: q.ch,
+      block: `${q.ch}:${q.block}`,
+      ref: `${q.ch}:${q.block}`,
       start: 0,
       quote: q.quote || `Paragraph ${q.block}. In the long quiet hours before dawn`,
     },
@@ -180,17 +185,13 @@ try {
   await runner.check('Unfolded margin answers put the question first, then the answer (Proof night, Mordant day, Legenda night)', async () => {
     for (const [theme, light] of [['proof', 'night'], ['mordant', 'day'], ['legenda', 'night']]) {
       await page.setViewportSize({ width: 1920, height: 1080 });
-      await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=${light}&nohint#reader/${chId}`, { waitUntil: 'load' });
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=${light}&nohint#reader/${ch2Id}`, { waitUntil: 'load' });
       await page.waitForSelector('.book .blk');
       if (await page.locator('.book.turned').count()) {
         await page.click('.read-foot button:text-is("Pages")');
         await page.waitForSelector('.book.scrolled .blk');
       }
-      await page.waitForFunction(() => document.querySelectorAll('.book .margin .gloss').length >= 8);
-      // Scroll to paragraph 12 so the uncrowded single-agent & two-agent glosses are unfolded in sight.
-      await page.evaluate(() => {
-        document.querySelector('[data-block$=":12"]')?.scrollIntoView({ block: 'center' });
-      });
+      await page.waitForFunction(() => document.querySelectorAll('.book .margin .gloss').length >= 2);
       await waitForCondition(() => page.evaluate(() =>
         [...document.querySelectorAll('.book .margin .gloss:not(.folded):not(.ex-sign)')].some((el) => /chill of the iron rail/i.test(el.textContent || ''))
       ), `expected unfolded Ask gloss in ${theme}/${light}`, 6000);
