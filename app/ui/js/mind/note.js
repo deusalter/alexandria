@@ -90,6 +90,7 @@ export async function note(P, at) {
   if (!P.beside) state.about = { ask: () => P.work?.ask(), get ref() { return P.path && P.page.isConnected ? 'note:' + P.path : null; }, get title() { return P.path ? stem(P.path) : ''; } };
   const madeHere = !P.path;
   let { mtime, rev, saved } = mine || { mtime: n.mtimeMs, rev: n.rev || null, saved: n.content },
+    bornMs = n.birthtimeMs ?? null,
     back = null,
     busy = null,
     timer = null,
@@ -235,6 +236,8 @@ export async function note(P, at) {
         baseCtx: ctx,
       }),
     base: (text, how) => writtenBase(text, P.path, ctx, how),
+    heading: () => title.value.trim() || (P.path ? stem(P.path) : ''),
+    fileDates: () => ({ updated: mtime, created: bornMs }),
     blanks: true,
     up: () => {
       title.focus();
@@ -282,6 +285,7 @@ export async function note(P, at) {
       title.style.height = title.scrollHeight + 'px';
     }
     heading.textContent = title.value.trim() || hint || 'Untitled';
+    if (typeof body !== 'undefined') body?.refreshFront?.();
   };
   let keepaliveSent = null, visKeepaliveSent = null;
   const utf8Len = s => new TextEncoder().encode(s).length;
@@ -505,7 +509,9 @@ export async function note(P, at) {
     if (!now || now.content == null) return 'conflict';
     if (now.content === saved) {
       mtime = now.mtimeMs ?? mtime;
+      if (now.birthtimeMs != null) bornMs = now.birthtimeMs;
       rev = now.rev || rev;
+      body?.refreshFront?.();
       return 'same';
     }
     const mine = body.text();
@@ -513,7 +519,9 @@ export async function note(P, at) {
       if (!body.follow(now.content)) return 'wait';
       saved = now.content;
       mtime = now.mtimeMs ?? mtime;
+      if (now.birthtimeMs != null) bornMs = now.birthtimeMs;
       rev = now.rev || null;
+      body?.refreshFront?.();
       sameName(body.el, P);
       if (untitled && !title.value.trim()) fit();
       return 'merged';
@@ -523,7 +531,9 @@ export async function note(P, at) {
     if (!body.follow(got.text, got.shift)) return 'wait';
     saved = now.content;
     mtime = now.mtimeMs ?? mtime;
+    if (now.birthtimeMs != null) bornMs = now.birthtimeMs;
     rev = now.rev || null;
+    body?.refreshFront?.();
     sameName(body.el, P);
     if (untitled && !title.value.trim()) fit();
     if (schedule && body.text() !== saved) {
@@ -558,7 +568,9 @@ export async function note(P, at) {
         templateStartedClosed = false;
       }
       mtime = s.note.mtimeMs;
+      if (s.note.birthtimeMs != null) bornMs = s.note.birthtimeMs;
       rev = s.note.rev || null;
+      body?.refreshFront?.();
       wroteIn({ path: P.path }, saved, text);
       saved = text;
       if (s.note?.title && syncNoteTitle(P.path, s.note.title)) nowOpen()?.redrawColumn?.(false);
@@ -784,7 +796,9 @@ export async function note(P, at) {
     if (away) back = leaves(P.path, page);
     wasIn(P.path, undefined, made.note.title);
     mtime = made.note.mtimeMs;
+    if (made.note.birthtimeMs != null) bornMs = made.note.birthtimeMs;
     rev = made.note.rev || null;
+    body?.refreshFront?.();
     wroteIn({ path: P.path }, given || '', text);
     saved = text;
     untitled = !(name && named); // a name you give meanwhile is asked for next
@@ -1022,8 +1036,19 @@ export async function note(P, at) {
   const worked = h('button', { type: 'button', class: 'ns-work', hidden: true, onmousedown: e => e.preventDefault(), onclick: () => P.work?.begin(), ...keyed('Alt K', 'Ask for work') }, 'Work');
   const inlineBacklinks = h('section', { class: 'ns-backlinks', 'aria-label': 'Linked from', hidden: true });
   const isNarrowBack = () => !P.beside && !P.side.offsetWidth;
-  let marginIncomingOnly = false;
+  let marginIncomingOnly = false,
+    backTotalCount = 0,
+    backMarginCount = 0,
+    backHasOut = false,
+    backIntoClipped = false;
   const syncBackPressed = () => {
+    const narrowOrBeside = P.beside || !P.side.offsetWidth;
+    const useful = narrowOrBeside
+      ? backTotalCount > 0
+      : (marginIncomingOnly || (backHasOut && backMarginCount > 0 && backIntoClipped));
+    backCount.hidden = !useful;
+    const shownCount = narrowOrBeside || marginIncomingOnly || !backHasOut ? backTotalCount : backMarginCount;
+    if (shownCount) backCount.textContent = shownCount === 1 ? '1 backlink' : `${shownCount} backlinks`;
     if (P.beside) return;
     backCount.setAttribute('aria-pressed', String(isNarrowBack() ? !inlineBacklinks.hidden : marginIncomingOnly));
   };
@@ -1055,10 +1080,12 @@ export async function note(P, at) {
       }
     },
   });
-  P.onBacklinks = ({ count, backlinks, days, incomingOnly }) => {
+  P.onBacklinks = ({ count, marginCount = count, hasOut = false, clipped = false, backlinks, days, incomingOnly }) => {
     marginIncomingOnly = !!incomingOnly;
-    backCount.hidden = !count;
-    backCount.textContent = count === 1 ? '1 backlink' : `${count} backlinks`;
+    backTotalCount = count || 0;
+    backMarginCount = marginCount || 0;
+    backHasOut = !!hasOut;
+    backIntoClipped = !!clipped;
     if (count) {
       pendingInlineBacklinks = { backlinks, days };
       if (P.beside) {
@@ -1109,6 +1136,7 @@ export async function note(P, at) {
             const pickedForSplit = P.path ? pickedSlice(body) : null;
             openMenu(button, [
               ...(pickedForSplit ? [{ label: 'Make this a note of its own', act: () => runSplit(pickedForSplit) }] : []),
+              ...(body.hasFront() ? [{ label: 'Properties', act: () => body.editFront() }] : []),
               ...(P.openBeside ? [{ label: 'Open beside', act: () => P.openBeside() }] : []),
               ...(P.work && worked.hidden ? [{ label: 'Ask for work', act: () => P.work.begin() }] : []),
               {

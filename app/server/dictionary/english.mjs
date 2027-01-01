@@ -594,6 +594,66 @@ function refsIn(dict, texts, selfKey) {
   return out;
 }
 
+const EXAMPLE_TOKEN_RE = /\p{L}[\p{L}\p{M}'’\-]*\p{L}|\p{L}/gu;
+
+function tokenMatchesWord(dict, rawTok, target) {
+  const tok = fold(rawTok);
+  if (!tok) return false;
+  const bare = tok.replace(/^'+|'+$/g, '') || tok;
+  if (tok === target || bare === target) return true;
+  if (formsOf(dict, tok).includes(target)) return true;
+  if (bare !== tok && formsOf(dict, bare).includes(target)) return true;
+  if (guesses(bare, false).some((g) => g.base === target)) return true;
+  const parts = contraction(bare);
+  if (parts && parts.some((p) => p === target || formsOf(dict, p).includes(target))) return true;
+  if (target.length >= 4) {
+    if (bare === `${target}ness` || bare === `${target}ly`) return true;
+    if (target.endsWith('y') && (bare === `${target.slice(0, -1)}iness` || bare === `${target.slice(0, -1)}ily`)) return true;
+  }
+  return false;
+}
+
+/** True when a synset example uses the headword or an inflected/derived form of it, not merely a synonym. */
+function exampleHasWord(dict, example, word, spelled = null) {
+  const raw = String(example || '');
+  if (!raw.trim()) return false;
+  const targets = [fold(word), spelled ? fold(spelled) : ''].filter((t, i, a) => t && a.indexOf(t) === i);
+  if (!targets.length) return false;
+  const tokens = [];
+  for (const m of raw.matchAll(EXAMPLE_TOKEN_RE)) tokens.push(m[0]);
+  if (!tokens.length) return false;
+  for (const target of targets) {
+    if (target.includes(' ')) {
+      const parts = target.split(/\s+/).filter(Boolean);
+      for (let i = 0; i < tokens.length; i += 1) {
+        if (!tokenMatchesWord(dict, tokens[i], parts[0])) continue;
+        let idx = i;
+        let matched = true;
+        for (let p = 1; p < parts.length; p += 1) {
+          let found = -1;
+          const limit = Math.min(tokens.length - 1, idx + 4);
+          for (let j = idx + 1; j <= limit; j += 1) {
+            if (tokenMatchesWord(dict, tokens[j], parts[p])) { found = j; break; }
+          }
+          if (found < 0) { matched = false; break; }
+          idx = found;
+        }
+        if (matched) return true;
+      }
+      continue;
+    }
+    for (const tok of tokens) {
+      if (tokenMatchesWord(dict, tok, target)) return true;
+      if (!target.includes('-') && tok.includes('-')) {
+        for (const sub of tok.split('-')) {
+          if (sub && tokenMatchesWord(dict, sub, target)) return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
 /** Everything kept under one key, each entry signed with where it comes from. */
 function entriesAt(dict, key, spelled, form = null) {
   const { wordnet, webster } = dict.meta.sources;
@@ -613,7 +673,7 @@ function entriesAt(dict, key, spelled, form = null) {
         const tag = senseTag(definition);
         return {
           definition,
-          examples: examples ? examples.split('\n') : [],
+          examples: examples ? examples.split('\n').filter((ex) => exampleHasWord(dict, ex, word, form || spelled)) : [],
           synonyms: members.split('\n').filter((m) => m && m !== word),
           ...(tag ? { tag } : {}),
         };

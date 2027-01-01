@@ -389,8 +389,10 @@ export function makeNotes(o) {
   const covers = (p, part) => p.block === part.block && p.start <= part.start && p.end >= part.end;
   const same = (page, part) => (page.chapter.marks || []).find((m) => covers(m, part) || m.further?.some(p => covers(p, part)));
 
-  async function mark(sel = current()) {
-    if (!sel) return; getSelection().removeAllRanges(); hide();
+  async function mark(sel = current(), { quiet = false } = {}) {
+    if (!sel) return;
+    if (quiet) P()?.quietFocus?.();
+    getSelection().removeAllRanges(); hide();
     const made = [];
     // Mark still keeps a separate entry per paragraph. Set the page only once, even for Select all.
     for (const [page, parts] of Map.groupBy(sel.parts, part => pageOf(part.el))) {
@@ -653,7 +655,7 @@ export function makeNotes(o) {
     light(!part.start && part.el.matches('p.drop') ? part.el : null);
     const rect = boundsOf(sel.parts) || sel.range.getBoundingClientRect();
     const selAnchor = () => { const cur = current(); return cur ? (boundsOf(cur.parts) || cur.range.getBoundingClientRect()) : null; };
-    const markBtn = old ? word('Unmark', 'M', (e) => remove(page, old, { quiet: e?.detail !== 0 })) : word('Mark', 'M', () => mark());
+    const markBtn = old ? word('Unmark', 'M', (e) => remove(page, old, { quiet: e?.detail !== 0 })) : word('Mark', 'M', (e) => mark(undefined, { quiet: e?.detail !== 0 }));
     const noteBtn = word('Note', 'N', (e) => note(undefined, { byKey: e?.detail === 0 }));
     const copyBtn = word('Copy', null, () => copy());
     if (oneWord(sel)) {

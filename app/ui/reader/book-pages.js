@@ -7,7 +7,7 @@ import { fitOf } from '../js/script.js';
 
 import { cachedCount, calibratedCpp as computeCalibratedCpp, charsPerPage, countKey, estimatePages, estimateWorkChapters, keepCount, lastCount } from '../js/places/book-pages-count.js';
 
-const IDLE_DELAY = 1800;
+const IDLE_DELAY = 2200;
 const RESIZE_IDLE_DELAY = 250;
 const SLICE_BUDGET_MS = 16;
 const MAX_DOM_BLOCKS = 420;
@@ -478,6 +478,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
   let removeBoxTimer = 0;
   let measureBox = null;
   let refining = false;
+  let refineGen = 0;
   let measuredSinceSave = 0;
   let estimatedInIdle = new Set();
   let seenPrintPages = Boolean(book.work.pageCount) || chapters.some((c) => c.page || c.pageLabel);
@@ -628,6 +629,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
   }
 
   function cancelIdle(deferCleanup = false) {
+    refineGen++;
     clearTimeout(idleTimer);
     idleTimer = 0;
     if (idleHandle) {
@@ -1043,19 +1045,29 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
     const runKey = currentKey;
     const sc = flow.scroller;
     if (!runKey || dead || refining || model.complete || (sc && (!sc.isConnected || sc.clientWidth < 1 || sc.clientHeight < 1))) return;
+    const myGen = ++refineGen;
     refining = true;
     measuredSinceSave = 0;
     try {
       await book.words();
+      if (myGen !== refineGen || dead) return;
       if (flow.readyForMeasure) {
         const langs = [book.lang, ...chapters.map((c) => c.lang)];
         await flow.readyForMeasure(langs);
       }
     } catch {
-      refining = false;
+      if (myGen === refineGen) refining = false;
       return;
     }
-    if (dead || runKey !== currentKey || runKey !== layoutKey()) { refining = false; return; }
+    if (myGen !== refineGen || dead || runKey !== currentKey || runKey !== layoutKey()) {
+      if (myGen === refineGen) refining = false;
+      return;
+    }
+    if (isBusy?.(pendingLayoutReconcile)) {
+      refining = false;
+      scheduleIdle(pendingLayoutReconcile);
+      return;
+    }
     const queue = model.unmeasuredIndices(model.currentIdx).filter((i) => !estimatedInIdle.has(i));
     if (!queue.length) { refining = false; return; }
     let longJob = null;
@@ -1086,7 +1098,10 @@ export function makeBookPages({ book, flow, faceId, isBusy, isPreviewing, onUpda
 
     const runSlice = (deadline) => {
       idleHandle = 0;
-      if (dead || runKey !== currentKey || runKey !== layoutKey() || !scrollerReady()) { refining = false; removeMeasureBox(); return; }
+      if (myGen !== refineGen || dead || runKey !== currentKey || runKey !== layoutKey() || !scrollerReady()) {
+        if (myGen === refineGen) { refining = false; removeMeasureBox(); }
+        return;
+      }
       if (isBusy?.(pendingLayoutReconcile)) {
         // Never measure while a leaf is turning or user is interacting.
         refining = false;

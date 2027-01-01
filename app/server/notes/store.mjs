@@ -1291,6 +1291,7 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false, writ
       opening: parsed.opening || '',
       updated: new Date(mtimeMs).toISOString(),
       mtimeMs,
+      birthtimeMs: st.birthtimeMs > 0 ? Math.round(st.birthtimeMs) : null,
       rev,
       size,
       words: parsed.words,

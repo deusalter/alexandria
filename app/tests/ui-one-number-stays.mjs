@@ -635,7 +635,7 @@ try {
       assert.ok(waldenId, 'seeded Walden must exist');
 
       // Open Walden's Book page -> Contents -> find "Sounds".
-      await page.evaluate((id) => { location.hash = '#work/' + id; }, waldenId);
+      await page.evaluate((id) => { location.hash = `#library/${id}/details`; }, waldenId);
       await page.waitForSelector('.page.book-sheet .bs-tabs button');
       const chTab = page.locator('.page.book-sheet .bs-tabs button').filter({ hasText: /chapter|contents|section/i }).first();
       if (await chTab.count()) await chTab.click();
@@ -753,7 +753,7 @@ try {
       });
 
       // Verify Book's page Contents specifically shows exact p. <inPages.page> (no ~) for Sounds.
-      await page.evaluate((id) => { location.hash = '#work/' + id; }, waldenId);
+      await page.evaluate((id) => { location.hash = `#library/${id}/details`; }, waldenId);
       await page.waitForSelector('.page.book-sheet .bs-tabs button');
       const chTab2 = page.locator('.page.book-sheet .bs-tabs button').filter({ hasText: /chapter|contents|section/i }).first();
       if (await chTab2.count()) await chTab2.click();
