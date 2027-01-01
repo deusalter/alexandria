@@ -533,23 +533,23 @@ html[data-theme=habitus] .margin.left { --thr-in: 20px; }
   html[data-theme=habitus] .summon.composer {
     padding: 10px 11px;
   }
-  html[data-theme=habitus] .margin.left > .gloss.mk-agent,
-  html[data-theme=habitus] .margin.left > .summon.mk-agent {
+  html[data-theme=habitus] .margin > .gloss.mk-agent,
+  html[data-theme=habitus] .margin > .summon.mk-agent {
     padding: 16px 10px 11px 16px;
     overflow-wrap: break-word;
   }
-  html[data-theme=habitus] .margin.left > .gloss.mk-agent[data-agent=codex],
-  html[data-theme=habitus] .margin.left > .summon.mk-agent[data-agent=codex] {
+  html[data-theme=habitus] .margin > .gloss.mk-agent[data-agent=codex],
+  html[data-theme=habitus] .margin > .summon.mk-agent[data-agent=codex] {
     padding-top: 19px;
     font-size: 11.5px;
     line-height: 1.5;
   }
-  html[data-theme=habitus] .margin.left > .mk-agent.mk-inferred .gx,
-  html[data-theme=habitus] .margin.left > .mk-agent.mk-inferred .ans-body {
+  html[data-theme=habitus] .margin > .mk-agent.mk-inferred .gx,
+  html[data-theme=habitus] .margin > .mk-agent.mk-inferred .ans-body {
     padding-left: 7px;
   }
-  html[data-theme=habitus] .margin.left > .gloss .who::before,
-  html[data-theme=habitus] .margin.left > .summon.answer .who::before {
+  html[data-theme=habitus] .margin > .gloss .who::before,
+  html[data-theme=habitus] .margin > .summon.answer .who::before {
     left: -9px;
     top: -10px;
     width: 7px;

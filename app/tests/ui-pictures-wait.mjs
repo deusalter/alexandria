@@ -114,7 +114,7 @@ try {
     await page.keyboard.press('End');
     await page.click('.sh[data-here] >> text=Wear');
     await page.waitForSelector('#graph-host[data-state=ready][data-graph=pixelfield]');
-    must(/^Pixelfield/.test(await page.locator('.gfoot-which').innerText()), 'its name is not at the foot');
+    must((await page.locator('.gfoot-which').count()) === 0, 'wearing a plain style should not show a painting badge');
   });
   must(!errors.length, errors.join(' | '));
 } finally {

@@ -182,6 +182,7 @@ async function run() {
           annotations: 0,
           manuscripts: 0,
           memory: 0,
+          notes: 0,
           summons: 0,
         });
 
@@ -318,6 +319,7 @@ async function run() {
           annotations: 0,
           manuscripts: 0,
           memory: 0,
+          notes: 0,
           summons: 0,
         });
 
