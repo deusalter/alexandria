@@ -573,6 +573,7 @@ export function mount(host, route, ctx) {
     if (!counted && save) keep({ force: forceSave, words });
     const pos = bookPages.position(flow.active);
     at.bookPage = pos.page; at.bookPages = pos.total;
+    if (pos.certain) renumber(pos);   // a recount can be over at once, or much later
     const sec = foundSectionInfo(pos, at);
     let where = '', approx = false;
     if (scan) {
@@ -751,6 +752,14 @@ export function mount(host, route, ctx) {
       if (offeringSync) { offeringSync = false; hush(); }
     }
     ctx.readOn?.(book.work);
+  }
+  // A recount moves nothing, but the saved record's page number is from the old layout. Only that is brought up to date, and only for the words on screen.
+  function renumber(pos) {
+    const saved = store.get(KEY.place, null);
+    if (scan || !flow.active || !sameSpot(saved, flow.place())) return;   // the words you are on, not the first words of the sheet they now stand on
+    const layout = bookPages.layout;
+    if (!(pos.page >= 1) || !layout || (saved.page === pos.page && JSON.stringify(saved.layout) === JSON.stringify(layout))) return;
+    store.set(KEY.place, { ...saved, page: pos.page, ...(pos.certain ? { certain: true } : {}), layout });
   }
   let sayTimer = 0, offered = false;   // offered: something can be taken back just now. Tab goes from the text to its button
   function say(text, act, long) {

@@ -432,6 +432,35 @@ try {
     }
     await p.close();
   });
+
+  await check('7. A recount brings the page number of the saved place up to date and moves nothing', async () => {
+    // A book small enough for its pages to be counted to the end at once.
+    const id = 'w-walk-count', at = path.join(t.dir, 'books', id);
+    fs.mkdirSync(path.join(at, 'text'), { recursive: true });
+    fs.writeFileSync(path.join(at, 'meta.json'), JSON.stringify({ id, title: 'Tide Tables', author: 'Clara Fenwick', language: 'English' }));
+    for (const n of [1, 2]) {
+      const textId = 't-walk-count-' + n;
+      fs.writeFileSync(path.join(at, 'text', '00' + n + '.json'), JSON.stringify({
+        id: textId, workId: id, title: 'Chapter ' + n, footnotes: [],
+        blocks: Array.from({ length: 60 }, (_, i) => ({ id: textId + ':' + (i + 1), kind: 'p', text: 'Entry ' + (i + 1) + ': the keeper wrote down the height of the water, the set of the wind and the hour at which the last boat came in past the bar.' })),
+      }));
+    }
+    const p = await t.page('#reader/t-walk-count-1', { w: 1920, h: 1080, query: '?theme=mordant&light=day' });
+    await active(p, 't-walk-count-1');
+    const saved = () => p.evaluate(() => AX.store.get('place.w-walk-count', null));
+    const shown = () => p.evaluate(() => { const P = AX.state.page.flow.active; return P.bookPages.position(P); });
+    await p.waitForFunction(() => { const P = AX.state.page.flow.active; return P.bookPages?.position(P).certain; });
+    // Turn on a few pages, so that the words on screen are your place.
+    for (let i = 0; i < 3; i++) await p.keyboard.press('ArrowRight');
+    await p.waitForFunction(() => { const it = AX.store.get('place.w-walk-count', null), P = AX.state.page.flow.active; return it?.certain && it.page > 1 && it.page === P.bookPages.position(P).page; });
+    const before = await saved();
+    await p.setViewportSize({ width: 1024, height: 700 });
+    await p.waitForFunction((old) => { const it = AX.store.get('place.w-walk-count', null), P = AX.state.page.flow.active; return it?.layout && JSON.stringify(it.layout) !== old && it.page === P.bookPages.position(P).page; }, JSON.stringify(before.layout));
+    const after = await saved();
+    for (const k of ['textId', 'block', 'at', 'book']) equal(after[k], before[k], 'the recount keeps the saved ' + k + ': ' + JSON.stringify({ before, after }));
+    equal(after.page, (await shown()).page, 'the saved page is the one shown');
+    ok(after.page !== before.page, 'a smaller window numbers the page anew: ' + JSON.stringify({ before, after }));
+  });
 } finally {
   await t.finish();
 }
