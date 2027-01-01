@@ -171,7 +171,7 @@ function saveBoxDraft(o, typedWords, refusedWords = '', { immediate = true } = {
   if (!o || o.skipDraft) return;
   const slot = draftSlotOf(o.about);
   if (!slot.key) return;
-  const combined = joinDraft(holds(joinDraft(o.extra, typedWords), refusedWords) ? '' : refusedWords, o.extra, typedWords);
+  const combined = joinDraft(holds(joinDraft(o.extra, typedWords), refusedWords) ? '' : refusedWords, o.extra, o.next, typedWords); // what waits is not sent yet
   if (combined) {
     o.hadDraft = true;
     setDraft(slot, combined, { immediate });
@@ -180,7 +180,7 @@ function saveBoxDraft(o, typedWords, refusedWords = '', { immediate = true } = {
     o.hadDraft = false;
   }
 }
-/** Your question got no answer: it is kept among what you have not sent, before your other words. */
+/** Nobody took your question: it is kept among what you have not sent, before your other words. */
 function keepRefused(o, question) {
   o.refusedDraft = question;
   if (open === o) return saveBoxDraft(o, o.view.words, question);
@@ -925,6 +925,7 @@ export function closeAsk({ soft = false, keepFocus = false } = {}) {
   const keepTyped = typed && !(o.slip && o.view.words === exchanges(o.turns).at(-1)?.asked?.text) ? typed : '';
   o._savingDraft = true;
   saveBoxDraft(o, keepTyped, refused, { immediate: true });
+  o.next = ''; // it is among what you have not sent now
   const here = o.view.el.contains(document.activeElement);
   leave(o, { soft });
   if (!here || keepFocus) return;
@@ -986,6 +987,7 @@ export function askOnRedraw(stays) {
     const refused = yoursAgain(o);
     o._savingDraft = true;
     saveBoxDraft(o, words.trim(), refused, { immediate: true });
+    o.next = '';
     leave(o);
   };
   if (o.hash !== whereOf(o.about)) { letGo(); return; }
@@ -1110,6 +1112,20 @@ function begin(about, { id = null, turns = [], crux = null, keptNote = null } = 
     quick: about.place === 'reader' ? () => switchToQuick(o) : null,
     work: (q, a) => workOn(o, q, a),
     send: words => send(o, words),
+    wait: words => {
+      if (o.next) return false; // one waits already: these words stay in the line
+      o.next = words;
+      draw(o);
+      announce('Waiting.');
+      return true;
+    },
+    unwait: () => {
+      const back = joinDraft(o.next, o.view.words);
+      o.next = '';
+      o.view.focus(back);
+      saveBoxDraft(o, back, '', { immediate: false });
+      draw(o);
+    },
     through: () => through(o.about),
     errand: (yes = true) => errand(o, yes),
     stop: () => stop(o),
@@ -1207,7 +1223,7 @@ function draw(o, notice, shut = null) {
       if (nextSlot.persist && moved) setDraft(nextSlot, joinDraft(moved, o.view.words), { immediate: false });
     }
   }
-  o.view.draw({ place: about.place, agentList: knownAgentList() || [], canWork: !!o.id && (o.toWork || canWorkHere(about) || (about.place === 'reader' && lastProject())) && !shut, hasEarlier: !o.turns.length && Boolean(latestSavedAnswer()), canKeep: !!o.id && !shut, keptNote: isConversationKept(o), keepingNote: !!o.keepingNote, canRemove: !o.run && !shut && (Boolean(o.id) || o.turns.some(t => t.status === 'failed' || t.status === 'stopped')), turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
+  o.view.draw({ place: about.place, agentList: knownAgentList() || [], canWork: !!o.id && (o.toWork || canWorkHere(about) || (about.place === 'reader' && lastProject())) && !shut, hasEarlier: !o.turns.length && Boolean(latestSavedAnswer()), canKeep: !!o.id && !shut, keptNote: isConversationKept(o), next: o.next || '', keepingNote: !!o.keepingNote, canRemove: !o.run && !shut && (Boolean(o.id) || o.turns.some(t => t.status === 'failed' || t.status === 'stopped')), turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
   syncKept(o);
   wear(o);
   // Asked on, two answers that faced each other make room for the next one.
@@ -1911,7 +1927,7 @@ function hear(o, { turn, question = null, before = '', name, url, payload = null
   coming.add(o);
   draw(o);
   syncComingDock();
-  if (open === o && !follows) { o.view.wait(); announce(agentName(agent) + ' is answering.'); }
+  if (open === o && !follows) { o.view.listen(); announce(agentName(agent) + ' is answering.'); }
 
   const inViewport = (el) => {
     if (!el?.isConnected) return false;
@@ -1944,9 +1960,11 @@ function hear(o, { turn, question = null, before = '', name, url, payload = null
     // Once, when it is all there: never word by word.
     if (open === o && !lays) announce(status === 'stopped' ? 'Stopped.' : heard());
     const heardFrom = exchanges(o.turns).some(x => x.asked === question && x.answers.some(t => t !== turn && t.text?.trim())); // by another agent: it stands in the conversation, answered
-    if (!unloading && !o.skipDraft && !heardFrom && question?.text?.trim() && ((status === 'failed' && !turn.text.trim()) || (status === 'stopped' && question.unsent && !turn.text.trim()))) {
+    // Asked and kept by the archive, it stays on the page to be tried again, and the line is free for the next one.
+    if (!unloading && !o.skipDraft && !heardFrom && question?.unsent && question.text.trim() && ['failed', 'stopped'].includes(status) && !turn.text.trim()) {
       keepRefused(o, question.text.trim());
     }
+    if (o.next) goOn(o, status);
     remember(o);
     refresh().catch(e => console.error(e)); // it is in the archive now
     if (open === o) {
@@ -2010,6 +2028,18 @@ function hear(o, { turn, question = null, before = '', name, url, payload = null
     },
   });
 }
+/** What waited for this answer is asked now. After one that did not come it goes back into the line, for you to decide. */
+function goOn(o, status) {
+  queueMicrotask(() => {
+    const words = o.next;
+    if (!words || o.run || open !== o) return;
+    o.next = '';
+    const typed = o.view.words;
+    if (status === 'failed' || !send(o, words)) o.view.words = joinDraft(words, typed);
+    else if (typed.trim()) saveBoxDraft(o, typed, '', { immediate: false });
+    draw(o);
+  });
+}
 function stop(o) {
   if (o.run) o.run.stop();
   else if (o.id && isComing(o)) api('POST', '/api/conversations/' + encodeURIComponent(o.id) + '/stop').catch(e => draw(o, e.message)); // asked for in another window
@@ -2061,6 +2091,8 @@ export function glossOf(s, onOpen = null) {
   const askedText = plainLine(last.asked?.text || s.prompt || '', { maxWords: 28, maxChars: 180 });
   const el = agentGloss(by, { kind: now ? 'answering' : !off ? '' : t.status === 'stopped' ? 'stopped' : !text ? 'no answer' : 'broke off', text: short, html: inlineMarkdownHtml(text, { maxWords: 36 }), foot: last.asked ? h('span', { class: 'mk-asked' }, plainLine(last.asked.text, { maxWords: 24, maxChars: 160 })) : null });
   const openIt = () => (onOpen ? onOpen(el) : openThread(s, el));
+  const asked = el.querySelector(':scope > .gf');
+  if (asked) el.prepend(asked); // what was asked, and then what was answered
   el.append(h('button', { type: 'button', class: 'gloss-toggle', title: askedText || `Open ${agentName(by)}’s answer`, 'aria-expanded': 'false', onclick: openIt }, plainText.length > short.length + 1 || turnsOf(s).length > 2 ? 'Read the rest' : off || now ? 'Open' : 'Reply'));
   el.addEventListener('click', (e) => {
     if (e.target.closest('button, a')) return;

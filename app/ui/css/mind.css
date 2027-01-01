@@ -1208,13 +1208,14 @@ html :is(.dl-a, .dl-side) .ans-body p:where(:not(:first-child)) { margin-top: .6
   padding: 0 .28em;
   background: color-mix(in srgb, currentColor 9%, transparent);
 }
+/* A long line of code goes on below, so that none of it is cut away at the edge. */
 :is(.ans-body, .ex-turn, .qk-ans) .ans-pre {
+  white-space: pre-wrap;
   margin: 0;
   padding: var(--s-2) var(--s-3);
   max-width: 100%;
   overflow-x: auto;
-  overflow-wrap: normal;
-  word-break: normal;
+  overflow-wrap: anywhere;
   scrollbar-width: thin;
   color: inherit;
   background: color-mix(in srgb, currentColor 9%, transparent);
@@ -1614,6 +1615,12 @@ html[data-theme=engine] .nb .pe-ray { display: none; } /* the years stand there 
 .at-leaf.dl-leaf.is-narrow .dl-who { column-gap: var(--s-2); row-gap: 0; margin-top: 0; }
 .at-leaf.dl-leaf.is-narrow .dl-who button { font-size: var(--t-1); min-height: calc(28 * var(--u)); height: auto; padding-block: calc(4 * var(--u)); white-space: normal; }
 .dlg > .dl-form[hidden] { display: none; }
+.dl-next { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s-3); }
+.dl-next[hidden] { display: none; }
+.dl-next-words { flex: 1 1 100%; margin: 0; font-family: var(--f-you); font-size: var(--t-3); line-height: 1.4; color: var(--own, var(--ink-you)); overflow-wrap: anywhere; white-space: pre-wrap; max-height: 5.6em; overflow-y: auto; }
+.gloss > .gf:first-child { margin: 0 0 4px; }
+html[data-theme] .gloss > .gf:first-child .mk-asked { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.gloss .gx { overflow-wrap: anywhere; }
 .at-leaf.dl-leaf.is-narrow .dl-get { margin-right: 0; margin-top: 0; }
 .at-leaf.dl-leaf.is-narrow .dl-foot { gap: 0 var(--s-3); justify-content: space-between; }
 .at-leaf.dl-leaf.is-narrow .dl-foot .dl-more { margin-left: 0; }

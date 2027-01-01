@@ -61,6 +61,11 @@ export function dialogue(act) {
     const its = AGENTS.filter(x => now.two.includes(x) !== (x === id));
     return its.length > 1 ? { two: its } : { two: null, agent: its[0] };
   };
+  // The next question, written while an answer comes: it waits here, and can be had back.
+  const waits = h('div', { class: 'dl-next', hidden: true },
+    h('p', { class: 'dl-next-words mk-you' }),
+    h('span', { class: 'label' }, 'Waiting'),
+    h('button', { type: 'button', class: 'mbt', onclick: () => act.unwait() }, 'Take back'));
   const sendOff = h('button', { type: 'button', class: 'mbt dl-errand', hidden: true, onclick: () => { moreOpen = false; act.errand(); } });
   const form = h('form', { class: 'dl-form' }, line, send),
     beside = h('div', { class: 'dl-beside', hidden: true });
@@ -75,6 +80,7 @@ export function dialogue(act) {
     close,
     title,
     said,
+    waits,
     form,
     who,
     modelSlot,
@@ -113,7 +119,7 @@ export function dialogue(act) {
     const words = line.value.trim();
     if (!words) line.focus();
     else if (now.slip) now.slip.off();
-    else if (!running() && act.send(words)) {
+    else if (running() ? act.wait(words) : act.send(words)) {
       moreOpen = false;
       line.value = '';
       grow();
@@ -273,8 +279,8 @@ export function dialogue(act) {
     if (!heldKey(e) || !commandOf(keyName(e))) e.stopPropagation();
   });
 
-  // Where there is no line to write on, while an answer comes or with no agent here, the keys are the dialogue's all the
-  // same: left where they were, they would go into the manuscript.
+  // Where there is no line to write on, with no agent here, the keys are the dialogue's all the same: left where they
+  // were, they would go into the manuscript.
   const hold = () => el.focus({ preventScroll: true });
 
   // One row under the line: while you write, who will answer; otherwise what else can be done.
@@ -545,7 +551,9 @@ export function dialogue(act) {
       calls: several && now.two && `${2 * now.two.length} calls`,
     });
     const none = !!now.agents && !have.length; // nobody chosen: one line leads to Settings, Agents
-    form.hidden = busy || (none && !line.value.trim());
+    form.hidden = none && !line.value.trim();
+    waits.hidden = !now.next;
+    waits.firstChild.textContent = now.next || '';
     get.hidden = !none;
     if (none && !get.firstChild) { get.append(toAgentsSettings(() => act.close())); act.grown?.(); }
     beside.hidden = !now.slip;
@@ -553,7 +561,7 @@ export function dialogue(act) {
     if (turned) beside.replaceChildren(...(now.slip ? [now.slip.el] : []));
     line.disabled = none;
     send.disabled = line.disabled;
-    if (writing && (busy || line.disabled)) hold();
+    if (writing && line.disabled) hold();
     line.placeholder = now.turns.length ? 'Reply' : 'Ask';
     send.textContent = now.turns.length ? 'Send' : 'Ask';
     sendOff.textContent = !busy && answered.length && last.asked?.text ? act.through?.() || '' : '';
@@ -626,9 +634,13 @@ export function dialogue(act) {
     },
     /** An answer as it is read out: its words without their signs. */
     aloud: t => (bodies.get(t)?.innerText || '').replace(/\s+/g, ' ').trim(),
-    /** While an answer comes there is no line to write on, but Esc still stops it. */
-    wait: hold,
+    /** An answer has set out: the keyboard is in the line, where the next question can be written. */
+    listen() {
+      if (line.disabled) hold();
+      else if (el.contains(document.activeElement) || document.activeElement === document.body) line.focus({ preventScroll: true });
+    },
     focus(words) {
+      if (words == null && document.activeElement === line) return; // you are writing: the caret stays where it is
       if (words != null) line.value = words;
       grow();
       rows();
