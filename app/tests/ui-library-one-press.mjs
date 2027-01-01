@@ -649,7 +649,7 @@ try {
     await p2.close();
   });
 
-  await runner.check('flap links and buttons keep their press once double-press window passes, while < 400 ms still opens the book', async () => {
+  await runner.check('still-hand second press opens the shown book even over a flap link, and moving away ends that so the link works', async () => {
     const p3 = await ctx.newPage();
     await p3.setViewportSize({ width: 1920, height: 1080 });
     p3.on('pageerror', e => errors.push('flap-still: ' + e.message));
@@ -684,22 +684,39 @@ try {
     }, titleBox);
     assert.ok(spot?.id, `expected a right-hand book behind the flap title area (${JSON.stringify(titleBox)})`);
 
-    // 1. Wait 3 seconds with still pointer over the flap's title link -> About page opens.
+    // 1. Wait 1.2s with still pointer (even over where the flap's title link slid in) -> still opens the shown book.
+    await p3.mouse.move(spot.x, spot.y);
     await p3.mouse.click(spot.x, spot.y);
     await p3.waitForSelector('.lib-flap:not([hidden]) .lib-flap-name');
-    const underAfterOpen = await p3.evaluate(({ x, y }) => Boolean(document.elementFromPoint(x, y)?.closest?.('.lib-flap-name')), spot);
-    assert.equal(underAfterOpen, true, 'flap title link must stand under the still pointer after press 1');
-    await p3.waitForTimeout(3000);
+    await p3.waitForTimeout(1200);
+    await p3.mouse.click(spot.x + 3, spot.y - 2);
+    try {
+      await p3.waitForFunction(() => location.hash.startsWith('#reader/'), null, { timeout: 8000 });
+    } catch (err) {
+      throw new Error(`1.2s still press expected #reader/, got ${await p3.evaluate(() => location.hash)}: ${err.message}`);
+    }
+
+    // 2. Moving the pointer away ends the still-press hold, so returning onto the flap title link opens About.
+    await p3.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night&s=2#library`, { waitUntil: 'load' });
+    await p3.waitForSelector('.page.library .shelf [role=option]');
+    await p3.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await p3.mouse.move(spot.x, spot.y);
+    await p3.mouse.click(spot.x, spot.y);
+    await p3.waitForSelector('.lib-flap:not([hidden]) .lib-flap-name');
+    await p3.mouse.move(spot.x - 40, spot.y);
+    await p3.mouse.move(spot.x, spot.y);
+    const underAfterMove = await p3.evaluate(({ x, y }) => Boolean(document.elementFromPoint(x, y)?.closest?.('.lib-flap-name')), spot);
+    assert.equal(underAfterMove, true, 'after moving away, flap title link must be directly under the pointer');
     await p3.mouse.click(spot.x, spot.y);
     try {
       await p3.waitForFunction((id) => location.hash === `#library/${id}/details`, spot.id, { timeout: 8000 });
     } catch (err) {
-      throw new Error(`3s press expected #library/${spot.id}/details, got ${await p3.evaluate(() => location.hash)}: ${err.message}`);
+      throw new Error(`click after move expected #library/${spot.id}/details, got ${await p3.evaluate(() => location.hash)}: ${err.message}`);
     }
     await p3.waitForSelector('.page.book-sheet');
 
-    // 2. Press within 400 ms at the exact same spot -> the book opens in Reader.
-    await p3.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night&s=2#library`, { waitUntil: 'load' });
+    // 3. Quick press within 150 ms at the exact same spot -> the book opens in Reader.
+    await p3.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night&s=3#library`, { waitUntil: 'load' });
     await p3.waitForSelector('.page.library .shelf [role=option]');
     await p3.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
     await p3.mouse.click(spot.x, spot.y);

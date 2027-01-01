@@ -49,7 +49,7 @@ export function linesIn(parts, room) {
     measure(text, px): its width on a spine; nameWide(name): the width of a group's name, where it is set in another face.
     Returns { mode: 'faces' | 'row' | 'case', rows: [{ books: [{ id, x, w, h, px, lines, face }], names: [{ x, name }], runs: [{ x, end }] }],
     rowH, growth (room for plants), base (room under the line), width, scrolls }. */
-export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, journal, preview, air = 130, apart = 16, measure, nameWide = (t) => measure(t, 15 * u) }) {
+export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, journal, preview, air = 130, apart = 16, measure, nameWide = (t) => measure(t, 15 * u), preferRow = false }) {
   const by = new Map(books.map((b) => [b.id, b]));
   const sets = groups.map((g) => ({ name: g.name, books: g.ids.map((id) => by.get(id)).filter(Boolean) })).filter((g) => g.books.length);
   const wordsByBook = new Map();
@@ -70,7 +70,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
         const caseBook = room && mode === 'case' && top >= 145 * u && W > 400 * u;
         const flat = caseBook && fitsPile && i < 3;
         const face = mode === 'faces' || facing.has(b.id) || (caseBook && !flat && (g.name === 'Reading' && i < 4 || i % 19 === feature && top * FACE >= b.least));
-        let label = false, h = Math.min(top, tall(b.mm || 200) * k), px = (mode === 'row' ? Math.max(15, Math.min(18, (b.thick || 20) * .34)) : Math.max(13, Math.min(17, 13 + (top / u - 150) * .04)) * big) * u, lines = 1, w = h * FACE;
+        let label = false, h = Math.min(top, tall(b.mm || 200) * k), px = (mode === 'row' ? Math.max(big < 1 ? 12.5 : 15, Math.min(18, (b.thick || 20) * .34) * big) : Math.max(13, Math.min(17, 13 + (top / u - 150) * .04)) * big) * u, lines = 1, w = h * FACE;
         if (flat) {
           h = Math.min(top / 3 - 4 * u, (39 + (b.thick || 20) / 3) * u);
           w = span - i * 7 * u;
@@ -160,6 +160,14 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
   const row = (some, stopWidth = Infinity) => lay('row', H, air * u, 40 * u, some, 1, undefined, Infinity, stopWidth);
   let p = row(undefined, W);
   if (p.width <= W && !low) return facing(row, still);
+  if (preferRow && !low) {
+    const baseTop = Math.min((air < 100 ? 560 : 420) * u, H - air * u - 40 * u);
+    for (const f of [0.92, 0.85, 0.78, 0.72]) {
+      const slim = (some, stopWidth = Infinity) => lay('row', H, air * u, 40 * u, some, f, baseTop * f, Infinity, stopWidth);
+      const q = slim(undefined, W);
+      if (q.width <= W) return facing(slim, still);
+    }
+  }
   if (journal && caseH >= 250 * u && (room || books.length > 150)) {
     const shown = Math.max(1, Math.min(3, Math.floor(caseH / (250 * u)))), h = drawn(caseH / shown);
     const p = lay('case', h, Math.max(38 * u, h * .13), 37 * u);
@@ -314,7 +322,7 @@ export function verticalWalker(getPlan) {
     better; across and down, the gaps; head, the room above a row; middle, whether a single row that is not full stands in the middle. The same shape as plan() returns, and roomy when the cells are so large
     that the chosen book may have its full strip below. partsOf(name) says what of a name stays together (see linesIn): one that
     would run over the next name, or over the edge, stands in two lines or three, and what is longer still is cut. */
-export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, grow = 1, good, across = 20, down = 20, head = 0, middle = true, partsOf = () => [] }) {
+export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, grow = 1, good, across = 20, down = 20, head = 0, middle = true, partsOf = () => [], preferCols = 0, preferRowH = 0 }) {
   const known = new Set(books.map((b) => b.id)), sets = groups.map((g) => ({ name: g.name, ids: g.ids.filter((id) => known.has(id)) })).filter((g) => g.ids.length);
   const begins = []; let n = 0; for (const g of sets) { begins.push(n); n += g.ids.length; }
   const gy = down * u, over = 10 * u, gx = across * u, named = sets.length > 1, line = 20 * u;
@@ -359,6 +367,36 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
   let room = H - over, at = best(room); const roomy = at.w >= least * 1.3 * u;
   if (!roomy) at = best(room = caseH - over);
   if (at.w && at.c < n) { foot = 14 * u; const clear = best(room); if (clear.w) at = clear; else foot = 0; } // nor does the last of several, while there is room
+  let lockedCols = false;
+  if (preferCols > 0 && preferCols <= n) {
+    const minLocked = least * .92 * u;
+    let pw = Math.min(most * u, (W - gx * (preferCols - 1)) / preferCols);
+    if (pw >= minLocked) {
+      const targetRoom = caseH - over;
+      const savedFoot = foot;
+      foot = preferCols < n ? 14 * u : 0;
+      let fitsLocked = false;
+      while (pw >= minLocked) {
+        if (fits(preferCols, pw, targetRoom)) { fitsLocked = true; break; }
+        pw -= 2 * u;
+      }
+      if (!fitsLocked && foot) {
+        foot = 0;
+        pw = Math.min(most * u, (W - gx * (preferCols - 1)) / preferCols);
+        while (pw >= minLocked) {
+          if (fits(preferCols, pw, targetRoom)) { fitsLocked = true; break; }
+          pw -= 2 * u;
+        }
+      }
+      if (fitsLocked) {
+        at = { w: pw, c: preferCols, worth: good ? good(pw / u, high(preferCols, pw, targetRoom) / u) * u : pw };
+        room = targetRoom;
+        lockedCols = true;
+      } else {
+        foot = savedFoot;
+      }
+    }
+  }
   const tight = !at.w;
   let whole = 0; // how many rows go into the window when not all do
   if (tight) {
@@ -373,7 +411,13 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
     }
   }
   const h = tight || grow === 1 ? tall(at.w / u) * u : high(at.c, at.w, room), count = Math.ceil(n / at.c), rows = [], air = top(at.c, at.w), deep = named ? linesOver(at.c, at.w) : 1;
-  const rowH = drawn(whole ? caseH / whole : tight ? air + h + gy : Math.min(air + h * 1.3 + gy, (room - (count > 1 ? foot : 0) + gy) / count));
+  const maxRowH = (room - (count > 1 ? foot : 0) + gy) / count;
+  const rowH = drawn(
+    whole ? caseH / whole
+    : tight ? air + h + gy
+    : lockedCols && preferRowH > 0 ? Math.min(maxRowH, Math.max(air + h + gy, preferRowH))
+    : Math.min(air + h * 1.3 + gy, maxRowH)
+  );
   let i = 0;
   sets.forEach((g, j) => g.ids.forEach((id, k) => {
     const x = (i % at.c) * pitch(at.c, at.w);
