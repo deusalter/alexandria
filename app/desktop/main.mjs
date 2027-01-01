@@ -1908,7 +1908,7 @@ function registerIpcHandlers() {
   });
 }
 
-async function createMainWindow(serverInfo, { preloadedBounds = undefined, offsetFrom = undefined } = {}) {
+async function createMainWindow(serverInfo, { preloadedBounds = undefined, preloadedLook = undefined, offsetFrom = undefined } = {}) {
   const allowedOrigin = `http://${serverInfo.host}:${serverInfo.port}`;
   // Load /ui/index.html?nohint directly so saved theme and light condition persist across restarts.
   const startUrl = serverInfo.token
@@ -1946,7 +1946,7 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined, offse
   }
 
   const appIcon = resolveAppIconPath({ appDir: APP_DIR });
-  const look = await loadLook(getUserDataDir());
+  const look = preloadedLook !== undefined ? preloadedLook : await loadLook(getUserDataDir());
   const win = new BrowserWindow({
     x: winX,
     y: winY,
@@ -1970,19 +1970,25 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined, offse
   });
 
   // Never allow trackpad pinch to visually magnify the Electron window (graphs, plates and canvases zoom themselves).
+  // Inject focus-mode and platform chrome CSS on dom-ready so they apply before first paint without a late style recalc.
   const lockVisualZoom = () => { void win.webContents.setVisualZoomLevelLimits(1, 1).catch(() => {}); };
-  win.webContents.on('dom-ready', lockVisualZoom);
-
-  // Inject focus-mode and macOS traffic-light bar CSS cleanly without modifying app/ui/ files.
-  win.webContents.on('did-finish-load', () => {
+  win.webContents.on('dom-ready', () => {
     lockVisualZoom();
     void win.webContents.insertCSS(FOCUS_MODE_CSS).catch(() => {});
     if (process.platform === 'darwin') {
       void win.webContents.insertCSS(MAC_CHROME_CSS).catch(() => {});
-      sendMenuAction({ action: 'fullscreen-changed', active: win.isFullScreen() }, win);
     }
     if (OWN_EDGE) {
       void win.webContents.insertCSS(TOP_EDGE_CSS).catch(() => {});
+    }
+  });
+
+  win.webContents.on('did-finish-load', () => {
+    lockVisualZoom();
+    if (process.platform === 'darwin') {
+      sendMenuAction({ action: 'fullscreen-changed', active: win.isFullScreen() }, win);
+    }
+    if (OWN_EDGE) {
       sendMenuAction({ action: 'fullscreen-changed', active: win.isFullScreen() }, win);
     }
     if (focusMode && win === activeMainWindow()) {
@@ -2601,9 +2607,10 @@ if (!gotSingleInstanceLock) {
   const earlyUserDataDir = getUserDataDir();
   recoveryStore = new RecoveryStore(earlyUserDataDir);
   const earlyBootPromise = (async () => {
-    const [loadedConfig, savedBounds, portableAccess] = await Promise.all([
+    const [loadedConfig, savedBounds, savedLook, portableAccess] = await Promise.all([
       loadDesktopConfig(earlyUserDataDir),
       smokeTest ? Promise.resolve(null) : loadWindowState(earlyUserDataDir),
+      loadLook(earlyUserDataDir),
       checkPortableFolderAccess(process.env),
       recoveryStore.init(),
     ]);
@@ -2612,7 +2619,7 @@ if (!gotSingleInstanceLock) {
       config: loadedConfig,
     });
     if (needsFirstRun) {
-      return { ok: true, loadedConfig, savedBounds, portableAccess, needsFirstRun: true, readOnlyArchive: null, serverInfo: null };
+      return { ok: true, loadedConfig, savedBounds, savedLook, portableAccess, needsFirstRun: true, readOnlyArchive: null, serverInfo: null };
     }
     const targetArchive = archiveDir || (smokeTest ? undefined : loadedConfig.activeArchive);
     if (!smokeTest && targetArchive && !(await isPathWritable(targetArchive))) {
@@ -2620,6 +2627,7 @@ if (!gotSingleInstanceLock) {
         ok: true,
         loadedConfig,
         savedBounds,
+        savedLook,
         portableAccess,
         needsFirstRun: true,
         readOnlyArchive: path.resolve(targetArchive),
@@ -2630,7 +2638,7 @@ if (!gotSingleInstanceLock) {
     const serverInfo = await startArchiveServer({ archiveDir: targetArchive, port: 0 });
     attachServerWriteObserver(serverInfo);
     await recoveryStore.markSessionStart(serverInfo.archiveDir).catch(() => {});
-    return { ok: true, loadedConfig, savedBounds, portableAccess, needsFirstRun: false, readOnlyArchive: null, serverInfo };
+    return { ok: true, loadedConfig, savedBounds, savedLook, portableAccess, needsFirstRun: false, readOnlyArchive: null, serverInfo };
   })().catch((error) => ({ ok: false, error }));
 
 let pdfExportSession = null;
@@ -2772,7 +2780,7 @@ function registerInProcessPdfPrinter() {
         await openSetupWindow({ canCancel: false });
       } else {
         started = boot.serverInfo;
-        await createMainWindow(started, { preloadedBounds: boot.savedBounds });
+        await createMainWindow(started, { preloadedBounds: boot.savedBounds, preloadedLook: boot.savedLook });
         applyAndRefreshSpellcheck();
         rebuildMenu();
       }

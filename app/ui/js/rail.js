@@ -918,7 +918,7 @@ export function syncRailState() {
     requestAnimationFrame(() => revealActiveInRail());
   }
   if (nowOpen) {
-    if (!wasOpen) drawRailFace();
+    if (!wasOpen && !document.documentElement.hasAttribute('data-first')) drawRailFace();
     queueRailFace();
   }
 }
