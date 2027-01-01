@@ -1216,7 +1216,7 @@ function more(upTo = shown + 60, loadMore = true) {
 const deferringEnter = () =>
   asked.get(typed) === null &&
   stood?.words !== typed &&
-  terms.length > 0 &&
+  termsOf(typed).length > 0 && // not terms: while the names are still being read they are those of the list before
   !chosen &&
   !aside &&
   !selection?.moved &&
