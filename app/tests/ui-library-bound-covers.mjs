@@ -107,6 +107,8 @@ try {
           const thick = audit.find(r => r.id === 'book-' + thickId);
           assert.ok(thin.pagesW < med.pagesW && med.pagesW < thick.pagesW,
             `${theme}/${light}: page block must scale with length (thin=${thin.pagesW}, med=${med.pagesW}, thick=${thick.pagesW})`);
+          assert.ok(thick.pagesW >= thin.pagesW * 2.2 && thick.pagesW - thin.pagesW >= 10,
+            `${theme}/${light}: page edge must clearly show length (thin=${thin.pagesW}px, thick=${thick.pagesW}px)`);
           assert.ok(med.ribbonVisible, `${theme}/${light}: reading ribbon preserved on mid-read book`);
         }
       }
@@ -126,6 +128,102 @@ try {
       await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#library`, { timeout: 30000 });
       await page.waitForSelector('.st-book .p-plate');
       assert.equal(await page.locator('.st-bound').count(), 0, 'Proof must remain untouched');
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  await runner.check('pictured books bind in their own cover colours (old bindings, loud paperbacks, scans) and size to cover aspect ratio with even bands across all ten themes', async () => {
+    const svgCover = (w, h, bg, fg, label) => 'data:image/svg+xml,' + encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">` +
+      `<rect width="${w}" height="${h}" fill="${bg}"/>` +
+      `<rect x="${Math.round(w * .14)}" y="${Math.round(h * .14)}" width="${Math.round(w * .72)}" height="${Math.round(h * .72)}" fill="none" stroke="${fg}" stroke-width="6"/>` +
+      `<text x="${w / 2}" y="${h / 2}" text-anchor="middle" fill="${fg}" font-size="36" font-family="serif">${label}</text></svg>`
+    );
+    const pick = pictured.slice(0, 4);
+    // Deliberately set unrelated spineColor hashes on some works to verify picture sampling overrides clashing hashes,
+    // and cover four real shapes (tall 0.56 paperback, 0.63 old green binding, 0.80 wide oxblood quarto, 0.95 pale scan).
+    const four = [
+      { ...pick[0], id: 'w-own-green', workId: 'w-own-green', title: 'Old Green Binding', pages: 410, spineMm: 27, heightMm: 225, spineColor: '#2a4728', status: 'unread', progress: 0,
+        cover: { file: 'green.svg', width: 630, height: 1000, src: svgCover(630, 1000, '#2a4728', '#e5dec8', 'GREEN') } },
+      { ...pick[1], id: 'w-own-oxblood', workId: 'w-own-oxblood', title: 'Wide Oxblood Quarto', pages: 230, spineMm: 16, heightMm: 225, spineColor: '#203860', status: 'unread', progress: 0,
+        cover: { file: 'oxblood.svg', width: 800, height: 1000, src: svgCover(800, 1000, '#6e1d16', '#f2e4cc', 'OXBLOOD') } },
+      { ...pick[2], id: 'w-own-loud', workId: 'w-own-loud', title: 'Loud Modern Paperback', pages: 310, spineMm: 21, heightMm: 225, spineColor: '#ff2a00', status: 'unread', progress: 0,
+        cover: { file: 'loud.svg', width: 560, height: 1000, src: svgCover(560, 1000, '#ff2a00', '#fff7cc', 'LOUD') } },
+      { ...pick[3], id: 'w-own-scan', workId: 'w-own-scan', title: 'Square Pale Scan', pages: 760, spineMm: 46, heightMm: 225, spineColor: '#f5f2e8', status: 'unread', progress: 0,
+        cover: { file: 'scan.svg', width: 950, height: 1000, src: svgCover(950, 1000, '#f5f2e8', '#22201c', 'SCAN') } },
+    ];
+    const fourBody = withWorks(four);
+    const parseRgb = (str) => {
+      const m = String(str || '').match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/);
+      return m ? [+m[1] / 255, +m[2] / 255, +m[3] / 255] : null;
+    };
+    const satOf = ([r, g, b]) => { const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn, l = (mx + mn) / 2; return d ? (l > .5 ? d / (2 - mx - mn) : d / (mx + mn)) : 0; };
+    const lumOf = ([r, g, b]) => { const c = [r, g, b].map(v => v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * c[0] + .7152 * c[1] + .0722 * c[2]; };
+
+    const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    try {
+      await page.route('**/api/corpus.js*', r => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: fourBody }));
+      for (const theme of THEMES) {
+        for (const light of ['day', 'night']) {
+          await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=${light}&nohint#library`, { timeout: 30000 });
+          await page.waitForSelector('#book-w-own-scan .st-bound-img');
+          await page.waitForFunction(() => {
+            const imgs = [...document.querySelectorAll('.st-bound-img')];
+            return imgs.length === 4 && imgs.every(i => i.complete && i.naturalWidth > 0);
+          });
+          // Give onload edge sampling a frame to settle
+          await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+          const rows = await page.evaluate(() => [...document.querySelectorAll('.st-book.st-has-pic, .m-book.st-has-pic')].map(book => {
+            const board = book.querySelector('.st-bound-board');
+            const spine = book.querySelector('.st-bound-spine');
+            const img = book.querySelector('.st-bound-img');
+            const bcs = getComputedStyle(board);
+            const scs = getComputedStyle(spine);
+            const topBand = img.offsetTop;
+            const botBand = board.clientHeight - (img.offsetTop + img.offsetHeight);
+            const leftBand = img.offsetLeft;
+            const rightBand = board.clientWidth - (img.offsetLeft + img.offsetWidth);
+            return { id: book.id, boardBg: bcs.backgroundColor, spineBg: scs.backgroundColor, topBand, botBand, leftBand, rightBand };
+          }));
+
+          assert.equal(rows.length, 4, `${theme}/${light}: all 4 varied covers should face out`);
+          for (const r of rows) {
+            // Volume sized to picture shape -> top/bottom bands match left/right bands (no letterbox bars)
+            assert.ok(Math.abs(r.topBand - r.leftBand) <= 3.5 && Math.abs(r.botBand - r.rightBand) <= 3.5,
+              `${theme}/${light} ${r.id}: uneven cover bands top=${r.topBand} bot=${r.botBand} left=${r.leftBand} right=${r.rightBand}`);
+            assert.ok(r.topBand <= 10 && r.leftBand <= 10,
+              `${theme}/${light} ${r.id}: overly wide board band (${r.topBand}px / ${r.leftBand}px)`);
+          }
+
+          const byId = Object.fromEntries(rows.map(r => [r.id, parseRgb(r.boardBg)]));
+          const mono = theme === 'zwischenraum' || theme === 'engine';
+          if (mono) {
+            for (const [id, rgb] of Object.entries(byId)) {
+              const s = satOf(rgb);
+              assert.ok(s <= (theme === 'zwischenraum' ? 0.16 : 0.30), `${theme}/${light} ${id}: monochrome range exceeded (sat=${s.toFixed(2)})`);
+            }
+          } else {
+            // Dark green binding stays green (never purple in Selvedge or red in Legenda)
+            const [gr, gg, gb] = byId['book-w-own-green'];
+            assert.ok(gg > gr && gg > gb, `${theme}/${light}: green cover got non-green board rgb(${[gr, gg, gb].map(v => Math.round(v * 255))})`);
+            // Oxblood binding stays reddish even though its spineColor hash was blue (#203860) -> picture sampling worked!
+            const [or, og, ob] = byId['book-w-own-oxblood'];
+            assert.ok(or > og * 1.25 && or > ob * 1.25, `${theme}/${light}: oxblood cover got non-oxblood board rgb(${[or, og, ob].map(v => Math.round(v * 255))})`);
+            // Loud neon paperback is tamed into calm bookcloth while preserving warm hue
+            const loud = byId['book-w-own-loud'];
+            assert.ok(loud[0] > loud[2] * 1.25, `${theme}/${light}: loud paperback lost its hue`);
+            assert.ok(satOf(loud) <= (light === 'night' ? 0.45 : 0.56), `${theme}/${light}: loud paperback too saturated (${satOf(loud).toFixed(2)})`);
+            if (light === 'night') assert.ok(lumOf(loud) <= 0.14, `${theme}/night: loud paperback board too bright (${lumOf(loud).toFixed(3)})`);
+            // Pale scan does not glare at night or vanish into white by day
+            const scan = byId['book-w-own-scan'];
+            assert.ok(lumOf(scan) <= (light === 'night' ? 0.16 : 0.55), `${theme}/${light}: pale scan board too bright (${lumOf(scan).toFixed(3)})`);
+          }
+        }
+      }
     } finally {
       await ctx.close();
     }

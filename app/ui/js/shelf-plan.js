@@ -4,9 +4,30 @@
 // then the most used, for as long as there is room; a cover without a picture only where its words are whole. After that the books stand in a case of two to four rows that fits
 // the window, and past that in a case that scrolls.
 
-const FACE = .66;                                   // a cover's width for its height
+const FACE = .66;                                   // default cover width for its height when a book has no cover picture
 const drawn = (px) => Math.floor(px * 64) / 64;     // as fine as the browser draws. Reckoned finer, the last of many rows is some pixels from where it stands
 const tall = (mm) => (mm > 240 ? 240 + (mm - 240) * .4 : Math.max(165, mm)); // an atlas stands out, but dwarfs nobody
+
+/** Geometry of a bound pictured volume: spine strip, even board lip, and length-scaled fore-edge page block.
+    Shared by shelf-plan.js (layout width) and stand.js (rendered .st-bound parts) so cover bands stay even on all four sides. */
+export function boundMetrics(pages, h, u = 1) {
+  const p = Math.max(40, pages || 220);
+  const t = Math.max(0, Math.min(1, Math.log10(p / 40) / Math.log10(900 / 40)));
+  const scaleF = Math.min(1, Math.max(.35, h / Math.max(1, 330 * u)));
+  const spineW = Math.max(4, Math.round((5.5 + 5.5 * scaleF) * u));
+  const blockW = Math.max(4, Math.round((3.5 + 19.5 * t) * (.48 + .52 * scaleF) * u));
+  const boardY = Math.max(2, Math.round((2 + 1.5 * scaleF) * u));
+  const pad = Math.max(2, Math.round((2 + 2.2 * scaleF) * u));
+  return { pages: Math.round(p), t, spineW, blockW, boardY, pad };
+}
+
+/** Width of a bound pictured volume sized to its cover picture's aspect ratio plus spine and page block. */
+export function boundWidth(b, h, u, maxW = Infinity) {
+  const m = boundMetrics(b.pages, h, u);
+  const ratio = b.aspect > 0 ? Math.max(.46, Math.min(1.12, b.aspect)) : FACE;
+  const imgH = Math.max(16, h - 2 * m.pad);
+  return Math.min(maxW, Math.round(imgH * ratio + m.spineW + m.blockW + 2 * m.pad));
+}
 
 /** A title as it stands on a spine. One that would take more than four or five lines ends after the words that fit. */
 export function spineTitle(title) {
@@ -70,7 +91,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
         const caseBook = room && mode === 'case' && top >= 145 * u && W > 400 * u;
         const flat = caseBook && fitsPile && i < 3;
         const face = mode === 'faces' || facing.has(b.id) || (caseBook && !flat && (g.name === 'Reading' && i < 4 || i % 19 === feature && top * FACE >= b.least));
-        let label = false, h = Math.min(top, tall(b.mm || 200) * k), px = (mode === 'row' ? Math.max(big < 1 ? 12.5 : 15, Math.min(18, (b.thick || 20) * .34) * big) : Math.max(13, Math.min(17, 13 + (top / u - 150) * .04)) * big) * u, lines = 1, w = h * FACE;
+        let label = false, h = Math.min(top, tall(b.mm || 200) * k), px = (mode === 'row' ? Math.max(big < 1 ? 12.5 : 15, Math.min(18, (b.thick || 20) * .34) * big) : Math.max(13, Math.min(17, 13 + (top / u - 150) * .04)) * big) * u, lines = 1, w = face && !flat && b.pic ? boundWidth(b, h, u, W) : h * FACE;
         if (flat) {
           h = Math.min(top / 3 - 4 * u, (39 + (b.thick || 20) / 3) * u);
           w = span - i * 7 * u;
@@ -79,7 +100,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
             stack.rise += h + 2 * u; continue;
           }
         } else if (caseBook && face) {
-          h = top; w = h * FACE;
+          h = top; w = b.pic ? boundWidth(b, h, u, W) : h * FACE;
         } else if (!face) {
           const words = wordsOf(b);
           const avail = () => h - Math.max(26 * u, h * .092);

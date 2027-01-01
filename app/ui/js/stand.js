@@ -19,7 +19,7 @@ import { onWhileThere } from './bus.js';
 import { h, picture } from './dom.js';
 import { scale, textZoom } from './scale.js';
 import { runs } from './script.js';
-import { layGrid, linesOf, longest, plan, restOnRows, seenAt, spineTitle, standAgain, standAt, verticalWalker } from './shelf-plan.js';
+import { boundMetrics, boundWidth, layGrid, linesOf, longest, plan, restOnRows, seenAt, spineTitle, standAgain, standAt, verticalWalker } from './shelf-plan.js';
 
 const pen = document.createElement('canvas').getContext('2d');
 const units = () => scale * textZoom();
@@ -75,40 +75,158 @@ export const asYours = w => (w.offered && !unknown(w) ? { ...w, offered: false }
 export const hasPicture = w => !!w.cover && !w.coverLost && w.binding !== 'cloth' && !w.offered;
 
 /** Length in pages (best available estimate from the work's metadata), used to scale a bound book's page-block thickness. */
-function pagesOf(w) {
+export function pagesOf(w) {
   if (w.pages > 0) return w.pages;
   if (w.spineMm > 0) return Math.round(w.spineMm * 16);
   if (w.words > 0) return Math.max(36, Math.round(w.words / 260));
   if (w.id?.startsWith('ms-')) return Math.max(48, (w.chapters?.length || 1) * 20);
   return 220;
 }
+/** Aspect ratio (width / height) of a work's cover picture when known, else 0. */
+export function coverAspect(w) {
+  const cw = Number(w?.cover?.width), ch = Number(w?.cover?.height);
+  return cw > 0 && ch > 0 ? Math.max(.46, Math.min(1.12, cw / ch)) : 0;
+}
+
+const coverRgbCache = new Map();
+let sampleCanvas = null, sampleCtx = null;
+
+function parseHexRgb(hex) {
+  if (!/^#[0-9a-f]{6}$/i.test(hex || '')) return null;
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255];
+}
+function rgbToHsl(r, g, b) {
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min, l = (max + min) / 2;
+  if (!d) return [0, 0, l];
+  const s = l > .5 ? d / (2 - max - min) : d / (max + min);
+  const h = (max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4) / 6;
+  return [h, s, l];
+}
+function hslToRgb(h, s, l) {
+  if (!s) return [l, l, l];
+  const q = l < .5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
+  const hue = t => {
+    const x = t < 0 ? t + 1 : t > 1 ? t - 1 : t;
+    return x < 1 / 6 ? p + (q - p) * 6 * x : x < .5 ? q : x < 2 / 3 ? p + (q - p) * (2 / 3 - x) * 6 : p;
+  };
+  return [hue(h + 1 / 3), hue(h), hue(h - 1 / 3)];
+}
+
+/** Sample the outer ring of a decoded cover picture (inset by 1px to skip stray scanner borders)
+    so photographs of old bindings, modern paperbacks, and scans bind in their own true colour. */
+function sampleCoverEdge(img, cacheKey) {
+  const key = cacheKey || img.currentSrc || img.src;
+  if (key && coverRgbCache.has(key)) return coverRgbCache.get(key);
+  if (!img.naturalWidth || !img.naturalHeight) return null;
+  try {
+    if (!sampleCanvas) {
+      sampleCanvas = document.createElement('canvas');
+      sampleCanvas.width = 16; sampleCanvas.height = 24;
+      sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+    }
+    if (!sampleCtx) return null;
+    const W = 16, H = 24;
+    sampleCtx.clearRect(0, 0, W, H);
+    sampleCtx.drawImage(img, 0, 0, W, H);
+    const data = sampleCtx.getImageData(0, 0, W, H).data;
+    const ring = [], nonWhite = [];
+    for (let y = 1; y < H - 1; y++) {
+      for (let x = 1; x < W - 1; x++) {
+        if (y > 2 && y < H - 3 && x > 2 && x < W - 3) continue;
+        const i = (y * W + x) * 4;
+        if (data[i + 3] < 128) continue;
+        const r = data[i] / 255, g = data[i + 1] / 255, b = data[i + 2] / 255;
+        const l = .2126 * r + .7152 * g + .0722 * b;
+        ring.push([r, g, b]);
+        if (l < .92) nonWhite.push([r, g, b]);
+      }
+    }
+    const pool = nonWhite.length >= ring.length * .35 ? nonWhite : ring;
+    if (!pool.length) return null;
+    const med = ch => { const a = pool.map(p => p[ch]).sort((x, y) => x - y); return a[a.length >> 1]; };
+    const rgb = [med(0), med(1), med(2)];
+    if (key) {
+      if (coverRgbCache.size > 600) coverRgbCache.clear();
+      coverRgbCache.set(key, rgb);
+    }
+    return rgb;
+  } catch {
+    return null;
+  }
+}
+
+/** One shared cloth recipe across all ten themes: keeps the book's own hue while bringing loud
+    modern paperbacks, pale scans, and dark old bindings into calm bookcloth range for day or night. */
+export function boundClothCss(rgb, { night = false, theme = '' } = {}) {
+  const src = Array.isArray(rgb) ? rgb : parseHexRgb(rgb) || [.30, .27, .23];
+  let [h, s, l] = rgbToHsl(src[0], src[1], src[2]);
+  if (theme === 'zwischenraum') {
+    h = 40 / 360;
+    s = .04;
+    l = night ? (.13 + Math.min(.13, l * .18)) : (.18 + Math.min(.26, l * .34));
+  } else if (theme === 'engine') {
+    h = 35 / 360;
+    s = night ? .14 : .17;
+    l = night ? (.14 + Math.min(.14, l * .18)) : (.22 + Math.min(.28, l * .34));
+  } else {
+    if (night) {
+      s = s > .26 ? Math.min(.38, .26 + (s - .26) * .22) : s;
+      l = .13 + Math.min(.16, l * .22);
+    } else {
+      s = s > .36 ? Math.min(.48, .36 + (s - .36) * .24) : s;
+      l = l > .56 ? .50 + Math.min(.11, (l - .50) * .30) : Math.max(.15, l);
+    }
+  }
+  const out = hslToRgb(h, s, l).map(v => Math.round(Math.max(0, Math.min(1, v)) * 255));
+  return `rgb(${out[0]}, ${out[1]}, ${out[2]})`;
+}
 
 /** Wraps a cover picture inside a real bound volume: spine strip with pressed hinge at the left,
-    hardcover board frame (never cropping or colouring over the picture), and a stepped page block
-    at the right whose thickness comes from the book's length. */
-export function boundCover(w, b, u = 1, { onerror, spine } = {}) {
-  const pages = pagesOf(w);
-  const t = Math.max(0, Math.min(1, Math.log10(Math.max(40, pages) / 40) / Math.log10(900 / 40)));
-  const scaleF = Math.min(1, Math.max(.35, b.w / Math.max(1, 220 * u)));
-  const spineW = Math.max(4, Math.min(Math.round(b.w * .085), Math.round((6.5 + 5 * scaleF) * u)));
-  const blockW = Math.max(3, Math.min(Math.round(b.w * .075), Math.round((3.5 + 8.5 * t) * (.5 + .5 * scaleF) * u)));
-  const boardY = Math.max(2, Math.round((2 + scaleF) * u));
-  const padX = Math.max(2, Math.round((2.5 + 3.5 * scaleF) * u));
-  const padY = Math.max(2, Math.round((3 + 3 * scaleF) * u));
+    hardcover board frame in the book's own colour brought into the theme's range (never cropping
+    or colouring over the picture), and a stepped page block at the right scaled to book length. */
+export function boundCover(w, b, u = 1, { onerror, onaspect } = {}) {
+  const m = boundMetrics(pagesOf(w), b.h, u);
+  const src = coverOf(w);
+  const night = document.documentElement.dataset.light === 'night';
+  const theme = document.documentElement.dataset.theme || '';
+  const initialRgb = coverRgbCache.get(src) || parseHexRgb(w.spineColor) || [.30, .27, .23];
   const style = {
-    '--bk-spine-w': spineW + 'px',
-    '--bk-block-w': blockW + 'px',
-    '--bk-board-y': boardY + 'px',
-    '--bk-pad-x': padX + 'px',
-    '--bk-pad-y': padY + 'px',
+    '--bk-spine-w': m.spineW + 'px',
+    '--bk-block-w': m.blockW + 'px',
+    '--bk-board-y': m.boardY + 'px',
+    '--bk-pad-x': m.pad + 'px',
+    '--bk-pad-y': m.pad + 'px',
+    '--bk-book-spine': boundClothCss(initialRgb, { night, theme }),
   };
-  if (spine) style['--bk-book-spine'] = spine;
-  else if (w.spineColor) style['--bk-book-spine'] = w.spineColor;
-  const img = picture(coverOf(w), { class: 'st-bound-img', draggable: 'false', onerror });
-  return h('div', { class: 'st-bound', 'data-pages': String(pages), style },
+  let root = null;
+  const img = picture(src, {
+    class: 'st-bound-img',
+    draggable: 'false',
+    onerror,
+    onload() {
+      const sampled = sampleCoverEdge(img, src);
+      if (sampled && root) {
+        const curNight = document.documentElement.dataset.light === 'night';
+        const curTheme = document.documentElement.dataset.theme || '';
+        root.style.setProperty('--bk-book-spine', boundClothCss(sampled, { night: curNight, theme: curTheme }));
+      }
+      if (img.naturalWidth > 0 && img.naturalHeight > 0 && w.cover && (!w.cover.width || !w.cover.height)) {
+        w.cover.width = img.naturalWidth;
+        w.cover.height = img.naturalHeight;
+        onaspect?.();
+      }
+    },
+  });
+  root = h('div', { class: 'st-bound', 'data-pages': String(m.pages), style },
     h('i', { class: 'st-bound-spine', 'aria-hidden': 'true' }),
     h('div', { class: 'st-bound-board' }, img),
     h('i', { class: 'st-bound-pages', 'aria-hidden': 'true' }));
+  if (img.complete && img.naturalWidth > 0) {
+    const sampled = sampleCoverEdge(img, src);
+    if (sampled) root.style.setProperty('--bk-book-spine', boundClothCss(sampled, { night, theme }));
+  }
+  return root;
 }
 
 /** Sizes for a title in a cell this many units wide: near one another, so that a page of them is even. */
@@ -199,8 +317,14 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
         for (const n of nodes) if (n?.classList?.contains('p-plate')) { n.classList.add('lib-flap-plate'); plateNode = n; }
         it.append(...nodes);
       } else if (hasPicture(w)) {
+        const ratio = coverAspect(w);
+        if (box && ratio > 0) {
+          const bw = boundWidth({ pages: pagesOf(w), aspect: ratio }, H, cu);
+          box.style.aspectRatio = `${bw} / ${H}`;
+          b.h = Math.round(W * H / Math.max(1, bw));
+        }
         it.classList.add('st-has-pic');
-        it.append(boundCover(w, b, cu, { onerror: () => { w.coverLost = true; paintCover(); } }));
+        it.append(boundCover(w, b, cu, { onerror: () => { w.coverLost = true; paintCover(); }, onaspect: () => paintCover() }));
       } else {
         const room = Math.max(40, b.w - 32 * cu), high = Math.max(48, b.h - 74 * cu), px = fitTitle(titleOf(w), room, high, cu, onCover);
         const rawAuthor = !w.id.startsWith('ms-') && w.author && !/^unknown$/i.test(String(w.author).trim()) ? w.author : '';
@@ -305,11 +429,13 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     const u = units(), W = width(), room = roomNow(), sag = bend ? bend * W * (1 - Math.cos(.5 / bend)) : 0;
     lastU = u;
     const books = now.all.map(w => {
-      let leastVal = inside || hasPicture(w) ? 0 : -1;
+      const pic = !inside && hasPicture(w);
+      let leastVal = inside || pic ? 0 : -1;
       return {
         id: w.id, title: spineTitle(titleOf(w)),
         mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0),
         thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0),
+        pic, pages: pic ? pagesOf(w) : 0, aspect: pic ? coverAspect(w) : 0,
         reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired,
         get least() {
           if (leastVal < 0) leastVal = 48 * u + Math.max(longest(titleOf(w), word => onCover(word, 16 * u)), longest(w.author || '', word => Math.max(onCover(word, 15 * u), inSmall(word, 15 * u))));
@@ -346,7 +472,10 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
       oncontextmenu: e => now.menu?.(w.id, e) });
     if (inside) it.append(...[inside(w, b, look)].flat());
     else if (b.flat) it.append(h('span', { class: 'lib-flat', ...runs(titleOf(w), w.lang) }, titleOf(w)));
-    else if (b.face && hasPicture(w)) { it.classList.add('st-has-pic'); it.append(boundCover(w, b, u, { onerror: () => lost(w) })); }
+    else if (b.face && hasPicture(w)) {
+      it.classList.add('st-has-pic');
+      it.append(boundCover(w, b, u, { onerror: () => lost(w), onaspect: () => { if (el.isConnected) draw(false, true); } }));
+    }
     else if (b.face) {
       const room = b.w - 52 * u, high = b.h - 110 * u, px = fitTitle(titleOf(w), room, high, u, onCover);
       it.append(h('span', { class: 'st-title', ...runs(titleOf(w), w.lang), style: { fontSize: px + 'px' } }, onBoard(titleOf(w), room, high, u, px, onCover).replace(/-/g, '\u2011')), h('span', { class: 'st-author', ...runs(w.author || '', w.lang) }, w.author || ''));

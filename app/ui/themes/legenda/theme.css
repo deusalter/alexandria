@@ -233,8 +233,8 @@ html[data-theme=legenda] .label {
 /* Corpus Libri: books in the skin of their beast (skins.js), in pen, and in pencil to where you stopped */
 html[data-theme=legenda] .st-book { border: 1px solid var(--ink-soft); background: var(--pen) var(--at) / var(--lg-tile) var(--leaf); color: var(--ink); transition: translate var(--m-2); }
 html[data-theme=legenda] .stand.live .st-stage > .st-book { transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1), translate var(--m-2); }
-html[data-theme=legenda] .st-bound { --bk-spine: color-mix(in srgb, var(--genus, #354b7a) 74%, #241e18); --bk-board: color-mix(in srgb, var(--genus, #354b7a) 22%, #e6deca); --bk-edge: #efe6ce; --bk-edge-rule: rgba(34, 28, 22, .22); }
-html[data-theme=legenda][data-light=night] .st-bound { --bk-spine: color-mix(in srgb, var(--genus, #354b7a) 58%, #121119); --bk-board: color-mix(in srgb, var(--genus, #354b7a) 34%, #181722); --bk-edge: #827864; --bk-edge-rule: rgba(14, 13, 18, .40); }
+html[data-theme=legenda] .st-bound { --bk-tone: #332a20; --bk-edge: #efe6ce; --bk-edge-rule: rgba(34, 28, 22, .24); }
+html[data-theme=legenda][data-light=night] .st-bound { --bk-tone: #181722; --bk-edge: #887e6a; --bk-edge-rule: rgba(14, 13, 18, .42); }
 .lg-leaf { position: absolute; inset: calc(13 * var(--u)); background: var(--leaf); border: 1px solid var(--ink-soft); pointer-events: none; }
 .lg-hatch, .lg-head { position: absolute; inset: auto 0 0; pointer-events: none; background: var(--pen) var(--at) / var(--lg-tile), var(--pencil) var(--at) / var(--lg-tile); }
 /* A cover is left as it is, but for a line of pencil along its foot. */

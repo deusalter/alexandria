@@ -1,9 +1,9 @@
 // Mordant's shelf: books bound in painted cloth, standing on an inked line, with a plant grown from what you did to each.
 // js/shelf-plan.js decides where a book stands; this draws it. grow.js is the pen, wash.js the colour.
-import { boundCover, coverOf, h, onBoard, onRailLayout, scale, state, textZoom } from '../../js/theme-kit.js';
+import { boundCover, coverAspect, coverOf, h, onBoard, onRailLayout, pagesOf, scale, state, textZoom } from '../../js/theme-kit.js';
 import { Grow as G } from './grow.js';
 import { Wash } from './wash.js';
-import { longest, plan, restOnRows, seenAt, spineTitle, standAgain, standAt, verticalWalker } from '../../js/shelf-plan.js';
+import { boundWidth, longest, plan, restOnRows, seenAt, spineTitle, standAgain, standAt, verticalWalker } from '../../js/shelf-plan.js';
 import { runs } from '../../js/script.js';
 
 const INK = { day: { type: '#1f1b17', earth: '#4a2412' }, night: { type: '#6d5a48', earth: '#cdb48e' } }, PALE = '#f3eddd', DRY = { day: { ...INK.day, [PALE]: INK.day.type }, night: INK.night }; // on a board without its colour yet, pale lettering is dark too
@@ -382,10 +382,16 @@ export function shelf(el, ctx) {
       const bare = d.bare ? ' bare' : d.dark ? ' dark' : '';
       const cv = h('canvas', { class: 'm-paint', 'aria-hidden': 'true' });
       const it = h('div', { class: 'm-book face' + bare, style: { width: '100%', height: '100%' } });
+      const box = el.closest('.lib-flap-cover');
+      if (box) { box.style.aspectRatio = ''; }
       if (hasPicture(w)) {
-        const clothCss = `rgb(${d.cloth.c.map((v) => Math.round(v * 255)).join(',')})`;
+        const ratio = coverAspect(w);
+        if (box && ratio > 0) {
+          const bw = boundWidth({ pages: pagesOf(w), aspect: ratio }, H, cu);
+          box.style.aspectRatio = `${bw} / ${H}`;
+        }
         it.classList.add('st-has-pic');
-        it.append(boundCover(w, b, cu, { onerror: () => { w.coverLost = true; paintCover(); }, spine: clothCss }));
+        it.append(boundCover(w, b, cu, { onerror: () => { w.coverLost = true; paintCover(); }, onaspect: () => paintCover() }));
       } else {
         const rawAuthor = !w.id.startsWith('ms-') && w.author && !/^unknown$/i.test(String(w.author).trim()) ? w.author : '';
         const room = Math.max(40, W - 30 * u);
@@ -436,11 +442,13 @@ export function shelf(el, ctx) {
   function layout() {
     const u = unit(), css = getComputedStyle(el), W = el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight), room = now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight };
     const books = now.all.map((w) => {
-      let leastVal = hasPicture(w) ? 0 : -1;
+      const pic = hasPicture(w);
+      let leastVal = pic ? 0 : -1;
       return {
         id: w.id, title: spineTitle(titleOf(w)),
         mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0),
         thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0),
+        pic, pages: pic ? pagesOf(w) : 0, aspect: pic ? coverAspect(w) : 0,
         reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired,
         get least() {
           if (leastVal < 0) leastVal = 62 * u + Math.max(longest(titleOf(w), (word) => widthOf(word, 16 * u, 'cover')), longest(w.author || '', (word) => widthOf(word, 15 * u, 'cover')));
@@ -474,9 +482,8 @@ export function shelf(el, ctx) {
       oncontextmenu: e => now.menu?.(w.id, e) });
     if (b.flat) it.append(h('span', { class: 'lib-flat', ...runs(titleOf(w), w.lang) }, titleOf(w)));
     else if (b.face && hasPicture(w)) {
-      const clothCss = `rgb(${d.cloth.c.map((v) => Math.round(v * 255)).join(',')})`;
       it.classList.add('st-has-pic');
-      it.append(boundCover(w, b, u, { onerror: () => lost(w), spine: clothCss }));
+      it.append(boundCover(w, b, u, { onerror: () => lost(w), onaspect: () => { if (el.isConnected) draw(false, true); } }));
     }
     else if (b.face) it.append(h('span', { class: 'm-title', ...runs(titleOf(w), w.lang), style: { fontSize: d.cover.px + 'px' } }, onBoard(titleOf(w), b.w - 62 * u, b.h - 100 * u, u, d.cover.px, (text, px) => widthOf(text, px, 'cover')).replace(/-/g, '\u2011')), h('span', { class: 'm-author', ...runs(w.author || '', w.lang) }, w.author || ''));
     else it.append(h('span', { class: 'm-spine', style: { fontSize: b.px + 'px' } }, spineTitle(titleOf(w))));
