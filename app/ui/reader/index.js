@@ -190,7 +190,7 @@ export function mount(host, route, ctx) {
   document.addEventListener('selectionchange', noteActivity, { passive: true });
   bookPages = makeBookPages({
     book, flow, faceId,
-    isBusy: () => flow.leafBusy || ctx.voice?.now?.on || (performance.now() - lastActiveAt < 1800) || notes.showing || Boolean(root.contains(document.activeElement) && document.activeElement.matches(EDITING)),
+    isBusy: () => flow.leafBusy || ctx.voice?.now?.on || (performance.now() - lastActiveAt < 400) || notes.showing || Boolean(root.contains(document.activeElement) && document.activeElement.matches(EDITING)),
     onUpdate: () => { if (!dead && !suspended) { tellPlace(null, { counted: true }); if (at && bookPages.certain) keep(); flow.syncFolios(); if (panel.open) panel.draw(); emit('reader:place', { workId: book.work.id, textId: at?.textId || null, block: at?.block || null, counted: true }); } },
   });
   syncPrintPages();
@@ -468,13 +468,13 @@ export function mount(host, route, ctx) {
     }
     if (store.get('visiting', null)) store.set('visiting', null); if (late) { late = false; opened(at.textId); } store.set(KEY.place, it); ctx.readOn?.(book.work);
   }
-  let sayTimer = 0, offered = false;   // offered: something can be taken back just now. Tab goes from the text to its button
-  function say(text, act, long) {
-    offered = !!act && !long; clearTimeout(sayTimer); sayTimer = 0; status.replaceChildren(text, act ? h('button', { type: 'button', onclick: () => { hush(); act.fn(); } }, act.word) : ''); foot.classList.add('saying'); fits(foot, status); wake();
+  let sayTimer = 0, offered = false, sayToken = null;   // offered: something can be taken back just now. Tab goes from the text to its button
+  function say(text, act, long, token = null) {
+    offered = !!act && !long; sayToken = token; clearTimeout(sayTimer); sayTimer = 0; status.replaceChildren(text, act ? h('button', { type: 'button', onclick: () => { hush(); act.fn(); } }, act.word) : ''); foot.classList.add('saying'); fits(foot, status); wake();
     const wait = () => { sayTimer = setTimeout(() => (status.contains(document.activeElement) ? wait() : hush()), act ? 9000 : Math.max(2200, 80 * String(text).length)); }; if (!long) wait();
   }
   // Words the archive does not have are said for as long as it is so. soft: what is being said just now is not cut short.
-  function hush(soft) { if (dead || (soft === true && sayTimer)) return; clearTimeout(sayTimer); sayTimer = 0; const was = foot.classList.contains('saying'); foot.classList.remove('saying', 'tall'); status.replaceChildren(); fitFootNow(); if (notes.trouble) say(notes.trouble, { word: 'Try again', fn: notes.retry }, true); else if (was && flow.type.turned && !ctx.quote) wake(); }
+  function hush(soft) { if (dead || (soft === true && sayTimer)) return; if (soft && typeof soft === 'object' && sayToken !== soft) return; sayToken = null; clearTimeout(sayTimer); sayTimer = 0; const was = foot.classList.contains('saying'); foot.classList.remove('saying', 'tall'); status.replaceChildren(); fitFootNow(); if (notes.trouble) say(notes.trouble, { word: 'Try again', fn: notes.retry }, true); else if (was && flow.type.turned && !ctx.quote) wake(); }
 
   const sight = () => (flow.type.turned && flow.active ? flow.active.col : scroller).getBoundingClientRect();   // what you see of the book: beside a page that is turned lies the next one, under the margin
 

@@ -406,7 +406,7 @@ export function createBookFlap(el, { open, aboutHref, close, access, filterColle
           },
           h('span', { class: 'lib-flap-ch-name', dir: 'auto' }, c.cleanLabel),
           sum.pageModel?.hasPages
-            ? h('span', { class: 'lib-flap-ch-pg' }, `p.\u00a0${sum.pageModel.formatPage(c.startPage)}`)
+            ? h('span', { class: 'lib-flap-ch-pg' }, `${(c.found ? sum.pageModel.isHeadingPageExact(c) : sum.pageModel.isChapterStartExact(c.index)) ? '' : '~'}p.\u00a0${sum.pageModel.formatPage(c.startPage)}`)
             : null));
         })));
     } else if (mine && w.chapters?.length > 0) {

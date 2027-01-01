@@ -6,8 +6,9 @@ import { hyphenatorHere } from './hyphenate.js';
 
 import { cachedCount, calibratedCpp as computeCalibratedCpp, charsPerPage, countKey, estimatePages, keepCount, lastCount } from '../js/places/book-pages-count.js';
 
-const IDLE_DELAY = 1800;
-const SLICE_BUDGET_MS = 12;
+const IDLE_DELAY = 1200;
+const RESIZE_IDLE_DELAY = 250;
+const SLICE_BUDGET_MS = 16;
 const MAX_DOM_BLOCKS = 420;
 
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
@@ -478,6 +479,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   let displayFloor = 0;
   let displayCeil = Infinity;
   let lastShown = null;
+  let pendingResizeReconcile = false;
 
   function scrollerReady() {
     const sc = flow.scroller;
@@ -816,23 +818,28 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     return model.unmeasuredIndices(model.currentIdx).some((i) => !estimatedInIdle.has(i));
   }
 
-  function scheduleIdle() {
+  function scheduleIdle(fast = false) {
     if (dead || refining || model.complete || !hasIdleWork()) return;
     clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => {
-      idleTimer = 0;
-      if (dead || refining || model.complete || !hasIdleWork()) return;
-      if (isBusy?.()) { scheduleIdle(); return; }
-      if (typeof window.requestIdleCallback === 'function') {
-        idleUsingRic = true;
-        idleHandle = window.requestIdleCallback(() => {
-          idleHandle = 0;
-          if (!dead && !refining && !model.complete && hasIdleWork() && !isBusy?.()) startIdleRefine();
-        }, { timeout: 2500 });
-      } else {
-        startIdleRefine();
-      }
-    }, IDLE_DELAY);
+    const delay = fast || pendingResizeReconcile ? RESIZE_IDLE_DELAY : IDLE_DELAY;
+    const wait = (ms) => {
+      idleTimer = setTimeout(() => {
+        idleTimer = 0;
+        if (dead || refining || model.complete || !hasIdleWork()) return;
+        if (isBusy?.()) { wait(200); return; }
+        if (typeof window.requestIdleCallback === 'function') {
+          idleUsingRic = true;
+          idleHandle = window.requestIdleCallback(() => {
+            idleHandle = 0;
+            if (!dead && !refining && !model.complete && hasIdleWork() && !isBusy?.()) startIdleRefine();
+            else if (!dead && !refining && !model.complete && hasIdleWork()) wait(200);
+          }, { timeout: fast || pendingResizeReconcile ? 120 : 250 });
+        } else {
+          startIdleRefine();
+        }
+      }, ms);
+    };
+    wait(delay);
   }
 
   async function startIdleRefine() {
@@ -854,10 +861,10 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     const scheduleStep = (fn) => {
       if (typeof window.requestIdleCallback === 'function') {
         idleUsingRic = true;
-        idleHandle = window.requestIdleCallback(fn, { timeout: 800 });
+        idleHandle = window.requestIdleCallback(fn, { timeout: 100 });
       } else {
         idleUsingRic = false;
-        idleHandle = setTimeout(() => fn({ timeRemaining: () => SLICE_BUDGET_MS }), 24);
+        idleHandle = setTimeout(() => fn({ timeRemaining: () => SLICE_BUDGET_MS }), 16);
       }
     };
 
@@ -868,13 +875,13 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
         // Never measure while a leaf is turning or user is interacting.
         refining = false;
         removeMeasureBox();
-        scheduleIdle();
+        scheduleIdle(pendingResizeReconcile);
         return;
       }
       const sliceStart = performance.now();
       let didAny = false;
       while (queue.length) {
-        if (didAny && (performance.now() - sliceStart >= SLICE_BUDGET_MS || (deadline?.timeRemaining?.() ?? 0) < 4)) break;
+        if (didAny && (performance.now() - sliceStart >= SLICE_BUDGET_MS || (deadline?.timeRemaining?.() ?? 0) < 2)) break;
         const idx = queue.shift();
         const ch = chapters[idx];
         const blocks = book.blocksOf?.(ch.id);
@@ -899,8 +906,8 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
           }
           didAny = true;
         }
-        // Always yield after measuring at least one chapter so frames stay smooth (< 50ms).
-        if (performance.now() - sliceStart >= 6) break;
+        // Keep each slice well under 50ms so frames stay smooth.
+        if (performance.now() - sliceStart >= SLICE_BUDGET_MS) break;
       }
       if (queue.length && measuredSinceSave >= 12) {
         writeCache(runKey);
@@ -911,7 +918,14 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
       } else {
         refining = false;
         removeMeasureBox();
-        model.commitAfter();
+        if (pendingResizeReconcile && model.complete) {
+          pendingResizeReconcile = false;
+          displayFloor = 0;
+          displayCeil = Infinity;
+          model.reconcileNow();
+        } else {
+          model.commitAfter();
+        }
         writeCache(runKey);
         onUpdate?.();
       }
@@ -923,8 +937,10 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   function ensureLayout() {
     const sig = layoutKey();
     if (!sig || sig === currentKey) return false;
+    const hadKey = Boolean(currentKey);
     cancelIdle();
     currentKey = sig;
+    pendingResizeReconcile = hadKey;
     estimatedInIdle = new Set();
     displayFloor = 0;
     displayCeil = Infinity;
@@ -1012,7 +1028,12 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     } else {
       model.recordEstimate(idx, measured.count, kind);
     }
-    if ((kind === 'jump' || kind === 'open') && model.complete) model.reconcileNow();
+    if ((kind === 'jump' || kind === 'open' || pendingResizeReconcile) && model.complete) {
+      pendingResizeReconcile = false;
+      displayFloor = 0;
+      displayCeil = Infinity;
+      model.reconcileNow();
+    }
     if ((kind === 'step-forward' || kind === 'step-back') && model.complete && !model.certain) {
       noteMove(P, kind === 'step-forward' ? 1 : -1);
     }
@@ -1021,7 +1042,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     if (P.chapter?.marks?.length) capture(P);
     if (model.exactCount !== prevCached || reconciled || layoutChanged || kind !== 'active') writeCache(currentKey);
     if (chunksJustCompleted || ((reconciled || releaseMode || kind !== 'active') && (model.total !== prevTotal || model.certain !== prevCertain))) onUpdate?.();
-    if (!model.complete) scheduleIdle();
+    if (!model.complete) scheduleIdle(layoutChanged && pendingResizeReconcile);
   }
 
   function rawTruePage(P) {
@@ -1380,7 +1401,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   function pause() {
     const hadWork = Boolean(refining || idleHandle || idleTimer);
     cancelIdle(true);
-    if (!dead && !model.complete && (hadWork || chapters.length > 1)) scheduleIdle();
+    if (!dead && !model.complete && (hadWork || chapters.length > 1)) scheduleIdle(pendingResizeReconcile);
   }
 
   return {

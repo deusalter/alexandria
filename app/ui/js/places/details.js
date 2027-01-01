@@ -21,6 +21,7 @@ import { state } from '../state.js';
 import { store } from '../store.js';
 import { coming, currentTheme, slot } from '../themes.js';
 import { yearOf } from '../years.js';
+import { countSittings } from '../../reading/days.js';
 import { createFlatBookRenderer } from './book-draw.js';
 import { buildBlockPositions, createBookPageModel } from './book-pages-count.js';
 import { nextTo } from './library.js';
@@ -458,6 +459,7 @@ export function mountDetails(page, app, w) {
     const here = pageModel.pageForPlace(place, progress);
     model.progress = progress >= 1 ? 1 : (progress > 0 || place ? here.frac : 0);
     model.currentPage = progress >= 1 ? pageModel.total : here.page;
+    model.currentPageExact = Boolean(progress >= 1 ? pageModel.complete : here.exact);
 
     const rawAnns = (A.annotations || []).filter(a => a.workId === w.id && !a.waits);
     const rawQuestions = bookQuestions(A, w);
@@ -493,6 +495,7 @@ export function mountDetails(page, app, w) {
         isQuestion: false,
         f: loc.f,
         page: loc.page,
+        pageExact: Boolean(loc.exact),
         chapter: loc.chapter,
         chapLabel: chName,
         hasNote: !!(a.note && a.note.trim()),
@@ -507,6 +510,7 @@ export function mountDetails(page, app, w) {
         hasNote: false,
         f: loc.f,
         page: loc.page,
+        pageExact: Boolean(loc.exact),
         chapter: loc.chapter,
         chapLabel: chName,
       };
@@ -758,16 +762,23 @@ export function mountDetails(page, app, w) {
   const movedRow = h('div', { class: 'bs-action-row bs-moved', hidden: true });
   async function addedGo(button, how, { fromSheet = false } = {}) {
     if (button) button.disabled = true;
+    let ok = false;
     try {
       await writing; await api(how, `/api/works/${encodeURIComponent(w.id)}/added`); await refresh();
+      ok = true;
       if (how === 'DELETE') toast('Taken out.', 12000, { label: 'Undo', run: () => addedGo(null, 'POST', { fromSheet }) });
-    } catch (e) { toast(e.message, 12000, how === 'POST' ? { label: 'Try again', run: () => addedGo(null, how, { fromSheet }) } : undefined); }
+    } catch (e) {
+      if (button) button.disabled = false;
+      toast(e.message, 12000, how === 'POST' ? { label: 'Try again', run: () => addedGo(null, how, { fromSheet }) } : undefined);
+    }
     if (!dead && page.isConnected) {
       sayPageAdded();
       editSheet.refresh();
-      const target = fromSheet && editSheet.isOpen()
-        ? (button ? editSheet.focusFallback() : editSheet.focusAdded())
-        : (button ? editBtn : addedRow.querySelector('button'));
+      const target = !ok && button?.isConnected
+        ? button
+        : fromSheet && editSheet.isOpen()
+          ? (button ? editSheet.focusFallback() : editSheet.focusAdded())
+          : (button ? editBtn : addedRow.querySelector('button'));
       target?.focus({ preventScroll: true });
     }
   }
@@ -910,7 +921,8 @@ export function mountDetails(page, app, w) {
     const footParts = [];
     if (sessions.length) {
       const dur = hrs ? `${hrs} h ${mins} m read` : `${Math.max(1, mins)} min read`;
-      footParts.push(`${count(sessions.length, 'sitting')} · ${dur}`);
+      const nSittings = countSittings(sessions) || sessions.length;
+      footParts.push(`${count(nSittings, 'sitting')} · ${dur}`);
     }
     if (w.lastOpened) footParts.push(`Last opened ${fmtDate(w.lastOpened)}`);
     else if (w.edition && w.edition !== 'EPUB') footParts.push(w.edition.replace(/\s*·\s*Project Gutenberg EPUB/i, ''));
@@ -996,7 +1008,7 @@ export function mountDetails(page, app, w) {
     if ((activeTab === 'marks' || activeTab === 'notes' || activeTab === 'questions') && slips.length && activeSlipIndex >= 0) {
       const a = slips[activeSlipIndex];
       const targetHref = slipHref(a);
-      const where = [a.chapLabel, `p.\u00a0${pageModel.formatPage(a.page)}`].filter(Boolean).join(' · ');
+      const where = [a.chapLabel, `${a.pageExact ? '' : '~'}p.\u00a0${pageModel.formatPage(a.page)}`].filter(Boolean).join(' · ');
       if (a.isQuestion) {
         const whoDate = [a.two ? a.agents.map(agentName).join(' · ') : agentName(a.agent), a.date ? fmtDate(a.date) : ''].filter(Boolean).join(' · ');
         const link = h('a', {
@@ -1033,7 +1045,7 @@ export function mountDetails(page, app, w) {
     if (model.progress > 0 && excerpt.lines.length) {
       const pausedPlace = store.get('place.' + w.id, null);
       const exLabel = chapterNameAt(w, pausedPlace || { textId: excerpt.textId }, cleanChapterLabel(excerpt.title), { hideRange: true });
-      const where = through(w) ? exLabel : ['Where you paused', exLabel, `p.\u00a0${pageModel.formatPage(model.currentPage)}`].filter(Boolean).join(' · ');
+      const where = through(w) ? exLabel : ['Where you paused', exLabel, `${model.currentPageExact ? '' : '~'}p.\u00a0${pageModel.formatPage(model.currentPage)}`].filter(Boolean).join(' · ');
       focusEl.replaceChildren(
         h('a', { class: 'bs-focus-link', href: openTarget(w.id) },
           h('span', { class: 'bs-focus-where' },
@@ -1087,7 +1099,7 @@ export function mountDetails(page, app, w) {
           onfocus: () => setActiveSlip(idx, { fromList: true }),
         },
         h('span', { class: 'bs-dot' + (a.isQuestion ? ' is-question' : a.hasNote ? ' is-note' : ''), 'data-agent': a.isQuestion ? a.agent : null, 'aria-hidden': 'true' }),
-        h('span', { class: 'bs-pg' }, `p.\u00a0${pageModel.formatPage(a.page)}`),
+        h('span', { class: 'bs-pg' }, `${a.pageExact ? '' : '~'}p.\u00a0${pageModel.formatPage(a.page)}`),
         a.isQuestion
           ? h('span', { class: 'bs-snip' },
             h('span', { class: 'bs-snip-q', dir: 'auto' }, a.question),
@@ -1202,6 +1214,8 @@ export function mountDetails(page, app, w) {
         const incipit = isDup ? chapterIncipit(c.id, c.blockId) : '';
         const incipitEl = isDup ? h('span', { class: 'bs-chap-hint', dir: 'auto' }, incipit) : null;
         const href = c.found && c.blockId ? `#reader/${c.id}?at=${encodeURIComponent(c.blockId)}` : `#reader/${c.id}`;
+        const chExact = c.found ? pageModel.isHeadingPageExact(c) : pageModel.isChapterStartExact(c.index);
+        const chPgText = `${chExact ? '' : '~'}p.\u00a0${pageModel.formatPage(c.startPage)}`;
         scroller.append(h('a', {
           class: `bs-chap ${isHere ? 'here' : isRead ? 'read' : 'unread'}${isHover ? ' hover-ch' : ''}`,
           role: 'listitem',
@@ -1215,14 +1229,14 @@ export function mountDetails(page, app, w) {
                 app.go(`#reader/${c.id}`, { state: { block: c.blockId, at: 0 } });
               })
             : undefined,
-          onpointerenter: () => { hoverPage = { frac: c.f0, page: c.startPage, chapter: c, label: !c.found && pageRange(c.label) ? `p.\u00a0${pageModel.formatPage(c.startPage)}` : `${clean} · p.\u00a0${pageModel.formatPage(c.startPage)}` }; drawBook(); },
+          onpointerenter: () => { hoverPage = { frac: c.f0, page: c.startPage, chapter: c, label: !c.found && pageRange(c.label) ? chPgText : `${clean} · ${chPgText}` }; drawBook(); },
           onpointerleave: () => { hoverPage = null; drawBook(); },
         },
         h('span', { class: 'bs-chap-mark', 'aria-hidden': 'true' }),
         h('span', { class: 'bs-chap-title' },
           h('span', { class: 'bs-chap-name', dir: 'auto' }, clean),
           incipitEl),
-        h('span', { class: 'bs-pg' }, `p.\u00a0${pageModel.formatPage(c.startPage)}`)));
+        h('span', { class: 'bs-pg' }, chPgText)));
       }
       if (dupIds.size) loadDuplicateIncipits([...dupIds], scroller);
     }
