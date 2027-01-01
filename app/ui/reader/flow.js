@@ -1488,7 +1488,7 @@ export function makeFlow(scroller, o) {
     };
     if (fromScan) {
       apply();
-      if (!type.turned && P === active) { scroller.scrollTop = P.page.offsetTop; know(); }
+      if (!type.turned && P === active) { scroller.scrollTop = P.page.offsetTop; still = scroller.scrollTop; tall = scroller.scrollHeight; into = 0; know(); }
     } else {
       stay(apply); if (mirrored && type.turned && P === active) know();   // a page caught in its slide has arrived
     }
@@ -2188,7 +2188,7 @@ export function makeFlow(scroller, o) {
   function reveal(P, range, { top = .28 } = {}) {
     arrive(); const el = range || P.col, r = el.getBoundingClientRect(), first = el.startContainer ? headOf(el) : el.getClientRects?.()[0] || r;
     if (type.turned) { sheet = sheetOf(P, first); P.col.scrollLeft = to(P, sheet); settle(P); }
-    else { const y = scroller.scrollTop + first.top - scroller.getBoundingClientRect().top - geo.H * top; scroller.scrollTop = y; short = y - scroller.scrollTop; if (carrying) { still = scroller.scrollTop; into = still - active.page.offsetTop; } }   // set again while held: held where it is now
+    else { const y = scroller.scrollTop + first.top - scroller.getBoundingClientRect().top - geo.H * top; scroller.scrollTop = y; short = y - scroller.scrollTop; if (P === active) { still = scroller.scrollTop; tall = scroller.scrollHeight; into = still - active.page.offsetTop; } }
     if (P === active) { if (type.turned) tellNow(); else { know(); tell(); } } else tell();
   }
   async function go(id, { block, at = 0, end = at, start = !block, top = .28, come = null, localPage = 0, localPages = 0 } = {}) {   // come: the first and the last paragraph of what you came for
