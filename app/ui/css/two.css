@@ -86,6 +86,10 @@ html .duo .du-reply .dl-line:is(:focus, :focus-visible) { outline: none !importa
   .agreed > .du-rows .du-side { padding-top: 0; }
   .agreed:not(.whole) > .du-rows { padding-top: var(--s-3); }
 }
+@media (max-width: 90em) and (min-width: 53.75em) {
+  html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .duo-spread { --mid: minmax(0, 1.35fr); column-gap: calc(32 * var(--u)); padding-inline: var(--s-5); }
+  html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .du-point { column-gap: calc(32 * var(--u)); }
+}
 @media (max-width: 53.6875em) { .du-head > .du-all { display: none; } }
 /* In a narrow window the book lies above, and the two stay side by side under it; in a very narrow one they follow each other, point by point. */
 @media (max-width: 53.6875em) {

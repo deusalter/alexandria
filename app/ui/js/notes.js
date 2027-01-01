@@ -106,7 +106,7 @@ export function noteForm({ value = '', label, placeholder = '', rows = 3, cls = 
   };
 }
 
-let keep = null, sends = Promise.resolve();
+let keep = null, sends = null;
 const local = window.localStorage, me = 'left-' + Math.random().toString(36).slice(2), told = () => dispatchEvent(new Event('ax:unsaved'));
 const keeper = () => import('../reader/keep.js').then(m => (keep ||= m.makeKeep({ A, api, local, unsaved: told })));
 const has = (a, fields) => { Object.assign(a, fields); if (A.get(a.id)) putNote(a.id, fields); };
@@ -121,17 +121,22 @@ function sendLeft(a, note) {
   const was = { note: a.note || '', kind: a.kind }, kind = a.note ? {} : { kind: 'note' }; // a mark becomes a note
   keep.put(a.id, words);
   has(a, { note, ...kind }); // what is drawn meanwhile shows it
-  sends = keep.during(sends.then(async () => {
-    try {
+    const send = () => {
       const fields = { note, ...kind, ...(a.rev ? { rev: a.rev } : {}) };
-      const saved = (await keep.fly(api('PATCH', url(a.id), fields, { keepalive: note.length < 15000 }))).annotation;
-      if (keep.words(a.id, a) === note) keep.drop(a.id, null, a);
-      has(a, a.note === note ? saved : { rev: saved.rev }); // you may have written more meanwhile
-    } catch {
-      if (a.note === note) has(a, was); // as the archive has it: by that it is known that yours are still to be sent
-      told();
-    }
-  }));
+      const req = api('PATCH', url(a.id), fields, { keepalive: note.length < 15000 });
+      return (keep ? keep.fly(req) : req).then(res => {
+        const saved = res.annotation;
+        if (keep && keep.words(a.id, a) === note) keep.drop(a.id, null, a);
+        has(a, a.note === note ? saved : { rev: saved.rev }); // you may have written more meanwhile
+      }, () => {
+        if (a.note === note) has(a, was); // as the archive has it: by that it is known that yours are still to be sent
+        told();
+      });
+    };
+    const next = sends ? sends.then(send) : send();
+    sends = keep ? keep.during(next) : next;
+    const cur = sends;
+    cur.finally(() => { if (sends === cur) sends = null; });
 }
 
 /** The list is drawn again after what you did, a moment later: the keyboard goes on from the button found() names, unless you
@@ -174,8 +179,16 @@ export function noteActions(a, row, done) {
       if (document.querySelector(':active')) addEventListener('pointerup', () => setTimeout(close), { once: true });
       else close();
     };
-    const going = () => { left(); if (over || !box.isConnected) for (const e of ['hashchange', 'pagehide']) removeEventListener(e, going); };
+    const going = () => { left(); if (over || !box.isConnected) { for (const e of ['hashchange', 'pagehide']) removeEventListener(e, going); document.removeEventListener('visibilitychange', onVis); } };
+    const onVis = () => {
+      if (document.visibilityState !== 'hidden') return;
+      if (over || !box.isConnected) { document.removeEventListener('visibilitychange', onVis); return; }
+      const note = form.words();
+      if (!note || note === (a.note || '')) return;
+      sendLeft(a, note);
+    };
     for (const e of ['hashchange', 'pagehide']) addEventListener(e, going);
+    document.addEventListener('visibilitychange', onVis);
     box.addEventListener('focusout', e => { if (!box.contains(e.relatedTarget) && document.activeElement !== e.target) left(); }); // not when only the window is left
     box.addEventListener('mousedown', e => { if (!e.target.closest('textarea, button')) e.preventDefault(); });
     keeper().catch(() => {});

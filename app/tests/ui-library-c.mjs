@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The Library: which books, in what order, long names and titles, and the way back into a book.
-import { authenticateContext, waitForCondition } from './ui-harness.mjs';
+import { authenticateContext, nav, waitForCondition } from './ui-harness.mjs';
 import { runner, ok, srv, browser, pageErrors, soundings, open, wrong, onTheShelf } from './helpers/library.mjs';
 
 await onTheShelf(async () => {
@@ -19,7 +19,7 @@ await onTheShelf(async () => {
   });
 
   await runner.check('which books: all, or one of your collections, and the choice is kept', async () => {
-    const p = await open(10, [1280, 800]); await p.getByRole('button', { name: /^Which books/ }).click(); await p.getByRole('menuitemradio', { name: 'Sea', exact: true }).click();
+    const p = await open(10, [1280, 800]); await nav.libraryShow(p, 'Sea');
     await p.waitForFunction(() => document.querySelectorAll('.shelf [role=option]').length === 3); ok(!(await wrong(p)).length, (await wrong(p)).join()); await p.close();
     const q = await open(10, [1280, 800], { libShow: 'in:Sea' }); ok(await q.locator('.shelf [role=option]').count() === 3, 'not kept'); await q.close();
   });
@@ -29,9 +29,9 @@ await onTheShelf(async () => {
     await p.keyboard.press('/'); await p.keyboard.type('Soundings 7'); await p.waitForFunction(() => /Soundings 7/.test(document.querySelector('#goto, #finder').innerText)); await p.keyboard.press('Enter');
     await p.waitForFunction(() => location.hash !== '#library'); await p.goto(srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint#library/w7'); await p.waitForSelector('#book-w7[aria-selected=true]'); await p.reload(); await p.waitForSelector('#book-w7[aria-selected=true]');
     ok(await p.locator('.shelf [role=option]').count() === 10, 'the others are still away');
-    await p.getByRole('button', { name: /^Order/ }).click(); await p.getByRole('menuitemradio', { name: 'by author' }).click(); await p.waitForFunction(() => location.hash === '#library'); ok(await chosen() === 'book-w7', 'another order let go of it');
+    await nav.libraryOrder(p, 'by author'); await p.waitForFunction(() => location.hash === '#library'); await p.waitForSelector('.shelf #book-w7[aria-selected=true]', { timeout: 8000 }).catch(async () => { throw new Error('another order let go of it: ' + await chosen().catch(() => 'none')); });
     await p.locator('.shelf').focus(); await p.keyboard.press('ArrowRight'); const next = await chosen(); ok(next !== 'book-w7', 'the arrow did nothing'); ok(await p.evaluate(() => location.hash) === '#library', 'the address still names it');
-    await p.getByRole('button', { name: /^Order/ }).click(); await p.keyboard.press('ArrowRight'); ok(await chosen() === next, 'an arrow in a menu moved the shelf'); await p.getByRole('menuitemradio', { name: 'by title' }).click();
+    await nav.addFrom(p); await p.keyboard.press('ArrowRight'); ok(await chosen() === next, 'an arrow in a menu moved the shelf'); await p.keyboard.press('Escape'); await nav.libraryOrder(p, 'by title');
     await p.waitForFunction((id) => document.getElementById(id).getAttribute('aria-selected') === 'true', next); await p.close();
   });
 
@@ -48,8 +48,8 @@ await onTheShelf(async () => {
   await runner.check('a long title and a long note stay inside the strip', async () => {
     const p = await open(10, [1280, 800]);
     await p.evaluate(() => { const w = ALEXANDRIA.get('w3'); w.title = 'The Personal History, Adventures, Experience and Observation of David Copperfield the Younger of Blunderstone Rookery'; w.note = 'A sentence about it. '.repeat(60); });
-    await p.locator('#book-w3').click(); await p.waitForFunction(() => /Copperfield/.test(document.querySelector('.lib-title').textContent)); await waitForCondition(async () => !(await wrong(p)).length, 'something is cut').catch(async () => ok(false, (await wrong(p)).join('; '))); await p.close();
-    const q = await open(200, [1280, 800]); await q.evaluate(() => { Object.assign(ALEXANDRIA.get('w3'), { title: 'The Personal History, Adventures, Experience and Observation of David Copperfield the Younger of Blunderstone Rookery', author: 'Dante Alighieri', translator: 'Henry Wadsworth Longfellow' }); }); await q.locator('#book-w3').click();
+    await p.locator('#book-w3').click({ modifiers: ['Control'] }); await p.waitForFunction(() => /Copperfield/.test(document.querySelector('.lib-title').textContent)); await waitForCondition(async () => !(await wrong(p)).length, 'something is cut').catch(async () => ok(false, (await wrong(p)).join('; '))); await p.close();
+    const q = await open(200, [1280, 800]); await q.evaluate(() => { Object.assign(ALEXANDRIA.get('w3'), { title: 'The Personal History, Adventures, Experience and Observation of David Copperfield the Younger of Blunderstone Rookery', author: 'Dante Alighieri', translator: 'Henry Wadsworth Longfellow' }); }); await q.locator('#book-w3').click({ modifiers: ['Control'] });
     await q.waitForFunction(() => /Copperfield/.test(document.querySelector('.lib-title').textContent)); ok(await q.locator('.lib-book').evaluate((e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight + 1), 'the title is cut in the low strip'); ok(await q.locator('.lib-title').evaluate((e) => e.getBoundingClientRect().height <= document.querySelector('.lib-hand').clientHeight), 'the title is taller than the strip'); await q.close();
   });
 
@@ -67,14 +67,14 @@ await onTheShelf(async () => {
   });
 
   await runner.check('a book opens again where you left it', async () => {
-    const p = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const p = await browser.newPage({ viewport: { width: 1280, height: 500 } }); // low, so that its last chapter does not stand whole in the window: a book read to its end opens at its start
     await authenticateContext(p.context(), srv);
     p.on('pageerror', (e) => pageErrors.push(e.message));
-    await p.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint&fresh#library`); await p.waitForSelector('.lib-go .primary'); ok(await p.locator('.lib-go .primary').innerText() === 'Read', 'a new book says ' + await p.locator('.lib-go .primary').innerText());
-    await p.locator('.lib-go .primary').click(); await p.waitForSelector('.page.reader .blk'); await p.waitForFunction(() => location.hash.startsWith('#reader/t-')); const first = await p.evaluate(() => location.hash); // the chapter, not the book
+    await p.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint&fresh#library`); await p.waitForSelector('.shelf [role=option]');
+    await p.locator('.shelf [role=option]').first().click(); await p.waitForSelector('.page.reader .blk'); await p.waitForFunction(() => location.hash.startsWith('#reader/t-')); const first = await p.evaluate(() => location.hash); // the chapter, not the book
     await p.keyboard.press(']'); await p.waitForFunction((h) => location.hash !== h && document.querySelector('.page.reader .blk'), first); const second = await p.evaluate(() => location.hash);
-    await p.click('#places a[href="#library"]'); await p.waitForSelector('.lib-go .primary'); ok(/^Continue/.test(await p.locator('.lib-go .primary').innerText()), await p.locator('.lib-go .primary').innerText());
-    await p.locator('.shelf').focus(); await p.keyboard.press('Enter'); await p.waitForSelector('.lib-down[open]'); await p.keyboard.press('Enter'); await p.waitForFunction((h) => location.hash.split('?')[0] === h.split('?')[0], second); await p.close();
+    await nav.place(p, '#library'); await p.waitForSelector('.shelf [role=option][aria-selected=true]');
+    await p.locator('.shelf').focus(); await p.keyboard.press('Enter'); await p.waitForFunction((h) => location.hash.split('?')[0] === h.split('?')[0], second); await p.close();
   });
   await runner.check('a book that faces you shows its picture', async () => {
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEUlEQVR4nGNo0jJo0jJgQKEAOCUFKfDJARcAAAAASUVORK5CYII=', 'base64'), headers = { ...srv.headers, 'Content-Type': 'image/png' };

@@ -8,16 +8,23 @@ await check('time beside the place uses only this book, cycles by keyboard and c
   const p = await t.page(chapter);
   const text = () => p.textContent('.read-time');
   ok((await text()).endsWith('in this chapter'), await text());
+  // When both chapter pages and chapter time are known, they combine into one phrase without repeating "left in this chapter"
+  if (await p.locator('.read-time[data-merged]').count()) {
+    ok(/\d+\s+pages?,\s+.+left in this chapter$/.test(await text()), 'merged pages + time: ' + await text());
+    equal(await p.locator('.read-left:visible').count(), 0, 'separate chapter remainder hidden when merged');
+  }
   await p.focus('.read-time');
   await p.keyboard.press('Enter');
   ok((await text()).endsWith('in this book'), await text());
   await p.keyboard.press('Space');
   ok((await text()).endsWith('on this page'), await text());
   await p.click('.read-time');
+  equal(await p.locator('.read-door .read-year').count(), 1, 'time left and Your reading share one door');
   await p.keyboard.press('y');
   await p.click('[data-k="time"]');
   await p.keyboard.press('Escape');
   equal(await p.locator('.read-time').count(), 0, 'hidden');
+  equal(await p.locator('.read-door .read-year.is-alone').count(), 1, 'door to Your reading stays when time left is hidden');
   await p.keyboard.press('y');
   await p.click('[data-k="time"]');
   await p.keyboard.press('Escape');
@@ -90,7 +97,7 @@ await check('idle threshold scales with spread size and pace, never under two mi
     };
   } });
   await p2.clock.install({ time: new Date('2026-12-26T20:00:00Z') });
-  await p2.clock.pauseAt(new Date('2026-12-26T20:00:00Z'));
+  await p2.clock.pauseAt(new Date('2026-12-26T20:00:05Z'));
   await p2.reload();
   await p2.waitForSelector('.book .blk');
   await p2.evaluate(() => document.fonts.ready);
@@ -148,5 +155,6 @@ await check('one choice stops the clock across windows', async () => {
   const off = await other.evaluate(async () => (await import('/ui/js/archive.js')).api('POST', '/api/reading/clock', { event: 'focus' }));
   equal(off, { off: true }, 'no clock');
   equal(await other.locator('.read-time').count(), 0, 'no pace');
+  equal(await other.locator('.read-door').count(), 0, 'no door when recording is off');
 });
 await t.finish();

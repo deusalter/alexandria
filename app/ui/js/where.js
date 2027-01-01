@@ -215,4 +215,10 @@ export const whereFor = route => WHERE[route?.surface] || WHERE.library;
 export const isMainPlace = route => { const w = whereFor(route); return typeof w.main === 'function' ? w.main(route) : Boolean(w.main); };
 export const placeOf = (route, ctx = null) => { const w = whereFor(route); return typeof w.place === 'function' ? w.place(route, ctx) : w.place; };
 export const routeTitle = (route, helpers = null) => { const w = whereFor(route); return typeof w.title === 'function' ? w.title(route, helpers) : w.title; };
-export const escapeTarget = (route, ctx = null) => { const w = whereFor(route); return typeof w.escape === 'function' ? w.escape(route, ctx) : w.escape; };
+/** An open menu comes before the panel or the address it belongs to, in every place. */
+export function escapeTarget(route, ctx = null) {
+  if (ctx?.menuOpen) return 'menu';
+  if (!route) return null; // the first page is still opening
+  const w = whereFor(route);
+  return typeof w.escape === 'function' ? w.escape(route, ctx) : w.escape;
+}
