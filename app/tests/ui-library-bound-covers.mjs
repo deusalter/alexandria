@@ -161,7 +161,10 @@ try {
     ];
     let activeBody = withWorks(pairA);
     const parseRgb = (str) => {
-      const m = String(str || '').match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/);
+      const s = String(str || '');
+      const srgb = s.match(/color\(\s*srgb\s+([\d.eE+-]+)\s+([\d.eE+-]+)\s+([\d.eE+-]+)/);
+      if (srgb) return [+srgb[1], +srgb[2], +srgb[3]];
+      const m = s.match(/rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)/);
       return m ? [+m[1] / 255, +m[2] / 255, +m[3] / 255] : null;
     };
     const satOf = ([r, g, b]) => { const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn, l = (mx + mn) / 2; return d ? (l > .5 ? d / (2 - mx - mn) : d / (mx + mn)) : 0; };
