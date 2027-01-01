@@ -330,14 +330,14 @@ export const clearSelection = () => {
   anchorPath = null;
   openPage?.syncSelection?.();
 };
-export const startMoving = (pathOrItems, isFolder = false, opts = {}) => {
+export const startMoving = (pathOrItems, isFolder = false) => {
   const raw = Array.isArray(pathOrItems)
     ? pathOrItems.map(x => (typeof x === 'string' ? { path: x, isFolder: false } : { path: x.path, isFolder: !!x.isFolder }))
     : [{ path: pathOrItems, isFolder: !!isFolder }];
   const items = pruneNested(raw.filter(x => x && x.path));
   if (!items.length) return;
   moving = items;
-  movingFocusDest = !!opts.focusDest;
+  movingFocusDest = true; // what you type next is the name of a folder
   movingQuery = '';
   movingOrigin = viewFolder;
   movingOriginHash = location.hash;
@@ -856,7 +856,7 @@ export function column(P) {
     'div',
     { class: 'nc-picked', role: 'group', 'aria-label': 'Selected notes', hidden: true },
     pickedCount,
-    b('Move', () => startMoving([...selected.values()], false, { focusDest: true }), 'main'),
+    b('Move', () => startMoving([...selected.values()]), 'main'),
     b('Clear', () => clearSelection()),
   );
   const pickableRows = () => [...P.col.querySelectorAll('.nc-tree a[data-id]'), ...P.page.querySelectorAll('.fp a.fp-row[data-id]')];
@@ -1153,6 +1153,16 @@ export function column(P) {
           } else {
             cancelMoving();
           }
+          return;
+        }
+        // With nothing typed the arrows walk on: down into the folders of the column, up to Put it here.
+        if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !destInput.value.trim()) {
+          const to = e.key === 'ArrowUp' ? top.querySelector('.nc-top-move button') : focusableRows()[0];
+          if (!to) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (to.matches('a[role="treeitem"]') && flatIndex.length) focusLogical(flatIndex[0]);
+          else to.focus({ preventScroll: true });
           return;
         }
         if (e.key === 'ArrowDown' && destMatches.length) {
@@ -2415,7 +2425,7 @@ async function noteRowMenu(P, button, notePath) {
     },
     {
       label: 'Move',
-      act: () => startMoving(notePath, false, { focusDest: true }),
+      act: () => startMoving(notePath),
     },
     null,
     { label: 'Private', on: !allowAgents, act: () => mayReadNote(P, notePath, false) },

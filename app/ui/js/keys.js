@@ -88,6 +88,11 @@ function closeOne() {
 // F1 is heard wherever you are, also in a field that keeps its keys to itself. (Behind a question that waits for you no key is heard: ask-box.js.)
 addEventListener('keydown', e => { const c = keyName(e) === 'F1' && commandFor('F1'); if (c) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) c.run(); } }, true);
 
+// A letter typed while something lies over the page (a menu, a sheet, a dialog, a Move under way) was meant
+// for that: it runs nothing of the page's, so it never opens Search or takes you elsewhere. Numbers still go to the places.
+const OVER = '[role="menu"], [role="dialog"], [role="alertdialog"], dialog[open], .page-panel:not(.embedded), .people-page, #hand, .nc-top-move';
+const covered = () => [...document.querySelectorAll(OVER)].some(el => el.getClientRects().length && !el.closest('[inert]') && getComputedStyle(el).visibility !== 'hidden');
+
 const pressable = 'a[href], button, input, select, textarea, summary, [role="button"], [role="link"], [role="menuitem"], [role="menuitemradio"], [role="option"], [role="radio"], [role="tab"]';
 document.addEventListener('keydown', e => {
   if (e.defaultPrevented || isTrying()) return;
@@ -108,6 +113,8 @@ document.addEventListener('keydown', e => {
   if (name === 'U') { if (!e.repeat) hand.untouched(true); e.preventDefault(); return; } // it does something only while you hold it, so it needs no guard against typing
   if (burst) return;
   if (name === 'Esc' && closeOne()) { e.preventDefault(); return; } // else it is the open place's
+  const letter = e.key.length === 1 && !/[\d ]/.test(e.key) && !/^(Ctrl|Alt) /.test(name);
+  if (letter && covered() && !(name === 'H' && !document.getElementById('hand').hidden)) return; // H still puts away what it opened
   if (name === 'Shift D' && graphHost.shown) { e.preventDefault(); graphHost.forwardD(); return; }
   const c = commandOf(name);
   if (c) { e.preventDefault(); if (number) since = 0; if (c.id.startsWith('go.') && document.activeElement?.closest('#head')) document.activeElement.blur(); /* the keyboard goes there with you */ if (c.slow && !held) later(c.run); else c.run(); return; }
