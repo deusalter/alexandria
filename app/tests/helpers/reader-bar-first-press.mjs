@@ -85,6 +85,8 @@ export async function prepareReader(p, { pages, barState, sel }) {
     if (!folded) {
       await p.locator('#rail-fold').click();
       await p.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 4000 });
+      // A bar closed by hand stays closed until the pointer has left the left edge, where its button is.
+      await p.mouse.move(Math.round(vp.width / 2), Math.round(vp.height * 0.45));
     }
     await p.mouse.move(2, Math.round(vp.height * 0.45), { steps: 6 });
     await p.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1 && parseFloat(getComputedStyle(document.getElementById('head')).opacity) >= 0.99, null, { timeout: 4000 });
@@ -94,6 +96,8 @@ export async function prepareReader(p, { pages, barState, sel }) {
     if (!folded) {
       await p.locator('#rail-fold').click();
       await p.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 4000 });
+      // A bar closed by hand stays closed until the pointer has left the left edge, where its button is.
+      await p.mouse.move(Math.round(vp.width / 2), Math.round(vp.height * 0.45));
     }
     await p.mouse.move(2, Math.round(vp.height * 0.45), { steps: 4 });
     await p.waitForFunction((s) => {

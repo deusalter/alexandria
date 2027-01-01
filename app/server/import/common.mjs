@@ -1866,7 +1866,10 @@ export function parseExplicitChapterInfo(headingText) {
       : (romanToInt(numStr) ?? wordNumberToInt(numStr));
     const rest = m[3].replace(/^[\s.:—–-]+/, '').replace(/\.$/, '').trim();
     if (num !== null) {
-      return { unit, number: num, label: `${unit} ${num}`, rest };
+      // "Chapter One" stays "Chapter One": a number written as a word is a word of the book.
+      const worded = !/^\d+$/.test(numStr) && romanToInt(numStr) === null;
+      const word = numStr === numStr.toUpperCase() || numStr === numStr.toLowerCase() ? numStr[0].toUpperCase() + numStr.slice(1).toLowerCase() : numStr;
+      return { unit, number: num, label: `${unit} ${worded ? word : num}`, rest };
     }
   }
 
@@ -2285,6 +2288,9 @@ export async function finalizeDocumentWork(archiveDir, {
         ...(fnData.em && fnData.em.some((r) => r.length > 0) ? { em: fnData.em } : {}),
         ...(fnData.strong && fnData.strong.some((r) => r.length > 0) ? { strong: fnData.strong } : {}),
         ...(fnData.sc && fnData.sc.some((r) => r.length > 0) ? { sc: fnData.sc } : {}),
+        ...(fnData.u && fnData.u.some((r) => r.length > 0) ? { u: fnData.u } : {}),
+        ...(fnData.sup && fnData.sup.some((r) => r.length > 0) ? { sup: fnData.sup } : {}),
+        ...(fnData.sub && fnData.sub.some((r) => r.length > 0) ? { sub: fnData.sub } : {}),
         ...(fnData.strike && fnData.strike.some((r) => r.length > 0) ? { strike: fnData.strike } : {}),
         ...(fnData._code && fnData._code.some((r) => r.length > 0) ? { _code: fnData._code } : {}),
         ...(fnData.ruby && fnData.ruby.some((r) => r.length > 0) ? { ruby: fnData.ruby } : {}),
@@ -2355,11 +2361,15 @@ export async function finalizeDocumentWork(archiveDir, {
       if (item.em && item.em.length) block.em = normalizeRanges(item.em, block.text.length);
       if (item.strong && item.strong.length) block.strong = normalizeRanges(item.strong, block.text.length);
       if (item.sc && item.sc.length) block.sc = normalizeRanges(item.sc, block.text.length);
+      if (item.u && item.u.length) block.u = normalizeRanges(item.u, block.text.length);
+      if (item.breaks) block.breaks = true;
+      for (const k of ['sup', 'sub']) if (item[k]?.length) { const r = normalizeRanges(item[k], block.text.length); if (r.length) block[k] = r; }
       if (item.strike && item.strike.length) block.strike = normalizeRanges(item.strike, block.text.length);
       if (item._code && item._code.length) block._code = normalizeRanges(item._code, block.text.length);
       if (block.em && !block.em.length) delete block.em;
       if (block.strong && !block.strong.length) delete block.strong;
       if (block.sc && !block.sc.length) delete block.sc;
+      if (block.u && !block.u.length) delete block.u;
       if (block.strike && !block.strike.length) delete block.strike;
       if (block._code && !block._code.length) delete block._code;
       const readings = normalizeReadings(item.ruby, block.text.length);

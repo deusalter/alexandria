@@ -178,7 +178,7 @@ try {
     const b = await novel({ 'Novel/Prologue.md': words('Prologue'), 'Novel/Chapter 1.md': words('One'), 'Novel/Chapter 2.md': words('Two') });
     await b.now({ 'Other/Prologue.md': words('Elsewhere'), 'Other/Chapter 1.md': words('Another') });
     assert.deepEqual(b.counts(await b.move('Other')), [2, 0, 0, 0]);
-    assert.deepEqual([(await b.books()).length, await b.order()], [2, ['One', 'Two', 'Prologue']]);
+    assert.deepEqual([(await b.books()).length, await b.order()], [2, ['Prologue', 'One', 'Two']]);
     for (const stub of ['', '# Epilogue\n', 'For my mother, who read it first.\n']) {
       const n = await novel({ 'Novel/Prologue.md': words('Prologue'), 'Novel/Chapter 1.md': words('One'), 'Novel/Epilogue.md': stub });
       await n.now({ 'Other/Prologue.md': words('Elsewhere'), 'Other/Epilogue.md': stub });
