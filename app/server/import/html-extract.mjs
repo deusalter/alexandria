@@ -1006,7 +1006,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false, isPreformatted
                 (EAST_PUNCT_CP_RE.test(prevCp) && EAST_CORE_CP_RE.test(nextCp));
             }
             if (!suppressSoftHyphenSpace && !suppressAfterDropcap && !suppressEastWrap) {
-              if (pendingLineBreak && /\p{L}[-\u2010\u2011]$/u.test(out) && !/--$/.test(out) && /^\p{L}/u.test(ch)) {
+              if ((pendingLineBreak || pendingFromBr) && /\p{L}[-\u2010\u2011]$/u.test(out) && !/--$/.test(out) && /^\p{L}/u.test(ch)) {
                 lineHyphenAt.push(out.length - 1);
               }
               pushChar(' ', {
@@ -3274,6 +3274,8 @@ export function extractHtmlDocument(html, {
           sc: rich.sc,
           ...decorated(rich),
           ruby: rich.ruby,
+          ...(rich.endsSoftHyphen ? { endsSoftHyphen: true } : {}),
+          ...(rich.lineHyphenAt ? { lineHyphenAt: rich.lineHyphenAt } : {}),
           ids,
           fnHrefs,
         };
@@ -3327,6 +3329,8 @@ export function extractHtmlDocument(html, {
       sc: rich.sc,
       ...decorated(rich),
       ruby: rich.ruby,
+      ...(rich.endsSoftHyphen ? { endsSoftHyphen: true } : {}),
+      ...(rich.lineHyphenAt ? { lineHyphenAt: rich.lineHyphenAt } : {}),
       ...(attribution ? { attribution } : {}),
       ids,
       fnHrefs,
@@ -3509,6 +3513,8 @@ export function extractHtmlDocument(html, {
         ...decorated(rich),
         ruby: rich.ruby,
         ...(rich.dropcap ? { dropcap: rich.dropcap } : {}),
+        ...(rich.endsSoftHyphen ? { endsSoftHyphen: true } : {}),
+        ...(rich.lineHyphenAt ? { lineHyphenAt: rich.lineHyphenAt } : {}),
         ids: flushPendingIds(chunkIds),
         fnHrefs,
       }, parentNode, curDir, curLang);
