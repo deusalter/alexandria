@@ -205,7 +205,8 @@ try {
         else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true, cancelable: true }));
       });
       await p.waitForFunction(() =>
-        Boolean(document.querySelector('.page-panel:not([hidden])')) || document.documentElement.classList.contains('rail-pinned'),
+        Boolean(document.querySelector('.page-panel:not([hidden])'))
+        || (document.documentElement.dataset.railFolded !== 'true' && Boolean(document.querySelector('#rail-here .rh-list'))),
       null, { timeout: 5000 });
     }, async () => {
       await p.keyboard.press('Escape');
@@ -268,16 +269,18 @@ try {
       ]) {
         await p.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#reader/${readWorkId}`, { timeout: 45000 });
         await p.waitForSelector('.reading-host .blk');
-        await p.evaluate(([fl, keep]) => {
+        await p.evaluate(async ([fl, keep]) => {
           const prev = window.AX.store.get('type', {});
-          window.AX.store.set('type', { ...prev, turned: fl === 'pages', size: 20 });
-          window.AX.store.set('nav.keep.reader', keep);
+          window.AX.store.set('type', { ...prev, turned: fl === 'pages', size: 20 }, { immediate: true });
+          window.AX.store.set('nav.keep.reader', keep, { immediate: true });
+          await window.AX.store.settled();
         }, [flow, keepBar]);
         await p.reload({ waitUntil: 'load' });
         await p.waitForSelector('.reading-host .blk');
-        if (keepBar) {
-          await p.waitForFunction(() => !document.documentElement.classList.contains('rail-folded'), null, { timeout: 5000 });
-        }
+        await p.waitForFunction((keep) => keep
+          ? document.documentElement.dataset.railFolded !== 'true'
+          : document.documentElement.dataset.railFolded === 'true',
+        keepBar, { timeout: 8000 });
         await measureReadingOverlays(p, modeName);
       }
     } finally {
@@ -295,10 +298,11 @@ try {
       for (const [theme, flow] of [['mordant', 'scroll'], ['mordant', 'pages'], ['legenda', 'scroll'], ['legenda', 'pages']]) {
         await p.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=day&nohint#reader/${readWorkId}`, { timeout: 45000 });
         await p.waitForSelector('.reading-host .blk');
-        await p.evaluate((fl) => {
+        await p.evaluate(async (fl) => {
           const prev = window.AX.store.get('type', {});
-          window.AX.store.set('type', { ...prev, turned: fl === 'pages' });
-          window.AX.store.set('nav.keep.reader', false);
+          window.AX.store.set('type', { ...prev, turned: fl === 'pages' }, { immediate: true });
+          window.AX.store.set('nav.keep.reader', false, { immediate: true });
+          await window.AX.store.settled();
         }, flow);
         await p.reload({ waitUntil: 'load' });
         await p.waitForSelector('.reading-host .blk');
