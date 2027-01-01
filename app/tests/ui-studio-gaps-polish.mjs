@@ -610,7 +610,8 @@ try {
     assert.ok(!afterDel.includes('ax-word-start 0') && !afterDel.includes('ax-word-end 0') && !afterDel.includes('ax-word-end 1'), `paired Word comment anchors must be removed: ${afterDel.slice(0, 160)}`);
     await page.keyboard.press('Control+z');
     const afterUndo = await page.evaluate(() => window.AX.state.page.view.state.doc.toString());
-    assert.ok(afterUndo.includes('ax-word-start 0') && afterUndo.includes('ax-word-end 0'), 'Ctrl+Z must restore both the Word comment and its start anchor');
+    assert.ok(afterUndo.includes('ax-word-start 0') && afterUndo.includes('ax-word-end 0') && afterUndo.includes('ax-word-end 1'), 'Ctrl+Z must restore the Word comment, reply, and start anchor');
+    await page.locator('.writing-page .note.word-reply').waitFor({ state: 'attached', timeout: 8000 });
 
     // 5. Narrow Selvedge view: dock reply has position: relative so ::before aligns with the reply, not parent top.
     await page.setViewportSize({ width: 920, height: 760 });
