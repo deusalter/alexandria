@@ -592,13 +592,15 @@ function pageBoundsOf(P, about, rect) {
   }
   const readerHost = P.col.closest('.reading-host');
   const footEl = readerHost?.querySelector('.read-foot');
-  const footRect = footEl && !footEl.hidden ? footEl.getBoundingClientRect() : null;
+  const footRect = footEl && !footEl.hidden && !document.body.classList.contains('book-away') ? footEl.getBoundingClientRect() : null;
   const footBottom = footRect && footRect.height > 0 ? footRect.top - 8 : innerHeight - 48;
+  const scrollerEl = readerHost?.querySelector(':scope > .page-run');
+  const sRect = scrollerEl?.getBoundingClientRect();
   return {
     left: Math.max(12, colRect.left - 24),
     right: Math.min(innerWidth - 12, colRect.right + 24),
-    top: Math.max(12, colRect.top),
-    bottom: Math.min(footBottom, colRect.bottom),
+    top: Math.max(12, sRect ? sRect.top + 8 : 12, colRect.top),
+    bottom: Math.min(footBottom, sRect ? sRect.bottom - 8 : innerHeight - 48, colRect.bottom),
   };
 }
 
@@ -777,23 +779,12 @@ function stand(o) {
   }
   settleCard(o.at);
 }
-/** The page follows a dialogue that grows below the window, as far as its first line stays in sight. In the Reader you may
- *  read on while the answer comes: one you have left behind does not fetch you back. */
-function keepInView(o, grown) {
-  const el = o.view.el, scroller = o.at && o.at.P && el.contains(document.activeElement) && el.closest('.scroller, .cm-scroller, .reading-host:not(.turning) > .page-run');
+/** The page follows a dialogue that grows below the window, as far as its first line stays in sight. In the Reader
+ *  the book's text never moves when Ask opens, grows, or closes: `rise` and internal scrolling keep Ask in sight. */
+function keepInView(o) {
+  const el = o.view.el, scroller = o.at && o.at.P && el.contains(document.activeElement) && el.closest('.scroller, .cm-scroller');
   if (!scroller) return;
   const s = scroller.getBoundingClientRect(), r = el.getBoundingClientRect();
-  if (grown && scroller.matches('.page-run')) {
-    if (r.bottom < s.top + 24 || r.top > s.bottom) return;
-    const anchorEl = o.mark || o.about?.block;
-    const ar = anchorEl?.isConnected ? anchorEl.getBoundingClientRect() : null;
-    const room = ar ? Math.max(0, ar.top - s.top - 48) : Math.max(0, r.top - s.top - 24);
-    const foot = scroller.closest('.reading-host')?.querySelector('.read-foot');
-    const footTop = foot && !foot.hidden && !document.body.classList.contains('book-away') ? foot.getBoundingClientRect().top - 16 : s.bottom - 24;
-    const by = Math.min(r.bottom - footTop, room);
-    if (by > 1) scroller.scrollBy({ top: by, behavior: 'auto' });
-    return;
-  }
   const by = Math.min(r.bottom + 24 - s.bottom, r.top - s.top - 24);
   if (by > 1 || r.bottom < s.top + 24) scroller.scrollBy({ top: by, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 }
@@ -1284,7 +1275,7 @@ async function errand(o, yes) {
   const question = () => withoutHandle(o.view.words, have), anchor = about.chosen ? anchorOf(about) : null;
   const s = o.slip = slip({ book: book.id, anchor, agent: () => (o.lacks ? null : o.view.agent), question, cancel: () => errand(o, false), gone });
   o.view.draw({ slip: s });
-  s.focus();
+  s.focus({ preventScroll: true });
 }
 
 // Take the place before the writer moves into the field. The dialogue uses

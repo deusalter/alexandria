@@ -12,9 +12,9 @@ html[data-nav="left"] {
   --rail-w: min(42vw, max(calc(272 * var(--u)), 17rem));
   --bar-h: 0px;
 }
-/* Safe top band below macOS window buttons (x: 20..80, y: 26..40 -> 52px clears by 12px) when the left bar is folded or peeking. */
+/* Safe top band below macOS window buttons (x: 20..80, y: 26..40 -> clears #rail-corner at every zoom/type size) when the left bar is folded or peeking. */
 html.desktop-mac[data-nav="left"]:is([data-rail-folded="true"], [data-rail-peek="true"]):not(.desktop-fullscreen) {
-  --bar-h: 52px;
+  --bar-h: max(52px, calc(17px + 38 * var(--u)));
 }
 @media (min-width: 1600px) {
   html[data-nav="left"] {
@@ -407,22 +407,36 @@ html[data-nav="left"] body.in-pharos #rail-corner,
 html.desktop-focus-mode #rail-corner {
   display: none !important;
 }
-/* Give non-Mac (and Mac fullscreen) folded pages room at the top so headings, buttons, and columns clear the fixed
-   top-left corner (top: 20u..52u, left: 10u..98u) without moving #main.top. */
-html[data-nav="left"][data-rail-folded="true"]:is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen):not([data-surface="reader"]) #main:not(:has(.writing-page, .nts > .nt-col)) > .page:not(.morning):not(.book-sheet):not(.cd-page):not(.graph),
-html[data-nav="left"][data-rail-folded="true"]:is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main > :is(.reader-place, .desk-host) > .page:not(.writing-page) {
+/* Give non-Mac (and Mac fullscreen) folded/overlay pages room at the top so headings, buttons, and columns clear the fixed
+   top-left corner (#rail-corner: "Show navigation", Back, Forward at top: 20u..52u, left: 10u..98u) without moving #main.top. */
+html[data-nav="left"]:is([data-rail-folded="true"], [data-rail="over"]):is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen):not([data-surface="reader"]) #main:not(:has(.writing-page, .nts > .nt-col)) > .page:not(.morning):not(.book-sheet):not(.cd-page):not(.graph),
+html[data-nav="left"]:is([data-rail-folded="true"], [data-rail="over"]):is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main > :is(.reader-place, .desk-host) > .page:not(.writing-page) {
   padding-top: max(var(--s-5), calc(60 * var(--u)));
   box-sizing: border-box;
 }
-html[data-nav="left"][data-rail-folded="true"]:is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main .nts > .nt-col {
+html[data-nav="left"]:is([data-rail-folded="true"], [data-rail="over"]):is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main .nts > .nt-col,
+html[data-nav="left"]:is([data-rail-folded="true"], [data-rail="over"]):is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main .nts > .nt-leaf:has(> .pa) {
   padding-top: max(var(--s-5), calc(56 * var(--u)));
   box-sizing: border-box;
 }
-html[data-nav="left"][data-rail-folded="true"]:is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main > .page.morning > .mn-sheet,
-html[data-nav="left"][data-rail-folded="true"]:is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main > .page.library.book-sheet > .bs-head {
+@media (max-width: 53.6875em) {
+  html[data-nav="left"]:is([data-rail-folded="true"], [data-rail="over"]):is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main .nts > .nt-leaf {
+    margin-top: max(var(--s-5), calc(60 * var(--u)));
+  }
+}
+@media (max-width: 72em) {
+  html[data-nav="left"]:is([data-rail-folded="true"], [data-rail="over"]):is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) .writing-page .cm-line:first-child:is(.ed-opening, .ed-part) {
+    padding-top: max(calc(var(--line) * 1), calc(58 * var(--u)));
+  }
+}
+html[data-nav="left"]:is([data-rail-folded="true"], [data-rail="over"]):is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) .book:is(.turned, .leaf-turned) .text-head {
+  padding-top: max(calc(58 * var(--u)), calc(min(var(--line) * 3, var(--page-h) * .16) + var(--line) * var(--sink, 0)));
+}
+html[data-nav="left"]:is([data-rail-folded="true"], [data-rail="over"]):is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main > .page.morning > .mn-sheet,
+html[data-nav="left"]:is([data-rail-folded="true"], [data-rail="over"]):is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main > .page.library.book-sheet > .bs-head {
   padding-top: max(var(--s-5), calc(68 * var(--u)));
 }
-html[data-nav="left"][data-rail-folded="true"]:is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main > .page.cd-page > .cd-head {
+html[data-nav="left"]:is([data-rail-folded="true"], [data-rail="over"]):is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main > .page.cd-page > .cd-head {
   --cd-open-top: calc(max(14px, 1.8vh) + 14 * var(--u));
   --cd-fold-top: max(var(--cd-open-top), calc(82 * var(--u)));
   padding-top: var(--cd-fold-top);
@@ -431,10 +445,10 @@ html[data-nav="left"][data-rail-folded="true"]:is(:not(.desktop-mac), .desktop-m
   z-index: 2;
   pointer-events: none;
 }
-html[data-nav="left"][data-rail-folded="true"]:is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main > .page.cd-page > .cd-head > * {
+html[data-nav="left"]:is([data-rail-folded="true"], [data-rail="over"]):is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main > .page.cd-page > .cd-head > * {
   pointer-events: auto;
 }
-html[data-nav="left"][data-rail-folded="true"]:is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #finder {
+html[data-nav="left"]:is([data-rail-folded="true"], [data-rail="over"]):is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #finder {
   padding-top: max(calc(60 * var(--u)), clamp(var(--s-5), 5vh, 7.5vh));
 }
 /* The live Graph runs all the way up to the top edge under the corner signs; names keep clear of them. */

@@ -155,7 +155,7 @@ export function makePanel(o) {
         }
       } else foot.hidden = true;
     }
-    tabs.replaceChildren(...kinds.map((k) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), tabindex: k === tab ? '0' : '-1', onclick: () => { tab = k; o.store.set(lastTab, k); draw(); field.focus(); } }, NAMES[k])));
+    tabs.replaceChildren(...kinds.map((k) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), tabindex: k === tab ? '0' : '-1', onclick: () => { tab = k; o.store.set(lastTab, k); draw(); field.focus({ preventScroll: true }); } }, NAMES[k])));
     if (q) {
       list.replaceChildren(); find(q);
       if (restoringSearch && !coming && lastSearch.query.trim() === q) {
@@ -332,7 +332,7 @@ export function makePanel(o) {
     if (step) { e.preventDefault(); later(on + step); }
     else if (e.key === 'Enter' && !e.target.closest('button, a')) { e.preventDefault(); enter(); }
     else if (e.key === 'Escape') { e.preventDefault(); reg.close({ reason: 'escape', restoreFocus: true }); }
-    else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && e.target.closest('.pp-tabs')) { const b = [...tabs.children], i = b.indexOf(e.target) + (e.key === 'ArrowRight' ? 1 : -1); if (b[i]) { b[i].click(); tabs.querySelector('[aria-selected=true]')?.focus(); } }
+    else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && e.target.closest('.pp-tabs')) { const b = [...tabs.children], i = b.indexOf(e.target) + (e.key === 'ArrowRight' ? 1 : -1); if (b[i]) { b[i].click(); tabs.querySelector('[aria-selected=true]')?.focus({ preventScroll: true }); } }
     else return;
     e.stopPropagation();
   });

@@ -411,14 +411,39 @@ export function shelf(el, ctx) {
   }
   el.classList.add('m-shelf', 'even');
   const line = h('canvas', { class: 'm-line' }), under = h('i', { class: 'm-under' }), stage = h('div', { class: 'm-stage' });
-  el.append(stage);
+  const pinName = h('span', { class: 'shelf-pin-name' });
+  const pin = h('div', { class: 'shelf-pin', 'aria-hidden': 'true', hidden: true }, pinName);
+  el.append(pin, stage);
   let now = { ...ctx }, p = null, look = null, size = '', rows = [], rowByEl = new WeakMap(), rowByBook = new Map(), shown = new Map(), watch = null;
   const night = () => document.documentElement.dataset.light === 'night';
   const unit = () => scale * textZoom();
 
   const sizeNow = () => { const css = getComputedStyle(el), room = now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight }; return [el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight), room.row, room.case, unit(), night()].join(); };
   let stood = 0; // where you left it. In a larger window the browser pulls it up before it is laid out again
-  el.addEventListener('scroll', () => { if (sizeNow() === size) stood = el.scrollTop; }, { passive: true });
+  const syncPin = () => {
+    if (!p || p.mode !== 'case' || !p.scrolls || !now.groups || now.groups.length < 2 || !p.rows.length) {
+      pin.hidden = true;
+      return;
+    }
+    const over = p.over || 0;
+    const topIdx = Math.max(0, Math.min(p.rows.length - 1, Math.floor((el.scrollTop - over + p.rowH * 0.15) / p.rowH)));
+    const r = p.rows[topIdx];
+    if (!r?.group) { pin.hidden = true; return; }
+    const gRow = r.groupRow ?? topIdx;
+    const headOutY = over + gRow * p.rowH + (p.rowH - p.base) + 14 * look.u;
+    if (el.scrollTop < headOutY) { pin.hidden = true; return; }
+    if (pinName.textContent !== r.group) {
+      const rr = runs(r.group);
+      if (rr.lang) pinName.lang = rr.lang; else pinName.removeAttribute('lang');
+      if (rr.dir) pinName.dir = rr.dir; else pinName.removeAttribute('dir');
+      pinName.textContent = r.group;
+    }
+    pinName.style.top = 4 * look.u + 'px';
+    const nextHead = r.names.find((n) => n.x > 4);
+    pinName.style.maxWidth = nextHead ? Math.max(72, nextHead.x - 14 * look.u) + 'px' : '';
+    pin.hidden = false;
+  };
+  el.addEventListener('scroll', () => { if (sizeNow() === size) stood = el.scrollTop; syncPin(); }, { passive: true });
   const name = h('span', { class: 'm-name', 'aria-hidden': 'true', style: { visibility: 'hidden', top: '0' } });
   const nameWide = (t) => {
     const k = unit() + '|' + t;
@@ -592,6 +617,7 @@ export function shelf(el, ctx) {
     watch = new IntersectionObserver((seen) => { for (const s of seen) { const r = rowByEl.get(s.target); if (s.isIntersecting && r && !r.done) paintCase(r); } }, { root: el, rootMargin: '240px 0px' });
     rows.forEach((r) => watch.observe(r.el));
     paintNear(top, viewH);
+    syncPin();
     return top;
   }
   const paintNear = (from = el.scrollTop, H = el.clientHeight) => {
@@ -615,7 +641,7 @@ export function shelf(el, ctx) {
     const was = p, mode = p && p.mode, s = resized ? stood : el.scrollTop, bring = was ? !resized || seenAt(was, focusId, s) : focusId !== now.unseen;
     layout();
     if (p.mode === 'case') stood = drawCase(was, s, bring);
-    else { if (watch) { watch.disconnect(); watch = null; rows = []; rowByEl = new WeakMap(); rowByBook = new Map(); } if (mode === 'case' || first) stage.replaceChildren(); drawRow(); stood = el.scrollTop; }
+    else { if (watch) { watch.disconnect(); watch = null; rows = []; rowByEl = new WeakMap(); rowByBook = new Map(); } if (mode === 'case' || first) stage.replaceChildren(); drawRow(); stood = el.scrollTop; pin.hidden = true; }
     if (p.mode !== mode && now.onMode) now.onMode(p.mode);
   }
   // A cover whose file has gone: the book is drawn again without one.
