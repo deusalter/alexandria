@@ -10,7 +10,7 @@ import { chosenModel, closeModelPicker, escalatedKinds, rememberEscalation, sign
 import { announce, toast, whyNow } from './pieces.js';
 import { state } from './state.js';
 import { askServer, newRun, stopRun } from './stream.js';
-import { addressedAgent, fetchAgents, knownAgentList, readyAgents, signedOutNotice, toAgentsSettings, trustAgent } from './yours.js';
+import { addressedAgent, fetchAgents, isAgentSignedOut, knownAgentList, readyAgents, signedOutNotice, toAgentsSettings } from './yours.js';
 
 const shutName = (ref) => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');
 const plainAgent = (id) => agentName(id).replace(/ Code$/, '');
@@ -138,7 +138,7 @@ export function closeQuickAsk() {
  *   onKeep        (savedThread) => void — called when the reader clicks Keep
  *   onClose       ({ kept }) => void
  */
-export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, preferFacing = false, marginRects = null, initialWords = null, onDraftChange = null, onSent = null, onSaveDraft = null, onAskAnyway = null, anchorPayload, book, place = 'reader', from = null, onKeep, onRemove, onOpenConversation, onClose } = {}) {
+export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, preferFacing = false, marginRects = null, initialWords = null, oneShotAgent = null, onDraftChange = null, onSent = null, onSaveDraft = null, onAskAnyway = null, onReady = null, anchorPayload, book, place = 'reader', from = null, onKeep, onRemove, onOpenConversation, onClose } = {}) {
   closeQuickAsk();
   closeModelPicker(false);
 
@@ -163,9 +163,9 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
       const list = await fetchAgents({ force: true }).catch(() => null);
       if (!leaf?.open || !list) return;
       const ready = readyAgents(list);
-      if (ready.length && onAskAnyway) {
+      if (ready.length && (onReady || onAskAnyway)) {
         leaf.close({ reason: 'api' });
-        onAskAnyway(ready[0]);
+        (onReady || onAskAnyway)(ready[0]);
       }
     };
     addEventListener('focus', onFocus);
@@ -221,16 +221,16 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     line.style.height = 'auto';
     if (line.scrollHeight > 0) line.style.height = Math.min(120, line.scrollHeight) + 'px';
   };
+  let allowOnce = oneShotAgent || null;
   const showSignedOut = (id, retryOpts = null) => {
     signedOutAgent = id;
     errorEl.replaceChildren(signedOutNotice(id, {
       onLeave: () => leaf.close({ reason: 'api' }),
       onAskAnyway: (chosenId) => {
-        trustAgent(chosenId);
         signedOutAgent = null;
         errorEl.hidden = true;
         errorEl.textContent = '';
-        ask(line.value, retryOpts || {});
+        ask(line.value, { ...(retryOpts || {}), allowAgent: chosenId });
       },
     }));
     errorEl.hidden = false;
@@ -479,14 +479,23 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     leaf.place({ refit: true });
   }
 
-  function ask(prompt, { trigger = 'quick', quick = true, modelOverride = undefined, fresh = false } = {}) {
+  function ask(prompt, { trigger = 'quick', quick = true, modelOverride = undefined, fresh = false, allowAgent = null } = {}) {
     const raw = cleanDraft(prompt);
-    const addr = addressedAgent(raw, knownAgentList() || []);
-    if (addr.signedOut) {
+    const list = knownAgentList() || [];
+    const allow = allowAgent || allowOnce;
+    const addr = addressedAgent(raw, list);
+    if (addr.signedOut && addr.agent !== allow) {
       showSignedOut(addr.agent, { trigger, quick, modelOverride, fresh });
       line.focus();
       return;
     }
+    const targetAgent = addr.agent || agent;
+    if (isAgentSignedOut(targetAgent, list) && targetAgent !== allow) {
+      showSignedOut(targetAgent, { trigger, quick, modelOverride, fresh });
+      line.focus();
+      return;
+    }
+    allowOnce = null;
     signedOutAgent = null;
     if (addr.agent) {
       agent = addr.agent;

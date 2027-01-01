@@ -5,7 +5,7 @@ import { addressee, withoutHandle } from '../js/card.js';
 import { h } from '../js/dom.js';
 import { drawWho } from '../js/who.js';
 import { chosenModel, chosenModelLabel, closeModelPicker, openModelPicker } from '../js/models.js';
-import { addressedAgent, knownAgentList, pickAgent, signedOutNotice, trustAgent } from '../js/yours.js';
+import { addressedAgent, isAgentSignedOut, knownAgentList, pickAgent, signedOutNotice } from '../js/yours.js';
 import { quoted } from './back.js';
 import { comingBack, NO_AGENT, toAgentsSettings } from '../js/no-agent.js';
 import { makeChoices } from './read-picker.js';
@@ -22,7 +22,7 @@ export const ranges = (l) => l.reduce((out, n) => { const r = out.at(-1); if (r 
 
 // o: { api, id, about, near, title, words: the first words of your line, mends: the work they are from, reads, by: who is asked, ready(): what you wrote is in the archive, after: a piece of work it goes on from, agents(), agentName, store, slot, coming, wide(), send(body), open(id), close(), grown(), failed(text): it could not be asked, and the line has gone }
 export function makeAsking(o) {
-  const url = `/api/manuscripts/${encodeURIComponent(o.id)}`; const wide = []; let plan, against = false, about = o.about, reads = o.reads || null, agent = o.by || o.after?.agent || null, team = o.by ? null : o.after?.agents || null, agents = null, busy = false, pick = '', dead = false, turn = 0, came = false, mends = o.mends, signedOutAgent = null;
+  const url = `/api/manuscripts/${encodeURIComponent(o.id)}`; const wide = []; let plan, against = false, about = o.about, reads = o.reads || null, agent = o.by || o.after?.agent || null, team = o.by ? null : o.after?.agents || null, agents = null, busy = false, pick = '', dead = false, turn = 0, came = false, mends = o.mends, signedOutAgent = null, allowOnce = null;
   const thread = makeThread({ ...o, press() {} }), name = h('button', { type: 'button', class: 'thr-name', 'aria-expanded': 'false', onclick: () => choose('could') }, o.title), could = h('div', { class: 'thr-could', role: 'radiogroup', 'aria-label': 'What it is about', hidden: true });
   const both = !!o.answer && !o.after && !o.mends;
   const key = 'askAction.' + o.place;
@@ -94,13 +94,18 @@ export function makeAsking(o) {
   offerSkills(line, o.id, o.grown);
   let grownHeight = '', grownBefore = before.hidden;
   const askAnywayInDraft = (id, then = null) => {
-    trustAgent(id);
+    allowOnce = id;
     signedOutAgent = null;
-    find().then(() => {
-      if (dead) return;
-      if (then) then();
-      else line.focus({ preventScroll: true });
-    });
+    say('');
+    if (then) {
+      if (!dead) then(id);
+      return;
+    }
+    agent = id;
+    team = null;
+    actions();
+    whom();
+    line.focus({ preventScroll: true });
   };
   const say = (t) => {
     notice.replaceChildren(...(t === NO_AGENT
@@ -241,7 +246,7 @@ export function makeAsking(o) {
     if (source && !line.value.trim()) { source = null; actions(); }
     showCheck(); grow();
     const addr = addressedAgent(line.value, knownAgentList() || []);
-    if (addr.signedOut) {
+    if (addr.signedOut && addr.agent !== allowOnce) {
       signedOutAgent = addr.agent;
       say(signedOutNotice(addr.agent, { onLeave: () => o.close(), onAskAnyway: (id) => askAnywayInDraft(id, () => send()) }));
       return;
@@ -254,26 +259,32 @@ export function makeAsking(o) {
     if (source) return;
     if (!line.value.trim()) return line.focus();
     if (busy || dead) return;
-    const addr = addressedAgent(line.value, knownAgentList() || []);
-    if (addr.signedOut) {
+    const list = knownAgentList() || [];
+    const allow = allowOnce;
+    const addr = addressedAgent(line.value, list);
+    if (addr.signedOut && addr.agent !== allow) {
       signedOutAgent = addr.agent;
       say(signedOutNotice(addr.agent, { onLeave: () => o.close(), onAskAnyway: (id) => askAnywayInDraft(id, () => reply()) }));
       return;
     }
     start();
-    if (!agent) await find();
-    if (dead || !agent || busy) return;
+    if (!agent && !allow) await find();
+    const chosenAgent = addr.agent || agent || allow;
+    if (dead || !chosenAgent || busy) return;
+    const wasAllow = allow && chosenAgent === allow;
+    allowOnce = null;
     const words = line.value;
     o.store.set(key, 'answer');
     o.store.set('askedTogether', false);
     line.value = '';
-    o.answer({ words, agent: addr.agent || agent, about, reads });
+    o.answer({ words, agent: chosenAgent, about, reads, ...(wasAllow ? { allowOnce: chosenAgent } : {}) });
   }
   async function send(checkNotes = false) {
     // Enter while Studio saves the chapter still means Work. Never switch the request
     // to Answer when the plan fails, or send words edited while we were waiting.
-    const preAddr = !checkNotes ? addressedAgent(line.value, knownAgentList() || []) : { agent: null, signedOut: false, text: '' };
-    if (preAddr.signedOut) {
+    const preList = knownAgentList() || [];
+    const preAddr = !checkNotes ? addressedAgent(line.value, preList) : { agent: null, signedOut: false, text: '' };
+    if (preAddr.signedOut && preAddr.agent !== allowOnce) {
       signedOutAgent = preAddr.agent;
       say(signedOutNotice(preAddr.agent, { onLeave: () => o.close(), onAskAnyway: (id) => askAnywayInDraft(id, () => send(checkNotes)) }));
       return;
@@ -290,21 +301,26 @@ export function makeAsking(o) {
       return line.focus();
     }
     while (saving) if (!await saving || dead) return;
-    if (!agent && !team || !agents) { await find(); if (dead || busy || !agent) return; }
-    const addr = !checkNotes ? addressedAgent(line.value, knownAgentList() || []) : { agent: null, signedOut: false, text: '' };
-    if (addr.signedOut) {
+    if (!agent && !team && !allowOnce || !agents) { await find(); if (dead || busy || (!agent && !allowOnce)) return; }
+    const list = knownAgentList() || [];
+    const allow = allowOnce;
+    const addr = !checkNotes ? addressedAgent(line.value, list) : { agent: null, signedOut: false, text: '' };
+    if (addr.signedOut && addr.agent !== allow) {
       signedOutAgent = addr.agent;
       say(signedOutNotice(addr.agent, { onLeave: () => o.close(), onAskAnyway: (id) => askAnywayInDraft(id, () => send(checkNotes)) }));
       return;
     }
-    if (addr.agent && agents.includes(addr.agent)) { agent = addr.agent; team = null; }
+    const chosenAgent = addr.agent || agent || allow;
+    if (addr.agent && (agents?.includes(addr.agent) || addr.agent === allow)) { agent = addr.agent; team = null; }
     const ask = checkNotes ? 'Does this chapter contradict my notes?' : addr.text || (against ? WHOLE : ''); if (!ask) return line.focus(); if (busy) return;
+    allowOnce = null;
     busy = go.disabled = line.readOnly = true; say(''); let wrote = false; const on = () => { wrote = true; }; o.back(); addEventListener('keydown', on, true);      // you write on at once: no letter falls into a line that has gone
     if (o.place && !checkNotes && (both || o.draft)) o.store.set(key, 'work');
-    if (!team) o.store.set('lastAgent', agent); o.store.set('askedTogether', !!team);
-    const rawChosen = !team && agent ? chosenModel(agent, 'studio') : '';
+    if (!team && chosenAgent && !isAgentSignedOut(chosenAgent, list)) o.store.set('lastAgent', chosenAgent); o.store.set('askedTogether', !!team);
+    const rawChosen = !team && chosenAgent ? chosenModel(chosenAgent, 'studio') : '';
     const chosen = rawChosen && rawChosen !== 'auto' ? rawChosen : '';
-    try { await o.send({ ...(team ? { agents: team } : { agent, ...(chosen ? { model: chosen } : {}) }), ask, ...(source && !checkNotes && { source }), ...(checkNotes ? { checkNotes, about: { n: o.about.n } } : { about }), ...(!checkNotes && against && { against }), ...(reads && { reads }), ...(o.after && { after: o.after.id }), ...(mends && { mends }) }); } catch (e) { if (dead) { keep(); o.failed(e.message || 'It could not be asked.'); } else if (e?.data?.leftOut) { sayLeftOut(e.data.leftOut, () => { look(); send(checkNotes); }); } else { say(e.message || 'It could not be asked.'); if (!wrote) line.focus({ preventScroll: true }); } } removeEventListener('keydown', on, true); busy = go.disabled = line.readOnly = false;
+    try { await o.send({ ...(team ? { agents: team } : { agent: chosenAgent, ...(chosen ? { model: chosen } : {}) }), ask, ...(source && !checkNotes && { source }), ...(checkNotes ? { checkNotes, about: { n: o.about.n } } : { about }), ...(!checkNotes && against && { against }), ...(reads && { reads }), ...(o.after && { after: o.after.id }), ...(mends && { mends }) }); } catch (e) { if (dead) { keep(); o.failed(e.message || 'It could not be asked.'); } else if (e?.data?.leftOut) { sayLeftOut(e.data.leftOut, () => { look(); send(checkNotes); }); } else { say(e.message || 'It could not be asked.'); if (!wrote) line.focus({ preventScroll: true }); } } removeEventListener('keydown', on, true); busy = go.disabled = line.readOnly = false;
+    if (!dead && agents) agent = pickAgent(agents, knownAgentList());
   }
   el.addEventListener('keydown', (e) => {
     if (e.isComposing) return; if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (pick) { const was = pick; pick = ''; draw(); (was === 'could' ? name : told.querySelector('button'))?.focus({ preventScroll: true }); } else o.close(); } else if (e.target === line && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); if (both && !answer.hidden && answer.classList.contains('thr-primary')) reply(); else send(); }

@@ -19,7 +19,7 @@ import { askServer, newRun, stopRun } from './stream.js';
 import { openLeaf } from './leaf.js';
 import { calm, clearGhosts, leaveAndRemove, leaveGhost, registerOverlay } from './overlay.js';
 import { chosenModel, closeModelPicker, escalatedKinds, rememberEscalation } from './models.js';
-import { addressedAgent, fetchAgents, hasAnySignedOut, invalidateAgents, knownAgentList, pickAgent, readyAgents, signedOutNotice, trustAgent } from './yours.js';
+import { addressedAgent, fetchAgents, hasAnySignedOut, invalidateAgents, isAgentSignedOut, knownAgentList, pickAgent, readyAgents, signedOutNotice, usableAgents } from './yours.js';
 import { headOf, offsetAt, rangeOf as spanOf, runs } from '../reader/offsets.js';
 
 /* The open dialogue, or null: { about, at, mark, view, id, turns, crux, run, out, from }. about is what it asks about
@@ -36,9 +36,18 @@ let unloading = false;
 if (typeof addEventListener === 'function') {
   for (const ev of ['beforeunload', 'pagehide']) addEventListener(ev, () => { unloading = true; });
 }
-const joinDraft = (...parts) => parts.map(p => String(p || '').trim()).filter(Boolean).join('\n');
-/** Among words of yours, a question that stands there on lines of its own; and those words without it. */
 const holds = (words, question) => Boolean(question) && ('\n' + words.trim() + '\n').includes('\n' + question + '\n');
+const joinDraft = (...parts) => {
+  let out = '';
+  for (const raw of parts) {
+    const p = String(raw || '').trim();
+    if (!p) continue;
+    if (!out) out = p;
+    else if (!holds(out, p)) out = out + '\n' + p;
+  }
+  return out;
+};
+/** Among words of yours, a question that stands there on lines of its own; and those words without it. */
 const without = (words, question) => (holds(words, question) ? ('\n' + words.trim() + '\n').replace('\n' + question + '\n', () => '\n').trim() : words);
 const decodePart = s => { try { return decodeURIComponent(s); } catch { return s; } };
 function memoryKeyOf(about) {
@@ -1041,14 +1050,15 @@ function begin(about, { id = null, turns = [], crux = null, keptNote = null } = 
     grown: () => { if (open === o && !o.out) { if (o.leaf) o.leaf.place(); else { settleCard(o.at); keepInView(o, true); } } },
     chosen: () => wear(o),
     askAnyway: (id) => {
-      trustAgent(id);
+      o.allowOnce = id;
       o.signedOutAgent = null;
       o.lacks = false;
-      findWho(o).then(() => {
-        if (open !== o) return;
-        if (o.view.words.trim()) o.view.submit();
-        else o.view.focus();
-      });
+      const list = knownAgentList() || [];
+      const have = readyAgents(list);
+      const agents = have.includes(id) ? have : [id, ...have];
+      o.view.draw({ agents, agent: id, agentList: list, notice: '', shut: null });
+      if (o.view.words.trim()) o.view.submit();
+      else o.view.focus();
     },
     typed: () => {
       saveBoxDraft(o, o.view.words, '', { immediate: false });
@@ -1136,7 +1146,10 @@ async function findWho(o, force = false) {
   let list = force ? null : knownAgentList();
   try { list = list || (await findAgents(force)); } catch (e) { draw(o, 'The server cannot be reached.'); return; }
   const have = readyAgents(list), last = lastOf(o);
-  o.view.draw({ agents: have, agent: pickAgent(have, list, last?.by), agentList: list, notice: '', shut: null });
+  if (have.length && o.allowOnce && have.includes(o.allowOnce)) o.allowOnce = null;
+  const shown = !have.length && o.allowOnce && usableAgents(list).includes(o.allowOnce) ? [o.allowOnce] : have;
+  const chosen = (!have.length && o.allowOnce && shown.includes(o.allowOnce)) ? o.allowOnce : pickAgent(have, list, last?.by);
+  o.view.draw({ agents: shown, agent: chosen, agentList: list, notice: '', shut: null });
   if (o.view.words.trim()) heed(o);
   draw(o);
 }
@@ -1160,17 +1173,17 @@ addEventListener('focus', async () => {
 function heed(o) {
   const list = knownAgentList() || [];
   const { agent: named, signedOut } = addressedAgent(o.view.words, list);
-  if (signedOut) {
+  if (signedOut && named !== o.allowOnce) {
     o.signedOutAgent = named;
     Object.assign(o, { named, lacks: true });
     o.view.draw({
       notice: signedOutNotice(named, {
         onLeave: () => closeAsk(),
         onAskAnyway: (id) => {
-          trustAgent(id);
+          o.allowOnce = id;
           o.signedOutAgent = null;
           o.lacks = false;
-          findWho(o).then(() => { if (open === o) o.view.submit(); });
+          if (open === o) o.view.submit();
         },
       }),
     });
@@ -1233,7 +1246,7 @@ async function errand(o, yes) {
 // the same read-only route as any other question.
 export function answerHere() {
   const here = passage();
-  return ({ words, agent, reads, about, quote }, resume) => {
+  return ({ words, agent, reads, about, quote, allowOnce = null }, resume) => {
     closeAsk();
     if (about?.path) {
       here.ref = 'note:' + about.path;
@@ -1254,6 +1267,7 @@ export function answerHere() {
     }
     const o = begin(here);
     o.skipDraft = true;
+    o.allowOnce = allowOnce || null;
     o.toWork = draft => resume({ ...draft, reads, about });
     o.view.words = words;
     o.view.draw({ agent });
@@ -1443,8 +1457,10 @@ export async function openQuickAsk(opts = {}) {
   const carried = joinDraft(opts?.words, getDraft(slot));
   if (carried) setDraft(slot, carried);
   const have = readyAgents(list);
+  const usable = usableAgents(list);
   const addressed = addressedAgent(carried, list);
-  const agent = (addressed.agent && !addressed.signedOut ? addressed.agent : null) || pickAgent(have, list, opts?.agent);
+  const oneShotAgent = opts?.askAnywayAgent && usable.includes(opts.askAnywayAgent) ? opts.askAnywayAgent : null;
+  const agent = oneShotAgent || (addressed.agent && !addressed.signedOut ? addressed.agent : null) || pickAgent(have, list, opts?.agent);
   let mark = agent ? markWords(about.range, agent) : null;
   if (mark) getSelection().removeAllRanges();
   document.querySelectorAll('.selbar').forEach(b => { b.hidden = true; });
@@ -1473,9 +1489,12 @@ export async function openQuickAsk(opts = {}) {
     onSaveDraft(words) {
       setDraft(slot, words, { immediate: true });
     },
+    oneShotAgent,
     onAskAnyway(id) {
-      trustAgent(id);
-      openQuickAsk({ about, from, words: getDraft(slot), agent: id });
+      openQuickAsk({ about, from, askAnywayAgent: id });
+    },
+    onReady(id) {
+      openQuickAsk({ about, from, agent: id });
     },
     book: wholeOf(about)?.id,
     anchorPayload: quickAnchor,
@@ -1557,18 +1576,20 @@ export function openAsk({ direct = false, unchosen = false } = {}) {
 function send(o, words) {
   const list = knownAgentList() || [];
   const have = readyAgents(list);
+  const usable = usableAgents(list);
+  const allow = o.allowOnce || null;
   const addressed = addressedAgent(words, list);
-  if (addressed.signedOut) {
+  if (addressed.signedOut && addressed.agent !== allow) {
     o.signedOutAgent = addressed.agent;
     o.lacks = true;
     o.view.draw({
       notice: signedOutNotice(addressed.agent, {
         onLeave: () => closeAsk(),
         onAskAnyway: (id) => {
-          trustAgent(id);
+          o.allowOnce = id;
           o.signedOutAgent = null;
           o.lacks = false;
-          findWho(o).then(() => { if (open === o) o.view.submit(); });
+          if (open === o) o.view.submit();
         },
       }),
     });
@@ -1581,9 +1602,33 @@ function send(o, words) {
     findWho(o).then(() => { if (open === o && o.view.agent) o.view.submit(); });
     return false;
   }
-  if (have.length && !have.includes(agent)) { draw(o, agentName(agent) + ' is not among your agents.'); return false; }
-  store.set('lastAgent', agent);
-  o.view.draw({ agent, notice: '' });
+  const allowedByAnyway = Boolean(allow && agent === allow && usable.includes(agent));
+  if (!allowedByAnyway && have.length && !have.includes(agent)) {
+    if (isAgentSignedOut(agent, list)) {
+      o.signedOutAgent = agent;
+      o.view.draw({
+        notice: signedOutNotice(agent, {
+          onLeave: () => closeAsk(),
+          onAskAnyway: (id) => {
+            o.allowOnce = id;
+            o.signedOutAgent = null;
+            if (open === o) o.view.submit();
+          },
+        }),
+      });
+      return false;
+    }
+    draw(o, agentName(agent) + ' is not among your agents.');
+    return false;
+  }
+  if (!allowedByAnyway && !have.length && isAgentSignedOut(agent, list)) {
+    findWho(o);
+    return false;
+  }
+  o.allowOnce = null;
+  if (!isAgentSignedOut(agent, list)) store.set('lastAgent', agent);
+  const nextAgent = have.length && !have.includes(agent) ? pickAgent(have, list) : agent;
+  o.view.draw({ agents: have, agent: nextAgent || agent, notice: '' });
   const coming = !o.toWork && !o.turns.length && !o.waited && ordersCome();
   if (coming) { coming.then(() => { o.waited = true; if (open === o) o.view.submit(); }); return false; } // once: if it did not come, what you say is a question
   // In the Graph a request is about the drawing, unless you chose something in it to ask about.

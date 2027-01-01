@@ -14,7 +14,7 @@ import { announce, toast, whyNow } from './pieces.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { askServer, newRun, stopRun } from './stream.js';
-import { fetchAgents, knownAgentList, pickAgent, readyAgents, toAgentsSettings, trustAgent, usableAgents } from './yours.js';
+import { fetchAgents, knownAgentList, pickAgent, readyAgents, toAgentsSettings, usableAgents } from './yours.js';
 import { bring } from '../reader/margin.js';
 import { rangeOf, wordsIn } from '../reader/offsets.js';
 
@@ -321,6 +321,7 @@ export function openExplain(opts = {}) {
     headEl: null,
     followInput: null,
     noAgent: false,
+    signedInReady: null,
     removed: false,
     passage() {
       if (session.wholePage) return null;
@@ -481,14 +482,31 @@ export function openExplain(opts = {}) {
     const nodes = [];
 
     if (session.noAgent) {
-      nodes.push(h('p', { class: 'ex-none' }, toAgentsSettings(() => close({ reason: 'nav' }), knownAgentList(), {
-        onAskAnyway: (id) => {
-          trustAgent(id);
-          session.noAgent = false;
-          session.agent = id;
-          sendDepth('brief');
-        },
-      })));
+      if (session.signedInReady) {
+        const readyId = session.signedInReady;
+        nodes.push(h('p', { class: 'ex-none' },
+          `${agentName(readyId)} is signed in. `,
+          h('button', {
+            type: 'button',
+            class: 'mbt ex-retry-signin',
+            onclick: () => {
+              session.noAgent = false;
+              session.signedInReady = null;
+              session.agent = readyId;
+              sendDepth('brief');
+            },
+          }, 'Explain'),
+        ));
+      } else {
+        nodes.push(h('p', { class: 'ex-none' }, toAgentsSettings(() => close({ reason: 'nav' }), knownAgentList(), {
+          onAskAnyway: (id) => {
+            session.noAgent = false;
+            session.signedInReady = null;
+            session.agent = id;
+            sendDepth('brief');
+          },
+        })));
+      }
       preserveAnswerScroll(session.bodyEl, () => {
         session.bodyEl.replaceChildren(...nodes);
       });
@@ -1032,14 +1050,15 @@ export function openExplain(opts = {}) {
   }
 
   const onFocusNoAgent = async () => {
-    if (session.closed || !session.noAgent) return;
+    if (session.closed || !session.noAgent || session.signedInReady) return;
     const list = await fetchAgents({ force: true }).catch(() => null);
     if (session.closed || !session.noAgent || !list) return;
     const chosen = pickAgent(usableAgents(list), list);
     if (chosen) {
-      session.noAgent = false;
-      session.agent = chosen;
-      sendDepth('brief');
+      session.signedInReady = chosen;
+      renderHead();
+      renderBody();
+      renderFoot();
     }
   };
   addEventListener('focus', onFocusNoAgent);

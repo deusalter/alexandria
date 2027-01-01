@@ -10,7 +10,6 @@ const TTL = 15_000;
 const LAST_KEY = 'agents.last';
 let cache = null; // { at, list }
 let inflight = null;
-const trustedAgents = new Set(); // agents the person chose to "Ask anyway" despite signedIn === false
 
 const todayStamp = () => {
   const d = new Date();
@@ -116,14 +115,9 @@ export function usableAgents(list) {
   return taken.filter((id) => list?.find((x) => x.id === id)?.installed === true);
 }
 
-/** Trust an agent for this session when the person chooses "Ask anyway" despite signed-out detection. */
-export function trustAgent(id) {
-  if (id) trustedAgents.add(id);
-}
-
-/** Whether a taken agent is reported signed out in `list` (unless trusted via "Ask anyway"). */
+/** Whether a taken agent is reported signed out in `list`. */
 export const isAgentSignedOut = (id, list = knownAgentList()) => Boolean(
-  id && !trustedAgents.has(id) && Array.isArray(list) && list.find((a) => a.id === id)?.signedIn === false
+  id && Array.isArray(list) && list.find((a) => a.id === id)?.signedIn === false
 );
 
 /** Whether any taken installed agent is currently reported signed out. */

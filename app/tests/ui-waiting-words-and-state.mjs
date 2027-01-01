@@ -530,7 +530,7 @@ try {
       assert.match(await p.locator('.thr-asking .thr-notice').innerText(), /Claude Code is signed out/i);
       assert.equal(await p.locator('.thr-asking .thr-ask').inputValue(), '@claude tighten this opening');
 
-      // 5. Clicking "Ask anyway" in Reader Ask sends directly to Claude without the @claude handle.
+      // 5. Clicking "Ask anyway" in Reader Ask sends directly to Claude for THAT ONE question only.
       await p.goto(`${base}/ui/index.html?theme=mordant&light=day&nohint${readerHash}`);
       await p.waitForSelector('.book [data-block]');
       hold = held();
@@ -546,6 +546,163 @@ try {
       assert.ok(!/@claude/i.test(calls[0].prompt), 'Ask anyway must strip @claude handle: ' + calls[0].prompt);
       hold.go();
       await p.waitForFunction(() => (document.querySelector('.dlg .dl-a .ans-body')?.innerText || '').includes('northern swell'));
+
+      // Next plain question goes to signed-in Codex (Ask anyway was one-shot only).
+      hold = held();
+      calls = [];
+      await p.locator('.dlg .dl-line').fill('Plain follow-up after Ask anyway');
+      await p.locator('.dlg .dl-line').press('Enter');
+      await waitForCondition(() => calls.length === 1, 'Plain follow-up did not send');
+      assert.equal(calls[0].agent, 'codex', 'After one-shot Ask anyway, next plain question must route to signed-in Codex');
+      hold.go();
+      await p.waitForFunction(() => document.querySelectorAll('.dlg .dl-a .ans-body').length >= 2);
+
+      // Leading spaces before @claude still show Claude sign-in notice and survive focus re-check while signed out.
+      calls = [];
+      await p.locator('.dlg .dl-line').fill('  @claude leading spaces test');
+      await p.waitForSelector('.dlg .dl-notice .no-agent-link');
+      await p.evaluate(() => dispatchEvent(new Event('focus')));
+      await p.waitForTimeout(250);
+      assert.ok(await p.locator('.dlg .dl-notice .no-agent-link').isVisible(), 'Leading-space @claude sign-in notice must stay visible after focus while signed out');
+      await p.locator('.dlg .dl-line').press('Enter');
+      await p.waitForTimeout(200);
+      assert.equal(calls.length, 0, 'Leading-space @claude must not send while signed out');
+      await p.locator('.dlg .dl-line').fill('');
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('.dlg', { state: 'detached' });
+      await p.close();
+    } finally {
+      await c.close();
+    }
+  });
+
+  await runner.check('Waiting draft never doubles in Quick ask, Ask or Draft after Ask anyway or focus sign-in; Explain never auto-sends on focus', async () => {
+    const c = await newContext();
+    try {
+      let agentState = [
+        { id: 'claude', installed: true, signedIn: true, version: '2.1.0' },
+        { id: 'codex', installed: false, signedIn: false, version: null },
+        { id: 'antigravity', installed: false, signedIn: false, version: null },
+      ];
+      const p = await c.newPage();
+      p.setDefaultTimeout(patient(10000));
+      p.on('pageerror', (e) => errors.push(e.message));
+      await p.route('**/api/agents', (r) => r.fulfill({ json: agentState }));
+      await p.goto(`${base}/ui/index.html?theme=mordant&light=day&nohint${readerHash}`);
+      await p.waitForSelector('.book [data-block]');
+      await p.evaluate(() => { window.AX?.store?.set('agents.yours', ['claude']); });
+
+      // 1. Save an unsent draft in Ask, sign all agents out, reload.
+      await p.keyboard.press('Alt+a');
+      await p.waitForSelector('.dlg .dl-line:focus');
+      await p.locator('.dlg .dl-line').fill('why the whale?');
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('.dlg', { state: 'detached' });
+
+      agentState = [
+        { id: 'claude', installed: true, signedIn: false, version: '2.1.0' },
+        { id: 'codex', installed: false, signedIn: false, version: null },
+        { id: 'antigravity', installed: false, signedIn: false, version: null },
+      ];
+      await p.reload();
+      await p.waitForSelector('.book [data-block]');
+
+      // 1a. Quick ask -> click Ask anyway -> line has draft ONCE (never doubled), and Ask afterwards has it ONCE.
+      await p.keyboard.press('Shift+A');
+      await p.waitForSelector('.qk-leaf .dl-ask-anyway');
+      await p.locator('.qk-leaf .dl-ask-anyway').click();
+      await p.waitForSelector('.qk-leaf .qk-line:focus');
+      assert.equal(await p.locator('.qk-leaf .qk-line').inputValue(), 'why the whale?', 'Quick ask after Ask anyway must not double draft');
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('.qk-leaf', { state: 'detached' });
+
+      await p.keyboard.press('Alt+a');
+      await p.waitForSelector('.dlg .dl-line');
+      assert.equal(await p.locator('.dlg .dl-line').inputValue(), 'why the whale?', 'Ask panel after Quick ask Ask anyway must keep single draft');
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('.dlg', { state: 'detached' });
+
+      // 1b. Quick ask with all signed out -> sign in and regain focus -> line has draft ONCE (never doubled).
+      await p.keyboard.press('Shift+A');
+      await p.waitForSelector('.qk-leaf .qk-none');
+      agentState = [
+        { id: 'claude', installed: true, signedIn: true, version: '2.1.0' },
+        { id: 'codex', installed: false, signedIn: false, version: null },
+        { id: 'antigravity', installed: false, signedIn: false, version: null },
+      ];
+      await p.evaluate(() => dispatchEvent(new Event('focus')));
+      await p.waitForSelector('.qk-leaf .qk-line:focus');
+      assert.equal(await p.locator('.qk-leaf .qk-line').inputValue(), 'why the whale?', 'Quick ask after focus sign-in must not double draft');
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('.qk-leaf', { state: 'detached' });
+
+      // 1c. Ask with waiting draft + signed out -> sign in and regain focus -> draft kept ONCE.
+      agentState = [
+        { id: 'claude', installed: true, signedIn: false, version: '2.1.0' },
+        { id: 'codex', installed: false, signedIn: false, version: null },
+        { id: 'antigravity', installed: false, signedIn: false, version: null },
+      ];
+      await p.reload();
+      await p.waitForSelector('.book [data-block]');
+      await p.keyboard.press('Alt+a');
+      await p.waitForSelector('.dlg .dl-line');
+      assert.equal(await p.locator('.dlg .dl-line').inputValue(), 'why the whale?', 'Ask reloads single draft while signed out');
+      agentState = [
+        { id: 'claude', installed: true, signedIn: true, version: '2.1.0' },
+        { id: 'codex', installed: false, signedIn: false, version: null },
+        { id: 'antigravity', installed: false, signedIn: false, version: null },
+      ];
+      await p.evaluate(() => dispatchEvent(new Event('focus')));
+      await p.waitForFunction(() => !document.querySelector('.dlg .dl-line')?.disabled);
+      assert.equal(await p.locator('.dlg .dl-line').inputValue(), 'why the whale?', 'Ask after focus sign-in keeps single draft');
+      await p.locator('.dlg .dl-line').fill('');
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('.dlg', { state: 'detached' });
+
+      // 2. Explain left open on sign-in notice: regaining focus after sign-in NEVER sends by itself; offers Explain button.
+      agentState = [
+        { id: 'claude', installed: true, signedIn: false, version: '2.1.0' },
+        { id: 'codex', installed: false, signedIn: false, version: null },
+        { id: 'antigravity', installed: false, signedIn: false, version: null },
+      ];
+      await p.reload();
+      await p.waitForSelector('.book [data-block]');
+      calls = [];
+      await p.keyboard.press('j');
+      await p.keyboard.press('e');
+      await p.waitForSelector('.ex-none .no-agent-link');
+      assert.equal(calls.length, 0, 'Explain while signed out must not send');
+      agentState = [
+        { id: 'claude', installed: true, signedIn: true, version: '2.1.0' },
+        { id: 'codex', installed: false, signedIn: false, version: null },
+        { id: 'antigravity', installed: false, signedIn: false, version: null },
+      ];
+      await p.evaluate(() => dispatchEvent(new Event('focus')));
+      await p.waitForSelector('.ex-none .ex-retry-signin');
+      await p.waitForTimeout(300);
+      assert.equal(calls.length, 0, 'Explain must NEVER auto-send when window regains focus after sign-in');
+      await p.keyboard.press('Escape');
+
+      // 3. Draft with waiting text + signed out -> focus sign-in keeps text ONCE without doubling.
+      agentState = [
+        { id: 'claude', installed: true, signedIn: false, version: '2.1.0' },
+        { id: 'codex', installed: false, signedIn: false, version: null },
+        { id: 'antigravity', installed: false, signedIn: false, version: null },
+      ];
+      await p.goto(`${base}/ui/index.html?theme=mordant&light=day&nohint#studio/${MS}/01`);
+      await p.waitForSelector('.cm-content');
+      await p.keyboard.press('Alt+k');
+      await p.waitForSelector('.thr-asking .thr-ask');
+      await p.locator('.thr-asking .thr-ask').fill('tighten this paragraph');
+      await p.waitForSelector('.thr-asking .thr-notice .no-agent-link');
+      agentState = [
+        { id: 'claude', installed: true, signedIn: true, version: '2.1.0' },
+        { id: 'codex', installed: false, signedIn: false, version: null },
+        { id: 'antigravity', installed: false, signedIn: false, version: null },
+      ];
+      await p.evaluate(() => dispatchEvent(new Event('focus')));
+      await p.waitForFunction(() => document.querySelector('.thr-asking .thr-notice')?.hidden === true);
+      assert.equal(await p.locator('.thr-asking .thr-ask').inputValue(), 'tighten this paragraph', 'Draft after focus sign-in keeps single waiting text');
       await p.close();
     } finally {
       await c.close();
