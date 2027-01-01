@@ -32,4 +32,5 @@ await check('a file that cannot be read is spoken of in plain words', async () =
   await assert.rejects(importDraftBuffer(archive, Buffer.from('x'), 'notes.rtf'), /A draft comes in from a Word, Markdown or text file, or a Scrivener project, not from \.rtf\./);
 });
 await fs.rm(archive, { recursive: true, force: true }).catch(() => {});
+console.log(`failed: ${failed}`);
 process.exit(failed ? 1 : 0);
