@@ -205,8 +205,8 @@ export function syncPlaceResumes({ verifyNotes = true, forceNotes = false } = {}
   syncMorningVisibility(bar);
   const r = state.route || {};
 
-  // Reader: same source as places/reader.js (hidden while already reading that book)
-  const rd = readerTarget();
+  // Reader: only names a book that has actually been opened (hidden while already reading that book)
+  const rd = readerTarget(null, { openedOnly: true });
   const curBook = r.surface === 'reader' ? activeWorkForReader() : null;
   const showBook = rd && (!curBook || curBook.id !== rd.work.id);
   setPlaceResume(bar, 'reader', showBook ? {
@@ -1972,7 +1972,7 @@ function drawNotesPeekRail(host) {
 }
 
 function drawMorningRail(host) {
-  const rd = readerTarget();
+  const rd = readerTarget(null, { openedOnly: true });
   const st = studioTarget();
   const lastPath = lastOpenedNote();
   const note = peekLastNote();
