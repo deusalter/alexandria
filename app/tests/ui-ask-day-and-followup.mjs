@@ -165,9 +165,8 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/h-2026-12-05`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.db-day[data-id="h-2026-12-05"]');
 
-    // Focus outside an editable box, press 'a' to open Ask anchored to this day.
-    await page.locator('.db-day[data-date="2026-12-05"] .db-date').first().click();
-    await page.keyboard.press('a');
+    // Open Ask from the bar anchored to this day.
+    await page.getByText('Ask', { exact: true }).first().click();
     await page.waitForSelector('.dlg .dl-line');
     replyText = 'You weighed keeping the quiet opening against starting later.';
     const beforeCount = seenPrompts.length;
@@ -187,8 +186,7 @@ try {
     await setExclusion(srv.archiveDir, 'h-2026-12-05', true, { label: '5 December 2026' });
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.db-day[data-id="h-2026-12-05"]');
-    await page.locator('.db-day[data-date="2026-12-05"] .db-date').first().click();
-    await page.keyboard.press('a');
+    await page.getByText('Ask', { exact: true }).first().click();
     await page.waitForSelector('.dlg .dl-line');
     const beforeClosedDay = seenPrompts.length;
     await page.fill('.dlg .dl-line', 'What else is on this day?');

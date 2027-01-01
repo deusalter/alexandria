@@ -1921,7 +1921,7 @@ async function gatherDayContext(
       const ownerNovel = await novelOfNote(resolvedArchiveDir, loaded.note.path).then((r) => r?.novel || null).catch(() => null);
       if (ownerNovel?.id) {
         const allow = await allowFor(ownerNovel.id);
-        if (allow && (allow.isLeftOut(loaded.note.ref, 'note') || allow.isLeftOut('kind:notes', 'notes'))) continue;
+        if (allow && (allow.leftOut(loaded.note.ref, 'note') || allow.leftOut('kind:notes', 'notes'))) continue;
       }
       const cleanText = scrub(loaded.note.content);
       if (!cleanText) continue;
@@ -1946,10 +1946,10 @@ async function gatherDayContext(
       if (a.work_id) {
         const allow = await allowFor(a.work_id);
         if (allow && (
-          allow.isLeftOut(a.id, 'note') ||
-          allow.isLeftOut('kind:notes', 'notes') ||
-          (a.text_id && allow.isLeftOut(a.text_id, 'chapter')) ||
-          (a.target && allow.isLeftOut(a.target, 'chapter'))
+          allow.leftOut(a.id, 'note') ||
+          allow.leftOut('kind:notes', 'notes') ||
+          (a.text_id && allow.leftOut(a.text_id, 'chapter')) ||
+          (a.target && allow.leftOut(a.target, 'chapter'))
         )) continue;
       }
       const quote = scrub(a.quote || '');
@@ -1993,9 +1993,9 @@ async function gatherDayContext(
         if (wid) {
           const allow = await allowFor(wid);
           if (allow && (
-            allow.isLeftOut(row.id, 'question') ||
-            allow.isLeftOut('kind:earlier-questions', 'questions') ||
-            allow.isLeftOut(sr, sr.startsWith('note:') ? 'note' : 'chapter')
+            allow.leftOut(row.id, 'question') ||
+            allow.leftOut('kind:earlier-questions', 'questions') ||
+            allow.leftOut(sr, sr.startsWith('note:') ? 'note' : 'chapter')
           )) {
             skipAnswer = true;
             break;
