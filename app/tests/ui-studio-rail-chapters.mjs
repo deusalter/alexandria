@@ -1,4 +1,5 @@
 // With a long novel the left bar gives its height to the chapters: the project's own links and the other projects run on in lines.
+import fs from 'node:fs';
 import { equal, openStudio, ok } from './helpers/studio.mjs';
 
 const t = await openStudio();
@@ -37,5 +38,28 @@ for (const [width, height, desk, write] of [[1280, 800, 11, 7], [1920, 1080, 11,
     }
   });
 }
+
+await check('in every theme the links of the project stand on no more lines than in Mordant', async () => {
+  const a = await t.archive(NOVEL);
+  for (const title of ['A Second Harbour With A Rather Long Name', 'Third Quay']) await a.api('POST', '/api/manuscripts', { title, kind: 'novel' });
+  const p = t.watch(await (await t.context({ viewport: { width: 1280, height: 800 } })).newPage());
+  const themes = [...fs.readFileSync(new URL('../ui/index.html', import.meta.url), 'utf8').matchAll(/(?:href|data-lazy)="themes\/([\w-]+)\/theme\.css"/g)].map((m) => m[1]);
+  ok(themes.length >= 11 && themes.includes('mordant'), `themes: ${themes}`);
+  const lines = {};
+  for (const theme of ['mordant', ...themes.filter((x) => x !== 'mordant')]) {
+    await p.goto('about:blank');
+    await p.goto(`${a.base}/ui/index.html?nav=left&theme=${theme}&light=day&nohint#studio/${t.MS}/home`, { timeout: 45000 });
+    await p.waitForSelector('.page.studio-table');
+    if (await p.evaluate(() => document.documentElement.dataset.railFolded === 'true')) await p.click('#rail-edge');
+    await p.waitForFunction(() => document.querySelectorAll('.rh-proj-list .rh-item').length === 3);
+    await p.evaluate(() => document.fonts.ready);
+    await p.waitForTimeout(700);
+    lines[theme] = await p.evaluate(() => [...document.querySelectorAll('#rail-here :is(.rh-tools-grid, .rh-proj-list)')].map((list) => new Set([...list.querySelectorAll('.rh-item')].map((x) => Math.round(x.getBoundingClientRect().top))).size));
+  }
+  // A theme's letters may be wider than Mordant's, which can take one line more; one under another is seven.
+  const most = lines.mordant.map((n) => n + 1);
+  equal(Object.entries(lines).filter(([, got]) => got.some((n, i) => n > most[i])), [], `lines of links, Mordant ${lines.mordant}: ${JSON.stringify(lines)}`);
+  console.log('lines', JSON.stringify(lines));
+});
 
 await t.finish();
