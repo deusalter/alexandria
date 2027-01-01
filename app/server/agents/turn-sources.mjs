@@ -582,6 +582,16 @@ export async function createTurnGateContext(archiveDir) {
     const top = safeResolve(resolved, 'memory', 'notes');
     const byFileId = new Map();
     const byDirId = new Map();
+    const byLowName = new Map();
+    const byLowDir = new Map();
+    for (const rel of all.names) {
+      const low = sameName(rel);
+      if (!byLowName.has(low)) byLowName.set(low, rel);
+    }
+    for (const folder of all.folders) {
+      const low = sameName(folder);
+      if (!byLowDir.has(low)) byLowDir.set(low, folder);
+    }
     const fileIds = noteFileIds(resolved, all.names);
     for (const [rel, id] of fileIds) {
       if (!id) continue;
@@ -603,7 +613,7 @@ export async function createTurnGateContext(archiveDir) {
     const formerByLow = new Map();
     for (const f of former.former || []) {
       if (f?.was && Array.isArray(f.now) && f.now.length) {
-        formerByLow.set(sameName(f.was), f.now);
+        formerByLow.set(sameName(f.was), { now: f.now, here: Boolean(f.here), at: f.at || null });
       }
     }
 
@@ -637,6 +647,8 @@ export async function createTurnGateContext(archiveDir) {
       folders: all.folders,
       byFileId,
       byDirId,
+      byLowName,
+      byLowDir,
       renameLines,
       formerByLow,
       findByHash,
@@ -770,10 +782,19 @@ async function resolveNoteSourceRefs(ctx, src, turnAt) {
     const s = ctx.statNote(p);
     return isFolder ? Boolean(s?.isDir) : Boolean(s?.isFile);
   };
+  let hereNow = existsHere;
+  let hereRel = rel;
+  if (!hereNow) {
+    const ci = isFolder ? scan.byLowDir.get(sameName(rel)) : scan.byLowName.get(sameName(rel));
+    if (ci && liveAt(ci)) {
+      hereNow = true;
+      hereRel = ci;
+    }
+  }
 
   // While a file/folder still stands at the recorded address, always check that recorded address too.
-  if (existsHere) {
-    resolved.add(`${prefix}${rel}`);
+  if (hereNow) {
+    resolved.add(`${prefix}${hereRel}`);
   }
 
   // 1. Exact OS file identity (`fileId`) — works across single-note rename, folder rename,
@@ -811,7 +832,7 @@ async function resolveNoteSourceRefs(ctx, src, turnAt) {
   const followed = followRenameLog(scan.renameLines, rel, turnAt);
   if (followed && liveAt(followed)) {
     resolved.add(`${prefix}${followed}`);
-  } else if (!existsHere) {
+  } else if (!hereNow) {
     // Also check without timestamp filter when the file is gone from disk (e.g. clock skew).
     const followedAny = followRenameLog(scan.renameLines, rel, null);
     if (followedAny && liveAt(followedAny)) resolved.add(`${prefix}${followedAny}`);
@@ -824,15 +845,22 @@ async function resolveNoteSourceRefs(ctx, src, turnAt) {
   }
 
   // 5. Former paths recorded by `moved-outside.mjs`.
-  const fNow = scan.formerByLow.get(sameName(rel));
-  if (fNow) {
-    for (const p of fNow) {
-      if (liveAt(p)) resolved.add(`${prefix}${p}`);
+  //    When a new open file has since taken this name (`fEntry.here`), only follow the
+  //    former-name link for turns recorded at or before the move (`turnAt <= fEntry.at`).
+  const fEntry = scan.formerByLow.get(sameName(rel));
+  if (fEntry) {
+    const turnMs = typeof turnAt === 'string' && turnAt ? Date.parse(turnAt) : NaN;
+    const gaveUpMs = typeof fEntry.at === 'string' && fEntry.at ? Date.parse(fEntry.at) : NaN;
+    const afterNewPage = hereNow && fEntry.here && Number.isFinite(turnMs) && Number.isFinite(gaveUpMs) && turnMs > gaveUpMs;
+    if (!afterNewPage) {
+      for (const p of fEntry.now) {
+        if (liveAt(p)) resolved.add(`${prefix}${p}`);
+      }
     }
   }
 
-  // 6. Content hash fallback (always additional when `existsHere`; concludes a move only when `!existsHere`).
-  if (!isFolder && src.hash && src.says && (existsHere || resolved.size === 0)) {
+  // 6. Content hash fallback (always additional when `hereNow`; concludes a move only when `!hereNow`).
+  if (!isFolder && src.hash && src.says && (hereNow || resolved.size === 0)) {
     const byContent = await scan.findByHash(src.hash);
     for (const p of byContent) {
       if (liveAt(p)) resolved.add(`${NOTE_PREFIX}${p}`);
@@ -841,7 +869,7 @@ async function resolveNoteSourceRefs(ctx, src, turnAt) {
 
   // 7. Old place is empty and neither identity, rename records, nor content hash led anywhere live:
   //    provenance is unknown (not open).
-  if (!existsHere && resolved.size === 0) {
+  if (!hereNow && resolved.size === 0) {
     return { refs: [`${prefix}${rel}`], unknown: true };
   }
 

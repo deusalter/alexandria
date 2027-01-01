@@ -1040,7 +1040,7 @@ export async function filterPriorTurnsForPrivacy(
       if (!ans) continue;
       const counts = Array.isArray(thread?.two)
         ? true
-        : (ans.status === 'done' || (ans.status === 'stopped' && Boolean(ans.text)));
+        : (!ans.status || ans.status === 'done' || (ans.status === 'stopped' && Boolean(ans.text)));
       if (!counts) continue;
       doneCount += 1;
       const hit = matchesByIdx.get(j) || null;
