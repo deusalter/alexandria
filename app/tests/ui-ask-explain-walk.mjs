@@ -284,7 +284,12 @@ try {
     await page.waitForSelector('.qk-leaf', { state: 'detached' });
 
     await openScrolled({ w: 1280, h: 800, theme: 'mordant', light: 'day' });
-    const scTopSel = await selectBlockText((r) => r.top < 460);
+    await page.evaluate(() => {
+      const sc = document.querySelector('.scroller, .page-run');
+      if (sc) sc.scrollTop = 650;
+    });
+    await page.waitForTimeout(120);
+    const scTopSel = await selectBlockText((r) => r.top > 40 && r.top < 260);
     assert.ok(scTopSel, 'Selected top words in 1280 scrolled');
     await page.keyboard.press('Shift+A');
     await page.waitForSelector('.qk-leaf .qk-line:focus');
@@ -475,7 +480,7 @@ try {
     await openFacing({ w: 1920, h: 1080, theme: 'proof', light: 'night' });
     hold = null;
     calls = [];
-    const sel = await selectBlockText((r, mid) => r.left < mid);
+    const sel = await selectBlockText((r, mid) => r.left < mid && r.top > 520);
     assert.ok(sel, 'Selected left-page passage');
     await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")');
     // Double-click Explain button directly!
