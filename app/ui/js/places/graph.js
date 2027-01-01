@@ -87,12 +87,13 @@ let pendingSketchPress = null;
 function prefetchAtlas() {
   const token = localStorage.getItem('alexandria.token') || '';
   const headers = token ? { 'X-Alexandria-Token': token } : undefined;
-  const graphP = fetch('/api/graph?shape=atlas&stale=1', { cache: 'no-store', headers })
+  const graphP = fetch('/api/graph?shape=atlas&stale=1&skeleton=1', { cache: 'no-store', headers })
     .then(async r => {
       if (!r.ok) throw new Error('The graph could not be read.');
       return {
         data: await r.json(),
         stale: r.headers.get('x-graph-stale') === '1',
+        skeleton: r.headers.get('x-graph-skeleton') === '1',
         revision: Number(r.headers.get('x-graph-revision') || 0) || 0,
       };
     });
@@ -370,6 +371,10 @@ window.addEventListener('message', ev => {
     firstSight().then(mod => mod.saveAtlasLayout(m.lands)).catch(() => {});
     return;
   }
+  if (m.type === 'atlas.reconciled') {
+    if (ev.source === G.win('atlas') && G.frames.atlas?.ready) keepLook('atlas', G.frames.atlas);
+    return;
+  }
   if (ev.source !== G.win()) return;
   if (m.type === 'graph.whole') return void (old && scheduleChange(null));
   if (m.type === 'graph.legend') {
@@ -436,7 +441,8 @@ heed('search:reading', () => queueMicrotask(counted)); // the bar has its count 
 /** Keeps what it looks like now that it is drawn, if it is as it always opens. */
 function keepLook(gid, rec) {
   if (isTrying()) return;
-  const plain = () => G.frames[gid] === rec && G.gid === gid && G.shown && !rec.wears && !rec.asked && !hand.graphHeld(gid) && !state.about && !days;
+  if (gid === 'atlas' && rec.frame.contentWindow?.graph?.atlas?.skeleton) return;
+  const plain = () => G.frames[gid] === rec && G.gid === gid && G.shown && !rec.wears && !rec.asked && !hand.graphHeld(gid) && !state.about && !days && !(gid === 'atlas' && rec.frame.contentWindow?.graph?.atlas?.skeleton);
   firstSight().then(m => m.keep(gid, rec.frame.contentWindow, plain)).catch(() => {}); // the next first sight is the one before, or the pencil
 }
 // ---------- the picture it wears ----------
@@ -925,7 +931,9 @@ async function firstOrLast() {
   written = onlyNotes() ? some : null;
   its.again();
 }
-const anyNote = () => api('GET', '/api/graph?notesLimit=1').then(g => g.slice.total > 0, () => null); // null: nobody can say
+const anyNote = () => (atlasPreload?.graphP
+  ? atlasPreload.graphP.then(r => (r?.data?.nodes?.length || 0) > 0, () => null)
+  : api('GET', '/api/graph?notesLimit=1').then(g => g.slice.total > 0, () => null)); // null: nobody can say
 const onlyNotes = () => !A.works.length && !(A.manuscripts || []).length && !(A.memories || []).length;
 heed('archive:changed', changed);
 heed('notes:changed', e => { if (!e?.words) changed(e); }); // a word mended in a note leaves the graph as you left it
