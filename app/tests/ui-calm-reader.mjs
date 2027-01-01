@@ -153,7 +153,7 @@ try {
       const cs = getComputedStyle(el);
       const prop = cs.transitionProperty;
       const dur = cs.transitionDuration;
-      const x = el.querySelector('.type-top .ov-close');
+      const x = el.querySelector('.faces-head .ov-close');
       const xr = x?.getBoundingClientRect();
       return {
         ov: el.classList.contains('ov'),
@@ -175,7 +175,7 @@ try {
     ok(inMs > 0 && inMs <= 180, `Type sheet enter duration (${info.dur})`);
 
     // Close via ×
-    await page.locator('.type-sheet .type-top .ov-close').click();
+    await page.locator('.type-sheet .faces-head .ov-close').click();
     const afterX = await page.evaluate(() => ({
       hidden: document.querySelector('.type-sheet').hidden,
       outDur: getComputedStyle(document.querySelector('.type-sheet')).transitionDuration,

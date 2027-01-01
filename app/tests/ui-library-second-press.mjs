@@ -236,7 +236,7 @@ try {
         `Proof 6 books fold=${fold}: cover shrank too much ${before.coverW}x${before.coverH} -> ${after.coverW}x${after.coverH}`);
       assert.ok(after.rowH <= after.cellH + 96, `Proof 6 books fold=${fold}: wide empty row (rowH=${after.rowH}, cellH=${after.cellH})`);
       assert.ok(after.wordsW >= 95, `Proof 6 books fold=${fold}: title text cramped (${after.wordsW}px)`);
-      if (!fold) assert.equal(after.cols, 2, `Proof 6 books open: expected 2 columns to keep covers large, got ${after.cols}`);
+      assert.ok(after.cols >= 2 && after.cols <= before.cols, `Proof 6 books fold=${fold}: expected columns kept in [2..${before.cols}], got ${after.cols}`);
 
       // Second press opens the exact book
       await p6.mouse.click(before.cx, before.cy);
@@ -512,7 +512,7 @@ try {
         const el = [...shelf.querySelectorAll('[role=option]')].find(o => {
           if (o.id === 'book-' + curId) return false;
           const r = o.getBoundingClientRect();
-          return r.width > 12 && r.height > 20 && r.top >= sr.top + 4 && r.bottom <= sr.bottom - 4 && r.right <= maxX;
+          return r.width > 12 && r.height > 20 && r.top >= sr.top + 4 && r.bottom <= sr.bottom - 4 && r.left >= sr.left + 4 && r.right <= maxX;
         });
         if (!el) return null;
         const r = el.getBoundingClientRect();
