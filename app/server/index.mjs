@@ -531,7 +531,10 @@ export async function startServer({
   const entryRules = await followEntryRules(resolvedArchiveDir, archiveIndex);
   const noteRules = followNoteRules(resolvedArchiveDir, archiveIndex);
   const folder = new AbortController();
-  archiveIndex.startFolderList(() => syncNoteIndex(resolvedArchiveDir, { signal: folder.signal }));
+  archiveIndex.startFolderList(
+    () => syncNoteIndex(resolvedArchiveDir, { signal: folder.signal }),
+    { signal: folder.signal }
+  );
   startHistoryScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
   let releasedIndex = false;
   let mendScheduler = null;
