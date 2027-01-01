@@ -3302,11 +3302,13 @@ export async function openDefault(P, fallbackDaybook, { front = false } = {}) {
   return newestNotes(P, got);
 }
 
-/** The newest notes across all folders, shown when you open Notes without having opened one yet. */
+/** The all-notes catalogue: recent notes in front with their first line, folders as their own columns below. */
 export async function newestNotes(P, first = null) {
   P.newest = true;
   P.col.querySelector('.nc-recent')?.remove();
-  const PAGE = 60;
+  const LIMIT = 300;
+  const RECENT = 4;
+  const PER_FOLDER = 7;
   P.redrawFolder = async () => {
     const old = P.leaf.firstElementChild;
     if (!old || old.matches('.pa') || !getSelection().isCollapsed) return;
@@ -3319,58 +3321,189 @@ export async function newestNotes(P, first = null) {
     if (!putBack(now, at)) now.scrollTop = top;
     if (held) [...now.querySelectorAll('a')].find(a => a.getAttribute('href') === held)?.focus({ preventScroll: true });
   };
-  const part = offset => ask('/api/notes/list', { kind: 'note', sort: 'updated', limit: PAGE, offset });
-  const initial = first || await part(0).catch(() => ({ notes: [], total: 0 }));
+  const part = (offset, limit = LIMIT) => ask('/api/notes/list', { kind: 'note', sort: 'updated', limit, offset });
+  const [treeData, initial] = await Promise.all([
+    ask('/api/notes/tree', { folder: '', allFolders: true }).catch(() => null),
+    first && (first.total <= first.notes.length || first.notes.length >= LIMIT)
+      ? Promise.resolve(first)
+      : part(0, LIMIT).catch(() => first || { notes: [], total: 0 }),
+  ]);
   if (!P.page.isConnected) return;
-  let last = '', asked = 0;
-  const rows = ({ notes = [], total = 0 }) => {
-    asked += notes.length;
-    const left = total - asked;
-    return [
-      ...notes
-        .filter(n => isNote(n.path))
-        .map(n => {
-          const now = n.mtimeMs ? when(n.mtimeMs) : '',
-            say = now === last ? '' : now,
-            begins = opening(n.opening || '').trim();
-          last = now;
-          return h(
-            'a',
-            { class: 'fp-row', href: toNote(n.path) },
-            h('span', { class: 'fp-when' }, say),
-            h(
-              'span',
-              null,
-              h('b', null, n.title || stem(n.path)),
-              begins ? h('span', { class: 'fp-opening' }, begins) : null,
-              n.folder ? h('span', { class: 'fp-in' }, n.folder.split('/').join(' › ')) : null,
-            ),
-          );
-        }),
-      left > 0 && notes.length
-        ? b(`${left.toLocaleString()} more`, async e => {
-            const button = e.currentTarget, had = asked;
-            try {
-              const next = await part(had);
-              if (!button.isConnected) return;
-              const box = button.closest('.fp'), some = rows(next);
-              button.replaceWith(...some);
-              if (box && box.scrollHeight > box.clientHeight + 2) box.classList.add('is-long');
-              some[0]?.focus();
-            } catch (x) {
-              if (button.isConnected) failed(x);
-            }
-          })
-        : null,
-    ].filter(Boolean);
+
+  const allNotes = (initial?.notes || []).filter(n => isNote(n.path));
+  const totalNotes = Math.max(initial?.total || 0, allNotes.length);
+  const topFolders = (treeData?.folders || []).filter(f => f.path && !f.path.includes('/'));
+  const allFolderList = treeData?.allFolders || treeData?.folders || [];
+  const subsByTop = new Map();
+  for (const f of allFolderList) {
+    const p = typeof f === 'string' ? f : (f?.path || '');
+    const slash = p.indexOf('/');
+    if (slash < 0) continue;
+    const top = p.slice(0, slash);
+    const rest = p.slice(slash + 1);
+    if (rest.includes('/')) continue; // direct children of the top folder keep the index calm
+    if (!subsByTop.has(top)) subsByTop.set(top, []);
+    subsByTop.get(top).push({ path: p, name: (typeof f === 'object' && f?.name) || rest });
+  }
+  for (const list of subsByTop.values()) list.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+
+  const leadCount = allNotes.length <= 2 ? allNotes.length : Math.min(RECENT, allNotes.length);
+  const leadNotes = allNotes.slice(0, leadCount);
+  const leadPaths = new Set(leadNotes.map(n => n.path));
+
+  // Group remaining loaded notes by top-level folder (or '' for loose root notes)
+  const byTop = new Map();
+  for (const n of allNotes) {
+    if (leadPaths.has(n.path)) continue;
+    const f = n.folder || '';
+    const top = f ? f.split('/')[0] : '';
+    if (!byTop.has(top)) byTop.set(top, []);
+    byTop.get(top).push(n);
+  }
+
+  const leadCard = (n, idx) => {
+    const say = n.mtimeMs ? when(n.mtimeMs) : '';
+    const begins = opening(n.opening || '').trim();
+    const trail = n.folder ? n.folder.split('/').join(' › ') : '';
+    return h(
+      'a',
+      { class: 'fp-row cat-lead' + (idx === 0 ? ' is-first' : ''), href: toNote(n.path), 'data-id': n.path },
+      h(
+        'span',
+        { class: 'cat-meta' },
+        trail ? h('span', { class: 'fp-in' }, trail) : h('span', { class: 'fp-in is-root' }),
+        say ? h('span', { class: 'fp-when' }, say) : null,
+      ),
+      h('b', null, n.title || stem(n.path)),
+      begins ? h('span', { class: 'fp-opening' }, begins) : null,
+    );
   };
-  const some = rows(initial);
+
+  const quietRow = n => {
+    const say = n.mtimeMs ? when(n.mtimeMs) : '';
+    return h(
+      'a',
+      { class: 'fp-row cat-item', href: toNote(n.path), 'data-id': n.path },
+      h('b', null, n.title || stem(n.path)),
+      h('i', { class: 'cat-dot', 'aria-hidden': 'true' }),
+      say ? h('span', { class: 'fp-when' }, say) : null,
+    );
+  };
+
+  const folderOrder = [...topFolders]
+    .filter(f => (f.notes || 0) > 0 || (byTop.get(f.path)?.length || 0) > 0)
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+
+  const leaves = folderOrder.map(f => {
+    const notesIn = byTop.get(f.path) || [];
+    const shown = notesIn.slice(0, PER_FOLDER);
+    const totalIn = Math.max(f.notes || 0, notesIn.length);
+    const more = Math.max(0, totalIn - shown.length);
+    const subs = (subsByTop.get(f.path) || []).slice(0, 5);
+    return h(
+      'section',
+      { class: 'cat-leaf', 'data-folder': f.path },
+      h(
+        'a',
+        { class: 'fp-dir cat-dir-head', href: toFolder(f.path), 'data-id': f.path },
+        h('span', { class: 'cat-dir-name', ...capitals(f.name) }, f.name),
+        h('span', { class: 'cat-dir-count' }, totalIn.toLocaleString()),
+      ),
+      subs.length
+        ? h(
+            'div',
+            { class: 'cat-subs' },
+            subs.flatMap((s, i) => [
+              i > 0 ? h('span', { class: 'cat-sep', 'aria-hidden': 'true' }, '·') : null,
+              h('a', { class: 'cat-sub', href: toFolder(s.path) }, s.name),
+            ]),
+          )
+        : null,
+      shown.length ? h('div', { class: 'cat-list' }, shown.map(quietRow)) : null,
+      more > 0
+        ? h('a', { class: 'cat-more', href: toFolder(f.path) }, shown.length ? `${more.toLocaleString()} more` : `All ${totalIn.toLocaleString()}`)
+        : null,
+    );
+  });
+
+  const looseNotes = byTop.get('') || [];
+  let flatMoreBtn = null;
+  if (leaves.length && looseNotes.length) {
+    const shownLoose = looseNotes.slice(0, PER_FOLDER);
+    const looseList = h('div', { class: 'cat-list' }, shownLoose.map(quietRow));
+    const looseMore = looseNotes.length > PER_FOLDER
+      ? b(`${(looseNotes.length - PER_FOLDER).toLocaleString()} more`, e => {
+          const btn = e.currentTarget;
+          const rest = looseNotes.slice(PER_FOLDER).map(quietRow);
+          looseList.append(...rest);
+          btn.remove();
+          rest[0]?.focus();
+        }, 'cat-more')
+      : null;
+    leaves.push(
+      h(
+        'section',
+        { class: 'cat-leaf is-loose' },
+        h(
+          'div',
+          { class: 'cat-dir-head is-static' },
+          h('span', { class: 'cat-dir-name' }, 'Unfiled'),
+          h('span', { class: 'cat-dir-count' }, looseNotes.length.toLocaleString()),
+        ),
+        looseList,
+        looseMore,
+      ),
+    );
+  }
+
+  let flatIndex = null;
+  if (!leaves.length && looseNotes.length) {
+    const flatGrid = h('div', { class: 'cat-flat' }, looseNotes.map(quietRow));
+    let asked = allNotes.length;
+    if (totalNotes > asked) {
+      flatMoreBtn = b(`${(totalNotes - asked).toLocaleString()} more`, async e => {
+        const btn = e.currentTarget;
+        try {
+          const next = await part(asked, 120);
+          if (!btn.isConnected) return;
+          const moreNotes = (next?.notes || []).filter(n => isNote(n.path) && !leadPaths.has(n.path));
+          asked += (next?.notes || []).length;
+          const addedEls = moreNotes.map(quietRow);
+          flatGrid.append(...addedEls);
+          const left = (next?.total || totalNotes) - asked;
+          if (left > 0 && moreNotes.length) btn.textContent = `${left.toLocaleString()} more`;
+          else btn.remove();
+          addedEls[0]?.focus();
+        } catch (x) {
+          if (btn.isConnected) failed(x);
+        }
+      }, 'cat-more');
+    }
+    flatIndex = h('section', { class: 'cat-flat-wrap' }, flatGrid, flatMoreBtn);
+  }
+
+  const head = h(
+    'header',
+    { class: 'cat-head' },
+    h('h1', { class: 'ns-title' }, 'Notes'),
+    totalNotes ? h('span', { class: 'cat-total' }, totalNotes === 1 ? '1 note' : `${totalNotes.toLocaleString()} notes`) : null,
+  );
+
+  const inner = h(
+    'div',
+    { class: 'cat-inner' },
+    head,
+    leadNotes.length
+      ? h('section', { class: 'cat-recent', 'data-count': String(leadNotes.length), 'aria-label': 'Recent' }, leadNotes.map(leadCard))
+      : null,
+    leaves.length ? h('div', { class: 'cat-grid', 'aria-label': 'Folders' }, leaves) : flatIndex,
+    allNotes.length ? null : b('New note', () => newNote(P), 'main big'),
+  );
+
   const sheet = h(
     'div',
-    { class: 'fp fp-newest scroller', 'data-held': 'recent-notes' },
-    h('h1', { class: 'ns-title' }, 'Notes'),
-    some,
-    some.length ? null : b('New note', () => newNote(P), 'main big'),
+    { class: 'fp fp-newest fp-cat scroller', 'data-held': 'recent-notes' },
+    inner,
   );
   P.leaf.append(sheet);
   if (sheet.scrollHeight > sheet.clientHeight + 2) sheet.classList.add('is-long');
