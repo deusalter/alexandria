@@ -161,12 +161,13 @@ html[data-theme=proof][data-light=night] .cd-fl-inner {
   fill: #fff4dd;
 }
 html[data-theme=zwischenraum] .cd-fl-outer {
-  fill: none;
+  fill: #e86b42;
   stroke: none;
+  filter: drop-shadow(0 0 5px rgba(232, 107, 66, 0.72));
 }
 html[data-theme=zwischenraum] .cd-fl-inner {
-  fill: #fff7ea;
-  filter: blur(0.6px);
+  fill: #fff8eb;
+  filter: drop-shadow(0 0 2px rgba(255, 248, 235, 0.9));
 }
 html[data-theme=mordant] .cd-fl-outer {
   fill: var(--accent);

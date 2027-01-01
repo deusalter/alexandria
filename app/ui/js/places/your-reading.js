@@ -641,10 +641,10 @@ export function mount(main, route, ctx) {
     // Geometry obstacles in .cd-stage coordinates (account for folded .cd-head extending into the top margin).
     const headEl = stage.previousElementSibling;
     const headOver = headEl ? Math.max(0, headEl.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) : 0;
-    const flameW = Math.round((table.mode === 'single' ? 30 : 21) * scale);
+    const flameW = layout.flameW || Math.round((table.mode === 'single' ? 30 : 21) * scale);
     const flameH = Math.round(flameW * 34 / 24);
     // Clears the flame SVG plus the largest theme aura/rays/stars/glow above wickY (up to Lucubration's 52u halo & Habitus stipples).
-    const flameClearTop = Math.max(flameH + 28 * scale, (table.mode === 'single' ? 76 : 68) * scale);
+    const flameClearTop = Math.max(flameH + 28 * scale, (68 + 18 * (layout.near || 0)) * scale);
     // Clears Tacet's ±46u acoustic hairpins & Lucubration's ±52u glow horizontally.
     const flameHalfW = Math.max(flameW / 2 + 24 * scale, 52 * scale);
     const minTop = Math.round(headOver + 8 * scale);
@@ -1379,7 +1379,7 @@ export function mount(main, route, ctx) {
       keptHits.add(btn);
 
       if (slot.burning) {
-        const fw = Math.round((table.mode === 'single' ? 30 : 21) * scale);
+        const fw = layout.flameW || Math.round((table.mode === 'single' ? 30 : 21) * scale);
         const fh = Math.round(fw * 34 / 24);
         const leftPx = Math.round(c.x - fw / 2) + 'px';
         const topPx = Math.round(c.wickY - fh + 4 * scale) + 'px';
