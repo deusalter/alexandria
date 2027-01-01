@@ -557,6 +557,11 @@ try {
             run: async () => {
               await mp.keyboard.press('b');
               await mp.waitForFunction((id) => (window.AX.store.get(`bookmarks.${id}`, []) || []).length > 0, WORK_ID);
+              // From partway down a chapter the first [ goes to its start.
+              if (await mp.evaluate(() => window.AX.state.page.flow.place()?.block != null)) {
+                await mp.keyboard.press('[');
+                await mp.waitForFunction(() => window.AX.state.page.flow.place()?.block == null);
+              }
               await mp.keyboard.press('[');
               await mp.waitForFunction(() => window.AX.state.page.flow.active?.id === 't-harbor-1');
               await expectSavedMatchesScreen(`${mode} · Bookmark (left to Chapter 1)`, { textId: 't-harbor-2', block: 't-harbor-2:19', sheet: 0, book: 0 });
