@@ -310,7 +310,7 @@ try {
     assert.ok((await page.locator('.nothing').textContent()).includes('No earlier days yet'));
     await page.locator('.dy-forget').click();
     await page.locator('.dy-ask button', { hasText: 'Forget them' }).click();
-    await page.waitForFunction(() => !document.querySelector('.dy-forget'));
+    await page.waitForFunction(() => !document.querySelector('.dy-ask') && !document.querySelector('.dy-forget'));
 
     const trashAfterForget = fs.readdirSync(path.join(archiveDir, '.trash')).filter((f) => f.includes('notes__w-lamps__') && !f.includes('forgotten__removed.jsonl'));
     assert.equal(trashAfterForget.length, 0, `removed mark copy should be gone from .trash: ${trashAfterForget}`);
