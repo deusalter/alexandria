@@ -404,14 +404,18 @@ try {
     }
 
     // Removing a plain mark and marking only a partly overlapping span also keeps Undo.
+    await p.evaluate((tid) => { document.querySelector(`[data-block="${tid}:6"]`)?.scrollIntoView({ block: 'center' }); }, mobyIds[1]);
     await selectSpan(6, 0, 22);
-    await p.keyboard.press('m');
+    await p.waitForSelector('.selbar:not([hidden])');
+    await p.locator('.selbar button', { hasText: /^Mark\b/ }).click();
     await waitForCondition(async () => (await p.evaluate((tid) => window.ALEXANDRIA.annotations.some(a => a.target === `${tid}:6`), mobyIds[1])), 'plain mark saved');
     await selectSpan(6, 0, 22);
-    await p.keyboard.press('m');
+    await p.waitForSelector('.selbar:not([hidden])');
+    await p.locator('.selbar button', { hasText: 'Unmark' }).click();
     await p.waitForFunction(() => (document.querySelector('.read-foot')?.textContent || '').includes('Mark removed.'));
     await selectSpan(6, 14, 34);
-    await p.keyboard.press('m');
+    await p.waitForSelector('.selbar:not([hidden])');
+    await p.locator('.selbar button', { hasText: /^Mark\b/ }).click();
     await p.waitForTimeout(200);
     const plainStill = await p.evaluate(() => document.querySelector('.read-foot')?.classList.contains('saying') && (document.querySelector('.read-foot')?.textContent || '').includes('Mark removed.'));
     assert.equal(plainStill, true, 'plain mark Undo must stay when only partly overlapping words are marked');

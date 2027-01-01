@@ -987,8 +987,8 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
         if (performance.now() - sliceStart >= SLICE_BUDGET_MS) return false;
       }
       job.phase = 'layout';
-      // Yield before mounting + layout if DOM building already consumed most of this slice.
-      if (blocks.length > 24 && performance.now() - sliceStart >= SLICE_BUDGET_MS * 0.5) return false;
+      // Always give multi-column layout its own fresh slice if building already spent time in this one.
+      if (performance.now() - sliceStart >= 4) return false;
     }
 
     if (job.phase === 'layout') {
