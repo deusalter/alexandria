@@ -203,6 +203,16 @@ try {
         assert.deepEqual(now.folios, seen[i].folios, `opening ${i}: its page numbers`);
       }
     });
+    await runner.check(`${long} paragraphs: a paragraph of a later piece is given the page it begins on`, async () => {
+      await at.go(parts[1].id); await at.whole(); await at.rest();
+      // Asked from the chapter's beginning, of paragraphs that stand at the head of pieces not on the page.
+      const asked = await at.page.evaluate(() => { const P = window.AX.state.page.flow.active; return P._chunks.slice(1, 4).map((c) => { const b = P.chapter.blocks[c.start]; return [b.text.replaceAll('\u00ad', '').match(/C\d+P\d+/)[0], Number(P.bookPages.placeLabel({ textId: P.id, block: b.id }).replaceAll(',', ''))]; }); });
+      assert.ok(asked.length, 'the chapter is in pieces');
+      for (const [name, said] of asked) {
+        const o = seen.find((x) => [...x.left, ...x.right].includes(name));
+        assert.equal(said, o.folios[o.left.includes(name) ? 0 : 1], name);
+      }
+    });
     await runner.check(`${long} paragraphs: End shows the chapter's last words`, async () => {
       await at.go(parts[1].id); await at.whole();
       await at.page.keyboard.press('End'); await at.rest(); await at.rest();
