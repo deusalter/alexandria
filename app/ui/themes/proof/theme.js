@@ -417,7 +417,8 @@ kit.registerTheme({
             style: { width: Math.ceil(slotW) + 'px', height: Math.floor(b.h) + 'px', paddingBottom: footPad + 'px' },
           }, vol);
           const authorText = (w.authorSort || w.author || '').split(',')[0];
-          return bare ? bookSlot : [bookSlot, h('span', { class: 'p-words', style: { paddingTop: headPad + 'px' } }, h('span', { class: 'p-title', ...runs(name, w.lang), style: { fontSize: size(w) + 'px' } }, name), mine ? null : h('span', { class: 'p-author', ...runs(authorText, w.lang) }, authorText))];
+          const wordsTop = b.h < 160 * u ? 0 : Math.min(headPad, Math.round(4 * u));
+          return bare ? bookSlot : [bookSlot, h('span', { class: 'p-words', style: wordsTop ? { paddingTop: wordsTop + 'px' } : null }, h('span', { class: 'p-title', ...runs(name, w.lang), style: { fontSize: size(w) + 'px' } }, name), mine ? null : h('span', { class: 'p-author', ...runs(authorText, w.lang) }, authorText))];
         },
         lit: (books, look, chosen) => { for (const { el: it, w } of books) it.querySelector('.p-plate').pull?.(w.id === chosen); },
       });

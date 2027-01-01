@@ -764,7 +764,9 @@ try {
   });
 
   await runner.check('Proof Library renders bound books with page-proportional thickness, spine hinge, halftone shadows, crisp square edges, and stationary hit-boxes', async () => {
-    const p = await open('#library', 'night', [1920, 1080]);
+    const c = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' });
+    await authenticateContext(c, srv);
+    const p = await c.newPage(); p.setDefaultTimeout(20000); p.on('pageerror', (e) => errors.push(e.message));
     await p.route('**/api/corpus.js*', async (route) => {
       const res = await route.fetch();
       const body = await res.text();
