@@ -737,6 +737,7 @@ function cancelShadow(gid) {
 function drop() {
   old = false;
   written = null;
+  atlasPreload = null;
   clearTimeout(quietTimer); quietTimer = 0;
   clearTimeout(burstTimer); burstTimer = 0;
   pendingChanges = []; pendingDirty = false;
@@ -926,13 +927,18 @@ function changed(payload) {
 let foot = null; // of the open graph: { bare, again }
 /** The first thing came while you look, or the last one went: the line at the foot goes with it. */
 async function firstOrLast() {
-  const its = foot, some = !onlyNotes() || (await anyNote());
+  const its = foot, some = !onlyNotes() || (await anyNote(true));
   if (!its || foot !== its || some === null || some === !its.bare) return;
   written = onlyNotes() ? some : null;
   its.again();
 }
-const anyNote = () => (atlasPreload?.graphP
-  ? atlasPreload.graphP.then(r => (r?.data?.nodes?.length || 0) > 0, () => null)
+const anyNote = (fresh = false) => (!fresh && atlasPreload?.graphP
+  ? atlasPreload.graphP.then(
+      r => ((!r?.stale || r?.skeleton) && r?.data?.nodes?.length > 0
+        ? true
+        : api('GET', '/api/graph?notesLimit=1').then(g => g.slice.total > 0, () => null)),
+      () => api('GET', '/api/graph?notesLimit=1').then(g => g.slice.total > 0, () => null),
+    )
   : api('GET', '/api/graph?notesLimit=1').then(g => g.slice.total > 0, () => null)); // null: nobody can say
 const onlyNotes = () => !A.works.length && !(A.manuscripts || []).length && !(A.memories || []).length;
 heed('archive:changed', changed);
@@ -965,6 +971,7 @@ export function mount(main, route, app) {
       return { late: true, destroy() { left = true; } };
     }
     written = null; // asked again when you come back
+    atlasPreload = null;
   }
   if (state.route.arg === 'pictures' && !bare) {
     G.hide();
