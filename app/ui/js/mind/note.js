@@ -948,7 +948,8 @@ export async function note(P, at) {
       body.el.focus({ preventScroll: true });
     }
   });
-  title.addEventListener('blur', () => { titleEdited = false; inTurn(() => rename(true)); });
+  // By the time its turn comes you may be at the name again: half a name is not one, and it is taken when you leave it.
+  title.addEventListener('blur', () => { titleEdited = false; inTurn(() => (titleEdited ? P.path && !untitled && write() : rename(true))); });
   let chosen = false, waitingForWords = false;
   const hints = () => ({ template: begun?.template, cast: P.cast });
   async function relocate(folder, automatic = false) {
