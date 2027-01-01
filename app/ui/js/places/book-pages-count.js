@@ -184,14 +184,14 @@ export function chapterLineParts(shape, fallbackChars, i, box, titleLen = 12) {
   }
   const [bodyChars = 0, paras = 0, stanzas = 0, vLines = 0, w50 = 0, w64 = 0, headings = 0, pictures = 0, breaks = 0, tableRows = 0] = shape;
   const closeFactor = edge === 'ragged' ? 1 : 1 / (1 + 0.18 * (close / Math.max(0.25, avgRatio)));
-  const proseCpl = Math.max(20, cpl * (edge === 'ragged' ? 0.92 : 1.015) * closeFactor);
+  const proseCpl = Math.max(20, cpl * (edge === 'ragged' ? 0.90 : 0.995) * closeFactor);
   const effChars = bodyChars + Math.max(0, paras - 1) * 3;
   const proseLines = paras > 0
     ? Math.max(paras, effChars / proseCpl + paras * 0.58)
     : (bodyChars > 0 ? bodyChars / proseCpl : 0);
   let verseLines = 0;
   if (vLines > 0) {
-    const verseCpl = Math.max(20, cpl);
+    const verseCpl = Math.max(20, cpl * 0.97);
     let wrap = 0;
     if (w50 > 0) {
       const t = (verseCpl - 50) / 14;
