@@ -64,7 +64,7 @@ try {
   await runner.check('a question is found whatever it was about: it opens beside that, or where you are', async () => {
     const opened = async (q, word) => { ok(new RegExp(word).test((await type(q))[0]), `${q}: ${(await rows()).join(' / ')}`); await page.keyboard.press('Enter'); await page.waitForSelector('#finder', { state: 'hidden' }); await page.waitForSelector('.dlg >> text=Because the winter was long.'); };
     await type('halyard'); ok(await page.locator('.fi-title').evaluate((e) => !e.dataset.agent && e.classList.contains('mk-you')), 'your question is said to be the agent’s');
-    await opened('halyard', 'Which halyard was it'); ok(await at() === '#settings', 'it leads away: ' + await at());
+    await opened('halyard', 'Which halyard was it'); ok(await at() === '#settings/look', 'it leads away: ' + await at());
     ok(await page.locator('.dl-title').isHidden(), 'it is said to be about: ' + await page.locator('.dl-title').innerText()); await page.keyboard.press('Escape');
     await opened('bosun', 'Who paid the bosun'); ok(await at() === '#library/' + work, 'not at its book: ' + await at()); ok(/Long Quay/.test(await page.locator('.dl-title').innerText()), 'its book is not named'); await page.keyboard.press('Escape');
     await opened('hawser', 'Is the hawser too much'); ok(await at() === '#studio/' + text, 'not at its chapter: ' + await at());
@@ -166,7 +166,7 @@ try {
     ok(/^Add books/.test((await type('add bo'))[0]), (await rows()).join(' / '));
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Enter')]);
     await chooser.setFiles({ name: 'added.epub', mimeType: 'application/epub+zip', buffer: Buffer.from(createSampleEpub({ title: 'The Added Book', author: 'Nell Marsh' })) });
-    await page.waitForSelector('#toast >> text=1 book added.', { timeout: 12000 }).catch(async () => { throw new Error('it is not said: ' + await page.locator('#toast').textContent()); }); ok(await at() === '#settings', 'it leads away: ' + await at());
+    await page.waitForSelector('#toast >> text=1 book added.', { timeout: 12000 }).catch(async () => { throw new Error('it is not said: ' + await page.locator('#toast').textContent()); }); ok(await at() === '#settings/look', 'it leads away: ' + await at());
     ok(/^The Added Book/.test((await type('added book'))[0]), (await rows()).join(' / ')); await page.keyboard.press('Escape');
   });
   await runner.check('a letter missed is put right and said, in your notes too, and your words as typed are one press away', async () => {

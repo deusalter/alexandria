@@ -1,3 +1,4 @@
+import { pageRange } from '../js/page-range.js';
 // A book as the Reader needs it: its chapters in order, their text, what you marked, and finding words in it.
 import { figureWords, ranges, span } from './annotation-ranges.js';
 import { HYPHEN, SIGN, SIGNS, dotted, fold, inHebrew, mayPart } from '../js/match.js';
@@ -64,7 +65,7 @@ export function openBook(ctx, id) {
   const work = hit.workId ? A.get(hit.workId) : hit; if (!work || !A.isWorkTextsLoaded(work.id)) return null;
   const texts = (work.anchorTexts?.length ? work.anchorTexts.map((t) => A.get(t)) : A.texts.filter((t) => t.workId === work.id)).filter(Boolean);
   if (!texts.length) return null;
-  const chapters = texts.map((t) => ({ id: t.id, title: t.title || t.short || '', label: label(t), partHeading: t.partHeading, depth: Math.max(0, (t.depth ?? t.tocPath?.length ?? 1) - 1), matter: t.matter,
+  const chapters = texts.map((t) => ({ id: t.id, title: t.title || t.short || '', range: pageRange(t.title || t.short), label: label(t), partHeading: t.partHeading, depth: Math.max(0, (t.depth ?? t.tocPath?.length ?? 1) - 1), matter: t.matter,
     ...(t.page ? { page: t.page } : {}), ...(t.pageLabel ? { pageLabel: t.pageLabel } : {}),
     chars: t.chars || (t.blocks || []).reduce((n, b) => n + linesOf(b).length, 0) || (t.words || 1) * 6 }));
 
@@ -82,7 +83,7 @@ export function openBook(ctx, id) {
     }
     const language = written(t.lang || work.lang || lang(work.language)), dir = t.dir || direction(blocks.map(linesOf), work.dir, language);
     const machineReading = Boolean(t.machineReading || work.machineReading);
-    return { id: textId, title: t.title, titlePage: t.titlePage, label: label(t), lang: language, dir, scan: !!work.scanned && !machineReading, machineReading, ocr: t.ocr || work.ocr || null, blocks: blocks.map((b) => own.has(b.id) || (b.lang && written(b.lang) !== b.lang) ? { ...b, own: own.get(b.id), ...(b.lang && { lang: written(b.lang) }) } : b), footnotes: notes, marks: marks(textId, blocks) };
+    return { id: textId, title: t.title, range: pageRange(t.title || t.short), titlePage: t.titlePage, label: label(t), lang: language, dir, scan: !!work.scanned && !machineReading, machineReading, ocr: t.ocr || work.ocr || null, blocks: blocks.map((b) => own.has(b.id) || (b.lang && written(b.lang) !== b.lang) ? { ...b, own: own.get(b.id), ...(b.lang && { lang: written(b.lang) }) } : b), footnotes: notes, marks: marks(textId, blocks) };
   }
 
   async function load(textId, { fresh = false } = {}) {
@@ -265,4 +266,4 @@ export function openBook(ctx, id) {
 // AR, ar and iw_IL, he-IL are the same languages.
 const written = (code) => { try { return code && Intl.getCanonicalLocales(String(code).trim().replaceAll('_', '-'))[0]; } catch { return code; } };
 const lang = (name) => ({ english: 'en', french: 'fr', german: 'de', italian: 'it', spanish: 'es', latin: 'la', greek: 'el', arabic: 'ar', hebrew: 'he', persian: 'fa', urdu: 'ur', yiddish: 'yi', japanese: 'ja', chinese: 'zh', korean: 'ko', russian: 'ru', ukrainian: 'uk', bulgarian: 'bg', serbian: 'sr', hindi: 'hi', sanskrit: 'sa', thai: 'th', portuguese: 'pt', dutch: 'nl', polish: 'pl', czech: 'cs', turkish: 'tr', swedish: 'sv', danish: 'da', norwegian: 'no', finnish: 'fi', hungarian: 'hu', romanian: 'ro', croatian: 'hr', vietnamese: 'vi', indonesian: 'id', malay: 'ms', swahili: 'sw', irish: 'ga', welsh: 'cy', 'scottish gaelic': 'gd', 'ancient greek': 'grc', bengali: 'bn', tamil: 'ta', syriac: 'syr', pashto: 'ps', sindhi: 'sd', uyghur: 'ug' })[String(name || '').toLowerCase()] || name || 'en';
-export const nameOf = (c) => c ? [c.label, c.title].filter(Boolean).join('. ') : '';
+export const nameOf = (c) => c && !c.range ? [c.label, c.title].filter(Boolean).join('. ') : '';

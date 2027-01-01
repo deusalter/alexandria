@@ -109,8 +109,10 @@ try {
       const missing = surfaces.filter(s => !(s in WHERE));
       const extra = Object.keys(WHERE).filter(s => !(s in places));
       const bad = [];
+      if (escapeTarget(null) !== null) bad.push('Escape before the first place');
       for (const s of surfaces) {
         const r = { surface: s, arg: null, query: new URLSearchParams(), hash: '#' + s };
+        if (escapeTarget(r, { menuOpen: true }) !== 'menu') bad.push(s + ': the open list must come first');
         const main = isMainPlace(r);
         const title = routeTitle(r, {});
         const esc = escapeTarget(r, { behind: () => null, trail: { entries: [], at: 0 } });
@@ -140,7 +142,7 @@ try {
       { from: '#library', to: '#proposed', expectPlace: 'ask', wait: '.page.proposed' },
       { from: '#library', to: '#two', expectPlace: 'ask', wait: '.page' },
       { from: '#library', to: '#settings', expectPlace: 'settings', wait: '.page.settings' },
-      { from: '#library', to: '#settings/appearance', expectPlace: 'settings', wait: '.page.settings' },
+      { from: '#library', to: '#settings/look', expectPlace: 'settings', wait: '.page.settings' },
       { from: '#library', to: `#export/${MS}`, expectPlace: 'studio', wait: '#main > *' },
       { from: '#library', to: '#bring-in', expectPlace: 'studio', wait: '#main > *' },
       { from: '#library', to: '#sources', expectPlace: 'studio', wait: '.page.sources .pp-find' },
@@ -155,10 +157,19 @@ try {
 
     for (const c of cases) {
       await goRoute(page, c.from);
-      await page.waitForFunction((h) => location.hash === h, c.from);
+      await page.waitForFunction((h) => location.hash === h, c.from).catch(async () => {
+        const cur = await page.evaluate(() => location.hash);
+        throw new Error(`${c.to}: failed to reach starting address ${c.from}; stayed at ${cur}`);
+      });
       await goRoute(page, c.to);
-      await page.waitForFunction((h) => location.hash.startsWith(h.split('?')[0]), c.to);
-      await page.waitForSelector(c.wait);
+      await page.waitForFunction((h) => location.hash.startsWith(h.split('?')[0]), c.to).catch(async () => {
+        const cur = await page.evaluate(() => location.hash);
+        throw new Error(`${c.to}: failed to open address; stayed at ${cur}`);
+      });
+      await page.waitForSelector(c.wait).catch(async () => {
+        const cur = await page.evaluate(() => location.hash);
+        throw new Error(`${c.to}: selector ${c.wait} did not appear (at ${cur})`);
+      });
       const st = await navState(page);
       assert.equal(st.tablePlace, c.expectPlace, `${c.to}: expected place ${c.expectPlace}, got ${st.tablePlace}`);
       assertBarMatches(st, c.to);
@@ -192,15 +203,27 @@ try {
       ['#settings', 'settings'],
     ]) {
       await goRoute(page, originHash);
-      await page.waitForFunction((h) => location.hash.startsWith(h), originHash);
+      await page.waitForFunction((h) => location.hash.startsWith(h), originHash).catch(async () => {
+        const cur = await page.evaluate(() => location.hash);
+        throw new Error(`#days from ${originHash}: failed to reach ${originHash}; stayed at ${cur}`);
+      });
       await goRoute(page, '#days');
-      await page.waitForFunction(() => location.hash.startsWith('#days'));
-      await page.waitForSelector('.page.days');
+      await page.waitForFunction(() => location.hash.startsWith('#days')).catch(async () => {
+        const cur = await page.evaluate(() => location.hash);
+        throw new Error(`#days from ${originHash}: failed to open #days; stayed at ${cur}`);
+      });
+      await page.waitForSelector('.page.days').catch(async () => {
+        const cur = await page.evaluate(() => location.hash);
+        throw new Error(`#days from ${originHash}: .page.days did not appear (at ${cur})`);
+      });
       const st = await navState(page);
       assert.equal(st.tablePlace, expectPlace, `#days opened from ${originHash} must belong to ${expectPlace}`);
       assertBarMatches(st, `#days from ${originHash}`);
       await page.keyboard.press('Escape');
-      await page.waitForFunction((h) => location.hash.startsWith(h), originHash);
+      await page.waitForFunction((h) => location.hash.startsWith(h), originHash).catch(async () => {
+        const cur = await page.evaluate(() => location.hash);
+        throw new Error(`#days from ${originHash}: Escape did not return to ${originHash}; stayed at ${cur}`);
+      });
     }
   });
 

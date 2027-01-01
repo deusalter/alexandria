@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The Library with 500 books: the keys, the wheel and the letters beside the shelf go through all of them, on whole rows.
-import { waitForCondition } from './ui-harness.mjs';
+import { nav, waitForCondition } from './ui-harness.mjs';
 import { runner, ok, open, wrong, title, onTheShelf } from './helpers/library.mjs';
 
 await onTheShelf(async () => {
@@ -47,7 +47,7 @@ await onTheShelf(async () => {
     let s = 0, h = 1; await waitForCondition(async () => { [s, h] = await at(); return s > 598 && s < h * 6.02 && Math.abs(s / h - Math.round(s / h)) < .02; }, 'six notches', 15000).catch(() => { throw new Error(`six notches went ${s.toFixed(0)} px, ${(s / h).toFixed(2)} rows`); });
     // Pressed while it glides, it goes on once you let go; and in a window of another size it stands on whole rows again.
     const whole = async () => { [s, h] = await at(); return Math.abs(s / h - Math.round(s / h)) < .02; }, from = s; await moving.mouse.wheel(0, 100); await waitForCondition(async () => (await at())[0] > from + 60, 'a seventh notch');
-    await moving.mouse.down(); await moving.mouse.up(); await waitForCondition(async () => await whole() && s > from + 60, 'whole rows after a press');
+    await moving.keyboard.down('Control'); await moving.mouse.down(); await moving.mouse.up(); await moving.keyboard.up('Control'); await waitForCondition(async () => await whole() && s > from + 60, 'whole rows after a press');
     for (const height of [720, 1000, 800]) {
       await moving.evaluate(() => { window.before = document.querySelector('.shelf')._rows().p; }); await moving.setViewportSize({ width: 1280, height }); await moving.waitForFunction(() => { const r = document.querySelector('.shelf')._rows(); return r && r.p !== window.before; }, null, { timeout: 5000 });
       await waitForCondition(async () => await whole() && s > h, 'whole rows').catch(() => { throw new Error(`at ${height} it stands ${(s / h).toFixed(2)} rows down`); }); // on a slow machine the last notch still glides
@@ -98,7 +98,7 @@ await onTheShelf(async () => {
       await page.keyboard.press('Control+,'); await page.waitForSelector('.page.settings'); await page.goBack(); await page.waitForSelector('.shelf [aria-selected=true]'); await page.waitForFunction(() => document.querySelector('.shelf')._rows?.());
       ok(await chosen() === book, 'another book is chosen'); ok(Math.abs(await at() - stood) < 3, `${theme}: it stood at ${stood} and stands at ${await at()}`);
     }
-    await page.getByRole('button', { name: /^Order/ }).click(); await page.getByRole('menuitemradio', { name: 'by title' }).click(); await page.waitForFunction(() => document.querySelector('.shelf')?._rows?.()); await waitForCondition(async () => !(await wrong(page)).length, 'in another order the chosen book is out of sight');
+    await nav.libraryOrder(page, 'by title'); await page.waitForFunction(() => document.querySelector('.shelf')?._rows?.()); await waitForCondition(async () => !(await wrong(page)).length, 'in another order the chosen book is out of sight');
   });
   await page.close();
 });
