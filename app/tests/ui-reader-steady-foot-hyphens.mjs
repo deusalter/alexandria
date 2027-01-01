@@ -83,8 +83,8 @@ const longBook = seedBook('w-foot-long', {
 const longChBook = seedBook('w-foot-longch', {
   title: 'A Winter Chronicle of the Northern Soundings',
   short: 'A Winter Chronicle of the Northern Soundings',
-  chTitle: 'Part III: Astronomical Observations of the Northern Coast',
-  chLabel: 'Part III: Astronomical Observations of the Northern Coast',
+  chTitle: 'Chapter XII: The Harbour',
+  chLabel: 'Chapter XII: The Harbour',
 });
 
 let srv = null, browser = null;
