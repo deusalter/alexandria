@@ -1,6 +1,6 @@
 // Mordant's shelf: books bound in painted cloth, standing on an inked line, with a plant grown from what you did to each.
 // js/shelf-plan.js decides where a book stands; this draws it. grow.js is the pen, wash.js the colour.
-import { coverOf, h, onBoard, onRailLayout, picture, scale, state, textZoom } from '../../js/theme-kit.js';
+import { boundCover, coverOf, h, onBoard, onRailLayout, scale, state, textZoom } from '../../js/theme-kit.js';
 import { Grow as G } from './grow.js';
 import { Wash } from './wash.js';
 import { longest, plan, restOnRows, seenAt, spineTitle, standAgain, standAt, verticalWalker } from '../../js/shelf-plan.js';
@@ -232,9 +232,12 @@ function drawing(w, b, p, { u, night, small, noPlant = false }) {
   let over = 0; const strokes = [], blobs = [], j = () => (r() - .5) * 1.2 * u, r = G.rng('edge' + w.id), H = b.h, W = b.w;
   const mine = w.id.startsWith('ms-'), offered = !!w.offered, full = offered ? 0 : w.filled ?? 1, cloth = mine ? { c: night ? [.36, .32, .26] : [.93, .88, .76], dark: !night } : clothOf(w.spineColor, night);
   const line = offered && night ? 'earth' : 'type', edge = (...a) => strokes.push({ ...G.line(...a, night ? 'earth' : 'type'), a: offered ? .5 : night ? .62 : 1 });
-  if (full > 0 || offered) { const f = full || 1; blobs.push([W / 2, -H * f / 2, W / 2 - 2.2 * u, H * f / 2 - 2.4 * u, 5 * u, 0, 1, offered ? cloth.c.map((v) => (night ? .085 + v * .42 : 1 - (1 - v) * .24)) : cloth.c]); } // one you may add has a breath of its colour
-  edge(j(), 0, j(), -H, 1.1 * u, .9 * u); edge(W + j(), 0, W + j(), -H + j(), 1.1 * u, .9 * u);
-  edge(-u, -H + j(), W + u, -H + j(), u, .8 * u); edge(-u, 0, W + u, 0, u, .8 * u);
+  const picFace = b.face && hasPicture(w);
+  if (!picFace) {
+    if (full > 0 || offered) { const f = full || 1; blobs.push([W / 2, -H * f / 2, W / 2 - 2.2 * u, H * f / 2 - 2.4 * u, 5 * u, 0, 1, offered ? cloth.c.map((v) => (night ? .085 + v * .42 : 1 - (1 - v) * .24)) : cloth.c]); } // one you may add has a breath of its colour
+    edge(j(), 0, j(), -H, 1.1 * u, .9 * u); edge(W + j(), 0, W + j(), -H + j(), 1.1 * u, .9 * u);
+    edge(-u, -H + j(), W + u, -H + j(), u, .8 * u); edge(-u, 0, W + u, 0, u, .8 * u);
+  }
   const bare = full < 1, dark = bare ? null : cloth.dark, lettering = bare ? line : dark ? DARK : PALE;
   if (mine && !b.face) strokes.push(...bundle(w, b, u));
   // Subtle binder's head-and-tail raised spine bands on bound standing spines
@@ -380,7 +383,9 @@ export function shelf(el, ctx) {
       const cv = h('canvas', { class: 'm-paint', 'aria-hidden': 'true' });
       const it = h('div', { class: 'm-book face' + bare, style: { width: '100%', height: '100%' } });
       if (hasPicture(w)) {
-        it.append(picture(coverOf(w), { draggable: 'false', onerror: () => { w.coverLost = true; paintCover(); } }));
+        const clothCss = `rgb(${d.cloth.c.map((v) => Math.round(v * 255)).join(',')})`;
+        it.classList.add('st-has-pic');
+        it.append(boundCover(w, b, cu, { onerror: () => { w.coverLost = true; paintCover(); }, spine: clothCss }));
       } else {
         const rawAuthor = !w.id.startsWith('ms-') && w.author && !/^unknown$/i.test(String(w.author).trim()) ? w.author : '';
         const room = Math.max(40, W - 30 * u);
@@ -468,7 +473,11 @@ export function shelf(el, ctx) {
       ondblclick: () => { if (!now.press) now.open(w.id); },
       oncontextmenu: e => now.menu?.(w.id, e) });
     if (b.flat) it.append(h('span', { class: 'lib-flat', ...runs(titleOf(w), w.lang) }, titleOf(w)));
-    else if (b.face && hasPicture(w)) it.append(picture(coverOf(w), { draggable: 'false', onerror: () => lost(w) }));
+    else if (b.face && hasPicture(w)) {
+      const clothCss = `rgb(${d.cloth.c.map((v) => Math.round(v * 255)).join(',')})`;
+      it.classList.add('st-has-pic');
+      it.append(boundCover(w, b, u, { onerror: () => lost(w), spine: clothCss }));
+    }
     else if (b.face) it.append(h('span', { class: 'm-title', ...runs(titleOf(w), w.lang), style: { fontSize: d.cover.px + 'px' } }, onBoard(titleOf(w), b.w - 62 * u, b.h - 100 * u, u, d.cover.px, (text, px) => widthOf(text, px, 'cover')).replace(/-/g, '\u2011')), h('span', { class: 'm-author', ...runs(w.author || '', w.lang) }, w.author || ''));
     else it.append(h('span', { class: 'm-spine', style: { fontSize: b.px + 'px' } }, spineTitle(titleOf(w))));
     if (d.sprigBox) it.dataset.artBox = [d.sprigBox.top, d.sprigBox.bottom, d.sprigBox.left, d.sprigBox.right].map((n) => Math.round(n)).join(',');
