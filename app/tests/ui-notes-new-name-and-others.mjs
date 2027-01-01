@@ -649,10 +649,13 @@ try {
     await createNote(archiveDir, { path: 'CloseDir/Item.md', content: 'In folder.\n' });
     const hasDir = async (name) => { try { return (await fs.stat(path.join(archiveDir, 'memory', 'notes', name))).isDirectory(); } catch { return false; } };
     const openFolderRename = async (pg, folderName) => {
-      await pg.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#human-memory`, { timeout: 45000 });
+      const targetUrl = `${server.baseUrl}/ui/index.html?theme=mordant&nohint#human-memory`;
+      if (pg.url() === targetUrl) await pg.reload({ timeout: 45000 });
+      else await pg.goto(targetUrl, { timeout: 45000 });
       const row = pg.locator(`.nc-row[data-branch="${folderName}"]`).first();
       await row.waitFor({ state: 'visible' });
-      await row.locator('.nc-more').click();
+      await row.hover();
+      await row.locator('.nc-row-act').click();
       await pg.locator('.menu-list button:has-text("Rename")').click();
       await pg.waitForSelector('input.nc-name');
     };
