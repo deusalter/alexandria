@@ -108,7 +108,7 @@ export function dots() {
     items: { label, act, on }, or null for a line between. on (true or false) makes it one of a few to choose from.
     within: the element whose inks it takes; the page's own if there is none. label: its spoken name.
     Arrows, Home, End and first letters move; Enter chooses; Esc, Tab or a press outside closes. */
-export function openMenu(button, items, { within = document.body, label = button.textContent.trim() } = {}) {
+export function openMenu(button, items, { within = document.body, label = button.textContent.trim(), first = false } = {}) {
   if (open && open.button === button) { closeMenu(); return; }
   const prevFocus = open ? open.prevFocus : document.activeElement;
   closeMenu(false, { immediate: true });
@@ -179,7 +179,7 @@ export function openMenu(button, items, { within = document.body, label = button
   el.style.left = Math.max(minLeft, Math.min(from, innerWidth - el.offsetWidth - gap)) + 'px';
   el.style.top = (down ? b.bottom + gap : b.top - gap - el.offsetHeight) + 'px';
   setOrigin(el, b, { edge: down ? 'down' : 'up' });
-  (rows.find(r => r.classList.contains('on')) || rows[0])?.focus();
+  ((!first && rows.find(r => r.classList.contains('on'))) || rows[0])?.focus();
   return el;
 }
 

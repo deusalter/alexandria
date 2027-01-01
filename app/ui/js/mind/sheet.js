@@ -404,6 +404,13 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
     return x ? x.dir : 'auto';
   };
 
+  let left = null;
+  end.addEventListener('keydown', e => {
+    if (e.key !== 'Tab' || !e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || left?.src !== src) return;
+    e.preventDefault();
+    write(Math.min(left.at, src.length));
+  });
+
   /* Opens a stretch of the source for editing in place of `at`, or one cell of the table there (see cells.js). */
   function edit(b, caret, at, cell) {
     const box = h('textarea', {
@@ -462,7 +469,10 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
       if (!open || open.box !== box || box.isSameNode(document.activeElement)) return;
       // Keep the editor and caret alive while Search or a context/command menu holds focus temporarily.
       if (e.relatedTarget?.closest?.('.menu-list') || document.getElementById('main')?.inert) return;
+      // Tab took you on within the page: Shift Tab from the room at the end brings you back to where you were.
+      const was = el.contains(e.relatedTarget) ? open.start + box.selectionStart : null;
       shut();
+      left = was === null ? null : { at: was, src };
       if (pressing) stale = true;
       else paint();
     });
@@ -1030,6 +1040,8 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
       if (stay && !here) next = { to, src };
       else write(to);
     },
+    /** You start writing, after the last words: as a press on the room at the end. */
+    begin: () => atEnd(),
     isOpen: () => !!open || !!activeProp,
     hasFront: () => blocks[0]?.kind === 'front',
     editFront() {
