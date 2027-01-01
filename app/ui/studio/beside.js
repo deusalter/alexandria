@@ -218,7 +218,7 @@ export function makeBeside(o) {
   function take(x) { prior = null; el.focus({ preventScroll: true }); const still = watch(); if (x.question) { o.set({ question: x.question }); question(x.question).then(() => focus(still)); } else if (x.chapter != null) { o.set({ chapter: x.chapter }); chapter(x.chapter).then(() => focus(still)); } else if (x.note || x.called != null) { const freshNote = !x.note; note(x.note || null, { called: x.called }).then(() => focus(still)); if (freshNote) startPending(); } else { o.set({ work: x.work }); read(x.work, null, still).then((ok) => ok && focus(still)); } }
 
   // ---- the room it takes ----
-  function resize() { const W = o.host.clientWidth, whole = W < 1000 * o.scale(), w = !open ? 0 : whole ? W : Math.round(W * .44); el.style.width = w + 'px'; el.classList.toggle('whole', whole); el.classList.toggle('tight', w < 480 * o.scale()); o.root.style.marginInlineEnd = whole ? '' : w + 'px'; second?.dress(); }
+  function resize() { const W = o.host.clientWidth, whole = W < 1000 * o.scale(), w = !open ? 0 : whole ? W : Math.round(W * .44), nextMargin = whole ? '' : w + 'px'; if (o.root.style.marginInlineEnd !== nextMargin) o.onBeforeResize?.(); el.style.width = w + 'px'; el.classList.toggle('whole', whole); el.classList.toggle('tight', w < 480 * o.scale()); o.root.style.marginInlineEnd = nextMargin; second?.dress(); }
   const editable = (n) => !!n && (n.isContentEditable || n.matches?.('input, textarea, select'));
   const editing = () => open && el.contains(document.activeElement) && editable(document.activeElement);
   const whole = () => o.host.clientWidth < 1000 * o.scale();
@@ -273,7 +273,7 @@ export function makeBeside(o) {
   // One of your notes, or a chapter, whatever stood here before.
   function bring(what, quote) { open = true; el.hidden = false; resize(); el.focus({ preventScroll: true }); const still = watch(); if (what.called != null) { note(null, what).then(() => focus(still)); startPending(); return; } o.set(what); (what.note ? note(what.note, { quote }) : chapter(what.chapter)).then(() => focus(still)); }
   function close() { if (!open) return; open = false; leave(); el.hidden = true; resize(); o.onClose(from); }
-  function focus(may = () => open) { if (!may()) { clearPending(); return; } if (second) { clearPending(); return second.focus(); } if (leaf) return Promise.resolve(leaf.focus()).then(() => { if (may()) flushPending(); else clearPending(); }); clearPending(); const it = reader; if (it) Promise.resolve(it.ready).then(() => { if (it === reader && may()) it.focus(); }); else place.querySelector('input')?.focus(); }
+  function focus(may = () => open) { if (!may()) { clearPending(); return; } if (second) { clearPending(); return second.focus(); } if (leaf) return Promise.resolve(leaf.focus()).then(() => { if (may()) flushPending(); else clearPending(); }); clearPending(); const it = reader; if (it) Promise.resolve(it.ready).then(() => { if (it === reader && may()) it.focus(); }); else place.querySelector('input')?.focus({ preventScroll: true }); }
   // A key pressed in the pane is the book's first. Esc goes back to the writing.
   const enter = (e) => e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
   const inReaderNote = (e) => !!reader && e.key === 'Escape' && !!e.target.closest?.('.at-leaf, .note .nt');
