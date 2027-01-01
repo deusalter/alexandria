@@ -52,7 +52,12 @@ try {
     await page.keyboard.press('Escape'); // empties the box
     await waitForCondition(async () => (await page.inputValue('.nc-dest')) === '' && (await focused()) === 'Find folder to move to', 'emptied, the focus left the box');
     await page.keyboard.press('ArrowDown');
-    must(await page.evaluate(() => !!document.activeElement.closest('.nc-tree')), 'the arrow down does not walk into the folders');
+    const row = () => page.evaluate(() => (document.activeElement.matches('.nc-here, .nc-crumb, .nc-tree a, .nc-recent a') ? document.activeElement.textContent.trim() : ''));
+    const first = await row();
+    must(first, 'the arrow down does not leave the box for the folders: ' + await focused());
+    await page.keyboard.press('ArrowDown');
+    const next = await row();
+    must(next && next !== first, 'the arrows do not walk on: ' + await focused());
   });
 
   await runner.check('in Move, with the focus on Put it here, a letter does nothing', async () => {
