@@ -13,7 +13,7 @@ let wholeAll = 0;
 await check('its words are styled once when it opens, and not again while you scroll', async () => {
   // The faces are in before the count: the browser styles every word again when a face it has not met comes in, once for each.
   // The sheets of the other themes come once the app is at rest. Here they are held back and come while you scroll, as they may at any moment.
-  const p = await t.page('#reader/' + BEFORE, { init: () => { const later = window.setTimeout; window.setTimeout = (f, ...rest) => f?.name === 'fetchRest' ? 0 : later(f, ...rest); } }); await p.evaluate(() => Promise.all([...document.fonts].map((f) => f.load().catch(() => {})))); await still(p);
+  const p = await t.page('#reader/' + BEFORE, { scroll: true, init: () => { const later = window.setTimeout; window.setTimeout = (f, ...rest) => f?.name === 'fetchRest' ? 0 : later(f, ...rest); } }); await p.evaluate(() => Promise.all([...document.fonts].map((f) => f.load().catch(() => {})))); await still(p);
   const opened = await styled(p, () => go(p, ID)); await beside(p); const all = await size(p); wholeAll = all; ok(all > 6000, all + ' elements'); ok(opened.sum < all * 2, 'opening: ' + opened.why);
   let late = 0; const read = await styled(p, async () => { late = await p.evaluate(async () => { const s = document.querySelector('.page-run'), links = [...document.querySelectorAll('link[data-lazy]')].filter((l) => !l.getAttribute('href')), come = Promise.all(links.map((l) => new Promise((done, no) => { l.onload = done; l.onerror = no; l.href = l.dataset.lazy; }))); for (let i = 0; i < 60; i++) { s.scrollTop += 90; await new Promise((r) => requestAnimationFrame(() => setTimeout(r))); } await come; return links.length; }); await still(p); }); ok(late > 5, late + ' sheets came late'); ok(read.sum < all / 4, 'scrolling: ' + read.why); await p.close();
 });
@@ -31,7 +31,7 @@ await check('no rule goes on from :has(…) to what the words of a book are made
   equal(found.join('\n'), '', 'give it a class');
 });
 await check('nor while you turn its pages', async () => {
-  const p = await t.page('#reader/' + BEFORE);
+  const p = await t.page('#reader/' + BEFORE, { scroll: true });
   if (!wholeAll) { await go(p, ID); wholeAll = await size(p); await go(p, BEFORE); }
   await p.evaluate(() => { AX.state.page.flow.setType({ turned: true }); }); await still(p); await go(p, ID);
   await p.waitForFunction(() => [...document.querySelectorAll('link[data-lazy]')].every((l) => l.sheet?.cssRules.length)); await p.evaluate(() => Promise.all([...document.fonts].map((f) => f.load().catch(() => {})))); await still(p); await still(p);   // a letter that comes now is set once in every word, and that is not the turning
@@ -42,19 +42,19 @@ await check('nor while you turn its pages', async () => {
   const r = await styled(p, async () => { for (let i = 0; i < 5; i++) { await p.evaluate(() => AX.state.page.flow.turn(1)); await still(p); } }); ok(r.sum < limit, `five pages (whole=${wholeAll}, limit=${limit}): ` + r.why); equal(await p.evaluate(() => AX.state.page.flow.place().sheet), 6, 'the sixth sheet'); await p.close();
 });
 await check('the place is the first words in sight, wherever you jump', async () => {
-  const p = await t.page('#reader/' + ID); await beside(p);
+  const p = await t.page('#reader/' + ID, { scroll: true }); await beside(p);
   const wrong = await p.evaluate(async (id) => {
     const s = document.querySelector('.page-run'), P = document.querySelector(`.book[data-text="${id}"]`), blocks = [...P.querySelectorAll('[data-block]')], out = [];
     for (const f of [.5, .52, .02, .99, .98, .3, .301, .299, .7]) {
       s.scrollTop = P.offsetTop + P.offsetHeight * f; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r))));
-      // Of a paragraph with less than about half a line left at the top, the next one is told.
-      const y = Math.floor(s.getBoundingClientRect().top + 8 + AX.state.page.flow.geo.line * .6), first = blocks.find((b) => b.getBoundingClientRect().bottom > y).dataset.block, said = AX.state.page.flow.place().block; if (first !== said) out.push([f, first, said]);
+      // Of a paragraph whose last visible line is less than half below the viewport top, the next one is told.
+      const y = s.getBoundingClientRect().top + AX.state.page.flow.geo.line * .5, first = blocks.find((b) => b.getBoundingClientRect().bottom > y).dataset.block, said = AX.state.page.flow.place().block; if (first !== said) out.push([f, first, said]);
     } return out;
   }, ID); equal(JSON.stringify(wrong), '[]', 'every place'); 
   await p.evaluate(async (id) => { await AX.state.page.flow.go(id, { block: id + ':2000', at: 12 }); }, ID); const there = await p.evaluate(() => AX.state.page.flow.place()); equal(there.block + ' ' + there.at, ID + ':2000 12', 'the words you asked for'); await p.close();
 });
 await check('a chapter without a word in it can be scrolled past its title', async () => {
-  const p = await t.page('#reader/' + EMPTY, { ready: `.book[data-text="${EMPTY}"] .text-title` }); await p.waitForFunction(() => { const s = document.querySelector('.page-run'); return s && s.scrollHeight > s.clientHeight; }); await still(p);
+  const p = await t.page('#reader/' + EMPTY, { ready: `.book[data-text="${EMPTY}"] .text-title`, scroll: true }); await p.waitForFunction(() => { const s = document.querySelector('.page-run'); return s && s.scrollHeight > s.clientHeight; }); await still(p);
   const said = await p.evaluate(async (id) => { const s = document.querySelector('.page-run'), P = document.querySelector(`.book[data-text="${id}"]`), title = P.querySelector('.text-title'); s.scrollTop += title.getBoundingClientRect().bottom - s.getBoundingClientRect().top + 4; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r)))); if (title.getBoundingClientRect().bottom > s.getBoundingClientRect().top) return 'the title is still in sight'; const { textId, block } = AX.state.page.flow.place(); return [textId, block]; }, EMPTY);
   equal(JSON.stringify(said), JSON.stringify([EMPTY, null]), 'where you are'); await p.close();
 });
@@ -131,7 +131,7 @@ await check('turning pages in every theme draws the furniture for the open page,
   await p.close();
 });
 await check('the way back keeps the keyboard while the page moves under it', async () => {
-  const p = await t.page('#reader/' + BEFORE); await p.keyboard.press('c'); await p.click('.pp-row.chapter >> text=The Dart'); await p.waitForFunction(() => AX.state.page?.id === 't-moby-dick-62'); await p.keyboard.press('Escape'); await p.waitForSelector('.way-back'); await still(p);
+  const p = await t.page('#reader/' + BEFORE, { scroll: true }); await p.keyboard.press('c'); await p.click('.pp-row.chapter >> text=The Dart'); await p.waitForFunction(() => AX.state.page?.id === 't-moby-dick-62'); await p.keyboard.press('Escape'); await p.waitForSelector('.way-back'); await still(p);
   await p.focus('.way-back'); await p.evaluate(() => { document.querySelector('.page-run').scrollTop += 300; }); await still(p); await still(p); equal(await p.evaluate(() => document.activeElement.className), 'way-back', 'still on it'); await p.keyboard.press('Enter'); await p.waitForFunction((id) => AX.state.page?.id === id, BEFORE); await p.close();
 });
 await t.finish();

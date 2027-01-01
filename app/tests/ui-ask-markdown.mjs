@@ -207,7 +207,7 @@ try {
     await page.goto(`${base}/ui/index.html?fresh&theme=mordant&light=day#reader/${textId}`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.book [data-block]');
     if (await page.locator('.reading-host.turning').count()) {
-      await page.click('.read-foot button:text-is("Scroll")');
+      await page.click('.read-foot button:text-is("Pages")');
       await page.waitForSelector('.reading-host:not(.turning) .book [data-block]');
     }
 
@@ -235,10 +235,10 @@ try {
 
   await runner.check('Narrow margin tables keep words whole and scroll sideways; long identifiers never widen Explain or Quick Ask', async () => {
     customAnswer = [
-      '| Character | Writes to | Where from |',
-      '|---|---|---|',
-      '| Robert Walton | Margaret Saville | Petersburgh |',
-      '| Victor Frankenstein | Elizabeth Lavenza | Ingolstadt |',
+      '| Character | Writes to | Where from | Destination | Vessel | Date |',
+      '|---|---|---|---|---|---|',
+      '| Robert Walton | Margaret Saville | Petersburgh | Archangel | Polar Brig | Dec 11 |',
+      '| Victor Frankenstein | Elizabeth Lavenza | Ingolstadt | Geneva | Packet Boat | Mar 28 |',
       '',
       'Long identifier: supercalifragilisticexpialidocious_harbour_breakwater_lantern_identifier_0123456789',
     ].join('\n');
@@ -416,10 +416,10 @@ try {
   await runner.check('Table scrolled sideways stays at its scrollLeft while more of the answer arrives', async () => {
     let releaseSecond = null;
     const part1 = [
-      '| Character | Writes to | Where from |',
-      '|---|---|---|',
-      '| Robert Walton | Margaret Saville | Petersburgh |',
-      '| Victor Frankenstein | Elizabeth Lavenza | Ingolstadt |',
+      '| Character | Writes to | Where from | Destination | Vessel | Date |',
+      '|---|---|---|---|---|---|',
+      '| Robert Walton | Margaret Saville | Petersburgh | Archangel | Polar Brig | Dec 11 |',
+      '| Victor Frankenstein | Elizabeth Lavenza | Ingolstadt | Geneva | Packet Boat | Mar 28 |',
       '',
     ].join('\n');
     const part2 = '\nMore text arrives after the table while you inspect the right column.';
@@ -500,7 +500,7 @@ try {
     await page.goto(`${base}/ui/index.html?fresh&theme=mordant&light=day#reader/${textId}`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.book [data-block]');
     if (await page.locator('.reading-host.turning').count()) {
-      await page.click('.read-foot button:text-is("Scroll")');
+      await page.click('.read-foot button:text-is("Pages")');
       await page.waitForSelector('.reading-host:not(.turning) .book [data-block]');
     }
     await dressAll(page);

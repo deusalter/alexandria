@@ -94,8 +94,8 @@ export function noteLeaf(flow) {
         const quiet = !!it._fromMouse;
         it._fromMouse = false;
         if (from && page.page.isConnected) {
-          if (printed) from.focus({ preventScroll: true });
-          else page.land(it.block, { quiet });
+          if (printed && (!flow().type.turned || page.seen(from))) from.focus({ preventScroll: true });
+          else { page.land(it.block, { quiet }); it.back?.(quiet); }
         }
       },
     });
@@ -170,7 +170,9 @@ export function noteLeaf(flow) {
           el.append(...lent);
         }
         if (!outside && !leaving && from && page.page.isConnected && from.isConnected) {
-          from.focus({ preventScroll: true });
+          const seenSign = !flow().type.turned || (from.checkVisibility?.({ visibilityProperty: true }) && from.getBoundingClientRect().width > 0);
+          if (seenSign) from.focus({ preventScroll: true });
+          else page.land(it.block);
         }
       },
     });

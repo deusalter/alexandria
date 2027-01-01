@@ -46,8 +46,9 @@ export const routes = [
         const n = Number(rawN);
         if (id && Number.isInteger(n) && n > 0) places.set(id, n);
       }
+      const lastId = String(query?.get?.('last') || '').trim() || null;
       const { listStudioProjects } = await loadStudioProjects();
-      sendJson(res, 200, await listStudioProjects(archiveDir, { places }));
+      sendJson(res, 200, await listStudioProjects(archiveDir, { places, lastId }));
     },
   },
   {

@@ -5,6 +5,7 @@ import {
   reconcileSyncArchive,
   resolveSyncConflict,
   saveConflictCopy,
+  undoSyncConflictResolution,
 } from '../sync/engine.mjs';
 
 async function syncIndexIfMerged(archiveDir, result) {
@@ -99,6 +100,31 @@ export const routes = [
             id: params.id,
             relPath: result.keptPath,
             remainingCount: result.remainingCount,
+          },
+        ],
+      });
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/sync/conflicts/undo',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      const result = await undoSyncConflictResolution(archiveDir, body?.undoId);
+      const idx = getActiveArchiveIndex(archiveDir);
+      if (idx && !idx.closed) {
+        await idx.sync({ force: true }).catch(() => {});
+      }
+      await syncNoteIndex(archiveDir).catch(() => {});
+      notifyArchiveChanged(archiveDir, {
+        changes: [
+          {
+            kind: 'sync',
+            action: 'conflict',
+            id: result.conflictId,
+            relPath: result.relPath,
+            conflictsCount: result.remainingCount,
           },
         ],
       });

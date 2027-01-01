@@ -6,7 +6,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isMainThread, Worker } from 'node:worker_threads';
 import { anyForm, apart, bare, bareWithPlaces, forIndex, nearForIndex, plain, withJoined } from '../bare.mjs';
-import { asPrinted, dotted, enough, fold, GOES_ON, hasLast, HOW, inHebrew, isPhrase, isSmall, leads, loosely, nearly, spelled, telltale, termsOf, unbroken, UNSPACED, WORD } from '../../ui/js/match.js';
+import { asPrinted, dotted, enough, fold, GOES_ON, hasLast, holds, HOW, inHebrew, isPhrase, isSmall, leads, loosely, nearly, spelled, telltale, termsOf, unbroken, UNSPACED, WORD } from '../../ui/js/match.js';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { drawnWords, isDrawing, sayings, wordsOnly } from '../../ui/js/mind/drawing-read.js';
 import { parseFrontMatter, parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
@@ -16,7 +16,9 @@ import { noticeRenames } from './renamed-outside.mjs';
 import { watchFolder, watchTree } from '../watch-tree.mjs';
 import { wordCount } from '../fs-atomic.mjs';
 import { canonicalPathKey, detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
+import { clearUnreadableFile, isUnreadableFileError, noteUnreadableFile } from '../sync/unreadable.mjs';
 import { copyOfNoteOnDisk, knownComputerNames } from '../sync/pages.mjs';
+import { isWaitingIdenticalCopy } from '../sync/identical-hold.mjs';
 import { lookForYours } from '../written-over.mjs';
 
 const SCHEMA_VERSION = 16;
@@ -427,17 +429,21 @@ async function syncWatchedFiles(archiveDir, entry, pendingFiles) {
 
     const name = path.posix.basename(rel);
     if (isSyncTempFile(name) || detectCloudPlaceholder(name, st)) continue;
-    if (!prev) {
-      const parentAbs = path.dirname(abs);
-      let sibs = siblingCache.get(parentAbs);
-      if (!sibs) {
-        try {
-          sibs = (await fsp.readdir(parentAbs, { withFileTypes: true })).filter((e) => e.isFile()).map((e) => e.name);
-        } catch {
-          return false;
-        }
-        siblingCache.set(parentAbs, sibs);
+    const parentAbs = path.dirname(abs);
+    let sibs = siblingCache.get(parentAbs);
+    if (!sibs) {
+      try {
+        sibs = (await fsp.readdir(parentAbs, { withFileTypes: true })).filter((e) => e.isFile()).map((e) => e.name);
+      } catch {
+        return false;
       }
+      siblingCache.set(parentAbs, sibs);
+    }
+    if (await isWaitingIdenticalCopy(archiveDir, `memory/notes/${rel}`, { siblingNames: sibs })) {
+      if (prev) return false;
+      continue;
+    }
+    if (!prev) {
       peers ??= await knownComputerNames(archiveDir);
       if (await copyOfNoteOnDisk(archiveDir, parentAbs, name, sibs, { peers, relPrefix: dir })) continue;
       newFiles.push({ path: rel, absPath: abs, mtimeMs, size: st.size });
@@ -456,7 +462,7 @@ async function syncWatchedFiles(archiveDir, entry, pendingFiles) {
     if (!ok) return false;
   }
 
-  const parsed = await parseAll(toParse, Math.min(4, toParse.length));
+  const parsed = await parseAll(toParse, Math.min(4, toParse.length), archiveDir);
   if (parsed.length !== toParse.length) return false;
 
   const prevByPath = new Map(toParse.map((f) => [f.path, f.prev]));
@@ -730,11 +736,17 @@ export async function walkNotesRoot(archiveDir, { seenNotes = null } = {}) {
       const name = entry.name;
       if (name.startsWith('.')) continue;
       if (entry.isSymbolicLink()) continue; // Never follow symlinks inside archive notes
-      if (entry.isFile() && (isSyncTempFile(name) || detectCloudPlaceholder(name) || (await copyOfNoteOnDisk(archiveDir, absDir, name, siblingFileNames, { peers, seenNotes: knownSeen, relPrefix })))) {
-        continue;
-      }
       const absChild = path.join(absDir, name);
       const relChild = relPrefix ? `${relPrefix}/${name}` : name;
+      if (
+        entry.isFile() &&
+        (isSyncTempFile(name) ||
+          detectCloudPlaceholder(name) ||
+          (await copyOfNoteOnDisk(archiveDir, absDir, name, siblingFileNames, { peers, seenNotes: knownSeen, relPrefix })) ||
+          (await isWaitingIdenticalCopy(archiveDir, `memory/notes/${relChild}`, { siblingNames: siblingFileNames })))
+      ) {
+        continue;
+      }
 
       if (entry.isDirectory()) {
         folders.add(relChild);
@@ -1445,7 +1457,7 @@ function deleteFileFromDb(stmts, relPath) {
 export async function readMany(archiveDir, turn) {
   const db = await openNoteIndex(archiveDir);
   const { existing, folders, foldersCame, foldersWent, toParse, toDelete } = await compare(archiveDir, db);
-  const parsed = await parseAll(toParse, MAX_READ_CONCURRENCY);
+  const parsed = await parseAll(toParse, MAX_READ_CONCURRENCY, archiveDir);
   const stmts = prepareStatements(db);
   const replaced = new Set([...toDelete, ...parsed.map((rec) => rec.path)]);
   const staying = db.prepare(LOOKUP_ROWS).all().filter((row) => !replaced.has(row.path));
@@ -1626,15 +1638,21 @@ async function compare(archiveDir, db) {
 }
 
 /** Reads these files, so many at a time. One that has just gone, or cannot be read now, is left out. */
-async function parseAll(files, readers) {
+async function parseAll(files, readers, archiveDir = null) {
   const parsed = await mapConcurrent(files, readers, async (f) => {
-      try {
-        return await parseFileForIndex(f.path, f.absPath, f.mtimeMs, f.size);
-      } catch (err) {
-      if (err && ['ENOENT', 'EBUSY', 'EACCES', 'EPERM', 'ERR_FS_FILE_TOO_LARGE'].includes(err.code)) return null;
-        throw err;
+    try {
+      const rec = await parseFileForIndex(f.path, f.absPath, f.mtimeMs, f.size);
+      if (archiveDir) clearUnreadableFile(archiveDir, `memory/notes/${f.path}`);
+      return rec;
+    } catch (err) {
+      if (isUnreadableFileError(err)) {
+        if (archiveDir) noteUnreadableFile(archiveDir, `memory/notes/${f.path}`, err);
+        return null;
       }
-    });
+      if (err && ['ENOENT', 'ERR_FS_FILE_TOO_LARGE'].includes(err.code)) return null;
+      throw err;
+    }
+  });
   return parsed.filter(Boolean);
 }
 
@@ -1679,7 +1697,7 @@ async function lookThrough(archiveDir, alreadyQueued, mayApart = isMainThread, s
     }
 
   // Beside what you do, a few at a time are read; nobody writes yet when the index is made.
-  const parsed = await parseAll(toParse, alreadyQueued || existing.size === 0 ? MAX_READ_CONCURRENCY : 4);
+  const parsed = await parseAll(toParse, alreadyQueued || existing.size === 0 ? MAX_READ_CONCURRENCY : 4, archiveDir);
 
   const root = notesRootDir(archiveDir);
   const rowOf = (path) => db.prepare('SELECT mtime_ms, size FROM files WHERE path = ?').get(path);
@@ -1954,8 +1972,19 @@ function patchCachedLookup(archiveDir, prevRow, rec) {
 export async function indexSingleFile(archiveDir, relPath, { reResolveAll = false } = {}) {
   const db = await openNoteIndex(archiveDir);
   const absPath = safeResolve(notesRootDir(archiveDir), relPath);
-  const st = await fsp.stat(absPath);
-  const rec = await parseFileForIndex(relPath, absPath, Math.round(st.mtimeMs), st.size);
+  let st;
+  let rec;
+  try {
+    st = await fsp.stat(absPath);
+    rec = await parseFileForIndex(relPath, absPath, Math.round(st.mtimeMs), st.size);
+    clearUnreadableFile(archiveDir, `memory/notes/${relPath}`);
+  } catch (err) {
+    if (isUnreadableFileError(err)) {
+      noteUnreadableFile(archiveDir, `memory/notes/${relPath}`, err);
+      return;
+    }
+    throw err;
+  }
 
   const prev = db.prepare(
     'SELECT stem_lower, name_lower, ext, kind, aliases_json, headings_json, blocks_json FROM files WHERE path = ?'
@@ -2019,8 +2048,14 @@ export async function applyMoveIndexUpdate(
     try {
       const abs = safeResolve(root, rel);
       const st = await fsp.stat(abs);
-      return await parseFileForIndex(rel, abs, Math.round(st.mtimeMs), st.size);
+      const rec = await parseFileForIndex(rel, abs, Math.round(st.mtimeMs), st.size);
+      clearUnreadableFile(archiveDir, `memory/notes/${rel}`);
+      return rec;
     } catch (err) {
+      if (isUnreadableFileError(err)) {
+        noteUnreadableFile(archiveDir, `memory/notes/${rel}`, err);
+        return null;
+      }
       if (err && err.code === 'ENOENT') return null;
       throw err;
     }
@@ -2671,6 +2706,79 @@ export function queryNameMatches(db, rawQuery, { limit = 40 } = {}) {
     ...(folderOnly ? { folderOnly: true } : {}),
   }));
   return { total: hits.length, rows };
+}
+
+/**
+ * Notes that contain open checkboxes (`- [ ]`), optionally filtered by extra words in `rest`.
+ */
+export function queryOpenTaskNotes(
+  db,
+  rest = '',
+  { folder = '', recursive = true, tag = null, tagged = null, kind = null, limit = 100, offset = 0 } = {}
+) {
+  const cap = Math.max(1, Math.min(500, Number(limit) || 100));
+  const off = Math.max(0, Number(offset) || 0);
+  const scopeConds = ['t.done = 0', "t.status = ' '"];
+  const scopeParams = [];
+  if (folder) {
+    if (recursive) {
+      scopeConds.push("(f.folder = ? OR f.folder LIKE ? ESCAPE '\\')");
+      scopeParams.push(folder, `${escapeSqlLike(folder)}/%`);
+    } else {
+      scopeConds.push('f.folder = ?');
+      scopeParams.push(folder);
+    }
+  } else if (!recursive) {
+    scopeConds.push("f.folder = ''");
+  }
+  if (kind === 'note') {
+    scopeConds.push("f.kind IN ('markdown', 'text')");
+  } else if (kind) {
+    scopeConds.push('f.kind = ?');
+    scopeParams.push(String(kind));
+  }
+  if (tag) {
+    const tLower = String(tag).trim().replace(/^#/, '').toLowerCase();
+    scopeConds.push('EXISTS (SELECT 1 FROM tags tg WHERE tg.source_path = f.path AND tg.tag_lower = ?)');
+    scopeParams.push(tLower);
+  }
+  if (tagged) {
+    scopeConds.push(tagged.sql);
+    scopeParams.push(...tagged.params);
+  }
+  const extraTerms = rest ? termsOf(rest) : [];
+  const rawRows = db.prepare(`
+    SELECT f.path, f.folder, f.name, f.ext, f.kind, f.title, f.opening, f.words, f.mtime_ms, f.size,
+           f.has_frontmatter, f.tags_json, f.aliases_json,
+           t.line AS task_line, t.text AS task_text
+    FROM tasks t
+    JOIN files f ON f.path = t.source_path
+    WHERE ${scopeConds.join(' AND ')}
+    ORDER BY f.mtime_ms DESC, f.path ASC, t.line ASC
+  `).all(...scopeParams);
+
+  const byPath = new Map();
+  for (const r of rawRows) {
+    if (extraTerms.length) {
+      const hay = fold(`${r.title || ''} \n ${r.task_text || ''}`);
+      if (!holds(hay, extraTerms)) continue;
+    }
+    const existing = byPath.get(r.path);
+    if (!existing) byPath.set(r.path, { ...r, _tasks: [r.task_text] });
+    else existing._tasks.push(r.task_text);
+  }
+
+  const all = [...byPath.values()].map((r) => {
+    const first = r._tasks[0] || '';
+    const extra = r._tasks.length > 1 ? ` (+${r._tasks.length - 1})` : '';
+    const matchText = first ? `${first}${extra}` : '- [ ]';
+    delete r._tasks;
+    delete r.task_line;
+    delete r.task_text;
+    return { ...r, match: { text: matchText, start: 0, end: 0 } };
+  });
+
+  return { total: all.length, rows: all.slice(off, off + cap) };
 }
 
 /**

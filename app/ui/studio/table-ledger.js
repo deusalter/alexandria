@@ -83,7 +83,7 @@ export function collectOpenMarks(chapters, texts, plansByN, msId, stoppedN, dism
     askRe.lastIndex = 0;
     const found = [], seenMark = new Map();
     while ((m = askRe.exec(raw))) {
-      const body = m[1].replace(/\s+/g, ' ').trim();
+      const body = cleanExcerpt(m[1], 120);
       if (!body) continue;
       const occ = (seenMark.get(body) || 0) + 1;
       seenMark.set(body, occ);
@@ -95,11 +95,11 @@ export function collectOpenMarks(chapters, texts, plansByN, msId, stoppedN, dism
     const plan = plansByN.get(n);
     const seenQ = new Map();
     const qs = (plan?.questions || []).map((q, qIndex) => {
-      const clean = String(q || '').trim();
+      const clean = cleanExcerpt(q, 120);
       if (!clean) return null;
       const occ = (seenQ.get(clean) || 0) + 1;
       seenQ.set(clean, occ);
-      return { key: digestKey(`open:plan:${n}:${occ}:${clean}`), n, qIndex, text: clean, rawOffset: null, kind: 'plan' };
+      return { key: digestKey(`open:plan:${n}:${occ}:${clean}`), n, qIndex, text: cleanExcerpt(clean, 240), rawOffset: null, kind: 'plan' };
     }).filter(Boolean);
     for (const it of qs.reverse()) {
       if (!dismissed?.has(it.key)) items.push(it);

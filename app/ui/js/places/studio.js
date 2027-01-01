@@ -368,6 +368,7 @@ export function mount(main, route, shell) {
   if (!wantOther && route.query.has('name')) settling = Promise.resolve(settling).then(() => it.studio.ready).then(() => { if (now !== it || !it.studio.view) return; shell.replace('#studio/' + it.studio.id); it.studio.name(); });
   return {
     settling,
+    get id() { return it.studio?.id || null; },
     get page() { return it.page; },
     get drawer() { return it.studio.drawer || null; },
     get desk() { return it.studio.view ? it.studio.beside : null; }, // for the leaves an agent laid beside it (mind/desk.js)
