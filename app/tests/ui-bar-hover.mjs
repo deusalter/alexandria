@@ -85,6 +85,11 @@ try {
   page.on('pageerror', e => errors.push(String(e)));
 
   await runner.check('1. Comes on deliberate rest at edge or unfold sign (never shoot-past) and floats with 0px page shift', async () => {
+    await fetch(`${srv.baseUrl}/api/state`, {
+      method: 'PUT',
+      headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'type', value: { turned: false } }),
+    });
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nohint&nopharos=1#reader/${ch1}`, { waitUntil: 'load' });
     await page.waitForSelector('.book.scrolled .blk', { timeout: 15000 });
     await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
