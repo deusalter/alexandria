@@ -611,8 +611,151 @@ try {
       assert.equal(cappedList.length, 25);
       assert.ok(openedCount <= 5, `expected at most 5 zips opened with maxPeek=5, got ${openedCount}`);
       assert.equal(cappedList[0].date, '2026-05-25');
+
+      // 3. Stalled manifest peek times out within peekTimeoutMs and lists entry without blocking.
+      const slowFile = path.join(backups, 'alexandria-backup-slow-998877-2026-05-26-120000.zip');
+      await fs.writeFile(slowFile, rawZip);
+      fs.open = async function stalledOpen(p, ...args) {
+        if (String(p) === slowFile) {
+          await new Promise((r) => setTimeout(r, 400));
+        }
+        return origOpen.call(this, p, ...args);
+      };
+      const t0 = Date.now();
+      const timedList = await listBackups(backups, {
+        archiveDir: lib,
+        includeOthers: true,
+        maxPeek: 2,
+        peekTimeoutMs: 60,
+      });
+      const elapsed = Date.now() - t0;
+      assert.ok(elapsed < 350, `timed-out peek must not block listing (took ${elapsed}ms)`);
+      const slowEntry = timedList.find((b) => b.filename === path.basename(slowFile));
+      assert.ok(slowEntry && slowEntry.onlineOnly === true, 'timed-out backup stays listed as onlineOnly');
     } finally {
       fs.open = origOpen;
+    }
+  });
+
+  await runner.check('folder names with shell metacharacters are listed and restored without running any command', async () => {
+    const srcLib = path.join(root, 'OddFolderSrc');
+    const dstLib = path.join(root, 'OddFolderDst');
+    const sentinelName = `alex-odd-sentinel-${process.pid}.txt`;
+    const sentinelCandidates = [
+      path.join(process.cwd(), sentinelName),
+      path.join(root, sentinelName),
+    ];
+    const oddSegment = process.platform === 'win32'
+      ? `Backups $(Set-Content '${sentinelName}' 'ran') \` ; & 'q'`
+      : `Backups $(touch "${sentinelName}") \` ; & 'q' "d"`;
+    const oddBackups = path.join(root, 'Dropbox', oddSegment);
+    sentinelCandidates.push(path.join(oddBackups, sentinelName));
+    await ensureArchiveLayout(srcLib);
+    await fs.mkdir(path.join(srcLib, 'memory', 'notes'), { recursive: true });
+    await fs.mkdir(oddBackups, { recursive: true });
+    await fs.writeFile(path.join(srcLib, 'memory', 'notes', 'Safe.md'), 'Shell-safe backup.\n');
+
+    const created = await createArchiveBackup(srcLib, {
+      destDir: oddBackups,
+      now: new Date('2026-06-15T12:00:00Z'),
+      computer: 'OddDesk',
+    });
+
+    const found = await listBackups(oddBackups, { archiveDir: dstLib, includeOthers: true });
+    assert.equal(found.length, 1);
+    assert.equal(found[0].filename, created.filename);
+    assert.equal(found[0].library, 'OddFolderSrc');
+    assert.equal(found[0].computer, 'OddDesk');
+
+    const restored = await restoreArchiveBackup(dstLib, found[0].path, { requireEmpty: true });
+    assert.equal(restored.ok, true);
+    assert.equal(await fs.readFile(path.join(dstLib, 'memory', 'notes', 'Safe.md'), 'utf8'), 'Shell-safe backup.\n');
+    for (const s of sentinelCandidates) {
+      await assert.rejects(() => fs.access(s), 'no shell command may ever execute from a folder name');
+    }
+  });
+
+  await runner.check('many own backups do not starve peeking another library; own newer-version-only backup sets Last backup', async () => {
+    const ownLib = path.join(root, 'ManyOwnLib');
+    const otherLib = path.join(root, 'OtherStarvedLib');
+    const backups = path.join(root, 'ManyOwnBackups');
+    await ensureArchiveLayout(ownLib);
+    await ensureArchiveLayout(otherLib);
+    await fs.mkdir(path.join(ownLib, 'memory', 'notes'), { recursive: true });
+    await fs.mkdir(path.join(otherLib, 'memory', 'notes'), { recursive: true });
+    await fs.mkdir(backups, { recursive: true });
+    await fs.writeFile(path.join(ownLib, 'memory', 'notes', 'Own.md'), 'Own.\n');
+    await fs.writeFile(path.join(otherLib, 'memory', 'notes', 'Other.md'), 'Other.\n');
+
+    const ownSample = await createArchiveBackup(ownLib, {
+      destDir: backups,
+      now: new Date('2026-06-01T10:00:00Z'),
+      computer: 'OwnDesk',
+    });
+    const ownRaw = await fs.readFile(ownSample.path);
+    const ownTag = ownSample.archiveId;
+    await fs.rm(ownSample.path);
+    for (let i = 1; i <= 22; i++) {
+      const day = String(i).padStart(2, '0');
+      await fs.writeFile(path.join(backups, `alexandria-backup-${ownTag}-2026-05-${day}-120000.zip`), ownRaw);
+    }
+
+    const otherZip = await createArchiveBackup(otherLib, {
+      destDir: backups,
+      now: new Date('2026-05-01T08:00:00Z'),
+      computer: 'OtherDesk-Real',
+    });
+
+    const listed = await listBackups(backups, { archiveDir: ownLib, includeOthers: true });
+    const otherEntry = listed.find((b) => b.filename === otherZip.filename);
+    assert.ok(otherEntry, 'other library backup must be listed');
+    assert.equal(otherEntry.library, 'OtherStarvedLib', 'other library backup gets real manifest library name');
+    assert.equal(otherEntry.computer, 'OtherDesk-Real', 'other library backup gets real manifest computer name');
+
+    // Settings -> Backup: when own library only has a newer-version backup, Last backup does not say "Never".
+    const newerOnlyLib = path.join(root, 'OwnNewerOnlyLib');
+    const newerOnlyBackups = path.join(root, 'OwnNewerOnlyBackups');
+    await ensureArchiveLayout(newerOnlyLib);
+    await fs.mkdir(path.join(newerOnlyLib, 'memory', 'notes'), { recursive: true });
+    await fs.mkdir(newerOnlyBackups, { recursive: true });
+    await fs.writeFile(path.join(newerOnlyLib, 'memory', 'notes', 'A.md'), 'A.\n');
+    const seedOwn = await createArchiveBackup(newerOnlyLib, { destDir: newerOnlyBackups, now: new Date('2026-06-10T10:00:00Z') });
+    const newerTag = seedOwn.archiveId;
+    await fs.rm(seedOwn.path);
+    const ownV2Name = `alexandria-backup-${newerTag}-2026-06-15-153000.zip`;
+    await fs.writeFile(
+      path.join(newerOnlyBackups, ownV2Name),
+      makeMinimalZip([['backup-manifest.json', JSON.stringify({
+        format: 'alexandria-archive-backup',
+        version: 2,
+        createdAt: '2026-06-15T15:30:00.000Z',
+        archiveName: 'OwnNewerOnlyLib',
+        computer: 'FutureDesk',
+        counts: { works: 0, manuscripts: 0, annotations: 0, memories: 0, summons: 0, files: 0 },
+        files: [],
+      })]])
+    );
+    await updateBackupSettings(newerOnlyLib, { folder: newerOnlyBackups, enabled: false });
+
+    const token = 'test-token-backup-ownv2-0123456789abcde';
+    const srv = await startServer({ archiveDir: newerOnlyLib, port: 0, token });
+    const baseUrl = `http://${srv.host}:${srv.port}`;
+    const browser = await launchBrowser();
+    try {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+      await authenticateContext(ctx, { token, baseUrl });
+      const page = await ctx.newPage();
+      await page.goto(`${baseUrl}/ui/index.html?theme=mordant&nohint#settings/backup`, { timeout: 30000 });
+      await page.waitForSelector('.back-row');
+      const lastWhen = await page.textContent('.back-when');
+      assert.match(lastWhen || '', /15 June/i, `own newer-version backup should set Last backup, got: ${lastWhen}`);
+      assert.doesNotMatch(lastWhen || '', /Never/i);
+      await ctx.close();
+    } finally {
+      await browser.close();
+      await srv.close();
+      closeAllNoteIndexes();
+      closeAllArchiveIndexes();
     }
   });
 } finally {

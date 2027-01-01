@@ -4,8 +4,6 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import {
@@ -25,8 +23,6 @@ import { withExclusiveArchiveAccess } from '../archive-gate.mjs';
 import { detectCloudPlaceholder } from '../sync/names.mjs';
 import { bringingBack } from '../sync/removed.mjs';
 import { recoverInterruptedReplaces } from '../import/common.mjs';
-
-const execFileAsync = promisify(execFile);
 
 export const BACKUP_FORMAT = 'alexandria-archive-backup';
 export const BACKUP_VERSION = 1;
@@ -3187,57 +3183,8 @@ function labelFromArchiveTag(archiveId) {
 
 const PEEK_META_CACHE = new Map();
 const MAX_PEEK_CACHE_ENTRIES = 512;
-const DEFAULT_MAX_PEEK_BACKUPS = 20;
-const WIN_ONLINE_ATTR_CACHE = new Map(); // absFolderLower -> { key, onlineSet }
-const WIN_OFFLINE_MASK = 0x00001000 | 0x00040000 | 0x00400000; // OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS
-
-function isLikelyCloudFolder(absFolder) {
-  const norm = String(absFolder || '').toLowerCase();
-  for (const envKey of ['OneDrive', 'OneDriveConsumer', 'OneDriveCommercial']) {
-    const root = process.env[envKey];
-    if (root && norm.startsWith(path.resolve(root).toLowerCase())) return true;
-  }
-  return /(?:^|[\\/])(onedrive[^\\/]*|icloud\s*drive|iclouddrive|dropbox|google\s*drive|box\s*sync|nextcloud|pcloud)(?:[\\/]|$)/i.test(norm);
-}
-
-async function detectWindowsOnlineOnlyNames(absFolder, names) {
-  if (process.platform !== 'win32' || !names.length || !isLikelyCloudFolder(absFolder)) {
-    return new Set();
-  }
-  const folderKey = absFolder.toLowerCase();
-  let folderMtime = 0;
-  try {
-    folderMtime = (await fs.stat(absFolder)).mtimeMs;
-  } catch {
-    return new Set();
-  }
-  const cacheKey = `${folderMtime}|${names.length}`;
-  const cached = WIN_ONLINE_ATTR_CACHE.get(folderKey);
-  if (cached && cached.key === cacheKey) return cached.onlineSet;
-
-  try {
-    // Check Win32 FileAttributes for all backup zips in one non-hydrating call.
-    const script =
-      'param($d) $m = ' + String(WIN_OFFLINE_MASK) + '; ' +
-      'Get-ChildItem -LiteralPath $d -File -Filter "alexandria-backup-*.zip" -ErrorAction SilentlyContinue | ' +
-      'ForEach-Object { if (([int]$_.Attributes -band $m) -ne 0) { $_.Name } }';
-    const { stdout } = await execFileAsync(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-Command', script, absFolder],
-      { timeout: 2500, windowsHide: true, maxBuffer: 1024 * 1024 }
-    );
-    const onlineSet = new Set(
-      String(stdout || '')
-        .split(/\r?\n/)
-        .map((s) => s.trim().toLowerCase())
-        .filter(Boolean)
-    );
-    WIN_ONLINE_ATTR_CACHE.set(folderKey, { key: cacheKey, onlineSet });
-    return onlineSet;
-  } catch {
-    return new Set();
-  }
-}
+const DEFAULT_MAX_PEEK_BACKUPS = 12;
+const DEFAULT_PEEK_TIMEOUT_MS = 1500;
 
 function createdAtFromFilename(date, time) {
   if (!date) return null;
@@ -3251,10 +3198,11 @@ function createdAtFromFilename(date, time) {
 /**
  * Fast metadata read of a backup zip's `backup-manifest.json` without hashing every file.
  * Returns `{ whole: true, archiveName, computer, createdAt, counts, needsNewerApp, backupVersion }`
- * for a whole Alexandria backup zip (including backups made by a newer Alexandria version), or
- * `{ whole: false }` for truncated, corrupt, or non-Alexandria zips.
+ * for a whole Alexandria backup zip (including backups made by a newer Alexandria version),
+ * `{ whole: true, timedOut: true }` if reading stalls past `timeoutMs`, or `{ whole: false }` for
+ * truncated, corrupt, or non-Alexandria zips.
  */
-async function peekBackupMeta(zipPath, stat = null) {
+async function peekBackupMeta(zipPath, stat = null, { timeoutMs = DEFAULT_PEEK_TIMEOUT_MS } = {}) {
   if (stat && stat.size < 22) return { whole: false };
   const cacheKey = stat ? `${zipPath}|${stat.size}|${stat.mtimeMs}` : null;
   if (cacheKey && PEEK_META_CACHE.has(cacheKey)) {
@@ -3272,55 +3220,106 @@ async function peekBackupMeta(zipPath, stat = null) {
   };
 
   let source = null;
-  try {
-    source = await openZipSource(zipPath, MAX_BACKUP_UNCOMPRESSED_BYTES);
-    const entries = await parseZipIndex(source, {
-      maxEntries: MAX_BACKUP_ENTRIES,
-      maxBytes: MAX_BACKUP_UNCOMPRESSED_BYTES,
-      only: (name) => name === 'backup-manifest.json',
-    });
-    const manifestEntry = entries.find((e) => e.name === 'backup-manifest.json' && !e.isDirectory);
-    if (!manifestEntry) return cachePut({ whole: false });
-    const res = await streamZipEntry(source, manifestEntry, {
-      remainingBudget: Math.min(MAX_BACKUP_UNCOMPRESSED_BYTES, 128 * 1024 * 1024),
-      maxBytes: MAX_BACKUP_UNCOMPRESSED_BYTES,
-      collectBuffer: true,
-    });
-    const manifest = JSON.parse(res.buffer.toString('utf8'));
-    if (!manifest || manifest.format !== BACKUP_FORMAT || !Array.isArray(manifest.files)) {
-      return cachePut({ whole: false });
-    }
-    const archiveName = typeof manifest.archiveName === 'string' && manifest.archiveName.trim() ? manifest.archiveName.trim() : null;
-    const computer = typeof manifest.computer === 'string' && manifest.computer.trim() ? manifest.computer.trim() : null;
-    const createdAt = typeof manifest.createdAt === 'string' && !Number.isNaN(Date.parse(manifest.createdAt)) ? manifest.createdAt : null;
-    if (typeof manifest.version === 'number' && manifest.version > BACKUP_VERSION) {
+  let timedOut = false;
+  let timer = null;
+  const work = (async () => {
+    try {
+      source = await openZipSource(zipPath, MAX_BACKUP_UNCOMPRESSED_BYTES);
+      if (timedOut) return { whole: true, timedOut: true };
+      const entries = await parseZipIndex(source, {
+        maxEntries: MAX_BACKUP_ENTRIES,
+        maxBytes: MAX_BACKUP_UNCOMPRESSED_BYTES,
+        only: (name) => name === 'backup-manifest.json',
+      });
+      if (timedOut) return { whole: true, timedOut: true };
+      const manifestEntry = entries.find((e) => e.name === 'backup-manifest.json' && !e.isDirectory);
+      if (!manifestEntry) return cachePut({ whole: false });
+      const res = await streamZipEntry(source, manifestEntry, {
+        remainingBudget: Math.min(MAX_BACKUP_UNCOMPRESSED_BYTES, 128 * 1024 * 1024),
+        maxBytes: MAX_BACKUP_UNCOMPRESSED_BYTES,
+        collectBuffer: true,
+      });
+      if (timedOut) return { whole: true, timedOut: true };
+      const manifest = JSON.parse(res.buffer.toString('utf8'));
+      if (!manifest || manifest.format !== BACKUP_FORMAT || !Array.isArray(manifest.files)) {
+        return cachePut({ whole: false });
+      }
+      const archiveName = typeof manifest.archiveName === 'string' && manifest.archiveName.trim() ? manifest.archiveName.trim() : null;
+      const computer = typeof manifest.computer === 'string' && manifest.computer.trim() ? manifest.computer.trim() : null;
+      const createdAt = typeof manifest.createdAt === 'string' && !Number.isNaN(Date.parse(manifest.createdAt)) ? manifest.createdAt : null;
+      if (typeof manifest.version === 'number' && manifest.version > BACKUP_VERSION) {
+        return cachePut({
+          whole: true,
+          needsNewerApp: true,
+          backupVersion: manifest.version,
+          archiveName,
+          computer,
+          createdAt,
+          counts: manifest.counts || null,
+        });
+      }
+      if (manifest.version !== BACKUP_VERSION) {
+        return cachePut({ whole: false });
+      }
       return cachePut({
         whole: true,
-        needsNewerApp: true,
+        needsNewerApp: false,
         backupVersion: manifest.version,
         archiveName,
         computer,
         createdAt,
         counts: manifest.counts || null,
       });
+    } catch {
+      return timedOut ? { whole: true, timedOut: true } : cachePut({ whole: false });
+    } finally {
+      if (source) await source.close().catch(() => {});
     }
-    if (manifest.version !== BACKUP_VERSION) {
-      return cachePut({ whole: false });
-    }
-    return cachePut({
-      whole: true,
-      needsNewerApp: false,
-      backupVersion: manifest.version,
-      archiveName,
-      computer,
-      createdAt,
-      counts: manifest.counts || null,
-    });
-  } catch {
-    return cachePut({ whole: false });
+  })();
+
+  if (!(timeoutMs > 0)) return work;
+  const timeoutPromise = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      if (source) source.close().catch(() => {});
+      resolve({ whole: true, timedOut: true });
+    }, timeoutMs);
+    if (typeof timer.unref === 'function') timer.unref();
+  });
+  try {
+    return await Promise.race([work, timeoutPromise]);
   } finally {
-    if (source) await source.close().catch(() => {});
+    if (timer) clearTimeout(timer);
   }
+}
+
+function selectCandidatesToPeek(candidates, maxPeek) {
+  const peekSet = new Set();
+  if (maxPeek <= 0) return peekSet;
+  const groups = new Map();
+  for (const cand of candidates) {
+    if (cand._onlineOnly) continue;
+    const key = cand.archiveId || '__legacy__';
+    let arr = groups.get(key);
+    if (!arr) {
+      arr = [];
+      groups.set(key, arr);
+    }
+    arr.push(cand);
+  }
+  const queues = [...groups.values()];
+  for (let round = 0; peekSet.size < maxPeek; round++) {
+    let added = false;
+    for (const q of queues) {
+      if (round < q.length) {
+        peekSet.add(q[round]);
+        added = true;
+        if (peekSet.size >= maxPeek) break;
+      }
+    }
+    if (!added) break;
+  }
+  return peekSet;
 }
 
 /**
@@ -3328,8 +3327,9 @@ async function peekBackupMeta(zipPath, stat = null) {
  * Optionally filter to a single `options.archiveId`, or pass `includeOthers: true` to list
  * every whole backup in the folder (this library's own first, then others) with library name
  * and computer when known.
- * Sorts by filename, size, and time first and reads manifests only of the shown entries,
- * skipping online-only cloud placeholder files so listing never triggers bulk downloads.
+ * Sorts by filename, size, and time first and reads at most a few manifests round-robin across
+ * libraries with a short per-manifest time limit, skipping detected cloud placeholders so listing
+ * never stalls or triggers bulk downloads.
  */
 export async function listBackups(folder, options = {}) {
   if (typeof folder !== 'string' || !folder.trim()) {
@@ -3340,6 +3340,10 @@ export async function listBackups(folder, options = {}) {
     Number.isInteger(options?.maxPeek) && options.maxPeek >= 0
       ? options.maxPeek
       : DEFAULT_MAX_PEEK_BACKUPS;
+  const peekTimeoutMs =
+    typeof options?.peekTimeoutMs === 'number' && options.peekTimeoutMs >= 0
+      ? options.peekTimeoutMs
+      : DEFAULT_PEEK_TIMEOUT_MS;
   const isOnlineOnlyHook = typeof options?.isOnlineOnly === 'function' ? options.isOnlineOnly : null;
   let ownArchiveId =
     options && typeof options.archiveId === 'string' && options.archiveId
@@ -3394,6 +3398,7 @@ export async function listBackups(folder, options = {}) {
       _time: time,
       _seq: seq,
       _mtimeMs: stat.mtimeMs,
+      _onlineOnly: false,
     });
   }
 
@@ -3406,12 +3411,16 @@ export async function listBackups(folder, options = {}) {
     return a.filename > b.filename ? -1 : a.filename < b.filename ? 1 : 0;
   });
 
-  const winOnlineNames = includeOthers
-    ? await detectWindowsOnlineOnlyNames(absFolder, candidates.map((c) => c.filename))
-    : new Set();
+  if (includeOthers) {
+    for (const cand of candidates) {
+      cand._onlineOnly =
+        Boolean(detectCloudPlaceholder(cand.filename, cand.stat)) ||
+        Boolean(isOnlineOnlyHook && (await isOnlineOnlyHook(cand.path, cand.stat, cand.filename)));
+    }
+  }
+  const peekSet = includeOthers ? selectCandidatesToPeek(candidates, maxPeek) : new Set();
 
   const items = [];
-  let peekedCount = 0;
   for (const cand of candidates) {
     if (!includeOthers) {
       items.push({
@@ -3429,16 +3438,15 @@ export async function listBackups(folder, options = {}) {
       continue;
     }
 
-    const onlineOnly =
-      Boolean(detectCloudPlaceholder(cand.filename, cand.stat)) ||
-      winOnlineNames.has(cand.filename.toLowerCase()) ||
-      Boolean(isOnlineOnlyHook && (await isOnlineOnlyHook(cand.path, cand.stat, cand.filename)));
-
+    let onlineOnly = cand._onlineOnly;
     let meta = null;
-    if (!onlineOnly && peekedCount < maxPeek) {
-      peekedCount += 1;
-      meta = await peekBackupMeta(cand.path, cand.stat);
-      if (!meta.whole && !cand.own) continue;
+    if (!onlineOnly && peekSet.has(cand)) {
+      meta = await peekBackupMeta(cand.path, cand.stat, { timeoutMs: peekTimeoutMs });
+      if (meta.timedOut) {
+        onlineOnly = true;
+      } else if (!meta.whole && !cand.own) {
+        continue;
+      }
     }
 
     const whole = onlineOnly || !meta ? true : Boolean(meta.whole);
