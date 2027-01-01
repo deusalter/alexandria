@@ -549,7 +549,7 @@ export function openLeaf(o = {}) {
             const px = Math.round(pL + Math.max(0, (pR - pL - pw) / 2));
             const topFloor = clearCornerTop(px, pw, box.top);
             if (!pRects.length) {
-              candidates.push({ left: px, top: Math.max(topFloor + Math.round(12 * sc), anc.top), w: pw, maxH: Math.min(fullCap, box.bottom - topFloor), side: 'clear' });
+              candidates.push({ left: px, top: topFloor + Math.round(12 * sc), w: pw, maxH: Math.min(fullCap, box.bottom - topFloor), side: 'clear' });
               return;
             }
             const topGap = Math.min(...pRects.map((r) => r.top)) - gap - topFloor;
@@ -578,7 +578,8 @@ export function openLeaf(o = {}) {
           if (fRight - fLeft >= MIN_W) {
             const fw = clamp(prefW, Math.min(MIN_W, fRight - fLeft), fRight - fLeft);
             const fx = Math.round(fLeft + Math.max(0, (fRight - fLeft - fw) / 2));
-            placeAt(fx, Math.max(box.top + Math.round(20 * sc), anc.top), fw, fullCap, 'facing', ancOnLeft ? '0%' : '100%', '0%', '-6px');
+            const topFloor = clearCornerTop(fx, fw, box.top);
+            placeAt(fx, topFloor + Math.round(12 * sc), fw, fullCap, 'facing', ancOnLeft ? '0%' : '100%', '0%', '-6px');
             return;
           }
         } else {
@@ -683,7 +684,7 @@ export function openLeaf(o = {}) {
           const topFloor = clearCornerTop(x, fw, box.top);
           const snapped = applyMaxHeight(Math.min(fullCap, Math.max(MIN_H, box.bottom - topFloor)), sc);
           const actualH = Math.min(el.offsetHeight || naturalH, snapped);
-          const y = Math.round(clamp(Math.max(topFloor + Math.round(12 * sc), anc.top), topFloor, Math.max(topFloor, box.bottom - actualH)));
+          const y = Math.round(clamp(topFloor + Math.round(12 * sc), topFloor, Math.max(topFloor, box.bottom - actualH)));
           el.style.left = x + 'px';
           el.style.top = y + 'px';
           el.dataset.side = 'facing';

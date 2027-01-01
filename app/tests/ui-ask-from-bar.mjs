@@ -269,6 +269,7 @@ try {
       const after2 = await snapBook();
       assert.equal(m2.askedOnLeft, true, `${c.label} spread 2: anchored on left page`);
       assert.equal(m2.side, 'facing', `${c.label} spread 2: full spread uses facing page leaf: ${JSON.stringify(m2)}`);
+      assert.ok(m2.top <= 90, `${c.label} spread 2: facing-page Ask stands near top of facing page (off middle prose), got top=${m2.top}`);
       assert.equal(m2.coversAnchoredPage, false, `${c.label} spread 2: covers zero words on the left page being read: ${JSON.stringify(m2)}`);
       assert.equal(m2.overlapsCorner, false, `${c.label} spread 2: clears #rail-corner: ${JSON.stringify(m2)}`);
       assert.deepEqual(after2, before2, `${c.label} spread 2: zero re-layout`);
