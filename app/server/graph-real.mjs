@@ -3,6 +3,8 @@
 // in the exact shape documented in app/docs/CORPUS.md section 8.
 import { partitionFolderRegions, subFolderNameFor } from './graph-regions.mjs';
 
+export const GRAPH_CACHE_VERSION = 23;
+
 export const GRAPH_TYPES = [
   'work',
   'author',
