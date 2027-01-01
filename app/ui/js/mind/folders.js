@@ -1,6 +1,6 @@
 /* Your folders: a tree in the column, with what you look for in place of it. */
 import { ruleLine } from '../project-rules.js';
-import { hasTag, tagsAsked } from './tags.js';
+import { hasTag, openTaskLine, openTaskQuery, tagsAsked } from './tags.js';
 import { enc } from '../address.js';
 import { A, api, refresh } from '../archive.js';
 import { emit, on } from '../bus.js';
@@ -1914,15 +1914,19 @@ export function column(P) {
     placed = false; // when you have looked, clearing Find restores the folder's place and brings the open note into sight
     const terms = termsOf(q),
       { tags, rest } = tagsAsked(q),
+      openTask = openTaskQuery(tags.length ? rest : q),
+      taskTerms = openTask?.rest ? termsOf(openTask.rest) : [],
       asWords = m => holds(fold(entire(m.title + ' \n ' + (m.text || []).join(' \n '))), terms),
       wordsToo = rest ? termsOf(rest) : [],
-      tagged = tags.length ? A.memories.filter(m => tags.every(t => hasTag((m.text || []).join('\n'), t)) && (!rest || holds(fold(entire(m.title + ' \n ' + (m.text || []).join(' \n '))), wordsToo))) : [],
+      tagged = tags.length ? A.memories.filter(m => tags.every(t => hasTag((m.text || []).join('\n'), t)) && (!rest || (openTask ? (m.text || []).some(p => openTaskLine(p)) && (!taskTerms.length || holds(fold(entire(m.title + ' \n ' + (m.text || []).join(' \n '))), taskTerms)) : holds(fold(entire(m.title + ' \n ' + (m.text || []).join(' \n '))), wordsToo)))) : [],
+      isOpenTask = Boolean(openTask || found.openTasks || localFound?.openTasks),
       isTag = found.tagged || Boolean(localFound?.tagged) || (!scoped && tagged.length > 0),
-      days = scoped ? [] : (isTag ? tagged : A.memories.filter(asWords))
+      openDays = isOpenTask ? A.memories.filter(m => (!tags.length || tags.every(t => hasTag((m.text || []).join('\n'), t))) && (m.text || []).some(p => openTaskLine(p)) && (!taskTerms.length || holds(fold(entire(m.title + ' \n ' + (m.text || []).join(' \n '))), taskTerms))) : [],
+      days = scoped ? [] : (isOpenTask ? openDays : isTag ? tagged : A.memories.filter(asWords))
         .slice(-12)
         .reverse();
-    const say = source => h('span', { class: 'nc-say mk-you' }, pieces(asRead(entire(source).replace(/^[^[\]]*\]\]/, '')).replace(/\s+/g, ' ').trim(), q).map(([words, is]) => (is ? h('mark', null, words) : words)));
-    const marks = scoped || isTag ? [] : allMarks().filter(finder(q)), FEW = 8,
+    const say = source => h('span', { class: 'nc-say mk-you' }, pieces(asRead(entire(source).replace(/^[^[\]]*\]\]/, '')).replace(/\s+/g, ' ').trim(), openTask ? openTask.rest : q).map(([words, is]) => (is ? h('mark', null, words) : words)));
+    const marks = scoped || isTag || isOpenTask ? [] : allMarks().filter(finder(q)), FEW = 8,
       books = inMarks() ? booksOf(marks).map(bookRow) : [],
       last = inMarks() ? [] : marks.slice(0, FEW).map(a => {
         const w = A.get(a.workId) || {}, yes = finder(q), yours = a.note && (!a.quote || yes({ note: a.note, workId: '' }) || !yes({ quote: a.quote, workId: '' }));

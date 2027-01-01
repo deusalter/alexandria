@@ -13,7 +13,7 @@ import { agentGloss, said } from './page.js';
 import { announce, inOneBreath, toast } from './pieces.js';
 import { go, hrefFor, lastText } from './router.js';
 import { offerSkills } from './project-rules.js';
-import { state } from './state.js';
+import { pendingRename, state } from './state.js';
 import { store } from './store.js';
 import { askServer, newRun, stopRun } from './stream.js';
 import { openLeaf } from './leaf.js';
@@ -252,15 +252,59 @@ function usualAgent(have) {
 /** Words as they are written: without the soft hyphens and the spaces that hold, with which their lines are set. */
 const written = s => String(s).replaceAll('\u00AD', '').replaceAll('\u00A0', ' ');
 /** What a paragraph of the Reader shows, each letter at the place where it is counted in the book; else ''. */
-const shownIn = el => (el?._text && el.dataset.shy !== 'own' ? runs(el).list.reduce((s, { node, at }) => s.padEnd(at, '\n') + written(node.data), '') : '');
+const shownIn = el => (el?._text ? runs(el).list.reduce((s, { node, at }) => s.padEnd(at, '\n') + (el.dataset.shy === 'own' ? node.data.replaceAll('\u00A0', ' ') : written(node.data)), '') : '');
+/** Finds `words` (already without soft hyphens) in `text` (at book offsets, which may hold native `\u00AD`),
+ *  falling back to matching across `.fnref[data-x]` footnote marks in `el` when the quote includes them. */
+function findSpanIn(el, text, words, from = 0) {
+  if (!text || !words) return null;
+  if (!text.includes('\u00AD')) {
+    const start = text.startsWith(words, from) ? from : text.indexOf(words);
+    if (start >= 0) return [start, start + words.length];
+  } else {
+    let clean = '', cleanFrom = 0;
+    const map = [];
+    for (let i = 0; i < text.length; i++) {
+      if (text[i] === '\u00AD') continue;
+      if (i < from) cleanFrom = map.length + 1;
+      map.push(i);
+      clean += text[i];
+    }
+    const cStart = clean.startsWith(words, cleanFrom) ? cleanFrom : clean.indexOf(words);
+    if (cStart >= 0) return [map[cStart], map[cStart + words.length - 1] + 1];
+  }
+  if (!el?.querySelector?.('.fnref[data-x]')) return null;
+  const bare = words.replace(/[\s\u00AD]+/g, '');
+  if (!bare) return null;
+  let said = '';
+  const map = [];
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const n = walk.currentNode, p = n.parentElement, fn = p?.closest('.fnref[data-x]');
+    if (!fn && p?.closest('[data-x]')) continue;
+    const fnAt = fn ? offsetAt(el, fn, 0) : -1;
+    for (let i = 0; i < n.data.length; i++) {
+      const ch = n.data[i];
+      if (/[\s\u00AD]/.test(ch)) continue;
+      said += ch;
+      map.push(fn ? fnAt : offsetAt(el, n, i));
+    }
+  }
+  let hit = said.indexOf(bare);
+  while (hit >= 0 && from > 0 && map[hit] < from) hit = said.indexOf(bare, hit + 1);
+  if (hit < 0) hit = said.indexOf(bare);
+  if (hit < 0) return null;
+  const start = map[hit], end = map[hit + bare.length - 1] + 1;
+  return end > start ? [start, Math.min(text.length, end)] : null;
+}
 /** What a range holds of a paragraph, a table or a picture's name, as { words, from }: without the numbers and signs beside it. */
 function chosenIn(range, b) {
   const { startContainer: a, startOffset, endContainer: z, endOffset } = range;
   if (b._text && !b.matches('.table')) {
     // Soft hyphens that are the book's own are counted, and left out only in what is said.
-    const own = b.dataset.shy === 'own', all = own ? runs(b).list.reduce((s, { node, at }) => s.padEnd(at, '\n') + node.data, '') : shownIn(b);
+    const all = shownIn(b);
     const at = b.contains(a) ? offsetAt(b, a, startOffset) : 0, words = all.slice(at, b.contains(z) ? offsetAt(b, z, endOffset) : undefined);
-    return { words: written(words).trim(), from: at + words.search(/\S/) };
+    const first = words.search(/[^\s\u00AD]/);
+    return { words: written(words).trim(), from: at + (first < 0 ? 0 : first) };
   }
   const piece = el => {
     const r = document.createRange();
@@ -276,8 +320,8 @@ function chosenIn(range, b) {
 /** The words in el as a range. from: where in the paragraph, when they may stand there more than once. */
 function rangeOf(el, words, from = 0) {
   words = written(words || '');
-  const text = words && shownIn(el), start = text && (text.startsWith(words, from) ? from : text.indexOf(words));
-  if (text && start >= 0) return spanOf(el, start, start + words.length);
+  const text = words && shownIn(el), found = text && findSpanIn(el, text, words, from);
+  if (found) return spanOf(el, found[0], found[1]);
   const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   while (words && walk.nextNode()) {
     const n = walk.currentNode, at = written(n.data).indexOf(words);
@@ -294,7 +338,7 @@ function rangeOver(col, el, words, from = 0) {
   const all = [...col.querySelectorAll('[data-block]')], bare = written(words).replace(/\s/g, ''), letters = [];
   let said = '', first = 0;
   for (let i = all.indexOf(el); i >= 0 && i < all.length && (all[i] === el || said.length < first + bare.length); i++) {
-    for (const { 0: letter, index } of shownIn(all[i]).matchAll(/\S/g)) { said += letter; letters.push([all[i], index]); }
+    for (const { 0: letter, index } of shownIn(all[i]).matchAll(/[^\s\u00AD]/g)) { said += letter; letters.push([all[i], index]); }
     if (all[i] === el) first = said.length;
   }
   // The same words may stand there more than once: first where they go on into the next paragraph at the same word.
@@ -325,9 +369,11 @@ function phraseHere(el, col) {
   }
   if (low === words.length) return null;
   // To the end of the sentence, or twelve words; and some more where the same words stand before them in the paragraph.
-  const from = words[low].index, few = /^(?:\S+\s+){3,11}?\S*[.;:!?][”’"']?(?=\s|$)|^(?:\S+\s+){0,11}\S+/.exec(text.slice(from))[0].replace(/,$/, '');
-  const more = words.slice(low, low + 30).map(w => text.slice(from, w.index + w[0].length)).find(s => s.length >= few.length && text.indexOf(s) === from);
-  return { quote: more || few, from };
+  const from = words[low].index, cleanAll = written(text), cleanFrom = written(text.slice(0, from)).length;
+  const few = /^(?:\S+\s+){3,11}?\S*[.;:!?][”’"']?(?=\s|$)|^(?:\S+\s+){0,11}\S+/.exec(text.slice(from))[0].replace(/,$/, '');
+  const cleanFew = written(few);
+  const more = words.slice(low, low + 30).map(w => written(text.slice(from, w.index + w[0].length))).find(s => s.length >= cleanFew.length && cleanAll.indexOf(s) === cleanFrom);
+  return { quote: more || cleanFew, from };
 }
 /** The first phrase of a paragraph, to anchor a question to when nothing is selected. */
 function openingPhrase(el) {
@@ -938,10 +984,11 @@ function goesOn(e) {
 on('notes:renamed', ({ by }) => {
   const now = ref => { const to = /^note:/.test(ref || '') && by(ref.slice(5)); return to ? 'note:' + to : ref; };
   for (const o of new Set([...coming, ...(open ? [open] : [])])) {
-    const { about } = o, ref = now(about.ref);
+    const { about } = o, ref = now(about.ref), refs = Array.isArray(about.refs) ? about.refs.map(now) : about.refs;
     for (const t of o.turns) if (t.shut) t.shut = now(t.shut);
-    if (ref === about.ref) continue;
-    Object.assign(about, { ref, title: shutName(ref) });
+    const refsChanged = Array.isArray(refs) && refs.some((r, i) => r !== about.refs[i]);
+    if (ref === about.ref && !refsChanged) continue;
+    Object.assign(about, { ...(ref !== about.ref ? { ref, title: shutName(ref) } : {}), ...(refsChanged ? { refs } : {}) });
     if (o === open) draw(o);
   }
   const map = readDraftMap();
@@ -1391,6 +1438,14 @@ export async function openQuickAsk(opts = {}) {
     try { list = await findAgents(); } catch { list = []; }
   }
   if (!quick) try { quick = await import('./quick-ask.js'); } catch { if (opts?.words) unsaidFor(about, opts.words); toast('That did not open. Try again.'); return; }
+  const renaming = pendingRename(about.refs || about.ref);
+  if (renaming) {
+    await renaming;
+    if (!still()) { if (opts?.words) unsaidFor(about, opts.words); return; }
+    if (about.ref && state.about?.ref && about.ref !== state.about.ref && about.ref.startsWith('note:')) {
+      Object.assign(about, { ref: state.about.ref, title: state.about.title || shutName(state.about.ref) });
+    }
+  }
   if (!still()) { if (opts?.words) unsaidFor(about, opts.words); return; }
   const slot = draftSlotOf(about);
   const carried = joinDraft(opts?.words, getDraft(slot));
@@ -1515,6 +1570,14 @@ function send(o, words) {
   if (have.length && !have.includes(agent)) { draw(o, agentName(agent) + ' is not among your agents.'); return false; }
   store.set('lastAgent', agent);
   o.view.draw({ agent, notice: '' });
+  const renaming = pendingRename(o.about.refs || o.about.ref);
+  if (renaming) {
+    if (!o.waitingRename) {
+      o.waitingRename = true;
+      renaming.finally(() => { o.waitingRename = false; if (open === o && !o.run) o.view.submit(); });
+    }
+    return false;
+  }
   const coming = !o.toWork && !o.turns.length && !o.waited && ordersCome();
   if (coming) { coming.then(() => { o.waited = true; if (open === o) o.view.submit(); }); return false; } // once: if it did not come, what you say is a question
   // In the Graph a request is about the drawing, unless you chose something in it to ask about.
@@ -1543,6 +1606,8 @@ async function askTwo(o, prompt) {
   o.off = true;
   draw(o, '');
   try {
+    const renaming = pendingRename(o.about.refs || o.about.ref);
+    if (renaming) await renaming;
     const { conversation: c } = await api('POST', '/api/two', { agents: o.view.two, prompt, anchor: anchorOf(o.about), place: o.about.place });
     if (open === o) closeSent(o);
     else {
@@ -1618,7 +1683,7 @@ const coming = new Set(); // the dialogues, open or closed, in which an answer o
 export const comingAbout = textId => [...coming].map(o => o.about).filter(a => a.textId === textId && a.blockId).map(a => a.blockId);
 let letGoBy = 0; // until then an answer you have just stopped may still be ending on the server
 const letGo = new Map(); // conversation → the answer you stopped in it last, its words, and until when that may be so
-const anchorOf = about => (about.P ? { textId: about.textId, block: about.blockId, quote: about.quote, ...(about.blockRefs && { blockRefs: about.blockRefs }) }
+const anchorOf = about => (about.P ? { textId: about.textId, block: about.blockId, quote: about.quote, ...(Number.isInteger(about.from) && about.from >= 0 ? { start: about.from } : {}), ...(about.blockRefs && { blockRefs: about.blockRefs }) }
   : about.refs ? { refs: about.refs } : about.ref ? { ref: about.ref, ...(about.quote && { quote: about.quote }) } : null);
 /** What was private when you asked about it, by the name you know it by. */
 const shutName = ref => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');
@@ -1675,6 +1740,11 @@ function wordHorizon(about) {
 /** Asks: a question of yours, the same one of a second agent (blind: it does not see the first answer), or once more. */
 function ask(o, { agent, prompt = '', blind = false, retry = null, model = undefined, trigger = 'normal' }) {
   const { about } = o;
+  const renaming = pendingRename(about.refs || about.ref);
+  if (renaming) {
+    renaming.finally(() => { if ((open === o || coming.has(o)) && !o.run) ask(o, { agent, prompt, blind, retry, model, trigger }); });
+    return;
+  }
   const refused = retry?.unsent && exchanges(o.turns).find(x => x.answers.includes(retry));
   if (refused?.asked?.unsent) o.turns = [...o.turns.filter(t => t !== refused.asked && t !== retry), refused.asked, retry]; // it is asked now, after all the others
   let turn = retry, question = (retry ? o.turns.slice(0, o.turns.indexOf(retry)) : o.turns).findLast(t => t.by === 'you');
@@ -1907,7 +1977,7 @@ function openThread(s, el, { quietly = false } = {}) {
   const blockId = known ? known.dataset.block : a.block || a.ref, quote = a.quote || (saved.anchor || {}).quote || '';
   const block = P && blockOf(P, blockId, { textId: a.textId || (saved.anchor || {}).textId, quote });
   if (item) { item.summons = s.id; if (item.anchor && item.anchor.matches('.asked')) unmark(item.anchor); }
-  const from = item?.start, about = { P: block ? P : null, block, blockId, blockRefs: a.blockRefs || saved.anchor?.blockRefs, quote, chosen: !!(a.chosen || saved.anchor?.chosen), from, range: wordsIn(P, block, { quote, from }), textId: a.textId || lastText(state.route.surface), place: state.route.surface,
+  const from = Number.isInteger(item?.start) ? item.start : Number.isInteger(a.start) ? a.start : Number.isInteger(saved.anchor?.start) ? saved.anchor.start : undefined, about = { P: block ? P : null, block, blockId, blockRefs: a.blockRefs || saved.anchor?.blockRefs, quote, chosen: !!(a.chosen || saved.anchor?.chosen), from, range: wordsIn(P, block, { quote, from }), textId: a.textId || lastText(state.route.surface), place: state.route.surface,
     ref: a.ref, refs: a.refs, title: block ? '' : [a.ref, ...(a.refs || [])].filter(ref => A.get(ref) || /^t-.+:/.test(ref || '')).map(A.label).join(', ') };
   const live = [...coming].find(o => o.id === s.id); // its answer is still coming: it goes on where it was
   if (block && P?.flow?.reveal) {

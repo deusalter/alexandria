@@ -12,3 +12,20 @@ export function tagsAsked(typed) {
 }
 /** Whether a text has this tag, or one under it. */
 export const hasTag = (text, tag) => [...String(text).matchAll(WRITTEN)].some(([, name]) => (name = low(name)) === tag || name.startsWith(tag + '/'));
+
+const OPEN_TASK_ASKED = /(?:^|\s)(?:[-*+]\s+)?\[\s*\](?=$|\s)/;
+const OPEN_TASK_LINE = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+\[ \](?:[ \t]+(.*))?$/m;
+
+/** Whether the query asks for open checkboxes (`- [ ]`, `[ ]`), returning `{ rest }` or `null`. */
+export function openTaskQuery(typed) {
+  const raw = String(typed || '').trim();
+  const m = OPEN_TASK_ASKED.exec(raw);
+  if (!m) return null;
+  const rest = (raw.slice(0, m.index) + ' ' + raw.slice(m.index + m[0].length)).replace(/\s+/g, ' ').trim();
+  return { rest };
+}
+/** The first open checkbox line's text in raw markdown, or null. */
+export function openTaskLine(text) {
+  const m = OPEN_TASK_LINE.exec(String(text || ''));
+  return m ? (m[1] || '').trim() || '- [ ]' : null;
+}

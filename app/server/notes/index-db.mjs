@@ -6,7 +6,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isMainThread, Worker } from 'node:worker_threads';
 import { anyForm, apart, bare, bareWithPlaces, forIndex, nearForIndex, plain, withJoined } from '../bare.mjs';
-import { asPrinted, dotted, enough, fold, GOES_ON, hasLast, HOW, inHebrew, isPhrase, isSmall, leads, loosely, nearly, spelled, telltale, termsOf, unbroken, UNSPACED, WORD } from '../../ui/js/match.js';
+import { asPrinted, dotted, enough, fold, GOES_ON, hasLast, holds, HOW, inHebrew, isPhrase, isSmall, leads, loosely, nearly, spelled, telltale, termsOf, unbroken, UNSPACED, WORD } from '../../ui/js/match.js';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { drawnWords, isDrawing, sayings, wordsOnly } from '../../ui/js/mind/drawing-read.js';
 import { parseFrontMatter, parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
@@ -2671,6 +2671,79 @@ export function queryNameMatches(db, rawQuery, { limit = 40 } = {}) {
     ...(folderOnly ? { folderOnly: true } : {}),
   }));
   return { total: hits.length, rows };
+}
+
+/**
+ * Notes that contain open checkboxes (`- [ ]`), optionally filtered by extra words in `rest`.
+ */
+export function queryOpenTaskNotes(
+  db,
+  rest = '',
+  { folder = '', recursive = true, tag = null, tagged = null, kind = null, limit = 100, offset = 0 } = {}
+) {
+  const cap = Math.max(1, Math.min(500, Number(limit) || 100));
+  const off = Math.max(0, Number(offset) || 0);
+  const scopeConds = ['t.done = 0', "t.status = ' '"];
+  const scopeParams = [];
+  if (folder) {
+    if (recursive) {
+      scopeConds.push("(f.folder = ? OR f.folder LIKE ? ESCAPE '\\')");
+      scopeParams.push(folder, `${escapeSqlLike(folder)}/%`);
+    } else {
+      scopeConds.push('f.folder = ?');
+      scopeParams.push(folder);
+    }
+  } else if (!recursive) {
+    scopeConds.push("f.folder = ''");
+  }
+  if (kind === 'note') {
+    scopeConds.push("f.kind IN ('markdown', 'text')");
+  } else if (kind) {
+    scopeConds.push('f.kind = ?');
+    scopeParams.push(String(kind));
+  }
+  if (tag) {
+    const tLower = String(tag).trim().replace(/^#/, '').toLowerCase();
+    scopeConds.push('EXISTS (SELECT 1 FROM tags tg WHERE tg.source_path = f.path AND tg.tag_lower = ?)');
+    scopeParams.push(tLower);
+  }
+  if (tagged) {
+    scopeConds.push(tagged.sql);
+    scopeParams.push(...tagged.params);
+  }
+  const extraTerms = rest ? termsOf(rest) : [];
+  const rawRows = db.prepare(`
+    SELECT f.path, f.folder, f.name, f.ext, f.kind, f.title, f.opening, f.words, f.mtime_ms, f.size,
+           f.has_frontmatter, f.tags_json, f.aliases_json,
+           t.line AS task_line, t.text AS task_text
+    FROM tasks t
+    JOIN files f ON f.path = t.source_path
+    WHERE ${scopeConds.join(' AND ')}
+    ORDER BY f.mtime_ms DESC, f.path ASC, t.line ASC
+  `).all(...scopeParams);
+
+  const byPath = new Map();
+  for (const r of rawRows) {
+    if (extraTerms.length) {
+      const hay = fold(`${r.title || ''} \n ${r.task_text || ''}`);
+      if (!holds(hay, extraTerms)) continue;
+    }
+    const existing = byPath.get(r.path);
+    if (!existing) byPath.set(r.path, { ...r, _tasks: [r.task_text] });
+    else existing._tasks.push(r.task_text);
+  }
+
+  const all = [...byPath.values()].map((r) => {
+    const first = r._tasks[0] || '';
+    const extra = r._tasks.length > 1 ? ` (+${r._tasks.length - 1})` : '';
+    const matchText = first ? `${first}${extra}` : '- [ ]';
+    delete r._tasks;
+    delete r.task_line;
+    delete r.task_text;
+    return { ...r, match: { text: matchText, start: 0, end: 0 } };
+  });
+
+  return { total: all.length, rows: all.slice(off, off + cap) };
 }
 
 /**

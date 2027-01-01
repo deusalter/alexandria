@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { signFiling } from './filed-links.mjs';
 import { fold } from '../../ui/js/match.js';
-import { tagsAsked } from '../../ui/js/mind/tags.js';
+import { openTaskQuery, tagsAsked } from '../../ui/js/mind/tags.js';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -53,6 +53,7 @@ import {
   queryUnresolvedLinks,
   filesTagged,
   queryListSearch,
+  queryOpenTaskNotes,
   queryNameMatches,
   queryNamed,
   querySearchNotes,
@@ -886,6 +887,7 @@ export async function listNotes(
       limit: cap,
       offset: 0,
       q: q.trim(),
+      ...(openTask ? { openTasks: true } : {}),
       notes: rows.map((r) => ({
         id: `note:${r.path}`,
         path: r.path,
@@ -910,21 +912,34 @@ export async function listNotes(
   }
   // #book is the tag, not the word: those that have it, and that say what else is typed.
   const asked = among.length ? { tags: [] } : tagsAsked(q), tagged = asked.tags.length ? filesTagged(db, asked.tags) : null;
+  const openTask = among.length ? null : openTaskQuery(tagged ? asked.rest : q);
   if (tagged && !asked.rest) sort = 'updated';
 
-  if (among.length || (typeof q === 'string' && q.trim() && (!tagged || asked.rest))) {
-    const search = !among.length && ['notes', 'files'].includes(finder);
-    const { total, rows, fileCount } = among.length ? queryNamed(db, among) : queryListSearch(db, tagged ? asked.rest : q, {
-      tagged,
-      folder: folderNorm,
-      recursive,
-      tag,
-      kind,
-      limit: cap,
-      offset: off,
-      nearlyToo: near,
-      finder: search ? finder : null,
-    });
+  if (among.length || (typeof q === 'string' && q.trim() && (!tagged || asked.rest || openTask))) {
+    const search = !among.length && !openTask && ['notes', 'files'].includes(finder);
+    const { total, rows, fileCount } = among.length
+      ? queryNamed(db, among)
+      : openTask
+        ? queryOpenTaskNotes(db, openTask.rest, {
+            tagged,
+            folder: folderNorm,
+            recursive,
+            tag,
+            kind,
+            limit: cap,
+            offset: off,
+          })
+        : queryListSearch(db, tagged ? asked.rest : q, {
+            tagged,
+            folder: folderNorm,
+            recursive,
+            tag,
+            kind,
+            limit: cap,
+            offset: off,
+            nearlyToo: near,
+            finder: search ? finder : null,
+          });
     const named = [];
     if (search && finder === 'notes' && !off && !tagged) {
       const name = fold(q.trim().normalize('NFC'));
@@ -941,6 +956,7 @@ export async function listNotes(
       offset: off,
       q: (q || '').trim(),
       ...(tagged ? { tagged: true } : {}),
+      ...(openTask ? { openTasks: true } : {}),
       notes: rows.map((r) => ({
         id: `note:${r.path}`,
         path: r.path,
