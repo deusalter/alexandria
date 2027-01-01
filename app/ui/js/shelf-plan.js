@@ -409,41 +409,46 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
       }
     }
 
-    // Otherwise prefer fewer columns over shrinking covers below 85%, keeping whole rows without wide empty gaps.
+    // Otherwise prefer fewer columns over shrinking covers below 85%, keeping whole rows without wide empty gaps;
+    // never fall to a single column where there were two or more as long as two columns keep covers >= 60%.
     const curH = at.w ? (grow === 1 ? tall(at.w / u) * u : high(at.c, at.w, room)) : 0;
     const curWorth = at.w ? worthOf(at.w, curH) : 0;
-    if (!lockedCols && curWorth < minWorth) {
-      const maxCols = Math.min(n, preferCols > 1 ? preferCols - 1 : n);
-      let picked = null;
-      for (let c = maxCols; c >= 1; c--) {
-        const w = Math.min(most * u, (W - gx * (c - 1)) / c);
-        if (w < least * u && c > 1) continue;
-        const airC = top(c, w);
-        const hMax = Math.min(tall(w / u) * grow * u, preferCellH * 1.04);
-        if (worthOf(w, hMax) < minWorth && c > 1) continue;
-        const countC = Math.ceil(n / c);
-        const needRow = airC + hMax + gy;
-        const availNoScroll = targetRoom - (countC > 1 ? 14 * u : 0);
-        if (countC * needRow - gy <= availNoScroll) {
-          picked = { c, w, h: hMax, whole: 0, scrolls: false, worth: worthOf(w, hMax) };
-          break;
+    if (!lockedCols && (curWorth < minWorth || (preferCols >= 2 && at.c < 2))) {
+      const maxCols = Math.min(n, preferCols > 0 ? preferCols : n);
+      const tryPick = (minCols, ratio, minCellFactor = 1) => {
+        const floorWorth = targetWorth * ratio;
+        for (let c = maxCols; c >= minCols; c--) {
+          const w = Math.min(most * u, (W - gx * (c - 1)) / c);
+          if (w < least * minCellFactor * u && c > 1) continue;
+          const airC = top(c, w);
+          const hMax = Math.min(tall(w / u) * grow * u, preferCellH * 1.04);
+          if (worthOf(w, hMax) < floorWorth && c > 1) continue;
+          const countC = Math.ceil(n / c);
+          const needRow = airC + hMax + gy;
+          const availNoScroll = targetRoom - (countC > 1 ? 14 * u : 0);
+          if (countC * needRow - gy <= availNoScroll) {
+            return { c, w, h: hMax, whole: 0, scrolls: false, worth: worthOf(w, hMax) };
+          }
+          const kFloor = Math.max(1, Math.floor(caseH / needRow));
+          let bestK = 0, bestH = 0, bestSlack = Infinity;
+          for (const k of [kFloor + 1, kFloor]) {
+            if (k < 1 || k > countC) continue;
+            const slotH = caseH / k;
+            const hForK = Math.min(hMax, slotH - airC - gy);
+            if (hForK <= 0) continue;
+            if (worthOf(w, hForK) < floorWorth && (bestK > 0 || c > 1)) continue;
+            const slack = slotH - (airC + hForK + gy);
+            if (slack < bestSlack) { bestSlack = slack; bestK = k; bestH = hForK; }
+          }
+          if (bestK > 0 && (worthOf(w, bestH) >= floorWorth || c === 1)) {
+            return { c, w, h: bestH, whole: bestK, scrolls: countC > bestK, worth: worthOf(w, bestH) };
+          }
         }
-        const kFloor = Math.max(1, Math.floor(caseH / needRow));
-        let bestK = 0, bestH = 0, bestSlack = Infinity;
-        for (const k of [kFloor + 1, kFloor]) {
-          if (k < 1 || k > countC) continue;
-          const slotH = caseH / k;
-          const hForK = Math.min(hMax, slotH - airC - gy);
-          if (hForK <= 0) continue;
-          if (worthOf(w, hForK) < minWorth && (bestK > 0 || c > 1)) continue;
-          const slack = slotH - (airC + hForK + gy);
-          if (slack < bestSlack) { bestSlack = slack; bestK = k; bestH = hForK; }
-        }
-        if (bestK > 0 && (worthOf(w, bestH) >= minWorth || c === 1)) {
-          picked = { c, w, h: bestH, whole: bestK, scrolls: countC > bestK, worth: worthOf(w, bestH) };
-          break;
-        }
-      }
+        return null;
+      };
+      const picked = tryPick(preferCols >= 2 ? 2 : 1, 0.85, 1)
+        || (preferCols >= 2 ? tryPick(2, 0.60, 0.84) : null)
+        || tryPick(1, 0, 1);
       if (picked) {
         at = { c: picked.c, w: picked.w, worth: picked.worth };
         room = targetRoom;
