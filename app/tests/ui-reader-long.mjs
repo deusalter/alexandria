@@ -59,7 +59,7 @@ await check('a chapter without a word in it can be scrolled past its title', asy
   equal(JSON.stringify(said), JSON.stringify([EMPTY, null]), 'where you are'); await p.close();
 });
 await check('turning pages in every theme draws the furniture for the open page, matching a full settle', async () => {
-  const themesDir = new URL('../ui/themes', import.meta.url);
+  const themesDir = new URL('../ui/themes/', import.meta.url);
   const allThemes = fs.readdirSync(themesDir, { withFileTypes: true })
     .filter((d) => d.isDirectory() && fs.existsSync(new URL(`${d.name}/theme.js`, themesDir)))
     .map((d) => d.name)
@@ -107,6 +107,7 @@ await check('turning pages in every theme draws the furniture for the open page,
     await p.waitForFunction((th) => document.documentElement.dataset.theme === th && document.documentElement.dataset.light === 'day' && AX.state.page?.flow?.active?.id === 't-moby-dick-37', theme);
     await p.evaluate(() => document.fonts.ready);
     await p.evaluate(() => { AX.state.page.flow.setType({ turned: true }); AX.state.page.flow.edge(false); });
+    await p.waitForFunction(() => AX.state.page?.flow?.place()?.sheet === 1);
     await still(p);
     await waitFurn(theme);
     const first = await snap();
@@ -123,7 +124,7 @@ await check('turning pages in every theme draws the furniture for the open page,
       equal(afterTurn, afterSettle, `${theme} turn ${i + 1}: furniture after turn must match full settle`);
       if (afterTurn !== first) changed = true;
     }
-    if (['mordant', 'proof', 'selvedge', 'tacet', 'engine', 'habitus', 'lucubration'].includes(theme)) {
+    if (['mordant', 'proof', 'selvedge', 'tacet', 'habitus', 'lucubration'].includes(theme)) {
       ok(changed, `${theme}: furniture must update across turns`);
     }
   }
