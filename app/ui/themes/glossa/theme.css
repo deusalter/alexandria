@@ -167,7 +167,8 @@ html[data-theme=glossa][data-light=night] .st-book {
 html[data-theme=glossa] .stand.live .st-stage > .st-book {
   transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1), translate var(--m-2);
 }
-html[data-theme=glossa] .st-book.face:has(img) { background: var(--leaf); }
+html[data-theme=glossa] .st-bound { --bk-spine: var(--gl-bg, var(--bk-book-spine, #3b2d24)); --bk-edge: #ede4cf; --bk-edge-rule: rgba(32, 26, 18, .24); }
+html[data-theme=glossa][data-light=night] .st-bound { --bk-edge: #7f7562; --bk-edge-rule: rgba(16, 13, 10, .40); }
 html[data-theme=glossa] .gl-band-top,
 html[data-theme=glossa] .gl-band-bot {
   position: absolute; left: calc(3 * var(--u)); right: calc(3 * var(--u)); height: calc(3 * var(--u));

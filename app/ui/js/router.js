@@ -50,6 +50,7 @@ const PARTS = { daybook: 'Daybook', templates: 'Templates', trash: 'Trash', mark
 /** What an address in Notes is called: a day, a note or a folder by its name, or one of the pages beside them. */
 function noteName(arg) {
   const m = A.get(arg), [kind, ...rest] = arg.split('/'); if (m) return date(m.date);
+  if ((kind === 'notes' || kind === 'marks') && rest[0]) return bookName(rest[0]) || PARTS[kind] || '';
   const name = dec(rest.at(-1) || '');
   return ((kind === 'n' || kind === 'f' || (kind === 'templates' && rest.length)) && name.replace(/\.(md|markdown|txt|canvas)$/i, '')) || PARTS[kind] || '';
 }

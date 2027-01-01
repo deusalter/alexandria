@@ -490,15 +490,28 @@ export function makeFlow(scroller, o) {
   const ownOf = (chapter) => ({ lang: chapter.lang || 'en', dir: chapter.dir || 'ltr' });
   const estimateSlicePages = (blocks, start, end, g, hasHead) => {
     const linesPerPage = Math.max(6, Math.floor((g?.pageH || 700) / Math.max(1, g?.line || 30)));
-    const cpl = Math.max(20, (Number(g?.shownChars) || ((g?.measure || 600) / Math.max(1, g?.avg || 10)) || 60) * 0.82);
+    const rawCpl = (g?.measure || 600) / Math.max(1, g?.avg || 10);
+    const cpl = Math.max(20, (rawCpl || Number(g?.shownChars) || 60) * (type.edge === 'ragged' ? 0.88 : 0.96));
+    const verseCpl = Math.max(20, (rawCpl || 60) - 4);
     let totalLines = hasHead ? Math.ceil(linesPerPage * 0.45) : 0;
     for (let i = start; i < end; i++) {
       const b = blocks[i];
       if (!b || b.duplicateTitle) continue;
       if (b.kind === 'h') totalLines += 3;
-      else if (b.kind === 'verse' || Array.isArray(b.lines)) totalLines += Math.max(1, (b.lines?.length || 1) + 1);
-      else if (b.picture || b.kind === 'image' || b.kind === 'fig' || b.kind === 'pdf-page') totalLines += Math.max(4, Math.round(linesPerPage * 0.55));
-      else totalLines += Math.max(1, Math.ceil(String(b.text || '').length / cpl));
+      else if (b.kind === 'break') totalLines += 2;
+      else if (b.kind === 'verse' || Array.isArray(b.lines)) {
+        const ls = Array.isArray(b.lines) ? b.lines : [{ text: b.text || '' }];
+        let vl = 1;
+        for (const l of ls) {
+          const len = (typeof l === 'string' ? l : (l?.text || '')).length;
+          vl += len > verseCpl ? Math.ceil(len / verseCpl) : 1;
+        }
+        totalLines += vl;
+      } else if (b.picture || b.kind === 'image' || b.kind === 'fig' || b.kind === 'pdf-page') {
+        totalLines += Math.max(4, Math.round(linesPerPage * 0.55));
+      } else {
+        totalLines += Math.max(1, Math.ceil((String(b.text || '').length + 3) / cpl));
+      }
     }
     let pages = Math.max(1, Math.ceil(totalLines / linesPerPage));
     if (g?.spread && end < blocks.length && pages % 2) pages++;
