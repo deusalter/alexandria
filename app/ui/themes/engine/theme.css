@@ -242,7 +242,8 @@ html[data-theme=engine] .shelf {
 }
 
 /* Shelf slot: books in outline on a graduated arc */
-html[data-theme=engine] .page.library .shelf.stand { --side: calc(var(--edge) + 14 * var(--u)); }
+html[data-theme=engine] .page.library .shelf.stand { --side: calc(var(--edge) + 14 * var(--u)); } /* the bent shelf turns its last book outwards */
+html[data-theme=engine] .lib-body.has-flap .lib-shelf-pane > .shelf.stand { --side-end: calc(var(--s-5) + 14 * var(--u)); }
 html[data-theme=engine] .lib-shelf-pane > .shelf.stand[data-mode=case][data-scrolls=false] {
   display: flex;
   flex-direction: column;
