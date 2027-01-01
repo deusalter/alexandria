@@ -1341,6 +1341,31 @@ try {
       assert.equal(isAllowed(m, 'Recent'), true, 'B18: older stamped folder allow survives scope');
     }
 
+    // B19: Press closing note-folder:. while explicitly retaining an existing inner allow keeps that override open
+    {
+      const step1 = applyPressToDocAndJournal(
+        makeDoc({ items: [item('note-folder:Vault', 0)] }),
+        [],
+        emptyJournal(),
+        { closedRefs: ['note-folder:Vault'], nowMs: T0 + 1000 }
+      );
+      const step2 = applyPressToDocAndJournal(
+        makeDoc({ items: step1.doc.items, allow: [allow('note-folder:Vault/Public', 0)] }),
+        [step1.doc],
+        step1.journal,
+        { openedRefs: ['note-folder:Vault/Public'], beforeDoc: step1.doc, nowMs: T0 + 2000 }
+      );
+      const step3 = applyPressToDocAndJournal(
+        makeDoc({ items: [...step2.doc.items, item('note-folder:.', 0)], allow: step2.doc.allow }),
+        [step2.doc],
+        step2.journal,
+        { closedRefs: ['note-folder:.'], beforeDoc: step2.doc, nowMs: T0 + 3000 }
+      );
+      const m = mergeRulesSources([step3.doc], step3.journal);
+      assert.equal(isAllowed(m, 'Other/file.md', false), false, 'B19: other folders under root are set');
+      assert.equal(isAllowed(m, 'Vault/Public/hello.md', false), true, 'B19: retained explicit allow override stays open');
+    }
+
     // --- Group C: Chapter numbering retirement (sameChapterRule) ---
     assert.equal(sameChapterRule({ ref: 'ms-tide/02' }, { ref: 'ms-tide/03', numbered: { first: '02', b: '03' } }), true, 'C1 sameChapterRule');
     assert.equal(sameChapterRule({ ref: 'ms-tide/02', numbered: { first: null, b: '02' } }, { ref: 'ms-tide/03', numbered: { first: '02', b: '03' } }), false, 'C2 sameChapterRule');

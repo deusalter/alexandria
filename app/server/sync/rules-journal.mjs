@@ -597,17 +597,35 @@ export function applyPressToDocAndJournal(
     }
   }
 
-  // Drop any opening (allow, opened mark, or open journal entry) older than a closed containing folder.
+  // Keep any `allow` entry explicitly retained in `nextDoc.allow` (e.g. a pre-existing inner override
+  // kept when closing `note-folder:.`) stamped strictly above its closed containing folder, and drop
+  // any remaining `opened` mark or open journal entry older than a closed containing folder.
   const closedByKey = new Map();
   for (const item of items) {
     const k = ruleKeyOf(item?.ref);
     if (!k) continue;
-    const prev = closedByKey.get(k);
-    if (!prev || parseStampMs(item.closedAt) > parseStampMs(prev.closedAt)) closedByKey.set(k, item);
+    const s = parseStampMs(item.closedAt);
+    if (s > (closedByKey.get(k) || 0)) closedByKey.set(k, s);
   }
-  for (let i = allow.length - 1; i >= 0; i -= 1) {
-    if (isSupersededByClosedFolder(allow[i]?.ref, parseStampMs(allow[i]?.openedAt), closedByKey)) {
-      allow.splice(i, 1);
+  for (const allowEntry of allow) {
+    const aKey = ruleKeyOf(allowEntry?.ref);
+    if (!aKey) continue;
+    const ancClosed = enclosingFolderClosedStamp(aKey, closedByKey);
+    if (ancClosed > 0 && parseStampMs(allowEntry.openedAt) <= ancClosed) {
+      if (ancClosed > j.highWater) j.highWater = ancClosed;
+      const stamp = nextPressStamp(aKey, [...knownDocs, nextDoc], j, now);
+      const stampIso = formatStampIso(stamp);
+      if (stamp > maxStamp) maxStamp = stamp;
+      if (stamp > j.highWater) j.highWater = stamp;
+      allowEntry.openedAt = stampIso;
+      opened[aKey] = stampIso;
+      if (j.entries[aKey]?.state === 'open') {
+        j.entries[aKey] = {
+          ...j.entries[aKey],
+          stamp,
+          allowEntry: { ...allowEntry, ref: wholeRef(allowEntry.ref), openedAt: stampIso },
+        };
+      }
     }
   }
   for (const k of Object.keys(opened)) {
