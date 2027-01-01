@@ -332,6 +332,7 @@ try {
     const workId = imported.work?.id || imported.workId || imported.id;
     assert.ok(workId, `expected workId from import, got ${JSON.stringify(imported)}`);
 
+    await page.goto('about:blank');
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#reader/${workId}`);
     await page.waitForSelector('.read-foot');
     // Fold left bar so the Reader foot Contents button is shown.

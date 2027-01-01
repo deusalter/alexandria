@@ -781,6 +781,7 @@ export function column(P) {
     'aria-label': 'Find in your notes',
     value: sought,
     oninput: () => {
+      if (P.find.value === sought && shownFor) return;
       const wasEmpty = !sought.trim();
       sought = P.find.value;
       if (wasEmpty || !sought.trim()) { searchFolder = viewFolder || ''; searchAll = true; }
@@ -2271,9 +2272,9 @@ export function column(P) {
   };
   P.redrawColumn = again => {
     if (again) forget();
-    return draw();
+    return runDraw();
   };
-  draw();
+  void runDraw();
 }
 const within = (path, folder) => sameName(path).startsWith(sameName(folder) + '/');
 /** Private closes everything inside as well. Opening leaves a private folder inside it private, unless you say all. */

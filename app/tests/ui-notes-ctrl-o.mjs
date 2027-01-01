@@ -194,9 +194,8 @@ try {
     );
 
     // ArrowDown steps through the hits and ArrowUp steps back up to the field; Enter opens the chosen hit.
-    await page.locator('.nc-find').focus();
-    await page.locator('.nc-find').fill('fraunh');
     await page.waitForFunction(() => document.querySelectorAll('.nc-hit').length >= 2);
+    await page.locator('.nc-find').focus();
     const hits = await page.evaluate(() => [...document.querySelectorAll('.nc-hit')].map(el => ({
       href: el.getAttribute('href'),
       title: el.querySelector('.nc-t')?.textContent?.trim() || '',
@@ -204,6 +203,7 @@ try {
     must(hits.length >= 2, 'expected at least 2 Fraunhofer hits: ' + JSON.stringify(hits));
 
     await page.keyboard.press('ArrowDown');
+    await page.waitForFunction(want => document.activeElement?.getAttribute('href') === want, hits[0].href, { timeout: 3000 });
     const active1 = await page.evaluate(() => document.activeElement?.getAttribute('href'));
     must(active1 === hits[0].href, `ArrowDown #1 expected ${hits[0].href}, got ${active1}`);
 
@@ -229,6 +229,7 @@ try {
     );
 
     // Fast type + immediate Enter (before the 70 ms debounce fires) still opens the first matching note.
+    await page.goto('about:blank');
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#human-memory/f/Archive`);
     await page.waitForSelector('.nc-find');
     await page.locator('.nc-find').focus();

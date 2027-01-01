@@ -12,6 +12,7 @@ let label = null, timer = 0;
 let owed = null; // { el, frame, byKeys, box, since }: what a label is waited for or shown for
 let over = null; // what the pointer is over, with a name
 let at = { x: 0, y: 0 }; // where the pointer is, in this window
+let lastX = NaN, lastY = NaN, lastMoveTime = 0; // last genuine pointer movement, to spot synthetic pointerover under a still hand
 let quietAt = null; // where the pointer stood when a press or key hushed tips; synthetic pointerover there stays quiet until it moves
 let walked = false; // the keys last moved the focus, as Tab and the arrows do
 
@@ -291,6 +292,9 @@ function away() {
   for (const el of [...lent.keys()]) giveBack(el);
   over = null;
   quietAt = null;
+  lastX = NaN;
+  lastY = NaN;
+  lastMoveTime = 0;
   hush();
 }
 
@@ -299,12 +303,20 @@ export function watchNames(doc, frame = null) {
   const win = doc.defaultView;
   const place = (e) => {
     const f = frame?.getBoundingClientRect();
-    at = { x: e.clientX + (f?.left || 0), y: e.clientY + (f?.top || 0) };
+    const nx = e.clientX + (f?.left || 0), ny = e.clientY + (f?.top || 0);
+    const stepped = !Number.isFinite(lastX) || Math.hypot(nx - lastX, ny - lastY) > 0.5;
+    if (stepped) {
+      lastX = nx;
+      lastY = ny;
+      lastMoveTime = performance.now();
+    }
+    at = { x: nx, y: ny };
     if (quietAt && Math.hypot(at.x - quietAt.x, at.y - quietAt.y) > MOVE_PX) quietAt = null;
+    return stepped;
   };
   const point = (e) => {
     if (e.pointerType === 'touch') return;
-    place(e);
+    const stepped = place(e);
     const names = chain(e.target);
     for (const el of [...lent.keys()]) if (!names.includes(el) && el.ownerDocument === doc) giveBack(el);
     names.forEach(lend);
@@ -314,6 +326,8 @@ export function watchNames(doc, frame = null) {
       return;
     }
     if (el === over) return;
+    const moving = stepped || performance.now() - lastMoveTime < 80;
+    if (over && !moving && !(el && over.contains(el))) return quiet();
     over = el;
     if (el) wait(el, frame, false);
     else hush();
