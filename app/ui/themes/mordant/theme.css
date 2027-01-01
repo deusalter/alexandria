@@ -485,7 +485,6 @@ html[data-theme=mordant] .fp.fp-cat .cat-item {
 }
 html[data-theme=mordant] .fp.fp-cat .cat-dot {
   border-bottom: 1px dotted color-mix(in srgb, var(--ink-soft) 52%, transparent);
-  transform: translateY(-.24em);
 }
 html[data-theme=mordant] .fp.fp-cat .cat-dir-count {
   font-style: italic;
