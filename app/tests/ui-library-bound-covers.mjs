@@ -131,6 +131,108 @@ try {
     }
   });
 
+  await runner.check('bare face-out covers keep title (1 to 5 lines) and author strictly clear of every ruled frame across all ten themes at 1920x1080 and 1280x800', async () => {
+    const titles = [
+      { id: 'w-f1', title: 'Fog', author: 'Clara Fenwick' },
+      { id: 'w-f2', title: 'Cantos of Bruges', author: 'Sabine Bellini' },
+      { id: 'w-f3', title: 'On Cloud Atlases and Salvage Cases', author: 'Theodora of Cyrene' },
+      { id: 'w-f4', title: 'A Short History of Northern Fog and Harbour Soundings', author: 'Gaspard De Vries' },
+      { id: 'w-f5', title: 'Observations on Coastal Lighthouses, Tides, Barometric Ledgers and Winter Charts', author: 'Balthasar Langston' },
+    ];
+    const base = realJson.works[0];
+    const bareBody = corpusJs + `;(() => {
+      const A = ALEXANDRIA, prev = A.get, one = A.works[0], specs = ${JSON.stringify(titles)};
+      const list = specs.map((s, i) => ({
+        ...one, id: s.id, workId: s.id, title: s.title, short: '', author: s.author, authorSort: s.author,
+        cover: null, binding: 'cloth', status: 'unread', progress: 0, year: 1840 + i * 11,
+        pages: 220 + i * 60, heightMm: 230, spineMm: 24, spineColor: ['#2b3b4e', '#5a2d28', '#2f4a3c', '#4a3d52', '#6b5335'][i],
+      }));
+      A.works.splice(0, A.works.length, ...list);
+      A.manuscripts.splice(0, A.manuscripts.length);
+      const byId = new Map(list.map(w => [w.id, w]));
+      A.get = (id) => byId.get(id) || prev(id);
+    })();`;
+    void base;
+
+    for (const [w, h] of [[1920, 1080], [1280, 800]]) {
+      const ctx = await browser.newContext({ viewport: { width: w, height: h }, reducedMotion: 'reduce' });
+      await authenticateContext(ctx, srv);
+      const page = await ctx.newPage();
+      try {
+        await page.route('**/api/corpus.js*', r => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: bareBody }));
+        await page.route('**/api/state', r => r.fulfill({ json: { state: {} } }));
+        for (const theme of THEMES) {
+          await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}&light=day#library`, { waitUntil: 'load', timeout: 30000 });
+          await page.waitForSelector('.st-book.face:not(.st-has-pic), .m-book.face:not(.st-has-pic)');
+          await page.evaluate(() => document.fonts.ready);
+          // Test every book with both data-board="stamp" and data-board="series" as well as its natural board.
+          for (const forceBoard of [null, 'stamp', 'series']) {
+            const bad = await page.evaluate((fb) => {
+              const issues = [];
+              const parsePx = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : 0; };
+              for (const b of document.querySelectorAll('.st-book.face:not(.st-has-pic), .m-book.face:not(.st-has-pic)')) {
+                if (fb) b.dataset.board = fb;
+                const turned = b.style.transform;
+                if (/rotate|skew/.test(turned)) b.style.transform = turned.replace(/rotate\([^)]*\)|skewX\([^)]*\)/g, '');
+                const br = b.getBoundingClientRect();
+                if (!br.width || !br.height) { b.style.transform = turned; continue; }
+
+                // Collect inner boundary of every visible frame rule on this cover (element frames + ::before/::after frames).
+                let frameTop = br.top, frameBot = br.bottom, frameLeft = br.left, frameRight = br.right;
+                for (const sel of ['.t-score-frame', '.gl-rings', '.fs-neat-cover', '.sv-frame', '.hb-cover-rule', '.lg-leaf']) {
+                  const f = b.querySelector(sel);
+                  if (!f || getComputedStyle(f).display === 'none') continue;
+                  const cs = getComputedStyle(f), fr = f.getBoundingClientRect();
+                  const off = parsePx(cs.outlineOffset), ow = cs.outlineStyle !== 'none' ? parsePx(cs.outlineWidth) : 0;
+                  const innerExtra = off < 0 ? Math.abs(off) + ow : 0;
+                  frameTop = Math.max(frameTop, fr.top + parsePx(cs.borderTopWidth) + innerExtra);
+                  frameBot = Math.min(frameBot, fr.bottom - parsePx(cs.borderBottomWidth) - innerExtra);
+                  frameLeft = Math.max(frameLeft, fr.left + parsePx(cs.borderLeftWidth) + innerExtra);
+                  frameRight = Math.min(frameRight, fr.right - parsePx(cs.borderRightWidth) - innerExtra);
+                }
+                for (const pseudo of ['::before', '::after']) {
+                  const cs = getComputedStyle(b, pseudo);
+                  if (!cs || cs.content === 'none' || cs.display === 'none') continue;
+                  const bt = parsePx(cs.borderTopWidth), bb = parsePx(cs.borderBottomWidth), bl = parsePx(cs.borderLeftWidth), brw = parsePx(cs.borderRightWidth);
+                  if (!bt && !bb && !bl && !brw) continue;
+                  const top = parsePx(cs.top), bot = parsePx(cs.bottom), left = parsePx(cs.left), right = parsePx(cs.right);
+                  const off = parsePx(cs.outlineOffset), ow = cs.outlineStyle !== 'none' ? parsePx(cs.outlineWidth) : 0;
+                  const innerExtra = off < 0 ? Math.abs(off) + ow : 0;
+                  const bgBand = b.dataset.board === 'series' && pseudo === '::before' ? parsePx(cs.backgroundSize.split(/\s+/)[1]) : 0;
+                  if (bt) frameTop = Math.max(frameTop, br.top + top + bt + innerExtra + bgBand);
+                  if (bb) frameBot = Math.min(frameBot, br.bottom - bot - bb - innerExtra);
+                  if (bl) frameLeft = Math.max(frameLeft, br.left + left + bl + innerExtra);
+                  if (brw) frameRight = Math.min(frameRight, br.right - right - brw - innerExtra);
+                }
+
+                for (const [who, el] of [['title', b.querySelector('.st-title, .m-title')], ['author', b.querySelector('.st-author, .m-author')]]) {
+                  if (!el || !el.textContent.trim()) continue;
+                  const range = document.createRange();
+                  range.selectNodeContents(el);
+                  const rects = [...range.getClientRects()].filter(q => q.width > 0.5 && q.height > 0.5);
+                  if (!rects.length) continue;
+                  const top = Math.min(...rects.map(q => q.top));
+                  const bot = Math.max(...rects.map(q => q.bottom));
+                  const left = Math.min(...rects.map(q => q.left));
+                  const right = Math.max(...rects.map(q => q.right));
+                  if (top < frameTop + 2) issues.push(`${b.id} (${b.dataset.board || 'plain'}) ${who} top ${Math.round(top - br.top)} <= frame ${Math.round(frameTop - br.top)}`);
+                  if (bot > frameBot - 2) issues.push(`${b.id} (${b.dataset.board || 'plain'}) ${who} bot ${Math.round(bot - br.top)} >= frame ${Math.round(frameBot - br.top)}`);
+                  if (left < frameLeft + 2) issues.push(`${b.id} (${b.dataset.board || 'plain'}) ${who} left ${Math.round(left - br.left)} <= frame ${Math.round(frameLeft - br.left)}`);
+                  if (right > frameRight - 2) issues.push(`${b.id} (${b.dataset.board || 'plain'}) ${who} right ${Math.round(right - br.left)} >= frame ${Math.round(frameRight - br.left)}`);
+                }
+                b.style.transform = turned;
+              }
+              return issues;
+            }, forceBoard);
+            assert.deepEqual(bad, [], `${theme} ${w}x${h} (board=${forceBoard || 'auto'}): words crossed frame`);
+          }
+        }
+      } finally {
+        await ctx.close();
+      }
+    }
+  });
+
   await runner.check('1,500 books with bound picture covers scroll as smoothly as without pictures across stand and Mordant shelves', async () => {
     const colors = ['#2b3b4e', '#5a2d28', '#2f4a3c', '#4a3d52', '#6b5335', '#2c3d3f', '#5e4934', '#38414a'];
     const readingIds = pictured.slice(0, 4).map(w => w.id);

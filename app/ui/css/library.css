@@ -675,8 +675,10 @@ html[data-theme=zwischenraum] .page.library .lib-journal { --ink: var(--ground-i
 .library .m-book[data-bound=linen] { background-image: repeating-linear-gradient(90deg,#fff1 0 1px, transparent 1px 3px); }
 .library [data-board]::before { content: ""; pointer-events: none; position: absolute; inset: 0; }
 .library [data-board=marble]::before { background: repeating-radial-gradient(ellipse at 4% 76%, transparent 0 4%, #cfbb8755 4.2% 4.6%, #10090422 5% 6%, transparent 7% 9%), repeating-radial-gradient(ellipse at 100% 5%, transparent 0 8%, #ecd3974d 9% 9.6%, transparent 10% 13%); border-inline-start: solid calc(16 * var(--u)) #38251fc2; }
-.library [data-board=stamp]::before { inset: 6%; border: 4px double currentColor; opacity: .33; outline: 1px solid currentColor; outline-offset: 5px; }
-.library [data-board=series]::before { inset: 5%; border-block: 4px double currentColor; background: repeating-linear-gradient(45deg, transparent 0 8px, currentColor 8px 10px) center top / 45% 5% no-repeat; opacity: .5; }
+.library [data-board=stamp]::before { inset: min(5%, calc(14 * var(--u))); border: 3px double currentColor; opacity: .33; outline: 1px solid currentColor; outline-offset: calc(4 * var(--u)); }
+.library [data-board=series]::before { inset: min(5%, calc(14 * var(--u))); border-block: 3px double currentColor; background: repeating-linear-gradient(45deg, transparent 0 8px, currentColor 8px 10px) center top / 45% calc(5 * var(--u)) no-repeat; opacity: .45; }
+.library .face.lib-pocket[data-board=stamp]::before,
+.library .face.lib-pocket[data-board=series]::before { display: none; }
 .library .m-book[data-board=wrapper]::before { inset: 0 7% 0 5%; background: var(--leaf) var(--paper, none); }
 .library .m-book[data-board=wrapper] :is(.m-title,.m-author) { color: var(--ink); }
 .library .m-book:is([data-board=label],[data-board=marble]) .m-title { background: var(--leaf) var(--paper, none); box-shadow: 0 0 0 5px var(--leaf),0 0 0 6px var(--ink-soft); color: var(--ink); }
