@@ -9,6 +9,7 @@ import {
   inspectAndSanitizeImage,
   sanitizeAssetFilename,
   normalizeRanges,
+  decodeBrokenUtf8,
   decodeTextBuffer,
   parseYearValue,
   splitBlocksIntoChapters,
@@ -1834,6 +1835,93 @@ function createMemoryImageResolver(assets, extractedAssets) {
   };
 }
 
+const UNASSIGNED_CP1252 = new Set([0x81, 0x8d, 0x8f, 0x90, 0x9d]);
+const BAD_TEXT_CTRL_RE = /[\x00-\x08\x0b\x0e-\x1f\ufffd]/;
+
+/** Decode bytes of an imported text/Markdown file by BOM, UTF-16 heuristic, strict UTF-8, or Windows-1252.
+    Returns null when the bytes are binary or in an encoding that cannot be read reliably without losing characters. */
+function decodeStrictImportText(buf) {
+  if (!buf || !buf.length) return '';
+  // Reject UTF-32 BOMs rather than misreading NUL bytes as UTF-16.
+  if (
+    buf.length >= 4 &&
+    ((buf[0] === 0xff && buf[1] === 0xfe && buf[2] === 0x00 && buf[3] === 0x00) ||
+      (buf[0] === 0x00 && buf[1] === 0x00 && buf[2] === 0xfe && buf[3] === 0xff))
+  ) {
+    return null;
+  }
+  // UTF-16 LE BOM
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+    if ((buf.length - 2) % 2 !== 0) return null;
+    try {
+      const text = new TextDecoder('utf-16le', { fatal: true }).decode(buf.subarray(2));
+      return BAD_TEXT_CTRL_RE.test(text) ? null : text;
+    } catch {
+      return null;
+    }
+  }
+  // UTF-16 BE BOM
+  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
+    if ((buf.length - 2) % 2 !== 0) return null;
+    try {
+      const text = new TextDecoder('utf-16be', { fatal: true }).decode(buf.subarray(2));
+      return BAD_TEXT_CTRL_RE.test(text) ? null : text;
+    } catch {
+      return null;
+    }
+  }
+  // UTF-8 BOM
+  if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
+    try {
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(buf.subarray(3));
+      return BAD_TEXT_CTRL_RE.test(text) ? null : text;
+    } catch {
+      return null;
+    }
+  }
+  // Heuristic UTF-16 without BOM
+  const sampleLen = Math.min(buf.length, 256);
+  let evenNuls = 0;
+  let oddNuls = 0;
+  for (let i = 0; i < sampleLen; i++) {
+    if (buf[i] === 0) {
+      if (i % 2 === 0) evenNuls++;
+      else oddNuls++;
+    }
+  }
+  if (sampleLen >= 16 && buf.length % 2 === 0) {
+    if (oddNuls > sampleLen / 4 && evenNuls < 4) {
+      try {
+        const text = new TextDecoder('utf-16le', { fatal: true }).decode(buf);
+        return BAD_TEXT_CTRL_RE.test(text) ? null : text;
+      } catch {
+        return null;
+      }
+    }
+    if (evenNuls > sampleLen / 4 && oddNuls < 4) {
+      try {
+        const text = new TextDecoder('utf-16be', { fatal: true }).decode(buf);
+        return BAD_TEXT_CTRL_RE.test(text) ? null : text;
+      } catch {
+        return null;
+      }
+    }
+  }
+  // Reject NUL or binary control bytes in non-UTF-16 files
+  for (let i = 0; i < buf.length; i++) {
+    const b = buf[i];
+    if (b === 0x00 || (b >= 0x01 && b <= 0x08) || b === 0x0b || (b >= 0x0e && b <= 0x1f)) return null;
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buf);
+  } catch {
+    for (let i = 0; i < buf.length; i++) {
+      if (UNASSIGNED_CP1252.has(buf[i])) return null;
+    }
+    return decodeBrokenUtf8(buf);
+  }
+}
+
 /** Combine a folder of Markdown/text files into one Library book, one chapter per file. */
 export async function importMarkdownBook(archiveDir, { title = '', files = [], assets = [], collections = [] } = {}) {
   if (!archiveDir || typeof archiveDir !== 'string') {
@@ -1843,16 +1931,41 @@ export async function importMarkdownBook(archiveDir, { title = '', files = [], a
     throw httpError(400, 'At least one Markdown file is required.');
   }
 
-  const ordered = files
-    .filter((f) => f && typeof f.relPath === 'string' && typeof f.content === 'string')
-    .map((f) => ({
-      relPath: f.relPath.replace(/\\/g, '/').replace(/^\/+/, ''),
-      content: stripSoftHyphens(f.content).replace(/\r\n?/g, '\n'),
-    }))
-    .filter((f) => f.relPath && f.content.trim())
-    .sort((a, b) => a.relPath.localeCompare(b.relPath, undefined, { numeric: true, sensitivity: 'base' }));
+  const skipped = [];
+  const decoded = [];
+  for (const f of files) {
+    if (!f || typeof f.relPath !== 'string') continue;
+    const relPath = f.relPath.replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!relPath) continue;
+    let rawText = null;
+    if (typeof f.dataBase64 === 'string') {
+      let buf;
+      try {
+        buf = Buffer.from(f.dataBase64, 'base64');
+      } catch {
+        skipped.push(path.posix.basename(relPath));
+        continue;
+      }
+      rawText = decodeStrictImportText(buf);
+      if (rawText === null) {
+        skipped.push(path.posix.basename(relPath));
+        continue;
+      }
+    } else if (typeof f.content === 'string') {
+      rawText = f.content;
+    } else {
+      continue;
+    }
+    const content = stripSoftHyphens(rawText).replace(/\r\n?/g, '\n');
+    if (content.trim()) decoded.push({ relPath, content });
+  }
+
+  const ordered = decoded.sort((a, b) => a.relPath.localeCompare(b.relPath, undefined, { numeric: true, sensitivity: 'base' }));
 
   if (!ordered.length) {
+    if (skipped.length) {
+      throw httpError(400, `Could not read the text encoding of ${skipped.slice(0, 3).join(', ')}.`);
+    }
     throw httpError(400, 'Those files contain no readable text.');
   }
 
@@ -1939,7 +2052,7 @@ export async function importMarkdownBook(archiveDir, { title = '', files = [], a
   const sourceBuffer = Buffer.from(sourceParts.join('\n\n---\n\n') + '\n', 'utf8');
   const sourceHash = computeSourceHash(sourceBuffer);
 
-  return finalizeDocumentWork(archiveDir, {
+  const result = await finalizeDocumentWork(archiveDir, {
     title: finalTitle,
     subtitle: '',
     author: rawAuthor || 'Unknown',
@@ -1961,4 +2074,5 @@ export async function importMarkdownBook(archiveDir, { title = '', files = [], a
     sections,
     options: { collections: [...fmCollections] },
   });
+  return skipped.length ? { ...result, skipped } : result;
 }

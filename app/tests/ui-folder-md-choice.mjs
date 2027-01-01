@@ -79,6 +79,26 @@ try {
   put('Northern Voyage/03-landfall.md', `# Landfall\n\n${prose(3)}\n`);
   put('Northern Voyage/map.png', makePng(160, 100));
 
+  // Folder 3: mixed encodings (Windows-1252, UTF-16LE with BOM, and undecodable binary bytes)
+  const latin1Text = '# Café\n\nMañana \u2014 naïve résumé. See [[Second]].\n';
+  // Encode latin1Text in Windows-1252 (0xE9 = é, 0xF1 = ñ, 0x97 = —, 0xEF = ï, 0xE9 = é)
+  const cp1252Bytes = Buffer.from([
+    ...Buffer.from('# Caf', 'ascii'), 0xe9, ...Buffer.from('\n\nMa', 'ascii'), 0xf1, ...Buffer.from('ana ', 'ascii'),
+    0x97, ...Buffer.from(' na', 'ascii'), 0xef, ...Buffer.from('ve r', 'ascii'), 0xe9, ...Buffer.from('sum', 'ascii'), 0xe9,
+    ...Buffer.from('. See [[Second]].\n', 'ascii'),
+  ]);
+  const utf16Text = '# Second\n\nÅngström and [[Café]].\n';
+  const utf16LeBytes = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(utf16Text, 'utf16le')]);
+  const undecodableBytes = Buffer.from([0x23, 0x20, 0x81, 0x8d, 0x00, 0x02, 0x8f, 0x90, 0x9d, 0x0a]);
+  const latin1SrcPath = put('Encoded Notes/Cafe.md', cp1252Bytes);
+  const utf16SrcPath = put('Encoded Notes/Second.md', utf16LeBytes);
+  const badSrcPath = put('Encoded Notes/mystery.md', undecodableBytes);
+
+  // Folder 4: small linked folder with attachment for library settings check
+  put('Brought Notes/One.md', '# One\n\nSee [[Two]].\n\n![[sketch.png]]\n');
+  put('Brought Notes/Two.md', '# Two\n\nBack to [[One]].\n');
+  put('Brought Notes/sketch.png', makePng(64, 48));
+
   srv = await startRealServer();
   const works = async () => (await (await fetch(srv.baseUrl + '/api/corpus.json', { headers: srv.headers })).json()).works;
   const notesRoot = path.join(srv.archiveDir, 'memory', 'notes');
@@ -125,6 +145,46 @@ try {
     assert.equal(fs.existsSync(path.join(notesRoot, 'Harbour Notes')), false, 'Escape must add no notes');
   });
 
+  await runner.check('leaving the Library or opening Search dismisses the choice so N and B never import unasked', async () => {
+    const beforeWorks = (await works()).length;
+    await folderPicker.setInputFiles(path.join(tmp, 'Harbour Notes'));
+    await page.waitForSelector('.adding-choice');
+
+    // Leave by keyboard (4 -> Notes): choice dismisses and its B/N keys are gone even outside inputs
+    await page.keyboard.press('4');
+    await page.waitForFunction(() => location.hash.startsWith('#human-memory') && !document.querySelector('.adding-choice'));
+    await page.keyboard.press('b');
+    await page.waitForTimeout(250);
+    assert.equal((await works()).length, beforeWorks, 'pressing b after leaving Library must add no book');
+
+    // Open Daybook and type words containing n and b
+    await page.evaluate(() => { location.hash = '#human-memory/daybook'; });
+    await page.waitForSelector('.db-write');
+    await page.locator('.db-write').first().click();
+    await page.keyboard.type('number nine bananas');
+    await page.waitForTimeout(300);
+    const typed = await page.locator('.db-write').first().inputValue();
+    assert.equal(typed, 'number nine bananas', 'daybook field should keep every letter typed');
+    assert.equal((await works()).length, beforeWorks, 'typing b in Daybook must add no book');
+    assert.equal(fs.existsSync(path.join(notesRoot, 'Harbour Notes')), false, 'typing n in Daybook must add no notes');
+
+    // Back in Library: Ctrl+K opens Search, closes choice, and typing "bo" goes into Search
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&nav=left&theme=mordant&light=day#library`);
+    await page.waitForSelector('.page.library');
+    await folderPicker.setInputFiles(path.join(tmp, 'Harbour Notes'));
+    await page.waitForSelector('.adding-choice');
+    await page.keyboard.press('Control+k');
+    await page.waitForFunction(() => !document.querySelector('.adding-choice'));
+    await page.waitForSelector('#finder:not([hidden]) input');
+    await page.keyboard.type('bo');
+    await page.waitForTimeout(250);
+    const q = await page.locator('#finder input').inputValue();
+    assert.equal(q, 'bo', 'Search should receive "bo" without triggering choice shortcuts');
+    assert.equal((await works()).length, beforeWorks, 'Ctrl+K then bo must add no book');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.querySelector('#finder')?.hidden !== false);
+  });
+
   await runner.check('pressing N brings the folder into Notes with its pictures verbatim and adds zero books', async () => {
     const beforeWorks = (await works()).length;
     await folderPicker.setInputFiles(path.join(tmp, 'Harbour Notes'));
@@ -138,7 +198,57 @@ try {
       const actual = fs.readFileSync(path.join(notesRoot, rel), 'utf8');
       assert.equal(actual, expected, `${rel} words were altered`);
     }
-    await waitForCondition(async () => /5 notes and 1 picture added/.test(await page.locator('#toast').innerText().catch(() => '')), 'expected notes toast', 10000);
+    const toastText = await waitForCondition(async () => {
+      const t = await page.locator('#toast').innerText().catch(() => '');
+      return /5 notes and 1 picture added/.test(t) ? t : null;
+    }, 'expected notes toast', 10000);
+    assert.equal(/Closed to agents/i.test(toastText), false, 'open library must not mention closed to agents: ' + toastText);
+  });
+
+  await runner.check('non-UTF-8 files (Windows-1252 and UTF-16LE) arrive intact and undecodable files are left out and named', async () => {
+    const beforeWorks = (await works()).length;
+    await folderPicker.setInputFiles(path.join(tmp, 'Encoded Notes'));
+    await page.waitForSelector('.adding-choice');
+    await page.keyboard.press('n');
+    await page.waitForFunction(() => !document.querySelector('.adding-choice'));
+
+    await waitForCondition(
+      () => fs.existsSync(path.join(notesRoot, 'Encoded Notes', 'Cafe.md')) && fs.existsSync(path.join(notesRoot, 'Encoded Notes', 'Second.md')),
+      'decoded notes did not arrive',
+      15000
+    );
+    const gotLatin1 = fs.readFileSync(path.join(notesRoot, 'Encoded Notes', 'Cafe.md'), 'utf8');
+    const gotUtf16 = fs.readFileSync(path.join(notesRoot, 'Encoded Notes', 'Second.md'), 'utf8');
+    assert.equal(gotLatin1, latin1Text, 'Windows-1252 note should decode without losing accents');
+    assert.equal(gotUtf16, utf16Text, 'UTF-16LE note should decode cleanly');
+    assert.equal(gotLatin1.includes('\ufffd') || gotUtf16.includes('\ufffd'), false, 'no replacement characters allowed');
+    assert.equal(fs.existsSync(path.join(notesRoot, 'Encoded Notes', 'mystery.md')), false, 'undecodable file must be left out');
+    const notesToast = await waitForCondition(async () => {
+      const t = await page.locator('#toast').innerText().catch(() => '');
+      return /2 notes added.*Left out:.*mystery\.md/.test(t) ? t : null;
+    }, 'expected toast naming mystery.md', 10000);
+    must(notesToast.includes('mystery.md'), 'toast should name mystery.md');
+
+    // Original source files remain byte-for-byte untouched
+    assert.deepEqual(fs.readFileSync(latin1SrcPath), cp1252Bytes, 'original Windows-1252 file altered');
+    assert.deepEqual(fs.readFileSync(utf16SrcPath), utf16LeBytes, 'original UTF-16LE file altered');
+    assert.deepEqual(fs.readFileSync(badSrcPath), undecodableBytes, 'original undecodable file altered');
+
+    // Same mixed-encoding folder brought in as a book in chapters
+    await folderPicker.setInputFiles(path.join(tmp, 'Encoded Notes'));
+    await page.waitForSelector('.adding-choice');
+    await page.keyboard.press('b');
+    await page.waitForFunction(() => !document.querySelector('.adding-choice'));
+    await waitForCondition(async () => (await works()).length === beforeWorks + 1, 'encoded book did not appear', 20000);
+    const encBook = (await works()).find(w => w.title === 'Encoded Notes');
+    must(encBook, 'Encoded Notes book missing');
+    assert.equal(encBook.chapterCount || (encBook.anchorTexts || []).length, 2, 'undecodable file must be excluded from book chapters');
+    const bookText = (await Promise.all((encBook.anchorTexts || []).map(async tid => {
+      const r = await fetch(`${srv.baseUrl}/api/texts/${encodeURIComponent(tid)}`, { headers: srv.headers });
+      return JSON.stringify(await r.json());
+    }))).join('\n');
+    must(bookText.includes('Mañana') && bookText.includes('Ångström') && !bookText.includes('\ufffd'), 'book chapters should preserve non-UTF-8 characters');
+    await waitForCondition(async () => /Left out:.*mystery\.md/.test(await page.locator('#toast').innerText().catch(() => '')), 'expected book toast naming mystery.md', 10000);
   });
 
   await runner.check('folder of numbered chapters defaults to As a book in chapters and Enter combines into one multi-chapter book', async () => {
@@ -180,7 +290,79 @@ try {
     must(book && chapters === 5, 'expected 1 book with 5 chapters: ' + JSON.stringify(book));
   });
 
-  await runner.check('choice bar fits cleanly in Proof night, Mordant day, and Legenda day at 1280 and 1920', async () => {
+  await runner.check("A folder brought in follows the library's own settings", async () => {
+    // 1. Open default (no closed scope): server routes with keepClosed stay open
+    const openNoteRes = await fetch(srv.baseUrl + '/api/notes/file', {
+      method: 'POST',
+      headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: 'OpenCheck/a.md', content: '# Open\n', unique: true, keepClosed: true }),
+    });
+    assert.equal(openNoteRes.status, 201);
+    const openNote = (await openNoteRes.json()).note;
+    assert.equal(openNote.allowAgents, true, 'open default should keep brought-in note open');
+
+    const openAttRes = await fetch(srv.baseUrl + '/api/notes/attachment?path=' + encodeURIComponent('OpenCheck/pic.png') + '&keepClosed=1', {
+      method: 'POST',
+      headers: { ...srv.headers, 'Content-Type': 'application/octet-stream' },
+      body: makePng(20, 20),
+    });
+    assert.equal(openAttRes.status, 201);
+    const openAtt = (await openAttRes.json()).note;
+    assert.equal(openAtt.allowAgents, true, 'open default should keep brought-in attachment open');
+
+    // 2. Closed default: configure privacy/exclusions.json with sharedNotesClosedOnce + all:linked-notes
+    const exclPath = path.join(srv.archiveDir, 'privacy', 'exclusions.json');
+    fs.mkdirSync(path.dirname(exclPath), { recursive: true });
+    fs.writeFileSync(exclPath, JSON.stringify({
+      version: 1,
+      updated: new Date().toISOString(),
+      sharedNotesClosedOnce: true,
+      items: [{ ref: 'all:linked-notes', kind: 'scope', label: '', added: '2026-01-01' }],
+      allow: [{ ref: 'note-folder:Harbour Notes', kind: 'note-folder', label: 'Harbour Notes', added: '2026-01-01' }],
+    }, null, 2));
+
+    // Server side: both note and attachment created with keepClosed stay closed and write no allow rule
+    const closedNoteRes = await fetch(srv.baseUrl + '/api/notes/file', {
+      method: 'POST',
+      headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: 'ClosedServer/a.md', content: '# Closed\n', unique: true, keepClosed: true }),
+    });
+    assert.equal(closedNoteRes.status, 201);
+    assert.equal((await closedNoteRes.json()).note.allowAgents, false, 'closed default must keep brought-in note closed');
+
+    const closedAttRes = await fetch(srv.baseUrl + '/api/notes/attachment?path=' + encodeURIComponent('ClosedServer/pic.png') + '&keepClosed=1', {
+      method: 'POST',
+      headers: { ...srv.headers, 'Content-Type': 'application/octet-stream' },
+      body: makePng(20, 20),
+    });
+    assert.equal(closedAttRes.status, 201);
+    assert.equal((await closedAttRes.json()).note.allowAgents, false, 'closed default must keep brought-in attachment closed');
+
+    // UI flow: bringing in Brought Notes via "As notes" keeps notes and attachment closed and says so quietly
+    await folderPicker.setInputFiles(path.join(tmp, 'Brought Notes'));
+    await page.waitForSelector('.adding-choice');
+    await page.keyboard.press('n');
+    await page.waitForFunction(() => !document.querySelector('.adding-choice'));
+    await waitForCondition(() => fs.existsSync(path.join(notesRoot, 'Brought Notes', 'sketch.png')), 'Brought Notes did not arrive', 15000);
+
+    const closedToast = await waitForCondition(async () => {
+      const t = await page.locator('#toast').innerText().catch(() => '');
+      return /2 notes and 1 picture added/.test(t) ? t : null;
+    }, 'expected toast for Brought Notes', 10000);
+    must(closedToast.includes('Closed to agents.'), 'toast should note closed default: ' + closedToast);
+
+    const broughtNote = await (await fetch(srv.baseUrl + '/api/notes/file?path=' + encodeURIComponent('Brought Notes/One.md'), { headers: srv.headers })).json();
+    const broughtPic = await (await fetch(srv.baseUrl + '/api/notes/file?path=' + encodeURIComponent('Brought Notes/sketch.png'), { headers: srv.headers })).json();
+    assert.equal(broughtNote.note.allowAgents, false, 'UI brought-in note must stay closed');
+    assert.equal(broughtPic.note.allowAgents, false, 'UI brought-in picture must stay closed');
+
+    const exclAfter = JSON.parse(fs.readFileSync(exclPath, 'utf8'));
+    const allowRefs = (exclAfter.allow || []).map(x => x.ref);
+    assert.equal(allowRefs.includes('note-folder:ClosedServer'), false, 'ClosedServer must not be added to allow');
+    assert.equal(allowRefs.includes('note-folder:Brought Notes'), false, 'Brought Notes must not be added to allow');
+  });
+
+  await runner.check('choice bar fits cleanly on one row in Proof night, Mordant day, and Legenda day at 1280 and 1920', async () => {
     for (const [width, height] of [[1280, 800], [1920, 1080]]) {
       await page.setViewportSize({ width, height });
       for (const [theme, light] of [['proof', 'night'], ['mordant', 'day'], ['legenda', 'day']]) {
@@ -191,10 +373,14 @@ try {
         const box = await page.evaluate(() => {
           const main = document.getElementById('main').getBoundingClientRect();
           const el = document.querySelector('.adding-choice').getBoundingClientRect();
-          return { main, el };
+          const close = document.querySelector('.adding-choice .ov-close').getBoundingClientRect();
+          const what = document.querySelector('.adding-choice-what').getBoundingClientRect();
+          return { main, el, close, what };
         });
         must(box.el.left >= box.main.left - 1 && box.el.right <= box.main.right + 1 && box.el.top >= box.main.top - 1,
           `${theme} ${width}x${height}: choice bar outside #main: ${JSON.stringify(box)}`);
+        must(Math.abs((box.close.top + box.close.height / 2) - (box.what.top + box.what.height / 2)) <= 12,
+          `${theme} ${width}x${height}: choice bar wrapped onto two rows: ${JSON.stringify(box)}`);
         await page.keyboard.press('Escape');
         await page.waitForFunction(() => !document.querySelector('.adding-choice'));
       }

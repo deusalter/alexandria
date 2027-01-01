@@ -447,6 +447,134 @@ const WIKI_OR_MD_LINK_RE = /(?<!!)\[\[[^\]\n]+\]\]|(?<!!)\[[^\]]+\]\([^)]+\.(?:m
 const FRONTMATTER_RE = /^---\r?\n[\s\S]*?\r?\n---/;
 const BODY_TAG_RE = /(?:^|[\s([{"'])#[a-zA-Z][\w/-]*/;
 
+const UNASSIGNED_CP1252 = new Set([0x81, 0x8d, 0x8f, 0x90, 0x9d]);
+const BAD_TEXT_CTRL_RE = /[\x00-\x08\x0b\x0e-\x1f\ufffd]/;
+
+function utf8CharLen(bytes, at) {
+  const lead = bytes[at];
+  const n = lead >= 0xc2 && lead <= 0xdf ? 2 : lead >= 0xe0 && lead <= 0xef ? 3 : lead >= 0xf0 && lead <= 0xf4 ? 4 : 0;
+  if (!n || at + n > bytes.length) return 0;
+  for (let k = 1; k < n; k++) {
+    const low = k === 1 && lead === 0xe0 ? 0xa0 : k === 1 && lead === 0xf0 ? 0x90 : 0x80;
+    const high = k === 1 && lead === 0xed ? 0x9f : k === 1 && lead === 0xf4 ? 0x8f : 0xbf;
+    if (!(bytes[at + k] >= low && bytes[at + k] <= high)) return 0;
+  }
+  return n;
+}
+
+/** Decode bytes of a text/Markdown file by BOM, UTF-16 heuristic, strict UTF-8, or Windows-1252.
+    Returns null when the bytes are binary or in an encoding that cannot be read reliably. */
+function decodeTextBytes(buf, { sliced = false } = {}) {
+  let bytes = new Uint8Array(buf);
+  if (!bytes.length) return '';
+  if (
+    bytes.length >= 4 &&
+    ((bytes[0] === 0xff && bytes[1] === 0xfe && bytes[2] === 0x00 && bytes[3] === 0x00) ||
+      (bytes[0] === 0x00 && bytes[1] === 0x00 && bytes[2] === 0xfe && bytes[3] === 0xff))
+  ) {
+    return null;
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    const body = sliced && (bytes.length - 2) % 2 !== 0 ? bytes.subarray(2, bytes.length - 1) : bytes.subarray(2);
+    if (body.length % 2 !== 0) return null;
+    try {
+      const text = new TextDecoder('utf-16le', { fatal: true }).decode(body);
+      return BAD_TEXT_CTRL_RE.test(text) ? null : text;
+    } catch { return null; }
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    const body = sliced && (bytes.length - 2) % 2 !== 0 ? bytes.subarray(2, bytes.length - 1) : bytes.subarray(2);
+    if (body.length % 2 !== 0) return null;
+    try {
+      const text = new TextDecoder('utf-16be', { fatal: true }).decode(body);
+      return BAD_TEXT_CTRL_RE.test(text) ? null : text;
+    } catch { return null; }
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    let body = bytes.subarray(3);
+    if (sliced) {
+      let cut = body.length;
+      while (cut > 0 && (body[cut - 1] & 0xc0) === 0x80 && body.length - cut < 3) cut--;
+      if (cut > 0 && body[cut - 1] >= 0xc2) cut--;
+      body = body.subarray(0, cut);
+    }
+    try {
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(body);
+      return BAD_TEXT_CTRL_RE.test(text) ? null : text;
+    } catch { return null; }
+  }
+  const sampleLen = Math.min(bytes.length, 256);
+  let evenNuls = 0, oddNuls = 0;
+  for (let i = 0; i < sampleLen; i++) {
+    if (bytes[i] === 0) {
+      if (i % 2 === 0) evenNuls++;
+      else oddNuls++;
+    }
+  }
+  if (sampleLen >= 16) {
+    const evenBytes = sliced && bytes.length % 2 !== 0 ? bytes.subarray(0, bytes.length - 1) : bytes;
+    if (evenBytes.length % 2 === 0 && oddNuls > sampleLen / 4 && evenNuls < 4) {
+      try {
+        const text = new TextDecoder('utf-16le', { fatal: true }).decode(evenBytes);
+        return BAD_TEXT_CTRL_RE.test(text) ? null : text;
+      } catch { return null; }
+    }
+    if (evenBytes.length % 2 === 0 && evenNuls > sampleLen / 4 && oddNuls < 4) {
+      try {
+        const text = new TextDecoder('utf-16be', { fatal: true }).decode(evenBytes);
+        return BAD_TEXT_CTRL_RE.test(text) ? null : text;
+      } catch { return null; }
+    }
+  }
+  if (sliced) {
+    let cut = bytes.length;
+    while (cut > 0 && (bytes[cut - 1] & 0xc0) === 0x80 && bytes.length - cut < 3) cut--;
+    if (cut > 0 && bytes[cut - 1] >= 0xc2) cut--;
+    bytes = bytes.subarray(0, cut);
+  }
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i];
+    if (b === 0x00 || (b >= 0x01 && b <= 0x08) || b === 0x0b || (b >= 0x0e && b <= 0x1f)) return null;
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    for (let i = 0; i < bytes.length; i++) {
+      if (UNASSIGNED_CP1252.has(bytes[i])) return null;
+    }
+    const strays = [];
+    let good = 0, strongUtf8 = 0;
+    for (let i = 0; i < bytes.length;) {
+      if (bytes[i] < 0x80) { i++; continue; }
+      const n = utf8CharLen(bytes, i);
+      if (n) {
+        good++;
+        if (n >= 3 || bytes[i] === 0xc3 || (bytes[i] === 0xc2 && bytes[i + 1] >= 0xa0)) strongUtf8++;
+      } else {
+        strays.push(i);
+      }
+      i += n || 1;
+    }
+    const old = new TextDecoder('windows-1252');
+    const repairUtf8 = (good >= 3 && good >= strays.length * 4) || (good >= 1 && strongUtf8 >= 1 && good >= strays.length);
+    if (!repairUtf8) return old.decode(bytes);
+    const utf8 = new TextDecoder('utf-8');
+    const parts = [];
+    let from = 0;
+    for (const at of strays) {
+      parts.push(utf8.decode(bytes.subarray(from, at)), old.decode(bytes.subarray(at, at + 1)));
+      from = at + 1;
+    }
+    return parts.join('') + utf8.decode(bytes.subarray(from));
+  }
+}
+
+function leftOutLine(names) {
+  if (!names.length) return '';
+  if (names.length <= 3) return ` Left out: ${names.join(', ')}.`;
+  return ` Left out: ${names.slice(0, 3).join(', ')} and ${names.length - 3} more.`;
+}
+
 function folderRelOf(item) {
   const raw = String(item.rel || item.file.webkitRelativePath || item.file.name || '').replace(/\\/g, '/').replace(/^\/+/, '');
   const parts = raw.split('/').filter(Boolean);
@@ -481,7 +609,9 @@ async function inspectMarkdownFolder(all) {
   for (const item of sample) {
     const stem = (item.file.name || '').replace(/\.[^.]+$/, '');
     if (CHAPTER_NAME_RE.test(stem)) chapterNamed++;
-    const raw = await item.file.slice(0, 32768).text().catch(() => '');
+    const sliced = item.file.size > 32768;
+    const rawBuf = await (sliced ? item.file.slice(0, 32768) : item.file).arrayBuffer().catch(() => null);
+    const raw = (rawBuf && decodeTextBytes(rawBuf, { sliced })) || '';
     const stripped = raw.replace(FRONTMATTER_RE, '');
     const words = (stripped.trim().match(/\S+/g) || []).length;
     wordCounts.push(words);
@@ -526,17 +656,24 @@ async function bringFolderAsNotes(info, leftVault) {
   const destRoot = await freeNotesFolder(info.folderName);
   const said = `Bringing ${count(info.allFiles.length, 'file')} into Notes…`;
   if (line) announce(said); else toast(said);
-  let notesAdded = 0, picturesAdded = 0, otherAdded = 0, failedCount = 0;
+  let notesAdded = 0, picturesAdded = 0, otherAdded = 0;
+  let cameInClosed = false;
+  const leftOut = [];
 
   for (const item of info.textFiles) {
     const { inner } = folderRelOf(item);
     const relPath = `${destRoot}/${inner}`;
     try {
-      const content = await item.file.text();
-      await api('POST', '/api/notes/file', { path: relPath, content, unique: true });
+      const content = decodeTextBytes(await item.file.arrayBuffer());
+      if (content === null) {
+        leftOut.push(item.file.name || inner);
+        continue;
+      }
+      const res = await api('POST', '/api/notes/file', { path: relPath, content, unique: true, keepClosed: true });
+      if (res?.note?.allowAgents === false) cameInClosed = true;
       notesAdded++;
     } catch {
-      failedCount++;
+      leftOut.push(item.file.name || inner);
     }
   }
   for (const item of info.companionFiles) {
@@ -544,14 +681,15 @@ async function bringFolderAsNotes(info, leftVault) {
     const relPath = `${destRoot}/${inner}`;
     try {
       const buf = await item.file.arrayBuffer();
-      await api('POST', `/api/notes/attachment?path=${encodeURIComponent(relPath)}`, buf, {
+      const res = await api('POST', `/api/notes/attachment?path=${encodeURIComponent(relPath)}&keepClosed=1`, buf, {
         raw: true,
         headers: { 'Content-Type': 'application/octet-stream' },
       });
+      if (res?.note?.allowAgents === false) cameInClosed = true;
       if (IMG_EXT.test(item.file.name || '')) picturesAdded++;
       else otherAdded++;
     } catch {
-      failedCount++;
+      leftOut.push(item.file.name || inner);
     }
   }
 
@@ -564,8 +702,9 @@ async function bringFolderAsNotes(info, leftVault) {
   const summary = parts.length
     ? `${parts.join(' and ')} added to ${named(destRoot, 34)}.`
     : 'Nothing could be added to Notes.';
-  const tail = failedCount ? ` ${failedCount} not added.` : '';
-  toast(summary + tail, 9000, parts.length ? { label: 'Open', run: () => go('#human-memory/f/' + encodeURIComponent(destRoot)) } : null);
+  const closedNote = parts.length && cameInClosed ? ' Closed to agents.' : '';
+  const tail = leftOutLine(leftOut);
+  toast(summary + closedNote + tail, leftOut.length ? 12000 : 9000, parts.length ? { label: 'Open', run: () => go('#human-memory/f/' + encodeURIComponent(destRoot)) } : null);
   if (leftVault) toast('An Obsidian vault in that folder was left for Move in.', 9000, { label: 'Move in', run: () => go('#human-memory/movein') });
 }
 
@@ -586,7 +725,7 @@ async function bringFolderAsBook(info, leftVault) {
     const files = [];
     for (const item of info.textFiles) {
       const { inner } = folderRelOf(item);
-      files.push({ relPath: inner, content: await item.file.text() });
+      files.push({ relPath: inner, dataBase64: bufferToBase64(await item.file.arrayBuffer()) });
     }
     const assets = [];
     for (const item of info.companionFiles) {
@@ -601,11 +740,13 @@ async function bringFolderAsBook(info, leftVault) {
       assets,
     });
     const chapters = Array.isArray(res.texts) ? res.texts.length : files.length;
+    const skipped = Array.isArray(res.skipped) ? res.skipped : [];
     await refresh();
     if (res.work?.id) await bring(res.work.id);
     emit('import:kept');
-    const msg = `${named(res.work?.title || info.folderName, 34)} added, ${count(chapters, 'chapter')}.`;
-    if (line) announce(msg); else toast(msg, 6000);
+    const msg = `${named(res.work?.title || info.folderName, 34)} added, ${count(chapters, 'chapter')}.${leftOutLine(skipped)}`;
+    if (skipped.length || !line) toast(msg, skipped.length ? 12000 : 6000);
+    else announce(msg);
     if (leftVault) toast('An Obsidian vault in that folder was left for Move in.', 9000, { label: 'Move in', run: () => go('#human-memory/movein') });
   } catch (e) {
     toast(e.message || 'That folder could not be added as a book.', 6000);
@@ -657,8 +798,13 @@ function askMarkdownFolder(info, leftVault) {
   ), { from: 'top', pace: 'quick' });
   el.dataset.ovInstantHide = 'true';
 
+  const isTyping = node => node instanceof HTMLElement && (node.isContentEditable || /^(?:INPUT|TEXTAREA|SELECT)$/.test(node.tagName));
+  const otherLayerOpen = () => menuOpen() || Boolean(document.querySelector('#finder:not([hidden]), .search:not([hidden]), [role="dialog"]:not(.adding-choice):not([hidden])'));
+
   const onKey = e => {
-    if (closed || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (closed || !el.isConnected || el.hidden) { cleanup(false); return; }
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (isTyping(e.target) || isTyping(document.activeElement) || otherLayerOpen()) return;
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); shut(true); return; }
     if (e.key === 'n' || e.key === 'N') { e.preventDefault(); e.stopPropagation(); choose('notes'); return; }
     if (e.key === 'b' || e.key === 'B') { e.preventDefault(); e.stopPropagation(); choose('book'); return; }
@@ -673,9 +819,13 @@ function askMarkdownFolder(info, leftVault) {
   };
 
   let reg = null;
+  let offRoute = () => {};
+  let offSearch = () => {};
   const cleanup = (restoreFocus) => {
     if (closed) return;
     closed = true;
+    offRoute();
+    offSearch();
     document.removeEventListener('keydown', onKey, true);
     leaveGhost(el);
     el.remove();
@@ -699,6 +849,8 @@ function askMarkdownFolder(info, leftVault) {
   });
 
   host.append(el);
+  offRoute = on('route', () => shut(false));
+  offSearch = on('search:open', () => shut(false));
   document.addEventListener('keydown', onKey, true);
   reg.open({ from: opener, trigger: opener });
   buttons[0].focus({ preventScroll: true });
