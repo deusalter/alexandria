@@ -45,13 +45,18 @@ try {
     for (const name of ['Alder Road', 'Birch Lane', 'Cedar Walk']) {
       const button = page.locator('button.lib-from:visible, .adding button:visible').first();
       await button.waitFor();
-      await button.focus();
-      await page.keyboard.press('Enter');
-      await page.getByRole('menuitem', { name: 'Books from files' }).or(page.getByRole('button', { name: 'Books from files' })).first().focus();
-      const where = await page.evaluate(() => document.activeElement.outerHTML.slice(0, 120));
-      const chooser = page.waitForEvent('filechooser').catch(() => { throw new Error('no chooser from ' + where); });
-      await page.keyboard.press('Enter');
-      await (await chooser).setFiles(book(name));
+      // The menu opens on its first line. A page still settling may close it again: then it is opened once more.
+      let files = null;
+      for (let go = 0; go < 3 && !files; go++) {
+        await button.focus();
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(() => document.activeElement?.matches('[role=menuitem]') && document.activeElement.textContent.trim() === 'Books from files');
+        const chooser = page.waitForEvent('filechooser', { timeout: 5000 }).catch(() => null);
+        await page.keyboard.press('Enter');
+        files = await chooser;
+      }
+      must(files, 'no file chooser for ' + name);
+      await files.setFiles(book(name));
       await page.waitForFunction(n => document.activeElement?.matches('.shelf') && document.getElementById(document.activeElement.getAttribute('aria-activedescendant') || '')?.getAttribute('aria-label')?.includes(n), name).catch(async () => must(false, await page.evaluate(() => JSON.stringify([location.hash, document.activeElement.className, document.activeElement.getAttribute("aria-activedescendant"), [...document.querySelectorAll("[data-cursor]")].map(e => e.id)]))));
       must((await ringed()).length === 1, 'nothing shows which book it is: ' + (await ringed()));
     }
