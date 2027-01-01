@@ -1,6 +1,7 @@
 // All Projects page (#studio/projects): 1 project passes through to Studio Home; leading project shows full-width
 // readable sheets + sewn threads with names at each tail; active projects below show real last-page leaves or pinned thought slips.
 import { enc } from '../js/address.js';
+import { emit } from '../js/bus.js';
 import { h, shape } from '../js/dom.js';
 import { mountTable } from './table.js';
 import { mountFolderHome } from './home.js';
@@ -186,6 +187,7 @@ export function mountProjects(host, route, ctx) {
       delegatedHome = projects[0].notesOnly
         ? mountFolderHome(host, { ...route, arg: `folder/${enc(projects[0].folder)}` }, ctx)
         : mountTable(host, { ...route, arg: `${projects[0].id}/home` }, ctx);
+      emit('studio:project');
       return;
     }
     if (!projects.length) { root.replaceChildren(h('div', { class: 'sp-empty' }, h('a', { class: 'sp-continue-btn', href: '#studio/new' }, 'New project'))); return; }

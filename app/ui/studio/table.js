@@ -142,6 +142,17 @@ export function mountTable(host, route, ctx) {
   const lastRaw = String(ctx.store.get('last.studio', '') || ''), [lastId, lastChStr] = lastRaw.split('/');
   const knownIds = (ctx.A.manuscripts || []).map((m) => m.id);
   const msId = (argId && knownIds.includes(argId) && argId) || (lastId && knownIds.includes(lastId) && lastId) || knownIds[0] || argId;
+  if (argId && argId === msId && lastId !== msId) {
+    const mObj = (ctx.A.manuscripts || []).find((m) => m.id === msId);
+    if (mObj) {
+      const savedPlace = ctx.store.get('place.' + msId, null);
+      const chs = mObj.chapters || [];
+      const n = savedPlace?.kind === 'chapter' && chs.some((c) => Number(c.n) === Number(savedPlace.n))
+        ? Number(savedPlace.n)
+        : Number(chs[0]?.n || 0);
+      ctx.store.set('last.studio', n ? `${msId}/${nn(n)}` : msId);
+    }
+  }
   const dismissKey = `table.dismissed.${msId}`;
 
   const UNSET = Symbol('unset');
@@ -1031,8 +1042,8 @@ export function mountTable(host, route, ctx) {
     const { groups, recent } = planningIndex(r.notes || [], bookFolders);
     recentNotes = recent;
     notebook.hidden = !groups.length;
-    notebook.replaceChildren(...groups.map(({ path, notes }) => h('div', { class: 'tb-folio' },
-      h('h3', {}, h('a', { href: '#human-memory/f/' + enc(path) }, path.split('/').pop()), h('small', {}, String(notes.length))),
+    notebook.replaceChildren(...groups.map(({ path, label, notes }) => h('div', { class: 'tb-folio' },
+      h('h3', {}, h('a', { href: '#human-memory/f/' + enc(path) }, label || path.split('/').pop()), h('small', {}, String(notes.length))),
       ...notes.slice(0, 5).map(note => {
         const [title, date] = noteLabel(note.title);
         return h('a', { href: '#human-memory/n/' + enc(note.path), title: note.title }, title, date ? h('small', {}, date) : null);
