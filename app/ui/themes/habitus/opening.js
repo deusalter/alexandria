@@ -18,7 +18,7 @@ export function opening(el, ctx) {
   if (ctx.work || mine) {
     // Beside the title where there is clean room; otherwise above it, scaled to fit; never over the letters.
     const availRight = rightEdge - (titleRight + gap), availH = Math.min(foot - 10 * u, 310 * u);
-    const availAbove = titleTop - 16 * u - 8 * u;
+    const availAbove = titleTop - 14 * u - 6 * u;
     let x = 0, y = 0, wide = 0;
     if (availRight >= 88 * u && availH >= 88 * u) {
       wide = Math.min(availH, availRight, 310 * u);
@@ -26,12 +26,12 @@ export function opening(el, ctx) {
       y = Math.max(8 * u, Math.min(foot - wide, (titleTop + titleBot - wide) / 2));
     } else if (availAbove >= 64 * u) {
       const maxW = Math.max(0, rightEdge - Math.max(0, titleLeft));
-      const fit = Math.min(availAbove, maxW, 180 * u);
+      const fit = Math.min(availAbove, maxW, 200 * u);
       if (fit >= 64 * u) {
         wide = fit;
         const spanRight = Math.min(rightEdge, Math.max(titleRight, titleLeft + wide));
         x = Math.max(0, Math.min(rightEdge - wide, titleLeft + (spanRight - titleLeft - wide) / 2));
-        y = Math.max(8 * u, titleTop - 16 * u - wide);
+        y = Math.max(6 * u, titleTop - 14 * u - wide);
       }
     }
     if (wide >= 64 * u) {

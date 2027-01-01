@@ -48,21 +48,25 @@ put(`books/${bookId}/meta.json`, JSON.stringify({
   progress: 0.42,
   spineColor: '#3A4F5C',
   textIds: chapters.map((c) => c.id),
+  anchorTexts: chapters.map((c) => c.id),
   toc: chapters.map((c) => ({ title: c.title, textId: c.id })),
 }));
 
 for (const c of chapters) {
-  put(`books/${bookId}/${c.id}.json`, JSON.stringify({
+  put(`books/${bookId}/text/${String(c.n).padStart(3, '0')}.json`, JSON.stringify({
     id: c.id,
     workId: bookId,
+    n: c.n,
     title: c.title,
     short: c.short,
     chapterNumber: c.n,
+    form: 'prose',
+    footnotes: [],
     blocks: [
-      { id: `${c.id}:1`, kind: 'p', text: c.body },
-      { id: `${c.id}:2`, kind: 'p', text: prose('A second paragraph carries the measure down the page so both facing leaves hold full lines.') },
-      { id: `${c.id}:3`, kind: 'p', text: prose('Towards evening the wind backed into the north-east and cleared the haze above the headland.') },
-      { id: `${c.id}:4`, kind: 'p', text: prose('By lamplight the instruments lay ordered across the table beside the open ledger.') },
+      { id: `${c.id}:1`, n: 1, kind: 'p', text: c.body },
+      { id: `${c.id}:2`, n: 2, kind: 'p', text: prose('A second paragraph carries the measure down the page so both facing leaves hold full lines.') },
+      { id: `${c.id}:3`, n: 3, kind: 'p', text: prose('Towards evening the wind backed into the north-east and cleared the haze above the headland.') },
+      { id: `${c.id}:4`, n: 4, kind: 'p', text: prose('By lamplight the instruments lay ordered across the table beside the open ledger.') },
     ],
   }));
 }
@@ -322,32 +326,40 @@ try {
 
   const themes = ['mordant', 'zwischenraum', 'proof', 'habitus', 'engine', 'legenda', 'glossa', 'fairsheet', 'selvedge', 'tacet', 'lucubration'];
 
-  await runner.check('Reader (scrolled + facing) across all eleven themes and 1- to 3-line titles: zero ink crosses titles, labels, or body text, and drawings remain present', async () => {
+  await runner.check('Reader (scrolled + facing) across all eleven themes, 1280x800 and 1920x1080, type sizes 18 and 20, and 1- to 3-line titles: zero ink crosses titles, labels, or body text, and drawings remain present', async () => {
     const p = await openPage('reader/t-clear-1', { width: 1920, height: 1080, theme: 'mordant', light: 'day' });
     await p.waitForSelector('.book .text-title');
     const failures = [];
     let habitusFacingDrawn = 0, engineScrolledDrawn = 0, glossaScrolledDrawn = 0;
 
-    for (const turned of [false, true]) {
-      await p.evaluate(async (isTurned) => {
-        const s = window.AX.store;
-        s.set('type', { ...(s.get('type', {}) || {}), turned: isTurned, size: 20 }, { immediate: true });
-        await s.settled();
-      }, turned);
-      await settleOpenings(p);
+    for (const [vp, fontSize] of [[[1920, 1080], 20], [[1280, 800], 18]]) {
+      await p.setViewportSize({ width: vp[0], height: vp[1] });
+      for (const turned of [false, true]) {
+        await p.evaluate(async ([isTurned, sz]) => {
+          if (window.AX.state?.page?.flow?.setType) {
+            window.AX.state.page.flow.setType({ turned: isTurned, size: sz });
+          } else {
+            const s = window.AX.store;
+            s.set('type', { ...(s.get('type', {}) || {}), turned: isTurned, size: sz }, { immediate: true });
+            await s.settled();
+          }
+        }, [turned, fontSize]);
+        await p.waitForSelector(turned ? '.book.turned' : '.book.scrolled');
+        await settleOpenings(p);
 
-      for (const c of chapters) {
-        await p.evaluate((id) => { location.hash = `#reader/${id}`; }, c.id);
-        await p.waitForFunction((id) => document.querySelector(`.book[data-text="${id}"] .text-title`), c.id);
-        for (const theme of themes) {
-          await p.evaluate((t) => window.AX.userSetTheme(t), theme);
-          await p.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
-          await settleOpenings(p);
-          const res = await measureOpening(p, { theme, surface: 'reader' });
-          if (res.issues.length) failures.push(`${theme} ${turned ? 'facing' : 'scrolled'} ${c.id}: ${res.issues.join('; ')}`);
-          if (theme === 'habitus' && turned && res.hasDrawing) habitusFacingDrawn++;
-          if (theme === 'engine' && !turned && res.hasDrawing) engineScrolledDrawn++;
-          if (theme === 'glossa' && !turned && res.hasDrawing) glossaScrolledDrawn++;
+        for (const c of chapters) {
+          await p.evaluate((id) => { location.hash = `#reader/${id}`; }, c.id);
+          await p.waitForFunction((id) => document.querySelector(`.book[data-text="${id}"] .text-title`), c.id);
+          for (const theme of themes) {
+            await p.evaluate((t) => window.AX.userSetTheme(t), theme);
+            await p.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+            await settleOpenings(p);
+            const res = await measureOpening(p, { theme, surface: 'reader' });
+            if (res.issues.length) failures.push(`${theme} ${vp[0]} sz=${fontSize} ${turned ? 'facing' : 'scrolled'} ${c.id}: ${res.issues.join('; ')}`);
+            if (vp[0] === 1920 && theme === 'habitus' && turned && res.hasDrawing) habitusFacingDrawn++;
+            if (vp[0] === 1920 && theme === 'engine' && !turned && res.hasDrawing) engineScrolledDrawn++;
+            if (vp[0] === 1920 && theme === 'glossa' && !turned && res.hasDrawing) glossaScrolledDrawn++;
+          }
         }
       }
     }
@@ -484,12 +496,11 @@ try {
   await runner.check('Zwischenraum scrolled Reader (1920 day + night): sheet stands centered and foot line uses one typeface', async () => {
     for (const light of ['day', 'night']) {
       const p = await openPage('reader/t-clear-1', { width: 1920, height: 1080, theme: 'zwischenraum', light });
-      await p.evaluate(async () => {
-        const s = window.AX.store;
-        s.set('type', { ...(s.get('type', {}) || {}), turned: false, size: 20 }, { immediate: true });
-        await s.settled();
+      await p.waitForSelector('.book .text-title');
+      await p.evaluate(() => {
+        window.AX.state?.page?.flow?.setType?.({ turned: false, size: 20 });
       });
-      await p.waitForSelector('.book .z-leaf');
+      await p.waitForSelector('.book.scrolled .z-leaf');
       await settleOpenings(p);
       const zw = await p.evaluate(() => {
         const page = document.querySelector('.book').getBoundingClientRect();
