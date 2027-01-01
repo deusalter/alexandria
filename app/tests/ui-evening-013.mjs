@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { startServer } from '../server/index.mjs';
-import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser } from './ui-harness.mjs';
+import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, nav } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -186,13 +186,19 @@ try {
     },
   }, null, 2));
 
+  // Restart server so seeded marks, summons, reading sessions, and state.json load cleanly.
+  await srv.close();
+  srv = await startServer({ archiveDir: root, port: 0, host: '127.0.0.1' });
+  const liveBase = `http://${srv.host}:${srv.port}`;
+
   browser = await launchBrowser();
-  const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
-  await authenticateContext(ctx, srv);
+  const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' });
+  await authenticateContext(ctx, { ...srv, baseUrl: liveBase, headers: { 'X-Alexandria-Token': srv.token } });
   const page = await ctx.newPage();
+  page.setDefaultTimeout(15000);
   page.on('pageerror', (err) => errors.push(String(err)));
 
-  await page.goto(`${base}/#library`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${liveBase}/ui/index.html?nohint&theme=proof&light=night&nav=left#library`, { waitUntil: 'load' });
   await page.waitForSelector('.page.library', { timeout: 15000 });
 
   await runner.check('Search opening screen shows Last answer cleanly without raw Markdown signs and opens/returns via Back', async () => {
@@ -214,12 +220,13 @@ try {
     await mouseClick(page, page.locator('#finder .fi-hit').first());
     await page.waitForFunction(() => location.hash.startsWith('#reader/'), null, { timeout: 10000 });
     await page.waitForSelector('.page.reader .blk', { timeout: 10000 });
+    await nav.show(page);
     await mouseClick(page, page.locator('#back'));
     await page.waitForFunction(() => location.hash === '#library', null, { timeout: 10000 });
   });
 
   await runner.check('Reader margin gloss, tooltip, and left bar Notes/Questions show zero raw Markdown signs', async () => {
-    await page.goto(`${base}/#reader/${ch1.id}`, { waitUntil: 'domcontentloaded' });
+    await page.evaluate((id) => { location.hash = '#reader/' + id; }, ch1.id);
     await page.waitForSelector('.page.reader .blk', { timeout: 15000 });
 
     const glossText = await page.evaluate(() => {
@@ -257,7 +264,7 @@ try {
   });
 
   await runner.check('Book details page cleans Markdown and restores active tab after clicking a chapter and pressing Back', async () => {
-    await page.goto(`${base}/#library/${work.id}/details`, { waitUntil: 'domcontentloaded' });
+    await page.evaluate((id) => { location.hash = `#library/${id}/details`; }, work.id);
     await page.waitForSelector('.page.details .bs-tab', { timeout: 15000 });
 
     const focusNote = await page.locator('.bs-focus-note').first().innerText().catch(() => '');
@@ -271,6 +278,7 @@ try {
     await page.waitForSelector('.bs-chap', { timeout: 5000 });
     await mouseClick(page, page.locator('.bs-chap').nth(1));
     await page.waitForFunction((id) => location.hash.startsWith('#reader/' + id), ch2.id, { timeout: 10000 });
+    await nav.show(page);
     await mouseClick(page, page.locator('#back'));
     await page.waitForFunction((id) => location.hash === `#library/${id}/details`, work.id, { timeout: 10000 });
     await page.waitForSelector('.bs-tab.on', { timeout: 10000 });
@@ -279,7 +287,7 @@ try {
   });
 
   await runner.check('Studio dashboard cleans Open marks/plan Markdown and restores Part II after Back from a chapter', async () => {
-    await page.goto(`${base}/#studio/ms-harbour/home`, { waitUntil: 'domcontentloaded' });
+    await page.evaluate(() => { location.hash = '#studio/ms-harbour/home'; });
     await page.waitForSelector('.page.studio-table .tb-open-marks, .page.studio-table .tb-card', { timeout: 15000 });
 
     const openTexts = await page.locator('.tb-open-marks .tb-row-text').allInnerTexts();
@@ -297,6 +305,7 @@ try {
     const chCard = page.locator('.tb-card, .tb-sheet-go, .tb-open-go').first();
     await mouseClick(page, chCard);
     await page.waitForFunction(() => /^#studio\/ms-harbour\/\d+/.test(location.hash), null, { timeout: 15000 });
+    await nav.show(page);
     await mouseClick(page, page.locator('#back'));
     await page.waitForFunction(() => location.hash === '#studio/ms-harbour/home', null, { timeout: 10000 });
     if (hadPart2) {
@@ -306,7 +315,7 @@ try {
   });
 
   await runner.check('Your reading has zero undefined hrefs, opens the book at saved place, and restores month on Back', async () => {
-    await page.goto(`${base}/#your-reading`, { waitUntil: 'domcontentloaded' });
+    await page.evaluate(() => { location.hash = '#your-reading'; });
     await page.waitForSelector('.yr-page .cd-hit', { timeout: 15000 });
 
     const badHrefs = await page.evaluate(() => [...document.querySelectorAll('.yr-page a[href]')].map((a) => a.getAttribute('href')).filter((h) => /undefined|null/.test(h || '')));
@@ -320,6 +329,7 @@ try {
       await page.waitForFunction((lbl) => (document.querySelector('.cd-m-btn.is-on')?.textContent || '').trim() === lbl, prevLabel, { timeout: 8000 });
       await mouseClick(page, page.locator('.cd-book-title, .cd-book-hit, .cd-cap-book').first());
       await page.waitForFunction(() => location.hash.startsWith('#reader/'), null, { timeout: 10000 });
+      await nav.show(page);
       await mouseClick(page, page.locator('#back'));
       await page.waitForFunction(() => location.hash === '#your-reading', null, { timeout: 10000 });
       await page.waitForSelector('.cd-m-btn.is-on', { timeout: 10000 });
@@ -329,24 +339,25 @@ try {
   });
 
   await runner.check('Morning page cards open exact destination and Back returns cleanly to #morning', async () => {
-    await page.goto(`${base}/#morning`, { waitUntil: 'domcontentloaded' });
+    await page.evaluate(() => { location.hash = '#morning'; });
     await page.waitForSelector('.page.morning.is-set .mn-it', { timeout: 15000 });
     const allMorningText = await page.locator('.page.morning').innerText();
     assert.ok(!RAW_RE.test(allMorningText), `Morning page leaked raw Markdown: ${allMorningText}`);
     await mouseClick(page, page.locator('.page.morning .mn-it').first());
     await page.waitForFunction(() => location.hash !== '#morning', null, { timeout: 10000 });
+    await nav.show(page);
     await mouseClick(page, page.locator('#back'));
     await page.waitForFunction(() => location.hash === '#morning', null, { timeout: 10000 });
   });
 
   await runner.check('Graph card cleans note Markdown and Open/Back returns cleanly to #graph', async () => {
-    await page.goto(`${base}/#graph`, { waitUntil: 'domcontentloaded' });
+    await page.evaluate(() => { location.hash = '#graph'; });
     await page.waitForSelector('.page.graph .gfoot', { timeout: 15000 });
     await page.waitForFunction(() => document.querySelector('#graph-host')?.dataset.state === 'ready', null, { timeout: 20000 });
-    const gFind = page.locator('.gfoot input').first();
+    const gFind = page.locator('.gfoot .gfoot-find').first();
     await mouseClick(page, gFind);
     await gFind.fill('Dockside');
-    const hit = page.locator('.gf-list button, .gf-hits button, .gf-row').filter({ hasText: /Dockside/i }).first();
+    const hit = page.locator('.gfoot-hits button').filter({ hasText: /Dockside/i }).first();
     await hit.waitFor({ timeout: 8000 });
     await mouseClick(page, hit);
     await page.waitForSelector('.gc:not([hidden]) .gc-head .main', { timeout: 8000 });
@@ -354,6 +365,7 @@ try {
     assert.ok(!RAW_RE.test(cardText), `Graph card leaked raw Markdown: ${cardText}`);
     await mouseClick(page, page.locator('.gc .gc-head .main'));
     await page.waitForFunction(() => location.hash.startsWith('#human-memory/n/'), null, { timeout: 10000 });
+    await nav.show(page);
     await mouseClick(page, page.locator('#back'));
     await page.waitForFunction(() => location.hash === '#graph', null, { timeout: 10000 });
   });
