@@ -682,13 +682,15 @@ function pageBoundsOf(P, about, rect) {
   }
   const readerHost = P.col.closest('.reading-host');
   const footEl = readerHost?.querySelector('.read-foot');
-  const footRect = footEl && !footEl.hidden ? footEl.getBoundingClientRect() : null;
+  const footRect = footEl && !footEl.hidden && !document.body.classList.contains('book-away') ? footEl.getBoundingClientRect() : null;
   const footBottom = footRect && footRect.height > 0 ? footRect.top - 8 : innerHeight - 48;
+  const scrollerEl = readerHost?.querySelector(':scope > .page-run');
+  const sRect = scrollerEl?.getBoundingClientRect();
   return {
     left: Math.max(12, colRect.left - 24),
     right: Math.min(innerWidth - 12, colRect.right + 24),
-    top: Math.max(12, colRect.top),
-    bottom: Math.min(footBottom, colRect.bottom),
+    top: Math.max(12, sRect ? sRect.top + 8 : 12, colRect.top),
+    bottom: Math.min(footBottom, sRect ? sRect.bottom - 8 : innerHeight - 48, colRect.bottom),
   };
 }
 
@@ -868,23 +870,12 @@ function stand(o) {
   }
   settleCard(o.at);
 }
-/** The page follows a dialogue that grows below the window, as far as its first line stays in sight. In the Reader you may
- *  read on while the answer comes: one you have left behind does not fetch you back. */
-function keepInView(o, grown) {
-  const el = o.view.el, scroller = o.at && o.at.P && el.contains(document.activeElement) && el.closest('.scroller, .cm-scroller, .reading-host:not(.turning) > .page-run');
+/** The page follows a dialogue that grows below the window, as far as its first line stays in sight. In the Reader
+ *  the book's text never moves when Ask opens, grows, or closes: `rise` and internal scrolling keep Ask in sight. */
+function keepInView(o) {
+  const el = o.view.el, scroller = o.at && o.at.P && el.contains(document.activeElement) && el.closest('.scroller, .cm-scroller');
   if (!scroller) return;
   const s = scroller.getBoundingClientRect(), r = el.getBoundingClientRect();
-  if (grown && scroller.matches('.page-run')) {
-    if (r.bottom < s.top + 24 || r.top > s.bottom) return;
-    const anchorEl = o.mark || o.about?.block;
-    const ar = anchorEl?.isConnected ? anchorEl.getBoundingClientRect() : null;
-    const room = ar ? Math.max(0, ar.top - s.top - 48) : Math.max(0, r.top - s.top - 24);
-    const foot = scroller.closest('.reading-host')?.querySelector('.read-foot');
-    const footTop = foot && !foot.hidden && !document.body.classList.contains('book-away') ? foot.getBoundingClientRect().top - 16 : s.bottom - 24;
-    const by = Math.min(r.bottom - footTop, room);
-    if (by > 1) scroller.scrollBy({ top: by, behavior: 'auto' });
-    return;
-  }
   const by = Math.min(r.bottom + 24 - s.bottom, r.top - s.top - 24);
   if (by > 1 || r.bottom < s.top + 24) scroller.scrollBy({ top: by, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 }
@@ -1410,7 +1401,7 @@ async function errand(o, yes) {
   const question = () => withoutHandle(o.view.words, have), anchor = about.chosen ? anchorOf(about) : null;
   const s = o.slip = slip({ book: book.id, anchor, agent: () => (o.lacks ? null : o.view.agent), question, cancel: () => errand(o, false), gone });
   o.view.draw({ slip: s });
-  s.focus();
+  s.focus({ preventScroll: true });
 }
 
 // Take the place before the writer moves into the field. The dialogue uses
@@ -2097,7 +2088,7 @@ function hear(o, { turn, question = null, before = '', name, url, payload = null
     refresh().catch(e => console.error(e)); // it is in the archive now
     if (open === o) {
       if (status === 'failed' && o.id && turn.unsent) whole(o);
-      if (status === 'done' && !o.out && !inViewport(o.leaf ? o.leaf.el : o.view.el)) notifyDone();
+      if (status === 'done' && !o.out && (!inViewport(o.leaf ? o.leaf.el : o.view.el) || goneFrom(o))) notifyDone();
       return;
     } // an answer may be coming in another window
     if (o.at.P && o.at.P.col.isConnected) leave(o); else keepWords(o);
@@ -2205,7 +2196,7 @@ export function glossOf(s, onOpen = null) {
   const by = t ? t.by : s.agent;
   const text = String((t && t.text) || '').trim(), plainText = plainLine(text, { ellipsis: false }), short = firstWords(text, 36), off = ['stopped', 'failed'].includes(t?.status), now = t?.status === 'streaming';
   const askedText = plainLine(last.asked?.text || s.prompt || '', { maxWords: 28, maxChars: 180 });
-  const el = agentGloss(by, { kind: now ? 'answering' : !off ? '' : t.status === 'stopped' ? 'stopped' : !text ? 'no answer' : 'broke off', text: short, html: inlineMarkdownHtml(text, { maxWords: 36 }), foot: last.asked ? h('span', { class: 'mk-asked' }, plainLine(last.asked.text, { maxWords: 24, maxChars: 160 })) : null });
+  const el = agentGloss(by, { kind: now ? 'answering' : !off ? '' : t.status === 'stopped' ? 'stopped' : !text ? 'no answer' : 'broke off', asked: last.asked ? h('span', { class: 'mk-asked' }, plainLine(last.asked.text, { maxWords: 24, maxChars: 160 })) : null, text: short, html: inlineMarkdownHtml(text, { maxWords: 36 }) });
   const openIt = () => (onOpen ? onOpen(el) : openThread(s, el));
   el.append(h('button', { type: 'button', class: 'gloss-toggle', title: askedText || `Open ${agentName(by)}’s answer`, 'aria-expanded': 'false', onclick: openIt }, plainText.length > short.length + 1 || turnsOf(s).length > 2 ? 'Read the rest' : off || now ? 'Open' : 'Reply'));
   el.addEventListener('click', (e) => {
@@ -2299,8 +2290,11 @@ function glossOfTwo(s) {
   const at = s.parting;
   const cleanPrompt = plainLine(s.prompt, { maxWords: 28, maxChars: 180 });
   const names = h('div', { class: 'who label' }, ...(at ? [h('b', { class: 'mk-name', 'data-agent': at.by }, agentName(at.by)), ` · ${agentName(at.against)} disagrees`] : s.two.flatMap((a, i) => [i ? ' · ' : '', h('b', { class: 'mk-name', 'data-agent': a }, agentName(a))])));
-  return h('div', { class: 'gloss mk-agent', 'data-agent': at ? at.by : s.two[0], 'data-two': s.id }, names, at ? h('div', { class: 'gx', html: inlineMarkdownHtml(at.text, { maxWords: 36 }) }) : h('div', { class: 'gx' }, h('span', { class: 'mk-asked' }, cleanPrompt)),
-    at ? h('div', { class: 'gf' }, h('span', { class: 'mk-asked' }, cleanPrompt)) : null, h('a', { class: 'gloss-toggle', href: '#two/' + s.id }, s.two.length > 2 ? 'Read all three' : 'Read both'));
+  return h('div', { class: 'gloss mk-agent', 'data-agent': at ? at.by : s.two[0], 'data-two': s.id },
+    cleanPrompt ? h('div', { class: 'gq' }, h('span', { class: 'mk-asked' }, cleanPrompt)) : null,
+    names,
+    at ? h('div', { class: 'gx', html: inlineMarkdownHtml(at.text, { maxWords: 36 }) }) : null,
+    h('a', { class: 'gloss-toggle', href: '#two/' + s.id }, s.two.length > 2 ? 'Read all three' : 'Read both'));
 }
 /** The same with all that the archive has of it now: null if it is gone, nothing while it is being answered. */
 async function wholeGloss(id) {
@@ -2566,6 +2560,19 @@ export async function showQuestion(id) {
     const atBlock = bookCh
       ? (block && block.startsWith(bookCh + ':') ? block : ref && ref.startsWith(bookCh + ':') ? ref : null)
       : null;
+    const chWork = bookCh ? (A.get(bookCh)?.workId || null) : null;
+    if (bookCh && state.route.surface === 'reader' && state.place?.jumpTo && state.place.work && chWork === state.place.work) {
+      const moved = await state.place.jumpTo({
+        textId: bookCh,
+        block: atBlock,
+        ...(Number.isInteger(saved.anchor?.start) ? { start: saved.anchor.start } : {}),
+      });
+      if (moved) {
+        if (saved.kind === 'explain' && state.place.explainSaved) state.place.explainSaved(saved);
+        else openThread(saved, null);
+        return;
+      }
+    }
     target = bookCh
       ? `#reader/${bookCh}${atBlock ? '?at=' + atBlock : ''}`
       : (A.typeOf(ref) === 'work' ? '#library/' + ref : ref && hrefFor(ref));
