@@ -206,6 +206,9 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/manuscripts/:id/plans/move-scene` | `{ fromN, index, toN, toIndex?, expectedFromRev?, expectedToRev? }` | `{ moved, plans }`: moves one planned scene within a chapter or to another chapter without touching chapter prose (writes destination first and rolls back on source failure; `409` `{ error, conflict: true, side, currentRev, plan }` on stale revision or concurrent disk edit) |
 | `GET /api/manuscripts/:id/days` | `?from=&to=` (days) | `{ today, words, before, days: [{ day, written, out, ended?, came?, elsewhere?, untold?, began? }], target }`, oldest first, only days with something to tell (see Writing days below) |
 | `PUT /api/manuscripts/:id/undo` | `{ revs, state }` (at most 4 MB) | `{ ok }` |
+| `GET /api/manuscripts/:id/chapters/:n/move` | `?to=<ms-id>` | `{ says }`: one line about what cannot go along (asked work, disagreements with other chapters) and whether agents can read it there, or `""` |
+| `POST /api/manuscripts/:id/chapters/:n/move` | `{ to, part? }` | `{ chapter, n, move }`: the chapter goes to the end of the other book, or of its part, with its file, plan, versions (kept there as versions with `only: true`, of that chapter alone), suggestions, marks, questions, links to `#studio/<id>` in your notes and the rules that close it to agents |
+| `POST /api/chapter-moves/:move/back` | | `{ chapter, n }`: one Step back, under its old number at its old place, with what was written since |
 | `GET /api/manuscripts/:id/versions` | | `[{ id, at, name, auto, words, chapters }]`, newest first |
 | `POST /api/manuscripts/:id/versions` | `{ name?, before?, n? }` | `{ version }`. `before` is a version whose words the page brings back next, all or those of chapter `n`: what was closed to agents in it is closed first |
 | `GET /api/manuscripts/:id/versions/:v` | | `{ version, order, texts }` |

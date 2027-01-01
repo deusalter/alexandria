@@ -721,6 +721,19 @@ export async function chaptersNumbered(archiveDir, msId, { from = FIRST, to = fr
   });
 }
 
+/** A chapter went to another book: the rules that name it by its own number close it there too. The old ones stay, for the
+    earlier versions of it that the book it left still keeps. */
+export async function alsoClosedAs(archiveDir, was, now) {
+  return withRules(archiveDir, async () => {
+    const doc = await readPrivacyDoc(archiveDir), from = was.split('/')[0], to = now.split('/')[0];
+    const [then, there] = [await numberingNow(archiveDir, from), await numberingNow(archiveDir, to)];
+    const its = doc.items.filter((x) => isOfDraft(from)(x) && (then?.numbering ? under(x, then.numbering).ref : x.ref) === was);
+    const add = its.map((x) => ({ ref: now, kind: 'chapter', label: x.label || now, added: todayIso(), ...(there?.numbering && there.numbering !== FIRST ? { numbered: { [there.numbering]: numberOf(now) } } : {}) }))
+      .slice(0, 1).filter((x) => !doc.items.some((y) => y.ref === x.ref));
+    if (add.length) await writeRules(archiveDir, doc, [...doc.items, ...add], doc.allow.filter((x) => x.ref !== now));
+  });
+}
+
 /** Chapters that keep their number when the draft goes back to the numbering `then`, which did not have them, stay closed there. `numbers` are those they have now. */
 export async function closedThenToo(archiveDir, msId, now, then, numbers) {
   return withRules(archiveDir, async () => {

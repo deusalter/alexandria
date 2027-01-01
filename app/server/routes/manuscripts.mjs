@@ -1,3 +1,4 @@
+import { beforeMoving, moveBack, moveChapter } from '../manuscripts/move-chapter.mjs';
 import { createManuscript, saveManuscriptChapter } from '../writes.mjs';
 import { httpError, MAX_CHAPTER_BYTES, MAX_DRAFT_BYTES, MAX_JSON_BYTES, wrapSingle } from '../http.mjs';
 import {
@@ -213,6 +214,30 @@ export const routes = [
         }
         throw err;
       }
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/manuscripts/:id/chapters/:n/move',
+    paramLabels: { id: 'manuscript id', n: 'chapter number' },
+    async handler(_req, res, { archiveDir, params, query, sendJson }) {
+      sendJson(res, 200, { says: await beforeMoving(archiveDir, params.id, params.n, String(query?.get?.('to') || '')) });
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/manuscripts/:id/chapters/:n/move',
+    paramLabels: { id: 'manuscript id', n: 'chapter number' },
+    async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
+      sendJson(res, 200, await moveChapter(archiveDir, params.id, params.n, await readJsonBody(req)));
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/chapter-moves/:move/back',
+    paramLabels: { move: 'move' },
+    async handler(_req, res, { archiveDir, params, sendJson }) {
+      sendJson(res, 200, await moveBack(archiveDir, params.move));
     },
   },
   {

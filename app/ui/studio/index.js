@@ -515,6 +515,19 @@ export function mount(host, route, ctx) {
   root.addEventListener('focusin', (e) => { if (!status.contains(e.target)) wasInText = Boolean(view?.dom.contains(e.target)); }, true);
   const PANELS = '.desk-panel:not(.embedded), .sug-line, .desk-export', opened = () => root.querySelector(`:is(${PANELS}):not([hidden])`), stops = (el) => [...el.querySelectorAll('button, input, select, textarea, a[href], summary, [tabindex], [contenteditable]')].filter((x) => (x.tabIndex >= 0 || x.isContentEditable) && !x.disabled && x.checkVisibility({ visibilityProperty: true }));
   const home = () => { if (wasInText && view?.contentDOM.isConnected && !root.querySelector('.desk-export:not([hidden]), .people-page:not([hidden]), .desk-days:not([hidden])')) { view.focus(); return; } const el = opened() || root.querySelector(':is(.people-page, .desk-days):not([hidden])'), to = el && (stops(el).find((x) => x.matches('#desk-list, .pp-list')) || stops(el)[0]); if (to) to.focus({ preventScroll: true }); else view?.focus(); };
+  // A chapter goes to another book, with what belongs to it; one Step back brings it back.
+  async function moveOut(n, book, part) {
+    try {
+      if (!(await draft.save())) { say('Not moved: your words are not saved yet.'); return; }
+      const done = await ctx.api('POST', `/api/manuscripts/${ms.id}/chapters/${n}/move`, { to: book.id, ...(part != null && { part }) });
+      await draft.check(true);
+      say(`Moved to ${book.title}.`, { word: 'Step back', fn: async () => {
+        try { await draft.save(); await ctx.api('POST', `/api/chapter-moves/${done.move}/back`); await draft.check(true); say('It is here again.'); }
+        catch (e) { say(e?.message || 'It could not be brought back.'); }
+        view.focus();
+      } }, true);
+    } catch (e) { say(e?.message || 'It could not be moved.'); }
+  }
   function say(text, act, long) { const on = status.contains(document.activeElement) && document.activeElement.textContent; clearTimeout(sayTimer); status.replaceChildren(text, ...[].concat(act || []).map((x) => h('button', { type: 'button', onclick: () => { hush(); x.fn(); } }, x.word))); foot.classList.add('saying'); fits(foot, status); wake(); const wait = () => { sayTimer = setTimeout(() => (status.contains(document.activeElement) ? wait() : hush()), act ? 9000 : Math.max(2200, 80 * String(text).length)); }; if (!long) wait(); if (on) { if (act?.word === on) status.querySelector('button').focus(); else home(); } const first = status.querySelector('button'); return () => (first?.isConnected ? first : null); }   // -> while what you can press there still stands, the first of them
   function hush() { const on = status.contains(document.activeElement); clearTimeout(sayTimer); foot.classList.remove('saying', 'tall'); status.replaceChildren(); roomy(); brief(); if (draft?.trouble) say(draft.trouble, draft.lost.length ? [{ word: 'Bring back', fn: () => draft.bringBack() }, { word: 'Leave empty', fn: () => draft.leaveEmpty() }] : { word: 'Try now', fn: () => draft.save() }, true); if (on) home(); }
 
@@ -1154,6 +1167,7 @@ export function mount(host, route, ctx) {
       ...room,
       msId: ms.id,
       api: ctx.api,
+      moveOut,
       home: '#studio/' + ms.id + '/home',
       embedded: Boolean(ctx.drawerHost),
       embedHost: ctx.drawerHost || null,

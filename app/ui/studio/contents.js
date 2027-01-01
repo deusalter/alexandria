@@ -9,6 +9,7 @@ import { lay, mark as only } from './rows.js';
 import { beginIn, closeChapterForTemplate, writeIn } from './blank.js';
 import { add, bodyOf, headings, indexAt, joinUp, kin, move, moveHeading, moveScene, places, propsEnd, reach, remove, rename, scenes, section, sectionOf, sections, UNTITLED } from './text.js';
 import { carryScene } from './carry.js';
+import { moveAway } from './move-away.js';
 import { dayField } from '../js/day.js';
 import { chevron, makeDrawerNotes } from './drawer-notes.js';
 import { shownName, spoken, unnoted } from './setting.js';
@@ -45,6 +46,13 @@ export function makeContents(o) {
   const long = h('span'), chapterGoal = goal('Words you want in this chapter', () => draft.more.get((editingRow() || rows[on])?.s.n)?.target, (n) => { const r = editingRow(); if (r?.s.kind === 'chapter') { draft.tell(r.s.n, { target: n }); later(); } });
   const button = (word, fn, key) => h('button', { type: 'button', title: key || null, onclick: fn }, word), off = button('Remove', () => take(), 'Delete'), runOn = button('Join', () => { const r = rows[on], t = r && joinUp(st(), r.i); if (!t) return; const before = 'c' + section(st(), r.i - 1).n; clearCardWritten(); editingKey = null; view.dispatch({ ...t, scrollIntoView: false }); draw(before); list.focus({ preventScroll: true }); o.say('Joined to the one before.', { word: 'Undo', fn: () => undone(r.key) }); }, 'Join to the chapter before');
   const card = h('div', { class: 'pp-card pp-edit', hidden: true }, name, about, h('div', { class: 'pp-acts' }, h('span', { class: 'pp-long' }, long, ' of ', chapterGoal), runOn, off));
+  // Another book takes the chapter with all that belongs to it.
+  let leaving = null;
+  const others = () => (o.projects?.() || []).filter((m) => m.id !== o.msId);
+  const stay = () => { leaving?.close(); leaving = null; };
+  const away = button('Move to another book', () => { const r = editingRow(); if (r?.s.kind !== 'chapter') return; commit(); stay(); leaving = moveAway({ card, books: others(), api: o.api, from: o.msId, n: r.s.n, back: () => { stay(); away.focus({ preventScroll: true }); }, move: (book, part) => { stay(); closeEdit(true); o.moveOut(r.s.n, book, part); } }); cardInSight(); });
+  const awayRow = h('div', { class: 'pp-acts pp-away-row' }, away);
+  card.append(awayRow);
   function setBookEdit(yes, focusTitle = false) {
     if (editingBook === yes && !focusTitle) return;
     if (!yes && editingBook) commit();
@@ -218,6 +226,7 @@ export function makeContents(o) {
   }
   function openEdit(r, focusField = true) {
     if (!r || r.inner) return;
+    stay();
     if (rows[on] !== r) choose(rows.indexOf(r), null);
     editingKey = r.key;
     placeCard();
@@ -243,6 +252,7 @@ export function makeContents(o) {
   }
   function closeEdit(focusList = false) {
     if (!editingKey) return;
+    stay();
     commit();
     editingKey = null;
     placeCard();
@@ -317,6 +327,7 @@ export function makeContents(o) {
       if (ch && !bodyOf(st(), ch).trim()) getNames().sync();
       else if (names) names.sync();
       runOn.hidden = !ch || section(st(), r.i - 1)?.kind !== 'chapter';
+      awayRow.hidden = !ch || !o.moveOut || !others().length;
       off.hidden = ch && st().field(places).filter((e) => e.kind === 'chapter').length < 2;
     }
     if (prevKey !== r.key || editingKey === r.key || !card.hidden) placeCard();

@@ -112,7 +112,7 @@ async function hydrateToday(archiveDir, msId, s) {
   const dir = manuscriptVersionsDir(archiveDir, msId), textDir = manuscriptVersionsTextDir(archiveDir, msId), list = [];
   for (const e of await listDirSafe(dir)) {
     if (!e.isFile() || !e.name.endsWith('.json') || e.name.startsWith('.')) continue;
-    try { const v = JSON.parse(await fs.readFile(safeResolve(dir, e.name), 'utf8')); if (Array.isArray(v?.entries) && typeof v.at === 'string' && v.at >= s.line.from && v.at <= until) list.push(v); } catch { /* half written, or not ours */ }
+    try { const v = JSON.parse(await fs.readFile(safeResolve(dir, e.name), 'utf8')); if (Array.isArray(v?.entries) && !v.only && typeof v.at === 'string' && v.at >= s.line.from && v.at <= until) list.push(v); } catch { /* half written, or not ours */ }
   }
   list.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.id < b.id ? -1 : 1));
   if (s.line.before === 0 && !(list[0]?.at <= s.line.from)) list.unshift({ id: 'nothing', at: s.line.from, entries: [] });
@@ -234,7 +234,7 @@ async function fromVersions(archiveDir, msId, { began, empty, current, from }) {
   const dir = manuscriptVersionsDir(archiveDir, msId), textDir = manuscriptVersionsTextDir(archiveDir, msId), list = [];
   for (const e of await listDirSafe(dir)) {
     if (!e.isFile() || !e.name.endsWith('.json') || e.name.startsWith('.')) continue;
-    try { const v = JSON.parse(await fs.readFile(safeResolve(dir, e.name), 'utf8')); if (Array.isArray(v?.entries) && Number.isFinite(Date.parse(v.at))) list.push(v); } catch { /* half written, or not ours */ }
+    try { const v = JSON.parse(await fs.readFile(safeResolve(dir, e.name), 'utf8')); if (Array.isArray(v?.entries) && !v.only && Number.isFinite(Date.parse(v.at))) list.push(v); } catch { /* half written, or not ours */ }
   }
   list.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.id < b.id ? -1 : 1));
   if (began && empty && !(list[0]?.at <= began)) list.unshift({ id: 'nothing', at: began, entries: [] });     // the first sitting of all has no version

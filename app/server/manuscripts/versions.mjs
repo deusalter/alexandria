@@ -82,6 +82,7 @@ export function versionSummary(v) {
     at: v.at,
     name: v.name ?? null,
     auto: Boolean(v.auto),
+    ...(v.only ? { only: true } : {}), // of one chapter that came from another book, and of no other
     words: typeof v.words === 'number' ? v.words : 0,
     chapters: typeof v.chapters === 'number' ? v.chapters : Array.isArray(v.entries) ? v.entries.length : 0,
   };

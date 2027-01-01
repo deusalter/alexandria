@@ -22,8 +22,8 @@ export function makeVersions(o) {
 
   // ---- what differs from the present ----
   function differ(v) {
-    const now = sections(st()).filter((s) => s.kind === 'chapter'), was = v.order.filter((e) => e.n != null), out = [], names = (l) => l.map((e) => (e.n != null && e.kind !== 'part' ? '' : '# ') + (e.title.trim() || 'Untitled')).join('\n\n');
-    const order = names(entries(v.order)), here = names(sections(st())); if (order !== here) out.push({ key: 'order', name: 'Order and names', then: order, now: here, d: null, order: true });
+    const was = v.order.filter((e) => e.n != null), now = sections(st()).filter((s) => s.kind === 'chapter' && (!v.version?.only || was.some((w) => w.n === s.n))), out = [], names = (l) => l.map((e) => (e.n != null && e.kind !== 'part' ? '' : '# ') + (e.title.trim() || 'Untitled')).join('\n\n');
+    const order = names(entries(v.order)), here = names(sections(st())); if (order !== here && !v.version?.only) out.push({ key: 'order', name: 'Order and names', then: order, now: here, d: null, order: true });
     const put = (n, s, w) => { const text = w ? v.texts[nn(n)] ?? '' : '', body = s ? bodyOf(st(), s) : ''; if (s && w && same(text.trimEnd(), body.trimEnd()) && (s.title === (w.title || ''))) return;   // an empty line at the end is no change
       out.push({ key: n, n, s, w, then: text, now: body, name: s ? o.nameOf(s) : w.title.trim() || 'Chapter ' + n, d: wordsIn(unheaded(body, s?.title || '')) - wordsIn(unheaded(text, w?.title || '')) }); };
     for (const s of now) put(s.n, s, was.find((w) => w.n === s.n)); for (const w of was) if (!now.some((s) => s.n === w.n)) put(w.n, null, w); return out;
@@ -37,7 +37,7 @@ export function makeVersions(o) {
   async function load(key) {
     const mine = ++asked; await draft.save(); let l; try { l = await draft.versions(); } catch { if (open) { strip?.destroy(); strip = null; box.replaceChildren(h('p', { class: 'pp-none' }, 'The versions could not be read.')); } return; } if (mine !== asked || !open) return; list = l; const waiting = document.activeElement === el;
     if (!list.length) { strip?.destroy(); strip = null; box.replaceChildren(h('p', { class: 'pp-none' }, 'No versions yet.')); if (waiting) name.focus({ preventScroll: true }); o.announce?.('No versions yet.'); return; }
-    const days = list.map((v) => ({ key: v.id, at: v.at, words: v.words, ...(v.name && { name: v.name }) })), there = wanted?.day && !key ? ofDay(wanted.day) : null, want = [there, key, on].find((k) => list.some((v) => v.id === k)) || list[0].id; if (wanted) wanted.day = null;
+    const days = list.map((v) => ({ key: v.id, at: v.at, words: v.only ? long() : v.words, ...(v.name && { name: v.name }) })), there = wanted?.day && !key ? ofDay(wanted.day) : null, want = [there, key, on].find((k) => list.some((v) => v.id === k)) || list[0].id; if (wanted) wanted.day = null;
     if (strip) { strip.set(days, long()); strip.choose(want); } else { strip = edge(days, { chosen: want, choose: (k) => see(k), now: long(), label: 'Versions' }); box.replaceChildren(strip.el); } if (waiting) line().focus({ preventScroll: true }); see(want, there ? wanted.n : undefined);   /* on the chapter you wrote first that day */
   }
   const line = () => box.querySelector('.eg-list');
@@ -50,7 +50,7 @@ export function makeVersions(o) {
     const diff = differ(full), here = section(st(), indexAt(st(), st().selection.main.head)), c = diff.find((x) => x.key === key) || diff.find((x) => x.n === here?.n) || diff.find((x) => !x.order) || diff[0], again = box.contains(document.activeElement) && document.activeElement.matches('.vs-ch'); shown = { full, c };
     strip.beneath(h('div', { class: 'vs-in' }, h('p', { class: 'vs-when' }, `${day(v.at)}, ${time(v.at)}`), ...(diff.length ? [] : [h('p', { class: 'vs-same' }, 'As it is now')]), ...diff.map((x) => h('button', { type: 'button', class: 'vs-ch', 'aria-label': x.name + ', ' + since(x), 'aria-pressed': String(x === c), onclick: () => see(id, x.key) }, h('span', { class: 'pp-t' }, x.name), h('span', { class: 'pp-w' }, !x.w && !x.order ? 'new' : !x.s && !x.order ? 'removed' : x.d == null ? '' : sign(x.d))))));
     const its = box.querySelector('.vs-ch[aria-pressed=true]'), under = box.querySelector('.eg-beneath'); more(under); room.disconnect(); room.observe(under); if (again) its?.focus({ preventScroll: true });
-    if (its) under.scrollTop = its.offsetTop + its.offsetHeight > under.clientHeight - its.offsetHeight ? its.offsetTop - under.clientHeight / 2 : 0; page(c); foot.hidden = !c; one.hidden = !c || c.order || !c.w;
+    if (its) under.scrollTop = its.offsetTop + its.offsetHeight > under.clientHeight - its.offsetHeight ? its.offsetTop - under.clientHeight / 2 : 0; page(c); all.hidden = !!full.version?.only; foot.hidden = !c; one.hidden = !c || c.order || !c.w;
     if (!key) o.announce?.(diff.length ? 'Changed since: ' + diff.map((x) => x.name).join(', ') + '.' : 'Nothing has changed since.');
   }
   let shown = null;

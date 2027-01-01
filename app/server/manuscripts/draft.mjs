@@ -1306,6 +1306,8 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
 
     const loaded = await loadVersionFull(archiveDir, msId, versionId);
     const versionEntriesByN = new Map(loaded.entries.map((e) => [Number(e.n), e]));
+    // A version of one chapter alone says nothing of the others: only that chapter comes back from it.
+    if (targetN === null && loaded.record.only) targetN = Number(loaded.entries[0]?.n);
 
     if (targetN !== null && !versionEntriesByN.has(targetN)) {
       throw httpError(404, `Chapter ${formatChapterKey(targetN)} is not in that version.`);
