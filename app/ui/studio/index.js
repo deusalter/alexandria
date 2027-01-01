@@ -185,18 +185,21 @@ export function mount(host, route, ctx) {
     if (beside.open) return show();
     captureBesideSpot();
     making = true; show();
-    requestAnimationFrame(() => requestAnimationFrame(() => { making = false; }));
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (!dead && beside.open) keepHeadingInView(); making = false; }));
   }
   function keepHeadingInView() {
-    if (!view || !shown()) return;
+    if (!view || !shown()) return false;
     const s = now();
-    if (!s) return;
+    if (!s) return false;
     const topY = openingTop(s), end = view.coordsAtPos(s.head), box = view.scrollDOM.getBoundingClientRect();
-    if (topY == null || !end) return;
+    if (topY == null || !end) return false;
     if (topY < box.top + 12 && end.bottom > box.top) {
+      cancelAnimationFrame(restoreFrame); restoreFrame = 0;
       view.scrollDOM.scrollTop = Math.max(0, view.scrollDOM.scrollTop + (topY - box.top - 16));
       anchored = null; anchored = { ...stood(), top: view.scrollDOM.scrollTop };   // the place it has now, not the one it was led away from
+      return true;
     }
+    return false;
   }
   let dressFrame = 0;
   function dress(where, { deferOpenings = false, uncut: keepUncut = false } = {}) {
@@ -204,7 +207,7 @@ export function mount(host, route, ctx) {
     requestAnimationFrame(() => fits(foot, status));
     if (aimed && missed(aimed)) return again();
     const keepSpot = besideSpot;
-    const uncut = (making || keepUncut) && !keepSpot, { from, off } = where?.from <= st().doc.length ? where : stood();
+    const uncut = making || keepUncut, { from, off } = where?.from <= st().doc.length ? where : stood();
     anchored = { top: view.scrollDOM.scrollTop, from, off };
     dressing = true;
     const textChanged = measure();
@@ -224,7 +227,7 @@ export function mount(host, route, ctx) {
       if (dead) return;
       const spot = besideSpot;
       besideSpot = null;
-      if (!aimed && spot) restoreWordPlace(spot);
+      if (!aimed && spot) restoreWordPlace(spot, { uncut });
       else if (!aimed && textChanged) rest();
       else if (!aimed && uncut) keepHeadingInView();
       dressing = false;
@@ -584,7 +587,7 @@ export function mount(host, route, ctx) {
     const mapped = u.changes.mapPos(Math.min(oldS.end, oldS.pos + p.at), 1);
     return { ...p, at: Math.max(0, Math.min(newS.end - newS.pos, mapped - newS.pos)) };
   }
-  function restoreWordPlace(place) {
+  function restoreWordPlace(place, { uncut = false } = {}) {
     if (!place || !view) return;
     const s = sectionOf(st(), place.kind, place.n);
     if (!s) return;
@@ -592,7 +595,7 @@ export function mount(host, route, ctx) {
     cancelAnimationFrame(aiming); aimed = null;
     cancelAnimationFrame(restoreFrame); restoreFrame = 0;
     const yMargin = Math.max(0, Math.round(place.screenY ?? 0));
-    let tries = 0, steady = 0;
+    let tries = 0, steady = 0, heldHeading = false;
     const setTop = () => {
       if (dead || !view || !shown()) return false;
       const cur = sectionOf(st(), place.kind, place.n);
@@ -613,23 +616,24 @@ export function mount(host, route, ctx) {
         diff = Math.abs(target - view.scrollDOM.scrollTop);
         if (diff >= 1) view.scrollDOM.scrollTop = target;
       }
+      if (uncut && keepHeadingInView()) { heldHeading = true; return true; }
       anchored = { ...stood(), top: view.scrollDOM.scrollTop };
       return diff < 1 && p >= view.viewport.from && p <= view.viewport.to;
     };
     const settle = () => {
       restoreFrame = 0;
-      if (dead || !view) return;
+      if (dead || !view || heldHeading) return;
       view.requestMeasure();
       const ok = setTop();
       steady = ok ? steady + 1 : 0;
-      if (steady < 2 && ++tries < 8) restoreFrame = requestAnimationFrame(settle);
+      if (!heldHeading && steady < 2 && ++tries < 8) restoreFrame = requestAnimationFrame(settle);
     };
     view.requestMeasure();
     if (pos < view.viewport.from || pos > view.viewport.to) {
       view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'start', yMargin }) });
     }
     setTop();
-    restoreFrame = requestAnimationFrame(settle);
+    if (!heldHeading) restoreFrame = requestAnimationFrame(settle);
   }
   let kept = null;
   const spot = () => {
