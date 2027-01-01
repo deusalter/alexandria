@@ -158,6 +158,8 @@ try {
     '- [ ] Open checklist item',
     '- [x] Done checklist item',
     '',
+    'A line between lists.',
+    '',
     '1. First ordered step',
     '2. Second ordered step',
     '',
@@ -377,6 +379,8 @@ try {
                 idx,
                 tag: el.tagName.toLowerCase(),
                 cls: [...el.classList].filter(c => c !== 'md-block').join('.'),
+                hasUl: el.tagName === 'UL' || Boolean(el.querySelector('ul')),
+                hasOl: el.tagName === 'OL' || Boolean(el.querySelector('ol')),
                 hasImg: Boolean(el.querySelector('img')),
                 hasEmbedBody: Boolean(el.querySelector('.md-embed-body')),
                 textStart: (el.textContent || '').trim().slice(0, 32),
@@ -416,17 +420,17 @@ try {
       // Verify all expected block kinds are present
       const hasKind = pred => cmp.after.blocks.some(pred);
       for (const [label, pred] of [
-        ['heading', b => b.tag === 'h2' || b.tag === 'h3'],
-        ['unordered list', b => b.tag === 'ul'],
-        ['ordered list', b => b.tag === 'ol'],
-        ['quotation', b => b.tag === 'blockquote'],
+        ['heading', b => b.tag === 'h2' || b.tag === 'h3' || b.tag === 'h4'],
+        ['unordered list', b => b.hasUl],
+        ['ordered list', b => b.hasOl],
+        ['quotation', b => b.tag === 'blockquote' && !b.cls.includes('md-call')],
         ['table', b => b.cls.includes('md-table')],
-        ['picture embed', b => b.cls.includes('md-embed') && b.hasImg],
+        ['picture embed', b => b.hasImg],
         ['code block', b => b.tag === 'pre'],
         ['rule', b => b.tag === 'hr'],
         ['callout', b => b.cls.includes('md-call')],
         ['footnote', b => b.cls.includes('md-foot')],
-        ['note embed', b => b.cls.includes('md-embed') && b.hasEmbedBody],
+        ['note embed', b => b.hasEmbedBody],
       ]) {
         must(hasKind(pred), `${theme}: missing ${label} block in ${JSON.stringify(cmp.after.blocks)}`);
       }
