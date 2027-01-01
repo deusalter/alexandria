@@ -217,7 +217,7 @@ export function chapterLineParts(shape, fallbackChars, i, box, titleLen = 12) {
   const extraLines = headings * 3.1
     + picLines
     + breaks * 2
-    + (tableRows ? tableRows * 1.45 + 1.5 : 0)
+    + (tableRows ? tableRows * 1.05 : 0)
     + fixedLines;
   return { headLines, proseLines, verseLines, extraLines };
 }

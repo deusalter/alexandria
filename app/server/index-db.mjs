@@ -632,8 +632,8 @@ function normalizeTextRecord(workMeta, dirName, fileName, seq, ch) {
           for (const r of allRows) {
             bodyTableRows += 1;
             const cells = Array.isArray(r) ? r : [r];
-            const rowChars = cells.reduce((s, c) => s + String(c ?? '').length + 3, 0);
-            if (rowChars > 56) bodyTableRows += Math.ceil(rowChars / 56) - 1;
+            const rowChars = cells.reduce((s, c) => s + String(c ?? '').length + 2, 0);
+            if (rowChars > 68) bodyTableRows += Math.ceil(rowChars / 68) - 1;
           }
         }
         extraFixedLines += 2 + (b.caption ? 1 : 0);
@@ -660,21 +660,25 @@ function normalizeTextRecord(workMeta, dirName, fileName, seq, ch) {
       } else if (b.kind === 'letter') {
         const rawLines = String(b.text || '').split('\n');
         const trimmedSet = new Set(rawLines.map((l) => l.trim()).filter(Boolean));
-        let letterLines = 0, letterChars = 0;
+        const pushLetterLine = (t) => {
+          if (t.length <= 40) {
+            extraFixedLines += 1;
+          } else {
+            bodyParas++;
+            bodyChars += Math.round(t.length * 1.06);
+          }
+        };
         for (const l of rawLines) {
           const t = l.trim();
           if (!t) { extraFixedLines += 1; continue; }
-          letterLines++;
-          letterChars += t.length;
+          pushLetterLine(t);
         }
         for (const key of ['dateline', 'salutation', 'signature']) {
           for (const v of String(b[key] || '').split('\n').map((l) => l.trim()).filter(Boolean)) {
-            if (!trimmedSet.has(v)) { letterLines++; letterChars += v.length; }
+            if (!trimmedSet.has(v)) pushLetterLine(v);
           }
         }
-        bodyParas += Math.max(1, letterLines);
-        bodyChars += Math.round(letterChars * 1.08);
-        extraFixedLines += 2;
+        extraFixedLines += 1.5;
       } else if (b.kind === 'quote' || b.type === 'blockquote') {
         bodyParas++;
         bodyChars += Math.round(String(b.text || '').length * 1.05);
