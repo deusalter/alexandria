@@ -82,22 +82,33 @@ function sign({ state: st, dispatch }, side) {
   for (const x of list) {
     if (x.kind !== 'ref' && !(x.kind === 'note' && !x.text.startsWith('ax-'))) continue;
     let to = x.to;
+    const ends = [x.to];
     if (x.kind === 'note' && x.text.startsWith('Word')) {
       const signed = signedNote(x.text, l.text.slice(x.to - l.from));
-      if (signed?.parent != null) continue;
+      if (signed?.parent != null) {
+        const replyEnd = x.to + signed.endLength;
+        if (side === 'from' && x.from === head) {
+          dispatch(st.update({ selection: { anchor: replyEnd, head: x.from }, userEvent: 'select' }));
+          return true;
+        }
+        continue;
+      }
       if (signed) {
         to = x.to + signed.endLength;
+        ends.push(to);
         for (const q of list) {
           if (q.from < to) continue;
           if (q.from > to) break;
           if (q.kind !== 'note' || !q.text.startsWith('Word')) break;
           const reply = signedNote(q.text, l.text.slice(q.to - l.from));
           if (!reply || reply.parent == null) break;
+          ends.push(q.to);
           to = q.to + reply.endLength;
+          ends.push(to);
         }
       }
     }
-    if ((side === 'to' ? to : x.from) === head) {
+    if (side === 'to' ? ends.includes(head) : x.from === head) {
       dispatch(st.update({ selection: side === 'to' ? { anchor: x.from, head: to } : { anchor: to, head: x.from }, userEvent: 'select' }));
       return true;
     }
@@ -105,17 +116,27 @@ function sign({ state: st, dispatch }, side) {
   return false;
 }
 function wordAnchorDeletes(st, from, to) {
-  const slice = st.doc.sliceString(from, to), keys = new Set();
-  for (const m of slice.matchAll(/<!-- ax-word-end (\d+) /g)) keys.add(m[1]);
-  if (!keys.size) return null;
-  const s = section(st, indexAt(st, from));
-  const lo = s ? Math.min(s.body, Math.max(0, from - 65536)) : Math.max(0, from - 65536);
-  const hi = s ? Math.max(s.end, to) : Math.min(st.doc.length, to + 65536);
-  const body = st.doc.sliceString(lo, hi), extra = [];
-  for (const m of body.matchAll(/<!-- ax-word-start (\d+) -->/g)) {
-    if (!keys.has(m[1])) continue;
+  const slice = st.doc.sliceString(from, to), endKeys = new Set();
+  for (const m of slice.matchAll(/<!-- ax-word-end (\d+) /g)) endKeys.add(m[1]);
+  if (!endKeys.size) return null;
+  const lo = Math.max(0, from - 65536);
+  const before = st.doc.sliceString(lo, to);
+  const stacks = new Map(), extra = [], used = new Set();
+  for (const m of before.matchAll(/<!-- ax-word-(start|end) (\d+)(?: [^>]*?)? -->/g)) {
+    const kind = m[1], key = m[2];
+    if (!endKeys.has(key)) continue;
     const a = lo + m.index, b = a + m[0].length;
-    if (b <= from || a >= to) extra.push({ from: a, to: b });
+    if (kind === 'start') {
+      let list = stacks.get(key);
+      if (!list) stacks.set(key, list = []);
+      list.push({ from: a, to: b });
+    } else {
+      const start = stacks.get(key)?.pop();
+      if (a >= from && b <= to && start && (start.to <= from || start.from >= to) && !used.has(start.from)) {
+        used.add(start.from);
+        extra.push(start);
+      }
+    }
   }
   return extra.length ? [{ from, to }, ...extra].sort((a, b) => a.from - b.from) : null;
 }
@@ -161,7 +182,7 @@ function all({ state: st, dispatch }) {
 export const curl = Facet.define({ combine: (v) => v[0] ?? true });
 const curly = EditorView.inputHandler.of((view, from, to, text) => {
   const st = view.state; if (!st.facet(curl) || view.composing || !['"', "'", '-'].includes(text) || from <= propsEnd(st, section(st, indexAt(st, from)))) return false;   // properties are written plain
-  const rawBefore = st.doc.sliceString(st.doc.lineAt(from).from, from), visibleBefore = rawBefore.replace(/(?:<!--[\s\S]*?-->)+$/, ''), before = visibleBefore.slice(-1), open = (s) => (s.match(/“/g) || []).length > (s.match(/”/g) || []).length, closes = /[—–]/.test(before) && open(visibleBefore), opens = !closes && (!before || /[\s([{—–“‘\uE001]/.test(before) || (/[*_]/.test(before) && /(^|\s)$/.test(visibleBefore.slice(-2, -1))));
+  const rawBefore = st.doc.sliceString(st.doc.lineAt(from).from, from), visibleBefore = rawBefore.replace(/<!--[\s\S]*?-->/g, ''), before = visibleBefore.slice(-1), open = (s) => (s.match(/“/g) || []).length > (s.match(/”/g) || []).length, closes = /[—–]/.test(before) && open(visibleBefore), opens = !closes && (!before || /[\s([{—–“‘\uE001]/.test(before) || (/[*_]/.test(before) && /(^|\s)$/.test(visibleBefore.slice(-2, -1))));
   if (text === '-') { if (rawBefore.slice(-1) !== '-' || /^\s*-+$|<!-$|<!--(?!.*-->)/.test(rawBefore)) return false; }   // a rule, or a note to self written by hand
   const now = text === '"' ? (opens ? '“' : '”') : text === "'" ? (opens ? '‘' : '’') : '—';
   view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + 1 }, userEvent: 'input.type' });

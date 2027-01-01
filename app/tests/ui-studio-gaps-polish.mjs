@@ -581,7 +581,8 @@ try {
     });
     await page.waitForFunction(() => [...document.querySelectorAll('.writing-page .cm-line')].some((l) => l.textContent.includes('grey sea')));
 
-    // 3. Typing " right after <!-- ax-word-start 0 --> produces opening curly quote “ (not ”).
+    // 3. Typing " right after <!-- ax-word-start 0 --> produces opening curly quote “ (not ”),
+    // and typing " or 's right after a commented passage or two notes on one line produces closing curly quotes (” and ’s).
     await page.evaluate(() => {
       const view = window.AX.state.page.view;
       const doc = view.state.doc.toString();
@@ -595,7 +596,6 @@ try {
     await page.keyboard.press('Control+z');
     await page.keyboard.press('Control+z');
 
-    // 4. Deleting a Word comment mark with Backspace twice removes its ax-word-end, replies, and paired ax-word-start; Ctrl+Z restores all.
     await page.evaluate(() => {
       const view = window.AX.state.page.view;
       const doc = view.state.doc.toString();
@@ -603,7 +603,59 @@ try {
       view.dispatch({ selection: { anchor: pos } });
       view.focus();
     });
+    await page.keyboard.type('"');
+    const afterCloseQuote = await page.evaluate(() => window.AX.state.page.view.state.doc.toString());
+    assert.ok(afterCloseQuote.includes('reply=0 -->\u201D was still.'), `quote after commented passage must be closing curly quote: ${afterCloseQuote.slice(0, 320)}`);
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+
+    await page.keyboard.type("'s");
+    const afterApos = await page.evaluate(() => window.AX.state.page.view.state.doc.toString());
+    assert.ok(afterApos.includes('reply=0 -->\u2019s was still.'), `apostrophe after commented passage must be closing curly apostrophe: ${afterApos.slice(0, 320)}`);
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+
+    // Note to self earlier on the line followed by another note at the caret keeps closing curly quote.
+    await page.evaluate(() => {
+      const view = window.AX.state.page.view;
+      const end = view.state.doc.line(2).to;
+      const sample = '\n\nHe said <!-- first note -->hello<!-- second note -->';
+      view.dispatch({ changes: { from: end, insert: sample }, selection: { anchor: end + sample.length } });
+      view.focus();
+    });
+    await page.keyboard.type('"');
+    const afterTwoNotes = await page.evaluate(() => window.AX.state.page.view.state.doc.toString());
+    assert.ok(afterTwoNotes.includes('<!-- first note -->hello<!-- second note -->\u201D'), `quote after two notes on one line must close: ${afterTwoNotes.slice(0, 420)}`);
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+
+    // 4. Walking Left over the hidden end mark to right after the reply/comment mark and pressing Backspace ONCE selects instead of deleting.
+    await page.evaluate(() => {
+      const view = window.AX.state.page.view;
+      const doc = view.state.doc.toString();
+      const lineEnd = view.state.doc.lineAt(doc.indexOf(' was still.')).to;
+      view.dispatch({ selection: { anchor: lineEnd } });
+      view.focus();
+    });
+    // Step left over " was still." (11 chars) to after ax-word-end 1, then 1 more Left over hidden ax-word-end 1 to just after the reply mark.
+    for (let i = 0; i < 12; i++) await page.keyboard.press('ArrowLeft');
     await page.keyboard.press('Backspace');
+    const afterOneBackReply = await page.evaluate(() => {
+      const st = window.AX.state.page.view.state;
+      const doc = st.doc.toString();
+      return {
+        empty: st.selection.main.empty,
+        hasParent: doc.includes('First line.'),
+        hasReply: doc.includes('Reply note.'),
+        hasEnd: doc.includes('ax-word-end 1'),
+      };
+    });
+    assert.equal(afterOneBackReply.empty, false, 'first Backspace after stepping over hidden reply end mark must select, not delete');
+    assert.equal(afterOneBackReply.hasParent && afterOneBackReply.hasReply && afterOneBackReply.hasEnd, true, `first Backspace must keep all comment words: ${JSON.stringify(afterOneBackReply)}`);
+
+    // Second Backspace removes the selected comment chain and paired start anchor; Ctrl+Z restores all.
     await page.keyboard.press('Backspace');
     const afterDel = await page.evaluate(() => window.AX.state.page.view.state.doc.toString());
     assert.ok(afterDel.includes('The grey sea was still.'), `prose must stay intact after deleting Word comment: ${afterDel.slice(0, 160)}`);
@@ -628,6 +680,50 @@ try {
     });
     assert.equal(dockReply.pos, 'relative', 'Selvedge docked reply must be position: relative so ::before stays on the reply');
     assert.equal(dockReply.ws, 'pre-wrap', 'docked multi-paragraph Word comment must keep white-space: pre-wrap');
+
+    // 6. Two chapters that both start comment numbering at 0: deleting chapter 2's comment never strips chapter 1's start anchor,
+    // and walking Left over a single comment's hidden end mark still requires two Backspaces.
+    const { json: twoRes } = await api('POST', '/api/manuscripts', { title: 'Two Chapters Word IDs', kind: 'novel' });
+    const twoId = twoRes.manuscript.id;
+    const dl2 = (await api('GET', `/api/manuscripts/${twoId}/draft`)).json;
+    const rev2 = Object.fromEntries(Object.entries(dl2.texts || {}).map(([k, v]) => [k, v.rev]));
+    await api('PUT', `/api/manuscripts/${twoId}/draft`, {
+      base: rev2,
+      orderRev: dl2.orderRev,
+      order: [{ n: 1, title: 'One' }, { n: 2, title: 'Two' }],
+      texts: {
+        '01': 'First <!-- ax-word-start 0 -->harbour light<!-- Word · A · 2021-05-17 — Chapter one note. --><!-- ax-word-end 0 2021-05-17T10:00:00Z A --> here.',
+        '02': 'Alpha <!-- ax-word-start 0 -->commented words<!-- Word · B · 2021-05-17 — Chapter two note. --><!-- ax-word-end 0 2021-05-17T11:00:00Z B --> end.',
+      },
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=selvedge&light=day#studio/${twoId}/02`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => Boolean(window.AX?.state?.page?.view && window.AX.state.page.view.state.doc.toString().includes('Chapter two note.')));
+
+    // Walk Left from end of chapter 2 line (5 chars " end." + 1 Left over hidden ax-word-end 0), then Backspace once: must only select.
+    await page.evaluate(() => {
+      const view = window.AX.state.page.view;
+      const doc = view.state.doc.toString();
+      const lineEnd = view.state.doc.lineAt(doc.indexOf(' end.')).to;
+      view.dispatch({ selection: { anchor: lineEnd } });
+      view.focus();
+    });
+    for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('Backspace');
+    const afterOneSingle = await page.evaluate(() => {
+      const st = window.AX.state.page.view.state;
+      const doc = st.doc.toString();
+      return { empty: st.selection.main.empty, hasNote: doc.includes('Chapter two note.'), hasEnd: doc.includes('Chapter two note. --><!-- ax-word-end 0') };
+    });
+    assert.equal(afterOneSingle.empty, false, 'single comment: first Backspace after stepping over hidden end mark must select, not delete');
+    assert.equal(afterOneSingle.hasNote && afterOneSingle.hasEnd, true, `single comment: first Backspace must preserve note words: ${JSON.stringify(afterOneSingle)}`);
+
+    // Second Backspace deletes chapter 2's comment and its start 0, while chapter 1's start 0 and end 0 stay intact.
+    await page.keyboard.press('Backspace');
+    const afterCh2Del = await page.evaluate(() => window.AX.state.page.view.state.doc.toString());
+    assert.ok(afterCh2Del.includes('Alpha commented words end.'), `chapter 2 prose must stay intact: ${afterCh2Del}`);
+    assert.ok(!afterCh2Del.includes('Chapter two note.'), 'chapter 2 comment must be removed');
+    assert.ok(afterCh2Del.includes('First <!-- ax-word-start 0 -->harbour light<!-- Word · A · 2021-05-17 — Chapter one note. --><!-- ax-word-end 0 2021-05-17T10:00:00Z A --> here.'), `chapter 1 comment and its start anchor must stay untouched: ${afterCh2Del}`);
 
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await ctx.close();
