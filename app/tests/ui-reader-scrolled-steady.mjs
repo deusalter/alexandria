@@ -108,7 +108,27 @@ await runner.check('a late preceding chapter does not shift scrolled words at th
 
       const prevGate = new Promise((r) => { releasePrev = r; });
       const fontGate = new Promise((r) => { releaseFonts = r; });
-      await p.route('**/api/texts/t-moby-dick-7*', async (route) => { prevHeld = true; await prevGate; await route.continue(); });
+      await p.route('**/api/texts**', async (route) => {
+        const url = route.request().url();
+        if (url.includes('ids=') && url.includes('t-moby-dick-7')) {
+          const u = new URL(url);
+          const ids = (u.searchParams.get('ids') || '').split(',').filter((x) => x && x !== 't-moby-dick-7');
+          if (ids.length) {
+            u.searchParams.set('ids', ids.join(','));
+            await route.continue({ url: u.toString() });
+            return;
+          }
+          prevHeld = true;
+          await prevGate;
+          await route.continue();
+          return;
+        }
+        if (url.includes('/api/texts/t-moby-dick-7')) {
+          prevHeld = true;
+          await prevGate;
+        }
+        await route.continue();
+      });
       await p.route('**/ui/fonts/**', async (route) => {
         if (/\.(woff2?|ttf|otf)/i.test(route.request().url())) { fontHeld = true; await fontGate; }
         await route.continue();
@@ -142,6 +162,7 @@ await runner.check('a late preceding chapter does not shift scrolled words at th
 
       const before = await wordTop();
       ok(before !== null, `${theme}: measured anchor word before prev`);
+      equal(await p.locator('.book[data-text="t-moby-dick-7"]').count(), 0, `${theme}: prev is still held before release`);
 
       releasePrev();
       await p.waitForSelector('.book[data-text="t-moby-dick-7"]', { timeout: patient(10000) });
