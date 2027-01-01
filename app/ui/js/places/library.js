@@ -306,6 +306,7 @@ let keepCursorOnRedraw = undefined; // preserves cursor across Library redraws (
 let keepFlapLockOnRedraw = null; // preserves flap column/row lock across background Library redraws
 let keepPreFlapOnRedraw = null; // preserves pre-flap scroll position across background Library redraws
 let keepStillPressOnRedraw = null; // preserves still-hand second press across background Library redraws
+let focusFlapOpenOnRedraw = false;
 
 on('library:choose', id => {
   keepChosenOnRedraw = id;
@@ -321,6 +322,7 @@ on('route', () => {
     keepFlapLockOnRedraw = null;
     keepPreFlapOnRedraw = null;
     keepStillPressOnRedraw = null;
+    focusFlapOpenOnRedraw = false;
   }
 });
 
@@ -650,7 +652,11 @@ export function mount(main, r, app) {
     filterCollection: name => {
       if (shows.some(([id]) => id === 'in:' + name)) choose('libShow')('in:' + name);
     },
-    redraw: () => { keepChosenOnRedraw = ctx.selected; redraw(); },
+    redraw: ({ focusOpen = false } = {}) => {
+      keepChosenOnRedraw = ctx.selected;
+      focusFlapOpenOnRedraw = focusOpen;
+      redraw();
+    },
   };
   let flapInstance = come.flap ? come.flap.createBookFlap(flapEl, flapOpts) : null;
   let flapPending = null, flapDead = false;
@@ -706,6 +712,11 @@ export function mount(main, r, app) {
     requestAnimationFrame(() => { const s = shelfScrollEl(); if (s && s.isConnected) s.scrollTop = savedTop; });
   }
   if (closed && closed === ctx.selected) shelf.focus({ preventScroll: true }); // back from its book page, you are at the book
+  if (focusFlapOpenOnRedraw) {
+    focusFlapOpenOnRedraw = false;
+    const target = (!flapEl.hidden && flapEl.querySelector('.lib-flap-open, .lib-about')) || shelf;
+    target?.focus({ preventScroll: true });
+  }
   const offRules = on('elsewhere', ({ changes }) => {
     if (changes?.some(c => c.kind === 'rules')) { keepChosenOnRedraw = ctx.selected; redraw(); }
   });
