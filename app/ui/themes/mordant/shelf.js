@@ -1,6 +1,6 @@
 // Mordant's shelf: books bound in painted cloth, standing on an inked line, with a plant grown from what you did to each.
 // js/shelf-plan.js decides where a book stands; this draws it. grow.js is the pen, wash.js the colour.
-import { coverOf, h, onBoard, picture, scale, state, textZoom } from '../../js/theme-kit.js';
+import { coverOf, h, onBoard, onRailLayout, picture, scale, state, textZoom } from '../../js/theme-kit.js';
 import { Grow as G } from './grow.js';
 import { Wash } from './wash.js';
 import { longest, plan, restOnRows, seenAt, spineTitle, standAgain, standAt, verticalWalker } from '../../js/shelf-plan.js';
@@ -623,10 +623,12 @@ export function shelf(el, ctx) {
       bringIn(focusId, true, c.first);
     } else draw();
   };
-  let dead = false, measure = null, wait = 0;
+  let dead = false, measure = null, wait = 0, frame = 0, railAt = -Infinity, offRail = null;
   el._leave = () => {
     dead = true;
     clearTimeout(wait);
+    cancelAnimationFrame(frame);
+    if (offRail) { offRail(); offRail = null; }
     if (watch) { watch.disconnect(); watch = null; }
     if (measure) { measure.disconnect(); measure = null; }
     for (const o of [...shown.values(), ...rows]) if (o.cv) releaseCanvas(o.cv);
@@ -648,7 +650,15 @@ export function shelf(el, ctx) {
     if (dead || !el.isConnected) return;
     if (!facesLoaded) { facesLoaded = true; widths.clear(); nameWidths.clear(); }
     draw(true); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('live')));
-    measure = new ResizeObserver(() => { if (dead || !el.isConnected) { measure?.disconnect(); measure = null; return; } clearTimeout(wait); wait = setTimeout(() => { if (!dead && el.isConnected && sizeNow() !== size) draw(false, true); }, 90); });
+    const redraw = () => { wait = 0; frame = 0; if (!dead && el.isConnected && sizeNow() !== size) draw(false, true); };
+    const redrawSoon = () => { clearTimeout(wait); wait = 0; cancelAnimationFrame(frame); frame = requestAnimationFrame(redraw); };
+    offRail = onRailLayout(el, () => { railAt = performance.now(); if (!dead) redrawSoon(); });
+    measure = new ResizeObserver(() => {
+      if (dead || !el.isConnected) { measure?.disconnect(); measure = null; return; }
+      clearTimeout(wait); cancelAnimationFrame(frame);
+      if (performance.now() - railAt < 400) frame = requestAnimationFrame(redraw); // the bar moved: at once; a window being dragged is drawn when it rests
+      else wait = setTimeout(redraw, 90);
+    });
     measure.observe(el);
   });
 }
