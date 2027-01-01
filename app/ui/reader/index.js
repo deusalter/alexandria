@@ -1672,7 +1672,6 @@ export function mount(host, route, ctx) {
             const firstTextForHeld = Boolean(ocrHold?.block && ocrHold.block !== prevBlock);
             tellPlace(null, { counted: !(wasScan || firstTextForHeld) });
             aloud?.draw();
-            if (o?.status === 'done' || (total > 0 && done >= total)) { ocrHold = null; ocrUserMoved = false; ocrTurned = false; ocrClickScrollTop = null; }
           } finally {
             ocrSettledAt = performance.now();
             ocrUpdating = false;

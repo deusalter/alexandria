@@ -695,18 +695,37 @@ try {
 
         const checkOpening = async (step) => p.evaluate(async ([w, id, st]) => {
           const { store } = await import('/ui/js/store.js');
+          const { rangeOf, headOf } = await import('/ui/reader/offsets.js');
           const f = window.AX.state.page.flow;
           const P = f.active;
           const cr = P.col.getBoundingClientRect();
-          const p12 = P.blocks.get(`${id}:p12-b1`)?.el?.getClientRects?.()[0] || null;
+          const el = P.blocks.get(`${id}:p12-b1`)?.el || null;
+          const elRects = el ? [...el.getClientRects()].map((r) => ({ l: Math.round(r.left - cr.left), r: Math.round(r.right - cr.left), t: Math.round(r.top - cr.top), b: Math.round(r.bottom - cr.top), w: Math.round(r.width), h: Math.round(r.height) })) : [];
+          const rg = el?._text ? rangeOf(el, 0, 1) : null;
+          const ch0 = rg ? headOf(rg) : null;
+          const ch0Rel = ch0 ? { l: Math.round(ch0.left - cr.left), r: Math.round(ch0.right - cr.left), t: Math.round(ch0.top - cr.top), b: Math.round(ch0.bottom - cr.top) } : null;
+          const p12 = el?.getClientRects?.()[0] || null;
           const inView = Boolean(p12 && p12.width > 0 && p12.right > cr.left + 1 && p12.left < cr.right - 1 && p12.bottom > cr.top + 1 && p12.top < cr.bottom - 1);
+          const vis = [];
+          for (const x of P.blocks.values()) {
+            const rects = [...x.el.getClientRects()];
+            if (rects.some((r) => r.width > 0 && r.height > 0 && r.right > cr.left + 1 && r.left < cr.right - 1 && r.bottom > cr.top + 1 && r.top < cr.bottom - 1)) {
+              vis.push(`${x.b.kind === 'pdf-page' ? 'c' : 'p'}${x.b.page}`);
+            }
+          }
           const pl = f.place();
           const saved = store.get('place.' + w, null);
           return {
             step: st,
             sheet: f.sheetIndex,
             sheets: P.sheets,
+            scrollLeft: Math.round(P.col.scrollLeft),
+            colW: Math.round(cr.width),
+            colH: Math.round(cr.height),
             inView,
+            elRects,
+            ch0Rel,
+            vis: [...new Set(vis)],
             placeBlock: pl?.block || '',
             savedBlock: saved?.block || '',
           };
