@@ -72,6 +72,7 @@ export function mount(host, route, ctx) {
   const KEY = { place: 'place.' + book.work.id, last: 'last.' + book.work.id, marks: 'bookmarks.' + book.work.id, leaf: 'leaf.' + book.work.id, original: 'original.' + book.work.id, print: 'printPages.' + book.work.id };
   const savedType = store.get('type', null);
   let type = readingType(store, ctx.A), printPages = !!store.get(KEY.print, false), at = null, trail = [], dead = false, suspended = false, snapEnv = '', sheetKept = 0, rested = null, named = null, asked = null, late = false;
+  let byHistory = false;   // what you see was brought by the history (Back or Forward), and nothing has been jumped to since
   if (!ctx.quote && !ctx.trial && typeof savedType?.turned !== 'boolean' && type.turned) {
     store.set('type', { ...(savedType && typeof savedType === 'object' ? savedType : {}), turned: true }, { immediate: true });
   }
@@ -887,7 +888,7 @@ export function mount(host, route, ctx) {
   let sought = null;
   const visiting = () => visit.on ? { visit: visit.began ?? at?.book ?? null, sought } : {}, spot = () => { const p = flow.place(); if (!p) return null; const livePg = flow.active ? bookPages.position(flow.active)?.page : at?.bookPage; const st = flow.stands(p); return { textId: p.textId, block: p.block, at: p.at, ...(st !== null && { top: st }), ...(scan && original ? { leaf: original.page } : {}), ...(livePg ? { bookPage: livePg, bookLayout: bookPages.layout } : {}), was: true, ...visiting() }; };
   let cameFor = null;   // the words the address asked for when you came to where you are
-  function leave(to, pushed = false) { const p = spot(); if (p) trail.push({ ...p, to, q: cameFor, pushed }); cameFor = null; if (trail.length > 20) trail.shift(); return p; }
+  function leave(to, pushed = false) { byHistory = false; const p = spot(); if (p) trail.push({ ...p, to, q: cameFor, pushed }); cameFor = null; if (trail.length > 20) trail.shift(); return p; }
   // False when the chapter could not be brought: you stay where you are, and can try again.
   async function go(p, again = () => go(p), { automatic = false } = {}) { const resume = pace?.leaving(); ctx.closeExplain?.({ silent: true }); putOut(); plate.close(true); pageTarget = p.goto ? p : null; try { const P = await flow.go(p.textId, { block: p.block, at: p.at ?? p.start ?? 0, end: p.end, localPage: p.localPage || 0, localPages: p.localPages || 0, top: p.top ?? (p.at != null ? .02 : .3), come: p.sought || (!p.was && [p.block, p.to || p.block]), automatic }); if (P) { bookPages.sync(P, p.goto ? 'goto' : 'jump'); flow.syncFolios(); } return true; } catch (e) { if (!dead) trouble(e, again); return false; } finally { if (pageTarget === p) pageTarget = null; resume?.(); } }
   let stuck = null; function trouble(e, again) { if (flow.active) say(e.message, { word: 'Try again', fn: again }); else { stuck?.remove(); stuck = ctx.stuck(e.message, () => { stuck.remove(); stuck = null; again(); }); scroller.append(stuck); } }
@@ -1881,7 +1882,7 @@ export function mount(host, route, ctx) {
     if (ctx.over?.(e)) return;
     if (!flow.active && !/^([cfy]|escape)$/i.test(k)) return;   // no chapter is here yet
     if (e.ctrlKey && e.altKey) return;   // AltGr: a sign is being typed
-    if (e.altKey && k === 'ArrowLeft' && trail.length && !(typing && optionWrites(e))) { done(); back(); return; }
+    if (e.altKey && k === 'ArrowLeft' && trail.length && !(byHistory && ctx.canGoBack?.()) && !(typing && optionWrites(e))) { done(); back(); return; }
     if (typing && !((alt || e.altKey && !e.ctrlKey && !optionWrites(e)) && letters[low])) return;
     if (k === 'Escape') { const openRight = flow.geo.fullBook && flow.geo.narrow && flow.active?.items.right.find((x) => (x.kind === 'book' || x.kind === 'yours') && x.open); if (ctx.explainKey?.(e)) { done(); } else if (!ocrCrop.hidden) { done(); hideCrop(); } else if (!ocrNotice.hidden) { done(); hideOcrNotice(); } else if (gotoOpen) { done(); closeGoto(); } else if (notes.leaf.open) { done(); notes.leaf.close(); } else if (openRight?.leaf) { done(); openRight.leaf.close(); } else if (openRight) { done(); openRight.open = false; flow.settle(flow.active); } else if (passage.letGo()) done(); else if (notes.showing) { done(); getSelection().removeAllRanges(); notes.hide(); } else if (line.open) { done(); line.close({ reason: 'escape', restoreFocus: true }); } else if (look?.open) { done(); look.close(); } else if (panel.open) { done(); panel.close(undefined, { reason: 'escape', restoreFocus: true }); } else if (putOut()) done(); else if (original?.key(e)) done(); else if (aloud?.active) { done(); aloud.stop(); wake({ stay: true }); } else if (fullscreen.on && !ctx.quote) { done(); setFull(false); wake({ stay: true }); } else if (flow.type.turned && !ctx.quote && document.body.classList.contains('book-away')) { done(); wake({ stay: true }); if (flow.active?.page?.contains(document.activeElement) && !inSightOnPage(document.activeElement)) home(); } else if (flow.type.turned && flow.active?.page?.contains(document.activeElement) && !inSightOnPage(document.activeElement)) { done(); home(); } return; }
     if (!typing && e.target.closest?.('.ex-card, .ex-leaf') && !e.altKey && !e.ctrlKey && !e.metaKey) {
@@ -1951,7 +1952,7 @@ export function mount(host, route, ctx) {
   // You come back to an address where you were reading, not looking something up. Its state says at which words: none for the opening of a chapter, and nothing at all when you had not rested there.
   const yours = (r) => { const st = r.state; return r.query?.get?.('at') || r.visit || (st && 'visit' in st) ? false : st ? 'block' in st : !!r.restored; };
   async function show(r, again = () => show(r)) {
-    cameFor = r.query?.get?.('at') || null; named = r.arg; const mine = asked = { coming: true, passage: null };   // the address you came by says it already
+    cameFor = r.query?.get?.('at') || null; named = r.arg; byHistory = Boolean(r.restored); const mine = asked = { coming: true, passage: null };   // the address you came by says it already
     const q = r.query?.get?.('at'), anew = r.query?.get?.('from') === 'start', st = r.state, savedPlace = store.get(KEY.place, null), kept = savedPlace || { textId: store.get(KEY.last, null) }; let id = r.arg && book.chapter(r.arg) ? r.arg : null, p = null; const voice = !!id && r.restored && kept.left === id && !!book.chapter(kept.textId), own = yours(r);
     const visited = visit.comes(anew || !!id && !voice && !!(q || r.visit || (st && 'visit' in st)), voice || own ? null : id, q ? null : st?.visit);
     if (anew) p = { textId: book.chapters[0].id };   // read again from its beginning: until you have read on, the place you had stays, as on a visit
