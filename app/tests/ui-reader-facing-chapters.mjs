@@ -145,8 +145,8 @@ try {
   // A chapter so long that it is laid out a piece at a time, begun on a right page: the empty column before it belongs to
   // the chapter, not to its first piece. One such chapter ends on a right page, one on a left.
   for (const long of [650, 645]) {
-    const sizes = [0, long, 2], title = `Long ${long}`;
-    const { work: book } = await importEpubApi(base, createSampleEpub({ title, author: 'Ada Wick', chapters: sizes.map((n, i) => ({ title: `${title} part ${i + 1}`, body: body(n, i + 1) })) }), `long-${long}.epub`, srv.token);
+    const sizes = [3, long, 2], title = `Long ${long}`;
+    const { work: book } = await importEpubApi(base, createSampleEpub({ title, author: 'Ada Wick', chapters: sizes.map((n, i) => ({ title: `Stretch ${i + 1}`, body: body(n, i + 1) })) }), `long-${long}.epub`, srv.token);
     const got = await (await fetch(`${base}/api/works/${book.id}/texts?include=blocks`, { headers })).json();
     const parts = got.texts || got;
     const all = sizes.flatMap((n, i) => Array.from({ length: n || 1 }, (_, j) => `C${i + 1}P${j + 1}`));
