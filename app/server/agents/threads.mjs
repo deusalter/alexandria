@@ -69,7 +69,6 @@ import {
   buildKnowsReceipt,
   defaultExplainPrompt,
   filterMemoryForHorizon,
-  filterTurnsForHorizon,
   gatherContext,
   normalizeExplainInput,
   saveBookStory,
@@ -1470,6 +1469,25 @@ function memoryForQuestion(archiveDir, agent, { prompt, anchor, ctx, thread }) {
   });
 }
 
+function anchorForOutboundPreview(safeAnchor, resolvedAnchor, knowsCtx) {
+  if (!safeAnchor) return null;
+  if (
+    knowsCtx?.isDay &&
+    knowsCtx.blocks.length > 0 &&
+    !knowsCtx.broadExcluded &&
+    knowsCtx.excludedAnchorRefs?.length > 0 &&
+    !safeAnchor.quote
+  ) {
+    return null;
+  }
+  return {
+    ...safeAnchor,
+    ref: resolvedAnchor.ref || knowsCtx.anchorRef || undefined,
+    workId: knowsCtx.isNote ? undefined : (knowsCtx.workId || resolvedAnchor.workId || undefined),
+    title: knowsCtx.title || resolvedAnchor.ref || undefined,
+  };
+}
+
 /**
  * Preview exactly what passages and memory entries would leave the machine before
  * invoking any agent CLI.
@@ -1515,14 +1533,7 @@ export async function previewConversationOutbound(
     ? filterMemoryForHorizon(rawMemory, { ...knowsCtx, thisBookOnly: Boolean(explainSpec) })
     : rawMemory;
 
-  const anchorForPreview = safeAnchor
-    ? {
-        ...safeAnchor,
-        ref: resolvedAnchor.ref || knowsCtx.anchorRef || undefined,
-        workId: knowsCtx.isNote ? undefined : (knowsCtx.workId || resolvedAnchor.workId || undefined),
-        title: knowsCtx.title || resolvedAnchor.ref || undefined,
-      }
-    : null;
+  const anchorForPreview = anchorForOutboundPreview(safeAnchor, resolvedAnchor, knowsCtx);
 
   const ruleItems = explainSpec || isQuick
     ? []
@@ -1537,6 +1548,9 @@ export async function previewConversationOutbound(
     contextItems: [...knowsCtx.contextItems, ...ruleItems],
     memoryEntries,
   });
+  if (knowsCtx.excludedItems?.length > 0) {
+    preview.excluded = [...(preview.excluded || []), ...knowsCtx.excludedItems];
+  }
   if (existing && Array.isArray(existing.turns) && existing.turns.length > 0) {
     const priorPrivacy = await filterPriorTurnsForPrivacy(archiveDir, existing, existing.turns);
     if (priorPrivacy.excluded.length > 0) {
@@ -1958,14 +1972,7 @@ export async function runConversationTurn(
   const relevantMemory = knowsCtx.isBook && !isQuick
     ? filterMemoryForHorizon(rawMemory, { ...knowsCtx, thisBookOnly: Boolean(explainSpec) })
     : rawMemory;
-  const anchorForPreview = safeAnchor
-    ? {
-        ...safeAnchor,
-        ref: resolvedAnchor.ref || knowsCtx.anchorRef || undefined,
-        workId: knowsCtx.isNote ? undefined : (knowsCtx.workId || resolvedAnchor.workId || undefined),
-        title: knowsCtx.title || resolvedAnchor.ref || undefined,
-      }
-    : null;
+  const anchorForPreview = anchorForOutboundPreview(safeAnchor, resolvedAnchor, knowsCtx);
   const anchorForPrompt = anchorForPreview && knowsCtx.anchorLeftOut
     ? { ...anchorForPreview, quote: '' }
     : anchorForPreview;
@@ -2026,7 +2033,21 @@ export async function runConversationTurn(
             mentionedChapters: (knowsCtx.mentionedChapters || []).filter((ch) => allowedRefs.has(ch.ref)),
             namedNotes: (knowsCtx.namedNotes || []).filter((n) => allowedRefs.has(n.ref)),
           }
-        : null;
+        : knowsCtx.isDay
+          ? {
+              ...knowsCtx,
+              blocks: knowsCtx.blocks.filter((b) => allowedRefs.has(b.ref)),
+              days: knowsCtx.days
+                .map((d) => ({
+                  ...d,
+                  entries: d.entries.filter((x) => allowedRefs.has(x.ref)),
+                  notes: d.notes.filter((x) => allowedRefs.has(x.ref)),
+                  marks: d.marks.filter((x) => allowedRefs.has(x.ref)),
+                  answers: d.answers.filter((x) => allowedRefs.has(x.ref)),
+                }))
+                .filter((d) => d.entries.length || d.notes.length || d.marks.length || d.answers.length),
+            }
+          : null;
   const safeKnowsReceipt = safeKnowsCtx?.isBook && safeKnowsCtx.knows
     ? buildKnowsReceipt({
         workId: safeKnowsCtx.workId,
@@ -2051,6 +2072,7 @@ export async function runConversationTurn(
           items: safeKnowsCtx.knows.items.filter((it) => it.kind === 'chapter' || (it.kind === 'note' && it.part === 'a') || it.leftOut || allowedRefs.has(it.ref)),
         }
       : null;
+  let turnKnowsReceipt = safeKnowsReceipt;
   const explainCtx = explainSpec ? knowsCtx : null;
   const about = isQuick ? null : await listAboutYou(resolvedArchiveDir); // it is told when this is not the whole list
   const keptBack = isQuick ? 0 : about.stays.length + about.goes.filter((e) => !safeMemory.some((m) => m.id === e.id)).length;
@@ -2159,7 +2181,7 @@ export async function runConversationTurn(
       purpose: useQuickContext ? 'quick' : 'conversation',
       place: resolvedPlace,
       items: preview.willSend,
-      excluded: [...(preview.excluded || []), ...keptOfPage],
+      excluded: [...(preview.excluded || []), ...(knowsCtx.excludedItems || []), ...keptOfPage],
       promptChars: effectivePrompt.length,
     });
     if (typeof onEvent === 'function') {
@@ -2192,7 +2214,7 @@ export async function runConversationTurn(
         at: new Date().toISOString(),
         status: 'done',
         ...(reportedModel ? { model: reportedModel } : {}),
-        ...(safeKnowsReceipt ? { knows: safeKnowsReceipt } : {}),
+        ...(turnKnowsReceipt ? { knows: turnKnowsReceipt } : {}),
       },
       route: answeredRoute(route, agent, effectiveModel, reportedModel),
       ...(safeKnowsReceipt ? { knows: safeKnowsReceipt } : {}),
@@ -2212,7 +2234,23 @@ export async function runConversationTurn(
   let priorRetryText = '';
   let askForCrux = false;
 
-  const turnAnchor = compactTurnAnchor(anchorForPreview || resolvedAnchor);
+  const openDayEntries = knowsCtx.isDay ? safeContextBlocks.filter((b) => b.kind === 'memory') : [];
+  const effectiveAnchorForRecord = (
+    knowsCtx.isDay &&
+    knowsCtx.excludedAnchorRefs?.length > 0 &&
+    safeContextBlocks.length > 0 &&
+    !knowsCtx.broadExcluded &&
+    !safeAnchor?.quote
+  )
+    ? (openDayEntries.length === 1
+        ? { ref: openDayEntries[0].ref }
+        : openDayEntries.length > 1
+          ? { refs: openDayEntries.map((b) => b.ref) }
+          : safeContextBlocks.length === 1
+            ? { ref: safeContextBlocks[0].ref }
+            : { refs: safeContextBlocks.map((b) => b.ref) })
+    : (anchorForPreview || resolvedAnchor);
+  const turnAnchor = compactTurnAnchor(effectiveAnchorForRecord);
 
   await withArchiveLock(resolvedArchiveDir, 'summons', async () => {
     if (!existingThread) {
@@ -2253,7 +2291,7 @@ export async function runConversationTurn(
         place: resolvedPlace,
         agent,
         participants: [agent],
-        anchor: resolvedAnchor || { ref: resolvedPlace, quote: '' },
+        anchor: effectiveAnchorForRecord || { ref: resolvedPlace, quote: '' },
         prompt: effectivePrompt,
         response: [],
         turns: [humanTurn, agentTurn],
@@ -2389,10 +2427,63 @@ export async function runConversationTurn(
   });
 
   try {
-    // Re-check earlier turns against current privacy exclusions AND current book reading horizon
-    // so material marked private or answered at a wider horizon is never re-sent in follow-ups.
-    const priorPrivacy = await filterPriorTurnsForPrivacy(resolvedArchiveDir, thread, priorTurnsForPrompt);
-    priorTurnsForPrompt = filterTurnsForHorizon(priorPrivacy.allowed, safeKnowsCtx);
+    // Re-check earlier turns against current privacy exclusions and per-book leave-outs.
+    // Turns of the very conversation being continued always go along (the person has read them);
+    // the book horizon rule continues to hold for other conversations and for the book's text.
+    const priorBeforePrivacy = priorTurnsForPrompt;
+    const priorPrivacy = await filterPriorTurnsForPrivacy(resolvedArchiveDir, thread, priorBeforePrivacy);
+    priorTurnsForPrompt = priorPrivacy.allowed;
+    if (priorPrivacy.excluded.length > 0) {
+      const droppedAnswers = priorBeforePrivacy.filter((t) => t && t.by !== 'you' && priorPrivacy.excludedIds.has(t.id)).length;
+      const droppedCount = droppedAnswers || priorPrivacy.excluded.length;
+      const droppedNoun = droppedAnswers > 0
+        ? (droppedCount === 1 ? 'earlier answer' : 'earlier answers')
+        : (droppedCount === 1 ? 'earlier turn' : 'earlier turns');
+      const anyPrivate = priorPrivacy.excluded.some((e) => !e.leftOut);
+      const droppedSummary = anyPrivate
+        ? `${droppedCount} ${droppedNoun} stayed out (private)`
+        : `${droppedCount} ${droppedNoun} left out`;
+      const droppedItems = [];
+      if (anyPrivate) {
+        droppedItems.push({
+          kind: 'question',
+          part: 'b',
+          ref: null,
+          label: droppedSummary,
+          href: null,
+          leftOut: true,
+        });
+      }
+      const seenLo = new Set();
+      for (const ex of priorPrivacy.excluded) {
+        if (!ex.leftOut?.ref || seenLo.has(ex.leftOut.ref)) continue;
+        seenLo.add(ex.leftOut.ref);
+        droppedItems.push({
+          kind: ex.leftOut.kind || 'chapter',
+          part: 'b',
+          ref: ex.leftOut.ref,
+          label: `${ex.leftOut.label || ex.leftOut.ref} (left out)`,
+          href: null,
+          leftOut: true,
+        });
+      }
+      if (turnKnowsReceipt) {
+        turnKnowsReceipt = {
+          ...turnKnowsReceipt,
+          summary: [turnKnowsReceipt.summary, droppedSummary].filter(Boolean).join(', '),
+          items: [...(turnKnowsReceipt.items || []), ...droppedItems],
+        };
+      } else {
+        turnKnowsReceipt = {
+          workId: safeKnowsCtx?.workId || null,
+          horizon: null,
+          mode: knowsMode,
+          summary: droppedSummary,
+          sizes: safeKnowsCtx?.sizes || { a: 0, b: 0, c: 0, d: 0, e: 0, total: 0 },
+          items: droppedItems,
+        };
+      }
+    }
 
     // Record exact outbound transmission (including archive context and prior turns) before streaming starts.
     const ledgerItems = [...preview.willSend];
@@ -2457,7 +2548,7 @@ export async function runConversationTurn(
       threadId: thread.id,
       place: resolvedPlace,
       items: ledgerItems,
-      excluded: [...(preview.excluded || []), ...priorPrivacy.excluded, ...keptOfPage],
+      excluded: [...(preview.excluded || []), ...(knowsCtx.excludedItems || []), ...priorPrivacy.excluded, ...keptOfPage],
       promptChars: effectivePrompt.length,
     });
 
@@ -2678,7 +2769,7 @@ export async function runConversationTurn(
         status: 'done',
         outboundId: outboundRecord.id,
         ...(reportedModel ? { model: reportedModel } : {}),
-        ...(safeKnowsReceipt ? { knows: safeKnowsReceipt } : {}),
+        ...(turnKnowsReceipt ? { knows: turnKnowsReceipt } : {}),
         ...(arrangementRecord ? { arrangementId: arrangementRecord.id } : {}),
         ...(validDirectives.length > 0 ? { directives: validDirectives } : {}),
         ...(refusedDirectives.length > 0 ? { refused: refusedDirectives } : {}),
@@ -2764,7 +2855,7 @@ export async function runConversationTurn(
       memoryUpdates: memoryResult.applied,
       memoryRefused: memoryResult.refused,
       outbound: outboundRecord,
-      ...(safeKnowsReceipt ? { knows: safeKnowsReceipt } : {}),
+      ...(turnKnowsReceipt ? { knows: turnKnowsReceipt } : {}),
       ...(explainSpec || savedStory ? { storyUpdated: Boolean(savedStory) } : {}),
       ms,
     };
