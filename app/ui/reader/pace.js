@@ -129,7 +129,9 @@ export function readingTime({ ctx, book, flow, root, sight, place, tail = place,
       return { text: `${t} left in this book`, merged: false };
     }
     const chWords = (activeCh && ctx.A.get(activeCh.id)?.words) || 2400;
-    const t = duration(chWords, estRate) || '5 min';
+    const frac = Math.max(0, Math.min(0.95, Number(flow.progressOf?.(activeCh)) || 0));
+    const remWords = Math.max(80, Math.round(chWords * (1 - frac)));
+    const t = duration(remWords, estRate) || '5 min';
     if (pages > 0) {
       return { text: `${pages.toLocaleString('en-US')} ${pages === 1 ? 'page' : 'pages'}, ${t} left in this chapter`, merged: true };
     }

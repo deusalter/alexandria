@@ -342,16 +342,16 @@ export function mount(host, route, ctx) {
     if (coreFits) {
       const avail = Math.max(0, freeW - pRect.width);
       const fs = parseFloat(getComputedStyle(place).fontSize) || 14;
-      const dotW = Math.ceil(fs * 1.15);
-      const candleW = Math.ceil(fs * 1.35);
+      const dotW = Math.ceil(fs * 0.95);
+      const candleW = Math.ceil(fs * 1.25);
       const ps = pace?.state?.() || { keep: false, answered: true, hasTime: false, merged: false, hasYear: false, currentText: '', estTime: null };
       const hasLeft = !leftEl.hidden && Boolean(leftEl.textContent.trim());
       const leftW = hasLeft ? (dotW + measureFootText(leftEl.textContent.trim())) : 0;
       const wantTime = Boolean(ps.hasTime || (ps.keep && !ps.answered && ps.estTime));
       const timeObj = ps.hasTime ? { text: ps.currentText, merged: ps.merged } : (wantTime ? ps.estTime : null);
-      const timeBtnW = timeObj?.text ? (dotW + measureFootText(timeObj.text) + Math.ceil(fs * 0.45)) : 0;
+      const timeBtnW = timeObj?.text ? (dotW + measureFootText(timeObj.text) + Math.ceil(fs * 0.25)) : 0;
       const wantYear = Boolean(ps.hasYear || (ps.keep && !ps.answered));
-      const yearW = wantYear ? (wantTime ? candleW : (dotW + candleW + measureFootText('Your reading') + Math.ceil(fs * 0.25))) : 0;
+      const yearW = wantYear ? (wantTime ? candleW : (dotW + candleW + measureFootText('Your reading') + Math.ceil(fs * 0.2))) : 0;
       const estAllW = wantTime ? ((timeObj?.merged ? timeBtnW : leftW + timeBtnW) + yearW) : (leftW + yearW);
       const estNoYearW = wantTime ? (timeObj?.merged ? timeBtnW : leftW + timeBtnW) : leftW;
       const liveW = () => (tailEl.isConnected ? tailEl.offsetWidth : 0);
