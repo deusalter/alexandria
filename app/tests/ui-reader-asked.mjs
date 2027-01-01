@@ -35,23 +35,27 @@ const SIZES = [[1280, 800], [1920, 1080]];
 for (const [w, h] of SIZES) await check(`where pages turn, the answer stands on the page of its words: ${w}×${h}`, async () => {
   asked({}); await t.restart(); let p = await open({ w, h, turned: true }); const x = await across(p), { block } = x; await p.close(); ok(x, 'no paragraph goes on over the turn');
   const it = { head: { block, quote: x.head }, before: { block, quote: x.before }, after: { block, quote: x.after }, lost: { block, quote: 'words that are not in it' }, long: { block, quote: x.after.replaceAll(' ', '\n') } };
-  asked(it); await t.restart(); p = await open({ w, h, turned: true }); await p.waitForFunction(() => document.querySelectorAll('.margin.left .gloss').length === 5);
+  asked(it); await t.restart(); p = await open({ w, h, turned: true }); await p.waitForFunction(() => document.querySelectorAll('.margin .gloss').length === 5);
   const all = async () => Object.fromEntries(await Promise.all(Object.entries(it).map(async ([id, a]) => [id, await stands(p, id, id === 'long' ? it.after : id === 'head' || id === 'lost' ? { block } : a)])));
   const first = await p.evaluate(() => AX.state.page.flow.place().sheet), here = { head: 0, before: 0, after: 'out of sight', lost: 0, long: 'out of sight' }, next = { head: 'out of sight', before: 'out of sight', after: 0, lost: 'out of sight', long: 0 };
   equal(first, 1, 'the first page'); equal(await all(), here, 'where the paragraph begins'); await turn(p, 1); equal(await all(), next, 'where it goes on');
   // Opened there and closed again it is where it was.
-  await p.locator('.margin.left .gloss:not([hidden]) .gloss-toggle').first().click(); await p.waitForSelector('.dlg'); /* where no agent is installed there is no line to write in */ await p.keyboard.press('Escape'); await p.waitForSelector('.dlg', { state: 'detached' }); await settle(p);
-  equal(await p.locator('.margin.left .gloss:not([hidden])').count(), 2, 'both are still there'); await turn(p, -1); equal(await p.locator('.margin.left .gloss:not([hidden])').count(), 3, 'and the others on the page before');
+  await p.locator('.margin .gloss:not([hidden]) .gloss-toggle').first().click(); await p.waitForSelector('.dlg'); /* where no agent is installed there is no line to write in */ await p.keyboard.press('Escape'); await p.waitForSelector('.dlg', { state: 'detached' }); await settle(p);
+  equal(await p.locator('.margin .gloss:not([hidden])').count(), 2, 'both are still there'); await turn(p, -1); equal(await p.locator('.margin .gloss:not([hidden])').count(), 3, 'and the others on the page before');
 });
-await check('on two pages, the number of an answer stands before the line of its words, outside of the text', async () => {
+await check('on two pages, an answer about the right page stands in the right margin beside its words, with a line and no number', async () => {
   asked({}); await t.restart(); const size = { w: 1920, h: 1080, turned: true }; let p = await open(size);
   const x = await p.evaluate(async () => { const { rangeOf } = await import('/ui/reader/offsets.js'), P = AX.state.page, c = P.col.getBoundingClientRect(), mid = (c.left + c.right) / 2;
     for (const { el } of P.blocks.values()) { const words = [...(el._text || '').matchAll(/\S+/g)], in_ = words.map((w) => { const r = rangeOf(el, w.index, w.index + 1).getClientRects()[0]; return r && r.left > mid && r.left < c.right ? r : null; }), a = in_.findIndex((r) => r && r.left > mid + 150), b = in_.findIndex((r, i) => i > a && r && r.left > mid + 150 && r.top > in_[a].top + 150);
       const five = (n) => el._text.slice(words[n].index, words[Math.min(n + 7, words.length - 1)].index); if (a > 0 && b > 0) return { block: el.dataset.block, one: five(a), two: five(b) }; } });
-  await p.close(); ok(x, 'a long paragraph on the right page'); asked({ one: { block: x.block, quote: x.one }, two: { block: x.block, quote: x.two } }); await t.restart(); p = await open(size); await p.waitForFunction(() => document.querySelectorAll('.margin.left .gloss').length === 2);
-  const got = await p.evaluate(async ([block, ...quotes]) => { const { rangeOf } = await import('/ui/reader/offsets.js'), P = AX.state.page, { el } = P.blocks.get(block), c = P.col.getBoundingClientRect(), edge = [...el.getClientRects()].find((r) => r.left > (c.left + c.right) / 2).left;
-    const nos = [...P.tethers.querySelectorAll('.no')].map((n) => ({ n: n.textContent, r: n.getBoundingClientRect() })).sort((a, b) => a.r.top - b.r.top); return nos.map(({ n, r }, i) => { const at = el._text.indexOf(quotes[i]), line = rangeOf(el, at, at + 1).getClientRects()[0]; return [n, r.right <= edge, r.top < line.bottom && r.bottom > line.top]; }); }, [x.block, x.one, x.two]);
-  equal(got, [['1', true, true], ['2', true, true]], 'number, clear of the text, on the line');
+  await p.close(); ok(x, 'a long paragraph on the right page'); asked({ one: { block: x.block, quote: x.one }, two: { block: x.block, quote: x.two } }); await t.restart(); p = await open(size); await p.waitForFunction(() => document.querySelectorAll('.margin.right .gloss:not([hidden])').length === 2);
+  const got = await p.evaluate(() => ({
+    left: document.querySelectorAll('.margin.left .gloss:not([hidden])').length,
+    right: document.querySelectorAll('.margin.right .gloss:not([hidden])').length,
+    tethers: document.querySelectorAll('.tethers .tether.agent.on-right').length,
+    nos: document.querySelectorAll('.tethers .no, .who-no').length,
+  }));
+  equal(got, { left: 0, right: 2, tethers: 2, nos: 0 }, 'both stand in the right margin with tethers and no numbers');
 });
 await check('where the text scrolls it stands beside its words too, and at the head of the paragraph when they are not found', async () => {
   asked({}); await t.restart(); let p = await open({ turned: true }); const x = await across(p), { block } = x; await p.close();

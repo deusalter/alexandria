@@ -10,6 +10,7 @@ import {
   importEpubApi,
   waitForCondition,
   authenticateContext,
+  nav,
 } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -88,7 +89,7 @@ try {
   // 1. Graph opens and draws its default graph
   await runner.check('Graph: opens and draws default graph iframe', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#graph`, { waitUntil: 'load' });
-    await page.waitForSelector('.page.graph .gfoot-which', { timeout: 6000 });
+    await page.waitForSelector('.page.graph .gfoot', { timeout: 6000 });
     await page.waitForSelector('#graph-host[data-state="ready"]', { timeout: 15000 });
     const defaultId = await page.evaluate(() => document.getElementById('graph-host')?.dataset.graph);
     if (!defaultId) throw new Error('Default graph id not set on #graph-host');
@@ -97,21 +98,17 @@ try {
 
   // 2. Chooser switches among all five graphs and each draws
   await runner.check('Graph: chooser switches among all five graphs and each draws', async () => {
-    await page.locator('.gfoot-which').click();
-    await page.waitForSelector('.mind-menu button', { timeout: 4000 });
-    const names = (await page.locator('.mind-menu button').allTextContents()).join(', ');
+    const names = (await nav.graphNames(page)).join(', ');
     for (const g of FIVE_GRAPHS) {
       if (!names.includes(g.name)) {
         throw new Error(`Graph chooser missing "${g.name}"; found: ${names}`);
       }
     }
-    await page.keyboard.press('Escape');
 
     // Visit all five graphs, ending on celestial for the open & arrange checks
     const order = ['cloisonne', 'murmuration', 'pixelfield', 'planet', 'celestial'];
     for (const id of order) {
-      await page.locator('.gfoot-which').click();
-      await page.locator('.mind-menu button', { hasText: FIVE_GRAPHS.find(g => g.id === id).name }).click();
+      await nav.graph(page, id);
       await waitForActiveGraphDrawn(page, id);
     }
   });
@@ -139,7 +136,7 @@ try {
     await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
 
     // Come back to Graph via Back button
-    await page.locator('#back').click();
+    await nav.clickHead(page, '#back');
     await page.waitForFunction(
       () => location.hash === '#graph' && document.querySelector('.page.graph') !== null,
       undefined,

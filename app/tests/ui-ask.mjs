@@ -8,7 +8,7 @@ import path from 'node:path';
 import { getConversation, handleSummon, withMemory } from '../server/agents.mjs';
 import { hearAnswer, stopAnswer } from '../server/agents/going-on.mjs';
 import { addMemoryEntry, getMemoryEntry } from '../server/memory/index.mjs';
-import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, waitForCondition } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, waitForCondition, nav } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -247,6 +247,28 @@ try {
     await page.evaluate(async () => (await import('/ui/js/archive.js')).refresh());
     await page.keyboard.press('Escape');
     await slip.waitFor();
+    // Same-frame Escape during a full redraw while opened out lands cleanly on the margin slip (neither closing both nor staying opened out).
+    await page.click('.dl-foot >> text=Open out');
+    await page.waitForSelector('.dl-out');
+    await page.evaluate(async () => {
+      const { redraw } = await import('/ui/js/router.js');
+      redraw({ keepScroll: false });
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    await slip.waitFor();
+    must((await page.locator('.dl-out').count()) === 0, 'opened-out leaf stayed open after same-frame redraw + Esc');
+    // A redraw while opened out keeps the opened-out leaf open so a subsequent Esc returns to the margin slip instead of closing both.
+    await page.click('.dl-foot >> text=Open out');
+    await page.waitForSelector('.dl-out');
+    await page.evaluate(async () => {
+      const { redraw } = await import('/ui/js/router.js');
+      redraw({ keepScroll: false });
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    });
+    await page.waitForSelector('.dl-out');
+    await page.keyboard.press('Escape');
+    await slip.waitFor();
+    must((await page.locator('.dl-out').count()) === 0, 'opened-out leaf stayed open after post-redraw Esc');
     must(
       asked.at(-1).threadId === asked.at(-2).threadId && asked.at(-1).agent === 'claude' && asked.at(-1).prompt === 'Where?',
       'the follow-up',
@@ -551,9 +573,9 @@ try {
     await page.waitForSelector('.dl-foot >> text=Stop');
     await page.click('.dlg .dl-close');
     await page.waitForSelector('.margin.left .gloss');
-    await page.click('#places a[href="#library"]');
+    await nav.place(page, '#library');
     await page.waitForFunction(() => document.documentElement.dataset.surface === 'library');
-    await page.click('#places a[href="#reader"]');
+    await nav.place(page, '#reader');
     await page.waitForSelector('.margin.left .gloss button');
     await page.locator('.margin.left .gloss button').click();
     await slip.waitFor();
@@ -593,9 +615,9 @@ try {
     must((await page.locator('.dl-again').count()) === 1, 'an answer you stopped is said to be coming');
     await page.click('.dlg .dl-close');
     // Nor when you have been somewhere else, and the margin has only what the archive says of it.
-    await page.click('#places a[href="#library"]');
+    await nav.place(page, '#library');
     await page.waitForFunction(() => document.documentElement.dataset.surface === 'library');
-    await page.click('#places a[href="#reader"]');
+    await nav.place(page, '#reader');
     reads = 0;
     await page.locator('.margin.left .gloss button').click();
     await slip.waitFor();
@@ -828,15 +850,16 @@ try {
   });
 
   await runner.check('closed, it gives the keyboard back to where it was, however it was opened and closed', async () => {
+    const dlg = page.locator('.margin.left .dlg, .at-leaf.dl-leaf .dlg');
     const on = () => page.evaluate(() => { const e = document.activeElement; return e.closest('.gloss') ? 'gloss' : e.id || e.className.split(' ')[0] || e.tagName; });
     const opened = async how => {
       await page.waitForTimeout(760); // a letter pressed at once would be taken for typing
       await how();
-      await slip.waitFor();
+      await dlg.waitFor();
     };
     const closed = async (how, where, what) => {
       await how();
-      await slip.waitFor({ state: 'detached' });
+      await dlg.waitFor({ state: 'detached' });
       must((await on()) === where, `${what}: the keyboard is at ${await on()}`);
     };
     const esc = () => page.keyboard.press('Escape'), x = () => page.click('.dlg > .dl-close');
@@ -845,12 +868,14 @@ try {
     await closed(esc, 'column', 'Esc, on the page');
     await opened(() => page.keyboard.press('@'));
     await closed(x, 'column', '×, on the page');
-    await opened(() => page.click('#ask'));
+    await opened(() => nav.clickHead(page, '#ask'));
     await closed(esc, 'column', 'opened with the pointer'); // on the button, Space would open it again instead of turning the page
+    await nav.show(page);
     await page.keyboard.press('Tab');
     await page.locator('#ask').focus();
     await opened(() => page.keyboard.press('Enter'));
     await closed(esc, 'ask', 'from the bar');
+    await nav.hide(page);
     await page.locator('.margin.left .gloss button').first().focus();
     await opened(() => page.keyboard.press('Enter'));
     await closed(esc, 'gloss', 'from an answer in the margin');
@@ -979,7 +1004,7 @@ try {
         return [b.dataset.block, all[i + 1].dataset.block];
       }, left);
       await page.waitForTimeout(200);
-      await page.locator('.tool', { hasText: 'Ask' }).click();
+      await nav.clickHead(page, '#ask');
       await page.waitForSelector('.dlg .asked, .page-run .asked');
       const is = await page.evaluate(() => document.querySelector('.page-run .asked').closest('[data-block]').dataset.block);
       await page.keyboard.press('Escape');
@@ -1210,6 +1235,108 @@ try {
       }),
     );
     must(JSON.stringify(marks) === JSON.stringify([['It was so. It was so. ', 'It was so.'], ['', 'It was']]), `marked is ${JSON.stringify(marks)}`);
+  });
+  await runner.check('in Library, Graph and Settings, pressing beside or Esc closes Ask softly, keeps typed words, and lets a streaming answer finish', async () => {
+    here = ['claude'];
+    const clickBare = async () => {
+      const pt = await page.evaluate(() => {
+        const main = document.getElementById('main')?.getBoundingClientRect() || { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+        for (let y = Math.round(main.bottom - 32); y > Math.round(main.top + 40); y -= 48) {
+          for (let x = Math.round(main.left + 32); x < Math.round(main.right - 32); x += 80) {
+            const el = document.elementFromPoint(x, y);
+            if (el && !el.closest('#head, .dl-dock, button, a, input, textarea, [role=option], [role=button]')) return { x, y };
+          }
+        }
+        return { x: Math.round(main.left + 40), y: Math.round(main.bottom - 32) };
+      });
+      await page.mouse.click(pt.x, pt.y);
+    };
+    // Library: press beside closes softly, preserves unsent text, and Esc closes
+    await at('library');
+    await page.waitForSelector('.page.library .shelf');
+    await nav.clickHead(page, '#ask');
+    await page.waitForSelector('.dl-dock.ov .dl-line:focus');
+    await page.locator('.dl-line').fill('Keep this library draft');
+    await clickBare();
+    await page.waitForSelector('.dl-dock', { state: 'detached' });
+    await nav.clickHead(page, '#ask');
+    await page.waitForSelector('.dl-dock .dl-line:focus');
+    must((await page.locator('.dl-line').inputValue()) === 'Keep this library draft', 'typed words lost on press beside in Library');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dl-dock', { state: 'detached' });
+
+    // Streaming answer on Library: press beside closes the box without cancelling the question; answer finishes and is kept
+    let finishStream = null;
+    next = { text: 'The library holds one book on the coast.', after: new Promise(r => (finishStream = r)) };
+    await nav.clickHead(page, '#ask');
+    await page.waitForSelector('.dl-dock .dl-line:focus');
+    await page.locator('.dl-line').fill('What is on the shelf?');
+    await page.locator('.dl-line').press('Enter');
+    await page.waitForSelector('.dl-dock .ans-pulse');
+    await clickBare();
+    await page.waitForSelector('.dl-dock', { state: 'detached' });
+    finishStream();
+    await waitForCondition(() => page.evaluate(() => {
+      const last = window.AX?.store?.get('lastAnswer', null);
+      return Boolean(last?.id && window.ALEXANDRIA?.get?.(last.id));
+    }), 10000);
+    const savedId = await page.evaluate(() => window.AX.store.get('lastAnswer', null)?.id);
+    must(savedId && /coast/.test(JSON.stringify(kept(savedId))), 'streaming answer did not complete after press beside');
+
+    // Settings: press beside closes and keeps typed words; Esc closes
+    await at('settings/look');
+    await page.waitForSelector('.page.settings');
+    await nav.clickHead(page, '#ask');
+    await page.waitForSelector('.dl-dock .dl-line:focus');
+    await page.locator('.dl-line').fill('Settings draft');
+    await clickBare();
+    await page.waitForSelector('.dl-dock', { state: 'detached' });
+    await nav.clickHead(page, '#ask');
+    await page.waitForSelector('.dl-dock .dl-line:focus');
+    must((await page.locator('.dl-line').inputValue()) === 'Settings draft', 'typed words lost on press beside in Settings');
+    await page.locator('.dl-line').fill('');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dl-dock', { state: 'detached' });
+
+    // Graph: press on the ground closes Ask softly; Esc from inside Graph closes Ask before Graph uses Esc
+    await at('graph');
+    await page.waitForSelector('#graph-host.on[data-state="ready"]', { timeout: 15000 });
+    await nav.clickHead(page, '#ask');
+    await page.waitForSelector('.dl-dock .dl-line:focus');
+    await page.locator('.dl-line').fill('Graph draft');
+    await clickBare();
+    await page.waitForSelector('.dl-dock', { state: 'detached' });
+    await nav.clickHead(page, '#ask');
+    await page.waitForSelector('.dl-dock .dl-line:focus');
+    must((await page.locator('.dl-line').inputValue()) === 'Graph draft', 'typed words lost on press beside in Graph');
+    // Move focus into the Graph iframe and press Escape: Ask closes first
+    await page.evaluate(() => {
+      const f = document.querySelector('iframe.graph-frame');
+      f?.focus();
+      f?.contentWindow?.focus();
+    });
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dl-dock', { state: 'detached' });
+    await nav.clickHead(page, '#ask');
+    await page.waitForSelector('.dl-dock .dl-line:focus');
+    await page.locator('.dl-line').fill('');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dl-dock', { state: 'detached' });
+
+    // With normal motion (leaving transition active), @ then Esc at once then / opens Search immediately
+    await at('morning');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    try {
+      await page.keyboard.press('@');
+      await page.waitForSelector('.dl-dock .dl-line:focus');
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('/');
+      await page.waitForFunction(() => document.activeElement?.matches('#finder input, input'));
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('#finder', { state: 'hidden' });
+    } finally {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+    }
   });
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {

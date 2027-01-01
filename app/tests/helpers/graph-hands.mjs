@@ -42,7 +42,7 @@ async function open(name, app = true) {
     };
     addEventListener('message', e => e.data?.type === 'graph.ready' && (window.isReady = true));
   });
-  await page.goto(`${srv.baseUrl}/ui/graphs/${name}/index.html?embed=1&calm=0${app ? '&hosted=1' : ''}`, { waitUntil: 'commit' });
+  await page.goto(`${srv.baseUrl}/ui/graphs/${name}/index.html?embed=1&calm=0&hour=12${app ? '&hosted=1' : ''}`, { waitUntil: 'commit' });
   await page.waitForFunction(app => (app ? window.isReady : window.graph?.direct), app);
   await page.mouse.move(320, 210);
   await rests(page);
