@@ -11,6 +11,7 @@ import { preserveAnswerScroll, renderAnswerInto } from './mind/answer-md.js';
 import { chosenModel, signatureParts } from './models.js';
 import { registerOverlay } from './overlay.js';
 import { announce, toast, whyNow } from './pieces.js';
+import { go } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { askServer, newRun, stopRun } from './stream.js';
@@ -21,6 +22,12 @@ import { rangeOf, wordsIn } from '../reader/offsets.js';
 const WIDE_MARGIN = 220;
 let active = null; // current open Explain session
 const keptTitles = new Set();
+let lastPointer = null;
+if (typeof addEventListener === 'function') {
+  addEventListener('pointerdown', (e) => {
+    lastPointer = { x: e.clientX, y: e.clientY, t: performance.now() };
+  }, { capture: true, passive: true });
+}
 
 const draftStorageKey = () => 'alexandria:explain-drafts:' + ((typeof window !== 'undefined' && window.ALEXANDRIA_STATE_META?.archive) || 'default');
 function readDrafts() {
@@ -183,10 +190,13 @@ export function explainGloss(s, onOpen) {
  */
 export function openExplain(opts = {}) {
   if (active && opts.saved?.id && active.id === opts.saved.id && opts.from?.closest?.('.ex-sign.is-sign-open')) {
+    if (performance.now() - (active.openedAt || 0) < 450) return active;
     active.close({ reason: 'toggle' });
     return null;
   }
   if (active) active.close({ reason: 'replace', silent: true });
+  const openedAt = performance.now();
+  const originPt = lastPointer && (openedAt - lastPointer.t < 450) ? { x: lastPointer.x, y: lastPointer.y } : null;
 
   const {
     host = document.body,
@@ -934,13 +944,43 @@ export function openExplain(opts = {}) {
       },
     };
 
+    const reopenSavedExplain = async () => {
+      const savedNow = session.id ? A.get(session.id) : null;
+      const targetTextId = savedNow?.anchor?.textId || textId;
+      const targetBlock = savedNow?.anchor?.block || blockId;
+      if (targetTextId && state.route.surface === 'reader' && state.place?.jumpTo) {
+        await state.place.jumpTo({
+          textId: targetTextId,
+          block: targetBlock,
+          ...(Number.isInteger(savedNow?.anchor?.start ?? startOffset) ? { start: savedNow?.anchor?.start ?? startOffset } : {}),
+        });
+        if (savedNow) state.place.explainSaved?.(savedNow);
+        return;
+      }
+      if (targetTextId) {
+        const hash = `#reader/${targetTextId}${targetBlock ? '?at=' + targetBlock : ''}`;
+        if (state.route.hash !== hash) go(hash);
+        if (state.place?.arriving) await state.place.arriving;
+        else await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        if (savedNow) state.place?.explainSaved?.(savedNow);
+      }
+    };
+
     const finish = (status, errMsg = '') => {
       if (session.run === run) session.run = null;
       aTurn.status = status;
       if (errMsg && status === 'failed') aTurn.error = errMsg;
       if (session.id) updateCorpusSummary(null);
       if (session.closed) {
-        if (status === 'done') putSignInMargin();
+        if (status === 'done') {
+          putSignInMargin();
+          toast(
+            `${agentName(agent)} answered.`,
+            6000,
+            session.id ? { label: 'Show', run: reopenSavedExplain } : null,
+            { keepAcrossPlaces: true },
+          );
+        }
         return;
       }
       renderHead();
@@ -1092,7 +1132,6 @@ export function openExplain(opts = {}) {
       bounds: boundsFn,
       preferMargin: Boolean(spread),
       marginRects: spread ? () => visibleReadingRectsOf(P) : null,
-      preferFacing: Boolean(spread),
       snapLines: true,
       label: 'Explanation',
       className: 'ex-leaf',
@@ -1118,7 +1157,14 @@ export function openExplain(opts = {}) {
       group: 'explain',
       dismissOutside: true,
       handleFocus: false,
-      ignoreOutside: (target) => Boolean(target.closest?.('.selbar, .ex-sign')),
+      ignoreOutside: (target, ev) => {
+        if (ev && originPt && (performance.now() - openedAt < 450) && Math.hypot(ev.clientX - originPt.x, ev.clientY - originPt.y) <= 12) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          return true;
+        }
+        return Boolean(target.closest?.('.selbar, .ex-sign'));
+      },
       isOpen: () => !session.closed && Boolean(session.rootEl?.isConnected),
       onClose: ({ reason }) => {
         if (!session.closed) close({ reason, outside: reason === 'outside-page' || reason === 'outside-control' });
@@ -1237,6 +1283,7 @@ export function openExplain(opts = {}) {
     close,
     running,
     stop,
+    openedAt,
     passage: session.passage,
     get id() { return session.id; },
   };

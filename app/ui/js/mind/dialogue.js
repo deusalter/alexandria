@@ -267,8 +267,7 @@ export function dialogue(act) {
         renderFoot();
         foot.querySelector('.dl-more')?.focus({ preventScroll: true });
         if (act.grown) act.grown();
-      } else if (running()) act.stop();
-      else { cleanupWordLook(); act.close(); }
+      } else { cleanupWordLook(); act.close(); }
     }
     // The keys of the page are not for somebody writing; what is held and leads elsewhere from everywhere, such as Ctrl K, is.
     if (!heldKey(e) || !commandOf(keyName(e))) e.stopPropagation();
@@ -430,6 +429,7 @@ export function dialogue(act) {
     const body = renderAnswerInto(h('div', { class: 'ans-body' }), t.text);
     bodies.set(t, body);
     if (t.status === 'streaming' && !t.text) body.append(h('span', { class: 'ans-pulse', role: 'img', 'aria-label': 'Thinking' }));
+    if (t.status === 'stopped') body.append(h('p', { class: 'dl-stopped label' }, 'Stopped.'));
     if (t.status === 'failed') body.append(h('p', { class: 'dl-failed' }, t.shut ? act.named(t.shut) + ' is private.' : t.leftOut ? `${t.leftOut.label || 'This'} is left out for this book.` : whyNow(t.error || 'No answer came.', t.at)));
     const sig = signatureParts(t.by, t.model);
     const otherButtons = !t.shut && !t.leftOut && retryOthers.length
@@ -469,14 +469,14 @@ export function dialogue(act) {
   }
   function exchange(x, i, all, retryOthers = []) {
     const key = x.asked ? x.asked.id : 'first';
-    if (i < all.length - 1 && !x.asked?.unsent && !unfolded.has(key))
+    if (!now.out && i < all.length - 1 && !x.asked?.unsent && !unfolded.has(key))
       return button(
         h('span', null, x.asked ? x.asked.text : agentName(x.answers[0].by)),
         () => {
           unfolded.add(key);
           draw();
         },
-        { class: 'dl-fold mk-you', 'aria-expanded': 'false' },
+        { class: 'dl-fold mk-you', 'aria-expanded': 'false', title: 'Show earlier answer' },
       );
     const isLast = i === all.length - 1;
     const crux = isLast && x.answers.length > 1 && now.crux;
