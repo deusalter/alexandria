@@ -400,14 +400,14 @@ window.addEventListener('message', ev => {
         const sb = document.querySelector('.graph-stage')?.getBoundingClientRect();
         if (sb) stageAt = { x: fb.left - sb.left + m.at.x, y: fb.top - sb.top + m.at.y };
       }
-      card.node(m.node, stageAt);
+      card.node(m.node, { at: stageAt, refresh: Boolean(m.refresh) });
     } else card.close();
     state.about = m.node ? { ref: m.node.id, title: m.node.title } : null; // Ask is about it
     if (m.node) days?.chose(m.node.id);
     else if (old && !askOpen() && !G.api()?.away?.()) scheduleChange(null);
   } else if (m.type === 'graph.link') {
     const { source, target } = m.link;
-    card.link(m.link);
+    card.link(m.link, { refresh: Boolean(m.refresh) });
     state.about = { refs: [source.id, target.id], title: `${source.title}, ${target.title}` };
   }
   if (m.type === 'graph.found') find.found(m);

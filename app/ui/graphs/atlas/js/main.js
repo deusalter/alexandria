@@ -52,9 +52,13 @@ function claimPreload() {
 
 function atlasSig(g) {
   if (!g || !Array.isArray(g.nodes)) return '';
-  const n = g.nodes.map(x => `${x.id}\x1f${x.label || ''}\x1f${x.land ?? ''}`).join('\x1e');
+  const n = g.nodes
+    .map(x => `${x.id}\x1f${x.label || ''}\x1f${x.land ?? ''}\x1f${x.type || ''}\x1f${x.year ?? ''}\x1f${x.provenance || ''}\x1f${x.folder || ''}`)
+    .join('\x1e');
   const l = (g.lands || []).map(x => `${x.id}\x1f${x.parent ?? ''}\x1f${x.name || ''}`).join('\x1e');
-  const e = (g.edges || []).map(x => `${x.source}:${x.target}:${x.kind || ''}`).join(',');
+  const e = (g.edges || [])
+    .map(x => `${x.source}:${x.target}:${x.kind || ''}:${x.provenance || ''}:${x.weight ?? ''}:${x.discovery || ''}:${x.why || ''}`)
+    .join('\x1e');
   return `${g.nodes.length}|${(g.edges || []).length}|${n}|${l}|${e}`;
 }
 
