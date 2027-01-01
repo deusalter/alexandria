@@ -64,10 +64,11 @@ export function makeTypeLine(o) {
   const dials = h('div', { class: 'type-dials' }), choices = h('div', { class: 'type-choices' });
   // The panel by the book: its title, then what you reach for while reading, each group beside its name.
   const group = (name, body) => h('div', { class: 'type-group', role: 'group', 'aria-label': name }, h('span', { class: 'type-name', 'aria-hidden': 'true' }, name), body);
-  const turning = h('div', { class: 'type-ways' }), speaking = h('div', { class: 'type-ways' }), voiced = group('Voice', speaking);
+  // A row for each choice between two; what can be laid over the page are switches, together in one row.
+  const ways = () => h('div', { class: 'type-ways' }), paging = ways(), edging = ways(), showing = ways(), speaking = ways(), voiced = group('Voice', speaking);
   if (o.sheet) {
     el.classList.add('type-sheet');
-    choices.append(group('Turning', turning), voiced);
+    choices.append(group('Pages', paging), group('Right edge', edging), group('Show', showing), voiced);
     el.append(h('div', { class: 'type-top' }, h('strong', { class: 'type-title' }, 'Reading'), closeBtn), group('Page', dials), choices);
   }
   const warmTimer = o.sheet ? setTimeout(() => { looks('faces').catch(() => {}); warmFaces(); }, 120) : 0;
@@ -98,10 +99,10 @@ export function makeTypeLine(o) {
     const options = [...(o.choices || READING).map(([key, ...opts]) => Array.isArray(opts[0]) ? pick(key, ...opts) : h('button', { type: 'button', class: 'one', 'data-k': key, 'aria-pressed': String(!!o.get()[key]), onclick: () => change({ [key]: !o.get()[key] }) }, opts[0])), ...(o.more?.() || [])];
     if (o.sheet) {
       dials.replaceChildren(...measurements);
-      const spoken = options.filter((x) => x.dataset.k === 'voice');
-      const ways = options.filter((x) => x.dataset.k !== 'voice');
-      // The two pairs first, then what can be laid over the page, together.
-      turning.replaceChildren(...ways.filter((x) => x.classList.contains('picks')), h('div', { class: 'type-over' }, ...ways.filter((x) => !x.classList.contains('picks'))));
+      const of = (k) => options.filter((x) => x.dataset.k === k), spoken = of('voice');
+      paging.replaceChildren(...of('turned'));
+      edging.replaceChildren(...of('edge'));
+      showing.replaceChildren(...options.filter((x) => !x.classList.contains('picks') && x.dataset.k !== 'voice'));
       speaking.replaceChildren(...spoken); voiced.hidden = !spoken.length;
       list?.el.style.setProperty('--sample', o.sampleSize() + 'px');
     } else el.replaceChildren(...(o.face ? [face] : []), ...measurements, ...options, closeBtn);
