@@ -379,8 +379,26 @@ async function getWaitingMap(archiveDir) {
   return byCopyKey;
 }
 
+const TWIN_TEXT_EXTENSIONS = new Set([
+  '.md',
+  '.markdown',
+  '.txt',
+  '.json',
+  '.jsonl',
+  '.csv',
+  '.tsv',
+  '.yaml',
+  '.yml',
+  '.xml',
+  '.csl',
+  '.bib',
+  '.ris',
+]);
+
 function canonicalTwinPrimary(name, siblingNames) {
   if (!Array.isArray(siblingNames) || siblingNames.length < 2) return null;
+  // Reconcile only holds/retires identical name-collision twins for text files (never binary attachments such as pictures).
+  if (!TWIN_TEXT_EXTENSIONS.has(path.posix.extname(name).toLowerCase())) return null;
   const targetKey = canonicalPathKey(name);
   const matches = siblingNames.filter((n) => !n.startsWith('.') && !isSyncTempFile(n) && canonicalPathKey(n) === targetKey);
   if (matches.length < 2) return null;
