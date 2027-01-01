@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { startServer } from '../server/index.mjs';
+import { pickRecentWorkChange } from '../server/manuscripts/projects.mjs';
 
 let passed = 0, failed = 0;
 async function check(name, fn) {
@@ -278,6 +279,83 @@ try {
 
     const newWork = json.projects[idxNew].works.find((w) => w.id === newerId);
     assert.ok(newWork.strands.some((s) => s.name === 'Elena' || s.name === 'Tomas'), `prose-only work should show character strands: ${JSON.stringify(newWork.strands)}`);
+  });
+
+  await check('exposes recentChange, nextOpen, and honors ?last= ordering for active projects', async () => {
+    const firstId = await seedWork({
+      title: 'North Quay',
+      chapters: [
+        { title: 'Lanterns', text: 'Clara watched the fog roll in. <!-- ask Does Clara already know about the bell? -->' },
+        { title: 'The Bell', text: '' },
+      ],
+      plans: { 2: { status: 'planned', plan: 'She finds the rusted clapper on the steps.' } },
+    });
+    const secondId = await seedWork({
+      title: 'Salt Ledger',
+      chapters: [
+        { title: 'Opening', text: 'Tomas opened the ledger at dawn.' },
+        { title: 'Accounts', text: '' },
+      ],
+      plans: { 2: { status: 'planned', plan: 'The missing sum is traced to the south wharf.', questions: ['Who signed the October page?'] } },
+    });
+
+    const { status, json } = await api('GET', `/api/studio/projects?last=${encodeURIComponent(firstId)}`);
+    assert.equal(status, 200);
+    assert.equal(json.projects[0].id, firstId, '?last= puts the last-visited active project first');
+    assert.equal(json.projects[0].isLast, true);
+    assert.equal(json.projects[0].leadWork.nextOpen?.kind, 'mark', 'detects open <!-- ask --> mark');
+    assert.ok(json.projects[0].leadWork.nextOpen?.text.includes('know about the bell'), `nextOpen mark text: ${JSON.stringify(json.projects[0].leadWork.nextOpen)}`);
+    assert.ok(json.projects[0].recentChange, 'exposes recentChange');
+
+    const second = json.projects.find((p) => p.id === secondId);
+    assert.equal(second.leadWork.nextOpen?.kind, 'question', 'falls back to open plan question when no ask mark');
+    assert.ok(second.leadWork.nextOpen?.text.includes('October page'), `nextOpen question text: ${JSON.stringify(second.leadWork.nextOpen)}`);
+
+    // Asked records: finished record surfaces `say` (never puts `ask` under the agent's name),
+    // stopped unanswered record sets answered: false, and running record preserves `kind: running` + `ask`.
+    const askedDir = path.join(archiveDir, 'manuscripts', firstId, 'asked');
+    fs.mkdirSync(askedDir, { recursive: true });
+    const futureIso = new Date(Date.now() + 60_000).toISOString();
+    fs.writeFileSync(path.join(askedDir, 'a-0001.json'), JSON.stringify({
+      id: 'a-0001', agent: 'claude', asked: futureIso, ended: futureIso, state: 'done',
+      ask: 'Does Hale know about the October page?',
+      say: 'Hale cannot know yet: the page goes missing after his shift ends.',
+      about: { n: 2 }, changes: [], pages: [], gone: [],
+    }));
+    const withDone = await api('GET', '/api/studio/projects');
+    const doneProj = withDone.json.projects.find((p) => p.id === firstId);
+    assert.equal(doneProj.recentChange?.kind, 'asked');
+    assert.equal(doneProj.recentChange?.answered, true);
+    assert.equal(doneProj.recentChange?.who, 'Claude');
+    assert.ok(doneProj.recentChange?.text.includes('Hale cannot know yet'), `expected say text, got ${JSON.stringify(doneProj.recentChange)}`);
+    assert.ok(!doneProj.recentChange?.text.includes('Does Hale know'), `must not attribute ask to agent: ${JSON.stringify(doneProj.recentChange)}`);
+
+    // Stopped unanswered record on disk (no `say`, no `changes`): never attributed to the agent.
+    const stoppedIso = new Date(Date.now() + 120_000).toISOString();
+    fs.writeFileSync(path.join(askedDir, 'a-0002.json'), JSON.stringify({
+      id: 'a-0002', agent: 'claude', asked: stoppedIso, state: 'stopped',
+      ask: 'Check whether the tide clock matches chapter one.',
+      about: { n: 1 }, changes: [], pages: [], gone: [],
+    }));
+    const withStopped = await api('GET', '/api/studio/projects');
+    const stoppedProj = withStopped.json.projects.find((p) => p.id === firstId);
+    assert.equal(stoppedProj.recentChange?.kind, 'asked');
+    assert.equal(stoppedProj.recentChange?.answered, false, 'unanswered stopped record must stay marked as your question');
+    assert.ok(stoppedProj.recentChange?.text.includes('tide clock'), `stopped ask text: ${JSON.stringify(stoppedProj.recentChange)}`);
+
+    // Running asked record: preserves kind: running with the question as topic, never attributed as an answer.
+    const runningChange = pickRecentWorkChange({
+      msId: firstId,
+      stoppedN: 1,
+      asked: [{ id: 'a-0003', agent: 'claude', asked: stoppedIso, state: 'running', ask: 'Check the tide clock.', about: { n: 1 } }],
+      suggestions: [],
+      latestCh: null,
+      latestPlan: null,
+      nowMs: Date.now(),
+    });
+    assert.equal(runningChange?.kind, 'running');
+    assert.equal(runningChange?.who, 'Claude');
+    assert.equal(runningChange?.text, 'Check the tide clock.');
   });
 } finally {
   await srv.close();

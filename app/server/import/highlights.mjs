@@ -1603,11 +1603,17 @@ async function loadWorkChapters(archiveDir, work, chapterCache) {
 }
 
 async function placeHighlightInWorks(archiveDir, item, works, chapterCache, { strictWorkId = null } = {}) {
+  const itemCalibreKey = typeof item.calibreKey === 'string' && item.calibreKey.trim() ? item.calibreKey.trim() : '';
+  const calibreMatchedWork = itemCalibreKey
+    ? works.find((w) => typeof w.meta?.calibreKey === 'string' && w.meta.calibreKey.trim() === itemCalibreKey) || null
+    : null;
+
   if (!item.quote || !item.quote.trim()) {
     // Note without quote text cannot be anchored by words -> keep waiting (or book-associated)
     const bestBook = strictWorkId
       ? works.find((w) => w.id === strictWorkId)
-      : works
+      : calibreMatchedWork ||
+        works
           .map((w) => ({ w, score: scoreBookTitleMatch(item.bookTitle, item.bookAuthor, w.meta) }))
           .filter((x) => x.score >= 0.7)
           .sort((a, b) => b.score - a.score)[0]?.w;
@@ -1631,14 +1637,26 @@ async function placeHighlightInWorks(archiveDir, item, works, chapterCache, { st
     return { placed: false, reason: 'passage-not-found', matchedWorkId: targetWork.id };
   }
 
+  // If the highlight carries a Calibre book key that matches a book in the archive (even if renamed), try it first.
+  const tried = new Set();
+  if (calibreMatchedWork) {
+    tried.add(calibreMatchedWork.id);
+    const workIndex = await loadWorkChapters(archiveDir, calibreMatchedWork, chapterCache);
+    const match = findQuoteInChapters(workIndex, item.quote, { allowFuzzy: true });
+    if (match) {
+      return { placed: true, workId: calibreMatchedWork.id, match };
+    }
+  }
+
   // Rank candidate books by normalized title + author, keeping explicit volume conflicts out of fallback.
   const scored = works.map((w) => ({ w, score: scoreBookTitleMatch(item.bookTitle, item.bookAuthor, w.meta) }));
   const ranked = scored
     .filter((x) => x.score >= 0.55)
     .sort((a, b) => b.score - a.score);
 
-  const tried = new Set(scored.filter((x) => x.score < 0).map((x) => x.w.id));
+  for (const x of scored) if (x.score < 0) tried.add(x.w.id);
   for (const { w } of ranked) {
+    if (tried.has(w.id)) continue;
     tried.add(w.id);
     const workIndex = await loadWorkChapters(archiveDir, w, chapterCache);
     const match = findQuoteInChapters(workIndex, item.quote, { allowFuzzy: true });
@@ -1660,7 +1678,7 @@ async function placeHighlightInWorks(archiveDir, item, works, chapterCache, { st
     }
   }
 
-  const bestMatchedWork = ranked.length > 0 && ranked[0].score >= 0.7 ? ranked[0].w.id : null;
+  const bestMatchedWork = calibreMatchedWork?.id || (ranked.length > 0 && ranked[0].score >= 0.7 ? ranked[0].w.id : null);
   return {
     placed: false,
     reason: bestMatchedWork ? 'passage-not-found' : 'book-not-in-library',
@@ -1836,7 +1854,7 @@ async function scanExistingImportState(archiveDir) {
 
 // ---------- Public Import, List, Reconcile, and Trash APIs ----------
 
-export async function parseHighlightsBuffer(buffer, filename = '', { sourcePath = null } = {}) {
+export async function parseHighlightsBuffer(buffer, filename = '', { sourcePath = null, filenameHint = null } = {}) {
   const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || '');
   if (buf.length === 0) {
     throw httpError(400, 'This file is empty. Choose a file with highlights.');
@@ -1854,7 +1872,7 @@ export async function parseHighlightsBuffer(buffer, filename = '', { sourcePath 
     return { format: fmt, source: sourceOf(fmt), ...(fmt === 'apple-library' ? { items: [], titles: read } : { items: read }) };
   }
   if (sourceOf(fmt)) {
-    return { format: fmt, source: sourceOf(fmt), items: parseReaderFile(fmt, buf, sourcePath || filename) };
+    return { format: fmt, source: sourceOf(fmt), items: parseReaderFile(fmt, buf, sourcePath || filenameHint || filename) };
   }
 
   if (fmt === 'kobo-sqlite') {
@@ -1924,6 +1942,7 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
 
   const { format, source, items: parsedItems, titles } = await parseHighlightsBuffer(buffer, filename, {
     sourcePath: options.sourcePath || null,
+    filenameHint: options.filenameHint || null,
   });
 
   if (options.signal && options.signal.aborted) {
@@ -2035,6 +2054,7 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
           id: state.allocWaitingId(),
           key: makeBookGroupKey(item.bookTitle || item.bookRef, item.bookAuthor),
           ...(item.bookRef ? { bookRef: item.bookRef } : {}),
+          ...(item.calibreKey ? { calibreKey: item.calibreKey } : {}),
           bookTitle: item.bookTitle || '',
           bookAuthor: item.bookAuthor || '',
           source: item.source || source,

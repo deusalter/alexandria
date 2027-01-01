@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { signFiling } from './filed-links.mjs';
 import { fold } from '../../ui/js/match.js';
-import { tagsAsked } from '../../ui/js/mind/tags.js';
+import { openTaskQuery, tagsAsked } from '../../ui/js/mind/tags.js';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -10,6 +10,7 @@ import { cleanClientKey, lookupClientKey, rememberClientKey, rekeyNotePath } fro
 import {
   safeResolve,
   todayIso,
+  nowIsoMs,
   ensureDir,
   atomicWriteFile,
   contentRevision,
@@ -24,11 +25,13 @@ import {
   otherAt,
   statHere,
   untilKept,
+  DEFAULT_LOCK_WAIT_MS,
   translateWriteError,
   wordCount,
 } from '../fs-atomic.mjs';
 import { normalizeHeading, parseMarkdown, renameLeadingHeading, rewriteLinksInMarkdown, slugifyHeading } from './markdown.mjs';
 import { pagesBeyond, relinkBeyond } from './beyond.mjs';
+import { resolveBookLinks } from './book-links.mjs';
 import {
   classifyExtension,
   notesRootDir,
@@ -55,6 +58,7 @@ import {
   queryUnresolvedLinks,
   filesTagged,
   queryListSearch,
+  queryOpenTaskNotes,
   queryNameMatches,
   queryNamed,
   querySearchNotes,
@@ -74,6 +78,7 @@ import {
   isNoteAllowedForAgents,
   noteRef,
   rulesIn,
+  takeAllowToTrash,
   setEntityAgentAccess,
   openIfNeededForApp,
   openIfNeededForAppLocked,
@@ -90,7 +95,7 @@ import { getMachineHistoryTag, hadName } from '../history/engine.mjs';
 import { wasRenamed } from '../history/renamed.mjs';
 import { followAtlasFolderRename } from '../graph-places.mjs';
 import { beginMove, endMove, finishMove, namesChanged } from './half-moved.mjs';
-import { comesBack, movedInApp, wroteHere } from './moved-outside.mjs';
+import { comesBack, movedInApp, rememberNoteAliases, wroteHere } from './moved-outside.mjs';
 import { cannotBeHere, notForWindows } from './same-name.mjs';
 import { originalsOfNote, versionsGoAlong } from '../sync/pages.mjs';
 import { withRules } from '../sync/rules.mjs';
@@ -554,9 +559,9 @@ async function versionsBeside(root, fromPath, toPath) {
 async function moveFileOrDirAtomic(srcAbs, destAbs, free = () => {}) {
   await ensureDir(path.dirname(destAbs));
   let lastErr = null;
-  // Windows moves no folder while a file in it is open, and its notes may be read just now: that takes a little longer.
-  const tries = (await fsp.stat(srcAbs).catch(() => null))?.isDirectory() ? 15 : 6;
-  for (let attempt = 0; attempt < tries; attempt++) {
+  const startedAt = Date.now();
+  const delays = [25, 50, 75, 100, 150, 200, 250];
+  for (let attempt = 0; ; attempt++) {
     try {
       free();
       wrote(srcAbs, destAbs);
@@ -564,9 +569,11 @@ async function moveFileOrDirAtomic(srcAbs, destAbs, free = () => {}) {
       return;
     } catch (err) {
       lastErr = err;
-      if (err && (err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'EBUSY')) {
-        await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
-        continue;
+      if (err && (err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'EBUSY' || err.code === 'UNKNOWN')) {
+        if (Date.now() - startedAt < DEFAULT_LOCK_WAIT_MS) {
+          await new Promise((r) => setTimeout(r, delays[Math.min(attempt, delays.length - 1)]));
+          continue;
+        }
       }
       if (err && err.code === 'ENOENT') throw httpError(404, 'It is not here any more.'); // another program took it away a moment ago
       if (err && err.code === 'EXDEV') {
@@ -574,10 +581,9 @@ async function moveFileOrDirAtomic(srcAbs, destAbs, free = () => {}) {
         await fsp.rm(srcAbs, { recursive: true, force: true });
         return;
       }
-      throw err;
+      throw translateWriteError(err, destAbs || srcAbs);
     }
   }
-  throw translateWriteError(lastErr);
 }
 
 function safeNotifyDataIndex(archiveDir, relNotePaths = null) {
@@ -620,6 +626,49 @@ async function forDisplay(archiveDir, sync, partial) {
  * latest `updated` ISO timestamp across its subtree, and `allowAgents`. With `forAgents` each also
  * says how many of its notes an agent may read (`open`): a note or a folder in it can be private by itself.
  */
+// Recent folder moves/renames per archive so another window whose side list is still open
+// in the old folder path can follow the folder to its new path cleanly.
+const recentFolderMoves = new Map(); // archiveKey -> Array<{ from, to, at }>
+const MAX_RECENT_FOLDER_MOVES = 64;
+
+function recordFolderMove(archiveDir, fromRel, toRel) {
+  const from = String(fromRel || '').normalize('NFC');
+  const to = String(toRel || '').normalize('NFC');
+  if (!from || !to || from === to) return;
+  const key = path.resolve(archiveDir);
+  const list = recentFolderMoves.get(key) || [];
+  list.push({ from, to, at: Date.now() });
+  if (list.length > MAX_RECENT_FOLDER_MOVES) list.splice(0, list.length - MAX_RECENT_FOLDER_MOVES);
+  recentFolderMoves.set(key, list);
+}
+
+async function resolveMovedFolder(archiveDir, folderNorm) {
+  const key = path.resolve(archiveDir);
+  const list = recentFolderMoves.get(key);
+  if (!list || !list.length) return null;
+  let cur = String(folderNorm || '').normalize('NFC');
+  let afterIdx = -1;
+  let changed = false;
+  for (let steps = 0; steps < list.length; steps++) {
+    let matchIdx = -1;
+    for (let i = list.length - 1; i > afterIdx; i--) {
+      const m = list[i];
+      if (cur === m.from || cur.startsWith(`${m.from}/`)) {
+        matchIdx = i;
+        break;
+      }
+    }
+    if (matchIdx === -1) break;
+    const m = list[matchIdx];
+    cur = cur === m.from ? m.to : m.to + cur.slice(m.from.length);
+    afterIdx = matchIdx;
+    changed = true;
+  }
+  if (!changed || cur === folderNorm) return null;
+  const st = await pathStat(safeResolve(notesRootDir(archiveDir), cur));
+  return st && st.isDirectory() ? cur : null;
+}
+
 export async function getNotesTree(
   archiveDir,
   { folder = '', includeAttachments = true, sync = false, forAgents = false, partial = false, allFolders: wantAllFolders = false } = {}
@@ -790,10 +839,18 @@ export async function getNotesTree(
 
   const trail = buildTrail(folderNorm);
   const currentAllowAgents = evaluateAgentAccess(privacyDoc, folderNorm, { isFolder: true }).allowed;
+  let folderExists = !folderNorm || knownFolders.has(folderNorm);
+  if (!folderExists) {
+    const st = await pathStat(safeResolve(notesRootDir(archiveDir), folderNorm));
+    folderExists = Boolean(st && st.isDirectory());
+  }
+  const movedTo = !folderExists ? await resolveMovedFolder(archiveDir, folderNorm) : null;
 
   return {
     root: folderNorm,
     folder: folderNorm,
+    exists: folderExists,
+    ...(movedTo ? { movedTo } : {}),
     allowAgents: currentAllowAgents,
     trail,
     folders: foldersOut,
@@ -852,8 +909,8 @@ export async function listNoteNames(archiveDir) {
 export async function studioNotes(archiveDir) {
   const { db } = await forDisplay(archiveDir, false, true);
   return db.prepare(`
-    SELECT path, folder, title, opening, words, aliases_json, mtime_ms FROM
-      (SELECT path, folder, title, opening, words, aliases_json, mtime_ms, kind FROM files ORDER BY path LIMIT 5000)
+    SELECT path, folder, title, opening, words, aliases_json, tags_json, headings_json, frontmatter_json, mtime_ms FROM
+      (SELECT path, folder, title, opening, words, aliases_json, tags_json, headings_json, frontmatter_json, mtime_ms, kind FROM files ORDER BY path LIMIT 5000)
     WHERE kind = 'markdown' ORDER BY path
   `).all();
 }
@@ -883,7 +940,15 @@ export async function listNotes(
 ) {
   const folderNorm = validateRelPath(folder, { allowEmpty: true });
   const { db, folders } = await forDisplay(archiveDir, sync, partial);
-  const access = agentAccess(await readPrivacyDoc(archiveDir));
+  const access = agentAccess(await readPrivacyDoc(archiveDir).catch(() => ({
+    version: 1,
+    updated: null,
+    items: [
+      { ref: 'all:notes', kind: 'scope', label: '', added: '' },
+      { ref: 'all:linked-notes', kind: 'scope', label: '', added: '' },
+    ],
+    allow: [],
+  })));
 
   const cap = Math.max(1, Math.min(5000, Number(limit) || 500));
   const off = Math.max(0, Number(offset) || 0);
@@ -918,21 +983,34 @@ export async function listNotes(
   }
   // #book is the tag, not the word: those that have it, and that say what else is typed.
   const asked = among.length ? { tags: [] } : tagsAsked(q), tagged = asked.tags.length ? filesTagged(db, asked.tags) : null;
+  const openTask = among.length ? null : openTaskQuery(tagged ? asked.rest : q);
   if (tagged && !asked.rest) sort = 'updated';
 
-  if (among.length || (typeof q === 'string' && q.trim() && (!tagged || asked.rest))) {
-    const search = !among.length && ['notes', 'files'].includes(finder);
-    const { total, rows, fileCount } = among.length ? queryNamed(db, among) : queryListSearch(db, tagged ? asked.rest : q, {
-      tagged,
-      folder: folderNorm,
-      recursive,
-      tag,
-      kind,
-      limit: cap,
-      offset: off,
-      nearlyToo: near,
-      finder: search ? finder : null,
-    });
+  if (among.length || (typeof q === 'string' && q.trim() && (!tagged || asked.rest || openTask))) {
+    const search = !among.length && !openTask && ['notes', 'files'].includes(finder);
+    const { total, rows, fileCount } = among.length
+      ? queryNamed(db, among)
+      : openTask
+        ? queryOpenTaskNotes(db, openTask.rest, {
+            tagged,
+            folder: folderNorm,
+            recursive,
+            tag,
+            kind,
+            limit: cap,
+            offset: off,
+          })
+        : queryListSearch(db, tagged ? asked.rest : q, {
+            tagged,
+            folder: folderNorm,
+            recursive,
+            tag,
+            kind,
+            limit: cap,
+            offset: off,
+            nearlyToo: near,
+            finder: search ? finder : null,
+          });
     const named = [];
     if (search && finder === 'notes' && !off && !tagged) {
       const name = fold(q.trim().normalize('NFC'));
@@ -949,6 +1027,7 @@ export async function listNotes(
       offset: off,
       q: (q || '').trim(),
       ...(tagged ? { tagged: true } : {}),
+      ...(openTask ? { openTasks: true } : {}),
       notes: rows.map((r) => ({
         id: `note:${r.path}`,
         path: r.path,
@@ -1016,7 +1095,7 @@ export async function listNotes(
 
   const totalRow = db.prepare(`SELECT COUNT(*) AS c FROM files f ${whereSql}`).get(...params);
   const rows = db.prepare(`
-    SELECT path, folder, name, ext, kind, title, opening, words, mtime_ms, size, has_frontmatter, tags_json, aliases_json
+    SELECT path, folder, name, ext, kind, title, opening, words, mtime_ms, size, has_frontmatter, tags_json, aliases_json, headings_json, frontmatter_json
     FROM files f
     ${whereSql}
     ${orderSql}
@@ -1054,6 +1133,8 @@ export async function listNotes(
       hasFrontMatter: Boolean(r.has_frontmatter),
       tags: JSON.parse(r.tags_json || '[]'),
       aliases: JSON.parse(r.aliases_json || '[]'),
+      headings: JSON.parse(r.headings_json || '[]'),
+      frontmatter: JSON.parse(r.frontmatter_json || '{}'),
       allowAgents: access(r.path).allowed,
     })),
   };
@@ -1156,10 +1237,15 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false, writ
     const parsed = parseMarkdown(content, { fallbackTitle: isUntitledEmpty ? '' : (stem || name), fileName: stem });
     const lookup = getCachedLookup(archiveDir, db);
     const aboutFile = db.prepare('SELECT title, opening FROM files WHERE path = ?');
+    const unresolvedTargets = [];
     const outgoingLinks = parsed.links.map((link) => {
       const resolved = resolveLinkTarget(lookup, link, normPath);
       const targetInfo = resolved.resolvedPath ? lookup.byPath.get(resolved.resolvedPath) : null;
       const about = resolved.resolvedPath ? aboutFile.get(resolved.resolvedPath) : null;
+      const bookQuery = !link.external && !resolved.resolvedPath && resolved.status === 'unresolved' && link.target
+        ? (link.heading ? `${link.target}#${link.heading}` : link.target)
+        : '';
+      if (bookQuery) unresolvedTargets.push(bookQuery);
       return {
         kind: link.kind,
         raw: link.raw,
@@ -1177,8 +1263,22 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false, writ
         targetKind: targetInfo?.kind || null,
         title: about?.title || null,
         opening: about?.opening || '',
+        ...(bookQuery ? { _bookQuery: bookQuery } : {}),
       };
     });
+    if (unresolvedTargets.length) {
+      const bookHits = await resolveBookLinks(archiveDir, unresolvedTargets).catch(() => new Map());
+      for (const item of outgoingLinks) {
+        if (!item._bookQuery) continue;
+        const hit = bookHits.get(item._bookQuery);
+        delete item._bookQuery;
+        if (hit) {
+          item.status = hit.status;
+          if (hit.book) item.book = hit.book;
+          if (hit.bookCandidates) item.bookCandidates = hit.bookCandidates;
+        }
+      }
+    }
 
     return {
       id: `note:${normPath}`,
@@ -1625,6 +1725,7 @@ export async function saveNote(
 
     // Write the closing rule before the new words appear on disk.
     if (startClosed) await closeAsBefore(archiveDir, normPath, normPath, false, { closed: true });
+    if (existingDecoded.ok && isMarkdownPath(normPath)) await rememberNoteAliases(archiveDir, normPath, existingDecoded.text).catch(() => {});
     // Write the person's words verbatim, atomically.
     await wroteHere(archiveDir, normPath, content).catch(() => {});
     const write = () => atomicWriteFile(absPath, content, 'utf8', { lastLook });
@@ -2345,16 +2446,38 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     const undoSnap = savedMove && savedMove.archiveDir === archiveDir && savedMove.to === fromPath && savedMove.from === toPath ? savedMove : null;
     const originals = new Map(undoSnap?.notes.map(entry => [entry.path, entry]));
     for (const rel of originals.keys()) if (isMarkdownPath(rel)) candidateSources.add(rel);
+    const runLimited = async (items, limit, fn) => {
+      if (!items.length) return [];
+      const out = new Array(items.length);
+      let next = 0;
+      let firstErr = null;
+      const worker = async () => {
+        while (!firstErr && next < items.length) {
+          const i = next++;
+          try {
+            out[i] = await fn(items[i], i);
+          } catch (err) {
+            if (!firstErr) firstErr = err;
+            return;
+          }
+        }
+      };
+      await Promise.allSettled(Array.from({ length: Math.min(limit, items.length) }, worker));
+      if (firstErr) throw firstErr;
+      return out;
+    };
     const pages = [];
     for (const [rels, work] of [[[...candidateSources].filter(isMarkdownPath), linksIn], [movedMap.size > 0 ? canvasFiles : [], boardOf]]) {
-      for (const rel of rels) {
+      const built = await runLimited(rels, 16, async (rel) => {
         const rawBuf = await readIfThere(rel);
         const page = rawBuf && work(rel, rawBuf);
         const old = originals.get(rel);
         if (old && rawBuf && contentRevision(rawBuf) === old.afterRev) {
-          pages.push({ path: movedMap.get(rel) || rel, was: old.afterRev, text: old.beforeText, changes: page?.changes || (old.headingChanged ? 0 : 1), headingChanged: !!(page?.headingChanged || old.headingChanged), dirty: true, rel, work });
-        } else if (page) pages.push({ ...page, rel, work });
-      }
+          return { path: movedMap.get(rel) || rel, was: old.afterRev, text: old.beforeText, changes: page?.changes || (old.headingChanged ? 0 : 1), headingChanged: !!(page?.headingChanged || old.headingChanged), dirty: true, rel, work };
+        }
+        return page ? { ...page, rel, work } : null;
+      });
+      for (const p of built) if (p) pages.push(p);
     }
     // Chapters of your books and your days stand outside the notes: their links are read from the top. No note has this name.
     const lead = following('.beyond.md', () => {}), inOthers = (text, isOwn) => rewriteLinksInMarkdown(text, (link) => (link.target && isOwn(link.target) ? null : lead(link)));
@@ -2386,34 +2509,42 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       }
       if (selfDone.skipped) skippedFiles.push({ path: selfDone.path, reason: selfDone.skipped });
     }
-    for (const planned of pages) {
-      if (selfDone && planned.path === toPath) continue;
-      const file = safeResolve(root, planned.path);
-      // Another program may write in it meanwhile: then its links are changed in what that one wrote. One that is written
-      // in again and again keeps its links, for the move itself is done.
-      try {
-        await untilKept(async () => {
-          const rawBuf = await readIfThere(planned.path);
-          if (!rawBuf) return;
-          const page = planned.was === contentRevision(rawBuf) ? planned : planned.work(planned.rel, rawBuf);
-          if (page?.dirty || page?.changes > 0) {
-            const beforeText = rawBuf.toString('utf8');
-            await atomicWriteFile(file, page.text, 'utf8', { lastLook: () => holdsNow(file, beforeText) });
-            const afterRev = contentRevision(page.text);
-            linkRevisions?.set(page.path, { was: page.was, rev: afterRev });
-            writtenPaths.add(page.path);
-            if (page.changes > 0) updatedFiles.push({ path: page.path, count: page.changes });
-            if (page.headingChanged) headingUpdated = true;
-            if (!undoSnap) snapNotes.push({ path: page.path, beforeText, afterRev, ...(page.headingChanged ? { headingChanged: true } : {}) });
-          }
-          if (page?.skipped) skippedFiles.push({ path: page.path, reason: page.skipped });
-        });
-      } catch (err) {
-        if (err?.statusCode !== 503) throw err;
-        skippedFiles.push({ path: planned.path, reason: 'busy' });
-      }
+    const toWritePages = pages.filter((planned) => !(selfDone && planned.path === toPath));
+    let others;
+    try {
+      await runLimited(toWritePages, 8, async (planned) => {
+        const file = safeResolve(root, planned.path);
+        // Another program may write in it meanwhile: then its links are changed in what that one wrote. One that is written
+        // in again and again keeps its links, for the move itself is done.
+        try {
+          await untilKept(async () => {
+            const rawBuf = await readIfThere(planned.path);
+            if (!rawBuf) return;
+            const page = planned.was === contentRevision(rawBuf) ? planned : planned.work(planned.rel, rawBuf);
+            if (page?.dirty || page?.changes > 0) {
+              const beforeText = rawBuf.toString('utf8');
+              await atomicWriteFile(file, page.text, 'utf8', { lastLook: () => holdsNow(file, beforeText) });
+              const afterRev = contentRevision(page.text);
+              linkRevisions?.set(page.path, { was: page.was, rev: afterRev });
+              writtenPaths.add(page.path);
+              if (page.changes > 0) updatedFiles.push({ path: page.path, count: page.changes });
+              if (page.headingChanged) headingUpdated = true;
+              if (!undoSnap) snapNotes.push({ path: page.path, beforeText, afterRev, ...(page.headingChanged ? { headingChanged: true } : {}) });
+            }
+            if (page?.skipped) skippedFiles.push({ path: page.path, reason: page.skipped });
+          });
+        } catch (err) {
+          if (err?.statusCode !== 503) throw err;
+          skippedFiles.push({ path: planned.path, reason: 'busy' });
+        }
+      });
+      others = await relinkBeyond(archiveDir, beyond, inOthers);
+    } catch (err) {
+      // Every started worker has finished and no new one began. Keep the move journal on disk so the
+      // next start finishes any remaining link rewrites once the disk or file is free again.
+      await syncNoteIndex(archiveDir, { alreadyQueued: true }).catch(() => {});
+      throw err;
     }
-    const others = await relinkBeyond(archiveDir, beyond, inOthers);
     const snapBeyond = !undoSnap
       ? beyond
           .filter((b) => others.updated.some((u) => u.path === b.path))
@@ -2473,6 +2604,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       isFolder: isDir,
       extraMoves: versions.map(([f, t]) => [`memory/notes/${f}`, `memory/notes/${t}`]),
     }).catch(() => {});
+    if (isDir) recordFolderMove(archiveDir, fromPath, toPath);
 
     return {
       moved: {
@@ -2642,6 +2774,7 @@ export async function trashPath(
     const baseName = path.posix.basename(normPath);
     const trashRelPath = `${trashId}/${baseName}`;
     const destAbs = safeResolve(archiveDir, 'trash', 'notes', trashId, baseName);
+    const wentAt = nowIsoMs();
     const was = rulesIn(await readPrivacyDoc(archiveDir), normPath, isDir); // another may take its name, and be opened, before it comes back
     const held = isDir
       ? await isFolderHeldArrived(archiveDir, normPath).catch(() => false)
@@ -2653,7 +2786,7 @@ export async function trashPath(
       originalPath: normPath,
       trashRelPath,
       isDir,
-      trashedAt: new Date().toISOString(),
+      trashedAt: wentAt,
       rules: was, // also when agents could read it: what is allowed to another of its name is not allowed to it
       ...(held ? { held: true } : {}),
     };
@@ -2669,6 +2802,7 @@ export async function trashPath(
       throw err;
     }
     wentTo(srcAbs);
+    await takeAllowToTrash(archiveDir, normPath, isDir).catch(() => {});
     const movedCopyNoteRels = [];
     for (const copy of waitingCopies) {
       const movedCopy = await moveToTrash(archiveDir, copy.abs).catch(() => null);
@@ -2689,6 +2823,38 @@ export async function trashPath(
     safeNotifyDataIndex(archiveDir, isDir ? null : [normPath, ...movedCopyNoteRels]);
 
     return { trashed: entry };
+  });
+}
+
+const IGNORABLE_OS_DIR_ENTRIES = new Set(['.ds_store', 'desktop.ini', 'thumbs.db']);
+
+/**
+ * Copy a note's bytes into Notes > Trash (`trash/notes/`) under the note's own name without
+ * removing the live file, so it appears in Notes > Trash and can be restored later.
+ */
+export async function copyNoteToTrash(archiveDir, relPath, contentBuf) {
+  const normPath = validateRelPath(relPath);
+  return enqueueWrite(archiveDir, async () => {
+    const trashId = `tr-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+    const baseName = path.posix.basename(normPath);
+    const trashRelPath = `${trashId}/${baseName}`;
+    const destAbs = safeResolve(archiveDir, 'trash', 'notes', trashId, baseName);
+    const was = rulesIn(await readPrivacyDoc(archiveDir), normPath, false);
+    const held = await isFileHeldArrived(archiveDir, normPath).catch(() => false);
+    const entry = {
+      id: trashId,
+      originalPath: normPath,
+      trashRelPath,
+      isDir: false,
+      trashedAt: new Date().toISOString(),
+      rules: was,
+      ...(held ? { held: true } : {}),
+    };
+    await atomicWriteFile(destAbs, contentBuf);
+    const entries = await readTrashEntries(archiveDir);
+    entries.push(entry);
+    await writeTrashEntries(archiveDir, entries);
+    return entry;
   });
 }
 
@@ -2739,26 +2905,71 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
       throw httpError(404, 'Trashed file is no longer on disk.');
     }
     const there = await pathStat(destAbs);
+    let fillEmptyDir = false;
+    let ignorableInDest = [];
     if (there) {
-      if (targetPath) throw httpError(409, `Cannot restore: "${destRel}" already exists.`);
-      const { dir, name, ext } = path.posix.parse(destRel);
-      const [called, kind] = entry.isDir ? [name + ext, ''] : [name, ext];
-      if (!entry.isDir && there.isFile() && (await fsp.readFile(srcAbs)).equals(await fsp.readFile(destAbs))) {
-        throw httpError(409, `“${called}” is there already, word for word.`);
+      if (entry.isDir && there.isDirectory()) {
+        const kids = await fsp.readdir(destAbs).catch(() => null);
+        if (Array.isArray(kids) && kids.every((k) => IGNORABLE_OS_DIR_ENTRIES.has(k.toLowerCase()))) {
+          let allFiles = true;
+          for (const k of kids) {
+            const ks = await pathStat(path.join(destAbs, k));
+            if (!ks || !ks.isFile()) { allFiles = false; break; }
+          }
+          if (allFiles) {
+            fillEmptyDir = true;
+            ignorableInDest = kids;
+          }
+        }
       }
-      for (let n = 2; await pathStat(destAbs); n++) {
-        destRel = path.posix.join(dir, `${called} ${n}${kind}`);
-        destAbs = await assertNoSymlinkEscape(root, destRel);
+      if (!fillEmptyDir) {
+        if (targetPath) throw httpError(409, `Cannot restore: "${destRel}" already exists.`);
+        const { dir, name, ext } = path.posix.parse(destRel);
+        const [called, kind] = entry.isDir ? [name + ext, ''] : [name, ext];
+        if (!entry.isDir && there.isFile() && (await fsp.readFile(srcAbs)).equals(await fsp.readFile(destAbs))) {
+          throw httpError(409, `“${called}” is there already, word for word.`);
+        }
+        for (let n = 2; await pathStat(destAbs); n++) {
+          destRel = path.posix.join(dir, `${called} ${n}${kind}`);
+          destAbs = await assertNoSymlinkEscape(root, destRel);
+        }
       }
     }
-    await closeAsBefore(archiveDir, entry.originalPath, destRel, entry.isDir, entry.rules || null);
+    let beforeRes = await closeAsBefore(archiveDir, entry.originalPath, destRel, entry.isDir, entry.rules || null, { trashedAt: entry.trashedAt });
     if (entry.rules) await comesBack(archiveDir, srcAbs, destRel, entry.isDir).catch(() => {});
 
     const newlyCreatedFolders = await missingAncestorFolders(root, destRel, entry.isDir);
-    await moveFileOrDirAtomic(srcAbs, destAbs, () => {
-      if (isThere(destAbs)) throw httpError(409, `Cannot restore: "${destRel}" already exists.`);
-    });
-    const keepClosed = !entry.rules || Boolean(entry.rules.closed) || Boolean(entry.held);
+    if (fillEmptyDir) {
+      try {
+        // The system's own files go to .trash, never deleted; one that will not move leaves the folder not empty.
+        for (const k of ignorableInDest) {
+          await moveToTrash(archiveDir, path.join(destAbs, k)).catch(() => {});
+        }
+        await fsp.rmdir(destAbs);
+      } catch (rmErr) {
+        if (rmErr && (rmErr.code === 'ENOTEMPTY' || rmErr.code === 'EEXIST')) {
+          fillEmptyDir = false;
+          const { dir, name, ext } = path.posix.parse(destRel);
+          const called = name + ext;
+          for (let n = 2; await pathStat(destAbs); n++) {
+            destRel = path.posix.join(dir, `${called} ${n}`);
+            destAbs = await assertNoSymlinkEscape(root, destRel);
+          }
+          beforeRes = await closeAsBefore(archiveDir, entry.originalPath, destRel, entry.isDir, entry.rules || null, { trashedAt: entry.trashedAt });
+        } else {
+          throw rmErr;
+        }
+      }
+    }
+    try {
+      await moveFileOrDirAtomic(srcAbs, destAbs, () => {
+        if (isThere(destAbs)) throw httpError(409, `Cannot restore: "${destRel}" already exists.`);
+      });
+    } catch (moveErr) {
+      if (fillEmptyDir) await fsp.mkdir(destAbs).catch(() => {});
+      throw moveErr;
+    }
+    const keepClosed = !entry.rules || Boolean(entry.rules.closed) || Boolean(entry.held) || Boolean(beforeRes?.withheld);
     if (!keepClosed) {
       if (!destRel.includes('/')) {
         await openIfNeededForApp(archiveDir, destRel, entry.isDir).catch(() => false);

@@ -169,10 +169,10 @@ html[data-theme=mordant] .look-head > .opens {
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 134 * var(--u)), transparent calc(100% - 104 * var(--u)));
   mask-image: linear-gradient(to right, #000 calc(100% - 134 * var(--u)), transparent calc(100% - 104 * var(--u)));
 }
-html[data-theme=tacet] .look-head { padding-top: calc(36 * var(--u)); }
-html[data-theme=glossa] .look-head { padding-top: calc(30 * var(--u)); }
-html[data-theme=engine] .look-head { padding-top: calc(46 * var(--u)); }
-html[data-theme=engine] .look-lectern > .look-try { top: calc(46 * var(--u)); }
+html[data-theme=tacet] .look-head { padding-top: max(var(--look-pad-t), calc(36 * var(--u))); }
+html[data-theme=glossa] .look-head { padding-top: max(var(--look-pad-t), calc(30 * var(--u))); }
+html[data-theme=engine] .look-head { padding-top: max(var(--look-pad-t), calc(46 * var(--u))); }
+html[data-theme=engine] .look-lectern > .look-try { top: max(var(--look-pad-t), calc(46 * var(--u))); }
 html[data-theme=zwischenraum] .look-head {
   background: #0c0c0b; color: #efe8d8;
   margin: 0 calc(-1 * var(--look-pad-x)) calc(10 * var(--u));
@@ -308,7 +308,14 @@ html[data-theme=zwischenraum] .look-lectern > .look-try:is(:hover, :focus-visibl
 }
 @media (max-height: 700px) {
   .page.settings { padding-top: var(--s-2); }
-  .looks { height: calc(196 * var(--u)); }
+  .looks { height: calc(214 * var(--u)); }
+  .look-lectern { --look-pad-t: var(--s-3); --look-pad-b: calc(8 * var(--u)); }
+  .look-head { padding-bottom: calc(6 * var(--u)); }
+  .look-foot { margin-top: calc(4 * var(--u)); padding-top: calc(4 * var(--u)); }
+  html[data-theme=tacet] .look-head { padding-top: max(var(--look-pad-t), calc(26 * var(--u))); }
+  html[data-theme=glossa] .look-head { padding-top: max(var(--look-pad-t), calc(22 * var(--u))); }
+  html[data-theme=engine] .look-head { padding-top: max(var(--look-pad-t), calc(34 * var(--u))); }
+  html[data-theme=engine] .look-lectern > .look-try { top: var(--look-pad-t); }
   .set-graph-block { margin-top: var(--s-2); gap: var(--s-1); }
   .sgp-art { min-height: calc(104 * var(--u)); }
   .sgp-foot { padding: calc(3 * var(--u)) var(--s-3) calc(4 * var(--u)); }
@@ -336,8 +343,9 @@ html[data-theme=zwischenraum] .look-lectern > .look-try:is(:hover, :focus-visibl
   .set-graph-band { grid-template-columns: minmax(0, 1fr); gap: var(--s-4); }
 }
 @container (max-width: 22rem) {
-  .look-lectern > .look-try { top: var(--s-3); right: var(--s-4); font-size: min(var(--t-3), 6.5cqi); }
-  .look-in { padding: calc(var(--s-4) + min(var(--t-3), 6.5cqi) * 1.6) var(--s-4) var(--s-4); }
+  .look-lectern > .look-try, html[data-theme=engine] .look-lectern > .look-try { top: var(--s-2); right: var(--s-4); font-size: min(var(--t-3), 6.5cqi); }
+  .look-in { --look-pad-t: calc(var(--s-2) + min(var(--t-3), 6.5cqi) * 1.65); padding: 0 var(--s-4) var(--look-pad-b); }
+  .look-head { padding-bottom: calc(6 * var(--u)); }
   .look-in b { padding-right: 0; font-size: min(var(--t-5), 11cqi); overflow-wrap: break-word; }
   .look-words { font-size: min(calc(var(--sample-size) * var(--u)), 7.5cqi); }
 }

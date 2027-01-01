@@ -16,7 +16,7 @@ for (const file of fs.readdirSync(dir).filter(f => f.endsWith('.json'))) {
 await t.restart();
 
 async function sample(theme, n) {
-  const id = 't-moby-dick-' + n, p = await t.page('#reader/' + id, { query: '?theme=' + theme });
+  const id = 't-moby-dick-' + n, p = await t.page('#reader/' + id, { query: '?theme=' + theme, scroll: true });
   const block = p.locator('.book[data-text="' + id + '"] p.first').first();
   const key = await block.getAttribute('data-block');
   if (n === 1) ok(await block.evaluate(el => el.classList.contains('drop')), 'expected an initial');
@@ -68,7 +68,7 @@ await check('one panel, with the measure above the faces and the reading choices
 });
 
 async function opened() {
-  const p = await t.page('#reader/t-moby-dick-42');
+  const p = await t.page('#reader/t-moby-dick-42', { scroll: true });
   await p.keyboard.press('Alt+y');
   await p.waitForSelector('.faces-rule svg');
   return p;

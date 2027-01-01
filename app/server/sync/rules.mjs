@@ -14,6 +14,7 @@ import { knownComputerNames } from './pages.mjs';
 import { writeArchiveSettingsMark } from './archive-meta.mjs';
 import { inspectRulesSig, noteOwnRulesWrite } from './folder-arrival.mjs';
 import { getIdenticalCopyQuietMs } from './identical-hold.mjs';
+import { clearUnreadableFile, httpReadError, isUnreadableFileError, noteUnreadableFile } from './unreadable.mjs';
 
 export const RULES_REL = 'privacy/exclusions.json';
 const NAME = path.posix.basename(RULES_REL);
@@ -30,11 +31,12 @@ const textOf = (x) => JSON.stringify(x);
 function oneOf(a, b, files) {
   if (textOf(a) === textOf(b)) return a;
   const [first, second] = [a, b].sort((x, y) => (textOf(x) < textOf(y) ? -1 : 1));
-  const { files: _, fromRename: _f, ...rest } = { ...second, ...first };
+  const { files: _, fromRename: _f, closedAt: _c, ...rest } = { ...second, ...first };
   const added = [a.added, b.added].filter((d) => typeof d === 'string' && d).sort()[0];
+  const closedAt = [a.closedAt, b.closedAt].filter((d) => typeof d === 'string' && d).sort().at(-1);
   const targets = [a.fromRename, b.fromRename].filter((v) => typeof v === 'string' && v).sort();
   const fromRename = targets[0] || (a.fromRename || b.fromRename ? true : null);
-  return { ...rest, label: first.label || second.label || '', ...(added ? { added } : {}), ...(files?.length ? { files } : {}), ...(fromRename ? { fromRename } : {}), ...(a.numbered || b.numbered ? { numbered: numbersOfTwo(a, b) } : {}) };
+  return { ...rest, label: first.label || second.label || '', ...(added ? { added } : {}), ...(closedAt ? { closedAt } : {}), ...(files?.length ? { files } : {}), ...(fromRename ? { fromRename } : {}), ...(a.numbered || b.numbered ? { numbered: numbersOfTwo(a, b) } : {}) };
 }
 
 /** Whether two rules with one id are about one thing. An entry's id can pass to another file, so for these their files say it. */
@@ -131,9 +133,14 @@ async function readAll(archiveDir) {
   let two = false;
   const text = await fs.readFile(file, 'utf8').catch((err) => {
     if (err.code === 'ENOENT') return null;
+    if (isUnreadableFileError(err)) {
+      noteUnreadableFile(archiveDir, RULES_REL, err);
+      throw httpReadError(RULES_REL, err);
+    }
     throw err;
   });
   if (text !== null) {
+    clearUnreadableFile(archiveDir, RULES_REL);
     try {
       rules = parsed(text);
     } catch (err) {
@@ -153,10 +160,12 @@ async function readAll(archiveDir) {
       const copyPath = path.join(dir, name);
       const copyText = await fs.readFile(copyPath, 'utf8');
       const other = parsed(copyText);
+      clearUnreadableFile(archiveDir, `privacy/${name}`);
       if (!isObject(other)) continue;
       rules = joinRules(rules || {}, other);
       copies.push({ path: copyPath, identicalToPrimary: text !== null && copyText === text });
-    } catch {
+    } catch (err) {
+      if (isUnreadableFileError(err)) noteUnreadableFile(archiveDir, `privacy/${name}`, err);
       // It has not come whole yet; the sync says so.
     }
   }

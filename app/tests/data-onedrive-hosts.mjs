@@ -271,6 +271,32 @@ try {
       cfRec.conflicts.map((c) => c.otherRelPath),
       ['memory/notes/Reading/Harbor-Elenas-MacBook-Pro.md']
     );
+
+    // 4. Own note named with a suffix ("Plan-Anna.md") already indexed before "Plan.md" arrives
+    // later (Anna is not a known computer and texts differ) stays a note of its own in the list.
+    await atomicWriteFile(
+      path.join(copyFirstDir, 'memory', 'notes', 'Plan-Anna.md'),
+      '# Plan with Anna\n\nBook the ferry tickets for Tuesday morning.\nBring warm coats.\n',
+      'utf8'
+    );
+    listRes = await fetch(`http://${srv.host}:${srv.port}/api/notes/list?sync=1`, {
+      headers: { 'X-Alexandria-Token': srv.token },
+    });
+    assert.deepEqual((await listRes.json()).notes.map((n) => n.path).sort(), ['Plan-Anna.md', 'Reading/Harbor.md']);
+    await atomicWriteFile(
+      path.join(copyFirstDir, 'memory', 'notes', 'Plan.md'),
+      '# Autumn Plan\n\nFinish revising the third chapter before November.\nCall the binder.\n',
+      'utf8'
+    );
+    listRes = await fetch(`http://${srv.host}:${srv.port}/api/notes/list?sync=1`, {
+      headers: { 'X-Alexandria-Token': srv.token },
+    });
+    assert.deepEqual((await listRes.json()).notes.map((n) => n.path).sort(), ['Plan-Anna.md', 'Plan.md', 'Reading/Harbor.md']);
+    const annaRec = await reconcileSyncArchive(copyFirstDir, { autoMerge: true, cleanCache: false, force: true });
+    assert.ok(
+      !annaRec.conflicts.some((c) => c.otherRelPath === 'memory/notes/Plan-Anna.md'),
+      'Plan-Anna.md must stay a note of its own when Plan.md arrives later'
+    );
     await srv.close();
     srv = null;
     closeNoteIndex(copyFirstDir);

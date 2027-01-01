@@ -17,13 +17,74 @@ await studioSuite(({ t, check, open, here, put, settle }) => [
     const head = await p.evaluate(() => {
       const link = document.querySelector('.pp-book-home');
       const style = getComputedStyle(link);
+      const wordSplit = (() => {
+        const node = link.firstChild;
+        if (!node || node.nodeType !== 3) return [];
+        const text = node.nodeValue || '';
+        const broken = [];
+        const r = document.createRange();
+        for (const m of text.matchAll(/\S+/g)) {
+          r.setStart(node, m.index);
+          r.setEnd(node, m.index + m[0].length);
+          const rects = [...r.getClientRects()].filter((x) => x.width > 0.5 && x.height > 0.5);
+          const rows = [];
+          for (const rect of rects) {
+            if (!rows.some((y) => Math.abs(y - rect.top) < 4)) rows.push(rect.top);
+          }
+          if (rows.length > 1) broken.push(m[0]);
+        }
+        return broken;
+      })();
       return {
         text: link.textContent,
         href: link.getAttribute('href'),
         wraps: style.whiteSpace !== 'nowrap' && link.scrollWidth <= link.clientWidth + 2,
+        wordSplit,
       };
     });
-    equal(head, { text: longTitle, href: `#studio/${t.MS}/home`, wraps: true }, 'book head wraps and links to dashboard');
+    equal(head, { text: longTitle, href: `#studio/${t.MS}/home`, wraps: true, wordSplit: [] }, 'book head wraps at spaces without breaking inside words');
+
+    // Also verify at 1024x677 with "Notes on Soundings" and long titles: no word splits mid-word and Edit clears the title.
+    await p.setViewportSize({ width: 1024, height: 677 });
+    await p.waitForTimeout(80);
+    const narrowCheck = await p.evaluate(() => {
+      const checkTitle = (label) => {
+        const link = document.querySelector('.pp-book-home');
+        const prev = link.textContent;
+        link.textContent = label;
+        const node = link.firstChild;
+        const r = document.createRange();
+        const broken = [];
+        for (const m of label.matchAll(/\S+/g)) {
+          r.setStart(node, m.index);
+          r.setEnd(node, m.index + m[0].length);
+          const rows = [];
+          for (const rect of r.getClientRects()) {
+            if (rect.width > 0.5 && rect.height > 0.5 && !rows.some((y) => Math.abs(y - rect.top) < 4)) rows.push(rect.top);
+          }
+          if (rows.length > 1) broken.push(m[0]);
+        }
+        const lr = link.getBoundingClientRect();
+        const sr = document.querySelector('.pp-book-switch').getBoundingClientRect();
+        const cr = document.querySelector('.pp-toc-head .ov-close').getBoundingClientRect();
+        const er = document.querySelector('.pp-book-more').getBoundingClientRect();
+        const overflow = link.scrollWidth > link.clientWidth + 2;
+        link.textContent = prev;
+        return {
+          broken,
+          overflow,
+          controlsClear: lr.right <= sr.left + 1 && sr.right <= cr.left + 1,
+          editBelowHead: er.top >= lr.bottom - 1,
+        };
+      };
+      return {
+        soundings: checkTitle('Notes on Soundings'),
+        longTitle: checkTitle('The Salt We Carry Across the Northern Causeway'),
+      };
+    });
+    equal(narrowCheck.soundings, { broken: [], overflow: false, controlsClear: true, editBelowHead: true }, 'Notes on Soundings does not break mid-word at 1024x677');
+    equal(narrowCheck.longTitle, { broken: [], overflow: false, controlsClear: true, editBelowHead: true }, 'long title wraps cleanly at spaces at 1024x677');
+    await p.setViewportSize({ width: 1280, height: 800 });
 
     // Chevron opens project switcher with all manuscripts, New project, and Bring in once
     await p.click('.pp-book-switch');

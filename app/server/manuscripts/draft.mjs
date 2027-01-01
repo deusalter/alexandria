@@ -13,6 +13,7 @@ import {
   todayIso,
 } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
+import { rememberFormerTitles } from '../memory/closed-names.mjs';
 import {
   assertManuscriptId,
   assertPlainObject,
@@ -1226,6 +1227,9 @@ export async function patchManuscript(archiveDir, msId, body) {
       dayTarget: typeof meta.dayTarget === 'number' && Number.isFinite(meta.dayTarget) ? meta.dayTarget : null,
       ...patch,
     };
+    if (patch.title && patch.title !== meta.title) {
+      await rememberFormerTitles(archiveDir, msId, [meta.title, meta.short]).catch(() => {});
+    }
     await atomicWriteJson(metaPath, updated);
     await acknowledgeLocalFileChange(archiveDir, `manuscripts/${msId}`, { prefix: true }).catch(() => {});
     return { manuscript: updated };

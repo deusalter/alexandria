@@ -395,40 +395,36 @@ const TWIN_TEXT_EXTENSIONS = new Set([
   '.ris',
 ]);
 
-const twinPrimaryBySibs = new WeakMap();
+/** What one listing of a folder says, worked out once for all its files: a folder of 250 notes is not read 250 times over.
+    The listing is the key, so it is forgotten with it; whoever lists the folder again asks again. */
+const foldersByListing = new WeakMap();
+function folderOf(siblingNames) {
+  let folder = foldersByListing.get(siblingNames);
+  if (folder?.count === siblingNames.length) return folder;
+  const byKey = new Map();
+  for (const n of siblingNames) {
+    if (n.startsWith('.') || isSyncTempFile(n)) continue;
+    const key = canonicalPathKey(n);
+    if (byKey.has(key)) byKey.get(key).push(n);
+    else byKey.set(key, [n]);
+  }
+  foldersByListing.set(siblingNames, (folder = { count: siblingNames.length, byKey, waiting: null }));
+  return folder;
+}
 
 function canonicalTwinPrimary(name, siblingNames) {
   if (!Array.isArray(siblingNames) || siblingNames.length < 2) return null;
   // Reconcile only holds/retires identical name-collision twins for text files (never binary attachments such as pictures).
   if (!TWIN_TEXT_EXTENSIONS.has(path.posix.extname(name).toLowerCase())) return null;
-  let byKey = twinPrimaryBySibs.get(siblingNames);
-  if (byKey === undefined) {
-    const groups = new Map();
-    for (const n of siblingNames) {
-      if (n.startsWith('.') || isSyncTempFile(n)) continue;
-      if (!TWIN_TEXT_EXTENSIONS.has(path.posix.extname(n).toLowerCase())) continue;
-      const key = canonicalPathKey(n);
-      const list = groups.get(key);
-      if (list) list.push(n);
-      else groups.set(key, [n]);
-    }
-    byKey = null;
-    for (const [key, list] of groups) {
-      if (list.length < 2) continue;
-      list.sort((a, b) => {
-        const aNfc = a === a.normalize('NFC') ? 0 : 1;
-        const bNfc = b === b.normalize('NFC') ? 0 : 1;
-        if (aNfc !== bNfc) return aNfc - bNfc;
-        return a.localeCompare(b, 'en');
-      });
-      if (!byKey) byKey = new Map();
-      byKey.set(key, list[0]);
-    }
-    twinPrimaryBySibs.set(siblingNames, byKey);
-  }
-  if (!byKey) return null;
-  const primary = byKey.get(canonicalPathKey(name));
-  return primary && primary !== name ? primary : null;
+  const matches = [...(folderOf(siblingNames).byKey.get(canonicalPathKey(name)) || [])];
+  if (matches.length < 2) return null;
+  matches.sort((a, b) => {
+    const aNfc = a === a.normalize('NFC') ? 0 : 1;
+    const bNfc = b === b.normalize('NFC') ? 0 : 1;
+    if (aNfc !== bNfc) return aNfc - bNfc;
+    return a.localeCompare(b, 'en');
+  });
+  return matches[0] === name ? null : matches[0];
 }
 
 /**
@@ -445,7 +441,8 @@ export async function isWaitingIdenticalCopy(archiveDir, relPath, { checkSibling
 
   // 1. Check persisted waiting list first (fast stat-cached Map lookup, works across processes
   //    and even after the original was deleted from outside before the next reconcile pass).
-  const byCopyKey = await getWaitingMap(base);
+  const folder = Array.isArray(siblingNames) ? folderOf(siblingNames) : null;
+  const byCopyKey = await (folder ? (folder.waiting ??= getWaitingMap(base)) : getWaitingMap(base));
   const entry = byCopyKey ? byCopyKey.get(canonicalPathKey(normRel)) : null;
   if (entry) {
     const copyBuf = await fs.readFile(copyAbs).catch(() => null);
