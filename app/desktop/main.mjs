@@ -49,7 +49,7 @@ import { createAsker } from './ask.mjs';
 import { createUpdater, tidyUpdates } from './updates.mjs';
 import { startWelcomeServer } from './welcome-server.mjs';
 import { refreshStableMcpLauncher } from '../server/mcp/external.mjs';
-import { loadLook, loadWindowState, lookSaved, saveLook, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, rescueWindowBounds, resolveWindowBounds, trackWindowState } from './window-state.mjs';
+import { loadLook, loadWindowState, lookSaved, saveLook, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, rescueWindowBounds, resolveWindowBounds, restoreBoundsAfterFullScreen, trackWindowState } from './window-state.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.resolve(__dirname, '..');
@@ -997,6 +997,23 @@ function syncThemeToChrome({ light, ground } = {}) {
   }
 }
 
+function rememberPreFullScreenBounds(win, st) {
+  if (!win || win.isDestroyed() || !st || st.fullScreenTransition || win.isFullScreen() || win.isMaximized() || win.isMinimized()) {
+    return;
+  }
+  const b = win.getBounds();
+  if (!b || !Number.isFinite(b.width) || b.width < 320 || !Number.isFinite(b.height) || b.height < 240) return;
+  if (process.platform === 'darwin') {
+    const disp = screen.getDisplayMatching(b) || screen.getPrimaryDisplay();
+    const db = disp && disp.bounds;
+    const wa = disp && disp.workArea;
+    if (db && wa && wa.height < db.height && b.y <= db.y && b.width >= db.width && b.height >= db.height) {
+      return;
+    }
+  }
+  st.preFullScreenBounds = { x: b.x, y: b.y, width: b.width, height: b.height };
+}
+
 function setFocusMode(next, targetWin = null) {
   const active = Boolean(next);
   focusMode = active;
@@ -1005,6 +1022,7 @@ function setFocusMode(next, targetWin = null) {
     const st = getWinState(win);
     st.desiredFullScreen = null;
     if (active && !win.isFullScreen()) {
+      rememberPreFullScreenBounds(win, st);
       st.fullScreenTransition = true;
       win.setFullScreen(true);
     } else if (!active && win.isFullScreen()) {
@@ -1578,6 +1596,7 @@ function registerIpcHandlers() {
     const st = getWinState(win);
     const want = Boolean(active);
     if (win.isFullScreen() !== want) {
+      if (want) rememberPreFullScreenBounds(win, st);
       st.desiredFullScreen = want;
       st.fullScreenTransition = true;
       win.setFullScreen(want);
@@ -1962,8 +1981,13 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined, offse
     webPreferences: getSecureWebPreferences(PRELOAD_PATH),
   });
   const st = getWinState(win);
+  st.preFullScreenBounds = { x: winX, y: winY, width: winW, height: winH };
   mainWindows.add(win);
   mainWindow = win;
+
+  win.on('move', () => { rememberPreFullScreenBounds(win, st); });
+  win.on('resize', () => { rememberPreFullScreenBounds(win, st); });
+  win.once('show', () => { rememberPreFullScreenBounds(win, st); });
 
   win.on('focus', () => {
     if (!win.isDestroyed()) mainWindow = win;
@@ -2117,6 +2141,18 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined, offse
     }
     st.desiredFullScreen = null;
     st.fullScreenTransition = false;
+    if (!win.isDestroyed() && !win.isMaximized() && !win.isFullScreen() && !win.isMinimized()) {
+      const target = restoreBoundsAfterFullScreen(
+        st.preFullScreenBounds,
+        win.getBounds(),
+        screen.getAllDisplays(),
+        screen.getPrimaryDisplay()
+      );
+      if (target) {
+        win.setBounds(target, false);
+      }
+      rememberPreFullScreenBounds(win, st);
+    }
     sendMenuAction({ action: 'fullscreen-changed', active: false }, win);
     if (focusMode && win === activeMainWindow()) {
       focusMode = false;
