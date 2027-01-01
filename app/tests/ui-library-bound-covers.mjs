@@ -176,12 +176,13 @@ try {
       page.on('pageerror', e => errs.push(e.message));
       try {
         await page.route('**/api/corpus.js*', r => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: bigBody }));
+        await page.route('**/api/state', r => r.fulfill({ json: { state: {} } }));
         await page.route('**/api/works/w-big-*/cover*', r => r.fulfill({ contentType: 'image/jpeg', body: sampleCoverBytes }));
         await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=${light}&nohint#library`, { timeout: 30000 });
-        await page.waitForSelector('.shelf .st-book, .shelf .m-book');
+        await page.waitForSelector('.shelf[data-scrolls="true"] .st-book, .shelf[data-scrolls="true"] .m-book');
         await page.waitForTimeout(200);
         const res = await page.evaluate(async () => {
-          const shelf = document.querySelector('.page.library .shelf');
+          const shelf = document.querySelector('.page.library .lib-shelf-pane > .shelf') || document.querySelector('.page.library .shelf');
           const frames = [];
           let prev = performance.now();
           let maxBound = shelf.querySelectorAll('.st-bound').length;
@@ -196,9 +197,13 @@ try {
           frames.sort((a, b) => a - b);
           const avg = frames.reduce((s, x) => s + x, 0) / frames.length;
           const p95 = frames[Math.floor(frames.length * 0.95)];
-          return { avg: +avg.toFixed(1), p95: +p95.toFixed(1), boundCount: maxBound, scrollTop: Math.round(shelf.scrollTop) };
+          return {
+            avg: +avg.toFixed(1), p95: +p95.toFixed(1), boundCount: maxBound,
+            scrollTop: Math.round(shelf.scrollTop), sh: shelf.scrollHeight, ch: shelf.clientHeight,
+            mode: shelf.dataset.mode, scrolls: shelf.dataset.scrolls, works: window.ALEXANDRIA?.works?.length,
+          };
         });
-        console.log(`scroll 1500 ${theme}/${light}: avg=${res.avg}ms p95=${res.p95}ms bound=${res.boundCount} scrolled=${res.scrollTop}px`);
+        console.log(`scroll 1500 ${theme}/${light}: ${JSON.stringify(res)}`);
         assert.deepEqual(errs, [], `${theme}/${light}: uncaught page errors`);
         assert.ok(res.scrollTop > 3000, `${theme}/${light}: scrolled through shelf (${res.scrollTop})`);
         assert.ok(res.boundCount >= 2, `${theme}/${light}: bound covers rendered during scroll (${res.boundCount})`);
