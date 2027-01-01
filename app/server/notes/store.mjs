@@ -875,7 +875,15 @@ export async function listNotes(
 ) {
   const folderNorm = validateRelPath(folder, { allowEmpty: true });
   const { db, folders } = await forDisplay(archiveDir, sync, partial);
-  const access = agentAccess(await readPrivacyDoc(archiveDir));
+  const access = agentAccess(await readPrivacyDoc(archiveDir).catch(() => ({
+    version: 1,
+    updated: null,
+    items: [
+      { ref: 'all:notes', kind: 'scope', label: '', added: '' },
+      { ref: 'all:linked-notes', kind: 'scope', label: '', added: '' },
+    ],
+    allow: [],
+  })));
 
   const cap = Math.max(1, Math.min(5000, Number(limit) || 500));
   const off = Math.max(0, Number(offset) || 0);

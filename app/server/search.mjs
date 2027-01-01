@@ -1409,9 +1409,13 @@ export async function placesIn(archiveDir, workId, q) {
 // counts, never note text or permission badges. Temporary holds on notes
 // belong to agent access, which always goes through findPassages below.
 async function passageRules(dir) {
-  const { getExclusions } = await import('./memory/privacy.mjs');
-  const { items, allow } = await getExclusions(dir);
-  return JSON.stringify([items, allow]);
+  try {
+    const { getExclusions } = await import('./memory/privacy.mjs');
+    const { items, allow } = await getExclusions(dir);
+    return JSON.stringify([items, allow]);
+  } catch {
+    return '';
+  }
 }
 
 /**
