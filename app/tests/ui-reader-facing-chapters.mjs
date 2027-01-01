@@ -145,7 +145,7 @@ try {
   // A chapter so long that it is laid out a piece at a time, begun on a right page: the empty column before it belongs to
   // the chapter, not to its first piece. One such chapter ends on a right page, one on a left.
   for (const long of [650, 645]) {
-    const sizes = [3, long, 2], title = `Long ${long}`;
+    const sizes = [1, long, 2], title = `Long ${long}`;
     const { work: book } = await importEpubApi(base, createSampleEpub({ title, author: 'Ada Wick', chapters: sizes.map((n, i) => ({ title: `Stretch ${i + 1}`, body: body(n, i + 1) })) }), `long-${long}.epub`, srv.token);
     const got = await (await fetch(`${base}/api/works/${book.id}/texts?include=blocks`, { headers })).json();
     const parts = got.texts || got;
@@ -183,6 +183,7 @@ try {
         if (at.same(now, seen.at(-1))) break;
         seen.push(now);
       }
+      assert.deepEqual([seen[0].left, seen[0].right[0]], [['C1P1'], 'C2P1'], 'the long chapter begins on a right page');
       const order = seen.flatMap((o) => [...o.left, ...o.right]).filter((n, i, a) => !n.endsWith('+') && a[i - 1] !== n);
       assert.deepEqual(order, all, 'each paragraph comes once, in its order');
       const numbers = seen.flatMap((o) => o.folios);
