@@ -379,4 +379,4 @@ try {
   fs.rmSync(root, { recursive: true, force: true });
 }
 
-if (runner.failed) process.exit(1);
+process.exit(runner.finish() ? 1 : 0);
