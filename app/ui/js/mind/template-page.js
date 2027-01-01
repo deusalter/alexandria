@@ -261,7 +261,10 @@ async function one(P, path, naming) {
   function safe() {
     return body.text() === saved;
   }
-  const done = keeps(() => save().then(safe));
+  const done = keeps(() => {
+    const pendingName = Boolean(title.value.trim() && title.value.trim() !== t.name);
+    return (pendingName ? rename(false) : save()).then(safe);
+  });
   let keepaliveSent = null;
   const flushLeaving = (e, { allowPrompt = false } = {}) => {
     const page = body.text();

@@ -449,39 +449,90 @@ try {
     const msId = msDirs[0];
     const readMs = async () => JSON.parse(await fs.readFile(path.join(archiveDir, 'manuscripts', msId, 'manuscript.json'), 'utf8'));
 
-    // --- 1. Chapter title: close at once; wait + reload; Ctrl+S + type + close ---
+    const clickChapterHeading = async (pg) => {
+      await pg.waitForSelector('.cm-line.ed-opening');
+      await pg.waitForFunction(() => Boolean(window.AX?.state?.page?.view));
+      await pg.waitForSelector('.ch-plan-slot', { timeout: 8000 }).catch(() => {});
+      const heading = pg.locator('.cm-line.ed-opening').first();
+      const pos = await heading.evaluate((el) => {
+        const r = document.createRange();
+        r.selectNodeContents(el);
+        const rects = [...r.getClientRects()];
+        const o = el.getBoundingClientRect();
+        if (rects.length) {
+          const b = rects.at(-1);
+          return { x: Math.max(4, b.x - o.x + b.width - 2), y: b.y - o.y + b.height / 2 };
+        }
+        const css = getComputedStyle(el);
+        const pt = parseFloat(css.paddingTop) || 0;
+        const pb = parseFloat(css.paddingBottom) || 0;
+        return { x: 12, y: pt + Math.max(4, (o.height - pt - pb) / 2) };
+      });
+      await heading.click({ position: pos });
+      await pg.keyboard.press('End');
+    };
+
+    // --- 1. Chapter title: close at once; wait + reload; Ctrl+S + type + close; restored draft not held again; leave place ---
     const p1 = await ctx.newPage();
     p1.setDefaultTimeout(20000);
     p1.on('pageerror', (e) => errors.push(e.message));
     await p1.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#studio/${msId}`, { timeout: 45000 });
-    await p1.waitForSelector('.cm-line.ed-opening');
-    await p1.click('.cm-line.ed-opening');
-    await p1.keyboard.press('End');
+    await clickChapterHeading(p1);
     await p1.keyboard.type(' Close1');
-    await p1.close();
-    await waitForCondition(async () => (await readMs()).chapters[0].title.endsWith('Close1'), 'chapter title not saved on immediate close', 8000);
+    const seen1 = await p1.locator('.cm-line.ed-opening').first().textContent();
+    assert.ok((seen1 || '').endsWith('Close1'), `expected Close1 in heading before close, got: ${JSON.stringify(seen1)}`);
+    await p1.close({ runBeforeUnload: true });
+    await waitForCondition(async () => (await readMs()).chapters[0].title.endsWith('Close1'), 'chapter title not saved on immediate close', 8000).catch(async (e) => {
+      throw new Error(`${e.message} (disk title: ${JSON.stringify((await readMs()).chapters[0].title)})`);
+    });
 
     const p2 = await ctx.newPage();
     p2.setDefaultTimeout(20000);
     p2.on('pageerror', (e) => errors.push(e.message));
     await p2.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#studio/${msId}`, { timeout: 45000 });
-    await p2.waitForSelector('.cm-line.ed-opening');
-    await p2.click('.cm-line.ed-opening');
-    await p2.keyboard.press('End');
+    await clickChapterHeading(p2);
     await p2.keyboard.type(' Reload2');
     await p2.waitForTimeout(1050);
     await p2.reload();
     await p2.waitForSelector('.cm-line.ed-opening');
     await waitForCondition(async () => (await readMs()).chapters[0].title.endsWith('Reload2'), 'chapter title not saved on wait + reload', 8000);
 
-    await p2.click('.cm-line.ed-opening');
-    await p2.keyboard.press('End');
+    await clickChapterHeading(p2);
     await p2.keyboard.type(' Save3');
     await p2.keyboard.press('Control+s');
     await waitForCondition(async () => (await readMs()).chapters[0].title.endsWith('Save3'), 'chapter title not saved on Ctrl+S', 8000);
     await p2.keyboard.type(' After4');
-    await p2.close();
+    await p2.close({ runBeforeUnload: true });
     await waitForCondition(async () => (await readMs()).chapters[0].title.endsWith('After4'), 'chapter title typed after Ctrl+S not saved on close', 8000);
+
+    // Restored title from localStorage with caret in heading must not be held a second time, and leaving the place saves too.
+    const p3 = await ctx.newPage();
+    p3.setDefaultTimeout(20000);
+    p3.on('pageerror', (e) => errors.push(e.message));
+    await p3.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#studio/${msId}`, { timeout: 45000 });
+    await clickChapterHeading(p3);
+    await p3.route(`**/api/manuscripts/${msId}/draft`, async (route) => {
+      if (route.request().method() === 'PUT') return route.abort();
+      await route.continue();
+    });
+    await p3.keyboard.type(' Restored5');
+    await p3.waitForTimeout(450); // let journal write to localStorage
+    await p3.unroute(`**/api/manuscripts/${msId}/draft`);
+    await p3.close({ runBeforeUnload: false }); // kill tab without pagehide so only localStorage holds Restored5
+    assert.equal((await readMs()).chapters[0].title.endsWith('Restored5'), false, 'aborted close left Restored5 only in browser storage');
+
+    const p4 = await ctx.newPage();
+    p4.setDefaultTimeout(20000);
+    p4.on('pageerror', (e) => errors.push(e.message));
+    await p4.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#studio/${msId}`, { timeout: 45000 });
+    await p4.waitForSelector('.cm-line.ed-opening');
+    await waitForCondition(async () => (await readMs()).chapters[0].title.endsWith('Restored5'), 'restored chapter title was held again instead of saving', 8000);
+
+    await clickChapterHeading(p4);
+    await p4.keyboard.type(' Leave6');
+    await p4.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#library`, { timeout: 45000 });
+    await waitForCondition(async () => (await readMs()).chapters[0].title.endsWith('Leave6'), 'chapter title not saved when leaving Studio', 8000);
+    await p4.close({ runBeforeUnload: true });
 
     // --- 2. Project title (.pp-book): close at once; wait + reload; Ctrl+S + type + close ---
     const openBookTitle = async (pg) => {
@@ -499,7 +550,7 @@ try {
     pp1.on('pageerror', (e) => errors.push(e.message));
     await openBookTitle(pp1);
     await pp1.keyboard.type(' P1');
-    await pp1.close();
+    await pp1.close({ runBeforeUnload: true });
     await waitForCondition(async () => (await readMs()).title.endsWith('P1'), 'project title not saved on close', 8000);
 
     const pp2 = await ctx.newPage();
@@ -517,7 +568,7 @@ try {
     await pp2.keyboard.press('Control+s');
     await waitForCondition(async () => (await readMs()).title.endsWith('P3'), 'project title not saved on Ctrl+S', 8000);
     await pp2.keyboard.type(' P4');
-    await pp2.close();
+    await pp2.close({ runBeforeUnload: true });
     await waitForCondition(async () => (await readMs()).title.endsWith('P4'), 'project title typed after Ctrl+S not saved on close', 8000);
 
     // --- 3. Note title: close at once; wait + reload; Ctrl+S + type + close ---
@@ -530,7 +581,7 @@ try {
     await pn1.click('.ns-title');
     await pn1.keyboard.press('End');
     await pn1.keyboard.type(' One');
-    await pn1.close();
+    await pn1.close({ runBeforeUnload: true });
     await waitForCondition(async () => (await listNoteFiles()).includes('CloseNote One.md'), 'note title not saved on close', 8000);
 
     const pn2 = await ctx.newPage();
@@ -553,7 +604,7 @@ try {
     await pn2.keyboard.press('Control+s');
     await waitForCondition(async () => (await listNoteFiles()).includes('CloseNote One Two Three.md'), 'note title not saved on Ctrl+S', 8000);
     await pn2.keyboard.type(' Four');
-    await pn2.close();
+    await pn2.close({ runBeforeUnload: true });
     await waitForCondition(async () => (await listNoteFiles()).includes('CloseNote One Two Three Four.md'), 'note title typed after Ctrl+S not saved on close', 8000);
 
     // --- 4. Template name: close at once; wait + reload; Ctrl+S + type + close ---
@@ -568,7 +619,7 @@ try {
     await pt1.click('.ns-title');
     await pt1.keyboard.press('End');
     await pt1.keyboard.type(' One');
-    await pt1.close();
+    await pt1.close({ runBeforeUnload: true });
     await waitForCondition(async () => (await listTpls()).includes('CloseTpl One.md'), 'template name not saved on close', 8000);
 
     const pt2 = await ctx.newPage();
@@ -591,7 +642,7 @@ try {
     await pt2.keyboard.press('Control+s');
     await waitForCondition(async () => (await listTpls()).includes('CloseTpl One Two Three.md'), 'template name not saved on Ctrl+S', 8000);
     await pt2.keyboard.type(' Four');
-    await pt2.close();
+    await pt2.close({ runBeforeUnload: true });
     await waitForCondition(async () => (await listTpls()).includes('CloseTpl One Two Three Four.md'), 'template name typed after Ctrl+S not saved on close', 8000);
 
     // --- 5. Folder in the bar: close at once; wait + reload; Ctrl+S; externally renamed or deleted ---
@@ -611,7 +662,7 @@ try {
     pf1.on('pageerror', (e) => errors.push(e.message));
     await openFolderRename(pf1, 'CloseDir');
     await pf1.keyboard.type('CloseDir1');
-    await pf1.close();
+    await pf1.close({ runBeforeUnload: true });
     await waitForCondition(() => hasDir('CloseDir1'), 'folder rename not saved on close', 8000);
 
     const pf2 = await ctx.newPage();

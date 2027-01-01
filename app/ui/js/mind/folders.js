@@ -22,7 +22,7 @@ import { arrow, dots, openMenu } from '../menu.js';
 import { failed, sayUndo } from './undo.js';
 import { awaited } from '../versions.js';
 import { daysHref } from '../edge.js';
-import { renamed } from './keeping.js';
+import { keeps, renamed } from './keeping.js';
 import { dayOf } from '../morning.js';
 import { keysOf, print } from '../said.js';
 import { capitals } from '../script.js';
@@ -2373,18 +2373,20 @@ function nameIt(P, was, done, anchor, prepend = false) {
   const onPageHide = () => {
     if (!closed) commit(true);
   };
+  let unkeep = () => {};
   const leave = () => {
     if (closed) return;
     closed = true;
     window.removeEventListener('pagehide', onPageHide);
+    unkeep();
     box.remove();
   };
   const commit = (keepalive = false) => {
     const v = box.value.trim();
     leave();
     if (v && v !== was) {
-      Promise.resolve(done(v, { keepalive })).then(
-        () => { if (!keepalive) giveBack(); },
+      return Promise.resolve(done(v, { keepalive })).then(
+        () => { if (!keepalive) giveBack(); return true; },
         err => {
           if (!keepalive) {
             failed(err);
@@ -2392,12 +2394,15 @@ function nameIt(P, was, done, anchor, prepend = false) {
             P.redrawColumn?.(true);
             giveBack();
           }
+          return false;
         },
       );
     } else if (!keepalive) {
       giveBack();
     }
+    return Promise.resolve(true);
   };
+  unkeep = keeps(() => (closed ? true : commit(false)));
   window.addEventListener('pagehide', onPageHide);
   P.stop?.push(() => { if (!closed) commit(false); });
   // Taking the box away takes the focus from it, so leaving is the one way out.
