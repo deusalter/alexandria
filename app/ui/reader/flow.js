@@ -41,13 +41,13 @@ export function makeFlow(scroller, o) {
   let lastUserAt = 0;
   let chunkTimer = 0, chunkMeasureBox = null, chunkMeasureGen = 0, lastTurnAt = 0;
   let scrollComposeFrame = 0;
-  let bandMeasureTimer = 0, bandMeasureIdle = 0, bandMeasureGen = 0, scrollRefillTimer = 0;
+  let bandMeasureTimer = 0, bandMeasureIdle = 0, bandMeasureGen = 0, scrollRefillTimer = 0, lastBesideAt = 0;
   let landing = null, adjustingScroll = false, scrollAnimActive = false, scrollAnimTimer = 0;
   let pendingFaces = false, facesTimer = 0;
   const CHUNK_THRESHOLD = o.chunkThreshold ?? 600, CHUNK_FIRST = 84, CHUNK_STEP = 84, CHUNK_HEAD_COMPOSE = 12, TURN_QUIET = 380;
   const BAND_HEAD = 16, BAND_SIZE = 32;
   const SCROLL_COMPOSE_BEFORE = 28, SCROLL_COMPOSE_AFTER = 24, SCROLL_OPEN_BUDGET = 4, SCROLL_SLICE_MAX = 6;
-  const BAND_MEASURE_DELAY = 1200, BAND_MEASURE_QUIET = 900;
+  const BAND_MEASURE_DELAY = 2000, BAND_MEASURE_QUIET = 1800;
   const activeSteps = new Set();
   const stopSteps = (P) => {
     if (!P?._steps) return;
@@ -392,7 +392,7 @@ export function makeFlow(scroller, o) {
       }).catch(() => {});
     }
   }
-  const isProtectedBand = (P, idx) => Boolean(P?._bands?.length && (idx === 0 || idx >= P._bands.length - 2));
+  const isProtectedBand = (P, idx) => Boolean(P?._bands?.length && (idx === 0 || idx === P._bands.length - 1));
   function activateBand(P, b) {
     if (!b) return false;
     const wasLive = b.live;
@@ -479,7 +479,7 @@ export function makeFlow(scroller, o) {
     const lo = centerBand >= 0 ? Math.max(0, centerBand - radius) : 0;
     const hi = centerBand >= 0 ? Math.min(n - 1, centerBand + radius) : Math.min(n - 1, radius);
     const keep = new Set([0]);
-    if (includeTail) { keep.add(Math.max(0, n - 2)); keep.add(n - 1); }
+    if (includeTail) keep.add(n - 1);
     for (let i = lo; i <= hi; i++) keep.add(i);
     if (deactivateOthers) {
       for (let i = 0; i < n; i++) if (!keep.has(i) && bands[i].live) deactivateBand(P, bands[i]);
@@ -558,7 +558,7 @@ export function makeFlow(scroller, o) {
     if (anchor) restoreAnchor(P, anchor);
     return res;
   }
-  function syncLiveBands(P, { anchor = null, padScreens = 2.5, allowDeactivate = true } = {}) {
+  function syncLiveBands(P, { anchor = null, padScreens = 2.5, allowDeactivate = true, includeTail = true } = {}) {
     if (dead || suspended || type.turned || !P?._scrollLazy || !P._bands?.length || !P.page.isConnected || !scroller.isConnected) return false;
     const bands = P._bands, n = bands.length;
     const locked = anchor || captureAnchor(P);
@@ -566,14 +566,14 @@ export function makeFlow(scroller, o) {
     for (let pass = 0; pass < 4; pass++) {
       let passActivated = false;
       keepAnchor(P, () => {
-        // Always keep opening band and last two bands live so the chapter end is laid out before the scrollbar can reach it.
+        // Always keep opening band and last band live so the chapter end is laid out before the scrollbar can reach it.
         if (activateBand(P, bands[0])) passActivated = true;
-        if (n >= 2 && activateBand(P, bands[n - 2])) passActivated = true;
-        if (activateBand(P, bands[n - 1])) passActivated = true;
+        if (includeTail && activateBand(P, bands[n - 1])) passActivated = true;
         if (locked?.block) {
           const abi = P._bandOfBlock?.get(locked.block);
           if (abi != null && abi >= 0) {
-            for (let i = Math.max(0, abi - 2); i <= Math.min(n - 1, abi + 2); i++) {
+            const r = padScreens >= 2 ? 2 : 1;
+            for (let i = Math.max(0, abi - r); i <= Math.min(n - 1, abi + r); i++) {
               if (activateBand(P, bands[i])) passActivated = true;
             }
           }
@@ -652,16 +652,16 @@ export function makeFlow(scroller, o) {
       bandMeasureTimer = 0; bandMeasureIdle = 0;
       if (dead || suspended || type.turned || gen !== bandMeasureGen || active?.id !== activeId || !P._scrollLazy || P._bandsComplete || !P.page.isConnected) return;
       const panelOpen = Boolean(document.querySelector('.page-panel:not([hidden]), .type-sheet:not([hidden]), .selbar:not([hidden])'));
-      if (scrollAnimActive || wheeling || carrying || pointerDown || hasSelection(P) || panelOpen || (performance.now() - lastUserAt < BAND_MEASURE_QUIET)) {
-        bandMeasureTimer = setTimeout(step, 300);
+      if (besideFor || scrollAnimActive || wheeling || carrying || pointerDown || hasSelection(P) || panelOpen || (performance.now() - Math.max(lastUserAt, lastBesideAt) < BAND_MEASURE_QUIET)) {
+        bandMeasureTimer = setTimeout(step, 350);
         return;
       }
       const bands = P._bands, n = bands.length;
       const vis = visibleBlockIndex(P);
       const curBi = Math.max(0, bandIndexForPos(P, vis));
-      // Priority: last 2 bands, then nearest unmeasured band above the viewport (for wheel-up stability), then below, then rest.
+      // Priority: last band, then nearest unmeasured band above the viewport (for wheel-up stability), then below, then rest.
       const pickNext = () => {
-        for (let i = Math.max(0, n - 2); i < n; i++) if (!bands[i].measured) return i;
+        if (!bands[n - 1].measured) return n - 1;
         for (let d = 1; d < n; d++) {
           if (curBi - d >= 0 && !bands[curBi - d].measured) return curBi - d;
           if (curBi + d < n && !bands[curBi + d].measured) return curBi + d;
@@ -723,10 +723,9 @@ export function makeFlow(scroller, o) {
     const keyChanged = prevKey !== P._bandLayoutKey;
     const cb = centerIdx != null ? bandIndexForPos(P, centerIdx) : bandIndexForPos(P, P.near || 0);
     const connected = P.page.isConnected;
-    activateBandsNearIndex(P, cb, connected ? 2 : 1, { deactivateOthers: keyChanged, includeTail: connected });
-    if (connected) {
+    activateBandsNearIndex(P, cb, keyChanged || !connected ? 1 : 2, { deactivateOthers: keyChanged, includeTail: connected && !keyChanged });
+    if (connected && !keyChanged) {
       measureLiveBands(P);
-      if (keyChanged && !P._bandsComplete) calibrateUnmeasuredBands(P);
     }
   }
   // Find the first block index overlapping viewport top y without reading layout of skipped off-screen bands.
@@ -2580,6 +2579,7 @@ export function makeFlow(scroller, o) {
       }
     }
     if (dead || suspended || type.turned || active?.id !== id) return;
+    lastBesideAt = performance.now();
     pruneFar(id);
   }
   // Pages added or taken away above do not move the reader: the words are measured, for an opening is shorter when a chapter
@@ -2718,9 +2718,8 @@ export function makeFlow(scroller, o) {
         requestAnimationFrame(() => {
           if (dead || suspended || type.turned || active?.id !== activeId || !P.page.isConnected || !P._bands?.length) return;
           const n = P._bands.length;
-          if (!P._bands[n - 1].live || (n >= 2 && !P._bands[n - 2].live)) {
+          if (!P._bands[n - 1].live) {
             keepAnchor(P, () => {
-              if (n >= 2) activateBand(P, P._bands[n - 2]);
               activateBand(P, P._bands[n - 1]);
             });
           }
@@ -3199,13 +3198,14 @@ export function makeFlow(scroller, o) {
       reveal(P, x, { top: wantFrac });
       if (!type.turned && P._scrollLazy && at.block) {
         const wantY = geo.H * wantFrac;
-        syncLiveBands(P, { anchor: { block: at.block, at: at.at || 0, wantY, locked: true }, padScreens: 2.5 });
+        syncLiveBands(P, { anchor: { block: at.block, at: at.at || 0, wantY, locked: true }, padScreens: 1.2, allowDeactivate: true, includeTail: false });
         restoreAnchor(P, { block: at.block, at: at.at || 0, wantY, locked: true });
         setLanding(P.id, at.block, at.at || 0, wantY);
+        scheduleScrollRefill(P);
       }
       if (!type.turned) settle(P);
     }   // a passage you came to stays as far down the page as it was
-    else if (type.turned) { sheet = 0; P.col.scrollLeft = 0; settle(P); tellNow(); } else { under(P); setScrollTop(P.page.offsetTop + Math.max(0, off)); if (P._scrollLazy) syncLiveBands(P, { padScreens: 2.5 }); settle(P); tell(); }
+    else if (type.turned) { sheet = 0; P.col.scrollLeft = 0; settle(P); tellNow(); } else { under(P); setScrollTop(P.page.offsetTop + Math.max(0, off)); if (P._scrollLazy) { syncLiveBands(P, { padScreens: 1.2, includeTail: false }); scheduleScrollRefill(P); } settle(P); tell(); }
     hold({ textId: P.id, block: at.block, at: at.at, top: at.top, mid: at.mid });
   }
   const sameType = (a, b) => a.size === b.size && a.leading === b.leading && a.chars === b.chars && a.edge === b.edge && a.turned === b.turned && a.numbers === b.numbers && Boolean(a.ownSize) === Boolean(b.ownSize) && Boolean(a.ownChars) === Boolean(b.ownChars);
