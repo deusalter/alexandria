@@ -438,7 +438,279 @@ export function urlLine(onToggle) {
   });
   return { el, open: openLine, close };
 }
+const MD_EXT = /\.(?:md|markdown)$/i;
+const TEXT_EXT = /\.(?:md|markdown|txt)$/i;
+const CLIPPINGS_RE = /clippings\.txt$/i;
+const IMG_EXT = /\.(?:png|jpe?g|gif|webp|svg|bmp)$/i;
+const CHAPTER_NAME_RE = /^(?:ch(?:apter)?[\s._-]*\d+|\d{1,3}[\s._-]+\S|part[\s._-]*\d+|prologue|epilogue|preface|introduction|appendix)\b/i;
+const WIKI_OR_MD_LINK_RE = /\[\[[^\]\n]+\]\]|\[[^\]]+\]\([^)]+\.(?:md|markdown)(?:#[^)]+)?\)/i;
+const FRONTMATTER_RE = /^---\r?\n[\s\S]*?\r?\n---/;
+const BODY_TAG_RE = /(?:^|[\s([{"'])#[a-zA-Z][\w/-]*/;
+
+function folderRelOf(item) {
+  const raw = String(item.rel || item.file.webkitRelativePath || item.file.name || '').replace(/\\/g, '/').replace(/^\/+/, '');
+  const parts = raw.split('/').filter(Boolean);
+  if (parts.length > 1) return { folder: item.into || parts[0], inner: parts.slice(1).join('/') };
+  return { folder: item.into || '', inner: item.file.name };
+}
+
+/** Inspect a folder's files before anything is added. Returns a plan when the folder holds Markdown notes/chapters
+    (and no other books or highlight files), with the detected default ('notes' or 'book'). */
+async function inspectMarkdownFolder(all) {
+  const textFiles = [];
+  const companionFiles = [];
+  let mdCount = 0;
+  for (const x of all) {
+    const name = x.file.name || '';
+    if (TEXT_EXT.test(name) && !CLIPPINGS_RE.test(name)) {
+      textFiles.push(x);
+      if (MD_EXT.test(name)) mdCount++;
+    } else if (await belongs(x)) {
+      return null; // Contains books (EPUB/PDF/DOCX/HTML) or highlight files: keep normal Library folder import.
+    } else {
+      companionFiles.push(x);
+    }
+  }
+  if (mdCount < 1 || textFiles.length < 2) return null;
+
+  const sample = textFiles.slice(0, 60);
+  const wordCounts = [];
+  let linkedFiles = 0;
+  let noteMetaFiles = 0;
+  let chapterNamed = 0;
+  for (const item of sample) {
+    const stem = (item.file.name || '').replace(/\.[^.]+$/, '');
+    if (CHAPTER_NAME_RE.test(stem)) chapterNamed++;
+    const raw = await item.file.slice(0, 32768).text().catch(() => '');
+    const stripped = raw.replace(FRONTMATTER_RE, '');
+    const words = (stripped.trim().match(/\S+/g) || []).length;
+    wordCounts.push(words);
+    if (WIKI_OR_MD_LINK_RE.test(raw)) linkedFiles++;
+    if (FRONTMATTER_RE.test(raw) || BODY_TAG_RE.test(stripped)) noteMetaFiles++;
+  }
+  wordCounts.sort((a, b) => a - b);
+  const medianWords = wordCounts.length ? wordCounts[Math.floor(wordCounts.length / 2)] : 0;
+  const chapterRatio = sample.length ? chapterNamed / sample.length : 0;
+  const metaRatio = sample.length ? noteMetaFiles / sample.length : 0;
+
+  let defaultChoice = 'book';
+  if (linkedFiles >= 2 || (linkedFiles >= 1 && medianWords <= 800 && chapterRatio < 0.6)) {
+    defaultChoice = 'notes';
+  } else if (chapterRatio >= 0.5 && linkedFiles === 0) {
+    defaultChoice = 'book';
+  } else if (medianWords > 700 && linkedFiles === 0) {
+    defaultChoice = 'book';
+  } else if (medianWords <= 600 && (metaRatio >= 0.3 || chapterRatio < 0.5)) {
+    defaultChoice = 'notes';
+  }
+
+  const folderName = all.find(x => x.into)?.into || folderRelOf(textFiles[0]).folder || 'Notes';
+  return { folderName, textFiles, companionFiles, allFiles: all, defaultChoice };
+}
+
+async function freeNotesFolder(baseName) {
+  const clean = String(baseName || 'Notes').replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim() || 'Notes';
+  try {
+    const tree = await api('GET', '/api/notes/tree?folder=');
+    const taken = new Set((tree.folders || []).map(f => String(f.name || f.path || '').toLowerCase()));
+    if (!taken.has(clean.toLowerCase())) return clean;
+    for (let k = 2; k < 200; k++) {
+      const next = `${clean} ${k}`;
+      if (!taken.has(next.toLowerCase())) return next;
+    }
+  } catch { /* fall through */ }
+  return clean;
+}
+
+async function bringFolderAsNotes(info, leftVault) {
+  const destRoot = await freeNotesFolder(info.folderName);
+  const said = `Bringing ${count(info.allFiles.length, 'file')} into Notes…`;
+  if (line) announce(said); else toast(said);
+  let notesAdded = 0, picturesAdded = 0, otherAdded = 0, failedCount = 0;
+
+  for (const item of info.textFiles) {
+    const { inner } = folderRelOf(item);
+    const relPath = `${destRoot}/${inner}`;
+    try {
+      const content = await item.file.text();
+      await api('POST', '/api/notes/file', { path: relPath, content, unique: true });
+      notesAdded++;
+    } catch {
+      failedCount++;
+    }
+  }
+  for (const item of info.companionFiles) {
+    const { inner } = folderRelOf(item);
+    const relPath = `${destRoot}/${inner}`;
+    try {
+      const buf = await item.file.arrayBuffer();
+      await api('POST', `/api/notes/attachment?path=${encodeURIComponent(relPath)}`, buf, {
+        raw: true,
+        headers: { 'Content-Type': 'application/octet-stream' },
+      });
+      if (IMG_EXT.test(item.file.name || '')) picturesAdded++;
+      else otherAdded++;
+    } catch {
+      failedCount++;
+    }
+  }
+
+  await api('GET', '/api/notes/tree?sync=1').catch(() => {});
+  emit('notes:changed');
+  const parts = [];
+  if (notesAdded) parts.push(count(notesAdded, 'note'));
+  if (picturesAdded) parts.push(count(picturesAdded, 'picture'));
+  if (otherAdded) parts.push(count(otherAdded, 'file'));
+  const summary = parts.length
+    ? `${parts.join(' and ')} added to ${named(destRoot, 34)}.`
+    : 'Nothing could be added to Notes.';
+  const tail = failedCount ? ` ${failedCount} not added.` : '';
+  toast(summary + tail, 9000, parts.length ? { label: 'Open', run: () => go('#human-memory/f/' + encodeURIComponent(destRoot)) } : null);
+  if (leftVault) toast('An Obsidian vault in that folder was left for Move in.', 9000, { label: 'Move in', run: () => go('#human-memory/movein') });
+}
+
+function bufferToBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return window.btoa(bin);
+}
+
+async function bringFolderAsBook(info, leftVault) {
+  const said = `Adding ${named(info.folderName, 34)}…`;
+  if (line) announce(said); else toast(said);
+  try {
+    const files = [];
+    for (const item of info.textFiles) {
+      const { inner } = folderRelOf(item);
+      files.push({ relPath: inner, content: await item.file.text() });
+    }
+    const assets = [];
+    for (const item of info.companionFiles) {
+      if (!IMG_EXT.test(item.file.name || '') || item.file.size > 10 * 1024 * 1024) continue;
+      const { inner } = folderRelOf(item);
+      assets.push({ relPath: inner, dataBase64: bufferToBase64(await item.file.arrayBuffer()) });
+    }
+    const res = await api('POST', '/api/import/markdown-book', {
+      title: info.folderName,
+      collections: [info.folderName],
+      files,
+      assets,
+    });
+    const chapters = Array.isArray(res.texts) ? res.texts.length : files.length;
+    await refresh();
+    if (res.work?.id) await bring(res.work.id);
+    emit('import:kept');
+    const msg = `${named(res.work?.title || info.folderName, 34)} added, ${count(chapters, 'chapter')}.`;
+    if (line) announce(msg); else toast(msg, 6000);
+    if (leftVault) toast('An Obsidian vault in that folder was left for Move in.', 9000, { label: 'Move in', run: () => go('#human-memory/movein') });
+  } catch (e) {
+    toast(e.message || 'That folder could not be added as a book.', 6000);
+  }
+}
+
+let closeChoice = null;
+function askMarkdownFolder(info, leftVault) {
+  closeChoice?.();
+  const host = document.getElementById('main') || document.body;
+  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  let closed = false;
+
+  const choose = kind => {
+    if (closed) return;
+    shut(false);
+    if (kind === 'notes') bringFolderAsNotes(info, leftVault);
+    else bringFolderAsBook(info, leftVault);
+  };
+
+  const notesBtn = h('button', {
+    type: 'button',
+    class: info.defaultChoice === 'notes' ? 'primary' : 'word',
+    'data-choice': 'notes',
+    'aria-keyshortcuts': 'n',
+    onclick: () => choose('notes'),
+  }, 'As notes', h('kbd', { 'aria-hidden': 'true' }, 'N'));
+
+  const bookBtn = h('button', {
+    type: 'button',
+    class: info.defaultChoice === 'book' ? 'primary' : 'word',
+    'data-choice': 'book',
+    'aria-keyshortcuts': 'b',
+    onclick: () => choose('book'),
+  }, 'As a book in chapters', h('kbd', { 'aria-hidden': 'true' }, 'B'));
+
+  const buttons = info.defaultChoice === 'notes' ? [notesBtn, bookBtn] : [bookBtn, notesBtn];
+  const closeBtn = closeButton(() => shut(true), { label: 'Close', compact: true });
+  const total = info.textFiles.length + info.companionFiles.length;
+  const el = calm(h('div', {
+    class: 'adding-choice even',
+    role: 'dialog',
+    'aria-label': `How to bring in ${info.folderName}`,
+    'data-default': info.defaultChoice,
+  },
+    h('span', { class: 'adding-choice-what' }, `${named(info.folderName, 34)} · ${count(total, 'file')}`),
+    h('div', { class: 'adding-choice-acts' }, ...buttons),
+    closeBtn,
+  ), { from: 'top', pace: 'quick' });
+  el.dataset.ovInstantHide = 'true';
+
+  const onKey = e => {
+    if (closed || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); shut(true); return; }
+    if (e.key === 'n' || e.key === 'N') { e.preventDefault(); e.stopPropagation(); choose('notes'); return; }
+    if (e.key === 'b' || e.key === 'B') { e.preventDefault(); e.stopPropagation(); choose('book'); return; }
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const idx = buttons.indexOf(document.activeElement);
+      if (idx >= 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        buttons[(idx + 1) % buttons.length].focus({ preventScroll: true });
+      }
+    }
+  };
+
+  let reg = null;
+  const cleanup = (restoreFocus) => {
+    if (closed) return;
+    closed = true;
+    document.removeEventListener('keydown', onKey, true);
+    leaveGhost(el);
+    el.remove();
+    if (closeChoice === dismiss) closeChoice = null;
+    if (restoreFocus && opener?.isConnected) opener.focus({ preventScroll: true });
+  };
+  const shut = (restoreFocus = true) => {
+    if (closed) return;
+    if (!reg?.close({ reason: 'program', restoreFocus })) cleanup(restoreFocus);
+  };
+  const dismiss = () => shut(false);
+  closeChoice = dismiss;
+
+  reg = registerOverlay({
+    el,
+    group: 'panel',
+    dismissOutside: true,
+    handleFocus: false,
+    isOpen: () => !closed && el.isConnected,
+    onClose: ({ restoreFocus }) => cleanup(restoreFocus),
+  });
+
+  host.append(el);
+  document.addEventListener('keydown', onKey, true);
+  reg.open({ from: opener, trigger: opener });
+  buttons[0].focus({ preventScroll: true });
+  announce(`${info.folderName}, ${count(total, 'file')}. Press N for notes or B for a book in chapters.`);
+}
+
 async function fromFolder(all, leftVault) {
+  const mdFolder = await inspectMarkdownFolder(all);
+  if (mdFolder) {
+    askMarkdownFolder(mdFolder, leftVault);
+    return;
+  }
   const good = [];
   for (const x of all) if (await belongs(x)) good.push(x);
   good.sort((a, b) => order(a) - order(b));

@@ -1775,3 +1775,190 @@ export async function importMarkdownFile(archiveDir, filePath, options = {}) {
     _sourceDir: path.dirname(resolved),
   });
 }
+
+function createMemoryImageResolver(assets, extractedAssets) {
+  if (!Array.isArray(assets) || !assets.length) return () => null;
+  const byRel = new Map();
+  const byBase = new Map();
+  for (const a of assets) {
+    if (!a || typeof a.relPath !== 'string' || typeof a.dataBase64 !== 'string') continue;
+    const norm = a.relPath.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+    if (!norm) continue;
+    byRel.set(norm, a);
+    const base = path.posix.basename(norm);
+    if (base && !byBase.has(base)) byBase.set(base, a);
+  }
+  const cache = new Map();
+
+  return (baseDir) => async function resolveLocalImage(rawSrc) {
+    const trimmed = String(rawSrc || '').trim().replace(/^<|>$/g, '');
+    if (!trimmed) return null;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed) || trimmed.startsWith('/') || trimmed.startsWith('\\') || trimmed.includes('\0')) {
+      return null;
+    }
+    let decoded = trimmed;
+    try {
+      decoded = decodeURIComponent(trimmed);
+    } catch {
+      // keep raw
+    }
+    const clean = decoded.replace(/\\/g, '/');
+    const joined = baseDir ? path.posix.normalize(path.posix.join(baseDir, clean)) : path.posix.normalize(clean);
+    const hit = (!joined.startsWith('..') && byRel.get(joined.toLowerCase())) || byBase.get(path.posix.basename(clean).toLowerCase());
+    if (!hit) return null;
+    const cacheKey = hit.relPath.toLowerCase();
+    if (cache.has(cacheKey)) return cache.get(cacheKey);
+
+    let rawBuf;
+    try {
+      rawBuf = Buffer.from(hit.dataBase64, 'base64');
+    } catch {
+      cache.set(cacheKey, null);
+      return null;
+    }
+    const checked = inspectAndSanitizeImage(rawBuf, '', hit.relPath);
+    if (!checked || (checked.width && checked.height && checked.width <= 2 && checked.height <= 2)) {
+      cache.set(cacheKey, null);
+      return null;
+    }
+    const assetFilename = sanitizeAssetFilename(hit.relPath, extractedAssets.length + 1, checked.ext);
+    extractedAssets.push({ filename: assetFilename, buffer: checked.buffer });
+    const info = {
+      src: `assets/${assetFilename}`,
+      width: checked.width,
+      height: checked.height,
+      filename: assetFilename,
+    };
+    cache.set(cacheKey, info);
+    return info;
+  };
+}
+
+/** Combine a folder of Markdown/text files into one Library book, one chapter per file. */
+export async function importMarkdownBook(archiveDir, { title = '', files = [], assets = [], collections = [] } = {}) {
+  if (!archiveDir || typeof archiveDir !== 'string') {
+    throw httpError(400, 'Archive directory is required.');
+  }
+  if (!Array.isArray(files) || files.length === 0) {
+    throw httpError(400, 'At least one Markdown file is required.');
+  }
+
+  const ordered = files
+    .filter((f) => f && typeof f.relPath === 'string' && typeof f.content === 'string')
+    .map((f) => ({
+      relPath: f.relPath.replace(/\\/g, '/').replace(/^\/+/, ''),
+      content: stripSoftHyphens(f.content).replace(/\r\n?/g, '\n'),
+    }))
+    .filter((f) => f.relPath && f.content.trim())
+    .sort((a, b) => a.relPath.localeCompare(b.relPath, undefined, { numeric: true, sensitivity: 'base' }));
+
+  if (!ordered.length) {
+    throw httpError(400, 'Those files contain no readable text.');
+  }
+
+  const extractedAssets = [];
+  const resolverForDir = createMemoryImageResolver(assets, extractedAssets);
+  const sections = [];
+  const sourceParts = [];
+  let rawAuthor = '';
+  let translator = null;
+  let parsedYear = { year: null, yearLabel: '' };
+  let rawLang = '';
+  let fmNote = '';
+  const fmTags = new Set();
+  const fmSubjects = new Set();
+  const fmCollections = new Set(Array.isArray(collections) ? collections.map((c) => String(c || '').trim()).filter(Boolean) : []);
+
+  for (const file of ordered) {
+    const { fm, body } = parseFrontmatter(file.content);
+    const { bodyWithoutDefs, footnoteDefs } = extractFootnoteDefinitions(withoutHiddenSigns(body));
+    const dir = path.posix.dirname(file.relPath);
+    const items = await parseMarkdownBlocks(bodyWithoutDefs, footnoteDefs, resolverForDir(dir === '.' ? '' : dir));
+    if (!items.length) continue;
+
+    if (!rawAuthor) rawAuthor = extractAuthorString(fm.author) || extractAuthorString(fm.authors) || '';
+    if (!translator && typeof fm.translator === 'string') translator = collapseProseWhitespace(fm.translator) || null;
+    if (!parsedYear.year && !parsedYear.yearLabel && (fm.year ?? fm.date)) {
+      const p = parseYearValue(fm.year ?? fm.date);
+      parsedYear = {
+        year: p.year,
+        yearLabel: typeof fm.yearlabel === 'string' && fm.yearlabel.trim() ? fm.yearlabel.trim() : p.yearLabel,
+      };
+    }
+    if (!rawLang) rawLang = typeof fm.language === 'string' ? fm.language : (typeof fm.lang === 'string' ? fm.lang : '');
+    if (!fmNote && typeof fm.description === 'string') fmNote = fm.description;
+    for (const t of toStringList(fm.tags)) fmTags.add(t);
+    for (const s of toStringList(fm.subjects)) fmSubjects.add(s);
+    for (const c of toStringList(fm.collections)) fmCollections.add(c);
+
+    const fileStem = collapseProseWhitespace(path.posix.basename(file.relPath, path.posix.extname(file.relPath)));
+    const fmTitle = typeof fm.title === 'string'
+      ? collapseProseWhitespace(fm.title.replace(WIKI_LINK_RE, (_, inner) => wikiWords(inner)))
+      : '';
+    let chapterTitle = fmTitle;
+    let bodyItems = items;
+    if (!chapterTitle && items[0]?.kind === 'h' && items[0].level === 1 && items[0].text) {
+      chapterTitle = items[0].text;
+      bodyItems = items.slice(1);
+    }
+    if (!chapterTitle) chapterTitle = fileStem || `Chapter ${sections.length + 1}`;
+    if (!bodyItems.length) bodyItems = items;
+
+    const referencedFnKeys = new Set();
+    for (const it of bodyItems) {
+      for (const rs of it.resolvedRefSpecs || []) {
+        if (rs && rs.key) referencedFnKeys.add(rs.key);
+      }
+    }
+    for (const [fnId, fnData] of footnoteDefs.entries()) {
+      if (!referencedFnKeys.has(fnId)) {
+        bodyItems.push({
+          kind: 'p',
+          text: `${fnData.mark || fnId}. ${fnData.paragraphs.join('\n\n')}`,
+        });
+      }
+    }
+
+    sections.push({
+      title: chapterTitle,
+      label: '',
+      matter: 'body',
+      depth: 0,
+      tocAncestors: [],
+      tocParentGroup: null,
+      bodyItems,
+    });
+    sourceParts.push(`# ${chapterTitle}\n\n${body.trim()}`);
+  }
+
+  if (!sections.length) {
+    throw httpError(400, 'No readable text could be extracted from those files.');
+  }
+
+  const finalTitle = collapseProseWhitespace(String(title || '').trim()) || sections[0].title || 'Untitled';
+  const sourceBuffer = Buffer.from(sourceParts.join('\n\n---\n\n') + '\n', 'utf8');
+  const sourceHash = computeSourceHash(sourceBuffer);
+
+  return finalizeDocumentWork(archiveDir, {
+    title: finalTitle,
+    subtitle: '',
+    author: rawAuthor || 'Unknown',
+    translator,
+    year: parsedYear.year,
+    yearLabel: parsedYear.yearLabel,
+    rawLang,
+    subjects: [...fmSubjects],
+    tags: [...fmTags],
+    collections: [...fmCollections],
+    note: fmNote,
+    edition: 'Markdown',
+    sourceFormat: 'md',
+    sourceExt: '.md',
+    filename: `${finalTitle}.md`,
+    sourceBuffer,
+    sourceHash,
+    assets: extractedAssets,
+    sections,
+    options: { collections: [...fmCollections] },
+  });
+}
