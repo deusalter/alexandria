@@ -223,7 +223,7 @@ html[data-theme=proof] .st-book.unknown:not([aria-selected=true]) .p-plate { out
 .p-reg { position: absolute; width: 10px; height: 10px; opacity: .45; }
 .p-reg::before, .p-reg::after { content: ""; position: absolute; background: var(--ink); }
 .p-reg::before { left: 4px; top: 0; width: 1px; height: 10px; } .p-reg::after { top: 4px; left: 0; height: 1px; width: 10px; }
-html:has(.desk-beside:not([hidden])) .p-reg.b { display: none; } /* the words at the foot take the whole edge then */
+html:has(.read-foot, .desk-beside:not([hidden])) .p-reg.b { display: none; } /* the words at the foot take the whole edge then */
 .p-bar { --patch-w: 11px; position: fixed; right: 20px; top: calc(50% + var(--bar-h) / 2 - 24px); transform: translateY(-50%); display: grid; gap: 3px; pointer-events: none; }
 .p-bar i { width: var(--patch-w); height: var(--patch-w); background: color-mix(in srgb, var(--patch) 32%, var(--leaf)); transition: background-color 200ms; }
 .p-bar i.on { background: var(--patch); }
@@ -315,16 +315,8 @@ html[data-theme=proof] body:not([style*="--f-label"]) :is(
 html[data-theme=proof] body:not([style*="--f-label"]) :is(
   #head, #toast, .word:not(.lib-details, .lw-folder), .choice button, .modes, .set-sheet dd
 ) { font-size: var(--pf-t3, 15px); }
-html[data-theme=proof]:not([data-nav=left]):not([data-bar="0"], [data-bar="1"]) body:not([style*="--f-label"]) #head { font-size: var(--pf-t2, 13px); }
-html[data-theme=proof]:not([data-nav=left]):is([data-bar="5"], [data-bar="6"]) body:not([style*="--f-label"]) #head { font-size: var(--pf-t1, 13px); }
-html[data-theme=proof][data-nav=left] body:not([style*="--f-label"]) :is(#places .place, #tools .tool, #rail-here .rh-item) {
-  font-size: var(--pf-t2, 13px);
-  font-size-adjust: none;
-}
-html[data-theme=proof][data-nav=left] body:not([style*="--f-label"]) #rail-here .rh-label {
-  font-size: var(--pf-t1, 13px);
-  font-size-adjust: none;
-}
+html[data-theme=proof]:not([data-bar="0"], [data-bar="1"]) body:not([style*="--f-label"]) #head { font-size: var(--pf-t2, 13px); }
+html[data-theme=proof]:is([data-bar="5"], [data-bar="6"]) body:not([style*="--f-label"]) #head { font-size: var(--pf-t1, 13px); }
 
 html[data-theme=proof] body:not([style*="--f-label"]) :is(.primary, .mbt.main, .live-action) {
   font-size: var(--pf-t4, 18px);

@@ -168,7 +168,7 @@ export async function makeTable(o) {
     if (e.key === 'Escape' && asking.stop()) return done(); if (!own) { if (e.key === 'Escape' && el) { done(); el.focus({ preventScroll: true }); } return; }
     const y = el.parentNode.rowIndex, x = el.cellIndex, step = { ArrowDown: [1, 0], ArrowUp: [-1, 0], ArrowRight: [0, 1], ArrowLeft: [0, -1] }[e.key];
     if (step && !e.ctrlKey && !e.metaKey) { done(); if (step[0] > 0 && y === data.rows.length) table.querySelector('.rt-add').focus(); else go(y + step[0], x + step[1]); }
-    else if (e.key === 'Home' || e.key === 'End') { done(); const end = e.key === 'End'; go(e.ctrlKey ? (end ? data.rows.length : 1) : y, end ? data.columns.length : 1); }
+    else if (e.key === 'Home' || e.key === 'End') { done(); const end = e.key === 'End'; go((e.ctrlKey || e.metaKey) ? (end ? data.rows.length : 1) : y, end ? data.columns.length : 1); }
     else if (asking.on && (e.key === 'Enter' || e.key === ' ')) { done(); asking.press(at.r, at.q); }
     else if (e.key === 'a' && !e.ctrlKey && !e.metaKey && !asking.busy) { done(); asking.start(at.r, at.q); }
     else if (e.key === 'Enter') { done(); if (!el.matches('td')) { if (at.q) o.list(at.q); else into(rowOf(at.r)); } else if (c.entries.length) open(c.entries.find((v) => v.textId)); else el.querySelector('.rt-find')?.focus(); }
