@@ -37,10 +37,14 @@ html[data-nav="left"] #main {
 html[data-nav="left"]:is([data-rail="over"], [data-rail-folded="true"]) #main {
   left: 0;
 }
-/* Match rail.js SMALL_W (1199px) / 900px overlay cutoffs synchronously on resize so #main never renders one frame narrow while waiting for the resize event. */
+/* Match rail.js SMALL_W (1199px) / 900px overlay cutoffs synchronously on resize so #main never renders one frame narrow or unpadded while waiting for the resize event. */
 @media (max-width: 1199px) {
   html[data-nav="left"]:not([data-surface="reader"], [data-surface="studio"]) #main {
     left: 0;
+  }
+  html[data-nav="left"]:is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen):not([data-surface="reader"], [data-surface="studio"]) #main:not(:has(.writing-page, .nts > .nt-col)) > .page:not(.morning):not(.book-sheet):not(.cd-page):not(.graph) {
+    padding-top: max(var(--s-5), calc(60 * var(--u)));
+    box-sizing: border-box;
   }
 }
 @media (max-width: 899px) {
@@ -419,10 +423,23 @@ html[data-nav="left"][data-rail-folded="true"]:is(:not(.desktop-mac), .desktop-m
   padding-top: max(var(--s-5), calc(68 * var(--u)));
 }
 html[data-nav="left"][data-rail-folded="true"]:is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main > .page.cd-page > .cd-head {
-  padding-top: max(calc(max(14px, 1.8vh) + 14 * var(--u)), calc(68 * var(--u)));
+  --cd-open-top: calc(max(14px, 1.8vh) + 14 * var(--u));
+  --cd-fold-top: max(var(--cd-open-top), calc(82 * var(--u)));
+  padding-top: var(--cd-fold-top);
+  margin-bottom: calc(var(--cd-open-top) - var(--cd-fold-top));
+  position: relative;
+  z-index: 2;
+  pointer-events: none;
+}
+html[data-nav="left"][data-rail-folded="true"]:is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #main > .page.cd-page > .cd-head > * {
+  pointer-events: auto;
 }
 html[data-nav="left"][data-rail-folded="true"]:is(:not(.desktop-mac), .desktop-mac.desktop-fullscreen) #finder {
   padding-top: max(calc(60 * var(--u)), clamp(var(--s-5), 5vh, 7.5vh));
+}
+/* The live Graph runs all the way up to the top edge under the corner signs; names keep clear of them. */
+html.desktop-mac[data-nav="left"][data-surface="graph"]:is([data-rail-folded="true"], [data-rail-peek="true"]):not(.desktop-fullscreen) #main:has(> .page.graph) {
+  top: 0;
 }
 
 /* Row 1: Fixed corner signs (#rail-corner) stand at the far left; the wordmark sits beside them when there is room,
@@ -678,17 +695,17 @@ html[data-nav="left"] .rh-scroll {
   scrollbar-width: thin;
 }
 /* Soft scroll-edge fades so overflowing rail lists dissolve instead of hard-clipping lines mid-row */
-html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned) {
+html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-toc.embedded.scroll-end, .pp-notes-list, .rh-pinned) {
   --rh-ft: 0px;
   --rh-fb: 0px;
 }
-html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned).rh-fade-up {
+html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-toc.embedded.scroll-end, .pp-notes-list, .rh-pinned).rh-fade-up {
   --rh-ft: calc(20 * var(--u));
 }
-html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned).rh-fade-down {
+html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-toc.embedded.scroll-end, .pp-notes-list, .rh-pinned).rh-fade-down {
   --rh-fb: calc(24 * var(--u));
 }
-html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned):is(.rh-fade-up, .rh-fade-down) {
+html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-toc.embedded.scroll-end, .pp-notes-list, .rh-pinned):is(.rh-fade-up, .rh-fade-down) {
   -webkit-mask-image: linear-gradient(transparent, #000 var(--rh-ft), #000 calc(100% - var(--rh-fb)), transparent);
   mask-image: linear-gradient(transparent, #000 var(--rh-ft), #000 calc(100% - var(--rh-fb)), transparent);
 }
@@ -751,10 +768,18 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-tabs 
   margin: var(--s-1) 0 0;
   padding: 0;
 }
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded {
+  position: relative;
+}
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-list {
   flex: 1 1 0;
   min-height: 0;
   padding: var(--s-1) 0 var(--s-2);
+}
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded.scroll-end .pp-list {
+  flex: none;
+  overflow: visible;
+  padding-bottom: 0;
 }
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row {
   padding: calc(4 * var(--u)) var(--rail-pad);
@@ -1115,6 +1140,13 @@ html[data-nav="left"] #rail-here.is-notes .nc-top.nc-top-move {
   margin-top: var(--s-1);
   height: auto;
 }
+html[data-nav="left"] #rail-here.is-notes .nc-picked,
+html[data-nav="left"] #rail-here.is-notes .nc-root-drop {
+  top: var(--s-1);
+}
+html[data-nav="left"] #rail-here.is-notes .nc-picked .mbt:last-child {
+  margin-right: 0;
+}
 html[data-nav="left"] #rail-here.is-notes .nc-move-acts {
   flex-wrap: wrap;
 }
@@ -1243,6 +1275,9 @@ html[data-nav="left"] .fd-foot > * {
 html[data-nav="left"] .rail-foot-cut {
   opacity: 0 !important;
   pointer-events: none !important;
+}
+html[data-nav="left"] :is(.read-foot, .fd-foot, .gfoot) :focus-within {
+  transition-duration: 0ms !important;
 }
 
 /* Studio's first page (both table dashboard and legacy home): hide duplicate tools ONLY while docked;

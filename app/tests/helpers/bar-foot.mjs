@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // Verifies two left-bar invariants:
 // 1. While the bar floats over a page whose foot begins at the left (Studio writing, Reader scroll & facing, Graph),
 //    every foot control keeps its exact geometry (0 px shift), any control or slip the bar would slice fades out
@@ -11,10 +10,18 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { generateSyntheticArchive } from '../scripts/seed-generator.mjs';
-import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { generateSyntheticArchive } from '../../scripts/seed-generator.mjs';
+import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from '../ui-harness.mjs';
 
+// In parts, side by side: the foot at 1920 and 2560 in ui-bar-foot-large, at 1280 in ui-bar-foot-small, under a narrow and a wide
+// bar in ui-bar-foot-widths; the project at 1920 in ui-bar-project-large, at 1280 and the card in ui-bar-project-small;
+// the ornaments of every theme in ui-bar-ornaments.
+const PARTS = { large: [/^Floating bar fades/], small: [/^Floating bar fades/], widths: [/^Narrow/], projects: [/^Studio PROJECT/], 'small projects': [/^Studio PROJECT/, /^Explain card/], ornaments: [/^All eleven themes keep bar ornaments/] };
+
+export async function barFoot(part) {
+const mine = PARTS[part], ran = [];
 const runner = createRunner();
+const own = { check: (name, run) => (mine.some((r) => r.test(name)) ? (ran.push(name), runner.check(name, run)) : null) };
 const archive = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-bar-foot-proj-'));
 await generateSyntheticArchive({ archiveDir: archive, books: 4, chapters: 4, notes: 4, manuscripts: 1, memories: 2, seed: 91, force: true });
 
@@ -144,7 +151,7 @@ try {
   });
 
   // 1. Foot occlusion across 1920x1080, 2560x1440, 1280x800 in Studio writing, Reader scrolled, Reader facing, Graph
-  await runner.check('Floating bar fades cut foot controls in place (0 px shift) and restores them across 1920, 2560, and 1280', async () => {
+  await own.check(`Floating bar fades cut foot controls in place (0 px shift) and restores them (${part === 'small' ? '1280' : '1920 and 2560'})`, async () => {
     const matrix = [
       { vp: { width: 1920, height: 1080 }, theme: 'proof', light: 'night', places: ['studio', 'reader-scroll', 'reader-facing', 'graph'] },
       { vp: { width: 2560, height: 1440 }, theme: 'proof', light: 'night', places: ['studio', 'reader-scroll', 'reader-facing', 'graph'] },
@@ -153,7 +160,7 @@ try {
       { vp: { width: 1280, height: 800 }, theme: 'mordant', light: 'day', places: ['studio', 'reader-facing', 'graph'] },
       { vp: { width: 1920, height: 1080 }, theme: 'legenda', light: 'night', places: ['studio', 'reader-scroll'] },
       { vp: { width: 1280, height: 800 }, theme: 'legenda', light: 'night', places: ['studio', 'reader-facing'] },
-    ];
+    ].filter((row) => (row.vp.width === 1280) === (part === 'small'));
 
     for (const row of matrix) {
       await page.setViewportSize(row.vp);
@@ -269,7 +276,7 @@ try {
   });
 
   // 2. Wide (460 px) and narrow (220 px) floating bar widths update foot fade accurately (including live resize)
-  await runner.check('Narrow (220 px) and wide (460 px) floating bars fade only what they cut and leave clear controls visible', async () => {
+  await own.check('Narrow (220 px) and wide (460 px) floating bars fade only what they cut and leave clear controls visible', async () => {
     for (const [vp, hash, footSel] of [
       [{ width: 1920, height: 1080 }, `#studio/${msId}/01`, '.desk-host > .read-foot'],
       [{ width: 1920, height: 1080 }, `#reader/${ch1}`, '.reading-host > .read-foot'],
@@ -333,7 +340,7 @@ try {
   });
 
   // 3. Studio PROJECT grid rows share exact vertical alignment across left and right columns in all 11 themes
-  await runner.check('Studio PROJECT grid aligns left and right columns on common rows in all 11 themes (1920 and 1280)', async () => {
+  await own.check(`Studio PROJECT grid aligns left and right columns on common rows in all 11 themes (${part === 'small projects' ? 1280 : 1920})`, async () => {
     const ALL_THEMES = [
       ['proof', 'night'],
       ['mordant', 'day'],
@@ -349,7 +356,7 @@ try {
       ['zwischenraum', 'day'],
     ];
 
-    for (const vp of [{ width: 1920, height: 1080 }, { width: 1280, height: 800 }]) {
+    for (const vp of [part === 'small projects' ? { width: 1280, height: 800 } : { width: 1920, height: 1080 }]) {
       await page.setViewportSize(vp);
       for (const [theme, light] of ALL_THEMES) {
         await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=${light}&nav=left&nohint&nopharos=1#studio/${msId}/01`, { waitUntil: 'load' });
@@ -396,7 +403,7 @@ try {
   });
 
   // 4. Explain card open: pressing dead Forward, disabled corner Back, or empty floating bar closes the card and returns focus to the passage
-  await runner.check('Explain card returns focus to the passage on pressing dead Forward, disabled corner Back, or empty floating bar', async () => {
+  await own.check('Explain card returns focus to the passage on pressing dead Forward, disabled corner Back, or empty floating bar', async () => {
     // Fresh page in Reader so both #back and #forward start disabled
     const expCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     await authenticateContext(expCtx, srv);
@@ -484,7 +491,7 @@ try {
   });
 
   // 5. All eleven themes: bar ornaments never lie over chapter page numbers or marked chapter rows in a long chapter list
-  await runner.check('All eleven themes keep bar ornaments clear of chapter page numbers and marked rows at 1280x800', async () => {
+  await own.check('All eleven themes keep bar ornaments clear of chapter page numbers and marked rows at 1280x800', async () => {
     const longChapters = Array.from({ length: 18 }, (_, i) => ({
       title: `Chapter ${i + 1}: ${['Economy', 'Where I Lived, and What I Lived For', 'Reading', 'Sounds', 'Solitude', 'Visitors', 'The Bean-Field', 'The Village', 'The Ponds', 'Baker Farm', 'Higher Laws', 'Brute Neighbors', 'House-Warming', 'Former Inhabitants', 'Winter Animals', 'The Pond in Winter', 'Spring', 'Conclusion'][i]}`,
       body: Array.from({ length: 12 }, (_, p) => `Paragraph ${p + 1} of chapter ${i + 1}: Lantern light fell across the wet stone of the breakwater while the tide turned along the mole.`),
@@ -505,7 +512,8 @@ try {
       await window.AX.store.settled();
     });
     if (await page.evaluate(() => document.documentElement.dataset.railFolded === 'true')) {
-      await page.locator('#rail-fold').click();
+      await page.locator('#rail-fold').click(); // the first press lets the bar float, the next one keeps it
+      if (await page.evaluate(() => document.documentElement.dataset.railFolded === 'true')) await page.locator('#rail-fold').click();
       await page.waitForFunction(() => document.documentElement.dataset.railFolded !== 'true', null, { timeout: 5000 });
     }
     await page.waitForFunction(() => document.querySelectorAll('#rail-here .rh-ch .rh-ch-p').length >= 10, null, { timeout: 12000 });
@@ -614,6 +622,7 @@ try {
   });
 
   await ctx.close();
+  assert.equal(ran.length, mine.length, `this part has ${mine.length} checks, and ${ran.length} ran`);
   assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
 } finally {
   await browser.close().catch(() => {});
@@ -622,3 +631,4 @@ try {
 }
 
 process.exit(runner.finish() ? 1 : 0);
+}

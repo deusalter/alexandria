@@ -1,4 +1,5 @@
 // Shared Playwright harness and minimal EPUB fixture generator for app/tests/ui-*.mjs.
+import { assertTempAppData, ensureTestAppData } from './helpers/test-app-data.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -6,6 +7,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
+import { resolveAppDataDir } from '../server/sync/archive-meta.mjs';
 
 const __dir = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(__dir, '..', '..');
@@ -215,6 +217,12 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
     throw new Error('app/server/index.mjs does not exist yet');
   }
   if (env === process.env) env = { ...env, ALEXANDRIA_AGENTS: 'none' }; // nobody's own agent is asked: who needs one brings a stand-in and an environment
+  else env = { ...env };
+  if (!Object.prototype.hasOwnProperty.call(env, 'ALEXANDRIA_APP_DATA')) {
+    env.ALEXANDRIA_APP_DATA = ensureTestAppData();
+  }
+  env.ALEXANDRIA_TEST_REQUIRE_TEMP_APP_DATA = '1';
+  assertTempAppData(resolveAppDataDir({ env }), 'ui-harness server');
   const ownsArchive = !archiveDir && !keepArchive;
   const dir = archiveDir || fs.mkdtempSync(path.join(os.tmpdir(), 'alex-ui-archive-'));
   let chosenPort = port;

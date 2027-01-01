@@ -58,7 +58,7 @@ html[data-theme] .book .blk:dir(rtl) > .pn { right: auto; left: calc(100% + 14px
 .book .blk-h { font-family: var(--f-display); font-weight: var(--title-weight, 400); font-style: var(--title-style, normal); font-size: var(--t-5); line-height: calc(var(--line) * 1.1); text-align: start; text-indent: 0; margin: calc(var(--line) * 1.6) 0 calc(var(--line) * .4); break-after: avoid; }
 .book .blk-h.found-ch { margin: calc(var(--line) * 2.4) 0 calc(var(--line) * .75); text-indent: 0; break-after: avoid; }
 .book .column > .text-head + .blk-h.found-ch { margin-top: calc(var(--line) * 1.6); }
-.book h3.blk-h { font-size: var(--t-4); } .book .blk-h.capitals { font-size: calc(var(--t-5) * .8); } .book h3.blk-h.capitals { font-size: calc(var(--t-4) * .84); } :is(.pp-t, .read-name).capitals { font-size: .9em; }
+.book h3.blk-h { font-size: var(--t-4); } .book .blk-h.capitals { font-size: calc(var(--t-5) * .8); } .book h3.blk-h.capitals { font-size: calc(var(--t-4) * .84); } .book :is(h2, h3, h4, h5, h6).blk-h.found-ch { font-size: var(--t-5); } .book :is(h2, h3, h4, h5, h6).blk-h.found-ch.capitals { font-size: calc(var(--t-5) * .8); } .book .blk-h .sp-word { white-space: nowrap; } .book .blk-h .sp-zero { display: inline-block; width: 0; overflow: hidden; font-size: 0; letter-spacing: 0; vertical-align: top; } :is(.pp-t, .read-name).capitals { font-size: .9em; }
 /* Verse stands where its own width puts it, not at the edge of a prose measure (--verse, measured by flow.js). */
 .book.verse .stanza, .book.verse .text-head { padding-inline-start: var(--verse, 0px); }
 .book .stanza { text-align: start; text-indent: 0; text-wrap: wrap; margin: 0 0 var(--line); break-inside: avoid-column; } .book p.blk + .stanza { margin-top: var(--line); }
@@ -211,8 +211,8 @@ html.book-edge #ornament { display: none; }
 html.book-edge .book.turned .furniture > :not(.lg-art-mark, .lg-rule-v) { display: none; }
 html[data-theme]:not([data-nav="left"]).book-pages #head { background: color-mix(in srgb, var(--leaf) 92%, transparent); backdrop-filter: blur(8px); transition: opacity var(--m-1, 120ms) var(--ease); }
 html:not([data-nav="left"]).book-pages.book-away #head, html:not([data-nav="left"]) body.book-away #head { opacity: 0; pointer-events: none; }
-/* Avoid universal * under body.book-away, which invalidates the whole chapter subtree on every page turn. */
-html:not([data-nav="left"]).book-pages.book-away #head :is(a, button, #places, #tools, #stamp, #ways, .wordmark), html:not([data-nav="left"]) body.book-away #head :is(a, button, #places, #tools, #stamp, #ways, .wordmark) { pointer-events: none; }
+/* Avoid universal * or bare tag selectors (a, button) under body.book-away, which invalidate chapter links/buttons on every page turn. */
+html:not([data-nav="left"]).book-pages.book-away #head :is(#skip, #ways, #back, #forward, .wordmark, #rail-fold, #places, .place, #tools, .tool, #stamp), html:not([data-nav="left"]) body.book-away #head :is(#skip, #ways, #back, #forward, .wordmark, #rail-fold, #places, .place, #tools, .tool, #stamp) { pointer-events: none; }
 .reading-host.turning.full-book > .read-foot { background: color-mix(in srgb, var(--leaf-paper) 92%, transparent); border-top: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); backdrop-filter: blur(8px); color: var(--ink-soft); transition: background var(--m-1, 120ms) var(--ease), border-color var(--m-1, 120ms) var(--ease), opacity var(--m-1, 120ms) var(--ease); }
 .reading-host.turning.full-book > .read-foot :is(.read-place, .read-left) { color: var(--ink-soft); }
 .reading-host.turning.full-book > .read-foot .read-book { color: var(--ink); }

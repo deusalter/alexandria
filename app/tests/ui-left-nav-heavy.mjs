@@ -157,7 +157,7 @@ try {
     if (wm && wm.scrollWidth > wm.clientWidth + 2) issues.push(`wordmark truncated ${wm.scrollWidth}>${wm.clientWidth}`);
 
     const active = here.querySelector('.pp-row.here, [data-lib-show].on');
-    const sc = active?.closest('.rh-scroll, .rh-chapters, .pp-list');
+    const sc = active?.closest('.desk-panel.pp-toc.embedded.scroll-end') || active?.closest('.rh-scroll, .rh-chapters, .pp-list');
     let activeInView = null;
     if (active && sc) {
       const ar = active.getBoundingClientRect(), sr = sc.getBoundingClientRect();
@@ -257,6 +257,7 @@ try {
           }
           for (const th of ALL_ELEVEN) {
             await page.evaluate((t) => window.AX.userSetTheme(t, { quiet: true }), th);
+            await page.waitForFunction((t) => document.documentElement.dataset.theme === t, th, { timeout: 5000 });
             await ensureRailOpen();
             const res = await measureRail();
             assert.deepEqual(res.issues, [], `${th} ${place} ${vw}x${vh} @ 200% zoom failed: ${JSON.stringify(res)}`);

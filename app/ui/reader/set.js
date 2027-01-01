@@ -157,6 +157,11 @@ export function setBlock(b, o = {}) {
   const kind = kindOf(b), text = figureWords(b) ?? textOf(b), as = (t) => o.lang && t ? printed(t, b.lang || o.way?.lang || o.lang) : t, shown = as(text), marks = (o.marks || []).filter((m) => m.end > m.start && m.end <= text.length);
   const soften = kind === 'verse' || kind === 'h' || text.includes(SHY) ? (t) => t : o.soften || ((t) => t);
   const spans = spansFor(b, marks, text.length, o.keys), says = kind === 'p' && SAYS.exec(text); if (says) spans.push({ s: 0, e: says[1].length, tag: 'span', cls: 'says', rank: 3 });
+  const spaced = kind === 'h' ? spacedCapitals(text) : null;
+  if (spaced) {
+    for (const [s, e] of spaced.wordRanges) spans.push({ s, e, tag: 'span', cls: 'sp-word', holds: true });
+    for (const at of spaced.spaces) spans.push({ s: at, e: at + 1, tag: 'span', cls: 'sp-zero', rank: 5 });
+  }
   spans.push(...dashes(shown));
   const points = (b.refs || []).map((r, i, all) => ({ at: r.at, el: h('a', { class: 'fnref' + (all[i - 1]?.at === r.at ? ' also' : /[.,]/.test(text[r.at - 1] || '') ? ' snug' : ''), href: '#', 'data-x': '', 'data-note': r.id, role: 'doc-noteref', 'aria-label': 'Note ' + (r.mark || '') }, r.mark || '*') }));
   for (const l of o.leaves || []) points.push({ at: Math.min(l.at, text.length), el: h('button', { type: 'button', class: 'leaf-no', tabindex: '-1', 'data-x': '', 'data-leaf': l.page, title: 'The printed page (O)', 'aria-label': `Page ${l.label} as it was printed` }, 'p.\u00a0' + l.label) });
@@ -167,7 +172,15 @@ export function setBlock(b, o = {}) {
   }
   const put = (el, from = 0, to = text.length) => { points.filter((p) => p.at === from && !p.done).forEach((p) => { p.done = true; el.append(p.el); }); runsInto(el, shown, from, to, spans, points, soften, b.ruby); return el; };
   let el;
-  if (kind === 'h') el = put(h('h' + Math.min(6, Math.max(2, (b.level || 2))), { class: 'blk blk-h' + (b.foundHeading ? ' found-ch' : '') + (capitals(text) ? ' capitals' : ''), 'aria-level': Math.min(6, Math.max(2, (b.level || 2)) + 1), ...legible(text) }));
+  if (kind === 'h') {
+    const headText = spaced ? spaced.joined : text;
+    el = put(h('h' + Math.min(6, Math.max(2, (b.level || 2))), {
+      class: 'blk blk-h' + (b.foundHeading ? ' found-ch' : '') + (capitals(headText) ? ' capitals' : ''),
+      'aria-level': Math.min(6, Math.max(2, (b.level || 2)) + 1),
+      ...(spaced ? { 'aria-label': spaced.joined } : null),
+      ...legible(headText),
+    }));
+  }
   else if (kind === 'verse') {
     el = h('div', { class: 'blk stanza' + (text.split('\n').length > 11 ? ' long' : '') });
     let from = 0; const over = o.cut && Array.isArray(b.lines) ? goesOver(b.lines) : null;
@@ -239,6 +252,42 @@ export function setBlock(b, o = {}) {
 
 // Words set wholly in capitals, as old books name their chapters: they are given room between the letters, and a smaller size (.capitals).
 export const capitals = (text) => /\p{Lu}[^\p{L}]*\p{Lu}/u.test(text) && !/[\p{Ll}\p{Lo}]/u.test(text);
+
+// A scanned heading set in letter-spaced capitals ("M A R L O W", "A N N A  G R E Y"):
+// nothing but single capitals with one space between each (at least three letters; two or more spaces stay a word space).
+export function spacedCapitals(text) {
+  const s = String(text || '');
+  const trimmed = s.trim();
+  if (!trimmed) return null;
+  const groups = trimmed.split(/[ \u00A0]{2,}/);
+  if (!groups.every((g) => /^\p{Lu}(?:[ \u00A0]\p{Lu})*$/u.test(g))) return null;
+  const letters = groups.reduce((n, g) => n + Math.ceil(g.length / 2), 0);
+  if (letters < 3 || !groups.some((g) => g.length >= 3)) return null;
+  const lead = s.length - s.trimStart().length;
+  const spaces = [];
+  const extraSpaces = [];
+  const words = [];
+  const wordRanges = [];
+  let pos = lead;
+  for (let gi = 0; gi < groups.length; gi++) {
+    const g = groups[gi];
+    let w = '';
+    for (let i = 0; i < g.length; i++) {
+      if (i % 2 === 1) spaces.push(pos + i);
+      else w += g[i];
+    }
+    words.push(w);
+    if (g.length > 1) wordRanges.push([pos, pos + g.length]);
+    pos += g.length;
+    if (gi + 1 < groups.length) {
+      const sep = /^[ \u00A0]{2,}/.exec(s.slice(pos));
+      const len = sep ? sep[0].length : 0;
+      for (let k = 1; k < len; k++) extraSpaces.push(pos + k);
+      pos += len;
+    }
+  }
+  return { spaces, extraSpaces, wordRanges, joined: words.join(' ') };
+}
 
 /** Writes on a block which way it runs and in what language: what is stored with it, or what the paragraphs round it say (way). */
 export function turn(el, b, way) {

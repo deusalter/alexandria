@@ -144,6 +144,45 @@ try {
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await ctx.close();
   });
+
+  await runner.check('first Ctrl+press on a note shows the selection bar without moving any row in the list', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#human-memory/f/Inbox`, { waitUntil: 'domcontentloaded' });
+    const treeRows = page.locator('#rail-here .nc-tree a.nc-note');
+    await treeRows.first().waitFor({ state: 'visible', timeout: 10000 });
+
+    const measureTops = (sel) => page.evaluate((s) => [...document.querySelectorAll(s)].slice(0, 5).map(el => Math.round(el.getBoundingClientRect().top)), sel);
+    const beforeDocked = await measureTops('#rail-here .nc-tree a.nc-note');
+    await treeRows.first().click({ modifiers: ['Control'] });
+    await page.locator('#rail-here .nc-picked:not([hidden])').waitFor({ state: 'visible', timeout: 5000 });
+    const afterDocked = await measureTops('#rail-here .nc-tree a.nc-note');
+    assert.deepEqual(afterDocked, beforeDocked, `rows in left bar moved on first Ctrl+click: before=${JSON.stringify(beforeDocked)} after=${JSON.stringify(afterDocked)}`);
+
+    // Clear returns the top row cleanly without moving any list row or dropping focus to body
+    await page.locator('#rail-here .nc-picked button', { hasText: 'Clear' }).click();
+    await page.locator('#rail-here .nc-picked').waitFor({ state: 'hidden', timeout: 5000 });
+    const afterClear = await measureTops('#rail-here .nc-tree a.nc-note');
+    assert.deepEqual(afterClear, beforeDocked, `rows moved after Clear: before=${JSON.stringify(beforeDocked)} after=${JSON.stringify(afterClear)}`);
+    assert.notEqual(await page.evaluate(() => document.activeElement?.tagName), 'BODY', 'Clear must not drop focus to BODY');
+
+    // Folded bar (notes list on the page): Ctrl+click also keeps every row still (0 px shift)
+    await page.locator('#rail-fold').click();
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 5000 });
+    await page.locator('#main .nt-col .nc-tree a.nc-note').first().waitFor({ state: 'visible', timeout: 5000 });
+    const beforeFolded = await measureTops('#main .nt-col .nc-tree a.nc-note');
+    await page.locator('#main .nt-col .nc-tree a.nc-note').first().click({ modifiers: ['Control'] });
+    await page.locator('#main .nt-col .nc-picked:not([hidden])').waitFor({ state: 'visible', timeout: 5000 });
+    const afterFolded = await measureTops('#main .nt-col .nc-tree a.nc-note');
+    assert.deepEqual(afterFolded, beforeFolded, `rows in folded notes column moved on Ctrl+click: before=${JSON.stringify(beforeFolded)} after=${JSON.stringify(afterFolded)}`);
+
+    assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
+    await ctx.close();
+  });
 } finally {
   await browser.close().catch(() => {});
   await srv.stop().catch(() => {});

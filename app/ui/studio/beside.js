@@ -79,10 +79,40 @@ export function makeBeside(o) {
   const notes = () => import('../js/mind/note-beside.js'), turned = () => { if (leaf?.path && leaf.top != null) o.store.set(P.kept + '.note', { path: leaf.path, top: leaf.top }); };
   async function note(path, more = {}) {
     leave(); const mine = last = ++asked, m = await notes(); if (mine !== asked || !open) return; const was = o.store.get(P.kept + '.note', null);
-    const named = (p) => { if (mine === last && o.get()?.note !== p) o.set({ note: p }); }; if (path) named(path);   // a new one may have its name only when you have taken something else
+    const named = (p) => { if (mine === last && o.get()?.note !== p) o.set({ note: p }); if (!path && p) o.onNoteCreated?.(p); }; if (path) named(path);   // a new one may have its name only when you have taken something else
     const project = o.project, folder = !path && project ? (await o.ctx.api('GET', '/api/notes/filing?project=' + encodeURIComponent(project)).catch(() => ({}))).root : '';
     if (mine !== asked || !open) return;
-    leaf = m.open(place, { path, project, folder, top: was?.path === path ? was.top : 0, ...more, named, rests: turned, says: (line, called) => { name.textContent = line; name.setAttribute('aria-label', called); }, to: (p, at) => note(p, { at }).then(focus), none: () => choose(!more.quiet), seek: (words) => choose(true, { kind: 'notes', words }) }); await leaf.ready;
+    leaf = m.open(place, { path, project, folder, top: was?.path === path ? was.top : 0, ...more, named, rests: turned, says: (line, called) => { name.textContent = line; name.setAttribute('aria-label', called); }, to: (p, at) => note(p, { at }).then(focus), day: (d) => day(d).then(focus), none: () => choose(!more.quiet), seek: (words) => choose(true, { kind: 'notes', words }) }); await leaf.ready;
+  }
+  async function day(d) {
+    leave(); const mine = last = ++asked;
+    const [{ longDate }, { blocksOf, draw }] = await Promise.all([import('../js/mind/dates.js'), import('../js/mind/markdown.js')]);
+    if (mine !== asked || !open) return;
+    const label = d.date ? longDate(d.date) : 'Day';
+    name.textContent = label; name.setAttribute('aria-label', label);
+    let body = d.text || '';
+    try { const r = await o.ctx.api('GET', '/api/memory/' + encodeURIComponent(d.id)); if (r && typeof r.body === 'string') body = r.body; } catch { /* show backlink excerpt */ }
+    if (mine !== asked || !open) return;
+    const content = h('div', { class: 'sheet' });
+    const dayCtx = {
+      link: (target, shown) => h('a', {
+        class: 'md-link',
+        href: '#',
+        onclick: async (e) => {
+          e.preventDefault();
+          const r = await o.ctx.api('GET', '/api/notes/resolve?' + new URLSearchParams({ target })).catch(() => null);
+          if (r?.resolvedPath) note(r.resolvedPath).then(focus);
+        },
+      }, shown),
+      embed: (target, alt) => h('span', { class: 'md-embed' }, alt || target),
+      address: (to, nodes) => h('a', { href: to, target: '_blank', rel: 'noopener' }, ...nodes),
+      tag: (t) => h('button', { type: 'button', class: 'md-tag', onclick: () => choose(true, { kind: 'notes', words: '#' + t }) }, '#' + t),
+      tick: () => {},
+    };
+    for (const blk of blocksOf(body)) content.append(draw(blk, body, dayCtx));
+    const scroller = h('div', { class: 'ns', tabindex: '0' }, h('h2', { class: 'ns-title' }, label), content);
+    place.replaceChildren(h('div', { class: 'mind note-beside' }, h('article', { class: 'nt-leaf' }, scroller)));
+    scroller.focus({ preventScroll: true });
   }
 
   // ---- one of your questions ----
@@ -174,7 +204,7 @@ export function makeBeside(o) {
         if (list.isConnected) draw();
       }
     })().finally(() => { asking = null; });
-    const news = () => typed().startsWith('#') || (typed() && all.notes.length) || all.notes.some((x) => x.name.toLowerCase() === typed().toLowerCase()) ? [] : [{ name: typed() || 'New note', by: typed() && 'New note', called: typed() }];
+    const news = () => typed().startsWith('#') || all.notes.some((x) => x.name.toLowerCase() === typed().toLowerCase()) ? [] : [{ name: typed() || 'New note', by: typed() && 'New note', called: typed() }];
     // The row you are on stays the row it was while you type: drawn again, a screen reader would say it at every letter.
     const put = (els) => { const was = list.querySelector('[aria-selected=true]'), now = els[on]; if (!was || !now || was.id !== now.id || was.textContent !== now.textContent) { list.replaceChildren(...els); return false; } while (was.previousSibling) was.previousSibling.remove(); while (was.nextSibling) was.nextSibling.remove(); was.onclick = now.onclick; was.before(...els.slice(0, on)); was.after(...els.slice(on + 1)); return true; };
     // What is not among the ones you look through may be among the others.
@@ -246,8 +276,9 @@ export function makeBeside(o) {
   function focus(may = () => open) { if (!may()) { clearPending(); return; } if (second) { clearPending(); return second.focus(); } if (leaf) return Promise.resolve(leaf.focus()).then(() => { if (may()) flushPending(); else clearPending(); }); clearPending(); const it = reader; if (it) Promise.resolve(it.ready).then(() => { if (it === reader && may()) it.focus(); }); else place.querySelector('input')?.focus(); }
   // A key pressed in the pane is the book's first. Esc goes back to the writing.
   const enter = (e) => e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
-  function key(e) { if (!open || !el.contains(e.target)) return false; if (altKey(e) === 'b') return false; if (reader?.key(e)) return true; if (leaf && place.contains(e.target)) { if (enter(e) && leaf.reads(e.target)) { leaf.write(); return true; } if (e.key !== 'Escape' || leaf.busy()) return false; leaf.close(); } if (second && enter(e) && e.target === second.view.contentDOM) { change(); return true; } if (second && e.altKey && /^Page(Up|Down)$/.test(e.key)) return second.step(e.key === 'PageUp' ? -1 : 1); if (e.key === 'Escape') { if (el.classList.contains('whole')) close(); else o.onClose(null); return true; } return false; }
+  const inReaderNote = (e) => !!reader && e.key === 'Escape' && !!e.target.closest?.('.at-leaf, .note .nt');
+  function key(e) { if (!open || !el.contains(e.target)) return false; if (altKey(e) === 'b') return false; if (reader?.key(e)) return true; if (inReaderNote(e)) return false; if (leaf && place.contains(e.target)) { if (enter(e) && leaf.reads(e.target)) { leaf.write(); return true; } if (e.key !== 'Escape' || leaf.busy()) return false; leaf.close(); } if (second && enter(e) && e.target === second.view.contentDOM) { change(); return true; } if (second && e.altKey && /^Page(Up|Down)$/.test(e.key)) return second.step(e.key === 'PageUp' ? -1 : 1); if (e.key === 'Escape') { if (el.classList.contains('whole')) close(); else o.onClose(null); return true; } return false; }
   /** A note has keys of its own, as in Notes. */
-  const holds = (e) => !!leaf && !leaf.asked && place.contains(e.target) && altKey(e) !== 'b';
+  const holds = (e) => (!!leaf && !leaf.asked && place.contains(e.target) || inReaderNote(e)) && altKey(e) !== 'b';
   return { el, show, at, bring, close, prepare, resize, key, holds, editing, whole, get open() { return open; }, get reader() { return reader; }, again() { if (reader?.flow) reader.again(); second?.dress(); leaf?.look?.(); }, dress() { second?.dress(); }, follow(u) { second?.follow(u); leaf?.follow?.(u); }, destroy() { leave(); el.remove(); o.root.style.marginInlineEnd = ''; } };
 }

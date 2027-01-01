@@ -315,8 +315,9 @@ export function renameAtlasEntries(atlas, fromRaw, toRaw) {
   }
   const movedRes = rekeyFolderMap(atlas.moved, from, to);
   const coloursRes = rekeyFolderMap(atlas.colours, from, to);
+  const familiesRes = rekeyFolderMap(atlas.colourFamilies, from, to);
   const shutRes = rekeyShut(atlas.shut, from, to);
-  if (!movedRes.changed && !coloursRes.changed && !shutRes.changed) {
+  if (!movedRes.changed && !coloursRes.changed && !familiesRes.changed && !shutRes.changed) {
     return { value: atlas, changed: false };
   }
   return {
@@ -325,6 +326,7 @@ export function renameAtlasEntries(atlas, fromRaw, toRaw) {
       ...atlas,
       ...(atlas.moved !== undefined ? { moved: movedRes.value } : {}),
       ...(atlas.colours !== undefined ? { colours: coloursRes.value } : {}),
+      ...(atlas.colourFamilies !== undefined ? { colourFamilies: familiesRes.value } : {}),
       ...(atlas.shut !== undefined ? { shut: shutRes.value } : {}),
     },
   };

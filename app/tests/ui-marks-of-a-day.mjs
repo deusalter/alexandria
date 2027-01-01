@@ -263,7 +263,7 @@ try {
       must(coldApi.loadedAnchors === 1, 'Continue/rail check must stay cold, got ' + coldApi.loadedAnchors);
       must(coldApi.betaLabel === 'Continue, Beta', 'cold Continue label in Beta: ' + JSON.stringify(coldApi));
       must(coldApi.epilogueLabel === 'Continue, Epilogue', 'cold Continue label in Epilogue: ' + JSON.stringify(coldApi));
-      must(coldApi.betaRailIdx === 1 && coldApi.epilogueRailIdx === -1, 'cold left-bar headingIndexAt: ' + JSON.stringify(coldApi));
+      must(coldApi.betaRailIdx === 1 && coldApi.epilogueRailIdx === 3, 'cold left-bar headingIndexAt: ' + JSON.stringify(coldApi));
 
       // 3. Search strictly cold (only 1 anchorText loaded, Reader never opened): finds Beta across range break and Epilogue.
       await coldPage.keyboard.press('Control+k');
