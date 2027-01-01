@@ -7,6 +7,7 @@
 // 5. A book with 0 marks left still links to its earlier marks, and bringing back offers Undo.
 // 6. An open template follows an external rename on disk.
 // 7. Open checkboxes (- [ ]) can be searched in Notes Find and Ctrl+K.
+// 8. The names offered after [[ still come, and no new note is offered when they cannot be asked for.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createServer } from 'node:http';
@@ -406,6 +407,17 @@ try {
     assert.ok(searchHits.some((t) => t.includes('Errands')), `Ctrl+K should list Errands: ${searchHits}`);
     assert.ok(!searchHits.some((t) => t.includes('Done')), `Ctrl+K should not list Done: ${searchHits}`);
     assert.equal(await page.locator('#finder .fi-hit.new').count(), 0, 'Ctrl+K must not offer "New note" for - [ ]');
+  });
+
+  await runner.check('8. the names offered after [[ come from the archive, and a new note only when none has the name', async () => {
+    const noteNames = (q) => page.evaluate(async (said) => (await import("/ui/js/mind/link-names.js")).noteNames(said), q);
+    const found = await noteNames('Errand');
+    assert.ok(found.some((x) => x.insert.includes('Errands')) && !found.some((x) => x.isNew), JSON.stringify(found));
+    const none = await noteNames('Nobody has this');
+    assert.ok(none[0]?.isNew, JSON.stringify(none));
+    await page.route('**/api/notes/list?*', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"no"}' }));
+    assert.deepEqual(await noteNames('Errand'), []);
+    await page.unroute('**/api/notes/list?*');
   });
 
   assert.equal(errors.length, 0, `unexpected page errors: ${errors.join('; ')}`);
