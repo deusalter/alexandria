@@ -120,7 +120,7 @@ export async function makeTable(o) {
     const write = () => { if (field.value.trim()) put({ quote: field.value.trim(), page: page.value.trim() }); else field.focus(); };
     const el = h('div', { class: 'rt-finder' }, h('div', { class: 'rt-line' }, field, page, r.readable ? null : act('Add', write)), r.readable ? list : null);
     el.addEventListener('keydown', (e) => {
-      if (e.isComposing) return; const all = [...list.querySelectorAll('button')], i = all.indexOf(document.activeElement);
+      if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return; const all = [...list.querySelectorAll('button')], i = all.indexOf(document.activeElement);
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); const to = i + (e.key === 'ArrowDown' ? 1 : -1); (to < 0 ? field : all[to])?.focus(); }
       else if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); e.stopPropagation(); if (r.readable) all[0]?.focus(); else write(); }
     }); return el;
@@ -136,6 +136,7 @@ export async function makeTable(o) {
     };
     field.addEventListener('input', look); const el = h('div', { class: 'rt-adding' }, field, list);
     el.addEventListener('keydown', (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const all = [...list.querySelectorAll('button')], i = all.indexOf(document.activeElement), stop = () => { e.preventDefault(); e.stopPropagation(); };
       if (e.key === 'ArrowUp') { stop(); if (all.length && i !== 0) (all[i < 0 ? all.length - 1 : i - 1]).focus(); else if (data.rows.length) go(data.rows.length, at.q ? data.columns.findIndex((q) => q.questionId === at.q) + 1 : 0); }
       else if (e.key === 'ArrowDown') { stop(); (all[i + 1] || field).focus(); } else if (e.key === 'Enter' && e.target === field) { stop(); if (all.length) all.at(0).click(); } else if (e.key === 'Escape' && (field.value || i >= 0)) { stop(); field.value = ''; look(); field.focus(); }

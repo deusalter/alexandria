@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
-import { syncedPart } from '../server/check/files.mjs';
+import { macICloudFolderMatch, syncedPart } from '../server/check/files.mjs';
 import { importEpubFile } from '../server/epub.mjs';
 import { atomicWriteJson } from '../server/fs-atomic.mjs';
 import { noteArchiveOpeningSync } from '../server/sync/archive-meta.mjs';
@@ -25,12 +25,13 @@ export function defaultArchiveDir(documentsDir) {
 const ARCHIVE_MARKS = ['books', 'manuscripts', 'state.json', 'notes', 'memory'];
 const ONEDRIVE = ['OneDrive', 'OneDriveConsumer', 'OneDriveCommercial'];
 /** Whose a synced folder is, by the beginning of its name. */
-const SERVICES = [[/^onedrive/i, 'OneDrive'], [/^dropbox/i, 'Dropbox'], [/^(icloud|mobile documents)/i, 'iCloud'], [/^(google drive|my drive)/i, 'Google Drive']];
+const SERVICES = [[/^onedrive/i, 'OneDrive'], [/^dropbox/i, 'Dropbox'], [/^(icloud|mobile documents)/i, 'iCloud'], [/^(google ?drive|my drive)/i, 'Google Drive'], [/^cloudstorage/i, 'iCloud']];
 
 let finderSays;
-/** Whether this Mac keeps Desktop and Documents in iCloud Drive, as Finder notes it. */
-function finderSyncsDocuments() {
-  finderSays ??= ['FXICloudDriveDocuments', 'FXICloudDriveDesktop'].some((key) => { // one switch there, two notes
+/** Whether this Mac keeps Desktop and Documents in iCloud Drive, via Finder prefs or Mobile Documents match. */
+function finderSyncsDocuments(home = os.homedir()) {
+  if (home === os.homedir() && finderSays !== undefined) return finderSays;
+  const fromPrefs = ['FXICloudDriveDocuments', 'FXICloudDriveDesktop'].some((key) => { // one switch there, two notes
     try {
       return execFileSync('/usr/bin/defaults', ['read', 'com.apple.finder', key],
         { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 }).trim() === '1';
@@ -38,7 +39,9 @@ function finderSyncsDocuments() {
       return false;
     }
   });
-  return finderSays;
+  const synced = fromPrefs || macICloudFolderMatch(home);
+  if (home === os.homedir()) finderSays = synced;
+  return synced;
 }
 
 /** A path with its links followed, as far as it exists. */
@@ -73,7 +76,7 @@ export function cloudOf(dir, { platform = process.platform, env = process.env, h
   const part = at.map(syncedPart).find(Boolean);
   if (part) return SERVICES.find(([name]) => name.test(part))?.[1] ?? null;
   if (platform === 'win32') return null;
-  return ['Documents', 'Desktop'].some((name) => within(p.join(home, name))) && syncsDocuments() ? 'iCloud' : null;
+  return ['Documents', 'Desktop'].some((name) => within(p.join(home, name))) && syncsDocuments(home) ? 'iCloud' : null;
 }
 
 /**
@@ -182,13 +185,16 @@ export async function checkPortableFolderAccess(env = process.env, { checkWritab
   };
 }
 
-export function formatStartupError(err) {
+export function formatStartupError(err, platform = process.platform) {
   const code = err && typeof err.code === 'string' ? err.code : '';
   const target = err && typeof err.path === 'string' && err.path ? err.path : '';
   if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') {
+    const macHint = platform === 'darwin' && code !== 'EROFS'
+      ? ' Allow Alexandria in System Settings → Privacy & Security → Files & Folders, or choose another folder.'
+      : ' Choose or move Alexandria to a folder you can write to.';
     return target
-      ? `Alexandria does not have permission to write to:\n${target}\n\nChoose or move Alexandria to a folder you can write to.`
-      : 'Alexandria does not have permission to write to its data or archive folder. Choose or move Alexandria to a folder you can write to.';
+      ? `Alexandria does not have permission to write to:\n${target}\n\n${macHint.trim()}`
+      : `Alexandria does not have permission to write to its data or archive folder.${macHint}`;
   }
   return (err && err.message) || String(err || 'Unknown startup error.');
 }
@@ -254,10 +260,14 @@ export async function inspectArchiveFolder(dirPath, where = {}) {
     stat = await fs.stat(resolved);
   } catch (err) {
     if (!err || err.code !== 'ENOENT') {
+      const denied = err && (err.code === 'EACCES' || err.code === 'EPERM');
+      const plat = where.platform || process.platform;
       return {
         path: resolved,
         valid: false,
-        error: 'Cannot read that folder.',
+        error: denied && plat === 'darwin'
+          ? 'Alexandria does not have permission to read that folder. Allow it in System Settings → Privacy & Security → Files & Folders, or choose another folder.'
+          : 'Cannot read that folder.',
         exists: false,
         unreadable: true,
         isArchive: false,
@@ -283,10 +293,13 @@ export async function inspectArchiveFolder(dirPath, where = {}) {
 
   const writable = await isPathWritable(resolved);
   if (!writable) {
+    const plat = where.platform || process.platform;
     return {
       path: resolved,
       valid: false,
-      error: 'Alexandria cannot write to that folder. Choose another location.',
+      error: plat === 'darwin'
+        ? 'Alexandria cannot write to that folder. Allow it in System Settings → Privacy & Security → Files & Folders, or choose another location.'
+        : 'Alexandria cannot write to that folder. Choose another location.',
       exists: Boolean(stat),
       isArchive: false,
       bookCount: 0,

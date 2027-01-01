@@ -279,8 +279,9 @@ export function readingTime({ ctx, book, flow, root, sight, place, tail = place,
   const wake = () => { if (suspended) return; off = false; idle = false; lastSign = Date.now(); sample(true); };
   const visibility = () => document.hidden ? pause() : wake();
   const events = new AbortController(), options = { signal: events.signal };
-  for (const name of ['blur', 'pagehide', 'alexandria:closing']) window.addEventListener(name, () => pause(), options);
+  for (const name of ['blur', 'pagehide', 'alexandria:closing', 'alexandria:sleep']) window.addEventListener(name, () => pause(), options);
   window.addEventListener('focus', wake, options);
+  window.addEventListener('alexandria:wake', wake, options);
   document.addEventListener('visibilitychange', visibility, options);
   for (const name of ['click', 'keyup', 'focusin']) document.addEventListener(name, () => noteSign(true), options);
   for (const name of ['keydown', 'pointerdown', 'pointermove', 'wheel']) document.addEventListener(name, () => noteSign(false), { ...options, passive: true });

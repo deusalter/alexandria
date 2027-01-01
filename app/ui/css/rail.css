@@ -256,13 +256,13 @@ html[data-nav="left"] #rail-edge {
   background: transparent;
   cursor: e-resize;
 }
-html.desktop-mac[data-nav="left"]:not(.desktop-fullscreen) #rail-edge {
+html.desktop-mac[data-nav="left"]:not(.desktop-fullscreen):not(.book-pages) #rail-edge {
   top: 52px;
   bottom: 24px;
   left: 4px;
   width: calc(10 * var(--u));
 }
-html.desktop-mac[data-nav="left"].desktop-fullscreen #rail-edge {
+html.desktop-mac[data-nav="left"].desktop-fullscreen:not(.book-pages) #rail-edge {
   top: 28px;
   bottom: 24px;
 }
@@ -275,6 +275,10 @@ html[data-nav="left"].book-pages #rail-edge {
   transform: translateY(-50%);
   height: calc(76 * var(--u));
   width: calc(16 * var(--u));
+}
+html.desktop-mac[data-nav="left"].book-pages:not(.desktop-fullscreen) #rail-edge {
+  left: 4px;
+  width: calc(12 * var(--u));
 }
 html[data-nav="left"].book-pages body.book-away #rail-edge::after {
   opacity: .16;

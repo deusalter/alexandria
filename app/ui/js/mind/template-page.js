@@ -223,7 +223,8 @@ async function one(P, path, naming) {
   title.addEventListener('input', fit);
   title.addEventListener('blur', rename);
   title.addEventListener('keydown', e => {
-    if (e.key === 'Enter' || (e.key === 'ArrowDown' && title.selectionStart === title.value.length)) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'Enter' || (e.key === 'ArrowDown' && !e.shiftKey && title.selectionStart === title.value.length)) {
       e.preventDefault();
       body.start();
     } else if (e.key === 'Escape') {

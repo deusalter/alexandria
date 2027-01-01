@@ -138,6 +138,11 @@ mac:
   icon: desktop/icons/app.icns
   hardenedRuntime: true
   gatekeeperAssess: false
+  extendInfo:
+    NSDocumentsFolderUsageDescription: Alexandria reads and saves your books, notes, and drafts in your chosen archive folder.
+    NSDesktopFolderUsageDescription: Alexandria reads books you import and saves your archive if you keep it on your Desktop.
+    NSDownloadsFolderUsageDescription: Alexandria reads books and drafts you choose to open from your Downloads folder.
+    NSRemovableVolumesUsageDescription: Alexandria reads and backs up your archive when you choose a folder on an external drive.
   fileAssociations:
     - ext: epub
       name: EPUB Book
