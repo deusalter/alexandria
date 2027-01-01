@@ -368,6 +368,28 @@ try {
     await page.unroute(api); await page.unroute(`**/api/texts/${id}`);
   });
 
+  await runner.check('Text that arrives never takes the place of a newer one from another window', async () => {
+    const id = frImp.work.textIds[0], api = `**/api/works/${frWorkId}/ocr`, key = `place.${frWorkId}`; let done = 0;
+    const status = () => ({ workId: frWorkId, scanned: true, machineReading: done > 0, ocr: { status: 'running', done, total: 2, completedPages: [1, 2].slice(0, done) }, active: true });
+    const picture = (page) => ({ id: `${id}:p${page}`, type: 'pdf-page', kind: 'pdf-page', page, pageLabel: String(page), text: '' });
+    const para = { id: `${id}:p1-b1`, type: 'para', kind: 'p', page: 1, pageLabel: '1', text: 'The harbour was quiet that night.', machineReading: true };
+    const put = (value) => fetch(`${srv.baseUrl}/api/state`, { method: 'PUT', headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ key, value }) });
+    const saved = async () => { const all = await (await fetch(`${srv.baseUrl}/api/state`, { headers: srv.headers })).json(); return (all.state || all)[key]?.block; };
+    await put({ textId: id, block: `${id}:p1`, at: 0, book: 0.5 });
+    await page.route(api, (r) => r.fulfill({ json: status() }));
+    await page.route(`**/api/texts/${id}`, (r) => r.fulfill({ json: { id, workId: frWorkId, title: 'Cahier de Port', machineReading: done > 0, footnotes: [], blocks: [done > 0 ? para : picture(1), picture(2)] } }));
+    await page.goto('about:blank');   // the same address as the case before: a new start, not a jump on the page
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#reader/${frWorkId}`, { waitUntil: 'load' });   // not ?fresh: such a window never asks what the others have written
+    await page.waitForSelector('.reading-host.scan .book');
+    await put({ textId: id, block: `${id}:p2`, at: 0, book: 1 });   // read on elsewhere
+    await page.waitForFunction(({ k, b }) => AX.store.get(k, null)?.block === b, { k: key, b: `${id}:p2` }, { timeout: patient(8000) });
+    done = 1;
+    await page.waitForSelector('.reading-host:not(.scan) .blk[data-block$="p1-b1"]', { timeout: patient(8000) });
+    await page.waitForTimeout(600);   // a wrong save would have gone out by now
+    equal(await saved(), `${id}:p2`, 'the newer place stays');
+    await page.unroute(api); await page.unroute(`**/api/texts/${id}`);
+  });
+
   await runner.check('Read the text stays on your page across clicks, wheel nudges, wrap, and reopen (scrolled and facing pages)', async () => {
     const wid = midImp.work.id;
     const tid = midImp.work.textIds[0];

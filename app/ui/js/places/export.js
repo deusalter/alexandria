@@ -41,5 +41,5 @@ export function mount(main, route, ctx) {
     sign: async (byline) => { await api('PATCH', url, { byline }); ms.byline = byline; },
     restyle: async (style) => { await api('PATCH', url, { style }); ms.style = style; store.set('citation.style', style); } });
   const off = on('theme', () => press.redraw()); // each theme has its own hand
-  return { key: press.key, focus: press.focus, destroy() { off?.(); press.destroy(); }, press };
+  return { key: press.key, focus: press.focus, skip: press.skip, destroy() { off?.(); press.destroy(); }, press };
 }

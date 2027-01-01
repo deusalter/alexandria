@@ -87,10 +87,11 @@ else {
       equal([await asked(), await line.inputValue(), await line.evaluate((el) => el.readOnly)], [['Close Anyway,Stay'], 'Who saw the tide', false], 'stay keeps the failed question draft editable');
       await t.page.unroute('**/api/state');
       await t.page.keyboard.press('Escape'); await t.page.waitForFunction(() => !document.querySelector('.dl-line')?.offsetParent);
-      // Case 2: unpersisted question (memory-only slot on Library root) still asks even when /api/state works.
-      await t.page.evaluate(() => { location.hash = '#library'; });
-      await t.page.waitForFunction(() => window.AX?.state?.route?.surface === 'library', null, { timeout: 10000 });
+      // Case 2: unpersisted question (memory-only slot on a route with no document target) still asks even when /api/state works.
+      await t.page.evaluate(() => { location.hash = '#settings'; });
+      await t.page.waitForFunction(() => window.AX?.state?.route?.surface === 'settings', null, { timeout: 10000 });
       await t.page.keyboard.press('@'); await t.page.waitForSelector('.dl-line:focus');
+      equal(await t.page.locator('.dl-line').evaluate((el) => Boolean(el.dataset.kept)), false, 'unpersisted slot is not marked kept');
       await t.page.keyboard.type('Unsaved library question');
       await answer(1); await t.app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; setTimeout(() => w.close(), 0); });
       await waitForCondition(async () => (await asked()).length === 1, 'asked for an unpersisted question', 8000);

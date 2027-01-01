@@ -471,8 +471,7 @@ export function hosted(g) {
     }
     beside();
     if (back && before) {
-      if (!before.away) g.whole();
-      else g.giveBack(before.view);
+      g.giveBack(before.view);
       away = before.away;
     }
     const returned = back && before && !away;
@@ -548,7 +547,7 @@ export function hosted(g) {
       regionLit = false;
       before = null;
       beside();
-      const wantsWhole = !m.away && !m.selected;
+      const wantsWhole = m.view == null && !m.away && !m.selected;
       if (wantsWhole) {
         g.whole();
       } else if (m.view != null) {
