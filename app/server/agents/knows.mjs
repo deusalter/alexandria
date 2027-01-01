@@ -23,13 +23,14 @@ import { formatChapterId } from '../manuscripts/paths.mjs';
 import { closedNames, withoutNames } from '../memory/closed-names.mjs';
 import { pointedAtNow, readOnce, stillQuoted, tellsWithheld } from '../memory/as-given.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
+import { withPrivacyReadScope } from '../memory/read-scope.mjs';
 import {
   exclusionsForAgents,
   loadArchiveExclusionMap,
   matchExclusion,
   resolveAnchorRef,
 } from '../memory/index.mjs';
-import { parseLinkedNoteRef, readAllowedLinkedNote } from '../memory/linked-notes.mjs';
+import { parseLinkedNoteRef, notesThatMayBeAsked, readAllowedLinkedNote } from '../memory/linked-notes.mjs';
 import { studioNotes } from '../notes/store.mjs';
 import { askedFor, findPassages } from '../search.mjs';
 import { anchorPlaces, bookWords, notePlace } from '../passage-blocks.mjs';
@@ -45,6 +46,8 @@ export const QUICK_MAX_CHARS = 3_600;
 
 // Share of the 12,000-char room in priority order (a -> b -> c -> d -> e); unused room rolls forward.
 const SHARE_A_CORE = 3_600;
+const WHOLE_PAGE_A_CORE = 7_500;
+const LONG_NOTE_CAP = 18_000;
 const CAP_A = 5_500;
 const AFTER_BLOCKS_CAP_FULL = 900;
 const AFTER_BLOCKS_CAP_QUICK = 500;
@@ -1523,7 +1526,7 @@ async function loadMentionedChapters(archiveDir, msId, prompt, { excludeChapterN
   if (isExcluded(msId, { manuscriptId: msId, kind: 'manuscript' }) || leftOutSet?.has(msId)) {
     return { chapters: [], omitted: [], chars: 0 };
   }
-  const asBook = await draftAsBook(archiveDir, msId).catch(() => null);
+  const asBook = await draftAsBook(archiveDir, msId); // a failure is the caller's to say
   const all = Array.isArray(asBook?.texts) ? asBook.texts : [];
   if (all.length === 0) return { chapters: [], omitted: [], chars: 0 };
 
@@ -1595,10 +1598,118 @@ async function loadMentionedChapters(archiveDir, msId, prompt, { excludeChapterN
 }
 
 const STUDIO_PEOPLE_NOTE_RE = /(?:^|\/)(?:characters?|people|cast|persons?|protagonists?|bios?)\//i;
+const STUDIO_PERSON_ASK_RE = /\b(?:what do we know about|what is known about|tell me about|who is|who was|notes?\s+(?:on|about)|everything about|details?\s+(?:on|about)|remind me about)\s+([^?!.,;\n]{2,60})/gi;
+const PERSON_TRAIL_RE = /\s+\b(?:so far|in (?:this|the) (?:draft|novel|book|story|chapter)|here|now|yet|right now|at this point)\b.*$/i;
+const STUDIO_BODY_SCAN_LIMIT = 60;
+
+export function escapeRegExp(s) {
+  return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function safeWordRegex(term, flags = 'iu') {
+  const clean = String(term || '').trim();
+  if (!clean) return null;
+  try {
+    const lead = /^[\p{L}\p{N}]/u.test(clean) ? '(?<![\\p{L}\\p{N}])' : '(?<!\\S)';
+    const tail = /[\p{L}\p{N}]$/u.test(clean) ? '(?![\\p{L}\\p{N}])' : '(?!\\S)';
+    return new RegExp(`${lead}${escapeRegExp(clean)}${tail}`, flags);
+  } catch {
+    return null;
+  }
+}
+
+function clipAtParagraph(raw, maxChars) {
+  const s = String(raw || '').replace(/\r\n/g, '\n').trim();
+  const paras = s ? s.split(/\n\s*\n+/).map((p) => p.trim()).filter(Boolean) : [];
+  if (s.length <= maxChars) {
+    return { text: s, cut: false, shownChars: s.length, totalChars: s.length, shownParas: paras.length, totalParas: paras.length };
+  }
+  const kept = [];
+  let len = 0;
+  for (const p of paras) {
+    const add = (kept.length ? 2 : 0) + p.length;
+    if (len + add > maxChars) break;
+    kept.push(p);
+    len += add;
+  }
+  if (kept.length > 0) {
+    const text = kept.join('\n\n');
+    return { text, cut: true, shownChars: text.length, totalChars: s.length, shownParas: kept.length, totalParas: paras.length };
+  }
+  // Single paragraph longer than maxChars: break at sentence boundary, then word boundary.
+  const slice = s.slice(0, Math.max(80, maxChars - 1));
+  const sentIdx = Math.max(slice.lastIndexOf('. '), slice.lastIndexOf('! '), slice.lastIndexOf('? '));
+  const cutAt = sentIdx >= Math.floor(maxChars * 0.5)
+    ? sentIdx + 1
+    : (slice.lastIndexOf(' ') >= Math.floor(maxChars * 0.5) ? slice.lastIndexOf(' ') : slice.length);
+  const text = `${s.slice(0, cutAt).trimEnd()}…`;
+  return { text, cut: true, shownChars: text.length, totalChars: s.length, shownParas: 1, totalParas: Math.max(1, paras.length) };
+}
+
+function extractPersonQueries(promptStr) {
+  const src = String(promptStr || '');
+  const found = [];
+  const seen = new Set();
+  const add = (raw) => {
+    const clean = String(raw || '').replace(PERSON_TRAIL_RE, '').replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').trim();
+    if (!clean || clean.length < 2 || clean.length > 48) return;
+    if (/^(?:this|that|it|them|they|he|him|she|her|here|the plot|the story|the book|the novel|the draft|chapter\s+\d+)$/i.test(clean)) return;
+    const low = clean.toLowerCase();
+    if (seen.has(low)) return;
+    seen.add(low);
+    found.push(clean);
+  };
+  STUDIO_PERSON_ASK_RE.lastIndex = 0;
+  for (const m of src.matchAll(STUDIO_PERSON_ASK_RE)) {
+    const phrase = (m[1] || '').trim();
+    add(phrase);
+    for (const rawPart of phrase.split(/\s+/)) {
+      const part = rawPart.replace(/^[\s"'“”‘’*_~`()[\]{}:;,.!?]+|[\s"'“”‘’*_~`()[\]{}:;,.!?]+$/g, '');
+      if (part.length >= 3 && !isEverydayNoteTitle(part, { isPerson: true }) && !COMMON_CAPS.has(part.toLowerCase())) {
+        add(part);
+      }
+    }
+  }
+  return found;
+}
+
+function excerptAroundTerms(raw, terms, maxChars) {
+  const clean = String(raw || '').replace(/\r\n/g, '\n').trim();
+  if (clean.length <= maxChars) return clean;
+  const paras = clean.split(/\n\s*\n+/).map((p) => p.trim()).filter(Boolean);
+  if (!terms.length || paras.length <= 1) return clipAtParagraph(clean, maxChars).text;
+  const regexes = terms.map((t) => safeWordRegex(t, 'iu')).filter(Boolean);
+  if (!regexes.length) return clipAtParagraph(clean, maxChars).text;
+  const hitIndices = [];
+  for (let i = 0; i < paras.length; i++) {
+    if (regexes.some((re) => re.test(paras[i]))) hitIndices.push(i);
+  }
+  if (!hitIndices.length) return clipAtParagraph(clean, maxChars).text;
+  const picked = new Set();
+  for (const hi of hitIndices) {
+    picked.add(hi);
+    if (hi > 0 && /^#{1,4}\s/.test(paras[hi - 1])) picked.add(hi - 1);
+    if (hi + 1 < paras.length && /^#{1,4}\s/.test(paras[hi])) picked.add(hi + 1);
+  }
+  const ordered = [...picked].sort((a, b) => a - b);
+  const out = [];
+  let used = 0;
+  for (const idx of ordered) {
+    const p = paras[idx];
+    const add = (out.length ? 2 : 0) + p.length;
+    if (used + add > maxChars && out.length > 0) break;
+    out.push(p.length > maxChars ? clipAtParagraph(p, maxChars).text : p);
+    used += add;
+  }
+  return out.join('\n\n') || clipAtParagraph(clean, maxChars).text;
+}
 
 function textHasLabel(hay, label, opts) {
   return textMentionsNoteTitle(hay, label, opts);
 }
+
+/** What the line of what an agent was given says when something could not be gathered. */
+const couldNotRead = (unread) => `${[...unread].sort().reverse().join(' and ')} could not be read this time`;
 
 async function loadStudioNamedNotes(archiveDir, { texts, prompt = '', novelFolders = [], wantPlot = false, includeStyle = true, excludeNoteRel = null, exclusions, archiveMap, leftOutSet, budget }) {
   if (budget <= 120 || leftOutSet.has('kind:notes')) return { notes: [], chars: 0 };
@@ -1624,13 +1735,21 @@ async function loadStudioNamedNotes(archiveDir, { texts, prompt = '', novelFolde
 
   const joinedText = texts.filter(Boolean).join('\n');
   const promptStr = String(prompt || '');
+  const personQueries = extractPersonQueries(promptStr);
+  const personRegexes = personQueries.map((q) => safeWordRegex(q, 'iu')).filter(Boolean);
   const excludeLower = excludeNoteRel ? String(excludeNoteRel).toLowerCase() : null;
 
-  // Resolve wikilinks AND living-core project notes whose title/stem matches the prompt or chapter text (never old paper!).
-  const resolvedPaths = await withArchiveIndex(archiveDir, async (idx) => {
+  const mayAsk = await notesThatMayBeAsked(archiveDir, exclusions, archiveMap);
+  let unread = false;
+
+  // Resolve wikilinks AND living-core project notes whose title/stem/aliases/headings/body match the prompt or chapter text (never old paper!).
+  const { resolvedEntries, personBodyCandidates, bodyScanTotal } = await withArchiveIndex(archiveDir, async (idx) => {
     await idx.sync();
-    if (!idx.db) return [];
-    const rows = idx.db.prepare('SELECT rel_path, file_name, title FROM linked_notes').all();
+    if (!idx.db) {
+      unread = true;
+      return { resolvedEntries: [], personBodyCandidates: [], bodyScanTotal: 0 };
+    }
+    const rows = idx.db.prepare('SELECT rel_path, file_name, title, aliases_json, headings_json FROM linked_notes').all();
     const byKey = new Map();
     for (const r of rows) {
       const rel = String(r.rel_path || '');
@@ -1640,59 +1759,144 @@ async function loadStudioNamedNotes(archiveDir, { texts, prompt = '', novelFolde
         if (low && !byKey.has(low)) byKey.set(low, rel);
       }
     }
-    const ranked = new Map(); // rel -> priority (lower is better)
-    const addRel = (rel, prio) => {
+    const ranked = new Map(); // rel -> { prio, bodyMatch, hits }
+    const addRel = (rel, prio, bodyMatch = false, hits = 0) => {
       if (!rel || (excludeLower && rel.toLowerCase() === excludeLower)) return;
       if (folders.length && isOldPaper(rel, folders)) return;
       const cur = ranked.get(rel);
-      if (cur === undefined || prio < cur) ranked.set(rel, prio);
+      if (!cur || prio < cur.prio || (prio === cur.prio && hits > cur.hits)) {
+        ranked.set(rel, { prio, bodyMatch: bodyMatch && (!cur || cur.bodyMatch), hits });
+      }
     };
 
     for (const t of rawTargets) {
       const rel = byKey.get(t.toLowerCase()) || byKey.get(t.replace(/\.md$/i, '').toLowerCase());
-      if (rel) addRel(rel, 1);
+      if (rel) addRel(rel, 1, false, 0);
     }
 
+    const bodyScanPool = [];
     if (folders.length > 0) {
       for (const r of rows) {
         const rel = String(r.rel_path || '');
         if (!inFolders(rel, folders) || isOldPaper(rel, folders)) continue;
-        const isPerson = STUDIO_PEOPLE_NOTE_RE.test(rel);
+        if (excludeLower && rel.toLowerCase() === excludeLower) continue;
+        // Before anything is ranked, counted or cut: a closed or left-out note is no note here.
+        if (leftOutSet.has(`note:${rel}`) || !mayAsk(rel)) continue;
+        const isPersonFolder = STUDIO_PEOPLE_NOTE_RE.test(rel);
         const stem = String(r.file_name || '').replace(/\.[^.]+$/, '');
         const title = String(r.title || '').trim();
-        const baseLabels = [title, stem].filter((s) => s && s.length >= 3);
-        const extraFirst = isPerson
+        let aliases = [];
+        try {
+          const parsed = JSON.parse(r.aliases_json || '[]');
+          if (Array.isArray(parsed)) aliases = parsed.map((a) => String(a || '').trim()).filter((a) => a.length >= 3);
+        } catch {}
+        const baseLabels = [title, stem, ...aliases].filter((s) => s && s.length >= 3);
+        const looksLikePersonName = baseLabels.some((s) => /^[A-Z][\p{L}'’-]+(?:\s+[A-Z][\p{L}'’-]+){1,2}$/u.test(s));
+        const isPerson = isPersonFolder || looksLikePersonName;
+        const extraParts = isPerson
           ? baseLabels
-              .map((s) => s.split(/\s+/)[0])
-              .filter((s) => s && s.length >= 3 && !isEverydayNoteTitle(s, { isPerson: true }))
+              .flatMap((s) => s.split(/\s+/))
+              .filter((s) => s && s.length >= 3 && !isEverydayNoteTitle(s, { isPerson: true }) && !COMMON_CAPS.has(s.toLowerCase()))
           : [];
-        const labels = [...new Set([...baseLabels, ...extraFirst])];
+        const labels = [...new Set([...baseLabels, ...extraParts])];
         if (promptStr && labels.some((lbl) => textHasLabel(promptStr, lbl, { isPerson }))) {
-          addRel(rel, 0);
-        } else if (wantPlot && STUDIO_PLOT_NOTE_RE.test(rel)) {
-          addRel(rel, 2);
+          addRel(rel, 0, false, 10);
+          continue;
+        }
+        if (personRegexes.length > 0) {
+          let headingsText = '';
+          try {
+            const hs = JSON.parse(r.headings_json || '[]');
+            if (Array.isArray(hs)) headingsText = hs.map((h) => (typeof h === 'string' ? h : (h?.text || h?.title || ''))).join('\n');
+          } catch {}
+          if (headingsText && personRegexes.some((re) => re.test(headingsText))) {
+            addRel(rel, 0.5, true, 5);
+            continue;
+          }
+          bodyScanPool.push(rel);
+        }
+        if (wantPlot && STUDIO_PLOT_NOTE_RE.test(rel)) {
+          addRel(rel, 2, false, 0);
         } else if (includeStyle && STUDIO_STYLE_NOTE_RE.test(rel)) {
-          addRel(rel, 3);
+          addRel(rel, 3, false, 0);
         } else if (joinedText && baseLabels.some((lbl) => textHasLabel(joinedText, lbl, { isPerson }))) {
-          addRel(rel, 4);
+          addRel(rel, 4, false, 0);
         }
       }
     }
 
-    return [...ranked.entries()]
-      .sort((a, b) => (a[1] - b[1]) || compareNoteOrder(a[0], b[0], folders))
-      .map(([rel]) => rel);
+    bodyScanPool.sort((a, b) => compareNoteOrder(a, b, folders));
+    return {
+      resolvedEntries: [...ranked.entries()]
+        .sort((a, b) => (a[1].prio - b[1].prio) || (b[1].hits - a[1].hits) || compareNoteOrder(a[0], b[0], folders))
+        .map(([rel, info]) => ({ rel, prio: info.prio, bodyMatch: info.bodyMatch, hits: info.hits })),
+      personBodyCandidates: bodyScanPool.slice(0, STUDIO_BODY_SCAN_LIMIT),
+      bodyScanTotal: bodyScanPool.length,
+    };
   });
 
+  // For person queries ("what do we know about <person>"), also scan open body text of living notes
+  // in the draft's folder (always through `readAllowedLinkedNote` so private/withheld text stays out).
+  const loadedCache = new Map();
+  const loadNote = async (rel) => {
+    if (!loadedCache.has(rel)) {
+      const noteRef = `note:${rel}`;
+      if (leftOutSet.has(noteRef)) {
+        loadedCache.set(rel, null);
+      } else {
+        loadedCache.set(rel, await readAllowedLinkedNote(archiveDir, noteRef, exclusions, archiveMap).catch(() => {
+          unread = true;
+          return null;
+        }));
+      }
+    }
+    return loadedCache.get(rel);
+  };
+
+  const finalEntries = [...resolvedEntries];
+  if (personRegexes.length > 0 && personBodyCandidates.length > 0) {
+    const existingSet = new Set(finalEntries.filter((e) => e.prio <= 1.5).map((e) => e.rel));
+    const bodyHits = [];
+    for (const rel of personBodyCandidates) {
+      if (existingSet.has(rel)) continue;
+      const loaded = await loadNote(rel);
+      const body = loaded?.note?.content?.trim() || '';
+      if (!body) continue;
+      let hits = 0;
+      for (const re of personRegexes) {
+        try {
+          const gRe = new RegExp(re.source, 'giu');
+          hits += (body.match(gRe) || []).length;
+        } catch {}
+      }
+      if (hits > 0) {
+        bodyHits.push({ rel, prio: 1.5, bodyMatch: true, hits });
+      }
+    }
+    if (bodyHits.length > 0) {
+      const byRel = new Map(finalEntries.map((e) => [e.rel, e]));
+      for (const bh of bodyHits) {
+        const cur = byRel.get(bh.rel);
+        if (!cur || bh.prio < cur.prio) byRel.set(bh.rel, bh);
+      }
+      finalEntries.length = 0;
+      finalEntries.push(
+        ...[...byRel.values()].sort((a, b) => (a.prio - b.prio) || (b.hits - a.hits) || compareNoteOrder(a.rel, b.rel, folders))
+      );
+    }
+  }
+
+  const maxNotes = personQueries.length > 0 ? 6 : 4;
   const notes = [];
   let chars = 0;
-  for (const rel of resolvedPaths) {
-    if (notes.length >= 4) break;
-    const noteRef = `note:${rel}`;
-    if (leftOutSet.has(noteRef)) continue;
-    const loaded = await readAllowedLinkedNote(archiveDir, noteRef, exclusions, archiveMap).catch(() => null);
+  for (const { rel, bodyMatch } of finalEntries) {
+    if (notes.length >= maxNotes) break;
+    const loaded = await loadNote(rel);
     if (!loaded?.note?.content?.trim()) continue;
-    const text = clipText(loaded.note.content.trim(), Math.min(1200, budget - chars));
+    const sliceCap = Math.min(personQueries.length > 0 ? 1500 : 1200, budget - chars);
+    const text = bodyMatch && personQueries.length > 0
+      ? excerptAroundTerms(loaded.note.content.trim(), personQueries, sliceCap)
+      : clipAtParagraph(loaded.note.content.trim(), sliceCap).text;
     if (!text) break;
     chars += text.length;
     notes.push({
@@ -1704,7 +1908,10 @@ async function loadStudioNamedNotes(archiveDir, { texts, prompt = '', novelFolde
     });
     if (chars >= budget - 120) break;
   }
-  return { notes, chars };
+  const notesSearchPartial = personRegexes.length > 0 && bodyScanTotal > personBodyCandidates.length
+    ? { searched: personBodyCandidates.length, total: bodyScanTotal }
+    : null;
+  return { notes, chars, notesSearchPartial, unread };
 }
 
 async function loadStudioRejectedChanges(archiveDir, { msId, chapNum, chapterId, leftOutSet, budget }) {
@@ -1754,6 +1961,7 @@ export async function gatherContext(
 ) {
   const t0 = performance.now();
   const resolvedArchiveDir = path.resolve(archiveDir);
+  return withPrivacyReadScope(resolvedArchiveDir, async () => {
   const cleanMode = String(mode || 'ask').trim().toLowerCase();
   const isQuick = cleanMode === 'quick';
   const isExplain = cleanMode === 'explain';
@@ -1790,12 +1998,25 @@ export async function gatherContext(
             }
           : null;
 
-        const aCap = isQuick ? QUICK_A_CAP : Math.max(SHARE_A_CORE, maxTotalChars - SHARE_B);
-        const clipped = anchorLeftOut
-          ? ''
-          : (loadedNote.note.content.length > aCap
-              ? loadedNote.note.content.slice(0, aCap)
-              : loadedNote.note.content);
+        const hasCustomBudget = Number.isInteger(budget) && budget > 0;
+        const aCap = isQuick
+          ? QUICK_A_CAP
+          : (hasCustomBudget ? Math.max(SHARE_A_CORE, maxTotalChars - SHARE_B) : LONG_NOTE_CAP);
+        const noteBudgetTotal = isQuick ? maxTotalChars : Math.max(maxTotalChars, aCap + SHARE_B);
+        const clippedRes = anchorLeftOut
+          ? { text: '', cut: false, shownChars: 0, totalChars: 0, shownParas: 0, totalParas: 0 }
+          : clipAtParagraph(loadedNote.note.content, aCap);
+        const clipped = clippedRes.text;
+        const noteCut = clippedRes.cut
+          ? {
+              cut: true,
+              ref: loadedNote.note.ref,
+              shownChars: clippedRes.shownChars,
+              totalChars: clippedRes.totalChars,
+              shownParas: clippedRes.shownParas,
+              totalParas: clippedRes.totalParas,
+            }
+          : null;
         const noteBlocks = anchorLeftOut
           ? []
           : [{
@@ -1817,8 +2038,8 @@ export async function gatherContext(
         const noteQuote = (!anchorLeftOut && typeof anchor?.quote === 'string') ? anchor.quote.trim() : '';
         const searchTerms = extractSearchTerms(isQuick && noteQuote ? '' : clipped.slice(0, 1200), '', prompt, noteQuote);
         const bBudget = isQuick
-          ? Math.min(QUICK_B_CAP, Math.max(0, maxTotalChars - clipped.length))
-          : Math.min(CAP_B, Math.max(0, maxTotalChars - clipped.length));
+          ? Math.min(QUICK_B_CAP, Math.max(0, noteBudgetTotal - clipped.length))
+          : Math.min(CAP_B, Math.max(0, noteBudgetTotal - clipped.length));
         const partB = anchorLeftOut
           ? { relevant: [], otherQuestions: [], chars: 0 }
           : await loadEarlierThreadsForRef(resolvedArchiveDir, {
@@ -1838,11 +2059,13 @@ export async function gatherContext(
             });
         const allQ = [...partB.relevant, ...partB.otherQuestions];
         let namedNotes = [];
+        let notesSearchPartial = null;
         let mentionedChapters = [];
         let omittedChapters = [];
+        const unread = new Set();
         let fChars = 0;
         if (!isQuick) {
-          const fRoom = Math.max(0, maxTotalChars - clipped.length - partB.chars);
+          const fRoom = Math.max(0, noteBudgetTotal - clipped.length - partB.chars);
           const noteIsExcluded = (ref, meta = {}) => (
             exclusions.items.length > 0 && Boolean(matchExclusion(exclusions, ref, meta, archiveMap))
           );
@@ -1851,6 +2074,9 @@ export async function gatherContext(
               isExcluded: noteIsExcluded,
               leftOutSet,
               budget: Math.min(3600, fRoom),
+            }).catch(() => {
+              unread.add('chapters');
+              return { chapters: [], omitted: [], chars: 0 };
             });
             mentionedChapters = resChaps.chapters;
             omittedChapters = resChaps.omitted;
@@ -1869,8 +2095,10 @@ export async function gatherContext(
               archiveMap,
               leftOutSet,
               budget: Math.min(2400, notesRoom),
-            });
+            }).catch(() => ({ notes: [], chars: 0, notesSearchPartial: null, unread: true }));
+            if (resNotes.unread) unread.add('notes');
             namedNotes = resNotes.notes;
+            notesSearchPartial = resNotes.notesSearchPartial || null;
             fChars += resNotes.chars;
           }
         }
@@ -1898,6 +2126,7 @@ export async function gatherContext(
           receiptParts.push(namedNotes.length === 1 ? '1 linked note' : `${namedNotes.length} linked notes`);
           for (const n of namedNotes) receiptItems.push({ kind: 'note', part: 'f', ref: n.ref, label: n.title, href: n.href });
         }
+        if (unread.size > 0) receiptParts.push(couldNotRead(unread));
         const knows = (ownerWorkId || receiptParts.length > 1)
           ? { workId: ownerWorkId, horizon: null, mode: cleanMode, summary: receiptParts.join(', '), sizes, items: receiptItems }
           : null;
@@ -1909,9 +2138,11 @@ export async function gatherContext(
           workId: ownerWorkId,
           title: loadedNote.note.displayTitle,
           blocks: noteBlocks,
+          ...(noteCut ? { noteCut } : {}),
           earlierThreads: partB.relevant,
           otherQuestions: partB.otherQuestions,
           namedNotes,
+          ...(notesSearchPartial ? { notesSearchPartial } : {}),
           mentionedChapters,
           omittedChapters,
           contextItems: [...noteBlocks, ...partB.relevant, ...partB.otherQuestions, ...mentionedChapters, ...namedNotes],
@@ -2230,9 +2461,11 @@ export async function gatherContext(
     const bChars = partB.chars;
 
     let namedNotes = [];
+    let notesSearchPartial = null;
     let mentionedChapters = [];
     let omittedChapters = [];
     let rejectedChanges = [];
+    const unread = new Set();
     let fChars = 0;
     if (!isQuick) {
       const fRoom = Math.max(0, maxTotalChars - aChars - bChars);
@@ -2250,7 +2483,10 @@ export async function gatherContext(
           isExcluded: isMsExcluded,
           leftOutSet,
           budget: Math.min(3600, fRoom - fChars),
-        });
+        }).catch(() => {
+              unread.add('chapters');
+              return { chapters: [], omitted: [], chars: 0 };
+            });
         mentionedChapters = resChaps.chapters;
         omittedChapters = resChaps.omitted;
         fChars += resChaps.chars;
@@ -2266,9 +2502,11 @@ export async function gatherContext(
           exclusions,
           archiveMap,
           leftOutSet,
-          budget: Math.min(3200, notesRoom),
-        });
+          budget: Math.min(extractPersonQueries(prompt).length > 0 ? 4200 : 3200, notesRoom),
+        }).catch(() => ({ notes: [], chars: 0, notesSearchPartial: null, unread: true }));
+            if (resNotes.unread) unread.add('notes');
         namedNotes = resNotes.notes;
+        notesSearchPartial = resNotes.notesSearchPartial || null;
         fChars += resNotes.chars;
       }
       const rejRoom = Math.max(0, fRoom - fChars);
@@ -2279,7 +2517,7 @@ export async function gatherContext(
           chapterId,
           leftOutSet,
           budget: Math.min(900, rejRoom),
-        });
+        }).catch(() => ({ items: [], chars: 0 }));
         rejectedChanges = resRej.items;
         fChars += resRej.chars;
       }
@@ -2328,6 +2566,7 @@ export async function gatherContext(
         receiptItems.push({ kind: 'note', part: 'f', ref: n.ref, label: n.title, href: n.href });
       }
     }
+    if (unread.size > 0) receiptParts.push(couldNotRead(unread));
     const knows = receiptParts.length > 0
       ? { workId: msId, horizon: null, mode: cleanMode, summary: receiptParts.join(', '), sizes, items: receiptItems }
       : null;
@@ -2351,6 +2590,7 @@ export async function gatherContext(
       mentionedChapters,
       omittedChapters,
       namedNotes,
+      ...(notesSearchPartial ? { notesSearchPartial } : {}),
       rejectedChanges,
       contextItems,
       searchTerms,
@@ -2738,7 +2978,9 @@ export async function gatherContext(
   // =========================================================================
   // PART A (core): Chosen words + immediate lines around them (<= horizon)
   // =========================================================================
-  const aCoreShare = isQuick ? QUICK_A_CAP : Math.min(SHARE_A_CORE, maxTotalChars);
+  const aCoreShare = isQuick
+    ? QUICK_A_CAP
+    : Math.min(wholePage ? WHOLE_PAGE_A_CORE : SHARE_A_CORE, maxTotalChars);
   const anchorLeftOut = Boolean(
     leftOutSet.has(anchorChap.id) || (anchorStartPos.blockId && leftOutSet.has(anchorStartPos.blockId))
   );
@@ -2753,6 +2995,11 @@ export async function gatherContext(
   const passageBlocks = [];
   const passageBlockRefs = new Set();
   let aChars = 0;
+  let pageCapped = false;
+  let pageOmittedCount = 0;
+  let pageFirstOmittedRef = null;
+  let pageLastOmittedRef = null;
+  const pageOmittedRefs = [];
 
   const appendPassageFromChapter = (doc, cIdx, fromIdx, toIdx) => {
     if (!doc || cIdx > horizon.chapterIdx) return;
@@ -2784,7 +3031,14 @@ export async function gatherContext(
           text = `${text} ${fnStr}`;
         }
       }
-      if (aChars + text.length > aCoreShare && passageBlocks.length > 0) break;
+      if (pageCapped || (aChars + text.length > aCoreShare && passageBlocks.length > 0)) {
+        pageCapped = true;
+        pageOmittedCount += 1;
+        if (!pageFirstOmittedRef) pageFirstOmittedRef = ref;
+        pageLastOmittedRef = ref;
+        if (pageOmittedRefs.length < 24) pageOmittedRefs.push(ref);
+        continue;
+      }
       aChars += text.length;
       passageBlockRefs.add(ref);
       const blkTitle = bookHeadings.length ? chapterTitleAt(doc, i, ref) : chTitle;
@@ -3346,6 +3600,15 @@ export async function gatherContext(
     beforeBlocks,
     passageBlocks,
     afterBlocks,
+    ...(pageOmittedCount > 0 ? {
+      pageCut: {
+        omittedCount: pageOmittedCount,
+        firstOmittedRef: pageFirstOmittedRef,
+        lastOmittedRef: pageLastOmittedRef,
+        omittedRefs: pageOmittedRefs,
+        totalOnPage: passageBlocks.length + pageOmittedCount,
+      },
+    } : {}),
     earlierThreads: partB.relevant,
     otherQuestions: partB.otherQuestions,
     storySoFar,
@@ -3364,4 +3627,5 @@ export async function gatherContext(
     leftOutRefs: [...leftOutSet],
     gatherMs: Math.round((performance.now() - t0) * 10) / 10,
   };
+  });
 }

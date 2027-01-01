@@ -11,6 +11,7 @@ import {
   todayIso,
 } from '../fs-atomic.mjs';
 import { withArchiveLock } from './lock.mjs';
+import { bumpPrivacyEpoch, getPrivacyScopeValue } from './read-scope.mjs';
 import { rulesChanged } from './rules-changed.mjs';
 import { anchorPlaces, notePlace, passageBlocks } from '../passage-blocks.mjs';
 import { idBeside } from '../note-ids.mjs';
@@ -103,91 +104,139 @@ export function resolveAnchorRef(anchor) {
  * Scan the archive on disk to build exact textId -> workId and annotationId -> { workId, textId } maps,
  * covering preface texts (`t-<slug>-pre-1`), suffixed duplicate IDs (`t-<slug>-3-2`), and custom IDs.
  */
+/** Format a privacy target or ref as the person knows it (never raw `note:Folder/File.md` or `note-folder:Folder`). */
+export function humanPrivacyLabel(raw) {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  if (!s) return '';
+  if (s.startsWith('note:')) {
+    const rel = withoutPlace(s.slice(5).trim().replace(/:\d+(?:-\d+)?$/, ''));
+    const base = rel.split('/').filter(Boolean).pop() || rel;
+    return base.replace(/\.(?:md|markdown|txt)$/i, '') || base;
+  }
+  if (s.startsWith('note-folder:')) {
+    const rel = s.slice('note-folder:'.length).trim().replace(/^\/+|\/+$/g, '');
+    return !rel || rel === '.' ? 'Notes' : rel;
+  }
+  if (/\.md$/i.test(s) && s.includes('/')) {
+    const base = s.split('/').filter(Boolean).pop() || s;
+    return base.replace(/\.(?:md|markdown|txt)$/i, '') || base;
+  }
+  return s;
+}
+
 // Pass a block for a single earlier question or a work id for all the questions in a book.
 export async function loadArchiveExclusionMap(archiveDir, first = null) {
-  const anchorText = first?.split(':')[0];
-  const anchorBlocks = first ? [] : undefined, anchorFootnotes = first ? new Map() : undefined;
-  const textToWork = new Map();
-  const annotationToWork = new Map();
-  const footnoteToBlock = new Map();
-  const knownWorks = new Set();
+  return getPrivacyScopeValue(archiveDir, `archiveMap:${first || ''}`, async () => {
+    const anchorText = first?.split(':')[0];
+    const anchorBlocks = first ? [] : undefined, anchorFootnotes = first ? new Map() : undefined;
+    const textToWork = new Map();
+    const annotationToWork = new Map();
+    const footnoteToBlock = new Map();
+    const knownWorks = new Set();
 
-  const booksDir = safeResolve(archiveDir, 'books');
-  const bookDirs = await fs.readdir(booksDir, { withFileTypes: true }).catch(() => []);
-  for (const dirent of bookDirs) {
-    if (!dirent.isDirectory()) continue;
-    const dirName = dirent.name;
-    const bookDir = safeResolve(booksDir, dirName);
-    const meta = await readJsonIfExists(safeResolve(bookDir, 'meta.json'), null);
-    const workId = (meta && typeof meta.id === 'string' && meta.id.trim()) ? meta.id.trim() : dirName;
-    knownWorks.add(workId);
+    const rules = await getExclusions(archiveDir);
+    const allRules = [...rules.items, ...rules.allow];
+    const needsAllFootnotes = allRules.some((x) => !/^(?:w-|ms-|t-|h-|a-|s-|note:|note-folder:|all:)/.test(x.ref));
+    const footnoteTextIds = new Set(allRules.map((x) => /^(t-[^:#]+)[:#]/.exec(x.ref)?.[1]).filter(Boolean));
 
-    if (meta) {
-      for (const list of [meta.textIds, meta.anchorTexts]) {
-        if (Array.isArray(list)) {
-          for (const tid of list) {
-            if (typeof tid === 'string' && tid.trim()) textToWork.set(tid.trim(), workId);
+    const booksDir = safeResolve(archiveDir, 'books');
+    const bookDirs = await fs.readdir(booksDir, { withFileTypes: true }).catch(() => []);
+    await Promise.all(bookDirs.map(async (dirent) => {
+      if (!dirent.isDirectory()) return;
+      const dirName = dirent.name;
+      const bookDir = safeResolve(booksDir, dirName);
+      const [meta, textFiles] = await Promise.all([
+        readJsonIfExists(safeResolve(bookDir, 'meta.json'), null),
+        fs.readdir(safeResolve(bookDir, 'text')).catch(() => []),
+      ]);
+      const workId = (meta && typeof meta.id === 'string' && meta.id.trim()) ? meta.id.trim() : dirName;
+      knownWorks.add(workId);
+
+      const metaTextIds = new Set();
+      if (meta) {
+        for (const list of [meta.textIds, meta.anchorTexts]) {
+          if (Array.isArray(list)) {
+            for (const tid of list) {
+              if (typeof tid === 'string' && tid.trim()) {
+                const clean = tid.trim();
+                textToWork.set(clean, workId);
+                metaTextIds.add(clean);
+              }
+            }
+          }
+        }
+        if (Array.isArray(meta.passages)) {
+          for (const p of meta.passages) {
+            if (p && typeof p.id === 'string' && p.id.trim()) textToWork.set(p.id.trim(), workId);
           }
         }
       }
-      if (Array.isArray(meta.passages)) {
-        for (const p of meta.passages) {
-          if (p && typeof p.id === 'string' && p.id.trim()) textToWork.set(p.id.trim(), workId);
-        }
-      }
-    }
 
-    const textDir = safeResolve(bookDir, 'text');
-    const textFiles = await fs.readdir(textDir).catch(() => []);
-    let following = first === workId;
-    for (const f of anchorText ? textFiles.sort(naturalSort) : textFiles) {
-      if (!f.endsWith('.json')) continue;
-      if (isSyncTempFile(f) || parseConflictFilename(f, textFiles, { allowAmbiguous: true }) !== null) continue;
-      const doc = await readJsonIfExists(safeResolve(textDir, f), null);
-      if (doc && typeof doc.id === 'string' && doc.id.trim()) {
-        textToWork.set(doc.id.trim(), workId);
-        if (doc.id === anchorText) following = true;
-        if (following && Array.isArray(doc.blocks)) for (const b of doc.blocks) anchorBlocks.push(b);
-        if (Array.isArray(doc.footnotes)) {
-          for (const fn of doc.footnotes) {
-            if (fn && typeof fn.id === 'string' && fn.id.trim() && typeof fn.block === 'string' && fn.block.trim()) {
-              footnoteToBlock.set(fn.id.trim(), fn.block.trim());
-              if (following) anchorFootnotes.set(fn.id, { id: fn.id, text: Array.isArray(fn.paragraphs) ? fn.paragraphs.join('\n\n') : fn.text });
+      const jsonFiles = textFiles.filter((f) => (
+        f.endsWith('.json') &&
+        !isSyncTempFile(f) &&
+        parseConflictFilename(f, textFiles, { allowAmbiguous: true }) === null
+      ));
+      const needsThisBookBlocks = Boolean(
+        first && (first === workId || (anchorText && (metaTextIds.size === 0 || metaTextIds.has(anchorText))))
+      );
+      const hasBookFootnoteRule = [...footnoteTextIds].some((tid) => metaTextIds.has(tid));
+      const metaCoversTexts = metaTextIds.size >= jsonFiles.length && metaTextIds.size > 0;
+      if (!needsThisBookBlocks && !needsAllFootnotes && !hasBookFootnoteRule && metaCoversTexts) {
+        return;
+      }
+
+      const textDir = safeResolve(bookDir, 'text');
+      const ordered = anchorText ? jsonFiles.sort(naturalSort) : jsonFiles;
+      const docs = await Promise.all(ordered.map((f) => readJsonIfExists(safeResolve(textDir, f), null)));
+      let following = first === workId;
+      for (const doc of docs) {
+        if (doc && typeof doc.id === 'string' && doc.id.trim()) {
+          textToWork.set(doc.id.trim(), workId);
+          if (doc.id === anchorText) following = true;
+          if (following && Array.isArray(doc.blocks)) for (const b of doc.blocks) anchorBlocks.push(b);
+          if (Array.isArray(doc.footnotes)) {
+            for (const fn of doc.footnotes) {
+              if (fn && typeof fn.id === 'string' && fn.id.trim() && typeof fn.block === 'string' && fn.block.trim()) {
+                footnoteToBlock.set(fn.id.trim(), fn.block.trim());
+                if (following) anchorFootnotes.set(fn.id, { id: fn.id, text: Array.isArray(fn.paragraphs) ? fn.paragraphs.join('\n\n') : fn.text });
+              }
             }
           }
         }
       }
-    }
-  }
+    }));
 
-  const notesDir = safeResolve(archiveDir, 'notes');
-  const noteFiles = await fs.readdir(notesDir).catch(() => []);
-  for (const f of noteFiles) {
-    if (!f.endsWith('.jsonl')) continue;
-    if (isSyncTempFile(f) || parseConflictFilename(f, noteFiles, { allowAmbiguous: true }) !== null) continue;
-    const fileWorkId = path.basename(f, '.jsonl');
-    const raw = await fs.readFile(safeResolve(notesDir, f), 'utf8').catch(() => '');
-    for (const line of raw.split(/\r?\n/)) {
-      if (!line.trim()) continue;
-      try {
-        const obj = JSON.parse(line);
-        if (obj && typeof obj.id === 'string') {
-          annotationToWork.set(obj.id, {
-            workId: obj.workId || fileWorkId,
-            textId: obj.textId || null,
-            target: obj.target || obj.block || null,
-            ...notePlace(obj),
-          });
-        }
-      } catch {}
-    }
-  }
+    const notesDir = safeResolve(archiveDir, 'notes');
+    const noteFiles = await fs.readdir(notesDir).catch(() => []);
+    await Promise.all(noteFiles.map(async (f) => {
+      if (!f.endsWith('.jsonl')) return;
+      if (isSyncTempFile(f) || parseConflictFilename(f, noteFiles, { allowAmbiguous: true }) !== null) return;
+      const fileWorkId = path.basename(f, '.jsonl');
+      const raw = await fs.readFile(safeResolve(notesDir, f), 'utf8').catch(() => '');
+      for (const line of raw.split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        try {
+          const obj = JSON.parse(line);
+          if (obj && typeof obj.id === 'string') {
+            annotationToWork.set(obj.id, {
+              workId: obj.workId || fileWorkId,
+              textId: obj.textId || null,
+              target: obj.target || obj.block || null,
+              ...notePlace(obj),
+            });
+          }
+        } catch {}
+      }
+    }));
 
-  const rules = await getExclusions(archiveDir);
-  const entries = await entriesForRules(archiveDir, rules);
-  const chapters = await chaptersForRules(archiveDir, rules);
-  const former = await formerRefs(archiveDir);
-  return { textToWork, annotationToWork, footnoteToBlock, knownWorks, entries, chapters, former, anchorBlocks, anchorFootnotes };
+    const [entries, chapters, former] = await Promise.all([
+      entriesForRules(archiveDir, rules),
+      chaptersForRules(archiveDir, rules),
+      formerRefs(archiveDir),
+    ]);
+    return { textToWork, annotationToWork, footnoteToBlock, knownWorks, entries, chapters, former, anchorBlocks, anchorFootnotes };
+  });
 }
 
 /** Which chapters shared a number, for the `chapters` of a map given to `matchExclusion`; null when no rule is about a chapter. */
@@ -664,58 +713,60 @@ const notesRead = finished(notesNow, learnNoteRules);
 /** Only for outgoing material. The temporary scopes never go into Settings or the rules on disk. */
 export async function exclusionsForAgents(archiveDir) {
   const dir = path.resolve(archiveDir);
-  if (await settingsPending(dir).catch(() => true)) {
-    const rules = await getExclusions(dir).catch(() => ({ version: 1, updated: null, items: [], allow: [], allowedUnisolatedAgents: [] }));
-    for (const ref of ['all:memory', 'all:notes', 'all:linked-notes', 'all:manuscripts', 'all:agent-memory', 'all:archive']) {
+  return getPrivacyScopeValue(dir, 'exclusionsForAgents', async () => {
+    if (await settingsPending(dir).catch(() => true)) {
+      const rules = await getExclusions(dir).catch(() => ({ version: 1, updated: null, items: [], allow: [], allowedUnisolatedAgents: [] }));
+      for (const ref of ['all:memory', 'all:notes', 'all:linked-notes', 'all:manuscripts', 'all:agent-memory', 'all:archive']) {
+        rules.items.push({ ref, kind: 'scope', label: '', added: '' });
+      }
+      rules.allow = [];
+      return rules;
+    }
+    await ensureSharedNotesClosedOnce(dir).catch(() => false);
+    const entries = await entriesReady(dir).catch(() => false);
+    const notes = await notesRead(dir).catch(() => false);
+    const rules = await getExclusions(dir);
+    const hold = (ref, prefix) => {
       rules.items.push({ ref, kind: 'scope', label: '', added: '' });
-    }
-    rules.allow = [];
-    return rules;
-  }
-  await ensureSharedNotesClosedOnce(dir).catch(() => false);
-  const entries = await entriesReady(dir).catch(() => false);
-  const notes = await notesRead(dir).catch(() => false);
-  const rules = await getExclusions(dir);
-  const hold = (ref, prefix) => {
-    rules.items.push({ ref, kind: 'scope', label: '', added: '' });
-    rules.allow = rules.allow.filter(x => !x.ref.startsWith(prefix));
-  };
-  if (!entries) hold('all:memory', 'h-');
-  if (!notes) hold('all:linked-notes', 'note');
-  if (notes) {
-    const prewalked = takeRecentNotesWalk(dir);
-    const { folders: heldFolders, files: heldFiles } = await heldExternalPaths(dir, rules, agentAccess(rules), prewalked).catch(() => ({ folders: [], files: [] }));
-    if (heldFolders.length || heldFiles.length) {
-      const heldFolderKeys = new Set();
-      const heldFileKeys = new Set();
-      for (const folder of heldFolders) {
-        rules.items.push({ ref: `note-folder:${folder}`, kind: 'note-folder', label: folder, added: '' });
-        heldFolderKeys.add(sameName(folder));
-      }
-      for (const file of heldFiles) {
-        rules.items.push({ ref: `note:${file}`, kind: 'linked-note', label: file, added: '' });
-        heldFileKeys.add(sameName(file));
-      }
-      if (rules.allow.length) {
-        rules.allow = rules.allow.filter((x) => {
-          const m = /^(note(?:-folder)?):(.*)$/s.exec(sameName(x.ref));
-          if (!m) return true;
-          const rel = m[2];
-          if (m[1] === 'note' && heldFileKeys.has(rel)) return false;
-          if (heldFolderKeys.size) {
-            if (heldFolderKeys.has(rel)) return false;
-            let slash = rel.indexOf('/');
-            while (slash !== -1) {
-              if (heldFolderKeys.has(rel.slice(0, slash))) return false;
-              slash = rel.indexOf('/', slash + 1);
+      rules.allow = rules.allow.filter(x => !x.ref.startsWith(prefix));
+    };
+    if (!entries) hold('all:memory', 'h-');
+    if (!notes) hold('all:linked-notes', 'note');
+    if (notes) {
+      const prewalked = takeRecentNotesWalk(dir);
+      const { folders: heldFolders, files: heldFiles } = await heldExternalPaths(dir, rules, agentAccess(rules), prewalked).catch(() => ({ folders: [], files: [] }));
+      if (heldFolders.length || heldFiles.length) {
+        const heldFolderKeys = new Set();
+        const heldFileKeys = new Set();
+        for (const folder of heldFolders) {
+          rules.items.push({ ref: `note-folder:${folder}`, kind: 'note-folder', label: folder, added: '' });
+          heldFolderKeys.add(sameName(folder));
+        }
+        for (const file of heldFiles) {
+          rules.items.push({ ref: `note:${file}`, kind: 'linked-note', label: file, added: '' });
+          heldFileKeys.add(sameName(file));
+        }
+        if (rules.allow.length) {
+          rules.allow = rules.allow.filter((x) => {
+            const m = /^(note(?:-folder)?):(.*)$/s.exec(sameName(x.ref));
+            if (!m) return true;
+            const rel = m[2];
+            if (m[1] === 'note' && heldFileKeys.has(rel)) return false;
+            if (heldFolderKeys.size) {
+              if (heldFolderKeys.has(rel)) return false;
+              let slash = rel.indexOf('/');
+              while (slash !== -1) {
+                if (heldFolderKeys.has(rel.slice(0, slash))) return false;
+                slash = rel.indexOf('/', slash + 1);
+              }
             }
-          }
-          return true;
-        });
+            return true;
+          });
+        }
       }
     }
-  }
-  return rules;
+    return rules;
+  });
 }
 
 /** The rules as they are once this one thing is closed, or no longer closed: { items, allow }. */
@@ -1456,7 +1507,7 @@ export async function previewOutbound(
         );
         if (anchorHit) {
           allowed = false;
-          const targetName = anchor.title || anchorHit.label || anchorHit.ref;
+          const targetName = humanPrivacyLabel(anchor.title || anchorHit.label || anchorHit.ref);
           const reason = anchorHit.reason || `Marked never to be sent: ${targetName}. Remove it from private items to ask an agent about it.`;
           if (!blockedReason) blockedReason = reason;
           blockedRef ||= toOpen(anchorRef, anchorHit.ref);
@@ -1514,11 +1565,12 @@ export async function previewOutbound(
       archiveMap
     );
     if (hit) {
+      const label = humanPrivacyLabel(item.title || hit.label || ref);
       excluded.push({
         ref: ref || hit.ref,
         matchedExclusion: hit.ref,
-        title: item.title || hit.label || ref,
-        reason: hit.reason || `Marked never to be sent (${hit.label || hit.ref}).`,
+        title: label,
+        reason: hit.reason || `Marked never to be sent (${humanPrivacyLabel(hit.label || hit.ref)}).`,
       });
       continue;
     }
@@ -1685,6 +1737,7 @@ export async function recordOutbound(
     await atomicWriteFile(filePath, lines.join('\n') + '\n', 'utf8');
     counters.outbound = nextNum;
     await atomicWriteJson(counterPath, counters);
+    bumpPrivacyEpoch(archiveDir);
     return record;
   });
 }
@@ -1698,6 +1751,7 @@ export async function markUnsent(archiveDir, id, why) {
     if (at < 0) return;
     lines[at] = JSON.stringify({ ...JSON.parse(lines[at]), unsent: String(why || 'The agent did not start.').slice(0, 500) });
     await atomicWriteFile(filePath, lines.join('\n') + '\n', 'utf8');
+    bumpPrivacyEpoch(archiveDir);
   });
 }
 
@@ -1705,23 +1759,29 @@ export async function markUnsent(archiveDir, id, why) {
  * List outbound transmission records, newest first.
  */
 export async function listOutbound(archiveDir, { agent = null, threadId = null, source = null, folder = null, limit = 100 } = {}) {
-  const filePath = safeResolve(archiveDir, ...OUTBOUND_REL);
-  const lines = await readOutboundLines(filePath);
-  const records = [];
-  for (const line of lines) {
-    try {
-      const obj = JSON.parse(line);
-      if (!obj || typeof obj !== 'object') continue;
-      if (agent && obj.agent !== agent) continue;
-      if (threadId && obj.threadId !== threadId) continue;
-      if (source && obj.source !== source) continue;
-      if (folder !== null && (obj.folder || '') !== folder) continue;
-      records.push(obj);
-    } catch {
-      // Skip malformed line without breaking ledger inspection.
+  const allRecords = await getPrivacyScopeValue(archiveDir, 'outbound:all', async () => {
+    const filePath = safeResolve(archiveDir, ...OUTBOUND_REL);
+    const lines = await readOutboundLines(filePath);
+    const out = [];
+    for (const line of lines) {
+      try {
+        const obj = JSON.parse(line);
+        if (!obj || typeof obj !== 'object') continue;
+        out.push(obj);
+      } catch {
+        // Skip malformed line without breaking ledger inspection.
+      }
     }
-  }
-  records.reverse();
+    out.reverse();
+    return out;
+  });
+  const records = allRecords.filter((obj) => {
+    if (agent && obj.agent !== agent) return false;
+    if (threadId && obj.threadId !== threadId) return false;
+    if (source && obj.source !== source) return false;
+    if (folder !== null && (obj.folder || '') !== folder) return false;
+    return true;
+  });
   const cap = Math.max(1, Math.min(1000, Number(limit) || 100));
   return records.slice(0, cap);
 }

@@ -25,7 +25,7 @@ import {
 import { filesOf } from '../notes/moved-outside.mjs';
 import { isSyncTempFile } from '../sync/names.mjs';
 import { CJK_RE, askedFor, rowsAsSeen } from '../search.mjs';
-import { matchExclusion } from './privacy.mjs';
+import { humanPrivacyLabel, matchExclusion } from './privacy.mjs';
 import { closedNames, hiddenLink, mayName, namesClosed, withoutNames } from './closed-names.mjs';
 
 export const TEXT_NOTE_KINDS = new Set(['markdown', 'text', 'table', 'canvas']);
@@ -68,16 +68,30 @@ function checkNoteExcluded(exclusions, privacyDoc, archiveMap, relPath, { isFold
   if (privacyDoc) {
     const evalRes = evaluateAgentAccess(privacyDoc, relPath, { isFolder });
     if (!evalRes.allowed) {
+      const label = humanPrivacyLabel(relPath ? (isFolder ? `note-folder:${relPath}` : `note:${relPath}`) : 'note-folder:.');
+      const ruleLabel = humanPrivacyLabel(evalRes.matchedRule || ref);
       return {
         ref: evalRes.matchedRule || ref,
         kind,
-        label: relPath || 'Notes root',
-        reason: `Marked never to be sent (${evalRes.matchedRule || ref}).`,
+        label: label || 'Notes root',
+        reason: `Marked never to be sent (${ruleLabel || label}).`,
       };
     }
   }
   return null;
 }
+
+/**
+ * Which notes may be asked about at all: the same decision `readAllowedLinkedNote` makes before it reads.
+ * Ask it before anything is counted or cut to "the first N", so that what is kept back has no place there.
+ */
+export async function notesThatMayBeAsked(archiveDir, exclusions, archiveMap) {
+  const privacyDoc = await readPrivacyDoc(archiveDir);
+  return (relPath) => !isSyncTempFile(path.posix.basename(relPath)) && !checkNoteExcluded(exclusions, privacyDoc, archiveMap, relPath);
+}
+
+/** What was left out for this book, written down as kept back. */
+const leftOutRecord = (ref, hit) => ({ ref, matchedExclusion: hit.ref || ref, reason: `${hit.label || ref} is left out for this book.` });
 
 function isLinkTargetExcluded(exclusions, privacyDoc, archiveMap, link, sourcePath = '') {
   if (!link || typeof link !== 'object') return false;
@@ -362,7 +376,7 @@ export async function listAllowedLinkedNotes(
   archiveDir,
   exclusions,
   archiveMap,
-  { folder = '', limit = 500, textOnly = true } = {}
+  { folder = '', limit = 500, textOnly = true, leftOut = null } = {}
 ) {
   if (!(await hasNotesRoot(archiveDir))) {
     return { notes: [], excluded: [] };
@@ -420,6 +434,12 @@ export async function listAllowedLinkedNotes(
         matchedExclusion: exHit?.ref || `note:${n.path}`,
         reason: exHit?.reason || 'Marked never to be sent.',
       });
+      continue;
+    }
+    // What is left out takes no place among the first `limit`.
+    const out = leftOut?.(`note:${n.path}`);
+    if (out) {
+      excluded.push(leftOutRecord(`note:${n.path}`, out));
       continue;
     }
     if (allowed.length < cap) {
@@ -676,7 +696,7 @@ export async function searchAllowedLinkedNotes(
   rawQuery,
   exclusions,
   archiveMap,
-  { words = null, closed = undefined, scoreText, makeSnippet, limit = 25 } = {}
+  { words = null, closed = undefined, scoreText, makeSnippet, limit = 25, leftOut = null } = {}
 ) {
   if (!(await hasNotesRoot(archiveDir))) {
     return { hits: [], excluded: [] };
@@ -694,8 +714,14 @@ export async function searchAllowedLinkedNotes(
   const lookupCtx = { lookup: null, closed }; // closed: what `closedNames` answered, when the caller has asked already
   const notes = new Map(); // a page is read once: what of it leaves, or null
 
-  /** Whether you closed it. What is private takes no place from the others. */
+  /** Whether you closed it, or left it out. What is kept back takes no place from the others. */
   const isPrivate = (relPath) => {
+    const out = leftOut?.(`note:${relPath}`);
+    if (out) {
+      if (!excludedSeen.has(relPath)) excludedRecords.push(leftOutRecord(`note:${relPath}`, out));
+      excludedSeen.add(relPath);
+      return true;
+    }
     const exHit = checkNoteExcluded(exclusions, privacyDoc, archiveMap, relPath, { isFolder: false });
     if (exHit && !excludedSeen.has(relPath)) {
       excludedSeen.add(relPath);

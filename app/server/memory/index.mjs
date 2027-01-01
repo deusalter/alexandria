@@ -26,6 +26,7 @@ export { around, MAY_BE_KEPT, noteForTheWork, saidOfTheDraft, thatStand } from '
 
 export {
   inferKindFromRef,
+  humanPrivacyLabel,
   resolveAnchorRef,
   chaptersForRules,
   entriesForRules,

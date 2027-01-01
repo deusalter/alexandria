@@ -125,11 +125,11 @@ export function buildConversationPrompt({
 
   // Place & Anchored passage (fenced as untrusted material).
   const materialLines = knowsCtx?.isBook
-    ? formatBookMaterialLines(knowsCtx, { anchor, wholePage: Boolean(knowsCtx.wholePage), forExplain: false })
+    ? formatBookMaterialLines(knowsCtx, { anchor, wholePage: Boolean(knowsCtx.wholePage), forExplain: false, useMcp })
     : knowsCtx?.isManuscript
       ? formatManuscriptMaterialLines(knowsCtx, { anchor })
       : knowsCtx?.isNote
-        ? formatNoteMaterialLines(knowsCtx, { anchor })
+        ? formatNoteMaterialLines(knowsCtx, { anchor, useMcp })
         : (() => {
         const lines = [];
         if (anchor && typeof anchor === 'object') {
@@ -430,7 +430,7 @@ function notedFrom({ about, stands, evidence }) {
  * Shared formatter for book context gathered by `knows.mjs` (parts a–e, strictly <= horizon).
  * Used by both `buildExplainPrompt` and `buildConversationPrompt` (Reader Ask / Quick).
  */
-function formatBookMaterialLines(knowsCtx, { anchor = null, wholePage = false, forExplain = false } = {}) {
+function formatBookMaterialLines(knowsCtx, { anchor = null, wholePage = false, forExplain = false, useMcp = false } = {}) {
   if (!knowsCtx || !knowsCtx.isBook) return [];
   const mat = [];
   const byline = knowsCtx.bookAuthor ? ` by ${knowsCtx.bookAuthor}` : '';
@@ -505,6 +505,20 @@ function formatBookMaterialLines(knowsCtx, { anchor = null, wholePage = false, f
       const curTag = anchorBlockRef && b.ref === anchorBlockRef ? ' · current paragraph' : '';
       mat.push(`[${b.chapterTitle} · ¶${b.paragraphN}${curTag}] ${b.text}`);
     }
+    if (knowsCtx.pageCut?.omittedCount > 0) {
+      const n = knowsCtx.pageCut.omittedCount;
+      const range = knowsCtx.pageCut.firstOmittedRef === knowsCtx.pageCut.lastOmittedRef
+        ? knowsCtx.pageCut.firstOmittedRef
+        : `${knowsCtx.pageCut.firstOmittedRef}–${knowsCtx.pageCut.lastOmittedRef}`;
+      const refsList = Array.isArray(knowsCtx.pageCut.omittedRefs) && knowsCtx.pageCut.omittedRefs.length > 1 && knowsCtx.pageCut.omittedRefs.length === n
+        ? `refs ${JSON.stringify(knowsCtx.pageCut.omittedRefs)}`
+        : `ref "${knowsCtx.pageCut.firstOmittedRef}"`;
+      mat.push(
+        useMcp
+          ? `[Page shortened at a paragraph break: ${n} more ${n === 1 ? 'paragraph follows' : 'paragraphs follow'} on this page (${range}). Call read_passage with ${refsList} to read the rest.]`
+          : `[Page shortened at a paragraph break: ${n} more ${n === 1 ? 'paragraph follows' : 'paragraphs follow'} on this page (${range}) not included here; ask the reader to select those words if they want them explained.]`
+      );
+    }
   }
   if (Array.isArray(knowsCtx.afterBlocks) && knowsCtx.afterBlocks.length > 0) {
     mat.push('', 'Lines right after this passage (already read / in view):');
@@ -543,6 +557,10 @@ function formatManuscriptMaterialLines(knowsCtx, { anchor = null } = {}) {
     mat.push('', 'Notes for this project (reference material):');
     for (const n of knowsCtx.namedNotes) mat.push(`[${n.title}] ${n.text}`);
   }
+  if (knowsCtx.notesSearchPartial?.total > knowsCtx.notesSearchPartial?.searched) {
+    const { searched, total } = knowsCtx.notesSearchPartial;
+    mat.push('', `Only the first ${searched} of ${total} other notes in this project's folder were searched by text for this question; use search_archive to look through the rest.`);
+  }
   if ((Array.isArray(knowsCtx.mentionedChapters) && knowsCtx.mentionedChapters.length > 0) || (Array.isArray(knowsCtx.omittedChapters) && knowsCtx.omittedChapters.length > 0)) {
     const chaps = knowsCtx.mentionedChapters || [];
     const omitted = knowsCtx.omittedChapters || [];
@@ -575,7 +593,7 @@ function formatManuscriptMaterialLines(knowsCtx, { anchor = null } = {}) {
 /**
  * Shared formatter for Notes context gathered by `knows.mjs`.
  */
-function formatNoteMaterialLines(knowsCtx, { anchor = null } = {}) {
+function formatNoteMaterialLines(knowsCtx, { anchor = null, useMcp = false } = {}) {
   if (!knowsCtx || !knowsCtx.isNote) return [];
   const mat = [`Note: ${knowsCtx.title || anchor?.ref || ''}`];
   const cleanQuote = anchor?.quote ? String(anchor.quote).trim() : '';
@@ -596,6 +614,10 @@ function formatNoteMaterialLines(knowsCtx, { anchor = null } = {}) {
     mat.push('', 'Linked notes:');
     for (const n of knowsCtx.namedNotes) mat.push(`[${n.title}] ${n.text}`);
   }
+  if (knowsCtx.notesSearchPartial?.total > knowsCtx.notesSearchPartial?.searched) {
+    const { searched, total } = knowsCtx.notesSearchPartial;
+    mat.push('', `Only the first ${searched} of ${total} other notes in this project's folder were searched by text for this question${useMcp ? '; use search_archive to look through the rest' : ''}.`);
+  }
   if ((Array.isArray(knowsCtx.mentionedChapters) && knowsCtx.mentionedChapters.length > 0) || (Array.isArray(knowsCtx.omittedChapters) && knowsCtx.omittedChapters.length > 0)) {
     const chaps = knowsCtx.mentionedChapters || [];
     const omitted = knowsCtx.omittedChapters || [];
@@ -613,6 +635,14 @@ function formatNoteMaterialLines(knowsCtx, { anchor = null } = {}) {
   if (Array.isArray(knowsCtx.blocks) && knowsCtx.blocks.length > 0) {
     mat.push('', 'Note text:');
     for (const b of knowsCtx.blocks) mat.push(`[${b.ref}] ${b.text}`);
+    if (knowsCtx.noteCut?.cut) {
+      const { ref, shownParas, totalParas, shownChars, totalChars } = knowsCtx.noteCut;
+      mat.push(
+        useMcp
+          ? `[Note shortened at a paragraph break: showing ${shownParas} of ${totalParas} paragraphs (${shownChars} of ${totalChars} characters). More follows — call read_passage with ref "${ref}" to read the rest.]`
+          : `[Note shortened at a paragraph break: showing ${shownParas} of ${totalParas} paragraphs (${shownChars} of ${totalChars} characters). More follows in this note.]`
+      );
+    }
   }
   return mat;
 }

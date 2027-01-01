@@ -567,7 +567,8 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
       if (!push(`- ${ms.id}: ${clipText(ms.title, 60)}`)) break;
       // Counted as the person counts them: a chapter that was moved keeps its id, and is another number on the page.
       const chapters = (ms.chapters || []).map((ch, i) => ({ ch, no: i + 1 }));
-      const told = (ms === mine ? chapters : chapters.slice(0, 10)).filter(({ ch }) => !isExcluded(ch.id, { manuscriptId: ms.id, kind: 'chapter' }) && !isLeftOut(ch.id, 'chapter', ms.id));
+      const open = chapters.filter(({ ch }) => !isExcluded(ch.id, { manuscriptId: ms.id, kind: 'chapter' }) && !isLeftOut(ch.id, 'chapter', ms.id));
+      const told = ms === mine ? open : open.slice(0, 10);
       for (const [i, { ch, no }] of told.entries()) {
         // Beyond the first ten the notes after them keep some room; what is left out is said.
         const name = clipText(ch.title, 60);
@@ -636,8 +637,8 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
     }
   }
 
-  const linkedList = await listAllowedLinkedNotes(archiveDir, exclusions, archiveMap, { limit: 40 });
-  const visibleLinked = linkedList.notes.filter((n) => !isLinkedNoteLeftOut(n));
+  const linkedList = await listAllowedLinkedNotes(archiveDir, exclusions, archiveMap, { limit: 40, leftOut: (ref) => isLinkedNoteLeftOut({ ref }) && {} });
+  const visibleLinked = linkedList.notes;
   if (visibleLinked.length > 0 && place !== 'graph') {
     const orderedLinked = [...visibleLinked].sort((a, b) => compareNoteOrder(a.path || a.ref, b.path || b.ref));
     push('Linked notes:', maxChars, APP);

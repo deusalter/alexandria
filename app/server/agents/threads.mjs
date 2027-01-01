@@ -18,6 +18,7 @@ import { besideWhichKept, copyOfChapter, isKeptFromObsidian, originalsOfNote } f
 import { bookWords } from '../passage-blocks.mjs';
 import { pointedAtNow, saidByPage } from '../memory/as-given.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
+import { getPrivacyScopeValue, invalidatePrivacyReadScope, withPrivacyReadScope } from '../memory/read-scope.mjs';
 import {
   addMemoryEntry,
   reviseMemoryEntry,
@@ -521,11 +522,14 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
   const inTurn = async (files, look) => {
     for (let i = 0; i < files.length && remaining.size > 0; i += 64) {
       const some = files.slice(i, i + 64);
-      const texts = await Promise.all(some.map((x) => fs.readFile(x.full, 'utf8').catch(() => '')));
+      const texts = await Promise.all(some.map((x) => readFileOnce(x.full)));
       if (some.some((x, n) => texts[n] && look(x, texts[n]))) return;
     }
   };
   const notesRoot = safeResolve(archiveDir, 'memory', 'notes'), notesRead = new Map();
+  const readFileOnce = (p) => getPrivacyScopeValue(archiveDir, `scanFile:${p}`, () => fs.readFile(p, 'utf8').catch(() => ''));
+  const readJsonOnce = (p) => getPrivacyScopeValue(archiveDir, `scanJson:${p}`, () => readJsonIfExists(p, null));
+  const readDirOnce = (p) => getPrivacyScopeValue(archiveDir, `scanDir:${p}`, () => fs.readdir(p).catch(() => []));
   const scannedNoteFolders = new Set(), copiesIn = new Set(), foldersRead = new Map();
   let scannedAllNotes = false;
   let scannedAllAnnotations = false;
@@ -571,13 +575,13 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
     if (targetWorkId) {
       fileNames = [`${targetWorkId}.jsonl`];
     } else {
-      fileNames = (await fs.readdir(notesDir).catch(() => [])).filter((f) => f.endsWith('.jsonl'));
+      fileNames = (await readDirOnce(notesDir)).filter((f) => f.endsWith('.jsonl'));
     }
     for (const fname of fileNames) {
       if (remaining.size === 0) return true;
       const fallbackWorkId = fname.replace(/\.jsonl$/i, '');
       const notesPath = safeResolve(notesDir, fname);
-      const raw = await fs.readFile(notesPath, 'utf8').catch(() => '');
+      const raw = await readFileOnce(notesPath);
       if (!raw) continue;
       for (const line of raw.split(/\r?\n/)) {
         if (!line.trim()) continue;
@@ -677,7 +681,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
       const chRef = `${msId}/${chNum}`;
       const hit = matchExclusion(exclusions, chRef, { manuscriptId: msId, kind: 'chapter' }, archiveMap);
       if (!hit) continue;
-      const content = stripFrontMatter(await fs.readFile(filePath, 'utf8').catch(() => ''));
+      const content = stripFrontMatter(await readFileOnce(filePath));
       if (content && testRawChunks(chRef, hit || ex, content.split(/\n+/))) return true;
     }
     return remaining.size === 0;
@@ -687,11 +691,11 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
     if (!targetId && scannedAllMemories) return remaining.size === 0;
     if (!targetId) scannedAllMemories = true;
     const yoursDir = safeResolve(archiveDir, 'memory', 'yours');
-    const files = (await fs.readdir(yoursDir).catch(() => [])).filter((f) => f.endsWith('.md'));
+    const files = (await readDirOnce(yoursDir)).filter((f) => f.endsWith('.md'));
     const idOf = new Map([...(archiveMap?.entries?.given || [])].map(([id, { file }]) => [file, id]));
     for (const fname of files) {
       if (remaining.size === 0) return true;
-      const raw = await fs.readFile(safeResolve(yoursDir, fname), 'utf8').catch(() => '');
+      const raw = await readFileOnce(safeResolve(yoursDir, fname));
       if (!raw) continue;
       const idMatch = /^id:\s*["']?([^"'\r\n]+?)["']?\s*$/m.exec(raw);
       const memId = idOf.get(fname) || (idMatch ? idMatch[1].trim() : fname.replace(/\.md$/i, ''));
@@ -711,10 +715,10 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
     for (const d of dirs) {
       if (remaining.size === 0) return true;
       if (!d.isDirectory()) continue;
-      const files = (await fs.readdir(safeResolve(agentsDir, d.name)).catch(() => [])).filter((f) => f.endsWith('.jsonl'));
+      const files = (await readDirOnce(safeResolve(agentsDir, d.name))).filter((f) => f.endsWith('.jsonl'));
       for (const fname of files) {
         if (remaining.size === 0) return true;
-        const raw = await fs.readFile(safeResolve(agentsDir, d.name, fname), 'utf8').catch(() => '');
+        const raw = await readFileOnce(safeResolve(agentsDir, d.name, fname));
         if (!raw) continue;
         for (const line of raw.split(/\r?\n/)) {
           if (!line.trim()) continue;
@@ -769,10 +773,10 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
         if (await scanAgentMemory(ex)) return;
       } else if (ref.startsWith('w-')) {
         const textDir = safeResolve(archiveDir, 'books', ref, 'text');
-        const files = (await fs.readdir(textDir).catch(() => [])).filter((f) => f.endsWith('.json'));
+        const files = (await readDirOnce(textDir)).filter((f) => f.endsWith('.json'));
         for (const fname of files) {
           if (remaining.size === 0) return;
-          const doc = await readJsonIfExists(safeResolve(textDir, fname), null);
+          const doc = await readJsonOnce(safeResolve(textDir, fname));
           if (!doc || !Array.isArray(doc.blocks)) continue;
           const chapterHit = doc.id
             ? matchExclusion(exclusions, doc.id, { workId: ref, textId: doc.id, kind: 'text' }, archiveMap)
@@ -787,9 +791,9 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
         const workId = archiveMap?.textToWork?.get(textId) || null;
         if (workId) {
           const textDir = safeResolve(archiveDir, 'books', workId, 'text');
-          const files = (await fs.readdir(textDir).catch(() => [])).filter((f) => f.endsWith('.json'));
+          const files = (await readDirOnce(textDir)).filter((f) => f.endsWith('.json'));
           for (const fname of files) {
-            const doc = await readJsonIfExists(safeResolve(textDir, fname), null);
+            const doc = await readJsonOnce(safeResolve(textDir, fname));
             if (!doc || doc.id !== textId || !Array.isArray(doc.blocks)) continue;
             const blocks = blockPart
               ? doc.blocks.filter((b, i) => b && (b.id === ref || String(b.n) === blockPart || String(i + 1) === blockPart))
@@ -803,7 +807,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
         const hit = matchExclusion(exclusions, ref, { kind: 'linked-note' }, archiveMap);
         if (hit) {
           for (const its of await closedBy(archiveDir, ref, exclusions, notesRead)) {
-            const content = stripFrontMatter(await fs.readFile(safeResolve(notesRoot, its), 'utf8').catch(() => ''));
+            const content = stripFrontMatter(await readFileOnce(safeResolve(notesRoot, its)));
             if (content && testRawChunks(ref, hit, content.split(/\n+/))) return;
           }
         }
@@ -1478,6 +1482,7 @@ export async function previewConversationOutbound(
   archiveDir,
   { agent = 'claude', prompt = '', anchor = null, threadId = null, place = 'reader', replyToTurnId = null, includeQuestion = false, retry = false, retryTurnId = null, explain = null, quick = false, mode: rawMode = null, horizonHint = null, blind = false } = {}
 ) {
+  return withPrivacyReadScope(archiveDir, async () => {
   const canonicalAgent = normalizeAgentId(agent) || 'claude';
   const existing = threadId ? await getConversation(archiveDir, threadId) : null;
   const resolvedAnchor = threadAnchor(anchor, existing);
@@ -1577,6 +1582,7 @@ export async function previewConversationOutbound(
     preview.leftOut = knowsCtx.anchorLeftOutItem;
   }
   return preview;
+  });
 }
 
 const plainWords = (text) => String(text || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -1829,6 +1835,7 @@ export async function runConversationTurn(
   }
 
   const resolvedArchiveDir = path.resolve(archiveDir);
+  return withPrivacyReadScope(resolvedArchiveDir, async () => {
   await assertAgentAllowedOnArchive(resolvedArchiveDir, agent);
   const cleanThreadId = typeof threadId === 'string' && threadId.trim() ? threadId.trim().toLowerCase() : null;
 
@@ -2390,7 +2397,8 @@ export async function runConversationTurn(
 
   try {
     // Re-check earlier turns against current privacy exclusions AND current book reading horizon
-    // so material marked private or answered at a wider horizon is never re-sent in follow-ups.
+    // with a fresh read so any exclusion added mid-request is seen immediately.
+    invalidatePrivacyReadScope(resolvedArchiveDir);
     const priorPrivacy = await filterPriorTurnsForPrivacy(resolvedArchiveDir, thread, priorTurnsForPrompt);
     priorTurnsForPrompt = filterTurnsForHorizon(priorPrivacy.allowed, safeKnowsCtx);
 
@@ -2806,6 +2814,7 @@ export async function runConversationTurn(
     if (reservedThreadId) activeRuns.delete(runKey(resolvedArchiveDir, reservedThreadId));
     externalSignal?.removeEventListener('abort', onExternalAbort);
   }
+  });
 }
 
 /**

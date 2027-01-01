@@ -556,14 +556,10 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
         scoreText: asked.score,
         makeSnippet: (text) => asked.excerpt(text),
         limit,
+        leftOut: (ref) => matchLeftOut(allow, ref, { kind: 'linked-note' }),
       });
       for (const ex of linkedRes.excluded) excludedRecords.push(ex);
       for (const h of linkedRes.hits) {
-        const loHit = matchLeftOut(allow, h.ref, { kind: 'linked-note' });
-        if (loHit) {
-          excludedRecords.push({ ref: h.ref, matchedExclusion: loHit.ref, reason: `${loHit.label} is left out for this book.` });
-          continue;
-        }
         if (!seenRefs.has(h.ref)) {
           seenRefs.add(h.ref);
           hits.push(h);
@@ -950,14 +946,10 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
       const linkedRes = await listAllowedLinkedNotes(resolvedArchiveDir, exclusions, archiveMap, {
         folder: folder || '',
         limit,
+        leftOut: (ref) => matchLeftOut(allow, ref, { kind: 'linked-note' }),
       });
       for (const ex of linkedRes.excluded) excluded.push(ex);
       for (const n of linkedRes.notes) {
-        const lo = matchLeftOut(allow, n.ref, { kind: 'linked-note' });
-        if (lo) {
-          excluded.push({ ref: n.ref, matchedExclusion: lo.ref, reason: `${lo.label} is left out for this book.` });
-          continue;
-        }
         const displayTitle = n.folder ? `${n.folder} · ${n.title}` : n.title;
         const bodyLines = [];
         if (n.opening) bodyLines.push(n.opening);
