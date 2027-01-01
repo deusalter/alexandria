@@ -399,7 +399,7 @@ function wireHead() {
   // Skip to the page: past the head, to where the place's work is (the Open button, the evidence, the text).
   id('skip').onclick = () => {
     document.body.classList.remove('quiet');
-    const first = state.place.focus && state.place.focus();
+    const first = (state.place.skip || state.place.focus)?.();
     if (first) { first.focus(); return; }
     const main = id('main');
     (main.querySelector('.page a[href], .page button:not([disabled]), .page [tabindex="0"]') || main).focus();
