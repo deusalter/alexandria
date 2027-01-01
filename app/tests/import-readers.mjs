@@ -262,6 +262,19 @@ await check('the kept names of Apple Books can be damaged, and the marks come al
   }
 });
 
+await check('uploaded KOReader metadata.epub.lua keeps its .sdr book title via relPath', async () => {
+  const { dir } = await shelf();
+  const bareLua = 'return { ["annotations"] = { [1] = { ["drawer"] = "lighten", ["text"] = "Call me Ishmael." } } }';
+  const queue = getImportQueue(dir);
+  await queue.enqueueBuffer(Buffer.from(bareLua, 'utf8'), 'metadata.epub.lua', { relPath: 'Moby Dick.sdr/metadata.epub.lua' });
+  for (let n = 0; n < 400 && queue.records.some((r) => r.state === 'waiting' || r.state === 'reading'); n++) await new Promise((done) => setTimeout(done, 25));
+  await queue.saveChain;
+  const waiting = await listWaitingHighlights(dir);
+  assert.equal(waiting.books.length, 1);
+  assert.equal(waiting.books[0].title, 'Moby Dick');
+  await closeImportQueue(dir);
+});
+
 await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
 console.log(`failed: ${failed}`);
 process.exitCode = failed ? 1 : 0;

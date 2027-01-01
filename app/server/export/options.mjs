@@ -86,7 +86,7 @@ export const EXPORT_OPTIONS = {
           ],
         },
         { id: 'includeBibliography', label: 'Bibliography', type: 'boolean', default: true },
-        { id: 'smartTypography', label: 'Curly quotes and dashes', type: 'boolean', default: true },
+        { id: 'smartTypography', label: 'Curly quotes and dashes', type: 'boolean', default: false },
       ],
     },
     {

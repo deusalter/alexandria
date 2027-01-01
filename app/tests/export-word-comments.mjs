@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import AdmZip from 'adm-zip';
-import { parseDraftBuffer } from '../server/export/draft-import.mjs';
+import { parseDraftBuffer, previewDraftBuffer } from '../server/export/draft-import.mjs';
 import { exportManuscriptDocx } from '../server/export/docx.mjs';
 import { exportManuscriptMarkdown } from '../server/export/markdown.mjs';
 import { p, says, word } from './helpers/word-draft.mjs';
@@ -75,6 +75,42 @@ try {
   if (!codeDoc.readAsText('word/comments.xml').includes('Review.')) issues.push('missing comment on code');
   const outside = await read(draft(p(says('First ') + '<w:commentRangeStart w:id="0"/>' + says('here.')) + '<w:commentRangeEnd w:id="0"/>' + p(says('Later.')), comment(0,p(says('Look.')))));
   if (outside.chapters[0].text.includes('ax-word-start') || !outside.warnings.length) issues.push('stale start');
+
+  // 1. Import preview firstWords must never leak raw Word comment markers.
+  const preview = await previewDraftBuffer(draft(body, notes), 'shore.docx');
+  assert.doesNotMatch(preview.chapters[0].firstWords, /<!--|ax-word|An Editor|Check the tide/, 'firstWords must strip Word comments');
+  assert.equal(preview.chapters[0].firstWords, 'The grey sea was still.');
+
+  // 2. Smart quotes immediately after ax-word-start must open (“), not close (”).
+  write('He said <!-- ax-word-start 0 -->"grey sea"<!-- Word · An Editor · 2021-05-17 — Check. --><!-- ax-word-end 0 2021-05-17T14:39:00Z An%20Editor --> softly.');
+  const smartXml = new AdmZip((await exportManuscriptDocx(dir, id, { smartTypography: true })).buffer).readAsText('word/document.xml');
+  assert.match(smartXml, /<w:commentRangeStart w:id="0"\/>[^]*?\u201Cgrey sea\u201D[^]*?<w:commentRangeEnd w:id="0"\/>/, 'quote after ax-word-start must export as opening curly quote');
+
+  // 3. Cross-chapter ranged comment must not emit an unmatched <w:commentRangeEnd>.
+  fs.writeFileSync(path.join(at, 'manuscript.json'), JSON.stringify({
+    id, title: 'Shore', kind: 'novel',
+    chapters: [{ n: 1, title: 'Water', file: '01.md' }, { n: 2, title: 'Land', file: '02.md' }],
+  }));
+  write('Opening <!-- ax-word-start 0 -->across the break.');
+  fs.writeFileSync(path.join(at, '02.md'), 'Closing<!-- Word · An Editor · 2021-05-17 — Spans two chapters. --><!-- ax-word-end 0 2021-05-17T14:39:00Z An%20Editor --> words.');
+  const crossXml = new AdmZip((await exportManuscriptDocx(dir, id)).buffer).readAsText('word/document.xml');
+  const rangeStarts = [...crossXml.matchAll(/<w:commentRangeStart w:id="(\d+)"\/>/g)].map(m => m[1]);
+  const rangeEnds = [...crossXml.matchAll(/<w:commentRangeEnd w:id="(\d+)"\/>/g)].map(m => m[1]);
+  assert.deepEqual(rangeEnds, rangeStarts, 'every exported commentRangeEnd must have a matching commentRangeStart');
+  assert.match(crossXml, /<w:commentReference w:id="0"\/>/, 'cross-chapter comment must still export its commentReference');
+
+  // 4. Comment inside a picture caption must not leak private-use marker tokens into wp:docPr descr.
+  const png1x1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  fs.mkdirSync(path.join(at, 'pictures'), { recursive: true });
+  fs.writeFileSync(path.join(at, 'pictures', 'harbour.png'), png1x1);
+  fs.writeFileSync(path.join(at, 'manuscript.json'), JSON.stringify({ id, title: 'Shore', kind: 'novel', chapters: [{ n: 1, title: 'Water', file: '01.md' }] }));
+  write('![<!-- ax-word-start 0 -->Harbour view<!-- Word · An Editor · 2021-05-17 — Crop left. --><!-- ax-word-end 0 2021-05-17T14:39:00Z An%20Editor -->](pictures/harbour.png)\n\nProse.');
+  const picZip = new AdmZip((await exportManuscriptDocx(dir, id)).buffer);
+  const picXml = picZip.readAsText('word/document.xml');
+  const descr = /<wp:docPr[^>]*descr="([^"]*)"/.exec(picXml)?.[1] ?? '';
+  assert.equal(descr, 'Harbour view', `picture descr must contain clean alt text without marker tokens: ${JSON.stringify(descr)}`);
+  assert.match(picZip.readAsText('word/comments.xml'), /Crop left\./, 'comment inside picture caption must still export');
+
   assert.deepEqual(issues, []);
 } finally { fs.rmSync(dir, {recursive:true,force:true}); }
 console.log('failed: 0');

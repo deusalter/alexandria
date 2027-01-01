@@ -140,8 +140,13 @@ async function handleQueueEnqueue(req, res, { archiveDir, query, httpError, read
       ? rawFilename.trim()
       : 'book.epub';
   const into = (query.get('in') || '').trim();
+  const relPath = (query.get('rel') || '').trim();
   const collections = into ? [into] : parseCollectionsHeader(req.headers['x-collections']);
-  const item = await queue.enqueueBuffer(buf, filename, { collections, upload: req.headers['x-upload-id'] });
+  const item = await queue.enqueueBuffer(buf, filename, {
+    collections,
+    upload: req.headers['x-upload-id'],
+    ...(relPath ? { relPath } : {}),
+  });
   if (!item) return sendJson(res, 200, { item: null, items: [], cancelled: true });
   sendJson(res, 202, { item, items: [item] });
 }
@@ -603,7 +608,9 @@ export const routes = [
       }
       const language = typeof body.language === 'string' && body.language.trim() ? body.language.trim() : null;
       const force = Boolean(body.force);
-      const started = await startWorkOcr(archiveDir, params.id, { language, force });
+      const rawPage = Number(body.page);
+      const startPage = Number.isInteger(rawPage) && rawPage >= 1 ? rawPage : 1;
+      const started = await startWorkOcr(archiveDir, params.id, { language, force, startPage });
       const { _job, ...pub } = started;
       sendJson(res, 202, pub);
     },

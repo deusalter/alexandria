@@ -12,7 +12,7 @@ import { openLabel } from './router.js';
 import { runs } from './script.js';
 import { store } from './store.js';
 import { pace } from '../reading/days.js';
-import './book-pages-browser.js';
+import { scheduleQuietSample } from './book-pages-browser.js';
 import { createBookPageModel } from './places/book-pages-count.js';
 
 export const fmtDate = raw => {
@@ -160,17 +160,26 @@ export function renderDescription(w, { maxParas = 3, maxChars = 480, className =
 
   let expanded = false;
   const wrap = h('div', { class: className, ...runs(paras[0], w.lang) });
+  const toggle = truncated
+    ? h('button', {
+      type: 'button',
+      class: 'word bk-desc-more',
+      'aria-expanded': 'false',
+      onclick: () => { expanded = !expanded; paint(); },
+    }, 'More')
+    : null;
   const paint = () => {
     const shown = expanded ? paras : preview;
-    const toggle = truncated
-      ? h('button', {
-        type: 'button',
-        class: 'word bk-desc-more',
-        'aria-expanded': String(expanded),
-        onclick: () => { expanded = !expanded; paint(); },
-      }, expanded ? 'Less' : 'More')
-      : null;
-    wrap.replaceChildren(...shown.map(text => h('p', { class: 'bk-desc-p', dir: 'auto' }, text)), ...(toggle ? [toggle] : []));
+    for (const p of [...wrap.querySelectorAll('.bk-desc-p')]) p.remove();
+    const nodes = shown.map(text => h('p', { class: 'bk-desc-p', dir: 'auto' }, text));
+    if (toggle) {
+      toggle.setAttribute('aria-expanded', String(expanded));
+      toggle.textContent = expanded ? 'Less' : 'More';
+      if (toggle.parentElement !== wrap) wrap.append(toggle);
+      for (const n of nodes) wrap.insertBefore(n, toggle);
+    } else {
+      wrap.append(...nodes);
+    }
   };
   paint();
   return wrap;
@@ -183,11 +192,13 @@ export function renderDescription(w, { maxParas = 3, maxChars = 480, className =
 export function bookSummary(w, { sessions = null, overallPace = null, pageModel = null } = {}) {
   const isManuscript = w.id.startsWith('ms-');
   const model = isManuscript ? null : (pageModel || createBookPageModel(w));
+  if (model && !model.complete && !model.scanOnly) scheduleQuietSample(w);
   const place = store.get('place.' + w.id, null);
   const rawProgress = Math.max(0, Math.min(1, w.progress || 0));
-  const here = model ? model.pageForPlace(place, rawProgress) : { page: 0, frac: rawProgress };
+  const here = model ? model.pageForPlace(place, rawProgress) : { page: 0, frac: rawProgress, exact: false };
   const progress = isManuscript ? 0 : (rawProgress >= 1 ? 1 : (rawProgress > 0 || place ? here.frac : 0));
   const currentPage = model ? (progress >= 1 ? model.total : here.page) : 0;
+  const currentPageExact = Boolean(model && (progress >= 1 ? model.complete : here.exact));
   const pct = (!model?.scanOnly && progress > 0)
     ? (progress >= 1 ? 100 : Math.min(99, Math.round(progress * 100)))
     : 0;
@@ -257,7 +268,7 @@ export function bookSummary(w, { sessions = null, overallPace = null, pageModel 
   } else if (through(w)) {
     openWord = 'Read again';
   } else if (progress > 0 && progress < 1 && model?.hasPages && currentPage >= 1) {
-    openWord = `Continue on page ${model.formatPage(currentPage)}`;
+    openWord = `Continue on page ${currentPageExact ? '' : '~'}${model.formatPage(currentPage)}`;
   } else {
     openWord = openLabel(w);
   }
@@ -267,6 +278,7 @@ export function bookSummary(w, { sessions = null, overallPace = null, pageModel 
     pageModel: model,
     progress,
     currentPage,
+    currentPageExact,
     pct,
     pageWord,
     wpm,

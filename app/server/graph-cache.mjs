@@ -1449,43 +1449,161 @@ async function buildColdAtlasSkeleton(archiveDir, idx, { force = false } = {}) {
   await walk(notesRoot, '');
 
   const works = [];
+  const asideWorks = new Set();
+  const workPassages = [];
+  const activeTextIdToWork = new Map();
   const manuscripts = [];
+  const msChapterById = new Map();
+  const msIdSet = new Set();
   const memories = [];
+  const annotations = [];
+  const extraRefs = [];
   if (idx && !idx.closed && idx.db) {
     try {
       const marked = idx.db.prepare('SELECT 1 FROM annotations WHERE work_id = ? LIMIT 1');
       for (const r of idx.db.prepare('SELECT id, title, short, meta_json FROM works ORDER BY dir_name ASC').all()) {
+        let meta = null;
         if (r.meta_json) {
-          try {
-            const m = JSON.parse(r.meta_json);
-            if (m.guide && !marked.get(r.id)) continue;
-          } catch {}
+          try { meta = JSON.parse(r.meta_json); } catch {}
+        }
+        if (meta?.guide && !marked.get(r.id)) {
+          asideWorks.add(r.id);
+          continue;
         }
         works.push({ id: r.id, title: r.title, short: r.short });
+        if (Array.isArray(meta?.passages)) {
+          for (const p of meta.passages) {
+            if (p && p.id) workPassages.push({ id: p.id, label: `${r.short || r.title || r.id} · ${p.loc || 'p. ' + p.n}` });
+          }
+        }
       }
     } catch {}
     try {
-      for (const r of idx.db.prepare('SELECT data_json FROM manuscripts ORDER BY dir_name ASC').all()) {
+      for (const r of idx.db.prepare('SELECT id, work_id FROM texts ORDER BY dir_name ASC, seq ASC').all()) {
+        if (!r?.id || (r.work_id && asideWorks.has(r.work_id))) continue;
+        activeTextIdToWork.set(r.id, r.work_id || '');
+      }
+    } catch {}
+    try {
+      for (const r of idx.db.prepare('SELECT dir_name, data_json FROM manuscript_chapters ORDER BY dir_name ASC, seq ASC').all()) {
+        try {
+          const ch = JSON.parse(r.data_json);
+          if (ch && ch.id) msChapterById.set(ch.id, { id: ch.id, title: ch.title || ch.id });
+        } catch {}
+      }
+      for (const r of idx.db.prepare('SELECT dir_name, data_json FROM manuscripts ORDER BY dir_name ASC').all()) {
         try {
           const m = cachedManuscript(r.data_json);
-          if (m && m.id) manuscripts.push({ id: m.id, title: m.title || m.id });
+          if (m && m.id) {
+            msIdSet.add(m.id);
+            manuscripts.push({
+              id: m.id,
+              title: m.title || m.id,
+              characters: Array.isArray(m.characters) ? m.characters : [],
+            });
+          }
         } catch {}
       }
     } catch {}
     try {
-      for (const r of idx.db.prepare('SELECT id, title FROM memories ORDER BY date ASC, id ASC').all()) {
-        if (r && r.id) memories.push({ id: r.id, title: r.title || r.id });
+      for (const r of idx.db.prepare('SELECT id, title, data_json FROM memories ORDER BY date ASC, id ASC').all()) {
+        if (!r || !r.id) continue;
+        memories.push({ id: r.id, title: r.title || r.id });
+        if (r.data_json) {
+          try {
+            const m = JSON.parse(r.data_json);
+            if (Array.isArray(m?.links)) for (const l of m.links) if (typeof l === 'string' && l) extraRefs.push(l);
+          } catch {}
+        }
+      }
+    } catch {}
+    try {
+      for (const r of idx.db.prepare('SELECT anchor_ref, data_json FROM summons').all()) {
+        if (r?.anchor_ref) extraRefs.push(r.anchor_ref);
+        if (r?.data_json) {
+          try {
+            const s = JSON.parse(r.data_json);
+            for (const c of s?.residue?.crossrefs || []) {
+              if (c?.from) extraRefs.push(c.from);
+              if (c?.to) extraRefs.push(c.to);
+            }
+          } catch {}
+        }
+      }
+    } catch {}
+    try {
+      for (const r of idx.db.prepare('SELECT src_id, target_id FROM note_links WHERE target_id IS NOT NULL').all()) {
+        if (r?.src_id) extraRefs.push(r.src_id);
+        if (r?.target_id) extraRefs.push(r.target_id);
+      }
+    } catch {}
+    try {
+      const annRows = idx.db
+        .prepare('SELECT file_name, seq, id, has_explicit_id, work_id, text_id, target, quote, note, data_json FROM annotations')
+        .all();
+      annRows.sort((a, b) => naturalSort(a.file_name, b.file_name) || a.seq - b.seq);
+      for (let i = 0; i < annRows.length; i++) {
+        const r = annRows[i];
+        if (r.work_id && asideWorks.has(r.work_id)) continue;
+        let links = [];
+        if (r.data_json) {
+          try {
+            const d = JSON.parse(r.data_json);
+            if (Array.isArray(d?.links)) links = d.links;
+          } catch {}
+        }
+        annotations.push({
+          id: r.has_explicit_id && r.id ? r.id : `a-${String(i + 1).padStart(3, '0')}`,
+          workId: r.work_id || '',
+          textId: r.text_id || '',
+          target: r.target || '',
+          links,
+          label: r.note ? String(r.note).slice(0, 64) : (r.quote ? `“${String(r.quote).slice(0, 52)}”` : (r.id || `a-${String(i + 1).padStart(3, '0')}`)),
+        });
       }
     } catch {}
   }
 
-  const totalItems = noteEntries.length + works.length + manuscripts.length + memories.length;
+  const totalItems = noteEntries.length + works.length + manuscripts.length + memories.length + annotations.length;
   if (totalItems === 0) return null;
   if (!force && noteEntries.length <= COLD_SKELETON_NOTE_THRESHOLD && works.length <= COLD_SKELETON_BOOK_THRESHOLD) {
     return null;
   }
 
   noteEntries.sort((a, b) => naturalSort(a.rel, b.rel));
+
+  // Match buildRealGraph's Atlas rules: only tied book chapters and tied draft chapters stand on the map,
+  // and manuscript characters that uniquely match a note stem merge into that note rather than duplicating.
+  const noteStemCounts = new Map();
+  for (let i = 0; i < noteEntries.length; i++) {
+    const key = String(noteEntries[i].stem || '').trim().toLowerCase();
+    if (key) noteStemCounts.set(key, (noteStemCounts.get(key) || 0) + 1);
+  }
+  const userTiedTextIds = new Set();
+  const userTiedDraftChapterIds = new Set();
+  const markedBlocks = new Set();
+  const markRef = (ref, fromAnnotation = false) => {
+    if (typeof ref !== 'string' || !ref) return;
+    if (activeTextIdToWork.has(ref)) { userTiedTextIds.add(ref); return; }
+    if (msChapterById.has(ref)) { userTiedDraftChapterIds.add(ref); return; }
+    const colon = ref.lastIndexOf(':');
+    if (colon > 0 && !ref.startsWith('note:')) {
+      const base = ref.slice(0, colon);
+      if (activeTextIdToWork.has(base)) {
+        userTiedTextIds.add(base);
+        if (fromAnnotation) markedBlocks.add(ref);
+      } else if (msChapterById.has(base)) {
+        userTiedDraftChapterIds.add(base);
+      }
+    }
+  };
+  for (let i = 0; i < extraRefs.length; i++) markRef(extraRefs[i], false);
+  for (let i = 0; i < annotations.length; i++) {
+    const a = annotations[i];
+    if (a.textId) markRef(a.textId, false);
+    if (a.target) markRef(a.target, true);
+    for (let j = 0; j < a.links.length; j++) markRef(a.links[j], false);
+  }
 
   const cleanFolder = (raw) =>
     typeof raw === 'string'
@@ -1542,26 +1660,20 @@ async function buildColdAtlasSkeleton(archiveDir, idx, { force = false } = {}) {
   const atlasDaybookLandId = realTops.has('Daybook') ? '::daybook' : 'Daybook';
 
   const nodes = [];
-  for (let i = 0; i < noteEntries.length; i++) {
-    const n = noteEntries[i];
-    const landId = countLand(ensureFolderTree(cleanFolder(n.folder)));
-    nodes.push({
-      id: `note:${n.rel}`,
-      label: n.stem || n.rel,
-      type: 'note',
-      land: landId,
-      cluster: 0,
-      x: 0,
-      y: 0,
-      val: 1,
-      degree: 0,
-      provenance: 'human',
-    });
-  }
+  const seenNodeIds = new Set();
+  const nodeLandById = new Map();
+  const pushNode = (node) => {
+    if (!node || !node.id || seenNodeIds.has(node.id)) return;
+    seenNodeIds.add(node.id);
+    nodeLandById.set(node.id, node.land);
+    nodes.push(node);
+  };
+
+  // Emit Books, Notes, Drafts, Daybook, Annotations in the same order as buildRealGraph.
   for (let i = 0; i < works.length; i++) {
     const w = works[i];
     const landId = countLand(atlasBooksLandId, 'Books');
-    nodes.push({
+    pushNode({
       id: w.id,
       label: w.short || w.title || w.id,
       type: 'work',
@@ -1574,13 +1686,78 @@ async function buildColdAtlasSkeleton(archiveDir, idx, { force = false } = {}) {
       provenance: 'book',
     });
   }
+  for (let i = 0; i < workPassages.length; i++) {
+    const p = workPassages[i];
+    if (seenNodeIds.has(p.id)) continue;
+    const landId = countLand(atlasBooksLandId, 'Books');
+    pushNode({
+      id: p.id,
+      label: p.label,
+      type: 'passage',
+      land: landId,
+      cluster: 0,
+      x: 0,
+      y: 0,
+      val: 1,
+      degree: 0,
+      provenance: 'book',
+    });
+  }
+  for (const tid of userTiedTextIds) {
+    if (seenNodeIds.has(tid)) continue;
+    const landId = countLand(atlasBooksLandId, 'Books');
+    pushNode({
+      id: tid,
+      label: tid,
+      type: 'passage',
+      land: landId,
+      cluster: 0,
+      x: 0,
+      y: 0,
+      val: 1,
+      degree: 0,
+      provenance: 'book',
+    });
+  }
+  for (const bid of markedBlocks) {
+    if (seenNodeIds.has(bid)) continue;
+    const landId = countLand(atlasBooksLandId, 'Books');
+    pushNode({
+      id: bid,
+      label: bid,
+      type: 'passage',
+      land: landId,
+      cluster: 0,
+      x: 0,
+      y: 0,
+      val: 1,
+      degree: 0,
+      provenance: 'book',
+    });
+  }
+  for (let i = 0; i < noteEntries.length; i++) {
+    const n = noteEntries[i];
+    const landId = countLand(ensureFolderTree(cleanFolder(n.folder)));
+    pushNode({
+      id: `note:${n.rel}`,
+      label: n.stem || n.rel,
+      type: 'note',
+      land: landId,
+      cluster: 0,
+      x: 0,
+      y: 0,
+      val: 1,
+      degree: 0,
+      provenance: 'human',
+    });
+  }
   for (let i = 0; i < manuscripts.length; i++) {
     const m = manuscripts[i];
     const landId = countLand(atlasDraftsLandId, 'Drafts');
-    nodes.push({
+    pushNode({
       id: m.id,
       label: m.title || m.id,
-      type: 'manuscript',
+      type: 'work',
       land: landId,
       cluster: 0,
       x: 0,
@@ -1589,14 +1766,84 @@ async function buildColdAtlasSkeleton(archiveDir, idx, { force = false } = {}) {
       degree: 0,
       provenance: 'human',
     });
+    for (const c of m.characters) {
+      if (!c || !c.id || seenNodeIds.has(c.id)) continue;
+      const cname = String(c.name || '').trim().toLowerCase();
+      if (cname && noteStemCounts.get(cname) === 1) continue;
+      const clId = countLand(atlasDraftsLandId, 'Drafts');
+      pushNode({
+        id: c.id,
+        label: c.name || c.id,
+        type: 'character',
+        land: clId,
+        cluster: 0,
+        x: 0,
+        y: 0,
+        val: 1,
+        degree: 0,
+        provenance: 'human',
+      });
+    }
+  }
+  for (const chId of userTiedDraftChapterIds) {
+    if (seenNodeIds.has(chId)) continue;
+    const ch = msChapterById.get(chId);
+    if (!ch) continue;
+    const landId = countLand(atlasDraftsLandId, 'Drafts');
+    pushNode({
+      id: ch.id,
+      label: ch.title || ch.id,
+      type: 'scene',
+      land: landId,
+      cluster: 0,
+      x: 0,
+      y: 0,
+      val: 1,
+      degree: 0,
+      provenance: 'human',
+    });
   }
   for (let i = 0; i < memories.length; i++) {
     const mem = memories[i];
     const landId = countLand(atlasDaybookLandId, 'Daybook');
-    nodes.push({
+    pushNode({
       id: mem.id,
       label: mem.title || mem.id,
       type: 'memory',
+      land: landId,
+      cluster: 0,
+      x: 0,
+      y: 0,
+      val: 1,
+      degree: 0,
+      provenance: 'human',
+    });
+  }
+  for (let i = 0; i < annotations.length; i++) {
+    const a = annotations[i];
+    if (seenNodeIds.has(a.id)) continue;
+    let targetLand = null;
+    if (a.target && nodeLandById.has(a.target)) {
+      targetLand = nodeLandById.get(a.target);
+    } else if (a.textId && nodeLandById.has(a.textId)) {
+      targetLand = nodeLandById.get(a.textId);
+    } else if (a.workId && nodeLandById.has(a.workId)) {
+      targetLand = nodeLandById.get(a.workId);
+    } else if (a.workId && msIdSet.has(a.workId)) {
+      targetLand = atlasDraftsLandId;
+    } else if (a.workId) {
+      targetLand = atlasBooksLandId;
+    } else {
+      targetLand = '.';
+    }
+    const landId = countLand(
+      targetLand,
+      targetLand === atlasBooksLandId ? 'Books' : targetLand === atlasDraftsLandId ? 'Drafts' : 'Notes',
+    );
+    pushNode({
+      id: a.id,
+      label: a.label,
+      type: 'note',
       land: landId,
       cluster: 0,
       x: 0,
