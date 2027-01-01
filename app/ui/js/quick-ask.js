@@ -174,7 +174,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
         onClose?.({ kept: false });
       },
     });
-    active = { leaf };
+    active = { leaf, draftToKeep: () => null };
     return active;
   }
 
@@ -322,6 +322,9 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     r.ctrl.abort();
     stopRun(r.name).catch(() => {});
     if (!lastAnswer) {
+      lastQuestion = '';
+      lastRawQuestion = '';
+      hadDraft = Boolean(cleanDraft(line.value));
       questionEl.hidden = true;
       form.hidden = false;
       line.focus({ preventScroll: true });
@@ -462,7 +465,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
         answerEl.hidden = false;
         renderAnswerInto(answerEl, lastAnswer);
         hadDraft = false;
-        onSent?.();
+        onSent?.(lastRawQuestion || lastQuestion);
         drawFoot();
         announce(`${agentName(agent)} answered earlier.`);
         return;
@@ -487,7 +490,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     const ctrl = new AbortController();
     run = { name, ctrl };
     hadDraft = false;
-    onSent?.();
+    onSent?.(lastRawQuestion || lastQuestion);
     drawFoot();
 
     const chosen = modelOverride !== undefined ? modelOverride : chosenModel(agent, place);
@@ -646,7 +649,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
             rememberQuick(anchorPayload, lastQuestion, { agent, model: lastModel, answer: lastAnswer, route: lastRoute, kept, escalated });
           }
           renderAnswerInto(answerEl, lastAnswer);
-          onSent?.();
+          onSent?.(lastRawQuestion || lastQuestion);
           drawFoot();
           announce(`${agentName(agent)} answered.`);
           return true;
@@ -661,6 +664,20 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     ask(line.value);
   });
 
-  active = { leaf, stop: stopActive };
+  const draftToKeep = () => {
+    if (!lastQuestion) {
+      const clean = cleanDraft(line.value);
+      if (clean) return { words: clean, clear: false };
+      if (hadDraft) return { words: '', clear: true };
+      return null;
+    }
+    if ((failed || run) && !lastAnswer) {
+      const clean = cleanDraft(lastRawQuestion || lastQuestion);
+      return clean ? { words: clean, clear: false } : null;
+    }
+    return null;
+  };
+
+  active = { leaf, stop: stopActive, draftToKeep };
   return active;
 }

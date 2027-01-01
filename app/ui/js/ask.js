@@ -134,19 +134,18 @@ function syncKept(o) {
   else delete line.dataset.kept;
 }
 keeps(async () => {
-  let dirty = false;
   if (open && !open.skipDraft && draftSlotOf(open.about).persist) {
     saveBoxDraft(open, open.view.words, open.refusedDraft || '', { immediate: false });
-    dirty = true;
   }
   if (quickHeld && quickAbout && draftSlotOf(quickAbout).persist) {
-    const line = quickHeld.leaf?.el?.querySelector?.('.qk-line');
-    if (line) {
-      setDraft(draftSlotOf(quickAbout), line.value, { immediate: false });
-      dirty = true;
+    const pending = quickHeld.draftToKeep?.();
+    if (pending) {
+      const slot = draftSlotOf(quickAbout);
+      const combined = joinDraft(quickHeld.extra, pending.words);
+      if (combined) setDraft(slot, combined, { immediate: false });
+      else if (pending.clear) setDraft(slot, '', { immediate: false });
     }
   }
-  if (!dirty) return true;
   try {
     await store.flush(DRAFTS_KEY);
     return true;
@@ -177,8 +176,7 @@ function saveBoxDraft(o, typedWords, refusedWords = '', { immediate = true } = {
 function keepRefused(o, question) {
   o.refusedDraft = question;
   if (open === o) return saveBoxDraft(o, o.view.words, question);
-  const slot = draftSlotOf(o.about);
-  if (slot.key) setDraft(slot, joinDraft(question, without(getDraft(slot), question)), { immediate: true }); // closed meanwhile: what you had typed stays
+  unsaidFor(o.about, question); // closed meanwhile: what you had typed stays, also if another box is open on this slot
 }
 /** The server has your question now: only that leaves what you have not sent. */
 function dropAsked(o, question) {
@@ -193,6 +191,11 @@ function unsaidFor(about, ...words) {
     open.extra = joinDraft(added, without(open.extra, added));
     open.hadDraft = true;
     setDraft(slot, joinDraft(open.extra, open.view.words), { immediate: true });
+    return;
+  }
+  if (quickHeld && quickAbout && sameSlot(draftSlotOf(quickAbout), slot)) {
+    quickHeld.extra = joinDraft(added, without(quickHeld.extra, added));
+    setDraft(slot, joinDraft(quickHeld.extra, quickHeld.draftToKeep?.()?.words || ''), { immediate: true });
     return;
   }
   setDraft(slot, joinDraft(added, without(getDraft(slot), added)), { immediate: true });
@@ -1431,7 +1434,7 @@ export async function openQuickAsk(opts = {}) {
   let mark = agent ? markWords(about.range, agent) : null;
   if (mark) getSelection().removeAllRanges();
   document.querySelectorAll('.selbar').forEach(b => { b.hidden = true; });
-  const holder = { about, mark };
+  const holder = { about, mark, extra: '' };
   quickAbout = about; quickAt = whereOf(about); quickHeld = holder;
   document.addEventListener('scroll', goesOn, { capture: true, passive: true });
   const baseAnchor = anchorOf(about);
@@ -1439,7 +1442,7 @@ export async function openQuickAsk(opts = {}) {
   const quickAnchor = baseAnchor && about.P && Number.isInteger(about.from) && about.from >= 0
     ? { ...baseAnchor, start: about.from, ...(quickClean && (!about.blockRefs || about.blockRefs.length <= 1) ? { end: about.from + quickClean.length } : {}) }
     : baseAnchor;
-  holder.leaf = quick.startQuickAsk({
+  const started = quick.startQuickAsk({
     agent,
     anchor: () => anchorRectOf(holder),
     bounds: () => pageBoundsOf(about.P, about, anchorRectOf(holder)),
@@ -1449,13 +1452,18 @@ export async function openQuickAsk(opts = {}) {
     initialWords: carried,
     draftKept: slot.persist,
     onDraftChange(words) {
-      setDraft(slot, words);
+      setDraft(slot, joinDraft(holder.extra, words));
     },
-    onSent() {
-      setDraft(slot, '', { immediate: true });
+    onSent(askedQuestion) {
+      if (askedQuestion) {
+        holder.extra = without(holder.extra, askedQuestion);
+        dropAsked({ about }, askedQuestion);
+      } else {
+        setDraft(slot, holder.extra, { immediate: true });
+      }
     },
     onSaveDraft(words) {
-      setDraft(slot, words, { immediate: true });
+      setDraft(slot, joinDraft(holder.extra, words), { immediate: true });
     },
     book: wholeOf(about)?.id,
     anchorPayload: quickAnchor,
@@ -1512,7 +1520,9 @@ export async function openQuickAsk(opts = {}) {
       if (quickHeld === holder) { quickAbout = quickHeld = null; document.removeEventListener('scroll', goesOn, true); }
       if (!kept && mark) mark = unmark(mark);
     },
-  }).leaf;
+  });
+  holder.leaf = started.leaf;
+  holder.draftToKeep = started.draftToKeep;
 }
 
 export function openAsk({ direct = false, unchosen = false } = {}) {

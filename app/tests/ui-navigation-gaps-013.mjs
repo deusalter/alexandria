@@ -6,7 +6,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import AdmZip from 'adm-zip';
-import { openReader, at, equal, ok, keepsNothing } from './helpers/reader.mjs';
+import { openReader, at, equal, ok, kept, keepsNothing } from './helpers/reader.mjs';
 import { importEpubBuffer } from '../server/import/epub.mjs';
 
 const t = await openReader(['w-moby-dick']);
@@ -217,6 +217,157 @@ await check('line 65: Reader Contents marks Part One/Three as parts, leaves Part
   ok(found.find((r) => r.text.includes('Part Civil'))?.part === false, `Find: Part Civil must not be pp-part: ${JSON.stringify(found)}`);
   ok(found.find((r) => r.text.includes('Part Mix'))?.part === false, `Find: Part Mix must not be pp-part: ${JSON.stringify(found)}`);
   ok(found.find((r) => r.text.includes('Part Three'))?.part === true, `Find: Part Three must be pp-part: ${JSON.stringify(found)}`);
+  await p.close();
+});
+
+const mockAskAgents = [{ id: 'claude', installed: true, signedIn: true, version: '2.1.4' }];
+const readDrafts = (p) => p.evaluate(async () => {
+  const res = await fetch('/api/state');
+  const data = await res.json();
+  return data?.state?.['ask.drafts'] || null;
+});
+const clearAskDrafts = (p) => p.evaluate(async () => {
+  await fetch('/api/state', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ key: 'ask.drafts', value: null }),
+  });
+});
+const runKeep = async (p) => {
+  await p.evaluate(() => { window.dispatchEvent(new Event('alexandria:keep')); });
+  await p.waitForFunction(() => document.documentElement.dataset.keeping !== 'yes');
+  return p.evaluate(() => document.documentElement.dataset.keeping || '');
+};
+
+await check('ask drafts: empty quick line keeps a refused question across window close', async () => {
+  const p = await t.page('#reader/t-moby-dick-1', { w: 1280, h: 800, query: '?nav=top&theme=mordant&light=day', reduced: true });
+  await p.route('**/api/agents', (r) => r.fulfill({ json: mockAskAgents }));
+
+  let releaseSummon = null;
+  let summonSeen = null;
+  const summonArrived = new Promise((resolve) => { summonSeen = resolve; });
+  await p.route('**/api/summon', async (r) => {
+    summonSeen?.();
+    await new Promise((resolve) => { releaseSummon = resolve; });
+    return r.fulfill({ status: 500, json: { error: 'Stand-in.' } });
+  });
+
+  const q1 = 'Why does Ishmael go to sea whenever he grows grim?';
+  await p.keyboard.press('a');
+  await p.waitForSelector('.dl-line');
+  await p.fill('.dl-line', q1);
+  await p.keyboard.press('Enter');
+  await summonArrived;
+
+  // Close the regular Ask box while the question is still in flight.
+  await p.locator('.lf-close, .dl-close').first().click();
+  await p.waitForFunction(() => !document.querySelector('.dl-line'));
+
+  // Open an empty quick question line on the same book before the refused answer returns.
+  await p.keyboard.press('Shift+A');
+  await p.waitForSelector('.qk-line');
+  equal(await p.inputValue('.qk-line'), '', 'quick line opens empty');
+
+  // Now the earlier Ask fails and saves Q1 into ask.drafts.
+  releaseSummon?.();
+  await kept(p, q1);
+
+  // Closing the window while the untouched empty quick line is open must never erase Q1.
+  const status = await runKeep(p);
+  equal(status, '', 'window close flush succeeds');
+  const drafts = await readDrafts(p);
+  equal(drafts?.['reader:w-moby-dick'], q1, 'empty quick line did not delete kept question on close');
+
+  // Closing the empty quick leaf and pressing A brings Q1 back.
+  await p.keyboard.press('Escape');
+  await p.waitForFunction(() => !document.querySelector('.qk-line'));
+  await p.keyboard.press('a');
+  await p.waitForSelector('.dl-line');
+  equal(await p.inputValue('.dl-line'), q1, 'refused question returns in Ask box');
+  await clearAskDrafts(p);
+  await p.close();
+});
+
+await check('ask drafts: closing window after a shut box fails to save flushes and reports failed', async () => {
+  const p = await t.page('#reader/t-moby-dick-1', { w: 1280, h: 800, query: '?nav=top&theme=mordant&light=day', reduced: true });
+  await p.route('**/api/agents', (r) => r.fulfill({ json: mockAskAgents }));
+
+  let failSaves = true;
+  let failedDraftPuts = 0;
+  await p.route('**/api/state', async (r) => {
+    if (r.request().method() === 'PUT' && failSaves) {
+      if ((r.request().postData() || '').includes('ask.drafts')) failedDraftPuts += 1;
+      return r.fulfill({ status: 500, json: { error: 'Disk full.' } });
+    }
+    return r.continue();
+  });
+
+  const q2 = 'What hangs opposite the entry in the Spouter-Inn?';
+  await p.keyboard.press('a');
+  await p.waitForSelector('.dl-line');
+  await p.fill('.dl-line', q2);
+  await p.locator('.lf-close, .dl-close').first().click();
+  await p.waitForFunction(() => !document.querySelector('.dl-line'));
+
+  // Wait until at least one failing PUT for ask.drafts has completed, then trigger window close.
+  const deadline = Date.now() + 8000;
+  while (failedDraftPuts < 1 && Date.now() < deadline) await p.waitForTimeout(25);
+  ok(failedDraftPuts >= 1, 'initial save attempt failed while box shut');
+  const beforeKeep = failedDraftPuts;
+  const failedStatus = await runKeep(p);
+  equal(failedStatus, 'failed', 'alexandria:keep reports failed when draft save still fails after box is shut');
+  ok(failedDraftPuts > beforeKeep, 'alexandria:keep retried flushing ask.drafts');
+
+  // Once saving works again, flushing succeeds and writes the draft.
+  failSaves = false;
+  const okStatus = await runKeep(p);
+  equal(okStatus, '', 'subsequent flush succeeds');
+  const drafts = await readDrafts(p);
+  equal(drafts?.['reader:w-moby-dick'], q2, 'draft persisted once saving recovered');
+  await clearAskDrafts(p);
+  await p.close();
+});
+
+await check('ask drafts: answered quick question does not come back into ask.drafts on window close', async () => {
+  const p = await t.page('#reader/t-moby-dick-1', { w: 1280, h: 800, query: '?nav=top&theme=mordant&light=day', reduced: true });
+  await p.route('**/api/agents', (r) => r.fulfill({ json: mockAskAgents }));
+
+  const q3 = 'What does Loomings mean here?';
+  const ans3 = 'It names a mirage lifting distant things above the horizon.';
+  await p.route('**/api/summon', (r) => {
+    const b = r.request().postDataJSON();
+    const turn = { id: 't-claude', by: 'claude', text: ans3, status: 'done' };
+    const thread = {
+      id: 's-qk-answered-1',
+      agent: 'claude',
+      prompt: b.prompt || q3,
+      anchor: b.anchor,
+      turns: [{ id: 't-you', by: 'you', text: b.prompt || q3, status: 'done' }, turn],
+    };
+    const sse = [
+      `event: delta\ndata: ${JSON.stringify({ text: ans3 })}\n\n`,
+      `event: done\ndata: ${JSON.stringify({ thread, turn })}\n\n`,
+    ].join('');
+    return r.fulfill({ status: 200, contentType: 'text/event-stream', body: sse });
+  });
+
+  await p.keyboard.press('Shift+A');
+  await p.waitForSelector('.qk-line');
+  await p.fill('.qk-line', q3);
+  await p.keyboard.press('Enter');
+  await p.waitForFunction((want) => document.querySelector('.qk-ans')?.textContent?.includes(want), ans3);
+
+  // Close window while the answered quick leaf is still open.
+  const status = await runKeep(p);
+  equal(status, '', 'window close flush succeeds');
+  const drafts = await readDrafts(p);
+  equal(drafts?.['reader:w-moby-dick'], undefined, 'answered quick question is not written back to ask.drafts');
+
+  await p.keyboard.press('Escape');
+  await p.waitForFunction(() => !document.querySelector('.qk-leaf'));
+  await p.keyboard.press('a');
+  await p.waitForSelector('.dl-line');
+  equal(await p.inputValue('.dl-line'), '', 'Ask box stays empty after answered quick question');
   await p.close();
 });
 
