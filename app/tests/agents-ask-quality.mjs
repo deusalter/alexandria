@@ -370,8 +370,8 @@ try {
         assert.ok(seen[askIdx].prompt.includes('MARA_PAGE_FACT_TOKEN'), `ask "${q}" still finds Mara note`);
       }
 
-      const convId = ask.json?.conversation?.id || ask.json?.id;
-      assert.ok(convId, `conversation id returned for "${q}"`);
+      const convId = ask.json?.conversation?.id || ask.json?.id || /"(?:threadId|id)"\s*:\s*"(s-[^"]+)"/.exec(ask.text)?.[1];
+      assert.ok(convId, `conversation id returned for "${q}": ${ask.text.slice(0, 200)}`);
       const followIdx = seen.length;
       const follow = await api('POST', `/api/conversations/${encodeURIComponent(convId)}/turns`, {
         agent: 'claude',
