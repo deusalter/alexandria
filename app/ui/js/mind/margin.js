@@ -459,7 +459,7 @@ function standing(body, x) {
 /** A note that opens with its own name as a heading says it once. */
 export function sameName(body, P) {
   const first = body.querySelector('.md-block:not(.md-front)'),
-    same = !!first && first.tagName === 'H2' && !!P.path && first.textContent.trim() === stem(P.path);
+    same = !!first && first.tagName === 'H2' && !!P.path && first.textContent.trim().normalize('NFC') === stem(P.path).normalize('NFC');
   for (const x of body.querySelectorAll('.is-name')) if (x !== first || !same) x.classList.remove('is-name');
   if (same) first.classList.add('is-name');
 }

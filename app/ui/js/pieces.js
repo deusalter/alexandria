@@ -4,11 +4,11 @@ import { A, provLabel } from './archive.js';
 import { h } from './dom.js';
 import { openMenu } from './menu.js';
 import { calm } from './overlay.js';
-import { PLACES, hrefFor } from './router.js';
+import { PLACES, hrefFor, parse } from './router.js';
 
 export const count = (n, one, many = one + 's') => n.toLocaleString() + ' ' + (n === 1 ? one : many);
 
-let toastTimer = null, sayTimer = null, breath = null;
+let toastTimer = null, toastSurface = null, toastKey = null, sayTimer = null, breath = null;
 /** Speaks once, politely, to screen readers through the always-mounted status region. */
 export function announce(msg) {
   const el = document.getElementById('say'), text = String(msg || '').replace(/\s+/g, ' ').trim();
@@ -46,10 +46,28 @@ function snug(t) {
   const wide = words.getBoundingClientRect().width + parseFloat(paddingLeft) + parseFloat(paddingRight) + 1;
   if (wide < t.clientWidth - 2) t.style.width = Math.ceil(wide + t.offsetWidth - t.clientWidth) + 'px';
 }
+/** Hides the message at the foot of the window (optionally only when it matches key). */
+export function clearToast(key = null) {
+  if (key && toastKey !== key) return;
+  clearTimeout(toastTimer);
+  toastTimer = 0;
+  toastSurface = null;
+  toastKey = null;
+  const t = document.getElementById('toast');
+  if (t) t.hidden = true;
+}
+
+/** Clears a foot message once you leave the place it spoke of. */
+export function clearToastOnSurface(nextSurface) {
+  if (toastSurface && nextSurface && toastSurface !== nextSurface) clearToast();
+}
+
 /** A short message at the foot of the window. action: { label, run }, one thing to do about it. */
-export function toast(msg, ms = 2600, action = null) {
-  const t = document.getElementById('toast'), hide = () => { t.hidden = true; };
+export function toast(msg, ms = 2600, action = null, opts = null) {
+  const t = document.getElementById('toast'), hide = () => clearToast();
   calm(t, { from: 'foot', pace: 'quick' });
+  toastSurface = opts?.keepAcrossPlaces ? null : (parse(location.hash).surface || document.documentElement.dataset.surface || null);
+  toastKey = opts?.key || null;
   const acts = [].concat(action || []);
   t.replaceChildren(msg, ...acts.map(a => h('button', { type: 'button', onclick: () => { hide(); a.run(); } }, a.label))); t.hidden = false; snug(t);
   announce(acts.length ? `${msg} ${acts.map(a => a.label).join('. ')}.` : msg);

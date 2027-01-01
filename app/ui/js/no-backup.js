@@ -13,7 +13,7 @@ const TOLD = 'backup.told', DAY = 864e5, LATE = 3, AGAIN = 7;
 
 /** Whether it is long enough since the last backup to be worth a word. */
 export const late = (last, now = Date.now()) => (now - (Date.parse(last) || 0)) / DAY > LATE;
-export const saysLate = (last, now = new Date()) => { const d = new Date(last || NaN); return isNaN(d) ? 'There is no backup yet.' : `No backup since ${d.getDate()} ${d.toLocaleDateString('en', { month: 'long' })}${d.getFullYear() === now.getFullYear() ? '' : ' ' + d.getFullYear()}.`; };
+export const saysLate = (last, now = new Date()) => { const d = typeof last === 'string' && /^\d{4}-\d\d-\d\d$/.test(last.trim()) ? new Date(last.trim() + 'T12:00:00') : new Date(last || NaN); return isNaN(d) ? 'There is no backup yet.' : `No backup since ${d.getDate()} ${d.toLocaleDateString('en', { month: 'long' })}${d.getFullYear() === now.getFullYear() ? '' : ' ' + d.getFullYear()}.`; };
 
 /** Once you are no longer writing: one may have been made by then, so it is asked again. */
 let waits = false;
