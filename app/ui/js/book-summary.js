@@ -160,17 +160,26 @@ export function renderDescription(w, { maxParas = 3, maxChars = 480, className =
 
   let expanded = false;
   const wrap = h('div', { class: className, ...runs(paras[0], w.lang) });
+  const toggle = truncated
+    ? h('button', {
+      type: 'button',
+      class: 'word bk-desc-more',
+      'aria-expanded': 'false',
+      onclick: () => { expanded = !expanded; paint(); },
+    }, 'More')
+    : null;
   const paint = () => {
     const shown = expanded ? paras : preview;
-    const toggle = truncated
-      ? h('button', {
-        type: 'button',
-        class: 'word bk-desc-more',
-        'aria-expanded': String(expanded),
-        onclick: () => { expanded = !expanded; paint(); },
-      }, expanded ? 'Less' : 'More')
-      : null;
-    wrap.replaceChildren(...shown.map(text => h('p', { class: 'bk-desc-p', dir: 'auto' }, text)), ...(toggle ? [toggle] : []));
+    for (const p of [...wrap.querySelectorAll('.bk-desc-p')]) p.remove();
+    const nodes = shown.map(text => h('p', { class: 'bk-desc-p', dir: 'auto' }, text));
+    if (toggle) {
+      toggle.setAttribute('aria-expanded', String(expanded));
+      toggle.textContent = expanded ? 'Less' : 'More';
+      if (toggle.parentElement !== wrap) wrap.append(toggle);
+      for (const n of nodes) wrap.insertBefore(n, toggle);
+    } else {
+      wrap.append(...nodes);
+    }
   };
   paint();
   return wrap;
