@@ -195,8 +195,8 @@ await check('bars hide on turn and return on edge hover, Escape, Tab, or center 
   await p.waitForSelector('.page-panel', { state: 'hidden' });
   equal(await p.evaluate(() => document.body.classList.contains('book-away')), false, 'closing Contents by Escape leaves bars visible until you read on');
 
-  // Search panel stays clear of the navigation bar so its input is uncovered and clickable.
-  await p.click('.read-foot button:text-is("Search")');
+  // Find panel stays clear of the navigation bar so its input is uncovered and clickable.
+  await p.click('.read-foot button:text-is("Find")');
   await p.waitForSelector('.page-panel:not([hidden]) .pp-find');
   const findClear = await p.evaluate(async () => {
     const { headSpace } = await import('/ui/js/head-space.js');

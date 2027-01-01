@@ -50,15 +50,11 @@ export function opening(el, ctx) {
     const dy = Math.max(-upRoom * .45, Math.sin(turn + i * 2.1) * (8 + 3 * r()) * u * k);
     return [dx, dy];
   });
-  let scratchP = null, scratchM = null;
-  const region = (which, pw, ph, ox, oy) => {
-    let c = which === 0 ? scratchP : scratchM;
-    if (!c) {
-      c = document.createElement('canvas');
-      if (which === 0) scratchP = c; else scratchM = c;
-    }
-    c.width = pw;
-    c.height = ph;
+  const scratch = [];
+  const region = (n, pw, ph, ox, oy) => {
+    const c = scratch[n] ||= document.createElement('canvas');
+    if (c.width !== pw || c.height !== ph) { c.width = pw; c.height = ph; }
+    else { const sg0 = c.getContext('2d'); sg0.setTransform(1, 0, 0, 1, 0, 0); sg0.clearRect(0, 0, pw, ph); }
     const sg = c.getContext('2d');
     sg.setTransform(dpr, 0, 0, dpr, ox, oy);
     sg.textBaseline = 'alphabetic';
@@ -77,7 +73,6 @@ export function opening(el, ctx) {
 
     const p = region(0, pw, ph, -L * dpr - px0, -py0);
     p.fillStyle = inks[i];
-    p.beginPath();
     const c = Math.cos(ANGLE[i]), s = Math.sin(ANGLE[i]), n = Math.ceil(Math.hypot(R - L, b - a) / step), mx = (L + R) / 2, my = (a + b) / 2;
     const pad = step * .72 + 2;
     const xA = Math.max(L, bx0 - pad), xB = Math.min(R, bx1 + pad);
@@ -92,21 +87,21 @@ export function opening(el, ctx) {
       }
       const q0 = Math.max(-n, Math.floor(qMin)), q1 = Math.min(n, Math.ceil(qMax));
       const w0 = Math.max(-n, Math.floor(wMin)), w1 = Math.min(n, Math.ceil(wMax));
+      p.beginPath();
+      let batched = 0;
       for (let q = q0; q <= q1; q++) for (let w = w0; w <= w1; w++) {
         const x = mx + (q * c - w * s) * step, y = my + (q * s + w * c) * step;
         if (x < L || x > R || y < a || y > b || x < bx0 - pad || x > bx1 + pad || y < by0 - pad || y > by1 + pad) continue;
         const t = Math.min(1, Math.max(0, (y - a) / (b - a))), size = step * (.34 + .38 * (i === 1 ? 1 - t : t));
         p.moveTo(x + size, y); p.arc(x, y, size, 0, 6.283);
+        if (++batched >= 384) { p.fill(); p.beginPath(); batched = 0; }
       }
+      if (batched) p.fill();
     }
-    p.fill();
+    // The dots are laid in several goes, so they are cut to their shape at the end, all at once.
     const m = region(1, pw, ph, -L * dpr - px0, -py0);
     cut(m, ...off[i]);
-    p.save();
-    p.setTransform(1, 0, 0, 1, 0, 0);
-    p.globalCompositeOperation = 'destination-in';
-    p.drawImage(m.canvas, 0, 0);
-    p.restore();
+    p.save(); p.setTransform(1, 0, 0, 1, 0, 0); p.globalCompositeOperation = 'destination-in'; p.drawImage(m.canvas, 0, 0); p.restore();
     g.save();
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.globalCompositeOperation = how;

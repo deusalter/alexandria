@@ -3,7 +3,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isSyncedFolder } from '../check/files.mjs';
-import { localMarkerKey } from './archive-meta.mjs';
+import { legacyLocalKeysFor, localComputerKey } from './archive-meta.mjs';
 
 const activeInstances = new Map(); // normalizedArchiveDir -> instanceId
 let ownMachineId = null;
@@ -39,7 +39,19 @@ export async function hasOtherComputerMark(archiveDir) {
   if (!archiveDir) return false;
   const base = path.resolve(archiveDir);
   const selfId = activeInstances.get(archiveKey(base)) || null;
-  const ownComputer = localMarkerKey(base);
+  const ownComputer = localComputerKey();
+  const legacyKeys = legacyLocalKeysFor(base);
+  try {
+    const ownMarker = JSON.parse(
+      await fs.readFile(path.join(base, '.alexandria', `settings-state-${ownComputer}.json`), 'utf8')
+    );
+    if (Array.isArray(ownMarker?.migratedFrom)) {
+      for (const k of ownMarker.migratedFrom) {
+        if (typeof k === 'string' && k) legacyKeys.add(k);
+      }
+    }
+  } catch {}
+  const isOwnComputerKey = (key) => typeof key === 'string' && (key === ownComputer || legacyKeys.has(key));
 
   const peersDir = path.join(base, '.alexandria', 'peers');
   const peerEntries = await fs.readdir(peersDir, { withFileTypes: true }).catch(() => []);
@@ -50,7 +62,7 @@ export async function hasOtherComputerMark(archiveDir) {
       const data = JSON.parse(await fs.readFile(path.join(peersDir, e.name), 'utf8'));
       if (!data || typeof data !== 'object') continue;
       if (selfId && data.instanceId === selfId) continue;
-      if (typeof data.computer === 'string' && data.computer === ownComputer) continue;
+      if (isOwnComputerKey(data.computer)) continue;
       if (!selfId && ownMachineId && data.machineId === ownMachineId && Number(data.pid) === process.pid) continue;
       return true;
     } catch {
@@ -90,10 +102,20 @@ export async function hasOtherComputerMark(archiveDir) {
 
   const alexDir = path.join(base, '.alexandria');
   const alexEntries = await fs.readdir(alexDir, { withFileTypes: true }).catch(() => []);
-  const ownStateName = `settings-state-${ownComputer}.json`;
   for (const e of alexEntries) {
-    if (!e.isFile()) continue;
-    if (e.name.startsWith('settings-state-') && e.name.endsWith('.json') && e.name !== ownStateName) {
+    if (!e.isFile() || !e.name.endsWith('.json')) continue;
+    if (e.name.startsWith('settings-state-')) {
+      const key = e.name.slice('settings-state-'.length, -'.json'.length);
+      if (isOwnComputerKey(key)) continue;
+      try {
+        const raw = JSON.parse(await fs.readFile(path.join(alexDir, e.name), 'utf8'));
+        if (raw && isOwnComputerKey(raw.computer)) continue;
+      } catch {}
+      return true;
+    }
+    if (e.name.startsWith('known-folders-')) {
+      const key = e.name.slice('known-folders-'.length, -'.json'.length);
+      if (isOwnComputerKey(key)) continue;
       return true;
     }
   }

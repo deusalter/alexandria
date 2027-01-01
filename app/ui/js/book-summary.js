@@ -12,6 +12,7 @@ import { openLabel } from './router.js';
 import { runs } from './script.js';
 import { store } from './store.js';
 import { pace } from '../reading/days.js';
+import './book-pages-browser.js';
 import { createBookPageModel } from './places/book-pages-count.js';
 
 export const fmtDate = raw => {
@@ -169,7 +170,7 @@ export function renderDescription(w, { maxParas = 3, maxChars = 480, className =
         onclick: () => { expanded = !expanded; paint(); },
       }, expanded ? 'Less' : 'More')
       : null;
-    wrap.replaceChildren(...shown.map(text => h('p', { dir: 'auto' }, text)), ...(toggle ? [toggle] : []));
+    wrap.replaceChildren(...shown.map(text => h('p', { class: 'bk-desc-p', dir: 'auto' }, text)), ...(toggle ? [toggle] : []));
   };
   paint();
   return wrap;
@@ -231,11 +232,7 @@ export function bookSummary(w, { sessions = null, overallPace = null, pageModel 
     : -1;
   const chapters = foundHds.length
     ? foundHds.map((hd, idx) => {
-      const ch = model?.byId?.get(hd.textId);
-      const frac = Number.isFinite(hd.frac) ? Math.max(0, Math.min(0.9999, hd.frac)) : 0;
-      const startPage = ch
-        ? ch.startPage + Math.min(ch.pages - 1, Math.floor(frac * ch.pages))
-        : (model ? model.pageForFraction(Number.isFinite(hd.bookFrac) ? hd.bookFrac : 0) : 1);
+      const startPage = model?.headingPage ? model.headingPage(hd) : 1;
       return {
         id: hd.textId,
         blockId: hd.blockId,

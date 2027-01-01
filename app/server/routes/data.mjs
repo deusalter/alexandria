@@ -118,7 +118,7 @@ export const routes = [
       const q = query.get('q');
       if (q !== null) {
         const limit = Number(query.get('limit') || 40);
-        const texts = await inTurn(res, () => searchTextsByName(archiveDir, q, { limit }));
+        const texts = await inTurn(res, () => searchTextsByName(archiveDir, q, { limit }), 'texts');
         if (texts) sendJson(res, 200, { texts });
         return;
       }

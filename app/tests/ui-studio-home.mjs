@@ -188,6 +188,33 @@ await check('long names stay whole or end in dots, and small buttons can be pres
   if (await p.locator('#rail-here.is-studio .pp-end').isVisible()) wrong.push('1280×800 Notes tab still shows New chapter/New part');
   await p.locator('#rail-here.is-studio .pp-tab', { hasText: 'Chapters' }).click();
 
+  // Short windows (1280×650 and 1280×600): at least three whole chapter rows remain visible, and .pp-end falls back inside .pp-list when tight.
+  for (const [w, h] of [[1280, 650], [1280, 600]]) {
+    await p.setViewportSize({ width: w, height: h });
+    await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    wrong.push(...await p.evaluate((label) => {
+      const out = [];
+      const toc = document.querySelector('#rail-here.is-studio .desk-panel.pp-toc.embedded');
+      const list = toc?.querySelector('.pp-list');
+      const end = toc?.querySelector('.pp-end');
+      const rows = [...(list?.querySelectorAll('.pp-row.chapter') || [])];
+      if (!list || !end || rows.length < 3) return [label + ': missing list/end/rows'];
+      const lr = list.getBoundingClientRect();
+      const wholeVisible = rows.filter((row) => {
+        const r = row.getBoundingClientRect();
+        return r.height > 0 && r.top >= lr.top - 1 && r.bottom <= lr.bottom + 1;
+      }).length;
+      if (wholeVisible < 3) out.push(`${label}: only ${wholeVisible} whole chapter rows visible (listH=${Math.round(lr.height)}, endInList=${list.contains(end)})`);
+      return out;
+    }, `mordant/day ${w}×${h}`));
+  }
+  // Growing back to 1280×800 pins .pp-end below .pp-list again.
+  await p.setViewportSize({ width: 1280, height: 800 });
+  await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  if (await p.evaluate(() => document.querySelector('#rail-here.is-studio .pp-list')?.contains(document.querySelector('#rail-here.is-studio .pp-end')))) {
+    wrong.push('1280×800 after resize: .pp-end stayed inside .pp-list instead of pinning below it');
+  }
+
   equal(wrong, []);
   await p.close();
 });

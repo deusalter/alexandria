@@ -42,7 +42,7 @@ import { against, asItWas, besideWords, changeIn, find, formFor, layIn, plain, r
 import { closedNow } from './last-look.mjs';
 import { gathered, mostCalls, together } from './several.mjs';
 import { planReading, readAgainst } from './reading.mjs';
-import { answerOpen, forAgents, gateOf, heldIn, saysToo, standsOpen } from './since.mjs';
+import { answerCheck, forAgents, gateOf, heldIn, saysToo, standsOpen } from './since.mjs';
 import { compareNoteOrder, couldBe, everyNote, folderRenamed, foldersOf, inFolders, isOldPaper, lineOf, markBeyond, namingThem, novelOf, parseMentionedChapters, placesIn, reachOf, renamed, textMentionsNoteTitle, threadOf } from './novel.mjs';
 import { safeRejectedForChapter } from './rejected.mjs';
 
@@ -92,14 +92,20 @@ async function workReach(archiveDir, novel, about) {
     const leftOut = !allow.mayGo(n.path, 'note');
     return { ...n, privacyOpen: n.open, leftOut, open: n.open && !leftOut };
   });
-  const rules = new Set((await choices(archiveDir)).map(r => r.path));
-  const folders = new Set(allNotes.filter(n => /\/skill\.md$/i.test(n.path)).map(n => path.posix.dirname(n.path)));
+  const rules = new Set((await choices(archiveDir)).map(r => r.path.toLowerCase()));
+  const projectFolders = new Set(novel.folders.map(f => f.toLowerCase()));
+  const skillFolders = new Set(allNotes.filter(n => /\/skill\.md$/i.test(n.path)).map(n => path.posix.dirname(n.path).toLowerCase()));
+  const isSkillPath = (p) => {
+    if (/\/skill\.md$/i.test(p)) return true;
+    for (let dir = path.posix.dirname(p); dir !== '.'; dir = path.posix.dirname(dir)) {
+      const low = dir.toLowerCase();
+      if (skillFolders.has(low) && !projectFolders.has(low)) return true;
+    }
+    return false;
+  };
   const notes = allNotes.filter(n => {
     if (about.path?.toLowerCase() === n.path.toLowerCase()) return true;
-    if (rules.has(n.path) || /(?:^|\/)(?:skills|rules)\//i.test(n.path) || /\/skill\.md$/i.test(n.path)) return false;
-    for (let dir = path.posix.dirname(n.path); dir !== '.'; dir = path.posix.dirname(dir)) {
-      if (folders.has(dir) && !novel.folders.includes(dir)) return false;
-    }
+    if (rules.has(n.path.toLowerCase()) || isSkillPath(n.path)) return false;
     return true;
   });
   const openChapNums = new Set(chapters.filter((c) => c.open).map((c) => c.n));
@@ -111,6 +117,7 @@ async function workReach(archiveDir, novel, about) {
     chapters,
     allNotes,
     notes,
+    isSkillPath,
     where,
     page: notes.some(n => n.path === reach.page && n.open) ? reach.page : null,
   };
@@ -323,28 +330,38 @@ async function before(chain, reach, most, { chapter, note, open, textOf }, hits,
     for (const p of b.pages) {
       if (!p.path || !await note(p.path)) continue;
       const ref = `note:${p.path}`;
-      let line = `- ${self(p) ? 'your' : author(p) + '’s'} page [${ref}]${p.state === 'back' ? ', which the writer took back' : ''}`;
+      const baseLine = `- ${self(p) ? 'your' : author(p) + '’s'} page [${ref}]${p.state === 'back' ? ', which the writer took back' : ''}`;
+      let line = baseLine;
       // A second reader needs the plan itself. Quote only the present, open project page.
       if (!self(p) && p.state === 'made' && reach.notes.some(n => n.open && n.path === p.path)) {
         const now = forAgents(await textOf(ref) || '').replace(/^---\n[\s\S]*?\n---\s*/, '').trim();
         if (now && now.length <= 1400) line += ', now reading ' + JSON.stringify(now);
       }
-      said.push(line);
-      items.push([ref, 'note', p.title, line]);
+      said.push(line === baseLine ? line : { full: line, base: baseLine });
+      items.push([ref, 'note', p.title, line, baseLine]);
     }
     const exchange = [`The writer asked: ${b.ask}`, b.say && `${b.agents ? 'The answer' : self(b) ? 'You answered' : author(b) + ' answered'}: ${b.say}`, ...(b.parts || []).map((p) => p.say && `${AGENT_DISPLAY_NAME[p.by]} answered: ${p.say}`)].filter(Boolean).join('\n');
     // Never cut the attribution off a comparison when the history runs long.
-    const top = exchange.slice(0, Math.max(0, most - 1 - (said[0]?.length || 0)));
+    const firstLen = typeof said[0] === 'string' ? said[0].length : (said[0]?.full?.length || 0);
+    const top = exchange.slice(0, Math.max(0, most - 1 - firstLen));
     const lines = [top];
     let left = most - top.length;
-    for (const line of said) if (line.length + 1 <= left) {
-      lines.push(line);
-      left -= line.length + 1;
+    for (const entry of said) {
+      const pick = typeof entry === 'string'
+        ? (entry.length + 1 <= left ? entry : null)
+        : (entry.full.length + 1 <= left ? entry.full : entry.base.length + 1 <= left ? entry.base : null);
+      if (pick) {
+        lines.push(pick);
+        left -= pick.length + 1;
+      }
     }
     const text = lines.join('\n');
     if (!hits(text).size) out.push({ text, items: [
       { ref: `${b.id}:request`, kind: 'request', title: 'What you asked before', text: top },
-      ...items.filter(i => lines.includes(i[3])).map(([ref, kind, title, text]) => ({ ref, kind, title, text, ...(kind === 'chapter' && { manuscriptId: reach.id }) })),
+      ...items.map(([ref, kind, title, full, base]) => {
+        const kept = lines.includes(full) ? full : base && lines.includes(base) ? base : null;
+        return kept && { ref, kind, title, text: kept, ...(kind === 'chapter' && { manuscriptId: reach.id }) };
+      }).filter(Boolean),
     ] });
   }
   while (out.length > 1 && out.reduce((n, x) => n + x.text.length + 2, 0) > most) out.shift(); return { text: out.map((x) => x.text).join('\n\n'), items: out.flatMap((x) => x.items) };       // the oldest goes first
@@ -399,7 +416,15 @@ export async function askFor(archiveDir, ms, body) {
   const ask = typeof body?.ask === 'string' ? body.ask.trim() : ''; if (!ask) throw httpError(400, 'Say what you want.'); if (ask.length > MOST_ASKED) throw httpError(413, `At most ${MOST_ASKED} characters.`);
   const free = () => { const room = theirs(archiveDir); if (room.closing) throw httpError(503, 'Alexandria is closing.'); if (room.at.size >= AT_ONCE) throw httpError(409, `${AT_ONCE} are at work already.`); return room; }; free();
   const source = body.source && { threadId: body.source.threadId, replyToTurnId: body.source.replyToTurnId };
-  if (source && !await answerOpen(archiveDir, source)) throw httpError(403, 'This answer is private.');
+  if (source) {
+    const ans = await answerCheck(archiveDir, source);
+    if (!ans.allowed) {
+      if (ans.leftOut) {
+        throw Object.assign(httpError(409, `${ans.leftOut.label || 'This'} is left out for this book.`), { code: 'left_out', leftOut: ans.leftOut });
+      }
+      throw httpError(403, 'This answer is private.');
+    }
+  }
   const prior = body.after ? await getAsked(archiveDir, ms, body.after) : null, p = await prepared(archiveDir, ms, prior ? { ...(!body.agent && { agent: prior.agent, agents: prior.agents }), about: prior.about, reads: prior.reads, ...body } : body, false, prior);
   const mends = typeof body.mends === 'string' && ID.test(body.mends) && await read(archiveDir, ms, body.mends).catch(() => null) ? body.mends : null; await reasonOpen(archiveDir, ms, { ask, mends, source, about: p.about });
   const against = body.against === true, all = p.agents || [p.agent], most = against ? (await planReading(archiveDir, ms, sourcesOf(p.reach, await textsOf(archiveDir, p.reach)), all)).calls : p.agents && mostCalls(p.agents);
@@ -452,7 +477,12 @@ async function run(archiveDir, ms, id, controller, begun) {
   };
   /** One call. step(room) says what it is for when several share the work; room is how much may go along. alone: nothing goes along that one of them made. */
   const call = async (who, step = null, alone = false) => {
-    if (r.source && !await answerOpen(archiveDir, r.source)) throw new Error(SHUT);
+    if (r.source) {
+      const ans = await answerCheck(archiveDir, r.source);
+      if (!ans.allowed) {
+        throw new Error(ans.leftOut ? `${ans.leftOut.label || 'This'} is left out for this book.` : SHUT);
+      }
+    }
     const own = step && (await read(archiveDir, ms, id)), { at, it: asks } = own?.parts?.length || own?.against || (own?.checkNotes && own.calls) ? await again(own, alone) : { at: first, it: r }, { may, gate } = at, closed = await gate.closed(), hits = (s) => closed(s, [gate.list]);
     const rules = await projectRules(archiveDir, who, { ref: ms }, '', r.ask, r.skills || []);
     const rejectedForChapter = async (asks, at) => {
@@ -585,7 +615,7 @@ const settledAs = (e, c, state) => { Object.assign(e, { before: c.before, words:
 
 async function put(archiveDir, ms, id, got, was) {
   await apart(archiveDir, ms, async () => {
-    const r = await read(archiveDir, ms, id), novel = await novelOf(archiveDir, ms), reach = await reachOf(archiveDir, novel, r.about), { showFirst } = novel, selection = r.about.selectionOnly ? r.about : null, next = (list, sign) => sign + (1 + Math.max(0, ...list.map((x) => Number(x.id.slice(1)) || 0)));
+    const r = await read(archiveDir, ms, id), novel = await novelOf(archiveDir, ms), reach = await workReach(archiveDir, novel, r.about), { showFirst } = novel, selection = r.about.selectionOnly ? r.about : null, next = (list, sign) => sign + (1 + Math.max(0, ...list.map((x) => Number(x.id.slice(1)) || 0)));
     const moved = r.moved || [], since = (ref) => moved.reduce((x, [from, to]) => refNow(x, from, to), ref); if (r.moved) { was = new Map([...was].map(([ref, text]) => [since(ref), text])); for (const [from, to] of moved) { sharesNow(r, from, to); refsNow([...got.changes, ...got.pages, ...got.gone], from, to); } delete r.moved; }       // it read them under the names they had
     const chapters = new Map(), notes = new Map(), into = (map, key, e) => map.set(key, [...(map.get(key) || []), e]);
     for (const c of got.changes) {
@@ -614,7 +644,7 @@ async function put(archiveDir, ms, id, got, was) {
     for (const e of r.changes) if (e.asked) { Object.assign(e, e.asked); delete e.asked; }
     for (const p of got.pages) {
       const e = { id: next(r.pages, 'p'), title: p.title, state: 'waiting', ...(p.proposed && { proposed: true }), ...told(p) }; r.pages.push(e);
-      try { const content = signed(p.by || r.agent, p.text); e.path = pagePath(novel, p.title); if (!e.path || !await isNoteAllowedForAgents(archiveDir, e.path)) { if (!e.path) delete e.path; Object.assign(e, { state: 'lost', problem: 'outside', text: p.text }); continue; } if (showFirst || selection || p.proposed || p.disputed) { e.text = content; continue; } const made = await newPage(archiveDir, e.path, content); Object.assign(e, { path: made.path, title: made.path.split('/').at(-1).replace(/\.md$/i, ''), rev: made.rev, state: 'made', wrote: p.text }); await jot(); } catch (x) { Object.assign(e, { state: 'lost', problem: short(x.message, 200), text: p.text }); }
+      try { const content = signed(p.by || r.agent, p.text); e.path = pagePath(novel, p.title); if (!e.path || reach.isSkillPath?.(e.path) || !await isNoteAllowedForAgents(archiveDir, e.path)) { if (!e.path) delete e.path; Object.assign(e, { state: 'lost', problem: 'outside', text: p.text }); continue; } if (showFirst || selection || p.proposed || p.disputed) { e.text = content; continue; } const made = await newPage(archiveDir, e.path, content); Object.assign(e, { path: made.path, title: made.path.split('/').at(-1).replace(/\.md$/i, ''), rev: made.rev, state: 'made', wrote: p.text }); await jot(); } catch (x) { Object.assign(e, { state: 'lost', problem: short(x.message, 200), text: p.text }); }
     }
     for (const g of got.gone) {
       const n = reach.notes.find((x) => `note:${x.path}`.toLowerCase() === g.ref.toLowerCase() && x.open), e = { id: next(r.gone, 'g'), path: n?.path || g.ref, title: n?.title || g.ref, state: 'waiting', ...told(g) }; r.gone.push(e); if (!n) { Object.assign(e, { state: 'lost', problem: 'outside' }); continue; } const now = plain((await getNote(archiveDir, n.path).catch(() => null))?.content || ''); if (g.since || now !== (was.get(`note:${n.path}`) ?? now)) e.since = true; if (showFirst || selection || protectedNotes.has(n.path) || g.disputed || e.since) continue;       // what you wrote in it since makes it stay

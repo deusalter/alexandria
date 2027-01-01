@@ -53,6 +53,7 @@ import {
   queryUnresolvedLinks,
   filesTagged,
   queryListSearch,
+  queryNameMatches,
   queryNamed,
   querySearchNotes,
 } from './index-db.mjs';
@@ -69,7 +70,9 @@ import {
   rulesBack,
   closeAsBefore,
   isNoteAllowedForAgents,
+  noteRef,
   rulesIn,
+  setEntityAgentAccess,
   openIfNeededForApp,
   openIfNeededForAppLocked,
 } from './privacy.mjs';
@@ -866,6 +869,7 @@ export async function listNotes(
     among = [],
     near = false,
     finder = null,
+    namesOnly = false,
     partial = false,
   } = {}
 ) {
@@ -875,6 +879,35 @@ export async function listNotes(
 
   const cap = Math.max(1, Math.min(5000, Number(limit) || 500));
   const off = Math.max(0, Number(offset) || 0);
+  if (namesOnly && typeof q === 'string' && q.trim()) {
+    const { total, rows } = queryNameMatches(db, q, { limit: cap });
+    return {
+      total,
+      limit: cap,
+      offset: 0,
+      q: q.trim(),
+      notes: rows.map((r) => ({
+        id: `note:${r.path}`,
+        path: r.path,
+        folder: r.folder,
+        name: r.name,
+        ext: r.ext,
+        kind: r.kind,
+        title: r.title,
+        opening: r.opening || '',
+        words: r.words,
+        updated: r.mtime_ms ? new Date(r.mtime_ms).toISOString() : null,
+        mtimeMs: r.mtime_ms,
+        size: r.size,
+        hasFrontMatter: Boolean(r.has_frontmatter),
+        tags: JSON.parse(r.tags_json || '[]'),
+        aliases: JSON.parse(r.aliases_json || '[]'),
+        allowAgents: access(r.path).allowed,
+        ...(r.shared ? { shared: true } : {}),
+        ...(r.folderOnly ? { folderOnly: true } : {}),
+      })),
+    };
+  }
   // #book is the tag, not the word: those that have it, and that say what else is typed.
   const asked = among.length ? { tags: [] } : tagsAsked(q), tagged = asked.tags.length ? filesTagged(db, asked.tags) : null;
   if (tagged && !asked.rest) sort = 'updated';
@@ -1049,6 +1082,7 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false, writ
 
   const privacyDoc = await readPrivacyDoc(archiveDir);
   const allowAgents = evaluateAgentAccess(privacyDoc, normPath, { isFolder: false }).allowed;
+  const agentHeld = allowAgents ? !(await isNoteAllowedForAgents(archiveDir, normPath).catch(() => true)) : false;
 
   // Query cached backlinks without forcing a full-tree walk on every open. The first time after a start this waits
   // for what changed meanwhile, or a note that has another name by now would still be said to lead here.
@@ -1163,6 +1197,7 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false, writ
       embeds: outgoingLinks.filter((l) => l.kind === 'embed' || l.kind === 'md-embed'),
       backlinks,
       allowAgents,
+      ...(agentHeld ? { agentHeld: true } : {}),
     };
   }
 
@@ -1238,6 +1273,7 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false, writ
       embeds: [],
       backlinks,
       allowAgents,
+      ...(agentHeld ? { agentHeld: true } : {}),
     };
   }
 
@@ -1489,7 +1525,7 @@ export async function saveNote(
   archiveDir,
   relPath,
   content,
-  { expectedRev = null, expectedMtimeMs = null, priorContent = null, allowEncodingConversion = false } = {}
+  { expectedRev = null, expectedMtimeMs = null, priorContent = null, allowEncodingConversion = false, startClosed = false } = {}
 ) {
   const requestedPath = validateRelPath(relPath);
   if (typeof content !== 'string') {
@@ -1568,6 +1604,8 @@ export async function saveNote(
       if (!now.equals(existingBuf)) throw makeConflict(now, Math.round(fs.lstatSync(absPath, { throwIfNoEntry: false })?.mtimeMs || prevDiskMs));
     };
 
+    // Write the closing rule before the new words appear on disk.
+    if (startClosed) await closeAsBefore(archiveDir, normPath, normPath, false, { closed: true });
     // Write the person's words verbatim, atomically.
     await wroteHere(archiveDir, normPath, content).catch(() => {});
     const write = () => atomicWriteFile(absPath, content, 'utf8', { lastLook });
@@ -1793,10 +1831,11 @@ function buildPostMoveLookup(preLookup, movedMap) {
   };
 }
 
-async function carry(archiveDir, plan, free) {
+async function carry(archiveDir, plan, free, { selfPage = null } = {}) {
     const { from: fromPath, to: toPath, isDir, versions } = plan, root = notesRootDir(archiveDir);
     const moves = [[fromPath, toPath, isDir], ...versions.map(([from, to]) => [from, to, false])];
     const at = await beginMove(archiveDir, plan);
+    let selfDone = null;
 
     const moveIt = async (from, to, look) => {
       const [src, dest] = [from, to].map((rel) => safeResolve(root, rel));
@@ -1845,6 +1884,39 @@ async function carry(archiveDir, plan, free) {
         // rules were written all the same.
         const atBoth = () => rulesAtBothNames(archiveDir, ruleMoves, async (rules) => { closed = rules; await beginMove(archiveDir, { ...plan, at, rules }); });
         await atBoth().catch(atBoth);
+        // When a renamed note's own leading heading or self-links change, write them right before the rename
+        // so the file never appears under its new name on disk with the old heading.
+        if (selfPage && !isDir) {
+          if (free) free();
+          const srcAbs = safeResolve(root, fromPath);
+          try {
+            await untilKept(async () => {
+              const rawBuf = await fsp.readFile(srcAbs).catch((err) => { if (err.code === 'ENOENT') return null; throw err; });
+              if (!rawBuf) return;
+              const page = selfPage.was === contentRevision(rawBuf) ? selfPage : selfPage.work(selfPage.rel, rawBuf);
+              if (page?.dirty || page?.changes > 0) {
+                const beforeText = rawBuf.toString('utf8');
+                const afterRev = contentRevision(page.text);
+                await beginMove(archiveDir, { ...plan, at, rules: closed, selfRevert: { path: fromPath, afterRev, beforeText } });
+                await atomicWriteFile(srcAbs, page.text, 'utf8', { lastLook: () => holdsNow(srcAbs, beforeText) });
+                selfDone = {
+                  path: page.path,
+                  was: page.was,
+                  beforeText,
+                  afterText: page.text,
+                  afterRev,
+                  changes: page.changes,
+                  headingChanged: page.headingChanged,
+                  skipped: page.skipped,
+                };
+              } else if (page?.skipped) {
+                selfDone = { path: page.path, skipped: page.skipped };
+              }
+            });
+          } catch (err) {
+            if (err?.statusCode !== 503) throw err;
+          }
+        }
         for (const move of moves) {
           await moveIt(move[0], move[1], move === moves[0] && free ? free : notTaken);
           gone.push(move);
@@ -1858,6 +1930,13 @@ async function carry(archiveDir, plan, free) {
         // All of it goes back, the note itself last. When that cannot be, what is written down stays, and is ended later.
         try {
           for (const [from, to] of gone.reverse()) await moveIt(to, from, notTaken);
+          if (selfDone?.afterText != null) {
+            const srcAbs = safeResolve(root, fromPath);
+            const cur = await fsp.readFile(srcAbs).catch(() => null);
+            if (cur && contentRevision(cur) === selfDone.afterRev) {
+              await atomicWriteFile(srcAbs, selfDone.beforeText, 'utf8', { lastLook: () => holdsNow(srcAbs, selfDone.afterText) });
+            }
+          }
           // What is at a new name still is of another program, or a part of what is private here.
           const isLeft = err?.statusCode !== 409 && moves.some(([from, to]) => otherAt(safeResolve(root, from), safeResolve(root, to)));
           if (closed && !isLeft) await rulesBack(archiveDir, closed);
@@ -1885,6 +1964,7 @@ async function carry(archiveDir, plan, free) {
     }
     // Its earlier days are under the name it had. Without this line they are still in the copies, so the move stands.
     await namesChanged(archiveDir, moves, at).catch(() => {});
+    return selfDone;
 }
 
 /**
@@ -2264,8 +2344,9 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       else if (planned.was === old.afterRev) planned.text = old.beforeText;
     }
     const versions = isDir ? [] : await versionsBeside(root, fromPath, toPath);
+    const selfPage = !isDir ? pages.find((p) => p.path === toPath && (p.dirty || p.changes > 0)) || null : null;
     const plan = { from: fromPath, to: toPath, isDir, versions, writes: pages.filter((p) => p.dirty || p.changes > 0).map((p) => ({ path: p.path, was: p.was, text: p.text })), beyond };
-    await carry(archiveDir, plan, free);
+    const selfDone = await carry(archiveDir, plan, free, { selfPage });
     rekeyNotePath(archiveDir, fromPath, toPath);
     if (clientKey && !isDir) rememberClientKey(archiveDir, 'note', clientKey, { path: toPath });
 
@@ -2274,7 +2355,18 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     let headingUpdated = false;
     const skippedFiles = [];
     const snapNotes = [];
+    if (selfDone) {
+      if (selfDone.afterRev) {
+        linkRevisions?.set(selfDone.path, { was: selfDone.was, rev: selfDone.afterRev });
+        writtenPaths.add(selfDone.path);
+        if (selfDone.changes > 0) updatedFiles.push({ path: selfDone.path, count: selfDone.changes });
+        if (selfDone.headingChanged) headingUpdated = true;
+        if (!undoSnap) snapNotes.push({ path: selfDone.path, beforeText: selfDone.beforeText, afterRev: selfDone.afterRev, ...(selfDone.headingChanged ? { headingChanged: true } : {}) });
+      }
+      if (selfDone.skipped) skippedFiles.push({ path: selfDone.path, reason: selfDone.skipped });
+    }
     for (const planned of pages) {
+      if (selfDone && planned.path === toPath) continue;
       const file = safeResolve(root, planned.path);
       // Another program may write in it meanwhile: then its links are changed in what that one wrote. One that is written
       // in again and again keeps its links, for the move itself is done.

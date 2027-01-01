@@ -147,20 +147,197 @@ const FORMS = {
   },
 };
 
-/** The sketch, w × h. books: [{ id, title, size }]. */
+/** The sketch, w × h. books: [{ id, title, size }]. Returns null if this graph has no book-based sketch form (never falls back to Planet's globe). */
 export function sketch(graph, books, w, h) {
-  const form = FORMS[graph] || FORMS.planet,
-    room = form.frame(w, h),
+  const form = FORMS[graph];
+  if (!form || !books?.length) return null;
+  const room = form.frame(w, h),
     some = [...books].sort((a, b) => b.size - a.size || (a.id < b.id ? -1 : 1)).slice(0, MOST),
     spots = laid(some, room);
-  const svg = el('svg', { class: 'gv-sketch', viewBox: `0 0 ${w} ${h}`, fill: 'none', stroke: 'currentColor', 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, room.marks);
+  const svg = el('svg', { class: 'gv-sketch', 'data-graph': graph, viewBox: `0 0 ${w} ${h}`, fill: 'none', stroke: 'currentColor', 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, room.marks);
   some.forEach((b, i) => {
     const o = spots[i],
+      hit = el('circle', { cx: round(o.x), cy: round(o.y), r: round(Math.max(o.r, 20)), fill: 'transparent', stroke: 'none' }),
       name = el('text', { 'text-anchor': 'middle', 'font-size': o.letters, fill: 'currentColor', stroke: 'none' });
     o.lines.forEach((words, k) => name.append(el('tspan', { x: round(o.x), y: round(o.y + o.r + o.letters * (1.25 + k * 1.1)) }, words)));
-    svg.append(el('g', { 'data-id': b.id }, ...form.book(o, dice(b.id)), name));
+    svg.append(el('g', { class: 'gv-hit', 'data-id': b.id }, hit, ...form.book(o, dice(b.id)), name));
   });
   return svg;
+}
+
+/** The Atlas in pencil: its lands and their names at their real places, framed with the same viewport math,
+    font-size cap, and coast scale as live Atlas so nothing moves or grows when the graph takes over.
+    lands: [{ id, name, depth?, parentId?, settled?, x, y, r, inner?, em?, minX?, minY?, maxX?, maxY?, count?, wide?, tx?, ty? }].
+    Returns null when no layout is known yet. */
+export function sketchAtlas(lands, w, h, { bottom = 64 } = {}) {
+  if (!Array.isArray(lands) || !lands.length || !(w > 0 && h > 0)) return null;
+  const foot = Math.max(0, Math.min(h * 0.3, Number(bottom) || 0));
+  const free = { x: 28, y: 26, w: Math.max(80, w - 56), h: Math.max(80, h - foot - 52) };
+  const unit = Math.max(1, Math.min(1.35, h / 950));
+  const items = lands
+    .filter(l => l && Number.isFinite(l.x) && Number.isFinite(l.y))
+    .map(l => {
+      const depth = Number(l.depth) || 0;
+      const settled = l.settled !== false;
+      const r = Math.max(16, Number.isFinite(l.r) ? l.r : 60);
+      const minX = settled && Number.isFinite(l.minX) ? l.minX : l.x - r;
+      const maxX = settled && Number.isFinite(l.maxX) ? l.maxX : l.x + r;
+      const minY = settled && Number.isFinite(l.minY) ? l.minY : l.y - r;
+      const maxY = settled && Number.isFinite(l.maxY) ? l.maxY : l.y + r;
+      const count = Math.max(1, Number(l.count) || 1);
+      const shore = depth ? 10 : Math.max(22, Math.min(58, 16 + Math.sqrt(count) * 9));
+      const coast = depth ? 8 : Math.max(20, Math.min(54, 14 + Math.sqrt(count) * 8.2));
+      const name = String(l.name || '');
+      const wide = Number.isFinite(l.wide) && l.wide > 0 ? l.wide : 0.56 * Math.max(3, name.length);
+      return {
+        id: String(l.id || ''),
+        name,
+        depth,
+        parentId: l.parentId || null,
+        settled,
+        x: l.x,
+        y: l.y,
+        r,
+        inner: Math.max(14, Number.isFinite(l.inner) ? l.inner : r * 0.72),
+        em: Number.isFinite(l.em) ? l.em : Math.max(14, r * 0.2),
+        minX,
+        maxX,
+        minY,
+        maxY,
+        count,
+        shore,
+        coast,
+        wide,
+        side: l.side || 'top',
+      };
+    });
+  if (!items.length) return null;
+  const topItems = items.filter(o => o.depth === 0);
+  const frameItems = topItems.length ? topItems : items;
+  const labelWorldPos = (o, px, k) => {
+    const tw = o.name ? (o.wide * px) / k : 0;
+    const midX = (o.minX + o.maxX) / 2;
+    const midY = (o.minY + o.maxY) / 2;
+    if (o.side === 'bottom') return { tx: midX, ty: o.maxY + o.shore + (px * 0.55) / k, tw };
+    if (o.side === 'right') return { tx: o.maxX + o.shore + tw / 2, ty: midY, tw };
+    if (o.side === 'left') return { tx: o.minX - o.shore - tw / 2, ty: midY, tw };
+    return { tx: midX, ty: o.minY - o.shore - (px * 0.55) / k, tw };
+  };
+
+  // Match Atlas whole_() framing (three iterations as title world-height depends on zoom).
+  let cx = 0, cy = 0, k = 0.6;
+  for (let turn = 0; turn < 3; turn++) {
+    let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+    for (const o of frameItems) {
+      const px = o.name ? Math.max(14 * unit, Math.min(Math.min(o.em, (1.7 * o.inner) / o.wide) * k, 92)) : 0;
+      const { tx, ty, tw } = labelWorldPos(o, px, k);
+      l = Math.min(l, o.minX - 55, tx - tw / 2);
+      r = Math.max(r, o.maxX + 55, tx + tw / 2);
+      t = Math.min(t, o.minY - 55, o.name ? ty - (px * 0.6) / k : Infinity);
+      b = Math.max(b, o.maxY + 55, o.name ? ty + (px * 0.6) / k : -Infinity);
+    }
+    if (l <= r && t <= b) {
+      k = Math.max(0.02, Math.min(3.2, Math.min(free.w / (r - l + 1), free.h / (b - t + 1))));
+      cx = (l + r) / 2 + (w / 2 - free.x - free.w / 2) / k;
+      cy = (t + b) / 2 + (h / 2 - free.y - free.h / 2) / k;
+    }
+  }
+
+  const X = wx => (wx - cx) * k + w / 2;
+  const Y = wy => (wy - cy) * k + h / 2;
+  const svg = el('svg', {
+    class: 'gv-sketch',
+    'data-graph': 'atlas',
+    viewBox: `0 0 ${w} ${h}`,
+    fill: 'none',
+    stroke: 'currentColor',
+    'stroke-linejoin': 'round',
+    'stroke-linecap': 'round',
+  });
+  const placed = [];
+  const overlaps = box => placed.some(b => box[0] < b[2] + 6 && box[2] + 6 > b[0] && box[1] < b[3] + 4 && box[3] + 4 > b[1]);
+
+  // Draw top-level lands first (largest first), then nested child lands inside them.
+  const ordered = [...items].sort((a, b) => a.depth - b.depth || b.count - a.count || (a.id < b.id ? -1 : 1));
+  for (const o of ordered) {
+    if (!o.name) continue;
+    const roll = dice(o.id || o.name || 'land');
+    const nested = o.depth > 0;
+    const sx = o.settled ? X((o.minX + o.maxX) / 2) : X(o.x);
+    const sy = o.settled ? Y((o.minY + o.maxY) / 2) : Y(o.y);
+    const rx = o.settled
+      ? Math.max(12, ((o.maxX - o.minX) / 2 + o.coast) * k)
+      : Math.max(10, o.r * k);
+    const ry = o.settled
+      ? Math.max(12, ((o.maxY - o.minY) / 2 + o.coast) * k)
+      : Math.max(10, o.r * k);
+    if (sx + rx < -20 || sx - rx > w + 20 || sy + ry < -20 || sy - ry > h + 20) continue;
+    if (nested && Math.min(rx, ry) < 10) continue;
+
+    // Gentle cartographic shore contour matching the live Atlas coast radius (no jump when live Atlas arrives).
+    const pts = Array.from({ length: 14 }, (_, i) => {
+      const a = (i / 14) * Math.PI * 2;
+      const wav = 0.96 + roll() * 0.08;
+      return [sx + Math.cos(a) * rx * wav, sy + Math.sin(a) * ry * wav];
+    });
+    const innerPts = pts.map(([px, py]) => [sx + (px - sx) * 0.66, sy + (py - sy) * 0.66]);
+    const g = el('g', { class: 'gv-hit', 'data-land': o.id, ...(nested ? { 'data-depth': String(o.depth) } : {}) });
+    g.append(
+      pencil(smooth(pts), { 'stroke-width': nested ? 0.85 : 1.1, 'stroke-opacity': nested ? 0.34 : 0.52, fill: 'transparent' }),
+    );
+    if (!nested) {
+      g.append(pencil(smooth(innerPts), { 'stroke-width': 0.55, 'stroke-opacity': 0.24 }));
+    }
+    if (o.settled) {
+      const dots = nested
+        ? Math.min(6, Math.max(2, Math.round(Math.sqrt(o.count))))
+        : Math.min(14, Math.max(2, Math.round(Math.sqrt(o.count) * 1.6)));
+      for (let d = 0; d < dots; d++) {
+        const a = d * 2.399963 + roll() * 0.4;
+        const f = dots === 1 ? 0 : Math.sqrt((d + 0.5) / dots) * 0.56;
+        g.append(el('circle', {
+          cx: round(sx + Math.cos(a) * rx * f),
+          cy: round(sy + Math.sin(a) * ry * f),
+          r: round(1.1 + (d === 0 ? 0.8 : roll() * 0.7)),
+          fill: 'currentColor',
+          'fill-opacity': nested ? 0.28 : 0.42,
+          stroke: 'none',
+        }));
+      }
+    }
+
+    const showNestedName = !nested || (Math.min(rx, ry) > 24);
+    if (o.name && showNestedName) {
+      const least = (nested ? 11.5 : 14) * unit;
+      const px = Math.round(Math.max(least, Math.min(Math.min(o.em, (1.7 * o.inner) / o.wide) * k, 92)));
+      const estW = o.wide * px;
+      const wp = labelWorldPos(o, px, k);
+      const rawTx = o.settled ? X(wp.tx) : sx;
+      const rawTy = o.settled ? Y(wp.ty) : sy - ry - px * 0.55;
+      const tx = Math.max(10 + estW / 2, Math.min(w - 10 - estW / 2, rawTx));
+      const ty = Math.max(10 + px * 0.6, Math.min(h - foot - 10 - px * 0.4, rawTy));
+      const box = [tx - estW / 2, ty - px * 0.6, tx + estW / 2, ty + px * 0.5];
+      if (!overlaps(box)) {
+        placed.push(box);
+        const small = px < 19;
+        const name = el('text', {
+          x: round(tx),
+          y: round(ty),
+          'text-anchor': 'middle',
+          'dominant-baseline': 'middle',
+          'font-size': px,
+          'font-family': small ? 'var(--f-you, serif)' : 'var(--f-display, serif)',
+          'letter-spacing': nested ? '0.02em' : '0.09em',
+          fill: 'currentColor',
+          'fill-opacity': nested ? 0.72 : 0.92,
+          stroke: 'none',
+        }, o.name);
+        g.append(name);
+      }
+    }
+    svg.append(g);
+  }
+  return svg.childNodes.length ? svg : null;
 }
 /** Your books as far as they are known without asking: how large one is goes by its chapters. */
 export function booksOf(A) {

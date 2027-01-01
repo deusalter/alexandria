@@ -27,7 +27,7 @@ try {
   // scan here can finish indexing the folder before its first worker batch.
   const begin = mock.method(getActiveArchiveIndex(archiveDir), 'beginMutation');
   try {
-    const picture = await fetch(url + '/api/graph/sight?graph=planet&light=night', {
+    const picture = await fetch(url + '/api/graph/sight?graph=planet&theme=mordant&light=night', {
       method: 'POST', headers: { 'Content-Type': 'image/jpeg', 'X-Alexandria-Token': srv.token },
       body: new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]),
     });
@@ -82,45 +82,56 @@ try {
   assert.equal(await input.inputValue(), 'whimbrel');
   assert.ok(await input.evaluate(el => el === document.activeElement));
   // Notes arriving mid-reading appear in an open Search before reading ends, while the notice stays visible.
-  await input.fill('curlew');
-  await page.locator('#hits[aria-busy=false]').waitFor({ state: 'attached' });
-  await noOffer();
-  fs.writeFileSync(path.join(archiveDir, 'memory', 'notes', 'Curlew.md'), '# Curlew\n\nCalling over the marsh.\n');
-  await indexSingleFile(archiveDir, 'Curlew.md');
-  index.importing(120, 240);
-  await page.locator('#finder .fi-hit').filter({ hasText: 'Curlew' }).first().waitFor();
-  assert.equal(await readingNote.isVisible(), true, 'notice stays while reading is still active');
-  await input.fill('Shore');
-  await page.locator('#finder .fi-hit').filter({ hasText: 'Shore' }).first().waitFor();
-  await input.fill('whimbrel');
-  await page.locator('#hits[aria-busy=false]').waitFor({ state: 'attached' });
-  await noOffer();
-  assert.equal(fs.existsSync(path.join(archiveDir, 'memory', 'notes', 'whimbrel.md')), false);
-  await page.evaluate(() => {
-    window.counts = [];
-    const at = document.querySelector('#finder .fi-field');
-    new MutationObserver(() => {
-      const progress = at.querySelector('[role=progressbar]');
-      if (progress) window.counts.push([progress.getAttribute('aria-label'), Number(progress.getAttribute('aria-valuenow')), Number(progress.getAttribute('aria-valuemax')), progress.textContent]);
-    }).observe(at, { childList: true, subtree: true, attributes: true });
+  let preempted = 0;
+  const origSyncNotes = index._syncLinkedNotes.bind(index);
+  const mainNoteSync = mock.method(index, '_syncLinkedNotes', async (existingFiles, onlyNoteRels = null, progress = null) => {
+    if (onlyNoteRels === null && !progress && index.readingNow()) preempted++;
+    return origSyncNotes(existingFiles, onlyNoteRels, progress);
   });
-  const events = [];
-  getActiveArchiveIndex(archiveDir).on('reading', count => events.push(count));
-  const res = await fetch(url + '/api/notes/import/obsidian/run', {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': srv.token },
-    body: JSON.stringify({ vaultPath, folders: [{ path: 'North', action: 'notes' }] }),
-  });
-  assert.equal((await res.json()).report.copied, 240);
-  await page.locator('#finder .fi-hit').filter({ hasText: 'Whimbrel' }).first().waitFor();
-  await page.waitForFunction(() => window.counts.length && document.getElementById('reading-files').hidden);
-  const counts = await page.evaluate(() => window.counts);
-  assert.ok(!counts.slice(counts.findIndex(([what]) => what === 'Reading notes')).some(([what]) => what === 'Reading files'), 'never returns to copying after indexing');
-  for (const label of ['Reading files', 'Reading notes']) {
-    const steps = counts.filter(([what]) => what === label);
-    for (const [, n, total, text] of steps) assert.equal(text, n + ' of ' + total + (label === 'Reading files' ? ' files' : ' notes'));
-    assert.ok(steps.some(([,n,total]) => n > 0 && n < total && total === (label === 'Reading files' ? 240 : 242)),
-      label + ' ' + JSON.stringify({ last: steps.slice(-5), events: events.slice(-8) }));
-  }
+  try {
+    await input.fill('curlew');
+    await page.locator('#hits[aria-busy=false]').waitFor({ state: 'attached' });
+    await noOffer();
+    fs.writeFileSync(path.join(archiveDir, 'memory', 'notes', 'Curlew.md'), '# Curlew\n\nCalling over the marsh.\n');
+    await indexSingleFile(archiveDir, 'Curlew.md');
+    index.importing(120, 240);
+    await page.locator('#finder .fi-hit').filter({ hasText: 'Curlew' }).first().waitFor();
+    assert.equal(await readingNote.isVisible(), true, 'notice stays while reading is still active');
+    await input.fill('Shore');
+    await page.locator('#finder .fi-hit').filter({ hasText: 'Shore' }).first().waitFor();
+    await input.fill('whimbrel');
+    await page.locator('#hits[aria-busy=false]').waitFor({ state: 'attached' });
+    await noOffer();
+    await new Promise(r => setTimeout(r, 120));
+    assert.equal(preempted, 0, 'main-thread sync must not scan memory/notes while importing');
+    assert.equal(fs.existsSync(path.join(archiveDir, 'memory', 'notes', 'whimbrel.md')), false);
+    await page.evaluate(() => {
+      window.counts = [];
+      const at = document.querySelector('#finder .fi-field');
+      new MutationObserver(() => {
+        const progress = at.querySelector('[role=progressbar]');
+        if (progress) window.counts.push([progress.getAttribute('aria-label'), Number(progress.getAttribute('aria-valuenow')), Number(progress.getAttribute('aria-valuemax')), progress.textContent]);
+      }).observe(at, { childList: true, subtree: true, attributes: true });
+    });
+    const events = [];
+    getActiveArchiveIndex(archiveDir).on('reading', count => events.push(count));
+    const res = await fetch(url + '/api/notes/import/obsidian/run', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': srv.token },
+      body: JSON.stringify({ vaultPath, folders: [{ path: 'North', action: 'notes' }] }),
+    });
+    assert.equal((await res.json()).report.copied, 240);
+    assert.equal(preempted, 0, 'main-thread sync must not preempt the note-index worker during import');
+    await page.locator('#finder .fi-hit').filter({ hasText: 'Whimbrel' }).first().waitFor();
+    await page.waitForFunction(() => window.counts.length && document.getElementById('reading-files').hidden);
+    const counts = await page.evaluate(() => window.counts);
+    assert.ok(!counts.slice(counts.findIndex(([what]) => what === 'Reading notes')).some(([what]) => what === 'Reading files'), 'never returns to copying after indexing');
+    for (const label of ['Reading files', 'Reading notes']) {
+      const steps = counts.filter(([what]) => what === label);
+      for (const [, n, total, text] of steps) assert.equal(text, n + ' of ' + total + (label === 'Reading files' ? ' files' : ' notes'));
+      assert.ok(steps.some(([,n,total]) => n > 0 && n < total && total === (label === 'Reading files' ? 240 : 242)),
+        label + ' ' + JSON.stringify({ last: steps.slice(-5), events: events.slice(-8) }));
+    }
+  } finally { mainNoteSync.mock.restore(); }
   assert.equal(getActiveArchiveIndex(archiveDir).readingNow(), null);
   assert.equal(await input.inputValue(), 'whimbrel');
   assert.equal(await page.locator('#finder .reading-files').count(), 0);
@@ -128,7 +139,10 @@ try {
   assert.equal(await page.locator('#reading-files').isVisible(), false);
   await page.keyboard.press('Escape');
   await note.locator('.mg-from .mg-by').filter({ hasText: 'Whimbrel' }).first().waitFor({ state: 'attached' });
-  await graph.waitForSelector(ready + ' .graph-frame:not([data-before])', { state: 'attached' });
+  // The graph that was open takes the new notes in where it stands: the same frame, with them in it.
+  const map = await (await graph.waitForSelector(ready + ' .graph-frame', { state: 'attached' })).contentFrame();
+  await map.waitForFunction(() => window.graph?.atlas?.nodes.some((n) => /Whimbrel/.test(n.id)), null, { timeout: 30000 });
+  assert.equal(await graph.locator('.graph-frame[data-before=yes]').count(), 1, 'the graph you had open was not drawn anew');
   assert.equal(getActiveArchiveIndex(archiveDir).db.prepare('SELECT count(*) AS n FROM linked_notes').get().n, 242);
   console.log('PASS Search fills in while you stay where you are');
 } finally {
