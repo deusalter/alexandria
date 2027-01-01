@@ -267,8 +267,7 @@ export function dialogue(act) {
         renderFoot();
         foot.querySelector('.dl-more')?.focus({ preventScroll: true });
         if (act.grown) act.grown();
-      } else if (running()) act.stop();
-      else { cleanupWordLook(); act.close(); }
+      } else { cleanupWordLook(); act.close(); }
     }
     // The keys of the page are not for somebody writing; what is held and leads elsewhere from everywhere, such as Ctrl K, is.
     if (!heldKey(e) || !commandOf(keyName(e))) e.stopPropagation();

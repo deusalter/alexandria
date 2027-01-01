@@ -165,7 +165,7 @@ const context = (shell, { trial = false } = {}) => ({
       selection.removeAllRanges();
       selection.addRange(sel.range);
     }
-    openQuickAsk();
+    openQuickAsk({ unchosen: Boolean(sel?.unchosen) });
   },
   A, store: trial ? trialStore : store, trial, api, voice, chapter: id => openChapter(id).catch(e => missing(id, e)), stuck, announce, remember, glosses: P => { fold(P, lay); return saidBeside(P); }, go, original, local: window.localStorage, unsaved,
   scale: () => { fitScale(); return scale * textZoom(); },
