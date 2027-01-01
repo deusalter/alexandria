@@ -113,7 +113,7 @@ export function dialogue(act) {
   const submit = e => {
     if (e) e.preventDefault();
     const words = line.value.trim();
-    if (!words) line.focus();
+    if (!words) line.focus({ preventScroll: true });
     else if (now.slip) now.slip.off();
     else if (!running() && act.send(words)) {
       moreOpen = false;
@@ -528,7 +528,7 @@ export function dialogue(act) {
           place,
           agentList,
           inlineHost: inLeaf ? modelSlot : null,
-          onPick: () => { draw({}); line.focus(); },
+          onPick: () => { draw({}); line.focus({ preventScroll: true }); },
           onClose: () => { modelSlot.hidden = true; act.grown?.(); },
         });
         act.grown?.();
@@ -538,12 +538,12 @@ export function dialogue(act) {
         draw(pick(id));
         act.chosen?.();
         now.slip?.look();
-        line.focus();
+        line.focus({ preventScroll: true });
       },
       together: several && (() => {
         closeModelPicker(false);
         draw({ two: now.two ? null : choice });
-        line.focus();
+        line.focus({ preventScroll: true });
       }),
       calls: several && now.two && `${2 * now.two.length} calls`,
     });
