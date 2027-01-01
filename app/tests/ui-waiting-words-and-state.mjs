@@ -696,6 +696,7 @@ try {
         { id: 'codex', installed: false, signedIn: false, version: null },
         { id: 'antigravity', installed: false, signedIn: false, version: null },
       ];
+      await p.goto('about:blank');
       await p.goto(`${base}/ui/index.html?theme=mordant&light=day&nohint#studio/${MS}/01`);
       await p.waitForSelector('.cm-content');
       await p.keyboard.press('Alt+k');
