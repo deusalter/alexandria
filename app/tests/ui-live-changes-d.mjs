@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Manuscripts, notes and Settings, open while something is written elsewhere.
+import { DAYBOOK } from './helpers/daybook.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { authenticateContext, startRealServer, waitForCondition } from './ui-harness.mjs';
@@ -162,7 +163,7 @@ await liveChanges(async (t) => {
   });
 
   await check('a reading that fails is tried again by itself', async () => {
-    await start('#human-memory');
+    await start(DAYBOOK);
     let failed = 0;
     await page.route('**/api/corpus.js*', r => (failed++ ? r.continue() : r.abort()));
     await send('POST', '/api/memory', { title: 'After a stumble', body: 'Words.' });
@@ -172,7 +173,7 @@ await liveChanges(async (t) => {
   });
 
   await check('what was written while the server was away is there when it is back', async () => {
-    await start('#human-memory');
+    await start(DAYBOOK);
     const heard = await page.evaluate(() => window.__heard);
     await srv.stop(false);
     fs.writeFileSync(path.join(srv.archiveDir, 'memory', 'yours', '2026-03-05-while-away.md'), '---\ntitle: While it was away\ndate: 2026-03-05\n---\n\nNobody was listening.\n');

@@ -10,15 +10,22 @@ on:
       mark:
         description: By which the script finds its own run again
         default: ''
-run-name: ${{ inputs.names }} ${{ inputs.mark }}
+      machine:
+        description: Which machine runs them
+        default: ubuntu-latest
+        type: choice
+        options:
+          - ubuntu-latest
+          - macos-latest
+run-name: ${{ inputs.machine == 'macos-latest' && '[mac] ' || '' }}${{ inputs.mark }} ${{ inputs.names }}
 concurrency:
-  group: suites-${{ github.ref }}
+  group: suites-${{ github.ref }}-${{ inputs.machine || 'ubuntu-latest' }}
   cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   suites:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.machine || 'ubuntu-latest' }}
     timeout-minutes: 20
     defaults:
       run:
