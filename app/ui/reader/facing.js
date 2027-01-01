@@ -145,6 +145,7 @@ export function makeFacing(c) {
   /** Before a jump: the side is the one that reading from the front would give, as far as it is known by now. */
   async function arrive(P) {
     if (!paired()) { P.lead = 0; return; }
+    if (P === c.active() && P.page.isConnected) return;   // within the chapter you read, a jump waits for nothing
     if (side(P.id) === null) await count(order.indexOf(P.id), performance.now() + 700);
     if (gone) return;
     const s = side(P.id); if (s !== null && !P.page.isConnected) P.lead = s;
@@ -157,9 +158,11 @@ export function makeFacing(c) {
     const make = await c.measurePage(id); if (gone || c.dead() || !paired()) return false;
     const P = make(); P.page.inert = true; P.page.style.cssText += ';position:fixed;left:0;top:0;width:100%;height:100%;visibility:hidden';
     P.page.classList.add('measured'); scroller.append(P.page);
-    try { P.page.remove(); c.dress(P); scroller.append(P.page); await c.setInSlices(P); c.dress(P); c.count(P); } finally { P.page.remove(); c.free(P); }
+    try { P.page.remove(); c.dress(P); scroller.append(P.page); await c.setInSlices(P); c.dress(P); afresh(P); c.count(P); } finally { P.page.remove(); c.free(P); }
     return true;
   }
+  // The browser keeps breaks it made while the lines were being set; laid out anew, as a chapter is when it is opened, they fall where they really fall.
+  function afresh(P) { P.col.style.display = 'none'; void P.col.offsetHeight; P.col.style.display = ''; }
   async function count(end, until) {
     const known = current(), at = sig;
     for (const id of order.slice(0, Math.max(0, end))) {
