@@ -487,8 +487,8 @@ export function mountDetails(page, app, w) {
       }
       if (p1 < p0) p1 = p0;
       span = p0 === p1
-        ? `p. ${pageModel.formatPage(p0)}`
-        : `p. ${pageModel.formatPage(p0)}–${pageModel.formatPage(p1)}`;
+        ? `p.\u00a0${pageModel.formatPage(p0)}`
+        : `p.\u00a0${pageModel.formatPage(p0)}–${pageModel.formatPage(p1)}`;
     }
     return [day, dur, span].filter(Boolean).join(' · ');
   }
@@ -941,7 +941,7 @@ export function mountDetails(page, app, w) {
     if ((activeTab === 'marks' || activeTab === 'notes') && slips.length && activeSlipIndex >= 0) {
       const a = slips[activeSlipIndex];
       const targetHref = hrefFor(a.id) || `#reader/${a.textId || w.id}`;
-      const where = [a.chapLabel, `p. ${pageModel.formatPage(a.page)}`].filter(Boolean).join(' · ');
+      const where = [a.chapLabel, `p.\u00a0${pageModel.formatPage(a.page)}`].filter(Boolean).join(' · ');
       const link = h('a', { class: 'bs-focus-link', href: targetHref },
         h('span', { class: 'bs-focus-where' },
           h('span', null, where),
@@ -961,7 +961,7 @@ export function mountDetails(page, app, w) {
     }
 
     if (model.progress > 0 && excerpt.lines.length) {
-      const where = through(w) ? (pageRange(excerpt.title) ? '' : cleanChapterLabel(excerpt.title)) : ['Where you paused', pageRange(excerpt.title) ? '' : cleanChapterLabel(excerpt.title), `p. ${pageModel.formatPage(model.currentPage)}`].filter(Boolean).join(' · ');
+      const where = through(w) ? (pageRange(excerpt.title) ? '' : cleanChapterLabel(excerpt.title)) : ['Where you paused', pageRange(excerpt.title) ? '' : cleanChapterLabel(excerpt.title), `p.\u00a0${pageModel.formatPage(model.currentPage)}`].filter(Boolean).join(' · ');
       focusEl.replaceChildren(
         h('a', { class: 'bs-focus-link', href: openTarget(w.id) },
           h('span', { class: 'bs-focus-where' },
@@ -1014,7 +1014,7 @@ export function mountDetails(page, app, w) {
           onfocus: () => setActiveSlip(idx, { fromList: true }),
         },
         h('span', { class: 'bs-dot' + (a.hasNote ? ' is-note' : ''), 'aria-hidden': 'true' }),
-        h('span', { class: 'bs-pg' }, `p. ${pageModel.formatPage(a.page)}`),
+        h('span', { class: 'bs-pg' }, `p.\u00a0${pageModel.formatPage(a.page)}`),
         h('span', { class: 'bs-snip' },
           a.quote ? h('span', { class: 'bs-snip-q', dir: 'auto' }, a.quote) : null,
           a.hasNote ? h('span', { class: 'bs-snip-n', dir: 'auto' }, a.note) : null));
@@ -1087,7 +1087,7 @@ export function mountDetails(page, app, w) {
           role: 'listitem',
           href: openTarget(w.id),
           onclick: e => { e.preventDefault(); openAtFraction(frac); },
-        }, h('span', { class: 'bs-chap-mark' }), h('span', null, `Page ${pageModel.formatPage(p)}`), h('span', { class: 'bs-pg' }, `p. ${pageModel.formatPage(p)}`)));
+        }, h('span', { class: 'bs-chap-mark' }), h('span', null, `Page ${pageModel.formatPage(p)}`), h('span', { class: 'bs-pg' }, `p.\u00a0${pageModel.formatPage(p)}`)));
       }
     } else {
       // Detect chapters sharing the exact same cleaned title so we can quietly show first words to distinguish them
@@ -1111,14 +1111,14 @@ export function mountDetails(page, app, w) {
           role: 'listitem',
           'data-ch-id': c.id,
           href: `#reader/${c.id}`,
-          onpointerenter: () => { hoverPage = { frac: c.f0, page: c.startPage, chapter: c, label: pageRange(c.label) ? `p. ${pageModel.formatPage(c.startPage)}` : `${clean} · p. ${pageModel.formatPage(c.startPage)}` }; drawBook(); },
+          onpointerenter: () => { hoverPage = { frac: c.f0, page: c.startPage, chapter: c, label: pageRange(c.label) ? `p.\u00a0${pageModel.formatPage(c.startPage)}` : `${clean} · p.\u00a0${pageModel.formatPage(c.startPage)}` }; drawBook(); },
           onpointerleave: () => { hoverPage = null; drawBook(); },
         },
         h('span', { class: 'bs-chap-mark', 'aria-hidden': 'true' }),
         h('span', { class: 'bs-chap-title' },
           h('span', { class: 'bs-chap-name', dir: 'auto' }, clean),
           incipitEl),
-        h('span', { class: 'bs-pg' }, `p. ${pageModel.formatPage(c.startPage)}`)));
+        h('span', { class: 'bs-pg' }, `p.\u00a0${pageModel.formatPage(c.startPage)}`)));
       }
       if (dupIds.length) loadDuplicateIncipits(dupIds, scroller);
     }
@@ -1348,8 +1348,8 @@ export function mountDetails(page, app, w) {
       }
       const loc = pageModel.chapterAtFraction(hit.frac);
       const label = loc?.chapter?.label && !pageRange(loc.chapter.label)
-        ? `${cleanChapterLabel(loc.chapter.label)} · p. ${pageModel.formatPage(loc.page)}`
-        : `p. ${pageModel.formatPage(pageModel.pageForFraction(hit.frac))}`;
+        ? `${cleanChapterLabel(loc.chapter.label)} · p.\u00a0${pageModel.formatPage(loc.page)}`
+        : `p.\u00a0${pageModel.formatPage(pageModel.pageForFraction(hit.frac))}`;
       hoverPage = { frac: hit.frac, page: loc?.page || pageModel.pageForFraction(hit.frac), chapter: loc?.chapter || null, label };
       syncChapterHover();
       drawBook();
@@ -1464,7 +1464,7 @@ export function mountDetails(page, app, w) {
       keyChapIdx = (next + chaps.length) % chaps.length;
       const c = chaps[keyChapIdx];
       const hasName = Boolean(c.label && !pageRange(c.label));
-      hoverPage = { frac: c.f0, page: c.startPage, chapter: c, label: (hasName ? `${cleanChapterLabel(c.label)} · ` : '') + `p. ${pageModel.formatPage(c.startPage)}` };
+      hoverPage = { frac: c.f0, page: c.startPage, chapter: c, label: (hasName ? `${cleanChapterLabel(c.label)} · ` : '') + `p.\u00a0${pageModel.formatPage(c.startPage)}` };
       syncChapterHover();
       drawBook();
       liveStatus.textContent = hasName ? `${cleanChapterLabel(c.label)}, page ${pageModel.formatPage(c.startPage)}.` : `Page ${pageModel.formatPage(c.startPage)}.`;
