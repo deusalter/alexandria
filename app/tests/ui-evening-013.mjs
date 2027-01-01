@@ -157,11 +157,11 @@ try {
   const curIso = curMonthDate.toISOString();
   fs.writeFileSync(
     path.join(readingDir, `${ymOf(prevMonthDate)}.jsonl`),
-    JSON.stringify({ id: 'rs-prev', book: work.id, chapter: ch1.id, start: prevIso, end: new Date(prevMonthDate.getTime() + 25 * 60000).toISOString(), seconds: 1500, words: 420, from: 0, to: 120 }) + '\n',
+    JSON.stringify({ id: 'rs-prev', book: work.id, chapter: ch1.id, start: prevIso, end: new Date(prevMonthDate.getTime() + 25 * 60000).toISOString(), kind: 'read', seconds: 1500, words: 420, paceWords: 420, paceSeconds: 1500, pages: 4, printed: false, from: 0, to: 120 }) + '\n',
   );
   fs.writeFileSync(
     path.join(readingDir, `${ymOf(curMonthDate)}.jsonl`),
-    JSON.stringify({ id: 'rs-cur', book: work.id, chapter: null, start: curIso, end: new Date(curMonthDate.getTime() + 18 * 60000).toISOString(), seconds: 1080, words: 310, from: 0, to: 90 }) + '\n',
+    JSON.stringify({ id: 'rs-cur', book: work.id, chapter: null, start: curIso, end: new Date(curMonthDate.getTime() + 18 * 60000).toISOString(), kind: 'read', seconds: 1080, words: 310, paceWords: 310, paceSeconds: 1080, pages: 3, printed: false, from: 0, to: 90 }) + '\n',
   );
 
   // Initial state: left bar, Proof night, saved place in chapter 2, plus a stale raw lastAnswer gloss
@@ -304,7 +304,9 @@ try {
     await nav.show(page);
     await mouseClick(page, page.locator('#back'));
     await page.waitForFunction(() => location.hash === '#studio/ms-harbour/home', null, { timeout: 10000 });
+    await page.waitForSelector('.page.studio-table .tb-write-btn', { timeout: 10000 });
     if (hadPart2) {
+      await page.waitForSelector('.tb-part-tab.is-on', { timeout: 10000 });
       const part2StillOn = await page.locator('.tb-part-tab.is-on').filter({ hasText: /Part II/i }).count();
       assert.ok(part2StillOn > 0, 'Expected Back to Studio dashboard to restore Part II');
     }
