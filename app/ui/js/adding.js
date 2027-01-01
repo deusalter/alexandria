@@ -155,7 +155,7 @@ export async function bring(first) {
   const words = () => [...document.querySelectorAll('.adding button')], on = document.activeElement, at = words().indexOf(on), same = leaves && from === 'waiting' ? '.shelf' : ['.shelf', '.lib-import', '.lib-from', '.lib-do > .word', '.lib-flap .primary', '.lib-flap .lib-about', '.lib-flap .still-reading', '.lib-flap .word', '.lib-hand .primary', '.lib-hand .lib-about', '.lib-hand .still-reading', '.lib-hand .word', '.lib-lead .menu-word:first-of-type button', '.lib-lead .menu-word:last-of-type button'].find(x => on?.matches(x));
   if (first) emit('library:choose', first);
   // Brought in from where you were adding it: the focus goes to the book itself.
-  const toBook = first && state.route.surface === 'library' && (!on || on === document.body || on.matches('#main, .shelf, .lib-import, .lib-from, .lib-do > .word'));
+  const toBook = first && justChosen && state.route.surface === 'library' && (!on || on === document.body || on.matches('#main, .shelf, .lib-import, .lib-from, .lib-do > .word'));
   const focusAfter = () => {
     if (toBook) {
       const shelf = document.querySelector('#main .page .shelf');
@@ -254,10 +254,12 @@ async function send() {
   settle();
 }
 let fails = 0;
+let justChosen = false; // you just handed files in, and have not gone to look at the list of them
 /** files: [{ file, into }], into the name of the collection they go in, if any. */
 export function add(files) {
   if (!files.length) return;
   if (!waiting()) newly = true;
+  justChosen = true;
   sending.push(...files); tell(); send();
   const said = files.length > 1 ? `Adding ${count(files.length, 'file')}.` : 'Adding…';
   if (line) announce(said); else toast(said);   // the line above the shelf shows it, and says nothing by itself
@@ -566,7 +568,7 @@ export function addingLine() {
       }
       return;
     }
-    open = true; if (closeUrl) closeUrl(); draw();
+    open = true; justChosen = false; if (closeUrl) closeUrl(); draw();
     listReg.open({ from: word, trigger: word });
     (list.querySelector('.adding-row .word, .adding-foot .word') || list).focus({ preventScroll: true });
   }
