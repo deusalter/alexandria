@@ -2,8 +2,8 @@
 // chapter borders, N-of-N last page, idle refinement without long tasks (>50ms) and per-layout cache,
 // type & window changes, always-visible foot count (scrolled, facing, full screen, narrow),
 // Contents / Go to page (G) / Search / Bookmarks / Marks, and optional Print pages (off by default, never mixed).
-import { waitInPage } from './ui-harness.mjs';
 import fs from 'node:fs';
+import { waitForCondition, waitInPage } from './ui-harness.mjs';
 import path from 'node:path';
 import { openReader, equal, ok, keepsNothing } from './helpers/reader.mjs';
 import { createPageModel, makeBookPages } from '../ui/reader/book-pages.js';
@@ -301,14 +301,9 @@ await check('80-chapter book: whole-book foot & folios in facing, scrolled, full
   const lastScrolled = await p.evaluate(() => document.querySelector('.read-n').textContent.replace(/[,~]/g, '').split(' of ').map(Number));
   equal(lastScrolled[0], lastScrolled[1], `last page of chapter 80 in scrolled mode is N of N (${lastScrolled.join(' of ')})`);
 
-  // Wait for idle refinement to complete and cache in localStorage without long tasks!
   await p.waitForFunction(() => AX.state.page.bookPages?.complete, null, { timeout: 15000 });
-  const cacheInfo = await p.evaluate(() => {
-    const raw = localStorage.getItem('ax.bookpages.v1.w-eighty');
-    const parsed = raw ? JSON.parse(raw) : null;
-    return { hasCache: Boolean(parsed?.order?.length), entries: parsed?.order?.length || 0, longTasks: window.__longTasks || [] };
-  });
-  ok(cacheInfo.hasCache, 'idle refinement persisted chapter page counts in localStorage cache');
+  await p.waitForFunction(() => window.ALEXANDRIA_PAGE_COUNTS.some(r => r.id === 'w-eighty' && r.exact.every(Boolean)));
+
 });
 
 await check('Moby-Dick Chapter 42 exact count after all chapters are counted: thousands comma, no tilde, Pages and Scrolled match', async () => {
@@ -522,6 +517,272 @@ await check('Printed page numbers are a choice in Type, off by default, and neve
   await p.keyboard.press('Enter');
   await p.waitForFunction(() => document.querySelector('.goto-line')?.hidden && AX.state.page.id === 't-printed-2');
   ok(/^p\. 2\b/.test(await p.textContent('.read-n')), 'Go to page in Print pages mode jumps to printed page 2');
+});
+
+await check('the Library and Reader use the same settled count after a change of port', async () => {
+  const before = t.base;
+  const p = await t.page('#reader/t-eighty-1', { init: keepsNothing });
+  await p.waitForFunction(() => AX.state.page.bookPages?.certain, null, { timeout: 30000 });
+  const total = await p.evaluate(() => AX.state.page.bookPages.total);
+  const file = path.join(t.dir, '.alexandria', 'book-pages.json');
+  await p.waitForFunction(() => window.ALEXANDRIA_PAGE_COUNTS.some(r => r.id === 'w-eighty' && r.exact.every(Boolean)));
+  const key = await p.evaluate(() => window.ALEXANDRIA_PAGE_COUNTS.find(r => r.id === 'w-eighty').key);
+  await waitForCondition(() => fs.existsSync(file) && JSON.parse(fs.readFileSync(file, 'utf8')).some(r =>
+    r.id === 'w-eighty' && r.key === key && r.exact.every(Boolean)), 'the archive kept the measured layout');
+  await p.close();
+  await t.restart({ newPort: true });
+  ok(t.base !== before, 'different origin');
+  const q = await t.page('#library/w-eighty/details', { ready: '.bs-facts' });
+  const facts = await q.locator('.bs-facts').innerText();
+  const loaded = await q.evaluate(async () => {
+    const { countKey, createBookPageModel } = await import('/ui/js/places/book-pages-count.js');
+    const w = window.ALEXANDRIA.get('w-eighty');
+    return [countKey(w), createBookPageModel(w).total, window.ALEXANDRIA_PAGE_COUNTS.filter(r => r.id === w.id).map(r => [r.key, r.pages.length])];
+  });
+  equal(loaded.slice(0, 2), [key, total], JSON.stringify(loaded));
+  ok(facts.includes(total.toLocaleString('en-US') + ' pages') && !facts.includes('~'), facts);
+  await q.evaluate(() => { location.hash = '#reader/t-eighty-1'; });
+  await q.waitForSelector('.book .blk');
+  equal(await q.evaluate(() => [AX.state.page.bookPages.total, AX.state.page.bookPages.certain]), [total, true], 'exact before idle measurement');
+  await q.close();
+});
+
+await check('doubled TOC entry opened in chapter 5 agrees across Reader foot, Contents, Library book page, and Your reading before and after a restart', async () => {
+  const file = path.join(t.dir, '.alexandria', 'book-pages.json');
+  const sessionsDir = path.join(t.dir, 'reading', 'sessions');
+  fs.mkdirSync(sessionsDir, { recursive: true });
+  const now = new Date();
+  const stamp = now.toISOString();
+  const endStamp = new Date(now.getTime() + 1200 * 1000).toISOString();
+  const monthFile = path.join(sessionsDir, `${stamp.slice(0, 7)}.jsonl`);
+  fs.writeFileSync(monthFile, JSON.stringify({
+    id: 'r-moby-ch5', book: 'w-moby-dick', chapter: 't-moby-dick-5',
+    start: stamp, end: endStamp, seconds: 1200, words: 450, paceWords: 450, paceSeconds: 1200,
+    from: 0, to: 450, pages: 450 / 250, printed: false, kind: 'read',
+  }) + '\n');
+
+  // Clear any prior cached counts for w-moby-dick so this measures cold from chapter 5.
+  if (fs.existsSync(file)) {
+    const kept = JSON.parse(fs.readFileSync(file, 'utf8')).filter(r => r.id !== 'w-moby-dick');
+    fs.writeFileSync(file, JSON.stringify(kept));
+  }
+  await t.restart();
+
+  // Cold-open Moby-Dick (whose toc duplicates t-moby-dick-135: 139 unique vs 140 texts) in its 5th chapter.
+  const p = await t.page('#reader/t-moby-dick-5', { w: 1920, h: 1080, query: '?theme=proof&light=night' });
+  await p.waitForFunction(() => AX.state.page.bookPages?.complete, null, { timeout: 25000 });
+  const expected = await p.evaluate(() => {
+    const row = window.ALEXANDRIA_PAGE_COUNTS.find(r => r.id === 'w-moby-dick' && r.exact.every(Boolean));
+    const w = window.ALEXANDRIA.get('w-moby-dick');
+    const uniqueToc = new Set((w.toc || []).map(x => x.textId)).size;
+    return {
+      key: row?.key || '',
+      chapters: row?.exact.length || 0,
+      uniqueToc,
+      pageChapters: w.pageChapters?.length || 0,
+      total: row ? row.exact.reduce((a, b) => a + b, 0) : 0,
+    };
+  });
+  ok(expected.uniqueToc < expected.chapters, `fixture has doubled TOC entry (${expected.uniqueToc} unique vs ${expected.chapters} chapters)`);
+  equal(expected.pageChapters, expected.chapters, 'index attaches full pageChapters when TOC duplicates a textId');
+  await waitForCondition(() => fs.existsSync(file) && JSON.parse(fs.readFileSync(file, 'utf8')).some(r =>
+    r.id === 'w-moby-dick' && r.key === expected.key && r.exact.every(Boolean)), 'measured Moby-Dick counts persisted');
+
+  const checkEverywhere = async (page, phase) => {
+    const totalStr = expected.total.toLocaleString('en-US');
+
+    // 1. Library book page (#library/w-moby-dick/details)
+    await page.evaluate(() => { location.hash = '#library/w-moby-dick/details'; });
+    await page.waitForSelector('.bs-facts');
+    const lib = await page.evaluate(async () => {
+      const { createBookPageModel } = await import('/ui/js/places/book-pages-count.js');
+      const w = window.ALEXANDRIA.get('w-moby-dick');
+      const pm = createBookPageModel(w);
+      return {
+        facts: document.querySelector('.bs-facts')?.innerText || '',
+        total: pm.total,
+        complete: pm.complete,
+        chCount: pm.chapters.length,
+        ch5Page: pm.chapterStart('t-moby-dick-5'),
+      };
+    });
+    equal([lib.total, lib.complete, lib.chCount], [expected.total, true, expected.chapters], `${phase} Library model matches (${JSON.stringify(lib)})`);
+    ok(lib.facts.includes(`${totalStr} pages`) && !lib.facts.includes('~'), `${phase} Library facts show exact total (${lib.facts})`);
+
+    // 2. Your reading (#your-reading)
+    await page.evaluate(() => { location.hash = '#your-reading'; });
+    const wantPage = lib.ch5Page.toLocaleString('en-US');
+    const wantLeft = String(expected.total - lib.ch5Page);
+    await page.waitForFunction(({ wantPage, wantLeft }) => {
+      const callouts = document.querySelector('.cd-callouts')?.innerText || '';
+      const left = document.querySelector('.cd-book-pages, .cd-book-info .cd-book-left')?.innerText || '';
+      return callouts.includes(`p. ${wantPage}`) && left.includes(`${wantLeft} page`);
+    }, { wantPage, wantLeft });
+    const yr = await page.evaluate(() => ({
+      callouts: document.querySelector('.cd-callouts')?.innerText || '',
+      left: document.querySelector('.cd-book-pages, .cd-book-info .cd-book-left')?.innerText || '',
+    }));
+    ok(yr.callouts.includes(`p. ${wantPage}`), `${phase} Your reading evening shows exact chapter-5 page (${yr.callouts})`);
+    ok(yr.left.includes(`${wantLeft} page`), `${phase} Your reading remaining pages match exact total - page (${yr.left}, want ${wantLeft})`);
+
+    // 3. Reader foot & 4. Contents (#reader/t-moby-dick-5)
+    await page.evaluate(() => { location.hash = '#reader/t-moby-dick-5'; });
+    await page.waitForFunction(() => AX.state.page?.id === 't-moby-dick-5' && AX.state.page.bookPages?.certain, null, { timeout: 10000 });
+    const reader = await page.evaluate(() => ({
+      foot: document.querySelector('.read-n')?.textContent || '',
+      approx: document.querySelector('.read-n .read-approx') !== null,
+      total: AX.state.page.bookPages.total,
+      certain: AX.state.page.bookPages.certain,
+    }));
+    const wantFoot = `${lib.ch5Page.toLocaleString('en-US')} of ${totalStr}`;
+    equal([reader.foot, reader.approx, reader.total, reader.certain], [wantFoot, false, expected.total, true],
+      `${phase} Reader foot matches (${JSON.stringify(reader)} vs ${wantFoot})`);
+
+    await page.keyboard.press('c');
+    await page.waitForSelector('.page-panel:not([hidden]) .pp-row.chapter.here .pp-p');
+    const tocPage = await page.locator('.page-panel .pp-row.chapter.here .pp-p').textContent();
+    equal(tocPage, lib.ch5Page.toLocaleString('en-US'), `${phase} Contents chapter 5 page matches Reader foot & Library`);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.page-panel', { state: 'hidden' });
+  };
+
+  // Before restart: all four places agree on exact page & total.
+  await checkEverywhere(p, 'before restart');
+  await p.close();
+
+  // After restart on a new port: Library opened first, then Your reading, Reader foot, Contents — all agree!
+  const prevOrigin = t.base;
+  await t.restart({ newPort: true });
+  ok(t.base !== prevOrigin, 'restarted on a new port');
+  const q = await t.page('#library/w-moby-dick/details', { w: 1920, h: 1080, query: '?theme=proof&light=night', ready: '.bs-facts' });
+  await checkEverywhere(q, 'after restart');
+
+  // Leaving the Reader in Facing Pages for Library, the book's page, or Your reading must never overwrite cached counts
+  // from a detached 0x0 scroller — neither in memory nor across a restart on a new port.
+  await q.evaluate(() => { location.hash = '#reader/t-moby-dick-42'; });
+  await q.waitForFunction(() => AX.state.page?.id === 't-moby-dick-42');
+  await q.click('.read-foot button:text-is("Pages")');
+  await q.waitForSelector('.book.turned.spread');
+  await q.waitForFunction(() => AX.state.page.bookPages?.complete && AX.state.page.bookPages?.certain, null, { timeout: 25000 });
+  const facingTotal = await q.evaluate(() => AX.state.page.bookPages.total);
+  const facingStr = facingTotal.toLocaleString('en-US');
+  await waitForCondition(() => JSON.parse(fs.readFileSync(file, 'utf8')).some(r =>
+    r.id === 'w-moby-dick' && r.exact.every(Boolean) && r.exact.reduce((a, b) => a + b, 0) === facingTotal), 'facing count persisted');
+
+  for (const [label, dest, waitSel] of [
+    ['Library shelf', '#library', '.page.library .lib-title'],
+    ['book page', '#library/w-moby-dick/details', '.bs-facts'],
+    ['Your reading', '#your-reading', '.cd-book-title'],
+  ]) {
+    await q.evaluate((h) => { location.hash = h; }, dest);
+    await q.waitForSelector(waitSel);
+    await q.waitForTimeout(150);
+    const snap = await q.evaluate(async () => {
+      const { createBookPageModel } = await import('/ui/js/places/book-pages-count.js');
+      const pm = createBookPageModel(window.ALEXANDRIA.get('w-moby-dick'));
+      const rows = window.ALEXANDRIA_PAGE_COUNTS.filter(r => r.id === 'w-moby-dick');
+      return {
+        total: pm.total,
+        complete: pm.complete,
+        anyTinyLayout: rows.some(r => /:120x/.test(r.layout)),
+        facts: document.querySelector('.bs-facts')?.innerText || '',
+      };
+    });
+    equal([snap.total, snap.complete, snap.anyTinyLayout], [facingTotal, true, false],
+      `leaving Facing Pages to ${label} keeps exact count intact (${JSON.stringify(snap)})`);
+    if (dest.endsWith('/details')) ok(snap.facts.includes(`${facingStr} pages`) && !snap.facts.includes('~'), `book page shows ${facingStr} pages (${snap.facts})`);
+    // Return to Facing Pages before testing the next destination.
+    await q.evaluate(() => { location.hash = '#reader/t-moby-dick-42'; });
+    await q.waitForSelector('.book.turned.spread');
+    await q.waitForFunction((want) => AX.state.page?.id === 't-moby-dick-42' && AX.state.page.bookPages?.total === want && AX.state.page.bookPages?.certain, facingTotal);
+  }
+
+  // Going from a chapter in Facing Pages to Notes and pressing Back must keep the exact same spread numbers.
+  await q.keyboard.press('ArrowRight');
+  await q.waitForFunction(() => AX.state.page.flow.sheetIndex === 1 && !AX.state.page.flow.leafBusy);
+  const spreadBefore = await q.evaluate(() => ({
+    sheet: AX.state.page.flow.sheetIndex,
+    fl: document.querySelector('.leaf-folio.left .folio-num')?.textContent || '',
+    fr: document.querySelector('.leaf-folio.right .folio-num')?.textContent || '',
+    foot: document.querySelector('.read-n')?.textContent || '',
+  }));
+  ok(spreadBefore.fl && spreadBefore.foot.startsWith(spreadBefore.fl + ' of '),
+    `folio and foot agree in the same frame right after turning (${JSON.stringify(spreadBefore)})`);
+  await q.evaluate(() => { location.hash = '#human-memory'; });
+  await q.waitForSelector('.page.mind.nts');
+  await q.waitForTimeout(150);
+  await q.goBack();
+  await q.waitForSelector('.book.turned.spread');
+  await q.waitForFunction(() => AX.state.page?.id === 't-moby-dick-42' && AX.state.page.bookPages?.certain);
+  const spreadAfter = await q.evaluate(() => ({
+    sheet: AX.state.page.flow.sheetIndex,
+    fl: document.querySelector('.leaf-folio.left .folio-num')?.textContent || '',
+    fr: document.querySelector('.leaf-folio.right .folio-num')?.textContent || '',
+    foot: document.querySelector('.read-n')?.textContent || '',
+  }));
+  equal(spreadAfter, spreadBefore, `Notes -> Back keeps the exact same spread and page numbers (${JSON.stringify(spreadBefore)} vs ${JSON.stringify(spreadAfter)})`);
+  await q.close();
+
+  // Disk cache must still hold the exact facing layout after leaving, and agree after a new-port restart.
+  const savedAfterLeave = JSON.parse(fs.readFileSync(file, 'utf8')).filter(r => r.id === 'w-moby-dick');
+  ok(savedAfterLeave.length > 0 && savedAfterLeave.every(r => !/:120x/.test(r.layout)),
+    `no detached 0x0 layout saved on disk (${JSON.stringify(savedAfterLeave.map(r => r.layout))})`);
+  const originBefore2 = t.base;
+  await t.restart({ newPort: true });
+  ok(t.base !== originBefore2, 'restarted on another new port');
+  const q2 = await t.page('#library/w-moby-dick/details', { w: 1920, h: 1080, query: '?theme=proof&light=night', ready: '.bs-facts' });
+  const afterFacts = await q2.locator('.bs-facts').innerText();
+  ok(afterFacts.includes(`${facingStr} pages`) && !afterFacts.includes('~'), `after restart, book page still shows exact ${facingStr} pages (${afterFacts})`);
+  await q2.evaluate(() => { location.hash = '#reader/t-moby-dick-42'; });
+  await q2.waitForSelector('.book.turned.spread');
+  equal(await q2.evaluate(() => [AX.state.page.bookPages.total, AX.state.page.bookPages.certain]), [facingTotal, true],
+    'after restart, Facing Pages hits exact cache immediately');
+
+  // Opening the same book in 5 other themes/sizes with partial counts must never evict a settled complete layout.
+  const settledRow = JSON.parse(fs.readFileSync(file, 'utf8')).find(r => r.id === 'w-moby-dick' && r.exact.every(n => n != null));
+  ok(settledRow, 'settled complete row exists on disk');
+  for (let i = 0; i < 5; i++) {
+    const partialExact = settledRow.exact.map((n, idx) => (idx === 0 ? n : null));
+    const status = await q2.evaluate(async (payload) =>
+      (await fetch('/api/book-pages', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })).status,
+    {
+      id: settledRow.id,
+      key: `[999,"other-fp",${1200 + i * 20},800,1,20,1.56,66]`,
+      layout: `sp:${500 + i * 10}x640:200:310:justified:other${i}:139:1000`,
+      pages: settledRow.pages,
+      exact: partialExact,
+    });
+    equal(status, 200, `partial layout ${i} saved`);
+  }
+  const afterPartials = JSON.parse(fs.readFileSync(file, 'utf8')).filter(r => r.id === 'w-moby-dick');
+  ok(afterPartials.some(r => r.key === settledRow.key && r.exact.every(n => n != null)),
+    `settled complete layout survived 5 partial visits (${afterPartials.map(r => r.exact.filter(n => n == null).length)})`);
+
+  // If a cached offscreen count differs from live Facing Pages P.wordPages, opening the chapter reconciles it everywhere at once.
+  const ch42Idx = await q2.evaluate(() => AX.state.page.bookPages.locatePage(AX.state.page.bookPages.position().first).index);
+  const realCh42 = settledRow.exact[ch42Idx];
+  const skewedExact = settledRow.exact.slice();
+  skewedExact[ch42Idx] = realCh42 + 1;
+  const skewedPages = settledRow.pages.slice();
+  skewedPages[ch42Idx] = realCh42 + 1;
+  const skewStatus = await q2.evaluate(async (payload) =>
+    (await fetch('/api/book-pages', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })).status,
+  { ...settledRow, pages: skewedPages, exact: skewedExact });
+  equal(skewStatus, 200, 'skewed layout saved');
+  await q2.close();
+  const q3 = await t.page('#reader/t-moby-dick-42', { w: 1920, h: 1080, query: '?theme=proof&light=night', ready: '.book.turned.spread' });
+  await q3.waitForFunction((want) => AX.state.page?.id === 't-moby-dick-42' && AX.state.page.bookPages?.total === want, facingTotal, { timeout: 10000 });
+  const diskReconciled = JSON.parse(fs.readFileSync(file, 'utf8')).find(r => r.id === 'w-moby-dick' && r.key === settledRow.key);
+  equal(diskReconciled?.exact?.[ch42Idx], realCh42, `live Facing Pages reconciled cached count (${diskReconciled?.exact?.[ch42Idx]} vs ${realCh42})`);
+  await q3.close();
 });
 
 await t.finish();

@@ -216,6 +216,23 @@ try {
     assert.equal(keptPlace?.textId, textsB[0], `last place preserved on close: ${JSON.stringify(keptPlace)}`);
   });
 
+  await runner.check('Returning from Morning or after store.settled() reuses the suspended chapter DOM', async () => {
+    await page.evaluate((id) => { location.hash = '#reader/' + id; }, textsA[1]);
+    await page.waitForSelector('.book.reading-now.turned .blk');
+    await page.waitForTimeout(200);
+    await page.evaluate(() => { document.querySelector('.book.reading-now').__suspendedTag = 'kept-ch'; });
+
+    await page.evaluate(() => { location.hash = '#morning'; });
+    await page.waitForSelector('.page');
+    await page.evaluate(() => window.AX.store.settled());
+    await page.waitForTimeout(200);
+
+    await page.evaluate((id) => { location.hash = '#reader/' + id; }, textsA[1]);
+    await page.waitForSelector('.book.reading-now.turned .blk');
+    const reused = await page.evaluate(() => document.querySelector('.book.reading-now')?.__suspendedTag === 'kept-ch');
+    assert.ok(reused, 'expected suspended chapter DOM to be reused after Morning / store.settled()');
+  });
+
   await runner.check('Resuming a suspended Reader reconciles unsaved notes sent while away and new entries left in storage', async () => {
     await page.evaluate((id) => { location.hash = `#reader/${id}`; }, textsA[0]);
     await page.waitForFunction((id) => document.querySelector('.book.reading-now')?.dataset.text === id, textsA[0]);

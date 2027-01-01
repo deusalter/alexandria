@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The Library at any size (docs/design/frame.md): 3, 10, 80 and 500 books stand in the window at two sizes, are
 // reached by keys, and the chosen one is always in sight with its way in below it. By keys and wheel through 500: -b; the rest: -c.
-import { waitForCondition } from './ui-harness.mjs';
+import { nav, waitForCondition } from './ui-harness.mjs';
 import { runner, ok, open, wrong, title, onShelf, onTheShelf } from './helpers/library.mjs';
 
 await onTheShelf(async () => {
@@ -42,14 +42,14 @@ await onTheShelf(async () => {
   }); }));
 
   await runner.check('it opens by what you had open last, once you have opened something, and by nothing you did not choose', async () => {
-    const day = (n) => (Date.now() - n * 864e5) * 1000, place = { textId: 't', block: null, at: 0, book: 0 }, order = (p) => p.locator('.lib-lead h1 button').last().innerText();
+    const day = (n) => (Date.now() - n * 864e5) * 1000, place = { textId: 't', block: null, at: 0, book: 0 }, order = (p) => p.locator('.lib-lead h1 button').last().textContent();
     let p = await open(5, [1280, 800], {}); ok(/by date added/.test(await order(p)), 'nothing opened yet: ' + await order(p)); await p.close();
     const read = { 'place.w1': place, 'place.w3': place, 'place.w0': place, libSel: 'w2' }, keys = { 'place.w1': day(3), 'place.w3': day(0), 'place.w0': day(90), libSel: day(2) };
     p = await open(5, [1280, 800], read, '', keys); ok(/last opened first/.test(await order(p)), await order(p)); const shelf = await onShelf(p); ok(/^w3 w1 w0 w2 /.test(shelf), shelf + ': one you have read, on a day nobody knows, stands before those you have not');
     ok(await p.locator('.shelf [aria-selected=true]').getAttribute('id') === 'book-w3', 'what you opened since you chose is in hand');
     ok(/Today[^]*This week[^]*Earlier[^]*Not opened yet/.test(await p.locator('.shelf').innerText()), await p.locator('.shelf').innerText());
-    await p.getByRole('button', { name: /^Which books/ }).click(); await p.getByRole('menuitemradio', { name: 'Not opened yet' }).click(); await waitForCondition(async () => !/w[0-3]\b/.test(await onShelf(p)), 'opened books are not among them'); await p.close();
-    p = await open(5, [1280, 800], read, '', keys); await p.getByRole('button', { name: /^Order/ }).click(); await p.getByRole('menuitemradio', { name: 'by title' }).click(); await p.waitForFunction(() => /by title/.test(document.querySelector('.lib-lead').innerText)); ok(await p.locator('.shelf [aria-selected=true]').getAttribute('id') === 'book-w3', 'in another order it is still in hand'); await p.close();
+    await nav.libraryShow(p, 'Not opened yet'); await waitForCondition(async () => !/w[0-3]\b/.test(await onShelf(p)), 'opened books are not among them'); await p.close();
+    p = await open(5, [1280, 800], read, '', keys); await nav.libraryOrder(p, 'by title'); await p.waitForFunction(() => /by title/.test(document.querySelector('.lib-lead').textContent)); ok(await p.locator('.shelf [aria-selected=true]').getAttribute('id') === 'book-w3', 'in another order it is still in hand'); await p.close();
     p = await open(5, [1280, 800], { ...read, libSort: 'title' }, '', keys); ok(/by title/.test(await order(p)), 'what you chose stays'); ok(await p.locator('.shelf [aria-selected=true]').getAttribute('id') === 'book-w2', 'and so does the book in hand'); await p.close();
   });
 });
