@@ -566,6 +566,8 @@ try {
     assert.equal(dockReply.ws, 'pre-wrap', 'docked multi-paragraph Word comment must keep white-space: pre-wrap');
 
     // Close dock and widen back.
+    await page.keyboard.press('Escape');
+    await page.locator('.desk-dock').waitFor({ state: 'hidden', timeout: 5000 });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.waitForFunction(() => !document.querySelector('.writing-page')?.classList.contains('narrow'));
 
