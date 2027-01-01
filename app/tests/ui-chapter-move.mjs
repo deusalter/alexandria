@@ -96,7 +96,7 @@ try {
     is(JSON.parse(read('manuscripts/ms-tide/suggestions.json')).map((s) => s.chapter), [2], 'the changes beside it');
     is(read('memory/notes/see.md'), 'See [the flow](#studio/ms-tide/02).\n', 'the link');
     is(JSON.parse(read('summons/s-1.json')).anchor, { ref: 'ms-tide/02', workId: 'ms-tide' }, 'the question');
-    await waitForCondition(async () => (await page.locator('.cm-content').innerText()).includes('The words of Flow'), 'the page does not show it');
+    await waitForCondition(async () => (await page.locator('.cm-content').innerText()).includes('The words of Flow'), 'the page does not show it').catch(async (e) => { throw new Error(e.message + ' ::: page=' + JSON.stringify(await page.locator('.cm-content').innerText()) + ' disk=' + JSON.stringify(chapters('ms-tide')) + ' foot=' + JSON.stringify((await said()).slice(-200)) + ' url=' + page.url()); });
   });
 
   await runner.check('what cannot go along is said in one line before it moves, and restoring a brought version touches that chapter only', async () => {
