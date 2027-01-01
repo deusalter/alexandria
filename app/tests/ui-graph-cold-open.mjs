@@ -211,9 +211,10 @@ try {
       view: null,
     };
     fs.writeFileSync(placesFile, JSON.stringify(untidied));
-    await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#graph`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('#graph-host[data-state="ready"][data-graph="atlas"]', { timeout: 10000 });
-    const fUp = await (await page.locator('#graph-host iframe.graph-frame').elementHandle()).contentFrame();
+    const pageUp = await ctx.newPage();
+    await pageUp.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#graph`, { waitUntil: 'domcontentloaded' });
+    await pageUp.waitForSelector('#graph-host[data-state="ready"][data-graph="atlas"]', { timeout: 10000 });
+    const fUp = await (await pageUp.locator('#graph-host iframe.graph-frame').elementHandle()).contentFrame();
     await fUp.waitForFunction(() => window.graph?.atlas && !window.graph.atlas.moving && window.graph.atlas.tidied, null, { timeout: 15000 });
     const upgraded = await waitForCondition(() => {
       try {
@@ -236,9 +237,10 @@ try {
       view: null,
     };
     fs.writeFileSync(placesFile, JSON.stringify(pinned));
-    await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#graph`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('#graph-host[data-state="ready"][data-graph="atlas"]', { timeout: 10000 });
-    const fPin = await (await page.locator('#graph-host iframe.graph-frame').elementHandle()).contentFrame();
+    const pagePin = await ctx.newPage();
+    await pagePin.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#graph`, { waitUntil: 'domcontentloaded' });
+    await pagePin.waitForSelector('#graph-host[data-state="ready"][data-graph="atlas"]', { timeout: 10000 });
+    const fPin = await (await pagePin.locator('#graph-host iframe.graph-frame').elementHandle()).contentFrame();
     await fPin.waitForFunction(() => window.graph?.atlas && !window.graph.atlas.moving, null, { timeout: 15000 });
     const harborPos = await fPin.evaluate(() => {
       const a = window.graph.atlas;
@@ -287,17 +289,39 @@ try {
     const camBefore = await f.evaluate(() => ({ ...window.graph.atlas.cam }));
 
     releaseFresh();
-    await f.waitForFunction(() => window.graph?.atlas && !window.graph.atlas.skeleton && !window.graph.atlas.moving && window.graph.atlas.tidied, null, { timeout: 20000 });
+    await f.waitForFunction(() => window.graph?.atlas && !window.graph.atlas.skeleton && !window.graph.atlas.moving, null, { timeout: 20000 });
     await page.waitForTimeout(200);
     const after = await f.evaluate(() => {
       const a = window.graph.atlas;
       const qk = a.lands.findIndex((l) => l.id === 'Quarry');
-      return { cam: { ...a.cam }, quarryShut: a.arranged.shutSet().has(qk) };
+      return { cam: { ...a.cam }, quarryShut: a.arranged.shutSet().has(qk), tidied: a.tidied };
     });
 
     assert.equal(after.quarryShut, true, 'folder folded during skeleton must stay folded after reconciliation');
     assert.ok(Math.abs(after.cam.k - camBefore.k) < 0.001, `camera zoom moved after user touched it (${camBefore.k} -> ${after.cam.k})`);
     assert.ok(Math.hypot(after.cam.x - camBefore.x, after.cam.y - camBefore.y) < 1, 'camera position moved after user touched it');
+    assert.equal(after.tidied, false, 'tidy must wait for the next opening when the person zoomed while loading');
+
+    const placesFile = path.join(dir, '.alexandria', 'graph', 'atlas-places.json');
+    const savedSkipped = await waitForCondition(() => {
+      if (!fs.existsSync(placesFile)) return null;
+      try { return JSON.parse(fs.readFileSync(placesFile, 'utf8')); } catch { return null; }
+    }, 6000);
+    assert.ok(savedSkipped && savedSkipped.tidied !== true, 'places saved while tidy was skipped must not record tidied: true');
+
+    // Reopening untouched runs the deferred tidy pass and persists tidied: true.
+    const pageNext = await ctx.newPage();
+    await pageNext.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#graph`, { waitUntil: 'domcontentloaded' });
+    await pageNext.waitForSelector('#graph-host[data-state="ready"][data-graph="atlas"]', { timeout: 10000 });
+    const fNext = await (await pageNext.locator('#graph-host iframe.graph-frame').elementHandle()).contentFrame();
+    await fNext.waitForFunction(() => window.graph?.atlas && !window.graph.atlas.moving && window.graph.atlas.tidied, null, { timeout: 15000 });
+    const savedNext = await waitForCondition(() => {
+      try {
+        const j = JSON.parse(fs.readFileSync(placesFile, 'utf8'));
+        return j && j.tidied === true ? j : null;
+      } catch { return null; }
+    }, 6000);
+    assert.ok(savedNext?.tidied === true, 'next untouched opening must run tidy and persist tidied: true');
     await ctx.close();
   });
 

@@ -163,6 +163,7 @@ async function begin() {
     anyPinned = true;
     userMovedAny = true;
   });
+  let didTidy = Boolean(stays >= 0.5 && kept?.tidied === true);
   let needsUntidiedUpgrade = Boolean(stays >= 0.5 && kept && kept.tidied !== true && !userMovedAny);
   // When places cache is gone and a hand-placed land overlaps another, push unpinned lands apart once; pinned lands stay.
   if (!stays && anyPinned) {
@@ -482,7 +483,15 @@ async function begin() {
     moving = true;
     if (goal) worker.postMessage({ op: 'back', places: goal }, [goal.buffer]);
     goal = data.places;
-    if (tidy.length && data.alpha < tidy[0]) { tidy.shift(); together(goal); }
+    if (tidy.length && data.alpha < tidy[0]) {
+      if (userMovedAny || (!follows && followLand < 0)) {
+        tidy.length = 0;
+      } else {
+        tidy.shift();
+        together(goal);
+        if (tidy.length === 0) didTidy = true;
+      }
+    }
     if (follows && !drag && chosen < 0 && !still.matches) slow = 1;
     sched.nudge();
   };
@@ -569,16 +578,16 @@ async function begin() {
     if (moving || drag || !N || isSkeleton || tidy.length > 0) return;
     let far = keptAt ? 0 : 9;
     if (keptAt) for (let i = 0; i < 2 * N && far < 1; i++) far = Math.max(far, Math.abs(at[i] - keptAt[i]));
-    if (far < 1 && !needsUntidiedUpgrade) return;
+    if (far < 1 && !(needsUntidiedUpgrade && didTidy)) return;
     const keep = () => {
       const from = goal || at, r = v => Math.round(v * 10) / 10;
       keptAt = from.slice(0, 2 * N);
-      needsUntidiedUpgrade = false;
+      if (didTidy) needsUntidiedUpgrade = false;
       publishLayout(from);
       const body = JSON.stringify({
         nodes: Object.fromEntries(nodes.map((n, i) => [n.id, [r(from[2 * i]), r(from[2 * i + 1])]])),
         lands: Object.fromEntries(lands.map((l, k) => [l.id, [r(from[2 * (N + k)]), r(from[2 * (N + k) + 1]), !!l.pinned]])),
-        tidied: true,
+        ...(didTidy ? { tidied: true } : {}),
       });
       fetch(PLACES, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body }).catch(() => {}); // a place that is not kept is no loss
     };
@@ -1939,7 +1948,7 @@ async function begin() {
       outstanding();
 
       const pinnedNodes = arranged.pinnedNodes();
-      const shouldTidyNow = wasSkeleton && !nextSkeleton && (!stays || needsUntidiedUpgrade) && !userMovedAny;
+      const shouldTidyNow = wasSkeleton && !nextSkeleton && (!stays || needsUntidiedUpgrade) && !userMovedAny && (follows || followLand >= 0);
       if (shouldTidyNow) {
         tidy.length = 0;
         tidy.push(...(stays ? [0.16] : [0.42, 0.16]));
@@ -2013,7 +2022,7 @@ async function begin() {
       get updates() { return liveUpdates; },
       get maxUpdateMs() { return maxUpdateMs; },
       get skeleton() { return isSkeleton; },
-      get tidied() { return tidy.length === 0 && !isSkeleton; },
+      get tidied() { return didTidy && !isSkeleton; },
       update: applyLiveUpdate,
       cam, to, names, arranged, landMenu,
       openLandMenu: (k, x, y) => openLandMenuAt(k, x, y, canvas),
