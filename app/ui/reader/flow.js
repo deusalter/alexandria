@@ -3430,7 +3430,8 @@ export function makeFlow(scroller, o) {
     scroller.parentElement.classList.toggle('turning', type.turned); if (type.turned) scroller.scrollTop = 0; geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight; lastScale = geo.scale; lie(); facing.again();   // measured as it will stand: turned pages are higher than the scrolled one
     const P = active;
     facing.clear(null);
-    for (const [, Q] of pages) if (Q.page && Q !== P && type.turned && Q.page.isConnected) Q.page.remove();
+    // Turned pages take a long chapter in pieces: one brought while you scrolled is whole and in bands, and is brought again.
+    for (const [id, Q] of pages) if (Q.page && Q !== P && type.turned) { Q.page.remove(); if (!Q._chunked && Q.chapter.blocks.length >= CHUNK_THRESHOLD) pages.delete(id); }
     if (P?.page) {
       if (type.turned && P.chapter.blocks.length >= CHUNK_THRESHOLD) {
         initChunks(P);
