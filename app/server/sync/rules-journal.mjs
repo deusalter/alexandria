@@ -80,12 +80,117 @@ export function enclosingFolderClosedStamp(refOrKey, closedByKey) {
 }
 
 /**
+ * Pure check on a single rules doc: whether `doc` explicitly allows a note or folder key `rk`
+ * (most-specific `items` / `allow` rule along `rk` and its strict ancestor folders; deny wins on tie).
+ */
+export function docAllowsFiledKey(doc, rk) {
+  if (!isObject(doc) || !rk || (!rk.startsWith('note:') && !rk.startsWith('note-folder:'))) return true;
+  const closedKeys = new Set(
+    (Array.isArray(doc.items) ? doc.items : [])
+      .filter((x) => x && typeof x.ref === 'string')
+      .map((x) => ruleKeyOf(x.ref))
+  );
+  const allowKeys = new Set(
+    (Array.isArray(doc.allow) ? doc.allow : [])
+      .filter((x) => x && typeof x.ref === 'string')
+      .map((x) => ruleKeyOf(x.ref))
+  );
+  for (const candidate of [rk, ...ancestorFolderKeysOf(rk)]) {
+    if (closedKeys.has(candidate)) return false;
+    if (allowKeys.has(candidate)) return true;
+  }
+  for (const scope of ['all:linked-notes', 'all:notes', 'all:memory']) {
+    if (closedKeys.has(scope)) return false;
+  }
+  return true;
+}
+
+/**
  * Whether an opening of `refOrKey` at `openStamp` is older than (or equal to) the `closedAt`
  * of a closed folder that contains it. Used in one place for the journal, `allow`, and `opened`.
  */
 export function isSupersededByClosedFolder(refOrKey, openStamp, closedByKey) {
   const ancClosed = enclosingFolderClosedStamp(refOrKey, closedByKey);
   return ancClosed > 0 && openStamp <= ancClosed;
+}
+
+/**
+ * Whether a single doc closes a strict containing folder of `refOrKey` at `>= openStamp`
+ * AND denies `refOrKey` itself (i.e. did not retain an explicit allow override for it).
+ */
+export function docSupersedesByClosedFolder(doc, refOrKey, openStamp, docClosedByKey = null) {
+  const rk = ruleKeyOf(refOrKey);
+  if (!rk || (!rk.startsWith('note:') && !rk.startsWith('note-folder:'))) return false;
+  let closedMap = docClosedByKey;
+  if (!closedMap) {
+    closedMap = new Map();
+    if (Array.isArray(doc?.items)) {
+      for (const x of doc.items) {
+        if (!x || typeof x.ref !== 'string') continue;
+        const k = ruleKeyOf(x.ref);
+        const s = parseStampMs(x.closedAt);
+        if (s > (closedMap.get(k) || 0)) closedMap.set(k, s);
+      }
+    }
+  }
+  if (!isSupersededByClosedFolder(rk, openStamp, closedMap)) return false;
+  return !docAllowsFiledKey(doc, rk);
+}
+
+/**
+ * Parse one entry from `doc.opened[key]` into normalized `{ ref, stamp, numbered, shared }` objects.
+ * Supports plain ISO strings, `{ at, numbered?, shared? }` objects, and arrays of either.
+ */
+export function parseOpenedEntries(key, val) {
+  const nk = ruleKeyOf(key);
+  if (!nk || val == null) return [];
+  const list = Array.isArray(val) ? val : [val];
+  const out = [];
+  for (const item of list) {
+    if (typeof item === 'string' || typeof item === 'number') {
+      const s = parseStampMs(item);
+      if (s > 0) out.push({ ref: nk, stamp: s, numbered: null, shared: null });
+    } else if (isObject(item)) {
+      const s = parseStampMs(item.at ?? item.openedAt ?? item.stamp);
+      if (s > 0) {
+        out.push({
+          ref: nk,
+          stamp: s,
+          numbered: isObject(item.numbered) ? { ...item.numbered } : null,
+          shared: Array.isArray(item.shared) && item.shared.length ? [...new Set(item.shared)].sort() : null,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Serialize a list of `{ ref, stamp, numbered, shared }` entries for one `doc.opened[key]` slot.
+ * Non-chapter entries and unnumbered/unshared entries serialize as a plain ISO string; numbered or
+ * shared chapter entries serialize as `{ at, numbered?, shared? }`. Multiple distinct chapters under
+ * one bare key serialize as a deterministically sorted array.
+ */
+export function serializeOpenedEntries(entries) {
+  const valid = (Array.isArray(entries) ? entries : []).filter((e) => e && parseStampMs(e.stamp) > 0);
+  if (!valid.length) return null;
+  const formatted = valid.map((e) => {
+    const at = formatStampIso(parseStampMs(e.stamp));
+    const hasNum = isObject(e.numbered) && Object.keys(e.numbered).length > 0;
+    const hasShared = Array.isArray(e.shared) && e.shared.length > 0;
+    if (!hasNum && !hasShared) return at;
+    return {
+      at,
+      ...(hasNum ? { numbered: e.numbered } : {}),
+      ...(hasShared ? { shared: [...new Set(e.shared)].sort() } : {}),
+    };
+  });
+  if (formatted.length === 1) return formatted[0];
+  return formatted.sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : JSON.stringify(a) > JSON.stringify(b) ? 1 : 0));
+}
+
+export function isChapterRuleRef(ref) {
+  return typeof ref === 'string' && CHAPTER_PARTS_RE.test(wholeRef(ref));
 }
 
 /**
@@ -192,11 +297,25 @@ function normalizeJournal(raw) {
       const ref = typeof v.ref === 'string' && v.ref.trim() ? wholeRef(v.ref) : null;
       if (!ref) continue;
       if (state === 'closed') {
-        const entry = isObject(v.entry) && typeof v.entry.ref === 'string'
-          ? { ...v.entry, ref: wholeRef(v.entry.ref) }
-          : { ref, kind: 'item', label: ref };
-        if (stamp > 0) entry.closedAt = formatStampIso(stamp);
-        entries[k] = { ref, state: 'closed', stamp, entry };
+        const revokeOnly = Boolean(v.revokeOnly);
+        const retainedAllow = Array.isArray(v.retainedAllow)
+          ? [...new Set(v.retainedAllow.filter((r) => typeof r === 'string' && r).map(ruleKeyOf))]
+          : null;
+        if (revokeOnly) {
+          entries[k] = { ref, state: 'closed', stamp, revokeOnly: true };
+        } else {
+          const entry = isObject(v.entry) && typeof v.entry.ref === 'string'
+            ? { ...v.entry, ref: wholeRef(v.entry.ref) }
+            : { ref, kind: 'item', label: ref };
+          if (stamp > 0) entry.closedAt = formatStampIso(stamp);
+          entries[k] = {
+            ref,
+            state: 'closed',
+            stamp,
+            entry,
+            ...(retainedAllow?.length ? { retainedAllow } : {}),
+          };
+        }
       } else {
         const allowEntry = isObject(v.allowEntry) && typeof v.allowEntry.ref === 'string'
           ? { ...v.allowEntry, ref: wholeRef(v.allowEntry.ref), ...(stamp > 0 ? { openedAt: formatStampIso(stamp) } : {}) }
@@ -237,6 +356,7 @@ function cloneJournal(j) {
       ...v,
       ...(v.entry ? { entry: { ...v.entry } } : {}),
       ...(v.allowEntry ? { allowEntry: { ...v.allowEntry } } : {}),
+      ...(Array.isArray(v.retainedAllow) ? { retainedAllow: [...v.retainedAllow] } : {}),
       ...(isObject(v.numbered) ? { numbered: { ...v.numbered } } : {}),
       ...(Array.isArray(v.shared) ? { shared: [...v.shared] } : {}),
     };
@@ -328,6 +448,14 @@ export function docStampsForKey(key, doc, targetRule = null) {
       }
     }
   }
+  if (isObject(doc.closed)) {
+    for (const [k, v] of Object.entries(doc.closed)) {
+      if (!target && ruleKeyOf(k) === key) {
+        const s = parseStampMs(v);
+        if (s > closed) closed = s;
+      }
+    }
+  }
   if (Array.isArray(doc.allow)) {
     for (const x of doc.allow) {
       if (!x || typeof x.ref !== 'string') continue;
@@ -339,17 +467,11 @@ export function docStampsForKey(key, doc, targetRule = null) {
     }
   }
   if (isObject(doc.opened)) {
-    const canMatchOpened =
-      !target ||
-      ((!isObject(target.numbered) ||
-        (Object.keys(target.numbered).length === 1 && target.numbered.first === chMatch[2])) &&
-        !(Array.isArray(target.shared) && target.shared.length));
-    if (canMatchOpened) {
-      for (const [k, v] of Object.entries(doc.opened)) {
-        if (ruleKeyOf(k) === key) {
-          const s = parseStampMs(v);
-          if (s > open) open = s;
-        }
+    for (const [k, v] of Object.entries(doc.opened)) {
+      if (!target && ruleKeyOf(k) !== key) continue;
+      for (const entry of parseOpenedEntries(k, v)) {
+        const matches = target ? sameChapterRule(target, entry) : true;
+        if (matches && entry.stamp > open) open = entry.stamp;
       }
     }
   }
@@ -398,7 +520,14 @@ function maxDocStamp(doc) {
     }
   }
   if (isObject(doc.opened)) {
-    for (const v of Object.values(doc.opened)) {
+    for (const [k, v] of Object.entries(doc.opened)) {
+      for (const entry of parseOpenedEntries(k, v)) {
+        if (entry.stamp > max) max = entry.stamp;
+      }
+    }
+  }
+  if (isObject(doc.closed)) {
+    for (const v of Object.values(doc.closed)) {
       const s = parseStampMs(v);
       if (s > max) max = s;
     }
@@ -408,16 +537,21 @@ function maxDocStamp(doc) {
 
 /**
  * Pure monotonic stamp for an explicit user press on `key`:
- * max(nowMs, highestKnownStampForKey + 1, journal.highWater + 1), ensuring every press strictly
- * supersedes every prior state known to this computer regardless of clock skew or missing files.
+ * max(nowMs, highestKnownStampForKey + 1, journal.highWater + 1, maxDocStamp(observed docs) + 1),
+ * ensuring every press strictly supersedes every prior state known to this computer regardless of
+ * clock skew or missing files.
  */
 export function nextPressStamp(key, docs = [], journal = null, nowMs = Date.now()) {
   const now = Number.isFinite(nowMs) ? Math.trunc(nowMs) : Date.now();
-  const highest = Math.max(highestStampForKey(key, docs, journal), parseStampMs(journal?.highWater));
+  let highest = Math.max(highestStampForKey(key, docs, journal), parseStampMs(journal?.highWater));
+  for (const doc of docs) {
+    const s = maxDocStamp(doc);
+    if (s > highest) highest = s;
+  }
   return Math.max(now, highest + 1);
 }
 
-function buildCanonicalRulesDoc(nextDoc, { items, allow, updatedIso, opened }) {
+function buildCanonicalRulesDoc(nextDoc, { items, allow, updatedIso, opened, closed }) {
   const out = {
     version: 1,
     ...(updatedIso !== undefined ? { updated: updatedIso } : {}),
@@ -428,6 +562,7 @@ function buildCanonicalRulesDoc(nextDoc, { items, allow, updatedIso, opened }) {
       : {}),
     ...(nextDoc?.sharedNotesClosedOnce ? { sharedNotesClosedOnce: true } : {}),
     ...(opened ? { opened } : {}),
+    ...(closed ? { closed } : {}),
   };
   if (isObject(nextDoc)) {
     for (const [k, v] of Object.entries(nextDoc)) {
@@ -438,7 +573,8 @@ function buildCanonicalRulesDoc(nextDoc, { items, allow, updatedIso, opened }) {
         k === 'allow' ||
         k === 'allowedUnisolatedAgents' ||
         k === 'sharedNotesClosedOnce' ||
-        k === 'opened'
+        k === 'opened' ||
+        k === 'closed'
       ) {
         continue;
       }
@@ -451,27 +587,72 @@ function buildCanonicalRulesDoc(nextDoc, { items, allow, updatedIso, opened }) {
 /**
  * Pure: apply explicit user presses (`closedRefs`, `openedRefs`) to `nextDoc` and `journal`,
  * stamping each pressed path ONCE with `nextPressStamp(key, knownDocs, journal, nowMs)`.
+ * Never promotes `openedAt` on unrelated retained allowances.
  * Returns `{ doc, journal, maxStamp }`.
  */
 export function applyPressToDocAndJournal(
   nextDoc,
   knownDocs,
   journal,
-  { closedRefs = [], openedRefs = [], beforeDoc = null, nowMs = Date.now() } = {}
+  { closedRefs = [], openedRefs = [], beforeDoc = null, chapterMetaByKey = null, nowMs = Date.now() } = {}
 ) {
   const j = journal ? cloneJournal(journal) : emptyJournal();
   const now = Number.isFinite(nowMs) ? Math.trunc(nowMs) : Date.now();
   const items = Array.isArray(nextDoc?.items) ? nextDoc.items.map((x) => ({ ...x })) : [];
   const allow = Array.isArray(nextDoc?.allow) ? nextDoc.allow.map((x) => ({ ...x })) : [];
-  const opened = {};
+  const openedMap = new Map(); // ruleKey -> Array<{ ref, stamp, numbered, shared }>
   if (isObject(nextDoc?.opened)) {
     for (const [k, v] of Object.entries(nextDoc.opened)) {
+      const nk = ruleKeyOf(k);
+      if (!nk) continue;
+      const kept = parseOpenedEntries(nk, v).filter((e) => now - e.stamp <= OPENED_RETENTION_MS);
+      if (kept.length) openedMap.set(nk, kept);
+    }
+  }
+  const closedMarks = {};
+  if (isObject(nextDoc?.closed)) {
+    for (const [k, v] of Object.entries(nextDoc.closed)) {
+      const nk = ruleKeyOf(k);
       const s = parseStampMs(v);
-      if (s > 0 && now - s <= OPENED_RETENTION_MS) {
-        opened[ruleKeyOf(k)] = formatStampIso(s);
+      if (nk && s > 0 && now - s <= OPENED_RETENTION_MS) {
+        closedMarks[nk] = formatStampIso(s);
       }
     }
   }
+
+  const removeOpenedMatch = (key, targetRule) => {
+    if (!openedMap.has(key)) return;
+    if (!CHAPTER_PARTS_RE.test(key)) {
+      openedMap.delete(key);
+      return;
+    }
+    const target = targetRule || { ref: key };
+    const rest = openedMap.get(key).filter((e) => !sameChapterRule(target, e));
+    if (rest.length) openedMap.set(key, rest);
+    else openedMap.delete(key);
+  };
+
+  const upsertOpenedEntry = (key, entry) => {
+    if (!CHAPTER_PARTS_RE.test(key)) {
+      openedMap.set(key, [entry]);
+      return;
+    }
+    const list = openedMap.get(key) ? [...openedMap.get(key)] : [];
+    const idx = list.findIndex((e) => sameChapterRule(e, entry));
+    if (idx >= 0) list[idx] = entry;
+    else list.push(entry);
+    openedMap.set(key, list);
+  };
+
+  const retainedAllowUnderFolder = (folderKey) => {
+    if (!folderKey.startsWith('note-folder:')) return [];
+    const out = [];
+    for (const a of allow) {
+      const ak = ruleKeyOf(a?.ref);
+      if (ak && ancestorFolderKeysOf(ak).includes(folderKey)) out.push(ak);
+    }
+    return [...new Set(out)].sort();
+  };
 
   let maxStamp = Math.max(now, parseStampMs(nextDoc?.updated));
   const seenClosed = new Set();
@@ -484,7 +665,6 @@ export function applyPressToDocAndJournal(
     if (stamp > maxStamp) maxStamp = stamp;
     if (stamp > j.highWater) j.highWater = stamp;
 
-    delete opened[key];
     for (let i = allow.length - 1; i >= 0; i -= 1) {
       if (ruleKeyOf(allow[i]?.ref) === key) allow.splice(i, 1);
     }
@@ -495,15 +675,37 @@ export function applyPressToDocAndJournal(
         if (!matchedItem) matchedItem = item;
       }
     }
+    removeOpenedMatch(key, matchedItem || { ref: rawRef });
+
+    // Remove `key` from any earlier closed folder's `retainedAllow` list in the journal.
+    for (const rec of Object.values(j.entries)) {
+      if (rec?.state === 'closed' && Array.isArray(rec.retainedAllow)) {
+        const nextRetained = rec.retainedAllow.filter((r) => r !== key);
+        if (nextRetained.length) rec.retainedAllow = nextRetained;
+        else delete rec.retainedAllow;
+      }
+    }
+
     if (matchedItem) {
+      delete closedMarks[key];
+      const retainedAllow = retainedAllowUnderFolder(key);
       j.entries[key] = {
         ref: wholeRef(matchedItem.ref),
         state: 'closed',
         stamp,
         entry: { ...matchedItem, ref: wholeRef(matchedItem.ref), closedAt: stampIso },
+        ...(retainedAllow.length ? { retainedAllow } : {}),
       };
-    } else if (j.entries[key]?.state === 'open') {
-      delete j.entries[key];
+    } else {
+      // Revoking an explicit allowance without adding a visible item (e.g. DELETE ?allow=1):
+      // record the closing stamp in `closed` and in the journal so stale copies cannot reopen it.
+      closedMarks[key] = stampIso;
+      j.entries[key] = {
+        ref: wholeRef(rawRef),
+        state: 'closed',
+        stamp,
+        revokeOnly: true,
+      };
     }
   }
 
@@ -518,7 +720,7 @@ export function applyPressToDocAndJournal(
     if (stamp > maxStamp) maxStamp = stamp;
     if (stamp > j.highWater) j.highWater = stamp;
 
-    opened[key] = stampIso;
+    delete closedMarks[key];
     let matchedAllow = null;
     for (const a of allow) {
       if (ruleKeyOf(a?.ref) === key) {
@@ -529,13 +731,30 @@ export function applyPressToDocAndJournal(
     const beforeItem = !matchedAllow && CHAPTER_PARTS_RE.test(key) && Array.isArray(beforeDoc?.items)
       ? beforeDoc.items.find((x) => x && typeof x.ref === 'string' && ruleKeyOf(x.ref) === key)
       : null;
+    const meta = (isObject(chapterMetaByKey) && chapterMetaByKey[key]) || null;
+    const numbered = isObject(matchedAllow?.numbered)
+      ? { ...matchedAllow.numbered }
+      : isObject(beforeItem?.numbered)
+        ? { ...beforeItem.numbered }
+        : isObject(meta?.numbered)
+          ? { ...meta.numbered }
+          : null;
+    const shared = Array.isArray(matchedAllow?.shared) && matchedAllow.shared.length
+      ? [...matchedAllow.shared]
+      : Array.isArray(beforeItem?.shared) && beforeItem.shared.length
+        ? [...beforeItem.shared]
+        : Array.isArray(meta?.shared) && meta.shared.length
+          ? [...meta.shared]
+          : null;
+
+    upsertOpenedEntry(key, { ref: key, stamp, numbered, shared });
     j.entries[key] = {
       ref: wholeRef(rawRef),
       state: 'open',
       stamp,
       ...(matchedAllow ? { allowEntry: { ...matchedAllow, ref: wholeRef(matchedAllow.ref), openedAt: stampIso } } : {}),
-      ...(isObject(beforeItem?.numbered) ? { numbered: { ...beforeItem.numbered } } : {}),
-      ...(Array.isArray(beforeItem?.shared) ? { shared: [...beforeItem.shared] } : {}),
+      ...(numbered ? { numbered } : {}),
+      ...(shared ? { shared } : {}),
     };
   }
 
@@ -565,16 +784,18 @@ export function applyPressToDocAndJournal(
     }
     for (const [k, item] of afterItemMap.entries()) {
       if (seenClosed.has(k)) continue;
-      if (!beforeItemKeys.has(k) || Object.prototype.hasOwnProperty.call(opened, k) || j.entries[k]?.state === 'open') {
+      if (!beforeItemKeys.has(k) || openedMap.has(k) || j.entries[k]?.state === 'open') {
         const stamp = nextPressStamp(k, [...knownDocs, nextDoc], j, now);
         item.closedAt = formatStampIso(stamp);
         if (stamp > maxStamp) maxStamp = stamp;
         if (stamp > j.highWater) j.highWater = stamp;
-        delete opened[k];
+        removeOpenedMatch(k, item);
+        delete closedMarks[k];
         if (j.entries[k]?.state === 'open') delete j.entries[k];
-      } else if (j.entries[k]?.state === 'closed') {
+      } else if (j.entries[k]?.state === 'closed' && !j.entries[k].revokeOnly) {
         const stamp = parseStampMs(item.closedAt) || j.entries[k].stamp;
         j.entries[k] = {
+          ...j.entries[k],
           ref: wholeRef(item.ref),
           state: 'closed',
           stamp,
@@ -583,13 +804,13 @@ export function applyPressToDocAndJournal(
       }
     }
     for (const k of beforeItemKeys) {
-      if (!afterItemMap.has(k) && !seenClosed.has(k) && j.entries[k]?.state === 'closed') {
+      if (!afterItemMap.has(k) && !seenClosed.has(k) && j.entries[k]?.state === 'closed' && !j.entries[k].revokeOnly) {
         delete j.entries[k];
       }
     }
     for (const k of beforeAllowKeys) {
       if (!afterAllowMap.has(k) && !seenOpened.has(k)) {
-        delete opened[k];
+        openedMap.delete(k);
         if (j.entries[k]?.state === 'open') {
           delete j.entries[k];
         }
@@ -597,9 +818,9 @@ export function applyPressToDocAndJournal(
     }
   }
 
-  // Keep any `allow` entry explicitly retained in `nextDoc.allow` (e.g. a pre-existing inner override
-  // kept when closing `note-folder:.`) stamped strictly above its closed containing folder, and drop
-  // any remaining `opened` mark or open journal entry older than a closed containing folder.
+  // Drop any remaining `opened` mark or open journal entry that is NOT retained in `allow` and is
+  // superseded by a closed containing folder in this doc (never promoting `allowEntry.openedAt`).
+  const currentDocView = { items, allow };
   const closedByKey = new Map();
   for (const item of items) {
     const k = ruleKeyOf(item?.ref);
@@ -607,47 +828,45 @@ export function applyPressToDocAndJournal(
     const s = parseStampMs(item.closedAt);
     if (s > (closedByKey.get(k) || 0)) closedByKey.set(k, s);
   }
-  for (const allowEntry of allow) {
-    const aKey = ruleKeyOf(allowEntry?.ref);
-    if (!aKey) continue;
-    const ancClosed = enclosingFolderClosedStamp(aKey, closedByKey);
-    if (ancClosed > 0 && parseStampMs(allowEntry.openedAt) <= ancClosed) {
-      if (ancClosed > j.highWater) j.highWater = ancClosed;
-      const stamp = nextPressStamp(aKey, [...knownDocs, nextDoc], j, now);
-      const stampIso = formatStampIso(stamp);
-      if (stamp > maxStamp) maxStamp = stamp;
-      if (stamp > j.highWater) j.highWater = stamp;
-      allowEntry.openedAt = stampIso;
-      opened[aKey] = stampIso;
-      if (j.entries[aKey]?.state === 'open') {
-        j.entries[aKey] = {
-          ...j.entries[aKey],
-          stamp,
-          allowEntry: { ...allowEntry, ref: wholeRef(allowEntry.ref), openedAt: stampIso },
-        };
-      }
-    }
-  }
-  for (const k of Object.keys(opened)) {
-    if (isSupersededByClosedFolder(k, parseStampMs(opened[k]), closedByKey)) {
-      delete opened[k];
-    }
+  for (const [k, list] of [...openedMap.entries()]) {
+    if (CHAPTER_PARTS_RE.test(k)) continue;
+    const kept = list.filter((e) => !docSupersedesByClosedFolder(currentDocView, k, e.stamp, closedByKey));
+    if (kept.length) openedMap.set(k, kept);
+    else openedMap.delete(k);
   }
   for (const [k, rec] of Object.entries(j.entries)) {
-    if (rec?.state === 'open' && isSupersededByClosedFolder(k, parseStampMs(rec.stamp), closedByKey)) {
+    if (rec?.state === 'open' && !CHAPTER_PARTS_RE.test(k) && docSupersedesByClosedFolder(currentDocView, k, parseStampMs(rec.stamp), closedByKey)) {
       delete j.entries[k];
     }
   }
 
-  const sortedOpenedKeys = Object.keys(opened).sort();
-  const sortedOpened = sortedOpenedKeys.length
-    ? Object.fromEntries(sortedOpenedKeys.map((k) => [k, opened[k]]))
+  const sortedOpenedKeys = [...openedMap.keys()].sort();
+  const sortedOpenedObj = {};
+  for (const k of sortedOpenedKeys) {
+    const ser = serializeOpenedEntries(openedMap.get(k));
+    if (ser !== null) sortedOpenedObj[k] = ser;
+  }
+  const sortedOpened = Object.keys(sortedOpenedObj).length ? sortedOpenedObj : null;
+
+  for (const item of items) {
+    const k = ruleKeyOf(item?.ref);
+    if (k) delete closedMarks[k];
+  }
+  for (const a of allow) {
+    const k = ruleKeyOf(a?.ref);
+    if (k) delete closedMarks[k];
+  }
+  const sortedClosedKeys = Object.keys(closedMarks).sort();
+  const sortedClosed = sortedClosedKeys.length
+    ? Object.fromEntries(sortedClosedKeys.map((k) => [k, closedMarks[k]]))
     : null;
+
   const outDoc = buildCanonicalRulesDoc(nextDoc, {
     items,
     allow,
     updatedIso: formatStampIso(maxStamp),
     opened: sortedOpened,
+    closed: sortedClosed,
   });
 
   if (maxStamp > j.highWater) j.highWater = maxStamp;
@@ -711,7 +930,7 @@ export function retireJournalFromExternalDocs(journal, docsWithHashes) {
             : (open >= rec.stamp && open > 0) ||
               (closed >= rec.stamp && closed > 0) ||
               unstampedClosed ||
-              isSupersededByClosedFolder(key, rec.stamp, externalClosedMaps[i]);
+              docSupersedesByClosedFolder(doc, key, rec.stamp, externalClosedMaps[i]);
         if (settled) {
           delete base.entries[key];
           changed = true;
@@ -731,7 +950,7 @@ export function applyLocalRulesPress(
   archiveDir,
   beforeDoc,
   nextDoc,
-  { closedRefs = [], openedRefs = [], extraDocs = [], nowMs = Date.now() } = {}
+  { closedRefs = [], openedRefs = [], extraDocs = [], chapterMetaByKey = null, nowMs = Date.now() } = {}
 ) {
   const journal = readJournalSync(archiveDir) || emptyJournal();
   const knownDocs = [beforeDoc, ...extraDocs].filter(isObject);
@@ -739,6 +958,7 @@ export function applyLocalRulesPress(
     closedRefs,
     openedRefs,
     beforeDoc,
+    chapterMetaByKey,
     nowMs,
   });
   writeJournalSync(archiveDir, nextJournal, nowMs);
@@ -815,10 +1035,20 @@ export function stampAddedClosings(archiveDir, beforeDoc, nextDoc, { nowMs = Dat
   }
   const afterItemKeys = new Set(afterItemMap.keys());
   const afterAllowKeys = new Set(afterAllowMap.keys());
-  const nextOpened = {};
+  const nextOpenedMap = new Map();
   if (isObject(nextDoc.opened)) {
     for (const [k, v] of Object.entries(nextDoc.opened)) {
-      if (typeof v === 'string' && v) nextOpened[ruleKeyOf(k)] = v;
+      const nk = ruleKeyOf(k);
+      const parsed = parseOpenedEntries(nk, v);
+      if (nk && parsed.length) nextOpenedMap.set(nk, parsed);
+    }
+  }
+  const nextClosedMarks = {};
+  if (isObject(nextDoc.closed)) {
+    for (const [k, v] of Object.entries(nextDoc.closed)) {
+      const nk = ruleKeyOf(k);
+      const s = parseStampMs(v);
+      if (nk && s > 0) nextClosedMarks[nk] = formatStampIso(s);
     }
   }
 
@@ -836,17 +1066,24 @@ export function stampAddedClosings(archiveDir, beforeDoc, nextDoc, { nowMs = Dat
     const key = ruleKeyOf(item?.ref);
     if (!key) continue;
     const isNew = !beforeKeys.has(key);
-    const hasOpened = Object.prototype.hasOwnProperty.call(nextOpened, key);
+    const hasOpened = nextOpenedMap.has(key);
     const hasOpenJournal = Boolean(journal?.entries?.[key]?.state === 'open');
     if (isNew || hasOpened || hasOpenJournal) {
       const stamp = mintStamp(key);
       item.closedAt = formatStampIso(stamp);
-      delete nextOpened[key];
+      if (CHAPTER_PARTS_RE.test(key)) {
+        const rest = (nextOpenedMap.get(key) || []).filter((e) => !sameChapterRule(item, e));
+        if (rest.length) nextOpenedMap.set(key, rest);
+        else nextOpenedMap.delete(key);
+      } else {
+        nextOpenedMap.delete(key);
+      }
+      delete nextClosedMarks[key];
       if (hasOpenJournal) {
         delete journal.entries[key];
         journalDirty = true;
       }
-    } else if (journal?.entries?.[key]?.state === 'closed') {
+    } else if (journal?.entries?.[key]?.state === 'closed' && !journal.entries[key].revokeOnly) {
       const stamp = parseStampMs(item.closedAt) || journal.entries[key].stamp;
       const updatedEntry = {
         ...item,
@@ -855,6 +1092,7 @@ export function stampAddedClosings(archiveDir, beforeDoc, nextDoc, { nowMs = Dat
       };
       if (JSON.stringify(journal.entries[key].entry) !== JSON.stringify(updatedEntry)) {
         journal.entries[key] = {
+          ...journal.entries[key],
           ref: wholeRef(item.ref),
           state: 'closed',
           stamp,
@@ -865,7 +1103,24 @@ export function stampAddedClosings(archiveDir, beforeDoc, nextDoc, { nowMs = Dat
     }
   }
 
+  // Carry `closed` revoke marks across renames, keeping their original stamp.
+  if (Array.isArray(moves) && moves.length) {
+    for (const [oldKey, stampIso] of Object.entries({ ...nextClosedMarks })) {
+      const destRef = movedRefFor(oldKey, moves);
+      if (!destRef) continue;
+      const newKey = ruleKeyOf(destRef);
+      if (!newKey || newKey === oldKey) continue;
+      const prevStamp = parseStampMs(nextClosedMarks[newKey]);
+      const movedStamp = parseStampMs(stampIso);
+      if (movedStamp > prevStamp && !afterItemKeys.has(newKey)) {
+        nextClosedMarks[newKey] = formatStampIso(movedStamp);
+      }
+      delete nextClosedMarks[oldKey];
+    }
+  }
+
   // Carry local journal entries across renames onto their new paths instead of dropping them.
+  // Never promote an inner opening's stamp: preserve its original user-press stamp.
   if (journal && Array.isArray(moves) && moves.length) {
     const snapshot = Object.entries(journal.entries);
     for (const [oldKey, rec] of snapshot) {
@@ -874,7 +1129,18 @@ export function stampAddedClosings(archiveDir, beforeDoc, nextDoc, { nowMs = Dat
       if (!destRef) continue;
       const newKey = ruleKeyOf(destRef);
       if (!newKey || newKey === oldKey) continue;
-      if (rec.state === 'closed') {
+      if (rec.state === 'closed' && rec.revokeOnly) {
+        if (!afterItemKeys.has(newKey)) {
+          const stamp = parseStampMs(rec.stamp);
+          if (stamp > 0) {
+            nextClosedMarks[newKey] = formatStampIso(stamp);
+            journal.entries[newKey] = { ref: wholeRef(destRef), state: 'closed', stamp, revokeOnly: true };
+            journalDirty = true;
+          }
+        }
+        delete journal.entries[oldKey];
+        journalDirty = true;
+      } else if (rec.state === 'closed') {
         const destItem = afterItemMap.get(newKey);
         if (!destItem) continue;
         let stamp = parseStampMs(destItem.closedAt);
@@ -882,7 +1148,11 @@ export function stampAddedClosings(archiveDir, beforeDoc, nextDoc, { nowMs = Dat
           stamp = mintStamp(newKey);
           destItem.closedAt = formatStampIso(stamp);
         }
-        delete nextOpened[newKey];
+        nextOpenedMap.delete(newKey);
+        delete nextClosedMarks[newKey];
+        const retainedAllow = newKey.startsWith('note-folder:')
+          ? [...new Set(allow.map((a) => ruleKeyOf(a?.ref)).filter((ak) => ak && ancestorFolderKeysOf(ak).includes(newKey)))].sort()
+          : [];
         const nextEntry = {
           ...destItem,
           ref: wholeRef(destItem.ref),
@@ -893,42 +1163,42 @@ export function stampAddedClosings(archiveDir, beforeDoc, nextDoc, { nowMs = Dat
           !prevDest ||
           prevDest.state !== 'closed' ||
           prevDest.stamp !== stamp ||
-          JSON.stringify(prevDest.entry) !== JSON.stringify(nextEntry)
+          JSON.stringify(prevDest.entry) !== JSON.stringify(nextEntry) ||
+          JSON.stringify(prevDest.retainedAllow || []) !== JSON.stringify(retainedAllow)
         ) {
           journal.entries[newKey] = {
             ref: wholeRef(destItem.ref),
             state: 'closed',
             stamp,
             entry: nextEntry,
+            ...(retainedAllow.length ? { retainedAllow } : {}),
           };
           journalDirty = true;
         }
       } else if (rec.state === 'open' && !afterItemKeys.has(newKey)) {
         const destAllow = afterAllowMap.get(newKey);
         if (!destAllow) continue;
-        let stamp = parseStampMs(destAllow.openedAt) || parseStampMs(rec.stamp);
-        if (stamp <= 0) {
-          stamp = mintStamp(newKey);
-        }
-        const stampIso = formatStampIso(stamp);
-        destAllow.openedAt = stampIso;
-        nextOpened[newKey] = stampIso;
-        if (stamp > maxStamp) maxStamp = stamp;
-        const nextAllow = { ...destAllow, ref: wholeRef(destAllow.ref), openedAt: stampIso };
-        const prevDest = journal.entries[newKey];
-        if (
-          !prevDest ||
-          prevDest.state !== 'open' ||
-          prevDest.stamp !== stamp ||
-          JSON.stringify(prevDest.allowEntry) !== JSON.stringify(nextAllow)
-        ) {
-          journal.entries[newKey] = {
-            ref: wholeRef(destAllow.ref),
-            state: 'open',
-            stamp,
-            allowEntry: nextAllow,
-          };
-          journalDirty = true;
+        const stamp = parseStampMs(destAllow.openedAt) || parseStampMs(rec.stamp);
+        if (stamp > 0) {
+          const stampIso = formatStampIso(stamp);
+          destAllow.openedAt = stampIso;
+          nextOpenedMap.set(newKey, [{ ref: newKey, stamp, numbered: null, shared: null }]);
+          const nextAllow = { ...destAllow, ref: wholeRef(destAllow.ref), openedAt: stampIso };
+          const prevDest = journal.entries[newKey];
+          if (
+            !prevDest ||
+            prevDest.state !== 'open' ||
+            prevDest.stamp !== stamp ||
+            JSON.stringify(prevDest.allowEntry) !== JSON.stringify(nextAllow)
+          ) {
+            journal.entries[newKey] = {
+              ref: wholeRef(destAllow.ref),
+              state: 'open',
+              stamp,
+              allowEntry: nextAllow,
+            };
+            journalDirty = true;
+          }
         }
       }
     }
@@ -937,14 +1207,14 @@ export function stampAddedClosings(archiveDir, beforeDoc, nextDoc, { nowMs = Dat
   // Drop or sync journal entries for rules this computer itself moved away, updated, or revoked.
   if (journal) {
     for (const key of beforeKeys) {
-      if (!afterItemKeys.has(key) && journal.entries[key]?.state === 'closed') {
+      if (!afterItemKeys.has(key) && journal.entries[key]?.state === 'closed' && !journal.entries[key].revokeOnly) {
         delete journal.entries[key];
         journalDirty = true;
       }
     }
     for (const key of beforeAllowKeys) {
       if (!afterAllowKeys.has(key)) {
-        delete nextOpened[key];
+        nextOpenedMap.delete(key);
         if (journal.entries[key]?.state === 'open') {
           delete journal.entries[key];
           journalDirty = true;
@@ -970,49 +1240,37 @@ export function stampAddedClosings(archiveDir, beforeDoc, nextDoc, { nowMs = Dat
     }
   } else {
     for (const key of beforeAllowKeys) {
-      if (!afterAllowKeys.has(key)) delete nextOpened[key];
+      if (!afterAllowKeys.has(key)) nextOpenedMap.delete(key);
     }
   }
 
-  // Keep explicitly carried allowances (e.g. an open subfolder inside a renamed or restored closed folder)
-  // stamped strictly above their containing folder's `closedAt`.
-  const finalClosedByKey = new Map();
+  const sortedOpenedKeys = [...nextOpenedMap.keys()].sort();
+  const sortedOpenedObj = {};
+  for (const k of sortedOpenedKeys) {
+    const ser = serializeOpenedEntries(nextOpenedMap.get(k));
+    if (ser !== null) sortedOpenedObj[k] = ser;
+  }
+  const sortedOpened = Object.keys(sortedOpenedObj).length ? sortedOpenedObj : null;
+
   for (const item of items) {
     const k = ruleKeyOf(item?.ref);
-    if (!k) continue;
-    const s = parseStampMs(item.closedAt);
-    if (s > (finalClosedByKey.get(k) || 0)) finalClosedByKey.set(k, s);
+    if (k) delete nextClosedMarks[k];
   }
-  for (const allowEntry of allow) {
-    const aKey = ruleKeyOf(allowEntry?.ref);
-    if (!aKey) continue;
-    const ancClosed = enclosingFolderClosedStamp(aKey, finalClosedByKey);
-    if (ancClosed > 0 && parseStampMs(allowEntry.openedAt) <= ancClosed) {
-      if (ancClosed > highWater) highWater = ancClosed;
-      const stamp = mintStamp(aKey);
-      const stampIso = formatStampIso(stamp);
-      allowEntry.openedAt = stampIso;
-      nextOpened[aKey] = stampIso;
-      if (journal?.entries?.[aKey]?.state === 'open') {
-        journal.entries[aKey] = {
-          ...journal.entries[aKey],
-          stamp,
-          allowEntry: { ...allowEntry, ref: wholeRef(allowEntry.ref), openedAt: stampIso },
-        };
-        journalDirty = true;
-      }
-    }
+  for (const a of allow) {
+    const k = ruleKeyOf(a?.ref);
+    if (k) delete nextClosedMarks[k];
   }
-
-  const sortedOpenedKeys = Object.keys(nextOpened).sort();
-  const sortedOpened = sortedOpenedKeys.length
-    ? Object.fromEntries(sortedOpenedKeys.map((k) => [k, nextOpened[k]]))
+  const sortedClosedKeys = Object.keys(nextClosedMarks).sort();
+  const sortedClosed = sortedClosedKeys.length
+    ? Object.fromEntries(sortedClosedKeys.map((k) => [k, nextClosedMarks[k]]))
     : null;
+
   const outDoc = buildCanonicalRulesDoc(nextDoc, {
     items,
     allow,
     updatedIso: maxStamp > 0 ? formatStampIso(maxStamp) : (nextDoc.updated ?? null),
     opened: sortedOpened,
+    closed: sortedClosed,
   });
 
   if (journalDirty && journal) {

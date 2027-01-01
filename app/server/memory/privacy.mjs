@@ -633,6 +633,7 @@ export async function getExclusions(archiveDir) {
     allowedUnisolatedAgents: normalizeAllowedAgents(raw?.allowedUnisolatedAgents),
     ...(raw?.sharedNotesClosedOnce ? { sharedNotesClosedOnce: true } : {}),
     ...(raw?.opened && typeof raw.opened === 'object' && !Array.isArray(raw.opened) ? { opened: { ...raw.opened } } : {}),
+    ...(raw?.closed && typeof raw.closed === 'object' && !Array.isArray(raw.closed) ? { closed: { ...raw.closed } } : {}),
   };
 }
 
@@ -788,6 +789,17 @@ async function changeExclusions(archiveDir, all, excluded) {
     for (const { ref, ...said } of all) rules = await withOne(archiveDir, rules, ref, excluded, said, ids);
     const refs = all.map((x) => x.ref);
     const extraDocs = await readCopyRuleDocs(archiveDir);
+    let chapterMetaByKey = null;
+    if (!excluded) {
+      for (const r of refs) {
+        if (!isChapterRef(r)) continue;
+        const meta = await numberedNow(archiveDir, r, current.items).catch(() => ({}));
+        if (meta && meta.numbered) {
+          if (!chapterMetaByKey) chapterMetaByKey = {};
+          chapterMetaByKey[r] = meta;
+        }
+      }
+    }
     const next = applyLocalRulesPress(
       archiveDir,
       current,
@@ -797,8 +809,9 @@ async function changeExclusions(archiveDir, all, excluded) {
         allowedUnisolatedAgents: current.allowedUnisolatedAgents || [],
         ...(current.sharedNotesClosedOnce ? { sharedNotesClosedOnce: true } : {}),
         ...(current.opened ? { opened: current.opened } : {}),
+        ...(current.closed ? { closed: current.closed } : {}),
       },
-      excluded ? { closedRefs: refs, extraDocs } : { openedRefs: refs, extraDocs }
+      excluded ? { closedRefs: refs, extraDocs } : { openedRefs: refs, extraDocs, chapterMetaByKey }
     );
     await writeRulesFile(archiveDir, next);
     rulesChanged.emit('change', archiveDir);
@@ -861,6 +874,7 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
         allowedUnisolatedAgents: current.allowedUnisolatedAgents || [],
         ...(current.sharedNotesClosedOnce ? { sharedNotesClosedOnce: true } : {}),
         ...(current.opened ? { opened: current.opened } : {}),
+        ...(current.closed ? { closed: current.closed } : {}),
       },
       allowed ? { openedRefs: [ref], extraDocs } : { closedRefs: [ref], extraDocs }
     );
@@ -901,6 +915,7 @@ export async function setUnisolatedAgentAllowance(archiveDir, rawAgent, allowed 
       allowedUnisolatedAgents: [...set].sort(),
       ...(current.sharedNotesClosedOnce ? { sharedNotesClosedOnce: true } : {}),
       ...(current.opened ? { opened: current.opened } : {}),
+      ...(current.closed ? { closed: current.closed } : {}),
     };
     await writeRulesFile(archiveDir, next);
     rulesChanged.emit('change', archiveDir);

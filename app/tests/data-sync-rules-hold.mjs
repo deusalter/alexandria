@@ -24,7 +24,7 @@ import {
 } from '../server/notes/privacy.mjs';
 import { moveNoteOrFolder } from '../server/notes/store.mjs';
 import { learnNoteRules } from '../server/notes/moved-outside.mjs';
-import { setAllowance, setExclusion } from '../server/memory/privacy.mjs';
+import { filterOutboundItems, setAllowance, setExclusion } from '../server/memory/privacy.mjs';
 import { settingsPending } from '../server/sync/archive-meta.mjs';
 import { reconcileSyncArchive } from '../server/sync/engine.mjs';
 import { mergeRulesSources, settleRules } from '../server/sync/rules.mjs';
@@ -1536,6 +1536,275 @@ try {
     assert.equal(await isFolderAllowedForAgents(renDir, 'Agate/Beryl'), true, 'B15: inner folder stays open after rename');
     assert.equal(await isNoteAllowedForAgents(renDir, 'Agate/Diary.md'), true, 'B15: single note stays open after rename');
     closeNoteIndex(renDir);
+  });
+
+  await check('late folder rename on one computer never overrides an explicit rule on the other', async () => {
+    for (const delivery of ['main-file', 'conflict-copy']) {
+      const dirA = path.join(root, `late-rename-${delivery}-a`);
+      const dirB = path.join(root, `late-rename-${delivery}-b`);
+      const appDataA = path.join(root, `late-rename-${delivery}-appA`);
+      const appDataB = path.join(root, `late-rename-${delivery}-appB`);
+      await ensureArchiveLayout(dirA);
+      await ensureArchiveLayout(dirB);
+      for (const d of [dirA, dirB]) {
+        await atomicWriteJson(path.join(d, '.alexandria', 'peers', 'peer-other.json'), { id: 'other', host: 'OTHER-HOST' });
+        await atomicWriteFile(path.join(d, 'memory', 'notes', 'Garnet', 'Diary.md'), '# Diary\n\nDistinct diary words here.\n', 'utf8');
+        await atomicWriteFile(path.join(d, 'memory', 'notes', 'Garnet', 'Beryl', 'a.md'), '# Beryl\n\nDistinct beryl words here.\n', 'utf8');
+        await atomicWriteFile(path.join(d, 'memory', 'notes', 'Other', 'X.md'), '# Other\n\nDistinct other words here.\n', 'utf8');
+      }
+      const rulesA = path.join(dirA, 'privacy', 'exclusions.json');
+      const rulesB = path.join(dirB, 'privacy', 'exclusions.json');
+
+      // A sets Garnet and allows Diary.md, learns files, sends rules to B.
+      process.env.ALEXANDRIA_APP_DATA = appDataA;
+      await setFoldersAgentAccess(dirA, [{ folder: 'Garnet', allowAgents: false }]);
+      await setAllowance(dirA, 'note:Garnet/Diary.md', true);
+      await learnNoteRules(dirA);
+      await fs.mkdir(path.dirname(rulesB), { recursive: true });
+      await fs.copyFile(rulesA, rulesB);
+
+      process.env.ALEXANDRIA_APP_DATA = appDataB;
+      await reconcileSyncArchive(dirB, { autoMerge: true, cleanCache: false, force: true });
+      await learnNoteRules(dirB);
+      assert.equal(await isNoteAllowedForAgents(dirB, 'Garnet/Diary.md'), true, `${delivery}: both allow Diary before B acts`);
+
+      // B sets Diary.md and renames Garnet -> Agate.
+      await setExclusion(dirB, 'note:Garnet/Diary.md', true);
+      await moveNoteOrFolder(dirB, 'Garnet', 'Agate');
+      await reconcileSyncArchive(dirB, { autoMerge: true, cleanCache: false, force: true });
+      assert.equal(await isNoteAllowedForAgents(dirB, 'Agate/Diary.md'), false, `${delivery}: B denies Agate/Diary after rename`);
+      const bRulesText = await fs.readFile(rulesB, 'utf8');
+
+      // Deliver folder rename to A first, then learnNoteRules(A) + scan.
+      process.env.ALEXANDRIA_APP_DATA = appDataA;
+      await fs.rename(path.join(dirA, 'memory', 'notes', 'Garnet'), path.join(dirA, 'memory', 'notes', 'Agate'));
+      await learnNoteRules(dirA);
+      await reconcileSyncArchive(dirA, { autoMerge: true, cleanCache: false, force: true });
+
+      // Deliver B's rules file to A (as main file or conflict copy), scan A, return result to B, scan B.
+      if (delivery === 'main-file') {
+        await atomicWriteFile(rulesA, bRulesText, 'utf8');
+      } else {
+        await atomicWriteFile(path.join(dirA, 'privacy', 'exclusions-LAPTOP-ABC12345.json'), bRulesText, 'utf8');
+      }
+      await reconcileSyncArchive(dirA, { autoMerge: true, cleanCache: false, force: true });
+      await fs.copyFile(rulesA, rulesB);
+      process.env.ALEXANDRIA_APP_DATA = appDataB;
+      await reconcileSyncArchive(dirB, { autoMerge: true, cleanCache: false, force: true });
+
+      assert.equal(await isNoteAllowedForAgents(dirA, 'Agate/Diary.md'), false, `${delivery}: A denies Agate/Diary`);
+      assert.equal(await isNoteAllowedForAgents(dirB, 'Agate/Diary.md'), false, `${delivery}: B denies Agate/Diary`);
+      assert.equal(await isNoteAllowedForAgents(dirB, 'Agate/Beryl/a.md'), false, `${delivery}: B denies Agate/Beryl/a`);
+
+      // Outbound filter check on both A and B (including the computer that made the change).
+      for (const [label, dir, appData] of [
+        ['A', dirA, appDataA],
+        ['B', dirB, appDataB],
+      ]) {
+        process.env.ALEXANDRIA_APP_DATA = appData;
+        const filtered = await filterOutboundItems(dir, [
+          { ref: 'note:Agate/Diary.md', text: 'Distinct diary words here.' },
+        ]);
+        assert.equal(filtered.allowed.length, 0, `${delivery}: outbound on ${label} must not allow Agate/Diary.md`);
+        assert.equal(filtered.excluded.length, 1, `${delivery}: outbound on ${label} must exclude Agate/Diary.md`);
+      }
+
+      closeNoteIndex(dirA);
+      closeNoteIndex(dirB);
+    }
+  });
+
+  await check('parent folder change with retained or removed inner rule never promotes the inner stamp', async () => {
+    for (const variant of ['two-step-with-b-close', 'two-step-alone', 'single-call-with-b-close']) {
+      const dirA = path.join(root, `parent-promote-${variant}-a`);
+      const dirB = path.join(root, `parent-promote-${variant}-b`);
+      const appDataA = path.join(root, `parent-promote-${variant}-appA`);
+      const appDataB = path.join(root, `parent-promote-${variant}-appB`);
+      await ensureArchiveLayout(dirA);
+      await ensureArchiveLayout(dirB);
+      for (const d of [dirA, dirB]) {
+        await atomicWriteFile(path.join(d, 'memory', 'notes', 'Notebooks', 'Garnet', 'Diary.md'), '# Diary\n\nNotebook diary words.\n', 'utf8');
+        await atomicWriteFile(path.join(d, 'memory', 'notes', 'Notebooks', 'X.md'), '# X\n\nNotebook other words.\n', 'utf8');
+      }
+      const rulesA = path.join(dirA, 'privacy', 'exclusions.json');
+      const rulesB = path.join(dirB, 'privacy', 'exclusions.json');
+
+      // A sets Notebooks/Garnet and allows Notebooks/Garnet/Diary.md; B gets rules.
+      process.env.ALEXANDRIA_APP_DATA = appDataA;
+      await setFoldersAgentAccess(dirA, [{ folder: 'Notebooks/Garnet', allowAgents: false }]);
+      await setAllowance(dirA, 'note:Notebooks/Garnet/Diary.md', true);
+      await fs.mkdir(path.dirname(rulesB), { recursive: true });
+      await fs.copyFile(rulesA, rulesB);
+
+      process.env.ALEXANDRIA_APP_DATA = appDataB;
+      await reconcileSyncArchive(dirB, { autoMerge: true, cleanCache: false, force: true });
+      if (variant !== 'two-step-alone') {
+        await setExclusion(dirB, 'note:Notebooks/Garnet/Diary.md', true);
+      }
+
+      process.env.ALEXANDRIA_APP_DATA = appDataA;
+      if (variant === 'single-call-with-b-close') {
+        // Single API call closing parent while retaining inner override (like B19): must not promote Diary stamp.
+        await setExclusion(dirA, 'note-folder:Notebooks', true);
+        await atomicWriteFile(path.join(dirB, 'privacy', 'exclusions-LAPTOP-DEF67890.json'), await fs.readFile(rulesA, 'utf8'), 'utf8');
+      } else {
+        // Two-step interface sequence: PUT parent folder, capture intermediate file, then DELETE ?allow=1.
+        await setFoldersAgentAccess(dirA, [{ folder: 'Notebooks', allowAgents: false }]);
+        const midText = await fs.readFile(rulesA, 'utf8');
+        await setAllowance(dirA, 'note:Notebooks/Garnet/Diary.md', false);
+        const finalText = await fs.readFile(rulesA, 'utf8');
+        await atomicWriteFile(rulesB, finalText, 'utf8');
+        await atomicWriteFile(path.join(dirB, 'privacy', 'exclusions-LAPTOP-MID12345.json'), midText, 'utf8');
+      }
+
+      process.env.ALEXANDRIA_APP_DATA = appDataB;
+      await reconcileSyncArchive(dirB, { autoMerge: true, cleanCache: false, force: true });
+      await fs.copyFile(rulesB, rulesA);
+      process.env.ALEXANDRIA_APP_DATA = appDataA;
+      await reconcileSyncArchive(dirA, { autoMerge: true, cleanCache: false, force: true });
+
+      for (const [label, dir, appData] of [
+        ['A', dirA, appDataA],
+        ['B', dirB, appDataB],
+      ]) {
+        process.env.ALEXANDRIA_APP_DATA = appData;
+        const filtered = await filterOutboundItems(dir, [
+          { ref: 'note:Notebooks/Garnet/Diary.md', text: 'Notebook diary words.' },
+        ]);
+        assert.equal(filtered.allowed.length, 0, `${variant}: outbound on ${label} must not allow Diary.md`);
+        assert.equal(filtered.excluded.length, 1, `${variant}: outbound on ${label} must exclude Diary.md`);
+        assert.equal(await isNoteAllowedForAgents(dir, 'Notebooks/X.md'), false, `${variant}: ${label} keeps Notebooks/X.md set`);
+      }
+
+      closeNoteIndex(dirA);
+      closeNoteIndex(dirB);
+    }
+  });
+
+  await check('chapter openings carry numbering identity across merge, retirement, and outbound checks', async () => {
+    const setupDraft = async (dir, numbering, chapters) => {
+      const msDir = path.join(dir, 'manuscripts', 'ms-tide');
+      await fs.mkdir(msDir, { recursive: true });
+      await atomicWriteJson(path.join(msDir, 'manuscript.json'), {
+        id: 'ms-tide',
+        title: 'Tide',
+        ...(numbering ? { numbering } : {}),
+        chapters: chapters.map((c, idx) => ({
+          n: idx + 1,
+          id: `ms-tide/${String(idx + 1).padStart(2, '0')}`,
+          title: c.title,
+          file: c.file,
+        })),
+      });
+      for (const c of chapters) {
+        await atomicWriteFile(path.join(msDir, c.file), `# ${c.title}\n\n${c.body}\n`, 'utf8');
+      }
+    };
+
+    // 1. Three-computer test (original numbering AND named numbering "alpha" on A & B; "beta" on C).
+    for (const abNumbering of [null, 'alpha']) {
+      const tag = abNumbering || 'first';
+      const dirA = path.join(root, `ch-id-${tag}-a`);
+      const dirB = path.join(root, `ch-id-${tag}-b`);
+      const dirC = path.join(root, `ch-id-${tag}-c`);
+      const appA = path.join(root, `ch-id-${tag}-appA`);
+      const appB = path.join(root, `ch-id-${tag}-appB`);
+      const appC = path.join(root, `ch-id-${tag}-appC`);
+      for (const d of [dirA, dirB, dirC]) await ensureArchiveLayout(d);
+      const abChapters = [
+        { title: 'Lime', file: '01-lime.md', body: 'Distinct lime chapter words.' },
+        { title: 'Cedar', file: '02-cedar.md', body: 'Distinct cedar chapter words.' },
+      ];
+      const cChapters = [
+        { title: 'Cedar', file: '01-cedar.md', body: 'Distinct cedar chapter words.' },
+        { title: 'Lime', file: '02-lime.md', body: 'Distinct lime chapter words.' },
+      ];
+      await setupDraft(dirA, abNumbering, abChapters);
+      await setupDraft(dirB, abNumbering, abChapters);
+      await setupDraft(dirC, 'beta', cChapters);
+
+      // A sets Cedar (02). C sets and clears Lime (02 under beta). B sets Cedar (02).
+      process.env.ALEXANDRIA_APP_DATA = appA;
+      await setExclusion(dirA, 'ms-tide/02', true);
+      const aRules = await fs.readFile(path.join(dirA, 'privacy', 'exclusions.json'), 'utf8');
+
+      process.env.ALEXANDRIA_APP_DATA = appC;
+      await setExclusion(dirC, 'ms-tide/02', true);
+      await setExclusion(dirC, 'ms-tide/02', false);
+
+      process.env.ALEXANDRIA_APP_DATA = appB;
+      await setExclusion(dirB, 'ms-tide/02', true);
+      const bRules = await fs.readFile(path.join(dirB, 'privacy', 'exclusions.json'), 'utf8');
+
+      // Replace C's main file with B's and scan, then replace with A's and scan, then send C's file to A.
+      process.env.ALEXANDRIA_APP_DATA = appC;
+      const rulesC = path.join(dirC, 'privacy', 'exclusions.json');
+      await atomicWriteFile(rulesC, bRules, 'utf8');
+      await reconcileSyncArchive(dirC, { autoMerge: true, cleanCache: false, force: true });
+      await atomicWriteFile(rulesC, aRules, 'utf8');
+      await reconcileSyncArchive(dirC, { autoMerge: true, cleanCache: false, force: true });
+
+      process.env.ALEXANDRIA_APP_DATA = appA;
+      await fs.copyFile(rulesC, path.join(dirA, 'privacy', 'exclusions.json'));
+      await reconcileSyncArchive(dirA, { autoMerge: true, cleanCache: false, force: true });
+      const outA = await filterOutboundItems(dirA, [
+        { ref: 'ms-tide/02', text: 'Distinct cedar chapter words.' },
+      ]);
+      assert.equal(outA.allowed.length, 0, `three-computer (${tag}): outbound on A must not allow Cedar`);
+      assert.equal(outA.excluded.length, 1, `three-computer (${tag}): outbound on A must exclude Cedar`);
+
+      // Direct two-computer delivery (C's rules delivered alone to A): A still denies Cedar.
+      const dirA2 = path.join(root, `ch-direct-${tag}-a`);
+      const appA2 = path.join(root, `ch-direct-${tag}-appA`);
+      await ensureArchiveLayout(dirA2);
+      await setupDraft(dirA2, abNumbering, abChapters);
+      process.env.ALEXANDRIA_APP_DATA = appA2;
+      await setExclusion(dirA2, 'ms-tide/02', true);
+      const dirC2 = path.join(root, `ch-direct-${tag}-c`);
+      const appC2 = path.join(root, `ch-direct-${tag}-appC`);
+      await ensureArchiveLayout(dirC2);
+      await setupDraft(dirC2, 'beta', cChapters);
+      process.env.ALEXANDRIA_APP_DATA = appC2;
+      await setExclusion(dirC2, 'ms-tide/02', true);
+      await setExclusion(dirC2, 'ms-tide/02', false);
+      process.env.ALEXANDRIA_APP_DATA = appA2;
+      await fs.copyFile(path.join(dirC2, 'privacy', 'exclusions.json'), path.join(dirA2, 'privacy', 'exclusions.json'));
+      await reconcileSyncArchive(dirA2, { autoMerge: true, cleanCache: false, force: true });
+      const outA2 = await filterOutboundItems(dirA2, [
+        { ref: 'ms-tide/02', text: 'Distinct cedar chapter words.' },
+      ]);
+      assert.equal(outA2.allowed.length, 0, `two-computer (${tag}): outbound on A must not allow Cedar`);
+      assert.equal(outA2.excluded.length, 1, `two-computer (${tag}): outbound on A must exclude Cedar`);
+
+      for (const d of [dirA, dirB, dirC, dirA2, dirC2]) closeNoteIndex(d);
+    }
+
+    // 2. Same named numbering on both computers: opening retires journal immediately so it survives past 31 days.
+    const dirR1 = path.join(root, 'ch-retire-a');
+    const dirR2 = path.join(root, 'ch-retire-b');
+    const appR1 = path.join(root, 'ch-retire-appA');
+    const appR2 = path.join(root, 'ch-retire-appB');
+    await ensureArchiveLayout(dirR1);
+    await ensureArchiveLayout(dirR2);
+    const sameCh = [
+      { title: 'One', file: '01-one.md', body: 'One words.' },
+      { title: 'Two', file: '02-two.md', body: 'Two words.' },
+    ];
+    await setupDraft(dirR1, 'renumbered-aa', sameCh);
+    await setupDraft(dirR2, 'renumbered-aa', sameCh);
+    process.env.ALEXANDRIA_APP_DATA = appR1;
+    await setExclusion(dirR1, 'ms-tide/02', true);
+    await fs.mkdir(path.join(dirR2, 'privacy'), { recursive: true });
+    await fs.copyFile(path.join(dirR1, 'privacy', 'exclusions.json'), path.join(dirR2, 'privacy', 'exclusions.json'));
+    process.env.ALEXANDRIA_APP_DATA = appR2;
+    await setExclusion(dirR2, 'ms-tide/02', false);
+    process.env.ALEXANDRIA_APP_DATA = appR1;
+    await fs.copyFile(path.join(dirR2, 'privacy', 'exclusions.json'), path.join(dirR1, 'privacy', 'exclusions.json'));
+    await reconcileSyncArchive(dirR1, { autoMerge: true, cleanCache: false, force: true });
+    const jAfter = JSON.parse(await fs.readFile(rulesJournalPath(dirR1), 'utf8'));
+    assert.equal(jAfter.entries['ms-tide/02'], undefined, 'matching numbered opening retires local journal immediately');
+    closeNoteIndex(dirR1);
+    closeNoteIndex(dirR2);
   });
 } finally {
   if (prevAppData === undefined) delete process.env.ALEXANDRIA_APP_DATA;

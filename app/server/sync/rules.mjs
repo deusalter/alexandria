@@ -15,15 +15,20 @@ import { knownComputerNames } from './pages.mjs';
 import { writeArchiveSettingsMark } from './archive-meta.mjs';
 import { inspectRulesSig, noteOwnRulesWrite } from './folder-arrival.mjs';
 import {
+  ancestorFolderKeysOf,
   checkRulesCopyReady,
+  docSupersedesByClosedFolder,
   formatStampIso,
   hashRulesText,
-  isSupersededByClosedFolder,
+  isChapterRuleRef,
+  parseOpenedEntries,
   parseStampMs,
   pruneRulesCopyHold,
   recordOwnRulesFileHash,
   retireSettledJournalEntries,
   ruleKeyOf,
+  sameChapterRule,
+  serializeOpenedEntries,
 } from './rules-journal.mjs';
 
 export const RULES_REL = 'privacy/exclusions.json';
@@ -96,12 +101,29 @@ export function mergeRulesSources(rawDocs, journal = null, { includeJournalOpen 
     .filter(isObject)
     .map((doc) => ({ ...doc, items: listOf(doc?.items), allow: listOf(doc?.allow) }));
 
-  // 1. Collect closed items from every doc and every closed journal press.
+  // 1. Collect closed items from every doc and every closed journal press, plus revoke-only
+  //    closing marks (`doc.closed` and `revokeOnly` journal entries).
   const allClosed = docs.flatMap((doc, srcIdx) => doc.items.map((item) => ({ item, srcIdx })));
+  const bestRevokeByKey = new Map(); // ruleKey -> maxStamp
+  for (const doc of docs) {
+    if (isObject(doc.closed)) {
+      for (const [k, v] of Object.entries(doc.closed)) {
+        const nk = ruleKeyOf(k);
+        const s = parseStampMs(v);
+        if (nk && s > (bestRevokeByKey.get(nk) || 0)) bestRevokeByKey.set(nk, s);
+      }
+    }
+  }
   if (journal && isObject(journal.entries)) {
-    for (const rec of Object.values(journal.entries)) {
-      if (rec?.state === 'closed' && isObject(rec.entry) && typeof rec.entry.ref === 'string') {
-        const stamp = parseStampMs(rec.stamp);
+    for (const [k, rec] of Object.entries(journal.entries)) {
+      if (rec?.state !== 'closed') continue;
+      const stamp = parseStampMs(rec.stamp);
+      if (rec.revokeOnly) {
+        const nk = ruleKeyOf(rec.ref || k);
+        if (nk && stamp > (bestRevokeByKey.get(nk) || 0)) bestRevokeByKey.set(nk, stamp);
+        continue;
+      }
+      if (isObject(rec.entry) && typeof rec.entry.ref === 'string') {
         allClosed.push({
           srcIdx: -1,
           item: {
@@ -116,11 +138,8 @@ export function mergeRulesSources(rawDocs, journal = null, { includeJournalOpen 
 
   const items = new Map();
   const itemSources = new Map();
-  const maxClosedStampByKey = new Map();
   const addItem = (x, srcIdx) => {
     const k = keyOf(x.ref);
-    const cs = parseStampMs(x.closedAt);
-    if (cs > (maxClosedStampByKey.get(k) || 0)) maxClosedStampByKey.set(k, cs);
     const was = items.get(k);
     if (was && itemSources.get(k) === srcIdx && srcIdx >= 0 && !isOne(was, x) && (was.numbered || x.numbered)) {
       let extraKey = `${k}\0${items.size}`;
@@ -145,9 +164,44 @@ export function mergeRulesSources(rawDocs, journal = null, { includeJournalOpen 
   for (const x of moving) addItem(waiting(x, items), -2);
 
   // 2. Collect highest explicit open stamp per path across docs (`opened` + stamped `allow`) and journal.
-  const bestOpenByKey = new Map(); // ruleKey -> { stamp, allowEntry }
-  const recordOpen = (key, stamp, allowEntry = null) => {
+  //    Chapter openings keep their `numbered`/`shared` identity so one chapter's opening can never
+  //    cancel another chapter's closing.
+  const bestOpenByKey = new Map(); // non-chapter ruleKey -> { stamp, allowEntry }
+  const chapterOpens = []; // { key, ref, stamp, numbered, shared, allowEntry }
+  const recordOpen = (key, stamp, allowEntry = null, chapterMeta = null) => {
     if (!key || stamp <= 0) return;
+    if (isChapterRuleRef(key)) {
+      const numbered = isObject(allowEntry?.numbered)
+        ? { ...allowEntry.numbered }
+        : isObject(chapterMeta?.numbered)
+          ? { ...chapterMeta.numbered }
+          : null;
+      const shared = Array.isArray(allowEntry?.shared) && allowEntry.shared.length
+        ? [...new Set(allowEntry.shared)].sort()
+        : Array.isArray(chapterMeta?.shared) && chapterMeta.shared.length
+          ? [...new Set(chapterMeta.shared)].sort()
+          : null;
+      const cand = {
+        key,
+        ref: allowEntry?.ref ? wholeRef(allowEntry.ref) : key,
+        stamp,
+        numbered,
+        shared,
+        allowEntry: allowEntry ? { ...allowEntry, openedAt: formatStampIso(stamp) } : null,
+      };
+      const idx = chapterOpens.findIndex((prev) => sameChapterRule(prev, cand));
+      if (idx < 0) {
+        chapterOpens.push(cand);
+      } else {
+        const prev = chapterOpens[idx];
+        if (stamp > prev.stamp) {
+          chapterOpens[idx] = cand;
+        } else if (stamp === prev.stamp && cand.allowEntry) {
+          prev.allowEntry = prev.allowEntry ? oneOf(prev.allowEntry, cand.allowEntry, null, { isAllow: true }) : cand.allowEntry;
+        }
+      }
+      return;
+    }
     const prev = bestOpenByKey.get(key);
     if (!prev || stamp > prev.stamp) {
       bestOpenByKey.set(key, { stamp, allowEntry: allowEntry ? { ...allowEntry, openedAt: formatStampIso(stamp) } : null });
@@ -163,13 +217,17 @@ export function mergeRulesSources(rawDocs, journal = null, { includeJournalOpen 
       const k = ruleKeyOf(a.ref);
       allowByKey.set(k, a);
       const s = parseStampMs(a.openedAt);
-      if (s > 0) recordOpen(k, s, a);
+      if (s > 0) recordOpen(k, s, a, { numbered: a.numbered || null, shared: a.shared || null });
     }
     if (isObject(doc.opened)) {
       for (const [k, v] of Object.entries(doc.opened)) {
         const nk = ruleKeyOf(k);
-        const s = parseStampMs(v);
-        if (s > 0) recordOpen(nk, s, allowByKey.get(nk) || null);
+        for (const entry of parseOpenedEntries(nk, v)) {
+          const matchingAllow = isChapterRuleRef(nk)
+            ? doc.allow.find((a) => sameChapterRule(entry, a)) || null
+            : allowByKey.get(nk) || null;
+          recordOpen(nk, entry.stamp, matchingAllow, { numbered: entry.numbered, shared: entry.shared });
+        }
       }
     }
   }
@@ -177,19 +235,38 @@ export function mergeRulesSources(rawDocs, journal = null, { includeJournalOpen 
     for (const [k, rec] of Object.entries(journal.entries)) {
       if (rec?.state === 'open') {
         const s = parseStampMs(rec.stamp);
-        if (s > 0) recordOpen(ruleKeyOf(k), s, rec.allowEntry || null);
+        if (s > 0) {
+          recordOpen(ruleKeyOf(k), s, rec.allowEntry || null, {
+            numbered: rec.numbered || rec.allowEntry?.numbered || null,
+            shared: rec.shared || rec.allowEntry?.shared || null,
+          });
+        }
       }
     }
   }
 
   // 3. Resolve each path: an unstamped closing (closedStamp === 0, e.g. from an older version)
   //    always wins over `opened` and the journal; otherwise a strictly higher open stamp beats
-  //    closed, and equal or higher closed stamps win.
+  //    closed, and equal or higher closed stamps win. Chapter rules match only via `sameChapterRule`.
   for (const [k, item] of [...items.entries()]) {
     const rk = ruleKeyOf(item.ref);
+    const closedStamp = parseStampMs(item.closedAt);
+    if (isChapterRuleRef(item.ref)) {
+      let beaten = false;
+      for (let i = chapterOpens.length - 1; i >= 0; i -= 1) {
+        const openRec = chapterOpens[i];
+        if (!sameChapterRule(item, openRec)) continue;
+        if (closedStamp > 0 && openRec.stamp > closedStamp) {
+          beaten = true;
+        } else {
+          chapterOpens.splice(i, 1);
+        }
+      }
+      if (beaten) items.delete(k);
+      continue;
+    }
     const openRec = bestOpenByKey.get(rk);
     if (!openRec) continue;
-    const closedStamp = parseStampMs(item.closedAt);
     if (closedStamp > 0 && openRec.stamp > closedStamp) {
       items.delete(k);
     } else {
@@ -197,16 +274,67 @@ export function mergeRulesSources(rawDocs, journal = null, { includeJournalOpen 
     }
   }
 
+  // Resolve direct revoke-only closings (`doc.closed` / `revokeOnly` journal entries).
+  for (const [rk, revokeStamp] of [...bestRevokeByKey.entries()]) {
+    const openRec = bestOpenByKey.get(rk);
+    if (openRec) {
+      if (openRec.stamp > revokeStamp) {
+        bestRevokeByKey.delete(rk);
+      } else {
+        bestOpenByKey.delete(rk);
+      }
+    }
+  }
+
   // 3b. One rule for journal, `allow`, and `opened` alike: an opening older than (or equal to)
-  //     the `closedAt` of a closed folder that contains it does not count.
-  const winningClosedByKey = new Map();
+  //     the `closedAt` of a closed folder that contains it AND denies it does not count.
+  const winningClosedFolderKeys = new Set();
   for (const item of items.values()) {
     const rk = ruleKeyOf(item.ref);
-    const s = Math.max(parseStampMs(item.closedAt), maxClosedStampByKey.get(keyOf(item.ref)) || 0);
-    if (s > (winningClosedByKey.get(rk) || 0)) winningClosedByKey.set(rk, s);
+    if (rk.startsWith('note-folder:')) winningClosedFolderKeys.add(rk);
   }
+  const docClosedFolderMaps = docs.map((doc) => {
+    const map = new Map();
+    for (const item of doc.items) {
+      const rk = ruleKeyOf(item.ref);
+      if (!winningClosedFolderKeys.has(rk)) continue;
+      const s = parseStampMs(item.closedAt);
+      if (s > (map.get(rk) || 0)) map.set(rk, s);
+    }
+    return map;
+  });
+  const journalClosedFolders = [];
+  if (journal && isObject(journal.entries)) {
+    for (const rec of Object.values(journal.entries)) {
+      if (rec?.state !== 'closed' || rec.revokeOnly) continue;
+      const fk = ruleKeyOf(rec.ref);
+      const s = parseStampMs(rec.stamp);
+      if (fk && s > 0 && winningClosedFolderKeys.has(fk)) {
+        const retained = new Set(Array.isArray(rec.retainedAllow) ? rec.retainedAllow.map(ruleKeyOf) : []);
+        journalClosedFolders.push({ fk, stamp: s, retained });
+      }
+    }
+  }
+  const isClosedByDenyingFolder = (rk, openStamp) => {
+    if (!rk || (!rk.startsWith('note:') && !rk.startsWith('note-folder:'))) return false;
+    for (let i = 0; i < docs.length; i += 1) {
+      if (docSupersedesByClosedFolder(docs[i], rk, openStamp, docClosedFolderMaps[i])) return true;
+    }
+    if (journalClosedFolders.length) {
+      const ancestors = ancestorFolderKeysOf(rk);
+      for (const { fk, stamp, retained } of journalClosedFolders) {
+        const idx = ancestors.indexOf(fk);
+        if (idx < 0 || openStamp > stamp) continue;
+        // Retained if `rk` itself or any intermediate folder between `rk` and `fk` was kept open.
+        const between = [rk, ...ancestors.slice(0, idx)];
+        if (!between.some((k) => retained.has(k))) return true;
+      }
+    }
+    return false;
+  };
+
   for (const [rk, openRec] of [...bestOpenByKey.entries()]) {
-    if (isSupersededByClosedFolder(rk, openRec.stamp, winningClosedByKey)) {
+    if (isClosedByDenyingFolder(rk, openRec.stamp)) {
       bestOpenByKey.delete(rk);
     }
   }
@@ -220,11 +348,17 @@ export function mergeRulesSources(rawDocs, journal = null, { includeJournalOpen 
       allow.set(openOf(openRec.allowEntry.ref), openRec.allowEntry);
     }
   }
+  for (const openRec of chapterOpens) {
+    if (openRec.allowEntry) {
+      allow.set(openOf(openRec.allowEntry.ref), openRec.allowEntry);
+    }
+  }
 
   if (docs.length === 1) {
     for (const x of docs[0].allow) {
       if (parseStampMs(x.openedAt) > 0) continue;
-      if (isSupersededByClosedFolder(x.ref, 0, winningClosedByKey)) continue;
+      const rk = ruleKeyOf(x.ref);
+      if (bestRevokeByKey.has(rk) || isClosedByDenyingFolder(rk, 0)) continue;
       if (!allow.has(openOf(x.ref)) && !items.has(keyOf(x.ref))) {
         allow.set(openOf(x.ref), x);
       }
@@ -235,7 +369,8 @@ export function mergeRulesSources(rawDocs, journal = null, { includeJournalOpen 
     for (let i = 0; i < docs.length; i += 1) {
       for (const x of docs[i].allow) {
         if (parseStampMs(x.openedAt) > 0) continue;
-        if (isSupersededByClosedFolder(x.ref, 0, winningClosedByKey)) continue;
+        const rk = ruleKeyOf(x.ref);
+        if (bestRevokeByKey.has(rk) || isClosedByDenyingFolder(rk, 0)) continue;
         const ok = openOf(x.ref);
         if (allow.has(ok) || items.has(keyOf(x.ref))) continue;
         if (isFiled(x.ref)) {
@@ -288,8 +423,32 @@ export function mergeRulesSources(rawDocs, journal = null, { includeJournalOpen 
       mergedOpened[rk] = formatStampIso(openRec.stamp);
     }
   }
+  const chapterOpenedByKey = new Map();
+  for (const openRec of chapterOpens) {
+    if (openRec.stamp <= 0) continue;
+    const stillClosed = [...items.values()].some((item) => isChapterRuleRef(item.ref) && sameChapterRule(item, openRec));
+    if (stillClosed) continue;
+    const list = chapterOpenedByKey.get(openRec.key) || [];
+    list.push(openRec);
+    chapterOpenedByKey.set(openRec.key, list);
+  }
+  for (const [rk, list] of chapterOpenedByKey.entries()) {
+    const ser = serializeOpenedEntries(list);
+    if (ser !== null) mergedOpened[rk] = ser;
+  }
   const openedKeys = Object.keys(mergedOpened).sort();
   const opened = openedKeys.length ? Object.fromEntries(openedKeys.map((k) => [k, mergedOpened[k]])) : null;
+
+  const finalItemKeys = new Set(joined.items.map((x) => ruleKeyOf(x.ref)));
+  const finalAllowKeys = new Set(joined.allow.map((x) => ruleKeyOf(x.ref)));
+  const mergedClosed = {};
+  for (const [rk, s] of bestRevokeByKey.entries()) {
+    if (s > 0 && !finalItemKeys.has(rk) && !finalAllowKeys.has(rk)) {
+      mergedClosed[rk] = formatStampIso(s);
+    }
+  }
+  const closedKeys = Object.keys(mergedClosed).sort();
+  const closed = closedKeys.length ? Object.fromEntries(closedKeys.map((k) => [k, mergedClosed[k]])) : null;
 
   let agents = [];
   if (docs.length > 0) {
@@ -306,7 +465,12 @@ export function mergeRulesSources(rawDocs, journal = null, { includeJournalOpen 
     const ms = parseStampMs(x.closedAt);
     if (ms > maxUpdatedMs) maxUpdatedMs = ms;
   }
-  for (const v of Object.values(mergedOpened)) {
+  for (const [k, v] of Object.entries(mergedOpened)) {
+    for (const entry of parseOpenedEntries(k, v)) {
+      if (entry.stamp > maxUpdatedMs) maxUpdatedMs = entry.stamp;
+    }
+  }
+  for (const v of Object.values(mergedClosed)) {
     const ms = parseStampMs(v);
     if (ms > maxUpdatedMs) maxUpdatedMs = ms;
   }
@@ -319,6 +483,7 @@ export function mergeRulesSources(rawDocs, journal = null, { includeJournalOpen 
     allowedUnisolatedAgents: agents,
     ...(docs.some((doc) => doc.sharedNotesClosedOnce) ? { sharedNotesClosedOnce: true } : {}),
     ...(opened ? { opened } : {}),
+    ...(closed ? { closed } : {}),
   };
 }
 
@@ -372,6 +537,7 @@ function normalizeRulesForCompare(doc) {
   };
   if (doc.sharedNotesClosedOnce) out.sharedNotesClosedOnce = true;
   if (isObject(doc.opened) && Object.keys(doc.opened).length) out.opened = doc.opened;
+  if (isObject(doc.closed) && Object.keys(doc.closed).length) out.closed = doc.closed;
   return out;
 }
 
@@ -385,7 +551,7 @@ function hasSupersededAllow(doc) {
     if (s > (closedByKey.get(rk) || 0)) closedByKey.set(rk, s);
   }
   if (!closedByKey.size) return false;
-  return doc.allow.some((x) => x && typeof x.ref === 'string' && isSupersededByClosedFolder(x.ref, parseStampMs(x.openedAt), closedByKey));
+  return doc.allow.some((x) => x && typeof x.ref === 'string' && docSupersedesByClosedFolder(doc, x.ref, parseStampMs(x.openedAt), closedByKey));
 }
 
 /** What is written: the `rules` of every computer as one, or null, and the `copies` that lie beside the file; `two` when it is two in one. */
@@ -452,7 +618,8 @@ async function readAll(archiveDir) {
   if (mainReadable) {
     const hasJournalEntries = Boolean(journal && Object.keys(journal.entries || {}).length > 0);
     const hasOpenedMarks = Boolean(isObject(mainParsed?.opened) && Object.keys(mainParsed.opened).length > 0);
-    if (!two && copyDocs.length === 0 && !hasJournalEntries && !hasOpenedMarks && !hasSupersededAllow(mainParsed)) {
+    const hasClosedMarks = Boolean(isObject(mainParsed?.closed) && Object.keys(mainParsed.closed).length > 0);
+    if (!two && copyDocs.length === 0 && !hasJournalEntries && !hasOpenedMarks && !hasClosedMarks && !hasSupersededAllow(mainParsed)) {
       return { file, mainParsed, mainReadable: true, hasUnreadableCopy, rules: mainParsed, copies, copyDocs, two, needsWrite: false };
     }
     const rules = mergeRulesSources(readableDocs, journal, { includeJournalOpen: true });
