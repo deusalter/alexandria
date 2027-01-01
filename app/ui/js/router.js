@@ -13,7 +13,7 @@ import { through } from './read.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { followed } from './went.js';
-import { routeTitle } from './where.js';
+import { WHERE, routeTitle } from './where.js';
 
 export const PLACES = [
   { id: 'library', key: '1', name: 'Library' },
@@ -23,8 +23,13 @@ export const PLACES = [
   { id: 'graph', key: '5', name: 'Graph' },
 ];
 
-/** An address, or the Library for one of a page that is no more. */
-const still = hash => (/^#?(?:agent-memory|discovery)(?![\w-])/.test(hash || '') ? '#library' : hash);
+/** An address, or the Library for one the app does not know. */
+const still = hash => {
+  const raw = (hash || '').replace(/^#/, '');
+  if (!raw) return hash;
+  const surface = raw.split(/[/?]/)[0];
+  return Object.hasOwn(WHERE, surface) ? hash : '#library';
+};
 /** '#reader/t-emma-3?at=x' in parts: { surface, arg, query, hash, state }. */
 export function parse(hash) {
   const h = (still(hash) || '').replace(/^#/, '') || 'library';
@@ -765,9 +770,16 @@ export function startRouter({ fresh = false, first = null } = {}) {
     };
     const onTouchEvent = (e) => { if (trail.entries[trail.at]?.picked && inPageContent(e.target)) touchPicked(); };
     // You may stay after all, or it was only a file to be saved: then the app goes on.
-    addEventListener('beforeunload', () => { unloading = true; setTimeout(() => { if (!gone) unloading = false; }, 400); });
+    addEventListener('beforeunload', e => {
+      unloading = true;
+      queueMicrotask(() => { if (!gone && e.defaultPrevented) unloading = false; });
+      setTimeout(() => { if (!gone) unloading = false; }, 400);
+    });
     addEventListener('pagehide', () => { gone = unloading = true; });
     addEventListener('pageshow', () => { gone = unloading = false; });
+    const clearUnloading = () => { if (!gone && unloading) unloading = false; };
+    document.addEventListener('pointerdown', clearUnloading, { capture: true, passive: true });
+    document.addEventListener('keydown', clearUnloading, { capture: true, passive: true });
     addEventListener('click', followBeside);
     document.addEventListener('pointerdown', onTouchEvent, { capture: true, passive: true });
     document.addEventListener('wheel', onTouchEvent, { capture: true, passive: true });

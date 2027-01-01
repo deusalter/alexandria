@@ -11,12 +11,11 @@
 // - Agent layout.arrange (chrome: quiet) and Step back work cleanly.
 // - All eleven themes render cleanly in left mode with aligned Search / Ask / Settings and zero errors.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as filled from '../scripts/look-full.mjs';
-import { REPO_ROOT, authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { REPO_ROOT, authenticateContext, createRunner, launchBrowser, seedStarterArchive, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner();
 const app = path.join(REPO_ROOT, 'app');
@@ -26,8 +25,7 @@ const errors = [];
 let srv = null, browser = null;
 
 try {
-  const seed = spawnSync(process.execPath, ['scripts/seed.mjs', '--archive', dir], { cwd: app, encoding: 'utf8' });
-  assert.equal(seed.status, 0, seed.stderr);
+  seedStarterArchive(dir);
   await filled.files(dir, app);
 
   // Add a second manuscript with a long title so project switching and non-truncation are tested.
@@ -81,8 +79,7 @@ try {
   });
   fs.writeFileSync(path.join(sessDir, `${ym}.jsonl`), sessLines.join('\n') + '\n');
 
-  srv = await startRealServer({ archiveDir: dir, keepArchive: false });
-  browser = await launchBrowser();
+  [srv, browser] = await Promise.all([startRealServer({ archiveDir: dir, keepArchive: false }), launchBrowser()]);
 
   const corpusRes = await fetch(srv.baseUrl + '/api/corpus.json', { headers: srv.headers });
   const corpus = await corpusRes.json();
@@ -1228,6 +1225,51 @@ try {
     } finally {
       await page.evaluate(() => window.AX.go('#library'));
       await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
+    }
+  });
+
+  await runner.check('Unknown addresses such as #search end at #library with Library’s full left bar', async () => {
+    const assertLibraryAndBar = async (p, label) => {
+      await p.waitForFunction(() => {
+        const shelves = [...document.querySelectorAll('#rail-here .rh-item')].map(el => el.textContent.trim());
+        return location.hash === '#library'
+          && document.documentElement.dataset.surface === 'library'
+          && Boolean(document.querySelector('.page.library .shelf'))
+          && shelves.some(t => /^All books\b/i.test(t))
+          && Boolean(document.querySelector('#rail-here .rh-label'));
+      }, null, { timeout: 15000 });
+      const info = await p.evaluate(() => ({
+        hash: location.hash,
+        surface: document.documentElement.dataset.surface,
+        place: document.documentElement.dataset.place,
+        railItems: [...document.querySelectorAll('#rail-here .rh-item')].map(el => el.textContent.trim()),
+      }));
+      assert.equal(info.hash, '#library', `${label}: hash must normalize to #library`);
+      assert.equal(info.surface, 'library', `${label}: surface must be library`);
+      assert.equal(info.place, 'library', `${label}: place must be library`);
+      assert.ok(info.railItems.some(t => /^All books\b/i.test(t)), `${label}: lower rail must show Library shelves, got ${JSON.stringify(info.railItems)}`);
+    };
+
+    // 1. In-app hash navigation from Notes -> #search
+    await page.locator('#places a[href="#human-memory"]').click();
+    await page.waitForSelector('#rail-here.is-notes > .nt-col', { timeout: 15000 });
+    await page.evaluate(() => { location.hash = '#search'; });
+    await assertLibraryAndBar(page, 'hashchange #search from Notes');
+
+    // 2. Programmatic go() to another unknown surface from Graph
+    await page.locator('#places a[href="#graph"]').click();
+    await page.waitForSelector('#graph-host.on', { timeout: 15000 });
+    await page.evaluate(() => window.AX.go('#no-such-place/sub'));
+    await assertLibraryAndBar(page, 'AX.go unknown surface from Graph');
+
+    // 3. Cold load directly on #search
+    const p2 = await ctx.newPage();
+    p2.on('pageerror', err => errors.push(`pageerror(#search): ${err.message}`));
+    try {
+      await p2.goto(`${srv.baseUrl}/ui/index.html?nav=left&theme=mordant&light=day&nopharos=1#search`, { waitUntil: 'domcontentloaded' });
+      await assertLibraryAndBar(p2, 'cold load #search');
+    } finally {
+      await p2.close();
     }
   });
 

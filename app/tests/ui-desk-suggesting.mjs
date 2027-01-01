@@ -11,7 +11,7 @@ const THREE = [make(1, 's-0001', TEXT, 'came down very slowly', 'crept down', { 
 async function open(list = THREE, { w = 1280, before } = {}) {
   const a = await t.archive({ title: 'The Salt Road', kind: 'novel', chapters: [{ n: 1, title: 'One', text: TEXT }, { n: 2, title: 'Two', text: SECOND }] }), file = path.join(a.at, 'suggestions.json'); if (list.length) fs.writeFileSync(file, JSON.stringify(list, null, 2)); before?.(a);
   const c = await t.context({ viewport: { width: w, height: 800 } }), p = t.watch(await c.newPage()), go = async () => { await p.goto(`${a.base}/ui/index.html?theme=mordant&nohint#studio/${t.MS}/01`, { timeout: 45000 }); await p.waitForFunction(() => window.AX?.state.page?.view); await p.evaluate(() => document.fonts.ready); }; await go();
-  return { a, p, go, one: () => a.files()['01'], two: () => a.files()['02'], states: () => Object.fromEntries(JSON.parse(fs.readFileSync(file, 'utf8')).map((s) => [s.id, s.state])) };
+  return { a, p, go, one: () => a.files()['01'], two: () => a.files()['02'], states: () => Object.fromEntries(JSON.parse(fs.readFileSync(file, 'utf8')).map((s) => [s.id, s.state])), kept: () => JSON.parse(fs.readFileSync(file, 'utf8')) };
 }
 const within = async (what, name) => { for (let i = 0; i < 300; i++) { if (await what()) return; await new Promise((r) => setTimeout(r, 50)); } throw new Error('never: ' + name); };
 const put = (p, words, after = 0) => p.evaluate(([words, after]) => { const v = AX.state.page.view, at = v.state.doc.toString().indexOf(words) + after; v.dispatch({ selection: { anchor: at }, scrollIntoView: true }); v.focus(); }, [words, after]);
@@ -109,6 +109,45 @@ const checks = [
     await p.waitForSelector('.ed-in[data-id=s-0004]');
     equal(await p.textContent('.read-foot >> text=/^\\d+ edits?$/'), '2 edits', 'Undo restores chapter 2 edit');
     equal(a.files()['01'], TEXT, 'chapter 1 text untouched');
+  }),
+  () => check('joining a chapter gives its open edits the chapter they joined, survives reload, and restores on Undo', async () => {
+    const { p, a, kept } = await open([
+      make(1, 's-0001', TEXT, 'came down very slowly', 'crept down', { why: 'One verb does it.' }),
+      make(2, 's-0004', SECOND, 'goes', 'went', { kind: 'tense', why: 'Keep past tense.' }),
+    ]);
+    await p.waitForSelector('.ed-in[data-id=s-0004]');
+    equal(await p.textContent('.read-foot >> text=/^\\d+ edits?$/'), '2 edits', 'starts with 2 edits');
+    // Join Chapter 2 onto Chapter 1 through Contents
+    await p.keyboard.press('Alt+c');
+    await p.locator('.pp-toc .pp-row.chapter', { hasText: 'Two' }).click();
+    await p.locator('.pp-toc .pp-row.chapter', { hasText: 'Two' }).locator('.pp-more').click();
+    await p.locator('.pp-toc button:has-text("Join")').click();
+    await within(() => a.meta().chapters.length === 1, 'chapter 2 joined into chapter 1 on disk');
+    await within(() => kept().find((x) => x.id === 's-0004')?.chapter === 1, 'saved suggestion chapter updated to 1');
+    equal(await p.textContent('.read-foot >> text=/^\\d+ edits?$/'), '2 edits', 'both edits remain after join');
+    equal(await p.locator('.ed-in[data-id=s-0004]').count(), 1, 'joined chapter edit mark stays visible');
+    // Undo of Join restores Chapter 2 and returns s-0004 to chapter 2 on disk
+    await p.keyboard.press('Escape');
+    await p.keyboard.press('Control+z');
+    await within(() => a.meta().chapters.length === 2, 'Undo restores chapter 2');
+    await within(() => kept().find((x) => x.id === 's-0004')?.chapter === 2, 'Undo restores saved suggestion chapter to 2');
+    equal(await p.locator('.ed-in[data-id=s-0004]').count(), 1, 'edit still visible after Undo');
+    // Redo of Join moves s-0004 back to chapter 1, and reload keeps both edits on the right words
+    await p.keyboard.press('Control+y');
+    await within(() => a.meta().chapters.length === 1, 'Redo joins chapter 2 again');
+    await within(() => kept().find((x) => x.id === 's-0004')?.chapter === 1, 'Redo updates saved suggestion chapter to 1');
+    await p.reload({ waitUntil: 'domcontentloaded' });
+    await p.waitForFunction(() => window.AX?.state.page?.view);
+    await p.waitForSelector('.ed-in[data-id=s-0001]');
+    await p.waitForSelector('.ed-in[data-id=s-0004]');
+    equal(await p.textContent('.read-foot >> text=/^\\d+ edits?$/'), '2 edits', 'both edits survive reload after join');
+    // Taking s-0004 replaces "goes" in the joined Chapter 2 text, not Chapter 1's earlier "He goes home."
+    await put(p, 'It is late');
+    await p.keyboard.press('Alt+n');
+    equal(await here(p), 's-0004', 'Alt+N lands on joined edit');
+    await p.keyboard.press('Alt+t');
+    await within(() => a.files()['01'].includes('It is late, and he went out.'), 'taking joined edit changes joined passage, not chapter 1');
+    ok(a.files()['01'].includes('He goes home.'), 'chapter 1 earlier "goes" untouched');
   }),
   () => check('edits on the whole draft note how many private chapters were left alone without naming them', async () => {
     const a = await t.archive({

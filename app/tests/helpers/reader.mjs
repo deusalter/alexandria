@@ -23,8 +23,11 @@ export const keepsNothing = () => { const real = window.fetch; window.fetch = (u
 export async function openReader(books = ['w-moby-dick'], beside = null) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-reader-'));
   for (const b of books) fs.cpSync(path.join(SEED, b), path.join(dir, 'books', b), { recursive: true });
-  let srv = await startRealServer({ archiveDir: dir, keepArchive: true });
-  const browser = beside?.browser || await launchBrowser(), runner = beside?.runner || makeRunner(), errors = beside?.errors || [], also = []; beside?.also.push({ stop: () => srv.stop(false), dir });
+  let [srv, browser] = await Promise.all([
+    startRealServer({ archiveDir: dir, keepArchive: true }),
+    beside?.browser ? Promise.resolve(beside.browser) : launchBrowser(),
+  ]);
+  const runner = beside?.runner || makeRunner(), errors = beside?.errors || [], also = []; beside?.also.push({ stop: () => srv.stop(false), dir });
   let aside = false;   // pages open side by side: what one saves (its place, its type) would move the others, so nothing of it is kept
   const t = {
     dir, browser, runner, errors, also, get base() { return srv.baseUrl; },
@@ -45,7 +48,7 @@ export async function openReader(books = ['w-moby-dick'], beside = null) {
 export const at = (p) => p.evaluate(() => { const f = window.AX.state.page.flow, x = f.place(); return { textId: x.textId, block: x.block, at: x.at, sheet: x.sheet, sheets: x.sheets, book: x.book }; });
 // Waits until the server has kept a state that holds these words, whether that was a moment ago or is still to come.
 export async function kept(p, words) {
-  for (const end = Date.now() + patient(8000); Date.now() < end; await new Promise((r) => setTimeout(r, 60))) if (await p.evaluate(async (w) => JSON.stringify(await (await fetch('/api/state')).json()).includes(w), words)) return;
+  for (const end = Date.now() + patient(8000); Date.now() < end; await new Promise((r) => setTimeout(r, 25))) if (await p.evaluate(async (w) => JSON.stringify(await (await fetch('/api/state')).json()).includes(w), words)) return;
   throw new Error('never kept: ' + words);
 }
 // Selects words of a paragraph (counted in the book's own text).

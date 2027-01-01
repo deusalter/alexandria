@@ -1,7 +1,7 @@
 /* The land's own menu: right press on a land's name (or keyboard when a land is reached).
    Only three things: Only this, Colour (the theme's seven hues plus the land's own), Shut / Open.
    Sharp theme-native surface, no rounded corners, soft entrance/exit, closes on Escape or outside press. */
-import { hex } from './dress.js';
+import { FAMILY_LABELS, hex } from './dress.js';
 
 const STYLE = `
 #land-menu {
@@ -85,9 +85,10 @@ export function createLandMenu({ onOnly, onColour, onToggleShut, getLook, getDef
     }
   }
 
-  function render({ landIdx, isOnly, isShut, chosenHue }) {
+  function render({ landIdx, isOnly, isShut, chosenHue, chosenFamily, chosenColour }) {
     const look = getLook();
     const hues = (look && Array.isArray(look.hues) ? look.hues : []).slice(0, 7);
+    const families = (look && Array.isArray(look.families) ? look.families : []).slice(0, 7);
     const ownHex = hex(getDefaultHue(landIdx) || look?.soft || [0.5, 0.5, 0.5]);
 
     root.replaceChildren();
@@ -115,27 +116,33 @@ export function createLandMenu({ onOnly, onColour, onToggleShut, getLook, getDef
     group.setAttribute('aria-label', 'Colour');
 
     swatches = [];
-    const makeSwatch = (hueIdx, colourHex, label, isOwn = false) => {
+    const makeSwatch = (hueIdx, fam, colourHex, label, isOwn = false) => {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'lm-sw' + (isOwn ? ' lm-own' : '');
       b.setAttribute('role', 'radio');
       b.setAttribute('aria-label', label);
-      const checked = isOwn ? chosenHue == null : chosenHue === hueIdx;
+      const checked = isOwn
+        ? (chosenFamily == null && chosenHue == null && chosenColour == null)
+        : (chosenFamily != null ? chosenFamily === fam : chosenHue === hueIdx);
       b.setAttribute('aria-checked', checked ? 'true' : 'false');
       b.style.background = colourHex;
       b.dataset.hue = isOwn ? 'own' : String(hueIdx);
+      if (fam) b.dataset.family = fam;
       b.addEventListener('click', () => {
         if (currentLand < 0) return;
-        onColour(currentLand, isOwn ? null : hueIdx);
+        onColour(currentLand, isOwn ? null : { family: fam || null, hue: hueIdx });
         swatches.forEach(s => s.setAttribute('aria-checked', s === b ? 'true' : 'false'));
       });
       swatches.push(b);
       group.appendChild(b);
     };
 
-    hues.forEach((c, idx) => makeSwatch(idx, hex(c), `Hue ${idx + 1}`, false));
-    makeSwatch(null, ownHex, "Land's own", true);
+    hues.forEach((c, idx) => {
+      const fam = families[idx] || null;
+      makeSwatch(idx, fam, hex(c), (fam && FAMILY_LABELS[fam]) || `Hue ${idx + 1}`, false);
+    });
+    makeSwatch(null, null, ownHex, "Land's own", true);
     colWrap.append(colLbl, group);
 
     rowShut = document.createElement('button');
@@ -152,10 +159,10 @@ export function createLandMenu({ onOnly, onColour, onToggleShut, getLook, getDef
     root.append(rowOnly, colWrap, rowShut);
   }
 
-  function open({ landIdx, x, y, isOnly, isShut, chosenHue, returnFocus = null }) {
+  function open({ landIdx, x, y, isOnly, isShut, chosenHue, chosenFamily = null, chosenColour = null, returnFocus = null }) {
     currentLand = landIdx;
     returnTo = returnFocus;
-    render({ landIdx, isOnly, isShut, chosenHue });
+    render({ landIdx, isOnly, isShut, chosenHue, chosenFamily, chosenColour });
     root.hidden = false;
     root.style.left = '0px';
     root.style.top = '0px';

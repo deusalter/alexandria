@@ -41,7 +41,7 @@ async function open(name, browser) {
   );
   await page.goto(`${srv.baseUrl}/ui/_host.html`, { waitUntil: 'commit' }); // the graph says itself when it is ready
   const until = (fn, arg) =>
-    page.waitForFunction(fn, arg, { timeout: PATIENCE, polling: 50 }).catch(() => {
+    page.waitForFunction(fn, arg, { timeout: PATIENCE, polling: 25 }).catch(() => {
       throw new Error(`waited in vain for ${String(fn).replace(/\s+/g, ' ')} ${arg ?? ''}`);
     });
   await until(() => typeof last === 'function' && last('graph.ready'));
@@ -612,13 +612,14 @@ async function folderNames() {
 
 export async function hostedSuite(graphs) {
   try {
+    const launching = Promise.all(graphs.slice(0, 2).map(() => launchBrowser()));
     srv = await startRealServer();
     await seedNotesGraphFixture(srv.archiveDir);
     await fs.writeFile(
       path.join(srv.archiveDir, 'memory', 'notes', 'Fieldnotes', 'Benchmarks.md'),
       '# Benchmarks\n\nThe hydrographer cut a benchmark into the stone above the highest tide. A conscientious one draws no shoal he has not sounded, and leaves the doubt visible.\n',
     );
-    browsers = await Promise.all(graphs.slice(0, 2).map(() => launchBrowser()));
+    browsers = await launching;
     await inTwoBrowsers(browsers, graphs, (name, browser) => runner.check(`${name}: notes and no book yet`, () => alone(name, browser)));
     const second = {
       title: 'Letters from the Salt Marsh',

@@ -19,8 +19,8 @@ html[data-theme=proof] {
   --f-claude: "Redaction", serif;
   --f-codex: "Commit Mono", monospace;
   --f-antigravity: "Space Grotesk", sans-serif;
-  --label-size: 13px; --label-case: uppercase; --label-track: .04em;
-  --text-size: 20px; --leading: 1.56; --measure: 66ch; --title-size: 60px;
+  --label-size: calc(13 * 0.0625rem); --label-case: uppercase; --label-track: .04em;
+  --text-size: calc(20 * 0.0625rem); --leading: 1.56; --measure: 66ch; --title-size: calc(60 * 0.0625rem);
   --dur: 0ms;
   /* three unmistakable screens, readable in monochrome */
   --screen-claude: radial-gradient(circle, #000 1.3px, transparent 1.5px) 0 0 / 3.5px 3.5px;
@@ -200,6 +200,7 @@ html[data-theme=proof][data-light=night] .leaf-bed.leaf-bleed .leaf-stack.right 
 /* Large monitors (--ax-scale > 1): scale Library chrome, Memory & Discovery splits cleanly across full width */
 html[data-theme=proof] .page.library { --s: var(--ax-scale, 1); }
 html[data-theme=proof] .page.library .shelf { margin-top: calc(10px * var(--s)); }
+html[data-theme=proof] .lib-body.has-flap .lib-shelf-pane > .shelf.stand { padding-right: var(--edge); }
 
 html[data-theme=proof] .page.memory { --s: var(--ax-scale, 1); }
 html[data-theme=proof] .page.memory .mi { font-size: calc(14.5px * var(--s)); }
@@ -328,7 +329,7 @@ html[data-theme=proof][data-nav=left] body:not([style*="--f-label"]) :is(#places
   font-size-adjust: none;
 }
 html[data-theme=proof][data-nav=left] body:not([style*="--f-label"]) #tools .tool {
-  font-size: min(var(--pf-t2, 13px), 4.6cqi);
+  font-size: max(13px, min(var(--pf-t2, 13px), 4.6cqi));
   letter-spacing: 0;
   font-size-adjust: none;
 }

@@ -46,10 +46,10 @@ const json = (s) => { try { return JSON.parse(s) || {}; } catch { return {}; } }
 async function linked(archiveDir) {
   if (!(await fs.stat(notesRootDir(archiveDir)).catch(() => null))) return [];
   const { db } = await ensureNoteIndexReady(archiveDir);
-  return db.prepare(`SELECT path, stem, mtime_ms, frontmatter_json FROM files WHERE kind IN ('markdown', 'text') AND (words >= ${FEW} OR size >= 90)`).all().flatMap((r) => {
+  return db.prepare(`SELECT path, stem, title, mtime_ms, frontmatter_json FROM files WHERE kind IN ('markdown', 'text') AND (words >= ${FEW} OR size >= 90)`).all().flatMap((r) => {
     const said = json(r.frontmatter_json);
     if (FORMS.test(r.path) || Object.keys(said).some((k) => NOT_YOURS.test(k) && String(said[k] ?? '').trim())) return [];
-    return [{ id: `note:${r.path}`, path: r.path, title: r.stem, date: dayIn(r.stem) || dayIn(said.date) || dayIn(said.created), at: r.mtime_ms }];
+    return [{ id: `note:${r.path}`, path: r.path, title: r.title || r.stem, date: dayIn(r.stem) || dayIn(said.date) || dayIn(said.created), at: r.mtime_ms }];
   });
 }
 /** Your days. Letters and what others say in them are left out. */

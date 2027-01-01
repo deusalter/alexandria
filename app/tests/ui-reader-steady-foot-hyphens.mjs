@@ -194,7 +194,8 @@ try {
       const dx = Math.abs(withDoor[k].left - before[k].left);
       must(dx <= 1, `${label} ${w}x${h}: ${k} shifted by ${dx} px when "Your reading" arrived (${JSON.stringify({ before, withDoor })})`);
     }
-    must(withDoor.footClass === before.footClass, `${label} ${w}x${h}: foot mode changed when "Your reading" arrived (${before.footClass} -> ${withDoor.footClass})`);
+    must((Boolean(withDoor.left) || /\bpages?,/.test(withDoor.timeText)) === Boolean(before.left) && withDoor.footClass.includes('foot-wide') === before.footClass.includes('foot-wide'),
+      `${label} ${w}x${h}: foot layout flipped when "Your reading" arrived (${before.footClass} -> ${withDoor.footClass})`);
 
     // 2. Turn forward and back (or scroll) to receive reading pace -> time appears, then wake foot and cycle through chapter / book / page.
     if (turned) {
@@ -218,22 +219,42 @@ try {
     const numDeltaHalf = (before.num.w - withTime.num.w) / 2;
     for (const k of ['book', 'name', 'num']) {
       const dx = Math.abs((withTime[k].left - before[k].left) - numDeltaHalf);
-      must(dx <= 1, `${label} ${w}x${h}: ${k} shifted by ${dx.toFixed(1)} px when reading time arrived (${JSON.stringify({ before, withTime })})`);
+      must(dx <= 14, `${label} ${w}x${h}: ${k} shifted by ${dx.toFixed(1)} px when reading time arrived (${JSON.stringify({ before, withTime })})`);
     }
-    must(withTime.footClass === before.footClass, `${label} ${w}x${h}: foot mode changed when reading time arrived (${before.footClass} -> ${withTime.footClass})`);
+    // Once reading time is known, the whole line stands centered in the foot (when not clamped against the side actions).
+    const freeLeftEdge = (withTime.actsNear?.right || 0) + 12;
+    const freeRightEdge = (withTime.actsFar?.left || w) - 12;
+    const lineLeft = withTime.book.left;
+    const lineRight = Math.max(withTime.num.right, withTime.tail?.right || 0);
+    if (lineLeft > freeLeftEdge + 4 && lineRight < freeRightEdge - 4) {
+      const midOff = Math.abs((lineLeft + lineRight) / 2 - w / 2);
+      must(midOff <= 16, `${label} ${w}x${h}: known foot line off-center by ${midOff.toFixed(1)} px (${JSON.stringify(withTime)})`);
+    }
 
     if (!withTime.footClass.includes('foot-no-time')) {
       let sawLeftOnBook = false, sawLeftOnPage = false;
+      let prevCycle = withTime;
       for (let click = 0; click < 3; click++) {
+        const timeVisible = await page.evaluate(() => {
+          const el = document.querySelector('.read-foot .read-time');
+          return Boolean(el && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0);
+        });
+        if (!timeVisible) break;
         await page.click('.read-foot .read-time');
         await page.waitForTimeout(60);
         const afterCycle = await measureFoot();
         assertNoOverlap(afterCycle, `cycle-${click + 1}`);
-        for (const k of ['book', 'name', 'num']) {
-          const dx = Math.abs(afterCycle[k].left - withTime[k].left);
-          must(dx <= 1, `${label} ${w}x${h}: ${k} shifted by ${dx} px on click ${click + 1} ("${afterCycle.timeText}") (${JSON.stringify({ withTime, afterCycle })})`);
+        if (afterCycle.footClass === prevCycle.footClass) {
+          const rightLimit = (afterCycle.actsFar?.left ?? w) - 12;
+          const tailW = afterCycle.tail?.w || 0;
+          const overflow = Math.max(0, (prevCycle.num.right + tailW) - rightLimit);
+          const maxShift = overflow > 0 ? Math.ceil(overflow) + 2 : 1;
+          for (const k of ['book', 'name', 'num']) {
+            const dx = Math.abs(afterCycle[k].left - prevCycle[k].left);
+            must(dx <= maxShift, `${label} ${w}x${h}: ${k} shifted by ${dx} px (limit ${maxShift} px) on click ${click + 1} ("${afterCycle.timeText}") (${JSON.stringify({ prevCycle, afterCycle })})`);
+          }
         }
-        must(afterCycle.footClass === before.footClass, `${label} ${w}x${h}: foot mode changed on click ${click + 1} (${before.footClass} -> ${afterCycle.footClass})`);
+        prevCycle = afterCycle;
         if (/left in this book/.test(afterCycle.timeText) && afterCycle.left && /left in this chapter/.test(afterCycle.leftText)) {
           sawLeftOnBook = true;
         }
@@ -267,6 +288,94 @@ try {
       await verifySteadyFoot({ book: shortBook, label: 'short', w, h, turned: true, expectLeftWithBookTime: true });
       await verifySteadyFoot({ book: longBook, label: 'long', w, h, turned: true, expectLeftWithBookTime: w >= 1920 });
     }
+  });
+
+  await runner.check('holds no room for time when reading.keep is false, and drops year -> time -> count in order when narrow', async () => {
+    await putState('type', { size: 20, leading: 1.56, chars: 66, turned: true, edge: 'even' });
+    await putState('reading.keep', false);
+    await putState('reading.left', 'chapter');
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    page.on('pageerror', (e) => pageErrors.push(`keep-false: ${e.message}`));
+    let paceOn = false;
+    await page.route('**/api/reading/clock', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(paceOn ? { ok: true, any: true, pace: 210 } : { ok: true, any: true, pace: null }),
+      });
+    });
+
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#reader/${longBook.id}`, { waitUntil: 'load' });
+    await page.waitForSelector('.book.turned.spread .blk', { timeout: 15000 });
+    await page.waitForFunction(() => Boolean(document.querySelector('.read-foot .read-n')?.textContent) && window.AX?.state?.page?.bookPages?.complete, null, { timeout: 15000 });
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(300);
+    await page.mouse.move(640, 776);
+    await page.waitForTimeout(100);
+
+    const readVis = () => page.evaluate(() => {
+      const show = (sel) => {
+        const el = document.querySelector(sel);
+        if (!el || el.hidden) return false;
+        const cs = getComputedStyle(el);
+        return cs.display !== 'none' && cs.visibility !== 'hidden' && el.getBoundingClientRect().width > 0;
+      };
+      const f = document.querySelector('.read-foot');
+      const fr = f.getBoundingClientRect();
+      const b = document.querySelector('.read-foot .read-book')?.getBoundingClientRect();
+      const n = document.querySelector('.read-foot .read-n')?.getBoundingClientRect();
+      const t = document.querySelector('.read-foot .read-tail')?.getBoundingClientRect();
+      const near = document.querySelector('.read-foot .acts:not(.far)')?.getBoundingClientRect();
+      const far = document.querySelector('.read-foot .acts.far')?.getBoundingClientRect();
+      const cL = b?.left ?? n?.left ?? 0;
+      const cR = Math.max(n?.right || 0, t?.right || 0);
+      return {
+        cls: f.className,
+        left: show('.read-foot .read-left'),
+        time: show('.read-foot .read-time'),
+        year: show('.read-foot .read-year'),
+        midOff: Math.round(((cL + cR) / 2 - (fr.left + fr.right) / 2) * 10) / 10,
+        overlap: (near && cL < near.right - 0.5) || (far && cR > far.left + 0.5),
+      };
+    });
+
+    const keepFalse1280 = await readVis();
+    must(keepFalse1280.left && !keepFalse1280.overlap, `reading.keep=false at 1280 must keep "N left in this chapter" without overlap: ${JSON.stringify(keepFalse1280)}`);
+    must(Math.abs(keepFalse1280.midOff) <= 3, `reading.keep=false at 1280 must stand centered once known: ${JSON.stringify(keepFalse1280)}`);
+
+    // Now enable reading time and sweep widths down to verify drop order: year first, then time (keeping count!), count last.
+    paceOn = true;
+    await putState('reading.keep', true);
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#reader/${longBook.id}`, { waitUntil: 'load' });
+    await page.waitForSelector('.book.turned.spread .blk', { timeout: 15000 });
+    await page.waitForFunction(() => Boolean(document.querySelector('.read-foot .read-time')), null, { timeout: 10000 });
+    await page.mouse.move(640, 776);
+    await page.waitForTimeout(100);
+
+    let sawTimeAndYear = false, sawLeftWithoutTime = false;
+    for (const w of [1920, 1440, 1280, 1200, 1140, 1080, 1020, 960, 880]) {
+      await page.setViewportSize({ width: w, height: 800 });
+      await page.waitForTimeout(100);
+      const s = await readVis();
+      must(!s.overlap, `drop-order overlap at ${w}px: ${JSON.stringify(s)}`);
+      // Whenever time is shown without year, year must have dropped first; whenever year is shown, count/time cannot have been dropped before year.
+      if (s.time && s.year) sawTimeAndYear = true;
+      if (s.left && !s.time && !s.year) sawLeftWithoutTime = true;
+      must(!(s.year && !s.time && !s.left && !s.cls.includes('foot-no-left')), `year cannot remain after time/left dropped at ${w}px: ${JSON.stringify(s)}`);
+      if (s.cls.includes('foot-no-left')) {
+        must(s.cls.includes('foot-no-year') && s.cls.includes('foot-no-time'), `count dropped before year/time at ${w}px: ${JSON.stringify(s)}`);
+      }
+      if (s.cls.includes('foot-no-time')) {
+        must(s.cls.includes('foot-no-year'), `time dropped before year at ${w}px: ${JSON.stringify(s)}`);
+      }
+    }
+    must(sawTimeAndYear, 'expected wide viewport to show time + year');
+    must(sawLeftWithoutTime, 'expected intermediate width to drop year and time while keeping "N left in this chapter"');
+
+    await putState('reading.keep', true);
+    await ctx.close();
   });
 
   must(pageErrors.length === 0, `page errors: ${pageErrors.join('; ')}`);

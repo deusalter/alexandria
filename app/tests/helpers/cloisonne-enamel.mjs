@@ -16,6 +16,7 @@ export async function enamelAt(hour) {
     browser = null;
 
   try {
+    const launching = launchBrowser();
     srv = await startRealServer();
     // One book for each colour of the enamel.
     const books = [];
@@ -23,7 +24,7 @@ export async function enamelAt(hour) {
     const folder = path.join(srv.archiveDir, 'memory', 'notes', 'Harbour');
     fs.mkdirSync(folder, { recursive: true });
     for (const name of FIRST.flatMap(a => LAST.map(b => `${a} ${b}`))) fs.writeFileSync(path.join(folder, `${name}.md`), `${name}, set down on the quay.\n`);
-    browser = await launchBrowser();
+    browser = await launching;
 
     async function runAtHour() {
       const context = await browser.newContext({ viewport: SIZE, deviceScaleFactor: 1, reducedMotion: 'reduce' });
@@ -40,7 +41,7 @@ export async function enamelAt(hour) {
 
       const eye = await context.newPage(), all = []; // looks at the pictures
       const look = async () => {
-        await page.waitForTimeout(400);
+        await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
         await rests();
         // The letters go, and keep their colour in the page. Nothing fades: the picture would still have them.
         await page.evaluate(() => {
@@ -134,7 +135,7 @@ export async function enamelAt(hour) {
         for (const by of [0, 240, 240, 240, 240]) {
           await page.mouse.move(SIZE.width / 2, SIZE.height / 2);
           if (by) await page.mouse.wheel(0, by);
-          await page.waitForTimeout(150);
+          await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
           await rests();
           const now = await page.evaluate(() => {
             const { W, state } = window.__cloisonne;

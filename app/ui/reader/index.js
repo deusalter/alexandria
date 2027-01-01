@@ -76,7 +76,7 @@ export function mount(host, route, ctx) {
   // ---- the parts ----
   const scroller = h('div', { class: 'page-run', tabindex: '-1' }), place = h('div', { class: 'read-place' }), status = h('div', { class: 'read-status', role: 'status' });
   const word = (name, key, fn) => h('button', { type: 'button', title: `${name} (${key})`, 'aria-description': '', 'aria-keyshortcuts': ariaKeys('Alt ' + key), onclick: (e) => fn(e.currentTarget) }, name);
-  const buttons = { contents: word('Contents', 'C', (b) => togglePanel('contents', b)), search: word('Search', 'F', (b) => togglePanel('search', b)), mark: word('Bookmark', 'B', () => bookmark()), pages: word('Pages', 'P', () => togglePages()), ...(!ctx.quote && { full: word('Full', 'F11', () => toggleFull()) }), type: word('Type', 'Y', (b) => toggleType(b)) };
+  const buttons = { contents: word('Contents', 'C', (b) => togglePanel('contents', b)), search: word('Find', 'F', (b) => togglePanel('search', b)), mark: word('Bookmark', 'B', () => bookmark()), pages: word('Pages', 'P', () => togglePages()), ...(!ctx.quote && { full: word('Full', 'F11', () => toggleFull()) }), type: word('Type', 'Y', (b) => toggleType(b)) };
   const file = ctx.original?.(book.work) || null;
   let scan = !!file?.scan;
   buttons.pages.classList.add('foot-pages');
@@ -247,48 +247,39 @@ export function mount(host, route, ctx) {
   const count = h('span', { class: 'read-n', title: 'Go to page (G)', onclick: () => { if (!scan) toggleGoto(count); } });
   const leftEl = h('span', { class: 'read-left', hidden: true });
   const tailEl = h('span', { class: 'read-tail' }, leftEl);
-  const FOOT_MODES = ['foot-no-left', 'foot-wide', 'foot-no-time', 'foot-compact', 'foot-no-name', 'foot-least', 'foot-page-only', 'foot-no-page'];
+  const FOOT_MODES = ['foot-no-year', 'foot-no-time', 'foot-no-left', 'foot-wide', 'foot-flow', 'foot-compact', 'foot-no-name', 'foot-least', 'foot-page-only', 'foot-no-page'];
   // Order of giving way when the foot is tight (at any window width or text scale):
-  // 1) "N left in this chapter" goes first, 2) unequal 1fr slack yields to auto,
-  // 3) reading time / year link goes before the chapter name shortens,
-  // 4) the name / way-back shortens with ellipsis, 5) Pages/Full yield to Type and padding tightens,
-  // 6) the name goes, 7) Listen steps aside: it has its key, 8) the page stands without "of N".
+  // 1) the way to "Your reading", 2) reading time (leaving "N left in this chapter"),
+  // 3) "N left in this chapter" last, 4) unequal 1fr slack yields to auto and name/way-back shortens,
+  // 5) Pages/Full yield to Type and padding tightens, 6) the name goes,
+  // 7) Listen steps aside: it has its key, 8) the page stands without "of N".
   // The page number (.read-n) is never cut: with no room for it at all, it is not there.
-  let fitFrame = 0;
-  function fitFoot() {
+  let fitFrame = 0, fitCycling = false, lastTailShift = 0, lastCoreKey = '';
+  function fitFoot(opts) {
+    if (opts?.cycling) fitCycling = true;
     if (!dead && !fitFrame) fitFrame = requestAnimationFrame(() => {
-      fitFrame = 0;
-      layoutFoot();
+      const cycling = fitCycling;
+      fitFrame = 0; fitCycling = false;
+      layoutFoot({ cycling });
     });
   }
-  function fitFootNow() {
+  function fitFootNow(opts) {
+    const cycling = Boolean(opts?.cycling || fitCycling);
     if (fitFrame) { cancelAnimationFrame(fitFrame); fitFrame = 0; }
-    layoutFoot();
+    fitCycling = false;
+    layoutFoot({ cycling });
   }
-  let tailMeasureCtx = null, tailBudgetFont = '', tailBudgetWithLeft = 0, tailBudgetTimeOnly = 0;
-  function tailBudgets() {
+  let tailMeasureCtx = null;
+  function measureFootText(s) {
     const cs = getComputedStyle(place);
-    const fontKey = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
-    if (fontKey === tailBudgetFont && tailBudgetWithLeft > 0) {
-      return { withLeft: tailBudgetWithLeft, timeOnly: tailBudgetTimeOnly };
-    }
     const fs = parseFloat(cs.fontSize) || 14;
+    if (!s) return 0;
     tailMeasureCtx ||= document.createElement('canvas').getContext('2d');
-    const measure = (s) => {
-      if (!tailMeasureCtx) return Math.ceil(s.length * fs * 0.52);
-      tailMeasureCtx.font = fontKey;
-      return Math.ceil(tailMeasureCtx.measureText(s).width);
-    };
-    // Worst-case tail widths (with and without "N left in this chapter"), including dot separators,
-    // button padding, and the reading-year candle mark. Measured once per foot font so layout never
-    // flips when reading time arrives late or cycles between chapter, book, and page.
-    const extra = Math.ceil(fs * 3.8);
-    tailBudgetWithLeft = measure('99 left in this chapter · 12 h 59 min left in this book') + extra;
-    tailBudgetTimeOnly = measure('99 pages, 59 min left in this chapter') + extra;
-    tailBudgetFont = fontKey;
-    return { withLeft: tailBudgetWithLeft, timeOnly: tailBudgetTimeOnly };
+    if (!tailMeasureCtx) return Math.ceil(s.length * fs * 0.52);
+    tailMeasureCtx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    return Math.ceil(tailMeasureCtx.measureText(s).width);
   }
-  function layoutFoot() {
+  function layoutFoot({ cycling = false } = {}) {
     if (dead || scan || !foot.isConnected || foot.classList.contains('saying')) return;
     const f = foot.getBoundingClientRect();
     if (f.width <= 0) return;
@@ -296,6 +287,9 @@ export function mount(host, route, ctx) {
     if (FOOT_MODES.some((m) => foot.classList.contains(m))) foot.classList.remove(...FOOT_MODES);
     if (place.style.getPropertyValue('--tail-shift')) place.style.removeProperty('--tail-shift');
     const nameEl = place.querySelector(':scope > :is(.read-name, .way-back)');
+    if (nameEl?.classList.contains('way-back') && nameEl.dataset.full && nameEl.textContent !== nameEl.dataset.full) {
+      nameEl.textContent = nameEl.dataset.full;
+    }
     const actsOut = () => actsFar.getBoundingClientRect().right > f.right + 0.5 || actsNear.getBoundingClientRect().left < f.left - 0.5;
     const actsHit = () => {
       const m = middle.getBoundingClientRect();
@@ -303,7 +297,7 @@ export function mount(host, route, ctx) {
       return m.width <= 0 || actsNear.getBoundingClientRect().right > Math.min(m.left, tr.left) + 0.5 || Math.max(m.right, tr.right) > actsFar.getBoundingClientRect().left + 0.5 || actsOut();
     };
     const coreOver = () => {
-      if (foot.classList.contains('foot-wide')) return place.scrollWidth > place.clientWidth + 1;
+      if (foot.classList.contains('foot-flow')) return place.scrollWidth > place.clientWidth + 1;
       if (!count.textContent) return false;
       const pr = place.getBoundingClientRect(), cr = count.getBoundingClientRect();
       return cr.left < pr.left - 0.5 || cr.right > pr.right + 0.5;
@@ -328,43 +322,106 @@ export function mount(host, route, ctx) {
     const freeLeft = nearR + gap;
     const freeRight = farL - gap;
     const freeW = freeRight - freeLeft;
-    const pRect = place.getBoundingClientRect();
-    const placeW = pRect.width;
-    const nameClipped = Boolean(nameEl && nameEl.offsetWidth > 0 && nameEl.scrollWidth > nameEl.clientWidth + 1);
-    const coreFits = !ctx.quote && !nameClipped && placeW > 0 && placeW <= freeW + 0.5 && !actsOut() && !coreOver();
+    let pRect = place.getBoundingClientRect();
+    let nameClip = nameEl && nameEl.offsetWidth > 0 ? Math.max(0, nameEl.scrollWidth - nameEl.clientWidth) : 0;
+    let coreNaturalW = pRect.width + nameClip;
+    if (!ctx.quote && nameEl?.classList.contains('way-back') && nameEl.dataset.short && coreNaturalW > freeW + 0.5) {
+      nameEl.textContent = nameEl.dataset.short;
+      pRect = place.getBoundingClientRect();
+      nameClip = Math.max(0, nameEl.scrollWidth - nameEl.clientWidth);
+      coreNaturalW = pRect.width + nameClip;
+    }
+    if (!ctx.quote && coreNaturalW <= freeW + 0.5 && (nameClip > 1 || pRect.left < freeLeft - 0.5 || pRect.right > freeRight + 0.5)) {
+      foot.classList.add('foot-wide');
+      pRect = place.getBoundingClientRect();
+      nameClip = nameEl && nameEl.offsetWidth > 0 ? Math.max(0, nameEl.scrollWidth - nameEl.clientWidth) : 0;
+      coreNaturalW = pRect.width + nameClip;
+    }
+    const coreFits = !ctx.quote && nameClip <= 1 && pRect.width > 0 && pRect.width <= freeW + 0.5 && !actsOut() && !coreOver();
 
     if (coreFits) {
-      const { withLeft, timeOnly } = tailBudgets();
-      const canLeft = !usingPrintPages();
-      const actualTailW = tailEl.isConnected ? tailEl.offsetWidth : 0;
-      const needWithLeft = canLeft ? Math.max(withLeft, !leftEl.hidden ? actualTailW : 0) : timeOnly;
-      const needTimeOnly = Math.max(timeOnly, leftEl.hidden ? actualTailW : 0);
-      let reserved = 0;
-      if (canLeft && placeW + needWithLeft <= freeW) {
-        reserved = needWithLeft;
-      } else if (placeW + needTimeOnly <= freeW) {
-        foot.classList.add('foot-no-left');
-        reserved = needTimeOnly;
+      const avail = Math.max(0, freeW - pRect.width);
+      const fs = parseFloat(getComputedStyle(place).fontSize) || 14;
+      const dotW = Math.ceil(fs * 1.15);
+      const candleW = Math.ceil(fs * 1.35);
+      const ps = pace?.state?.() || { keep: false, answered: true, hasTime: false, merged: false, hasYear: false, currentText: '', estTime: null };
+      const hasLeft = !leftEl.hidden && Boolean(leftEl.textContent.trim());
+      const leftW = hasLeft ? (dotW + measureFootText(leftEl.textContent.trim())) : 0;
+      const wantTime = Boolean(ps.hasTime || (ps.keep && !ps.answered && ps.estTime));
+      const timeObj = ps.hasTime ? { text: ps.currentText, merged: ps.merged } : (wantTime ? ps.estTime : null);
+      const timeBtnW = timeObj?.text ? (dotW + measureFootText(timeObj.text) + Math.ceil(fs * 0.45)) : 0;
+      const wantYear = Boolean(ps.hasYear || (ps.keep && !ps.answered));
+      const yearW = wantYear ? (wantTime ? candleW : (dotW + candleW + measureFootText('Your reading') + Math.ceil(fs * 0.25))) : 0;
+      const estAllW = wantTime ? ((timeObj?.merged ? timeBtnW : leftW + timeBtnW) + yearW) : (leftW + yearW);
+      const estNoYearW = wantTime ? (timeObj?.merged ? timeBtnW : leftW + timeBtnW) : leftW;
+      const liveW = () => (tailEl.isConnected ? tailEl.offsetWidth : 0);
+
+      // Drop only what does not fit, in order: way to "Your reading", time, last the count.
+      let targetTailW = 0;
+      const fitsRung = (estW) => {
+        const w = ps.answered ? liveW() : Math.max(estW, liveW());
+        return w <= avail + 0.5 ? w : -1;
+      };
+      let chosen = fitsRung(estAllW);
+      if (chosen >= 0) {
+        targetTailW = chosen;
       } else {
-        foot.classList.add('foot-no-left', 'foot-no-time');
-        reserved = 0;
-      }
-      let shift = 0;
-      if (reserved > 0) {
-        if (!rtl && (pRect.right + reserved > freeRight || pRect.left < freeLeft)) {
-          const targetL = freeLeft + Math.max(0, (freeW - (placeW + reserved)) / 2);
-          shift = Math.round(targetL - pRect.left);
-        } else if (rtl && (pRect.left - reserved < freeLeft || pRect.right > freeRight)) {
-          const targetR = freeRight - Math.max(0, (freeW - (placeW + reserved)) / 2);
-          shift = Math.round(targetR - pRect.right);
+        foot.classList.add('foot-no-year');
+        chosen = fitsRung(estNoYearW);
+        if (chosen >= 0) {
+          targetTailW = chosen;
+        } else {
+          foot.classList.add('foot-no-time');
+          chosen = hasLeft ? fitsRung(leftW) : 0;
+          if (hasLeft && chosen >= 0) {
+            targetTailW = chosen;
+          } else {
+            foot.classList.add('foot-no-left');
+            targetTailW = 0;
+          }
         }
       }
+
+      const coreKey = `${placed || ''}|${countShown}|${Math.round(f.width)}|${foot.classList.contains('foot-wide') ? 1 : 0}`;
+      const keepShift = coreKey === lastCoreKey && (cycling || targetTailW > 0);
+      const footCenter = (f.left + f.right) / 2;
+      const totalW = pRect.width + targetTailW;
+      let shift = 0;
+      if (!rtl) {
+        const idealL = footCenter - totalW / 2;
+        const clampedL = Math.max(freeLeft, Math.min(freeRight - totalW, idealL));
+        shift = Math.round(clampedL - pRect.left);
+        if (keepShift) {
+          const keptL = pRect.left + lastTailShift;
+          if (keptL >= freeLeft - 0.5 && keptL + totalW <= freeRight + 0.5) shift = lastTailShift;
+        }
+      } else {
+        const idealR = footCenter + totalW / 2;
+        const clampedR = Math.max(freeLeft + totalW, Math.min(freeRight, idealR));
+        shift = Math.round(clampedR - pRect.right);
+        if (keepShift) {
+          const keptR = pRect.right + lastTailShift;
+          if (keptR <= freeRight + 0.5 && keptR - totalW >= freeLeft - 0.5) shift = lastTailShift;
+        }
+      }
+      lastTailShift = shift;
+      lastCoreKey = coreKey;
       if (shift) place.style.setProperty('--tail-shift', `${shift}px`);
     } else {
-      if (!ctx.quote) foot.classList.add('foot-no-left', 'foot-no-time');
-      else if (!leftEl.hidden && tight()) foot.classList.add('foot-no-left');
-      if (tight()) foot.classList.add('foot-wide');
-      if (ctx.quote && place.querySelector('.read-time, .read-year') && tight()) foot.classList.add('foot-no-time');
+      lastTailShift = 0;
+      lastCoreKey = '';
+      foot.classList.add('foot-wide', 'foot-flow');
+      if (!ctx.quote) {
+        if (tight()) foot.classList.add('foot-no-year');
+        if (tight()) foot.classList.add('foot-no-time');
+        if (!leftEl.hidden && tight()) foot.classList.add('foot-no-left');
+      } else {
+        if (!leftEl.hidden && tight()) foot.classList.add('foot-no-left');
+        if (place.querySelector('.read-time, .read-year') && tight()) foot.classList.add('foot-no-time');
+      }
+      if (nameEl?.classList.contains('way-back') && nameEl.dataset.short && (tight() || numCut() || actsHit())) {
+        nameEl.textContent = nameEl.dataset.short;
+      }
       if (numCut() || actsHit() || (nameEl?.classList.contains('way-back') && nameEl.offsetWidth < Math.min(nameEl.scrollWidth, 72))) {
         foot.classList.add('foot-compact');
       }
@@ -430,24 +487,25 @@ export function mount(host, route, ctx) {
       ? (sec ? displayHeadingTitle(sec.heading.title) : (!c.range && !top ? c.title || c.label : ''))
       : (top || c.range ? '' : c.title || c.label);
     const from = trail.at(-1), fromCh = from && book.chapter(from.textId);
+    const fromPgAny = from && !scan ? (bookPages.placeLabel(from, usingPrintPages()) || (from.bookPage ? formatPage(from.bookPage) : '')) : '';
     let fromLabel = '';
     if (from && book.headings?.length) {
       const fromHd = book.headingAt(from);
       if (fromHd) {
-        const fromPg = !scan ? (bookPages.placeLabel(from, usingPrintPages()) || (from.bookPage ? formatPage(from.bookPage) : '')) : '';
-        fromLabel = headingWithPage(printed(displayHeadingTitle(fromHd.title), book.lang), fromPg);
+        fromLabel = headingWithPage(printed(displayHeadingTitle(fromHd.title), book.lang), fromPgAny);
       }
     } else if (fromCh && !fromCh.range) {
       const rawLabel = fromCh.label || fromCh.title || '';
       const normCh = (s) => String(s || '').trim().toLowerCase();
       const repeatedFrom = Boolean(rawLabel && book.chapters.filter((x) => !x.range && normCh(x.label || x.title) === normCh(rawLabel)).length > 1);
-      const fromPg = repeatedFrom && !scan ? bookPages.placeLabel(from, usingPrintPages()) : '';
+      const fromPg = repeatedFrom ? fromPgAny : '';
       fromLabel = rawLabel ? printed(rawLabel, book.lang) + (fromPg ? `, p.\u00a0${fromPg}` : '') : '';
     }
     const sameSpot = from && (book.headings?.length
       ? (from.textId === at.textId && from.block === at.block)
       : (from.textId === from.to));
     const to = from && 'Back to ' + (sameSpot || !fromLabel ? 'where you were' : fromLabel), says = to || name;
+    const shortTo = to && fromPgAny && ('Back to p. ' + fromPgAny).length < to.length ? 'Back to p. ' + fromPgAny : '';
     if (book.headings?.length) {
       const curKey = `${at.textId}:${sec ? sec.index : -1}`;
       if (curKey !== lastEmittedHeading) {
@@ -457,9 +515,12 @@ export function mount(host, route, ctx) {
     }
     // Set only when it says something else: each word put on the page is work for all of it, and a button you stand on stays.
     if (says !== placed && to) {
+      const wb = h('button', { type: 'button', class: 'way-back', ...keyed('Alt ←'), onclick: back }, to);
+      wb.dataset.full = to;
+      if (shortTo) wb.dataset.short = shortTo;
       place.replaceChildren(
         ...(bookLink ? [bookLink, h('span', { class: 'read-sep', 'aria-hidden': 'true' }, '·')] : []),
-        h('button', { type: 'button', class: 'way-back', ...keyed('Alt ←'), onclick: back }, to),
+        wb,
         count, tailEl,
       );
     } else if (says !== placed) {
@@ -470,6 +531,13 @@ export function mount(host, route, ctx) {
         ...(showName ? [...(bookLink ? [h('span', { class: 'read-sep', 'aria-hidden': 'true' }, '·')] : []), h('bdi', { class: 'read-name' + (capitals(name) ? ' capitals' : '') }, printed(name, book.lang))] : []),
         count, tailEl,
       );
+    } else if (to) {
+      const wb = place.querySelector(':scope > .way-back');
+      if (wb) {
+        wb.dataset.full = to;
+        if (shortTo) wb.dataset.short = shortTo;
+        else delete wb.dataset.short;
+      }
     }
     const countKey = `${where}|${approx ? 1 : 0}`;
     const changed = countKey !== countShown || leftEl.textContent !== leftText || placed !== says;
@@ -521,7 +589,12 @@ export function mount(host, route, ctx) {
       ...(!scan && atEnd() && { end: true }),
     };   // end: on the last page of its last chapter, or behind it
     const was = visit.on; if (visit.holds(at)) { if (!book.work.guide) store.set('visiting', { ...it, work: book.work.id, began: visit.began, sought }); return; }
-    if (was && visit.met) trail = [];   // you have read up to it
+    if (was && !visit.on) trail = [];   // you have read on or read up to it
+    else if (trail.length && at.read) {
+      const top = trail.at(-1);
+      if (top.landedBook == null) top.landedBook = at.book;
+      else if (Math.abs(at.book - top.landedBook) * all >= Math.min(4000, all / 4)) trail = [];
+    }
     if (store.get('visiting', null)) store.set('visiting', null); if (late) { late = false; opened(at.textId); } store.set(KEY.place, it); ctx.readOn?.(book.work);
   }
   let sayTimer = 0, offered = false;   // offered: something can be taken back just now. Tab goes from the text to its button
@@ -538,7 +611,7 @@ export function mount(host, route, ctx) {
   // A place you leave remembers whether it was a passage you had come for: you come back to it as to one. was: you were there, and did not ask for its words;
   // sought: the paragraphs you did ask for, which an agent's fold leaves open (ui/js/mind/fold.js), also when you come back.
   let sought = null;
-  const visiting = () => visit.on ? { visit: visit.began ?? at?.book ?? null, sought } : {}, spot = () => { const p = flow.place(); return p && { textId: p.textId, block: p.block, at: p.at, ...(scan && original ? { leaf: original.page } : {}), ...(book.headings?.length && at?.bookPage ? { bookPage: at.bookPage } : {}), was: true, ...visiting() }; };
+  const visiting = () => visit.on ? { visit: visit.began ?? at?.book ?? null, sought } : {}, spot = () => { const p = flow.place(); return p && { textId: p.textId, block: p.block, at: p.at, ...(scan && original ? { leaf: original.page } : {}), ...(at?.bookPage ? { bookPage: at.bookPage } : {}), was: true, ...visiting() }; };
   let cameFor = null;   // the words the address asked for when you came to where you are
   function leave(to, pushed = false) { const p = spot(); if (p) trail.push({ ...p, to, q: cameFor, pushed }); cameFor = null; if (trail.length > 20) trail.shift(); return p; }
   // False when the chapter could not be brought: you stay where you are, and can try again.
@@ -1123,10 +1196,20 @@ export function mount(host, route, ctx) {
     const hPx = Math.max(48, Math.ceil(r.height || foot.offsetHeight || 48));
     return r.height > 0 ? Math.min(r.top, innerHeight - hPx) : innerHeight - hPx;
   };
-  const barStripAt = (y, x = -1) => {
+  const topCornerAt = (x, y) => {
+    const html = document.documentElement;
+    if (html.dataset.nav !== 'left' || html.dataset.railFolded !== 'true' || html.dataset.railPeek) return false;
+    const corner = document.getElementById('rail-corner');
+    if (!corner || corner.hidden || getComputedStyle(corner).display === 'none') return false;
+    const r = corner.getBoundingClientRect();
+    const pad = Math.round(14 * (ctx.scale?.() || 1));
+    if (r.width > 0) return x >= Math.max(0, r.left - pad) && x <= r.right + pad && y >= Math.max(0, r.top - pad) && y <= r.bottom + pad;
+    return y <= 72 && (x < 0 || x <= 180);
+  };
+  const barStripAt = (x, y) => {
     const topH = topStripH();
     if (topH > 0 && y <= topH) return 'top';
-    if (document.documentElement.dataset.nav === 'left' && y <= 72 && (x < 0 || x <= 180)) return 'corner';
+    if (topCornerAt(x, y)) return 'corner';
     if (y >= footStripTop()) return 'foot';
     return null;
   };
@@ -1134,7 +1217,7 @@ export function mount(host, route, ctx) {
   const away = (yes) => {
     const busy = barsBusy();
     const hide = Boolean(yes && !ctx.quote && flow.type.turned && !busy);
-    const inStrip = hide && !ignoreBarRest && px >= 0 && Boolean(barStripAt(py, px));
+    const inStrip = hide && !ignoreBarRest && px >= 0 && Boolean(barStripAt(px, py));
     root.classList.toggle('away', Boolean(yes && !busy));
     if (!ctx.quote && flow.type.turned) {
       document.body.classList.toggle('book-away', hide);
@@ -1172,7 +1255,7 @@ export function mount(host, route, ctx) {
     if (stay) return;
     barsHeld = false;
     resting = setTimeout(() => {
-      if (!dead && !flow.leafBusy && !barsBusy() && !foot.matches(':hover') && !foot.querySelector(':focus-visible') && !document.getElementById('head')?.matches(':hover') && !document.getElementById('head')?.querySelector(':focus-visible') && !document.getElementById('rail-corner')?.matches(':hover') && !document.getElementById('rail-corner')?.querySelector(':focus-visible')) away(true);
+      if (!dead && !flow.leafBusy && !barsBusy() && !foot.matches(':hover') && !foot.querySelector(':focus-visible') && !document.getElementById('head')?.matches(':hover') && !document.getElementById('head')?.querySelector(':focus-visible') && !document.getElementById('rail-corner')?.matches(':hover') && !document.getElementById('rail-corner')?.querySelector(':focus-visible') && !document.getElementById('rail-edge')?.matches(':hover')) away(true);
     }, flow.type.turned ? REST_BOOK : REST);
   }
   const onMove = (e) => {
@@ -1180,7 +1263,7 @@ export function mount(host, route, ctx) {
     if (px >= 0 && Math.abs(e.clientX - px) + Math.abs(e.clientY - py) <= 3) return;
     px = e.clientX; py = e.clientY;
     if (flow.type.turned && !ctx.quote) {
-      const strip = barStripAt(e.clientY, e.clientX);
+      const strip = barStripAt(e.clientX, e.clientY);
       if (ignoreBarRest) {
         // Ignore synthetic resize moves or tiny jitter on the clicked button until the pointer moves cleanly away or into a strip.
         if (performance.now() < settleUntil) return;
@@ -1221,7 +1304,7 @@ export function mount(host, route, ctx) {
     downStrip = null;
     if (ctx.quote || e.button !== 0) return;
     const hitEl = e.target?.closest?.('a, button, input, select, textarea, [role="button"], [role="link"]') || e.target;
-    const chrome = hitEl?.closest?.('#head, .read-foot, .read-thread');
+    const chrome = hitEl?.closest?.('#head, #rail-corner, #rail-edge, .read-foot, .read-thread');
     if (chrome && isSeen(hitEl, chrome)) return;
     if (chrome) {
       downHiddenChrome = chrome;
@@ -1232,7 +1315,7 @@ export function mount(host, route, ctx) {
       return;
     }
     if (!flow.type.turned || e.target?.closest?.('#finder, .menu, .ask-box, .dl-dock, .near-plate, .page-panel, .type-line, .goto-line, .word-leaf, .margin, .note, .gloss, .cf, .edge-sign-btn, .ex-sign, .ex-card, .fnote, .fnref')) return;
-    const strip = barStripAt(e.clientY, e.clientX);
+    const strip = barStripAt(e.clientX, e.clientY);
     if (!strip) return;
     const barEl = strip === 'top' ? document.getElementById('head') : strip === 'corner' ? document.getElementById('rail-corner') : foot;
     if (isSeen(barEl, barEl)) return;
@@ -1246,7 +1329,7 @@ export function mount(host, route, ctx) {
     const hitHidden = Boolean(downHiddenChrome && downHiddenChrome.contains(e.target));
     const hitStrip = Boolean(
       (downStrip === 'top' && e.target?.closest?.('#head, .turner'))
-      || (downStrip === 'corner' && e.target?.closest?.('#rail-corner, .turner'))
+      || (downStrip === 'corner' && e.target?.closest?.('#rail-corner, #rail-edge, .turner'))
       || (downStrip === 'foot' && e.target?.closest?.('.read-foot, .read-thread, .turner')),
     );
     downHiddenChrome = null;
@@ -1276,7 +1359,7 @@ export function mount(host, route, ctx) {
       const openOverlay = flow.active?.items.right.filter((x) => (x.kind === 'book' || x.kind === 'yours') && x.open);
       if (openOverlay?.length) { for (const x of openOverlay) x.open = false; flow.settle(flow.active); }
     }
-    if (!flow.type.turned || ctx.quote || e.button !== 0 || panel.open || line.open || look?.open || gotoOpen || !getSelection()?.isCollapsed || barStripAt(e.clientY) || e.target.closest?.('a, button, mark, summary, input, select, textarea, img, [role="button"], [role="link"], .note, .gloss, .ex-card, .ex-sign, .at-leaf, .fnote, .fnref, .plate, .selbar, .page-panel, .type-line, .goto-line, .read-foot, [contenteditable]')) { tapAt = null; return; }
+    if (!flow.type.turned || ctx.quote || e.button !== 0 || panel.open || line.open || look?.open || gotoOpen || !getSelection()?.isCollapsed || barStripAt(e.clientX, e.clientY) || e.target.closest?.('a, button, mark, summary, input, select, textarea, img, [role="button"], [role="link"], .note, .gloss, .ex-card, .ex-sign, .at-leaf, .fnote, .fnref, .plate, .selbar, .page-panel, .type-line, .goto-line, .read-foot, #rail-corner, #rail-edge, [contenteditable]')) { tapAt = null; return; }
     tapAt = { x: e.clientX, y: e.clientY, t: performance.now(), touch: e.pointerType === 'touch', inText: Boolean(e.target.closest?.('.blk, .text-head')) };
   };
   const toggleBars = () => {
@@ -1318,7 +1401,7 @@ export function mount(host, route, ctx) {
       const curIdx = book.headingIndexAt(flow.place() || at);
       const nextIdx = curIdx < 0 ? (d > 0 ? 0 : -1) : curIdx + (d > 0 ? 1 : -1);
       const hd = nextIdx >= 0 && nextIdx < book.headings.length ? book.headings[nextIdx] : null;
-      if (hd) target = { textId: hd.textId, block: hd.blockId, at: 0 };
+      if (hd) target = hd.blockId ? { textId: hd.textId, block: hd.blockId, at: 0 } : { textId: hd.textId };
     } else {
       const id = flow.near(flow.active.id, d);
       if (id) target = { textId: id };
@@ -1326,7 +1409,7 @@ export function mount(host, route, ctx) {
     if (!target) return;
     go(target).then((there) => {
       if (!there || dead) return;
-      if (book.headings?.length) landed();
+      landed();
       const now = document.activeElement;
       if ((now === document.body || now === from) && !now.closest(EDITING) && !foot.contains(now) && !panel.open) flow.active.land(target.block);
     });
@@ -1475,7 +1558,7 @@ export function mount(host, route, ctx) {
     if (anew) p = { textId: book.chapters[0].id };   // read again from its beginning: until you have read on, the place you had stays, as on a visit
     else if (voice) p = { ...kept, was: true };   // you go Back to the page you left, and the voice has read on
     else if (id && q) { mine.passage = id; const a = ctx.A.annotations?.find((x) => x.id === q) || ctx.A.get(q), s = Number(r.query.get('start')) || 0, e = Number(r.query.get('end')) || 0, to = r.query.get('to');   // a mark made just now is not in the index yet
-       p = a?.target ? { textId: id, block: a.target, ...(a.quote ? { start: a.start, end: a.end, flash: a.id } : { flash: a.target }) } : { textId: id, block: q, start: s, ...(to ? { to, until: e } : e > s ? { end: e } : {}), flash: q }; p.sought = [p.block, p.to || p.block]; }
+       p = a?.target ? { textId: id, block: a.target, ...(a.quote ? { start: a.start, end: a.end, flash: a.id } : { flash: a.target }), ...(a.note ? { noteId: a.id } : {}) } : { textId: id, block: q, start: s, ...(to ? { to, until: e } : e > s ? { end: e } : {}), flash: q }; p.sought = [p.block, p.to || p.block]; }
     else if (id && st && 'block' in st) p = { textId: id, block: st.block, at: st.at || 0, ...(Number.isFinite(st.top) && { top: st.top }), was: true, sought: st.sought };
     else if (visited) p = { ...visited, was: true };
     else if (kept && book.chapter(kept.textId) && (!id || (id === kept.textId && id === last && !r.fresh))) p = { ...kept, was: true };
@@ -1484,12 +1567,20 @@ export function mount(host, route, ctx) {
     const said = q && r.query.get('words'), gone = said && !p.was && await itsWords(p, said); if (said && (dead || asked !== mine)) { coming?.remove(); return false; }
     const there = await go(p, again); coming?.remove(); if (dead || suspended || asked !== mine) return false;
     mine.coming = false; if (!there && asked === mine) asked = null; const now = flow.place(); if (!there) visit.failed();
-    if (now) { at = now; const from = there && visit.arrived(now); if (from && !trail.length && book.chapter(from.textId)) trail = [{ textId: from.textId, block: from.block, at: from.at, to: now.textId }]; if (there && !id && !anew) trail = []; tellPlace(); } if (!there || !flow.active) return false;
+    if (now) { at = now; const from = there && visit.arrived(now); if (from && !trail.length && book.chapter(from.textId)) trail = [{ textId: from.textId, block: from.block, at: from.at, to: now.textId }]; else if (there && q && !visit.on && trail.length === 1 && trail[0].textId === now.textId && trail[0].to === now.textId) trail = []; if (there && !id && !anew) trail = []; tellPlace(); } if (!there || !flow.active) return false;
     if (scan) { const b = flow.active.blocks.get(p.block)?.b; if (anew) original.go(1); else if (r.restored && st?.leaf != null) original.go(st.leaf); else if (b?.kind === 'pdf-page') original.go(b.page); }
-    if (p.flash && !light(p)) {
-      const item = flow.active.items.right.find(i => i.id === p.flash && i.kind === 'yours');
-      if (!item || !notes.leaf.show(flow.active, item, item.find())) {
-        const x = item?.el || flow.active.col.querySelector(`mark[data-a~="${CSS.escape(p.flash)}"]`) || flow.active.blocks.get(p.flash)?.el; x?.classList.add('flash');
+    const noteTarget = p.noteId || p.flash;
+    if (noteTarget && !light(p)) {
+      const item = flow.active.items.right.find(i => i.id === noteTarget && i.kind === 'yours');
+      if (item) {
+        if (!notes.leaf.show(flow.active, item, item.find(), false, { allowUnder: true })) {
+          item.open = true;
+          flow.settle(flow.active);
+          bring(item.el);
+          item.el.classList.add('flash');
+        }
+      } else {
+        const x = flow.active.col.querySelector(`mark[data-a~="${CSS.escape(noteTarget)}"]`) || flow.active.blocks.get(noteTarget)?.el; x?.classList.add('flash');
       }
     }
     if (gone) say('These words are not in the book any more.');
@@ -1749,6 +1840,7 @@ export function mount(host, route, ctx) {
     suspended = true;
     snapEnv = envKey();
     if (at) keep();
+    if (!visit.on) trail = [];
     ctx.closeExplain?.({ silent: true });
     closeGoto(true); panel.close(); look?.close(true); line.close({ restoreFocus: false }); notes.suspend(); plate.close(true); hideCrop();
     leaveFullReader?.(); leaveFullReader = null;

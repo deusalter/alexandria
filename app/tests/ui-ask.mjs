@@ -8,7 +8,7 @@ import path from 'node:path';
 import { getConversation, handleSummon, withMemory } from '../server/agents.mjs';
 import { hearAnswer, stopAnswer } from '../server/agents/going-on.mjs';
 import { addMemoryEntry, getMemoryEntry } from '../server/memory/index.mjs';
-import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, waitForCondition, nav } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, lettersApart, waitForCondition, nav } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -69,15 +69,15 @@ const lookAgain = () =>
 const kept = id => JSON.parse(fs.readFileSync(path.join(srv.archiveDir, 'summons', id + '.json'), 'utf8'));
 
 try {
-  const port = await start();
-  srv = await startRealServer();
+  const [port, startedSrv, startedBrowser] = await Promise.all([start(), startRealServer(), launchBrowser()]);
+  srv = startedSrv;
+  browser = startedBrowser;
   const res = await fetch(`${srv.baseUrl}/api/import`, {
     method: 'POST',
     headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'one.epub' },
     body: createSampleEpub(),
   });
   if (!res.ok) throw new Error(`import failed: ${await res.text()}`);
-  browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce', bypassCSP: true });
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
@@ -95,7 +95,13 @@ try {
     r.fulfill({ json: ['claude', 'codex', 'antigravity'].map(id => ({ id, installed: here.includes(id) })) }),
   );
   // While words are on their way to the disk the page asks before it is left, and stays: then it is tried once more.
-  const at = place => page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#${place}`).then(() => page.reload().catch(() => page.waitForTimeout(1500).then(() => page.reload())));
+  const at = async place => {
+    const url = `${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#${place}`;
+    if (page.url().startsWith(srv.baseUrl)) {
+      await page.goto('about:blank').catch(() => page.waitForTimeout(1500).then(() => page.goto('about:blank')));
+    }
+    await page.goto(url);
+  };
   const book = await (async () => {
     await at('library');
     await page.waitForFunction(() => window.ALEXANDRIA?.works.length);
@@ -125,7 +131,7 @@ try {
         getSelection().addRange(rangeOf(el, from, to));
         return el._text.slice(from, to);
       }, [from, to]);
-      await page.waitForTimeout(760); // a letter pressed at once would be taken for typing
+      await lettersApart(page); // a letter pressed at once would be taken for typing
       await page.keyboard.press('@');
       await slip.waitFor();
       const marked = await page.evaluate(() => [...document.querySelectorAll('.asked')].map((e) => e.textContent).join('').replaceAll('\u00AD', '')), all = (t) => t.replace(/\s+/g, '');   // in one piece, or in several
@@ -391,7 +397,7 @@ try {
       letCome();
       for (const url of ['**/api/corpus.js*', '**/api/conversations/*']) await page.unroute(url);
       await page.keyboard.press('Escape');
-      await page.waitForTimeout(760); // a letter pressed at once would be taken for typing
+      await lettersApart(page); // a letter pressed at once would be taken for typing
       await page.keyboard.press('@');
       must((await line.inputValue()) === 'Half a thought', 'the words you had not sent are gone');
       await line.fill('');
@@ -422,7 +428,7 @@ try {
     must(/It goes on/.test(before), 'the last answer is not there at once');
     await page.evaluate(async () => (await import('/ui/js/themes.js')).toggleLight());
     const back = () => page.evaluate(async () => (await import('/ui/js/ask.js')).askOpen());
-    for (let i = 0; i < 100 && !(await back()); i++) await page.waitForTimeout(50);
+    for (let i = 0; i < 250 && !(await back()); i++) await page.waitForTimeout(20);
     const after = await page.locator('.margin.left .dl-said').innerText();
     must(after === before, 'it says something else: ' + JSON.stringify([before, after]));
     must((await page.locator('.asked').count()) === 1, 'the words are marked twice');
@@ -532,7 +538,7 @@ try {
     const hold = async route => { await held; await (failing-- > 0 ? route.fulfill({ status: 500, headers: { 'Access-Control-Allow-Origin': '*' }, json: { error: 'Not now.' } }) : route.continue()).catch(() => {}); };
     const elsewhere = fetch(`http://127.0.0.1:${port}/api/summon`, { method: 'POST', body: JSON.stringify({ agent: 'claude', prompt: 'And from elsewhere?', threadId: id, place: 'reader' }) }).then(r => r.text());
     try {
-      for (let i = 0; i < 100 && kept(id).turns.at(-1).status !== 'streaming'; i++) await page.waitForTimeout(50);
+      for (let i = 0; i < 250 && kept(id).turns.at(-1).status !== 'streaming'; i++) await page.waitForTimeout(20);
       await page.route('**/api/conversations/*', hold);
       await card();
       await ask('These are my own words.');
@@ -616,7 +622,7 @@ try {
     await page.route('**/api/conversations/*', r => (reads++, r.fulfill({ json: { conversation: { ...c, turns } } })));
     await page.locator('.margin.left .gloss button').click();
     await slip.waitFor();
-    for (const end = Date.now() + 20000; reads < 2 && Date.now() < end; ) await page.waitForTimeout(100);
+    for (const end = Date.now() + 20000; reads < 2 && Date.now() < end; ) await page.waitForTimeout(25);
     must(reads > 1, 'it is not looked at again');
     must((await page.locator('.dl-again').count()) === 1, 'an answer you stopped is said to be coming');
     await page.click('.dlg .dl-close');
@@ -627,7 +633,7 @@ try {
     reads = 0;
     await page.locator('.margin.left .gloss button').click();
     await slip.waitFor();
-    for (const end = Date.now() + 20000; reads < 2 && Date.now() < end; ) await page.waitForTimeout(100);
+    for (const end = Date.now() + 20000; reads < 2 && Date.now() < end; ) await page.waitForTimeout(25);
     must((await page.locator('.dl-again').count()) === 1, 'come back to, an answer you stopped is said to be coming');
     must(/It begins once more/.test(await page.locator('.dl-said').innerText()), 'the words that had come are gone');
     await page.click('.dlg .dl-close');
@@ -781,7 +787,7 @@ try {
     });
     let come;
     next = { text: 'It comes late.', after: new Promise(done => (come = done)) };
-    await page.waitForTimeout(760);
+    await lettersApart(page);
     await page.keyboard.press('@');
     await ask('Why?');
     await page.waitForSelector('.dl-a');
@@ -806,7 +812,7 @@ try {
     return { go, off: () => page.unroute(url, hold) };
   };
   const anew = async () => {
-    await page.waitForTimeout(760); // a letter pressed at once would be taken for typing
+    await lettersApart(page); // a letter pressed at once would be taken for typing
     await page.keyboard.press('@');
     await slip.waitFor();
   };
@@ -861,7 +867,7 @@ try {
     const dlg = page.locator('.margin.left .dlg, .at-leaf.dl-leaf .dlg');
     const on = () => page.evaluate(() => { const e = document.activeElement; return e.closest('.gloss') ? 'gloss' : e.id || e.className.split(' ')[0] || e.tagName; });
     const opened = async how => {
-      await page.waitForTimeout(760); // a letter pressed at once would be taken for typing
+      await lettersApart(page); // a letter pressed at once would be taken for typing
       await how();
       await dlg.waitFor();
     };
@@ -1130,7 +1136,7 @@ try {
       while (walk.nextNode() && !walk.currentNode.data.includes('thaw'));
       getSelection().setBaseAndExtent(from.querySelector('em').firstChild, 0, walk.currentNode, walk.currentNode.data.indexOf('thaw') + 4);
     });
-    await page.waitForTimeout(760);
+    await lettersApart(page);
     await page.keyboard.press('@');
     await slip.waitFor();
     await page.waitForFunction(() => document.querySelector('.book .asked')?.dataset.agent); // once the server has said who is here to answer
@@ -1189,7 +1195,7 @@ try {
         getSelection().setBaseAndExtent(...(backwards ? ends.reverse() : ends).flat());
       }, [from, to, backwards]);
     const asks = async words => {
-      await page.waitForTimeout(760);
+      await lettersApart(page);
       await page.keyboard.press('@');
       await slip.waitFor();
       next = { text: 'So it was.' };

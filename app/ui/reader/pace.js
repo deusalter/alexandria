@@ -15,8 +15,9 @@ export function idleLimit(words, rate, kind = 'read') {
 }
 
 function duration(words, rate) {
+  if (!Number.isFinite(words) || !Number.isFinite(rate) || words <= 0 || rate <= 0) return '';
   const minutes = Math.ceil(words / rate);
-  if (minutes < 1) return '';
+  if (!Number.isFinite(minutes) || minutes < 1) return '';
   if (minutes < 60) return minutes + ' min';
   return Math.floor(minutes / 60) + ' h' + (minutes % 60 ? ' ' + minutes % 60 + ' min' : '');
 }
@@ -35,7 +36,7 @@ export function readingTime({ ctx, book, flow, root, sight, place, tail = place,
   history.innerHTML = FLAME_SVG;
   const historyLabel = h('span', { class: 'read-year-label' }, 'Your reading');
   history.append(historyLabel);
-  let mode = ctx.store.get(key, 'chapter'), rate, hasAny = false, shown, sent, dead, suspended = false, timer, skip, off, idle = false, lastSign = Date.now(), sending = Promise.resolve();
+  let mode = ctx.store.get(key, 'chapter'), rate, hasAny = false, shown, sent, dead, suspended = false, timer, skip, off = false, answered = false, idle = false, lastSign = Date.now(), sending = Promise.resolve();
   const end = book.chapters[endsWith(book.chapters)]?.id;
   const last = lastView(end, () => sample(), () => ctx.readThrough?.(book.work));
   const button = h('button', { class: 'read-time', type: 'button', onclick() {
@@ -43,7 +44,7 @@ export function readingTime({ ctx, book, flow, root, sight, place, tail = place,
     const cur = left(mode) ? mode : order[0];
     mode = order[(order.indexOf(cur) + 1) % order.length] || 'chapter';
     ctx.store.set(key, mode);
-    draw();
+    draw({ cycling: true });
   } });
   function left(which) {
     if (!shown || !rate || shown.kind !== 'read') return '';
@@ -69,8 +70,27 @@ export function readingTime({ ctx, book, flow, root, sight, place, tail = place,
       }
       if (hi < 0) return '';
       const hd = book.headings[hi];
-      const nextOffset = hi + 1 < book.headings.length ? book.headings[hi + 1].wordOffset : (hd.wordOffset + hd.words);
-      words = Math.max(0, nextOffset - curWord);
+      const nextHd = hi + 1 < book.headings.length ? book.headings[hi + 1] : null;
+      if (hd.trailingText) {
+        // A trailing named text stands as its own whole chapter: remaining words come directly from the active chapter.
+        words = Math.max(0, shown.length - shown.from);
+      } else if (nextHd?.trailingText) {
+        // The last found chapter ends where the first trailing named text begins.
+        words = Math.max(0, shown.length - shown.from);
+        const curIdx = book.chapters.findIndex(c => c.id === shown.chapter);
+        const nextIdx = book.chapters.findIndex(c => c.id === nextHd.textId);
+        if (curIdx >= 0 && nextIdx > curIdx + 1) {
+          for (let ci = curIdx + 1; ci < nextIdx; ci++) {
+            const n = ctx.A.get(book.chapters[ci].id)?.words;
+            if (!Number.isFinite(n)) return '';
+            words += n;
+          }
+        }
+      } else {
+        const nextOffset = nextHd ? nextHd.wordOffset : (hd.wordOffset + hd.words);
+        if (!Number.isFinite(nextOffset)) return '';
+        words = Math.max(0, nextOffset - curWord);
+      }
       if (words <= 0) return '';
     }
     if (which === 'page') words = shown.to - shown.from;
@@ -93,17 +113,44 @@ export function readingTime({ ctx, book, flow, root, sight, place, tail = place,
     }
     return { text: time + (which === 'page' ? ' left on this page' : ' left in this ' + which), merged: false };
   }
-  function draw() {
+  function estimate() {
+    const keep = !off && ctx.store.get('reading.keep', true) !== false && mode !== 'off';
+    if (!keep) return null;
+    const estRate = rate || 220;
+    const activeCh = flow.active;
+    const leftEl = place.querySelector('.read-left');
+    const pages = leftEl && !leftEl.hidden ? Number(leftEl.dataset.pages) : 0;
+    if (mode === 'page') return { text: '2 min left on this page', merged: false };
+    if (mode === 'book') {
+      const idx = activeCh ? book.chapters.findIndex(c => c.id === activeCh.id) : 0;
+      let words = 0;
+      for (let i = Math.max(0, idx); i < book.chapters.length; i++) words += ctx.A.get(book.chapters[i].id)?.words || 0;
+      const t = duration(words || 30000, estRate) || '2 h 15 min';
+      return { text: `${t} left in this book`, merged: false };
+    }
+    const chWords = (activeCh && ctx.A.get(activeCh.id)?.words) || 2400;
+    const t = duration(chWords, estRate) || '5 min';
+    if (pages > 0) {
+      return { text: `${pages.toLocaleString('en-US')} ${pages === 1 ? 'page' : 'pages'}, ${t} left in this chapter`, merged: true };
+    }
+    return { text: `${t} left in this chapter`, merged: false };
+  }
+  function draw(opts = {}) {
     const out = !off && mode !== 'off' && (left(mode) || left('chapter') || left('book') || left('page'));
     const text = out ? out.text : '';
     const showDoor = !off && (Boolean(text) || hasAny);
+    const merged = Boolean(out?.merged);
+    tail.classList.toggle('is-merged', Boolean(text && merged));
+    door.classList.toggle('is-time', Boolean(text));
     if (!showDoor) {
-      if (door.parentNode) { door.remove(); onDraw?.(); }
+      if (door.parentNode) { door.remove(); onDraw?.(opts); }
       return;
     }
-    const merged = Boolean(out?.merged);
     if (door.parentNode === tail && history.classList.contains('is-alone') === !text &&
-        (!text || (button.textContent === text && Boolean(button.dataset.merged) === merged))) return;
+        (!text || (button.textContent === text && Boolean(button.dataset.merged) === merged))) {
+      if (opts.cycling || opts.force) onDraw?.(opts);
+      return;
+    }
     if (text) {
       if (button.textContent !== text) button.textContent = text;
       if (out.merged) button.dataset.merged = '1';
@@ -117,7 +164,7 @@ export function readingTime({ ctx, book, flow, root, sight, place, tail = place,
     }
     if (history.parentNode !== door) door.append(history);
     if (door.parentNode !== tail) tail.append(door);
-    onDraw?.();
+    onDraw?.(opts);
   }
   function tell(event, view, idleSeconds) {
     // In order even across a very short visit to another window. No text, no keystrokes.
@@ -125,6 +172,7 @@ export function readingTime({ ctx, book, flow, root, sight, place, tail = place,
     sending = sending.then(() => ctx.api('POST', '/api/reading/clock', body, { keepalive: true }))
       .then(answer => {
         if (dead) return;
+        answered = true;
         if (event === 'blur') flow.active?.end?.refreshTime?.();
         if (answer.off || answer.paused) {
           sent = null;
@@ -136,8 +184,8 @@ export function readingTime({ ctx, book, flow, root, sight, place, tail = place,
           if (answer.pace) rate = answer.pace;
           if (typeof answer.any === 'boolean') hasAny = answer.any;
         }
-        draw();
-      }).catch(() => { sent = null; });
+        draw({ force: true });
+      }).catch(() => { sent = null; answered = true; draw({ force: true }); });
   }
   let moving = 0;
   let timerId = 0;
@@ -239,6 +287,22 @@ export function readingTime({ ctx, book, flow, root, sight, place, tail = place,
   moved();
   return {
     moved,
+    state() {
+      const keep = !off && ctx.store.get('reading.keep', true) !== false && mode !== 'off';
+      const cur = keep && shown && rate && shown.kind === 'read'
+        ? (left(mode) || left('chapter') || left('book') || left('page') || null)
+        : null;
+      return {
+        keep,
+        mode,
+        answered: answered || !keep,
+        hasTime: Boolean(cur?.text),
+        merged: Boolean(cur?.merged),
+        hasYear: Boolean(!off && (cur?.text || hasAny)),
+        currentText: cur?.text || '',
+        estTime: !answered && keep ? estimate() : null,
+      };
+    },
     prime() {
       if (dead || suspended || moving || !flow.active || sent) return sending;
       clearTimeout(timer);
