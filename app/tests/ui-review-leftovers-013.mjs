@@ -95,14 +95,17 @@ try {
   });
   const ch2Ann = annRes.annotation;
 
-  // Seed notes for Item 1 (missing link Ctrl+click beside + detached chooser)
+  // Seed notes for Item 1 (missing link Ctrl+click beside + detached chooser) and Item 2 (shared project folder)
   const notesRoot = path.join(root, 'memory', 'notes');
   const atlasDir = path.join(notesRoot, 'Atlas');
+  const saltDir = path.join(notesRoot, 'Salt Project');
   fs.mkdirSync(atlasDir, { recursive: true });
+  fs.mkdirSync(saltDir, { recursive: true });
   fs.writeFileSync(
     path.join(atlasDir, 'Index.md'),
     '# Index\n\nOpen beside [[Beside Draft]] and choose [[Duplicate Atlas]].\n',
   );
+  fs.writeFileSync(path.join(saltDir, 'Overview.md'), '# Salt Project\n\nShared project notes.\n');
   assert.ok((await fetch(`${base}/api/notes/tree?sync=1`, { headers })).ok);
 
   // Seed two Studio projects (one with 2 works sharing a folder, one standalone) for Item 2
