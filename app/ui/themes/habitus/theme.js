@@ -50,6 +50,28 @@ function yearLabel(w) {
   return /^\d{3,4}$/.test(s) ? s : '';
 }
 
+/** Conservative bottom y-coordinate of spine lettering so slips & linen ties never touch 1-line
+ *  titles or wider manuscript faces (Literata) when case-mode rows are compact. */
+function spineSafeTop(book, b, look, { gap = 10, bottomReserve = 12, fontFactor = 1.12 } = {}) {
+  const { u, measure } = look;
+  const free = kit.spineFreeBand(book, b, look, { gap, bottomReserve });
+  const sp = book.querySelector('.st-spine');
+  const txt = sp?.querySelector(':scope > span')?.textContent?.trim() || '';
+  if (!sp || !txt || !measure || !b.h) return { freeTop: free.freeTop, freeBot: free.freeBot, freeH: free.freeH };
+  const px = parseFloat(sp.style.fontSize) || b.px || 14 * u;
+  const insetTop = Math.max(13 * u, b.h * 0.046);
+  const avail = Math.max(12, b.h - insetTop * 2);
+  const full = measure(txt, px) * fontFactor;
+  // If the full single-line title can fit inside avail without wrapping, CSS may render it on 1 line.
+  const singleReach = full <= avail * 1.08 ? Math.min(avail, full + 8) : 0;
+  // For multi-line titles (especially in wider Literata), scale spineFreeBand's estimate conservatively.
+  const multiReach = Math.min(avail, Math.max(0, free.textBot - insetTop) * (fontFactor > 1.15 ? 1.16 : 1.06) + 4);
+  const safeBot = insetTop + Math.max(singleReach, multiReach);
+  const freeTop = Math.max(free.freeTop, safeBot + gap);
+  const freeBot = b.h - bottomReserve;
+  return { freeTop, freeBot, freeH: Math.max(0, freeBot - freeTop) };
+}
+
 /** Paints paired natural-linen ribbon ties horizontally across an oxblood herbarium portfolio spine,
  *  strictly inside the free vertical space below its title. */
 function makeLinenTies(ys, u, small) {
@@ -178,12 +200,17 @@ kit.registerTheme({
             } else if (!b.flat && !w.offered) {
               if (isMs) {
                 // Oxblood herbarium portfolio: paired natural-linen ribbon ties strictly in free space below lettering
-                const free = kit.spineFreeBand(book, b, look, {
-                  gap: (small ? 9 : 14) * u,
-                  bottomReserve: (small ? 10 : 16) * u,
-                });
-                const ys = free.bands(2, (small ? 15 : 22) * u);
-                if (ys.length) book.prepend(makeLinenTies(ys, u, small));
+                // (manuscripts render in Literata, wider than Old Standard TT).
+                const gap = (small ? 11 : 15) * u;
+                const bottomReserve = (small ? 10 : 16) * u;
+                const safe = spineSafeTop(book, b, look, { gap, bottomReserve, fontFactor: 1.24 });
+                const minStep = (small ? 16 : 22) * u;
+                if (safe.freeH >= minStep) {
+                  const count = Math.min(2, Math.max(1, Math.floor(safe.freeH / minStep)));
+                  const step = safe.freeH / (count + 1);
+                  const ys = Array.from({ length: count }, (_, i) => Math.round(safe.freeTop + step * (i + 1)));
+                  book.prepend(makeLinenTies(ys, u, small));
+                }
               } else {
                 book.prepend(h('i', { class: 'hb-spine-top', 'aria-hidden': 'true' }), h('i', { class: 'hb-spine-bot', 'aria-hidden': 'true' }));
                 // Taped cream collector's specimen slip at the foot carrying the book's year set horizontally;
@@ -194,13 +221,14 @@ kit.registerTheme({
                   const slipW = Math.round(b.w - (small ? 4.5 : 7) * u);
                   const minPx = (small ? 7.4 : 8.2) * u;
                   const px = Math.min((small ? 9.4 : 11) * u, (slipW - 5) / Math.max(2.4, yr.length * 0.60));
-                  const free = kit.spineFreeBand(book, b, look, {
-                    gap: (small ? 7 : 10) * u,
+                  const safe = spineSafeTop(book, b, look, {
+                    gap: (small ? 9 : 12) * u,
                     bottomReserve,
+                    fontFactor: 1.12,
                   });
                   const minH = (small ? 17 : 22) * u;
-                  if (slipW >= 18 * u && px >= minPx && free.freeH >= minH) {
-                    const slipH = Math.round(Math.min(free.freeH - 2 * u, (small ? 24 : 34) * u));
+                  if (slipW >= 18 * u && px >= minPx && safe.freeH >= minH) {
+                    const slipH = Math.round(Math.min(safe.freeH - 2 * u, (small ? 24 : 34) * u));
                     const slip = h('span', {
                       class: 'hb-slip',
                       'aria-hidden': 'true',

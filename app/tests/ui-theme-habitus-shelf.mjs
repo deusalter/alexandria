@@ -51,10 +51,23 @@ try {
   }
 
   const corpusJs = await (await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: srv.headers })).text();
-  // Ensure Phaedrus explicitly has no year so we verify yearless books carry NO slip
+  // Populate publication years on the imported books (leaving Phaedrus explicitly yearless)
+  const YEARS = {
+    'The Divine Comedy': 1320,
+    'Emerson, Essays': 1841,
+    'Frankenstein': 1818,
+    'Leaves of Grass': 1855,
+    'Phaedrus': null,
+    'Religio Medici': 1643,
+    'On the Origin of Species': 1859,
+    'Walden': 1854,
+    'Moby-Dick': 1851,
+    'Heart of Darkness': 1899,
+  };
   const rowCorpus = corpusJs + `;(() => {
+    const years = ${JSON.stringify(YEARS)};
     for (const w of ALEXANDRIA.works) {
-      if (/Phaedrus/i.test(w.title)) w.year = null;
+      if (Object.prototype.hasOwnProperty.call(years, w.title)) w.year = years[w.title];
     }
   })();`;
   const LONG_TITLES = [
