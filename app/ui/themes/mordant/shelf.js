@@ -444,13 +444,14 @@ export function shelf(el, ctx) {
       };
     });
     look = { u, night: night(), index: 0, painted: 0 };
-    const at = (wide) => plan({ books, groups: now.groups || [{ name: '', ids: books.map((b) => b.id) }], W: wide, H: room.row, caseH: room.case, u, room: now.roomOrder, journal: !!now.bind, preview: now.preview, chosen: now.selected, still: now.still, air: now.bare ? 60 : 130, measure: widthOf, nameWide });
+    const at = (wide) => plan({ books, groups: now.groups || [{ name: '', ids: books.map((b) => b.id) }], W: wide, H: room.row, caseH: room.case, u, room: now.roomOrder, journal: !!now.bind, preview: now.preview, chosen: now.selected, still: now.still, air: now.bare ? 60 : 130, measure: widthOf, nameWide, preferRow: now.flapLock?.mode === 'row' });
     p = at(W);
     if (now.index) { look.index = now.index(!!p.scrolls); if (look.index) p = at(W - look.index); }
     el.classList.toggle('lib-paired', !!p.paired);
     look.small = p.mode === 'case';
     size = sizeNow();
     el.dataset.mode = p.mode;
+    el.dataset.scrolls = String(!!p.scrolls);
   }
   let workList = null, workById = new Map();
   const workOf = (id) => {
@@ -554,11 +555,21 @@ export function shelf(el, ctx) {
     });
     stage.replaceChildren(h('div', { style: { height: (p.over || 0) + 'px' } }), ...rows.map((r) => r.el));
     let top = standAgain(p, was, s);
-    if (p.scrolls && typeof now.anchorY === 'number') {
-      const r = rowByBook.get(now.selected || now.cursor);
+    if (p.scrolls && typeof now.restoreScrollTop === 'number') {
+      top = now.restoreScrollTop;
+    } else if (p.scrolls && typeof now.anchorY === 'number') {
+      const anchorId = now.selected || now.cursor;
+      const r = rowByBook.get(anchorId);
       if (r) {
-        const slot = Math.max(0, Math.min((p.shown || 1) - 1, Math.round((now.anchorY - (p.over || 0)) / p.rowH)));
-        const targetRow = Math.max(0, r.i - slot);
+        const floor = p.rowH - p.base;
+        const bk = r.plan.books.find(x => x.id === anchorId);
+        const bookY = bk ? floor - bk.h - (bk.rise || 0) : 0;
+        const bookInStage = (p.over || 0) + r.i * p.rowH + bookY;
+        const shownRows = Math.max(1, p.shown || 1);
+        const minRow = Math.max(0, r.i - shownRows + 1);
+        const maxRow = Math.min(r.i, Math.max(0, p.rows.length - shownRows));
+        const wantRow = Math.round((bookInStage - now.anchorY - (p.over || 0)) / p.rowH);
+        const targetRow = Math.max(minRow, Math.min(maxRow, wantRow));
         top = targetRow > 0 ? (p.over || 0) + targetRow * p.rowH : 0;
       }
     } else if (bring && p.scrolls) {

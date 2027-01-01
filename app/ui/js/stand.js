@@ -279,7 +279,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
         },
       };
     });
-    const at = wide => lay({ books, groups: now.groups || [{ name: '', ids: books.map(b => b.id) }], W: wide, H: room.row - sag, caseH: room.case - sag, u, room: now.roomOrder, journal: !!now.bind, preview: now.preview, chosen: now.selected, still: now.still, air, apart, measure: onSpine, nameWide, partsOf });
+    const at = wide => lay({ books, groups: now.groups || [{ name: '', ids: books.map(b => b.id) }], W: wide, H: room.row - sag, caseH: room.case - sag, u, room: now.roomOrder, journal: !!now.bind, preview: now.preview, chosen: now.selected, still: now.still, air, apart, measure: onSpine, nameWide, partsOf, preferRow: now.flapLock?.mode === 'row', preferCols: now.flapLock?.cols || 0, preferRowH: now.flapLock?.rowH || 0, preferCellW: now.flapLock?.cellW || 0, preferCellH: now.flapLock?.cellH || 0 });
     const paired = inside && now.preview && W >= 880 * u && room.row >= 350 * u;
     let across = paired ? W * .49 : W; p = at(across);
     if (paired && p.scrolls) { across = W; p = at(W); }
@@ -358,11 +358,21 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     });
     stage.replaceChildren(h('div', { style: { height: (p.over || 0) + 'px' } }), ...rows.map(r => r.el), h('div', { style: { height: look.sag + 'px' } }));
     let top = standAgain(p, was, s);
-    if (p.scrolls && typeof now.anchorY === 'number') {
-      const r = rowByBook.get(now.selected || now.cursor);
+    if (p.scrolls && typeof now.restoreScrollTop === 'number') {
+      top = now.restoreScrollTop;
+    } else if (p.scrolls && typeof now.anchorY === 'number') {
+      const anchorId = now.selected || now.cursor;
+      const r = rowByBook.get(anchorId);
       if (r) {
-        const slot = Math.max(0, Math.min((p.shown || 1) - 1, Math.round((now.anchorY - (p.over || 0)) / p.rowH)));
-        const targetRow = Math.max(0, r.i - slot);
+        const floor = p.rowH - p.base;
+        const bk = r.plan.books.find(x => x.id === anchorId);
+        const bookY = bk ? floor - bk.h - (bk.rise || 0) : 0;
+        const bookInStage = (p.over || 0) + r.i * p.rowH + bookY;
+        const shownRows = Math.max(1, p.shown || 1);
+        const minRow = Math.max(0, r.i - shownRows + 1);
+        const maxRow = Math.min(r.i, Math.max(0, p.rows.length - shownRows));
+        const wantRow = Math.round((bookInStage - now.anchorY - (p.over || 0)) / p.rowH);
+        const targetRow = Math.max(minRow, Math.min(maxRow, wantRow));
         top = targetRow > 0 ? (p.over || 0) + targetRow * p.rowH : 0;
       }
     } else if (bring && p.scrolls) {

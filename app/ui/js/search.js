@@ -289,7 +289,7 @@ const onDay = (x, terms, typed) => {
 
 /* Chapters, notes, and the words in books, are too many for the page to hold: the server finds them, the best passage of
    each chapter. They come a moment after the rest, and the last forty are kept while the archive stays as it is. */
-const FIRST_PART = 60, PART = 200, asked = new Map(); let wanted = false, asking = 0, late = null, inflight = null, inflightMore = null, sofar = null; // wanted: Enter was pressed before they came. sofar: what is here while the rest is on its way
+const FIRST_PART = 60, PART = 200, asked = new Map(); let wanted = null, asking = 0, late = null, inflight = null, inflightMore = null, sofar = null; // wanted: the words Enter was pressed for before they came. sofar: what is here while the rest is on its way
 const hitOf = x => {
   const w = A.get(x.workId) || {}, book = w.short || w.title, said = x.snippet.map(s => s[0]).join(''), it = { group: 'words', line: said.replace(/…$/, ''), hash: x.open, work: w };
   if (!x.textId) return { ...it, name: book, under: w.author || '', text: [said].filter(Boolean) }; // the book itself: what it is about says it, or who wrote it
@@ -475,7 +475,7 @@ async function earlier(words, signal) {
 }
 function cancelAsking() {
   clearTimeout(asking); asking = 0;
-  wanted = false;
+  wanted = null;
   if (inflight) { inflight.abort(); inflight = null; } late?.abort(); late = null;
   if (inflightMore) { inflightMore.abort(); inflightMore = null; }
   for (const [k, v] of asked) if (!v) asked.delete(k);
@@ -483,7 +483,8 @@ function cancelAsking() {
 let stood = null; // { words, got }: what is shown while the same words are asked for again
 function askFor(words) {
   if (asked.has(words)) return asked.get(words) || (stood?.words === words && stood.got) || (sofar?.typed === words ? sofar : { chapters: [], notes: [], words: [], total: 0 });
-  cancelAsking();
+  const enter = wanted === words ? words : null; // only you take an Enter back, not the same words asked for again
+  cancelAsking(); wanted = enter;
   asked.set(words, null);
   if (asked.size > 40) asked.delete(asked.keys().next().value); // the oldest
   const delay = words.trim().length < 2 ? 16 : 8;
@@ -527,7 +528,7 @@ function askFor(words) {
       if (inflight === ctrl) inflight = null;
     }
     if (ctrl.signal.aborted || !asked.has(words)) return;
-    stood = null; asked.set(words, got); if (searching() && field.value === words) { look(false); if (wanted && rows[chosen]?.group !== 'New note' && !rows[chosen]?.less) open(rows[chosen]); } wanted = false;
+    stood = null; asked.set(words, got); if (searching() && field.value === words) { look(false); if (wanted === words && rows[chosen]?.group !== 'New note' && !rows[chosen]?.less) open(rows[chosen]); } wanted = null;
   }, delay);
   return askFor(words);
 }
@@ -1121,7 +1122,7 @@ function keep(held) {
 }
 const groupName = x => (GROUPS.find(g => g[0] === x.group) || [0, x.group])[1];
 function narrow(id, arrow = false) {
-  only = id; asks = true; chosen = 0; look();
+  only = id; asks = true; chosen = 0; wanted = null; look();
   (arrow && list.querySelector('.fi-group[data-kind="' + id + '"]') || field).focus();
 }
 function heading({ id, name, count }) {
@@ -1216,7 +1217,7 @@ function more(upTo = shown + 60, loadMore = true) {
 const deferringEnter = () =>
   asked.get(typed) === null &&
   stood?.words !== typed &&
-  terms.length > 0 &&
+  termsOf(typed).length > 0 && // not terms: while the names are still being read they are those of the list before
   !chosen &&
   !aside &&
   !selection?.moved &&
@@ -1601,7 +1602,7 @@ export function searchFor(show = host.hidden, keepFocus = false, words = null, f
     if (directory) { directory = null; field.placeholder = 'Search'; browse.firstChild.textContent = 'Commands'; }
     if (!asks) { asks = true; only = 'all'; } // what it was narrowed to was for what you looked for the last time
     typed = field.value; if (asked.get(typed)?.why) asked.delete(typed); // it failed: it is asked again when you type it again, and not whenever the list is drawn
-    selection = null; chosen = 0; wanted = false; clearTimeout(soon); soon = 0;
+    selection = null; chosen = 0; wanted = null; clearTimeout(soon); soon = 0;
     if (typed.trim().length === 1) soon = setTimeout(upToDate, 12);
     else look();
     if (reading) scheduleReadingPoll(600);
@@ -1642,9 +1643,9 @@ host.addEventListener('keydown', e => {
     const box = place.parentNode, at = [...box.children].indexOf(place) + by; if (at >= box.children.length - 1) box.more();
     const to = box.children[Math.max(0, Math.min(box.children.length - 1, at))]; place.tabIndex = -1; to.tabIndex = 0; to.focus();
   }
-  else if (by) { const unlit = deferringEnter(); chosen = unlit && by > 0 ? 0 : Math.max(0, Math.min(rows.length - 1, chosen + by)); mark(true, true); staying(); }
+  else if (by) { const unlit = deferringEnter(); wanted = null; chosen = unlit && by > 0 ? 0 : Math.max(0, Math.min(rows.length - 1, chosen + by)); mark(true, true); staying(); }
   else if (e.key === 'Enter' && e.shiftKey && inField) { if (!toNamed()) return; }
-  else if (e.key === 'Enter' && inField) { if (deferringEnter()) wanted = true; else open(aside || rows[chosen]); } // nothing opens before all has come unless a row is lit
+  else if (e.key === 'Enter' && inField) { if (deferringEnter()) wanted = typed; else open(aside || rows[chosen]); } // nothing opens before all has come unless a row is lit
   else if (e.key === 'Enter' && e.target.closest('.whole-book')) open(aside || rows[chosen]);
   else if (e.key === 'Tab') { // it goes round inside
     const all = [...host.querySelectorAll('input, button:not([hidden]):not([tabindex="-1"]), .whole-book')], i = all.indexOf(document.activeElement) + (e.shiftKey ? -1 : 1);

@@ -28,6 +28,7 @@ import { altKey, ariaKeys, keyLabel, macsPress, keyed, optionWrites } from '../j
 import { fullscreen } from '../js/fullscreen.js';
 import { headSpace } from '../js/head-space.js';
 import { focusReaderContents, foldReaderForOriginal, isLeft, isRailOpen, justDismissedPeek, peekRail } from '../js/rail.js';
+import { endPress, isRealControl, PAGE_THINGS, pressClosed, swallowPress } from '../js/overlay.js';
 import { bookQuestions } from '../js/book-questions.js';
 import { makePageWheel } from '../js/wheel.js';
 
@@ -1169,10 +1170,53 @@ export function mount(host, route, ctx) {
     const r = el.getBoundingClientRect();
     return (r.width > 0 || r.height > 0) && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight; // a drawn line, like the line of the book, has no height of its own
   };
+  const dismissOpen = (e) => {
+    if (dead || suspended || e.button !== 0) return false;
+    const t = e.target;
+    if (!t || !root.contains(t)) return false;
+    // Open floating leaves (dictionary, narrow note/card, Ask, Quick Ask) manage their own outside press.
+    if (document.querySelector('.at-leaf:not([hidden])') && !t.closest?.('.at-leaf')) return false;
+    if (gotoOpen && !t.closest?.('.goto-line, .read-n')) {
+      closeGoto(true);
+      return endPress(e);
+    }
+    if (!ocrCrop.hidden && !t.closest?.('.ocr-crop')) {
+      hideCrop();
+      return endPress(e);
+    }
+    if (flow.geo.fullBook && flow.geo.narrow && !t.closest?.('.fnote, .fnref, .note, mark.hl, .mark-sign')) {
+      const openOverlay = flow.active?.items.right.filter((x) => (x.kind === 'book' || x.kind === 'yours') && x.open);
+      if (openOverlay?.length) {
+        for (const x of openOverlay) x.open = false;
+        flow.settle(flow.active);
+        return endPress(e);
+      }
+    }
+    const ae = document.activeElement;
+    if (ae && root.contains(ae) && ae.matches?.(EDITING) && !ae.closest?.('.at-leaf, .page-panel, .type-line, .menu-list')) {
+      const box = ae.closest?.('.note, .dlg, .ask-box, .goto-line') || ae;
+      if (!box.contains(t) && !t.closest?.(EDITING) && !t.closest?.('mark.hl, .mark-sign, .fnref') && !isRealControl(t)) {
+        ae.blur();
+        return endPress(e);
+      }
+    }
+    const sel = getSelection();
+    const hasSel = Boolean(sel && !sel.isCollapsed && root.contains(sel.anchorNode));
+    if ((notes.showing || passage.on || hasSel) && !t.closest?.('.selbar')) {
+      if (!t.closest?.(PAGE_THINGS) && !isRealControl(t)) {
+        if (hasSel) sel.removeAllRanges();
+        notes.hide();
+        passage.letGo();
+        return swallowPress(e);
+      }
+    }
+    return false;
+  };
   const onDocPointerDown = (e) => {
     clearTimeout(edgeHoverTimer); edgeHoverTimer = 0;
     downHiddenChrome = null;
     downStrip = null;
+    if (dismissOpen(e)) return;
     if (ctx.quote || e.button !== 0) return;
     const hitEl = e.target?.closest?.('a, button, input, select, textarea, [role="button"], [role="link"]') || e.target;
     const chrome = hitEl?.closest?.('#head, #rail-corner, #rail-edge, .read-foot, .read-thread');
@@ -1185,7 +1229,7 @@ export function mount(host, route, ctx) {
       }
       return;
     }
-    if (!flow.type.turned || e.target?.closest?.('#finder, .menu, .ask-box, .dl-dock, .near-plate, .page-panel, .type-line, .goto-line, .word-leaf, .margin, .note, .gloss, .cf, .edge-sign-btn, .ex-sign, .ex-card, .fnote, .fnref')) return;
+    if (!flow.type.turned || document.querySelector('.at-leaf:not([hidden])') || e.target?.closest?.('#finder, .menu, .ask-box, .dl-dock, .near-plate, .page-panel, .type-line, .goto-line, .word-leaf, .margin, .note, .gloss, .cf, .edge-sign-btn, .ex-sign, .ex-card, .fnote, .fnref')) return;
     const strip = barStripAt(e.clientX, e.clientY);
     if (!strip) return;
     const barEl = strip === 'top' ? document.getElementById('head') : strip === 'corner' ? document.getElementById('rail-corner') : foot;
@@ -1211,7 +1255,7 @@ export function mount(host, route, ctx) {
     }
   };
   const onDocKeyClearAway = () => { downHiddenChrome = null; downStrip = null; };
-  document.addEventListener('pointerdown', onDocPointerDown, { capture: true, passive: true });
+  document.addEventListener('pointerdown', onDocPointerDown, { capture: true });
   document.addEventListener('click', onDocChromeClick, { capture: true });
   document.addEventListener('keydown', onDocKeyClearAway, { capture: true, passive: true });
   // Tap in the middle of an open book toggles the overlaid bars without moving the page.
@@ -1222,7 +1266,7 @@ export function mount(host, route, ctx) {
   const onBookDown = (e) => {
     cancelTap();
     armFullGesture();
-    if (performance.now() - lookDismissedAt < 80 || justDismissedPeek(e)) { tapAt = null; return; }
+    if (performance.now() - lookDismissedAt < 80 || justDismissedPeek(e) || pressClosed(e)) { tapAt = null; return; }
     if (notes.showing && !e.target.closest?.('.selbar')) { tapAt = null; return; }
     if (gotoOpen && !e.target.closest?.('.goto-line, .read-n')) closeGoto(true);
     if (e.target.closest?.('.reference-leaf')) { tapAt = null; return; }
@@ -1756,7 +1800,7 @@ export function mount(host, route, ctx) {
     document.fonts?.addEventListener('loadingdone', fitFoot);
     document.addEventListener('selectionchange', onSelClear);
     document.addEventListener('selectionchange', onSelCancel);
-    document.addEventListener('pointerdown', onDocPointerDown, { capture: true, passive: true });
+    document.addEventListener('pointerdown', onDocPointerDown, { capture: true });
     document.addEventListener('click', onDocChromeClick, { capture: true });
     document.addEventListener('keydown', onDocKeyClearAway, { capture: true, passive: true });
     document.addEventListener('keydown', noteActivity, { capture: true, passive: true });
