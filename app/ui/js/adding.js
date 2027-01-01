@@ -154,7 +154,13 @@ export async function bring(first) {
   // What you were on is drawn again too: stay on the same word; from a page that gives way to the shelf, go to the book that came.
   const words = () => [...document.querySelectorAll('.adding button')], on = document.activeElement, at = words().indexOf(on), same = leaves && from === 'waiting' ? '.shelf' : ['.shelf', '.lib-import', '.lib-from', '.lib-do > .word', '.lib-flap .primary', '.lib-flap .lib-about', '.lib-flap .still-reading', '.lib-flap .word', '.lib-hand .primary', '.lib-hand .lib-about', '.lib-hand .still-reading', '.lib-hand .word', '.lib-lead .menu-word:first-of-type button', '.lib-lead .menu-word:last-of-type button'].find(x => on?.matches(x));
   if (first) emit('library:choose', first);
+  // Brought in from where you were adding it: the focus goes to the book itself.
+  const toBook = first && state.route.surface === 'library' && (at >= 0 || !on || on === document.body || on.matches('#main, .shelf, .lib-import, .lib-from, .lib-do > .word'));
   const focusAfter = () => {
+    if (toBook) {
+      const shelf = document.querySelector('#main .page .shelf');
+      if (shelf) return shelf.focus({ preventScroll: true });
+    }
     const target = at >= 0 ? words()[at] || words()[0] : same && document.querySelector(same);
     // Never put a pending press on another book's Still reading.
     ((same === '.lib-hand .still-reading' || same === '.lib-flap .still-reading') && target?.dataset.book !== on.dataset.book ? document.querySelector('.shelf') : target)?.focus({ preventScroll: true });
@@ -162,7 +168,7 @@ export async function bring(first) {
   redraw();
   if (document.querySelector('#main .page') !== page) {
     focusAfter();
-  } else if (at >= 0 || same) {
+  } else if (at >= 0 || same || toBook) {
     const main = document.getElementById('main');
     if (main) {
       let done = false;

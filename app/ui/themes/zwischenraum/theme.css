@@ -828,7 +828,7 @@ html[data-theme=zwischenraum] #finder .fi-field {
   padding-top: calc(10 * var(--u));
 }
 html[data-theme=zwischenraum] #finder .fi-field:has(input:focus-visible) {
-  box-shadow: none;
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--focus, var(--accent)) 60%, transparent);
 }
 html[data-theme=zwischenraum] #finder .fi-field input {
   color: #f2ece0;
