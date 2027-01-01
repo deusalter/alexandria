@@ -21,7 +21,7 @@ function buildActive(w, u, active, red, redHi) {
   g.append(
     el('rect', { x: 4, y: -6.5, width: 6.5, height: 13, rx: 1.8, fill: red, opacity: '0.78' }),
     el('rect', { x: 5.2, y: -4.8, width: 4.1, height: 9.6, rx: 1, fill: '#060505', opacity: '0.68' }),
-    el('path', { d: `M 16.5 ${-hh} Q 15.6 0 17.2 ${hh}`, fill: 'none', stroke: redHi, 'stroke-width': '2.4', 'stroke-linecap': 'round' }),
+    el('path', { d: `M 12.6 ${-hh} Q 12.0 0 13.1 ${hh}`, fill: 'none', stroke: redHi, 'stroke-width': '2.1', 'stroke-linecap': 'round' }),
   );
   if (cx1 > cx0 + 18) {
     const xm = (cx0 + cx1) / 2;

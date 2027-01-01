@@ -1,5 +1,6 @@
 // The Studio in the running app: its contents, panels and notes, by keyboard.
 import fs from 'node:fs';
+import path from 'node:path';
 import { equal, ok } from './helpers/studio.mjs';
 import { studioSuite } from './helpers/studio-app.mjs';
 import { voices } from './helpers/voices.mjs';
@@ -334,13 +335,24 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     await p.keyboard.insertText('Written beside the harbour lantern.');
     await settle(p);
 
-    // 2. Open left bar and drag Chapter 14 above Chapter 13: reorders chapters without yanking editor away
+    // 2. Open left bar and drag Chapter 14 above Chapter 13 with a range selected: preserves selection and focus without yanking editor away
     await p.click('#rail-edge');
     await p.waitForSelector('#rail-here.is-studio .pp-row.here');
-    const beforeDrag = await p.evaluate(() => ({
-      scrollTop: Math.round(document.querySelector('.cm-scroller').scrollTop),
-      line: AX.state.page.view.state.doc.lineAt(AX.state.page.view.state.selection.main.head).text,
-    }));
+    await p.evaluate(() => {
+      const v = AX.state.page.view, doc = v.state.doc.toString();
+      const from = doc.indexOf('harbour lantern');
+      v.dispatch({ selection: { anchor: from, head: from + 'harbour lantern'.length }, scrollIntoView: true });
+      v.focus();
+    });
+    const beforeDrag = await p.evaluate(() => {
+      const v = AX.state.page.view, sel = v.state.selection.main;
+      return {
+        scrollTop: Math.round(document.querySelector('.cm-scroller').scrollTop),
+        line: v.state.doc.lineAt(sel.head).text,
+        selected: v.state.sliceDoc(sel.from, sel.to),
+      };
+    });
+    equal(beforeDrag.selected, 'harbour lantern', 'selection active before dragging chapter');
     const r13 = await p.locator('#rail-here .pp-row.chapter', { hasText: 'Chapter 13' }).boundingBox();
     const r14 = await p.locator('#rail-here .pp-row.chapter', { hasText: 'Chapter 14' }).boundingBox();
     ok(r13 && r14, 'chapters 13 and 14 visible in left bar');
@@ -352,18 +364,42 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
       const names = [...document.querySelectorAll('#rail-here .pp-row.chapter .pp-t')].map((el) => el.textContent);
       return names.findIndex((x) => x.includes('Chapter 14')) < names.findIndex((x) => x.includes('Chapter 13'));
     });
-    const afterDrag = await p.evaluate(() => ({
-      line: AX.state.page.view.state.doc.lineAt(AX.state.page.view.state.selection.main.head).text,
-      wayBack: document.querySelectorAll('.desk-host .way-back').length,
-      stillVisible: (() => {
-        const v = AX.state.page.view, sc = v.scrollDOM.getBoundingClientRect();
-        const r = v.coordsAtPos(v.state.selection.main.head);
-        return Boolean(r && r.top >= sc.top - 20 && r.bottom <= sc.bottom + 20);
-      })(),
-    }));
+    const afterDrag = await p.evaluate(() => {
+      const v = AX.state.page.view, sel = v.state.selection.main, sc = v.scrollDOM.getBoundingClientRect();
+      const r = v.coordsAtPos(sel.head);
+      return {
+        line: v.state.doc.lineAt(sel.head).text,
+        selected: v.state.sliceDoc(sel.from, sel.to),
+        inEditor: Boolean(document.activeElement?.closest('.cm-content')),
+        wayBack: document.querySelectorAll('.desk-host .way-back').length,
+        stillVisible: Boolean(r && r.top >= sc.top - 20 && r.bottom <= sc.bottom + 20),
+      };
+    });
     equal(afterDrag.line, beforeDrag.line, 'caret stays on the exact written paragraph after dragging another chapter');
+    equal(afterDrag.selected, 'harbour lantern', 'dragging another chapter keeps the active text selection');
+    equal(afterDrag.inEditor, true, 'dragging another chapter returns keyboard focus to the editor without Escape');
     equal(afterDrag.wayBack, 0, 'dragging another chapter does not yank you away into a Back-to state');
     equal(afterDrag.stillVisible, true, 'written paragraph stays in view after dragging another chapter');
+
+    // Drag the active chapter itself (Chapter 13) back above Chapter 14: selection and focus still stay intact
+    const r13b = await p.locator('#rail-here .pp-row.chapter', { hasText: 'Chapter 13' }).boundingBox();
+    const r14b = await p.locator('#rail-here .pp-row.chapter', { hasText: 'Chapter 14' }).boundingBox();
+    await p.mouse.move(r13b.x + 40, r13b.y + r13b.height / 2);
+    await p.mouse.down();
+    await p.mouse.move(r14b.x + 40, r14b.y + 4, { steps: 8 });
+    await p.mouse.up();
+    await p.waitForFunction(() => {
+      const names = [...document.querySelectorAll('#rail-here .pp-row.chapter .pp-t')].map((el) => el.textContent);
+      return names.findIndex((x) => x.includes('Chapter 13')) < names.findIndex((x) => x.includes('Chapter 14'));
+    });
+    const afterSelfDrag = await p.evaluate(() => {
+      const v = AX.state.page.view, sel = v.state.selection.main;
+      return {
+        selected: v.state.sliceDoc(sel.from, sel.to),
+        inEditor: Boolean(document.activeElement?.closest('.cm-content')),
+      };
+    });
+    equal(afterSelfDrag, { selected: 'harbour lantern', inEditor: true }, 'dragging the active chapter keeps its selection and returns focus to the editor');
 
     // 3. Split chapter by mouse via Insert -> New chapter here, with no phantom Studio resume link in the left rail
     await p.evaluate(() => {
@@ -401,5 +437,505 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
       };
     });
     equal(synced, { selected: 'true', inView: true }, 'Back to Chapter syncs active row and scrolls it into view in the left bar');
+  }),
+  () => check('words typed inside a multi-line comment or frontmatter never count toward today, also before the next save', async () => {
+    const text = [
+      '---',
+      'status: draft',
+      'notes: keep quiet',
+      '---',
+      '',
+      '<!--',
+      'line one of comment',
+      'line two of comment',
+      '-->',
+      '',
+      'The tide rose slowly.',
+    ].join('\n');
+    const a = await t.archive({
+      title: 'Hidden Words',
+      chapters: [{ n: 1, title: 'Opening', text }],
+    });
+    await a.api('PATCH', `/api/manuscripts/${t.MS}`, { dayTarget: 500 });
+    const p = await open(a, `/${t.MS}/01`);
+    await here(p);
+    await p.waitForFunction(() => document.querySelector('.desk-host .read-n')?.textContent?.includes('0 of 500 today'));
+
+    // Hold saves so the live wordsDelta fast path is exercised before any save reconciles with disk.
+    let releaseSave;
+    const saveHeld = new Promise((r) => { releaseSave = r; });
+    await p.route(`**/api/manuscripts/${t.MS}/draft`, async (route) => {
+      if (route.request().method() === 'PUT') await saveHeld;
+      await route.continue().catch(() => {});
+    });
+
+    // Type on a middle line of a multi-line HTML comment
+    await p.evaluate(() => {
+      const v = AX.state.page.view, doc = v.state.doc.toString();
+      const at = doc.indexOf('line two of comment') + 'line two of comment'.length;
+      v.dispatch({ selection: { anchor: at } });
+      v.focus();
+    });
+    await p.keyboard.type(' extra hidden comment words');
+    await p.waitForTimeout(350);
+    const afterComment = await p.locator('.desk-host .read-n').textContent();
+    ok(afterComment.includes('0 of 500 today'), `typing in multi-line HTML comment must not count toward today (got "${afterComment}")`);
+
+    // Type on a middle line of YAML frontmatter
+    await p.evaluate(() => {
+      const v = AX.state.page.view, doc = v.state.doc.toString();
+      const at = doc.indexOf('notes: keep quiet') + 'notes: keep quiet'.length;
+      v.dispatch({ selection: { anchor: at } });
+      v.focus();
+    });
+    await p.keyboard.type(' more frontmatter metadata');
+    await p.waitForTimeout(350);
+    const afterProps = await p.locator('.desk-host .read-n').textContent();
+    ok(afterProps.includes('0 of 500 today'), `typing in YAML frontmatter must not count toward today (got "${afterProps}")`);
+
+    // Type real prose words outside both: today updates immediately before save
+    await p.evaluate(() => {
+      const v = AX.state.page.view, doc = v.state.doc.toString();
+      const at = doc.indexOf('The tide rose slowly.') + 'The tide rose slowly.'.length;
+      v.dispatch({ selection: { anchor: at } });
+      v.focus();
+    });
+    await p.keyboard.type(' Over the wall.');
+    await p.waitForFunction(() => document.querySelector('.desk-host .read-n')?.textContent?.includes('3 of 500 today'));
+
+    releaseSave();
+    await p.unroute(`**/api/manuscripts/${t.MS}/draft`);
+  }),
+  () => check('reordering across one, two or three chapters (up or down, by mouse, keys, Undo or outside) never widens a selection and keeps list focus when started in the list', async () => {
+    const chText = (n) => Array.from({ length: 12 }, (_, i) => `Chapter ${n} paragraph ${i + 1}: distinctive words for chapter ${n} line ${i + 1}.`).join('\n\n');
+    const a = await t.archive({
+      title: 'Six Chapters',
+      parts: [{ n: 1, title: 'Part I' }, { n: 2, title: 'Part II' }, { n: 3, title: 'Part III' }],
+      chapters: [
+        { n: 1, part: 1, title: 'Alpha', text: chText(1) },
+        { n: 2, part: 1, title: 'Beta', text: chText(2) },
+        { n: 3, part: 2, title: 'Gamma', text: chText(3) },
+        { n: 4, part: 2, title: 'Delta', text: chText(4) },
+        { n: 5, part: 3, title: 'Epsilon', text: chText(5) },
+        { n: 6, part: 3, title: 'Zeta', text: chText(6) },
+      ],
+    });
+    const p = await open(a, `/${t.MS}/02`, await t.context({ viewport: { width: 1280, height: 800 } }));
+    await here(p);
+    if (await p.evaluate(() => document.documentElement.dataset.railFolded === 'true')) await p.click('#rail-edge');
+    await p.waitForFunction(() => {
+      if (document.documentElement.dataset.railFolded === 'true') return false;
+      const rows = [...document.querySelectorAll('#rail-here.is-studio .pp-row.chapter')];
+      return rows.length >= 6 && rows.every((el) => el.getBoundingClientRect().width > 0);
+    });
+
+    const chapterOrder = () => p.evaluate(() => [...document.querySelectorAll('#rail-here .pp-row.chapter .pp-t')].map((el) => el.textContent.trim()));
+    const dragRow = async (fromName, toName, below = false) => {
+      const beforeOrder = await chapterOrder();
+      const aLoc = p.locator('#rail-here .pp-row.chapter', { hasText: fromName });
+      const bLoc = p.locator('#rail-here .pp-row.chapter', { hasText: toName });
+      await aLoc.waitFor({ state: 'visible' });
+      await aLoc.scrollIntoViewIfNeeded();
+      const aBox = await aLoc.boundingBox();
+      ok(aBox, `row ${fromName} visible`);
+      await p.mouse.move(aBox.x + 40, aBox.y + aBox.height / 2);
+      await p.mouse.down();
+      await bLoc.scrollIntoViewIfNeeded();
+      const bBox = await bLoc.boundingBox();
+      ok(bBox, `row ${toName} visible`);
+      await p.mouse.move(bBox.x + 40, below ? bBox.y + bBox.height - 3 : bBox.y + 3, { steps: 8 });
+      await p.mouse.up();
+      await within(async () => JSON.stringify(await chapterOrder()) !== JSON.stringify(beforeOrder), `drag ${fromName} -> ${toName} reorders list`);
+      await settle(p);
+    };
+    const selectBetween = (fromNeedle, toNeedle) => p.evaluate(([aStr, bStr]) => {
+      const v = AX.state.page.view, doc = v.state.doc.toString();
+      const aPos = doc.indexOf(aStr), bPos = doc.indexOf(bStr) + bStr.length;
+      v.dispatch({ selection: { anchor: aPos, head: bPos }, scrollIntoView: true });
+      v.focus();
+      return v.state.sliceDoc(Math.min(aPos, bPos), Math.max(aPos, bPos));
+    }, [fromNeedle, toNeedle]);
+    const selState = () => p.evaluate(() => {
+      const v = AX.state.page.view, sel = v.state.selection.main;
+      return {
+        empty: sel.empty,
+        text: v.state.sliceDoc(sel.from, sel.to),
+        inEditor: Boolean(document.activeElement?.closest('.cm-content')),
+        inList: Boolean(document.activeElement?.closest('#rail-here .pp-list')),
+      };
+    });
+
+    // 1. One chapter: drag down & up keeps exact selection and returns focus to editor; Ctrl+Z keeps selection
+    const oneSel = await selectBetween('Chapter 2 paragraph 1:', 'distinctive words for chapter 2 line 1.');
+    await dragRow('Gamma', 'Delta', true);
+    let st = await selState();
+    equal([st.empty, st.text, st.inEditor], [false, oneSel, true], 'single-chapter selection kept after dragging another chapter down');
+    await dragRow('Beta', 'Alpha', false);
+    st = await selState();
+    equal([st.empty, st.text, st.inEditor], [false, oneSel, true], 'single-chapter selection kept after dragging its own chapter up');
+    await p.keyboard.press('Control+z');
+    await p.keyboard.press('Control+z');
+    await settle(p);
+    st = await selState();
+    equal([st.empty, st.text], [false, oneSel], 'Ctrl+Z keeps intact single-chapter selection');
+
+    // 2. Two chapters across (Beta -> Gamma): drag Gamma below Delta (down) must collapse to caret; Delete must NOT empty Delta
+    const deltaBefore = a.files()['04'];
+    await selectBetween('Chapter 2 paragraph 1:', 'Chapter 3 paragraph 1:');
+    await dragRow('Gamma', 'Delta', true);
+    st = await selState();
+    equal([st.empty, st.inEditor], [true, true], 'two-chapter drag down collapses broken selection to a caret');
+    await p.keyboard.press('Delete');
+    await settle(p);
+    await p.keyboard.press('Control+s');
+    await settle(p);
+    equal(a.files()['04'], deltaBefore, 'Delta (never selected) stays completely untouched on disk after Delete');
+    await p.keyboard.press('Control+z'); // undo Delete
+    await p.keyboard.press('Control+z'); // undo drag -> caret must NOT resurrect broken multi-chapter selection
+    await settle(p);
+    equal((await selState()).empty, true, 'Ctrl+Z of a collapsed cross-chapter drag stays a caret');
+
+    // 2b. Two chapters across, drag UP (Gamma -> Delta, drag Delta above Beta) collapses to caret
+    await selectBetween('Chapter 3 paragraph 1:', 'Chapter 4 paragraph 1:');
+    await dragRow('Delta', 'Beta', false);
+    equal((await selState()).empty, true, 'two-chapter drag up collapses broken selection to a caret');
+    await p.keyboard.press('Control+z');
+    await settle(p);
+
+    // 2c. Two chapters across, drag unrelated Alpha below Zeta: Beta & Gamma stay adjacent with identical words -> selection kept
+    const twoKept = await selectBetween('Chapter 2 paragraph 1:', 'Chapter 3 paragraph 1:');
+    await dragRow('Alpha', 'Zeta', true);
+    st = await selState();
+    equal([st.empty, st.text], [false, twoKept], 'moving unrelated chapter keeps exact cross-chapter selection');
+    await p.keyboard.press('Control+z');
+    await settle(p);
+
+    // 3. Three chapters across (Beta -> Delta): drag Gamma below Epsilon (down) and Delta above Alpha (up) both collapse to caret
+    await selectBetween('Chapter 2 paragraph 1:', 'Chapter 4 paragraph 1:');
+    await dragRow('Gamma', 'Epsilon', true);
+    equal((await selState()).empty, true, 'three-chapter drag down collapses broken selection to a caret');
+    await p.keyboard.press('Control+z');
+    await settle(p);
+
+    await selectBetween('Chapter 3 paragraph 1:', 'Chapter 5 paragraph 1:');
+    await dragRow('Epsilon', 'Beta', false);
+    equal((await selState()).empty, true, 'three-chapter drag up collapses broken selection to a caret');
+    await p.keyboard.press('Control+z');
+    await settle(p);
+
+    // 4. Drag starting in the chapter list keeps focus in the chapter list
+    await p.locator('#rail-here .pp-list').focus();
+    await dragRow('Beta', 'Gamma', true);
+    st = await selState();
+    equal([st.inList, st.inEditor], [true, false], 'drag begun in chapter list keeps focus in chapter list');
+    await p.keyboard.press('Control+z');
+    await settle(p);
+
+    // 5. Structural reorder invariant in text.js holds for scene, heading, keyboard move, and external replace
+    const invariantOk = await p.evaluate(async () => {
+      const { EditorState, Transaction } = await import('/ui/vendor/codemirror/state.js');
+      const { history, undo } = await import('/ui/vendor/codemirror/commands.js');
+      const { join, manuscript, move, moveHeading, moveScene, orderOf, orderSelectionAfter, replace, section } = await import('/ui/studio/text.js');
+      const order = orderOf({ chapters: [{ n: 1, title: 'One' }, { n: 2, title: 'Two' }, { n: 3, title: 'Three' }] });
+      const texts = {
+        '01': '## First\n\nAlpha line.\n\n## Second\n\nBeta line.\n\n***\n\nScene two text.',
+        '02': 'Middle chapter text.',
+        '03': 'Third chapter text.',
+      };
+      let st = EditorState.create({ doc: join(order, texts), extensions: [manuscript, history()] });
+      // Selection across ch 1 and ch 2, then move ch 2 below ch 3 forcing bogus endpoints -> tidy collapses to caret
+      const aPos = st.doc.toString().indexOf('Alpha line.'), bPos = st.doc.toString().indexOf('Middle chapter') + 6;
+      st = st.update({ selection: { anchor: aPos, head: bPos } }).state;
+      const mv = move(st, 1, 3);
+      const afterMove = st.update({ ...mv, selection: { anchor: aPos, head: st.doc.length - 2 } }).state;
+      if (!afterMove.selection.main.empty) return 'move did not collapse widened selection';
+      // Undo of that move (which passes filter: false in CodeMirror) is caught by orderSelectionAfter (used in editor.js dispatchTransactions)
+      let afterUndo = afterMove;
+      undo({
+        state: afterMove,
+        dispatch(tr) {
+          const safe = orderSelectionAfter(tr);
+          afterUndo = safe ? tr.state.update({ selection: safe, annotations: Transaction.addToHistory.of(false) }).state : tr.state;
+        },
+      });
+      if (!afterUndo.selection.main.empty) return 'undo of move resurrected selection';
+      // Scene move and heading move collapse widened selection
+      const s1 = section(st, 0);
+      const scMv = moveScene(st, s1, 0, 1);
+      const afterSc = st.update({ ...scMv, selection: { anchor: s1.body, head: s1.end } }).state;
+      if (!afterSc.selection.main.empty) return 'moveScene did not collapse widened selection';
+      const hdMv = moveHeading(st, s1, 0, 1);
+      const afterHd = st.update({ ...hdMv, selection: { anchor: s1.body, head: s1.body + 30 } }).state;
+      if (!afterHd.selection.main.empty) return 'moveHeading did not collapse widened selection';
+      // External/agent replace reorders chapters -> selection becomes a caret
+      const rep = replace(st, orderOf({ chapters: [{ n: 1, title: 'One' }, { n: 3, title: 'Three' }, { n: 2, title: 'Two' }] }), texts);
+      const afterRep = st.update(rep).state;
+      if (!afterRep.selection.main.empty) return 'replace left non-empty selection';
+      return 'ok';
+    });
+    equal(invariantOk, 'ok', 'text.js order-change selection invariant holds across move, undo, scene, heading, and replace');
+  }),
+  () => check('emptying a whole unseen chapter by Delete or a typed letter names it and is undone by one Ctrl+Z even after reload', async () => {
+    const chText = (n) => Array.from({ length: 14 }, (_, i) => `Chapter ${n} line ${i + 1}: the winter tide rose under the arch.`).join('\n\n');
+    const a = await t.archive({
+      title: 'Guard Novel',
+      chapters: [
+        { n: 1, title: 'Harbour', text: chText(1) },
+        { n: 2, title: 'Sluice', text: chText(2) },
+        { n: 3, title: 'Beacon', text: chText(3) },
+      ],
+    });
+    const p = await open(a, `/${t.MS}/01`, await t.context({ viewport: { width: 1280, height: 800 } }));
+    await here(p);
+    const ch2Original = a.files()['02'];
+
+    // 1. Delete emptying off-screen Chapter 2 ("Sluice") while viewing Chapter 1 -> names "Sluice", saved + reload + one Ctrl+Z brings it back
+    await p.evaluate(() => {
+      const v = AX.state.page.view, doc = v.state.doc.toString();
+      const from = doc.indexOf('Chapter 1 line 1:');
+      const to = doc.indexOf('Chapter 3 line 1:');
+      v.dispatch({ selection: { anchor: from, head: to } });
+      v.focus();
+    });
+    await p.keyboard.press('Delete');
+    await p.waitForFunction(() => document.querySelector('.desk-host .read-status')?.textContent?.includes('Sluice'));
+    await within(() => a.files()['02'].trim() === '', 'emptied chapter 2 saved to disk');
+    await p.waitForTimeout(300);
+
+    // Reload the page and press Ctrl+Z ONCE -> Sluice's words return on page and on disk
+    await p.reload();
+    await here(p);
+    await p.evaluate(() => AX.state.page.view.focus());
+    await p.keyboard.press('Control+z');
+    await within(() => a.files()['02'].trim() === ch2Original.trim(), 'one Ctrl+Z after reload restores emptied chapter 2 from Delete');
+
+    // 2. Typed letter emptying off-screen Chapter 2 ("Sluice") -> names "Sluice", reload + one Ctrl+Z brings it back
+    await p.evaluate(() => {
+      const v = AX.state.page.view, doc = v.state.doc.toString();
+      const from = doc.indexOf('Chapter 1 line 1:');
+      const to = doc.indexOf('Chapter 3 line 1:');
+      v.dispatch({ selection: { anchor: from, head: to } });
+      v.focus();
+    });
+    await p.keyboard.type('x');
+    await p.waitForFunction(() => document.querySelector('.desk-host .read-status')?.textContent?.includes('Sluice'));
+    await within(() => a.files()['02'].trim() === '', 'chapter 2 emptied by typed letter saved to disk');
+    await p.waitForTimeout(300);
+
+    await p.reload();
+    await here(p);
+    await p.evaluate(() => AX.state.page.view.focus());
+    await p.keyboard.press('Control+z');
+    await within(() => a.files()['02'].trim() === ch2Original.trim(), 'one Ctrl+Z after reload restores emptied chapter 2 from typed letter');
+  }),
+  () => check('undo and redo of a chapter move return the caret to prose, never a title, and land on the moved chapter when it had no place', async () => {
+    const a = await t.archive({
+      title: 'Parted Book',
+      parts: [{ n: 1, title: 'Part One' }, { n: 2, title: 'Part Two' }],
+      chapters: [
+        { n: 1, part: 1, title: 'Alpha', text: 'Alpha line one.\n\nAlpha line two.' },
+        { n: 2, part: 1, title: 'Beta', text: 'Beta line one.\n\nBeta line two.' },
+        { n: 3, part: 2, title: 'Gamma', text: 'Gamma line one.\n\nGamma line two.' },
+      ],
+    });
+    const p = await open(a, `/${t.MS}/02`, await t.context({ viewport: { width: 1280, height: 800 } }));
+    await here(p);
+    if (await p.evaluate(() => document.documentElement.dataset.railFolded === 'true')) await p.click('#rail-edge');
+    await p.waitForFunction(() => {
+      if (document.documentElement.dataset.railFolded === 'true') return false;
+      const rows = [...document.querySelectorAll('#rail-here.is-studio .pp-row.chapter')];
+      return rows.length >= 3 && rows.every((el) => el.getBoundingClientRect().width > 0);
+    });
+    await settle(p);
+
+    const chapterOrder = () => p.evaluate(() => [...document.querySelectorAll('#rail-here .pp-row.chapter .pp-t')].map((el) => el.textContent.trim()));
+    const dragRow = async (fromName, toName, below = false, wantOrder) => {
+      const aLoc = p.locator('#rail-here .pp-row.chapter', { hasText: fromName });
+      const bLoc = p.locator('#rail-here .pp-row.chapter', { hasText: toName });
+      await aLoc.waitFor({ state: 'visible' });
+      const aBox = await aLoc.boundingBox(), bBox = await bLoc.boundingBox();
+      await p.mouse.move(aBox.x + 40, aBox.y + aBox.height / 2);
+      await p.mouse.down();
+      await p.mouse.move(bBox.x + 40, below ? bBox.y + bBox.height - 2 : bBox.y + 2, { steps: 8 });
+      await p.mouse.up();
+      await within(async () => (await chapterOrder()).join(',') === wantOrder, `order becomes ${wantOrder}`);
+      await settle(p);
+    };
+
+    // Case 1: Caret in Beta's prose -> drag Beta below Gamma -> Ctrl+Z -> Ctrl+Y -> type
+    await p.evaluate(() => {
+      const v = AX.state.page.view, doc = v.state.doc.toString();
+      const at = doc.indexOf('Beta line one.') + 'Beta line one.'.length;
+      v.dispatch({ selection: { anchor: at } });
+      v.focus();
+    });
+    await dragRow('Beta', 'Gamma', true, 'Alpha,Gamma,Beta');
+    await p.keyboard.press('Control+z');
+    await within(async () => (await chapterOrder()).join(',') === 'Alpha,Beta,Gamma', 'Ctrl+Z undoes move');
+    await p.keyboard.press('Control+y');
+    await within(async () => (await chapterOrder()).join(',') === 'Alpha,Gamma,Beta', 'Ctrl+Y redoes move');
+    await p.keyboard.type(' Extra prose.');
+    await p.keyboard.press('Control+s');
+    const readMeta = () => JSON.parse(fs.readFileSync(path.join(a.at, 'manuscript.json'), 'utf8'));
+    await within(() => a.files()['02'].includes('Beta line one. Extra prose.') && readMeta().chapters.map((x) => x.title).join(',') === 'Alpha,Gamma,Beta', 'typed words and reordered chapters saved to disk');
+    const meta1 = readMeta();
+    equal(meta1.parts.map((x) => x.title), ['Part One', 'Part Two'], 'Part Two title untouched on disk after redo + typing');
+    equal(meta1.chapters.map((x) => x.title), ['Alpha', 'Gamma', 'Beta'], 'chapter order and titles intact on disk');
+
+    // Case 2: Caret in Part One's title (no prose place) -> drag Beta above Alpha -> Ctrl+Z -> Ctrl+Y -> type -> first line of Beta
+    await p.evaluate(async () => {
+      const { sections } = await import('/ui/studio/text.js');
+      const v = AX.state.page.view, p1 = sections(v.state).find((s) => s.kind === 'part' && s.n === 1);
+      v.dispatch({ selection: { anchor: p1.head } });
+      v.focus();
+    });
+    await dragRow('Beta', 'Alpha', false, 'Beta,Alpha,Gamma');
+    await p.keyboard.press('Control+z');
+    await within(async () => (await chapterOrder()).join(',') === 'Alpha,Gamma,Beta', 'Ctrl+Z undoes second move');
+    await p.keyboard.press('Control+y');
+    await within(async () => (await chapterOrder()).join(',') === 'Beta,Alpha,Gamma', 'Ctrl+Y redoes second move');
+    await p.keyboard.type('Lead: ');
+    await p.keyboard.press('Control+s');
+    await within(() => a.files()['02'].startsWith('Lead: Beta line one.') && readMeta().chapters.map((x) => x.title).join(',') === 'Beta,Alpha,Gamma', 'when caret had no prose place, redo + typing lands on first line of moved chapter');
+    const meta2 = readMeta();
+    equal(meta2.parts.map((x) => x.title), ['Part One', 'Part Two'], 'no part title renamed when caret started in a title');
+    equal(meta2.chapters.map((x) => x.title), ['Beta', 'Alpha', 'Gamma'], 'no chapter title renamed when caret started in a title');
+  }),
+  () => check('redo of a joined or a removed chapter leaves the page where that was done, not at the top of chapter 1', async () => {
+    const names = ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon'];
+    for (const word of ['Join', 'Remove']) {
+      const a = await t.archive({ title: 'Five', chapters: names.map((title, i) => ({ n: i + 1, title, text: `${title} line one.\n\n${title} line two.` })) });
+      const p = await open(a, `/${t.MS}/04`, await t.context({ viewport: { width: 1280, height: 800 } }));
+      await here(p);
+      const heads = () => p.evaluate(async () => { const { sections } = await import('/ui/studio/text.js'); return sections(AX.state.page.view.state).map((s) => s.title).join(); });
+      await p.evaluate(() => { const v = AX.state.page.view, at = v.state.doc.toString().indexOf('Delta line two.'); v.dispatch({ selection: { anchor: at } }); v.focus(); });
+      await p.keyboard.press('Alt+c'); await p.waitForSelector('.pp-list :focus, .pp-list:focus, .st-contents :focus', { timeout: 5000 }).catch(() => {});
+      await p.keyboard.press('F2');
+      await p.click(`.pp-acts button:has-text("${word}")`);
+      await within(async () => (await heads()) === 'Alpha,Beta,Gamma,Epsilon', word);
+      await p.keyboard.press('Escape'); await p.keyboard.press('Escape');
+      await p.evaluate(() => AX.state.page.view.focus());
+      await p.keyboard.press('Control+z'); await within(async () => (await heads()) === names.join(), word + ' undone');
+      await p.keyboard.press('Control+y'); await within(async () => (await heads()) === 'Alpha,Beta,Gamma,Epsilon', word + ' redone');
+      const stands = await p.evaluate(async () => { const { section, indexAt } = await import('/ui/studio/text.js'); const st = AX.state.page.view.state; return section(st, indexAt(st, st.selection.main.head)).title; });
+      ok(['Gamma', 'Epsilon'].includes(stands), `${word} redone: the caret is beside what went, not in ${stands}`);
+      await p.keyboard.type('Written here. '); await p.keyboard.press('Control+s');
+      await within(() => Object.values(a.files()).some((x) => x.includes('Written here.')), 'the words are saved');
+      ok(!a.files()['01'].includes('Written here.'), word + ' redone: nothing is written in chapter 1');
+    }
+  }),
+  () => check('deleting from the middle of chapter 2 (leaving trailing blank lines) to the end of chapter 3 is undone by Ctrl+Z after reload', async () => {
+    const chText = (n) => Array.from({ length: 10 }, (_, i) => `Chapter ${n} paragraph ${i + 1}: long steady sentences by the harbour wall.`).join('\n\n') + '\n';
+    const a = await t.archive({
+      title: 'Tide Ledger',
+      chapters: [
+        { n: 1, title: 'One', text: chText(1) },
+        { n: 2, title: 'Two', text: chText(2) },
+        { n: 3, title: 'Three', text: chText(3) },
+      ],
+    });
+    const p = await open(a, `/${t.MS}/02`, await t.context({ viewport: { width: 1280, height: 800 } }));
+    await here(p);
+    const ch2Orig = a.files()['02'], ch3Orig = a.files()['03'];
+
+    // Delete from the start of paragraph 3 in Chapter 2 (leaving "\n\n" at the end of Chapter 2) to the very end of Chapter 3
+    await p.evaluate(async () => {
+      const { sectionOf } = await import('/ui/studio/text.js');
+      const v = AX.state.page.view, doc = v.state.doc.toString();
+      const from = doc.indexOf('Chapter 2 paragraph 3:');
+      const s3 = sectionOf(v.state, 'chapter', 3);
+      v.dispatch({ selection: { anchor: from, head: s3.end } });
+      v.focus();
+    });
+    await p.keyboard.press('Delete');
+    await p.waitForFunction(() => document.querySelector('.desk-host .read-status')?.textContent?.includes('Three'));
+    await within(() => a.files()['03'].trim() === '' && !a.files()['02'].includes('Chapter 2 paragraph 3:'), 'deletion across ch 2 and ch 3 saved to disk');
+    await p.waitForTimeout(300);
+
+    await p.reload();
+    await here(p);
+    await p.evaluate(() => AX.state.page.view.focus());
+    await p.keyboard.press('Control+z');
+    await within(() => a.files()['03'].trim() === ch3Orig.trim() && a.files()['02'].trim() === ch2Orig.trim(), 'Ctrl+Z after reload restores both chapter 2 tail and all of chapter 3 on disk');
+  }),
+  () => check('dragging a chapter while a panel is open and pressing Escape stays on the same passage by its words', async () => {
+    const chText = (n) => Array.from({ length: 18 }, (_, i) => `Chapter ${n} passage ${i + 1}: distinctive line for anchor check ${n}-${i + 1}.`).join('\n\n');
+    const a = await t.archive({
+      title: 'Anchored Novel',
+      chapters: [
+        { n: 1, title: 'First', text: chText(1) },
+        { n: 2, title: 'Second', text: chText(2) },
+        { n: 3, title: 'Third', text: chText(3) },
+        { n: 4, title: 'Fourth', text: chText(4) },
+      ],
+    });
+    const topVisibleLine = (page) => page.evaluate(() => {
+      const v = AX.state.page.view, r = v.scrollDOM.getBoundingClientRect();
+      const pos = v.posAtCoords({ x: r.left + r.width / 2, y: r.top + 16 }, false);
+      return pos != null ? v.state.doc.lineAt(pos).text : '';
+    });
+
+    // 1. Cover panel (People) open + drag Fourth above Third in left rail + Escape
+    const p = await open(a, `/${t.MS}/03`, await t.context({ viewport: { width: 1280, height: 800 } }));
+    await here(p);
+    if (await p.evaluate(() => document.documentElement.dataset.railFolded === 'true')) await p.click('#rail-edge');
+    await p.waitForFunction(() => document.documentElement.dataset.railFolded !== 'true' && document.querySelectorAll('#rail-here.is-studio .pp-row.chapter').length >= 4);
+    await p.evaluate(() => {
+      const v = AX.state.page.view, idx = v.state.doc.toString().indexOf('Chapter 3 passage 6:');
+      v.dispatch({ selection: { anchor: idx } });
+      const top = v.lineBlockAt(idx).top;
+      v.scrollDOM.scrollTop = top;
+    });
+    await p.waitForTimeout(150);
+    const beforeLine = await topVisibleLine(p);
+    ok(beforeLine.includes('Chapter 3 passage'), `started on Chapter 3 passage (got "${beforeLine}")`);
+
+    await p.keyboard.press('Alt+o');
+    await p.waitForSelector('.people-page:not([hidden])');
+    const aBox = await p.locator('#rail-here .pp-row.chapter', { hasText: 'Fourth' }).boundingBox();
+    const bBox = await p.locator('#rail-here .pp-row.chapter', { hasText: 'Third' }).boundingBox();
+    await p.mouse.move(aBox.x + 40, aBox.y + aBox.height / 2);
+    await p.mouse.down();
+    await p.mouse.move(bBox.x + 40, bBox.y + 3, { steps: 8 });
+    await p.mouse.up();
+    await p.keyboard.press('Control+s');
+    await within(() => {
+      const meta = JSON.parse(fs.readFileSync(path.join(a.at, 'manuscript.json'), 'utf8'));
+      return meta.chapters.map((c) => c.title).join(',') === 'First,Second,Fourth,Third';
+    }, 'reordered chapters persisted to manuscript.json');
+
+    await p.keyboard.press('Escape');
+    await p.waitForFunction(() => document.querySelector('.people-page')?.hidden !== false);
+    await p.waitForTimeout(150);
+    const afterPeopleEsc = await topVisibleLine(p);
+    equal(afterPeopleEsc, beforeLine, 'closing People after dragging a chapter keeps the exact passage visible');
+
+    // 2. Overlay Contents (?nav=top) open + drag Third above Fourth + Escape
+    const pTop = t.watch(await (await t.context({ viewport: { width: 1280, height: 800 } })).newPage());
+    await pTop.goto(`${a.base}/ui/index.html?theme=mordant&nohint&nav=top#studio/${t.MS}/03`, { timeout: 45000 });
+    await pTop.waitForFunction(() => document.querySelector('.writing-page .cm-content'));
+    await pTop.evaluate(() => document.fonts.ready);
+    await here(pTop);
+    await pTop.evaluate(() => {
+      const v = AX.state.page.view, idx = v.state.doc.toString().indexOf('Chapter 3 passage 6:');
+      v.dispatch({ selection: { anchor: idx } });
+      v.scrollDOM.scrollTop = v.lineBlockAt(idx).top;
+    });
+    await pTop.waitForTimeout(150);
+    const beforeTopLine = await topVisibleLine(pTop);
+    await pTop.keyboard.press('Alt+c');
+    await pTop.waitForSelector('.desk-panel.pp-toc:not([hidden])');
+    const cBox = await pTop.locator('.desk-panel.pp-toc .pp-row.chapter', { hasText: 'Third' }).boundingBox();
+    const dBox = await pTop.locator('.desk-panel.pp-toc .pp-row.chapter', { hasText: 'Fourth' }).boundingBox();
+    await pTop.mouse.move(cBox.x + 40, cBox.y + cBox.height / 2);
+    await pTop.mouse.down();
+    await pTop.mouse.move(dBox.x + 40, dBox.y + 3, { steps: 8 });
+    await pTop.mouse.up();
+    await settle(pTop);
+    await pTop.keyboard.press('Escape');
+    await pTop.waitForFunction(() => document.querySelector('.desk-panel.pp-toc')?.hidden !== false);
+    await pTop.waitForTimeout(150);
+    const afterTocEsc = await topVisibleLine(pTop);
+    equal(afterTocEsc, beforeTopLine, 'closing overlay Contents after dragging a chapter keeps the exact passage visible');
   }),
 ]);

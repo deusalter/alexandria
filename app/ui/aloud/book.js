@@ -2,7 +2,7 @@
 // no block is the name of the chapter. Notes and the numbers that point to them, pictures and tables are passed over.
 import { nameOf } from '../reader/book.js';
 import { rangeOf } from '../reader/offsets.js';
-import { kindOf, textOf } from '../reader/set.js';
+import { kindOf, spacedCapitals, textOf } from '../reader/set.js';
 import { sentences } from './words.js';
 
 export function bookText(book, store) {
@@ -24,7 +24,7 @@ export function bookText(book, store) {
     href: (p) => `#reader/${p.textId}${p.block ? '?at=' + encodeURIComponent(p.block) : ''}`,
     async get(p) {
       const c = await chapter(p.textId); if (!p.block) return { text: nameOf(chapters[index(p.textId)]), lang: c.lang, title: true };
-      const b = c.blocks.find((x) => x.id === p.block); if (!b) return null; const kind = kindOf(b); return { text: textOf(b), skip: b.own, lang: b.lang || c.lang, verse: ['verse', 'letter'].includes(kind), title: kind === 'h', who: kind === 'speech' ? b.speaker : null };
+      const b = c.blocks.find((x) => x.id === p.block); if (!b) return null; const kind = kindOf(b); const raw = textOf(b); const spaced = kind === 'h' ? spacedCapitals(raw) : null; const skip = spaced ? [...(b.own || []), ...spaced.spaces.map((at) => ({ start: at, end: at + 1 })), ...spaced.extraSpaces.map((at) => ({ start: at, end: at + 1 }))] : b.own; return { text: raw, skip, lang: b.lang || c.lang, verse: ['verse', 'letter'].includes(kind), title: kind === 'h', who: kind === 'speech' ? b.speaker : null };
     },
     async next(p, d) {
       const l = stops(await chapter(p.textId)), to = l[l.indexOf(p.block ?? null) + d]; if (to !== undefined) return { textId: p.textId, block: to };

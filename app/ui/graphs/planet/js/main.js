@@ -425,7 +425,8 @@ canvas.addEventListener('wheel', (e) => {
   const raw = Math.max(-220, Math.min(220, e.deltaY));
   wheelBurst += Math.abs(raw);
   if (dtW < 220 && (Math.abs(e.deltaY) >= 180 || wheelBurst > 300)) wheelFast = true;
-  const dz = Math.max(-0.35, Math.min(0.35, -raw * (e.deltaMode === 1 ? 0.045 : e.ctrlKey ? 0.009 : 0.00145)));
+  const cap = e.ctrlKey ? 0.12 : 0.35;
+  const dz = Math.max(-cap, Math.min(cap, -raw * (e.deltaMode === 1 ? 0.045 : e.ctrlKey ? 0.009 : 0.00145)));
   const rawD = C.toGround(e.clientX, e.clientY, true);
   S.tLogD = Math.max(Math.log(C.Dmin), Math.min(Math.log(C.Dmax), S.tLogD - dz));
   const d = (!e.ctrlKey && dz > 0) ? steerAnchorToLand(rawD, Math.exp(S.tLogD), false) : rawD;
@@ -1187,6 +1188,12 @@ const joinApp = () => mine.join({
     dirty = true;
   },
   atMaxZoom: () => C.D <= C.Dmin * 1.08,
+  atWhole: () => {
+    const d = Math.exp(S.tLogD);
+    if (d < C.orbitD() * 0.96 || S.wantSheet || S.morph > 0.05) return false;
+    const h = homeT();
+    return dot(C.T, h) >= 0.985 && dot(C.N, north(h)) >= 0.985;
+  },
   hovered: () => S.hover,
   whole: () => { S.free = null; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); home(false); },
 });

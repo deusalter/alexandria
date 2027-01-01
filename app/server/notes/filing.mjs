@@ -7,6 +7,13 @@ import { keyOf } from '../people/cast.mjs';
 import { agentAccess } from './privacy.mjs';
 import { getArchiveWriteGen, noteIndexDbPath, ensureNoteIndexReady } from './index-db.mjs';
 import { createNote, validateRelPath } from './store.mjs';
+import { novelOf, safeBookFolder, titleMatchesFolder } from '../team/novel.mjs';
+
+function safeFolderName(raw) {
+  const s = safeBookFolder(raw);
+  if (!s) return '';
+  try { return validateRelPath(s); } catch { return ''; }
+}
 
 const binding = (dir, id) => safeResolve(manuscriptDir(dir, id), 'belongs.json');
 const inside = (path, root) => path === root || path.startsWith(root + '/');
@@ -26,9 +33,12 @@ export async function projectAt(dir, folder, project) {
     if (!roots) {
       const title = (await readJsonIfExists(manuscriptMetaPath(dir, id)).catch(() => null))?.title;
       if (typeof title !== 'string' || !title || title === '.' || title === '..' || title.includes('\\')) continue;
-      const parts = folder.split('/'), at = parts.findIndex(p => p && keyOf(p) === keyOf(title));
+      const parts = folder.split('/'), at = parts.findIndex(p => p && titleMatchesFolder(p, title));
       roots = at >= 0 ? [parts.slice(0, at + 1).join('/')] : [];
-      if (!folder && id === project && !title.includes('/') && await fs.stat(safeResolve(dir, 'memory', 'notes', title)).then(s => s.isDirectory(), () => false)) roots = [title];
+      if (!folder && id === project) {
+        const guessed = await novelOf(dir, project).catch(() => null);
+        if (guessed?.folders?.length) roots = [guessed.folders[0]];
+      }
     }
     for (const root of roots) if (typeof root === 'string' && root) found.push({ id, root, roots, explicit: !!said, filing: said?.filing || {} });
   }
@@ -56,7 +66,18 @@ export async function evaluate(dir, project, input) {
 export async function destination(dir, body) {
   const { title = '', folder = '', content = '', project, template, cast } = body;
   const p = await projectAt(dir, folder, project);
-  if (!p || (folder && folder !== p.root)) return folder;
+  if (!p) {
+    if (!folder && isManuscriptId(project)) {
+      const guessed = await novelOf(dir, project).catch(() => null);
+      if (guessed?.folders?.length) return guessed.folders[0];
+      if (!guessed || guessed.guessed !== false) {
+        const safe = safeFolderName(guessed?.title || (await readJsonIfExists(manuscriptMetaPath(dir, project)).catch(() => null))?.title);
+        if (safe) return safe;
+      }
+    }
+    return folder;
+  }
+  if (folder && folder !== p.root) return folder;
   if (!content && !template && !cast) return p.root;
   const source = p.root + '/' + (title || 'Untitled').replace(/[<>:"/\\|?*#^\[\]\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim() + '.md';
   const result = await evaluate(dir, p, { source, note: { title, content: content.slice(0, 32768), template, cast } }).catch(() => null);

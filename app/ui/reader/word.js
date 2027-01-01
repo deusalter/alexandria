@@ -50,8 +50,16 @@ function linkRefs(text, refs, onRef, interactive = false) {
     const start = m.index + m[1].length;
     if (start > at) out.push(...(interactive ? wrapWords(text.slice(at, start)) : [text.slice(at, start)]));
     const target = m[2];
-    out.push(h('button', { type: 'button', class: 'word lw-ref', onclick: () => onRef(target) }, target));
-    at = start + target.length;
+    const btn = h('button', { type: 'button', class: 'word lw-ref', 'data-w': target, onclick: (e) => onRef(target, e.currentTarget) }, target);
+    const after = text.slice(start + target.length);
+    const punct = /^[,.;:!?)”’\]]+/.exec(after)?.[0] || '';
+    if (punct) {
+      out.push(h('span', { class: 'lw-keep' }, btn, punct));
+      at = start + target.length + punct.length;
+    } else {
+      out.push(btn);
+      at = start + target.length;
+    }
   }
   if (at < text.length) out.push(...(interactive ? wrapWords(text.slice(at)) : [text.slice(at)]));
   return out.length ? out : (interactive ? wrapWords(text) : [text]);
@@ -108,24 +116,27 @@ function texts(entry, onRef = null) {
 /** First IPA string on the entry's selected primary part-of-speech group, if any. */
 const ipaOf = (entry) => entry?.groups?.[0]?.ipa?.[0]?.value || '';
 
+const capWord = (w) => (w ? w[0].toUpperCase() + w.slice(1) : w);
+
 /** Head element for one entry: optional "form → ", word, IPA, and unambiguous plain pronunciation. */
 function headOf(entry, fallbackWord = '') {
   if (!entry) return h('h3', { class: 'lw-head' }, fallbackWord);
   const said = ipaOf(entry);
   const plain = entry.plain || '';
+  const word = entry.contraction ? capWord(entry.word) : entry.word;
   return h('h3', { class: 'lw-head' },
     entry.form && !entry.contraction && entry.form.toLowerCase() !== entry.word.toLowerCase() ? h('span', { class: 'lw-of' }, entry.form + ' → ') : null,
-    entry.word,
+    word,
     said ? h('span', { class: 'lw-ipa' }, ' /' + said + '/') : null,
     plain ? h('span', { class: 'lw-plain' }, ' · ' + plain) : null);
 }
 
-/** First entry for each distinct headword (case-insensitive), keeping the dictionary's order. */
+/** First entry for each distinct headword (case- and diacritic-insensitive), keeping the dictionary's order. */
 function distinctParts(entries, limit = 3) {
   const seen = new Set();
   const out = [];
   for (const e of entries) {
-    const k = e.word.toLowerCase();
+    const k = e.word.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     if (seen.has(k)) continue;
     seen.add(k);
     out.push(e);
@@ -207,13 +218,133 @@ export function fold(article, turned = null) {
   article.querySelector('.lw-foot').prepend(more);
 }
 
+// Track whether the latest interaction came from keyboard or pointer so mouse lookups do not show a focus frame.
+let lastInputKey = false;
+const quietLeaves = new Set();
+if (typeof document !== 'undefined') {
+  document.addEventListener('pointerdown', () => {
+    lastInputKey = false;
+    for (const el of quietLeaves) el.classList.add('lw-quiet-focus');
+  }, true);
+  document.addEventListener('keydown', (e) => {
+    if (!e.metaKey && !e.ctrlKey && !['Shift', 'Alt', 'Control', 'Meta'].includes(e.key)) {
+      lastInputKey = true;
+      for (const el of quietLeaves) el.classList.remove('lw-quiet-focus');
+    }
+  }, true);
+}
+
 // o: { host, api(method, url), go(hit, met), light(word), met(word, chosen), found(), yours(), onClose(from, info) }
 export function makeWord(o) {
   let leaf = null, asked = 0, passage = {}, from = null, came = '', chosen = '', current = '', typedMode = false, expanded = false;
   let name = null, lastAnswer = null, placesData = null, morePlaces = false, placesAll = false, loadingPlaces = false, history = [];
+  let walkEl = null, walkGoalX = null, walkSayTimer = 0, pendingRestore = null;
 
   const field = h('input', { type: 'text', class: 'pp-find lw-word', 'aria-label': 'Word to look up', placeholder: 'A word', maxlength: '80', autocomplete: 'off', spellcheck: 'false' });
   const language = h('span', { class: 'pp-count lw-lang', role: 'status' });
+  const walkLive = h('span', { class: 'lw-walk-live', 'aria-live': 'polite', 'aria-atomic': 'true' });
+
+  function sayWalk(text) {
+    clearTimeout(walkSayTimer);
+    const msg = String(text || '').trim();
+    if (!msg) { walkLive.textContent = ''; return; }
+    if (walkLive.textContent === msg) {
+      walkLive.textContent = '';
+      walkSayTimer = setTimeout(() => { walkLive.textContent = msg; }, 20);
+    } else {
+      walkLive.textContent = msg;
+    }
+  }
+
+  function walkableWords() {
+    if (!leaf) return [];
+    return [...leaf.bodyEl.querySelectorAll('.lw-w, .lw-ref')].filter((el) => {
+      if (el.closest('[hidden]')) return false;
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) return false;
+      const clip = el.closest('.lw-one, .lw-two, .lw-hist, .lw-clip');
+      if (clip) {
+        const cr = clip.getBoundingClientRect();
+        if (r.top >= cr.bottom - 1) return false;
+      }
+      return true;
+    });
+  }
+
+  function clearWalk({ keepLive = false } = {}) {
+    if (walkEl) walkEl.classList.remove('is-walk');
+    walkEl = null;
+    walkGoalX = null;
+    leaf?.el.classList.remove('is-walking');
+    if (!keepLive) sayWalk('');
+  }
+
+  function setWalk(el, { speak = true, updateX = true } = {}) {
+    if (!el || !leaf?.bodyEl.contains(el)) { clearWalk(); return false; }
+    if (walkEl && walkEl !== el) walkEl.classList.remove('is-walk');
+    walkEl = el;
+    walkEl.classList.add('is-walk');
+    leaf.el.classList.add('is-walking');
+    walkEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (updateX) {
+      const r = walkEl.getBoundingClientRect();
+      walkGoalX = r.left + r.width / 2;
+    }
+    if (speak) sayWalk(cleanWord(walkEl.dataset.w || walkEl.textContent || ''));
+    return true;
+  }
+
+  function findWalkTarget(words, index, word) {
+    if (!words.length) return null;
+    const want = cleanWord(word).toLowerCase();
+    if (index >= 0 && index < words.length) {
+      const at = words[index];
+      if (!want || cleanWord(at.dataset.w || at.textContent || '').toLowerCase() === want) return at;
+    }
+    if (want) {
+      const match = words.find((el) => cleanWord(el.dataset.w || el.textContent || '').toLowerCase() === want);
+      if (match) return match;
+    }
+    return index >= 0 ? words[Math.min(index, words.length - 1)] : null;
+  }
+
+  function stepWalk(key) {
+    const words = walkableWords();
+    if (!words.length) return false;
+    if (!walkEl || !leaf.bodyEl.contains(walkEl)) {
+      const first = (key === 'ArrowLeft' || key === 'ArrowUp' || key === 'End') ? words[words.length - 1] : words[0];
+      return setWalk(first);
+    }
+    const idx = words.indexOf(walkEl);
+    if (idx < 0) return setWalk(words[0]);
+    if (key === 'ArrowRight') return setWalk(words[Math.min(words.length - 1, idx + 1)]);
+    if (key === 'ArrowLeft') return setWalk(words[Math.max(0, idx - 1)]);
+    if (key === 'Home') return setWalk(words[0]);
+    if (key === 'End') return setWalk(words[words.length - 1]);
+    if (key === 'ArrowDown' || key === 'ArrowUp') {
+      const rects = words.map((el) => {
+        const r = el.getBoundingClientRect();
+        return { el, r, cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
+      });
+      const cur = rects[idx];
+      const goalX = walkGoalX ?? cur.cx;
+      const tol = Math.max(4, cur.r.height * 0.45);
+      const cands = rects.filter((item) => (key === 'ArrowDown' ? item.cy > cur.cy + tol : item.cy < cur.cy - tol));
+      if (!cands.length) return true;
+      const targetY = key === 'ArrowDown'
+        ? Math.min(...cands.map((c) => c.cy))
+        : Math.max(...cands.map((c) => c.cy));
+      const onLine = cands.filter((c) => Math.abs(c.cy - targetY) <= Math.max(4, c.r.height * 0.5));
+      let best = onLine[0];
+      let bestDist = Math.abs(best.cx - goalX);
+      for (let i = 1; i < onLine.length; i++) {
+        const d = Math.abs(onLine[i].cx - goalX);
+        if (d < bestDist) { best = onLine[i]; bestDist = d; }
+      }
+      return setWalk(best.el, { speak: true, updateX: false });
+    }
+    return false;
+  }
 
   // The words as they stand at the place are lit when you get there: "whale" may have been met as "whales".
   const place = (hit) => h('button', {
@@ -256,21 +387,34 @@ export function makeWord(o) {
     } }, `All ${name.before.length}`) : null].filter(Boolean);
   }
 
-  const followRef = (target) => {
+  const followRef = (target, meta = null) => {
     const clean = cleanWord(target);
     if (!clean || clean.toLowerCase() === current) return;
-    if (current) history.push({ word: chosen || current, passage: { ...passage }, expanded });
+    let walkIndex = -1;
+    if (meta && typeof meta === 'object' && 'walkIndex' in meta) walkIndex = meta.walkIndex;
+    else if (meta && typeof meta.getBoundingClientRect === 'function') walkIndex = walkableWords().indexOf(meta);
+    else if (walkEl && leaf?.bodyEl.contains(walkEl)) walkIndex = walkableWords().indexOf(walkEl);
+    if (current) {
+      history.push({
+        word: chosen || current,
+        passage: { ...passage },
+        expanded,
+        scrollTop: leaf?.bodyEl.scrollTop || 0,
+        followedWord: clean,
+        followedIndex: walkIndex,
+      });
+    }
     passage = Object.fromEntries(Object.entries(passage).filter(([k]) => k !== 'before' && k !== 'after'));
     field.value = clean;
     ask(clean, { fromRef: true });
   };
 
-  const stepBack = () => {
+  const stepBack = ({ fromKeys = false } = {}) => {
     const prev = history.pop();
     if (!prev) return;
     passage = prev.passage;
     field.value = prev.word;
-    ask(prev.word, { fromRef: true, restoreExpanded: prev.expanded });
+    ask(prev.word, { fromRef: true, restoreExpanded: prev.expanded, restore: { ...prev, markWalk: fromKeys } });
   };
 
   // The first meaning and how many there are, and of a name where it was met first; the whole of it is in the leaf.
@@ -284,7 +428,7 @@ export function makeWord(o) {
     if (!first) return [...(leaf?.bodyEl.querySelectorAll('.lw-none, .lw-how') || [])].map((x) => x.textContent).join(' ');
     if (first.contraction) {
       const parts = distinctParts(answer.entries, 3);
-      if (parts.length > 1) return `${chosen || current || first.form}: ${parts.map((e) => e.word).join(', ')}.${meanings.length > parts.length ? ` ${meanings.length} meanings.` : ''}`;
+      if (parts.length > 1) return `${chosen || current || first.form}: ${parts.map((e) => capWord(e.word)).join(', ')}.${meanings.length > parts.length ? ` ${meanings.length} meanings.` : ''}`;
     }
     const what = first.groups ? `${first.groups[0].pos}, ${first.groups[0].senses[0].definition}` : (first.brief || leaf?.bodyEl.querySelector('.lw-text')?.textContent);
     const short = what?.length > 160 ? what.slice(0, 160).replace(/\s+\S*$/, '') + ' …' : String(what || '').replace(/\.$/, '') + '.';
@@ -313,7 +457,10 @@ export function makeWord(o) {
     renderHead(answer);
 
     const list = leaf.bodyEl;
-    const held = focusAll ? list.scrollTop : 0;
+    const prevWalk = walkEl && list.contains(walkEl)
+      ? { index: walkableWords().indexOf(walkEl), word: cleanWord(walkEl.dataset.w || walkEl.textContent || ''), scrollTop: list.scrollTop }
+      : null;
+    const held = focusAll || prevWalk ? list.scrollTop : 0;
     const entries = answer.entries || [];
     const places = placesData || [];
     const skipped = (answer.skipped || []).map((s) => line('lw-how', `${s.file}: ${s.reason}`));
@@ -398,8 +545,31 @@ export function makeWord(o) {
 
     list.scrollTop = held;
     leaf.place();
+    if (pendingRestore) {
+      const restore = pendingRestore;
+      pendingRestore = null;
+      if (restore.scrollTop) list.scrollTop = restore.scrollTop;
+      if (restore.markWalk) {
+        const target = findWalkTarget(walkableWords(), restore.followedIndex, restore.followedWord);
+        if (target) setWalk(target, { speak: true });
+        else clearWalk();
+      } else {
+        clearWalk();
+      }
+    } else if (prevWalk) {
+      const target = findWalkTarget(walkableWords(), prevWalk.index, prevWalk.word);
+      if (target) setWalk(target, { speak: false, updateX: false });
+      else clearWalk();
+    } else {
+      clearWalk({ keepLive: true });
+    }
     if (focusAll) list.querySelectorAll(':scope > .pp-row')[5]?.focus({ preventScroll: true });
-    else if (announceNow) announce(told(answer));
+    else if (announceNow) {
+      if (leaf.el.isConnected && (!document.activeElement || document.activeElement === document.body)) {
+        leaf.bodyEl.focus({ preventScroll: true });
+      }
+      announce(told(answer));
+    }
   }
 
   function toggleExpand(yes) {
@@ -436,12 +606,14 @@ export function makeWord(o) {
     }
   }
 
-  async function ask(rawWord, { fromRef = false, restoreExpanded = false } = {}) {
+  async function ask(rawWord, { fromRef = false, restoreExpanded = false, restore = null, focusBody = false } = {}) {
     const word = cleanWord(rawWord);
     const turn = ++asked;
     current = word.toLowerCase();
     language.textContent = '';
     name = null; lastAnswer = null; placesData = null; morePlaces = false; placesAll = false; expanded = Boolean(restoreExpanded); loadingPlaces = false;
+    pendingRestore = restore || null;
+    clearWalk();
     if (word !== chosen) chosen = '';
     if (!fromRef && typedMode) {
       passage = Object.fromEntries(Object.entries(passage).filter(([k]) => k !== 'before' && k !== 'after'));
@@ -449,10 +621,12 @@ export function makeWord(o) {
     }
     o.light(word);
     if (!leaf) return;
+    const hadFocusInBody = focusBody || (fromRef && leaf.el.contains(document.activeElement) && document.activeElement !== field);
     leaf.expand(expanded);
     leaf.setBody();
     leaf.setFoot();
     renderHead(null);
+    if (hadFocusInBody) leaf.bodyEl.focus({ preventScroll: true });
     if (!word) { leaf.place(); return; }
 
     const slow = setTimeout(() => { if (turn === asked && leaf) language.replaceChildren(h('span', { 'aria-hidden': 'true' }, '…')); }, 300);
@@ -511,7 +685,9 @@ export function makeWord(o) {
 
   /** word: as selected, or '' to type one. where: { workId, textId, blockId, before?, after? }. origin: anchor rect/fn. bounds: page bounds rect/fn. */
   function show(word, where, back, origin = null, bounds = null) {
-    if (leaf) { leaf.destroy(); leaf = null; }
+    if (leaf) { quietLeaves.delete(leaf.el); leaf.destroy(); leaf = null; }
+    clearWalk();
+    pendingRestore = null;
     from = back || document.activeElement;
     passage = Object.fromEntries(Object.entries(where).filter(([, v]) => v));
     history = [];
@@ -540,15 +716,35 @@ export function makeWord(o) {
         const alt = altKey(e);
         if (alt === 'w') { e.preventDefault(); e.stopPropagation(); close(); return true; }
         if (history.length && ((e.altKey && e.key === 'ArrowLeft') || (e.key === 'Backspace' && e.target !== field && !e.target?.matches?.('input, textarea, [contenteditable]')))) {
-          e.preventDefault(); e.stopPropagation(); stepBack(); return true;
+          e.preventDefault(); e.stopPropagation(); stepBack({ fromKeys: true }); return true;
         }
         if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'w' && e.target !== field) {
           e.preventDefault(); e.stopPropagation(); close(); return true;
         }
-        if (e.key === 'Enter' && e.target === field) { e.preventDefault(); e.stopPropagation(); ask(field.value); return true; }
+        if (e.key === 'Enter' && e.target === field) { e.preventDefault(); e.stopPropagation(); ask(field.value, { focusBody: true }); return true; }
+        if (document.activeElement === leaf?.bodyEl) {
+          if (e.key === 'Escape' && walkEl) {
+            e.preventDefault(); e.stopPropagation(); clearWalk(); return true;
+          }
+          if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+            if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown' || (walkEl && (e.key === 'Home' || e.key === 'End'))) {
+              if (stepWalk(e.key)) { e.preventDefault(); e.stopPropagation(); return true; }
+            }
+            if (e.key === 'Enter' && walkEl) {
+              e.preventDefault(); e.stopPropagation();
+              const target = cleanWord(walkEl.dataset.w || walkEl.textContent || '');
+              const idx = walkableWords().indexOf(walkEl);
+              if (target && target.length >= 2 && target.toLowerCase() !== current) followRef(target, { walkIndex: idx });
+              return true;
+            }
+          }
+        }
         return false;
       },
       onClose: ({ outside, leaving, from: backEl }) => {
+        if (leaf) quietLeaves.delete(leaf.el);
+        clearWalk();
+        pendingRestore = null;
         leaf = null;
         asked++;
         current = '';
@@ -557,16 +753,25 @@ export function makeWord(o) {
         o.onClose(leaving ? null : backEl, { outside });
       },
     });
+    quietLeaves.add(leaf.el);
+    leaf.el.classList.toggle('lw-quiet-focus', !lastInputKey);
+    leaf.el.append(walkLive);
     leaf.bodyEl.classList.add('lw-list');
+    leaf.bodyEl.setAttribute('tabindex', '0');
     leaf.bodyEl.setAttribute('role', 'group');
     leaf.bodyEl.setAttribute('aria-label', 'Meanings');
+    leaf.bodyEl.addEventListener('pointerdown', () => { if (walkEl) clearWalk(); });
+    leaf.bodyEl.addEventListener('blur', () => { if (walkEl) clearWalk(); });
     leaf.bodyEl.addEventListener('click', (e) => {
-      if (e.target.closest?.('button, a')) return;
-      if (getSelection()?.toString().trim()) return;
       const wEl = e.target.closest?.('.lw-w');
-      if (!wEl) return;
-      const target = cleanWord(wEl.dataset.w || wEl.textContent || '');
-      if (target && target.length >= 2 && target.toLowerCase() !== current) followRef(target);
+      if (wEl) {
+        const sel = getSelection();
+        if (e.detail && sel?.toString().trim() && leaf.bodyEl.contains(sel.anchorNode)) return;
+        const target = cleanWord(wEl.dataset.w || wEl.textContent || '');
+        if (target && target.length >= 2 && target.toLowerCase() !== current) followRef(target, { walkIndex: walkableWords().indexOf(wEl) });
+        return;
+      }
+      if (e.target.closest?.('button, a')) return;
     });
 
     if (cleaned) ask(cleaned);

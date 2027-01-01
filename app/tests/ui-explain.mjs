@@ -554,8 +554,9 @@ try {
       }, beforeSheet, { timeout: 5000 }).catch(() => {});
       await page.waitForTimeout(80);
       midPara = await page.evaluate(() => {
-        const col = document.querySelector('.book .column').getBoundingClientRect();
-        for (const el of document.querySelectorAll('.book .blk')) {
+        const book = document.querySelector('.book:not(.leaf-stage)');
+        const col = book.querySelector('.column').getBoundingClientRect();
+        for (const el of book.querySelectorAll('.blk')) {
           const rects = [...el.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
           const visible = rects.some((r) => r.right > col.left + 1 && r.left < col.right - 1 && r.bottom > col.top + 4 && r.top < col.bottom - 4);
           if (visible) return { block: el.dataset.block, startsBeforeSpread: rects[0].left < col.left - 2 };
@@ -655,12 +656,13 @@ try {
     await page.waitForSelector('.ex-sign:visible', { timeout: 6000 });
 
     const layout = await page.evaluate(() => {
-      const col = document.querySelector('.book .column').getBoundingClientRect();
-      const visibleRects = (sel) => [...document.querySelectorAll(sel)]
+      const book = document.querySelector('.book:not(.leaf-stage)');
+      const col = book.querySelector('.column').getBoundingClientRect();
+      const visibleRects = (sel) => [...book.querySelectorAll(sel)]
         .flatMap((el) => [...el.getClientRects()])
         .filter((r) => r.width > 0 && r.height > 0 && r.right > col.left + 1 && r.left < col.right - 1 && r.bottom > col.top + 1 && r.top < col.bottom - 1);
-      const textBoxes = [...visibleRects('.book .text-title'), ...visibleRects('.book p.drop'), ...visibleRects('.book .blk')];
-      const signs = [...document.querySelectorAll('.book .ex-sign:not([hidden])')].map((el) => ({
+      const textBoxes = [...visibleRects('.text-title'), ...visibleRects('p.drop'), ...visibleRects('.blk')];
+      const signs = [...book.querySelectorAll('.ex-sign:not([hidden])')].map((el) => ({
         side: el.parentElement?.classList.contains('right') ? 'right' : 'left',
         id: el.dataset.explain,
         rect: el.getBoundingClientRect(),
@@ -843,13 +845,15 @@ try {
     must((await page.locator('.ev-pick').count()) === 0, 'Plain E with chosen words opened Explain, not Evidence');
     must(seenCalls.length === callsBeforeE + 1 && !seenCalls[callsBeforeE].prompt.includes('Page currently in view'), 'Plain E with chosen words explained the selection');
 
-    // (3) Shared leaf at 1920 facing pages: agent name never cut, knows: accessible, More works, stays above foot.
+    // (3) Shared leaf at 1920 facing pages: stands in outer margin off prose, agent name never cut, stays above foot; narrow margin folds knows until More.
     const leafState = await page.evaluate(() => {
       const leaf = document.querySelector('.at-leaf.ex-leaf');
       const sig = leaf?.querySelector('.ex-sig .mk-name');
       const foot = document.querySelector('.read-foot')?.getBoundingClientRect();
       const lr = leaf?.getBoundingClientRect();
       return {
+        side: leaf?.dataset?.side || '',
+        narrow: Boolean(leaf?.classList.contains('is-narrow')),
         leafW: lr?.width || 0,
         leafBottom: lr?.bottom || 0,
         footTop: foot?.top || window.innerHeight,
@@ -858,10 +862,10 @@ try {
         knowsCount: leaf?.querySelectorAll('.ex-knows-toggle').length || 0,
       };
     });
-    must(leafState.leafW >= 320, `Shared leaf should be full width, got ${JSON.stringify(leafState)}`);
+    must(leafState.leafW >= 190 && (leafState.side === 'margin' || leafState.leafW >= 320), `Shared leaf should be readable in margin or full width, got ${JSON.stringify(leafState)}`);
     must(!leafState.sigCut && /Claude/.test(leafState.sigText), `Agent name must never be cut (${JSON.stringify(leafState)})`);
     must(leafState.leafBottom <= leafState.footTop + 2, `Explain leaf must never extend below the foot (${JSON.stringify(leafState)})`);
-    must(leafState.knowsCount >= 1, `knows: toggle visible in leaf (${JSON.stringify(leafState)})`);
+    if (!leafState.narrow) must(leafState.knowsCount >= 1, `knows: toggle visible in wide leaf (${JSON.stringify(leafState)})`);
 
     // Pressing More expands deeper explanation cleanly inside the leaf.
     await page.click('.at-leaf.ex-leaf .ex-more');
@@ -949,14 +953,18 @@ try {
     await page.keyboard.press('j');
     await page.waitForSelector('.passage-line', { timeout: 5000 });
     await page.keyboard.press('e');
-    await page.waitForSelector(':is(.ex-card, .at-leaf.ex-leaf) .ex-turn p', { timeout: 8000 });
+    await page.waitForSelector(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow', { timeout: 8000 });
     const hlInfo = await page.evaluate(() => {
       const h = CSS.highlights.get('explain-passage');
       const r = h ? [...h][0] : null;
       return { size: h?.size || 0, text: r ? r.toString().trim() : '' };
     });
     must(hlInfo.size > 0 && hlInfo.text.length > 4, `Sentence chosen with J must remain highlighted while explained (${JSON.stringify(hlInfo)})`);
-    const jSignId = await page.evaluate(() => window.ALEXANDRIA.summons.at(-1)?.id);
+    const jSignId = await page.evaluate(({ textId, quote }) => {
+      const norm = (s) => String(s || '').replace(/\u00ad/g, '').replace(/\s+/g, ' ').trim();
+      const want = norm(quote);
+      return window.ALEXANDRIA.summons.findLast((s) => s.kind === 'explain' && s.anchor?.textId === textId && (!want || norm(s.anchor?.quote) === want))?.id;
+    }, { textId: longTextId, quote: hlInfo.text });
     must(jSignId, 'J explanation saved');
 
     // (a2) Unsent follow-up draft persists per explanation across press beside, Esc, ×, page turn, Library+Back, and reload;
@@ -981,8 +989,17 @@ try {
     await page.click(`.ex-sign[data-explain="${jSignId}"] .ex-sign-btn`);
     await page.waitForSelector(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow', { timeout: 6000 });
     must(await page.inputValue(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow') === draftMsg, 'Draft survived ×');
-    // 4. Library and Back
-    await nav.place(page, '#library');
+    // 4. Library and Back (float the left bar by hover rather than clicking #rail-edge, so Reader stays unpinned)
+    if (await nav.isLeft(page)) {
+      await page.mouse.move(4, 300);
+      await waitForCondition(async () => page.evaluate(() => {
+        const h = document.getElementById('head');
+        return document.documentElement.dataset.railPeek === 'true' && h && !h.inert && Math.abs(h.getBoundingClientRect().left) < 1;
+      }), 'Left bar floated from edge', 4000);
+      await page.locator('#places a[href="#library"]').first().click();
+    } else {
+      await nav.place(page, '#library');
+    }
     await page.waitForFunction(() => location.hash.startsWith('#library'), { timeout: 6000 });
     await nav.clickHead(page, '#back');
     await page.waitForSelector(`.ex-sign[data-explain="${jSignId}"] .ex-sign-btn`, { timeout: 8000 });

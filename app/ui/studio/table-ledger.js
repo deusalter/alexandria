@@ -5,7 +5,7 @@ import { h, shape } from '../js/dom.js';
 import { noteLabel } from './table-notes.js';
 import { isOldPaper } from './living.js';
 import { cleanExcerpt, renderFormattedInline } from './table-plan.js';
-import { nn, UNTITLED } from './text.js';
+import { nn, UNTITLED } from './basics.js';
 
 const num = (n) => Number(n || 0).toLocaleString('en');
 const plural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
@@ -171,7 +171,7 @@ export function renderLedgerView(ledgerCol, root, { msId, stoppedN, draft, plans
     goingSec = h(
       'section',
       { class: 'tb-ledger-sec tb-going', 'aria-label': 'How it is going' },
-      h('a', { class: 'tb-days-link', href: `#studio/${msId}/${nn(stoppedN)}?panel=days`, 'aria-label': 'Writing days', title: 'Open writing days' }, drawDaysMarks(daysList)),
+      h('a', { class: 'tb-days-link', href: `#studio/${msId}/${nn(stoppedN)}?panel=days&from=home`, 'aria-label': 'Writing days', title: 'Open writing days' }, drawDaysMarks(daysList)),
       h('p', { class: 'tb-going-line' }, bits.join(' · ') + '.')
     );
   }

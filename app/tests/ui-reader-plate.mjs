@@ -16,7 +16,7 @@ fs.mkdirSync(path.join(dir, 'assets'), { recursive: true }); fs.writeFileSync(pa
 const text = JSON.parse(fs.readFileSync(file, 'utf8')); text.blocks.push({ id: ID + ':903', kind: 'image', src: 'assets/plan.svg', alt: 'A plan', width: null, height: null }); text.blocks.splice(1, 0, { id: ID + ':901', kind: 'image', src: 'assets/chart.png', alt: 'A chart of the Line', caption: 'The Line, and the whales on it.' }, { id: ID + ':902', kind: 'image', src: 'assets/leaf.png', alt: 'A leaf' }); fs.writeFileSync(file, JSON.stringify(text));
 
 const open = async (o) => { const p = await t.page('#reader/' + ID, o); await p.waitForFunction(() => [...document.querySelectorAll('.book[data-text="t-moby-dick-44"] .plate img')].filter((i) => i.naturalWidth).length >= 2); return p; };
-const now = (p) => p.evaluate(() => { const r = (s) => { const b = document.querySelector(s).getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height, r: b.right, b: b.bottom }; }, on = document.querySelector('.near-plate'), own = document.querySelector('.plate img[role=button]'); return { open: !on.hidden && on.classList.contains('here'), pic: r('.near-pic'), stage: r('.near-stage'), own: r('.plate img[role=button]'), lent: getComputedStyle(own).opacity, size: document.querySelector('.near-foot button').textContent, top: document.querySelector('.page-run').scrollTop, on: document.activeElement === own ? 'own' : document.activeElement.textContent.slice(0, 20) || document.activeElement.className }; });
+const now = (p) => p.evaluate(() => { const r = (s) => { const b = document.querySelector(s).getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height, r: b.right, b: b.bottom }; }, on = document.querySelector('.near-plate'), own = document.querySelector('.plate img[role=button]'), ch = own?.closest('.book'); return { open: !on.hidden && on.classList.contains('here'), pic: r('.near-pic'), stage: r('.near-stage'), own: r('.plate img[role=button]'), lent: getComputedStyle(own).opacity, size: document.querySelector('.near-foot button').textContent, top: Math.round(document.querySelector('.page-run').scrollTop - (ch?.offsetTop || 0)), on: document.activeElement === own ? 'own' : document.activeElement.textContent.slice(0, 20) || document.activeElement.className }; });
 const gone = (p) => p.waitForFunction(() => document.querySelector('.near-plate').hidden), PIC = '.plate img[role=button]', THEMES = fs.readdirSync(new URL('../ui/themes', import.meta.url));
 
 await check('a picture larger than the column can be pressed, an ornament cannot', async () => {
@@ -70,5 +70,30 @@ await check('a drawing that gives no size can be pressed; in pages, Z leaves a p
     if (got) { await p.keyboard.press('Escape'); await gone(p); } await p.evaluate(() => AX.state.page.flow.turn(1));
   }
   equal(beside, 0, 'an open book shows nothing of the next page beside it'); await p.close();
+});
+await check('pressing Ctrl+\\ twice while a picture is open keeps #main raised so the left edge still reaches the picture', async () => {
+  const p = await open();
+  await p.evaluate((id) => { const f = AX.state.page.flow; f.setType({ ...f.type, turned: true }); return f.go(id); }, ID);
+  await p.waitForSelector('.book.turned .plate img[role=button]');
+  await p.click(PIC);
+  await p.waitForFunction(() => !document.querySelector('.near-plate')?.hidden);
+  await p.keyboard.press('Control+\\');
+  await p.waitForFunction(() => !document.documentElement.dataset.railFolded || document.documentElement.dataset.railPeek === 'true', null, { timeout: 3000 });
+  await p.keyboard.press('Control+\\');
+  await p.waitForFunction(() => document.documentElement.dataset.railFolded === 'true' && !document.documentElement.dataset.railPeek, null, { timeout: 3000 });
+  const raised = await p.evaluate(() => {
+    const main = document.getElementById('main');
+    const hit = document.elementFromPoint(4, Math.round(innerHeight / 2));
+    return {
+      plateOpen: main.classList.contains('plate-open'),
+      zIndex: parseInt(getComputedStyle(main).zIndex, 10) || 0,
+      hitsPlate: Boolean(hit && document.querySelector('.near-plate')?.contains(hit)),
+    };
+  });
+  ok(raised.plateOpen && raised.zIndex >= 35 && raised.hitsPlate, 'left edge must still hit the open picture after Ctrl+\\ twice: ' + JSON.stringify(raised));
+  await p.mouse.click(4, Math.round(p.viewportSize().height / 2));
+  await gone(p);
+  equal(await p.evaluate(() => !document.documentElement.dataset.railPeek), true, 'pressing the left edge over the picture must close the picture, not open the bar');
+  await p.close();
 });
 await t.finish();

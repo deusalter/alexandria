@@ -204,14 +204,29 @@ export function valuesOf(text, sign) {
 
 const MANY = 300;
 /** The same as a table; the first row names the others. */
-export function tableOf(text, name) {
+export function tableOf(text, name, { all = false } = {}) {
   const rows = valuesOf(text, /\.tsv$/i.test(name) ? '\t' : null);
   if (!rows.length) return h('p', { class: 'md-embed-lost' }, 'There is nothing in it to read.');
   const cols = rows.reduce((n, r) => Math.max(n, r.length), 0),
     number = i => rows.slice(1, MANY + 1).every(r => !r[i]?.trim() || /^[-+]?[\d.,\s]+%?$/.test(r[i])),
     right = Array.from({ length: cols }, (_, i) => rows.length > 1 && number(i)),
     row = (tag, r) => h('tr', null, right.map((is, i) => h(tag, { class: is ? 'num' : null }, r[i] ?? ''))),
-    body = h('tbody', null, rows.slice(1, MANY + 1).map(r => row('td', r))),
-    more = rows.length > MANY + 1 && h('button', { type: 'button', class: 'md-more', onclick: () => (body.append(...rows.slice(MANY + 1).map(r => row('td', r))), more.remove()) }, `${rows.length - 1 - MANY} more`);
-  return h('div', { class: 'md-table md-values', tabindex: '0', role: 'region', 'aria-label': name }, h('table', null, h('thead', null, row('th', rows[0])), body), more || null);
+    shownRows = all ? rows.slice(1) : rows.slice(1, MANY + 1),
+    body = h('tbody', null, shownRows.map(r => row('td', r))),
+    wrap = h('div', { class: 'md-table md-values', tabindex: '0', role: 'region', 'aria-label': name, ...(all && rows.length > MANY + 1 ? { 'data-all': '1' } : {}) }, h('table', null, h('thead', null, row('th', rows[0])), body));
+  if (!all && rows.length > MANY + 1) {
+    const more = h('button', {
+      type: 'button',
+      class: 'md-more',
+      onclick: () => {
+        const hadFocus = document.activeElement === more;
+        wrap.dataset.all = '1';
+        body.append(...rows.slice(MANY + 1).map(r => row('td', r)));
+        more.remove();
+        if (hadFocus) wrap.focus({ preventScroll: true });
+      },
+    }, `${rows.length - 1 - MANY} more`);
+    wrap.append(more);
+  }
+  return wrap;
 }

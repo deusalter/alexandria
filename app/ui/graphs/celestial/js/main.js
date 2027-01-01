@@ -1326,7 +1326,7 @@ canvas.addEventListener('wheel', (e) => {
   wheelGesture.lastT = now;
   const dy = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
   const gain = e.ctrlKey ? 0.009 : 0.00145;
-  const step = Math.sign(dy) * Math.min(Math.abs(dy) * gain, e.ctrlKey ? 0.35 : 0.29);
+  const step = Math.sign(dy) * Math.min(Math.abs(dy) * gain, e.ctrlKey ? 0.12 : 0.29);
   cam.logST = Math.max(Math.log(scaleFar() * (HOSTED ? 0.45 : 0.88)), Math.min(Math.log(scaleFar() * ZMAX), cam.logST - step));
   let ax = e.clientX, ay = e.clientY;
   if (!e.ctrlKey && dy < 0 && zl > 0.8 && !nearStar(e.clientX, e.clientY, 70) && !river.near(e.clientX, e.clientY, 120)) {
@@ -4453,6 +4453,15 @@ const joinApp = () => mine.join({
   zoom: (times) => zoomBy(Math.log(times)),
   zoomAt: (times, x, y) => { cam.fly = null; basis(); cam.logST = Math.max(Math.log(scaleFar() * (HOSTED ? 0.45 : 0.88)), Math.min(Math.log(scaleFar() * ZMAX), cam.logST + Math.log(times))); cam.anchor = { sx: x, sy: y, w: unproject(x, y) }; },
   atMaxZoom: () => cam.logS >= Math.log(scaleFar() * ZMAX) - 0.08,
+  atWhole: () => {
+    if (st.dome) return false;
+    const s = Math.exp(cam.logST);
+    if (s > scaleFar() * 1.04) return false;
+    basis();
+    if (B.F[2] < 0.985) return false;
+    const r = THETA_CHART * s, cx = W / 2 + cam.off[0], cy = H / 2 - cam.off[1];
+    return cx - r >= -24 && cx + r <= W + 24 && cy - r >= -24 && cy + r <= H + 24;
+  },
   hovered: () => st.hover,
   whole: () => { hostFree = null; st.focusCluster = -1; st.dome = false; st.hostOff = [0, 0]; turnTo(lookQ([0, 0, 1]), scaleFar(), 1.0, 0, [0, 0]); },
 });

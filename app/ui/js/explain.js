@@ -2,14 +2,16 @@
    spoiler-bounded explanation with no typing required. In scrolled reading with a wide left margin it stands
    beside the words; in facing pages or a narrow margin it opens in the shared leaf (js/leaf.js) on the
    passage's own page, never covering the chosen words. Closing leaves a quiet sign at the passage. */
-import { A, agentName, api, putSummons } from './archive.js';
+import { A, agentName, api, putSummons, refresh } from './archive.js';
+import { emit } from './bus.js';
 import { h, lead } from './dom.js';
 import { plainMarkdown } from './plain-markdown.js';
 import { openLeaf } from './leaf.js';
 import { preserveAnswerScroll, renderAnswerInto } from './mind/answer-md.js';
 import { chosenModel, signatureParts } from './models.js';
 import { registerOverlay } from './overlay.js';
-import { announce, whyNow } from './pieces.js';
+import { announce, toast, whyNow } from './pieces.js';
+import { state } from './state.js';
 import { store } from './store.js';
 import { askServer, newRun, stopRun } from './stream.js';
 import { fetchAgents, knownAgentList, usableAgents } from './yours.js';
@@ -324,6 +326,7 @@ export function openExplain(opts = {}) {
     headEl: null,
     followInput: null,
     noAgent: false,
+    removed: false,
     passage() {
       if (session.wholePage) return null;
       if (sel?.range && sel.range.startContainer?.isConnected && !sel.range.collapsed) {
@@ -653,6 +656,18 @@ export function openExplain(opts = {}) {
             'Ask again',
           );
 
+      const submitFollow = () => {
+        const q = session.followInput.value.trim();
+        if (!q) {
+          session.followInput.focus();
+          return;
+        }
+        if (running()) return;
+        session.followInput.value = '';
+        setDraft(session.id, '');
+        sendDepth('followup', q);
+      };
+
       if (!session.followInput) {
         session.followInput = h('input', {
           type: 'text',
@@ -665,18 +680,27 @@ export function openExplain(opts = {}) {
             if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
               e.preventDefault();
               e.stopPropagation();
-              const q = session.followInput.value.trim();
-              if (q && !running()) {
-                session.followInput.value = '';
-                setDraft(session.id, '');
-                sendDepth('followup', q);
-              }
+              submitFollow();
             }
           },
         });
         const pending = getDraft(session.id);
         if (pending) session.followInput.value = pending;
       }
+
+      const followForm = h(
+        'form',
+        {
+          class: 'ex-follow-form',
+          onsubmit: (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            submitFollow();
+          },
+        },
+        session.followInput,
+        h('button', { type: 'submit', class: 'ex-send' }, 'Send'),
+      );
 
       const answers = session.turns.filter(t => t.by !== 'you' && t.status === 'done' && t.text);
       const last = answers.at(-1);
@@ -702,7 +726,9 @@ export function openExplain(opts = {}) {
           }
         },
       }, last.kept ? 'Kept' : 'Keep as note');
-      rows.push(h('div', { class: 'ex-acts' }, moreBtn, keep, session.followInput));
+      rows.push(h('div', { class: 'ex-acts' }, moreBtn, keep, session.id ? h('button', { type: 'button', class: 'ex-remove', onclick: () => removeExplain() }, 'Remove') : null, followForm));
+    } else if (!busy && (session.id || session.turns.some((t) => t.status === 'failed' || t.status === 'stopped'))) {
+      rows.push(h('div', { class: 'ex-acts' }, h('button', { type: 'button', class: 'ex-remove', onclick: () => removeExplain() }, 'Remove')));
     }
 
     const k = session.knows;
@@ -967,6 +993,49 @@ export function openExplain(opts = {}) {
     });
   }
 
+  async function removeExplain() {
+    if (running() || session.removed) return;
+    const id = session.id;
+    if (!id) {
+      session.removed = true;
+      close({ reason: 'remove' });
+      return;
+    }
+    try {
+      await api('DELETE', `/api/conversations/${encodeURIComponent(id)}`);
+    } catch (err) {
+      toast(err?.message || 'Could not remove this explanation.', 6000);
+      return;
+    }
+    session.removed = true;
+    putSummons(id, null);
+    if (P && flow) {
+      for (const old of [...P.items.left, ...P.items.right].filter((it) => it.summons === id || it.el?.dataset?.explain === id)) {
+        flow.drop(P, old.el);
+      }
+      flow.settle(P);
+    }
+    emit('archive:changed', { changes: [{ kind: 'summons', id }] });
+    close({ reason: 'remove' });
+    refresh().catch(() => {});
+    state.place?.follow?.();
+    toast('Removed.', 7000, {
+      label: 'Step back',
+      run: async () => {
+        try {
+          const { conversation } = await api('POST', `/api/conversations/${encodeURIComponent(id)}/restore`);
+          if (conversation) putSummons(id, { ...conversation, kind: 'explain' });
+          emit('archive:changed', { changes: [{ kind: 'summons', id }] });
+          await refresh().catch(() => {});
+          state.place?.follow?.();
+          announce('Put back.');
+        } catch (err) {
+          toast(err?.message || 'Could not put this back.', 6000);
+        }
+      },
+    }, { keepAcrossPlaces: true });
+  }
+
   let handle = null;
   function close({ reason = 'close', outside = false, silent = false } = {}) {
     if (session.closed) return;
@@ -987,11 +1056,14 @@ export function openExplain(opts = {}) {
       flow.settle(P);
     }
     if (openSignEl) {
-      openSignEl.classList.remove('is-sign-open');
-      openSignEl.querySelector('.ex-sign-btn')?.setAttribute('aria-expanded', 'false');
+      if (session.removed && P && flow) flow.drop(P, openSignEl);
+      else {
+        openSignEl.classList.remove('is-sign-open');
+        openSignEl.querySelector('.ex-sign-btn')?.setAttribute('aria-expanded', 'false');
+      }
       openSignEl = null;
     }
-    if (session.id) putSignInMargin();
+    if (session.id && !session.removed) putSignInMargin();
     if (!silent) onClose?.({ reason, outside, from });
   }
 

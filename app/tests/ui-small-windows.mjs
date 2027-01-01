@@ -2,14 +2,13 @@
 // UI test: in a small window, or a larger one whose letters are half as large again or twice as large, every page still
 // has all of itself: nothing is cut, nothing lies under something else, and nothing is only there for who scrolls sideways.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as filled from '../scripts/look-full.mjs';
 import { outOfReach } from './helpers/in-reach.mjs';
 import { voices } from './helpers/voices.mjs';
-import { REPO_ROOT, authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { REPO_ROOT, authenticateContext, createRunner, launchBrowser, seedStarterArchive, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner(), app = path.join(REPO_ROOT, 'app'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-small-')), errors = [];
 // What the page is given of a window at a size of the letters: 700 wide; 1280 at 200%; 700 at 150%; 1000 and 700 at 200%.
@@ -23,7 +22,7 @@ const PLACES = {
   'the Reader and the Studio': [`reader/t-${WALDEN}-3`, DRAFT],
 };
 let srv = null, browser = null;
-const still = (p) => p.evaluate(() => new Promise((done) => { let at = performance.now(); const from = at, w = new MutationObserver(() => { at = performance.now(); }); w.observe(document.body, { subtree: true, childList: true, attributes: true }); (function look() { const now = performance.now(); if ((document.fonts.status === 'loaded' && now - at > 200) || now - from > 5000) { w.disconnect(); done(); } else setTimeout(look, 40); })(); }));
+const still = (p) => p.evaluate(() => new Promise((done) => { let at = performance.now(); const from = at, w = new MutationObserver(() => { at = performance.now(); }); w.observe(document.body, { subtree: true, childList: true, attributes: true }); (function look() { const now = performance.now(); if ((document.fonts.status === 'loaded' && now - at > 200) || now - from > 5000) { w.disconnect(); done(); } else setTimeout(look, 25); })(); }));
 async function open([width, height], theme = 'mordant') {
   const c = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' }); await c.addInitScript(voices()); await authenticateContext(c, srv);   // with a voice there is one word more in the foot
   const p = await c.newPage(); p.setDefaultTimeout(20000); p.on('pageerror', (e) => errors.push(e.message));
@@ -32,9 +31,12 @@ async function open([width, height], theme = 'mordant') {
 const go = async (p, to) => { await p.evaluate(async (to) => { (await import('/ui/js/router.js')).go('#' + to); }, to); await p.waitForFunction((to) => document.documentElement.dataset.surface === to && document.getElementById('main').childElementCount, to.split('/')[0]); await still(p); };
 
 try {
-  const seed = spawnSync(process.execPath, ['scripts/seed.mjs', '--archive', dir], { cwd: app, encoding: 'utf8' }); assert.equal(seed.status, 0, seed.stderr);
-  await filled.files(dir, app); srv = await startRealServer({ archiveDir: dir, keepArchive: true }); assert.deepEqual(await filled.sent(dir, { base: srv.baseUrl, headers: srv.headers }), []);
-  browser = await launchBrowser();
+  seedStarterArchive(dir);
+  await filled.files(dir, app);
+  const launching = launchBrowser();
+  srv = await startRealServer({ archiveDir: dir, keepArchive: true });
+  assert.deepEqual(await filled.sent(dir, { base: srv.baseUrl, headers: srv.headers }), []);
+  browser = await launching;
   const pages = await Promise.all(SIZES.map((s) => open(s)));
 
   for (const [name, places] of Object.entries(PLACES)) await runner.check(`${name}: all of it is there in five small windows`, async () => {
@@ -74,11 +76,18 @@ try {
 
   await runner.check('you see the name of a new chapter as you type it, in a low window too', async () => {
     const wrong = [];
-    for (const [i, p] of pages.entries()) {
+    const look = async (p, size) => {
       await go(p, DRAFT); await p.locator('.read-foot').getByRole('button', { name: 'Contents', exact: true }).click(); await p.getByRole('button', { name: 'New chapter', exact: true }).click(); await p.keyboard.type('Ice'); await still(p);
-      const sees = await p.evaluate(() => { const e = document.activeElement, r = e.getBoundingClientRect(); return e.value === 'Ice' && document.elementFromPoint(r.left + 20, r.bottom - 3) === e; }); if (!sees) wrong.push(SIZES[i].join('×'));
+      const sees = await p.evaluate(() => {
+        const e = document.activeElement, r = e.getBoundingClientRect(), box = (q) => document.querySelector('.pp-toc ' + q).getBoundingClientRect(), card = box('.pp-card'), over = (o) => Math.min(card.bottom, o.bottom) - Math.max(card.top, o.top) > 3;
+        return [e.value === 'Ice' && document.elementFromPoint(r.left + 20, r.bottom - 3) === e || 'the name is hidden', !over(box('.pp-end')) || 'the card lies on New chapter', !over(box('.pp-foot')) || 'the card lies on the foot'].filter((x) => x !== true);
+      });
+      if (sees.length) wrong.push(size.join('×') + ': ' + sees.join(', '));
       await p.keyboard.press('Escape'); await p.keyboard.press('Escape');
-    }
+    };
+    for (const [i, p] of pages.entries()) await look(p, SIZES[i]);
+    // Between the two ways of the drawer: the foot takes its second row only after the card is there.
+    await pages[0].setViewportSize({ width: 700, height: 460 }); await look(pages[0], [700, 460]); await pages[0].setViewportSize({ width: SIZES[0][0], height: SIZES[0][1] });
     assert.deepEqual(wrong, []);
   });
 

@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { safeResolve, readJsonIfExists, slugify, todayIso } from '../fs-atomic.mjs';
 import { finishRenames } from '../manuscripts/draft.mjs';
-import { discoverUnlistedChapters, findChapterFileOnDisk } from '../manuscripts/paths.mjs';
+import { discoverUnlistedChapters, findChapterFileOnDisk, formatChapterId } from '../manuscripts/paths.mjs';
 import { peopleOf } from '../scholar/util.mjs';
 import { picturesOf } from '../manuscripts/pictures.mjs';
 import { pictureIn } from '../../ui/studio/picture.js';
@@ -1367,7 +1367,7 @@ export function asPrinted(text) {
       return shown?.trim() || target.split('#')[0].split('/').pop().replace(/\.md$/i, '').trim() || target.replace(/^#\^?/, '');
     })
     .replace(/^((?:>[ \t]?)+)\[![A-Za-z-]+\][+-]?[ \t]*/gm, '$1')
-    .replace(/[ \t]+\^[A-Za-z0-9-]+(?=[ \t]*\r?$)/gm, ''))).join('');
+    .replace(/[ \t]+\^[A-Za-z0-9_-]+(?=[ \t]*\r?$)/gm, ''))).join('');
 }
 
 /** The names of the whole and of its chapter as the name of one file, which is cut at some sixty letters: the whole gives way. */
@@ -1431,7 +1431,7 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
     const chTitle = typeof ch.title === 'string' ? ch.title : `Chapter ${i + 1}`;
 
     chapters.push({
-      id: ch.id || `${msId}/${String(n).padStart(2, '0')}`,
+      id: ch.id || formatChapterId(msId, n),
       n,
       order: i + 1,
       title: chTitle,

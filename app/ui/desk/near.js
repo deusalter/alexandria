@@ -4,6 +4,7 @@
 // foot of the page, when a chapter has grown and you have rested for a while.
 import { StateEffect, StateField } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView } from '../vendor/codemirror/view.js';
+import { chapterId } from '../js/address.js';
 import { keyed } from '../js/commands.js';
 import { h } from '../js/dom.js';
 import { textOf } from '../reader/set.js';
@@ -123,7 +124,7 @@ export function makeNear(room) {
   const local = room.nearbyNote(room, room.root, () => {
     const view = room.view(), p = view && paragraph(view.state);
     if (!p || !on() || !view.hasFocus) return null;
-    return { ref: room.id + '/' + String(p.n).padStart(2, '0'), text: p.text, at: p.from };
+    return { ref: chapterId(room.id, p.n), text: p.text, at: p.from };
   }, source => {
     const view = room.view(), P = room.sides()?.P;
     if (!P || room.root.closest('.desk-host.only:not(.aside)') || room.narrow() || it || room.busy() || !on()) return;
@@ -156,7 +157,7 @@ export function makeNear(room) {
     const view = room.view(), beside = (x) => x && x.p.n === p.n && x.p.from <= p.to && x.p.to >= p.from; if (dead || !p || flight || whole || beside(stand) || !view?.hasFocus || room.narrow() || asked.includes(p.text)) return;
     const sent = told(view.state, p); if (wordsOf(sent).size < 8) return;
     const mine = flight = { p: { ...p }, went: !!done, ac: new AbortController() }, current = () => !dead && flight === mine, over = (next = true) => { if (!current()) return; flight = null; if (next) wait(room.view().state); }; asked = [...asked, p.text].slice(-40);
-    let answer; try { answer = await room.api('POST', '/api/connections/while-writing', { paragraph: sent, manuscriptId: room.id, chapterId: `${room.id}/${String(p.n).padStart(2, '0')}`, dismissedRefs: not(p.text) }, { signal: mine.ac.signal }); } catch (e) { if (e.status === 404) none = true; if (mine.ac.signal.aborted) asked = asked.filter((x) => x !== p.text); return over(); }
+    let answer; try { answer = await room.api('POST', '/api/connections/while-writing', { paragraph: sent, manuscriptId: room.id, chapterId: chapterId(room.id, p.n), dismissedRefs: not(p.text) }, { signal: mine.ac.signal }); } catch (e) { if (e.status === 404) none = true; if (mine.ac.signal.aborted) asked = asked.filter((x) => x !== p.text); return over(); }
     if (answer.agentSkippedReason === 'busy') { asked = asked.filter((x) => x !== p.text); if (!answer.items?.length) return over(false); }   // the next pause asks again
     const found = answer.items?.[0]; if (!found) { if (answer.asks && !before()) { wish = true; if (!resting) rests(); } return over(); }
     let rest = ['', '']; if (found.textId && found.blockId && found.kind === 'book') try { const t = await room.A.loadText(found.textId, { prefetch: false }), b = t.blocks.find((x) => x.id === found.blockId), text = b && textOf(b); if (text?.slice(found.start, found.end) === found.quote) rest = around(text, found.start, found.end); } catch { /* the words alone are enough */ }

@@ -37,10 +37,46 @@ const nextNo = (list) => 1 + list.reduce((m, o) => Math.max(m, Number(/^s-(\d+)$
 export async function addSuggestions(archiveDir, id, items) {
   await exists(archiveDir, id); const date = new Date().toISOString(); return change(archiveDir, id, (list) => items.map((s) => { const it = { id: idOf(nextNo(list)), date, kind: '', ...s, state: 'open' }; list.push(it); return it.id; }));
 }
-// states: { "<id>": "taken" | "left" | "open" }
-export async function settleSuggestions(archiveDir, id, states) {
-  await exists(archiveDir, id); if (!states || typeof states !== 'object' || Array.isArray(states) || !Object.values(states).every((s) => STATES.has(s))) throw fail(400, 'states must say "taken", "left" or "open" for each suggestion.');
-  return change(archiveDir, id, (list) => { const now = new Date().toISOString(); let settled = 0; for (const s of list) if (Object.hasOwn(states, s.id)) { s.state = states[s.id]; if (s.state === 'open') delete s.settled; else s.settled = now; settled++; } return { settled }; });
+// states: { "<id>": "taken" | "left" | "open" }, places: { "<id>": { chapter, before?, after?, at? } }
+export async function settleSuggestions(archiveDir, id, states, places = null) {
+  await exists(archiveDir, id);
+  const hasStates = states !== undefined && states !== null;
+  const hasPlaces = places !== undefined && places !== null;
+  if (!hasStates && !hasPlaces) throw fail(400, 'states must say "taken", "left" or "open" for each suggestion.');
+  if (hasStates && (typeof states !== 'object' || Array.isArray(states) || !Object.values(states).every((s) => STATES.has(s)))) {
+    throw fail(400, 'states must say "taken", "left" or "open" for each suggestion.');
+  }
+  if (hasPlaces) {
+    if (typeof places !== 'object' || Array.isArray(places)) throw fail(400, 'places must map suggestion ids to { chapter, ... }.');
+    for (const p of Object.values(places)) {
+      if (!p || typeof p !== 'object' || Array.isArray(p) || !Number.isInteger(p.chapter) || p.chapter < 1) {
+        throw fail(400, 'Each place must have a positive integer chapter.');
+      }
+      if (p.before !== undefined && typeof p.before !== 'string') throw fail(400, 'place.before must be a string.');
+      if (p.after !== undefined && typeof p.after !== 'string') throw fail(400, 'place.after must be a string.');
+      if (p.at !== undefined && (!Number.isInteger(p.at) || p.at < 0)) throw fail(400, 'place.at must be a non-negative integer.');
+    }
+  }
+  return change(archiveDir, id, (list) => {
+    const now = new Date().toISOString();
+    let settled = 0, moved = 0;
+    for (const s of list) {
+      if (hasStates && Object.hasOwn(states, s.id)) {
+        s.state = states[s.id];
+        if (s.state === 'open') delete s.settled; else s.settled = now;
+        settled++;
+      }
+      if (hasPlaces && Object.hasOwn(places, s.id)) {
+        const p = places[s.id];
+        s.chapter = p.chapter;
+        if (p.before !== undefined) s.before = p.before;
+        if (p.after !== undefined) s.after = p.after;
+        if (p.at !== undefined) s.at = p.at;
+        moved++;
+      }
+    }
+    return hasPlaces ? { settled, moved } : { settled };
+  });
 }
 /** What stands beside these now, when words near them have changed: Map(id -> { before, after, at }). */
 export async function placeSuggestions(archiveDir, id, by) { if (by.size) await change(archiveDir, id, (list) => { for (const s of list) if (by.has(s.id)) Object.assign(s, by.get(s.id)); }); }
@@ -134,9 +170,9 @@ export async function askForSuggestions(archiveDir, id, { agent: rawAgent, ask, 
       const info = allow.leftOutInfo(firstOut.item.ref, 'chapter', firstOut.item.title || `Chapter ${firstOut.c.n}`);
       throw Object.assign(fail(409, `${info.label} is left out for this book.`), { code: 'left_out', leftOut: info });
     }
-    const leftOutHeld = privacyTodo.length - todo.length;
+    const skippedRefs = new Set([...held, ...privacyTodo.filter((j) => !allow.mayGo(j.item.ref, 'chapter')).map((j) => j.item.ref)]);
     const { skills = [] } = await namedSkills(archiveDir, { ref: id }, ask);
-    const total = todo.length; let row = 0; open(); tell('started', { pieces: total, held: held.size + leftOutHeld }); let done = 0, added = 0, dropped = 0, unread = 0, went = 0, left = 0, shut = 'This is marked never to be sent to agents.', failed = null; const mine = new Map(), at = new Date().toISOString(), stop = new AbortController(), off = () => stop.abort(); signal?.addEventListener('abort', off); if (signal?.aborted) off();
+    const total = todo.length; let row = 0; open(); tell('started', { pieces: total, held: skippedRefs.size }); let done = 0, added = 0, dropped = 0, unread = 0, went = 0, left = 0, shut = 'This is marked never to be sent to agents.', failed = null; const mine = new Map(), at = new Date().toISOString(), stop = new AbortController(), off = () => stop.abort(); signal?.addEventListener('abort', off); if (signal?.aborted) off();
     // Kept before it is shown. What an agent said earlier about the same words makes way for what you asked now.
     const keep = async (j, p) => {
       const others = mine.get(j.c.n) || [], a = p.at, b = p.at + p.words.length; if (others.some(([x, y]) => a < y && b > x)) { dropped++; return; } others.push([a, b]); mine.set(j.c.n, others);
@@ -148,7 +184,7 @@ export async function askForSuggestions(archiveDir, id, { agent: rawAgent, ask, 
     const one = async (j) => {
       // It may read for minutes: what you have closed or left out since it began does not go out.
       const nowAllow = await bookAllowance(archiveDir, id);
-      if (!nowAllow.mayGo(j.item.ref, 'chapter')) { left++; return; }
+      if (!nowAllow.mayGo(j.item.ref, 'chapter')) { skippedRefs.add(j.item.ref); left++; return; }
       const rejected = (await safeRejectedForChapter(archiveDir, id, j.c.n, {
         max: 4,
         includeAsked: false,
@@ -156,7 +192,7 @@ export async function askForSuggestions(archiveDir, id, { agent: rawAgent, ask, 
         rawChap: j.text,
       }).catch(() => [])).map((x) => x.text);
       const prompt = promptFor({ agent, ask, title: given(manuscript.title), chapter: given(j.c.title), text: j.item.text, before: j.before, after: j.after, rejected }); let last = Promise.resolve(), wrong = null, said = false;
-      const now = await previewOutbound(archiveDir, { agent, prompt: ask, place: 'studio', contextItems: [j.item] }); if (now.excluded.length || !now.allowed) { shut = now.excluded[0]?.reason || now.blockedReason || shut; left++; return; } await assertAgentAllowedOnArchive(archiveDir, agent); went++;
+      const now = await previewOutbound(archiveDir, { agent, prompt: ask, place: 'studio', contextItems: [j.item] }); if (now.excluded.length || !now.allowed) { shut = now.excluded[0]?.reason || now.blockedReason || shut; skippedRefs.add(j.item.ref); left++; return; } await assertAgentAllowedOnArchive(archiveDir, agent); went++;
       const rules = await projectRules(archiveDir, agent, { ref: id }, prompt, ask, skills);
       const sent = await recordOutbound(archiveDir, { agent, purpose: 'suggestions', place: 'studio', items: [...rules.items, { ...j.item, text: [j.before, j.item.text, j.after, ...rejected].filter(Boolean).join('\n\n') }], promptChars: ask.length });
       const take = objectsIn((o) => { if (Array.isArray(o.suggestions)) said = true; for (const x of Array.isArray(o.suggestions) ? o.suggestions : [o]) { if (x?.none) { said = true; continue; } if (typeof x?.words !== 'string') continue; said = true; const p = proposal(x, j.text, j.from, j.to); if (!p) { dropped++; continue; } last = last.then(() => keep(j, p)).catch((e) => { wrong ||= e; }); } });
@@ -169,6 +205,6 @@ export async function askForSuggestions(archiveDir, id, { agent: rawAgent, ask, 
         if (total > 1 && !stop.signal.aborted && PASSING.has(e.errorCode) && ++row < IN_A_ROW && (done > unread || unread < AT_ONCE)) { unread++; done++; tell('read', { n: j.c.n, done }); continue; }
         failed ||= e; stop.abort(); } } }));
     } finally { signal?.removeEventListener('abort', off); }
-    if (failed && !signal?.aborted) throw Object.assign(failed, { added }); if (left && !went && !signal?.aborted) throw fail(403, shut); if (unread) throw Object.assign(new Error(notReadable(agent, done > unread)), { added }); return { added, dropped };
+    if (failed && !signal?.aborted) throw Object.assign(failed, { added }); if (left && !went && !signal?.aborted) throw fail(403, shut); if (unread) throw Object.assign(new Error(notReadable(agent, done > unread)), { added }); return { added, dropped, held: skippedRefs.size };
   } finally { running.delete(key); }
 }

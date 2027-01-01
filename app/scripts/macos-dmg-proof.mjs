@@ -199,6 +199,15 @@ try {
     title: 'Chapter 1',
     text: 'Opening lines of the draft in the macOS Studio.\n\nSecond paragraph to verify typography, margins, and shortcuts.',
   });
+  await fsp.mkdir(path.join(archiveDir, 'memory', 'notes', 'Field Notes'), { recursive: true });
+  await fsp.writeFile(
+    path.join(archiveDir, 'memory', 'notes', 'Harbour Log.md'),
+    '# Harbour Log\n\nWeather log from the northern quay.\n'
+  );
+  await fsp.writeFile(
+    path.join(archiveDir, 'memory', 'notes', 'Field Notes', 'Shoal Soundings.md'),
+    '# Shoal Soundings\n\nSoundings taken along the northern headland for [[The Harbour Charts]].\n'
+  );
 
   // 3. Launch installed Alexandria.app with a real window.
   const exePath = path.join(installedApp, 'Contents', 'MacOS', 'Alexandria');
@@ -275,21 +284,53 @@ try {
   const libraryInitiallyFolded = await page.evaluate(() => document.documentElement.dataset.railFolded === 'true');
   if (libraryInitiallyFolded) {
     const foldedLib = await page.evaluate(() => {
+      const regionOf = (el) => el ? getComputedStyle(el).getPropertyValue('-webkit-app-region').trim() : '';
       const main = document.getElementById('main');
       const lead = document.querySelector('.lib-lead h1');
-      const edgeSvg = document.querySelector('#rail-edge svg');
+      const edge = document.getElementById('rail-edge');
+      const corner = document.getElementById('rail-corner');
+      const fold = document.getElementById('rail-fold');
+      const back = document.getElementById('back');
+      const forward = document.getElementById('forward');
+      const winDrag = document.getElementById('win-drag');
+      const er = edge ? edge.getBoundingClientRect() : null;
+      const cr = corner ? corner.getBoundingClientRect() : null;
       return {
         innerWidth: window.innerWidth,
         innerHeight: window.innerHeight,
         mainTop: main ? main.getBoundingClientRect().top : 0,
         leadTop: lead ? lead.getBoundingClientRect().top : 0,
-        edgeTop: edgeSvg ? edgeSvg.getBoundingClientRect().top : 0,
+        edgeTop: er ? er.top : 0,
+        edgeLeft: er ? er.left : 0,
+        edgeBottom: er ? er.bottom : 0,
+        cornerLeft: cr ? cr.left : 0,
+        cornerRight: cr ? cr.right : 0,
+        cornerTop: cr ? cr.top : 0,
+        cornerWidth: cr ? cr.width : 0,
+        foldLeft: fold ? fold.getBoundingClientRect().left : 0,
+        backLeft: back ? back.getBoundingClientRect().left : 0,
+        forwardLeft: forward ? forward.getBoundingClientRect().left : 0,
+        cornerDrag: regionOf(corner),
+        foldDrag: regionOf(fold),
+        backDrag: regionOf(back),
+        forwardDrag: regionOf(forward),
+        winDragLeft: winDrag ? winDrag.getBoundingClientRect().left : 0,
+        winDragRegion: regionOf(winDrag),
       };
     });
     console.log('macOS folded Library metrics:', foldedLib);
     assert.ok(foldedLib.mainTop >= 52, `Expected folded #main top >= 52 (>= 12px below traffic lights), got ${foldedLib.mainTop}`);
     assert.ok(foldedLib.leadTop >= 52, `Expected folded Library .lib-lead h1 top >= 52 to clear traffic lights, got ${foldedLib.leadTop}`);
-    assert.ok(foldedLib.edgeTop >= 40, `Expected #rail-edge svg below traffic lights (top >= 40), got ${foldedLib.edgeTop}`);
+    assert.ok(foldedLib.edgeTop >= 52, `Expected #rail-edge handle below traffic lights (top >= 52), got ${foldedLib.edgeTop}`);
+    assert.ok(foldedLib.edgeLeft >= 4, `Expected #rail-edge inside left resize edge (left >= 4), got ${foldedLib.edgeLeft}`);
+    assert.ok(foldedLib.edgeBottom <= foldedLib.innerHeight - 20, `Expected #rail-edge clear of bottom Dock corner (bottom ${foldedLib.edgeBottom} <= ${foldedLib.innerHeight - 20})`);
+    assert.ok(foldedLib.cornerWidth > 0 && foldedLib.cornerLeft >= 92, `Expected #rail-corner signs right of traffic lights (left >= 92), got ${foldedLib.cornerLeft}`);
+    assert.ok(foldedLib.foldLeft >= 92 && foldedLib.backLeft >= 92 && foldedLib.forwardLeft >= 92, `Expected all three corner signs right of traffic lights (>= 92), got fold=${foldedLib.foldLeft} back=${foldedLib.backLeft} forward=${foldedLib.forwardLeft}`);
+    for (const k of ['cornerDrag', 'foldDrag', 'backDrag', 'forwardDrag']) {
+      assert.equal(foldedLib[k], 'no-drag', `Expected ${k} to be no-drag on macOS, got ${foldedLib[k]}`);
+    }
+    assert.equal(foldedLib.winDragRegion, 'drag', 'Expected #win-drag to remain draggable');
+    assert.ok(foldedLib.winDragLeft >= foldedLib.cornerRight, `Expected #win-drag (${foldedLib.winDragLeft}) to clear #rail-corner right (${foldedLib.cornerRight})`);
     await snap('01b-library-folded-day', true);
 
     await page.evaluate(() => { window.location.hash = '#library/classics'; });
@@ -306,9 +347,17 @@ try {
     assert.ok(readingMainTop >= 52, `Expected Your reading #main top >= 52, got ${readingMainTop}`);
     await snap('01d-your-reading-day', true);
 
+    // Notes (one folder at a time): open Field Notes folder and Shoal Soundings note.
     await page.evaluate(() => { window.location.hash = '#human-memory'; });
     await page.waitForFunction(() => document.documentElement.getAttribute('data-surface') === 'human-memory', null, { timeout: 15000, polling: 50 });
-    await page.waitForTimeout(400);
+    const folderBtn = page.locator('.nc-dir', { hasText: 'Field Notes' }).first();
+    await folderBtn.waitFor({ state: 'visible', timeout: 15000 });
+    await folderBtn.click();
+    const noteRow = page.locator('a.nc-note', { hasText: 'Shoal Soundings' }).first();
+    await noteRow.waitFor({ state: 'visible', timeout: 15000 });
+    await noteRow.click();
+    await page.waitForFunction(() => Boolean(document.querySelector('.nt-leaf')?.textContent?.includes('northern headland')), null, { timeout: 15000, polling: 50 });
+    await page.waitForTimeout(300);
     const notesMainTop = await page.evaluate(() => document.getElementById('main')?.getBoundingClientRect().top || 0);
     assert.ok(notesMainTop >= 52, `Expected folded Notes #main top >= 52, got ${notesMainTop}`);
     await snap('01e-notes-day', true);
@@ -322,15 +371,16 @@ try {
   }
 
   const barMetrics = await page.evaluate(() => {
+    const regionOf = (el) => el ? getComputedStyle(el).getPropertyValue('-webkit-app-region').trim() : '';
     const root = document.documentElement;
     const head = document.getElementById('head');
     const winDrag = document.getElementById('win-drag');
+    const corner = document.getElementById('rail-corner');
     const mark = head?.querySelector('.wordmark');
     const back = document.getElementById('back');
     const forward = document.getElementById('forward');
     const fold = document.getElementById('rail-fold');
     const headStyle = head ? getComputedStyle(head) : null;
-    const dragStyle = winDrag ? getComputedStyle(winDrag) : null;
     const textRect = (el) => {
       if (!el) return null;
       const r = document.createRange();
@@ -338,6 +388,7 @@ try {
       return r.getBoundingClientRect();
     };
     const markRect = textRect(mark);
+    const cr = corner ? corner.getBoundingClientRect() : null;
     return {
       innerWidth: window.innerWidth,
       innerHeight: window.innerHeight,
@@ -345,17 +396,22 @@ try {
       nav: root.dataset.nav || 'top',
       paddingTop: headStyle ? parseFloat(headStyle.paddingTop) : 0,
       paddingLeft: headStyle ? parseFloat(headStyle.paddingLeft) : 0,
-      headDrag: headStyle ? headStyle.webkitAppRegion : '',
-      winDragRegion: dragStyle ? dragStyle.webkitAppRegion : '',
+      headDrag: regionOf(head),
+      winDragRegion: regionOf(winDrag),
       winDragLeft: winDrag ? winDrag.getBoundingClientRect().left : 0,
       winDragHeight: winDrag ? winDrag.getBoundingClientRect().height : 0,
-      backTop: back ? back.getBoundingClientRect().top : 0,
-      backRight: back ? back.getBoundingClientRect().right : 0,
-      forwardTop: forward ? forward.getBoundingClientRect().top : 0,
-      forwardRight: forward ? forward.getBoundingClientRect().right : 0,
+      cornerLeft: cr ? cr.left : 0,
+      cornerRight: cr ? cr.right : 0,
+      cornerBottom: cr ? cr.bottom : 0,
+      cornerDrag: regionOf(corner),
+      foldLeft: fold ? fold.getBoundingClientRect().left : 0,
+      foldDrag: regionOf(fold),
+      backLeft: back ? back.getBoundingClientRect().left : 0,
+      backDrag: regionOf(back),
+      forwardLeft: forward ? forward.getBoundingClientRect().left : 0,
+      forwardDrag: regionOf(forward),
       wordmarkTop: markRect ? markRect.top : 0,
       wordmarkLeft: markRect ? markRect.left : 0,
-      foldTop: fold ? fold.getBoundingClientRect().top : 0,
     };
   });
   console.log('macOS bar metrics:', barMetrics);
@@ -364,13 +420,15 @@ try {
   assert.ok(barMetrics.paddingTop >= 42, `Expected #head padding-top >= 42 to clear traffic lights, got ${barMetrics.paddingTop}`);
   assert.equal(barMetrics.headDrag, 'drag', '#head must be draggable on macOS');
   assert.equal(barMetrics.winDragRegion, 'drag', '#win-drag must be draggable on macOS');
-  assert.ok(barMetrics.winDragLeft >= 80, `Expected #win-drag left >= 80 to clear traffic lights, got ${barMetrics.winDragLeft}`);
+  assert.ok(barMetrics.winDragLeft >= barMetrics.cornerRight && barMetrics.winDragLeft >= 80, `Expected #win-drag (${barMetrics.winDragLeft}) to clear #rail-corner right (${barMetrics.cornerRight})`);
   assert.ok(barMetrics.winDragHeight >= 16, `Expected #win-drag height >= 16, got ${barMetrics.winDragHeight}`);
-  assert.ok(barMetrics.backTop >= 42, `Expected #back below traffic lights (top >= 42), got ${barMetrics.backTop}`);
-  assert.ok(barMetrics.forwardTop >= 42, `Expected #forward below traffic lights (top >= 42), got ${barMetrics.forwardTop}`);
+  assert.ok(barMetrics.cornerLeft >= 92, `Expected #rail-corner right of traffic lights (left >= 92), got ${barMetrics.cornerLeft}`);
+  assert.ok(barMetrics.foldLeft >= 92 && barMetrics.backLeft >= 92 && barMetrics.forwardLeft >= 92, `Expected corner signs right of traffic lights (>= 92), got fold=${barMetrics.foldLeft} back=${barMetrics.backLeft} forward=${barMetrics.forwardLeft}`);
+  for (const k of ['cornerDrag', 'foldDrag', 'backDrag', 'forwardDrag']) {
+    assert.equal(barMetrics[k], 'no-drag', `Expected ${k} to be no-drag on macOS, got ${barMetrics[k]}`);
+  }
   assert.ok(barMetrics.wordmarkTop >= 42, `Expected .wordmark below traffic lights (top >= 42), got ${barMetrics.wordmarkTop}`);
-  assert.ok(barMetrics.foldTop >= 42, `Expected #rail-fold below traffic lights (top >= 42), got ${barMetrics.foldTop}`);
-  assert.ok(barMetrics.forwardRight <= barMetrics.wordmarkLeft, `Expected #forward (${barMetrics.forwardRight}) not to overlap wordmark (${barMetrics.wordmarkLeft})`);
+  assert.ok(barMetrics.wordmarkTop >= barMetrics.cornerBottom - 2 || barMetrics.wordmarkLeft >= barMetrics.cornerRight, `Expected .wordmark (top=${barMetrics.wordmarkTop}, left=${barMetrics.wordmarkLeft}) clear of #rail-corner (bottom=${barMetrics.cornerBottom}, right=${barMetrics.cornerRight})`);
 
   await snap('01-library-day', true);
   if (await page.evaluate(() => document.documentElement.dataset.railPeek === 'true')) {
@@ -379,39 +437,57 @@ try {
     await page.waitForTimeout(200);
   }
 
-  // 6. Reader (day) screenshot + verify folded left bar, panel clearance, peeked #back, and top drag strip.
-  await page.evaluate((id) => { window.location.hash = `#reader/${id}`; }, work.id);
+  // 5b. Library: first press shows book details flap, second press opens the book in Reader.
+  const firstBook = page.locator(`#book-${work.id}`).first();
+  await firstBook.waitFor({ state: 'visible', timeout: 15000 });
+  await firstBook.click();
+  await page.waitForSelector('.page.library .lib-flap:not([hidden]) .lib-flap-title', { timeout: 10000 });
+  assert.equal(await page.evaluate(() => document.documentElement.getAttribute('data-surface')), 'library', 'First press on a book must stay on Library and show its flap');
+  await snap('01f-library-flap-day', true);
+  await page.waitForTimeout(600); // past the 500ms still-press window
+  await firstBook.click();
   await page.waitForFunction(
     () => document.documentElement.getAttribute('data-surface') === 'reader' && Boolean(document.querySelector('.book .blk')) && (document.getElementById('main')?.innerText.trim().length || 0) > 60,
     null,
     { timeout: 30000, polling: 50 }
   );
+
+  // 6. Reader (day) screenshot + verify folded left bar, panel clearance, peeked #back, and top drag strip.
   await page.waitForTimeout(500);
   const readerFolded = await page.evaluate(() => {
     const winDrag = document.getElementById('win-drag');
+    const edge = document.getElementById('rail-edge');
+    const corner = document.getElementById('rail-corner');
     return {
       folded: document.documentElement.dataset.railFolded === 'true',
       winDragRegion: winDrag ? getComputedStyle(winDrag).webkitAppRegion : '',
       winDragLeft: winDrag ? winDrag.getBoundingClientRect().left : 0,
+      edgeTop: edge ? edge.getBoundingClientRect().top : 0,
+      cornerLeft: corner ? corner.getBoundingClientRect().left : 0,
+      cornerRight: corner ? corner.getBoundingClientRect().right : 0,
     };
   });
   console.log('macOS Reader folded metrics:', readerFolded);
   assert.equal(readerFolded.folded, true, 'Reader must start with left bar folded');
   assert.equal(readerFolded.winDragRegion, 'drag', 'Reader folded must keep #win-drag draggable');
-  assert.ok(readerFolded.winDragLeft >= 80, `Expected #win-drag left >= 80 in Reader, got ${readerFolded.winDragLeft}`);
+  assert.ok(readerFolded.winDragLeft >= readerFolded.cornerRight && readerFolded.winDragLeft >= 80, `Expected #win-drag (${readerFolded.winDragLeft}) clear of #rail-corner (${readerFolded.cornerRight}) in Reader`);
+  assert.ok(readerFolded.edgeTop >= 52, `Expected Reader #rail-edge below traffic lights (top >= 52), got ${readerFolded.edgeTop}`);
+  assert.ok(readerFolded.cornerLeft >= 92, `Expected Reader #rail-corner right of traffic lights (left >= 92), got ${readerFolded.cornerLeft}`);
 
-  // Opening Search panel while folded must stay clear below macOS traffic lights.
-  await page.locator('.read-foot button', { hasText: 'Search' }).waitFor({ state: 'visible', timeout: 10000 });
-  await page.locator('.read-foot button', { hasText: 'Search' }).click();
+  // Opening Find panel while folded must stay clear below macOS traffic lights and hide #rail-corner.
+  await page.locator('.read-foot button', { hasText: 'Find' }).waitFor({ state: 'visible', timeout: 10000 });
+  await page.locator('.read-foot button', { hasText: 'Find' }).click();
   await page.waitForSelector('.page-panel:not([hidden]) .pp-top');
   const readerPanelTop = await page.evaluate(() => document.querySelector('.page-panel:not([hidden]) .pp-top')?.getBoundingClientRect().top || 0);
-  console.log('macOS Reader folded panel top:', readerPanelTop);
+  const cornerWhilePanel = await page.evaluate(() => getComputedStyle(document.getElementById('rail-corner')).display);
+  console.log('macOS Reader folded panel top:', readerPanelTop, 'corner display:', cornerWhilePanel);
   assert.ok(readerPanelTop >= 52, `Expected folded Reader .page-panel .pp-top >= 52 to clear traffic lights, got ${readerPanelTop}`);
+  assert.equal(cornerWhilePanel, 'none', 'Expected #rail-corner to hide while Reader left panel is open');
   await snap('02b-reader-panel-day', true);
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !document.querySelector('.page-panel:not([hidden])'), null, { timeout: 10000, polling: 50 });
 
-  // Opening the left bar in Reader shows enabled #back clear below traffic lights.
+  // Opening the left bar in Reader shows enabled #back clear right of traffic lights, and wordmark below.
   await page.locator('#rail-edge').click();
   await page.waitForFunction(
     () => document.documentElement.dataset.railPeek === 'true' || document.documentElement.dataset.railFolded !== 'true',
@@ -420,23 +496,27 @@ try {
   );
   await page.waitForTimeout(260);
   const backMetrics = await page.evaluate(() => {
+    const corner = document.getElementById('rail-corner');
     const back = document.getElementById('back');
     const forward = document.getElementById('forward');
     const mark = document.querySelector('#head .wordmark');
+    const cr = corner ? corner.getBoundingClientRect() : null;
     const markRect = mark ? (() => { const r = document.createRange(); r.selectNodeContents(mark); return r.getBoundingClientRect(); })() : null;
     return {
       disabled: back ? back.disabled : true,
-      top: back ? back.getBoundingClientRect().top : 0,
-      forwardRight: forward ? forward.getBoundingClientRect().right : 0,
+      backLeft: back ? back.getBoundingClientRect().left : 0,
+      forwardLeft: forward ? forward.getBoundingClientRect().left : 0,
+      cornerRight: cr ? cr.right : 0,
+      cornerBottom: cr ? cr.bottom : 0,
       wordmarkTop: markRect ? markRect.top : 0,
       wordmarkLeft: markRect ? markRect.left : 0,
     };
   });
   console.log('macOS Reader bar back button metrics:', backMetrics);
   assert.equal(backMetrics.disabled, false, '#back must be enabled after navigating to Reader');
-  assert.ok(backMetrics.top >= 42, `Expected #back below traffic lights (top >= 42), got ${backMetrics.top}`);
+  assert.ok(backMetrics.backLeft >= 92 && backMetrics.forwardLeft >= 92, `Expected #back/#forward right of traffic lights (>= 92), got back=${backMetrics.backLeft} forward=${backMetrics.forwardLeft}`);
   assert.ok(backMetrics.wordmarkTop >= 42, `Expected wordmark below traffic lights (top >= 42), got ${backMetrics.wordmarkTop}`);
-  assert.ok(backMetrics.forwardRight <= backMetrics.wordmarkLeft, `Expected #forward (${backMetrics.forwardRight}) not to overlap wordmark (${backMetrics.wordmarkLeft})`);
+  assert.ok(backMetrics.wordmarkTop >= backMetrics.cornerBottom - 2 || backMetrics.wordmarkLeft >= backMetrics.cornerRight, `Expected wordmark (top=${backMetrics.wordmarkTop}, left=${backMetrics.wordmarkLeft}) clear of #rail-corner (bottom=${backMetrics.cornerBottom}, right=${backMetrics.cornerRight})`);
   if (await page.evaluate(() => document.documentElement.dataset.railPeek === 'true')) {
     await page.mouse.click(640, 400);
     await page.waitForFunction(() => document.documentElement.dataset.railPeek !== 'true', null, { timeout: 10000, polling: 50 });
@@ -500,6 +580,20 @@ try {
   assert.ok(!/\bCtrl\b/.test(keysText), `Settings -> Keys must not show Ctrl on macOS:\n${keysText}`);
   await snap('04-settings-keys-day', true);
 
+  // 8b. Graph (day): verify default Atlas graph loads and renders cleanly.
+  await page.evaluate(() => { window.location.hash = '#graph'; });
+  await page.waitForFunction(
+    () => document.documentElement.getAttribute('data-surface') === 'graph' && Boolean(document.querySelector('iframe[src*="graphs/atlas"]')),
+    null,
+    { timeout: 25000, polling: 50 }
+  );
+  await page.waitForFunction(() => {
+    const f = document.querySelector('iframe[src*="graphs/atlas"]');
+    try { return Boolean(f?.contentDocument?.querySelector('canvas')); } catch { return false; }
+  }, null, { timeout: 25000, polling: 100 });
+  await page.waitForTimeout(800);
+  await snap('04b-graph-atlas-day', true);
+
   // 9. Dark mode check + Library (night), Settings -> About (night), and Proof night real-window captures.
   await page.evaluate(() => { window.location.hash = '#settings/look'; });
   await page.waitForFunction(() => Boolean(document.querySelector('[data-id="night"]')), null, { timeout: 20000, polling: 50 });
@@ -515,7 +609,7 @@ try {
   await snap('05-library-night', true);
 
   await page.evaluate(() => { window.location.hash = '#settings/about'; });
-  await page.waitForFunction(() => Boolean(document.querySelector('.set-about')), null, { timeout: 20000, polling: 50 });
+  await page.waitForFunction(() => Boolean(document.querySelector('.set-about-head, .set-about')), null, { timeout: 20000, polling: 50 });
   await page.waitForTimeout(400);
   await snap('06-settings-about-night', true);
 
@@ -563,24 +657,35 @@ try {
   const dayThemeSource = await appInst.evaluate(({ nativeTheme }) => nativeTheme.themeSource);
   assert.equal(dayThemeSource, 'light', 'macOS nativeTheme.themeSource must follow day mode');
 
-  // 10. Full screen check (and verify html.desktop-fullscreen toggles cleanly without shifting the left bar).
+  // 10. Full screen check (and verify html.desktop-fullscreen collapses traffic-light clearance for #head, #rail-corner, and #rail-edge).
   await appInst.evaluate(({ BrowserWindow }) => {
     const win = BrowserWindow.getAllWindows()[0];
     if (win) win.setFullScreen(true);
   });
   await page.waitForFunction(() => document.documentElement.classList.contains('desktop-fullscreen'), null, { timeout: 20000, polling: 50 });
   const fsMetrics = await page.evaluate(() => {
+    const regionOf = (el) => el ? getComputedStyle(el).getPropertyValue('-webkit-app-region').trim() : '';
     const head = document.getElementById('head');
     const main = document.getElementById('main');
     const winDrag = document.getElementById('win-drag');
+    const corner = document.getElementById('rail-corner');
+    const edge = document.getElementById('rail-edge');
     const hs = head ? getComputedStyle(head) : null;
-    const ds = winDrag ? getComputedStyle(winDrag) : null;
+    const cr = corner ? corner.getBoundingClientRect() : null;
+    const er = edge ? edge.getBoundingClientRect() : null;
     return {
+      innerHeight: window.innerHeight,
+      folded: document.documentElement.dataset.railFolded === 'true',
       mainTop: main ? Math.round(main.getBoundingClientRect().top) : -1,
       paddingLeft: hs ? parseFloat(hs.paddingLeft) : -1,
       paddingTop: hs ? parseFloat(hs.paddingTop) : -1,
-      headDrag: hs ? hs.webkitAppRegion : '',
-      winDragRegion: ds ? ds.webkitAppRegion : '',
+      headDrag: regionOf(head),
+      winDragRegion: regionOf(winDrag),
+      cornerLeft: cr ? Math.round(cr.left) : -1,
+      cornerDrag: regionOf(corner),
+      edgeHidden: edge ? edge.hidden : true,
+      edgeTop: er ? Math.round(er.top) : -1,
+      edgeBottom: er ? Math.round(er.bottom) : -1,
     };
   });
   console.log('macOS fullscreen left-bar metrics:', fsMetrics);
@@ -589,6 +694,13 @@ try {
   assert.ok(fsMetrics.paddingTop <= 24, `Fullscreen left bar should collapse traffic-light top padding, got ${fsMetrics.paddingTop}`);
   assert.equal(fsMetrics.headDrag, 'no-drag', 'Fullscreen must disable #head drag region');
   assert.equal(fsMetrics.winDragRegion, 'no-drag', 'Fullscreen must disable #win-drag drag region');
+  assert.ok(fsMetrics.cornerLeft >= 0 && fsMetrics.cornerLeft <= 24, `Fullscreen #rail-corner should collapse traffic-light left offset, got ${fsMetrics.cornerLeft}`);
+  assert.equal(fsMetrics.cornerDrag, 'no-drag', 'Fullscreen #rail-corner must remain no-drag');
+  if (!fsMetrics.edgeHidden) {
+    assert.ok(fsMetrics.edgeTop >= 28, `Fullscreen #rail-edge must clear top menu bar (top >= 28), got ${fsMetrics.edgeTop}`);
+    assert.ok(fsMetrics.edgeBottom <= fsMetrics.innerHeight - 20, `Fullscreen #rail-edge must clear bottom Dock corner, got ${fsMetrics.edgeBottom} vs ${fsMetrics.innerHeight}`);
+  }
+  await snap('06b-fullscreen-day', true);
   await appInst.evaluate(({ BrowserWindow }) => {
     const win = BrowserWindow.getAllWindows()[0];
     if (win) win.setFullScreen(false);

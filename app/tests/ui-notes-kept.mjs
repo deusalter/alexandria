@@ -409,9 +409,40 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
     await page.click('.sheet-end');
     await page.keyboard.type('Said meanwhile.');
     typed();
-    await waitForCondition(() => kept('Said meanwhile.'), 'what you wrote is not beside it');
-    must(!has('Garden/Pond.md') && read('Garden/Pondside.md') === 'Theirs.\n', 'the other words are gone');
-    await page.unroute('**/api/notes/move');
+    const countOf = (text, sub) => text.split(sub).length - 1;
+    const mergedHere = () =>
+      has('Garden/Pondside.md')
+      && countOf(read('Garden/Pondside.md'), 'Theirs.') === 1
+      && countOf(read('Garden/Pondside.md'), 'Said meanwhile.') === 1;
+    await waitForCondition(() => mergedHere() || kept('Said meanwhile.'), 'what you wrote was neither merged nor kept beside it');
+    must(!has('Garden/Pond.md'), 'the old name is still on disk');
+    if (mergedHere()) {
+      must(read('Garden/Pondside.md').includes('Theirs.') && read('Garden/Pondside.md').includes('Said meanwhile.'), 'both sentences must be in Garden/Pondside.md');
+      // Typing afterwards continues to save into Garden/Pondside.md with both earlier sentences intact.
+      await page.keyboard.type(' And later.');
+      await waitForCondition(
+        () => {
+          const text = read('Garden/Pondside.md');
+          return countOf(text, 'Theirs.') === 1 && countOf(text, 'Said meanwhile.') === 1 && countOf(text, 'And later.') === 1;
+        },
+        'words typed after rename merge were not saved with both sentences intact',
+      );
+      await page.unroute('**/api/notes/move');
+      // Step back restores Garden/Pond.md with all words intact.
+      await page.locator('#toast button', { hasText: 'Step back' }).click();
+      await waitForCondition(
+        () => has('Garden/Pond.md') && !has('Garden/Pondside.md'),
+        'Step back did not restore Garden/Pond.md',
+      );
+      const backText = read('Garden/Pond.md');
+      must(
+        countOf(backText, 'Theirs.') === 1 && countOf(backText, 'Said meanwhile.') === 1 && countOf(backText, 'And later.') === 1,
+        'Step back lost words: ' + JSON.stringify(backText),
+      );
+    } else {
+      must(read('Garden/Pondside.md') === 'Theirs.\n', 'the other words are gone');
+      await page.unroute('**/api/notes/move');
+    }
     const latin = Buffer.from('Caf\xe9.\n', 'latin1');
     put('Garden/Shelf.md', 'Mine.\n');
     await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
@@ -812,6 +843,54 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
     await waitForCondition(() => read('Garden/Untitled.md') === '', 'cleared draft autosaved');
     must((await keep()) === 'kept', 'window closes cleanly after discarding empty draft');
     await waitForCondition(() => !has('Garden/Untitled.md'), 'closing window discards empty autosaved draft');
+  });
+
+  await check('while the root folders are still coming, Reading your notes sits below Daybook without moving it, and a direct day marks Daybook at once', async () => {
+    fs.mkdirSync(path.join(srv.archiveDir, 'memory', 'yours'), { recursive: true });
+    fs.writeFileSync(
+      path.join(srv.archiveDir, 'memory', 'yours', '2026-02-03-day.md'),
+      '---\nid: h-2026-02-03\ndate: 2026-02-03\ntitle: Quiet water\nkind: journal\n---\n\nStill.\n',
+    );
+    const holdTree = async () => {
+      let release = () => {};
+      const gate = new Promise(r => (release = r));
+      const handler = async r => { await gate; await r.continue().catch(() => {}); };
+      await page.route('**/api/notes/tree*', handler);
+      return { release: async () => { release(); await page.unroute('**/api/notes/tree*', handler).catch(() => {}); } };
+    };
+    // 1. Root with slow /api/notes/tree: Daybook stands first, Reading your notes appears after 600 ms below it, and folders replace the notice with zero jump.
+    let held = await holdTree();
+    try {
+      await page.goto('about:blank');
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/daybook`);
+      const dayLink = page.locator('.nc-day[href$="/daybook"]');
+      await dayLink.waitFor({ state: 'visible' });
+      const beforeBox = await dayLink.boundingBox();
+      const notice = page.locator('.nc-pane[data-folder=""] > p.nc-none', { hasText: 'Reading your notes' });
+      await notice.waitFor({ state: 'visible', timeout: 3000 });
+      const noticeBox = await notice.boundingBox();
+      must(noticeBox.y >= beforeBox.y + beforeBox.height - 1, 'Reading your notes must sit below Daybook');
+      const midBox = await dayLink.boundingBox();
+      must(Math.abs(midBox.y - beforeBox.y) < 1 && Math.abs(midBox.x - beforeBox.x) < 1, 'Daybook moved when Reading your notes appeared');
+      await held.release();
+      await notice.waitFor({ state: 'detached', timeout: 5000 });
+      await page.locator('.nc-dir', { hasText: 'Garden' }).waitFor({ state: 'visible', timeout: 5000 });
+      const afterBox = await dayLink.boundingBox();
+      must(Math.abs(afterBox.y - beforeBox.y) < 1 && Math.abs(afterBox.x - beforeBox.x) < 1, 'Daybook jumped when folders arrived');
+    } finally {
+      await held.release();
+    }
+    // 2. Direct open at a day while /api/notes/tree is still held: Daybook is highlighted immediately.
+    held = await holdTree();
+    try {
+      await page.goto('about:blank');
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/h-2026-02-03`);
+      const dayLink = page.locator('.nc-day[href$="/daybook"]');
+      await dayLink.waitFor({ state: 'visible' });
+      must(await dayLink.evaluate(el => el.classList.contains('on') && el.getAttribute('aria-current') === 'page'), 'Daybook was not marked on direct open of a day');
+    } finally {
+      await held.release();
+    }
   });
 });
 await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));

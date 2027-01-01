@@ -55,7 +55,7 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
   });
   await check('what is done where you are leaves you there, and a click on All goes on by keyboard', async () => {
     await page.locator('#to-settings').focus(); await page.keyboard.press('Control+k'); await type('day or night'); await page.keyboard.press('Enter'); ok(await page.evaluate(() => document.activeElement.id) === 'to-settings', 'the focus is lost'); await page.keyboard.press('d');
-    await page.goto(page.url().replace(/#.*/, '#library')); await page.waitForSelector('.shelf [aria-selected=true]'); await page.locator('.shelf').focus(); await page.keyboard.press('Control+k'); await type('day or night'); await page.keyboard.press('Enter'); await waitForCondition(() => page.evaluate(() => document.activeElement.matches('.shelf')), 'the shelf is drawn again, and the focus is not on it'); const lit = () => page.evaluate(() => document.documentElement.dataset.light), was = await lit(); await page.waitForTimeout(750); await page.keyboard.press('d'); await waitForCondition(async () => await lit() !== was, 'D does nothing'); ok(await page.evaluate(() => document.activeElement.matches('.shelf')), 'D takes the focus away');
+    await page.goto(page.url().replace(/#.*/, '#library')); await page.waitForSelector('.shelf [role=option]:is([aria-selected=true], [data-cursor=true])'); await page.locator('.shelf').focus(); await page.keyboard.press('Control+k'); await type('day or night'); await page.keyboard.press('Enter'); await waitForCondition(() => page.evaluate(() => document.activeElement.matches('.shelf')), 'the shelf is drawn again, and the focus is not on it'); const lit = () => page.evaluate(() => document.documentElement.dataset.light), was = await lit(); await page.waitForTimeout(750); await page.keyboard.press('d'); await waitForCondition(async () => await lit() !== was, 'D does nothing'); ok(await page.evaluate(() => document.activeElement.matches('.shelf')), 'D takes the focus away');
     await page.keyboard.press('Control+k'); await type('light'); const all = page.locator('button.fi-group').first(); await all.click(); ok(await page.evaluate(() => document.activeElement.matches('#finder input')), 'the keyboard is outside Search'); await page.keyboard.press('Escape');
   });
   await check('the list stays where it is when more passages come', async () => {
@@ -193,8 +193,8 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
     await lean.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await lean.waitForSelector('.page.library'); await lean.keyboard.press('Control+k');
     await lean.waitForSelector('.fi-see .fi-text:not(:empty)');
     ok(await lean.evaluate(() => ALEXANDRIA.texts.filter(t => t.blocks.length).length <= 1), 'chapters beyond the chosen page were loaded');
-    await lean.locator('#finder input').fill('anchorage'); await lean.waitForSelector('.fi-hit mark'); ok(/^The word anchorage is here once\./.test(await lean.locator('.fi-hit').first().innerText()), await lean.locator('.fi-hit').first().innerText());
-    await waitForCondition(async () => /Paragraph 3 speaks/.test(await lean.locator('.fi-see').innerText()), 'its place is not shown');
+    await lean.locator('#finder input').fill('anchorage'); await lean.waitForSelector('.fi-hit mark'); ok(/^The word anchorage is here(?: once\.|…)/.test(await lean.locator('.fi-hit').first().innerText()), await lean.locator('.fi-hit').first().innerText());
+    await waitForCondition(async () => { const t = await lean.locator('.fi-see').innerText(); return /The word anchorage is here once\./.test(t) && /Paragraph 3 speaks/.test(t); }, 'its place is not shown');
     await lean.locator('#finder input').fill('zzzz'); await lean.waitForSelector('.fi-none');
     await lean.locator('#finder input').evaluate((i) => { i.value = 'lantern quay'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
     await waitForCondition(() => lean.evaluate(() => /^#reader\/.*\?at=/.test(location.hash)), 'Enter was lost');
@@ -209,11 +209,62 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
     let go; const held = new Promise((r) => { go = r; }); await page.route('**/api/notes/list*q=lantern*', async (r) => { await held; await r.continue(); });
     try {
       if (!await page.locator('#finder').isVisible()) await page.keyboard.press('Control+k'); await page.locator('#finder input').fill('lantern on');
-      await page.waitForSelector('.fi-list[aria-busy=true] .fi-hit .fi-line'); ok((await rows()).some((r) => /lantern on the quay/.test(r)), 'the passages are there while the notes are not');
-      await page.waitForTimeout(160); // past the preview settle window: Enter still waits until notes have come
+      await page.waitForSelector('.fi-list[aria-busy=true] .fi-hit .fi-line'); ok((await rows()).some((r) => /lantern on the quay/.test(r)), 'the passages are there while the notes are not: ' + (await rows()).join(' | '));
+      await page.waitForTimeout(160); // past the preview settle window: no row is lit while Enter would wait
+      const litWhileWaiting = await page.evaluate(() => ({
+        selected: document.querySelectorAll('#finder .fi-hit[aria-selected=true]').length,
+        hand: document.querySelectorAll('#finder .fi-hand').length,
+        active: document.querySelector('#finder input')?.getAttribute('aria-activedescendant') || '',
+      }));
+      ok(litWhileWaiting.selected === 0 && litWhileWaiting.hand === 0 && !litWhileWaiting.active, 'no row should be lit while Enter waits for notes: ' + JSON.stringify(litWhileWaiting));
       await page.keyboard.press('Enter'); await page.waitForTimeout(150); ok(await page.locator('#finder').isVisible(), 'nothing is opened before all has come');
       go(); await page.waitForFunction(() => document.getElementById('finder').hidden); ok(/^#reader\//.test(await page.evaluate(() => location.hash)), 'then the first is opened');
     } finally { go(); await page.unroute('**/api/notes/list*q=lantern*'); }
+  });
+  await check('while notes load, ArrowDown lights the first passage and Enter opens that exact lit row, and a lit book opens directly', async () => {
+    // (a) Passage list while notes load: ArrowDown lights row 0, and Enter opens that exact row immediately.
+    let go1; const held1 = new Promise((r) => { go1 = r; });
+    await page.route('**/api/notes/list*q=lantern*', async (r) => { await held1; await r.continue().catch(() => {}); });
+    try {
+      await page.goto(`${srv.baseUrl}/ui/index.html?nohint#library`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('.page.library');
+      await page.keyboard.press('Control+k');
+      await page.locator('#finder input').fill('lantern on');
+      await page.waitForSelector('.fi-list[aria-busy=true] .fi-hit .fi-line');
+      ok(await page.locator('#finder .fi-hit[aria-selected=true]').count() === 0, 'no passage lit before moving while notes load');
+      await page.keyboard.press('ArrowDown');
+      const litPassage = await page.locator('#finder .fi-hit[aria-selected=true]').getAttribute('data-id');
+      ok(litPassage && litPassage.startsWith('words '), 'ArrowDown lights first passage: ' + litPassage);
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('#finder', { state: 'hidden', timeout: 3000 });
+      ok(/^#reader\//.test(await page.evaluate(() => location.hash)), 'Enter opened the lit passage while notes were still loading');
+    } finally { go1(); await page.unroute('**/api/notes/list*q=lantern*'); }
+
+    // (b) A lit book title while notes load opens that exact book on Enter (never a later-arriving note).
+    let go2; const held2 = new Promise((r) => { go2 = r; });
+    await page.route('**/api/notes/list*q=Lamps*', async (r) => {
+      await held2;
+      await r.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ notes: [{ path: 'Lamps.md', title: 'Lamps', folder: '', excerpt: 'Lamps note', match: {} }], total: 1, folders: [] }),
+      }).catch(() => {});
+    });
+    try {
+      await page.goto(`${srv.baseUrl}/ui/index.html?nohint#library`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('.page.library');
+      await page.keyboard.press('Control+k');
+      await page.locator('#finder input').fill('Lamps');
+      await page.waitForSelector('#finder .fi-hit[aria-selected=true]');
+      const litBook = await page.locator('#finder .fi-hit[aria-selected=true]').getAttribute('data-id');
+      ok(litBook && litBook.startsWith('books '), 'expected book row lit: ' + litBook);
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('#finder', { state: 'hidden', timeout: 3000 });
+      const openedHash = await page.evaluate(() => location.hash);
+      go2();
+      await page.waitForTimeout(150);
+      ok(/^#reader\/|^#library\//.test(openedHash) && !openedHash.includes('Lamps.md'), 'Enter opened the lit book rather than the late note: ' + openedHash);
+    } finally { go2(); await page.unroute('**/api/notes/list*q=Lamps*'); }
   });
   await check('first passage search asks for 60 hits and rapid typing settles cleanly on the final query', async () => {
     const limits = [];
@@ -406,5 +457,59 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
     ok(!res.seeParas.includes('*'), `scene break rendered as lone asterisk: ${JSON.stringify(res.seeParas)}`);
     if (res.overflows) ok(res.canScroll, 'overflowing preview missing .can-scroll fade');
     await page.keyboard.press('Escape');
+  });
+  await check('a slow plan search does not hold back passage results', async () => {
+    let releasePlan = null;
+    const planHeld = new Promise((resolve) => { releasePlan = resolve; });
+    let planSeen = false;
+    await page.route('**/api/search?*kind=plan*', async (route) => {
+      planSeen = true;
+      await planHeld;
+      await route.continue().catch(() => {});
+    });
+    try {
+      await page.keyboard.press('Control+k');
+      await page.waitForSelector('#finder input');
+      await page.fill('#finder input', 'anchorage');
+      // Wait for the server-backed book passage (not synchronous local Studio hits), then verify plan is still held.
+      await page.locator('#finder .fi-hit', { hasText: 'The word anchorage is here once.' }).waitFor({ timeout: 5000 });
+      await waitForCondition(() => planSeen, 'expected plan search request to be in flight', 2000);
+      const busyBeforeRelease = await page.locator('#finder .fi-list').getAttribute('aria-busy');
+      ok(busyBeforeRelease === 'true', `expected list to stay busy until plan settles, got ${busyBeforeRelease}`);
+    } finally {
+      releasePlan?.();
+      await page.unroute('**/api/search?*kind=plan*');
+    }
+    await page.waitForSelector('#finder .fi-list[aria-busy="false"]', { timeout: 5000 });
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#finder', { state: 'hidden' });
+  });
+  await check('ready book passages appear at once while notes and note names are still reading in', async () => {
+    const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx2, srv);
+    const p2 = await ctx2.newPage();
+    let releaseNotes = null;
+    const notesHeld = new Promise((resolve) => { releaseNotes = resolve; });
+    let notesSeen = false;
+    await p2.route(/\/api\/notes\/(?:names|list\b)/, async (route) => {
+      notesSeen = true;
+      await notesHeld;
+      await route.continue().catch(() => {});
+    });
+    try {
+      await p2.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#library`, { waitUntil: 'domcontentloaded' });
+      await p2.waitForSelector('.page.library');
+      await p2.keyboard.press('Control+k');
+      await p2.waitForSelector('#finder input');
+      await p2.fill('#finder input', 'anchorage');
+      await p2.locator('#finder .fi-hit', { hasText: 'The word anchorage is here once.' }).waitFor({ timeout: 5000 });
+      await waitForCondition(() => notesSeen, 'expected note requests to still be held in flight', 2000);
+      ok((await p2.locator('#finder .fi-list').getAttribute('aria-busy')) === 'true', 'list should stay busy until notes arrive');
+    } finally {
+      releaseNotes?.();
+      await p2.unroute(/\/api\/notes\/(?:names|list\b)/);
+    }
+    await p2.waitForSelector('#finder .fi-list[aria-busy="false"]', { timeout: 5000 });
+    await ctx2.close();
   });
 });

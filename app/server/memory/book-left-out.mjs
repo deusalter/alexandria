@@ -102,7 +102,7 @@ export async function bookAllowance(archiveDir, workId) {
     if (kind === 'plan' && refs.has('kind:plan')) return 'kind:plan';
     if (kind === 'story' && refs.has('kind:story')) return 'kind:story';
     if (kind === 'question' && refs.has('kind:earlier-questions')) return 'kind:earlier-questions';
-    const base = ref.includes(':') && !ref.startsWith('note:') && !ref.startsWith('kind:')
+    const base = (ref.includes(':') || ref.includes('#')) && !ref.startsWith('note:') && !ref.startsWith('kind:')
       ? ref.split(/[:#]/)[0]
       : '';
     if (base && refs.has(base)) return base;
@@ -125,7 +125,9 @@ export async function bookAllowance(archiveDir, workId) {
         : (saved?.kind && saved.kind !== 'item' ? saved.kind : (kind || (hit.startsWith('note:') ? 'note' : 'chapter')));
     const hitLabel = hit === 'kind:notes'
       ? 'Notes'
-      : (fallbackLabel || saved?.label || hit.replace(/^note:/, '').split('/').at(-1).replace(/\.md$/i, ''));
+      : (hit === cleanWorkId
+        ? (saved?.label || fallbackLabel || cleanWorkId)
+        : (fallbackLabel || saved?.label || hit.replace(/^note:/, '').split('/').at(-1).replace(/\.md$/i, '')));
     return {
       workId: cleanWorkId,
       ref: hit,

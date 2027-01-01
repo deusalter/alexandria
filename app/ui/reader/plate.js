@@ -39,13 +39,13 @@ export function makePlate(o) {
     if (!img || own) return; own = img; from = document.activeElement; const mine = ++turn; said ??= img.closest('.plate')?.querySelector('figcaption')?.textContent || '';
     pic.src = img.currentSrc || img.src; pic.alt = img.alt; el.setAttribute('aria-label', img.alt || said || 'Picture'); name.textContent = said; name.lang = lang || img.closest('[lang]')?.lang || '';
     el.hidden = false; k = 1; measure(); const r = home(); if (r) { pic.classList.add('still'); fly(r); } void el.offsetWidth; if (mine !== turn) return;
-    const main = document.getElementById('main'); if (main) main.style.zIndex = '35';
+    const main = document.getElementById('main'); if (main) main.classList.add('plate-open');
     img.classList.add('lent'); el.classList.add('here'); put(); el.focus({ preventScroll: true });
   }
   // once: something else is coming in its place. Returns where the keyboard came from, if it was here.
   function close(once = false) {
     if (!own) return null; const img = own, had = el.contains(document.activeElement) ? (from === document.body ? img : from) : null, r = !once && home(), mine = ++turn; drop(); el.classList.remove('here', 'closer'); pic.classList.remove('still'); if (r) fly(r); own = from = null;
-    const done = () => { if (img !== own) img.classList.remove('lent'); if (mine === turn) { el.hidden = true; pic.removeAttribute('src'); const main = document.getElementById('main'); if (main && main.style.zIndex === '35') main.style.zIndex = ''; } }; if (once) done(); else Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished)).then(done);
+    const done = () => { if (img !== own) img.classList.remove('lent'); if (mine === turn) { el.hidden = true; pic.removeAttribute('src'); const main = document.getElementById('main'); if (main) main.classList.remove('plate-open'); } }; if (once) done(); else Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished)).then(done);
     if (had && !once) o.onClose(had);
     return had;
   }
@@ -63,7 +63,7 @@ export function makePlate(o) {
     const kind = wheelKind(e);
     const px = clamp(e.clientX - room.left, 0, room.w);
     const py = clamp(e.clientY - room.top, 0, room.h);
-    if (kind === 'pinch') return to(k * Math.exp(-dy * .01), px, py, true);
+    if (kind === 'pinch') return to(k * Math.exp(clamp(-dy * .009, -0.12, 0.12)), px, py, true);
     if (kind === 'wheel') return to(k * Math.exp(clamp(-dy * .0025, -0.35, 0.35)), px, py, true);
     if (k > 1.01) { x -= dx; y -= dy; put(true); }
   }, { passive: false });
@@ -83,5 +83,5 @@ export function makePlate(o) {
     const s = scroller.getBoundingClientRect(), far = (r) => Math.abs((r.top + r.bottom) / 2 - (s.top + s.bottom) / 2);
     return [...scroller.querySelectorAll(all)].map((img) => [img, img.getBoundingClientRect()]).filter(([, r]) => r.width && r.bottom > s.top + 20 && r.top < s.bottom - 20 && r.left >= s.left - 1 && r.right <= s.right + 1).filter(([img]) => !seen || seen(img)).sort((a, b) => far(a[1]) - far(b[1]))[0]?.[0] || null;
   }
-  return { el, show, close, key, inSight, get open() { return !!own; }, destroy() { ro.disconnect(); if (own) { const main = document.getElementById('main'); if (main && main.style.zIndex === '35') main.style.zIndex = ''; } el.remove(); } };
+  return { el, show, close, key, inSight, get open() { return !!own; }, destroy() { ro.disconnect(); if (own) { const main = document.getElementById('main'); if (main) main.classList.remove('plate-open'); } el.remove(); } };
 }

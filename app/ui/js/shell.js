@@ -82,12 +82,14 @@ function drawHead({ light = false } = {}) {
     h('a', {
       href: '#morning',
       class: 'rail-morning',
+      'aria-label': 'Morning',
       onclick: e => { if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return; e.preventDefault(); go('#morning'); },
     }, 'Morning'),
     ...PLACES.map(p => h('a', {
       href: '#' + p.id,
       class: 'place' + (p.id === FOUND ? ' apart' : ''),
       ...keyed(p.key, p.name),
+      'aria-label': p.name,
       onclick: e => { if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return; e.preventDefault(); goPlace(p.id); },
     }, p.name)),
   );
@@ -142,7 +144,11 @@ function leave(main) {
   state.place = null;
   state.about = null;
   clearPlaceKeys();
-  for (const x of [...main.childNodes]) if (!x.matches?.('.dl-dock')) x.remove();
+  // Drawings give their memory back, but for those that are kept: they come back as they are.
+  for (const x of [...main.childNodes]) if (!x.matches?.('.dl-dock')) {
+    if (!x.matches?.('.reader-place') && x.querySelectorAll) for (const c of x.querySelectorAll('canvas')) if (!c.closest('.m-washes, [data-kept]')) { c.width = 0; c.height = 0; }
+    x.remove();
+  }
 }
 let backgroundStarted = false;
 function startBackground() {
@@ -198,11 +204,18 @@ let drawing = 0, rested = false, drawn = null; // drawn: the screen that stands 
 function whenHere(main, name, coming, options) {
   const mine = drawing, from = options.from || document.activeElement; // what had the keyboard when the place was asked for
   // Said now, with what is being said (an answer and the page it opens): later it would cut that off.
-  const said = options.said || (breathing() && !options.keepScroll);
-  if (said && !options.said) announce(placeName(state.route));
+  // If focus already rests on #head's own link for this place, drawHead() marking aria-current="page" will speak it once.
+  const routeName = placeName(state.route);
+  const fromOwnsRoute = Boolean(
+    from && from.getAttribute?.('aria-current') !== 'page'
+    && document.getElementById('head')?.contains(from)
+    && (from.getAttribute('aria-label') || from.textContent || '').trim() === routeName
+  );
+  const said = options.said || (breathing() && !options.keepScroll && !fromOwnsRoute);
+  if (said && !options.said) announce(routeName);
   const done = coming.then(() => {
     if (mine !== drawing) return;
-    render({ ...options, waited: true, from, said });
+    render({ ...options, waited: true, from, said: said || fromOwnsRoute });
     return state.place.arriving;
   }, async e => {
     console.error(e);
@@ -271,6 +284,7 @@ function render(options = {}) {
     return;
   }
   const began = performance.now(), from = document.documentElement.dataset.surface, keep = !keepScroll ? null : state.place && state.place.arriving || landed && landed() ? landing : standing();
+  const wasCurrent = document.activeElement?.getAttribute?.('aria-current') === 'page';
   if (!stays) {
     if (restore && typeof restore === 'object' && restore.held) seedHeld(restore.held);
     else remember(keepScroll && pageRoots());
@@ -349,6 +363,7 @@ function render(options = {}) {
       let told = mine.leaf === document.activeElement && mine.leaf.getAttribute('aria-label') === placeName(r);
       for (let p = main.contains(at) && at; p && p !== main; p = p.parentElement) told ||= p.getAttribute('aria-label') === placeName(r);
       const name = placeName(r);
+      if (!wasCurrent && at && at.getAttribute?.('aria-current') === 'page' && (at.getAttribute('aria-label') || at.textContent || '').trim() === name) told = true;
       if (!told && !options.said && !(name === named && at && at !== main && main.contains(at))) announce(name);
       named = name;
       // A place that puts you into a part of it in a moment does that at once: stopping here first, all of the page would be read on the way.
@@ -395,7 +410,11 @@ function wireHead() {
     if (s.scrollTop === s._placed) { s._placed = null; return; }
     document.body.classList.toggle('quiet', s.scrollTop > 140 && !up);
   }, true);
-  document.addEventListener('mousemove', e => { if (!isLeft() && e.clientY < id('head').offsetHeight + 6) document.body.classList.remove('quiet'); });
+  document.addEventListener('mousemove', e => {
+    if (!isLeft() ? e.clientY < id('head').offsetHeight + 6 : (e.clientY <= 72 && e.clientX <= 180)) {
+      document.body.classList.remove('quiet');
+    }
+  });
   id('head').addEventListener('focusin', () => document.body.classList.remove('quiet'));
   addEventListener('resize', () => { fitScale(); fitHead(); });
   // A theme's faces may come after it is put on, and are wider or narrower than what stood in for them.

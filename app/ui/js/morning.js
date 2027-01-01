@@ -4,6 +4,7 @@ import { A, api, chapterOf, date, firstChapterOf } from './archive.js';
 import { sentences } from '../desk/sentences.js';
 import { closed, NOTES, struck } from '../desk/withheld.js';
 import { FORMULA, read } from './formula.js';
+import { chapterNameAt } from './found-headings.js';
 import { through } from './read.js';
 import { bookName, hrefFor, parse } from './router.js';
 import { store } from './store.js';
@@ -133,12 +134,12 @@ async function lastNote() {
   await Promise.race([allKept(), late]);
   const last = store.get('last.note', null), got = last && await Promise.race([api('GET', last.day ? '/api/memory/' + encodeURIComponent(last.day) : '/api/notes/file?path=' + encodeURIComponent(last.path)).catch(() => null), late]);
   const content = last?.day ? got?.body : got?.note?.content;
-  noted = typeof content === 'string' ? { ...last, content } : null;
+  noted = typeof content === 'string' ? { ...last, content, title: last?.day ? '' : (got?.note?.title || '') } : null;
 }
 function inNote() {
   const [plain, at] = noted ? plainAt(noted.content, noted.at) : [], found = noted && brokenAt(starred(plain), at), day = noted?.day && (A.get(noted.day) || { id: noted.day, date: noted.date }); if (!found) return null; // the first words of a day are here before the archive has heard of it
   if (day) return { kind: 'writing', href: '#human-memory/' + day.id, name: date(day.date), part: calledOf(day) && partOf(day.title, ''), keys: ['last.note'], from: { day: day.id, date: day.date, body: noted.content, at: noted.at }, mark: `${day.id} ${hash(found.words)}`, ...found };
-  const above = noted.content.slice(0, noted.at).replace(CODE, ''), head = (above.match(/^#{1,6}[ \t]+\S.*$/gm) || []).at(-1)?.replace(/^#+[ \t]+|[ \t]+#*[ \t]*$/g, '') || '', name = stem(noted.path);
+  const above = noted.content.slice(0, noted.at).replace(CODE, ''), head = (above.match(/^#{1,6}[ \t]+\S.*$/gm) || []).at(-1)?.replace(/^#+[ \t]+|[ \t]+#*[ \t]*$/g, '') || '', name = noted.title || stem(noted.path);
   return { kind: 'writing', href: toNote(noted.path) + (head ? '?at=' + encodeURIComponent(head) : ''), name, part: partOf(plainAt(head)[0], name, found.words), keys: ['last.note'], from: { path: noted.path, body: noted.content, at: noted.at }, mark: `${noted.path} ${hash(found.words)}`, ...found };
 }
 /** What you wrote last: in a note or a day, if you have not written in a manuscript since, or in a manuscript. */
@@ -284,7 +285,8 @@ export function clause(s, most) {
 function open(kind, w, id, at = {}) {
   const t = { kind, work: w, name: bookName(w.id), part: '', said: () => ({ before: '', next: [] }) };
   t.load = async () => {
-    const text = id && (await A.loadText(id).catch(() => null)), blocks = (text && text.blocks) || [], title = (text && text.title) || '';
+    const text = id && (await A.loadText(id).catch(() => null)), blocks = (text && text.blocks) || [];
+    const title = chapterNameAt(w, { textId: id, block: at.block || blocks[0]?.id, book: at.book }, text);
     t.part = partOf(title, w.title, w.short);
     if (pictures(w)) { const b = blocks.find(b => b.kind === 'pdf-page' && b.page === at.leaf); t.pictures = true; t.part = at.leaf ? 'Page ' + ((b && b.pageLabel) || at.leaf) : ''; }
     else if (at.quote) t.said = how => ({ before: '', next: [clause(at.quote, how.most || 58)] });
@@ -346,7 +348,8 @@ function marked(m) {
   const t = { kind: 'marked', id: m.id, work: w, a, kept: m, name: bookName(w.id), part: '', note: a.note || '', href: `#reader/${a.textId}?at=${a.id}`, said: ({ most = 60 } = {}) => ({ before: '', words: clause(a.quote, most), after: '' }) };
   t.load = async () => {
     const text = await A.loadText(a.textId).catch(() => null), b = text && (text.blocks || []).find(x => x.id === a.target), all = (b && b.text) || '';
-    if (text && text.title !== w.title && text.title !== w.short) t.part = text.title || '';
+    const title = chapterNameAt(w, { textId: a.textId, block: a.target }, text);
+    t.part = partOf(title, w.title, w.short);
     if (all.slice(a.start, a.end) !== a.quote) return; // it runs over several paragraphs, or the book has changed: only your mark itself
     t.said = ({ most = 60, round = 22 } = {}) => {
       const words = clause(a.quote, most);

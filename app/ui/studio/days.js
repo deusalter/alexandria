@@ -3,7 +3,7 @@
 import { calm, closeButton, registerOverlay } from '../js/overlay.js';
 import { h } from '../reader/set.js';
 import { around, bind, dayAt, held, leafAt } from './book.js';
-import { pieces } from './setting.js';
+import { pieces } from './inline.js';
 
 const SVG = 'http://www.w3.org/2000/svg', s = (tag, attrs) => { const e = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
 const BANDS = 48, STUB = .3, LID = 2.6, CAME = { pasted: 'pasted', quoted: 'quoted', suggested: 'suggested', restored: 'brought back' };
