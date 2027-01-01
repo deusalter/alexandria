@@ -753,7 +753,13 @@ export function column(P) {
   Object.defineProperty(P, 'viewFolder', { get: () => viewFolder, configurable: true });
   let turn = 0,
     timer = null,
-    telling = null;
+    telling = null,
+    drawPending = null;
+  const runDraw = () => {
+    const p = draw().finally(() => { if (drawPending === p) drawPending = null; });
+    drawPending = p;
+    return p;
+  };
   // Sync viewFolder when arriving from a note/folder opened outside the bar, never ripping it away while browsing inside.
   const routeKey = (P.folder || '') + '\0' + (P.path || '') + '\0' + (state.route?.arg || '');
   if (routeKey !== syncedRouteKey) {
@@ -775,13 +781,14 @@ export function column(P) {
     'aria-label': 'Find in your notes',
     value: sought,
     oninput: () => {
+      if (P.find.value === sought && shownFor) return;
       const wasEmpty = !sought.trim();
       sought = P.find.value;
       if (wasEmpty || !sought.trim()) { searchFolder = viewFolder || ''; searchAll = true; }
       seek(true);
       clearTimeout(timer);
       clearTimeout(telling); // you have not stopped typing
-      timer = setTimeout(draw, 70);
+      timer = setTimeout(() => { timer = null; void runDraw(); }, 70);
     },
   });
   const seek = on => P.page.classList.toggle('seeking', !!((seekingAt = on ? location.hash : null) && sought.trim()));
@@ -1600,6 +1607,8 @@ export function column(P) {
     if (P.find.value.trim() && !moving) {
       way.hidden = true;
       way.replaceChildren();
+      windows = [];
+      flatIndex = [];
       return results(P.find.value.trim(), mine);
     }
     clearTimeout(telling);
@@ -2046,7 +2055,7 @@ export function column(P) {
   let typeBuf = '', typeTimer = 0;
   P.stop.push(() => clearTimeout(typeTimer));
   const rowText = el => (el.querySelector('span')?.textContent || el.textContent || '').trim();
-  const focusableRows = () => [...P.col.querySelectorAll('.nc-crumb, .nc-here, a.nc-day, a.nc-book, .nc-recent a, .nc-tree a.nc-dir, .nc-tree a.nc-note, a.nc-hit, button.nc-more-hits')];
+  const focusableRows = () => [...P.col.querySelectorAll('.nc-crumb, .nc-here, a.nc-day, a.nc-book, .nc-recent a, .nc-tree a.nc-dir, .nc-tree a.nc-note, a.nc-hit, a.nc-all, button.nc-more-hits')];
   P.col.addEventListener('keydown', e => {
     if (e.target.classList?.contains('nc-name') || e.target.classList?.contains('nc-dest')) return;
     const inInput = /^(INPUT|TEXTAREA)$/.test(e.target?.tagName || '');
@@ -2062,12 +2071,41 @@ export function column(P) {
     }
     if (e.key === 'Escape' && P.find.value) {
       e.stopPropagation();
+      clearTimeout(timer);
+      timer = null;
       P.find.value = sought = '';
       searchFolder = viewFolder || '';
       searchAll = true;
       seek(false);
-      draw();
+      void runDraw();
       P.find.focus();
+      return;
+    }
+    if (e.target === P.find && e.key === 'Enter' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing) {
+      const q = P.find.value.trim();
+      if (!q || moving) return;
+      e.preventDefault();
+      void (async () => {
+        if (timer) { clearTimeout(timer); timer = null; await runDraw(); }
+        else if (drawPending) await drawPending;
+        if (!P.find.isConnected || P.find.value.trim() !== q) return;
+        const first = list.querySelector('a.nc-book, a.nc-hit');
+        if (first) first.click();
+      })();
+      return;
+    }
+    if (e.target === P.find && e.key === 'ArrowDown' && !e.altKey && !e.ctrlKey && !e.metaKey && !moving && P.find.value.trim() && (timer || drawPending)) {
+      const q = P.find.value.trim();
+      e.preventDefault();
+      void (async () => {
+        if (timer) { clearTimeout(timer); timer = null; await runDraw(); }
+        else if (drawPending) await drawPending;
+        if (!P.find.isConnected || document.activeElement !== P.find || P.find.value.trim() !== q) return;
+        const nextEl = focusableRows()[0];
+        if (!nextEl) return;
+        bringElIntoSight(nextEl, { align: 'nearest' });
+        nextEl.focus({ preventScroll: true });
+      })();
       return;
     }
     const at = document.activeElement;
@@ -2234,9 +2272,9 @@ export function column(P) {
   };
   P.redrawColumn = again => {
     if (again) forget();
-    return draw();
+    return runDraw();
   };
-  draw();
+  void runDraw();
 }
 const within = (path, folder) => sameName(path).startsWith(sameName(folder) + '/');
 /** Private closes everything inside as well. Opening leaves a private folder inside it private, unless you say all. */
