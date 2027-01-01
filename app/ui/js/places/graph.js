@@ -328,6 +328,7 @@ const cornerKeep = stage => {
 const room = gid => {
   const stage = document.querySelector('.graph-stage')?.getBoundingClientRect(),
     foot = document.querySelector('.gfoot')?.getBoundingClientRect();
+  const footOnStage = Boolean(foot?.height && stage && foot.right > stage.left + 2 && foot.left < stage.right - 2);
   const r = card ? card.room() : 0;
   const leftCard = card?.side?.() === 'left';
   G.post({
@@ -335,8 +336,8 @@ const room = gid => {
     op: 'room',
     left: leftCard ? r : 0,
     right: leftCard ? 0 : r,
-    bottom: foot?.height ? Math.ceil(stage.bottom - foot.top) + 4 : 64,
-    line: foot?.height ? Math.ceil(foot.right - stage.left) + 4 : 0,
+    bottom: footOnStage ? Math.ceil(stage.bottom - foot.top) + 4 : 0,
+    line: footOnStage ? Math.ceil(foot.right - stage.left) + 4 : 0,
     night: isNight(),
     keep: cornerKeep(stage),
   }, gid);
@@ -824,7 +825,8 @@ async function finishShadow(sh) {
   const postTo = (msg) => { try { sh.frame.contentWindow?.postMessage(msg, '*'); } catch {} };
   const stage = document.querySelector('.graph-stage')?.getBoundingClientRect();
   const ft = document.querySelector('.gfoot')?.getBoundingClientRect();
-  postTo({ type: 'graph.control', op: 'room', right: card ? card.room() : 0, bottom: ft?.height ? Math.ceil(stage.bottom - ft.top) + 4 : 64, line: ft?.height ? Math.ceil(ft.right - stage.left) + 4 : 0, night: isNight() });
+  const ftOnStage = Boolean(ft?.height && stage && ft.right > stage.left + 2 && ft.left < stage.right - 2);
+  postTo({ type: 'graph.control', op: 'room', right: card ? card.room() : 0, bottom: ftOnStage ? Math.ceil(stage.bottom - ft.top) + 4 : 0, line: ftOnStage ? Math.ceil(ft.right - stage.left) + 4 : 0, night: isNight() });
   if (sh.url !== GRAPHS[gid].url()) {
     postTo({ type: 'graph.control', op: 'late', on: isNight() });
     sh.url = GRAPHS[gid].url();
@@ -1102,6 +1104,7 @@ export function mount(main, route, app) {
     },
     destroy() {
       grown.disconnect();
+      line.remove();
       tell({ op: 'clear' });
       left = days && state.theme !== theme ? days.now() : null;
       days?.destroy();

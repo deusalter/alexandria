@@ -68,6 +68,10 @@ for (let i = 1; i <= 55; i++) {
   put(`memory/notes/Archive/Signal ${num}.md`, `# Signal ${num}\n\nLamp bearing ${i}.\n`);
 }
 
+// Loose root notes (no folder -> unnamed ring) mentioning the book Northern Pilot
+put('memory/notes/Loose Tide Log.md', '# Loose Tide Log\n\nChecked bearings from Northern Pilot along the outer shoal.\n');
+put('memory/notes/Loose Reef Note.md', '# Loose Reef Note\n\nFurther margin remarks on Northern Pilot.\n');
+
 let srv = null;
 let browser = null;
 try {
@@ -104,6 +108,58 @@ try {
     assert.ok(res.box, `Captain Vane should have a title box at rest, got ${JSON.stringify(res)}`);
     assert.ok(res.shown > 0.5, `Captain Vane title should be visible at rest, shown=${res.shown}`);
     assert.equal(res.overlapsLand, false, 'Captain Vane title must not overlap any land name');
+  });
+
+  await runner.check('dashed lines from an unnamed ring to Books rest at rest and Find belongs to the left rail when open', async () => {
+    const dashedInfo = await frame.evaluate(() => {
+      const a = window.graph.atlas;
+      const way = a.edgeWay();
+      if (!way) return null;
+      const real = a.edges.filter(e => e.source !== e.target);
+      const looseLandIdx = a.lands.findIndex(l => l.parent < 0 && !l.name);
+      const topOf = k => { while (k >= 0 && a.lands[k].parent >= 0) k = a.lands[k].parent; return k; };
+      const looseBookEdges = [];
+      for (let k = 0; k < real.length; k++) {
+        const e = real[k];
+        if (e.kind !== 'mentions') continue;
+        const ta = topOf(a.landOf[e.source]), tb = topOf(a.landOf[e.target]);
+        if (ta !== tb && (ta === looseLandIdx || tb === looseLandIdx)) {
+          looseBookEdges.push({ kind: e.kind, soft: way[4 * k + 3], a: a.nodes[e.source]?.label, b: a.nodes[e.target]?.label });
+        }
+      }
+      return { looseLandIdx, looseBookEdges };
+    });
+    assert.ok(dashedInfo && dashedInfo.looseLandIdx >= 0, `expected unnamed loose land, got ${JSON.stringify(dashedInfo)}`);
+    assert.ok(dashedInfo.looseBookEdges.length >= 1, `expected dashed mentions from loose ring to Books, got ${JSON.stringify(dashedInfo)}`);
+    for (const e of dashedInfo.looseBookEdges) {
+      assert.equal(e.soft, 0, `dashed line from unnamed ring (${e.a} -> ${e.b}) must rest at 0 at rest, got ${e.soft}`);
+    }
+
+    // With left rail open, Find lives inside #rail-here (never floating alone on the map canvas); folded, it returns to .graph-stage beside Pictures & Days.
+    const dockedPos = await page.evaluate(() => {
+      const foot = document.querySelector('.gfoot');
+      const railHere = document.getElementById('rail-here');
+      const stage = document.querySelector('.graph-stage');
+      if (!foot || !railHere || !stage) return null;
+      const fr = foot.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+      return { inRail: railHere.contains(foot), footRight: fr.right, stageLeft: sr.left, hasFind: Boolean(foot.querySelector('.gfoot-find')) };
+    });
+    assert.ok(dockedPos?.inRail && dockedPos.hasFind, `Find must live inside #rail-here when docked: ${JSON.stringify(dockedPos)}`);
+    assert.ok(dockedPos.footRight <= dockedPos.stageLeft + 2, `docked Find must stay inside the rail, not float over canvas: ${JSON.stringify(dockedPos)}`);
+
+    await page.keyboard.press('Control+Backslash');
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 6000 });
+    const foldedPos = await page.evaluate(() => {
+      const foot = document.querySelector('.gfoot');
+      const stage = document.querySelector('.graph-stage');
+      const pic = foot?.querySelector('a[href="#graph/pictures"]');
+      return { inStage: Boolean(stage?.contains(foot)), picturesVisible: Boolean(pic && getComputedStyle(pic).display !== 'none') };
+    });
+    assert.ok(foldedPos.inStage && foldedPos.picturesVisible, `when rail is folded, .gfoot must return to .graph-stage with Pictures beside Find: ${JSON.stringify(foldedPos)}`);
+
+    await page.keyboard.press('Control+Backslash');
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded !== 'true', null, { timeout: 6000 });
+    await page.waitForFunction(() => Boolean(document.getElementById('rail-here')?.querySelector('.gfoot.in-rail')), null, { timeout: 6000 });
   });
 
   await runner.check('a note card displays its folder path cleanly in the header', async () => {

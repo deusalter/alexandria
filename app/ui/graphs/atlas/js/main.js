@@ -618,11 +618,16 @@ async function begin() {
     for (const e of edges) many.set(pairOf(e), (many.get(pairOf(e)) || 0) + 1);
     const real = edges.filter(e => e.source !== e.target), E = real.length, ends = new Int32Array(E * 4), way = new Float32Array(E * 4), from = new Float32Array(E * 3), into = new Float32Array(E * 3);
     real.forEach((e, k) => {
-      const a = e.source, b = e.target, far = topOf(landOf[a]) !== topOf(landOf[b]), guessed = e.kind === 'mentions' || e.kind === 'echoes' || e.kind === 'inferred' || e.kind === 'bridges';
+      const a = e.source, b = e.target, ta = topOf(landOf[a]), tb = topOf(landOf[b]), far = ta !== tb, guessed = e.kind === 'mentions' || e.kind === 'echoes' || e.kind === 'inferred' || e.kind === 'bridges';
+      // Dashed lines from an unnamed ring (e.g. loose notes with no folder) rest until you point at it.
+      const unnamedEnd = ta < 0 || tb < 0 || !lands[ta]?.name || !lands[tb]?.name;
+      const baseSoft = guessed && far && unnamedEnd
+        ? 0
+        : (1 / Math.sqrt(1 + Math.max(deg[a], deg[b]) / 45)) * Math.min(1, ((far ? 40 : 320) / many.get(pairOf(e))) ** 0.45);
       // a way from one land to another goes by the strait between the two, together with all the others
-      ends.set(far ? [a, b, N + topOf(landOf[a]), N + topOf(landOf[b])] : [a, b, -1, -1], 4 * k);
+      ends.set(far && ta >= 0 && tb >= 0 ? [a, b, N + ta, N + tb] : [a, b, -1, -1], 4 * k);
       // all ways between two lands bend to the same side
-      way.set([far ? 0.10 * (topOf(landOf[a]) < topOf(landOf[b]) ? 1 : -1) : 0.035 * (k % 2 ? 1 : -1), far ? 1.25 : 0.95, guessed ? 2 : far ? 1 : 0, (1 / Math.sqrt(1 + Math.max(deg[a], deg[b]) / 45)) * Math.min(1, ((far ? 40 : 320) / many.get(pairOf(e))) ** 0.45)], 4 * k);
+      way.set([far ? 0.10 * (ta < tb ? 1 : -1) : 0.035 * (k % 2 ? 1 : -1), far ? 1.25 : 0.95, guessed ? 2 : far ? 1 : 0, baseSoft], 4 * k);
       from.set(mix(colour(a), look.ink, 0.2), 3 * k); into.set(mix(colour(b), look.ink, 0.2), 3 * k);
     });
     return { how, col, top, ends, way, from, into };
@@ -2389,6 +2394,7 @@ async function begin() {
       userAtlas: () => ({ ...arranged.exportUserState(), onlyLand: arranged.userOnlyLand() }),
       get at() { return at; }, get chosen() { return chosen; }, get chosenStrait() { return chosenStrait; }, get straits() { return straits; }, get moving() { return moving || goal != null || isSkeleton; }, get travels() { return travels; },
       get resizeCount() { return resizeCount; }, get bufferResizeCount() { return bufferResizeCount; },
+      edgeWay: () => dressState?.way || null,
       X, Y, near, noteAt, landAt, straitAt, straitMidpoint,
       look: () => look && { theme: look.theme, night: look.night, ground: look.ground, ink: look.ink, hues: look.hues.slice(), families: look.families?.slice() },
       landColors: () => tops.filter(k => lands[k].name).map(k => ({

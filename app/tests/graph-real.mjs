@@ -306,7 +306,7 @@ async function run() {
         page.on('pageerror', (e) => errs.push(e.message));
 
         await page.goto(`http://127.0.0.1:${srvOne.port}/ui/index.html?theme=mordant&nohint&fresh#graph`, { waitUntil: 'load' });
-        await page.waitForSelector('.page.graph .gfoot', { timeout: 8000 });
+        await page.waitForSelector('.gfoot', { timeout: 8000 });
         const labels = await nav.graphNames(page);
 
         const menuInfo = await page.evaluate(async (names) => {
