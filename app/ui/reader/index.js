@@ -564,12 +564,12 @@ export function mount(host, route, ctx) {
     };
   }
   // counted: only the number of the page is new. You have not moved, so nothing is kept: another window may be further on by now.
-  function tellPlace(jumpedFrom = null, { counted = false, save = true, forceSave = false } = {}) {
+  function tellPlace(jumpedFrom = null, { counted = false, save = true, forceSave = false, words = false } = {}) {
     if (!at) return; const c = book.chapter(at.textId), top = at.block == null; original?.follow(leafOf(at));
     if (scan) { at.book = original.page / original.count; for (const b of flow.active?.col.querySelectorAll('.scanned button') || []) { const yes = +b.dataset.leaf === original.page; if (yes !== b.hasAttribute('aria-current')) { b.toggleAttribute('aria-current', yes); if (yes) b.scrollIntoView({ block: 'nearest' }); } } }
     const atStr = at.book.toFixed(4);
     if (thread._at !== atStr) { thread._at = atStr; thread.style.setProperty('--at', atStr); }
-    if (!counted && save) keep({ force: forceSave });
+    if (!counted && save) keep({ force: forceSave, words });
     const pos = bookPages.position(flow.active);
     at.bookPage = pos.page; at.bookPages = pos.total;
     const sec = foundSectionInfo(pos, at);
@@ -719,7 +719,7 @@ export function mount(host, route, ctx) {
   }
   const closing = () => { clearTimeout(sheetKept); rested?.(); }; addEventListener('alexandria:closing', closing);   // or when the window closes: the app opens at the address
   const final = endsWith(book.chapters), atEnd = () => { const i = book.chapters.findIndex((c) => c.id === at.textId); return i > final || (i === final && at.sheet >= at.sheets); };
-  function keep({ force = false } = {}) {   // at once: the window may close
+  function keep({ force = false, words = false } = {}) {   // at once: the window may close. words: the same place, now by the words that stand there; a newer one from elsewhere stays
     if (!at || syncMoving) return;
     const pos = !scan && flow.active ? bookPages.position(flow.active) : null;
     const it = {
@@ -733,7 +733,7 @@ export function mount(host, route, ctx) {
     if (!force) {
       if (syncedOffer && syncedOffer.seq >= placeSeq) return;
       if (storeSeq > placeSeq) return;
-      if (!placeDirty && hasSaved) return;
+      if (!placeDirty && hasSaved && !words) return;
     }
     if (was && !visit.on) trail = [];   // you have read on or read up to it
     else if (trail.length && at.read) {
@@ -2104,7 +2104,7 @@ export function mount(host, route, ctx) {
             // Save the reading place on the initial transition from scan (or when the held page first turns into real text),
             // never overwriting what the person did on subsequent background page arrivals.
             const firstTextForHeld = Boolean(ocrHold?.block && ocrHold.block !== prevBlock);
-            tellPlace(null, { counted: !(wasScan || firstTextForHeld), forceSave: wasScan || firstTextForHeld });   // the text is a new thing to keep the place by, though you have not moved
+            tellPlace(null, { counted: !(wasScan || firstTextForHeld), words: wasScan || firstTextForHeld });   // the text is a new thing to keep the place by, though you have not moved
             aloud?.draw();
           } finally {
             ocrSettledAt = performance.now();
