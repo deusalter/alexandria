@@ -157,9 +157,14 @@ try {
       const page = await ctx.newPage();
       page.setDefaultTimeout(60000);
       page.on('pageerror', (e) => errors.push(e.message));
-      await page.goto(`${base}/ui/index.html?fresh&nohint&nav=left&theme=mordant&light=day#reader/${to}`);
+      // Facing pages are already on when the place is opened, as they are for somebody who reads so.
+      await page.goto(`${base}/ui/index.html?fresh&nohint&nav=left&theme=mordant&light=day#reader/${parts[0].id}`);
       await page.waitForSelector('.book .blk');
       if (!await page.locator('.book.turned.spread').count()) { await page.keyboard.press('p'); await page.waitForSelector('.book.turned.spread .blk'); }
+      if (to !== parts[0].id) {
+        await page.goto(`${base}/ui/index.html?nohint&nav=left&theme=mordant&light=day#reader/${to}`);
+        await page.waitForSelector('.book.turned.spread .blk');
+      }
       const h = hands(page);
       const whole = () => waitInPage(page, () => { const P = window.AX.state.page.flow.active; return !P._chunked || Boolean(P._chunksComplete); });
       await h.rest(); await whole(); await h.rest();
@@ -189,7 +194,7 @@ try {
       const numbers = seen.flatMap((o) => o.folios);
       assert.deepEqual(numbers, numbers.map((_, i) => 1 + i), 'the page numbers go on without a gap');
     });
-    const holding = (name) => seen.find((o) => [...o.left, ...o.right].includes(name));
+    const holding = (name) => seen.findLast((o) => [...o.left, ...o.right].includes(name));
     await runner.check(`${long} paragraphs: turning back across every piece shows the same openings`, async () => {
       for (let i = seen.length - 2; i >= 0; i--) {
         await at.whole();
