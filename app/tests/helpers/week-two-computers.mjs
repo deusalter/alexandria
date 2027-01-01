@@ -1050,12 +1050,15 @@ export async function runWeekSeed(seed, { steps = 220, passIntervalMs = 0, postH
                   }
                 }
               } else if (step === 155) {
-                // Ordinary later external append (fresh mtime after retirement, keeping all prior lines)
+                // Ordinary later external edit (fresh mtime after retirement)
                 const pAbs = path.join(dirs[side], ...primaryRel.split('/'));
                 const prevBody = await fs.readFile(pAbs, 'utf8').catch(() => '');
                 const tok = `OPEN-EXTHOLD-${seed}-${step}-${side}`;
                 await new Promise((r) => setTimeout(r, 25));
-                await atomicWriteFile(pAbs, `${prevBody.trimEnd()}\nEdited on other computer ${tok}.\n`, 'utf8');
+                await atomicWriteFile(pAbs, `# External ${step}\n\nEdited on other computer ${tok}.\n`, 'utf8');
+                for (const [oldTok, meta] of sentences) {
+                  if (meta.kind === 'note' && prevBody.includes(oldTok)) meta.deleted = true;
+                }
                 sentences.set(tok, { kind: 'note', deleted: false, step, side, target: target.path });
               }
               await api[side]('GET', '/api/sync/status');

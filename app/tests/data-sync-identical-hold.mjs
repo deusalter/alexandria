@@ -356,11 +356,12 @@ try {
       closeNoteIndex(dirFolder);
     }
 
-    // (c) External edit with fresh timestamp:
-    //     - Appending new words while keeping all prior lines brings nothing back.
-    //     - Replacing with text missing prior lines (e.g. second half of a split sync carrying the
-    //       present time) keeps both versions side by side and marks the restored copy closed in
-    //       settings until the person settles it.
+    // (c) External edit or present-time half with fresh timestamp:
+    //     - Appending new words brings nothing back.
+    //     - Deleting/rewording a line (or a late second half stamped with the present time) counts as
+    //       the newer version and brings nothing back; the older words remain in `.trash/`.
+    //     - A late half stamped OLDER than when the copy first appeared still restores side by side
+    //       and stays closed in settings until settled.
     const dirExtAppend = path.join(root, 'ord-ext-append');
     const { pAbs: pAppend } = await retirePair(
       dirExtAppend,
@@ -375,23 +376,51 @@ try {
     assert.deepEqual(await fs.readdir(path.join(dirExtAppend, 'memory', 'notes', 'Open')), ['Append.md']);
 
     const dirExtSplitNow = path.join(root, 'ord-ext-split-now');
+    const olderSplitText = '# SplitNow\n\nKeep this.\nOlder half sentence preserved.\n';
     const { pAbs: pSplitNow } = await retirePair(
       dirExtSplitNow,
       'memory/notes/Open/SplitNow.md',
       'memory/notes/Open/SplitNow.sync-conflict-20261229-120000-MAC01.md',
-      '# SplitNow\n\nKeep this.\nOlder half sentence preserved.\n'
+      olderSplitText
     );
     await setFolderAgentAccess(dirExtSplitNow, 'Open', true);
     await sleep(30);
-    // Second half arrives carrying the present time and missing the older line.
-    await atomicWriteFile(pSplitNow, '# SplitNow\n\nKeep this.\nDifferent half with present clock.\n', 'utf8');
+    // Present-time replacement (indistinguishable from an ordinary external edit): counts as newer, older words stay in .trash/.
+    const newerSplitText = '# SplitNow\n\nKeep this.\nDifferent half with present clock.\n';
+    await atomicWriteFile(pSplitNow, newerSplitText, 'utf8');
     const passSplitNow = await reconcileSyncArchive(dirExtSplitNow, { autoMerge: true, cleanCache: false, force: true });
-    assert.equal(passSplitNow.conflicts.length, 1, 'second half with present time missing words must keep both versions side by side');
-    const splitRestoredRel = passSplitNow.conflicts[0].otherRelPath;
-    const splitRestoredAbs = path.join(dirExtSplitNow, ...splitRestoredRel.split('/'));
+    assert.equal(passSplitNow.conflicts.length, 0, 'present-time replacement must not restore retired copy as conflict');
+    assert.deepEqual(await fs.readdir(path.join(dirExtSplitNow, 'memory', 'notes', 'Open')), ['SplitNow.md']);
+    assert.equal(await fs.readFile(pSplitNow, 'utf8'), newerSplitText, 'present-time replacement stays as the newer version');
+    const trashFilesNow = await fs.readdir(path.join(dirExtSplitNow, '.trash'), { recursive: true });
+    const retiredInTrashNow = trashFilesNow.find((f) => String(f).includes('SplitNow.sync-conflict-'));
+    assert.ok(retiredInTrashNow, 'older retired copy remains in .trash/');
+    assert.equal(
+      await fs.readFile(path.join(dirExtSplitNow, '.trash', retiredInTrashNow), 'utf8'),
+      olderSplitText,
+      'older words remain intact in .trash/'
+    );
+
+    // Older-written late half still restores side by side and stays closed in settings until settled.
+    const dirExtSplitOld = path.join(root, 'ord-ext-split-old');
+    const { pAbs: pSplitOld } = await retirePair(
+      dirExtSplitOld,
+      'memory/notes/Open/SplitOld.md',
+      'memory/notes/Open/SplitOld.sync-conflict-20261229-120000-MAC01.md',
+      olderSplitText
+    );
+    await setFolderAgentAccess(dirExtSplitOld, 'Open', true);
+    await sleep(30);
+    const oldHalfTime = new Date(Date.now() - 60_000);
+    await atomicWriteFile(pSplitOld, '# SplitOld\n\nKeep this.\nOlder other half.\n', 'utf8');
+    await fs.utimes(pSplitOld, oldHalfTime, oldHalfTime);
+    const passSplitOld = await reconcileSyncArchive(dirExtSplitOld, { autoMerge: true, cleanCache: false, force: true });
+    assert.equal(passSplitOld.conflicts.length, 1, 'older-written late half missing words must restore side by side');
+    const splitRestoredRel = passSplitOld.conflicts[0].otherRelPath;
+    const splitRestoredAbs = path.join(dirExtSplitOld, ...splitRestoredRel.split('/'));
     assert.match(await fs.readFile(splitRestoredAbs, 'utf8'), /Older half sentence preserved/, 'older words stay side by side');
     const splitNoteRel = splitRestoredRel.slice('memory/notes/'.length);
-    assert.equal(await isNoteAllowedForAgents(dirExtSplitNow, splitNoteRel), false, 'restored copy stays closed in settings until settled');
+    assert.equal(await isNoteAllowedForAgents(dirExtSplitOld, splitNoteRel), false, 'restored copy stays closed in settings until settled');
 
     // (d) Delete the note on the other computer (file gone from disk) -> nothing restored
     const dirExtDel = path.join(root, 'ord-ext-del');
@@ -482,7 +511,21 @@ try {
     const passReword = await reconcileSyncArchive(dirMarksReword, { autoMerge: true, cleanCache: false, force: true });
     assert.equal(passReword.conflicts.length, 0, 'reworded record with same id must not restore retired jsonl copy');
 
-    // Sync half of notes/w-book.jsonl missing record a-mark-2 restores even when stamped with present time
+    // Later external deletion of a record in notes/w-book.jsonl (present mtime) brings nothing back
+    const dirMarksDelExt = path.join(root, 'ord-marks-del-ext');
+    const { pAbs: pMarksDelExt } = await retirePair(
+      dirMarksDelExt,
+      'notes/w-book.jsonl',
+      'notes/w-book.sync-conflict-20261229-120000-MAC01.jsonl',
+      marksText
+    );
+    await sleep(30);
+    await atomicWriteFile(pMarksDelExt, `${JSON.stringify(mark1)}\n`, 'utf8');
+    const passMarksDelExt = await reconcileSyncArchive(dirMarksDelExt, { autoMerge: true, cleanCache: false, force: true });
+    assert.equal(passMarksDelExt.conflicts.length, 0, 'later external jsonl deletion must not create conflict');
+    assert.equal((await fs.readFile(pMarksDelExt, 'utf8')).includes('a-mark-2'), false, 'deleted highlight stays deleted on later external edit');
+
+    // Older-written sync half of notes/w-book.jsonl missing record a-mark-2 DOES restore
     const dirMarksSync = path.join(root, 'ord-marks-sync-half');
     const { pAbs: pMarksSync } = await retirePair(
       dirMarksSync,
@@ -490,12 +533,12 @@ try {
       'notes/w-book.sync-conflict-20261229-120000-MAC01.jsonl',
       marksText
     );
-    await sleep(30);
     await atomicWriteFile(pMarksSync, `${JSON.stringify(mark1)}\n`, 'utf8');
+    await fs.utimes(pMarksSync, earlierTime, earlierTime);
     const passMarksSync = await reconcileSyncArchive(dirMarksSync, { autoMerge: true, cleanCache: false, force: true });
     assert.equal(passMarksSync.conflicts.length, 0, 'restored jsonl copy is record-merged back cleanly');
     const mergedMarks = await fs.readFile(pMarksSync, 'utf8');
-    assert.ok(mergedMarks.includes('a-mark-2'), 'missing highlight record id is recovered regardless of file clock');
+    assert.ok(mergedMarks.includes('a-mark-2'), 'missing highlight record id from older sync half is recovered');
   });
 
   await check('settling an already-present settings copy keeps arriving subfolders waiting and skips brand-new identical settings copies', async () => {
@@ -836,6 +879,243 @@ try {
     assert.deepEqual(openEntries.sort(), ['MovedAway.md', 'Original.md']);
     assert.equal(await fs.readFile(moved, 'utf8'), originalText);
     setIdenticalCopyQuietMs(null);
+  });
+
+  await check('ordinary external edits to a note, a day, and a chapter bring nothing back whether the app is not running or running', async () => {
+    // --- App NOT running: note, day entry, and chapter ---
+    const offlineCases = [
+      {
+        label: 'note',
+        dir: path.join(root, 'ext-offline-note'),
+        rel: 'memory/notes/Open/Plan.md',
+        copyRel: 'memory/notes/Open/Plan.sync-conflict-20261229-120000-MAC01.md',
+        before: '# Plan\n\nFix teh typo here.\nRemove this obsolete line.\n',
+        after: '# Plan\n\nFix the typo here.\n',
+      },
+      {
+        label: 'day',
+        dir: path.join(root, 'ext-offline-day'),
+        rel: 'memory/yours/2026-12-28-journal.md',
+        copyRel: 'memory/yours/2026-12-28-journal.sync-conflict-20261229-120000-MAC01.md',
+        before: '---\nid: h-2026-12-28\ndate: 2026-12-28\ntitle: 2026-12-28\nkind: journal\n---\n\nWalked by teh pier.\nLine deleted on other computer.\n',
+        after: '---\nid: h-2026-12-28\ndate: 2026-12-28\ntitle: 2026-12-28\nkind: journal\n---\n\nWalked by the pier.\n',
+      },
+      {
+        label: 'chapter',
+        dir: path.join(root, 'ext-offline-chapter'),
+        rel: 'manuscripts/ms-novel/01-opening.md',
+        copyRel: 'manuscripts/ms-novel/01-opening.sync-conflict-20261229-120000-MAC01.md',
+        before: '# Opening\n\nFirst draft sentnce.\nCut paragraph from chapter.\n',
+        after: '# Opening\n\nFirst draft sentence.\n',
+      },
+    ];
+
+    for (const c of offlineCases) {
+      await ensureArchiveLayout(c.dir);
+      const pAbs = path.join(c.dir, ...c.rel.split('/'));
+      const cAbs = path.join(c.dir, ...c.copyRel.split('/'));
+      await atomicWriteFile(pAbs, c.before, 'utf8');
+      await atomicWriteFile(cAbs, c.before, 'utf8');
+      setIdenticalCopyQuietMs(50);
+      try {
+        await reconcileSyncArchive(c.dir, { autoMerge: true, cleanCache: false, force: true });
+        await sleep(70);
+        await reconcileSyncArchive(c.dir, { autoMerge: true, cleanCache: false, force: true });
+        assert.equal(await exists(cAbs), false, `${c.label} (offline): identical copy retired to .trash/`);
+      } finally {
+        setIdenticalCopyQuietMs(null);
+      }
+      await sleep(30);
+      await atomicWriteFile(pAbs, c.after, 'utf8');
+      const pass = await reconcileSyncArchive(c.dir, { autoMerge: true, cleanCache: false, force: true });
+      assert.equal(pass.conflicts.length, 0, `${c.label} (offline): external edit must not bring retired copy back`);
+      const folderAbs = path.dirname(pAbs);
+      assert.deepEqual(
+        (await fs.readdir(folderAbs)).filter((f) => !f.startsWith('.') && f.endsWith('.md')),
+        [path.basename(pAbs)],
+        `${c.label} (offline): no conflict copy restored beside original`
+      );
+      assert.equal(await fs.readFile(pAbs, 'utf8'), c.after, `${c.label} (offline): edited words preserved`);
+    }
+
+    // Older-written late half for a day and a chapter still restores side by side.
+    for (const c of [
+      {
+        label: 'day',
+        dir: path.join(root, 'ext-older-day'),
+        rel: 'memory/yours/2026-12-27-journal.md',
+        copyRel: 'memory/yours/2026-12-27-journal.sync-conflict-20261229-120000-MAC01.md',
+        before: '---\nid: h-2026-12-27\ndate: 2026-12-27\ntitle: 2026-12-27\nkind: journal\n---\n\nWords from laptop half.\n',
+        olderHalf: '---\nid: h-2026-12-27\ndate: 2026-12-27\ntitle: 2026-12-27\nkind: journal\n---\n\nWords from desktop half.\n',
+      },
+      {
+        label: 'chapter',
+        dir: path.join(root, 'ext-older-chapter'),
+        rel: 'manuscripts/ms-novel/02-harbor.md',
+        copyRel: 'manuscripts/ms-novel/02-harbor.sync-conflict-20261229-120000-MAC01.md',
+        before: '# Harbor\n\nLaptop paragraph to preserve.\n',
+        olderHalf: '# Harbor\n\nDesktop paragraph arriving late.\n',
+      },
+    ]) {
+      await ensureArchiveLayout(c.dir);
+      const pAbs = path.join(c.dir, ...c.rel.split('/'));
+      const cAbs = path.join(c.dir, ...c.copyRel.split('/'));
+      await atomicWriteFile(pAbs, c.before, 'utf8');
+      await atomicWriteFile(cAbs, c.before, 'utf8');
+      setIdenticalCopyQuietMs(50);
+      try {
+        await reconcileSyncArchive(c.dir, { autoMerge: true, cleanCache: false, force: true });
+        await sleep(70);
+        await reconcileSyncArchive(c.dir, { autoMerge: true, cleanCache: false, force: true });
+        assert.equal(await exists(cAbs), false, `${c.label} (older half): identical copy retired`);
+      } finally {
+        setIdenticalCopyQuietMs(null);
+      }
+      const olderTime = new Date(Date.now() - 60_000);
+      await atomicWriteFile(pAbs, c.olderHalf, 'utf8');
+      await fs.utimes(pAbs, olderTime, olderTime);
+      const pass = await reconcileSyncArchive(c.dir, { autoMerge: true, cleanCache: false, force: true });
+      assert.equal(pass.conflicts.length, 1, `${c.label} (older half): late older half must restore side by side`);
+      const restoredAbs = path.join(c.dir, ...pass.conflicts[0].otherRelPath.split('/'));
+      assert.equal(await fs.readFile(restoredAbs, 'utf8'), c.before, `${c.label} (older half): retired words recovered`);
+    }
+
+    // --- App RUNNING: note (saved in app before), day entry (saved in app before), and chapter (saved in app before) ---
+    const dirLive = path.join(root, 'ext-running-all');
+    await ensureArchiveLayout(dirLive);
+    // Seed a note and a day entry on disk, then edit both in the running app before the sync copies arrive.
+    const noteRel = 'Open/LivePlan.md';
+    const noteAbs = path.join(dirLive, 'memory', 'notes', 'Open', 'LivePlan.md');
+    const noteCopyAbs = path.join(dirLive, 'memory', 'notes', 'Open', 'LivePlan.sync-conflict-20261229-120000-MAC01.md');
+    await atomicWriteFile(noteAbs, '# LivePlan\n\nInitial seed.\n', 'utf8');
+
+    const dayId = 'h-live-2026-12-28';
+    const dayAbs = path.join(dirLive, 'memory', 'yours', '2026-12-28-live.md');
+    const dayCopyAbs = path.join(dirLive, 'memory', 'yours', '2026-12-28-live.sync-conflict-20261229-120000-MAC01.md');
+    const dayHead = `---\nid: ${dayId}\ndate: 2026-12-28\ntitle: 2026-12-28\nkind: journal\n---\n\n`;
+    await atomicWriteFile(dayAbs, `${dayHead}Initial day seed.\n`, 'utf8');
+
+    srv = await startServer({ archiveDir: dirLive, port: 0 });
+    setIdenticalCopyQuietMs(50);
+    try {
+      const base = `http://${srv.host}:${srv.port}`;
+      const headers = { 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' };
+      const scan = async () => {
+        const res = await fetch(`${base}/api/sync/scan`, { method: 'POST', headers });
+        assert.equal(res.status, 200);
+        return res.json();
+      };
+
+      // 1. Save note in running app, drop identical copy, retire via running server, then edit from outside.
+      const gotNote = await (await fetch(`${base}/api/notes/file?path=${encodeURIComponent(noteRel)}`, { headers })).json();
+      const noteBefore = '# LivePlan\n\nSaved in app with teh typo.\nLine to delete outside.\n';
+      const putNote = await fetch(`${base}/api/notes/file`, {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ path: noteRel, content: noteBefore, expectedRev: gotNote.note.rev }),
+      });
+      assert.equal(putNote.status, 200);
+      await putNote.text();
+
+      // 2. Save day entry in running app.
+      const dayBeforeBody = 'Saved in app with teh typo.\nDay line to delete outside.\n';
+      const putDay = await fetch(`${base}/api/memory/${dayId}`, {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ body: dayBeforeBody, was: 'Initial day seed.\n' }),
+      });
+      assert.equal(putDay.status, 200);
+      await putDay.text();
+
+      // 3. Create manuscript and save chapter 1 in running app.
+      const createMs = await fetch(`${base}/api/manuscripts`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ title: 'Live Novel' }),
+      });
+      assert.equal(createMs.status, 201);
+      const { manuscript } = await createMs.json();
+      const msId = manuscript.id;
+      const draftBefore = await (await fetch(`${base}/api/manuscripts/${msId}/draft`, { headers })).json();
+      const chBefore = 'Saved chapter with teh typo.\nParagraph to delete outside.\n';
+      const putCh = await fetch(`${base}/api/manuscripts/${msId}/draft`, {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({
+          base: { '1': null },
+          order: [{ n: 1, title: 'Opening' }],
+          texts: { '1': chBefore },
+          orderRev: draftBefore.orderRev,
+        }),
+      });
+      assert.equal(putCh.status, 200);
+      await putCh.text();
+      const draftSaved = await (await fetch(`${base}/api/manuscripts/${msId}/draft`, { headers })).json();
+      const ch1 = draftSaved.manuscript.chapters[0];
+      assert.ok(ch1?.file, 'chapter file exists on disk');
+      const chFile = ch1.file;
+      const chAbs = path.join(dirLive, 'manuscripts', msId, chFile);
+      const chStem = chFile.replace(/\.md$/i, '');
+      const chCopyAbs = path.join(dirLive, 'manuscripts', msId, `${chStem}.sync-conflict-20261229-120000-MAC01.md`);
+
+      // Drop identical sync copies for all three files and let the hold retire them while the server runs.
+      const noteDiskBefore = await fs.readFile(noteAbs, 'utf8');
+      const dayDiskBefore = await fs.readFile(dayAbs, 'utf8');
+      const chDiskBefore = await fs.readFile(chAbs, 'utf8');
+      await atomicWriteFile(noteCopyAbs, noteDiskBefore, 'utf8');
+      await atomicWriteFile(dayCopyAbs, dayDiskBefore, 'utf8');
+      await atomicWriteFile(chCopyAbs, chDiskBefore, 'utf8');
+
+      const s1 = await scan();
+      assert.equal(s1.conflicts.length, 0, 'running app hides waiting identical copies');
+      assert.equal(await exists(noteCopyAbs), true);
+      assert.equal(await exists(dayCopyAbs), true);
+      assert.equal(await exists(chCopyAbs), true);
+
+      await sleep(70);
+      const s2 = await scan();
+      assert.equal(s2.conflicts.length, 0, 'running app retires waiting identical copies without conflicts');
+      assert.equal(await exists(noteCopyAbs), false, 'running app retired note copy');
+      assert.equal(await exists(dayCopyAbs), false, 'running app retired day copy');
+      assert.equal(await exists(chCopyAbs), false, 'running app retired chapter copy');
+
+      // Wait past skew, then make ordinary external edits (fixing typo + deleting a line) to all three on disk.
+      await sleep(30);
+      const noteAfter = '# LivePlan\n\nSaved in app with the typo.\n';
+      const dayAfterBody = 'Saved in app with the typo.\n';
+      const chAfter = 'Saved chapter with the typo.\n';
+      const chDiskAfter = chDiskBefore
+        .replace('Saved chapter with teh typo.', 'Saved chapter with the typo.')
+        .replace(/Paragraph to delete outside\.\r?\n?/g, '');
+      assert.notEqual(chDiskAfter, chDiskBefore, 'external chapter edit changed chapter bytes on disk');
+      await atomicWriteFile(noteAbs, noteAfter, 'utf8');
+      await atomicWriteFile(dayAbs, `${dayHead}${dayAfterBody}`, 'utf8');
+      await atomicWriteFile(chAbs, chDiskAfter, 'utf8');
+
+      const s3 = await scan();
+      assert.equal(s3.conflicts.length, 0, 'external edits to note, day, and chapter with app running must bring nothing back');
+      assert.deepEqual(await fs.readdir(path.join(dirLive, 'memory', 'notes', 'Open')), ['LivePlan.md']);
+      assert.deepEqual(await fs.readdir(path.join(dirLive, 'memory', 'yours')), ['2026-12-28-live.md']);
+      assert.deepEqual(
+        (await fs.readdir(path.join(dirLive, 'manuscripts', msId))).filter((f) => f.endsWith('.md')),
+        [chFile]
+      );
+
+      // Confirm the running app reads back the edited text cleanly for all three.
+      const noteAfterApi = await (await fetch(`${base}/api/notes/file?path=${encodeURIComponent(noteRel)}`, { headers })).json();
+      assert.equal(noteAfterApi.note.content, noteAfter, 'running app serves edited note');
+      const dayAfterApi = await (await fetch(`${base}/api/memory/${dayId}`, { headers })).json();
+      assert.equal(dayAfterApi.body, dayAfterBody, 'running app serves edited day entry');
+      const draftAfterApi = await (await fetch(`${base}/api/manuscripts/${msId}/draft`, { headers })).json();
+      const chTextAfter = (draftAfterApi.texts[String(ch1.n).padStart(2, '0')] || Object.values(draftAfterApi.texts)[0])?.text || '';
+      assert.match(chTextAfter, /Saved chapter with the typo\./, 'running app serves edited chapter');
+      assert.doesNotMatch(chTextAfter, /Paragraph to delete outside/, 'deleted chapter line stays deleted');
+    } finally {
+      setIdenticalCopyQuietMs(null);
+      await srv.close();
+      srv = null;
+      closeNoteIndex(dirLive);
+    }
   });
 } finally {
   setIdenticalCopyQuietMs(null);
