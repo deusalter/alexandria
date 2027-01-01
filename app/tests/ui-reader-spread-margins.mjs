@@ -286,7 +286,9 @@ await t.runner.check('narrow full-book pages keep saved Ask, taken agent notes, 
   // Reopen right-page Ask sign -> close by pressing beside it.
   await rightAskBtn.click();
   await pN.waitForSelector('.at-leaf.dl-leaf .dlg');
-  await pN.mouse.click(200, 120);
+  const leafBox = await pN.locator('.at-leaf.dl-leaf').boundingBox();
+  const besideX = leafBox && leafBox.x < 640 ? Math.min(1240, Math.round(leafBox.x + leafBox.width + 60)) : 200;
+  await pN.mouse.click(besideX, 120);
   await waitInPage(pN, () => !document.querySelector('.at-leaf.dl-leaf:not([hidden])') && !document.querySelector('.is-sign-open'), null, 'closed right Ask with press beside');
 
   // Open taken agent note sign -> opens margin-card-leaf, marks sign open, closes with Esc; two-agent sign closes with ×.
