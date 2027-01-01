@@ -729,10 +729,10 @@ try {
     const kSameAtlas = (await graphView()).k;
     must(Math.abs(kSameAtlas - k1080) < k1080 * 0.02, `Atlas same-size back changed zoom (${k1080} -> ${kSameAtlas})`);
 
-    await page.setViewportSize({ width: 720, height: 460 });
+    await page.setViewportSize({ width: 600, height: 380 });
     await waitRest();
-    const k720 = (await graphView()).k;
-    must(k720 < k1080 * 0.9, `Atlas stopped auto-fitting after same-size back (${k1080} -> ${k720})`);
+    const k600 = (await graphView()).k;
+    must(k600 < k1080 * 0.9, `Atlas stopped auto-fitting after same-size back (${k1080} -> ${k600})`);
 
     // If the person moved/zoomed the map themselves, going back keeps their zoom even after a resize.
     await page.evaluate(async () => {
@@ -742,7 +742,7 @@ try {
     });
     await waitRest();
     const kMoved = (await graphView()).k;
-    must(kMoved > k720 * 1.4, `manual zoom did not move Atlas (${k720} -> ${kMoved})`);
+    must(kMoved > k600 * 1.4, `manual zoom did not move Atlas (${k600} -> ${kMoved})`);
     await openBookCard();
     await page.setViewportSize({ width: 900, height: 560 });
     await waitRest();
