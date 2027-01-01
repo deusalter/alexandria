@@ -78,8 +78,8 @@ await check('line 39: Alt+C closes Type and reaches Contents after clicking a .f
       active: document.activeElement ? `${document.activeElement.tagName}.${document.activeElement.className}` : null,
       typeHidden: document.querySelector('.type-sheet')?.hidden,
       panelHidden: document.querySelector('.page-panel')?.hidden,
-      railFolded: document.documentElement.classList.contains('rail-folded'),
-      railPeeking: document.documentElement.classList.contains('rail-peeking'),
+      railFolded: document.documentElement.dataset.railFolded === 'true',
+      railPeeking: document.documentElement.dataset.railPeek === 'true',
       railChs: document.querySelectorAll('#rail-here .rh-ch').length,
       nav: document.documentElement.dataset.nav,
     }));
@@ -114,12 +114,12 @@ await check('line 39: Alt+C closes Type and reaches Contents after clicking a .f
   await pLeft.waitForSelector('#rail-fold');
   // In Reader, first click floats the bar, second click keeps (docks) it open.
   for (let i = 0; i < 2; i++) {
-    if (await pLeft.evaluate(() => document.documentElement.classList.contains('rail-folded'))) {
+    if (await pLeft.evaluate(() => document.documentElement.dataset.railFolded === 'true')) {
       await pLeft.click('#rail-fold');
       await pLeft.waitForTimeout(80);
     }
   }
-  await pLeft.waitForFunction(() => !document.documentElement.classList.contains('rail-folded') && document.querySelectorAll('#rail-here .rh-ch').length > 0).catch(diag(pLeft, 'left-dock-rail'));
+  await pLeft.waitForFunction(() => document.documentElement.dataset.railFolded !== 'true' && document.querySelectorAll('#rail-here .rh-ch').length > 0).catch(diag(pLeft, 'left-dock-rail'));
   await pLeft.keyboard.press('y');
   await pLeft.waitForSelector('.type-sheet:not([hidden]) .face-option');
   await pLeft.locator('.type-sheet .face-option').nth(1).click();
