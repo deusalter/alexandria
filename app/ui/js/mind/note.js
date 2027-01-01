@@ -241,14 +241,16 @@ export async function note(P, at) {
     }
     heading.textContent = title.value.trim() || hint || 'Untitled';
   };
-  let keepaliveSent = null;
+  let keepaliveSent = null, visKeepaliveSent = null;
+  const utf8Len = s => new TextEncoder().encode(s).length;
   const putSig = (path, moveTo, text) => 'PUT:' + path + ':' + (moveTo || '') + ':' + text;
+  const clearKeepalive = () => { keepaliveSent = visKeepaliveSent = null; };
   const body = sheet({
     text: mine ? mine.text : n.content,
     ctx,
     prompt: 'Write',
     onChange: (_text, opts) => {
-      keepaliveSent = null;
+      clearKeepalive();
       names.sync();
       if (untitled && !title.value.trim()) fit();
       clearTimeout(timer);
@@ -321,7 +323,7 @@ export async function note(P, at) {
   const say = (own, again) => {
     const now = withName(begun, title.value.trim().replace(/\s+/g, ' '));
     if (again && now.text === begun.says) return;
-    keepaliveSent = null;
+    clearKeepalive();
     begun.says = now.text;
     if (!P.path) given = now.text;
     body.fill(now.text, now.at, own, again);
@@ -504,8 +506,8 @@ export async function note(P, at) {
         ...(rev ? { expectedRev: rev } : {}),
         ...(applyClosed ? { startClosed: true } : {}),
       };
-      const ka = Boolean(opts.keepalive && JSON.stringify(payload).length < 60000);
-      if (ka) keepaliveSent = putSig(P.path, '', text);
+      const ka = Boolean(opts.keepalive && utf8Len(JSON.stringify(payload)) < 60000);
+      if (ka) visKeepaliveSent = putSig(P.path, '', text);
       const s = await api('PUT', '/api/notes/file', payload, ka ? { keepalive: true } : undefined).finally(() => (sent = null));
       late = false;
       if (applyClosed) {
@@ -926,14 +928,14 @@ export async function note(P, at) {
   let titleEdited = false;
   /** The name it had, before you wrote another. */
   function unnamed() {
-    keepaliveSent = null;
+    clearKeepalive();
     titleEdited = false;
     title.value = called();
     nameIn();
     fit();
   }
   title.addEventListener('focus', () => { titleEdited = false; });
-  title.addEventListener('input', () => { keepaliveSent = null; titleEdited = true; fit(); nameIn(); });
+  title.addEventListener('input', () => { clearKeepalive(); titleEdited = true; fit(); nameIn(); });
   title.addEventListener('keydown', e => {
     const down = e.key === 'ArrowDown' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && (
       title.selectionStart === title.value.length ||
@@ -1466,7 +1468,7 @@ export async function note(P, at) {
       };
       const bodyStr = JSON.stringify(payload);
       const sig = 'POST:' + P.folder + ':' + name + ':' + text;
-      if (!late && bodyStr.length < 60000) {
+      if ((!late || !allowPrompt) && utf8Len(bodyStr) < 60000) {
         if (keepaliveSent !== sig) {
           keepaliveSent = sig;
           fetch('/api/notes/file', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: bodyStr, keepalive: true }).catch(() => {});
@@ -1497,7 +1499,7 @@ export async function note(P, at) {
         clientKey: draftKey,
         ...(renamedTo ? { moveTo: renamedTo, updateLinks: true } : {}),
       });
-      const canKeepalive = !late && text.length <= 15000 && last.length < 60000;
+      const canKeepalive = (!late || !allowPrompt) && utf8Len(last) < 60000;
       if (canKeepalive) {
         const sig = putSig(targetPath, renamedTo, text);
         if (keepaliveSent !== sig) {
@@ -1537,7 +1539,7 @@ export async function note(P, at) {
       const sig = P.path
         ? (safe() && renamedTo ? 'MOVE:' + P.path + ':' + renamedTo : putSig(targetPath, renamedTo, text))
         : 'POST:' + P.folder + ':' + fileName(title.value) + ':' + text;
-      if (keepaliveSent === sig) return;
+      if (keepaliveSent === sig || visKeepaliveSent === sig) return;
       if (renamedTo) inTurn(() => rename(false, { keepOnFail: true }));
       else save({ keepalive: true });
     }
