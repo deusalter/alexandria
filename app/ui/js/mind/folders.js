@@ -728,10 +728,9 @@ export function column(P) {
         { class: 'nc-head' },
         h(
           'div',
-          { class: 'nc-top', role: 'group', 'aria-label': 'Move ' + moveLabel() + (P.folder ? ' to ' + stem(P.folder) : '') },
+          { class: 'nc-top nc-top-move', role: 'group', 'aria-label': 'Move ' + moveLabel() + (P.folder ? ' to ' + stem(P.folder) : '') },
           h('span', { class: 'nc-moving' }, moveLabel()),
-          b('Put it here', () => putHere(P), 'main'),
-          b('Cancel', cancelMoving),
+          h('div', { class: 'nc-move-acts' }, b('Put it here', () => putHere(P), 'main'), b('Cancel', cancelMoving)),
         ),
         h('div', { class: 'nc-dest-wrap' }, destInput),
       )

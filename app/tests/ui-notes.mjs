@@ -302,6 +302,21 @@ try {
     await page.click('.ns-head .nc-more');
     await page.click('.mind-menu >> text=/^Move$/');
     await page.waitForSelector('.nc-moving');
+    const moveGeom = await page.evaluate(() => {
+      const name = document.querySelector('.nc-moving');
+      const acts = document.querySelector('.nc-move-acts');
+      const put = acts?.querySelector('button');
+      const cancel = acts?.querySelectorAll('button')[1];
+      return {
+        text: name?.textContent,
+        overflow: name ? name.scrollWidth > name.clientWidth + 1 : true,
+        nameRect: name?.getBoundingClientRect(),
+        putRect: put?.getBoundingClientRect(),
+        cancelRect: cancel?.getBoundingClientRect(),
+      };
+    });
+    must(moveGeom.text === 'Sunny wall' && !moveGeom.overflow, `Move header must show whole note name (${JSON.stringify(moveGeom)})`);
+    must(moveGeom.putRect && moveGeom.cancelRect && moveGeom.putRect.top >= moveGeom.nameRect.bottom - 1 && Math.abs(moveGeom.putRect.top - moveGeom.cancelRect.top) < 6, `Put it here and Cancel stand on one row under the name (${JSON.stringify(moveGeom)})`);
     await row('.nc-dir', 'Beds').click();
     await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/f/Garden/Beds');
     await page.click('text=Put it here');
