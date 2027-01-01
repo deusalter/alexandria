@@ -116,8 +116,12 @@ await t.runner.check('spread notes start on their own page side without jumping,
   });
   equal([afterKeyEsc.isMark, afterKeyEsc.quiet, afterKeyEsc.outline, afterKeyEsc.tetherRight, afterKeyEsc.signs],
     [true, false, 'solid', 1, 0], 'keyboard Esc lands visibly on the marked sentence, right tether, no signs');
-  await p.keyboard.press('j');
-  await p.waitForFunction(() => document.activeElement?.matches?.('[data-block]'));
+  // An empty keyboard note returns focus to the paragraph itself, which shows the short start mark (not a full box-shadow).
+  await select(p, target.id, 'outer mole');
+  await p.keyboard.press('n');
+  await p.waitForFunction(() => document.activeElement?.classList.contains('nt'));
+  await p.keyboard.press('Escape');
+  await p.waitForFunction((id) => document.activeElement?.dataset.block === id, target.id);
   const afterKeyMove = await p.evaluate(() => {
     const el = document.activeElement, s = getComputedStyle(el);
     return { bg: s.backgroundImage, size: s.backgroundSize, shadow: s.boxShadow, outline: s.outlineStyle };

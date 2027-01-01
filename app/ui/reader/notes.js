@@ -57,7 +57,21 @@ export function makeNotes(o) {
       const mark = find();
       if (!mark || !now().trim() || (flow().type.turned && !page.seen(mark))) return;
       mark.tabIndex = -1;
-      if (quiet) { mark.dataset.quietFocus = ''; mark.addEventListener('focusout', () => delete mark.dataset.quietFocus, { once: true }); }
+      if (mark._quietWake) { mark.removeEventListener('focusout', mark._quietWake); mark.removeEventListener('keydown', mark._quietWake); mark._quietWake = null; }
+      delete mark.dataset.quietFocus;
+      if (quiet) {
+        mark.dataset.quietFocus = '';
+        const wake = (e) => {
+          if (e.type === 'keydown' && /^(Escape|Shift|Control|Alt|Meta|ArrowLeft|ArrowRight|PageUp|PageDown| )$/.test(e.key)) return;
+          delete mark.dataset.quietFocus;
+          mark.removeEventListener('focusout', wake);
+          mark.removeEventListener('keydown', wake);
+          if (mark._quietWake === wake) mark._quietWake = null;
+        };
+        mark._quietWake = wake;
+        mark.addEventListener('focusout', wake);
+        mark.addEventListener('keydown', wake);
+      }
       mark.focus({ preventScroll: true });
     };
     el.addEventListener('pointerenter', () => lit(true)); el.addEventListener('pointerleave', () => lit(false));
