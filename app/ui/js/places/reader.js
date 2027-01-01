@@ -218,6 +218,7 @@ const context = (shell, { trial = false } = {}) => ({
   replace: (address, more) => { if (trial || state.route.surface !== 'reader') return; shell.replace(address, more); if (now) now.arg = state.route.arg; },
   push: (address, more) => { if (trial || state.route.surface !== 'reader') return; shell.push(address, more); if (now) now.arg = state.route.arg; },
   back: () => shell.back(),
+  canGoBack: () => Boolean(behind()),
   canStepBack: (textId) => { const p = behind(); return Boolean(p && p.hash === '#reader/' + textId); },
   readOn: trial ? () => null : readOn,
   readThrough: trial ? () => {} : readThrough,
