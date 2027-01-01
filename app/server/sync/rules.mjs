@@ -18,6 +18,7 @@ import {
   checkRulesCopyReady,
   formatStampIso,
   hashRulesText,
+  isSupersededByClosedFolder,
   parseStampMs,
   pruneRulesCopyHold,
   recordOwnRulesFileHash,
@@ -115,8 +116,11 @@ export function mergeRulesSources(rawDocs, journal = null, { includeJournalOpen 
 
   const items = new Map();
   const itemSources = new Map();
+  const maxClosedStampByKey = new Map();
   const addItem = (x, srcIdx) => {
     const k = keyOf(x.ref);
+    const cs = parseStampMs(x.closedAt);
+    if (cs > (maxClosedStampByKey.get(k) || 0)) maxClosedStampByKey.set(k, cs);
     const was = items.get(k);
     if (was && itemSources.get(k) === srcIdx && srcIdx >= 0 && !isOne(was, x) && (was.numbered || x.numbered)) {
       let extraKey = `${k}\0${items.size}`;
@@ -193,6 +197,20 @@ export function mergeRulesSources(rawDocs, journal = null, { includeJournalOpen 
     }
   }
 
+  // 3b. One rule for journal, `allow`, and `opened` alike: an opening older than (or equal to)
+  //     the `closedAt` of a closed folder that contains it does not count.
+  const winningClosedByKey = new Map();
+  for (const item of items.values()) {
+    const rk = ruleKeyOf(item.ref);
+    const s = Math.max(parseStampMs(item.closedAt), maxClosedStampByKey.get(keyOf(item.ref)) || 0);
+    if (s > (winningClosedByKey.get(rk) || 0)) winningClosedByKey.set(rk, s);
+  }
+  for (const [rk, openRec] of [...bestOpenByKey.entries()]) {
+    if (isSupersededByClosedFolder(rk, openRec.stamp, winningClosedByKey)) {
+      bestOpenByKey.delete(rk);
+    }
+  }
+
   // 4. Build `allow`:
   //    (a) Stamped winning open entries carrying an `allowEntry` override older closed copies.
   //    (b) Unstamped `allow` entries (legacy / ensureSharedNotesClosedOnce) require agreement across docs.
@@ -206,6 +224,7 @@ export function mergeRulesSources(rawDocs, journal = null, { includeJournalOpen 
   if (docs.length === 1) {
     for (const x of docs[0].allow) {
       if (parseStampMs(x.openedAt) > 0) continue;
+      if (isSupersededByClosedFolder(x.ref, 0, winningClosedByKey)) continue;
       if (!allow.has(openOf(x.ref)) && !items.has(keyOf(x.ref))) {
         allow.set(openOf(x.ref), x);
       }
@@ -216,6 +235,7 @@ export function mergeRulesSources(rawDocs, journal = null, { includeJournalOpen 
     for (let i = 0; i < docs.length; i += 1) {
       for (const x of docs[i].allow) {
         if (parseStampMs(x.openedAt) > 0) continue;
+        if (isSupersededByClosedFolder(x.ref, 0, winningClosedByKey)) continue;
         const ok = openOf(x.ref);
         if (allow.has(ok) || items.has(keyOf(x.ref))) continue;
         if (isFiled(x.ref)) {
@@ -355,6 +375,19 @@ function normalizeRulesForCompare(doc) {
   return out;
 }
 
+function hasSupersededAllow(doc) {
+  if (!Array.isArray(doc?.allow) || !doc.allow.length || !Array.isArray(doc?.items) || !doc.items.length) return false;
+  const closedByKey = new Map();
+  for (const item of doc.items) {
+    if (!item || typeof item.ref !== 'string') continue;
+    const rk = ruleKeyOf(item.ref);
+    const s = parseStampMs(item.closedAt);
+    if (s > (closedByKey.get(rk) || 0)) closedByKey.set(rk, s);
+  }
+  if (!closedByKey.size) return false;
+  return doc.allow.some((x) => x && typeof x.ref === 'string' && isSupersededByClosedFolder(x.ref, parseStampMs(x.openedAt), closedByKey));
+}
+
 /** What is written: the `rules` of every computer as one, or null, and the `copies` that lie beside the file; `two` when it is two in one. */
 async function readAll(archiveDir) {
   const file = safeResolve(archiveDir, ...RULES_REL.split('/'));
@@ -419,7 +452,7 @@ async function readAll(archiveDir) {
   if (mainReadable) {
     const hasJournalEntries = Boolean(journal && Object.keys(journal.entries || {}).length > 0);
     const hasOpenedMarks = Boolean(isObject(mainParsed?.opened) && Object.keys(mainParsed.opened).length > 0);
-    if (!two && copyDocs.length === 0 && !hasJournalEntries && !hasOpenedMarks) {
+    if (!two && copyDocs.length === 0 && !hasJournalEntries && !hasOpenedMarks && !hasSupersededAllow(mainParsed)) {
       return { file, mainParsed, mainReadable: true, hasUnreadableCopy, rules: mainParsed, copies, copyDocs, two, needsWrite: false };
     }
     const rules = mergeRulesSources(readableDocs, journal, { includeJournalOpen: true });

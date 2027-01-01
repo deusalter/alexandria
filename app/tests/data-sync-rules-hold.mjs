@@ -15,6 +15,7 @@ import { atomicWriteFile, atomicWriteJson } from '../server/fs-atomic.mjs';
 import { startServer } from '../server/index.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import {
+  evaluateAgentAccess,
   isFolderAllowedForAgents,
   isNoteAllowedForAgents,
   readPrivacyDoc,
@@ -23,7 +24,7 @@ import {
 } from '../server/notes/privacy.mjs';
 import { moveNoteOrFolder } from '../server/notes/store.mjs';
 import { learnNoteRules } from '../server/notes/moved-outside.mjs';
-import { setExclusion } from '../server/memory/privacy.mjs';
+import { setAllowance, setExclusion } from '../server/memory/privacy.mjs';
 import { settingsPending } from '../server/sync/archive-meta.mjs';
 import { reconcileSyncArchive } from '../server/sync/engine.mjs';
 import { mergeRulesSources, settleRules } from '../server/sync/rules.mjs';
@@ -31,10 +32,12 @@ import {
   applyPressToDocAndJournal,
   clearRulesCopyHold,
   emptyJournal,
+  formatStampIso,
   hashRulesText,
   retireJournalFromExternalDocs,
   ruleKeyOf,
   rulesJournalPath,
+  sameChapterRule,
   setRulesCopyQuietMs,
 } from '../server/sync/rules-journal.mjs';
 
@@ -1038,6 +1041,476 @@ try {
     const trashEntries = await fs.readdir(path.join(dir, '.trash')).catch(() => []);
     assert.deepEqual(trashEntries, [], 'nothing put in .trash when there is no second settings copy');
     closeNoteIndex(dir);
+  });
+
+  await check('complete outcome table: same path, containing folder vs inner entry, and chapter numbers', async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const T0 = Date.UTC(2026, 0, 1, 10, 0, 0);
+    const iso = (ms) => formatStampIso(ms);
+    const item = (ref, closedMs, extra = {}) => ({
+      ref,
+      kind: ref.startsWith('note-folder:') ? 'note-folder' : ref.startsWith('note:') ? 'linked-note' : ref.startsWith('all:') ? 'scope' : 'chapter',
+      label: ref,
+      added: '2026-01-01',
+      ...(closedMs > 0 ? { closedAt: iso(closedMs) } : {}),
+      ...extra,
+    });
+    const allow = (ref, openedMs, extra = {}) => ({
+      ref,
+      kind: ref.startsWith('note-folder:') ? 'note-folder' : ref.startsWith('note:') ? 'linked-note' : 'item',
+      label: ref,
+      added: '2026-01-01',
+      ...(openedMs > 0 ? { openedAt: iso(openedMs) } : {}),
+      ...extra,
+    });
+    const makeDoc = ({ items = [], allow: al = [], opened = null, updatedMs = T0 } = {}) => ({
+      version: 1,
+      updated: iso(updatedMs),
+      items,
+      allow: al,
+      allowedUnisolatedAgents: [],
+      ...(opened ? { opened } : {}),
+    });
+    const jClose = (ref, stamp, extra = {}) => ({
+      version: 2,
+      highWater: stamp,
+      entries: { [ruleKeyOf(ref)]: { ref, state: 'closed', stamp, entry: item(ref, stamp, extra) } },
+      ownHashes: [],
+    });
+    const jOpen = (ref, stamp, allowEntry = null, extra = {}) => ({
+      version: 2,
+      highWater: stamp,
+      entries: {
+        [ruleKeyOf(ref)]: {
+          ref,
+          state: 'open',
+          stamp,
+          ...(allowEntry ? { allowEntry } : {}),
+          ...extra,
+        },
+      },
+      ownHashes: [],
+    });
+    const isAllowed = (doc, rel, isFolder = true) => evaluateAgentAccess(doc, rel, { isFolder }).allowed;
+
+    // --- Group A: Same path P ---
+    const P = 'note-folder:Garnet';
+    const PK = ruleKeyOf(P);
+    // A1: A closes P (t1), stale B file without P replaces or arrives as copy -> P stays set
+    {
+      const j = jClose(P, T0 + 1000);
+      const staleB = makeDoc({});
+      const r1 = retireJournalFromExternalDocs(j, [{ doc: staleB, hash: 'b1' }]);
+      assert.ok(r1.journal.entries[PK], 'A1: stale file must not retire journal');
+      const m = mergeRulesSources([staleB], r1.journal);
+      assert.equal(isAllowed(m, 'Garnet'), false, 'A1: P holds');
+    }
+    // A2 / A3: A closes P (t1), B opens P (t2 > t1) -> open & journal retires
+    {
+      const j = jClose(P, T0 + 1000);
+      const docB = makeDoc({ opened: { [PK]: iso(T0 + 2000) }, updatedMs: T0 + 2000 });
+      const r = retireJournalFromExternalDocs(j, [{ doc: docB, hash: 'b2' }]);
+      assert.equal(r.journal.entries[PK], undefined, 'A2/A3: newer open retires journal');
+      const m = mergeRulesSources([docB, makeDoc({ items: [item(P, T0 + 1000)] })], r.journal);
+      assert.equal(isAllowed(m, 'Garnet'), true, 'A2/A3: newer open wins');
+    }
+    // A4: A closes P (t2), stale B open (t1 < t2) -> stays set & journal kept
+    {
+      const j = jClose(P, T0 + 2000);
+      const docB = makeDoc({ opened: { [PK]: iso(T0 + 1000) }, updatedMs: T0 + 1000 });
+      const r = retireJournalFromExternalDocs(j, [{ doc: docB, hash: 'b4' }]);
+      assert.ok(r.journal.entries[PK], 'A4: older open does not retire journal');
+      const m = mergeRulesSources([docB], r.journal);
+      assert.equal(isAllowed(m, 'Garnet'), false, 'A4: newer set wins');
+    }
+    // A5: Equal stamps (t1 === t1) -> set wins
+    {
+      const j = jClose(P, T0 + 1000);
+      const docB = makeDoc({ opened: { [PK]: iso(T0 + 1000) } });
+      const m = mergeRulesSources([docB], j);
+      assert.equal(isAllowed(m, 'Garnet'), false, 'A5: tie keeps set');
+    }
+    // A6: A opens P (t2), stale B set (t1 < t2) -> open wins & journal kept
+    {
+      const j = jOpen(P, T0 + 2000);
+      const docB = makeDoc({ items: [item(P, T0 + 1000)] });
+      const r = retireJournalFromExternalDocs(j, [{ doc: docB, hash: 'b6' }]);
+      assert.ok(r.journal.entries[PK], 'A6: older set does not retire open journal');
+      const m = mergeRulesSources([docB], r.journal);
+      assert.equal(isAllowed(m, 'Garnet'), true, 'A6: newer open wins');
+    }
+    // A7 / A8: A opens P (t2), B sets P (t3 > t2) -> set wins & journal retires (now and +31d)
+    for (const delta of [1000, 31 * DAY]) {
+      const j = jOpen(P, T0 + 2000);
+      const docB = makeDoc({ items: [item(P, T0 + 2000 + delta)] });
+      const r = retireJournalFromExternalDocs(j, [{ doc: docB, hash: `b7-${delta}` }]);
+      assert.equal(r.journal.entries[PK], undefined, `A7/A8 (${delta}): newer set retires open journal`);
+      const m = mergeRulesSources([docB], r.journal);
+      assert.equal(isAllowed(m, 'Garnet'), false, `A7/A8 (${delta}): newer set wins`);
+    }
+    // A9: A opens P (t2), B sets P (t2 === t2) -> set wins & journal retires
+    {
+      const j = jOpen(P, T0 + 2000);
+      const docB = makeDoc({ items: [item(P, T0 + 2000)] });
+      const r = retireJournalFromExternalDocs(j, [{ doc: docB, hash: 'b9' }]);
+      assert.equal(r.journal.entries[PK], undefined, 'A9: equal set retires open journal');
+      const m = mergeRulesSources([docB], r.journal);
+      assert.equal(isAllowed(m, 'Garnet'), false, 'A9: tie keeps set');
+    }
+    // A10: A opens P (t2), B has unstamped set (older version) -> set wins
+    {
+      const j = jOpen(P, T0 + 2000);
+      const docB = makeDoc({ items: [item(P, 0)] });
+      const r = retireJournalFromExternalDocs(j, [{ doc: docB, hash: 'b10' }]);
+      assert.equal(r.journal.entries[PK], undefined, 'A10: unstamped set retires open journal');
+      const m = mergeRulesSources([docB], r.journal);
+      assert.equal(isAllowed(m, 'Garnet'), false, 'A10: unstamped set wins');
+    }
+    // A11: Both set P -> stays set
+    {
+      const m = mergeRulesSources(
+        [makeDoc({ items: [item(P, T0 + 1000)] }), makeDoc({ items: [item(P, T0 + 3000)] })],
+        null
+      );
+      assert.equal(isAllowed(m, 'Garnet'), false, 'A11: both set');
+      assert.equal(m.items[0].closedAt, iso(T0 + 3000), 'A11: keeps max stamp');
+    }
+    // A12 / A13: Main file unreadable (includeJournalOpen: false)
+    {
+      const mClose = mergeRulesSources([], jClose(P, T0 + 1000), { includeJournalOpen: false });
+      assert.equal(isAllowed(mClose, 'Garnet'), false, 'A12: closed journal holds when main missing');
+      const mOpen = mergeRulesSources([makeDoc({ items: [item(P, T0 + 1000)] })], jOpen(P, T0 + 2000), {
+        includeJournalOpen: false,
+      });
+      assert.equal(isAllowed(mOpen, 'Garnet'), false, 'A13: open journal does not apply when main missing');
+    }
+
+    // --- Group B: Containing folder F vs inner folder / single note I ---
+    const F = 'note-folder:Garnet';
+    const SUB = 'note-folder:Garnet/Beryl';
+    const NOTE = 'note:Garnet/Diary.md';
+    for (const [label, innerRef, rel, isFolder] of [
+      ['inner folder', SUB, 'Garnet/Beryl', true],
+      ['single note', NOTE, 'Garnet/Diary.md', false],
+    ]) {
+      const IK = ruleKeyOf(innerRef);
+      // B1: F set at t1, I opened at t2 > t1 -> I open, rest of F set
+      {
+        const doc = makeDoc({ items: [item(F, T0 + 1000)], allow: [allow(innerRef, T0 + 2000)], opened: { [IK]: iso(T0 + 2000) } });
+        const m = mergeRulesSources([doc], jOpen(innerRef, T0 + 2000, allow(innerRef, T0 + 2000)));
+        assert.equal(isAllowed(m, 'Garnet'), false, `B1 (${label}): F stays set`);
+        assert.equal(isAllowed(m, rel, isFolder), true, `B1 (${label}): I open`);
+      }
+      // B2 & B3: F set at t1, I opened at t2, B opens F (t3) & sets F (t4 > t2), delivered now & +31d, both orders
+      for (const delta of [2000, 31 * DAY]) {
+        const t1 = T0 + 1000;
+        const t2 = T0 + 2000;
+        const t4 = t2 + delta;
+        const docA = makeDoc({ items: [item(F, t1)], allow: [allow(innerRef, t2)], opened: { [IK]: iso(t2) }, updatedMs: t2 });
+        const docB = makeDoc({ items: [item(F, t4)], allow: [], updatedMs: t4 }); // no opened mark at all!
+        const jA = jOpen(innerRef, t2, allow(innerRef, t2));
+        const jB = jClose(F, t4);
+
+        // B2: B's file arrives on A (replace main OR conflict copy)
+        const retA = retireJournalFromExternalDocs(jA, [{ doc: docB, hash: `b2-${delta}` }]);
+        assert.equal(retA.journal.entries[IK], undefined, `B2 (${label}, +${delta}): A's open journal retires`);
+        const mReplaceA = mergeRulesSources([docB], jA); // even BEFORE retirement, mergeRulesSources drops it!
+        assert.equal(isAllowed(mReplaceA, rel, isFolder), false, `B2 replace (${label}, +${delta}): I is set`);
+        assert.equal(mReplaceA.allow.length, 0, `B2 replace (${label}, +${delta}): no stale allow`);
+        assert.equal(mReplaceA.opened, undefined, `B2 replace (${label}, +${delta}): no stale opened`);
+        const mCopyA = mergeRulesSources([docA, docB], jA);
+        assert.equal(isAllowed(mCopyA, rel, isFolder), false, `B2 copy (${label}, +${delta}): I is set`);
+
+        // B3: A's stale file arrives on B (replace main while B has journal OR conflict copy)
+        const mReplaceB = mergeRulesSources([docA], jB);
+        assert.equal(isAllowed(mReplaceB, rel, isFolder), false, `B3 replace (${label}, +${delta}): I is set on B`);
+        assert.equal(mReplaceB.allow.length, 0, `B3 replace (${label}, +${delta}): allow dropped on B`);
+        const mCopyB = mergeRulesSources([docB, docA], jB);
+        assert.equal(isAllowed(mCopyB, rel, isFolder), false, `B3 copy (${label}, +${delta}): I is set on B`);
+      }
+      // B4 & B5: Concurrent B closes F at t4 > t2 and at equal stamp t2 === t2 -> I set
+      for (const tClose of [T0 + 4000, T0 + 2000]) {
+        const docA = makeDoc({ items: [item(F, T0 + 1000)], allow: [allow(innerRef, T0 + 2000)], opened: { [IK]: iso(T0 + 2000) } });
+        const docB = makeDoc({ items: [item(F, tClose)] });
+        const m = mergeRulesSources([docA, docB], jOpen(innerRef, T0 + 2000, allow(innerRef, T0 + 2000)));
+        assert.equal(isAllowed(m, rel, isFolder), false, `B4/B5 (${label}, ${tClose}): F close >= I open wins`);
+      }
+      // B6 & B10: F set at t1, A sees it and opens I at t2 > t1, stale B file (F@t1, no I) arrives -> I stays open
+      {
+        const docB = makeDoc({ items: [item(F, T0 + 1000)] });
+        const jA = jOpen(innerRef, T0 + 2000, allow(innerRef, T0 + 2000));
+        const ret = retireJournalFromExternalDocs(jA, [{ doc: docB, hash: 'b6' }]);
+        assert.ok(ret.journal.entries[IK], `B6/B10 (${label}): older F close must not retire newer I open journal`);
+        const m = mergeRulesSources([docB], ret.journal);
+        assert.equal(isAllowed(m, rel, isFolder), true, `B6/B10 (${label}): newer I open holds`);
+      }
+      // B7: F was open on A, I was set at t0; B closes F (t1), A opens I (t2, allowEntry: null) -> I stays set under F
+      {
+        const docB = makeDoc({ items: [item(F, T0 + 2000), item(innerRef, T0 + 1000)] });
+        const jA = jOpen(innerRef, T0 + 3000, null);
+        const m = mergeRulesSources([docB], jA);
+        assert.equal(isAllowed(m, rel, isFolder), false, `B7 (${label}): open without allowEntry does not pierce concurrent F`);
+      }
+      // B8: F set at t1, I opened at t2, B opens F at t3 (no re-close) -> both F and I open
+      {
+        const docA = makeDoc({ items: [item(F, T0 + 1000)], allow: [allow(innerRef, T0 + 2000)] });
+        const docB = makeDoc({ opened: { [ruleKeyOf(F)]: iso(T0 + 3000) } });
+        const m = mergeRulesSources([docA, docB], null);
+        assert.equal(isAllowed(m, 'Garnet'), true, `B8 (${label}): F open`);
+        assert.equal(isAllowed(m, rel, isFolder), true, `B8 (${label}): I open`);
+        assert.equal(m.allow.length, 0, `B8 (${label}): redundant allow cleaned`);
+      }
+      // B9: B opens F (t3), A closes F (t4 > t3) after earlier I (t2) -> F and I both set
+      {
+        const docB = makeDoc({ opened: { [ruleKeyOf(F)]: iso(T0 + 3000) } });
+        const jA = jClose(F, T0 + 4000);
+        const m = mergeRulesSources([docB, makeDoc({ items: [item(F, T0 + 1000)], allow: [allow(innerRef, T0 + 2000)] })], jA);
+        assert.equal(isAllowed(m, 'Garnet'), false, `B9 (${label}): F set`);
+        assert.equal(isAllowed(m, rel, isFolder), false, `B9 (${label}): older I dropped`);
+      }
+      // B11: Legacy unstamped F + unstamped I -> I stays open
+      {
+        const legacy = makeDoc({ items: [item(F, 0)], allow: [allow(innerRef, 0)] });
+        const m = mergeRulesSources([legacy], null);
+        assert.equal(isAllowed(m, rel, isFolder), true, `B11 (${label}): legacy unstamped pair kept`);
+      }
+      // B12: Legacy unstamped F + stamped I (t2 > 0) -> I stays open
+      {
+        const legacyB = makeDoc({ items: [item(F, 0)] });
+        const jA = jOpen(innerRef, T0 + 2000, allow(innerRef, T0 + 2000));
+        const ret = retireJournalFromExternalDocs(jA, [{ doc: legacyB, hash: 'b12' }]);
+        assert.ok(ret.journal.entries[IK], `B12 (${label}): unstamped ancestor does not retire stamped inner open`);
+        const m = mergeRulesSources([legacyB], ret.journal);
+        assert.equal(isAllowed(m, rel, isFolder), true, `B12 (${label}): stamped inner open survives unstamped ancestor`);
+      }
+      // B13: Conflict copy merging legacy unstamped F (with I@t2) + stamped F@t4 -> I dropped via maxClosedStampByKey
+      {
+        const docA = makeDoc({ items: [item(F, 0)], allow: [allow(innerRef, T0 + 2000)] });
+        const docB = makeDoc({ items: [item(F, T0 + 4000)] });
+        const m = mergeRulesSources([docA, docB], null);
+        assert.equal(isAllowed(m, rel, isFolder), false, `B13 (${label}): stamped ancestor in copy drops older inner allow`);
+      }
+    }
+
+    // B14: Single batch press closing parent and opening child gives child openedAt > parent closedAt
+    {
+      const { doc } = applyPressToDocAndJournal(
+        makeDoc({ items: [item(F, 0)], allow: [allow(SUB, 0)] }),
+        [],
+        emptyJournal(),
+        { closedRefs: [F], openedRefs: [SUB], nowMs: T0 + 5000 }
+      );
+      const m = mergeRulesSources([doc], null);
+      assert.equal(isAllowed(m, 'Garnet'), false, 'B14: parent set');
+      assert.equal(isAllowed(m, 'Garnet/Beryl'), true, 'B14: child open in same batch');
+    }
+
+    // B16: Root folder note-folder:. supersedes older folder and root note openings
+    {
+      const ROOT = 'note-folder:.';
+      const docA = makeDoc({
+        items: [item(ROOT, T0 + 1000)],
+        allow: [allow('note-folder:Garnet', T0 + 2000), allow('note:Diary.md', T0 + 2000)],
+      });
+      const docB = makeDoc({ items: [item(ROOT, T0 + 4000)] });
+      const m = mergeRulesSources([docA, docB], null);
+      assert.equal(isAllowed(m, 'Garnet'), false, 'B16: folder under root set');
+      assert.equal(isAllowed(m, 'Diary.md', false), false, 'B16: root note set');
+    }
+
+    // B17: 3-level nesting Garnet / Beryl / Quartz / a.md superseded by newer Garnet close
+    {
+      const docA = makeDoc({
+        items: [item('note-folder:Garnet', T0 + 1000), item('note-folder:Garnet/Beryl/Quartz', T0 + 3000)],
+        allow: [allow('note-folder:Garnet/Beryl', T0 + 2000), allow('note:Garnet/Beryl/Quartz/a.md', T0 + 4000)],
+      });
+      const docB = makeDoc({ items: [item('note-folder:Garnet', T0 + 5000)] });
+      const m = mergeRulesSources([docA, docB], null);
+      assert.equal(isAllowed(m, 'Garnet/Beryl'), false, 'B17: mid folder set');
+      assert.equal(isAllowed(m, 'Garnet/Beryl/Quartz/a.md', false), false, 'B17: deep note set');
+    }
+
+    // B18: Scope all:linked-notes does NOT supersede explicit top-level folder allow
+    {
+      const doc = makeDoc({
+        items: [item('all:linked-notes', T0 + 5000)],
+        allow: [allow('note-folder:Public', 0), allow('note-folder:Recent', T0 + 1000)],
+      });
+      const m = mergeRulesSources([doc], null);
+      assert.equal(isAllowed(m, 'Public'), true, 'B18: unstamped folder allow survives scope');
+      assert.equal(isAllowed(m, 'Recent'), true, 'B18: older stamped folder allow survives scope');
+    }
+
+    // --- Group C: Chapter numbering retirement (sameChapterRule) ---
+    assert.equal(sameChapterRule({ ref: 'ms-tide/02' }, { ref: 'ms-tide/03', numbered: { first: '02', b: '03' } }), true, 'C1 sameChapterRule');
+    assert.equal(sameChapterRule({ ref: 'ms-tide/02', numbered: { first: null, b: '02' } }, { ref: 'ms-tide/03', numbered: { first: '02', b: '03' } }), false, 'C2 sameChapterRule');
+    assert.equal(sameChapterRule({ ref: 'ms-tide/02' }, { ref: 'ms-tide/02', numbered: { first: '01', b: '02' } }), false, 'C3 sameChapterRule');
+    assert.equal(sameChapterRule({ ref: 'ms-tide/02' }, { ref: 'ms-tide/02', numbered: { b: '02' } }), false, 'C4 sameChapterRule');
+    assert.equal(sameChapterRule({ ref: 'ms-tide/02' }, { ref: 'ms-tide/02@first', numbered: { first: '02', b: null } }), true, 'C5 sameChapterRule');
+    // Verify retirement end-to-end on journal
+    {
+      const rC1 = retireJournalFromExternalDocs(jClose('ms-tide/02', T0 + 1000), [
+        { doc: makeDoc({ items: [item('ms-tide/03', T0 + 2000, { numbered: { first: '02', b: '03' } })] }), hash: 'c1' },
+      ]);
+      assert.equal(rC1.journal.entries['ms-tide/02'], undefined, 'C1: matching chapter retires');
+
+      const rC2 = retireJournalFromExternalDocs(jClose('ms-tide/02', T0 + 1000, { numbered: { first: null, b: '02' } }), [
+        { doc: makeDoc({ items: [item('ms-tide/03', T0 + 2000, { numbered: { first: '02', b: '03' } })] }), hash: 'c2' },
+      ]);
+      assert.ok(rC2.journal.entries['ms-tide/02'], 'C2: different chapter that once had number 02 does NOT retire');
+
+      const rC3 = retireJournalFromExternalDocs(jClose('ms-tide/02', T0 + 1000), [
+        { doc: makeDoc({ items: [item('ms-tide/02', T0 + 2000, { numbered: { first: '01', b: '02' } })] }), hash: 'c3' },
+      ]);
+      assert.ok(rC3.journal.entries['ms-tide/02'], 'C3: different chapter now at 02 does NOT retire');
+
+      const rC4 = retireJournalFromExternalDocs(jClose('ms-tide/02', T0 + 1000), [
+        { doc: makeDoc({ items: [item('ms-tide/02', T0 + 2000, { numbered: { b: '02' } })] }), hash: 'c4' },
+      ]);
+      assert.ok(rC4.journal.entries['ms-tide/02'], 'C4: disjoint numbering does NOT retire');
+
+      const rC5 = retireJournalFromExternalDocs(jClose('ms-tide/02', T0 + 1000), [
+        { doc: makeDoc({ items: [item('ms-tide/02@first', T0 + 2000, { numbered: { first: '02', b: null } })] }), hash: 'c5' },
+      ]);
+      assert.equal(rC5.journal.entries['ms-tide/02'], undefined, 'C5: deleted-under-b same chapter retires');
+    }
+  });
+
+  await check('two-computer three-step inner folder and single note: immediate, a month later, and both delivery orders', async () => {
+    const MONTH_MS = 31 * 24 * 60 * 60 * 1000;
+    const shiftDocStamps = (doc, deltaMs) => {
+      const shift = (v) => (typeof v === 'string' && Number.isFinite(Date.parse(v)) ? formatStampIso(Date.parse(v) + deltaMs) : v);
+      return {
+        ...doc,
+        ...(doc.updated ? { updated: shift(doc.updated) } : {}),
+        items: (doc.items || []).map((x) => ({ ...x, ...(x.closedAt ? { closedAt: shift(x.closedAt) } : {}) })),
+        allow: (doc.allow || []).map((x) => ({ ...x, ...(x.openedAt ? { openedAt: shift(x.openedAt) } : {}) })),
+        ...(doc.opened
+          ? { opened: Object.fromEntries(Object.entries(doc.opened).map(([k, v]) => [k, shift(v)])) }
+          : {}),
+      };
+    };
+
+    for (const mode of ['inner-folder', 'single-note']) {
+      for (const variant of ['immediate-b-to-a', 'confirm-first-b-to-a', 'month-later-b-to-a', 'stale-a-to-b', 'month-later-stale-a-to-b']) {
+        const tag = `${mode}-${variant}`;
+        const dirA = path.join(root, `three-${tag}-a`);
+        const dirB = path.join(root, `three-${tag}-b`);
+        const appDataA = path.join(root, `three-${tag}-appA`);
+        const appDataB = path.join(root, `three-${tag}-appB`);
+        await ensureArchiveLayout(dirA);
+        await ensureArchiveLayout(dirB);
+        for (const d of [dirA, dirB]) {
+          await atomicWriteFile(path.join(d, 'memory', 'notes', 'Garnet', 'Beryl', 'a.md'), '# A\n\nInner folder text.\n', 'utf8');
+          await atomicWriteFile(path.join(d, 'memory', 'notes', 'Garnet', 'Diary.md'), '# Diary\n\nSingle note text.\n', 'utf8');
+        }
+        const rulesA = path.join(dirA, 'privacy', 'exclusions.json');
+        const rulesB = path.join(dirB, 'privacy', 'exclusions.json');
+
+        // Step 1: A sets Garnet, then allows inner folder Garnet/Beryl or single note Garnet/Diary.md.
+        process.env.ALEXANDRIA_APP_DATA = appDataA;
+        await setFolderAgentAccess(dirA, 'Garnet', false);
+        if (mode === 'inner-folder') {
+          await setFolderAgentAccess(dirA, 'Garnet/Beryl', true);
+          assert.equal(await isFolderAllowedForAgents(dirA, 'Garnet/Beryl'), true, `${tag}: step 1 inner folder open on A`);
+        } else {
+          await setAllowance(dirA, 'note:Garnet/Diary.md', true);
+          assert.equal(await isNoteAllowedForAgents(dirA, 'Garnet/Diary.md'), true, `${tag}: step 1 single note open on A`);
+        }
+
+        // Snapshot A's stale file before B acts (for reverse-order tests).
+        const staleAText = await fs.readFile(rulesA, 'utf8');
+
+        // B gets A's file and syncs.
+        await fs.mkdir(path.dirname(rulesB), { recursive: true });
+        await fs.copyFile(rulesA, rulesB);
+        process.env.ALEXANDRIA_APP_DATA = appDataB;
+        await reconcileSyncArchive(dirB, { autoMerge: true, cleanCache: false, force: true });
+
+        if (variant === 'confirm-first-b-to-a') {
+          // B touches an unrelated folder and sends its confirming file back to A first.
+          await setFolderAgentAccess(dirB, 'Unrelated', true);
+          await fs.copyFile(rulesB, rulesA);
+          process.env.ALEXANDRIA_APP_DATA = appDataA;
+          await reconcileSyncArchive(dirA, { autoMerge: true, cleanCache: false, force: true });
+          process.env.ALEXANDRIA_APP_DATA = appDataB;
+        }
+
+        // Step 2: B opens Garnet, then sets Garnet again. Everything in Garnet is set on B.
+        await setFolderAgentAccess(dirB, 'Garnet', true);
+        await setFolderAgentAccess(dirB, 'Garnet', false);
+        assert.equal(await isFolderAllowedForAgents(dirB, 'Garnet/Beryl'), false, `${tag}: step 2 inner folder set on B`);
+        assert.equal(await isNoteAllowedForAgents(dirB, 'Garnet/Diary.md'), false, `${tag}: step 2 note set on B`);
+
+        // If month-later variant:
+        // - For b-to-a: advance B's file stamps by 31 days and drop any `opened` map (as after 30-day prune).
+        // - For stale-a-to-b: shift A's stale snapshot back 31 days (simulating a month-old file arriving on B).
+        let deliveredStaleAText = staleAText;
+        if (variant === 'month-later-b-to-a') {
+          const bDoc = JSON.parse(await fs.readFile(rulesB, 'utf8'));
+          const shifted = shiftDocStamps(bDoc, MONTH_MS);
+          delete shifted.opened;
+          await atomicWriteJson(rulesB, shifted);
+        } else if (variant === 'month-later-stale-a-to-b') {
+          const shiftedA = shiftDocStamps(JSON.parse(staleAText), -MONTH_MS);
+          delete shiftedA.opened;
+          deliveredStaleAText = `${JSON.stringify(shiftedA, null, 2)}\n`;
+        }
+
+        // Step 3: Deliver in the chosen direction and sync both computers.
+        if (variant.endsWith('b-to-a')) {
+          await fs.copyFile(rulesB, rulesA);
+          process.env.ALEXANDRIA_APP_DATA = appDataA;
+          await reconcileSyncArchive(dirA, { autoMerge: true, cleanCache: false, force: true });
+          assert.equal(await isFolderAllowedForAgents(dirA, 'Garnet'), false, `${tag}: Garnet set on A`);
+          assert.equal(await isFolderAllowedForAgents(dirA, 'Garnet/Beryl'), false, `${tag}: Garnet/Beryl set on A`);
+          assert.equal(await isNoteAllowedForAgents(dirA, 'Garnet/Diary.md'), false, `${tag}: Garnet/Diary.md set on A`);
+          // Propagate A's settled file back to B: must stay set on B too.
+          await fs.copyFile(rulesA, rulesB);
+          process.env.ALEXANDRIA_APP_DATA = appDataB;
+          await reconcileSyncArchive(dirB, { autoMerge: true, cleanCache: false, force: true });
+          assert.equal(await isFolderAllowedForAgents(dirB, 'Garnet/Beryl'), false, `${tag}: Garnet/Beryl stays set on B`);
+          assert.equal(await isNoteAllowedForAgents(dirB, 'Garnet/Diary.md'), false, `${tag}: Garnet/Diary.md stays set on B`);
+        } else {
+          // Reverse order: A's stale file arrives on B as a conflict copy, AND as a main-file replacement.
+          await atomicWriteFile(path.join(dirB, 'privacy', 'exclusions-LAPTOP-OLD.json'), deliveredStaleAText, 'utf8');
+          process.env.ALEXANDRIA_APP_DATA = appDataB;
+          await reconcileSyncArchive(dirB, { autoMerge: true, cleanCache: false, force: true });
+          assert.equal(await isFolderAllowedForAgents(dirB, 'Garnet/Beryl'), false, `${tag}: conflict copy stays set on B`);
+          assert.equal(await isNoteAllowedForAgents(dirB, 'Garnet/Diary.md'), false, `${tag}: conflict copy note stays set on B`);
+          // Also when A's stale file overwrites B's main file while B's journal still holds Garnet:
+          await atomicWriteFile(rulesB, deliveredStaleAText, 'utf8');
+          await reconcileSyncArchive(dirB, { autoMerge: true, cleanCache: false, force: true });
+          assert.equal(await isFolderAllowedForAgents(dirB, 'Garnet/Beryl'), false, `${tag}: replacement stays set on B`);
+          assert.equal(await isNoteAllowedForAgents(dirB, 'Garnet/Diary.md'), false, `${tag}: replacement note stays set on B`);
+          // Also when B's settled file reaches A:
+          await fs.copyFile(rulesB, rulesA);
+          process.env.ALEXANDRIA_APP_DATA = appDataA;
+          await reconcileSyncArchive(dirA, { autoMerge: true, cleanCache: false, force: true });
+          assert.equal(await isFolderAllowedForAgents(dirA, 'Garnet/Beryl'), false, `${tag}: settles set on A`);
+          assert.equal(await isNoteAllowedForAgents(dirA, 'Garnet/Diary.md'), false, `${tag}: settles note set on A`);
+        }
+
+        closeNoteIndex(dirA);
+        closeNoteIndex(dirB);
+      }
+    }
+
+    // B15 end-to-end: renaming a set folder in the app keeps its inner allowance open.
+    const renDir = path.join(root, 'three-rename-keeps-inner');
+    const renAppData = path.join(root, 'three-rename-app');
+    process.env.ALEXANDRIA_APP_DATA = renAppData;
+    await ensureArchiveLayout(renDir);
+    await atomicWriteFile(path.join(renDir, 'memory', 'notes', 'Garnet', 'Beryl', 'a.md'), '# A\n', 'utf8');
+    await atomicWriteFile(path.join(renDir, 'memory', 'notes', 'Garnet', 'Diary.md'), '# Diary\n', 'utf8');
+    await setFolderAgentAccess(renDir, 'Garnet', false);
+    await setFolderAgentAccess(renDir, 'Garnet/Beryl', true);
+    await setAllowance(renDir, 'note:Garnet/Diary.md', true);
+    await moveNoteOrFolder(renDir, 'Garnet', 'Agate');
+    assert.equal(await isFolderAllowedForAgents(renDir, 'Agate'), false, 'B15: renamed folder stays set');
+    assert.equal(await isFolderAllowedForAgents(renDir, 'Agate/Beryl'), true, 'B15: inner folder stays open after rename');
+    assert.equal(await isNoteAllowedForAgents(renDir, 'Agate/Diary.md'), true, 'B15: single note stays open after rename');
+    closeNoteIndex(renDir);
   });
 } finally {
   if (prevAppData === undefined) delete process.env.ALEXANDRIA_APP_DATA;
