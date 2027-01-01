@@ -2186,7 +2186,7 @@ function openThread(s, el, { quietly = false } = {}) {
     const turnedOut = Boolean(P.flow.type?.turned && P.flow.active === P && !inSight(piecesOf({}, block), P).length);
     const br = block.getBoundingClientRect();
     const scrolledOut = !P.flow.type?.turned && (br.bottom < 24 || br.top > innerHeight - 24);
-    if (turnedOut || scrolledOut) P.flow.reveal(P, anchorProbe);
+    if (turnedOut || scrolledOut) P.flow.reveal(P, anchorProbe, { automatic: true });
   }
   if (live) { uncover(about); show(Object.assign(live, { about, hash: whereOf(about), from: cameFrom() })); }
   const o = live || begin(about, { id: s.id, turns: turnsOf(saved).map(t => ({ ...t })), crux: saved.crux || null, keptNote: saved.keptNote || listed?.keptNote || null });
@@ -2402,7 +2402,7 @@ export function openQuestionHere(saved) {
 export async function showQuestion(id) {
   if (open && open.id === id && open.about?.block?.isConnected) {
     const P = open.about.P, target = open.mark || open.about.block;
-    if (P?.flow?.reveal) P.flow.reveal(P, target);
+    if (P?.flow?.reveal) P.flow.reveal(P, target, { automatic: true });
     else target.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     if (open.leaf) open.leaf.place({ refit: true });
     open.view.focus();

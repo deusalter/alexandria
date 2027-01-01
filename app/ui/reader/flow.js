@@ -1102,7 +1102,7 @@ export function makeFlow(scroller, o) {
       P.col.focus({ preventScroll: true });
     }
   };
-  function loadChunk(P, ci, { atEnd = false, quiet = false, targetBlock = null, targetAt = 0 } = {}) {
+  function loadChunk(P, ci, { atEnd = false, quiet = false, targetBlock = null, targetAt = 0, automatic = false } = {}) {
     if (!P?._chunked || ci < 0 || ci >= P._chunks.length) return;
     stopSteps(P);
     if (type.turned && P === active) leafBed.invalidate({ defer: true });
@@ -1130,8 +1130,8 @@ export function makeFlow(scroller, o) {
       P.col.scrollLeft = to(P, sheet);
       leafBed.invalidate();
       releaseBlockFocus(P);
-      if (!quiet) { settle(P); tellNow(); }
-      else { settle(P); tellNow(); }
+      if (!quiet) { settle(P); tellNow(!automatic); }
+      else { settle(P); tellNow(!automatic); }
       const activeId = P.id;
       afterPaint(() => {
         if (active?.id !== activeId || !type.turned || !P._chunked) return;
@@ -1249,7 +1249,7 @@ export function makeFlow(scroller, o) {
         const targetBlock = cur?.block || P._provisional.targetBlock;
         const targetAt = cur?.at || 0;
         const targetCi = Math.max(0, chunkIndexForBlock(P, targetBlock));
-        loadChunk(P, targetCi, { quiet: true, targetBlock, targetAt });
+        loadChunk(P, targetCi, { quiet: true, targetBlock, targetAt, automatic: true });
         o.onCount?.(P);
         if (P === active) tellNow();
         return;
@@ -2339,15 +2339,28 @@ export function makeFlow(scroller, o) {
       for (const P of pages.values()) if (P !== active && P.page?.isConnected) { o.furniture?.(P); o.opens?.(P); }
     }
   }
-  let told = 0;
-  function tellNow() {
+  let told = 0, toldUser = false;
+  function tellNow(byUser = false) {
     cancelAnimationFrame(told); told = 0;
+    const user = Boolean(byUser || toldUser);
+    toldUser = false;
     if (dead || !active || !scroller.isConnected || scroller.clientWidth < 1 || scroller.clientHeight < 1) return;
     syncClamped();
-    const went = strayed(); know(); o.onPlace?.(known, went);
+    const went = strayed(); know(); o.onPlace?.(known, went, user);
     if (type.turned) leafBed.sync();
   }
-  const tell = () => { cancelAnimationFrame(told); told = requestAnimationFrame(() => { told = 0; if (dead || !active || !scroller.isConnected || scroller.clientWidth < 1 || scroller.clientHeight < 1 || resized()) return; syncClamped(); const went = strayed(); know(); o.onPlace?.(known, went); }); };   // went: by the reader's own hand since the page was set
+  const tell = (byUser = false) => {
+    if (byUser) toldUser = true;
+    cancelAnimationFrame(told);
+    told = requestAnimationFrame(() => {
+      told = 0;
+      const user = toldUser;
+      toldUser = false;
+      if (dead || !active || !scroller.isConnected || scroller.clientWidth < 1 || scroller.clientHeight < 1 || resized()) return;
+      syncClamped();
+      const went = strayed(); know(); o.onPlace?.(known, went, user);
+    });
+  };   // went: by the reader's own hand since the page was set
 
   function sheetOf(P, r) {
     const c = P.col.getBoundingClientRect(), from = rtl(P) ? c.right - r.right - P.col.scrollLeft : r.left - c.left + P.col.scrollLeft;
@@ -2356,16 +2369,17 @@ export function makeFlow(scroller, o) {
     const globalSheet = geo.spread ? Math.floor(globalCol / 2) : globalCol;
     return clamp(globalSheet, 0, Math.max(0, (P.sheets || 1) - 1));
   }
-  function reveal(P, range, { top = .28 } = {}) {
+  function reveal(P, range, { top = .28, automatic = false } = {}) {
     arrive(); const el = range || P.col, r = el.getBoundingClientRect(), first = el.startContainer ? headOf(el) : el.getClientRects?.()[0] || r;
     if (type.turned) { sheet = sheetOf(P, first); P.col.scrollLeft = to(P, sheet); settle(P); }
     else { const y = scroller.scrollTop + first.top - scroller.getBoundingClientRect().top - geo.H * top; scroller.scrollTop = y; short = y - scroller.scrollTop; if (P === active) { still = scroller.scrollTop; tall = scroller.scrollHeight; into = still - active.page.offsetTop; } }
     if (P === active && held?.textId === P.id && el?.dataset?.block && P.blocks.has(el.dataset.block) && (!held.block || !P.blocks.has(held.block))) {
       hold({ textId: P.id, block: el.dataset.block, at: 0, top });
     }
-    if (P === active) { if (type.turned) tellNow(); else { know(); tell(); } } else tell();
+    const byUser = !automatic;
+    if (P === active) { if (type.turned) tellNow(byUser); else { know(); tell(byUser); } } else tell(byUser);
   }
-  async function go(id, { block, at = 0, end = at, start = !block, top = .28, come = null, localPage = 0, localPages = 0 } = {}) {   // come: the first and the last paragraph of what you came for
+  async function go(id, { block, at = 0, end = at, start = !block, top = .28, come = null, localPage = 0, localPages = 0, automatic = false } = {}) {   // come: the first and the last paragraph of what you came for
     const move = ++moving; arrive(); const P = await open(id, { block, localPage }); if (dead || move !== moving) return null; held = null;   // not before: when it cannot be brought, you are still at the same words
     if (come) P.come?.(...come);
     if (!type.turned && P._chunked) ensureFullBlocks(P);
@@ -2404,7 +2418,7 @@ export function makeFlow(scroller, o) {
         scroller.scrollTop = P.page.offsetTop + (ownPages > 1 ? far * ((target - 1) / (ownPages - 1)) : 0);
       }
     } else if (start) { sheet = 0; if (type.turned) P.col.scrollLeft = 0; else scroller.scrollTop = P.page.offsetTop; }
-    if (block && P.blocks.has(block)) { const el = P.blocks.get(block).el; reveal(P, el._text ? rangeOf(el, at, Math.max(at + 1, end)) || el : el, { top }); if (!type.turned) settle(P); }
+    if (block && P.blocks.has(block)) { const el = P.blocks.get(block).el; reveal(P, el._text ? rangeOf(el, at, Math.max(at + 1, end)) || el : el, { top, automatic: true }); if (!type.turned) settle(P); }
     else settle(P);
     if (localPage > 1 && !block) {
       const landed = place();
@@ -2413,7 +2427,8 @@ export function makeFlow(scroller, o) {
       hold({ textId: id, block: block && P.blocks.has(block) ? block : null, at, top });
     }
     if (momentum && !type.turned) carry();   // also when the chapter was on the page already
-    tell(); return P;
+    if (!automatic) tellNow(true); else tell(false);
+    return P;
   }
 
   // A drag stays in the same column of text. Do not replace it with a turning leaf
@@ -2432,7 +2447,7 @@ export function makeFlow(scroller, o) {
         if (!extendChunkBackward(P)) return false;
       }
     }
-    held = null; endCarry(); sheet = next; rejoin(); settle(P); tellNow();
+    held = null; endCarry(); sheet = next; rejoin(); settle(P); tellNow(true);
     return true;
   }
   async function turn(d) {
@@ -2440,18 +2455,19 @@ export function makeFlow(scroller, o) {
     if (!type.turned) { const still = calm(), rested = still ? undefined : atRest(); scroller.scrollBy({ top: d * pageStep(), behavior: still ? 'auto' : 'smooth' }); return still ? new Promise(requestAnimationFrame) : rested; }   // without motion the scroll is told of with the next frame
     arrive();
     const next = sheet + d;
-    if (next < 0 || next >= P.sheets) { const id = near(P.id, d); if (!id) return; arrive(); let Q; try { Q = await open(id); } catch (e) { if (!dead) o.onTrouble?.(e, () => turn(d)); return; } if (dead || active !== P) return; setActive(Q); under(Q); sheet = d > 0 ? 0 : Q.sheets - 1; Q.col.scrollLeft = to(Q, sheet); settle(Q); tellNow(); return; }
+    if (next < 0 || next >= P.sheets) { const id = near(P.id, d); if (!id) return; arrive(); let Q; try { Q = await open(id); } catch (e) { if (!dead) o.onTrouble?.(e, () => turn(d)); return; } if (dead || active !== P) return; setActive(Q); under(Q); sheet = d > 0 ? 0 : Q.sheets - 1; Q.col.scrollLeft = to(Q, sheet); settle(Q); tellNow(true); return; }
     if (P._chunked) {
       const minS = P._chunkSheetStart, maxS = P._chunkSheetEnd - 1;
       if (P._provisional) {
         if (next > maxS && P._provisional.end < P.chapter.blocks.length) {
           lastTurnAt = performance.now();
-          if (extendChunkForward(P)) { sheet = next; P.col.scrollLeft = to(P, sheet); leafBed.invalidate(); releaseBlockFocus(P); settle(P); tellNow(); return; }
+          if (extendChunkForward(P)) { sheet = next; P.col.scrollLeft = to(P, sheet); leafBed.invalidate(); releaseBlockFocus(P); settle(P); tellNow(true); return; }
         }
         if (next < minS && P._provisional.start > 0) {
           lastTurnAt = performance.now();
           const prevIdx = Math.max(0, P._provisional.start - 36);
           await go(P.id, { block: P.chapter.blocks[prevIdx].id, at: 0 });
+          tellNow(true);
           return;
         }
       } else {
@@ -2472,28 +2488,28 @@ export function makeFlow(scroller, o) {
     leafBed.animate(P, from, next, d);
   }
   // A chapter on or back; the start or the end of this one.
-  function edge(end) {
-    const P = active; if (!P) return; held = null; endCarry();
+  function edge(end, { automatic = false } = {}) {
+    const P = active; if (!P) return;
     if (type.turned) {
       if (P._chunked) {
         if (end) {
           if (P._chunksComplete) {
             const targetCi = P._chunks.length - 1;
-            if (P._provisional || P._chunkIdx !== targetCi) { lastTurnAt = performance.now(); loadChunk(P, targetCi, { atEnd: 'words' }); return; }
+            if (P._provisional || P._chunkIdx !== targetCi) { held = null; endCarry(); lastTurnAt = performance.now(); loadChunk(P, targetCi, { atEnd: 'words', automatic }); return; }
           } else {
-            lastTurnAt = performance.now();
-            go(P.id, { block: P.chapter.blocks.at(-1).id, at: 0 });
+            held = null; endCarry(); lastTurnAt = performance.now();
+            go(P.id, { block: P.chapter.blocks.at(-1).id, at: 0, automatic });
             return;
           }
         } else if (P._provisional || P._chunkLo !== 0) {
-          lastTurnAt = performance.now();
-          loadChunk(P, 0, { atEnd: false });
+          held = null; endCarry(); lastTurnAt = performance.now();
+          loadChunk(P, 0, { atEnd: false, automatic });
           return;
         }
       }
-      const from = sheet, next = end ? words(P) - 1 : 0; if (next === from) return; lastTurnAt = performance.now(); leafBed.animate(P, from, next, next > from ? 1 : -1);
+      const from = sheet, next = end ? words(P) - 1 : 0; if (next === from) return; held = null; endCarry(); lastTurnAt = performance.now(); leafBed.animate(P, from, next, next > from ? 1 : -1);
     }
-    else { scroller.scrollTo({ top: P.page.offsetTop + (end ? P.page.offsetHeight - geo.H * .8 : 0) }); tellNow(); }
+    else { held = null; endCarry(); scroller.scrollTo({ top: P.page.offsetTop + (end ? P.page.offsetHeight - geo.H * .8 : 0) }); tellNow(!automatic); }
   }
   const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   // When a smooth scroll has ended. At the start or the end of a book nothing moves and nothing ends, so not for ever.
@@ -2520,7 +2536,7 @@ export function makeFlow(scroller, o) {
     },
     onFinish(P, committed = true) {
       if (committed) { held = null; known = null; endCarry(); releaseBlockFocus(P); }
-      settle(P, { syncLeaf: false, turn: true }); tellNow();
+      settle(P, { syncLeaf: false, turn: true }); tellNow(Boolean(committed));
       if (pendingFaces && !dead && !suspended) {
         clearTimeout(facesTimer);
         facesTimer = setTimeout(flushPendingFaces, 0);
@@ -2534,7 +2550,7 @@ export function makeFlow(scroller, o) {
   // Anything that changes the setting keeps the reader on the same words.
   function reflow(given, gone = false) {   // gone: the reader has just gone on from what was chosen
     if (!scroller.isConnected || scroller.clientWidth < 1 || scroller.clientHeight < 1) return;
-    pendingFaces = false; clearTimeout(facesTimer); facesTimer = 0;
+    pendingFaces = false; clearTimeout(facesTimer); facesTimer = 0; toldUser = false;
     arrive(); const off = !given && active && strayed() ? into + scroller.scrollTop - still : into, at = given || (active && place()), kept = at?.top !== undefined || scroller.parentElement.classList.contains('turning') ? null : !given ? standing(at) : given === known ? stood : null;   // off: how far into the chapter, also when the reader has just moved and the browser has not said so
     cancelNeighbors();
     leafBed.invalidate({ defer: true });
@@ -2580,8 +2596,8 @@ export function makeFlow(scroller, o) {
     if (type.turned && at.behind && P.tail) { sheet = P.sheets - 1; P.col.scrollLeft = to(P, sheet); settle(P); tellNow(); o.onOverlays?.(); return; }   // you stay on the page behind the last words
     const words = (p) => { const x = p?.block && P.blocks.get(p.block); return x && (x.el._text ? rangeOf(x.el, p.at, p.at + 1) || x.el : x.el); }, x = words(at), mid = type.turned && x && words(at.mid);
     // A line less above, and the first words of the page you turned to stand at the foot of the one before: it stays open all the same.
-    if (mid) { const box = (e) => e.startContainer ? headOf(e) : e.getClientRects()[0] || e.getBoundingClientRect(), a = box(x), foot = P.col.getBoundingClientRect().bottom - a.top < geo.line * 3.5; if (foot && sheetOf(P, box(mid)) === sheetOf(P, a) + 1) { held = null; reveal(P, mid); o.onOverlays?.(); return; } }
-    if (x) { if (!type.turned) under(P); reveal(P, x, { top: at.top ?? (kept === null ? .02 : kept / geo.H) }); if (!type.turned) settle(P); }   // a passage you came to stays as far down the page as it was
+    if (mid) { const box = (e) => e.startContainer ? headOf(e) : e.getClientRects()[0] || e.getBoundingClientRect(), a = box(x), foot = P.col.getBoundingClientRect().bottom - a.top < geo.line * 3.5; if (foot && sheetOf(P, box(mid)) === sheetOf(P, a) + 1) { held = null; reveal(P, mid, { automatic: true }); o.onOverlays?.(); return; } }
+    if (x) { if (!type.turned) under(P); reveal(P, x, { top: at.top ?? (kept === null ? .02 : kept / geo.H), automatic: true }); if (!type.turned) settle(P); }   // a passage you came to stays as far down the page as it was
     else if (type.turned) { sheet = 0; P.col.scrollLeft = 0; settle(P); tellNow(); } else { under(P); scroller.scrollTop = P.page.offsetTop + Math.max(0, off); settle(P); tell(); }
     hold({ textId: P.id, block: at.block, at: at.at, top: !type.turned && at.top === undefined && kept !== null ? kept / geo.H : at.top, mid: at.mid });
     o.onOverlays?.();
@@ -2683,7 +2699,7 @@ export function makeFlow(scroller, o) {
       const needNext = botGap < geo.H * 1.5 && near(active.id, 1) && !pages.get(near(active.id, 1))?.page?.isConnected;
       if (needPrev || needNext) surround(true);
     }
-    tell(); active && active.onProgress?.(progress(active));
+    tell(moved); active && active.onProgress?.(progress(active));
   };
   const onUser = () => { lastUserAt = performance.now(); };
   scroller.addEventListener('scroll', onScroll, { passive: true });
