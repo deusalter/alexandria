@@ -176,31 +176,36 @@ try {
       page.on('pageerror', e => errs.push(e.message));
       try {
         await page.route('**/api/corpus.js*', r => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: bigBody }));
-        await page.route('**/api/state', r => r.fulfill({ json: { state: {} } }));
         await page.route('**/api/works/w-big-*/cover*', r => r.fulfill({ contentType: 'image/jpeg', body: sampleCoverBytes }));
-        await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=${light}&nohint#library`, { timeout: 30000 });
-        await page.waitForSelector('.shelf[data-scrolls="true"] .st-book, .shelf[data-scrolls="true"] .m-book');
-        await page.waitForTimeout(200);
+        await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}&light=${light}#library`, { waitUntil: 'load', timeout: 30000 });
+        await page.waitForFunction(() => {
+          const s = document.querySelector('.page.library .lib-shelf-pane > .shelf') || document.querySelector('.page.library .shelf');
+          return s && s.dataset.scrolls === 'true' && s.clientHeight > 200 && s.scrollHeight > s.clientHeight + 500 && s.querySelector('.st-book, .m-book');
+        });
+        await page.evaluate(() => document.fonts.ready);
+        await page.waitForTimeout(300);
         const res = await page.evaluate(async () => {
-          const shelf = document.querySelector('.page.library .lib-shelf-pane > .shelf') || document.querySelector('.page.library .shelf');
+          const live = () => document.querySelector('.page.library .lib-shelf-pane > .shelf') || document.querySelector('.page.library .shelf');
           const frames = [];
           let prev = performance.now();
-          let maxBound = shelf.querySelectorAll('.st-bound').length;
+          let maxBound = live()?.querySelectorAll('.st-bound').length || 0;
           for (let i = 0; i < 32; i++) {
-            shelf.scrollTop += 260;
+            const s = live();
+            if (s) s.scrollTop += 260;
             await new Promise(r => requestAnimationFrame(r));
             const now = performance.now();
             frames.push(now - prev);
             prev = now;
-            maxBound = Math.max(maxBound, shelf.querySelectorAll('.st-bound').length);
+            maxBound = Math.max(maxBound, live()?.querySelectorAll('.st-bound').length || 0);
           }
+          const shelf = live();
           frames.sort((a, b) => a - b);
           const avg = frames.reduce((s, x) => s + x, 0) / frames.length;
           const p95 = frames[Math.floor(frames.length * 0.95)];
           return {
             avg: +avg.toFixed(1), p95: +p95.toFixed(1), boundCount: maxBound,
-            scrollTop: Math.round(shelf.scrollTop), sh: shelf.scrollHeight, ch: shelf.clientHeight,
-            mode: shelf.dataset.mode, scrolls: shelf.dataset.scrolls, works: window.ALEXANDRIA?.works?.length,
+            scrollTop: Math.round(shelf?.scrollTop || 0), sh: shelf?.scrollHeight || 0, ch: shelf?.clientHeight || 0,
+            mode: shelf?.dataset.mode, scrolls: shelf?.dataset.scrolls, works: window.ALEXANDRIA?.works?.length,
           };
         });
         console.log(`scroll 1500 ${theme}/${light}: ${JSON.stringify(res)}`);
