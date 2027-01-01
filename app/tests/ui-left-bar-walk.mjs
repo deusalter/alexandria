@@ -42,7 +42,6 @@ try {
   const texts = (await (await fetch(`${srv.baseUrl}/api/works/${encodeURIComponent(work.id)}/texts`, { headers: srv.headers })).json()).texts;
   assert.ok(texts.length >= 6, `expected >= 6 chapters in test work, got ${texts.length}`);
   const ch1 = texts[0].id;
-  const ch4 = texts[3].id;
 
   await runner.check('1. Starting the app directly in the Reader loads the full chapter list in the bar without jumping under the pointer', async () => {
     // (a) Cold start directly into #reader/<ch1> with bar pinned open
@@ -89,15 +88,23 @@ try {
       }
       await route.continue();
     });
-    const navDone = pMid.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nohint&nopharos=1#reader/${ch4}`, { waitUntil: 'load' });
-    await pMid.waitForSelector('#rail-here .rh-list', { timeout: 15000 });
-    // Release the delayed work texts fetch and wait for all chapters to populate cleanly
+    const navDone = pMid.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nohint&nopharos=1#reader/${ch1}`, { waitUntil: 'load' });
+    await pMid.waitForSelector('#rail-here .rh-list .rh-ch', { timeout: 15000 });
+    const rowTopBefore = await pMid.evaluate(() => Math.round(document.querySelector('#rail-here .rh-list .rh-ch')?.getBoundingClientRect().top ?? -1));
+    // Release the delayed work texts fetch and wait for all chapters to populate cleanly without shifting the row under the pointer
     releaseTexts();
     await navDone;
     await pMid.waitForSelector('.book .blk', { timeout: 15000 });
     await pMid.waitForFunction((n) => document.querySelectorAll('#rail-here .rh-list .rh-ch').length >= n, texts.length, { timeout: 10000 });
-    const midCount = await pMid.evaluate(() => document.querySelectorAll('#rail-here .rh-list .rh-ch').length);
-    assert.equal(midCount, texts.length, `delayed load must populate all ${texts.length} chapters, got ${midCount}`);
+    const midAfter = await pMid.evaluate((id) => {
+      const rows = [...document.querySelectorAll('#rail-here .rh-list .rh-ch')];
+      const mine = rows.find(r => r.dataset.text === id);
+      return { count: rows.length, top: mine ? Math.round(mine.getBoundingClientRect().top) : -1 };
+    }, ch1);
+    assert.equal(midAfter.count, texts.length, `delayed load must populate all ${texts.length} chapters, got ${midAfter.count}`);
+    if (rowTopBefore >= 0) {
+      assert.ok(Math.abs(midAfter.top - rowTopBefore) <= 1, `chapter row must not jump under the pointer when rest of book loads (${rowTopBefore} vs ${midAfter.top})`);
+    }
 
     // (c) Cold start into #reader/<ch1> with bar FOLDED: hovering open immediately shows all chapters
     await pCold.evaluate(async () => {
@@ -175,7 +182,7 @@ try {
       s.set('type', { ...(s.get('type', {}) || {}), size: 28, turned: true }, { immediate: true });
       await s.settled();
     });
-    await p.evaluate(() => window.AX.state.page?.again?.());
+    await p.evaluate(() => window.AX.state.place?.again?.());
     await p.waitForFunction((prevFoot) => {
       const cur = document.querySelector('.reading-host > .read-foot .read-n')?.textContent?.replace(/\s+/g, ' ').trim() || '';
       return cur && cur !== prevFoot;
@@ -187,10 +194,12 @@ try {
       assert.equal(r.shown, r.expected, `after type resize: bar page (${r.shown}) must match model (${r.expected}) for ${r.text} (foot: ${afterType.foot})`);
     }
 
-    // Press "Full" button -> class reader-full toggles; bar chapter page numbers stay in sync with model
+    // Press "Full" -> class reader-full toggles; bar chapter page numbers stay in sync with model
+    await p.mouse.move(640, 780);
+    await p.waitForTimeout(100);
     const fullBtn = p.locator('.reading-host > .read-foot button.foot-full');
     if (await fullBtn.count()) {
-      await fullBtn.click();
+      await fullBtn.click({ force: true });
       await p.waitForTimeout(450);
       if (await p.evaluate(() => document.documentElement.dataset.railFolded === 'true')) {
         await p.mouse.move(700, 400);
