@@ -117,7 +117,7 @@ export function makePassage(o) {
     clear = inView(rangeOf(p.el, p.start, p.end)); if (here() && (clear || !still || !was)) return draw();
     if (still) back(); else letGo();
   }
-  async function back() { busy = clear = true; try { await o.go(last[0]); } finally { busy = false; } if (!dead) draw(); }
+  async function back() { busy = clear = true; try { await o.go(last[0], undefined, { automatic: true }); } finally { busy = false; } if (!dead) draw(); }
   function set(gone) { anew = !gone; draw(); }
   function letGo() { if (!on) return false; getSelection().removeAllRanges(); end(); return true; }
 
