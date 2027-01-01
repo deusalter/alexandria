@@ -1370,10 +1370,12 @@ function switchToQuick(o) {
   const extra = o.extra || '';
   const agent = o.view.agent;
   const carried = joinDraft(extra, words);
+  const slot = draftSlotOf(about);
+  // Keep what the person typed until Quick actually sends it or clears it by hand.
+  if (carried) setDraft(slot, carried, { immediate: true });
   o.view.words = '';
   o.extra = '';
   o.hadDraft = false;
-  if (carried) setDraft(draftSlotOf(about), '', { immediate: true });
   closeAsk();
   if (about.P && about.block?.isConnected && about.quote) {
     const r = wordsIn(about.P, about.block, about);
@@ -1417,7 +1419,11 @@ export async function openQuickAsk(opts = {}) {
     }
   }
   const slot = draftSlotOf(about);
-  const carried = pending ? '' : joinDraft(opts?.words, getDraft(slot));
+  if (pending && opts?.words) unsaidFor(about, opts.words);
+  const existingDraft = getDraft(slot);
+  const carried = pending
+    ? ''
+    : joinDraft(opts?.words, opts?.words && holds(existingDraft, opts.words) ? without(existingDraft, opts.words) : existingDraft);
   if (carried) setDraft(slot, carried);
   const have = usableAgents(list);
   const named = addressee(carried, have);
@@ -1463,14 +1469,19 @@ export async function openQuickAsk(opts = {}) {
     chosen: Boolean(about.chosen),
     resumeSession: opts?.resumeSession || null,
     onReopen: reopenQuick,
-    onDraftChange(words) {
-      setDraft(slot, words);
+    getDraft() {
+      return getDraft(slot);
     },
-    onSent() {
-      setDraft(slot, '', { immediate: true });
+    onDraftChange(words) {
+      setDraft(slot, words, { immediate: true });
+    },
+    onSent(sentWords) {
+      const cur = getDraft(slot);
+      if (!cur) return;
+      setDraft(slot, sentWords ? without(cur, sentWords) : '', { immediate: true });
     },
     onSaveDraft(words) {
-      setDraft(slot, words, { immediate: true });
+      if (String(words || '').trim()) unsaidFor(about, words);
     },
     book: bookId,
     anchorPayload: quickAnchor,
@@ -1544,6 +1555,7 @@ export function openAsk({ direct = false, unchosen = false } = {}) {
     if (otherLive) { openThread(otherLive, null); return; }
   }
   closeAsk();
+  quick?.closeQuickAsk?.();
   clearGhosts();
   for (const el of document.querySelectorAll('.dlg[data-ov-leaving], .ask-dock[data-ov-leaving]')) el.remove();
   quickTurn++; // a quick question still on its way does not open after this one

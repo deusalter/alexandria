@@ -159,6 +159,7 @@ if (typeof addEventListener === 'function') {
 const cleanDraft = (s) => String(s || '').replace(/\r\n?/g, '\n').trim();
 const takeDraft = () => { const prev = savedDraft; savedDraft = ''; return prev; };
 const mergeDraft = (...parts) => parts.map(cleanDraft).filter(Boolean).join('\n');
+const hasDraftLine = (haystack, needle) => Boolean(needle) && ('\n' + cleanDraft(haystack) + '\n').includes('\n' + cleanDraft(needle) + '\n');
 
 export const quickAskOpen = () => Boolean(active);
 
@@ -182,7 +183,7 @@ export function closeQuickAsk() {
  *   onKeep        (savedThread) => void — called when the reader clicks Keep
  *   onClose       ({ kept }) => void
  */
-export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, preferFacing = false, marginRects = null, initialWords = null, onDraftChange = null, onSent = null, onSaveDraft = null, anchorPayload, book, place = 'reader', chosen = false, resumeSession = null, onReopen = null, from = null, onKeep, onRemove, onOpenConversation, onClose } = {}) {
+export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, preferFacing = false, marginRects = null, initialWords = null, getDraft = null, onDraftChange = null, onSent = null, onSaveDraft = null, anchorPayload, book, place = 'reader', chosen = false, resumeSession = null, onReopen = null, from = null, onKeep, onRemove, onOpenConversation, onClose } = {}) {
   closeQuickAsk();
   closeModelPicker(false);
 
@@ -195,20 +196,29 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
   }
 
   let hadDraft = false;
-  const persistDraft = (words) => {
+  let editingDraft = !restored;
+  const offerDraft = (words) => {
+    const clean = cleanDraft(words);
+    if (!clean) return;
+    if (onSaveDraft) onSaveDraft(clean);
+    else savedDraft = hasDraftLine(savedDraft, clean) ? savedDraft : mergeDraft(clean, savedDraft);
+  };
+  const syncBoxDraft = (words) => {
+    if (!editingDraft) return;
     const clean = cleanDraft(words);
     if (clean) {
       hadDraft = true;
-      if (onSaveDraft) onSaveDraft(clean);
-      else savedDraft = mergeDraft(clean, savedDraft);
+      if (onDraftChange) onDraftChange(clean);
+      else savedDraft = clean;
     } else if (hadDraft) {
       hadDraft = false;
-      if (onSaveDraft) onSaveDraft('');
+      if (onDraftChange) onDraftChange('');
+      else savedDraft = '';
     }
   };
 
   if (!agent && !restored) {
-    persistDraft(mergeDraft(initialWords, takeDraft()));
+    offerDraft(mergeDraft(initialWords, takeDraft()));
     let leaf;
     leaf = openLeaf({
       anchor,
@@ -283,13 +293,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
   };
   line.addEventListener('input', () => {
     fitLine();
-    if (cleanDraft(line.value)) {
-      hadDraft = true;
-      onDraftChange?.(line.value);
-    } else if (hadDraft) {
-      hadDraft = false;
-      onDraftChange?.('');
-    }
+    syncBoxDraft(line.value);
     const have = usableAgents(knownAgentList() || []);
     const named = addressee(line.value, have);
     if (named && named !== session.agent) {
@@ -326,12 +330,12 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     body,
     focus: restored ? true : line,
     from,
-    onClose() {
+    onClose({ reason } = {}) {
       closed = true;
       if (session.view === view) session.view = null;
       if (session.status !== 'running') {
-        if (!session.question) persistDraft(line.value);
-        else if (session.failed && !session.answer) persistDraft(session.rawQuestion || session.question);
+        if (!session.question) syncBoxDraft(line.value);
+        else if (session.failed && !session.answer && reason !== 'remove') offerDraft(session.rawQuestion || session.question);
       }
       if (active?.leaf === leaf) active = null;
       onClose?.({ kept: session.kept, running: session.status === 'running' });
@@ -398,7 +402,11 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
       session.question = '';
       session.rawQuestion = '';
       session.failed = false;
-      line.value = words;
+      const existing = cleanDraft(getDraft?.());
+      line.value = existing && !hasDraftLine(existing, words) ? mergeDraft(words, existing) : (existing || words);
+      editingDraft = true;
+      hadDraft = Boolean(cleanDraft(line.value));
+      syncBoxDraft(line.value);
       fitLine();
       questionEl.hidden = true;
       answerEl.hidden = true;
@@ -658,21 +666,20 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     onDone() {
       if (closed) return;
       renderAnswerInto(answerEl, session.answer);
-      onSent?.();
       drawFoot();
       announce(`${agentName(session.agent)} answered.`);
     },
     onFail() {
       if (closed) return;
       renderFailure();
-      if (!session.answer && !unloading) persistDraft(session.rawQuestion || session.question);
+      if (!session.answer && !unloading) offerDraft(session.rawQuestion || session.question);
       drawFoot();
     },
     onUnfinished() {
       if (closed) return;
       if (!session.answer) {
         renderFailure();
-        if (!unloading) persistDraft(session.rawQuestion || session.question);
+        if (!unloading) offerDraft(session.rawQuestion || session.question);
       }
       drawFoot();
     },
@@ -726,8 +733,9 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
         session.status = 'done';
         session.seen = true;
         dropPending(session);
+        editingDraft = false;
         hadDraft = false;
-        onSent?.();
+        onSent?.(raw);
         renderSession();
         announce(`${agentName(session.agent)} answered earlier.`);
         return;
@@ -747,8 +755,9 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     const curSession = session;
     curSession.run = { name, ctrl };
     rememberPending(curSession);
+    editingDraft = false;
     hadDraft = false;
-    onSent?.();
+    onSent?.(raw);
     renderSession();
 
     const chosenModelId = modelOverride !== undefined ? modelOverride : chosenModel(curSession.agent, curSession.place);

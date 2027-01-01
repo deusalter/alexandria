@@ -51,7 +51,7 @@ const imported = await importEpubApi(base, createSampleEpub({
 
 let calls = [];
 let hold = null;
-let mode = 'silent'; // 'silent' (holds before any delta) | 'half' (emits first half then holds)
+let mode = 'silent'; // 'silent' | 'half' | 'fail'
 const FIRST = 'The stone mole shields ';
 const REST = 'the inner basin from the swell.';
 
@@ -63,6 +63,7 @@ setConversationRunner(async (call) => {
   stopped.catch(() => {});
   if (curMode === 'half') call.onDelta(FIRST);
   await Promise.race([mine?.wait(), stopped]);
+  if (curMode === 'fail') throw new Error('The agent dropped out.');
   if (curMode === 'silent') call.onDelta(FIRST + REST);
   else call.onDelta(REST);
 });
@@ -294,6 +295,232 @@ try {
       await p.waitForSelector('.dlg .dl-foot button:has-text("Stop")');
       await p.locator('.dlg .dl-foot button', { hasText: 'Stop' }).click();
       await waitForCondition(() => calls[0].signal.aborted, 'Stop in Draft Ask must abort');
+      await p.close();
+    } finally {
+      await c.close();
+    }
+  });
+
+  await runner.check('Running Quick ask never loses Ask draft across Quick button, failure, arrival, Stop, and switching both ways', async () => {
+    const c = await newContext({ width: 1280, height: 800 });
+    try {
+      const p = await open(c, readerHash, '.book [data-block]');
+
+      // Helper to start a running Quick ask and close it with Escape.
+      const startRunningQuick = async (q, nextMode) => {
+        await selectWords(p, 'mole');
+        hold = held();
+        mode = nextMode;
+        calls = [];
+        await p.keyboard.press('Shift+A');
+        await p.waitForSelector('.qk-leaf .qk-line:focus');
+        await p.locator('.qk-leaf .qk-line').fill(q);
+        await p.locator('.qk-leaf .qk-line').press('Enter');
+        await p.waitForSelector(`.qk-leaf .qk-q:has-text("${q}")`);
+        await waitForCondition(() => calls.length === 1, 'quick ask did not call agent');
+        await p.keyboard.press('Escape');
+        await p.waitForSelector('.qk-leaf', { state: 'detached' });
+      };
+
+      // Case 1: Pressing Quick in Ask while a Quick run is pending keeps what you typed in Ask.
+      await startRunningQuick('First quick question', 'silent');
+      await p.keyboard.press('Alt+a');
+      await p.waitForSelector('.dlg .dl-line:focus');
+      await p.locator('.dlg .dl-line').fill('MY LONG TYPED QUESTION about the bell');
+      await p.locator('.dlg .dl-quick').click();
+      await p.waitForSelector('.qk-leaf .qk-q:has-text("First quick question")');
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('.qk-leaf', { state: 'detached' });
+      await p.keyboard.press('Alt+a');
+      await p.waitForSelector('.dlg .dl-line:focus');
+      assert.equal(await p.locator('.dlg .dl-line').inputValue(), 'MY LONG TYPED QUESTION about the bell', 'Quick button in Ask must not discard typed words when a Quick run is pending');
+      // Clear draft by hand and settle the running Quick ask.
+      await p.locator('.dlg .dl-line').fill('');
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('.dlg', { state: 'detached' });
+      hold.go();
+      await p.waitForFunction(() => /answered/i.test(document.querySelector('#toast')?.innerText || ''));
+      await p.keyboard.press('Shift+A');
+      await p.waitForSelector('.qk-leaf .qk-ans:has-text("shields")');
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('.qk-leaf', { state: 'detached' });
+
+      // Case 2: A failed Quick ask offers its question back BESIDE the Ask draft, never instead of it.
+      await startRunningQuick('Doomed quick question', 'fail');
+      await p.keyboard.press('Alt+a');
+      await p.waitForSelector('.dlg .dl-line:focus');
+      await p.locator('.dlg .dl-line').fill('DRAFT B typed meanwhile');
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('.dlg', { state: 'detached' });
+      hold.go();
+      await p.waitForTimeout(250);
+      await p.keyboard.press('Alt+a');
+      await p.waitForSelector('.dlg .dl-line:focus');
+      const afterFail = await p.locator('.dlg .dl-line').inputValue();
+      assert.ok(afterFail.includes('DRAFT B typed meanwhile'), `Failed Quick must keep DRAFT B: ${JSON.stringify(afterFail)}`);
+      assert.ok(afterFail.includes('Doomed quick question'), `Failed Quick must offer failed question beside draft: ${JSON.stringify(afterFail)}`);
+      await p.locator('.dlg .dl-line').fill('');
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('.dlg', { state: 'detached' });
+      // Dismiss the unseen failed quick session.
+      await p.keyboard.press('Shift+A');
+      await p.waitForSelector('.qk-leaf .qk-err');
+      await p.locator('.qk-leaf .qk-remove').click();
+      await p.waitForSelector('.qk-leaf', { state: 'detached' });
+      // Clear any re-offered text before Case 3.
+      await p.keyboard.press('Alt+a');
+      await p.waitForSelector('.dlg .dl-line:focus');
+      await p.locator('.dlg .dl-line').fill('');
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('.dlg', { state: 'detached' });
+
+      // Case 3: An answer arriving in a reopened Quick ask never erases a newer Ask draft.
+      await startRunningQuick('Slow arriving quick question', 'silent');
+      await p.keyboard.press('Alt+a');
+      await p.waitForSelector('.dlg .dl-line:focus');
+      await p.locator('.dlg .dl-line').fill('DRAFT C typed meanwhile');
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('.dlg', { state: 'detached' });
+      await p.keyboard.press('Shift+A');
+      await p.waitForSelector('.qk-leaf .qk-q:has-text("Slow arriving quick question")');
+      hold.go();
+      await p.waitForSelector('.qk-leaf .qk-ans:has-text("shields")');
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('.qk-leaf', { state: 'detached' });
+      await p.keyboard.press('Alt+a');
+      await p.waitForSelector('.dlg .dl-line:focus');
+      assert.equal(await p.locator('.dlg .dl-line').inputValue(), 'DRAFT C typed meanwhile', 'Answer arriving in reopened Quick must not erase Ask draft');
+
+      // Case 4: Switching Ask <-> Quick carries what stands in the box both ways (no pending run).
+      await p.locator('.dlg .dl-line').fill('Carried Ask to Quick');
+      await p.locator('.dlg .dl-quick').click();
+      await p.waitForSelector('.qk-leaf .qk-line:focus');
+      assert.equal(await p.locator('.qk-leaf .qk-line').inputValue(), 'Carried Ask to Quick', 'Ask -> Quick carries draft');
+      await p.locator('.qk-leaf .qk-line').fill('Carried Quick back to Ask');
+      await p.keyboard.press('Alt+a');
+      await p.waitForSelector('.dlg .dl-line:focus');
+      assert.equal(await p.locator('.dlg .dl-line').inputValue(), 'Carried Quick back to Ask', 'Quick -> Ask carries draft');
+      await p.locator('.dlg .dl-line').fill('');
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('.dlg', { state: 'detached' });
+
+      // Case 5: Seeded mixed-order sequence (type, send, close, reopen, switch, arrive, fail):
+      // whatever was typed and not sent or cleared by hand is always still there.
+      let seed = 4219;
+      const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+      let expectedDraft = '';
+      let activeRun = null; // { hold, fail, q }
+      let step = 0;
+
+      const closeAny = async () => {
+        if (await p.locator('.qk-leaf').count()) {
+          await p.keyboard.press('Escape');
+          await p.waitForSelector('.qk-leaf', { state: 'detached' });
+        }
+        if (await p.locator('.dlg').count()) {
+          await p.keyboard.press('Escape');
+          await p.waitForSelector('.dlg', { state: 'detached' });
+        }
+      };
+
+      for (let i = 0; i < 14; i++) {
+        const pick = Math.floor(rand() * 6);
+        if (pick === 0) {
+          // Type a fresh unsent draft in Ask and close.
+          await closeAny();
+          await p.keyboard.press('Alt+a');
+          await p.waitForSelector('.dlg .dl-line:focus');
+          expectedDraft = `Unsent draft #${++step}`;
+          await p.locator('.dlg .dl-line').fill(expectedDraft);
+          await p.keyboard.press('Escape');
+          await p.waitForSelector('.dlg', { state: 'detached' });
+        } else if (pick === 1 && !activeRun) {
+          // Start a Quick run (succeeding or failing) without touching any current unsent draft.
+          await closeAny();
+          const failRun = rand() < 0.5;
+          const q = `Run #${++step}`;
+          hold = held();
+          mode = failRun ? 'fail' : 'silent';
+          calls = [];
+          await p.keyboard.press('Shift+A');
+          if (await p.locator('.qk-leaf .qk-remove').count()) {
+            await p.locator('.qk-leaf .qk-remove').click();
+            await p.waitForSelector('.qk-leaf', { state: 'detached' });
+            await p.keyboard.press('Shift+A');
+          }
+          await p.waitForSelector('.qk-leaf .qk-line:focus');
+          // Save back any draft that was in the box before sending a fresh Quick question only if empty, else send the draft itself.
+          const inBox = await p.locator('.qk-leaf .qk-line').inputValue();
+          if (inBox.trim()) {
+            // Sending what was in the box consumes it (unless it fails).
+            const sentText = inBox.trim();
+            await p.locator('.qk-leaf .qk-line').press('Enter');
+            await waitForCondition(() => calls.length === 1, 'random quick run did not start');
+            activeRun = { hold, fail: failRun, q: sentText };
+            expectedDraft = '';
+          } else {
+            await p.locator('.qk-leaf .qk-line').fill(q);
+            await p.locator('.qk-leaf .qk-line').press('Enter');
+            await waitForCondition(() => calls.length === 1, 'random quick run did not start');
+            activeRun = { hold, fail: failRun, q };
+          }
+          await p.keyboard.press('Escape');
+          await p.waitForSelector('.qk-leaf', { state: 'detached' });
+        } else if (pick === 2 && activeRun) {
+          // Let the active run finish (arrive or fail) either while closed or while reopened.
+          const reopenFirst = rand() < 0.5;
+          if (reopenFirst) {
+            await closeAny();
+            await p.keyboard.press('Shift+A');
+            await p.waitForSelector('.qk-leaf');
+          }
+          const finished = activeRun;
+          activeRun = null;
+          finished.hold.go();
+          await p.waitForTimeout(220);
+          await closeAny();
+          if (finished.fail) {
+            // Failed question is kept beside expectedDraft (or alone if expectedDraft was empty).
+            if (!expectedDraft) expectedDraft = finished.q;
+          }
+        } else if (pick === 3) {
+          // Switch Ask -> Quick via the Quick button.
+          await closeAny();
+          await p.keyboard.press('Alt+a');
+          await p.waitForSelector('.dlg .dl-line:focus');
+          if (await p.locator('.dlg .dl-quick').count()) {
+            await p.locator('.dlg .dl-quick').click();
+            await p.waitForSelector('.qk-leaf');
+            await closeAny();
+          } else {
+            await closeAny();
+          }
+        } else if (pick === 4) {
+          // Reopen Quick and close.
+          await closeAny();
+          await p.keyboard.press('Shift+A');
+          await p.waitForSelector('.qk-leaf');
+          await closeAny();
+        } else {
+          // Verify in Ask that expectedDraft is intact!
+          await closeAny();
+          await p.keyboard.press('Alt+a');
+          await p.waitForSelector('.dlg .dl-line:focus');
+          const actual = await p.locator('.dlg .dl-line').inputValue();
+          if (expectedDraft) {
+            assert.ok(actual.includes(expectedDraft), `Step ${i}: lost unsent draft ${JSON.stringify(expectedDraft)}, got ${JSON.stringify(actual)}`);
+          }
+          await closeAny();
+        }
+      }
+      if (activeRun) { activeRun.hold.go(); activeRun = null; await p.waitForTimeout(200); }
+      await closeAny();
+      await p.keyboard.press('Alt+a');
+      await p.waitForSelector('.dlg .dl-line:focus');
+      const finalVal = await p.locator('.dlg .dl-line').inputValue();
+      if (expectedDraft) {
+        assert.ok(finalVal.includes(expectedDraft), `Final check: lost unsent draft ${JSON.stringify(expectedDraft)}, got ${JSON.stringify(finalVal)}`);
+      }
       await p.close();
     } finally {
       await c.close();
