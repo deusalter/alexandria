@@ -603,6 +603,7 @@ try {
     await pn2.keyboard.type(' Three');
     await pn2.keyboard.press('Control+s');
     await waitForCondition(async () => (await listNoteFiles()).includes('CloseNote One Two Three.md'), 'note title not saved on Ctrl+S', 8000);
+    await pn2.waitForFunction(() => decodeURIComponent(location.hash).includes('CloseNote One Two Three.md'), { timeout: 8000 });
     await pn2.keyboard.type(' Four');
     await pn2.close({ runBeforeUnload: true });
     await waitForCondition(async () => (await listNoteFiles()).includes('CloseNote One Two Three Four.md'), 'note title typed after Ctrl+S not saved on close', 8000);
@@ -641,7 +642,10 @@ try {
     await pt2.keyboard.type(' Three');
     await pt2.keyboard.press('Control+s');
     await waitForCondition(async () => (await listTpls()).includes('CloseTpl One Two Three.md'), 'template name not saved on Ctrl+S', 8000);
+    await pt2.waitForFunction(() => decodeURIComponent(location.hash).includes('CloseTpl One Two Three.md'), { timeout: 8000 });
     await pt2.keyboard.type(' Four');
+    const seenTpl = await pt2.inputValue('.ns-title');
+    assert.equal(seenTpl, 'CloseTpl One Two Three Four', `expected Four in template title before close, got: ${seenTpl}`);
     await pt2.close({ runBeforeUnload: true });
     await waitForCondition(async () => (await listTpls()).includes('CloseTpl One Two Three Four.md'), 'template name typed after Ctrl+S not saved on close', 8000);
 

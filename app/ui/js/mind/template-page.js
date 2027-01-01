@@ -274,12 +274,11 @@ async function one(P, path, naming) {
     clearTimeout(timer);
     const payload = { id: t.id, expectedRev: t.rev, ...(page !== saved ? { page } : {}), ...(nameChanged ? { name: renamed } : {}) };
     const bodyStr = JSON.stringify(payload);
-    if ((!under || !allowPrompt) && bodyStr.length < 60000) {
+    if ((!under || !allowPrompt || (safe() && nameChanged)) && bodyStr.length < 60000) {
       if (keepaliveSent !== bodyStr) {
         keepaliveSent = bodyStr;
         fetch('/api/templates/file', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: bodyStr, keepalive: true }).catch(() => {});
       }
-      if (allowPrompt && e) e.preventDefault();
       return;
     }
     if (nameChanged) rename(false);
