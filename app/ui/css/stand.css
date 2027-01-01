@@ -83,6 +83,9 @@ html[data-light=night] :is(.st-book, .m-book).face .st-bound-img {
 .st-group { transform-origin: 0 0; position: absolute; white-space: nowrap; font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); font-style: var(--bar-style, normal); overflow-wrap: anywhere; hyphens: none; }
 .st-group.cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .st-group.apart { width: 0; white-space: normal; overflow-wrap: normal; }
+.shelf-pin { position: sticky; top: 0; height: 0; overflow: visible; z-index: 5; pointer-events: none; }
+.shelf-pin[hidden] { display: none; }
+.shelf-pin-name { position: absolute; left: 0; top: calc(4 * var(--u)); max-width: 100%; padding: calc(1 * var(--u)) calc(14 * var(--u)) calc(2 * var(--u)) 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); font-style: var(--bar-style, normal); background: linear-gradient(90deg, var(--ground) 0%, var(--ground) 84%, transparent 100%); }
 .st-book.dim { opacity: .35; }
 @media (prefers-reduced-motion: reduce) { .stand .st-stage > .st-book { transition: none; animation: none; } }
 /* On a book's own page it has the column at the left to itself. */
