@@ -12,7 +12,7 @@ import { atomicWriteJson } from '../server/fs-atomic.mjs';
 import { importPdfBuffer } from '../server/import/pdf.mjs';
 import { startServer } from '../server/index.mjs';
 import { voices } from './helpers/voices.mjs';
-import { authenticateContext, createRunner, launchBrowser, patient } from './ui-harness.mjs';
+import { authenticateContext, createRunner, launchBrowser, patient, waitInPage } from './ui-harness.mjs';
 
 function buildScannedPdf(pageCount = 8) {
   const objs = [];
@@ -763,7 +763,7 @@ try {
 
         // Start reading aloud near the end of Chapter 1 so the voice crosses into Chapter 2 quickly.
         await ap.keyboard.press('l');
-        await ap.waitForFunction(async () => !!(await import('/ui/js/aloud.js')).voice.now?.on);
+        await waitInPage(ap, async () => !!(await import('/ui/js/aloud.js')).voice.now?.on, null, 'aloud started');
         await ap.evaluate(async () => {
           const { voice } = await import('/ui/js/aloud.js');
           await voice.read(voice.now.text, { textId: 't-harbor-1', block: 't-harbor-1:36' }, 0);
@@ -771,7 +771,7 @@ try {
         await ap.waitForFunction(() => window.AX?.state?.page?.flow?.active?.id === 't-harbor-2', null, { timeout: patient(10000) });
         // Pause and verify state.json recorded Chapter 2.
         await ap.keyboard.press('Escape');
-        await ap.waitForFunction(async () => !(await import('/ui/js/aloud.js')).voice.now?.on);
+        await waitInPage(ap, async () => !(await import('/ui/js/aloud.js')).voice.now?.on, null, 'aloud stopped');
         await ap.evaluate(async () => { if (window.AX?.store?.settled) await window.AX.store.settled(); });
         const afterDisk = JSON.parse(await fs.readFile(path.join(root, 'state.json'), 'utf8'));
         assert.equal(afterDisk[`place.${WORK_ID}`]?.textId, 't-harbor-2', `${mode}: listening aloud moved saved place to Chapter 2`);
