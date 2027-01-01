@@ -475,7 +475,9 @@ export async function start() {
   const q = new URLSearchParams(location.search), fresh = q.has('fresh'), preview = q.has('preview');
   if (fresh) store.forget();
   placesFollow();
-  const first = (preview || fresh || location.hash.length >= 2) ? null : ((await pharosFirst(q, fresh)) || ((await opensHere()) ? '#morning' : null));
+  const named = location.hash.length >= 2;
+  const first = (preview || fresh || named) ? null : ((await pharosFirst(q, fresh)) || ((await opensHere()) ? '#morning' : null));
+  if (named && !fresh && !preview) store.set('opened', dayOf(new Date())); // a start at an address is the first start of the day too: the next one goes where you stopped
   const asked = q.get('theme') || store.get('theme', null);
   const theme = themes[asked] ? asked : themeOrder[0];
   wear(theme, themes[theme].conditions.includes(q.get('light')) ? q.get('light') : lightFor(theme));
