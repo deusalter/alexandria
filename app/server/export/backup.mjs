@@ -49,6 +49,11 @@ const PRECOMPRESSED_EXTS = new Set([
 export const BACKUP_FILENAME_RE =
   /^alexandria-backup-(?:([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)-)?(\d{4}-\d{2}-\d{2})(?:-(\d{6}))?(?:-(\d+))?\.zip$/;
 
+// Matches only hidden temp files left behind by a cut-off streamZipToDisk write.
+const BACKUP_TMP_RE =
+  /^\.alexandria-backup-(?:([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)-)?(\d{4}-\d{2}-\d{2})(?:-(\d{6}))?(?:-(\d+))?\.zip\.(\d+)\.[0-9a-f]{12}\.tmp$/;
+const STALE_BACKUP_TMP_MS = 10 * 60 * 1000;
+
 const ARCHIVE_ID_RE = /^[a-z0-9](?:[a-z0-9-]{0,54}[a-z0-9])?$/;
 
 const DEFAULT_BACKUP_SETTINGS = Object.freeze({
@@ -618,7 +623,7 @@ function buildZipTrailers(entryCount, centralSize, cdOffset) {
  * Captures each file's bytes once and writes `backup-manifest.json` last from the exact
  * sizes and SHA-256 digests written, so concurrent live writes (e.g. `state.json`) never fail the backup.
  */
-async function buildZipBufferFromFiles(files, now, { maxBytes, includeHistory = true }) {
+async function buildZipBufferFromFiles(files, now, { maxBytes, includeHistory = true, folders = [], archiveName = null, computer = null }) {
   const localParts = [];
   const centralParts = [];
   const { dosTime, dosDate } = toDosTimeDate(now);
@@ -682,14 +687,21 @@ async function buildZipBufferFromFiles(files, now, { maxBytes, includeHistory = 
     });
   }
 
+  for (const relDir of folders) {
+    appendInMemoryEntry(`archive/${relDir}/`, Buffer.alloc(0));
+  }
+
   const counts = await computeManifestCounts(writtenFiles);
   const manifest = {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
     createdAt: now.toISOString(),
+    ...(archiveName ? { archiveName } : {}),
+    ...(computer ? { computer } : {}),
     includeHistory: Boolean(includeHistory),
     counts,
     files: writtenFiles.map((f) => ({ path: f.path, size: f.size, sha256: f.sha256 })),
+    ...(folders.length ? { folders } : {}),
   };
   const manifestBuf = Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8');
   if (manifestBuf.length + totalBytes > maxBytes) {
@@ -709,7 +721,7 @@ async function buildZipBufferFromFiles(files, now, { maxBytes, includeHistory = 
  * Writes `backup-manifest.json` last from the exact bytes written so concurrent updates
  * to live files (like `state.json`) never cause false failures.
  */
-async function streamZipToDisk(destPath, files, now, { maxBytes, includeHistory = true }) {
+async function streamZipToDisk(destPath, files, now, { maxBytes, includeHistory = true, folders = [], archiveName = null, computer = null }) {
   const dir = path.dirname(destPath);
   await ensureDir(dir);
   const tmpName = `.${path.basename(destPath)}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
@@ -928,14 +940,21 @@ async function streamZipToDisk(destPath, files, now, { maxBytes, includeHistory 
       }
     }
 
+    for (const relDir of folders) {
+      await writeBufferedEntry(`archive/${relDir}/`, Buffer.alloc(0));
+    }
+
     const counts = await computeManifestCounts(writtenFiles);
     const manifest = {
       format: BACKUP_FORMAT,
       version: BACKUP_VERSION,
       createdAt: now.toISOString(),
+      ...(archiveName ? { archiveName } : {}),
+      ...(computer ? { computer } : {}),
       includeHistory: Boolean(includeHistory),
       counts,
       files: writtenFiles.map((f) => ({ path: f.path, size: f.size, sha256: f.sha256 })),
+      ...(folders.length ? { folders } : {}),
     };
     const manifestBuf = Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8');
     if (manifestBuf.length + totalBytes > maxBytes) {
@@ -1408,9 +1427,129 @@ async function streamZipEntry(
 }
 
 /**
+ * Whether a file inside `.trash/` is a removed manuscript chapter or chapter plan
+ * moved there by `moveToTrash` (preserving removed chapters even when `includeTrash` is false).
+ */
+function isRemovedChapterTrashFile(fileName, manuscriptIds) {
+  const m = /^[^-]+-[^-]+-(.+)$/.exec(fileName);
+  if (!m) return false;
+  const tail = m[1];
+  if (tail.startsWith('manuscripts__')) return true;
+  const hashed = /^([0-9a-f]{10})-(.+\.md)$/i.exec(tail);
+  if (!hashed || !manuscriptIds.length) return false;
+  const hashOf = (rel) => crypto.createHash('sha256').update(rel, 'utf8').digest('hex').slice(0, 10);
+  for (const msId of manuscriptIds) {
+    if (['/', '\\'].some((sep) => hashOf(['manuscripts', msId, hashed[2]].join(sep)) === hashed[1])) return true;
+    if (['/', '\\'].some((sep) => hashOf(['manuscripts', msId, 'plans', hashed[2]].join(sep)) === hashed[1])) return true;
+  }
+  return false;
+}
+
+/**
+ * Tidy hidden `.alexandria-backup-*.tmp` files left behind when a previous backup of this same
+ * archive was cut off (e.g. closing the app). Only removes its own tag and only when old.
+ */
+async function tidyStaleBackupTemps(dir, { archiveId = null, nowMs = Date.now(), staleMs = STALE_BACKUP_TMP_MS } = {}) {
+  let entries;
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  let removed = 0;
+  const threshold = Number.isFinite(staleMs) && staleMs >= 0 ? staleMs : STALE_BACKUP_TMP_MS;
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const match = BACKUP_TMP_RE.exec(entry.name);
+    if (!match) continue;
+    const tmpArchiveId = match[1] || null;
+    if (archiveId ? tmpArchiveId !== archiveId : tmpArchiveId !== null) continue;
+    const full = path.join(dir, entry.name);
+    try {
+      const st = await fs.stat(full);
+      if (nowMs - st.mtimeMs < threshold) continue;
+      await fs.unlink(full);
+      removed += 1;
+    } catch {
+      // Ignore files that disappeared or are held by another process.
+    }
+  }
+  return removed;
+}
+
+const ARCHIVE_SCAFFOLD_ENTRIES = new Set([
+  '.alexandria',
+  '.trash',
+  BACKUP_SETTINGS_FILE,
+  'state.json',
+  'history',
+  'privacy',
+  'sync',
+  '.git',
+  '.DS_Store',
+  'Thumbs.db',
+  'desktop.ini',
+]);
+
+/**
+ * True when an archive has no user content yet (no books, manuscripts, marks, days, notes,
+ * conversations, templates, trashed notes, removed chapters, or custom user files).
+ */
+export async function isArchiveEmpty(archiveDir) {
+  const base = path.resolve(archiveDir);
+  let top;
+  try {
+    top = await fs.readdir(base, { withFileTypes: true });
+  } catch (err) {
+    if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return true;
+    throw err;
+  }
+
+  async function hasAnyUserFile(dir, { ignoreHidden = false } = {}) {
+    const queue = [dir];
+    while (queue.length) {
+      const cur = queue.shift();
+      const ents = await fs.readdir(cur, { withFileTypes: true }).catch(() => []);
+      for (const ent of ents) {
+        if (ent.name.endsWith('.tmp')) continue;
+        if (ignoreHidden && ent.name.startsWith('.')) continue;
+        if (ent.name === '.DS_Store' || ent.name === 'Thumbs.db' || ent.name === 'desktop.ini') continue;
+        const full = path.join(cur, ent.name);
+        if (ent.isDirectory()) queue.push(full);
+        else if (ent.isFile() || ent.isSymbolicLink()) return true;
+      }
+    }
+    return false;
+  }
+
+  for (const ent of top) {
+    if (ent.name.endsWith('.tmp')) continue;
+    if (ARCHIVE_SCAFFOLD_ENTRIES.has(ent.name)) continue;
+    const full = path.join(base, ent.name);
+    if (ent.isFile()) return false;
+    if (!ent.isDirectory() && !ent.isSymbolicLink()) continue;
+    if (ent.name === 'memory') {
+      const memEnts = await fs.readdir(full, { withFileTypes: true }).catch(() => []);
+      for (const me of memEnts) {
+        if (me.name.endsWith('.tmp')) continue;
+        const mFull = path.join(full, me.name);
+        if (me.isFile()) return false;
+        if (me.isDirectory() || me.isSymbolicLink()) {
+          if (await hasAnyUserFile(mFull, { ignoreHidden: me.name === 'notes' })) return false;
+        }
+      }
+      continue;
+    }
+    if (await hasAnyUserFile(full)) return false;
+  }
+  return true;
+}
+
+/**
  * Recursively collect metadata and streaming SHA-256 hashes of all real archive files
+ * (plus leaf empty folders and removed manuscript chapters in `.trash/`)
  * without modifying anything and without holding file bodies in RAM.
- * Excludes transient `.tmp` files, `.trash/` (by default), and local `backup-settings.json`.
+ * Excludes transient `.tmp` files, `.trash/` restore artifacts, and local `backup-settings.json`.
  * Follows directory/file symlinks and Windows junctions with a realpath cycle guard.
  */
 async function collectArchiveFileEntries(
@@ -1440,8 +1579,23 @@ async function collectArchiveFileEntries(
   const rootReal = await fs.realpath(base);
   const activeRealpaths = new Set([process.platform === 'win32' ? rootReal.toLowerCase() : rootReal]);
   const collected = [];
+  const emptyFolders = new Set();
   const listed = new Map(); // by the name in small letters: the files that are called so
   let runningBytes = 0;
+
+  const manuscriptIds = (await fs.readdir(path.join(base, 'manuscripts'), { withFileTypes: true }).catch(() => []))
+    .filter((d) => d.isDirectory())
+    .map((d) => d.name);
+
+  function checkEntryLimit() {
+    // Reserve 1 ZIP entry slot for backup-manifest.json so create and inspect limits match.
+    if (collected.length + emptyFolders.size + 1 >= maxEntries) {
+      throw httpError(
+        400,
+        `Archive has too many files to back up (exceeds limit of ${maxEntries} ZIP entries).`
+      );
+    }
+  }
 
   async function addRegularFile(fullPath, relPosix) {
     const alike = listed.get(relPosix.toLowerCase()) || [];
@@ -1451,13 +1605,7 @@ async function collectArchiveFileEntries(
       const [was, is] = await Promise.all([fs.stat(named.fullPath, { bigint: true }), fs.stat(fullPath, { bigint: true })]);
       if (was.ino === is.ino && was.dev === is.dev) return;
     }
-    // Reserve 1 ZIP entry slot for backup-manifest.json so create and inspect limits match.
-    if (collected.length + 1 >= maxEntries) {
-      throw httpError(
-        400,
-        `Archive has too many files to back up (exceeds limit of ${maxEntries} ZIP entries).`
-      );
-    }
+    checkEntryLimit();
     const { size, sha256 } = await hashFileStreaming(fullPath);
     runningBytes += size;
     if (runningBytes > maxBytes) {
@@ -1467,9 +1615,22 @@ async function collectArchiveFileEntries(
     listed.set(relPosix.toLowerCase(), [...alike, { path: relPosix, fullPath }]);
   }
 
-  async function walk(currentDir, relPrefix) {
+  async function walkRemovedChapters(trashDir) {
+    const dirEntries = await fs.readdir(trashDir, { withFileTypes: true }).catch(() => []);
+    dirEntries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const entry of dirEntries) {
+      if (!entry.isFile() || entry.name.endsWith('.tmp')) continue;
+      if (entry.name === RESTORE_MARKER_FILE) continue;
+      if (!isRemovedChapterTrashFile(entry.name, manuscriptIds)) continue;
+      await addRegularFile(path.join(trashDir, entry.name), `.trash/${entry.name}`);
+    }
+  }
+
+  async function walk(currentDir, relPrefix, { recordEmpty = true } = {}) {
     const dirEntries = await fs.readdir(currentDir, { withFileTypes: true });
     dirEntries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+
+    let hasChildEntry = false;
 
     for (const entry of dirEntries) {
       const relPosix = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
@@ -1480,8 +1641,14 @@ async function collectArchiveFileEntries(
       // Keep backup-settings.json local and skip rebuildable .alexandria/ caches.
       if (!relPrefix && (entry.name === BACKUP_SETTINGS_FILE || entry.name === CACHE_DIR_NAME)) continue;
 
-      // Skip .trash/ safety snapshots by default, history/ when opted out, and always skip internal restore artifacts.
-      if (!relPrefix && entry.name === '.trash' && !includeTrash) continue;
+      // Skip .trash/ safety snapshots by default (except removed manuscript chapters),
+      // history/ when opted out, and always skip internal restore artifacts.
+      if (!relPrefix && entry.name === '.trash' && !includeTrash) {
+        if (entry.isDirectory()) {
+          await walkRemovedChapters(path.join(currentDir, entry.name));
+        }
+        continue;
+      }
       if (!relPrefix && entry.name === 'history' && !includeHistory) continue;
       if (
         relPosix.startsWith('.trash/.staging-restore-') ||
@@ -1510,13 +1677,14 @@ async function collectArchiveFileEntries(
         }
 
         if (targetStat.isDirectory()) {
+          hasChildEntry = true;
           const realKey = process.platform === 'win32' ? targetReal.toLowerCase() : targetReal;
           if (activeRealpaths.has(realKey)) {
             continue;
           }
           activeRealpaths.add(realKey);
           try {
-            await walk(fullPath, relPosix);
+            await walk(fullPath, relPosix, { recordEmpty });
           } finally {
             activeRealpaths.delete(realKey);
           }
@@ -1524,37 +1692,54 @@ async function collectArchiveFileEntries(
         }
 
         if (targetStat.isFile()) {
+          hasChildEntry = true;
           await addRegularFile(fullPath, relPosix);
         }
         continue;
       }
 
       if (entry.isDirectory()) {
+        hasChildEntry = true;
         const dirReal = await fs.realpath(fullPath);
         const realKey = process.platform === 'win32' ? dirReal.toLowerCase() : dirReal;
         if (activeRealpaths.has(realKey)) continue;
         activeRealpaths.add(realKey);
         try {
-          await walk(fullPath, relPosix);
+          await walk(fullPath, relPosix, { recordEmpty });
         } finally {
           activeRealpaths.delete(realKey);
         }
       } else if (entry.isFile()) {
+        hasChildEntry = true;
         await addRegularFile(fullPath, relPosix);
+      }
+    }
+
+    if (recordEmpty && relPrefix && !hasChildEntry && !relPrefix.startsWith('.trash')) {
+      if (!emptyFolders.has(relPrefix)) {
+        checkEntryLimit();
+        emptyFolders.add(relPrefix);
       }
     }
   }
 
-  await walk(base, '');
+  await walk(base, '', { recordEmpty: true });
   // And once more for what arrived meanwhile: a file moved into a folder already listed, out of one not yet
   // listed, is seen nowhere the first time. Where it was, if that was listed, reading it fails and all starts again.
-  await walk(base, '');
+  await walk(base, '', { recordEmpty: false });
   collected.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  // Drop any empty folder that received a file on the second pass or is an ancestor of a file.
+  const fileDirs = new Set();
+  for (const f of collected) {
+    const parts = f.path.split('/');
+    for (let i = 1; i < parts.length; i++) fileDirs.add(parts.slice(0, i).join('/'));
+  }
+  const folders = [...emptyFolders].filter((d) => !fileDirs.has(d)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   assertNoPathCollisions(
     collected.map((f) => f.path),
     'Archive file path'
   );
-  return collected;
+  return { files: collected, folders };
 }
 
 /**
@@ -1731,12 +1916,17 @@ export async function createArchiveBackup(archiveDir, options = {}) {
     let buffer = null;
     let zipSize = 0;
 
+    const archiveName = path.basename(base) || null;
+    const computer = typeof options.computer === 'string'
+      ? (options.computer.trim() || null)
+      : (os.hostname().trim() || null);
+
     // Retry on vanished/renamed files (ENOENT) or transient OS busy/lock errors so a fresh listing
     // captures moved files instead of silently omitting them; in-place atomic updates succeed in one pass.
     const maxAttempts = 5;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
-        const files = await collectArchiveFileEntries(base, {
+        const { files, folders } = await collectArchiveFileEntries(base, {
           includeTrash,
           includeHistory,
           maxEntries,
@@ -1752,10 +1942,19 @@ export async function createArchiveBackup(archiveDir, options = {}) {
         if (options.destPath || options.destDir) {
           if (options.destPath) {
             writtenPath = path.resolve(options.destPath);
+            const matchTag = BACKUP_FILENAME_RE.exec(path.basename(writtenPath))?.[1] || null;
+            await tidyStaleBackupTemps(path.dirname(writtenPath), {
+              archiveId: matchTag,
+              staleMs: options.staleTmpMs,
+            });
           } else {
             const resolvedDir = path.resolve(options.destDir);
             await ensureBackupFolder(resolvedDir);
             archiveId = await resolveBackupTag(base, options.archiveId);
+            await tidyStaleBackupTemps(resolvedDir, {
+              archiveId,
+              staleMs: options.staleTmpMs,
+            });
             const dateStr = formatUtcDate(now);
             const timeStr = formatUtcTimeCompact(now);
             const prefix = archiveId
@@ -1768,7 +1967,13 @@ export async function createArchiveBackup(archiveDir, options = {}) {
             });
           }
 
-          const streamed = await streamZipToDisk(writtenPath, files, now, { maxBytes, includeHistory });
+          const streamed = await streamZipToDisk(writtenPath, files, now, {
+            maxBytes,
+            includeHistory,
+            folders,
+            archiveName,
+            computer,
+          });
           zipSize = streamed.size;
           manifest = streamed.manifest;
           fileCount = streamed.fileCount;
@@ -1777,7 +1982,13 @@ export async function createArchiveBackup(archiveDir, options = {}) {
             buffer = await fs.readFile(writtenPath);
           }
         } else {
-          const built = await buildZipBufferFromFiles(files, now, { maxBytes, includeHistory });
+          const built = await buildZipBufferFromFiles(files, now, {
+            maxBytes,
+            includeHistory,
+            folders,
+            archiveName,
+            computer,
+          });
           buffer = built.buffer;
           zipSize = built.size;
           manifest = built.manifest;
@@ -1862,6 +2073,15 @@ function validateManifestSchema(manifest, { maxEntries = MAX_BACKUP_ENTRIES } = 
     manifest.files.map((item) => item.path),
     'Manifest file path'
   );
+
+  if (manifest.folders !== undefined) {
+    if (!Array.isArray(manifest.folders)) {
+      throw httpError(400, 'Backup manifest folders list must be an array.');
+    }
+    for (const relDir of manifest.folders) {
+      assertSafeRelativePosixPath(relDir, 'Manifest folder path', { allowTrailingSlash: false });
+    }
+  }
 }
 
 /**
@@ -1873,6 +2093,7 @@ async function inspectBackupSource(source, { maxEntries, maxBytes }) {
 
   let manifestEntry = null;
   const archiveEntryMap = new Map();
+  const archiveFolders = new Set();
 
   for (const entry of zipEntries) {
     if (entry.name === 'backup-manifest.json') {
@@ -1887,6 +2108,11 @@ async function inspectBackupSource(source, { maxEntries, maxBytes }) {
       throw httpError(400, `Unexpected file outside archive/ prefix: ${entry.name}`);
     }
     if (entry.isDirectory) {
+      const relDir = entry.name.slice('archive/'.length).replace(/\/+$/, '');
+      if (relDir) {
+        assertSafeRelativePosixPath(relDir, 'Archived folder path', { allowTrailingSlash: false });
+        archiveFolders.add(relDir);
+      }
       continue;
     }
 
@@ -1914,6 +2140,10 @@ async function inspectBackupSource(source, { maxEntries, maxBytes }) {
   }
 
   validateManifestSchema(manifest, { maxEntries });
+
+  if (Array.isArray(manifest.folders)) {
+    for (const relDir of manifest.folders) archiveFolders.add(relDir);
+  }
 
   if (archiveEntryMap.size !== manifest.files.length) {
     throw httpError(
@@ -1965,6 +2195,7 @@ async function inspectBackupSource(source, { maxEntries, maxBytes }) {
     fileCount: verifiedDescriptors.length,
     totalBytes: totalFileBytes,
     descriptors: verifiedDescriptors,
+    folders: [...archiveFolders].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
   };
 }
 
@@ -2400,6 +2631,20 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
           }
           stagedShaMap.set(desc.path, desc.sha256);
         }
+        for (const relDir of inspected.folders || []) {
+          if (
+            relDir === CACHE_DIR_NAME ||
+            relDir.startsWith(`${CACHE_DIR_NAME}/`) ||
+            relDir === '.trash' ||
+            relDir.startsWith('.trash/')
+          ) {
+            continue;
+          }
+          const stagedDir = safeResolve(stagingDir, ...relDir.split('/'));
+          if (!(await pathExists(stagedDir))) {
+            await ensureDir(stagedDir);
+          }
+        }
       } catch (err) {
         try { await fs.rm(stagingDir, { recursive: true, force: true }); } catch {}
         throw err;
@@ -2810,22 +3055,74 @@ export async function updateBackupSettings(archiveDir, settings) {
   });
 }
 
+function labelFromArchiveTag(archiveId) {
+  if (!archiveId || typeof archiveId !== 'string') return '';
+  let base = archiveId.replace(/-[0-9a-f]{6}$/i, '');
+  base = base.replace(/-[0-9a-f]{6}$/i, '');
+  if (!base || /^[0-9a-f]{6}$/i.test(base)) return '';
+  const spaced = base.replace(/-/g, ' ').trim();
+  return spaced ? spaced[0].toUpperCase() + spaced.slice(1) : '';
+}
+
+/**
+ * Fast metadata read of a backup zip's `backup-manifest.json` without hashing every file.
+ * Returns `{ whole: true, archiveName, computer, createdAt, counts }` for a whole Alexandria
+ * backup zip, or `{ whole: false }` for truncated, corrupt, or non-Alexandria zips.
+ */
+async function peekBackupMeta(zipPath) {
+  let source = null;
+  try {
+    source = await openZipSource(zipPath, MAX_BACKUP_UNCOMPRESSED_BYTES);
+    const entries = await parseZipIndex(source, {
+      maxEntries: MAX_BACKUP_ENTRIES,
+      maxBytes: MAX_BACKUP_UNCOMPRESSED_BYTES,
+      only: (name) => name === 'backup-manifest.json',
+    });
+    const manifestEntry = entries.find((e) => e.name === 'backup-manifest.json' && !e.isDirectory);
+    if (!manifestEntry) return { whole: false };
+    const res = await streamZipEntry(source, manifestEntry, {
+      remainingBudget: Math.min(MAX_BACKUP_UNCOMPRESSED_BYTES, 128 * 1024 * 1024),
+      maxBytes: MAX_BACKUP_UNCOMPRESSED_BYTES,
+      collectBuffer: true,
+    });
+    const manifest = JSON.parse(res.buffer.toString('utf8'));
+    if (!manifest || manifest.format !== BACKUP_FORMAT || manifest.version !== BACKUP_VERSION || !Array.isArray(manifest.files)) {
+      return { whole: false };
+    }
+    return {
+      whole: true,
+      archiveName: typeof manifest.archiveName === 'string' && manifest.archiveName.trim() ? manifest.archiveName.trim() : null,
+      computer: typeof manifest.computer === 'string' && manifest.computer.trim() ? manifest.computer.trim() : null,
+      createdAt: typeof manifest.createdAt === 'string' && !Number.isNaN(Date.parse(manifest.createdAt)) ? manifest.createdAt : null,
+      counts: manifest.counts || null,
+    };
+  } catch {
+    return { whole: false };
+  } finally {
+    if (source) await source.close().catch(() => {});
+  }
+}
+
 /**
  * List Alexandria backup files in `folder`, newest first.
- * Optionally filter to a single `options.archiveId`.
+ * Optionally filter to a single `options.archiveId`, or pass `includeOthers: true` to list
+ * every whole backup in the folder (this library's own first, then others) with library name
+ * and computer when known.
  * Ignores all non-Alexandria files and subdirectories.
  */
 export async function listBackups(folder, options = {}) {
   if (typeof folder !== 'string' || !folder.trim()) {
     throw httpError(400, 'Backup folder must be a non-empty path.');
   }
-  let filterArchiveId =
+  const includeOthers = Boolean(options && options.includeOthers);
+  let ownArchiveId =
     options && typeof options.archiveId === 'string' && options.archiveId
       ? options.archiveId
       : null;
-  if (!filterArchiveId && options && typeof options.archiveDir === 'string' && options.archiveDir.trim()) {
-    filterArchiveId = await resolveBackupTag(path.resolve(options.archiveDir));
+  if (!ownArchiveId && options && typeof options.archiveDir === 'string' && options.archiveDir.trim()) {
+    ownArchiveId = await resolveBackupTag(path.resolve(options.archiveDir));
   }
+  const filterArchiveId = includeOthers ? null : ownArchiveId;
 
   const absFolder = path.resolve(folder);
   let dirEntries;
@@ -2857,6 +3154,13 @@ export async function listBackups(folder, options = {}) {
       continue;
     }
 
+    const own = Boolean(ownArchiveId && archiveId === ownArchiveId);
+    let meta = null;
+    if (includeOthers) {
+      meta = await peekBackupMeta(fullPath);
+      if (!meta.whole && !own) continue;
+    }
+
     items.push({
       filename: entry.name,
       path: fullPath,
@@ -2864,6 +3168,14 @@ export async function listBackups(folder, options = {}) {
       archiveId,
       size: stat.size,
       mtime: stat.mtime.toISOString(),
+      ...(includeOthers
+        ? {
+            own,
+            library: meta?.archiveName || labelFromArchiveTag(archiveId) || 'Library',
+            computer: meta?.computer || null,
+            createdAt: meta?.createdAt || stat.mtime.toISOString(),
+          }
+        : {}),
       _time: time,
       _seq: seq,
       _mtimeMs: stat.mtimeMs,
@@ -2871,6 +3183,7 @@ export async function listBackups(folder, options = {}) {
   }
 
   items.sort((a, b) => {
+    if (includeOthers && Boolean(a.own) !== Boolean(b.own)) return a.own ? -1 : 1;
     if (a.date !== b.date) return a.date > b.date ? -1 : 1;
     if (a._time !== b._time) return a._time > b._time ? -1 : 1;
     if (a._seq !== b._seq) return b._seq - a._seq;
@@ -2878,14 +3191,7 @@ export async function listBackups(folder, options = {}) {
     return a.filename > b.filename ? -1 : a.filename < b.filename ? 1 : 0;
   });
 
-  return items.map(({ filename, path: filePath, date, archiveId, size, mtime }) => ({
-    filename,
-    path: filePath,
-    date,
-    archiveId,
-    size,
-    mtime,
-  }));
+  return items.map(({ _time, _seq, _mtimeMs, ...rest }) => rest);
 }
 
 function selectKeepSetForGroup(groupBackups, { keepDaily, keepWeekly, keepMonthly, nowDateStr }) {
@@ -3038,6 +3344,10 @@ export async function runScheduledBackupIfDue(archiveDir, { now = new Date() } =
   const markerPath = safeResolve(base, '.trash', RESTORE_MARKER_FILE);
   if (await pathExists(markerPath)) {
     return { ran: false, reason: 'restore-in-progress', settings };
+  }
+
+  if (await isArchiveEmpty(base)) {
+    return { ran: false, reason: 'empty', settings };
   }
 
   const archiveId = await resolveBackupTag(base);
