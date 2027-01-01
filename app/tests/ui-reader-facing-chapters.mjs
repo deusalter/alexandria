@@ -210,7 +210,7 @@ try {
       assert.ok(asked.length, 'the chapter is in pieces');
       for (const [name, said] of asked) {
         const o = seen.find((x) => [...x.left, ...x.right].includes(name));
-        assert.equal(said, o.folios[o.left.includes(name) ? 0 : 1], name);
+        assert.equal(said, o.folios[o.left.includes(name) ? 0 : 1], `${name}: said ${said}, stands on ${o.folios} (${o.left.includes(name) ? 'left' : 'right'}, first on it: ${o.left[0]} | ${o.right[0]}); asked ${JSON.stringify(asked)}`);
       }
     });
     await runner.check(`${long} paragraphs: End shows the chapter's last words`, async () => {
