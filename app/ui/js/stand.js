@@ -280,11 +280,21 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   let now = { ...ctx }, p = null, look = null, size = '', lastU = 0, rows = [], rowByEl = new WeakMap(), rowByBook = new Map(), watch = null, shown = new Map(); // id → { el, w, b, key }
   const walk = verticalWalker(() => p);
   const night = () => document.documentElement.dataset.light === 'night';
-  const roomNow = () => (now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight });
+  const roomNow = () => {
+    const base = now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight };
+    if (now.flapLock?.width > 0 && now.flapLock.height > 0) {
+      return { row: now.flapLock.rowHeight || base.row, case: now.flapLock.height };
+    }
+    return base;
+  };
   const width = () => { const css = getComputedStyle(el); return el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight); };
+  const lockedWidth = () => {
+    const w = width();
+    return now.flapLock?.width > w + 1 ? now.flapLock.width : w;
+  };
   let stood = 0; // where you left it. In a larger window the browser pulls it up before it is laid out again
   el.addEventListener('scroll', () => { if (sizeNow() === size) stood = el.scrollTop; }, { passive: true });
-  const sizeNow = () => [width(), roomNow().row, roomNow().case, units(), night()].join();
+  const sizeNow = () => [lockedWidth(), width(), roomNow().row, roomNow().case, units(), night()].join();
 
   // On a bent shelf x is measured along the arc.
   const bent = x => { const W = look.width, r = bend * W, a = (x - W / 2) / r; return { x: W / 2 + r * Math.sin(a), y: r * (1 - Math.cos(a)), deg: a * 180 / Math.PI }; };
@@ -302,7 +312,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   };
 
   function layout() {
-    const u = units(), W = width(), room = roomNow(), sag = bend ? bend * W * (1 - Math.cos(.5 / bend)) : 0;
+    const u = units(), visW = width(), W = lockedWidth(), room = roomNow(), sag = bend ? bend * W * (1 - Math.cos(.5 / bend)) : 0;
     lastU = u;
     const books = now.all.map(w => {
       let leastVal = inside || hasPicture(w) ? 0 : -1;
@@ -317,7 +327,8 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
         },
       };
     });
-    const at = wide => lay({ books, groups: now.groups || [{ name: '', ids: books.map(b => b.id) }], W: wide, H: room.row - sag, caseH: room.case - sag, u, room: now.roomOrder, journal: !!now.bind, preview: now.preview, chosen: now.selected, still: now.still, air, apart, measure: onSpine, nameWide, partsOf, preferRow: now.flapLock?.mode === 'row', preferCols: now.flapLock?.cols || 0, preferRowH: now.flapLock?.rowH || 0, preferCellW: now.flapLock?.cellW || 0, preferCellH: now.flapLock?.cellH || 0 });
+    const widthLocked = Boolean(now.flapLock?.width > 0);
+    const at = wide => lay({ books, groups: now.groups || [{ name: '', ids: books.map(b => b.id) }], W: wide, H: room.row - sag, caseH: room.case - sag, u, room: now.roomOrder, journal: !!now.bind, preview: now.preview, chosen: now.selected, still: now.still, air, apart, measure: onSpine, nameWide, partsOf, preferRow: now.flapLock?.mode === 'row', preferCols: widthLocked ? 0 : (now.flapLock?.cols || 0), preferRowH: widthLocked ? 0 : (now.flapLock?.rowH || 0), preferCellW: widthLocked ? 0 : (now.flapLock?.cellW || 0), preferCellH: widthLocked ? 0 : (now.flapLock?.cellH || 0) });
     const paired = inside && now.preview && W >= 880 * u && room.row >= 350 * u;
     let across = paired ? W * .49 : W; p = at(across);
     if (paired && p.scrolls) { across = W; p = at(W); }
@@ -327,7 +338,10 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     look = { u, night: night(), small: p.mode === 'case', paired: p.paired, width: across, measure: onSpine, sag, bent };
     if (ready && books.length) ready(p, look, now.all);
     el.classList.toggle('lib-paired', !!p.paired);
-    size = sizeNow(); el.dataset.mode = p.mode; el.dataset.scrolls = !!p.scrolls; el.style.setProperty('--floor', p.base + 'px'); for (const k of ['--pane', '--pane-framed']) el.style.removeProperty(k); if (bend && p.scrolls) pane();
+    const panning = W > visW + 1 && Math.max(p.width, ...(p.rows || []).map(r => r.end || 0)) > visW + 1;
+    el.dataset.pan = String(panning);
+    stage.style.width = panning ? Math.ceil(Math.max(p.width, ...(p.rows || []).map(r => r.end || 0))) + 'px' : '';
+    size = sizeNow(); el.dataset.mode = p.mode; el.dataset.scrolls = !!p.scrolls; el.style.setProperty('--floor', p.base + 'px'); for (const k of ['--pane', '--pane-framed']) el.style.removeProperty(k); if (bend && p.scrolls && !panning) pane();
   }
   let workList = null, workById = new Map();
   const workOf = id => {
@@ -395,10 +409,11 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
       return row;
     });
     stage.replaceChildren(h('div', { style: { height: (p.over || 0) + 'px' } }), ...rows.map(r => r.el), h('div', { style: { height: look.sag + 'px' } }));
-    let top = standAgain(p, was, s);
+    const sameGrid = was && p.rows.length === was.rows.length && Math.abs(p.rowH - was.rowH) < 1 && p.rows[0]?.books?.length === was.rows[0]?.books?.length;
+    let top = sameGrid ? s : standAgain(p, was, s);
     if (p.scrolls && typeof now.restoreScrollTop === 'number') {
       top = now.restoreScrollTop;
-    } else if (p.scrolls && typeof now.anchorY === 'number') {
+    } else if (p.scrolls && !sameGrid && typeof now.anchorY === 'number') {
       const anchorId = now.selected || now.cursor;
       const r = rowByBook.get(anchorId);
       if (r) {
@@ -433,7 +448,39 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     mark();
   };
   const holdStill = restOnRows(el, () => p);
+  function panToBook(id, smooth = false) {
+    if (!p || !id) return;
+    if (el.dataset.pan !== 'true' || el.scrollWidth <= el.clientWidth + 1) {
+      if (el.scrollLeft) el.scrollLeft = 0;
+      return;
+    }
+    let b = null;
+    for (const r of p.rows || []) {
+      b = r.books.find(x => x.id === id);
+      if (b) break;
+    }
+    if (!b) return;
+    const padL = parseFloat(getComputedStyle(el).paddingLeft) || 0;
+    const bLeft = padL + b.x;
+    const bRight = bLeft + b.w;
+    const sL = el.scrollLeft;
+    const cW = el.clientWidth;
+    const maxL = Math.max(0, el.scrollWidth - cW);
+    const gap = Math.min(20 * look.u, cW * 0.08);
+    if (bLeft >= sL + 2 && bRight <= sL + cW - 2) return;
+    let target = sL;
+    if (bRight > sL + cW - 2) {
+      target = Math.min(maxL, Math.ceil(bRight + gap - cW));
+      if (b.w + 8 <= cW && bLeft < target + 4) target = Math.max(0, Math.floor(bLeft - 4));
+    } else if (bLeft < sL + 2) {
+      target = Math.max(0, Math.floor(bLeft - gap));
+    }
+    if (Math.abs(target - sL) <= 1) return;
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.scrollTo({ left: target, behavior: smooth && !calm ? 'smooth' : 'auto' });
+  }
   function bringIn(id, smooth, first) { // a long way is a jump: nobody can read what flies past
+    panToBook(id, smooth);
     if (!p.scrolls) return;
     const r = rowByBook.get(id); if (!r) return;
     const s = el.scrollTop, H = el.clientHeight, calm = matchMedia('(prefers-reduced-motion: reduce)').matches, to = standAt(p, r.i, s, first);
@@ -447,6 +494,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     layout();
     if (p.mode === 'case') stood = drawCase(was, s, bring);
     else { if (watch) { watch.disconnect(); watch = null; rows = []; rowByEl = new WeakMap(); rowByBook = new Map(); } if (mode === 'case' || first) { stage.replaceChildren(); shown.clear(); } drawRow(); stood = el.scrollTop; }
+    panToBook(focusId, false);
     const strip = p.roomy ? 'row' : p.mode; if (strip !== el._strip && now.onMode) now.onMode(el._strip = strip);
   }
   // A cover whose file has gone: the book is drawn again without one.
@@ -459,7 +507,11 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     const focusId = c.selected || c.cursor;
     walk.sync(focusId);
     if (!p) return;
-    if (p.mode === 'case' && same && !c.alone && sizeNow() === size) { const r = rowByBook.get(focusId); if (r && !r.done) fill(r); /* the chosen book is there at once, to be said */ mark(); bringIn(focusId, true, c.first); } else draw(); // alone: the book beside its details, which change
+    if (same && !c.alone && sizeNow() === size) {
+      if (p.mode === 'case') { const r = rowByBook.get(focusId); if (r && !r.done) fill(r); }
+      mark();
+      bringIn(focusId, true, c.first);
+    } else draw(); // alone: the book beside its details, which change
   };
   let dead = false, measure = null, wait = 0, frame = 0, railAt = -Infinity, offRail = null;
   el._leave = () => {
