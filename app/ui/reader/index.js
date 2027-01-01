@@ -554,7 +554,7 @@ export function mount(host, route, ctx) {
   function offerSynced(entry) {
     const ch = book.chapter(entry.place.textId);
     const hd = book.headings?.length ? book.headingAt(entry.place) : null;
-    const chName = hd ? hd.title : (ch && !ch.range ? (ch.title || ch.label) : '');
+    const chName = hd ? displayHeadingTitle(hd.title) : (ch && !ch.range ? (ch.title || ch.label) : '');
     const lineText = entry.place.textId === at?.textId && (!hd || hd === book.headingAt(at))
       ? 'Newer place in this chapter.'
       : chName ? `Newer place in ${chName}.` : 'Newer place in this book.';
