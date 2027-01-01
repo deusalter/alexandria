@@ -284,8 +284,9 @@ async function load(id, o, KEY, free, both) {
   const follow = (own) => { clearTimeout(after); if (own) after = setTimeout(follow, PAUSE); else if (busy) elsewhere = true; else check(true); };
 
   // Leaving the window: what is not saved is kept here at once, with the undo history, and goes to the archive at once.
+  let keepaliveSent = '';
   const sendKeepalive = () => {
-    if (!st || busy) return false;
+    if (!st) return false;
     const all = dirty(st);
     if (emptied(st, all).length) return false;
     const now = sent(st), named = JSON.stringify(now);
@@ -297,12 +298,16 @@ async function load(id, o, KEY, free, both) {
       texts: Object.fromEntries(all.map(([k, b, end, tail]) => [k, (b + tail).replaceAll('\n', end).toWellFormed()])),
       ...(came.length && { came }),
     };
-    if (JSON.stringify(payload).length >= 60000) return false;
-    o.api('PUT', url + '/draft', payload, { keepalive: true }).catch(() => {});
+    const bodyStr = JSON.stringify(payload);
+    if (bodyStr.length >= 60000) return false;
+    if (keepaliveSent !== bodyStr) {
+      keepaliveSent = bodyStr;
+      o.api('PUT', url + '/draft', payload, { keepalive: true }).catch(() => {});
+    }
     return true;
   };
   const leave = () => { leaving = true; clearTimeout(holdTimer); holdTimer = 0; journal(true); if (st && !settled(st) && !sendKeepalive()) save(true); };
-  const onPageShow = () => { leaving = false; };
+  const onPageShow = () => { leaving = false; keepaliveSent = ''; };
   const back = () => { if (document.visibilityState === 'hidden') { journal(true); if (st && settled(st)) keepUndo(); else save().then((ok) => ok && keepUndo()); } else check(); };
   const ask = (e) => { if (nowhere && !settled(st)) e.preventDefault(); }; addEventListener('beforeunload', ask);
   addEventListener('pagehide', leave); addEventListener('pageshow', onPageShow); document.addEventListener('visibilitychange', back); addEventListener('focus', back);
