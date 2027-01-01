@@ -4,6 +4,7 @@ import { capitals, h, printed } from './set.js';
 import { displayHeadingTitle, headingWithPage } from '../js/found-headings.js';
 import { runs } from '../js/script.js';
 import { calm, closeButton, registerOverlay } from '../js/overlay.js';
+import { plainLine } from '../js/plain-markdown.js';
 import { pattern } from './book.js';
 
 /** Where a paragraph stands in its chapter: its number. The chapter itself is before all of them, a note at its foot after them. */
@@ -149,7 +150,10 @@ export function makePanel(o) {
     }
     o.highlight(q, on >= 0 ? rows[on]?._place : null);
   }
-  const noted = (x, painted = [x.note]) => [x.note ? h('span', { class: 'pp-note', ...runs(x.note) }, painted) : null, x.quote || !x.note ? h('span', { class: 'pp-q', ...runs(x.quote) }, printed(x.quote || '', o.book.lang)) : null];
+  const noted = (x, painted = null) => {
+    const clean = x.note ? plainLine(x.note, { maxWords: 28, maxChars: 180 }) : '';
+    return [clean ? h('span', { class: 'pp-note', ...runs(clean) }, painted || [clean]) : null, x.quote || !clean ? h('span', { class: 'pp-q', ...runs(x.quote) }, printed(x.quote || '', o.book.lang)) : null];
+  };
   const questioned = (x) => [h('span', { class: 'pp-q-ask', ...runs(x.question) }, x.question), x.answer ? h('span', { class: 'pp-q-ans', 'data-agent': x.agent, ...runs(x.answer) }, x.answer) : null];
   // The list opens at where you are: at the last of them you have come to, or at the first.
   function nearest(here) {
@@ -159,7 +163,7 @@ export function makePanel(o) {
   // Your own words are found too: they stand first, with those of the book they are about.
   function inNotes(q) {
     const re = pattern(q, { parted: true }); if (!re) return [];
-    return o.notes().flatMap((x) => { const m = x.note && [...x.note.matchAll(re)].filter((m) => m[0]); if (!m?.length) return []; let at = 0; const parts = m.flatMap((m) => { const out = [x.note.slice(at, m.index), h('b', null, m[0])]; at = m.index + m[0].length; return out; }); return [{ ...x, painted: [...parts, x.note.slice(at)] }]; });
+    return o.notes().flatMap((x) => { const clean = x.note ? plainLine(x.note, { ellipsis: false }) : ''; const m = clean && [...clean.matchAll(re)].filter((m) => m[0]); if (!m?.length) return []; let at = 0; const parts = m.flatMap((m) => { const out = [clean.slice(at, m.index), h('b', null, m[0])]; at = m.index + m[0].length; return out; }); return [{ ...x, painted: [...parts, clean.slice(at)] }]; });
   }
   const head = (id) => {
     if (typeof id === 'number' && o.book.headings?.length) {
@@ -197,14 +201,7 @@ export function makePanel(o) {
     const hit = o.digitalPage?.(Number(clean));
     return hit ? [hit] : [];
   }
-  const plainText = (s) => String(s || '')
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/\*\*([^*]+)\*\*/g, '$1')
-    .replace(/\*([^*]+)\*/g, '$1')
-    .replace(/^#{1,6}\s+/gm, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const plainText = (s) => plainLine(s, { ellipsis: false });
   const paintText = (text, re) => {
     const ms = text ? [...text.matchAll(re)].filter((m) => m[0]) : [];
     if (!ms.length) return null;
@@ -219,16 +216,15 @@ export function makePanel(o) {
     if (!first) return null;
     const lo = Math.max(0, first.index - 36);
     const hi = Math.min(clean.length, first.index + first[0].length + 90);
-    const raw = lo > 0 ? clean.slice(lo, hi).replace(/^\S*\s+/, '') : clean.slice(0, hi);
-    const cut = (lo > 0 ? '…' : '') + raw.trim() + (hi < clean.length ? '…' : '');
+    let raw = lo > 0 ? clean.slice(lo, hi).replace(/^\S*\s+/, '') : clean.slice(0, hi);
+    if (hi < clean.length) {
+      const sp = raw.lastIndexOf(' ');
+      if (sp > 0) raw = raw.slice(0, sp);
+    }
+    const cut = (lo > 0 ? '…' : '') + raw.replace(/[,;:\s–—-]+$/, '').trim() + (hi < clean.length ? '…' : '');
     return { text: cut, painted: paintText(cut, re) || [cut] };
   };
-  const leadWords = (text) => {
-    const clean = plainText(text);
-    if (!clean) return '';
-    const ws = clean.split(' ');
-    return ws.length > 20 ? ws.slice(0, 20).join(' ') + '…' : clean;
-  };
+  const leadWords = (text) => plainLine(text, { maxWords: 20, maxChars: 140 });
   // Your questions and their answers in this book are found too, listed after the hits in the text under one plain name.
   function inQuestions(q) {
     const re = pattern(q, { parted: true }); if (!re) return [];

@@ -510,10 +510,10 @@ export async function start() {
   on('archive:named', () => drawHead({ light: true }));
   on('address', () => { drawHead({ light: true }); rememberPlace(); });
   on('nav:changed', fitHead);
-  on('theme', () => {
+  on('theme', (ev) => {
     paintWays(state.theme);
     if (state.route.surface === 'settings' || (state.route.surface === 'pharos' && document.querySelector('.ph-setup'))) { drawOrnament(); fitHead(); }
-    else drawAgain();
+    else if (!ev?.dressed) drawAgain();
   }); // Settings and Make it yours show a theme by wearing it
   startRouter({ fresh, first });
   if (preview) return;

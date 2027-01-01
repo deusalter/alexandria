@@ -147,8 +147,11 @@ export function mountTable(host, route, ctx) {
   const UNSET = Symbol('unset');
   const OPAQUE_KEY = /^k-[0-9a-f]{16}$/;
   let dead = false, draft = null, plansByN = new Map(), daysData = null, askedList = [], suggestionsList = [];
+  const rs = route?.restored && route.state && typeof route.state === 'object' ? route.state : null;
+  if (rs) route.restored = false;
   let askedLoaded = false, sugFull = null;
-  let recentNotes = [], bookFolders = [], projectsList = [], stoppedN = 1, activePart = UNSET, plansEpoch = 0, reloadEpoch = 0, needFollow = false;
+  let recentNotes = [], bookFolders = [], projectsList = [], stoppedN = 1, activePart = rs && 'activePart' in rs ? rs.activePart : UNSET, plansEpoch = 0, reloadEpoch = 0, needFollow = false;
+  let pendingScrollTop = typeof rs?.scrollTop === 'number' && rs.scrollTop > 0 ? rs.scrollTop : null;
   let draggingN = null, statusTimer = 0, orderLine = Promise.resolve(), orderEpoch = 0, litQuestion = null;
   let notesLeafOpen = false, editingPlanN = null, emptyChoiceN = null, wantPlanFocus = false, redrawing = false;
   const liveEditors = new Map();
@@ -1083,6 +1086,11 @@ export function mountTable(host, route, ctx) {
       renderProjectsFooter();
       renderLedger();
       renderManuscript();
+      if (pendingScrollTop != null) {
+        const y = pendingScrollTop;
+        pendingScrollTop = null;
+        requestAnimationFrame(() => { if (!dead && root.isConnected) root.scrollTop = y; });
+      }
 
       // Reconcile fresh server state in the background after any parting save lands.
       freshDraftReady = (async () => {
@@ -1152,6 +1160,11 @@ export function mountTable(host, route, ctx) {
     renderProjectsFooter();
     renderLedger();
     renderManuscript();
+    if (pendingScrollTop != null) {
+      const y = pendingScrollTop;
+      pendingScrollTop = null;
+      requestAnimationFrame(() => { if (!dead && root.isConnected) root.scrollTop = y; });
+    }
     if (!pendingSettled && pendingPromise) {
       pendingPromise.then(() => { if (!dead && !reads.signal.aborted) reloadDraft(); });
     } else if (needFollow) {
@@ -1321,6 +1334,7 @@ export function mountTable(host, route, ctx) {
 
   return {
     table: true, id: msId, ready,
+    snapshot: () => ({ state: { scrollTop: root.scrollTop, activePart: activePart === UNSET ? null : activePart } }),
     snapshotDraft: () => (draft && !draft.provisional ? draft : null),
     snapshotDesk: () => ({ asked: askedLoaded ? askedList : null, suggestions: sugFull }),
     again() { if (draft) { renderManuscript(); renderLedger(); } },

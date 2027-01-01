@@ -3,6 +3,7 @@
 import { A, coverOf } from './archive.js';
 import { bookSummary, loadReadingSessions, renderDescription } from './book-summary.js';
 import { h, md, picture } from './dom.js';
+import { plainLine } from './plain-markdown.js';
 import { firstLine, passage } from './library-passage.js';
 import { bind } from './library-leaf.js';
 import { count } from './pieces.js';
@@ -431,7 +432,7 @@ export function createBookFlap(el, { open, aboutHref, close, access, filterColle
             : null),
         h('a', { class: 'lib-mark', href: hrefFor(a.id) },
           a.quote ? h('q', { dir: 'auto' }, a.quote) : null,
-          a.note ? h('span', { class: 'mk-you', dir: 'auto' }, a.note) : null));
+          a.note ? h('span', { class: 'mk-you', dir: 'auto' }, plainLine(a.note, { maxWords: 28, maxChars: 180 })) : null));
     }
 
     // Shelf / collections

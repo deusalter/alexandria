@@ -2,6 +2,7 @@
    The drawing itself is a page of its own; ui/graphs/hosted.js says what they tell each other. */
 import { A, agentName, api, chapterOf, isChapter, provLabel } from '../archive.js';
 import { h } from '../dom.js';
+import { inlineMarkdownHtml, plainLine } from '../plain-markdown.js';
 import { announce } from '../pieces.js';
 import { timelineOf } from '../places/graph.js';
 import { hrefFor, openTarget } from '../router.js';
@@ -67,10 +68,10 @@ const above = n => (split(n)[0] ? [split(n)[0], yearOf(n)].filter(Boolean).join(
 const said = (why, by, kind) =>
   AGENTS.includes(by)
     ? [
-        h('div', { class: 'th-say mk-agent' + (GUESSED.includes(kind) ? ' mk-inferred' : ''), 'data-agent': by }, h('p', null, why)),
+        h('div', { class: 'th-say mk-agent' + (GUESSED.includes(kind) ? ' mk-inferred' : ''), 'data-agent': by }, h('p', { html: inlineMarkdownHtml(why, { ellipsis: false }) })),
         h('div', { class: 'th-by' }, h('span', { class: 'mk-name', 'data-agent': by }, agentName(by))),
       ]
-    : h('p', null, why);
+    : h('p', { html: inlineMarkdownHtml(why, { ellipsis: false }) });
 
 /** stage: where to stand. tell(message): speaks to the drawing. */
 export function graphCard(stage, tell, opts = {}) {
@@ -234,7 +235,7 @@ export function graphCard(stage, tell, opts = {}) {
         import('../morning.js'),
       ]);
       const words = got?.note?.content && passageIn(got.note.content);
-      return words ? words.replace(/\*{1,3}/g, '') : null;
+      return words ? plainLine(words, { maxWords: 36, maxChars: 240 }) : null;
     } catch {
       return null;
     }
@@ -394,8 +395,18 @@ export function graphCard(stage, tell, opts = {}) {
       // Its two pages may have to be brought first; meanwhile the card says why.
       pages.then(() => {
         if (!why.isConnected || card.hidden) return;
-        const href = addressOf(foot.id) || addressOf(top.id);
-        const open = href ? h('a', { class: 'mbt main', href }, 'Open') : h('span', { tabindex: -1 }, found.title);
+        const footHref = addressOf(foot.id);
+        const href = footHref || addressOf(top.id);
+        const openId = footHref ? foot.id : top.id;
+        const open = href ? h('a', {
+          class: 'mbt main',
+          href,
+          onclick: (e) => {
+            if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || typeof opts.openNode !== 'function') return;
+            e.preventDefault();
+            opts.openNode(href, openId);
+          },
+        }, 'Open') : h('span', { tabindex: -1 }, found.title);
         const here = lost() || card.contains(document.activeElement) || atFoot(document.activeElement);
         over = join(found, { below: [h('div', { class: 'th-acts' }, open)] });
         over.classList.add('gc-over');

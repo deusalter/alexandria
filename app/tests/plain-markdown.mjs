@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Unit tests for shared safe Markdown mark stripping (app/ui/js/plain-markdown.js).
 import assert from 'node:assert/strict';
-import { parseInlineTokens, plainMarkdown, stripTruncatedMarks } from '../ui/js/plain-markdown.js';
+import { inlineMarkdownHtml, parseInlineTokens, plainLine, plainMarkdown, stripTruncatedMarks } from '../ui/js/plain-markdown.js';
 
 let failed = 0;
 function check(name, fn) {
@@ -99,6 +99,32 @@ check('parseInlineTokens extracts formatting kinds and link targets accurately',
   assert.equal(link?.href, 'https://example.com/a_(b)');
   assert.equal(toks.find((t) => t.kind === 'em')?.text, 'soft');
   assert.equal(toks.find((t) => t.kind === 'strong')?.text, 'iron');
+});
+
+check('plainLine strips stars, wikilinks, headings, tags, and raw links and cuts at a word', () => {
+  const raw = '### Meaning\nHere the word means a **fathom-deep** *sounding* in [[Dockside|the harbour note]] and [[Ledger]] — see [OED](https://example.org/oed) <https://example.org/raw> https://example.org/bare #nautical.';
+  const clean = plainLine(raw, { ellipsis: false });
+  assert.equal(clean, 'Meaning Here the word means a fathom-deep sounding in the harbour note and Ledger — see OED nautical.');
+  assert.ok(!/(\*\*|\[\[|\]\]|###|https?:\/\/|#nautical)/.test(clean), `Raw markdown leaked: ${clean}`);
+
+  const cut = plainLine('Here the word means a **fathom-deep** sounding across the northern channel.', { maxChars: 34 });
+  assert.equal(cut, 'Here the word means a fathom-deep…');
+  assert.ok(!cut.endsWith('sound…') && !cut.endsWith('fathom-de…'), `Must cut on a word boundary: ${cut}`);
+
+  // Truncated wikilinks and bare URL fallback
+  assert.equal(plainLine('Read [[Dockside|the harbour'), 'Read the harbour');
+  assert.equal(plainLine('https://example.org/docs/guide'), 'example.org');
+});
+
+check('inlineMarkdownHtml keeps genuine bold and italic without raw signs and closes tags on word cut', () => {
+  const html = inlineMarkdownHtml('### Note\nHere the word means a **fathom-deep** *sounding* in [[Dockside|the harbour]] [OED](https://example.org/oed) <https://example.org/raw> #nautical.');
+  assert.equal(html, 'Note Here the word means a <strong>fathom-deep</strong> <em>sounding</em> in the harbour OED nautical.');
+
+  const cut = inlineMarkdownHtml('Here the word means a **fathom-deep** *sounding* across the northern channel.', { maxWords: 7 });
+  assert.equal(cut, 'Here the word means a <strong>fathom-deep</strong> <em>sounding</em>…');
+
+  const quoted = inlineMarkdownHtml('He said "a **fathom-deep** sea."', { curlyQuotes: true, ellipsis: false });
+  assert.equal(quoted, 'He said “a <strong>fathom-deep</strong> sea.”');
 });
 
 console.log(failed ? `${failed} failed` : 'All passed');

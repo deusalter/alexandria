@@ -1,28 +1,10 @@
 /* One canonical, reading-order list of a book's questions and explanations.
    Shared by the Reader's Contents panel, the Reader's left column, and the book's own page. */
+import { plainLine } from './plain-markdown.js';
 
 /** Clean plain-text first words of an answer or quote, without markdown markers. */
 export function firstWords(text, maxWords = 20, maxChars = 140) {
-  const plain = String(text || '')
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/\*\*([^*]+)\*\*/g, '$1')
-    .replace(/\*([^*]+)\*/g, '$1')
-    .replace(/__([^_]+)__/g, '$1')
-    .replace(/_([^_]+)_/g, '$1')
-    .replace(/^#{1,6}\s+/gm, '')
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!plain) return '';
-  const words = plain.split(' ');
-  let out = words.slice(0, maxWords).join(' ');
-  let cut = words.length > maxWords;
-  if (out.length > maxChars) {
-    out = out.slice(0, maxChars).replace(/\s+\S*$/, '').trim();
-    cut = true;
-  }
-  return cut ? out.replace(/[,;:\s]+$/, '') + '…' : out;
+  return plainLine(text, { maxWords, maxChars });
 }
 
 const blockNumber = (block) => {
@@ -62,7 +44,7 @@ export function bookQuestions(A, work, { chapters = null } = {}) {
     const textId = (rawTextId && chapterOrder.has(rawTextId)) ? rawTextId : (rawTextId || firstChapter);
     const block = rawBlock || '';
     const quote = String(a.quote || '').replace(/\u00ad/g, '').replace(/\s+/g, ' ').trim();
-    const rawPrompt = String(s.prompt || '').replace(/\s+/g, ' ').trim();
+    const rawPrompt = plainLine(s.prompt, { ellipsis: false });
     const rawResponse = Array.isArray(s.response)
       ? s.response.join('\n\n')
       : String(s.response || '');

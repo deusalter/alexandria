@@ -334,7 +334,7 @@ export function mount(main, r, app) {
   if (classics(r)) return come.classics.mountClassics(page, app, fitTitle);
   const [about, part] = (r.arg || '').split('/');
   if (part === 'details' && A.get(about) && !isManuscript(A.get(about))) {
-    const place = come.details.mountDetails(page, app, A.get(about));
+    const place = come.details.mountDetails(page, app, A.get(about), r);
     return { ...place, destroy: () => { place.destroy(); closed = about; setTimeout(() => { closed = null; }); } };
   }
 
