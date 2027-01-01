@@ -7,10 +7,42 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { ensureArchiveLayout } from '../server/archive.mjs';
+import { ensureArchiveLayout, notifyArchiveChanged } from '../server/archive.mjs';
 import { atomicWriteJson } from '../server/fs-atomic.mjs';
+import { importPdfBuffer } from '../server/import/pdf.mjs';
 import { startServer } from '../server/index.mjs';
+import { voices } from './helpers/voices.mjs';
 import { authenticateContext, createRunner, launchBrowser, patient } from './ui-harness.mjs';
+
+function buildScannedPdf(pageCount = 8) {
+  const objs = [];
+  const add = (body) => { objs.push(Buffer.from(body, 'utf8')); return objs.length; };
+  const catalogId = add('');
+  const pagesId = add('');
+  const pageIds = [];
+  for (let i = 0; i < pageCount; i += 1) {
+    const stream = `q 0.1 0.1 0.1 rg 72 ${680 - i * 20} 120 12 re f Q`;
+    const contentId = add(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
+    pageIds.push(add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 612 792] /Contents ${contentId} 0 R >>`));
+  }
+  objs[pagesId - 1] = Buffer.from(`<< /Type /Pages /Count ${pageIds.length} /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] >>`, 'utf8');
+  objs[catalogId - 1] = Buffer.from(`<< /Type /Catalog /Pages ${pagesId} 0 R >>`, 'utf8');
+  const parts = [Buffer.from('%PDF-1.4\n', 'utf8')];
+  const offsets = [0];
+  let len = parts[0].length;
+  for (let i = 0; i < objs.length; i += 1) {
+    offsets.push(len);
+    const chunk = Buffer.concat([Buffer.from(`${i + 1} 0 obj\n`, 'utf8'), objs[i], Buffer.from('\nendobj\n', 'utf8')]);
+    parts.push(chunk);
+    len += chunk.length;
+  }
+  const xrefAt = len;
+  const xref = ['xref', `0 ${objs.length + 1}`, '0000000000 65535 f '];
+  for (let i = 1; i <= objs.length; i += 1) xref.push(`${String(offsets[i]).padStart(10, '0')} 00000 n `);
+  xref.push(`trailer << /Size ${objs.length + 1} /Root ${catalogId} 0 R >>`, 'startxref', String(xrefAt), '%%EOF\n');
+  parts.push(Buffer.from(xref.join('\n'), 'utf8'));
+  return Buffer.concat(parts);
+}
 
 const WORK_ID = 'w-harbor';
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ax-live-state-sync-'));
@@ -311,6 +343,67 @@ try {
     await page.evaluate(async () => { await window.AX.store.refresh(); });
     const kept = await page.evaluate((id) => window.AX?.store?.get?.(`place.${id}`)?.textId, WORK_ID);
     assert.equal(kept, 't-harbor-3', 'older disk place did not overwrite newer in-memory place');
+  });
+
+  await runner.check('reading aloud saves the reading place as the voice advances (Pages and Scroll)', async () => {
+    const aloudCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await aloudCtx.addInitScript(voices({ pace: 2 }));
+    await authenticateContext(aloudCtx, srv);
+    const ap = await aloudCtx.newPage();
+    ap.setDefaultTimeout(patient(15000));
+    try {
+      for (const mode of ['pages', 'scroll']) {
+        await ap.goto(`${srv.baseUrl}/ui/index.html#reader/t-harbor-1`, { timeout: 30000 });
+        await ap.waitForSelector('.book .blk');
+        await ap.evaluate((wantTurned) => window.AX.state.page.flow.setType({ turned: wantTurned }), mode === 'pages');
+        await ap.waitForSelector(mode === 'pages' ? '.book.turned .blk' : '.book.scrolled .blk');
+        // Move once so a saved place exists on Chapter 1 before listening.
+        if (mode === 'pages') {
+          await ap.keyboard.press('ArrowRight');
+          await ap.waitForFunction(() => window.AX.state.page.flow.place().sheet >= 2);
+        } else {
+          await ap.evaluate(() => { const s = document.querySelector('.page-run'); s.scrollTop = 220; s.dispatchEvent(new Event('scroll')); });
+          await ap.waitForTimeout(120);
+        }
+        await ap.evaluate(async () => { if (window.AX?.store?.settled) await window.AX.store.settled(); });
+        const beforeDisk = JSON.parse(await fs.readFile(path.join(root, 'state.json'), 'utf8'));
+        assert.equal(beforeDisk[`place.${WORK_ID}`]?.textId, 't-harbor-1', `${mode}: saved place starts in Chapter 1`);
+
+        // Start reading aloud near the end of Chapter 1 so the voice crosses into Chapter 2 quickly.
+        await ap.keyboard.press('l');
+        await ap.waitForFunction(async () => !!(await import('/ui/js/aloud.js')).voice.now?.on);
+        await ap.evaluate(async () => {
+          const { voice } = await import('/ui/js/aloud.js');
+          await voice.read(voice.now.text, { textId: 't-harbor-1', block: 't-harbor-1:36' }, 0);
+        });
+        await ap.waitForFunction(() => window.AX?.state?.page?.flow?.active?.id === 't-harbor-2', null, { timeout: patient(10000) });
+        // Pause and verify state.json recorded Chapter 2.
+        await ap.keyboard.press('Escape');
+        await ap.waitForFunction(async () => !(await import('/ui/js/aloud.js')).voice.now?.on);
+        await ap.evaluate(async () => { if (window.AX?.store?.settled) await window.AX.store.settled(); });
+        const afterDisk = JSON.parse(await fs.readFile(path.join(root, 'state.json'), 'utf8'));
+        assert.equal(afterDisk[`place.${WORK_ID}`]?.textId, 't-harbor-2', `${mode}: listening aloud moved saved place to Chapter 2`);
+      }
+    } finally {
+      await aloudCtx.close();
+    }
+  });
+
+  await runner.check('turning pages in a scanned PDF saves both leaf and place.book progress', async () => {
+    const scanImp = await importPdfBuffer(root, buildScannedPdf(8), { filename: 'harbor-scan.pdf', title: 'Harbor Scan' });
+    notifyArchiveChanged(root);
+    await page.evaluate(async () => { await (await import('/ui/js/archive.js')).refresh(); });
+    await page.goto(`${srv.baseUrl}/ui/index.html#reader/${scanImp.texts[0]}`, { timeout: 30000 });
+    await page.waitForSelector('.original .orig-n');
+    await page.waitForFunction(() => document.querySelector('.original .orig-n')?.textContent?.trim() === '1 of 8');
+    for (let i = 2; i <= 6; i += 1) {
+      await page.keyboard.press('ArrowRight');
+      await page.waitForFunction((want) => document.querySelector('.original .orig-n')?.textContent?.trim() === `${want} of 8`, i);
+    }
+    await page.evaluate(async () => { if (window.AX?.store?.settled) await window.AX.store.settled(); });
+    const scanState = JSON.parse(await fs.readFile(path.join(root, 'state.json'), 'utf8'));
+    assert.equal(scanState[`leaf.${scanImp.work.id}`], 6, 'scanned PDF saved leaf 6');
+    assert.equal(scanState[`place.${scanImp.work.id}`]?.book, 0.75, `scanned PDF saved book progress 0.75 (got ${JSON.stringify(scanState[`place.${scanImp.work.id}`])})`);
   });
 
   await ctx.close();

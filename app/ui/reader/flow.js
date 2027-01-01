@@ -2199,13 +2199,13 @@ export function makeFlow(scroller, o) {
     const globalSheet = geo.spread ? Math.floor(globalCol / 2) : globalCol;
     return clamp(globalSheet, 0, Math.max(0, (P.sheets || 1) - 1));
   }
-  function reveal(P, range, { top = .28 } = {}) {
+  function reveal(P, range, { top = .28, byUser = false } = {}) {
     arrive(); const el = range || P.col, r = el.getBoundingClientRect(), first = el.startContainer ? headOf(el) : el.getClientRects?.()[0] || r;
     if (type.turned) { sheet = sheetOf(P, first); P.col.scrollLeft = to(P, sheet); settle(P); }
     else { const y = scroller.scrollTop + first.top - scroller.getBoundingClientRect().top - geo.H * top; scroller.scrollTop = y; short = y - scroller.scrollTop; if (carrying) { still = scroller.scrollTop; into = still - active.page.offsetTop; } }   // set again while held: held where it is now
-    if (P === active) { if (type.turned) tellNow(); else { know(); tell(); } } else tell();
+    if (P === active) { if (type.turned || byUser) tellNow(byUser); else { know(); tell(); } } else if (byUser) tellNow(true); else tell();
   }
-  async function go(id, { block, at = 0, end = at, start = !block, top = .28, come = null, localPage = 0, localPages = 0 } = {}) {   // come: the first and the last paragraph of what you came for
+  async function go(id, { block, at = 0, end = at, start = !block, top = .28, come = null, localPage = 0, localPages = 0, byUser = false } = {}) {   // come: the first and the last paragraph of what you came for
     const move = ++moving; arrive(); const P = await open(id, { block, localPage }); if (dead || move !== moving) return null; held = null;   // not before: when it cannot be brought, you are still at the same words
     if (come) P.come?.(...come);
     if (!type.turned && P._chunked) ensureFullBlocks(P);
@@ -2253,7 +2253,8 @@ export function makeFlow(scroller, o) {
       hold({ textId: id, block: block && P.blocks.has(block) ? block : null, at, top });
     }
     if (momentum && !type.turned) carry();   // also when the chapter was on the page already
-    tell(); return P;
+    if (byUser) tellNow(true); else tell();
+    return P;
   }
 
   // A drag stays in the same column of text. Do not replace it with a turning leaf

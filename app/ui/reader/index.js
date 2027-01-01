@@ -106,7 +106,7 @@ export function mount(host, route, ctx) {
   // ---- the page as it was printed: beside its words, or in place of them when it was only scanned ----
   const leaves = new Map();   // what a printed page calls itself
   const original = file && makeOriginal({ host: root, file, scale: ctx.scale, page: scan ? store.get(KEY.leaf, 1) : 1, open: scan || !!store.get(KEY.original, false), label: (n) => leaves.get(n),
-    onPage(n) { if (scan) { store.set(KEY.leaf, n); tellPlace(); } }, onOpen(yes) { store.set(KEY.original, yes); pressed(); if (yes) foldReaderForOriginal(); if (flow.type.turned) flow.reflow(); }, onClose: (from) => refocus(from) });
+    onPage(n, byUser = true) { if (!scan) return; const save = Boolean(byUser && !syncMoving); if (save) { store.set(KEY.leaf, n); placeDirty = true; } tellPlace(null, { save, forceSave: save }); }, onOpen(yes) { store.set(KEY.original, yes); pressed(); if (yes) foldReaderForOriginal(); if (flow.type.turned) flow.reflow(); }, onClose: (from) => refocus(from) });
   function pressed() { buttons.original?.setAttribute('aria-pressed', String(original.open)); }
   const leafOf = (p) => { const P = flow.active; if (!P || !p) return 0; const b = p.block ? P.blocks.get(p.block)?.b : P.chapter.blocks[0]; return (b?.pageBreaks || []).findLast((x) => x.offset <= (p.at || 0))?.page || b?.page || 0; };
 
@@ -1589,7 +1589,7 @@ export function mount(host, route, ctx) {
       tellPlace(null, { save: explicitMove, forceSave: explicitMove });
       if (syncedOffer && !offeringSync && !explicitMove) offerSynced(syncedOffer);
     } if (!there || !flow.active) return false;
-    if (scan) { const b = flow.active.blocks.get(p.block)?.b; if (anew) original.go(1); else if (r.restored && st?.leaf != null) original.go(st.leaf); else if (b?.kind === 'pdf-page') original.go(b.page); }
+    if (scan) { const b = flow.active.blocks.get(p.block)?.b; if (anew) original.go(1, 0, { byUser: true }); else if (r.restored && st?.leaf != null) original.go(st.leaf, 0, { byUser: !isReload }); else if (b?.kind === 'pdf-page') original.go(b.page, 0, { byUser: false }); }
     const noteTarget = p.noteId || p.flash;
     if (noteTarget && !light(p)) {
       const item = flow.active.items.right.find(i => i.id === noteTarget && i.kind === 'yours');
