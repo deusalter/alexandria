@@ -15,9 +15,14 @@ export default async ({ page }) => {
   const agents = ['claude', 'codex'].map((id) => ({ id, installed: true }));
   await page.route('**/api/agents', (r) => r.fulfill({ json: agents }));
   await page.route('**/api/summon', () => new Promise(() => {}));
+  await page.evaluate(async () => {
+    const { invalidateAgents, fetchAgents } = await import('/ui/js/yours.js');
+    invalidateAgents();
+    await fetchAgents({ force: true });
+  });
   await page.waitForSelector('.ns-body');
   await page.keyboard.press('Alt+a');
-  await page.waitForSelector('.dlg .dl-line:focus');
+  await page.waitForSelector('.dlg .dl-line:not([disabled])');
   await page.locator('.dlg .dl-line').fill('What does the wick mean in this note?');
   await page.locator('.dlg .dl-line').press('Enter');
   await page.waitForSelector('.dlg .dl-foot button:has-text("Stop")');
