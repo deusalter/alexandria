@@ -64,6 +64,24 @@ export function fetchAgents({ force = false } = {}) {
 /** Cached probe list, or null when stale/unknown. */
 export const knownAgentList = () => (cache && Date.now() - cache.at < TTL ? cache.list : null);
 
+/** Last probed agent list (with real installed/signedIn status), or null if never probed. */
+export function lastProbedAgents() {
+  if (cache?.list) return cache.list;
+  const saved = store.get(LAST_KEY, null);
+  const raw = Array.isArray(saved) ? saved : Array.isArray(saved?.list) ? saved.list : null;
+  return raw ? lastKnownAgents() : null;
+}
+
+/** Cached or last probed agent list, or null if none has been probed yet. */
+export const agentListNow = () => knownAgentList() || lastProbedAgents();
+
+/** Return a known or last-probed agent list, or wait for a live probe when none exists yet. */
+export async function ensureAgentList() {
+  const have = agentListNow();
+  if (have) return have;
+  try { return await fetchAgents(); } catch { return null; }
+}
+
 /** Last known agent list (from memory or previous visit), or null if never probed and nothing chosen. */
 export function lastKnownAgents() {
   if (cache?.list) return cache.list;
@@ -116,36 +134,76 @@ export function usableAgents(list) {
 }
 
 /** Whether a taken agent is reported signed out in `list`. */
-export const isAgentSignedOut = (id, list = knownAgentList()) => Boolean(
+export const isAgentSignedOut = (id, list = agentListNow()) => Boolean(
   id && Array.isArray(list) && list.find((a) => a.id === id)?.signedIn === false
 );
 
 /** Whether any taken installed agent is currently reported signed out. */
-export const hasAnySignedOut = (list = knownAgentList()) => usableAgents(list || []).some((id) => isAgentSignedOut(id, list));
+export const hasAnySignedOut = (list = agentListNow()) => usableAgents(list || []).some((id) => isAgentSignedOut(id, list));
 
 /** Taken agents that are installed and not known to be signed out (can answer right now). */
-export function readyAgents(list = knownAgentList()) {
+export function readyAgents(list = agentListNow()) {
   const have = usableAgents(list);
   if (!Array.isArray(list) || !list.length) return have;
   return have.filter((id) => !isAgentSignedOut(id, list));
 }
 
+const HANDLE_RE = /^\s*@([a-zA-Z]+)\s*/;
+
 /** Resolve an explicit `@name` handle at the start of `line` against ALL taken installed agents (`usableAgents`),
-    never silently routing a signed-out named agent to somebody else. */
-export function addressedAgent(line, list = knownAgentList()) {
-  const usable = usableAgents(list || []);
-  const named = addressee(line, usable);
-  if (!named) return { agent: null, signedOut: false, text: String(line || '').trim() };
+    never silently routing a signed-out or unresolved named agent to somebody else. */
+export function addressedAgent(line, list = agentListNow()) {
+  const raw = String(line || '');
+  const m = HANDLE_RE.exec(raw);
+  const hasList = Array.isArray(list) && list.length > 0;
+  if (!hasList) {
+    return {
+      agent: null,
+      signedOut: false,
+      unresolved: Boolean(m),
+      unavailable: null,
+      text: raw.trim(),
+    };
+  }
+  const usable = usableAgents(list);
+  const named = addressee(raw, usable);
+  if (named) {
+    return {
+      agent: named,
+      signedOut: isAgentSignedOut(named, list),
+      unresolved: false,
+      unavailable: null,
+      text: withoutHandle(raw, usable),
+    };
+  }
+  const taken = addressee(raw, takenIds(list));
+  if (taken) {
+    return {
+      agent: null,
+      signedOut: false,
+      unresolved: true,
+      unavailable: taken,
+      text: raw.trim(),
+    };
+  }
   return {
-    agent: named,
-    signedOut: isAgentSignedOut(named, list),
-    text: withoutHandle(line, usable),
+    agent: null,
+    signedOut: false,
+    unresolved: false,
+    unavailable: null,
+    text: raw.trim(),
   };
+}
+
+/** Plain notice when an explicit `@name` could not be resolved to an available agent. */
+export function unresolvedHandleNotice(addr) {
+  if (addr?.unavailable) return `${agentName(addr.unavailable)} is not installed.`;
+  return 'Could not check which agents are available.';
 }
 
 /** Pick one agent to ask right now: a signed-in one first (preferred if signed in, then last used if signed in,
     else the first signed-in one). Returns null only when nobody in `have` can answer. */
-export function pickAgent(have, list = knownAgentList(), preferred = null) {
+export function pickAgent(have, list = agentListNow(), preferred = null) {
   const ids = Array.isArray(have) ? have : usableAgents(list);
   if (!ids.length) return null;
   const ready = Array.isArray(list) && list.length
@@ -236,7 +294,7 @@ export function signedOutNotice(id, { onLeave, onAskAnyway } = {}) {
 }
 
 /** One-line guidance (and link to Settings -> Agents) when no agent is ready to ask. */
-export function toAgentsSettings(onLeave, list = knownAgentList(), { onAskAnyway = null } = {}) {
+export function toAgentsSettings(onLeave, list = agentListNow(), { onAskAnyway = null } = {}) {
   const link = (label) => h('a', {
     href: '#settings/agents',
     onclick: () => onLeave?.(),

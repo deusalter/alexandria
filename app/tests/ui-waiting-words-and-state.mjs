@@ -717,6 +717,258 @@ try {
     }
   });
 
+  await runner.check('A name written with @ always means that agent even after the cache expires across Ask, Quick ask, Explain follow-up, Studio, and Notes', async () => {
+    const c = await newContext();
+    try {
+      let agentState = [
+        { id: 'claude', installed: true, signedIn: false, version: '2.1.0' },
+        { id: 'codex', installed: true, signedIn: true, version: '0.5.0' },
+        { id: 'antigravity', installed: false, signedIn: false, version: null },
+      ];
+      let failAgents = false;
+      const studioCalls = [];
+      const p = await c.newPage();
+      p.setDefaultTimeout(patient(10000));
+      p.on('pageerror', (e) => errors.push(e.message));
+      await p.route('**/api/agents', (r) => {
+        if (failAgents) return r.fulfill({ status: 500, json: { error: 'Probe failed' } });
+        return r.fulfill({ json: agentState });
+      });
+      await p.route(`**/api/manuscripts/${MS}/asked`, (r) => {
+        if (r.request().method() === 'POST') {
+          studioCalls.push(r.request().postDataJSON());
+          return r.fulfill({ json: { id: 'w-stub-' + studioCalls.length, state: 'running' } });
+        }
+        return r.continue();
+      });
+
+      const expireCache = (dropLast = false) => p.evaluate(async (drop) => {
+        const { invalidateAgents } = await import('/ui/js/yours.js');
+        invalidateAgents();
+        if (drop) window.AX?.store?.set('agents.last', null);
+      }, dropLast);
+
+      await p.goto(`${base}/ui/index.html?theme=mordant&light=day&nohint${readerHash}`);
+      await p.waitForSelector('.book [data-block]');
+      await p.evaluate(() => {
+        window.AX?.store?.set('agents.yours', ['claude', 'codex']);
+        window.AX?.store?.set('lastAgent', 'claude');
+      });
+      await p.reload();
+      await p.waitForSelector('.book [data-block]');
+
+      // --- Part A: Claude signed out, Codex signed in, cache expired ---
+      // 1. Reader Ask: expired cache + last-known list -> holds @claude, never sends to Codex.
+      calls = [];
+      await p.keyboard.press('Alt+a');
+      await p.waitForSelector('.dlg .dl-line:focus');
+      await expireCache(false);
+      await p.locator('.dlg .dl-line').fill('@claude expired reader ask');
+      await p.locator('.dlg .dl-line').press('Enter');
+      await p.waitForSelector('.dlg .dl-notice .no-agent-link');
+      await p.waitForTimeout(150);
+      assert.equal(calls.length, 0, 'Reader Ask after TTL expiry must not route signed-out @claude to Codex');
+      assert.equal(await p.locator('.dlg .dl-line').inputValue(), '@claude expired reader ask');
+
+      // 1b. Reader Ask with NO last-known list at all -> waits for /api/agents and still holds @claude.
+      await expireCache(true);
+      await p.locator('.dlg .dl-line').press('Enter');
+      await p.waitForSelector('.dlg .dl-notice .no-agent-link');
+      await p.waitForTimeout(150);
+      assert.equal(calls.length, 0, 'Reader Ask with no cached list must await /api/agents and still hold signed-out @claude');
+      assert.equal(await p.locator('.dlg .dl-line').inputValue(), '@claude expired reader ask');
+
+      // 1c. Reader Ask when /api/agents fails and there is no cached list -> sends nothing, keeps words.
+      failAgents = true;
+      await expireCache(true);
+      await p.locator('.dlg .dl-line').press('Enter');
+      await p.waitForTimeout(200);
+      assert.equal(calls.length, 0, 'Reader Ask when agent list cannot be fetched must not send @claude to another agent');
+      assert.equal(await p.locator('.dlg .dl-line').inputValue(), '@claude expired reader ask');
+      failAgents = false;
+      await p.locator('.dlg .dl-line').fill('');
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('.dlg', { state: 'detached' });
+
+      // 2. Quick ask: expired cache -> holds @claude, keeps words.
+      calls = [];
+      await p.keyboard.press('Shift+A');
+      await p.waitForSelector('.qk-leaf .qk-line:focus');
+      await expireCache(false);
+      await p.locator('.qk-leaf .qk-line').fill('@claude expired quick');
+      await p.locator('.qk-leaf .qk-line').press('Enter');
+      await p.waitForSelector('.qk-leaf .qk-err .no-agent-link');
+      await p.waitForTimeout(150);
+      assert.equal(calls.length, 0, 'Quick ask after TTL expiry must not route signed-out @claude to Codex');
+      assert.equal(await p.locator('.qk-leaf .qk-line').inputValue(), '@claude expired quick');
+      await p.locator('.qk-leaf .qk-line').fill('');
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('.qk-leaf', { state: 'detached' });
+
+      // 3. Explain follow-up: expired cache -> holds @claude, keeps words, Ask anyway sends to Claude with handle stripped.
+      hold = held();
+      mode = 'silent';
+      calls = [];
+      await p.keyboard.press('j');
+      await p.keyboard.press('j');
+      await p.keyboard.press('j');
+      await p.keyboard.press('e');
+      await waitForCondition(() => calls.length === 1, 'Explain brief did not start');
+      assert.equal(calls[0].agent, 'codex', 'Initial Explain picks signed-in Codex');
+      hold.go();
+      await p.waitForSelector('.ex-follow');
+      calls = [];
+      await expireCache(false);
+      await p.locator('.ex-follow').fill('@claude expired explain follow');
+      await p.locator('.ex-follow').press('Enter');
+      await p.waitForSelector('.ex-follow-notice .no-agent-link');
+      await p.waitForTimeout(150);
+      assert.equal(calls.length, 0, 'Explain follow-up @claude while signed out must not route to Codex');
+      assert.equal(await p.locator('.ex-follow').inputValue(), '@claude expired explain follow');
+      hold = held();
+      await p.locator('.ex-follow-notice .dl-ask-anyway').click();
+      await waitForCondition(() => calls.length === 1, 'Explain Ask anyway did not send');
+      assert.equal(calls[0].agent, 'claude', 'Explain follow-up Ask anyway must route to Claude');
+      assert.ok(!/@claude/i.test(calls[0].prompt), 'Explain follow-up must strip @claude handle: ' + calls[0].prompt);
+      hold.go();
+      await p.waitForSelector('.ex-follow');
+      await p.keyboard.press('Escape');
+
+      // 4. Studio (Draft): expired cache -> holds @claude, keeps words.
+      studioCalls.length = 0;
+      await p.goto('about:blank');
+      await p.goto(`${base}/ui/index.html?theme=mordant&light=day&nohint#studio/${MS}/01`);
+      await p.waitForSelector('.cm-content');
+      await p.keyboard.press('Alt+k');
+      await p.waitForSelector('.thr-asking .thr-ask');
+      await expireCache(false);
+      await p.locator('.thr-asking .thr-ask').fill('@claude expired studio work');
+      await p.locator('.thr-asking .thr-ask').press('Enter');
+      await p.waitForSelector('.thr-asking .thr-notice .no-agent-link');
+      await p.waitForTimeout(150);
+      assert.equal(studioCalls.length, 0, 'Studio Work after TTL expiry must not route signed-out @claude to Codex');
+      assert.equal(await p.locator('.thr-asking .thr-ask').inputValue(), '@claude expired studio work');
+      await p.locator('.thr-asking .thr-ask').fill('');
+      await p.keyboard.press('Escape');
+
+      // 5. Notes: expired cache -> holds @claude, keeps words.
+      calls = [];
+      await p.goto('about:blank');
+      await p.goto(`${base}/ui/index.html?theme=mordant&light=day&nohint#human-memory/n/Lamps.md`);
+      await p.waitForSelector('.ns-body');
+      await p.keyboard.press('Alt+a');
+      await p.waitForSelector('.dlg .dl-line:focus');
+      await expireCache(false);
+      await p.locator('.dlg .dl-line').fill('@claude expired note ask');
+      await p.locator('.dlg .dl-line').press('Enter');
+      await p.waitForSelector('.dlg .dl-notice .no-agent-link');
+      await p.waitForTimeout(150);
+      assert.equal(calls.length, 0, 'Notes Ask after TTL expiry must not route signed-out @claude to Codex');
+      assert.equal(await p.locator('.dlg .dl-line').inputValue(), '@claude expired note ask');
+      await p.locator('.dlg .dl-line').fill('');
+      await p.keyboard.press('Escape');
+
+      // --- Part B: Both Claude and Codex signed in (default = Claude), cache expired -> @codex routes to Codex ---
+      agentState = [
+        { id: 'claude', installed: true, signedIn: true, version: '2.1.0' },
+        { id: 'codex', installed: true, signedIn: true, version: '0.5.0' },
+        { id: 'antigravity', installed: false, signedIn: false, version: null },
+      ];
+      await p.goto('about:blank');
+      await p.goto(`${base}/ui/index.html?theme=mordant&light=day&nohint${readerHash}`);
+      await p.waitForSelector('.book [data-block]');
+      await p.evaluate(() => { window.AX?.store?.set('lastAgent', 'claude'); });
+
+      // 1. Reader Ask: @codex after TTL expiry routes to codex with handle stripped.
+      hold = held();
+      calls = [];
+      await p.keyboard.press('Alt+a');
+      await p.waitForSelector('.dlg .dl-line:focus');
+      await expireCache(false);
+      await p.locator('.dlg .dl-line').fill('@codex signed-in reader ask');
+      await p.locator('.dlg .dl-line').press('Enter');
+      await waitForCondition(() => calls.length === 1, 'Reader Ask @codex did not send');
+      assert.equal(calls[0].agent, 'codex', 'Reader Ask @codex after TTL expiry must route to codex');
+      assert.ok(!/@codex/i.test(calls[0].prompt) && calls[0].prompt.includes('signed-in reader ask'), 'Reader Ask must strip @codex: ' + calls[0].prompt);
+      hold.go();
+      await p.waitForFunction(() => (document.querySelector('.dlg .dl-a .ans-body')?.innerText || '').includes('northern swell'));
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('.dlg', { state: 'detached' });
+
+      // Reset lastAgent to claude so Quick ask defaults to Claude.
+      await p.evaluate(() => { window.AX?.store?.set('lastAgent', 'claude'); });
+
+      // 2. Quick ask: @codex after TTL expiry routes to codex with handle stripped.
+      hold = held();
+      calls = [];
+      await p.keyboard.press('Shift+A');
+      await p.waitForSelector('.qk-leaf .qk-line:focus');
+      await expireCache(false);
+      await p.locator('.qk-leaf .qk-line').fill('@codex signed-in quick ask');
+      await p.locator('.qk-leaf .qk-line').press('Enter');
+      await waitForCondition(() => calls.length === 1, 'Quick ask @codex did not send');
+      assert.equal(calls[0].agent, 'codex', 'Quick ask @codex after TTL expiry must route to codex');
+      assert.ok(!/@codex/i.test(calls[0].prompt) && calls[0].prompt.includes('signed-in quick ask'), 'Quick ask must strip @codex: ' + calls[0].prompt);
+      hold.go();
+      await p.waitForFunction(() => (document.querySelector('.qk-leaf .qk-ans')?.innerText || '').includes('northern swell'));
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('.qk-leaf', { state: 'detached' });
+
+      // 3. Explain follow-up: @codex after TTL expiry routes to codex with handle stripped.
+      await p.evaluate(() => { window.AX?.store?.set('lastAgent', 'claude'); });
+      hold = held();
+      calls = [];
+      await p.locator('.ex-sign .ex-sign-btn').first().click();
+      await p.waitForSelector('.ex-follow');
+      await expireCache(false);
+      await p.locator('.ex-follow').fill('@codex signed-in explain follow');
+      await p.locator('.ex-follow').press('Enter');
+      await waitForCondition(() => calls.length === 1, 'Explain follow-up @codex did not send');
+      assert.equal(calls[0].agent, 'codex', 'Explain follow-up @codex after TTL expiry must route to codex');
+      assert.ok(!/@codex/i.test(calls[0].prompt) && calls[0].prompt.includes('signed-in explain follow'), 'Explain follow-up must strip @codex: ' + calls[0].prompt);
+      hold.go();
+      await p.waitForSelector('.ex-follow');
+      await p.keyboard.press('Escape');
+
+      // 4. Studio (Draft): @codex with NO cached list at all awaits /api/agents and routes to codex with handle stripped.
+      await p.evaluate(() => { window.AX?.store?.set('lastAgent', 'claude'); });
+      studioCalls.length = 0;
+      await p.goto('about:blank');
+      await p.goto(`${base}/ui/index.html?theme=mordant&light=day&nohint#studio/${MS}/01`);
+      await p.waitForSelector('.cm-content');
+      await p.keyboard.press('Alt+k');
+      await p.waitForSelector('.thr-asking .thr-ask');
+      await expireCache(true);
+      await p.locator('.thr-asking .thr-ask').fill('@codex signed-in studio work');
+      await p.locator('.thr-asking .thr-ask').press('Enter');
+      await waitForCondition(() => studioCalls.length === 1, 'Studio Work @codex did not send');
+      assert.equal(studioCalls[0].agent, 'codex', 'Studio Work @codex after TTL expiry must route to codex');
+      assert.equal(studioCalls[0].ask, 'signed-in studio work', 'Studio Work must strip @codex: ' + JSON.stringify(studioCalls[0]));
+
+      // 5. Notes: @codex after TTL expiry routes to codex with handle stripped.
+      await p.evaluate(() => { window.AX?.store?.set('lastAgent', 'claude'); });
+      hold = held();
+      calls = [];
+      await p.goto('about:blank');
+      await p.goto(`${base}/ui/index.html?theme=mordant&light=day&nohint#human-memory/n/Lamps.md`);
+      await p.waitForSelector('.ns-body');
+      await p.keyboard.press('Alt+a');
+      await p.waitForSelector('.dlg .dl-line:focus');
+      await expireCache(false);
+      await p.locator('.dlg .dl-line').fill('@codex signed-in note ask');
+      await p.locator('.dlg .dl-line').press('Enter');
+      await waitForCondition(() => calls.length === 1, 'Notes Ask @codex did not send');
+      assert.equal(calls[0].agent, 'codex', 'Notes Ask @codex after TTL expiry must route to codex');
+      assert.ok(!/@codex/i.test(calls[0].prompt) && calls[0].prompt.includes('signed-in note ask'), 'Notes Ask must strip @codex: ' + calls[0].prompt);
+      hold.go();
+      await p.waitForFunction(() => (document.querySelector('.dlg .dl-a .ans-body')?.innerText || '').includes('northern swell'));
+      await p.keyboard.press('Escape');
+      await p.close();
+    } finally {
+      await c.close();
+    }
+  });
+
   await runner.check('No page errors occurred', () => {
     assert.deepEqual(errors, []);
   });

@@ -19,7 +19,7 @@ import { askServer, newRun, stopRun } from './stream.js';
 import { openLeaf } from './leaf.js';
 import { calm, clearGhosts, leaveAndRemove, leaveGhost, registerOverlay } from './overlay.js';
 import { chosenModel, closeModelPicker, escalatedKinds, rememberEscalation } from './models.js';
-import { addressedAgent, fetchAgents, hasAnySignedOut, invalidateAgents, isAgentSignedOut, knownAgentList, pickAgent, readyAgents, signedOutNotice, usableAgents } from './yours.js';
+import { addressedAgent, agentListNow, fetchAgents, hasAnySignedOut, invalidateAgents, isAgentSignedOut, knownAgentList, pickAgent, readyAgents, signedOutNotice, unresolvedHandleNotice, usableAgents } from './yours.js';
 import { headOf, offsetAt, rangeOf as spanOf, runs } from '../reader/offsets.js';
 
 /* The open dialogue, or null: { about, at, mark, view, id, turns, crux, run, out, from }. about is what it asks about
@@ -1053,7 +1053,7 @@ function begin(about, { id = null, turns = [], crux = null, keptNote = null } = 
       o.allowOnce = id;
       o.signedOutAgent = null;
       o.lacks = false;
-      const list = knownAgentList() || [];
+      const list = agentListNow() || [];
       const have = readyAgents(list);
       const agents = have.includes(id) ? have : [id, ...have];
       o.view.draw({ agents, agent: id, agentList: list, notice: '', shut: null });
@@ -1137,7 +1137,7 @@ function draw(o, notice, shut = null) {
       if (nextSlot.persist && moved) setDraft(nextSlot, joinDraft(moved, o.view.words), { immediate: false });
     }
   }
-  o.view.draw({ place: about.place, reading: readingOf(about), agentList: knownAgentList() || [], canWork: !!o.id && (o.toWork || canWorkHere(about) || (about.place === 'reader' && lastProject())) && !shut, hasEarlier: !o.turns.length && Boolean(latestSavedAnswer()), canKeep: !!o.id && !shut, keptNote: isConversationKept(o), keepingNote: !!o.keepingNote, canRemove: !o.run && !shut && (Boolean(o.id) || o.turns.some(t => t.status === 'failed' || t.status === 'stopped')), turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
+  o.view.draw({ place: about.place, reading: readingOf(about), agentList: agentListNow() || [], canWork: !!o.id && (o.toWork || canWorkHere(about) || (about.place === 'reader' && lastProject())) && !shut, hasEarlier: !o.turns.length && Boolean(latestSavedAnswer()), canKeep: !!o.id && !shut, keptNote: isConversationKept(o), keepingNote: !!o.keepingNote, canRemove: !o.run && !shut && (Boolean(o.id) || o.turns.some(t => t.status === 'failed' || t.status === 'stopped')), turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
   wear(o);
   // Asked on, two answers that faced each other make room for the next one.
   if (o.out && o.out.two !== twoOf(o)) openOut(o, canOpen(o.about) || twoOf(o)); else if (o.out) o.out.draw();
@@ -1166,13 +1166,18 @@ addEventListener('focus', async () => {
   if (!o) return;
   const hadReady = list ? readyAgents(list).length > 0 : false;
   await findWho(o, true);
-  if (open === o && !hadReady && readyAgents(knownAgentList() || []).length && o.view.attended) o.view.focus();
+  if (open === o && !hadReady && readyAgents(agentListNow() || []).length && o.view.attended) o.view.focus();
 });
 
-/** Whoever you name with @ goes, among your taken agents. A signed-out named agent never routes elsewhere. */
+/** Whoever you name with @ goes, among your taken agents. A signed-out or unresolved named agent never routes elsewhere. */
 function heed(o) {
-  const list = knownAgentList() || [];
-  const { agent: named, signedOut } = addressedAgent(o.view.words, list);
+  const list = agentListNow();
+  if (!list) {
+    if (/^\s*@[a-zA-Z]+/.test(o.view.words)) findWho(o);
+    return true;
+  }
+  const addressed = addressedAgent(o.view.words, list);
+  const { agent: named, signedOut } = addressed;
   if (signedOut && named !== o.allowOnce) {
     o.signedOutAgent = named;
     Object.assign(o, { named, lacks: true });
@@ -1189,8 +1194,15 @@ function heed(o) {
     });
     return false;
   }
-  if (o.signedOutAgent) {
+  if (addressed.unresolved) {
     o.signedOutAgent = null;
+    Object.assign(o, { named: null, lacks: true });
+    o.view.draw({ notice: unresolvedHandleNotice(addressed) });
+    return false;
+  }
+  if (o.signedOutAgent || o.lacks) {
+    o.signedOutAgent = null;
+    o.lacks = false;
     o.view.draw({ notice: '' });
   }
   if (named === o.named && !o.lacks) return true;
@@ -1225,7 +1237,7 @@ async function errand(o, yes) {
     return;
   }
   const last = exchanges(o.turns).at(-1);
-  const list = knownAgentList() || [];
+  const list = agentListNow() || [];
   const have = readyAgents(list);
   const by = last?.answers.findLast(t => t.status === 'done' && have.includes(t.by))?.by || have[0];
   const { about } = o, book = wholeOf(about);
@@ -1449,7 +1461,7 @@ export async function openQuickAsk(opts = {}) {
   const surface = state.route.surface, mine = ++quickTurn, still = () => mine === quickTurn && !open && state.route.surface === surface && (!about.P || about.P.col.isConnected);
   let list = knownAgentList();
   if (!list) {
-    try { list = await findAgents(); } catch { list = []; }
+    try { list = await findAgents(); } catch { list = agentListNow() || []; }
   }
   if (!quick) try { quick = await import('./quick-ask.js'); } catch { if (opts?.words) unsaidFor(about, opts.words); toast('That did not open. Try again.'); return; }
   if (!still()) { if (opts?.words) unsaidFor(about, opts.words); return; }
@@ -1574,7 +1586,24 @@ export function openAsk({ direct = false, unchosen = false } = {}) {
 
 /** What you wrote is on its way: true if it could be sent. */
 function send(o, words) {
-  const list = knownAgentList() || [];
+  const list = agentListNow();
+  if (!list) {
+    if (!o.waitingList) {
+      o.waitingList = true;
+      findWho(o).then(() => {
+        o.waitingList = false;
+        if (open !== o) return;
+        const fresh = agentListNow();
+        if (!fresh) {
+          const addr = addressedAgent(o.view.words, null);
+          if (addr.unresolved) draw(o, unresolvedHandleNotice(addr));
+          return;
+        }
+        if (o.view.words.trim() === words.trim()) o.view.submit();
+      });
+    }
+    return false;
+  }
   const have = readyAgents(list);
   const usable = usableAgents(list);
   const allow = o.allowOnce || null;
@@ -1593,6 +1622,12 @@ function send(o, words) {
         },
       }),
     });
+    return false;
+  }
+  if (addressed.unresolved) {
+    o.signedOutAgent = null;
+    o.lacks = true;
+    draw(o, unresolvedHandleNotice(addressed));
     return false;
   }
   const named = addressed.agent, agent = named || o.view.agent, say = addressed.text;
