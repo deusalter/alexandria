@@ -3,14 +3,14 @@
 // painted, your graph wears it, signed; Step back gives back what you had, and what you choose yourself comes first.
 // The agent is a stand-in; the graphs, the server and the files are real. Goes on in -asked-b and -asked-c.
 import { MADE, askedFor, atMurmuration, must } from './helpers/pictures-asked.mjs';
+import { nav } from './ui-harness.mjs';
 
 await askedFor(async at => {
   const { runner, page, asked, says, shows, painter, direct } = at;
   await atMurmuration(at);
 
   await runner.check('asked in words, an agent paints the graph while you look, and the graph wears it, signed', async () => {
-    await page.click('.gfoot-which'); // the menu takes the focus out of the graph
-    await page.keyboard.press('Escape');
+    await page.evaluate(() => document.querySelector('.graph-stage')?.focus());
     await page.waitForTimeout(760);
     await page.keyboard.press('@');
     await page.fill('.dl-line', 'like the end of a fire');
@@ -61,10 +61,9 @@ await askedFor(async at => {
       return t.height > 0 && t.bottom > f.top;
     });
     must(!covered, 'what is said lies over the foot');
-    await page.mouse.move(2, 2);
+    await page.mouse.move(450, 200);
     await page.waitForFunction(() => document.getElementById('toast').hidden);
-    await page.click('.gfoot-which');
-    await page.click('.mind-menu >> text=Cloisonné');
+    await nav.graph(page, 'Cloisonné');
     must(!/Step back/.test(await shows('Cloisonné', 'cloisonne')), 'your choice is still signed');
   });
 

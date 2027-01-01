@@ -95,6 +95,8 @@ try {
     if (!box.tOk || !box.sOk || box.tOp < 0.9) throw new Error('phone layout check failed: ' + JSON.stringify(box));
 
     await page.locator('.ph-skip').click();
+    await page.waitForSelector('.ph-s1 .ph-spread');
+    await page.locator('.ph-leave').click();
     await page.waitForFunction(() => !document.body.classList.contains('in-pharos'));
     if (errors.length) throw new Error('page errors: ' + errors.join('; '));
     await ctx.close();
