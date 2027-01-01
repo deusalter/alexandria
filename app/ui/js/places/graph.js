@@ -389,14 +389,14 @@ window.addEventListener('message', ev => {
   }
   if (!G.shown || !card) return;
   if (m.type === 'graph.select') {
-    if (m.node) card.node(m.node);
+    if (m.node) card.node(m.node, { refresh: Boolean(m.refresh) });
     else card.close();
     state.about = m.node ? { ref: m.node.id, title: m.node.title } : null; // Ask is about it
     if (m.node) days?.chose(m.node.id);
     else if (old && !askOpen() && !G.api()?.away?.()) scheduleChange(null);
   } else if (m.type === 'graph.link') {
     const { source, target } = m.link;
-    card.link(m.link);
+    card.link(m.link, { refresh: Boolean(m.refresh) });
     state.about = { refs: [source.id, target.id], title: `${source.title}, ${target.title}` };
   }
   if (m.type === 'graph.found') find.found(m);

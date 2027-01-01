@@ -340,15 +340,7 @@ export function hosted(g) {
   // The app's card is there while something is chosen: the legend stands beside it.
   const beside = () => document.documentElement.style.setProperty('--beside', `${chosen >= 0 || chosenLink >= 0 ? room.right : 0}px`);
 
-  function choose(i, seek = false) {
-    cancelOpening();
-    cancelFlash(false);
-    chosenChapter = null;
-    if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
-    g.choose((chosen = i));
-    beside();
-    if (seek) bring([i]);
-    else freed();
+  function nodeCardPayload(i) {
     // Put notes, marks, citations, discoveries and linked passages ABOVE plain `contains` chapters.
     // When a work is chosen, also surface notes and ties attached to its chapters.
     const seen = new Set();
@@ -432,7 +424,21 @@ export function hosted(g) {
     }
     const tie = ({ k, otherIdx, marked }) => ({ ...aboutLink(k), ...(marked ? { marked: true } : {}), ...(edges[k].kind === 'mentions' && edges[k].source !== i ? { named: true } : {}), to: about(otherIdx) });
     const allTies = [...list.map(tie), ...extraTies];
-    say({ type: 'graph.select', node: { ...about(i), tied: allTies.length, ties: allTies.slice(0, TIES) } });
+    return { ...about(i), tied: allTies.length, ties: allTies.slice(0, TIES) };
+  }
+  function linkCardPayload(k) {
+    return { ...aboutLink(k), source: about(edges[k].source), target: about(edges[k].target) };
+  }
+  function choose(i, seek = false) {
+    cancelOpening();
+    cancelFlash(false);
+    chosenChapter = null;
+    if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
+    g.choose((chosen = i));
+    beside();
+    if (seek) bring([i]);
+    else freed();
+    say({ type: 'graph.select', node: nodeCardPayload(i) });
   }
   function chooseLink(k) {
     cancelOpening();
@@ -442,7 +448,7 @@ export function hosted(g) {
     g.chooseLink((chosenLink = k));
     beside();
     bring([edges[k].source, edges[k].target]);
-    say({ type: 'graph.link', link: { ...aboutLink(k), source: about(edges[k].source), target: about(edges[k].target) } });
+    say({ type: 'graph.link', link: linkCardPayload(k) });
   }
   /** Lets go of what is chosen. True if something was. */
   function clear({ back = false, quiet = false } = {}) {
@@ -786,17 +792,58 @@ export function hosted(g) {
     /** Updates the live graph in place without remounting the frame. */
     update(nextGraph, { renamedTo } = {}) {
       const oldChosenId = chosen >= 0 ? nodes[chosen]?.id || null : null;
-      const mappedId = oldChosenId && renamedTo?.get(oldChosenId) ? renamedTo.get(oldChosenId) : oldChosenId;
+      const oldNodeJson = chosen >= 0 && nodes[chosen] ? JSON.stringify(nodeCardPayload(chosen)) : null;
+      const oldLink = chosenLink >= 0 && edges[chosenLink]
+        ? {
+            srcId: nodes[edges[chosenLink].source]?.id || null,
+            tgtId: nodes[edges[chosenLink].target]?.id || null,
+            kind: edges[chosenLink].kind,
+            json: JSON.stringify(linkCardPayload(chosenLink)),
+          }
+        : null;
+      const mapId = id => (id && renamedTo?.get(id) ? renamedTo.get(id) : id);
+      const mappedId = mapId(oldChosenId);
       g.graph = nextGraph;
       rebuildGraph(nextGraph);
       names = null;
       folderNames = null;
       if (mappedId && where.has(mappedId)) {
         chosen = where.get(mappedId);
+        const nextPayload = nodeCardPayload(chosen);
+        if (JSON.stringify(nextPayload) !== oldNodeJson) {
+          say({ type: 'graph.select', node: nextPayload, refresh: true });
+        }
       } else {
         chosen = -1;
+        if (oldChosenId) say({ type: 'graph.select', node: null });
       }
-      if (chosenLink >= edges.length) chosenLink = -1;
+      if (oldLink) {
+        const ms = mapId(oldLink.srcId), mt = mapId(oldLink.tgtId);
+        const si = ms && where.has(ms) ? where.get(ms) : -1;
+        const ti = mt && where.has(mt) ? where.get(mt) : -1;
+        let nextLinkIdx = -1;
+        if (si >= 0 && ti >= 0) {
+          for (let k = 0; k < edges.length; k++) {
+            const e = edges[k];
+            const samePair = (e.source === si && e.target === ti) || (e.source === ti && e.target === si);
+            if (!samePair) continue;
+            if (e.kind === oldLink.kind) { nextLinkIdx = k; break; }
+            if (nextLinkIdx < 0) nextLinkIdx = k;
+          }
+        }
+        chosenLink = nextLinkIdx;
+        g.chooseLink(chosenLink);
+        if (chosenLink >= 0) {
+          const nextLinkPayload = linkCardPayload(chosenLink);
+          if (JSON.stringify(nextLinkPayload) !== oldLink.json) {
+            say({ type: 'graph.link', link: nextLinkPayload, refresh: true });
+          }
+        } else {
+          say({ type: 'graph.select', node: null });
+        }
+      } else if (chosenLink >= edges.length) {
+        chosenLink = -1;
+      }
       say({ type: 'graph.index', nodes: indexNodes() });
     },
   };
