@@ -99,7 +99,7 @@ export function collectOpenMarks(chapters, texts, plansByN, msId, stoppedN, dism
       if (!clean) return null;
       const occ = (seenQ.get(clean) || 0) + 1;
       seenQ.set(clean, occ);
-      return { key: digestKey(`open:plan:${n}:${occ}:${clean}`), n, qIndex, text: clean, rawOffset: null, kind: 'plan' };
+      return { key: digestKey(`open:plan:${n}:${occ}:${clean}`), n, qIndex, text: cleanExcerpt(clean, 240), rawOffset: null, kind: 'plan' };
     }).filter(Boolean);
     for (const it of qs.reverse()) {
       if (!dismissed?.has(it.key)) items.push(it);
