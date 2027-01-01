@@ -41,10 +41,11 @@ async function seedLibrary(dir) {
   await ensureDir(path.join(dir, 'memory', 'notes'));
   await ensureDir(path.join(dir, 'memory', 'yours'));
   await ensureDir(path.join(dir, 'books', 'w-tide', 'text'));
+  await ensureDir(path.join(dir, 'manuscripts', 'ms-harbour'));
   await ensureDir(path.join(dir, 'summons'));
 
   await createNote(dir, { path: 'Open/Good.md', content: '# Good\n\nOpen harbour note.\n' });
-  await createNote(dir, { path: 'Open/Cloud.md', content: '# Cloud\n\nCloud-only note words.\n' });
+  await createNote(dir, { path: 'Open/Cloud.md', content: '# Cloud\n\nCloud-only lantern words.\n' });
   await createNote(dir, { path: 'Vault/Secret.md', content: '# Secret\n\nQuiet vault words.\n' });
   await setFoldersAgentAccess(dir, [{ folder: 'Vault', allowAgents: false }]);
 
@@ -52,6 +53,13 @@ async function seedLibrary(dir) {
     path.join(dir, 'memory', 'yours', '2026-06-15-harbour.md'),
     '---\nid: h-2026-06-15-1\ndate: 2026-06-15\ntitle: Harbour Walk\n---\n\nWalked along the breakwater.\n'
   );
+  await atomicWriteJson(path.join(dir, 'manuscripts', 'ms-harbour', 'manuscript.json'), {
+    id: 'ms-harbour',
+    title: 'Harbour Draft',
+    kind: 'novel',
+    chapters: [{ n: 1, title: 'Opening', file: '01-opening.md' }],
+  });
+  await fsp.writeFile(path.join(dir, 'manuscripts', 'ms-harbour', '01-opening.md'), 'Fog lifted off the slipway.\n');
   await atomicWriteJson(path.join(dir, 'books', 'w-tide', 'meta.json'), {
     id: 'w-tide',
     title: 'Tide Almanac',
@@ -176,13 +184,106 @@ try {
           const noteOk = await fetch(`${baseUrl}/api/notes/file?path=${encodeURIComponent('Open/Cloud.md')}`, { headers });
           assert.equal(noteOk.status, 200);
           const body = await noteOk.json();
-          assert.match(body.note?.content || '', /Cloud-only note words/);
+          assert.match(body.note?.content || '', /Cloud-only lantern words/);
         }
       } finally {
         fault.restore();
         if (server) await server.close();
         closeAllNoteIndexes();
         closeAllArchiveIndexes();
+      }
+    });
+  }
+
+  // 1b. Every recovery case (note, book, manuscript, day) indexes again even when GET /api/sync/status
+  //     was called while the file was held (and clears via inspectFileIntegrity) and with "Look again".
+  const statusCases = [
+    [
+      'note',
+      ['memory', 'notes', 'Open', 'Cloud.md'],
+      async (baseUrl, headers) => {
+        const list = await (await fetch(`${baseUrl}/api/notes/list`, { headers })).json();
+        assert.ok((list.notes || []).some((n) => n.path === 'Open/Cloud.md'), 'recovered note appears in /api/notes/list');
+        const search = await (await fetch(`${baseUrl}/api/search?q=lantern`, { headers })).json();
+        assert.ok(JSON.stringify(search).includes('Cloud'), 'recovered note appears in /api/search');
+      },
+    ],
+    [
+      'book meta.json',
+      ['books', 'w-tide', 'meta.json'],
+      async (baseUrl, headers) => {
+        const corpus = await (await fetch(`${baseUrl}/api/corpus.json`, { headers })).json();
+        assert.ok((corpus.works || []).some((w) => w.id === 'w-tide'), 'recovered book appears in /api/corpus.json');
+      },
+    ],
+    [
+      'manuscript.json',
+      ['manuscripts', 'ms-harbour', 'manuscript.json'],
+      async (baseUrl, headers) => {
+        const corpus = await (await fetch(`${baseUrl}/api/corpus.json`, { headers })).json();
+        assert.ok((corpus.manuscripts || []).some((m) => m.id === 'ms-harbour'), 'recovered manuscript appears in /api/corpus.json');
+      },
+    ],
+    [
+      'day',
+      ['memory', 'yours', '2026-06-15-harbour.md'],
+      async (baseUrl, headers) => {
+        const corpus = await (await fetch(`${baseUrl}/api/corpus.json`, { headers })).json();
+        assert.ok(JSON.stringify(corpus.memories || []).includes('Harbour Walk'), 'recovered day appears in /api/corpus.json');
+        const search = await (await fetch(`${baseUrl}/api/search?q=breakwater`, { headers })).json();
+        assert.ok(JSON.stringify(search).includes('Harbour Walk'), 'recovered day appears in /api/search');
+      },
+    ],
+  ];
+
+  for (const [label, parts, verifyIndexed] of statusCases) {
+    await runner.check(`recovered ${label} is indexed after GET /api/sync/status while held and after Look again`, async () => {
+      for (const trigger of ['sync-status', 'look-again']) {
+        const dir = path.join(root, `sync-rec-${++seq}`);
+        await seedLibrary(dir);
+        closeAllNoteIndexes();
+        closeAllArchiveIndexes();
+        await fsp.rm(path.join(dir, '.alexandria'), { recursive: true, force: true });
+        const targetAbs = path.join(dir, ...parts);
+        const relPosix = parts.join('/');
+
+        const fault = patchReadFileFor([targetAbs], 'EPERM');
+        let server = null;
+        try {
+          server = await startServer({ archiveDir: dir, port: 0, token: TEST_TOKEN });
+          const baseUrl = `http://${server.host}:${server.port}`;
+          const headers = { Authorization: `Bearer ${TEST_TOKEN}`, 'Content-Type': 'application/json' };
+
+          // Ask /api/sync/status while the file is still held (as the UI does on open).
+          const heldSync = await (await fetch(`${baseUrl}/api/sync/status`, { headers })).json();
+          assert.ok((heldSync.waiting || []).some((w) => w.relPath === relPosix), `${relPosix} waiting while held`);
+
+          // Release the file.
+          fault.release();
+
+          if (trigger === 'sync-status') {
+            // Re-asking /api/sync/status causes inspectFileIntegrity -> clearUnreadableFile BEFORE the probe timer.
+            const afterSync = await (await fetch(`${baseUrl}/api/sync/status`, { headers })).json();
+            assert.equal((afterSync.waiting || []).some((w) => w.relPath === relPosix), false, `${relPosix} cleared on sync/status`);
+          } else {
+            // "Look again" (POST /api/archive/check { full: true }) recovers and indexes it.
+            const checkRes = await fetch(`${baseUrl}/api/archive/check`, {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({ full: true }),
+            });
+            assert.equal(checkRes.status, 200);
+            const checkBody = await checkRes.json();
+            assert.equal((checkBody.items || []).some((it) => it.id === `wait:${relPosix}`), false, `${relPosix} cleared on Look again`);
+          }
+
+          await verifyIndexed(baseUrl, headers);
+        } finally {
+          fault.restore();
+          if (server) await server.close();
+          closeAllNoteIndexes();
+          closeAllArchiveIndexes();
+        }
       }
     });
   }
@@ -274,11 +375,38 @@ try {
       resetAtomicFsHooks();
     }
 
+    // When a write gives up after lock timeout, the error names your file, NEVER the .tmp file beside it.
+    const heldNote = path.join(dir, 'memory', 'notes', 'Open', 'Untitled.md');
+    await fsp.writeFile(heldNote, 'Original.\n');
+    setAtomicFsHooks({
+      rename: async (src, dst) => {
+        const err = new Error(`EPERM: operation not permitted, rename '${src}' -> '${dst}'`);
+        err.code = 'EPERM';
+        err.path = src; // Node puts the .tmp path in err.path on failed rename
+        err.dest = dst;
+        throw err;
+      },
+    });
+    try {
+      let caught = null;
+      try {
+        await atomicWriteFile(heldNote, 'Updated.\n', 'utf8', { maxWaitMs: 60 });
+      } catch (e) {
+        caught = e;
+      }
+      assert.ok(caught, 'locked write should fail after budget');
+      assert.match(caught.message, /^Untitled\.md\b/, `error must name Untitled.md, got: ${caught.message}`);
+      assert.doesNotMatch(caught.message, /\.tmp\b/i, `error must never name .tmp file: ${caught.message}`);
+    } finally {
+      resetAtomicFsHooks();
+    }
+
     // Rename (moveNoteOrFolder) also waits out a ~1.1s lock on fs.renameSync.
     const origRenameSync = fs.renameSync;
-    const unlockRenameAt = Date.now() + 1100;
+    let unlockRenameAt = 0;
     let renameBlocks = 0;
     fs.renameSync = function patchedRenameSync(src, dst) {
+      if (!unlockRenameAt) unlockRenameAt = Date.now() + 1100;
       if (Date.now() < unlockRenameAt) {
         renameBlocks += 1;
         const err = new Error(`EBUSY: resource busy or locked, rename '${dst}'`);

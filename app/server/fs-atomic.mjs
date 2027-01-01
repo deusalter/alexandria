@@ -103,14 +103,32 @@ function resolveFsOps(opts) {
   };
 }
 
+const ATOMIC_TMP_NAME_RE = /^\.(.+)\.\d+\.[0-9a-f]{6,}\.tmp$/i;
+
+function displayNameForWriteError(err, targetPath) {
+  const pick = (p) => (typeof p === 'string' && p.trim() ? path.basename(p.trim()) : '');
+  const unwrap = (b) => {
+    const m = ATOMIC_TMP_NAME_RE.exec(b);
+    return m ? m[1] : b;
+  };
+  const explicit = pick(targetPath);
+  if (explicit) return unwrap(explicit);
+  const rawPath = pick(err?.path);
+  const rawDest = pick(err?.dest);
+  if (rawPath && ATOMIC_TMP_NAME_RE.test(rawPath)) {
+    return rawDest ? unwrap(rawDest) : unwrap(rawPath);
+  }
+  return rawPath || (rawDest ? unwrap(rawDest) : '');
+}
+
 /** The error in words for you: the disk is full, a file is locked. Any other one stays as it is. */
-export function translateWriteError(err) {
+export function translateWriteError(err, targetPath = null) {
   if (!err || typeof err !== 'object') return err;
   if (typeof err.statusCode === 'number' && err.statusCode >= 400 && err.statusCode < 600) {
     return err;
   }
   const code = err.code;
-  const name = typeof err.path === 'string' && err.path.trim() ? path.basename(err.path.trim()) : '';
+  const name = displayNameForWriteError(err, targetPath);
   if (code === 'ENOSPC' || code === 'EDQUOT') {
     const out = new Error('Disk is full. Your changes were not saved; free space and try again.');
     out.statusCode = 507;
@@ -202,7 +220,7 @@ export async function ensureDir(dirPath) {
   try {
     await fs.mkdir(dirPath, { recursive: true });
   } catch (err) {
-    throw translateWriteError(err);
+    throw translateWriteError(err, dirPath);
   }
 }
 
@@ -360,7 +378,7 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
       wroteNot(filePath);
       try { await ops.unlink(tmpPath); } catch {}
     }
-    throw translateWriteError(err);
+    throw translateWriteError(err, filePath);
   }
 }
 
@@ -526,7 +544,7 @@ export async function renameWithRetry(srcPath, dstPath, opts = {}) {
     }
   } catch (err) {
     if (!moved) wroteNot(srcPath, dstPath);
-    throw translateWriteError(err);
+    throw translateWriteError(err, dstPath || srcPath);
   }
 }
 
@@ -632,7 +650,7 @@ export async function copyToTrash(archiveDir, targetPath, opts = {}) {
     buf = text === null ? await fs.readFile(resolvedTarget) : Buffer.from(text, 'utf8');
   } catch (err) {
     if (err && err.code === 'ENOENT') return null;
-    throw translateWriteError(err);
+    throw translateWriteError(err, resolvedTarget);
   }
 
   const trashDir = safeResolve(base, '.trash');
@@ -778,7 +796,7 @@ export async function moveToTrash(archiveDir, targetPath, opts = {}) {
     await ops.syncDir(path.dirname(resolvedTarget));
     return trashPath;
   } catch (err) {
-    throw translateWriteError(err);
+    throw translateWriteError(err, resolvedTarget);
   }
 }
 

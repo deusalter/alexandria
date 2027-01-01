@@ -73,7 +73,7 @@ export function httpReadError(relPath, err) {
 }
 
 const PROBE_DELAYS_MS = [300, 600, 1000, 1500, 2000, 3000];
-const states = new Map(); // archiveKey -> { archiveDir, files: Map<rel, entry>, timer, attempt, probing, onReady }
+const states = new Map(); // archiveKey -> { archiveDir, files: Map<rel, entry>, timer, attempt, probing, onReady, pendingRecovered: Set<string>, flushing: Promise|null }
 
 function getState(archiveDir, create = false) {
   const key = archiveKey(archiveDir);
@@ -86,10 +86,65 @@ function getState(archiveDir, create = false) {
       attempt: 0,
       probing: false,
       onReady: null,
+      pendingRecovered: new Set(),
+      flushing: null,
     };
     states.set(key, st);
   }
   return st || null;
+}
+
+function flushRecovered(st) {
+  if (!st || st.pendingRecovered.size === 0 || typeof st.onReady !== 'function') {
+    return st?.flushing || Promise.resolve();
+  }
+  if (st.flushing) return st.flushing;
+  st.flushing = (async () => {
+    try {
+      while (st.pendingRecovered.size > 0 && typeof st.onReady === 'function') {
+        const batch = [...st.pendingRecovered];
+        st.pendingRecovered.clear();
+        st.attempt = 0;
+        try {
+          await st.onReady(batch);
+        } catch {
+          // Handler logs or re-notes any still-unreadable file.
+        }
+      }
+    } finally {
+      st.flushing = null;
+      if (st.pendingRecovered.size > 0 && typeof st.onReady === 'function') {
+        void flushRecovered(st);
+      }
+    }
+  })();
+  return st.flushing;
+}
+
+/**
+ * Single point that removes entries from the waiting list and notifies `onReady` so every
+ * recovered file is indexed regardless of which reader or probe discovered it was readable.
+ */
+function recoverFiles(st, relPaths) {
+  if (!st || !relPaths || relPaths.length === 0) return Promise.resolve();
+  let removed = false;
+  for (const raw of relPaths) {
+    const rel = normalizeRelPosix(raw);
+    if (!rel) continue;
+    if (st.files.delete(rel)) {
+      st.pendingRecovered.add(rel);
+      removed = true;
+    }
+  }
+  if (!removed) return st.flushing || Promise.resolve();
+  if (st.files.size === 0) {
+    if (st.timer) {
+      clearTimeout(st.timer);
+      st.timer = null;
+    }
+    st.attempt = 0;
+  }
+  return flushRecovered(st);
 }
 
 function scheduleProbe(st) {
@@ -135,7 +190,6 @@ async function probeWaitingFiles(st) {
     for (const [rel, entry] of [...st.files.entries()]) {
       const abs = path.join(st.archiveDir, ...rel.split('/'));
       if (await canReadNow(abs)) {
-        st.files.delete(rel);
         recovered.push(rel);
       } else {
         entry.lastCheckedAt = new Date().toISOString();
@@ -145,13 +199,8 @@ async function probeWaitingFiles(st) {
     st.probing = false;
   }
 
-  if (recovered.length > 0 && typeof st.onReady === 'function') {
-    st.attempt = 0;
-    try {
-      await st.onReady(recovered);
-    } catch {
-      // Handler logs or re-notes any still-unreadable file.
-    }
+  if (recovered.length > 0) {
+    await recoverFiles(st, recovered);
   }
   if (st.files.size > 0) {
     scheduleProbe(st);
@@ -176,23 +225,17 @@ export function noteUnreadableFile(archiveDir, relPath, err) {
     since: prev?.since || new Date().toISOString(),
   };
   st.files.set(rel, entry);
+  st.pendingRecovered.delete(rel);
   if (!prev) st.attempt = 0;
   scheduleProbe(st);
   return entry;
 }
 
 export function clearUnreadableFile(archiveDir, relPath) {
-  if (!archiveDir || !relPath) return;
+  if (!archiveDir || !relPath) return Promise.resolve();
   const st = getState(archiveDir, false);
-  if (!st) return;
-  const rel = normalizeRelPosix(relPath);
-  if (st.files.delete(rel) && st.files.size === 0) {
-    if (st.timer) {
-      clearTimeout(st.timer);
-      st.timer = null;
-    }
-    st.attempt = 0;
-  }
+  if (!st) return Promise.resolve();
+  return recoverFiles(st, [relPath]);
 }
 
 export function listUnreadableFiles(archiveDir) {
@@ -204,6 +247,9 @@ export function listUnreadableFiles(archiveDir) {
 export function setUnreadableReadyHandler(archiveDir, fn) {
   const st = getState(archiveDir, true);
   st.onReady = typeof fn === 'function' ? fn : null;
+  if (st.pendingRecovered.size > 0 && st.onReady) {
+    void flushRecovered(st);
+  }
   if (st.files.size > 0) scheduleProbe(st);
 }
 
@@ -216,13 +262,25 @@ export function stopUnreadableMonitor(archiveDir) {
     st.timer = null;
   }
   st.onReady = null;
+  st.pendingRecovered.clear();
   states.delete(key);
+}
+
+/** Wait for any in-flight recovery indexing triggered by clearing waiting files. */
+export async function waitForUnreadableRecovery(archiveDir) {
+  const st = getState(archiveDir, false);
+  if (!st) return;
+  if (st.flushing) await st.flushing;
+  if (st.pendingRecovered.size > 0 && typeof st.onReady === 'function') {
+    await flushRecovered(st);
+  }
 }
 
 /** Force an immediate re-probe of waiting files (used by tests and manual scans). */
 export async function probeArchiveUnreadableNow(archiveDir) {
   const st = getState(archiveDir, false);
-  if (!st || st.files.size === 0) return [];
-  await probeWaitingFiles(st);
+  if (!st) return [];
+  if (st.files.size > 0) await probeWaitingFiles(st);
+  await waitForUnreadableRecovery(archiveDir);
   return listUnreadableFiles(archiveDir);
 }

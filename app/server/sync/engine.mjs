@@ -53,6 +53,7 @@ import {
   listUnreadableFiles,
   noteUnreadableFile,
   plainReadErrorMessage,
+  waitForUnreadableRecovery,
 } from './unreadable.mjs';
 import { ensureSharedNotesClosedOnce } from '../notes/privacy.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
@@ -1100,6 +1101,7 @@ export async function reconcileSyncArchive(
   if (autoMerged > 0 && typeof onAutoMerged === 'function') {
     await onAutoMerged(mergedRelPaths);
   }
+  await waitForUnreadableRecovery(base);
 
   return { status: summary, conflicts };
 }

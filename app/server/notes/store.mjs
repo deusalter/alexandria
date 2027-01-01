@@ -569,7 +569,7 @@ async function moveFileOrDirAtomic(srcAbs, destAbs, free = () => {}) {
         await fsp.rm(srcAbs, { recursive: true, force: true });
         return;
       }
-      throw translateWriteError(err);
+      throw translateWriteError(err, destAbs || srcAbs);
     }
   }
 }
