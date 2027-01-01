@@ -118,8 +118,8 @@ try {
           const wantH = target.ch || before.coverH;
           assert.ok(after.coverW >= Math.floor(wantW * 0.84) && after.coverH >= Math.floor(wantH * 0.84),
             `Proof ${vw} fold=${fold} (${target.id}): cover shrank too much ${wantW}x${wantH} -> ${after.coverW}x${after.coverH}`);
-          assert.ok(after.rowH <= after.cellH + 96,
-            `Proof ${vw} fold=${fold} (${target.id}): wide empty row (rowH=${after.rowH}, cellH=${after.cellH})`);
+          assert.ok(after.rowH <= Math.max(before.rowH + 16, after.cellH + 96) && after.rowH <= after.cellH * 1.5,
+            `Proof ${vw} fold=${fold} (${target.id}): wide empty row (rowH=${after.rowH}, cellH=${after.cellH}, beforeRowH=${before.rowH})`);
           assert.equal(after.clippedWords, 0, `Proof ${vw} fold=${fold}: titles beside covers clipped`);
           assert.ok(after.minWordsW >= 95, `Proof ${vw} fold=${fold}: titles too cramped (${after.minWordsW}px)`);
           assert.ok(after.cols <= before.cols, `Proof ${vw} fold=${fold}: column count grew ${before.cols} -> ${after.cols}`);

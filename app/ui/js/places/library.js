@@ -174,6 +174,7 @@ const U = () => scale * textZoom(); // one unit, as the styles have it (--u)
     ctx: what the theme is given, with its groups, select(id) and open(id). held(): draws the strip below for the book in hand. more(book): what is said of it by ear after its title. */
 export function shelve(page, shelf, app, ctx, held, label, more, { indexHost = page, noStrip = false, hasFlap = false } = {}) {
   const { groups } = ctx;
+  const hasWordGroups = groups.some(g => [...(g.name || '')].length > 2);
   const index = h('nav', { class: 'lib-index', 'aria-label': 'Go to', hidden: true });
   indexHost.append(index);
   index.addEventListener('wheel', e => { // it stands beside the shelf, not in it: the wheel means the shelf
@@ -227,7 +228,7 @@ export function shelve(page, shelf, app, ctx, held, label, more, { indexHost = p
       return { row: free - 164 * U(), case: Math.max(free - (ctx.bind && free >= 445 * U() ? 164 : 92) * U(), innerWidth < 560 * textZoom() ? 140 * U() : 0) };
     },
     onMode(mode) { page.dataset.shelf = mode; hold(); },
-    index(on) { return showIndex(on && groups.length > 2 && !(hasFlap && ctx.selected)); },
+    index(on) { return showIndex(on && groups.length > 2 && !(hasFlap && ctx.selected && hasWordGroups)); },
   });
   const waitShelf = coming('shelf');
   if (waitShelf) {
