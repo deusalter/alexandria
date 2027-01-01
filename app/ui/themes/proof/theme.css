@@ -96,8 +96,11 @@ html[data-theme=proof] .gloss[data-agent=codex],
 html[data-theme=proof] .summon.answer[data-agent=codex] { border-top: 1px solid color-mix(in srgb, var(--a) 45%, transparent); }
 html[data-theme=proof] .gloss[data-agent=antigravity],
 html[data-theme=proof] .summon.answer[data-agent=antigravity] { border-bottom: 2px dotted color-mix(in srgb, var(--a) 55%, transparent); }
+html[data-theme=proof] .mk-agent.mk-inferred .who::after {
+  content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 6px;
+  border: 1.5px solid var(--a); border-radius: 50%; vertical-align: 0.08em; opacity: 0.78;
+}
 html[data-theme=proof] .mk-agent .label, html[data-theme=proof] .mk-agent .mk-name { color: var(--a); opacity: 1; }
-html[data-theme=proof] .mk-agent.mk-inferred:not(.thesis) .who::after { content: " · inferred"; }
 html[data-theme=proof] .mk-name[data-agent=claude] { color: var(--p-claude); }
 html[data-theme=proof] .mk-name[data-agent=codex] { color: var(--p-codex); }
 html[data-theme=proof] .mk-name[data-agent=antigravity] { color: var(--p-antigravity); }

@@ -2097,7 +2097,7 @@ function hear(o, { turn, question = null, before = '', name, url, payload = null
     refresh().catch(e => console.error(e)); // it is in the archive now
     if (open === o) {
       if (status === 'failed' && o.id && turn.unsent) whole(o);
-      if (status === 'done' && !o.out && !inViewport(o.leaf ? o.leaf.el : o.view.el)) notifyDone();
+      if (status === 'done' && !o.out && (!inViewport(o.leaf ? o.leaf.el : o.view.el) || goneFrom(o))) notifyDone();
       return;
     } // an answer may be coming in another window
     if (o.at.P && o.at.P.col.isConnected) leave(o); else keepWords(o);
@@ -2566,6 +2566,19 @@ export async function showQuestion(id) {
     const atBlock = bookCh
       ? (block && block.startsWith(bookCh + ':') ? block : ref && ref.startsWith(bookCh + ':') ? ref : null)
       : null;
+    const chWork = bookCh ? (A.get(bookCh)?.workId || null) : null;
+    if (bookCh && state.route.surface === 'reader' && state.place?.jumpTo && state.place.work && chWork === state.place.work) {
+      const moved = await state.place.jumpTo({
+        textId: bookCh,
+        block: atBlock,
+        ...(Number.isInteger(saved.anchor?.start) ? { start: saved.anchor.start } : {}),
+      });
+      if (moved) {
+        if (saved.kind === 'explain' && state.place.explainSaved) state.place.explainSaved(saved);
+        else openThread(saved, null);
+        return;
+      }
+    }
     target = bookCh
       ? `#reader/${bookCh}${atBlock ? '?at=' + atBlock : ''}`
       : (A.typeOf(ref) === 'work' ? '#library/' + ref : ref && hrefFor(ref));
