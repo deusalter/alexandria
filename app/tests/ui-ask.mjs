@@ -341,14 +341,21 @@ try {
   });
 
   let letCome;
-  await runner.check('Esc stops an answer and keeps what had come; trying again asks for that turn', async () => {
+  await runner.check('Escape puts a running answer away while it goes on; Stop stops it and keeps what had come; trying again asks for that turn', async () => {
     next = {
       text: 'It begins at the harbour, where the first mark was cut into the stone, and it goes on from there to the open sea.',
       hold: true,
     };
     await ask('And then?');
     await page.waitForFunction(() => /It begins/.test(document.querySelector('.dl-said').innerText));
+    // Escape closes the panel into the margin without stopping the running answer.
     await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
+    await page.waitForFunction(() => /answering/i.test(document.querySelector('.margin.left .gloss .who')?.innerText || ''));
+    await page.locator('.margin.left .gloss .gloss-toggle').click();
+    await slip.waitFor();
+    await page.waitForSelector('.dl-foot >> text=Stop');
+    await page.click('.dl-foot >> text=Stop');
     await rests();
     must((await wordsOf()).at(-1).includes('It begins'), 'what had come is gone');
     // The archive's list has an answer only once it is whole. Read again because of something else, it does not take this one away.
@@ -361,9 +368,9 @@ try {
     next = { text: 'It goes out with the tide.', hold: true };
     await page.click('.dl-again button');
     await page.waitForFunction(() => /It goes out/.test(document.querySelector('.dl-said').innerText));
-    await page.keyboard.press('Escape'); // it is stopped, not closed
+    await page.click('.dl-foot >> text=Stop');
     await rests();
-    must((await slip.count()) === 1, 'opened again and tried again, Esc closes it instead of stopping the answer');
+    must((await slip.count()) === 1, 'Stop closes it instead of stopping the answer');
     next = { fail: 'Codex is signed out.' };
     slow = 2;
     await page.click('.dl-again button');

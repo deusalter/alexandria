@@ -1276,6 +1276,8 @@ html[data-theme] .gloss .gf:has(.mk-asked),
 html[data-theme] .gloss .mk-asked { font-family: var(--f-you); font-size: var(--t-2); text-transform: none; letter-spacing: normal; font-variant-caps: normal; }
 /* Where there is no margin: a slip at the right edge. */
 .dl-dock { position: absolute; z-index: 5; right: var(--s-5); top: var(--s-5); width: calc(344 * var(--u)); max-height: calc(100% - 2 * var(--s-5)); overflow: auto; box-sizing: border-box; padding: var(--s-4); border: 1px solid color-mix(in srgb, var(--ink) 45%, transparent); background: var(--leaf); pointer-events: auto; }
+.dl-dock.dl-dock-coming { width: min(calc(244 * var(--u)), calc(100% - 2 * var(--s-5))); padding: var(--s-3); display: grid; gap: var(--s-2); }
+.dl-dock.dl-dock-coming .gloss { position: static; width: auto; margin: 0; }
 .reading-host .dl-dock { max-height: calc(100% - var(--s-5) - 56 * var(--u)); }
 /* Opened out over the page. */
 .dl-out { z-index: 6; background: var(--ground); overflow: auto; }
