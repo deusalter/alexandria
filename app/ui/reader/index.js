@@ -271,7 +271,7 @@ export function mount(host, route, ctx) {
     fitCycling = false;
     layoutFoot({ cycling });
   }
-  const onFontsLoaded = () => { lastFootFit.ok = false; fitFoot(); };
+  const onFontsLoaded = () => { lastFootFit.ok = false; lastCoreKey = ''; fitFoot(); };
   let tailMeasureCtx = null;
   function measureFootText(s) {
     const cs = getComputedStyle(place);
