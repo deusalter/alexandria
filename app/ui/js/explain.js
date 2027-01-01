@@ -1037,7 +1037,7 @@ export function openExplain(opts = {}) {
   }
 
   let handle = null;
-  function close({ reason = 'close', outside = false, silent = false } = {}) {
+  function close({ reason = 'close', outside = false, silent = false, event = null } = {}) {
     if (session.closed) return;
     if (session.id && session.followInput) setDraft(session.id, session.followInput.value);
     session.closed = true;
@@ -1064,7 +1064,7 @@ export function openExplain(opts = {}) {
       openSignEl = null;
     }
     if (session.id && !session.removed) putSignInMargin();
-    if (!silent) onClose?.({ reason, outside, from });
+    if (!silent) onClose?.({ reason, outside, from, event });
   }
 
   // On narrow full-book pages, keep the quiet edge sign visible and marked open while its leaf is open.
@@ -1117,11 +1117,12 @@ export function openExplain(opts = {}) {
       el: session.rootEl,
       group: 'explain',
       dismissOutside: true,
+      swallowPress: false,
       handleFocus: false,
       ignoreOutside: (target) => Boolean(target.closest?.('.selbar, .ex-sign')),
       isOpen: () => !session.closed && Boolean(session.rootEl?.isConnected),
-      onClose: ({ reason }) => {
-        if (!session.closed) close({ reason, outside: reason === 'outside-page' || reason === 'outside-control' });
+      onClose: ({ reason, event }) => {
+        if (!session.closed) close({ reason, outside: reason === 'outside-page' || reason === 'outside-control', event });
       },
     });
     session.overlayReg.open({ from });

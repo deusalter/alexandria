@@ -17,7 +17,7 @@ import { state } from './state.js';
 import { store } from './store.js';
 import { askServer, newRun, stopRun } from './stream.js';
 import { openLeaf } from './leaf.js';
-import { calm, clearGhosts, leaveAndRemove, leaveGhost, registerOverlay } from './overlay.js';
+import { calm, clearGhosts, leaveAndRemove, leaveGhost, pressClosed, registerOverlay } from './overlay.js';
 import { chosenModel, closeModelPicker, escalatedKinds, rememberEscalation } from './models.js';
 import { fetchAgents, invalidateAgents, knownAgentList, usableAgents } from './yours.js';
 import { headOf, offsetAt, rangeOf as spanOf, runs } from '../reader/offsets.js';
@@ -639,6 +639,7 @@ function stand(o) {
       el: o.view.el,
       group: 'ask',
       dismissOutside: true,
+      swallowPress: false,
       trigger: document.getElementById('ask'),
       ignoreOutside: t => Boolean(
         t.closest?.('.dl-slip, .sl-menu, .menu-list, .mdl-list, .who-menu, .word-leaf, #finder, #hand, .selbar')
@@ -646,10 +647,10 @@ function stand(o) {
       ),
       handleFocus: false,
       isOpen: () => open === o && !o.out && Boolean(o.view.el.isConnected),
-      onClose({ reason }) {
+      onClose({ reason, event }) {
         if (open === o && !o.out) {
           if (reason === 'escape' && o.run) { stop(o); return; }
-          closeAsk({ soft: true, keepFocus: reason === 'outside-control' });
+          closeAsk({ soft: true, keepFocus: reason === 'outside-control' || pressClosed(event) });
         }
       },
     });
