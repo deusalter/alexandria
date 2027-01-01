@@ -746,7 +746,7 @@ function formatOmmlNode(node, depth = 0) {
 // ---------- Rich Run Segment Normalization (Exact UTF-16 Offsets) ----------
 
 // The ways a stretch of a run can be set.
-const LOOKS = ['em', 'strong', 'sc', 'u', 'strike'];
+const LOOKS = ['em', 'strong', 'sc', 'u', 'strike', 'sup', 'sub'];
 const looksOf = (from, and) => Object.fromEntries(LOOKS.map((k) => [k, Boolean(from[k] && (!and || and[k]))]));
 
 function normalizeDocxSegments(segments, { preserveBreaks = false } = {}) {
@@ -959,6 +959,8 @@ function extractParagraphData(pNode, { styles, rels, resolveRelImage, isInsideNo
     // A link is underlined by its style in Word; here a link is not a word somebody underlined.
     let u = Boolean((/hyperlink/i.test(rStyle?.id || '') ? false : rStyle?.u) ?? pStyle?.u);
     let strike = Boolean(rStyle?.strike ?? pStyle?.strike);
+    let sup = false;
+    let sub = false;
     let rtl = Boolean(rtlOverride || (rStyle?.rtl ?? pStyle?.rtl));
 
     if (rPr) {
@@ -972,6 +974,8 @@ function extractParagraphData(pNode, { styles, rels, resolveRelImage, isInsideNo
       if (uVal !== undefined) u = uVal;
       const strikeVal = readOoxmlToggle(rPr, 'strike') || readOoxmlToggle(rPr, 'dstrike');
       if (strikeVal !== undefined) strike = strikeVal;
+      const raised = String(getXmlAttr(findFirstChild(rPr, 'vertalign'), 'val') || '').toLowerCase();
+      if (raised) { sup = raised === 'superscript'; sub = raised === 'subscript'; }
       const rtlVal = readOoxmlToggle(rPr, 'rtl');
       if (rtlVal !== undefined) rtl = rtlVal;
     }
@@ -985,15 +989,15 @@ function extractParagraphData(pNode, { styles, rels, resolveRelImage, isInsideNo
         if (tag === 'deltext') continue;
         const txt = textContentRaw(ch);
         if (txt) {
-          segments.push({ text: txt, em, strong, sc, u, strike });
+          segments.push({ text: txt, em, strong, sc, u, strike, sup, sub });
           const cleanLen = txt.trim().length;
           totalRunChars += cleanLen;
           if (rtl) rtlChars += cleanLen;
         }
       } else if (tag === 'tab') {
-        segments.push({ text: ' ', em, strong, sc, u, strike });
+        segments.push({ text: ' ', em, strong, sc, u, strike, sup, sub });
       } else if (tag === 'nobreakhyphen') {
-        segments.push({ text: '-', em, strong, sc, u, strike });
+        segments.push({ text: '-', em, strong, sc, u, strike, sup, sub });
       } else if (tag === 'softhyphen') {
         // Strip soft hyphens unconditionally
       } else if (tag === 'br' || tag === 'cr') {
@@ -1143,7 +1147,7 @@ function extractParagraphData(pNode, { styles, rels, resolveRelImage, isInsideNo
       normalized.strong = normalized.strong.map(([s, e]) => [s + shift, e + shift]);
       normalized.sc = normalized.sc.map(([s, e]) => [s + shift, e + shift]);
       normalized.u = normalized.u.map(([s, e]) => [s + shift, e + shift]);
-      normalized.strike = normalized.strike.map(([s, e]) => [s + shift, e + shift]);
+      for (const k of ['strike', 'sup', 'sub']) normalized[k] = normalized[k].map(([s, e]) => [s + shift, e + shift]);
       normalized.breakAt = normalized.breakAt.map((at) => at + shift);
       normalized.refPoints = normalized.refPoints.map((rp) => ({ ...rp, at: rp.at + shift }));
     }
@@ -1192,6 +1196,8 @@ function parseNotesXml(zip, xmlPath, keyPrefix, styles, numbering = null) {
     const scList = [];
     const uList = [];
     const strikeList = [];
+    const supList = [];
+    const subList = [];
     const noteNumState = { counters: new Map(), appliedOverrides: new Set() };
 
     for (const p of childElements(noteEl, 'p')) {
@@ -1203,6 +1209,8 @@ function parseNotesXml(zip, xmlPath, keyPrefix, styles, numbering = null) {
         scList.push(pData.sc);
         uList.push(pData.u);
         strikeList.push(pData.strike);
+        supList.push(pData.sup);
+        subList.push(pData.sub);
       }
     }
 
@@ -1216,6 +1224,8 @@ function parseNotesXml(zip, xmlPath, keyPrefix, styles, numbering = null) {
         sc: scList,
         u: uList,
         strike: strikeList,
+        sup: supList,
+        sub: subList,
       });
     }
   }
@@ -1570,6 +1580,8 @@ export async function importDocxBuffer(archiveDir, buffer, filename = 'document.
           sc: pd.sc,
           u: pd.u,
           strike: pd.strike,
+          sup: pd.sup,
+          sub: pd.sub,
           resolvedRefSpecs,
           ...dirProp,
         });
@@ -1583,6 +1595,8 @@ export async function importDocxBuffer(archiveDir, buffer, filename = 'document.
           sc: pd.sc,
           u: pd.u,
           strike: pd.strike,
+          sup: pd.sup,
+          sub: pd.sub,
           resolvedRefSpecs,
           ...dirProp,
         });
@@ -1597,6 +1611,8 @@ export async function importDocxBuffer(archiveDir, buffer, filename = 'document.
           sc: pd.sc,
           u: pd.u,
           strike: pd.strike,
+          sup: pd.sup,
+          sub: pd.sub,
           resolvedRefSpecs,
           ...dirProp,
         });
@@ -1613,6 +1629,8 @@ export async function importDocxBuffer(archiveDir, buffer, filename = 'document.
           sc: pd.sc,
           u: pd.u,
           strike: pd.strike,
+          sup: pd.sup,
+          sub: pd.sub,
           resolvedRefSpecs,
           ...dirProp,
         });

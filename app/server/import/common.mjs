@@ -2286,6 +2286,8 @@ export async function finalizeDocumentWork(archiveDir, {
         ...(fnData.strong && fnData.strong.some((r) => r.length > 0) ? { strong: fnData.strong } : {}),
         ...(fnData.sc && fnData.sc.some((r) => r.length > 0) ? { sc: fnData.sc } : {}),
         ...(fnData.u && fnData.u.some((r) => r.length > 0) ? { u: fnData.u } : {}),
+        ...(fnData.sup && fnData.sup.some((r) => r.length > 0) ? { sup: fnData.sup } : {}),
+        ...(fnData.sub && fnData.sub.some((r) => r.length > 0) ? { sub: fnData.sub } : {}),
         ...(fnData.strike && fnData.strike.some((r) => r.length > 0) ? { strike: fnData.strike } : {}),
         ...(fnData._code && fnData._code.some((r) => r.length > 0) ? { _code: fnData._code } : {}),
         ...(fnData.ruby && fnData.ruby.some((r) => r.length > 0) ? { ruby: fnData.ruby } : {}),
@@ -2358,6 +2360,7 @@ export async function finalizeDocumentWork(archiveDir, {
       if (item.sc && item.sc.length) block.sc = normalizeRanges(item.sc, block.text.length);
       if (item.u && item.u.length) block.u = normalizeRanges(item.u, block.text.length);
       if (item.breaks) block.breaks = true;
+      for (const k of ['sup', 'sub']) if (item[k]?.length) { const r = normalizeRanges(item[k], block.text.length); if (r.length) block[k] = r; }
       if (item.strike && item.strike.length) block.strike = normalizeRanges(item.strike, block.text.length);
       if (item._code && item._code.length) block._code = normalizeRanges(item._code, block.text.length);
       if (block.em && !block.em.length) delete block.em;

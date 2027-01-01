@@ -23,7 +23,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   books/<work-id>/assets/<name>      extracted book illustrations (SVG sanitized), when present
   books/<work-id>/meta.json          title, author, year, language, acquired (the day it was added to this archive), addedAt (the moment, for the order within a day; older books have none), spine colour and size, state, tags, collections, note
   books/<work-id>/text/<nnn>.json    one per chapter: { id, title, titlePage? (the separate title leaf of an exported novel), blocks: [{ id, kind, text, ... }], footnotes }
-                                     a block may carry em, strong, sc, u (underlined), mark (highlighted), strike (crossed out): [[start, end]] and ruby: [[start, end, reading]], in letters of its text
+                                     a block may carry em, strong, sc, u (underlined), mark (highlighted), strike (crossed out), sup (superscript), sub (subscript): [[start, end]] and ruby: [[start, end, reading]], in letters of its text
                                      a paragraph with breaks: true keeps the line breaks typed inside it, as \n in its text
                                      a footnote keeps mark for its label and highlight for the ranges in each paragraph, e.g. [[[0, 4]], []]
                                      A heading marked as a part in the EPUB may also have partHeading: true.
