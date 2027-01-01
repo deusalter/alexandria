@@ -519,3 +519,8 @@ body.in-trial .reading-host .read-foot .middle { visibility: hidden; }
 .set-look .set-index .set-face { min-height: var(--control-h); }
 @media (min-width: 90.0625em) { .set-look .set-index :is(.set-name, .set-face, .dial, .choice) { font-size: var(--t-4); } }
 @media (max-height: 56.25em) { .set-look .set-index .set-line { min-height: calc(34 * var(--u)); padding-block: 0; } }
+/* A short window holds the whole index: five lines of each column, the controls still large enough to press. */
+@media (max-height: 56.25em) {
+  .set-look .set-index .set-line { min-height: calc(31 * var(--u)); }
+  .set-look .set-index :is(.choice button, .set-face, .dial button) { min-height: calc(30 * var(--u)); }
+}
