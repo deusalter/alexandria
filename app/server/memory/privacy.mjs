@@ -1472,6 +1472,8 @@ export async function previewOutbound(
           willSend.push({
             ref: anchorRef || null,
             workId: anchor.workId || null,
+            ...(textId ? { textId } : {}),
+            ...(anchor.manuscriptId ? { manuscriptId: anchor.manuscriptId } : {}),
             kind: anchor.kind || inferKindFromRef(anchorRef),
             title: anchor.title || anchorRef || 'Anchored passage',
             text,
@@ -1526,6 +1528,9 @@ export async function previewOutbound(
     willSend.push({
       ref: ref || null,
       workId: item.workId || null,
+      ...(item.textId ? { textId: item.textId } : {}),
+      ...(item.target ? { target: item.target } : {}),
+      ...(item.manuscriptId ? { manuscriptId: item.manuscriptId } : {}),
       kind: item.kind || inferKindFromRef(ref),
       title: item.title || ref || 'Passage',
       text: body,
@@ -1640,6 +1645,9 @@ export async function recordOutbound(
       return {
         ref: it.ref || null,
         ...(it.workId ? { workId: it.workId } : {}),
+        ...(it.textId ? { textId: it.textId } : {}),
+        ...(it.target ? { target: it.target } : {}),
+        ...(it.manuscriptId ? { manuscriptId: it.manuscriptId } : {}),
         kind: it.kind || inferKindFromRef(it.ref || ''),
         title: typeof it.title === 'string' ? it.title : (it.ref || ''),
         text: fullText,
@@ -1704,7 +1712,7 @@ export async function markUnsent(archiveDir, id, why) {
 /**
  * List outbound transmission records, newest first.
  */
-export async function listOutbound(archiveDir, { agent = null, threadId = null, source = null, folder = null, limit = 100 } = {}) {
+export async function listOutbound(archiveDir, { agent = null, threadId = null, source = null, folder = null, limit = 100, all = false } = {}) {
   const filePath = safeResolve(archiveDir, ...OUTBOUND_REL);
   const lines = await readOutboundLines(filePath);
   const records = [];
@@ -1722,6 +1730,9 @@ export async function listOutbound(archiveDir, { agent = null, threadId = null, 
     }
   }
   records.reverse();
+  if (all === true || limit === 0 || limit === Infinity) {
+    return records;
+  }
   const cap = Math.max(1, Math.min(1000, Number(limit) || 100));
   return records.slice(0, cap);
 }

@@ -627,6 +627,7 @@ async function loadPartB(archiveDir, {
   archiveMap,
   leftOutSet,
   filterPriorTurns,
+  auditCtx = null,
   searchTerms,
   promptText = '',
   anchorText = '',
@@ -771,7 +772,8 @@ async function loadPartB(archiveDir, {
 
   if (candidates.length === 0) return { relevant: [], otherQuestions: [], chars: 0 };
 
-  // When privacy exclusions exist, verify selected threads' turns via existing `filterPriorTurnsForPrivacy`.
+  // Always check selected earlier threads through the single unified turn gate (reads the real
+  // conversation file + outbound records, follows transitive references, and fails closed).
   const reading = readOnce(archiveDir);
   const verifyThreadPrivacy = async (cand) => {
     let out = cand;
@@ -779,15 +781,13 @@ async function loadPartB(archiveDir, {
       const checkedQuote = await pointedAtNow(archiveDir, { ref: out.ref, quote: out.quote }, reading).catch(() => ({ quote: '' }));
       out = { ...out, quote: clipText(checkedQuote?.quote || '', 90) };
     }
-    if ((exclusions.items.length === 0 && (!leftOutSet || leftOutSet.size === 0)) || typeof filterPriorTurns !== 'function') return out;
-    const filePath = safeResolve(archiveDir, 'summons', `${out.id}.json`);
-    const full = await readJsonIfExists(filePath, null).catch(() => null);
-    if (!full || !Array.isArray(full.turns) || full.turns.length === 0) return out;
-    const checked = await filterPriorTurns(archiveDir, full, full.turns);
-    if (checked.excludedIds.size === 0) return out;
+    if (typeof filterPriorTurns !== 'function') return null;
+    const checked = await filterPriorTurns(archiveDir, out.id, null, auditCtx, { asEarlierThread: true });
+    if (!checked || checked.unreadable || !checked.thread) return null;
     const safeAgent = checked.allowed.find((t) => t && t.by !== 'you' && t.status === 'done' && t.text);
     const safeHuman = checked.allowed.find((t) => t && t.by === 'you' && t.text);
     if (!safeAgent || !safeHuman) return null;
+    if (checked.excludedIds.size === 0) return out;
     return {
       ...out,
       question: given(safeHuman.text).trim(),
@@ -1241,6 +1241,7 @@ async function loadEarlierThreadsForRef(archiveDir, {
   archiveMap,
   leftOutSet,
   filterPriorTurns,
+  auditCtx = null,
   searchTerms,
   promptText = '',
   anchorText = '',
@@ -1378,15 +1379,13 @@ async function loadEarlierThreadsForRef(archiveDir, {
     // The question and the answer may speak of other words of it than the ones you chose.
     const tells = (...said) => tellsWithheld(archiveDir, out.ref, said, reading).catch(() => true);
     if (await tells(out.question, out.rawAnswer)) return null;
-    if ((exclusions.items.length === 0 && (!leftOutSet || leftOutSet.size === 0)) || typeof filterPriorTurns !== 'function') return out;
-    const filePath = safeResolve(archiveDir, 'summons', `${out.id}.json`);
-    const full = await readJsonIfExists(filePath, null).catch(() => null);
-    if (!full || !Array.isArray(full.turns) || full.turns.length === 0) return out;
-    const checked = await filterPriorTurns(archiveDir, full, full.turns);
-    if (checked.excludedIds.size === 0) return out;
+    if (typeof filterPriorTurns !== 'function') return null;
+    const checked = await filterPriorTurns(archiveDir, out.id, null, auditCtx, { asEarlierThread: true });
+    if (!checked || checked.unreadable || !checked.thread) return null;
     const safeAgent = checked.allowed.find((t) => t && t.by !== 'you' && t.status === 'done' && t.text);
     const safeHuman = checked.allowed.find((t) => t && t.by === 'you' && t.text);
     if (!safeAgent || !safeHuman || await tells(given(safeHuman.text), given(safeAgent.text))) return null;
+    if (checked.excludedIds.size === 0) return out;
     return {
       ...out,
       question: given(safeHuman.text).trim(),
@@ -1743,7 +1742,7 @@ function clipAtParagraph(text, maxChars) {
 
 async function gatherDayContext(
   resolvedArchiveDir,
-  { anchor, dayAnchorRefs, cleanMode, isQuick, thread, maxTotalChars, filterPriorTurns, t0 }
+  { anchor, dayAnchorRefs, cleanMode, isQuick, thread, maxTotalChars, filterPriorTurns, auditCtx = null, t0 }
 ) {
   const exclusions = await exclusionsForAgents(resolvedArchiveDir);
   const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(resolvedArchiveDir) : null;
@@ -1797,16 +1796,20 @@ async function gatherDayContext(
     if (!idx.db) return [];
 
     const daySpecs = [];
-    const seenKeys = new Set();
+    const specByKey = new Map();
     for (const ref of dayAnchorRefs) {
       const row = idx.db.prepare('SELECT id, date FROM memories WHERE id = ?').get(ref);
       const date = (row?.date && /^\d{4}-\d{2}-\d{2}$/.test(row.date))
         ? row.date
         : (DAY_DATE_FROM_REF_RE.exec(ref)?.[1] || null);
       const key = date ? `date:${date}` : `id:${ref}`;
-      if (seenKeys.has(key)) continue;
-      seenKeys.add(key);
-      daySpecs.push({ date, legacyId: date ? null : ref });
+      if (specByKey.has(key)) {
+        specByKey.get(key).anchorRefs.push(ref);
+        continue;
+      }
+      const spec = { date, legacyId: date ? null : ref, anchorRefs: [ref] };
+      specByKey.set(key, spec);
+      daySpecs.push(spec);
     }
 
     const workTitles = new Map();
@@ -1833,6 +1836,7 @@ async function gatherDayContext(
       out.push({
         date: spec.date || memRows[0]?.date || spec.legacyId,
         hasDate: Boolean(spec.date),
+        anchorRefs: spec.anchorRefs,
         memRows,
         annRows: annRows.map((a) => ({ ...a, workTitle: workTitleOf(a.work_id) })),
         sumRows,
@@ -1864,6 +1868,11 @@ async function gatherDayContext(
   let totalNotes = 0;
   let totalMarks = 0;
   let totalAnswers = 0;
+
+  const excludedAnchorRefSet = new Set(excludedAnchorRefs);
+  const reading = readOnce(resolvedArchiveDir);
+  let anyDayWhollyClosed = excludedAnchorRefs.length > 0 && rawByDay.length === 0;
+  let openEntryCount = 0;
 
   for (let di = 0; di < rawByDay.length; di++) {
     const raw = rawByDay[di];
@@ -1912,6 +1921,11 @@ async function gatherDayContext(
         isAnchored: dayAnchorRefs.includes(id),
       });
     }
+    const dayHasExcludedAnchor = (raw.anchorRefs || []).some((r) => excludedAnchorRefSet.has(r));
+    if (dayHasExcludedAnchor && openEntries.length === 0) {
+      anyDayWhollyClosed = true;
+    }
+    openEntryCount += openEntries.length;
 
     // 2. Daily linked notes for this day.
     const openDailyNotes = [];
@@ -1963,6 +1977,7 @@ async function gatherDayContext(
         ref: a.id,
         workId: a.work_id || null,
         textId: a.text_id || null,
+        target: a.target || null,
         kind: 'note',
         date: dayDate,
         title: a.workTitle ? `${a.workTitle} · ${dayDate}` : dayDate,
@@ -1971,58 +1986,31 @@ async function gatherDayContext(
       });
     }
 
-    // 4. Conversations / answers from this day (excluding the current thread, strictly privacy & leave-out checked).
+    // 4. Conversations / answers from this day (loaded from the real conversation file and
+    //    checked through the single unified turn gate, failing closed if unreadable).
     const openAnswers = [];
     for (const row of raw.sumRows) {
       if (!row?.id) continue;
       if (excludeThreadLower && String(row.id).toLowerCase() === excludeThreadLower) continue;
-      let s;
-      try { s = JSON.parse(row.data_json); } catch { continue; }
-      if (!s || typeof s !== 'object') continue;
-      const sAnchor = s.anchor && typeof s.anchor === 'object' ? s.anchor : null;
-      const sAnchorRefs = [
-        ...(typeof sAnchor?.ref === 'string' && sAnchor.ref.trim() ? [sAnchor.ref.trim()] : []),
-        ...(Array.isArray(sAnchor?.refs) ? sAnchor.refs.map((x) => String(x || '').trim()).filter(Boolean) : []),
-      ];
-      let skipAnswer = false;
-      for (const sr of sAnchorRefs) {
-        if (exclusions.items.length > 0 && matchExclusion(exclusions, sr, { workId: sAnchor?.workId, textId: sAnchor?.textId }, archiveMap)) {
-          skipAnswer = true;
-          break;
-        }
-        const wid = sAnchor?.workId || (/^(?:w|ms)-[a-z0-9._-]+/i.exec(sr)?.[0] || null);
-        if (wid) {
-          const allow = await allowFor(wid);
-          if (allow && (
-            allow.leftOut(row.id, 'question') ||
-            allow.leftOut('kind:earlier-questions', 'questions') ||
-            allow.leftOut(sr, sr.startsWith('note:') ? 'note' : 'chapter')
-          )) {
-            skipAnswer = true;
-            break;
-          }
-        }
-      }
-      if (skipAnswer) continue;
+      if (typeof filterPriorTurns !== 'function') continue;
 
-      let turns = Array.isArray(s.turns) && s.turns.length > 0 ? s.turns.filter(Boolean) : [];
-      if (turns.length === 0 && (s.prompt || row.prompt)) {
-        const resp = Array.isArray(s.response) ? s.response.join('\n\n') : String(s.response || '');
-        turns = [
-          { id: 'turn-1', by: 'you', text: String(s.prompt || row.prompt || ''), status: 'done' },
-          ...(resp ? [{ id: 'turn-2', by: s.agent || row.agent || 'claude', text: resp, status: 'done' }] : []),
-        ];
+      const checked = await filterPriorTurns(resolvedArchiveDir, row.id, null, auditCtx, { asEarlierThread: true });
+      if (!checked || checked.unreadable || !checked.thread) continue;
+
+      const fullThread = checked.thread;
+      let allowedTurns = (checked.allowed || []).filter((t) => t && t.status !== 'failed' && typeof t.text === 'string' && t.text.trim());
+      const sAnchorRef = typeof fullThread.anchor?.ref === 'string' ? fullThread.anchor.ref.trim() : '';
+      if (allowedTurns.length > 0 && (sAnchorRef.startsWith('note:') || sAnchorRef.startsWith('ms-'))) {
+        const withheldCheck = await tellsWithheld(resolvedArchiveDir, sAnchorRef, allowedTurns.map((t) => given(t.text)), reading).catch(() => true);
+        if (withheldCheck) continue;
       }
-      let allowedTurns = turns.filter((t) => t && t.status !== 'failed' && typeof t.text === 'string' && t.text.trim());
-      if (typeof filterPriorTurns === 'function' && allowedTurns.length > 0) {
-        const checked = await filterPriorTurns(resolvedArchiveDir, s, allowedTurns);
-        allowedTurns = checked.allowed || [];
-      }
-      if (allowedTurns.length === 0) continue;
+      const hasDoneAnswer = allowedTurns.some((t) => t.by !== 'you' && t.status === 'done');
+      if (!hasDoneAnswer) continue;
 
       const lines = [];
       let firstQuestion = '';
       for (const t of allowedTurns) {
+        if (t.by !== 'you' && t.status !== 'done') continue;
         const cleaned = scrub(t.text);
         if (!cleaned) continue;
         if (t.by === 'you') {
@@ -2037,6 +2025,8 @@ async function gatherDayContext(
       if (!joined) continue;
       openAnswers.push({
         ref: row.id,
+        ...(fullThread.anchor?.workId ? { workId: fullThread.anchor.workId } : {}),
+        ...(fullThread.anchor?.textId ? { textId: fullThread.anchor.textId } : {}),
         kind: 'prior-question',
         date: dayDate,
         title: clipText(firstQuestion || row.prompt || row.id, 80),
@@ -2152,6 +2142,8 @@ async function gatherDayContext(
     excludedAnchorRefs,
     excludedItems,
     broadExcluded,
+    anyDayWhollyClosed,
+    openEntryCount,
     sizes,
     knows,
     leftOutRefs: [],
@@ -2196,6 +2188,16 @@ export async function gatherContext(
   const maxTotalChars = Number.isInteger(budget) && budget > 0
     ? budget
     : (isQuick ? QUICK_MAX_CHARS : KNOWS_MAX_CHARS);
+  const turnGate = typeof filterPriorTurns === 'function'
+    ? filterPriorTurns
+    : (await import('./threads.mjs')).filterPriorTurnsForPrivacy;
+  let sharedAuditCtx = null;
+  const getSharedAuditCtx = async () => {
+    if (!sharedAuditCtx && typeof turnGate?.createAuditContext === 'function') {
+      sharedAuditCtx = await turnGate.createAuditContext(resolvedArchiveDir);
+    }
+    return sharedAuditCtx;
+  };
 
   const anchorRef = resolveAnchorRef(anchor);
 
@@ -2264,7 +2266,8 @@ export async function gatherContext(
               exclusions,
               archiveMap,
               leftOutSet,
-              filterPriorTurns,
+              filterPriorTurns: turnGate,
+              auditCtx: await getSharedAuditCtx(),
               searchTerms,
               promptText: prompt,
               anchorText: noteQuote || clipped.slice(0, 600),
@@ -2655,7 +2658,8 @@ export async function gatherContext(
       exclusions,
       archiveMap,
       leftOutSet,
-      filterPriorTurns,
+      filterPriorTurns: turnGate,
+      auditCtx: await getSharedAuditCtx(),
       searchTerms,
       promptText: prompt,
       anchorText: msQuote || msBlocks.find((b) => b.ref === anchor?.ref)?.text || msBlocks[0]?.text || '',
@@ -2820,7 +2824,8 @@ export async function gatherContext(
       isQuick,
       thread,
       maxTotalChars,
-      filterPriorTurns,
+      filterPriorTurns: turnGate,
+      auditCtx: await getSharedAuditCtx(),
       t0,
     });
   }
@@ -3405,7 +3410,8 @@ export async function gatherContext(
     exclusions,
     archiveMap,
     leftOutSet,
-    filterPriorTurns,
+    filterPriorTurns: turnGate,
+    auditCtx: await getSharedAuditCtx(),
     searchTerms,
     promptText: searchPrompt,
     anchorText: anchorQuote || passageBlocks.find((b) => b.ref === (anchorStartPos.blockId || anchorChap.id))?.text || passageBlocks[0]?.text || '',

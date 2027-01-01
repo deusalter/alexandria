@@ -352,9 +352,9 @@ async function call(archiveDir, { agent, prompt, question, items, excluded, thre
 }
 
 const itemsOf = (thread, question, passages) => [
-  ...(thread.anchor?.quote ? [{ ref: thread.anchor.ref, workId: thread.anchor.workId || undefined, kind: 'anchor', title: 'The words it is asked about', text: pointedAt(thread.anchor).quote }] : []),
+  ...(thread.anchor?.quote ? [{ ref: thread.anchor.ref, workId: thread.anchor.workId || undefined, ...(thread.anchor.textId ? { textId: thread.anchor.textId } : {}), kind: 'anchor', title: 'The words it is asked about', text: pointedAt(thread.anchor).quote }] : []),
   { ref: `${thread.id}:${question.id}`, kind: 'conversation-question', title: 'Your question', text: question.text },
-  ...passages.map((p) => ({ ref: p.ref, workId: p.workId || undefined, kind: p.textId ? 'block' : p.draft ? 'chapter' : 'linked-note', title: p.title, text: p.whole })),
+  ...passages.map((p) => ({ ref: p.ref, workId: p.workId || undefined, ...(p.textId ? { textId: p.textId } : {}), kind: p.textId ? 'block' : p.draft ? 'chapter' : 'linked-note', title: p.title, text: p.whole })),
 ];
 
 /** A conversation, with the words it is about as they may go now. */
