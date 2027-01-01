@@ -211,11 +211,19 @@ function findNextOpen(chapters, proseByN, plans, stoppedN) {
   return null;
 }
 
-function pickRecentWorkChange({ msId, stoppedN, asked, suggestions, latestCh, latestPlan, nowMs }) {
+function askedWho(r) {
+  if (Array.isArray(r?.agents) && r.agents.length > 1) {
+    return r.agents.map((a) => AGENT_LABEL[a] || a).join(' & ');
+  }
+  return AGENT_LABEL[r?.agent] || r?.agent || 'Agent';
+}
+
+export function pickRecentWorkChange({ msId, stoppedN, asked, suggestions, latestCh, latestPlan, nowMs }) {
   for (const r of asked || []) {
     if (r.state !== 'running') continue;
-    const who = AGENT_LABEL[r.agent] || r.agent || 'Agent', n = Number(r.about?.n) || stoppedN;
-    return { kind: 'running', who, agent: r.agent || null, n, id: r.id || null, text: cleanText(r.ask || 'Working on the draft…', 84), atMs: nowMs, at: new Date(nowMs).toISOString() };
+    const who = askedWho(r), n = Number(r.about?.n) || stoppedN;
+    const atMs = Date.parse(r.asked || r.at || '') || nowMs;
+    return { kind: 'running', who, agent: r.agent || null, n, id: r.id || null, text: cleanText(r.ask || '', 84), atMs, at: new Date(atMs).toISOString() };
   }
   const candidates = [];
   for (const s of (suggestions || []).slice(0, 6)) {
@@ -228,10 +236,18 @@ function pickRecentWorkChange({ msId, stoppedN, asked, suggestions, latestCh, la
   }
   for (const r of asked || []) {
     if (r.state !== 'done' && r.state !== 'stopped') continue;
-    const who = AGENT_LABEL[r.agent] || r.agent || 'Agent', n = Number(r.about?.n) || stoppedN;
-    const text = cleanText(r.answer || r.ask || '', 84);
-    const atMs = Date.parse(r.at || '') || 0;
-    if (text) candidates.push({ kind: 'asked', who, agent: r.agent || null, n, id: r.id || null, text, atMs, at: atMs ? new Date(atMs).toISOString() : '' });
+    const who = askedWho(r), n = Number(r.about?.n) || stoppedN;
+    const atMs = Date.parse(r.ended || r.asked || r.at || '') || 0;
+    const say = cleanText(r.say || '', 84);
+    const changeCount = Array.isArray(r.changes) ? r.changes.length : 0;
+    const ask = cleanText(r.ask || '', 84);
+    if (say) {
+      candidates.push({ kind: 'asked', who, agent: r.agent || null, n, id: r.id || null, answered: true, text: say, atMs, at: atMs ? new Date(atMs).toISOString() : '' });
+    } else if (changeCount > 0) {
+      candidates.push({ kind: 'asked', who, agent: r.agent || null, n, id: r.id || null, answered: true, text: changeCount === 1 ? '1 change in the draft' : `${changeCount} changes in the draft`, atMs, at: atMs ? new Date(atMs).toISOString() : '' });
+    } else if (ask) {
+      candidates.push({ kind: 'asked', who, agent: r.agent || null, n, id: r.id || null, answered: false, text: ask, atMs, at: atMs ? new Date(atMs).toISOString() : '' });
+    }
   }
   if (latestCh && latestCh.atMs > 0) {
     candidates.push({ kind: 'chapter', n: latestCh.n, label: latestCh.title || `Chapter ${latestCh.n}`, atMs: latestCh.atMs, at: new Date(latestCh.atMs).toISOString() });

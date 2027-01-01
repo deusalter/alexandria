@@ -3,6 +3,8 @@
 // - Several active projects lie together on the desk (first is the one you were in last, never alone on top),
 //   each showing its last lines (with italics), how far it is, what changed lately, and the next thing left open,
 //   plus live work tabs, pinned thought slip, and calm hairline ledger for resting and finished projects.
+import fs from 'node:fs';
+import path from 'node:path';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
 
 const t = await openStudio();
@@ -180,6 +182,91 @@ await check('several projects lie together on one desk with last lines, progress
   await p.waitForSelector('.sp-quiet-row');
   equal(await p.locator('.sp-quiet-row').count(), 7, '7 resting and finished rows in quiet ledger');
   equal(await p.locator('.sp-quiet-row .sp-micro').count(), 7, 'micro strips stay in Resting and finished ledger');
+  await p.close();
+});
+
+await check('asked answers show say (not your question under the agent name), running work is phrased honestly, long unbroken titles wrap, and empty Chapter 1 appears once', async () => {
+  const a = await t.archive({
+    title: 'Superlongunbrokenmanuscripttitlewithoutanyspacesatall',
+    chapters: [
+      { n: 1, title: 'Low Water', text: 'Clara walked along the wet stone of the breakwater.' },
+      { n: 2, title: 'White Ground', text: 'Hale checked the salt ledger before dusk.' },
+    ],
+  });
+
+  // Second project with a genuinely empty first chapter (no prose, no plan, no thought)
+  const emptyId = (await a.api('POST', '/api/manuscripts', { title: 'Empty Draft', kind: 'novel' })).manuscript.id;
+  const ed0 = await a.api('GET', `/api/manuscripts/${emptyId}/draft`);
+  const eBase = Object.fromEntries(Object.entries(ed0.texts || {}).map(([k, v]) => [k, v.rev]));
+  await a.api('PUT', `/api/manuscripts/${emptyId}/draft`, { base: eBase, orderRev: ed0.orderRev, order: [{ n: 1, title: '' }], texts: { '01': '' } });
+
+  // Write a real finished asked record for the first manuscript (newer than chapter edits)
+  const askedDir = path.join(a.dir, 'manuscripts', t.MS, 'asked');
+  fs.mkdirSync(askedDir, { recursive: true });
+  const nowIso = new Date(Date.now() + 60_000).toISOString();
+  fs.writeFileSync(path.join(askedDir, 'a-0001.json'), JSON.stringify({
+    id: 'a-0001',
+    agent: 'claude',
+    asked: nowIso,
+    ended: nowIso,
+    state: 'done',
+    ask: 'Does Hale know about the October page?',
+    say: 'Hale cannot know yet: the page goes missing after his shift ends.',
+    about: { n: 2 },
+    changes: [],
+    pages: [],
+    gone: [],
+  }));
+
+  const p = await open(a, '#studio/projects', 'proof');
+  await p.waitForSelector('.page.studio.studio-projects .sp-desk .sp-folio');
+
+  // 1. Finished asked record displays Claude's `say` answer, never the user's question under Claude's name
+  const firstLately = await p.locator('.sp-folio', { hasText: 'Superlongunbroken' }).locator('.sp-line.is-lately').textContent();
+  ok(firstLately.includes('Claude · Hale cannot know yet'), `expected agent answer in Lately line, got: ${firstLately}`);
+  ok(!firstLately.includes('Does Hale know'), `must not show user question under Claude's name: ${firstLately}`);
+
+  // 2. Unbroken long word title stays inside its own column and never overlaps Continue or the neighbouring folio
+  const geom = await p.evaluate(() => {
+    const folios = [...document.querySelectorAll('.sp-desk .sp-folio')];
+    const f0 = folios[0].getBoundingClientRect();
+    const t0 = folios[0].querySelector('.sp-folio-title').getBoundingClientRect();
+    const btn0 = folios[0].querySelector('.sp-continue-btn, .sp-continue-quiet').getBoundingClientRect();
+    const f1 = folios[1].getBoundingClientRect();
+    return {
+      titleRight: Math.round(t0.right),
+      folioRight: Math.round(f0.right),
+      btnLeft: Math.round(btn0.left),
+      nextLeft: Math.round(f1.left),
+      titleLines: t0.height,
+      overflowX: document.querySelector('.page.studio-projects').scrollWidth - document.querySelector('.page.studio-projects').clientWidth,
+    };
+  });
+  ok(geom.titleRight <= geom.btnLeft + 1, `long unbroken title overlapped Continue button: ${JSON.stringify(geom)}`);
+  ok(geom.titleRight <= geom.folioRight + 1 && geom.titleRight <= geom.nextLeft, `long unbroken title spilled into next project: ${JSON.stringify(geom)}`);
+  ok(geom.overflowX <= 1, `long unbroken title caused horizontal overflow: ${JSON.stringify(geom)}`);
+
+  // 3. Empty first chapter says "Chapter 1" once, not three times
+  const emptyText = await p.locator('.sp-folio', { hasText: 'Empty Draft' }).textContent();
+  const ch1Hits = (emptyText.match(/Chapter 1/g) || []).length;
+  equal(ch1Hits, 1, `empty first chapter should mention "Chapter 1" once, got ${ch1Hits} in: ${emptyText}`);
+
+  // 4. Running asked record is phrased honestly ("Claude is working on …"), never as Claude speaking your question
+  await p.route('**/api/studio/projects*', async (route) => {
+    const res = await route.fetch();
+    const data = await res.json();
+    const first = data.projects.find((x) => x.id === t.MS);
+    if (first) {
+      first.recentChange = { kind: 'running', who: 'Claude', agent: 'claude', n: 2, id: 'a-0002', text: 'Does Hale know about the October page?', atMs: Date.now(), at: new Date().toISOString() };
+    }
+    await route.fulfill({ response: res, json: data });
+  });
+  await p.evaluate(() => { location.hash = '#studio/projects?run=1'; });
+  await p.waitForSelector('.sp-line.is-lately.is-running');
+  const runningLine = await p.locator('.sp-line.is-lately.is-running').textContent();
+  ok(runningLine.includes('Claude is working on “Does Hale know about the October page?”'), `running line must clearly distinguish work in progress from an answer: ${runningLine}`);
+  ok(!runningLine.includes('Claude: Does Hale know'), `running line must not read as Claude speaking your question: ${runningLine}`);
+
   await p.close();
 });
 

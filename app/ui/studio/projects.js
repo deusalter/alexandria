@@ -111,7 +111,7 @@ function renderLastPageLeaf(work, { compact = false, showCaret = false } = {}) {
   );
 }
 
-function renderRecentLine(proj, work) {
+function renderRecentLine(proj, work, { isEmptyLeaf = false } = {}) {
   const change = (work && work.id === proj.leadWork?.id ? proj.recentChange : work?.recentChange) || proj.recentChange;
   if (!change) return null;
   const when = relativeWhen(change.atMs);
@@ -119,13 +119,13 @@ function renderRecentLine(proj, work) {
   let text = '';
   if (change.kind === 'running') {
     href = change.id ? `#studio/${work.id}/${nn(change.n)}?asked=${encodeURIComponent(change.id)}` : projWriteHref(proj, work);
-    text = `${change.who}: ${change.text}`;
+    text = change.text ? `${change.who} is working on “${change.text}”` : `${change.who} is working on the draft…`;
   } else if (change.kind === 'suggestion') {
     href = `#studio/${work.id}/${nn(change.n)}?panel=suggest${change.id ? '&item=' + encodeURIComponent(change.id) : ''}`;
     text = `${change.who} · Ch. ${change.n}: ${change.text}`;
   } else if (change.kind === 'asked') {
     href = change.id ? `#studio/${work.id}/${nn(change.n)}?asked=${encodeURIComponent(change.id)}` : projWriteHref(proj, work);
-    text = `${change.who} · ${change.text}`;
+    text = change.answered === false ? `You asked ${change.who} · ${change.text}` : `${change.who} · ${change.text}`;
   } else if (change.kind === 'note') {
     href = change.path ? `#human-memory/n/${enc(change.path)}` : projHomeHref(proj, work);
     text = `Note · ${change.label}`;
@@ -134,7 +134,7 @@ function renderRecentLine(proj, work) {
     text = `Plan · ${change.label}`;
   } else {
     href = `#studio/${work.id}/${nn(change.n)}`;
-    text = change.label || `Chapter ${change.n}`;
+    text = isEmptyLeaf && Number(change.n) === Number(work?.stoppedN) ? 'Started' : (change.label || `Chapter ${change.n}`);
   }
   return h('a', { class: 'sp-line is-lately' + (change.kind === 'running' ? ' is-running' : ''), href },
     h('span', { class: 'sp-line-tag' }, 'Lately'),
@@ -143,9 +143,10 @@ function renderRecentLine(proj, work) {
   );
 }
 
-function renderOpenLine(proj, work, shownThought = '') {
+function renderOpenLine(proj, work, shownThought = '', { isEmptyLeaf = false } = {}) {
   const open = work?.nextOpen;
   if (!open) return null;
+  if (isEmptyLeaf && open.kind === 'empty' && Number(open.n) === Number(work?.stoppedN)) return null;
   const textRaw = open.text || '';
   if (shownThought && textRaw && shownThought.trim() === textRaw.trim()) return null;
   let href = projHomeHref(proj, work);
@@ -271,6 +272,7 @@ export function mountProjects(host, route, ctx) {
           : null;
 
         const thoughtText = isThoughtOnly ? (w.lastPage?.[0] || w.gatherings?.[0]?.preview || '') : '';
+        const isEmptyLeaf = isThoughtOnly && !thoughtText;
         const visualEl = h('a', { class: 'sp-folio-visual', href: isThoughtOnly ? homeHref : writeHref, 'aria-label': isThoughtOnly ? `Open ${proj.title}` : `Continue ${proj.title}` },
           isThoughtOnly
             ? (thoughtText
@@ -286,8 +288,8 @@ export function mountProjects(host, route, ctx) {
             renderProgressStrip(w),
             h('span', { class: 'sp-meta' }, howFarText(proj, w))
           ),
-          renderRecentLine(proj, w),
-          renderOpenLine(proj, w, thoughtText)
+          renderRecentLine(proj, w, { isEmptyLeaf }),
+          renderOpenLine(proj, w, thoughtText, { isEmptyLeaf })
         );
 
         return h('article', { class: 'sp-folio' + (isFirst ? ' is-last' : ''), ...(w.id ? { 'data-ms': w.id } : {}) },
