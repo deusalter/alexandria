@@ -1295,11 +1295,12 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
             const mapped = mapLocal(rawPage, ownPages, chPages) - 1;
             return formatPage(chStart + clamp(mapped, 0, chPages - 1));
           }
-          const ci = clamp(localCol, 0, chPages - 1);
-          return formatPage(chStart + ci);
+          const ownPages = Math.max(1, P.wordPages || P.pages || 1);
+          const mapped = mapLocal(clamp(localCol + 1, 1, ownPages), ownPages, chPages) - 1;
+          return formatPage(chStart + clamp(mapped, 0, chPages - 1));
         }
       } else if (flow.geo) {
-        const targetTop = Math.max(0, el.offsetTop - flow.geo.H * 0.28);
+        const targetTop = Math.max(0, place.was || place.at != null ? el.offsetTop : el.offsetTop - flow.geo.H * 0.28);
         const endH = P.end?.isConnected ? P.end.offsetHeight + flow.geo.line * 3 : 0;
         const far = Math.max(0, P.page.offsetHeight - endH - flow.geo.H);
         const pg = far > 0 ? Math.round(clamp(targetTop / far, 0, 1) * (chPages - 1)) : 0;

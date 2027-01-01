@@ -289,10 +289,11 @@ const putDown = () => {
 // The card stands on the right and the line at the foot: what the graph shows you comes into the rest. By night its key is dark.
 const speaks = () => (G.ready ? G.api() : null);
 function openNode(hash, id, message = {}) {
+  const pre = G.api()?.beforeView?.();
   pendingOpenSnap = {
     gid: G.gid,
-    view: message.view !== undefined ? message.view : (G.api()?.view?.() ?? null),
-    away: message.away !== undefined ? !!message.away : !!G.api()?.away?.(),
+    view: message.view !== undefined ? message.view : (pre ? pre.view : (G.api()?.view?.() ?? null)),
+    away: message.away !== undefined ? !!message.away : (pre ? !!pre.away : !!G.api()?.away?.()),
     selected: null,
     flashId: id,
     day: days ? days.now() : null,
