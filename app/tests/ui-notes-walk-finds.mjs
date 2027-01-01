@@ -220,6 +220,9 @@ try {
     assert.equal(restoredMeta.restored.path, 'HarbourMeta', 'folder with only desktop.ini/.DS_Store is filled');
     assert.equal(fs.existsSync(path.join(dir, 'memory', 'notes', 'HarbourMeta 2')), false);
     assert.equal(fs.readFileSync(path.join(dir, 'memory', 'notes', 'HarbourMeta', 'Pier.md'), 'utf8'), '# Pier\n\nQuiet.\n');
+    const aside = fs.readdirSync(path.join(dir, '.trash')).map((f) => path.join(dir, '.trash', f))
+      .filter((f) => fs.statSync(f).isFile()).map((f) => fs.readFileSync(f, 'utf8'));
+    assert.ok(aside.includes('[.ShellClassInfo]\n') && aside.includes('junk'), 'desktop.ini and .DS_Store are kept in .trash');
   });
 
   await runner.check('Undo keeps hand-merged git-markers and .jsonl results in .trash; reused folder name follows latest move', async () => {

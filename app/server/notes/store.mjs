@@ -2941,8 +2941,9 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
     const newlyCreatedFolders = await missingAncestorFolders(root, destRel, entry.isDir);
     if (fillEmptyDir) {
       try {
+        // The system's own files go to .trash, never deleted; one that will not move leaves the folder not empty.
         for (const k of ignorableInDest) {
-          await fsp.unlink(path.join(destAbs, k)).catch(() => {});
+          await moveToTrash(archiveDir, path.join(destAbs, k)).catch(() => {});
         }
         await fsp.rmdir(destAbs);
       } catch (rmErr) {

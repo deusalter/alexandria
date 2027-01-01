@@ -14,6 +14,7 @@ import path from 'node:path';
 
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { atomicWriteFile, atomicWriteJson, ensureDir, resetAtomicFsHooks, setAtomicFsHooks } from '../server/fs-atomic.mjs';
+import { deleteWorkCover, updateWorkMeta } from '../server/import/works.mjs';
 import { startServer } from '../server/index.mjs';
 import { closeAllArchiveIndexes } from '../server/index-db.mjs';
 import { createMcpDispatcher } from '../server/mcp/server.mjs';
@@ -346,6 +347,25 @@ try {
   });
 
   // 3. Writes and renames wait out a transient lock (> 1 s) and succeed; UI shows "Waiting…" after 1 s.
+  await runner.check('details of a work whose meta.json is only held say in use, not damaged', async () => {
+    const dir = path.join(root, 'held-details');
+    await ensureArchiveLayout(dir);
+    const metaPath = path.join(dir, 'books', 'held-book', 'meta.json');
+    await ensureDir(path.dirname(metaPath));
+    await atomicWriteJson(metaPath, { id: 'held-book', title: 'Held' });
+    const read = fsp.readFile;
+    fsp.readFile = async (file, ...rest) => {
+      if (path.resolve(String(file)) === path.resolve(metaPath)) throw Object.assign(new Error('held'), { code: 'EBUSY' });
+      return read(file, ...rest);
+    };
+    try {
+      await assert.rejects(updateWorkMeta(dir, 'held-book', { title: 'New' }), /in use by another program/);
+      await assert.rejects(deleteWorkCover(dir, 'held-book'), /in use by another program/);
+    } finally {
+      fsp.readFile = read;
+    }
+  });
+
   await runner.check('writes and renames wait out a 1.2s lock and UI shows Waiting after 1s', async () => {
     const dir = path.join(root, `lock-${++seq}`);
     await seedLibrary(dir);
