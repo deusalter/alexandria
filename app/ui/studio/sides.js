@@ -264,13 +264,13 @@ export function makeSides(o) {
     const f = footnotes(st, s, o.printed); let id = 1; while (f.defs.has(String(id)) || f.no.has(String(id))) id++; const ref = `[^${id}]`;
     view.dispatch({ changes: [{ from: pos, insert: ref }, { from: s.end, insert: defLine(st, s, id, '') }], selection: { anchor: pos + ref.length }, userEvent: 'input.note', scrollIntoView: true }); place(); const it = mine.find((x) => x.what === 'foot' && x.from === pos); if (it) focus(it);
   }
-  // Pressing a mark in the text goes to its words.
-  view.contentDOM.addEventListener('mousedown', (e) => {
-    const m = e.target.closest?.('.ed-mark, .ed-ref'); if (!m) return;
+  // Pressing a mark in the text goes to its words. Intercept in capture phase before CodeMirror starts a selection drag that would steal focus back on mouseup when the dock scrolls the page.
+  view.dom.addEventListener('mousedown', (e) => {
+    const m = e.target.closest?.('.ed-mark, .ed-ref'); if (!m || !view.contentDOM.contains(m)) return;
     const pos = view.posAtDOM(m), find = () => mine.find((x) => x.from === pos);
     const it = find() || (place(), find()) || mine.find((x) => x.id === m.dataset.id && x.what === 'foot');
-    if (it) { e.preventDefault(); focus(it); }
-  });
+    if (it) { e.preventDefault(); e.stopPropagation(); focus(it); }
+  }, true);
   remarks();
   return { P, place, soon, tell, under: hang, update, remarks, note, foot, hush, still, get open() { return mine.some((x) => x.open && x.what !== 'cite'); }, dress() { P.furniture.replaceChildren(); layer.replaceChildren(); const page = Object.assign(Object.create(P), { items: { left: [], right: [] }, notes: () => P.items.right, layer, onProgress: null, onNotes: null }); o.furniture?.(page); P.onProgress = page.onProgress; P.onNotes = page.onNotes; }, destroy() { dead = true; cancelAnimationFrame(frame); grown.disconnect(); openings?.clear(); openings?.layer.remove(); body.remove(); furniture.remove(); o.dock.replaceChildren(); } };
 }
