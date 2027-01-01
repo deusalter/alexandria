@@ -284,7 +284,7 @@ try {
     await page.waitForSelector('.qk-leaf', { state: 'detached' });
 
     await openScrolled({ w: 1280, h: 800, theme: 'mordant', light: 'day' });
-    const scTopSel = await selectBlockText((r) => r.top < 260);
+    const scTopSel = await selectBlockText((r) => r.top < 460);
     assert.ok(scTopSel, 'Selected top words in 1280 scrolled');
     await page.keyboard.press('Shift+A');
     await page.waitForSelector('.qk-leaf .qk-line:focus');
@@ -443,19 +443,8 @@ try {
 
       // Navigate to Book B while the answer is still running.
       await page.evaluate((idB) => { window.AX.go(`#reader/${idB}`); }, textIdB);
-      try {
-        await page.waitForFunction(() => /Southern Soundings/i.test(document.querySelector('.read-foot .read-book')?.textContent || ''));
-        await page.waitForFunction(() => /southern swell/i.test(document.querySelector('.book .column')?.innerText || ''));
-      } catch (err) {
-        const snap = await page.evaluate(() => ({
-          hash: location.hash,
-          foot: document.querySelector('.read-foot')?.innerText || '',
-          book: document.querySelector('.read-foot .read-book')?.textContent || '',
-          h1: document.querySelector('.reading-host h1')?.textContent || '',
-          prose: (document.querySelector('.book .column')?.innerText || '').slice(0, 120),
-        }));
-        throw new Error(`2c(${kind}) nav to Book B failed: ${err.message} snap=${JSON.stringify(snap)}`);
-      }
+      await page.waitForFunction(() => /Southern Soundings/i.test(document.querySelector('.read-foot .read-book')?.textContent || ''));
+      await page.waitForFunction(() => /southern swell/i.test((document.querySelector('.book .column')?.innerText || '').replace(/\u00ad/g, '')));
 
       // Direct contract check: Reader.jumpTo must return false for a chapter belonging to another book.
       const foreignJump = await page.evaluate(async (idA) => {
@@ -472,7 +461,7 @@ try {
       await page.waitForSelector(kind === 'ask' ? '.dl-leaf .dl-a .ans-body' : '.ex-leaf .ex-turn');
       const landed = await page.evaluate(() => ({
         bookTitle: document.querySelector('.read-foot .read-book')?.textContent?.trim() || '',
-        prose: document.querySelector('.book .column')?.innerText?.slice(0, 260) || '',
+        prose: (document.querySelector('.book .column')?.innerText || '').replace(/\u00ad/g, '').slice(0, 260),
       }));
       assert.match(landed.bookTitle, /The Northern Watch/i, `Show (${kind}) must switch reader title to Book A, got ${JSON.stringify(landed)}`);
       assert.match(landed.prose, /harbour bell/i, `Show (${kind}) must display Book A's prose, got ${JSON.stringify(landed)}`);

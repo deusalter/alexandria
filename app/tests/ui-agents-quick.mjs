@@ -371,7 +371,7 @@ try {
       return { pts: leftPts.length, top: Math.round(Math.min(...rs.map(x => x.top))), bottom: Math.round(Math.max(...rs.map(x => x.bottom))) };
     });
     assert.ok(tallChosen && tallChosen.bottom - tallChosen.top > 400, 'tall selection covering most of left page: ' + JSON.stringify(tallChosen));
-    const longAnswer = Array.from({ length: 10 }, (_, i) => `Paragraph ${i + 1}: The watch keeps its lamp trimmed along the breakwater while the tide turns in the dark.`).join('\n\n');
+    const longAnswer = Array.from({ length: 24 }, (_, i) => `Paragraph ${i + 1}: The watch keeps its lamp trimmed along the breakwater while the tide turns in the dark.`).join('\n\n');
     await page.unroute('**/api/summon');
     await page.route('**/api/summon', (r) => r.fulfill({
       contentType: 'text/event-stream',
