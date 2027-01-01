@@ -1110,8 +1110,10 @@ try {
       await pp.setViewportSize({ width: vw, height: vh });
       await pp.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}&light=${light}#reader/${ch1}`, { waitUntil: 'domcontentloaded' });
       await pp.waitForSelector('.book .blk', { timeout: 15000 });
-      await pp.evaluate(() => { window.AX.store.set('pageMode', 'pages'); window.AX.redraw(); });
-      await pp.waitForSelector('.book.turned .column', { timeout: 15000 });
+      if (!(await pp.locator('.book.turned').count())) {
+        await pp.keyboard.press('p');
+        await pp.waitForSelector('.book.turned .column', { timeout: 15000 });
+      }
       await pp.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 5000 });
       await pp.evaluate(() => document.fonts.ready);
 
