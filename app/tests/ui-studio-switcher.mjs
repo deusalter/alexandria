@@ -69,8 +69,9 @@ await check('project-name switcher, Alt+P from Home, only the page while you wri
   await p.waitForSelector('.tb-folio:has-text("Characters")');
   await p.waitForSelector('.tb-proj-pile');
   ok(!(await p.locator('.tb-changes').textContent()).includes('audit'), 'old paper stays out of changes');
+  const ALT = process.platform === 'darwin' ? 'Control+Meta' : 'Alt';
   // 3. Alt+P opens project switcher menu; Note a thought keeps a thought for The Essay without leaving Volume I
-  await p.keyboard.press('Alt+p');
+  await p.keyboard.press(`${ALT}+p`);
   await p.waitForSelector('.tb-switcher-menu:not([hidden])');
   await p.click('.sh-works-thought');
   await p.waitForSelector('.sp-quick-form');
@@ -85,9 +86,9 @@ await check('project-name switcher, Alt+P from Home, only the page while you wri
   // 4. While you write Alt+P is still “Only the page”; the projects have a page of their own. A quick thought survives resize & error on All Projects
   await p.click('.tb-write-btn');
   await p.waitForSelector('.page.writing-page .cm-content');
-  await p.keyboard.press('Alt+p');
+  await p.keyboard.press(`${ALT}+p`);
   await p.waitForFunction(() => document.body.classList.contains('only-page'));
-  await p.keyboard.press('Alt+p');
+  await p.keyboard.press(`${ALT}+p`);
   await p.waitForFunction(() => !document.body.classList.contains('only-page'));
   ok(p.url().includes(`#studio/${t.MS}`) && !p.url().includes('/projects'), 'the key leaves you where you write');
   await p.evaluate(() => { location.hash = '#studio/projects'; });
@@ -216,14 +217,14 @@ await check('project-name switcher, Alt+P from Home, only the page while you wri
     }
     return r.continue();
   });
-  await p.keyboard.press('Alt+p');
+  await p.keyboard.press(`${ALT}+p`);
   await p.click('.sh-works-item:has-text("Note a thought")');
   await p.selectOption('.sp-quick-select', { label: 'The Essay' });
   await p.fill('.sp-quick-input', 'First delayed thought');
   await p.click('.sp-quick-save');
   await waitQuick;
   await p.click('.sp-quick-cancel');
-  await p.keyboard.press('Alt+p');
+  await p.keyboard.press(`${ALT}+p`);
   await p.click('.sh-works-item:has-text("Note a thought")');
   await p.fill('.sp-quick-input', 'Second thought in new form');
   relQuick?.(); relQuick = null;
