@@ -122,10 +122,14 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nc-top .nc-new { flex: none; font-weight: 500; }
 .nc-top .mbt:last-child { margin-right: calc(-1 * var(--s-3)); }
 .nc-top:focus-within { border-color: var(--focus, var(--accent)); }
+.nc-find-wrap { flex: 1; min-width: 0; display: flex; align-items: center; height: 100%; }
 .nc-find { flex: 1; min-width: 0; border: 0; background: none; color: inherit; font: var(--t-3)/1 var(--f-label); padding: 0; height: 100%; }
 .nc-top .nc-find:focus { outline: none; }
 .nc-find::placeholder { color: var(--ground-soft); opacity: 1; }
 .nc-find::-webkit-search-cancel-button { display: none; }
+.nc-find-clear { flex: none; display: inline-flex; align-items: center; justify-content: center; width: calc(22 * var(--u)); height: calc(22 * var(--u)); margin-right: calc(2 * var(--u)); border: 0; background: none; color: var(--ground-soft); font: 400 calc(15 * var(--u))/1 var(--f-label); cursor: pointer; padding: 0; }
+.nc-find-clear:hover, .nc-find-clear:focus-visible { color: var(--ground-ink); }
+.nc-find-clear[hidden] { display: none; }
 .nc-top.nc-top-move { flex-direction: column; align-items: stretch; gap: var(--s-2); height: auto; padding: var(--s-2) 0; }
 .nc-moving { flex: none; min-width: 0; font: var(--t-2)/1.35 var(--f-label); overflow-wrap: anywhere; white-space: normal; }
 .nc-move-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
@@ -980,6 +984,7 @@ html[data-surface=graph]:has(.pictures) #toast { --clear: var(--s-3); } /* under
 :is(.gc-kind, .gc-to, .gc-why) { overflow-wrap: anywhere; }
 /* The card is a leaf of the book the thing is in: its cloth shows behind the outer edge. */
 .gc { position: absolute; right: var(--s-5); top: var(--s-5); bottom: calc(72 * var(--u)); height: fit-content; max-height: calc(100% - 96 * var(--u)); width: calc(344 * var(--u)); display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); background: var(--leaf); color: var(--ink); --soft: var(--ink-soft); z-index: 2; box-shadow: inset calc(-8 * var(--u)) 0 0 var(--cloth, transparent); overflow: auto; }
+.gc.gc-left { right: auto; left: var(--s-5); box-shadow: inset calc(8 * var(--u)) 0 0 var(--cloth, transparent); }
 .gc[hidden] { display: none; }
 .gc-in { display: contents; }
 body.asking :is(.gc, .gc-over, .gdays) { visibility: hidden; }

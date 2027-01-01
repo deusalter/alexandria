@@ -5,6 +5,7 @@ import { h } from '../dom.js';
 import { formulas } from '../formula.js';
 import { draftsOf } from './drafts.js';
 import { longDate } from './dates.js';
+import { openTarget } from '../router.js';
 import { ask, b, called, HOME, isNote, opening, stem, toNote } from './folders.js';
 import { failed, sayUndo } from './undo.js';
 
@@ -89,32 +90,54 @@ export function margin(P, n, scroll, body, written = () => null) {
     const seen = new Map();
     out = [];
     for (const l of body ? now.outgoingLinks || [] : []) {
+      if (/embed/.test(l.kind)) continue;
       const path = l.resolvedPath;
-      if (!path || path === P.path || !isNote(path) || /embed/.test(l.kind)) continue;
-      if (seen.has(path)) {
-        seen.get(path).push(l.raw);
-        continue;
-      }
-      const ways = [l.raw];
-      seen.set(path, ways);
-      const href = toNote(path),
-        backMatch = backByPath.get(path) || null,
-        said = marginOpening(l.opening || '') || (backMatch && !onlyLeads(backMatch) ? (backMatch.start == null ? plainLinks(backMatch.text) : quoted(backMatch.text, backMatch.start, backMatch.end)) : ''),
-        el = h(
-          'a',
-          { class: 'mg-to' + (backMatch ? ' is-both' : ''), href },
-          h(
-            'span',
-            { class: 'mg-title' },
-            l.title || called(path),
-            backMatch ? '\u00a0' : null,
-            backMatch ? h('span', { class: 'mg-both', 'aria-label': 'Linked both ways', title: 'Linked both ways' }, '↔') : null,
+      if (path && path !== P.path && isNote(path)) {
+        if (seen.has(path)) {
+          seen.get(path).push(l.raw);
+          continue;
+        }
+        const ways = [l.raw];
+        seen.set(path, ways);
+        const href = toNote(path),
+          backMatch = backByPath.get(path) || null,
+          said = marginOpening(l.opening || '') || (backMatch && !onlyLeads(backMatch) ? (backMatch.start == null ? plainLinks(backMatch.text) : quoted(backMatch.text, backMatch.start, backMatch.end)) : ''),
+          el = h(
+            'a',
+            { class: 'mg-to' + (backMatch ? ' is-both' : ''), href },
+            h(
+              'span',
+              { class: 'mg-title' },
+              l.title || called(path),
+              backMatch ? '\u00a0' : null,
+              backMatch ? h('span', { class: 'mg-both', 'aria-label': 'Linked both ways', title: 'Linked both ways' }, '↔') : null,
+            ),
+            said ? h('span', { class: 'mg-say' }, said) : null,
           ),
-          said ? h('span', { class: 'mg-say' }, said) : null,
-        ),
-        lit = on => () => linksTo(href).forEach(a => a.classList.toggle('lit', on));
-      for (const [kind, on] of [['pointerenter', true], ['focus', true], ['pointerleave', false], ['blur', false]]) el.addEventListener(kind, lit(on));
-      out.push({ path, href, el, ways, both: !!backMatch });
+          lit = on => () => linksTo(href).forEach(a => a.classList.toggle('lit', on));
+        for (const [kind, on] of [['pointerenter', true], ['focus', true], ['pointerleave', false], ['blur', false]]) el.addEventListener(kind, lit(on));
+        out.push({ path, href, el, ways, both: !!backMatch });
+      } else if (!path && l.book?.workId) {
+        const bk = l.book;
+        const key = 'book:' + bk.workId + ':' + (bk.textId || '');
+        if (seen.has(key)) {
+          seen.get(key).push(l.raw);
+          continue;
+        }
+        const ways = [l.raw];
+        seen.set(key, ways);
+        const href = bk.textId ? '#reader/' + bk.textId + (bk.blockId ? '?at=' + encodeURIComponent(bk.blockId) : '') : openTarget(bk.workId);
+        const sub = [bk.chapterTitle, bk.author].filter(Boolean).join(' · ');
+        const el = h(
+          'a',
+          { class: 'mg-to mg-book', href, style: `--cloth:${bk.spineColor || A.get(bk.workId)?.spineColor || 'currentColor'}` },
+          h('span', { class: 'mg-title' }, bk.short || bk.title),
+          sub ? h('span', { class: 'mg-say' }, sub) : null,
+        );
+        const lit = on => () => linksTo(href.split('?')[0]).forEach(a => a.classList.toggle('lit', on));
+        for (const [kind, on] of [['pointerenter', true], ['focus', true], ['pointerleave', false], ['blur', false]]) el.addEventListener(kind, lit(on));
+        out.push({ href: href.split('?')[0], el, ways, bookLink: true });
+      }
     }
     pages.forEach((p, i) => out.push({ el: bookPage(p), ways: [p.line], begins: p.begins, apart: p.apart, nth: pages.slice(0, i).filter(x => x.begins === p.begins && x.apart === p.apart).length, book: p.textId }));
     const outPaths = new Set(out.map(x => x.path).filter(Boolean));
@@ -322,7 +345,7 @@ export function margin(P, n, scroll, body, written = () => null) {
         end = y + x.el.offsetHeight;
         taken.push([y, end]);
         end += x.el.classList.contains('short') ? 6 * u : gap;
-        threads.push([line, y + 14 * u, x.book]);
+        threads.push([line, y + 14 * u, Boolean(x.book || x.bookLink)]);
       }
     }
     // What leads here stands together in a single normal-flow block, avoiding per-row layout loops.

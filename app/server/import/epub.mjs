@@ -1523,7 +1523,7 @@ function deriveChapterHeading(sec, fallbackIndex) {
 
   if (headings.length >= 2) {
     const word = !/^\d|(?:st|nd|rd|th)\.?$/i.test(headings[0]) && wordNumberToInt(headings[0]), bare = word || (/^\d{1,3}$/.test(headings[0]) && Number(headings[0]));   // a number, "7" or "Seven", and the title in the line below
-    const named = /^(?:chapter|part|book|stave|canto|act)\b/i.test(headings[0]) && parseExplicitChapterInfo(headings[0], true);   // "CHAPTER ONE" or "PART ONE" is no title when one stands below it
+    const named = /^(?:chapter|part)\b/i.test(headings[0]) && parseExplicitChapterInfo(headings[0], true);   // "CHAPTER ONE" or "PART ONE" is no title when one stands below it
     const firstInfo = bare ? { unit: 'Chapter', number: bare, ...(word && { inWords: true }), label: `Chapter ${word ? headings[0][0].toUpperCase() + headings[0].slice(1).toLowerCase() : bare}`, rest: '' } : named && !named.rest ? named : infoOf(headings[0]);
     if (firstInfo && !firstInfo.rest) {
       explicit = {
