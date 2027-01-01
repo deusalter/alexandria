@@ -243,11 +243,12 @@ try {
     const encBook = (await works()).find(w => w.title === 'Encoded Notes');
     must(encBook, 'Encoded Notes book missing');
     assert.equal(encBook.chapterCount || (encBook.anchorTexts || []).length, 2, 'undecodable file must be excluded from book chapters');
-    const bookText = (await Promise.all((encBook.anchorTexts || []).map(async tid => {
-      const r = await fetch(`${srv.baseUrl}/api/texts/${encodeURIComponent(tid)}`, { headers: srv.headers });
-      return JSON.stringify(await r.json());
-    }))).join('\n');
-    must(bookText.includes('Mañana') && bookText.includes('Ångström') && !bookText.includes('\ufffd'), 'book chapters should preserve non-UTF-8 characters');
+    const textsRes = await fetch(`${srv.baseUrl}/api/works/${encodeURIComponent(encBook.id)}/texts?include=blocks`, { headers: srv.headers });
+    assert.equal(textsRes.status, 200);
+    const textsData = await textsRes.json();
+    assert.equal((textsData.texts || []).length, 2, 'expected 2 chapter texts');
+    const bookText = JSON.stringify(textsData.texts);
+    must(bookText.includes('Mañana') && bookText.includes('Ångström') && !bookText.includes('\ufffd'), 'book chapters should preserve non-UTF-8 characters: ' + bookText.slice(0, 400));
     await waitForCondition(async () => /Left out:.*mystery\.md/.test(await page.locator('#toast').innerText().catch(() => '')), 'expected book toast naming mystery.md', 10000);
   });
 
