@@ -339,7 +339,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
       api('GET', '/api/history/page?path=' + encodeURIComponent(`notes/${book}.jsonl`))
         .then(r => {
           if (emptyEl.isConnected && (r?.versions?.length || r?.hasRemovedMarks)) {
-            emptyEl.append(h('a', { class: 'mbt', href: daysHref(`notes/${book}.jsonl`) }, 'Earlier days'));
+            (emptyEl.querySelector('.no-ways') || emptyEl).append(h('a', { class: 'mbt', href: daysHref(`notes/${book}.jsonl`) }, 'Earlier days'));
           }
         })
         .catch(() => {});

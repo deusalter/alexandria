@@ -15,7 +15,7 @@ import path from 'node:path';
 import { getConversation, handleSummon, withMemory } from '../server/agents.mjs';
 import { hearAnswer, stopAnswer } from '../server/agents/going-on.mjs';
 import { startServer } from '../server/index.mjs';
-import { authenticateContext, createRunner, launchBrowser, waitForCondition } from './ui-harness.mjs';
+import { authenticateContext, createRunner, launchBrowser, nav, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -150,7 +150,7 @@ try {
 
     await page.goto(`${baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#human-memory/n/Harbor.md`, { waitUntil: 'load' });
     await page.waitForSelector('textarea.ns-title');
-    await page.keyboard.press('Alt+a');
+    await nav.clickHead(page, '#ask');
     await page.waitForSelector('.dlg textarea.dl-line');
     await page.locator('.dlg textarea.dl-line').fill('What is here?');
 
@@ -307,7 +307,7 @@ try {
 
     await page.goto(`${baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#days/notes/w-lamps.jsonl`, { waitUntil: 'load' });
     await page.waitForSelector('.dy-forget');
-    assert.ok((await page.locator('.mind-empty').textContent()).includes('No earlier days yet'));
+    assert.ok((await page.locator('.nothing').textContent()).includes('No earlier days yet'));
     await page.locator('.dy-forget').click();
     await page.locator('.dy-ask button', { hasText: 'Forget them' }).click();
     await page.waitForFunction(() => !document.querySelector('.dy-forget'));
