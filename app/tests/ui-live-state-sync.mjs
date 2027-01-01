@@ -388,7 +388,7 @@ try {
         await mp.evaluate((wantTurned) => window.AX.state.page.flow.setType({ turned: wantTurned }), mode === 'pages');
         await mp.waitForSelector(mode === 'pages' ? '.book.turned .blk' : '.book.scrolled .blk');
         // Clear any leftover bookmark from the previous mode.
-        await mp.evaluate((id) => window.AX.store.set(`marks.${id}`, []), WORK_ID);
+        await mp.evaluate((id) => window.AX.store.set(`bookmarks.${id}`, []), WORK_ID);
 
         const steps = [
           {
@@ -524,7 +524,7 @@ try {
             name: 'Bookmark (save, leave, return via Bookmarks tab)',
             run: async () => {
               await mp.keyboard.press('b');
-              await mp.waitForFunction((id) => (window.AX.store.get(`marks.${id}`, []) || []).length > 0, WORK_ID);
+              await mp.waitForFunction((id) => (window.AX.store.get(`bookmarks.${id}`, []) || []).length > 0, WORK_ID);
               await mp.keyboard.press('[');
               await mp.waitForFunction(() => window.AX.state.page.flow.active?.id === 't-harbor-1');
               await mp.keyboard.press('c');
