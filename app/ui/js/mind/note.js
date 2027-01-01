@@ -780,6 +780,7 @@ export async function note(P, at) {
     const before = P.path;
     const wasUntitled = untitled;
     await write();
+    if (writing && titleEdited) return fit(); // you came back to the name while the words were being saved: it is taken when you leave it
     if (writing && !before && untitled) return fit(); // the name was taken, or not given: the words you are at are not one yet
     const to = P.path && newPath(),
       asked = title.value;
@@ -950,8 +951,9 @@ export async function note(P, at) {
       body.el.focus({ preventScroll: true });
     }
   });
+  // By the time its turn comes you may be at the name again: half a name is not one, and it is taken when you leave it.
   const runRename = (writing, opts) => {
-    const from = P.path, p = inTurn(() => rename(writing, opts));
+    const from = P.path, p = inTurn(() => (writing && titleEdited ? P.path && !untitled && write() : rename(writing, opts)));
     if (from && newPath()) trackRename('note:' + from, p);
     return p;
   };
