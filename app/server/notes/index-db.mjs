@@ -457,7 +457,7 @@ async function syncWatchedFiles(archiveDir, entry, pendingFiles) {
     if (!ok) return false;
   }
 
-  const parsed = await parseAll(toParse, Math.min(4, toParse.length));
+  const parsed = await parseAll(toParse, Math.min(4, toParse.length), archiveDir);
   if (parsed.length !== toParse.length) return false;
 
   const prevByPath = new Map(toParse.map((f) => [f.path, f.prev]));
@@ -1446,7 +1446,7 @@ function deleteFileFromDb(stmts, relPath) {
 export async function readMany(archiveDir, turn) {
   const db = await openNoteIndex(archiveDir);
   const { existing, folders, foldersCame, foldersWent, toParse, toDelete } = await compare(archiveDir, db);
-  const parsed = await parseAll(toParse, MAX_READ_CONCURRENCY);
+  const parsed = await parseAll(toParse, MAX_READ_CONCURRENCY, archiveDir);
   const stmts = prepareStatements(db);
   const replaced = new Set([...toDelete, ...parsed.map((rec) => rec.path)]);
   const staying = db.prepare(LOOKUP_ROWS).all().filter((row) => !replaced.has(row.path));
@@ -1627,15 +1627,15 @@ async function compare(archiveDir, db) {
 }
 
 /** Reads these files, so many at a time. One that has just gone, or cannot be read now, is left out. */
-async function parseAll(archiveDir, files, readers) {
+async function parseAll(files, readers, archiveDir = null) {
   const parsed = await mapConcurrent(files, readers, async (f) => {
     try {
       const rec = await parseFileForIndex(f.path, f.absPath, f.mtimeMs, f.size);
-      clearUnreadableFile(archiveDir, `memory/notes/${f.path}`);
+      if (archiveDir) clearUnreadableFile(archiveDir, `memory/notes/${f.path}`);
       return rec;
     } catch (err) {
       if (isUnreadableFileError(err)) {
-        noteUnreadableFile(archiveDir, `memory/notes/${f.path}`, err);
+        if (archiveDir) noteUnreadableFile(archiveDir, `memory/notes/${f.path}`, err);
         return null;
       }
       if (err && ['ENOENT', 'ERR_FS_FILE_TOO_LARGE'].includes(err.code)) return null;
@@ -1686,7 +1686,7 @@ async function lookThrough(archiveDir, alreadyQueued, mayApart = isMainThread, s
     }
 
   // Beside what you do, a few at a time are read; nobody writes yet when the index is made.
-  const parsed = await parseAll(archiveDir, toParse, alreadyQueued || existing.size === 0 ? MAX_READ_CONCURRENCY : 4);
+  const parsed = await parseAll(toParse, alreadyQueued || existing.size === 0 ? MAX_READ_CONCURRENCY : 4, archiveDir);
 
   const root = notesRootDir(archiveDir);
   const rowOf = (path) => db.prepare('SELECT mtime_ms, size FROM files WHERE path = ?').get(path);
