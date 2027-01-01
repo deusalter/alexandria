@@ -45,7 +45,7 @@ export async function prepare(dir) {
   );
   writeFile(dir, `manuscripts/${novelId}/05-tally.md`, '', 2);
   writeFile(dir, `manuscripts/${novelId}/06-spring-tide.md`, '', 6);
-  writeFile(dir, `manuscripts/${novelId}/plans/05.json`, { status: 'planned', plan: 'Clara unlocks the dry press before the morning court opens.' }, 2);
+  writeFile(dir, `manuscripts/${novelId}/plans/05-the-tally.md`, '---\nstatus: planned\n---\n\nClara unlocks the dry press before the morning court opens.\n', 2);
   writeFile(dir, `manuscripts/${novelId}/belongs.json`, { folders: ['The Salt Road'], showFirst: false });
   writeFile(dir, 'memory/notes/The Salt Road/Characters/Clara Vane.md', '# Clara Vane\n\nDeputy assessor of the northern marsh.\n', 3);
   writeFile(dir, 'memory/notes/The Salt Road/World/Porto Vale.md', '# Porto Vale\n\nWalled harbour town built into the salt cliffs.\n', 5);
@@ -72,7 +72,12 @@ export async function prepare(dir) {
   );
   writeFile(dir, `manuscripts/${essayId}/02-margins.md`, 'Pencil marks fade more slowly than people expect.\n', 5);
   writeFile(dir, `manuscripts/${essayId}/03-second.md`, '', 3);
-  writeFile(dir, `manuscripts/${essayId}/plans/03.json`, { status: 'planned', plan: 'Compare a paper commonplace book with a modern search box.', questions: ['Is the room metaphor stretched too far in the closing section?'] }, 1);
+  writeFile(
+    dir,
+    `manuscripts/${essayId}/plans/03-the-second-reading.md`,
+    '---\nstatus: planned\n---\n\nCompare a paper commonplace book with a modern search box.\n\n## Open\n\n- Is the room metaphor stretched too far in the closing section?\n',
+    1,
+  );
   writeFile(dir, `manuscripts/${essayId}/belongs.json`, { folders: ['Slow Reading'], showFirst: false });
   writeFile(dir, 'memory/notes/Slow Reading/Commonplace Books.md', '# Commonplace Books\n\nSeventeenth-century index methods and margin cross-references.\n', 1);
 
@@ -87,10 +92,12 @@ export async function prepare(dir) {
     chapters: [{ id: `${thoughtId}/01`, n: 1, title: 'First Crossing', file: '01-crossing.md', words: 0, lastEdited: isoDay(2) }],
   }, 2);
   writeFile(dir, `manuscripts/${thoughtId}/01-crossing.md`, '', 2);
-  writeFile(dir, `manuscripts/${thoughtId}/plans/01.json`, {
-    status: 'thought',
-    questions: ['What stays on the pier when the last winter ferry leaves before the ice closes?'],
-  }, 2);
+  writeFile(
+    dir,
+    `manuscripts/${thoughtId}/plans/01-first-crossing.md`,
+    '---\nstatus: thought\n---\n\n## Open\n\n- What stays on the pier when the last winter ferry leaves before the ice closes?\n',
+    2,
+  );
 
   // 4 & 5. Resting and Finished projects for the quiet ledger below
   const restId = 'ms-fenland-law';

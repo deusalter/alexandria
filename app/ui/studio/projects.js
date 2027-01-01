@@ -143,12 +143,14 @@ function renderRecentLine(proj, work) {
   );
 }
 
-function renderOpenLine(proj, work) {
+function renderOpenLine(proj, work, shownThought = '') {
   const open = work?.nextOpen;
   if (!open) return null;
+  const textRaw = open.text || '';
+  if (shownThought && textRaw && shownThought.trim() === textRaw.trim()) return null;
   let href = projHomeHref(proj, work);
   let tag = 'Open';
-  let text = open.text || '';
+  let text = textRaw;
   if (open.kind === 'mark') {
     href = `#studio/${work.id}/${nn(open.n)}`;
   } else if (open.kind === 'question') {
@@ -268,9 +270,14 @@ export function mountProjects(host, route, ctx) {
             }))
           : null;
 
+        const thoughtText = isThoughtOnly ? (w.lastPage?.[0] || w.gatherings?.[0]?.preview || '') : '';
         const visualEl = h('a', { class: 'sp-folio-visual', href: isThoughtOnly ? homeHref : writeHref, 'aria-label': isThoughtOnly ? `Open ${proj.title}` : `Continue ${proj.title}` },
           isThoughtOnly
-            ? renderThoughtFrame(w.lastPage?.[0] || w.gatherings?.[0]?.preview || '', { compact: isMany || deskProjects.length >= 3 })
+            ? (thoughtText
+                ? renderThoughtFrame(thoughtText, { compact: isMany || deskProjects.length >= 3 })
+                : h('div', { class: 'sp-leaf-stack is-empty' + (isMany || deskProjects.length >= 3 ? ' is-compact' : '') },
+                    h('div', { class: 'sp-leaf-front is-empty' },
+                      w.stoppedTitle ? h('div', { class: 'sp-leaf-head' }, w.stoppedTitle) : null)))
             : renderLastPageLeaf(w, { compact: isMany || deskProjects.length >= 3, showCaret: isFirst })
         );
 
@@ -280,7 +287,7 @@ export function mountProjects(host, route, ctx) {
             h('span', { class: 'sp-meta' }, howFarText(proj, w))
           ),
           renderRecentLine(proj, w),
-          renderOpenLine(proj, w)
+          renderOpenLine(proj, w, thoughtText)
         );
 
         return h('article', { class: 'sp-folio' + (isFirst ? ' is-last' : ''), ...(w.id ? { 'data-ms': w.id } : {}) },

@@ -69,6 +69,16 @@ await check('several projects lie together on one desk with last lines, progress
   await addWork({ title: 'Against Frictionless Reading', kind: 'essay', chTitle: 'Memory as Geography', text: 'So the notebooks that lasted were *rooms* you could walk back into in the dark.', plan: { status: 'draft', questions: ['Is the library analogy too neat?'] } });
   await addWork({ title: 'Winter Ferry', kind: 'novel', chTitle: '', plan: { status: 'thought', questions: ['What stays on the pier when the last winter ferry leaves?'] } });
 
+  // Touch Volume I last so The Salt Assize is the leading project on the desk
+  const v1 = await a.api('GET', `/api/manuscripts/${t.MS}/draft`);
+  const v1Base = Object.fromEntries(Object.entries(v1.texts || {}).map(([k, v]) => [k, v.rev]));
+  await a.api('PUT', `/api/manuscripts/${t.MS}/draft`, {
+    base: v1Base,
+    orderRev: v1.orderRev,
+    order: v1.manuscript.chapters.map((c) => ({ n: c.n, title: c.title })),
+    texts: { '02': 'White ground stretched to the *low-water stake* where Ines and Hale measured the ditch beside Corviston. <!-- ask Does Hale arrive before dusk? -->' },
+  });
+
   const p = await open(a, '#studio/projects');
   await p.waitForSelector('.page.studio.studio-projects .sp-desk .sp-folio');
 
