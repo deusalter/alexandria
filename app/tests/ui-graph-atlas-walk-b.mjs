@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { startRealServer, launchBrowser, authenticateContext, createRunner, waitInPage } from './ui-harness.mjs';
+import { startRealServer, launchBrowser, authenticateContext, createRunner, waitInPage, createSampleEpub, importEpubApi } from './ui-harness.mjs';
 
 const runner = createRunner();
 let srv = null;
@@ -27,7 +27,15 @@ async function waitAtlasReady(page, timeout = 30000) {
 }
 
 async function waitStill(f, timeout = 20000) {
-  await f.waitForFunction(() => window.graph?.atlas && !window.graph.atlas.moving && !window.graph.atlas.travels, null, { timeout });
+  try {
+    await f.waitForFunction(() => window.graph?.atlas && !window.graph.atlas.moving && !window.graph.atlas.travels, null, { timeout });
+  } catch (err) {
+    const diag = await f.evaluate(() => {
+      const a = window.graph?.atlas;
+      return a ? { moving: a.moving, travels: a.travels, skeleton: a.skeleton, cam: a.cam, to: a.to, lands: a.lands.map(l => l.id) } : null;
+    }).catch(() => null);
+    throw new Error(`${err.message} diag=${JSON.stringify(diag)}`);
+  }
 }
 
 try {
@@ -424,6 +432,133 @@ try {
       assert.equal(clipped.length, 0, `lands clipped after narrowing to ${fit.W}x${fit.H}: ${JSON.stringify(clipped)}`);
     } finally {
       await ctx.close();
+    }
+  });
+
+  // 6. Calm rest layout: mark-free titles across themes, bundled cross-land bands, and hidden books appearing on hover & first zoom step
+  await runner.check('titles clear neighbouring marks in every theme, cross-land bundles merge through the strait, and crowded books appear on hover and zoom', async () => {
+    const srv6 = await startRealServer();
+    try {
+      const notesDir = path.join(srv6.archiveDir, 'memory', 'notes');
+      const addNote = async (folder, title, body) => {
+        const dir = path.join(notesDir, folder);
+        await fsp.mkdir(dir, { recursive: true });
+        await fsp.writeFile(path.join(dir, `${title}.md`), `# ${title}\n\n${body}\n`, 'utf8');
+      };
+      // Two lands linked by 5 distinct cross-land connections (bundle test)
+      for (let i = 1; i <= 5; i++) {
+        await addNote('Reading', `Reading Note ${i}`, `Responds to [[Essay Draft ${i}]] and [[Reading Note ${i === 5 ? 1 : i + 1}]].`);
+        await addNote('Essays', `Essay Draft ${i}`, `Builds on [[Reading Note ${i}]] and [[Essay Draft ${i === 5 ? 1 : i + 1}]].`);
+      }
+      // Manuscript beside dense notes & characters
+      const msDir = path.join(srv6.archiveDir, 'manuscripts', 'ms-cost');
+      await fsp.mkdir(msDir, { recursive: true });
+      await fsp.writeFile(path.join(msDir, '01-opening.md'), '# Opening\n\nMentions [[Reading Note 1]] and [[Essay Draft 1]].\n', 'utf8');
+      await fsp.writeFile(path.join(msDir, 'manuscript.json'), JSON.stringify({
+        id: 'ms-cost',
+        title: 'The Cost of a Thing',
+        kind: 'novel',
+        started: '2026-01-10',
+        chapters: [{ id: 'ch-cost-1', n: 1, title: 'Opening', file: '01-opening.md' }],
+        characters: [{ id: 'char-cost-1', name: 'A. Mercer' }, { id: 'char-cost-2', name: 'B. Vale' }],
+      }, null, 2), 'utf8');
+
+      // Ten books in the Books ring
+      const bookTitles = [
+        'Heart of Darkness', 'The Divine Comedy', 'Moby-Dick', 'Walden', 'The Odyssey',
+        'Middlemarch', 'Crime and Punishment', 'Jane Eyre', 'The Tempest', 'Persuasion',
+      ];
+      for (let bi = 0; bi < bookTitles.length; bi++) {
+        await importEpubApi(srv6.baseUrl, createSampleEpub({
+          title: bookTitles[bi],
+          author: `Author ${bi + 1}`,
+          chapters: [{ title: 'Chapter 1', body: [`${bookTitles[bi]} — notes connected to Reading Note ${(bi % 5) + 1}.`] }],
+        }), `book-${bi + 1}.epub`, srv6.token);
+      }
+
+      for (const [theme, light] of [['proof', 'night'], ['mordant', 'day']]) {
+        const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+        await authenticateContext(ctx, srv6);
+        const page = await ctx.newPage();
+        try {
+          await page.goto(`${srv6.baseUrl}/ui/index.html?theme=${theme}&light=${light}&nohint#graph`, { waitUntil: 'domcontentloaded' });
+          const f = await waitAtlasReady(page);
+          await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+          const check = await f.evaluate(() => {
+            const a = window.graph.atlas;
+            const n = a.near();
+            const hits = [];
+            for (const [i, box] of a.names.titleBoxes.entries()) {
+              for (let j = 0; j < a.nodes.length; j++) {
+                if (j === i) continue;
+                const sx = a.SX(j), sy = a.SY(j);
+                const br = Math.max(a.size[j] * n, 0.95);
+                const tp = a.nodes[j].type;
+                const hw = tp === 'work' ? br * 0.74 : tp === 'manuscript' || tp === 'scene' ? br * 0.8 : br;
+                if (box[0] < sx + hw && box[2] > sx - hw && box[1] < sy + br && box[3] > sy - br) {
+                  hits.push({ title: a.nodes[i].label, hitNode: a.nodes[j].label });
+                }
+              }
+            }
+            // Cross-land bundle convergence: Reading <-> Essays
+            const readingK = a.lands.findIndex(l => l.id === 'Reading');
+            const essaysK = a.lands.findIndex(l => l.id === 'Essays');
+            const st = a.straits.find(s => (s.a === readingK && s.b === essaysK) || (s.a === essaysK && s.b === readingK));
+            let midSpread = null, endSpread = null;
+            if (st && st.edges.length >= 3) {
+              const spreadAt = t => {
+                const pts = st.edges.map(ei => a.edgePoint(ei, t)).filter(Boolean);
+                let mx = 0;
+                for (let u = 0; u < pts.length; u++) for (let v = u + 1; v < pts.length; v++) {
+                  mx = Math.max(mx, Math.hypot(pts[u][0] - pts[v][0], pts[u][1] - pts[v][1]));
+                }
+                return mx;
+              };
+              midSpread = spreadAt(0.5);
+              endSpread = Math.max(spreadAt(0.05), spreadAt(0.95));
+            }
+            const bookIndices = a.nodes.map((nd, idx) => (nd.type === 'work' ? idx : -1)).filter(idx => idx >= 0);
+            const shownAtRest = bookIndices.filter(idx => a.names.titleBoxes.has(idx));
+            const hiddenAtRest = bookIndices.filter(idx => !a.names.titleBoxes.has(idx));
+            return { hits, midSpread, endSpread, bookCount: bookIndices.length, shownAtRest, hiddenAtRest };
+          });
+
+          assert.equal(check.hits.length, 0, `${theme}/${light}: rendered title overlapped another node mark: ${JSON.stringify(check.hits)}`);
+          assert.ok(check.midSpread != null && check.endSpread != null, `${theme}/${light}: Reading<->Essays strait bundle must exist`);
+          assert.ok(check.midSpread < 2.5, `${theme}/${light}: cross-land bundle must converge into one band at waist (got spread ${check.midSpread.toFixed(2)}px)`);
+          assert.ok(check.endSpread > check.midSpread + 10, `${theme}/${light}: cross-land bundle must open near its ends (mid=${check.midSpread.toFixed(1)}, end=${check.endSpread.toFixed(1)})`);
+
+          // Any book without a name at rest appears on hover AND after one step of zoom
+          if (theme === 'proof' && check.hiddenAtRest.length > 0) {
+            const targetIdx = check.hiddenAtRest[0];
+            const pt = await f.evaluate(i => ({ x: window.graph.atlas.SX(i), y: window.graph.atlas.SY(i) }), targetIdx);
+            const fb = await page.locator('#graph-host iframe:not([hidden])').boundingBox();
+            await page.mouse.move(fb.x + pt.x, fb.y + pt.y);
+            await f.waitForFunction(i => window.graph?.atlas?.names?.titleBoxes?.has(i), targetIdx, { timeout: 6000 });
+            // Move away and zoom one step into Books ring
+            await page.mouse.move(fb.x + 10, fb.y + 10);
+            const booksCenter = await f.evaluate(() => {
+              const a = window.graph.atlas;
+              const bk = a.lands.findIndex(l => l.id === 'books' || l.name === 'Books');
+              return bk >= 0 ? { x: a.X(a.nodes.length + bk), y: a.Y(a.nodes.length + bk) } : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+            });
+            await page.mouse.move(fb.x + booksCenter.x, fb.y + booksCenter.y);
+            await page.mouse.wheel(0, -240);
+            await waitStill(f);
+            await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+            const shownAfterZoom = await f.evaluate(() => {
+              const a = window.graph.atlas;
+              return a.nodes.filter((nd, idx) => nd.type === 'work' && a.names.titleBoxes.has(idx)).length;
+            });
+            assert.ok(shownAfterZoom > check.shownAtRest.length, `first zoom step must reveal hidden book titles (rest=${check.shownAtRest.length}, zoomed=${shownAfterZoom})`);
+          }
+        } finally {
+          await ctx.close();
+        }
+      }
+    } finally {
+      await srv6.stop().catch(() => {});
     }
   });
 } finally {

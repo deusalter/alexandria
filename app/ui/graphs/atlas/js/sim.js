@@ -129,7 +129,9 @@ function settle() {
     for (let b = a + 1; b < lands.length; b++) {
       const A = lands[a], B = lands[b], aStays = A.held || a === put, bStays = B.held || b === put;
       if (A.parent !== B.parent || (!aStays && !bStays && !busyLands)) continue;
-      const dx = B.x - A.x, dy = B.y - A.y, d = Math.hypot(dx, dy) || 1, over = (between ? between[a * lands.length + b] : A.r + B.r + A.gap) - d;
+      let dx = B.x - A.x, dy = B.y - A.y, d = Math.hypot(dx, dy);
+      if (d < 0.01) { const ang = a * 1.7 + b * 2.3; dx = Math.cos(ang); dy = Math.sin(ang); d = 1; }
+      const over = (between ? between[a * lands.length + b] : A.r + B.r + A.gap) - d;
       if (over < 0.05) continue;
       moved = true;
       const w = aStays ? 1 : bStays ? 0 : A.r / (A.r + B.r);

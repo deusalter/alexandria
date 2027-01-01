@@ -635,6 +635,7 @@ async function begin() {
       } else if (follows && chosen < 0 && !drag) {
         goTo(whole_()), (slow = 1);
       }
+      if (look && recomputeStraitBends()) dress(false);
       keepPlaces();
       sched.nudge();
       return;
@@ -759,7 +760,80 @@ async function begin() {
 
   // ---------- what it looks like ----------
   let look = null, tint = [], baseHues = [], colourEase = null, colourStepAt = 0;
+  let straitBends = new Map(), straitBendsGen = 0, straitCheckedGen = -1;
+  const straitPairKey = (ta, tb) => (ta < tb ? `${ta} ${tb}` : `${tb} ${ta}`);
+  const straitBendFor = (ta, tb) => {
+    const base = straitBends.get(straitPairKey(ta, tb)) ?? 0.10;
+    return ta < tb ? base : -base;
+  };
+  /** Picks a gentle signed bend for each cross-land bundle so long bands curve around large land names. */
+  function recomputeStraitBends() {
+    const next = new Map();
+    const zoom = Math.max(0.18, lastWholeK || cam.k || 0.5);
+    const labelBoxes = [];
+    const haveBox = new Set();
+    if (names.boxes.length && cam.k > 0.01) {
+      const inv = 1 / cam.k;
+      for (let bi = 0; bi < names.boxes.length; bi++) {
+        const [k, l, t, r, b] = names.boxes[bi];
+        if (k < 0 || k >= lands.length || lands[k].depth !== 0) continue;
+        haveBox.add(k);
+        const wl = (l - W / 2) * inv + cam.x - 20 * inv, wr = (r - W / 2) * inv + cam.x + 20 * inv;
+        const wt = (t - H / 2) * inv + cam.y - 16 * inv, wb = (b - H / 2) * inv + cam.y + 16 * inv;
+        labelBoxes.push([k, wl, wt, wr, wb]);
+      }
+    }
+    const laid = look ? names.lay(at, zoom, N, posGen) : null;
+    if (laid) {
+      for (const k of tops) {
+        if (haveBox.has(k)) continue;
+        const l = lands[k], s = laid[k];
+        if (!l?.name || !s?.shown) continue;
+        const padX = Math.max(24, (s.px * 0.45) / zoom), padY = Math.max(18, (s.px * 0.75) / zoom);
+        labelBoxes.push([k, s.x - s.w / 2 - padX, s.y - padY, s.x + s.w / 2 + padX, s.y + padY]);
+      }
+    }
+    const pairs = new Set();
+    for (const e of edges) {
+      if (e.source === e.target) continue;
+      const ta = topOf(landOf[e.source]), tb = topOf(landOf[e.target]);
+      if (ta < 0 || tb < 0 || ta === tb) continue;
+      pairs.add(straitPairKey(ta, tb));
+    }
+    const cands = [0.10, -0.10, 0.18, -0.18, 0.26, -0.26, 0.04, -0.04];
+    let changed = next.size !== straitBends.size;
+    for (const key of pairs) {
+      const [a, b] = key.split(' ').map(Number);
+      const ax = at[2 * (N + a)], ay = at[2 * (N + a) + 1];
+      const bx = at[2 * (N + b)], by = at[2 * (N + b) + 1];
+      const gx = bx - ax, gy = by - ay, gl = Math.max(Math.hypot(gx, gy), 0.001);
+      let bestBend = 0.10, bestScore = Infinity;
+      for (const bend of cands) {
+        const sx = (ax + bx) * 0.5 + (-gy / gl) * bend * Math.min(gl, 900) * 1.6;
+        const sy = (ay + by) * 0.5 + (gx / gl) * bend * Math.min(gl, 900) * 1.6;
+        let hits = 0;
+        for (let st = 1; st <= 15; st++) {
+          const t = st / 16, u = 1 - t;
+          const px = u * u * ax + 2 * u * t * sx + t * t * bx;
+          const py = u * u * ay + 2 * u * t * sy + t * t * by;
+          for (let bi = 0; bi < labelBoxes.length; bi++) {
+            const [, bl, bt, br, bb] = labelBoxes[bi];
+            if (px >= bl && px <= br && py >= bt && py <= bb) hits++;
+          }
+        }
+        const score = hits * 10 + Math.abs(bend - 0.10) * 1.2 + Math.abs(bend) * 1.5;
+        if (score < bestScore) { bestScore = score; bestBend = bend; }
+      }
+      next.set(key, bestBend);
+      if (straitBends.get(key) !== bestBend) changed = true;
+    }
+    if (next.size !== straitBends.size) changed = true;
+    straitBends = next;
+    if (changed) straitBendsGen++;
+    return changed;
+  }
   function buildDressBuffers(of) {
+    recomputeStraitBends();
     const how = new Float32Array(N * 4), col = new Float32Array(N * 3), top = new Float32Array(N * 3);
     const colour = i => arranged?.colorOfNode(i) || (landOf[i] < 0 ? look.soft : of[landOf[i]]);
     const topCol = i => (landOf[i] < 0 ? look.soft : arranged?.colorOfLand(landOf[i]) || of[topOf(landOf[i])]);
@@ -778,11 +852,11 @@ async function begin() {
       const unnamedEnd = ta < 0 || tb < 0 || !lands[ta]?.name || !lands[tb]?.name;
       const baseSoft = guessed && far && unnamedEnd
         ? 0
-        : (1 / Math.sqrt(1 + Math.max(deg[a], deg[b]) / 45)) * Math.min(1, ((far ? 40 : 320) / many.get(pairOf(e))) ** 0.45);
+        : (1 / Math.sqrt(1 + Math.max(deg[a], deg[b]) / 45)) * (far ? Math.min(1, (2.4 / many.get(pairOf(e))) ** 0.38) : Math.min(1, (320 / many.get(pairOf(e))) ** 0.45));
       // a way from one land to another goes by the strait between the two, together with all the others
       ends.set(far && ta >= 0 && tb >= 0 ? [a, b, N + ta, N + tb] : [a, b, -1, -1], 4 * k);
-      // all ways between two lands bend to the same side
-      way.set([far ? 0.10 * (ta < tb ? 1 : -1) : 0.035 * (k % 2 ? 1 : -1), far ? 1.25 : 0.95, guessed ? 2 : far ? 1 : 0, baseSoft], 4 * k);
+      // all ways between two lands share one calm curved band
+      way.set([far && ta >= 0 && tb >= 0 ? straitBendFor(ta, tb) : 0.035 * (k % 2 ? 1 : -1), far ? 1.25 : 0.95, guessed ? 2 : far ? 1 : 0, baseSoft], 4 * k);
       from.set(mix(colour(a), look.ink, 0.2), 3 * k); into.set(mix(colour(b), look.ink, 0.2), 3 * k);
     });
     return { how, col, top, ends, way, from, into };
@@ -1044,30 +1118,37 @@ async function begin() {
     const dx = bx - ax, dy = by - ay, len = Math.max(Math.hypot(dx, dy), 0.001);
     const ta = topOf(landOf[e.source]), tb = topOf(landOf[e.target]);
     const far = ta >= 0 && tb >= 0 && ta !== tb;
-    const howX = far ? 0.10 * (ta < tb ? 1 : -1) : 0.035 * (idx % 2 ? 1 : -1);
-    const bend = howX * Math.min(len, 900);
-    let mx = (ax + bx) * 0.5 + (-dy / len) * bend * 2;
-    let my = (ay + by) * 0.5 + (dx / len) * bend * 2;
     if (far) {
+      const howX = straitBendFor(ta, tb);
       const laX = SX(N + ta), laY = SY(N + ta), lbX = SX(N + tb), lbY = SY(N + tb);
       const gx = lbX - laX, gy = lbY - laY, gl = Math.max(Math.hypot(gx, gy), 0.001);
-      const smx = (laX + lbX) * 0.5 + (-gy / gl) * howX * Math.min(gl, 900) * 1.6;
-      const smy = (laY + lbY) * 0.5 + (gx / gl) * howX * Math.min(gl, 900) * 1.6;
-      mx = mx * 0.2 + smx * 0.8;
-      my = my * 0.2 + smy * 0.8;
+      const sx = (laX + lbX) * 0.5 + (-gy / gl) * howX * Math.min(gl, 900) * 1.6;
+      const sy = (laY + lbY) * 0.5 + (gx / gl) * howX * Math.min(gl, 900) * 1.6;
+      return [ax, ay, laX, laY, sx, sy, lbX, lbY, bx, by];
     }
+    const howX = 0.035 * (idx % 2 ? 1 : -1);
+    const bend = howX * Math.min(len, 900);
+    const mx = (ax + bx) * 0.5 + (-dy / len) * bend * 2;
+    const my = (ay + by) * 0.5 + (dx / len) * bend * 2;
     return [ax, ay, mx, my, bx, by];
   }
-  function distToQuadBezier(x, y, ax, ay, mx, my, bx, by, t0 = 0.08, t1 = 0.92, steps = 6) {
+  function evalEdgeCurve(c, t) {
+    const u = 1 - t;
+    if (c.length === 10) {
+      const spx = u * u * c[2] + 2 * u * t * c[4] + t * t * c[6];
+      const spy = u * u * c[3] + 2 * u * t * c[5] + t * t * c[7];
+      const wA = 1 - step(0, 0.42, t);
+      const wB = step(0.58, 1, t);
+      return [spx + (c[0] - c[2]) * wA + (c[8] - c[6]) * wB, spy + (c[1] - c[3]) * wA + (c[9] - c[7]) * wB];
+    }
+    return [u * u * c[0] + 2 * u * t * c[2] + t * t * c[4], u * u * c[1] + 2 * u * t * c[3] + t * t * c[5]];
+  }
+  function distToCurve(x, y, c, t0 = 0.08, t1 = 0.92, steps = 7) {
     let best = Infinity;
-    let u = 1 - t0;
-    let px = u * u * ax + 2 * u * t0 * mx + t0 * t0 * bx;
-    let py = u * u * ay + 2 * u * t0 * my + t0 * t0 * by;
+    let [px, py] = evalEdgeCurve(c, t0);
     for (let s = 1; s <= steps; s++) {
       const t = t0 + ((t1 - t0) * s) / steps;
-      u = 1 - t;
-      const qx = u * u * ax + 2 * u * t * mx + t * t * bx;
-      const qy = u * u * ay + 2 * u * t * my + t * t * by;
+      const [qx, qy] = evalEdgeCurve(c, t);
       const sx = qx - px, sy = qy - py, l2 = sx * sx + sy * sy;
       const h = l2 > 1e-6 ? clamp(((x - px) * sx + (y - py) * sy) / l2, 0, 1) : 0;
       const d = Math.hypot(px + sx * h - x, py + sy * h - y);
@@ -1082,13 +1163,11 @@ async function begin() {
     const sampleT = [0.5, 0.42, 0.58, 0.34, 0.66];
     let fallback = null;
     for (const t of sampleT) {
-      const u = 1 - t;
       for (let idx = 0; idx < st.edges.length; idx += stride) {
         const e = edges[st.edges[idx]];
         if (!e || seen[e.source] < 0.4 || seen[e.target] < 0.4) continue;
-        const [ax, ay, mx, my, bx, by] = edgeBezierScreen(e, st.edges[idx]);
-        const px = u * u * ax + 2 * u * t * mx + t * t * bx;
-        const py = u * u * ay + 2 * u * t * my + t * t * by;
+        const curve = edgeBezierScreen(e, st.edges[idx]);
+        const [px, py] = evalEdgeCurve(curve, t);
         if (!fallback) fallback = [px, py];
         if (px > 12 && px < W - 12 && py > 12 && py < H - 12 && noteAt(px, py) < 0 && landAt(px, py) < 0 && straitAt(px, py) === st) {
           return [px, py];
@@ -1105,7 +1184,7 @@ async function begin() {
       const laX = SX(N + st.a), laY = SY(N + st.a), lbX = SX(N + st.b), lbY = SY(N + st.b);
       const gx = lbX - laX, gy = lbY - laY, gl = Math.hypot(gx, gy);
       if (gl < 18) continue;
-      const howX = 0.10;
+      const howX = straitBendFor(st.a, st.b);
       const smx = (laX + lbX) * 0.5 + (-gy / gl) * howX * Math.min(gl, 900) * 1.6;
       const smy = (laY + lbY) * 0.5 + (gx / gl) * howX * Math.min(gl, 900) * 1.6;
       const pad = Math.max(lands[st.a].r, lands[st.b].r) * cam.k + 28;
@@ -1117,13 +1196,15 @@ async function begin() {
         const k = st.edges[idx], e = edges[k];
         if (!e || seen[e.source] < 0.4 || seen[e.target] < 0.4) continue;
         anyVisible = true;
-        const [ax, ay, mx, my, bx, by] = edgeBezierScreen(e, k);
+        const curve = edgeBezierScreen(e, k);
+        const ax = curve[0], ay = curve[1], bx = curve[curve.length - 2], by = curve[curve.length - 1];
         if (Math.hypot(bx - ax, by - ay) < 16) continue;
-        const d = distToQuadBezier(x, y, ax, ay, mx, my, bx, by, 0.12, 0.88, 6);
+        const d = distToCurve(x, y, curve, 0.12, 0.88, 7);
         if (d < least) { least = d; best = st; }
       }
       if (anyVisible && st.edges.length >= 2) {
-        const ds = distToQuadBezier(x, y, laX, laY, smx, smy, lbX, lbY, 0.22, 0.78, 6);
+        const spine = [laX, laY, smx, smy, lbX, lbY];
+        const ds = distToCurve(x, y, spine, 0.2, 0.8, 7);
         if (ds < least) { least = ds; best = st; }
       }
     }
@@ -1410,9 +1491,10 @@ async function begin() {
     let best = -1, least = 7;
     edges.forEach((e, k) => {
       if (seen[e.source] < 0.4 || seen[e.target] < 0.4) return;
-      const [ax, ay, mx, my, bx, by] = edgeBezierScreen(e, k);
+      const curve = edgeBezierScreen(e, k);
+      const ax = curve[0], ay = curve[1], bx = curve[curve.length - 2], by = curve[curve.length - 1];
       if ((bx - ax) * (bx - ax) + (by - ay) * (by - ay) < 100) return;
-      const d = distToQuadBezier(x, y, ax, ay, mx, my, bx, by, 0.05, 0.95, 6);
+      const d = distToCurve(x, y, curve, 0.05, 0.95, 7);
       if (d < least) (least = d), (best = k);
     });
     return best;
@@ -2058,7 +2140,11 @@ async function begin() {
     const cardOpen = chosen >= 0 || chosenLink >= 0 || Boolean(chosenStrait) || orphanList != null;
     const cardKeep = cardOpen && fNow.x > 0 ? [[0, 0, fNow.x, H]] : [];
     const keepBoxes = [...(wayBox ? [wayBox] : []), ...cardKeep, ...hostKeep];
-    titlesMove = names.frame({ at: activeAt, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: keepBoxes, right: cardOpen ? fNow.x + fNow.w : W, close: closeNotes, notes: frameNotes, fading, reduced: still.matches, posGen, zooming: Boolean(travels || drag), hereLand: wayNow >= 0 ? wayNow : -1, wholeK: lastWholeK });
+    titlesMove = names.frame({ at: activeAt, cam, near: n, lit, seen, dim: dimNow, focus: f, hoverLand, dt, tint, n0: N, keep: keepBoxes, right: cardOpen ? fNow.x + fNow.w : W, close: closeNotes, notes: frameNotes, fading, reduced: still.matches, posGen, zooming: Boolean(travels || drag), hereLand: wayNow >= 0 ? wayNow : -1, wholeK: lastWholeK, straitBends, straitBendsGen });
+    if (!moving && !travels && !drag && look && names.boxes.length && straitCheckedGen !== posGen) {
+      straitCheckedGen = posGen;
+      if (recomputeStraitBends()) { dress(false); sched.nudge(); }
+    }
     app?.frame?.();
   }
   sched.loop(renderFrame);
@@ -2811,6 +2897,7 @@ async function begin() {
       get at() { return at; }, get drawAt() { return drawAt; }, get chosen() { return chosen; }, get chosenStrait() { return chosenStrait; }, get straits() { return straits; }, get localGraph() { return localGraph; }, get localProg() { return localProg; }, get orphanList() { return orphanList; }, get moving() { return moving || goal != null || isSkeleton; }, get travels() { return travels; },
       get resizeCount() { return resizeCount; }, get bufferResizeCount() { return bufferResizeCount; },
       edgeWay: () => dressState?.way || null,
+      edgePoint: (idx, t) => (edges[idx] ? evalEdgeCurve(edgeBezierScreen(edges[idx], idx), t) : null),
       X, Y, SX, SY, near, noteAt, landAt, straitAt, straitMidpoint,
       look: () => look && { theme: look.theme, night: look.night, ground: look.ground, ink: look.ink, hues: look.hues.slice(), families: look.families?.slice() },
       landColors: () => tops.filter(k => lands[k].name).map(k => ({
