@@ -778,6 +778,7 @@ export async function note(P, at) {
     const before = P.path;
     const wasUntitled = untitled;
     await write();
+    if (writing && titleEdited) return fit(); // you came back to the name while the words were being saved: it is taken when you leave it
     if (writing && !before && untitled) return fit(); // the name was taken, or not given: the words you are at are not one yet
     const to = P.path && newPath(),
       asked = title.value;
