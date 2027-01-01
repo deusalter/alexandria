@@ -1,10 +1,22 @@
 import { A, api } from './archive.js';
 import { store } from './store.js';
-import { buildBlockPositions, configureCounts, createBookPageModel } from './places/book-pages-count.js';
+import {
+  buildBlockPositions,
+  cachedCount,
+  chaptersOf,
+  configureCounts,
+  countKey,
+  createBookPageModel,
+  hasQuietSample,
+  hasSettingCalibration,
+  pageBoxOf,
+  recordQuietSample,
+} from './places/book-pages-count.js';
 import { registerBookPageModel } from './found-headings.js';
 import { hand } from './hand.js';
-import { chosenFace } from './typefaces.js';
+import { chosenFace, family } from './typefaces.js';
 import { scale, textZoom } from './scale.js';
+import { state } from './state.js';
 
 const POS_CACHE = new Map();
 const BREAKS_CACHE = new Map();
@@ -205,9 +217,213 @@ registerBookPageModel(createBookPageModel, {
   ensureMeasured: ensureChapterMeasured,
 });
 
-configureCounts(id => {
-  const t = store.get('type', {}), tune = hand.layout.tune || {};
-  return [innerWidth, innerHeight, scale * textZoom(), tune.size ?? t.size ?? 20,
-    tune.leading ?? t.leading ?? 1.56, tune.measure ?? t.chars ?? 66, t.edge || 'even',
-    chosenFace(store, 'reading', id), document.documentElement.dataset.theme, !!t.ownChars, !!t.ownSize];
-}, row => api('PUT', '/api/book-pages', row, { keepalive: true }));
+const SAMPLE_TEXT = 'the whole of that afternoon was spent by the window, and when the light went nobody got up to find the lamp but they sat on ';
+const AVG_RATIO_CACHE = new Map();
+
+function readerWidth() {
+  if (typeof document !== 'undefined') {
+    const d = document.documentElement.dataset;
+    if (d.nav === 'left' && d.rail === 'dock' && d.railFolded !== 'true') {
+      const mainW = document.getElementById('main')?.clientWidth;
+      if (mainW > 0) return mainW;
+    }
+  }
+  return innerWidth;
+}
+
+function readingFontFamily(workId) {
+  if (typeof document === 'undefined') return 'serif';
+  const cs = getComputedStyle(document.documentElement);
+  const cut = family(chosenFace(store, 'reading', workId));
+  const base = cs.getPropertyValue('--f-text').trim() || 'serif';
+  return cut ? `${cut}, ${base}` : base;
+}
+
+function measureAvgRatio(workId) {
+  if (typeof document === 'undefined' || !document.body) return 0.455;
+  const fontFamily = readingFontFamily(workId);
+  if (AVG_RATIO_CACHE.has(fontFamily)) return AVG_RATIO_CACHE.get(fontFamily);
+  const probe = document.createElement('span');
+  probe.setAttribute('aria-hidden', 'true');
+  probe.style.cssText = 'position:fixed;left:-100000px;top:-100000px;visibility:hidden;pointer-events:none;white-space:nowrap;font-size:20px;font-kerning:normal;font-variant-ligatures:common-ligatures;text-rendering:optimizeLegibility;';
+  probe.style.fontFamily = fontFamily;
+  probe.textContent = SAMPLE_TEXT;
+  document.body.append(probe);
+  const w = probe.getBoundingClientRect().width;
+  probe.remove();
+  const ratio = w > 50 ? w / (SAMPLE_TEXT.length * 20) : 0.455;
+  if (document.fonts?.status === 'loaded') {
+    AVG_RATIO_CACHE.set(fontFamily, ratio);
+    if (AVG_RATIO_CACHE.size > 32) AVG_RATIO_CACHE.delete(AVG_RATIO_CACHE.keys().next().value);
+  }
+  return ratio;
+}
+
+function isMacLights() {
+  if (typeof document === 'undefined') return false;
+  const cl = document.documentElement.classList;
+  return cl.contains('desktop-mac') && !cl.contains('desktop-fullscreen');
+}
+
+configureCounts(
+  id => {
+    const t = store.get('type', {}), tune = hand.layout.tune || {};
+    return [readerWidth(), innerHeight, scale * textZoom(), tune.size ?? t.size ?? 20,
+      tune.leading ?? t.leading ?? 1.56, tune.measure ?? t.chars ?? 66, t.edge || 'even',
+      chosenFace(store, 'reading', id), document.documentElement.dataset.theme, !!t.ownChars, !!t.ownSize];
+  },
+  row => api('PUT', '/api/book-pages', row, { keepalive: true }),
+  id => ({ avgRatio: measureAvgRatio(id), macLights: isMacLights(), works: () => A.works }),
+);
+
+// Quiet background chapter sampling for unopened books when no peer book has been counted at this setting yet.
+// Never mutates or redraws a page count currently on screen; results apply silently on the next open or selection.
+let quietTimer = 0, quietIdle = 0, quietRunning = false;
+const QUIET_INFLIGHT = new Set();
+
+function measureSampleChapter(box, fontFamily, chInfo, idx, blocks) {
+  if (!blocks?.length || blocks.length > 420 || typeof document === 'undefined' || !document.body) return null;
+  const { read, line, measure, fold, pageH, edge } = box;
+  const boxEl = document.createElement('div');
+  const col = document.createElement('div');
+  boxEl.setAttribute('aria-hidden', 'true');
+  boxEl.inert = true;
+  boxEl.style.cssText = 'position:fixed;left:-100000px;top:-100000px;visibility:hidden;pointer-events:none;contain:strict;z-index:-1;overflow:hidden;';
+  boxEl.style.width = measure + 'px';
+  boxEl.style.height = pageH + 'px';
+  col.style.cssText = 'box-sizing:border-box;margin:0;padding:0;column-fill:auto;word-break:normal;overflow-wrap:break-word;text-align-last:start;widows:2;orphans:2;font-variant-ligatures:common-ligatures;font-variant-numeric:oldstyle-nums proportional-nums;text-rendering:optimizeLegibility;';
+  col.style.width = measure + 'px';
+  col.style.height = pageH + 'px';
+  col.style.columnWidth = measure + 'px';
+  col.style.columnGap = fold + 'px';
+  col.style.fontFamily = fontFamily;
+  col.style.fontSize = read + 'px';
+  col.style.lineHeight = line + 'px';
+  col.style.textAlign = edge === 'ragged' ? 'start' : 'justify';
+  col.style.hyphens = edge === 'ragged' ? 'none' : 'manual';
+  const frag = document.createDocumentFragment();
+  const padTop = Math.min(line * 3, pageH * 0.16);
+  const titleLines = chInfo?.label ? Math.max(1, Math.ceil(chInfo.label.length / 24)) : 1;
+  const headH = Math.ceil((padTop + line * (idx === 0 ? 7.5 + titleLines : 2.5 + titleLines) + line * 2) / Math.max(1, line)) * line;
+  const head = document.createElement('div');
+  head.style.cssText = `height:${headH}px;margin:0;break-inside:avoid;`;
+  frag.append(head);
+  let noIndent = true, prevWasPara = false;
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i];
+    if (!b || b.duplicateTitle) continue;
+    let el;
+    if (b.kind === 'h') {
+      el = document.createElement('div');
+      el.style.cssText = `margin:${Math.round(line * 1.6)}px 0 ${Math.round(line * 0.4)}px;font-weight:600;text-align:start;text-indent:0;break-after:avoid;`;
+      el.textContent = String(b.text || '');
+      noIndent = true; prevWasPara = false;
+    } else if (b.kind === 'break') {
+      el = document.createElement('div');
+      el.style.cssText = `height:${line * 2}px;`;
+      noIndent = true; prevWasPara = false;
+    } else if (b.kind === 'verse' || b.type === 'stanza' || Array.isArray(b.lines)) {
+      const ls = Array.isArray(b.lines) ? b.lines : [{ text: b.text || '' }];
+      el = document.createElement('div');
+      const keep = ls.length <= 8 ? 'break-inside:avoid-column;' : 'break-inside:auto;';
+      el.style.cssText = `margin:${prevWasPara ? line : 0}px 0 ${line}px;text-align:start;text-indent:0;${keep}`;
+      for (const l of ls) {
+        const lineEl = document.createElement('div');
+        lineEl.style.cssText = 'padding-inline-start:2.4em;text-indent:-2.4em;';
+        lineEl.textContent = typeof l === 'string' ? l : (l?.text || '');
+        el.append(lineEl);
+      }
+      noIndent = false; prevWasPara = false;
+    } else if (b.picture || b.kind === 'fig' || b.kind === 'pdf-page') {
+      el = document.createElement('div');
+      el.style.cssText = `margin:${line}px 0;height:${Math.min(pageH * 0.65, 320)}px;break-inside:avoid;`;
+      noIndent = true; prevWasPara = false;
+    } else if (b.kind === 'quote') {
+      el = document.createElement('p');
+      el.style.cssText = `margin:${Math.round(line * 0.5)}px 1.9em;font-size:0.94em;text-indent:0;`;
+      el.textContent = String(b.text || '');
+      noIndent = false; prevWasPara = false;
+    } else {
+      el = document.createElement('p');
+      el.style.cssText = noIndent ? 'margin:0;text-indent:0;' : 'margin:0;text-indent:1.35em;';
+      el.textContent = String(b.text || '');
+      noIndent = false; prevWasPara = true;
+    }
+    frag.append(el);
+  }
+  col.append(frag);
+  boxEl.append(col);
+  document.body.append(boxEl);
+  try {
+    const one = measure + fold;
+    return Math.max(1, Math.round((col.scrollWidth + fold) / one));
+  } finally {
+    boxEl.remove();
+  }
+}
+
+function pickSampleIndices(chapters) {
+  const ranked = chapters
+    .map((c, i) => ({ i, chars: c.chars || 0 }))
+    .filter(x => x.chars >= 1200)
+    .sort((a, b) => a.chars - b.chars);
+  if (!ranked.length) return chapters.length ? [0] : [];
+  const pick = [];
+  const add = x => { if (x && !pick.includes(x.i)) pick.push(x.i); };
+  add(ranked[Math.floor(ranked.length * 0.5)]);
+  add(ranked[Math.floor(ranked.length * 0.8)]);
+  add(ranked[Math.floor(ranked.length * 0.25)]);
+  return pick.slice(0, 3);
+}
+
+/** Quietly sample 2–3 chapters of an unopened book in idle time when no peer calibration exists at this setting. */
+export function scheduleQuietSample(w) {
+  if (!w?.id || (w.scanned && !w.machineReading) || typeof document === 'undefined') return;
+  if (state.route?.surface === 'reader') return;
+  const chapters = chaptersOf(w);
+  if (!chapters.length) return;
+  if (cachedCount(w, chapters.length)) return;
+  if (hasQuietSample(w)) return;
+  const key = countKey(w);
+  if (QUIET_INFLIGHT.has(key) || quietRunning) return;
+  // Only run background sampling when no counted book exists at this setting yet, or this book has verse/pictures/tables.
+  const shape = Array.isArray(w.pageShape) ? w.pageShape : null;
+  const hasRichShape = Boolean(shape?.some(s => Array.isArray(s) && ((s[3] || 0) > 20 || (s[7] || 0) > 0 || (s[9] || 0) > 0)));
+  if (hasSettingCalibration(w) && !hasRichShape) return;
+
+  clearTimeout(quietTimer);
+  if (quietIdle && typeof globalThis.cancelIdleCallback === 'function') { globalThis.cancelIdleCallback(quietIdle); quietIdle = 0; }
+  quietTimer = setTimeout(() => {
+    quietTimer = 0;
+    const run = async () => {
+      quietIdle = 0;
+      if (quietRunning || state.route?.surface === 'reader') return;
+      if (countKey(w) !== key || hasQuietSample(w)) return;
+      quietRunning = true;
+      QUIET_INFLIGHT.add(key);
+      try {
+        const box = pageBoxOf(w);
+        const fontFamily = readingFontFamily(w.id);
+        const indices = pickSampleIndices(chapters);
+        const measured = new Map();
+        for (const idx of indices) {
+          if (state.route?.surface === 'reader' || countKey(w) !== key) break;
+          const ch = chapters[idx];
+          if (!ch?.id) continue;
+          const loaded = A?.get?.(ch.id)?.blocks?.length
+            ? A.get(ch.id)
+            : await api('GET', '/api/texts/' + encodeURIComponent(ch.id)).catch(() => null);
+          if (!loaded?.blocks?.length || loaded.blocks.length > 420) continue;
+          const n = measureSampleChapter(box, fontFamily, ch, idx, loaded.blocks);
+          if (Number.isInteger(n) && n >= 1) measured.set(idx, n);
+        }
+        if (measured.size && countKey(w) === key) recordQuietSample(w, measured);
+      } finally {
+        QUIET_INFLIGHT.delete(key);
+        quietRunning = false;
+      }
+    };
+    if (typeof globalThis.requestIdleCallback === 'function') quietIdle = globalThis.requestIdleCallback(() => { run(); }, { timeout: 2500 });
+    else run();
+  }, 1400);
+}
