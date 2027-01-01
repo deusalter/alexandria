@@ -63,8 +63,9 @@ export function mount(main, route, ctx) {
     const done = await restore(open.version.id, open.currentRev);
     await fresh();
     if (!gone) go(done.openRoute || there(), { replace: true });
-    toast('Brought back.', 8000, done.checkpointId ? { label: 'Undo', run: async () => {
-      try { await restore('snap:' + done.checkpointId, done.newRev); await fresh(); go(there()); toast('As it was.'); }
+    const undoId = done.checkpointId ? 'snap:' + done.checkpointId : done.wasAbsent ? 'absent' : null;
+    toast('Brought back.', 8000, undoId ? { label: 'Undo', run: async () => {
+      try { await restore(undoId, done.newRev); await fresh(); go(there()); toast('As it was.'); }
       catch (e) { toast(e.status === 409 ? 'You have written on it since. It stays.' : 'Not saved. Try again.'); }
     } } : null);
   });
@@ -235,7 +236,7 @@ export function mount(main, route, ctx) {
     if (ofBook()) chapters = await api('GET', '/api/works/' + encodeURIComponent(path.split('/').pop().replace(/\.jsonl$/, '')) + '/texts').then(r => r.texts || [], () => []); // of a book that is gone only the marks are left
     if (gone) return;
     list = changes(all);
-    if (!list.length) return empty('No earlier days yet', h('a', { class: 'primary', href: home() }, ofBook() ? 'Back to the book' : all.currentExists ? 'Back to the page' : 'Notes'));
+    if (!list.length) return empty('No earlier days yet', h('a', { class: 'primary', href: home() }, ofBook() ? 'Back to the book' : all.currentExists ? 'Back to the page' : 'Notes'), ...(all.hasRemovedMarks ? [forget()] : []));
     // A copy like the one before it has no line of its own: the line it belongs to is the one where those words began.
     const nth = new Map(all.versions.map((v, i) => [v.id, i])), first = (nth.has(want) && list.find(v => nth.get(v.id) >= nth.get(want))) || list[0];
     strip?.destroy();

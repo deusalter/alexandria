@@ -47,7 +47,7 @@ const MARKS_FILE = /^notes\/([^/]+)\.jsonl$/i;
  * are forgotten. One that is in the book is not among them, nor one that may be of another book: the names there are cut short.
  * For each removal its print is written beside it, or a sync would bring the mark back from another computer.
  */
-export async function forgettableMarks(archiveDir, relPath) {
+export async function forgettableMarks(archiveDir, relPath, { write = true } = {}) {
   const work = MARKS_FILE.exec(relPath)?.[1];
   if (!work) return [];
   const { start } = removedMarkName(work), trash = safeResolve(archiveDir, '.trash');
@@ -65,13 +65,18 @@ export async function forgettableMarks(archiveDir, relPath) {
     if (mark.workId === undefined ? start !== `notes__${work}__` : mark.workId !== work) continue;
     const ids = [mark.id, ...(Array.isArray(mark.uids) ? mark.uids : [])];
     if (ids.some((id) => here.has(id) || torn.some((line) => line.includes(id)))) continue;
-    if (!copy && rest.endsWith('__removed.jsonl')) {
+    if (write && !copy && rest.endsWith('__removed.jsonl')) {
       const was = linePrint(mark);
       await atomicWriteFile(safeResolve(trash, `${stamp}-${was.slice(0, 8)}-${start}forgotten__removed.jsonl`), `${JSON.stringify({ was })}\n`, 'utf8');
     }
     out.push(name);
   }
   return out;
+}
+
+/** Whether `.trash/` still holds any removed marks for this book that can be forgotten. Read-only. */
+export async function hasForgettableMarks(archiveDir, relPath) {
+  return (await forgettableMarks(archiveDir, relPath, { write: false })).length > 0;
 }
 
 /** The prints of the lines you took out of this file and did not bring back since. */

@@ -304,7 +304,7 @@ export function mount(host, route, ctx) {
       if (g ? g.el.says === old.says && (it.summons || g.target === it.block) : there) continue;
       change(P, it, g); moved = true;
     }
-    for (const g of come) { moved = true; flow.add(P, 'left', { el: g.el, anchor: P.blocks.get(g.target).el, block: g.target, quote: g.quote, agent: g.agent, kind: 'agent', summons: g.summons, said: g.id, ...(g.explain && { explain: true, wholePage: Boolean(g.wholePage), ...(Number.isInteger(g.start) ? { start: g.start } : {}), fold: false }) }); }
+    for (const g of come) { moved = true; flow.add(P, 'left', { el: g.el, anchor: P.blocks.get(g.target).el, block: g.target, quote: g.quote, agent: g.agent, kind: 'agent', summons: g.summons, said: g.id, ...(Number.isInteger(g.start) ? { start: g.start } : {}), ...(g.explain && { explain: true, wholePage: Boolean(g.wholePage), fold: false }) }); }
     return moved;
   }
   /** Puts g where the card stood, open if you had it open, with the keyboard if it was there; or takes the card away. */
@@ -781,7 +781,7 @@ export function mount(host, route, ctx) {
   }
   gotoField.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeGoto(); } });
 
-  const panel = makePanel({ host: root, book, store, here: () => at, width: sideWidth, triggers: () => [buttons.contents, buttons.search], earlier: book.work.guide || ctx.quote ? null : daysHref(`notes/${book.work.id}.jsonl`), page: book.work.guide || ctx.quote ? null : `#human-memory/marks/${book.work.id}?find=`,
+  const panel = makePanel({ host: root, book, store, here: () => at, width: sideWidth, triggers: () => [buttons.contents, buttons.search], earlier: book.work.guide || ctx.quote ? null : daysHref(`notes/${book.work.id}.jsonl`), hasEarlier: book.work.guide || ctx.quote ? null : () => ctx.api('GET', '/api/history/page?path=' + encodeURIComponent(`notes/${book.work.id}.jsonl`)).then((r) => Boolean(r?.versions?.length || r?.hasRemovedMarks), () => false), page: book.work.guide || ctx.quote ? null : `#human-memory/marks/${book.work.id}?find=`,
     chapterPage: (id) => (scan ? '' : bookPages.chapterLabel(id, usingPrintPages())),
     placePage: (p) => (scan ? '' : bookPages.placeLabel(p, usingPrintPages())),
     printMode: () => usingPrintPages(),

@@ -332,8 +332,19 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
     requestAnimationFrame(made);
     P.stop.push(on('theme', () => requestAnimationFrame(made)));
   }
-  if (!writing && !days.length)
-    P.page.append(nothing(only === 'marks' ? 'No marks yet' : 'No notes yet', h('a', { class: 'primary', href: '#library' }, 'Go to the Library')));
+  if (!writing && !days.length) {
+    const emptyEl = nothing(only === 'marks' ? 'No marks yet' : 'No notes yet', h('a', { class: 'primary', href: '#library' }, 'Go to the Library'));
+    P.page.append(emptyEl);
+    if (book) {
+      api('GET', '/api/history/page?path=' + encodeURIComponent(`notes/${book}.jsonl`))
+        .then(r => {
+          if (emptyEl.isConnected && (r?.versions?.length || r?.hasRemovedMarks)) {
+            (emptyEl.querySelector('.no-ways') || emptyEl).append(h('a', { class: 'mbt', href: daysHref(`notes/${book}.jsonl`) }, 'Earlier days'));
+          }
+        })
+        .catch(() => {});
+    }
+  }
   // A day two computers wrote on leads to both, and one that has not come whole says so.
   const marks = () => at.forEach(({ row }) => {
     const id = row.dataset.id === 'today' ? own && own.id : row.dataset.id, c = twoOfDay(id), says = row.querySelector('.db-two');

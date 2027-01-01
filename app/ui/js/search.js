@@ -14,7 +14,7 @@ import { COMMON, HOW, beginsAt, bestIn, fold, grownIn, holds, holdsWhole, isSmal
 import { calledOf, iso, longDate, onlyDate } from './mind/dates.js';
 import { asRead, fileName, forget, isNote, lastNotes, nowMade, stem, toFolder, toNote, wasIn } from './mind/folders.js';
 import { blocksOf, draw } from './mind/markdown.js';
-import { hasTag, tagsAsked } from './mind/tags.js';
+import { hasTag, openTaskLine, openTaskQuery, tagsAsked } from './mind/tags.js';
 import { capitals, languageOf, runs, together } from './script.js';
 import { toast } from './pieces.js';
 import { PLACES, chapterCount, go, goToTrail, isAutoPicked, lastText, openLabel, openTarget, parse, placeName, studioTarget, trail } from './router.js';
@@ -386,17 +386,17 @@ function folderRow(f) {
 /** Your notes, those called so before those that say so, and files that are no notes after them. */
 const counted = (n, kind) => n.toLocaleString() + ' ' + kind + (n === 1 ? '' : 's');
 async function notes(words, signal, offset = 0, files = false) {
-  const { notes: some, total, tagged, folders = [], fileCount } = await api('GET', '/api/notes/list?limit=100&finder=' + (files ? 'files' : 'notes') + '&offset=' + offset + '&q=' + encodeURIComponent(fold(words).includes('"') ? asQuery(words) : words.trim()) + (asTyped.has(words) ? '' : '&near=1'), null, signal ? { signal } : {});
-  const terms = termsOf(words), loose = terms.map(t => ({ ...t, whole: false }));
+  const { notes: some, total, tagged, openTasks, folders = [], fileCount } = await api('GET', '/api/notes/list?limit=100&finder=' + (files ? 'files' : 'notes') + '&offset=' + offset + '&q=' + encodeURIComponent(fold(words).includes('"') ? asQuery(words) : words.trim()) + (asTyped.has(words) ? '' : '&near=1'), null, signal ? { signal } : {});
+  const taskAsked = openTaskQuery(words), terms = termsOf(taskAsked ? taskAsked.rest : words), loose = terms.map(t => ({ ...t, whole: false }));
   const all = some.map(n => {
     const how = n.match && (n.match.how ?? saysIt([foldAll(n.match.text)], terms).how), title = foldAll(n.title || stem(n.path));
-    const name = n.title || stem(n.path), mine = isNote(n.path), page = mine || /\.(?:canvas|base)$/i.test(n.path), called = !n.match || (!n.near && holds(title, loose)), said = asRead(n.match ? n.match.text : n.opening || '');
+    const name = n.title || stem(n.path), mine = isNote(n.path), page = mine || /\.(?:canvas|base)$/i.test(n.path), called = !openTasks && (!n.match || (!n.near && holds(title, loose))), said = asRead(n.match ? n.match.text : n.opening || '');
     return { group: 'notes', offset, name, under: n.folder, hash: toNote(n.path), note: mine ? n.path : null, besidePath: page ? n.path : null, you: true, text: mine ? paras(said) : [], line: called || !mine ? '' : said, near: n.near, less: n.near, rank: !page ? 3 : n.near ? 4 : called ? (holds(title, loose) ? nameRank(title, loose) : 1.9) : 2 + how / 8, longer: !called && !!n.match.longer }; // as your days are ranked beside them
   });
   all.folders = folders.map(folderRow);
   all.fileCount = fileCount;
   all.offset = offset + all.length;
-  all.total = total; all.more = total > offset + all.length && !!all.length; all.tagged = !!tagged; return all;
+  all.total = total; all.more = total > offset + all.length && !!all.length; all.tagged = !!tagged; all.openTasks = !!openTasks; return all;
 }
 // Stay on the first new row. A late page belongs only to the query that asked for it.
 async function extendNotes(got, files) {
@@ -491,8 +491,9 @@ function askFor(words) {
   asking = setTimeout(async () => {
     const ctrl = new AbortController();
     inflight = ctrl;
-    const wantPlans = A.manuscripts.length > 0;
-    let got = sofar = { typed: words, chapters: [], notes: [], plans: [], words: [], total: 0 }, left = wantPlans ? 4 : 3; const many = stood?.words === words ? Math.max(FIRST_PART, Math.min(PART, stood.got.words.length)) : FIRST_PART; // as many as are shown
+    const taskOnly = Boolean(openTaskQuery(words));
+    const wantPlans = !taskOnly && A.manuscripts.length > 0;
+    let got = sofar = { typed: words, chapters: [], notes: [], plans: [], words: [], total: 0 }, left = taskOnly ? 1 : (wantPlans ? 4 : 3); const many = stood?.words === words ? Math.max(FIRST_PART, Math.min(PART, stood.got.words.length)) : FIRST_PART; // as many as are shown
     const here = (part, quiet = false) => { if (ctrl.signal.aborted) return; Object.assign(got, part); if (--left && !quiet && searching() && field.value === words) look(false); };
     // Indexing can change the snapshot while a passage worker is reading it.
     // Retry that read once. A busy index must not erase a known chapter name.
@@ -507,13 +508,17 @@ function askFor(words) {
       }
     };
     try {
-      await Promise.all([ // the books are asked first, and do not wait for the notes or chapter plans
-        chapters(words, ctrl.signal).then(chapters => here({ chapters })),
-        inBooks().then(found => here({ why: found.why, instead: found.instead, guess: found.guess, told: found.told, words: found.hits.map(hitOf), total: found.total })),
-        wantPlans ? planHits(words, ctrl.signal).catch(() => []).then(plans => here({ plans }, !plans.length)) : null,
-        notes(words, ctrl.signal).catch(() => []).then(yours => here({ notes: yours })), studying,
-        // The earlier days may take a second when there are thousands of pages: the rest does not wait for them that long.
-        Promise.race([earlier(words, ctrl.signal).catch(() => { if (ctrl.signal.aborted && asked.get(words) === got) asked.delete(words); return []; }).then(cut => { if (ctrl.signal.aborted || !cut.length) return; got.earlier = cut; if (searching() && field.value === words) look(false); }), new Promise(r => setTimeout(r, 300))])]); late = ctrl;
+      if (taskOnly) {
+        await notes(words, ctrl.signal).catch(() => []).then(yours => here({ notes: yours }));
+      } else {
+        await Promise.all([ // the books are asked first, and do not wait for the notes or chapter plans
+          chapters(words, ctrl.signal).then(chapters => here({ chapters })),
+          inBooks().then(found => here({ why: found.why, instead: found.instead, guess: found.guess, told: found.told, words: found.hits.map(hitOf), total: found.total })),
+          wantPlans ? planHits(words, ctrl.signal).catch(() => []).then(plans => here({ plans }, !plans.length)) : null,
+          notes(words, ctrl.signal).catch(() => []).then(yours => here({ notes: yours })), studying,
+          // The earlier days may take a second when there are thousands of pages: the rest does not wait for them that long.
+          Promise.race([earlier(words, ctrl.signal).catch(() => { if (ctrl.signal.aborted && asked.get(words) === got) asked.delete(words); return []; }).then(cut => { if (ctrl.signal.aborted || !cut.length) return; got.earlier = cut; if (searching() && field.value === words) look(false); }), new Promise(r => setTimeout(r, 300))])]); late = ctrl;
+      }
       if (got.instead && (onPage(words) || got.earlier || got.notes.folders?.length || got.notes.fileCount || got.notes.some(x => !x.near && (x.line || holds(foldAll(x.name), termsOf(words)))))) { // one of your questions has come meanwhile and has your words, or an earlier day, or a note: they were right
         const [found, names] = await Promise.all([passages(words, 0, many, ctrl.signal), chapters(words, ctrl.signal)]);
         Object.assign(got, { instead: null, chapters: names, words: found.hits.map(hitOf), total: found.total });
@@ -557,8 +562,27 @@ async function further() {
 /** Every hit, group by group: { books: […], do: […], … }. */
 function find(typed) {
   const hits = Object.fromEntries(GROUPS.map(([id]) => [id, []]));
-  if (!termsOf(typed).length) { cancelAsking(); return { terms: [], hits, count: () => 0 }; }
+  const openTask = openTaskQuery(typed);
+  if (!termsOf(typed).length && !openTask) { cancelAsking(); return { terms: [], hits, count: () => 0 }; }
   if (!things) things = gather();
+  if (openTask) {
+    const got = askFor(typed), taskTerms = openTask.rest ? termsOf(openTask.rest) : [];
+    const { tags, rest } = tagsAsked(openTask.rest), tagTerms = rest ? termsOf(rest) : [];
+    for (const x of things) {
+      if (x.group !== 'notes') continue;
+      if (tags.length && !tags.every(t => x.text.some(p => hasTag(p, t)))) continue;
+      const lineIdx = x.text.findIndex(p => openTaskLine(p));
+      if (lineIdx < 0) continue;
+      const checkTerms = tags.length ? tagTerms : taskTerms;
+      if (checkTerms.length && !holds(x.folded + ' \n ' + x.inside.join(' \n '), checkTerms)) continue;
+      hits.notes.push({ ...x, line: openTaskLine(x.text[lineIdx]) || x.text[lineIdx], from: lineIdx, rank: 2 });
+    }
+    const notes = got.notes || [];
+    const written = [...hits.notes, ...notes].sort((a, b) => (a.offset || 0) - (b.offset || 0) || (a.rank ?? 2) - (b.rank ?? 2));
+    written.count = (hits.notes.length + (notes.total ?? notes.length)).toLocaleString();
+    hits.notes = written;
+    return { terms: taskTerms, nearTerms: taskTerms, hits, openTask: true, exact: false, why: got.why, instead: null, count: id => hits[id].count || hits[id].length.toLocaleString(), wordsTotal: 0 };
+  }
   const nth = Number(/^\s*ch(?:apter|\.)?\s*(\d{1,4})\s*$/i.exec(typed)?.[1]); // a chapter of yours by its number, as Contents counts them
   const got = askFor(typed), here = !!asked.get(typed) || stood?.words === typed, { instead } = got, terms = termsOf(instead || typed), loose = terms.map(t => ({ ...t, whole: false })); let dated = false; // dated: your words are the date of a day, and other days do not answer it. instead: what was looked for, where your words found hardly anything
   // A tag is looked for as a tag: the days that have it, not those that only say the word.
@@ -1042,7 +1066,7 @@ function syncChips(instead = null) {
   ].filter(Boolean));
 }
 function look(afresh = true) {
-  if (!titles && termsOf(typed).length && stood?.words !== typed && !asked.get(typed)) {
+  if (!titles && (termsOf(typed).length || openTaskQuery(typed)) && stood?.words !== typed && !asked.get(typed)) {
     warmTitles();
     const got = askFor(typed);
     // Show ready book passages at once even while note names and note bodies are still reading in.
@@ -1056,6 +1080,7 @@ function look(afresh = true) {
   if (afresh) selection = null;
   const locked = fixed(), at = afresh ? null : inSightOf(list, '.fi-hit'), was = !afresh && (chosen || locked) ? rows[chosen] : null;
   const found = find(typed), sure = ([id]) => id !== 'words' && found.hits[id].some(x => !x.near), row = found.hits.words[0]?.inARow, some = GROUPS.filter(([id]) => found.hits[id].length && (!row || id === 'words' || sure([id]))).sort((a, b) => (a[0] === 'words') - (b[0] === 'words') || sure(b) - sure(a)); terms = found.terms; nearTerms = found.nearTerms; sought = found.instead || typed;
+  const activeQuery = terms.length > 0 || !!found.openTask;
   const ranks = prioritize(found, some), heldRows = locked ? keepPlace(found, some) : null;
   const lastTitle = notesFirst ? -1 : some.findLastIndex(([id]) => ranks.get(id) < 0);
   if (found.exact || asked.get(typed) !== null || terms.at(-1)?.s !== exactOf) exact = found.exact; exactOf = terms.at(-1)?.s; // while the books are asked again for the same last word it is as it was
@@ -1073,7 +1098,7 @@ function look(afresh = true) {
   for (const p of found.hits.words) if (p.chapter && !p.less && !passages.has(p.work)) passages.set(p.work, p);
   for (const m of found.hits.marked) if (m.work && m.chapter && !m.less && !passages.has(m.work)) passages.set(m.work, m);
   for (const x of found.hits.books) if (x.work) x.passage = sampleOf(x.work, passages.get(x.work));
-  rows = !terms.length ? lately(!!directory) : only !== 'all' ? found.hits[only] : some.flatMap(([id, , few], group) => {
+  rows = !activeQuery ? lately(!!directory) : only !== 'all' ? found.hits[only] : some.flatMap(([id, , few], group) => {
     const limit = notesFirst && id === 'notes' ? 10 : Math.min(few, some.length === 1 ? 10 : 4);
     const all = id === 'words' ? unmarkedWords : found.hits[id];
     const keep = x => heldRows?.has(idOf(x));
@@ -1086,18 +1111,18 @@ function look(afresh = true) {
   if (was) { const i = rows.findIndex(x => x.group === was.group && x.hash === was.hash && x.is === was.is && (x.name === was.name || (x.note && x.hash))); if (i >= 0) chosen = i; } // the one you had moved to, though more came before it
   const batch = asked.get(typed) === null ? 18 : 60;
   const drawn = afresh ? batch : Math.max(batch, shown, 12 + rows.findIndex(x => idOf(x) === at.seen[0]?.[0])); // as many as you had come past, so that the list stays where it is
-  const none = terms.length && !rows.length && asked.get(typed) !== null && (!reading || found.why);
+  const none = activeQuery && !rows.length && asked.get(typed) !== null && (!reading || found.why);
   // A name a file can have: no second .md, and no longer than a disk allows in any script.
-  const name = none && terms.length && !found.why ? newName() : '';
+  const name = none && terms.length && !found.openTask && !found.why ? newName() : '';
   if (name) rows = [{ group: 'New note', name, under: '', makeNew: name }]; // Enter makes it
-  host.classList.toggle('fi-start', !terms.length && !directory);
+  host.classList.toggle('fi-start', !activeQuery && !directory);
   list.parentNode.classList.toggle('alone', !!directory);
-  list.classList.toggle('fi-short', !!terms.length && only === 'all' && !none);
+  list.classList.toggle('fi-short', activeQuery && only === 'all' && !none);
   list.classList.toggle('fi-many', only === 'all' && groups.length >= 8);
-  list.setAttribute('aria-label', directory ? 'Commands and recent pages' : terms.length ? 'Found' : 'Lately');
+  list.setAttribute('aria-label', directory ? 'Commands and recent pages' : activeQuery ? 'Found' : 'Lately');
   chosen = Math.max(0, Math.min(chosen, rows.length - 1)); shown = 0;
   make.textContent = newName();
-  make.hidden = reading || !terms.length || !!name || asked.get(typed) === null || /["“”]/.test(typed) || !newName() || found.hits.notes.some(x => x.note && nameAs(x.name) === nameAs(make.textContent)); // among what was found, but no note is called so
+  make.hidden = reading || !terms.length || !!found.openTask || !!name || asked.get(typed) === null || /["“”]/.test(typed) || !newName() || found.hits.notes.some(x => x.note && nameAs(x.name) === nameAs(make.textContent)); // among what was found, but no note is called so
   // What more comes in stands around the hit you are on: drawn again, a screen reader would say it again.
   const active = list.contains(document.activeElement) && document.activeElement.dataset.kind;
   const held = list.querySelector('[aria-selected=true]');
@@ -1197,7 +1222,7 @@ function more(upTo = shown + 60, loadMore = true) {
   for (; shown < Math.min(rows.length, upTo); shown++) {
     const x = rows[shown], i = shown, before = rows[i - 1];
     if (!before || groupName(before) !== groupName(x)) {
-      const group = terms.length && groups.find(g => g.id === x.group);
+      const group = (terms.length || openTaskQuery(typed)) && groups.find(g => g.id === x.group);
       if (group) list.append(heading(group));
       else list.append(h('p', { class: 'fi-group', role: 'presentation' }, groupName(x)));
     }
