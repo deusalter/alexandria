@@ -197,19 +197,19 @@ export async function authenticateContext(ctx, srv, { asNew = false } = {}) {
   await ctx.addInitScript(({ token, origin, asNew }) => {
     if (window.location.origin === origin) {
       if (!asNew) {
-        let state;
-        Object.defineProperty(window, 'ALEXANDRIA_STATE', {
-          configurable: true, enumerable: true, get: () => state,
-          set(v) {
-            if (v && typeof v === 'object' && typeof v.type?.turned !== 'boolean') v.type = { ...v.type, turned: false };
-            state = v;
-            // ?fresh forgets all of that again as the app starts, and so does a page that hears of another one's change and reads
-            // the archive anew: the same answer then, as long as nothing was chosen.
-            import('/ui/js/store.js').then(({ store }) => {
-              const get = store.get;
-              store.get = (key, fallback) => { const x = get.call(store, key, fallback); return key === 'type' && typeof x?.turned !== 'boolean' ? { ...x, turned: false } : x; };
-            }).catch(() => {});
-          },
+        // Each of the two is set once, by a script of the page: what is done then comes after it, and before the app starts.
+        const once = (name, then) => Object.defineProperty(window, name, {
+          configurable: true, enumerable: true, get: () => undefined,
+          set(v) { Object.defineProperty(window, name, { configurable: true, enumerable: true, writable: true, value: v }); then(v); },
+        });
+        once('ALEXANDRIA_STATE', (v) => { if (v && typeof v === 'object' && typeof v.type?.turned !== 'boolean') v.type = { ...v.type, turned: false }; });
+        // ?fresh forgets that again as the app starts, and so does a page that hears of another one's change and reads the archive
+        // anew: the same answer then, as long as nothing was chosen. Only now that the list of books is there: archive.js looks once.
+        once('ALEXANDRIA', () => {
+          import('/ui/js/store.js').then(({ store }) => {
+            const get = store.get;
+            store.get = (key, fallback) => { const x = get.call(store, key, fallback); return key === 'type' && typeof x?.turned !== 'boolean' ? { ...x, turned: false } : x; };
+          }).catch(() => {});
         });
       }
       window.localStorage.setItem('alexandria.token', token);
