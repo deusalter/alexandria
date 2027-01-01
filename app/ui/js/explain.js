@@ -14,7 +14,7 @@ import { announce, toast, whyNow } from './pieces.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { askServer, newRun, stopRun } from './stream.js';
-import { fetchAgents, knownAgentList, toAgentsSettings, usableAgents } from './yours.js';
+import { fetchAgents, knownAgentList, pickAgent, readyAgents, toAgentsSettings, usableAgents } from './yours.js';
 import { bring } from '../reader/margin.js';
 import { rangeOf, wordsIn } from '../reader/offsets.js';
 
@@ -85,11 +85,6 @@ const cleanText = (s) => String(s || '').replace(/\u00ad/g, '');
 const normPassage = (s) => cleanText(s).replace(/\s+/g, ' ').trim();
 const shutName = (ref) => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');
 const plainAgent = (id) => agentName(id).replace(/ Code$/, '');
-
-function usualAgent(have) {
-  const last = store.get('lastAgent', null);
-  return have.includes(last) ? last : have[0] || null;
-}
 
 const highlight = typeof Highlight === 'function' ? new Highlight() : null;
 if (highlight) CSS.highlights.set('explain-passage', highlight);
@@ -568,7 +563,7 @@ export function openExplain(opts = {}) {
             }, 'Put back'));
           } else {
             acts.push(h('button', { type: 'button', class: 'ex-retry', onclick: () => sendDepth(t.depth || 'brief', t.retryPrompt || '') }, 'Try again'));
-            const others = usableAgents(knownAgentList() || []).filter((id) => id !== t.by);
+            const others = readyAgents(knownAgentList() || []).filter((id) => id !== t.by);
             for (const otherId of others) {
               acts.push(h('button', {
                 type: 'button',
@@ -1260,13 +1255,12 @@ export function openExplain(opts = {}) {
     return active;
   }
 
-  // Pick the user's chosen agent and start streaming immediately (no typing required!).
+  // Pick a signed-in agent (last used if signed in, else another) and start streaming immediately.
   const startWithAgents = (list) => {
     if (session.closed) return;
     const have = usableAgents(list || []);
-    const chosen = usualAgent(have);
-    const chosenInfo = chosen && (list || []).find((a) => a.id === chosen);
-    if (!chosen || (have.length > 0 && have.every((id) => (list || []).find((a) => a.id === id)?.signedIn === false)) || chosenInfo?.signedIn === false) {
+    const chosen = pickAgent(have, list || []);
+    if (!chosen) {
       session.noAgent = true;
       renderHead();
       renderBody();

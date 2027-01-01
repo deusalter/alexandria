@@ -114,6 +114,28 @@ export function usableAgents(list) {
   return taken.filter((id) => list?.find((x) => x.id === id)?.installed === true);
 }
 
+/** Taken agents that are installed and not known to be signed out (can answer right now). */
+export function readyAgents(list = knownAgentList()) {
+  const have = usableAgents(list);
+  if (!Array.isArray(list) || !list.length) return have;
+  return have.filter((id) => list.find((a) => a.id === id)?.signedIn !== false);
+}
+
+/** Pick one agent to ask right now: a signed-in one first (preferred if signed in, then last used if signed in,
+    else the first signed-in one). Returns null only when nobody in `have` can answer. */
+export function pickAgent(have, list = knownAgentList(), preferred = null) {
+  const ids = Array.isArray(have) ? have : usableAgents(list);
+  if (!ids.length) return null;
+  const ready = Array.isArray(list) && list.length
+    ? ids.filter((id) => list.find((a) => a.id === id)?.signedIn !== false)
+    : ids;
+  if (!ready.length) return null;
+  if (preferred && ready.includes(preferred)) return preferred;
+  const last = store.get('lastAgent', null);
+  if (last && ready.includes(last)) return last;
+  return ready[0];
+}
+
 /** Agents installed since the person last chose in setup or Settings (offered once in Settings, never in the way). */
 export function newlyInstalled(list) {
   if (!hasChosenAgents()) return [];
@@ -164,10 +186,10 @@ export function commitDefaultTaken(list) {
   markInstalledSeen(list);
 }
 
-/** The agents available to ask right now (taken and installed). */
+/** The agents available to ask right now (taken, installed, and not signed out). */
 export async function yourAgents({ force = false } = {}) {
   const list = await fetchAgents({ force });
-  return usableAgents(list);
+  return readyAgents(list);
 }
 
 export const SIGN_IN_CMD = {
@@ -194,9 +216,15 @@ export function toAgentsSettings(onLeave, list = knownAgentList()) {
         '.',
       );
     }
-    if (installed.every((a) => a.signedIn === false)) {
-      if (installed.length === 1) {
-        const id = installed[0].id;
+    const takenInstalled = usableAgents(known).map((id) => known.find((a) => a.id === id)).filter(Boolean);
+    const signedOutGroup = takenInstalled.length && takenInstalled.every((a) => a.signedIn === false)
+      ? takenInstalled
+      : installed.every((a) => a.signedIn === false)
+        ? installed
+        : null;
+    if (signedOutGroup) {
+      if (signedOutGroup.length === 1) {
+        const id = signedOutGroup[0].id;
         const cmd = SIGN_IN_CMD[id];
         return h(
           'span',
@@ -206,7 +234,7 @@ export function toAgentsSettings(onLeave, list = knownAgentList()) {
           '.',
         );
       }
-      const cmds = installed.map((a) => SIGN_IN_CMD[a.id]).filter(Boolean).map((c) => `"${c}"`);
+      const cmds = signedOutGroup.map((a) => SIGN_IN_CMD[a.id]).filter(Boolean).map((c) => `"${c}"`);
       const how = cmds.length === 2 ? `${cmds[0]} or ${cmds[1]}` : cmds.length > 2 ? `${cmds.slice(0, -1).join(', ')}, or ${cmds.at(-1)}` : '';
       return h(
         'span',

@@ -10,7 +10,7 @@ import { chosenModel, closeModelPicker, escalatedKinds, rememberEscalation, sign
 import { announce, toast, whyNow } from './pieces.js';
 import { state } from './state.js';
 import { askServer, newRun, stopRun } from './stream.js';
-import { knownAgentList, toAgentsSettings, usableAgents } from './yours.js';
+import { knownAgentList, readyAgents, toAgentsSettings } from './yours.js';
 
 const shutName = (ref) => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');
 const plainAgent = (id) => agentName(id).replace(/ Code$/, '');
@@ -215,7 +215,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
       hadDraft = false;
       onDraftChange?.('');
     }
-    const have = usableAgents(knownAgentList() || []);
+    const have = readyAgents(knownAgentList() || []);
     const named = addressee(line.value, have);
     if (named && named !== agent) {
       agent = named;
@@ -423,7 +423,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
 
   function ask(prompt, { trigger = 'quick', quick = true, modelOverride = undefined, fresh = false } = {}) {
     const raw = cleanDraft(prompt);
-    const have = usableAgents(knownAgentList() || []);
+    const have = readyAgents(knownAgentList() || []);
     const named = addressee(raw, have);
     if (named) {
       agent = named;
@@ -587,7 +587,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
             class: 'mbt',
             onclick: () => ask(q, { trigger, quick, modelOverride }),
           }, 'Try again'));
-          const others = usableAgents(knownAgentList() || []).filter((id) => id !== agent);
+          const others = readyAgents(knownAgentList() || []).filter((id) => id !== agent);
           for (const otherId of others) {
             buttons.push(h('button', {
               type: 'button',

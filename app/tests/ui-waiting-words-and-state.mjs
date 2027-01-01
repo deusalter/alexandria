@@ -325,6 +325,127 @@ try {
     }
   });
 
+  await runner.check('When last-used agent is signed out but another is signed in, Explain, Ask, Quick, Two, and Draft pick a signed-in one; signed-out notice shows only when nobody can answer', async () => {
+    const c = await newContext();
+    try {
+      const claudeOutCodexIn = [
+        { id: 'claude', installed: true, signedIn: false, version: '2.1.0' },
+        { id: 'codex', installed: true, signedIn: true, version: '0.5.0' },
+        { id: 'antigravity', installed: false, signedIn: false, version: null },
+      ];
+      let p = await open(c, readerHash, '.book [data-block]', claudeOutCodexIn);
+      await p.evaluate(() => {
+        window.AX?.store?.set('agents.yours', ['claude', 'codex']);
+        window.AX?.store?.set('lastAgent', 'claude');
+      });
+      await p.reload();
+      await p.waitForSelector('.book [data-block]');
+
+      // 1. Explain picks signed-in Codex immediately (never "No agent chosen").
+      hold = held();
+      mode = 'silent';
+      calls = [];
+      await p.evaluate(() => {
+        const blk = document.querySelector('.book [data-block]');
+        const r = document.createRange();
+        r.selectNodeContents(blk);
+        const s = getSelection();
+        s.removeAllRanges();
+        s.addRange(r);
+      });
+      await p.keyboard.press('e');
+      await waitForCondition(() => calls.length === 1, 'Explain did not call signed-in Codex');
+      assert.equal(calls[0].agent, 'codex', 'Explain must pick signed-in Codex when lastAgent Claude is signed out');
+      assert.equal(await p.locator('.ex-none').count(), 0, 'Explain must not show no-agent notice when Codex is signed in');
+      hold.go();
+      await p.waitForFunction(() => (document.querySelector('.ex-card, .ex-leaf')?.innerText || '').includes('northern swell'));
+      await p.keyboard.press('Escape');
+
+      // 2. Ask picks signed-in Codex (no signed-out notice, no broken Both).
+      hold = held();
+      mode = 'silent';
+      calls = [];
+      await p.evaluate(() => getSelection().removeAllRanges());
+      await p.keyboard.press('Alt+a');
+      await p.waitForSelector('.dlg .dl-line:focus');
+      assert.equal(await p.locator('.dlg .no-agent-link').count(), 0, 'Ask must not show signed-out notice when Codex is signed in');
+      assert.equal(await p.locator('.dlg .dl-two').count(), 0, 'Two/Both must not be offered when only one agent is signed in');
+      await p.locator('.dlg .dl-line').fill('Which agent answers?');
+      await p.locator('.dlg .dl-line').press('Enter');
+      await waitForCondition(() => calls.length === 1, 'Ask did not call signed-in Codex');
+      assert.equal(calls[0].agent, 'codex', 'Ask must pick signed-in Codex');
+      hold.go();
+      await p.waitForFunction(() => (document.querySelector('.dlg .dl-a .ans-body')?.innerText || '').includes('northern swell'));
+      await p.keyboard.press('Escape');
+
+      // 3. Quick ask picks signed-in Codex.
+      hold = held();
+      mode = 'silent';
+      calls = [];
+      await p.keyboard.press('Shift+A');
+      await p.waitForSelector('.qk-leaf .qk-line:focus');
+      await p.locator('.qk-leaf .qk-line').fill('Quick check');
+      await p.locator('.qk-leaf .qk-line').press('Enter');
+      await waitForCondition(() => calls.length === 1, 'Quick ask did not call signed-in Codex');
+      assert.equal(calls[0].agent, 'codex', 'Quick ask must pick signed-in Codex');
+      hold.go();
+      await p.waitForFunction(() => (document.querySelector('.qk-leaf .qk-ans')?.innerText || '').includes('northern swell'));
+      await p.keyboard.press('Escape');
+      await p.close();
+
+      // 4. Two/Both with 3 taken where Claude is signed out and Codex + Antigravity are signed in: offers Both for Codex & Antigravity only.
+      const twoReady = [
+        { id: 'claude', installed: true, signedIn: false, version: '2.1.0' },
+        { id: 'codex', installed: true, signedIn: true, version: '0.5.0' },
+        { id: 'antigravity', installed: true, signedIn: true, version: '1.2.0' },
+      ];
+      p = await open(c, readerHash, '.book [data-block]', twoReady);
+      await p.evaluate(() => {
+        window.AX?.store?.set('agents.yours', ['claude', 'codex', 'antigravity']);
+        window.AX?.store?.set('lastAgent', 'claude');
+      });
+      await p.reload();
+      await p.waitForSelector('.book [data-block]');
+      await p.keyboard.press('Alt+a');
+      await p.waitForSelector('.dlg .dl-who button');
+      const whoIds = await p.locator('.dlg .dl-who button[data-agent]').evaluateAll((els) => els.map((el) => el.dataset.agent));
+      assert.deepEqual(whoIds, ['codex', 'antigravity'], 'Ask/Two must exclude signed-out Claude and offer only signed-in agents');
+      assert.equal(await p.locator('.dlg .dl-two').textContent(), 'Both', 'Two/Both offered for the two signed-in agents');
+      await p.close();
+
+      // 5. Draft Work picks signed-in Codex when lastAgent Claude is signed out.
+      p = await open(c, `#studio/${MS}/01`, '.cm-content', claudeOutCodexIn);
+      await p.evaluate(() => {
+        window.AX?.store?.set('agents.yours', ['claude', 'codex']);
+        window.AX?.store?.set('lastAgent', 'claude');
+      });
+      await p.reload();
+      await p.waitForSelector('.cm-content');
+      await p.keyboard.press('Alt+k');
+      await p.waitForSelector('.thr-asking .thr-ask');
+      await p.waitForFunction(() => document.querySelector('.thr-asking')?.dataset.agent === 'codex');
+      assert.equal(await p.locator('.thr-asking .no-agent-link').count(), 0, 'Draft Work must not show no-agent notice when Codex is signed in');
+      await p.close();
+
+      // 6. Only Claude taken and signed out while untaken Codex is signed in -> says Claude Code is signed out (not "No agent chosen").
+      p = await open(c, readerHash, '.book [data-block]', claudeOutCodexIn);
+      await p.evaluate(() => {
+        window.AX?.store?.set('agents.yours', ['claude']);
+        window.AX?.store?.set('lastAgent', 'claude');
+      });
+      await p.reload();
+      await p.waitForSelector('.book [data-block]');
+      await p.keyboard.press('e');
+      await p.waitForSelector('.ex-none .no-agent-link');
+      const onlyTakenOut = await p.locator('.ex-none .no-agent-link').innerText();
+      assert.match(onlyTakenOut, /Claude Code is signed out/i, 'Must name signed-out taken agent: ' + onlyTakenOut);
+      assert.match(onlyTakenOut, /"claude"/);
+      await p.close();
+    } finally {
+      await c.close();
+    }
+  });
+
   await runner.check('No page errors occurred', () => {
     assert.deepEqual(errors, []);
   });

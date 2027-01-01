@@ -19,7 +19,7 @@ import { askServer, newRun, stopRun } from './stream.js';
 import { openLeaf } from './leaf.js';
 import { calm, clearGhosts, leaveAndRemove, leaveGhost, registerOverlay } from './overlay.js';
 import { chosenModel, closeModelPicker, escalatedKinds, rememberEscalation } from './models.js';
-import { fetchAgents, invalidateAgents, knownAgentList, usableAgents } from './yours.js';
+import { fetchAgents, invalidateAgents, knownAgentList, pickAgent, readyAgents } from './yours.js';
 import { headOf, offsetAt, rangeOf as spanOf, runs } from '../reader/offsets.js';
 
 /* The open dialogue, or null: { about, at, mark, view, id, turns, crux, run, out, from }. about is what it asks about
@@ -241,12 +241,8 @@ on('notes:changed', ({ words } = {}) => { if (words !== true) pruneNoteDrafts();
 // ---------- which agents are yours ----------
 export const NO_AGENT = 'No agent chosen.';
 const findAgents = (force = false) => fetchAgents({ force });
-/** Your taken agents that are installed on this computer. */
-export const agentsHere = async () => usableAgents(knownAgentList() || (await findAgents()));
-function usualAgent(have) {
-  const last = store.get('lastAgent', null);
-  return have.includes(last) ? last : have[0] || null;
-}
+/** Your taken agents that are installed and signed in on this computer. */
+export const agentsHere = async () => readyAgents(knownAgentList() || (await findAgents()));
 
 // ---------- what the question is about ----------
 /** Words as they are written: without the soft hyphens and the spaces that hold, with which their lines are set. */
@@ -1129,8 +1125,8 @@ function draw(o, notice, shut = null) {
 async function findWho(o, force = false) {
   let list = force ? null : knownAgentList();
   try { list = list || (await findAgents(force)); } catch (e) { draw(o, 'The server cannot be reached.'); return; }
-  const have = usableAgents(list), last = lastOf(o);
-  o.view.draw({ agents: have, agent: last && have.includes(last.by) ? last.by : usualAgent(have), notice: '', shut: null });
+  const have = readyAgents(list), last = lastOf(o);
+  o.view.draw({ agents: have, agent: pickAgent(have, list, last?.by), agentList: list, notice: '', shut: null });
   if (o.view.words.trim()) heed(o);
   draw(o);
 }
@@ -1142,16 +1138,16 @@ on('agents:yours', () => {
 // You may have been away to install one: then the line is there, and the keyboard in it if it was in the dialogue.
 addEventListener('focus', async () => {
   const o = open, list = knownAgentList();
-  if (!list || usableAgents(list).length) return;
+  if (!list || readyAgents(list).length) return;
   invalidateAgents(); // whoever asks next looks again
   if (!o) return;
   await findWho(o, true);
-  if (open === o && usableAgents(knownAgentList() || []).length && o.view.attended) o.view.focus();
+  if (open === o && readyAgents(knownAgentList() || []).length && o.view.attended) o.view.focus();
 });
 
 /** Whoever you name with @ goes, among your taken agents. After that the names under the question say who. */
 function heed(o) {
-  const have = usableAgents(knownAgentList() || []), named = addressee(o.view.words, have);
+  const have = readyAgents(knownAgentList() || []), named = addressee(o.view.words, have);
   if (named === o.named && !o.lacks) return true;
   if (named) o.view.draw({ agent: named, notice: '' });
   Object.assign(o, { named, lacks: false });
@@ -1184,14 +1180,15 @@ async function errand(o, yes) {
     return;
   }
   const last = exchanges(o.turns).at(-1);
-  const have = usableAgents(knownAgentList() || []);
+  const list = knownAgentList() || [];
+  const have = readyAgents(list);
   const by = last?.answers.findLast(t => t.status === 'done' && have.includes(t.by))?.by || have[0];
   const { about } = o, book = wholeOf(about);
   if (!book || !by || !last.asked?.text || open !== o) return;
   if (o.view.words.trim()) return;
   o.beforeReading = o.view.agent;
   o.view.words = last.asked.text;
-  o.view.draw({ agents: have, agent: have.includes(by) ? by : usualAgent(have) });
+  o.view.draw({ agents: have, agent: pickAgent(have, list, by) });
   heed(o);
   const gone = () => { if (open === o) closeSent(o); };
   const question = () => withoutHandle(o.view.words, have), anchor = about.chosen ? anchorOf(about) : null;
@@ -1413,9 +1410,9 @@ export async function openQuickAsk(opts = {}) {
   const slot = draftSlotOf(about);
   const carried = joinDraft(opts?.words, getDraft(slot));
   if (carried) setDraft(slot, carried);
-  const have = usableAgents(list);
+  const have = readyAgents(list);
   const named = addressee(carried, have);
-  const agent = named || (opts?.agent && have.includes(opts.agent) ? opts.agent : usualAgent(have));
+  const agent = named || pickAgent(have, list, opts?.agent);
   let mark = agent ? markWords(about.range, agent) : null;
   if (mark) getSelection().removeAllRanges();
   document.querySelectorAll('.selbar').forEach(b => { b.hidden = true; });
@@ -1522,7 +1519,7 @@ export function openAsk({ direct = false, unchosen = false } = {}) {
 
 /** What you wrote is on its way: true if it could be sent. */
 function send(o, words) {
-  const have = usableAgents(knownAgentList() || []);
+  const have = readyAgents(knownAgentList() || []);
   const named = addressee(words, have), agent = named || o.view.agent, say = withoutHandle(words, have);
   if (!say) return false;
   if (!named && !o.turns.length && o.view.two) { askTwo(o, say); return false; }

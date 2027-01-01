@@ -5,7 +5,7 @@ import { addressee, withoutHandle } from '../js/card.js';
 import { h } from '../js/dom.js';
 import { drawWho } from '../js/who.js';
 import { chosenModel, chosenModelLabel, closeModelPicker, openModelPicker } from '../js/models.js';
-import { knownAgentList } from '../js/yours.js';
+import { knownAgentList, pickAgent } from '../js/yours.js';
 import { quoted } from './back.js';
 import { comingBack, NO_AGENT, toAgentsSettings } from '../js/no-agent.js';
 import { makeChoices } from './read-picker.js';
@@ -182,8 +182,7 @@ export function makeAsking(o) {
     return finding ||= (async () => {
       try { agents = await o.agents(); } catch { agents = []; }
       if (dead) return;
-      const last = o.store.get('lastAgent', null);
-      agent = agents.includes(agent) ? agent : agents.includes(last) ? last : agents[0] || null;
+      agent = pickAgent(agents, knownAgentList(), agent);
       if (!agents.length) say(NO_AGENT); else if (notice.querySelector('.no-agent-link')) say('');
       if (team) { team = team.filter((a) => agents.includes(a)); if (team.length < 2 || (both && plan === null)) { agent = team[0] || agent; team = null; } }
       else if ((!both || (preferWork && plan !== null)) && !o.draft && !source && !o.after && !addressee(line.value, agents) && o.store.get('askedTogether', false) === true && agents.length > 1) team = [...agents];

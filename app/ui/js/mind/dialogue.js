@@ -590,13 +590,11 @@ export function dialogue(act) {
       }),
       calls: several && now.two && `${2 * now.two.length} calls`,
     });
-    const none = !!now.agents && !have.length; // nobody chosen: one line explains why and leads to Settings, Agents
-    const allSignedOut = !none && have.length > 0 && agentList.length > 0 && have.every(id => agentList.find(a => a.id === id)?.signedIn === false);
+    const none = !!now.agents && !have.length; // nobody ready: one line explains why (none installed, signed out, or none chosen)
     form.hidden = busy || (none && !line.value.trim());
-    get.hidden = !none && !allSignedOut;
-    if (none || allSignedOut) {
-      const scopeList = allSignedOut ? agentList.filter(a => have.includes(a.id)) : agentList;
-      const nextMsg = toAgentsSettings(() => act.close(), scopeList);
+    get.hidden = !none;
+    if (none) {
+      const nextMsg = toAgentsSettings(() => act.close(), agentList);
       if (get.textContent !== nextMsg.textContent) {
         get.replaceChildren(nextMsg);
         act.grown?.();
