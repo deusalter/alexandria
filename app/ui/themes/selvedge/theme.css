@@ -692,8 +692,14 @@ html[data-theme=selvedge] .sv-run-stitch {
 }
 
 html[data-theme=selvedge] .sv-frame {
-  position: absolute; inset: calc(10 * var(--u)); pointer-events: none;
+  position: absolute; inset: calc(7 * var(--u)) calc(6 * var(--u)); pointer-events: none;
   border: 1px dashed color-mix(in srgb, currentColor 42%, transparent);
+}
+html[data-theme=selvedge] .library .shelf .face.lib-pocket {
+  padding: calc(11 * var(--u)) calc(11 * var(--u));
+}
+html[data-theme=selvedge] :is(.lib-pocket, .cover-only) .sv-frame {
+  inset: calc(5.5 * var(--u)) calc(4.5 * var(--u));
 }
 html[data-theme=selvedge] .st-spine { font-family: var(--f-text); font-weight: 500; }
 html[data-theme=selvedge] .st-title { font-family: var(--f-text); font-weight: 600; line-height: 1.12; }

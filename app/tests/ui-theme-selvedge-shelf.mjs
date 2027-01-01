@@ -67,11 +67,13 @@ try {
     const more = Array.from({ length: ${n} }, (_, i) => {
       const s = base[i % base.length];
       const mine = s.id.startsWith('ms-');
+      const title = i === 1 ? 'The Book of Copperplate Graticules' : (mine ? s.title : titles[i % titles.length]);
       return { ...s, id: (mine ? 'ms-' : 'w-') + 'sv-' + i,
-        title: mine ? s.title : titles[i % titles.length],
+        title,
+        author: i === 1 ? 'Ingrid Vargas' : s.author,
         spineMm: 15 + (i * 7) % 24, heightMm: 185 + (i * 11) % 60,
-        year: 1700 + (i % 240), status: i === 0 ? 'reading' : i % 5 === 0 ? 'read' : 'unread',
-        progress: i === 0 ? 0.35 : 0 };
+        year: 1700 + (i % 240), status: i < 4 ? 'reading' : i % 5 === 0 ? 'read' : 'unread',
+        progress: i < 4 ? 0.35 : 0 };
     });
     A.works.splice(0, A.works.length, ...more);
     if (A.reindex) A.reindex();
@@ -84,6 +86,27 @@ try {
   const checkSpines = (page) => page.evaluate(() => {
     const shelf = document.querySelector('.page.library .shelf.stand');
     const taped = [], untaped = [], bad = [];
+    // Check stitched cover frame (.sv-frame) stays strictly outside title & author on every pictureless cover (including .lib-pocket)
+    for (const face of shelf.querySelectorAll('.st-book.face:not(.offered, .unknown, .st-has-pic)')) {
+      const frame = face.querySelector('.sv-frame');
+      if (!frame || getComputedStyle(frame).display === 'none') continue;
+      const turned = face.style.transform;
+      if (/rotate|skew/.test(turned)) face.style.transform = turned.replace(/rotate\([^)]*\)|skewX\([^)]*\)/g, '');
+      const fr = frame.getBoundingClientRect();
+      for (const who of ['.st-title', '.st-author']) {
+        const el = face.querySelector(who);
+        if (!el || !el.textContent.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const tr = range.getBoundingClientRect();
+        if (!tr.width || !tr.height) continue;
+        const pad = 1.5;
+        if (tr.left < fr.left + pad || tr.right > fr.right - pad || tr.top < fr.top + pad || tr.bottom > fr.bottom - pad) {
+          bad.push(`sv-frame meets ${who} on cover ${face.id} ("${el.textContent.trim().slice(0, 28)}"): text=[${Math.round(tr.left)},${Math.round(tr.top)},${Math.round(tr.right)},${Math.round(tr.bottom)}] vs frame=[${Math.round(fr.left)},${Math.round(fr.top)},${Math.round(fr.right)},${Math.round(fr.bottom)}]`);
+        }
+      }
+      face.style.transform = turned;
+    }
     for (const b of shelf.querySelectorAll('.st-book:not(.face, .offered, .unknown, .lib-stack)')) {
       const turned = b.style.transform;
       if (/rotate|skew/.test(turned)) b.style.transform = turned.replace(/rotate\([^)]*\)|skewX\([^)]*\)/g, '');
