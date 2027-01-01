@@ -395,7 +395,7 @@ try {
         await page.mouse.wheel(0, 700);
         await waitScrollQuiet(page, 350);
       }
-      const reachedCh3 = await page.evaluate((id2, id3) => {
+      const reachedCh3 = await page.evaluate(([id2, id3]) => {
         const s = document.querySelector('.page-run').getBoundingClientRect();
         const vis = [...document.querySelectorAll('.book [data-block]')].filter((el) => {
           const r = el.getBoundingClientRect();
@@ -407,7 +407,7 @@ try {
           visCount: vis.length,
           activeId: window.AX.state.page.flow.active?.id || '',
         };
-      }, ch2Id, ch3Id);
+      }, [ch2Id, ch3Id]);
       must(reachedCh3.hasCh2 && reachedCh3.hasCh3 && reachedCh3.visCount >= 2, `next chapters did not come after bottom drag: ${JSON.stringify(reachedCh3)}`);
 
       // Case 5: 20 seeded random jumps with returns across the long chapter.
