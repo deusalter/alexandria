@@ -46,7 +46,7 @@ try {
     page.on('pageerror', e => errors.push(e.message));
     await page.clock.setFixedTime('2028-06-15T12:00:00');
     await page.addInitScript(() => addEventListener('message', e => e.data?.type === 'graph.ready' && (window.isReady = true)));
-    await page.goto(`${srv.baseUrl}/ui/graphs/${name}/index.html?embed=1&hosted=1&calm=0`, { waitUntil: 'commit' });
+    await page.goto(`${srv.baseUrl}/ui/graphs/${name}/index.html?embed=1&hosted=1&calm=0&hour=12`, { waitUntil: 'commit' });
     await page.waitForFunction(() => window.isReady);
     must(!errors.length, errors.join(' | '));
     return page;
