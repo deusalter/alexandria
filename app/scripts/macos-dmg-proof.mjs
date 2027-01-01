@@ -657,7 +657,15 @@ try {
   const dayThemeSource = await appInst.evaluate(({ nativeTheme }) => nativeTheme.themeSource);
   assert.equal(dayThemeSource, 'light', 'macOS nativeTheme.themeSource must follow day mode');
 
-  // 10. Full screen check (and verify html.desktop-fullscreen collapses traffic-light clearance for #head, #rail-corner, and #rail-edge).
+  // 10. Full screen check (and verify html.desktop-fullscreen collapses traffic-light clearance for #head, #rail-corner, and #rail-edge,
+  //     and leaving full screen restores the pre-fullscreen bounds within the current display workArea).
+  const beforeFs = await appInst.evaluate(({ BrowserWindow, screen }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    if (!win) return null;
+    const b = win.getBounds();
+    const disp = screen.getDisplayMatching(b) || screen.getPrimaryDisplay();
+    return { bounds: b, workArea: disp.workArea || disp.bounds };
+  });
   await appInst.evaluate(({ BrowserWindow }) => {
     const win = BrowserWindow.getAllWindows()[0];
     if (win) win.setFullScreen(true);
@@ -706,6 +714,32 @@ try {
     if (win) win.setFullScreen(false);
   });
   await page.waitForFunction(() => !document.documentElement.classList.contains('desktop-fullscreen'), null, { timeout: 20000, polling: 50 });
+  await page.waitForTimeout(150);
+  const afterFs = await appInst.evaluate(({ BrowserWindow, screen }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    if (!win) return null;
+    const b = win.getBounds();
+    const disp = screen.getDisplayMatching(b) || screen.getPrimaryDisplay();
+    return { bounds: b, workArea: disp.workArea || disp.bounds };
+  });
+  console.log('macOS bounds before/after fullscreen:', { beforeFs, afterFs });
+  assert.ok(beforeFs && afterFs, 'Expected window bounds before and after fullscreen');
+  assert.ok(
+    afterFs.bounds.width <= afterFs.workArea.width && afterFs.bounds.height <= afterFs.workArea.height,
+    `Leaving fullscreen must never exceed display workArea: ${JSON.stringify(afterFs)}`
+  );
+  assert.ok(
+    afterFs.bounds.x >= afterFs.workArea.x
+      && afterFs.bounds.x + afterFs.bounds.width <= afterFs.workArea.x + afterFs.workArea.width
+      && afterFs.bounds.y >= afterFs.workArea.y
+      && afterFs.bounds.y + afterFs.bounds.height <= afterFs.workArea.y + afterFs.workArea.height,
+    `Leaving fullscreen must keep the whole window inside the display workArea: ${JSON.stringify(afterFs)}`
+  );
+  assert.ok(
+    Math.abs(afterFs.bounds.width - Math.min(beforeFs.bounds.width, afterFs.workArea.width)) <= 2
+      && Math.abs(afterFs.bounds.height - Math.min(beforeFs.bounds.height, afterFs.workArea.height)) <= 2,
+    `Leaving fullscreen must restore pre-fullscreen size: before=${JSON.stringify(beforeFs.bounds)} after=${JSON.stringify(afterFs.bounds)}`
+  );
 
   // 10b. Search overlay: verify .fi-field clears macOS traffic lights and is no-drag.
   if (await page.evaluate(() => document.documentElement.dataset.railFolded === 'true' && document.documentElement.dataset.railPeek !== 'true')) {
@@ -722,18 +756,31 @@ try {
   await page.waitForTimeout(300);
   const searchMetrics = await page.evaluate(() => {
     const finder = document.getElementById('finder');
+    const sheet = finder?.querySelector('.fi-sheet');
     const field = finder?.querySelector('.fi-field');
     const input = field?.querySelector('input');
+    const fr = field ? field.getBoundingClientRect() : null;
+    const sr = sheet ? sheet.getBoundingClientRect() : null;
     return {
-      fieldLeft: field ? field.getBoundingClientRect().left : 0,
-      inputLeft: input ? input.getBoundingClientRect().left : 0,
+      innerWidth: window.innerWidth,
+      fieldLeft: fr ? Math.round(fr.left) : 0,
+      fieldTop: fr ? Math.round(fr.top) : 0,
+      sheetRight: sr ? Math.round(sr.right) : 0,
+      inputLeft: input ? Math.round(input.getBoundingClientRect().left) : 0,
       finderDrag: finder ? getComputedStyle(finder).webkitAppRegion : '',
       fieldDrag: field ? getComputedStyle(field).webkitAppRegion : '',
       inputDrag: input ? getComputedStyle(input).webkitAppRegion : '',
     };
   });
   console.log('macOS Search metrics:', searchMetrics);
-  assert.ok(searchMetrics.fieldLeft >= 96, `Expected Search .fi-field left >= 96 to clear traffic lights, got ${searchMetrics.fieldLeft}`);
+  assert.ok(
+    searchMetrics.fieldLeft >= 96 || searchMetrics.fieldTop >= 44,
+    `Expected Search .fi-field to clear traffic lights (left >= 96 or top >= 44), got ${JSON.stringify(searchMetrics)}`
+  );
+  assert.ok(
+    searchMetrics.sheetRight <= searchMetrics.innerWidth + 1,
+    `Expected Search .fi-sheet to fit inside window width, got ${JSON.stringify(searchMetrics)}`
+  );
   assert.equal(searchMetrics.finderDrag, 'no-drag', 'Search overlay must be no-drag');
   assert.equal(searchMetrics.fieldDrag, 'no-drag', 'Search field must be no-drag');
   assert.equal(searchMetrics.inputDrag, 'no-drag', 'Search input must be no-drag');

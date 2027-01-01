@@ -219,7 +219,10 @@ try {
     });
 
     for (const mode of ['scrolled', 'turned']) {
-      if (mode === 'turned') {
+      if (mode === 'scrolled' && (await page.locator('.reading-host.turning').count())) {
+        await page.keyboard.press('p');
+        await page.locator('.reading-host:not(.turning)').waitFor();
+      } else if (mode === 'turned' && !(await page.locator('.reading-host.turning').count())) {
         await page.keyboard.press('p');
         await page.locator('.reading-host.turning').waitFor();
       }
@@ -338,7 +341,7 @@ try {
     // Open Epilogue directly in facing pages (the exact reviewer repro) and verify reading time in Epilogue, in Orin before it, and on the last page.
     await p3.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#reader/t-tr-3`);
     await p3.locator('.book [data-block="t-tr-3:1"]').waitFor();
-    await p3.keyboard.press('p');
+    if (!(await p3.locator('.reading-host.turning').count())) await p3.keyboard.press('p');
     await p3.locator('.reading-host.turning').waitFor();
     await p3.locator('.read-time').waitFor();
 
@@ -431,7 +434,7 @@ try {
     p2.setDefaultTimeout(process.env.CI ? 20000 : 10000);
     await p2.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#reader/t-long-1`);
     await p2.locator('.book [data-block="t-long-1:1"]').waitFor();
-    await p2.keyboard.press('p');
+    if (!(await p2.locator('.reading-host.turning').count())) await p2.keyboard.press('p');
     await p2.locator('.reading-host.turning').waitFor();
 
     // Jump to the last block, ensure book-end stands on a new spread (tail > 0), and turn onto the other-books opening.

@@ -289,10 +289,11 @@ const putDown = () => {
 // The card stands on the right and the line at the foot: what the graph shows you comes into the rest. By night its key is dark.
 const speaks = () => (G.ready ? G.api() : null);
 function openNode(hash, id, message = {}) {
+  const pre = G.api()?.beforeView?.();
   pendingOpenSnap = {
     gid: G.gid,
-    view: message.view !== undefined ? message.view : (G.api()?.view?.() ?? null),
-    away: message.away !== undefined ? !!message.away : !!G.api()?.away?.(),
+    view: message.view !== undefined ? message.view : (pre ? pre.view : (G.api()?.view?.() ?? null)),
+    away: message.away !== undefined ? !!message.away : (pre ? !!pre.away : !!G.api()?.away?.()),
     selected: null,
     flashId: id,
     day: days ? days.now() : null,
@@ -327,10 +328,13 @@ const cornerKeep = stage => {
 const room = gid => {
   const stage = document.querySelector('.graph-stage')?.getBoundingClientRect(),
     foot = document.querySelector('.gfoot')?.getBoundingClientRect();
+  const r = card ? card.room() : 0;
+  const leftCard = card?.side?.() === 'left';
   G.post({
     type: 'graph.control',
     op: 'room',
-    right: card ? card.room() : 0,
+    left: leftCard ? r : 0,
+    right: leftCard ? 0 : r,
     bottom: foot?.height ? Math.ceil(stage.bottom - foot.top) + 4 : 64,
     line: foot?.height ? Math.ceil(foot.right - stage.left) + 4 : 0,
     night: isNight(),
@@ -389,14 +393,21 @@ window.addEventListener('message', ev => {
   }
   if (!G.shown || !card) return;
   if (m.type === 'graph.select') {
-    if (m.node) card.node(m.node);
-    else card.close();
+    if (m.node) {
+      let stageAt = null;
+      if (m.at && Number.isFinite(m.at.x) && Number.isFinite(m.at.y) && G.frame) {
+        const fb = G.frame.getBoundingClientRect();
+        const sb = document.querySelector('.graph-stage')?.getBoundingClientRect();
+        if (sb) stageAt = { x: fb.left - sb.left + m.at.x, y: fb.top - sb.top + m.at.y };
+      }
+      card.node(m.node, { at: stageAt, refresh: Boolean(m.refresh) });
+    } else card.close();
     state.about = m.node ? { ref: m.node.id, title: m.node.title } : null; // Ask is about it
     if (m.node) days?.chose(m.node.id);
     else if (old && !askOpen() && !G.api()?.away?.()) scheduleChange(null);
   } else if (m.type === 'graph.link') {
     const { source, target } = m.link;
-    card.link(m.link);
+    card.link(m.link, { refresh: Boolean(m.refresh) });
     state.about = { refs: [source.id, target.id], title: `${source.title}, ${target.title}` };
   }
   if (m.type === 'graph.found') find.found(m);
@@ -1014,6 +1025,7 @@ export function mount(main, route, app) {
     openNode,
     index: () => (G.gid && G.frames[G.gid] && G.frames[G.gid].index) || [],
     onCloseFocus: () => graphRest()?.focus({ preventScroll: true }),
+    onSide: () => room(),
   });
   find = bare ? null : parts.graphFind(line, tell);
   let tall = 0; // the line is higher in a large window, and in some themes

@@ -57,6 +57,21 @@ await check('in German a noun is no name', () => {
   const t = 'Effi ging nach Berlin. Die Mutter sah aus dem Fenster in den Garten. Effi sagte: „Der Abend ist schön.“ Das Haus lag in der Sonne, und die Tür stand offen. Frau Kruse kam mit dem Huhn. In Berlin war der Regen. Aus Berlin kam ein Brief für Effi, sagte Frau Kruse, und dann sagte Effi nichts. Der Wagen fuhr nach Berlin.', c = cast([t, t]); equal([names(c, 'people').sort(), names(c, 'places')], [['Effi', 'Frau Kruse'], ['Berlin']], 'only names');
 });
 await check('a thread is offered, never put down', () => { const sea = 'He walked by the water for an hour and thought of nothing. ', c = cast([sea + 'In the shop there was a doubloon. The doubloon was heavy.', sea, sea + 'He kept the doubloon in his shoe, and the doubloon hurt.', sea, sea + 'Then the doubloon was gone. A doubloon is easily lost.']); equal([c.offered.map((o) => o.name), names(c, 'threads')], [['doubloon'], []], 'offered'); equal(cast([sea + 'the doubloon', sea, 'the doubloon the doubloon', sea, 'the doubloon a doubloon'], { not: ['doubloon'] }).offered, [], 'not when you have said no'); });
+await check('common words and plain verbs are never offered as threads', () => {
+  const pad = 'A cold wind moved across the harbour while a lantern hung by the wooden post. ';
+  const verbHeavy = [
+    pad + 'The man came down the quay. The boat came in. The rain came at dusk. The wind rose and the bell rang. The dog barked and the rope snapped. On the shelf lay a compass. The compass was brass.',
+    pad + 'Nothing moved on the quay.',
+    pad + 'The boy came back before noon. The tide came fast. The fog came over the pier. The storm fell and the door creaked. His sister waited while he kept the compass in his coat, and the compass was cold.',
+    pad + 'The town slept under grey clouds.',
+    pad + 'The ship came home at last. The letter came too late. The winter came early. The snow fell and the lamp flickered. Then the compass was gone. A compass is easily lost.',
+  ];
+  const offered = cast(verbHeavy).offered.map((o) => o.name);
+  for (const bad of ['came', 'rose', 'rang', 'fell', 'barked', 'snapped', 'creaked', 'waited', 'flickered', 'man', 'boat', 'rain', 'wind', 'ship', 'winter', 'time', 'way']) {
+    ok(!offered.includes(bad), `plain verb or common word offered as thread: ${bad} (${offered.join(', ')})`);
+  }
+  ok(offered.includes('compass'), `concrete motif should still be offered: ${offered.join(', ')}`);
+});
 await check('nothing at all, and no text, are no trouble', () => { equal(castOf([]), { lines: [], perhaps: [], offered: [] }, 'none'); equal(cast(['', '   ', '123 -- ***']).lines, [], 'empty'); });
 
 // ---- kept, and asked for ----

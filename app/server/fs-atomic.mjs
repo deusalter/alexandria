@@ -755,6 +755,15 @@ export function todayIso(d = new Date()) {
   return `${y}-${m}-${day}`;
 }
 
+let lastIsoMs = 0;
+/** Current UTC ISO timestamp with millisecond precision, strictly increasing across rapid calls. */
+export function nowIsoMs() {
+  const now = Date.now();
+  if (now < lastIsoMs - 1000) lastIsoMs = now;
+  else lastIsoMs = now > lastIsoMs ? now : lastIsoMs + 1;
+  return new Date(lastIsoMs).toISOString();
+}
+
 const NO_SPACES = /[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff66-\uff9f\u{20000}-\u{323af}]/u;
 /** Words between spaces; in a script that has none (Chinese, Japanese, Thai) as the Studio counts them. */
 export function wordCount(textOrArr) {

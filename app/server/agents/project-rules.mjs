@@ -2,11 +2,11 @@
 import { companion, describeSkill, requestedSkills, skillFile } from './project-skills.mjs';
 import fs from 'node:fs/promises';
 import { filesOf, learnNoteRules, noteFileIds } from '../notes/moved-outside.mjs';
-import { isFolderAllowedForAgents, isNoteAllowedForAgents } from '../notes/privacy.mjs';
+import { evaluateAgentAccess, isFolderAllowedForAgents, isNoteAllowedForAgents } from '../notes/privacy.mjs';
 import { atomicWriteJson, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
-import { setExclusion, getExclusions, loadArchiveExclusionMap, matchExclusion } from '../memory/privacy.mjs';
+import { setExclusion, exclusionsForAgents, loadArchiveExclusionMap, matchExclusion } from '../memory/privacy.mjs';
 import { readAllowedLinkedNote } from '../memory/linked-notes.mjs';
 import { ensureNoteIndexReady } from '../notes/index-db.mjs';
 import { getNote, validateRelPath } from '../notes/store.mjs';
@@ -188,16 +188,21 @@ async function applicable(dir, anchor, discover = false) {
 }
 
 export async function ruleReader(dir) {
-  const exclusions = await getExclusions(dir), map = exclusions.items.length ? await loadArchiveExclusionMap(dir) : null;
+  const exclusions = await exclusionsForAgents(dir), map = exclusions.items.length ? await loadArchiveExclusionMap(dir) : null;
   const lookupCtx = { lookup: null };
+  const folderAllowed = (rel) => {
+    const folder = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+    return evaluateAgentAccess(exclusions, folder, { isFolder: true }).allowed
+      && !matchExclusion(exclusions, folder ? `note-folder:${folder}` : 'note-folder:.', { kind: 'note-folder' }, map);
+  };
   return async (rule, file) => {
     if (rule.work && matchExclusion(exclusions, rule.work, { manuscriptId: rule.work }, map)) return null;
-    if (rule.skill && !await openFolder(dir, rule.path)) return null;
+    if (rule.skill && !folderAllowed(rule.path)) return null;
     const { note } = await readAllowedLinkedNote(dir, rule.path, exclusions, map, { lookupCtx });
     if (note?.path !== rule.path || (note.rev !== rule.rev && !(rule.once && !rule.rev))) return null;
     if (file === undefined) return note;
     const path = rule.skill && companion(rule.path, file);
-    if (!path || !await openFolder(dir, path)) return null;
+    if (!path || !folderAllowed(path)) return null;
     const other = await readAllowedLinkedNote(dir, path, exclusions, map, { lookupCtx });
     if (other.notFound && /\.txt$/i.test(path)) {
       const copy = await readAllowedLinkedNote(dir, path + '.md', exclusions, map, { lookupCtx });

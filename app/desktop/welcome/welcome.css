@@ -350,3 +350,52 @@ html.desktop-mac .sheet, html.desktop-win .sheet {
   color: var(--accent);
   flex-shrink: 0;
 }
+
+.backup-entry {
+  margin-top: var(--s-4);
+}
+
+.backup-link {
+  font-family: var(--f-label);
+  color: var(--ground-soft, var(--ink-soft));
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  padding: var(--s-1) 0;
+  transition: color var(--m-1) var(--ease, ease);
+}
+
+.backup-link:hover:not(:disabled) {
+  color: var(--ground-ink, var(--ink));
+}
+
+.backup-link:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.backup-found {
+  margin-top: var(--s-2);
+}
+
+.backup-found[hidden] {
+  display: none;
+}
+
+.backup-meta {
+  font-family: var(--f-label);
+  color: var(--ground-soft, var(--ink-soft));
+  flex-shrink: 0;
+}
+
+.backup-use-free {
+  font-family: var(--f-label);
+  color: var(--ground-ink, var(--ink));
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  margin-left: var(--s-2);
+}
+
+.recent-item.is-newer:disabled {
+  opacity: 0.65;
+  cursor: default;
+}

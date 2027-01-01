@@ -160,7 +160,7 @@ await check('scroll, hold, Alt+P, turn forward and back over five chapters: faci
   };
 
   // --- Walk 1: Cold scrolled open -> scroll -> hold during idle -> Alt+P -> turn forward & back across 5 chapters ---
-  const p = await t.page(M + '42', { w: 1920, h: 1080, query: '?theme=mordant&light=day', init: keepsNoStateOrCounts });
+  const p = await t.page(M + '42', { w: 1920, h: 1080, query: '?theme=mordant&light=day', init: keepsNoStateOrCounts, scroll: true });
   await p.evaluate(() => document.fonts.ready);
   await settle(p);
 
@@ -185,7 +185,7 @@ await check('scroll, hold, Alt+P, turn forward and back over five chapters: faci
   await p.close();
 
   // --- Walk 2: Fresh opening of the same book (compare every number against Walk 1) ---
-  const fresh = await t.page(M + '42', { w: 1920, h: 1080, query: '?theme=mordant&light=day', init: keepsNoStateOrCounts });
+  const fresh = await t.page(M + '42', { w: 1920, h: 1080, query: '?theme=mordant&light=day', init: keepsNoStateOrCounts, scroll: true });
   await fresh.evaluate(() => document.fonts.ready);
   await fresh.waitForFunction(() => AX.state.page.bookPages?.complete, null, { timeout: 25000 });
   await settle(fresh);
@@ -215,7 +215,7 @@ await check('scrolled reading after a hold never moves the shown page number bac
   });
 
   // Cold scrolled open on ch 42 (Mordant day 1920x1080, the exact review repro), scroll a little, wait for idle hold.
-  const p = await t.page(M + '42', { w: 1920, h: 1080, query: '?theme=mordant&light=day', init: keepsNoStateOrCounts });
+  const p = await t.page(M + '42', { w: 1920, h: 1080, query: '?theme=mordant&light=day', init: keepsNoStateOrCounts, scroll: true });
   await p.evaluate(() => document.fonts.ready);
   await settle(p);
   await p.evaluate(() => { document.querySelector('.page-run').scrollBy(0, 260); });
@@ -281,7 +281,7 @@ await check('scrolled reading after a hold never moves the shown page number bac
 });
 
 await check('closing while a scrolled chapter count is held caches and reopens with the measured count, never the held one', async () => {
-  const p = await t.page(M + '42', { w: 1920, h: 1080, query: '?theme=mordant&light=day', init: keepsNothing });
+  const p = await t.page(M + '42', { w: 1920, h: 1080, query: '?theme=mordant&light=day', init: keepsNothing, scroll: true });
   await p.evaluate(() => document.fonts.ready);
   await settle(p);
   await p.evaluate(() => { document.querySelector('.page-run').scrollBy(0, 420); });
@@ -296,7 +296,7 @@ await check('closing while a scrolled chapter count is held caches and reopens w
   await p.close();
 
   // Reopen ch 42 using the cached counts saved on close.
-  const reopened = await t.page(M + '42', { w: 1920, h: 1080, query: '?theme=mordant&light=day', init: keepsNothing });
+  const reopened = await t.page(M + '42', { w: 1920, h: 1080, query: '?theme=mordant&light=day', init: keepsNothing, scroll: true });
   await reopened.evaluate(() => document.fonts.ready);
   await settle(reopened);
   const reopenedPos = await reopened.evaluate(() => {

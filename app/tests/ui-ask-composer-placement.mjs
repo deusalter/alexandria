@@ -289,7 +289,7 @@ try {
     const state = await page.evaluate(() => {
       const form = document.querySelector('.dl-leaf .dl-form');
       const get = document.querySelector('.dl-leaf .dl-get');
-      const close = document.querySelector('.dl-leaf .dl-close');
+      const close = document.querySelector('.dl-leaf .lf-close');
       const gr = get.getBoundingClientRect();
       const cr = close.getBoundingClientRect();
       return {
@@ -343,7 +343,7 @@ try {
         await page.click('.read-foot button:text-is("Pages")');
         await page.waitForSelector('.reading-host.turning .book [data-block]');
       } else if (c.mode === 'scrolled' && isTurned) {
-        await page.click('.read-foot button:text-is("Scroll")');
+        await page.click('.read-foot button:text-is("Pages")');
         await page.waitForSelector('.reading-host:not(.turning) .book [data-block]');
       }
 
@@ -450,7 +450,7 @@ try {
     await page.goto(`${base}/ui/index.html?fresh&theme=legenda&light=night#reader/${textId}`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.book [data-block]');
     if (await page.locator('.reading-host.turning').count()) {
-      await page.click('.read-foot button:text-is("Scroll")');
+      await page.click('.read-foot button:text-is("Pages")');
       await page.waitForSelector('.reading-host:not(.turning) .book [data-block]');
     }
     await selectSentence(1);

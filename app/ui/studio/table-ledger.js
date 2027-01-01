@@ -83,7 +83,7 @@ export function collectOpenMarks(chapters, texts, plansByN, msId, stoppedN, dism
     askRe.lastIndex = 0;
     const found = [], seenMark = new Map();
     while ((m = askRe.exec(raw))) {
-      const body = m[1].replace(/\s+/g, ' ').trim();
+      const body = cleanExcerpt(m[1], 120);
       if (!body) continue;
       const occ = (seenMark.get(body) || 0) + 1;
       seenMark.set(body, occ);
@@ -95,11 +95,11 @@ export function collectOpenMarks(chapters, texts, plansByN, msId, stoppedN, dism
     const plan = plansByN.get(n);
     const seenQ = new Map();
     const qs = (plan?.questions || []).map((q, qIndex) => {
-      const clean = String(q || '').trim();
+      const clean = cleanExcerpt(q, 120);
       if (!clean) return null;
       const occ = (seenQ.get(clean) || 0) + 1;
       seenQ.set(clean, occ);
-      return { key: digestKey(`open:plan:${n}:${occ}:${clean}`), n, qIndex, text: clean, rawOffset: null, kind: 'plan' };
+      return { key: digestKey(`open:plan:${n}:${occ}:${clean}`), n, qIndex, text: cleanExcerpt(clean, 240), rawOffset: null, kind: 'plan' };
     }).filter(Boolean);
     for (const it of qs.reverse()) {
       if (!dismissed?.has(it.key)) items.push(it);
@@ -233,7 +233,7 @@ export function renderLedgerView(ledgerCol, root, { msId, stoppedN, draft, plans
 }
 
 /** Render Section 6: Other projects (scaled piles) + New and Bring in. */
-export function renderProjectsFooterView(projectsFooter, root, { msId, projectsList, fallbackManuscripts }) {
+export function renderProjectsFooterView(projectsFooter, root, { msId, projectsList, fallbackManuscripts, sources = null }) {
   const list = projectsList?.length ? projectsList : (fallbackManuscripts || []).map((m) => ({ id: m.id, chosenWorkId: m.id, title: m.title, totalWords: m.words || 0, works: [m] }));
   const others = list.filter((p) => p.notesOnly || (p.id !== msId && p.chosenWorkId !== msId && !p.works?.some((w) => w.id === msId)));
   const myProj = list.find((p) => p.works?.some((w) => w.id === msId));
@@ -262,7 +262,7 @@ export function renderProjectsFooterView(projectsFooter, root, { msId, projectsL
       'a',
       { class: `tb-proj-pile ${p.isThought ? 'is-slip' : 'is-paper'} ${p.isThought ? '' : `layers-${projectLayersOf(p.words)}`}`.trim(), href: p.href },
       h('span', { class: 'tb-proj-name' }, p.title),
-      p.lastLine ? h('span', { class: 'tb-proj-line' }, renderFormattedInline(p.lastLine, { maxChars: 92, open: true })) : null
+      p.lastLine ? h('span', { class: 'tb-proj-line' }, renderFormattedInline(p.lastLine, { maxChars: 92, open: true, sources })) : null
     )))
   );
 }
