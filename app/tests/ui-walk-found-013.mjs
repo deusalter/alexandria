@@ -29,7 +29,7 @@ try {
   const headers = { 'X-Alexandria-Token': srv.token };
 
   // Seed Moby-Dick with enough text in chapter 1 to span multiple pages, plus chapter 2
-  const longParas = Array.from({ length: 34 }, (_, i) =>
+  const longParas = Array.from({ length: 48 }, (_, i) =>
     `Paragraph ${i + 1}: Call me Ishmael. Whenever I find myself growing grim about the mouth and a damp drizzly November settles in my soul, I quietly take to the ship and steer across the wide grey harbour bar toward open water.`,
   );
   const { work: moby } = await importEpubApi(
@@ -254,7 +254,11 @@ try {
   await runner.check('4. Graph: press a node, open it, Back -> graph returns full-size (not shrunk beside an absent card)', async () => {
     await page.evaluate(() => { location.hash = '#graph'; });
     await page.waitForSelector('#graph-host[data-state="ready"]', { timeout: 20000 });
-    await page.waitForTimeout(300);
+    await page.waitForFunction(() => {
+      const f = document.querySelector('#graph-host iframe.graph-frame:not([hidden])');
+      const a = f?.contentWindow?.graph?.atlas;
+      return a && !a.moving && !a.travels && a.nodes?.length > 0;
+    }, null, { timeout: 15000 });
 
     const beforeView = await page.evaluate(() => {
       const f = document.querySelector('#graph-host iframe.graph-frame:not([hidden])');
@@ -262,12 +266,23 @@ try {
     });
     assert.ok(beforeView && beforeView.k > 0, `expected initial Atlas view: ${JSON.stringify(beforeView)}`);
 
-    // Select a node (opening its card beside the graph, which shrinks Atlas into room())
-    await page.evaluate((id) => {
+    // Click the Moby-Dick node on the Atlas canvas so its card opens beside the graph (shrinking Atlas into room())
+    const nodePt = await page.evaluate((id) => {
       const f = document.querySelector('#graph-host iframe.graph-frame:not([hidden])');
-      f.contentWindow.postMessage({ type: 'graph.control', op: 'go', id }, '*');
+      const rect = f.getBoundingClientRect();
+      const a = f.contentWindow.graph.atlas;
+      const idx = a.nodes.findIndex(n => (n.ref || n.id) === id);
+      if (idx < 0) return null;
+      return { x: rect.left + a.X(idx), y: rect.top + a.Y(idx) };
     }, moby.id);
+    assert.ok(nodePt, 'could not locate Moby-Dick node on Atlas canvas');
+    await page.mouse.click(nodePt.x, nodePt.y);
     await page.waitForSelector('.gc:not([hidden]) .mbt.main', { timeout: 10000 });
+    await page.waitForFunction(() => {
+      const f = document.querySelector('#graph-host iframe.graph-frame:not([hidden])');
+      const a = f?.contentWindow?.graph?.atlas;
+      return a && !a.travels;
+    }, null, { timeout: 10000 });
 
     // Open the node from its card, then press Back
     await page.click('.gc .mbt.main');
@@ -276,7 +291,11 @@ try {
     await page.click('#back');
     await page.waitForFunction(() => location.hash.startsWith('#graph'), null, { timeout: 10000 });
     await page.waitForSelector('#graph-host[data-state="ready"]', { timeout: 15000 });
-    await page.waitForTimeout(350);
+    await page.waitForFunction(() => {
+      const f = document.querySelector('#graph-host iframe.graph-frame:not([hidden])');
+      const a = f?.contentWindow?.graph?.atlas;
+      return a && !a.travels;
+    }, null, { timeout: 10000 });
 
     const afterState = await page.evaluate(() => {
       const f = document.querySelector('#graph-host iframe.graph-frame:not([hidden])');
@@ -287,39 +306,55 @@ try {
       };
     });
     assert.equal(afterState.cardHidden, true, 'card should be closed after returning from Open');
-    assert.ok(afterState.view && Math.abs(afterState.view.k - beforeView.k) / beforeView.k < 0.08,
-      `graph must return at full-window scale (${beforeView.k.toFixed(3)}), not shrunk (${afterState.view?.k?.toFixed?.(3)})`);
+    assert.ok(
+      afterState.view && Math.abs(afterState.view.k - beforeView.k) / beforeView.k < 0.05 && Math.abs(afterState.view.x - beforeView.x) < 12,
+      `graph must return at full-window view (${JSON.stringify(beforeView)}), not shrunk (${JSON.stringify(afterState.view)})`,
+    );
   });
 
   await runner.check('5. Reader foot "Back to p. X" matches the page number "X of N" shown before jumping', async () => {
-    // Also verify in Mordant day at 1280x800
+    // Verify in Mordant day at 1280x800 (turned pages)
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(`${liveBase}/ui/index.html?nohint&theme=mordant&light=day&nav=left#reader/${ch1.id}`, { waitUntil: 'load' });
     await page.waitForSelector('.page.reader .blk', { timeout: 15000 });
 
-    // Scroll down several pages so the foot reads a page number >= 3
-    await page.evaluate(() => {
-      const scroller = document.querySelector('.page-run');
-      if (scroller) scroller.scrollTop = Math.floor(scroller.scrollHeight * 0.45);
-    });
+    // Turn pages forward so the foot shows a page number >= 2 while plenty of chapter remains
+    for (let i = 0; i < 2; i++) {
+      await page.keyboard.press('ArrowRight');
+      await page.waitForTimeout(150);
+    }
     await page.waitForFunction(() => {
-      const txt = document.querySelector('.read-count')?.textContent || '';
+      const txt = document.querySelector('.read-n')?.textContent || '';
       const m = /^(\d[\d,]*)\s+of\s+/.exec(txt.trim());
       return m && Number(m[1].replace(/,/g, '')) >= 2;
     }, null, { timeout: 10000 });
 
-    const beforeCount = (await page.locator('.read-count').innerText()).trim();
+    const beforeCount = (await page.locator('.read-n').innerText()).trim();
     const shownPage = /^(\d[\d,]*)\s+of\s+/.exec(beforeCount)?.[1];
     assert.ok(shownPage, `expected "X of N" page count, got: ${beforeCount}`);
 
-    // Jump to Chapter 2 so "Back to ..." appears in the foot
+    // (a) Jump directly to Chapter 2 -> foot "Back to p. X" matches shownPage
     await page.evaluate((cid) => { location.hash = '#reader/' + cid; }, ch2.id);
     await page.waitForSelector('.way-back', { timeout: 10000 });
-    const wayBack = await page.evaluate(() => {
+    const wayBackDirect = await page.evaluate(() => {
       const b = document.querySelector('.way-back');
       return { text: b?.textContent?.trim() || '', full: b?.dataset?.full || '', short: b?.dataset?.short || '' };
     });
-    assert.equal(wayBack.short, `Back to p. ${shownPage}`, `short Back-to label must match shown page ${shownPage}: ${JSON.stringify(wayBack)}`);
+    assert.equal(wayBackDirect.short, `Back to p. ${shownPage}`, `direct jump Back-to must match shown page ${shownPage}: ${JSON.stringify(wayBackDirect)}`);
+
+    // (b) Return to saved page, leave to Notes, then visit a passage in Chapter 2 -> foot "Back to p. X" still matches shownPage
+    await page.click('.way-back');
+    await page.waitForFunction((pg) => (document.querySelector('.read-n')?.textContent || '').trim().startsWith(pg + ' of '), shownPage, { timeout: 10000 });
+    await page.evaluate(() => { location.hash = '#human-memory/n/Atlas%2FDockside.md'; });
+    await page.waitForSelector('.sheet', { timeout: 10000 });
+    const ch2Block = ch2.blocks[0];
+    await page.evaluate(({ cid, bid }) => { location.hash = `#reader/${cid}?at=${encodeURIComponent(bid)}`; }, { cid: ch2.id, bid: ch2Block.id });
+    await page.waitForSelector('.way-back', { timeout: 10000 });
+    const wayBackVisit = await page.evaluate(() => {
+      const b = document.querySelector('.way-back');
+      return { text: b?.textContent?.trim() || '', full: b?.dataset?.full || '', short: b?.dataset?.short || '' };
+    });
+    assert.equal(wayBackVisit.short, `Back to p. ${shownPage}`, `visit-from-Notes Back-to must match shown page ${shownPage}: ${JSON.stringify(wayBackVisit)}`);
   });
 
   if (errors.length) {

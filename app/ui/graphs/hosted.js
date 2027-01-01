@@ -461,7 +461,8 @@ export function hosted(g) {
     }
     beside();
     if (back && before) {
-      g.giveBack(before.view);
+      if (!before.away) g.whole();
+      else g.giveBack(before.view);
       away = before.away;
     }
     const returned = back && before && !away;

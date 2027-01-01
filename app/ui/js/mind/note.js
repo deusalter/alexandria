@@ -1372,8 +1372,11 @@ export async function note(P, at) {
   if (!P.beside && justMade(P.path)) body.start();
   P.leave = () => (document.activeElement === title ? unnamed() : body.close()); // Esc, wherever you are in it
   if (!P.path) {
-    title.focus({ preventScroll: true });
-    title.select();
+    if (prefilledName) body.start();
+    else {
+      title.focus({ preventScroll: true });
+      title.select();
+    }
   }
   /** To a heading or a block of this note. */
   function arrive(at) {
@@ -1466,7 +1469,7 @@ export async function note(P, at) {
     },
   };
   if (mine) save();
-  const safe = () => (P.path ? body.text() === saved : blank(body.text()) && !fileName(title.value));
+  const safe = () => (P.path ? body.text() === saved : blank(body.text()) && (!fileName(title.value) || (prefilledName && !nameEdited)));
   const done = keeps(() =>
     inTurn(async () => {
       clearTimeout(timer);
@@ -1497,14 +1500,14 @@ export async function note(P, at) {
     clearTimeout(timer);
     if (!P.path) {
       const name = fileName(title.value);
-      if (blank(text) && !name) return;
+      if (blank(text) && (!name || (prefilledName && !nameEdited))) return;
       const payload = {
         folder: P.folder,
         title: name,
         content: text,
         clientKey: draftKey,
         ...((begun?.startClosed || templateStartedClosed) ? { startClosed: true } : {}),
-        ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }),
+        ...(chosen || (prefilledName && P.folder) ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }),
       };
       const bodyStr = JSON.stringify(payload);
       const sig = 'POST:' + P.folder + ':' + name + ':' + text;
