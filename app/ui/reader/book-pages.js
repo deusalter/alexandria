@@ -697,9 +697,6 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     box.append(col);
     box._col = col;
     box._indent = (cs?.getPropertyValue('--indent') || '').trim() || '1.35em';
-    const rootCs = getComputedStyle(document.documentElement);
-    box._u = parseFloat(rootCs.getPropertyValue('--u')) || 1;
-    box._titleFace = parseFloat(rootCs.getPropertyValue('--title-face')) || 0.46;
     document.body.append(box);
     measureBox = box;
     return box;
@@ -863,14 +860,11 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
     } else {
       head = document.createElement('header');
       const caps = /\p{Lu}[^\p{L}]*\p{Lu}/u.test(title) && !/[\p{Ll}\p{Lo}]/u.test(title);
-      const titleLow = sp.pageH * 0.19;
-      const u = box._u || 1;
       const fit = fitOf(title);
-      const faceW = box._titleFace || 0.46;
       const titleFont = caps
-        ? `clamp(${30 * u}px, ${(sp.measure * fit / faceW * 0.88).toFixed(2)}px, ${Math.min(132 * u * 0.7, titleLow).toFixed(2)}px)`
-        : `clamp(${Math.min(40 * u, titleLow).toFixed(2)}px, ${(sp.measure * fit / faceW).toFixed(2)}px, ${Math.min(132 * u, titleLow).toFixed(2)}px)`;
-      head.style.cssText = `padding-top:${padTop}px;margin:0 0 ${sp.line * 2}px;text-align:start;text-indent:0;break-inside:avoid;`;
+        ? 'clamp(calc(30 * var(--u, 1px)), calc(var(--measure) * var(--fit, .1) / var(--title-face, .46) * .88), min(var(--title-most, calc(132 * var(--u, 1px))) * .7, var(--title-low, 100vh)))'
+        : 'clamp(min(var(--title-least, calc(40 * var(--u, 1px))), var(--title-low, 100vh)), calc(var(--measure) * var(--fit, .1) / var(--title-face, .46)), min(var(--title-most, calc(132 * var(--u, 1px))), var(--title-low, 100vh)))';
+      head.style.cssText = `--measure:${sp.measure}px;--page-h:${sp.pageH}px;--line:${sp.line}px;--title-low:${(sp.pageH * 0.19).toFixed(2)}px;--fit:${fit};padding-top:${padTop}px;margin:0 0 ${sp.line * 2}px;text-align:start;text-indent:0;break-inside:avoid;`;
       if (label && !sameLbl) {
         const lbl = document.createElement('div');
         lbl.style.cssText = `font-size:var(--t-3, ${Math.round(sp.read * 0.85)}px);line-height:var(--l-3, 1.35);margin:0 0 var(--s-2, 8px);`;
@@ -878,7 +872,7 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
         head.append(lbl);
       }
       const h1 = document.createElement('div');
-      h1.style.cssText = `font-family:var(--f-display, var(--f-text, serif));font-size:${titleFont};line-height:${caps ? 1.02 : 1};letter-spacing:${caps ? '0.045em' : '-0.012em'};margin:0;text-wrap:balance;`;
+      h1.style.cssText = `font-family:var(--f-display, var(--f-text, serif));font-weight:var(--title-weight, normal);font-style:var(--title-style, normal);font-size:${titleFont};line-height:${caps ? 1.02 : 1};letter-spacing:${caps ? '0.045em' : '-0.012em'};margin:0;text-wrap:balance;`;
       h1.textContent = title || ' ';
       head.append(h1);
       snapHead = true;

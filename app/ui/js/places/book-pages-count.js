@@ -177,7 +177,7 @@ export function chapterLineParts(shape, fallbackChars, i, box, titleLen = 12) {
   const { line, pageH, linesPerPage, cpl, edge, avgRatio = 0.455, close = 0 } = box;
   const padTop = Math.min(line * 3, pageH * 0.16);
   const titleLines = titleLen ? Math.max(1, Math.ceil(titleLen / 24)) : 1;
-  const headLines = Math.ceil((padTop + line * (i === 0 ? 7.5 + titleLines : 2.5 + titleLines) + line * 2) / Math.max(1, line));
+  const headLines = Math.ceil((padTop + line * (i === 0 ? 7.5 + titleLines : 3.2 + titleLines * 1.25) + line * 2) / Math.max(1, line));
   if (!Array.isArray(shape)) {
     const proseCpl = Math.max(20, cpl * (edge === 'ragged' ? 0.90 : 1.00));
     return { headLines, proseLines: Math.max(1, fallbackChars) / proseCpl, verseLines: 0, extraLines: 0 };

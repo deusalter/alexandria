@@ -135,7 +135,7 @@ try {
     await fs.mkdir(assetDir, { recursive: true });
     await fs.writeFile(path.join(assetDir, 'plate.svg'),
       '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="900" viewBox="0 0 600 900"><rect width="600" height="900" fill="#8b9a9c"/><rect x="40" y="40" width="520" height="820" fill="none" stroke="#223" stroke-width="6"/></svg>\n');
-    const paraText = (ch, n) => `Along the northern seawall in plate chapter ${ch}, paragraph ${n}, the tide moved steadily past the granite steps and the harbour lanterns stayed lit until dawn broke over the shoals. `.repeat(2).trim();
+    const paraText = (ch, n) => `Along the northern seawall in plate chapter ${ch}, paragraph ${n}, the tide moved steadily past the granite steps and the harbour lanterns stayed lit until dawn.`;
     const textIds = [];
     const toc = [];
     for (let c = 1; c <= 10; c++) {
