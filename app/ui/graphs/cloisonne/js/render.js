@@ -403,7 +403,7 @@ void main(){
       vec3 fillCol = mix(vec3(0.95, 0.80, 0.60), vec3(0.95, 0.98, 1.02), pale);
       g += nightKeep * (specCol * lampSpec * (0.62 + 0.28 * uWeather.w) * smoothstep(3.0, 12.0, inPx)
         + fillCol * lampFill * 0.12 * smoothstep(4.0, 14.0, inPx)
-        + base * (0.24 + 0.08 * uWeather.w) + vec3(0.011, 0.012, 0.016));
+        + base * (0.28 + 0.08 * uWeather.w) + vec3(0.011, 0.012, 0.016));
       if (nightKeep < 0.95 && uWeather.w > 0.01){
         vec3 warmSpec = mix(vec3(1.0, 0.82, 0.56), vec3(0.97, 0.99, 1.02), pale);
         g += (1.0 - nightKeep) * uWeather.w * (1.0 - uCraft.x * 0.85) * warmSpec * lampSpec * 0.32 * smoothstep(3.0, 12.0, inPx);
@@ -565,10 +565,12 @@ void main(){
   // fired longest: deep, it would look black beside the others.
   float deep = paleCell > 0.5 && ink > 0.01 ? 0.0 : max(under, ink), named = dot(col, vec3(0.2126, 0.7152, 0.0722));
   if (deep > 0.01){
-    vec3 hue = max(col, 0.0) / max(max(col.r, max(col.g, col.b)), 1e-4);
+    vec3 src = mix(max(col, 0.0), max(base, 0.0), uNight * 0.85);
+    vec3 hue = src / max(max(src.r, max(src.g, src.b)), 1e-4);
     hue = pow(hue, vec3(mix(2.6, 1.2, smoothstep(0.25, 0.7, 1.0 - min(hue.r, min(hue.g, hue.b))))));
     float edge = mix(1.0, smoothstep(0.02, 0.13, gD / max(inPx, 1.0)), smoothstep(12.0, 26.0, inPx) * (1.0 - under));
-    col = mix(col, hue * 0.055 * (1.0 - exp(-named / 0.055)) / max(dot(hue, vec3(0.2126, 0.7152, 0.0722)), 1e-3), min(deep * 1.25, 1.0) * edge);
+    float namedAt = max(named, 0.026 * uNight * recede);
+    col = mix(col, hue * 0.055 * (1.0 - exp(-namedAt / 0.055)) / max(dot(hue, vec3(0.2126, 0.7152, 0.0722)), 1e-3), min(deep * 1.25, 1.0) * edge);
   } else if (ink > 0.01) col += max(0.3 * recede - named, 0.0) * min(ink * 1.25, 1.0);
   // animated glazier's sweep frontier: warm kiln / foil gleam along the wave as panes are restored
   float sweepFront = 0.0;
