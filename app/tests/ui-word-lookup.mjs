@@ -26,11 +26,44 @@ const heads = (p) => p.locator(`${leaf} .lw-head`).allTextContents();
 const focused = (p) => p.evaluate(() => document.activeElement?.className || '');
 const lookUp = async (p, block, word) => {
   await select(p, block, word);
-  await p.click('.selbar .sel-more'); await p.click('.selbar button:text-is("Look up")');
+  const btn = p.locator('.selbar button:text-is("Look up")');
+  if (!await btn.isVisible()) await p.click('.selbar .sel-more');
+  await btn.click();
   await p.waitForSelector(`${leaf} .lw-entry, ${leaf} .lw-none`);
 };
 
 try {
+  await check('one word puts Look up first in the bar (then Explain, Mark, Note, Ask), multi-word keeps its order, and the more button has a name for pointer and screen readers', async () => {
+    const p = await t.page('#reader/t-moby-dick-1');
+    await select(p, 't-moby-dick-1:2', 'insular');
+    await p.waitForSelector('.selbar:not([hidden])');
+    const oneRow = await p.locator('.selbar > button:not(.sel-more):visible').allTextContents();
+    equal(oneRow, ['Look up', 'Explain', 'Mark', 'Note', 'Ask'], 'one-word first row order');
+    const more = p.locator('.selbar .sel-more');
+    equal(await more.getAttribute('title'), 'More actions', 'more title');
+    equal(await more.getAttribute('aria-label'), 'More actions', 'more aria-label');
+    equal(await more.getAttribute('aria-expanded'), 'false', 'more collapsed');
+    await more.click();
+    equal(await more.getAttribute('aria-expanded'), 'true', 'more expanded');
+    equal(await more.getAttribute('title'), 'Back', 'expanded title');
+    equal(await more.getAttribute('aria-label'), 'Back', 'expanded aria-label');
+    const rest = await p.locator('.selbar .sel-rest button:visible').allTextContents();
+    ok(rest.includes('Copy'), 'Copy is still reachable under More: ' + rest.join(', '));
+    await p.keyboard.press('Escape');
+    equal(await more.getAttribute('aria-expanded'), 'false', 'Escape returns to first row');
+    await p.keyboard.press('Escape');
+
+    // More than one word keeps the original order with Look up under More.
+    await select(p, 't-moby-dick-1:2', 'insular city');
+    await p.waitForSelector('.selbar:not([hidden])');
+    const multiRow = await p.locator('.selbar > button:not(.sel-more):visible').allTextContents();
+    equal(multiRow, ['Mark', 'Note', 'Explain', 'Ask', 'Copy'], 'multi-word first row order unchanged');
+    await p.click('.selbar .sel-more');
+    const multiRest = await p.locator('.selbar .sel-rest button:visible').allTextContents();
+    ok(multiRest.includes('Look up'), 'Look up stays under More for short phrases: ' + multiRest.join(', '));
+    await p.keyboard.press('Escape');
+  });
+
   await check('a selected word opens compactly at the word (head once, short source), More expands with Elsewhere, and Escape gives the page back', async () => {
     const p = await t.page('#reader/t-moby-dick-1');
     await lookUp(p, 't-moby-dick-1:2', 'insular');
@@ -347,8 +380,12 @@ try {
     await p.keyboard.press('f');
     await p.keyboard.type('the');
     await p.waitForFunction(() => [...CSS.highlights.get('page-find')].some((r) => /^the$/i.test(r.toString())));
+    await p.locator('.page-panel .pp-top input').click();
+    ok((await lights(p)).some(word => /^the$/i.test(word)), 'the open search keeps its own highlights');
+    // Pressing the page dismisses Search and its highlights together.
     await p.locator('.column').first().dispatchEvent('pointerdown');
-    ok((await lights(p)).length > 0, 'the words the search lit are still lit');
+    await p.locator('.page-panel').first().waitFor({ state: 'hidden' });
+    equal(await lights(p), []);
   });
 
   await check('a place in another book opens with the word lit there', async () => {
@@ -440,6 +477,56 @@ try {
     await folder.click();
     await p.waitForFunction(() => document.querySelector('.word-leaf .lw-folder').textContent === '<archive>/dictionaries/de');
     equal(sent, [{ language: 'de' }, { language: 'de' }], 'and where nothing opens it, the path is said');
+  });
+
+  await check('after More on a multi-entry word, the leaf ends cleanly at a whole entry and scrolls with edge fades', async () => {
+    const p = await t.page('#reader/t-moby-dick-1', { w: 1920, h: 1080 });
+    if (!(await p.locator('.book.turned.spread').count())) {
+      await p.click('.read-foot button:text-is("Pages")');
+    }
+    await p.waitForSelector('.book.turned.spread');
+    await lookUp(p, 't-moby-dick-1:1', 'prevent');
+    await p.click(`${leaf} .lw-more`);
+    await p.waitForFunction(() => document.querySelectorAll('.word-leaf:not([hidden]) .lw-entry').length >= 2);
+    const snap = await p.evaluate(() => {
+      const body = document.querySelector('.word-leaf:not([hidden]) .lf-body');
+      const br = body.getBoundingClientRect();
+      const entries = [...body.querySelectorAll('.lw-entry')];
+      const e1 = entries[0].getBoundingClientRect();
+      const e2Head = (entries[1].querySelector('.lw-head, .lw-body') || entries[1]).getBoundingClientRect();
+      const cs = getComputedStyle(body);
+      return {
+        scrolls: body.scrollHeight > body.clientHeight + 2,
+        scrollTop: body.scrollTop,
+        topFade: body.hasAttribute('data-scroll-top'),
+        bottomFade: body.hasAttribute('data-scroll-bottom'),
+        mask: cs.maskImage || cs.webkitMaskImage || '',
+        e1Fits: e1.bottom <= br.bottom + 1,
+        e2NotCutAtBottom: e2Head.top >= br.bottom - 1,
+      };
+    });
+    ok(snap.scrolls, 'expanded multi-entry leaf scrolls');
+    equal(snap.topFade, false, 'no top fade before scrolling');
+    equal(snap.bottomFade, true, 'bottom fade signals more entries below');
+    ok(snap.mask.includes('linear-gradient'), 'scroll edge fade uses mask-image: ' + snap.mask);
+    ok(snap.e1Fits, 'first entry fits whole inside the leaf');
+    ok(snap.e2NotCutAtBottom, 'second entry is not cut mid-entry at the bottom');
+
+    const afterScroll = await p.evaluate(() => {
+      const body = document.querySelector('.word-leaf:not([hidden]) .lf-body');
+      body.scrollTop = 260;
+      body.dispatchEvent(new Event('scroll'));
+      const mid = { top: body.hasAttribute('data-scroll-top'), bottom: body.hasAttribute('data-scroll-bottom') };
+      body.scrollTop = body.scrollHeight;
+      body.dispatchEvent(new Event('scroll'));
+      const end = { top: body.hasAttribute('data-scroll-top'), bottom: body.hasAttribute('data-scroll-bottom') };
+      return { mid, end };
+    });
+    equal(afterScroll.mid.top, true, 'top fade appears once scrolled down');
+    equal(afterScroll.mid.bottom, true, 'bottom fade remains while more content lies below');
+    equal(afterScroll.end.top, true, 'top fade stays at the bottom of the scroll');
+    equal(afterScroll.end.bottom, false, 'bottom fade clears at the end of the scroll');
+    await p.keyboard.press('Escape');
   });
 } finally {
   await t.finish();
