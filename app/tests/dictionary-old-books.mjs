@@ -415,6 +415,44 @@ await check('everyday words in plain sentences answer identically with sea, medi
   }
 });
 
+await check('rare and technical senses never lead in old books unless the sentence itself names their trade', () => {
+  const cases = [
+    // Plain / non-trade sentences must keep their primary general meaning
+    ['pile', 'a great', 'of wood', { year: 1818 }, /large number or amount|collection of objects/i, /column of wood|driven into the ground/i, 'Frankenstein pile of wood'],
+    ['pile', 'we stacked the wood in a high', 'beside the shed.', { year: 1818 }, /collection of objects/i, /column of wood|driven into the ground/i, 'wood pile without of'],
+    ['surface', 'square leagues of', '', { year: 1859 }, /outer boundary/i, /information that has become public/i, 'Origin of Species square leagues of surface'],
+    ['aggregate', 'the', "of a man's particular daily behaviors and waves of life", { year: 1854 }, /whole amount/i, /sand or gravel|cement/i, 'Walden aggregate'],
+    ["fields'", 'The tents of the sleeping army, the', "and woods' dim outline", { year: 1855 }, /piece of land cleared of trees/i, /military operations/i, 'Leaves of Grass fields'],
+    ['pleasure', 'The voice of the surf heard now and then was a positive', ', like the speech of a brother.', { year: 1899 }, /fundamental feeling/i, /formal expression/i, 'Heart of Darkness positive pleasure'],
+    ['process', 'Certain seeds, however, were always killed by this', '.', { year: 1859 }, /course of action/i, /prolongation or projection|organism/i, 'Origin of Species process'],
+    ['runs', 'the cow which kicks over the pail, leaps the cow-yard fence, and', 'after her calf, in milking time.', { year: 1854 }, /move fast by using one's feet/i, /sail before the wind/i, 'Walden cow-yard runs'],
+    ['stay', 'You splash in the water there, yet', 'stock still in your room.', { year: 1855 }, /continuing or remaining/i, /\(nautical\)|mast or spar/i, 'Leaves of Grass stay in room'],
+    ['icebergs', 'seeds brought with earth and stones on', ', drifted by the prevailing currents', { year: 1859 }, /large mass of ice/i, /lettuce/i, 'Origin of Species icebergs'],
+    ['make', 'and not', 'the voyage like stupid sailors picking oakum.', { year: 1854 }, /engage in|perform/i, /urine/i, 'Walden make the voyage'],
+    ['clutch', 'Why do you tremble and', 'my hand so convulsively?', { year: 1855 }, /act of grasping|hold/i, /strapless purse/i, 'Leaves of Grass clutch hand'],
+    ['scrub', 'It was on a back water surrounded by', 'and forest', { year: 1899 }, /dense vegetation/i, /brush and soap/i, 'Heart of Darkness scrub'],
+    ['type', 'tends to depart in some small degree from that of the parental', '.', { year: 1859 }, /subdivision of a particular kind/i, /small metal block|printed character/i, 'Origin of Species parental type'],
+    ['rock', 'and the mica on the side of a', 'has.', { year: 1855 }, /lump or mass of hard consolidated mineral/i, /pitching dangerously/i, 'Leaves of Grass side of a rock'],
+    ['mouth', 'swimming for hours with widely open', ', thus catching, like a whale, insects in the water.', { year: 1859 }, /opening through which food is taken in/i, /stream issues/i, 'Origin of Species open mouth'],
+    ['head', 'from the shape of my', ', or any one’s head, in the sunlit water!', { year: 1855 }, /upper part of the human body/i, /source of water/i, 'Leaves of Grass head in sunlit water'],
+    ['whistle', 'That is the', 'of the wind, it is not my voice', { year: 1855 }, /sound made by something moving rapidly/i, /small wind instrument/i, 'Leaves of Grass whistle of the wind'],
+    ['passed', 'My life might have been', 'in ease and luxury', { year: 1818 }, /go across or through|spend/i, /pass from physical life/i, 'Frankenstein life passed'],
+    // Sentences that explicitly name the trade still lead with the trade sense
+    ['pile', 'the builders drove a concrete', 'deep into the river bed.', { year: 1854 }, /column of wood or steel or concrete/i, null, 'trade pile'],
+    ['aggregate', 'the masons mixed sand and', 'with cement and water.', { year: 1854 }, /sand or gravel used with cement/i, null, 'trade aggregate'],
+    ['fields', 'the regiment advanced across the active military', 'under cannon fire.', { year: 1855 }, /military operations/i, null, 'trade military fields'],
+    ['witnesses', 'being obliged to attend as', ', I accompanied them to the court.', { year: 1818 }, /\(law\).*testifies under oath/i, null, 'court witnesses'],
+    ['opposite', 'earlier changes of climate of an', 'nature.', { year: 1859 }, /altogether different in nature/i, null, 'opposite nature'],
+  ];
+  const misses = [];
+  for (const [word, before, after, opts, expectRe, forbidRe, note] of cases) {
+    const def = topDef(lookup(word, { before, after, ...opts }));
+    const ok = Boolean(def) && expectRe.test(def) && (!forbidRe || !forbidRe.test(def));
+    if (!ok) misses.push(`[${note}] ${word}: "${def.slice(0, 90)}"`);
+  }
+  assert.deepEqual(misses, [], `${misses.length} misses:\n${misses.join('\n')}`);
+});
+
 await check(`modern books (after 1950) and undated lookups match the pre-PR baseline across all ${MODERN_BASELINE.length} cases`, () => {
   const topInfo = (entries) => {
     const e = entries?.[0];
