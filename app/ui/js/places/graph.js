@@ -514,8 +514,15 @@ function wide(on) {
 export function chooseGraph(gid) {
   if (!GRAPHS[gid]) return;
   store.set('graph.' + state.theme, gid);
+  const prev = store.get('graphs.recent', []);
+  const next = [gid, ...(Array.isArray(prev) ? prev.filter(x => x !== gid && GRAPHS[x]) : [])].slice(0, 4);
+  store.set('graphs.recent', next);
   hand.graphChosen();
   if (worn()) wear(null);
+}
+export function recentGraphs() {
+  const saved = store.get('graphs.recent', []);
+  return Array.isArray(saved) ? saved.filter(id => Boolean(GRAPHS[id])) : [];
 }
 
 // The archive changed: the frames kept from before show the old one, so they go, and the open one is drawn again.

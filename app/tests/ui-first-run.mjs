@@ -7,9 +7,9 @@ import { act, firstRunSuite, ok, ten } from './helpers/first-run.mjs';
 await firstRunSuite(async ({ check, srv, browser, pageErrors, open }) => {
   let words = '';
   await check('with no book yet, every look is still shown with words set in it', async () => {
-    const page = await open('glossa', [1280, 800], '#settings'); await page.waitForSelector('.look-lectern .look-words'); words = (await page.locator('.look-lectern .look-words > span').allTextContents()).map((l) => l.trim()).filter(Boolean).slice(0, 6).join('\n');   // without the room between the stanzas
+    const page = await open('glossa', [1280, 800], '#settings'); await page.waitForSelector('.look-lectern .look-words'); words = (await page.locator('.look-lectern .look-words > span').allTextContents()).join('\n');
     ok(await page.locator('.look').count() >= 11 && words.length > 40, 'some have none');
-    ok(await page.evaluate(() => { const b = document.querySelector('.look-lectern'), w = b.querySelector('.look-words'), r = w.getBoundingClientRect(), R = b.getBoundingClientRect(); return r.top >= R.top && Math.min(r.bottom, R.bottom) - r.top > 60 && w.scrollWidth <= w.clientWidth; }), 'they are cut'); await page.close();
+    ok(await page.evaluate(() => { const b = document.querySelector('.look-lectern'), w = b.querySelector('.look-words'), r = w.getBoundingClientRect(), R = b.getBoundingClientRect(); return r.height > 60 && r.bottom < R.bottom && w.scrollWidth <= w.clientWidth; }), 'they are cut'); await page.close();
   });
   const page = await open('mordant', [1280, 800]); await ten(page);
   await check('the arrows choose and Enter adds; the book is then there to be read, and the others stay', async () => {

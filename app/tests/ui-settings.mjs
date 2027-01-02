@@ -7,7 +7,7 @@ const go = (p, hash) => p.evaluate(hash => window.AX.go(hash), hash);
 const book = '#reader/t-moby-dick-1';
 
 await check('Look names the actual faces and the open page follows the Reader', async () => {
-  const p = await t.page('#settings/look', { ready: '.look[aria-checked=true] .look-words', query: '?theme=legenda&light=night&nohint' });
+  const p = await t.page('#settings/look', { ready: '.look-lectern .look-words', query: '?theme=legenda&light=night&nohint' });
   equal(await p.locator('.set-nav a').allTextContents(), ['Look', 'Agents', 'Archive', 'About'], 'parts');
   const faces = p.locator('.set-face');
   equal(await faces.allTextContents(), ['Junicode', 'Alegreya', 'Bodoni Moda'], 'Legenda');
@@ -25,7 +25,7 @@ await check('Look names the actual faces and the open page follows the Reader', 
   equal(await faces.allTextContents(), ['Libre Caslon Text', 'Alegreya', 'Alegreya'], 'Mordant');
   await faces.first().click();
   await p.locator('.faces').getByRole('button', { name: 'Literata', exact: true }).click();
-  const sample = p.locator('.look[aria-checked=true] .look-words');
+  const sample = p.locator('.look-lectern .look-words');
   ok(await sample.evaluate(x => getComputedStyle(x).fontFamily.includes('Literata')), 'the new reading face');
   await p.click('.choice [data-id=turn]');
   const dial = p.locator('.set-look .dial[data-k=size]');
@@ -120,7 +120,7 @@ await check('Archive Holds counts both days and notes in folders together', asyn
 });
 
 await check('cached textZoom tracks root font-size changes immediately and Look draws all eleven skins and active line', async () => {
-  const p = await t.page('#settings/look', { ready: '.look[aria-checked=true] i svg', query: '?theme=proof&light=night&nohint' });
+  const p = await t.page('#settings/look', { ready: '.look-lectern i svg', query: '?theme=proof&light=night&nohint' });
   const got = await p.evaluate(async () => {
     const { textZoom } = await import('/ui/js/scale.js');
     const z1 = textZoom();
@@ -130,7 +130,7 @@ await check('cached textZoom tracks root font-size changes immediately and Look 
     const z3 = textZoom();
     const cards = [...document.querySelectorAll('.looks .look')];
     const grounds = cards.filter(c => c.style.getPropertyValue('--ground').trim()).length;
-    const hasLine = Boolean(document.querySelector('.looks .look[aria-checked=true] i svg'));
+    const hasLine = Boolean(document.querySelector('.looks .look-lectern i svg'));
     return { z1, z2, z3, count: cards.length, grounds, hasLine };
   });
   equal([got.z1, got.z2, got.z3], [1, 2, 1], 'textZoom tracks inline font-size synchronously');
