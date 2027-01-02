@@ -45,7 +45,7 @@ try {
   await runner.check('the chapters of a draft, a book beside it and the type can be used in a low window', async () => {
     const wrong = await Promise.all(pages.slice(1).map(async (p, i) => {
       const found = []; await go(p, DRAFT);
-      for (const [word, shown] of [['Contents', '.desk-panel:not([hidden]) .pp-end'], ['Notes', '.beside-book'], ['Type', '.type-line:not([hidden]) .dial']]) {
+      for (const [word, shown] of [['Contents', '.desk-panel:not([hidden]) .pp-end'], ['Beside', '.beside-book'], ['Type', '.type-line:not([hidden]) .dial']]) {
         await p.locator('.read-foot').getByRole('button', { name: word, exact: true }).click(); await p.waitForSelector(shown); await still(p);
         const foot = await p.evaluate(() => { const b = document.querySelector('.desk-panel:not([hidden]) .pp-list')?.getBoundingClientRect(), f = document.querySelector('.read-foot').getBoundingClientRect(); return !b || b.bottom <= f.top + 1; });
         if (!foot) found.push(`${SIZES[i + 1].join('×')} ${word}: Contents list lies on the foot`);
@@ -76,11 +76,11 @@ try {
     assert.deepEqual(wrong, []);
   });
 
-  await runner.check('the strip has the name of a book you have begun, and all of its buttons', async () => {
+  await runner.check('the details flap has the name of a book you have begun, and all of its buttons', async () => {
     const wrong = [];
     for (const [i, p] of pages.entries()) {
-      await go(p, 'reader/t-leaves-of-grass-3'); await p.keyboard.press('PageDown'); await still(p); await go(p, 'library'); const leaves = p.locator('#book-w-leaves-of-grass'); if (await leaves.getAttribute('aria-selected') !== 'true') await leaves.click({ modifiers: ['Control'] }); await still(p); // its chapter has a long name
-      const title = await p.evaluate(() => { const r = document.querySelector('.lib-title').getBoundingClientRect(), b = document.querySelector('.lib-book').getBoundingClientRect(), a = document.querySelector('.lib-about').getBoundingClientRect(); return document.querySelector('.lib-title').textContent.includes('Leaves of Grass') && r.width > 40 && r.top >= b.top - 2 && r.bottom <= b.bottom + 2 && a.right <= innerWidth + 1 && [...document.querySelectorAll('.lib-by, .lib-of')].every((x) => x.getBoundingClientRect().right <= b.right + 1); });
+      await go(p, 'reader/t-leaves-of-grass-3'); await p.keyboard.press('PageDown'); await still(p); await go(p, 'library'); const leaves = p.locator('#book-w-leaves-of-grass'); if (await leaves.getAttribute('aria-selected') !== 'true') await leaves.click(); await p.waitForSelector('.lib-flap:not([hidden]) .lib-title'); await still(p); // its chapter has a long name
+      const title = await p.evaluate(() => { const f = document.querySelector('.lib-flap'), fb = f.getBoundingClientRect(), r = document.querySelector('.lib-title').getBoundingClientRect(), a = document.querySelector('.lib-about').getBoundingClientRect(); return document.querySelector('.lib-title').textContent.includes('Leaves of Grass') && r.width > 40 && r.right <= fb.right + 2 && a.right <= innerWidth + 1 && f.scrollWidth <= f.clientWidth + 2; });
       if (!title) wrong.push(SIZES[i].join('×'));
     }
     assert.deepEqual(wrong, []);

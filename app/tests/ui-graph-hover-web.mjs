@@ -3,7 +3,7 @@
 // what hangs on it (without clicking or opening a card), and fades back quietly when leaving.
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { startRealServer, launchBrowser, authenticateContext, createRunner, waitForCondition } from './ui-harness.mjs';
+import { startRealServer, launchBrowser, authenticateContext, createRunner, waitForCondition, nav } from './ui-harness.mjs';
 
 const runner = createRunner();
 let srv = null;
@@ -55,12 +55,7 @@ try {
       await waitGraphReady(page);
       const cur = await page.evaluate(() => document.getElementById('graph-host')?.dataset.graph);
       if (cur !== gid) {
-        const railBtn = page.locator('#rail-here button').filter({ hasText: name }).first();
-        if (await railBtn.isVisible().catch(() => false)) await railBtn.click();
-        else {
-          await page.locator('.gfoot-which').click();
-          await page.locator('.menu-list button').filter({ hasText: name }).first().click();
-        }
+        await nav.graph(page, name);
         await waitGraphReady(page, gid);
       }
 

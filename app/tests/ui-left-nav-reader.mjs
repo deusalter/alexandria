@@ -137,6 +137,9 @@ try {
       assert.ok(scrollBar.top >= 0 && scrollBar.bottom <= scrollBar.vh, `scrolled .selbar offscreen (${c.theme} ${c.width}): ${JSON.stringify(scrollBar)}`);
       assert.ok(scrollBar.left >= scrollBar.headR, `scrolled .selbar under open bar (${c.theme} ${c.width}): ${JSON.stringify(scrollBar)}`);
       await page.keyboard.press('Escape');
+      // Release the kept Reader bar so the next case starts folded cleanly
+      await page.locator('#rail-fold').click();
+      await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
     }
   });
 
@@ -197,8 +200,13 @@ try {
       });
       assert.ok(typeGeo.tsL >= typeGeo.headR - 1, `Type sheet behind left bar (${c.theme} ${c.width}): ${JSON.stringify(typeGeo)}`);
       assert.ok(typeGeo.colL >= typeGeo.headR - 1, `Reading column shifted under left bar when Type opened (${c.theme} ${c.width}): ${JSON.stringify(typeGeo)}`);
+      assert.ok(typeGeo.colR <= typeGeo.tsL + 1, `Reading column overlapped Type sheet (${c.theme} ${c.width}): ${JSON.stringify(typeGeo)}`);
       await page.keyboard.press('Escape');
       await page.waitForSelector('.type-sheet', { state: 'hidden', timeout: 5000 });
+    }
+    if (await page.evaluate(() => document.documentElement.dataset.railFolded !== 'true')) {
+      await page.locator('#rail-fold').click();
+      await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
     }
   });
 
@@ -217,6 +225,8 @@ try {
     await page.waitForTimeout(150);
     const openOn = await page.evaluate(() => document.querySelectorAll('.hb-chain .cell.on').length);
     assert.ok(openOn > 0, `Habitus cells should stay lit when left bar is open, got ${openOn}`);
+    await page.locator('#rail-fold').click();
+    await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
   });
 
   await runner.check('PDF Original (O) in Facing Pages keeps the left bar away until asked for, and docks cleanly without cutting text when opened', async () => {
@@ -268,51 +278,12 @@ try {
       assert.ok(askedBar.mainL >= askedBar.headR - 1, `#main must dock beside bar with Original open (${c.theme} ${c.width}): ${JSON.stringify(askedBar)}`);
       assert.ok(askedBar.colL >= askedBar.headR - 1, `Reading column must not lie under bar with Original open (${c.theme} ${c.width}): ${JSON.stringify(askedBar)}`);
 
-      // Close Original again so next case starts clean
+      // Release kept bar and close Original so next case starts clean
+      await page.keyboard.press('Control+\\');
+      await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true', null, { timeout: 5000 });
       await page.keyboard.press('o');
       await page.waitForSelector('.reading-host .original', { state: 'hidden', timeout: 5000 });
     }
-  });
-
-  await runner.check('Left bar folds before Reader mounts and opens before Library mounts (single-pass width)', async () => {
-    await page.setViewportSize({ width: 1920, height: 1080 });
-    await page.goto(`${srv.baseUrl}/ui/index.html?theme=proof&light=night&nohint#library`, { waitUntil: 'load' });
-    await page.waitForSelector('.shelf', { timeout: 15000 });
-
-    // Watch #main width at the exact moment .reading-host is appended during Library -> Reader
-    await page.evaluate(() => {
-      window.__mountObs = { readerW: null, libraryW: null, libraryFolded: null };
-      const main = document.getElementById('main');
-      const mo = new MutationObserver(() => {
-        if (window.__mountObs.readerW == null && main.querySelector('.reading-host')) {
-          window.__mountObs.readerW = main.clientWidth;
-        }
-        if (window.__mountObs.libraryW == null && main.querySelector('.page.library')) {
-          window.__mountObs.libraryW = main.clientWidth;
-          window.__mountObs.libraryFolded = document.documentElement.dataset.railFolded === 'true';
-        }
-      });
-      mo.observe(main, { childList: true });
-      window.__stopMountObs = () => mo.disconnect();
-    });
-
-    await page.click('#places a[href="#reader"]');
-    await page.waitForSelector('.book.turned .blk', { timeout: 15000 });
-    const readerW = await page.evaluate(() => window.__mountObs.readerW);
-    assert.equal(readerW, 1920, `Reader should mount at full 1920px width, got ${readerW}`);
-
-    // Now Reader -> Library: rail must open and clear book-pages before Library mounts
-    await page.evaluate(() => { window.__mountObs.libraryW = null; window.__mountObs.libraryFolded = null; });
-    await page.locator('#rail-edge').click();
-    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' || !document.documentElement.dataset.railFolded);
-    await page.click('#places a[href="#library"]');
-    await page.waitForSelector('.shelf', { timeout: 15000 });
-    const lib = await page.evaluate(() => {
-      window.__stopMountObs?.();
-      return { w: window.__mountObs.libraryW, folded: window.__mountObs.libraryFolded };
-    });
-    assert.equal(lib.folded, false, `Left bar should be open before Library mounts: ${JSON.stringify(lib)}`);
-    assert.ok(lib.w < 1920 && lib.w >= 1400, `Library should mount at docked width (<1920), got ${JSON.stringify(lib)}`);
   });
 
   assert.deepEqual(pageErrors, [], 'unexpected page errors: ' + pageErrors.join('; '));

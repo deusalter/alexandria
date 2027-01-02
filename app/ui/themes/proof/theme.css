@@ -373,3 +373,67 @@ html[data-nav="left"][data-theme=proof] #rail-here.is-notes .nc-foot .mbt { padd
 @media (forced-colors: active) {
   html[data-nav="left"][data-theme=proof] #places :is(.place, .rail-morning).here::after { display: block; }
 }
+
+/* Search sheet: Proof sheet stock, cut edge, cobalt hover, and high-contrast match marks */
+html[data-theme=proof] #finder .fi-sheet {
+  --leaf: var(--pf-sheet);
+  background: var(--pf-sheet);
+  border: 1px solid var(--pf-edge);
+  box-shadow: 0 18px 48px var(--pf-shadow);
+}
+html[data-theme=proof] #finder .fi-hit:hover {
+  background: color-mix(in srgb, var(--p-you) 10%, transparent);
+}
+html[data-theme=proof] #finder :is(.fi-hit, .fi-see) mark {
+  background: color-mix(in srgb, var(--p-you) 16%, transparent);
+  color: var(--ink);
+}
+html[data-theme=proof][data-light=night] #finder :is(.fi-hit, .fi-see) mark {
+  background: color-mix(in srgb, var(--p-screen) 28%, transparent);
+  color: #F4F3EE;
+}
+
+/* Book details: focused passage framed as a press-proof slip with halftone screen edge */
+html[data-theme=proof] .page.library.book-sheet .bs-focus {
+  position: relative;
+  background: var(--pf-sheet);
+  border: 1px solid var(--pf-edge);
+  padding: calc(14 * var(--u)) calc(18 * var(--u)) calc(14 * var(--u)) calc(22 * var(--u));
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--pf-shadow) 65%, transparent);
+}
+html[data-theme=proof] .page.library.book-sheet .bs-focus::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 5px;
+  background-color: var(--p-you);
+  -webkit-mask: radial-gradient(circle, #000 1.05px, transparent 1.25px) 0 0 / 3.5px 3.5px;
+  mask: radial-gradient(circle, #000 1.05px, transparent 1.25px) 0 0 / 3.5px 3.5px;
+  pointer-events: none;
+}
+
+/* Graph Find pill: Proof sheet stock with cut edge and crisp night placeholder contrast */
+html[data-theme=proof] .page.graph .gfoot {
+  background: color-mix(in srgb, var(--pf-sheet) 94%, transparent);
+  color: var(--ink);
+  border: 1px solid var(--pf-edge);
+  box-shadow: 0 6px 20px var(--pf-shadow);
+}
+html[data-theme=proof] .page.graph .gfoot .gfoot-find::placeholder {
+  color: var(--ink-soft);
+  opacity: 1;
+}
+html[data-theme=proof][data-light=night] .page.graph .gfoot .gfoot-find::placeholder {
+  color: color-mix(in srgb, var(--ink) 80%, var(--ink-soft));
+}
+
+/* Proof hover & active craft */
+html[data-theme=proof] .page.studio-table .tb-sheet:hover,
+html[data-theme=proof] .page.studio-table .tb-open-sheet:hover {
+  border-color: var(--p-you);
+}
+html[data-nav="left"][data-theme=proof] .rh-item.on::before {
+  background: var(--p-you);
+}

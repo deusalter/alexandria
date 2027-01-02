@@ -199,6 +199,162 @@ try {
     const { texts } = await read(scan(chapters(), { title: 'Set by Machine', picture: false }), 'machine.pdf');
     assert.ok(!texts.some((t) => t.label));
   });
+
+  await check('Compact two-column scans split cleanly across narrow gutters and rule specks', async () => {
+    // 5pt octavo-style two-column scan with a ~5pt center gutter (below the 7.5pt coarse gap)
+    // and an occasional microscopic column-rule OCR speck sitting in the center gutter.
+    const leftLines = Array.from({ length: 16 }, (_, k) =>
+      k === 0
+        ? 'LEFTCOLSTART The keeper recorded every cart crossing the timber bridge'
+        : k === 15
+          ? 'before nightfall settled over the lower valley and LEFTCOLEND.'
+          : `carrying salt timber grain and lanterns toward market row ${k + 1} along`
+    );
+    const rightLines = Array.from({ length: 16 }, (_, k) =>
+      k === 0
+        ? 'RIGHTCOLSTART Meanwhile the ferryman mended his oars beside the stone'
+        : k === 15
+          ? 'waiting for the morning tide to lift the shallow barge RIGHTCOLEND.'
+          : `wharf while lanterns flickered past the willow bend number ${k + 1} near`
+    );
+    const page = [];
+    for (let k = 0; k < 16; k++) {
+      const y = 70 + k * 9;
+      // Left column ends near x=196; right column starts at x=201 (~5pt gutter)
+      page.push([leftLines[k], y, 5, 36]);
+      if (k === 4 || k === 9) page.push(['j', y, 0.6, 198.5]); // microscopic vertical-rule speck
+      page.push([rightLines[k], y, 5, 201]);
+    }
+    const { all } = await read(scan([page, page, page], { title: 'Compact Two-Column Scan' }), 'twocol-compact.pdf');
+    const lStart = all.indexOf('LEFTCOLSTART');
+    const lEnd = all.indexOf('LEFTCOLEND');
+    const rStart = all.indexOf('RIGHTCOLSTART');
+    const rEnd = all.indexOf('RIGHTCOLEND');
+    assert.ok(lStart >= 0 && lEnd > lStart && rStart > lEnd && rEnd > rStart, `expected left column before right column: ${all.slice(0, 400)}`);
+    assert.ok(!all.slice(lStart, lEnd).includes('ferryman') && !all.slice(lStart, lEnd).includes('wharf'), 'right-column words must not interleave inside left column');
+    assert.ok(!all.slice(rStart, rEnd).includes('market row'), 'left-column words must not interleave inside right column');
+  });
+
+  await check('Full-width lines whose word space falls on the gutter stay whole in wide and narrow two-column pages', async () => {
+    // Word-by-word emitter matching fixed-width OCR items so a word space lands squarely on x=200.
+    const wordOps = (text, y, size, x0) => {
+      const ops = [];
+      let x = x0;
+      for (const w of text.split(' ')) {
+        ops.push([w, y, size, x]);
+        x += (w.length + 1) * size * 0.6;
+      }
+      return ops;
+    };
+    const fullLine = 'TITLE0 the keeper of the bridge wrote down each cart that crossed it and';
+    const colL = Array.from({ length: 12 }, (_, k) =>
+      k === 0
+        ? 'LEFTA the boatman watched the'
+        : k === 11
+          ? 'river bend until dusk fell.'
+          : `carrying timber grain row ${k} on`
+    );
+    const colR = Array.from({ length: 12 }, (_, k) =>
+      k === 0
+        ? 'RIGHTA the miller swept the'
+        : k === 11
+          ? 'stone floor before midnight.'
+          : `stacking sacks of flour ${k} by`
+    );
+    // 1. Wide 18pt gutter (found by the older coarse pass): full-width 7pt line above, between, and below.
+    const widePage = [
+      ...wordOps(fullLine, 50, 7, 40),
+      ...colL.flatMap((t, k) => wordOps(t, 74 + k * 11, 8, 40)),
+      ...colR.flatMap((t, k) => wordOps(t, 74 + k * 11, 8, 209)),
+      ...wordOps(fullLine.replace('TITLE0', 'TITLE1'), 220, 7, 40),
+      ...colL.flatMap((t, k) => wordOps(t, 244 + k * 11, 8, 40)),
+      ...colR.flatMap((t, k) => wordOps(t, 244 + k * 11, 8, 209)),
+      ...wordOps(fullLine.replace('TITLE0', 'TITLE2'), 390, 7, 40),
+    ];
+    const wide = await read(scan([widePage, widePage], { title: 'Wide Gutter Full Lines' }), 'wide-full-lines.pdf');
+    for (const tag of ['TITLE0', 'TITLE1', 'TITLE2']) {
+      assert.ok(wide.all.includes(fullLine.replace('TITLE0', tag)), `wide-gutter page tore ${tag}: ${wide.all.slice(0, 500)}`);
+    }
+
+    // 2. Narrow ~5.5pt gutter (found by the new item-level fallback): full-width 7pt line whose space lands on x=200.
+    const narrowL = Array.from({ length: 14 }, (_, k) =>
+      k === 0
+        ? 'NARROWL the keeper recorded every cart crossing the timber bridge'
+        : k === 13
+          ? 'before nightfall settled over the lower valley and meadows.'
+          : `carrying salt timber grain and lanterns toward market row ${k} by`
+    );
+    const narrowR = Array.from({ length: 14 }, (_, k) =>
+      k === 0
+        ? 'NARROWR meanwhile the ferryman mended his oars beside the stone'
+        : k === 13
+          ? 'waiting for the morning tide to lift the shallow timber barge.'
+          : `wharf while lanterns flickered past the willow bend number ${k} on`
+    );
+    const narrowPage = [
+      ...narrowL.flatMap((t, k) => wordOps(t, 70 + k * 9, 5, 34)),
+      ...narrowR.flatMap((t, k) => wordOps(t, 70 + k * 9, 5, 204)),
+      ...wordOps(fullLine.replace('TITLE0', 'CAPTION1'), 210, 7, 40),
+    ];
+    const narrow = await read(scan([narrowPage, narrowPage], { title: 'Narrow Gutter Caption' }), 'narrow-caption.pdf');
+    assert.ok(narrow.all.includes(fullLine.replace('TITLE0', 'CAPTION1')), `narrow-gutter page tore CAPTION1: ${narrow.all.slice(0, 500)}`);
+  });
+
+  await check('Term/meaning tables, filled-in forms, and verse with a narrow aligned gap stay row by row', async () => {
+    // Emit word-by-word items so the left half ends right near x=192 and the right half starts at x=198
+    // (a genuine ~6pt narrow aligned gap below the 7.5pt coarse segment gap, where the item-level fallback runs).
+    const wordOps = (text, y, size, x0) => {
+      const ops = [];
+      let x = x0;
+      for (const w of text.split(' ')) {
+        ops.push([w, y, size, x]);
+        x += (w.length + 1) * size * 0.48;
+      }
+      return ops;
+    };
+    const pairs = (rows, y0 = 70, step = 11) => {
+      const rightX = Math.max(...rows.map(([l]) => 40 + l.length * 8 * 0.48)) + 4;
+      return rows.flatMap(([l, r], k) => [...wordOps(l, y0 + k * step, 8, 40), ...wordOps(r, y0 + k * step, 8, rightX)]);
+    };
+    // 1. Term and meaning table
+    const glossary = Array.from({ length: 14 }, (_, k) => [
+      `TermWord${String(k).padStart(2, '0')} maritime harbour entry term ok`,
+      `Meaning${String(k).padStart(2, '0')} describes the harbour tool.`,
+    ]);
+    const g = await read(scan([pairs(glossary)], { title: 'Glossary Narrow Gap' }), 'glossary-narrow.pdf');
+    for (let k = 0; k < 14; k++) {
+      const a = g.all.indexOf(`TermWord${String(k).padStart(2, '0')}`);
+      const b = g.all.indexOf(`Meaning${String(k).padStart(2, '0')}`);
+      const next = k < 13 ? g.all.indexOf(`TermWord${String(k + 1).padStart(2, '0')}`) : g.all.length;
+      assert.ok(a >= 0 && b > a && b < next, `glossary row ${k} split into columns`);
+    }
+
+    // 2. Filled-in form
+    const form = Array.from({ length: 14 }, (_, k) => [
+      `FieldName${String(k).padStart(2, '0')} maritime customs ledger ok:`,
+      `AnswerVal${String(k).padStart(2, '0')} recorded at Harwich`,
+    ]);
+    const fm = await read(scan([pairs(form)], { title: 'Form Narrow Gap' }), 'form-narrow.pdf');
+    for (let k = 0; k < 14; k++) {
+      const a = fm.all.indexOf(`FieldName${String(k).padStart(2, '0')}`);
+      const b = fm.all.indexOf(`AnswerVal${String(k).padStart(2, '0')}`);
+      const next = k < 13 ? fm.all.indexOf(`FieldName${String(k + 1).padStart(2, '0')}`) : fm.all.length;
+      assert.ok(a >= 0 && b > a && b < next, `form row ${k} split into columns`);
+    }
+
+    // 3. Verse with a narrow caesura
+    const verse = Array.from({ length: 14 }, (_, k) => [
+      `HalfOne${String(k).padStart(2, '0')} sailing across the dark bay ok`,
+      `halfTwo${String(k).padStart(2, '0')} under cold northern stars`,
+    ]);
+    const vs = await read(scan([pairs(verse)], { title: 'Caesura Verse' }), 'verse-caesura.pdf');
+    for (let k = 0; k < 14; k++) {
+      const a = vs.all.indexOf(`HalfOne${String(k).padStart(2, '0')}`);
+      const b = vs.all.indexOf(`halfTwo${String(k).padStart(2, '0')}`);
+      const next = k < 13 ? vs.all.indexOf(`HalfOne${String(k + 1).padStart(2, '0')}`) : vs.all.length;
+      assert.ok(a >= 0 && b > a && b < next, `verse caesura line ${k} split into columns`);
+    }
+  });
 } finally {
   await fs.rm(archive, { recursive: true, force: true });
 }

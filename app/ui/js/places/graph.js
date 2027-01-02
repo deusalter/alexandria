@@ -290,7 +290,10 @@ function applyPendingRestore(gid) {
 /** The last picture of a plain graph, or your books in pencil the first time (mind/first-sight.js, fetched when the graph is opened). */
 const firstSight = () => import('../mind/first-sight.js');
 const SOON = 2000; // however slow that is, the graph waits no longer
-const painted = () => new Promise(done => requestAnimationFrame(() => setTimeout(done)));
+const painted = () => Promise.race([
+  new Promise(done => requestAnimationFrame(() => setTimeout(done))),
+  new Promise(done => setTimeout(done, 32)),
+]);
 /** Settles once that can be seen. */
 const soon = there => Promise.race([there.then(painted, () => {}), new Promise(done => setTimeout(done, SOON))]);
 function atFirst(gid) {
@@ -478,7 +481,7 @@ function forwardKeys(win) {
       along(e.shiftKey ? 'PageUp' : 'PageDown');
       return;
     }
-    if (!e.shiftKey && !e.altKey && !e.ctrlKey && (/^(Arrow(Up|Down|Left|Right)|Page(Up|Down))$/.test(e.key) || (days && ENDS.test(e.key))) && card) {
+    if (!e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && (/^(Arrow(Up|Down|Left|Right)|Page(Up|Down))$/.test(e.key) || (days && ENDS.test(e.key))) && card) {
       stop(e);
       if (G.frame) G.frame.blur();
       window.focus();

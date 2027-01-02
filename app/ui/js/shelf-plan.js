@@ -67,7 +67,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
       const span = Math.max(top, ...pile.map(b => Math.min(top * 1.4, measure(b.title, 15 * u) + 38 * u)));
       const fitsPile = pile.length && pile.every(b => b.title.length <= 52 && linesOfWords(wordsOf(b), 16 * u, (span - 14 * u) * .82, measure) <= 2);
       for (const [i, b] of g.books.entries()) {
-        const caseBook = room && mode === 'case' && top >= 145 * u && W > 620 * u;
+        const caseBook = room && mode === 'case' && top >= 145 * u && W > 400 * u;
         const flat = caseBook && fitsPile && i < 3;
         const face = mode === 'faces' || facing.has(b.id) || (caseBook && !flat && (g.name === 'Reading' && i < 4 || i % 19 === feature && top * FACE >= b.least));
         let label = false, h = Math.min(top, tall(b.mm || 200) * k), px = (mode === 'row' ? Math.max(15, Math.min(18, (b.thick || 20) * .34)) : Math.max(13, Math.min(17, 13 + (top / u - 150) * .04)) * big) * u, lines = 1, w = h * FACE;
@@ -82,18 +82,19 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
           h = top; w = h * FACE;
         } else if (!face) {
           const words = wordsOf(b);
-          const fit = () => { lines = linesOfWords(words, px, (h - 18 * u) / (journal ? 1.065 : 1.029), measure); }; // letters are cut a little differently at every size, and a word that just fits stays whole
+          const avail = () => h - Math.max(26 * u, h * .092);
+          const fit = () => { lines = linesOfWords(words, px, avail() / (journal ? 1.11 : 1.06), measure); }; // letters are cut a little differently at every size, and a word that just fits stays whole
           // A word that does not fit makes the book taller, then its letters smaller; only then is it broken.
           let maxW = 0; for (const word of words) { const m = measure(word, px); if (m > maxW) maxW = m; }
           const long = maxW * 1.03;
-          if (long > h - 18 * u) h = Math.min(top, long + 18 * u);
-          if (long > h - 18 * u) px = Math.max(Math.min(px, 10.5 * u), px * (h - 18 * u) / long);
+          if (long > avail()) h = Math.min(top, Math.max(long + 26 * u, long / .908));
+          if (long > avail()) px = Math.max(Math.min(px, 10.5 * u), px * avail() / long);
           fit();
           if (lines > 2) { h = top; fit(); }                    // a long title makes a tall book
           if (lines > 3 && px > 13 * u) { px = 13 * u; fit(); }
           // Room above and below a pasted label for the two bands and the binder's stamp.
-          if (journal && !b.id.startsWith('ms-') && (b.title.length + b.id.charCodeAt(b.id.length - 1)) % 4 === 0 && long < h * .46) {
-            const inField = linesOfWords(words, px, h * .46, measure);
+          if (journal && !b.id.startsWith('ms-') && (b.title.length + b.id.charCodeAt(b.id.length - 1)) % 4 === 0 && long < h * .38) {
+            const inField = linesOfWords(words, px, h * .40, measure);
             if (inField <= 3) { label = true; lines = inField; }
           }
           lines = Math.min(12, lines);
@@ -214,7 +215,20 @@ const topOf = (p, s) => (p.scrolls && s >= 2 ? p.rows[Math.min(p.rows.length - 1
 let left = null;
 /** You leave this shelf: it stands the same when you come back. Without one that is forgotten, for books in another order; one that
     was not laid out yet has nothing newer to say. */
-export const leaveShelf = (el) => { if (el && !el.dataset.mode) return; const at = el?._rows?.(); left = at ? topOf(at.p, el.scrollTop) : null; };
+export const leaveShelf = (el) => {
+  if (el) {
+    if (el.dataset.mode) {
+      const at = el._rows?.();
+      left = at ? topOf(at.p, el.scrollTop) : null;
+    }
+    el._rest?.abort();
+    el._rest = null;
+    el._leave?.();
+    el._leave = null;
+    return;
+  }
+  left = null;
+};
 /** Whether you had moved a shelf on from the chosen book, so that it is not seen. */
 export const movedOn = (el, id) => { const at = el._rows?.(); return !!at && !seenAt(at.p, id, el.scrollTop); };
 
@@ -226,6 +240,7 @@ export const movedOn = (el, id) => { const at = el._rows?.(); return !!at && !se
 export function restOnRows(el, plan) {
   let was = el.scrollTop, down = true, wait = 0, frame = 0, goal = null, lay = null, glides = false, ended = -1e4, bound = 0; el._rest?.abort(); el._rest = new AbortController(); // goal: where the wheel asks it to go, until it rests; lay: how the books lay then; bound: where a glide is going
   const on = (kind, fn) => el.addEventListener(kind, fn, { passive: true, signal: el._rest.signal }), still = () => { clearTimeout(wait); cancelAnimationFrame(frame); glides = false; };
+  el._rest.signal.addEventListener('abort', still, { once: true });
   const later = (ms, fn = rest) => { clearTimeout(wait); wait = setTimeout(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => fn()); }, ms); }; // by the next frame the shelf has moved by what the page has heard of
   const short = () => goal !== null && (down ? goal - el.scrollTop : el.scrollTop - goal) > 2; // short: it is not yet where the wheel asked it to go
   const hold = () => { still(); goal = null; was = el.scrollTop; };
@@ -256,12 +271,41 @@ export function restOnRows(el, plan) {
   return hold;
 }
 
-/** The book straight above (by = -1) or below (by = 1) this one, or null. */
-export function beside(p, id, by) {
+/** The book straight above (by = -1) or below (by = 1) this one, or null.
+    Passing `atX` keeps the walker's column across rows of unequal widths or lengths. */
+export function beside(p, id, by, atX = null) {
   const at = p.rows.findIndex((r) => r.books.some((b) => b.id === id)), to = p.rows[at + by];
   if (at < 0 || !to) return null;
-  const b = p.rows[at].books.find((x) => x.id === id), mid = b.x + b.w / 2;
+  const b = p.rows[at].books.find((x) => x.id === id), mid = atX ?? (b.x + b.w / 2);
   return to.books.reduce((best, x) => (Math.abs(x.x + x.w / 2 - mid) < Math.abs(best.x + best.w / 2 - mid) ? x : best)).id;
+}
+
+/** Keeps a sticky horizontal column while stepping Up/Down across shelves of varying widths or lengths,
+    so Down then Up returns to the book you came from. Any other selection or layout change resets it. */
+export function verticalWalker(getPlan) {
+  let col = null;
+  const midOf = (p, id) => {
+    for (const r of p.rows) {
+      const b = r.books.find((x) => x.id === id);
+      if (b) return b.x + b.w / 2;
+    }
+    return null;
+  };
+  return {
+    step(id, by) {
+      const p = getPlan();
+      if (!p) return null;
+      const x = col && col.plan === p && col.id === id ? col.x : midOf(p, id);
+      if (x == null) return null;
+      const next = beside(p, id, by, x);
+      col = { id: next || id, x, plan: p };
+      return next;
+    },
+    sync(selected) {
+      if (col && (col.plan !== getPlan() || col.id !== selected)) col = null;
+    },
+    clear() { col = null; },
+  };
 }
 
 /** Books in equal cells, for a theme that shows each as a plate rather than on a shelf: as large as the room allows, and

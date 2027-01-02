@@ -28,7 +28,8 @@ try {
       await p.locator('.fp-dir', { hasText: name }).click();
       await p.waitForSelector(`.fp[data-held="folder Garden/${name}"] .m-foot`, { state: 'attached' });
       all.push(...await rows(p));
-      await p.locator('.nc-dir', { hasText: 'Garden' }).click();
+      await p.locator('.nc-crumb[data-dest="Garden"]').click();
+      await p.locator('.nc-way .nc-here').click();
     }
     equal(all.length, 7, 'notes'); ok(all.every((r) => r.stem === 2 && r.leaf !== r.bud), 'a stem and a leaf or a bud: ' + JSON.stringify(all)); equal(all.filter((r) => r.bud).map((r) => r.name), ['Names'], 'in bud');
     const much = ['Hedges', 'Clay', 'Pear', 'Compost', 'First plan'].map((name) => of(name).much); ok(much[0] === 1 && much[1] === 1 && much[2] < 1 && much[3] < much[2] && much[4] < much[3] && much[4] > 0, 'colour by age: ' + much);

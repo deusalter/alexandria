@@ -105,7 +105,8 @@ export function outline(list, scroll, sheet, named = () => {}) {
       r.el.classList.toggle('deep', +r.head.tagName[1] > top);
       if (box.children[i] !== r.el) box.insertBefore(r.el, box.children[i] || null);
     }
-    if (here.nextSibling !== box) here.after(box);
+    const anchor = here.closest('.nc-note-row') || here;
+    if (anchor.nextSibling !== box) anchor.after(box);
     mark();
     anew?.();
   }

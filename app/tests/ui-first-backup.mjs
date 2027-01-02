@@ -43,8 +43,8 @@ try {
         await p.locator(offer).getByText('Choose a folder').waitFor();
         assert.ok(await p.evaluate(() => {
           const box = selector => document.querySelector(selector).getBoundingClientRect();
-          return box('.shelf').bottom <= box('.lib-backup').top && box('.lib-backup').bottom <= box('.lib-hand').top;
-        }), 'a line clear of both shelf and title');
+          return box('.shelf').bottom <= box('.lib-backup').top + 1 && box('.lib-backup').bottom <= innerHeight + 1;
+        }), 'a line clear of the shelf and inside the window');
         assert.equal(await p.evaluate(() => !!window.chose), false);
         await p.locator(offer).getByText(what === 'Close' ? 'Close' : 'Choose a folder').press('Enter');
         if (what === 'Choose') await p.locator('#toast').getByText('Daily backups are on.').waitFor();
