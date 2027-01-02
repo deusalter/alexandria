@@ -493,7 +493,8 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
       const baseCount = countFaces(baseRes);
       let bestRes = baseRes;
       // A row may only grow taller while every book being read (and at least as many covers as baseCap) still faces you.
-      if (rowCap > baseCap) {
+      // When <= 6 books already fell back from all-faces (e.g. narrowed beside open details), keep baseCap so covers do not jump taller.
+      if (rowCap > baseCap && books.length > 6) {
         for (let lim = rowCap; lim > baseCap + 12 * u; lim -= 20 * u) {
           const tallRow = (some, stopWidth = Infinity) => lay('row', H, air * u, 40 * u, some, 1, lim, Infinity, stopWidth);
           if (tallRow(undefined, W).width > W) continue;
@@ -547,6 +548,22 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
         const visP = p.rows.slice(0, shown).reduce((s, r) => s + r.books.length, 0);
         const visM = pm.rows.slice(0, more).reduce((s, r) => s + r.books.length, 0);
         if (pm.rows.length <= more || visM >= visP * 1.25) {
+          // If the books fit in fewer than `more` rows (e.g. 2 rows instead of 3), fill caseH across those rows
+          // instead of leaving an empty bottom band on a non-scrolling shelf.
+          if (pm.rows.length < more) {
+            const k = Math.max(1, pm.rows.length), hk = drawn(caseH / k), bk = 37 * u;
+            const minTop = hm - gm - bm, maxTop = Math.min((air < 100 ? 560 : 480) * u, hk - Math.max(38 * u, hk * .13) - bk);
+            let filled = null;
+            for (let top = maxTop; top >= minTop - 1; top -= 12 * u) {
+              const t = Math.max(minTop, top);
+              const q = lay('case', hk, hk - bk - t, bk, undefined, 1, t);
+              if (q.rows.length <= k) { filled = q; break; }
+            }
+            if (filled) {
+              if (filled.rows.length === 1) return { ...liftRow(filled), over: 0, scrolls: false, shown: 1 };
+              return { ...filled, over: 0, scrolls: false, shown: k };
+            }
+          }
           return { ...pm, over: 0, scrolls: pm.rows.length > more, shown: more };
         }
       }

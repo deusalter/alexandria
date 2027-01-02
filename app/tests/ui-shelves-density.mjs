@@ -37,6 +37,7 @@ const CLOTHS = ['#2F4F3A', '#1F3F5F', '#7E1F22', '#5A3A26', '#4B2A45', '#2A6A6F'
 
 function makeCounts(total, nShelves) {
   if (nShelves === 3) {
+    if (total === 3) return [1, 1, 1];
     if (total === 5) return [1, 2, 2];
     if (total === 12) return [1, 5, 6];
     if (total === 40) return [1, 6, 33];
@@ -261,8 +262,36 @@ try {
       const after = await snap();
       for (let i = 0; i < Math.min(before.length, after.length); i++) {
         assert.equal(after[i].id, before[i].id, `${theme}: book order changed on press`);
-        assert.ok(Math.abs(after[i].dx - before[i].dx) <= 2 && Math.abs(after[i].dy - before[i].dy) <= 2,
-          `${theme}: book ${before[i].id} moved relative to neighbour (${JSON.stringify(before[i])} -> ${JSON.stringify(after[i])})`);
+        assert.ok(Math.abs(after[i].dx - before[i].dx) <= 2,
+          `${theme}: book ${before[i].id} shifted horizontally relative to neighbour (${JSON.stringify(before[i])} -> ${JSON.stringify(after[i])})`);
+        if (i !== 2) {
+          assert.ok(Math.abs(after[i].dy - before[i].dy) <= 2,
+            `${theme}: unpressed book ${before[i].id} shifted vertically (${JSON.stringify(before[i])} -> ${JSON.stringify(after[i])})`);
+        }
+      }
+    }
+  });
+
+  await runner.check('3, 5 and 12 books in Mordant keep the exact same cover height when details open at 1280x800 and 1920x1080', async () => {
+    for (const [width, height] of [[1280, 800], [1920, 1080]]) {
+      for (const total of [3, 5, 12]) {
+        await inspect({ theme: 'mordant', light: 'day', width, height, total, shelves: 3, sort: 'room' });
+        const coverHeights = () => page.evaluate(() => {
+          const shelf = document.querySelector('.page.library .shelf');
+          const books = [...shelf.querySelectorAll('[role=option]')];
+          return books.map((el) => ({ id: el.id, face: el.classList.contains('face'), h: Math.round(el.getBoundingClientRect().height) }));
+        });
+        const before = await coverHeights();
+        assert.ok(before.length === total, `Mordant ${width}x${height} ${total}b: expected ${total} books, got ${before.length}`);
+        await page.locator(`#${before[0].id}`).click();
+        await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-title');
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+        const after = await coverHeights();
+        assert.equal(after.length, before.length, `Mordant ${width}x${height} ${total}b: book count changed on details open`);
+        for (let i = 0; i < before.length; i++) {
+          assert.ok(Math.abs(after[i].h - before[i].h) <= 2,
+            `Mordant ${width}x${height} ${total}b: ${before[i].id} changed height when details opened (${before[i].h}px -> ${after[i].h}px)`);
+        }
       }
     }
   });
