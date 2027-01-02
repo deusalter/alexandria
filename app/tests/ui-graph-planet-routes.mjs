@@ -39,8 +39,7 @@ await runner.check('rendererBudget picks full geometry/texels for hardware GPUs 
   }
 });
 
-const srv = await startRealServer();
-const browser = await launchBrowser();
+const [srv, browser] = await Promise.all([startRealServer(), launchBrowser()]);
 const pageErrors = [];
 
 try {

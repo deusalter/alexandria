@@ -4,30 +4,42 @@ import { openClock, removeReading, restoreReading, sessions, trimReading } from 
 import { sittingPhrases } from '../reading/phrases.mjs';
 
 const live = new Map(), paused = new Set();
-const openReaders = new Map(); // server -> { clients: Map<clientId, { book, at }>, listeners: Set<(book) => void> }
+const openReaders = new Map(); // server -> { clients: Map<clientId, { book, at }>, explicitBooks: Map<clientId, string | null>, listeners: Set<(book) => void> }
 const OPEN_TTL_MS = 30 * 60 * 1000;
 
 function openState(server) {
   if (!server) return null;
   let st = openReaders.get(server);
   if (!st) {
-    st = { clients: new Map(), listeners: new Set() };
+    st = { clients: new Map(), explicitBooks: new Map(), listeners: new Set() };
     openReaders.set(server, st);
     server.once('close', () => openReaders.delete(server));
   }
   return st;
 }
 
-function noteOpenBook(server, client, book) {
+function noteOpenBook(server, client, book, { explicit = false } = {}) {
   const st = openState(server);
   if (!st || !client) return;
+  const next = book && typeof book === 'string' ? book : null;
+  if (explicit) {
+    st.explicitBooks.set(client, next);
+  } else if (st.explicitBooks.has(client)) {
+    const openBook = st.explicitBooks.get(client);
+    // Keep the window's explicitly open book: a clock end on chapter turn does not clear it,
+    // and only events for that same open book refresh its timestamp.
+    if (openBook && next === openBook) {
+      st.clients.set(client, { book: openBook, at: Date.now() });
+    }
+    return;
+  }
   const prev = st.clients.get(client)?.book || null;
-  if (book && typeof book === 'string') {
-    st.clients.set(client, { book, at: Date.now() });
+  if (next) {
+    st.clients.set(client, { book: next, at: Date.now() });
   } else {
     st.clients.delete(client);
   }
-  if (prev && prev !== book && !isBookOpenInReader(server, prev)) {
+  if (prev && prev !== next && !isBookOpenInReader(server, prev)) {
     for (const fn of st.listeners) {
       try { fn(prev); } catch {}
     }
@@ -143,7 +155,7 @@ export const routes = [
     const { book = null } = (await readJsonBody(req)) || {};
     if (!client) throw httpError(400, 'Client header required.');
     if (book !== null && (typeof book !== 'string' || book.length > 200)) throw httpError(400, 'Invalid book id.');
-    noteOpenBook(req.socket.server, client, book);
+    noteOpenBook(req.socket.server, client, book, { explicit: true });
     sendJson(res, 200, { ok: true });
   } },
   { method: 'POST', path: '/api/reading/clock', async handler(req, res, { archiveDir, readJsonBody, sendJson, httpError }) {
@@ -151,7 +163,7 @@ export const routes = [
     if (!client || !['focus', 'move', 'pulse', 'jump', 'blur', 'end'].includes(event)) throw httpError(400, 'Unknown reading event.');
     if (idle !== undefined && !(Number.isFinite(idle) && idle >= 0 && idle <= 86400)) throw httpError(400, 'Unknown reading event.');
     if (event === 'end') noteOpenBook(req.socket.server, client, null);
-    else if (view?.book) noteOpenBook(req.socket.server, client, view.book);
+    else if (event !== 'blur' && view?.book) noteOpenBook(req.socket.server, client, view.book);
     const entry = reader(req, archiveDir);
     sendJson(res, 200, await entry.run(() => entry.receive(client, event, view, idle)));
   } },

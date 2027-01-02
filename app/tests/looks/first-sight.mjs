@@ -2,7 +2,7 @@
 // with the processor six times slower. For look-on-github.mjs, from app/:   library full do=tests/looks/first-sight.mjs
 export default async ({ page, shot }) => {
   const slow = await page.context().newCDPSession(page);
-  const go = (to, graph) => page.evaluate(async ([to, graph]) => { if (graph) (await import('/ui/js/store.js')).store.set('graph.' + document.documentElement.dataset.theme, graph); (await import('/ui/js/router.js')).go(to); }, [to, graph]);
+  const go = (to, graph) => page.evaluate(async ([to, graph]) => { if (graph) (await import('/ui/js/store.js')).store.set('graph.of.' + document.documentElement.dataset.theme, graph); (await import('/ui/js/router.js')).go(to); }, [to, graph]);
   const times = () => page.evaluate(() => new Promise(done => {
     const from = performance.now(), out = {};
     const see = () => {

@@ -1,5 +1,6 @@
 // Where a chapter begins in the manuscript, the theme draws behind its name, as in a book. What it draws runs with the text and lies
 // under it: the name, the caret and every letter stay the editor's own.
+import { chapterId } from '../js/address.js';
 import { h } from '../reader/set.js';
 import { bodyOf, indexAt, places, section } from './text.js';
 
@@ -43,7 +44,7 @@ export function makeOpenings(o) {
         const words = next?.isConnected ? next.getBoundingClientRect() : null, top = words ? words.top + (parseFloat(getComputedStyle(next).paddingTop) || 0) : 0;
         const all = curSt.field(places).filter((e) => e.kind !== 'part'), s = section(curSt, curIdx), name = line.dataset.label, u = scaleOf(getComputedStyle(o.page));
         if (!s) return;
-        o.opens({ el, title: line, at: curAt, label: name ? new DOMRect(curAt.left, curBox.top + (parseFloat(getComputedStyle(line).paddingTop) || 0), name.length * 9.4 * u, 20 * u) : null, words: () => bodyOf(curSt, s).replace(/<!--[^]*?-->|\[\^[^\]]*\]:?|[*_#>]/g, ''), part: { n: all.findIndex((e) => e.n === i), of: all.length }, seed: o.id + '/' + String(i).padStart(2, '0'), text: words && new DOMRect(words.left + curPad, top, words.width - 2 * curPad, words.bottom - top) });
+        o.opens({ el, title: line, at: curAt, label: name ? new DOMRect(curAt.left, curBox.top + (parseFloat(getComputedStyle(line).paddingTop) || 0), name.length * 9.4 * u, 20 * u) : null, words: () => bodyOf(curSt, s).replace(/<!--[^]*?-->|\[\^[^\]]*\]:?|[*_#>]/g, ''), part: { n: all.findIndex((e) => e.n === i), of: all.length }, seed: chapterId(o.id, i), text: words && new DOMRect(words.left + curPad, top, words.width - 2 * curPad, words.bottom - top) });
       };
       // While you write the name, what is behind it waits until you pause; otherwise draw after the current paint so panels and jumps stay instant.
       if (el.firstChild && view.hasFocus && st.selection.main.head >= pos && st.selection.main.head <= st.doc.lineAt(pos).to) timer = setTimeout(ask, 260);

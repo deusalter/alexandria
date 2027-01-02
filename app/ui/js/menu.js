@@ -116,14 +116,16 @@ export function openMenu(button, items, { within = document.body, label = button
   leaving = null;
   const el = h('div', { class: 'menu-list mind-menu even', role: 'menu', popover: 'manual', 'aria-label': label }, items.map(i => (i
     ? h('button', {
-      type: 'button', tabindex: -1, class: i.on ? 'on' : null, role: i.on == null ? 'menuitem' : 'menuitemradio', 'aria-checked': i.on == null ? null : String(!!i.on),
-      onclick: () => { closeMenu(); i.act(); },
-    }, i.label)
+      type: 'button', tabindex: -1, class: [i.on ? 'on' : '', i.disabled ? 'is-disabled' : ''].filter(Boolean).join(' ') || null,
+      role: i.on == null ? 'menuitem' : 'menuitemradio', 'aria-checked': i.on == null ? null : String(!!i.on),
+      disabled: i.disabled ? true : null, 'aria-disabled': i.disabled ? 'true' : null,
+      onclick: i.disabled ? null : () => { closeMenu(); i.act(); },
+    }, i.label, i.note ? h('span', { class: 'menu-note' }, i.note) : null)
     : h('hr'))));
   const b = button.getBoundingClientRect(), gap = 4, below = innerHeight - b.bottom - 2 * gap, above = b.top - 2 * gap;
   const guessDown = items.length * 36 + 12 <= below || below >= above;
   calm(el, { from: guessDown ? 'down' : 'up', pace: 'quick' });
-  const rows = [...el.querySelectorAll('button')];
+  const rows = [...el.querySelectorAll('button:not(:disabled)')];
   el.addEventListener('keydown', e => {
     if (e.ctrlKey || e.metaKey || e.altKey) { if (!/^(Control|Alt|Meta|Shift|AltGraph)$/.test(e.key)) closeMenu(); return; } // a command: it finds the page as it was
     const at = rows.indexOf(document.activeElement);
@@ -138,7 +140,7 @@ export function openMenu(button, items, { within = document.body, label = button
   });
   // Something else took the focus (Search, by its key): the menu does not stay on top of it.
   el.addEventListener('focusout', e => { if (open?.el === el && e.relatedTarget && e.relatedTarget !== button && !el.contains(e.relatedTarget)) closeMenu(false); });
-  el.addEventListener('pointermove', e => e.target.closest('button')?.focus({ preventScroll: true })); // one row lit, by hand or by key
+  el.addEventListener('pointermove', e => { const r = e.target.closest('button:not(:disabled)'); if (r) r.focus({ preventScroll: true }); }); // one row lit, by hand or by key
   el.addEventListener('mousedown', e => { if (!e.target.closest('button')) e.preventDefault(); }); // its edge, a line or its scroll bar: the focus stays in the row
   within.append(el);
   button.setAttribute('aria-haspopup', 'menu');
@@ -177,7 +179,7 @@ export function openMenu(button, items, { within = document.body, label = button
   el.style.left = Math.max(minLeft, Math.min(from, innerWidth - el.offsetWidth - gap)) + 'px';
   el.style.top = (down ? b.bottom + gap : b.top - gap - el.offsetHeight) + 'px';
   setOrigin(el, b, { edge: down ? 'down' : 'up' });
-  (rows.find(r => r.classList.contains('on')) || rows[0]).focus();
+  (rows.find(r => r.classList.contains('on')) || rows[0])?.focus();
   return el;
 }
 

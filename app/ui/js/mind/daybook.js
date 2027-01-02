@@ -71,7 +71,8 @@ async function send(k, opts = {}) {
   k.busy = true;
   let again = 0;
   const text = (k.sent = k.text);
-  const payload = { body: text, was: k.was };
+  const wasStartClosed = Boolean(k.startClosed && text.trim());
+  const payload = { body: text, was: k.was, ...(wasStartClosed ? { startClosed: true } : {}) };
   const ka = opts.keepalive && JSON.stringify(payload).length < 60000;
   if (ka) k.keepaliveSent = text;
   try {
@@ -79,6 +80,7 @@ async function send(k, opts = {}) {
     wroteIn({ day: k.id, date: (A.get(k.id) || {}).date || iso() }, k.was, text);
     k.was = text;
     k.late = false;
+    if (wasStartClosed) k.startClosed = false;
     putWords(k.id, text.split(/\r?\n\s*\r?\n/).filter(p => p.trim()));
     emit('notes:changed', { words: true });
   } catch (e) {
@@ -101,9 +103,10 @@ async function beside(k, gone) {
     m = A.get(old) || {},
     date = m.date || iso(),
     text = k.text;
-  const { entry } = await api('POST', '/api/memory', { date, title: m.title || longDate(date), body: text, beside: old });
+  const { entry } = await api('POST', '/api/memory', { date, title: m.title || longDate(date), body: text, beside: old, ...(k.startClosed ? { startClosed: true } : {}) });
   k.id = entry.id; // what you go on writing goes there
   k.was = text;
+  k.startClosed = false;
   kept.set(entry.id, k);
   const today = fresh?.id === old;
   if (today) fresh.id = entry.id;
@@ -128,7 +131,7 @@ async function begin(opts = {}) {
   f.making = true;
   f.key ||= freshKey();
   const text = (f.sent = f.text);
-  const payload = { date: f.date, title: longDate(f.date), body: text, clientKey: f.key };
+  const payload = { date: f.date, title: longDate(f.date), body: text, clientKey: f.key, ...(f.startClosed ? { startClosed: true } : {}) };
   const ka = opts.keepalive && JSON.stringify(payload).length < 60000;
   if (ka) f.keepaliveSent = text;
   try {
@@ -136,6 +139,7 @@ async function begin(opts = {}) {
     wroteIn({ day: entry.id, date: f.date }, f.given || '', text);
     kept.set(entry.id, { id: entry.id, was: text, text });
     f.id = entry.id;
+    f.startClosed = false;
     f.has?.(entry.id);
     if (f.text !== text) write(kept.get(f.id), f.text);
     f.arriving = true;
@@ -159,7 +163,7 @@ function flushLeaving(e, { allowPrompt = false } = {}) {
     if (!unsaved(k)) continue;
     if (k.keepaliveSent === k.text) continue;
     clearTimeout(k.timer);
-    const ok = last('PUT', place(k.id), { body: k.text, was: k.busy ? [k.was, k.sent] : k.was, beside: (A.get(k.id) || {}).date || iso() });
+    const ok = last('PUT', place(k.id), { body: k.text, was: k.busy ? [k.was, k.sent] : k.was, beside: (A.get(k.id) || {}).date || iso(), ...(k.startClosed ? { startClosed: true } : {}) });
     if (ok) k.keepaliveSent = k.text;
     safe = ok && !k.late && safe;
   }
@@ -167,7 +171,7 @@ function flushLeaving(e, { allowPrompt = false } = {}) {
     if (fresh.keepaliveSent !== fresh.text) {
       clearTimeout(fresh.timer);
       fresh.key ||= freshKey();
-      const ok = !fresh.making && last('POST', '/api/memory', { date: fresh.date, title: longDate(fresh.date), body: fresh.text, clientKey: fresh.key });
+      const ok = !fresh.making && last('POST', '/api/memory', { date: fresh.date, title: longDate(fresh.date), body: fresh.text, clientKey: fresh.key, ...(fresh.startClosed ? { startClosed: true } : {}) });
       if (ok) fresh.keepaliveSent = fresh.text;
       safe = ok && !fresh.late && safe;
     }
@@ -716,7 +720,7 @@ function dayMenu(row, day, weekday) {
   const copy = (id = now()) =>
     // A box may be open on it, so what the file says is not taken for something you have seen there.
     (busy(id) ? Promise.resolve({ body: kept.get(id).text }) : api('GET', place(id))).then(
-      ({ body }) => useAsTemplate('day', { name: '', content: body }), // its title is its date, which names no template
+      ({ body }) => useAsTemplate('day', { name: '', content: body, fromEntry: id }), // its title is its date, which names no template
       e => toast(e.message),
     );
   const earlier = async () => { // what you have just written goes first
@@ -758,11 +762,12 @@ function writeToday(P, has) {
     start: !made && !box.value && !f.cleared, // what you took out stays out
     empty: () => box.isConnected && !box.value.trim(),
     vars: () => ({ date: today, title: today }),
-    give: (text, at, own) => {
+    give: (text, at, own, which, template, startClosed = false) => {
       hold();
       const here = document.activeElement === box;
       const page = asPage('');
       f.given = text; // kept in a file once you write on it
+      f.startClosed = Boolean(startClosed);
       page.fill(text, at, own && !here);
     },
     back: () => box.focus(),
@@ -772,13 +777,14 @@ function writeToday(P, has) {
     if (row) inRow.set(row, kept.get(id));
     if (row && !row.querySelector('.db-then')) dayMenu(row, id, DAYS[new Date().getDay()]);
   };
-  let left = null; // the page whose template you took back: all of its steps are still there
+  let left = null, leftClosed = false; // the page whose template you took back: all of its steps are still there
   box.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown' && !box.value.trim() && names.first()) e.preventDefault();
     const key = (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase();
     if (!left || box.value || !(key === 'y' || (key === 'z' && e.shiftKey))) return;
     e.preventDefault();
     const s = left;
+    f.startClosed = leftClosed;
     toPage(s);
     s.undo(true);
     s.back(null); // the page has the keyboard, and no line is open: the next step is still to come
@@ -808,7 +814,9 @@ function writeToday(P, has) {
     if (f.id) {
       // The page was empty, so nothing has to be fetched first: what came into its file since then is not yours to replace.
       if (!kept.has(f.id)) kept.set(f.id, { id: f.id, was: '', text: '' });
-      return write(kept.get(f.id), f.text, opts);
+      const rec = kept.get(f.id);
+      if (f.startClosed) rec.startClosed = true;
+      return write(rec, f.text, opts);
     }
     clearTimeout(f.timer);
     if (opts?.immediate) void begin();
@@ -843,6 +851,7 @@ function writeToday(P, has) {
     const here = s.el.contains(document.activeElement) || document.activeElement === document.body;
     s.close();
     left = s;
+    leftClosed = Boolean(f.startClosed);
     [f.page, box.value] = [false, ''];
     s.el.replaceWith(box);
     all.classList.remove('db-text');
