@@ -117,6 +117,7 @@ let adoptedStudioDrawer = null; // live studio.drawer placed into #rail-here via
 let lastStudioMsId = ''; // last manuscript viewed in Studio so Sources/Bring in stay with it
 let adoptedLibAdd = null; // { btn, btnParent, btnNext, url, urlParent, urlNext }
 let adoptedGraphFoot = null; // { foot, footParent, footNext }
+let graphFootRetryKey = ''; // prevents asking for another rail draw twice for the same graph state
 let dismissPeekOnUp = false;
 let contextSeq = 0;
 let readerTab = 'contents';
@@ -840,6 +841,7 @@ export function syncRailState() {
     return;
   }
   html.dataset.nav = 'left';
+  refreshZoom();
   const writing = isStudioWriting();
   const reading = isReaderSurface();
   const over = isOverlayMode();
@@ -927,15 +929,28 @@ export function syncRailState() {
   }
   if (state.route?.surface === 'graph') {
     if (!handOver) {
+      graphFootRetryKey = '';
       if (adoptedGraphFoot) {
         releaseGraphFoot();
         deferredRailDraw = true;
       }
     } else if (!adoptedGraphFoot && here) {
       const slot = here.querySelector('.rh-graph-foot');
-      if (slot) adoptGraphFoot(slot);
+      const foot = adoptableGraphFoot();
+      if (slot && foot) {
+        adoptGraphFoot(slot);
+      } else if (foot && docked) {
+        const key = `${curHash}|${docked}`;
+        if (graphFootRetryKey !== key) {
+          graphFootRetryKey = key;
+          deferredRailDraw = true;
+        }
+      }
     }
+  } else {
+    graphFootRetryKey = '';
   }
+  syncFootOcclusion();
   lastRouteHash = curHash;
   lastRouteSurface = curSurface;
   const sig = `left|${over}|${folded}|${peeking}|${docked}`;
@@ -1439,15 +1454,21 @@ function releaseLibraryAdd() {
   if (active && active.isConnected) active.focus({ preventScroll: true });
 }
 
+function adoptableGraphFoot() {
+  const page = document.querySelector('#main .page.graph:not(.bare)');
+  const foot = page?.querySelector(':scope > .graph-stage > .gfoot');
+  return foot && foot.querySelector('.gfoot-find') ? foot : null;
+}
+
 /** Moves Graph's live .gfoot (Find + worn composition control) into #rail-here .rh-graph-foot while docked so Find never floats alone on the map. */
 function adoptGraphFoot(slot) {
   releaseGraphFoot();
   if (!isLeft() || !slot || isFolded()) return false;
-  const page = document.querySelector('#main .page.graph:not(.bare)');
-  const foot = page?.querySelector(':scope > .graph-stage > .gfoot');
-  if (!foot || !foot.querySelector('.gfoot-find')) return false;
+  const foot = adoptableGraphFoot();
+  if (!foot) return false;
   const active = foot.contains(document.activeElement) ? document.activeElement : null;
   adoptedGraphFoot = { foot, footParent: foot.parentNode, footNext: foot.nextSibling };
+  graphFootRetryKey = '';
   foot.classList.add('in-rail');
   slot.replaceChildren(foot);
   if (active && slot.contains(active)) active.focus({ preventScroll: true });
@@ -1457,6 +1478,7 @@ function adoptGraphFoot(slot) {
 }
 
 function releaseGraphFoot() {
+  graphFootRetryKey = '';
   if (!adoptedGraphFoot) return;
   const { foot, footParent, footNext } = adoptedGraphFoot;
   adoptedGraphFoot = null;
@@ -1467,6 +1489,7 @@ function releaseGraphFoot() {
     else footParent.append(foot);
   }
   if (active && active.isConnected) active.focus({ preventScroll: true });
+  if (isRailFloating()) syncFootOcclusion();
   emit('graph:foot');
   requestAnimationFrame(() => dispatchEvent(new Event('resize')));
 }
@@ -2334,24 +2357,31 @@ function drawGraphRail(host) {
   const arg = state.route?.arg;
   const pageEl = document.querySelector('#main .page.graph');
   const bare = pageEl ? pageEl.classList.contains('bare') : !(A.works?.length || A.manuscripts?.length || A.counts?.notes);
-  const existingFootSlot = !bare && !isFolded()
+  const wantsFootSlot = !bare && !isFolded() && arg !== 'pictures';
+  const existingFootSlot = wantsFootSlot
     && adoptedGraphFoot?.footParent?.isConnected
     && host.querySelector(':scope > .rh-graph-foot')?.contains(adoptedGraphFoot.foot)
     ? host.querySelector(':scope > .rh-graph-foot')
     : null;
 
-  const viewsGroup = h('div', { class: 'rh-group' },
-    h('h2', { class: 'rh-label' }, 'Views'),
-    ...(!bare ? [
-      h('a', { href: '#graph/pictures', class: 'rh-item' + (arg === 'pictures' ? ' on' : ''), 'aria-current': arg === 'pictures' ? 'page' : null }, 'Pictures'),
-      h('a', { href: '#graph/days', class: 'rh-item' + (arg === 'days' ? ' on' : ''), 'aria-current': arg === 'days' ? 'page' : null }, 'Days'),
-      h('button', { type: 'button', class: 'rh-item rh-sub' + (orphansActive() ? ' on' : ''), 'aria-pressed': String(orphansActive()), onclick: () => toggleOrphans() }, 'Stand alone'),
-    ] : []),
-    h('button', { type: 'button', class: 'rh-item rh-sub', onclick: () => readLegend() }, 'Legend'),
-  );
+  const viewsKey = `${bare ? 1 : 0}|${arg || ''}|${orphansActive() ? 1 : 0}`;
+  const prevScroll = host.querySelector(':scope > .rh-scroll');
+  const scrollEl = prevScroll?.dataset?.graphViews === viewsKey
+    ? prevScroll
+    : h('div', { class: 'rh-scroll', 'data-graph-views': viewsKey },
+      h('div', { class: 'rh-group' },
+        h('h2', { class: 'rh-label' }, 'Views'),
+        ...(!bare ? [
+          h('a', { href: '#graph/pictures', class: 'rh-item' + (arg === 'pictures' ? ' on' : ''), 'aria-current': arg === 'pictures' ? 'page' : null }, 'Pictures'),
+          h('a', { href: '#graph/days', class: 'rh-item' + (arg === 'days' ? ' on' : ''), 'aria-current': arg === 'days' ? 'page' : null }, 'Days'),
+          h('button', { type: 'button', class: 'rh-item rh-sub' + (orphansActive() ? ' on' : ''), 'aria-pressed': String(orphansActive()), onclick: () => toggleOrphans() }, 'Stand alone'),
+        ] : []),
+        h('button', { type: 'button', class: 'rh-item rh-sub', onclick: () => readLegend() }, 'Legend'),
+      ),
+    );
 
-  const footSlot = existingFootSlot || (!bare && !isFolded() ? h('div', { class: 'rh-graph-foot' }) : null);
-  redrawRail(host, [...(footSlot ? [footSlot] : []), h('div', { class: 'rh-scroll' }, viewsGroup)]);
+  const footSlot = existingFootSlot || (wantsFootSlot ? h('div', { class: 'rh-graph-foot' }) : null);
+  redrawRail(host, [...(footSlot ? [footSlot] : []), scrollEl]);
   if (footSlot && !existingFootSlot) {
     if (!adoptGraphFoot(footSlot)) {
       requestAnimationFrame(() => {
@@ -3399,6 +3429,12 @@ export function initRail() {
     }
   };
   new MutationObserver(syncSoon).observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-light'] });
+  new MutationObserver(() => {
+    if ((textZoom() || 1) !== cachedZoom) {
+      refreshZoom();
+      syncSoon();
+    }
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
   new MutationObserver(syncSoon).observe(document.body, { attributes: true, attributeFilter: ['class'] });
   addEventListener('resize', () => { refreshZoom(); syncSoon(); }, { passive: true });
   on('route', () => { refreshZoom(); if (isRailOpen()) queueRailFace(); if (isRailFloating()) syncFootOcclusion(); });
