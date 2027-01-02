@@ -87,10 +87,6 @@ export function makeContents(o) {
   const written = new Set(); el.addEventListener('input', (e) => { if (e.target !== notes.search) written.add(e.target); }); el.addEventListener('change', (e) => written.delete(e.target), true);
   const clearCardWritten = () => { for (const x of [...written]) if (card.contains(x)) written.delete(x); };
   const commit = (idle = false) => { for (const x of [...written]) { if (idle && x === document.activeElement) continue; written.delete(x); x.dispatchEvent(new Event('change')); } };
-  const onPageHide = () => commit();
-  const onVis = () => { if (document.visibilityState === 'hidden') commit(); };
-  addEventListener('pagehide', onPageHide);
-  document.addEventListener('visibilitychange', onVis);
 
   function renderSwitcher() {
     const all = o.projects?.() || [], curId = o.msId;
@@ -375,26 +371,28 @@ export function makeContents(o) {
     onClose: (info) => shut(info),
   });
   function resize() { if (open && !embedded) el.style.width = o.width() + 'px'; }
+  function centerChosen() {
+    if (tab === 'notes') return;
+    const rowEl = rows[on]?.el;
+    if (!rowEl || list.scrollHeight <= list.clientHeight + 2) return;
+    const lr = list.getBoundingClientRect(), rr = rowEl.getBoundingClientRect();
+    if (rr.top < lr.top + 4 || rr.bottom > lr.bottom - 4) {
+      const to = list.scrollTop + (rr.top - lr.top) - Math.max(0, (lr.height - rr.height) / 2);
+      list.scrollTop = Math.max(0, Math.min(list.scrollHeight - list.clientHeight, Math.round(to)));
+    }
+  }
   function placeIn(target) {
     if (dead) return;
     if (target) {
       embedded = true; reg.close({ reason: 'program', restoreFocus: false }); closeBtn.hidden = true; el.classList.remove('ov');
       openedAt = null; el.classList.add('embedded'); el.style.width = ''; target.append(el); open = true; el.hidden = false; o.onLayout?.();
       rows = []; draw();
+      centerChosen();
       cancelAnimationFrame(postShowFrame);
       postShowFrame = requestAnimationFrame(() => {
         postShowFrame = 0;
         if (dead || !open) return;
-        if (tab !== 'notes') {
-          const rowEl = rows[on]?.el;
-          if (rowEl && list.scrollHeight > list.clientHeight + 2) {
-            const lr = list.getBoundingClientRect(), rr = rowEl.getBoundingClientRect();
-            if (rr.top < lr.top + 4 || rr.bottom > lr.bottom - 4) {
-              const to = list.scrollTop + (rr.top - lr.top) - Math.max(0, (lr.height - rr.height) / 2);
-              list.scrollTop = Math.max(0, Math.min(list.scrollHeight - list.clientHeight, Math.round(to)));
-            }
-          }
-        }
+        centerChosen();
         o.noteDay(); probeTools(); notes.ensure();
       });
     } else if (embedded) {
@@ -409,12 +407,13 @@ export function makeContents(o) {
     open = true; resize(); rows = []; draw();
     if (at === 'notes') { notes.ensure(); setTab('notes', false); } else setTab('chapters', false);
     el.hidden = false; if (!embedded) reg.open({ from, trigger: o.triggers?.()?.[0] || by || null }); o.onLayout?.();
+    centerChosen();
     (at === 'title' ? title : at === 'notes' ? notes.search : at === 'projects' ? switcher.querySelector('button') || list : list).focus({ preventScroll: true });
     cancelAnimationFrame(postShowFrame);
     postShowFrame = requestAnimationFrame(() => {
       postShowFrame = 0;
       if (dead || !open) return;
-      if (at !== 'notes') rows[on]?.el.scrollIntoView({ block: 'center' });
+      centerChosen();
       o.noteDay(); probeTools(); if (at !== 'notes') notes.ensure();
     });
   }

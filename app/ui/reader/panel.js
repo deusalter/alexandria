@@ -1,6 +1,7 @@
 // The contents of the book, your marks, notes and bookmarks in it, and finding words in it: one list with one line to type in.
 // It stands over the left margin and covers none of the text. Moving through it moves the page behind.
 import { capitals, h, printed } from './set.js';
+import { headingWithPage } from '../js/found-headings.js';
 import { runs } from '../js/script.js';
 import { calm, closeButton, registerOverlay } from '../js/overlay.js';
 import { pattern } from './book.js';
@@ -30,6 +31,13 @@ export function makePanel(o) {
   const row = (place, cls, ...kids) => { const r = h('div', { class: 'pp-row ' + cls, role: 'option', id: 'pp-' + rows.length, 'aria-selected': 'false' }, ...kids); namePage(r); r._place = place; r.addEventListener('click', () => choose(rows.indexOf(r)).then(arrived)); rows.push(r); return r; };
   const pageBadge = (label) => (label ? h('span', { class: 'pp-p' }, label) : null);
   const chapterRow = c => {
+    if (c.foundHeading) {
+      const place = { textId: c.textId, block: c.blockId, at: 0 };
+      const text = c.title || '';
+      return row(place, 'chapter',
+        h('span', { class: 'pp-t' + (capitals(text) ? ' capitals' : ''), ...runs(text) }, printed(text, o.book.lang)),
+        pageBadge(o.placePage?.({ textId: c.textId, block: c.blockId, frac: c.frac })));
+    }
     const part = c.partHeading || /^part\s/i.test(c.label || '') || /^part\s+(?:\d+|[ivxlcdm]+)\b/i.test(c.title || '');
     const text = part ? [c.label, c.title].filter(Boolean).join(' · ') : c.title || c.label || '';
     return row({ textId: c.id }, part ? 'chapter pp-part' : 'chapter',
@@ -40,8 +48,35 @@ export function makePanel(o) {
   const short = (l) => l.replace(/^(chapter|canto|letter|part|book|scene|act)\s+/i, '');
 
   function chapterRows() {
+    const hds = o.book.headings || [];
+    if (hds.length) {
+      if (!cachedChapters || cachedChapters.length !== hds.length || !cachedChapters._found) {
+        cachedChapters = hds.map((hd, i) => {
+          const p = pageBadge(o.placePage?.({ textId: hd.textId, block: hd.blockId, frac: hd.frac }));
+          const r = h('div', { class: 'pp-row chapter', role: 'option', id: 'pp-' + i, 'aria-selected': 'false' },
+            h('span', { class: 'pp-t' + (capitals(hd.title || '') ? ' capitals' : ''), ...runs(hd.title || '') }, printed(hd.title || '', o.book.lang)),
+            p);
+          r._place = { textId: hd.textId, block: hd.blockId, at: 0 };
+          r._badge = p; namePage(r);
+          r.addEventListener('click', () => choose(rows.indexOf(r)).then(arrived));
+          return r;
+        });
+        cachedChapters._found = true;
+      } else {
+        for (let i = 0; i < hds.length; i++) {
+          const hd = hds[i], r = cachedChapters[i], label = o.placePage?.({ textId: hd.textId, block: hd.blockId, frac: hd.frac }) || '';
+          r.classList.remove('here'); r.removeAttribute('aria-current'); r.setAttribute('aria-selected', 'false');
+          if ((r._badge?.textContent || '') === label) continue;
+          r._badge?.remove(); r._badge = pageBadge(label);
+          if (r._badge) r.append(r._badge);
+          namePage(r);
+        }
+      }
+      rows = cachedChapters.slice();
+      return rows;
+    }
     const chs = o.book.chapters;
-    if (!cachedChapters || cachedChapters.length !== chs.length) {
+    if (!cachedChapters || cachedChapters.length !== chs.length || cachedChapters._found) {
       cachedChapters = chs.map((c, i) => {
         const p = pageBadge(o.chapterPage?.(c.id));
         const r = h('div', { class: 'pp-row chapter', role: 'option', id: 'pp-' + i, 'aria-selected': 'false' },
@@ -95,8 +130,10 @@ export function makePanel(o) {
       // On reopening, the same chapters may have new marks and a new place.
       // Let the themes redraw their progress once, not on every page count.
       if (reopening || list.firstChild !== built[0] || list.childElementCount !== built.length) list.replaceChildren(...built);
-      const i = o.book.chapters.findIndex((c) => c.id === here?.textId);
-      if (i >= 0) { rows[i].classList.add('here'); rows[i].setAttribute('aria-current', 'location'); select(i, false); }
+      const i = o.book.headings?.length
+        ? o.book.headingIndexAt(here)
+        : o.book.chapters.findIndex((c) => c.id === here?.textId);
+      if (i >= 0 && rows[i]) { rows[i].classList.add('here'); rows[i].setAttribute('aria-current', 'location'); select(i, false); }
     }
     else if (tab === 'questions') {
       list.replaceChildren();
@@ -123,8 +160,30 @@ export function makePanel(o) {
     const re = pattern(q, { parted: true }); if (!re) return [];
     return o.notes().flatMap((x) => { const m = x.note && [...x.note.matchAll(re)].filter((m) => m[0]); if (!m?.length) return []; let at = 0; const parts = m.flatMap((m) => { const out = [x.note.slice(at, m.index), h('b', null, m[0])]; at = m.index + m[0].length; return out; }); return [{ ...x, painted: [...parts, x.note.slice(at)] }]; });
   }
-  const head = (id) => { const c = o.book.chapter(id); return h('div', { class: 'pp-head', role: 'presentation' }, printed([c?.label, c?.title].filter(Boolean).join('  '), o.book.lang)); };
-  function grouped(xs) { const m = Map.groupBy(xs, (x) => x.textId); return o.book.chapters.filter((c) => m.has(c.id)).map((c) => [c.id, ...m.get(c.id)]); }
+  const head = (id) => {
+    if (typeof id === 'number' && o.book.headings?.length) {
+      const hd = id >= 0 ? o.book.headings[id] : null;
+      if (!hd) return h('div', { class: 'pp-head', role: 'presentation' }, printed(o.book.work.short || o.book.work.title || '', o.book.lang));
+      const pg = o.placePage?.({ textId: hd.textId, block: hd.blockId, frac: hd.frac }) || '';
+      return h('div', { class: 'pp-head', role: 'presentation' }, headingWithPage(printed(hd.title, o.book.lang), pg));
+    }
+    const c = o.book.chapter(id);
+    return h('div', { class: 'pp-head', role: 'presentation' }, printed([c?.label, c?.title].filter(Boolean).join('  '), o.book.lang));
+  };
+  function grouped(xs) {
+    if (o.book.headings?.length) {
+      const m = new Map();
+      for (const x of xs) {
+        const k = o.book.headingIndexAt(x);
+        let arr = m.get(k);
+        if (!arr) { arr = []; m.set(k, arr); }
+        arr.push(x);
+      }
+      return [...m.keys()].sort((a, b) => a - b).map((k) => [k, ...m.get(k)]);
+    }
+    const m = Map.groupBy(xs, (x) => x.textId);
+    return o.book.chapters.filter((c) => m.has(c.id)).map((c) => [c.id, ...m.get(c.id)]);
+  }
 
   // "37%" and "page 214" / "214" are places. In print-page mode, only printed pages match; otherwise whole-book digital pages match (never mixed).
   function places(q) {
