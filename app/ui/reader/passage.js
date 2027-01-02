@@ -7,6 +7,7 @@ import { blockAt, offsetAt, rangeOf, sentences } from './offsets.js';
 export function makePassage(o) {
   let last = null, busy = false, on = false, dead = false, growing = false, anew = false, clear = true;   // last: what was chosen, paragraph by paragraph: the next is counted from it when its selection has gone; anew: the page has been set again, and nobody has moved since; clear: it could be read where it stood
   const drawn = [], flow = () => o.flow(), notes = () => o.notes();
+  let word = null;   // one word of the sentence is chosen: the sentence as it was (whole), which word (i) and where it is (at)
   const pageAt = (el) => flow().pageOf(el.closest('.book').dataset.text), worded = (P) => [...P.blocks.values()].map((x) => x.el).filter((el) => el._text?.trim() && !el.matches('.shut'));   // not what an agent folded to a line
 
   const onPage = (el) => { const s = o.scroller.getBoundingClientRect(), c = flow().active.col.getBoundingClientRect(); return [...el.getClientRects()].some((q) => (flow().type.turned ? q.left >= c.left - 9 && q.left < c.right : q.bottom > s.top && q.top < s.bottom)); };
@@ -27,7 +28,7 @@ export function makePassage(o) {
   }
   // d: 1 the next, -1 the one before. With nothing chosen, the first that begins on the page. more: with what is chosen.
   async function choose(d, more) {
-    if (busy || !flow().active) return; busy = true;
+    if (busy || !flow().active) return; leaveWord(); busy = true;
     try {
       const from = was(d), step = from ? d : 1; let P = from ? pageAt(from.el) : flow().active, all = worded(P), el, hit;
       const kept = more && from ? (here()?.parts.map((p) => ({ textId: pageAt(p.el).id, block: p.block, start: p.start, end: p.end })) || last.map((p) => ({ ...p }))) : null;
@@ -56,6 +57,35 @@ export function makePassage(o) {
       o.announce?.(words + (m ? (m.note ? ' (your note)' : ' (marked)') : ''));
     } finally { busy = false; }
   }
+  // The words of what is chosen. Words joined by a hyphen are one; a dash parts them. Languages without spaces have words too.
+  function wordsOf(parts) {
+    const out = [];
+    for (const p of parts) {
+      const el = elOf(p); if (!el) continue; const text = el._text.slice(p.start, p.end); let end = -1;
+      for (const s of new Intl.Segmenter(el.closest('[lang]')?.lang || undefined, { granularity: 'word' }).segment(text)) {
+        if (!s.isWordLike) continue;
+        const to = s.index + s.segment.length;
+        if (end >= 0 && /^\u00ad?[-\u2010\u2011]\u00ad?$/.test(text.slice(end, s.index))) out.at(-1).end = p.start + to; else out.push({ textId: p.textId, block: p.block, start: p.start + s.index, end: p.start + to });
+        end = to;
+      }
+    }
+    return out;
+  }
+  // d: 1 the next word, -1 the one before. The first press takes the first word, or the last.
+  async function step(d) {
+    const sel = on && !busy && here(); if (!sel) return;
+    const from = word || { whole: sel.parts.map((p) => ({ textId: pageAt(p.el).id, block: p.block, start: p.start, end: p.end })), i: null };
+    const list = wordsOf(from.whole); if (!list.length) return;
+    const i = from.i == null ? (d > 0 ? 0 : list.length - 1) : Math.max(0, Math.min(list.length - 1, from.i + d)), at = list[i];
+    busy = true;
+    try {
+      if (!inView(rangeOf(elOf(at), at.start, at.end)) && (!await o.go({ textId: at.textId, block: at.block, start: at.start, end: at.end }) || dead)) return;
+      word = { whole: from.whole, i, at }; take([at]);
+      o.announce?.(elOf(at)._text.slice(at.start, at.end).replaceAll('\u00ad', ''));
+    } finally { busy = false; }
+  }
+  // Back to the whole sentence.
+  function leaveWord() { if (!word) return false; const { whole } = word; word = null; if (whole.every(elOf)) take(whole); return true; }
   function take(parts) {
     const a = parts[0], z = parts.at(-1), range = rangeOf(elOf(a), a.start, a.end), to = rangeOf(elOf(z), z.start, z.end); range.setEnd(to.endContainer, to.endOffset);
     last = parts.map(({ textId, block, start, end }) => ({ textId, block, start, end })); on = true; growing = false; o.root.classList.add('passage');
@@ -133,11 +163,12 @@ export function makePassage(o) {
       const el = h('i', { class: 'passage-line', 'aria-hidden': 'true', style: `left:${x.toFixed(1)}px;top:${(top - b.top).toFixed(1)}px;height:${(bottom - top).toFixed(1)}px;border-left-width:${(2 * g.scale).toFixed(1)}px` }); P.body.append(el); drawn.push(el);
     }
   }
-  function end() { unwatch(); if (!on) return; on = false; o.root.classList.remove('passage'); draw(); }
+  function end() { word = null; unwatch(); if (!on) return; on = false; o.root.classList.remove('passage'); draw(); }
   // Shift with the arrows makes it longer or shorter, also down to nothing on the way to growing the other way; anything
   // else that lets go of the words ends it.
   const changed = () => {
     const grew = growing; growing = false; if (grew) follow(); if (!on) return; const sel = notes().current(); if (!sel) return grew ? draw() : end();
+    const p = sel.parts[0]; if (word && (sel.parts.length > 1 || p.block !== word.at.block || Math.abs(p.start - word.at.start) > 1 || Math.abs(p.end - word.at.end) > 1)) word = null;   // chosen anew by other means
     last = sel.parts.map((p) => ({ textId: pageAt(p.el).id, block: p.block, start: p.start, end: p.end })); draw();
   }, pointed = () => { growing = false; end(); };
   document.addEventListener('selectionchange', changed); o.root.addEventListener('pointerdown', pointed, true);
@@ -170,6 +201,6 @@ export function makePassage(o) {
   // Taken off the page and put on it again, as when the theme changes, the browser has let go of the words.
   function again() { if (on && last.every(elOf)) { take(last); anew = true; } else end(); }
 
-  return { choose, mark, set, again, shows, moved, letGo, grow(up) { growing = true; const { focusNode, focusOffset } = getSelection(); if (up && focusNode) setTimeout(() => higher(focusNode, focusOffset)); }, get on() { return on; },
+  return { choose, word: step, leaveWord, mark, set, again, shows, moved, letGo, grow(up) { growing = true; const { focusNode, focusOffset } = getSelection(); if (up && focusNode) setTimeout(() => higher(focusNode, focusOffset)); }, get on() { return on; },
     destroy() { dead = true; end(); document.removeEventListener('selectionchange', changed); o.root.removeEventListener('pointerdown', pointed, true); } };
 }
