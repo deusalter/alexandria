@@ -321,16 +321,8 @@ html[data-theme=proof] body:not([style*="--f-label"]) :is(
 html[data-theme=proof] body:not([style*="--f-label"]) :is(
   #head, #toast, .word:not(.lib-details, .lw-folder), .choice button, .modes, .set-sheet dd
 ) { font-size: var(--pf-t3, 15px); }
-html[data-theme=proof]:not([data-nav=left]):not([data-bar="0"], [data-bar="1"]) body:not([style*="--f-label"]) #head { font-size: var(--pf-t2, 13px); }
-html[data-theme=proof]:not([data-nav=left]):is([data-bar="5"], [data-bar="6"]) body:not([style*="--f-label"]) #head { font-size: var(--pf-t1, 13px); }
-html[data-theme=proof][data-nav=left] body:not([style*="--f-label"]) :is(#places .place, #tools .tool, #rail-here .rh-item) {
-  font-size: var(--pf-t2, 13px);
-  font-size-adjust: none;
-}
-html[data-theme=proof][data-nav=left] body:not([style*="--f-label"]) #rail-here .rh-label {
-  font-size: var(--pf-t1, 13px);
-  font-size-adjust: none;
-}
+html[data-theme=proof]:not([data-bar="0"], [data-bar="1"]) body:not([style*="--f-label"]) #head { font-size: var(--pf-t2, 13px); }
+html[data-theme=proof]:is([data-bar="5"], [data-bar="6"]) body:not([style*="--f-label"]) #head { font-size: var(--pf-t1, 13px); }
 
 html[data-theme=proof] body:not([style*="--f-label"]) :is(.primary, .mbt.main, .live-action) {
   font-size: var(--pf-t4, 18px);
