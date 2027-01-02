@@ -130,7 +130,13 @@ try {
     await page.waitForSelector('.page.settings');
     await ear.said();
     await page.keyboard.press('Tab');
-    once(await ear.said(), await nav.isRailOpen(page) ? /^Theme, radiogroup › Mordant, radio, chosen$/ : /^Settings, navigation › Look, link, current$/, 'Settings');
+    if (await nav.isRailOpen(page)) {
+      once(await ear.said(), /^Try Mordant on your page, button$/, 'Settings');
+      await page.keyboard.press('Tab');
+      once(await ear.said(), /^Theme, radiogroup › Mordant, radio, chosen$/, 'Settings theme');
+    } else {
+      once(await ear.said(), /^Settings, navigation › Look, link, current$/, 'Settings');
+    }
     await page.close();
   });
 

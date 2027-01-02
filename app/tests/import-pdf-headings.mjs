@@ -83,6 +83,23 @@ try {
     assert.equal(got.length, 2);
     assert.match(got[0][1], /sat on the wall in the dark and spoke/);
   });
+
+  await runner.check('a dense bold numbered list and multi-line bold numbered paragraphs are not headings', async () => {
+    const listPage = page(
+      PARA,
+      8, heavy('1. To check the lanterns along the bridge'), 'Done every dusk.',
+      8, heavy('2. To mend the ropes beside the lower pier'), 'Done every week.',
+      8, heavy('3. To watch the river gauge after heavy rain'), 'Done in autumn.',
+      8, heavy('4. To record each cart crossing before noon'), 'Kept in a ledger.',
+      8, heavy('5. To light the beacon when fog hides the bend'), 'Kept till dawn.',
+      8, heavy('433. The keeper wrote down what the ferryman said of'),
+      heavy('the winter crossing when the ice broke early along'),
+      heavy('the northern bank and carried the posts downstream.'),
+      8, PARA
+    );
+    const got = await shown(listPage);
+    assert.ok(got.every(([kind]) => kind !== 'h'), `expected no headings, got: ${JSON.stringify(got.filter(([k]) => k === 'h'))}`);
+  });
 } finally {
   await fs.rm(archive, { recursive: true, force: true });
 }

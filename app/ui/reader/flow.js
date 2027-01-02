@@ -49,7 +49,8 @@ export function makeFlow(scroller, o) {
     if (!pendingFaces || dead || suspended) return;
     if (leafBed.busy || hasSelection(active)) { clearTimeout(facesTimer); facesTimer = setTimeout(flushPendingFaces, 60); return; }
     pendingFaces = false;
-    reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed());
+    const defer = Boolean(type.turned && isLong(active));
+    reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (known?.textId !== active.id ? null : known)), Boolean(active) && !carrying && strayed(), { deferCompose: defer, composeDelay: defer ? 30 : 0 });
   };
   const cancelNeighbors = () => { cancelAnimationFrame(neighborFrame); clearTimeout(neighborTimer); neighborFrame = neighborTimer = 0; stopAllSteps(); };
   const afterPaint = (fn) => {
@@ -400,7 +401,7 @@ export function makeFlow(scroller, o) {
   function syncEnd(P) { if (P.id !== o.endsAt) return; P.end ??= o.end?.() || null; if (P.end && P.col.lastElementChild !== P.end) P.col.append(P.end); }
 
   // When the books come after the page, as at a first start, they are put there without moving you.
-  function ending() { const P = pages.get(o.endsAt); if (!P?.page || P.end) return; const put = () => { syncEnd(P); if (P.end && type.turned && P === active) P.sheets = count(P); }; if (P === active) stay(put); else put(); if (P.end && P.page.isConnected) settle(P); }
+  function ending() { const P = pages.get(o.endsAt); if (!P?.page || P.end) return; const put = () => { syncEnd(P); if (P.end && type.turned && P === active) { P.sheets = count(P); sheet = clamp(sheet, 0, Math.max(0, P.sheets - 1)); P.col.scrollLeft = to(P, sheet); } }; if (P === active) stay(put); else put(); if (P.end && P.page.isConnected) settle(P); }
 
   // ---- a chapter as a page ----
   const ownOf = (chapter) => ({ lang: chapter.lang || 'en', dir: chapter.dir || 'ltr' });
@@ -443,7 +444,7 @@ export function makeFlow(scroller, o) {
     // unless a mark, note, or footnote is anchored to it.
     const titleNorm = normHead(title);
     const first = chapter.blocks.find((b) => !b.picture);   // a cover may stand before it
-    const skipFirstHead = chapter.blocks.length > 1 && (first?.duplicateTitle || (first?.kind === 'h' && Boolean(titleNorm) && normHead(first.text) === titleNorm)) && !(marks.get(first.id)?.length) && !(first.refs?.length);
+    const skipFirstHead = chapter.blocks.length > 1 && !first?.foundHeading && (first?.duplicateTitle || (first?.kind === 'h' && Boolean(titleNorm) && normHead(first.text) === titleNorm)) && !(marks.get(first.id)?.length) && !(first.refs?.length);
     let leaf = null; const newLeaf = (at, x) => { if (!x.page || x.page === leaf) return []; leaf = x.page; return [{ at, page: x.page, label: x.pageLabel || String(x.page) }]; };
     P.cut = cutVerse(chapter.blocks); const els = [], ways = differing(chapter.blocks.map(wordsOf), own);   // which way each runs, and in what language, where the page does not say it
     for (let i = 0; i < chapter.blocks.length; i++) {
@@ -485,7 +486,7 @@ export function makeFlow(scroller, o) {
       const marks = marksByBlock(nextChapter.marks);
       const titleNorm = normHead(P.title);
       const first = nextChapter.blocks.find((b) => !b.picture);   // a cover may stand before it
-      const skipFirstHead = nextChapter.blocks.length > 1 && (first?.duplicateTitle || (first?.kind === 'h' && Boolean(titleNorm) && normHead(first.text) === titleNorm)) && !(marks.get(first.id)?.length) && !(first.refs?.length);
+      const skipFirstHead = nextChapter.blocks.length > 1 && !first?.foundHeading && (first?.duplicateTitle || (first?.kind === 'h' && Boolean(titleNorm) && normHead(first.text) === titleNorm)) && !(marks.get(first.id)?.length) && !(first.refs?.length);
       let leaf = null; const newLeaf = (at, x) => { if (!x.page || x.page === leaf) return []; leaf = x.page; return [{ at, page: x.page, label: x.pageLabel || String(x.page) }]; };
       const wanted = [], ways = differing(nextChapter.blocks.map(wordsOf), P.own);
       const wantedIds = new Set();
@@ -567,6 +568,7 @@ export function makeFlow(scroller, o) {
     P[side].append(it.el); P.items[side].push(it); if (type.turned && P === active) leafBed.invalidate(); return foldable(P, it);
   }
   function foldable(P, it) {
+    if (it.summons && it.el.matches('.gloss:not([data-taken], [data-two])')) return it;
     const unfold = (e) => { if (!it.el.classList.contains('folded') || (e.key && (e.target !== it.el || !['Enter', ' '].includes(e.key)))) return; it.open = true; e.stopPropagation(); if (e.key) e.preventDefault(); settle(P); if (e.key) o.said?.(it.el.innerText); };
     it.el.addEventListener('click', unfold); it.el.addEventListener('keydown', unfold);
     return it;
@@ -632,7 +634,7 @@ export function makeFlow(scroller, o) {
         else if (!below && it.el.classList.contains('under')) { it.el.classList.remove('under'); move(P[side], it.el); moved = true; }
       }
     }
-    if (moved && type.turned && P === active) { P.sheets = count(P); leafBed.invalidate(); }
+    if (moved && type.turned && P === active) { P.sheets = count(P); sheet = clamp(sheet, 0, Math.max(0, P.sheets - 1)); P.col.scrollLeft = to(P, sheet); leafBed.invalidate(); }
   }
   function settle(P = active) {
     if (!P || dead || !P.page.isConnected) return;
@@ -1194,10 +1196,22 @@ export function makeFlow(scroller, o) {
       const nextGeo = geometry();
       if (sameGeo(geo, nextGeo)) {
         const P = active;
-        P.furniture.replaceChildren(); o.furniture?.(P); o.opens?.(P); P.end?.placed();
-        for (const e of P.furniture.children) e.classList.toggle('at-edge', getComputedStyle(e).position === 'fixed');
-        if (type.turned) level(P);
-        leafBed.sync();
+        let sheetsChanged = false;
+        if (type.turned) {
+          const prevSheets = P.sheets;
+          const sheets = count(P);
+          if (sheets !== prevSheets) {
+            sheetsChanged = true;
+            sheet = clamp(sheet, 0, Math.max(0, sheets - 1));
+            leafBed.invalidate();
+          }
+          P.col.scrollLeft = to(P, sheet);
+        }
+        settle(P);
+        if (type.turned && sheetsChanged) tellNow();
+        if (!type.turned) {
+          for (const [, Q] of pages) if (Q.page && Q !== P && Q.page.isConnected) settle(Q);
+        }
         return;
       }
     }
@@ -1348,6 +1362,6 @@ export function makeFlow(scroller, o) {
     const y = standing(p); return y === null || y < -geo.H || y > geo.H ? null : Math.round(y / geo.H * 1e4) / 1e4;
   }
 
-  return { go, turn, turnSelecting, arrive, ending, edge, place, stands, rejoin, settle, unfold, stay, setType, reflow, reveal, add, drop, swap, replaceBlock, updateChapter, suspend, resume, poseLeaf: (u, d) => leafBed.pose(u, d), get leafStats() { return leafBed.stats; }, syncFolios: () => leafBed.sync(), progressOf: (P) => (P ? progress(P) : 0), scroller, get active() { return active; }, get sheetIndex() { return sheet; }, get leafBusy() { return leafBed.busy; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
+  return { go, turn, turnSelecting, arrive, ending, edge, place, stands, rejoin, settle, unfold, stay, setType, reflow, resized, reveal, add, drop, swap, replaceBlock, updateChapter, suspend, resume, poseLeaf: (u, d) => leafBed.pose(u, d), get leafStats() { return leafBed.stats; }, syncFolios: () => leafBed.sync(), progressOf: (P) => (P ? progress(P) : 0), scroller, get active() { return active; }, get sheetIndex() { return sheet; }, get leafBusy() { return leafBed.busy; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
     destroy() { dead = true; suspended = true; cancelNeighbors(); clearTimeout(facesTimer); facesTimer = 0; clearTimeout(retry); if (!o.beside) { document.documentElement.classList.remove('book-pages', 'book-edge'); } leafBed.destroy(); endCarry(); clearTimeout(wheelTimer); ro.disconnect(); above.disconnect(); window.removeEventListener('resize', onWinResize); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); scroller.removeEventListener('focusin', onFocus); scroller.removeEventListener('wheel', onWheel); scroller.removeEventListener('scrollend', onScrollEnd); for (const ev of ['pointerdown', 'touchstart']) scroller.removeEventListener(ev, endCarry); window.removeEventListener('keydown', endCarry); cancelAnimationFrame(told); pages.clear(); } };
 }

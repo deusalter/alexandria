@@ -701,7 +701,250 @@ function detectColumnGutters(bands, pageW, pageH) {
     }
   }
 
+  const itemGutter = detectItemLevelTwoColGutter(bodyBands, pageW);
+  if (itemGutter.length) return itemGutter;
+
   return [];
+}
+
+// Fallback for compact or scanned two-column pages where the center gutter is narrower than
+// the 7.5pt coarse segment gap (e.g. octavo scans at 5pt type with a 4.5-6pt gutter, or pages
+// with a thin vertical column rule that OCR turns into microscopic single-character specks).
+// Requires a straight vertical corridor across body items and a consistent right-column margin
+// so single-column justified pages never trigger.
+function isGutterRuleSpeck(it, bodyH) {
+  const s = (it.str || '').trim();
+  return s.length <= 1 && it.height < bodyH * 0.35 && (it.x1 - it.x) < Math.max(2, bodyH * 0.35);
+}
+
+function hasWrappedProseColumn(colLines, bodyH) {
+  if (colLines.length < 5) return false;
+  const x1s = colLines.map((l) => l.x1).sort((a, b) => a - b);
+  const colRightEdge = x1s[Math.min(x1s.length - 1, Math.floor(x1s.length * 0.85))];
+  const maxStep = Math.max(bodyH * 2.5, 16);
+  let pairs = 0;
+  let wraps = 0;
+  for (let i = 0; i + 1 < colLines.length; i++) {
+    const a = colLines[i];
+    const b = colLines[i + 1];
+    if (b.y - a.y <= 0 || b.y - a.y > maxStep) continue;
+    pairs++;
+    if (/[.!?:;]["'”’)\]]*$/.test(a.text)) continue;
+    const continues = /\p{L}[-\u00AD\u2010\u2011]$/u.test(a.text) || /^\p{Ll}/u.test(b.text);
+    if (!continues) continue;
+    // Genuine wrapped prose: the next line's first word would not fit at the end of this line.
+    if (a.x1 + bodyH * 0.3 + b.firstWordW > colRightEdge - bodyH * 0.5) {
+      wraps++;
+    }
+  }
+  return pairs >= 4 && wraps >= Math.max(2, Math.ceil(pairs * 0.15));
+}
+
+function summarizeColumnLine(items, y) {
+  const ordered = items.slice().sort((a, b) => a.x - b.x);
+  const text = ordered.map((it) => (it.str || '').trim()).filter(Boolean).join(' ');
+  const x0 = ordered[0].x;
+  const x1 = Math.max(...ordered.map((it) => it.x1));
+  const firstWord = text.split(/\s+/)[0] || '';
+  const firstItem = ordered[0];
+  const firstItemStr = (firstItem.str || '').trim();
+  const firstWordW = firstItemStr === firstWord
+    ? Math.max(0, firstItem.x1 - firstItem.x)
+    : firstWord.length * ((x1 - x0) / Math.max(1, text.length));
+  return { y, x0, x1, text, firstWordW };
+}
+
+function detectItemLevelTwoColGutter(bodyBands, pageW) {
+  if (bodyBands.length < 10) return [];
+  const heights = [];
+  for (const b of bodyBands) {
+    for (const seg of b.segments) {
+      for (const it of seg.items || []) {
+        if ((it.str || '').trim().length >= 2 && it.height > 1) heights.push(it.height);
+      }
+    }
+  }
+  const bodyH = median(heights, 10);
+
+  const rows = bodyBands.map((b) => ({
+    y: b.y,
+    items: b.segments.flatMap((s) => s.items || []).filter((it) => !isGutterRuleSpeck(it, bodyH)),
+  })).filter((r) => r.items.length >= 2);
+  if (rows.length < 10) return [];
+
+  let best = null;
+  for (let gx = Math.round(pageW * 0.38); gx <= Math.round(pageW * 0.62); gx += 1) {
+    let both = 0;
+    let cross = 0;
+    const gaps = [];
+    const rightStarts = [];
+    for (const row of rows) {
+      let lChars = 0;
+      let rChars = 0;
+      let maxL = -Infinity;
+      let minR = Infinity;
+      let crosses = false;
+      for (const it of row.items) {
+        if (it.x < gx - 1 && it.x1 > gx + 1) { crosses = true; break; }
+        if (it.x1 <= gx + 1) {
+          lChars += (it.str || '').trim().length;
+          if (it.x1 > maxL) maxL = it.x1;
+        } else if (it.x >= gx - 1) {
+          rChars += (it.str || '').trim().length;
+          if (it.x < minR) minR = it.x;
+        }
+      }
+      if (crosses) { cross++; continue; }
+      if (lChars >= 10 && rChars >= 10 && maxL > -Infinity && minR < Infinity) {
+        both++;
+        gaps.push(minR - maxL);
+        rightStarts.push(minR);
+      }
+    }
+    if (both < 8 || cross / rows.length > 0.15) continue;
+    const score = both * 2 - cross * 4;
+    if (!best || score > best.score) {
+      best = { gx, both, cross, total: rows.length, medGap: median(gaps, 0), rightStarts, score };
+    }
+  }
+  if (!best) return [];
+
+  const rMed = median(best.rightStarts, 0);
+  const rAligned = best.rightStarts.filter((x) => Math.abs(x - rMed) <= Math.max(8, bodyH * 1.8)).length / best.rightStarts.length;
+  if (
+    best.medGap >= Math.max(2.5, bodyH * 0.55) &&
+    rAligned >= 0.65 &&
+    best.both / best.total >= 0.45
+  ) {
+    const leftEnds = [];
+    const leftLines = [];
+    const rightLines = [];
+    const wordGaps = [];
+    for (const row of rows) {
+      const lItems = [];
+      const rItems = [];
+      let crosses = false;
+      for (const it of row.items) {
+        if (it.x < best.gx - 1 && it.x1 > best.gx + 1) { crosses = true; break; }
+        if (it.x1 <= best.gx + 1) lItems.push(it);
+        else if (it.x >= best.gx - 1) rItems.push(it);
+      }
+      if (crosses) continue;
+      const collectGaps = (list) => {
+        if (list.length < 2) return;
+        const ord = list.slice().sort((a, b) => a.x - b.x);
+        for (let k = 1; k < ord.length; k++) {
+          const d = ord[k].x - ord[k - 1].x1;
+          if (d > 0.3 && d < bodyH * 1.2) wordGaps.push(d);
+        }
+      };
+      collectGaps(lItems);
+      collectGaps(rItems);
+      if (lItems.length) {
+        const s = summarizeColumnLine(lItems, row.y);
+        leftLines.push(s);
+        leftEnds.push(s.x1);
+      }
+      if (rItems.length) {
+        rightLines.push(summarizeColumnLine(rItems, row.y));
+      }
+    }
+    // A real column gutter must be strictly wider than the page's normal word space
+    // (rejects accidental vertical rivers of spaces in repeated single-column lines).
+    const medWordGap = wordGaps.length ? median(wordGaps, 0) : 0;
+    if (medWordGap > 0 && best.medGap < medWordGap * 1.25) {
+      return [];
+    }
+    // Require wrapped prose in both columns so term/meaning tables, filled-in forms,
+    // and verse with a narrow caesura stay row by row.
+    if (!hasWrappedProseColumn(leftLines, bodyH) || !hasWrappedProseColumn(rightLines, bodyH)) {
+      return [];
+    }
+    const lMed = median(leftEnds, best.gx);
+    const out = [(lMed + rMed) / 2];
+    out.itemLevelGap = best.medGap;
+    return out;
+  }
+  return [];
+}
+
+function splitSegmentsAtGutters(bands, gutters) {
+  if (!gutters.length || !gutters.itemLevelGap) return;
+  const minGutterGap = Math.max(2.5, gutters.itemLevelGap * 0.68);
+  const heights = [];
+  for (const b of bands) {
+    for (const seg of b.segments) {
+      for (const it of seg.items || []) {
+        if ((it.str || '').trim().length >= 2 && it.height > 1) heights.push(it.height);
+      }
+    }
+  }
+  const bodyH = median(heights, 10);
+
+  for (const band of bands) {
+    const nextSegs = [];
+    for (const seg of band.segments) {
+      const spanned = gutters.filter((g) => seg.x0 < g - 1 && seg.x1 > g + 1);
+      if (!spanned.length) {
+        nextSegs.push(seg);
+        continue;
+      }
+      const items = seg.items || [];
+      const nonSpecks = items.filter((it) => !isGutterRuleSpeck(it, bodyH)).sort((a, b) => a.x - b.x);
+      const realCrosses = spanned.some((g) =>
+        nonSpecks.some((it) => it.x < g - 1.5 && it.x1 > g + 1.5)
+      );
+      if (realCrosses) {
+        nextSegs.push(seg);
+        continue;
+      }
+      // Split only where this band's own space at the gutter is about as wide as the gutter
+      // and wider than a normal word space on the same line, so full-width lines whose word
+      // space happens to fall on the gutter stay whole.
+      const g = spanned[0];
+      let maxL = -Infinity;
+      let minR = Infinity;
+      const sideGaps = [];
+      let prev = null;
+      for (const it of nonSpecks) {
+        if (it.x1 <= g + 1.5) {
+          if (prev && prev.x1 <= g + 1.5 && it.x > prev.x1 + 0.3) sideGaps.push(it.x - prev.x1);
+          if (it.x1 > maxL) maxL = it.x1;
+        } else if (it.x >= g - 1.5) {
+          if (prev && prev.x >= g - 1.5 && it.x > prev.x1 + 0.3) sideGaps.push(it.x - prev.x1);
+          if (it.x < minR) minR = it.x;
+        }
+        prev = it;
+      }
+      const bandGap = maxL > -Infinity && minR < Infinity ? minR - maxL : 0;
+      const medWordGap = sideGaps.length ? median(sideGaps, 0) : 0;
+      if (bandGap < minGutterGap || (medWordGap > 0 && bandGap < medWordGap * 1.05)) {
+        nextSegs.push(seg);
+        continue;
+      }
+      const buckets = Array.from({ length: gutters.length + 1 }, () => []);
+      for (const it of items) {
+        const cx = (it.x + it.x1) / 2;
+        if (isGutterRuleSpeck(it, bodyH) && spanned.some((gx) => Math.abs(cx - gx) <= Math.max(3, bodyH * 0.6))) {
+          continue;
+        }
+        let ci = gutters.length;
+        for (let k = 0; k < gutters.length; k++) {
+          if (cx <= gutters[k]) { ci = k; break; }
+        }
+        buckets[ci].push(it);
+      }
+      for (const bItems of buckets) {
+        if (!bItems.length) continue;
+        bItems.sort((a, b) => a.x - b.x);
+        const x0 = Math.min(...bItems.map((it) => it.x));
+        const x1 = Math.max(...bItems.map((it) => it.x1));
+        const height = Math.max(...bItems.map((it) => it.height));
+        nextSegs.push({ x0, x1, y: band.y, height, items: bItems });
+      }
+    }
+    band.segments = nextSegs;
+  }
 }
 
 const RTL_ITEM_CHAR_RE = /[\u0590-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
@@ -1297,6 +1540,7 @@ function extractOrderedPageLines(pageItems, fontStyles, pageNum, pageW, pageH) {
   if (!bands.length) return { lines: [], gutters: [] };
 
   const gutters = detectColumnGutters(bands, pageW, pageH);
+  if (gutters.itemLevelGap) splitSegmentsAtGutters(bands, gutters);
   const whole = roomOf(rawItems, [0, pageW], bands.map((band) => band.segments.flatMap((s) => s.items)));
   if (!gutters.length) {
     const lines = [];
@@ -2413,7 +2657,7 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
     return text.x1 - text.x0 > margin.width * 0.6 && /^["'“‘«(\[]*[\p{Lu}\p{Lo}\d]/u.test(text.text);
   };
 
-  const headingLevelForLine = (line, prevLine, nextLine, prevPageLastLine = null) => {
+  const headingLevelForLine = (line, prevLine, nextLine, prevPageLastLine = null, thirdLine = null) => {
     if (line.table) return 0;
     if (line.scanLevel !== undefined) return line.scanLevel;   // the sizes of a scan are guesses
     const text = line.text;
@@ -2464,17 +2708,31 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
     }
 
     // Tertiary rule: standalone short bold numbered/named section heading (e.g. "2 Related Work", "2.1 Encoder", "Abstract").
+    // Never promote 3+-line bold paragraphs or huge numbered items/records (e.g. "433. Narrated...").
+    const wrapsMultiBoldPara = Boolean(
+      nextLine &&
+        nextLine.allBold &&
+        nextLine.col === line.col &&
+        nextLine.y - line.y <= normalLeading * 1.4 &&
+        (wrapsLowerNext ||
+          (thirdLine && thirdLine.allBold && thirdLine.col === line.col && thirdLine.y - nextLine.y <= normalLeading * 1.4))
+    );
     if (
       line.allBold &&
       text.length <= 100 &&
       line.height >= bodyFontSize * 0.98 &&
       !/[.!,;]$/.test(text) &&
+      !wrapsMultiBoldPara &&
       (line.height >= bodyFontSize * 1.07 || separatedAbove)
     ) {
       const secNum = /^(\d+(?:\.\d+)*|[A-Z])\.?\s+[A-Z]/.exec(text);
       if (secNum) {
-        const depth = secNum[1].includes('.') ? secNum[1].split('.').length : 1;
-        return Math.min(6, depth + 1);
+        const leadNum = /^\d+/.exec(secNum[1]);
+        if (!leadNum || parseInt(leadNum[0], 10) <= 50) {
+          const depth = secNum[1].includes('.') ? secNum[1].split('.').length : 1;
+          line.byBoldNum = true;
+          return Math.min(6, depth + 1);
+        }
       }
       if (/^(?:abstract|introduction|background|related work|method|methods|methodology|experiments|results|discussion|conclusion|conclusions|acknowledgments?|references|appendix|bibliography|preface|foreword|epilogue)$/i.test(text)) {
         return 2;
@@ -2583,7 +2841,7 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
       const prev = i > 0 ? pg.lines[i - 1] : null;
       const next = i + 1 < pg.lines.length ? pg.lines[i + 1] : null;
       line.pageLabel = pg.pageLabel;
-      line.headingLevel = headingLevelForLine(line, prev, next, i === 0 ? prevPageLastLine : null);
+      line.headingLevel = headingLevelForLine(line, prev, next, i === 0 ? prevPageLastLine : null, pg.lines[i + 2] || null);
       if (!line.headingLevel && line.scanLevel === undefined) {
         if (prev?.boldHeading === 'runs on') Object.assign(line, { headingLevel: prev.headingLevel, boldHeading: 'ends', byBold: prev.byBold });
         else if (boldHeading(line, prev, next, pg.lines[i + 2], i === 0 ? prevPageLastLine : null)) Object.assign(line, { headingLevel: 2, boldHeading: next.allBold ? 'runs on' : 'ends', byBold: true });
@@ -2602,6 +2860,31 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
   const texts = new Set(inBold.map((l) => l.text));
   if (texts.size < inBold.length * 0.75 || inBold.filter((l) => /\?["'”’)]*$/.test(l.text)).length * 3 > inBold.length || (inBold.length > 3 && allLines.length < inBold.length * 9)) {
     for (const line of allLines) if (line.byBold) Object.assign(line, { headingLevel: 0, standsAlone: true });
+  }
+
+  // A dense run of body-sized bold numbered lines (e.g. "1. To lead...", "2. To teach...", ..., "20. ...")
+  // with only a few lines of text between items is an enumerated list, not chapters.
+  const boldNumIdx = [];
+  for (let i = 0; i < allLines.length; i++) {
+    if (allLines[i].byBoldNum && allLines[i].headingLevel > 0) boldNumIdx.push(i);
+  }
+  for (let k = 0; k < boldNumIdx.length;) {
+    let end = k;
+    while (end + 1 < boldNumIdx.length && boldNumIdx[end + 1] - boldNumIdx[end] <= 18) end++;
+    if (end - k + 1 >= 4) {
+      const gaps = [];
+      for (let j = k; j < end; j++) gaps.push(boldNumIdx[j + 1] - boldNumIdx[j]);
+      if (median(gaps, 99) <= 10) {
+        for (let j = k; j <= end; j++) {
+          const idx = boldNumIdx[j];
+          Object.assign(allLines[idx], { headingLevel: 0, standsAlone: true });
+          if (allLines[idx].boldHeading === 'runs on' && allLines[idx + 1]) {
+            Object.assign(allLines[idx + 1], { headingLevel: 0, standsAlone: true });
+          }
+        }
+      }
+    }
+    k = end + 1;
   }
 
   const rawBlocks = [];
@@ -3606,7 +3889,12 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
           footnotes.reduce((sum, f) => sum + f.paragraphs.reduce((ps, p) => ps + p.length, 0), 0);
         totalWords += chapterWords;
 
-        const sampleText = chapterBlocks.slice(0, 6).map((b) => b.text).join(' ');
+        let sampleText = '';
+        for (const blk of chapterBlocks) {
+          if (!blk.text) continue;
+          sampleText += (sampleText ? ' ' : '') + blk.text;
+          if (sampleText.length >= 4000) break;
+        }
         const chapDir = detectDirection(sampleText, '', rawLang);
 
         builtTexts.push({
@@ -3706,8 +3994,16 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
     const shelfPages = Math.max(1, pageCount);
     const format = scanned ? 'scans' : (shelfPages < 60 ? 'article' : shelfPages > 300 ? 'hardback' : 'trade paperback');
     const { spineColor, heightMm, spineMm } = deterministicShelfStyle(workId, title, shelfPages, null);
-    const sampleDocText = builtTexts[0]?.data.blocks.slice(0, 6).map((b) => b.text).join(' ') || title;
-    const workDir = detectDirection(sampleDocText, '', rawLang);
+    let sampleDocText = '';
+    for (const t of builtTexts) {
+      for (const blk of t.data.blocks || []) {
+        if (!blk.text) continue;
+        sampleDocText += (sampleDocText ? ' ' : '') + blk.text;
+        if (sampleDocText.length >= 4000) break;
+      }
+      if (sampleDocText.length >= 4000) break;
+    }
+    const workDir = detectDirection(sampleDocText || title, '', rawLang);
 
     const workMeta = {
       id: workId,

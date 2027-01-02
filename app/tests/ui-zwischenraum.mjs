@@ -31,8 +31,9 @@ try {
 
   for (const [w, h] of [[1280, 800], [1920, 1080], [700, 800]]) await runner.check(`the photograph of the shelf is as wide as the page, at ${w}`, async () => {
     const p = await open('settings', w, h); await p.waitForSelector('#main .page'); await p.evaluate(async () => { (await import('/ui/js/store.js')).store.set('libSort', 'acquired'); location.hash = '#library'; }); await p.waitForSelector('.z-photo'); // by date added: one year, one photograph
-    const [n, left, right] = await p.evaluate(() => { const m = document.getElementById('main').getBoundingClientRect(), all = [...document.querySelectorAll('.z-photo')].map((x) => x.getBoundingClientRect()); return [all.length, all[0].left - m.left, m.right - all[0].right]; });
-    ok(n === 1, `${n} photographs: ${await p.locator('.st-group').allTextContents()}`); ok(Math.abs(left - right) < 1.5, `${left} at the left, ${right} at the right`); await p.context().close();
+    const [n, left, right, full, before, after] = await p.evaluate(() => { const m = document.getElementById('main').getBoundingClientRect(), all = [...document.querySelectorAll('.z-photo')].map((x) => x.getBoundingClientRect()), books = [...document.querySelectorAll('.page.library .shelf [role=option]')].map((x) => x.getBoundingClientRect()); return [all.length, all[0].left - m.left, m.right - all[0].right, all[0].width / m.width, Math.min(...books.map((b) => b.left)) - all[0].left, all[0].right - Math.max(...books.map((b) => b.right))]; });
+    ok(n === 1, `${n} photographs: ${await p.locator('.st-group').allTextContents()}`); // Where the books take less than about three quarters of the page, the photograph ends behind the last of them (#2129).
+    ok(full > .66 ? Math.abs(left - right) < 1.5 : w === 700 && before >= 0 && Math.abs(before - after) < 1.5, `${left} at the left, ${right} at the right, ${full} of the page, ${before} before the first book, ${after} after the last`); await p.context().close();
   });
   const id = JSON.parse(fs.readFileSync(path.join(dir, 'books', fs.readdirSync(path.join(dir, 'books'))[0], 'meta.json'), 'utf8')).id;
   for (const [w, h] of [[1280, 800], [1280, 1080], [1920, 1080], [2560, 1440]]) await runner.check(`a book keeps clear of its details, and is not marked as chosen, at ${w}×${h}`, async () => {
@@ -61,6 +62,99 @@ try {
       return said;
     });
     ok(!wrong.length, wrong.join('; ')); await p.context().close();
+  });
+  await runner.check('the book page and Studio dashboard keep Swiss unruled type, chinagraph-red primary action, >= 4.5:1 ink on black ground, and legible day facing-page foot', async () => {
+    const firstTextId = JSON.parse(fs.readFileSync(path.join(dir, 'books', fs.readdirSync(path.join(dir, 'books'))[0], 'meta.json'), 'utf8')).textIds[0];
+    await send('/api/annotations', { textId: firstTextId, block: `${firstTextId}:1`, start: 0, end: 12, quote: 'Opening line', note: 'Set beside the pond.', kind: 'note' });
+    const p = await open(`library/${id}/details`, 1440, 900, 'day');
+    await p.waitForSelector('.book-sheet .bs-focus-note');
+    const bookCheck = await p.evaluate(() => {
+      const pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      const lum = (c) => { pen.clearRect(0, 0, 1, 1); pen.fillStyle = c; pen.fillRect(0, 0, 1, 1); return [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3).map((v) => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }).reduce((s, v, i) => s + v * [.2126, .7152, .0722][i], 0); };
+      const cr = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return +((x + .05) / (y + .05)).toFixed(2); };
+      const head = getComputedStyle(document.querySelector('.bs-head'));
+      const btn = getComputedStyle(document.querySelector('.bs-actions .primary'));
+      const margin = document.querySelector('.bs-margin');
+      const mcs = margin ? getComputedStyle(margin) : null;
+      const ground = getComputedStyle(document.body).backgroundColor;
+      const low = [];
+      for (const el of document.querySelectorAll('.bs-by, .bs-title, .bs-facts span:not(.sep), .bs-tab, .bs-focus-where, .bs-focus-quote, .bs-focus-note, .bs-pg, .bs-snip, .bs-note')) {
+        const r = el.getBoundingClientRect();
+        if (!r.width || !r.height) continue;
+        const c = cr(getComputedStyle(el).color, ground);
+        if (c < 4.5) low.push(`${el.className}:${c}`);
+      }
+      return {
+        headBorder: parseFloat(head.borderBottomWidth),
+        btnBg: btn.backgroundColor,
+        btnBorder: parseFloat(btn.borderTopWidth),
+        marginBorder: mcs ? parseFloat(mcs.borderLeftWidth) : 0,
+        marginAlign: mcs ? mcs.alignSelf : 'start',
+        low,
+      };
+    });
+    ok(bookCheck.headBorder === 0, `book head border: ${bookCheck.headBorder}`);
+    ok(bookCheck.btnBg === 'rgb(184, 53, 30)' && bookCheck.btnBorder === 0, `primary action: ${JSON.stringify(bookCheck)}`);
+    ok(bookCheck.marginBorder === 0 && bookCheck.marginAlign === 'start', `margin: ${JSON.stringify(bookCheck)}`);
+    ok(!bookCheck.low.length, `book page ink < 4.5:1 on black ground: ${bookCheck.low.join(', ')}`);
+
+    await p.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=zwischenraum&light=day#studio/ms-a/table`);
+    await p.waitForSelector('.tb-open-sheet');
+    const studioCheck = await p.evaluate(() => {
+      const pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      const lum = (c) => { pen.clearRect(0, 0, 1, 1); pen.fillStyle = c; pen.fillRect(0, 0, 1, 1); return [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3).map((v) => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }).reduce((s, v, i) => s + v * [.2126, .7152, .0722][i], 0); };
+      const cr = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return +((x + .05) / (y + .05)).toFixed(2); };
+      const sheet = getComputedStyle(document.querySelector('.tb-open-sheet'));
+      const head = getComputedStyle(document.querySelector('.tb-head'));
+      const title = getComputedStyle(document.querySelector('.tb-open-title'));
+      const ground = getComputedStyle(document.body).backgroundColor;
+      const low = [];
+      for (const el of document.querySelectorAll('.tb-title-text, .tb-stats, .tb-folio-no, .tb-open-title, .tb-open-prose, .tb-sheet-no, .tb-sheet-title, .tb-sheet-excerpt, .tb-ledger-h, .tb-going-line')) {
+        const r = el.getBoundingClientRect();
+        if (!r.width || !r.height) continue;
+        const c = cr(getComputedStyle(el).color, ground);
+        if (c < 4.5) low.push(`${el.className}:${c}`);
+      }
+      return {
+        sheetBg: sheet.backgroundColor,
+        sheetBorder: parseFloat(sheet.borderTopWidth),
+        headBorder: parseFloat(head.borderBottomWidth),
+        titleColor: title.color,
+        low,
+      };
+    });
+    ok(studioCheck.sheetBg === 'rgba(0, 0, 0, 0)' && studioCheck.sheetBorder === 0 && studioCheck.headBorder === 0, `studio unruled: ${JSON.stringify(studioCheck)}`);
+    ok(studioCheck.titleColor === 'rgb(242, 236, 224)', `studio title contrast on dark ground: ${studioCheck.titleColor}`);
+    ok(!studioCheck.low.length, `studio ink < 4.5:1 on black ground: ${studioCheck.low.join(', ')}`);
+
+    await p.evaluate(async () => {
+      const s = window.AX.store;
+      s.set('type', { ...(s.get('type', {}) || {}), turned: true }, { immediate: true });
+      await s.settled();
+    });
+    await p.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=zwischenraum&light=day#reader/${firstTextId}`);
+    await p.waitForSelector('.reading-host.turning.full-book .read-foot button');
+    await p.keyboard.press('c');
+    await p.waitForSelector('.page-panel:not([hidden])');
+    const readerCheck = await p.evaluate(() => {
+      const pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      const lum = (c) => { pen.clearRect(0, 0, 1, 1); pen.fillStyle = c; pen.fillRect(0, 0, 1, 1); return [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3).map((v) => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }).reduce((s, v, i) => s + v * [.2126, .7152, .0722][i], 0); };
+      const cr = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return +((x + .05) / (y + .05)).toFixed(2); };
+      const foot = document.querySelector('.reading-host.turning.full-book > .read-foot');
+      const leaf = getComputedStyle(document.documentElement).getPropertyValue('--leaf').trim();
+      const footLow = [...foot.querySelectorAll('button')].filter((b) => b.getBoundingClientRect().width > 0).map((b) => [b.textContent.trim(), cr(getComputedStyle(b).color, leaf)]).filter(([, c]) => c < 4.5);
+      const veil = getComputedStyle(document.querySelector('.reading-host'), '::after').backgroundColor;
+      const veilAlpha = parseFloat((veil.match(/[\d.]+\)$/) || ['0'])[0]);
+      return { footLow, veil, veilAlpha };
+    });
+    ok(!readerCheck.footLow.length, `day facing-page foot buttons too faint on leaf: ${JSON.stringify(readerCheck.footLow)}`);
+    ok(readerCheck.veilAlpha > 0 && readerCheck.veilAlpha <= 0.1, `day Contents veil should be a light breath: ${readerCheck.veil}`);
+    await p.keyboard.press('Escape');
+    await p.keyboard.press('y');
+    await p.waitForSelector('.type-sheet:not([hidden])');
+    const typeVeil = await p.evaluate(() => getComputedStyle(document.querySelector('.reading-host'), '::after').content);
+    ok(typeVeil === 'none', `Type sheet must cast no veil: ${typeVeil}`);
+    await p.context().close();
   });
   await runner.check('no page threw an error', () => ok(!errors.length, errors.join('; ')));
 } finally { await browser.close(); await srv.stop(false); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); }

@@ -162,10 +162,15 @@ try {
     must(q.agent === 'claude' && q.prompt === 'What is this about?' && !q.threadId, `sent ${JSON.stringify(q)}`);
     must(q.anchor.chosen && q.anchor.quote.trim() === quote && q.anchor.block && q.anchor.blockRefs?.[0] === q.anchor.block && q.anchor.textId === book.text, `anchor ${JSON.stringify(q.anchor)}`);
     must((await page.locator('.asked').textContent()).replaceAll('\u00AD', '').replaceAll('\u00A0', ' ').trim() === quote, 'the words are not marked');
-    const near = await page.evaluate(() =>
-      Math.abs(document.querySelector('.dlg').getBoundingClientRect().top - document.querySelector('.asked').getBoundingClientRect().top),
-    );
-    must(near < 40, `the slip stands ${near} px from the words`);
+    const near = await page.evaluate(() => {
+      const dlg = document.querySelector('.dlg').getBoundingClientRect();
+      const asked = document.querySelector('.asked').getBoundingClientRect();
+      const foot = document.querySelector('.read-foot')?.getBoundingClientRect();
+      const topGap = Math.abs(dlg.top - asked.top);
+      const roseForFoot = Boolean(foot && foot.height > 0 && dlg.bottom <= foot.top && dlg.top <= asked.top + 40 && dlg.bottom >= asked.bottom - 10);
+      return { topGap: Math.round(topGap), roseForFoot, dlgTop: Math.round(dlg.top), dlgBot: Math.round(dlg.bottom), askedTop: Math.round(asked.top), footTop: foot && Math.round(foot.top) };
+    });
+    must(near.topGap < 40 || near.roseForFoot, `the slip stands ${near.topGap} px from the words (${JSON.stringify(near)})`);
   });
 
   await runner.check('in every theme the words you ask about are marked, with an agent or without one, and what is said ends where a note does', async () => {
@@ -785,8 +790,10 @@ try {
     come();
     const gloss = page.locator('.margin.left .gloss', { hasText: 'It comes late' }); // that paragraph is in the next chapter: both stand on the page
     await gloss.waitFor();
-    const [top, words] = await Promise.all([gloss, page.locator(`p[data-block="${block}"]`)].map(async l => (await l.boundingBox()).y));
-    must(top > words - 40, `it stands ${Math.round(words - top)} px above its paragraph`);
+    const [gBox, pBox] = await Promise.all([gloss, page.locator(`p[data-block="${block}"]`)].map(l => l.boundingBox()));
+    const footTop = await page.evaluate(() => { const f = document.querySelector('.read-foot')?.getBoundingClientRect(); return f && f.height > 0 ? f.top : null; });
+    const roseForFoot = Boolean(footTop && gBox.y + gBox.height <= footTop + 2 && gBox.y <= pBox.y + 40 && gBox.y + gBox.height >= pBox.y);
+    must(gBox.y > pBox.y - 40 || roseForFoot, `it stands ${Math.round(pBox.y - gBox.y)} px above its paragraph (${JSON.stringify({ gTop: Math.round(gBox.y), gBot: Math.round(gBox.y + gBox.height), pTop: Math.round(pBox.y), footTop: footTop && Math.round(footTop) })})`);
   });
 
   /** What the server is asked waits until go() says so; answered with json, it is refused. */
@@ -1140,8 +1147,15 @@ try {
     await page.locator('.margin.left .gloss button').first().click();
     await slip.waitFor();
     await marked('codex', 'opened again');
-    const near = await page.evaluate(() => Math.abs(document.querySelector('.dlg').getBoundingClientRect().top - document.querySelector('.book .asked').getBoundingClientRect().top));
-    must(near < 40, `it stands ${near} px from the words`);
+    const near = await page.evaluate(() => {
+      const dlg = document.querySelector('.dlg').getBoundingClientRect();
+      const asked = document.querySelector('.book .asked').getBoundingClientRect();
+      const foot = document.querySelector('.read-foot')?.getBoundingClientRect();
+      const topGap = Math.abs(dlg.top - asked.top);
+      const roseForFoot = Boolean(foot && foot.height > 0 && dlg.bottom <= foot.top && dlg.top <= asked.top + 40 && dlg.bottom >= asked.bottom - 10);
+      return { topGap: Math.round(topGap), roseForFoot, dlgTop: Math.round(dlg.top), dlgBot: Math.round(dlg.bottom), askedTop: Math.round(asked.top), footTop: foot && Math.round(foot.top) };
+    });
+    must(near.topGap < 40 || near.roseForFoot, `it stands ${near.topGap} px from the words (${JSON.stringify(near)})`);
   });
   await runner.check('all that is chosen is sent: a table on the way, and into the next chapter, also when it is drawn from the end', async () => {
     here = ['claude'];

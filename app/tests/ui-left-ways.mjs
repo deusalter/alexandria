@@ -192,6 +192,7 @@ try {
     await page.waitForSelector('.sheet', { timeout: 15000 });
     await page.waitForFunction(() => decodeURIComponent(location.hash).includes('Fieldwork/Tide Tables.md'), { timeout: 10000 });
     await page.waitForFunction(() => document.querySelector('#places .rail-resume[data-resume="human-memory"]')?.hidden === true, { timeout: 10000 });
+    await page.locator('#rail-here .nc-crumb[data-dest=""]').click();
     await page.waitForSelector('#rail-here .nc-recent a', { timeout: 10000 });
     const recentTexts = await page.evaluate(() => [...document.querySelectorAll('#rail-here .nc-recent a')].map(a => a.textContent.trim()));
     assert.ok(recentTexts.includes('Pier Measurements'), `expected Pier Measurements in .nc-recent inside a folder, got ${JSON.stringify(recentTexts)}`);
@@ -288,7 +289,7 @@ try {
 
   await runner.check('what you set while the app asks what changed elsewhere stays', async () => {
     let letGo, held; const wait = new Promise(done => { letGo = done; }), there = new Promise(done => { held = done; });
-    await page.route('**/api/state', async route => {
+    await page.route(/\/api\/state(\?|$)/, async route => {
       if (route.request().method() !== 'GET') return route.continue();
       const answer = await route.fetch(); // what the archive holds now
       held(); await wait;
@@ -299,10 +300,10 @@ try {
     await page.evaluate(async () => { const { store } = await import('/ui/js/store.js'); await store.set('test.words', 'second', { immediate: true }); });
     letGo();
     assert.equal(await page.evaluate(async () => { await window.refreshed; return (await import('/ui/js/store.js')).store.get('test.words'); }), 'second');
-    await page.unroute('**/api/state');
+    await page.unroute(/\/api\/state(\?|$)/);
     // The archive is asked before it has been told of "third", is told while its answer is on the way, and the old answer comes last.
     let tell, told, came, ask; const telling = new Promise(done => { tell = done; }), after = new Promise(done => { told = done; }), asked = new Promise(done => { came = done; }), answers = new Promise(done => { ask = done; });
-    await page.route('**/api/state', async route => {
+    await page.route(/\/api\/state(\?|$)/, async route => {
       if (route.request().method() !== 'GET') { if (!/"test\.words"/.test(route.request().postData() || '')) return route.continue(); await telling; await route.continue(); return told(); }
       const answer = await route.fetch(); came(); await answers;
       await route.fulfill({ response: answer });
@@ -310,7 +311,7 @@ try {
     await page.evaluate(async () => { const { store } = await import('/ui/js/store.js'); window.said = store.set('test.words', 'third', { immediate: true }); await Promise.resolve(); window.refreshed = store.refresh(); });
     await asked; tell(); await after; await page.evaluate(() => window.said); ask();
     assert.equal(await page.evaluate(async () => { await window.refreshed; return (await import('/ui/js/store.js')).store.get('test.words'); }), 'third');
-    await page.unroute('**/api/state');
+    await page.unroute(/\/api\/state(\?|$)/);
   });
 
   await runner.check('the bar waits under the pointer after Back, until you go on by keyboard', async () => {
@@ -322,12 +323,13 @@ try {
     const back = async () => {
       await p.evaluate(() => { window.AX.go('#studio/ms-harbour-ledger/02'); }); await p.waitForSelector('.writing-page .cm-content');
       await p.evaluate(() => { window.AX.go('#library'); }); await p.waitForSelector('.page.library .shelf');
-      if (!await p.isVisible('#back') || !await p.evaluate(() => document.getElementById('back').getBoundingClientRect().left >= 0)) { await p.mouse.move(500, 300); await p.mouse.move(3, 350, { steps: 5 }); await p.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1); }
+      if (!await out()) { await p.mouse.move(500, 300); await p.mouse.move(3, 350, { steps: 5 }); await p.waitForFunction(() => document.documentElement.dataset.railPeek === 'true' && document.getElementById('head').getBoundingClientRect().left >= -1); }
       await p.click('#back'); await p.waitForSelector('.writing-page .cm-content'); await p.waitForFunction(() => document.documentElement.dataset.railPeek === 'true'); await p.waitForTimeout(300);
       assert.ok(await out(), 'the bar is still under the pointer');
     };
     await back(); await p.keyboard.press('Escape'); await away(); await p.waitForTimeout(300); assert.equal(await out(), false, 'after Esc it stays away');
     await back(); await p.keyboard.press('Control+\\'); await away(); await p.waitForTimeout(300); assert.equal(await out(), false, 'after Ctrl \\ it stays away');
+    await back(); await p.keyboard.press('Control+End'); await away(); await p.waitForTimeout(300); assert.equal(await out(), false, 'after a chord (Ctrl+End) it leaves the page');
     await p.evaluate(() => { document.querySelector('.writing-page .cm-content').focus(); });
     await back(); await p.keyboard.type('Dusk. '); await away(); await p.waitForTimeout(300); assert.equal(await out(), false, 'what you write is not under it');
     assert.match(await p.textContent('.writing-page .cm-content'), /Dusk\. /, 'and every letter is kept'); await p.close();

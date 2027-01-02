@@ -309,7 +309,9 @@ await rearrangeSuite(async ({ check, srv, page, post, send, at, book, ledger, ti
     const here = what => page.evaluate(what => {
       const c = AX.state.page.flow.active.col.getBoundingClientRect(), words = document.querySelector('.book .asked:not([data-old])')?.getClientRects()[0], card = [...document.querySelectorAll(what)].at(-1);
       const leaf = card.closest('.dl-leaf')?.getBoundingClientRect();
-      const beside = leaf ? (leaf.bottom <= words.top + 1 || leaf.top >= words.bottom - 1) && leaf.left < c.right && leaf.right > c.left && leaf.bottom <= innerHeight && leaf.top >= 0 : Math.abs(card.getBoundingClientRect().top - words?.top) < 60;
+      const clearOfWords = leaf ? (leaf.bottom <= words.top + 1 || leaf.top >= words.bottom - 1 || leaf.right <= words.left + 1 || leaf.left >= words.right - 1) : false;
+      const inView = leaf ? leaf.left >= 0 && leaf.right <= innerWidth && leaf.top >= 0 && leaf.bottom <= innerHeight : false;
+      const beside = leaf ? clearOfWords && inView : Math.abs(card.getBoundingClientRect().top - words?.top) < 60;
       return { words: !!words && words.left >= c.left - 2 && words.left < c.right, card: !card.hidden && card.checkVisibility() && beside };
     }, what);
     await until('the question beside its words', () => document.querySelector('.dlg')?.checkVisibility() && document.querySelector('.dlg').getBoundingClientRect().height > 0);

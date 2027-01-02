@@ -18,7 +18,7 @@ import { capitals } from '../script.js';
 import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
-import { currentTheme, slot } from '../themes.js';
+import { coming, currentTheme, slot } from '../themes.js';
 import { yearOf } from '../years.js';
 import { createFlatBookRenderer } from './book-draw.js';
 import { buildBlockPositions, createBookPageModel } from './book-pages-count.js';
@@ -245,7 +245,7 @@ function createEditSheet(w, app, { write, writingDone, addedGo, onUpdated, onClo
   const removing = h('button', { type: 'button', class: 'word', onclick: () => remove(w, removing, fields, async () => { await writingDone(); return keepAll(); }) }, 'Remove');
   foot.append(removing);
 
-  let slotted = false;
+  let slotted = false, slotSeq = 0;
   const ctx = { alone: true, all: [w], works: [w], groups: [{ name: '', ids: [w.id] }], selected: w.id, matches: null, select() {}, open: () => app.go(openTarget(w.id)), room: () => ({ row: shelf.clientHeight || 360, case: shelf.clientHeight || 360 }) };
   const U = () => scale * textZoom();
   const fit = () => sheet.style.setProperty('--book-w', Math.min(400 * U(), Math.max(220, shelf.clientHeight - 120 * U())) * .66 + 'px');
@@ -263,11 +263,27 @@ function createEditSheet(w, app, { write, writingDone, addedGo, onUpdated, onClo
     if (slotted && shelf._update) shelf._update(ctx);
   }
 
+  function mountShelf() {
+    const seq = ++slotSeq;
+    if (currentTheme().outlines) {
+      const wait = coming('shelf');
+      if (wait) {
+        const theme = state.theme;
+        wait.then(() => { if (seq === slotSeq && shelf.isConnected && state.theme === theme) mountShelf(); }, () => {
+          if (seq === slotSeq && shelf.isConnected && state.theme === theme) { plainBook(shelf, ctx); drawForm(); }
+        });
+        return;
+      }
+      slot('shelf', shelf, ctx, plainBook);
+    } else plainBook(shelf, ctx);
+    drawForm();
+  }
+
   function openSheet() {
     sheet.hidden = false;
     if (!slotted) {
       slotted = true;
-      if (currentTheme().outlines) slot('shelf', shelf, ctx, plainBook); else plainBook(shelf, ctx);
+      mountShelf();
       size.observe(shelf);
     }
     fit();
@@ -473,6 +489,11 @@ export function mountDetails(page, app, w) {
   }
 
   function rebuildData() {
+    const fresh = A.get(w.id);
+    if (fresh && fresh !== w) {
+      Object.assign(w, fresh);
+      if (!fresh.scanMended) delete w.scanMended;
+    }
     pageModel = createBookPageModel(w);
     model.pageModel = pageModel;
     model.coverUrl = (w.cover && !w.coverLost && w.binding !== 'cloth') ? coverOf(w) : '';
@@ -742,7 +763,10 @@ export function mountDetails(page, app, w) {
     try {
       await write({ note: value }, { ...opts, expected: { note: expectedNote } });
       if (undone) noteSay('Undone');
-      else noteSay('Saved', 'Undo', () => { noteBox.value = noteWas; noteBox.dispatchEvent(new Event('input')); keepNote({ undone: true }); noteBox.focus(); });
+      else {
+        const undoTo = noteWas !== value ? noteWas : before;
+        noteSay('Saved', 'Undo', () => { noteBox.value = undoTo; noteBox.dispatchEvent(new Event('input')); keepNote({ undone: true }); noteBox.focus(); });
+      }
       return true;
     } catch (e) {
       if (noteKept === value) noteKept = before;
@@ -811,10 +835,12 @@ export function mountDetails(page, app, w) {
     const m = (A.get(w.id) || w).scanMended;
     mendedRow.hidden = !(m && m.count > 0);
     if (!m || !(m.count > 0)) { mendedRow.replaceChildren(); return; }
+    const bw = Number.isInteger(m.brokenWords) ? m.brokenWords : m.count;
+    const label = bw > 0 ? `Alexandria mended ${count(bw, 'broken word')}` : 'Alexandria tidied the scan';
     mendedRow.replaceChildren(
       h('span', { class: 'bs-action-label' }, 'Text'),
       h('div', { class: 'bs-action-items' },
-        h('span', { class: 'bs-action-val' }, `Alexandria mended ${count(m.count, 'broken word')}`),
+        h('span', { class: 'bs-action-val' }, label),
         h('button', {
           type: 'button',
           class: 'word',
@@ -1785,6 +1811,7 @@ export function mountDetails(page, app, w) {
   if (state.route?.query?.get('edit') === '1') editSheet.open();
 
   return {
+    follow: () => {},
     destroy: () => {
       dead = true;
       ro.disconnect();
