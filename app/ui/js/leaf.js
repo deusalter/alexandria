@@ -148,7 +148,11 @@ export function openLeaf(o = {}) {
   setFoot(o.foot);
 
   function viewportEdges() {
-    const hs = headSpace();
+    const headElTop = document.getElementById('head');
+    const headRect = headElTop?.getBoundingClientRect();
+    const headStyle = headElTop && getComputedStyle(headElTop);
+    const headOpen = headRect && headRect.width > 0 && headRect.height > 0 && parseFloat(headStyle.opacity) > 0.1 && headStyle.pointerEvents !== 'none';
+    const isLeftBar = document.documentElement.dataset.nav === 'left';
     return {
       left: Math.max(EDGE, hs.left ? hs.left + 8 : EDGE),
       right: innerWidth - EDGE,
@@ -617,6 +621,8 @@ export function openLeaf(o = {}) {
     document.removeEventListener('pointerdown', onOutside, true);
     removeEventListener('resize', onResize);
     if (activeByHost.get(host) === api) activeByHost.delete(host);
+    offRail();
+    offNav();
   }
 
   function close({ reason = 'api', outside = false, leaving = false, immediate = false } = {}) {

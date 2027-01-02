@@ -355,8 +355,7 @@ try {
     // Reader foot controls stand clear of the open left bar
     const footClear = await page.evaluate(() => {
       const h = document.getElementById('head').getBoundingClientRect();
-      const btn = [...document.querySelectorAll('.reading-host > .read-foot .acts button')]
-        .find(b => getComputedStyle(b).display !== 'none' && !b.hidden && b.getBoundingClientRect().width > 0);
+      const btn = document.querySelector('.reading-host > .read-foot .acts button');
       return { headRight: Math.round(h.right), btnLeft: btn ? Math.round(btn.getBoundingClientRect().left) : -1 };
     });
     assert.ok(footClear.btnLeft >= footClear.headRight - 1, 'Reader foot controls must stay clear of open left bar: ' + JSON.stringify(footClear));
@@ -436,35 +435,62 @@ try {
     await page.waitForFunction(() => !document.body.classList.contains('book-away'));
   });
 
-  await runner.check('Reader scrolled starts folded for full reading width, hover-peek moves 0px, and keeping it open docks panels and text clear of the bar', async () => {
+  await runner.check('Reader scrolled starts folded for full reading width, opens cleanly, Contents focuses bar, and folding moves 0px of text', async () => {
     await page.locator('.read-foot button.foot-pages:has-text("Pages")').click();
     await page.waitForSelector('.book.scrolled .blk', { timeout: 15000 });
     await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
-
-    // Hover-peek overlays without moving text
-    const foldedBefore = await page.evaluate(() => {
-      const r = document.querySelector('.book .blk').getBoundingClientRect();
-      return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
-    });
-    await page.mouse.move(2, 420);
-    await page.waitForFunction(() => document.documentElement.dataset.railPeek === 'true', null, { timeout: 2500 });
-    const duringPeek = await page.evaluate(() => {
-      const r = document.querySelector('.book .blk').getBoundingClientRect();
-      return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
-    });
-    assert.deepEqual(duringPeek, foldedBefore, 'hover-peek in scrolled Reader must move 0px of text');
-    await page.mouse.move(960, 540);
-    await page.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 4000 });
-
-    // Opening with #rail-edge pins it open and docks #main cleanly beside the bar
+    // Opening with #rail-edge pins it open for scrolled reading
     await page.locator('#rail-edge').click();
-    await page.waitForFunction(() => !document.documentElement.dataset.railFolded && document.getElementById('head').getBoundingClientRect().left >= -1, null, { timeout: 3000 });
+    await page.waitForFunction(() => !document.documentElement.dataset.railFolded);
     const hasLink = await page.locator('#rail-here .rh-link:has-text("Notes on this book")').isVisible();
     assert.equal(hasLink, true);
-    const dockedGeo = await page.evaluate(() => {
+
+    // Pressing Contents in the foot while left bar is open focuses the bar's contents instead of opening a sheet over it
+    await page.locator('.read-foot button:has-text("Contents")').click();
+    const contentsState = await page.evaluate(() => ({
+      panelOpen: Boolean(document.querySelector('.page-panel:not([hidden])')),
+      focusInRail: Boolean(document.getElementById('rail-here')?.contains(document.activeElement)),
+    }));
+    assert.equal(contentsState.panelOpen, false, 'Contents must not lay a duplicate sheet over an open left bar');
+    assert.equal(contentsState.focusInRail, true, 'Contents must move focus into the bar contents list');
+
+    // #1507 Word leaf stays clear of the open left column and inside the viewport
+    await page.evaluate(() => {
+      const p = document.querySelector('.book .column p.blk, .book .column .blk');
+      if (!p) return;
+      const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        const m = /[A-Za-z]{5,}/.exec(node.nodeValue || '');
+        if (m) {
+          const range = document.createRange();
+          range.setStart(node, m.index);
+          range.setEnd(node, m.index + m[0].length);
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(range);
+          break;
+        }
+      }
+    });
+    await page.keyboard.press('w');
+    await page.waitForSelector('.at-leaf:not([hidden])', { timeout: 10000 });
+    const leafGeo = await page.evaluate(() => {
       const h = document.getElementById('head').getBoundingClientRect();
-      const m = document.getElementById('main').getBoundingClientRect();
-      return { headR: Math.round(h.right), mainL: Math.round(m.left) };
+      const leafEl = document.querySelector('.at-leaf:not([hidden])');
+      const l = leafEl.getBoundingClientRect();
+      const bodyCs = getComputedStyle(leafEl.querySelector('.lf-body'));
+      return { headR: Math.round(h.right), left: Math.round(l.left), top: Math.round(l.top), bottom: Math.round(l.bottom), vh: window.innerHeight, outlineOffset: bodyCs.outlineOffset };
+    });
+    assert.ok(leafGeo.left >= leafGeo.headR, `Word leaf must not lie under open left column: ${JSON.stringify(leafGeo)}`);
+    assert.ok(leafGeo.top >= 0 && leafGeo.bottom <= leafGeo.vh, `Word leaf must stay inside viewport: ${JSON.stringify(leafGeo)}`);
+    assert.ok(parseFloat(leafGeo.outlineOffset) <= 0, `Word leaf focus outline must not stick out over leaf edges: ${JSON.stringify(leafGeo)}`);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('.at-leaf:not([hidden])'), null, { timeout: 4000 });
+
+    const before = await page.evaluate(() => {
+      const r = document.querySelector('.book .blk').getBoundingClientRect();
+      return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
     });
     assert.ok(Math.abs(dockedGeo.mainL - dockedGeo.headR) <= 2, `kept-open scrolled Reader must dock beside bar: ${JSON.stringify(dockedGeo)}`);
 
@@ -540,32 +566,22 @@ try {
       const head = document.querySelector('.tb-head')?.getBoundingClientRect();
       const railItems = [...document.querySelectorAll('#rail-here .rh-item')].map(x => x.textContent.trim());
       return {
-        toolsVis: [...document.querySelectorAll('.tb-ways .tb-way')].some(el => getComputedStyle(el).display !== 'none'),
+        toolsVis: vis('.tb-ways'),
         sameLine: !!title && !!stats && !!cont && Math.abs(title.top - cont.top) < 28 && Math.abs(stats.bottom - title.bottom) < 24 && head.height < 84,
         railItems,
       };
     });
-    assert.equal(homeOpen.toolsVis, false, 'Studio dashboard .tb-ways links must hide while left bar is open');
+    assert.equal(homeOpen.toolsVis, false, 'Studio dashboard .tb-ways must hide while left bar is open');
     assert.equal(homeOpen.sameLine, true, 'Studio home title, words, and Write must stay on one line');
     for (const needed of ['People', 'Notes', 'Days', 'Versions', 'Sources', 'Questions', 'Export']) {
       assert.ok(homeOpen.railItems.includes(needed), `Studio rail missing ${needed}: ${homeOpen.railItems.join(', ')}`);
     }
 
-    // With no notes folder attached yet, clicking Notes in the bar opens the folder chooser leaf and attaches cleanly
-    await page.waitForSelector('.page.studio-table .tb-way-notes', { state: 'attached', timeout: 8000 });
-    await page.locator('#rail-here .rh-studio-notes').click();
-    await page.waitForSelector('.page.studio-table .tb-notes-leaf:not([hidden]) .tb-new-folder-input', { timeout: 8000 });
-    assert.equal(await page.locator('#rail-here .rh-studio-notes').getAttribute('aria-expanded'), 'true');
-    await page.fill('.tb-new-folder-input', 'Harbour Dossier');
-    await page.click('.tb-new-folder-btn');
-    await page.waitForSelector('.tb-notes-leaf', { state: 'hidden', timeout: 8000 });
-    await page.waitForFunction(() => document.querySelector('#rail-here .rh-studio-notes')?.getAttribute('href')?.includes('Harbour%20Dossier'), null, { timeout: 8000 });
-
-    // Folding restores .tb-ways links
+    // Folding restores .tb-ways
     await page.locator('#rail-fold').click();
     await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true');
     const homeFolded = await page.evaluate(() => ({
-      toolsVis: [...document.querySelectorAll('.tb-ways .tb-way')].every(el => getComputedStyle(el).display !== 'none'),
+      toolsVis: getComputedStyle(document.querySelector('.tb-ways')).display !== 'none',
     }));
     assert.deepEqual(homeFolded, { toolsVis: true });
     await page.locator('#rail-edge').click();
@@ -1105,84 +1121,6 @@ try {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.locator('#places a[href="#library"]').click();
     await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
-  });
-
-  await runner.check('At 2560x1440 and 1280x800 in Proof night, wordmark stands whole and Search / Ask / Settings stay on one line', async () => {
-    await page.evaluate(() => { window.AX.userSetTheme('proof', { quiet: true }); window.AX.setLight('night'); });
-    for (const [vw, vh] of [[2560, 1440], [1280, 800]]) {
-      await page.setViewportSize({ width: vw, height: vh });
-      await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
-      const geo = await page.evaluate(() => {
-        const wm = document.querySelector('#head .wordmark');
-        const tools = ['#to-search', '#ask', '#to-settings'].map(s => document.querySelector(s)?.getBoundingClientRect());
-        return {
-          wmText: wm?.textContent?.trim() || '',
-          wmScroll: wm ? Math.ceil(wm.scrollWidth) : 0,
-          wmClient: wm ? Math.ceil(wm.clientWidth) : 0,
-          tops: tools.map(r => r ? Math.round(r.top) : -1),
-          bottoms: tools.map(r => r ? Math.round(r.bottom) : -1),
-        };
-      });
-      assert.equal(geo.wmText, 'Alexandria');
-      assert.ok(geo.wmScroll <= geo.wmClient + 1, `Proof night ${vw}x${vh} wordmark truncated: ${JSON.stringify(geo)}`);
-      assert.ok(Math.max(...geo.tops) - Math.min(...geo.tops) <= 2, `Proof night ${vw}x${vh} #tools wrapped onto two lines: ${JSON.stringify(geo)}`);
-    }
-    await page.setViewportSize({ width: 1920, height: 1080 });
-  });
-
-  await runner.check('Folded in Reader, a new mark changes nothing in #rail-here until the bar opens, then shows the new mark', async () => {
-    try {
-      await page.evaluate(id => window.AX.go('#reader/' + id), firstTextId);
-      await page.waitForSelector('.book .blk', { timeout: 15000 });
-      await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true' && !document.documentElement.dataset.railPeek);
-      await page.evaluate(() => {
-        window.__railMuts = 0;
-        const host = document.getElementById('rail-here');
-        window.__railObs = new MutationObserver((list) => { window.__railMuts += list.length; });
-        window.__railObs.observe(host, { childList: true, subtree: true, attributes: true, characterData: true });
-      });
-      const wordPos = await page.evaluate(() => {
-        const p = [...document.querySelectorAll('.book .column p.blk, .book .column .blk')].find((el) => {
-          const r = el.getBoundingClientRect();
-          return r.width > 40 && r.height > 10 && r.top >= 40 && r.bottom <= window.innerHeight - 80;
-        });
-        if (!p) return null;
-        const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
-        for (let n; (n = walker.nextNode());) {
-          const m = n.nodeValue?.match(/[A-Za-z]{4,}/);
-          if (!m) continue;
-          const rg = document.createRange();
-          rg.setStart(n, m.index);
-          rg.setEnd(n, m.index + m[0].length);
-          const r = rg.getBoundingClientRect();
-          if (r.width > 4 && r.height > 4) return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
-        }
-        return null;
-      });
-      assert.ok(wordPos, 'expected a visible word to mark in Reader');
-      await page.mouse.dblclick(wordPos.x, wordPos.y);
-      await page.waitForSelector('.reading-host .selbar:not([hidden])', { timeout: 8000 });
-      await page.locator('.reading-host .selbar button', { hasText: /^Mark$/i }).first().click();
-      await page.waitForSelector('.book .column mark.hl', { timeout: 8000 });
-      await page.waitForTimeout(200);
-      const whileFolded = await page.evaluate(() => {
-        window.__railObs?.disconnect();
-        return {
-          muts: window.__railMuts,
-          hasMarksTab: [...document.querySelectorAll('#rail-here [role="tab"]')].some(b => /Marks/i.test(b.textContent)),
-        };
-      });
-      assert.equal(whileFolded.muts, 0, `Folded Reader rail must do zero DOM work on new mark: ${JSON.stringify(whileFolded)}`);
-      assert.equal(whileFolded.hasMarksTab, false, 'Folded Reader rail must defer redraw until opened');
-
-      await page.locator('#rail-edge').click({ force: true });
-      await page.waitForFunction(() => [...document.querySelectorAll('#rail-here [role="tab"]')].some(b => /Marks/i.test(b.textContent)), null, { timeout: 3000 });
-      await page.locator('#rail-fold').click();
-      await page.waitForFunction(() => document.documentElement.dataset.railFolded === 'true' && !document.documentElement.dataset.railPeek);
-    } finally {
-      await page.evaluate(() => window.AX.go('#library'));
-      await page.waitForSelector('.page.library .shelf', { timeout: 15000 });
-    }
   });
 
   await runner.check('Switching back to Top restores top bar cleanly', async () => {

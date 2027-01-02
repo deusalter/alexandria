@@ -9,7 +9,7 @@ import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
 import { toast } from '../pieces.js';
 import { agentGloss, answersFor, drawFurniture, drawOpeningAt } from '../page.js';
-import { behind, go, studioTarget } from '../router.js';
+import { behind, go } from '../router.js';
 import { revealRail } from '../rail.js';
 import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';

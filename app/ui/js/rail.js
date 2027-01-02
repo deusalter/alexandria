@@ -207,21 +207,9 @@ export const navMode = () => {
 
 export const isLeft = () => navMode() === 'left';
 
-const isStudioWriting = () => {
-  if (state.route?.surface !== 'studio') return false;
-  if (document.querySelector('#main .writing-page')) return true;
-  const arg = String(state.route.arg || '');
-  if (!arg) {
-    const id = studioTarget()?.ms?.id || '';
-    return Boolean(id && store.get('writtenDay.' + id, '') === new Date().toDateString());
-  }
-  return arg !== 'projects' && arg !== 'new' && !arg.startsWith('folder/') && !arg.endsWith('/home') && !arg.endsWith('/table');
-};
+const isStudioWriting = () =>
+  state.route?.surface === 'studio' && !!document.querySelector('#main .writing-page:not(.blank-sheet)');
 const isReaderSurface = () => state.route?.surface === 'reader';
-
-let cachedZoom = 1;
-const refreshZoom = () => { cachedZoom = textZoom() || 1; };
-const currentZoom = () => cachedZoom;
 
 /** Whether the current surface/window should overlay rather than push #main.
     - Full book, only-the-page, and graph-wide ALWAYS overlay so folding never shifts facing pages.
@@ -464,9 +452,7 @@ export function syncRailState() {
     delete html.dataset.railNarrow;
     html.style.removeProperty('--rail-peek-w');
     peeking = false;
-    if (head) head.inert = finderOpen;
-    syncStampPlacement(false);
-    syncLibraryLeadButtons(false);
+    if (head) head.inert = false;
     releaseLibraryAdd();
     const here = document.getElementById('rail-here');
     if (here) here.hidden = true;
@@ -491,10 +477,6 @@ export function syncRailState() {
   const over = isOverlayMode();
   const auto = isAutoFolded();
   const folded = auto || (writing ? !studioRailOpen : reading ? !readerRailOpen : userFolded);
-  // On changing to a different folded surface (e.g. Library/Graph -> Reader), move focus to #main first so inert never drops focus to BODY.
-  // Within the same surface (slow Studio mount, chapter hash normalization, resize), keep #head out and usable until focus leaves.
-  const activeEl = document.activeElement;
-  let headFocused = Boolean(head && head.contains(activeEl));
   if (!folded) peeking = false;
   else if (!peeking && headFocused) {
     if (surfaceChanged && lastRouteSurface) {
@@ -510,14 +492,7 @@ export function syncRailState() {
   html.dataset.rail = over ? 'over' : 'dock';
   if (folded) html.dataset.railFolded = 'true'; else delete html.dataset.railFolded;
   if (peeking) html.dataset.railPeek = 'true'; else delete html.dataset.railPeek;
-  syncPeekWidth();
-  if (instantUnfold) {
-    void head.offsetWidth;
-    requestAnimationFrame(() => html.classList.remove('rail-instant'));
-  }
-  const hiddenBar = Boolean(folded && !peeking && !headFocused);
-  syncStampPlacement(hiddenBar);
-  if (head) head.inert = finderOpen || hiddenBar;
+  if (head) head.inert = Boolean(folded && !peeking);
   const here = document.getElementById('rail-here');
   if (here) here.hidden = false;
   updateFoldButton();
@@ -537,16 +512,12 @@ export function syncRailState() {
     }
   }
   if (state.route?.surface === 'library') {
-    const railShowing = !folded || peeking;
-    syncLibraryLeadButtons(railShowing);
-    if (!railShowing) releaseLibraryAdd();
+    if (folded && !peeking) releaseLibraryAdd();
     else if (!adoptedLibAdd && here) {
       const foot = here.querySelector('.rh-foot');
       if (foot) adoptLibraryAdd(foot);
     }
   }
-  lastRouteHash = curHash;
-  lastRouteSurface = curSurface;
   const sig = `left|${over}|${folded}|${peeking}|${docked}`;
   if (sig !== lastLayoutSig) {
     const prevDocked = lastLayoutSig.endsWith('|true');
@@ -697,10 +668,11 @@ export function toggleFold(force) {
     const nextOpen = typeof force === 'boolean' ? !force : !readerRailOpen;
     readerRailOpen = nextOpen;
     peeking = false;
-    if (!readerRailOpen) leaveHeadFocus();
     syncRailState();
+    if (!readerRailOpen && head?.contains(document.activeElement)) {
+      document.getElementById('main')?.focus({ preventScroll: true });
+    }
     announce(readerRailOpen ? 'Navigation shown' : 'Navigation hidden');
-    requestAnimationFrame(() => dispatchEvent(new Event('resize')));
     return;
   }
   const nextFolded = typeof force === 'boolean' ? force : !userFolded;
@@ -744,7 +716,6 @@ export function adoptNotesCol(col) {
   const host = document.getElementById('rail-here');
   if (!isLeft() || !host || !col) return false;
   if (isFolded() && !peeking) return false;
-  const active = col.contains(document.activeElement) ? document.activeElement : null;
   adoptedNotes = { col, host, parent: col.parentNode, next: col.nextSibling };
   host.classList.add('is-notes');
   host.replaceChildren(col);
@@ -779,18 +750,14 @@ export function releaseStudioDrawer(drawer) {
 function adoptLibraryAdd(foot) {
   releaseLibraryAdd();
   if (!isLeft() || !foot || (isFolded() && !peeking)) return false;
-  const lib = document.querySelector('#main .page.library:not([data-empty])');
-  if (!lib || !lib.querySelector(':scope > .lib-lead > .lib-find')) return false;
-  const btn = lib.querySelector(':scope > .lib-lead .lib-from');
-  const url = lib.querySelector(':scope > .adding-url');
+  const btn = document.querySelector('#main .page.library .lib-lead .lib-from');
+  const url = document.querySelector('#main .page.library > .adding-url');
   if (!btn) return false;
-  const active = (btn.contains(document.activeElement) || url?.contains(document.activeElement)) ? document.activeElement : null;
   adoptedLibAdd = {
     btn, btnParent: btn.parentNode, btnNext: btn.nextSibling,
     url, urlParent: url?.parentNode || null, urlNext: url?.nextSibling || null,
   };
   foot.replaceChildren(...[btn, url].filter(Boolean));
-  if (active && foot.contains(active)) active.focus({ preventScroll: true });
   return true;
 }
 
@@ -798,7 +765,6 @@ function releaseLibraryAdd() {
   if (!adoptedLibAdd) return;
   const { btn, btnParent, btnNext, url, urlParent, urlNext } = adoptedLibAdd;
   adoptedLibAdd = null;
-  const active = (btn?.contains(document.activeElement) || url?.contains(document.activeElement)) ? document.activeElement : null;
   if (btn && btnParent && btnParent.isConnected) {
     if (btnNext && btnNext.parentNode === btnParent) btnParent.insertBefore(btn, btnNext);
     else btnParent.append(btn);
@@ -807,7 +773,6 @@ function releaseLibraryAdd() {
     if (urlNext && urlNext.parentNode === urlParent) urlParent.insertBefore(url, urlNext);
     else urlParent.append(url);
   }
-  if (active && active.isConnected) active.focus({ preventScroll: true });
 }
 
 // ---------- Contextual content inside #rail-here ----------
@@ -902,36 +867,23 @@ function drawLibraryRail(host) {
     }, name)),
   );
 
-  const existingFoot = r.surface === 'library'
-    && adoptedLibAdd?.btnParent?.isConnected
-    && host.querySelector(':scope > .rh-foot')?.contains(adoptedLibAdd.btn)
-    ? host.querySelector(':scope > .rh-foot')
-    : null;
-  const foot = existingFoot || h('div', { class: 'rh-foot' });
+  const foot = h('div', { class: 'rh-foot' });
   const groups = r.surface === 'your-reading' ? [shelvesGroup] : [shelvesGroup, orderGroup];
-  const scroll = h('div', { class: 'rh-scroll' }, ...groups);
-  const ok = redrawRail(host, [scroll, foot], {
-    after: () => {
-      if (r.surface === 'library') {
-        syncLibraryLeadButtons(!isFolded() || peeking);
-        if (!existingFoot && !adoptLibraryAdd(foot)) {
-          requestAnimationFrame(() => {
-            if (foot.isConnected && state.route?.surface === 'library') {
-              syncLibraryLeadButtons(!isFolded() || peeking);
-              if (!adoptedLibAdd) adoptLibraryAdd(foot);
-            }
-          });
-        }
-      } else {
-        releaseLibraryAdd();
-        const web = urlLine();
-        const addBtn = addFrom(web.open, { files: true });
-        addBtn.className = 'rh-act';
-        foot.append(addBtn, web.el);
-      }
-    },
-  });
-  if (!ok) return;
+  host.replaceChildren(h('div', { class: 'rh-scroll' }, ...groups), foot);
+  if (r.surface === 'library') {
+    if (!adoptLibraryAdd(foot)) {
+      // Library page may still be mounting; adopt on the next frame if it appears, without creating a duplicate Add from.
+      requestAnimationFrame(() => {
+        if (foot.isConnected && state.route?.surface === 'library' && !adoptedLibAdd) adoptLibraryAdd(foot);
+      });
+    }
+  } else {
+    releaseLibraryAdd();
+    const web = urlLine();
+    const addBtn = addFrom(web.open, { files: true });
+    addBtn.className = 'rh-act';
+    foot.append(addBtn, web.el);
+  }
 }
 
 function activeWorkForReader() {
@@ -1096,44 +1048,7 @@ function drawStudioRail(host, seq) {
   };
 
   // Project tools (2-column grid so Chapters/Notes keeps generous room even on 1280x800) and other projects stay pinned below.
-  let linkedFolder = '';
-  const notesLink = h('a', {
-    href: '#human-memory',
-    class: 'rh-item rh-studio-notes',
-    onclick: (e) => {
-      if (linkedFolder) return;
-      const chooserBtn = document.querySelector('#main .page.studio-table .tb-way-notes');
-      if (!chooserBtn) return;
-      e.preventDefault();
-      e.stopPropagation();
-      chooserBtn.click();
-      const syncNotesChooser = () => {
-        const leaf = document.querySelector('#main .page.studio-table .tb-notes-leaf');
-        const open = Boolean(leaf && !leaf.hidden);
-        notesLink.setAttribute('aria-expanded', String(open));
-        if (!open) {
-          const attached = document.querySelector('#main .page.studio-table .tb-ways a.tb-way[href*="#human-memory/f/"]');
-          if (attached) {
-            const href = attached.getAttribute('href');
-            linkedFolder = decodeURIComponent(href.replace(/^#human-memory\/f\//, ''));
-            studioExtraCache.set(ms.id, { folders: [linkedFolder], at: Date.now() });
-            notesLink.href = href;
-            notesLink.title = linkedFolder;
-            notesLink.removeAttribute('aria-expanded');
-          }
-        }
-      };
-      syncNotesChooser();
-      const leaf = document.querySelector('#main .page.studio-table .tb-notes-leaf');
-      if (leaf) {
-        const mo = new MutationObserver(() => {
-          syncNotesChooser();
-          if (leaf.hidden) mo.disconnect();
-        });
-        mo.observe(leaf, { attributes: true, attributeFilter: ['hidden'] });
-      }
-    },
-  }, 'Notes');
+  const notesLink = h('a', { href: '#human-memory', class: 'rh-item rh-studio-notes' }, 'Notes');
   const toolsGrid = h('div', { class: 'rh-tools-grid' },
     h('button', { type: 'button', class: 'rh-item', onclick: () => openStudioPanel('people') }, 'People'),
     notesLink,
@@ -1172,12 +1087,9 @@ function drawStudioRail(host, seq) {
   if (studioDrawer) {
     releaseStudioDrawer();
     const drawerSlot = h('div', { class: 'rh-studio-drawer', 'data-ms': ms.id });
-    redrawRail(host, [drawerSlot, pinned], {
-      after: () => {
-        studioDrawer.placeIn(drawerSlot);
-        adoptedStudioDrawer = studioDrawer;
-      },
-    });
+    host.replaceChildren(drawerSlot, pinned);
+    studioDrawer.placeIn(drawerSlot);
+    adoptedStudioDrawer = studioDrawer;
   } else {
     releaseStudioDrawer();
     const head = h('div', { class: 'rh-head' },
@@ -1216,7 +1128,7 @@ function drawStudioRail(host, seq) {
     }
     chaptersPane.append(chGroup);
 
-    redrawRail(host, [head, chaptersPane, pinned]);
+    host.replaceChildren(head, chaptersPane, pinned);
     requestAnimationFrame(() => chaptersPane.querySelector('.rh-ch.on')?.scrollIntoView({ block: 'nearest' }));
   }
 
@@ -1227,11 +1139,9 @@ function drawStudioRail(host, seq) {
     const folders = extra.folders || [];
     const first = folders[0];
     const folderPath = typeof first === 'string' ? first : first?.path || first?.folder || '';
-    linkedFolder = folderPath;
     if (folderPath) {
       notesLink.href = '#human-memory/f/' + enc(folderPath);
       notesLink.title = folderPath;
-      notesLink.removeAttribute('aria-expanded');
     } else {
       notesLink.href = '#human-memory';
       notesLink.removeAttribute('title');
@@ -1319,7 +1229,7 @@ function drawSettingsRail(host) {
     h('h2', { class: 'rh-label' }, 'Settings'),
     ...links,
   );
-  redrawRail(host, [h('div', { class: 'rh-scroll' }, group)]);
+  host.replaceChildren(h('div', { class: 'rh-scroll' }, group));
 }
 
 function drawMorningRail(host) {
@@ -1379,73 +1289,46 @@ export function syncRailHighlight() {
   }
 }
 
-const RAIL_SCROLLERS = '.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned, .nc-list';
+const RAIL_SCROLLERS = '.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned';
 function updateFade(el) {
   const over = el.scrollHeight - el.clientHeight > 2;
   el.classList.toggle('rh-fade-up', over && el.scrollTop > 2);
   el.classList.toggle('rh-fade-down', over && el.scrollTop + el.clientHeight < el.scrollHeight - 2);
 }
 function syncRailFades(host = document.getElementById('rail-here')) {
-  if (!host || !isLeft() || !isRailOpen()) return;
+  if (!host || !isLeft()) return;
   for (const el of host.querySelectorAll(RAIL_SCROLLERS)) updateFade(el);
 }
 
 /** Draws the contextual middle section of the left rail for the active place. */
-export function drawRailContext({ background = false } = {}) {
-  if (!isLeft()) {
-    syncRailState();
-    return;
-  }
-  syncPlaceResumes();
-  if (background && !isRailOpen()) {
-    deferredRailDraw = true;
-    return;
-  }
+export function drawRailContext() {
+  syncRailState();
   const host = document.getElementById('rail-here');
-  if (!host) {
-    syncRailState();
+  if (!isLeft() || !host) return;
+  const surface = state.route?.surface || 'library';
+  if (surface === 'human-memory') {
+    releaseStudioDrawer();
+    host.classList.remove('is-studio');
+    // Notes adopts its live .nt-col into #rail-here via adoptNotesCol.
+    const existing = document.querySelector('#main .nts > .nt-col');
+    if (existing) adoptNotesCol(existing);
     return;
   }
-  if (background && isRailInteractionBusy(host)) {
-    deferredRailDraw = true;
-    return;
+  releaseNotesCol();
+  if (surface !== 'library') releaseLibraryAdd();
+  const seq = ++contextSeq;
+  if (!['studio', 'sources', 'questions', 'export', 'bring-in'].includes(surface)) {
+    releaseStudioDrawer();
+    host.classList.remove('is-studio');
   }
-  deferredRailDraw = false;
-  drawingRail = true;
-  try {
-    syncRailState();
-    if (!isLeft()) return;
-    if (background && !isRailOpen()) {
-      deferredRailDraw = true;
-      return;
-    }
-    const surface = state.route?.surface || 'library';
-    if (surface === 'human-memory') {
-      releaseStudioDrawer();
-      host.classList.remove('is-studio');
-      // Notes adopts its live .nt-col into #rail-here via adoptNotesCol.
-      const existing = document.querySelector('#main .nts > .nt-col');
-      if (existing) adoptNotesCol(existing);
-      return;
-    }
-    releaseNotesCol();
-    if (surface !== 'library') releaseLibraryAdd();
-    const seq = ++contextSeq;
-    if (!['studio', 'sources', 'questions', 'export', 'bring-in'].includes(surface)) {
-      releaseStudioDrawer();
-      host.classList.remove('is-studio');
-    }
-    if (surface === 'library' || surface === 'your-reading') drawLibraryRail(host);
-    else if (surface === 'reader') drawReaderRail(host, seq);
-    else if (['studio', 'sources', 'questions', 'export', 'bring-in'].includes(surface)) drawStudioRail(host, seq);
-    else if (surface === 'graph') drawGraphRail(host);
-    else if (surface === 'settings') drawSettingsRail(host);
-    else if (surface === 'morning') drawMorningRail(host);
-    else redrawRail(host, [], { force: true });
-    if (isRailOpen()) requestAnimationFrame(() => syncRailFades(host));
-  } finally {
-    drawingRail = false;
-  }
+  if (surface === 'library' || surface === 'your-reading') drawLibraryRail(host);
+  else if (surface === 'reader') drawReaderRail(host, seq);
+  else if (['studio', 'sources', 'questions', 'export', 'bring-in'].includes(surface)) drawStudioRail(host, seq);
+  else if (surface === 'graph') drawGraphRail(host);
+  else if (surface === 'settings') drawSettingsRail(host);
+  else if (surface === 'morning') drawMorningRail(host);
+  else host.replaceChildren();
+  requestAnimationFrame(() => syncRailFades(host));
 }
 
 // ---------- Wiring ----------
@@ -1497,26 +1380,21 @@ export function initRail() {
     head.append(resizeHandle);
   }
   const clampRailW = (w) => {
-    const lo = minHeadWidth();
-    resizeHandle?.setAttribute('aria-valuemin', String(lo));
-    const hi = Math.max(lo, Math.min(RAIL_MAX_W, Math.round(innerWidth * 0.45)));
-    return Math.round(Math.max(lo, Math.min(hi, w)));
+    const hi = Math.max(RAIL_MIN_W, Math.min(RAIL_MAX_W, Math.round(innerWidth * 0.45)));
+    return Math.round(Math.max(RAIL_MIN_W, Math.min(hi, w)));
   };
-  savedRailW = Number(store.get(KEY_WIDTH, 0)) || 0;
+  let savedRailW = Number(store.get(KEY_WIDTH, 0)) || 0;
   function applyRailWidth(w, { save = false, notify = false } = {}) {
     const html = document.documentElement;
     if (!w) {
       savedRailW = 0;
       html.style.removeProperty('--rail-w');
-      delete html.dataset.railNarrow;
       resizeHandle?.setAttribute('aria-valuenow', String(Math.round(head?.getBoundingClientRect().width || RAIL_DEF_W)));
       if (save) store.set(KEY_WIDTH, null);
     } else {
       const clamped = clampRailW(w);
       savedRailW = clamped;
       html.style.setProperty('--rail-w', clamped + 'px');
-      if (clamped < 252) html.dataset.railNarrow = 'true';
-      else delete html.dataset.railNarrow;
       resizeHandle?.setAttribute('aria-valuenow', String(clamped));
       if (save) store.set(KEY_WIDTH, clamped);
     }
@@ -1525,23 +1403,17 @@ export function initRail() {
   if (savedRailW >= RAIL_MIN_W) applyRailWidth(savedRailW);
   if (resizeHandle) {
     let dragging = false;
-    let moved = false;
-    let startX = 0;
     resizeHandle.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 || !isLeft()) return;
       e.preventDefault();
       e.stopPropagation();
       dragging = true;
-      moved = false;
-      startX = e.clientX;
       resizeHandle.classList.add('resizing');
       document.documentElement.classList.add('rail-resizing');
       try { resizeHandle.setPointerCapture(e.pointerId); } catch {}
     });
     resizeHandle.addEventListener('pointermove', (e) => {
       if (!dragging) return;
-      if (!moved && Math.abs(e.clientX - startX) <= 2) return;
-      moved = true;
       applyRailWidth(e.clientX);
     });
     const endResize = (e) => {
@@ -1550,7 +1422,7 @@ export function initRail() {
       resizeHandle.classList.remove('resizing');
       document.documentElement.classList.remove('rail-resizing');
       try { resizeHandle.releasePointerCapture(e.pointerId); } catch {}
-      if (moved) applyRailWidth(e.clientX, { save: true, notify: true });
+      applyRailWidth(e.clientX, { save: true, notify: true });
     };
     resizeHandle.addEventListener('pointerup', endResize);
     resizeHandle.addEventListener('pointercancel', () => {
@@ -1699,9 +1571,8 @@ export function initRail() {
     if (e.target?.closest?.('.leaf-stage, .reading-body, .page.reading')) lastTurnAt = Date.now();
     if (!isLeft() || !peeking) return;
     if (head.contains(e.target) || e.target === edgeBtn) {
-      const onBarButton = Boolean(e.target?.closest?.('#ways, #back, #rail-fold, #places a, #places button, #tools button, #tools a'));
-      const atEdge = e.clientX <= Math.max(12, Math.round(12 * currentZoom())) && !onBarButton;
-      if (e.button === 0 && !peekHold && !onBarButton && (edgeGuard || atEdge)) {
+      const atEdge = e.clientX <= Math.max(14, Math.round(14 * textZoom())) && !e.target?.closest?.('#rail-fold');
+      if (e.button === 0 && !peekHold && (edgeGuard || atEdge)) {
         swallowHeadClick = true;
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -1827,15 +1698,10 @@ export function initRail() {
   }, true);
 
   // Watch html/body class transitions (full-book, only-page, graph-wide, chrome-quiet, desktop-fullscreen).
-  const syncSoon = () => {
-    syncRailState();
-    if (isRailOpen()) requestAnimationFrame(() => syncRailFades());
-  };
+  const syncSoon = () => { syncRailState(); requestAnimationFrame(() => syncRailFades()); };
   new MutationObserver(syncSoon).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
   new MutationObserver(syncSoon).observe(document.body, { attributes: true, attributeFilter: ['class'] });
-  addEventListener('resize', () => { refreshZoom(); syncSoon(); }, { passive: true });
-  on('route', refreshZoom);
-  on('theme', refreshZoom);
+  addEventListener('resize', syncSoon);
   const railHere = document.getElementById('rail-here');
   if (railHere) {
     railHere.addEventListener('scroll', (e) => {
@@ -1843,82 +1709,30 @@ export function initRail() {
     }, { capture: true, passive: true });
     let fadeFrame = 0;
     const queueFades = () => {
-      if (fadeFrame || !isRailOpen()) return;
+      if (fadeFrame) return;
       fadeFrame = requestAnimationFrame(() => { fadeFrame = 0; syncRailFades(railHere); });
     };
-    railHere.addEventListener('focusout', () => {
-      if (!deferredRailDraw) return;
-      requestAnimationFrame(() => {
-        if (deferredRailDraw && !isRailInteractionBusy(railHere)) {
-          deferredRailDraw = false;
-          drawRailContext({ background: true });
-        }
-      });
-    });
     new MutationObserver(queueFades).observe(railHere, { childList: true, subtree: true });
     new ResizeObserver(queueFades).observe(railHere);
   }
 
-  on('menu:shut', () => {
-    if (!deferredRailDraw) return;
-    requestAnimationFrame(() => {
-      if (deferredRailDraw && !isRailInteractionBusy()) {
-        deferredRailDraw = false;
-        drawRailContext({ background: true });
-      }
-    });
-  });
   on('studio:drawer', (drawer) => {
     if (!isLeft()) return;
     if (drawer && state.route?.surface === 'studio') drawRailContext();
     else releaseStudioDrawer();
   });
   on('manuscripts:changed', () => {
-    if (!isLeft()) return;
-    syncPlaceResumes();
-    if (state.route?.surface !== 'studio') return;
+    if (!isLeft() || state.route?.surface !== 'studio') return;
     const host = document.getElementById('rail-here');
     if (adoptedStudioDrawer && host?.querySelector('.rh-studio-drawer')?.contains(adoptedStudioDrawer.el)) return;
-    drawRailContext({ background: true });
-  });
-  on('notes:changed', () => {
-    invalidateLastNote();
-    if (isLeft()) syncPlaceResumes({ forceNotes: true });
-  });
-  on('notes:place', () => {
-    if (isLeft()) syncPlaceResumes();
-  });
-  on('state:changed', () => {
-    invalidateLastNote();
-    if (!isLeft()) return;
-    syncPlaceResumes({ forceNotes: true });
-    if (state.route?.surface === 'morning') drawRailContext({ background: true });
-  });
-  on('elsewhere', ({ changes, own }) => {
-    if (own) return;
-    if (!changes || changes.some(c => c.kind === 'note' || c.kind === 'note-doc' || c.kind === 'note-file')) {
-      invalidateLastNote();
-      if (isLeft()) syncPlaceResumes({ forceNotes: true });
-    }
-  });
-  on('highlights:wait', () => {
-    if (isLeft() && state.route?.surface === 'library') drawRailContext({ background: true });
-  });
-  on('import:kept', () => {
-    if (isLeft() && state.route?.surface === 'library') drawRailContext({ background: true });
-  });
-  on('search:visibility', (open) => {
-    finderOpen = Boolean(open);
-    syncRailState();
+    drawRailContext();
   });
   on('archive:changed', () => {
     studioExtraCache.clear();
-    invalidateLastNote();
     if (!isLeft()) return;
-    syncPlaceResumes({ forceNotes: true });
     const host = document.getElementById('rail-here');
     if (adoptedStudioDrawer && host?.querySelector('.rh-studio-drawer')?.contains(adoptedStudioDrawer.el)) return;
-    drawRailContext({ background: true });
+    drawRailContext();
   });
 
   syncRailState();

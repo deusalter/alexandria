@@ -5,25 +5,16 @@
    Every one of the eleven themes draws this column in its own material, never a generic grey panel. */
 
 /* Inactive in top-bar mode */
-html:not([data-nav="left"]) :is(#rail-fold, #rail-here, #rail-edge, #rail-resize, #win-drag, .rail-resume, .rail-fill) { display: none !important; }
+html:not([data-nav="left"]) :is(#rail-fold, #rail-here, #rail-edge, #rail-resize, #win-drag) { display: none !important; }
 
 /* ---------- Base left column geometry ---------- */
 html[data-nav="left"] {
   --rail-w: min(42vw, max(calc(256 * var(--u)), 16rem));
   --bar-h: 0px;
 }
-/* Safe top band below macOS window buttons (x: 20..80, y: 26..40 -> 52px clears by 12px) when the left bar is folded or peeking. */
-html.desktop-mac[data-nav="left"]:is([data-rail-folded="true"], [data-rail-peek="true"]):not(.desktop-fullscreen) {
-  --bar-h: 52px;
-}
-@media (min-width: 1600px) {
-  html[data-nav="left"] {
-    --rail-w: min(42vw, max(calc(286 * var(--u)), 320px, 20rem));
-  }
-}
 @media (max-width: 1366px) {
   html[data-nav="left"] {
-    --rail-w: min(42vw, max(calc(244 * var(--u)), 15.25rem));
+    --rail-w: calc(244 * var(--u));
   }
 }
 
@@ -59,7 +50,7 @@ html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .desk-hos
 /* Keep the agents' hand aligned with #main when navigation is at the left. */
 html[data-nav="left"] #hand { top: var(--bar-h); }
 html[data-nav="left"] .summon.composer.summon-bar,
-html[data-nav="left"] .summon.changed.summon-bar { top: calc(var(--bar-h) + var(--s-4)); }
+html[data-nav="left"] .summon.changed.summon-bar { top: var(--s-4); }
 html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) #toast,
 html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .summon.changed.summon-bar {
   left: calc(var(--rail-w) + (100vw - var(--rail-w)) / 2);
@@ -71,17 +62,12 @@ html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .lib-down
   width: calc(100vw - var(--rail-w));
   max-width: calc(100vw - var(--rail-w));
 }
-/* Align Your reading title with the first line of the other places. */
-html[data-nav="left"] .cd-page > .cd-head {
-  padding-top: calc(max(14px, 1.8vh) + 14 * var(--u));
-}
 
 /* Keep theme side rails clear of the top edge (there is no top bar now). */
 html[data-nav="left"] .pe-wheel-wrap { top: 0; }
 html[data-nav="left"] .p-bar { top: 50%; }
-/* On Reader and Studio writing, keep foot actions and overlaid panels clear whenever the overlaid/peeking left bar is open. */
+/* On Reader and Studio writing, keep foot actions clear and pressable whenever the overlaid/peeking left bar is open. */
 html[data-nav="left"][data-rail="over"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .reading-host > .read-foot,
-html[data-nav="left"][data-rail-peek="true"] .reading-host > .read-foot,
 html[data-nav="left"][data-rail-peek="true"] .desk-host > .read-foot {
   padding-left: calc(var(--rail-peek-w, var(--rail-w)) + var(--s-4));
 }
@@ -121,14 +107,14 @@ html[data-nav="left"] #head {
   transform: translateX(0);
   transition: transform var(--m-2) var(--ease), opacity var(--m-2) var(--ease), box-shadow var(--m-2) var(--ease);
 }
-html[data-nav="left"]:is(.rail-resizing, .rail-instant) #head,
-html[data-nav="left"]:is(.rail-resizing, .rail-instant) #main {
+html[data-nav="left"].rail-resizing #head,
+html[data-nav="left"].rail-resizing #main {
   transition: none !important;
 }
 html[data-nav="left"] #rail-resize {
   position: absolute;
   top: 0;
-  right: 0;
+  right: -3px;
   bottom: 0;
   width: 6px;
   z-index: 6;
@@ -141,22 +127,18 @@ html[data-nav="left"] #rail-resize::after {
   position: absolute;
   top: 0;
   bottom: 0;
-  right: 0;
+  right: 2px;
   width: 2px;
   background: var(--accent);
   opacity: 0;
   transition: opacity var(--m-1, 120ms);
 }
-html[data-nav="left"] #rail-resize:is(:hover, .resizing)::after {
+html[data-nav="left"] #rail-resize:is(:hover, :focus-visible, .resizing)::after {
   opacity: .75;
 }
 html[data-nav="left"] #rail-resize:focus-visible {
-  outline: 2px solid var(--focus, var(--accent));
-  outline-offset: -2px;
-  box-shadow: none;
-}
-html[data-nav="left"] #rail-resize:focus-visible::after {
-  opacity: 0;
+  outline: none !important;
+  box-shadow: none !important;
 }
 html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) #rail-resize {
   pointer-events: none;
@@ -250,9 +232,8 @@ html[data-nav="left"].book-pages body:not(.book-away) #rail-edge::after {
   width: calc(4 * var(--u));
   opacity: .72;
 }
-html[data-nav="left"] body.only-page #rail-edge {
-  visibility: hidden;
-  pointer-events: none;
+html[data-nav="left"] body.only-page #rail-edge:not(:hover):not(:focus-visible)::after {
+  opacity: 0;
 }
 html[data-nav="left"] #rail-edge::after {
   content: "";
@@ -576,25 +557,25 @@ html[data-nav="left"] .rh-scroll {
   scrollbar-width: thin;
 }
 /* Soft scroll-edge fades so overflowing rail lists dissolve instead of hard-clipping lines mid-row */
-html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned, .nc-list) {
+html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned) {
   --rh-ft: 0px;
   --rh-fb: 0px;
 }
-html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned, .nc-list).rh-fade-up {
+html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned).rh-fade-up {
   --rh-ft: calc(20 * var(--u));
 }
-html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned, .nc-list).rh-fade-down {
+html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned).rh-fade-down {
   --rh-fb: calc(24 * var(--u));
 }
-html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned, .nc-list):is(.rh-fade-up, .rh-fade-down) {
+html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned):is(.rh-fade-up, .rh-fade-down) {
   -webkit-mask-image: linear-gradient(transparent, #000 var(--rh-ft), #000 calc(100% - var(--rh-fb)), transparent);
   mask-image: linear-gradient(transparent, #000 var(--rh-ft), #000 calc(100% - var(--rh-fb)), transparent);
 }
 /* Compact vertical rhythm on laptop heights (e.g. 1366x768) so Library shelves/order fit without clipping and Studio chapters get more room */
 @media (max-height: 820px) {
   html[data-nav="left"] #head { padding: var(--s-3) 0 var(--s-2); }
-  html[data-nav="left"] #places { margin-top: var(--s-2); padding-bottom: var(--s-2); grid-auto-rows: calc(30 * var(--u)); }
-  html[data-nav="left"] #places .place { height: 100%; }
+  html[data-nav="left"] #places { margin-top: var(--s-2); padding-bottom: var(--s-2); }
+  html[data-nav="left"] #places .place { height: calc(30 * var(--u)); }
   html[data-nav="left"] #rail-here { padding-top: var(--s-2); }
   html[data-nav="left"] .rh-scroll { padding: var(--s-1) var(--s-2) var(--s-2); }
   html[data-nav="left"] .rh-group + .rh-group { margin-top: var(--s-3); padding-top: var(--s-2); }
@@ -942,8 +923,6 @@ html[data-nav="left"] #rail-here.is-notes .nc-note.on {
   -webkit-box-orient: vertical;
   white-space: normal;
   overflow: hidden;
-  padding-bottom: 0;
-  border-bottom: calc(5 * var(--u)) solid transparent;
 }
 html[data-nav="left"] #rail-here.is-notes .nc-dir {
   align-items: center;
@@ -974,15 +953,6 @@ html[data-nav="left"] #rail-here.is-notes .nc-foot {
 }
 html[data-nav="left"] #rail-here.is-notes .nc-foot .mbt {
   padding-inline: 0;
-}
-/* Adopted Notes fields keep mind.css's focus underline (clear of the global :focus-visible ring) */
-html[data-nav="left"] #rail-here.is-notes :is(.nc-find, .nc-name):focus-visible {
-  outline: none !important;
-  box-shadow: none !important;
-}
-html[data-nav="left"] #rail-here.is-notes .nc-name:focus-visible {
-  border-color: var(--focus, var(--accent));
-  box-shadow: 0 1px 0 var(--focus, var(--accent)) !important;
 }
 
 /* Notes page without its duplicate left column */
@@ -1059,10 +1029,8 @@ html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"
   display: none;
 }
 
-/* Studio's first page (both table dashboard and legacy home): hide duplicate tools while bar is open;
-   keep .tb-notes-anchor mounted so its folder chooser leaf (.tb-notes-leaf) can open from the bar's Notes control. */
-html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-table .tb-ways > :not(.tb-notes-anchor),
-html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-table .tb-ways .tb-notes-anchor > .tb-way,
+/* Studio's first page (both table dashboard and legacy home): hide duplicate tools while bar is open; keep title, count and Write on ONE line */
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-table .tb-ways,
 html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-home .sh-works,
 html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-home .sh-head-left > .sh-works-btn,
 html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-home .sh-tools {
@@ -1365,7 +1333,7 @@ html[data-nav="left"][data-theme="glossa"] .place.here::after {
   border-radius: 50%;
 }
 
-/* 8. Fair Sheet — Admiralty hydrographic chart graduated neat-line border (one neat-line at the seam when docked) */
+/* 8. Fair Sheet — Admiralty hydrographic chart graduated neat-line border */
 html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"])[data-theme="fairsheet"]:not([data-surface="graph"]) #main {
   left: var(--rail-w);
 }
@@ -1399,6 +1367,9 @@ html[data-nav="left"][data-theme="selvedge"] #head {
 }
 html[data-nav="left"][data-theme="selvedge"] #head .wordmark {
   font-family: var(--f-text);
+}
+html[data-nav="left"][data-theme="selvedge"] #head .wordmark {
+  font-size: max(26px, var(--t-4));
 }
 html[data-nav="left"][data-theme="selvedge"] #head::before {
   content: "";

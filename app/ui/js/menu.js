@@ -97,9 +97,15 @@ export function openMenu(button, items, { within = document.body, label = button
   // the margin of the page would be crossed; always whole inside the window and clear of an open left column.
   const head = document.getElementById('head');
   const inHead = Boolean(head && head.contains(button));
-  const hs = inHead ? { top: 0, left: 0 } : headSpace();
-  const minLeft = hs.left ? Math.max(gap, hs.left + gap) : gap;
-  if (hs.left) el.style.maxWidth = Math.max(160, innerWidth - minLeft - gap) + 'px';
+  let minLeft = gap;
+  if (!inHead && document.documentElement.dataset.nav === 'left' && head) {
+    const hr = head.getBoundingClientRect();
+    const hcs = getComputedStyle(head);
+    if (hr.right > 0 && hr.width > 0 && parseFloat(hcs.opacity) > 0.1 && hcs.pointerEvents !== 'none') {
+      minLeft = Math.max(gap, Math.round(hr.right) + gap);
+      el.style.maxWidth = Math.max(160, innerWidth - minLeft - gap) + 'px';
+    }
+  }
   const down = el.offsetHeight <= below || below >= above;
   el.dataset.ovFrom = down ? 'down' : 'up';
   el.style.maxHeight = Math.max(down ? below : above, 80) + 'px';
