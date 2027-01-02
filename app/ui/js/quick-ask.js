@@ -605,11 +605,12 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
               response: session.answer,
               anchor: session.anchorPayload,
               place: session.place,
+              ...(session.sent && { outboundId: session.sent }),
             });
             const saved = res.conversation || res.summon;
             session.kept = true;
             session.keptId = saved?.id || null;
-            rememberQuick(session.anchorPayload, session.question, { id: session.keptId, agent: session.agent, model: session.model, answer: session.answer, route: session.route, kept: true, escalated: session.escalated });
+            rememberQuick(session.anchorPayload, session.question, { id: session.keptId, agent: session.agent, model: session.model, answer: session.answer, route: session.route, sent: session.sent, kept: true, escalated: session.escalated });
             keepBtn.textContent = 'Kept';
             onKeep?.(saved);
             drawFoot();
@@ -771,6 +772,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
         session.answer = hit.answer;
         session.model = hit.model || null;
         session.route = hit.route || null;
+        session.sent = hit.sent || null;
         session.kept = Boolean(hit.kept);
         session.keptId = hit.id || null;
         session.hasMoreTurns = Boolean(hit.hasMoreTurns);
@@ -789,6 +791,7 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
     }
     session.answer = '';
     session.model = null;
+    session.sent = null;
     session.kept = false;
     session.keptId = null;
     session.hasMoreTurns = false;
@@ -900,8 +903,9 @@ export function startQuickAsk({ agent, anchor, bounds, preferMargin = false, pre
           if (turn.text) curSession.answer = turn.text;
           if (turn.model) curSession.model = turn.model;
           if (data?.route) curSession.route = data.route;
+          if (data?.outbound?.id) curSession.sent = data.outbound.id;
           if (curSession.answer) {
-            rememberQuick(curSession.anchorPayload, curSession.question, { agent: curSession.agent, model: curSession.model, answer: curSession.answer, route: curSession.route, kept: curSession.kept, escalated: curSession.escalated });
+            rememberQuick(curSession.anchorPayload, curSession.question, { agent: curSession.agent, model: curSession.model, answer: curSession.answer, route: curSession.route, sent: curSession.sent, kept: curSession.kept, escalated: curSession.escalated });
           }
           if (curSession.view) {
             curSession.seen = true;
