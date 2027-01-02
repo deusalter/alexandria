@@ -202,15 +202,14 @@ html[data-theme=zwischenraum] .page.library .lib-journal { --ink: var(--ground-i
 .lib-paired ~ .lib-passage { --passage-display: flex; }
 .lib-few .lib-passage:not([hidden]) { display: var(--passage-display, none); flex-direction: column; justify-content: center; position: absolute; left: 54%; width: 38%; box-sizing: border-box; padding-block: 2% 5%; text-decoration: none; color: var(--ground-ink); overflow-wrap: anywhere; }
 .lib-passage strong { font: var(--title-style) var(--title-weight) min(3.6vw, 6.2vh)/1.1 var(--f-display); text-wrap: balance; }
-.lib-passage i { flex: none; width: 82%; height: 2.2vw; color: var(--accent-ink); }
-.lib-passage svg { width: 100%; height: 100%; overflow: visible; }
+.lib-passage i { flex: none; width: 32%; height: 1px; margin-top: var(--s-3); background: var(--rule); }
 .lib-passage span { font: 400 min(1.6vw, 2.9vh)/1.42 var(--f-text); text-wrap: pretty; margin-top: var(--s-3); }
 .lib-passage .lib-rest:empty { display: none; }
 .lib-passage span, .lib-passage strong { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 7; }
 .lib-passage strong { flex: none; -webkit-line-clamp: 3; }
 .lib-passage .lib-head:empty { display: none; }
 .lib-passage.is-bare .lib-rest { font-size: min(2vw, 3.4vh); margin-top: 0; }
-.lib-passage.is-bare .lib-rule { order: 1; }
+.lib-passage.is-bare .lib-rule, .lib-passage:has(.lib-rest:empty) .lib-rule { display: none; }
 .lib-passage:hover { color: var(--accent-ink); }
 .shelf .face:has(.lib-ink) { container-type: size; }
 .shelf .face:has(.lib-ink) :is(.m-author,.st-author) { order: 1; }

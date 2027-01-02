@@ -9,6 +9,8 @@ await check('a book and a manuscript share the shelf with their own words', asyn
   const p = await t.page('#library/w-moby-dick', { ready: '.lib-passage' });
   const link = p.locator('.lib-passage'), draft = p.locator('#book-ms-the-salt-assize');
   ok((await link.innerText()).includes('Call me Ishmael.'), 'opening: ' + await link.getAttribute('href') + ' ' + (await link.innerText()).slice(0, 90));
+  await p.waitForSelector('.lib-thread svg');
+  equal(await p.locator('.lib-passage svg').count(), 0, 'the progress strand appears once in the bottom strip, not doubled in the passage');
   ok((await draft.innerText()).includes('The barge came in'), 'the manuscript has no opening');
   equal(await p.locator('.shelf .m-name').count(), 0, 'index letters for two books');
   await draft.click({ modifiers: ['Control'] });

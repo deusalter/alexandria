@@ -25,7 +25,7 @@ const files = {
   '20 Writing/Ilse Varnham.md': 'Keeps the sluice.\n',
   '40 Reading/Novels/A book about eels.md': '# Eels\n\nGood on eels.\n',
   '40 Reading/Novels/A book about peat.md': '# Peat\n\nDull.\n',
-  'Clippings/A saved page.md': '---\nsource: https://example.com/saved-page\n---\n\nWords from a page with no heading.\n',
+  'Clippings/A saved page.md': 'Words from a page with no heading.\n',
 };
 const api = async (method, url, body) => {
   const res = await fetch(srv.baseUrl + url, { method, headers: { ...srv.headers, 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
