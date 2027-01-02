@@ -5,12 +5,16 @@
    Every one of the eleven themes draws this column in its own material, never a generic grey panel. */
 
 /* Inactive in top-bar mode */
-html:not([data-nav="left"]) :is(#rail-fold, #rail-here, #rail-edge, #rail-resize, #rail-face, #win-drag, .rail-resume, .rail-fill) { display: none !important; }
+html:not([data-nav="left"]) :is(#rail-fold, #rail-here, #rail-edge, #rail-resize, #rail-face, #win-drag) { display: none !important; }
 
 /* ---------- Base left column geometry ---------- */
 html[data-nav="left"] {
   --rail-w: min(42vw, max(calc(256 * var(--u)), 16rem));
   --bar-h: 0px;
+}
+/* Safe top band below macOS window buttons (x: 20..80, y: 26..40 -> 52px clears by 12px) when the left bar is folded or peeking. */
+html.desktop-mac[data-nav="left"]:is([data-rail-folded="true"], [data-rail-peek="true"]):not(.desktop-fullscreen) {
+  --bar-h: 52px;
 }
 @media (min-width: 1600px) {
   html[data-nav="left"] {
@@ -23,15 +27,26 @@ html[data-nav="left"] {
   }
 }
 
-/* Main fills the full height of the window; when docked and open it begins at --rail-w. */
+/* Main fills the window below --bar-h (0px normally; 52px on macOS when folded/peeking); when docked and open it begins at --rail-w. */
 html[data-nav="left"] #main {
-  top: 0;
+  top: var(--bar-h);
   left: var(--rail-w);
   right: 0;
   bottom: 0;
 }
 html[data-nav="left"]:is([data-rail="over"], [data-rail-folded="true"]) #main {
   left: 0;
+}
+/* Match rail.js SMALL_W (1199px) / 900px overlay cutoffs synchronously on resize so #main never renders one frame narrow while waiting for the resize event. */
+@media (max-width: 1199px) {
+  html[data-nav="left"]:not([data-surface="reader"], [data-surface="studio"]) #main {
+    left: 0;
+  }
+}
+@media (max-width: 899px) {
+  html[data-nav="left"] #main {
+    left: 0;
+  }
 }
 html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .desk-host {
   overflow-x: clip;
@@ -41,10 +56,10 @@ html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .desk-hos
   left: min(var(--panel, 0px), max(0px, 100% - 420px));
 }
 
-/* Keep the agents' hand full-height too when navigation is at the left. */
-html[data-nav="left"] #hand { top: 0; }
+/* Keep the agents' hand aligned with #main when navigation is at the left. */
+html[data-nav="left"] #hand { top: var(--bar-h); }
 html[data-nav="left"] .summon.composer.summon-bar,
-html[data-nav="left"] .summon.changed.summon-bar { top: var(--s-4); }
+html[data-nav="left"] .summon.changed.summon-bar { top: calc(var(--bar-h) + var(--s-4)); }
 html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) #toast,
 html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .summon.changed.summon-bar {
   left: calc(var(--rail-w) + (100vw - var(--rail-w)) / 2);
@@ -106,7 +121,7 @@ html[data-nav="left"] #head {
   transform: translateX(0);
   transition: transform var(--m-2) var(--ease), opacity var(--m-2) var(--ease), box-shadow var(--m-2) var(--ease);
 }
-html[data-nav="left"] #head > :where(:not(#rail-face):not(#skip):not(#rail-resize)) {
+html[data-nav="left"] #head > :not(#rail-face):not(#skip):not(#rail-resize) {
   position: relative;
   z-index: 2;
 }
@@ -297,7 +312,8 @@ html[data-nav="left"] #rail-edge:focus-visible svg {
 }
 html[data-nav="left"][data-rail-peek="true"] #rail-edge svg,
 html[data-nav="left"].book-pages #rail-edge svg,
-html[data-nav="left"] body.only-page #rail-edge svg {
+html[data-nav="left"] body.only-page #rail-edge svg,
+html[data-nav="left"] body:has(.desk-beside.whole:not([hidden])) #rail-edge svg {   /* what stands beside a draft covers all of a small window */
   display: none;
 }
 html[data-nav="left"] body:is(.writing, .quiet, .chrome-quiet, .book-away) #rail-edge:not(:hover):not(:focus-visible) svg {

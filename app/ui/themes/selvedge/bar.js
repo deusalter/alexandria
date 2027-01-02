@@ -22,7 +22,7 @@ function buildActive(w, u, active, pal) {
     }),
   );
   const tx0 = Math.max(active.textRight + Math.round(14 * u), Math.round(112 * u));
-  const tx1 = w - Math.round(15 * u);
+  const tx1 = Math.min(w - Math.round(15 * u), active.resumeLeft != null ? active.resumeLeft - 8 : w);
   if (tx1 > tx0 + 16) {
     g.append(
       el('line', { x1: tx0, y1: 0, x2: tx1 - 6, y2: 0, stroke: pal.marigold, 'stroke-width': '1.35', 'stroke-linecap': 'round' }),
