@@ -121,6 +121,59 @@ let graphFootRetryKey = ''; // prevents asking for another rail draw twice for t
 let dismissPeekOnUp = false;
 let contextSeq = 0;
 let readerTab = 'contents';
+// Whether a letter about the book is done and not opened yet. Asked once for a book, and again only when the archive tells of
+// it; what was not answered is asked again the next time the bar is drawn.
+const lettersNew = new Map(); // msId -> boolean, answers only
+const lettersTurn = new Map(); // msId -> which asking was the last
+const lettersAsking = new Set();
+let lettersAsked = 0;
+const paintLetters = (word, on) => { word.classList.toggle('rh-new', on); if (on) word.setAttribute('aria-label', 'Letters, new'); else word.removeAttribute('aria-label'); };
+async function askLetters(id) {
+  const turn = ++lettersAsked;
+  lettersTurn.set(id, turn);
+  lettersAsking.add(id);
+  const got = await api('GET', `/api/manuscripts/${encodeURIComponent(id)}/letters`).catch(() => null);
+  if (lettersTurn.get(id) !== turn) return;
+  lettersAsking.delete(id);
+  if (!Array.isArray(got?.letters)) return;
+  const on = got.letters.some((l) => l.state === 'done' && l.seen === false);
+  lettersNew.set(id, on);
+  for (const word of document.querySelectorAll('#rail-here .rh-letters')) if (word.dataset.ms === id) paintLetters(word, on);
+}
+/** Another archive may have been opened: no answer of the one before is kept, nor one still on its way. */
+function forgetLetters() {
+  lettersNew.clear();
+  lettersTurn.clear();
+  lettersAsking.clear();
+  const word = document.querySelector('#rail-here .rh-letters');
+  if (word) askLetters(word.dataset.ms);
+}
+
+const onLetters = () => state.route?.surface === 'studio' && String(state.route.arg || '').split('/')[1] === 'letters';
+function markLetters(word) {
+  const on = onLetters();
+  word.classList.toggle('on', on);
+  if (on) word.setAttribute('aria-current', 'page');
+  else word.removeAttribute('aria-current');
+}
+
+/** The book's word "Letters", or nothing while there are no words to read. */
+function lettersWord(ms, written = (ms.chapters || []).some((c) => c.words || c.rawText?.trim())) {
+  if (!written) return null;
+  const word = h('a', { href: `#studio/${ms.id}/letters`, class: 'rh-item rh-letters', 'data-ms': ms.id }, h('span', { class: 'rh-name' }, 'Letters'));
+  markLetters(word);
+  if (lettersNew.has(ms.id)) paintLetters(word, lettersNew.get(ms.id));
+  else if (!lettersAsking.has(ms.id)) askLetters(ms.id);
+  return word;
+}
+
+// With the chapters of the page standing in the bar it is not drawn again: the word joins the others where they are.
+function addLetters(host, ms, written) {
+  const grid = ms && host?.querySelector('.rh-pinned .rh-tools-grid');
+  if (!grid || grid.querySelector('.rh-letters')) return;
+  const word = lettersWord(ms, written);
+  if (word) grid.prepend(word);
+}
 let studioExtraCache = new Map(); // msId -> { folders, sources, questions, at }
 let notesVerifySeq = 0;
 let anyFolderNotes = null;
@@ -2069,6 +2122,7 @@ function drawStudioRail(host, seq) {
   if (studioDrawer && adoptedStudioDrawer === studioDrawer) {
     const existingSlot = host.querySelector('.rh-studio-drawer');
     if (existingSlot && existingSlot.dataset.ms === ms.id && existingSlot.contains(studioDrawer.el)) {
+      addLetters(host, ms);
       return;
     }
   }
@@ -2239,6 +2293,8 @@ function drawStudioRail(host, seq) {
   const questionsLink = link('Questions', '#questions/' + ms.id, r.surface === 'questions');
   sourcesLink.hidden = r.surface !== 'sources';
   questionsLink.hidden = r.surface !== 'questions';
+  // Letters stands first, and also before there is one (its page offers to have pages read); not before there are words to read.
+  const lettersLink = lettersWord(ms);
   const historyHref = `#studio/${ms.id}/history` + (isHome ? '?from=home' : '');
   const historyLink = link('History', historyHref, r.surface === 'studio' && arg.endsWith('/history'));
   historyLink.addEventListener('click', (e) => {
@@ -2252,6 +2308,7 @@ function drawStudioRail(host, seq) {
     go(historyHref);
   });
   const toolsGrid = h('div', { class: 'rh-tools-grid', role: 'group', 'aria-label': 'This book' },
+    lettersLink,
     word('People', 'people'),
     notesLink,
     historyLink,
@@ -2540,6 +2597,7 @@ export function syncRailHighlight() {
       return;
     }
     const ms = activeManuscriptForStudio();
+    for (const word of host.querySelectorAll('.rh-letters')) markLetters(word);
     if (!ms) {
       const wantView = r.arg === 'projects' ? 'projects' : r.arg === 'new' ? 'new' : '';
       if (!wantView || host.querySelector('.rh-scroll[data-studio-view]')?.dataset?.studioView !== wantView) return drawRailContext();
@@ -3527,7 +3585,10 @@ export function initRail() {
     if (state.route?.surface !== 'studio') return;
     const host = document.getElementById('rail-here');
     const slot = host?.querySelector('.rh-studio-drawer');
-    if (adoptedStudioDrawer && slot?.dataset?.ms === activeManuscriptForStudio()?.id && slot.contains(adoptedStudioDrawer.el)) return;
+    if (adoptedStudioDrawer && slot?.dataset?.ms === activeManuscriptForStudio()?.id && slot.contains(adoptedStudioDrawer.el)) {
+      addLetters(host, activeManuscriptForStudio());
+      return;
+    }
     drawRailContext({ background: true });
   });
   on('notes:changed', () => {
@@ -3545,6 +3606,19 @@ export function initRail() {
     if (!isLeft()) return;
     syncPlaceResumes();
     if (state.route?.surface === 'morning') drawRailContext({ background: true });
+  });
+  // Every change of a letter is told, also one this window made itself (opening it).
+  on('elsewhere', ({ changes }) => {
+    for (const id of [...lettersTurn.keys()]) if (!changes || changes.some((c) => c.kind === 'letters' && c.id === id)) askLetters(id);
+  });
+  // The first words of a blank piece: the list of books here does not have them yet while you write, the server does.
+  on('elsewhere', ({ changes }) => {
+    const ms = adoptedStudioDrawer && activeManuscriptForStudio();
+    const host = document.getElementById('rail-here');
+    if (!ms || host?.querySelector('.rh-letters') || !changes?.some((c) => c.kind === 'manuscript' && c.id === ms.id)) return;
+    api('GET', `/api/manuscripts/${encodeURIComponent(ms.id)}/gait`).then((got) => {
+      if (adoptedStudioDrawer && activeManuscriptForStudio()?.id === ms.id && got?.chapters?.some((c) => c.sentences?.length)) addLetters(host, ms, true);
+    }).catch(() => {});
   });
   let elsewhereNotesTimer = 0;
   on('elsewhere', ({ changes, own }) => {
@@ -3573,12 +3647,16 @@ export function initRail() {
   on('archive:changed', () => {
     anyFolderNotes = null;
     studioExtraCache.clear();
+    forgetLetters();
     invalidateLastNote();
     if (!isLeft()) return;
     syncPlaceResumes({ forceNotes: true });
     const host = document.getElementById('rail-here');
     const slot = host?.querySelector('.rh-studio-drawer');
-    if (adoptedStudioDrawer && slot?.dataset?.ms === activeManuscriptForStudio()?.id && slot.contains(adoptedStudioDrawer.el)) return;
+    if (adoptedStudioDrawer && slot?.dataset?.ms === activeManuscriptForStudio()?.id && slot.contains(adoptedStudioDrawer.el)) {
+      addLetters(host, activeManuscriptForStudio());
+      return;
+    }
     drawRailContext({ background: true });
   });
   on('archive:named', () => {

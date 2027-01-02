@@ -26,6 +26,6 @@ export default async ({ page, base, headers }) => {
   }
   await page.waitForSelector('.page.studio-table, .writing-page .cm-content');
   if (await page.evaluate(() => document.documentElement.dataset.railFolded === 'true')) await page.click('#rail-edge');
-  await page.waitForFunction(() => document.querySelectorAll('#rail-here .rh-tools-grid .rh-item:not([hidden])').length === 6, null, { timeout: 10000 }).catch(() => {});
+  await page.waitForFunction(() => document.querySelectorAll('#rail-here .rh-tools-grid .rh-item:not([hidden])').length === 7, null, { timeout: 10000 }).catch(() => {});
   await page.waitForTimeout(800);
 };

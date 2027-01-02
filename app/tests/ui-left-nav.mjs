@@ -569,7 +569,7 @@ try {
       };
     });
     assert.equal(homeOpen.sameLine, true, 'Studio front title and Write must stay on one line');
-    for (const needed of ['People', 'Notes', 'History', 'Export']) {
+    for (const needed of ['Letters', 'People', 'Notes', 'History', 'Export']) {
       assert.ok(homeOpen.railItems.includes(needed), `Studio rail missing ${needed}: ${homeOpen.railItems.join(', ')}`);
     }
     for (const gone of ['Days', 'Versions', 'All projects']) assert.equal(homeOpen.railItems.includes(gone), false, `Studio rail still says ${gone}`);
