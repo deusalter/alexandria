@@ -534,26 +534,64 @@ function drawFourPointStar(ctx, x, y, r) {
 // =================================================================================================
 // 1. PROOF — Bayer 8x8 halftone risograph press plate (loose arc in week, embers-only in month)
 // =================================================================================================
+let proofPool = null;
+let proofPoolTimer = 0;
+
+function acquireProofPool(GW, GH) {
+  clearTimeout(proofPoolTimer);
+  proofPoolTimer = setTimeout(() => { proofPool = null; proofPoolTimer = 0; }, 60000);
+  const size = GW * GH;
+  if (!proofPool) {
+    const off = document.createElement('canvas');
+    off.width = GW; off.height = GH;
+    const og = off.getContext('2d');
+    const img = og.createImageData(GW, GH);
+    proofPool = {
+      gw: GW, gh: GH, cap: size, y0: 1, y1: 0,
+      off, og, img, img32: new Uint32Array(img.data.buffer),
+      blueBuf: new Float32Array(size), redBuf: new Float32Array(size), waxBuf: new Float32Array(size),
+      waxR: new Uint8Array(size), waxG: new Uint8Array(size), waxB: new Uint8Array(size), coreBuf: new Uint8Array(size),
+    };
+    return proofPool;
+  }
+  const p = proofPool;
+  const sameDims = p.gw === GW && p.gh === GH;
+  if (size > p.cap) {
+    p.cap = size;
+    p.blueBuf = new Float32Array(size); p.redBuf = new Float32Array(size); p.waxBuf = new Float32Array(size);
+    p.waxR = new Uint8Array(size); p.waxG = new Uint8Array(size); p.waxB = new Uint8Array(size); p.coreBuf = new Uint8Array(size);
+  } else if (p.y0 <= p.y1) {
+    const start = sameDims ? p.y0 * GW : 0;
+    const end = sameDims ? (p.y1 + 1) * GW : Math.min(p.cap, Math.max(p.gw * p.gh, size));
+    p.blueBuf.fill(0, start, end); p.redBuf.fill(0, start, end); p.waxBuf.fill(0, start, end);
+    p.waxR.fill(0, start, end); p.waxG.fill(0, start, end); p.waxB.fill(0, start, end); p.coreBuf.fill(0, start, end);
+    if (sameDims) p.img32.fill(0, start, end);
+  }
+  if (!sameDims) {
+    p.gw = GW; p.gh = GH;
+    p.off.width = GW; p.off.height = GH;
+    p.img = p.og.createImageData(GW, GH);
+    p.img32 = new Uint32Array(p.img.data.buffer);
+  }
+  p.y0 = GH; p.y1 = -1;
+  return p;
+}
+
 function drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDate, foreEdge }) {
   const { W, H, u, tableLeft, tableRight, tableY, tableThickness, candles, empties, book } = layout;
   const dot = Math.max(2, Math.round(2 * u));
   const GW = Math.ceil(W / dot), GH = Math.ceil(H / dot);
-  const off = document.createElement('canvas');
-  off.width = GW; off.height = GH;
-  const og = off.getContext('2d');
-  const img = og.createImageData(GW, GH);
+  const pool = acquireProofPool(GW, GH);
+  const { off, og, img, blueBuf, redBuf, waxBuf, waxR, waxG, waxB, coreBuf } = pool;
   const data = img.data;
 
-  const blueBuf = new Float32Array(GW * GH);
-  const redBuf = new Float32Array(GW * GH);
-  const waxBuf = new Float32Array(GW * GH);
-  const waxR = new Uint8Array(GW * GH);
-  const waxG = new Uint8Array(GW * GH);
-  const waxB = new Uint8Array(GW * GH);
-  const coreBuf = new Uint8Array(GW * GH);
-
+  let dirtyX0 = GW, dirtyY0 = GH, dirtyX1 = -1, dirtyY1 = -1;
   const setPx = (gx, gy, b, r, w = 0, wCol = null, core = 0) => {
     if (gx < 0 || gx >= GW || gy < 0 || gy >= GH) return;
+    if (gx < dirtyX0) dirtyX0 = gx;
+    if (gx > dirtyX1) dirtyX1 = gx;
+    if (gy < dirtyY0) dirtyY0 = gy;
+    if (gy > dirtyY1) dirtyY1 = gy;
     const i = gy * GW + gx;
     if (b > blueBuf[i]) blueBuf[i] = b;
     if (r > redBuf[i]) redBuf[i] = r;
@@ -671,42 +709,78 @@ function drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDa
       if (f <= 1) setPx(px, gyBot - 1, (1 - f) * 0.3, proxLight * (1 - f) * 0.45, (1 - f) * 0.8 * gloom, mainWax);
     }
 
-    for (let gy = gyTop; gy <= gyBot; gy++) {
+    const hasMultiSeg = c.slot.segments.length > 1;
+    const maxWiden = Math.min(2, poolExtra);
+    const colStart = gx0 - maxWiden, colCount = (gx1 + maxWiden) - colStart + 1;
+    const colTop = new Float64Array(colCount);
+    const colLit = new Float64Array(colCount);
+    const colFace = new Float64Array(colCount);
+    const colU = new Float64Array(colCount);
+    const litPeak = lightSide > 0 ? 0.72 : 0.28;
+    const isBurningOther = burning && !c.slot.burning;
+    for (let k = 0; k < colCount; k++) {
+      const gx = colStart + k;
+      const uFrac = clamp((gx - gx0) / gw, 0, 1);
+      colU[k] = uFrac;
+      colTop[k] = gyTop + Math.sin(uFrac * Math.PI) * craterDepth + (0.5 - uFrac) * tiltSlope;
+      const cyl = Math.cos((uFrac - litPeak) * Math.PI * 0.92);
+      colLit[k] = clamp(0.22 + 0.74 * Math.max(0, cyl), 0.08, 1);
+      colFace[k] = isBurningOther
+        ? (lightSide > 0 ? Math.max(0, (uFrac - 0.35) / 0.65) : Math.max(0, (0.65 - uFrac) / 0.65)) : 0;
+    }
+    const isDark = pal.isDark;
+    const activeBoost = active ? 0.18 : 0;
+    const activeMul = active ? 1.0 : 0.88;
+    const topGlowDenom = Math.max(12, gh * 0.35);
+    const gyLo = Math.max(0, gyTop), gyHi = Math.min(GH - 1, gyBot);
+    for (let gy = gyLo; gy <= gyHi; gy++) {
       const vFrac = 1 - (gy - gyTop) / gh;
-      const footWiden = vFrac < 0.08 ? Math.round((1 - vFrac / 0.08) * Math.min(2, poolExtra)) : 0;
+      const footWiden = vFrac < 0.08 ? Math.round((1 - vFrac / 0.08) * maxWiden) : 0;
       let cutRight = 0;
       for (const nt of notches) {
         const ny = gyBot - nt.at * gh;
         const dist = Math.abs(gy - ny);
         if (dist < nHalf) cutRight = Math.max(cutRight, (1 - dist / nHalf) * nDepth);
       }
-      const seg = c.slot.segments.find(s => vFrac >= s.startFrac && vFrac <= s.endFrac + 0.001);
+      const seg = hasMultiSeg ? c.slot.segments.find(s => vFrac >= s.startFrac && vFrac <= s.endFrac + 0.001) : null;
       const segWax = seg && seg.book !== c.slot.mainBook
         ? waxInkForBook(seg.book, bookColorFn, pal, 'proof') : mainWax;
-
-      for (let gx = gx0 - footWiden; gx <= gx1 + footWiden - Math.round(cutRight); gx++) {
-        const uFrac = clamp((gx - gx0) / gw, 0, 1);
-        const localTop = gyTop + Math.sin(uFrac * Math.PI) * craterDepth + (0.5 - uFrac) * tiltSlope;
-        if (gy < localTop) continue;
-
-        const litPeak = lightSide > 0 ? 0.72 : 0.28;
-        const cyl = Math.cos((uFrac - litPeak) * Math.PI * 0.92);
-        const lit = clamp(0.22 + 0.74 * Math.max(0, cyl), 0.08, 1);
-        const verticalShade = 0.84 + 0.16 * vFrac;
-        const topGlow = c.slot.burning ? Math.max(0, 1 - (gy - gyTop) / Math.max(12, gh * 0.35)) : 0;
-        const facingFlame = burning && !c.slot.burning
-          ? (lightSide > 0 ? Math.max(0, (uFrac - 0.35) / 0.65) : Math.max(0, (0.65 - uFrac) / 0.65)) : 0;
-        const rakingWarm = proxLight * facingFlame * (0.45 + 0.55 * vFrac) * 0.85;
-        const isDrip = Math.abs(gx - dripX) <= 0 && gy >= localTop && gy <= localTop + dripLen;
-
-        if (pal.isDark) {
-          setPx(gx, gy, (1 - lit) * 0.62 * gloom + (active ? 0.18 : 0),
-            Math.max(topGlow * 0.72 * lit, rakingWarm),
-            (lit * verticalShade * (active ? 1.0 : 0.88) + (isDrip ? 0.25 : 0)) * gloom, segWax);
-        } else {
-          setPx(gx, gy, uFrac > 0.78 ? 0.52 : 0.08,
-            Math.max(topGlow * 0.72, rakingWarm * 0.8),
-            (0.35 + (1 - lit * 0.7) * 0.62) * (active ? 1.0 : 0.88), segWax);
+      const swR = segWax[0], swG = segWax[1], swB = segWax[2];
+      const verticalShade = 0.84 + 0.16 * vFrac;
+      const topGlow = c.slot.burning ? Math.max(0, 1 - (gy - gyTop) / topGlowDenom) : 0;
+      const rakingScale = proxLight * (0.45 + 0.55 * vFrac) * 0.85;
+      const rowStart = Math.max(0, gx0 - footWiden);
+      const rowEnd = Math.min(GW - 1, gx1 + footWiden - Math.round(cutRight));
+      if (rowStart <= rowEnd) {
+        if (gy < dirtyY0) dirtyY0 = gy;
+        if (gy > dirtyY1) dirtyY1 = gy;
+        if (rowStart < dirtyX0) dirtyX0 = rowStart;
+        if (rowEnd > dirtyX1) dirtyX1 = rowEnd;
+        const rowOff = gy * GW;
+        for (let gx = rowStart; gx <= rowEnd; gx++) {
+          const k = gx - colStart;
+          const localTop = colTop[k];
+          if (gy < localTop) continue;
+          const lit = colLit[k];
+          const rakingWarm = rakingScale * colFace[k];
+          const idx = rowOff + gx;
+          let bv, rv, wv;
+          if (isDark) {
+            const isDrip = gx === dripX && gy <= localTop + dripLen;
+            bv = (1 - lit) * 0.62 * gloom + activeBoost;
+            rv = Math.max(topGlow * 0.72 * lit, rakingWarm);
+            wv = (lit * verticalShade * activeMul + (isDrip ? 0.25 : 0)) * gloom;
+          } else {
+            bv = colU[k] > 0.78 ? 0.52 : 0.08;
+            rv = Math.max(topGlow * 0.72, rakingWarm * 0.8);
+            wv = (0.35 + (1 - lit * 0.7) * 0.62) * activeMul;
+          }
+          if (bv > blueBuf[idx]) blueBuf[idx] = bv;
+          if (rv > redBuf[idx]) redBuf[idx] = rv;
+          if (wv > waxBuf[idx]) {
+            waxBuf[idx] = wv;
+            waxR[idx] = swR; waxG[idx] = swG; waxB[idx] = swB;
+          }
         }
       }
       if (cutRight > 1.2) setPx(gx1 - Math.round(cutRight) + 1, gy, 0, 0.92);
@@ -725,20 +799,41 @@ function drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDa
     if (c.slot.burning) {
       const fx = Math.round(c.x / dot), fy = Math.round(c.wickY / dot) - Math.max(6, Math.round(9 * u / dot));
       const fR = Math.max(14, Math.round((table.mode === 'single' ? 54 : 32) * u / dot));
-      for (let gy = fy - fR; gy <= fy + fR; gy++) {
-        for (let gx = fx - fR; gx <= fx + fR; gx++) {
-          const dx = gx - fx, dy = gy - fy, d = Math.hypot(dx, dy);
-          if (d > fR) continue;
-          const fyRel = (gy - (Math.round(c.wickY / dot) - 1)) / Math.max(7, fR * 0.5);
-          const tearW = fyRel <= 0 && fyRel >= -1.15
-            ? Math.sin(Math.max(0, -fyRel / 1.15) * Math.PI) * Math.max(2.8, fR * 0.22) * (1 + fyRel * 0.35) : 0;
+      const fR2 = fR * fR;
+      const wickRow = Math.round(c.wickY / dot) - 1;
+      const fyDenom = Math.max(7, fR * 0.5);
+      const ringScale = Math.PI / Math.max(2.2, 3.2 * u / dot);
+      const fGy0 = Math.max(0, fy - fR), fGy1 = Math.min(GH - 1, fy + fR);
+      const fGx0 = Math.max(0, fx - fR), fGx1 = Math.min(GW - 1, fx + fR);
+      if (fGy0 <= fGy1 && fGx0 <= fGx1) {
+        if (fGy0 < dirtyY0) dirtyY0 = fGy0;
+        if (fGy1 > dirtyY1) dirtyY1 = fGy1;
+        if (fGx0 < dirtyX0) dirtyX0 = fGx0;
+        if (fGx1 > dirtyX1) dirtyX1 = fGx1;
+      }
+      for (let gy = fGy0; gy <= fGy1; gy++) {
+        const dy = gy - fy, dy2 = dy * dy;
+        const fyRel = (gy - wickRow) / fyDenom;
+        const tearW = fyRel <= 0 && fyRel >= -1.15
+          ? Math.sin(Math.max(0, -fyRel / 1.15) * Math.PI) * Math.max(2.8, fR * 0.22) * (1 + fyRel * 0.35) : 0;
+        const innerY = fyRel > -0.65 && fyRel < -0.15;
+        const innerW = tearW * 0.38;
+        const rowOff = gy * GW;
+        for (let gx = fGx0; gx <= fGx1; gx++) {
+          const dx = gx - fx, d2 = dx * dx + dy2;
+          if (d2 > fR2) continue;
+          const idx = rowOff + gx;
           if (tearW > 0 && Math.abs(dx) <= tearW) {
-            const inner = Math.abs(dx) < tearW * 0.38 && fyRel > -0.65 && fyRel < -0.15;
-            setPx(gx, gy, 0, inner ? 0.3 : 0.98, 0, null, inner ? 1 : 0);
+            const inner = innerY && Math.abs(dx) < innerW;
+            const rv = inner ? 0.3 : 0.98;
+            if (rv > redBuf[idx]) redBuf[idx] = rv;
+            if (inner) coreBuf[idx] = 1;
           } else {
-            const ring = 0.5 + 0.5 * Math.cos(d / Math.max(2.2, 3.2 * u / dot) * Math.PI);
+            const d = Math.sqrt(d2);
+            const ring = 0.5 + 0.5 * Math.cos(d * ringScale);
             const fade = Math.max(0, 1 - d / fR) ** 1.45;
-            setPx(gx, gy, 0, ring * fade * 0.78);
+            const rv = ring * fade * 0.78;
+            if (rv > redBuf[idx]) redBuf[idx] = rv;
           }
         }
       }
@@ -778,24 +873,42 @@ function drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDa
     for (let gy = uyTop - Math.max(3, Math.round(6 * u / dot)); gy < uyTop; gy++) setPx(uwx, gy, 0.8, 0, 0.75, pal.ink);
   }
 
-  const blueCol = pal.you, redCol = pal.flame;
-  for (let gy = 0; gy < GH; gy++) {
-    for (let gx = 0; gx < GW; gx++) {
-      const idx = gy * GW + gx;
+  pool.y0 = dirtyY0; pool.y1 = dirtyY1;
+  const blueR = pal.you[0], blueG = pal.you[1], blueB = pal.you[2];
+  const redR = pal.flame[0], redG = pal.flame[1], redB = pal.flame[2];
+  const coreR = pal.flameCore[0], coreG = pal.flameCore[1], coreB = pal.flameCore[2];
+  const warmR = pal.warmLight[0], warmG = pal.warmLight[1], warmB = pal.warmLight[2];
+  for (let gy = dirtyY0; gy <= dirtyY1; gy++) {
+    const rowOff = gy * GW;
+    const rRow = ((gy + 3) & 7) * 8;
+    const wRow = ((gy + 5) & 7) * 8;
+    const bRow = (gy & 7) * 8;
+    for (let gx = dirtyX0; gx <= dirtyX1; gx++) {
+      const idx = rowOff + gx;
       const b = blueBuf[idx], r = redBuf[idx], w = waxBuf[idx], cr = coreBuf[idx];
       if (!b && !r && !w && !cr) continue;
       const p = idx * 4;
       if (cr) {
-        data[p] = pal.flameCore[0]; data[p + 1] = pal.flameCore[1]; data[p + 2] = pal.flameCore[2]; data[p + 3] = 255;
+        data[p] = coreR; data[p + 1] = coreG; data[p + 2] = coreB; data[p + 3] = 255;
         continue;
       }
-      const isR = r > (r >= 0.95 ? -1 : B8[((gy + 3) & 7) * 8 + ((gx + 5) & 7)]);
-      const isW = w > B8[((gy + 5) & 7) * 8 + ((gx + 2) & 7)];
-      const isB = b > B8[(gy & 7) * 8 + (gx & 7)];
+      const isR = r > (r >= 0.95 ? -1 : B8[rRow + ((gx + 5) & 7)]);
+      const isW = w > B8[wRow + ((gx + 2) & 7)];
+      const isB = b > B8[bRow + (gx & 7)];
       if (!isR && !isW && !isB) continue;
-      const col = isR && isW ? mixRgb([waxR[idx], waxG[idx], waxB[idx]], pal.warmLight, 0.68)
-        : isR ? redCol : isW ? [waxR[idx], waxG[idx], waxB[idx]] : blueCol;
-      data[p] = col[0]; data[p + 1] = col[1]; data[p + 2] = col[2]; data[p + 3] = 255;
+      if (isR && isW) {
+        const wr = waxR[idx], wg = waxG[idx], wb = waxB[idx];
+        data[p] = wr + (warmR - wr) * 0.68;
+        data[p + 1] = wg + (warmG - wg) * 0.68;
+        data[p + 2] = wb + (warmB - wb) * 0.68;
+      } else if (isR) {
+        data[p] = redR; data[p + 1] = redG; data[p + 2] = redB;
+      } else if (isW) {
+        data[p] = waxR[idx]; data[p + 1] = waxG[idx]; data[p + 2] = waxB[idx];
+      } else {
+        data[p] = blueR; data[p + 1] = blueG; data[p + 2] = blueB;
+      }
+      data[p + 3] = 255;
     }
   }
   og.putImageData(img, 0, 0);

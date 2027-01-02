@@ -136,8 +136,8 @@ try {
   await check('a selected passage can be laid Against a question directly (without custom note) and via a new question from Reader', async () => {
     await p.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#reader/t-phaedrus-1?at=${encodeURIComponent(SECOND_BLOCK)}`, { timeout: 45000 });
     await selectInReader(p, SECOND_BLOCK, SECOND_WORDS);
-    // Open via keyboard shortcut 'e'
-    await p.keyboard.press('e');
+    // Open via keyboard shortcut 'Shift+E'
+    await p.keyboard.press('Shift+E');
     await p.waitForSelector('.ev-pick');
 
     // Switch to Against and lay directly with the question
@@ -183,7 +183,7 @@ try {
     // Navigate in-app (same as clicking Library/Reader) so store state stays live
     await p.evaluate((bId) => { location.hash = `#reader/t-phaedrus-1?at=${encodeURIComponent(bId)}`; }, SECOND_BLOCK);
     await selectInReader(p, SECOND_BLOCK, SECOND_WORDS);
-    await p.keyboard.press('e');
+    await p.keyboard.press('Shift+E');
     await p.waitForSelector('.ev-pick');
     // Reader shortcut 'm' must not fire behind an open picker
     const marksBefore = await p.locator(`[data-block="${SECOND_BLOCK}"] mark.hl`).count();
@@ -206,7 +206,7 @@ try {
       await r.continue();
     });
     await selectInReader(p, SECOND_BLOCK, SECOND_WORDS);
-    await p.keyboard.press('e');
+    await p.keyboard.press('Shift+E');
     await p.waitForSelector('.ev-pick');
     await p.fill('.ev-new', 'Before list arrives?');
     await p.press('.ev-new', 'Enter');
@@ -228,7 +228,7 @@ try {
       await r.continue();
     });
     await selectInReader(p, SECOND_BLOCK, SECOND_WORDS);
-    await p.keyboard.press('e');
+    await p.keyboard.press('Shift+E');
     await p.waitForSelector('.ev-pick');
     await p.fill('.ev-new', 'Once only?');
     await p.press('.ev-new', 'Enter');
@@ -241,7 +241,7 @@ try {
 
     // Double-clicking a question still confirms "Laid for."
     await selectInReader(p, SECOND_BLOCK, SECOND_WORDS);
-    await p.keyboard.press('e');
+    await p.keyboard.press('Shift+E');
     await p.waitForSelector('.ev-row.ev-q');
     await p.dblclick('.ev-row.ev-q:has-text("Why build harbors?")');
     await p.waitForSelector('.ev-pick', { state: 'detached' });
@@ -249,7 +249,7 @@ try {
   });
 
   await check('what you wrote beside a passage and did not lay is there again, also after a reload; laid, it is gone', async () => {
-    const at = `${server.baseUrl}/ui/index.html?theme=mordant&nohint#reader/t-phaedrus-1?at=${encodeURIComponent(SECOND_BLOCK)}`, pick = async (words = SECOND_WORDS) => { await selectInReader(p, SECOND_BLOCK, words); await p.keyboard.press('e'); await p.waitForSelector('.ev-row.ev-q'); }, shut = () => p.waitForSelector('.ev-pick', { state: 'detached' }), holds = async () => [await p.inputValue('.ev-note'), await p.inputValue('.ev-new'), await p.getAttribute('.ev-side[data-side="contradicts"]', 'aria-checked')];
+    const at = `${server.baseUrl}/ui/index.html?theme=mordant&nohint#reader/t-phaedrus-1?at=${encodeURIComponent(SECOND_BLOCK)}`, pick = async (words = SECOND_WORDS) => { await selectInReader(p, SECOND_BLOCK, words); await p.keyboard.press('Shift+E'); await p.waitForSelector('.ev-row.ev-q'); }, shut = () => p.waitForSelector('.ev-pick', { state: 'detached' }), holds = async () => [await p.inputValue('.ev-note'), await p.inputValue('.ev-new'), await p.getAttribute('.ev-side[data-side="contradicts"]', 'aria-checked')];
     await p.goto(at, { timeout: 45000 }); await pick(); equal(await holds(), ['', '', 'false'], 'nothing to begin with');
     await p.click('.ev-note'); await p.keyboard.type('Half a thought'); await p.click('.ev-side[data-side="contradicts"]'); await p.click('.ev-new'); await p.keyboard.type('And a ques'); await p.mouse.click(5, 400); await shut();
     await pick(); equal(await holds(), ['Half a thought', 'And a ques', 'true'], 'after a click beside it'); await p.keyboard.press('Escape'); await shut();
@@ -313,7 +313,7 @@ try {
 
       await p2.goto(`${s2.baseUrl}/ui/index.html?theme=mordant&nohint#reader/t-phaedrus-1?at=${encodeURIComponent(SECOND_BLOCK)}`, { timeout: 45000 });
       await selectInReader(p2, SECOND_BLOCK, SECOND_WORDS);
-      await p2.keyboard.press('e');
+      await p2.keyboard.press('Shift+E');
       await p2.waitForSelector('.ev-pick');
       await p2.click('.ev-new');
       await p2.keyboard.type('Standalone question?');

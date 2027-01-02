@@ -35,17 +35,19 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
   history.innerHTML = FLAME_SVG;
   const historyLabel = h('span', { class: 'read-year-label' }, 'Your reading');
   history.append(historyLabel);
-  let mode = ctx.store.get(key, 'chapter'), rate, hasAny = false, shown, sent, dead, timer, skip, off, idle = false, lastSign = Date.now(), sending = Promise.resolve();
+  let mode = ctx.store.get(key, 'chapter'), rate, hasAny = false, shown, sent, dead, suspended = false, timer, skip, off, idle = false, lastSign = Date.now(), sending = Promise.resolve();
   const end = book.chapters[endsWith(book.chapters)]?.id;
   const last = lastView(end, () => sample(), () => ctx.readThrough?.(book.work));
   const button = h('button', { class: 'read-time', type: 'button', onclick() {
     const order = ['chapter', 'book', 'page'].filter(k => left(k));
-    mode = order[(order.indexOf(mode) + 1) % order.length] || 'chapter';
+    const cur = left(mode) ? mode : order[0];
+    mode = order[(order.indexOf(cur) + 1) % order.length] || 'chapter';
     ctx.store.set(key, mode);
     draw();
   } });
   function left(which) {
-    if (!shown || !rate || shown.kind !== 'read' || book.chapter?.(shown.chapter)?.range) return '';
+    if (!shown || !rate || shown.kind !== 'read') return '';
+    if (which === 'chapter' && book.chapter?.(shown.chapter)?.range) return '';
     let words = shown.length - shown.from;
     if (which === 'page') words = shown.to - shown.from;
     if (which === 'book') {
@@ -68,7 +70,7 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
     return { text: time + (which === 'page' ? ' left on this page' : ' left in this ' + which), merged: false };
   }
   function draw() {
-    const out = !off && mode !== 'off' && (left(mode) || left('chapter'));
+    const out = !off && mode !== 'off' && (left(mode) || left('chapter') || left('book') || left('page'));
     const text = out ? out.text : '';
     const showDoor = !off && (Boolean(text) || hasAny);
     if (!showDoor) {
@@ -123,6 +125,7 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
     draw();
   }
   function noteSign(schedule = false) {
+    if (suspended) return;
     lastSign = Date.now();
     if (idle) {
       idle = false;
@@ -132,7 +135,7 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
     }
   }
   function sample(pulse = false) {
-    if (dead || moving || !flow.active) return;
+    if (dead || suspended || moving || !flow.active) return;
     if (off && flow.active.id !== end) return last.reset();
     if (!document.hasFocus() || document.hidden || root.closest('[inert]') || !root.getClientRects().length || blocked()) return pause();
     if (choosing()) return pause(true);
@@ -176,7 +179,7 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
     draw();
   }
   function moved(jump = false) {
-    if (dead) return;
+    if (dead || suspended) return;
     if (jump === true) {
       last.reset();
       lastSign = Date.now();
@@ -187,7 +190,7 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
     timer = setTimeout(() => { timer = null; sample(); }, flow.type.turned ? 260 : 180);
     draw();
   }
-  const wake = () => { off = false; idle = false; lastSign = Date.now(); sample(true); };
+  const wake = () => { if (suspended) return; off = false; idle = false; lastSign = Date.now(); sample(true); };
   const visibility = () => document.hidden ? pause() : wake();
   const events = new AbortController(), options = { signal: events.signal };
   for (const name of ['blur', 'pagehide', 'alexandria:closing']) window.addEventListener(name, () => pause(), options);
@@ -197,7 +200,7 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
   for (const name of ['keydown', 'pointerdown', 'pointermove', 'wheel']) document.addEventListener(name, () => noteSign(false), { ...options, passive: true });
   const unhear = ctx.voice?.hear(what => { if (what === 'state' || what === 'sentence') noteSign(true); });
   root.addEventListener('scroll', () => noteSign(true), { ...options, capture: true });
-  const timerId = setInterval(() => { if (!timer) sample(true); }, 5000);
+  let timerId = setInterval(() => { if (!timer) sample(true); }, 5000);
   moved();
   return {
     moved,
@@ -214,6 +217,8 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
       ctx.store.set(key, mode);
       draw();
     } }, 'Time left'),
-    destroy() { dead = true; pause(); clearInterval(timerId); unhear?.(); events.abort(); },
+    suspend() { suspended = true; clearInterval(timerId); timerId = 0; pause(); },
+    resume() { if (dead || !suspended) return; suspended = false; off = false; idle = false; lastSign = Date.now(); if (!timerId) timerId = setInterval(() => { if (!timer) sample(true); }, 5000); moved(true); },
+    destroy() { dead = true; suspended = true; pause(); clearInterval(timerId); timerId = 0; unhear?.(); events.abort(); },
   };
 }

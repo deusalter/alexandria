@@ -104,8 +104,7 @@ await p.evaluate(async () => {
   window.body = () => M.bodyOf(v.state, M.section(v.state, 0));
 });
 
-await Promise.all([
-  t.runner.check(`all ${CASES.length} verse and prose cases draw as intended and never change the file`, async () => {
+await t.runner.check(`all ${CASES.length} verse and prose cases draw as intended and never change the file`, async () => {
     const failures = await p.evaluate((cases) => {
       const fail = [];
       for (const [name, input, wantLines, wantCls, reveal] of cases) {
@@ -130,13 +129,13 @@ await Promise.all([
           const texts = textWith(q);
           if (neg ? texts.includes(sub) : !texts.includes(sub)) fail.push(`${name}: ${sel} check for ${JSON.stringify(sub)} got ${JSON.stringify(texts)}`);
         }
-        // Caret inside reveals hidden signs, caret away hides them again
+        // Caret inside (placed by you) reveals hidden signs; caret away hides them again
         if (reveal) {
           const idx = v.state.doc.toString().indexOf(reveal, s.body);
-          v.dispatch({ selection: { anchor: idx + Math.min(4, Math.floor(reveal.length / 2)) } });
+          v.dispatch({ selection: { anchor: idx + Math.min(4, Math.floor(reveal.length / 2)) }, userEvent: 'select' });
           const openText = [...v.contentDOM.querySelectorAll('.cm-line:not(.ed-hidden)')].slice(1).map((l) => l.textContent).join('\n');
           if (!openText.includes(reveal)) fail.push(`${name}: caret did not reveal ${JSON.stringify(reveal)} in ${JSON.stringify(openText)}`);
-          v.dispatch({ selection: { anchor: s.name } });
+          v.dispatch({ selection: { anchor: s.name }, userEvent: 'select' });
           const closedText = [...v.contentDOM.querySelectorAll('.cm-line:not(.ed-hidden)')].slice(1).map((l) => l.textContent).join('\n');
           if (closedText.includes(reveal)) fail.push(`${name}: caret away did not hide ${JSON.stringify(reveal)} in ${JSON.stringify(closedText)}`);
         }
@@ -146,9 +145,67 @@ await Promise.all([
       return fail;
     }, CASES);
     equal(failures, [], 'cases');
-  }),
+  });
 
-  t.runner.check('copy as rich text and paste from Word, Google Docs and web preserve italics, bold, underline, highlight, strike and smallcaps', async () => {
+await t.runner.check('a chapter opens as prose with signs hidden even when paragraph one starts with emphasis, and pointerdown holds still until pointerup', async () => {
+    const res = await p.evaluate(() => {
+      const text = '*Rain fell on the brass lantern,\nthe wick drew thin.\n\nKeep <u>this phrase</u> and ==that mark== and \\*star steady.';
+      openDoc(text);
+      const s = M.section(v.state, 0);
+      const shown = () => [...v.contentDOM.querySelectorAll('.cm-line:not(.ed-hidden)')].slice(1).map((l) => l.textContent).join('\n');
+
+      // 1. App places caret at start of paragraph 1 (no userEvent): page opens as pure prose
+      v.dispatch({ selection: { anchor: s.body } });
+      const onOpen = shown();
+
+      // 2. Clicking at offset 0 (same pos): hidden while button is down, revealed after pointerup
+      v.contentDOM.dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }));
+      const whileDownAt0 = shown();
+      window.dispatchEvent(new PointerEvent('pointerup', { button: 0, bubbles: true }));
+      return new Promise((resolve) => setTimeout(() => {
+        const afterUpAt0 = shown();
+
+        // 3. Pointer down inside <u>this phrase</u>: text stays still while button is down, reveals after pointerup
+        const uAt = v.state.doc.toString().indexOf('this phrase', s.body);
+        v.dispatch({ selection: { anchor: s.name }, userEvent: 'select' });
+        v.contentDOM.dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }));
+        v.dispatch({ selection: { anchor: uAt + 2 }, userEvent: 'select.pointer' });
+        const whileDownInU = shown();
+        window.dispatchEvent(new PointerEvent('pointerup', { button: 0, bubbles: true }));
+        setTimeout(() => {
+          const afterUpInU = shown();
+
+          // 4. Escaped sign stays hidden when app lands on it, reveals when user places caret
+          const escAt = v.state.doc.toString().indexOf('\\*star', s.body);
+          v.dispatch({ selection: { anchor: escAt } });
+          const appAtEsc = shown();
+          v.dispatch({ selection: { anchor: escAt }, userEvent: 'select' });
+          const userAtEsc = shown();
+
+          resolve({
+            onOpenClean: onOpen.startsWith('Rain fell') && !onOpen.includes('*Rain'),
+            whileDownAt0Clean: !whileDownAt0.includes('*Rain'),
+            afterUpAt0Revealed: afterUpAt0.includes('*Rain fell'),
+            whileDownInUStill: !whileDownInU.includes('<u>'),
+            afterUpInURevealed: afterUpInU.includes('<u>this phrase</u>'),
+            appAtEscHidden: !appAtEsc.includes('\\*star'),
+            userAtEscRevealed: userAtEsc.includes('\\*star'),
+          });
+        }, 20);
+      }, 20));
+    });
+    equal(res, {
+      onOpenClean: true,
+      whileDownAt0Clean: true,
+      afterUpAt0Revealed: true,
+      whileDownInUStill: true,
+      afterUpInURevealed: true,
+      appAtEscHidden: true,
+      userAtEscRevealed: true,
+    }, 'resting and pointer stability');
+  });
+
+await t.runner.check('copy as rich text and paste from Word, Google Docs and web preserve italics, bold, underline, highlight, strike and smallcaps', async () => {
     const res = await p.evaluate(() => {
       const out = [];
       // Copy as rich text
@@ -192,9 +249,9 @@ await Promise.all([
     equal(res[17], 'A ==yellow word== and <u>under</u> and <u>css under</u>.', 'Word paste');
     equal(res[18], '==doc mark== and plain and <u>doc under</u>.', 'Google Docs paste');
     equal(res[19], 'A ==web mark==, ==green==, white, link.', 'Web paste ignores white/block bg & link underline');
-  }),
+  });
 
-  t.runner.check('held pages, Versions diff, Notes markdown, Reader setBlock and Read Aloud agree on every sign', async () => {
+await t.runner.check('held pages, Versions diff, Notes markdown, Reader setBlock and Read Aloud agree on every sign', async () => {
     const res = await p.evaluate(() => {
       // 1. held.js
       const chapter = { n: 1, title: 'Harbour', rawText: '*Unclosed verse\nline two\n\nKeep <u>under</u> and ==marked== and ~~struck~~ and <span class="smallcaps">Caps</span>.' };
@@ -268,9 +325,9 @@ await Promise.all([
       return { heldOk, diffOk, mdOk, readerOk, aloudOk, closedOk };
     });
     equal(res, { heldOk: true, diffOk: true, mdOk: true, readerOk: true, aloudOk: true, closedOk: true }, 'all surfaces');
-  }),
+  });
 
-  t.runner.check('typing in a 100,000-word chapter stays fast and only re-parses the paragraph in hand', async () => {
+await t.runner.check('typing in a 100,000-word chapter stays fast and only re-parses the paragraph in hand', async () => {
     const bench = await p.evaluate(() => {
       const sample = [
         'The lighthouse keeper trimmed the *brass* wick and checked the ==oil level== before dark.',
@@ -317,9 +374,9 @@ await Promise.all([
     ok(bench.unchangedPrefix, 'rest of file untouched');
     ok(bench.scansPerKey <= 2, `only the paragraph in hand is re-parsed (${bench.scansPerKey} scans/keystroke)`);
     ok(bench.avgMs < 50, `fast typing in 100k-word chapter: avg ${bench.avgMs}ms, max ${bench.maxMs}ms`);
-  }),
+  });
 
-  t.runner.check('a space after a hidden closing sign does not sit at the start of a wrapped line', async () => {
+  await t.runner.check('a space after a hidden closing sign does not sit at the start of a wrapped line', async () => {
     const wrapped = await p.evaluate(() => {
       const make = (span) => `Alpha beta gamma delta epsilon zeta eta theta iota ${span} while Hale set down the lantern near the wall.`;
       const spans = ['<u>winter tide</u>', '*winter tide*', '**winter tide**', '==winter tide==', '~~winter tide~~', '<span class="smallcaps">winter tide</span>', '[[Ref|winter tide]]'];
@@ -352,7 +409,6 @@ await Promise.all([
       return bad;
     });
     equal(wrapped, [], 'no leading space on wrapped lines after hidden closing signs');
-  }),
-]);
+  });
 
 await t.finish();

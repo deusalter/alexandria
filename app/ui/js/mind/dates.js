@@ -6,6 +6,8 @@ export const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Fr
 export const iso = (d = new Date()) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 export const dayOf = s => new Date(s.slice(0, 10) + 'T12:00:00');
+/** Parses a calendar day (YYYY-MM-DD) as local noon so it never shifts across timezones; full timestamps use their own instant. */
+export const localDate = s => (typeof s === 'string' && /^\d{4}-\d\d-\d\d$/.test(s.trim()) ? new Date(s.trim() + 'T12:00:00') : new Date(s));
 export const longDate = s => {
   const d = dayOf(s);
   return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
