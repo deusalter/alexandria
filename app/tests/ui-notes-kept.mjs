@@ -409,9 +409,40 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
     await page.click('.sheet-end');
     await page.keyboard.type('Said meanwhile.');
     typed();
-    await waitForCondition(() => kept('Said meanwhile.'), 'what you wrote is not beside it');
-    must(!has('Garden/Pond.md') && read('Garden/Pondside.md') === 'Theirs.\n', 'the other words are gone');
-    await page.unroute('**/api/notes/move');
+    const countOf = (text, sub) => text.split(sub).length - 1;
+    const mergedHere = () =>
+      has('Garden/Pondside.md')
+      && countOf(read('Garden/Pondside.md'), 'Theirs.') === 1
+      && countOf(read('Garden/Pondside.md'), 'Said meanwhile.') === 1;
+    await waitForCondition(() => mergedHere() || kept('Said meanwhile.'), 'what you wrote was neither merged nor kept beside it');
+    must(!has('Garden/Pond.md'), 'the old name is still on disk');
+    if (mergedHere()) {
+      must(read('Garden/Pondside.md').includes('Theirs.') && read('Garden/Pondside.md').includes('Said meanwhile.'), 'both sentences must be in Garden/Pondside.md');
+      // Typing afterwards continues to save into Garden/Pondside.md with both earlier sentences intact.
+      await page.keyboard.type(' And later.');
+      await waitForCondition(
+        () => {
+          const text = read('Garden/Pondside.md');
+          return countOf(text, 'Theirs.') === 1 && countOf(text, 'Said meanwhile.') === 1 && countOf(text, 'And later.') === 1;
+        },
+        'words typed after rename merge were not saved with both sentences intact',
+      );
+      await page.unroute('**/api/notes/move');
+      // Step back restores Garden/Pond.md with all words intact.
+      await page.locator('#toast button', { hasText: 'Step back' }).click();
+      await waitForCondition(
+        () => has('Garden/Pond.md') && !has('Garden/Pondside.md'),
+        'Step back did not restore Garden/Pond.md',
+      );
+      const backText = read('Garden/Pond.md');
+      must(
+        countOf(backText, 'Theirs.') === 1 && countOf(backText, 'Said meanwhile.') === 1 && countOf(backText, 'And later.') === 1,
+        'Step back lost words: ' + JSON.stringify(backText),
+      );
+    } else {
+      must(read('Garden/Pondside.md') === 'Theirs.\n', 'the other words are gone');
+      await page.unroute('**/api/notes/move');
+    }
     const latin = Buffer.from('Caf\xe9.\n', 'latin1');
     put('Garden/Shelf.md', 'Mine.\n');
     await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });

@@ -1,8 +1,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { getTextById } from './archive.mjs';
 import { PARTS } from '../ui/graphs/composed.js';
 import { dayOf } from './manuscripts/days.mjs';
+import { novelOfNote } from './team/novel.mjs';
 import {
   safeResolve,
   ensureDir,
@@ -104,7 +106,7 @@ function enqueueSave(archiveDir, fn) {
 
 // ---------- CLI execution (delegated to the single isolated launcher in agents/cli.mjs) ----------
 
-async function runCliAgent({ agent, bin, prompt, typed, archiveDir, outboundId, signal, onProgress, useMcp = true }) {
+async function runCliAgent({ agent, bin, prompt, typed, archiveDir, outboundId, signal, onProgress, useMcp = true, leftOutWorkId = null }) {
   let notifiedReceiving = false;
   const fullText = await streamAgentReply({
     agent,
@@ -115,6 +117,7 @@ async function runCliAgent({ agent, bin, prompt, typed, archiveDir, outboundId, 
     outboundId,
     signal,
     useMcp,
+    leftOutWorkId,
     timeoutMs: ARRANGE_TIMEOUT_MS,
     onDelta: () => {
       if (!notifiedReceiving && typeof onProgress === 'function') {
@@ -124,6 +127,43 @@ async function runCliAgent({ agent, bin, prompt, typed, archiveDir, outboundId, 
     },
   });
   return String(fullText || '').trim();
+}
+
+async function resolveArrangeLeftOutWorkId(archiveDir, { place = '', payload = null, state = null } = {}) {
+  const validId = (v) => {
+    if (typeof v !== 'string') return null;
+    const trimmed = v.trim();
+    const m = /^(w-[a-z0-9._-]+|ms-[a-z0-9._-]+)/i.exec(trimmed);
+    return m ? m[1] : null;
+  };
+  const direct = validId(payload?.workId)
+    || validId(payload?.manuscriptId)
+    || validId(state?.workId)
+    || validId(state?.manuscriptId)
+    || validId(state?.openText?.workId)
+    || validId(state?.openText?.manuscriptId)
+    || validId(state?.openText?.id);
+  if (direct) return direct;
+
+  const openId = typeof state?.openText?.id === 'string' ? state.openText.id.trim() : '';
+  if (openId.startsWith('t-')) {
+    const text = await getTextById(archiveDir, openId.split(/[:#]/)[0]).catch(() => null);
+    if (validId(text?.workId)) return validId(text.workId);
+  }
+  if (openId.startsWith('note:')) {
+    const owner = await novelOfNote(archiveDir, openId.slice(5).trim()).then((r) => r?.novel?.id || null).catch(() => null);
+    if (validId(owner)) return validId(owner);
+  }
+  const notePath = typeof payload?.notePath === 'string' ? payload.notePath.trim()
+    : (typeof state?.openNote === 'string' ? state.openNote.trim() : '');
+  if (notePath) {
+    const rel = notePath.startsWith('note:') ? notePath.slice(5).trim() : notePath;
+    const owner = await novelOfNote(archiveDir, rel).then((r) => r?.novel?.id || null).catch(() => null);
+    if (validId(owner)) return validId(owner);
+  }
+  if (place === 'reader' && validId(state?.lastOpen?.book?.id)) return validId(state.lastOpen.book.id);
+  if (place === 'studio' && validId(state?.lastOpen?.manuscript?.id)) return validId(state.lastOpen.manuscript.id);
+  return null;
 }
 
 // ---------- Strict JSON Extraction ----------
@@ -1044,6 +1084,11 @@ async function arrangeAs(run, { res, archiveDir, payload, agent, opts }) {
   const morning = place === 'morning' && cleanState?.supportedVerbs?.includes('morning.compose') ? await morningBrief(resolvedArchiveDir, { standing: morningPage }) : null;
 
   const useMcpForArrange = opts?.useMcp !== undefined ? Boolean(opts.useMcp) : !injectedRunner;
+  const leftOutWorkId = await resolveArrangeLeftOutWorkId(resolvedArchiveDir, {
+    place,
+    payload,
+    state: cleanState || state,
+  });
 
   const firstPrompt = buildArrangePrompt({
     agent,
@@ -1144,6 +1189,7 @@ async function arrangeAs(run, { res, archiveDir, payload, agent, opts }) {
         archiveDir: resolvedArchiveDir,
         signal,
         onProgress,
+        leftOutWorkId,
       });
       return typeof out === 'string' ? out : out == null ? '' : String(out);
     }
@@ -1158,6 +1204,7 @@ async function arrangeAs(run, { res, archiveDir, payload, agent, opts }) {
       signal,
       onProgress,
       useMcp: useMcpForArrange,
+      leftOutWorkId,
     });
   };
 
