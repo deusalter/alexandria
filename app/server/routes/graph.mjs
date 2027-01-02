@@ -15,16 +15,30 @@ export const routes = [
         : 1;
       const group = url.searchParams.get('group') || null;
       const shape = url.searchParams.get('shape') === 'atlas' ? 'atlas' : null;
+      const allowStale = shape === 'atlas' && url.searchParams.get('stale') === '1';
       const rawNotesOffset = url.searchParams.get('notesOffset');
       const rawNotesLimit = url.searchParams.get('notesLimit');
       const notesOffset = rawNotesOffset !== null && rawNotesOffset !== '' ? Number(rawNotesOffset) : null;
       const notesLimit = rawNotesLimit !== null && rawNotesLimit !== '' ? Number(rawNotesLimit) : null;
-      const graph = await getCachedGraph(archiveDir, { encoded: true, seed, group, shape, notesOffset, notesLimit });
+      const result = await getCachedGraph(archiveDir, {
+        encoded: true,
+        seed,
+        group,
+        shape,
+        notesOffset,
+        notesLimit,
+        allowStale,
+        withMeta: allowStale,
+      });
+      const graph = allowStale ? result?.graph : result;
       if (!graph) {
         sendJson(res, 404, { error: 'Graph group not found.' });
         return;
       }
-      if (Buffer.isBuffer(graph)) sendJsonBytes(res, 200, graph);
+      const extraHeaders = allowStale && result?.stale
+        ? { 'X-Graph-Stale': '1', 'X-Graph-Revision': String(result.revision || 0) }
+        : {};
+      if (Buffer.isBuffer(graph)) sendJsonBytes(res, 200, graph, extraHeaders);
       else sendJson(res, 200, graph);
     },
   },

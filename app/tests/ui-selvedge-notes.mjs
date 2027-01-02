@@ -26,6 +26,7 @@ const drawn = () => p.evaluate(() => { const leaf = document.querySelector('.nt-
     await p.keyboard.press('Tab'); await p.locator('.nt-leaf').evaluate((e) => { e.tabIndex = -1; e.focus({ focusVisible: true }); }); equal((await drawn()).rod, day.rod, 'the rod, with the keyboard on the sheet');
     const { weave } = await import('../ui/themes/selvedge/band.js'), dyes = (a) => weave(a).dyes.join();
     equal(dyes('n/Essays/On%20ice.md'), dyes('n/Essays/On%20ponds.md'), 'two notes of one folder'); equal(dyes('f/Essays'), dyes('n/Essays/Deeper/On%20ice.md'), 'a folder and what lies deeper in it'); equal(weave('n/Essays/On%20ice.md'), weave('n/Essays/On%20ice.md'), 'the same every time'); equal(dyes('new/Essays'), dyes('f/Essays'), 'a new note of a folder'); equal(dyes('new'), dyes(null), 'a new note in no folder'); equal(dyes('n/100%.md'), dyes(null), 'a note in no folder, and the daybook');
+    await p.locator('.nc-crumb', { hasText: 'Notes' }).click();
     await p.locator('.nc-day', { hasText: 'Daybook' }).click(); await p.waitForSelector('.nt-leaf .db'); ok(await edge(p) !== first, 'the daybook has the edge of Essays'); await p.close();
   });
   await runner.check('a note, a folder and what lies in the trash are not set in blackletter when their name is in capitals', async () => {
