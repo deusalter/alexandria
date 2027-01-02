@@ -350,6 +350,20 @@ async function resolveAtlasLands(preload, startedAt = Date.now()) {
 export async function show(veil, graph, waits, hang, preload = null) {
   const startedAt = Date.now();
   const want = addressOf(graph);
+  let paintedAtlasEarly = null;
+  // For Atlas, paint the last kept land layout from localStorage synchronously before any network round-trip
+  // so the lands stand in their exact last places immediately (upgrading seamlessly if a saved sight JPEG arrives).
+  if (graph === 'atlas' && waits()) {
+    const cached = readAtlasLayout();
+    if (cached && cached.length && !veil.querySelector('.gv-pic') && !veil.querySelector('.gv-sketch')) {
+      const { width, height } = veil.getBoundingClientRect();
+      const svg = width && height ? sketchAtlas(cached, Math.round(width), Math.round(height), { bottom: footBottom(veil) }) : null;
+      if (svg) {
+        veil.append(svg);
+        paintedAtlasEarly = cached;
+      }
+    }
+  }
   const res = await fetch(want, { cache: 'no-store' }).catch(() => null),
     last = res?.status === 200 ? await res.blob() : null;
   if (!waits() || addressOf(graph) !== want) return true;
@@ -380,7 +394,7 @@ export async function show(veil, graph, waits, hang, preload = null) {
     URL.revokeObjectURL(src);
   }
   if (graph === 'atlas') {
-    let paintedLands = null;
+    let paintedLands = paintedAtlasEarly;
     const paintAtlas = (lands, { replace = false } = {}) => {
       if (!waits() || addressOf(graph) !== want || veil.querySelector('.gv-pic')) return;
       const existing = veil.querySelector('.gv-sketch');
