@@ -16,6 +16,8 @@ html[data-theme=fairsheet] {
   --ink-soft: #4E5860;
   --rule: #8D979C;
   --accent: #256278;
+  --act: #1E5468;
+  --on-act: #F3F1E2;
   --ground-ink: #17212B;
   --ground-soft: #4E5860;
   --ink-you: #2B343B;
@@ -83,6 +85,8 @@ html[data-theme=fairsheet][data-light=night] {
   --ink-soft: #96A4AA;
   --rule: #3D4E57;
   --accent: #5EA6BF;
+  --act: #24647C;
+  --on-act: #F3F1E2;
   --ground-ink: #D4CEBC;
   --ground-soft: #96A4AA;
   --ink-you: #B7C2C7;
@@ -711,12 +715,22 @@ html[data-theme=fairsheet] .summon.answer .asked-q {
 html[data-theme=fairsheet] .selbar {
   background: var(--leaf);
   color: var(--ink);
-  border: 1px solid var(--ink);
+  border: 1px solid var(--fs-frame);
+  box-shadow: 0 6px 20px rgba(10, 20, 28, .18), inset 0 0 0 1px color-mix(in srgb, var(--fs-frame) 25%, transparent);
   font-family: var(--f-label);
   font-style: italic;
 }
+html[data-theme=fairsheet][data-light=night] .selbar {
+  background: #162A38;
+  color: #E6E1CF;
+  border-color: #4C6B7C;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .52), inset 0 0 0 1px rgba(124, 192, 214, .2);
+}
 html[data-theme=fairsheet] .selbar button:hover {
   background: color-mix(in srgb, var(--fs-shoal) 45%, transparent);
+}
+html[data-theme=fairsheet][data-light=night] .selbar button:hover {
+  background: rgba(94, 166, 191, .22);
 }
 
 /* ── Confidence meter: graduated Admiralty range strip ──────────────────── */
@@ -900,4 +914,164 @@ html[data-nav="left"][data-theme=fairsheet] #rail-face .fs-bar-glide { transitio
 }
 @media (forced-colors: active) {
   html[data-nav="left"][data-theme=fairsheet] #places :is(.place, .rail-morning).here::after { display: block; }
+}
+
+/* ── Finish pass: Admiralty chart craft across Studio, Search, Book, Sheets, Graph & Settings ── */
+html[data-theme=fairsheet] .primary {
+  box-shadow: inset 0 0 0 1px rgba(243, 241, 226, .28);
+}
+html[data-theme=fairsheet] .primary:hover {
+  background: color-mix(in srgb, var(--act) 86%, #000);
+}
+html[data-theme=fairsheet][data-light=night] .primary:hover {
+  background: color-mix(in srgb, var(--act) 84%, #fff);
+}
+
+/* Studio Dashboard: Admiralty fair-sheet survey desk */
+html[data-theme=fairsheet] .page.studio-table {
+  --tb-paper: #F7F5EA;
+  --tb-paper-edge: color-mix(in srgb, var(--fs-frame) 62%, var(--rule));
+  --tb-pile-leaf: #EBE8D8;
+  --tb-pile-rule: color-mix(in srgb, var(--fs-frame) 48%, var(--rule));
+  --tb-slip-bg: #EBF4F6;
+  --tb-slip-edge: color-mix(in srgb, var(--accent) 55%, var(--rule));
+  --tb-here-ink: var(--p-claude);
+  --tb-day-ink: var(--accent);
+  --tb-day-today: var(--p-claude);
+}
+html[data-theme=fairsheet][data-light=night] .page.studio-table {
+  --tb-paper: #132330;
+  --tb-paper-edge: #3D5A6B;
+  --tb-pile-leaf: #0E1B25;
+  --tb-pile-rule: #2F4856;
+  --tb-slip-bg: #162B3A;
+  --tb-slip-edge: #4C7C91;
+  --tb-here-ink: var(--p-claude);
+  --tb-day-ink: var(--accent);
+  --tb-day-today: var(--p-claude);
+}
+html[data-theme=fairsheet] .tb-open-sheet {
+  border-top: 3px solid var(--accent);
+  outline: 1px solid color-mix(in srgb, var(--fs-frame) 36%, transparent);
+  outline-offset: -6px;
+}
+html[data-theme=fairsheet] .tb-sheet.form-draft {
+  outline: 1px solid color-mix(in srgb, var(--fs-frame) 22%, transparent);
+  outline-offset: -4px;
+}
+html[data-theme=fairsheet] .tb-sheet.is-here {
+  border-color: var(--accent);
+  border-left: 3px solid var(--p-claude);
+}
+html[data-theme=fairsheet] :is(.tb-plan-card, .tb-sheet.form-plan, .tb-proj-pile.is-slip) {
+  border-left: 2.5px solid var(--p-claude);
+}
+html[data-theme=fairsheet] .tb-sheet-slip {
+  border-top: 2px solid var(--p-claude);
+}
+html[data-theme=fairsheet] .tb-folio {
+  border-left: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  padding-left: 12px;
+}
+
+/* Search sheet (#finder): Admiralty hydrographic survey plate */
+html[data-theme=fairsheet] #finder .fi-sheet {
+  background: var(--leaf);
+  border: 1.5px solid var(--fs-frame);
+  outline: 1px solid color-mix(in srgb, var(--fs-frame) 38%, transparent);
+  outline-offset: -5px;
+  box-shadow: 0 18px 46px rgba(10, 20, 28, .22);
+}
+html[data-theme=fairsheet][data-light=night] #finder .fi-sheet {
+  background: #142533;
+  border-color: #4A6A7C;
+  outline-color: rgba(124, 192, 214, .22);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, .62);
+}
+html[data-theme=fairsheet] #finder .fi-field {
+  border-bottom: 2px double color-mix(in srgb, var(--fs-frame) 62%, transparent);
+}
+html[data-theme=fairsheet] #finder :is(.fi-hit, .fi-preview, .fi-sample) mark {
+  background: color-mix(in srgb, var(--fs-shoal) 62%, transparent);
+  color: inherit;
+  border-bottom: 1.5px solid var(--accent);
+  padding: 0 2px;
+}
+html[data-theme=fairsheet][data-light=night] #finder :is(.fi-hit, .fi-preview, .fi-sample) mark {
+  background: rgba(94, 166, 191, .28);
+  border-bottom-color: #7CC0D6;
+}
+html[data-theme=fairsheet] #finder .fi-hit.on,
+html[data-theme=fairsheet] #finder .fi-hit:hover {
+  background: color-mix(in srgb, var(--fs-shoal2) 72%, transparent);
+  box-shadow: inset 3px 0 0 var(--p-claude);
+}
+html[data-theme=fairsheet][data-light=night] #finder .fi-hit.on,
+html[data-theme=fairsheet][data-light=night] #finder .fi-hit:hover {
+  background: rgba(94, 166, 191, .16);
+}
+html[data-theme=fairsheet] #finder .fi-preview {
+  border-inline-start: 3px double color-mix(in srgb, var(--fs-frame) 42%, transparent);
+}
+
+/* Book details page: Admiralty survey dossier slip */
+html[data-theme=fairsheet] .page.library.book-sheet .bs-margin {
+  background: var(--leaf);
+  border: 1px solid color-mix(in srgb, var(--fs-frame) 48%, transparent);
+  border-top: 3px solid var(--accent);
+  outline: 1px solid color-mix(in srgb, var(--fs-frame) 24%, transparent);
+  outline-offset: -5px;
+  padding: calc(16 * var(--u)) calc(20 * var(--u));
+  margin-block: calc(14 * var(--u)) calc(20 * var(--u));
+  box-sizing: border-box;
+}
+html[data-theme=fairsheet][data-light=night] .page.library.book-sheet .bs-margin {
+  background: #132330;
+  border-color: #3D5A6B;
+  outline-color: rgba(124, 192, 214, .18);
+}
+html[data-theme=fairsheet] .page.library.book-sheet .bs-focus {
+  border-left: 2.5px solid var(--p-claude);
+  padding-left: calc(14 * var(--u));
+}
+html[data-theme=fairsheet] .page.library.book-sheet .bs-tab.on::after {
+  background: var(--p-claude);
+}
+
+/* Reader & Studio side sheets: distinct lifted chart stock with double neatline */
+html[data-theme=fairsheet] :is(.page-panel, .desk-panel) {
+  background: #F7F5EA;
+  border-inline-end: 1.5px solid var(--fs-frame);
+  box-shadow: 10px 0 28px rgba(10, 20, 28, .14), inset -4px 0 0 var(--leaf), inset -5px 0 0 color-mix(in srgb, var(--fs-frame) 36%, transparent);
+}
+html[data-theme=fairsheet][data-light=night] :is(.page-panel, .desk-panel) {
+  background: #152736;
+  border-inline-end-color: #4A6A7C;
+  box-shadow: 12px 0 34px rgba(0, 0, 0, .54), inset -4px 0 0 #152736, inset -5px 0 0 rgba(124, 192, 214, .24);
+}
+html[data-theme=fairsheet] :is(.page-panel, .desk-panel) .pp-row.here {
+  background: color-mix(in srgb, var(--fs-shoal2) 78%, transparent);
+  box-shadow: inset 3px 0 0 var(--p-claude);
+}
+html[data-theme=fairsheet][data-light=night] :is(.page-panel, .desk-panel) .pp-row.here {
+  background: rgba(94, 166, 191, .18);
+}
+
+/* Graph floating controls & cards: calm Admiralty chart stock by day and night */
+html[data-theme=fairsheet] :is(.gfoot, .gc, .g-find, .g-find-btn) {
+  background: var(--leaf);
+  color: var(--ink);
+  border-color: var(--fs-frame);
+}
+html[data-theme=fairsheet][data-light=night] :is(.gfoot, .gc, .g-find, .g-find-btn) {
+  background: #142533;
+  color: #E4DFCE;
+  border-color: #4A6A7C;
+}
+
+/* Settings: Admiralty specimen plate frame */
+html[data-theme=fairsheet] .page.settings .set-sample {
+  border: 1px solid var(--fs-frame);
+  outline: 1px solid color-mix(in srgb, var(--fs-frame) 28%, transparent);
+  outline-offset: -4px;
 }

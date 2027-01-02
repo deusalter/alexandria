@@ -266,6 +266,7 @@ export function mount(main, route, shell) {
       if (!fast) { refold(now.reader.flow, lay); now.reader.again(); }
       if (now.dirty) { now.dirty = false; now.reader.follow?.(); now.reader.flow?.ending?.(); }
       now.arg = route.arg;
+      if (!isTrial && now.reader?.work) tellBookOpen(now.reader.work);
     } else if (route.query.get('from') || route.query.get('at')) {
       close();
     } else {
@@ -274,6 +275,7 @@ export function mount(main, route, shell) {
         if (!fast) { refold(now.reader.flow, lay); now.reader.again(); }
         if (now.dirty) { now.dirty = false; now.reader.follow?.(); now.reader.flow?.ending?.(); }
         now.arg = route.arg;
+        if (!isTrial && now.reader?.work) tellBookOpen(now.reader.work);
       } else {
         close();
       }
@@ -302,6 +304,8 @@ export function mount(main, route, shell) {
     follow: () => it.reader?.follow?.(),
     explainSaved: saved => it.reader?.explainSaved?.(saved),
     pageLabelFor: place => it.reader?.pageLabelFor?.(place) || '',
+    headingIndex: () => it.reader?.headingIndex?.() ?? -1,
+    jumpTo: place => it.reader?.jumpTo?.(place) || Promise.resolve(false),
     pageAt: el => pageOf(it, el.closest('.book')?.dataset.text),
     pageOf: id => pageOf(it, id),
     key: e => (explainKey(e) || evidence.key(e, it.reader) || (it.reader?.key ? it.reader.key(e) : false)),
@@ -311,6 +315,7 @@ export function mount(main, route, shell) {
     again() { const { surface, arg } = state.route, r = it.reader; if (now !== it || surface !== 'reader' || !r?.flow || (arg && ![it.arg, r.work, r.flow.active?.id].includes(arg))) return false; refold(r.flow, lay); r.again(); return true; },
     destroy() {
       if (!it.trial && now === it && state.route.surface !== 'reader' && it.reader?.canSuspend?.()) {
+        tellBookOpen(null);
         evidence.close();
         it.suspended = true;
         it.stamp = bookStamp(it.reader.work);
