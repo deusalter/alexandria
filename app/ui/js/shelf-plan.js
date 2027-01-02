@@ -96,9 +96,8 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
         const lean = caseBook && first && last && !flat && !face && i === 0;
         const gap = !last ? 0 : first ? Math.max(mode === 'faces' ? wide : 0, lean ? Math.max(apart * u, h * .07) : apart * u, named + 1 - x) : face || last.face ? wide : 3 * u;
         if (mode !== 'row' && last && x + gap + Math.max(w, first ? wideName : 0) > W) { row = { books: [], names: [], runs: [] }; rows.push(row); x = 0; named = -Infinity; first = true; } else x += gap;
-        // A group that runs on is named again only in a row that would otherwise name nothing.
-        if (first && b !== g.books[0]) row.later = g.name;
-        else if (first && g.name) { row.names.push({ x, name: g.name }); named = x + wideName + 14 * u; row.wide = x + wideName; }
+        // Every row a group runs onto keeps its name at the start, and leaves room before the next group's name.
+        if (first && g.name) { row.names.push({ x, name: g.name }); named = x + wideName + 14 * u; row.wide = x + wideName; }
         if (first) row.runs.push({ x });
         first = false;
         if (flat) stack = { x, rise: h + 2 * u };
@@ -106,7 +105,6 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
         x += w; row.end = row.runs.at(-1).end = x;
       }
     }
-    for (const r of rows) { if (r.later && !r.names.length) r.names.push({ x: 0, name: r.later }); delete r.later; }
     return { mode, rows, rowH, growth, base, width: Math.max(0, ...rows.map((r) => Math.max(r.end || 0, r.wide || 0))) }; // the last name may be wider than its books
   }
 
@@ -268,9 +266,19 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
   // What is left over goes between the columns, up to a limit.
   const pitch = (c, w) => w + (n > c && c > 1 ? Math.max(gx, Math.min(w * .7, (W - c * w) / (c - 1))) : gx);
   // A name has the width up to the next one in its row, or up to the edge and a little of the margin.
-  const wide = (j, c, w) => { const s = begins[j], next = begins[j + 1]; return next < s - s % c + c ? (next - s) * pitch(c, w) - 8 * u : W - (s % c) * pitch(c, w) + 10 * u; };
+  const wideAt = (s, next, c, w) => (next < s - s % c + c ? (next - s) * pitch(c, w) - 8 * u : W - (s % c) * pitch(c, w) + 10 * u);
   const lines = (name, room) => (name ? linesIn(partsOf(name), room - .5) : 1); // half a pixel: letters stand a hair apart on another line
-  const linesOver = (c, w) => Math.min(3, Math.max(1, ...sets.map((g, j) => lines(g.name, wide(j, c, w)))));
+  const linesOver = (c, w) => {
+    let most = 1;
+    for (let j = 0; j < sets.length; j++) {
+      const name = sets[j].name; if (!name) continue;
+      const s = begins[j], next = begins[j + 1];
+      most = Math.max(most, lines(name, wideAt(s, next, c, w)));
+      const tail = Math.floor((s + sets[j].ids.length - 1) / c) * c;
+      if (tail > s) most = Math.max(most, lines(name, wideAt(tail, next, c, w)));
+    }
+    return Math.min(3, most);
+  };
   const top = (c, w) => head * u + (named ? 4 * u + line * linesOver(c, w) : 0);
   let foot = 0; const under = (c) => (c >= n ? 14 * u : foot); // a row alone does not stand on the line below it
   const fits = (c, w, room) => Math.ceil(n / c) * (top(c, w) + tall(w / u) * u + gy) - gy <= room - under(c);
@@ -309,7 +317,7 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
     const x = (i % at.c) * pitch(at.c, at.w);
     if (i % at.c === 0) rows.push({ books: [], names: [], runs: [], end: 0 });
     const r = rows.at(-1);
-    if (k === 0 && g.name) { const w = wide(j, at.c, at.w), all = lines(g.name, w), own = Math.min(3, all); r.names.push({ x, name: g.name, y: (deep - own) * line, w: own > 1 ? w - .5 : 0, cut: all > 3 }); } // all of them end just above their books
+    if ((k === 0 || (named && i % at.c === 0)) && g.name) { const w = wideAt(i, begins[j + 1], at.c, at.w), all = lines(g.name, w), own = Math.min(3, all); r.names.push({ x, name: g.name, y: (deep - own) * line, w: own > 1 ? w - .5 : 0, cut: all > 3 }); } // all of them end just above their books
     if (k === 0 || i % at.c === 0) r.runs.push({ x });
     r.books.push({ id, x, w: at.w, h, px: 0, lines: 1, face: false });
     r.end = r.runs.at(-1).end = x + at.w; i++;

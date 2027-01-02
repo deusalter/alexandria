@@ -1,7 +1,7 @@
 /* Adding books, papers and folders of them. The files wait in the archive's own queue, so you can go on reading,
    or close the window; what could not be added stays in a list until you have said what to do with it. */
 import { A, api, refresh } from './archive.js';
-import { afterYou, emit, pressing } from './bus.js';
+import { afterYou, emit, on, pressing } from './bus.js';
 import { PAGE, h } from './dom.js';
 import { menuOpen, openMenu } from './menu.js';
 import { calm, closeButton, leaveGhost, registerOverlay } from './overlay.js';
@@ -321,9 +321,22 @@ export function addFrom(onUrl, { ten: shown = false, files = false } = {}) {
 /** Marks of yours whose words stand twice now, or nowhere, since their book was read in again. */
 export const lost = () => A.annotations.filter(a => a.waits && A.get(a.workId));
 export const waitsFor = () => (lost().length && lost().length >= howMany.last ? 'Waiting for their place' : 'Waiting for their book');
+let waitingPromise = null;
+let waitingAt = 0;
+let waitingTotal = null;
+const resetWaiting = () => { waitingPromise = null; waitingAt = 0; waitingTotal = null; };
+on('archive:changed', resetWaiting);
+on('elsewhere', resetWaiting);
 /** How many highlights wait, for their book or their place in it: the last that is known, and told(n) once the server has said. */
 export function howMany(told) {
-  api('GET', '/api/import/highlights/waiting').then(got => told(howMany.last = got.total + lost().length)).catch(() => {});
+  const now = Date.now();
+  const req = waitingTotal !== null && now - waitingAt < 1500
+    ? Promise.resolve({ total: waitingTotal })
+    : (waitingPromise ||= api('GET', '/api/import/highlights/waiting').then(
+        got => { waitingTotal = got.total; waitingAt = Date.now(); waitingPromise = null; return got; },
+        err => { waitingPromise = null; throw err; },
+      ));
+  req.then(got => told(howMany.last = got.total + lost().length)).catch(() => {});
   return howMany.last || 0;
 }
 

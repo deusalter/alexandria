@@ -11,8 +11,19 @@ import { families, names, voices } from './typefaces.js';
 import { graphLooks } from './graph-looks.js';
 import { computeLibraryPull } from './library-pull.js';
 import { PAINTED, known, making, worn } from './mind/compositions.js';
-import { lay } from './mind/desk.js';
 import { LAID } from './mind/laid.js';
+
+let deskLay = null;
+let deskPending = null;
+function layDesk(laid) {
+  deskPending = laid || null;
+  if (deskLay) return void deskLay(deskPending);
+  if (!deskPending) return;
+  import('./mind/desk.js').then(({ lay }) => {
+    deskLay = lay;
+    deskLay(deskPending);
+  }).catch(() => {});
+}
 import { walk } from './mind/path.js';
 import { travel } from './mind/travel.js';
 import { dayOf } from './morning.js';
@@ -417,7 +428,7 @@ hand.applyLayout = function () {
   const pageAgent = by.page || by.notes || by.glosses || by.chapters;
   if (col && pageAgent && !hand.holding) col.dataset.arrangedBy = agentName(pageAgent); else if (col) delete col.dataset.arrangedBy;
   walk(hand.layout.laid.path);
-  lay(hand.layout.laid.desk);
+  layDesk(hand.layout.laid.desk);
   drawStamp();
 };
 
@@ -1014,7 +1025,8 @@ hand.start = function () {
       drawStamp();
     }
   }
-  on('theme', ({ id, light, chosen }) => {
+  on('theme', ({ id, light, chosen, dressed }) => {
+    if (dressed) return;
     if (chosen) hand.userChangedTheme(id);
     else if (hand.base && light) {
       // Light toggled (D / Settings / OS appearance): the agent's theme stays, in your light. What the agent asked for

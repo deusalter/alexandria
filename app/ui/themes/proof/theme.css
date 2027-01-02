@@ -323,8 +323,13 @@ html[data-theme=proof] body:not([style*="--f-label"]) :is(
 ) { font-size: var(--pf-t3, 15px); }
 html[data-theme=proof]:not([data-nav=left]):not([data-bar="0"], [data-bar="1"]) body:not([style*="--f-label"]) #head { font-size: var(--pf-t2, 13px); }
 html[data-theme=proof]:not([data-nav=left]):is([data-bar="5"], [data-bar="6"]) body:not([style*="--f-label"]) #head { font-size: var(--pf-t1, 13px); }
-html[data-theme=proof][data-nav=left] body:not([style*="--f-label"]) :is(#places .place, #tools .tool, #rail-here .rh-item) {
+html[data-theme=proof][data-nav=left] body:not([style*="--f-label"]) :is(#places .place, #rail-here .rh-item) {
   font-size: var(--pf-t2, 13px);
+  font-size-adjust: none;
+}
+html[data-theme=proof][data-nav=left] body:not([style*="--f-label"]) #tools .tool {
+  font-size: min(var(--pf-t2, 13px), 4.6cqi);
+  letter-spacing: 0;
   font-size-adjust: none;
 }
 html[data-theme=proof][data-nav=left] body:not([style*="--f-label"]) #rail-here .rh-label {
@@ -347,3 +352,24 @@ html[data-theme=proof] body:not([style*="--f-label"]) .book .leaf-no { font-size
 /* Keep centered Departure Mono strips on whole pixels (avoid translateX(-50%) half-pixel blur). */
 html[data-theme=proof] :is(#toast, .type-line:not(.type-sheet)) { left: 0; right: 0; margin-inline: auto; --ov-base: none; }
 html[data-theme=proof] :is(#toast, .type-line:not(.type-sheet)):not(.ov) { transform: none; }
+
+/* Left navigation bar face (bar.js): press-sheet gripper margin & Bayer pen-blue wash. */
+html[data-nav="left"][data-theme=proof] #head {
+  background-color: var(--ground);
+  border-right: 1px solid var(--rule);
+  padding-right: calc(10 * var(--u));
+}
+html[data-nav="left"][data-theme=proof] #places .place {
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  font-size: var(--t-2);
+}
+html[data-nav="left"][data-theme=proof] #places .place.here { color: var(--ink-you); background: transparent; }
+html[data-nav="left"][data-theme=proof][data-light=night] #places .place.here { color: #FFFFFF; }
+html[data-nav="left"][data-theme=proof] #places .place.here::after { display: none; }
+html[data-nav="left"][data-theme=proof] #rail-face canvas { display: block; image-rendering: pixelated; }
+html[data-nav="left"][data-theme=proof] #rail-here.is-notes .nc-foot { display: flex; flex-wrap: wrap; gap: 0 var(--s-3); margin-inline: 0; }
+html[data-nav="left"][data-theme=proof] #rail-here.is-notes .nc-foot .mbt { padding-inline: 0; }
+@media (forced-colors: active) {
+  html[data-nav="left"][data-theme=proof] #places .place.here::after { display: block; }
+}
