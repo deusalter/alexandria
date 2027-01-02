@@ -1,12 +1,11 @@
 // Studio Dashboard (#studio/<id>/table):
-//   1. Where you stopped: open sheet with closing whole lines, caret, click-to-caret, first-letter typing, primary Write button.
+//   1. Where you stopped: open sheet with closing whole lines, caret, click-to-caret, primary Write button.
 //   2. The whole book: scaled paper piles in order, parts named, plan slips, bare empty names, drag/keyboard reorder, quiet +.
 //   3. How it is going: flush full-width 28-day writing marks (Days link) + one plain sentence (goal only if set).
 //   4. Since you were last here & 5. Open: clickable to exact place, one-key Delete/Backspace put-away with Step back.
 //   6. Other projects: scaled piles with name & last line, plus New and Bring in.
 import { planningIndex, noteLabel } from './table-notes.js';
 import { enc } from '../js/address.js';
-import { commandFor, keyName } from '../js/commands.js';
 import { h } from '../js/dom.js';
 import { placeIn } from './laid.js';
 import { planKeeper } from './plan-keeper.js';
@@ -17,10 +16,9 @@ import {
   cardTextToPlanPatch,
   cleanExcerpt,
   hasPlanCardContent,
-  hasTableTyping,
   openingProseRaw,
+  planPreviewText,
   planToCardText,
-  queueTableTyping,
   reconcileOrderForUndo,
   renderFormattedInline,
   tailParagraphs,
@@ -245,6 +243,13 @@ export function mountTable(host, route, ctx) {
     if (ch && rawOffset != null) ctx.store.set('place.' + msId, placeIn(ch, rawOffset));
     ctx.store.set('last.studio', `${msId}/${nn(n)}`);
     ctx.go(`#studio/${msId}/${nn(n)}${suffix}`);
+  }
+
+  function openStoppedAtEnd() {
+    const openCh = chapterByN(stoppedN) || chapters()[0];
+    if (!openCh) return;
+    const openN = Number(openCh.n);
+    openChapterAt(openN, proseOf(openN).length);
   }
 
   function onDismiss(key, label, originEl) {
@@ -490,7 +495,7 @@ export function mountTable(host, route, ctx) {
       h(
         'div',
         { class: 'tb-head-right' },
-        h('button', { type: 'button', class: 'primary tb-write-btn', title: 'Return to writing (Esc)', onclick: () => openChapterAt(stoppedN) }, 'Write')
+        h('button', { type: 'button', class: 'primary tb-write-btn', title: 'Return to writing (Enter or Esc)', onclick: openStoppedAtEnd }, 'Write')
       )
     );
     if (focusedLeaf?.isConnected) {
@@ -618,7 +623,8 @@ export function mountTable(host, route, ctx) {
     const openForm = cardFormOf(openCh, openPlan);
     const openPartObj = openCh.part != null ? parts().find((p) => Number(p.n) === Number(openCh.part)) : null;
     const tail = openForm === 'draft' ? tailParagraphs(openProse, { maxChars: 2600, maxParas: 7 }) : null;
-    const planPreview = openForm === 'plan' ? cleanExcerpt(planToCardText(openPlan), 520) : '';
+    const openPlanPreview = openForm === 'plan' ? planPreviewText(openPlan) : '';
+    const planPreview = openPlanPreview ? cleanExcerpt(openPlanPreview, 520) : '';
 
     const openBodyEl = tail?.paragraphs?.length
       ? h('div', { class: 'tb-open-prose' }, ...tail.paragraphs.map((blk, i) => h(
@@ -628,7 +634,7 @@ export function mountTable(host, route, ctx) {
           i === tail.paragraphs.length - 1 ? h('span', { class: 'tb-caret', 'aria-hidden': 'true' }) : null
         )))
       : planPreview
-        ? h('div', { class: 'tb-open-prose is-plan-only' }, h('p', { class: 'tb-open-p' }, renderFormattedInline(planToCardText(openPlan), { maxChars: 520, open: true })))
+        ? h('div', { class: 'tb-open-prose is-plan-only' }, h('p', { class: 'tb-open-p' }, renderFormattedInline(openPlanPreview, { maxChars: 520, open: true })))
         : h('div', { class: 'tb-open-blank' }, h('span', { class: 'tb-caret is-blank', 'aria-hidden': 'true' }));
 
     const focalEditing = editingPlanN === openN || Boolean(planKeeper.conflictOf(msId, openN));
@@ -836,7 +842,8 @@ export function mountTable(host, route, ctx) {
         const isHere = n === openN, hasPlan = hasPlanCardContent(plan), title = chapterLabel(ch, idx, essay);
         const proseRaw = form === 'draft' ? openingProseRaw(proseOf(n), { maxParas: compact || roomy ? 3 : 2 }) : '';
         const cardChars = compact || roomy ? 200 : 145;
-        const planText = form === 'plan' ? cleanExcerpt(planToCardText(plan), cardChars) : '';
+        const planPreviewRaw = hasPlan ? planPreviewText(plan) : '';
+        const planText = form === 'plan' ? cleanExcerpt(planPreviewRaw, cardChars) : '';
         const hasConflict = Boolean(planKeeper.conflictOf(msId, n));
         const inlinePlanEdit = (editingPlanN === n || hasConflict) && n !== openN
           ? h(
@@ -848,7 +855,7 @@ export function mountTable(host, route, ctx) {
           : null;
 
         const slipEl = !inlinePlanEdit && form === 'draft' && hasPlan
-          ? h('button', { type: 'button', class: 'tb-sheet-slip', 'aria-label': `Edit plan for ${idx + 1}. ${title}`, onclick: (e) => { e.stopPropagation(); editingPlanN = n; wantPlanFocus = true; emptyChoiceN = null; renderManuscript(); } }, h('span', { class: 'tb-slip-words' }, cleanExcerpt(planToCardText(plan), 58)))
+          ? h('button', { type: 'button', class: 'tb-sheet-slip', 'aria-label': `Edit plan for ${idx + 1}. ${title}`, onclick: (e) => { e.stopPropagation(); editingPlanN = n; wantPlanFocus = true; emptyChoiceN = null; renderManuscript(); } }, h('span', { class: 'tb-slip-words' }, cleanExcerpt(planPreviewRaw, 58)))
           : null;
 
         const canAddPlan = form === 'draft' && !hasPlan;
@@ -888,7 +895,7 @@ export function mountTable(host, route, ctx) {
               },
               h('div', { class: 'tb-sheet-top' }, h('span', { class: 'tb-sheet-no' }, String(idx + 1)), (ch.words || 0) > 0 ? h('span', { class: 'tb-sheet-words' }, plural(ch.words, 'word', 'words')) : null),
               h('div', { class: 'tb-sheet-title' }, title),
-              proseRaw ? h('div', { class: 'tb-sheet-excerpt is-prose' }, renderFormattedInline(proseRaw, { maxChars: cardChars, open: true })) : planText ? h('div', { class: 'tb-sheet-excerpt is-plan' }, renderFormattedInline(planToCardText(plan), { maxChars: cardChars, open: true })) : null
+              proseRaw ? h('div', { class: 'tb-sheet-excerpt is-prose' }, renderFormattedInline(proseRaw, { maxChars: cardChars, open: true })) : planText ? h('div', { class: 'tb-sheet-excerpt is-plan' }, renderFormattedInline(planPreviewRaw, { maxChars: cardChars, open: true })) : null
             ),
             canAddPlan ? h('button', { type: 'button', class: 'tb-plan-add tb-sheet-plan-add', 'aria-label': `Plan ${idx + 1}. ${title}`, onclick: (e) => { e.stopPropagation(); editingPlanN = n; wantPlanFocus = true; emptyChoiceN = null; renderManuscript(); } }, 'Plan') : null,
             form === 'plan' ? h('button', { type: 'button', class: 'tb-empty-act tb-plan-edit-link', onclick: (e) => { e.stopPropagation(); editingPlanN = n; wantPlanFocus = true; renderManuscript(); } }, 'Edit plan') : null,
@@ -1204,18 +1211,12 @@ export function mountTable(host, route, ctx) {
       } else openChapterAt(stoppedN);
       return;
     }
-    if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && editingPlanN == null && !notesLeafOpen && e.key.length === 1) {
-      const continuing = hasTableTyping();
-      const name = keyName(e);
-      if (continuing || (!commandFor(name) && name !== 'U' && /[\p{L}"'“‘]/u.test(e.key))) {
-        const openCh = chapterByN(stoppedN) || chapters()[0];
-        if (!openCh) return;
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        const openN = Number(openCh.n);
-        queueTableTyping(msId, openN, e.key);
-        if (!continuing) openChapterAt(openN, proseOf(openN).length);
-      }
+    if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.isComposing && editingPlanN == null && !notesLeafOpen) {
+      if (target?.closest?.('button, a, summary, [role="button"], [role="tab"], [role="menuitem"], [role="option"]')) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      openStoppedAtEnd();
+      return;
     }
   };
   document.addEventListener('keydown', onKey, true);

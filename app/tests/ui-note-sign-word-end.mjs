@@ -62,10 +62,10 @@ const mWhole = await postAnn({
 await setup.context().close();
 
 await t.runner.check('mid-word note signs stand after the whole word without pushing letters apart', async () => {
-  const p = await t.page('#reader/t-sign-1', { w: 1280, h: 800, query: '?theme=proof&light=night' });
+  const p = await t.page('#reader/t-sign-1', { w: 1920, h: 1080, query: '?theme=proof&light=night' });
   await p.evaluate(() => window.AX.store.set('type', { turned: true }));
   await p.reload();
-  await p.waitForSelector('.book.turned.narrow .mark-sign[data-no]');
+  await p.waitForSelector('.book.turned.spread .blk');
   await p.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
 
   const res = await p.evaluate(([idMid, idDont, idWhole]) => {

@@ -119,7 +119,7 @@ await check('head links, Proof cobalt primary Write, flush days bars, click-to-c
   await p.waitForSelector('.sug.here[data-id="s-0001"]');
   ok(p.url().includes('#studio/' + t.MS + '/02'), 'suggestion opens exact chapter and item');
 
-  // 6. Alt+M returns to Table; global shortcuts D and T win, while typing a letter goes on in the chapter
+  // 6. Alt+M returns to Table; global shortcuts D and T win, and plain letters never open or alter the manuscript
   await p.keyboard.press('Alt+m');
   await p.waitForSelector('.page.studio-table .tb-open-sheet');
   const ch2Before = fs.readFileSync(a.file(2), 'utf8');
@@ -133,13 +133,17 @@ await check('head links, Proof cobalt primary Write, flush days bars, click-to-c
   await p.keyboard.press('t');
   await p.waitForFunction((prev) => document.documentElement.dataset.theme !== prev, themeBefore);
   ok(await p.locator('.page.studio-table').isVisible(), 'T switches theme without leaving the dashboard');
-  equal(fs.readFileSync(a.file(2), 'utf8'), ch2Before, 'D and T shortcuts never alter manuscript file');
 
+  await p.keyboard.press('z');
   await p.keyboard.press('Q');
+  await p.waitForTimeout(150);
+  ok(await p.locator('.page.studio-table').isVisible(), 'typing letters stays on the dashboard');
+  equal(await p.locator('.writing-page .cm-content').count(), 0, 'typing letters never opens the manuscript editor');
+  equal(fs.readFileSync(a.file(2), 'utf8'), ch2Before, 'dashboard keystrokes never alter manuscript file');
+  await p.click('.tb-write-btn');
   await p.waitForSelector('.writing-page .cm-content');
-  await p.waitForFunction(() => (window.AX?.state?.page?.view?.state?.doc?.toString() || '').includes('flats.Q'));
   const docAfter = await p.evaluate(() => window.AX?.state?.page?.view?.state?.doc?.toString() || '');
-  ok(docAfter.includes('flats.Q') && !docAfter.includes('flats.d') && !docAfter.includes('flats.t'), 'typing a letter on the dashboard goes on in the chapter without injecting D/T');
+  ok(!docAfter.includes('flats.z') && !docAfter.includes('flats.Q') && !docAfter.includes('flats.d') && !docAfter.includes('flats.t'), 'opening the manuscript later injects no queued dashboard letters');
   await p.close();
 });
 
@@ -584,7 +588,7 @@ await check('a plan slip left open takes the newer plan', async () => {
   const taSel = '[data-plan-n="2"] .tb-slip-editor';
   await p.waitForSelector(`${taSel}:focus`);
   equal(await p.locator(taSel).inputValue(), 'Old plan for chapter two.');
-  await p.locator('.tb-head').click();
+  await p.locator(taSel).blur();
   await p.waitForFunction((sel) => document.activeElement !== document.querySelector(sel), taSel);
 
   // Replace chapter 2's plan from elsewhere with longer text
@@ -616,7 +620,7 @@ await check('a plan slip left open takes the newer plan', async () => {
   // If the open unfocused slip DOES have an unsaved draft, an external edit surfaces the conflict choice instead of discarding it
   await p.route(`**/api/manuscripts/${t.MS}/plans/2`, (r) => (r.request().method() === 'PUT' ? r.abort() : r.continue()));
   await p.keyboard.type(' Local draft.');
-  await p.locator('.tb-head').click();
+  await p.locator(taSel).blur();
   await p.waitForTimeout(200);
   const mid = await a.api('GET', `/api/manuscripts/${t.MS}/plans`);
   const rev2 = mid.plans['02'].rev;
