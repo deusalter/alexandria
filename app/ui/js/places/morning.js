@@ -44,7 +44,7 @@ const DRAW = {
   // An agent's own, and beside it the words it is about, as they stand where you or a book wrote them.
   question: (t, big) => [
     t.beside ? h('span', { class: 'mn-beside' }, h('span', { class: 'mn-words ' + (t.beside.yours ? 'mk-you' : 'mk-book') }, t.beside.yours ? set(t.beside.words) : t.beside.words), of(t.beside.name, t.beside.part)) : null,
-    h('span', { class: 'mn-words' + (t.agent ? ' voice' : ' mk-you') + (big ? ' mn-fit' : ''), 'data-agent': t.agent || null, html: inlineMarkdownHtml(t.words, { curlyQuotes: Boolean(t.agent), ellipsis: false }) }),
+    h('span', { class: 'mn-words' + (t.agent ? ' voice' : ' mk-you') + (big ? ' mn-fit' : ''), 'data-agent': t.agent || null, html: inlineMarkdownHtml(replaceCitationsInText(t.words), { curlyQuotes: Boolean(t.agent), ellipsis: false }) }),
     of(t.agent ? agentName(t.agent) : t.name, t.part),
   ],
 };
@@ -60,7 +60,7 @@ let back = false;
 /** What stands beside a mark: your note, what you answered, and what you can do with it. grown: it needs more or less room than before. */
 function beside(t, big, grown) {
   const m = t.kept, el = h('div', { class: 'mn-margin' }), acts = h('div', { class: 'mn-acts' }), key = t.work.id + '/' + t.id, own = m.answer && A.get(m.answer);
-  const hand = (words, href) => { const x = h(href ? 'a' : 'p', { class: 'mn-note mk-you', href, dir: 'auto' }); x._most = n => { x.innerHTML = inlineMarkdownHtml(head(words, n), { maxWords: n }); }; x._most(big ? 60 : 30); return x; };
+  const hand = (words, href) => { const x = h(href ? 'a' : 'p', { class: 'mn-note mk-you', href, dir: 'auto' }); x._most = n => { x.innerHTML = inlineMarkdownHtml(replaceCitationsInText(head(words, n)), { maxWords: n }); }; x._most(big ? 60 : 30); return x; };
   // Words you have not sent yet are kept, also when you leave: { words, open }.
   const begun = () => store.get('morning.answers', {})[key], keep = x => { const all = { ...store.get('morning.answers', {}) }; if (x && x.words) all[key] = x; else delete all[key]; store.set('morning.answers', all); };
   const act = (label, run) => h('button', { type: 'button', class: 'word', onclick: async e => { const b = e.currentTarget; b.disabled = true; try { await run(); } catch (x) { toast(x.message); } b.disabled = false; } }, label);
@@ -142,7 +142,14 @@ export function mount(main, route, ctx) {
       const own = t.kind === 'marked', lead = i ? '' : ' mn-lead', it = h('a', { class: `mn-it mn-${formOf(t)}${own ? '' : lead}`, href: t.href, dir: 'auto', 'data-id': 'morning:' + (own ? t.id : t.kind), 'data-agent': t.agent || null }, DRAW[t.kind](t, !i));
       return own ? h('div', { class: 'mn-leaf' + lead, role: 'group', 'aria-label': t.name }, it, beside(t, !i, () => { if (sheet.isConnected) placed(); })) : it;
     });
-    if (!getCachedSourcesIndex()?.size && made.things.some((t) => t.kind === 'writing' && (String(t.before || '').includes('@') || String(t.words || '').includes('@')))) {
+    const needsSources = made.things.some((t) =>
+      String(t.before || '').includes('@')
+      || String(t.words || '').includes('@')
+      || String(t.note || '').includes('@')
+      || String(t.beside?.words || '').includes('@')
+      || (t.kind === 'writing' && typeof t.leaf === 'function')
+    );
+    if (!getCachedSourcesIndex()?.size && needsSources) {
       loadSourcesIndex(api).then((idx) => { if (idx?.size && !gone && state.route.surface === 'morning') again(); });
     }
     const [lead, ...rest] = things, first = made.things[0], under = rest.length ? h('div', { class: 'mn-rest', 'data-count': rest.length }, rest) : '';

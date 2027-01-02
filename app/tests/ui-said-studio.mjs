@@ -37,12 +37,12 @@ try {
     await press('Escape');
   });
   await runner.check('A version says when it is from and what has changed since', async () => {
-    const DAY = '\\d+ [A-Z][a-z]+ \\d{4}, \\d\\d:\\d\\d', open = async () => { const first = await press('Alt+v'); await page.waitForSelector('.vs-in'); return [...first, ...await ear.said({ quiet: 400 })]; };
+    const DAY = '\\d+ [A-Z][a-z]+ \\d{4}', open = async () => { const first = await press('Alt+v'); await page.waitForSelector('.vs-in'); return [...first, ...await ear.said({ quiet: 400 })]; };
     await press('Alt+v'); await page.locator('.desk-panel input[aria-label^="Name for"]').focus(); await page.keyboard.type('First'); await page.keyboard.press('Enter'); await page.waitForSelector('.vs-in'); await ear.said({ quiet: 400 });
-    await page.locator('.vs-days .eg-list').focus(); once(await ear.said(), new RegExp('^(Versions, complementary › )?Versions, listbox › ' + DAY + ', First, option, chosen$'), 'the list'); await press('Escape');
+    await page.locator('.vs-days .ht-list').focus(); once(await ear.said(), new RegExp('^(History, complementary › )?Days you wrote and versions you named, listbox › First, ' + DAY + ', option, chosen$'), 'the list'); await press('Escape');
     await page.evaluate(() => document.querySelector('.cm-content').focus()); let heard = await open(); ok(heard.at(-1) === '¶ Nothing has changed since.' && !twice(heard).length, 'nothing changed: ' + JSON.stringify(heard)); await press('Escape');
     await page.evaluate(() => document.querySelector('.cm-content').focus()); await page.keyboard.press('Control+End'); await page.keyboard.type(' And one more line.'); await ear.said(); heard = await open(); ok(heard.at(-1) === '¶ Changed since: Low Water.' && !twice(heard).length, 'one changed: ' + JSON.stringify(heard));
-    once(await press('Enter'), /^Low Water, 4 words more now, button, pressed$/, 'the chapter'); once(await press('Escape'), /^Versions, listbox › .*, option, chosen$/, 'back to the versions'); await press('Escape');
+    once(await press('Enter'), /^Low Water, 4 words more now, button, pressed$/, 'the chapter'); once(await press('Escape'), /^Days you wrote and versions you named, listbox › .*, option, chosen$/, 'back to the versions'); await press('Escape');
   });
   await runner.check('A source is offered with its name, once, and citing it is said', async () => {
     await page.evaluate(() => document.querySelector('.cm-content').focus()); await page.keyboard.press('Control+End'); await ear.said(); await page.keyboard.type(' @Fen', { delay: 40 }); await page.waitForSelector('.cite-row'); const offered = await ear.said({ quiet: 500 });

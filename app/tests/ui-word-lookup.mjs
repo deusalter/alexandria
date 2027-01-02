@@ -248,7 +248,7 @@ try {
       };
     }, lastLine);
     const compactLast = await checkOffWord();
-    ok(['margin', 'facing', 'above'].includes(compactLast.side), 'last-line word opens leaf in margin, facing page, or above: ' + compactLast.side);
+    ok(['margin', 'facing', 'clear', 'above'].includes(compactLast.side), 'last-line word opens leaf in margin, facing page, clear zone, or above: ' + compactLast.side);
     equal(compactLast.overlaps, false, 'compact leaf never covers the last-line word: ' + JSON.stringify(compactLast));
     ok(compactLast.inViewport, 'compact leaf stays in viewport');
     if (await p.locator(`${leaf} .lw-more`).count()) {
@@ -308,7 +308,7 @@ try {
       const overlaps = !(lr.bottom <= wr.top || lr.top >= wr.bottom || lr.right <= wr.left || lr.left >= wr.right);
       return { side: el.dataset.side, bodyH: body.height, onFacing, overlaps };
     }, lowWord);
-    equal(lowInfo.side, 'facing', 'narrow 1280x800 facing spread opens word leaf on the facing page');
+    ok(['facing', 'clear'].includes(lowInfo.side), 'narrow 1280x800 facing spread opens word leaf on the facing page or its free space: ' + JSON.stringify(lowInfo));
     ok(lowInfo.onFacing, 'word leaf stays on the facing page away from the word');
     equal(lowInfo.overlaps, false, 'word leaf never covers the chosen word');
     ok(lowInfo.bodyH >= 70, 'definition body has real reading height: ' + lowInfo.bodyH);

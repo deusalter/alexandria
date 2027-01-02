@@ -340,8 +340,16 @@ try {
     await page.waitForFunction(() => !document.documentElement.dataset.railPeek, null, { timeout: 2500 });
 
     // 4. Press on #rail-edge opens the bar by mouse, touch, and keyboard; next press beside closes it without turning the page
+    const beforeTurn = await page.evaluate(() => ({ id: window.AX.state.page.id, sheet: window.AX.state.page.flow.sheetIndex }));
     await page.keyboard.press('ArrowRight');
-    await page.waitForFunction(() => document.body.classList.contains('book-away') && !document.documentElement.dataset.railPeek);
+    await page.waitForFunction(
+      (b) => document.body.classList.contains('book-away')
+        && !document.documentElement.dataset.railPeek
+        && !window.AX.state.page.flow.leafBusy
+        && (window.AX.state.page.id !== b.id || window.AX.state.page.flow.sheetIndex !== b.sheet),
+      beforeTurn,
+      { timeout: 5000 },
+    );
     const sheetBeforeEdge = await page.evaluate(() => window.AX.state.page.flow.sheetIndex);
 
     // Mouse: move slowly to edge, wait for bar to slide out under resting pointer, click there over a row ->
@@ -375,8 +383,16 @@ try {
     // and pressing the outer left margin outside the compact handle still turns the page back.
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.waitForTimeout(150);
+    const beforeTurn1280 = await page.evaluate(() => ({ id: window.AX.state.page.id, sheet: window.AX.state.page.flow.sheetIndex }));
     await page.keyboard.press('ArrowRight');
-    await page.waitForFunction(() => document.body.classList.contains('book-away') && !document.documentElement.dataset.railPeek);
+    await page.waitForFunction(
+      (b) => document.body.classList.contains('book-away')
+        && !document.documentElement.dataset.railPeek
+        && !window.AX.state.page.flow.leafBusy
+        && (window.AX.state.page.id !== b.id || window.AX.state.page.flow.sheetIndex !== b.sheet),
+      beforeTurn1280,
+      { timeout: 5000 },
+    );
     const chY = await page.evaluate(() => {
       const other = [...document.querySelectorAll('#rail-here .rh-ch:not(.on)')].find((el) => {
         const r = el.getBoundingClientRect();

@@ -904,7 +904,8 @@ function compactTurnAnchor(anchor) {
 async function aimsNoLongerTold(archiveDir, list, records) {
   const sent = new Map(records.map((r) => [r.id, r])), known = new Map(), out = new Map();
   for (const [idx, pt] of list.entries()) {
-    const rec = pt?.outboundId && sent.get(pt.outboundId), told = ((rec || pt?.knows)?.items || []).filter((i) => i?.kind === 'after' && i.ref);
+    const unknown = Boolean(pt?.knows?.items?.some((i) => i?.kind === 'after' && i.unknown));
+    const rec = !unknown && pt?.outboundId && sent.get(pt.outboundId), told = ((rec || pt?.knows)?.items || []).filter((i) => i?.kind === 'after' && i.ref);
     for (const { ref, text } of told) {
       const key = `${ref}\n${rec ? text : ''}`;
       // Without the record of what went out nobody knows what it was told.
@@ -2943,7 +2944,7 @@ export async function keepQuickAnswer(archiveDir, rawBody = {}) {
           ...((matchedOutboundId || sent?.id) ? { outboundId: matchedOutboundId || sent.id } : {}),
           ...(Array.isArray(answerSources) ? { sources: answerSources } : {}),
           ...(matched?.unknownSince ? { unknownSince: matched.unknownSince } : {}),
-          ...(after ? { knows: { items: [{ kind: 'after', ref: after }] } } : {}),
+          ...(after ? { knows: { items: [{ kind: 'after', ref: after, ...(sent ? {} : { unknown: true }) }] } } : {}),
           at: nowIso,
           status: 'done',
         },

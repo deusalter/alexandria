@@ -169,7 +169,7 @@ try {
 
     await check(`files in ${name}: earlier answers are held against the words of the notes the rules are about`, async () => {
       const { dir } = await plain(`${name}-turns`, { [file('Café.md')]: LINE('cup'), [file('Été/Plan.md')]: LINE('plan'), 'Harbour.md': LINE('ship') }, { items: ['note:Café.md', 'note-folder:Été'].map(written) });
-      const turns = ['cup', 'plan', 'ship'].map((word, i) => ({ id: `t${i}`, by: 'claude', at: `2026-05-01T10:0${i}:00Z`, text: `It says: "${LINE(word).trim()}"` }));
+      const turns = ['cup', 'plan', 'ship'].map((word, i) => ({ id: `t${i}`, by: 'claude', at: `2026-05-01T10:0${i}:00Z`, sources: [], text: `It says: "${LINE(word).trim()}"` }));
       const { allowed } = await filterPriorTurnsForPrivacy(dir, { id: 'c-1', turns }, turns);
       assert.deepEqual(allowed.map((x) => x.id), ['t2']);
     });
@@ -321,7 +321,7 @@ try {
   await check('an older rule about two that differ in a space: earlier answers are held against the words of both, and the list has both', async () => {
     for (const [name, notes] of [['both', SPACED], ['one', Object.fromEntries(Object.entries(SPACED).filter(([rel]) => rel.startsWith(' ')))]]) {
       const { dir } = await plain(`space-turns-${name}`, { ...notes, 'Harbour.md': LINE('cup') }, OLDER);
-      const turns = Object.values({ ...notes, h: LINE('cup') }).map((line, i) => ({ id: /The (\w+)/.exec(line)[1], by: 'claude', at: `2026-05-01T10:0${i}:00Z`, text: `It says: "${line.trim()}"` }));
+      const turns = Object.values({ ...notes, h: LINE('cup') }).map((line, i) => ({ id: /The (\w+)/.exec(line)[1], by: 'claude', at: `2026-05-01T10:0${i}:00Z`, sources: [], text: `It says: "${line.trim()}"` }));
       const left = async () => (await filterPriorTurnsForPrivacy(dir, { id: 'c-1', turns }, turns)).allowed.map((x) => x.id).sort().join(' ');
       const listed = async () => { const { folders, notes: some } = await getNotesPrivacy(dir); return [...folders, ...some].map((x) => `${x.ref} ${x.allowAgents ? 'open' : 'private'}`).sort(); };
       assert.equal(await left(), 'cup', name);
@@ -335,13 +335,13 @@ try {
     const copy = 'Tide.sync-conflict-20260501-101010-ABCDEFG.md', open = 'Harbour.sync-conflict-20260501-101010-ABCDEFG.md';
     for (const notes of [{ 'Tide.md': LINE('ship'), [copy]: LINE('bell') }, { [copy]: LINE('bell') }]) {
       const { dir } = await plain(`copy-turns-${Object.keys(notes).length}`, { ...notes, 'Harbour.md': LINE('cup'), [open]: LINE('mug') }, { items: ['note:Tide.md'] });
-      const turns = ['bell', 'cup', 'mug'].map((word, i) => ({ id: word, by: 'claude', at: `2026-05-01T10:0${i}:00Z`, text: `It says: "${LINE(word).trim()}"` }));
+      const turns = ['bell', 'cup', 'mug'].map((word, i) => ({ id: word, by: 'claude', at: `2026-05-01T10:0${i}:00Z`, sources: [], text: `It says: "${LINE(word).trim()}"` }));
       assert.deepEqual((await filterPriorTurnsForPrivacy(dir, { id: 'c-1', turns }, turns)).allowed.map((x) => x.id), ['cup', 'mug']);
     }
   });
   await check('an earlier answer goes along when the note it quotes is open, whatever the rules are about: all your folders, one of them, or a note', async () => {
     const copy = 'Harbour.sync-conflict-20260501-101010-ABCDEFG.md', notes = { ...SPACED, 'Lent/Sub/Oil.md': LINE('oil'), 'Harbour.md': LINE('cup'), [copy]: LINE('mug') }, { dir, may } = await plain('any-turns', notes, {});
-    const words = Object.values(notes).map((line) => /The (\w+)/.exec(line)[1]), turns = words.map((word, i) => ({ id: word, by: 'claude', at: `2026-05-01T10:0${i}:00Z`, text: `It says: "${LINE(word).trim()}"` }));
+    const words = Object.values(notes).map((line) => /The (\w+)/.exec(line)[1]), turns = words.map((word, i) => ({ id: word, by: 'claude', at: `2026-05-01T10:0${i}:00Z`, sources: [], text: `It says: "${LINE(word).trim()}"` }));
     const left = async () => (await filterPriorTurnsForPrivacy(dir, { id: 'c-1', turns }, turns)).allowed.map((x) => x.id), listed = async () => (await getNotesPrivacy(dir)).folders.map((x) => x.folder);
     await setFoldersAgentAccess(dir, [{ folder: '', allowAgents: false }]);
     assert.deepEqual([await left(), await listed()], [[], ['']], 'all your folders');

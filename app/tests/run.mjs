@@ -160,7 +160,7 @@ const SECONDS = {
   'ui-studio-home': 13, 'ui-walk-library': 13, 'ui-web-import': 13, 'agents-conversations': 12, 'agents-writer-files': 12,
   'export-print-letters': 12, 'notes-engine': 12, 'ui-dress-roundtrip': 12, 'ui-engine-wheel': 12, 'ui-first-day': 12,
   'ui-first-line-mark': 12, 'ui-first-weeks': 12, 'ui-graph-person-one-point': 12, 'ui-library-import': 12,
-  'ui-marks-of-a-day': 12, 'ui-reader-menu': 12, 'ui-selvedge-ages': 12, 'ui-stays-put': 12, 'ui-studio-projects': 12,
+  'ui-marks-of-a-day': 12, 'ui-reader-menu': 12, 'ui-selvedge-ages': 12, 'ui-stays-put': 12, 'ui-studio-projects': 12, 'ui-studio-projects-many': 20, 'ui-studio-strip': 8,
   'ui-studio-stray': 12, 'ui-tags-and-tasks': 12, 'ui-word-contraction': 12, 'ui-zwischenraum': 12,
   'ui-zwischenraum-trash': 12, 'connections-linked-notes': 11, 'import-highlights': 11, 'reader-two-windows': 11,
   'ui-agents-limit-private': 11, 'ui-any-day': 11, 'ui-chapter-notes': 11, 'ui-cloisonne-bright': 11, 'ui-file-a-note': 11,

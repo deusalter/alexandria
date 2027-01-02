@@ -5,6 +5,9 @@
 const COMMON = new Set(('the a an and or but nor for so yet of to in on at by with from into onto upon over under out up down off as than then that this these those there here it its he him his she her hers they them their theirs we us our ours you your yours i me my mine who whom whose which what when where why how is are was were be been being am do does did done have has had having will would shall should can could may might must not no nor if because while though although until unless since before after again once only just even still also too very much more most some any each every all both few many one two such same other another own about against between through during without within along across behind beyond').split(' '));
 const SEG = new Map();
 const cut = (text, kind, lang) => { const k = kind + lang; if (!SEG.has(k)) { let s; try { s = new Intl.Segmenter(lang || 'en', { granularity: kind }); } catch { s = new Intl.Segmenter('en', { granularity: kind }); } SEG.set(k, s); } return SEG.get(k).segment(text); };
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+/** How many words a text has, also where they are written without spaces between them. */
+export const countOf = (text) => (UNSPACED.test(text) ? wordsOf(text).length : (text.match(/[\p{L}\p{N}]+/gu) || []).length);
 const wordsOf = (text, lang) => { const out = []; for (const s of cut(text, 'word', lang)) if (s.isWordLike) out.push(s.segment); return out; };
 // An opening mark that the segmenter leaves at the end of a sentence, and "said" after a closed quotation, belong with what comes next or before.
 function sentencesOf(text, lang) {

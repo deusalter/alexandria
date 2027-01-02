@@ -249,4 +249,35 @@ await check('the words of the menu can be read in every theme, day and night', a
   await p.close();
 });
 
+await check('keys with a modifier held are not the menu’s, the ring stays inside the list, and a shorter window keeps the menu inside it', async () => {
+  const p = await withBooks(30);
+  await p.waitForFunction(() => document.querySelectorAll('.sh-works-list .sh-works-item').length === 29);
+  await p.focus('.sh-works-list .sh-works-item');
+  await p.keyboard.press('ArrowDown');
+  await p.keyboard.press('ArrowUp'); // by keyboard, so the ring is drawn
+  const first = () => p.evaluate(() => document.activeElement === document.querySelector('.sh-works-list .sh-works-item'));
+  ok(await first(), 'on the first project');
+  for (const key of ['Control+ArrowDown', 'Control+End', 'Meta+ArrowDown', 'Alt+End']) {
+    await p.keyboard.press(key);
+    ok(await first(), `${key} does not move in the menu`);
+  }
+  // A key the menu leaves alone may scroll the list, gently: once that has come to rest, the row is brought back into it.
+  await p.evaluate(() => new Promise((done) => {
+    const list = document.querySelector('.sh-works-list');
+    let was = -1, still = 0;
+    const look = () => { still = list.scrollTop === was ? still + 1 : 0; was = list.scrollTop; if (still < 12) return requestAnimationFrame(look); document.activeElement.scrollIntoView({ block: 'nearest', behavior: 'instant' }); done(); };
+    look();
+  }));
+  const ring = await p.evaluate(() => {
+    const el = document.activeElement, c = getComputedStyle(el), out = c.outlineStyle === 'none' ? 0 : parseFloat(c.outlineOffset) + parseFloat(c.outlineWidth);
+    const r = el.getBoundingClientRect(), list = el.closest('.sh-works-list').getBoundingClientRect();
+    return { out, above: r.top - list.top, left: r.left - list.left };
+  });
+  ok(ring.out <= ring.above + 0.5 && ring.out <= ring.left + 0.5, `the ring is not cut by the list: ${JSON.stringify(ring)}`);
+  await p.setViewportSize({ width: 1280, height: 520 });
+  await p.waitForFunction(() => document.querySelector('.tb-switcher-menu').getBoundingClientRect().bottom <= 520, null, { timeout: 5000 });
+  ok(await p.evaluate(() => { const el = document.querySelector('.sh-works-bring'), r = el.getBoundingClientRect(); return document.elementFromPoint(r.left + 5, r.top + r.height / 2)?.closest('.sh-works-bring') === el; }), 'Bring in is still in reach');
+  await p.close();
+});
+
 await t.finish();

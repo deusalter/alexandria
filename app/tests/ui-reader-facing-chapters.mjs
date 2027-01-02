@@ -38,7 +38,7 @@ function hands(page) {
         if (!sides[i].includes(name)) sides[i].push(name);
       }
     }
-    return { left: sides[0], right: sides[1], active: f.active.id, folios: [...document.querySelectorAll('.leaf-bed > .leaf-folio .folio-num')].map((e) => e.textContent).filter(Boolean).map(Number) };
+    return { left: sides[0], right: sides[1], active: f.active.id, activeFirst: document.querySelector('.book.turned.spread') === f.active.page, folios: [...document.querySelectorAll('.leaf-bed > .leaf-folio .folio-num')].map((e) => e.textContent).filter(Boolean).map(Number) };
   });
   const same = (a, b) => a.left.join() === b.left.join() && a.right.join() === b.right.join();
   const rest = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 250))));
@@ -94,6 +94,7 @@ try {
       const order = seen.flatMap((o) => [...o.left, ...o.right]).filter((n, i, all) => all[i - 1] !== n);
       assert.deepEqual(order, every, 'each paragraph comes once, in its order');
       for (const [i, o] of seen.slice(0, -1).entries()) assert.ok(o.left.length && o.right.length, `opening ${i} has words on both pages: ${JSON.stringify(o)}`);
+      for (const [i, o] of seen.entries()) assert.equal(o.activeFirst, true, `opening ${i}: active chapter stays first in DOM order`);
       assert.ok(seen.some((o) => o.left.length && o.right.length && o.left[0].split('P')[0] !== o.right[0].split('P')[0]), 'an opening holds two chapters');
       const numbers = seen.flatMap((o) => o.folios);
       assert.deepEqual(numbers, numbers.map((_, i) => numbers[0] + i), 'the page numbers go on without a gap');
