@@ -11,6 +11,8 @@ import { ensureArchiveLayout } from '../server/archive.mjs';
 import { atomicWriteJson, safeResolve } from '../server/fs-atomic.mjs';
 import { lookup } from '../server/dictionary/english.mjs';
 import { plainIpa } from '../server/dictionary/pronounce.mjs';
+import { WEBSTER_EXTRA } from '../server/dictionary/webster-extra.mjs';
+import { EXTRA as BUILD_EXTRA } from '../scripts/build-dictionary.mjs';
 
 let failed = 0;
 async function check(name, fn) {
@@ -250,6 +252,18 @@ await check('old forms, contractions, aphaeresis and dialect spellings reach the
   assert.equal(answered("'bout")[0], '>about');
   assert.ok(answered("runnin'").includes('>running') || answered("runnin'").includes('>run'));
   assert.equal(answered("not'ing")[0], '>nothing');
+  // Contraction briefs read cleanly: no Gutenberg #29765 truncated quote on "be", no stray leading dot on I'm/I've, no trailing Etym on Might.
+  assert.equal(lookup('be')[0].brief, 'To exist actually, or in the world of fact.');
+  assert.equal(lookup("warn't")[0].brief, 'To exist actually, or in the world of fact.');
+  assert.ok(!/to have ex|Pope/i.test(lookup("warn't")[0].brief || ''), 'warn’t brief has no garbled quote');
+  assert.equal(lookup("I'm")[0].brief, 'A contraction of I am.');
+  assert.equal(lookup("I've")[0].brief, 'Colloquial contraction of I have.');
+  assert.equal(lookup("mightn't")[0].brief, 'imp. of May.');
+});
+
+await check('scripts/build-dictionary.mjs EXTRA stays in sync with server/dictionary/webster-extra.mjs', () => {
+  assert.deepEqual([...BUILD_EXTRA].sort(), [...WEBSTER_EXTRA.keys()].sort());
+  assert.ok(BUILD_EXTRA.size >= 8, 'all restored Webster entries are included');
 });
 
 await check('cross-references name only real dictionary headwords and ignore quotation proper nouns', () => {

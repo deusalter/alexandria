@@ -10,6 +10,9 @@ import { fileURLToPath } from 'node:url';
 import AdmZip from 'adm-zip';
 import { fold } from '../server/dictionary/fold.mjs';
 import { pack } from '../server/dictionary/packed.mjs';
+import { WEBSTER_EXTRA } from '../server/dictionary/webster-extra.mjs';
+
+export const EXTRA = new Set(WEBSTER_EXTRA.keys());
 
 const INPUTS = {
   wordnet: {
@@ -26,6 +29,7 @@ const INPUTS = {
 const OUT = fileURLToPath(new URL('../server/dictionary/english.bin', import.meta.url));
 const LIMIT = 10_000_000;
 
+async function buildDictionary() {
 const [folder, ...flags] = process.argv.slice(2);
 if (!folder) {
   console.log('usage: node scripts/build-dictionary.mjs <folder> [--download]');
@@ -162,7 +166,6 @@ const FUNCTION = new Set(`a an the this that these those each every either neith
 const FUNCTION_POS = /\b(pron|prep|conj|interj)\.|\b(definite|indefinite) article\b|\bauxiliary\b/;
 const OLD = /\[[^\][]*\b(Obs|Obsolete|Obsolescent|Archaic|Poetic|Poet)\b[^\][]*\]/i;
 const OLD_HEAD = /\b(archaic|obs\.|obsolete|poetic)\b/i;
-const EXTRA = new Set(['fain', 'hypo', 'inure']);
 const posOf = (head) => ['n', 'v', 'a', 'r'].filter((p) => ({ n: /\bn\./, v: /\bv\./, a: /(^|[\s,])a\./, r: /\badv\./ })[p].test(head)).join('');
 
 const known = (name) => words.has(fold(name)) || forms.has(fold(name));
@@ -240,3 +243,8 @@ console.log(`Webster: ${entries.length} entries read, ${webster.size} words kept
 console.log(`Forms: ${forms.size}. Packed: ${bytes.length} bytes.`);
 if (bytes.length >= LIMIT) throw new Error(`Over the ${LIMIT} byte budget; nothing written.`);
 fs.writeFileSync(OUT, bytes);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await buildDictionary();
+}
