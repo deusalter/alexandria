@@ -182,6 +182,9 @@ try {
     await p.mouse.click(...from); await p.keyboard.down('Shift'); await p.mouse.click(...to); await p.keyboard.up('Shift'); await p.keyboard.press('Delete');
     await waitInPage(p, () => !/purse of eternity/.test(document.querySelector('.cm-content').textContent) && !document.querySelector('.lt-near[data-kind="fails"]:not([hidden])') && !CSS.highlights.has('remark'), null, 'without its words it is gone');
     await p.keyboard.press('Control+z'); await waitInPage(p, (moon) => [...(CSS.highlights.get('remark') || [])].map((r) => r.toString()).join('') === moon && document.querySelector('.lt-near[data-kind="fails"]:not([hidden])'), MOON, 'with them it is back');
+    await p.mouse.click(...from); await p.keyboard.down('Shift'); await p.mouse.click(...to); await p.keyboard.up('Shift'); await p.keyboard.type('It was');
+    await waitInPage(p, () => /It was/.test(document.querySelector('.cm-content').textContent) && !document.querySelector('.lt-near[data-kind="fails"]:not([hidden])') && !CSS.highlights.has('remark'), null, 'written over, it does not go on to the new words');
+    await p.keyboard.press('Control+z'); await waitInPage(p, () => /purse of eternity/.test(document.querySelector('.cm-content').textContent) && document.querySelector('.lt-near[data-kind="fails"]:not([hidden])'), null, 'and is back with the old');
     await p.context().close();
   });
   await check('every chapter has what its newest letter said, also when there are more letters than a dozen', async () => {
@@ -232,6 +235,8 @@ try {
         return [...seen].map(([n, r]) => `${n} ${r}`);
       }, what)).map((s) => `${theme} ${light} ${at.slice(0, 4)}: ${s}`));
     }
+    await p.setViewportSize({ width: 820, height: 900 }); await p.goto(`${srv.baseUrl}/?theme=zwischenraum&light=day&nohint#studio/${id}/01`); await p.reload(); await p.waitForSelector('.said-spot[data-sign]');
+    equal(await p.evaluate(() => { const s = document.querySelector('.said-spot[data-sign]'), c = getComputedStyle(s), e = document.createElement('i'); e.style.color = 'var(--v-' + (s.dataset.agent || 'claude') + ')'; s.append(e); return c.color === getComputedStyle(e).color; }), true, 'on the leaf its sign has the ink for the leaf');
     equal(few, []); await p.context().close();
   });
   await check('the pages raised no errors', () => equal(errors, []));
