@@ -805,6 +805,7 @@ export function createNames(canvas, init) {
               const px = spx + (ax - laX) * wA + (bx - lbX) * wB;
               const py = spy + (ay - laY) * wA + (by - lbY) * wB;
               if (px < 0 || px >= end || py < 0 || py >= h) continue;
+              if ((px - ax) * (px - ax) + (py - ay) * (py - ay) < 225 || (px - bx) * (px - bx) + (py - by) * (py - by) < 225) continue;
               const gxi = (px / ECELL) | 0, gyi = (py / ECELL) | 0;
               const idx = gyi * etw + gxi;
               if (edgeGrid[idx] < 60000) edgeGrid[idx] += wt;
@@ -820,6 +821,7 @@ export function createNames(canvas, init) {
               const px = u * u * ax + 2 * u * t * mx + t * t * bx;
               const py = u * u * ay + 2 * u * t * my + t * t * by;
               if (px < 0 || px >= end || py < 0 || py >= h) continue;
+              if ((px - ax) * (px - ax) + (py - ay) * (py - ay) < 225 || (px - bx) * (px - bx) + (py - by) * (py - by) < 225) continue;
               const gxi = (px / ECELL) | 0, gyi = (py / ECELL) | 0;
               const idx = gyi * etw + gxi;
               if (edgeGrid[idx] < 60000) edgeGrid[idx] += wt;

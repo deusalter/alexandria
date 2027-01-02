@@ -221,18 +221,23 @@ try {
       assert.ok(Object.keys(initialColors).length >= 5, `expected 5 lands, got ${Object.keys(initialColors).length}`);
 
       // Pick a pigment that differs from Foundry's current family
-      const targetColour = initialColors.Foundry.family === 'ochre' ? 'rose' : 'ochre';
+      const targetColour = initialColors.Foundry.family === 'ochre' ? 'carmine' : 'ochre';
       const dirRes = await page.evaluate(
         col => window.alexandria.direct([{
           agent: 'claude',
           verb: 'graph.direct',
           target: {},
-          params: { list: [{ verb: 'colour', target: { land: 'Foundry' }, colour: col }] },
+          params: { list: [{ verb: 'colour', target: { land: 'Foundry' }, params: { colour: col } }] },
         }]),
         targetColour,
       );
       assert.equal(dirRes[0]?.status, 'sent', `direct colour failed: ${JSON.stringify(dirRes)}`);
-      await page.waitForFunction(() => window.alexandria.log.at(-1)?.status === 'applied', null, { timeout: 8000 });
+      await page.waitForFunction(() => {
+        const last = window.alexandria.log.at(-1);
+        return last && last.status !== 'sent';
+      }, null, { timeout: 8000 });
+      const lastEntry = await page.evaluate(() => window.alexandria.log.at(-1));
+      assert.equal(lastEntry?.status, 'applied', `direct colour was not applied: ${JSON.stringify(lastEntry)}`);
 
       const afterAgent = await f.evaluate(() => {
         const map = {};
