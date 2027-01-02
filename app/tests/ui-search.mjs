@@ -135,6 +135,18 @@ await searchSuite(async ({ check, srv, page, pageErrors, post, book, rows, type,
     for (const width of [900, 700, 1600]) { await page.setViewportSize({ width, height: 800 }); await waitForCondition(async () => await off() < 24, `${width} wide it is not as long as its row`); }
     await page.setViewportSize(was);
   });
+  await check('rapid typing settles to one underline on the chosen row and fits the short list', async () => {
+    const inp = page.locator('#finder input');
+    await inp.fill('');
+    await inp.type('lantern', { delay: 5 });
+    await waitForCondition(() => page.evaluate(() => {
+      const hands = document.querySelectorAll('#finder .fi-hand');
+      const sel = document.querySelector('#finder .fi-hit[aria-selected=true]');
+      const list = document.querySelector('#finder .fi-list');
+      return hands.length === 1 && sel?.contains(hands[0]) && Boolean(hands[0].querySelector('svg'))
+        && (!list.classList.contains('fi-short') || list.scrollHeight <= list.clientHeight + 2);
+    }), 'rapid typing left stale underlines or overflowed short list');
+  });
   await check('Enter straight after typing opens what was typed, not what was there before', async () => {
     await type('field notes'); await page.locator('#finder input').evaluate((i) => { i.value = 'cafe'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
     await page.waitForSelector('.page.reader'); ok(/cafe/.test(await page.evaluate(() => location.hash)), await page.evaluate(() => location.hash));

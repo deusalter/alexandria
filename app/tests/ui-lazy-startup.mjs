@@ -79,7 +79,7 @@ try {
       assert.ok(asked.includes('/ui/css/page.css'));
       assert.deepEqual(asked.filter(p => /\/css\/(settings|backup|projects|home|press|bringin)\.css$/.test(p)), []);
       await page.evaluate(() => { location.hash = '#settings'; });
-      await page.waitForSelector('.set-nav');
+      await page.waitForSelector('.page.settings .set-part');
       assert.ok(await page.evaluate(() => !!document.querySelector('link[data-lazy="css/settings.css"]').sheet));
     } finally {
       await ctx.close();
@@ -203,7 +203,7 @@ try {
       new MutationObserver(() => {
         if (!document.querySelector(`link[data-lazy="themes/${root.dataset.theme}/theme.css"]`).sheet) window.bare.push(root.dataset.theme);
       }).observe(root, { attributeFilter: ['data-theme'] });
-      document.querySelector('#main .lib-import').focus();
+      (document.querySelector('#main .lib-import') || document.querySelector('#rail-here .lib-import, #rail-here .rh-act')).focus();
       window.AX.userSetTheme('glossa');
       window.AX.userSetTheme('tacet');
     });
