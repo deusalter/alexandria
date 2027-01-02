@@ -1057,6 +1057,7 @@ function wear(o) {
 }
 const lastOf = o => [...o.turns].reverse().find(t => t.by !== 'you');
 const canOpen = about => !!(about.P && about.blockId && about.quote);
+const canWorkHere = about => (about.place === 'studio' && Boolean(state.place?.work)) || (about.place === 'human-memory' && Boolean(state.place?.canWork?.()));
 function isConversationKept(o) {
   const kn = o?.keptNote;
   if (!kn || !kn.path) return false;
@@ -1083,7 +1084,7 @@ function draw(o, notice, shut = null) {
       if (nextSlot.persist && moved) setDraft(nextSlot, joinDraft(moved, o.view.words), { immediate: false });
     }
   }
-  o.view.draw({ place: about.place, agentList: knownAgentList() || [], canWork: !!o.id && (o.toWork || (about.place === 'reader' && lastProject())) && !shut, hasEarlier: !o.turns.length && Boolean(latestSavedAnswer()), canKeep: !!o.id && !shut, keptNote: isConversationKept(o), keepingNote: !!o.keepingNote, canRemove: !o.run && !shut && (Boolean(o.id) || o.turns.some(t => t.status === 'failed' || t.status === 'stopped')), turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
+  o.view.draw({ place: about.place, agentList: knownAgentList() || [], canWork: !!o.id && (o.toWork || canWorkHere(about) || (about.place === 'reader' && lastProject())) && !shut, hasEarlier: !o.turns.length && Boolean(latestSavedAnswer()), canKeep: !!o.id && !shut, keptNote: isConversationKept(o), keepingNote: !!o.keepingNote, canRemove: !o.run && !shut && (Boolean(o.id) || o.turns.some(t => t.status === 'failed' || t.status === 'stopped')), turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
   wear(o);
   // Asked on, two answers that faced each other make room for the next one.
   if (o.out && o.out.two !== twoOf(o)) openOut(o, canOpen(o.about) || twoOf(o)); else if (o.out) o.out.draw();
@@ -1141,6 +1142,7 @@ async function errand(o, yes) {
     if (o.view.words === original) o.view.words = '';
     o.view.draw({ slip: null, agent: o.beforeReading, notice: '' });
     delete o.beforeReading;
+    wear(o);
     o.view.focus();
     return;
   }
@@ -1167,9 +1169,22 @@ export function answerHere() {
   const here = passage();
   return ({ words, agent, reads, about, quote }, resume) => {
     closeAsk();
-    if (about.path) {
+    if (about?.path) {
       here.ref = 'note:' + about.path;
       here.quote = quote || '';
+      if (!about.part) delete here.chosen;
+    } else if (about && !about.part) {
+      // Writer broadened Studio scope from selected words to a chapter or the whole novel.
+      here.quote = '';
+      delete here.chosen;
+      delete here.range;
+      delete here.blockRefs;
+      const msId = here.textId?.split('/')[0] || state.route.arg?.split('/')[0];
+      if (msId) {
+        const scoped = about.n ? `${msId}/${String(about.n).padStart(2, '0')}` : msId;
+        here.ref = scoped;
+        here.textId = scoped;
+      }
     }
     const o = begin(here);
     o.skipDraft = true;
@@ -1287,8 +1302,9 @@ async function removeAsk(o) {
 
 async function workOn(o, q, a) {
   if (open !== o || !o.id || !q?.text || !a?.text) return;
-  const project = !o.toWork && lastProject();
-  if (!o.toWork && !project) return;
+  const localWork = !o.toWork && canWorkHere(o.about);
+  const project = !o.toWork && !localWork && lastProject();
+  if (!o.toWork && !localWork && !project) return;
   const source = { threadId: o.id, replyToTurnId: a.id };
   try {
     const preview = await api('POST', '/api/privacy/preview', { ...source, agent: a.by, includeQuestion: true });
@@ -1307,7 +1323,7 @@ async function workOn(o, q, a) {
     if (o.toWork) return o.toWork(draft);
     if (localWork) {
       if (!await state.place?.work?.(draft)) {
-        unsaidFor(o.about, typed);
+        unsaid(typed);
         toast('The project could not be opened.');
       }
       return;
@@ -1896,6 +1912,7 @@ async function whole(o, times = 10) {
   try {
     const { conversation: c } = await api('GET', '/api/conversations/' + encodeURIComponent(o.id));
     if (o.run || o.id !== c.id || seen(o) !== had) return; // you have gone on with it here meanwhile
+    if (c.anchor?.chosen && !o.about.chosen) o.about.chosen = true;
     // An answer you have just stopped may still be ending there: it is stopped, with the words you saw. One asked for in another window comes by and by.
     const again = isComing(c), mine = letGo.get(c.id);
     if (!again && o.turns.some(t => t.unsent)) return; // what was refused stands here with its reason, to be tried again

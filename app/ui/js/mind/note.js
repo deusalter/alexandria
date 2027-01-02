@@ -1278,7 +1278,7 @@ export async function note(P, at) {
       if (top == null) return;
       const side = P.side.getBoundingClientRect(), view = scroll.getBoundingClientRect();
       return { host: P.side, watch: P.side, left: side.left, width: side.width, top,
-        start: Math.max(side.top, view.top), end: Math.min(side.bottom, view.bottom) - 24, taken: P.side.querySelectorAll('.mg > *, :scope > :not(.mg, .nearby-note)') };
+        start: Math.max(side.top, view.top), end: Math.min(side.bottom, view.bottom) - 24, taken: P.side.querySelectorAll('.mg > :not(svg), :scope > :not(.mg, .nearby-note)') };
     });
     P.stop.push(local.destroy);
     // Work asked of an agent on this note, and what came back of it (team/noted.js).

@@ -93,12 +93,23 @@ async function workReach(archiveDir, novel, about) {
     return { ...n, privacyOpen: n.open, leftOut, open: n.open && !leftOut };
   });
   const rules = new Set((await choices(archiveDir)).map(r => r.path));
-  const folders = new Set(allNotes.filter(n => /\/skill\.md$/i.test(n.path)).map(n => path.posix.dirname(n.path)));
+  const projectFolders = new Set(novel.folders.map(f => f.toLowerCase()));
+  const relInProject = p => {
+    const low = p.toLowerCase();
+    for (const f of novel.folders) {
+      const pref = f.toLowerCase() + '/';
+      if (low.startsWith(pref)) return p.slice(pref.length);
+    }
+    return p;
+  };
+  const folders = new Set(allNotes.filter(n => /\/skill\.md$/i.test(n.path)).map(n => path.posix.dirname(n.path).toLowerCase()));
   const notes = allNotes.filter(n => {
     if (about.path?.toLowerCase() === n.path.toLowerCase()) return true;
-    if (rules.has(n.path) || /(?:^|\/)(?:skills|rules)\//i.test(n.path) || /\/skill\.md$/i.test(n.path)) return false;
+    const rel = relInProject(n.path);
+    if (rules.has(n.path) || /(?:^|\/)(?:skills|rules)\//i.test(rel) || /\/skill\.md$/i.test(n.path)) return false;
     for (let dir = path.posix.dirname(n.path); dir !== '.'; dir = path.posix.dirname(dir)) {
-      if (folders.has(dir) && !novel.folders.includes(dir)) return false;
+      const low = dir.toLowerCase();
+      if (folders.has(low) && !projectFolders.has(low)) return false;
     }
     return true;
   });
@@ -323,28 +334,38 @@ async function before(chain, reach, most, { chapter, note, open, textOf }, hits,
     for (const p of b.pages) {
       if (!p.path || !await note(p.path)) continue;
       const ref = `note:${p.path}`;
-      let line = `- ${self(p) ? 'your' : author(p) + '’s'} page [${ref}]${p.state === 'back' ? ', which the writer took back' : ''}`;
+      const baseLine = `- ${self(p) ? 'your' : author(p) + '’s'} page [${ref}]${p.state === 'back' ? ', which the writer took back' : ''}`;
+      let line = baseLine;
       // A second reader needs the plan itself. Quote only the present, open project page.
       if (!self(p) && p.state === 'made' && reach.notes.some(n => n.open && n.path === p.path)) {
         const now = forAgents(await textOf(ref) || '').replace(/^---\n[\s\S]*?\n---\s*/, '').trim();
         if (now && now.length <= 1400) line += ', now reading ' + JSON.stringify(now);
       }
-      said.push(line);
-      items.push([ref, 'note', p.title, line]);
+      said.push(line === baseLine ? line : { full: line, base: baseLine });
+      items.push([ref, 'note', p.title, line, baseLine]);
     }
     const exchange = [`The writer asked: ${b.ask}`, b.say && `${b.agents ? 'The answer' : self(b) ? 'You answered' : author(b) + ' answered'}: ${b.say}`, ...(b.parts || []).map((p) => p.say && `${AGENT_DISPLAY_NAME[p.by]} answered: ${p.say}`)].filter(Boolean).join('\n');
     // Never cut the attribution off a comparison when the history runs long.
-    const top = exchange.slice(0, Math.max(0, most - 1 - (said[0]?.length || 0)));
+    const firstLen = typeof said[0] === 'string' ? said[0].length : (said[0]?.full?.length || 0);
+    const top = exchange.slice(0, Math.max(0, most - 1 - firstLen));
     const lines = [top];
     let left = most - top.length;
-    for (const line of said) if (line.length + 1 <= left) {
-      lines.push(line);
-      left -= line.length + 1;
+    for (const entry of said) {
+      const pick = typeof entry === 'string'
+        ? (entry.length + 1 <= left ? entry : null)
+        : (entry.full.length + 1 <= left ? entry.full : entry.base.length + 1 <= left ? entry.base : null);
+      if (pick) {
+        lines.push(pick);
+        left -= pick.length + 1;
+      }
     }
     const text = lines.join('\n');
     if (!hits(text).size) out.push({ text, items: [
       { ref: `${b.id}:request`, kind: 'request', title: 'What you asked before', text: top },
-      ...items.filter(i => lines.includes(i[3])).map(([ref, kind, title, text]) => ({ ref, kind, title, text, ...(kind === 'chapter' && { manuscriptId: reach.id }) })),
+      ...items.map(([ref, kind, title, full, base]) => {
+        const kept = lines.includes(full) ? full : base && lines.includes(base) ? base : null;
+        return kept && { ref, kind, title, text: kept, ...(kind === 'chapter' && { manuscriptId: reach.id }) };
+      }).filter(Boolean),
     ] });
   }
   while (out.length > 1 && out.reduce((n, x) => n + x.text.length + 2, 0) > most) out.shift(); return { text: out.map((x) => x.text).join('\n\n'), items: out.flatMap((x) => x.items) };       // the oldest goes first
@@ -598,7 +619,7 @@ const settledAs = (e, c, state) => { Object.assign(e, { before: c.before, words:
 
 async function put(archiveDir, ms, id, got, was) {
   await apart(archiveDir, ms, async () => {
-    const r = await read(archiveDir, ms, id), novel = await novelOf(archiveDir, ms), reach = await reachOf(archiveDir, novel, r.about), { showFirst } = novel, selection = r.about.selectionOnly ? r.about : null, next = (list, sign) => sign + (1 + Math.max(0, ...list.map((x) => Number(x.id.slice(1)) || 0)));
+    const r = await read(archiveDir, ms, id), novel = await novelOf(archiveDir, ms), reach = await workReach(archiveDir, novel, r.about), { showFirst } = novel, selection = r.about.selectionOnly ? r.about : null, next = (list, sign) => sign + (1 + Math.max(0, ...list.map((x) => Number(x.id.slice(1)) || 0)));
     const moved = r.moved || [], since = (ref) => moved.reduce((x, [from, to]) => refNow(x, from, to), ref); if (r.moved) { was = new Map([...was].map(([ref, text]) => [since(ref), text])); for (const [from, to] of moved) { sharesNow(r, from, to); refsNow([...got.changes, ...got.pages, ...got.gone], from, to); } delete r.moved; }       // it read them under the names they had
     const chapters = new Map(), notes = new Map(), into = (map, key, e) => map.set(key, [...(map.get(key) || []), e]);
     for (const c of got.changes) {
