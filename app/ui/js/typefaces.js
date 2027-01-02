@@ -9,22 +9,42 @@ const privateFaces = new Map();
 // Heights of a lowercase x per 1000 units. Give the chosen cuts their own metrics,
 // leaving the very same files alone when a theme uses them in its drawings.
 const heights = [406.25, 453.125, 515.625, 468.75, 500, 453.125, 500, 562.5];
-let cuts;
-function adjusted(name) {
-  const sheet = document.querySelector('link[href$="fonts/fonts.css"]')?.sheet;
-  if (!sheet) return '"' + name + '"';
-  cuts ||= [...sheet.cssRules].filter(rule => rule instanceof CSSFontFaceRule);
-  const alias = 'Page ' + name;
-  const matches = cuts.filter(r => r.style.getPropertyValue('font-family').replace(/["']/g, '') === name);
-  if (!matches.length) return '"' + name + '"';
-  for (const rule of matches) {
-    const index = sheet.insertRule(rule.cssText, sheet.cssRules.length), style = sheet.cssRules[index].style;
-    style.setProperty('font-family', '"' + alias + '"');
-    style.setProperty('size-adjust', 47000 / heights[families.indexOf(name)] + '%');
-  }
-  return '"' + alias + '"';
-}
 const aliases = new Map();
+let warmed = false;
+/** Build all adjusted "Page …" @font-face aliases in one stylesheet write instead of mutating fonts.css per rule. */
+export function warmFaces() {
+  if (warmed) return;
+  const sheet = document.querySelector('link[href$="fonts/fonts.css"]')?.sheet;
+  if (!sheet) return;
+  warmed = true;
+  const byFamily = new Map();
+  for (const rule of sheet.cssRules) {
+    if (!(rule instanceof CSSFontFaceRule)) continue;
+    const raw = rule.style.getPropertyValue('font-family').replace(/["']/g, '');
+    if (!families.includes(raw)) continue;
+    let list = byFamily.get(raw);
+    if (!list) byFamily.set(raw, list = []);
+    list.push(rule.cssText);
+  }
+  const parts = [];
+  for (let i = 0; i < families.length; i++) {
+    const name = families[i], matches = byFamily.get(name);
+    if (!matches?.length) { aliases.set(name, '"' + name + '"'); continue; }
+    const alias = 'Page ' + name, adjust = (47000 / heights[i]) + '%';
+    aliases.set(name, '"' + alias + '"');
+    for (const css of matches) {
+      parts.push(css
+        .replace(/font-family:\s*[^;]+;/i, `font-family: "${alias}";`)
+        .replace(/\}\s*$/, ` size-adjust: ${adjust}; }`));
+    }
+  }
+  if (parts.length) {
+    const style = document.createElement('style');
+    style.id = 'ax-page-faces';
+    style.textContent = parts.join('\n');
+    document.head.append(style);
+  }
+}
 let tune = {};
 export function chosenFace(store, voice, book) {
   const special = book && store.get('face.book.' + book, null);
@@ -34,8 +54,8 @@ export function chosenFace(store, voice, book) {
 export const titleOf = id => privateFaces.get(id)?.name || (families.includes(id) ? id : 'As the theme');
 export function family(id) {
   if (families.includes(id)) {
-    if (!aliases.has(id)) aliases.set(id, adjusted(id));
-    return aliases.get(id);
+    if (!aliases.has(id)) warmFaces();
+    return aliases.get(id) || '"' + id + '"';
   }
   return privateFaces.get(id)?.family || '';
 }
