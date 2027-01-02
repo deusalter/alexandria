@@ -255,8 +255,9 @@ try {
   });
 
   await runner.check('pressing a land on the Atlas pencil sketch frames that land once Atlas stands and follows it to rest when unsettled', async () => {
-    // Delete any kept places so Atlas starts unsettled (layout must settle from scratch).
+    // Delete any kept places and cached sight pictures so Atlas starts unsettled from its pencil sketch.
     fs.rmSync(path.join(tmpArchive, '.alexandria', 'graph', 'atlas-places.json'), { force: true });
+    fs.rmSync(path.join(tmpArchive, '.alexandria', 'graph', 'sight'), { recursive: true, force: true });
     const o = await openHeld('atlas', { theme: 'proof', light: 'night', holdIframe: true });
     await o.page.waitForSelector('.gv-sketch[data-graph=atlas] g[data-land="Harbours"]');
     // Verify nested child land Soundings sits inside its parent Harbours in the unsettled sketch!
@@ -282,7 +283,7 @@ try {
     await o.page.waitForFunction(
       () => {
         const a = document.querySelector('#graph-host iframe')?.contentWindow?.graph?.atlas;
-        return a && !a.moving && !a.travels;
+        return a && !a.moving && !a.travels && a.tidied;
       },
       null,
       { timeout: 20000 },
