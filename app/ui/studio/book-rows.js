@@ -1,9 +1,9 @@
 // A whole work as one row of strokes, every row of a page to the same scale: All projects. The chapters stand as wide as
 // they are long, so a novel is visibly long and an essay short. The sentences are the front page's (GET …/gait) and are
 // asked for only as a row comes into view.
-import { marksOf } from './letter-card.js';
 import { drawMarks, drawPlanned, drawStrokes, penOf, refWordsOf, scaleOf, strokeWeight } from './strokes.js';
 
+const LETTER_MODULE = './letter-card.js'; // fetched only when a row is drawn, as the front page does
 const BESIDE = 12; // room at the left for a remark's mark beside the first chapter
 const PLANNED = 1200; // how many words a chapter not yet written takes up
 const FILLS = 6000; // from this many words on, the longest work fills the width; shorter ones do not spread over the page
@@ -101,7 +101,7 @@ export function bookRows({ api, rows, scroller }) {
       const row = waiting.shift(), { work } = row, at = `/api/manuscripts/${encodeURIComponent(work.id)}`;
       const stamp = stampOf(work);
       running++;
-      Promise.all([api(`${at}/gait`), api(`${at}/letters`).catch(() => null)]).then(([gait, letters]) => {
+      Promise.all([api(`${at}/gait`), api(`${at}/letters`).catch(() => null), import(LETTER_MODULE)]).then(([gait, letters, { marksOf }]) => {
         const sentences = new Map((gait?.chapters || []).map((c) => [Number(c.n), c.sentences || []]));
         kept.set(work.id, { stamp, sentences, marks: marksOf(letters?.letters || []) });
         if (!dead) drawRow(row, scaleNow);
