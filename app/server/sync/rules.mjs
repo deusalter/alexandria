@@ -9,7 +9,8 @@ import { nameOfWaiting } from '../memory/entry-rules.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { agentAccess, withoutHidden } from '../notes/privacy.mjs';
 import { sameName, wholeRef } from '../notes/same-name.mjs';
-import { detectGitConflictMarkers, parseConflictFilename } from './names.mjs';
+import { detectGitConflictMarkers, unwrapConflictFilename } from './names.mjs';
+import { knownComputerNames } from './pages.mjs';
 import { writeArchiveSettingsMark } from './archive-meta.mjs';
 
 export const RULES_REL = 'privacy/exclusions.json';
@@ -140,10 +141,11 @@ async function readAll(archiveDir) {
   }
   const copies = [];
   const names = await fs.readdir(dir).catch(() => []);
-  // The copy is one also when the file it was made from is away.
+  const knownHosts = names.length > 1 ? await knownComputerNames(archiveDir).catch(() => null) : null;
+  // The copy is one also when the file it was made from is away, and through chains of copies.
   const beside = [...names, NAME];
   for (const name of names) {
-    if (name === NAME || !name.endsWith('.json') || parseConflictFilename(name, beside, { allowAmbiguous: true })?.originalName !== NAME) continue;
+    if (name === NAME || !name.endsWith('.json') || unwrapConflictFilename(name, beside, { allowAmbiguous: true, knownHosts })?.originalName !== NAME) continue;
     try {
       const other = parsed(await fs.readFile(path.join(dir, name), 'utf8'));
       if (!isObject(other)) continue;

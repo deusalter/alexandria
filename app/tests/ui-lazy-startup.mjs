@@ -93,8 +93,7 @@ try {
       await settle(page);
       assert.ok(asked.includes('/ui/css/your-reading.css'), 'your-reading.css must be loaded');
       assert.deepEqual(asked.filter(p => /\/css\/(settings|backup|projects|home|press|bringin|page|desk)\.css$/.test(p)), []);
-      const missed = (await missing(page)).filter(r => !/^css\/team\.css: html\b/.test(r));
-      assert.deepEqual(missed, []);
+      assert.deepEqual(await missing(page), []);
     } finally {
       await ctx.close();
     }

@@ -219,7 +219,7 @@ export function restOnRows(el, plan) {
   const short = () => goal !== null && (down ? goal - el.scrollTop : el.scrollTop - goal) > 2; // short: it is not yet where the wheel asked it to go
   const hold = () => { still(); goal = null; was = el.scrollTop; };
   on('wheel', (e) => {
-    if (!e.deltaY || e.ctrlKey) return;
+    if (!e.deltaY || e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
     // A notch that comes while it glides goes a row beyond where that glide was going: by its own 100 px it might not pass it.
     const broke = glides && Math.abs(e.deltaY) >= 50 && e.deltaY > 0 === down;
     still(); const p = plan(); if (goal === null || lay !== p) { goal = was; lay = p; }

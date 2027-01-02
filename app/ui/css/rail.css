@@ -5,7 +5,7 @@
    Every one of the eleven themes draws this column in its own material, never a generic grey panel. */
 
 /* Inactive in top-bar mode */
-html:not([data-nav="left"]) :is(#rail-fold, #rail-here, #rail-edge, #rail-resize, #rail-face, #win-drag, .rail-resume, .rail-fill) { display: none !important; }
+html:not([data-nav="left"]) :is(#rail-fold, #rail-here, #rail-edge, #rail-resize, #rail-face, #win-drag, .rail-resume, .rail-fill, .rail-morning) { display: none !important; }
 
 /* ---------- Base left column geometry ---------- */
 html[data-nav="left"] {
@@ -61,7 +61,8 @@ html[data-nav="left"] #hand { top: var(--bar-h); }
 html[data-nav="left"] .summon.composer.summon-bar,
 html[data-nav="left"] .summon.changed.summon-bar { top: calc(var(--bar-h) + var(--s-4)); }
 html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) #toast,
-html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .summon.changed.summon-bar {
+html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .summon.changed.summon-bar,
+html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .try-bar {
   left: calc(var(--rail-w) + (100vw - var(--rail-w)) / 2);
   max-width: min(calc(760 * var(--u)), calc(100vw - var(--rail-w) - 2 * var(--edge)));
 }
@@ -121,7 +122,7 @@ html[data-nav="left"] #head {
   transform: translateX(0);
   transition: transform var(--m-2) var(--ease), opacity var(--m-2) var(--ease), box-shadow var(--m-2) var(--ease);
 }
-html[data-nav="left"] #head > :where(:not(#rail-face):not(#skip):not(#rail-resize)) {
+html[data-nav="left"] #head > :not(#rail-face):not(#skip):not(#rail-resize) {
   position: relative;
   z-index: 2;
 }
@@ -312,7 +313,8 @@ html[data-nav="left"] #rail-edge:focus-visible svg {
 }
 html[data-nav="left"][data-rail-peek="true"] #rail-edge svg,
 html[data-nav="left"].book-pages #rail-edge svg,
-html[data-nav="left"] body.only-page #rail-edge svg {
+html[data-nav="left"] body.only-page #rail-edge svg,
+html[data-nav="left"] body:has(.desk-beside.whole:not([hidden])) #rail-edge svg {   /* what stands beside a draft covers all of a small window */
   display: none;
 }
 html[data-nav="left"] body:is(.writing, .quiet, .chrome-quiet, .book-away) #rail-edge:not(:hover):not(:focus-visible) svg {
@@ -379,7 +381,7 @@ html[data-nav="left"] #head .wordmark {
   margin: 0;
   padding: 0 calc(var(--rail-pad) + 32 * var(--u)) 0 calc(var(--rail-pad) + 54 * var(--u));
   font-size: min(var(--t-4), 6.4cqi);
-  line-height: 1;
+  line-height: 1.42;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: clip;
@@ -424,24 +426,36 @@ html[data-nav="left"] #places {
   padding: 0 var(--s-2) var(--s-3);
   border-bottom: 1px solid color-mix(in srgb, currentColor 16%, transparent);
 }
-html[data-nav="left"] #places .place {
+html[data-nav="left"] #places .place,
+html[data-nav="left"] #places .rail-morning {
+  position: relative;
+  display: flex;
+  align-items: center;
   grid-column: 1;
   height: 100%;
   padding: 0 calc(var(--rail-pad) - var(--s-2));
   margin: 0;
+  font-style: var(--bar-style, normal);
+  font-weight: var(--bar-weight, 400);
   font-size: var(--bar-t, var(--t-3));
+  letter-spacing: var(--bar-track, 0);
+  text-transform: var(--bar-case, none);
+  color: inherit;
+  transition: background-color var(--m-1);
 }
-html[data-nav="left"] #places .place[href="#library"] { grid-row: 1; grid-column: 1 / -1; }
-html[data-nav="left"] #places .place[href="#reader"] { grid-row: 2; grid-column: 1; }
+html[data-nav="left"] #places .rail-morning:hover { background: var(--wash-1); }
+html[data-nav="left"] #places .rail-morning { grid-row: 1; grid-column: 1 / -1; }
+html[data-nav="left"] #places .place[href="#library"] { grid-row: 2; grid-column: 1 / -1; }
+html[data-nav="left"] #places .place[href="#reader"] { grid-row: 3; grid-column: 1; }
 html[data-nav="left"] #places [data-resume="reader"],
-html[data-nav="left"] #places [data-fill="reader"] { grid-row: 2; grid-column: 2; }
-html[data-nav="left"] #places .place[href="#studio"] { grid-row: 3; grid-column: 1; }
+html[data-nav="left"] #places [data-fill="reader"] { grid-row: 3; grid-column: 2; }
+html[data-nav="left"] #places .place[href="#studio"] { grid-row: 4; grid-column: 1; }
 html[data-nav="left"] #places [data-resume="studio"],
-html[data-nav="left"] #places [data-fill="studio"] { grid-row: 3; grid-column: 2; }
-html[data-nav="left"] #places .place[href="#human-memory"] { grid-row: 4; grid-column: 1; }
+html[data-nav="left"] #places [data-fill="studio"] { grid-row: 4; grid-column: 2; }
+html[data-nav="left"] #places .place[href="#human-memory"] { grid-row: 5; grid-column: 1; }
 html[data-nav="left"] #places [data-resume="human-memory"],
-html[data-nav="left"] #places [data-fill="human-memory"] { grid-row: 4; grid-column: 2; }
-html[data-nav="left"] #places .place[href="#graph"] { grid-row: 5; grid-column: 1 / -1; }
+html[data-nav="left"] #places [data-fill="human-memory"] { grid-row: 5; grid-column: 2; }
+html[data-nav="left"] #places .place[href="#graph"] { grid-row: 6; grid-column: 1 / -1; }
 html[data-nav="left"] #places .place.apart {
   margin-left: 0;
   margin-top: 0;
@@ -503,15 +517,20 @@ html[data-nav="left"] #places .place:has(+ .rail-resume[hidden] + .rail-fill:hov
 }
 /* Active place mark runs vertically along the left edge instead of underlining horizontally */
 html[data-nav="left"] .place.here::after,
+html[data-nav="left"] .rail-morning.here::after,
 html[data-nav="left"] .tool.here::after {
+  content: "";
+  position: absolute;
   left: 0;
   right: auto;
   top: calc(6 * var(--u));
   bottom: calc(6 * var(--u));
   width: calc(3 * var(--u));
   height: auto;
+  background: var(--bar-mark, var(--accent));
 }
-html[data-nav="left"] .place.here {
+html[data-nav="left"] .place.here,
+html[data-nav="left"] .rail-morning.here {
   background: var(--wash-1);
 }
 
@@ -535,7 +554,11 @@ html[data-nav="left"] .rh-title {
   font: var(--title-style) var(--title-weight) var(--t-4)/1.2 var(--f-display);
   color: inherit;
   overflow-wrap: anywhere;
-  text-wrap: balance;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 html[data-nav="left"] .rh-title-link {
   display: block;
@@ -641,12 +664,12 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-book-
   padding: 0;
   margin: 0;
   background: transparent;
-  overflow-wrap: break-word;
-  word-break: normal;
+  overflow-wrap: anywhere;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  text-overflow: ellipsis;
 }
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-book-home:hover {
   background: var(--wash-1);
@@ -670,6 +693,8 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row {
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row.chapter {
   font-size: var(--t-2);
   gap: var(--s-2);
+  min-width: 0;
+  overflow: hidden;
 }
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row.chapter .pp-n {
   position: static;
@@ -679,12 +704,15 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row.c
   text-align: left;
   font-size: var(--t-1);
 }
-html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row.chapter .pp-t {
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row.chapter .pp-t,
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row.part .pp-t {
+  min-width: 0;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  overflow-wrap: break-word;
+  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row .pp-more {
   display: none;
@@ -695,6 +723,7 @@ html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row:i
   pointer-events: auto;
 }
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-w {
+  flex: none;
   font-size: var(--t-1);
 }
 html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-end {
@@ -740,12 +769,14 @@ html[data-nav="left"] #rail-here.is-studio .rh-tools-grid {
   gap: 0;
 }
 html[data-nav="left"] #rail-here.is-studio .rh-tools-grid .rh-item {
+  display: block;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  padding-inline: calc(var(--rail-pad) - var(--s-2)) var(--s-1);
 }
 html[data-nav="left"] #rail-here.is-studio .rh-tools-grid .rh-item:nth-child(even) {
-  padding-left: var(--s-2);
+  padding-inline: var(--s-1) calc(var(--rail-pad) - var(--s-2));
 }
 html[data-nav="left"] #rail-here.is-studio .rh-proj-list {
   display: flex;
@@ -776,6 +807,7 @@ html[data-nav="left"] .rh-item {
   align-items: baseline;
   gap: var(--s-2);
   width: 100%;
+  min-width: 0;
   min-height: calc(30 * var(--u));
   padding: calc(5 * var(--u)) calc(var(--rail-pad) - var(--s-2));
   text-align: left;
@@ -784,6 +816,14 @@ html[data-nav="left"] .rh-item {
   color: inherit;
   overflow-wrap: anywhere;
   transition: background-color var(--m-1);
+}
+html[data-nav="left"] .rh-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  unicode-bidi: plaintext;
 }
 html[data-nav="left"] .rh-item:hover { background: var(--wash-1); }
 html[data-nav="left"] .rh-item.on { background: var(--wash-1); }
@@ -813,7 +853,17 @@ html[data-nav="left"] .rh-ch-n {
   color: var(--soft);
   font-variant-numeric: oldstyle-nums tabular-nums;
 }
-html[data-nav="left"] .rh-ch-t { flex: 1; min-width: 0; overflow-wrap: break-word; }
+html[data-nav="left"] .rh-ch-t {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+}
 html[data-nav="left"] .rh-bar {
   position: absolute;
   left: calc(var(--rail-pad) - var(--s-2));
@@ -1269,6 +1319,28 @@ html[data-nav="left"] #win-drag {
   html[data-nav="left"] .rh-foot { padding: var(--s-1) var(--rail-pad); }
   html[data-nav="left"] #tools { padding-top: var(--s-2); }
 }
+
+/* Compact vertical rhythm when interface type size is large relative to window height (e.g. 150%-200% zoom) */
+html.low-window[data-nav="left"] #head { padding: var(--s-2) 0 var(--s-1); }
+html.low-window[data-nav="left"] .rail-bar { min-height: calc(30 * var(--u)); }
+html.low-window[data-nav="left"] #places { margin-top: var(--s-1); padding-bottom: var(--s-1); grid-auto-rows: calc(25 * var(--u)); }
+html.low-window[data-nav="left"] #places .place { height: 100%; }
+html.low-window[data-nav="left"] #rail-here { padding-top: var(--s-1); }
+html.low-window[data-nav="left"] .rh-head { padding-bottom: var(--s-1); }
+html.low-window[data-nav="left"] .rh-title,
+html.low-window[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-book-home,
+html.low-window[data-nav="left"] .rh-ch-t,
+html.low-window[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row.chapter .pp-t {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  -webkit-line-clamp: unset;
+}
+html.low-window[data-nav="left"] #rail-here.is-studio .rh-pinned { max-height: 36%; padding-block: var(--s-1); }
+html.low-window[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row { padding-block: calc(3 * var(--u)); }
+html.low-window[data-nav="left"] .rh-item { min-height: calc(22 * var(--u)); padding-block: calc(2 * var(--u)); }
+html.low-window[data-nav="left"] #tools { padding-top: var(--s-1); }
 
 /* ---------- High Contrast & Reduced Motion ---------- */
 @media (forced-colors: active) {
