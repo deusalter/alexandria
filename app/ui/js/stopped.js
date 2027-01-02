@@ -8,9 +8,7 @@ const chapterHasWords = (c, proseOf = null) => {
   return (c.words || 0) > 0 || Boolean(c.hasFullText);
 };
 
-/** Saved chapter for a manuscript from `place.<id>` or `last.studio` (whichever is newer), or null.
-    When `preferWords` is true and any chapter has words, an empty saved chapter is skipped so
-    the front page, bar, and Continue stay on a drafted chapter. */
+/** Saved chapter for a manuscript from `place.<id>` or `last.studio` (whichever is newer), or null. */
 export function savedChapterOf(ms, store, { chapters = ms?.chapters || [], proseOf = null, preferWords = true } = {}) {
   if (!ms || !chapters.length) return null;
   const withWords = preferWords ? chapters.filter((c) => chapterHasWords(c, proseOf)) : [];
@@ -27,9 +25,7 @@ export function savedChapterOf(ms, store, { chapters = ms?.chapters || [], prose
   return placeCh || lastCh || null;
 }
 
-/** Single source for which chapter of a manuscript is "where you stopped":
-    shared by the front page, the left bar's word beside Studio, Write, and All projects.
-    Never mutates store. */
+/** Single source for which chapter of a manuscript is "where you stopped". Never mutates store. */
 export function stoppedChapterOf(ms, store, { chapters = ms?.chapters || [], proseOf = null } = {}) {
   if (!ms || !chapters.length) return null;
   const saved = savedChapterOf(ms, store, { chapters, proseOf, preferWords: true });

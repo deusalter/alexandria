@@ -1,5 +1,6 @@
 // Pure plain-text citation formatting for chapter excerpts shown outside the editor
-// (Studio front page, All projects, Days, Versions, Search, Morning). Zero DOM dependencies.
+// (Studio, All projects, Days, Versions, Search, Morning). Zero DOM dependencies.
+// Only formats keys that match a real source on file; never invents an author name from a key.
 
 const LOCATOR_LABEL_PATTERNS = [
   [/^(pp\.|pages)\s*/i, 'page'],
@@ -39,8 +40,45 @@ const LOCATOR_UNIT_SRC =
 
 const LOCATOR_LIST_RE = new RegExp(`^(${LOCATOR_UNIT_SRC}(?:\\s*,\\s*${LOCATOR_UNIT_SRC})*)(?:\\s*,\\s*(.*))?$`);
 const BRACKET_KEY_RE = /^([\s\S]*?)(?:^|(?<=[\s(\[]))(-?)@(?:([\p{L}\p{N}_][\p{L}\p{M}\p{N}_.:+#$%&*/<>?~-]*[\p{L}\p{M}\p{N}_]|[\p{L}\p{N}_])|\{([^}\r\n]+)\})([\s\S]*)$/u;
-const CITE_CLUSTER_RE = /\[(?:[^\[\]\n]*?\s)?-?@[^\[\]\n]+\]/g;
+// Skip inline code spans (`...`), escaped brackets (\[), and wikilinks ([[...]]) before matching bracketed citations.
+const CITE_SCAN_RE = /(`+)[\s\S]*?\1|\\\[|\[\[[^\]]*\]\]|\[(?:[^\[\]\n]*?\s)?-?@[^\[\]\n]+\]/g;
 const PARTICLES = new Set(['de', 'del', 'della', 'di', 'da', 'la', 'le', 'du', 'des', 'van', 'von', 'der', 'den', 'ter', 'ten', 'al', 'el', 'ibn', 'bin']);
+
+let cachedSourcesIndex = null;
+let sourcesInflight = null;
+
+/** Return the in-memory cached source index loaded from /api/sources, or null if not yet loaded. */
+export function getCachedSourcesIndex() {
+  return cachedSourcesIndex;
+}
+
+/** Seed or replace the shared cached source index. */
+export function setCachedSourcesIndex(sources) {
+  cachedSourcesIndex = buildSourceIndex(sources);
+  return cachedSourcesIndex;
+}
+
+/** Clear the cached source index (e.g. when sources or the archive change). */
+export function invalidateSourcesIndex() {
+  cachedSourcesIndex = null;
+  sourcesInflight = null;
+}
+
+/** Load /api/sources once and cache the lookup index for all screens outside the editor. */
+export function loadSourcesIndex(apiFn) {
+  if (cachedSourcesIndex) return Promise.resolve(cachedSourcesIndex);
+  if (typeof apiFn !== 'function') return Promise.resolve(null);
+  if (!sourcesInflight) {
+    sourcesInflight = Promise.resolve(apiFn('GET', '/api/sources'))
+      .then((res) => {
+        cachedSourcesIndex = buildSourceIndex(res);
+        return cachedSourcesIndex;
+      })
+      .catch(() => null)
+      .finally(() => { sourcesInflight = null; });
+  }
+  return sourcesInflight;
+}
 
 function parseLocatorAndSuffix(afterKeyRaw) {
   let rest = String(afterKeyRaw || '').trim();
@@ -81,7 +119,7 @@ function parseClusterSegment(segment) {
   const key = (m[3] || m[4] || '').trim();
   if (!key) return null;
   const { locator, label, suffix } = parseLocatorAndSuffix(m[5] || '');
-  return { key, prefix, suffix, locator, label, suppressAuthor };
+  return { key, prefix, suffix, locator, label, suppressAuthor, rawSegment: s };
 }
 
 /** Build a case-insensitive lookup map from a list/map/API response of CSL sources. */
@@ -160,39 +198,14 @@ function yearFromSource(src) {
   return m ? m[1] : raw;
 }
 
-function titleWord(word, index) {
-  if (!word) return '';
-  const lower = word.toLowerCase();
-  if (index > 0 && PARTICLES.has(lower)) return lower;
-  if (/^[A-Z0-9]{2,5}$/.test(word)) return word;
-  return lower[0].toUpperCase() + lower.slice(1);
-}
-
-function authorYearFromKey(key) {
-  const raw = String(key || '').trim();
-  if (!raw) return { author: '', year: '' };
-  const expanded = raw.replace(/([\p{L}])(\d{4}[a-z]?)$/u, '$1-$2');
-  const tokens = expanded.split(/[-_:/\s]+/).filter(Boolean);
-  let yearIdx = -1;
-  for (let i = tokens.length - 1; i >= 0; i--) {
-    if (/^\d{4}[a-z]?$/i.test(tokens[i])) { yearIdx = i; break; }
-  }
-  const year = yearIdx >= 0 ? tokens[yearIdx] : '';
-  const nameTokens = yearIdx > 0 ? tokens.slice(0, yearIdx) : yearIdx === 0 ? tokens.slice(1) : tokens;
-  const author = nameTokens.map((w, idx) => titleWord(w, idx)).join(' ');
-  return { author: author || raw, year };
-}
-
-function formatItem(item, index) {
-  const src = index?.get(item.key.toLowerCase()) || null;
-  const { author, year } = src
-    ? { author: authorFromSource(src) || authorYearFromKey(item.key).author, year: yearFromSource(src) }
-    : authorYearFromKey(item.key);
-
+function formatKnownItem(item, src) {
+  const author = authorFromSource(src);
+  const year = yearFromSource(src);
   const parts = [];
   if (!item.suppressAuthor && author) parts.push(author);
   if (year) parts.push(year);
   if (!parts.length && author) parts.push(author);
+  if (!parts.length) return null;
   if (item.locator) {
     parts.push(item.label && item.label !== 'page' ? `${item.label} ${item.locator}` : item.locator);
   }
@@ -203,31 +216,45 @@ function formatItem(item, index) {
 }
 
 /**
- * Format a single bracketed Pandoc citation (e.g. "[@thoreau-1854, 31]") as it reads on the page:
- * "(Thoreau, 1854, 31)". Returns the input unchanged if it is not a citation cluster.
+ * Format a single bracketed Pandoc citation (e.g. "[@thoreau-walden-1854, 31]") as it reads on the page:
+ * "(Thoreau, 1854, 31)". Only formats items whose key matches a real source on file; unknown keys or
+ * unloaded sources are left as they were written and never guessed from the key.
  */
 export function formatCitationText(raw, sources = null) {
   const s = String(raw || '');
   if (!s.startsWith('[') || !s.endsWith(']') || !s.includes('@')) return s;
+  const index = buildSourceIndex(sources || cachedSourcesIndex);
+  if (!index || !index.size) return s;
   const inner = s.slice(1, -1).trim();
   if (!inner) return s;
   const segments = inner.split(';').map((seg) => seg.trim()).filter(Boolean);
   if (!segments.length) return s;
   const parsed = segments.map(parseClusterSegment);
   if (parsed.some((p) => !p)) return s;
-  const index = buildSourceIndex(sources);
-  return `(${parsed.map((item) => formatItem(item, index)).join('; ')})`;
+  let matchedAny = false;
+  const formatted = parsed.map((item) => {
+    const src = index.get(item.key.toLowerCase()) || null;
+    if (!src) return item.rawSegment;
+    const text = formatKnownItem(item, src);
+    if (!text) return item.rawSegment;
+    matchedAny = true;
+    return text;
+  });
+  return matchedAny ? `(${formatted.join('; ')})` : s;
 }
 
 /**
- * Replace all bracketed Pandoc citations inside plain text with their readable form
- * "(Author, year, page)", leaving markdown links "[...](...)" untouched.
+ * Replace bracketed Pandoc citations inside plain text with their readable form "(Author, year, page)"
+ * whenever the key matches a real source on file. Leaves markdown links "[...](...)", inline code
+ * "`...`", escaped brackets "\[@...]", wikilinks "[[...]]", and unknown keys untouched.
  */
 export function replaceCitationsInText(text, sources = null) {
   const s = String(text || '');
   if (!s || !s.includes('@') || !s.includes('[')) return s;
-  const index = buildSourceIndex(sources);
-  return s.replace(CITE_CLUSTER_RE, (match, offset, full) => {
+  const index = buildSourceIndex(sources || cachedSourcesIndex);
+  if (!index || !index.size) return s;
+  return s.replace(CITE_SCAN_RE, (match, _ticks, offset, full) => {
+    if (match[0] === '`' || match[0] === '\\' || match.startsWith('[[')) return match;
     if (full[offset + match.length] === '(') return match;
     return formatCitationText(match, index);
   });
