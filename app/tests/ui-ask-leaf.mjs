@@ -201,9 +201,20 @@ try {
       const hr = head.getBoundingClientRect();
       const overlapsHead = lr.left < hr.right - 1 && lr.right > hr.left + 1;
       const side = leaf.dataset.side;
+      const root = document.documentElement;
+      const diag = {
+        nav: root.dataset.nav,
+        rail: root.dataset.rail,
+        folded: root.dataset.railFolded,
+        peek: root.dataset.railPeek,
+        bookPages: root.classList.contains('book-pages'),
+        peekW: root.style.getPropertyValue('--rail-peek-w'),
+        colLeft: Math.round(document.querySelector('.book.turned .column')?.getBoundingClientRect().left || 0),
+        headW: Math.round(hr.width),
+      };
       peekRail(false);
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      return { overlapsHead, side, leafLeft: Math.round(lr.left), headRight: Math.round(hr.right) };
+      return { overlapsHead, side, leafLeft: Math.round(lr.left), headRight: Math.round(hr.right), diag };
     });
     assert.equal(movedClear.overlapsHead, false, `Ask leaf must move clear when left bar comes out: ${JSON.stringify(movedClear)}`);
     assert.equal(movedClear.side, 'margin', `With left bar open over left margin at 1920, leaf takes the other outer margin: ${JSON.stringify(movedClear)}`);
