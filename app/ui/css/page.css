@@ -349,8 +349,16 @@ html[data-light=night] .leaf-edge-poly { stroke: color-mix(in srgb, var(--ink) 2
 .leaf-crease-line { fill: none; stroke: color-mix(in srgb, var(--leaf-back) 68%, #000); stroke-width: 2.6px; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 html[data-light=night] .leaf-crease-line { stroke: color-mix(in srgb, var(--leaf-back) 38%, #000); }
 
+/* Resting notes and signs in a margin step aside softly whenever a floating leaf stands there. */
+.book .margin > :is(.note, .gloss, .fnote, .ex-sign, .cf) { transition: transform var(--m-1, 120ms) var(--ease), opacity var(--m-1, 120ms) var(--ease); }
+.book .margin > .leaf-shifted { transform: translate3d(0, var(--leaf-dy, 0px), 0); }
+.book .margin > .leaf-aside { opacity: 0 !important; pointer-events: none !important; transform: translate3d(0, 4px, 0) scale(.98); }
+.book:has(.margin.left > :is(.leaf-aside, .leaf-shifted)) .tether.on-left,
+.book:has(.margin.right > :is(.leaf-aside, .leaf-shifted)) .tether.on-right { opacity: 0; transition: opacity var(--m-1, 120ms) var(--ease); }
+@media (prefers-reduced-motion: reduce) { .book .margin > :is(.note, .gloss, .fnote, .ex-sign, .cf) { transition: none; } }
+
 /* The next chapter follows on. Its opening is as tall as when it stands alone, or it would move when the one above arrives. */
-.book.scrolled { padding-bottom: calc(var(--line) * 2); }
+.book.scrolled { padding-bottom: calc(var(--line) * 2 + 24 * var(--u, 1px)); }
 
 /* The foot: where you are, and four words that leave while you read. */
 .reader-place { height: 100%; }
@@ -358,7 +366,7 @@ html[data-light=night] .leaf-crease-line { stroke: color-mix(in srgb, var(--leaf
 .wait-name { font-family: var(--f-display); font-weight: var(--title-weight, 400); font-style: var(--title-style, normal); font-size: var(--t-5); line-height: 1.2; max-width: 24em; text-wrap: balance; } .wait-whose { font-family: var(--f-text); font-style: italic; font-size: var(--t-3); opacity: .75; }
 .book:not(.reading-now) .furniture > .at-edge { display: none; }
 .reading-host { position: relative; height: 100%; overflow: hidden; --u: calc(0.0625rem * var(--ax-scale, 1)); }
-.reading-host > .page-run { height: calc(100% - 48 * var(--u, 1px)); overflow: hidden auto; overflow-anchor: none; outline: none; }
+.reading-host > .page-run { height: calc(100% - 56 * var(--u, 1px)); overflow: hidden auto; overflow-anchor: none; outline: none; }
 /* The words end softly at the foot, and under the bar once they have gone past it. */
 @property --fade-top { syntax: '<length>'; inherits: false; initial-value: 0px; } @property --m { syntax: '*'; inherits: false; }   /* neither is handed down: a chapter has thousands of words to hand it to */
 .reading-host > .page-run, .desk-host > .page.writing-page { --m: linear-gradient(transparent, #000 var(--fade-top), #000 calc(100% - var(--page-fade, 30px) - var(--fade-end)), transparent calc(100% - var(--fade-end))); -webkit-mask-image: var(--m); mask-image: var(--m); transition: --fade-top var(--m-2, 240ms) var(--ease), --fade-end var(--m-1, 120ms) var(--ease); }

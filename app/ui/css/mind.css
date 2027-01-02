@@ -1414,10 +1414,38 @@ html[data-theme=engine] .nb .pe-ray { display: none; } /* the years stand there 
 .at-leaf.dl-leaf.is-narrow .dl-foot .mbt { font-size: var(--t-1); height: calc(28 * var(--u)); min-height: calc(28 * var(--u)); }
 .at-leaf.dl-leaf.is-narrow .dl-foot .dl-more-tray { gap: 0 var(--s-2); }
 .qk-leaf .qk-q { overflow-wrap: anywhere; }
-.at-leaf.qk-leaf.is-narrow > .lf-body { padding: var(--s-2) var(--s-3); }
+.at-leaf.qk-leaf.is-narrow.lf-untitled > .lf-head {
+  position: static;
+  padding: var(--s-1) var(--s-1) 0 var(--s-3);
+  justify-content: flex-end;
+  min-height: 0;
+}
+.at-leaf.qk-leaf.is-narrow.lf-untitled > .lf-head > .lf-close {
+  min-width: calc(32 * var(--u));
+  min-height: calc(32 * var(--u));
+}
+.at-leaf.qk-leaf.is-narrow > .lf-body { padding: 0 var(--s-3) var(--s-2); min-height: 0; }
 .at-leaf.qk-leaf.is-narrow > .lf-foot { padding: 0 var(--s-3) var(--s-2); }
 .at-leaf.qk-leaf.is-narrow :is(.qk-line, .qk-ans) { font-size: var(--t-2); line-height: 1.45; }
-.at-leaf.qk-leaf.is-narrow .qk-q { padding-inline-end: calc(24 * var(--u)); }
+.at-leaf.qk-leaf.is-narrow .qk-form {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--s-1);
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.at-leaf.qk-leaf.is-narrow .qk-line {
+  width: 100%;
+  border-bottom: 1px solid var(--rule);
+  padding: var(--s-1) 0;
+}
+.at-leaf.qk-leaf.is-narrow .qk-line:focus { border-bottom-color: var(--focus, var(--accent)); }
+.at-leaf.qk-leaf.is-narrow .qk-send {
+  align-self: flex-start;
+  padding-inline: 0;
+  min-height: calc(30 * var(--u));
+}
+.at-leaf.qk-leaf.is-narrow .qk-q { padding-inline-end: 0; }
 .at-leaf.qk-leaf.is-narrow .qk-foot { gap: var(--s-1) var(--s-2); }
 .at-leaf.qk-leaf.is-narrow .qk-acts { flex-wrap: wrap; margin-left: 0; gap: 0 var(--s-2); }
 .at-leaf.qk-leaf.is-narrow .qk-acts .mbt { font-size: var(--t-1); height: calc(26 * var(--u)); padding-inline: 0; }
@@ -1516,6 +1544,12 @@ html :is(.ex-card, .ex-leaf, .ex-leaf > .lf-body):focus { outline: none !importa
 }
 .ex-foot[hidden] { display: none; }
 .ex-leaf > .lf-foot { flex-direction: column; align-items: stretch; gap: var(--s-2); }
+.at-leaf.ex-leaf.is-narrow > .lf-head { padding: var(--s-2) var(--s-2) var(--s-1) var(--s-3); }
+.at-leaf.ex-leaf.is-narrow > .lf-body { padding: var(--s-2) var(--s-3); font-size: var(--t-2); line-height: 1.48; }
+.at-leaf.ex-leaf.is-narrow > .lf-foot { padding: var(--s-2) var(--s-3); }
+.at-leaf.ex-leaf.is-narrow .ex-acts { flex-wrap: wrap; gap: var(--s-1) var(--s-3); }
+.at-leaf.ex-leaf.is-narrow .ex-follow { flex-basis: 100%; }
+.at-leaf.ex-leaf.is-narrow .ex-sig { font-size: var(--t-1); flex-wrap: wrap; }
 .ex-acts { display: flex; align-items: center; gap: var(--s-3); width: 100%; }
 :is(.ex-more, .ex-keep) {
   appearance: none; border: 0; background: none; padding: var(--s-1) 0;

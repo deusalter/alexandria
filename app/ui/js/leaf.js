@@ -65,6 +65,172 @@ export function openLeaf(o = {}) {
   }
   const from = o.from !== undefined ? o.from : document.activeElement;
   let isOpen = true, expanded = false, dragged = false, chosenSide = null, sideLocked = false, dragPos = null;
+  const asideItems = new Set();
+
+  function restoreAside() {
+    for (const item of asideItems) {
+      item.classList.remove('leaf-aside', 'leaf-shifted');
+      item.style.removeProperty('--leaf-dy');
+    }
+    asideItems.clear();
+  }
+
+  const isFocusedItem = (node) => Boolean(
+    node && (node === document.activeElement || node.contains(document.activeElement) || node.matches?.(':focus-within, .held'))
+  );
+
+  function focusedMarginItem() {
+    const ae = document.activeElement;
+    if (!ae || el.contains(ae)) return null;
+    const item = ae.closest?.('.book .margin > *');
+    if (!item || item.hidden || item === el || item.contains(el)) return null;
+    return item;
+  }
+
+  let dodgedForFocus = false;
+
+  function dodgeFocusedMargin(focused) {
+    if (!isOpen || !el.isConnected || el.hidden || dragged || !focused?.isConnected) return false;
+    const fr = focused.getBoundingClientRect();
+    const lr = el.getBoundingClientRect();
+    if (fr.width <= 0 || fr.height <= 0 || lr.width <= 0 || lr.height <= 0) return false;
+    const sc = scaleOf();
+    const gap = Math.round(12 * sc);
+    const overlaps = !(lr.bottom + gap <= fr.top || lr.top >= fr.bottom + gap || lr.right + gap <= fr.left || lr.left >= fr.right + gap);
+    if (!overlaps) return false;
+
+    const vp = viewportEdges();
+    const box = safeBounds();
+    const boxH = box.bottom - box.top;
+    const vhCap = o.fullHeight ? boxH : (o.maxHeight ? o.maxHeight * sc : Math.round(innerHeight * 0.6));
+    const fullCap = Math.max(MIN_H, Math.min(vhCap, boxH));
+    const minBand = Math.min(lr.height, Math.round(180 * sc));
+
+    // 1. Stay in the same margin below or above the focused note when there is comfortable room.
+    const belowTop = fr.bottom + gap;
+    const belowRoom = box.bottom - belowTop;
+    const aboveBot = fr.top - gap;
+    const aboveRoom = aboveBot - box.top;
+    if (Math.max(belowRoom, aboveRoom) >= minBand) {
+      const useBelow = belowRoom >= lr.height || belowRoom >= aboveRoom;
+      const room = Math.floor(useBelow ? belowRoom : aboveRoom);
+      const snapped = applyMaxHeight(Math.min(fullCap, room), sc);
+      const actualH = Math.min(el.offsetHeight || lr.height, snapped);
+      const y = useBelow
+        ? Math.round(clamp(belowTop, box.top, Math.max(box.top, box.bottom - actualH)))
+        : Math.round(clamp(aboveBot - actualH, box.top, Math.max(box.top, box.bottom - actualH)));
+      el.style.top = y + 'px';
+      dodgedForFocus = true;
+      syncScrollFade();
+      syncMarginAside({ noDodge: true });
+      return true;
+    }
+
+    // 2. Otherwise move to the opposite outer margin (or facing page on narrow spreads, or beside the margin in scrolled mode).
+    const margin = focused.closest('.margin');
+    const onLeft = Boolean(margin?.classList.contains('left'));
+    const book = margin?.closest('.book') || document.querySelector('.book');
+    const col = book?.querySelector('.column');
+    const colRect = col?.getBoundingClientRect();
+    const turning = document.querySelector('.reading-host.turning');
+    const spread = turning?.querySelector('.book.turned.spread');
+    const hRect = spread ? turning.getBoundingClientRect() : null;
+    const isSpread = Boolean(hRect && hRect.width >= 2 * MIN_W + 4 * EDGE);
+    const prefW = o.width ? o.width * sc : (expanded ? EXPANDED_W : COMPACT_W) * sc;
+
+    let destL = 0, destR = 0, destNarrow = false;
+    if (colRect) {
+      const oppL = onLeft ? colRect.right + gap : vp.left;
+      const oppR = onLeft ? vp.right : colRect.left - gap;
+      if (oppR - oppL >= NARROW_MARGIN_W) {
+        destL = oppL; destR = oppR; destNarrow = true;
+      }
+    }
+    if (destR - destL < MIN_W && isSpread && hRect) {
+      const mid = hRect.left + hRect.width / 2;
+      const fL = onLeft ? mid + EDGE : Math.max(vp.left, hRect.left + EDGE);
+      const fR = onLeft ? Math.min(vp.right, hRect.right - EDGE) : mid - EDGE;
+      if (fR - fL >= MIN_W) { destL = fL; destR = fR; destNarrow = false; }
+    }
+    if (destR - destL < MIN_W) {
+      destL = onLeft ? Math.min(vp.right - MIN_W, fr.right + gap) : vp.left;
+      destR = onLeft ? vp.right : Math.max(vp.left + MIN_W, fr.left - gap);
+      destNarrow = false;
+    }
+
+    const availW = Math.max(NARROW_MARGIN_W, destR - destL);
+    const mw = Math.round(clamp(prefW, Math.min(destNarrow ? NARROW_MARGIN_W : MIN_W, availW), availW));
+    el.classList.toggle('is-narrow', destNarrow && mw < Math.round(270 * sc));
+    el.style.width = mw + 'px';
+    const snapped = applyMaxHeight(fullCap, sc);
+    const actualH = Math.min(el.offsetHeight || lr.height, snapped);
+    const x = onLeft ? Math.round(clamp(destL, vp.left, vp.right - mw)) : Math.round(clamp(destR - mw, vp.left, vp.right - mw));
+    const y = Math.round(clamp(fr.top, box.top, Math.max(box.top, box.bottom - actualH)));
+    el.style.left = x + 'px';
+    el.style.top = y + 'px';
+    dodgedForFocus = true;
+    syncScrollFade();
+    syncMarginAside({ noDodge: true });
+    return true;
+  }
+
+  function syncMarginAside({ noDodge = false } = {}) {
+    restoreAside();
+    if (!isOpen || !el.isConnected || el.hidden) return;
+    if (!noDodge) {
+      const focused = focusedMarginItem();
+      if (focused && dodgeFocusedMargin(focused)) return;
+    }
+    const lr = el.getBoundingClientRect();
+    if (lr.width <= 0 || lr.height <= 0) return;
+    const pad = 10;
+    const foot = document.querySelector('.reading-host .read-foot');
+    const footRect = foot && !foot.hidden && !document.body.classList.contains('book-away') ? foot.getBoundingClientRect() : null;
+    const footTop = footRect && footRect.height > 0 ? footRect.top - 10 : innerHeight - 12;
+    for (const margin of document.querySelectorAll('.book .margin')) {
+      const mr = margin.getBoundingClientRect();
+      if (mr.width <= 0 && !margin.children.length) continue;
+      if (mr.width > 0 && (mr.left >= lr.right + pad || mr.right <= lr.left - pad)) continue;
+      const kids = [...margin.children]
+        .filter((c) => !c.hidden && c !== el && !c.contains(el) && !c.classList.contains('is-sign-open') && !c.matches('.dlg, .ex-card') && !isFocusedItem(c))
+        .map((c) => ({ el: c, r: c.getBoundingClientRect() }))
+        .filter(({ r }) => r.width > 0 && r.height > 0 && r.left < lr.right + pad && r.right > lr.left - pad)
+        .sort((a, b) => a.r.top - b.r.top);
+      if (!kids.length) continue;
+      const hitIndices = [];
+      for (let i = 0; i < kids.length; i++) {
+        const { r } = kids[i];
+        if (r.top < lr.bottom + pad && r.bottom > lr.top - pad) hitIndices.push(i);
+      }
+      if (!hitIndices.length) continue;
+      // Try shifting overlapping items (and any below them) cleanly beneath the leaf if the stack still fits above the foot.
+      const firstHit = hitIndices[0];
+      let cursor = lr.bottom + 12;
+      const plan = [];
+      let fits = true;
+      for (let i = firstHit; i < kids.length; i++) {
+        const k = kids[i];
+        const nextTop = Math.max(k.r.top, cursor);
+        if (nextTop + k.r.height > footTop) { fits = false; break; }
+        if (nextTop > k.r.top + 0.5) plan.push({ el: k.el, dy: nextTop - k.r.top });
+        cursor = nextTop + k.r.height + 10;
+      }
+      if (fits && plan.length) {
+        for (const p of plan) {
+          const z = p.el.currentCSSZoom || 1;
+          p.el.style.setProperty('--leaf-dy', Math.round(p.dy / z) + 'px');
+          p.el.classList.add('leaf-shifted');
+          asideItems.add(p.el);
+        }
+      } else {
+        for (const i of hitIndices) {
+          const item = kids[i].el;
+          item.classList.add('leaf-aside');
+          asideItems.add(item);
+        }
+      }
+    }
+  }
 
   const titleEl = h('div', { class: 'lf-title' });
   const closeBtn = h('button', {
@@ -245,6 +411,7 @@ export function openLeaf(o = {}) {
       el.style.left = x + 'px';
       el.style.top = y + 'px';
       syncScrollFade();
+      syncMarginAside();
       return;
     }
 
@@ -259,6 +426,7 @@ export function openLeaf(o = {}) {
       el.style.setProperty('--lf-oy', '0%');
       el.style.setProperty('--lf-from-y', '-8px');
       syncScrollFade();
+      syncMarginAside();
       return;
     }
 
@@ -301,6 +469,7 @@ export function openLeaf(o = {}) {
         chosenSide = side;
         if (populated) sideLocked = true;
         syncScrollFade();
+        syncMarginAside();
       };
 
       if (rects.length) {
@@ -438,7 +607,39 @@ export function openLeaf(o = {}) {
         chosenSide = 'margin';
         if (populated) sideLocked = true;
         syncScrollFade();
+        syncMarginAside();
         return;
+      }
+    }
+
+    // When facing pages have no outer margin >= 190 px, stand over the facing page (never covering the paragraph being read).
+    if (o.preferFacing && isSpread) {
+      const rawAnc = typeof o.anchor === 'function' ? o.anchor() : o.anchor;
+      const spansBoth = Boolean(rawAnc?.otherPage || (anc.left < mid - gap && anc.right > mid + gap));
+      if (!spansBoth) {
+        const fLeft = ancOnLeft ? mid + EDGE : Math.max(vp.left, hRect.left + EDGE);
+        const fRight = ancOnLeft ? Math.min(vp.right, hRect.right - EDGE) : mid - EDGE;
+        if (fRight - fLeft >= MIN_W) {
+          el.classList.remove('is-narrow');
+          const fw = Math.round(clamp(prefW, Math.min(MIN_W, fRight - fLeft), fRight - fLeft));
+          el.style.width = fw + 'px';
+          const snapped = applyMaxHeight(fullCap, sc);
+          const actualH = Math.min(el.offsetHeight || naturalH, snapped);
+          const inset = Math.round(Math.min(24 * sc, Math.max(0, (fRight - fLeft - fw) / 2)));
+          const x = ancOnLeft ? Math.round(fLeft + inset) : Math.round(fRight - fw - inset);
+          const y = Math.round(clamp(box.top + Math.round(12 * sc), box.top, Math.max(box.top, box.bottom - actualH)));
+          el.style.left = x + 'px';
+          el.style.top = y + 'px';
+          el.dataset.side = 'facing';
+          el.style.setProperty('--lf-ox', ancOnLeft ? '0%' : '100%');
+          el.style.setProperty('--lf-oy', '0%');
+          el.style.setProperty('--lf-from-y', '-6px');
+          chosenSide = 'facing';
+          if (populated) sideLocked = true;
+          syncScrollFade();
+          syncMarginAside();
+          return;
+        }
       }
     }
 
@@ -463,6 +664,7 @@ export function openLeaf(o = {}) {
         chosenSide = side;
         if (populated) sideLocked = true;
         syncScrollFade();
+        syncMarginAside();
         return true;
       };
 
@@ -610,6 +812,7 @@ export function openLeaf(o = {}) {
     el.style.setProperty('--lf-oy', side === 'below' ? '0%' : '100%');
     el.style.setProperty('--lf-from-y', side === 'below' ? '-8px' : '8px');
     syncScrollFade();
+    syncMarginAside();
   }
 
   function syncFallbackFade() {
@@ -641,6 +844,7 @@ export function openLeaf(o = {}) {
     dragPos = { x, y, bottom: y + hNow, aboveAnchor: Boolean(anc && y + hNow <= anc.top + 2) };
     el.style.left = x + 'px';
     el.style.top = y + 'px';
+    syncMarginAside();
   });
   const endDrag = (e) => {
     if (!drag || (e && e.pointerId !== drag.id)) return;
@@ -704,8 +908,55 @@ export function openLeaf(o = {}) {
     attributeFilter: ['data-nav', 'data-rail', 'data-rail-folded', 'data-rail-peek'],
   });
 
+  let focusRaf = 0;
+  let watchedFocusItem = null;
+  const focusRO = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
+    if (!isOpen || !el.isConnected) return;
+    const focused = focusedMarginItem();
+    if (focused) {
+      if (!dodgeFocusedMargin(focused)) syncMarginAside();
+    }
+  }) : null;
+  const watchFocus = (item) => {
+    if (watchedFocusItem === item) return;
+    if (watchedFocusItem) focusRO?.unobserve(watchedFocusItem);
+    watchedFocusItem = item || null;
+    if (watchedFocusItem) focusRO?.observe(watchedFocusItem);
+  };
+  const onDocFocusIn = () => {
+    if (!isOpen || !el.isConnected) return;
+    const focused = focusedMarginItem();
+    watchFocus(focused);
+    if (!focused) return;
+    syncMarginAside();
+    cancelAnimationFrame(focusRaf);
+    focusRaf = requestAnimationFrame(() => {
+      focusRaf = 0;
+      if (!isOpen || !el.isConnected) return;
+      const cur = focusedMarginItem();
+      watchFocus(cur);
+      if (cur) syncMarginAside();
+    });
+  };
+  const onDocFocusOut = () => {
+    if (!isOpen || !el.isConnected) return;
+    cancelAnimationFrame(focusRaf);
+    focusRaf = requestAnimationFrame(() => {
+      focusRaf = 0;
+      if (!isOpen || !el.isConnected) return;
+      const cur = focusedMarginItem();
+      watchFocus(cur);
+      if (!cur && dodgedForFocus) {
+        dodgedForFocus = false;
+        place({ refit: true });
+      }
+    });
+  };
+
   document.addEventListener('keydown', onDocKey);
   document.addEventListener('pointerdown', onOutside, true);
+  document.addEventListener('focusin', onDocFocusIn, true);
+  document.addEventListener('focusout', onDocFocusOut, true);
   addEventListener('resize', onResize);
   headElRef?.addEventListener('transitionend', onHeadTransition);
   const offRail = on('rail:layout', onRailChange);
@@ -718,11 +969,17 @@ export function openLeaf(o = {}) {
   }
 
   function cleanup() {
+    restoreAside();
+    watchFocus(null);
+    focusRO?.disconnect();
+    cancelAnimationFrame(focusRaf);
     cancelAnimationFrame(railRaf);
     document.removeEventListener('keydown', onDocKey);
     railObserver.disconnect();
     headElRef?.removeEventListener('transitionend', onHeadTransition);
     document.removeEventListener('pointerdown', onOutside, true);
+    document.removeEventListener('focusin', onDocFocusIn, true);
+    document.removeEventListener('focusout', onDocFocusOut, true);
     removeEventListener('resize', onResize);
     if (activeByHost.get(host) === api) activeByHost.delete(host);
     offRail();
