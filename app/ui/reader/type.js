@@ -1,6 +1,8 @@
 // The Reader keeps the specimens between the two groups of controls. Studio has a line above the foot.
+import { looks } from '../js/dom.js';
 import { faceList } from '../js/face-list.js';
 import { calm, closeButton, registerOverlay } from '../js/overlay.js';
+import { warmFaces } from '../js/typefaces.js';
 import { h } from './set.js';
 
 export const TYPE = { size: 20, leading: 1.56, chars: 66, edge: 'even', turned: false, numbers: false };
@@ -27,6 +29,7 @@ export function makeTypeLine(o) {
   const closeBtn = closeButton(() => close({ reason: 'close-button', restoreFocus: true }), { label: 'Close', compact: !o.sheet });
   const dials = h('div', { class: 'type-dials' }), choices = h('div', { class: 'type-choices' });
   if (o.sheet) { el.classList.add('type-sheet'); el.append(h('div', { class: 'type-top' }, dials, closeBtn), choices); }
+  const warmTimer = o.sheet ? setTimeout(() => { looks('faces').catch(() => {}); warmFaces(); }, 120) : 0;
   const change = (patch) => { o.set(fit({ ...o.get(), ...patch }), patch); draw(); };
   const dial = (name, key, show) => makeDial({ name, key, show, get: o.get, change });
   const pick = (key, ...opts) => h('div', { class: 'picks', role: 'radiogroup', 'data-k': key }, opts.map(([v, name]) => { const yes = o.get()[key] === v; return h('button', { type: 'button', role: 'radio', 'aria-checked': String(yes), tabindex: yes ? '0' : '-1', onclick: () => change({ [key]: v }), onkeydown: (e) => { if (!/^Arrow/.test(e.key)) return; e.preventDefault(); e.stopPropagation(); const i = opts.findIndex((x) => x[0] === o.get()[key]); change({ [key]: opts[(i + 1) % opts.length][0] }); } }, name); }));
@@ -86,11 +89,10 @@ export function makeTypeLine(o) {
     open = true; el.hidden = false;
     reg.open({ from, trigger: o.trigger || by || null });
     if (opts) {
-      list = faceList({ ...opts, host: el,
+      list = faceList({ ...opts, host: el, before: choices,
         picked() { opts.done(true); draw(); },
         done() { list = null; sheetOpts = null; opts.done(false); reg.close({ reason: 'escape', restoreFocus: true }); },   // read the current place before the book widens
       });
-      choices.before(list.el);
     }
     draw();
     el.querySelector('.dial').focus({ preventScroll: true });
@@ -100,7 +102,7 @@ export function makeTypeLine(o) {
     if (!reg.close({ reason, restoreFocus })) shut({ reason, restoreFocus: restoreFocus ?? true });
   }
   el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close({ reason: 'escape', restoreFocus: true }); } });
-  return { el, show, close, draw, get open() { return open; }, destroy() { reg.destroy(); list?.destroy(); foot.disconnect(); el.remove(); } };
+  return { el, show, close, draw, get open() { return open; }, destroy() { clearTimeout(warmTimer); reg.destroy(); list?.destroy(); foot.disconnect(); el.remove(); } };
 }
 
 // A message that is wider than the room between the buttons stands on a line of its own above them.
