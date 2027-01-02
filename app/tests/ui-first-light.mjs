@@ -10,6 +10,14 @@ import { startRealServer, launchBrowser, authenticateContext, createRunner, ALL_
 const runner = createRunner();
 const archive = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-first-light-'));
 await generateSyntheticArchive({ archiveDir: archive, books: 3, chapters: 3, notes: 6, manuscripts: 1, memories: 4, seed: 11, force: true });
+const firstWork = fs.readdirSync(path.join(archive, 'books'))[0];
+const firstMeta = JSON.parse(fs.readFileSync(path.join(archive, 'books', firstWork, 'meta.json'), 'utf8'));
+fs.mkdirSync(path.join(archive, 'reading', 'sessions'), { recursive: true });
+fs.writeFileSync(path.join(archive, 'reading', 'sessions', '2026-01.jsonl'), JSON.stringify({
+  id: 'first-light-0', book: firstMeta.id || firstWork, chapter: firstMeta.textIds?.[0] || `${firstMeta.id || firstWork}-01`, kind: 'read',
+  start: '2026-01-02T18:00:00Z', end: '2026-01-02T18:02:00Z',
+  seconds: 120, words: 440, from: 0, to: 440, printed: false, pages: 1.76, paceWords: 440, paceSeconds: 120,
+}) + '\n');
 const [srv, browser] = await Promise.all([startRealServer({ archiveDir: archive, keepArchive: true }), launchBrowser()]);
 
 /** Opens the app with its faces arriving late, and writes down, frame by frame, how wide the words are that can be seen. */
@@ -75,6 +83,10 @@ try {
           for (const end = performance.now() + 600; performance.now() < end;) await new Promise(r => requestAnimationFrame(r));
         }, hash);
         const changed = await rested(page);
+        if (hash.startsWith('#reader/')) {
+          const hasDoor = await page.evaluate(() => Boolean(document.querySelector('.read-door')));
+          if (!hasDoor) found.push(`${theme} #reader: .read-door did not appear`);
+        }
         if (changed.length) found.push(`${theme} ${hash.split('/')[0]}: ${changed.slice(0, 4).join('; ')}`);
       }
       await ctx.close();

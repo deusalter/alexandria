@@ -64,7 +64,9 @@
 /* Note composer & inline editor controls */
 .note-input {
   display: block;
+  box-sizing: border-box;
   width: 100%;
+  padding-inline: max(6px, .26em);
   background: var(--leaf);
   color: var(--ink-you, var(--ink));
   border: 1px solid var(--p-you);
