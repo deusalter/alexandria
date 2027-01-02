@@ -55,11 +55,11 @@ export function placeOf(text, c, words) {
   const other = (words === c.instead ? c.words : c.instead) || '';
   const tr = traceAnchorFor(c, words);
   if (tr) {
+    const otherTr = traceAnchorFor(c, other);
     if (!words && other) {
-      const otherTr = traceAnchorFor(c, other);
       if (otherTr && carryTrace(otherTr, other, text, words) >= 0) return -1;
     }
-    const pos = carryTrace(tr, words, text, other);
+    const pos = carryTrace(tr, words, text, other, otherTr);
     if (pos >= 0 && words && other.length > words.length) {
       // Guard against re-applying an insertion when `other` (the expanded text) is already standing around `pos`.
       const src = words === c.instead ? (c.now || c) : c;

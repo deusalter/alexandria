@@ -294,10 +294,16 @@ export function buildTrace(text, from, to, otherText = null) {
       else if (oblSet.size < OTHER_MAX) oblSet.add(oh.bl[k]);
     }
   }
-  if (!dup && wordsVis.length >= 2) {
+  const nlhSet = new Set();
+  if (wordsVis.length >= 2) {
     const rawWords = text.slice(from, to);
-    const first = text.indexOf(rawWords);
-    if (first >= 0 && text.indexOf(rawWords, first + 1) >= 0) dup = true;
+    for (let k = text.indexOf(rawWords); k >= 0; k = text.indexOf(rawWords, k + 1)) {
+      const lk = lineAt(lines, k);
+      if (lk < anchorL0 || lk > anchorL1) {
+        dup = true;
+        if (nlhSet.size < OTHER_MAX) nlhSet.add(sHash(salt, lines[lk].vis));
+      }
+    }
   }
 
   // Filter shared/repeated non-distinguishing lines out of `ab`/`bl` while keeping `abIn`/`blIn` accurate.
@@ -371,6 +377,7 @@ export function buildTrace(text, from, to, otherText = null) {
     ...(dup && { dup: 1 }),
     ...(oabSet.size && { oab: [...oabSet] }),
     ...(oblSet.size && { obl: [...oblSet] }),
+    ...(nlhSet.size && { nlh: [...nlhSet] }),
   };
 
   // Single-line metadata (strictly salted hashes + boundary flags) for recognizing the same line when other words change.
@@ -461,9 +468,9 @@ function matchEditedLine(tr, line, words, rep, now) {
     if (!tr.pre && beforeVis && !/(?:^|[.!?…]["”’»)\]*_]*)\s+$/.test(beforeVis)) continue;
 
     let ok = false;
-    if (preExact && rightAdjOk) {
+    if (preExact && rightAdjOk && (lToks.length >= 2 || lToks.length >= tr.tk.length)) {
       ok = true;
-    } else if (sufExact && leftAdjOk) {
+    } else if (sufExact && leftAdjOk && (rToks.length >= 2 || rToks.length >= tr.tk.length)) {
       ok = true;
     } else if (leftAdjOk && rightAdjOk) {
       const otherB = [...lToks, ...rToks].map((t) => tHash(salt, t));
@@ -509,7 +516,7 @@ function matchEditedAnchorLine(tr, line) {
  * - Take a candidate ONLY when it has a distinguishing neighbour (in `then`'s neighbourhood and in no other candidate's)
  *   and NO other candidate has one (or the file had zero neighbours in `then` and 1 candidate).
  */
-function pickByNeighbourhood(tr, lines, candidates, now, spanLen, rep) {
+function pickByNeighbourhood(tr, lines, candidates, now, spanLen, rep, altTr = null) {
   if (!candidates.length) return -1;
   const salt = tr.s;
   const exactLineSet = new Set();
@@ -578,11 +585,28 @@ function pickByNeighbourhood(tr, lines, candidates, now, spanLen, rep) {
     return { ...c, h, abEff, blEff, abSet: new Set(abEff), blSet: new Set(blEff), vetoed, headSimilar };
   });
 
+  // Adjacent duplicate-copy pair guard: if two exact candidates stand right beside each other with no
+  // distinguishing line between them (every non-blank line between them also appears in the second's `bl`
+  // or the first's `ab`), they are duplicated copies of the same block -> share their outer context so
+  // neither falsely wins alone.
+  const exactSorted = enriched.filter((c) => c.exact).sort((a, b) => a.l0 - b.l0);
+  for (let i = 0; i + 1 < exactSorted.length; i++) {
+    const a = exactSorted[i], b = exactSorted[i + 1];
+    const between = [];
+    for (let k = a.l1 + 1; k < b.l0; k++) {
+      if (!isSepLine(lines[k].vis)) between.push(sHash(salt, lines[k].vis));
+    }
+    if (between.length <= HOOD_MAX && (between.length === 0 || between.every((h) => b.blSet.has(h)) || between.every((h) => a.abSet.has(h)))) {
+      for (const x of a.abSet) b.abSet.add(x);
+      for (const x of b.blSet) a.blSet.add(x);
+    }
+  }
+
   const alive = enriched.filter((c) => !c.vetoed);
   if (!alive.length) return -1;
 
   // Zero-neighbour file (a 1-line text with no other content lines in `then`): unique candidate wins.
-  if (enriched.length === 1 && (!tr.dup || alive[0].exact) && !tr.hadAb && !tr.hadBl && !tr.ab.length && !tr.bl.length) {
+  if (enriched.length === 1 && !tr.dup && !tr.hadAb && !tr.hadBl && !tr.ab.length && !tr.bl.length) {
     return alive[0].pos;
   }
 
@@ -616,6 +640,13 @@ function pickByNeighbourhood(tr, lines, candidates, now, spanLen, rep) {
     return resolveSameResult(now, (exactWinners.length ? exactWinners : winners).map((w) => w.pos), spanLen, rep);
   }
 
+  // If sibling changes from the same batch altered `tr`'s neighbours, try the paired post/pre-batch trace `altTr`
+  // (using the exact same directional + veto rules on the same candidate set).
+  if (altTr && isTrace(altTr) && altTr !== tr) {
+    const altRes = pickByNeighbourhood(altTr, lines, candidates, now, spanLen, rep, null);
+    if (altRes >= 0) return altRes;
+  }
+
   // Standalone unlabelled prose paragraph whose immediate neighbour was lightly edited (e.g. a few words changed in
   // the paragraph above or below, while this paragraph itself stands exact, once in `then` and once in `now`).
   if (standaloneProse && enriched.length === 1 && alive.length === 1 && alive[0].exact && !tr.dup && !tr.oab?.length && !tr.obl?.length) {
@@ -638,12 +669,13 @@ function pickByNeighbourhood(tr, lines, candidates, now, spanLen, rep) {
  * Carries a span described by `tr` (for `words`) into `now`.
  * Returns the exact character offset in `now`, or -1 if edited, moved without distinguishing context, cut, or ambiguous.
  */
-export function carryTrace(tr, words, now, rep = null) {
+export function carryTrace(tr, words, now, rep = null, altTr = null) {
   if (!isTrace(tr) || typeof words !== 'string' || typeof now !== 'string') return -1;
   if (!traceMatchesWords(tr, words)) return -1;
 
   const { lines } = parsedOf(now);
   const salt = tr.s;
+  const knownNeighbours = new Set([...(tr.ab || []), ...(tr.bl || []), ...(tr.oab || []), ...(tr.obl || []), ...(tr.nlh || [])]);
 
   // ---- Non-empty span ----
   if (words.length > 0) {
@@ -661,7 +693,7 @@ export function carryTrace(tr, words, now, rep = null) {
         }
         if (eq) candidates.push({ l0: j, l1: j + spanLines - 1, pos, exact: true });
       }
-      return pickByNeighbourhood(tr, lines, candidates, now, words.length, rep);
+      return pickByNeighbourhood(tr, lines, candidates, now, words.length, rep, altTr);
     }
 
     if (spanLines > 1) {
@@ -674,7 +706,7 @@ export function carryTrace(tr, words, now, rep = null) {
         }
         if (eq) candidates.push({ l0: j, l1: j + spanLines - 1, pos, exact: true });
       }
-      return pickByNeighbourhood(tr, lines, candidates, now, words.length, rep);
+      return pickByNeighbourhood(tr, lines, candidates, now, words.length, rep, altTr);
     }
 
     // Single-line span: jump directly to lines containing `words` (O(hits), never hashing unrelated lines).
@@ -685,14 +717,16 @@ export function carryTrace(tr, words, now, rep = null) {
         const j = lineAt(lines, hit);
         if (seenLines.has(j)) continue;
         seenLines.add(j);
-        if (sHash(salt, lines[j].vis) === tr.lh[0]) {
+        const jh = sHash(salt, lines[j].vis);
+        if (jh === tr.lh[0]) {
           const pos = lines[j].start + visToRawCol(lines[j], tr.c0);
           if (now.startsWith(words, pos)) {
             candidates.push({ l0: j, l1: j, pos, exact: true });
             continue;
           }
         }
-        if (!tr.tnl) {
+        // A line whose exact hash was already a known neighbour in `then` is never an edited version of the changed line.
+        if (!tr.tnl && !knownNeighbours.has(jh)) {
           const pos = matchEditedLine(tr, lines[j], words, rep, now);
           if (pos >= 0) candidates.push({ l0: j, l1: j, pos, exact: false });
         }
@@ -704,7 +738,7 @@ export function carryTrace(tr, words, now, rep = null) {
         if (now.startsWith(words, pos)) candidates.push({ l0: j, l1: j, pos, exact: true });
       }
     }
-    return pickByNeighbourhood(tr, lines, candidates, now, words.length, rep);
+    return pickByNeighbourhood(tr, lines, candidates, now, words.length, rep, altTr);
   }
 
   // ---- Empty span (undoing a deletion or putting in a pure insertion) ----
@@ -736,7 +770,7 @@ export function carryTrace(tr, words, now, rep = null) {
         candidates.push({ l0: j, l1: j, pos: lines[j].end, exact: false });
       }
     }
-    return pickByNeighbourhood(tr, lines, candidates, now, 0, r);
+    return pickByNeighbourhood(tr, lines, candidates, now, 0, r, altTr);
   }
 
   // Deleted whole line/paragraph attached to the start of line `l0` (e.g. "- Eyes: grey\n").
@@ -750,7 +784,7 @@ export function carryTrace(tr, words, now, rep = null) {
           candidates.push({ l0: j, l1: j, pos: lines[j].fullEnd, exact: false });
         }
       }
-      return pickByNeighbourhood(tr, lines, candidates, now, 0, r);
+      return pickByNeighbourhood(tr, lines, candidates, now, 0, r, altTr);
     }
     for (let j = 0; j < lines.length; j++) {
       if (isTrailingSentinel(j) || !emptyLineOk(j)) continue;
@@ -760,7 +794,7 @@ export function carryTrace(tr, words, now, rep = null) {
         candidates.push({ l0: j, l1: j, pos: lines[j].start, exact: false });
       }
     }
-    return pickByNeighbourhood(tr, lines, candidates, now, 0, r);
+    return pickByNeighbourhood(tr, lines, candidates, now, 0, r, altTr);
   }
 
   // Inline empty span inside line `l0`.
@@ -769,7 +803,7 @@ export function carryTrace(tr, words, now, rep = null) {
     if (sHash(salt, lines[j].vis) !== tr.lh[0] || !emptyLineOk(j)) continue;
     candidates.push({ l0: j, l1: j, pos: lines[j].start + visToRawCol(lines[j], tr.c0), exact: true });
   }
-  return pickByNeighbourhood(tr, lines, candidates, now, 0, r);
+  return pickByNeighbourhood(tr, lines, candidates, now, 0, r, altTr);
 }
 
 /**

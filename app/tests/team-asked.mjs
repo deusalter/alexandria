@@ -943,7 +943,7 @@ await check('rewritten lines, replaced fields, swapped sheets, and Put it in aft
           else if (op === 'addSentenceEnd') curLines[tIdx] = { ...curLines[tIdx], text: curLines[tIdx].text + ' The mist was thick.', origin: 'target-ext' };
           else if (op === 'rewriteEnd') curLines[tIdx] = { id: 'rw', text: `At dusk she heard the sound of ${valWord}.`, origin: 'new' };
           else if (op === 'cutAndNew') curLines.splice(tIdx, 1, { id: 'np', text: `By the river before ${valWord}, he waited.`, origin: 'new' });
-          else if (op === 'move') { const [it] = curLines.splice(tIdx, 1); curLines.push({ id: 'nb', text: '', origin: 'new' }, { ...it, origin: 'moved' }); }
+          else if (op === 'move') { const [it] = curLines.splice(tIdx, 1); curLines.push({ id: 'nb', text: '', origin: 'new' }, { ...it, origin: 'target' }); }
           else if (op === 'dup') curLines.push({ id: 'nb', text: '', origin: 'new' }, { id: 'nd', text: curLines[tIdx].text, origin: 'new' });
         } else {
           const bStart = curLines.findIndex((l) => l.id === `s${targetBlock}h`);
