@@ -105,7 +105,8 @@ function meantNow(ms, at, hits, entries) {
   for (const e of entries) {
     const c = e.n && list.find((x) => x.n === e.n);
     if (e.kind !== MEANT || (e.n && !(c && sameNumbers(draft.manuscript, e) && readable(c)))) continue;
-    const words = e.n && e.place?.words, says = `- ${c ? `Of ${nameOf({ n: c.n, title: line(given(c.title)) })}${words ? `, at “${cut(line(words), 200)}”` : ''}: ` : ''}${line(e.says)}`;
+    const plain = line(given(e.says)); if (!plain) continue;   // a note to yourself in it stays with you
+    const words = e.n && e.place?.words, says = `- ${c ? `Of ${nameOf({ n: c.n, title: line(given(c.title)) })}${words ? `, at “${cut(line(words), 200)}”` : ''}: ` : ''}${plain}`;
     if (hits(says).size || (words && standing(closedSince(momentOf([{ raw: words, open: true }]), momentOf(all.filter((x) => x.open && x.n === e.n)), today), says, today).length)) continue;
     out.push({ ...(c && { n: c.n }), says });
   }
