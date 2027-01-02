@@ -563,7 +563,7 @@ async function begin() {
       for (const c of l.kids) boundsOf(c, acc);
     };
     const wholeZoom = Math.max(0.05, whole_()[2] || cam.k || 0.5);
-    const laid = names.lay(from, wholeZoom, N);
+    const laid = names.lay(from, wholeZoom, N, from === at ? posGen : null);
     const summary = [];
     for (let k = 0; k < lands.length; k++) {
       const l = lands[k];

@@ -199,8 +199,11 @@ function load(gid) {
       if (rec.dead || G.frames[gid] !== rec || !G.shown || !f.isConnected) return;
       f.src = rec.url = g.url();
     };
-    if (seen) seen.then(begin);
-    else begin();
+    if (seen) {
+      // For Atlas, let a cached sketch/sight paint right away, but never stall iframe startup behind slow network waits.
+      if (gid === 'atlas' && !due(gid)) Promise.race([seen, new Promise(done => setTimeout(done, 60))]).then(begin);
+      else seen.then(begin);
+    } else begin();
   }
   rec.frame.hidden = false;
   G.frame = rec.frame; G.ready = rec.ready;
@@ -507,7 +510,10 @@ function shows(c, src) {
   shown = id;
   const pic = src ? h('img', { class: 'gv-pic', alt: '', src }) : id ? picture(id, { class: 'gv-pic' }) : null;
   old?.remove();
-  if (pic) veil.append(pic);
+  if (pic) {
+    veil.querySelector('.gv-sketch')?.remove();
+    veil.append(pic);
+  }
   return pic;
 }
 function takesOff() {
@@ -570,6 +576,15 @@ async function markReady(gid) {
   if (G.shown && !pressed) find?.replay?.(); // what was pressed on the sketch goes before what was typed in Find
   keepLook(gid, rec);
   if (old && gid === 'atlas' && G.shown) scheduleChange(null); // what came while it was on its way
+  // Warm secondary graph views & compositions after the living graph is standing so they never compete on startup sockets.
+  if (gid === 'atlas' && G.shown) {
+    setTimeout(() => {
+      if (!G.shown || G.gid !== 'atlas') return;
+      if (!pictures) picturesHere().catch(() => {});
+      if (!dayByDay) daysHere().catch(() => {});
+      all().catch(() => {});
+    }, 400);
+  }
 }
 
 // Keys inside the graph: the shell's own keys still work there (Back, places, help, hold U).
@@ -981,7 +996,12 @@ const shownNow = () => {
 };
 /** The card and Find come with the first visit: the rest of this file is wanted as the app opens. */
 let parts = null;
-export const prepare = () => (parts ? null : import('../mind/graph-card.js').then(m => { parts = m; }));
+export const prepare = () => {
+  if (shownNow() === 'atlas' && !G.frames['atlas'] && !atlasPreload && state.route.arg !== 'pictures' && state.route.arg !== 'days') {
+    atlasPreload = prefetchAtlas();
+  }
+  return parts ? null : import('../mind/graph-card.js').then(m => { parts = m; });
+};
 export function mount(main, route, app) {
   if (shownNow() === 'atlas' && !G.frames['atlas'] && !atlasPreload && state.route.arg !== 'pictures' && state.route.arg !== 'days') {
     atlasPreload = prefetchAtlas();
@@ -1003,11 +1023,13 @@ export function mount(main, route, app) {
   }
   const past = state.route.arg === 'days' && !bare;
   if (past && !dayByDay) return late(main, app, daysHere());
-  if (!pictures) picturesHere().catch(() => {}); // asked again when they are opened
-  if (!dayByDay) daysHere().catch(() => {});
+  const gid = shownNow(), made = due(gid) ? dressed() : null;
+  if (gid !== 'atlas') {
+    if (!pictures) picturesHere().catch(() => {}); // asked again when they are opened
+    if (!dayByDay) daysHere().catch(() => {});
+  }
   const rs = route.restored && route.state && typeof route.state === 'object' ? route.state : null;
   if (rs) route.restored = false; // Back applies once. A redraw follows your next choice.
-  const gid = shownNow(), made = due(gid) ? dressed() : null;
   const which = made
     ? h(
         'button',
@@ -1032,7 +1054,7 @@ export function mount(main, route, app) {
     stage = h('div', { class: 'graph-stage', role: 'application', 'aria-label': 'Graph', tabindex: '-1' }, line); // application: a screen reader hands the arrows over
   const page = h('div', { class: 'page mind graph' + (past ? ' past' : '') + (bare ? ' bare' : '') }, stage, past ? null : h('h1', { class: 'sr-only' }, 'Graph'));
   main.append(page);
-  all().catch(() => {}); // an agent may be asked to put one of them on
+  if (gid !== 'atlas' || made) all().catch(() => {}); // an agent may be asked to put one of them on
   card = parts.graphCard(stage, tell, {
     openNode,
     index: () => (G.gid && G.frames[G.gid] && G.frames[G.gid].index) || [],
