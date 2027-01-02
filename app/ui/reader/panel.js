@@ -17,14 +17,14 @@ export function makePanel(o) {
   const tabs = h('div', { class: 'pp-tabs', role: 'tablist' }), foot = o.earlier ? h('div', { class: 'pp-foot', hidden: true }, o.page ? h('a', { href: o.page }, 'As a page') : null, h('a', { href: o.earlier }, 'Earlier days')) : null, list = h('div', { class: 'pp-list', id: 'pp-list', role: 'listbox', tabindex: '-1' }), count = h('span', { class: 'pp-count', role: 'status' });
   const closeBtn = closeButton(() => close(undefined, { reason: 'close-button', restoreFocus: true }), { label: 'Close' });
   const el = calm(h('aside', { class: 'page-panel even', 'aria-label': 'Contents', hidden: true }, h('div', { class: 'pp-top' }, field, count, closeBtn), tabs, list, ...(foot ? [foot] : [])), { from: 'left' }); o.host.append(el);
-  const NAMES = { contents: 'Contents', marks: 'Marks', notes: 'Notes', bookmarks: 'Bookmarks' };
+  const NAMES = { contents: 'Contents', marks: 'Marks', notes: 'Notes', questions: 'Questions', bookmarks: 'Bookmarks' };
 
   // The page stands apart in print. Give it the same separation in the name
   // of the option, including when the count settles with Contents open.
   function namePage(r) {
     const page = r.querySelector('.pp-p');
     if (!page) return r.removeAttribute('aria-label');
-    const words = [...r.querySelectorAll('.pp-n, .pp-t, .pp-line, .pp-note, .pp-q')].map(el => el.textContent.trim()).filter(Boolean);
+    const words = [...r.querySelectorAll('.pp-n, .pp-t, .pp-line, .pp-note, .pp-q, .pp-q-ask, .pp-q-ans')].map(el => el.textContent.trim()).filter(Boolean);
     r.setAttribute('aria-label', words.join(' ') + ', page ' + page.textContent);
   }
   const row = (place, cls, ...kids) => { const r = h('div', { class: 'pp-row ' + cls, role: 'option', id: 'pp-' + rows.length, 'aria-selected': 'false' }, ...kids); namePage(r); r._place = place; r.addEventListener('click', () => choose(rows.indexOf(r)).then(arrived)); rows.push(r); return r; };
@@ -75,7 +75,7 @@ export function makePanel(o) {
   function draw(reopening = false) {
     rows = []; on = -1; coming = ''; const q = drawn = field.value.trim(), here = o.here(); count.textContent = '';
     el.classList.toggle('pp-searching', openedAs === 'search' || !!q);
-    const all = o.notes(), groups = { marks: all.filter(x => !x.note?.trim() && x.quote?.trim()), notes: all.filter(x => x.note?.trim()), bookmarks: o.bookmarks() };
+    const all = o.notes(), groups = { marks: all.filter(x => !x.note?.trim() && x.quote?.trim()), notes: all.filter(x => x.note?.trim()), questions: o.questions?.() || [], bookmarks: o.bookmarks() };
     const kinds = ['contents', ...Object.keys(groups).filter(k => groups[k].length)]; if (!kinds.includes(tab)) tab = 'contents';
     list.setAttribute('aria-label', q ? 'Found' : tab === 'contents' ? 'Chapters' : NAMES[tab]);
     tabs.hidden = !!q || kinds.length < 2; if (foot) foot.hidden = !!q || (tab !== 'notes' && tab !== 'marks');
@@ -98,6 +98,11 @@ export function makePanel(o) {
       const i = o.book.chapters.findIndex((c) => c.id === here?.textId);
       if (i >= 0) { rows[i].classList.add('here'); rows[i].setAttribute('aria-current', 'location'); select(i, false); }
     }
+    else if (tab === 'questions') {
+      list.replaceChildren();
+      for (const g of grouped(groups.questions)) list.append(...g.map((x, i) => i ? row(x, 'words pp-question', h('div', { class: 'pp-body' }, ...questioned(x)), pageBadge(o.placePage?.(x))) : head(x)));
+      if (here) nearest(here);
+    }
     else {
       list.replaceChildren();
       const cls = tab === 'marks' ? 'words pp-mark' : 'words';
@@ -107,6 +112,7 @@ export function makePanel(o) {
     o.highlight(q, on >= 0 ? rows[on]?._place : null);
   }
   const noted = (x, painted = [x.note]) => [x.note ? h('span', { class: 'pp-note', ...runs(x.note) }, painted) : null, x.quote || !x.note ? h('span', { class: 'pp-q', ...runs(x.quote) }, printed(x.quote || '', o.book.lang)) : null];
+  const questioned = (x) => [h('span', { class: 'pp-q-ask', ...runs(x.question) }, x.question), x.answer ? h('span', { class: 'pp-q-ans', 'data-agent': x.agent, ...runs(x.answer) }, x.answer) : null];
   // The list opens at where you are: at the last of them you have come to, or at the first.
   function nearest(here) {
     const nth = (p) => o.book.chapters.findIndex((c) => c.id === p.textId), at = [nth(here), numberOf(here.block), here.at || 0];
@@ -131,6 +137,58 @@ export function makePanel(o) {
     const hit = o.digitalPage?.(Number(clean));
     return hit ? [hit] : [];
   }
+  const plainText = (s) => String(s || '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*([^*]+)\*/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const paintText = (text, re) => {
+    const ms = text ? [...text.matchAll(re)].filter((m) => m[0]) : [];
+    if (!ms.length) return null;
+    let at = 0;
+    const parts = ms.flatMap((m) => { const out = [text.slice(at, m.index), h('b', null, m[0])]; at = m.index + m[0].length; return out; });
+    return [...parts, text.slice(at)];
+  };
+  const snippetAround = (text, re) => {
+    const clean = plainText(text);
+    if (!clean) return null;
+    const first = [...clean.matchAll(re)].find((m) => m[0]);
+    if (!first) return null;
+    const lo = Math.max(0, first.index - 36);
+    const hi = Math.min(clean.length, first.index + first[0].length + 90);
+    const raw = lo > 0 ? clean.slice(lo, hi).replace(/^\S*\s+/, '') : clean.slice(0, hi);
+    const cut = (lo > 0 ? '…' : '') + raw.trim() + (hi < clean.length ? '…' : '');
+    return { text: cut, painted: paintText(cut, re) || [cut] };
+  };
+  const leadWords = (text) => {
+    const clean = plainText(text);
+    if (!clean) return '';
+    const ws = clean.split(' ');
+    return ws.length > 20 ? ws.slice(0, 20).join(' ') + '…' : clean;
+  };
+  // Your questions and their answers in this book are found too, listed after the hits in the text under one plain name.
+  function inQuestions(q) {
+    const re = pattern(q, { parted: true }); if (!re) return [];
+    const out = [];
+    for (const x of o.questions?.() || []) {
+      const qPaint = paintText(x.question, re);
+      let ansSnip = snippetAround(x.fullResponse, re);
+      if (!ansSnip && Array.isArray(x.followups)) {
+        for (const f of x.followups) {
+          ansSnip = snippetAround(f?.text, re);
+          if (ansSnip) break;
+        }
+      }
+      if (!qPaint && !ansSnip) continue;
+      const ansText = ansSnip ? ansSnip.text : leadWords(x.fullResponse);
+      const ansNodes = ansSnip ? ansSnip.painted : (ansText ? [ansText] : null);
+      out.push({ ...x, qNodes: qPaint || [x.question], ansText, ansNodes });
+    }
+    return out;
+  }
   const foundLine = (x) => { const own = x.before + x.hit + x.after, line = printed(own, o.book.lang), at = x.before.length, to = at + x.hit.length; return h('span', { class: 'pp-line', ...runs(own) }, line.slice(0, at), h('b', null, line.slice(at, to)), line.slice(to)); };
   function find(q) {
     const names = o.book.named(q).slice(0, 8), enough = q.length > 1 || /[^\x00-\x7f]/.test(q), hits = enough ? o.book.find(q) : [], named = places(q);
@@ -139,7 +197,12 @@ export function makePanel(o) {
     list.append(...names.map(chapterRow)); const own = enough ? inNotes(q) : [];
     for (const g of grouped(own)) list.append(...g.map((x, i) => i ? row(x, 'words', h('div', { class: 'pp-body' }, ...noted(x, x.painted)), pageBadge(o.placePage?.(x))) : head(x)));
     for (const g of grouped(hits || [])) list.append(...g.map((x, i) => i ? row(x, 'words', h('div', { class: 'pp-body' }, foundLine(x)), pageBadge(o.placePage?.(x))) : head(x)));
-    const many = (hits?.length || 0) + own.length; count.textContent = !hits || !enough ? '' : many ? String(many) + (hits.length >= 400 ? '+' : '') : names.length || !named || named.length ? '' : 'Not in this book';
+    const qs = enough ? inQuestions(q) : [];
+    if (qs.length) {
+      list.append(h('div', { class: 'pp-head pp-q-head', role: 'presentation' }, 'Questions'));
+      for (const x of qs) list.append(row(x, 'words pp-question', h('div', { class: 'pp-body' }, h('span', { class: 'pp-q-ask', ...runs(x.question) }, ...x.qNodes), x.ansNodes ? h('span', { class: 'pp-q-ans', 'data-agent': x.agent, ...runs(x.ansText) }, ...x.ansNodes) : null), pageBadge(o.placePage?.(x))));
+    }
+    const many = (hits?.length || 0) + own.length + qs.length; count.textContent = !hits || !enough ? '' : many ? String(many) + (hits.length >= 400 ? '+' : '') : names.length || !named || named.length ? '' : 'Not in this book';
   }
 
   function select(i, move = true) {

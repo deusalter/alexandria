@@ -17,6 +17,7 @@
 import { coverOf } from './archive.js';
 import { h, picture } from './dom.js';
 import { scale, textZoom } from './scale.js';
+import { runs } from './script.js';
 import { beside, layGrid, linesOf, longest, plan, restOnRows, seenAt, spineTitle, standAgain, standAt } from './shelf-plan.js';
 
 const pen = document.createElement('canvas').getContext('2d');
@@ -184,11 +185,11 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
       ondblclick: () => { if (!now.press) now.open(w.id); },
       oncontextmenu: e => now.menu?.(w.id, e) });
     if (inside) it.append(...[inside(w, b, look)].flat());
-    else if (b.flat) it.append(h('span', { class: 'lib-flat' }, titleOf(w)));
+    else if (b.flat) it.append(h('span', { class: 'lib-flat', ...runs(titleOf(w), w.lang) }, titleOf(w)));
     else if (b.face && hasPicture(w)) it.append(picture(coverOf(w), { draggable: 'false', onerror: () => lost(w) }));
     else if (b.face) {
       const room = b.w - 48 * u, high = b.h - 110 * u, px = fitTitle(titleOf(w), room, high, u, onCover);
-      it.append(h('span', { class: 'st-title', style: { fontSize: px + 'px' } }, onBoard(titleOf(w), room, high, u, px, onCover).replace(/-/g, '\u2011')), h('span', { class: 'st-author' }, w.author || ''));
+      it.append(h('span', { class: 'st-title', ...runs(titleOf(w), w.lang), style: { fontSize: px + 'px' } }, onBoard(titleOf(w), room, high, u, px, onCover).replace(/-/g, '\u2011')), h('span', { class: 'st-author', ...runs(w.author || '', w.lang) }, w.author || ''));
     }
     else it.append(h('span', { class: 'st-spine', style: { fontSize: b.px + 'px', whiteSpace: b.lines === 1 ? 'nowrap' : '' } }, h('span', {}, spineTitle(titleOf(w)))));
     dress(it, w, b, look);
@@ -197,7 +198,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   }
   const names = (r, under) => {
     if (!now.groups || now.groups.length < 2) return [];
-    return r.names.map(n => { const q = bend ? bent(n.x) : { x: n.x, y: 0, deg: 0 }; return h('span', { class: 'st-group' + (n.cut ? ' cut' : ''), title: n.cut ? n.name : null, style: { left: q.x + 'px', top: (p.nameY ?? under) + (n.y || 0) + q.y + 'px', width: n.w ? n.w + 'px' : '', whiteSpace: n.w ? 'normal' : '', transform: q.deg ? `rotate(${q.deg}deg)` : '' } }, n.name); });
+    return r.names.map(n => { const q = bend ? bent(n.x) : { x: n.x, y: 0, deg: 0 }; return h('span', { class: 'st-group' + (n.cut ? ' cut' : ''), ...runs(n.name), title: n.cut ? n.name : null, style: { left: q.x + 'px', top: (p.nameY ?? under) + (n.y || 0) + q.y + 'px', width: n.w ? n.w + 'px' : '', whiteSpace: n.w ? 'normal' : '', transform: q.deg ? `rotate(${q.deg}deg)` : '' } }, n.name); });
   };
   const mark = () => { for (const [id, s] of shown) { const on = id === now.selected; s.el.setAttribute('aria-selected', String(on)); s.el.classList.toggle('dim', !on && !!now.matches && !now.matches.has(id)); } lit([...shown.values()], look, now.selected); };
 
