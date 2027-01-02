@@ -148,6 +148,8 @@ export function formatBar({
     if (selTop >= box.bottom || selBottom <= box.top) return hide();
 
     sync();
+    bar.style.left = '0px';
+    bar.style.top = '0px';
     bar.hidden = false;
     const width = bar.offsetWidth, height = bar.offsetHeight;
     if (!width || !height) return hide();

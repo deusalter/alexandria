@@ -173,6 +173,7 @@ await check('keyboard-only flow, Only the page suppression, tight/free-end place
     // With Beside open (no margin room): short line prefers its own free end; never covers chosen words or line above.
     await p.keyboard.press('Alt+b');
     await p.waitForSelector('.desk-beside:not([hidden])');
+    await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     await pick(p, 'Short line.');
     await p.waitForSelector(BAR + ':not([hidden])');
     const shortCheck = await p.evaluate((sel) => {
