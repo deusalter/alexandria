@@ -17,7 +17,7 @@ import { blocksOf, draw } from './mind/markdown.js';
 import { hasTag, tagsAsked } from './mind/tags.js';
 import { capitals, languageOf, runs, together } from './script.js';
 import { toast } from './pieces.js';
-import { PLACES, chapterCount, go, lastText, openLabel, openTarget, parse, placeName, trail } from './router.js';
+import { PLACES, chapterCount, go, goToTrail, lastText, openLabel, openTarget, parse, placeName, trail } from './router.js';
 import { scale as uiScale } from './scale.js';
 import { state } from './state.js';
 import { store } from './store.js';
@@ -29,7 +29,7 @@ const FROM_RIGHT = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Scrip
 const joined = parts => parts.map(x => String(x == null || x === false ? '' : x).trim()).filter(Boolean).map(x => (FROM_RIGHT.test(x) ? `\u2068${x}\u2069` : x)).join(', ');
 const foldAll = s => fold(unbroken(s)); // to look through, not to cut: its places are not those of the text
 const workPageInfo = new WeakMap();
-const warmBookPageModel = () => loadBookPageModel(() => { if (searching()) look(false); });
+const warmBookPageModel = () => loadBookPageModel(() => { if (searching() && !soon) look(false); });
 function pageInfoFor(w) {
   if (!w || typeof w !== 'object') return null;
   const make = warmBookPageModel();
@@ -90,7 +90,7 @@ let things = null, draft = '', mentioned = new Map();
 let ten = null;
 function theTen() {
   if (ten) return ten; ten = [];
-  api('GET', '/api/starters').then(({ books }) => { ten = books; things = null; if (searching()) look(false); }, () => { ten = null; });
+  api('GET', '/api/starters').then(({ books }) => { ten = books; things = null; if (searching() && !soon) look(false); }, () => { ten = null; });
   return ten;
 }
 function gather() {
@@ -654,7 +654,7 @@ function lately(full) {
   for (let i = trail.at - 1; i >= 0; i--) {
     const e = trail.entries[i]; if (!e) continue;
     const x = thingAt(e.hash);
-    if (x || full) add({ ...(x || { name: placeName(parse(e.hash)) }), back: trail.at - i });
+    if (x || full) add({ ...(x || { name: placeName(parse(e.hash)) }), back: trail.at - i, trailIndex: i });
   }
   // What you were in before this window was opened, in the order you left it.
   for (const what of store.get('lately', [])) {
@@ -1303,6 +1303,7 @@ function open(x) {
   searchFor(false, true);
   if (inStudioBeside) { inStudioBeside(x.note); return; }
   if (x.run && (!x.hash || x.group === 'agents')) { x.run(); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); } // done where you are, or jumps to an agent answer and opens it
+  else if (typeof x.trailIndex === 'number') goToTrail(x.trailIndex);
   else if (x.back) history.go(-x.back);
   else { go(x.group === 'books' && x.work && !x.chapter ? openTarget(x.work.id) : foundBy(x, () => toWords(x))); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); }
 }
@@ -1434,8 +1435,8 @@ function refreshResults() {
   if (!searching()) stood = null;
   else if (got) stood = { words: typed, got };
   cancelAsking(); things = null; line?.it?.stop?.(); line = null; whereOf.clear(); asked.clear();
-  if (searching()) { look(false); wanted = enter; }
+  if (searching()) { if (!soon) look(false); wanted = enter; }
 } // what was found stands until the new answer is here: you stay where you are in the list, and an Enter still waits
 on('theme', () => { if (line?.it.el.isConnected && searching()) line.it.again(); else { line?.it?.stop?.(); line = null; } if (searching()) underline(list.querySelector('.fi-hit[aria-selected=true]'), true); }); // each theme draws them in its own hand
 on('elsewhere', ({ changes }) => { if (searching() && (!changes || changes.some(c => c.kind === 'research'))) study(); });
-on('manuscripts:changed', () => { things = null; line?.it?.stop?.(); line = null; if (searching()) look(false); });
+on('manuscripts:changed', () => { things = null; line?.it?.stop?.(); line = null; if (searching() && !soon) look(false); });
