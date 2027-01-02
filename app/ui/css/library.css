@@ -29,6 +29,8 @@
 .lib-hand p { margin: 0; } .lib-by, .lib-of { font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); font-style: var(--bar-style, normal); }
 .lib-title { margin: calc(2 * var(--u)) 0 var(--s-1); font: var(--title-style) var(--title-weight) var(--t-6)/1.2 var(--f-display); letter-spacing: -.012em; text-wrap: balance; }
 .lib-title.long { font-size: var(--t-5); line-height: var(--l-5); } .lib-title.longer { font-size: var(--t-4); line-height: var(--l-4); } .lib-title.longest { font-size: var(--t-2); line-height: var(--l-2); } .lib-title { overflow-wrap: anywhere; }
+.lib-by[dir=rtl], .lib-title[dir=rtl] { text-align: right; }
+.page.library .lib-journal .lib-book:has(.lib-title[dir=rtl]) { max-width: min(100%, 48ch); }
 .lib-book { max-height: calc(100% + 2px); overflow-y: auto; scrollbar-width: none; } /* half a pixel too much must not draw a bar beside the title */
 .lib-said { max-height: 100%; overflow-y: auto; font-family: var(--f-you); color: var(--ink-on-ground, var(--ground-ink)); line-height: 1.5; }
 .lib-go { display: flex; flex-direction: column; align-items: flex-end; gap: var(--s-2); }
@@ -120,7 +122,7 @@
 .lib-hand > .lib-go:first-child { grid-row: 1; grid-column: -2; }
 .library .word.lib-details { display: inline; height: auto; margin: 0; font: inherit; white-space: normal; overflow-wrap: anywhere; padding: 0; border: none; color: inherit; text-decoration: none; }
 .library .lib-details:hover, .lib-ties a:hover, .lib-mark:hover q { text-decoration: underline; }
-.page.library .lib-journal.lib-hand { grid-template-columns: minmax(0, 1fr) auto; align-items: center; height: calc(164 * var(--u)); padding: var(--s-2) var(--edge); gap: var(--s-5); background: var(--leaf) var(--paper, none); color: var(--ink); box-shadow: inset 0 1px var(--rule), 0 -5px 16px #2718040c; }
+.page.library .lib-journal.lib-hand { grid-template-columns: minmax(0, 1fr) auto; align-items: center; height: calc(164 * var(--u)); padding: var(--s-3) var(--edge) var(--s-4); gap: var(--s-5); background: var(--leaf) var(--paper, none); color: var(--ink); box-shadow: inset 0 1px var(--rule), 0 -5px 16px #2718040c; }
 .page.library .lib-journal::before { display: none; }
 .page.library .lib-journal:not(:has(.lib-go)) { grid-template-columns: minmax(0, 1fr); }
 .page.library .lib-journal:not(:has(.lib-go)):is(:has(.lib-margin),:has(.lib-said)) { grid-template-columns: minmax(0, 44fr) minmax(0, 56fr); }
@@ -129,11 +131,11 @@
 .page.library .lib-journal:is(:has(.lib-margin),:has(.lib-said)):has(.lib-go) { grid-template-columns: minmax(0, 42fr) minmax(0, 49fr) auto; }
 .page.library .lib-journal:has(.lib-ties):has(.lib-go) { grid-template-columns: minmax(0, 60fr) minmax(0, 30fr) auto; }
 .page.library .lib-journal:has(.lib-ties):is(:has(.lib-margin),:has(.lib-said)):has(.lib-go) { grid-template-columns: minmax(0, 35fr) minmax(0, 39fr) minmax(0, 18fr) auto; }
-.page.library .lib-journal .lib-book { display: block; white-space: normal; max-width: 100%; }
-.page.library .lib-journal .lib-title { min-width: 0; margin: 0; font-size: var(--t-6); line-height: 1.1; white-space: normal; text-wrap: balance; }
-.page.library .lib-journal .lib-title.long { font-size: var(--t-5); }
-.page.library .lib-journal .lib-title.longer { font-size: var(--t-4); }
-.page.library .lib-journal .lib-title.longest { font-size: var(--t-2); }
+.page.library .lib-journal .lib-book { display: block; white-space: normal; max-width: 100%; max-height: 100%; }
+.page.library .lib-journal .lib-title { min-width: 0; margin: 0; font-size: var(--t-6); line-height: 1.18; white-space: normal; text-wrap: balance; }
+.page.library .lib-journal .lib-title.long { font-size: var(--t-5); line-height: 1.2; }
+.page.library .lib-journal .lib-title.longer { font-size: var(--t-4); line-height: 1.24; }
+.page.library .lib-journal .lib-title.longest { font-size: var(--t-2); line-height: 1.28; }
 .lib-journal .lib-by { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lib-journal .lib-by .lib-who { display: inline; }
 .page.library .lib-journal .lib-said { display: block; color: var(--ink-you); }
@@ -142,7 +144,8 @@
 .lib-journal .lib-of { display: none; }
 .lib-journal .lib-book:has(.longest) .lib-trace { display: none; }
 .lib-trace { margin-inline: var(--s-2); position: relative; color: var(--ink-soft); max-width: 48ch; }
-.lib-thread { color: var(--accent-ink); height: calc(23 * var(--u)); margin-bottom: calc(4 * var(--u)); position: relative; }
+.lib-thread { color: var(--accent-ink); height: calc(20 * var(--u)); margin-bottom: calc(3 * var(--u)); position: relative; }
+.lib-book:has(:is(.long, .longer)) .lib-thread { height: calc(16 * var(--u)); }
 .lib-thread:empty::before { content: ''; position: absolute; inset: 50% 0 auto; height: 1px; background: currentColor; }
 .lib-thread[style]:empty::after { content: ''; position: absolute; left: var(--read-to); inset-block: 16%; border-left: 2px solid; }
 .lib-thread > svg { width: 100%; height: 100%; overflow: visible; }
@@ -201,15 +204,14 @@ html[data-theme=zwischenraum] .page.library .lib-journal { --ink: var(--ground-i
 .lib-paired ~ .lib-passage { --passage-display: flex; }
 .lib-few .lib-passage:not([hidden]) { display: var(--passage-display, none); flex-direction: column; justify-content: center; position: absolute; left: 54%; width: 38%; box-sizing: border-box; padding-block: 2% 5%; text-decoration: none; color: var(--ground-ink); overflow-wrap: anywhere; }
 .lib-passage strong { font: var(--title-style) var(--title-weight) min(3.6vw, 6.2vh)/1.1 var(--f-display); text-wrap: balance; }
-.lib-passage i { flex: none; width: 82%; height: 2.2vw; color: var(--accent-ink); }
-.lib-passage svg { width: 100%; height: 100%; overflow: visible; }
+.lib-passage i { flex: none; width: 32%; height: 1px; margin-top: var(--s-3); background: var(--rule); }
 .lib-passage span { font: 400 min(1.6vw, 2.9vh)/1.42 var(--f-text); text-wrap: pretty; margin-top: var(--s-3); }
 .lib-passage .lib-rest:empty { display: none; }
 .lib-passage span, .lib-passage strong { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 7; }
 .lib-passage strong { flex: none; -webkit-line-clamp: 3; }
 .lib-passage .lib-head:empty { display: none; }
 .lib-passage.is-bare .lib-rest { font-size: min(2vw, 3.4vh); margin-top: 0; }
-.lib-passage.is-bare .lib-rule { order: 1; }
+.lib-passage.is-bare .lib-rule, .lib-passage:has(.lib-rest:empty) .lib-rule { display: none; }
 .lib-passage:hover { color: var(--accent-ink); }
 .shelf .face:has(.lib-ink) { container-type: size; }
 .shelf .face:has(.lib-ink) :is(.m-author,.st-author) { order: 1; }

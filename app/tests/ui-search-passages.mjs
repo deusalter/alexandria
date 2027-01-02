@@ -365,4 +365,43 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
     ok(new RegExp(`\\b${lastWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(plain), `snippet ended mid-word "${lastWord}" in "${res.text}"`);
     await page.keyboard.press('Escape');
   });
+  await check('multi-term snippet trims cleanly, scene breaks do not show a lone asterisk, and overflowing preview fades at the bottom', async () => {
+    const { manuscript } = await post('/api/manuscripts', { title: 'The Salt Clock', kind: 'novel' });
+    const body = [
+      'Inside the cabinet stood a smaller regulator wired to the main strike train, its brass pendulum stopped at low water and a thick salt crust on the lantern glass beside it along the outer parapet.',
+      '***',
+      ...Array.from({ length: 8 }, (_, i) => `Paragraph ${i + 1}: the winter tide rolled steadily past the breakwater pilings and the bell tower stairs echoed in the cold fog.`),
+    ].join('\n\n');
+    const put = await fetch(`${srv.baseUrl}/api/manuscripts/${encodeURIComponent(manuscript.id)}/chapters/1`, {
+      method: 'PUT',
+      headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'The Bell Tower at Low Tide', text: body }),
+    });
+    ok(put.ok, `chapter PUT failed: ${put.status}`);
+    await page.evaluate(async () => (await import('/ui/js/archive.js')).refresh());
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await type('pendulum low water');
+    await page.waitForSelector('.fi-hit .fi-line mark');
+    const res = await page.evaluate(() => {
+      const hit = [...document.querySelectorAll('.fi-hit')].find((r) => /The Bell Tower at Low Tide/.test(r.innerText));
+      const line = hit?.querySelector('.fi-line');
+      const under = hit?.querySelector('.fi-under');
+      const see = document.querySelector('.fi-see');
+      return {
+        text: line?.textContent || '',
+        scrollW: line?.scrollWidth || 0,
+        clientW: line?.clientWidth || 0,
+        underEllipsis: under ? getComputedStyle(under).textOverflow : '',
+        seeParas: [...(see?.querySelectorAll('.fi-text') || [])].map((p) => p.textContent.trim()),
+        canScroll: see?.classList.contains('can-scroll') || false,
+        overflows: see ? see.scrollHeight > see.clientHeight + 4 : false,
+      };
+    });
+    ok(res.scrollW <= res.clientW + 1, `multi-term snippet still overflows: ${JSON.stringify(res)}`);
+    ok(res.text.endsWith('…'), `multi-term snippet missing ellipsis: ${res.text}`);
+    ok(res.underEllipsis === 'ellipsis', `expected text-overflow: ellipsis on .fi-under, got ${res.underEllipsis}`);
+    ok(!res.seeParas.includes('*'), `scene break rendered as lone asterisk: ${JSON.stringify(res.seeParas)}`);
+    if (res.overflows) ok(res.canScroll, 'overflowing preview missing .can-scroll fade');
+    await page.keyboard.press('Escape');
+  });
 });

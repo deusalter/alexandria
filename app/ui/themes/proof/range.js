@@ -47,7 +47,7 @@ export function range(main) {
     if (anew !== false) clear(); // else there are only more notes than before, under the others, or it is another light
     const u = kit.scale, title = list.querySelector('.ns-title'), rows = rowsOf(); if (!rows.length) return clear();
     aside(false); const left = parseFloat(getComputedStyle(list, '::before').left), w = list.clientWidth - left;
-    if (!(w > 120)) return clear(); // a small window has the list alone
+    if (!(w > 120)) { aside(true); return clear(); } // a small window has the list alone
     if (title.clientWidth < 4.2 * parseFloat(getComputedStyle(title).fontSize)) { aside(true); return clear(); } // and so has one with very large letters
     const night = root.dataset.light === 'night', feet = feetOf(rows);
     const about = rows.map((row) => { let it = known.get(row); if (!it) { const path = pathOf(row), { size = 0, from = 0 } = all.get(path) || {}; known.set(row, it = { path, from, size: letters(size, row.querySelector('.fp-opening')?.textContent || row.querySelector('b').textContent) }); } return it; });
