@@ -498,6 +498,15 @@ function findMatchingRule(list, target, { isAllow = false } = {}) {
   }) || null;
 }
 
+function droppedEntryFields(prev, next) {
+  if ((prev.was && !next.was) || (prev.id && !next.id)) return true;
+  if (Array.isArray(prev.files) && prev.files.length) {
+    const nextFiles = Array.isArray(next.files) ? next.files : [];
+    if (prev.files.some((f) => !nextFiles.includes(f))) return true;
+  }
+  return false;
+}
+
 /**
  * Commit a rules transition (`beforeDoc` -> `afterDoc`) with optional explicit `moves` and
  * `extraPresses` by emitting only the minimal presses needed to produce `afterDoc` from the
@@ -524,13 +533,21 @@ export async function commitRulesDiff(
   const basePresses = unionPresses(...existingSets);
 
   const rawPresses = [];
+  const extraRenames = [];
+  const extraOpens = [];
+  const extraCloses = [];
+  const extraAllows = [];
   for (const p of Array.isArray(extraPresses) ? extraPresses : []) {
-    if (p) rawPresses.push(p);
+    if (!p) continue;
+    if (p.op === 'rename') extraRenames.push(p);
+    else if (p.op === 'open' || p.op === 'revoke') extraOpens.push(p);
+    else if (p.op === 'close') extraCloses.push(p);
+    else if (p.op === 'allow') extraAllows.push(p);
   }
   for (const m of Array.isArray(moves) ? moves : []) {
     if (Array.isArray(m) && m.length >= 2) {
       const [from, to, isFolder = true, opts = {}] = m;
-      rawPresses.push({
+      extraRenames.push({
         op: 'rename',
         from,
         to,
@@ -539,7 +556,7 @@ export async function commitRulesDiff(
         ...(opts?.keepOld ? { keepOld: true } : {}),
       });
     } else if (isObject(m) && typeof m.from === 'string' && typeof m.to === 'string') {
-      rawPresses.push({
+      extraRenames.push({
         op: 'rename',
         from: m.from,
         to: m.to,
@@ -550,74 +567,114 @@ export async function commitRulesDiff(
     }
   }
 
-  // Simulate what `basePresses + rawPresses` already produces so we only emit diff presses for
-  // items/allows not already explained by `extraPresses` and `moves`.
-  let simStamp = Math.max(parseStampMs(nowMs), maxPressStamp(basePresses) + 1);
-  const simAdded = rawPresses.map((p) => ({ ...p, computer: 'sim', stamp: simStamp++ }));
-  const projected = replayPresses(unionPresses(basePresses, simAdded));
+  const simulate = (added) => {
+    let simStamp = Math.max(parseStampMs(nowMs), maxPressStamp(basePresses) + 1);
+    const simAdded = added.map((p) => ({ ...p, computer: 'sim', stamp: simStamp++ }));
+    return replayPresses(unionPresses(basePresses, simAdded));
+  };
 
   const targetItems = listOf(afterDoc?.items);
   const targetAllow = listOf(afterDoc?.allow);
 
+  const pressForClose = (item) => ({
+    op: 'close',
+    ref: item.ref,
+    kind: item.kind,
+    label: item.label,
+    added: item.added,
+    ...(item.files ? { files: item.files } : {}),
+    ...(item.was ? { was: item.was } : {}),
+    ...(item.id ? { id: item.id } : {}),
+    ...(item.numbered ? { numbered: item.numbered } : {}),
+    ...(item.shared ? { shared: item.shared } : {}),
+    ...(item.fromRename ? { fromRename: item.fromRename } : {}),
+  });
+  const pressForOpen = (item) => ({
+    op: 'open',
+    ref: item.ref,
+    ...(item.files ? { files: item.files } : {}),
+    ...(item.was ? { was: item.was } : {}),
+    ...(item.id ? { id: item.id } : {}),
+    ...(item.numbered ? { numbered: item.numbered } : {}),
+    ...(item.shared ? { shared: item.shared } : {}),
+  });
+  const pressForAllow = (a) => ({
+    op: 'allow',
+    ref: a.ref,
+    kind: a.kind,
+    label: a.label,
+    added: a.added,
+    ...(a.files ? { files: a.files } : {}),
+    ...(a.was ? { was: a.was } : {}),
+    ...(a.id ? { id: a.id } : {}),
+    ...(a.numbered ? { numbered: a.numbered } : {}),
+    ...(a.shared ? { shared: a.shared } : {}),
+  });
+  const pressForRevoke = (a) => ({
+    op: 'revoke',
+    ref: a.ref,
+    ...(a.files ? { files: a.files } : {}),
+    ...(a.was ? { was: a.was } : {}),
+    ...(a.id ? { id: a.id } : {}),
+    ...(a.numbered ? { numbered: a.numbered } : {}),
+    ...(a.shared ? { shared: a.shared } : {}),
+  });
+
+  // 1. Apply renames first.
+  rawPresses.push(...extraRenames);
+  const afterMoves = simulate(rawPresses);
+
+  // 2. Relocated/non-colliding items not already covered by `extraCloses` are closed BEFORE
+  //    departing `h-*` items are opened, so an entry changing ref stays closed at every stamp.
+  const departingItems = afterMoves.items.filter((item) => !findMatchingRule(targetItems, item));
   for (const item of targetItems) {
-    const match = findMatchingRule(projected.items, item);
+    if (findMatchingRule(extraCloses, item)) continue;
+    const match = findMatchingRule(afterMoves.items, item);
+    if (match && sameRuleMetadata(match, item) && match.ref === item.ref) continue;
+    if (item.ref.startsWith('h-') && departingItems.some((d) => d.ref === item.ref)) continue;
+    if (match && item.ref.startsWith('h-') && droppedEntryFields(match, item)) continue;
+    rawPresses.push(pressForClose(item));
+  }
+
+  // 3. Apply explicit opens/revokes, then remove departing items and allows (including `h-*`
+  //    entries whose `files`/`was`/`id` shrank, which will be re-closed cleanly in step 4).
+  rawPresses.push(...extraOpens);
+  const mid1 = simulate(rawPresses);
+  for (const item of mid1.items) {
+    const target = findMatchingRule(targetItems, item);
+    const coveredByAllow =
+      !target &&
+      extraAllows.some((a) => findMatchingRule([a], item)) &&
+      !(item.ref.startsWith('h-') && targetItems.some((t) => t.ref === item.ref));
+    if (coveredByAllow) continue;
+    if (!target || (item.ref.startsWith('h-') && droppedEntryFields(item, target))) {
+      rawPresses.push(pressForOpen(item));
+    }
+  }
+  for (const a of mid1.allow) {
+    const target = findMatchingRule(targetAllow, a, { isAllow: true });
+    if ((!target && !findMatchingRule(targetItems, a)) || (target && a.ref.startsWith('h-') && droppedEntryFields(a, target))) {
+      rawPresses.push(pressForRevoke(a));
+    }
+  }
+
+  // 4. Apply explicit closes, then close any remaining target items not yet matched.
+  rawPresses.push(...extraCloses);
+  const mid2 = simulate(rawPresses);
+  for (const item of targetItems) {
+    const match = findMatchingRule(mid2.items, item);
     if (!match || !sameRuleMetadata(match, item) || match.ref !== item.ref) {
-      rawPresses.push({
-        op: 'close',
-        ref: item.ref,
-        kind: item.kind,
-        label: item.label,
-        added: item.added,
-        ...(item.files ? { files: item.files } : {}),
-        ...(item.was ? { was: item.was } : {}),
-        ...(item.id ? { id: item.id } : {}),
-        ...(item.numbered ? { numbered: item.numbered } : {}),
-        ...(item.shared ? { shared: item.shared } : {}),
-        ...(item.fromRename ? { fromRename: item.fromRename } : {}),
-      });
+      rawPresses.push(pressForClose(item));
     }
   }
-  for (const item of projected.items) {
-    if (!findMatchingRule(targetItems, item)) {
-      rawPresses.push({
-        op: 'open',
-        ref: item.ref,
-        ...(item.files ? { files: item.files } : {}),
-        ...(item.was ? { was: item.was } : {}),
-        ...(item.id ? { id: item.id } : {}),
-        ...(item.numbered ? { numbered: item.numbered } : {}),
-        ...(item.shared ? { shared: item.shared } : {}),
-      });
-    }
-  }
+
+  // 5. Apply explicit allows, then add any remaining target allows not yet matched.
+  rawPresses.push(...extraAllows);
+  const mid3 = simulate(rawPresses);
   for (const a of targetAllow) {
-    const match = findMatchingRule(projected.allow, a, { isAllow: true });
+    const match = findMatchingRule(mid3.allow, a, { isAllow: true });
     if (!match || !sameRuleMetadata(match, a) || match.ref !== a.ref) {
-      rawPresses.push({
-        op: 'allow',
-        ref: a.ref,
-        kind: a.kind,
-        label: a.label,
-        added: a.added,
-        ...(a.files ? { files: a.files } : {}),
-        ...(a.was ? { was: a.was } : {}),
-        ...(a.id ? { id: a.id } : {}),
-        ...(a.numbered ? { numbered: a.numbered } : {}),
-        ...(a.shared ? { shared: a.shared } : {}),
-      });
-    }
-  }
-  for (const a of projected.allow) {
-    if (!findMatchingRule(targetAllow, a, { isAllow: true }) && !findMatchingRule(targetItems, a)) {
-      rawPresses.push({
-        op: 'revoke',
-        ref: a.ref,
-        ...(a.files ? { files: a.files } : {}),
-        ...(a.was ? { was: a.was } : {}),
-        ...(a.id ? { id: a.id } : {}),
-        ...(a.numbered ? { numbered: a.numbered } : {}),
-        ...(a.shared ? { shared: a.shared } : {}),
-      });
+      rawPresses.push(pressForAllow(a));
     }
   }
 
