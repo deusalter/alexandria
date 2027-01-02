@@ -5,6 +5,7 @@ import { createRest } from '../../rest.js';
 import { hosted } from '../../hosted.js';
 import { createCame } from '../../came.js';
 import { onGone } from '../../live.js';
+import { makeWheelKind } from '../../../js/wheel.js';
 import { readDress, mix, hex } from './dress.js';
 import { createDraw } from './draw.js';
 import { createNames } from './names.js';
@@ -327,7 +328,7 @@ async function begin() {
     else if (drag.k >= 0) worker.postMessage({ op: 'land', k: drag.k, x: wx - drag.off[0], y: wy - drag.off[1] });
     else {
       anchor = null;
-      const nx = drag.cx - (e.clientX - drag.x) / cam.k, ny = drag.cy - (e.clientY - drag.y) / cam.k, now = performance.now(), dt = Math.max(1, now - drag.last);
+      const [nx, ny] = keepIn(drag.cx - (e.clientX - drag.x) / cam.k, drag.cy - (e.clientY - drag.y) / cam.k), now = performance.now(), dt = Math.max(1, now - drag.last);
       drag.v = [((nx - to.x) / dt) * 0.6 + drag.v[0] * 0.4, ((ny - to.y) / dt) * 0.6 + drag.v[1] * 0.4]; drag.last = now;
       to.x = cam.x = nx; to.y = cam.y = ny; to.k = cam.k;
       app?.went();
@@ -341,7 +342,7 @@ async function begin() {
     if (d.went) {
       if (d.i >= 0) worker.postMessage({ op: 'drop', i: d.i });
       else if (d.k >= 0) worker.postMessage({ op: 'landDrop', k: d.k });
-      else if (performance.now() - d.last < 60 && !still.matches) { to.x += d.v[0] * 170; to.y += d.v[1] * 170; travels = true; } // it goes on a little
+      else if (performance.now() - d.last < 60 && !still.matches) { const [nx, ny] = keepIn(to.x + d.v[0] * 170, to.y + d.v[1] * 170); to.x = nx; to.y = ny; travels = true; } // it goes on a little
     } else if (e.type === 'pointerup') {
       if (d.k >= 0) goLand(d.k);
       else app ? (d.i >= 0 && d.i === chosen ? app.opened(d.i, e.clientX, e.clientY) : app.choose(d.i, e.clientX, e.clientY)) : null;
@@ -358,20 +359,62 @@ async function begin() {
     if (i >= 0) return app?.opened(i, e.clientX, e.clientY);
     if (landAt(e.clientX, e.clientY) < 0) zoomAt(1.9, e.clientX, e.clientY);
   });
+  function keepIn(x, y) {
+    let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+    for (let i = 0; i < N; i++) {
+      const px = at[2 * i], py = at[2 * i + 1];
+      if (px < l) l = px; if (px > r) r = px; if (py < t) t = py; if (py > b) b = py;
+    }
+    if (l > r) return [clamp(x, -200, 200), clamp(y, -200, 200)];
+    const padX = Math.max(240, (r - l) * 0.25), padY = Math.max(200, (b - t) * 0.25);
+    return [clamp(x, l - padX, r + padX), clamp(y, t - padY, b + padY)];
+  }
+  const wheelKind = makeWheelKind();
+  const pinchBy = e => {
+    const dy = e.deltaY * ([1, 32, H][e.deltaMode] || 1);
+    if (!dy) return;
+    zoomAt(Math.exp(clamp(-dy * 0.009, -0.35, 0.35)), e.clientX, e.clientY, true);
+    app?.went();
+  };
   canvas.addEventListener('wheel', e => {
-    if (e.ctrlKey) return; // two fingers apart: hosted.js
     e.preventDefault();
-    const by = e.deltaMode === 1 ? e.deltaY * 32 : e.deltaY;
-    zoomAt(Math.exp(clamp(-by * 0.0016, -0.6, 0.6)), e.clientX, e.clientY);
+    const kind = wheelKind(e);
+    if (kind === 'pinch') return pinchBy(e);
+    const unit = [1, 32, H][e.deltaMode] || 1;
+    const dx = e.deltaX * unit, dy = e.deltaY * unit;
+    if (kind === 'wheel') {
+      if (dy) zoomAt(Math.exp(clamp(-dy * 0.0016, -0.6, 0.6)), e.clientX, e.clientY, false);
+      return;
+    }
+    if (!dx && !dy) return;
+    mine();
+    anchor = null;
+    travels = false;
+    const [nx, ny] = keepIn(cam.x + dx / cam.k, cam.y + dy / cam.k);
+    cam.x = to.x = nx; cam.y = to.y = ny; to.k = cam.k;
+    app?.went();
+    sched.wake();
+  }, { passive: false });
+  addEventListener('wheel', e => {
+    if (!e.ctrlKey || e.defaultPrevented) return;
+    e.preventDefault();
+    pinchBy(e);
   }, { passive: false });
   const mine = () => { follows = false; slow = 0; };
-  function zoomAt(times, x, y) {
+  function zoomAt(times, x, y, direct = false) {
     mine();
-    const k = clamp(to.k * times, limit(), NEAREST);
+    const k = clamp((direct ? cam.k : to.k) * times, limit(), NEAREST);
     const w = inWorld(x, y);
-    anchor = { x, y, w };
-    to.k = k; to.x = w[0] - (x - W / 2) / k; to.y = w[1] - (y - H / 2) / k;
-    travels = true;
+    if (direct) {
+      anchor = null;
+      const [nx, ny] = keepIn(w[0] - (x - W / 2) / k, w[1] - (y - H / 2) / k);
+      cam.k = to.k = k; cam.x = to.x = nx; cam.y = to.y = ny;
+      travels = false;
+    } else {
+      anchor = { x, y, w };
+      to.k = k; to.x = w[0] - (x - W / 2) / k; to.y = w[1] - (y - H / 2) / k;
+      travels = true;
+    }
     sched.wake();
   }
   function goLand(k) {
