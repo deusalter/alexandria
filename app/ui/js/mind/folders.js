@@ -13,7 +13,8 @@ import { go, hrefFor, redraw, replace } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { fold, holds, sameName, termsOf } from '../match.js';
-import { iso, longDate } from './dates.js';
+import { MONTHS, dayOf as calendarDay, iso, longDate } from './dates.js';
+import { daysNamed } from './day-names.js';
 import { allMarks, booksOf, finder, pieces } from './marks.js';
 import { announce, clearToast, nothing, nowhere, rekeyToast, toast } from '../pieces.js';
 import { arrow, openMenu } from '../menu.js';
@@ -1578,6 +1579,21 @@ export function column(P) {
     P.unfold?.(list);
     P.syncSelection();
   }
+  /** Names a daily note in Recent as a calendar day ("26 December", with year when another year); the file keeps its name. */
+  function recentName(n) {
+    const raw = n.title || stem(n.path);
+    const bare = n.path.replace(/\.(?:md|markdown|txt)$/i, '');
+    if (raw === stem(n.path) || daysNamed(raw).length === 1) {
+      const dates = daysNamed(bare);
+      if (dates.length === 1) {
+        const date = dates[0];
+        const d = calendarDay(date);
+        const year = date.slice(0, 4);
+        return `${d.getDate()} ${MONTHS[d.getMonth()]}${year !== iso().slice(0, 4) ? ' ' + year : ''}`;
+      }
+    }
+    return raw;
+  }
   /** The notes you wrote on last, in any folder (shown at top level). */
   async function recent(box, mine) {
     if (!box) return;
@@ -1599,11 +1615,14 @@ export function column(P) {
       } else {
         settle(box, [
           h('h3', null, 'Recent'),
-          ...notes.map(n => h('a', {
-            class: 'nc-note',
-            href: toNote(n.path),
-            title: n.folder ? `${n.title || stem(n.path)} — ${n.folder}` : (n.title || stem(n.path)),
-          }, n.title || stem(n.path))),
+          ...notes.map(n => {
+            const label = recentName(n);
+            return h('a', {
+              class: 'nc-note',
+              href: toNote(n.path),
+              title: n.folder ? `${label} — ${n.folder}` : label,
+            }, label);
+          }),
         ]);
       }
       if (beforeTop != null && vis?.isConnected) {
