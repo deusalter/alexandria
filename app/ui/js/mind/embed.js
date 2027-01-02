@@ -563,7 +563,7 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
 
   // PDF embed (reuses existing lazy pdf.js viewer)
   if (PDF.test(resolvedPath)) {
-    const title = parsed.alt || (parsed.pdfPage ? `${stem(resolvedPath)} · p. ${parsed.pdfPage}` : stem(resolvedPath));
+    const title = parsed.alt || (parsed.pdfPage ? `${stem(resolvedPath)} · p.\u00a0${parsed.pdfPage}` : stem(resolvedPath));
     const body = h('div', { class: 'md-embed-body', style: parsed.pdfHeight ? { maxHeight: parsed.pdfHeight + 'px' } : null });
     const wrap = h(
       'div',

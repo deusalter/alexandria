@@ -125,6 +125,8 @@ try {
       await assert.rejects(moveNoteOrFolder(dir, 'letters', 'Letters'), (err) => err.statusCode === 409);
       assert.deepEqual([await read('letters/one.md'), await read('Letters/one.md')], ['To Ann.\n', 'To Ben.\n']);
     });
+  } else {
+    console.log('SKIP case-sensitive-only checks: capitals make no difference here');
   }
 } finally {
   closeAllNoteIndexes();

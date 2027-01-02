@@ -5,17 +5,22 @@
    Every one of the eleven themes draws this column in its own material, never a generic grey panel. */
 
 /* Inactive in top-bar mode */
-html:not([data-nav="left"]) :is(#rail-fold, #rail-here, #rail-edge, #win-drag) { display: none !important; }
+html:not([data-nav="left"]) :is(#rail-fold, #rail-here, #rail-edge, #rail-resize, #win-drag) { display: none !important; }
 
 /* ---------- Base left column geometry ---------- */
 html[data-nav="left"] {
-  --rail-w: calc(256 * var(--u));
+  --rail-w: min(42vw, max(calc(256 * var(--u)), 16rem));
   --bar-h: 0px;
 }
+@media (max-width: 1366px) {
+  html[data-nav="left"] {
+    --rail-w: calc(244 * var(--u));
+  }
+}
 
-/* Main fills the full height of the window; when docked and open it begins at --rail-w. */
+/* Main fills the window below --bar-h (0px normally; 52px on macOS when folded/peeking); when docked and open it begins at --rail-w. */
 html[data-nav="left"] #main {
-  top: 0;
+  top: var(--bar-h);
   left: var(--rail-w);
   right: 0;
   bottom: 0;
@@ -23,18 +28,58 @@ html[data-nav="left"] #main {
 html[data-nav="left"]:is([data-rail="over"], [data-rail-folded="true"]) #main {
   left: 0;
 }
+/* Match rail.js SMALL_W (1199px) / 900px overlay cutoffs synchronously on resize so #main never renders one frame narrow while waiting for the resize event. */
+@media (max-width: 1199px) {
+  html[data-nav="left"]:not([data-surface="reader"], [data-surface="studio"]) #main {
+    left: 0;
+  }
+}
+@media (max-width: 899px) {
+  html[data-nav="left"] #main {
+    left: 0;
+  }
+}
+html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .desk-host {
+  overflow-x: clip;
+}
+/* When Studio writing has both a docked left bar and a side panel (Find, Versions, People, etc.), shift the page beside the panel so nothing covers the manuscript. */
+html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .desk-host:has(> .desk-panel:not([hidden])) > .page.writing-page {
+  left: min(var(--panel, 0px), max(0px, 100% - 420px));
+}
 
-/* Keep the agents' hand full-height too when navigation is at the left. */
-html[data-nav="left"] #hand { top: 0; }
+/* Keep the agents' hand aligned with #main when navigation is at the left. */
+html[data-nav="left"] #hand { top: var(--bar-h); }
 html[data-nav="left"] .summon.composer.summon-bar,
 html[data-nav="left"] .summon.changed.summon-bar { top: var(--s-4); }
+html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) #toast,
+html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .summon.changed.summon-bar {
+  left: calc(var(--rail-w) + (100vw - var(--rail-w)) / 2);
+  max-width: min(calc(760 * var(--u)), calc(100vw - var(--rail-w) - 2 * var(--edge)));
+}
+/* Book taken down from the shelf starts at the column's edge, never under it. */
+html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .lib-down {
+  left: var(--rail-w);
+  width: calc(100vw - var(--rail-w));
+  max-width: calc(100vw - var(--rail-w));
+}
 
 /* Keep theme side rails clear of the top edge (there is no top bar now). */
 html[data-nav="left"] .pe-wheel-wrap { top: 0; }
 html[data-nav="left"] .p-bar { top: 50%; }
-/* On Reader scrolled and Studio writing, keep foot actions clear of a pinned left bar. */
-html[data-nav="left"][data-rail="over"]:not([data-rail-folded="true"]) .reading-host:not(.full-book) > .read-foot {
-  padding-left: calc(var(--rail-w) + var(--s-4));
+/* On Reader and Studio writing, keep foot actions clear and pressable whenever the overlaid/peeking left bar is open. */
+html[data-nav="left"][data-rail="over"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .reading-host > .read-foot,
+html[data-nav="left"][data-rail-peek="true"] .desk-host > .read-foot {
+  padding-left: calc(var(--rail-peek-w, var(--rail-w)) + var(--s-4));
+}
+html[data-nav="left"]:is([data-rail="over"]:not([data-rail-folded="true"]), [data-rail-peek="true"]) .reading-host > .page-panel {
+  left: var(--rail-peek-w, var(--rail-w));
+  max-width: calc(100% - var(--rail-peek-w, var(--rail-w)));
+}
+/* In scrolled Reader, fade out left-margin notes while a peeking bar lies over them so no half-cut words stick out. */
+html[data-nav="left"][data-rail-peek="true"] .reading-host:not(.desk-host) .book.scrolled :is(.margin.left, .margin.left > *, .tether.agent) {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--m-1, 120ms) var(--ease);
 }
 
 /* The column itself (#head repurposed vertically) */
@@ -44,6 +89,7 @@ html[data-nav="left"] #head {
   z-index: 34;
   width: var(--rail-w);
   height: 100%;
+  container-type: inline-size;
   padding: var(--s-4) 0 var(--s-3);
   display: grid;
   grid-template:
@@ -55,12 +101,49 @@ html[data-nav="left"] #head {
     / minmax(0, 1fr);
   align-items: stretch;
   white-space: normal;
-  background: var(--head-bg, var(--ground));
+  background: var(--ground);
   color: var(--head-ink, var(--ground-ink));
   border-right: 1px solid color-mix(in srgb, currentColor 18%, transparent);
   transform: translateX(0);
   transition: transform var(--m-2) var(--ease), opacity var(--m-2) var(--ease), box-shadow var(--m-2) var(--ease);
 }
+html[data-nav="left"].rail-resizing #head,
+html[data-nav="left"].rail-resizing #main {
+  transition: none !important;
+}
+html[data-nav="left"] #rail-resize {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  bottom: 0;
+  width: 6px;
+  z-index: 6;
+  cursor: col-resize;
+  background: transparent;
+  outline: none;
+}
+html[data-nav="left"] #rail-resize::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 2px;
+  width: 2px;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity var(--m-1, 120ms);
+}
+html[data-nav="left"] #rail-resize:is(:hover, :focus-visible, .resizing)::after {
+  opacity: .75;
+}
+html[data-nav="left"] #rail-resize:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}
+html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) #rail-resize {
+  pointer-events: none;
+}
+
 /* Remove the top bar's bottom rule */
 html[data-nav="left"] #head::after { content: none; }
 
@@ -82,6 +165,7 @@ html[data-nav="left"][data-theme="lucubration"] #head {
 html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) #head {
   transform: translateX(calc(-100% - 8px));
   opacity: 0 !important;
+  visibility: hidden;
   pointer-events: none !important;
   box-shadow: none;
   transition: transform 280ms var(--ease), opacity 220ms var(--ease), box-shadow 220ms var(--ease);
@@ -89,12 +173,16 @@ html[data-nav="left"][data-rail-folded="true"]:not([data-rail-peek="true"]) #hea
 html[data-nav="left"][data-rail-peek="true"] #head {
   transform: translateX(0);
   opacity: 1;
-  transition: transform 240ms var(--ease), opacity 180ms var(--ease), box-shadow 240ms var(--ease);
+  visibility: visible;
+  transition: transform var(--m-1, 120ms) var(--ease), opacity var(--m-1, 120ms) var(--ease), box-shadow var(--m-1, 120ms) var(--ease), visibility 0s;
 }
-/* Never let top-bar quiet / writing / book-away opacity rules fight left-rail visibility */
+/* Never let top-bar quiet / writing / book-away opacity rules fight left-rail visibility; always opaque over facing pages */
 html[data-nav="left"].book-pages #head {
-  background: var(--head-bg, var(--ground));
+  background-color: var(--ground);
   backdrop-filter: none;
+}
+html[data-nav="left"].book-pages[data-rail-peek="true"] #head {
+  width: var(--rail-peek-w, var(--rail-w));
 }
 html[data-nav="left"].book-pages.book-away #head,
 html[data-nav="left"] body.book-away #head,
@@ -104,14 +192,13 @@ html[data-nav="left"] body.writing #head,
 html[data-nav="left"] body.only-page #head {
   opacity: 1;
 }
-html[data-nav="left"] body.quiet #head > :is(#skip, #ways, .wordmark, #places, #tools),
-html[data-nav="left"] body.chrome-quiet #head > :is(#skip, #ways, .wordmark, #places, #tools),
-html[data-nav="left"] body.only-page #head > :not(#stamp) {
-  opacity: 1;
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) body.quiet #head > :is(#skip, #ways, .wordmark, #places, #tools),
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) body.chrome-quiet #head > :is(#skip, #ways, .wordmark, #places, #tools),
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) body.only-page #head > :not(#stamp) {
+  opacity: 1 !important;
   visibility: visible;
 }
-html[data-nav="left"] body.writing #head:not(:focus-within),
-html[data-nav="left"] body:has(.desk-host.waking) #head:not(:focus-within) {
+html[data-nav="left"] body.writing #head:not(:focus-within) {
   pointer-events: auto;
 }
 
@@ -129,6 +216,25 @@ html[data-nav="left"] #rail-edge {
   cursor: e-resize;
 }
 html[data-nav="left"] #rail-edge[hidden] { display: none; }
+/* In facing pages, keep the edge handle compact vertically so the outer left margin still turns the page back.
+   When bars wake on a middle tap, brighten the slim handle in the margin without opening the full bar over text. */
+html[data-nav="left"].book-pages #rail-edge {
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%);
+  height: calc(76 * var(--u));
+  width: calc(16 * var(--u));
+}
+html[data-nav="left"].book-pages body.book-away #rail-edge::after {
+  opacity: .16;
+}
+html[data-nav="left"].book-pages body:not(.book-away) #rail-edge::after {
+  width: calc(4 * var(--u));
+  opacity: .72;
+}
+html[data-nav="left"] body.only-page #rail-edge:not(:hover):not(:focus-visible)::after {
+  opacity: 0;
+}
 html[data-nav="left"] #rail-edge::after {
   content: "";
   position: absolute;
@@ -145,10 +251,52 @@ html[data-nav="left"] #rail-edge:is(:hover, :focus-visible)::after {
   width: calc(4 * var(--u));
   opacity: .9;
 }
+/* Quiet unfold glyph matching #rail-fold in the top-left corner while awake; hides in facing pages and while reading/writing quietly. */
+html[data-nav="left"] #rail-edge svg {
+  position: fixed;
+  top: calc(var(--s-4) + 1 * var(--u));
+  left: calc(10 * var(--u));
+  box-sizing: border-box;
+  width: calc(30 * var(--u));
+  height: calc(30 * var(--u));
+  padding: calc(7 * var(--u));
+  color: var(--ground-ink, var(--ink));
+  opacity: .52;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: opacity var(--m-2), background-color var(--m-1);
+}
+html.desktop-mac[data-nav="left"]:not(.desktop-fullscreen) #rail-edge svg {
+  top: calc(var(--s-4) + 29 * var(--u));
+}
+html[data-nav="left"] #rail-edge:is(:hover, :focus-visible) svg {
+  opacity: .92;
+  background: var(--wash-1);
+}
+html[data-nav="left"] #rail-edge:focus-visible {
+  outline: none;
+}
+html[data-nav="left"] #rail-edge:focus-visible svg {
+  outline: 2px solid var(--focus, var(--accent));
+  outline-offset: 2px;
+}
+html[data-nav="left"][data-rail-peek="true"] #rail-edge svg,
+html[data-nav="left"].book-pages #rail-edge svg,
+html[data-nav="left"] body.only-page #rail-edge svg,
+html[data-nav="left"] body:has(.desk-beside.whole:not([hidden])) #rail-edge svg {   /* what stands beside a draft covers all of a small window */
+  display: none;
+}
+html[data-nav="left"] body:is(.writing, .quiet, .chrome-quiet, .book-away) #rail-edge:not(:hover):not(:focus-visible) svg {
+  opacity: 0;
+  pointer-events: none;
+}
 
 /* Row 1: History (#ways), wordmark, and fold toggle all on one calm line at the head of the column. */
 html[data-nav="left"] #head {
   --rail-pad: var(--s-4);
+}
+html[data-nav="left"][data-rail-narrow="true"] #head {
+  --rail-pad: var(--s-3);
 }
 html[data-nav="left"] #skip {
   left: var(--rail-pad);
@@ -163,10 +311,17 @@ html[data-nav="left"] #head > #ways {
   gap: 0;
   z-index: 2;
 }
+html[data-nav="left"][data-rail-narrow="true"] #head > #ways {
+  margin-left: calc(var(--rail-pad) - 4 * var(--u));
+}
 html[data-nav="left"] #head > #ways button {
   width: calc(28 * var(--u));
   min-width: 28px;
   height: calc(32 * var(--u));
+}
+html[data-nav="left"][data-rail-narrow="true"] #head > #ways button {
+  width: calc(24 * var(--u));
+  min-width: 24px;
 }
 /* Fallback when single #back stands directly in #head (before #ways lands) */
 html[data-nav="left"] #head > #back {
@@ -189,17 +344,27 @@ html[data-nav="left"] #head > #back:disabled {
 html[data-nav="left"] #head .wordmark {
   grid-row: 1;
   grid-column: 1;
-  justify-self: center;
+  justify-self: stretch;
   align-self: center;
+  text-align: center;
   margin: 0;
-  padding: 0 calc(32 * var(--u)) 0 calc(54 * var(--u));
-  font-size: var(--t-4);
+  padding: 0 calc(var(--rail-pad) + 32 * var(--u)) 0 calc(var(--rail-pad) + 54 * var(--u));
+  font-size: min(var(--t-4), 6.4cqi);
   line-height: 1;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
+  text-overflow: clip;
   max-width: 100%;
   display: block !important;
+}
+html[data-nav="left"][data-rail-narrow="true"] #head .wordmark {
+  font-size: min(var(--t-2), 5.8cqi);
+  letter-spacing: -.015em;
+  padding: 0 calc(var(--rail-pad) + 26 * var(--u)) 0 calc(var(--rail-pad) + 46 * var(--u));
+}
+html[data-nav="left"][data-rail-narrow="true"] #rail-fold {
+  margin-right: calc(var(--rail-pad) - 5 * var(--u));
+  width: calc(26 * var(--u));
 }
 html[data-nav="left"] #rail-fold {
   grid-row: 1;
@@ -218,25 +383,94 @@ html[data-nav="left"] #rail-fold {
 html[data-nav="left"] #rail-fold:hover { background: var(--wash-1); color: inherit; }
 html[data-nav="left"] #rail-fold svg { width: calc(16 * var(--u)); height: calc(16 * var(--u)); display: block; }
 
-/* Row 2: The five places stacked cleanly with even spacing */
+/* Row 2: The five places stacked cleanly with even spacing, plus quiet flush-right names to resume reading, writing, or a recent note in one press */
 html[data-nav="left"] #places {
   grid-row: 2;
   grid-column: 1;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  grid-auto-rows: calc(34 * var(--u));
+  align-items: stretch;
   margin: var(--s-3) 0 0;
   padding: 0 var(--s-2) var(--s-3);
   border-bottom: 1px solid color-mix(in srgb, currentColor 16%, transparent);
 }
 html[data-nav="left"] #places .place {
-  height: calc(34 * var(--u));
+  grid-column: 1;
+  height: 100%;
   padding: 0 calc(var(--rail-pad) - var(--s-2));
   margin: 0;
   font-size: var(--bar-t, var(--t-3));
 }
+html[data-nav="left"] #places .place[href="#library"] { grid-row: 1; grid-column: 1 / -1; }
+html[data-nav="left"] #places .place[href="#reader"] { grid-row: 2; grid-column: 1; }
+html[data-nav="left"] #places [data-resume="reader"],
+html[data-nav="left"] #places [data-fill="reader"] { grid-row: 2; grid-column: 2; }
+html[data-nav="left"] #places .place[href="#studio"] { grid-row: 3; grid-column: 1; }
+html[data-nav="left"] #places [data-resume="studio"],
+html[data-nav="left"] #places [data-fill="studio"] { grid-row: 3; grid-column: 2; }
+html[data-nav="left"] #places .place[href="#human-memory"] { grid-row: 4; grid-column: 1; }
+html[data-nav="left"] #places [data-resume="human-memory"],
+html[data-nav="left"] #places [data-fill="human-memory"] { grid-row: 4; grid-column: 2; }
+html[data-nav="left"] #places .place[href="#graph"] { grid-row: 5; grid-column: 1 / -1; }
 html[data-nav="left"] #places .place.apart {
   margin-left: 0;
   margin-top: 0;
+}
+html[data-nav="left"] #places .rail-resume {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0 calc(var(--rail-pad) - var(--s-2)) 0 var(--s-2);
+  font: italic var(--t-1)/1.2 var(--f-text);
+  color: inherit;
+  text-decoration: none;
+  overflow: hidden;
+  transition: background-color var(--m-1);
+}
+html[data-nav="left"] #places .rail-resume[hidden] { display: none; }
+html[data-nav="left"] #places .rail-resume > span {
+  color: var(--soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color var(--m-1);
+}
+html[data-nav="left"] #places .rail-resume:hover {
+  background: var(--wash-1);
+}
+html[data-nav="left"] #places .rail-resume:hover > span {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 38%, transparent);
+  text-underline-offset: 3px;
+}
+html[data-nav="left"] #places .rail-resume:focus-visible {
+  outline: 2px solid var(--focus, var(--accent));
+  outline-offset: -2px;
+}
+html[data-nav="left"] #places .rail-resume:focus-visible > span {
+  color: inherit;
+}
+html[data-nav="left"] #places .rail-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  transition: background-color var(--m-1);
+}
+html[data-nav="left"] #places .rail-resume:not([hidden]) + .rail-fill { display: none; }
+html[data-nav="left"] #places .place.here + .rail-resume,
+html[data-nav="left"] #places .place.here + .rail-resume[hidden] + .rail-fill {
+  background: var(--wash-1);
+}
+html[data-nav="left"] #places .place:hover + .rail-resume[hidden] + .rail-fill,
+html[data-nav="left"] #places .rail-fill:hover,
+html[data-nav="left"] #places .place:has(+ .rail-resume[hidden] + .rail-fill:hover) {
+  background: var(--wash-1);
 }
 /* Active place mark runs vertically along the left edge instead of underlining horizontally */
 html[data-nav="left"] .place.here::after,
@@ -322,7 +556,36 @@ html[data-nav="left"] .rh-scroll {
   padding: var(--s-1) var(--s-2) var(--s-4);
   scrollbar-width: thin;
 }
-/* Studio column: Chapters scrolls independently while Project and Projects stay in sight */
+/* Soft scroll-edge fades so overflowing rail lists dissolve instead of hard-clipping lines mid-row */
+html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned) {
+  --rh-ft: 0px;
+  --rh-fb: 0px;
+}
+html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned).rh-fade-up {
+  --rh-ft: calc(20 * var(--u));
+}
+html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned).rh-fade-down {
+  --rh-fb: calc(24 * var(--u));
+}
+html[data-nav="left"] :is(.rh-scroll, .rh-chapters, .pp-list, .pp-notes-list, .rh-pinned):is(.rh-fade-up, .rh-fade-down) {
+  -webkit-mask-image: linear-gradient(transparent, #000 var(--rh-ft), #000 calc(100% - var(--rh-fb)), transparent);
+  mask-image: linear-gradient(transparent, #000 var(--rh-ft), #000 calc(100% - var(--rh-fb)), transparent);
+}
+/* Compact vertical rhythm on laptop heights (e.g. 1366x768) so Library shelves/order fit without clipping and Studio chapters get more room */
+@media (max-height: 820px) {
+  html[data-nav="left"] #head { padding: var(--s-3) 0 var(--s-2); }
+  html[data-nav="left"] #places { margin-top: var(--s-2); padding-bottom: var(--s-2); }
+  html[data-nav="left"] #places .place { height: calc(30 * var(--u)); }
+  html[data-nav="left"] #rail-here { padding-top: var(--s-2); }
+  html[data-nav="left"] .rh-scroll { padding: var(--s-1) var(--s-2) var(--s-2); }
+  html[data-nav="left"] .rh-group + .rh-group { margin-top: var(--s-3); padding-top: var(--s-2); }
+  html[data-nav="left"] .rh-item { min-height: calc(25 * var(--u)); padding-block: calc(3 * var(--u)); }
+  html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row { padding-block: calc(4 * var(--u)); }
+  html[data-nav="left"] #rail-here.is-studio .rh-pinned { padding-block: var(--s-1); }
+  html[data-nav="left"] .rh-foot { padding: var(--s-1) var(--rail-pad); }
+  html[data-nav="left"] #tools { padding-top: var(--s-2); }
+}
+/* Studio column: Chapters / Notes drawer scrolls independently while Project and Projects stay in sight */
 html[data-nav="left"] #rail-here.is-studio .rh-chapters {
   flex: 1 1 0;
   min-height: 0;
@@ -331,9 +594,117 @@ html[data-nav="left"] #rail-here.is-studio .rh-chapters {
   padding: var(--s-1) var(--s-2) var(--s-3);
   scrollbar-width: thin;
 }
+html[data-nav="left"] #rail-here.is-studio .rh-studio-drawer {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded {
+  --edge: var(--rail-pad);
+  --ink: var(--head-ink, var(--ground-ink));
+  --ink-soft: var(--soft);
+  color: inherit;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-top.pp-toc-top {
+  display: block;
+  margin: 0;
+  padding: 0 var(--rail-pad) 0;
+}
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-book-home {
+  font-size: var(--t-3);
+  line-height: 1.25;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  overflow-wrap: break-word;
+  word-break: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-book-home:hover {
+  background: var(--wash-1);
+}
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-book-switch,
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-drawer-foot {
+  display: none;
+}
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-tabs {
+  margin: var(--s-1) 0 0;
+  padding: 0;
+}
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-list {
+  flex: 1 1 0;
+  min-height: 0;
+  padding: var(--s-1) 0 var(--s-3);
+}
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row {
+  padding: calc(5 * var(--u)) var(--rail-pad);
+}
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row.chapter {
+  font-size: var(--t-2);
+  gap: var(--s-2);
+}
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row.chapter .pp-n {
+  position: static;
+  flex: none;
+  width: auto;
+  min-width: 1.9em;
+  text-align: left;
+  font-size: var(--t-1);
+}
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row.chapter .pp-t {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: break-word;
+}
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row .pp-more {
+  display: none;
+}
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-row:is(:hover, :focus-within) .pp-more {
+  display: inline-flex;
+  opacity: 1;
+  pointer-events: auto;
+}
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-w {
+  font-size: var(--t-1);
+}
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-end {
+  padding: var(--s-2) var(--rail-pad) 0;
+}
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-notes-pane {
+  flex: 1 1 0;
+  min-height: 0;
+}
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-notes-top {
+  padding: var(--s-2) var(--rail-pad) var(--s-1);
+}
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-notes-list {
+  padding: 0 0 var(--s-3);
+}
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-note-row,
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-notes-group {
+  padding-inline: var(--rail-pad);
+}
+html[data-nav="left"] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-notes-foot {
+  padding: var(--s-1) var(--rail-pad);
+}
 html[data-nav="left"] #rail-here.is-studio .rh-pinned {
   flex: none;
-  max-height: 48%;
+  max-height: 50%;
   overflow-y: auto;
   overflow-x: hidden;
   padding: var(--s-2) var(--s-2) var(--s-2);
@@ -345,13 +716,18 @@ html[data-nav="left"] #rail-here.is-studio .rh-pinned .rh-group + .rh-group {
   padding-top: var(--s-2);
 }
 html[data-nav="left"] #rail-here.is-studio .rh-pinned .rh-item {
-  min-height: calc(26 * var(--u));
-  padding-block: calc(3 * var(--u));
+  min-height: calc(24 * var(--u));
+  padding-block: calc(2 * var(--u));
 }
 html[data-nav="left"] #rail-here.is-studio .rh-tools-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0;
+}
+html[data-nav="left"] #rail-here.is-studio .rh-tools-grid .rh-item {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 html[data-nav="left"] #rail-here.is-studio .rh-tools-grid .rh-item:nth-child(even) {
   padding-left: var(--s-2);
@@ -359,6 +735,12 @@ html[data-nav="left"] #rail-here.is-studio .rh-tools-grid .rh-item:nth-child(eve
 html[data-nav="left"] #rail-here.is-studio .rh-proj-list {
   display: flex;
   flex-direction: column;
+}
+html[data-nav="left"] #rail-here.is-studio .rh-proj-list .rh-item {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 html[data-nav="left"] .rh-group + .rh-group {
   margin-top: var(--s-4);
@@ -467,14 +849,17 @@ html[data-nav="left"] .rh-foot {
   padding: var(--s-2) var(--rail-pad);
   border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
 }
-html[data-nav="left"] .rh-act {
+html[data-nav="left"] .rh-foot:empty { display: none; }
+html[data-nav="left"] .rh-act,
+html[data-nav="left"] .rh-foot .lib-from {
   font: var(--t-2)/1 var(--f-label);
   color: var(--soft);
   min-height: calc(30 * var(--u));
   padding: 0 var(--s-2);
   margin-left: calc(-1 * var(--s-2));
 }
-html[data-nav="left"] .rh-act:hover { background: var(--wash-1); color: inherit; }
+html[data-nav="left"] .rh-act:hover,
+html[data-nav="left"] .rh-foot .lib-from:hover { background: var(--wash-1); color: inherit; }
 html[data-nav="left"] .rh-foot .adding-url {
   margin: var(--s-1) 0 0;
   padding: 0;
@@ -502,8 +887,72 @@ html[data-nav="left"] #rail-here.is-notes .nc-list {
   margin-inline: calc(-1 * var(--s-3));
   padding-right: var(--s-2);
 }
+/* Deep Notes folders: tighter indent from level 3+, never break inside a word, 1 line + ellipsis (2 lines on active row) */
+html[data-nav="left"] #rail-here.is-notes .nc-twisty {
+  width: calc(16 * var(--u));
+}
+html[data-nav="left"] #rail-here.is-notes .nc-kids {
+  margin-left: calc(9 * var(--u));
+  padding-left: calc(4 * var(--u));
+}
+html[data-nav="left"] #rail-here.is-notes .nc-kids .nc-kids {
+  margin-left: calc(6 * var(--u));
+  padding-left: calc(3 * var(--u));
+}
+html[data-nav="left"] #rail-here.is-notes .nc-kids .nc-kids .nc-kids {
+  margin-left: calc(4 * var(--u));
+  padding-left: calc(2 * var(--u));
+}
+html[data-nav="left"] #rail-here.is-notes .nc-kids > .nc-note {
+  padding-left: calc(8 * var(--u));
+}
+html[data-nav="left"] #rail-here.is-notes .nc-note,
+html[data-nav="left"] #rail-here.is-notes .nc-dir span,
+html[data-nav="left"] #rail-here.is-notes .nc-book span {
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+html[data-nav="left"] #rail-here.is-notes .nc-note {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-nav="left"] #rail-here.is-notes .nc-note.on {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  overflow: hidden;
+}
+html[data-nav="left"] #rail-here.is-notes .nc-dir {
+  align-items: center;
+}
+html[data-nav="left"] #rail-here.is-notes .nc-dir > span {
+  flex: 0 1 auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-nav="left"] #rail-here.is-notes .nc-dir.on > span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  overflow: hidden;
+}
+html[data-nav="left"] #rail-here.is-notes .nc-dir > i {
+  min-width: calc(6 * var(--u));
+}
 html[data-nav="left"] #rail-here.is-notes .nc-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-4);
+  margin-inline: 0;
   padding: var(--s-2) 0;
+}
+html[data-nav="left"] #rail-here.is-notes .nc-foot .mbt {
+  padding-inline: 0;
 }
 
 /* Notes page without its duplicate left column */
@@ -521,49 +970,74 @@ html[data-nav="left"] .nts:not(:has(> .nt-col)) {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-html[data-nav="left"] body.hand-open .nts:not(:has(> .nt-col)) {
+@media (max-width: 96.1875em) {
+  html[data-nav="left"] body.hand-open .nts:not(:has(> .nt-col)) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  html[data-nav="left"] body.hand-open .nts:not(:has(> .nt-col)) > .nt-side {
+    display: none;
+  }
+}
+html[data-nav="left"][data-theme="proof"] body:not(.hand-open) .nts.has-range:not(:has(> .nt-col)) {
   grid-template-columns: minmax(0, 1fr);
+  justify-content: stretch;
 }
 html[data-nav="left"][data-theme="proof"] body:not(.hand-open) .nts.has-range:not(:has(> .nt-col)) > .nt-leaf {
   grid-column: 1 / -1;
 }
 
-/* Settings page without its duplicate left column */
-html[data-nav="left"] .page.settings {
+/* Settings page without its duplicate left column while the left bar is open or peeking */
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.settings {
   grid-template-columns: minmax(0, 1fr);
   padding-top: var(--s-5);
 }
-html[data-nav="left"] .page.settings > .set-nav {
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.settings > .set-nav {
   display: none;
 }
 
 /* ---------- Nothing twice: hide page controls that already stand in the open left column ----------
    Scoped to open/peeking states so folding the column out of sight brings every page control back. */
 
-/* Library: only "Find a book" (and active import status) stays above the shelf */
-html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:has(> .shelf) .lib-lead > h1,
-html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:has(> .shelf) .lib-lead > .lib-reading,
-html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:has(> .shelf) .lib-lead .lib-from {
+/* Library: only "Find a book" (and active import status) stays above the shelf; keep h1 in the a11y tree.
+   Scoped to the main Library (:has(> .lib-lead > .lib-find)) so #library/calibre keeps its own menus. */
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:not([data-empty]):has(> .lib-lead > .lib-find) .lib-lead > h1 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:not([data-empty]):has(> .lib-lead > .lib-find) .lib-lead > .lib-reading,
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:not([data-empty]):has(> .lib-lead > .lib-find) .lib-lead .lib-from {
   display: none;
 }
-html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:has(> .shelf) .lib-lead > .lib-find {
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:not([data-empty]):has(> .lib-lead > .lib-find) .lib-lead > .lib-find {
   margin-left: 0;
   width: min(calc(280 * var(--u)), 42%);
 }
-html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:has(> .shelf) .lib-lead > .lib-find + .lib-do {
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.library:not([data-empty]):has(> .lib-lead > .lib-find) .lib-lead > .lib-find + .lib-do {
   margin-left: auto;
 }
 
-/* Studio, writing: the foot loses Contents and Ask; Notes, Listen, title/words, Find, Insert, Type stay */
+/* Reader and Studio writing: the foot omits Controls already in the open left bar */
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .reading-host:not(.desk-host) > .read-foot > .acts:first-child button[title^="Contents"],
 html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .desk-host > .read-foot > .acts:first-child button:is([title^="Contents"], [title^="Ask"]) {
   display: none;
 }
 
-/* Studio's first page: hide tools and project switcher; keep title, words and Continue on ONE line */
+/* Studio's first page (both table dashboard and legacy home): hide duplicate tools while bar is open; keep title, count and Write on ONE line */
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-table .tb-ways,
 html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-home .sh-works,
 html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-home .sh-head-left > .sh-works-btn,
 html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-home .sh-tools {
   display: none;
+}
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-table .tb-ways {
+  gap: 0;
 }
 html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.studio-home .sh-head {
   flex-wrap: nowrap;
@@ -596,12 +1070,12 @@ html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"
   white-space: nowrap;
 }
 
-/* Graph: the foot keeps only Find */
-html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.graph:not(.bare) .gfoot > :is(.gfoot-which, a[href="#graph/pictures"], a[href="#graph/days"], a[href="#graph"]) {
+/* Graph: the foot keeps Find (and a worn painting's name, or "Add a book" when bare) */
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"]) .page.graph .gfoot > :is(a[href="#graph/pictures"], a[href="#graph/days"], a[href="#graph"]) {
   display: none;
 }
 
-/* Row 4: Agent arrangement signature (#stamp) */
+/* Row 4: Agent arrangement signature (#stamp) — floats at top-right whenever the left bar is folded so Step back stays in sight */
 html[data-nav="left"] #stamp {
   grid-row: 4;
   grid-column: 1;
@@ -614,6 +1088,47 @@ html[data-nav="left"] #stamp {
 }
 html[data-nav="left"] #stamp .st-what { max-width: 100%; }
 html[data-nav="left"] #stamp button { height: calc(28 * var(--u)); padding: 0 var(--s-1); }
+html[data-nav="left"] body > #stamp.stamp-floating {
+  position: fixed;
+  top: var(--s-3);
+  right: var(--s-4);
+  z-index: 35;
+  margin: 0;
+  padding: var(--s-1) var(--s-3);
+  max-width: min(calc(460 * var(--u)), calc(100vw - 2 * var(--s-4)));
+  background: var(--leaf);
+  color: var(--ink);
+  border: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
+  box-shadow: 0 calc(4 * var(--u)) calc(18 * var(--u)) color-mix(in srgb, #000 14%, transparent);
+}
+/* Keep the floating stamp clear of right-hand panes and top-right close buttons. */
+html[data-nav="left"] body:where(:has(.desk-days:not([hidden]), .people-page:not([hidden]), .type-sheet:not([hidden]))) > #stamp.stamp-floating {
+  right: calc(var(--s-4) + var(--control-h, 36px) + var(--s-2));
+}
+html[data-nav="left"] body.on-desk:where(:not(:has(.desk-beside:not([hidden])))) > #stamp.stamp-floating {
+  right: calc(clamp(330 * var(--u), 30vw, 520 * var(--u)) + var(--s-4));
+  max-width: min(calc(460 * var(--u)), calc(100vw - clamp(330 * var(--u), 30vw, 520 * var(--u)) - 2 * var(--s-4)));
+}
+@media (max-width: 53.6875em) {
+  html[data-nav="left"] body.on-desk:where(:not(:has(.desk-beside:not([hidden])))) > #stamp.stamp-floating {
+    right: var(--s-4);
+    max-width: min(calc(460 * var(--u)), calc(100vw - 2 * var(--s-4)));
+  }
+}
+html[data-nav="left"] body:where(:has(.desk-beside:not([hidden]):not(.whole))) > #stamp.stamp-floating {
+  right: calc(44vw + var(--s-4));
+  max-width: min(calc(460 * var(--u)), calc(56vw - 2 * var(--s-4)));
+}
+html[data-nav="left"] body:where(:has(.desk-beside.whole:not([hidden]))) > #stamp.stamp-floating {
+  top: auto;
+  bottom: calc(48 * var(--u, 1px) + var(--s-3) + var(--path-h, 0px));
+}
+html[data-nav="left"] body.hand-open > #stamp.stamp-floating {
+  right: calc(var(--hand-w) + var(--s-4));
+}
+html[data-nav="left"] body.hand-open:where(:has(.desk-beside:not([hidden]):not(.whole))) > #stamp.stamp-floating {
+  right: calc(max(var(--hand-w), 44vw) + var(--s-4));
+}
 
 /* Row 5: Search, Ask, Settings at the foot of the column — aligned to the exact left/right lines of the column */
 html[data-nav="left"] #tools {
@@ -626,18 +1141,21 @@ html[data-nav="left"] #tools {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--s-1) var(--s-2);
+  gap: var(--s-1) calc(4 * var(--u));
 }
 html[data-nav="left"] #tools .tool {
   height: calc(34 * var(--u));
-  padding: 0 var(--s-1);
-  font-size: var(--t-2);
+  padding: 0 calc(4 * var(--u));
+  font-size: min(var(--t-2), 5.2cqi);
+  letter-spacing: .01em;
+  white-space: nowrap;
+  flex: 0 0 auto;
 }
-html[data-nav="left"] #tools #to-search { margin-left: calc(-1 * var(--s-1)); }
-html[data-nav="left"] #tools #to-settings { margin-right: calc(-1 * var(--s-1)); }
+html[data-nav="left"] #tools #to-search { margin-left: calc(-4 * var(--u)); }
+html[data-nav="left"] #tools #to-settings { margin-right: calc(-4 * var(--u)); }
 html[data-nav="left"] #tools .tool.here::after {
-  left: var(--s-1);
-  right: var(--s-1);
+  left: calc(4 * var(--u));
+  right: calc(4 * var(--u));
   top: auto;
   bottom: calc(2 * var(--u));
   width: auto;
@@ -685,15 +1203,15 @@ html[data-nav="left"][data-theme="proof"] #head::before {
     linear-gradient(var(--s-claude), var(--s-claude)) center calc(36 * var(--u)) / calc(5 * var(--u)) calc(5 * var(--u)) no-repeat,
     linear-gradient(var(--s-codex), var(--s-codex)) center calc(44 * var(--u)) / calc(5 * var(--u)) calc(5 * var(--u)) no-repeat,
     linear-gradient(var(--s-antigravity), var(--s-antigravity)) center calc(52 * var(--u)) / calc(5 * var(--u)) calc(5 * var(--u)) no-repeat,
-    linear-gradient(var(--ink-soft), var(--ink-soft)) center calc(100% - 22 * var(--u)) / 1px calc(9 * var(--u)) no-repeat,
-    linear-gradient(var(--ink-soft), var(--ink-soft)) center calc(100% - 18 * var(--u)) / calc(7 * var(--u)) 1px no-repeat;
+    linear-gradient(var(--ink-soft), var(--ink-soft)) center bottom calc(14 * var(--u)) / 1px calc(9 * var(--u)) no-repeat,
+    linear-gradient(var(--ink-soft), var(--ink-soft)) center bottom calc(18 * var(--u)) / calc(7 * var(--u)) 1px no-repeat;
 }
 html[data-nav="left"][data-theme="proof"] #places .place {
   text-transform: uppercase;
   letter-spacing: .04em;
   font-size: var(--t-2);
 }
-html[data-nav="left"][data-theme="proof"] #rail-here.is-notes .nc-foot { margin-inline: 0; }
+html[data-nav="left"][data-theme="proof"] #rail-here.is-notes .nc-foot { display: flex; flex-wrap: wrap; gap: 0 var(--s-3); margin-inline: 0; }
 html[data-nav="left"][data-theme="proof"] #rail-here.is-notes .nc-foot .mbt { padding-inline: 0; }
 
 /* 2. Mordant — bitten copper plate edge & botanical stem tick along the inner margin */
@@ -725,12 +1243,11 @@ html[data-nav="left"][data-theme="mordant"] #places .place { font-style: italic;
 html[data-nav="left"][data-theme="legenda"] #head {
   background-color: var(--ground);
   border-right: 3px double var(--rule);
-  padding-left: calc(10 * var(--u));
 }
 html[data-nav="left"][data-theme="legenda"] #head::before {
   content: "";
   position: absolute;
-  left: calc(5 * var(--u));
+  left: calc(4 * var(--u));
   top: var(--s-5);
   bottom: var(--s-5);
   width: calc(4 * var(--u));
@@ -743,15 +1260,14 @@ html[data-nav="left"][data-theme="zwischenraum"] #head {
   background: #050505;
   color: var(--head-ink);
   border-right: 1px solid #2e2d2a;
-  padding-left: calc(14 * var(--u));
 }
 html[data-nav="left"][data-theme="zwischenraum"] #head::before {
   content: "";
   position: absolute;
-  left: calc(4 * var(--u));
+  left: calc(3 * var(--u));
   top: var(--s-3);
   bottom: var(--s-3);
-  width: calc(7 * var(--u));
+  width: calc(6 * var(--u));
   pointer-events: none;
   background: repeating-linear-gradient(180deg, rgba(216, 213, 203, .14) 0 calc(9 * var(--u)), transparent calc(9 * var(--u)) calc(22 * var(--u)));
 }
@@ -812,16 +1328,25 @@ html[data-nav="left"][data-theme="glossa"] .place.here::after {
   height: calc(5 * var(--u));
   top: 50%;
   bottom: auto;
-  left: calc(6 * var(--u));
+  left: calc(2 * var(--u));
   transform: translateY(-50%);
   border-radius: 50%;
 }
 
 /* 8. Fair Sheet — Admiralty hydrographic chart graduated neat-line border */
+html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"])[data-theme="fairsheet"]:not([data-surface="graph"]) #main {
+  left: var(--rail-w);
+}
 html[data-nav="left"][data-theme="fairsheet"] #head {
   background-color: var(--ground);
   border-right: 1px solid var(--ink);
   padding-right: calc(8 * var(--u));
+}
+html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"])[data-theme="fairsheet"]:not([data-surface="graph"]) #head {
+  padding-right: 0;
+}
+html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"])[data-theme="fairsheet"]:not([data-surface="graph"]) #head::before {
+  display: none;
 }
 html[data-nav="left"][data-theme="fairsheet"] #head::before {
   content: "";
@@ -839,7 +1364,12 @@ html[data-nav="left"][data-theme="fairsheet"] #head::before {
 html[data-nav="left"][data-theme="selvedge"] #head {
   background-color: var(--ground);
   border-right: 1px solid var(--rule);
-  padding-left: calc(9 * var(--u));
+}
+html[data-nav="left"][data-theme="selvedge"] #head .wordmark {
+  font-family: var(--f-text);
+}
+html[data-nav="left"][data-theme="selvedge"] #head .wordmark {
+  font-size: max(26px, var(--t-4));
 }
 html[data-nav="left"][data-theme="selvedge"] #head::before {
   content: "";
@@ -859,7 +1389,6 @@ html[data-nav="left"][data-theme="selvedge"] #head::before {
 html[data-nav="left"][data-theme="tacet"] #head {
   background-color: var(--ground);
   border-right: 1px solid var(--rule);
-  padding-left: calc(10 * var(--u));
 }
 html[data-nav="left"][data-theme="tacet"] #places {
   position: relative;
@@ -867,10 +1396,10 @@ html[data-nav="left"][data-theme="tacet"] #places {
 html[data-nav="left"][data-theme="tacet"] #places::before {
   content: "";
   position: absolute;
-  left: calc(-4 * var(--u));
+  left: calc(5 * var(--u));
   top: 0;
   bottom: var(--s-3);
-  width: calc(9 * var(--u));
+  width: calc(7 * var(--u));
   border-left: 3px solid var(--ink);
   border-top: 2px solid var(--ink);
   border-bottom: 2px solid var(--ink);

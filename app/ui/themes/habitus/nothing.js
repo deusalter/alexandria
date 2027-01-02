@@ -5,7 +5,7 @@ const TAU = Math.PI * 2;
 
 export function nothing(el, { w, h, u, night, seed, words, act, ways }) {
   const c = colours(el), r = dice(seed), pen = sheet(el, { w, h }), ink = c('--ground-ink'), leaf = c('--leaf'), right = words.x + words.w, level = act ? act.y + act.h / 2 : words.y + words.h;
-  const whole = !words.w, R = whole ? Math.min((h - 130 * u) / 1.72, w * .3) : Math.max(130 * u, Math.min(h * .52, (w - right - 60 * u) * .56)), grow = 2.15, last = TAU * 4 + 1.62, cy = whole ? R * .68 + 66 * u : Math.max(R * .5, level - R * .735), cx = Math.min(w - R * .84, right + (w - right) * .5);
+  const whole = !words.w, R = whole ? Math.min((h - 130 * u) / 1.72, w * .3) : Math.max(130 * u, Math.min(h * .52, (w - right - 48 * u) * .61)), grow = 2.15, last = TAU * 4 + 1.62, cy = whole ? R * .68 + 66 * u : Math.max(R * .5, level - R * .735), cx = Math.min(w - R * .84, right + (w - right) * .5);
   const fine = Math.min(1, R / (215 * u)); // a small one is drawn with a finer pen
   const out = (a) => R * grow ** ((a - last) / TAU) * (1 + .0035 * Math.sin(a * 57)), seam = (a) => out(a - TAU) * .985, at = (a, t) => { const q = seam(a) + (out(a) - seam(a)) * t; return [cx + Math.cos(a) * q, cy + Math.sin(a) * q]; };
   pen.strokeStyle = pen.fillStyle = ink; pen.lineCap = pen.lineJoin = 'round';

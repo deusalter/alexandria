@@ -224,7 +224,8 @@ try {
   await book('w-thicket', 'English', [{ blocks: Array.from({ length: 250 }, () => ({ text: 'A bramble in the lane.' })) }]);
   await book('w-hedge', 'English', [{ blocks: [{ text: 'One bramble by the gate.' }] }]);
   await fs.mkdir(safeResolve(archiveDir, 'memory', 'notes'), { recursive: true });
-  await fs.writeFile(safeResolve(archiveDir, 'memory', 'notes', 'walk.md'), 'I tore my sleeve on a bramble today.\n');
+  await fs.writeFile(safeResolve(archiveDir, 'memory', 'notes', 'walk.md'), 'I tore my sleeve on a bramble by the lantern today.\n');
+  await book('w-beacon', 'English', [{ blocks: [{ text: 'A bright lantern shone across the bay.' }] }]);
 
   await check('the language is the passage’s: its block, then its chapter, then its book', async () => {
     const at = (workId, n, block) => passageLanguage(archiveDir, { workId, textId: `t-${workId.slice(2)}-${n}`, blockId: block && `t-${workId.slice(2)}-${n}:${block}` });
@@ -271,8 +272,27 @@ try {
     assert.equal(body.found, true);
     assert.equal(body.dictionary, true);
     assert.equal(body.places.length, 5);
-    assert.ok(body.places.every((p) => p.kind === 'passage' && p.textId !== 't-lantern-2' && p.blockId && p.snippet.length));
+    assert.ok(body.places.every((p) => p.textId !== 't-lantern-2' && p.snippet.length));
     assert.equal((await get('lookup?word=lantern&places=0')).body.places, undefined);
+  });
+
+  await check('upTo hides passages ahead in the book you are reading while leaving other books and notes free', async () => {
+    const ch1 = (await get('lookup?word=lantern&workId=w-lantern&textId=t-lantern-1&upTo=t-lantern-1')).body;
+    assert.equal(ch1.places.filter((p) => p.workId === 'w-lantern').length, 0, 'no later chapters of the same book: ' + JSON.stringify(ch1.places));
+    assert.ok(ch1.places.some((p) => p.workId === 'w-beacon'), 'another book is still shown: ' + JSON.stringify(ch1.places));
+    assert.ok(ch1.places.some((p) => p.kind !== 'passage'), 'your own note is still shown: ' + JSON.stringify(ch1.places));
+
+    const ch3 = (await get('lookup?word=lantern&workId=w-lantern&textId=t-lantern-3&upTo=t-lantern-3&places=all')).body;
+    const sameBook = ch3.places.filter((p) => p.workId === 'w-lantern').map((p) => p.textId);
+    assert.deepEqual(sameBook, ['t-lantern-1', 't-lantern-2'], 'only earlier chapters of the same book');
+    assert.ok(ch3.places.some((p) => p.workId === 'w-beacon'), 'other books stay free in places=all');
+
+    const blockCap = (await get('lookup?word=gimlet&workId=w-crowd&textId=t-crowd-2&upTo=t-crowd-2')).body;
+    assert.deepEqual(blockCap.places.map((p) => p.textId), ['t-crowd-1']);
+    const blockMid = (await get('lookup?word=gimlet&workId=w-crowd&textId=t-crowd-1&upTo=t-crowd-1')).body;
+    assert.deepEqual(blockMid.places, [], 'chapter 2 is hidden when furthest place is chapter 1');
+    const blockPartial = (await get('lookup?word=gimlet&workId=w-crowd&textId=t-crowd-2&upTo=t-crowd-1&upToBlock=t-crowd-1:2&places=all')).body;
+    assert.deepEqual(blockPartial.places.map((p) => p.blockId), ['t-crowd-1:1', 't-crowd-1:2'], 'upToBlock caps blocks inside the furthest chapter');
   });
 
   await check('a word picked up with an opening quote is still read as what it is', async () => {
