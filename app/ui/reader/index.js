@@ -1163,7 +1163,8 @@ export function mount(host, route, ctx) {
     if (e.shiftKey && low === 'a' && !ctx.quote && ctx.quickAsk) { done(); ctx.closeExplain?.({ silent: true }); ctx.quickAsk(chosen() || sentence()); return; }
     if (letters[low] && !e.shiftKey) { done(); if (!e.repeat || low === 'j' || low === 'k') letters[low](); }   // a key held down goes through sentences, and marks one once
   }
-  let rolled = 0, wheelAt = 0, turnedAt = 0, lockDir = 0, lockPrev = 0, lockMin = 0;
+  // Discrete mouse-wheel notches turn one page per notch; smooth trackpad swipes and their inertia drift turn once per gesture.
+  let rolled = 0, rolledAt = -1e4, lastWheelAt = -1e4, lastDelta = 0, trackpad = false, padLocked = false;
   const roll = (e) => {
     if (!flow.type.turned || e.ctrlKey || e.target.closest?.('.brim, .ex-card')) return;
     const scale = [1, flow.geo?.line || 30, flow.geo?.H || 600][e.deltaMode] || 1;
@@ -1172,29 +1173,41 @@ export function mount(host, route, ctx) {
     const tbl = horiz && e.target.closest?.('.table');
     if (tbl && tbl.scrollWidth > tbl.clientWidth + 1) return;
     e.preventDefault();
-    const d = horiz ? (flow.rtl ? -dx : dx) : dy;
-    const abs = Math.abs(d);
-    if (!abs) return;
-    const t = performance.now(), gap = t - wheelAt, dir = d > 0 ? 1 : -1;
-    wheelAt = t;
-    if (lockDir) {
-      const paused = gap >= 140;
-      const reversed = dir !== lockDir && abs >= 4;
-      const notched = e.deltaMode !== 0 || (abs >= 90 && gap >= 55 && t - turnedAt >= 220);
-      const fresh = t - turnedAt >= 280 && lockMin <= 10 && abs >= Math.max(20, lockPrev * 2.2);
-      if (paused || reversed || notched || fresh) { lockDir = 0; rolled = 0; }
-      else { if (dir === lockDir) { lockMin = Math.min(lockMin, abs); lockPrev = abs; } return; }
-    } else if (gap > 160 || (rolled && dir !== Math.sign(rolled))) {
-      rolled = 0;
+    const t = performance.now(), gap = t - lastWheelAt;
+    const unit = e.deltaMode === 1 ? (flow.geo?.line || 32) : e.deltaMode === 2 ? (flow.geo?.H || 600) : 1;
+    const raw = horiz ? (flow.rtl ? -e.deltaX : e.deltaX) : e.deltaY;
+    const delta = raw * unit;
+    if (!delta) return;
+
+    if (gap > 220) { rolled = 0; trackpad = false; padLocked = false; lastDelta = 0; }
+
+    const abs = Math.abs(delta);
+    const dir = delta > 0 ? 1 : -1;
+    const prevDir = lastDelta > 0 ? 1 : lastDelta < 0 ? -1 : 0;
+    const reversed = prevDir !== 0 && dir !== prevDir;
+    const stepped = e.deltaMode !== 0
+      || (!horiz && e.deltaX === 0 && abs >= 80 && Number.isInteger(raw)
+        && (!lastDelta || gap >= 220 || abs === Math.abs(lastDelta) || abs % 50 === 0 || abs % 60 === 0));
+
+    if (reversed) { rolled = 0; padLocked = false; }
+
+    if (stepped && !trackpad) {
+      lastWheelAt = t; lastDelta = delta; rolled = 0; rolledAt = t; padLocked = true;
+      flow.turn(dir);
+      away(true);
+      return;
     }
-    rolled += d;
-    if (Math.abs(rolled) >= 50) {
+
+    trackpad = true;
+    const freshPush = padLocked && !reversed && gap > 90 && abs > Math.abs(lastDelta) * 1.6 && abs >= 24;
+    if (freshPush) { padLocked = false; rolled = 0; }
+    lastWheelAt = t; lastDelta = delta;
+
+    if (padLocked) return;
+    rolled += delta;
+    if (Math.abs(rolled) >= 60 && (reversed || t - rolledAt > 180)) {
       flow.turn(rolled > 0 ? 1 : -1);
-      rolled = 0;
-      turnedAt = t;
-      lockDir = dir;
-      lockPrev = abs;
-      lockMin = abs;
+      rolled = 0; rolledAt = t; padLocked = true;
       away(true);
     }
   };
