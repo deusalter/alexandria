@@ -714,6 +714,128 @@ try {
     await pf2.close();
   });
 
+  await runner.check('untouched notes with untidy file names are never renamed or written on leave, hide, close, or note menu', async () => {
+    const untidy = [
+      { file: 'Two  spaces.md', stem: 'Two  spaces', tidied: 'Two spaces.md', body: 'Notes with a double space.\n' },
+      { file: 'Wait....md', stem: 'Wait...', tidied: 'Wait.md', body: 'Trailing dots in the name.\n' },
+      { file: '[draft] Scene.md', stem: '[draft] Scene', tidied: 'draft Scene.md', body: 'Brackets in the name.\n' },
+      { file: 'Chapter #1.md', stem: 'Chapter #1', tidied: 'Chapter 1.md', body: 'Hash in the name.\n' },
+    ];
+    const linksBody = 'See [[Two  spaces]], [[Wait...]], [[[draft] Scene]], and [[Chapter #1]].\n';
+    const notesDir = path.join(archiveDir, 'memory', 'notes');
+    for (const item of untidy) {
+      await fs.writeFile(path.join(notesDir, item.file), item.body);
+    }
+    await fs.writeFile(path.join(notesDir, 'Untidy Links.md'), linksBody);
+    await fs.writeFile(path.join(notesDir, 'StayPut.md'), 'Destination note.\n');
+
+    await go('human-memory/n/StayPut.md');
+    await waitForCondition(async () => (await page.inputValue('.ns-title')) === 'StayPut', 'did not start on StayPut', 8000);
+
+    const writes = [];
+    const moves = [];
+    const watchFile = async (route) => {
+      const m = route.request().method();
+      if (m === 'PUT' || m === 'POST' || m === 'DELETE') {
+        writes.push({ method: m, url: route.request().url(), body: route.request().postData() });
+      }
+      await route.continue();
+    };
+    const watchMove = async (route) => {
+      if (route.request().method() === 'POST') {
+        moves.push(route.request().postDataJSON());
+      }
+      await route.continue();
+    };
+    await ctx.route('**/api/notes/file*', watchFile);
+    await ctx.route('**/api/notes/move*', watchMove);
+
+    try {
+      // 1. Leave: open each of the four untidy notes in turn and navigate to another note.
+      for (const item of untidy) {
+        await go(`human-memory/n/${encodeURIComponent(item.file)}`);
+        await page.waitForSelector('.ns-title');
+        await waitForCondition(async () => (await page.inputValue('.ns-title')) === item.stem, `expected title ${item.stem}`, 8000);
+        await go('human-memory/n/StayPut.md');
+        await waitForCondition(async () => (await page.inputValue('.ns-title')) === 'StayPut', 'did not reach StayPut', 8000);
+      }
+      await page.waitForTimeout(300);
+      assert.deepEqual(moves, [], `leaving untouched notes must not move them: ${JSON.stringify(moves)}`);
+      assert.deepEqual(writes, [], `leaving untouched notes must not write them: ${JSON.stringify(writes)}`);
+
+      // 2. Hide: open Two  spaces.md and hide the document.
+      await go(`human-memory/n/${encodeURIComponent('Two  spaces.md')}`);
+      await waitForCondition(async () => (await page.inputValue('.ns-title')) === 'Two  spaces', 'Two  spaces did not open', 8000);
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+        Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+      });
+      await page.waitForTimeout(300);
+      assert.deepEqual(moves, [], `hiding an untouched note must not move it: ${JSON.stringify(moves)}`);
+      assert.deepEqual(writes, [], `hiding an untouched note must not write it: ${JSON.stringify(writes)}`);
+
+      // 3. Close: open Wait....md in a tab and close it with beforeunload/pagehide.
+      const pClose = await ctx.newPage();
+      pClose.setDefaultTimeout(20000);
+      pClose.on('pageerror', (e) => errors.push(e.message));
+      await pClose.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#human-memory/n/${encodeURIComponent('Wait....md')}`, { timeout: 45000 });
+      await waitForCondition(async () => (await pClose.inputValue('.ns-title')) === 'Wait...', 'Wait... did not open', 8000);
+      await pClose.close({ runBeforeUnload: true });
+      await page.waitForTimeout(350);
+      assert.deepEqual(moves, [], `closing an untouched note must not move it: ${JSON.stringify(moves)}`);
+      assert.deepEqual(writes, [], `closing an untouched note must not write it: ${JSON.stringify(writes)}`);
+
+      // 4. The note's menu: open Chapter #1.md and [draft] Scene.md and use menu actions that call P.save().
+      for (const item of [untidy[2], untidy[3]]) {
+        await go(`human-memory/n/${encodeURIComponent(item.file)}`);
+        await waitForCondition(async () => (await page.inputValue('.ns-title')) === item.stem, `${item.stem} did not open`, 8000);
+        await page.locator('button[aria-label="This note"]').click();
+        await page.locator('.menu-list button:has-text("Earlier days")').click();
+        await waitForCondition(async () => !decodeURIComponent(page.url()).includes(`/n/${item.file}`), 'menu action did not leave note', 8000);
+      }
+      await page.waitForTimeout(300);
+      assert.deepEqual(moves, [], `note menu on untouched notes must not move them: ${JSON.stringify(moves)}`);
+      assert.deepEqual(writes, [], `note menu on untouched notes must not write them: ${JSON.stringify(writes)}`);
+
+      // All four original files remain untouched on disk, none of the tidied names exist, and links are unchanged.
+      const filesNow = await listNoteFiles();
+      for (const item of untidy) {
+        assert.ok(filesNow.includes(item.file), `expected ${item.file} to remain on disk, got: ${JSON.stringify(filesNow)}`);
+        assert.equal(filesNow.includes(item.tidied), false, `${item.tidied} must not have been created`);
+      }
+      assert.equal(await fs.readFile(path.join(notesDir, 'Untidy Links.md'), 'utf8'), linksBody, 'links to untouched untidy notes must not be rewritten');
+
+      // Editing only the body of an untidy note saves the body without renaming the file.
+      await go(`human-memory/n/${encodeURIComponent('Two  spaces.md')}`);
+      await waitForCondition(async () => (await page.inputValue('.ns-title')) === 'Two  spaces', 'Two  spaces did not reopen', 8000);
+      await page.click('.sheet');
+      await page.keyboard.press('End');
+      await page.keyboard.type(' Kept its name.');
+      await go('human-memory/n/StayPut.md');
+      await waitForCondition(async () => (await page.inputValue('.ns-title')) === 'StayPut', 'did not navigate after body edit', 8000);
+      await waitForCondition(async () => (await fs.readFile(path.join(notesDir, 'Two  spaces.md'), 'utf8')).includes('Kept its name.'), 'body edit was not saved', 8000);
+      assert.deepEqual(moves, [], `editing only the body of an untidy note must not rename it: ${JSON.stringify(moves)}`);
+      assert.equal((await listNoteFiles()).includes('Two spaces.md'), false, 'Two spaces.md must still not exist');
+
+      // Explicitly editing the title DOES rename the note and update its link.
+      await go(`human-memory/n/${encodeURIComponent('Two  spaces.md')}`);
+      await waitForCondition(async () => (await page.inputValue('.ns-title')) === 'Two  spaces', 'Two  spaces did not open for rename', 8000);
+      await page.click('.ns-title');
+      await page.keyboard.press('End');
+      await page.keyboard.type(' Renamed');
+      await page.keyboard.press('Enter');
+      await waitForCondition(async () => (await listNoteFiles()).includes('Two spaces Renamed.md'), 'edited title did not rename note', 8000);
+      assert.equal(moves.length, 1, 'explicit title edit should send one move');
+      const updatedLinks = await fs.readFile(path.join(notesDir, 'Untidy Links.md'), 'utf8');
+      assert.ok(updatedLinks.includes('[[Two spaces Renamed]]'), `expected link to follow explicit rename, got: ${updatedLinks}`);
+      assert.ok(updatedLinks.includes('[[Wait...]]') && updatedLinks.includes('[[Chapter #1]]'), `other untidy links must stay untouched, got: ${updatedLinks}`);
+    } finally {
+      await ctx.unroute('**/api/notes/file*', watchFile);
+      await ctx.unroute('**/api/notes/move*', watchMove);
+    }
+  });
+
   await runner.check('no page errors', () => {
     assert.deepEqual(errors, []);
   });

@@ -761,6 +761,8 @@ export async function note(P, at) {
   }
   /** Where the note belongs by the name it has now, or null when that is where it is. */
   function newPath() {
+    if (!P.path) return null;
+    if (!untitled && title.value === called()) return null;
     let name = title.value.trim().replace(/\s+/g, ' ');
     if (!name && untitled) name = suggestedName(body.text());
     else name = fileName(name);
