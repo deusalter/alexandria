@@ -579,8 +579,10 @@ function acquireProofPool(GW, GH) {
 
 function drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDate, foreEdge }) {
   const { W, H, u, tableLeft, tableRight, tableY, tableThickness, candles, empties, book } = layout;
-  const dot = Math.max(2, Math.round(2 * u));
-  const GW = Math.ceil(W / dot), GH = Math.ceil(H / dot);
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const dotPx = Math.max(2, Math.round(2 * u * dpr));
+  const dot = dotPx / dpr;
+  const GW = Math.ceil(W * dpr / dotPx), GH = Math.ceil(H * dpr / dotPx);
   const pool = acquireProofPool(GW, GH);
   const { off, og, img, blueBuf, redBuf, waxBuf, waxR, waxG, waxB, coreBuf } = pool;
   const data = img.data;
@@ -914,8 +916,9 @@ function drawProof(ctx, layout, table, pal, bookColorFn, { hoverDate, selectedDa
   og.putImageData(img, 0, 0);
 
   ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(off, 0, 0, GW * dot, GH * dot);
+  ctx.drawImage(off, 0, 0, GW * dotPx, GH * dotPx);
   ctx.restore();
 
   if (book) {
