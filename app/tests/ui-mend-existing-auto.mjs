@@ -282,6 +282,116 @@ try {
     assert.equal((await readCh()).blocks[0].text, b1Orig);
   });
 
+  await runner.check('putting the Reader aside (suspended) lets the last-read book mend, counts only broken words, and Step back works after marking a repeated word', async () => {
+    const w2 = 'w-lastread';
+    const t2 = 't-lastread-1';
+    const p1 = 'She stood Wait\u00AC ing  by  the pier ; the bell rang.';
+    const p2 = 'In the evening the sailors watched the fog drift past the wall.';
+    const b2Dir = path.join(archiveDir, 'books', w2);
+    await fs.mkdir(path.join(b2Dir, 'text'), { recursive: true });
+    await fs.writeFile(path.join(b2Dir, 'source.txt'), `${p1}\n\n${p2}\n`, 'utf8');
+    const ch2 = {
+      id: t2, title: 'Chapter I', form: 'prose', words: 22, chars: p1.length + p2.length,
+      blocks: [
+        { id: `${t2}:1`, n: 1, kind: 'p', text: p1 },
+        { id: `${t2}:2`, n: 2, kind: 'p', text: p2 },
+      ],
+      footnotes: [],
+    };
+    await fs.writeFile(path.join(b2Dir, 'meta.json'), JSON.stringify({
+      id: w2, title: 'The Last Book', short: 'The Last Book', author: 'Maren Hale',
+      kind: 'novel', language: 'English', sourceFormat: 'txt', sourceHash: 'hash-lastread',
+      textIds: [t2], toc: [{ label: 'Chapter I', textId: t2, depth: 0, chars: ch2.chars }],
+    }, null, 2) + '\n', 'utf8');
+    await fs.writeFile(path.join(b2Dir, 'text', '001.json'), JSON.stringify(ch2, null, 2) + '\n', 'utf8');
+
+    // Restart server with this book already open in the Reader via the real UI.
+    if (browser) { await browser.close(); browser = null; }
+    await srv.close();
+    srv = await startServer({ archiveDir, port: 0 });
+    const url2 = `http://127.0.0.1:${srv.port}`;
+    const readMeta2 = async () => JSON.parse(await fs.readFile(path.join(b2Dir, 'meta.json'), 'utf8'));
+    const readCh2 = async () => JSON.parse(await fs.readFile(path.join(b2Dir, 'text', '001.json'), 'utf8'));
+
+    // Hold the book open before the scheduler runs, then open it in the real Reader UI.
+    const h2 = { 'X-Alexandria-Token': srv.token, 'X-Alexandria-Client': 'seed-hold', 'Content-Type': 'application/json' };
+    await fetch(`${url2}/api/reading/open`, { method: 'POST', headers: h2, body: JSON.stringify({ book: w2 }) });
+
+    browser = await launchBrowser();
+    const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx2, { baseUrl: url2, token: srv.token });
+    const p = await ctx2.newPage();
+    p.setDefaultTimeout(process.env.CI ? 20000 : 10000);
+    p.on('pageerror', (e) => errors.push(e.message));
+
+    await p.goto(`${url2}/ui/index.html?fresh&nohint&theme=mordant&light=day#reader/${t2}`);
+    await p.waitForSelector('.book .blk');
+    // Release the seed hold so only the live Reader tab is holding the book open.
+    await fetch(`${url2}/api/reading/open`, { method: 'POST', headers: h2, body: JSON.stringify({ book: null }) });
+    await new Promise((r) => setTimeout(r, 350));
+    assert.equal((await readMeta2()).scanMended, undefined, 'must stay unmended while open in the Reader');
+
+    // Leave Reader for Library (suspending the Reader instead of closing the tab or opening another book).
+    await p.evaluate(() => { location.hash = '#library'; });
+    await p.waitForSelector('.page.library');
+    await waitForCondition(async () => Boolean((await readMeta2()).scanMended), 'last-read book must mend once Reader is put aside', 8000);
+
+    const m2 = (await readMeta2()).scanMended;
+    assert.equal(m2.brokenWords, 1, 'only the single broken word is counted, not double spaces or semicolon space');
+    assert.ok(m2.count >= 4, 'total mends still recorded');
+
+    // Book details page says "Alexandria mended 1 broken word".
+    await p.evaluate((id) => { location.hash = `#library/${id}/details`; }, w2);
+    await p.waitForSelector('.bs-mended:not([hidden])');
+    const detailLine = await p.textContent('.bs-mended .bs-action-val');
+    assert.equal(detailLine.trim(), 'Alexandria mended 1 broken word');
+
+    // Reopen the book in Reader: sees the freshly mended text, mark the second "the" in the untouched paragraph.
+    await p.evaluate((tid) => { location.hash = `#reader/${tid}`; }, t2);
+    await p.waitForSelector('.book .blk');
+    await p.waitForFunction(() => (document.querySelector('.book .blk')?.textContent || '').includes('Waiting'));
+
+    await p.evaluate(() => {
+      const blk = document.querySelectorAll('.book .blk')[1];
+      const walk = document.createTreeWalker(blk, NodeFilter.SHOW_TEXT);
+      const nodes = [];
+      let full = '';
+      for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+        if (n.parentElement?.closest('[data-x]')) continue;
+        nodes.push({ node: n, start: full.length, end: full.length + n.data.length });
+        full += n.data;
+      }
+      const first = full.indexOf('the');
+      const idx = full.indexOf('the', first + 1);
+      const endIdx = idx + 3;
+      const sSlot = nodes.find((s) => idx >= s.start && idx < s.end);
+      const eSlot = nodes.find((s) => endIdx > s.start && endIdx <= s.end);
+      const r = document.createRange();
+      r.setStart(sSlot.node, idx - sSlot.start);
+      r.setEnd(eSlot.node, endIdx - eSlot.start);
+      const sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(r);
+    });
+    await p.keyboard.press('m');
+    await waitForCondition(async () => {
+      const raw = await fs.readFile(path.join(archiveDir, 'notes', `${w2}.jsonl`), 'utf8').catch(() => '');
+      return raw.includes('"quote":"the"');
+    }, 'highlight on repeated word "the" was not saved', 5000);
+
+    // Go to Book details and press Step back: MUST succeed (never refuse with 409) and keep the mark!
+    await p.evaluate((id) => { location.hash = `#library/${id}/details`; }, w2);
+    await p.waitForSelector('.bs-mended:not([hidden])');
+    await p.locator('.bs-mended button', { hasText: 'Step back' }).click();
+    await p.waitForSelector('.bs-mended[hidden]', { state: 'attached' });
+
+    assert.equal((await readCh2()).blocks[0].text, p1, 'Step back restored original text after repeated-word mark');
+    const savedNotes = (await fs.readFile(path.join(archiveDir, 'notes', `${w2}.jsonl`), 'utf8')).trim().split('\n').map((l) => JSON.parse(l));
+    assert.equal(savedNotes.length, 1);
+    assert.equal(savedNotes[0].quote, 'the');
+    assert.equal(p2.slice(savedNotes[0].start, savedNotes[0].end), 'the');
+  });
+
   await runner.check('no page errors', async () => assert.equal(errors.length, 0, errors.join(' | ')));
 } finally {
   if (prevDelay === undefined) delete process.env.ALEXANDRIA_MEND_DELAY_MS;

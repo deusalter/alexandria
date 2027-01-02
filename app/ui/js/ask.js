@@ -272,7 +272,7 @@ function pageBoundsOf(P, about, rect) {
   if (host) {
     const hRect = host.getBoundingClientRect();
     const footEl = host.querySelector('.read-foot');
-    const footRect = footEl && !footEl.hidden && !document.body.classList.contains('book-away') ? footEl.getBoundingClientRect() : null;
+    const footRect = footEl && !footEl.hidden ? footEl.getBoundingClientRect() : null;
     const footBottom = footRect && footRect.height > 0 ? footRect.top - 8 : hRect.bottom - 12;
     const isSpread = Boolean(P.page?.classList.contains('spread'));
     if (!isSpread) {
@@ -295,7 +295,7 @@ function pageBoundsOf(P, about, rect) {
   }
   const readerHost = P.col.closest('.reading-host');
   const footEl = readerHost?.querySelector('.read-foot');
-  const footRect = footEl && !footEl.hidden && !document.body.classList.contains('book-away') ? footEl.getBoundingClientRect() : null;
+  const footRect = footEl && !footEl.hidden ? footEl.getBoundingClientRect() : null;
   const footBottom = footRect && footRect.height > 0 ? footRect.top - 8 : innerHeight - 48;
   return {
     left: Math.max(12, colRect.left - 24),
@@ -407,7 +407,17 @@ function stand(o) {
     const item = (o.at && o.at.P === P && o.at.item) || P.items.left.find(i => o.id && i.summons === o.id) || {};
     if (item.el) item.el.remove();
     if (!P.items.left.includes(item)) P.items.left.push(item);
-    Object.assign(item, { el: o.view.el, anchor: o.mark || block, block: o.about.blockId, agent: o.view.agent, open: true }); // you opened it: it is not folded away when the margin is full
+    const anchorEl = o.mark || block;
+    const rise = o.about.place === 'reader' ? (top) => {
+      const box = pageBoundsOf(P, o.about);
+      if (!box || !anchorEl?.isConnected) return top;
+      const full = anchorEl.getBoundingClientRect();
+      if (full.bottom <= box.top || full.top >= box.bottom) return top;
+      const avail = Math.max(160, Math.floor(box.bottom - box.top - 12));
+      const hNow = Math.min(Math.max(o.view.el.getBoundingClientRect().height || 0, 140), avail);
+      return Math.max(box.top, Math.min(top, Math.max(box.top, box.bottom - hNow - 8)));
+    } : undefined;
+    Object.assign(item, { el: o.view.el, anchor: anchorEl, block: o.about.blockId, agent: o.view.agent, open: true, rise }); // you opened it: it is not folded away when the margin is full
     calm(o.view.el, { from: 'down', pace: 'quick' });
     P.left.append(item.el);
     o.at = { P, item, dock: null };
@@ -868,6 +878,13 @@ async function workOn(o, q, a) {
     };
     closeSent(o);
     if (o.toWork) return o.toWork(draft);
+    if (localWork) {
+      if (!await state.place?.work?.(draft)) {
+        unsaidFor(o.about, typed);
+        toast('The project could not be opened.');
+      }
+      return;
+    }
     go('#studio/' + project.id + (project.chapter ? '/' + project.chapter : ''));
     // On a first visit the Studio module itself may still be loading.
     await state.place?.arriving;
