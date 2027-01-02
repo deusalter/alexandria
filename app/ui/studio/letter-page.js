@@ -88,7 +88,7 @@ function chapterBlocksOf(raw) {
   while (i < rawLines.length) {
     const line = rawLines[i];
     const clean = closed(line.text);
-    if (!clean.trim()) { i++; prevKind = ''; continue; }
+    if (!clean.trim()) { i++; continue; }
 
     const pic = pictureIn(clean);
     if (pic) {

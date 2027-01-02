@@ -1138,7 +1138,7 @@ html[data-theme=lucubration][data-light=night] .selbar {
   border-color: var(--luc-edge);
   box-shadow: 0 10px 30px var(--luc-shadow), 0 2px 8px var(--luc-shadow);
 }
-html[data-theme=lucubration] :is(.reading-host:has(> .page-panel:not([hidden], .pp-searching, .type-sheet, .faces)), .desk-host.panel-over:has(> .desk-panel:not([hidden], .pp-searching, .type-sheet, .faces)))::after,
+html[data-theme=lucubration] :is(.reading-host:not(.desk-host):has(> .page-panel:not([hidden], .pp-searching, .type-sheet, .faces)), .desk-host.panel-over:has(> .desk-panel:not([hidden], .pp-searching, .type-sheet, .faces)))::after,
 html[data-theme=lucubration] body.hand-open :is(.reading-host, .desk-host)::after {
   content: "";
   position: absolute;

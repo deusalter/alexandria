@@ -49,7 +49,7 @@ html[data-theme=zwischenraum][data-light=day] :is(.lt-sheet, .desk-dock > .lt-ne
 .lt-sheet .ed-sub { color: var(--ink-soft); }
 .lt-sheet .ed-cite { font-variant-numeric: oldstyle-nums; }
 .lt-sheet .ed-cite.missing { text-decoration: underline wavy 1px var(--accent); text-underline-offset: .2em; }
-.page.studio-front .lt-sheet button.ed-cite.as-note, .page.studio-front .lt-sheet button.ed-ref { display: inline; padding: 0 .14em; margin: 0; font-family: var(--f-label); font-size: .68em; line-height: 0; vertical-align: .5em; color: var(--accent-ink, var(--accent)); font-variant-numeric: lining-nums; cursor: pointer; }
+.page.studio-front .lt-sheet button.ed-cite.as-note, .page.studio-front .lt-sheet button.ed-ref { display: inline-block; padding: 0 .18em; margin: 0; font-family: var(--f-label); font-size: .68em; line-height: 1.1; vertical-align: .42em; color: var(--accent-ink, var(--accent)); font-variant-numeric: lining-nums; cursor: pointer; }
 .page.studio-front .lt-sheet button.ed-cite.as-note:hover, .page.studio-front .lt-sheet button.ed-ref:hover,
 .page.studio-front .lt-sheet button.ed-cite.as-note[aria-expanded="true"], .page.studio-front .lt-sheet button.ed-ref[aria-expanded="true"] { background: var(--wash-1); }
 .lt-sheet :is(.ed-cite.and .cite-no, .ed-and)::before { content: ','; }
