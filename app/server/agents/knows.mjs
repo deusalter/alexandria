@@ -1982,7 +1982,41 @@ export async function gatherContext(
     }
 
     const aBudget = isQuick ? QUICK_A_CAP : SHARE_A_CORE;
-    const anchorLeftOut = Boolean(chapterId ? leftOutSet.has(chapterId) : leftOutSet.has(msId));
+    const msLeftOut = leftOutSet.has(msId);
+    if (msLeftOut) {
+      const msMeta = await readJsonIfExists(safeResolve(resolvedArchiveDir, 'manuscripts', msId, 'manuscript.json'), null).catch(() => null);
+      const msTitle = given(msMeta?.title || '').trim() || msId;
+      return {
+        isBook: false,
+        isManuscript: true,
+        mode: cleanMode,
+        workId: msId,
+        manuscriptId: msId,
+        title: msTitle,
+        blocks: [],
+        earlierThreads: [],
+        otherQuestions: [],
+        chapterPlan: null,
+        mentionedChapters: [],
+        omittedChapters: [],
+        namedNotes: [],
+        rejectedChanges: [],
+        contextItems: [],
+        searchTerms: { names: [], pronounOwners: [], rare: [], allLower: new Set(), query: '' },
+        anchorRef: chapterId || msId,
+        sizes: { a: 0, b: 0, c: 0, d: 0, e: 0, total: 0 },
+        knows: null,
+        anchorLeftOut: true,
+        anchorOnlyLeftOut: true,
+        anchorLeftOutItem: { workId: msId, ref: msId, kind: 'manuscript', label: msTitle },
+        leftOutRefs: [...leftOutSet],
+        gatherMs: Math.round((performance.now() - t0) * 10) / 10,
+      };
+    }
+
+    let anchorLeftOut = Boolean(chapterId ? leftOutSet.has(chapterId) : false);
+    let allMsChaptersLeftOut = false;
+    let firstLeftOutChapter = null;
     let aChars = 0;
     let msBlocks = [];
     let draftTitle = chapterId || msId;
@@ -1990,7 +2024,7 @@ export async function gatherContext(
       const nearBlocks = await draftNear(
         resolvedArchiveDir,
         { ref: cleanMsRef.includes(':') ? cleanMsRef : chapterId, quote: typeof anchor?.quote === 'string' ? anchor.quote : '' },
-        (ref, meta) => isMsExcluded(ref, meta) || leftOutSet.has(ref),
+        (ref, meta) => isMsExcluded(ref, meta) || leftOutSet.has(ref) || leftOutSet.has(msId),
         (p) => {
           if (aChars + p.whole.length > aBudget && aChars > 0) return false;
           aChars += p.whole.length;
@@ -2017,6 +2051,22 @@ export async function gatherContext(
       const msMeta = await readJsonIfExists(safeResolve(resolvedArchiveDir, 'manuscripts', msId, 'manuscript.json'), null);
       if (msMeta && typeof msMeta === 'object') {
         draftTitle = given(msMeta.title || '').trim() || msId;
+        const allChs = Array.isArray(msMeta.chapters) ? msMeta.chapters : [];
+        const openChs = allChs.filter((ch) => {
+          const chRef = ch?.id || (Number.isInteger(ch?.n) ? `${msId}/${String(ch.n).padStart(2, '0')}` : '');
+          return chRef && !isMsExcluded(chRef, { kind: 'chapter' });
+        });
+        const leftOutChs = openChs.filter((ch) => {
+          const chRef = ch?.id || (Number.isInteger(ch?.n) ? `${msId}/${String(ch.n).padStart(2, '0')}` : '');
+          return leftOutSet.has(chRef);
+        });
+        if (openChs.length > 0 && leftOutChs.length === openChs.length) {
+          allMsChaptersLeftOut = true;
+          anchorLeftOut = true;
+          const firstCh = leftOutChs[0];
+          const firstRef = firstCh.id || `${msId}/${String(firstCh.n).padStart(2, '0')}`;
+          firstLeftOutChapter = { workId: msId, ref: firstRef, kind: 'chapter', label: given(firstCh.title || '').trim() || `Chapter ${firstCh.n}` };
+        }
         if (!anchorLeftOut) {
           const overviewParts = [];
           const premise = given(msMeta.premise || '').trim();
@@ -2024,7 +2074,7 @@ export async function gatherContext(
           if (premise) overviewParts.push(`Premise: ${premise}`);
           if (synopsis) overviewParts.push(`Synopsis: ${synopsis}`);
           const chapLines = [];
-          for (const ch of Array.isArray(msMeta.chapters) ? msMeta.chapters : []) {
+          for (const ch of allChs) {
             const chRef = ch?.id || (Number.isInteger(ch?.n) ? `${msId}/${String(ch.n).padStart(2, '0')}` : '');
             if (!chRef || isMsExcluded(chRef, { kind: 'chapter' }) || leftOutSet.has(chRef)) continue;
             const chTitle = given(ch.title || '').trim();
@@ -2282,9 +2332,9 @@ export async function gatherContext(
       ? { workId: msId, horizon: null, mode: cleanMode, summary: receiptParts.join(', '), sizes, items: receiptItems }
       : null;
 
-    const anchorOnlyLeftOut = anchorLeftOut && msBlocks.length === 0 && !chapterPlan && mentionedChapters.length === 0 && namedNotes.length === 0;
+    const anchorOnlyLeftOut = anchorLeftOut && (allMsChaptersLeftOut || (msBlocks.length === 0 && !chapterPlan && mentionedChapters.length === 0 && namedNotes.length === 0));
     const anchorLeftOutItem = anchorLeftOut
-      ? { workId: msId, ref: chapterId || msId, kind: 'chapter', label: draftTitle }
+      ? (firstLeftOutChapter || { workId: msId, ref: chapterId || msId, kind: chapterId ? 'chapter' : 'manuscript', label: draftTitle })
       : null;
 
     return {
@@ -2641,6 +2691,48 @@ export async function gatherContext(
     return clipText(rawText, KNOWS_MAX_BLOCK_CHARS);
   };
 
+  // Short-circuit if the whole book is left out (same refusal + Put back flow as Team).
+  if (leftOutSet.has(workId)) {
+    return {
+      isBook: true,
+      mode: cleanMode,
+      wholePage,
+      workId,
+      bookTitle,
+      bookAuthor,
+      anchorChapTitle,
+      anchorParagraphN,
+      horizonChapTitle,
+      horizonParagraphN,
+      title: [bookTitle, anchorChapTitle].filter(Boolean).join(' · '),
+      spec: explainSpec,
+      horizon,
+      horizonChapter,
+      chapters,
+      chaptersUpToHorizon: [],
+      beforeBlocks: [],
+      passageBlocks: [],
+      afterBlocks: [],
+      earlierThreads: [],
+      otherQuestions: [],
+      storySoFar: '',
+      storyMatchesHorizon: false,
+      bookNotes: [],
+      earlierHits: [],
+      blocks: [],
+      contextItems: [],
+      searchTerms: { names: [], pronounOwners: [], rare: [], allLower: new Set(), query: '' },
+      anchorRef: anchorStartPos.blockId || anchorChap.id,
+      sizes: { a: 0, b: 0, c: 0, d: 0, e: 0, total: 0 },
+      knows: null,
+      anchorLeftOut: true,
+      anchorOnlyLeftOut: true,
+      anchorLeftOutItem: { workId, ref: workId, kind: 'book', label: bookTitle },
+      leftOutRefs: [...leftOutSet],
+      gatherMs: Math.round((performance.now() - t0) * 10) / 10,
+    };
+  }
+
   // =========================================================================
   // PART A (core): Chosen words + immediate lines around them (<= horizon)
   // =========================================================================
@@ -2929,8 +3021,9 @@ export async function gatherContext(
   // PART C: The story so far (<= horizon)
   // =========================================================================
   const cBudget = Math.min(CAP_C, SHARE_C + rollover, Math.max(0, maxTotalChars - aChars - bChars));
+  const anyChapLeftOut = chaptersUpToHorizon.some((c) => leftOutSet.has(c.textId || c.id));
   let storyEntry = null;
-  if (cBudget >= 100 && !leftOutSet.has('kind:story')) {
+  if (cBudget >= 100 && !leftOutSet.has('kind:story') && !anyChapLeftOut) {
     storyEntry = await readBookStoryAtHorizon(resolvedArchiveDir, workId, horizon, {
       exclusions,
       archiveMap,

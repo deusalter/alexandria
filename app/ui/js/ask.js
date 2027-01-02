@@ -927,7 +927,11 @@ async function workOn(o, q, a) {
   try {
     const preview = await api('POST', '/api/privacy/preview', { ...source, agent: a.by, includeQuestion: true });
     if (open !== o) return;
-    if (!preview.allowed) return draw(o, 'This answer is private.');
+    if (!preview.allowed) {
+      return draw(o, preview.leftOut
+        ? `${preview.leftOut.label || 'This'} is left out for this book.`
+        : 'This answer is private.');
+    }
     const typed = o.view.words;
     const draft = {
       agent: a.by, source,
