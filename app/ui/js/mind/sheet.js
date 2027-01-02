@@ -1482,6 +1482,8 @@ export function sheet({ text, ctx, onChange, onRemove, complete, label = 'The no
         caret; false when a press is under way, or a word being put together, and nothing was done. */
     follow(t, moveCaret = null) {
       if (pressing || activeProp) return false;
+      // Never rip focus back into the sheet while a menu, toast, or other control outside it holds focus.
+      if (open && document.activeElement && document.activeElement !== document.body && !el.contains(document.activeElement)) return false;
       const now = plain(t),
         moves = moveCaret || samePlace(bare() ? open.was : src, now);
       let next = now;

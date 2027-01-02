@@ -155,7 +155,7 @@ export function openMenu(button, items, { within = document.body, label = button
     onClose: ({ restoreFocus, immediate }) => shut({ focus: restoreFocus, immediate }),
   });
   const openedHash = hashNow();
-  open = { el, button, reg, prevFocus, studioProject: studioWritingOf(openedHash), query: queryOf(openedHash) };
+  open = { el, button, reg, prevFocus, studioProject: studioWritingOf(openedHash), query: queryOf(openedHash), bx: b.left, by: b.top };
   reg.open({ from: button, trigger: button });
   el.showPopover();
   // Under the button, or over it when there is more room there; from its left edge, or up to its right one where
@@ -192,7 +192,14 @@ const sameStudioProject = () => {
 // A press inside a graph's frame is not seen from here, but the window loses the focus to it.
 if (typeof addEventListener === 'function') {
   addEventListener('blur', () => { if (open) closeMenu(open.el.contains(document.activeElement)); });
-  addEventListener('resize', () => closeMenu(true, { immediate: true }));
+  addEventListener('resize', e => {
+    if (!open) return;
+    if (!e.isTrusted && open.button.isConnected) {
+      const r = open.button.getBoundingClientRect();
+      if (Math.abs(r.left - open.bx) < 2 && Math.abs(r.top - open.by) < 2) return;
+    }
+    closeMenu(true, { immediate: true });
+  });
   addEventListener('hashchange', () => { if (!sameStudioProject()) closeMenu(false, { immediate: true }); });
 }
 on('route', o => {
