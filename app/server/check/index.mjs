@@ -11,6 +11,7 @@ import { atomicWriteFile, lastWritten, moveToTrash, renameWithRetry, todayIso, w
 import { httpError } from '../http.mjs';
 import { addLeftOut } from '../import/left-out.mjs';
 import { closeNoteIndex, noteIndexDbPath, syncNoteIndex } from '../notes/index-db.mjs';
+import { noteOwnAppFile } from '../sync/folder-arrival.mjs';
 import { dayOfBackup, readFromBackup } from './backups.mjs';
 import { partsStand } from './books.mjs';
 import { checkSave, isFull, sameSave, saveStamp, statOrNull } from './files.mjs';
@@ -433,7 +434,13 @@ async function tell(a, done) {
   if (!restored.length) return;
   const index = getActiveArchiveIndex(a.dir);
   if (index && !index.closed) await index.sync({ force: true }).catch(() => {});
-  if (restored.some((d) => d.item.file.startsWith('memory/notes/'))) await syncNoteIndex(a.dir).catch(() => {});
+  const restoredNotes = restored
+    .filter((d) => d.item.file.startsWith('memory/notes/'))
+    .map((d) => d.item.file.slice('memory/notes/'.length));
+  if (restoredNotes.length) {
+    await noteOwnAppFile(a.dir, restoredNotes).catch(() => {});
+    await syncNoteIndex(a.dir).catch(() => {});
+  }
   notifyArchiveChanged(a.dir, { changes: restored.map((d) => ({ kind: 'history', action: 'restored-page', relPath: d.item.file, mode: 'replace' })) });
 }
 
