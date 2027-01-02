@@ -713,7 +713,16 @@ export function shelf(el, ctx) {
     layout();
     if (p.mode === 'case') stood = drawCase(was, s, bring);
     else { if (watch) { watch.disconnect(); watch = null; rows = []; rowByEl = new WeakMap(); rowByBook = new Map(); } if (mode === 'case' || first) stage.replaceChildren(); drawRow(); stood = el.scrollTop; pin.hidden = true; }
-    if (!keepView) panToBook(focusId, false);
+    now.restoreScrollTop = null;
+    if (typeof now.restorePanLeft === 'number') {
+      const saved = now.restorePanLeft;
+      now.restorePanLeft = null;
+      if (el.dataset.pan === 'true' && pan.scrollWidth > pan.clientWidth + 1) {
+        pan.scrollLeft = Math.max(0, Math.min(saved, pan.scrollWidth - pan.clientWidth));
+      }
+    } else if (!keepView) {
+      panToBook(focusId, false);
+    }
     if (p.mode !== mode && now.onMode) now.onMode(p.mode);
   }
   // A cover whose file has gone: the book is drawn again without one.

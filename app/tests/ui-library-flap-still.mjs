@@ -329,6 +329,25 @@ try {
     }
   });
 
+  await runner.check('background Library redraw while flap is open preserves horizontal pan and vertical scroll', async () => {
+    extraBooks = 34;
+    for (const [theme, light] of [['mordant', 'day'], ['proof', 'night'], ['legenda', 'night']]) {
+      await openLibrary(theme, light, 1280, 800, `redraw-${theme}`, 'author');
+      const init = await snapshot();
+      const topRowY = Math.min(...clickable(init).map(b => b.top));
+      const rightEnd = clickable(init).filter(b => Math.abs(b.top - topRowY) <= 100).sort((a, b) => a.left - b.left).at(-1);
+      await clickBook(rightEnd, `redraw ${theme} open right`);
+      const before = await snapshot();
+      assert.ok(before.panScrollLeft > 20, `${theme}: expected panned shelf before redraw, got ${before.panScrollLeft}`);
+      await page.evaluate(() => AX.render({ keepScroll: true }));
+      await page.waitForSelector('.page.library .shelf [role=option]');
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      await page.waitForTimeout(80);
+      const after = await snapshot();
+      assertShelfStill(before, after, before.selectedId, after.selectedId, theme, `redraw ${theme}`);
+    }
+  });
+
   await runner.check('zero uncaught page errors', () => assert.deepEqual(errors, []));
   await ctx.close();
 } finally {
