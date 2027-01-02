@@ -85,6 +85,7 @@ html[data-light=night] .fi-sheet {
   #finder:not(.fi-start) .fi-browse kbd { display: none; }
 }
 .fi-field { display: flex; align-items: center; gap: var(--s-4); margin: 0 var(--fi-pad); border-bottom: 1px solid color-mix(in srgb, currentColor 45%, transparent); }
+html.desktop-mac:not(.desktop-fullscreen) #finder .fi-field { margin-left: max(var(--fi-pad, var(--edge)), 104px); }
 .fi-field input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0 !important; box-shadow: none !important; background: none; color: inherit; caret-color: var(--accent); font: var(--title-style) var(--title-weight) var(--t-6)/1.2 var(--f-display); }
 .fi-field:has(input:focus-visible) { border-bottom-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent)); }
 .fi-make { display: block; width: 100%; padding: var(--s-4) var(--s-3); text-align: left; font: var(--t-4)/1.3 var(--f-display); overflow-wrap: anywhere; }
@@ -116,8 +117,9 @@ html[data-light=night] .fi-sheet {
 .fi-line { font: 400 var(--t-3)/var(--l-3) var(--f-text); } .fi-line.mk-you { font-family: var(--f-you); }
 /* A hit keeps its place at the left whatever way it runs, and one too long for its line loses its end, not its beginning. */
 .fi-name { unicode-bidi: plaintext; text-align: left; } .fi-title, .fi-text { unicode-bidi: plaintext; }
-.fi-line[dir=rtl] { text-align: left; } #finder .fi-field input { text-align: left; } #finder .fi-line[dir=rtl]:not(.long) { -webkit-mask: none; mask: none; } #finder .fi-line[dir=rtl].long { -webkit-mask-image: linear-gradient(270deg, #000 calc(100% - 28 * var(--u)), transparent); mask-image: linear-gradient(270deg, #000 calc(100% - 28 * var(--u)), transparent); }
-.fi-line, .fi-under { white-space: nowrap; overflow: hidden; -webkit-mask: linear-gradient(90deg, #000 calc(100% - 28 * var(--u)), transparent); mask: linear-gradient(90deg, #000 calc(100% - 28 * var(--u)), transparent); }
+.fi-line[dir=rtl] { text-align: left; } #finder .fi-field input { text-align: left; } #finder .fi-line:not(.long) { -webkit-mask: none; mask: none; } #finder .fi-line[dir=rtl].long { -webkit-mask-image: linear-gradient(270deg, #000 calc(100% - 28 * var(--u)), transparent); mask-image: linear-gradient(270deg, #000 calc(100% - 28 * var(--u)), transparent); }
+.fi-line, .fi-under { white-space: nowrap; overflow: hidden; }
+.fi-line.long, .fi-under { -webkit-mask: linear-gradient(90deg, #000 calc(100% - 28 * var(--u)), transparent); mask: linear-gradient(90deg, #000 calc(100% - 28 * var(--u)), transparent); }
 .fi-under { font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); }
 @media (min-width: 100em) {
   .fi-list .fi-hit .fi-name, .fi-list .fi-hit .fi-line { font-size: var(--t-4); line-height: var(--l-4); }

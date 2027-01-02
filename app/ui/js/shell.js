@@ -5,7 +5,7 @@ import { A, api } from './archive.js';
 import { askOnRedraw, askOpen, takeUp } from './ask.js';
 import { on } from './bus.js';
 import { commands, run, keyed } from './commands.js';
-import { h, twin } from './dom.js';
+import { h, inPage, pageAll, pageOne, pageRoots, twin } from './dom.js';
 import { move } from '../reader/margin.js';
 import { addEverywhere } from './everywhere.js';
 import { facesHere } from './faces.js';
@@ -82,7 +82,8 @@ function drawHead({ light = false } = {}) {
     ...keyed(p.key, p.name),
     onclick: e => { if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return; e.preventDefault(); goPlace(p.id); },
   }, p.name)));
-  PLACES.forEach((p, i) => here(bar.children[i], p.id === owned));
+  const placeLinks = bar.querySelectorAll('.place');
+  PLACES.forEach((p, i) => here(placeLinks[i], p.id === owned));
   here(document.getElementById('ask'), owned === 'ask');
   here(document.getElementById('to-settings'), owned === 'settings');
   here(document.querySelector('#head .wordmark'), owned === 'morning');
@@ -192,8 +193,8 @@ function whenHere(main, name, coming, options) {
 /** A field of yours has the keyboard, or you are pressing something, or words stand in a field that nothing keeps until you send them
     (data-unsent). A question stands beside the place, and is seen to in ask.js. */
 const FIELD = ':is(textarea, input:is(:not([type]), [type=text], [type=search], [type=url], [type=number], [type=date], [type=time]), [contenteditable]:not([contenteditable=false]))';
-const unsent = () => [...document.querySelectorAll('#main [data-unsent]')].some(x => x.value.trim() && x.checkVisibility());
-const atWork = () => { const at = document.activeElement; return !!document.querySelector('#main :active') || !!at?.matches('#main ' + FIELD) && !at.closest('.dlg, [data-ready]') || unsent(); };
+const unsent = () => pageAll('[data-unsent]').some(x => x.value.trim() && x.checkVisibility());
+const atWork = () => { const at = document.activeElement; return !!pageOne(':active') || (inPage(at) && !!at.matches(FIELD) && !at.closest('.dlg, [data-ready]')) || unsent(); };
 let waiting = 0;
 /** Something you did not ask for yourself draws the place again: another light or theme, an agent, words that came. The colours change at once.
     The rest waits as long as you write in a field of it: drawn again, it would lose the caret, and what you go on typing. */
@@ -212,7 +213,7 @@ function keepKeyboard(was) {
   lost?.stop();
   const watch = new MutationObserver(() => { if (back(true)) lost?.stop(); }), enough = setTimeout(() => lost?.stop(), 5000);
   lost = { was, stop() { watch.disconnect(); clearTimeout(enough); lost = null; } };
-  watch.observe(document.getElementById('main'), { childList: true, subtree: true });
+  for (const root of pageRoots()) watch.observe(root, { childList: true, subtree: true });
 }
 let lost = null; // what had the keyboard, while what stands there now has not come
 function render(options = {}) {
@@ -235,7 +236,7 @@ function render(options = {}) {
   const began = performance.now(), from = document.documentElement.dataset.surface, keep = !keepScroll ? null : state.place && state.place.arriving || landed && landed() ? landing : standing();
   if (!stays) {
     if (restore && typeof restore === 'object' && restore.held) seedHeld(restore.held);
-    else remember(keepScroll && main);
+    else remember(keepScroll && pageRoots());
   }
   if (from && from !== r.surface) clearToastOnSurface(r.surface);
   document.documentElement.dataset.surface = r.surface;
@@ -247,6 +248,10 @@ function render(options = {}) {
     state.about = null;
     clearPlaceKeys();
     for (const x of [...main.childNodes]) if (x !== asking) x.remove();
+    // Sync the left bar's fold/open state for the coming place before mounting it so neither
+    // Reader nor Library lays out at the previous place's width and then redraws once drawHead() runs.
+    if (r.surface !== 'reader') document.documentElement.classList.remove('book-pages', 'book-edge');
+    if (isLeft()) syncRailState();
     try { state.place = screen(name).mount(main, r, ctx) || {}; }
     catch (e) { console.error(e); state.place = {}; main.append(h('p', { class: 'err' }, 'This place failed to draw: ' + e.message)); }
     if (asking) move(main, asking);
@@ -280,7 +285,10 @@ function render(options = {}) {
         if (done) return;
         const box = main.querySelector('.scroller');
         if (box && box._pin) { stop(); return; }
-        if (box && box.scrollHeight > box.clientHeight + 2) { putBack(box, scroll); box._placed = box.scrollTop; stop(); }
+        if (box && box.scrollHeight > box.clientHeight + 2) {
+          if (!box.hasAttribute('data-held') && !box.scrollTop) { putBack(box, scroll); box._placed = box.scrollTop; }
+          stop();
+        }
       };
       const watch = new MutationObserver(tryPut);
       watch.observe(main, { childList: true, subtree: true });
@@ -331,6 +339,7 @@ function wireHead() {
   wireWays();
   initRail();
   for (const [button, name] of [['to-search', 'search'], ['ask', 'ask']]) id(button).onclick = e => { e.stopPropagation(); run(name); };
+  id('to-settings').onclick = e => { if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return; e.preventDefault(); goPlace('settings'); };
   for (const [button, name] of [['to-search', 'search'], ['ask', 'ask'], ['to-settings', 'settings']]) put(id(button), keyed(commands().find(c => c.id === name).keys.at(-1), id(button).textContent));
   // Skip to the page: past the head, to where the place's work is (the Open button, the evidence, the text).
   id('skip').onclick = () => {

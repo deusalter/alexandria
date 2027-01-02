@@ -229,6 +229,13 @@ const isNarrowMargin = P => {
 const piecesOf = (o, target) => [target, ...(o.mark?.rest || [])].flatMap(m => [...m.getClientRects()]).filter(r => r.width > 0 && r.height > 0);
 /** Pages that are turned stand side by side: the ones before and after the open ones lie beyond the edges of the column. */
 const inSight = (rects, P) => { const col = P.col.getBoundingClientRect(); return rects.filter(r => { const x = (r.left + r.right) / 2; return x > col.left && x < col.right; }); };
+const boundsOf = rects => {
+  const left = Math.min(...rects.map(r => r.left));
+  const top = Math.min(...rects.map(r => r.top));
+  const right = Math.max(...rects.map(r => r.right));
+  const bottom = Math.max(...rects.map(r => r.bottom));
+  return { left, top, right, bottom, width: right - left, height: bottom - top };
+};
 /** Bounding rect of the chosen words (or block) for anchoring a leaf. */
 function anchorRectOf(o) {
   const target = o.mark || o.about?.block;
@@ -236,16 +243,20 @@ function anchorRectOf(o) {
   // The words can stand in several pieces: the lines of a stanza, or on both sides of a word in italics.
   let rects = piecesOf(o, target);
   if (!rects.length) return target.getBoundingClientRect();
+  let otherPage = null;
   const host = o.about?.P?.col?.closest('.reading-host.turning')?.getBoundingClientRect();
   if (host) { // of words that run over to another page, those on the page where they begin, of the two that are open
     const half = host.left + host.width / 2, left = r => (r.left + r.right) / 2 < half, seen = inSight(rects, o.about.P);
-    if (seen.length) rects = seen.filter(r => left(r) === left(seen[0]));
+    if (seen.length) {
+      const startLeft = left(seen[0]);
+      const rest = seen.filter(r => left(r) !== startLeft);
+      rects = seen.filter(r => left(r) === startLeft);
+      if (rest.length) otherPage = boundsOf(rest);
+    }
   }
-  const left = Math.min(...rects.map(r => r.left));
-  const top = Math.min(...rects.map(r => r.top));
-  const right = Math.max(...rects.map(r => r.right));
-  const bottom = Math.max(...rects.map(r => r.bottom));
-  return { left, top, right, bottom, width: right - left, height: bottom - top };
+  const rect = boundsOf(rects);
+  if (otherPage) rect.otherPage = otherPage;
+  return rect;
 }
 /** You have gone on: what it is about stands on neither of the open pages, or not on the page at all any more. */
 function goneFrom(o) {
@@ -366,6 +377,8 @@ function stand(o) {
         }
       },
     });
+    o.leaf.el.classList.toggle('is-bare', o.view.el.classList.contains('is-bare'));
+    o.leaf.el.classList.toggle('has-said', o.view.el.classList.contains('has-said'));
     return;
   }
   if (P) {
@@ -786,6 +799,13 @@ async function workOn(o, q, a) {
     };
     closeSent(o);
     if (o.toWork) return o.toWork(draft);
+    if (localWork) {
+      if (!await state.place?.work?.(draft)) {
+        unsaidFor(o.about, typed);
+        toast('The project could not be opened.');
+      }
+      return;
+    }
     go('#studio/' + project.id + (project.chapter ? '/' + project.chapter : ''));
     // On a first visit the Studio module itself may still be loading.
     await state.place?.arriving;
@@ -819,12 +839,17 @@ export async function openQuickAsk() {
   const holder = { about, mark };
   quickAbout = about; quickAt = whereOf(about); quickHeld = holder;
   document.addEventListener('scroll', goesOn, { capture: true, passive: true });
+  const baseAnchor = anchorOf(about);
+  const quickClean = about.quote ? String(about.quote).replace(/\u00ad/g, '') : '';
+  const quickAnchor = baseAnchor && about.P && Number.isInteger(about.from) && about.from >= 0
+    ? { ...baseAnchor, start: about.from, ...(quickClean && (!about.blockRefs || about.blockRefs.length <= 1) ? { end: about.from + quickClean.length } : {}) }
+    : baseAnchor;
   holder.leaf = quick.startQuickAsk({
     agent,
     anchor: () => anchorRectOf(holder),
     bounds: () => pageBoundsOf(about.P, about, anchorRectOf(holder)),
     book: wholeOf(about)?.id,
-    anchorPayload: anchorOf(about),
+    anchorPayload: quickAnchor,
     place: about.place,
     from,
     onKeep(saved) {
@@ -1289,15 +1314,39 @@ export async function showLastAnswer() {
 }
 /** Opens a kept question again: beside what it was about, or where you are if that has no page of its own. */
 export async function showQuestion(id) {
-  const saved = A.get(id), { ref, textId } = (saved || {}).anchor || {}, about = A.typeOf(textId) === 'chapter' ? textId : ref;
-  if (saved) await openAt((A.typeOf(about) === 'work' ? '#library/' + about : about && hrefFor(about)) || state.route.hash, saved);
+  const saved = A.get(id), { ref, textId, block } = (saved || {}).anchor || {};
+  if (!saved) return;
+  let target;
+  if (A.typeOf(textId) === 'chapter') {
+    target = hrefFor(textId);
+  } else {
+    const bookCh = (textId && (A.typeOf(textId) === 'text' || /^t-/.test(textId)) ? textId : null)
+      || (block && /^t-.+:/.test(block) ? block.split(':')[0] : null)
+      || (ref && /^t-.+:/.test(ref) ? ref.split(':')[0] : null);
+    const atBlock = bookCh
+      ? (block && block.startsWith(bookCh + ':') ? block : ref && ref.startsWith(bookCh + ':') ? ref : null)
+      : null;
+    target = bookCh
+      ? `#reader/${bookCh}${atBlock ? '?at=' + atBlock : ''}`
+      : (A.typeOf(ref) === 'work' ? '#library/' + ref : ref && hrefFor(ref));
+  }
+  await openAt(target || state.route.hash, saved);
 }
 async function openAt(hash, saved) {
-  if (state.route.hash !== hash) go(hash);
+  const moved = state.route.hash !== hash;
+  if (moved) go(hash);
   if (state.place.arriving) { // the chapter's words are still coming, and the page is drawn again when they are here
     const { route } = state;
     await state.place.arriving;
     if (state.route !== route) return; // you have gone elsewhere
+  } else if (moved) {
+    const { route } = state;
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    if (state.route !== route) return;
+  }
+  if (saved.kind === 'explain' && state.place.explainSaved) {
+    state.place.explainSaved(saved);
+    return;
   }
   openThread(saved, null);
 }

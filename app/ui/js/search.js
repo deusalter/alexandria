@@ -29,10 +29,21 @@ const joined = parts => parts.map(x => String(x == null || x === false ? '' : x)
 const foldAll = s => fold(unbroken(s)); // to look through, not to cut: its places are not those of the text
 const nameAs = s => foldAll(String(s).normalize('NFC')).trim(); // one name, however its accents are written
 const paras = x => (Array.isArray(x) ? x : String(x || '').split(/\n\n+/)).filter(Boolean).map(String);
+/** A paragraph of yours as it reads, without the marks that only mean something in the source. A line that is only a picture has no words. */
+export function asSpoken(s) {
+  let out = String(s || '')
+    .replace(/^[ \t]*!\[[^\]]*\]\([^)]*\)[ \t]*$/gm, '').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^[ \t]*(?:[-*+]|#{1,6}|>)[ \t]+/gm, '');
+  for (let prev; prev !== out;) {
+    prev = out;
+    out = out.replace(/(?<![\p{L}\p{N}*_])(\*{1,3}|_{1,3})(?=\S)([^\n]*?\S)\1(?![\p{L}\p{N}*_])/gu, '$2');
+  }
+  return out.trim();
+}
 const msParas = x => (Array.isArray(x) ? x.join('\n\n') : String(x || ''))
   .replace(/([ \t]*)(?:<!--[\s\S]*?-->[ \t]*)+/g, (m, a) => (a || /-->[ \t]/.test(m) ? ' ' : ''))
   .replace(/[ \t]+\n|\n[ \t]+/g, '\n')
-  .split(/\n\n+/).map(s => s.trim()).filter(Boolean);
+  .split(/\n\n+/).map(asSpoken).filter(Boolean);
 
 /** What a chapter of yours is called: without a title by its place, as the Studio counts them. Its own number stays when others are moved or removed. */
 const chapterCalled = (m, c) => c.title || (m.kind === 'essay' ? 'Untitled' : 'Chapter ' + (m.chapters.findIndex(x => x.id === c.id) + 1));
@@ -62,7 +73,27 @@ function gather() {
     add({ group: 'marked', name: '', under: joined([book, chapter !== (w && w.title) && chapter]), hash: a.textId ? `#reader/${a.textId}?at=${a.id}` : '#library/' + a.workId, work: w, kept: a, block: a.target, chapter: t ? { id: a.textId, title: chapter || book } : null, text: [...note, ...paras(a.quote)], yours: note.length });
   }
   for (const m of A.memories) add({ group: 'notes', name: calledOf(m), also: !calledOf(m) && (m.date?.length > 10 || m.title !== longDate(m.date || iso())) && m.title, under: date(m.date), day: m.date && foldAll(longDate(m.date) + ' \n ' + m.date.slice(0, 10)), date: m.date, hash: '#human-memory/' + m.id, you: true, text: paras(m.text).map(asRead) });
-  for (const s of A.summons) add({ group: 'agents', is: s.id, name: s.prompt, under: joined([(s.two || [s.agent]).map(agentName).join(', '), date(s.date)]), hash: s.two ? '#two/' + s.id : s.anchor && /^t-/.test(s.anchor.ref || '') ? `#reader/${s.anchor.ref.split(':')[0]}?at=${s.anchor.ref}` : null, run: () => showQuestion(s.id), asked: true, agent: s.two ? null : s.agent, text: paras(s.response) });
+  for (const s of A.summons) {
+    const ref = s.anchor?.ref || s.anchor?.block || '';
+    const textId = s.anchor?.textId || (/^t-/.test(ref) ? ref.split(':')[0] : null);
+    const t = textId ? A.get(textId) : null;
+    const w = t ? A.get(t.workId) : (s.anchor?.workId ? A.get(s.anchor.workId) : null);
+    const book = w && (w.short || w.title);
+    const chapter = t && (t.title || t.label);
+    const atBlock = s.anchor?.block || (/^t-.+:/.test(ref) ? ref : null);
+    const followTexts = Array.isArray(s.followups) ? s.followups.map(f => (typeof f === 'string' ? f : f?.text)).filter(Boolean) : [];
+    add({
+      group: 'agents',
+      is: s.id,
+      name: s.prompt,
+      under: joined([book, chapter && chapter !== (w && w.title) && chapter, (s.two || [s.agent]).map(agentName).join(', '), date(s.date)]),
+      hash: s.two ? '#two/' + s.id : textId ? `#reader/${textId}${atBlock ? '?at=' + atBlock : ''}` : null,
+      run: s.two ? null : () => showQuestion(s.id),
+      asked: true,
+      agent: s.two ? null : s.agent,
+      text: [...paras(s.response), ...followTexts.flatMap(paras)],
+    });
+  }
   for (const x of out) { x.folded = foldAll([x.name, x.short, x.group === 'yours' || x.group === 'notes' || x.group === 'marked' ? '' : x.called ?? x.under, x.also].filter(Boolean).join(' ')); x.inside = x.text.map(foldAll); }
   draft = out.filter(x => x.group === 'yours').flatMap(x => x.inside).join('\n');
   mentioned.clear();
@@ -125,7 +156,7 @@ async function planHits(words, signal) {
   const q = asQuery(words); if (!q) return [];
   const res = await api('GET', `/api/search?kind=plan&limit=20&q=${encodeURIComponent(q)}`, null, signal ? { signal } : {});
   return (res.hits || []).map(x => {
-    const said = (x.snippet || []).map(s => s[0]).join('').replace(/…$/, '');
+    const said = asSpoken((x.snippet || []).map(s => s[0]).join('').replace(/…$/, ''));
     return { group: 'yours', name: x.title || 'Chapter plan', under: 'Plan', hash: x.open, you: true, line: said, text: said ? [said] : [], rank: 1.5 };
   });
 }
@@ -586,8 +617,34 @@ function foundBy(x, what) {
 /** A passage on its one line, from a little before what was found, or from at most `ahead` letters before it. */
 const inLine = (s, ahead) => { s = unbroken(s); const some = marked(s, terms, 150, ahead); return [some.length && !s.startsWith(some.map(p => p[0]).join('')) ? '…' : '', ...painted(some)]; };
 let high = 0, wide = 0; // the list, when all its lines were last cut
+/** Ends an overflowing snippet line on a whole word with an ellipsis so the edge never slices a word in half. */
+function trimTail(el) {
+  if (el.scrollWidth <= el.clientWidth + 1) return;
+  const lastMark = [...el.querySelectorAll('mark')].at(-1);
+  const tail = el.lastChild;
+  if (!tail || tail.nodeType !== 3 || (lastMark && tail.compareDocumentPosition(lastMark) & Node.DOCUMENT_POSITION_FOLLOWING)) return;
+  const raw = tail.data.replace(/…$/, '');
+  const cuts = [];
+  for (const m of raw.matchAll(/\s+(?=\S)/g)) cuts.push(m.index);
+  if (!cuts.length) return;
+  let lo = 0, hi = cuts.length - 1, best = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const part = raw.slice(0, cuts[mid]).replace(/[,;:\s]+$/, '');
+    tail.data = part ? part + '…' : '…';
+    if (el.scrollWidth <= el.clientWidth + 1) { best = mid; lo = mid + 1; }
+    else hi = mid - 1;
+  }
+  if (best >= 0) {
+    const part = raw.slice(0, cuts[best]).replace(/[,;:\s]+$/, '');
+    tail.data = part ? part + '…' : '…';
+  } else {
+    tail.data = raw;
+  }
+}
 /** What was found is in view, however short the line is and however wide its letters: where it would stand past the soft end, the line begins closer to it. */
 function cutLines(lines) {
+  const all = [...lines];
   const soft = 32 * (uiScale || 1);
   for (let again = 0; again < 3 && lines.length; again++) {
     const past = [];
@@ -602,7 +659,8 @@ function cutLines(lines) {
     for (const [el, ahead] of past) el.replaceChildren(...foundBy(rowOf(el), () => inLine(lineOf(el), ahead)));
     lines = past.map(p => p[0]);
   }
-  for (const e of list.querySelectorAll('.fi-line[dir=rtl]')) e.classList.toggle('long', e.scrollWidth > e.clientWidth + 2); // its end fades only when it is cut (a found word reaches a hair past its letters)
+  for (const el of all) trimTail(el);
+  for (const e of list.querySelectorAll('.fi-line')) e.classList.toggle('long', e.scrollWidth > e.clientWidth + 2); // its end fades only when it still overflows
 }
 /** What a row is, wherever it stands among the others. */
 const idOf = x => [x.group, x.hash, x.is, x.name].filter(Boolean).join(' ');
@@ -893,11 +951,6 @@ function firstChapter(book) {
   const texts = A.isWorkTextsLoaded(book.id) ? (book.anchorTexts || []).map(id => A.get(id)).filter(Boolean) : [];
   return texts.find(t => /^\W*(chapter|book|canto|part|letter)?\s*(1|i|one|the first)\b/i.test([t.label, t.title].join(' '))) || texts.find(t => t.words > 800) || texts[0];
 }
-/** A paragraph of yours as it reads, without the marks that only mean something in the source. A line that is only a picture has no words. */
-export const asSpoken = s => s
-  .replace(/^[ \t]*!\[[^\]]*\]\([^)]*\)[ \t]*$/gm, '').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-  .replace(/^[ \t]*(?:[-*+]|#{1,6}|>)[ \t]+/gm, '')
-  .replace(/(?<![\p{L}\p{N}*_])(\*{1,3}|_{1,3})(?=\S)([^\n]*?\S)\1(?![\p{L}\p{N}*_])/gu, '$2').trim();
 /** The same of what you write yourself: its first long paragraph, or its first words. */
 function firstWords(piece) {
   for (const c of piece.chapters) { const all = msParas(c.text).map(asSpoken).filter(p => /[\p{L}\p{N}]/u.test(p)); if (all.length) return all.find(p => p.length > 160) || all[0]; }
@@ -1089,7 +1142,7 @@ function open(x) {
   const lost = () => { const a = document.activeElement; return !a || a === document.body || a.id === 'main'; };
   searchFor(false, true);
   if (inStudioBeside) { inStudioBeside(x.note); return; }
-  if (x.run && !x.hash) { x.run(); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); } // done where you are: so you are still there
+  if (x.run && (!x.hash || x.group === 'agents')) { x.run(); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); } // done where you are, or jumps to an agent answer and opens it
   else if (x.back) history.go(-x.back);
   else { go(x.group === 'books' && x.work && !x.chapter ? openTarget(x.work.id) : foundBy(x, () => toWords(x))); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); }
 }

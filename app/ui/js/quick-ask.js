@@ -11,6 +11,62 @@ import { knownAgentList, toAgentsSettings, usableAgents } from './yours.js';
 
 const shutName = (ref) => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');
 const plainAgent = (id) => agentName(id).replace(/ Code$/, '');
+const cleanText = (s) => String(s || '').replace(/\u00ad/g, '');
+const normText = (s) => cleanText(s).replace(/\s+/g, ' ').trim().toLowerCase();
+
+const MAX_QUICK_CACHE = 80;
+const quickCache = new Map();
+
+function anchorMatchKey(a) {
+  if (!a || typeof a !== 'object') return '';
+  const block = a.block || a.ref || a.textId || (Array.isArray(a.refs) ? a.refs.join(',') : '');
+  const quote = normText(a.quote);
+  const start = Number.isInteger(a.start) ? String(a.start) : '';
+  const end = Number.isInteger(a.end) ? String(a.end) : (start !== '' && a.quote ? String(Number(start) + cleanText(a.quote).length) : '');
+  return [block, start, end, quote].join('\x1f');
+}
+
+function rememberQuick(anchorPayload, question, entry) {
+  const k = anchorMatchKey(anchorPayload) + '\x1e' + normText(question);
+  if (!k || !entry?.answer) return;
+  quickCache.delete(k);
+  quickCache.set(k, { ...entry });
+  if (quickCache.size > MAX_QUICK_CACHE) {
+    const first = quickCache.keys().next().value;
+    if (first !== undefined) quickCache.delete(first);
+  }
+}
+
+function findExistingQuick(anchorPayload, question) {
+  const wantQ = normText(question);
+  const wantKey = anchorMatchKey(anchorPayload);
+  if (!wantQ || !wantKey) return null;
+  const cached = quickCache.get(wantKey + '\x1e' + wantQ);
+  if (cached?.answer) return { ...cached };
+  const list = Array.isArray(A.summons) ? A.summons : [];
+  const wantBlock = anchorPayload?.block || anchorPayload?.ref || anchorPayload?.textId || '';
+  const wantQuote = normText(anchorPayload?.quote);
+  const wantStart = Number.isInteger(anchorPayload?.start) ? anchorPayload.start : null;
+  const wantEnd = Number.isInteger(anchorPayload?.end)
+    ? anchorPayload.end
+    : (wantStart != null && anchorPayload?.quote ? wantStart + cleanText(anchorPayload.quote).length : null);
+  for (let i = list.length - 1; i >= 0; i--) {
+    const s = list[i];
+    if (!s || s.kind === 'explain' || normText(s.prompt) !== wantQ) continue;
+    const sa = s.anchor || {};
+    if ((sa.block || sa.ref || sa.textId || '') !== wantBlock) continue;
+    if (normText(sa.quote) !== wantQuote) continue;
+    const sStart = Number.isInteger(sa.start) ? sa.start : null;
+    const sEnd = Number.isInteger(sa.end)
+      ? sa.end
+      : (sStart != null && sa.quote ? sStart + cleanText(sa.quote).length : null);
+    if (wantStart != null && sStart != null && (sStart !== wantStart || (wantEnd != null && sEnd != null && sEnd !== wantEnd))) continue;
+    const ansText = Array.isArray(s.response) ? s.response.join('\n\n').trim() : String(s.response || '').trim();
+    if (!ansText) continue;
+    return { agent: s.agent || null, model: s.model || null, answer: ansText, route: null, kept: true, escalated: false };
+  }
+  return null;
+}
 
 let active = null;
 let savedDraft = '';
@@ -67,6 +123,7 @@ export function startQuickAsk({ agent, anchor, bounds, anchorPayload, book, plac
   let lastRoute = null;
   let kept = false;
   let escalated = false;
+  let reused = false;
 
   const line = h('input', {
     type: 'text',
@@ -142,6 +199,13 @@ export function startQuickAsk({ agent, anchor, bounds, anchorPayload, book, plac
     if (run) {
       acts.push(h('button', { type: 'button', class: 'mbt', onclick: stopActive }, 'Stop'));
     } else if (lastAnswer) {
+      if (reused) {
+        acts.push(h('button', {
+          type: 'button',
+          class: 'mbt qk-again',
+          onclick: () => ask(lastQuestion, { trigger: 'quick', quick: true, fresh: true }),
+        }, 'Ask again'));
+      }
       if (!escalated && lastRoute?.strongerModel) {
         const upLabel = lastRoute?.strongerLabel ? `Ask ${lastRoute.strongerLabel}` : 'Ask a stronger one';
         acts.push(h('button', {
@@ -150,7 +214,7 @@ export function startQuickAsk({ agent, anchor, bounds, anchorPayload, book, plac
           onclick: () => {
             if (lastRoute?.kind) rememberEscalation(lastRoute.kind, book);
             escalated = true;
-            ask(lastQuestion, { trigger: 'stronger', quick: false });
+            ask(lastQuestion, { trigger: 'stronger', quick: false, fresh: true });
           },
         }, upLabel));
       }
@@ -171,6 +235,7 @@ export function startQuickAsk({ agent, anchor, bounds, anchorPayload, book, plac
               place,
             });
             kept = true;
+            rememberQuick(anchorPayload, lastQuestion, { agent, model: lastModel, answer: lastAnswer, route: lastRoute, kept: true, escalated });
             keepBtn.textContent = 'Kept';
             onKeep?.(res.conversation || res.summon);
             announce('Kept in the margin.');
@@ -188,14 +253,42 @@ export function startQuickAsk({ agent, anchor, bounds, anchorPayload, book, plac
     leaf.place({ refit: true });
   }
 
-  function ask(prompt, { trigger = 'quick', quick = true, modelOverride = undefined } = {}) {
+  function ask(prompt, { trigger = 'quick', quick = true, modelOverride = undefined, fresh = false } = {}) {
     const q = String(prompt || '').trim();
     if (!q) { line.focus(); return; }
     savedDraft = '';
     lastQuestion = q;
+    if (!fresh && trigger === 'quick' && quick && modelOverride === undefined) {
+      const hit = findExistingQuick(anchorPayload, q);
+      if (hit) {
+        if (hit.agent) {
+          agent = hit.agent;
+          answerEl.dataset.agent = agent;
+          leaf.setAgent(agent);
+        }
+        lastAnswer = hit.answer;
+        lastModel = hit.model || null;
+        lastRoute = hit.route || null;
+        kept = Boolean(hit.kept);
+        escalated = Boolean(hit.escalated);
+        reused = true;
+        form.hidden = true;
+        questionEl.textContent = q;
+        questionEl.hidden = false;
+        errorEl.hidden = true;
+        retryRow.hidden = true;
+        retryRow.replaceChildren();
+        answerEl.hidden = false;
+        answerEl.replaceChildren(...paragraphs(lastAnswer));
+        drawFoot();
+        announce(`${agentName(agent)} answered earlier.`);
+        return;
+      }
+    }
     lastAnswer = '';
     lastModel = null;
     kept = false;
+    reused = false;
     form.hidden = true;
     questionEl.textContent = q;
     questionEl.hidden = false;
@@ -321,6 +414,9 @@ export function startQuickAsk({ agent, anchor, bounds, anchorPayload, book, plac
           if (turn.text) lastAnswer = turn.text;
           if (turn.model) lastModel = turn.model;
           if (data?.route) lastRoute = data.route;
+          if (lastAnswer) {
+            rememberQuick(anchorPayload, lastQuestion, { agent, model: lastModel, answer: lastAnswer, route: lastRoute, kept, escalated });
+          }
           answerEl.replaceChildren(...paragraphs(lastAnswer));
           drawFoot();
           announce(`${agentName(agent)} answered.`);

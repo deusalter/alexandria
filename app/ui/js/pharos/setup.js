@@ -65,21 +65,25 @@ export function mountPharosSetup(host, { onBack, onOpenLibrary, onBringIn } = {}
   const looksGrid = h('div', { class: 'ph-looks', role: 'radiogroup', 'aria-label': 'The look' });
 
   let agentList = null;
+  let leavingForImport = false;
   const openBtn = h('button', {
     type: 'button', class: 'primary ph-open-lib',
     onclick: () => { commitDefaultTaken(agentList); if (onOpenLibrary) onOpenLibrary(); else go('#library', { replace: true }); },
   }, 'Open your library');
 
   const head = h('div', { class: 'ph-setup-head' },
-    onBack ? h('button', { type: 'button', class: 'ph-back-setup', 'aria-label': 'Back', onclick: onBack }, '←') : null,
     h('h1', null, 'Make it yours'),
+  );
+  const foot = h('div', { class: 'ph-setup-foot' },
+    onBack ? h('button', { type: 'button', class: 'ph-back-setup', 'aria-label': 'Back to sunrise', onclick: onBack }, '← Sunrise') : null,
+    openBtn,
   );
   const page = h('section', { class: 'ph-setup', 'aria-label': 'Make it yours' },
     head,
     h('div', { class: 'ph-band' }, h('div', { class: 'ph-band-label' }, 'On this computer'), sourcesBox),
     agentsBand,
     h('div', { class: 'ph-band ph-band-looks' }, h('div', { class: 'ph-band-label' }, 'The look'), looksGrid),
-    h('div', { class: 'ph-setup-foot' }, openBtn),
+    foot,
   );
   host.append(page);
 
@@ -132,12 +136,14 @@ export function mountPharosSetup(host, { onBack, onOpenLibrary, onBringIn } = {}
   };
   const bringSource = async (src, btn) => {
     if (src.kind === 'obsidian') {
+      leavingForImport = true;
       store.set('movein.path', src.path);
       try { sessionStorage.setItem('movein.auto', src.path); } catch {}
       go('#human-memory/movein');
       return;
     }
     if (src.kind === 'calibre') {
+      leavingForImport = true;
       store.set('calibre.folder', src.path);
       go('#library/calibre');
       return;
@@ -163,6 +169,7 @@ export function mountPharosSetup(host, { onBack, onOpenLibrary, onBringIn } = {}
       }
       if (queuedIds.size) goOnAdding();
       if (!page.isConnected) return;
+      leavingForImport = true;
       go(queuedIds.size ? '#library' : '#sources', { replace: true });
     } catch (e) {
       if (page.isConnected) {
@@ -216,7 +223,7 @@ export function mountPharosSetup(host, { onBack, onOpenLibrary, onBringIn } = {}
         type: 'button', class: 'ph-other ph-more-sources',
         onclick: () => { showAllSources = !showAllSources; renderSources(discovered); },
       }, showAllSources ? 'Show fewer' : `Show ${extra} more`) : null,
-      h('button', { type: 'button', class: 'ph-other', onclick: () => go('#human-memory/movein') }, 'Another folder'),
+      h('button', { type: 'button', class: 'ph-other', onclick: () => { leavingForImport = true; go('#human-memory/movein'); } }, 'Another folder'),
     ));
   };
 
@@ -289,10 +296,10 @@ export function mountPharosSetup(host, { onBack, onOpenLibrary, onBringIn } = {}
       const names = missing.map(agentName).join(', ');
       const restText = installed.length
         ? `${names} not installed \u00b7 `
-        : 'No assistants installed yet \u00b7 ';
+        : 'No agents installed yet \u00b7 ';
       items.push(h('span', { class: 'ph-ag-rest' },
         restText,
-        h('a', { href: '#settings/agents' }, 'Settings'),
+        h('a', { href: '#settings/agents', onclick: () => { leavingForImport = true; } }, 'Settings'),
       ));
     }
     agentsBox.replaceChildren(...items);
@@ -435,6 +442,8 @@ export function mountPharosSetup(host, { onBack, onOpenLibrary, onBringIn } = {}
 
   return {
     focus: () => openBtn,
+    commitDefaults: () => commitDefaultTaken(agentList),
+    get leavingForImport() { return leavingForImport; },
     destroy() {
       paintGen++;
       clearTimeout(revealTimer);

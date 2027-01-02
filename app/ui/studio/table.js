@@ -159,7 +159,7 @@ export function mountTable(host, route, ctx) {
   const reads = new AbortController();
   const read = (url) => ctx.api('GET', url, null, { signal: reads.signal });
   const postRead = (url, body) => ctx.api('POST', url, body, { signal: reads.signal });
-  const sendPlan = (id, n, payload) => ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(id)}/plans/${n}`, payload);
+  const sendPlan = (id, n, payload, opts) => ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(id)}/plans/${n}`, payload, opts);
   const knownProjects = () => projectsList.length ? projectsList : (ctx.A.manuscripts || []).map((m) => ({
     id: m.id, chosenWorkId: m.id, notesOnly: false, key: `work:${m.id}`, title: m.title || UNTITLED, folder: null,
     works: [{ id: m.id, title: m.title || UNTITLED }], leadWork: { id: m.id, stoppedN: 1 },
@@ -492,6 +492,12 @@ export function mountTable(host, route, ctx) {
     let entry = liveEditors.get(numN);
     if (entry) {
       entry.onDone = onDone;
+      if (!planKeeper.isDirty(msId, numN) && document.activeElement !== entry.ta) {
+        const freshText = planToCardText(planNow(numN));
+        entry.ta.value = freshText;
+        entry.initial = freshText;
+        entry.dirty = false;
+      }
       entry.setConflict(conflict);
       if (autofocus) { wantPlanFocus = false; queueMicrotask(() => { if (entry.ta.isConnected) entry.ta.focus({ preventScroll: true }); }); }
       return entry.wrap;
@@ -500,7 +506,7 @@ export function mountTable(host, route, ctx) {
     const curPlan = planNow(numN);
     const initial = planToCardText(curPlan);
     const conflictHost = h('div', { class: 'tb-plan-conflict-host', hidden: true });
-    entry = { dirty: false, onDone, wrap: null, ta: null, setConflict: null };
+    entry = { dirty: false, initial, onDone, wrap: null, ta: null, setConflict: null };
 
     const ta = h('textarea', {
       class: 'tb-slip-editor',
@@ -508,7 +514,7 @@ export function mountTable(host, route, ctx) {
       placeholder: 'Write what happens in this chapter…',
       'aria-label': 'Chapter plan',
       oninput: () => {
-        if (!entry.dirty && ta.value === initial) return;
+        if (!entry.dirty && ta.value === entry.initial) return;
         entry.dirty = true;
         planKeeper.edit(msId, numN, (cur) => cardTextToPlanPatch(cur, ta.value), sendPlan);
       },
@@ -543,7 +549,9 @@ export function mountTable(host, route, ctx) {
             class: 'tb-conflict-btn',
             onclick: () => {
               const adopted = planKeeper.useOther(msId, numN);
-              ta.value = planToCardText(adopted || planNow(numN));
+              const nextText = planToCardText(adopted || planNow(numN));
+              ta.value = nextText;
+              entry.initial = nextText;
               entry.dirty = false;
             },
           }, 'Use theirs')
@@ -1083,10 +1091,27 @@ export function mountTable(host, route, ctx) {
     renderLedger();
   });
 
+  let planDownInside = false;
+  const onDocPointerDown = (e) => {
+    planDownInside = Boolean(e.target?.closest?.('.tb-plan-edit-wrap, .tb-plan-card, .tb-slot-plan-editor'));
+  };
   const onDocClick = (e) => {
     switcher.handleDocClick(e);
     if (notesLeafOpen && !e.target?.closest?.('.tb-notes-anchor')) closeNotesLeaf();
+    if (editingPlanN != null && !planDownInside && !planKeeper.conflictOf(msId, editingPlanN)) {
+      const target = e.target;
+      if (target?.isConnected && !target.closest('.tb-plan-edit-wrap, .tb-plan-card, .tb-slot-plan-editor, .tb-empty-act, .tb-sheet-slip, .tb-card-readonly')) {
+        const closingN = editingPlanN;
+        editingPlanN = null;
+        wantPlanFocus = false;
+        planKeeper.flush(msId, closingN, sendPlan);
+        renderManuscript();
+        renderLedger();
+      }
+    }
+    planDownInside = false;
   };
+  document.addEventListener('pointerdown', onDocPointerDown, true);
   document.addEventListener('click', onDocClick);
 
   const onKey = (e) => {
@@ -1149,6 +1174,7 @@ export function mountTable(host, route, ctx) {
       unsubscribeKeeper();
       clearTimeout(resizeTimer);
       clearTimeout(statusTimer);
+      document.removeEventListener('pointerdown', onDocPointerDown, true);
       document.removeEventListener('click', onDocClick);
       document.removeEventListener('keydown', onKey, true);
       window.removeEventListener('resize', onResize);

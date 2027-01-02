@@ -47,7 +47,7 @@ try {
   });
   for (const [name, hash] of [['the Library', '#library'], ['a book’s details', `#library/${works[0]}/details`], ['the Reader', `#reader/${works[0]}`], ['the Studio', `#studio/${draft}`], ['Notes', '#human-memory/n/Signs.md']]) await check(`${name}: the same`, async () => {
     const page = await context.newPage();
-    try { await plain(page, `/ui/index.html?theme=mordant&light=day${hash}`, () => document.querySelector('#main')?.textContent.includes('class="as-read"')); } finally { await page.close(); }
+    try { await plain(page, `/ui/index.html?theme=mordant&light=day${hash}`, () => (document.querySelector('#main')?.textContent + (document.querySelector('#main textarea.ns-title')?.value || '') + (document.querySelector('#rail-here')?.textContent || '')).includes('class="as-read"')); } finally { await page.close(); }
   });
 } finally {
   await browser?.close();

@@ -108,7 +108,7 @@ async function one(P, path, naming) {
   const body = sheet({ text: mine ? mine.text : t.page, label: 'The template', ctx: plain, onChange: () => (clearTimeout(timer), (timer = setTimeout(save, patience(pace)))) });
   const inTurn = act => (under++, (turn = turn.then(act).catch(failed).finally(() => under--)));
   const save = () => (clearTimeout(timer), (pace.since = 0), inTurn(write));
-  const put = more => api('PUT', '/api/templates/file', { id: t.id, expectedRev: t.rev, ...more }).then(r => (t = r.template));
+  const put = (more, opts) => api('PUT', '/api/templates/file', { id: t.id, expectedRev: t.rev, ...more }, opts).then(r => (t = r.template));
   async function write() {
     pace.since = 0;
     const page = body.text();
@@ -245,16 +245,43 @@ async function one(P, path, naming) {
     return body.text() === saved;
   }
   const done = keeps(() => save().then(safe));
-  const leaving = e => {
-    if (safe() && (sent === null || sent === body.text())) return; // words you took back while they were on their way would be there again
+  let keepaliveSent = null;
+  const flushLeaving = (e, { allowPrompt = false } = {}) => {
+    const page = body.text();
+    const renamed = title.value.trim();
+    const nameChanged = Boolean(renamed && renamed !== t.name);
+    if (safe() && (sent === null || sent === page) && !nameChanged) return; // words you took back while they were on their way would be there again
+    clearTimeout(timer);
+    const payload = { id: t.id, expectedRev: t.rev, ...(page !== saved ? { page } : {}), ...(nameChanged ? { name: renamed } : {}) };
+    const bodyStr = JSON.stringify(payload);
+    if (!under && bodyStr.length < 60000) {
+      if (keepaliveSent !== bodyStr) {
+        keepaliveSent = bodyStr;
+        fetch('/api/templates/file', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: bodyStr, keepalive: true }).catch(() => {});
+      }
+      if (allowPrompt && e) e.preventDefault();
+      return;
+    }
     save();
-    e.preventDefault();
+    if (allowPrompt && e) e.preventDefault();
   };
-  addEventListener('beforeunload', leaving);
+  const onBeforeUnload = e => flushLeaving(e, { allowPrompt: true });
+  const onPageHide = e => flushLeaving(e, { allowPrompt: false });
+  const onVis = () => {
+    if (document.visibilityState !== 'hidden') return;
+    keepaliveSent = null;
+    if (!safe()) save();
+    else if (title.value.trim() && title.value.trim() !== t.name) rename();
+  };
+  addEventListener('beforeunload', onBeforeUnload);
+  addEventListener('pagehide', onPageHide);
+  document.addEventListener('visibilitychange', onVis);
   function finish() {
     done();
     back?.();
-    removeEventListener('beforeunload', leaving);
+    removeEventListener('beforeunload', onBeforeUnload);
+    removeEventListener('pagehide', onPageHide);
+    document.removeEventListener('visibilitychange', onVis);
   }
   P.stop.push(() => {
     body.close();
