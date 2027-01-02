@@ -37,7 +37,7 @@ try {
         searchFor(true);
         const input = document.querySelector('#finder input');
         let draw;
-        window.setTimeout = fn => { draw = fn; return -1; };
+        window.setTimeout = (fn, ms) => (ms <= 50 ? (draw = fn, -1) : later(fn, ms));
         input.value = 't';
         input.dispatchEvent(new Event('input', { bubbles: true }));
         window.setTimeout = later;
