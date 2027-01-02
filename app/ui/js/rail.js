@@ -1481,11 +1481,14 @@ function drawStudioRail(host, seq) {
   if (cached && Date.now() - cached.at < 30000) {
     paintExtras(cached);
   } else {
-    api('GET', `/api/manuscripts/${encodeURIComponent(ms.id)}/belongs`).then(b => {
-      if (seq !== contextSeq) return;
-      const extra = { folders: Array.isArray(b?.folders) ? b.folders : [], at: Date.now() };
-      studioExtraCache.set(ms.id, extra);
-      paintExtras(extra);
+    Promise.resolve(state.place?.arriving).catch(() => {}).then(() => {
+      if (seq !== contextSeq || !notesLink.isConnected) return;
+      return api('GET', `/api/manuscripts/${encodeURIComponent(ms.id)}/belongs`).then(b => {
+        if (seq !== contextSeq) return;
+        const extra = { folders: Array.isArray(b?.folders) ? b.folders : [], at: Date.now() };
+        studioExtraCache.set(ms.id, extra);
+        paintExtras(extra);
+      });
     }).catch(() => {});
   }
 }

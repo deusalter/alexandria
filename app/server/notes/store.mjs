@@ -810,9 +810,15 @@ export async function getNotesTree(
 // These rows are for the person's window only. They carry no permissions.
 export async function projectNotes(archiveDir, { foldersOnly = false } = {}) {
   const { db } = await ensureNoteIndexReady(archiveDir);
-  const fields = foldersOnly ? 'folder' : 'path, folder, title, opening, mtime_ms';
+  if (foldersOnly) {
+    return db.prepare(`
+      SELECT DISTINCT folder FROM
+        (SELECT folder, kind FROM files ORDER BY path LIMIT 5000)
+      WHERE kind = 'markdown'
+    `).all();
+  }
   return db.prepare(`
-    SELECT ${fields} FROM
+    SELECT path, folder, title, opening, mtime_ms FROM
       (SELECT path, folder, title, opening, mtime_ms, kind FROM files ORDER BY path LIMIT 5000)
     WHERE kind = 'markdown' ORDER BY path
   `).all();
