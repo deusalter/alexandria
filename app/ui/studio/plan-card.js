@@ -474,10 +474,6 @@ export function makePlanCards(o) {
       if (dead || !opened.has(num)) return false;
       const cur = domByN.get(num);
       if (!ready()) {
-        if (loadState === 'failed' && cur?.retryBtn?.isConnected) {
-          cur.retryBtn.focus({ preventScroll: true });
-          return true;
-        }
         if (cur?.sheet?.isConnected) {
           cur.sheet.focus({ preventScroll: true });
           return true;
@@ -686,10 +682,6 @@ export function makePlanCards(o) {
       cur.area.focus({ preventScroll: true });
       return true;
     }
-    if (loadState === 'failed' && cur.retryBtn.isConnected) {
-      cur.retryBtn.focus({ preventScroll: true });
-      return true;
-    }
     if (cur.sheet.isConnected) {
       cur.sheet.focus({ preventScroll: true });
       return true;
@@ -781,8 +773,7 @@ export function makePlanCards(o) {
             pendingFocus.delete(num);
             if (opened.has(num)) {
               const cur = domByN.get(num);
-              if (cur?.retryBtn?.isConnected) cur.retryBtn.focus({ preventScroll: true });
-              else if (cur?.sheet?.isConnected) cur.sheet.focus({ preventScroll: true });
+              if (cur?.sheet?.isConnected) cur.sheet.focus({ preventScroll: true });
             }
           }
         }

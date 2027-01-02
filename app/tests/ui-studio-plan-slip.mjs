@@ -597,10 +597,9 @@ await studioSuite(({ t, check, open, here, within }) => [
 
     // 3. Failed GET /plans -> card says so and stays closed to writing; Try again loads the real plan
     const pFail = t.watch(await ctx.newPage());
-    let failOnce = true;
+    let shouldFail = true;
     await pFail.route(`**/api/manuscripts/${t.MS}/plans`, async (route) => {
-      if (route.request().method() === 'GET' && failOnce) {
-        failOnce = false;
+      if (route.request().method() === 'GET' && shouldFail) {
         await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Disk unreadable' }) });
         return;
       }
@@ -615,6 +614,7 @@ await studioSuite(({ t, check, open, here, within }) => [
     equal(await pFail.inputValue('.ch-plan-slot[data-chapter="2"] .ch-plan-text'), '', 'closed box took no letters on failed read');
     ok(fs.readFileSync(planFile, 'utf8').includes('Hold the sluice until slack tide. Watch the lanterns.'), 'disk file untouched after failed read');
 
+    shouldFail = false;
     await pFail.locator('.ch-plan-slot[data-chapter="2"] .ch-plan-error button', { hasText: 'Try again' }).click();
     await pFail.waitForSelector('.ch-plan-slot[data-chapter="2"].is-open .ch-plan-text:not([hidden]):not([disabled]):focus');
     equal(
