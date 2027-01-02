@@ -3,9 +3,10 @@
    beside the words; in facing pages or a narrow margin it opens in the shared leaf (js/leaf.js) on the
    passage's own page, never covering the chosen words. Closing leaves a quiet sign at the passage. */
 import { A, agentName, api, putSummons } from './archive.js';
-import { h, lead, md } from './dom.js';
+import { h, lead } from './dom.js';
 import { plainMarkdown } from './plain-markdown.js';
 import { openLeaf } from './leaf.js';
+import { preserveAnswerScroll, renderAnswerInto } from './mind/answer-md.js';
 import { chosenModel, signatureParts } from './models.js';
 import { registerOverlay } from './overlay.js';
 import { announce, whyNow } from './pieces.js';
@@ -76,13 +77,6 @@ async function keepExplanationNote(source, content) {
   keptTitles.add(keyOf(fallback));
   return res;
 }
-
-const paragraphs = (text) =>
-  String(text || '')
-    .split(/\n{2,}/)
-    .map((p) => p.trim())
-    .filter(Boolean)
-    .map((p) => h('p', { html: md(p).replace(/\n/g, '<br>') }));
 
 const firstWords = (text, n = 22) => lead(plainMarkdown(text, { collapse: true }), n).lead;
 const cleanText = (s) => String(s || '').replace(/\u00ad/g, '');
@@ -497,7 +491,9 @@ export function openExplain(opts = {}) {
           h('a', { href: '#settings', onclick: () => close({ reason: 'nav' }) }, 'Choose one in Settings'),
         ),
       );
+      preserveAnswerScroll(session.bodyEl, () => {
       session.bodyEl.replaceChildren(...nodes);
+    });
       place();
       return;
     }
@@ -518,7 +514,7 @@ export function openExplain(opts = {}) {
 
       const wrap = h('div', { class: 'ex-turn', 'data-depth': t.depth || 'brief', 'data-turn': t.id });
       if (t.text) {
-        wrap.append(...paragraphs(t.text));
+        renderAnswerInto(wrap, t.text);
       } else if (t.status === 'streaming') {
         wrap.append(h('span', { class: 'ans-pulse', role: 'img', 'aria-label': 'Explaining' }));
       }
@@ -604,7 +600,9 @@ export function openExplain(opts = {}) {
       nodes.push(wrap);
     }
 
-    session.bodyEl.replaceChildren(...nodes);
+    preserveAnswerScroll(session.bodyEl, () => {
+      session.bodyEl.replaceChildren(...nodes);
+    });
     if (running() && session.leaf) {
       session.bodyEl.scrollTop = session.bodyEl.scrollHeight;
     }
