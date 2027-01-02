@@ -171,8 +171,8 @@ html[data-theme=glossa] .gl-band-bot {
   border-top: 1px solid var(--gl-trim, var(--accent));
   border-bottom: 1px solid color-mix(in srgb, currentColor 28%, transparent);
 }
-html[data-theme=glossa] .gl-band-top { top: calc(4 * var(--u)); }
-html[data-theme=glossa] .gl-band-bot { bottom: calc(4 * var(--u)); }
+html[data-theme=glossa] .gl-band-top { top: calc(3 * var(--u)); }
+html[data-theme=glossa] .gl-band-bot { bottom: calc(3 * var(--u)); }
 html[data-theme=glossa] .gl-rings {
   position: absolute; inset: calc(10 * var(--u)); pointer-events: none;
   border: 1px solid color-mix(in srgb, currentColor 34%, transparent);
