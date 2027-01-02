@@ -885,7 +885,7 @@ html[data-theme=legenda] .pp-list.lg-fish > .pp-row > :not(.lg-bone) { position:
 .lg-bone { position: absolute; left: 0; z-index: 0; pointer-events: none; }
 html[data-theme=legenda][data-light=night] .lg-bone { opacity: .68; }
 .lg-bone canvas { position: absolute; inset: 0 auto auto 0; }
-@media (forced-colors: active) { .lg-bone { forced-color-adjust: none; --p-you: CanvasText; } }
+@media (forced-colors: active) { .pp-list.lg-fish { --p-you: CanvasText; } .lg-bone { forced-color-adjust: none; --p-you: CanvasText; } }
 /* Sheets laid over the page: a lighter stock of their own with a real cut edge; the page behind steps back. */
 html[data-theme=legenda] :is(.page-panel, .reading-host.turning.full-book > .page-panel, .book.turned.full-book .page-panel) {
   --leaf: var(--lg-sheet);
