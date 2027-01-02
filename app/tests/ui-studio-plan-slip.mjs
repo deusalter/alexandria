@@ -780,6 +780,89 @@ await studioSuite(({ t, check, open, here, within }) => [
     await pReload.waitForFunction(() => !Object.keys(localStorage).some((k) => k.startsWith('alexandria.unsaved-plans ')));
     await pReload.close();
 
+    // 5. Wheel over a waiting plan card gives up late scroll/focus while keeping typing before, after the notch, and after the answer
+    const longText = Array.from({ length: 65 }, (_, i) =>
+      `Paragraph ${i + 1}: The outer weir kept its slow current along the wet granite.`
+    ).join('\n\n');
+    const aLong = await t.archive({
+      title: 'The Long Weir',
+      kind: 'novel',
+      chapters: [{ n: 1, title: 'The Weir', text: longText }],
+    });
+    const longPlanFile = path.join(aLong.dir, 'manuscripts', t.MS, 'plans', '01-the-weir.md');
+    fs.mkdirSync(path.dirname(longPlanFile), { recursive: true });
+    fs.writeFileSync(longPlanFile, '---\nstatus: planned\n---\nKeep the lamps lit.\n', 'utf8');
+
+    const ctxWheel = await t.context({ viewport: { width: 1440, height: 900 } });
+    // 5a: Scrolling far down without clicking keeps scroll down and does not focus the plan box on answer
+    const pWheelFar = t.watch(await ctxWheel.newPage());
+    let releaseFar;
+    let farSeen;
+    const farRequested = new Promise((r) => { farSeen = r; });
+    const holdFar = new Promise((r) => { releaseFar = r; });
+    await pWheelFar.route(`**/api/manuscripts/${t.MS}/plans`, async (route) => {
+      if (route.request().method() === 'GET') {
+        farSeen();
+        await holdFar;
+      }
+      await route.continue();
+    });
+    await pWheelFar.goto(`${aLong.base}/ui/index.html?theme=proof&light=night&nohint#studio/${t.MS}/01?panel=plan`, { timeout: 45000 });
+    await farRequested;
+    await pWheelFar.waitForSelector('.ch-plan-slot[data-chapter="1"].is-open.is-loading .ch-plan-wait:not([hidden])');
+    const scrollerBox = await pWheelFar.locator('.writing-page .cm-scroller').boundingBox();
+    await pWheelFar.mouse.move(scrollerBox.x + scrollerBox.width / 2, scrollerBox.y + scrollerBox.height / 2);
+    await pWheelFar.mouse.wheel(0, 1200);
+    await pWheelFar.waitForFunction(() => AX.state.page.view.scrollDOM.scrollTop > 400);
+    const scrolledY = await pWheelFar.evaluate(() => AX.state.page.view.scrollDOM.scrollTop);
+    const farDone = pWheelFar.waitForResponse(
+      (res) => res.url().endsWith(`/api/manuscripts/${t.MS}/plans`) && res.request().method() === 'GET'
+    );
+    releaseFar();
+    await farDone;
+    await pWheelFar.waitForTimeout(250);
+    const afterY = await pWheelFar.evaluate(() => AX.state.page.view.scrollDOM.scrollTop);
+    ok(afterY > 400 && Math.abs(afterY - scrolledY) < 200, `wheel scroll stayed down after slow plan read (was ${scrolledY}, now ${afterY})`);
+    equal(await pWheelFar.evaluate(() => Boolean(document.activeElement?.matches('.ch-plan-text'))), false, 'answering plan read did not focus plan box after wheel scroll');
+    await pWheelFar.close();
+
+    // 5b: Wheel notch over the waiting card keeps typing before the notch, after the notch, and after the answer
+    const pWheelType = t.watch(await ctxWheel.newPage());
+    let releaseWT;
+    let wtSeen;
+    const wtRequested = new Promise((r) => { wtSeen = r; });
+    const holdWT = new Promise((r) => { releaseWT = r; });
+    await pWheelType.route(`**/api/manuscripts/${t.MS}/plans`, async (route) => {
+      if (route.request().method() === 'GET') {
+        wtSeen();
+        await holdWT;
+      }
+      await route.continue();
+    });
+    await pWheelType.goto(`${aLong.base}/ui/index.html?theme=proof&light=night&nohint#studio/${t.MS}/01?panel=plan`, { timeout: 45000 });
+    await wtRequested;
+    await pWheelType.waitForSelector('.ch-plan-slot[data-chapter="1"].is-open.is-loading .ch-plan-wait:not([hidden])');
+    await pWheelType.keyboard.type(' One.');
+    const cardBox = await pWheelType.locator('.ch-plan-slot[data-chapter="1"] .ch-plan-sheet').boundingBox();
+    await pWheelType.mouse.move(cardBox.x + cardBox.width / 2, cardBox.y + cardBox.height / 2);
+    await pWheelType.mouse.wheel(0, 60);
+    await pWheelType.keyboard.type(' Two.');
+    releaseWT();
+    await pWheelType.waitForSelector('.ch-plan-slot[data-chapter="1"].is-open .ch-plan-text:not([hidden]):not([disabled])');
+    await pWheelType.keyboard.type(' Three after the answer.');
+    const wantText = 'Keep the lamps lit. One. Two. Three after the answer.';
+    equal(
+      await pWheelType.inputValue('.ch-plan-slot[data-chapter="1"] .ch-plan-text'),
+      wantText,
+      'typing before the notch, after the notch, and after the answer all land in the box'
+    );
+    await within(
+      () => fs.readFileSync(longPlanFile, 'utf8').includes(wantText),
+      'typing before the notch, after the notch, and after the answer all save on disk'
+    );
+    await pWheelType.close();
+    await ctxWheel.close();
+
     await ctx.close();
   }),
 ]);

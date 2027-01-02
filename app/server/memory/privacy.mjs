@@ -23,7 +23,7 @@ import { STOP_WORDS } from '../connections/text-utils.mjs';
 import { given } from '../../ui/desk/withheld.js';
 import { openFile } from './as-given.mjs';
 import { copyOfNote, idsOfEntries, naturalSort, originalsOfNote } from '../sync/pages.mjs';
-import { readRules, withRules } from '../sync/rules.mjs';
+import { commitRulesDiff, readRules, withRules, writeRulesFile } from '../sync/rules.mjs';
 import { SETTINGS_ARRIVING_MESSAGE, settingsPending, writeArchiveSettingsMark } from '../sync/archive-meta.mjs';
 import { heldExternalPaths, releaseArrivedFiles, releaseArrivedFolders } from '../sync/folder-arrival.mjs';
 import { settleRetiredForClosedRefs } from '../sync/identical-hold.mjs';
@@ -600,8 +600,7 @@ export async function learnEntryRules(archiveDir) {
     const learnt = learnFiles(named, ids) || (doubted || renamed.size ? named : null);
     if (learnt) {
       for (const rules of [learnt.items, learnt.allow]) rules.sort((a, b) => a.ref.localeCompare(b.ref));
-      await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), { ...current, ...learnt });
-      await writeArchiveSettingsMark(archiveDir, (learnt.items || current.items || []).length).catch(() => {});
+      await commitRulesDiff(archiveDir, { ...current, ...learnt });
     }
     await rememberPrints(archiveDir, dirAbs, learnt || current, ids.names, prints, renamed);
   });
@@ -885,6 +884,7 @@ async function changeExclusions(archiveDir, all, excluded, { ensureShared = true
     let rules = { items: current.items, allow: current.allow };
     const ids = all.length > 1 ? await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours')) : null; // read once for all of them
     for (const { ref, ...said } of all) rules = await withOne(archiveDir, rules, ref, excluded, said, ids);
+    const explicitPresses = [];
     if (excluded) {
       const extraCopies = await settleRetiredForClosedRefs(archiveDir, all.map((x) => x.ref)).catch(() => []);
       for (const extra of extraCopies) {
@@ -893,19 +893,63 @@ async function changeExclusions(archiveDir, all, excluded, { ensureShared = true
         if (!rules.items.some((x) => sameName(x.ref) === extraName)) {
           rules.items.push({ ref: extra.ref, kind: 'linked-note', label: extra.label, added: todayIso() });
         }
+        explicitPresses.push({ op: 'close', ref: extra.ref, kind: 'linked-note', label: extra.label, added: todayIso() });
       }
       if (extraCopies.length) rules.items.sort((a, b) => a.ref.localeCompare(b.ref));
     }
-    const next = {
-      version: 1,
-      updated: new Date().toISOString(),
-      ...withoutHidden(rules),
-      allowedUnisolatedAgents: current.allowedUnisolatedAgents || [],
-      ...(current.sharedNotesClosedOnce ? { sharedNotesClosedOnce: true } : {}),
-    };
-    const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
-    await atomicWriteJson(filePath, next);
-    await writeArchiveSettingsMark(archiveDir, next.items.length).catch(() => {});
+    for (const { ref } of all) {
+      if (excluded) {
+        const item = rules.items.find((x) => (x.ref.startsWith('note:') || x.ref.startsWith('note-folder:') ? sameName(x.ref) === sameName(ref) : x.ref === ref));
+        if (item) {
+          explicitPresses.push({
+            op: 'close',
+            ref: item.ref,
+            kind: item.kind,
+            label: item.label,
+            added: item.added,
+            ...(item.files ? { files: item.files } : {}),
+            ...(item.was ? { was: item.was } : {}),
+            ...(item.id ? { id: item.id } : {}),
+            ...(item.numbered ? { numbered: item.numbered } : {}),
+            ...(item.shared ? { shared: item.shared } : {}),
+          });
+        }
+      } else {
+        const key = sameName(ref);
+        const keepFromRename = [];
+        for (const x of current.items) {
+          if (typeof x.fromRename === 'string' && sameName(x.fromRename) === key && (await isFiledRefPresent(archiveDir, x.ref))) {
+            keepFromRename.push(sameName(x.ref));
+          }
+        }
+        const prevItem = current.items.find((x) => (x.ref.startsWith('note:') || x.ref.startsWith('note-folder:') ? sameName(x.ref) === key : x.ref === ref));
+        let numbered = prevItem?.numbered || null;
+        if (!numbered && isChapterRef(ref)) {
+          const meta = await numberedNow(archiveDir, ref, current.items).catch(() => ({}));
+          if (meta?.numbered) numbered = meta.numbered;
+        }
+        explicitPresses.push({
+          op: 'open',
+          ref,
+          ...(prevItem?.files ? { files: prevItem.files } : {}),
+          ...(prevItem?.was ? { was: prevItem.was } : {}),
+          ...(prevItem?.id ? { id: prevItem.id } : {}),
+          ...(numbered ? { numbered } : {}),
+          ...(prevItem?.shared ? { shared: prevItem.shared } : {}),
+          ...(keepFromRename.length ? { keepFromRename } : {}),
+        });
+      }
+    }
+    const next = await commitRulesDiff(
+      archiveDir,
+      {
+        version: 1,
+        ...withoutHidden(rules),
+        allowedUnisolatedAgents: current.allowedUnisolatedAgents || [],
+        ...(current.sharedNotesClosedOnce ? { sharedNotesClosedOnce: true } : {}),
+      },
+      { extraPresses: explicitPresses }
+    );
     rulesChanged.emit('change', archiveDir);
     return next;
   });
@@ -991,16 +1035,37 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
       });
     }
     allow.sort((a, b) => a.ref.localeCompare(b.ref));
-    const next = {
-      version: 1,
-      updated: new Date().toISOString(),
-      ...withoutHidden({ items, allow }),
-      allowedUnisolatedAgents: current.allowedUnisolatedAgents || [],
-      ...(current.sharedNotesClosedOnce ? { sharedNotesClosedOnce: true } : {}),
-    };
-    const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
-    await atomicWriteJson(filePath, next);
-    await writeArchiveSettingsMark(archiveDir, next.items.length).catch(() => {});
+    const allowEntry = allowed
+      ? allow.find((x) => (x.ref.startsWith('note:') || x.ref.startsWith('note-folder:') ? openedName(x.ref) === openedName(ref) : x.ref === ref))
+      : current.allow.find((x) => (x.ref.startsWith('note:') || x.ref.startsWith('note-folder:') ? openedName(x.ref) === openedName(ref) : x.ref === ref));
+    const explicitPress = allowed
+      ? {
+          op: 'allow',
+          ref,
+          kind: allowEntry?.kind || (typeof kind === 'string' && kind.trim() ? kind.trim() : inferKindFromRef(ref)),
+          label: allowEntry?.label ?? (typeof label === 'string' ? label.trim() : ''),
+          added: allowEntry?.added || todayIso(),
+          ...(allowEntry?.files ? { files: allowEntry.files } : {}),
+          ...(allowEntry?.numbered ? { numbered: allowEntry.numbered } : {}),
+          ...(allowEntry?.shared ? { shared: allowEntry.shared } : {}),
+        }
+      : {
+          op: 'revoke',
+          ref,
+          ...(allowEntry?.files ? { files: allowEntry.files } : {}),
+          ...(allowEntry?.numbered ? { numbered: allowEntry.numbered } : {}),
+          ...(allowEntry?.shared ? { shared: allowEntry.shared } : {}),
+        };
+    const next = await commitRulesDiff(
+      archiveDir,
+      {
+        version: 1,
+        ...withoutHidden({ items, allow }),
+        allowedUnisolatedAgents: current.allowedUnisolatedAgents || [],
+        ...(current.sharedNotesClosedOnce ? { sharedNotesClosedOnce: true } : {}),
+      },
+      { extraPresses: [explicitPress] }
+    );
     rulesChanged.emit('change', archiveDir);
     return next;
   });
@@ -1024,21 +1089,21 @@ export async function setUnisolatedAgentAllowance(archiveDir, rawAgent, allowed 
     throw httpError(400, 'Invalid agent. Expected claude, codex, or antigravity.');
   }
   return withRules(archiveDir, async () => {
-    const current = await getExclusions(archiveDir);
-    const set = new Set(current.allowedUnisolatedAgents || []);
+    const current = await readRules(archiveDir, { asWritten: true }).catch(() => null);
+    const base = await getExclusions(archiveDir);
+    const set = new Set(base.allowedUnisolatedAgents || []);
     if (allowed) set.add(agent);
     else set.delete(agent);
     const next = {
+      ...(current && typeof current === 'object' ? current : {}),
       version: 1,
       updated: new Date().toISOString(),
-      items: current.items,
-      allow: current.allow,
+      items: base.items,
+      allow: base.allow,
       allowedUnisolatedAgents: [...set].sort(),
-      ...(current.sharedNotesClosedOnce ? { sharedNotesClosedOnce: true } : {}),
+      ...(base.sharedNotesClosedOnce ? { sharedNotesClosedOnce: true } : {}),
     };
-    const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
-    await atomicWriteJson(filePath, next);
-    await writeArchiveSettingsMark(archiveDir, next.items.length).catch(() => {});
+    await writeRulesFile(archiveDir, next);
     rulesChanged.emit('change', archiveDir);
     return next;
   });

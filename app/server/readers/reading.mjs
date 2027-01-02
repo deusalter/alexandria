@@ -138,7 +138,7 @@ export function settled(reading, raw, paragraphs) {
   const p = d.possibility;
   if (['sharper', 'other'].includes(p?.verdict) && line(p.says, 10)) possibility = { says: says(p.says, 1600), cost: says(p.cost, 500) || (p.verdict === 'sharper' && possibility?.cost) || '' };
   if (d.kin === 'dropped') kin = null;
-  return { ...reading, ...(line(d.bet, 10) && { bet: says(d.bet, 1200) }), ...(line(d.standing, 10) && { standing: says(d.standing, 1200) }), possibility, kin, remarks, dropped };
+  return { ...reading, ...(line(d.bet, 10) && { bet: says(d.bet, 1200) }), ...(line(d.standing, 10) && { standing: says(d.standing, 1200) }), ...(line(d.chief, 10) && { chief: says(d.chief, 1400) }), possibility, kin, remarks, dropped };
 }
 
 const ENDS = /[.!?…]["'”’»)*_]*$/, FULL = /[。！？][」』”’）)*_]*$/, CLOSING = /^[。！？」』”’）)*_]/, AWAY = /^[\s,;:.–—、，；：-]+/;

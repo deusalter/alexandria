@@ -17,6 +17,7 @@ import { rulesChanged } from '../memory/rules-changed.mjs';
 import { agentAccess, closedWhereItIs, copiesLeft, movedRules, readPrivacyDoc, SCOPES, withoutHidden } from './privacy.mjs';
 import { isSharedArchive } from '../sync/shared.mjs';
 import { inspectRulesSig, noteOwnRulesWrite } from '../sync/folder-arrival.mjs';
+import { commitRulesDiff } from '../sync/rules.mjs';
 import { byName, looseRef, sameName } from './same-name.mjs';
 
 const RULES = ['privacy', 'exclusions.json'];
@@ -981,6 +982,7 @@ export async function learnNoteRules(archiveDir) {
     let moves = [];
     let copies = [];
     const unread = new Set();
+    let keepOld = false;
     if (prints) {
       const seen = new Set(prints.seen);
       // An older version wrote nothing down of the open ones: then only a private one that is not where it was can be told to lie there.
@@ -1008,7 +1010,7 @@ export async function learnNoteRules(archiveDir) {
         const was = known.get(rel);
         return print && !(was?.hash && same(was, print)) && { rel, print, isNew, isPrivate: places.has(rel) || awayFiles.has(fileOf(print.stamp)), was: isNew ? wasCalled(print) : '' };
       })).filter(Boolean);
-      const keepOld = foldersIn(rules).length > 0 && (await isSharedArchive(archiveDir));
+      keepOld = foldersIn(rules).length > 0 && (await isSharedArchive(archiveDir));
       ({ next, found, opened, moves, copies } = followed(rules, come, all, { ...prints, words }, { keepOld, closed }));
     }
     if (unread.size || ![...held.values()].every(Boolean)) return false;
@@ -1016,7 +1018,8 @@ export async function learnNoteRules(archiveDir) {
     if (next !== asWritten) {
       const beforeSig = await inspectRulesSig(path.resolve(archiveDir)).catch(() => null);
       for (const list of [next.items, next.allow]) list.sort((a, b) => a.ref.localeCompare(b.ref));
-      await atomicWriteJson(safeResolve(archiveDir, ...RULES), next);
+      const moveRecords = moves.map(([from, to]) => [from, to, true, { keepOld }]);
+      next = await commitRulesDiff(archiveDir, next, { moves: moveRecords, updateMark: false });
       if (beforeSig?.ready) await noteOwnRulesWrite(archiveDir, beforeSig.sig, beforeSig.maxUpdatedMs).catch(() => {});
     }
     access = agentAccess(next);

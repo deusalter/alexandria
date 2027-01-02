@@ -428,7 +428,7 @@ const OLD_SENSE_DOMAINS = [
   [new Set('grammar phrase sentence language linguistics'.split(' ')),
     new Set('grammar ungrammatical linguistic language'.split(' '))],
   [new Set('weakness faint exhaustion fatigue fever illness disease weary tired palpitation'.split(' ')),
-    new Set('exhaustion weakness sluggishness fatigue vitality feebleness'.split(' ')),
+    new Set('energy exhaustion weakness sluggishness fatigue vitality feebleness'.split(' ')),
     /\b(?:exhaustion|weakness|sluggishness|fatigue|vitality|feebleness|energy)\b/i],
   [new Set('malady physician doctor remedy cure heal phlegm bile'.split(' ')),
     new Set('medicine healing medical physician'.split(' ')),
@@ -476,7 +476,15 @@ const GENERIC_CONTEXT_WORDS = new Set(
   + 'seeing looking feeling working calling bearing drawing setting putting getting').split(' '),
 );
 
-const INDEFINITE_PRONOUNS = new Set('something anything nothing everything someone anyone everyone somebody anybody nobody everybody'.split(' '));
+const NON_CONTENT_CONTEXT = new Set(
+  ('something anything nothing everything someone anyone everyone somebody anybody nobody everybody '
+  + 'another either neither several certain various whether however rather quite almost enough '
+  + 'against toward towards beyond within without during since until among across along around '
+  + 'behind below beneath beside between inside outside instead though although because while '
+  + 'whose whom their there where these those being having doing going become became becomes '
+  + 'member members').split(' '),
+);
+// Non-primary senses that explicitly belong to a nautical/ship trade must never lead unless the sentence names that trade.
 const STRICT_NAUTICAL_SENSE_RE = /\(nautical\)|\b(?:of a ship|on a ship|of a vessel|a sailing ship|sail before the wind|decks of a ship|side of a ship|stern of a ship|bow of a ship|turn into the wind)\b/i;
 
 const TO_VERB_DEF = /\b(?:have in mind as a purpose|intend or have as a purpose|propose or intend|reach a decision|forget to do something|make believe with the intent to deceive)\b/i;
@@ -691,6 +699,23 @@ function matchSense(senses, word, before, after, pos = null, hasPos = null, year
     if (self === 'fancy' && pos === 'noun' && (/\b(?:take|takes|took|taken|taking)\s+(?:a|my|his|her|their|your|our)\s*$/i.test(cleanBefore) || (/\b(?:take|takes|took|taken|taking)\s+a\s+[a-z]+\s*$/i.test(cleanBefore) && nextWord === 'to'))) {
       if (promoteMatching(/predisposition to like/i)) return true;
     }
+    if (self === 'running' && pos === 'noun') {
+      const runObj = /^of\s+(?:(?:the|a|an|this|that|my|his|her|our|their)\s+)?(?:[a-z]+\s+)?(?:business|farm|house|household|inn|shop|store|office|company|companies|estate|mill|factory|government|affairs|establishment|school|college|hotel|bank|railway|railroad|enterprise|kitchen|tavern|mine|works)(?=$|[\s,.;:!?\u2014\u2013)])(?:\s+([a-z]+))?/i.exec(cleanAfter.trimStart());
+      if (runObj) {
+        const tail = (runObj[1] || '').toLowerCase();
+        const nonCompoundTail = !tail
+          || STOP.has(tail)
+          || NON_CONTENT_CONTEXT.has(tail)
+          || (tail.length > 4 && (tail.endsWith('ly') || tail.endsWith('ed')))
+          || /^(?:as|while|when|where|now|then|better|best|worse|worst|well|soon|still|yet|already|always|never|often|daily|today|alone|itself|himself|herself|themselves|myself|yourself|ourselves|wore|took|fell|kept|cost|costs|left|gave|made|requires|required|demands|demanded|seemed|proved|became|grew|grows|went|goes|came|comes|began|begins|ended|ends|remained|remains|continued|continues|needed|needs|meant|means|brought|brings|wears|takes|falls|keeps|leaves|gives|makes|was|were|is|are|has|had|have|will|would|can|could|must|shall|should|may|might|in|at|on|for|with|by|from|to|and|or|but|that|which|before|after|since|until|till|during|without|within|through|throughout|across|around|under|over|about|between|among|against|towards?|beyond|despite|except)$/.test(tail);
+        const isNounCompoundTail = !nonCompoundTail
+          && Boolean(hasPos && (hasPos(tail, 'n') || (tail.endsWith('s') && hasPos(tail.slice(0, -1), 'n'))));
+        if (!isNounCompoundTail && promoteMatching(/administering or being in charge/i)) return true;
+      }
+    }
+    if (self === 'dole' && pos === 'noun' && (nearSet.has('charity') || nearSet.has('parish') || nearSet.has('alms') || nearSet.has('bread') || nearSet.has('coals') || nearSet.has('poor'))) {
+      if (promoteMatching(/charitably given/i)) return true;
+    }
     if (self === 'base' && pos === 'adjective' && year <= 1850 && (nearSet.has('birth') || nearSet.has('station') || nearSet.has('servile') || nearSet.has('noble') || nearSet.has('blood'))) {
       if (promoteMatching(/low birth or station/i, 'dated')) return true;
     }
@@ -825,21 +850,29 @@ function matchSense(senses, word, before, after, pos = null, hasPos = null, year
     const synList = oldBook
       ? (s.synonyms || []).filter((syn) => !/\s/.test(syn) || syn.toLowerCase().includes(self))
       : (s.synonyms || []);
-    const defBag = new Set(contentList([s.definition, ...synList].join(' ')));
+    const defBag = new Set(contentList(oldBook ? s.definition : [s.definition, ...synList].join(' ')));
+    const synBag = oldBook ? new Set(contentList(synList.join(' '))) : null;
     const exBag = new Set(contentList((s.examples || []).join(' ')));
     let directPts = 0;
     let specificDirectPts = 0;
     const directMatched = new Set();
     for (const w of nearSet) {
-      if (oldBook && INDEFINITE_PRONOUNS.has(w)) continue;
+      if (oldBook && NON_CONTENT_CONTEXT.has(w)) continue;
       if (w.length >= 4 && defBag.has(w)) {
-        // In old books, a single generic everyday word (like "wood" in "column of wood" or "broad" in "broad side of a ship")
-        // carries half weight so it cannot promote a rare/technical sense over the primary sense on its own.
-        const isGeneric = oldBook && idx > 0 && GENERIC_CONTEXT_WORDS.has(w);
+        // In old books, a single generic everyday word (like "power" in "has the power to evoke laughter"
+        // or "wood" in "column of wood") carries half weight so one stray weak word cannot decide alone.
+        const isGeneric = oldBook && GENERIC_CONTEXT_WORDS.has(w);
         const weight = isGeneric ? 1 : 2;
         directPts += weight;
         if (!isGeneric) specificDirectPts += weight;
         directMatched.add(w);
+      } else if (oldBook && w.length >= 4 && synBag.has(w)) {
+        // A single synonym-only overlap on sense 0 (not in the definition itself, e.g. "unspeakable" on "awful")
+        // carries half weight so one stray synonym cannot block book age on its own.
+        const isGeneric = GENERIC_CONTEXT_WORDS.has(w);
+        const weight = (idx === 0 || isGeneric) ? 1 : 2;
+        directPts += weight;
+        if (!isGeneric && idx > 0) specificDirectPts += weight;
       } else if (w.length >= 4 && exBag.has(w)) {
         directPts += 0.75;
       }
@@ -855,7 +888,7 @@ function matchSense(senses, word, before, after, pos = null, hasPos = null, year
         if (oldBook && !sailingPair && triggers.size > 0 && [...triggers].every((tw) => directMatched.has(tw))) continue;
         for (const t of targets) {
           if (oldBook && directMatched.has(t)) continue;
-          if (defBag.has(t)) { domainPts += 1.5; break; }
+          if (defBag.has(t) || synBag?.has(t)) { domainPts += 1.5; break; }
         }
       }
       if ((oldBook ? nauticalActive : activeRows.length > 0) && /\(nautical\)/i.test(defLow)) domainPts += 1;
@@ -1256,7 +1289,9 @@ export function lookup(spelled, opts = null) {
       if (entry.matchedPos || entry.compound || (entry.form && spelled.includes('-') && !entry.word.includes('-') && !(oldBook && /^(?:hove|heave)-to$/i.test(foldedSpelled)))) continue;
       if (entry.groups?.length > 1) {
         const can = new Set(entry.groups.map((g) => g.pos));
-        const { pos, sure } = inferPos(spelled, before, after, can, hasPos, oldBook ? { oldBook: true } : null);
+        const verbCount = entry.groups.find((g) => g.pos === 'verb')?.senses?.length || 0;
+        const nounCount = entry.groups.find((g) => g.pos === 'noun')?.senses?.length || 0;
+        const { pos, sure } = inferPos(spelled, before, after, can, hasPos, oldBook ? { oldBook: true, verbFavored: verbCount > nounCount } : null);
         if (pos && can.has(pos)) {
           const idx = entry.groups.findIndex((g) => g.pos === pos);
           if (idx > 0) {

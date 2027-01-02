@@ -177,8 +177,8 @@ try {
   // 1. Every place: titles, announcer, headings, control names, focus order, visible focus, no trap
   const places = [
     ['library', '#library', '.page.library'],
-    ['library/classics', '#library/classics', '.page.library'],
-    ['library/details', `#library/details/${workId}`, '.page.library'],
+    ['library/classics', '#library/classics', '.page.library[data-empty] .shelf [role="option"]'],
+    ['library/details', `#library/details/${workId}`, '.page.library:not([data-empty])'],
     ['reader', `#reader/${ch1}`, '.page.reader .blk'],
     ['studio', `#studio/${msId}/01`, '.writing-page .cm-content'],
     ['export', `#export/${msId}`, '.page'],
