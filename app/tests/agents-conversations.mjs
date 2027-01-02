@@ -682,7 +682,44 @@ async function main() {
         ["You've hit your weekly limit · resets Dec 27, 3am (Europe/London)", 'on Dec 27, 3am'],
         ["You've hit your usage limit. Upgrade to Pro (https://example.org) or try again at 8:05 PM.", 'at 8:05 PM'],
         ['RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 3h12m5s.', 'in 3 h 12 min'],
+        ['Rate limit exceeded. Try again in 1.5 minutes.', 'in 1.5 minutes'],
+        ['Rate limit exceeded. Try again in 30 seconds or visit https://example.org/limits.', 'in 30 seconds'],
       ]) assert.equal(classifyCliError('codex', { cliError: said }).message, `Codex has reached the limit of your plan. It is back ${back}. Try again then, or ask another agent.`);
+
+      const farReset = new Date(Date.now() + 5 * 24 * 3600 * 1000).toISOString();
+      const isoQuota = classifyCliError('codex', { cliError: `Rate limit reached. Resets at ${farReset}.` });
+      assert.equal(isoQuota.code, 'quota');
+      assert.ok(!isoQuota.message.includes('in 2026.'), `ISO reset time must not be cut to year: ${isoQuota.message}`);
+      const expectedMonth = new Date(farReset).toLocaleString('en', { month: 'short' });
+      assert.ok(isoQuota.message.includes(`It is back on `) && isoQuota.message.includes(expectedMonth), `Reset days away should name the date: ${isoQuota.message}`);
+
+      const limitWithSignIn = classifyCliError('claude', { cliError: 'Hit your usage limit. Sign in to upgrade.' });
+      assert.equal(limitWithSignIn.code, 'quota', 'usage limit with Sign in to upgrade must classify as quota, not signed_out');
+
+      const keyWithBilling = classifyCliError('claude', { cliError: 'Invalid API key. Check your billing settings.' });
+      assert.equal(keyWithBilling.code, 'signed_out', 'invalid API key mentioning billing must classify as signed_out');
+      const authWithCredit = classifyCliError('codex', { stderr: '401 Unauthorized: check your credit and billing.' });
+      assert.equal(authWithCredit.code, 'signed_out', '401 mentioning credit/billing must classify as signed_out');
+
+      const brokeStderrQuota = classifyCliError('codex', { code: 1, stderr: 'HTTP 429 rate limit exceeded', brokeOff: true });
+      assert.equal(brokeStderrQuota.code, 'quota', 'brokeOff with stderr quota reports quota');
+      const brokeStderrOffline = classifyCliError('claude', { code: 1, stderr: 'socket hang up', brokeOff: true });
+      assert.equal(brokeStderrOffline.code, 'offline', 'brokeOff with offline stderr reports offline');
+      const brokeStderrSignedOut = classifyCliError('antigravity', { code: 1, stderr: 'Authentication failed: expired token', brokeOff: true });
+      assert.equal(brokeStderrSignedOut.code, 'signed_out', 'brokeOff with auth stderr reports signed_out');
+
+      for (const agentId of ['claude', 'codex', 'antigravity']) {
+        for (const harmless of [
+          '(node:4242) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.',
+          '(node:4242) ExperimentalWarning: SQLite is an experimental feature and might change at any time',
+          'Reading prompt from stdin...',
+          'Loaded cached credentials.',
+        ]) {
+          const got = classifyCliError(agentId, { code: 1, stderr: harmless, brokeOff: true });
+          assert.equal(got.code, 'broke_off', `${agentId} harmless stderr must stay broke_off: ${harmless}`);
+          assert.match(got.message, /broke off before it had finished\. Try again\.$/, `${agentId} harmless stderr must not become the error message: ${got.message}`);
+        }
+      }
 
       const busy = classifyCliError('claude', { cliError: 'API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}' });
       assert.equal(busy.code, 'busy');
