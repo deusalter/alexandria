@@ -689,7 +689,8 @@ try {
         lastRows = await readRows();
         return lastRows.some((r) => r.group === wantGroup && r.under.includes('Soundings by Range') && r.page > 0 && r.under.includes(chapterWord));
       }, `Search ${wantGroup} result for "${query}" with ${chapterWord} page`, 10000);
-      // Allow any async cold chapter measurement triggered by visible rows to settle.
+      // Allow any async cold chapter measurement triggered by visible rows (which loads page.css + fonts + measures in a private box) to finish.
+      await page.waitForFunction(() => Boolean(document.querySelector('link[href*="page.css"]')?.sheet) && document.querySelectorAll('.idle-measure').length === 0, null, { timeout: 10000 }).catch(() => {});
       await page.waitForTimeout(350);
       lastRows = await readRows();
       const hit = lastRows.find((r) => r.group === wantGroup && r.under.includes('Soundings by Range') && r.page > 0 && r.under.includes(chapterWord));

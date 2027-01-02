@@ -3833,7 +3833,8 @@ export function makeFlow(scroller, o) {
     const refCs = getComputedStyle(active?.page || hostEl || document.documentElement);
     const u = refCs.getPropertyValue('--u').trim();
     const readerFace = scroller.style.getPropertyValue('--reader-face') || hostEl?.style?.getPropertyValue('--reader-face') || refCs.getPropertyValue('--reader-face');
-    const startGeo = geo, startBookId = o.book?.id || '', startFontGen = fontGen;
+    const geoSig = (g) => (g ? `${g.W}|${g.H}|${g.read}|${g.line}|${g.measure}|${g.fold}|${g.pageH}|${g.spread ? 1 : 0}|${g.letters}` : '');
+    const startGeoSig = geoSig(geo), startBookId = o.book?.id || '', startFontGen = fontGen;
     return {
       wantBreaks,
       edge: type.edge,
@@ -3866,7 +3867,7 @@ export function makeFlow(scroller, o) {
         return cached || null;
       },
       saveChunkCache: (P, mg) => saveChunkCache(P, mg),
-      isDead: () => dead || suspended || !geo || geo !== startGeo || (o.book?.id || '') !== startBookId || fontGen !== startFontGen || Boolean(callerDead?.()),
+      isDead: () => dead || suspended || !geo || geoSig(geo) !== startGeoSig || (o.book?.id || '') !== startBookId || fontGen !== startFontGen || Boolean(callerDead?.()),
     };
   }
 
