@@ -161,7 +161,15 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 .book .gloss[data-two].folded:has(.mk-asked):not(:has(:is(.gq, .gf) .mk-asked)) > .who { display: none; }
 .book .gloss[data-two] .gx > .mk-asked { display: block; }
 .book .gloss.folded .gx { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.book .gloss:not([data-taken], [data-two]) { cursor: pointer; }
+.book .gloss:not([data-taken], [data-two]), .book .gloss[data-taken]:is(.is-cut, .is-expanded) { cursor: pointer; }
+/* Resting margin answers stay short (two or three lines) beside a calm spread and open on a press. */
+.book .margin > .gloss:not(.ex-sign, .is-expanded) { padding-block: calc(6 * var(--u, 1px)); }
+.book .margin > .gloss:not(.ex-sign, .is-expanded) > .gq .mk-asked { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.book .margin > .gloss:not(.ex-sign, .is-expanded) > .gx { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.book .margin > .gloss.has-q:not(.ex-sign, .is-expanded) > .gx { -webkit-line-clamp: 2; }
+.book .margin > .gloss:not(.ex-sign, .is-expanded) > .gx > p { margin: 0; }
+.book .margin > .gloss:not(.ex-sign, .is-expanded) > .gloss-toggle { margin-top: calc(2 * var(--u, 1px)); font-size: var(--t-1); line-height: 1.3; }
+.gloss .gloss-toggle[hidden] { display: none; }
 .book .margin > [hidden] { display: none; }
 /* No room for margins: they are there without width, at the edges of the text, so that a theme lays its paper under the text. */
 :is(.book, .writing-page).narrow .margin { width: 0; overflow: hidden; visibility: hidden; } .narrow .margin > :is(:focus-within, .held) { visibility: visible; } /* on its way out of the margin: the keyboard stays in it */ :is(.book, .writing-page).narrow .tethers { display: none; }
@@ -286,6 +294,8 @@ html[data-theme] .book.narrow .margin > .cf::after { content: none !important; d
 }
 .book.narrow .margin > .cf > .edge-sign-btn:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 2px; }
 .book .reference-leaf.margin-card-leaf :is(.gloss, .cf) { position: static; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; max-height: none; overflow: visible; -webkit-mask-image: none; mask-image: none; width: auto; }
+.book .reference-leaf.margin-card-leaf .gloss :is(.gq .mk-asked, .gx) { display: block; -webkit-line-clamp: unset; overflow: visible; }
+.book .reference-leaf.margin-card-leaf .gloss[data-taken] > .gloss-toggle { display: none; }
 .book .reference-leaf.margin-card-leaf :is(.gloss, .cf)::before,
 .book .reference-leaf.margin-card-leaf :is(.gloss, .cf)::after { content: none !important; display: none !important; }
 .book .reference-leaf.margin-card-leaf .cf-acts { position: static; opacity: 1; pointer-events: auto; margin-top: var(--s-2); }
