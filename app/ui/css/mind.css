@@ -1231,9 +1231,9 @@ html :is(.dl-a, .dl-side) .ans-body p:where(:not(:first-child)) { margin-top: .6
   padding: var(--s-2) var(--s-3);
   max-width: 100%;
   overflow-x: auto;
-  overflow-wrap: normal;
-  word-break: normal;
-  scrollbar-width: thin;
+  /* A long line goes on under itself: cut off at the edge of a narrow card, nothing says there is more. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   color: inherit;
   background: color-mix(in srgb, currentColor 9%, transparent);
   font-family: var(--f-mono);
