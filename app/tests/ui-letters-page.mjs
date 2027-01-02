@@ -265,6 +265,7 @@ try {
       '[^n1]: Measured with a *brass* rod.',
     ].join('\n\n');
     const prevSays = { ...says };
+    const SPAN_RAW = 'never left his coat [@thoreau-1854, 31].[^n1] He trusted numbers';
     const SPAN_QUOTE = 'never left his coat. He trusted numbers';
     says.reading = () => ({
       seen: [{ quote: 'oak patterns', what: 'Concrete.' }],
@@ -272,8 +273,8 @@ try {
       laws: [{ law: 'Stay close to the iron.', quote: 'Cold iron' }],
       standing: 'Won.',
       remarks: [
-        { p: 2, quote: SPAN_QUOTE, kind: 'works', says: 'The cadence holds across the reference.', against: '', rests_on: 'page' },
-        { p: 3, quote: 'The lime mortar turned pale grey', kind: 'more', says: 'Stay on the mortar a beat longer.', against: '', rests_on: 'page' },
+        { p: 2, quote: SPAN_RAW, kind: 'works', says: 'The cadence holds across the reference.', against: '', rests_on: 'page' },
+        { p: 3, quote: 'The lime mortar turned ==pale grey==', kind: 'more', says: 'Stay on the mortar a beat longer.', against: '', rests_on: 'page' },
       ],
       chief: 'Clear.',
       possibility: { says: 'Keep going.', cost: 'Time.' },

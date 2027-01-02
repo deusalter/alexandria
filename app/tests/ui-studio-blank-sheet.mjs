@@ -68,12 +68,16 @@ await check('blank-title drawn glyph height fits inside its box without clipping
           const fDesc = met.fontBoundingBoxDescent || met.actualBoundingBoxDescent;
           const F = fAsc + fDesc;
           const glyphTop = padT + (L - F) / 2 + (fAsc - met.actualBoundingBoxAscent);
-          const rows = Math.max(1, Math.round(Math.max(0, el.scrollHeight - padT - padB) / L));
+          const rows = Math.max(1, Math.floor((el.scrollHeight - padT - padB + 2) / L));
           const glyphBottom = padT + (rows - 1) * L + (L - F) / 2 + fAsc + met.actualBoundingBoxDescent;
           const er = el.getBoundingClientRect();
           const sr = scroller.getBoundingClientRect();
           return {
             rows,
+            fs: parseFloat(cs.fontSize),
+            L: Number(L.toFixed(1)),
+            padT: Number(padT.toFixed(1)),
+            padB: Number(padB.toFixed(1)),
             clientHeight: el.clientHeight,
             scrollHeight: el.scrollHeight,
             glyphTop: Number(glyphTop.toFixed(1)),
@@ -82,9 +86,9 @@ await check('blank-title drawn glyph height fits inside its box without clipping
             inScroller: er.top >= sr.top - 0.5,
           };
         }, value ? 'TÉljgyQp' : 'Title');
-        if (m.glyphTop < 0) failures.push(`${theme} ${w}x${h} ${label}: top clipped (${m.glyphTop}px)`);
-        if (m.glyphBottom > m.clientHeight + 1.5) failures.push(`${theme} ${w}x${h} ${label}: bottom clipped (${m.glyphBottom} > ${m.clientHeight})`);
-        if (m.scrollHeight > m.clientHeight + 1) failures.push(`${theme} ${w}x${h} ${label}: scrollHeight ${m.scrollHeight} > clientHeight ${m.clientHeight}`);
+        if (m.glyphTop < 0) failures.push(`${theme} ${w}x${h} ${label}: top clipped ${JSON.stringify(m)}`);
+        if (m.glyphBottom > m.clientHeight + 1.5) failures.push(`${theme} ${w}x${h} ${label}: bottom clipped ${JSON.stringify(m)}`);
+        if (m.scrollHeight > m.clientHeight + 1) failures.push(`${theme} ${w}x${h} ${label}: scrollHeight > clientHeight ${JSON.stringify(m)}`);
         if (!m.inScroller) failures.push(`${theme} ${w}x${h} ${label}: top clipped by .cm-scroller`);
         if (label === 'two-line' && m.rows < 2) failures.push(`${theme} ${w}x${h} ${label}: expected >= 2 rows, got ${m.rows}`);
       }

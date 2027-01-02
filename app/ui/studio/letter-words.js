@@ -61,7 +61,18 @@ const proseNodes = (el) => {
   }
   return nodes;
 };
-export const standing = (el, words, near = 0) => standsIn(proseNodes(el).map(([n]) => n.data).join(''), words, near);
+const stripRawSigns = (s) => String(s || '')
+  .replace(/<!--[\s\S]*?-->/g, ' ')
+  .replace(/%{2,}[\s\S]*?%{2,}/g, ' ')
+  .replace(/\[(?:[^\[\]]*?\s)?-?@[^\[\]]+\]/g, ' ')
+  .replace(/\[\^[^\]\s]+\]/g, ' ')
+  .replace(/\[\[[^\[\]|#]+(?:#[^\[\]|]+)?\|([^\[\]]+)\]\]/g, '$1')
+  .replace(/\[\[(?:[^\[\]/#]+\/)*([^\[\]#]+?)(?:#\^?[^\[\]]+)?\]\]/g, '$1')
+  .replace(/\[([^\[\]]+)\]\((?:[^()\s]|\([^()\s]*\))+\)/g, '$1');
+export const standing = (el, words, near = 0) => {
+  const prose = proseNodes(el).map(([n]) => n.data).join('');
+  return standsIn(prose, words, near) || standsIn(prose, stripRawSigns(words), near);
+};
 /** Puts an element around part of a text, one for each piece of writing it runs through, and says which. */
 export function around(el, { from, to }, make) {
   const nodes = proseNodes(el), made = [];

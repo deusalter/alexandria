@@ -198,9 +198,14 @@ await check('History and Contents keep full light when clear or beside, move the
     });
     equal(wide, { veil: 'none', clear: true, over: false }, `${theme} ${light} 1920 History`);
 
-    // 1280x800: column moves beside sheet, full light, distinct legible ins & del
+    // 1280x800: clear of panel (either free margin or shifted beside), full light, distinct legible ins & del
     await p.setViewportSize({ width: 1280, height: 800 });
-    await p.waitForFunction(() => document.querySelector('.desk-host')?.classList.contains('panel-beside'));
+    await p.waitForFunction(() => {
+      const host = document.querySelector('.desk-host');
+      const panel = document.querySelector('.desk-panel.history')?.getBoundingClientRect();
+      const col = document.querySelector('.desk-then .then-in')?.getBoundingClientRect();
+      return Boolean(host && panel && col && !host.classList.contains('panel-over') && col.left >= panel.right - 1);
+    });
     const mid = await p.evaluate(() => {
       const host = document.querySelector('.desk-host');
       const panel = document.querySelector('.desk-panel.history').getBoundingClientRect();
@@ -212,7 +217,7 @@ await check('History and Contents keep full light when clear or beside, move the
       return {
         veil: getComputedStyle(host, '::after').content,
         clear: col.left >= panel.right - 1,
-        beside: host.classList.contains('panel-beside'),
+        over: host.classList.contains('panel-over'),
         insBg: csIns?.backgroundColor,
         insShadow: csIns?.boxShadow,
         delLine: csDel?.textDecorationLine,
@@ -222,12 +227,23 @@ await check('History and Contents keep full light when clear or beside, move the
     });
     equal(mid.veil, 'none', `${theme} ${light} 1280 History has no veil`);
     equal(mid.clear, true, `${theme} ${light} 1280 History column clears panel`);
-    equal(mid.beside, true, `${theme} ${light} 1280 History shifts beside`);
+    equal(mid.over, false, `${theme} ${light} 1280 History is not overlay`);
     equal(mid.distinct, true, `${theme} ${light} 1280 ins/del distinct: ${JSON.stringify(mid)}`);
   }
 
-  // Narrow window (620px): panel lies over the page and Proof dims it; Contents at 1920 (incl. Notes tab) keeps full light
+  // Beside regime (1000px): sheet would reach centered words, so column shifts beside with full light
   await p.evaluate(() => { document.documentElement.dataset.theme = 'proof'; document.documentElement.dataset.light = 'night'; });
+  await p.setViewportSize({ width: 1000, height: 800 });
+  await p.waitForFunction(() => document.querySelector('.desk-host')?.classList.contains('panel-beside'));
+  const besideState = await p.evaluate(() => {
+    const host = document.querySelector('.desk-host');
+    const panel = document.querySelector('.desk-panel.history').getBoundingClientRect();
+    const col = document.querySelector('.desk-then .then-in').getBoundingClientRect();
+    return { veil: getComputedStyle(host, '::after').content, clear: col.left >= panel.right - 1, beside: host.classList.contains('panel-beside') };
+  });
+  equal(besideState, { veil: 'none', clear: true, beside: true }, '1000px History shifts column beside with full light');
+
+  // Narrow window (620px): panel lies over the page and Proof dims it; Contents at 1920 (incl. Notes tab) keeps full light
   await p.setViewportSize({ width: 620, height: 800 });
   await p.waitForFunction(() => document.querySelector('.desk-host')?.classList.contains('panel-over'));
   const narrowVeil = await p.evaluate(() => getComputedStyle(document.querySelector('.desk-host'), '::after').content);
