@@ -38,6 +38,7 @@ import {
   withoutHiddenRules,
 } from './rules-presses.mjs';
 import { clearUnreadableFile, httpReadError, isUnreadableFileError, noteUnreadableFile } from './unreadable.mjs';
+import { getIdenticalCopyQuietMs } from './identical-hold.mjs';
 
 export const RULES_REL = 'privacy/exclusions.json';
 const NAME = path.posix.basename(RULES_REL);
@@ -407,6 +408,7 @@ async function readAll(archiveDir) {
   const copies = [];
   const copyDocs = [];
   const copyMtimes = [];
+  const identicalCopyPaths = new Set();
   let hasUnreadableCopy = false;
   for (const name of copyNames) {
     const copyPath = path.join(dir, name);
@@ -419,6 +421,7 @@ async function readAll(archiveDir) {
         continue;
       }
       const st = await fs.stat(copyPath).catch(() => null);
+      if (text !== null && copyText === text) identicalCopyPaths.add(copyPath);
       copyDocs.push(other);
       copyMtimes.push(st ? Math.round(st.mtimeMs) : 0);
       copies.push(copyPath);
@@ -469,6 +472,7 @@ async function readAll(archiveDir) {
       baseState,
       copies,
       copyDocs,
+      identicalCopyPaths,
       mtimes,
       two,
       needsWrite,
@@ -502,6 +506,7 @@ async function readAll(archiveDir) {
     baseState: mergedMissing.baseState,
     copies,
     copyDocs,
+    identicalCopyPaths,
     mtimes,
     two: false,
     needsWrite: canPromoteLoneCopy,
@@ -845,7 +850,7 @@ export async function commitRulesDiff(
 
 /** Writes one file of all there are, and puts the others away. True when there was something to do. Call it in the lock. */
 export async function settleRules(archiveDir, { deferTrash = false } = {}) {
-  const { file, mainReadable, hasUnreadableCopy, rules, copies, two, needsWrite, canPromoteLoneCopy } = await readAll(archiveDir);
+  const { file, mainReadable, hasUnreadableCopy, rules, copies, identicalCopyPaths, two, needsWrite, canPromoteLoneCopy } = await readAll(archiveDir);
   // Without a readable main file (except promoting a lone whole copy when not pending) or while
   // any conflict copy is half-written, write nothing and retire nothing.
   if ((!mainReadable && !canPromoteLoneCopy) || hasUnreadableCopy) {
@@ -869,11 +874,22 @@ export async function settleRules(archiveDir, { deferTrash = false } = {}) {
   let trashedAny = false;
   if (copies.length) {
     if (!deferTrash) {
+      const now = Date.now();
+      const identicalQuietMs = getIdenticalCopyQuietMs();
+      const remaining = [];
       for (const copy of copies) {
+        if (identicalCopyPaths?.has(copy) && identicalQuietMs > 0) {
+          const st = await fs.stat(copy).catch(() => null);
+          const touched = st ? Math.max(st.mtimeMs, st.ctimeMs || 0) : now;
+          if (now - touched < identicalQuietMs) {
+            remaining.push(copy);
+            continue;
+          }
+        }
         await moveToTrash(archiveDir, copy);
         trashedAny = true;
       }
-      pruneRulesCopyHold(archiveDir, []);
+      pruneRulesCopyHold(archiveDir, remaining);
     } else {
       const mainBuf = await fs.readFile(file).catch(() => null);
       const mainHash = mainBuf ? crypto.createHash('sha256').update(mainBuf).digest('hex') : '';

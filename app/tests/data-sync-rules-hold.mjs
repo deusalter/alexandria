@@ -2003,7 +2003,7 @@ try {
 
       await new Promise((r) => setTimeout(r, 15));
       process.env.ALEXANDRIA_APP_DATA = appA;
-      await moveNoteOrFolder(dirA, { fromPath: 'Plain', toPath: 'Renamed', isFolder: true });
+      await moveNoteOrFolder(dirA, 'Plain', 'Renamed');
       const rawA = JSON.parse(await fs.readFile(path.join(dirA, 'privacy', 'exclusions.json'), 'utf8'));
       assert.ok(
         Array.isArray(rawA.presses) && rawA.presses.some((p) => p.op === 'rename' && p.from === 'Plain' && p.to === 'Renamed'),
