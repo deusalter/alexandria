@@ -88,7 +88,44 @@ export function coverAspect(w) {
   return cw > 0 && ch > 0 ? Math.max(.46, Math.min(1.12, cw / ch)) : 0;
 }
 
+const COVER_RGB_STORE = 'alexandria.cover-edge.v1';
+const COVER_RGB_MAX = 400;
 const coverRgbCache = new Map();
+let coverRgbSaveTimer = 0;
+try {
+  const saved = JSON.parse(localStorage.getItem(COVER_RGB_STORE) || 'null');
+  if (saved && typeof saved === 'object') {
+    for (const [k, v] of Object.entries(saved)) {
+      if (Array.isArray(v) && v.length === 3 && v.every(n => typeof n === 'number' && Number.isFinite(n))) {
+        coverRgbCache.set(k, v);
+      }
+    }
+  }
+} catch {}
+function persistCoverRgb() {
+  coverRgbSaveTimer = 0;
+  try {
+    const entries = [...coverRgbCache.entries()].slice(-COVER_RGB_MAX);
+    localStorage.setItem(COVER_RGB_STORE, JSON.stringify(Object.fromEntries(entries)));
+  } catch {}
+}
+function rememberCoverRgb(key, rgb) {
+  if (!key || !rgb) return;
+  if (coverRgbCache.has(key)) coverRgbCache.delete(key);
+  coverRgbCache.set(key, rgb);
+  while (coverRgbCache.size > COVER_RGB_MAX) coverRgbCache.delete(coverRgbCache.keys().next().value);
+  if (scrollQuietAt <= performance.now()) {
+    if (coverRgbSaveTimer) { clearTimeout(coverRgbSaveTimer); coverRgbSaveTimer = 0; }
+    persistCoverRgb();
+  } else if (!coverRgbSaveTimer) {
+    coverRgbSaveTimer = setTimeout(persistCoverRgb, 120);
+  }
+}
+if (typeof addEventListener === 'function') {
+  addEventListener('pagehide', () => {
+    if (coverRgbSaveTimer) { clearTimeout(coverRgbSaveTimer); persistCoverRgb(); }
+  });
+}
 let sampleCanvas = null, sampleCtx = null, scrollQuietAt = 0;
 const sampleQueue = [];
 let sampleScheduled = false;
@@ -180,10 +217,7 @@ function sampleCoverEdge(img, cacheKey) {
     if (!pool.length) return null;
     const med = ch => { const a = pool.map(p => p[ch]).sort((x, y) => x - y); return a[a.length >> 1]; };
     const rgb = [med(0), med(1), med(2)];
-    if (key) {
-      if (coverRgbCache.size > 600) coverRgbCache.clear();
-      coverRgbCache.set(key, rgb);
-    }
+    if (key) rememberCoverRgb(key, rgb);
     return rgb;
   } catch {
     return null;
@@ -242,20 +276,33 @@ export function boundCover(w, b, u = 1, { onerror, onaspect, dye } = {}) {
     style['--bk-book-spine'] = boundClothCss(cachedRgb, { night, theme });
   }
   let root = null;
+  const applySampled = (imgEl) => {
+    if (chosenRgb || !root) return;
+    if (coverRgbCache.has(src)) {
+      const curNight = document.documentElement.dataset.light === 'night';
+      const curTheme = document.documentElement.dataset.theme || '';
+      root.style.setProperty('--bk-book-spine', boundClothCss(coverRgbCache.get(src), { night: curNight, theme: curTheme }));
+      root.dataset.colorSource = 'picture';
+      return;
+    }
+    if (scrollQuietAt <= performance.now()) {
+      const sampled = sampleCoverEdge(imgEl, src);
+      if (sampled && root) {
+        const curNight = document.documentElement.dataset.light === 'night';
+        const curTheme = document.documentElement.dataset.theme || '';
+        root.style.setProperty('--bk-book-spine', boundClothCss(sampled, { night: curNight, theme: curTheme }));
+        root.dataset.colorSource = 'picture';
+      }
+    } else {
+      queueCoverSample(imgEl, src, root);
+    }
+  };
   const img = picture(src, {
     class: 'st-bound-img',
     draggable: 'false',
     onerror,
     onload() {
-      if (!chosenRgb) {
-        if (coverRgbCache.has(src)) {
-          const curNight = document.documentElement.dataset.light === 'night';
-          const curTheme = document.documentElement.dataset.theme || '';
-          if (root) root.style.setProperty('--bk-book-spine', boundClothCss(coverRgbCache.get(src), { night: curNight, theme: curTheme }));
-        } else {
-          queueCoverSample(img, src, root);
-        }
-      }
+      applySampled(img);
       if (img.naturalWidth > 0 && img.naturalHeight > 0 && w.cover && (!w.cover.width || !w.cover.height)) {
         w.cover.width = img.naturalWidth;
         w.cover.height = img.naturalHeight;
@@ -272,14 +319,7 @@ export function boundCover(w, b, u = 1, { onerror, onaspect, dye } = {}) {
     h('i', { class: 'st-bound-spine', 'aria-hidden': 'true' }),
     h('div', { class: 'st-bound-board' }, img),
     h('i', { class: 'st-bound-pages', 'aria-hidden': 'true' }));
-  if (!chosenRgb && img.complete && img.naturalWidth > 0) {
-    if (coverRgbCache.has(src)) {
-      root.style.setProperty('--bk-book-spine', boundClothCss(coverRgbCache.get(src), { night, theme }));
-      root.dataset.colorSource = 'picture';
-    } else {
-      queueCoverSample(img, src, root);
-    }
-  }
+  if (!chosenRgb && img.complete && img.naturalWidth > 0) applySampled(img);
   return root;
 }
 

@@ -185,7 +185,18 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
       return p;
     }
   }
-  if (books.length <= 6 && !low) { const p = lay('faces', H, Math.min(air, 120) * u, 40 * u); if (p.rows.length === 1 && p.rows[0].books.every((b) => b.w >= (by.get(b.id).least || 0))) return p; } // a word in pieces: that book shows its spine
+  if (books.length <= 6 && !low) {
+    const growth = Math.min(air, 120) * u, base = 40 * u;
+    const p = lay('faces', H, growth, base);
+    if (p.rows.length === 1 && p.rows[0].books.every((b) => b.w >= (by.get(b.id).least || 0))) return p;
+    if (books.some((b) => b.pic)) {
+      const baseTop = Math.min((air < 100 ? 560 : 420) * u, H - growth - base);
+      for (const f of [0.94, 0.88, 0.82, 0.76]) {
+        const q = lay('faces', H, growth, base, undefined, 1, baseTop * f);
+        if (q.rows.length === 1 && q.rows[0].books.every((b) => b.w >= (by.get(b.id).least || 0))) return q;
+      }
+    }
+  } // a word in pieces: that book shows its spine
   /** In one row: the books that face you, the ones being read and the most used first, for as long as there is room. */
   const facing = (at, still) => {
     const use = (b) => (b.id === chosen && !still ? 1e9 : 0) + (b.reading ? 1e6 : 0) + (room && !b.least ? 1e4 : 0) + (b.marks || 0) * 10 + (b.times || 0), some = new Set(); let p = at();

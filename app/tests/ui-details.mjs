@@ -95,8 +95,12 @@ try {
     await page.getByRole('button', { name: 'Choose a picture' }).waitFor(); await page.locator('.det-cover input').setInputFiles({ name: 'mine.png', mimeType: 'image/png', buffer: await paint('#205070', 200, 300) });
     await waitForCondition(async () => await shown() === '200×300', 'it is not on the book'); await kept('binding', 'picture'); ok((await meta()).cover.width === 200, 'it is not kept');
     await page.locator('.det-cover input').setInputFiles({ name: 'other.png', mimeType: 'image/png', buffer: await paint('#702020', 210, 300) }); await waitForCondition(async () => await shown() === '210×300', 'the first is still there');
-    ok(await page.getByRole('radio', { name: 'As it came' }).getAttribute('aria-checked') === 'true', 'the spine’s new colour is not marked');
+    ok(await page.getByRole('radio', { name: 'Forest' }).getAttribute('aria-checked') === 'true', 'the chosen cloth did not stay marked when a new picture was added');
+    await page.getByRole('radio', { name: 'As it came' }).click();
+    await waitForCondition(async () => !(await meta()).spineColorEdited, 'As it came did not clear chosen spine colour');
+    ok(await page.getByRole('radio', { name: 'As it came' }).getAttribute('aria-checked') === 'true', 'As it came is not marked');
     await page.locator('.det-cover input').setInputFiles({ name: 'third.png', mimeType: 'image/png', buffer: await paint('#702020', 220, 300) }); await waitForCondition(async () => await shown() === '220×300', 'one of the same colour does not take its place');
+    ok(await page.getByRole('radio', { name: 'As it came' }).getAttribute('aria-checked') === 'true', 'the spine’s new colour is not marked after returning to As it came');
     await page.locator('.det-cover input').setInputFiles({ name: 'fourth.png', mimeType: 'image/png', buffer: Buffer.concat([await paint('#702020', 220, 300), Buffer.from('another')]) }); const at = () => page.evaluate(async () => { const { A, coverOf, refresh } = await import('/ui/js/archive.js'); await refresh(); return coverOf(A.works[0]); });
     await waitForCondition(async () => (await fs.readdir(path.join(srv.archiveDir, 'trash', 'covers'))).length === 3, 'not kept'); ok(/cover\?\d{10}/.test(await at()), 'once the books are read again, the earlier one is shown from memory');
     await page.locator('.det-cover').getByRole('radio', { name: 'Cloth' }).click(); await kept('binding', 'cloth'); await waitForCondition(async () => !await page.locator('.det-body .shelf img').count(), 'the picture is still seen'); ok((await meta()).cover, 'and the picture is gone');

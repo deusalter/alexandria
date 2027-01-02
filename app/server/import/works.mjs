@@ -323,12 +323,27 @@ export async function updateWorkMeta(archiveDir, workId, patch, { userEdit = tru
       markEdited('description');
     }
     if (has('spineColor')) {
-      if (typeof patch.spineColor !== 'string' || !HEX_COLOR_RE.test(patch.spineColor.trim())) {
-        throw httpError(400, 'Spine color must be a six-digit hex value like #3d4c53.');
+      if (patch.spineColor === null || patch.spineColor === '') {
+        delete next.spineColorEdited;
+        delete fieldEdits.spineColor;
+        if (typeof next.coverSpineColor === 'string' && HEX_COLOR_RE.test(next.coverSpineColor)) {
+          next.spineColor = next.coverSpineColor.toLowerCase();
+        }
+      } else {
+        if (typeof patch.spineColor !== 'string' || !HEX_COLOR_RE.test(patch.spineColor.trim())) {
+          throw httpError(400, 'Spine color must be a six-digit hex value like #3d4c53.');
+        }
+        next.spineColor = patch.spineColor.trim().toLowerCase();
+        if (userEdit) next.spineColorEdited = true;
+        markEdited('spineColor');
       }
-      next.spineColor = patch.spineColor.trim().toLowerCase();
-      if (userEdit) next.spineColorEdited = true;
-      markEdited('spineColor');
+    }
+    if (has('spineColorEdited') && patch.spineColorEdited === false) {
+      delete next.spineColorEdited;
+      delete fieldEdits.spineColor;
+      if (typeof next.coverSpineColor === 'string' && HEX_COLOR_RE.test(next.coverSpineColor)) {
+        next.spineColor = next.coverSpineColor.toLowerCase();
+      }
     }
     if (has('binding')) {
       if (patch.binding === null || patch.binding === '') {
@@ -347,6 +362,7 @@ export async function updateWorkMeta(archiveDir, workId, patch, { userEdit = tru
     }
 
     if (Object.keys(fieldEdits).length) next.fieldEdits = fieldEdits;
+    else delete next.fieldEdits;
     next.fingerprint = computeWorkFingerprint(next.title, next.author);
     if (next.title !== existing.title || next.short !== existing.short) {
       await rememberFormerTitles(archiveDir, next.id, [existing.title, existing.short]).catch(() => {});
@@ -417,6 +433,7 @@ export async function setWorkCover(archiveDir, workId, buffer) {
         height: checked.height ?? null,
       },
       coverCustom: true,
+      ...(dominant ? { coverSpineColor: dominant } : {}),
       ...(!keepChosen && dominant ? { spineColor: dominant } : {}),
     };
     await atomicWriteJson(metaPath, next);

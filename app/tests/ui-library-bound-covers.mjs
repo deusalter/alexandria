@@ -186,11 +186,12 @@ try {
         await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=${light}&pair=${pairTag}&nohint#library`, { timeout: 30000 });
         await page.waitForSelector(`#book-${pair[1].id} .st-bound-img`);
         await page.waitForFunction((n) => {
+          const bounds = [...document.querySelectorAll('.st-bound')];
           const imgs = [...document.querySelectorAll('.st-bound-img')];
-          return imgs.length === n && imgs.every(i => i.complete && i.naturalWidth > 0);
+          return bounds.length === n && imgs.length === n
+            && imgs.every(i => i.complete && i.naturalWidth > 0)
+            && bounds.every(b => b.dataset.colorSource === 'picture');
         }, pair.length);
-        // Allow idle cover-edge sampling to finish
-        await page.waitForTimeout(160);
         return page.evaluate(() => [...document.querySelectorAll('.st-book.st-has-pic, .m-book.st-has-pic')].map(book => {
           const board = book.querySelector('.st-bound-board');
           const spine = book.querySelector('.st-bound-spine');
@@ -460,6 +461,33 @@ try {
         }
       }
       await page.unroute('**/api/corpus.js*');
+
+      // 2b. Reopen Edit details -> "As it came" is still available and returns the volume to reading its cover picture colour
+      // (and once known, reloading paints with data-color-source="picture" immediately without flashing theme dye).
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library/${wid}/details`, { timeout: 30000 });
+      await page.waitForSelector('button.bs-edit-btn');
+      await page.locator('button.bs-edit-btn').first().click();
+      await page.waitForSelector('.det-cloth button[aria-label="As it came"]');
+      await Promise.all([
+        page.waitForResponse(r => r.url().includes(`/api/works/${encodeURIComponent(wid)}`) && r.request().method() === 'PATCH' && r.ok()),
+        page.locator('.det-cloth button[aria-label="As it came"]').click(),
+      ]);
+      assert.equal(await page.locator('.det-cloth button[aria-label="As it came"]').getAttribute('aria-checked'), 'true',
+        'As it came must be marked checked after resetting');
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { timeout: 30000 });
+      await page.waitForSelector(`#book-${wid}.face .st-bound`);
+      const afterReset = await page.evaluate((id) => {
+        const b = document.querySelector(`#book-${id} .st-bound`);
+        const board = document.querySelector(`#book-${id} .st-bound-board`);
+        return {
+          edited: Boolean(window.ALEXANDRIA?.get?.(id)?.spineColorEdited),
+          source: b?.dataset.colorSource || null,
+          bg: board ? getComputedStyle(board).backgroundColor : null,
+        };
+      }, wid);
+      assert.equal(afterReset.edited, false, 'As it came must clear spineColorEdited');
+      assert.equal(afterReset.source, 'picture', 'known cover must paint from cached picture colour immediately after reset (no theme flash)');
+      assert.equal(afterReset.bg, beforeShelf.board, `As it came must restore sampled picture board colour (${afterReset.bg} vs ${beforeShelf.board})`);
 
       // 3. Tier 3 fallback: unsampleable (fully transparent) cover picture with no user choice falls back to theme dye.
       const clearSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="900" viewBox="0 0 600 900"></svg>';
