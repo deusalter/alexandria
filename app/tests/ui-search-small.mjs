@@ -44,7 +44,8 @@ try {
         await read;
         await new Promise(requestAnimationFrame);
         const early = document.querySelectorAll('#hits .fi-hit mark').length;
-        draw();
+        draw(); // the list stands once the names of the notes are read too
+        for (const end = performance.now() + 8000; !document.querySelector('#hits').textContent && performance.now() < end;) await new Promise(requestAnimationFrame);
         return { early, text: document.querySelector('#hits').textContent };
       });
       assert.equal(reply.early, 0);
