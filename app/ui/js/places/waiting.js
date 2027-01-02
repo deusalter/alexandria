@@ -101,7 +101,7 @@ export function mountWaiting(page, app) {
   function draw() { drawWords(); if (shelf._update) shelf._update(ctx); }
 
   async function load() {
-    const got = await api('GET', url), all = [...lostBooks(), ...got.books]; howMany.last = got.total + lost().length; title.textContent = waitsFor();
+    const got = await api('GET', url), all = [...lostBooks(), ...got.books]; howMany.set(got.total); title.textContent = waitsFor();
     if (gone) return;
     if (!all.length) { go('#library', { replace: true }); return; }
     const was = store.get('waitSel', null);

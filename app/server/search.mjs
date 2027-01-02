@@ -705,10 +705,16 @@ function lineNumberAtOffset(text, offset) {
  * Uses < 1 MB for 40,000 chapters so FTS5 queries never touch the large `search_docs.content` B-tree
  * during ranking or archive-wide counting.
  */
+const readOnlyMetaCache = new Map();
 function getSearchMetaCache(idx) {
   const rev = idx.getRevision();
   if (idx._searchMetaCache && idx._searchMetaCache.db === idx.db && idx._searchMetaCache.revision === rev) {
     return idx._searchMetaCache;
+  }
+  const roKey = idx.readOnly ? (idx.dbPath || idx.archiveDir || '') : '';
+  if (roKey) {
+    const cached = readOnlyMetaCache.get(roKey);
+    if (cached && cached.revision === rev) return cached;
   }
 
   if (!idx.readOnly && !idx._searchMetaIndexEnsured) {
@@ -791,6 +797,10 @@ function getSearchMetaCache(idx) {
     authorsNorm,
   };
   idx._searchMetaCache = cache;
+  if (roKey) {
+    readOnlyMetaCache.set(roKey, { ...cache, db: null });
+    if (readOnlyMetaCache.size > 4) readOnlyMetaCache.delete(readOnlyMetaCache.keys().next().value);
+  }
   return cache;
 }
 
@@ -855,33 +865,43 @@ function wordsAbout(idx, row) {
 }
 
 /** Resolve which cached found heading covers `(textId, blockId)` for a book with synthetic page-range/single-entry contents. */
-function foundHeadingForHit(idx, workId, textId, blockId, blocks = null) {
+function foundHeadingForHit(idx, workId, textId, blockId, blocks = null, cache = null) {
   if (!idx?.db || !workId || !textId) return null;
-  let headings = null;
-  if (typeof idx.getBookHeadings === 'function') {
-    headings = idx.getBookHeadings(workId);
-  } else {
-    try {
-      const row = idx.db
-        .prepare('SELECT headings_json FROM book_headings WHERE work_id = ? ORDER BY dir_name ASC LIMIT 1')
-        .get(workId);
-      if (row?.headings_json) headings = JSON.parse(row.headings_json);
-    } catch {
-      headings = null;
+  let info = cache?.get(workId);
+  if (info === undefined) {
+    let headings = null;
+    if (typeof idx.getBookHeadings === 'function') {
+      headings = idx.getBookHeadings(workId);
+    } else {
+      try {
+        const row = idx.db
+          .prepare('SELECT headings_json FROM book_headings WHERE work_id = ? ORDER BY dir_name ASC LIMIT 1')
+          .get(workId);
+        if (row?.headings_json) headings = JSON.parse(row.headings_json);
+      } catch {
+        headings = null;
+      }
     }
+    if (!Array.isArray(headings) || !headings.length) {
+      info = null;
+    } else {
+      const textRows = idx.db
+        .prepare('SELECT id, title, short FROM texts WHERE work_id = ? ORDER BY seq ASC, file_name ASC')
+        .all(workId);
+      const textOrder = new Map(textRows.map((r, i) => [r.id, i]));
+      let lastHti = -1;
+      for (const hd of headings) {
+        const hti = textOrder.get(hd.textId);
+        if (hti != null && hti > lastHti) lastHti = hti;
+      }
+      info = { headings, textRows, textOrder, lastHti };
+    }
+    cache?.set(workId, info);
   }
-  if (!Array.isArray(headings) || !headings.length) return null;
-  const textRows = idx.db
-    .prepare('SELECT id, title, short FROM texts WHERE work_id = ? ORDER BY seq ASC, file_name ASC')
-    .all(workId);
-  const textOrder = new Map(textRows.map((r, i) => [r.id, i]));
+  if (!info) return null;
+  const { headings, textRows, textOrder, lastHti } = info;
   const ti = textOrder.get(textId);
   if (ti == null) return null;
-  let lastHti = -1;
-  for (const hd of headings) {
-    const hti = textOrder.get(hd.textId);
-    if (hti != null && hti > lastHti) lastHti = hti;
-  }
   const curText = textRows[ti];
   const storedTitle = String(curText?.title || curText?.short || '').trim();
   if (lastHti >= 0 && ti > lastHti && storedTitle && !isPageRangeTitle(storedTitle)) return null;
@@ -918,7 +938,7 @@ function foundHeadingForHit(idx, workId, textId, blockId, blocks = null) {
 }
 
 /** One find as it is told. `near`: the paragraph that nearly says it, where it is known. `lacking` is given those whose passage has not all that their chapter has. */
-function hydrateHit(row, parsed, chapterMap, idx, near = null, lacking = null) {
+function hydrateHit(row, parsed, chapterMap, idx, near = null, lacking = null, headingCache = null) {
   const publicKind = DB_TO_PUBLIC_KIND[row.kind] || 'passage';
   const hit = {
     kind: publicKind,
@@ -1050,7 +1070,7 @@ function hydrateHit(row, parsed, chapterMap, idx, near = null, lacking = null) {
   hit.snippetHtml = snippetHtml;
   if (row.kind === 'book' && row.work_id && row.text_id) {
     const chBody = chapterMap.get(row.text_id);
-    const resolved = foundHeadingForHit(idx, row.work_id, row.text_id, hit.blockId || hit.block, chBody?.blocks || null);
+    const resolved = foundHeadingForHit(idx, row.work_id, row.text_id, hit.blockId || hit.block, chBody?.blocks || null, headingCache);
     if (resolved) {
       const disp = displayHeadingTitle(resolved.heading.title);
       hit.subtitle = disp;
@@ -1186,6 +1206,7 @@ async function searchInReadingOrder(idx, parsed, { workId, manuscriptId, allowed
         chRows.map((ch) => ch.id)
       );
 
+      const headingCache = new Map();
       for (const ch of chRows) {
         const body = chapterMap.get(ch.id);
         if (!body) continue;
@@ -1194,7 +1215,7 @@ async function searchInReadingOrder(idx, parsed, { workId, manuscriptId, allowed
           if (!txt) continue;
           const ranges = findMatchRangesInText(txt, parsed);
           if (!ranges.length) continue;
-          const resolved = foundHeadingForHit(idx, wRow.id, ch.id, b.id, body.blocks);
+          const resolved = foundHeadingForHit(idx, wRow.id, ch.id, b.id, body.blocks, headingCache);
           const foundDisp = resolved ? displayHeadingTitle(resolved.heading.title) : '';
           const sub = foundDisp || ch.title;
           for (const r of ranges) {
@@ -1223,7 +1244,7 @@ async function searchInReadingOrder(idx, parsed, { workId, manuscriptId, allowed
           if (!txt) continue;
           const ranges = findMatchRangesInText(txt, parsed);
           if (!ranges.length) continue;
-          const resolved = foundHeadingForHit(idx, wRow.id, ch.id, fn.block, body.blocks);
+          const resolved = foundHeadingForHit(idx, wRow.id, ch.id, fn.block, body.blocks, headingCache);
           const foundDisp = resolved ? displayHeadingTitle(resolved.heading.title) : '';
           const sub = foundDisp || ch.title;
           for (const r of ranges) {
@@ -1696,11 +1717,11 @@ export async function searchArchive(archiveDir, opts = {}, snapshot = null) {
     idx.checkCancelled?.();
     const loose = nearest && { raw: opts.near, phrases: [], asTyped: null, terms: near.words.flatMap((w) => w.forms.map((f) => ({ word: apart(f.s), prefix: !f.whole }))) };
     // Words that are close together may still stand in two paragraphs: then the one that is shown has not all of them, and comes after those that have.
-    const lacking = new Set(), told = pageRows.map((row) => {
+    const lacking = new Set(), headingCache = new Map(), told = pageRows.map((row) => {
       const { how, near, at } = placeOf(row.doc_id), less = nearest?.less.has(row.doc_id);
-      if (near || less) return { at, hit: { ...hydrateHit(row, loose, chapterMap, idx, nearest.rows.get(row.doc_id)), near: true, ...(less ? { less: true } : {}) } };
+      if (near || less) return { at, hit: { ...hydrateHit(row, loose, chapterMap, idx, nearest.rows.get(row.doc_id), null, headingCache), near: true, ...(less ? { less: true } : {}) } };
       const form = how === HOW.row || how === HOW.near || how === HOW.apart ? whole?.half || parsed : parsed;
-      const hit = hydrateHit(row, inARow(how) ? form : { ...form, asTyped: null }, chapterMap, idx, null, lacking);
+      const hit = hydrateHit(row, inARow(how) ? form : { ...form, asTyped: null }, chapterMap, idx, null, lacking, headingCache);
       return { hit: opts.near && (inARow(how) || (one && how === HOW.apart)) ? { ...hit, inARow: true } : hit, at: !lacking.has(hit) ? at : how <= HOW.apart ? 7 : 11 };
     });
     const hits = (one ? told : told.sort((a, b) => a.at - b.at)).map((x) => x.hit);
