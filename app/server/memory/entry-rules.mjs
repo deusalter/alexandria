@@ -15,16 +15,22 @@ export function filesOfRule(rule) {
   const files = (Array.isArray(rule.files) ? rule.files : []).filter((f) => typeof f === 'string' && f);
   const said = ['was', 'id'].filter((key) => typeof rule[key] === 'string' && rule[key]);
   const numbered = rule.numbered && typeof rule.numbered === 'object' && { numbered: rule.numbered };
-  const closedAt = typeof rule.closedAt === 'string' && rule.closedAt.trim() ? { closedAt: rule.closedAt.trim() } : {};
   const fromRename = typeof rule.fromRename === 'string' && rule.fromRename.trim()
     ? { fromRename: rule.fromRename.trim() }
     : rule.fromRename === true
       ? { fromRename: true }
       : {};
+  const closedAt = typeof rule.closedAt === 'string' && rule.closedAt.trim()
+    ? { closedAt: rule.closedAt.trim() }
+    : {};
+  const openedAt = typeof rule.openedAt === 'string' && rule.openedAt.trim()
+    ? { openedAt: rule.openedAt.trim() }
+    : {};
+  const stamps = { ...closedAt, ...openedAt };
   const hasFromRename = Boolean(fromRename.fromRename);
-  if (Array.isArray(rule.shared) || numbered) return { ...(Array.isArray(rule.shared) && { shared: rule.shared }), ...numbered, ...fromRename, ...closedAt };
-  return files.length || said.includes('id') || hasFromRename || closedAt.closedAt
-    ? { ...(files.length ? { files } : {}), ...Object.fromEntries(said.map((key) => [key, rule[key]])), ...fromRename, ...closedAt }
+  if (Array.isArray(rule.shared) || numbered) return { ...(Array.isArray(rule.shared) && { shared: rule.shared }), ...numbered, ...fromRename, ...stamps };
+  return files.length || said.includes('id') || hasFromRename || closedAt.closedAt || openedAt.openedAt
+    ? { ...(files.length ? { files } : {}), ...Object.fromEntries(said.map((key) => [key, rule[key]])), ...fromRename, ...stamps }
     : {};
 }
 
