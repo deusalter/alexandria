@@ -20,7 +20,7 @@ export function open(place, o) {
   const leaf = h('article', { class: 'nt-leaf' }),
     side = h('aside', { class: 'nt-side', hidden: true }), // what stands beside a note has no room here
     page = h('div', { class: 'mind note-beside' }, leaf, side),
-    P = { page, leaf, side, col: h('nav'), folder: o.path ? parent(o.path) : o.folder || '', project: o.project, cast: o.cast, path: o.path, called: o.called || '', stop: [], seek: o.seek, redrawColumn() {}, beside: { named: path => (say(), o.named(path)), none: o.none, to: (...a) => page.isConnected && o.to(...a) } },
+    P = { page, leaf, side, col: h('nav'), folder: o.path ? parent(o.path) : o.folder || '', project: o.project, cast: o.cast, path: o.path, called: o.called || '', stop: [], seek: o.seek, redrawColumn() {}, beside: { named: path => (say(), o.named(path)), none: o.none, to: (...a) => page.isConnected && o.to(...a), day: o.day ? d => page.isConnected && o.day(d) : null } },
     scroll = () => leaf.querySelector('.ns');
   // Its name is not said twice: while the title is in sight, the line above it says where the note is.
   let seen = true;

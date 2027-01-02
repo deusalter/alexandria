@@ -47,9 +47,9 @@ const FALLBACK_BOOKS = [
 // completely clear of the opened card band (44%..74% height).
 const SKY_SLOTS = [
   { x: 43, y: 15 }, { x: 64, y: 9.5 }, { x: 83, y: 15 },
-  { x: 37, y: 37 }, { x: 38, y: 59 },
+  { x: 37, y: 37 }, { x: 36, y: 54 },
   { x: 60, y: 27 }, // Moby-Dick (index 5)
-  { x: 85, y: 35 }, { x: 88, y: 53 }, { x: 48, y: 66.8 }, { x: 76, y: 66.8 },
+  { x: 85, y: 35 }, { x: 88, y: 53 }, { x: 52.5, y: 67.2 }, { x: 76, y: 66.8 },
 ];
 const PHONE_SKY_SLOTS = [
   { x: 24, y: 10 }, { x: 72, y: 10 }, { x: 22, y: 21 },
@@ -417,12 +417,12 @@ export function createPharosStations(root, { reduced = false, isKeyboard = null,
     const onReflow = () => { if (!destroyed && active === 1 && !marked) { flowPages(); updateAim(keyboardAim && document.activeElement === spread); } };
     document.fonts?.ready?.then(onReflow);
     window.addEventListener('resize', onReflow);
-    cleanupStation = () => window.removeEventListener('resize', onReflow);
 
     const visibleSentences = () => sentences.filter((s) => s.el.offsetParent !== null);
     let aimIdx = Math.min(1, Math.max(0, sentences.length - 1));
     let marked = false;
     let keyboardAim = Boolean(isKeyboard?.());
+    let dragging = false;
 
     const updateAim = (show = false) => {
       const vis = visibleSentences();
@@ -462,7 +462,9 @@ export function createPharosStations(root, { reduced = false, isKeyboard = null,
       }, reduced ? 80 : 520);
     };
 
-    spread.addEventListener('pointerup', () => {
+    const onPointerUp = () => {
+      if (!dragging) return;
+      dragging = false;
       if (marked) return;
       const sel = window.getSelection();
       if (sel && !sel.isCollapsed && sel.rangeCount) {
@@ -470,7 +472,9 @@ export function createPharosStations(root, { reduced = false, isKeyboard = null,
         const hit = visibleSentences().filter((s) => { try { return range.intersectsNode(s.el); } catch { return false; } });
         if (hit.length) { markSentence(hit); return; }
       }
-    });
+    };
+    window.addEventListener('pointerup', onPointerUp);
+    cleanupStation = () => { window.removeEventListener('resize', onReflow); window.removeEventListener('pointerup', onPointerUp); };
     spread.addEventListener('click', (e) => {
       if (marked) { enter(2); return; }
       const sel = window.getSelection();
@@ -480,12 +484,13 @@ export function createPharosStations(root, { reduced = false, isKeyboard = null,
       const idx = Number(span.dataset.sent);
       if (Number.isFinite(idx) && sentences[idx]) markSentence([sentences[idx]]);
     });
-    spread.addEventListener('pointerdown', () => { keyboardAim = false; updateAim(false); });
+    spread.addEventListener('pointerdown', () => { dragging = true; keyboardAim = false; updateAim(false); });
     spread.addEventListener('focus', () => { if (!marked && (keyboardAim || spread.matches(':focus-visible'))) updateAim(true); });
     spread.addEventListener('blur', () => updateAim(false));
 
     keyHandler = (e) => {
       if (e.target?.closest?.('.ph-nav, .ph-back')) return false;
+      if (e.altKey || e.ctrlKey || e.metaKey) return false;
       if (marked) {
         if (['Enter', ' ', 'ArrowRight'].includes(e.key)) { enter(2); return true; }
         return false;

@@ -209,7 +209,7 @@ export function mount(host, route, ctx) {
     });
   }
   // Where the page is on its way to, until it is there: a face or a new width that comes in between does not lead it back.
-  let aimed = null, aiming = 0, glances = 0;
+  let aimed = null, aiming = 0, glances = 0, dressFrame = 0;
   function aim(a, more = 2) { aimed = a; glances = more; cancelAnimationFrame(aiming); const soon = (n) => { aiming = requestAnimationFrame(() => { if (dead) return; if (n) return soon(n - 1); if (!shown()) return; if (glances && missed(a.pos)) { view.dispatch({ effects: EditorView.scrollIntoView(Math.min(a.pos, st().doc.length), a.how) }); return aim(a, glances - 1); } aimed = null; anchored = { ...stood(), top: view.scrollDOM.scrollTop }; }); }; soon(2); }
   // The editor lets a way go when it cannot measure the place at that moment, as while the letters are being changed: then once more, unless you have turned the wheel yourself since.
   const missed = (pos) => { const r = view.coordsAtPos(Math.min(pos, st().doc.length)), b = view.scrollDOM.getBoundingClientRect(); return !r || r.bottom < b.top || r.top > b.bottom; };
@@ -432,8 +432,10 @@ export function mount(host, route, ctx) {
       keepPlace(s); if (s.kind === 'chapter') ctx.replace?.(`#studio/${ms.id}/${two(s.n)}`, { state: { n: s.n, kind: s.kind, at: Math.max(0, st().selection.main.head - s.pos) } });
   }
   // What the foot offers goes away with its message: a keyboard that stood on it goes into the panel or line that is open, and to the text when none is.
+  let wasInText = false;
+  root.addEventListener('focusin', (e) => { if (!status.contains(e.target)) wasInText = Boolean(view?.dom.contains(e.target)); }, true);
   const PANELS = '.desk-panel:not(.embedded), .sug-line, .desk-export', opened = () => root.querySelector(`:is(${PANELS}):not([hidden])`), stops = (el) => [...el.querySelectorAll('button, input, select, textarea, a[href], summary, [tabindex], [contenteditable]')].filter((x) => (x.tabIndex >= 0 || x.isContentEditable) && !x.disabled && x.checkVisibility({ visibilityProperty: true }));
-  const home = () => { const el = opened() || root.querySelector(':is(.people-page, .desk-days):not([hidden])'), to = el && (stops(el).find((x) => x.matches('.pp-list')) || stops(el)[0]); if (to) to.focus({ preventScroll: true }); else view?.focus(); };
+  const home = () => { if (wasInText && view?.contentDOM.isConnected && !root.querySelector('.desk-export:not([hidden]), .people-page:not([hidden]), .desk-days:not([hidden])')) { view.focus(); return; } const el = opened() || root.querySelector(':is(.people-page, .desk-days):not([hidden])'), to = el && (stops(el).find((x) => x.matches('#desk-list, .pp-list')) || stops(el)[0]); if (to) to.focus({ preventScroll: true }); else view?.focus(); };
   function say(text, act, long) { const on = status.contains(document.activeElement) && document.activeElement.textContent; clearTimeout(sayTimer); status.replaceChildren(text, ...[].concat(act || []).map((x) => h('button', { type: 'button', onclick: () => { hush(); x.fn(); } }, x.word))); foot.classList.add('saying'); fits(foot, status); wake(); const wait = () => { sayTimer = setTimeout(() => (status.contains(document.activeElement) ? wait() : hush()), act ? 9000 : Math.max(2200, 80 * String(text).length)); }; if (!long) wait(); if (on) { if (act?.word === on) status.querySelector('button').focus(); else home(); } const first = status.querySelector('button'); return () => (first?.isConnected ? first : null); }   // -> while what you can press there still stands, the first of them
   function hush() { const on = status.contains(document.activeElement); clearTimeout(sayTimer); foot.classList.remove('saying', 'tall'); status.replaceChildren(); roomy(); brief(); if (draft?.trouble) say(draft.trouble, draft.lost.length ? [{ word: 'Bring back', fn: () => draft.bringBack() }, { word: 'Leave empty', fn: () => draft.leaveEmpty() }] : { word: 'Try now', fn: () => draft.save() }, true); if (on) home(); }
 
@@ -825,7 +827,7 @@ export function mount(host, route, ctx) {
     if (live.beside()) { beside.close(); view?.focus(); return true; }
     return false;
   }
-  const beside = ctx.reader && makeBeside({ project: ms.id, page: leaf, host, root, ctx: ctx.reader, store, chapterNotes, bookNotes, scale: () => ctx.scale?.() || 1, get: () => draft.meta.beside, set: (v) => draft.patch({ beside: v }).catch(() => say('It could not be kept for next time.')), quote: (q) => desk?.quote ? desk.quote(q) : take(q), onClose: (from) => { press(buttons.beside, beside.open); store.set('beside.' + ms.id, beside.open); refocus(from); } });
+  const beside = ctx.reader && makeBeside({ project: ms.id, page: leaf, host, root, ctx: ctx.reader, store, chapterNotes, bookNotes, onNoteCreated: () => contents?.refreshNotes?.(), scale: () => ctx.scale?.() || 1, get: () => draft.meta.beside, set: (v) => draft.patch({ beside: v }).catch(() => say('It could not be kept for next time.')), quote: (q) => desk?.quote ? desk.quote(q) : take(q), onClose: (from) => { press(buttons.beside, beside.open); store.set('beside.' + ms.id, beside.open); refocus(from); } });
   function readAt(id, to, opts) { if (beside.editing?.() || (opts?.focus === false && beside.whole?.())) return; if (opts?.focus !== false) shut(null); wake(); noteAside('beside'); besides(() => beside.at(id, to, opts)); press(buttons.beside, true); store.set('beside.' + ms.id, true); }
   // What a link in the page names stands beside it: your note, or the chapter it has become.
   async function follow(target) {

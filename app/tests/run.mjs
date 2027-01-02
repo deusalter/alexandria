@@ -78,7 +78,7 @@ const SECONDS = {
   'ui-graph-pace': 71, 'ui-daybook': 70, 'ui-murmuration': 70, 'ui-people': 70, 'ui-reader-long': 70,
   'ui-reader-returns': 70, 'ui-graph-atlas-shared': 69, 'ui-pictures-smooth': 69, 'ui-composed': 68,
   'ui-composed-whose-b': 68, 'ui-crop-mordant-night': 68, 'ui-still-themes': 68, 'ui-evening-by-ear': 67,
-  'ui-margin-full': 67, 'ui-moves-slow': 67, 'ui-reader-page-b': 67, 'ui-shelves-clear': 67, 'ui-two-versions': 67, 'ui-errands': 66,
+  'ui-margin-full': 67, 'ui-moves-slow': 67, 'ui-reader-page-b': 67, 'ui-two-versions': 67, 'ui-errands': 66,
   'ui-graph-planet-ring': 66, 'ui-library-one-press': 66, 'ui-reader-whole-pages': 66, 'ui-studio-d': 66,
   'ui-back-forward': 65, 'ui-composed-whose': 65, 'ui-graph-hosted-d': 65, 'ui-reader-margin-overlap': 65,
   'ui-still-themes-b': 65, 'ui-studio': 65, 'ui-crop-proof': 64, 'ui-reader-visit': 64, 'ui-first-run': 63,
@@ -90,11 +90,11 @@ const SECONDS = {
   'ui-live-changes-d': 58, 'ui-openings': 58, 'ui-reader-pictures': 58, 'ui-desk-backup': 57, 'ui-pharos-stations': 57,
   'ui-start': 57, 'stopped-notes': 56, 'ui-arrange': 56, 'ui-desk-bring-in': 56, 'ui-templates': 56, 'ui-comes-back-c': 55,
   'ui-graph-atlas-land-menu': 55, 'ui-graph-field-books': 55, 'ui-graph-stays-d': 55, 'ui-evening': 54,
-  'ui-peek-still-page': 54, 'ui-reader-notes-c': 54, 'ui-desk-sources': 53, 'ui-live-changes-b': 53, 'ui-proof-folder': 53, 'ui-search-finds': 53,
+  'ui-reader-notes-c': 54, 'ui-desk-sources': 53, 'ui-live-changes-b': 53, 'ui-proof-folder': 53, 'ui-search-finds': 53,
   'ui-bars-and-place-home': 52, 'ui-morning': 52, 'ui-quiet-margin': 52, 'ui-reader-still-a': 52, 'ui-studio-bare': 52,
   'ui-reader-book': 51, 'ui-search-answers': 51, 'agents-closed-names': 50, 'ui-graph-leave-loading': 50, 'ui-month': 50,
   'ui-answer-work': 49, 'ui-crop-whole-proof-b': 49, 'ui-days-led-to': 49, 'ui-graph-past': 49, 'ui-graph-waits': 49,
-  'self-check-books': 48, 'ui-adding': 48, 'ui-folded-corner-a': 48, 'ui-graph-scale-polish': 48, 'ui-left-ways': 48, 'ui-desk-questions': 47,
+  'self-check-books': 48, 'ui-adding': 48, 'ui-graph-scale-polish': 48, 'ui-left-ways': 48, 'ui-desk-questions': 47,
   'ui-graph-sight': 47, 'ui-note-follows': 47, 'notes-any-steps': 46, 'ui-desk-suggesting': 46, 'ui-first-run-stopping': 46,
   'ui-press': 46, 'ui-proposed': 46, 'ui-rail-reader-tabs': 46, 'ui-calibre': 45, 'ui-comes-back-d': 45, 'ui-library-b': 45,
   'ui-research-follows': 45, 'data-two-rules': 44, 'ui-graph-hosted-c': 44, 'ui-reader-openings': 44,
@@ -111,7 +111,7 @@ const SECONDS = {
   'ui-murmuration-night': 36, 'ui-text-on-demand': 36, 'ui-try-on-page': 36, 'ui-word-lookup': 36, 'ui-writing-days': 36,
   'ui-comes-back-f': 35, 'ui-crop-whole-legenda-a': 35, 'ui-graph-hands-c': 35, 'ui-library-c': 35, 'ui-pictures-asked': 35,
   'ui-pictures-failed': 35, 'ui-reader-again': 35, 'ui-rearrange-answers': 35, 'ui-shelves': 35, 'ui-theme-proof': 35,
-  'data-week-two-computers-4': 34, 'ui-comes-back-e': 34, 'ui-crop-whole-mordant-c': 34, 'ui-folded-corner-b': 34, 'ui-kept': 34,
+  'data-week-two-computers-4': 34, 'ui-comes-back-e': 34, 'ui-crop-whole-mordant-c': 34, 'ui-kept': 34,
   'ui-murmuration-many': 34, 'ui-no-swallowed-press': 34, 'ui-obsidian-canvas': 34, 'ui-studio-c': 34, 'ui-tacet-days': 34,
   'ui-left-nav-heavy': 33, 'ui-said-studio': 33, 'ui-studio-close-and-plan': 33, 'ui-studio-table-actions': 33,
   'ui-team-several': 33, 'notes-overwrite': 32, 'studio-draft': 32, 'ui-guide': 32, 'ui-left-nav-reader': 32,
@@ -127,15 +127,15 @@ const SECONDS = {
   'ui-openings-studio': 27, 'ui-passage-turn': 27, 'ui-said-within': 27, 'ui-target': 27, 'ui-note-old-name': 26,
   'ui-notes-in-ask': 26, 'ui-pictures-wait': 26, 'ui-said-notes': 26, 'ui-studio-selection-bar': 26, 'ui-unsent': 26,
   'ui-ask-in-sight': 25, 'ui-graph-atlas-b': 25, 'ui-graph-settings-look': 25, 'ui-margin-followup-case': 25,
-  'ui-mentions': 25, 'ui-reader-pdf': 25, 'ui-studio-fast-panels-and-jump': 25,
+  'ui-mentions': 25, 'ui-reader-pdf': 25, 'ui-shelves-clear': 25, 'ui-studio-fast-panels-and-jump': 25,
   'ui-team-beside-opening': 25, 'ui-words': 25, 'harness': 24, 'reader-set': 24, 'security': 24, 'speed-budget': 24,
   'ui-comes-back-a': 24, 'ui-first-start': 24, 'ui-graph-atlas-names': 24, 'ui-library-passage': 24, 'ui-shelves-b': 24,
   'look': 23, 'ui-cloisonne-scripts': 23, 'ui-day-in-sight': 23, 'ui-desk-table': 23, 'ui-notes-drag-end': 23,
   'ui-notes-tree-keyboard': 23, 'ui-shelf-colours': 23, 'ui-walk-memory': 23, 'ui-work-panel-buttons': 23, 'self-check': 22,
-  'ui-agents-walk': 22, 'ui-graph-hover-web': 22, 'ui-library': 22, 'ui-list-in-sight': 22, 'ui-notes-split': 22, 'ui-reading-time': 22,
+  'ui-agents-walk': 22, 'ui-graph-hover-web': 22, 'ui-library': 22, 'ui-list-in-sight': 22, 'ui-reading-time': 22,
   'ui-shelves-d': 22, 'ui-studio-reads': 22, 'ui-studio-switcher': 22, 'ui-agents-quick': 21, 'ui-engine-folder': 21,
   'ui-graph-rest-a': 21, 'ui-legenda-contents': 21, 'ui-met-so-far': 21, 'ui-mouse-errands': 21, 'ui-notes-quoted': 21,
-  'ui-reader-reopen-speed': 21, 'ui-walk-shell': 21, 'ui-walk-themes-a': 21, 'names-moved-about': 20, 'ui-ask-markdown': 20, 'seed': 19,
+  'ui-reader-reopen-speed': 21, 'ui-walk-shell': 21, 'ui-walk-themes-a': 21, 'names-moved-about': 20, 'seed': 19,
   'team-several': 19, 'ui-agents-yours': 19, 'ui-book-page': 19, 'ui-cited': 19, 'ui-glossa-verses': 19,
   'ui-habitus-days': 19, 'ui-legenda-folder': 19, 'ui-people-notes': 19, 'ui-read-far': 19, 'ui-shelves-c': 19,
   'self-check-history': 18, 'self-check-spoiled': 18, 'ui-agents-days': 18, 'ui-graph-picture': 18, 'ui-graph-sky-many': 18,
@@ -167,7 +167,7 @@ const SECONDS = {
   'ui-films': 11, 'ui-first-folder': 11, 'ui-graph-hands-d': 11, 'ui-graph-opens-slowly': 11, 'ui-habitus-folder': 11,
   'ui-mordant-knows-contrast': 11, 'ui-mordant-trash': 11, 'ui-note-two-programs': 11, 'ui-notes-move': 11,
   'ui-pictures-asked-d': 11, 'ui-pictures-made': 11, 'ui-reader-blocks': 11, 'ui-reader-scripts': 11, 'ui-scale': 11,
-  'ui-selvedge-days': 11, 'ui-studio-fast-roundtrip': 11, 'ui-tacet': 11, 'agents-earlier-turns-now': 10, 'agents-going-on': 10, 'agents-two': 10,
+  'ui-selvedge-days': 11, 'ui-studio-fast-roundtrip': 11, 'ui-tacet': 11, 'agents-going-on': 10, 'agents-two': 10,
   'api': 10, 'book-headings': 10, 'connections-while-writing': 10, 'data-events': 10, 'data-graph-notes': 10,
   'manuscripts': 10, 'ui-first-day-0212': 10, 'ui-first-shelf': 10, 'ui-glossa-contents': 10, 'ui-half-a-screen': 10,
   'ui-lucubration-trash': 10, 'ui-no-agent': 10, 'ui-note-acts-clear': 10, 'ui-page-num-proof-cross': 10,
@@ -211,8 +211,8 @@ const SECONDS = {
   'ui-reader-full-rail-cue': 4, 'ui-search-observer-leaks': 4, 'ui-studio-fast-ask': 4, 'ui-two-versions-tab': 4,
   'graph-atlas-open-parts': 3, 'ui-ask-box': 3, 'ui-daybook-obsidian-daily': 3, 'ui-legenda-shelf': 3,
   'ui-notes-backlinks-lazy': 3, 'ui-notes-find-more': 3, 'ui-notes-recent-daily-names': 3, 'ui-reader-readings': 3,
-  'ui-redrawn-place': 3, 'ui-team-diff-cards': 3, 'agents-rearrange-ordinary': 2, 'ui-chosen': 2, 'ui-formula': 2, 'ui-morning-last-words': 2, 'ui-notes-backlinks-clean': 2,
-  'ui-reading-trash': 2, 'ui-studio-beside-folders': 2, 'ui-theme-details': 2, 'plain-markdown': 1, 'ui-note-headings': 1,
+  'ui-redrawn-place': 3, 'ui-chosen': 2, 'ui-formula': 2, 'ui-morning-last-words': 2, 'ui-notes-backlinks-clean': 2,
+  'ui-reading-trash': 2, 'ui-studio-beside-folders': 2, 'ui-theme-details': 2, 'ui-note-headings': 1,
 };
 const cost = (f) => SECONDS[f.slice(0, -4)] || (f.startsWith('ui-') ? 20 : 2);
 const [, part, parts] = (/^(\d{1,2})\/(\d{1,2})$/.exec(process.env.ALEX_TEST_PART || '1/1') || []).map(Number);
@@ -255,17 +255,39 @@ const resourceGuard = createResourceGuard({
     : DEFAULT_MAX_COMMIT_RATIO,
   ...(Number.isFinite(maxWaitEnv) && maxWaitEnv > 0 ? { maxWaitMs: maxWaitEnv } : {}),
 });
-const releasePlaces = () => { browserPlaces.releaseAll(); generalPlaces.releaseAll(); resourceGuard.stopSampling(); };
+const activeAppDataDirs = new Set();
+const cleanupAppDataDirs = () => {
+  for (const dir of [...activeAppDataDirs]) {
+    activeAppDataDirs.delete(dir);
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+  }
+};
+const releasePlaces = () => { browserPlaces.releaseAll(); generalPlaces.releaseAll(); resourceGuard.stopSampling(); cleanupAppDataDirs(); };
 process.on('exit', releasePlaces);
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { releasePlaces(); process.exit(sig === 'SIGINT' ? 130 : 143); });
 if (!process.env.CI) resourceGuard.startSampling();
 
-const seeded = spawnSync(process.execPath, [path.join(APP, 'scripts', 'seed.mjs')], { encoding: 'utf8' });
+const inheritedAppData = typeof process.env.ALEXANDRIA_APP_DATA === 'string' && process.env.ALEXANDRIA_APP_DATA.trim()
+  ? process.env.ALEXANDRIA_APP_DATA.trim()
+  : '';
+const seedAppData = fs.mkdtempSync(path.join(os.tmpdir(), 'alexandria-seed-appdata-'));
+activeAppDataDirs.add(seedAppData);
+const seeded = spawnSync(process.execPath, [path.join(APP, 'scripts', 'seed.mjs')], {
+  encoding: 'utf8',
+  env: { ...process.env, ALEXANDRIA_APP_DATA: seedAppData, ALEXANDRIA_TEST_REQUIRE_TEMP_APP_DATA: '1' },
+});
+activeAppDataDirs.delete(seedAppData);
+try { fs.rmSync(seedAppData, { recursive: true, force: true }); } catch {}
 if (seeded.status !== 0) { console.log(seeded.stdout + seeded.stderr); process.exit(1); }
 
 const run = (file, round = 1) => new Promise((resolve) => {
   const t = Date.now(); let out = '';
-  const p = spawn(process.execPath, [path.join(DIR, file)], { cwd: APP });
+  const suiteAppData = inheritedAppData || fs.mkdtempSync(path.join(os.tmpdir(), 'alexandria-test-appdata-'));
+  if (!inheritedAppData) activeAppDataDirs.add(suiteAppData);
+  const p = spawn(process.execPath, [path.join(DIR, file)], {
+    cwd: APP,
+    env: { ...process.env, ALEXANDRIA_APP_DATA: suiteAppData, ALEXANDRIA_TEST_REQUIRE_TEMP_APP_DATA: '1' },
+  });
   p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { out += d; });
   const timer = setTimeout(() => {
     out += '\nTimed out after 5 minutes.\n';
@@ -273,6 +295,10 @@ const run = (file, round = 1) => new Promise((resolve) => {
     setTimeout(() => { try { p.kill('SIGKILL'); } catch {} }, 5000).unref();
   }, LONGEST);
   p.on('close', (code) => { clearTimeout(timer);
+    if (!inheritedAppData) {
+      activeAppDataDirs.delete(suiteAppData);
+      try { fs.rmSync(suiteAppData, { recursive: true, force: true }); } catch {}
+    }
     const ms = Date.now() - t;
     let ok = code === 0 && !/^FAIL[: ]/m.test(out);
     const filePath = path.join(DIR, file);

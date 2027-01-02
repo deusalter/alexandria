@@ -597,7 +597,7 @@ try {
     const listedNum = Number(listedPage.replace(/,/g, ''));
     must(atCh16.headingInView && atCh16.nextParaInView, `16 March 1884 must stand above its text, not alone on an empty opening: ${JSON.stringify(atCh16)}`);
     must(atCh16.spreadPages.includes(listedNum), `Contents listed page ${listedPage} for 16 March 1884, but jump landed on spread ${JSON.stringify(atCh16.spreadPages)} (${atCh16.readN})`);
-    must(/1 March 1884/.test(atCh16.wayBack) || /16 March 1884/.test(atCh16.name), `expected way-back or 16 March 1884 in foot, got ${JSON.stringify(atCh16)}`);
+    must(/Back to p\. 1|1 March 1884/.test(atCh16.wayBack) || /16 March 1884/.test(atCh16.name), `expected way-back or 16 March 1884 in foot, got ${JSON.stringify(atCh16)}`);
     const ch16Left = parseInt(atCh16.left, 10);
     must(Number.isFinite(ch16Left) && ch16Left > 0 && ch16Left < 60, `expected pages left in Chapter 16 (<60), got ${JSON.stringify(atCh16)}`);
 

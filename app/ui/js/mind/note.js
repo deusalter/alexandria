@@ -6,7 +6,7 @@ import { afterYou, emit, on } from '../bus.js';
 import { h, orWords } from '../dom.js';
 import { inSight, putBack, recall } from '../in-sight.js';
 import { keyed } from '../commands.js';
-import { announce, clearToast, nothing, toast } from '../pieces.js';
+import { announce, clearToast, nothing, nowhere, toast } from '../pieces.js';
 import { go, guardAutoScroll, isAutoPicked, placeName, replace } from '../router.js';
 import { capitals } from '../script.js';
 import { state } from '../state.js';
@@ -26,11 +26,12 @@ import { attachSplitMenu, pickedSlice, relocateSlice } from './split.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { daysHref } from '../edge.js';
 import { folderWord } from './filing.js';
-import { arrow, openMenu } from '../menu.js';
+import { arrow, menuOpen, openMenu } from '../menu.js';
 import { linksOf, placeAfter, placeIn, renderEmbed, spotAt, writtenBase } from './embed.js';
 import { noteNames } from './link-names.js';
 import { outline } from './outline.js';
 import { restoreRemoval } from './choose.js';
+import { mergeText } from './merge.js';
 import { sheet } from './sheet.js';
 import { KINDS, offer, OPEN, useAsTemplate, withName } from './templates.js';
 import { failed } from './undo.js';
@@ -196,7 +197,10 @@ export async function note(P, at) {
       }),
     base: (text, how) => writtenBase(text, P.path, ctx, how),
     blanks: true,
-    up: () => title.focus(),
+    up: () => {
+      title.focus();
+      title.setSelectionRange(title.value.length, title.value.length);
+    },
     down: () => names.first(),
   };
   /** First non-empty line of the body as a suggested file name while the note has no name of its own. */
@@ -405,7 +409,7 @@ export async function note(P, at) {
   /* From now on it is saved there. */
   async function lies(path, folder) {
     P.folder = folder;
-    if (!locationWord.word.hidden) locationWord.draw();
+    locationWord.draw();
     let now = null;
     if (path) {
       const same = title.value === called(); // or you are giving it one here, and that is next
@@ -771,6 +775,7 @@ export async function note(P, at) {
   let dropPendingAlias = null;
   /** Gives the file its new name while you go on writing: the page is not drawn again. */
   async function rename(writing, { keepOnFail = false } = {}) {
+    clearTimeout(timer);
     const before = P.path;
     const wasUntitled = untitled;
     await write();
@@ -805,6 +810,7 @@ export async function note(P, at) {
         fit();
       }
       nowOpen()?.redrawColumn?.(false);
+      if (nowhere()) (P.page.isConnected ? title : nowOpen()?.page?.querySelector('.ns-title, .sheet'))?.focus({ preventScroll: true });
       const undo = async () => {
         if (refused || P.path !== to) return;
         if (P.page.isConnected) await write();
@@ -842,6 +848,10 @@ export async function note(P, at) {
           nowOpen()?.redrawColumn?.(true);
         }
         toast('Put back.');
+        if (nowhere()) {
+          if (P.page.isConnected && title.isConnected) title.focus({ preventScroll: true });
+          else nowOpen()?.page?.querySelector('.ns-title, .sheet')?.focus({ preventScroll: true });
+        }
       };
       (P.page.isConnected ? inTurn(undo) : undo()).catch(failed);
     };
@@ -913,24 +923,32 @@ export async function note(P, at) {
     }
     return !refused;
   }
+  let titleEdited = false;
   /** The name it had, before you wrote another. */
   function unnamed() {
     keepaliveSent = null;
+    titleEdited = false;
     title.value = called();
     nameIn();
     fit();
   }
-  title.addEventListener('input', () => { keepaliveSent = null; fit(); nameIn(); });
+  title.addEventListener('focus', () => { titleEdited = false; });
+  title.addEventListener('input', () => { keepaliveSent = null; titleEdited = true; fit(); nameIn(); });
   title.addEventListener('keydown', e => {
-    if (e.key === 'Enter' || (e.key === 'ArrowDown' && title.selectionStart === title.value.length)) {
+    const down = e.key === 'ArrowDown' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && (
+      title.selectionStart === title.value.length ||
+      (!title.value.slice(title.selectionEnd).includes('\n') && title.scrollHeight <= (parseFloat(getComputedStyle(title).lineHeight) || 32) * 1.6)
+    );
+    if (e.key === 'Enter' || down) {
       e.preventDefault();
-      body.start();
+      body.start(down ? { front: true } : undefined);
     } else if (e.key === 'Escape') {
+      e.preventDefault();
       unnamed();
-      title.blur();
+      body.el.focus({ preventScroll: true });
     }
   });
-  title.addEventListener('blur', () => inTurn(() => rename(true)));
+  title.addEventListener('blur', () => { titleEdited = false; inTurn(() => rename(true)); });
   let chosen = false, waitingForWords = false;
   const hints = () => ({ template: begun?.template, cast: P.cast });
   async function relocate(folder, automatic = false) {
@@ -947,7 +965,7 @@ export async function note(P, at) {
   const locationWord = folderWord(() => P.folder, () => P.path, folder => {
     chosen = true;
     inTurn(async () => { await write(); await relocate(folder); });
-  }, { beside: P.beside, fresh: !P.path });
+  }, { beside: P.beside, fresh: !P.path, onOpenBar: f => P.showFolderInBar?.(f) });
   const rule = P.beside ? null : noteRule(P, () => rev);
   const worked = h('button', { type: 'button', class: 'ns-work', hidden: true, onmousedown: e => e.preventDefault(), onclick: () => P.work?.begin(), ...keyed('Alt K', 'Ask for work') }, 'Work');
   const inlineBacklinks = h('section', { class: 'ns-backlinks', 'aria-label': 'Linked from', hidden: true });
@@ -962,7 +980,7 @@ export async function note(P, at) {
     if (!pendingInlineBacklinks) return;
     const { backlinks, days } = pendingInlineBacklinks;
     pendingInlineBacklinks = null;
-    inlineBacklinks.replaceChildren(...backlinkList(backlinks, days, P.beside ? path => lead(path) : null));
+    inlineBacklinks.replaceChildren(...backlinkList(backlinks, days, P.beside ? path => lead(path) : null, P.beside?.day ? d => P.beside.day(d) : null));
   }
   const backCount = h('button', {
     type: 'button',
@@ -1209,6 +1227,23 @@ export async function note(P, at) {
         finder.step(e.shiftKey ? -1 : 1);
         return true;
       }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (k === 'z' || k === 'y') && !body.isOpen() && !menuOpen() && !document.getElementById('main')?.inert && !e.target?.closest?.('.nt-beside')) {
+        const t = e.target;
+        const inField = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+        if (!inField || (t === title && !titleEdited)) {
+          if (k === 'z' && !e.shiftKey) {
+            if (!body.atFirst()) {
+              body.undo(false);
+              return true;
+            }
+          } else if (k === 'y' || (k === 'z' && e.shiftKey)) {
+            if (body.canRedo?.()) {
+              body.undo(true);
+              return true;
+            }
+          }
+        }
+      }
       return false;
     };
     P.closeOne = () => {
@@ -1232,7 +1267,7 @@ export async function note(P, at) {
   P.stop.push(attachPictureDrop(scroll, {
     folder: () => P.folder,
     currentPath: () => P.path,
-    mark: () => body.mark(),
+    mark: opts => body.mark(opts),
     onInserted(saved, opts) {
       n.embeds = [
         ...(n.embeds || []),
@@ -1602,9 +1637,17 @@ function file(P, n) {
         await first;
         const now = await read().catch(() => '');
         if (!now || now === was) return;
-        const next = tableOf((was = now), name);
+        const expanded = shown?.dataset?.all === '1';
+        const focused = Boolean(shown?.contains(document.activeElement));
+        const wasMore = Boolean(document.activeElement?.matches?.('.md-more'));
+        const scrollLeft = shown?.scrollLeft || 0;
+        const scrollTop = leaf.scrollTop;
+        const next = tableOf((was = now), name, { all: expanded });
         shown.replaceWith(next);
         shown = next;
+        if (scrollLeft) next.scrollLeft = scrollLeft;
+        leaf.scrollTop = scrollTop;
+        if (focused) ((wasMore && next.querySelector('.md-more')) || next).focus({ preventScroll: true });
       };
     }
     else leaf.append(player(raw(P.path), name, P.stop));

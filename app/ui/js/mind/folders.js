@@ -10,6 +10,7 @@ import { putAway } from '../formula.js';
 import { hand } from '../hand.js';
 import { inSight as sightOf, putBack as toSight, recall } from '../in-sight.js';
 import { go, hrefFor, isAutoPicked, redraw, replace } from '../router.js';
+import { isFolded, revealRail } from '../rail.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { fold, holds, sameName, termsOf } from '../match.js';
@@ -64,7 +65,12 @@ export const hasDaybookEntries = () => A.memories.length > 0 || A.annotations.so
 // When Notes is still loading, read its first folder alongside the page. Only
 // the visit that asked for it can use the reply, and only until a change.
 let firstFolder = null;
+let activeMoveToastKey = null, moveToastHash = '', movingRouteSelf = false;
 on('route', () => {
+  if (!movingRouteSelf && activeMoveToastKey && location.hash !== moveToastHash) {
+    clearToast(activeMoveToastKey);
+    activeMoveToastKey = null;
+  }
   const r = state.route;
   if (firstFolder?.route === r) return;
   firstFolder = r?.surface === 'human-memory' && !r.arg && !levels.has('')
@@ -331,6 +337,7 @@ export const startMoving = (pathOrItems, isFolder = false, opts = {}) => {
   moving = items;
   movingFocusDest = !!opts.focusDest;
   movingQuery = '';
+  if (isFolded() && openPage?.col && !openPage.col.getClientRects().length) revealRail();
   redraw();
 };
 export const isMoving = () => moving != null;
@@ -785,7 +792,13 @@ export function column(P) {
   const pickableRows = () => [...P.col.querySelectorAll('.nc-tree a[data-id]'), ...P.page.querySelectorAll('.fp a.fp-row[data-id]')];
   P.syncSelection = () => {
     const n = selected.size;
+    const wasInPicked = pickedBar.contains(document.activeElement);
     pickedBar.hidden = !n || !!moving;
+    const topRow = P.col.querySelector('.nc-head > .nc-top:not(.nc-top-move)');
+    if (topRow) topRow.inert = !pickedBar.hidden;
+    if (wasInPicked && pickedBar.hidden && !moving) {
+      (P.col.querySelector('.nc-tree a[role="treeitem"]') || P.find)?.focus({ preventScroll: true });
+    }
     if (n) pickedCount.textContent = `${n} selected`;
     for (const el of pickableRows()) {
       const on = selected.has(el.dataset.id);
@@ -997,6 +1010,23 @@ export function column(P) {
     scored.sort((a, b) => a.rank - b.rank || counted.compare(a.name, b.name));
     destMatches = scored.slice(0, 40);
     if (destActive >= destMatches.length) destActive = 0;
+    const finishDestMove = destPath => {
+      const items = moving;
+      moving = null;
+      movingFocusDest = false;
+      movingQuery = '';
+      clearSelection();
+      const target = normFolder(destPath);
+      const movesOpenNote = Boolean(
+        P.path && items.some(it => (it.isFolder ? P.path === it.path || P.path.startsWith(it.path + '/') : it.path === P.path)),
+      );
+      if (movesOpenNote) {
+        viewFolder = target;
+        browsingInBar = false;
+        placed = false;
+      }
+      void moveMany(items, destPath, { stay: true });
+    };
     const paintDest = () => {
       if (!destMatches.length) {
         list.replaceChildren(h('p', { class: 'nc-none' }, 'No matching folders'));
@@ -1010,14 +1040,7 @@ export function column(P) {
               type: 'button',
               class: 'nc-dest-hit' + (idx === destActive ? ' on' : ''),
               'data-dest': c.path,
-              onclick: () => {
-                const items = moving;
-                moving = null;
-                movingFocusDest = false;
-                movingQuery = '';
-                clearSelection();
-                void moveMany(items, c.path, { stay: true });
-              },
+              onclick: () => finishDestMove(c.path),
             },
             h('span', { class: 'nc-t' }, c.name),
             c.trail ? h('span', { class: 'nc-in' }, c.trail) : null,
@@ -1029,6 +1052,7 @@ export function column(P) {
     paintDest();
     destInput._paint = paintDest;
   };
+  let putHereBtn = null;
   if (moving) {
     destInput = h('input', {
       class: 'nc-dest',
@@ -1074,11 +1098,22 @@ export function column(P) {
             movingFocusDest = false;
             movingQuery = '';
             clearSelection();
+            const target = normFolder(chosen.path);
+            const movesOpenNote = Boolean(
+              P.path && items.some(it => (it.isFolder ? P.path === it.path || P.path.startsWith(it.path + '/') : it.path === P.path)),
+            );
+            if (movesOpenNote) {
+              viewFolder = target;
+              browsingInBar = false;
+              placed = false;
+            }
             void moveMany(items, chosen.path, { stay: true });
           }
         }
       },
     });
+    const canPutNow = canDropInto(moving, viewFolder);
+    putHereBtn = b('Put it here', () => putHere(P), canPutNow ? 'main' : 'is-quiet');
   }
   const moveDestName = (dir = viewFolder) => (dir ? stem(dir) : 'Notes');
   const announceMoveHere = (dir = viewFolder) => {
@@ -1093,7 +1128,7 @@ export function column(P) {
           'div',
           { class: 'nc-top nc-top-move', role: 'group', 'aria-label': 'Move ' + moveLabel() + ' to ' + moveDestName(viewFolder) },
           h('span', { class: 'nc-moving' }, moveLabel()),
-          h('div', { class: 'nc-move-acts' }, b('Put it here', () => putHere(P), 'main'), b('Cancel', cancelMoving)),
+          h('div', { class: 'nc-move-acts' }, putHereBtn, b('Cancel', cancelMoving)),
         ),
         h('div', { class: 'nc-dest-wrap' }, destInput),
       )
@@ -1367,6 +1402,8 @@ export function column(P) {
     }
   }
 
+  P.openFolderInBar = target => enterFolder(target, { focusFirst: false });
+
   async function leaveFolder(target = parent(viewFolder), { focusReturned = true } = {}) {
     if (!viewFolder) return;
     const dest = normFolder(target);
@@ -1590,6 +1627,11 @@ export function column(P) {
     if (moving) {
       const mv = top.querySelector('.nc-top-move');
       if (mv) mv.setAttribute('aria-label', 'Move ' + moveLabel() + ' to ' + moveDestName(cur));
+      if (putHereBtn) {
+        const canPut = canDropInto(moving, cur);
+        putHereBtn.classList.toggle('main', canPut);
+        putHereBtn.classList.toggle('is-quiet', !canPut);
+      }
     }
     paintWay(cur);
     const day = state.route.arg || '',
@@ -2152,6 +2194,27 @@ export function column(P) {
     if (nextEl && nextEl !== topEl && bringElIntoSight(nextEl, { align: 'nearest' })) updateWindows();
     nextEl.focus({ preventScroll: true });
   });
+  P.showFolderInBar = async target => {
+    const dest = normFolder(target);
+    if (sought.trim()) {
+      sought = '';
+      P.find.value = '';
+      seek(false);
+    }
+    const prev = viewFolder;
+    viewFolder = dest;
+    browsingInBar = false;
+    returnFrom = '';
+    pendingSlide = prev === dest ? null : (dest && (!prev || dest.startsWith(prev + '/')) ? 'in' : 'out');
+    placed = false;
+    const rail = await import('../rail.js').catch(() => null);
+    if (rail?.isLeft?.() && rail?.isFolded?.()) rail.revealRail();
+    await draw();
+    if (!P.page.isConnected) return;
+    const active = P.path && normFolder(parent(P.path)) === dest ? flatIndex.find(x => x.id === P.path) : null;
+    if (active) focusLogical(active, { align: 'nearest' });
+    else (way.querySelector('.nc-here') || list.querySelector('.nc-tree a[role="treeitem"]'))?.focus({ preventScroll: true });
+  };
   P.redrawColumn = again => {
     if (again) forget();
     return draw();
@@ -2258,30 +2321,55 @@ async function folderMenu(P, button, targetFolder = viewFolder) {
     { label: 'Private', on: !at.allowAgents, act: () => mayRead(P, false, false, targetFolder) },
     { label: 'Agents may read', on: !!at.allowAgents, act: () => mayRead(P, true, false, targetFolder) },
     ...(shut ? [{ label: 'Agents may read all of it', act: () => mayRead(P, true, true, targetFolder) }] : []),
+    { label: 'Agent rules', act: () => openFolderRules(P, targetFolder) },
     null,
     { label: 'Move to the trash', act: () => throwAway(targetFolder, toFolder(parent(targetFolder))) },
   ].filter(x => x !== false), { label: 'This folder' });
 }
+async function openFolderRules(P, targetFolder) {
+  const target = normFolder(targetFolder);
+  if (target !== viewFolder) {
+    await P.openFolderInBar?.(target);
+  }
+  const rulesEl = P.col.querySelector('.project-rules');
+  if (rulesEl) rulesEl.dispatchEvent(new Event('rules:open'));
+}
 /** One line in the column to write a name on. */
 function nameIt(P, was, done, anchor, prepend = false) {
+  const returnTo = anchor?.querySelector?.('a, button') || null;
   const box = h('input', { class: 'nc-name', value: was, 'aria-label': 'Name' });
   if (anchor && prepend) anchor.prepend(box);
   else if (anchor) anchor.after(box);
   else (P.col.querySelector('.nc-tree') || [...P.col.querySelectorAll('.nc-day')].at(-1)).after(box);
   box.focus();
   box.select();
+  const giveBack = () => {
+    if (!nowhere()) return;
+    if (returnTo?.isConnected) returnTo.focus({ preventScroll: true });
+    else (P.col.querySelector('.nc-tree a.on') || P.col.querySelector('.nc-find') || P.page?.querySelector('.ns-title, .sheet'))?.focus({ preventScroll: true });
+  };
+  let closed = false;
+  const leave = () => {
+    if (closed) return;
+    closed = true;
+    box.remove();
+  };
   // Taking the box away takes the focus from it, so leaving is the one way out.
   box.addEventListener('keydown', e => {
     const v = box.value.trim();
     if (e.key === 'Enter') {
-      box.blur();
-      if (v && v !== was) done(v).catch(failed);
+      e.preventDefault();
+      leave();
+      if (v && v !== was) Promise.resolve(done(v)).then(giveBack, err => { failed(err); giveBack(); });
+      else giveBack();
     } else if (e.key === 'Escape') {
+      e.preventDefault();
       e.stopPropagation();
-      box.blur();
+      leave();
+      giveBack();
     }
   });
-  box.addEventListener('blur', () => box.remove());
+  box.addEventListener('blur', leave);
 }
 
 /** What you typed, as it can name a file. */
@@ -2448,13 +2536,39 @@ async function undoBatch(completed, { alreadyReverted = false } = {}) {
         if (nf !== null) { movedFolder = nf; folderHit = true; }
       }
     }
-    if (pathHit && cur.path !== movedPath) go(toNote(movedPath), { replace: true });
-    else if (!cur.path && folderHit && cur.folder !== movedFolder) go(toFolder(movedFolder), { replace: true });
-    else {
+    const shiftedBack = undone.some(m =>
+      (cur.path && (cur.path === m.to || cur.path.startsWith(m.to + '/'))) ||
+      (!cur.path && m.isFolder && (cur.folder === m.to || cur.folder?.startsWith(m.to + '/'))),
+    );
+    if (pathHit && cur.path !== movedPath) {
+      viewFolder = normFolder(parent(movedPath));
+      browsingInBar = false;
+      returnFrom = '';
+      go(toNote(movedPath), { replace: true });
+    } else if (!cur.path && folderHit && cur.folder !== movedFolder) {
+      viewFolder = normFolder(movedFolder);
+      browsingInBar = false;
+      returnFrom = '';
+      go(toFolder(movedFolder), { replace: true });
+    } else {
+      if ((pathHit || shiftedBack) && cur.path) {
+        viewFolder = normFolder(parent(cur.path));
+        browsingInBar = false;
+        returnFrom = '';
+      } else if (shiftedBack && !cur.path) {
+        viewFolder = normFolder(cur.folder);
+        browsingInBar = false;
+        returnFrom = '';
+      }
       await Promise.all([cur.redrawColumn?.(), cur.redrawFolder?.(), cur.redrawAside?.()]).catch(() => {});
     }
   }
   toast(failedErr ? 'Some items could not be put back.' : 'Put back.');
+  if (nowhere()) {
+    const find = document.querySelector('.nc-find');
+    const target = cur?.page?.querySelector('.ns-title, .sheet') || (find?.getClientRects().length && !find.closest('[inert]') ? find : null);
+    target?.focus({ preventScroll: true });
+  }
 }
 async function moveMany(items, destFolder, { stay = true, openMoved = false } = {}) {
   const here = openPage, startHash = location.hash, portraits = cast().catch(() => null);
@@ -2504,12 +2618,19 @@ async function moveMany(items, destFolder, { stay = true, openMoved = false } = 
     for (const p of [...patches].reverse()) revertMoveItem(p);
     openPage?.redrawColumn?.().catch(() => {});
     openPage?.redrawFolder?.().catch(() => {});
+    if (nowhere()) {
+      const find = document.querySelector('.nc-find');
+      (openPage?.page?.querySelector('.ns-title, .sheet') || (find?.getClientRects().length && !find.closest('[inert]') ? find : null))?.focus({ preventScroll: true });
+    }
     serverDone.then(() => {
       if (completed.length) void undoBatch(completed, { alreadyReverted: true });
     });
   };
   const myToast = ++toastGen;
-  toast(initialMsg, 12000, { label: 'Step back', run: onStepBack });
+  const moveToastKey = 'notes-move-' + myToast;
+  activeMoveToastKey = moveToastKey;
+  moveToastHash = location.hash;
+  toast(initialMsg, 12000, { label: 'Step back', run: onStepBack }, { key: moveToastKey });
 
   await enqueueOp(async () => {
     if (plan.length > 1) {
@@ -2600,9 +2721,18 @@ async function moveMany(items, destFolder, { stay = true, openMoved = false } = 
   if (anyFollowed) refresh().catch(e => console.error(e));
   // The note on screen takes its new name first: what it saves as it closes goes there.
   await openPage?.shift?.();
+  if (activeMoveToastKey === moveToastKey) moveToastHash = location.hash;
+  const goOwn = href => {
+    movingRouteSelf = true;
+    try { go(href, { replace: true }); }
+    finally {
+      movingRouteSelf = false;
+      if (activeMoveToastKey === moveToastKey) moveToastHash = location.hash;
+    }
+  };
   if (openMoved && completed.length === 1) {
     const only = completed[0];
-    if (location.hash === startHash && openPage?.page?.isConnected) go((only.isFolder ? toFolder : toNote)(only.to), { replace: true });
+    if (location.hash === startHash && openPage?.page?.isConnected) goOwn((only.isFolder ? toFolder : toNote)(only.to));
     else if (openPage && !openPage.shift) follow(openPage, only);
     else {
       openPage?.redrawColumn?.().catch(() => {});
@@ -2620,8 +2750,8 @@ async function moveMany(items, destFolder, { stay = true, openMoved = false } = 
         if (nf !== null) { movedFolder = nf; folderHit = true; }
       }
     }
-    if (pathHit && openPage.path !== movedPath) go(toNote(movedPath), { replace: true });
-    else if (!openPage.path && folderHit && openPage.folder !== movedFolder) go(toFolder(movedFolder), { replace: true });
+    if (pathHit && openPage.path !== movedPath) goOwn(toNote(movedPath));
+    else if (!openPage.path && folderHit && openPage.folder !== movedFolder) goOwn(toFolder(movedFolder));
     else if (!stay) drawnAgain();
     else {
       await Promise.all([openPage.redrawColumn?.(), openPage.redrawFolder?.(), openPage.redrawAside?.()]).catch(() => {});
@@ -2636,7 +2766,10 @@ async function moveMany(items, destFolder, { stay = true, openMoved = false } = 
       : `Moved ${completed.length} ${allNotes ? 'notes' : 'items'} to ${destLabel}.`;
     if (totalLinks) msg += ' ' + (totalLinks === 1 ? 'One link follows.' : `${totalLinks} ${anyBeyond ? 'pages' : 'notes'} link to it. Their links follow.`);
     if (failedErr) msg += ' Some could not be moved.';
-    toast(msg, 12000, { label: 'Step back', run: onStepBack });
+    if (activeMoveToastKey === moveToastKey) {
+      moveToastHash = location.hash;
+      toast(msg, 12000, { label: 'Step back', run: onStepBack }, { key: moveToastKey });
+    }
   }
   return completed;
 }
@@ -2656,7 +2789,11 @@ async function putHere(P) {
 /** The buttons for moving are gone: the keyboard goes to what stands in their place. */
 function drawnAgain() {
   redraw();
-  if (nowhere()) document.querySelector('.nc-find')?.focus({ preventScroll: true });
+  if (nowhere()) {
+    const find = document.querySelector('.nc-find');
+    if (find && find.getClientRects().length && !find.closest('[inert]')) find.focus({ preventScroll: true });
+    else openPage?.page?.querySelector('.ns-title, .sheet')?.focus({ preventScroll: true });
+  }
 }
 export async function throwAway(path, then) {
   const from = openPage, wasHash = location.hash;
@@ -2794,7 +2931,7 @@ const withoutMarks = s =>
     .replace(/!\[\[[^\]]*\.(?:png|jpe?g|gif|webp|avif|svg|bmp)(?:\|[^\]]*)?\]\]|!\[[^\]]*\]\([^)]*\)/gi, '') // a picture
     .replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (all, target, shown) => shown || target.replace(/^.*\//, '').replace(/#\^?/, ' › ').replace(/^ › /, '')) // as the page names it
     .replace(/\[([^\]]+)\]\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*(?:\s"[^"]*")?(?:\)|$)/g, '$1')
-    .replace(/,?\s*(?:!\[|\[\[|(?<!(?:^|\n)[\p{L}\w-]+:[ \t]*)\[)[^\]]*$/u, '') // a link the opening was cut off in; tags: [one, two is none
+    .replace(/,?\s*(?:!\[|\[\[|(?<!(?:^|\n)[\p{L}\w-]+(?:[ \t]+[\p{L}\w-]+)*:[ \t]*)\[)[^\]]*$/u, '') // a link the opening was cut off in; tags: [one, two and my tags: [one, two are none
     .replace(/^[^]*$/, tabled)
     .replace(/^[ \t]*(?:(?:[-*+]|\d+[.)]|#{1,6}|>)(?:[ \t]+|$)(?:\[[ xX/-]\](?:[ \t]+|$)|\[![\w-]+\][+-]?[ \t]*)?)+/gm, '')
     .replace(/\s*\n\s*/g, ' ')

@@ -51,6 +51,7 @@ for (const id of ['pixelfield', 'murmuration'])
     url: () => `graphs/${id}/index.html?embed=1&hosted=1${isNight() ? '&theme=night' : ''}`,
     told: () => G.post({ type: 'graph.control', op: 'late', on: isNight() }, id),
   });
+GRAPHS.atlas.told = () => G.post({ type: 'graph.control', op: 'late', on: isNight() }, 'atlas');
 
 /** The picture the graph has on: the one an agent put there, or yours; or null. */
 const on = () => hand.layout.laid.worn || worn();
@@ -145,6 +146,10 @@ function ensureHost() {
       veil.querySelector('.gv-pic')?.remove();
       shown = null;
     }
+    if (G.shown && G.gid === 'atlas' && G.ready) {
+      G.post({ type: 'graph.control', op: 'late', on: isNight() }, 'atlas');
+      room('atlas');
+    }
   });
   addEventListener('resize', () => { if (G.shown) { place(); room(); } });
   heed('rail:layout', () => { if (G.shown) { place(); room(); } });
@@ -165,8 +170,8 @@ function tellLight(gid) {
 }
 function load(gid) {
   ensureHost();
-  // The light changed since it was last told.
-  if (G.frames[gid]?.ready && G.frames[gid].url !== GRAPHS[gid].url()) tellLight(gid);
+  // The light or theme may have changed since this frame was last told.
+  if (G.frames[gid]?.ready && (gid === 'atlas' || G.frames[gid].url !== GRAPHS[gid].url())) tellLight(gid);
   if (G.gid === gid && G.frame) return veiled(gid);
   const old = G.gid;
   if (old && old !== gid && G.frames[old]) {
@@ -295,10 +300,41 @@ function openNode(hash, id, message = {}) {
   putDown();
   go(hash);
 }
+const cornerKeep = stage => {
+  if (!stage) return [];
+  const boxes = [];
+  const add = el => {
+    if (!el || el.hidden) return;
+    const cs = getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) <= 0.05) return;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return;
+    const l = Math.floor(r.left - stage.left - 8);
+    const t = Math.floor(r.top - stage.top - 6);
+    const right = Math.ceil(r.right - stage.left + 8);
+    const b = Math.ceil(r.bottom - stage.top + 6);
+    if (right > 0 && b > 0 && l < stage.width && t < stage.height) boxes.push([l, t, right, b]);
+  };
+  const root = document.documentElement;
+  if (root.dataset.nav === 'left' && root.dataset.railFolded === 'true' && root.dataset.railPeek !== 'true') {
+    add(document.getElementById('rail-corner'));
+  }
+  add(document.getElementById('stamp'));
+  add(document.querySelector('.gfoot'));
+  return boxes;
+};
 const room = gid => {
   const stage = document.querySelector('.graph-stage')?.getBoundingClientRect(),
     foot = document.querySelector('.gfoot')?.getBoundingClientRect();
-  G.post({ type: 'graph.control', op: 'room', right: card ? card.room() : 0, bottom: foot?.height ? Math.ceil(stage.bottom - foot.top) + 4 : 64, line: foot?.height ? Math.ceil(foot.right - stage.left) + 4 : 0, night: isNight() }, gid);
+  G.post({
+    type: 'graph.control',
+    op: 'room',
+    right: card ? card.room() : 0,
+    bottom: foot?.height ? Math.ceil(stage.bottom - foot.top) + 4 : 64,
+    line: foot?.height ? Math.ceil(foot.right - stage.left) + 4 : 0,
+    night: isNight(),
+    keep: cornerKeep(stage),
+  }, gid);
 };
 const graphRest = () => {
   const which = document.querySelector('.gfoot-which');
@@ -386,10 +422,17 @@ function atFirst(gid) {
   const light = document.documentElement.dataset.light === 'night' ? 'night' : 'day';
   const key = `last-${gid}-${theme}-${light}`;
   const waits = () => G.gid === gid && !G.frames[gid]?.ready && !shown;
-  const byName = () => waits() && gid !== 'atlas' && (veil.querySelector('.gv-name').textContent = GRAPHS[gid].name);
+  const byName = () => waits() && (gid === 'atlas' ? counted() : (veil.querySelector('.gv-name').textContent = GRAPHS[gid].name));
   const pre = gid === 'atlas' ? atlasPreload : null;
-  return firstSight().then(m => m.show(veil, gid, waits, src => shows({ plain: true, id: key }, src), pre)).then(there => there || byName(), byName);
+  return firstSight().then(m => m.show(veil, gid, waits, src => shows({ plain: true, id: key }, src), pre)).then(there => (there && gid !== 'atlas') || byName(), byName);
 }
+/** Your notes are still being read, and nothing can be drawn before: how far that is. */
+function counted() {
+  const slot = document.getElementById('reading-files');
+  if (!slot || slot.hidden || !veil || G.gid !== 'atlas' || G.frames.atlas?.ready || shown || veil.querySelector('.gv-sketch')) return;
+  veil.querySelector('.gv-name').textContent = slot.textContent;
+}
+heed('search:reading', () => queueMicrotask(counted)); // the bar has its count by then
 /** Keeps what it looks like now that it is drawn, if it is as it always opens. */
 function keepLook(gid, rec) {
   if (isTrying()) return;
@@ -504,6 +547,7 @@ async function markReady(gid) {
   }
   if (G.shown && !pressed) find?.replay?.(); // what was pressed on the sketch goes before what was typed in Find
   keepLook(gid, rec);
+  if (old && gid === 'atlas' && G.shown) scheduleChange(null); // what came while it was on its way
 }
 
 // Keys inside the graph: the shell's own keys still work there (Back, places, help, hold U).
@@ -599,13 +643,14 @@ function forwardKeys(win) {
 G.show = function (gid) {
   ensureHost();
   G.shown = true; cover(searching());
+  place();
   load(gid);
   const rec = G.frames[gid], going = rec?.ready && dress(gid, rec);
   if (going) {
     host.dataset.state = 'loading';
     going.then(() => { if (G.frame === rec.frame && !rec.dead && !rec.dressing) host.dataset.state = 'ready'; });
   }
-  requestAnimationFrame(place); place();
+  requestAnimationFrame(place);
   if (G.ready) {
     room(gid);
     if (gid === 'atlas') G.post({ type: 'graph.control', op: 'shown' }, gid);
@@ -660,6 +705,7 @@ export function recentGraphs() {
 const GRAPH_KINDS = new Set(['note-doc', 'note-file', 'work', 'text', 'annotation', 'manuscript', 'memory', 'discovery']);
 const QUIET_MS = 350;
 const BURST_INTERVAL = 2400;
+const LONG_WAIT = 120000; // an Atlas that has not come by then is asked for again
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 let old = false;
 let written = null; // whether there is a note of yours: asked when there is nothing else to draw
@@ -824,6 +870,11 @@ function flushChange() {
     days?.again();
     // Safety release if iframe never answers (e.g. hidden mid-update).
     setTimeout(() => { if (updateInFlight && Date.now() - lastUpdateAt >= 8000) finishLiveUpdate(); }, 8500);
+    return;
+  }
+  // The Atlas is still on its way: what it is given then has this news, or takes it in as soon as it stands. Begun anew it would only come later.
+  if (open === 'atlas' && rec && !rec.dead && Date.now() - rec.at < LONG_WAIT) {
+    old = true;
     return;
   }
   // Older drawings (or a still-loading frame): defer while card/Ask is open or you have zoomed/panned away, else soft double-buffered swap.
