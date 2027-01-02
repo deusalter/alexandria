@@ -156,10 +156,11 @@ export function mount(host, route, ctx) {
     anchored = { top: view.scrollDOM.scrollTop, from, off };
     dressing = true;
     const textChanged = measure();
-    const rest = () => { if (from > st().doc.length) return; view.scrollDOM.scrollTop = view.lineBlockAt(from).top + inset() + off * geo.line; anchored = { top: view.scrollDOM.scrollTop, from, off }; if (uncut) keepHeadingInView(); };
+    const rest = () => { if (from > st().doc.length) return; const target = view.lineBlockAt(from).top + inset() + off * geo.line; if (Math.abs(target - view.scrollDOM.scrollTop) >= 1) view.scrollDOM.scrollTop = target; anchored = { top: view.scrollDOM.scrollTop, from, off }; if (uncut) keepHeadingInView(); };
     if (textChanged) {
       view.requestMeasure();
-      view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'start', yMargin: 0 }) });
+      if (from < view.viewport.from || from > view.viewport.to) view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'start', yMargin: 0 }) });
+      // At once, not only with the next frame: a press in between would find the words of another place under it.
       if (shown()) { view.coordsAtPos(from); rest(); }
     }
     cancelAnimationFrame(dressFrame);
@@ -177,7 +178,7 @@ export function mount(host, route, ctx) {
     });
   }
   // Where the page is on its way to, until it is there: a face or a new width that comes in between does not lead it back.
-  let aimed = null, aiming = 0, glances = 0;
+  let aimed = null, aiming = 0, glances = 0, dressFrame = 0;
   function aim(a, more = 2) { aimed = a; glances = more; cancelAnimationFrame(aiming); const soon = (n) => { aiming = requestAnimationFrame(() => { if (dead) return; if (n) return soon(n - 1); if (!shown()) return; if (glances && missed(a.pos)) { view.dispatch({ effects: EditorView.scrollIntoView(Math.min(a.pos, st().doc.length), a.how) }); return aim(a, glances - 1); } aimed = null; anchored = { ...stood(), top: view.scrollDOM.scrollTop }; }); }; soon(2); }
   // The editor lets a way go when it cannot measure the place at that moment, as while the letters are being changed: then once more, unless you have turned the wheel yourself since.
   const missed = (pos) => { const r = view.coordsAtPos(Math.min(pos, st().doc.length)), b = view.scrollDOM.getBoundingClientRect(); return !r || r.bottom < b.top || r.top > b.bottom; };
@@ -206,10 +207,31 @@ export function mount(host, route, ctx) {
   const goals = () => { const a = ctx.aim?.(ms.id), m = draft.meta; return { words: a?.words || m.targetWords || null, until: (a?.words && a.until) || m.targetDate || null, day: a?.day || m.dayTarget || null, hand: a }; };
   // What an agent laid here and you leave as it is becomes yours with what you change.
   const want = (what) => { const { words, until, day, hand } = goals(); return draft.patch({ ...(hand && { targetWords: words, targetDate: until, dayTarget: day }), ...what }).then(() => { ctx.aimed?.(ms.id); noteDay(); tell(); }); };
-  // What you wrote today by hand, as the archive counts it. It is asked only while somebody wants to know.
-  let written = null, asking = 0; const counts = () => { const g = goals(); return !!(contents?.open || g.day || (g.words && g.until)); };
-  function noteDay(wait = 0) { clearTimeout(asking); if (!dead && counts()) asking = setTimeout(async () => { const k = date(); try { const { days, words } = await draft.days(k), d = days.find((x) => x.day === k), came = Object.values(d?.came || {}).reduce((a, b) => a + b, d?.elsewhere || 0), hand = (d?.written || 0) + (d?.untold?.added || 0); written = { day: k, n: hand, began: words - (hand + came - (d?.out || 0) - (d?.untold?.out || 0)) }; } catch { written = null; } if (!dead) { tell(); contents?.sums(); } }, wait); }
-  const today = () => (written?.day === date() ? written.n : null);
+  // What you wrote today by hand, as the archive counts it. Live edits move the count at once; saves reconcile it with the archive.
+  let written = null, asking = 0, handDay = '', handAdded = 0, savingHand = 0, savedHand = 0, prevTotal = null;
+  const counts = () => { const g = goals(); return !!(contents?.open || g.day || (g.words && g.until)); };
+  const resetHandIfNewDay = () => { const k = date(); if (handDay !== k) { handDay = k; handAdded = savingHand = savedHand = 0; } };
+  function noteDay(wait = 0) { clearTimeout(asking); if (!dead && counts()) asking = setTimeout(async () => { resetHandIfNewDay(); const k = date(), at = savedHand; try { const { days, words } = await draft.days(k), d = days.find((x) => x.day === k), came = Object.values(d?.came || {}).reduce((a, b) => a + b, d?.elsewhere || 0), hand = (d?.written || 0) + (d?.untold?.added || 0); written = { day: k, n: hand, at, began: words - (hand + came - (d?.out || 0) - (d?.untold?.out || 0)) }; } catch { written = null; } if (!dead) { tell(); contents?.sums(); } }, wait); }
+  const today = () => { if (written?.day !== date()) return null; resetHandIfNewDay(); return Math.max(0, written.n + (handAdded - written.at)); };
+  function trackToday(u) {
+    const nowTotal = total();
+    const prev = prevTotal;
+    prevTotal = nowTotal;
+    if (prev === null || !u.docChanged) return;
+    resetHandIfNewDay();
+    const delta = nowTotal - prev;
+    if (!delta) return;
+    const trs = (u.transactions || []).filter((t) => t.docChanged);
+    if (!trs.length) return;
+    const isWholeOnly = trs.every((t) => ['input.quote', 'suggestion.take', 'input.replace', 'structure.kept', 'undo', 'redo'].some((ev) => t.isUserEvent(ev)));
+    if (isWholeOnly) return;
+    const isLargePaste = delta >= 250 && trs.every((t) => t.isUserEvent('input.paste') || t.isUserEvent('input.drop'));
+    if (isLargePaste) return;
+    const isHand = trs.some((t) => t.isUserEvent('input') || t.isUserEvent('delete'));
+    if (!isHand) return;
+    if (delta > 0) handAdded += delta;
+    else handAdded = Math.max(written?.day === date() ? written.at - written.n : 0, handAdded + delta);
+  }
   /** So many words today: what you set, or the share of what is left until your day, which stands still while you write. */
   function share() { const g = goals(); if (g.day) return g.day; if (!g.words || !g.until || written?.day !== date()) return null; const days = Math.round((Date.parse(g.until) - Date.parse(written.day)) / 864e5) + 1, left = g.words - written.began; return days > 0 && left > 0 ? Math.ceil(left / days) : null; }
   const num = (n) => n.toLocaleString('en');
@@ -609,7 +631,7 @@ export function mount(host, route, ctx) {
       return false;
     }
     if (k === 'alt+arrowleft' && !optionWrites(e) && !history.state?.besideNote && goBack()) return true;
-    const back = e.shiftKey && (k === 'f3' || k === 'mod+g'); if (!doing[k] || (e.shiftKey && !back && k !== 'alt+a') || (k === 'mod+enter' && !view.hasFocus)) return false; desk?.pictures.back(); doing[k](back); return true;   // a chapter begins where you write; in a panel or a note the same keys are theirs
+    const back = e.shiftKey && (k === 'f3' || k === 'mod+g'); if (!doing[k] || (e.shiftKey && !back) || (k === 'mod+enter' && !view.hasFocus)) return false; desk?.pictures.back(); doing[k](back); return true;   // a chapter begins where you write; in a panel or a note the same keys are theirs
   }
   let tabbed = false; const onKey = (e) => { if (parked) return; tabbed = e.key === 'Tab'; if (!e.defaultPrevented && key(e)) { e.preventDefault(); e.stopImmediatePropagation(); } }; document.addEventListener('keydown', onKey, true);
 
@@ -631,8 +653,9 @@ export function mount(host, route, ctx) {
     keepUp(u);
     if ((asked || days?.open || versions?.covers) && u.transactions.some(seen)) uncover();
     if (u.docChanged && draft && chapterless()) queueMicrotask(aChapter); // an undo history kept from before it was so
+    if (u.docChanged) trackToday(u);
     draft.changed(u); draftVoice?.changed(u); if (aloud && !drawing) drawing = requestAnimationFrame(() => { drawing = 0; if (!dead) aloud.draw(); }); sides?.update(u); if (view && u.selectionSet) atName(); if (u.transactions.some((t) => t.scrollIntoView)) aim({ pos: st().selection.main.head, how: { y: 'nearest', yMargin: u.transactions.some((t) => t.isUserEvent('structure')) ? 96 : 5 } }); if (u.docChanged || u.selectionSet) { const s = now(); if (s && s.end - s.body < 60000) tellFoot(); tell(); }
-    if (u.docChanged) { contents?.later(); find?.later(); if (u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete') || t.isUserEvent('undo') || t.isUserEvent('redo'))) { wrote(); voicePage?.wrote(); } }
+    if (u.docChanged) { contents?.later(); if (contents?.open) contents.sums(); find?.later(); if (u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete') || t.isUserEvent('undo') || t.isUserEvent('redo'))) { wrote(); voicePage?.wrote(); } }
     if (type.held && u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete') || (t.isUserEvent('select') && !t.isUserEvent('select.pointer')))) requestAnimationFrame(() => !dead && !find.open && hold());
   }
   // Words are kept chapter by chapter, so there is always one: the first is not yours to undo.
@@ -644,7 +667,7 @@ export function mount(host, route, ctx) {
     shut(null); wake(); noteAside('beside'); besides(() => beside.bring({ note: path }, typeof s === 'string' ? undefined : s)); press(buttons.beside, true); store.set('beside.' + ms.id, true);
   }
   async function start() {
-    measure(); draft = await openDraft(ms.id, { api: ctx.api, local: ctx.local, initialDraft: ctx.initialDraft, apply: (s) => view.dispatch(s), onTrouble: (t) => { hush(); if (!t) ctx.announce?.('Saved.'); }, onMeta: (m, others) => { if (named.textContent !== m.title) { named.textContent = m.title; if (view) { view.dispatch({ effects: RENAMED.of(null) }); tell(); } } if (draftVoice) draftVoice.title = m.title; ctx.kept?.(m); if (others) contents?.later(); }, onKept: () => ctx.unsaved?.(), onSaved: () => { noteDay(1200); desk?.asked?.kept(); }, meet: (...a) => desk?.asked?.meet(...a) ?? null, onOutside: () => say('A chapter was changed somewhere else. Both texts are kept.') }); if (dead) return draft.close();
+    measure(); draft = await openDraft(ms.id, { api: ctx.api, local: ctx.local, initialDraft: ctx.initialDraft, apply: (s) => view.dispatch(s), onTrouble: (t) => { hush(); if (!t) ctx.announce?.('Saved.'); }, onMeta: (m, others) => { if (named.textContent !== m.title) { named.textContent = m.title; if (view) { view.dispatch({ effects: RENAMED.of(null) }); tell(); } } if (draftVoice) draftVoice.title = m.title; ctx.kept?.(m); if (others) contents?.later(); }, onKept: () => ctx.unsaved?.(), onSaving: () => { resetHandIfNewDay(); savingHand = handAdded; }, onSaved: () => { savedHand = savingHand; noteDay(150); desk?.asked?.kept(); }, meet: (...a) => desk?.asked?.meet(...a) ?? null, onOutside: () => say('A chapter was changed somewhere else. Both texts are kept.') }); if (dead) return draft.close();
     desk = ctx.desk?.({ showNote, id: ms.id, root, essay, view: () => view, meta: () => draft.meta, patch: (what) => draft.patch(what), say, hush, saying: () => foot.classList.contains('saying'), words, announce: ctx.announce, printed: () => sides?.soon(), width: leftRoom, scale: () => geo.scale, see: (pos) => go(pos, { focus: false }), readAt, open: (what, more) => toggle(what, null, more), closed: (from, what = 'sources') => { press(buttons[what], false); refocus(from); }, onAskOpen: () => noteAside('ask'), dock, narrow: () => geo.narrow, sides: () => sides, save: () => draft.save(), follow: () => draft.check(true), title: (n) => { const s = n && sectionOf(st(), 'chapter', n); return s ? nameOf(s) : draft.meta.title || ms.title; }, worked: (n) => { const label = 'Ask' + (n ? ' ' + n : ''); if (buttons.ask.textContent !== label) { buttons.ask.textContent = label; roomy(); } }, to: (pos) => { sides?.still(); go(pos); }, told: (n) => { const hide = !n, label = n === 1 ? '1 edit' : `${n} edits`; if (buttons.suggest.hidden !== hide || buttons.suggest.textContent !== label) { buttons.suggest.hidden = hide; buttons.suggest.textContent = label; roomy(); } } }); await desk?.pictures.learn(draft.doc); if (dead) return;
     plans = makePlanCards({ msId: ms.id, api: ctx.api, draft, view: () => view, say, onOpen: () => { cancelAnimationFrame(aiming); cancelAnimationFrame(dressFrame); dressFrame = 0; dressing = false; aimed = null; anchored = null; }, scrollTo: (pos) => { const a = { pos, how: { y: 'start', yMargin: 48 } }; view.dispatch({ effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); }, onPlansChange: () => contents?.later(), onReturnFocus: () => view?.focus() });
     ed = makeEditor({ parent: run, doc: draft.doc, undo: draft.undo, newN: () => draft.newN(), curl: type.curl, lang: ms.lang || 'en', label: over, unnamed: generic, titled, refs, cites: (state) => desk?.printed?.all(state), picture: desk?.pictures.draw, follow, onChange: update, extensions: [hits, clear, lone, plans.ext, desk?.extensions || [], blank(() => draft.meta)] }); view = ed.view;
@@ -687,7 +710,7 @@ export function mount(host, route, ctx) {
       versions: fetched(() => import('./versions.js'), (m) => { versions = m.makeVersions({ ...room, onClose: out('versions') }); }),
       days: fetched(() => import('./days.js'), (m) => { days = m.makeDays({ host: page, num, scale: () => ctx.scale?.() || 1, load: async () => { await draft.save(); const got = await draft.days(), { words } = goals(); return { ...got, target: words ? { left: Math.max(0, words - got.words) } : null }; }, foot: (...t) => { root.classList.toggle('dayed', t.length > 0); if (t.length) told(...t); else tell(); }, open: (day, n) => toggle('versions', null, { day, n, back: () => toggle('days', null, day) }), onClose: out('days') }); }),
     };
-    await draft.start(st()); if (dead) return; if (!parked) plans.load(); speaking(); const wrote = stands(store.get(WROTE, null)), was = stands(store.get(PLACE, null)); if (!parked) { landing(route, false); if ((!route.arg || !route.arg.includes('/')) && now()?.kind === 'chapter') ctx.replace?.(`#studio/${ms.id}/${two(now().n)}`, { state: { n: now().n, kind: now().kind, at: Math.max(0, st().selection.main.head - now().pos) } }); } mine = wrote === null ? 0 : 40; left = wrote ?? was ?? st().selection.main.head; noteDay(300); aloud?.start(); sides.dress(); sides.place(); paint(); tell(); if (!parked && desk && !deskStarted) { deskStarted = true; desk.start(); } ctx.opened?.(sides.P); arranged(); if (!parked && beside && store.get('beside.' + ms.id, false) && host.clientWidth >= 1000 * (ctx.scale?.() || 1)) { noteAside('beside'); beside.show(null, false); press(buttons.beside, true); } view.scrollDOM.addEventListener('scroll', onScroll, { passive: true }); for (const by of ['wheel', 'touchmove']) view.scrollDOM.addEventListener(by, () => { glances = 0; }, { passive: true }); if (draft.trouble) hush(); if (!parked) (window.requestIdleCallback || setTimeout)(soon); if (!parked) firstWords(view, ms, store, entitle);
+    await draft.start(st()); if (dead) return; prevTotal = total(); if (!parked) plans.load(); speaking(); const wrote = stands(store.get(WROTE, null)), was = stands(store.get(PLACE, null)); if (!parked) { landing(route, false); if ((!route.arg || !route.arg.includes('/')) && now()?.kind === 'chapter') ctx.replace?.(`#studio/${ms.id}/${two(now().n)}`, { state: { n: now().n, kind: now().kind, at: Math.max(0, st().selection.main.head - now().pos) } }); } mine = wrote === null ? 0 : 40; left = wrote ?? was ?? st().selection.main.head; noteDay(0); aloud?.start(); sides.dress(); sides.place(); paint(); tell(); if (!parked && desk && !deskStarted) { deskStarted = true; desk.start(); } ctx.opened?.(sides.P); arranged(); if (!parked && beside && store.get('beside.' + ms.id, false) && host.clientWidth >= 1000 * (ctx.scale?.() || 1)) { noteAside('beside'); beside.show(null, false); press(buttons.beside, true); } view.scrollDOM.addEventListener('scroll', onScroll, { passive: true }); for (const by of ['wheel', 'touchmove']) view.scrollDOM.addEventListener(by, () => { glances = 0; }, { passive: true }); if (draft.trouble) hush(); if (!parked) (window.requestIdleCallback || setTimeout)(soon); if (!parked) firstWords(view, ms, store, entitle);
     if (!parked) {
       if (route.query?.get?.('line') || route.query?.get?.('at')) clearTableTyping();
       else consumeTableTyping(view, ms.id, now()?.n);

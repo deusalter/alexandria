@@ -43,6 +43,7 @@ import { formerRefs } from '../notes/moved-outside.mjs';
 import { closedNames, definitionsIn, hideClosedNames, withoutNames } from '../memory/closed-names.mjs';
 import { besideABook } from '../../ui/desk/proposed-place.js';
 import { asGiven, stillQuoted, withoutNotes } from '../memory/as-given.mjs';
+import { noteArchiveOpeningSync } from '../sync/archive-meta.mjs';
 
 const PROTOCOL_VERSIONS = ['2025-03-26', '2024-11-05'];
 /** It does not repeat what was asked for: a private name would be hidden in it, and that tells that there is one. */
@@ -261,6 +262,7 @@ function toolResult(payload, { isError = false } = {}) {
  */
 export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude', external = false, cwd = process.cwd() } = {}) {
   const resolvedArchiveDir = path.resolve(archiveDir);
+  noteArchiveOpeningSync(resolvedArchiveDir);
   const canonicalAgent = normalizeAgentId(agent) || 'claude';
   const isExternal = Boolean(external);
   const grant = !isExternal && instructions?.grant;
