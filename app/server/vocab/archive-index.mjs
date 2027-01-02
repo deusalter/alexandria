@@ -1,8 +1,10 @@
 import { realQuote } from '../agents/quotes.mjs';
 import { loadArchive } from '../archive.mjs';
+import { bookAllowance } from '../memory/book-left-out.mjs';
 import { exclusionsForAgents, loadArchiveExclusionMap, matchExclusion, passageRule } from '../memory/privacy.mjs';
 import { listAllowedLinkedNotes, readAllowedLinkedNote } from '../memory/linked-notes.mjs';
 import { asGiven } from '../memory/as-given.mjs';
+import { novelOfNote } from '../team/novel.mjs';
 import { given as bare } from '../../ui/desk/withheld.js';
 import { compareNoteOrder } from '../../ui/studio/living.js';
 
@@ -296,7 +298,7 @@ function createIndexApi(byRef, textBlocks, workAndManuscriptIds, chapterIds, tex
  * library.group, or desk.set.
  */
 /** given: takes each line as `{ text, work }`, work being the book whose own words it has; without one it may be the person's. The app's headings are left out. */
-export async function buildArchivePromptContext(archiveDir, { place = 'reader', state = null, maxChars = 14500, given = null, knowsCtx = null } = {}) {
+export async function buildArchivePromptContext(archiveDir, { place = 'reader', state = null, maxChars = 14500, given = null, knowsCtx = null, leftOutWorkId = null } = {}) {
   const [archive, exclusions] = await Promise.all([
     loadArchive(archiveDir).then(asGiven),
     exclusionsForAgents(archiveDir),
@@ -304,9 +306,56 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
   const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
   const isExcluded = (ref, meta) =>
     exclusions.items.length > 0 && Boolean(matchExclusion(exclusions, ref, meta, archiveMap));
+  const openTextId = state?.openText?.id || null;
+  const openText = openTextId ? archive.texts.find((t) => t.id === openTextId) : null;
+
+  const validWorkOrMs = (v) => {
+    if (typeof v !== 'string') return null;
+    const m = /^(w-[a-z0-9._-]+|ms-[a-z0-9._-]+)/i.exec(v.trim());
+    return m ? m[1] : null;
+  };
+  let scopedWorkId = validWorkOrMs(leftOutWorkId)
+    || validWorkOrMs(knowsCtx?.workId)
+    || validWorkOrMs(knowsCtx?.manuscriptId)
+    || validWorkOrMs(state?.workId)
+    || validWorkOrMs(state?.manuscriptId)
+    || validWorkOrMs(state?.openText?.workId)
+    || validWorkOrMs(state?.openText?.manuscriptId)
+    || validWorkOrMs(openText?.workId)
+    || validWorkOrMs(openTextId);
+  if (!scopedWorkId && typeof openTextId === 'string' && openTextId.startsWith('note:')) {
+    scopedWorkId = validWorkOrMs(await novelOfNote(archiveDir, openTextId.slice(5).trim()).then((r) => r?.novel?.id || null).catch(() => null));
+  }
+  if (!scopedWorkId && typeof state?.openNote === 'string' && state.openNote.trim()) {
+    const rel = state.openNote.trim().replace(/^note:/, '');
+    scopedWorkId = validWorkOrMs(await novelOfNote(archiveDir, rel).then((r) => r?.novel?.id || null).catch(() => null));
+  }
+  if (!scopedWorkId && place === 'reader') scopedWorkId = validWorkOrMs(state?.lastOpen?.book?.id);
+  if (!scopedWorkId && place === 'studio') scopedWorkId = validWorkOrMs(state?.lastOpen?.manuscript?.id);
+
+  const scopedAllow = scopedWorkId ? await bookAllowance(archiveDir, scopedWorkId).catch(() => null) : null;
+  const hasScopedLeftOut = Boolean(scopedAllow && scopedAllow.leftOutList.length > 0);
   const knowsWorkId = knowsCtx?.isBook ? knowsCtx.workId : null;
   const knowsHorizon = knowsCtx?.isBook ? knowsCtx.horizon : null;
   const knowsLeftOut = new Set(Array.isArray(knowsCtx?.leftOutRefs) ? knowsCtx.leftOutRefs : []);
+  const isLeftOut = (ref, kind = 'chapter', itemWorkId = null) => {
+    const r = typeof ref === 'string' ? ref.trim() : '';
+    if (knowsWorkId && (!itemWorkId || itemWorkId === knowsWorkId)) {
+      if (r && knowsLeftOut.has(r)) return true;
+      if (kind === 'note' && knowsLeftOut.has('kind:notes')) return true;
+    }
+    if (!hasScopedLeftOut) return false;
+    if (kind === 'note' || r.startsWith('note:')) {
+      if (itemWorkId && itemWorkId !== scopedWorkId) return false;
+      return !scopedAllow.mayGo(r, 'note');
+    }
+    const belongsToScope = (itemWorkId && itemWorkId === scopedWorkId)
+      || r === scopedWorkId
+      || r.startsWith(`${scopedWorkId}/`)
+      || (!itemWorkId && scopedWorkId.startsWith('ms-') && r.startsWith('ms-'));
+    if (!belongsToScope) return false;
+    return !scopedAllow.mayGo(r || scopedWorkId, kind);
+  };
   const knowsChapterIdx = new Map((Array.isArray(knowsCtx?.chapters) ? knowsCtx.chapters : []).map((c, i) => [c.id, i]));
   const knowsHorizonBlocks = Array.isArray(knowsCtx?.horizonChapter?.blocks) ? knowsCtx.horizonChapter.blocks : [];
   const knowsHorizonBlockIdx = new Map(knowsHorizonBlocks.map((b, i) => [b?.id, i]));
@@ -337,14 +386,12 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
   };
 
   // Prioritize the open chapter's blocks first so page.fold sees every block in long chapters.
-  const openTextId = state?.openText?.id || null;
-  const openText = openTextId ? archive.texts.find((t) => t.id === openTextId) : null;
-  if (openText && !isExcluded(openText.id, { workId: openText.workId, textId: openText.id, kind: 'text' }) && !beyondKnowsHorizon(openText.workId, openText.id) && !(knowsWorkId === openText.workId && knowsLeftOut.has(openText.id))) {
+  if (openText && !isExcluded(openText.id, { workId: openText.workId, textId: openText.id, kind: 'text' }) && !beyondKnowsHorizon(openText.workId, openText.id) && !isLeftOut(openText.id, 'chapter', openText.workId)) {
     const allBlocks = (openText.blocks || []).filter(
       (b) =>
         !isExcluded(b.id, { workId: openText.workId, textId: openText.id, kind: 'block' }) &&
         !beyondKnowsHorizon(openText.workId, openText.id, b.id) &&
-        !(knowsWorkId === openText.workId && knowsLeftOut.has(b.id))
+        !isLeftOut(b.id, 'chapter', openText.workId)
     );
     const openBudget = Math.floor(maxChars * 0.72);
     const idOverhead = openText.id.length + 10;
@@ -365,7 +412,7 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
           t.workId === openText.workId &&
           !isExcluded(t.id, { workId: t.workId, textId: t.id, kind: 'text' }) &&
           !beyondKnowsHorizon(t.workId, t.id) &&
-          !(knowsWorkId === t.workId && knowsLeftOut.has(t.id))
+          !isLeftOut(t.id, 'chapter', t.workId)
       );
       if (siblingTexts.length > 1) {
         push(`Chapters of open book (${openText.workId}):`, maxChars, APP);
@@ -375,7 +422,7 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
               blockPlainText(b).trim().length > 10 &&
               !isExcluded(b.id, { workId: st.workId, textId: st.id, kind: 'block' }) &&
               !beyondKnowsHorizon(st.workId, st.id, b.id) &&
-              !(knowsWorkId === st.workId && knowsLeftOut.has(b.id))
+              !isLeftOut(b.id, 'chapter', st.workId)
           );
           const snip = firstB ? `: ${clipVerbatim(blockPlainText(firstB), 55)}` : '';
           if (!push(`- ${st.id} (${clipText(st.title, 45)})${snip}`, maxChars, st.workId)) break;
@@ -388,10 +435,10 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
   if (state?.lastOpen && typeof state.lastOpen === 'object') {
     const lo = state.lastOpen;
     const loLines = [];
-    if (lo.manuscript?.id && !isExcluded(lo.manuscript.id, { manuscriptId: lo.manuscript.id, kind: 'manuscript' })) {
+    if (lo.manuscript?.id && !isExcluded(lo.manuscript.id, { manuscriptId: lo.manuscript.id, kind: 'manuscript' }) && !isLeftOut(lo.manuscript.id, 'manuscript', lo.manuscript.id)) {
       loLines.push(`- Last open manuscript: ${lo.manuscript.id} (${clipText(bare(lo.manuscript.title) || lo.manuscript.id, 60)})`);
     }
-    if (lo.book?.id && !isExcluded(lo.book.id, { workId: lo.book.workId || lo.book.id, textId: lo.book.textId, kind: 'work' })) {
+    if (lo.book?.id && !isExcluded(lo.book.id, { workId: lo.book.workId || lo.book.id, textId: lo.book.textId, kind: 'work' }) && !isLeftOut(lo.book.id, 'book', lo.book.workId || lo.book.id)) {
       loLines.push(`- Last open book: ${lo.book.id} (${clipText(lo.book.title || lo.book.id, 60)})`);
     }
     if (loLines.length > 0) {
@@ -400,7 +447,7 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
     }
   }
 
-  const visibleWorks = archive.works.filter((w) => !isExcluded(w.id, { workId: w.id, kind: 'work' }));
+  const visibleWorks = archive.works.filter((w) => !isExcluded(w.id, { workId: w.id, kind: 'work' }) && !isLeftOut(w.id, 'book', w.id));
   if (visibleWorks.length > 0) {
     push('Works:', maxChars, APP);
     for (const w of visibleWorks.slice(0, 40)) {
@@ -411,7 +458,7 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
   }
 
   const visibleManuscripts = archive.manuscripts.filter(
-    (ms) => !isExcluded(ms.id, { manuscriptId: ms.id, kind: 'manuscript' })
+    (ms) => !isExcluded(ms.id, { manuscriptId: ms.id, kind: 'manuscript' }) && !isLeftOut(ms.id, 'manuscript', ms.id)
   );
   if (visibleManuscripts.length > 0) {
     push('Manuscripts & chapters:', maxChars, APP);
@@ -422,7 +469,7 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
       if (!push(`- ${ms.id}: ${clipText(ms.title, 60)}`)) break;
       // Counted as the person counts them: a chapter that was moved keeps its id, and is another number on the page.
       const chapters = (ms.chapters || []).map((ch, i) => ({ ch, no: i + 1 }));
-      const told = (ms === mine ? chapters : chapters.slice(0, 10)).filter(({ ch }) => !isExcluded(ch.id, { manuscriptId: ms.id, kind: 'chapter' }));
+      const told = (ms === mine ? chapters : chapters.slice(0, 10)).filter(({ ch }) => !isExcluded(ch.id, { manuscriptId: ms.id, kind: 'chapter' }) && !isLeftOut(ch.id, 'chapter', ms.id));
       for (const [i, { ch, no }] of told.entries()) {
         // Beyond the first ten the notes after them keep some room; what is left out is said.
         const name = clipText(ch.title, 60);
@@ -435,7 +482,7 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
 
   // Include opening block refs from other works so passages.gather / thread.follow have real refs.
   const otherTexts = archive.texts.filter(
-    (t) => t.id !== openTextId && !isExcluded(t.id, { workId: t.workId, textId: t.id, kind: 'text' })
+    (t) => t.id !== openTextId && !isExcluded(t.id, { workId: t.workId, textId: t.id, kind: 'text' }) && !isLeftOut(t.id, 'chapter', t.workId)
   );
   const seenWorks = new Set(openText ? [openText.workId] : []);
   const sampleBlocks = [];
@@ -444,7 +491,8 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
     const firstBlock = (t.blocks || []).find(
       (b) =>
         blockPlainText(b).trim().length > 20 &&
-        !isExcluded(b.id, { workId: t.workId, textId: t.id, kind: 'block' })
+        !isExcluded(b.id, { workId: t.workId, textId: t.id, kind: 'block' }) &&
+        !isLeftOut(b.id, 'chapter', t.workId)
     );
     if (!firstBlock) continue;
     seenWorks.add(t.workId);
@@ -464,9 +512,11 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
       !isExcluded(a.id, { workId: a.workId, textId: a.textId, kind: 'note' }) &&
       !passageRule(a, id => isExcluded(id, { workId: a.workId, textId: a.textId }) ||
         beyondKnowsHorizon(a.workId, a.textId, id) ||
-        (knowsWorkId && a.workId === knowsWorkId && knowsLeftOut.has(id))) &&
+        isLeftOut(id, 'chapter', a.workId)) &&
       !beyondKnowsHorizon(a.workId, a.textId, a.target) &&
-      !(knowsWorkId && a.workId === knowsWorkId && (knowsLeftOut.has('kind:notes') || knowsLeftOut.has(a.id) || (a.target && knowsLeftOut.has(a.target)) || (a.textId && knowsLeftOut.has(a.textId))))
+      !isLeftOut(a.id, 'note', a.workId) &&
+      !(a.target && isLeftOut(a.target, 'chapter', a.workId)) &&
+      !(a.textId && isLeftOut(a.textId, 'chapter', a.workId))
   );
   if (visibleNotes.length > 0) {
     push('Recent notes in books:', maxChars, APP);
@@ -489,8 +539,9 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
   }
 
   const linkedList = await listAllowedLinkedNotes(archiveDir, exclusions, archiveMap, { limit: 40 });
-  if (linkedList.notes.length > 0 && place !== 'graph') {
-    const orderedLinked = [...linkedList.notes].sort((a, b) => compareNoteOrder(a.path || a.ref, b.path || b.ref));
+  const visibleLinked = linkedList.notes.filter((n) => !isLeftOut(n.ref, 'note'));
+  if (visibleLinked.length > 0 && place !== 'graph') {
+    const orderedLinked = [...visibleLinked].sort((a, b) => compareNoteOrder(a.path || a.ref, b.path || b.ref));
     push('Linked notes:', maxChars, APP);
     for (const n of orderedLinked.slice(0, 15)) {
       const displayTitle = n.folder ? `${n.folder} · ${n.title}` : n.title;

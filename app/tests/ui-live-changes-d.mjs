@@ -89,9 +89,9 @@ await liveChanges(async (t) => {
     write(text().replace('second one.', 'second one, said the other.')); await page.waitForFunction(() => document.querySelector('.sheet textarea.md-edit')?.value === 'The very second one, said the other.');
     equal(await box.evaluate(b => [b === document.activeElement, b.selectionStart]), [true, 9], 'Your caret in the block that changed');
     await page.keyboard.type('much '); await waitForCondition(() => text().includes('The very much second one, said the other.'), 'Your words and the other ones are in the file');
-    // Something of yours is not saved yet: yours stays, and both are kept.
-    await page.keyboard.type('later '); write(text().replace('said the other', 'said a third')); await page.waitForTimeout(100);
-    equal(await box.inputValue(), 'The very much later second one, said the other.', 'Your block');
+    // Something of yours is not saved yet and edits the same words: yours stays, and both are kept.
+    await page.keyboard.press('End'); await page.keyboard.press('ArrowLeft'); await page.keyboard.type(' voice'); write(text().replace('said the other', 'said a third')); await page.waitForTimeout(100);
+    equal(await box.inputValue(), 'The very much second one, said the other voice.', 'Your block');
     await waitForCondition(() => fs.readdirSync(dir).some(f => f.startsWith('Moon (yours')), 'What you wrote is beside it');
     equal(text().includes('said a third'), true, 'The other text');
     // The folder you have open.
