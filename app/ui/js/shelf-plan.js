@@ -8,21 +8,80 @@ const FACE = .66;                                   // a cover's width for its h
 const drawn = (px) => Math.floor(px * 64) / 64;     // as fine as the browser draws. Reckoned finer, the last of many rows is some pixels from where it stands
 const tall = (mm) => (mm > 240 ? 240 + (mm - 240) * .4 : Math.max(165, mm)); // an atlas stands out, but dwarfs nobody
 
-/** Shorten any single word that still exceeds maxLen (even at the smallest spine/cover font size)
-    with an ellipsis instead of letting CSS wrap a single orphan letter onto the next line. */
+const NO_SPACE_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+const CJK_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const WORD_SEG = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: 'word' }) : null;
+const GRAPH_SEG = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+
+/** Splits text into CSS-breakable pieces without losing hyphens or space-free script wrap points. */
+export function breakableParts(title) {
+  const out = [];
+  const raw = String(title || '').split(/(\s+)/);
+  let gap = false;
+  for (const piece of raw) {
+    if (!piece) continue;
+    if (/^\s+$/.test(piece)) { gap = true; continue; }
+    for (const part of piece.split(/(?<=[-\u2013\u2014])/)) {
+      if (!part) continue;
+      if (NO_SPACE_SCRIPT.test(part) && WORD_SEG) {
+        for (const { segment } of WORD_SEG.segment(part)) {
+          if (!segment) continue;
+          out.push({ text: segment, gap });
+          gap = false;
+        }
+      } else {
+        out.push({ text: part, gap });
+        gap = false;
+      }
+    }
+  }
+  return out;
+}
+
+function ellipsizeSegment(tok, limit, px, measure) {
+  const units = GRAPH_SEG ? [...GRAPH_SEG.segment(tok)].map((s) => s.segment) : [...tok];
+  let lo = 1, hi = units.length - 1, best = 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (measure(units.slice(0, mid).join('') + '…', px) <= limit) { best = mid; lo = mid + 1; }
+    else hi = mid - 1;
+  }
+  return units.slice(0, Math.max(1, best)).join('').replace(/[-–—.,;:]+$/, '') + '…';
+}
+
+/** Shorten only an indivisible segment that still exceeds maxLen (even at the smallest spine/cover
+    font size) with an ellipsis instead of letting CSS wrap a single orphan letter onto the next line.
+    Space-free scripts (Japanese, Chinese, Thai, etc.) wrap via Intl.Segmenter, and hyphenated words
+    break cleanly after the hyphen. */
 export function safeTitleWords(title, maxLen, px, measure) {
   if (!title || !measure || !(maxLen > 0)) return title;
   const limit = maxLen * .94;
-  return String(title).split(/(\s+)/).map((tok) => {
+  return String(title).split(/(\s+|(?<=[-\u2013\u2014]))/).map((tok) => {
     if (!tok || /^\s+$/.test(tok) || measure(tok, px) <= limit) return tok;
-    let lo = 1, hi = tok.length - 1, best = 1;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      if (measure(tok.slice(0, mid) + '…', px) <= limit) { best = mid; lo = mid + 1; }
-      else hi = mid - 1;
+    if (NO_SPACE_SCRIPT.test(tok)) {
+      if (!WORD_SEG) return tok;
+      return [...WORD_SEG.segment(tok)].map(({ segment }) => {
+        if (!segment || measure(segment, px) <= limit) return segment;
+        if (CJK_SCRIPT.test(segment)) {
+          const gs = GRAPH_SEG ? [...GRAPH_SEG.segment(segment)].map((s) => s.segment) : [...segment];
+          if (gs.length > 1 && gs.every((g) => measure(g, px) <= limit)) return segment;
+        }
+        return ellipsizeSegment(segment, limit, px, measure);
+      }).join('');
     }
-    return tok.slice(0, Math.max(1, best)).replace(/[-–—.,;:]+$/, '') + '…';
+    return ellipsizeSegment(tok, limit, px, measure);
   }).join('');
+}
+
+/** Replace ASCII hyphens with non-breaking hyphens only inside short words that fit on one line,
+    so short titles stay together while long hyphenated words still break after "-". */
+export function keepShortHyphens(title, room, px, measure) {
+  if (!title || !String(title).includes('-')) return title;
+  if (!measure || !(room > 0)) return String(title).replace(/-/g, '\u2011');
+  const limit = room * .94;
+  return String(title).split(/(\s+)/).map((tok) => (
+    tok.includes('-') && measure(tok, px) <= limit ? tok.replace(/-/g, '\u2011') : tok
+  )).join('');
 }
 
 /** A title as it stands on a spine. One that would take more than four or five lines ends after the words that fit. */
@@ -36,15 +95,17 @@ export function spineTitle(title) {
 function linesOfWords(words, px, length, measure) {
   const gap = measure(' ', px);
   let n = 1, x = 0;
-  for (const word of words) {
+  for (const item of words) {
+    const word = typeof item === 'string' ? item : item.text;
+    const sep = typeof item === 'string' ? (x ? gap : 0) : (x && item.gap ? gap : 0);
     const m = measure(word, px);
     if (m > length) { const parts = Math.ceil(m / (length * .92)); n += parts - (x ? 0 : 1); x = m - (parts - 1) * length * .92; continue; }
-    if (x && x + gap + m > length) { n++; x = m; } else x += (x ? gap : 0) + m;
+    if (x && x + sep + m > length) { n++; x = m; } else x += sep + m;
   }
   return n;
 }
 export function linesOf(title, px, length, measure) {
-  return linesOfWords(title.split(/\s+/), px, length, measure);
+  return linesOfWords(breakableParts(title), px, length, measure);
 }
 
 /** How many lines a name takes in so much room. parts: what of it stays together, each part its letters, each letter as
@@ -70,7 +131,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
   const by = new Map(books.map((b) => [b.id, b]));
   const sets = groups.map((g) => ({ name: g.name, books: g.ids.map((id) => by.get(id)).filter(Boolean) })).filter((g) => g.books.length);
   const wordsByBook = new Map();
-  const wordsOf = (b) => { let ws = wordsByBook.get(b); if (!ws) { ws = b.title.split(/\s+/); wordsByBook.set(b, ws); } return ws; };
+  const wordsOf = (b) => { let ws = wordsByBook.get(b); if (!ws) { ws = breakableParts(b.title); wordsByBook.set(b, ws); } return ws; };
 
   function lay(mode, rowH, growth, base, facing = new Set(), big = 1, limit = (air < 100 ? 560 : 420) * u, stopRows = Infinity, stopWidth = Infinity) {
     const top = Math.min(limit, rowH - growth - base), k = top / 250;
@@ -102,7 +163,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
           const avail = () => h - Math.max(26 * u, h * .092);
           const fit = () => { lines = linesOfWords(words, px, avail() / (journal ? 1.11 : 1.06), measure); }; // letters are cut a little differently at every size, and a word that just fits stays whole
           // A word that does not fit makes the book taller, then its letters smaller; only then is it ellipsized.
-          let maxW = 0; for (const word of words) { const m = measure(word, px); if (m > maxW) maxW = m; }
+          let maxW = 0; for (const word of words) { const m = measure(word.text, px); if (m > maxW) maxW = m; }
           const long = maxW * 1.07;
           if (long > avail()) h = Math.min(top, Math.max(long + 26 * u, long / .908));
           if (long > avail()) px = Math.max(Math.min(px, 8.5 * u), px * avail() / long);
@@ -259,8 +320,11 @@ export function standAt(p, i, s, first) {
   return !first && s <= top + 1 && s >= low - 2 ? null : first || s > top ? top : low;
 }
 
-/** The width of the longest word of a title. */
-export const longest = (title, width) => Math.max(...title.split(/\s+/).map(width));
+/** The width of the longest unbreakable unit of a title. */
+export const longest = (title, width) => {
+  const parts = breakableParts(title);
+  return parts.length ? Math.max(...parts.map((p) => width(p.text))) : 0;
+};
 
 /** Whether a book is seen in a shelf that stands there. */
 export const seenAt = (p, id, s) => { const i = p.rows.findIndex((r) => r.books.some((b) => b.id === id)); return !p.scrolls || i < 0 || standAt(p, i, s) == null; };

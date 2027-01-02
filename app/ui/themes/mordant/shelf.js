@@ -3,7 +3,7 @@
 import { boundCover, coverOf, h, onBoard, onRailLayout, scale, state, textZoom } from '../../js/theme-kit.js';
 import { Grow as G } from './grow.js';
 import { Wash } from './wash.js';
-import { longest, plan, restOnRows, safeTitleWords, seenAt, spineTitle, standAgain, standAt, verticalWalker } from '../../js/shelf-plan.js';
+import { breakableParts, keepShortHyphens, longest, plan, restOnRows, safeTitleWords, seenAt, spineTitle, standAgain, standAt, verticalWalker } from '../../js/shelf-plan.js';
 import { runs } from '../../js/script.js';
 
 const INK = { day: { type: '#1f1b17', earth: '#4a2412' }, night: { type: '#6d5a48', earth: '#cdb48e' } }, PALE = '#f3eddd', DRY = { day: { ...INK.day, [PALE]: INK.day.type }, night: INK.night }; // on a board without its colour yet, pale lettering is dark too
@@ -65,11 +65,11 @@ const FACES = ['17px "Libre Caslon Text"', 'italic 28px "IM Fell Double Pica"', 
 /** The title on a cover: the largest size at which every word fits and it takes three lines at most; a very long one
     is set small, in as many lines as there is height for. */
 function coverType(title, room, height, u) {
-  const words = title.split(/\s+/); let px = 40, lines = 1;
+  const words = breakableParts(title); let px = 40, lines = 1;
   for (px of [40, 34, 28, 24, 21, 18, 16, 14]) {
     let x = 0; lines = 1;
-    for (const w of words) { const m = widthOf(w, px * u, 'cover'), gap = .22 * px * u; if (x && x + gap + m > room) { lines++; x = m; } else x += m + (x ? gap : 0); }
-    if ((lines <= 3 || px < 21) && lines * px * 1.08 * u <= height && words.every((w) => widthOf(w, px * u, 'cover') <= room)) break;
+    for (const w of words) { const m = widthOf(w.text, px * u, 'cover'), gap = w.gap ? .22 * px * u : 0; if (x && x + gap + m > room) { lines++; x = m; } else x += m + (x ? gap : 0); }
+    if ((lines <= 3 || px < 21) && lines * px * 1.08 * u <= height && words.every((w) => widthOf(w.text, px * u, 'cover') <= room)) break;
   }
   return { px: px * u, lines };
 }
@@ -396,13 +396,13 @@ export function shelf(el, ctx) {
         for (const sz of [16, 14, 12.5, 11, 10, 9]) {
           const cand = sz * u;
           if (cand > px) continue;
-          const words = titleOf(w).split(/\s+/);
-          if (words.every(wd => measureCov(wd, cand) <= room * .95)) { px = cand; break; }
+          const words = breakableParts(titleOf(w));
+          if (words.every(wd => measureCov(wd.text, cand) <= room * .95)) { px = cand; break; }
           px = cand;
         }
         const shown = safeTitleWords(onBoard(titleOf(w), room, high, u, px, measureCov), room, px, measureCov);
         it.append(h('span', { class: 'm-title', ...runs(titleOf(w), w.lang), style: { fontSize: px + 'px' } },
-          shown.replace(/-/g, '\u2011')));
+          keepShortHyphens(shown, room, px, measureCov)));
         if (rawAuthor) it.append(h('span', { class: 'm-author', ...runs(rawAuthor, w.lang) }, rawAuthor));
       }
       ctx.bind?.(it, w, b);
@@ -523,7 +523,12 @@ export function shelf(el, ctx) {
       it.classList.add('st-has-pic');
       it.append(boundCover(w, b, u, { onerror: () => lost(w), spine: clothCss }));
     }
-    else if (b.face) it.append(h('span', { class: 'm-title', ...runs(titleOf(w), w.lang), style: { fontSize: d.cover.px + 'px' } }, onBoard(titleOf(w), b.w - 62 * u, b.h - 100 * u, u, d.cover.px, (text, px) => widthOf(text, px, 'cover')).replace(/-/g, '\u2011')), h('span', { class: 'm-author', ...runs(w.author || '', w.lang) }, w.author || ''));
+    else if (b.face) {
+      const measureCov = (text, px) => widthOf(text, px, 'cover');
+      const room = b.w - 62 * u;
+      const shown = safeTitleWords(onBoard(titleOf(w), room, b.h - 100 * u, u, d.cover.px, measureCov), room * 1.04, d.cover.px, measureCov);
+      it.append(h('span', { class: 'm-title', ...runs(titleOf(w), w.lang), style: { fontSize: d.cover.px + 'px' } }, keepShortHyphens(shown, room, d.cover.px, measureCov)), h('span', { class: 'm-author', ...runs(w.author || '', w.lang) }, w.author || ''));
+    }
     else {
       const avail = b.label ? b.h * .44 : b.h - Math.max(26 * u, b.h * .092);
       const text = safeTitleWords(spineTitle(titleOf(w)), avail, b.px, widthOf);
