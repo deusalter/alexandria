@@ -1119,8 +1119,8 @@ export function mountTable(host, route, ctx) {
         if (plansRes) applyPlansRead(plansRes);
         if (!chapterByN(stoppedN)) stoppedN = resolveStoppedChapter();
         renderHeader();
-        if (!getCachedSourcesIndex() && (Object.values(draft?.texts || {}).some((t) => String(t?.text || '').includes('@')) || [...plansByN.values()].some((p) => JSON.stringify(p || '').includes('@')))) {
-          loadSourcesIndex(ctx.api).then((idx) => { if (idx && !dead && draft) { renderManuscript(); renderLedger(); } });
+        if (!getCachedSourcesIndex()?.size && (Object.values(draft?.texts || {}).some((t) => String(t?.text || '').includes('@')) || [...plansByN.values()].some((p) => JSON.stringify(p || '').includes('@')))) {
+          loadSourcesIndex(ctx.api).then((idx) => { if (idx?.size && !dead && draft) { renderManuscript(); renderLedger(); } });
         }
         renderProjectsFooter();
         renderLedger();
@@ -1163,8 +1163,8 @@ export function mountTable(host, route, ctx) {
     renderProjectsFooter();
     renderLedger();
     renderManuscript();
-    if (!getCachedSourcesIndex() && (Object.values(draft?.texts || {}).some((t) => String(t?.text || '').includes('@')) || [...plansByN.values()].some((p) => JSON.stringify(p || '').includes('@')))) {
-      loadSourcesIndex(ctx.api).then((idx) => { if (idx && !dead && draft) { renderManuscript(); renderLedger(); } });
+    if (!getCachedSourcesIndex()?.size && (Object.values(draft?.texts || {}).some((t) => String(t?.text || '').includes('@')) || [...plansByN.values()].some((p) => JSON.stringify(p || '').includes('@')))) {
+      loadSourcesIndex(ctx.api).then((idx) => { if (idx?.size && !dead && draft) { renderManuscript(); renderLedger(); } });
     }
     if (pendingScrollTop != null) {
       const y = pendingScrollTop;
@@ -1220,6 +1220,9 @@ export function mountTable(host, route, ctx) {
       renderManuscript();
     }
     renderLedger();
+    if (!getCachedSourcesIndex()?.size && (Object.values(draft?.texts || {}).some((t) => String(t?.text || '').includes('@')) || [...plansByN.values()].some((p) => JSON.stringify(p || '').includes('@')))) {
+      loadSourcesIndex(ctx.api).then((idx) => { if (idx?.size && !dead && draft) { renderManuscript(); renderLedger(); } });
+    }
   }
 
   async function reloadPlans() {

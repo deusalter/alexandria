@@ -195,8 +195,8 @@ export function mountFolderHome(host, route, ctx) {
               if (!dead && r?.note) {
                 const bodyText = r.note.content || '';
                 noteBodyCache.set(note.path, bodyText);
-                if (bodyText.includes('@') && !getCachedSourcesIndex()) {
-                  loadSourcesIndex(ctx.api).then((idx) => { if (idx && !dead && expandedNotePath === note.path) renderAll(); });
+                if (bodyText.includes('@') && !getCachedSourcesIndex()?.size) {
+                  loadSourcesIndex(ctx.api).then((idx) => { if (idx?.size && !dead && expandedNotePath === note.path) renderAll(); });
                 }
                 if (expandedNotePath === note.path) renderAll();
               }

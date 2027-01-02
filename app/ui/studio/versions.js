@@ -120,7 +120,7 @@ export function makeVersions(o) {
   }
   const reg = registerOverlay({ el, group: 'panel', dismissOutside: true, ignoreOutside: (target) => !then.hidden && then.contains(target), handleFocus: false, isOpen: () => open, onClose: ({ reason, event }) => { const opts = closeOpts; closeOpts = null; shut(reason !== 'outside-control', { reason, event, ...opts }); } });
   function resize() { if (open) el.style.width = o.width() + 'px'; }
-  function show(by, more = null) { from = by || null; wanted = more; open = true; el.hidden = false; reg.open({ from }); got.clear(); on = null; list = []; strip?.destroy(); strip = null; box.replaceChildren(); foot.hidden = true; resize(); load(); el.focus({ preventScroll: true }); if (!getCachedSourcesIndex()) loadSourcesIndex(api).then((idx) => { if (idx && open && shown?.c) page(shown.c); }); }
+  function show(by, more = null) { from = by || null; wanted = more; open = true; el.hidden = false; reg.open({ from }); got.clear(); on = null; list = []; strip?.destroy(); strip = null; box.replaceChildren(); foot.hidden = true; resize(); load(); el.focus({ preventScroll: true }); if (!getCachedSourcesIndex()?.size) loadSourcesIndex(api).then((idx) => { if (idx?.size && open && shown?.c) page(shown.c); }); }
   function close(opts) { if (!open) return; closeOpts = opts || null; if (!reg.close({ reason: 'program' })) { const o2 = closeOpts; closeOpts = null; shut(true, o2 || undefined); } }
   function dismiss() { const back = wanted?.back; close(); back?.(); }
   return { el, then, show, close, dismiss, resize, get open() { return open; }, get covers() { return open && !then.hidden; }, destroy() { reg.destroy(); open = false; room.disconnect(); strip?.destroy(); el.remove(); then.remove(); } };

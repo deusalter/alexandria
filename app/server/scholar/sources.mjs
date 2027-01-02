@@ -1,5 +1,6 @@
 import { displayBook } from '../book-title.mjs';
 import { registerSourceFileHook } from '../runtime-hooks.mjs';
+import { authorShortFromSource } from '../../ui/js/cite-plain.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -496,6 +497,7 @@ export function formatSourcePickerRow(source) {
     key: source.id,
     id: source.id,
     author: authorStr,
+    authorShort: authorShortFromSource(source),
     year,
     title: source.title || '',
     type: source.type || 'document',
