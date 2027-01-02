@@ -2953,7 +2953,7 @@ export async function trashPath(
   }
   const guarded = Boolean(wantedRev || checkMtime || onlyEmpty);
   if (!guarded && (await pathStat(safeResolve(notesRootDir(archiveDir), requestedPath)))?.isDirectory()) await settleNotes(archiveDir);
-  return enqueueWrite(archiveDir, async () => {
+  const out = await enqueueWrite(archiveDir, async () => {
     const root = notesRootDir(archiveDir);
     await assertNoSymlinkEscape(root, requestedPath);
     const normPath = await resolveCanonicalRelPath(root, requestedPath);
@@ -3044,8 +3044,11 @@ export async function trashPath(
     await acknowledgeLocalFileChange(archiveDir, `memory/notes/${normPath}`, { prefix: isDir }).catch(() => {});
     safeNotifyDataIndex(archiveDir, isDir ? null : [normPath, ...movedCopyNoteRels]);
 
-    return { trashed: entry };
+    return { trashed: entry, _purge: { path: normPath, isFolder: isDir } };
   });
+  const { purgeNoteTracesInAsked } = await import('../team/asked.mjs');
+  await purgeNoteTracesInAsked(archiveDir, out._purge).catch(() => {});
+  return { trashed: out.trashed };
 }
 
 const IGNORABLE_OS_DIR_ENTRIES = new Set(['.ds_store', 'desktop.ini', 'thumbs.db']);

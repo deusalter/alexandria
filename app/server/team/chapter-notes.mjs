@@ -56,7 +56,7 @@ function exact(item, words, originals) {
     if (hit.problem) return null;
     from = hit.from; to = hit.to;
   }
-  const side = { ref: item.ref, ...anchor(text, from, to) };
+  const side = { ref: item.ref, ...anchor(text, from, to, false) };
   return standsOpen(text, side) === from ? side : null;
 }
 
