@@ -665,10 +665,10 @@ export function openLeaf(o = {}) {
         };
         if (ancOnLeft) {
           addPageZones(rPageL, rPageR, rightRects, true);
-          addPageZones(lPageL, lPageR, leftRects, false);
+          if (unchosen) addPageZones(lPageL, lPageR, leftRects, false);
         } else {
           addPageZones(lPageL, lPageR, leftRects, false);
-          addPageZones(rPageL, rPageR, rightRects, true);
+          if (unchosen) addPageZones(rPageL, rPageR, rightRects, true);
         }
         if (candidates.length) {
           commitPlace(candidates[0]);

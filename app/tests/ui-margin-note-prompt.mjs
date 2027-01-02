@@ -410,9 +410,9 @@ await notesSuite(({ check, open, kept }) => [
       ok(shortClick && shortClick.markTop < 0, `scrolled ${w}x${h} short note: highlight starts above top edge (${JSON.stringify(shortClick)})`);
       await ps.mouse.click(shortClick.x, shortClick.y);
       await ps.waitForTimeout(80);
-      const shortAfter = await ps.evaluate(() => {
+      const shortAfter = await ps.evaluate((ch) => {
         const sc = document.querySelector('.page-run');
-        const note = document.querySelector('.book .margin .note');
+        const note = document.querySelector(`.book[data-text="t-moby-dick-${ch}"] .margin .note`);
         const nr = note?.getBoundingClientRect();
         const foot = document.querySelector('.read-foot')?.getBoundingClientRect();
         return {
@@ -421,7 +421,7 @@ await notesSuite(({ check, open, kept }) => [
           noteBot: nr ? Math.round(nr.bottom) : null,
           footTop: foot && foot.height > 0 ? Math.round(foot.top) : innerHeight,
         };
-      });
+      }, chShort);
       ok(Math.abs(shortAfter.scrollAfter - shortClick.scrollBefore) <= 0.5, `scrolled ${w}x${h} short note above edge moved text ${shortClick.scrollBefore} -> ${shortAfter.scrollAfter}`);
       ok(shortAfter.noteTop >= 0 && shortAfter.noteBot <= shortAfter.footTop + 2, `scrolled ${w}x${h} short note opened in sight: ${JSON.stringify(shortAfter)}`);
       await ps.close();
@@ -459,10 +459,10 @@ await notesSuite(({ check, open, kept }) => [
         ['above-edge', -70],
       ]) {
         // Reset note to closed before each position so every press opens it fresh.
-        await pl.evaluate(() => {
-          const nt = document.querySelector('.book .margin .note .nt');
+        await pl.evaluate((ch) => {
+          const nt = document.querySelector(`.book[data-text="t-moby-dick-${ch}"] .margin .note .nt`);
           nt?.focus({ preventScroll: true });
-        });
+        }, chLong);
         await pl.keyboard.press('Escape');
         await pl.waitForFunction(() => !document.activeElement?.classList.contains('nt'));
         const clickInfo = await pl.evaluate(([bid, wantY]) => {
@@ -478,16 +478,16 @@ await notesSuite(({ check, open, kept }) => [
         ok(clickInfo, `scrolled ${w}x${h} tall note (${posName}): found clickable rect`);
         await pl.mouse.click(clickInfo.x, clickInfo.y);
         await pl.waitForTimeout(80);
-        const after = await pl.evaluate(() => {
+        const after = await pl.evaluate((ch) => {
           const sc = document.querySelector('.page-run');
-          const note = document.querySelector('.book .margin .note');
+          const note = document.querySelector(`.book[data-text="t-moby-dick-${ch}"] .margin .note`);
           const nr = note?.getBoundingClientRect();
           return {
             scrollAfter: sc.scrollTop,
             noteTop: nr ? Math.round(nr.top) : null,
             noteH: nr ? Math.round(nr.height) : 0,
           };
-        });
+        }, chLong);
         ok(Math.abs(after.scrollAfter - clickInfo.scrollBefore) <= 0.5, `scrolled ${w}x${h} tall note (${posName}) moved text ${clickInfo.scrollBefore} -> ${after.scrollAfter}`);
         ok(after.noteTop >= 0 && after.noteTop <= 140, `scrolled ${w}x${h} tall note (${posName}) starts in sight at top edge: ${JSON.stringify(after)}`);
       }
