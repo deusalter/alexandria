@@ -15,6 +15,12 @@ html[data-theme=legenda] {
   --ground-soft: #5B5966;
   --rule: #C8C8BF;
   --accent: #2438C8;
+  --act: #2438C8;
+  --on-act: #F3F3EE;
+  --lg-sheet: #FAF9F4;
+  --lg-edge: #C2C0B6;
+  --lg-shadow: rgba(24, 23, 30, .16);
+  --lg-veil: rgba(24, 23, 30, .14);
 
   --p-book: #24232B;
   --p-you: #2438C8;
@@ -110,6 +116,12 @@ html[data-theme=legenda][data-light=night] {
   --ground-soft: #9D98A8;
   --rule: #37333F;
   --accent: #8D9CFF;
+  --act: #3447C4;
+  --on-act: #F0EAE0;
+  --lg-sheet: #211E28;
+  --lg-edge: #4B4657;
+  --lg-shadow: rgba(6, 5, 10, .64);
+  --lg-veil: rgba(11, 10, 15, .48);
 
   --p-book: #D3CCBD;
   --p-you: #8D9CFF;
@@ -867,11 +879,69 @@ html[data-theme=legenda] .writing-page.names :is(.lg-rule-v, .lg-art-mark, .lg-b
 html[data-theme=legenda] .pp-list.lg-fish { padding-bottom: calc(150 * var(--u, 1px)); }
 html[data-theme=legenda] .pp-list.lg-fish > .pp-row { padding-right: calc(27 * var(--u, 1px)); } html[data-theme=legenda] .pp-list.lg-fish .pp-t { min-width: 0; overflow-wrap: anywhere; } /* a name ends before the spine */
 html[data-theme=legenda] .pp-list.lg-fish > .pp-row:last-child { scroll-margin-bottom: calc(140 * var(--u, 1px)); }
-html[data-theme=legenda] .pp-list.lg-fish > .pp-row:has(.pp-p) { padding-right: calc(6 * var(--u)); }
-html[data-theme=legenda] .pp-list.lg-fish .pp-p { min-width: calc(42 * var(--u)); margin-left: calc(27 * var(--u)); text-align: right; }
-.lg-bone { position: absolute; left: 0; pointer-events: none; }
+html[data-theme=legenda] .pp-list.lg-fish > .pp-row:has(.pp-p) { padding-right: calc(16 * var(--u)); }
+html[data-theme=legenda] .pp-list.lg-fish .pp-p { min-width: calc(42 * var(--u)); margin-left: calc(30 * var(--u)); text-align: right; }
+html[data-theme=legenda] .pp-list.lg-fish > .pp-row > :not(.lg-bone) { position: relative; z-index: 1; }
+.lg-bone { position: absolute; left: 0; z-index: 0; pointer-events: none; }
+html[data-theme=legenda][data-light=night] .lg-bone { opacity: .68; }
 .lg-bone canvas { position: absolute; inset: 0 auto auto 0; }
 @media (forced-colors: active) { .pp-list.lg-fish { --p-you: CanvasText; } .lg-bone { forced-color-adjust: none; --p-you: CanvasText; } }
+/* Sheets laid over the page: a lighter stock of their own with a real cut edge; the page behind steps back. */
+html[data-theme=legenda] :is(.page-panel, .reading-host.turning.full-book > .page-panel, .book.turned.full-book .page-panel) {
+  --leaf: var(--lg-sheet);
+  background: var(--lg-sheet);
+  border-top: 1px solid color-mix(in srgb, var(--lg-edge) 55%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--lg-edge) 55%, transparent);
+  border-right: 1px solid var(--lg-edge);
+  box-shadow: 18px 0 44px var(--lg-shadow), 3px 0 10px var(--lg-shadow);
+}
+html[data-theme=legenda] :is(.reading-host > .type-sheet, .reading-host > .faces, #hand) {
+  --leaf: var(--lg-sheet);
+  background: var(--lg-sheet);
+  border-top: 1px solid color-mix(in srgb, var(--lg-edge) 55%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--lg-edge) 55%, transparent);
+  border-left: 1px solid var(--lg-edge);
+  box-shadow: -18px 0 44px var(--lg-shadow), -3px 0 10px var(--lg-shadow);
+}
+html[data-theme=legenda] :is(.type-line:not(.type-sheet), .desk-dock) {
+  --leaf: var(--lg-sheet);
+  background: var(--lg-sheet);
+  border-color: var(--lg-edge);
+  box-shadow: 0 -10px 30px var(--lg-shadow);
+}
+html[data-theme=legenda] :is(.dl-dock, .menu, .menu-list, .qbox, .summon.composer) {
+  --leaf: var(--lg-sheet);
+  background: var(--lg-sheet);
+  border-color: var(--lg-edge);
+  box-shadow: 0 10px 30px var(--lg-shadow);
+}
+html[data-theme=legenda][data-light=night] .selbar {
+  --leaf: var(--lg-sheet);
+  background: var(--lg-sheet);
+  border-color: var(--lg-edge);
+  box-shadow: 0 10px 30px var(--lg-shadow), 0 2px 8px var(--lg-shadow);
+}
+html[data-theme=legenda] :is(.reading-host:has(> .page-panel:not([hidden], .pp-searching)), .desk-host:has(> .desk-panel:not([hidden], .pp-searching)))::after,
+html[data-theme=legenda] body.hand-open :is(.reading-host, .desk-host)::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 calc(48 * var(--u, 1px)) 0;
+  z-index: 19;
+  pointer-events: none;
+  background: var(--lg-veil);
+}
+@media (max-width: 87.5em) {
+  html[data-theme=legenda] { --lg-veil: rgba(24, 23, 30, .07); }
+  html[data-theme=legenda][data-light=night] { --lg-veil: rgba(11, 10, 15, .24); }
+  html[data-theme=legenda] .page-panel:not(.desk-panel) { --edge: calc(24 * var(--u, 1px)); }
+}
+html[data-theme=legenda] .page-panel:not(.desk-panel) .pp-row.chapter { gap: var(--s-2); align-items: baseline; }
+html[data-theme=legenda] .page-panel:not(.desk-panel) .pp-n { position: static; flex: none; min-width: 2.2ch; width: auto; text-align: start; }
+html[data-theme=legenda][data-light=night] .leaf-stack {
+  background: repeating-linear-gradient(90deg, #1F1C26 0 1px, #121017 1px 2px);
+  border-color: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+html[data-theme=legenda][data-light=night] .leaf-bed.leaf-bleed .leaf-stack { opacity: 1; }
 /* An open panel has an edge of its own there. */
 html[data-theme=legenda] .reading-host:has(> .page-panel:not([hidden])) .lg-rule-v.left { display: none; }
 /* How another place, or another light, comes: hatched in with crayon, from the left. */
