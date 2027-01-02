@@ -37,6 +37,7 @@ const slashTo = find => e => {
 const isNight = () => document.documentElement.dataset.light === 'night';
 const graph = (id, name) => ({ id, name, embed: true, url: () => `graphs/${id}/index.html?embed=1&hosted=1` });
 export const GRAPHS = {
+  atlas: graph('atlas', 'Atlas'),
   celestial: graph('celestial', 'Uranographia'),
   cloisonne: graph('cloisonne', 'Cloisonné'),
   murmuration: graph('murmuration', 'Murmuration'),
@@ -56,9 +57,11 @@ export const dressed = () => (on()?.id ? on() : null);
 /** The graph of that picture (mind/compositions.js), the one you chose with this theme, or the theme's own. */
 export function currentGraph() {
   if (on()?.graph) return on().graph;
-  const t = currentTheme(), chosen = store.get('graph.' + t.id, null);
-  return GRAPHS[chosen] ? chosen : GRAPHS[t.graph] ? t.graph : 'celestial';
+  const chosen = store.get('graph.of.' + currentTheme().id, null); // before the Atlas it was kept as graph.<theme>: that choice was among pictures
+  return GRAPHS[chosen] ? chosen : 'atlas';
 }
+/** When each thing came: asked for in the shape the graph on the screen was asked for, whose ties are counted differently. */
+export const timelineOf = () => '/api/graph/timeline' + ((graphHost.gid || currentGraph()) === 'atlas' ? '?shape=atlas' : '');
 
 const PICTURES = '#graph/pictures', DAYS = '#graph/days'; // mind/pictures.js and mind/graph-days.js, fetched when the graph is first opened
 let pictures = null, dayByDay = null;
@@ -195,7 +198,7 @@ export const closeGraphSelection = () => {
   if (find && legendOpen()) return readLegend(false), true;
   if (find?.close()) return true;
   if (putDown()) return true;
-  if (G.shown && G.ready && G.api()?.away?.()) {
+  if (G.shown && G.ready && (G.api()?.away?.() || G.api()?.atlas?.arranged?.userOnlyLand?.() >= 0)) {
     tell({ op: 'whole' });
     return true;
   }
@@ -287,7 +290,10 @@ function applyPendingRestore(gid) {
 /** The last picture of a plain graph, or your books in pencil the first time (mind/first-sight.js, fetched when the graph is opened). */
 const firstSight = () => import('../mind/first-sight.js');
 const SOON = 2000; // however slow that is, the graph waits no longer
-const painted = () => new Promise(done => requestAnimationFrame(() => setTimeout(done)));
+const painted = () => Promise.race([
+  new Promise(done => requestAnimationFrame(() => setTimeout(done))),
+  new Promise(done => setTimeout(done, 32)),
+]);
 /** Settles once that can be seen. */
 const soon = there => Promise.race([there.then(painted, () => {}), new Promise(done => setTimeout(done, SOON))]);
 function atFirst(gid) {
@@ -356,7 +362,7 @@ function takesOff() {
 }
 /** You put a picture on: that comes before what agents did to its graph, and before what one of them put there. */
 function puts(c, img) {
-  if (c.plain) store.set('graph.' + state.theme, c.graph); // one of the five as it is
+  if (c.plain) store.set('graph.of.' + state.theme, c.graph); // one of the five as it is
   hand.graphChosen();
   wear(c.plain ? null : c);
   if (hand.graphHeld(c.graph)) {
@@ -449,6 +455,8 @@ function forwardKeys(win) {
     if (e.key === '?') { stop(e); run('keys'); return; }
     if (e.key === 'F1') { stop(e); run('guide'); return; }
     if (e.key === 'Escape') {
+      if (win.document.querySelector('#land-menu.on')) return;
+      if (win.graph?.atlas?.arranged?.userOnlyLand?.() >= 0) return;
       stop(e);
       document.body.dispatchEvent(new KeyboardEvent('keydown', { key: e.key, bubbles: true, cancelable: true }));
       return;
@@ -522,7 +530,7 @@ function wide(on) {
 }
 export function chooseGraph(gid) {
   if (!GRAPHS[gid]) return;
-  store.set('graph.' + state.theme, gid);
+  store.set('graph.of.' + state.theme, gid);
   const prev = store.get('graphs.recent', []);
   const next = [gid, ...(Array.isArray(prev) ? prev.filter(x => x !== gid && GRAPHS[x]) : [])].slice(0, 4);
   store.set('graphs.recent', next);
@@ -698,6 +706,10 @@ export function mount(main, route, app) {
       if (slash(e)) return true;
       const t = e.target;
       if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.closest?.('.mind-menu, .menu-list, #finder, .dlg, #hand'))) return false;
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z' && shownNow() === 'atlas') {
+        tell({ op: e.shiftKey ? 'redo' : 'undo' });
+        return true;
+      }
       if (e.ctrlKey || e.metaKey || e.altKey) return false;
       if (e.shiftKey && PAN[e.key]) { const [dx, dy] = PAN[e.key]; tell({ op: 'pan', dx, dy }); return true; }
       if (e.key === '+') { tell({ op: 'nearer' }); return true; }

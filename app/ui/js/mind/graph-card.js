@@ -3,6 +3,7 @@
 import { A, agentName, api, chapterOf, isChapter, provLabel } from '../archive.js';
 import { h } from '../dom.js';
 import { announce } from '../pieces.js';
+import { timelineOf } from '../places/graph.js';
 import { hrefFor, openTarget } from '../router.js';
 import { capitals } from '../script.js';
 import { join, readFor } from './join.js';
@@ -28,9 +29,11 @@ const TIE = {
   recalls: 'recalls',
   drafts: 'drafts',
   links: 'links',
+  mentions: 'mentions',
   inferred: 'related',
   bridges: 'echoes',
 };
+const FEW = 7;
 const AGENTS = ['claude', 'codex', 'antigravity'];
 const GUESSED = ['inferred', 'bridges', 'echoes'];
 
@@ -73,6 +76,7 @@ const said = (why, by, kind) =>
 export function graphCard(stage, tell, opts = {}) {
   const card = h('div', { class: 'gc even', hidden: true });
   stage.append(card);
+  setTimeout(() => import('../morning.js'), 1200); // the first words of a note are found there
   new ResizeObserver(() => over && over.settle()).observe(stage);
   // A title is as large as its longest word lets it be: measured as it is drawn, and again when its face has come.
   const fit = () => {
@@ -88,7 +92,8 @@ export function graphCard(stage, tell, opts = {}) {
     from = null, // the thing you came to a link from: it stands on top
     cur = null,  // { type: 'node', id, node } | { type: 'link', link, from } | null
     trail = [],  // node ids walked through, for ArrowLeft back-stepping
-    walking = false; // whether the next selection came from a keyboard walk
+    walking = false, // whether the next selection came from a keyboard walk
+    seq = 0; // guards async card opens so an older note fetch never overwrites a newer selection
 
   const listIndex = () => (typeof opts.index === 'function' ? opts.index() : []) || [];
   const pushTrail = id => { if (id && trail.at(-1) !== id) trail.push(id); if (trail.length > 40) trail.shift(); };
@@ -160,28 +165,44 @@ export function graphCard(stage, tell, opts = {}) {
     const inside = t => t.kind === 'contains' && !t.marked;
     const at = new Map(n.ties.map(t => [t, addressOf(t.to.id) || '']));
     const ties = [
-      ...n.ties.filter(t => !inside(t) && !t.marked).sort((a, b) => Object.keys(TIE).indexOf(a.kind) - Object.keys(TIE).indexOf(b.kind)),
+      ...n.ties.filter(t => !inside(t) && !t.marked).sort((a, b) => Object.keys(TIE).indexOf(a.kind) - Object.keys(TIE).indexOf(b.kind) || !!a.named - !!b.named),
       ...n.ties.filter(t => t.marked).sort((a, b) => at.get(a).localeCompare(at.get(b), 'en', { numeric: true })),
       ...n.ties.filter(inside).sort((a, b) => at.get(a).localeCompare(at.get(b), 'en', { numeric: true })),
     ];
     const book = (split(n)[0] || n.title) + ' · ';
     const short = title => (title.startsWith(book) ? title.slice(book.length) : title);
-    const word = t => (t.marked ? 'marked' : !inside(t) ? TIE[t.kind] || t.kind : n.kind === 'work' || n.kind === 'author' ? 'holds' : 'in');
+    const word = t => (t.marked ? 'marked' : t.named ? 'named in' : !inside(t) ? TIE[t.kind] || t.kind : n.kind === 'work' || n.kind === 'author' ? 'holds' : 'in');
     let last = '';
+    const many = new Map(); // how many of each word: of a long list only the first are shown until you ask
+    for (const t of ties) many.set(word(t), (many.get(word(t)) || 0) + 1);
+    const named = new Map(); // two of one name say which file each is
+    for (const t of ties) named.set(word(t) + short(t.to.title), (named.get(word(t) + short(t.to.title)) || 0) + 1);
+    let nth = 0;
+    const all = (w, count) =>
+      h('li', { class: 'gc-all' }, h('button', {
+        type: 'button',
+        onclick: e => {
+          const li = e.currentTarget.parentElement, list = [...li.parentElement.querySelectorAll('li[hidden]')].filter(x => x.dataset.word === w);
+          for (const x of list) x.hidden = false;
+          list[0]?.querySelector('button').focus({ preventScroll: true });
+          li.remove();
+        },
+      }, h('span', { class: 'gc-tie same', 'aria-hidden': 'true' }), h('span', { class: 'gc-kind' }, `${count} more`)));
     const more = n.tied > ties.length ? `and ${n.tied - ties.length} more` : null;
     const row = (t, i) => {
       const w = word(t),
         first = w !== last;
       last = w;
-      const toShort = short(t.to.title);
-      return h(
+      nth = first ? 1 : nth + 1;
+      const toShort = short(t.to.title), long = many.get(w) > FEW * 1.5, where = named.get(w + toShort) > 1 && t.to.id.startsWith('note:') && t.to.id.slice(5).replace(/\.md$/i, '').split('/').slice(-2).join(' › ');
+      const li = h(
         'li',
-        { class: first ? 'first' : null },
+        { class: first ? 'first' : null, hidden: long && nth > FEW, 'data-word': w },
         h(
           'button',
           {
             type: 'button',
-            'aria-label': `${w}: ${toShort}`,
+            'aria-label': `${w}: ${toShort}${where ? ', ' + where : ''}`,
             'aria-description': i === ties.length - 1 ? more : null, // the line below it cannot take the focus
             'data-tie-id': t.id,
             'data-discovery': t.discovery || null,
@@ -190,9 +211,10 @@ export function graphCard(stage, tell, opts = {}) {
             onclick: () => (inside(t) || t.marked ? visitNode(t.to.id, { key: true }) : visitLink(t.id, { key: true })),
           },
           h('span', { class: 'gc-tie' + (first ? '' : ' same'), 'aria-hidden': 'true' }, w),
-          h('span', { class: 'gc-to', 'aria-hidden': 'true' }, toShort),
+          h('span', { class: 'gc-to', 'aria-hidden': 'true' }, toShort, where && h('span', { class: 'gc-where' }, where)),
         ),
       );
+      return long && nth === many.get(w) ? [li, all(w, nth - FEW)] : li;
     };
     return h(
       'ul',
@@ -200,6 +222,21 @@ export function graphCard(stage, tell, opts = {}) {
       ties.map(row),
       more && h('li', { class: 'gc-kind' }, more),
     );
+  }
+
+  /** Fetch the first passage of a note cleanly (returns plain text or null). */
+  async function fetchBegins(n) {
+    if (!n.id.startsWith('note:')) return null;
+    try {
+      const [got, { passageIn }] = await Promise.all([
+        api('GET', '/api/notes/file?path=' + encodeURIComponent(n.id.slice(5))).catch(() => null),
+        import('../morning.js'),
+      ]);
+      const words = got?.note?.content && passageIn(got.note.content);
+      return words ? words.replace(/\*{1,3}/g, '') : null;
+    } catch {
+      return null;
+    }
   }
 
   function stepKey(key) {
@@ -280,6 +317,7 @@ export function graphCard(stage, tell, opts = {}) {
       return Math.round(parseFloat(s.width) + 2 * parseFloat(s.right)) || 0;
     },
     close() {
+      seq++;
       const was = !card.hidden || !!over;
       const hadFocus = card.contains(document.activeElement) || (over && over.contains(document.activeElement));
       if (over) over.remove();
@@ -292,15 +330,47 @@ export function graphCard(stage, tell, opts = {}) {
       return was;
     },
     node(n) {
+      const token = ++seq;
       from = n.id;
       cur = { type: 'node', id: n.id, node: n };
-      const head = h('header', { class: 'gc-head' }, h('span', { class: 'gc-kind' }, above(n)), h('h2', capitals(split(n)[1]), split(n)[1]), open(n));
-      card.style.setProperty('--cloth', cloth(n.id) || 'transparent');
       const tied = n.tied || (n.ties || []).length;
-      show([head, tiesOf(n)], '.main', [split(n)[1], above(n), tied ? `${tied} ${tied === 1 ? 'tie' : 'ties'}` : 'no ties'].join(', '));
+      const words = [split(n)[1], above(n), tied ? `${tied} ${tied === 1 ? 'tie' : 'ties'}` : 'no ties'].join(', ');
+      const openNow = (firstWords, slot = null) => {
+        if (token !== seq) return;
+        const head = h(
+          'header',
+          { class: 'gc-head' },
+          h('span', { class: 'gc-kind' }, above(n)),
+          h('h2', capitals(split(n)[1]), split(n)[1]),
+          slot || (firstWords ? h('p', { class: 'gc-words' }, firstWords) : null),
+          open(n),
+        );
+        card.style.setProperty('--cloth', n.id.startsWith('note:') ? 'transparent' : cloth(n.id) || 'transparent');
+        show([head, tiesOf(n)], '.main', words);
+      };
+      if (!n.id.startsWith('note:')) return void openNow(null);
+      // Ask for the note's first words at once; wait up to 250 ms before showing the card.
+      // If slower, reserve a fixed four-line room and fade the words in there so nothing below moves.
+      const wordsP = fetchBegins(n);
+      Promise.race([
+        wordsP.then(text => ({ ready: true, text })),
+        new Promise(r => setTimeout(() => r({ ready: false, text: null }), 250)),
+      ]).then(({ ready, text }) => {
+        if (token !== seq) return;
+        if (ready) return void openNow(text);
+        const slot = h('p', { class: 'gc-words gc-words-hold', 'aria-hidden': 'true' });
+        openNow(null, slot);
+        wordsP.then(late => {
+          if (token !== seq || !slot.isConnected || !late) return;
+          slot.textContent = late;
+          slot.removeAttribute('aria-hidden');
+          slot.classList.add('arrived');
+        });
+      });
     },
     /** A link: both ends, and why. One that is a discovery is shown with both passages. */
     link(l) {
+      seq++;
       const found = l.discovery && (A.discoveries || []).find(d => d.id === l.discovery);
       card.style.setProperty('--cloth', 'transparent');
       const [top, foot] = l.target.id === from ? [l.target, l.source] : [l.source, l.target];
@@ -445,7 +515,7 @@ export function graphFind(foot, tell) {
       } else {
         const mySeq = ++reqSeq;
         pendingAsync = true;
-        api('GET', '/api/graph/timeline')
+        api('GET', timelineOf())
           .then(data => {
             timelineCache = data;
             if (mySeq !== reqSeq || q !== box.value.trim()) return;

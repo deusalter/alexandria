@@ -90,6 +90,7 @@ html[data-theme=mordant] .mk-agent[data-agent=claude]::before { background-image
 html[data-theme=mordant] .mk-agent[data-agent=codex]::before { background-image: repeating-linear-gradient(0deg, color-mix(in srgb, #fff 7%, transparent) 0 1px, transparent 1px 4px); }
 html[data-theme=mordant] .mk-agent[data-agent=antigravity]::before { filter: url(#edge-blot); inset: -4px; }
 html[data-theme=mordant] .mk-agent .label, html[data-theme=mordant] .mk-agent .mk-name { color: inherit; }
+html[data-theme=mordant] .mk-agent :is(.dl-knows, .ex-knows) { --ink: var(--on-agent); --ink-soft: color-mix(in srgb, var(--on-agent) 78%, transparent); --rule: color-mix(in srgb, var(--on-agent) 28%, transparent); }
 /* at the foot of a narrow window it is written on the paper itself, with the ground as a stain at its side */
 html[data-theme=mordant] .desk-dock > .mk-agent { --on-agent: var(--ink); }
 html[data-theme=mordant] .desk-dock > .mk-agent::before { inset: 4px auto 4px -6px; width: 9px; }
@@ -164,7 +165,7 @@ html[data-theme=mordant][data-light=day] { --paper: url("data:image/svg+xml,%3Cs
 @media (prefers-reduced-motion: reduce) { .m-washes { transition: none; } }
 html[data-theme=mordant] #ornament, .page.library > .m-washes, .m-shelf canvas { mix-blend-mode: multiply; }
 html[data-theme=mordant][data-light=night] #ornament, html[data-light=night] .page.library > .m-washes, html[data-light=night] .m-shelf canvas { mix-blend-mode: lighten; }
-.page.library > .shelf.m-shelf { overflow: hidden auto; margin-top: 0; scrollbar-width: thin; }
+.page.library > .shelf.m-shelf, .page.library .lib-shelf-pane > .shelf.m-shelf { overflow: hidden auto; margin-top: 0; scrollbar-width: thin; }
 .shelf.m-shelf[data-mode=row], .shelf.m-shelf[data-mode=faces] { overflow: hidden; }
 .m-shelf { padding: 0 var(--edge); } .m-stage, .m-row { position: relative; }
 .m-shelf canvas { position: absolute; pointer-events: none; } .m-line, .m-paint { left: 0; top: 0; }
@@ -241,6 +242,12 @@ html[data-nav="left"][data-theme=mordant] #places :is(.place, .rail-morning) { f
 html[data-nav="left"][data-theme=mordant] #places :is(.place, .rail-morning).here { color: #8E2F10; background: transparent; }
 html[data-nav="left"][data-theme=mordant][data-light=night] #places :is(.place, .rail-morning).here { color: #F2C98A; }
 html[data-nav="left"][data-theme=mordant] #places :is(.place, .rail-morning).here::after { display: none; }
+html[data-nav="left"][data-theme=mordant] #rail-here.is-studio .desk-panel.pp-toc.embedded :is(.pp-row, .pp-edit, .pp-end) {
+  padding-inline-end: calc(40 * var(--u));
+}
+html[data-nav="left"][data-theme=mordant] #rail-here.is-studio .desk-panel.pp-toc.embedded .pp-rule {
+  right: calc(40 * var(--u));
+}
 html[data-nav="left"][data-theme=mordant] #rail-face .m-bar-glide { transition: transform 240ms var(--ease); }
 @media (prefers-reduced-motion: reduce) {
   html[data-nav="left"][data-theme=mordant] #rail-face .m-bar-glide { transition: none; }

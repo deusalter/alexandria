@@ -470,7 +470,7 @@ async function run() {
         assert.equal(await toldOf(`a-${name}`, start), undefined, 'written by another program while an agent is at work');
         await theRest();
       }
-      const wide = await halfSent('POST', '/api/privacy/preview', 'win-anywhere', '{"agent":"nobody"}'); // where it writes is not known
+      const wide = await halfSent('POST', '/api/privacy/exclusions', 'win-anywhere', '{"ref":""}'); // where it writes is not known
       start = sse1.events.length;
       mark('a-meanwhile');
       await wide();

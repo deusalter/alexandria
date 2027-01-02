@@ -516,17 +516,37 @@ export function picturesPlace(main, graph) {
     seeking = null;
     onScrollRest();
   });
-  // A wheel that turns up and down leafs too: one sheet for one turn.
-  let turned = 0;
+  // A wheel that turns up and down leafs too: one sheet per gesture, never double-stepping on a trackpad inertia tail.
+  let rolled = 0, rolledAt = -1e4, turnedDir = 0, lastWheelAt = -1e4, lastDelta = 0, trackpad = false, padLocked = false;
   strip.addEventListener(
     'wheel',
     e => {
       if (e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      const unit = [1, 32, strip.clientHeight || 600][e.deltaMode] || 1;
+      const dy = e.deltaY * unit;
+      if (!dy) return;
       e.preventDefault();
-      const now = performance.now(),
-        fresh = now - turned > 260;
-      turned = now;
-      if (fresh) step(Math.sign(e.deltaY));
+      const t = performance.now(), gap = t - lastWheelAt, abs = Math.abs(dy);
+      const dir = dy > 0 ? 1 : -1, prevDir = lastDelta > 0 ? 1 : lastDelta < 0 ? -1 : 0, reversed = prevDir !== 0 && dir !== prevDir;
+      if (gap >= 360 || (gap >= 160 && (!padLocked || (Math.abs(lastDelta) <= 24 && abs >= Math.abs(lastDelta) * 1.4)))) {
+        rolled = 0; trackpad = false; padLocked = false; lastDelta = 0;
+      }
+      const stepped = e.deltaMode !== 0 || (e.deltaX === 0 && abs >= 80 && Number.isInteger(e.deltaY) && (abs % 50 === 0 || abs % 60 === 0) && (!lastDelta || gap >= 30));
+      if (reversed) { rolled = 0; padLocked = false; }
+      if (stepped && !trackpad) {
+        lastWheelAt = t; lastDelta = dy; rolled = 0; rolledAt = t; turnedDir = dir; padLocked = true;
+        step(dir);
+        return;
+      }
+      trackpad = true;
+      if (padLocked && !reversed && gap > 90 && abs > Math.abs(lastDelta) * 1.6 && abs >= 24) { padLocked = false; rolled = 0; }
+      lastWheelAt = t; lastDelta = dy;
+      if (padLocked) return;
+      rolled += dy;
+      if (Math.abs(rolled) >= 50 && (dir !== turnedDir || t - rolledAt > 220)) {
+        rolled = 0; rolledAt = t; turnedDir = dir; padLocked = true;
+        step(dir);
+      }
     },
     { passive: false },
   );
