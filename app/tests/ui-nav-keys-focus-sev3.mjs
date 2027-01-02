@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Navigation keyboard & focus severity-3 regressions:
-// 1. Reader: G falls back to Search when focus is in a Reader side panel (e.g. Contents) or on a scan-only PDF,
-//    while still opening Go to page on a normal reading page.
+// 1. Reader: G opens Go to page on text, is held while Contents (.page-panel) lies over the page
+//    (Ctrl+K still opens Search), and falls back to Search on a scan-only PDF.
 // 2. Settings -> Keys: single printable ASCII shortcut keys carry .one display class; non-ASCII symbols do not.
 // 3. Last answer opened from Search and closed with Esc returns focus to the reading/note surface, never #main.
 // 4. Escape consistency across Export author field (Studio overlay & standalone page), Questions new-question input,
@@ -115,8 +115,9 @@ try {
   });
   assert.ok(firstWorkId, 'expected a seeded book');
 
-  // 1. Reader G fallback to Search in Contents panel and on scan-only PDF, while keeping Go to page on normal text.
-  await runner.check('Reader: G opens Go to page on text, falls back to Search from Contents panel and scan-only PDF', async () => {
+  // 1. Reader G: opens Go to page on text, is held while Contents panel lies over the page (Ctrl+K still opens Search),
+  //    and falls back to Search on a scan-only PDF.
+  await runner.check('Reader: G opens Go to page on text, is held in Contents panel, and falls back to Search on scan-only PDF', async () => {
     await goHash('#reader/' + firstWorkId);
     await page.waitForSelector('.reader .column [data-block]');
 
@@ -128,12 +129,17 @@ try {
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => document.querySelector('.goto-line')?.hidden === true);
 
-    // Open Contents panel (C) and focus a non-input row/button inside it: G falls back to Search.
+    // Open Contents panel (C): bare G is held while the panel lies over the page (keys.js OVER rule); Ctrl+K still opens Search.
     await page.keyboard.press('c');
     await page.waitForSelector('.page-panel:not([hidden])');
     const panelTarget = page.locator('.page-panel:not([hidden]) [role="option"], .page-panel:not([hidden]) button').first();
     await panelTarget.focus();
     await page.keyboard.press('g');
+    await page.waitForTimeout(450);
+    assert.equal(await page.locator('#finder:not([hidden])').count(), 0, 'bare G while Contents lies over the page must stay held, not open Search');
+    assert.equal(await page.locator('.goto-line:not([hidden])').count(), 0, 'bare G while Contents lies over the page must not open Go to page');
+    assert.equal(await page.locator('.page-panel:not([hidden])').count(), 1, 'Contents panel stays open after held bare G');
+    await page.keyboard.press('Control+k');
     await page.waitForSelector('#finder:not([hidden]) input');
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => document.getElementById('finder')?.hidden === true);
