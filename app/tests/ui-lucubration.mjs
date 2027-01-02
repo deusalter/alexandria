@@ -23,10 +23,10 @@ const open = async (hash, light = 'night', width = 1280, reducedMotion = 'reduce
 try {
   await Promise.all([
     ...['reduce', 'no-preference'].map((motion) => runner.check(`the lamp of the Library stands before the chosen book, and goes with it (motion: ${motion})`, async () => {
-      const p = await open('#library', 'night', 1920, motion), before = () => p.waitForFunction(() => { const lamp = document.querySelector('.luc-lamp'), book = document.querySelector('.shelf [aria-selected=true]')?.getBoundingClientRect(); return lamp && book && Math.abs(new DOMMatrix(getComputedStyle(lamp).transform).e - book.left - book.width / 2) < 3; });
-      await before(); const first = await p.locator('.shelf [aria-selected=true]').getAttribute('aria-label');
+      const p = await open('#library', 'night', 1920, motion), activeSel = '.shelf [aria-selected=true], .shelf [data-cursor=true]', before = () => p.waitForFunction((sel) => { const lamp = document.querySelector('.luc-lamp'), book = document.querySelector(sel)?.getBoundingClientRect(); return lamp && book && Math.abs(new DOMMatrix(getComputedStyle(lamp).transform).e - book.left - book.width / 2) < 3; }, activeSel);
+      await before(); const first = await p.locator(activeSel).first().getAttribute('aria-label');
       await p.locator('.shelf').focus(); for (let i = 0; i < 3; i++) await p.keyboard.press('ArrowRight');
-      await p.waitForFunction((was) => document.querySelector('.shelf [aria-selected=true]').getAttribute('aria-label') !== was, first); await before();
+      await p.waitForFunction(([sel, was]) => document.querySelector(sel)?.getAttribute('aria-label') !== was, [activeSel, first]); await before();
       for (const key of ['Home', 'End']) { await p.keyboard.press(key); await p.waitForFunction(() => !document.getAnimations().some((a) => a.playState === 'running')); await before(); }
       await p.context().close();
     })),

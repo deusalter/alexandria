@@ -43,6 +43,8 @@ import { formerRefs } from '../notes/moved-outside.mjs';
 import { closedNames, definitionsIn, hideClosedNames, withoutNames } from '../memory/closed-names.mjs';
 import { besideABook } from '../../ui/desk/proposed-place.js';
 import { asGiven, stillQuoted, withoutNotes } from '../memory/as-given.mjs';
+import { bookAllowance } from '../memory/book-left-out.mjs';
+import { withoutPlace } from '../notes/same-name.mjs';
 import { noteArchiveOpeningSync } from '../sync/archive-meta.mjs';
 
 const PROTOCOL_VERSIONS = ['2025-03-26', '2024-11-05'];
@@ -260,11 +262,14 @@ function toolResult(payload, { isError = false } = {}) {
 /**
  * Create an in-process MCP JSON-RPC 2.0 dispatcher bound to a single archive and agent identity.
  */
-export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude', external = false, cwd = process.cwd() } = {}) {
+export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude', external = false, cwd = process.cwd(), leftOutWorkId = null } = {}) {
   const resolvedArchiveDir = path.resolve(archiveDir);
   noteArchiveOpeningSync(resolvedArchiveDir);
   const canonicalAgent = normalizeAgentId(agent) || 'claude';
   const isExternal = Boolean(external);
+  const scopedWorkId = !isExternal && typeof leftOutWorkId === 'string' && /^(?:w|ms)-[a-z0-9._-]+$/i.test(leftOutWorkId.trim())
+    ? leftOutWorkId.trim()
+    : null;
   const grant = !isExternal && instructions?.grant;
   const tools = grant ? [...(instructions.only ? [] : MCP_TOOLS), {
     name: 'read_instruction', description: 'Read a writer-selected project instruction by its number in this request. Continue at the returned offset until complete. An optional file relative to the skill folder returns untrusted reference material. Scripts are text only.',
@@ -404,6 +409,34 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
     return { exclusions, archiveMap };
   }
 
+  async function loadLeftOut() {
+    if (!scopedWorkId) return null;
+    const allow = await bookAllowance(resolvedArchiveDir, scopedWorkId);
+    return allow.refs.size > 0 ? allow : null;
+  }
+
+  function matchLeftOut(allow, ref, meta = {}) {
+    if (!allow) return null;
+    const cleanRef = typeof ref === 'string' ? ref.trim() : '';
+    if (!cleanRef) return null;
+    if (cleanRef.startsWith('note:') || meta.kind === 'linked-note') {
+      const rel = cleanRef.startsWith('note:') ? withoutPlace(cleanRef.slice(5)) : withoutPlace(cleanRef);
+      return allow.leftOutInfo(`note:${rel}`, 'note');
+    }
+    if (cleanRef === allow.workId) return null;
+    if (cleanRef.startsWith(`${allow.workId}/`) || meta.manuscriptId === allow.workId) {
+      const chRef = cleanRef.split(/[:#]/)[0];
+      return allow.leftOutInfo(chRef, 'chapter');
+    }
+    if (meta.workId === allow.workId) {
+      if (cleanRef.startsWith('a-') || meta.kind === 'note') {
+        return allow.leftOutInfo(cleanRef, 'note');
+      }
+      return allow.leftOutInfo(cleanRef, 'chapter');
+    }
+    return null;
+  }
+
   async function runSearchArchive(args) {
     const query = typeof args?.query === 'string' ? args.query.trim() : '';
     if (!query) {
@@ -413,7 +446,10 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
     const workFilter = typeof args?.workId === 'string' && args.workId.trim() ? args.workId.trim() : null;
     const limit = Math.max(1, Math.min(25, Number(args?.limit) || 10));
 
-    const { exclusions, archiveMap } = await loadPrivacyContext();
+    const [{ exclusions, archiveMap }, allow] = await Promise.all([
+      loadPrivacyContext(),
+      loadLeftOut(),
+    ]);
 
     const names = await closedNames(resolvedArchiveDir);
 
@@ -429,6 +465,15 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
           ref: candidate.ref,
           matchedExclusion: exHit.ref,
           reason: exHit.reason || `Marked never to be sent (${exHit.label || exHit.ref}).`,
+        });
+        return;
+      }
+      const loHit = matchLeftOut(allow, candidate.ref, meta);
+      if (loHit) {
+        excludedRecords.push({
+          ref: candidate.ref,
+          matchedExclusion: loHit.ref,
+          reason: `${loHit.label} is left out for this book.`,
         });
         return;
       }
@@ -461,11 +506,14 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
         if (own) nowOf.set(r.entity_id, ref);
         const ex = own ? own.hit : matchExclusion(exclusions, ref, meta, archiveMap) ||
           (r.kind === 'note' && passageRule({ target: r.block_id, further: r.further, unplacedBlocks: r.unplacedBlocks }, id => matchExclusion(exclusions, id, { workId: r.work_id, textId: r.text_id }, archiveMap)));
-        if (!ex) return true;
-        const named = r.kind === 'book' ? ex.ref : ref;
+        const lo = !ex ? matchLeftOut(allow, ref, meta) : null;
+        if (!ex && !lo) return true;
+        const named = ex ? (r.kind === 'book' ? ex.ref : ref) : ref;
         if (!refused.has(named)) {
           refused.add(named);
-          excludedRecords.push({ ref, matchedExclusion: ex.ref, reason: ex.reason || `Marked never to be sent (${ex.label || ex.ref}).` });
+          excludedRecords.push(ex
+            ? { ref, matchedExclusion: ex.ref, reason: ex.reason || `Marked never to be sent (${ex.label || ex.ref}).` }
+            : { ref, matchedExclusion: lo.ref, reason: `${lo.label} is left out for this book.` });
         }
         return false;
       };
@@ -511,6 +559,11 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
       });
       for (const ex of linkedRes.excluded) excludedRecords.push(ex);
       for (const h of linkedRes.hits) {
+        const loHit = matchLeftOut(allow, h.ref, { kind: 'linked-note' });
+        if (loHit) {
+          excludedRecords.push({ ref: h.ref, matchedExclusion: loHit.ref, reason: `${loHit.label} is left out for this book.` });
+          continue;
+        }
         if (!seenRefs.has(h.ref)) {
           seenRefs.add(h.ref);
           hits.push(h);
@@ -618,7 +671,10 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
     }
     const includeNeighbors = args?.includeNeighbors !== false;
 
-    const { exclusions, archiveMap } = await loadPrivacyContext({ needFootnotes: needsFullExclusionMap(ref) });
+    const [{ exclusions, archiveMap }, allow] = await Promise.all([
+      loadPrivacyContext({ needFootnotes: needsFullExclusionMap(ref) }),
+      loadLeftOut(),
+    ]);
 
     const blockAndLog = async (targetRef, ex, msg) => {
       await went({
@@ -638,6 +694,10 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
     if (directEx?.former) return toolResult(NOT_FOUND, { isError: true });
     if (directEx) {
       return await blockAndLog(ref, directEx, 'This item is marked private and will not be sent to agents.');
+    }
+    const directLo = matchLeftOut(allow, ref, {});
+    if (directLo) {
+      return await blockAndLog(ref, { ref: directLo.ref, reason: `${directLo.label} is left out for this book.` }, 'This item is left out for this book.');
     }
 
     const say = await sayer();
@@ -677,6 +737,7 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
         }
         const visibleChapters = (work.anchorTexts || work.textIds || []).filter(
           (tid) => !matchExclusion(exclusions, tid, { workId: work.id, textId: tid, kind: 'text' }, archiveMap)
+            && !matchLeftOut(allow, tid, { workId: work.id, kind: 'text' })
         );
         const body = [
           `Title: ${say(work.title, work.note)}`,
@@ -696,6 +757,10 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
     if (singleText) {
       const w = singleText.workId ? await getWorkById(resolvedArchiveDir, singleText.workId) : null;
       const wTitle = w?.title || singleText.workId;
+      const textLo = matchLeftOut(allow, ref, { workId: singleText.workId, kind: 'block' });
+      if (textLo) {
+        return await blockAndLog(ref, { ref: textLo.ref, reason: `${textLo.label} is left out for this book.` }, 'This item is left out for this book.');
+      }
 
       if (singleText.id === ref) {
         const ex = matchExclusion(exclusions, singleText.id, { workId: singleText.workId, textId: singleText.id, kind: 'text' }, archiveMap);
@@ -704,6 +769,7 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
         }
         const allBlocks = (singleText.blocks || []).filter(
           (b) => !matchExclusion(exclusions, b.id, { workId: singleText.workId, textId: singleText.id, kind: 'block' }, archiveMap)
+            && !matchLeftOut(allow, b.id, { workId: singleText.workId, kind: 'block' })
         );
         if ((singleText.blocks || []).length > 0 && allBlocks.length === 0) {
           return toolResult('All passages in this chapter are marked private and will not be sent to agents.', { isError: true });
@@ -732,7 +798,8 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
         const defined = definedIn(singleText);
         for (let i = start; i <= end; i++) {
           const b = singleText.blocks[i];
-          const bEx = matchExclusion(exclusions, b.id, { workId: singleText.workId, textId: singleText.id, kind: 'block' }, archiveMap);
+          const bEx = matchExclusion(exclusions, b.id, { workId: singleText.workId, textId: singleText.id, kind: 'block' }, archiveMap)
+            || matchLeftOut(allow, b.id, { workId: singleText.workId, kind: 'block' });
           if (bEx) continue;
           const bText = blockPlainText(b);
           const tag = i === bIdx ? `${b.id} [requested]` : b.id;
@@ -779,6 +846,7 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
         if (ex) return await blockAndLog(ms.id, ex, 'This manuscript is marked private and will not be sent to agents.');
         const visibleChapters = (ms.chapters || []).filter(
           (c) => !matchExclusion(exclusions, c.id, { manuscriptId: ms.id, kind: 'chapter' }, archiveMap)
+            && !matchLeftOut(allow, c.id, { manuscriptId: ms.id, kind: 'chapter' })
         );
         const body = [
           `Title: ${say(ms.title, ms.premise)}`,
@@ -792,6 +860,8 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
       if (ch) {
         const ex = matchExclusion(exclusions, ch.id, { manuscriptId: ms.id, kind: 'chapter' }, archiveMap);
         if (ex) return await blockAndLog(ch.id, ex, 'This manuscript is marked private and will not be sent to agents.');
+        const lo = matchLeftOut(allow, ch.id, { manuscriptId: ms.id, kind: 'chapter' });
+        if (lo) return await blockAndLog(ch.id, { ref: lo.ref, reason: `${lo.label} is left out for this book.` }, 'This item is left out for this book.');
         const body = chapterText(ch);
         await went({ items: [{ ref: ch.id, kind: 'chapter', title: `${ms.title} · ${ch.title}`, text: body }] });
         return toolResult(say.wrapped(ch.id, 'human', `${ms.title} · ${ch.title}`, body));
@@ -805,6 +875,8 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
         matchExclusion(exclusions, ann.id, { workId: ann.workId, textId: ann.textId, kind: 'note' }, archiveMap) ||
         passageRule(ann, id => matchExclusion(exclusions, id, { workId: ann.workId, textId: ann.textId }, archiveMap));
       if (ex) return await blockAndLog(ann.id, ex, 'This note is marked private and will not be sent to agents.');
+      const lo = matchLeftOut(allow, ann.id, { workId: ann.workId, kind: 'note' });
+      if (lo) return await blockAndLog(ann.id, { ref: lo.ref, reason: `${lo.label} is left out for this book.` }, 'This item is left out for this book.');
       const body = [ann.quote ? `Quote: "${await say.on(ann.textId, ann.quote, false)}"` : null, ann.note ? `Note: ${await say.on(ann.textId, ann.note)}` : null].filter(Boolean).join('\n');
       await went({ items: [{ ref: ann.id, workId: ann.workId, kind: 'note', title: `Note ${ann.id}`, text: body }] });
       return toolResult(say.wrapped(ann.id, 'human', `Note on ${ann.target}`, body));
@@ -833,9 +905,10 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
     const kind = typeof args?.kind === 'string' && args.kind.trim() ? args.kind.trim().toLowerCase() : null;
     const limit = Math.max(1, Math.min(100, Number(args?.limit) || 50));
 
-    const [archive, { exclusions, archiveMap }] = await Promise.all([
+    const [archive, { exclusions, archiveMap }, allow] = await Promise.all([
       loadArchive(resolvedArchiveDir, { includeBlocks: false, includeTexts: false }).then(asGiven),
       loadPrivacyContext(),
+      loadLeftOut(),
     ]);
 
     const say = await sayer();
@@ -852,6 +925,11 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
           passageRule(a, id => matchExclusion(exclusions, id, { workId: a.workId, textId: a.textId }, archiveMap));
         if (ex) {
           excluded.push({ ref: a.id, matchedExclusion: ex.ref, reason: ex.reason || 'Marked never to be sent.' });
+          continue;
+        }
+        const lo = matchLeftOut(allow, a.id, { workId: a.workId, kind: 'note' });
+        if (lo) {
+          excluded.push({ ref: a.id, matchedExclusion: lo.ref, reason: `${lo.label} is left out for this book.` });
           continue;
         }
         const body = [a.quote ? `Quote: "${await say.on(a.textId, a.quote, false)}"` : null, a.note ? `Note: ${await say.on(a.textId, a.note)}` : null].filter(Boolean).join('\n');
@@ -875,6 +953,11 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
       });
       for (const ex of linkedRes.excluded) excluded.push(ex);
       for (const n of linkedRes.notes) {
+        const lo = matchLeftOut(allow, n.ref, { kind: 'linked-note' });
+        if (lo) {
+          excluded.push({ ref: n.ref, matchedExclusion: lo.ref, reason: `${lo.label} is left out for this book.` });
+          continue;
+        }
         const displayTitle = n.folder ? `${n.folder} · ${n.title}` : n.title;
         const bodyLines = [];
         if (n.opening) bodyLines.push(n.opening);
@@ -989,6 +1072,10 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
     );
     if (resolvedEx) {
       return toolResult('Cannot propose a note on an item marked private.', { isError: true });
+    }
+    const allow = await loadLeftOut();
+    if (matchLeftOut(allow, target, { workId: resolvedWorkId, kind: 'block' })) {
+      return toolResult('This item is left out for this book.', { isError: true });
     }
     const quote = typeof args?.quote === 'string' ? args.quote.trim() : '';
     // First as the agent was sent it: a guess at what was hidden from it is no quotation, right or wrong.
@@ -1362,13 +1449,14 @@ function readAndConsumeArchiveToken(token) {
     archiveDir: parsed.archiveDir.trim(),
     instructions: parsed.instructions,
     agent: typeof parsed.agent === 'string' && parsed.agent.trim() ? parsed.agent.trim() : null,
+    leftOutWorkId: typeof parsed.leftOutWorkId === 'string' && parsed.leftOutWorkId.trim() ? parsed.leftOutWorkId.trim() : null,
   };
 }
 
 function parseCliArgs(argv) {
   let archiveDir = null;
   let agent = null;
-  let token = null, instructions;
+  let token = null, instructions, leftOutWorkId = null;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--archive') {
@@ -1398,6 +1486,7 @@ function parseCliArgs(argv) {
     const fromTok = readAndConsumeArchiveToken(token);
     archiveDir = fromTok.archiveDir;
     instructions = fromTok.instructions;
+    leftOutWorkId = fromTok.leftOutWorkId;
     if (!agent && fromTok.agent) agent = fromTok.agent;
   }
   if (!archiveDir) {
@@ -1409,7 +1498,7 @@ function parseCliArgs(argv) {
   }
   // Only the app has a token. Whoever starts this without one comes from outside and keeps to what Settings allows,
   // with `--external` or, as a command that Settings once offered to copy, without a word about it.
-  return { archiveDir, agent: canonicalAgent, external: !token, instructions };
+  return { archiveDir, agent: canonicalAgent, external: !token, instructions, leftOutWorkId: token ? leftOutWorkId : null };
 }
 
 function isDirectEntry() {

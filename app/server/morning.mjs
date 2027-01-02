@@ -138,7 +138,8 @@ async function gather(archiveDir, archive, state, day, { asked = false } = {}) {
     kinds.push('reading');
     const { here } = paragraphAt(text.blocks || [], place), blocks = (text.blocks || []).filter((b) => b.text), i = Math.max(0, blocks.indexOf(here));
     // A book of scanned pages has no words: what stands in it is the app's own (server/import/pdf.mjs).
-    if (open(text.id) && open(work.id) && (!work.scanned || work.machineReading)) put({ kind: 'reading', ref: text.id, title: `${work.title}, ${work.author || ''}: ${text.title || ''}`, what: `The page they stopped reading at, in [${blocks[i]?.id}]` }, blocks.slice(Math.max(0, i - 4), i + 1).flatMap((b, k) => [`${k ? '\n' : ''}[${b.id}] `, { ref: b.id, text: b === blocks[i] ? round(b.text, (b.id === place?.block && place.at) || 0, 900) : cut(b.text, 700) }]));
+    const openBlocks = blocks.slice(Math.max(0, i - 4), i + 1).filter((b) => open(b.id));
+    if (open(text.id) && open(work.id) && openBlocks.length && (!work.scanned || work.machineReading)) put({ kind: 'reading', ref: text.id, title: `${work.title}, ${work.author || ''}: ${text.title || ''}`, what: `The page they stopped reading at, in [${openBlocks.at(-1)?.id}]` }, openBlocks.flatMap((b, k) => [`${k ? '\n' : ''}[${b.id}] `, { ref: b.id, text: b === blocks[i] ? round(b.text, (b.id === place?.block && place.at) || 0, 900) : cut(b.text, 700) }]));
   }
   const notes = (own.memories || []).filter((m) => m.voice !== 'correspondent' && m.kind !== 'letter' && open(m.id)).sort((a, b) => (String(a.date) < String(b.date) ? 1 : -1)).slice(0, 5);
   // The newest marks, and others that take turns: no more of yours in all than you said yes to (connections/reads.mjs). What you wrote beside one counts too.

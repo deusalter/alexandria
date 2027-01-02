@@ -175,7 +175,7 @@ await check('a note that links to the page, a search, another theme, and the dra
   await press('ArrowRight', /E-book EPUB, radio, chosen/);
   await press('ArrowRight', /Word, radio, chosen/);
   await rest();
-  await tabTo(/Save, button/);
+  await tabTo(/Save, button/i);
   await press('Enter', /Saved .*\.docx/, /Saved /);
   if (!downloads.some((f) => f.endsWith('.docx'))) throw new Error('no Word file came: ' + downloads.join(', '));
 });
