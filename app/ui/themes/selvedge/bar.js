@@ -67,19 +67,19 @@ export function bar(host, ctx) {
   const svg = el('svg', { class: 'sv-bar-svg', width: w, height: h, viewBox: `0 0 ${w} ${h}`, 'aria-hidden': 'true' });
   svg.dataset.key = staticKey;
 
-  // 1. Woven cloth selvedge warp-and-weft stripe along the outer left edge
+  // 1. Woven cloth selvedge warp-and-weft stripe along the outer left edge (strictly inside 7.5px, clear of marked rows)
   const warps = [
-    [1, 2.0, pal.lapis, night ? 0.68 : 0.72],
-    [3.8, 1.3, pal.raspberry, night ? 0.74 : 0.76],
-    [6.0, 2.0, pal.marigold, night ? 0.74 : 0.78],
-    [8.8, 1.1, pal.lapis, night ? 0.48 : 0.52],
+    [0.5, 1.6, pal.lapis, night ? 0.68 : 0.72],
+    [2.6, 1.1, pal.raspberry, night ? 0.74 : 0.76],
+    [4.2, 1.6, pal.marigold, night ? 0.74 : 0.78],
+    [6.3, 0.9, pal.lapis, night ? 0.48 : 0.52],
   ];
   for (const [x, ww, col, op] of warps) {
     svg.append(el('rect', { x, y: 0, width: ww, height: h, fill: col, opacity: op }));
   }
   for (let y = 2; y < h; y += 4) {
     svg.append(el('line', {
-      x1: 0, y1: y, x2: 10.5, y2: y,
+      x1: 0, y1: y, x2: 7.5, y2: y,
       stroke: pal.ground, 'stroke-width': '1.05', opacity: (y % 8 === 0) ? '0.68' : '0.34',
     }));
   }

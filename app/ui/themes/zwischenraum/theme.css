@@ -910,6 +910,13 @@ html[data-nav="left"][data-theme=zwischenraum] #head {
   border-right: 1px solid #2b2a27;
 }
 html[data-nav="left"][data-theme=zwischenraum] #places { border-bottom-color: transparent; }
+/* Keep marked rows inside the 35mm film frame (clear of 14px left sprockets and 10px right rebate) without shifting text alignment. */
+html[data-nav="left"][data-theme=zwischenraum] #rail-here { padding-right: 6px; }
+html[data-nav="left"][data-theme=zwischenraum] #rail-here .rh-item {
+  width: auto;
+  margin-inline-start: 6px;
+  padding-inline-start: calc(var(--rail-pad) - var(--s-2) - 6px);
+}
 html[data-nav="left"][data-theme=zwischenraum] #tools { border-top-color: transparent; }
 html[data-nav="left"][data-theme=zwischenraum] #places :is(.place, .rail-morning) {
   text-transform: uppercase;

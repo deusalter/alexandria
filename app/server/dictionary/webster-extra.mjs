@@ -1,7 +1,7 @@
 // Verbatim public-domain entries from Webster’s Unabridged Dictionary, 1913 (Project Gutenberg #29765,
 // sha256 86fb9c28c32008ea288ca4bcf34f4f0d3d11ccf9e0898294d98b73671497f1d3) that the build-dictionary.mjs
 // [Obs.|Archaic|Poetic] filter dropped because their 1913 senses carried [Colloq.] or no obsolescence bracket.
-// Kept in sync with EXTRA in app/scripts/build-dictionary.mjs.
+// Imported directly by app/scripts/build-dictionary.mjs (EXTRA) so the two always agree.
 
 export const WEBSTER_EXTRA = new Map([
   ['fain', [

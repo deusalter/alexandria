@@ -499,7 +499,7 @@ export function graphFind(foot, tell) {
     }
   };
   const ask = (extraIds = null) => tell(extraIds ? { op: 'find', text: q, extraIds } : { op: 'find', text: q });
-  box.addEventListener('input', () => {
+  const runQuery = () => {
     cancelAsync();
     q = box.value.trim();
     if (!q) {
@@ -554,7 +554,8 @@ export function graphFind(foot, tell) {
           });
       }, 150);
     }
-  });
+  };
+  box.addEventListener('input', runQuery);
   // Into the drawing: the list goes, what it lit stays lit. Back in the field, the list is there again.
   box.addEventListener('blur', () => setTimeout(() => (list.hidden ||= document.activeElement.tagName === 'IFRAME')));
   box.addEventListener('focus', () => (list.hidden = !q || !list.children.length));
@@ -594,6 +595,11 @@ export function graphFind(foot, tell) {
   const subLabel = n => (n.kind === 'note' && n.folder ? n.folder.replaceAll('/', ' · ') : kindOf(n));
   const find = {
     focus: () => box.focus(),
+    replay() {
+      if (!q) return;
+      announcedEmpty = false;
+      runQuery();
+    },
     found(m) {
       if (m.text !== q || !q) return;
       const had = rows.length || list.hidden,

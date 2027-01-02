@@ -147,20 +147,156 @@ const FORMS = {
   },
 };
 
-/** The sketch, w × h. books: [{ id, title, size }]. */
+/** The sketch, w × h. books: [{ id, title, size }]. Returns null if this graph has no book-based sketch form (never falls back to Planet's globe). */
 export function sketch(graph, books, w, h) {
-  const form = FORMS[graph] || FORMS.planet,
-    room = form.frame(w, h),
+  const form = FORMS[graph];
+  if (!form || !books?.length) return null;
+  const room = form.frame(w, h),
     some = [...books].sort((a, b) => b.size - a.size || (a.id < b.id ? -1 : 1)).slice(0, MOST),
     spots = laid(some, room);
-  const svg = el('svg', { class: 'gv-sketch', viewBox: `0 0 ${w} ${h}`, fill: 'none', stroke: 'currentColor', 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, room.marks);
+  const svg = el('svg', { class: 'gv-sketch', 'data-graph': graph, viewBox: `0 0 ${w} ${h}`, fill: 'none', stroke: 'currentColor', 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, room.marks);
   some.forEach((b, i) => {
     const o = spots[i],
+      hit = el('circle', { cx: round(o.x), cy: round(o.y), r: round(Math.max(o.r, 20)), fill: 'transparent', stroke: 'none' }),
       name = el('text', { 'text-anchor': 'middle', 'font-size': o.letters, fill: 'currentColor', stroke: 'none' });
     o.lines.forEach((words, k) => name.append(el('tspan', { x: round(o.x), y: round(o.y + o.r + o.letters * (1.25 + k * 1.1)) }, words)));
-    svg.append(el('g', { 'data-id': b.id }, ...form.book(o, dice(b.id)), name));
+    svg.append(el('g', { class: 'gv-hit', 'data-id': b.id }, hit, ...form.book(o, dice(b.id)), name));
   });
   return svg;
+}
+
+/** The Atlas in pencil: its top-level lands and their names at their real places, framed with the same viewport math as live Atlas so nothing jumps.
+    lands: [{ id, name, x, y, r, minX?, minY?, maxX?, maxY?, count? }]. Returns null when no layout is known yet. */
+export function sketchAtlas(lands, w, h) {
+  if (!Array.isArray(lands) || !lands.length || !(w > 0 && h > 0)) return null;
+  const free = { x: 28, y: 26, w: Math.max(80, w - 56), h: Math.max(80, h - 52) };
+  const unit = Math.max(1, Math.min(1.35, h / 950));
+  const items = lands
+    .filter(l => l && Number.isFinite(l.x) && Number.isFinite(l.y))
+    .map(l => {
+      const r = Math.max(18, Number.isFinite(l.r) ? l.r : 60);
+      const minX = Number.isFinite(l.minX) ? l.minX : l.x - r;
+      const maxX = Number.isFinite(l.maxX) ? l.maxX : l.x + r;
+      const minY = Number.isFinite(l.minY) ? l.minY : l.y - r;
+      const maxY = Number.isFinite(l.maxY) ? l.maxY : l.y + r;
+      const count = Math.max(1, Number(l.count) || 1);
+      const shore = Math.max(22, Math.min(58, 16 + Math.sqrt(count) * 9));
+      return {
+        id: String(l.id || ''),
+        name: String(l.name || ''),
+        x: l.x,
+        y: l.y,
+        r,
+        inner: Math.max(14, Number.isFinite(l.inner) ? l.inner : r * 0.72),
+        em: Number.isFinite(l.em) ? l.em : Math.max(14, r * 0.2),
+        minX,
+        maxX,
+        minY,
+        maxY,
+        count,
+        shore,
+      };
+    });
+  if (!items.length) return null;
+
+  // Match Atlas whole_() framing (three iterations as title world-height depends on zoom).
+  let cx = 0, cy = 0, k = 0.5;
+  for (let turn = 0; turn < 3; turn++) {
+    let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+    for (const o of items) {
+      const wide = 0.56 * Math.max(3, o.name.length);
+      const px = o.name ? Math.max(14 * unit, Math.min(Math.min(o.em, (1.7 * o.inner) / wide) * k, 92)) : 0;
+      const tw = o.name ? (wide * px) / k : 0;
+      const tx = (o.minX + o.maxX) / 2;
+      const ty = o.minY - o.shore - (px * 0.55) / k;
+      l = Math.min(l, o.minX - 55, tx - tw / 2);
+      r = Math.max(r, o.maxX + 55, tx + tw / 2);
+      t = Math.min(t, o.minY - 55, o.name ? ty - (px * 0.6) / k : Infinity);
+      b = Math.max(b, o.maxY + 55, o.name ? ty + (px * 0.6) / k : -Infinity);
+    }
+    if (l <= r && t <= b) {
+      k = Math.max(0.02, Math.min(3.2, Math.min(free.w / (r - l + 1), free.h / (b - t + 1))));
+      cx = (l + r) / 2 + (w / 2 - free.x - free.w / 2) / k;
+      cy = (t + b) / 2 + (h / 2 - free.y - free.h / 2) / k;
+    }
+  }
+
+  const X = wx => (wx - cx) * k + w / 2;
+  const Y = wy => (wy - cy) * k + h / 2;
+  const svg = el('svg', {
+    class: 'gv-sketch',
+    'data-graph': 'atlas',
+    viewBox: `0 0 ${w} ${h}`,
+    fill: 'none',
+    stroke: 'currentColor',
+    'stroke-linejoin': 'round',
+    'stroke-linecap': 'round',
+  });
+  const placed = [];
+  const overlaps = box => placed.some(b => box[0] < b[2] + 6 && box[2] + 6 > b[0] && box[1] < b[3] + 4 && box[3] + 4 > b[1]);
+
+  // Draw largest lands first so their names take priority cleanly.
+  const ordered = [...items].sort((a, b) => b.count - a.count || (a.id < b.id ? -1 : 1));
+  for (const o of ordered) {
+    const roll = dice(o.id || o.name || 'land');
+    const sx = X((o.minX + o.maxX) / 2);
+    const sy = Y((o.minY + o.maxY) / 2);
+    const rx = Math.max(12, ((o.maxX - o.minX) * k) / 2 + 12);
+    const ry = Math.max(12, ((o.maxY - o.minY) * k) / 2 + 12);
+    const sr = Math.max(12, Math.min(rx, ry));
+    if (sx + rx < -20 || sx - rx > w + 20 || sy + ry < -20 || sy - ry > h + 20) continue;
+
+    // Organic cartographic land shore + faint inner contour + quiet note dots.
+    const pts = Array.from({ length: 12 }, (_, i) => {
+      const a = (i / 12) * Math.PI * 2;
+      const wav = 0.86 + roll() * 0.24;
+      return [sx + Math.cos(a) * rx * wav, sy + Math.sin(a) * ry * wav];
+    });
+    const innerPts = pts.map(([px, py]) => [sx + (px - sx) * 0.64, sy + (py - sy) * 0.64]);
+    const g = el('g', { class: 'gv-hit', 'data-land': o.id });
+    g.append(
+      pencil(smooth(pts), { 'stroke-width': 1.1, 'stroke-opacity': 0.52, fill: 'transparent' }),
+      pencil(smooth(innerPts), { 'stroke-width': 0.55, 'stroke-opacity': 0.26 }),
+    );
+    const dots = Math.min(14, Math.max(2, Math.round(Math.sqrt(o.count) * 1.6)));
+    for (let d = 0; d < dots; d++) {
+      const a = d * 2.399963 + roll() * 0.4;
+      const f = dots === 1 ? 0 : Math.sqrt((d + 0.5) / dots) * 0.58;
+      g.append(el('circle', {
+        cx: round(sx + Math.cos(a) * rx * f),
+        cy: round(sy + Math.sin(a) * ry * f),
+        r: round(1.1 + (d === 0 ? 0.8 : roll() * 0.7)),
+        fill: 'currentColor',
+        'fill-opacity': 0.42,
+        stroke: 'none',
+      }));
+    }
+
+    if (o.name) {
+      const wide = 0.56 * Math.max(3, o.name.length);
+      const px = Math.round(Math.max(12.5 * unit, Math.min(Math.min(o.em, (1.7 * o.inner) / wide) * k, 42)));
+      const estW = wide * px;
+      const tx = Math.max(10 + estW / 2, Math.min(w - 10 - estW / 2, sx));
+      const topY = Y(o.minY) - o.shore * k - px * 0.55;
+      const ty = Math.max(10 + px * 0.6, Math.min(h - 10 - px * 0.4, topY));
+      const box = [tx - estW / 2, ty - px * 0.6, tx + estW / 2, ty + px * 0.5];
+      if (!overlaps(box)) {
+        placed.push(box);
+        const name = el('text', {
+          x: round(tx),
+          y: round(ty),
+          'text-anchor': 'middle',
+          'dominant-baseline': 'middle',
+          'font-size': px,
+          fill: 'currentColor',
+          stroke: 'none',
+        }, o.name);
+        g.append(name);
+      }
+    }
+    svg.append(g);
+  }
+  return svg.childNodes.length ? svg : null;
 }
 /** Your books as far as they are known without asking: how large one is goes by its chapters. */
 export function booksOf(A) {

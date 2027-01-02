@@ -44,8 +44,8 @@ function palette(night) {
 }
 
 function vineX(w, u, y) {
-  const xStem = w - Math.round(13 * u);
-  return xStem + Math.sin(y * 0.011 + 0.7) * 3.2 * u + Math.sin(y * 0.027) * 1.1 * u;
+  const xStem = w - Math.round(10 * u);
+  return xStem + Math.sin(y * 0.011 + 0.7) * 1.8 * u + Math.sin(y * 0.027) * 0.6 * u;
 }
 
 function drawLeaf(x, y, angDeg, sc, dye, alpha, pal) {
@@ -197,29 +197,29 @@ export function bar(host, ctx) {
     opacity: night ? '0.32' : '0.35',
   }));
 
-  // 3. Fixed-position botanical leaves along the contextual span (independent of list rows, clear of words)
+  // 3. Fixed-position botanical leaves tucked gracefully along the right vine channel (clear of page numbers & marked rows)
   const spanTop = places.bottom + Math.round(40 * u);
   const spanBot = yRootBase - Math.round(34 * u);
   if (spanBot - spanTop > 80) {
     const specs = [
-      [0.14, 22, 0.78, pal.leaves[0], night ? 0.36 : 0.42],
-      [0.42, -18, 0.72, pal.leaves[1], night ? 0.30 : 0.36],
-      [0.70, 24, 0.80, pal.leaves[2], night ? 0.36 : 0.42],
-      [0.92, -22, 0.70, pal.leaves[3], night ? 0.30 : 0.34],
+      [0.14, 60, 0.58, pal.leaves[0], night ? 0.36 : 0.42],
+      [0.42, -58, 0.56, pal.leaves[1], night ? 0.30 : 0.36],
+      [0.70, 62, 0.60, pal.leaves[2], night ? 0.36 : 0.42],
+      [0.92, -60, 0.54, pal.leaves[3], night ? 0.30 : 0.34],
     ];
     for (const [frac, ang, sc, dye, op] of specs) {
       const ly = Math.round(spanTop + (spanBot - spanTop) * frac);
-      if (w >= 235) svg.append(drawLeaf(sway(ly), ly, ang, sc * Math.min(1.1, u), dye, op, pal));
+      if (w >= 235) svg.append(drawLeaf(sway(ly), ly, ang, sc * Math.min(1.05, u), dye, op, pal));
     }
   }
 
-  // 4. Delicate rootlets strictly above #tools (never touching Settings)
+  // 4. Delicate rootlets strictly inside the right vine channel and above #tools (never touching Settings or page numbers)
   const rx = sway(yRootBase);
   const dy = Math.max(6, yRootLimit - yRootBase);
   svg.append(
-    el('path', { d: `M ${n1(rx)} ${yRootBase} C ${n1(rx - 3 * u)} ${n1(yRootBase + dy * 0.55)} ${n1(rx - 14 * u)} ${n1(yRootBase + dy * 0.82)} ${n1(rx - 26 * u)} ${yRootLimit}`, fill: 'none', stroke: pal.stem, 'stroke-width': '0.9', opacity: '0.55', 'stroke-linecap': 'round' }),
-    el('path', { d: `M ${n1(rx)} ${yRootBase} C ${n1(rx + 2 * u)} ${n1(yRootBase + dy * 0.45)} ${n1(rx + 5 * u)} ${n1(yRootBase + dy * 0.78)} ${n1(rx + 3 * u)} ${yRootLimit}`, fill: 'none', stroke: pal.stem, 'stroke-width': '0.75', opacity: '0.48', 'stroke-linecap': 'round' }),
-    el('path', { d: `M ${n1(rx - 7 * u)} ${n1(yRootBase + dy * 0.55)} C ${n1(rx - 11 * u)} ${n1(yRootBase + dy * 0.8)} ${n1(rx - 15 * u)} ${n1(yRootLimit - 1)} ${n1(rx - 19 * u)} ${yRootLimit}`, fill: 'none', stroke: pal.stem, 'stroke-width': '0.55', opacity: '0.4', 'stroke-linecap': 'round' }),
+    el('path', { d: `M ${n1(rx)} ${yRootBase} C ${n1(rx - 2 * u)} ${n1(yRootBase + dy * 0.55)} ${n1(rx - 8 * u)} ${n1(yRootBase + dy * 0.82)} ${n1(rx - 14 * u)} ${yRootLimit}`, fill: 'none', stroke: pal.stem, 'stroke-width': '0.9', opacity: '0.55', 'stroke-linecap': 'round' }),
+    el('path', { d: `M ${n1(rx)} ${yRootBase} C ${n1(rx + 2 * u)} ${n1(yRootBase + dy * 0.45)} ${n1(rx + 4 * u)} ${n1(yRootBase + dy * 0.78)} ${n1(rx + 3 * u)} ${yRootLimit}`, fill: 'none', stroke: pal.stem, 'stroke-width': '0.75', opacity: '0.48', 'stroke-linecap': 'round' }),
+    el('path', { d: `M ${n1(rx - 4 * u)} ${n1(yRootBase + dy * 0.55)} C ${n1(rx - 6 * u)} ${n1(yRootBase + dy * 0.8)} ${n1(rx - 8 * u)} ${n1(yRootLimit - 1)} ${n1(rx - 10 * u)} ${yRootLimit}`, fill: 'none', stroke: pal.stem, 'stroke-width': '0.55', opacity: '0.4', 'stroke-linecap': 'round' }),
   );
 
   // 5. Organic hand-inked section dividers with tiny bud node
