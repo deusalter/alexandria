@@ -1,12 +1,11 @@
 // Studio Dashboard (#studio/<id>/table):
-//   1. Where you stopped: open sheet with closing whole lines, caret, click-to-caret, first-letter typing, primary Write button.
+//   1. Where you stopped: open sheet with closing whole lines, caret, click-to-caret, primary Write button.
 //   2. The whole book: scaled paper piles in order, parts named, plan slips, bare empty names, drag/keyboard reorder, quiet +.
 //   3. How it is going: flush full-width 28-day writing marks (Days link) + one plain sentence (goal only if set).
 //   4. Since you were last here & 5. Open: clickable to exact place, one-key Delete/Backspace put-away with Step back.
 //   6. Other projects: scaled piles with name & last line, plus New and Bring in.
 import { planningIndex, noteLabel } from './table-notes.js';
 import { enc } from '../js/address.js';
-import { commandFor, keyName } from '../js/commands.js';
 import { h } from '../js/dom.js';
 import { placeIn } from './laid.js';
 import { planKeeper } from './plan-keeper.js';
@@ -17,10 +16,8 @@ import {
   cardTextToPlanPatch,
   cleanExcerpt,
   hasPlanCardContent,
-  hasTableTyping,
   openingProseRaw,
   planToCardText,
-  queueTableTyping,
   reconcileOrderForUndo,
   renderFormattedInline,
   tailParagraphs,
@@ -245,6 +242,13 @@ export function mountTable(host, route, ctx) {
     if (ch && rawOffset != null) ctx.store.set('place.' + msId, placeIn(ch, rawOffset));
     ctx.store.set('last.studio', `${msId}/${nn(n)}`);
     ctx.go(`#studio/${msId}/${nn(n)}${suffix}`);
+  }
+
+  function openStoppedAtEnd() {
+    const openCh = chapterByN(stoppedN) || chapters()[0];
+    if (!openCh) return;
+    const openN = Number(openCh.n);
+    openChapterAt(openN, proseOf(openN).length);
   }
 
   function onDismiss(key, label, originEl) {
@@ -490,7 +494,7 @@ export function mountTable(host, route, ctx) {
       h(
         'div',
         { class: 'tb-head-right' },
-        h('button', { type: 'button', class: 'primary tb-write-btn', title: 'Return to writing (Esc)', onclick: () => openChapterAt(stoppedN) }, 'Write')
+        h('button', { type: 'button', class: 'primary tb-write-btn', title: 'Return to writing (Enter or Esc)', onclick: openStoppedAtEnd }, 'Write')
       )
     );
     if (focusedLeaf?.isConnected) {
@@ -1203,18 +1207,12 @@ export function mountTable(host, route, ctx) {
       } else openChapterAt(stoppedN);
       return;
     }
-    if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && editingPlanN == null && !notesLeafOpen && e.key.length === 1) {
-      const continuing = hasTableTyping();
-      const name = keyName(e);
-      if (continuing || (!commandFor(name) && name !== 'U' && /[\p{L}"'“‘]/u.test(e.key))) {
-        const openCh = chapterByN(stoppedN) || chapters()[0];
-        if (!openCh) return;
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        const openN = Number(openCh.n);
-        queueTableTyping(msId, openN, e.key);
-        if (!continuing) openChapterAt(openN, proseOf(openN).length);
-      }
+    if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.isComposing && editingPlanN == null && !notesLeafOpen) {
+      if (target?.closest?.('button, a, summary, [role="button"], [role="tab"], [role="menuitem"], [role="option"]')) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      openStoppedAtEnd();
+      return;
     }
   };
   document.addEventListener('keydown', onKey, true);
