@@ -620,6 +620,7 @@ async function begin() {
   canvas.addEventListener('pointermove', e => {
     pointer = [e.clientX, e.clientY];
     if (!drag) return under(e.clientX, e.clientY);
+    if (drag.dropped) return;
     if (!drag.went && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4) return;
     drag.went = true;
     mine();
@@ -643,6 +644,11 @@ async function begin() {
     if (!drag) return;
     const d = drag;
     drag = null;
+    if (d.dropped) {
+      under(e.clientX, e.clientY);
+      sched.wake();
+      return;
+    }
     if (d.went) {
       if (d.i >= 0) worker.postMessage({ op: 'drop', i: d.i });
       else if (d.k >= 0) {
@@ -1087,7 +1093,7 @@ async function begin() {
     },
     frameWhole: () => { follows = true; slow = 0; goTo(whole_()); },
     holdNode: (i, x, y) => worker.postMessage({ op: 'hold', i, x, y, pin: true }),
-    dropNode: i => worker.postMessage({ op: 'drop', i }),
+    dropNode: i => worker.postMessage({ op: 'drop', i, pin: true }),
     onVisualChange: ({ colourChanged, lightChanged }) => {
       syncShutCache(still.matches);
       if (colourChanged) dress(true);
@@ -1464,12 +1470,23 @@ async function begin() {
       if (drag) {
         drag.i = mapNodeId(oldDragNodeId);
         drag.k = oldDragLandId && newLandById.has(oldDragLandId) ? newLandById.get(oldDragLandId) : -1;
+        if ((oldDragNodeId && drag.i < 0) || (oldDragLandId && drag.k < 0)) {
+          drag.dropped = true;
+          canvas.style.cursor = 'default';
+        }
         if (oldDragLandStartById) {
           drag.landStart = lands.map((l, k) => oldDragLandStartById.get(l.id) || [at[2 * (N + k)], at[2 * (N + k) + 1]]);
         }
       }
 
-      arranged.update({ nodes, edges, lands, landOf, tied, membersOf });
+      arranged.update({ nodes, edges, lands, landOf, tied, membersOf, renamedTo: renameOldToNew });
+      const activeOnly = arranged.onlySet();
+      if (activeOnly) {
+        for (let i = 0; i < N; i++) {
+          if (!oldPosById.has(nodes[i].id) && !renameNewToOld.has(nodes[i].id) && !activeOnly.has(i)) onlyVis[i] = 0;
+        }
+      }
+      wayNow = -2;
       names.update({ nodes, lands, size, rank, edges, landOf });
       h.update(nextGraph, { renamedTo: renameOldToNew });
       syncShutCache(false);
