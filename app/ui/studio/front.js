@@ -7,6 +7,7 @@
 import { altKey } from '../js/commands.js';
 import { h } from '../js/dom.js';
 import { sentences } from '../desk/sentences.js';
+import { HELD, closed, struck } from '../desk/withheld.js';
 import { markOf, nn, stoppedChapterOf, UNTITLED } from './basics.js';
 import { getCachedSourcesIndex, loadSourcesIndex } from '../js/cite-plain.js';
 import { gaitOf, sentencePreviewAt } from './gait.js';
@@ -31,27 +32,30 @@ function keepFrontCache(msId, patch) {
 function cleanBlockRaw(block) {
   return String(block || '')
     .split(/\r?\n/)
-    .filter((l) => !FOOTNOTE_DEF_RE.test(l) && !SCENE_BREAK_RE.test(l))
+    .filter((l) => l.trim() && !FOOTNOTE_DEF_RE.test(l) && !SCENE_BREAK_RE.test(l))
     .map((l) => l.replace(/^#{1,6}\s+/, '').replace(/^(?:>\s?)+/, ''))
     .join('\n')
     .trim();
 }
 
-/** Extract all prose paragraphs of a chapter with exact raw character offsets in `\n`-normalized text. */
+/** Extract all prose paragraphs of a chapter with exact raw character offsets in `\n`-normalized text,
+ *  stripping notes to self (<!-- ... -->, %% ... %%, including multi-paragraph ones) and footnote definitions. */
 export function proseBlocksOf(rawText) {
   const raw = String(rawText || '').replace(/\r\n?/g, '\n');
   const fm = FRONTMATTER_RE.exec(raw);
   const start = fm ? fm[0].length : 0;
+  const masked = struck(raw, HELD);
   const blocks = [];
   const re = /[^\n]+(?:\n(?!\s*\n)[^\n]+)*/g;
   re.lastIndex = start;
   let m;
-  while ((m = re.exec(raw))) {
-    const cleaned = cleanBlockRaw(m[0]);
+  while ((m = re.exec(masked))) {
+    const visible = closed(m[0]);
+    const cleaned = cleanBlockRaw(visible);
     if (!cleaned) continue;
     blocks.push({ raw: cleaned, rawFrom: m.index, rawTo: m.index + m[0].length });
   }
-  return { raw, blocks };
+  return { raw, masked, blocks };
 }
 
 /** Convert stored `place.<msId>` into a raw body offset inside chapter `ch`, or null if not saved for `ch`. */
@@ -151,6 +155,54 @@ function safeRawWordStarts(raw, limit, spans) {
 }
 
 /**
+ * Snap `proseEl`'s visible height to the bottom of the last complete line box that fits
+ * inside its allocated height, so `overflow: hidden` never cuts through the middle of a line.
+ */
+function snapProseBottomToWholeLine(proseEl) {
+  if (!proseEl) return;
+  proseEl.style.maxHeight = '';
+  const box = proseEl.getBoundingClientRect();
+  if (box.height <= 0 || proseEl.scrollHeight <= proseEl.clientHeight + 1) return;
+
+  const limit = box.bottom + 0.5;
+  const rects = [];
+  const walker = document.createTreeWalker(proseEl, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  let node;
+  while ((node = walker.nextNode())) {
+    if (!node.nodeValue || !/\S/.test(node.nodeValue)) continue;
+    range.selectNodeContents(node);
+    for (const r of range.getClientRects()) {
+      if (r.width > 0 && r.height > 0) rects.push({ top: r.top, bottom: r.bottom });
+    }
+  }
+  const caret = proseEl.querySelector('.sf-caret');
+  if (caret) {
+    const cr = caret.getBoundingClientRect();
+    if (cr.height > 0) rects.push({ top: cr.top, bottom: cr.bottom });
+  }
+
+  let overflowMinTop = Infinity;
+  for (const r of rects) {
+    if (r.bottom > limit && r.top < overflowMinTop) overflowMinTop = r.top;
+  }
+  if (!Number.isFinite(overflowMinTop)) return;
+
+  let lastWholeBottom = box.top;
+  for (const r of rects) {
+    if (r.bottom <= limit && r.top < overflowMinTop - 2 && r.bottom > lastWholeBottom) {
+      lastWholeBottom = r.bottom;
+    }
+  }
+  if (lastWholeBottom <= box.top + 4) return;
+
+  // Give descenders a couple pixels of breathing room without ever touching the next line's ascenders.
+  const cutBottom = Math.min(lastWholeBottom + 2, overflowMinTop - 0.5);
+  const clamped = Math.max(1, Math.min(Math.floor(box.height), Math.floor(cutBottom - box.top)));
+  proseEl.style.maxHeight = `${clamped}px`;
+}
+
+/**
  * Trim paragraphs from the TOP of `proseEl` until `targetEl` (or the bottom of `proseEl`) fits
  * inside `proseEl.clientHeight`. Always splits at exact raw Markdown boundaries (whole paragraphs,
  * then whole sentences via `sentences()`, falling back to safe word boundaries with leading `… `
@@ -159,6 +211,7 @@ function safeRawWordStarts(raw, limit, spans) {
  * Returns `{ blockIdx, offsetInBlock }` identifying the exact raw start of the surviving text.
  */
 function fitProseToBottom(proseEl, { targetEl = null, onDropHeader = null, sources = null } = {}) {
+  if (proseEl) proseEl.style.maxHeight = '';
   const readStart = () => {
     const first = proseEl?.firstElementChild;
     return {
@@ -179,10 +232,16 @@ function fitProseToBottom(proseEl, { targetEl = null, onDropHeader = null, sourc
     return proseEl.scrollHeight > proseEl.clientHeight + 1;
   };
 
-  if (!overflows()) return readStart();
+  if (!overflows()) {
+    snapProseBottomToWholeLine(proseEl);
+    return readStart();
+  }
   if (onDropHeader) {
     onDropHeader();
-    if (!overflows()) return readStart();
+    if (!overflows()) {
+      snapProseBottomToWholeLine(proseEl);
+      return readStart();
+    }
   }
 
   let safety = 0;
@@ -250,6 +309,7 @@ function fitProseToBottom(proseEl, { targetEl = null, onDropHeader = null, sourc
     break;
   }
 
+  snapProseBottomToWholeLine(proseEl);
   return readStart();
 }
 
@@ -483,7 +543,7 @@ export function mountFront(host, route, ctx) {
     headEl.replaceChildren(titleWrap, actions);
   }
 
-  function buildPageEl({ ch, chIdx, rawText, blocks, caretOff, showHeading, roleClass, label }) {
+  function buildPageEl({ ch, chIdx, rawText, maskedText = null, blocks, caretOff, showHeading, roleClass, label }) {
     const headingEl = showHeading
       ? h('div', { class: 'sf-sheet-head' },
           h('div', { class: 'sf-ch-no' }, String(chIdx + 1)),
@@ -503,7 +563,18 @@ export function mountFront(host, route, ctx) {
     blocks.forEach((blk, idx) => {
       let cOff = null;
       if (idx === caretParaIdx && caretOff != null) {
-        cOff = Math.max(0, Math.min(blk.raw.length, caretOff - blk.rawFrom));
+        if (maskedText) {
+          const clampedRaw = Math.max(blk.rawFrom, Math.min(blk.rawTo, caretOff));
+          const beforeRaw = closed(maskedText.slice(blk.rawFrom, clampedRaw))
+            .split(/\r?\n/)
+            .filter((l) => l.trim() && !FOOTNOTE_DEF_RE.test(l) && !SCENE_BREAK_RE.test(l))
+            .map((l) => l.replace(/^#{1,6}\s+/, '').replace(/^(?:>\s?)+/, ''))
+            .join('\n')
+            .replace(/^\s+/, '');
+          cOff = Math.max(0, Math.min(blk.raw.length, beforeRaw.length));
+        } else {
+          cOff = Math.max(0, Math.min(blk.raw.length, caretOff - blk.rawFrom));
+        }
       }
       proseEl.append(renderParagraphWithCaret(blk, idx, cOff, sourceIndex));
     });
@@ -563,7 +634,7 @@ export function mountFront(host, route, ctx) {
     const openCh = chapterByN(stoppedN) || chs[0];
     const openIdx = chs.findIndex((c) => Number(c.n) === Number(openCh.n));
     const openRaw = proseOf(openCh.n);
-    const { raw, blocks } = proseBlocksOf(openRaw);
+    const { raw, masked, blocks } = proseBlocksOf(openRaw);
     const savedOff = caretOffsetInChapter(openCh, raw, ctx.store, msId);
     const caretOff = savedOff != null ? savedOff : raw.length;
 
@@ -572,6 +643,7 @@ export function mountFront(host, route, ctx) {
         ch: openCh,
         chIdx: openIdx,
         rawText: raw,
+        maskedText: masked,
         blocks,
         caretOff,
         showHeading: true,
@@ -588,6 +660,7 @@ export function mountFront(host, route, ctx) {
       ch: openCh,
       chIdx: openIdx,
       rawText: raw,
+      maskedText: masked,
       blocks,
       caretOff,
       showHeading: true,
@@ -617,6 +690,7 @@ export function mountFront(host, route, ctx) {
         split = fitProseToBottom(right.proseEl, { targetEl: true, sources: sourceIndex });
       }
       if (right.headingEl) right.headingEl.remove();
+      snapProseBottomToWholeLine(right.proseEl);
 
       if (split.blockIdx > 0 || split.offsetInBlock > 0) {
         const leftBlocks = blocks.slice(0, split.blockIdx);
@@ -671,6 +745,8 @@ export function mountFront(host, route, ctx) {
           h('span', { class: 'sf-running-title' }, chapterTitleOf(openCh, openIdx)))
       );
       fitProseToBottom(right.proseEl, { targetEl: true, sources: sourceIndex });
+    } else {
+      snapProseBottomToWholeLine(right.proseEl);
     }
 
     let prevCh = null, prevIdx = -1;

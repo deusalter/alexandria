@@ -1305,17 +1305,103 @@ html[data-nav="left"] :is(.read-foot, .fd-foot, .gfoot) :focus-within {
   transition-duration: 0ms !important;
 }
 
-/* Studio's first page (both table dashboard and legacy home): hide duplicate tools ONLY while docked;
-   keep .tb-notes-anchor mounted so its folder chooser leaf (.tb-notes-leaf) can open from the bar's Notes control. */
-html[data-nav="left"]:not([data-rail-folded="true"]) .page.studio-table .tb-ways > :not(.tb-notes-anchor),
-html[data-nav="left"]:not([data-rail-folded="true"]) .page.studio-table .tb-ways .tb-notes-anchor > .tb-way,
+/* Studio's legacy home: hide duplicate tools ONLY while docked. */
 html[data-nav="left"]:not([data-rail-folded="true"]) .page.studio-home .sh-works,
 html[data-nav="left"]:not([data-rail-folded="true"]) .page.studio-home .sh-head-left > .sh-works-btn,
 html[data-nav="left"]:not([data-rail-folded="true"]) .page.studio-home .sh-tools {
   display: none;
 }
-html[data-nav="left"]:not([data-rail-folded="true"]) .page.studio-table .tb-ways {
-  gap: 0;
+
+/* Quiet folder chooser anchored beside "Note folder" in the Studio left bar */
+.rh-notes-leaf {
+  position: fixed;
+  z-index: 42;
+  min-width: 244px;
+  max-width: min(320px, calc(100vw - 24px));
+  padding: var(--s-2) var(--s-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  background: var(--leaf);
+  color: var(--ink);
+  border: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
+  box-shadow: 0 calc(8 * var(--u)) calc(24 * var(--u)) color-mix(in srgb, #000 22%, transparent);
+}
+.rh-notes-leaf-h {
+  font: 400 max(11.5px, var(--t-1))/1.35 var(--f-label);
+  color: var(--ink-soft);
+}
+.rh-notes-leaf-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.rh-notes-leaf-item {
+  width: 100%;
+  padding: calc(5 * var(--u)) calc(6 * var(--u));
+  text-align: left;
+  font: 400 max(14px, var(--t-2))/1.35 var(--f-text);
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rh-notes-leaf-item:hover,
+.rh-notes-leaf-item:focus-visible {
+  background: var(--wash-1);
+  color: var(--accent);
+}
+.rh-notes-leaf-form {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+  padding-top: var(--s-1);
+  border-top: 1px solid var(--rule);
+}
+.rh-notes-leaf-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: calc(30 * var(--u));
+  padding: 0 var(--s-1);
+  font: 400 max(13.5px, var(--t-2))/1.3 var(--f-text);
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+}
+.rh-notes-leaf-input:focus-visible {
+  border-bottom-color: var(--accent);
+  outline: none;
+}
+.rh-notes-leaf-btn {
+  flex: none;
+  height: calc(30 * var(--u));
+  padding: 0 var(--s-2);
+  font: 400 max(12.5px, var(--t-1))/1 var(--f-label);
+  color: var(--accent);
+}
+.rh-notes-leaf-btn:hover,
+.rh-notes-leaf-btn:focus-visible {
+  background: var(--wash-1);
+}
+.rh-notes-leaf-err {
+  font: 400 max(12px, var(--t-1))/1.35 var(--f-label);
+  color: var(--accent);
+}
+.rh-notes-leaf-all {
+  align-self: flex-start;
+  padding: calc(2 * var(--u)) 0;
+  font: 400 max(12px, var(--t-1))/1.35 var(--f-label);
+  color: var(--ink-soft);
+  text-decoration: none;
+}
+.rh-notes-leaf-all:hover,
+.rh-notes-leaf-all:focus-visible {
+  color: var(--ink);
 }
 html[data-nav="left"]:not([data-rail-folded="true"]) .page.studio-home .sh-head {
   flex-wrap: nowrap;
