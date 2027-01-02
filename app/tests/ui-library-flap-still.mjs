@@ -43,12 +43,13 @@ try {
     const patch = `;(() => {
       const A = ALEXANDRIA, base = A.works[0], get = A.get;
       const custom = [
-        { ...base, id: 'w-short-edge', title: ${JSON.stringify(SHORT_TITLE)}, short: ${JSON.stringify(SHORT_TITLE)}, author: 'A. Reed', authorSort: 'Reed, A.', year: 1882, progress: 0.35, status: 'reading', lastOpened: '2026-12-28T10:00:00Z', timesRead: 1, acquired: '2025-02-01', description: '' },
-        { ...base, id: 'w-long-edge', title: ${JSON.stringify(LONG_TITLE)}, short: '', author: 'Bartholomew Fitzwilliam-Stanhope', authorSort: 'Fitzwilliam-Stanhope, Bartholomew', year: 1897, progress: 0.15, status: 'reading', lastOpened: '2026-12-27T10:00:00Z', timesRead: 1, acquired: '2025-02-02', description: ${JSON.stringify(LONG_DESC)} },
+        { ...base, id: 'w-short-edge', cover: null, title: ${JSON.stringify(SHORT_TITLE)}, short: ${JSON.stringify(SHORT_TITLE)}, author: 'A. Reed', authorSort: 'Reed, A.', year: 1882, progress: 0.35, status: 'reading', lastOpened: '2026-12-28T10:00:00Z', timesRead: 1, acquired: '2025-02-01', description: '' },
+        { ...base, id: 'w-long-edge', cover: null, title: ${JSON.stringify(LONG_TITLE)}, short: '', author: 'Bartholomew Fitzwilliam-Stanhope', authorSort: 'Fitzwilliam-Stanhope, Bartholomew', year: 1897, progress: 0.15, status: 'reading', lastOpened: '2026-12-27T10:00:00Z', timesRead: 1, acquired: '2025-02-02', description: ${JSON.stringify(LONG_DESC)} },
       ];
       const more = Array.from({ length: ${extraBooks} }, (_, i) => ({
         ...base,
         id: 'w-wrap-' + String(i + 1).padStart(2, '0'),
+        cover: null,
         title: i % 5 === 0 ? ${JSON.stringify(SHORT_TITLE)} + ' ' + (i + 1)
           : i % 5 === 3 ? ${JSON.stringify(LONG_TITLE)} + ' Part ' + (i + 1)
           : 'Harbour Atlas Volume ' + String(i + 1).padStart(2, '0'),
@@ -142,13 +143,24 @@ try {
 
   const clickBook = async (target, label) => {
     assert.ok(target && target.clickX != null && target.clickY != null, `${label}: target book not clickable (${JSON.stringify(target)})`);
-    await page.mouse.move(10, 10);
+    await page.mouse.move(320, 12);
     await page.mouse.move(target.clickX, target.clickY);
     await page.mouse.click(target.clickX, target.clickY);
-    await page.waitForFunction(id => document.querySelector('.page.library .shelf [role=option][aria-selected=true]')?.id === id, target.id, { timeout: 8000 });
-    await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-title');
+    try {
+      await page.waitForFunction(id => document.querySelector('.page.library .shelf [role=option][aria-selected=true]')?.id === id, target.id, { timeout: 8000 });
+      await page.waitForSelector('.lib-flap:not([hidden]) .lib-flap-title', { timeout: 8000 });
+    } catch (err) {
+      const diag = await page.evaluate(({ x, y }) => ({
+        hash: location.hash,
+        sel: document.querySelector('.page.library .shelf [role=option][aria-selected=true]')?.id || '',
+        under: document.elementFromPoint(x, y)?.outerHTML?.slice(0, 120) || '',
+        flapHidden: document.querySelector('.lib-flap')?.hidden,
+        panScrollLeft: document.querySelector('.shelf-pan')?.scrollLeft,
+      }), { x: target.clickX, y: target.clickY });
+      throw new Error(`${label} failed (${err.message}); diag=${JSON.stringify(diag)}`);
+    }
     await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
-    await page.waitForTimeout(60);
+    await page.waitForTimeout(80);
   };
 
   const assertShelfStill = (before, after, prevSel, nextSel, theme, label) => {

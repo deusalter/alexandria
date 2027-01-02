@@ -624,7 +624,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   // A cover whose file has gone: the book is drawn again without one.
   function lost(w) {
     w.coverLost = true; const r = p.mode === 'case' && rowByBook.get(w.id);
-    if (r) { fill(r); mark(); } else if (el.isConnected) draw();
+    if (r) { fill(r); mark(); } else if (el.isConnected) draw(false, false, true);
   }
   el._update = c => {
     const keepView = Boolean(c.keepView);

@@ -541,7 +541,7 @@ export function shelf(el, ctx) {
       if (!w._hasInk && d.sprigBox) {
         w._hasInk = true;
         if (p?.mode === 'case') { const r = rowOf(w.id); if (r) paintCase(r); }
-        else if (el.isConnected) draw();
+        else if (el.isConnected) draw(false, false, true);
       }
     };
     now.bind?.(it, w, b);
@@ -717,7 +717,7 @@ export function shelf(el, ctx) {
     if (p.mode !== mode && now.onMode) now.onMode(p.mode);
   }
   // A cover whose file has gone: the book is drawn again without one.
-  function lost(w) { w.coverLost = true; const r = p.mode === 'case' && rowOf(w.id); if (r) paintCase(r); else if (el.isConnected) draw(); }
+  function lost(w) { w.coverLost = true; const r = p.mode === 'case' && rowOf(w.id); if (r) paintCase(r); else if (el.isConnected) draw(false, false, true); }
   const syncDim = () => {
     if (p?.mode === 'case') {
       for (const r of rows) if (r.done) for (const it of r.el.querySelectorAll('.m-book')) it.classList.toggle('dim', isDim(it.id.slice(5)));
