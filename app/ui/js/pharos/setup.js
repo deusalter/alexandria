@@ -122,7 +122,8 @@ export function mountPharosSetup(host, { warm = false, onBack, onOpenLibrary, on
       syncWindows();
       const active = document.activeElement;
       if (!active || active === document.body || active.tagName === 'IFRAME' || !page.contains(active)) {
-        openBtn.focus({ preventScroll: true });
+        const next = page.querySelector('.ph-ag-toggle, .ph-win[tabindex="0"], .ph-open-lib') || openBtn;
+        next.focus({ preventScroll: true });
       }
     } else if (tenBtnEl) {
       tenBtnEl.disabled = false;

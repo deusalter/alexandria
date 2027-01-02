@@ -11,12 +11,16 @@ const DEEDS_KEY = PENDING_KEY + ' ';  // what one window did to one list: a reco
 const SEQ_KEY = 'alexandria:state-seq:' + ARCHIVE;
 const FRESH = typeof location !== 'undefined' && new URLSearchParams(location.search).has('fresh');
 const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype', '_rev']);
+const IS_PLACE = /^(place\.|last(?:\.|Place)|visiting$)/;
+const IS_TURN_PLACE = /^(place\.|visiting$)/;
+const IS_SLOW = /^(scroll\.|lately(?:\.|$))/;
 const encoder = typeof TextEncoder === 'function' ? new TextEncoder() : null;
+const byteLength = s => (encoder ? encoder.encode(s).length : s.length * 2);
 
 let memory = { ...(typeof window !== 'undefined' && window.ALEXANDRIA_STATE) };
 let forgot = false;
 const timers = Object.create(null);
-let batchTimer = 0, batchDelay = Infinity, batchSince = 0;
+let batchTimer = 0, batchDelay = Infinity, batchSince = 0, batchDeadline = Infinity, batchFireAt = Infinity;
 const saidAs = Object.create(null);  // each list or record as it was last set here, in words: changed where it lies, it would seem the same
 const unsent = new Set();           // keys whose value the server has not been told yet
 const inFlight = new Set();         // keys currently being sent, so a closing tab does not drop them
@@ -87,22 +91,43 @@ function told(key, did) {
 const canKeepalive = payload => {
   try {
     const s = JSON.stringify(payload);
-    return encoder ? encoder.encode(s).length <= 48000 : s.length <= 20000;
+    return byteLength(s) <= 48000;
   } catch { return false; }
 };
 
-// What waits goes together, but at most 64 things and about 40 kB in one go, one lot after the other: a browser lets no more
-// than that outlive the page at a time. All of it leaves at once when the window closes, for then there is no after.
-async function sendBatch(keys, opts, atOnce = false) {
+function keySize(key) {
+  const raw = memory[key] === undefined ? '' : (JSON.stringify(memory[key]) || '');
+  return byteLength(key) + byteLength(raw) + 48;
+}
+
+function packLots(keys) {
   const lots = [];
   let lot = [], size = 0;
   for (const key of keys) {
     if (!unsent.has(key)) continue;
-    const n = key.length + (JSON.stringify(memory[key])?.length || 0) + 40;
+    const n = keySize(key);
     if (lot.length && (lot.length >= 64 || size + n > 40000)) { lots.push(lot); lot = []; size = 0; }
     lot.push(key); size += n;
   }
   if (lot.length) lots.push(lot);
+  return lots;
+}
+
+// What waits goes together, but at most 64 things and about 40 kB in one go, one lot after the other: a browser lets no more
+// than that outlive the page at a time. When closing, or when a large value sits beside a reading place, reading places go
+// first in their own small parcel so they keepalive and never wait on or break with big entries.
+async function sendBatch(keys, opts, atOnce = false) {
+  const placeKeys = [], otherKeys = [];
+  let hasLarge = false, total = 0;
+  for (const key of keys) {
+    if (!unsent.has(key)) continue;
+    const n = keySize(key);
+    total += n;
+    if (IS_PLACE.test(key)) placeKeys.push(key);
+    else { otherKeys.push(key); if (n > 4000) hasLarge = true; }
+  }
+  const separate = placeKeys.length > 0 && otherKeys.length > 0 && (atOnce || hasLarge || total > 40000);
+  const lots = separate ? [...packLots(placeKeys), ...packLots(otherKeys)] : packLots([...placeKeys, ...otherKeys]);
   if (atOnce) { await Promise.all(lots.map(one => sendLot(one, opts))); return; }
   let failed = null;
   for (const one of lots) await sendLot(one, opts).catch(err => { failed ||= err; });
@@ -118,8 +143,28 @@ async function sendLot(keys, opts) {
   for (const { key } of ready) inFlight.add(key);
   let alone = false;
   try {
-    await api('PUT', '/api/state', payload, reqOpts);
-    for (const { key, seq } of ready) if (seq) clearPending(key, seq);
+    const res = await api('PUT', '/api/state', payload, reqOpts);
+    let reconciled = false;
+    const serverState = res?.state && typeof res.state === 'object' ? res.state : null;
+    for (const { key, seq } of ready) {
+      if (seq) clearPending(key, seq);
+      if (!forgot && serverState && !deeds[key]?.length && keySeq[key] === seq && !unsent.has(key)) {
+        const hasKey = key in serverState;
+        const differs = hasKey
+          ? !(key in memory) || JSON.stringify(memory[key]) !== JSON.stringify(serverState[key])
+          : key in memory;
+        if (differs) {
+          if (hasKey) memory[key] = serverState[key];
+          else delete memory[key];
+          delete saidAs[key];
+          reconciled = true;
+        }
+      }
+    }
+    if (reconciled) {
+      emit('state:changed');
+      schedulePull();
+    }
   } catch (err) {
     const refused = Boolean(err) && (err.status === 400 || err.status === 413);
     alone = refused && ready.length > 1;   // one of them is refused, not all: each is told by itself
@@ -137,20 +182,39 @@ async function send(key, opts) {
   return sendBatch([key], opts);
 }
 
-function scheduleBatch(delay) {
+function clearBatchTimer() {
+  clearTimeout(batchTimer);
+  batchTimer = 0;
+  batchDelay = Infinity;
+  batchSince = 0;
+  batchDeadline = Infinity;
+  batchFireAt = Infinity;
+}
+
+function scheduleBatch(delay, isPlace = false) {
   const now = Date.now();
-  if (!batchTimer) batchSince = now;
+  if (!batchTimer) {
+    batchSince = now;
+    batchDeadline = now + (isPlace ? 300 : 650);
+  } else if (isPlace) {
+    batchDeadline = Math.min(batchDeadline, now + 300);
+  } else {
+    batchDeadline = Math.min(batchDeadline, batchSince + 650);
+  }
   if (batchTimer && delay > batchDelay) return;
-  const remaining = delay >= 250 ? Math.max(20, Math.min(delay, 650 - (now - batchSince))) : delay;
+  const target = Math.min(now + delay, batchDeadline);
   clearTimeout(batchTimer);
   batchDelay = delay;
+  batchFireAt = target;
   batchTimer = setTimeout(() => {
     batchTimer = 0;
     batchDelay = Infinity;
     batchSince = 0;
+    batchDeadline = Infinity;
+    batchFireAt = Infinity;
     const keys = [...unsent];
     if (keys.length) sending = sending.then(() => sendBatch(keys)).catch(() => {});
-  }, remaining);
+  }, Math.max(0, target - now));
 }
 
 async function tell(key, opts) {
@@ -259,7 +323,9 @@ export const store = {
       sending = sending.then(() => send(key)).catch(() => {});
       return sending;
     }
-    scheduleBatch(/^(scroll\.|place\.|last(?:\.|Place)|lately(?:\.|$))/.test(key) ? 300 : 80);
+    const isTurnPlace = IS_TURN_PLACE.test(key);
+    const isPlace = isTurnPlace || IS_PLACE.test(key);
+    scheduleBatch(isTurnPlace ? 290 : (isPlace || IS_SLOW.test(key)) ? 300 : 80, isTurnPlace);
   },
   /** Changes a list that another window may have changed too: change(old) gives the list with your own change. The
       archive is told only what you put in and took out, and when. Resolves when it has been told. */
@@ -276,7 +342,7 @@ export const store = {
   /** Tells the archive now what it has not been told yet. Resolves when it has answered. */
   settled() {
     closing();
-    clearTimeout(batchTimer); batchTimer = 0; batchDelay = Infinity; batchSince = 0;
+    clearBatchTimer();
     for (const key of unsent) clearTimeout(timers[key]);
     const keys = [...unsent];
     const now = [...Object.keys(deeds).map(key => tell(key, {})), ...(keys.length ? [sendBatch(keys, {})] : [])]; // all at once: what stands in line does not wait its turn
@@ -286,7 +352,7 @@ export const store = {
   forget() {
     forgot = true;
     memory = {};
-    clearTimeout(batchTimer); batchTimer = 0; batchDelay = Infinity; batchSince = 0;
+    clearBatchTimer();
     for (const k of Object.keys(timers)) { clearTimeout(timers[k]); delete timers[k]; }
     unsent.clear();
     for (const k of Object.keys(saidAs)) delete saidAs[k];
@@ -331,10 +397,16 @@ function pullState() {
           }
           continue;
         }
-        if (localBusy(k)) continue;
         const diskSeq = typeof serverKeys[k] === 'number' ? serverKeys[k] : 0;
         const localSeq = typeof keySeq[k] === 'number' ? keySeq[k] : 0;
+        const remoteNewer = diskSeq > 0 && localSeq > 0 && diskSeq > localSeq;
+        if (localBusy(k) && !(remoteNewer && keySeq[k] === asked[k])) continue;
         if (localSeq > 0 && diskSeq > 0 && diskSeq < localSeq) continue;
+        if (remoteNewer) {
+          unsent.delete(k);
+          clearPending(k, localSeq);
+          delete saidAs[k];
+        }
         if (k in fresh) {
           if (JSON.stringify(memory[k]) !== JSON.stringify(fresh[k])) {
             memory[k] = fresh[k];
@@ -371,7 +443,7 @@ function schedulePull() {
 // The window closes or hides: whatever is still waiting or in flight goes now, and outlives the page.
 const flushAll = () => {
   closing();
-  clearTimeout(batchTimer); batchTimer = 0; batchDelay = Infinity;
+  clearBatchTimer();
   for (const key of Object.keys(deeds)) tell(key).catch(() => {});
   const keys = [...new Set([...unsent, ...inFlight])];
   for (const key of keys) { clearTimeout(timers[key]); unsent.add(key); }

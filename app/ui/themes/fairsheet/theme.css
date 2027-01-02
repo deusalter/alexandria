@@ -57,17 +57,17 @@ html[data-theme=fairsheet] {
   --f-claude: "IBM Plex Sans", sans-serif;
   --f-codex: "Commit Mono", monospace;
   --f-antigravity: "Bricolage Grotesque", sans-serif;
-  --label-size: 12.5px;
+  --label-size: calc(12.5 * 0.0625rem);
   --label-case: none;
   --label-track: .02em;
 
   /* Measure & rhythm */
-  --text-size: 19.5px;
+  --text-size: calc(19.5 * 0.0625rem);
   --leading: 1.62;
   --measure: 72ch;
   --margin-w: 290px;
   --gutter: 48px;
-  --title-size: 46px;
+  --title-size: calc(46 * 0.0625rem);
   --title-weight: 400;
   --title-style: italic;
   --rule-w: 1px;
@@ -897,8 +897,21 @@ html[data-theme=fairsheet] .book .text-head { padding-bottom: 0; margin-bottom: 
 html[data-theme=fairsheet] .book p.drop { --initial: 5; }
 
 /* Left navigation bar face (bar.js): Admiralty latitude neat-line, shoal contour & magenta beacon. */
-html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"])[data-theme=fairsheet]:not([data-surface="graph"]) #main {
-  left: var(--rail-w);
+html[data-nav="left"][data-theme=fairsheet]:not([data-surface="graph"]):not(.book-pages) .fs-neatline {
+  top: max(var(--bar-h), 8px);
+}
+html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"])[data-theme=fairsheet]:not([data-surface="graph"]):not(.book-pages) .fs-neatline {
+  left: calc(var(--rail-w) + 8px);
+}
+html[data-nav="left"][data-theme=fairsheet]:not([data-surface="graph"]):not(.book-pages) #main {
+  top: calc(max(var(--bar-h), 8px) + 11px);
+  left: 19px;
+}
+html[data-nav="left"][data-theme=fairsheet]:is([data-surface="reader"], [data-surface="studio"]):not(.book-pages) #main {
+  top: calc(max(var(--bar-h), 8px) + 20px);
+}
+html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"])[data-theme=fairsheet]:not([data-surface="graph"]):not(.book-pages) #main {
+  left: calc(var(--rail-w) + 19px);
 }
 html[data-nav="left"][data-theme=fairsheet] #head {
   background-color: var(--ground);
@@ -1069,9 +1082,36 @@ html[data-theme=fairsheet][data-light=night] :is(.gfoot, .gc, .g-find, .g-find-b
   border-color: #4A6A7C;
 }
 
-/* Settings: Admiralty specimen plate frame */
+/* Settings: Admiralty specimen plate frame & compact inset inside double neatline */
+html[data-theme=fairsheet] .page.settings,
+html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"])[data-theme=fairsheet] .page.settings {
+  padding-top: var(--s-3);
+}
+html[data-theme=fairsheet] .set-look .set-graph-block,
+html[data-theme=fairsheet] .set-look .set-graph-block + .set-lines {
+  margin-top: var(--s-3);
+}
+html[data-theme=fairsheet] .set-look.set-part {
+  padding-bottom: var(--s-2);
+}
+@media (max-height: 820px) {
+  html[data-theme=fairsheet] .looks { height: calc(278 * var(--u)); }
+}
 html[data-theme=fairsheet] .page.settings .set-sample {
   border: 1px solid var(--fs-frame);
   outline: 1px solid color-mix(in srgb, var(--fs-frame) 28%, transparent);
   outline-offset: -4px;
+}
+@media (max-height: 820px) {
+  html[data-theme=fairsheet] .page.settings,
+  html[data-nav="left"]:is(:not([data-rail-folded="true"]), [data-rail-peek="true"])[data-theme=fairsheet] .page.settings {
+    padding-top: var(--s-2);
+  }
+  html[data-theme=fairsheet] .looks { height: calc(256 * var(--u)); }
+  html[data-theme=fairsheet] .set-graph-block { margin-top: var(--s-2); gap: var(--s-1); }
+  html[data-theme=fairsheet] .sgp-art { min-height: calc(130 * var(--u)); }
+  html[data-theme=fairsheet] .set-graph { height: calc(36 * var(--u)); }
+  html[data-theme=fairsheet] .set-graph-block + .set-lines { margin-top: var(--s-2); }
+  html[data-theme=fairsheet] .set-look .set-lines { gap: var(--s-1); }
+  html[data-theme=fairsheet] .set-look.set-part { padding-bottom: var(--s-1); }
 }

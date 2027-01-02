@@ -76,7 +76,7 @@ export function mount(host, route, ctx) {
   // ---- the parts ----
   const scroller = h('div', { class: 'page-run', tabindex: '-1' }), place = h('div', { class: 'read-place' }), status = h('div', { class: 'read-status', role: 'status' });
   const word = (name, key, fn) => h('button', { type: 'button', title: `${name} (${key})`, 'aria-description': '', 'aria-keyshortcuts': ariaKeys('Alt ' + key), onclick: (e) => fn(e.currentTarget) }, name);
-  const buttons = { contents: word('Contents', 'C', (b) => togglePanel('contents', b)), search: word('Search', 'F', (b) => togglePanel('search', b)), mark: word('Bookmark', 'B', () => bookmark()), pages: word('Pages', 'P', () => togglePages()), ...(!ctx.quote && { full: word('Full', 'F11', () => toggleFull()) }), type: word('Type', 'Y', (b) => toggleType(b)) };
+  const buttons = { contents: word('Contents', 'C', (b) => togglePanel('contents', b)), search: word('Find', 'F', (b) => togglePanel('search', b)), mark: word('Bookmark', 'B', () => bookmark()), pages: word('Pages', 'P', () => togglePages()), ...(!ctx.quote && { full: word('Full', 'F11', () => toggleFull()) }), type: word('Type', 'Y', (b) => toggleType(b)) };
   const file = ctx.original?.(book.work) || null;
   let scan = !!file?.scan;
   buttons.pages.classList.add('foot-pages');
@@ -271,6 +271,9 @@ export function mount(host, route, ctx) {
     const prevFocus = document.activeElement;
     if (FOOT_MODES.some((m) => foot.classList.contains(m))) foot.classList.remove(...FOOT_MODES);
     const nameEl = place.querySelector(':scope > :is(.read-name, .way-back)');
+    if (nameEl?.classList.contains('way-back') && nameEl.dataset.full && nameEl.textContent !== nameEl.dataset.full) {
+      nameEl.textContent = nameEl.dataset.full;
+    }
     const actsOut = () => actsFar.getBoundingClientRect().right > f.right + 0.5 || actsNear.getBoundingClientRect().left < f.left - 0.5;
     const actsHit = () => {
       const m = middle.getBoundingClientRect();
@@ -287,6 +290,9 @@ export function mount(host, route, ctx) {
     if (!leftEl.hidden && tight()) foot.classList.add('foot-no-left');
     if (tight()) foot.classList.add('foot-wide');
     if (place.querySelector('.read-time, .read-year') && tight()) foot.classList.add('foot-no-time');
+    if (nameEl?.classList.contains('way-back') && nameEl.dataset.short && (tight() || numCut() || actsHit())) {
+      nameEl.textContent = nameEl.dataset.short;
+    }
     if (numCut() || actsHit() || (nameEl?.classList.contains('way-back') && nameEl.offsetWidth < Math.min(nameEl.scrollWidth, 72))) {
       foot.classList.add('foot-compact');
     }
@@ -351,24 +357,25 @@ export function mount(host, route, ctx) {
       ? (sec ? displayHeadingTitle(sec.heading.title) : (!c.range && !top ? c.title || c.label : ''))
       : (top || c.range ? '' : c.title || c.label);
     const from = trail.at(-1), fromCh = from && book.chapter(from.textId);
+    const fromPgAny = from && !scan ? (bookPages.placeLabel(from, usingPrintPages()) || (from.bookPage ? formatPage(from.bookPage) : '')) : '';
     let fromLabel = '';
     if (from && book.headings?.length) {
       const fromHd = book.headingAt(from);
       if (fromHd) {
-        const fromPg = !scan ? (bookPages.placeLabel(from, usingPrintPages()) || (from.bookPage ? formatPage(from.bookPage) : '')) : '';
-        fromLabel = headingWithPage(printed(displayHeadingTitle(fromHd.title), book.lang), fromPg);
+        fromLabel = headingWithPage(printed(displayHeadingTitle(fromHd.title), book.lang), fromPgAny);
       }
     } else if (fromCh && !fromCh.range) {
       const rawLabel = fromCh.label || fromCh.title || '';
       const normCh = (s) => String(s || '').trim().toLowerCase();
       const repeatedFrom = Boolean(rawLabel && book.chapters.filter((x) => !x.range && normCh(x.label || x.title) === normCh(rawLabel)).length > 1);
-      const fromPg = repeatedFrom && !scan ? bookPages.placeLabel(from, usingPrintPages()) : '';
+      const fromPg = repeatedFrom ? fromPgAny : '';
       fromLabel = rawLabel ? printed(rawLabel, book.lang) + (fromPg ? `, p.\u00a0${fromPg}` : '') : '';
     }
     const sameSpot = from && (book.headings?.length
       ? (from.textId === at.textId && from.block === at.block)
       : (from.textId === from.to));
     const to = from && 'Back to ' + (sameSpot || !fromLabel ? 'where you were' : fromLabel), says = to || name;
+    const shortTo = to && fromPgAny && ('Back to p. ' + fromPgAny).length < to.length ? 'Back to p. ' + fromPgAny : '';
     if (book.headings?.length) {
       const curKey = `${at.textId}:${sec ? sec.index : -1}`;
       if (curKey !== lastEmittedHeading) {
@@ -379,9 +386,12 @@ export function mount(host, route, ctx) {
     // Set only when it says something else: each word put on the page is work for all of it, and a button you stand on stays.
     const tail = [place.querySelector('.read-time'), place.querySelector('.read-year')].filter(Boolean);
     if (says !== placed && to) {
+      const wb = h('button', { type: 'button', class: 'way-back', ...keyed('Alt ←'), onclick: back }, to);
+      wb.dataset.full = to;
+      if (shortTo) wb.dataset.short = shortTo;
       place.replaceChildren(
         ...(bookLink ? [bookLink, h('span', { class: 'read-sep', 'aria-hidden': 'true' }, '·')] : []),
-        h('button', { type: 'button', class: 'way-back', ...keyed('Alt ←'), onclick: back }, to),
+        wb,
         count, leftEl, ...tail,
       );
     } else if (says !== placed) {
@@ -392,6 +402,13 @@ export function mount(host, route, ctx) {
         ...(showName ? [...(bookLink ? [h('span', { class: 'read-sep', 'aria-hidden': 'true' }, '·')] : []), h('bdi', { class: 'read-name' + (capitals(name) ? ' capitals' : '') }, printed(name, book.lang))] : []),
         count, leftEl, ...tail,
       );
+    } else if (to) {
+      const wb = place.querySelector(':scope > .way-back');
+      if (wb) {
+        wb.dataset.full = to;
+        if (shortTo) wb.dataset.short = shortTo;
+        else delete wb.dataset.short;
+      }
     }
     const countKey = `${where}|${approx ? 1 : 0}`;
     const changed = countKey !== countShown || leftEl.textContent !== leftText || placed !== says;
@@ -443,7 +460,12 @@ export function mount(host, route, ctx) {
       ...(!scan && atEnd() && { end: true }),
     };   // end: on the last page of its last chapter, or behind it
     const was = visit.on; if (visit.holds(at)) { if (!book.work.guide) store.set('visiting', { ...it, work: book.work.id, began: visit.began, sought }); return; }
-    if (was && visit.met) trail = [];   // you have read up to it
+    if (was && !visit.on) trail = [];   // you have read on or read up to it
+    else if (trail.length && at.read) {
+      const top = trail.at(-1);
+      if (top.landedBook == null) top.landedBook = at.book;
+      else if (Math.abs(at.book - top.landedBook) * all >= Math.min(4000, all / 4)) trail = [];
+    }
     if (store.get('visiting', null)) store.set('visiting', null); if (late) { late = false; opened(at.textId); } store.set(KEY.place, it); ctx.readOn?.(book.work);
   }
   let sayTimer = 0, offered = false;   // offered: something can be taken back just now. Tab goes from the text to its button
@@ -460,7 +482,7 @@ export function mount(host, route, ctx) {
   // A place you leave remembers whether it was a passage you had come for: you come back to it as to one. was: you were there, and did not ask for its words;
   // sought: the paragraphs you did ask for, which an agent's fold leaves open (ui/js/mind/fold.js), also when you come back.
   let sought = null;
-  const visiting = () => visit.on ? { visit: visit.began ?? at?.book ?? null, sought } : {}, spot = () => { const p = flow.place(); return p && { textId: p.textId, block: p.block, at: p.at, ...(scan && original ? { leaf: original.page } : {}), ...(book.headings?.length && at?.bookPage ? { bookPage: at.bookPage } : {}), was: true, ...visiting() }; };
+  const visiting = () => visit.on ? { visit: visit.began ?? at?.book ?? null, sought } : {}, spot = () => { const p = flow.place(); return p && { textId: p.textId, block: p.block, at: p.at, ...(scan && original ? { leaf: original.page } : {}), ...(at?.bookPage ? { bookPage: at.bookPage } : {}), was: true, ...visiting() }; };
   let cameFor = null;   // the words the address asked for when you came to where you are
   function leave(to, pushed = false) { const p = spot(); if (p) trail.push({ ...p, to, q: cameFor, pushed }); cameFor = null; if (trail.length > 20) trail.shift(); return p; }
   // False when the chapter could not be brought: you stay where you are, and can try again.
@@ -1240,7 +1262,7 @@ export function mount(host, route, ctx) {
       const curIdx = book.headingIndexAt(flow.place() || at);
       const nextIdx = curIdx < 0 ? (d > 0 ? 0 : -1) : curIdx + (d > 0 ? 1 : -1);
       const hd = nextIdx >= 0 && nextIdx < book.headings.length ? book.headings[nextIdx] : null;
-      if (hd) target = { textId: hd.textId, block: hd.blockId, at: 0 };
+      if (hd) target = hd.blockId ? { textId: hd.textId, block: hd.blockId, at: 0 } : { textId: hd.textId };
     } else {
       const id = flow.near(flow.active.id, d);
       if (id) target = { textId: id };
@@ -1248,7 +1270,7 @@ export function mount(host, route, ctx) {
     if (!target) return;
     go(target).then((there) => {
       if (!there || dead) return;
-      if (book.headings?.length) landed();
+      landed();
       const now = document.activeElement;
       if ((now === document.body || now === from) && !now.closest(EDITING) && !foot.contains(now) && !panel.open) flow.active.land(target.block);
     });
@@ -1397,7 +1419,7 @@ export function mount(host, route, ctx) {
     if (anew) p = { textId: book.chapters[0].id };   // read again from its beginning: until you have read on, the place you had stays, as on a visit
     else if (voice) p = { ...kept, was: true };   // you go Back to the page you left, and the voice has read on
     else if (id && q) { mine.passage = id; const a = ctx.A.annotations?.find((x) => x.id === q) || ctx.A.get(q), s = Number(r.query.get('start')) || 0, e = Number(r.query.get('end')) || 0, to = r.query.get('to');   // a mark made just now is not in the index yet
-       p = a?.target ? { textId: id, block: a.target, ...(a.quote ? { start: a.start, end: a.end, flash: a.id } : { flash: a.target }) } : { textId: id, block: q, start: s, ...(to ? { to, until: e } : e > s ? { end: e } : {}), flash: q }; p.sought = [p.block, p.to || p.block]; }
+       p = a?.target ? { textId: id, block: a.target, ...(a.quote ? { start: a.start, end: a.end, flash: a.id } : { flash: a.target }), ...(a.note ? { noteId: a.id } : {}) } : { textId: id, block: q, start: s, ...(to ? { to, until: e } : e > s ? { end: e } : {}), flash: q }; p.sought = [p.block, p.to || p.block]; }
     else if (id && st && 'block' in st) p = { textId: id, block: st.block, at: st.at || 0, ...(Number.isFinite(st.top) && { top: st.top }), was: true, sought: st.sought };
     else if (visited) p = { ...visited, was: true };
     else if (kept && book.chapter(kept.textId) && (!id || (id === kept.textId && id === last && !r.fresh))) p = { ...kept, was: true };
@@ -1406,12 +1428,20 @@ export function mount(host, route, ctx) {
     const said = q && r.query.get('words'), gone = said && !p.was && await itsWords(p, said); if (said && (dead || asked !== mine)) { coming?.remove(); return false; }
     const there = await go(p, again); coming?.remove(); if (dead || suspended || asked !== mine) return false;
     mine.coming = false; if (!there && asked === mine) asked = null; const now = flow.place(); if (!there) visit.failed();
-    if (now) { at = now; const from = there && visit.arrived(now); if (from && !trail.length && book.chapter(from.textId)) trail = [{ textId: from.textId, block: from.block, at: from.at, to: now.textId }]; if (there && !id && !anew) trail = []; tellPlace(); } if (!there || !flow.active) return false;
+    if (now) { at = now; const from = there && visit.arrived(now); if (from && !trail.length && book.chapter(from.textId)) trail = [{ textId: from.textId, block: from.block, at: from.at, to: now.textId }]; else if (there && q && !visit.on && trail.length === 1 && trail[0].textId === now.textId && trail[0].to === now.textId) trail = []; if (there && !id && !anew) trail = []; tellPlace(); } if (!there || !flow.active) return false;
     if (scan) { const b = flow.active.blocks.get(p.block)?.b; if (anew) original.go(1); else if (r.restored && st?.leaf != null) original.go(st.leaf); else if (b?.kind === 'pdf-page') original.go(b.page); }
-    if (p.flash && !light(p)) {
-      const item = flow.active.items.right.find(i => i.id === p.flash && i.kind === 'yours');
-      if (!item || !notes.leaf.show(flow.active, item, item.find())) {
-        const x = item?.el || flow.active.col.querySelector(`mark[data-a~="${CSS.escape(p.flash)}"]`) || flow.active.blocks.get(p.flash)?.el; x?.classList.add('flash');
+    const noteTarget = p.noteId || p.flash;
+    if (noteTarget && !light(p)) {
+      const item = flow.active.items.right.find(i => i.id === noteTarget && i.kind === 'yours');
+      if (item) {
+        if (!notes.leaf.show(flow.active, item, item.find(), false, { allowUnder: true })) {
+          item.open = true;
+          flow.settle(flow.active);
+          bring(item.el);
+          item.el.classList.add('flash');
+        }
+      } else {
+        const x = flow.active.col.querySelector(`mark[data-a~="${CSS.escape(noteTarget)}"]`) || flow.active.blocks.get(noteTarget)?.el; x?.classList.add('flash');
       }
     }
     if (gone) say('These words are not in the book any more.');
@@ -1671,6 +1701,7 @@ export function mount(host, route, ctx) {
     suspended = true;
     snapEnv = envKey();
     if (at) keep();
+    if (!visit.on) trail = [];
     ctx.closeExplain?.({ silent: true });
     closeGoto(true); panel.close(); look?.close(true); line.close({ restoreFocus: false }); notes.suspend(); plate.close(true); hideCrop();
     leaveFullReader?.(); leaveFullReader = null;

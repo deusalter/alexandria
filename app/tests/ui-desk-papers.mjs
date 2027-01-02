@@ -139,7 +139,7 @@ try {
     let releaseFind; const holdFind = new Promise((r) => { releaseFind = r; });
     await page.route('**/api/texts/*', async (route) => { await holdFind; await route.continue(); });
     await page.click('.ed-cite'); await Promise.all([page.waitForRequest('**/api/texts/*'), page.click('.cite-acts button:text-is("Read"), .cite-foot button:text-is("Read")')]);
-    await page.click('.desk-beside .read-foot button:text-is("Search")');
+    await page.click('.desk-beside .read-foot button:text-is("Find")');
     await page.waitForSelector('.desk-beside .pp-find:not(.lw-word):focus');
     await page.keyboard.type('weigh');
     releaseFind(); await page.waitForSelector('.desk-beside .book .blk >> text=The salt was weighed again');

@@ -21,8 +21,8 @@ const planOf = (archiveDir) => safeResolve(archiveDir, '.alexandria', 'note-move
  * that change with it: { path, was, text }, `path` as it is after the move and `was` the print of what is in it now.
  * `beyond` are the chapters and days that change, as `pagesBeyond` gives them. Gives the time that the move has.
  */
-export async function beginMove(archiveDir, { from, to, isDir, versions = [], rules = null, filing, writes, beyond = [], at = new Date().toISOString() }) {
-  await atomicWriteJson(planOf(archiveDir), { from, to, isDir, versions, rules, filing, at, writes, beyond });
+export async function beginMove(archiveDir, { from, to, isDir, versions = [], rules = null, filing, writes, beyond = [], selfRevert = null, at = new Date().toISOString() }) {
+  await atomicWriteJson(planOf(archiveDir), { from, to, isDir, versions, rules, filing, at, writes, beyond, ...(selfRevert ? { selfRevert } : {}) });
   return at;
 }
 /** Its earlier days are found under the name it had. Said twice of one move, with the time of that move, it counts once. */
@@ -38,7 +38,20 @@ export async function finishMove(archiveDir, { letGo = false } = {}) {
     const versions = plan.versions || []; // one that was written down by an earlier Alexandria names none
     const went = await withRules(archiveDir, async () => {
       if (await exists(at(plan.from))) {
-        // Not begun. What is at a new name all the same may be of something private, and stays as closed as it is.
+        // Not begun. If the note's own heading/links were staged before the rename, restore them if untouched.
+        if (plan.selfRevert?.path === plan.from && plan.selfRevert.afterRev && typeof plan.selfRevert.beforeText === 'string') {
+          try {
+            await untilKept(async () => {
+              const now = await fs.readFile(at(plan.from)).catch((err) => { if (err.code === 'ENOENT') return null; throw err; });
+              if (now && contentRevision(now) === plan.selfRevert.afterRev) {
+                await atomicWriteFile(at(plan.from), plan.selfRevert.beforeText, 'utf8', { lastLook: () => holdsNow(at(plan.from), now.toString('utf8')) });
+              }
+            });
+          } catch (err) {
+            if (!letGo) throw err;
+          }
+        }
+        // What is at a new name all the same may be of something private, and stays as closed as it is.
         const there = await Promise.all([plan.to, ...versions.map(([, to]) => to)].map((rel) => exists(at(rel))));
         if (plan.rules && !there.some(Boolean)) await rulesBack(archiveDir, plan.rules).catch((err) => { if (!letGo) throw err; });
         return null;

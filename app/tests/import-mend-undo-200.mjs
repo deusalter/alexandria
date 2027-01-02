@@ -601,13 +601,25 @@ try {
       'John      14      York',
       'Anne       9      Hull',
       '',
+      'Harbour Roll',
+      '-----------------------',
+      'Mary      12      Leeds',
+      'John      14      York',
+      '',
       'All hands stood Wait\u00AC ing  by the stone pier.',
     ].join('\n');
     const { work } = await importTextBuffer(impArch, Buffer.from(txtPayload, 'utf8'), 'register.txt');
     const impCh = JSON.parse(await fs.readFile(path.join(impArch, 'books', work.id, 'text', '001.json'), 'utf8'));
-    const colBlock = impCh.blocks.find((b) => b.text.includes('Mary'));
+    const colBlock = impCh.blocks.find((b) => b.text.startsWith('Mary'));
     assert.ok(colBlock, 'imported column block present');
     assert.equal(colBlock.text, 'Mary      12      Leeds\nJohn      14      York\nAnne       9      Hull', 'imported txt preserves column spacing');
+    const headedColBlock = impCh.blocks.find((b) => b.text.startsWith('Harbour Roll'));
+    assert.ok(headedColBlock, 'imported headed table block present');
+    assert.equal(
+      headedColBlock.text,
+      'Harbour Roll\n-----------------------\nMary      12      Leeds\nJohn      14      York',
+      'imported txt preserves column spacing alongside a title and dashed rule'
+    );
     const proseBlock = impCh.blocks.find((b) => b.text.includes('Waiting'));
     assert.equal(proseBlock.text, 'All hands stood Waiting by the stone pier.', 'ordinary prose broken words and double spaces still mend');
   });
@@ -673,6 +685,71 @@ try {
     assert.equal(b1.slice(restored[0].start, restored[0].end), 'the');
     assert.equal(restored[1].start, occ2[1], '2nd "the" in untouched paragraph stayed exact');
     assert.equal(restored[2].note, 'no quote here');
+  });
+
+  await check('footnote highlight after ligature + soft-hyphen mend returns to exact words on Step back (with and without fnOpsByChapter)', async () => {
+    const { gzipSync, gunzipSync } = await import('node:zlib');
+    const origFn = '\uFB01rst the some\u00AC where she the harbour boat boat she pier. some\u00AC where again the end.';
+    const expectedMendedFn = 'first the somewhere she the harbour boat boat she pier. somewhere again the end.';
+
+    for (const stripFnOps of [false, true]) {
+      const arch = path.join(root, `fn-lig-shy-${stripFnOps ? 'legacy' : 'ops'}`);
+      const workId = 'w-fn-undo';
+      const bookDir = path.join(arch, 'books', workId);
+      const textDir = path.join(bookDir, 'text');
+      await fs.mkdir(textDir, { recursive: true });
+      await fs.mkdir(path.join(arch, 'notes'), { recursive: true });
+      await fs.mkdir(path.join(arch, '.trash'), { recursive: true });
+      await fs.writeFile(path.join(bookDir, 'source.pdf'), 'PDF', 'utf8');
+
+      const ch = {
+        id: 't-fn-1', title: 'Ch 1', form: 'prose', words: 36, chars: 220,
+        blocks: [
+          { id: 't-fn-1:1', n: 1, kind: 'p', text: 'Somewhere along the stone pier the boat waited in the fog.' },
+        ],
+        footnotes: [
+          { id: 't-fn-1:fn1', mark: '1', block: 't-fn-1:1', paragraphs: [origFn] },
+        ],
+      };
+      await fs.writeFile(path.join(bookDir, 'meta.json'), JSON.stringify({
+        id: workId, title: 'Footnote Undo', author: 'E. Lind', sourceFormat: 'pdf',
+        language: 'en', textIds: ['t-fn-1'], toc: [{ title: 'Ch 1', textId: 't-fn-1', chars: ch.chars }],
+      }, null, 2) + '\n', 'utf8');
+      await fs.writeFile(path.join(textDir, '001.json'), JSON.stringify(ch, null, 2) + '\n', 'utf8');
+
+      const res = await mendExistingBook(arch, workId);
+      assert.equal(res.status, 'mended');
+      const chAfter = JSON.parse(await fs.readFile(path.join(textDir, '001.json'), 'utf8'));
+      assert.equal(chAfter.footnotes[0].paragraphs[0], expectedMendedFn);
+
+      if (stripFnOps) {
+        const backupPath = path.join(bookDir, 'as-it-was.json.gz');
+        const rawBackup = JSON.parse(gunzipSync(await fs.readFile(backupPath)).toString('utf8'));
+        delete rawBackup.fnOpsByChapter;
+        await fs.writeFile(backupPath, gzipSync(Buffer.from(JSON.stringify(rawBackup), 'utf8')));
+      }
+
+      const idxHere = expectedMendedFn.indexOf('here ');
+      const idxWhere = expectedMendedFn.indexOf('where ');
+      const idxSome = expectedMendedFn.indexOf('somewhere ');
+      const notesPath = path.join(arch, 'notes', `${workId}.jsonl`);
+      const marks = [
+        { id: 'fn-here', workId, textId: 't-fn-1', target: 't-fn-1:fn1', start: idxHere, end: idxHere + 5, quote: 'here ', kind: 'mark' },
+        { id: 'fn-where', workId, textId: 't-fn-1', target: 't-fn-1:fn1', start: idxWhere, end: idxWhere + 6, quote: 'where ', kind: 'mark' },
+        { id: 'fn-some', workId, textId: 't-fn-1', target: 't-fn-1:fn1', start: idxSome, end: idxSome + 10, quote: 'somewhere ', kind: 'mark' },
+      ];
+      await fs.writeFile(notesPath, marks.map((x) => JSON.stringify(x)).join('\n') + '\n', 'utf8');
+
+      await restoreBookAsItWas(arch, workId);
+      const restored = (await fs.readFile(notesPath, 'utf8')).trim().split('\n').map((l) => JSON.parse(l));
+      const mode = stripFnOps ? 'legacy diff' : 'fnOpsByChapter';
+      assert.equal(restored[0].quote, 'here ', `${mode}: "here " must come back as "here ", got ${JSON.stringify(restored[0].quote)}`);
+      assert.equal(origFn.slice(restored[0].start, restored[0].end), 'here ');
+      assert.equal(restored[1].quote, 'where ', `${mode}: "where " must come back as "where ", got ${JSON.stringify(restored[1].quote)}`);
+      assert.equal(origFn.slice(restored[1].start, restored[1].end), 'where ');
+      assert.equal(restored[2].quote, 'some\u00AC where ', `${mode}: "somewhere " must come back as "some¬ where ", got ${JSON.stringify(restored[2].quote)}`);
+      assert.equal(origFn.slice(restored[2].start, restored[2].end), 'some\u00AC where ');
+    }
   });
 } finally {
   await fs.rm(root, { recursive: true, force: true });
