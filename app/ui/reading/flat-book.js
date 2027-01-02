@@ -147,11 +147,27 @@ function halftoneFill(ctx, x, y, w, h, col, strength, dot = 2, ox = 0, oy = 0) {
   }
 }
 
+function halftoneFadeX(ctx, x, y, w, h, col, strength0, fromLeft, dot = 2, ox = 0, oy = 0) {
+  ctx.fillStyle = rgb(col, 0.96);
+  const x0 = Math.floor(x / dot) * dot, y0 = Math.floor(y / dot) * dot;
+  const span = Math.max(dot, w);
+  for (let py = y0; py < y + h; py += dot) {
+    const by = (((py / dot) | 0) + oy) & 7;
+    for (let px = x0; px < x + w; px += dot) {
+      const t = fromLeft ? clamp(1 - (px - x) / span, 0, 1) : clamp((px - x) / span, 0, 1);
+      const s = strength0 * t * t;
+      if (s > B8[by * 8 + ((((px / dot) | 0) + ox) & 7)]) {
+        ctx.fillRect(px, py, dot, dot);
+      }
+    }
+  }
+}
+
 /**
  * Draws the closed resting book lying flat at the table's right end in the active theme's craft,
  * showing its true thickness, horizontal hour-lit read stripes, reread darkening, mark slips, and silk ribbon.
  */
-export function paintRestingBook(ctx, foreEdge, geom, { themeId, pal, bookColorStr, u = 1 }) {
+export function paintRestingBook(ctx, foreEdge, geom, { themeId, pal, bookColorStr, u = 1, flameLight = null, near = 0 }) {
   const { x, y, w, h, tableY } = geom;
   const dark = pal.isDark;
   const isProof = themeId === 'proof';
@@ -197,10 +213,25 @@ export function paintRestingBook(ctx, foreEdge, geom, { themeId, pal, bookColorS
 
   ctx.save();
 
-  // 1. Subtle contact shadow beneath bottom board (skipped for pure line engraving / Zwischenraum)
-  if (!isEngine && !isZwischen && !(isMordant && !dark)) {
-    ctx.fillStyle = rgb(dark ? [0, 0, 0] : pal.ink, dark ? 0.46 : 0.17);
-    ctx.fillRect(x + 2, yBot, w - 2, 3.5 * u);
+  // 1. Subtle contact shadow beneath bottom board + directional shadow cast away from the candle flame
+  if (!isEngine && !(isMordant && !dark)) {
+    const castRight = flameLight && flameLight.x < x ? clamp((18 + 26 * near) * flameLight.strength, 6, 48) * u : 0;
+    if (castRight > 0 && !isZwischen) {
+      const shg = ctx.createLinearGradient(x + w * 0.5, 0, x + w + castRight, 0);
+      shg.addColorStop(0, rgb(dark ? [0, 0, 0] : pal.ink, dark ? 0.52 : 0.2));
+      shg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = shg;
+      ctx.fillRect(x + 2, yBot, w + castRight, (4.2 + 2 * near) * u);
+    } else if (!isZwischen) {
+      ctx.fillStyle = rgb(dark ? [0, 0, 0] : pal.ink, dark ? 0.46 : 0.17);
+      ctx.fillRect(x + 2, yBot, w - 2, (3.5 + 1.5 * near) * u);
+    } else if (castRight > 0) {
+      const shg = ctx.createLinearGradient(x, 0, x + w + castRight, 0);
+      shg.addColorStop(0, 'rgba(0,0,0,0.68)');
+      shg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = shg;
+      ctx.fillRect(x, yBot, w + castRight, (5 + 3 * near) * u);
+    }
   }
 
   // 2. Page block + fine leaf striations + horizontal hour-lit read stripes + reread glazes
@@ -379,6 +410,52 @@ export function paintRestingBook(ctx, foreEdge, geom, { themeId, pal, bookColorS
   ctx.moveTo(pageX - 1, yBot); ctx.lineTo(boardRight, yBot);
   ctx.stroke();
 
+  // 4b. Warm directional candlelight spilling across the book's curved spine, top board, and page edges
+  if (flameLight && flameLight.strength > 0.04 && !isEngine) {
+    const flCol = flameLight.color || pal.warmLight || pal.flame;
+    const str = clamp(flameLight.strength * (0.65 + 0.55 * near), 0, 1);
+    const fromLeft = flameLight.x <= x + w * 0.5;
+    ctx.save();
+    if (isProof) {
+      // Proof: feathered Bayer halftone warm candlelight kissing the spine, top board, and near page leaves (no hard box!)
+      const dot = Math.max(2, Math.round(2 * u));
+      ctx.save();
+      ctx.clip(spinePath);
+      halftoneFadeX(ctx, x - spineCurve, boardTopY, spineW + spineCurve, fullH, flCol, clamp(0.38 + 0.44 * str, 0.28, 0.82), fromLeft, dot, 0, 3);
+      ctx.restore();
+      const topReach = Math.round(w * (0.48 + 0.3 * str));
+      const tx = fromLeft ? pageX - 1 : boardRight - topReach;
+      halftoneFadeX(ctx, tx, boardTopY, topReach, boardH + 1, flCol, clamp(0.36 + 0.46 * str, 0.26, 0.82), fromLeft, dot, 2, 1);
+      ctx.save();
+      ctx.clip(pagePath);
+      const pageReach = Math.round(pageW * (0.28 + 0.24 * str));
+      const px = fromLeft ? pageX : pageX + pageW - pageReach;
+      halftoneFadeX(ctx, px, pageTopY, pageReach, blockH, flCol, clamp(0.18 + 0.26 * str, 0.14, 0.44), fromLeft, dot, 4, 2);
+      ctx.restore();
+    } else {
+      const gx0 = fromLeft ? x - 2 : boardRight + 2;
+      const gx1 = fromLeft ? x + w * (0.58 + 0.25 * str) : boardRight - w * (0.58 + 0.25 * str);
+      const lg = ctx.createLinearGradient(gx0, boardTopY, gx1, yBot);
+      lg.addColorStop(0, rgb(flCol, (dark ? 0.52 : 0.3) * str));
+      lg.addColorStop(0.35, rgb(flCol, (dark ? 0.2 : 0.12) * str));
+      lg.addColorStop(1, rgb(flCol, 0));
+      ctx.fillStyle = lg;
+      ctx.fillRect(x - 2, boardTopY, w + 4, fullH);
+      // Crisp lit highlight along the top cover edge facing the candle
+      const rimG = ctx.createLinearGradient(gx0, 0, gx1, 0);
+      rimG.addColorStop(0, rgb(isZwischen ? [255, 244, 224] : pal.flameCore || flCol, (dark ? 0.78 : 0.48) * str));
+      rimG.addColorStop(0.55, rgb(flCol, (dark ? 0.26 : 0.14) * str));
+      rimG.addColorStop(1, rgb(flCol, 0));
+      ctx.strokeStyle = rimG;
+      ctx.lineWidth = Math.max(1.2, (1.4 + 0.9 * near) * u);
+      ctx.beginPath();
+      ctx.moveTo(x + 1, boardTopY + 0.8);
+      ctx.lineTo(boardRight, boardTopY + 0.8);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   // 5. Protruding mark & written-note paper slips on the right fore-edge
   let lastSlipY = Infinity;
   for (const slip of foreEdge?.slips || []) {
@@ -404,9 +481,9 @@ export function paintRestingBook(ctx, foreEdge, geom, { themeId, pal, bookColorS
   if (highest > 0 && !foreEdge?.finished) {
     const ry = clamp(pageBotY - highest * blockH, pageTopY + 3, pageBotY - 3);
     const rx = rightEdgeAt(ry);
-    const rLen = clamp((yBot - ry) + 12 * u, 14 * u, 42 * u);
-    const sway = (4.5 + (seed % 4)) * u;
-    const ribW = Math.max(3.2, 4.0 * u);
+    const rLen = clamp((yBot - ry) + (12 + 16 * near) * u, (14 + 10 * near) * u, (42 + 24 * near) * u);
+    const sway = (4.5 + 3.5 * near + (seed % 4)) * u;
+    const ribW = Math.max(3.4, (4.0 + 2.4 * near) * u);
     const ribCol = isEngine ? pal.accent : (isProof && dark ? pal.flame : mix(cloth, pal.accent, 0.62));
     ctx.beginPath();
     ctx.moveTo(rx - 2, ry - ribW * 0.32);
