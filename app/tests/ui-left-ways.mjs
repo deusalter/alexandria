@@ -328,6 +328,7 @@ try {
     };
     await back(); await p.keyboard.press('Escape'); await away(); await p.waitForTimeout(300); assert.equal(await out(), false, 'after Esc it stays away');
     await back(); await p.keyboard.press('Control+\\'); await away(); await p.waitForTimeout(300); assert.equal(await out(), false, 'after Ctrl \\ it stays away');
+    await back(); await p.keyboard.press('Control+End'); await away(); await p.waitForTimeout(300); assert.equal(await out(), false, 'after a chord (Ctrl+End) it leaves the page');
     await p.evaluate(() => { document.querySelector('.writing-page .cm-content').focus(); });
     await back(); await p.keyboard.type('Dusk. '); await away(); await p.waitForTimeout(300); assert.equal(await out(), false, 'what you write is not under it');
     assert.match(await p.textContent('.writing-page .cm-content'), /Dusk\. /, 'and every letter is kept'); await p.close();

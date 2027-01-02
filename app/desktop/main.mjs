@@ -49,7 +49,7 @@ import { createAsker } from './ask.mjs';
 import { createUpdater, tidyUpdates } from './updates.mjs';
 import { startWelcomeServer } from './welcome-server.mjs';
 import { refreshStableMcpLauncher } from '../server/mcp/external.mjs';
-import { loadLook, loadWindowState, lookSaved, saveLook, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, resolveWindowBounds, trackWindowState } from './window-state.mjs';
+import { loadLook, loadWindowState, lookSaved, saveLook, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, rescueWindowBounds, resolveWindowBounds, trackWindowState } from './window-state.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.resolve(__dirname, '..');
@@ -135,9 +135,6 @@ html.desktop-mac #finder .fi-field,
 html.desktop-mac #finder .fi-field input {
   -webkit-app-region: no-drag;
 }
-html.desktop-mac #finder .fi-field {
-  margin-left: max(var(--edge), 104px);
-}
 html.desktop-mac.desktop-fullscreen #head {
   -webkit-app-region: no-drag;
 }
@@ -146,9 +143,6 @@ html.desktop-mac.desktop-fullscreen:not([data-nav="left"]) #head {
 }
 html.desktop-mac.desktop-fullscreen:not([data-nav="left"]) #skip {
   left: var(--edge);
-}
-html.desktop-mac.desktop-fullscreen #finder .fi-field {
-  margin-left: var(--edge);
 }
 `;
 
@@ -2714,6 +2708,19 @@ function registerInProcessPdfPrinter() {
       registerIpcHandlers();
       const { powerForReading } = await import('../server/routes/reading.mjs');
       powerForReading(powerMonitor);
+
+      // Keep every open window reachable when an external display is unplugged or rearranged.
+      const keepWindowsOnScreen = () => {
+        const displays = screen.getAllDisplays();
+        const primary = screen.getPrimaryDisplay();
+        for (const w of [...liveMainWindows(), setupWindow, quickNoteWindow]) {
+          if (!w || w.isDestroyed() || w.isMaximized() || w.isFullScreen() || w.isMinimized()) continue;
+          const fit = rescueWindowBounds(w.getBounds(), displays, primary);
+          if (fit) w.setBounds(fit);
+        }
+      };
+      screen.on('display-removed', keepWindowsOnScreen);
+      screen.on('display-metrics-changed', keepWindowsOnScreen);
 
       const boot = await earlyBootPromise;
       if (!boot.ok) {

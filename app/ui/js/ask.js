@@ -272,7 +272,7 @@ function pageBoundsOf(P, about, rect) {
   if (host) {
     const hRect = host.getBoundingClientRect();
     const footEl = host.querySelector('.read-foot');
-    const footRect = footEl && !footEl.hidden && !document.body.classList.contains('book-away') ? footEl.getBoundingClientRect() : null;
+    const footRect = footEl && !footEl.hidden ? footEl.getBoundingClientRect() : null;
     const footBottom = footRect && footRect.height > 0 ? footRect.top - 8 : hRect.bottom - 12;
     const isSpread = Boolean(P.page?.classList.contains('spread'));
     if (!isSpread) {
@@ -295,7 +295,7 @@ function pageBoundsOf(P, about, rect) {
   }
   const readerHost = P.col.closest('.reading-host');
   const footEl = readerHost?.querySelector('.read-foot');
-  const footRect = footEl && !footEl.hidden && !document.body.classList.contains('book-away') ? footEl.getBoundingClientRect() : null;
+  const footRect = footEl && !footEl.hidden ? footEl.getBoundingClientRect() : null;
   const footBottom = footRect && footRect.height > 0 ? footRect.top - 8 : innerHeight - 48;
   return {
     left: Math.max(12, colRect.left - 24),
@@ -407,7 +407,17 @@ function stand(o) {
     const item = (o.at && o.at.P === P && o.at.item) || P.items.left.find(i => o.id && i.summons === o.id) || {};
     if (item.el) item.el.remove();
     if (!P.items.left.includes(item)) P.items.left.push(item);
-    Object.assign(item, { el: o.view.el, anchor: o.mark || block, block: o.about.blockId, agent: o.view.agent, open: true }); // you opened it: it is not folded away when the margin is full
+    const anchorEl = o.mark || block;
+    const rise = o.about.place === 'reader' ? (top) => {
+      const box = pageBoundsOf(P, o.about);
+      if (!box || !anchorEl?.isConnected) return top;
+      const full = anchorEl.getBoundingClientRect();
+      if (full.bottom <= box.top || full.top >= box.bottom) return top;
+      const avail = Math.max(160, Math.floor(box.bottom - box.top - 12));
+      const hNow = Math.min(Math.max(o.view.el.getBoundingClientRect().height || 0, 140), avail);
+      return Math.max(box.top, Math.min(top, Math.max(box.top, box.bottom - hNow - 8)));
+    } : undefined;
+    Object.assign(item, { el: o.view.el, anchor: anchorEl, block: o.about.blockId, agent: o.view.agent, open: true, rise }); // you opened it: it is not folded away when the margin is full
     calm(o.view.el, { from: 'down', pace: 'quick' });
     P.left.append(item.el);
     o.at = { P, item, dock: null };
@@ -710,6 +720,7 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     openForAll: shut => letIn(shut, () => { if (open === o) { if (o.view.attended) o.view.focus(); o.view.submit(); } }), // the button goes: the keyboard is in the line, also when it is refused once more
     too: agent => ask(o, { agent, blind: true }),
     lay: t => inOneBreath('', () => lay(o, t)),
+    earlier: () => showLastAnswer(),
     out: () => openOut(o),
     close: backOutOfAsk,
     grown: () => { if (open === o && !o.out) { if (o.leaf) o.leaf.place(); else { settleCard(o.at); keepInView(o, true); } } },
@@ -746,7 +757,7 @@ const canOpen = about => !!(about.P && about.blockId && about.quote);
 function draw(o, notice, shut = null) {
   const { about } = o; // asked beside a new note: once it has a file, that is what the question is about
   if (!about.P && !about.ref && !about.refs && about.of?.ref) { Object.assign(about, { ref: about.of.ref, title: about.of.title }); o.hash = whereOf(about); }
-  o.view.draw({ place: about.place, agentList: knownAgentList() || [], canWork: !!o.id && (o.toWork || (about.place === 'reader' && lastProject())) && !shut, turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
+  o.view.draw({ place: about.place, agentList: knownAgentList() || [], canWork: !!o.id && (o.toWork || (about.place === 'reader' && lastProject())) && !shut, hasEarlier: !o.turns.length && Boolean(latestSavedAnswer()), turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
   wear(o);
   // Asked on, two answers that faced each other make room for the next one.
   if (o.out && o.out.two !== twoOf(o)) openOut(o, canOpen(o.about) || twoOf(o)); else if (o.out) o.out.draw();
@@ -868,6 +879,13 @@ async function workOn(o, q, a) {
     };
     closeSent(o);
     if (o.toWork) return o.toWork(draft);
+    if (localWork) {
+      if (!await state.place?.work?.(draft)) {
+        unsaidFor(o.about, typed);
+        toast('The project could not be opened.');
+      }
+      return;
+    }
     go('#studio/' + project.id + (project.chapter ? '/' + project.chapter : ''));
     // On a first visit the Studio module itself may still be loading.
     await state.place?.arriving;
@@ -1280,8 +1298,21 @@ export function glossOf(s) {
   const by = t ? t.by : s.agent;
   const text = String((t && t.text) || '').trim(), short = firstWords(text, 36), off = ['stopped', 'failed'].includes(t?.status), now = t?.status === 'streaming';
   const askedText = String(last.asked?.text || s.prompt || '').replace(/\s+/g, ' ').trim();
-  const el = agentGloss(by, { kind: now ? 'answering' : !off ? '' : !text ? 'no answer' : t.status === 'stopped' ? 'stopped' : 'broke off', text: short, foot: last.asked ? h('span', { class: 'mk-asked' }, last.asked.text) : null });
+  const el = agentGloss(by, { kind: now ? 'answering' : !off ? '' : t.status === 'stopped' ? 'stopped' : !text ? 'no answer' : 'broke off', text: short, foot: last.asked ? h('span', { class: 'mk-asked' }, last.asked.text) : null });
   el.append(h('button', { type: 'button', class: 'gloss-toggle', title: askedText || `Open ${agentName(by)}’s answer`, 'aria-expanded': 'false', onclick: () => openThread(s, el) }, text.length > short.length + 1 || turnsOf(s).length > 2 ? 'Read the rest' : off || now ? 'Open' : 'Reply'));
+  el.addEventListener('click', (e) => {
+    if (e.target.closest('button, a')) return;
+    const sel = getSelection();
+    if (sel && !sel.isCollapsed && el.contains(sel.anchorNode)) return;
+    e.stopPropagation();
+    openThread(s, el);
+  });
+  el.addEventListener('keydown', (e) => {
+    if (e.target !== el || !['Enter', ' '].includes(e.key)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openThread(s, el);
+  });
   el.says = said(...turnsOf(s).flatMap(x => [x.by, x.text, x.status === 'streaming' ? '…' : '']));
   return el;
 }
@@ -1360,6 +1391,58 @@ async function whole(o, times = 10) {
   }
 }
 
+function stampMs(v) {
+  if (typeof v !== 'string') return -Infinity;
+  const t = v.trim();
+  if (!t) return -Infinity;
+  const ms = t.includes('T') ? Date.parse(t) : Date.parse(t + 'T00:00:00.000Z');
+  return Number.isFinite(ms) ? ms : -Infinity;
+}
+function answerStamp(s) {
+  if (!s) return '';
+  if (typeof s.answeredAt === 'string' && s.answeredAt.trim()) return s.answeredAt.trim();
+  let best = '', bestMs = -Infinity;
+  const take = v => {
+    if (typeof v !== 'string') return;
+    const t = v.trim();
+    if (!t) return;
+    const ms = stampMs(t);
+    if (ms > bestMs || (ms === bestMs && t > best)) { bestMs = ms; best = t; }
+  };
+  if (Array.isArray(s.turns)) {
+    for (const t of s.turns) {
+      if (!t || t.by === 'you' || t.status === 'failed' || t.status === 'streaming') continue;
+      if (t.text || (Array.isArray(t.claims) && t.claims.length)) take(t.at || t.date);
+    }
+  }
+  if (!best && Array.isArray(s.followups)) {
+    for (const f of s.followups) {
+      if (f && f.who !== 'you' && typeof f.text === 'string' && f.text.trim()) take(f.at || f.date);
+    }
+  }
+  if (!best) take(s.updatedAt || s.createdAt || s.date);
+  return best;
+}
+function latestTextOf(s) {
+  if (Array.isArray(s.turns)) {
+    const last = [...s.turns].reverse().find(t => t && t.by !== 'you' && t.status !== 'failed' && t.status !== 'streaming' && t.text);
+    if (last?.text) return last.text;
+  }
+  if (Array.isArray(s.followups)) {
+    const last = [...s.followups].reverse().find(f => f && f.who !== 'you' && typeof f.text === 'string' && f.text.trim());
+    if (last?.text) return last.text;
+  }
+  return answerOf(s);
+}
+function latestAgentOf(s) {
+  if (s.two) return null;
+  if (Array.isArray(s.followups)) {
+    const last = [...s.followups].reverse().find(f => f && f.who !== 'you' && typeof f.text === 'string' && f.text.trim());
+    if (last?.who) return last.who;
+  }
+  return s.agent;
+}
+
 /** Corpus-shaped summary of a server-saved conversation (no turns, so reopen still checks live state via whole()). */
 function summaryOf(o, s) {
   const { about } = o, existing = A.get(o.id) || {};
@@ -1370,13 +1453,15 @@ function summaryOf(o, s) {
     ? anchorOf(about)
     : about.refs ? { refs: about.refs } : about.ref ? { ref: about.ref } : {});
   const residue = s.residue || existing.residue || { gloss: '', crossrefs: [], memory: [] };
-  const followups = Array.isArray(s.followups) ? s.followups : turns.slice(2).map(t => ({ who: t.by, text: t.text }));
+  const followups = Array.isArray(s.followups) ? s.followups : turns.slice(2).map(t => ({ who: t.by, text: t.text, ...(t.at ? { at: t.at } : {}) }));
   const response = Array.isArray(s.response) ? s.response : (firstAgent && firstAgent.text ? firstAgent.text.split(/\n{2,}/) : (existing.response || []));
+  const answeredAt = answerStamp(s) || answerStamp({ turns }) || new Date().toISOString();
   return {
     ...existing,
     id: o.id,
     agent: s.agent || (firstAgent && firstAgent.by) || existing.agent || o.view.agent,
     date: s.date || existing.date || new Date().toLocaleDateString('sv'),
+    answeredAt,
     anchor,
     prompt: typeof s.prompt === 'string' ? s.prompt : (firstYou ? firstYou.text : (existing.prompt || '')),
     response,
@@ -1388,16 +1473,88 @@ function summaryOf(o, s) {
 }
 
 function remember(o) {
-  const last = [...o.turns].reverse().find(t => t.by !== 'you'), { surface, arg, hash } = state.route, { about } = o;
+  const last = [...o.turns].reverse().find(t => t.by !== 'you' && t.text), { hash } = state.route, { about } = o;
   if (!last || !last.text) return;
-  store.set('lastAnswer', { id: o.id, agent: last.by, prompt: o.turns.find(t => !t.unsent).text, gloss: firstWords(last.text, 28), quote: about.quote, target: about.blockId, textId: about.textId, place: about.place,
+  const saved = o.id && A.get(o.id);
+  const answeredAt = last.at || last.date || saved?.answeredAt || new Date().toISOString();
+  store.set('lastAnswer', { id: o.id, agent: last.by, prompt: o.turns.find(t => !t.unsent)?.text || '', gloss: firstWords(last.text, 28), text: last.text, quote: about.quote, target: about.blockId, textId: about.textId, place: about.place, answeredAt,
     hash: about.P ? '#' + about.place + '/' + about.textId : open === o ? hash.split('?')[0] : '#' + about.place });
+}
+/** The conversation answered last, across replies in this window and answers synced from another computer. */
+export function latestSavedAnswer() {
+  const list = Array.isArray(A?.summons) ? A.summons : [];
+  const tailNum = id => Number(/(\d+)$/.exec(String(id || ''))?.[1] ?? -1);
+  const strictlyAfter = (aStamp, bStamp) => {
+    const ma = stampMs(aStamp), mb = stampMs(bStamp);
+    return ma !== mb ? ma > mb : aStamp > bStamp;
+  };
+  const newerThan = (aStamp, aId, bStamp, bId) => {
+    if (!bId) return true;
+    const ma = stampMs(aStamp), mb = stampMs(bStamp);
+    if (ma !== mb) return ma > mb;
+    if (aStamp !== bStamp) return aStamp > bStamp;
+    const na = tailNum(aId), nb = tailNum(bId);
+    if (na !== nb) return na > nb;
+    return String(aId || '') > String(bId || '');
+  };
+  let best = null, bestStamp = '';
+  for (const s of list) {
+    if (!s || !s.id) continue;
+    const hasBody = (Array.isArray(s.response) ? s.response.some(Boolean) : Boolean(s.response))
+      || (Array.isArray(s.turns) && s.turns.some(t => t.by !== 'you' && t.text))
+      || Boolean(s.two);
+    if (!hasBody) continue;
+    const st = answerStamp(s);
+    if (newerThan(st, s.id, bestStamp, best?.id)) { best = s; bestStamp = st; }
+  }
+  const last = store.get('lastAnswer', null);
+  const localSaved = last && last.id ? A.get(last.id) : null;
+  if (localSaved) {
+    const savedStamp = answerStamp(localSaved);
+    const localStamp = last.answeredAt && strictlyAfter(last.answeredAt, savedStamp) ? last.answeredAt : (savedStamp || last.answeredAt || '');
+    if (!best || best.id === localSaved.id || !strictlyAfter(bestStamp, localStamp)) {
+      if (last.answeredAt && strictlyAfter(savedStamp, last.answeredAt)) {
+        const text = latestTextOf(localSaved);
+        return {
+          ...last,
+          agent: latestAgentOf(localSaved) || last.agent,
+          two: localSaved.two || null,
+          gloss: text ? firstWords(text, 28) : (last.gloss || localSaved.prompt || ''),
+          text,
+          answeredAt: savedStamp,
+          saved: localSaved,
+        };
+      }
+      return { ...last, answeredAt: localStamp, saved: localSaved };
+    }
+  }
+  if (!best) return null;
+  const text = latestTextOf(best);
+  return {
+    id: best.id,
+    agent: latestAgentOf(best),
+    two: best.two || null,
+    prompt: best.prompt || '',
+    gloss: text ? firstWords(text, 28) : (best.prompt || ''),
+    text,
+    answeredAt: bestStamp,
+    saved: best,
+  };
 }
 /** Opens the last conversation again, beside the words it was about if they can be found. */
 export async function showLastAnswer() {
-  const last = store.get('lastAnswer', null), saved = last && last.id && A.get(last.id);
-  if (!saved) return;
-  await openAt(last.hash + (last.target && last.hash.startsWith('#reader') ? '?at=' + last.target : ''), { ...saved, anchor: { ...saved.anchor, block: last.target || (saved.anchor || {}).block } });
+  const last = latestSavedAnswer();
+  if (!last?.saved) return;
+  if (open && !open.turns.length) closeAsk();
+  if (last.saved.two) { go('#two/' + last.id); return; }
+  if (last.hash) {
+    await openAt(
+      last.hash + (last.target && last.hash.startsWith('#reader') ? '?at=' + last.target : ''),
+      { ...last.saved, anchor: { ...last.saved.anchor, block: last.target || (last.saved.anchor || {}).block } },
+    );
+    return;
+  }
+  await showQuestion(last.id);
 }
 /** Opens a kept question again on the already-open Reader page (no navigation). */
 export function openQuestionHere(saved) {
