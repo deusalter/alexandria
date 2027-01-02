@@ -15,8 +15,6 @@ import { generateSyntheticArchive } from '../scripts/seed-generator.mjs';
 import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner();
-// In two parts, side by side: the foot here, the project, the card and the ornaments of every theme in ui-bar-project-and-ornaments.
-const second = globalThis.BAR_PART === 2, check = async (name, run) => { if (/PROJECT|Explain card|ornaments/.test(name) === second) await runner.check(name, run); };
 const archive = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-bar-foot-proj-'));
 await generateSyntheticArchive({ archiveDir: archive, books: 4, chapters: 4, notes: 4, manuscripts: 1, memories: 2, seed: 91, force: true });
 
@@ -146,7 +144,7 @@ try {
   });
 
   // 1. Foot occlusion across 1920x1080, 2560x1440, 1280x800 in Studio writing, Reader scrolled, Reader facing, Graph
-  await check('Floating bar fades cut foot controls in place (0 px shift) and restores them across 1920, 2560, and 1280', async () => {
+  await runner.check('Floating bar fades cut foot controls in place (0 px shift) and restores them across 1920, 2560, and 1280', async () => {
     const matrix = [
       { vp: { width: 1920, height: 1080 }, theme: 'proof', light: 'night', places: ['studio', 'reader-scroll', 'reader-facing', 'graph'] },
       { vp: { width: 2560, height: 1440 }, theme: 'proof', light: 'night', places: ['studio', 'reader-scroll', 'reader-facing', 'graph'] },
@@ -271,7 +269,7 @@ try {
   });
 
   // 2. Wide (460 px) and narrow (220 px) floating bar widths update foot fade accurately (including live resize)
-  await check('Narrow (220 px) and wide (460 px) floating bars fade only what they cut and leave clear controls visible', async () => {
+  await runner.check('Narrow (220 px) and wide (460 px) floating bars fade only what they cut and leave clear controls visible', async () => {
     for (const [vp, hash, footSel] of [
       [{ width: 1920, height: 1080 }, `#studio/${msId}/01`, '.desk-host > .read-foot'],
       [{ width: 1920, height: 1080 }, `#reader/${ch1}`, '.reading-host > .read-foot'],
@@ -335,7 +333,7 @@ try {
   });
 
   // 3. Studio PROJECT grid rows share exact vertical alignment across left and right columns in all 11 themes
-  await check('Studio PROJECT grid aligns left and right columns on common rows in all 11 themes (1920 and 1280)', async () => {
+  await runner.check('Studio PROJECT grid aligns left and right columns on common rows in all 11 themes (1920 and 1280)', async () => {
     const ALL_THEMES = [
       ['proof', 'night'],
       ['mordant', 'day'],
@@ -398,7 +396,7 @@ try {
   });
 
   // 4. Explain card open: pressing dead Forward, disabled corner Back, or empty floating bar closes the card and returns focus to the passage
-  await check('Explain card returns focus to the passage on pressing dead Forward, disabled corner Back, or empty floating bar', async () => {
+  await runner.check('Explain card returns focus to the passage on pressing dead Forward, disabled corner Back, or empty floating bar', async () => {
     // Fresh page in Reader so both #back and #forward start disabled
     const expCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     await authenticateContext(expCtx, srv);
@@ -486,7 +484,7 @@ try {
   });
 
   // 5. All eleven themes: bar ornaments never lie over chapter page numbers or marked chapter rows in a long chapter list
-  await check('All eleven themes keep bar ornaments clear of chapter page numbers and marked rows at 1280x800', async () => {
+  await runner.check('All eleven themes keep bar ornaments clear of chapter page numbers and marked rows at 1280x800', async () => {
     const longChapters = Array.from({ length: 18 }, (_, i) => ({
       title: `Chapter ${i + 1}: ${['Economy', 'Where I Lived, and What I Lived For', 'Reading', 'Sounds', 'Solitude', 'Visitors', 'The Bean-Field', 'The Village', 'The Ponds', 'Baker Farm', 'Higher Laws', 'Brute Neighbors', 'House-Warming', 'Former Inhabitants', 'Winter Animals', 'The Pond in Winter', 'Spring', 'Conclusion'][i]}`,
       body: Array.from({ length: 12 }, (_, p) => `Paragraph ${p + 1} of chapter ${i + 1}: Lantern light fell across the wet stone of the breakwater while the tide turned along the mole.`),
@@ -507,8 +505,7 @@ try {
       await window.AX.store.settled();
     });
     if (await page.evaluate(() => document.documentElement.dataset.railFolded === 'true')) {
-      await page.locator('#rail-fold').click(); // the first press lets the bar float, the next one keeps it
-      if (await page.evaluate(() => document.documentElement.dataset.railFolded === 'true')) await page.locator('#rail-fold').click();
+      await page.locator('#rail-fold').click();
       await page.waitForFunction(() => document.documentElement.dataset.railFolded !== 'true', null, { timeout: 5000 });
     }
     await page.waitForFunction(() => document.querySelectorAll('#rail-here .rh-ch .rh-ch-p').length >= 10, null, { timeout: 12000 });

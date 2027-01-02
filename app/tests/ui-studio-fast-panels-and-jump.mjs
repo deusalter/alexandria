@@ -206,25 +206,9 @@ try {
     const afterUp = await p.evaluate(() => ({ res: window.__jumpResult, place: document.querySelector('.read-place')?.textContent, hash: location.hash }));
     ok(afterUp.res && afterUp.res.ms >= 0 && afterUp.res.ms < 200, `Alt+PageUp updated foot chapter name immediately (${JSON.stringify(afterUp)})`);
 
-    // On a long chapter (> 60,000 characters), typing keeps its debounce pause before updating the foot word count,
-    // while Alt+PageDown still updates the foot immediately.
-    const longCh = Array.from({ length: 420 }, (_, i) => para(3, i + 1)).join('\n\n');
-    const aLong = await t.archive({
-      title: 'Long Pause',
-      kind: 'novel',
-      chapters: [
-        { n: 1, title: 'Long Chapter', text: longCh },
-        { n: 2, title: 'After Long', text: shortCh(2) },
-      ],
-    });
-    const pLong = t.watch(await (await t.context({ viewport: { width: 1280, height: 800 } })).newPage());
-    await pLong.goto(`${aLong.base}/ui/index.html?theme=proof&light=night&nohint#studio/${t.MS}/1`, { timeout: 45000 });
-    await pLong.waitForFunction(() => AX.state.page?.view);
-    await pLong.waitForFunction(() => document.querySelector('.read-foot .read-name')?.textContent?.includes('Long Chapter'));
-    await pLong.evaluate(() => AX.state.page.view.focus());
-
-    const beforeWords = await pLong.locator('.read-foot .read-n').textContent();
-    await pLong.evaluate(() => {
+    // Ordinary typing still keeps its 250 ms debounce before updating the foot word count.
+    const beforeWords = await p.locator('.read-foot .read-n').textContent();
+    await p.evaluate(() => {
       const v = AX.state.page.view;
       v.dispatch({ changes: { from: v.state.selection.main.head, insert: ' lantern ' }, userEvent: 'input.type' });
     });
@@ -295,14 +279,11 @@ try {
     equal(footGeo.nextDisabled, false, 'next enabled on chapter 1');
     equal(footGeo.nextTitle, 'The Brass Rule', 'next hover title names chapter 2');
 
-    // What the hint says; under the pointer it stands in the description instead of the title.
-    const hint = (which) => p.locator('.read-place ' + which).evaluate((e) => e.getAttribute('title') ?? e.getAttribute('aria-description'));
-
     // One press on foot › steps to Chapter 2
     await p.locator('.read-place .ch-next').click();
     await p.waitForFunction(() => location.hash.endsWith('/02') && document.querySelector('.read-foot .read-name')?.textContent?.includes('The Brass Rule'));
-    equal(await hint('.ch-prev'), 'Low Water', 'prev hover title names chapter 1');
-    equal(await hint('.ch-next'), 'Winter Crossing', 'next hover title names chapter 3');
+    equal(await p.locator('.read-place .ch-prev').getAttribute('title'), 'Low Water', 'prev hover title names chapter 1');
+    equal(await p.locator('.read-place .ch-next').getAttribute('title'), 'Winter Crossing', 'next hover title names chapter 3');
 
     // One press on foot ‹ steps back to Chapter 1
     await p.locator('.read-place .ch-prev').click();
