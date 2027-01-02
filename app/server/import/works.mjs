@@ -290,6 +290,12 @@ export async function updateWorkMeta(archiveDir, workId, patch) {
       else if (typeof patch.note !== 'string') throw httpError(400, 'Note must be a string or null.');
       else next.note = patch.note;
     }
+    if (has('description')) {
+      if (patch.description === null) delete next.description;
+      else if (typeof patch.description !== 'string') throw httpError(400, 'Description must be a string or null.');
+      else if (patch.description.trim()) next.description = patch.description.trim();
+      else delete next.description;
+    }
     if (has('spineColor')) {
       if (typeof patch.spineColor !== 'string' || !HEX_COLOR_RE.test(patch.spineColor.trim())) {
         throw httpError(400, 'Spine color must be a six-digit hex value like #3d4c53.');

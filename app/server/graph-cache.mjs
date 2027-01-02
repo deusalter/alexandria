@@ -11,6 +11,7 @@ import { cachedManuscript, cachedQuestion, naturalSort, splitParagraphs } from '
 import { loadAllDiscoveries } from './connections/store.mjs';
 import { getCachedSourcesMap } from './scholar/sources.mjs';
 import { parseCitations } from './scholar/citations.mjs';
+import { computeNoteMentionLinks } from './graph-mentions.mjs';
 import {
   STOP_WORDS,
   BOILERPLATE_RE,
@@ -26,7 +27,7 @@ const LARGE_SAMPLE_PER_WORK = 5;
 const LARGE_MAX_TERMS_PER_CHAPTER = 50;
 const MAX_NOTE_TERM_DOCS = 800;
 const MAX_LINKS_PER_NOTE_TERM = 3;
-const GRAPH_CACHE_VERSION = 19;
+const GRAPH_CACHE_VERSION = 22;
 const MAX_LINKS_LIMIT = 100;
 const DEFAULT_LINKS_LIMIT = 50;
 const GRAPH_OPENING_CHARS = 400;
@@ -1132,7 +1133,7 @@ const _inflightGraphBuilds = new Map();
  * a paged linked-note slice via `notesOffset` / `notesLimit`).
  * Rebuilds incrementally when the archive revision changes, keeping existing node positions put.
  */
-export async function getCachedGraph(archiveDir, { encoded = false, seed = 1, group = null, notesOffset = null, notesLimit = null, shape = null } = {}) {
+export async function getCachedGraph(archiveDir, { encoded = false, seed = 1, group = null, notesOffset = null, notesLimit = null, shape = null, skipSync = false } = {}) {
   const normSeed = (seed != null ? Number(seed) : 1) | 0;
   const normShape = shape === 'atlas' ? 'atlas' : null;
   const groupKey = !normShape && typeof group === 'string' && group.trim() ? group.trim() : null;
@@ -1161,7 +1162,7 @@ export async function getCachedGraph(archiveDir, { encoded = false, seed = 1, gr
     if (idx.isColdIndexing()) {
       await idx.waitForColdIndex();
     }
-    await idx.sync();
+    if (!skipSync) await idx.sync();
     ensureGraphTables(idx);
     const rev = idx.getRevision();
     const discoveries = await loadAllDiscoveries(archiveDir);
@@ -1261,6 +1262,7 @@ async function assembleGraph(idx, plan, prepared, keep) {
       const corpus = buildMinimalCorpusForGraph(archiveData, noteData.linkedNotes, noteData.noteLinks);
       let rel;
       let noteTermLinks;
+      let noteMentionLinks;
       let isLarge = false;
       if (cachedRelations) {
         rel = {
@@ -1268,14 +1270,15 @@ async function assembleGraph(idx, plan, prepared, keep) {
           workKeywords: new Map(Object.entries(cachedRelations.workKeywords || {})),
         };
         noteTermLinks = Array.isArray(cachedRelations.noteTermLinks) ? cachedRelations.noteTermLinks : [];
+        noteMentionLinks = Array.isArray(cachedRelations.noteMentionLinks) ? cachedRelations.noteMentionLinks : [];
         isLarge = Boolean(cachedRelations.isLarge);
       } else {
         const termSync = prepared || await syncGraphTerms(idx);
         isLarge = Boolean(termSync.isLarge);
         // Most changes are in a note or in a draft: what the books have in common is as it was then.
         const booksKey = keyOfBooks(idx, corpus.works, corpus.texts, termSync);
-        const was = booksKey && readCachedJson(idx, 'relations');
-        rel = was && was.booksKey === booksKey
+        const was = readCachedJson(idx, 'relations');
+        rel = booksKey && was && was.booksKey === booksKey
           ? { links: was.links, workKeywords: new Map(Object.entries(was.workKeywords)) }
           : computeRelationsFromDb(idx, corpus.works, corpus.texts, termSync);
         const ties = await computeNoteTermLinks(
@@ -1288,11 +1291,24 @@ async function assembleGraph(idx, plan, prepared, keep) {
           booksKey,
           was
         );
+        const mentions = await computeNoteMentionLinks(
+          idx,
+          noteData.linkedNotes,
+          noteData.noteLinks,
+          corpus.works,
+          corpus.texts,
+          corpus.manuscripts,
+          was
+        );
         noteTermLinks = ties.noteTermLinks;
+        noteMentionLinks = mentions.noteMentionLinks;
         cachedRelations = {
           links: rel.links,
           workKeywords: Object.fromEntries(rel.workKeywords),
           ...ties,
+          noteMentionLinks: mentions.noteMentionLinks,
+          mentionsNamesKey: mentions.mentionsNamesKey,
+          mentionsNoteStates: mentions.mentionsNoteStates,
           isLarge,
           booksKey,
         };
@@ -1330,6 +1346,7 @@ async function assembleGraph(idx, plan, prepared, keep) {
         seed: 1,
         precomputedRelations: rel,
         noteTermLinks,
+        noteMentionLinks,
         totalLinkedNotes: noteData.linkedNotes.length,
         prevPositions,
         maxClusters: 36,
@@ -1360,7 +1377,8 @@ async function assembleGraph(idx, plan, prepared, keep) {
       const sliceIds = new Set(slicedNotes.map((n) => n.id));
       const sliceNoteLinks = noteData.noteLinks.filter((l) => sliceIds.has(l.srcId) && sliceIds.has(l.targetId));
       const sliceTermLinks = (cachedRelations.noteTermLinks || []).filter((l) => sliceIds.has(l.noteId));
-      const touchedTextIds = new Set(sliceTermLinks.map((l) => l.targetId).filter((id) => id.startsWith('t-')));
+      const sliceMentionLinks = (cachedRelations.noteMentionLinks || []).filter((l) => sliceIds.has(l.noteId) && (sliceIds.has(l.targetId) || !l.targetId.startsWith('note:')));
+      const touchedTextIds = new Set([...sliceTermLinks, ...sliceMentionLinks].map((l) => l.targetId).filter((id) => id.startsWith('t-')));
       const fullCorpus = buildMinimalCorpusForGraph(archiveData, slicedNotes, sliceNoteLinks);
       const subTexts = fullCorpus.texts.filter((t) => touchedTextIds.has(t.id));
       const subWorkIds = new Set(subTexts.map((t) => t.workId));
@@ -1381,10 +1399,11 @@ async function assembleGraph(idx, plan, prepared, keep) {
         seed: 1,
         precomputedRelations: { links: [], workKeywords: kwMap },
         noteTermLinks: sliceTermLinks,
+        noteMentionLinks: sliceMentionLinks,
         totalLinkedNotes: slicedNotes.length,
         maxClusters: 36,
         maxNodes: Math.max(4000, slicedNotes.length + subTexts.length + subWorks.length + 200),
-        maxEdges: Math.max(15000, sliceNoteLinks.length + sliceTermLinks.length + 1000),
+        maxEdges: Math.max(15000, sliceNoteLinks.length + sliceTermLinks.length + sliceMentionLinks.length + 1000),
       });
       sliceGraph.slice = { offset: normOffset, limit: normLimit, total: ranked.length };
       keep(cacheKey, sliceGraph);
@@ -1409,6 +1428,7 @@ async function assembleGraph(idx, plan, prepared, keep) {
 
     let subCorpus;
     let subNoteTermLinks = [];
+    let subNoteMentionLinks = [];
     if (groupFolders) {
       // `targetCluster.folders` retains the exact pre-thinning folder-to-region assignment made by
       // `partitionFolderRegions` (including any direct parent notes folded into a descendant region).
@@ -1418,7 +1438,8 @@ async function assembleGraph(idx, plan, prepared, keep) {
       const subNoteIds = new Set(subNotes.map((n) => n.id));
       const subNoteLinks = noteData.noteLinks.filter((l) => subNoteIds.has(l.srcId) && subNoteIds.has(l.targetId));
       subNoteTermLinks = (cachedRelations.noteTermLinks || []).filter((l) => subNoteIds.has(l.noteId));
-      const touchedTextIds = new Set(subNoteTermLinks.map((l) => l.targetId).filter((id) => id.startsWith('t-')));
+      subNoteMentionLinks = (cachedRelations.noteMentionLinks || []).filter((l) => subNoteIds.has(l.noteId) && (subNoteIds.has(l.targetId) || !l.targetId.startsWith('note:')));
+      const touchedTextIds = new Set([...subNoteTermLinks, ...subNoteMentionLinks].map((l) => l.targetId).filter((id) => id.startsWith('t-')));
       const subTexts = fullCorpus.texts.filter((t) => touchedTextIds.has(t.id));
       const subWorkIds = new Set(subTexts.map((t) => t.workId));
       const subWorks = fullCorpus.works.filter((w) => subWorkIds.has(w.id));
@@ -1489,6 +1510,7 @@ async function assembleGraph(idx, plan, prepared, keep) {
       expandChapters: true,
       precomputedRelations: { links: subLinks, workKeywords: kwMap },
       noteTermLinks: subNoteTermLinks,
+      noteMentionLinks: subNoteMentionLinks,
       totalLinkedNotes: subCorpus.linkedNotes.length,
       maxClusters: Math.max(36, subCorpus.works.length + (groupFolders ? groupFolders.size : 0) + 4),
       maxFolderClusters: groupFolders ? Math.max(12, groupFolders.size + 1) : 12,
@@ -1512,20 +1534,23 @@ async function assembleGraph(idx, plan, prepared, keep) {
  * present in `graph`, so `/api/corpus.js?mode=graph` answers `A.get`, `A.label`, and `A.textOf` synchronously.
  */
 export async function loadGraphLinkedNotes(archiveDir, graph) {
-  if (!graph || !Array.isArray(graph.nodes) || graph.nodes.length === 0) return [];
-  const noteIds = [];
-  for (const nd of graph.nodes) {
-    if (nd && typeof nd.id === 'string' && nd.id.startsWith('note:')) {
-      noteIds.push(nd.id);
-    }
-  }
-  if (noteIds.length === 0) return [];
+  if (!graph) return [];
 
   return withArchiveIndex(archiveDir, async (idx) => {
     ensureGraphTables(idx);
     const rev = idx.getRevision();
     const cached = readCachedJson(idx, 'graph_node_notes', rev);
     if (Array.isArray(cached)) return cached;
+
+    const resolved = typeof graph === 'function' ? graph() : graph;
+    if (!resolved || !Array.isArray(resolved.nodes) || resolved.nodes.length === 0) return [];
+    const noteIds = [];
+    for (const nd of resolved.nodes) {
+      if (nd && typeof nd.id === 'string' && nd.id.startsWith('note:')) {
+        noteIds.push(nd.id);
+      }
+    }
+    if (noteIds.length === 0) return [];
 
     const metaById = new Map();
     const openingById = new Map();
@@ -1589,7 +1614,7 @@ export async function loadGraphLinkedNotes(archiveDir, graph) {
  * Unmarked chapters carry a ~400-char opening; marked blocks/footnotes carry their full text.
  */
 export async function loadGraphNodeTexts(archiveDir, graph) {
-  if (!graph || !Array.isArray(graph.nodes) || graph.nodes.length === 0) return [];
+  if (!graph) return [];
 
   return withArchiveIndex(archiveDir, async (idx) => {
     ensureGraphTables(idx);
@@ -1597,10 +1622,13 @@ export async function loadGraphNodeTexts(archiveDir, graph) {
     const cached = readCachedJson(idx, 'graph_node_texts', rev);
     if (Array.isArray(cached)) return cached;
 
+    const resolved = typeof graph === 'function' ? graph() : graph;
+    if (!resolved || !Array.isArray(resolved.nodes) || resolved.nodes.length === 0) return [];
+
     const chapterIds = new Set();
     const blockNodesByText = new Map(); // textId -> Set<blockOrFnId>
 
-    for (const nd of graph.nodes) {
+    for (const nd of resolved.nodes) {
       if (!nd || nd.type !== 'passage' || !nd.id) continue;
       const colon = nd.id.lastIndexOf(':');
       if (colon > 0) {

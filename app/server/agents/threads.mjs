@@ -58,7 +58,7 @@ import { createActionStreamSplitter } from './stream-splitter.mjs';
 import { wrote } from '../writers.mjs';
 import { projectRules, namedSkills } from './project-rules.mjs';
 import { buildConversationPrompt, buildQuickPrompt, buildCruxPrompt, buildExplainPrompt, givenAs, givenIn } from './prompt.mjs';
-import { answeredRoute, asksForAction, routeQuestion } from './route-model.mjs';
+import { answeredRoute, asksForAction, asksForRearrange, routeQuestion } from './route-model.mjs';
 import { sanitizeModelId } from './models.mjs';
 import {
   buildKnowsReceipt,
@@ -1584,7 +1584,6 @@ export async function runConversationTurn(
   const useQuickContext = isQuick;
   const knowsMode = explainSpec ? 'explain' : (isQuick ? 'quick' : (existingThread ? 'reply' : 'ask'));
   const effectiveEffort = (isQuick || (model === 'auto' && route?.effort === 'low')) ? 'low' : null;
-  const effectiveAllowRearrange = (explainSpec || isQuick) ? false : allowRearrange;
   const effectiveUseMcp = (explainSpec || isQuick) ? false : useMcp;
   const safeAnchor = resolvedAnchor ? await pointedAtNow(resolvedArchiveDir, resolvedAnchor) : null;
 
@@ -1645,6 +1644,7 @@ export async function runConversationTurn(
         ...knowsCtx,
         beforeBlocks: knowsCtx.beforeBlocks.filter((b) => allowedRefs.has(b.ref)),
         passageBlocks: knowsCtx.passageBlocks.filter((b) => allowedRefs.has(b.ref)),
+        afterBlocks: (knowsCtx.afterBlocks || []).filter((b) => allowedRefs.has(b.ref)),
         earlierThreads: knowsCtx.earlierThreads.filter((pt) => allowedRefs.has(pt.ref)),
         otherQuestions: knowsCtx.otherQuestions.filter((q) => allowedRefs.has(q.ref)),
         bookNotes: knowsCtx.bookNotes.filter((n) => allowedRefs.has(n.ref)),
@@ -1659,6 +1659,7 @@ export async function runConversationTurn(
           otherQuestions: knowsCtx.otherQuestions.filter((q) => allowedRefs.has(q.ref)),
           chapterPlan: knowsCtx.chapterPlan && allowedRefs.has(knowsCtx.chapterPlan.ref) ? knowsCtx.chapterPlan : null,
           namedNotes: knowsCtx.namedNotes.filter((n) => allowedRefs.has(n.ref)),
+          rejectedChanges: (knowsCtx.rejectedChanges || []).filter((r) => allowedRefs.has(r.ref)),
         }
       : knowsCtx.isNote
         ? {
@@ -1722,6 +1723,17 @@ export async function runConversationTurn(
       ({ state: safeState, excluded: keptOfPage } = await stateForAgents(resolvedArchiveDir, nextState));
     }
   }
+
+  const priorForIntent = existingThread?.turns || [];
+  const wantsFullRearrange = !explainSpec && !isQuick && allowRearrange && asksForRearrange(effectivePrompt, {
+    place: resolvedPlace,
+    priorTurns: priorForIntent,
+  });
+  const readerBookPlainQuestion = Boolean(
+    !explainSpec && !isQuick && resolvedPlace === 'reader' && safeKnowsCtx?.isBook && !wantsFullRearrange
+  );
+  const effectiveAllowRearrange = (explainSpec || isQuick || readerBookPlainQuestion) ? false : allowRearrange;
+  const rearrangeDetail = wantsFullRearrange ? 'full' : 'short';
 
   // Build compact archive context if client advertises archive-ref rearranging verbs or needs lastOpen context on graph.
   let archiveContext = '';
@@ -2038,6 +2050,7 @@ export async function runConversationTurn(
       contextBlocks: safeContextBlocks, knowsCtx: safeKnowsCtx, relevantMemory: safeMemory, keptBack,
       priorTurns: useQuickContext ? priorTurnsForPrompt.slice(-2) : priorTurnsForPrompt,
       replyToTurn, askForCrux: useQuickContext ? false : askForCrux, allowRearrange: effectiveAllowRearrange,
+      rearrangeDetail,
       state: safeState, archiveContext, useMcp: effectiveUseMcp, wantStory,
     };
     const basePrompt = explainSpec
@@ -2079,41 +2092,39 @@ export async function runConversationTurn(
     const fullPrompt = !explainSpec && !isQuick && rules.grant ? buildConversationPrompt({ ...question, project: true }) : basePrompt;
 
     let reportedModel = null;
-    await streamAgentReply({
+    const askModel = (promptText, onChunk, quickFlag) => streamAgentReply({
       agent,
-      prompt: fullPrompt, rules,
+      prompt: promptText,
+      rules,
       typed: effectivePrompt,
       archiveDir: resolvedArchiveDir,
       outboundId: outboundRecord.id,
       signal: controller.signal,
-      onDelta: (chunk) => splitter.push(chunk),
+      onDelta: onChunk,
       onModel: (m) => { reportedModel = m; },
       useMcp: effectiveUseMcp,
       model: effectiveModel,
       effort: effectiveEffort,
-      quick: useQuickContext,
+      quick: quickFlag,
       runner,
     });
 
-    const parsed = splitter.finish();
-    if (isQuick) finishReadOnly(parsed);
-    const ms = Date.now() - startedAt;
+    await askModel(fullPrompt, (chunk) => splitter.push(chunk), useQuickContext);
 
-    // Validate any emitted rearrangement directives.
-    let validDirectives = [];
-    let refusedDirectives = [];
-    let arrangementRecord = null;
-    if (effectiveAllowRearrange && parsed.do.length > 0) {
+    let parsed = splitter.finish();
+    if (isQuick) finishReadOnly(parsed);
+
+    const validateActionList = async (rawActions) => {
       const supportedSet = Array.isArray(state?.supportedVerbs)
         ? new Set(state.supportedVerbs.filter((v) => typeof v === 'string'))
         : null;
       const isGraphPlace = resolvedPlace === 'graph' && resolvedGraph && GRAPH_IDS.includes(resolvedGraph);
-      const scope = isGraphPlace && !parsed.do.every((d) => d && SHELL_VERBS.has(d.verb)) ? 'graph' : 'shell';
+      const scope = isGraphPlace && !rawActions.every((d) => d && SHELL_VERBS.has(d.verb)) ? 'graph' : 'shell';
 
       const allowedCandidates = [];
       const unsupportedRefused = [];
-      for (let i = 0; i < parsed.do.length; i++) {
-        const d = parsed.do[i];
+      for (let i = 0; i < rawActions.length; i++) {
+        const d = rawActions[i];
         if (
           scope === 'shell' &&
           d &&
@@ -2146,15 +2157,83 @@ export async function runConversationTurn(
           })
         : { valid: [], refused: [] };
 
-      validDirectives = Array.isArray(val.valid) ? val.valid : [];
-      refusedDirectives = [...unsupportedRefused, ...(Array.isArray(val.refused) ? val.refused : [])];
+      return {
+        scope,
+        valid: Array.isArray(val.valid) ? val.valid : [],
+        refused: [...unsupportedRefused, ...(Array.isArray(val.refused) ? val.refused : [])],
+      };
+    };
+
+    // Validate any emitted rearrangement directives.
+    let validDirectives = [];
+    let refusedDirectives = [];
+    let arrangementRecord = null;
+    if (effectiveAllowRearrange && parsed.do.length > 0) {
+      let checked = await validateActionList(parsed.do);
+      // If the agent had only the short verb list and its action was invalid, tell it clearly why and supply full details once.
+      if (rearrangeDetail === 'short' && checked.valid.length === 0 && checked.refused.length > 0 && !controller.signal.aborted) {
+        const feedback = checked.refused.map((r) => `- ${r.verb || '(missing verb)'}: ${r.reason}`).join('\n');
+        let retryArchiveContext = archiveContext;
+        if (!retryArchiveContext && clientAdvertisesArchiveVerbs) {
+          retryArchiveContext = await buildArchivePromptContext(resolvedArchiveDir, {
+            place: resolvedPlace,
+            state: safeState,
+            given: archiveLines,
+            knowsCtx: safeKnowsCtx,
+          });
+          if (safeState.supportedVerbs.includes('draft.aim')) retryArchiveContext = `${retryArchiveContext}\nToday is ${dayOf(Date.now())}.`.trim();
+        }
+        const retryPrompt = buildConversationPrompt({
+          ...question,
+          ...(rules.grant ? { project: true } : {}),
+          rearrangeDetail: 'full',
+          archiveContext: retryArchiveContext,
+          invalidActionFeedback: feedback,
+        });
+        const hadProse = Boolean(parsed.prose);
+        const retrySplitter = createActionStreamSplitter((delta) => {
+          if (!hadProse && typeof onEvent === 'function') {
+            onEvent('delta', { threadId: thread.id, turnId: agentTurn.id, delta });
+          }
+        });
+        try {
+          await askModel(retryPrompt, (chunk) => retrySplitter.push(chunk), false);
+          const retryParsed = retrySplitter.finish();
+          if (retryParsed.do.length > 0) {
+            const retryChecked = await validateActionList(retryParsed.do);
+            if (retryChecked.valid.length > 0 || retryChecked.refused.length > 0) {
+              checked = retryChecked;
+              if (!parsed.prose && retryParsed.prose) parsed.prose = retryParsed.prose;
+              parsed.do = retryParsed.do;
+              parsed.raw = retryParsed.raw;
+            }
+          }
+        } catch {
+          // Keep the first answer intact; note only that the screen change could not be made.
+          checked = {
+            scope: checked.scope,
+            valid: [],
+            refused: checked.refused.map((r) => ({ ...r, reason: 'That change could not be made.' })),
+          };
+          if (!parsed.prose) {
+            parsed.prose = 'That change could not be made.';
+            if (typeof onEvent === 'function') {
+              onEvent('delta', { threadId: thread.id, turnId: agentTurn.id, delta: parsed.prose });
+            }
+          }
+        }
+      }
+
+      const ms = Date.now() - startedAt;
+      validDirectives = checked.valid;
+      refusedDirectives = checked.refused;
 
       if (validDirectives.length > 0 || refusedDirectives.length > 0) {
         arrangementRecord = await saveUnifiedArrangement(resolvedArchiveDir, {
           agent,
           place: resolvedPlace,
           graph: resolvedGraph,
-          scope,
+          scope: checked.scope,
           request: effectivePrompt,
           raw: parsed.raw,
           say: parsed.prose,
@@ -2166,7 +2245,7 @@ export async function runConversationTurn(
           onEvent('arrangement', {
             id: arrangementRecord.id,
             agent,
-            scope,
+            scope: checked.scope,
             graph: resolvedGraph,
             say: parsed.prose,
             do: validDirectives,
@@ -2175,6 +2254,7 @@ export async function runConversationTurn(
         }
       }
     }
+    const ms = Date.now() - startedAt;
 
     // Persist "the story so far" with the book whenever an answer returned one (separate from visible prose).
     let savedStory = null;

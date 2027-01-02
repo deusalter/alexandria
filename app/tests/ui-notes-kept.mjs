@@ -150,11 +150,11 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
     await page.click('.nc-row .nc-more');
     await page.click('.mind-menu >> text=/^Move$/');
     await page.waitForSelector('.nc-moving');
+    await page.locator('.nc-crumb[data-dest=""]').click();
     await row('.nc-dir', 'Garden').click();
-    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/f/Garden');
+    await page.waitForFunction(() => document.querySelector('.nc-way .nc-here')?.textContent.trim() === 'Garden');
     await page.click('text=Put it here');
-    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/f/Garden/Barn 1.0');
-    await row('.fp-row', 'Tools').click();
+    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/n/Garden/Barn 1.0/Tools.md');
     await page.waitForSelector('.sheet .md-block');
     await more(' Rake.');
     await page.click('.mind-menu >> text=Move to the trash');
@@ -616,8 +616,9 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
     await page.click('.ns-head .nc-more');
     await page.click('.mind-menu >> text=/^Move$/');
     await page.waitForSelector('.nc-moving');
+    await page.locator('.nc-crumb[data-dest=""]').click();
     await row('.nc-dir', 'Yard').click();
-    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/f/Yard');
+    await page.waitForFunction(() => document.querySelector('.nc-way .nc-here')?.textContent.trim() === 'Yard');
     let asked, send;
     const there = new Promise(r => (asked = r)),
       sent = new Promise(r => (send = r));
@@ -628,7 +629,7 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
     await page.waitForSelector('.ns-head .nc-more');
     send();
     await open('Yard/Step.md');
-    await page.waitForFunction(() => !!document.querySelector('.nc-branch[data-branch="Yard"] .nc-note.on'));
+    await page.waitForFunction(() => document.querySelector('.nc-way .nc-here')?.textContent.trim() === 'Yard' && !!document.querySelector('.nc-tree .nc-note.on'));
     await page.fill('textarea.ns-title', 'Stair');
     await page.keyboard.press('Enter');
     await waitForCondition(() => has('Yard/Stair.md'), 'it did not stay in Yard: ' + fs.readdirSync(path.join(root, 'Porch')));
