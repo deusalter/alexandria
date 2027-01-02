@@ -16,7 +16,7 @@ import { authenticateContext, createRunner, createSampleEpub, importEpubApi, lau
 // In parts, side by side: the foot at 1920 and 2560 in ui-bar-foot-large, at 1280 in ui-bar-foot-small, under a narrow and a wide
 // bar in ui-bar-foot-widths; the project at 1920 in ui-bar-project-large, at 1280 and the card in ui-bar-project-small;
 // the ornaments of every theme in ui-bar-ornaments.
-const PARTS = { large: [/^Floating bar fades/, /^Graph foot returns/], small: [/^Floating bar fades/, /^Graph foot returns/], widths: [/^Narrow/], projects: [/^Studio PROJECT/], 'small projects': [/^Studio PROJECT/, /^Explain card/], ornaments: [/^All eleven themes keep bar ornaments/] };
+const PARTS = { large: [/^Floating bar fades/, /^Graph foot returns/], small: [/^Floating bar fades/, /^Graph foot returns/, /^Docked left bar stays still/], widths: [/^Narrow/], projects: [/^Studio PROJECT/], 'small projects': [/^Studio PROJECT/, /^Explain card/], ornaments: [/^All eleven themes keep bar ornaments/] };
 
 export async function barFoot(part) {
 const mine = PARTS[part], ran = [];
@@ -347,6 +347,79 @@ try {
     await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
     await page.waitForFunction(() => document.documentElement.dataset.railFolded !== 'true', null, { timeout: 5000 });
     await page.waitForSelector('#rail-here .rh-graph-foot .gfoot.in-rail', { timeout: 6000 });
+  });
+
+  // 1c. Docked left bar must never redraw itself in a loop on empty Graph, #graph/pictures, or #graph/days
+  await own.check('Docked left bar stays still (0 redraws, focused control preserved) on empty Graph, Pictures, and Days', async () => {
+    const emptyArchive = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-bar-foot-empty-'));
+    const emptySrv = await startRealServer({ archiveDir: emptyArchive, keepArchive: true });
+    const emptyCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    try {
+      await authenticateContext(emptyCtx, emptySrv);
+      const ep = await emptyCtx.newPage();
+      ep.setDefaultTimeout(15000);
+      ep.on('pageerror', (e) => errors.push(String(e)));
+
+      const checkNoLoop = async (p, baseUrl, hash, label) => {
+        await p.setViewportSize({ width: 1280, height: 800 });
+        await p.goto(`${baseUrl}/ui/index.html?theme=proof&light=night&nav=left&nohint&nopharos=1${hash}`, { waitUntil: 'load' });
+        await p.waitForSelector('#rail-here .rh-item', { timeout: 15000 });
+        if (await p.evaluate(() => document.documentElement.dataset.railFolded === 'true')) {
+          await p.locator('#rail-fold').click();
+          await p.waitForFunction(() => document.documentElement.dataset.railFolded !== 'true', null, { timeout: 5000 });
+        }
+        // Let initial mount and any one-shot adoption settle
+        await p.waitForTimeout(350);
+        const focused = await p.evaluate(() => {
+          const host = document.getElementById('rail-here');
+          const btn = [...host.querySelectorAll('button.rh-item')].find((b) => /Legend/i.test(b.textContent || ''))
+            || host.querySelector('.rh-item');
+          if (!btn) return false;
+          btn.focus();
+          window.__stillBtn = btn;
+          window.__railRedraws = 0;
+          window.__railObs?.disconnect?.();
+          window.__railObs = new MutationObserver((records) => {
+            for (const r of records) {
+              if (r.type === 'childList') window.__railRedraws += 1;
+            }
+          });
+          window.__railObs.observe(host, { childList: true, subtree: true });
+          return document.activeElement === btn;
+        });
+        assert.equal(focused, true, `${label}: could not focus a button in #rail-here`);
+
+        // Trigger resize (1280 -> 1290) and wait 1.5s to ensure no redraw loop starts
+        await p.setViewportSize({ width: 1290, height: 800 });
+        await p.waitForTimeout(1500);
+        const res = await p.evaluate(() => {
+          window.__railObs?.disconnect?.();
+          const btn = window.__stillBtn;
+          return {
+            redraws: window.__railRedraws,
+            connected: Boolean(btn?.isConnected),
+            sameActive: document.activeElement === btn,
+            activeText: document.activeElement?.textContent?.trim() || '',
+          };
+        });
+        assert.equal(res.redraws, 0, `${label}: #rail-here redrew ${res.redraws} times after resize with focus in bar`);
+        assert.equal(res.connected, true, `${label}: focused button was replaced in #rail-here`);
+        assert.equal(res.sameActive, true, `${label}: focus moved away from focused button (${JSON.stringify(res)})`);
+      };
+
+      // Empty archive: bare #graph, #graph/pictures, #graph/days
+      await checkNoLoop(ep, emptySrv.baseUrl, '#graph', 'empty #graph');
+      await checkNoLoop(ep, emptySrv.baseUrl, '#graph/pictures', 'empty #graph/pictures');
+      await checkNoLoop(ep, emptySrv.baseUrl, '#graph/days', 'empty #graph/days');
+
+      // Seeded archive with books: #graph/pictures (no foot) and #graph/days (foot adopted)
+      await checkNoLoop(page, srv.baseUrl, '#graph/pictures', 'seeded #graph/pictures');
+      await checkNoLoop(page, srv.baseUrl, '#graph/days', 'seeded #graph/days');
+    } finally {
+      await emptyCtx.close().catch(() => {});
+      await emptySrv.stop().catch(() => {});
+      fs.rmSync(emptyArchive, { recursive: true, force: true, maxRetries: 5 });
+    }
   });
 
   // 2. Wide (460 px) and narrow (220 px) floating bar widths update foot fade accurately (including live resize)

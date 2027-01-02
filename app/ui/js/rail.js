@@ -103,6 +103,7 @@ let adoptedStudioDrawer = null; // live studio.drawer placed into #rail-here via
 let lastStudioMsId = ''; // last manuscript viewed in Studio so Sources/Bring in stay with it
 let adoptedLibAdd = null; // { btn, btnParent, btnNext, url, urlParent, urlNext }
 let adoptedGraphFoot = null; // { foot, footParent, footNext }
+let graphFootRetryKey = ''; // prevents asking for another rail draw twice for the same graph state
 let dismissPeekOnUp = false;
 let contextSeq = 0;
 let readerTab = 'contents';
@@ -914,15 +915,26 @@ export function syncRailState() {
   }
   if (state.route?.surface === 'graph') {
     if (!handOver) {
+      graphFootRetryKey = '';
       if (adoptedGraphFoot) {
         releaseGraphFoot();
         deferredRailDraw = true;
       }
     } else if (!adoptedGraphFoot && here) {
       const slot = here.querySelector('.rh-graph-foot');
-      if (slot) adoptGraphFoot(slot);
-      else deferredRailDraw = true;
+      const foot = adoptableGraphFoot();
+      if (slot && foot) {
+        adoptGraphFoot(slot);
+      } else if (foot && docked) {
+        const key = `${curHash}|${docked}`;
+        if (graphFootRetryKey !== key) {
+          graphFootRetryKey = key;
+          deferredRailDraw = true;
+        }
+      }
     }
+  } else {
+    graphFootRetryKey = '';
   }
   syncFootOcclusion();
   lastRouteHash = curHash;
@@ -1428,15 +1440,21 @@ function releaseLibraryAdd() {
   if (active && active.isConnected) active.focus({ preventScroll: true });
 }
 
+function adoptableGraphFoot() {
+  const page = document.querySelector('#main .page.graph:not(.bare)');
+  const foot = page?.querySelector(':scope > .graph-stage > .gfoot');
+  return foot && foot.querySelector('.gfoot-find') ? foot : null;
+}
+
 /** Moves Graph's live .gfoot (Find + worn composition control) into #rail-here .rh-graph-foot while docked so Find never floats alone on the map. */
 function adoptGraphFoot(slot) {
   releaseGraphFoot();
   if (!isLeft() || !slot || isFolded()) return false;
-  const page = document.querySelector('#main .page.graph:not(.bare)');
-  const foot = page?.querySelector(':scope > .graph-stage > .gfoot');
-  if (!foot || !foot.querySelector('.gfoot-find')) return false;
+  const foot = adoptableGraphFoot();
+  if (!foot) return false;
   const active = foot.contains(document.activeElement) ? document.activeElement : null;
   adoptedGraphFoot = { foot, footParent: foot.parentNode, footNext: foot.nextSibling };
+  graphFootRetryKey = '';
   foot.classList.add('in-rail');
   slot.replaceChildren(foot);
   if (active && slot.contains(active)) active.focus({ preventScroll: true });
@@ -1446,6 +1464,7 @@ function adoptGraphFoot(slot) {
 }
 
 function releaseGraphFoot() {
+  graphFootRetryKey = '';
   if (!adoptedGraphFoot) return;
   const { foot, footParent, footNext } = adoptedGraphFoot;
   adoptedGraphFoot = null;
