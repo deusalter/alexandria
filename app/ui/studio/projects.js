@@ -4,6 +4,7 @@
 import { enc } from '../js/address.js';
 import { emit } from '../js/bus.js';
 import { h, shape } from '../js/dom.js';
+import { sentences } from '../desk/sentences.js';
 import { mountTable } from './table.js';
 import { mountFolderHome } from './home.js';
 import { makeQuickThoughtBar } from './thought.js';
@@ -75,8 +76,20 @@ function trimLastPage(paras, limit) {
     total += paras[i].length + 2;
   }
   if (kept.length === 1 && kept[0].length > limit) {
-    const s = kept[0], cut = s.slice(s.length - limit).replace(/^\S+\s+/, '').trim();
-    return [cut ? `… ${cut}` : s.slice(s.length - limit).trim()];
+    const s = kept[0];
+    const parts = sentences(s).map(([from, to]) => s.slice(from, to).trim()).filter(Boolean);
+    const joined = parts.length > 1 ? (() => {
+      const picked = [];
+      for (let i = parts.length - 1, len = 0; i >= 0; i--) {
+        if (picked.length && len + parts[i].length + 1 > limit) break;
+        picked.unshift(parts[i]);
+        len += parts[i].length + 1;
+      }
+      return picked.join(' ');
+    })() : (parts[0] || s);
+    if (joined.length <= limit) return [joined];
+    const cut = joined.slice(joined.length - limit).replace(/^\S+\s+/, '').trim();
+    return [cut ? `… ${cut}` : joined.slice(joined.length - limit).trim()];
   }
   return kept;
 }

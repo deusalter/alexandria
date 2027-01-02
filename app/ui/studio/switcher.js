@@ -42,7 +42,8 @@ export function makeStudioSwitcher({
       ...targets.map((t) => h('a', { class: 'sh-works-item', role: 'menuitem', href: t.href, onclick: () => closeSwitcher() }, t.label)),
       others.length ? h('a', { class: 'sh-works-item sh-works-all', role: 'menuitem', href: '#studio/projects', onclick: () => closeSwitcher() }, 'All projects') : null,
       h('button', { type: 'button', class: 'sh-works-item sh-works-thought', role: 'menuitem', onclick: () => toggleThought(true) }, 'Note a thought'),
-      h('a', { class: 'sh-works-item sh-works-new', role: 'menuitem', href: '#studio/new', onclick: () => closeSwitcher() }, 'New project')
+      h('a', { class: 'sh-works-item sh-works-new', role: 'menuitem', href: '#studio/new', onclick: () => closeSwitcher() }, 'New project'),
+      h('a', { class: 'sh-works-item sh-works-bring', role: 'menuitem', href: '#bring-in', onclick: () => closeSwitcher() }, 'Bring in')
     );
     return targets.length > 0 || all.length > 0;
   }

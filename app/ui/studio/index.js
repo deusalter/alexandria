@@ -1197,6 +1197,7 @@ export function mount(host, route, ctx) {
       const wantPanel = route.query?.get?.('panel'), wantItem = route.query?.get?.('item'), wantAsked = route.query?.get?.('asked');
       const fromHome = route.query?.get?.('from') === 'home';
       if (wantAsked && desk?.asked?.showId) desk.asked.load().then(() => !dead && desk.asked.showId(wantAsked));
+      else if (wantPanel === 'plan') { const s = now(); if (s?.kind === 'chapter') plans?.open?.(s.n, true); }
       else if (wantPanel === 'notes') { contents.show(null, 'notes'); press(buttons.contents, true); }
       else if (wantPanel === 'suggest' && wantItem && desk?.suggestFocus) desk.suggestReady?.().then(() => !dead && (desk.suggestFocus(wantItem) || toggle('suggest', buttons.suggest)));
       else if (wantPanel && ['contents', 'people', 'versions', 'days', 'sources', 'suggest'].includes(wantPanel)) {
@@ -1339,6 +1340,7 @@ export function mount(host, route, ctx) {
       const wantPanel = r.query?.get?.('panel'), wantItem = r.query?.get?.('item'), wantAsked = r.query?.get?.('asked');
       const fromHome = r.query?.get?.('from') === 'home';
       if (wantAsked && desk?.asked?.showId) desk.asked.load().then(() => !dead && desk.asked.showId(wantAsked));
+      else if (wantPanel === 'plan') { const s = now(); if (s?.kind === 'chapter') plans?.open?.(s.n, true); }
       else if (wantPanel === 'notes') { contents?.show(null, 'notes'); press(buttons.contents, true); }
       else if (wantPanel === 'suggest' && wantItem && desk?.suggestFocus) desk.suggestReady?.().then(() => !dead && (desk.suggestFocus(wantItem) || toggle('suggest', buttons.suggest)));
       else if (wantPanel === 'contents' && !contents?.open) { contents?.show(null); press(buttons.contents, true); }
